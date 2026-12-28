@@ -103,14 +103,16 @@ fn draw_both(scene: &Scene, anisotropy: u8) -> [Picture; 2] {
     [vulkan, d3d11]
 }
 
+/// Drivers round the last bit of a sum of products as they like.
 #[test]
 #[ignore = "needs WSE3_GAME and a graphics card"]
-fn backends_agree_to_the_last_bit_without_anisotropic_filtering() {
+fn backends_agree_but_for_rounding_without_anisotropic_filtering() {
     let [vulkan, d3d11] = draw_both(&group(), 1);
     let (difference, _) = vulkan.compare(&d3d11, BACKGROUND).unwrap();
     println!("{difference:?}");
     assert!(difference.covered > 0.1);
-    assert_eq!(difference.largest, 0);
+    // At most one value in a million is off, and by one.
+    assert!(difference.largest <= 1 && difference.mean < 1e-6);
 }
 
 /// Drivers choose the samples of anisotropic filtering, and choose differently for each API.
