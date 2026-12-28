@@ -104,7 +104,9 @@ impl Library {
         let face = skin.faces.first();
         let color = face.map_or(u32::MAX, |face| face.color);
         let held = |kind| items.iter().any(|item| hold(item) == Some(kind));
-        let hands = ["item.L", "item.R"].map(|bone| held(bone).then_some(GRIP));
+        // The left hand also holds the strap of a shield.
+        let left = held("item.L") || held("forearm.L");
+        let hands = [left, held("item.R")].map(|closed| closed.then_some(GRIP));
 
         let fit = tailor.fit;
         let body = flags(ItemKind::Body);
