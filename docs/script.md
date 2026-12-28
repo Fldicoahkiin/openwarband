@@ -435,6 +435,7 @@ A click gives the mouse to the game, Escape gives it back, and Escape once more 
 | `--eye 164.7,244.8,11.8 --toward 0.88,0.47,0 --fov 60` | Takes the pictures from there, whatever plugins say |
 | `--picture village.png` | Draws one picture without a window. From the same eye it is the one that `wse3 place` draws, to the last pixel |
 | `--validate` | The graphics driver checks every call |
+| `--version` | Says which version this is, and from which commit it was built. It is also the first line of every run. Name it when you report a problem |
 | `--api d3d11`, `--size 1920x1080`, `--language zh`, `--settings file` | |
 
 `--agent` lets an AI play, see [AI interface](ai.md#connect).
@@ -449,7 +450,7 @@ A recording is text and can be written by hand. An event names its step, counted
 ]}
 ```
 
-`--record` adds four more things, which may be left out: `settings` with the values at the start, `changed` with those that were changed during the game and the step, `frames` with the lengths of the pictures, and `results` with 16 digits for each step. They stand for all the numbers that plugins gave to bodies in that step, and for where it was seen from. Two runs were the same, bit for bit, for as long as these digits are the same.
+`--record` adds five more things, which may be left out: `engine` with the version that made it, `settings` with the values at the start, `changed` with those that were changed during the game and the step, `frames` with the lengths of the pictures, and `results` with 16 digits for each step. They stand for all the numbers that plugins gave to bodies in that step, and for where it was seen from. Two runs were the same, bit for bit, for as long as these digits are the same.
 
 <a id="same"></a>
 ## The same result every time

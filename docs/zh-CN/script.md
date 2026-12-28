@@ -436,6 +436,7 @@ wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 | `--eye 164.7,244.8,11.8 --toward 0.88,0.47,0 --fov 60` | 不管插件怎么说，画面都从这里看 |
 | `--picture village.png` | 不开窗口，画一张图。同一个镜头下，和 `wse3 place` 画的一个像素也不差 |
 | `--validate` | 让显卡驱动检查每一次调用 |
+| `--version` | 写出这是哪个版本，是从哪个提交编译的。每次运行的第一行也是它。报告问题时请写上 |
 | `--api d3d11`、`--size 1920x1080`、`--language zh`、`--settings 文件` | |
 
 `--agent` 让 AI 来玩，见 [AI 接口](ai.md#connect)。
@@ -450,7 +451,7 @@ wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 ]}
 ```
 
-`--record` 还会写下另外四样，都可以不写：`settings` 是开始时的设置，`changed` 是游戏中途改过的设置和那时的步，`frames` 是每帧的长度，`results` 给每一步 16 位数字，代表插件在那一步交给角色的全部数字，以及那一步的镜头。两次运行里，这些数字到哪一步为止相同，结果就到哪一步为止逐位相同。
+`--record` 还会写下另外五样，都可以不写：`engine` 是录制时的引擎版本，`settings` 是开始时的设置，`changed` 是游戏中途改过的设置和那时的步，`frames` 是每帧的长度，`results` 给每一步 16 位数字，代表插件在那一步交给角色的全部数字，以及那一步的镜头。两次运行里，这些数字到哪一步为止相同，结果就到哪一步为止逐位相同。
 
 <a id="same"></a>
 ## 每次都得到同样的结果

@@ -67,6 +67,18 @@ pub const TOOLS: &[Function] = &[
         ],
         gives: Gives::Fields(
             &[
+                given(
+                    "engine",
+                    Kind::Text,
+                    "The version of the engine and the commit that it was built from. Name it when you report a problem.",
+                    "引擎的版本，和编译它的提交。报告问题时写上它。",
+                ),
+                given(
+                    "scene",
+                    Kind::Text,
+                    "The scene that is up, or `yard`.",
+                    "搭起的是哪个场景，没有时是 `yard`。",
+                ),
                 maybe(
                     "character",
                     Kind::Table,
@@ -92,7 +104,10 @@ pub const TOOLS: &[Function] = &[
                     "每个插件的状态：`runs`、`off`、`refused`、`stopped`。",
                 ),
             ],
-            text("It has the parts that were asked for.", "要了哪些部分，表里就有哪些。"),
+            text(
+                "It always has `engine` and `scene`, and then the parts that were asked for.",
+                "`engine` 和 `scene` 总是有。其他的，要了哪些部分，表里就有哪些。",
+            ),
         ),
         text: text(
             "Tells what is there: the character, how far the walls around it are, things nearby, and the plugins. With the access of a player, only things that can be seen from here are told.",

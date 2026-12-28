@@ -4596,6 +4596,7 @@ dependencies = [
  "serde_json",
  "wse3-mcp",
  "wse3-play",
+ "wse3-version",
 ]
 
 [[package]]
@@ -4647,6 +4648,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "windows 0.101.0",
+ "wse3-version",
 ]
 
 [[package]]
@@ -4751,6 +4753,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wse3-version"
+version = "0.1.0"
+
+[[package]]
 name = "wse3-window"
 version = "0.1.0"
 dependencies = [
@@ -4775,6 +4781,7 @@ dependencies = [
  "wse3-render",
  "wse3-sound",
  "wse3-stage",
+ "wse3-version",
  "wse3-words",
 ]
 

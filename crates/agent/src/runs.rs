@@ -4,6 +4,7 @@ use crate::{Desk, Done, Engine, Failure, Going, Task, object, seconds, words};
 use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
 use wse3_play::{Play, Posed, Recording, Ticks};
+use wse3_version::VERSION;
 
 /// Time for a hidden run before the window gets its turn again.
 const SLICE: Duration = Duration::from_millis(20);
@@ -206,7 +207,7 @@ impl Desk {
         match words(arguments, "action").unwrap_or_default() {
             "list" => Err(Ok(object(json!({ "names": self.recordings.names() })))),
             "save" => {
-                let recording = present(engine)?;
+                let recording = Recording { engine: VERSION.into(), ..present(engine)? };
                 self.recordings.save(name()?, &recording.text()).map_err(Err)?;
                 let steps = recording.results.len() as u64;
                 Err(Ok(object(json!({ "steps": steps, "seconds": seconds(steps) }))))

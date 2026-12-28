@@ -7,6 +7,7 @@ use wse3_agent::{Access, Agent, Next, Opening};
 use wse3_play::{Language, Recording, Ticks};
 use wse3_render::{Api, DeviceOptions};
 use wse3_stage::scene::{Place, View};
+use wse3_version::VERSION;
 use wse3_window::{
     place::Visit,
     session::{Session, Setup},
@@ -39,7 +40,7 @@ enum Allowed {
 /// Click into the window to give it the mouse. Escape gives the mouse back, and closes the window
 /// when pressed again.
 #[derive(Parser)]
-#[command(name = "wse3-window", version)]
+#[command(name = "wse3-window", version = VERSION)]
 struct Arguments {
     /// A folder that holds plugins, each in a folder of its own, or the folder of one plugin.
     #[arg(required_unless_present = "scene")]
@@ -175,7 +176,11 @@ fn main() -> Result<()> {
     let arguments = Arguments::parse();
     let agent = opening(&arguments)?;
     let (plugins, only) = folders(&arguments.plugins)?;
+    println!("WSE3 {VERSION}");
     let replay = arguments.replay.as_deref().map(Recording::read).transpose()?;
+    if let Some(Recording { engine, .. }) = replay.as_ref().filter(|r| !r.engine.is_empty()) {
+        println!("recorded with WSE3 {engine}");
+    }
     let device = DeviceOptions {
         api: match arguments.api {
             Graphics::Vulkan => Api::Vulkan,

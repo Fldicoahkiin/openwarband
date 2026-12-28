@@ -17,6 +17,7 @@ use wse3_agent::{Agent, Engine, Opening, Thing};
 use wse3_play::{Host, Options, Play, Recording, Settings, Status, Ticks};
 use wse3_render::DeviceOptions;
 use wse3_stage::{day, scene::View, solid::Solid};
+use wse3_version::VERSION;
 use wse3_words::{Words, say};
 
 pub struct Setup {
@@ -271,6 +272,7 @@ impl<'a> Session<'a> {
         self.tell_memory();
         self.ears.finish()?;
         if let (Some(path), Some(recording)) = (&self.record, self.play.recording()) {
+            let recording = Recording { engine: VERSION.into(), ..recording };
             recording.write(path)?;
             println!("{} events in {}", recording.events.len(), path.display());
         }

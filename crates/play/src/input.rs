@@ -201,6 +201,8 @@ pub struct Changed {
 /// the same at any number of frames a second.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recording {
+    /// Which version of the engine made it, if it says so.
+    pub engine: String,
     pub events: Vec<Event>,
     /// May be left out: a recording plays with frames of any length.
     pub frames: Vec<Ticks>,
@@ -215,6 +217,8 @@ pub struct Recording {
 #[derive(Serialize, Deserialize)]
 struct RecordingFile {
     version: u32,
+    #[serde(default)]
+    engine: String,
     events: Vec<EventLine>,
     #[serde(default)]
     frames: Vec<f64>,
@@ -278,12 +282,16 @@ impl Recording {
             let lost = event.change == Change::Lost;
             EventLine { step: event.step(), at: event.at(), key, down, lost, by }
         };
+        let engine = match self.engine.as_str() {
+            "" => String::new(),
+            engine => format!(" \"engine\": {},", json(&engine)),
+        };
         // One event in a line, for people and for `diff`.
         let events: Vec<String> = self.events.iter().map(|e| json(&line(e))).collect();
         let frames: Vec<f64> = self.frames.iter().map(|f| f.seconds()).collect();
         let results: String = self.results.iter().map(|r| format!("{r:016x}")).collect();
         format!(
-            "{{\"version\": 1, \"events\": [\n{}\n], \"settings\": {}, \"changed\": {}, \"frames\": {}, \"results\": {}}}\n",
+            "{{\"version\": 1,{engine} \"events\": [\n{}\n], \"settings\": {}, \"changed\": {}, \"frames\": {}, \"results\": {}}}\n",
             events.join(",\n"),
             json(&self.settings),
             json(&self.changed),
@@ -332,7 +340,7 @@ impl Recording {
         let results = digits.collect::<Option<_>>().ok_or("\"results\" is damaged")?;
         let frames = file.frames.into_iter().map(Ticks::from_seconds).collect();
         let (settings, changed) = (file.settings, file.changed);
-        Ok(Self { events, frames, settings, changed, results })
+        Ok(Self { engine: file.engine, events, frames, settings, changed, results })
     }
 
     /// Everything of it, ready for the steps.

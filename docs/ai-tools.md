@@ -31,10 +31,12 @@ Tells what is there: the character, how far the walls around it are, things near
 | `name` | text, may be left out | Only things with this in their name. |
 | `most` | number above 0, may be left out | How many things at most. 8 if left out. |
 
-Gives a table. It has the parts that were asked for.
+Gives a table. It always has `engine` and `scene`, and then the parts that were asked for.
 
 | | | |
 |---|---|---|
+| `engine` | text | The version of the engine and the commit that it was built from. Name it when you report a problem. |
+| `scene` | text | The scene that is up, or `yard`. |
 | `character` | table, not always there | `place` of its feet, `ground` below it, `height` above that, and `looks`, the direction of the view. |
 | `around` | table, not always there | Metres that a person can go straight ahead, to the right and so on, before something stops them. `null` if nothing does within the distance. |
 | `things` | table, not always there | What stands there, the nearest first: number, name, `place` of the middle, `size`, metres to it, and `right`, the degrees to turn to the right to face it. |

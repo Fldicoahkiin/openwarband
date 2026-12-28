@@ -27,6 +27,7 @@ use std::{
 };
 use wse3_mcp::{About, Answer, Call, Gate};
 use wse3_play::{Host, Key, Line, Play, Problem, Settings, Ticks, View, World, signature};
+use wse3_version::VERSION;
 
 /// The longest that one call may let the game run, in seconds.
 pub const MOST_SECONDS: f64 = 30.0;
@@ -254,7 +255,7 @@ impl Agent {
         let Opening { access, key_file, files } = opening;
         let about = About {
             name: "wse3".into(),
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: VERSION.into(),
             instructions: INSTRUCTIONS.into(),
             tools: tools(*access),
         };

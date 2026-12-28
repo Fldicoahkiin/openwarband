@@ -11,6 +11,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 use wse3_mcp::{client, key};
+use wse3_version::VERSION;
 
 const HELP: &str = "wse3-mcp [--key FILE]
 
@@ -65,6 +66,10 @@ fn main() -> Result<()> {
     while let Some(argument) = arguments.next() {
         match argument.to_str() {
             Some("--key") => place = arguments.next().map(PathBuf::from),
+            Some("--version") => {
+                println!("wse3-mcp {VERSION}");
+                return Ok(());
+            }
             _ => {
                 eprintln!("{HELP}");
                 std::process::exit(if argument == "--help" { 0 } else { 2 });

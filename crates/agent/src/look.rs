@@ -6,6 +6,7 @@ use crate::{
 use glam::DVec3;
 use serde_json::{Map, Value, json};
 use wse3_play::{Play, Scene, View, World};
+use wse3_version::VERSION;
 
 /// Something that stands in the scene, with the corners of the box around it.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,7 +80,7 @@ impl Desk {
         let world = play.plugins.world();
         let view = world.view_of_step();
         let character = Character::find(&world);
-        let mut told = object(json!({ "scene": self.place }));
+        let mut told = object(json!({ "engine": VERSION, "scene": self.place }));
         if wants("character") {
             let character = character.as_ref().map(|character| {
                 let ground = world.scene.ground(character.foot + DVec3::Z * 0.5, 200.0);
