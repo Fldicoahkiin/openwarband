@@ -207,9 +207,9 @@ Posing the thousand takes another 2 ms on 12 threads.
 
 | Seen from | Draws | Vulkan, thread / card | Direct3D 11, thread / card |
 |---|---:|---:|---:|
-| Among them | 9,089 | 2.5 / 8.6 | 3.6 / 9.1 |
-| A hill 110 m away | 7,763 | 2.0 / 7.0 | 2.7 / 7.3 |
-| Behind a slope, 75 m away | 8,707 | 2.3 / 5.7 | 2.8 / 5.7 |
+| Among them | 9,089 | 2.9 / 8.7 | 4.3 / 9.1 |
+| A hill 110 m away | 7,763 | 2.3 / 7.9 | 3.6 / 8.3 |
+| Behind a slope, 75 m away | 8,707 | 2.6 / 6.5 | 4.0 / 6.5 |
 
 Between the two backends, no pixel differs by more than 5 of 255 without anisotropic filtering. Each
 driver takes the samples of that filter its own way: with 16 of them the mean difference is 0.29, and

@@ -19,6 +19,7 @@ winit = "0.30"
 wse3-agent.workspace = true
 wse3-assets.workspace = true
 wse3-mcp.workspace = true
+wse3-effects = { path = "../effects" }
 wse3-model = { path = "../model" }
 wse3-play.workspace = true
 wse3-render.workspace = true

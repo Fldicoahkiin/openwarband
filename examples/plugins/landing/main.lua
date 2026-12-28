@@ -25,11 +25,13 @@ local block = plugin.body({ bones = { { name = "block", at = { 0, 0, 0 } } }, pa
 local x, y, z, speed, falls = 0, 0, 0, 0, false
 
 local function lift()
-	x, y = unpack(spots[settings.ground])
-	z, speed, falls = scene.ground(x, y, 100, 200).z + settings.drop, 0, true
+	-- In a place of the game it falls where people start.
+	local entry = scene.entry(0)
+	x, y = unpack(entry and { entry.x, entry.y } or spots[settings.ground])
+	z, speed, falls = scene.ground(x, y, entry and entry.z + 1 or 100, 200).z + settings.drop, 0, true
 	-- From the south, and a little above.
 	local ground = z - settings.drop
-	plugin.set_view({ x = x - 1.2, y = y - 5.2, z = ground + 2.6, yaw = -0.2, pitch = -0.38, fov = math.rad(50) })
+	plugin.set_view({ x = x - 1.0, y = y - 4.0, z = ground + 2.4, yaw = -0.24, pitch = -0.52, fov = math.rad(50) })
 end
 
 plugin.on_step(function(step)

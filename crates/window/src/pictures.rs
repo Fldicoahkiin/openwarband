@@ -1,0 +1,199 @@
+//! Pictures on particles, from their files to the renderer.
+
+use anyhow::Result;
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::SystemTime,
+};
+use wse3_effects::Sprite;
+use wse3_model::{Image, ImageData, PixelsFormat};
+use wse3_render::{PixelFormat, Renderer, TextureId, TextureSource, TextureUse};
+
+/// Bytes of a file, points along an edge, and bytes of all pictures together.
+const LARGEST: u64 = 32 << 20;
+const LONGEST: u32 = 4096;
+const ALL: usize = 512 << 20;
+
+/// A picture with all its smaller versions, each half as large as the one before.
+pub struct Levels {
+    size: [u32; 2],
+    levels: Vec<Vec<u8>>,
+}
+
+impl Levels {
+    fn new(size: [u32; 2], pixels: Vec<u8>) -> Self {
+        let (mut edges, mut levels) = (size.map(|edge| edge as usize), vec![pixels]);
+        while edges != [1, 1] {
+            let (small, half) = smaller(edges, &levels[levels.len() - 1]);
+            levels.push(half);
+            edges = small;
+        }
+        Self { size, levels }
+    }
+
+    fn bytes(&self) -> usize {
+        self.levels.iter().map(Vec::len).sum()
+    }
+
+    fn upload(&self, renderer: &mut Renderer) -> Result<TextureId> {
+        let levels: Vec<&[u8]> = self.levels.iter().map(Vec::as_slice).collect();
+        let (size, format) = (self.size, PixelFormat::Rgba8);
+        let source = TextureSource::Pixels { size, format, levels: &levels };
+        Ok(renderer.create_texture(source, TextureUse::Color)?)
+    }
+}
+
+/// Each point is the mean of four. Points that cannot be seen do not count for the colour.
+fn smaller([width, height]: [usize; 2], pixels: &[u8]) -> ([usize; 2], Vec<u8>) {
+    let small = [width, height].map(|edge| (edge / 2).max(1));
+    let mut out = Vec::with_capacity(small[0] * small[1] * 4);
+    for y in 0..small[1] {
+        for x in 0..small[0] {
+            let mut sums = [0u32; 4];
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (x, y) = ((x * 2 + dx).min(width - 1), (y * 2 + dy).min(height - 1));
+                let at = (y * width + x) * 4;
+                let alpha = u32::from(pixels[at + 3]);
+                for n in 0..3 {
+                    sums[n] += u32::from(pixels[at + n]) * alpha;
+                }
+                sums[3] += alpha;
+            }
+            let whole = sums[3].max(1);
+            out.extend([0, 1, 2].map(|n: usize| ((sums[n] + whole / 2) / whole) as u8));
+            out.push(((sums[3] + 2) / 4) as u8);
+        }
+    }
+    (small, out)
+}
+
+#[derive(Default)]
+struct Shelf {
+    files: HashMap<PathBuf, (Option<SystemTime>, Rc<Levels>)>,
+    held: usize,
+}
+
+/// Files that have been read. One that was saved again is read again when a plugin asks for it.
+#[derive(Clone, Default)]
+pub struct Pictures(Rc<RefCell<Shelf>>);
+
+impl Pictures {
+    pub fn load(&self, path: &Path) -> Result<(), String> {
+        let shelf = &mut *self.0.borrow_mut();
+        let about = std::fs::metadata(path).map_err(|error| error.to_string())?;
+        let changed = about.modified().ok();
+        if shelf.files.get(path).is_some_and(|(time, _)| *time == changed) {
+            return Ok(());
+        }
+        if about.len() > LARGEST {
+            return Err(format!("the file has more than {} MB", LARGEST >> 20));
+        }
+        let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let image = Image { name, data: ImageData::Encoded(bytes.into()) };
+        let pixels = image.decode(false).map_err(|error| error.to_string())?;
+        let [width, height] = pixels.size;
+        if width > LONGEST || height > LONGEST {
+            return Err(format!(
+                "{width} by {height} points; {LONGEST} are the most along an edge"
+            ));
+        }
+        let (PixelsFormat::Rgba8, Some(first)) = (pixels.format, pixels.levels.into_iter().next())
+        else {
+            return Err("it is no picture of plain points".into());
+        };
+        let levels = Levels::new([width, height], first);
+        let old = shelf.files.get(path).map_or(0, |(_, levels)| levels.bytes());
+        let held = shelf.held - old + levels.bytes();
+        if held > ALL {
+            return Err(format!("all pictures together take more than {} MB", ALL >> 20));
+        }
+        shelf.held = held;
+        shelf.files.insert(path.to_owned(), (changed, Rc::new(levels)));
+        Ok(())
+    }
+
+    fn get(&self, path: &Path) -> Option<Rc<Levels>> {
+        self.0.borrow().files.get(path).map(|(_, levels)| levels.clone())
+    }
+}
+
+/// Pictures on the graphics card.
+#[derive(Default)]
+pub struct Hung {
+    files: HashMap<PathBuf, (Rc<Levels>, TextureId)>,
+    /// What the engine brings along.
+    own: Option<TextureId>,
+}
+
+impl Hung {
+    /// The texture for a sprite. Plain triangles have none.
+    pub fn texture(
+        &mut self,
+        renderer: &mut Renderer,
+        pictures: &Pictures,
+        sprite: &Sprite,
+    ) -> Result<Option<TextureId>> {
+        Ok(match sprite {
+            Sprite::None => None,
+            Sprite::Puff | Sprite::Glow => match self.own {
+                Some(id) => Some(id),
+                None => {
+                    let picture = wse3_effects::puffs();
+                    let id = Levels::new(picture.size, picture.pixels).upload(renderer)?;
+                    self.own = Some(id);
+                    Some(id)
+                }
+            },
+            Sprite::Named(path) => {
+                let Some(levels) = pictures.get(path) else { return Ok(None) };
+                if let Some((known, id)) = self.files.get(&**path)
+                    && Rc::ptr_eq(known, &levels)
+                {
+                    return Ok(Some(*id));
+                }
+                let id = levels.upload(renderer)?;
+                if let Some((_, old)) = self.files.insert(path.to_path_buf(), (levels, id)) {
+                    renderer.destroy_texture(old)?;
+                }
+                Some(id)
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smaller_versions_keep_their_colour_next_to_what_is_clear() {
+        // Red next to clear green, three points wide.
+        let row = [[200, 0, 0, 255], [0, 255, 0, 0], [200, 0, 0, 255]].concat();
+        let levels = Levels::new([3, 2], [&row[..], &row].concat()).levels;
+        assert_eq!(levels.len(), 2);
+        assert_eq!(levels[1], [200, 0, 0, 128]);
+    }
+
+    #[test]
+    fn broken_and_huge_pictures_are_refused() {
+        let folder = std::env::temp_dir().join(format!("wse3-pictures-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let pictures = Pictures::default();
+        // A header that promises 60,000 by 60,000 points, and nothing behind it.
+        let mut huge =
+            b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\xea\x60\0\0\xea\x60\x08\x06\0\0\0".to_vec();
+        huge.extend([0; 1 << 20]);
+        for (name, bytes) in
+            [("huge.png", huge), ("noise.png", vec![7; 1 << 20]), ("empty.png", vec![])]
+        {
+            let path = folder.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            assert!(pictures.load(&path).is_err(), "{name}");
+        }
+        assert!(pictures.load(&folder.join("none.png")).is_err());
+    }
+}

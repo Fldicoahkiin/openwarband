@@ -92,7 +92,8 @@ impl Sprites {
     }
 }
 
-pub(crate) fn eye(camera: &Camera) -> Eye {
+/// Who looks through a camera.
+pub fn eye(camera: &Camera) -> Eye {
     let [place, right, up, forward] =
         [camera.position, camera.right, camera.up, camera.forward].map(Vec3::from);
     Eye { place: place.as_dvec3(), right, up, forward }

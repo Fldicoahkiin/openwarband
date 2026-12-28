@@ -164,7 +164,7 @@ fn head(frames: u64) -> Vec<u8> {
 enum Output {
     Nobody,
     Speakers(Speaker),
-    Tape(Tape),
+    Tape(Box<Tape>),
 }
 
 pub struct Ears {
@@ -179,7 +179,7 @@ impl Ears {
         let output = match listening {
             Listening::Nobody => Output::Nobody,
             Listening::Speakers => Output::Speakers(Speaker::new()),
-            Listening::File(path) => Output::Tape(Tape::new(path)?),
+            Listening::File(path) => Output::Tape(Tape::new(path)?.into()),
         };
         Ok(Self { clips, output, commands: vec![] })
     }

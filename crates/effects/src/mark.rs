@@ -104,7 +104,7 @@ fn lines(look: &Lines, dice: &mut Dice) -> Vec<Line> {
             }
             left -= 1.0;
         }
-        rays.push((heading, Line { points, opens: [0.0, length], width: [strong, 0.06] }));
+        rays.push((heading, Line { points, opens: [0.0, length], width: [strong, 0.2] }));
     }
     let mut arcs = vec![];
     for out in [0.24, 0.45, 0.7] {
@@ -134,15 +134,15 @@ fn fork(
     let long = (length * (1.0 - at) * dice.between(0.45, 1.0)).max(0.07);
     let points = run(start, heading, long, look.rough, dice);
     let begins = length * at;
-    let width = strong * (1.0 - 0.94 * at) * 0.75;
+    let width = strong * (1.0 - 0.8 * at) * 0.75;
     if long > 0.25 && dice.share() < 0.5 {
         let from = points[points.len() / 2];
         let heading = heading - side * dice.between(0.4, 0.9);
         let points = run(from, heading, long * 0.45, look.rough, dice);
         let opens = [begins + long * 0.5, begins + long * 0.95];
-        out.push(Line { points, opens, width: [width * 0.5, 0.05] });
+        out.push(Line { points, opens, width: [width * 0.5, 0.12] });
     }
-    out.push(Line { points, opens: [begins, begins + long], width: [width, 0.05] });
+    out.push(Line { points, opens: [begins, begins + long], width: [width, 0.14] });
 }
 
 /// A jagged line between two rays, or a part of it.

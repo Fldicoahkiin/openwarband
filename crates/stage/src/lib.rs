@@ -13,4 +13,4 @@ mod sky;
 pub mod solid;
 pub mod stage;
 
-pub use flames::{Source, Sprites, corner};
+pub use flames::{Source, Sprites, corner, eye};

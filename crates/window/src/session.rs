@@ -104,6 +104,7 @@ impl Start {
         values: Option<Settings>,
     ) -> Result<(Play, bool)> {
         let (reader, clips) = (drawer.library.clone(), clips.clone());
+        let pictures = drawer.pictures.clone();
         let options = Options {
             folders: self.plugins.clone(),
             only: self.only.clone(),
@@ -114,6 +115,7 @@ impl Start {
                 reader.load(path).map(|loaded| loaded.bones.clone()).map_err(|e| format!("{e:#}"))
             })),
             sounds: Some(Box::new(move |path: &Path| clips.load(path).map(|clip| clip.seconds()))),
+            images: Some(Box::new(move |path: &Path| pictures.load(path))),
             ..Options::default()
         };
         // Plugins ask for the scene from the start.

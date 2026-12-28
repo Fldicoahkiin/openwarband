@@ -2,6 +2,7 @@
 
 use crate::{
     models::{Library, Loaded},
+    pictures::{Hung, Pictures},
     yard::Yard,
 };
 use anyhow::Result;
@@ -14,14 +15,16 @@ use std::{
     time::Duration,
 };
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+use wse3_effects::BatchKind;
 use wse3_play::{Batch, Blend, BodyId, Figure, Point, World};
 use wse3_render::{
     Affine, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
     LightKind, Material, MaterialId, MeshData, MeshId, PixelFormat, Previous, Renderer, ScreenId,
-    Shadows, Stroke, StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId,
+    Shadows, StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId,
     TextureSource, TextureUse, TransparentOrder, Vertex,
 };
 use wse3_stage::{
+    Sprites,
     place::Placed,
     scene::{Scene, View},
     stage::{Moment, Stage},
@@ -50,6 +53,8 @@ pub struct Drawer<'a> {
     size: [u32; 2],
     screen: Option<ScreenId>,
     pub library: Library,
+    pub pictures: Pictures,
+    hung: Hung,
     /// The place of the game that is there.
     stage: Option<Stage<'a>>,
     still: Option<View>,
@@ -92,7 +97,7 @@ impl List {
 }
 
 /// The triangles of all drawings, in their order.
-fn strokes(world: &World) -> Vec<(StrokeKind, Vec<StrokeCorner>)> {
+fn drawings(world: &World) -> Vec<Sprites> {
     let batches = world.drawings().flat_map(|(_, drawing)| drawing.batches());
     let stroke = |batch: &Batch| {
         let metres = batch.metres;
@@ -106,12 +111,36 @@ fn strokes(world: &World) -> Vec<(StrokeKind, Vec<StrokeCorner>)> {
             color: point.color.map(|v| v.clamp(0.0, 1.0)),
             uv: [0.0; 2],
         };
-        (kind, batch.points.iter().map(corner).collect())
+        Sprites { kind, picture: None, corners: batch.points.iter().map(corner).collect() }
     };
     batches.map(stroke).collect()
 }
 
 impl<'a> Drawer<'a> {
+    /// Everything that goes over the surfaces: marks, then flames of the place, what plugins draw
+    /// themselves, and the particles of effects.
+    fn sprites(&mut self, world: &World, camera: &Camera, time: f32) -> Result<Vec<Sprites>> {
+        let mut out = vec![];
+        let mut effects = vec![];
+        for batch in world.effects(&wse3_stage::eye(camera)) {
+            let metres = batch.metres;
+            let (list, kind) = match batch.kind {
+                BatchKind::Mark => (&mut out, StrokeKind::Mark { reach: metres }),
+                BatchKind::Mix => (&mut effects, StrokeKind::Mix { soft: metres }),
+                BatchKind::Add => (&mut effects, StrokeKind::Add { soft: metres }),
+            };
+            let picture = self.hung.texture(&mut self.renderer, &self.pictures, &batch.sprite)?;
+            let corners = batch.corners.iter().map(wse3_stage::corner).collect();
+            list.push(Sprites { kind, picture, corners });
+        }
+        if let Some(stage) = &mut self.stage {
+            out.extend(stage.flames(camera, time));
+        }
+        out.extend(drawings(world));
+        out.extend(effects);
+        Ok(out)
+    }
+
     pub fn new(options: &DeviceOptions, size: [u32; 2], still: Option<View>) -> Result<Self> {
         let mut renderer = Renderer::new(options)?;
         let target = Self::target(&mut renderer, size)?;
@@ -121,6 +150,8 @@ impl<'a> Drawer<'a> {
             size,
             screen: None,
             library: Library::default(),
+            pictures: Pictures::default(),
+            hung: Hung::default(),
             stage: None,
             still,
             shown: None,
@@ -303,7 +334,7 @@ impl<'a> Drawer<'a> {
     pub fn draw(&mut self, world: &World, step: u64, part: f64) -> Result<()> {
         let time = step as f32 / 60.0;
         let before = self.shown.filter(|_| self.index > 0);
-        let view = world.view();
+        let view = world.shaken_view();
         let camera = match (&self.still, &self.stage) {
             (Some(view), _) => view.seen_at(self.size),
             (None, stage) => {
@@ -362,9 +393,8 @@ impl<'a> Drawer<'a> {
             }
             seen.insert(id, Seen { cuts, first, count });
         }
-        let strokes = strokes(world);
-        let strokes: Vec<_> =
-            strokes.iter().map(|(kind, corners)| Stroke::new(*kind, corners)).collect();
+        let sprites = self.sprites(world, &camera, time)?;
+        let strokes: Vec<_> = sprites.iter().map(Sprites::stroke).collect();
 
         let earlier = list.names.iter().zip(&list.draws);
         let earlier = earlier
