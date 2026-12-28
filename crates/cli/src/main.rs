@@ -15,7 +15,8 @@ use wse3::{
     picture::Picture,
     resources::Pace,
     scene::{Army, Place, Scene, View},
-    stage::{Figure, Stage},
+    stage::{Clips, Figure, Stage},
+    tour::{self, Plan},
 };
 use wse3_assets::Library;
 use wse3_render::{
@@ -104,6 +105,25 @@ enum Command {
         #[command(flatten)]
         drawing: Drawing,
     },
+    /// Load every place of a module, one after the other, and list what they lack
+    Tour {
+        #[arg(long, default_value = "Native")]
+        module: String,
+        /// Folder with the heights of generated grounds. Without it they are flat
+        #[arg(long, env = "WSE3_GROUNDS")]
+        grounds: Option<PathBuf>,
+        /// Only places whose name contains this
+        #[arg(long, default_value = "")]
+        only: String,
+        /// Width and height as X,Y
+        #[arg(long, default_value = "960,540", value_parser = size)]
+        size: [u32; 2],
+        /// Folder for a picture of each place
+        #[arg(long)]
+        pictures: Option<PathBuf>,
+        #[command(flatten)]
+        device: Device,
+    },
     /// Print the joint matrices of a scene's people, as sent to the graphics card
     Pose {
         /// JSON file, or - for standard input
@@ -122,9 +142,7 @@ enum Command {
 }
 
 #[derive(Args)]
-struct Drawing {
-    #[arg(long)]
-    out: PathBuf,
+struct Device {
     #[arg(long, value_enum, default_value = "vulkan")]
     api: ApiName,
     /// Part of the graphics card's name, or "software" for Direct3D 11 without one
@@ -133,18 +151,42 @@ struct Drawing {
     /// Folder with CommonRes, Textures and Modules
     #[arg(long, env = "WSE3_GAME")]
     game: PathBuf,
-    /// Frames to draw, of which the last is kept. Temporal antialiasing settles over 16
-    #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
-    frames: u32,
-    /// Seconds from one frame to the next
-    #[arg(long, default_value_t = 0.0)]
-    step: f32,
     /// Turn on the API's validation layer, if it is installed
     #[arg(long)]
     validation: bool,
     /// Anisotropic filtering of textures, from 1 for none to 16
     #[arg(long, default_value_t = 16)]
     anisotropy: u8,
+}
+
+impl Device {
+    fn open(self) -> Result<Renderer> {
+        let adapter = match self.adapter {
+            None => AdapterChoice::Default,
+            Some(name) if name.eq_ignore_ascii_case("software") => AdapterChoice::Software,
+            Some(name) => AdapterChoice::Named(name),
+        };
+        Ok(Renderer::new(&DeviceOptions {
+            api: self.api.into(),
+            adapter,
+            validation: self.validation,
+            anisotropy: self.anisotropy,
+        })?)
+    }
+}
+
+#[derive(Args)]
+struct Drawing {
+    #[arg(long)]
+    out: PathBuf,
+    #[command(flatten)]
+    device: Device,
+    /// Frames to draw, of which the last is kept. Temporal antialiasing settles over 16
+    #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
+    frames: u32,
+    /// Seconds from one frame to the next
+    #[arg(long, default_value_t = 0.0)]
+    step: f32,
     /// Also write the depth of every pixel to this file, as 32-bit floats from the top left: 1 is as
     /// near as can be, and 0 far away
     #[arg(long)]
@@ -207,19 +249,9 @@ fn merge(into: &mut Value, from: Value) {
 
 /// Draws a scene and says what came of it.
 fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Result<Value> {
-    let Drawing { out, api, adapter, frames, step, validation, anisotropy, upload, depth, .. } =
-        drawing;
+    let Drawing { out, device, frames, step, upload, depth } = drawing;
     let start = Instant::now();
-    let mut renderer = Renderer::new(&DeviceOptions {
-        api: api.into(),
-        adapter: match adapter {
-            None => AdapterChoice::Default,
-            Some(name) if name == "software" => AdapterChoice::Software,
-            Some(name) => AdapterChoice::Named(name),
-        },
-        validation,
-        anisotropy,
-    })?;
+    let mut renderer = device.open()?;
     let device = milliseconds(start);
 
     let start = Instant::now();
@@ -286,6 +318,11 @@ fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Res
         "loaded": stage.load_report(),
         "draws": report.draws,
         "visible": report.visible,
+        "culled": renderer.culled().map(|culled| json!({
+            "tested": culled.tested,
+            "drawn": culled.drawn,
+            "triangles": culled.triangles,
+        })),
         "joints": report.joints,
         "passes": report.passes.iter().map(pass).collect::<Vec<_>>(),
         "milliseconds": {
@@ -315,14 +352,9 @@ fn run(command: Command) -> Result<Value> {
         Command::Render { scene, drawing } => {
             let scene = read_scene(&scene)?;
             let start = Instant::now();
-            let library = Library::open(&drawing.game, &scene.module)?;
+            let library = Library::open(&drawing.device.game, &scene.module)?;
             draw(&scene, &library, milliseconds(start), drawing)
         }
-        "culled": renderer.culled().map(|culled| json!({
-            "tested": culled.tested,
-            "drawn": culled.drawn,
-            "triangles": culled.triangles,
-        })),
         Command::Place {
             name,
             module,
@@ -342,7 +374,7 @@ fn run(command: Command) -> Result<Value> {
             drawing,
         } => {
             let start = Instant::now();
-            let library = Library::open(&drawing.game, &module)?;
+            let library = Library::open(&drawing.device.game, &module)?;
             let loading = milliseconds(start);
             let mut scene = Scene {
                 module,
@@ -372,6 +404,18 @@ fn run(command: Command) -> Result<Value> {
                 return Ok(serde_json::to_value(&scene)?);
             }
             draw(&scene, &library, loading, drawing)
+        }
+        Command::Tour { module, grounds, only, size, pictures, device } => {
+            let library = Library::open(&device.game, &module)?;
+            let mut renderer = device.open()?;
+            if let Some(folder) = &pictures {
+                std::fs::create_dir_all(folder).with_context(|| folder.display().to_string())?;
+            }
+            let plan = Plan { grounds, only, size, pictures };
+            let tour = tour::tour(&mut renderer, &library, &plan, |stop| {
+                eprintln!("{} {}", stop.scene, stop.error.as_deref().unwrap_or("ok"));
+            });
+            Ok(serde_json::to_value(&tour)?)
         }
         Command::Pose { scene, game } => {
             let scene = read_scene(&scene)?;

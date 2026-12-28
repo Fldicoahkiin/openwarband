@@ -10,3 +10,4 @@ pub mod resources;
 pub mod scene;
 mod sky;
 pub mod stage;
+pub mod tour;
