@@ -1,8 +1,8 @@
 # AI interface
 
-[README](../README.md) · [Design](design.md) · [Roadmap](roadmap.md) · **AI interface** · [Provenance](provenance.md) · [中文](zh-CN/ai.md)
+[README](../README.md) · [Design](design.md) · [Roadmap](roadmap.md) · [Models, animation and effects](content.md) · **AI interface** · [Provenance](provenance.md) · [中文](zh-CN/ai.md)
 
-An AI should be able to play like a person: create a character, do quests, fight, trade, talk to people and end up a lord, and test the engine and its modules by doing so. This page says what the interface offers and which part is responsible for what. It starts with step 3 of the [roadmap](roadmap.md#order), and every later step adds what is new in it.
+An AI should be able to play like a person: create a character, do quests, fight, trade, talk to people and end up a lord, and test the engine and its modules by doing so. This page says what the interface offers and which part is responsible for what. It starts with step 4 of the [roadmap](roadmap.md#order), and every later step adds what is new in it.
 
 - [Two kinds of access](#access)
 - [What it sees](#state)

@@ -1,6 +1,6 @@
 # Roadmap
 
-[README](../README.md) · [Design](design.md) · **Roadmap** · [AI interface](ai.md) · [Provenance](provenance.md) · [中文](zh-CN/roadmap.md)
+[README](../README.md) · [Design](design.md) · **Roadmap** · [Models, animation and effects](content.md) · [AI interface](ai.md) · [Provenance](provenance.md) · [中文](zh-CN/roadmap.md)
 
 WSE3 is an open engine that runs modules of Mount & Blade: Warband. It reads the player's own game files and draws them with a modern renderer, and plugins and AI use it through the same public interface. It targets Windows, Linux and macOS.
 
@@ -64,7 +64,21 @@ Both use the same kind of plugin: the same folder, manifest and Lua. A plugin th
 
 Plugins such as `creatures` and `machines` remain folders of their own that can be updated and switched off separately.
 
-### Plugins with a dynamic library
+### Three kinds of plugins
+
+| Written in | Good for | Safety | Platforms |
+|---|---|---|---|
+| Lua | Gameplay, rules, windows | Has only the functions the engine offers | One file for all |
+| WebAssembly, compiled from C, C++ or Rust | Heavy computing | The same, and apart from the game's memory | One file for all |
+| Dynamic library | Functions of the operating system, or libraries that exist | Can do anything the player's account can do, and needs the player's consent | One for each |
+
+For a compiled plugin, WebAssembly is the first choice: one file runs on Windows, Linux and macOS, and its mistakes cannot damage the game. It is somewhat slower than a dynamic library, which is why those remain.
+
+All three go to the same places and are loaded automatically: `plugins/` for every module, `Modules/<module>/plugins/` for one. They can be added, updated and removed while the game runs. A plugin changes listed [parameters](content.md#tuning) and events and never the program of the engine, so several of them work together, and where two change the same thing it can be seen which.
+
+When a public function gets a better replacement, the old one keeps working and there are instructions for moving over.
+
+### Dynamic libraries for both engines
 
 One package supports both engines and has two layers:
 
@@ -117,19 +131,20 @@ Every step ends at something that can be checked, and the next one starts after 
 |---|---|---|
 | 1 | Rendering | A scene of the original with a thousand soldiers looks the same in Vulkan and Direct3D 11, and has been compared with the original from the same place |
 | 2 | Scenes | Terrain, props, collision and camera. Every scene of the original can be entered, and the ground is as high as in the original |
-| 3 | Scripts, interface, plugins, MCP | Module scripts run. The example plugins of the loader run. An AI walks through a scene over [MCP](ai.md) and reads what is around it. The index of plugins is online and dependencies install themselves |
-| 4 | Battle | A custom battle plays from start to finish. Damage, speeds and reach match measurements of the original. The charge formula plugin gives the same results in both engines |
-| 5 | Campaign | An AI plays a whole game alone: character, quests, trade, recruiting, sieges, becoming a lord, with a save and a load on the way |
-| 6 | Other modules | Prophesy of Pendor and Viking Conquest get through the same game |
-| 7 | Speed | Large battles take less time per frame than in WSE2 on the same machine |
-| 8 | Vehicle physics | The plugin passes all of its own verification scenes with the same numbers as in WSE2 |
+| 3 | [Animation and effects](content.md) | There is a window, input and a main loop, and a character runs, jumps, fights, is hit and falls in a scene. Any two actions follow each other without a jump in pose or speed, checked by tests. A change to a file of an animation, effect or shader shows within a second |
+| 4 | Scripts, interface, plugins, MCP | Module scripts run. The example plugins of the loader run. An AI walks through a scene over [MCP](ai.md) and reads what is around it. The index of plugins is online and dependencies install themselves |
+| 5 | Battle | A custom battle plays from start to finish. Damage, speeds and reach match measurements of the original. The charge formula plugin gives the same results in both engines |
+| 6 | Campaign | An AI plays a whole game alone: character, quests, trade, recruiting, sieges, becoming a lord, with a save and a load on the way |
+| 7 | Other modules | Prophesy of Pendor and Viking Conquest get through the same game |
+| 8 | Speed | Large battles take less time per frame than in WSE2 on the same machine |
+| 9 | Vehicle physics | The plugin passes all of its own verification scenes with the same numbers as in WSE2 |
 
-MCP is there from step 3, and from then on an AI plays through every step to check it. Multiplayer is not in this table.
+Step 3 is made together with an action module, which says what it needs and shows whether it is good to use. MCP is there from step 4, and from then on an AI plays through every step to check it. Multiplayer is not in this table.
 
 <a id="physics"></a>
 ## What vehicle physics needs from the engine
 
-Vehicle physics does all of its computing in a dynamic library that exchanges data through a C interface and never touches the game's memory. The core can move as it is, and only the layer that connects it to the game is replaced. By steps 2 to 4 the list of functions has to contain what it uses:
+Vehicle physics does all of its computing in a dynamic library that exchanges data through a C interface and never touches the game's memory. The core can move as it is, and only the layer that connects it to the game is replaced. By steps 2 to 5 the list of functions has to contain what it uses:
 
 - A call into the plugin before and after every simulation step, with the length of the step.
 - The triangles of the ground and the buildings in an area.
