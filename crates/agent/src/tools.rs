@@ -456,8 +456,8 @@ pub const TOOLS: &[Function] = &[
             text("", ""),
         ),
         text: text(
-            "Calls a function that plugins have. Those can be called that only look at the game, and take and give nothing but numbers, texts and flags, see [all functions](script-api.md).",
-            "调用插件能用的函数。只看不改、只收发数字、文字和真假的函数都能调用，见[全部函数](script-api.md)。",
+            "Calls a function that plugins have. Those can be called that only look at the game, and take and give nothing but numbers, texts and flags, see [all functions](script-api.md). `plugin.scene.people` gives the `id` of everybody it finds, and functions such as `person:state` take it as `person`.",
+            "调用插件能用的函数。只看不改、只收发数字、文字和真假的函数都能调用，见[全部函数](script-api.md)。`plugin.scene.people` 给出找到的每个人的 `id`，`person:state` 这样的函数把它当作 `person` 来收。",
         ),
         changes: false,
     },

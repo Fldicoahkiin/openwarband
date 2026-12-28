@@ -44,7 +44,7 @@ WSE3 needs the game that you own, for its models, pictures, scenes and texts. It
 - A script can place every bone, 60 times a second. The same input gave the same bones, to the last bit, at 15, 60 and 144 pictures a second
 - One [text file](docs/motion.md) says how a figure moves. Any two movements join without a jump, and feet stay where they come down
 - People stagger, slide, are thrown against walls and get up from the pose they lie in. A program [films them](docs/motion-tutorial.md) without a window
-- [ ] Plugins move their figures with these files, which are read again when they are saved
+- [Plugins](docs/script.md#people) put people there who follow these files, send them somewhere, and hear who hits whom. A file is read again when it is saved
 - [ ] Skeletons change while the game runs: limbs come off, enemies are held, a part of the body is handed over to physics
 - [ ] Hair, skirts and capes swing, and MMD models dance with them
 
@@ -100,7 +100,7 @@ You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3, or Windo
 cargo run --release --bin wse3-window -- examples/plugins/blockman
 ```
 
-Walk with W A S D, jump with space. A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. With your own copy of the game you can walk through its places:
+Walk with W A S D, jump with space. A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. `examples/plugins/brawl` is a fight: five men with staffs come at you, and the left button strikes. With your own copy of the game you can walk through its places:
 
 ```sh
 cargo run --release --bin wse3-window -- examples/plugins/blockman --game "C:/Games/MountBlade Warband" --scene scn_town_1_tavern

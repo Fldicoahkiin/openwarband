@@ -57,7 +57,7 @@ The file is a Lua table and nothing else. Comments and sums such as `40 / 60` wo
 
 **Saving it while the game runs.** Within a second, everybody who follows the file follows the new version. They go on with what they are doing, and the pose goes over into that of the new version without a jump. With a mistake in the file, the last good version stays, and the mistake is told once.
 
-- [ ] Plugins load these files and move figures with them
+Plugins put people there who follow such a file, see [People](script.md#people).
 
 <a id="takes"></a>
 ## Values that the game sets
@@ -72,6 +72,8 @@ The file is a Lua table and nothing else. Comments and sums such as `40 / 60` wo
 | `unit`, `about` | Words for people | |
 
 Two names have a meaning of their own. `speed` is how fast a state with `in_step` goes. `given` is set to the direction of a blow when one is felt, as an angle seen from the figure: 0 is ahead, 1.57 to the left.
+
+- [ ] Going sideways and backwards. A figure goes where it looks. The game will be able to name another direction to go in, and `{ round = "going", … }` will pick the movement by the angle between the two. `speed` stays how fast it goes
 
 Wherever a number may depend on a value, a curve can stand in its place: `over = { by = "speed", { 0, 0.1 }, { 4, 0.3 } }`.
 

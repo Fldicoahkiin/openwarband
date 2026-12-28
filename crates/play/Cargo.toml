@@ -18,6 +18,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror.workspace = true
 wse3-effects = { path = "../effects" }
 wse3-luajit.workspace = true
+wse3-motion = { path = "../motion" }
 wse3-words.workspace = true
 
 [target.'cfg(windows)'.dependencies]

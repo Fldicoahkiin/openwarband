@@ -19,6 +19,7 @@ pub use registry::{FUNCTIONS, Field, Function, Gives, HANDED, Handed, Kind, Text
 
 use crate::{
     Change, Error, Event, Result, Settings, Ticks, World,
+    people::Blow,
     world::{Owner, Phase},
 };
 use files::changed;
@@ -212,9 +213,34 @@ pub struct Host {
 #[derive(Clone, Copy)]
 enum Call {
     Start,
+    /// Blows that have hit somebody.
+    Hits,
     Step,
     Frame,
     MissionFrame,
+}
+
+/// A blow as `prelude.lua` takes it.
+fn told(lua: &Lua, blow: &Blow) -> mlua::Result<Table> {
+    let hit = lua.create_table_with_capacity(0, 11)?;
+    let (at, way) = (blow.at, blow.way);
+    for (name, value) in
+        [("x", at.x), ("y", at.y), ("z", at.z), ("dx", way.x), ("dy", way.y), ("dz", way.z)]
+    {
+        hit.raw_set(name, value)?;
+    }
+    hit.raw_set("speed", blow.speed)?;
+    hit.raw_set("bone", blow.bone.as_deref())?;
+    hit.raw_set("with", &*blow.with)?;
+    hit.raw_set("state", &*blow.state)?;
+    hit.raw_set("blow", blow.number as f64)?;
+    let (person, other) = blow.other.number();
+    lua.create_table_from([
+        ("who", Value::Number(blow.who.0.into())),
+        ("person", Value::Boolean(person)),
+        ("other", Value::Number(other.into())),
+        ("hit", Value::Table(hit)),
+    ])
 }
 
 /// Keeps functions quiet that a plugin has given to others. Nothing is made for this, so it works
@@ -374,6 +400,34 @@ impl Host {
         }
         self.load(targets);
         self.refresh_effects();
+        self.refresh_graphs();
+    }
+
+    /// Reads graphs of movements again that were saved, and lets everybody follow them.
+    fn refresh_graphs(&mut self) {
+        let mut shared = self.shared.borrow_mut();
+        for (owner, error) in shared.refresh_graphs() {
+            let Some(source) = shared.sources.get(&owner) else { continue };
+            let note = say!(
+                "The graph from before is followed until this is put right.",
+                "改好以前，继续用上一个好的动画图。"
+            );
+            let note = Some(note.to_string());
+            let wse3_motion::Error::Graph(mistakes) = error else {
+                self.problems.push(Problem { note, ..Problem::of(&source.id, error) });
+                continue;
+            };
+            for mistake in mistakes {
+                let wse3_motion::Problem { file, line, what, hint } = mistake;
+                let what = if hint.is_empty() { what } else { format!("{what}. {hint}") };
+                self.problems.push(Problem {
+                    file: (!file.is_empty()).then(|| format!("{}/{file}", source.id)),
+                    line: (line > 0).then_some(line),
+                    note: note.clone(),
+                    ..Problem::of(&source.id, what)
+                });
+            }
+        }
     }
 
     /// Reads effects again that were saved. Those that run already go on as they are.
@@ -791,6 +845,7 @@ impl Host {
     fn run(&mut self, call: Call, argument: impl Fn(&Lua) -> mlua::Result<Value>) {
         let (name, in_frame) = match call {
             Call::Start => ("start", false),
+            Call::Hits => ("hits", false),
             Call::Step => ("step", false),
             Call::Frame => ("frame", true),
             Call::MissionFrame => ("mission_frame", true),
@@ -853,6 +908,14 @@ impl Host {
     pub fn step(&mut self, number: u64, events: &[Event]) {
         self.world_mut().begin_step(number, events);
         self.run(Call::Start, |_| Ok(Value::Nil));
+        let blows = self.world_mut().people.take_blows();
+        if !blows.is_empty() {
+            self.run(Call::Hits, |lua| {
+                let hits = blows.iter().map(|blow| told(lua, blow));
+                let hits = hits.collect::<mlua::Result<Vec<Table>>>()?;
+                Ok(Value::Table(lua.create_sequence_from(hits)?))
+            });
+        }
         self.run(Call::Step, |lua| {
             let list = lua.create_table_with_capacity(events.len(), 0)?;
             for event in events {
@@ -880,7 +943,9 @@ impl Host {
             step.raw_set("events", list)?;
             Ok(Value::Table(step))
         });
-        self.world_mut().phase = Phase::Other;
+        let mut world = self.world_mut();
+        world.phase = Phase::Other;
+        world.end_step();
     }
 
     /// Runs what comes before a picture. `time` is the moment that it shows, and `mouse` how far
@@ -973,13 +1038,21 @@ impl Host {
         function.check(arguments)?;
         let values = schema::to_lua(&self.lua, function, arguments).map_err(Words::same)?;
         let limit = self.options.step_limit;
+        // Several values become a table with their names.
+        let names = match function.gives {
+            Gives::Values(fields, _) => Some(fields.iter().map(|f| f.name).collect::<Vec<_>>()),
+            _ => None,
+        };
         let (answer, _) = self.watchdog.watch(limit, || {
-            self.prelude
-                .get::<mlua::Function>("ask")?
-                .call::<(Value, Option<String>)>((function.path, values))
+            self.prelude.get::<mlua::Function>("ask")?.call::<(Value, Option<String>)>((
+                function.path,
+                values,
+                names,
+            ))
         });
+        let list = matches!(function.gives, Gives::List(..));
         match answer {
-            Ok((value, None)) => schema::to_json(value).map_err(Words::same),
+            Ok((value, None)) => schema::to_json(value, list).map_err(Words::same),
             Ok((_, Some(problem))) => Err(Words::same(problem)),
             Err(error) => Err(Words::same(error)),
         }

@@ -19,7 +19,8 @@ fn kind(kind: Kind, language: Language) -> &'static str {
         Kind::Size => ("number above 0", "大于 0 的数字"),
         Kind::Flag => ("true or false", "true 或 false"),
         Kind::Text | Kind::Material => ("text", "文字"),
-        Kind::Numbers(_) => ("list of numbers", "一串数字"),
+        Kind::Numbers(_) | Kind::Room(_) => ("list of numbers", "一串数字"),
+        Kind::Who => ("person or target", "人或 target"),
         Kind::Function => ("function", "函数"),
         Kind::Model | Kind::Files => ("text or table", "文字或表"),
         Kind::Table | Kind::Out => ("table", "表"),
@@ -157,8 +158,17 @@ fn describe(
                 told.push_str(&line);
                 told.push('\n');
             }
-            Gives::Fields(fields, text) => {
-                let lead = say("Gives a table. ", "返回一张表。");
+            Gives::Fields(fields, text)
+            | Gives::Filled(fields, text)
+            | Gives::List(fields, text)
+            | Gives::Values(fields, text) => {
+                let lead = match function.gives {
+                    Gives::List(..) => {
+                        say("Gives a list of tables. ", "返回一个列表，每一项是一张表。")
+                    }
+                    Gives::Values(..) => say("Gives several values. ", "依次返回几个值。"),
+                    _ => say("Gives a table. ", "返回一张表。"),
+                };
                 let text = text.pick(language);
                 writeln!(told, "{lead}{text}\n").expect("into memory");
                 table(&mut told, fields, true, language);

@@ -1,10 +1,29 @@
 //! The list of functions for somebody who speaks JSON: what a function takes as JSON Schema, the
 //! check of what was passed, and the way of values into Lua and back.
 
-use super::registry::{Field, Function, Gives, Kind};
+use super::registry::{Field, Function, Gives, Kind, Text};
 use mlua::{Lua, Table, Value as LuaValue};
 use serde_json::{Map, Value, json};
 use wse3_words::{Language, Words, say};
+
+const PERSON: Field = Field {
+    name: "person",
+    kind: Kind::Number,
+    optional: false,
+    text: Text {
+        en: "The `id` of somebody, as `plugin.scene.people` gives it.",
+        zh: "某个人的 `id`，`plugin.scene.people` 给出的那个。",
+    },
+};
+
+fn simple(kind: Kind) -> bool {
+    matches!(kind, Kind::Number | Kind::Size | Kind::Flag | Kind::Text)
+}
+
+/// A bone has a name, and a number for plugins only.
+fn is_bone(field: &Field) -> bool {
+    field.name == "bone" && field.kind == Kind::Anything
+}
 
 /// The schema of a value, or nothing if it cannot be written as JSON.
 fn schema(kind: Kind) -> Option<Value> {
@@ -68,24 +87,46 @@ impl Function {
     /// Whether it only looks at the game, and takes and gives nothing but numbers, texts and flags.
     /// Then somebody who is no plugin can call it as well.
     pub fn is_question(&self) -> bool {
-        let simple = |kind| matches!(kind, Kind::Number | Kind::Size | Kind::Flag | Kind::Text);
         let gives = match self.gives {
             Gives::Nothing => true,
             Gives::One(kind, _) => simple(kind),
-            Gives::Fields(fields, _) => fields
-                .iter()
-                .all(|f| simple(f.kind) || matches!(f.kind, Kind::Material | Kind::Out)),
+            Gives::Fields(fields, _)
+            | Gives::Filled(fields, _)
+            | Gives::List(fields, _)
+            | Gives::Values(fields, _) => fields.iter().all(|f| {
+                simple(f.kind) || matches!(f.kind, Kind::Material | Kind::Out | Kind::Who)
+            }),
         };
+        // A person has a number. Other objects belong to a plugin.
         !self.changes
-            && !self.is_method()
+            && (!self.is_method() || self.is_of_person())
             && gives
-            && self.takes.iter().all(|field| simple(field.kind))
+            && self.takes.iter().all(|field| simple(field.kind) || field.optional || is_bone(field))
+    }
+
+    /// Whether it is asked about a person, whom somebody who is no plugin names by his number.
+    fn is_of_person(&self) -> bool {
+        self.path.starts_with("person:")
+    }
+
+    /// What of it can be passed as JSON. A plugin may pass a table that is filled, or options; for
+    /// somebody else there is nothing in them.
+    fn plain(&self) -> impl Iterator<Item = &'static Field> {
+        let person = self.is_of_person().then_some(&PERSON);
+        let for_plugins = self.is_method() || self.path.starts_with("plugin.");
+        let takes = self.takes.iter().filter(move |field| {
+            let filled = for_plugins && field.optional && field.kind == Kind::Table;
+            is_bone(field) || schema(field.kind).is_some() && !filled
+        });
+        person.into_iter().chain(takes)
     }
 
     /// JSON Schema of the arguments, by their names.
     pub fn schema(&self, language: Language) -> Value {
         let mut properties = Map::new();
-        for Field { name, kind, text, .. } in self.takes {
+        for field in self.plain() {
+            let Field { name, kind, text, .. } = field;
+            let kind = if is_bone(field) { &Kind::Text } else { kind };
             let mut property = schema(*kind).unwrap_or_else(|| json!({}));
             let text = text.pick(language);
             if !text.is_empty() {
@@ -93,7 +134,7 @@ impl Function {
             }
             properties.insert((*name).to_owned(), property);
         }
-        let needed = self.takes.iter().filter(|field| !field.optional);
+        let needed = self.plain().filter(|field| !field.optional);
         let needed: Vec<&str> = needed.map(|field| field.name).collect();
         json!({
             "type": "object",
@@ -106,7 +147,7 @@ impl Function {
     /// Whether these are arguments that it takes.
     pub fn check(&self, arguments: &Map<String, Value>) -> Result<(), Words> {
         let path = self.path;
-        let known: Vec<&str> = self.takes.iter().map(|field| field.name).collect();
+        let known: Vec<&str> = self.plain().map(|field| field.name).collect();
         if let Some(name) = arguments.keys().find(|name| !known.contains(&name.as_str())) {
             let known = known.join(", ");
             let why = if known.is_empty() {
@@ -116,7 +157,9 @@ impl Function {
             };
             return Err(why);
         }
-        for Field { name, kind, optional, .. } in self.takes {
+        for field in self.plain() {
+            let Field { name, kind, optional, .. } = field;
+            let kind = if is_bone(field) { &Kind::Text } else { kind };
             match arguments.get(*name) {
                 None | Some(Value::Null) if *optional => {}
                 None => return Err(say!("{path} needs {name}", "{path} 要有 {name}")),
@@ -138,7 +181,9 @@ pub fn to_lua(
     arguments: &Map<String, Value>,
 ) -> mlua::Result<Table> {
     let list = lua.create_table()?;
-    for (i, field) in function.takes.iter().enumerate() {
+    let person = function.is_of_person().then_some(&PERSON);
+    let takes = || person.into_iter().chain(function.takes);
+    for (i, field) in takes().enumerate() {
         let value = match arguments.get(field.name) {
             Some(Value::Bool(flag)) => LuaValue::Boolean(*flag),
             Some(Value::Number(number)) => LuaValue::Number(number.as_f64().unwrap_or(f64::NAN)),
@@ -147,23 +192,31 @@ pub fn to_lua(
         };
         list.raw_set(i + 1, value)?;
     }
-    list.raw_set("count", function.takes.len())?;
+    list.raw_set("count", takes().count())?;
     Ok(list)
 }
 
-/// What a plain function gives. The error is a sentence.
-pub fn to_json(value: LuaValue) -> Result<Value, String> {
+/// What a plain function gives. `list` says that it is a list, which may be empty. The error is a
+/// sentence.
+pub fn to_json(value: LuaValue, list: bool) -> Result<Value, String> {
     Ok(match value {
         LuaValue::Nil => Value::Null,
         LuaValue::Boolean(flag) => flag.into(),
         LuaValue::Integer(number) => number.into(),
         LuaValue::Number(number) => number.into(),
         LuaValue::String(text) => text.to_string_lossy().into(),
+        LuaValue::Table(table) if list || table.raw_len() > 0 => {
+            let values = table.sequence_values::<LuaValue>();
+            let value = |value: mlua::Result<LuaValue>| {
+                to_json(value.map_err(|error| error.to_string())?, false)
+            };
+            Value::Array(values.map(value).collect::<Result<_, String>>()?)
+        }
         LuaValue::Table(table) => {
             let mut map = Map::new();
             for pair in table.pairs::<String, LuaValue>() {
                 let (key, value) = pair.map_err(|error| error.to_string())?;
-                map.insert(key, to_json(value)?);
+                map.insert(key, to_json(value, false)?);
             }
             Value::Object(map)
         }
@@ -194,12 +247,19 @@ mod tests {
         for function in questions {
             assert!(!function.changes, "{}", function.path);
             let schema = function.schema(Language::English);
-            for field in function.takes {
+            for field in function.plain() {
                 let property = &schema["properties"][field.name];
                 assert!(property["type"].is_string(), "{}: {}", function.path, field.name);
             }
         }
         assert!(!named("plugin.on_step").is_question() && !named("body:pose").is_question());
+        // Somebody without objects names a person by his number, and has no tables to fill.
+        let schema = named("person:state").schema(Language::English);
+        assert_eq!(schema["required"], json!(["person"]));
+        assert!(
+            schema["properties"]["layer"].is_object() && schema["properties"]["into"].is_null()
+        );
+        assert!(!named("person:send").is_question() && !named("target:move").is_question());
     }
 
     #[test]

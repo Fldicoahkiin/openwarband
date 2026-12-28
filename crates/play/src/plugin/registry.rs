@@ -36,6 +36,10 @@ pub enum Kind {
     More,
     /// An object with functions of its own.
     Object(&'static str),
+    /// A person or a target. Agents get a number for it.
+    Who,
+    /// A list of numbers that the function fills. The count is that of all bones times this.
+    Room(usize),
     /// A list of x, y and z. This and what follows is only for tools of agents.
     Place,
     /// A list of texts.
@@ -60,6 +64,12 @@ pub enum Gives {
     One(Kind, Text),
     /// A table with these fields, or nil.
     Fields(&'static [Field], Text),
+    /// The same, made by whoever does the work, who may use one that it was given.
+    Filled(&'static [Field], Text),
+    /// A list of such tables.
+    List(&'static [Field], Text),
+    /// Several values, one after the other.
+    Values(&'static [Field], Text),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -156,6 +166,28 @@ const VIEW: [Field; 6] = [
 ];
 
 const CALLED: &[Field] = &[field("f", Kind::Function, "", "")];
+
+const EVENT: Field = field(
+    "event",
+    Kind::Text,
+    "A name that a rule of his graph waits for with `on`.",
+    "他的动画图里某条规则的 `on` 写的名字。",
+);
+
+const BONE_PLACE: [Field; 7] = [
+    field("x", Kind::Number, "Metres, in the world.", "米，世界坐标。"),
+    field("y", Kind::Number, "", ""),
+    field("z", Kind::Number, "", ""),
+    field(
+        "qx",
+        Kind::Number,
+        "How it is turned since the model stood at rest, as in `body:pose`.",
+        "从模型静止的样子算起的朝向，和 `body:pose` 里一样。",
+    ),
+    field("qy", Kind::Number, "", ""),
+    field("qz", Kind::Number, "", ""),
+    field("qw", Kind::Number, "", ""),
+];
 
 pub const FUNCTIONS: &[Function] = &[
     Function {
@@ -475,6 +507,368 @@ pub const FUNCTIONS: &[Function] = &[
         gives: Gives::Nothing,
         text: text("Takes the figure away.", "拿掉这个角色。"),
         changes: true,
+    },
+    Function {
+        path: "plugin.person",
+        takes: &[
+            field(
+                "graph",
+                Kind::Text,
+                "The path of a [graph](motion.md#file) in the folder of the plugin. The graph names the model.",
+                "插件文件夹里一个[动画图](motion.md#file)的路径，模型写在动画图里。",
+            ),
+            PLACE[0],
+            PLACE[1],
+            PLACE[2],
+            field(
+                "yaw",
+                Kind::Number,
+                "Where he looks, as in `plugin.view()`.",
+                "他朝哪里，和 `plugin.view()` 里的一样。",
+            ),
+            maybe(
+                "options",
+                Kind::Table,
+                "`model` is the path of another model with the same bones, instead of the one that the graph names.",
+                "`model` 是另一个骨头相同的模型的路径，用来代替动画图里写的那个。",
+            ),
+        ],
+        gives: Gives::One(
+            Kind::Object("person"),
+            text(
+                "`person.bones`, `person.names` and `person.rest` are the same as those of a [`body`](#plugin-body), and `sound:play` takes a person as its `body`. A person is always the same object, wherever a plugin gets him from: `who == enemy` compares two, and `health[who]` keeps something for him.",
+                "`person.bones`、`person.names` 和 `person.rest` 与 [`body`](#plugin-body) 的一样，`sound:play` 的 `body` 也可以是一个人。同一个人始终是同一个对象，不管从哪里拿到：可以用 `who == enemy` 比较，也可以用 `health[who]` 给他存东西。",
+            ),
+        ),
+        text: text(
+            "Puts somebody there who follows a [graph of movements](motion.md). The engine joins the movements, keeps the feet on the ground, lets people fly and get up, and draws them. A graph that is saved while the game runs is followed at once.",
+            "放一个按[动画图](motion.md)行动的人。引擎负责让动作相接、让脚踩住地面、打飞和爬起来，并把他画出来。游戏运行时保存动画图，他立刻用新的一版。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "person:set",
+        takes: &[
+            field(
+                "name",
+                Kind::Text,
+                "One of the `takes` of his graph, or `alive`.",
+                "他的动画图里 `takes` 的一个名字，或 `alive`。",
+            ),
+            field(
+                "value",
+                Kind::Anything,
+                "A number, and true or false for `alive`.",
+                "数字；`alive` 是 true 或 false。",
+            ),
+        ],
+        gives: Gives::Nothing,
+        text: text(
+            "Sets a value of his graph, such as `set(\"speed\", 3)`. After `set(\"alive\", false)`, rules that ask for `alive` do not apply any more, and he stays where he falls.",
+            "设置动画图的一个数值，例如 `set(\"speed\", 3)`。`set(\"alive\", false)` 以后，要求 `alive` 的规则不再成立，他倒下就不再起来。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "person:get",
+        takes: &[field(
+            "name",
+            Kind::Text,
+            "One of the `takes` of his graph.",
+            "他的动画图里 `takes` 的一个名字。",
+        )],
+        gives: Gives::One(Kind::Number, text("", "")),
+        text: text(
+            "Reads a value of his graph as it is now. A value with a `change` gets to what was set little by little.",
+            "读出动画图的一个数值现在是多少。写了 `change` 的数值，是逐渐变到设置的值的。",
+        ),
+        changes: false,
+    },
+    Function {
+        path: "person:face",
+        takes: &[field(
+            "yaw",
+            Kind::Number,
+            "As in `plugin.view()`: 0 looks along +Y, and to the left is more.",
+            "和 `plugin.view()` 里一样：0 朝 +Y，向左转为正。",
+        )],
+        gives: Gives::Nothing,
+        text: text(
+            "Lets him turn to a direction, as fast as `turns` in his graph allows. He does not turn while he flies.",
+            "让他转向一个方向，快慢由动画图的 `turns` 决定。被打飞时不转。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "person:send",
+        takes: &[
+            EVENT,
+            maybe(
+                "blow",
+                Kind::Table,
+                "What strikes him, see [`blow`](#blow).",
+                "打在他身上的一击，见 [`blow`](#blow)。",
+            ),
+        ],
+        gives: Gives::One(
+            Kind::Flag,
+            text(
+                "false if he has already felt a blow of this number.",
+                "这个编号的一击他已经挨过时是 false。",
+            ),
+        ),
+        text: text(
+            "Sends an event to his graph, such as `send(\"attack\")`. The rules of the graph decide what follows.",
+            "给他的动画图发一个事件，例如 `send(\"attack\")`。接下来做什么由动画图的规则决定。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "person:hold",
+        takes: &[field("seconds", Kind::Number, "", "")],
+        gives: Gives::Nothing,
+        text: text(
+            "Stops him and everything that he does for so long. Then he goes on from the same pose at the same speed. It is for the moment in which a blow lands.",
+            "让他连同正在做的一切停住这么久，然后从同样的姿势和速度接着动。用在打中的那一刻。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "person:can",
+        takes: &[EVENT],
+        gives: Gives::One(Kind::Flag, text("", "")),
+        text: text(
+            "Asks whether an event would do something right now, for example whether the next strike can follow.",
+            "问现在发一个事件会不会立刻起作用，例如能不能接下一招。",
+        ),
+        changes: false,
+    },
+    Function {
+        path: "person:state",
+        takes: &[
+            maybe(
+                "into",
+                Kind::Table,
+                "A table that is filled and given back, instead of making another one.",
+                "写进这张表并返回它，不另做一张。",
+            ),
+            maybe(
+                "layer",
+                Kind::Text,
+                "A [layer](motion.md#layers) of his graph instead of the whole body.",
+                "动画图里的一[层](motion.md#layers)，不写就是全身。",
+            ),
+        ],
+        gives: Gives::Filled(
+            &[
+                field("name", Kind::Text, "The state.", "状态的名称。"),
+                field("time", Kind::Number, "Seconds since it began.", "它开始了多少秒。"),
+                field("done", Kind::Flag, "Whether its movement is over.", "动作放完了。"),
+                field(
+                    "strikes",
+                    Kind::Flag,
+                    "Whether he can hit somebody at this moment.",
+                    "这一刻打不打得中人。",
+                ),
+                field(
+                    "flies",
+                    Kind::Flag,
+                    "Whether his body is loose: it flies, rolls or lies there.",
+                    "身体是不是松开的：在飞、在滚或躺着。",
+                ),
+            ],
+            text("nil if the layer does nothing.", "这一层没有事做时是 nil。"),
+        ),
+        text: text("Tells what he does at the moment.", "取得他现在在做什么。"),
+        changes: false,
+    },
+    Function {
+        path: "person:place",
+        takes: &[],
+        gives: Gives::Values(
+            &[
+                PLACE[0],
+                PLACE[1],
+                PLACE[2],
+                field("yaw", Kind::Number, "Where he looks.", "他朝哪里。"),
+            ],
+            text(
+                "Write `local x, y, z, yaw = who:place()`.",
+                "写成 `local x, y, z, yaw = who:place()`。",
+            ),
+        ),
+        text: text(
+            "Tells where he stands. It follows his body while he flies.",
+            "取得他站在哪里。被打飞时跟着身体走。",
+        ),
+        changes: false,
+    },
+    Function {
+        path: "person:bone",
+        takes: &[
+            field("bone", Kind::Anything, "Its name or its number.", "名称或编号。"),
+            maybe(
+                "into",
+                Kind::Table,
+                "A table that is filled and given back.",
+                "写进这张表并返回它。",
+            ),
+        ],
+        gives: Gives::Filled(&BONE_PLACE, text("", "")),
+        text: text(
+            "Tells where one of his bones is at the end of the last step.",
+            "取得他的一根骨头在上一步结束时的位置和朝向。",
+        ),
+        changes: false,
+    },
+    Function {
+        path: "person:get_pose",
+        takes: &[maybe(
+            "values",
+            Kind::Room(10),
+            "A table or an array of `ffi` that is filled and given back.",
+            "写进这张表或这个 `ffi` 数组，并返回它。",
+        )],
+        gives: Gives::One(
+            Kind::Numbers(10),
+            text(
+                "Ten for each bone, just as [`body:pose`](#body-pose) takes them.",
+                "每根骨头 10 个，和 [`body:pose`](#body-pose) 收的完全一样。",
+            ),
+        ),
+        text: text("Reads all of his bones at once.", "一次读出他的全部骨头。"),
+        changes: false,
+    },
+    Function {
+        path: "person:move",
+        takes: &[
+            PLACE[0],
+            PLACE[1],
+            PLACE[2],
+            maybe("yaw", Kind::Number, "The same as before if left out.", "不写就和原来一样。"),
+        ],
+        gives: Gives::Nothing,
+        text: text(
+            "Puts him somewhere else at once, to bring him back or to take him to another place. He begins anew, as if he had just been placed: in the state of `start`, at rest, and not in the air. What was `set` stays. Pictures show nothing in between.",
+            "直接换到一个地方，用来重生和传送。动作从头开始，和刚放下时一样：回到 `start` 的状态，站着不动，不再飞。`set` 过的留着。画面不补中间的路。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "person:remove",
+        takes: &[],
+        gives: Gives::Nothing,
+        text: text("Takes him away.", "拿掉他。"),
+        changes: true,
+    },
+    Function {
+        path: "plugin.on_hit",
+        takes: CALLED,
+        gives: Gives::Nothing,
+        text: text(
+            "Calls `f(who, other, hit)` when somebody hits somebody. `who` strikes, `other` is the person or the [`target`](#plugin-target) that is hit, and [`hit`](#hit) says how. A blow is told once for each one whom it hits, before the next `on_step`. Every plugin hears of all blows, also of those of people that other plugins have placed. The engine only tells: whether anybody is pushed, stopped or hurt is up to plugins.",
+            "有人打中别人时调用 `f(who, other, hit)`。`who` 是出手的人，`other` 是被打中的人或 [`target`](#plugin-target)，[`hit`](#hit) 写着怎样打中的。同一击打中同一个人只报一次，在下一次 `on_step` 之前。每个插件都收到所有的打击，包括别的插件放的人。引擎只报告：推不推、停不停、扣多少血由插件决定。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "plugin.target",
+        takes: &[
+            field(
+                "x",
+                Kind::Number,
+                "The lowest point of the capsule, in metres.",
+                "胶囊的最低点，米。",
+            ),
+            field("y", Kind::Number, "", ""),
+            field("z", Kind::Number, "", ""),
+            field("radius", Kind::Size, "", ""),
+            field(
+                "height",
+                Kind::Size,
+                "Of the whole capsule, which is always upright.",
+                "整个胶囊的高度。胶囊总是竖直的。",
+            ),
+        ],
+        gives: Gives::One(Kind::Object("target"), text("", "")),
+        text: text(
+            "Puts up something that people can hit, and that is not drawn. It is for whoever is no `person`, such as a hero whose bones the plugin moves.",
+            "放一个打得中的东西，不画出来。给不是 `person` 的角色用，例如由插件给出骨头的主角。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "target:move",
+        takes: &[
+            PLACE[0],
+            PLACE[1],
+            PLACE[2],
+            maybe(
+                "height",
+                Kind::Size,
+                "How high it is from now on, for example during a roll.",
+                "从现在起有多高，例如翻滚的时候。",
+            ),
+        ],
+        gives: Gives::Nothing,
+        text: text("Moves it to a place.", "移到一个位置。"),
+        changes: true,
+    },
+    Function {
+        path: "target:remove",
+        takes: &[],
+        gives: Gives::Nothing,
+        text: text("Takes it away.", "拿掉它。"),
+        changes: true,
+    },
+    Function {
+        path: "plugin.scene.people",
+        takes: &[
+            field("x", Kind::Number, "The middle of a ball, in metres.", "球心，米。"),
+            field("y", Kind::Number, "", ""),
+            field("z", Kind::Number, "", ""),
+            field("radius", Kind::Size, "", ""),
+            field(
+                "dx",
+                Kind::Number,
+                "How far the ball goes, in metres. 0, 0, 0 for one that stays where it is.",
+                "球走多远，米。不动的球写 0, 0, 0。",
+            ),
+            field("dy", Kind::Number, "", ""),
+            field("dz", Kind::Number, "", ""),
+            maybe(
+                "options",
+                Kind::Table,
+                "`except` is a person, a target or a list of them that do not count, such as the one who strikes. `into` is a list from before, which is filled again and given back.",
+                "`except` 是不算在内的人或 target，一个或一个列表，例如出手的人自己。`into` 是以前返回的列表，写进去并返回它。",
+            ),
+        ],
+        gives: Gives::List(
+            &[
+                field("who", Kind::Who, "", ""),
+                field("x", Kind::Number, "Where the ball touches him.", "碰到的位置。"),
+                field("y", Kind::Number, "", ""),
+                field("z", Kind::Number, "", ""),
+                maybe(
+                    "bone",
+                    Kind::Text,
+                    "The name of the bone that is there. A shield and a weapon have their own. nil for a target.",
+                    "碰到的骨头的名称，盾和武器有自己的骨头。target 没有。",
+                ),
+                field(
+                    "share",
+                    Kind::Number,
+                    "From 0 to 1, how much of its way the ball has gone.",
+                    "0 到 1，球走了全程的多少。",
+                ),
+            ],
+            text("Those whom it meets first come first.", "先碰到的排在前面。"),
+        ),
+        text: text(
+            "Finds everybody whom a ball touches: whom a claw or an arrow hits, or who is near. It goes by the shape of the bodies, and not by one wide cylinder around each.",
+            "找出一个球碰到的所有人：爪子或箭打中了谁，或者谁在附近。按身体的形状判断，不是每人一个大圆柱。",
+        ),
+        changes: false,
     },
     Function {
         path: "plugin.shapes",
@@ -812,6 +1206,91 @@ pub const FUNCTIONS: &[Function] = &[
 /// The tables that functions of plugins receive.
 pub const HANDED: &[Handed] = &[
     Handed {
+        name: "hit",
+        text: text("What `f` receives in `plugin.on_hit`.", "`plugin.on_hit` 的 `f` 收到的表。"),
+        fields: &[
+            field("x", Kind::Number, "Where the blow lands.", "打在哪里。"),
+            field("y", Kind::Number, "", ""),
+            field("z", Kind::Number, "", ""),
+            field(
+                "dx",
+                Kind::Number,
+                "Which way the weapon or the fist goes there, one metre long.",
+                "武器或拳头当时往哪边走，长度为 1。",
+            ),
+            field("dy", Kind::Number, "", ""),
+            field("dz", Kind::Number, "", ""),
+            field("speed", Kind::Number, "Metres a second.", "米每秒。"),
+            maybe(
+                "bone",
+                Kind::Text,
+                "The name of the bone that is hit. If it is that of a shield or of a weapon, the blow was caught. nil for a target.",
+                "被打中的骨头的名称。是盾或武器的骨头，就是被挡住了。target 没有。",
+            ),
+            field("with", Kind::Text, "The name of the bone that strikes.", "用来打的骨头的名称。"),
+            field(
+                "state",
+                Kind::Text,
+                "The state of the one who strikes, so that each strike can do its own harm.",
+                "出手的人在哪个状态，不同的招数可以给不同的伤害。",
+            ),
+            field(
+                "blow",
+                Kind::Number,
+                "The number of this blow, which `person:send` takes as it is.",
+                "这一击的编号，可以原样交给 `person:send`。",
+            ),
+        ],
+    },
+    Handed {
+        name: "blow",
+        text: text(
+            "What `person:send` takes as its second value. Everything may be left out.",
+            "`person:send` 的第二个参数，都可以不写。",
+        ),
+        fields: &[
+            maybe(
+                "dx",
+                Kind::Number,
+                "Which way it pushes him over the ground, however long that is.",
+                "沿地面往哪边推，长短没有关系。",
+            ),
+            maybe("dy", Kind::Number, "", ""),
+            maybe(
+                "push",
+                Kind::Number,
+                "How many metres. The rules of the graph say from how many on he staggers, slides or flies.",
+                "推多少米。推多远算踉跄、滑退还是打飞，写在动画图的规则里。",
+            ),
+            maybe(
+                "lift",
+                Kind::Number,
+                "How many metres higher a loose body gets than it was. `push` still says how far away it lands. Without it, the push decides how high the arc is.",
+                "松开的身体比原来高出多少米，落在多远还是由 `push` 决定。不写时，弧高由 `push` 决定。",
+            ),
+            maybe(
+                "x",
+                Kind::Number,
+                "Where it lands. A loose body spins if that is above or below its middle.",
+                "打在哪里。高于或低于身体中间时，松开的身体会转。",
+            ),
+            maybe("y", Kind::Number, "", ""),
+            maybe("z", Kind::Number, "", ""),
+            maybe(
+                "hold",
+                Kind::Number,
+                "Seconds for which he stops, as in `person:hold`.",
+                "他停住多少秒，和 `person:hold` 一样。",
+            ),
+            maybe(
+                "blow",
+                Kind::Number,
+                "The number of the blow. Only the first one with the same number counts.",
+                "这一击的编号，同一个编号只有第一次算。",
+            ),
+        ],
+    },
+    Handed {
         name: "step",
         text: text("What `f` receives in `plugin.on_step`.", "`plugin.on_step` 的 `f` 收到的表。"),
         fields: &[
@@ -994,7 +1473,11 @@ impl Function {
                     &format!("type({name}) ~= 'string' and type({name}) ~= 'table'"),
                     say!("the path of a file or a list of paths", "文件的路径，或者一串路径"),
                 ),
-                Kind::Material | Kind::Out | Kind::Object(_) => {
+                Kind::Room(_) => check(
+                    &format!("type({name}) ~= 'table' and type({name}) ~= 'cdata'"),
+                    say!("a table or an array of ffi", "一张表，或 ffi 的数组"),
+                ),
+                Kind::Material | Kind::Out | Kind::Object(_) | Kind::Who => {
                     unreachable!("{path}: {name} is of a kind that is only given")
                 }
                 Kind::Place | Kind::Texts | Kind::OneOf(_) | Kind::SomeOf(_) => {
@@ -1023,7 +1506,15 @@ impl Function {
                 line(format_args!("if id == false then error('{path}: ' .. more, 2) end"));
                 line(format_args!("return object('{kind}', id, more)"));
             }
-            Gives::One(..) => {
+            Gives::Values(fields, _) => {
+                let list: Vec<String> = fields.iter().map(|f| format!("{}_", f.name)).collect();
+                let list = list.join(", ");
+                line(format_args!("local {list} = {call}"));
+                let [first, second] = [0, 1].map(|n| format!("{}_", fields[n].name));
+                line(format_args!("if {first} == false then error('{path}: ' .. {second}, 2) end"));
+                line(format_args!("return {list}"));
+            }
+            Gives::One(..) | Gives::Filled(..) | Gives::List(..) => {
                 line(format_args!("local value, problem = {call}"));
                 line(format_args!(
                     "if value == false and problem then error('{path}: ' .. problem, 2) end"

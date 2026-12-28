@@ -20,6 +20,24 @@
 | [`plugin.body(model)`](#plugin-body) | 做一个由插件给出骨头的角色 | 是 |  |
 | [`body:pose(values[, cut])`](#body-pose) | 给出这一步结束时全部骨头的样子 | 是 |  |
 | [`body:remove()`](#body-remove) | 拿掉这个角色 | 是 |  |
+| [`plugin.person(graph, x, y, z, yaw[, options])`](#plugin-person) | 放一个按[动画图](motion | 是 |  |
+| [`person:set(name, value)`](#person-set) | 设置动画图的一个数值，例如 `set("speed", 3)` | 是 |  |
+| [`person:get(name)`](#person-get) | 读出动画图的一个数值现在是多少 |  | 是 |
+| [`person:face(yaw)`](#person-face) | 让他转向一个方向，快慢由动画图的 `turns` 决定 | 是 |  |
+| [`person:send(event[, blow])`](#person-send) | 给他的动画图发一个事件，例如 `send("attack")` | 是 |  |
+| [`person:hold(seconds)`](#person-hold) | 让他连同正在做的一切停住这么久，然后从同样的姿势和速度接着动 | 是 |  |
+| [`person:can(event)`](#person-can) | 问现在发一个事件会不会立刻起作用，例如能不能接下一招 |  | 是 |
+| [`person:state([into][, layer])`](#person-state) | 取得他现在在做什么 |  | 是 |
+| [`person:place()`](#person-place) | 取得他站在哪里 |  | 是 |
+| [`person:bone(bone[, into])`](#person-bone) | 取得他的一根骨头在上一步结束时的位置和朝向 |  | 是 |
+| [`person:get_pose([values])`](#person-get-pose) | 一次读出他的全部骨头 |  |  |
+| [`person:move(x, y, z[, yaw])`](#person-move) | 直接换到一个地方，用来重生和传送 | 是 |  |
+| [`person:remove()`](#person-remove) | 拿掉他 | 是 |  |
+| [`plugin.on_hit(f)`](#plugin-on-hit) | 有人打中别人时调用 `f(who, other, hit)` | 是 |  |
+| [`plugin.target(x, y, z, radius, height)`](#plugin-target) | 放一个打得中的东西，不画出来 | 是 |  |
+| [`target:move(x, y, z[, height])`](#target-move) | 移到一个位置 | 是 |  |
+| [`target:remove()`](#target-remove) | 拿掉它 | 是 |  |
+| [`plugin.scene.people(x, y, z, radius, dx, dy, dz[, options])`](#plugin-scene-people) | 找出一个球碰到的所有人 |  | 是 |
 | [`plugin.shapes()`](#plugin-shapes) | 用来放每次新写的三角形 | 是 |  |
 | [`shapes:triangles(vertices[, options])`](#shapes-triangles) | 给下一张画面加上三角形，按给出的顺序画 | 是 |  |
 | [`shapes:remove()`](#shapes-remove) | 连同放三角形的地方一起拿掉 | 是 |  |
@@ -43,7 +61,7 @@
 | [`plugin.callback(f)`](#plugin-callback) | 存下函数以前先包一层 |  |  |
 | [`plugin.log(text[, ...])`](#plugin-log) | 往日志里写一行 |  |  |
 | [`plugin.stopwatch()`](#plugin-stopwatch) | 读一个精细的时钟，用来量一段代码要多久 |  | 是 |
-| [`plugin.say(zh[, en][, ...])`](#plugin-say) | 按游戏的语言取一种文字 |  |  |
+| [`plugin.say(zh[, en][, ...])`](#plugin-say) | 按游戏的语言取一种文字 |  | 是 |
 | [`plugin.spaced(text)`](#plugin-spaced) | 在汉字之间加空格，给没有留字距的字库用 |  | 是 |
 
 <a id="plugin-on-step"></a>
@@ -209,6 +227,207 @@
 ## `body:remove()`
 
 拿掉这个角色。
+
+<a id="plugin-person"></a>
+## `plugin.person(graph, x, y, z, yaw[, options])`
+
+放一个按[动画图](motion.md)行动的人。引擎负责让动作相接、让脚踩住地面、打飞和爬起来，并把他画出来。游戏运行时保存动画图，他立刻用新的一版。
+
+| | | |
+|---|---|---|
+| `graph` | 文字 | 插件文件夹里一个[动画图](motion.md#file)的路径，模型写在动画图里。 |
+| `x` `y` `z` | 数字 | 米，世界坐标。 |
+| `yaw` | 数字 | 他朝哪里，和 `plugin.view()` 里的一样。 |
+| `options` | 表，可以不写 | `model` 是另一个骨头相同的模型的路径，用来代替动画图里写的那个。 |
+
+返回`person`。`person.bones`、`person.names` 和 `person.rest` 与 [`body`](#plugin-body) 的一样，`sound:play` 的 `body` 也可以是一个人。同一个人始终是同一个对象，不管从哪里拿到：可以用 `who == enemy` 比较，也可以用 `health[who]` 给他存东西。
+
+<a id="person-set"></a>
+## `person:set(name, value)`
+
+设置动画图的一个数值，例如 `set("speed", 3)`。`set("alive", false)` 以后，要求 `alive` 的规则不再成立，他倒下就不再起来。
+
+| | | |
+|---|---|---|
+| `name` | 文字 | 他的动画图里 `takes` 的一个名字，或 `alive`。 |
+| `value` |  | 数字；`alive` 是 true 或 false。 |
+
+<a id="person-get"></a>
+## `person:get(name)`
+
+读出动画图的一个数值现在是多少。写了 `change` 的数值，是逐渐变到设置的值的。
+
+| | | |
+|---|---|---|
+| `name` | 文字 | 他的动画图里 `takes` 的一个名字。 |
+
+返回数字。
+
+<a id="person-face"></a>
+## `person:face(yaw)`
+
+让他转向一个方向，快慢由动画图的 `turns` 决定。被打飞时不转。
+
+| | | |
+|---|---|---|
+| `yaw` | 数字 | 和 `plugin.view()` 里一样：0 朝 +Y，向左转为正。 |
+
+<a id="person-send"></a>
+## `person:send(event[, blow])`
+
+给他的动画图发一个事件，例如 `send("attack")`。接下来做什么由动画图的规则决定。
+
+| | | |
+|---|---|---|
+| `event` | 文字 | 他的动画图里某条规则的 `on` 写的名字。 |
+| `blow` | 表，可以不写 | 打在他身上的一击，见 [`blow`](#blow)。 |
+
+返回true 或 false。这个编号的一击他已经挨过时是 false。
+
+<a id="person-hold"></a>
+## `person:hold(seconds)`
+
+让他连同正在做的一切停住这么久，然后从同样的姿势和速度接着动。用在打中的那一刻。
+
+<a id="person-can"></a>
+## `person:can(event)`
+
+问现在发一个事件会不会立刻起作用，例如能不能接下一招。
+
+| | | |
+|---|---|---|
+| `event` | 文字 | 他的动画图里某条规则的 `on` 写的名字。 |
+
+返回true 或 false。
+
+<a id="person-state"></a>
+## `person:state([into][, layer])`
+
+取得他现在在做什么。
+
+| | | |
+|---|---|---|
+| `into` | 表，可以不写 | 写进这张表并返回它，不另做一张。 |
+| `layer` | 文字，可以不写 | 动画图里的一[层](motion.md#layers)，不写就是全身。 |
+
+返回一张表。这一层没有事做时是 nil。
+
+| | | |
+|---|---|---|
+| `name` | 文字 | 状态的名称。 |
+| `time` | 数字 | 它开始了多少秒。 |
+| `done` | true 或 false | 动作放完了。 |
+| `strikes` | true 或 false | 这一刻打不打得中人。 |
+| `flies` | true 或 false | 身体是不是松开的：在飞、在滚或躺着。 |
+
+<a id="person-place"></a>
+## `person:place()`
+
+取得他站在哪里。被打飞时跟着身体走。
+
+依次返回几个值。写成 `local x, y, z, yaw = who:place()`。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 米，世界坐标。 |
+| `yaw` | 数字 | 他朝哪里。 |
+
+<a id="person-bone"></a>
+## `person:bone(bone[, into])`
+
+取得他的一根骨头在上一步结束时的位置和朝向。
+
+| | | |
+|---|---|---|
+| `bone` |  | 名称或编号。 |
+| `into` | 表，可以不写 | 写进这张表并返回它。 |
+
+返回一张表。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 米，世界坐标。 |
+| `qx` `qy` `qz` `qw` | 数字 | 从模型静止的样子算起的朝向，和 `body:pose` 里一样。 |
+
+<a id="person-get-pose"></a>
+## `person:get_pose([values])`
+
+一次读出他的全部骨头。
+
+| | | |
+|---|---|---|
+| `values` | 一串数字，可以不写 | 写进这张表或这个 `ffi` 数组，并返回它。 |
+
+返回一串数字。每根骨头 10 个，和 [`body:pose`](#body-pose) 收的完全一样。
+
+<a id="person-move"></a>
+## `person:move(x, y, z[, yaw])`
+
+直接换到一个地方，用来重生和传送。动作从头开始，和刚放下时一样：回到 `start` 的状态，站着不动，不再飞。`set` 过的留着。画面不补中间的路。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 米，世界坐标。 |
+| `yaw` | 数字，可以不写 | 不写就和原来一样。 |
+
+<a id="person-remove"></a>
+## `person:remove()`
+
+拿掉他。
+
+<a id="plugin-on-hit"></a>
+## `plugin.on_hit(f)`
+
+有人打中别人时调用 `f(who, other, hit)`。`who` 是出手的人，`other` 是被打中的人或 [`target`](#plugin-target)，[`hit`](#hit) 写着怎样打中的。同一击打中同一个人只报一次，在下一次 `on_step` 之前。每个插件都收到所有的打击，包括别的插件放的人。引擎只报告：推不推、停不停、扣多少血由插件决定。
+
+<a id="plugin-target"></a>
+## `plugin.target(x, y, z, radius, height)`
+
+放一个打得中的东西，不画出来。给不是 `person` 的角色用，例如由插件给出骨头的主角。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 胶囊的最低点，米。 |
+| `radius` | 大于 0 的数字 |  |
+| `height` | 大于 0 的数字 | 整个胶囊的高度。胶囊总是竖直的。 |
+
+返回`target`。
+
+<a id="target-move"></a>
+## `target:move(x, y, z[, height])`
+
+移到一个位置。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 米，世界坐标。 |
+| `height` | 大于 0 的数字，可以不写 | 从现在起有多高，例如翻滚的时候。 |
+
+<a id="target-remove"></a>
+## `target:remove()`
+
+拿掉它。
+
+<a id="plugin-scene-people"></a>
+## `plugin.scene.people(x, y, z, radius, dx, dy, dz[, options])`
+
+找出一个球碰到的所有人：爪子或箭打中了谁，或者谁在附近。按身体的形状判断，不是每人一个大圆柱。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 球心，米。 |
+| `radius` | 大于 0 的数字 |  |
+| `dx` `dy` `dz` | 数字 | 球走多远，米。不动的球写 0, 0, 0。 |
+| `options` | 表，可以不写 | `except` 是不算在内的人或 target，一个或一个列表，例如出手的人自己。`into` 是以前返回的列表，写进去并返回它。 |
+
+返回一个列表，每一项是一张表。先碰到的排在前面。
+
+| | | |
+|---|---|---|
+| `who` | 人或 target |  |
+| `x` `y` `z` | 数字 | 碰到的位置。 |
+| `bone` | 文字，不一定有 | 碰到的骨头的名称，盾和武器有自己的骨头。target 没有。 |
+| `share` | 数字 | 0 到 1，球走了全程的多少。 |
 
 <a id="plugin-shapes"></a>
 ## `plugin.shapes()`
@@ -427,6 +646,35 @@
 在汉字之间加空格，给没有留字距的字库用。
 
 返回文字。
+
+<a id="hit"></a>
+## `hit`
+
+`plugin.on_hit` 的 `f` 收到的表。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 打在哪里。 |
+| `dx` `dy` `dz` | 数字 | 武器或拳头当时往哪边走，长度为 1。 |
+| `speed` | 数字 | 米每秒。 |
+| `bone` | 文字，不一定有 | 被打中的骨头的名称。是盾或武器的骨头，就是被挡住了。target 没有。 |
+| `with` | 文字 | 用来打的骨头的名称。 |
+| `state` | 文字 | 出手的人在哪个状态，不同的招数可以给不同的伤害。 |
+| `blow` | 数字 | 这一击的编号，可以原样交给 `person:send`。 |
+
+<a id="blow"></a>
+## `blow`
+
+`person:send` 的第二个参数，都可以不写。
+
+| | | |
+|---|---|---|
+| `dx` `dy` | 数字，不一定有 | 沿地面往哪边推，长短没有关系。 |
+| `push` | 数字，不一定有 | 推多少米。推多远算踉跄、滑退还是打飞，写在动画图的规则里。 |
+| `lift` | 数字，不一定有 | 松开的身体比原来高出多少米，落在多远还是由 `push` 决定。不写时，弧高由 `push` 决定。 |
+| `x` `y` `z` | 数字，不一定有 | 打在哪里。高于或低于身体中间时，松开的身体会转。 |
+| `hold` | 数字，不一定有 | 他停住多少秒，和 `person:hold` 一样。 |
+| `blow` | 数字，不一定有 | 这一击的编号，同一个编号只有第一次算。 |
 
 <a id="step"></a>
 ## `step`

@@ -5,6 +5,7 @@ use crate::{
     VoiceId, Whence,
     camera::Camera,
     effects::{Effects, Ground, Voice},
+    people::People,
     sound::Sounds,
 };
 use glam::{Affine3A, DVec3, Vec3};
@@ -64,6 +65,7 @@ pub struct World {
     models: BTreeMap<ModelId, (Owner, Model)>,
     sounds: Sounds,
     pub(crate) effects: Effects,
+    pub(crate) people: People,
     camera: Camera,
     /// Whoever gave the camera its last view.
     director: Option<Owner>,
@@ -145,9 +147,29 @@ impl World {
         let viewer = self.camera.in_step(step.saturating_sub(1)).place;
         self.effects.show.step(&Ground(&self.scene), viewer);
         self.play_effects();
-        let body = self.bodies.values().find_map(|(_, body)| body.bones().first());
-        let place = body.map(|bone| bone.place.as_dvec3());
+        // Somebody whom a plugin moves by itself comes before those who follow a graph.
+        let first = |person: bool| {
+            let mut bodies = self.bodies.iter().filter(|(id, _)| self.people.has(**id) == person);
+            bodies.find_map(|(_, (_, body))| body.bones().first())
+        };
+        let place = first(false).or_else(|| first(true)).map(|bone| bone.place.as_dvec3());
         self.camera.step(step, events, place, &self.scene);
+    }
+
+    /// After plugins were called for a step: everybody who follows a graph goes on.
+    pub(crate) fn end_step(&mut self) {
+        self.people.step(&self.scene);
+        let (bodies, mixed, step) = (&mut self.bodies, &mut self.mixed, self.step);
+        self.people.show(|id, bones, cut| {
+            let Some((_, body)) = bodies.get_mut(&id) else { return };
+            body.pose(step, bones.iter().copied(), cut);
+            *mixed = [u64::from(id.0), u64::from(cut)].into_iter().fold(*mixed, mix);
+            for bone in bones {
+                let (at, turn) = (bone.place.to_array(), bone.turn.to_array());
+                let bits = at.iter().chain(&turn).map(|value| u64::from(value.to_bits()));
+                *mixed = bits.fold(*mixed, mix);
+            }
+        });
     }
 
     /// Before the steps that belong to a picture.
@@ -215,7 +237,13 @@ impl World {
         view.iter().map(|value| value.to_bits()).fold(std::mem::take(&mut self.mixed), mix)
     }
 
+    /// A number that nothing else has, for something that lives elsewhere.
+    pub(crate) fn number(&mut self) -> u32 {
+        self.id()
+    }
+
     pub(crate) fn remove_body(&mut self, id: BodyId) -> bool {
+        self.people.remove(id);
         self.bodies.remove(&id).is_some()
     }
 
@@ -392,6 +420,7 @@ impl World {
         self.models.retain(|_, (o, _)| *o != owner);
         self.sounds.drop_owner(owner);
         self.effects.drop_owner(owner);
+        self.people.drop_owner(owner);
         for (id, _) in self.shapes.extract_if(.., |_, o| *o == owner) {
             self.scene.remove_shape(id);
         }

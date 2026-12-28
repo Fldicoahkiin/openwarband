@@ -310,16 +310,16 @@ local reserve
 local function serve(f, ...)
 	f(...)
 	while true do
-		local g, a, b = coroutine.yield(done)
-		g(a, b)
+		local g, a, b, c = coroutine.yield(done)
+		g(a, b, c)
 	end
 end
 
-local function call(f, a, b)
+local function call(f, a, b, c)
 	reserve = reserve or ffi.new("char[?]", 1048576)
 	local thread = spare or coroutine.create(serve)
 	spare = nil
-	local fine, answer = coroutine.resume(thread, f, a, b)
+	local fine, answer = coroutine.resume(thread, f, a, b, c)
 	if fine and answer == done then
 		spare = thread
 		return true
@@ -572,6 +572,7 @@ work["plugin.on_step"] = listen("step")
 work["plugin.on_frame"] = listen("frame")
 work["plugin.on_mission_start"] = listen("start")
 work["plugin.on_mission_frame"] = listen("mission_frame")
+work["plugin.on_hit"] = listen("hits")
 
 work["plugin.data"] = function(instance)
 	saved[instance.id] = saved[instance.id] or {}
@@ -717,23 +718,157 @@ local kinds = {
 		end
 		return type(v) == "number" and v - v == 0 and v > 0, wanted
 	end,
-	object = function(v) return handles[v] ~= nil, say("a body of plugin.body that has not been removed", "plugin.body 做出的、还没有移除的身体") end,
+	object = function(v) return handles[v] ~= nil and v.names ~= nil, say("a body of plugin.body or a person, that has not been removed", "plugin.body 做出的身体或一个人，还没有移除") end,
+	text = function(v) return type(v) == "string", say("a text", "一段文字") end,
+	list = function(v) return type(v) == "table" and handles[v] == nil, say("a list", "一个列表") end,
+	whom = function(v)
+		local fine = type(v) == "table"
+		if fine and handles[v] == nil then
+			for i = 1, #v do fine = fine and handles[v[i]] ~= nil end
+		end
+		return fine, say("a person, a target or a list of them", "一个人、一个 target，或者它们的列表")
+	end,
 	bone = function(v) return type(v) == "string" or type(v) == "number", say("the name or the number of a bone", "骨头的名称或编号") end,
 }
 
--- What is wrong with a table of options, or nil. A name that nobody knows is a mistake.
-local function bad_option(options, known)
+-- What is wrong with a table of options, or nil. A name that nobody knows is a mistake. `what` is how
+-- people call the table.
+local function bad_option(options, known, what)
+	what = what or "options"
 	for name, value in pairs(options) do
 		local kind = known[name]
 		if not kind then
 			local names = {}
 			for each in pairs(known) do names[#names + 1] = each end
 			sort(names)
-			return say("options.%s means nothing here; there are %s", "这里没有 options.%s，有的是 %s", tostring(name), concat(names, ", "))
+			return say("%s.%s means nothing here; there are %s", "这里没有 %s.%s，有的是 %s", what, tostring(name), concat(names, ", "))
 		end
 		local fine, wanted = kinds[kind](value)
-		if not fine then return say("options.%s has to be %s, not %s", "options.%s 要是%s，不能是%s", name, wanted, shown(value)) end
+		if not fine then return say("%s.%s has to be %s, not %s", "%s.%s 要是%s，不能是%s", what, name, wanted, shown(value)) end
 	end
+end
+
+-- People -------------------------------------------------------------------------------------------------
+
+-- Everybody who follows a graph, and every target, by number: one object each, whoever asks for it and
+-- wherever it comes from. Nothing here keeps an object that no plugin has any more.
+local everybody = { [true] = setmetatable({}, { __mode = "v" }), [false] = setmetatable({}, { __mode = "v" }) }
+
+-- Whose functions they have. They work for everybody, and go on when the plugin that made somebody ends.
+local outsider
+
+local function everyone(person, id, names, rest)
+	local made = everybody[person][id]
+	if made then return made end
+	made = {}
+	if person then
+		if not names then
+			local graph
+			graph, names, rest = raw.known_person(id)
+			if not graph then return nil end
+		end
+		made = { bones = {}, names = names, rest = rest }
+		for i, name in ipairs(names) do made.bones[name] = made.bones[name] or i end
+	end
+	setmetatable(made, outsider().methods[person and "person" or "target"])
+	handles[made], everybody[person][id] = id, made
+	return made
+end
+
+local for_a_person = { model = "text" }
+
+work["plugin.person"] = function(instance, graph, x, y, z, yaw, options)
+	local problem = options and bad_option(options, for_a_person)
+	if problem then return false, problem end
+	local model = options and options.model and path_of(instance.folder, options.model)
+	local id, names, rest = raw.person(instance.owner, path_of(instance.folder, graph), x, y, z, yaw, model)
+	if not id then return false, names end
+	return id, { names, rest }
+end
+
+work["person:set"] = function(_, handle, name, value) return raw.set(handle, name, value) end
+
+local of_a_blow = { x = "number", y = "number", z = "number", dx = "number", dy = "number", push = "number", lift = "number", hold = "number", blow = "number" }
+local nothing = {}
+
+work["person:send"] = function(_, handle, event, blow)
+	local problem = blow and bad_option(blow, of_a_blow, "blow")
+	if problem then return false, problem end
+	blow = blow or nothing
+	return raw.send(handle, event, blow.z, blow.dx or 0, blow.dy or 0, blow.push or 0, blow.lift or 0, blow.hold or 0, blow.blow)
+end
+
+work["person:state"] = function(_, handle, into, layer)
+	local name, time, done, strikes, flies = raw.state(handle, layer)
+	if name == false then return false, time end
+	if name == nil then return nil end
+	into = into or {}
+	into.name, into.time, into.done, into.strikes, into.flies = name, time, done, strikes, flies
+	return into
+end
+
+work["person:bone"] = function(_, handle, bone, into)
+	local who = everyone(true, handle)
+	local index = who and (type(bone) == "number" and who.names[bone] and bone or who.bones[bone])
+	if who and not index then return false, say("he has no bone %s; he has %s", "他没有这根骨头：%s；有的是 %s", shown(bone), concat(who.names, ", ")) end
+	local b = buffer(1, 10)
+	local fine, problem = raw.person_bones(handle, b.address, (index or 1) - 1, 1)
+	if not fine then return false, problem end
+	into = into or {}
+	local at = b.at
+	into.x, into.y, into.z, into.qx, into.qy, into.qz, into.qw = at[0], at[1], at[2], at[3], at[4], at[5], at[6]
+	return into
+end
+
+work["person:get_pose"] = function(_, handle, values)
+	local who = everyone(true, handle)
+	local bones = who and #who.names or 0
+	local count = bones * 10
+	local b = buffer(1, count)
+	local fine, problem = raw.person_bones(handle, b.address, 0, bones)
+	if not fine then return false, problem end
+	local at = b.at
+	if type(values) == "table" then
+		for i = 1, count do values[i] = at[i - 1] end
+		return values
+	end
+	values = values or new_array("double", count)
+	if not array_of(values) then return false, say("values is no array of ffi.new", "values 不是 ffi.new 做出的数组") end
+	if values.count < count then return false, say("values has room for %d numbers; %d bones take %d", "values 放得下 %d 个数，%d 根骨头要 %d 个", values.count, bones, count) end
+	local to = values.at
+	for i = 0, count - 1 do to[i] = at[i] end
+	return values
+end
+
+work["person:move"] = function(_, handle, x, y, z, yaw) return raw.move(handle, x, y, z, yaw) end
+
+local to_find_people = { except = "whom", into = "list" }
+
+work["plugin.scene.people"] = function(_, x, y, z, radius, dx, dy, dz, options)
+	local problem = options and bad_option(options, to_find_people)
+	if problem then return false, problem end
+	local found = raw.touched(x, y, z, radius, dx, dy, dz)
+	local list, except = options and options.into or {}, options and options.except
+	local count = 0
+	for i = 1, #found do
+		local one = found[i]
+		local who = everyone(one[1], one[2])
+		local spared = who == nil or who == except
+		if except and not handles[except] then
+			for k = 1, #except do spared = spared or except[k] == who end
+		end
+		if not spared then
+			count = count + 1
+			local entry = list[count]
+			if type(entry) ~= "table" then
+				entry = {}
+				list[count] = entry
+			end
+			entry.who, entry.bone, entry.x, entry.y, entry.z, entry.share = who, one[3], one[4], one[5], one[6], one[7]
+		end
+	end
+	for i = #list, count + 1, -1 do list[i] = nil end
+	return list
 end
 
 work["plugin.sound"] = function(instance, files)
@@ -823,10 +958,12 @@ end
 local function connect(instance)
 	local methods = {}
 	local function object(kind, id, more)
+		if kind == "person" or kind == "target" then return everyone(kind == "person", id, more and more[1], more and more[2]) end
 		local made = setmetatable(more or {}, methods[kind])
 		handles[made] = id
 		return made
 	end
+	instance.methods = methods
 	local plugin = instance.plugin
 	for path, maker in pairs(make) do
 		local scope = copy(maker.scope)
@@ -863,7 +1000,7 @@ function host.manifest(id, folder, owner)
 end
 
 function host.create(id, folder, owner, settings)
-	local instance = { id = id, folder = folder, owner = owner, step = {}, frame = {}, start = {}, mission_frame = {}, settings = settings }
+	local instance = { id = id, folder = folder, owner = owner, step = {}, frame = {}, start = {}, mission_frame = {}, hits = {}, settings = settings }
 	instance.life = { owner = owner, stopped = false }
 	instance.plugin = { id = id, folder = folder, settings = settings }
 	instance.env = globals(instance)
@@ -885,25 +1022,38 @@ function host.place(id, instance)
 	return before
 end
 
--- Calls everything that listens. Errors come back as a list; the others are called all the same.
-function host.run(instance, name, frame, argument)
-	in_frame = frame
-	local list = instance[name]
-	local problems
+-- Calls everything that listens. Errors are added to a list; the others are called all the same. True if
+-- there is no time for more.
+local function tell(list, problems, a, b, c)
 	for i = 1, #list do
 		local entry = list[i]
-		local ok, problem = call(entry.call, argument)
+		-- Nobody gets a table that somebody else has changed.
+		local ok, problem = call(entry.call, a, b, c and copy(c))
 		if ok then
 			entry.errors = 0
 		else
 			entry.errors = entry.errors + 1
 			problem.errors = entry.errors
-			problems = problems or {}
 			problems[#problems + 1] = problem
-			if raw.late() then break end
+			if raw.late() then return true end
 		end
 	end
-	return problems
+end
+
+function host.run(instance, name, frame, argument)
+	in_frame = frame
+	local problems = {}
+	if name == "hits" then
+		for i = 1, #argument do
+			local hit = argument[i]
+			local who, other = everyone(true, hit.who), everyone(hit.person, hit.other)
+			-- Somebody may have been taken away a moment ago.
+			if who and other and tell(instance.hits, problems, who, other, hit.hit) then break end
+		end
+	else
+		tell(instance[name], problems, argument)
+	end
+	if #problems > 0 then return problems end
 end
 
 -- `plugin.on_load` and `plugin.on_setting`.
@@ -917,20 +1067,50 @@ end
 
 -- Somebody who is no plugin has the functions of the list too, and owns nothing.
 local outside
-
--- Calls a function with a list of values, the last of which may be left out.
-function host.ask(path, values)
+outsider = function()
 	if not outside then
-		outside = { id = "", folder = "", owner = 0, step = {}, frame = {}, start = {}, mission_frame = {}, settings = {}, plugin = {} }
+		outside = { id = "", folder = "", owner = 0, step = {}, frame = {}, start = {}, mission_frame = {}, hits = {}, settings = {}, plugin = {} }
 		connect(outside)
 	end
-	local f = outside
-	for step in string.gmatch(path, "[%w_]+") do f = f[step] end
+	return outside
+end
+
+-- An answer without objects: people and targets are told by number.
+local function plain(value)
+	if type(value) ~= "table" then return value end
+	local id = handles[value]
+	if id then return { id = id, graph = value.names and raw.known_person(id) or nil } end
+	local out = {}
+	for key, item in pairs(value) do out[key] = plain(item) end
+	return out
+end
+
+-- Calls a function with a list of values, the last of which may be left out. The first one is the number
+-- of the person for a function of a person. `names` are those of the values of a function that gives
+-- several.
+function host.ask(path, values, names)
+	local f = outsider()
+	local method = match(path, "^person:(.+)$")
+	if method then
+		local who = everyone(true, values[1])
+		if not who then return nil, say("there is nobody with the number %s; he may have been removed", "没有编号是 %s 的人，他可能已经移除", tostring(values[1])) end
+		f, values[1] = f.methods.person.__index[method], who
+	else
+		for step in string.gmatch(path, "[%w_]+") do f = f[step] end
+	end
 	in_frame = false
 	local answer
-	local ok, problem = call(function() answer = f(unpack(values, 1, values.count)) end)
+	local ok, problem = call(function()
+		if not names then
+			answer = f(unpack(values, 1, values.count))
+			return
+		end
+		local several = { f(unpack(values, 1, values.count)) }
+		answer = {}
+		for i, name in ipairs(names) do answer[name] = several[i] end
+	end)
 	if not ok then return nil, tostring(problem.text) end
-	return answer
+	return plain(answer)
 end
 
 -- Saved games -------------------------------------------------------------------------------------------

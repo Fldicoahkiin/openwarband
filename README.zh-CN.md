@@ -44,7 +44,7 @@ WSE3 需要你自己拥有的游戏，从里面读取模型、贴图、场景和
 - 脚本能摆放每一根骨头，每秒 60 次。同样的输入在每秒 15、60、144 张画面下，得到的骨头逐位相同
 - 一个[文字文件](docs/zh-CN/motion.md)写明角色怎样动。任意两个动作相接都不跳，脚落在哪里就留在哪里
 - 人会踉跄、滑退、被打飞撞墙，再从躺着的姿势爬起来。有一个程序不开窗口就能[拍下来](docs/zh-CN/motion-tutorial.md)
-- [ ] 插件用这些文件控制角色，保存文件就重新读取
+- [插件](docs/zh-CN/script.md#people)放出按这些文件行动的人，指挥他们，并得知谁打中了谁。保存文件就重新读取
 - [ ] 游戏运行时改骨架：断肢、抓住敌人、把一段身体交给物理
 - [ ] 头发、裙摆和披风会摆动，MMD 模型带着它们跳舞
 
@@ -100,7 +100,7 @@ WSE3 需要你自己拥有的游戏，从里面读取模型、贴图、场景和
 cargo run --release --bin wse3-window -- examples/plugins/blockman
 ```
 
-W A S D 走，空格跳。点一下窗口，鼠标归游戏；按 Esc 还回来，再按一次关闭窗口。有自己的游戏时，可以走进它的场景：
+W A S D 走，空格跳。点一下窗口，鼠标归游戏；按 Esc 还回来，再按一次关闭窗口。`examples/plugins/brawl` 是一场打斗：五个拿棍的人朝你走来，鼠标左键打。有自己的游戏时，可以走进它的场景：
 
 ```sh
 cargo run --release --bin wse3-window -- examples/plugins/blockman --game "C:/Games/MountBlade Warband" --scene scn_town_1_tavern

@@ -9,6 +9,7 @@ A plugin is a folder with Lua files. The engine calls it 60 times a second to de
 - [Steps and pictures](#steps)
 - [Keys, mouse and gamepad](#events)
 - [Figures](#model)
+- [People](#people)
 - [Between two steps](#between)
 - [Ground and walls](#scene)
 - [Camera](#camera)
@@ -188,6 +189,54 @@ A model can also be a table:
 Three corners make a triangle, counter-clockwise seen from the front. Bodies made from the same table share it.
 
 `plugin.scene.add_model(path, x, y, z, yaw)` puts up a model that stands still. It is only drawn. What stops people is added with [`add_shape`](#scene).
+
+<a id="people"></a>
+## People
+
+`plugin.body` shows a figure whose bones the plugin gives in every step. `plugin.person` puts somebody there who moves by himself, as a [graph of movements](motion.md) says: the plugin only tells him where to go and what happens to him.
+
+```lua
+local man = plugin.person("man.lua", 0, 6, 0, math.pi)     -- the graph, where he stands and where he looks
+local hero = plugin.target(0, 0, 0, 0.35, 1.8)              -- something else that he can hit
+
+plugin.on_step(function(step)
+	local x, y, z, yaw = man:place()
+	local far = math.sqrt(x * x + y * y)
+	man:face(math.atan2(x, -y))
+	man:set("speed", far > 1.8 and 1.4 or 0)
+	if far < 1.9 and man:can("attack") then man:send("attack") end
+end)
+
+plugin.on_hit(function(who, other, hit)
+	if other == hero then plugin.log("hit with %s at %.1f m/s", hit.with, hit.speed) end
+end)
+```
+
+[`examples/plugins/brawl`](../examples/plugins/brawl/main.lua) is a whole fight in 150 lines, with a man that you play. It needs no files of the game.
+
+**What he does** is up to the graph. `person:set` changes the values that it takes, such as `speed`, and `person:send` sends the events that its rules wait for. `person:state` tells what he does at the moment, and `person:can` whether an event would do something now, for example whether the next strike can follow.
+
+**A blow** is an event with more to say:
+
+```lua
+who:send("struck", {
+	x = hit.x, y = hit.y, z = hit.z,   -- where it lands
+	dx = 0, dy = 1,                    -- which way it pushes
+	push = 7, lift = 1,                -- metres over the ground, metres up
+	hold = 0.05,                       -- seconds for which he stops
+	blow = hit.blow,                   -- the same number is felt only once
+})
+```
+
+**Who hits whom** is what the engine finds out, from the shape of the weapon and of the bodies. `plugin.on_hit` hears of it before the next `on_step`. What comes of a blow, such as a push, a stop or harm, is up to the plugin. If `hit.bone` is that of a shield or a weapon, the blow was caught.
+
+**Whom something hits** that is no person, such as the claws of a hero whose bones the plugin gives, tells `plugin.scene.people`: a ball that goes along a line, and everybody whom it touches. `plugin.target` is the other way round: it lets people hit that hero.
+
+- A person is always the same object, whether it comes from `plugin.person`, `on_hit` or `scene.people`, and in every plugin. `==` compares two, and a table can have something for each: `health[who] = 100`.
+- People of all plugins are in the same world and can hit each other. Those of a plugin go when it is loaded again.
+- `man:place()` gives four numbers, and `state`, `bone`, `get_pose` and `scene.people` fill a table that they are given. With hundreds of people that leaves no garbage behind.
+- Saving the graph while the game runs changes everybody who follows it, and the plugin goes on. Saving the model loads the plugin again.
+- [ ] People make room for each other and for targets when they walk.
 
 <a id="between"></a>
 ## Between two steps
@@ -497,7 +546,7 @@ mlua, luajit-src, LuaJIT, winit and gilrs may be used in any program; their lice
 <a id="next"></a>
 ## What comes next
 
-- [ ] Plugins make people who act on their own, and command them.
+- [ ] People find their own way and choose what to do, and plugins command them.
 - [ ] Plugins open menus and draw on the screen.
 - [ ] Plugins are written in other languages too, as WebAssembly or native libraries, with the same functions.
 - [ ] Gamepads of the usual makers have been tried. Their buttons and sticks arrive as [events](#events).

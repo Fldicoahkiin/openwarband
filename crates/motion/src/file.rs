@@ -33,6 +33,13 @@ impl GraphFile {
         Ok(Self { path: path.to_owned(), name: name.to_owned(), figure, graph, seen, text })
     }
 
+    /// The model that the graph in a file names. `name` is what people call the file.
+    pub fn model(path: &Path, name: &str) -> Result<Option<String>> {
+        let text = read(path)?;
+        let model = Graph::model(&String::from_utf8_lossy(&text));
+        model.map_err(|problem| Error::Graph(vec![problem.in_file(name.to_owned())]))
+    }
+
     /// The last version without a mistake.
     pub fn graph(&self) -> &Arc<Graph> {
         &self.graph

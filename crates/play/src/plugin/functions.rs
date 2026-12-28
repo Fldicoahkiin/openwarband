@@ -9,6 +9,7 @@ use crate::{
     Playing, ShapeId, SoundId, View, VoiceId, Walker, Whence, World,
     body::{NUMBERS, read_bones},
     effects::Readers,
+    people::{self, Origin},
     sound::MOST_FILES,
     world::Owner,
 };
@@ -23,6 +24,7 @@ use std::{
     time::SystemTime,
 };
 use wse3_effects::EffectId;
+use wse3_motion::{Person, Target, Told};
 use wse3_words::{Words, say};
 
 /// The bones in a model file: their names, and where they start at rest.
@@ -66,6 +68,87 @@ impl Shared {
         let folder = |owner| self.sources.get(&owner).map(|source| source.folder.clone());
         self.world.effects.refresh(folder, readers)
     }
+}
+
+impl Shared {
+    /// What a model file is drawn as. Bodies of one model share it. `known` are its bones, if somebody
+    /// has read them already and nobody else can.
+    fn figure_of(
+        &mut self,
+        owner: Owner,
+        place: PathBuf,
+        shown: &str,
+        known: Option<Skeleton>,
+    ) -> std::result::Result<u32, String> {
+        let same = |(_, o, f): &(u32, Owner, &std::sync::Arc<Figure>)| {
+            *o == owner && f.file.as_ref() == Some(&place)
+        };
+        if let Some((id, ..)) = self.world.figures().find(same) {
+            return Ok(id);
+        }
+        let bones = match (&self.models, known) {
+            (Some(models), _) => models(&place).map_err(|why| format!("{shown}: {why}"))?,
+            (None, Some(known)) => known,
+            (None, None) => {
+                let why = say!(
+                    "this program cannot read model files; pass a table with bones and parts",
+                    "这个程序不能读模型文件，请传一张写明骨头和部件的表"
+                );
+                return Err(why.to_string());
+            }
+        };
+        let (names, rest) = bones.into_iter().unzip();
+        let figure = Figure { names, rest, parts: vec![], file: Some(place) };
+        Ok(self.world.add_figure(owner, figure))
+    }
+
+    /// The number of a figure, the names of its bones and where they start at rest, as a script gets
+    /// them.
+    fn bones_of(&self, id: u32) -> (u32, Vec<String>, Vec<[f32; 3]>) {
+        let figure = self.world.figures().find(|(known, ..)| *known == id);
+        let figure = figure.map(|(.., figure)| figure.clone()).unwrap_or_default();
+        (id, figure.names.clone(), figure.rest.iter().map(Vec3::to_array).collect())
+    }
+
+    /// Reads graphs of movements again that have changed. The answers are the mistakes in them, with
+    /// whose they are.
+    pub fn refresh_graphs(&mut self) -> Vec<(Owner, wse3_motion::Error)> {
+        self.world.people.refresh()
+    }
+}
+
+/// Somebody who is asked for has been removed.
+fn nobody(lua: &Lua) -> Result<MultiValue> {
+    no(lua, say!("this person has been removed", "这个人已经移除"))
+}
+
+/// Why a name cannot be used, with those that can.
+fn unknown(what: Words, name: &str, known: &[&str]) -> Words {
+    let known = known.iter().map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(", ");
+    if known.is_empty() {
+        return say!(
+            "his graph has no {what} called \"{name}\", and no other",
+            "他的动画图里没有叫 \"{name}\" 的{what}，一个也没有",
+            what = what
+        );
+    }
+    say!(
+        "his graph has no {what} called \"{name}\"; it has {known}",
+        "他的动画图里没有叫 \"{name}\" 的{what}，有的是 {known}",
+        what = what
+    )
+}
+
+/// The same for a value of somebody's graph, and for an event.
+fn no_value(person: &Person, name: &str) -> Words {
+    let mut known: Vec<&str> = person.graph().takes.iter().map(|take| take.name.as_str()).collect();
+    known.push("alive");
+    unknown(say!("value", "数值"), name, &known)
+}
+
+fn no_event(person: &Person, name: &str) -> Option<Words> {
+    let known = person.graph().events();
+    (!known.contains(&name)).then(|| unknown(say!("event", "事件"), name, &known))
 }
 
 /// Where the files of one loading come from, and which of them it has read.
@@ -445,31 +528,10 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             Err(why) => return no(lua, why),
         };
         source.watch(place.clone());
-        // Bodies of one model share it.
-        let known = s
-            .world
-            .figures()
-            .find(|(_, o, f)| *o == Owner(owner) && f.file.as_ref() == Some(&place));
-        if let Some((id, _, figure)) = known {
-            let places: Vec<_> = figure.rest.iter().map(Vec3::to_array).collect();
-            return (id, figure.names.clone(), places).into_lua_multi(lua);
-        }
-        let Some(models) = &s.models else {
-            let why = say!(
-                "this program cannot read model files; pass a table with bones and parts",
-                "这个程序不能读模型文件，请传一张写明骨头和部件的表"
-            );
-            return no(lua, why);
-        };
-        match models(&place) {
-            Ok(bones) => {
-                let (names, rest): (Vec<_>, Vec<_>) = bones.into_iter().unzip();
-                let places: Vec<_> = rest.iter().map(Vec3::to_array).collect();
-                let file = Some(place);
-                let figure = Figure { names: names.clone(), rest, parts: vec![], file };
-                (s.world.add_figure(Owner(owner), figure), names, places).into_lua_multi(lua)
-            }
-            Err(why) => no(lua, format!("{}: {why}", texts::start(&path, LONGEST_NAME))),
+        let shown = texts::start(&path, LONGEST_NAME);
+        match s.figure_of(Owner(owner), place, &shown, None) {
+            Ok(id) => s.bones_of(id).into_lua_multi(lua),
+            Err(why) => no(lua, why),
         }
     });
     function!("body", |lua, s, owner: u32, figure: u32| {
@@ -521,6 +583,247 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     function!("body:remove", |_lua, s, _owner: u32, id: u32| {
         s.world.remove_body(BodyId(id));
         Ok(())
+    });
+
+    // People who follow graphs.
+    function!("person", |lua,
+                         s,
+                         owner: u32,
+                         graph: LuaString,
+                         x: f64,
+                         y: f64,
+                         z: f64,
+                         yaw: f64,
+                         model: Option<LuaString>| {
+        let s = &mut *s;
+        let owner = Owner(owner);
+        let Some(source) = s.sources.get_mut(&owner) else {
+            return no(lua, gone());
+        };
+        let graph = match texts::path(&graph) {
+            Ok(graph) => graph,
+            Err(why) => return no(lua, why),
+        };
+        let model = match model.as_ref().map(texts::path).transpose() {
+            Ok(model) => model,
+            Err(why) => return no(lua, why),
+        };
+        let folder = source.folder.clone();
+        let from = Origin { owner, folder: &folder, graph: &graph, model: model.as_deref() };
+        let made = match s.world.people.read(&from) {
+            Ok(made) => made,
+            Err((why, places)) => {
+                // The plugin loads again when one of them has been put right.
+                places.into_iter().for_each(|place| source.watch(place));
+                return no(lua, why);
+            }
+        };
+        source.watch(made.model.clone());
+        let shown = made.model.strip_prefix(&folder).unwrap_or(&made.model).display().to_string();
+        let known = people::skeleton(&made.figure);
+        let figure = match s.figure_of(owner, made.model.clone(), &shown, Some(known)) {
+            Ok(figure) => figure,
+            Err(why) => return no(lua, why),
+        };
+        let (_, names, rest) = s.bones_of(figure);
+        let body = s.world.add_body(owner, figure).expect("the figure is there");
+        match s.world.people.add(&from, made, body, &names, (DVec3::new(x, y, z), yaw)) {
+            Ok(()) => (body.0, names, rest).into_lua_multi(lua),
+            Err(why) => {
+                s.world.remove_body(body);
+                no(lua, why)
+            }
+        }
+    });
+    // Everything about somebody whose number comes from elsewhere.
+    function!("known_person", |lua, s, id: u32| {
+        let Some(graph) = s.world.people.graph_of(BodyId(id)) else {
+            return ().into_lua_multi(lua);
+        };
+        let body = s.world.body(BodyId(id)).expect("everybody has a body");
+        let rest: Vec<[f32; 3]> = body.figure.rest.iter().map(Vec3::to_array).collect();
+        (graph, body.figure.names.clone(), rest).into_lua_multi(lua)
+    });
+    function!("set", |lua, s, id: u32, name: LuaString, value: Value| {
+        let Some(person) = s.world.people.person_mut(BodyId(id)) else { return nobody(lua) };
+        let name = texts::start(&name, LONGEST_NAME);
+        let number = match value {
+            Value::Boolean(alive) if name == "alive" => {
+                person.alive = alive;
+                return true.into_lua_multi(lua);
+            }
+            _ if name == "alive" => {
+                return no(lua, say!("alive is true or false", "alive 只能是 true 或 false"));
+            }
+            Value::Number(number) => number,
+            Value::Integer(number) => number as f64,
+            _ => return no(lua, say!("{name} takes a number", "{name} 要数字")),
+        };
+        match person.set(&name, number as f32) {
+            true => true.into_lua_multi(lua),
+            false => no(lua, no_value(person, &name)),
+        }
+    });
+    function!("person:get", |lua, s, _owner: u32, id: u32, name: LuaString| {
+        let Some(person) = s.world.people.person(BodyId(id)) else { return nobody(lua) };
+        let name = texts::start(&name, LONGEST_NAME);
+        match person.get(&name) {
+            Some(value) => value.into_lua_multi(lua),
+            None => no(lua, no_value(person, &name)),
+        }
+    });
+    function!("person:face", |lua, s, _owner: u32, id: u32, yaw: f64| {
+        let Some(person) = s.world.people.person_mut(BodyId(id)) else { return nobody(lua) };
+        person.facing = Some(wse3_motion::wrap(yaw as f32));
+        ().into_lua_multi(lua)
+    });
+    function!("send", |lua,
+                       s,
+                       id: u32,
+                       event: LuaString,
+                       z: Option<f64>,
+                       dx: f64,
+                       dy: f64,
+                       push: f64,
+                       lift: f64,
+                       hold: f64,
+                       blow: Option<f64>| {
+        let Some(person) = s.world.people.person_mut(BodyId(id)) else { return nobody(lua) };
+        let event = texts::start(&event, LONGEST_NAME);
+        if let Some(why) = no_event(person, &event) {
+            return no(lua, why);
+        }
+        let told = Told {
+            dx: dx as f32,
+            dy: dy as f32,
+            push: push as f32,
+            lift: lift as f32,
+            height: z.map_or(0.0, |z| z as f32 - person.root.at.z),
+            blow: blow.map(f64::to_bits),
+        };
+        let felt = person.send(&event, told);
+        if felt && hold > 0.0 {
+            person.hold(hold as f32);
+        }
+        felt.into_lua_multi(lua)
+    });
+    function!("person:hold", |lua, s, _owner: u32, id: u32, seconds: f64| {
+        let Some(person) = s.world.people.person_mut(BodyId(id)) else { return nobody(lua) };
+        person.hold(seconds as f32);
+        ().into_lua_multi(lua)
+    });
+    function!("person:can", |lua, s, _owner: u32, id: u32, event: LuaString| {
+        let Some(person) = s.world.people.person(BodyId(id)) else { return nobody(lua) };
+        let event = texts::start(&event, LONGEST_NAME);
+        match no_event(person, &event) {
+            Some(why) => no(lua, why),
+            None => person.can(&event).into_lua_multi(lua),
+        }
+    });
+    function!("state", |lua, s, id: u32, layer: Option<LuaString>| {
+        let Some(person) = s.world.people.person(BodyId(id)) else { return nobody(lua) };
+        let name = layer.map(|name| texts::start(&name, LONGEST_NAME));
+        let layer = name.as_ref().map(|name| (person.graph().layer(name), name));
+        if let Some((None, name)) = layer {
+            let layers = &person.graph().layers;
+            let known: Vec<&str> = layers.iter().map(|layer| layer.name.as_str()).collect();
+            return no(lua, unknown(say!("layer", "层"), name, &known));
+        }
+        match person.doing(layer.and_then(|(layer, _)| layer)) {
+            Some(now) => {
+                (now.state, now.time, now.done, now.strikes, now.loose).into_lua_multi(lua)
+            }
+            None => ().into_lua_multi(lua),
+        }
+    });
+    function!("person:place", |lua, s, _owner: u32, id: u32| {
+        let Some(person) = s.world.people.person(BodyId(id)) else { return nobody(lua) };
+        let at = person.root.at;
+        (at.x, at.y, at.z, person.root.yaw()).into_lua_multi(lua)
+    });
+    function!("person_bones", |lua, s, id: u32, at: f64, first: usize, count: usize| {
+        let s = &mut *s;
+        if !s.world.people.has(BodyId(id)) {
+            return nobody(lua);
+        }
+        s.bones.clear();
+        s.world.people.bones(BodyId(id), &mut s.bones);
+        let address = at as usize as *mut f64;
+        // SAFETY: `prelude.lua` passes the address of ten doubles for each of these bones, in a buffer
+        // that it keeps.
+        let out = unsafe { std::slice::from_raw_parts_mut(address, count * NUMBERS) };
+        let out = out.as_chunks_mut::<NUMBERS>().0;
+        for (out, bone) in out.iter_mut().zip(s.bones.iter().skip(first)) {
+            let (at, turn) = (bone.place.to_array(), bone.turn.to_array());
+            let values = at.into_iter().chain(turn).chain(bone.size.to_array());
+            out.iter_mut().zip(values).for_each(|(out, value)| *out = value.into());
+        }
+        true.into_lua_multi(lua)
+    });
+    function!("move", |lua, s, id: u32, x: f64, y: f64, z: f64, yaw: Option<f64>| {
+        let Some(person) = s.world.people.person_mut(BodyId(id)) else { return nobody(lua) };
+        let yaw = yaw.map_or(person.root.yaw(), |yaw| yaw as f32);
+        person.begin_anew(DVec3::new(x, y, z).as_vec3(), yaw);
+        true.into_lua_multi(lua)
+    });
+    function!("person:remove", |_lua, s, _owner: u32, id: u32| {
+        s.world.remove_body(BodyId(id));
+        Ok(())
+    });
+    function!("plugin.target", |lua,
+                                s,
+                                owner: u32,
+                                x: f64,
+                                y: f64,
+                                z: f64,
+                                radius: f64,
+                                height: f64| {
+        let number = s.world.number();
+        let at = DVec3::new(x, y, z).as_vec3();
+        let target = Target { at, radius: radius as f32, height: height as f32 };
+        match s.world.people.add_target(Owner(owner), number, target) {
+            Ok(()) => number.into_lua_multi(lua),
+            Err(why) => no(lua, why),
+        }
+    });
+    function!("target:move", |lua,
+                              s,
+                              _owner: u32,
+                              id: u32,
+                              x: f64,
+                              y: f64,
+                              z: f64,
+                              height: Option<f64>| {
+        let Some(target) = s.world.people.target_mut(id) else {
+            return no(lua, say!("this target has been removed", "这个 target 已经移除"));
+        };
+        target.at = DVec3::new(x, y, z).as_vec3();
+        target.height = height.map_or(target.height, |height| height as f32);
+        ().into_lua_multi(lua)
+    });
+    function!("target:remove", |_lua, s, _owner: u32, id: u32| {
+        s.world.people.remove_target(id);
+        Ok(())
+    });
+    function!("touched", |lua,
+                          s,
+                          x: f64,
+                          y: f64,
+                          z: f64,
+                          radius: f64,
+                          dx: f64,
+                          dy: f64,
+                          dz: f64| {
+        let (start, way) = (DVec3::new(x, y, z), DVec3::new(dx, dy, dz));
+        let touched = s.world.people.touched(start, radius, way);
+        let list = lua.create_table_with_capacity(touched.len(), 0)?;
+        for met in touched {
+            let (person, id) = met.who.number();
+            let at = met.at;
+            let one = (person, id, met.bone, at.x, at.y, at.z, met.share).into_lua_multi(lua)?;
+            list.raw_push(lua.create_sequence_from(one)?)?;
+        }
+        list.into_lua_multi(lua)
     });
 
     // Triangles that are only drawn, and the camera.

@@ -9,6 +9,7 @@
 - [步和帧](#steps)
 - [键盘、鼠标和手柄](#events)
 - [角色](#model)
+- [人](#people)
 - [两步之间](#between)
 - [地面和墙](#scene)
 - [镜头](#camera)
@@ -188,6 +189,54 @@ body:remove()
 三个角一个三角形，从正面看是逆时针。用同一张表做出的角色共用一份模型。
 
 `plugin.scene.add_model(path, x, y, z, yaw)` 放一个不动的模型。它只管画；要挡路，另外用 [`add_shape`](#scene)。
+
+<a id="people"></a>
+## 人
+
+`plugin.body` 显示一个由插件每一步给出全部骨头的角色。`plugin.person` 放一个自己会动的人，怎样动写在[动画图](motion.md)里：插件只说他往哪里走、他身上发生了什么。
+
+```lua
+local man = plugin.person("man.lua", 0, 6, 0, math.pi)     -- 动画图，站在哪里，朝哪里
+local hero = plugin.target(0, 0, 0, 0.35, 1.8)              -- 他打得中的另一个东西
+
+plugin.on_step(function(step)
+	local x, y, z, yaw = man:place()
+	local far = math.sqrt(x * x + y * y)
+	man:face(math.atan2(x, -y))
+	man:set("speed", far > 1.8 and 1.4 or 0)
+	if far < 1.9 and man:can("attack") then man:send("attack") end
+end)
+
+plugin.on_hit(function(who, other, hit)
+	if other == hero then plugin.log("用 %s 打中，每秒 %.1f 米", hit.with, hit.speed) end
+end)
+```
+
+[`examples/plugins/brawl`](../../examples/plugins/brawl/main.lua) 是一场完整的打斗，150 行，其中一个人由你来玩，不需要任何游戏文件。
+
+**他做什么** 由动画图决定。`person:set` 改变动画图要的数值，例如 `speed`；`person:send` 发出规则在等的事件。`person:state` 说他现在在做什么；`person:can` 说现在发一个事件会不会起作用，例如能不能接下一招。
+
+**一次打击** 是一个带着更多内容的事件：
+
+```lua
+who:send("struck", {
+	x = hit.x, y = hit.y, z = hit.z,   -- 打在哪里
+	dx = 0, dy = 1,                    -- 往哪边推
+	push = 7, lift = 1,                -- 沿地面多少米，往上多少米
+	hold = 0.05,                       -- 停住多少秒
+	blow = hit.blow,                   -- 同一个编号只挨一次
+})
+```
+
+**谁打中了谁** 由引擎按武器和身体的形状算出来，在下一次 `on_step` 之前告诉 `plugin.on_hit`。打中以后推不推、停不停、扣多少血，由插件决定。`hit.bone` 是盾或武器的骨头时，说明被挡住了。
+
+**不是人的东西打中了谁**，例如由插件给出骨头的主角的爪子，用 `plugin.scene.people` 问：一个球沿直线走过去，碰到了哪些人。`plugin.target` 反过来，让人打得中这个主角。
+
+- 同一个人始终是同一个对象，不管来自 `plugin.person`、`on_hit` 还是 `scene.people`，在每个插件里都一样。可以用 `==` 比较，也可以在表里给每个人存东西：`health[who] = 100`。
+- 所有插件的人都在同一个世界里，能互相打中。插件重新加载时，它的人一起拿掉。
+- `man:place()` 返回四个数，`state`、`bone`、`get_pose` 和 `scene.people` 能写进给它们的表。有几百个人时，这样不会留下垃圾。
+- 游戏运行时保存动画图，用它的人都换成新的一版，插件接着运行。保存模型会重新加载插件。
+- [ ] 走路的人互相让开，也让开 target。
 
 <a id="between"></a>
 ## 两步之间
@@ -498,7 +547,7 @@ mlua、luajit-src、LuaJIT、winit 和 gilrs 可以用在任何程序里，许�
 <a id="next"></a>
 ## 接下来
 
-- [ ] 插件能放出自己行动的人，并指挥他们。
+- [ ] 人自己找路、自己决定做什么，插件指挥他们。
 - [ ] 插件能打开菜单，在屏幕上画东西。
 - [ ] 插件也能用别的语言写，做成 WebAssembly 或动态库，能用的函数一样。
 - [ ] 常见牌子的手柄都试过。按键和摇杆作为[事件](#events)送来。

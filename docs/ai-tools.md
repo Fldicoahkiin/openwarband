@@ -199,7 +199,7 @@ Gives a table.
 <a id="call"></a>
 ## `call([function][, arguments])`
 
-Calls a function that plugins have. Those can be called that only look at the game, and take and give nothing but numbers, texts and flags, see [all functions](script-api.md).
+Calls a function that plugins have. Those can be called that only look at the game, and take and give nothing but numbers, texts and flags, see [all functions](script-api.md). `plugin.scene.people` gives the `id` of everybody it finds, and functions such as `person:state` take it as `person`.
 
 | | | |
 |---|---|---|

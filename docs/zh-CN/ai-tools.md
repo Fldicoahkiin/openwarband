@@ -199,7 +199,7 @@
 <a id="call"></a>
 ## `call([function][, arguments])`
 
-调用插件能用的函数。只看不改、只收发数字、文字和真假的函数都能调用，见[全部函数](script-api.md)。
+调用插件能用的函数。只看不改、只收发数字、文字和真假的函数都能调用，见[全部函数](script-api.md)。`plugin.scene.people` 给出找到的每个人的 `id`，`person:state` 这样的函数把它当作 `person` 来收。
 
 | | | |
 |---|---|---|

@@ -57,9 +57,24 @@ pub struct Scene {
     shapes: BTreeMap<ShapeId, Solid>,
     next: u32,
     materials: Vec<String>,
+    changes: u64,
 }
 
 impl Scene {
+    /// Another number as soon as a shape has come or gone.
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
+    pub fn has_shape(&self, id: ShapeId) -> bool {
+        self.shapes.contains_key(&id)
+    }
+
+    /// The corners of all triangles of every shape.
+    pub fn shapes(&self) -> impl Iterator<Item = (ShapeId, &[[Vec3; 3]])> {
+        self.shapes.iter().map(|(id, solid)| (*id, solid.corners()))
+    }
+
     /// Three corners make a triangle. Both of its sides count.
     pub fn add_shape(&mut self, corners: &[Vec3], material: &str) -> ShapeId {
         let material = self.material_id(material);
@@ -75,11 +90,13 @@ impl Scene {
     fn add(&mut self, corners: &[Vec3], materials: &[u32]) -> ShapeId {
         let id = ShapeId(self.next);
         self.next += 1;
+        self.changes += 1;
         self.shapes.insert(id, Solid::new(corners, materials));
         id
     }
 
     pub fn remove_shape(&mut self, id: ShapeId) -> bool {
+        self.changes += 1;
         self.shapes.remove(&id).is_some()
     }
 

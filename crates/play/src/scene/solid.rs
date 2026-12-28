@@ -166,6 +166,10 @@ impl Solid {
         Self { nodes, corners, materials, floor }
     }
 
+    pub fn corners(&self) -> &[[Vec3; 3]] {
+        &self.corners
+    }
+
     pub fn triangles(&self) -> usize {
         self.corners.len()
     }

@@ -11,6 +11,7 @@ mod drawing;
 mod effects;
 mod input;
 mod looks;
+mod people;
 mod play;
 mod plugin;
 mod scene;

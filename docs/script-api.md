@@ -20,6 +20,24 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`plugin.body(model)`](#plugin-body) | Makes a figure whose bones the plugin moves | yes |  |
 | [`body:pose(values[, cut])`](#body-pose) | Says where all bones are at the end of this step | yes |  |
 | [`body:remove()`](#body-remove) | Takes the figure away | yes |  |
+| [`plugin.person(graph, x, y, z, yaw[, options])`](#plugin-person) | Puts somebody there who follows a [graph of movements](motion | yes |  |
+| [`person:set(name, value)`](#person-set) | Sets a value of his graph, such as `set("speed", 3)` | yes |  |
+| [`person:get(name)`](#person-get) | Reads a value of his graph as it is now |  | yes |
+| [`person:face(yaw)`](#person-face) | Lets him turn to a direction, as fast as `turns` in his graph allows | yes |  |
+| [`person:send(event[, blow])`](#person-send) | Sends an event to his graph, such as `send("attack")` | yes |  |
+| [`person:hold(seconds)`](#person-hold) | Stops him and everything that he does for so long | yes |  |
+| [`person:can(event)`](#person-can) | Asks whether an event would do something right now, for example whether the next strike can follow |  | yes |
+| [`person:state([into][, layer])`](#person-state) | Tells what he does at the moment |  | yes |
+| [`person:place()`](#person-place) | Tells where he stands |  | yes |
+| [`person:bone(bone[, into])`](#person-bone) | Tells where one of his bones is at the end of the last step |  | yes |
+| [`person:get_pose([values])`](#person-get-pose) | Reads all of his bones at once |  |  |
+| [`person:move(x, y, z[, yaw])`](#person-move) | Puts him somewhere else at once, to bring him back or to take him to another place | yes |  |
+| [`person:remove()`](#person-remove) | Takes him away | yes |  |
+| [`plugin.on_hit(f)`](#plugin-on-hit) | Calls `f(who, other, hit)` when somebody hits somebody | yes |  |
+| [`plugin.target(x, y, z, radius, height)`](#plugin-target) | Puts up something that people can hit, and that is not drawn | yes |  |
+| [`target:move(x, y, z[, height])`](#target-move) | Moves it to a place | yes |  |
+| [`target:remove()`](#target-remove) | Takes it away | yes |  |
+| [`plugin.scene.people(x, y, z, radius, dx, dy, dz[, options])`](#plugin-scene-people) | Finds everybody whom a ball touches |  | yes |
 | [`plugin.shapes()`](#plugin-shapes) | A place for triangles that are written anew all the time | yes |  |
 | [`shapes:triangles(vertices[, options])`](#shapes-triangles) | Adds triangles to the next picture, drawn in this order | yes |  |
 | [`shapes:remove()`](#shapes-remove) | Removes the triangles and the place for them | yes |  |
@@ -43,7 +61,7 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`plugin.callback(f)`](#plugin-callback) | Wraps a function before it is kept |  |  |
 | [`plugin.log(text[, ...])`](#plugin-log) | Writes a line to the log |  |  |
 | [`plugin.stopwatch()`](#plugin-stopwatch) | Reads a fine clock, to measure how long code takes |  | yes |
-| [`plugin.say(zh[, en][, ...])`](#plugin-say) | Picks the text in the language of the game |  |  |
+| [`plugin.say(zh[, en][, ...])`](#plugin-say) | Picks the text in the language of the game |  | yes |
 | [`plugin.spaced(text)`](#plugin-spaced) | Puts spaces between Chinese characters, for fonts that have none of their own |  | yes |
 
 <a id="plugin-on-step"></a>
@@ -209,6 +227,207 @@ Says where all bones are at the end of this step. Pictures between two steps sho
 ## `body:remove()`
 
 Takes the figure away.
+
+<a id="plugin-person"></a>
+## `plugin.person(graph, x, y, z, yaw[, options])`
+
+Puts somebody there who follows a [graph of movements](motion.md). The engine joins the movements, keeps the feet on the ground, lets people fly and get up, and draws them. A graph that is saved while the game runs is followed at once.
+
+| | | |
+|---|---|---|
+| `graph` | text | The path of a [graph](motion.md#file) in the folder of the plugin. The graph names the model. |
+| `x` `y` `z` | number | Metres, in the world. |
+| `yaw` | number | Where he looks, as in `plugin.view()`. |
+| `options` | table, may be left out | `model` is the path of another model with the same bones, instead of the one that the graph names. |
+
+Gives `person`. `person.bones`, `person.names` and `person.rest` are the same as those of a [`body`](#plugin-body), and `sound:play` takes a person as its `body`. A person is always the same object, wherever a plugin gets him from: `who == enemy` compares two, and `health[who]` keeps something for him.
+
+<a id="person-set"></a>
+## `person:set(name, value)`
+
+Sets a value of his graph, such as `set("speed", 3)`. After `set("alive", false)`, rules that ask for `alive` do not apply any more, and he stays where he falls.
+
+| | | |
+|---|---|---|
+| `name` | text | One of the `takes` of his graph, or `alive`. |
+| `value` |  | A number, and true or false for `alive`. |
+
+<a id="person-get"></a>
+## `person:get(name)`
+
+Reads a value of his graph as it is now. A value with a `change` gets to what was set little by little.
+
+| | | |
+|---|---|---|
+| `name` | text | One of the `takes` of his graph. |
+
+Gives number.
+
+<a id="person-face"></a>
+## `person:face(yaw)`
+
+Lets him turn to a direction, as fast as `turns` in his graph allows. He does not turn while he flies.
+
+| | | |
+|---|---|---|
+| `yaw` | number | As in `plugin.view()`: 0 looks along +Y, and to the left is more. |
+
+<a id="person-send"></a>
+## `person:send(event[, blow])`
+
+Sends an event to his graph, such as `send("attack")`. The rules of the graph decide what follows.
+
+| | | |
+|---|---|---|
+| `event` | text | A name that a rule of his graph waits for with `on`. |
+| `blow` | table, may be left out | What strikes him, see [`blow`](#blow). |
+
+Gives true or false. false if he has already felt a blow of this number.
+
+<a id="person-hold"></a>
+## `person:hold(seconds)`
+
+Stops him and everything that he does for so long. Then he goes on from the same pose at the same speed. It is for the moment in which a blow lands.
+
+<a id="person-can"></a>
+## `person:can(event)`
+
+Asks whether an event would do something right now, for example whether the next strike can follow.
+
+| | | |
+|---|---|---|
+| `event` | text | A name that a rule of his graph waits for with `on`. |
+
+Gives true or false.
+
+<a id="person-state"></a>
+## `person:state([into][, layer])`
+
+Tells what he does at the moment.
+
+| | | |
+|---|---|---|
+| `into` | table, may be left out | A table that is filled and given back, instead of making another one. |
+| `layer` | text, may be left out | A [layer](motion.md#layers) of his graph instead of the whole body. |
+
+Gives a table. nil if the layer does nothing.
+
+| | | |
+|---|---|---|
+| `name` | text | The state. |
+| `time` | number | Seconds since it began. |
+| `done` | true or false | Whether its movement is over. |
+| `strikes` | true or false | Whether he can hit somebody at this moment. |
+| `flies` | true or false | Whether his body is loose: it flies, rolls or lies there. |
+
+<a id="person-place"></a>
+## `person:place()`
+
+Tells where he stands. It follows his body while he flies.
+
+Gives several values. Write `local x, y, z, yaw = who:place()`.
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | number | Metres, in the world. |
+| `yaw` | number | Where he looks. |
+
+<a id="person-bone"></a>
+## `person:bone(bone[, into])`
+
+Tells where one of his bones is at the end of the last step.
+
+| | | |
+|---|---|---|
+| `bone` |  | Its name or its number. |
+| `into` | table, may be left out | A table that is filled and given back. |
+
+Gives a table. 
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | number | Metres, in the world. |
+| `qx` `qy` `qz` `qw` | number | How it is turned since the model stood at rest, as in `body:pose`. |
+
+<a id="person-get-pose"></a>
+## `person:get_pose([values])`
+
+Reads all of his bones at once.
+
+| | | |
+|---|---|---|
+| `values` | list of numbers, may be left out | A table or an array of `ffi` that is filled and given back. |
+
+Gives list of numbers. Ten for each bone, just as [`body:pose`](#body-pose) takes them.
+
+<a id="person-move"></a>
+## `person:move(x, y, z[, yaw])`
+
+Puts him somewhere else at once, to bring him back or to take him to another place. He begins anew, as if he had just been placed: in the state of `start`, at rest, and not in the air. What was `set` stays. Pictures show nothing in between.
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | number | Metres, in the world. |
+| `yaw` | number, may be left out | The same as before if left out. |
+
+<a id="person-remove"></a>
+## `person:remove()`
+
+Takes him away.
+
+<a id="plugin-on-hit"></a>
+## `plugin.on_hit(f)`
+
+Calls `f(who, other, hit)` when somebody hits somebody. `who` strikes, `other` is the person or the [`target`](#plugin-target) that is hit, and [`hit`](#hit) says how. A blow is told once for each one whom it hits, before the next `on_step`. Every plugin hears of all blows, also of those of people that other plugins have placed. The engine only tells: whether anybody is pushed, stopped or hurt is up to plugins.
+
+<a id="plugin-target"></a>
+## `plugin.target(x, y, z, radius, height)`
+
+Puts up something that people can hit, and that is not drawn. It is for whoever is no `person`, such as a hero whose bones the plugin moves.
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | number | The lowest point of the capsule, in metres. |
+| `radius` | number above 0 |  |
+| `height` | number above 0 | Of the whole capsule, which is always upright. |
+
+Gives `target`.
+
+<a id="target-move"></a>
+## `target:move(x, y, z[, height])`
+
+Moves it to a place.
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | number | Metres, in the world. |
+| `height` | number above 0, may be left out | How high it is from now on, for example during a roll. |
+
+<a id="target-remove"></a>
+## `target:remove()`
+
+Takes it away.
+
+<a id="plugin-scene-people"></a>
+## `plugin.scene.people(x, y, z, radius, dx, dy, dz[, options])`
+
+Finds everybody whom a ball touches: whom a claw or an arrow hits, or who is near. It goes by the shape of the bodies, and not by one wide cylinder around each.
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | number | The middle of a ball, in metres. |
+| `radius` | number above 0 |  |
+| `dx` `dy` `dz` | number | How far the ball goes, in metres. 0, 0, 0 for one that stays where it is. |
+| `options` | table, may be left out | `except` is a person, a target or a list of them that do not count, such as the one who strikes. `into` is a list from before, which is filled again and given back. |
+
+Gives a list of tables. Those whom it meets first come first.
+
+| | | |
+|---|---|---|
+| `who` | person or target |  |
+| `x` `y` `z` | number | Where the ball touches him. |
+| `bone` | text, not always there | The name of the bone that is there. A shield and a weapon have their own. nil for a target. |
+| `share` | number | From 0 to 1, how much of its way the ball has gone. |
 
 <a id="plugin-shapes"></a>
 ## `plugin.shapes()`
@@ -427,6 +646,35 @@ Gives text.
 Puts spaces between Chinese characters, for fonts that have none of their own.
 
 Gives text.
+
+<a id="hit"></a>
+## `hit`
+
+What `f` receives in `plugin.on_hit`.
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | number | Where the blow lands. |
+| `dx` `dy` `dz` | number | Which way the weapon or the fist goes there, one metre long. |
+| `speed` | number | Metres a second. |
+| `bone` | text, not always there | The name of the bone that is hit. If it is that of a shield or of a weapon, the blow was caught. nil for a target. |
+| `with` | text | The name of the bone that strikes. |
+| `state` | text | The state of the one who strikes, so that each strike can do its own harm. |
+| `blow` | number | The number of this blow, which `person:send` takes as it is. |
+
+<a id="blow"></a>
+## `blow`
+
+What `person:send` takes as its second value. Everything may be left out.
+
+| | | |
+|---|---|---|
+| `dx` `dy` | number, not always there | Which way it pushes him over the ground, however long that is. |
+| `push` | number, not always there | How many metres. The rules of the graph say from how many on he staggers, slides or flies. |
+| `lift` | number, not always there | How many metres higher a loose body gets than it was. `push` still says how far away it lands. Without it, the push decides how high the arc is. |
+| `x` `y` `z` | number, not always there | Where it lands. A loose body spins if that is above or below its middle. |
+| `hold` | number, not always there | Seconds for which he stops, as in `person:hold`. |
+| `blow` | number, not always there | The number of the blow. Only the first one with the same number counts. |
 
 <a id="step"></a>
 ## `step`
