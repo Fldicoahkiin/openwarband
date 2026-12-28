@@ -232,8 +232,9 @@ height-correlated Smith masking and Schlick's Fresnel term. What is not mirrored
 The game describes a highlight by a colour and an exponent, and a texture that scales the colour. The
 [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio) reader names both fields. The
 conversion reads them as the classic highlight `color * cos^exponent`, with the cosine between the
-normal and the half vector. That reading is an assumption. With the sun and the ambient light of
-`Data/skyboxes.txt`, highlights lie in the same places and are about as wide as in the original.
+normal and the half vector. That reading is an assumption. Drawn with the direction of the sun that
+the shadows in pictures of the original show, highlights lie in the same places and look about as
+wide as they do there.
 
 `from_highlight` keeps two things the same, with `p` for the exponent:
 
@@ -269,7 +270,7 @@ Each can be turned off for a caller that has its own.
 
 | Effect | How | Settings |
 |---|---|---|
-| Normal maps | Tangent space, three channels or the two of DXT5 | |
+| Normal maps | Tangent space, from red, green and blue | |
 | Highlights | As above. Off, surfaces are Lambert | |
 | Shadows | Of the first directional light that asks for them. Up to four cascades, split between even steps and a constant ratio. Edges are filtered with 24 samples on a disc that follows the slope of the surface | Distance 80 m, 4 cascades, 2048 texels, softness 2 cm |
 | Ambient occlusion | Horizons in the depth image along two lines per pixel, after Jimenez et al., "Practical Realtime Strategies for Accurate Indirect Occlusion", 2016. Darkens ambient light only | Radius 0.6 m, strength |
@@ -286,7 +287,7 @@ after a cut.
 drawn as given. Blended ones that write depth cast shadows where they cover by at least half.
 
 Time per frame on a Radeon RX 6500 XT with a Ryzen 5 5600, 1280 x 720, release build, median of three
-runs of 400 frames. Every soldier moves. *Thread* is the calling thread inside `render`, *card* is
+runs of 400 frames. *Thread* is the calling thread inside `render`, *card* is
 the sum of the passes by timestamp queries.
 
 | On, thread / card in ms | Vulkan, 451 draws | Direct3D 11, 451 draws | Vulkan, 4,496 draws | Direct3D 11, 4,496 draws |
@@ -301,7 +302,8 @@ the sum of the passes by timestamp queries.
 | All, with a sky map | 0.22 / 2.4 | 0.32 / 1.9 | 1.26 / 6.6 | 1.38 / 5.9 |
 
 Shadows cost the most. With 4,496 draws, the four depth maps take 2.3 ms and reading them another
-0.5 ms. Fewer cascades or a shorter distance help first.
+0.5 ms. Fewer cascades or a shorter distance help first. Of the thread's time with 4,496 draws, 0.2 ms
+go into boxes that follow the joints, by which draws are left out.
 
 <a id="extending"></a>
 ## Extending
@@ -362,7 +364,9 @@ run without `WSE3_GAME`.
 - The game's HDR skies are stored as pairs of images. Only the plain image is used.
 - The look of materials was compared with the original by eye, on one soldier in daylight. The
   original's pictures had bloom and automatic exposure, so brightness could not be measured.
-- In the original, people hardly shade themselves. Here they do, and the shaded side is darker.
+- Where the sun does not reach, the original is brighter than its ambient light in
+  `Data/skyboxes.txt` makes this picture. Its people also seem not to shade themselves, which one set
+  of pictures cannot settle.
 - Every light is evaluated for every pixel. Many point lights will need clustering.
 - Output goes to images. The library cannot present to a window.
 - Block compressed textures need edges that are multiples of 4, as Direct3D 11 does.
