@@ -178,6 +178,8 @@ Models come from anywhere. A file may be wrong in any place, and may be made to 
 
 **Images.** 4096 x 4096 is as fine as textures of models usually get, and a photograph or a painting of 8192 x 8192 has far more than the 4 MB that its file needs. The memory is the same for all formats. The most that any decoder takes is 19 bytes for each texel, for a JPEG that stores four colours one after the other, and `tests/images.rs` measures the worst case of each. Where a file states a size more than once, as WebP and KTX2 do, all of them have to agree before anything is unpacked.
 
+Only what the library knows is let through. KTX2 may hold ETC1S, UASTC, RGBA, BC1, BC3, BC4, BC5 or BC7, with the compression that belongs to it. The parts of a WebP file have to be in one of the orders of its specification. A glTF file that requires an unknown extension is refused. The message names what is not known.
+
 Limits are for one model and one image. A program that loads many at once has to limit how many.
 
 If a decoder from another library panics, the reader returns an error. A model that was there before stays in use.

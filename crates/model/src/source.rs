@@ -63,8 +63,12 @@ impl Files for Folder {
                 "outside the model's folder",
             ));
         }
-        let mut file = std::fs::File::open(self.0.join(path))?;
-        read_up_to(&mut file, limit)
+        let path = self.0.join(path);
+        // Windows has devices under names such as `CON`, which would wait for a key.
+        if !std::fs::metadata(&path)?.is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a file"));
+        }
+        read_up_to(&mut std::fs::File::open(path)?, limit)
     }
 }
 
@@ -217,6 +221,10 @@ mod tests {
         for path in ["../secret", "/etc/hosts", "a/../../b", "a.png:x", "a.png."] {
             let error = folder.read(path, 10).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{path}");
+        }
+        // Devices of Windows, which would wait for a key or a cable, and a folder.
+        for path in ["CON", "con.png", "NUL", "COM1", "."] {
+            assert!(folder.read(path, 10).is_err(), "{path}");
         }
     }
 

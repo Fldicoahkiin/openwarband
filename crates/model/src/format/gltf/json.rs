@@ -75,6 +75,7 @@ pub struct Root {
     pub animations: Vec<Animation>,
     pub cameras: Vec<serde::de::IgnoredAny>,
     pub extensions_used: Vec<String>,
+    pub extensions_required: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]

@@ -14,7 +14,7 @@ use data::Data;
 use glam::{Affine3A, Mat4, Quat, Vec2, Vec3, Vec4};
 use json::Root;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -109,7 +109,13 @@ fn split<'a>(bytes: &'a [u8], losses: &mut Losses) -> Result<(&'a [u8], Option<&
         match kind {
             0x4e4f_534a if json.is_none() => json = Some(part),
             0x004e_4942 if binary.is_none() => binary = Some(part),
-            _ => {}
+            0x4e4f_534a | 0x004e_4942 => return Err(damaged("a part comes twice")),
+            kind => losses.add(
+                LossKind::Unread,
+                format_args!("a part of the unknown kind {kind:#x}"),
+                "This version does not know what it does.",
+                "Compare the picture with the program that made the file.",
+            ),
         }
         at += 8 + length.next_multiple_of(4);
     }
@@ -130,7 +136,7 @@ struct Build<'a> {
 
 impl Build<'_> {
     fn build(mut self) -> Result<Model> {
-        self.extensions();
+        self.extensions()?;
         self.model.about.copyright = self.root.asset.copyright.clone();
         self.model.about.generator = self.root.asset.generator.clone();
         self.images()?;
@@ -146,9 +152,14 @@ impl Build<'_> {
         self.model.losses.add(kind, what, effect, remedy);
     }
 
-    fn extensions(&mut self) {
+    fn extensions(&mut self) -> Result<()> {
         let root = self.root;
-        for name in &root.extensions_used {
+        let required: HashSet<&str> = root.extensions_required.iter().map(String::as_str).collect();
+        let used: HashSet<&str> = root.extensions_used.iter().map(String::as_str).collect();
+        // Those that are required have to be in the other list as well, but some files forget.
+        let forgotten =
+            root.extensions_required.iter().filter(|name| !used.contains(name.as_str()));
+        for name in root.extensions_used.iter().chain(forgotten) {
             let (effect, remedy) = match name.as_str() {
                 "KHR_draco_mesh_compression"
                 | "EXT_meshopt_compression"
@@ -218,6 +229,12 @@ impl Build<'_> {
                     "Materials look like ordinary ones, without steps between light and shadow.",
                     "Set the toon ramp in the material.",
                 ),
+                name if required.contains(name) => {
+                    return Err(Error::Unknown(format!(
+                        "the file needs the glTF extension `{}`, which is not known",
+                        names::short(name)
+                    )));
+                }
                 _ => (
                     "This version does not know what it does.",
                     "Compare the picture with the program that made the file.",
@@ -247,6 +264,7 @@ impl Build<'_> {
                 );
             }
         }
+        Ok(())
     }
 
     fn images(&mut self) -> Result<()> {
@@ -291,13 +309,17 @@ impl Build<'_> {
             };
             self.model.images.push(Image { name, data: bytes });
         }
+        let mut strange = false;
         for texture in &root.textures {
             let sampler =
                 texture.sampler.and_then(|s| root.samplers.get(s)).copied().unwrap_or_default();
-            let wrap = |mode: Option<u32>| match mode {
+            let mut wrap = |mode: Option<u32>| match mode {
                 Some(33071) => Wrap::Clamp,
                 Some(33648) => Wrap::Mirror,
-                _ => Wrap::Repeat,
+                mode => {
+                    strange |= mode.is_some_and(|mode| mode != 10497);
+                    Wrap::Repeat
+                }
             };
             let image =
                 texture.image().and_then(|n| self.images.get(n)).copied().unwrap_or_else(|| {
@@ -316,6 +338,14 @@ impl Build<'_> {
                     Filter::Smooth
                 },
             });
+        }
+        if strange {
+            self.lose(
+                LossKind::Repaired,
+                "an unknown way for a texture to go on beyond its edge",
+                "The texture repeats.",
+                "Export the file again.",
+            );
         }
         Ok(())
     }
@@ -377,7 +407,16 @@ impl Build<'_> {
                 alpha: match material.alpha_mode.as_deref() {
                     Some("MASK") => AlphaMode::Mask(material.alpha_cutoff),
                     Some("BLEND") => AlphaMode::Blend,
-                    _ => AlphaMode::Opaque,
+                    Some("OPAQUE") | None => AlphaMode::Opaque,
+                    Some(mode) => {
+                        self.model.losses.add(
+                            LossKind::Repaired,
+                            format_args!("the unknown kind of transparency `{mode}`"),
+                            "The surface is opaque.",
+                            "Export the file again.",
+                        );
+                        AlphaMode::Opaque
+                    }
                 },
                 two_sided: material.double_sided,
                 unlit: extensions.unlit.is_some(),
@@ -548,7 +587,7 @@ impl Build<'_> {
             }
             // Once more for the list that they are added to.
             self.data.source.spend_on::<u32>(indices.len(), 0, "triangles")?;
-            let Some(triangles) = triangles(primitive.mode, indices) else {
+            let Some(triangles) = triangles(primitive.mode, indices)? else {
                 self.lose(
                     LossKind::Unread,
                     "points and lines",
@@ -855,7 +894,10 @@ impl Keys<'_> {
         let (values, shape) = match self.mode {
             "STEP" => (values.iter().take(count).map(|v| f(*v)).collect(), CurveShape::Step),
             "CUBICSPLINE" => (every(1), CurveShape::Hermite { arrive: every(0), leave: every(2) }),
-            _ => (values.iter().take(count).map(|v| f(*v)).collect(), CurveShape::Linear),
+            "LINEAR" => (values.iter().take(count).map(|v| f(*v)).collect(), CurveShape::Linear),
+            mode => {
+                return Err(damaged(format!("the unknown interpolation `{}`", names::short(mode))));
+            }
         };
         Ok(Curve { times: self.times.clone(), values, shape })
     }
@@ -875,8 +917,8 @@ fn reference(texture: &json::TextureInfo) -> TextureRef {
 }
 
 /// Lists, strips and fans as a list. Nothing for points and lines.
-fn triangles(mode: Option<u32>, mut indices: Vec<u32>) -> Option<Vec<u32>> {
-    match mode.unwrap_or(4) {
+fn triangles(mode: Option<u32>, mut indices: Vec<u32>) -> Result<Option<Vec<u32>>> {
+    Ok(match mode.unwrap_or(4) {
         4 => {
             indices.truncate(indices.len() / 3 * 3);
             Some(indices)
@@ -896,6 +938,7 @@ fn triangles(mode: Option<u32>, mut indices: Vec<u32>) -> Option<Vec<u32>> {
                 .flat_map(|w| [indices[0], w[0], w[1]])
                 .collect(),
         ),
-        _ => None,
-    }
+        0..=3 => None,
+        mode => return Err(damaged(format!("the unknown kind of primitive {mode}"))),
+    })
 }

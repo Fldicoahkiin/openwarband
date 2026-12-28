@@ -5,41 +5,69 @@ use super::PixelsFormat;
 
 pub const MAGIC: &[u8] = b"\xabKTX 20\xbb\r\n\x1a\n";
 
+/// The kinds that are read. Any other combination in a file is refused by name.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Content {
+    /// Texels or blocks that a graphics card reads as they are.
+    Plain(PixelsFormat),
+    /// The two kinds of Basis Universal for ordinary colours.
+    Etc1s,
+    Uastc,
+}
+
 pub struct Header {
-    /// A number of `VkFormat`, or 0 for Basis Universal.
-    pub format: u32,
+    pub content: Content,
     pub size: [u32; 2],
-    pub packed: u32,
+    /// Levels are packed with Zstandard.
+    pub packed: bool,
     pub levels: Vec<Level>,
 }
 
 pub struct Level {
     pub start: usize,
     pub length: usize,
-    /// Bytes once it is unpacked, or 0 if the file does not say.
-    pub whole: u64,
+    /// Bytes once it is unpacked.
+    whole: u64,
 }
-
-/// Zstandard, among the ways that levels may be packed in.
-pub const ZSTANDARD: u32 = 2;
 
 impl Header {
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
-        let field = |at: usize| bytes.get(at..at + 4)?.try_into().ok().map(u32::from_le_bytes);
-        let wide = |at: usize| bytes.get(at..at + 8)?.try_into().ok().map(u64::from_le_bytes);
-        let short = || "the file ends too early".to_owned();
-        let one = |at: usize| field(at).ok_or_else(short);
+        let field = |at: usize| bytes.get(at..)?.first_chunk().map(|b| u32::from_le_bytes(*b));
+        let wide = |at: usize| bytes.get(at..)?.first_chunk().map(|b| u64::from_le_bytes(*b));
+        let one = |at: usize| field(at).ok_or_else(|| "the file ends too early".to_owned());
         let (size, depth) = ([one(20)?, one(24)?], one(28)?);
         let (layers, faces, count) = (one(32)?, one(36)?, one(40)?.max(1));
-        if depth > 1 || layers > 1 || faces != 1 {
-            return Err(format!(
-                "{depth} slices, {layers} layers and {faces} faces, not one image"
-            ));
+        if depth != 0 || layers > 1 || faces != 1 {
+            return Err(format!("depth {depth}, {layers} layers and {faces} faces, not one image"));
         }
         let longest = size[0].max(size[1]).max(1);
         if count > longest.ilog2() + 1 {
             return Err(format!("{count} levels of {} x {} texels", size[0], size[1]));
         }
+        let (number, packed) = (one(12)?, one(44)?);
+        // Basis Universal has no number of its own, and says in the description what it is.
+        let model = match number {
+            0 => (one(48)? as usize).checked_add(12).and_then(field).map(|word| word & 0xff),
+            _ => None,
+        };
+        let content = match (number, model, packed) {
+            (0, Some(163), 1) => Content::Etc1s,
+            (0, Some(166), 0 | 2) => Content::Uastc,
+            (0, model, packed) => {
+                let model = model.map_or("none".into(), |model| model.to_string());
+                return Err(format!(
+                    "colour model {model} with compression {packed}; of those without a Vulkan \
+                     format, only ETC1S and UASTC are read"
+                ));
+            }
+            (number, _, 0 | 2) => match PixelsFormat::vulkan(number) {
+                Some(format) => Content::Plain(format),
+                None => return Err(format!("the Vulkan format {number}, which is not read")),
+            },
+            (number, _, packed) => {
+                return Err(format!("the Vulkan format {number} with compression {packed}"));
+            }
+        };
         let level = |n: usize| {
             let at = 80 + n * 24;
             Some(Level {
@@ -48,8 +76,9 @@ impl Header {
                 whole: wide(at + 16)?,
             })
         };
-        let levels = (0..count as usize).map(level).collect::<Option<_>>().ok_or_else(short)?;
-        Ok(Self { format: one(12)?, size, packed: one(44)?, levels })
+        let levels = (0..count as usize).map(level).collect::<Option<_>>();
+        let levels = levels.ok_or("the list of levels ends too early")?;
+        Ok(Self { content, size, packed: packed == 2, levels })
     }
 
     pub fn size(&self, level: usize) -> [u32; 2] {
@@ -60,26 +89,30 @@ impl Header {
     pub fn check(&self, bytes: &[u8]) -> Result<(), String> {
         for (n, level) in self.levels.iter().enumerate() {
             let [width, height] = self.size(n);
-            // What Basis Universal unpacks to first has 16 bytes for a block, whatever its kind.
-            let wanted = match PixelsFormat::vulkan(self.format) {
-                Some(format) => format.bytes(width, height),
-                None => PixelsFormat::Bc7.bytes(width, height),
+            let wanted = match self.content {
+                Content::Plain(format) => format.bytes(width, height),
+                // 16 bytes for each block, as in BC7.
+                Content::Uastc => PixelsFormat::Bc7.bytes(width, height),
+                // Its levels are packed together, and none of them has a length of its own.
+                Content::Etc1s => 0,
             };
-            if level.whole > wanted {
+            if level.whole != wanted {
                 let whole = level.whole;
-                return Err(format!("level {n} has {whole} bytes, and {wanted} fit into its size"));
+                return Err(format!("level {n} says {whole} bytes, and its size makes {wanted}"));
             }
             let data = level.start.checked_add(level.length).and_then(|end| {
                 // Behind the header.
                 bytes.get(level.start..end).filter(|_| level.start >= 80)
             });
             let data = data.ok_or_else(|| format!("level {n} is not in the file"))?;
-            if self.packed == ZSTANDARD {
+            if self.packed {
                 let window = window(data).ok_or_else(|| format!("level {n} is no Zstandard"))?;
                 // A decoder keeps that much of what it has unpacked. Encoders round up.
                 if window > (wanted * 2).max(1 << 20) {
                     return Err(format!("level {n} looks back {window} bytes for {wanted}"));
                 }
+            } else if self.content != Content::Etc1s && data.len() as u64 != wanted {
+                return Err(format!("level {n} has {} bytes instead of {wanted}", data.len()));
             }
         }
         Ok(())

@@ -7,11 +7,21 @@ mod memory;
 mod support;
 
 use image::ImageFormat;
-use std::{cell::RefCell, collections::HashSet};
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    sync::{Mutex, MutexGuard},
+};
 use support::{Scratch, files, folder, run};
 use wse3_model::{Image, ImageData, Pixels, Result};
 
 const SIDE: u32 = 2048;
+
+/// The images that one test makes would count for another that measures at the same time.
+fn alone() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 fn unpack(name: &str, bytes: &[u8], texels: usize) -> Result<Pixels> {
     let image = Image { name: name.into(), data: ImageData::Encoded(bytes.into()) };
@@ -37,6 +47,9 @@ fn image_of(name: &str, side: u32, bytes: &[u8]) {
 fn refused(name: &str, side: u32, bytes: &[u8]) {
     assert!(unpack(name, bytes, (side * side) as usize).is_err(), "{name} was read");
 }
+
+/// Parts of a PNG or WebP file, with their names.
+type Parts = Vec<(&'static [u8; 4], Vec<u8>)>;
 
 /// Zeros in the form that zlib packs best with its fixed codes: one zero, and copies of it.
 fn zlib_of_zeros(count: usize) -> Vec<u8> {
@@ -193,6 +206,9 @@ fn zstandard(byte: u8, count: usize, window: Option<u8>) -> Vec<u8> {
 
 struct Ktx2 {
     format: u32,
+    /// The colour model in the description of the data, and the kind of compression.
+    model: u32,
+    packed: u32,
     side: u32,
     layers: u32,
     faces: u32,
@@ -202,8 +218,17 @@ struct Ktx2 {
     says: fn(u64) -> u64,
 }
 
-const UASTC: Ktx2 =
-    Ktx2 { format: 0, side: SIDE, layers: 0, faces: 1, byte: 0, window: None, says: |n| n };
+const UASTC: Ktx2 = Ktx2 {
+    format: 0,
+    model: 166,
+    packed: 2,
+    side: SIDE,
+    layers: 0,
+    faces: 1,
+    byte: 0,
+    window: None,
+    says: |n| n,
+};
 
 impl Ktx2 {
     /// With every smaller level.
@@ -211,7 +236,8 @@ impl Ktx2 {
         let count = self.side.ilog2() + 1;
         let mut out = b"\xabKTX 20\xbb\r\n\x1a\n".to_vec();
         let start = 80 + count * 24;
-        let head = [self.format, 1, self.side, self.side, 0, self.layers, self.faces, count, 2];
+        let head =
+            [self.format, 1, self.side, self.side, 0, self.layers, self.faces, count, self.packed];
         out.extend(head.map(u32::to_le_bytes).concat());
         out.extend([start, 44, 0, 0, 0, 0, 0, 0].map(u32::to_le_bytes).concat());
         let mut place = u64::from(start) + 44;
@@ -229,7 +255,8 @@ impl Ktx2 {
             data.extend(packed);
         }
         // UASTC, linear, blocks of 4 x 4, red, green, blue and alpha.
-        let kind = [44, 0, 40 << 16 | 2, 166 | 1 << 8 | 1 << 16, 0x0303, 16, 0, 3 << 24, 0, 0, 0];
+        let kind =
+            [44, 0, 40 << 16 | 2, self.model | 1 << 8 | 1 << 16, 0x0303, 16, 0, 3 << 24, 0, 0, 0];
         out.extend(kind.map(u32::to_le_bytes).concat());
         out.extend(data);
         out
@@ -273,6 +300,7 @@ fn moment(at: u32, side: u32, image: Vec<u8>) -> Vec<u8> {
 
 #[test]
 fn no_kind_of_image_takes_more_than_the_allowance() {
+    let _alone = alone();
     let covered = RefCell::new(HashSet::new());
     let good = |kind: ImageFormat, name: &str, side: u32, bytes: Vec<u8>| {
         covered.borrow_mut().insert(kind);
@@ -342,6 +370,7 @@ fn no_kind_of_image_takes_more_than_the_allowance() {
 
 #[test]
 fn what_a_file_says_twice_has_to_be_the_same() {
+    let _alone = alone();
     let image = lossless(SIDE);
     let inside = |side: u32| riff(&[(b"VP8X", envelope(0x10, side)), (b"VP8L", image.clone())]);
     refused("WebP, 16 x 16 outside", 16, &inside(16));
@@ -359,6 +388,7 @@ fn what_a_file_says_twice_has_to_be_the_same() {
     refused("KTX2, long levels", 16, &Ktx2 { says: |n| n << 24, side: 16, ..UASTC }.bytes());
     refused("KTX2, layers", 16, &Ktx2 { layers: 2000, ..small }.bytes());
     refused("KTX2, faces", 16, &Ktx2 { faces: 6, ..small }.bytes());
+    refused("KTX2, short levels", 16, &Ktx2 { says: |n| n / 2, ..small }.bytes());
     // 128 MB.
     refused("KTX2, a window", 16, &Ktx2 { window: Some(17 << 3), ..small }.bytes());
     refused("KTX2, a window", 16, &Ktx2 { window: Some(17 << 3), side: 16, ..UASTC }.bytes());
@@ -366,6 +396,7 @@ fn what_a_file_says_twice_has_to_be_the_same() {
 
 #[test]
 fn tables_and_profiles_have_a_limit_of_their_own() {
+    let _alone = alone();
     let profile = [b"a\0\0".to_vec(), zlib_of_zeros(200 << 20)].concat();
     // The profile is left out, since nothing here needs it.
     let more = [(b"iCCP", profile)];
@@ -376,6 +407,7 @@ fn tables_and_profiles_have_a_limit_of_their_own() {
 
 #[test]
 fn large_images_need_large_files() {
+    let _alone = alone();
     let size = |side: u32| (side * side) as usize;
     image_of("PNG, 4096 x 4096", 4096, &png(4096, 8, 6, false, &[]));
     let small = png(4100, 1, 0, false, &[]);
@@ -393,6 +425,7 @@ fn large_images_need_large_files() {
 #[test]
 #[ignore = "needs WSE3_MODELS and Python with Pillow"]
 fn images_of_other_programs_take_no_more_than_the_allowance() {
+    let _alone = alone();
     let scratch = Scratch::new("images");
     run("images.py", &[scratch.text(), &SIDE.to_string()]);
     let made = files(&scratch.0, &["jpg", "webp", "png", "tga", "bmp"]);
@@ -413,4 +446,70 @@ fn images_of_other_programs_take_no_more_than_the_allowance() {
         }
     }
     assert!(compressed > 0);
+}
+
+#[test]
+fn only_arrangements_that_are_known_are_let_through() {
+    let _alone = alone();
+    let basis = Ktx2 { side: 16, ..UASTC };
+    // ETC1S, UASTC HDR, its form with blocks of 6 x 6, and XUASTC, each with every compression.
+    for model in [162, 163, 167, 168, 169, 0, 255] {
+        for packed in 0..=5 {
+            for says in [|n| n, |_| 0] as [fn(u64) -> u64; 2] {
+                let file = Ktx2 { model, packed, says, ..basis };
+                refused(&format!("KTX2, model {model}, compression {packed}"), 16, &file.bytes());
+            }
+        }
+    }
+    for packed in [1, 3, 4, 5] {
+        refused(
+            &format!("KTX2, UASTC, compression {packed}"),
+            16,
+            &Ktx2 { packed, ..basis }.bytes(),
+        );
+        let plain = Ktx2 { format: 37, packed, ..basis };
+        refused(&format!("KTX2, RGBA, compression {packed}"), 16, &plain.bytes());
+    }
+    // Blocks of ASTC, with and without a wide range, and an unknown number.
+    for format in [157, 184, 1_000_066_000, 1_000_066_004, 9] {
+        refused(&format!("KTX2, format {format}"), 16, &Ktx2 { format, ..basis }.bytes());
+    }
+
+    let image = lossless(16);
+    let still = |parts: &[(&[u8; 4], Vec<u8>)]| {
+        riff(&[&[(b"VP8X", envelope(0x10, 16))][..], parts].concat())
+    };
+    let moving = |parts: &[(&[u8; 4], Vec<u8>)]| {
+        let three = |n: u32| n.to_le_bytes()[..3].to_vec();
+        let inside = riff(parts)[12..].to_vec();
+        let head = [vec![0; 6], three(15), three(15), three(9), vec![0]].concat();
+        let picture = [head, inside].concat();
+        riff(&[(b"VP8X", envelope(0x12, 16)), (b"ANIM", vec![0; 6]), (b"ANMF", picture)])
+    };
+    let alpha = || (b"ALPH", vec![0; 257]);
+    image_of(
+        "WebP, with a profile",
+        16,
+        &still(&[(b"ICCP", vec![1; 9]), (b"VP8L", image.clone())]),
+    );
+    image_of("WebP, moving", 16, &moving(&[(b"VP8L", image.clone())]));
+    let renamed: [(&str, Parts); 6] = [
+        ("nothing", vec![]),
+        ("only transparency", vec![alpha()]),
+        ("transparency before an unknown part", vec![alpha(), (b"VP8Z", image.clone())]),
+        ("transparency before an image that has its own", vec![alpha(), (b"VP8L", image.clone())]),
+        ("two images", vec![(b"VP8L", image.clone()), (b"VP8L", lossless(16))]),
+        ("an unknown part in front", vec![(b"ABCD", vec![1]), (b"VP8L", image.clone())]),
+    ];
+    for (name, parts) in renamed {
+        refused(&format!("WebP, {name}"), 16, &still(&parts));
+        refused(&format!("WebP, moving, {name}"), 16, &moving(&parts));
+    }
+    refused("WebP, a picture in one that does not move", 16, &{
+        riff(&[(b"VP8X", envelope(0x10, 16)), (b"ANMF", moment(0, 16, image.clone()))])
+    });
+    let mut short = riff(&[(b"VP8L", image)]);
+    short.truncate(short.len() - 9);
+    refused("WebP, cut off", 16, &short);
+    refused("something else", 16, b"this is no image at all, but some text");
 }

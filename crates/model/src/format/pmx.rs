@@ -152,6 +152,18 @@ impl<'a> File<'a> {
         self.model.losses.add(kind, what, effect, remedy);
     }
 
+    /// Values that the format does not have.
+    fn strange(&mut self, count: usize, what: &str) {
+        if count > 0 {
+            self.lose(
+                LossKind::Repaired,
+                format_args!("{count} {what} of an unknown kind"),
+                "The usual kind is taken.",
+                "Save the model again with PMXEditor.",
+            );
+        }
+    }
+
     fn about(&mut self) -> Result<()> {
         let (name, other_name) = self.names()?;
         self.model.name = name;
@@ -287,7 +299,7 @@ impl<'a> File<'a> {
 
     fn materials(&mut self) -> Result<()> {
         let mut first = 0u32;
-        let mut shared = false;
+        let (mut shared, mut strange) = (false, 0);
         for _ in 0..self
             .bytes
             .count::<(Material, Surface)>(NAMES + 71 + 2 * self.sizes.texture, "materials")?
@@ -305,13 +317,22 @@ impl<'a> File<'a> {
                 1 => Some(SphereMode::Multiply),
                 2 => Some(SphereMode::Add),
                 3 => Some(SphereMode::Layer),
-                _ => None,
+                kind => {
+                    strange += usize::from(kind != 0);
+                    None
+                }
             };
-            let ramp = if self.bytes.u8()? == 0 {
-                self.index(self.sizes.texture)?.map_or(Ramp::None, Ramp::Texture)
-            } else {
-                shared = true;
-                Ramp::Shared(self.bytes.u8()?.min(9) + 1)
+            let ramp = match self.bytes.u8()? {
+                0 => self.index(self.sizes.texture)?.map_or(Ramp::None, Ramp::Texture),
+                1 => {
+                    shared = true;
+                    Ramp::Shared(self.bytes.u8()?.min(9) + 1)
+                }
+                kind => {
+                    return Err(self
+                        .bytes
+                        .damaged(format!("the material `{name}` has the unknown ramp {kind}")));
+                }
             };
             let comment = self.text()?;
             let count = self.bytes.u32()?;
@@ -362,6 +383,7 @@ impl<'a> File<'a> {
                 ..Material::default()
             });
         }
+        self.strange(strange, "sphere maps");
         if shared {
             self.lose(
                 LossKind::Missing,
@@ -485,6 +507,7 @@ impl<'a> File<'a> {
     }
 
     fn morphs(&mut self) -> Result<()> {
+        let mut strange = 0;
         for _ in 0..self.bytes.count::<(Morph, Shape)>(NAMES + 6, "morphs")? {
             let (name, other_name) = self.names()?;
             let panel = match self.bytes.u8()? {
@@ -492,13 +515,17 @@ impl<'a> File<'a> {
                 1 => Panel::Brows,
                 2 => Panel::Eyes,
                 3 => Panel::Mouth,
-                _ => Panel::Other,
+                kind => {
+                    strange += usize::from(kind != 4);
+                    Panel::Other
+                }
             };
             let kind = self.bytes.u8()?;
             let effect = self.morph(&name, kind)?;
             let morph = Morph { name, other_name, panel, rest: 0.0, effect };
             self.model.morphs.push(morph);
         }
+        self.strange(strange, "places of morphs in the editor");
         Ok(())
     }
 
@@ -616,6 +643,7 @@ impl<'a> File<'a> {
     }
 
     fn bodies(&mut self) -> Result<()> {
+        let mut strange = 0;
         for _ in 0..self.bytes.count::<Body>(NAMES + 61 + self.sizes.bone, "bodies")? {
             let (name, other_name) = self.names()?;
             let node = self.index(self.sizes.bone)?;
@@ -648,13 +676,17 @@ impl<'a> File<'a> {
                 mode: match self.bytes.u8()? {
                     0 => BodyMode::Follow,
                     1 => BodyMode::Physics,
-                    _ => BodyMode::Turn,
+                    kind => {
+                        strange += usize::from(kind != 2);
+                        BodyMode::Turn
+                    }
                 },
                 group,
                 collides_with,
             };
             self.model.bodies.push(body);
         }
+        self.strange(strange, "ways in which bodies move");
         Ok(())
     }
 

@@ -275,7 +275,7 @@ fn bounded(name: &str, file: &[u8], files: &dyn Files) {
 }
 
 /// Lists of the JSON part: the name, and what is around it.
-const LISTS: [(&str, &str, &str); 23] = [
+const LISTS: [(&str, &str, &str); 24] = [
     ("scenes", "", ""),
     ("nodes", "", ""),
     ("meshes", "", ""),
@@ -290,6 +290,7 @@ const LISTS: [(&str, &str, &str); 23] = [
     ("animations", "", ""),
     ("cameras", "", ""),
     ("extensionsUsed", "", ""),
+    ("extensionsRequired", "", ""),
     ("children", r#""nodes":[{"#, "}]"),
     ("weights", r#""nodes":[{"#, "}]"),
     ("weights", r#""meshes":[{"#, "}]"),
@@ -352,7 +353,8 @@ fn anything_in_a_gltf_file_can_be_named_often() {
         format!(r#"{{"sampler":{sampler},"target":{{"node":0,"path":"{path}"}}}}"#)
     };
     let (long, short) = (channel(0, "rotation"), channel(1, "translation"));
-    let cases: Vec<(&str, String, &str, Box<dyn Fn(usize) -> String>)> = vec![
+    type Thing = Box<dyn Fn(usize) -> String>;
+    let cases: Vec<(&str, String, &str, Thing)> = vec![
         ("a mesh", format!("{mesh},\"nodes\":["), "]", Box::new(|_| r#"{"mesh":0}"#.into())),
         (
             "a skin",

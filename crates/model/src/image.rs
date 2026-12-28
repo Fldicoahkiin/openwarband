@@ -99,8 +99,13 @@ impl Image {
         let mut reader = image::ImageReader::new(Cursor::new(bytes))
             .with_guessed_format()
             .map_err(|error| self.wrong(error))?;
-        // TGA has no mark of its own.
-        let format = reader.format().unwrap_or(image::ImageFormat::Tga);
+        use image::ImageFormat::{Bmp, Jpeg, Png, Tga, WebP};
+        let format = match reader.format() {
+            Some(format @ (Bmp | Jpeg | Png | Tga | WebP)) => format,
+            None if is_tga(bytes) => Tga,
+            Some(other) => return Err(self.wrong(format!("{other:?} images are not read"))),
+            None => return Err(self.wrong("the content is in none of the known formats")),
+        };
         reader.set_format(format);
         let mut limits = image::Limits::default();
         // The header comes first, with profiles and tables. What grows while it is unpacked is there
@@ -110,7 +115,7 @@ impl Image {
         let mut decoder = reader.into_decoder().map_err(|error| self.wrong(error))?;
         let size: [u32; 2] = decoder.dimensions().into();
         let texels = self.check(size, bytes)?;
-        if format == image::ImageFormat::WebP {
+        if format == WebP {
             webp::check(bytes, size).map_err(|error| self.wrong(error))?;
         }
         let converted = if decoder.color_type() == image::ColorType::Rgba8 { 0 } else { 4 };
@@ -141,8 +146,8 @@ impl Image {
         let header = ktx2::Header::read(bytes).map_err(|error| self.wrong(error))?;
         self.check(header.size, bytes)?;
         header.check(bytes).map_err(|error| self.wrong(error))?;
-        if header.format != 0 {
-            return self.plain_ktx2(bytes, &header);
+        if let ktx2::Content::Plain(format) = header.content {
+            return self.plain_ktx2(bytes, &header, format);
         }
         let image = Transcoder::new(bytes).map_err(|error| self.wrong(format!("{error:?}")))?;
         let even = header.size.iter().all(|side| side % 4 == 0);
@@ -159,30 +164,28 @@ impl Image {
     }
 
     /// A KTX2 file whose texels a graphics card can read as they are.
-    fn plain_ktx2(&self, bytes: &[u8], header: &ktx2::Header) -> Result<Pixels> {
-        let format = PixelsFormat::vulkan(header.format).ok_or_else(|| {
-            self.wrong(format!("a KTX2 file with the Vulkan format {}", header.format))
-        })?;
+    fn plain_ktx2(
+        &self,
+        bytes: &[u8],
+        header: &ktx2::Header,
+        format: PixelsFormat,
+    ) -> Result<Pixels> {
         let mut levels = Vec::new();
         for (n, level) in header.levels.iter().enumerate() {
             let [width, height] = header.size(n);
             let wanted = format.bytes(width, height);
             // The header has been compared with the file.
             let data = &bytes[level.start..level.start + level.length];
-            let data = match header.packed {
-                0 => data[..data.len().min(wanted as usize + 1)].to_vec(),
-                ktx2::ZSTANDARD => {
-                    let mut out = Vec::new();
-                    ruzstd::decoding::StreamingDecoder::new(data)
-                        .map_err(|error| self.wrong(error))?
-                        .take(wanted + 1)
-                        .read_to_end(&mut out)
-                        .map_err(|error| self.wrong(error))?;
-                    out
-                }
-                packed => {
-                    return Err(self.wrong(format!("a KTX2 file with the compression {packed}")));
-                }
+            let data = if header.packed {
+                let mut out = Vec::new();
+                ruzstd::decoding::StreamingDecoder::new(data)
+                    .map_err(|error| self.wrong(error))?
+                    .take(wanted + 1)
+                    .read_to_end(&mut out)
+                    .map_err(|error| self.wrong(error))?;
+                out
+            } else {
+                data.to_vec()
             };
             if data.len() as u64 != wanted {
                 return Err(self.wrong(format!("level {n} does not have {wanted} bytes")));
@@ -191,4 +194,14 @@ impl Image {
         }
         Ok(Pixels { size: header.size, format, levels })
     }
+}
+
+/// TGA has no mark of its own, but few values that its header may have.
+fn is_tga(bytes: &[u8]) -> bool {
+    let Some(header) = bytes.first_chunk::<18>() else { return false };
+    let (palette, kind, depth) = (header[1], header[2], header[16]);
+    matches!(
+        (palette, kind, depth),
+        (1, 1 | 9, 8 | 16) | (0, 2 | 10, 15 | 16 | 24 | 32) | (0, 3 | 11, 8 | 16)
+    )
 }
