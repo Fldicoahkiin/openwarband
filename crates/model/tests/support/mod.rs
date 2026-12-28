@@ -63,19 +63,25 @@ impl Answer {
 }
 
 pub fn reference(script: &str, arguments: &[&str]) -> Answer {
+    let output = run(script, arguments);
+    let end = output.iter().position(|b| *b == b'\n').expect("a line of JSON");
+    Answer {
+        json: serde_json::from_slice(&output[..end]).unwrap(),
+        numbers: output[end + 1..]
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect(),
+    }
+}
+
+/// What a script in `tests/reference` writes.
+pub fn run(script: &str, arguments: &[&str]) -> Vec<u8> {
     let python = std::env::var("WSE3_PYTHON").unwrap_or("python".into());
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reference").join(script);
     let output =
         Command::new(python).arg("-I").arg(script).args(arguments).output().expect("Python runs");
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    let end = output.stdout.iter().position(|b| *b == b'\n').expect("a line of JSON");
-    Answer {
-        json: serde_json::from_slice(&output.stdout[..end]).unwrap(),
-        numbers: output.stdout[end + 1..]
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect(),
-    }
+    output.stdout
 }
 
 /// The largest difference between two lists of numbers.
@@ -96,4 +102,26 @@ pub fn rows(matrices: &[glam::Affine3A]) -> Vec<f32> {
             (0..3).flat_map(move |row| columns.map(|column| column[row]))
         })
         .collect()
+}
+
+/// The same motion with one key that turns the IK of the legs off.
+pub fn without_ik(vmd: &[u8]) -> Vec<u8> {
+    let count = |at: usize| u32::from_le_bytes(vmd[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = 50;
+    for size in [111, 23, 61, 28, 9] {
+        at += 4 + count(at) * size;
+    }
+    let mut out = vmd[..at].to_vec();
+    out.extend(1u32.to_le_bytes());
+    out.extend(0u32.to_le_bytes());
+    out.push(1);
+    let goals = ["左足ＩＫ", "右足ＩＫ", "左つま先ＩＫ", "右つま先ＩＫ"];
+    out.extend((goals.len() as u32).to_le_bytes());
+    for goal in goals {
+        let mut name = encoding_rs::SHIFT_JIS.encode(goal).0.into_owned();
+        name.resize(20, 0);
+        out.extend(name);
+        out.push(0);
+    }
+    out
 }

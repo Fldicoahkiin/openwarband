@@ -3,7 +3,7 @@
 
 use crate::{
     Clip, Constraint, Curve, CurveShape, Error, Finish, GroupEntry, LossKind, Losses, Material,
-    Mesh, Model, MorphEffect, Ramp, Result, Source, TextureRef, Transform, Turn, Vector,
+    Mesh, Model, MorphEffect, Ramp, Result, Source, TextureRef, Transform, Turn, Value, Vector,
     rig::{MOST_STEPS, Paths},
 };
 use glam::{Quat, Vec3};
@@ -189,7 +189,7 @@ impl Check<'_> {
         }
     }
 
-    fn curve<T: Copy>(&mut self, curve: &Curve<T>, name: &str) -> Result<()> {
+    fn curve<T: Value>(&mut self, curve: &mut Curve<T>, name: &str) -> Result<()> {
         let count = curve.times.len();
         let shape = match &curve.shape {
             CurveShape::Step | CurveShape::Linear => count,
@@ -208,6 +208,29 @@ impl Check<'_> {
             return Err(
                 self.damaged(format!("the keys of the motion `{name}` are not in order of time"))
             );
+        }
+        let mut broken = 0;
+        let mut whole = |v: &mut T| {
+            if !v.is_number() {
+                *v = T::NONE;
+                broken += 1;
+            }
+        };
+        match &mut curve.shape {
+            CurveShape::Step | CurveShape::Linear | CurveShape::Ease(_) => {}
+            CurveShape::Hermite { arrive, leave } => {
+                arrive.iter_mut().chain(leave).for_each(whole);
+            }
+            CurveShape::Handles(handles) => handles.iter_mut().for_each(|h| {
+                whole(&mut h.before.1);
+                whole(&mut h.after.1);
+                for time in [&mut h.before.0, &mut h.after.0] {
+                    *time = if time.is_finite() { *time } else { 0.0 };
+                }
+            }),
+        }
+        if broken > 0 {
+            self.repaired("tangents that are not numbers", "The curve is flat at those keys.");
         }
         Ok(())
     }
@@ -267,13 +290,13 @@ impl Check<'_> {
             }
         }
         for track in &mut clip.weights {
-            self.curve(&track.curve, &name)?;
+            self.curve(&mut track.curve, &name)?;
             self.numbers(&mut track.curve.values, "key");
         }
-        for switch in &clip.switches {
-            self.curve(&switch.curve, &name)?;
+        for switch in &mut clip.switches {
+            self.curve(&mut switch.curve, &name)?;
         }
-        if let Some(shown) = &clip.shown {
+        if let Some(shown) = &mut clip.shown {
             self.curve(shown, &name)?;
         }
         if let Some(camera) = &mut clip.camera {
@@ -283,7 +306,7 @@ impl Check<'_> {
                 self.curve(curve, &name)?;
                 self.numbers(&mut curve.values, "key");
             }
-            self.curve(&camera.perspective, &name)?;
+            self.curve(&mut camera.perspective, &name)?;
         }
         if let Some(light) = &mut clip.light {
             for curve in [&mut light.color, &mut light.direction] {

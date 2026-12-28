@@ -34,6 +34,6 @@ meshopt = { version = "0.7", optional = true }
 
 [dev-dependencies]
 encoding_rs = "0.8"
-mmd-anim = "0.5.9"
+mmd-anim = { version = "0.5.9", features = ["fbx"] }
 serde_json = "1"
 wse3-render.workspace = true

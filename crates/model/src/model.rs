@@ -12,8 +12,8 @@ pub struct Model {
     pub format: String,
     pub name: String,
     pub about: About,
-    /// Bones and every other thing with a place, in the order of the file. A parent may come after
-    /// its children, but there are no cycles.
+    /// Bones and every other thing with a place, in the order of the file, or for FBX from the
+    /// top of the tree down. A parent may come after its children, but there are no cycles.
     pub nodes: Vec<Node>,
     /// Rules that move nodes after a motion has. [`crate::Rig`] knows their order.
     pub constraints: Vec<Constraint>,

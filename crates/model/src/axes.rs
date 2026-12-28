@@ -43,6 +43,10 @@ impl Space {
         Some(Self { from, scale, hand })
     }
 
+    pub fn with_scale(self, scale: f32) -> Self {
+        Self { scale, ..self }
+    }
+
     /// From the engine back to the file.
     pub fn inverse(&self) -> Self {
         Self {

@@ -190,12 +190,24 @@ fn solve(x: f32, a: f32, b: f32) -> f32 {
 
 /// Something that a curve can go through.
 pub trait Value: Copy {
+    /// No change.
+    const NONE: Self;
+
+    /// Neither infinite nor undefined.
+    fn is_number(self) -> bool;
+
     fn mix(self, other: Self, share: f32) -> Self;
     /// The sum of the values, each multiplied with its factor.
     fn sum(values: [(Self, f32); 4]) -> Self;
 }
 
 impl Value for f32 {
+    const NONE: Self = 0.0;
+
+    fn is_number(self) -> bool {
+        self.is_finite()
+    }
+
     fn mix(self, other: Self, share: f32) -> Self {
         self + (other - self) * share
     }
@@ -206,6 +218,12 @@ impl Value for f32 {
 }
 
 impl Value for Vec3 {
+    const NONE: Self = Vec3::ZERO;
+
+    fn is_number(self) -> bool {
+        self.is_finite()
+    }
+
     fn mix(self, other: Self, share: f32) -> Self {
         self + (other - self) * share
     }
@@ -217,6 +235,13 @@ impl Value for Vec3 {
 
 /// Mixes along the shorter arc.
 impl Value for Quat {
+    /// Of a tangent, which is no rotation.
+    const NONE: Self = Quat::from_xyzw(0.0, 0.0, 0.0, 0.0);
+
+    fn is_number(self) -> bool {
+        self.is_finite()
+    }
+
     fn mix(self, other: Self, share: f32) -> Self {
         self.slerp(other, share)
     }
@@ -229,6 +254,12 @@ impl Value for Quat {
 }
 
 impl Value for bool {
+    const NONE: Self = false;
+
+    fn is_number(self) -> bool {
+        true
+    }
+
     fn mix(self, _: Self, _: f32) -> Self {
         self
     }

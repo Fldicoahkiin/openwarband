@@ -869,3 +869,188 @@ fn a_long_model_and_a_long_motion_do_not_multiply() {
         together(&format!("{name}, with a motion"), &model, &motion);
     }
 }
+
+/// An FBX file in its text form. The memory of ufbx itself is not in the count: it has the same limit
+/// twice, for what it keeps and for what it needs on the way.
+fn fbx(objects: &str, links: &str) -> Vec<u8> {
+    format!(
+        "; FBX 7.4.0 project file\nFBXHeaderExtension: {{\nFBXVersion: 7400\n}}\nObjects: {{\n{objects}}}\nConnections: {{\n{links}}}\n"
+    )
+    .into_bytes()
+}
+
+fn repeat(size: usize, thing: impl Fn(usize) -> String) -> (String, usize) {
+    let (text, count) = fill_to(size, &[], &[], &[], |n| thing(n).into_bytes());
+    (String::from_utf8(text).unwrap(), count)
+}
+
+#[test]
+fn any_list_of_an_fbx_file_can_be_long() {
+    const WHOLE: usize = 990_000;
+    const HALF: usize = 480_000;
+    let kinds = [
+        ("Model", "Mesh"),
+        ("Model", "LimbNode"),
+        ("Geometry", "Mesh"),
+        ("Geometry", "Shape"),
+        ("NodeAttribute", "LimbNode"),
+        ("Material", ""),
+        ("Texture", ""),
+        ("Video", "Clip"),
+        ("Deformer", "Skin"),
+        ("Deformer", "Cluster"),
+        ("Deformer", "BlendShapeChannel"),
+        ("AnimationStack", ""),
+        ("AnimationLayer", ""),
+        ("AnimationCurveNode", ""),
+        ("AnimationCurve", ""),
+        ("Pose", "BindPose"),
+        ("Constraint", ""),
+        ("Unknown", ""),
+    ];
+    for (class, kind) in kinds {
+        let thing = |n: usize| format!("{class}: {}, \"{class}::\", \"{kind}\" {{\n}}\n", n + 1);
+        bounded(&format!("{class} {kind}"), &fbx(&repeat(WHOLE, thing).0, ""), &NoFiles);
+    }
+    let triangle =
+        "Vertices: *9 {\na: 0,0,0,1,0,0,0,1,0\n}\nPolygonVertexIndex: *3 {\na: 0,1,-3\n}\n";
+    let mesh = format!("Geometry: 9, \"Geometry::\", \"Mesh\" {{\n{triangle}}}\n");
+    let model = |n: usize| format!("Model: {}, \"Model::\", \"Mesh\" {{\n}}\n", n + 1000);
+    let link = |from: usize, to: usize| format!("C: \"OO\",{from},{to}\n");
+    let numbers = |thing: &str| repeat(WHOLE, |_| thing.into());
+
+    let (points, count) = numbers("0,1,2,");
+    let vertices = |list: &str, count: usize, corners: &str, of: usize| {
+        format!(
+            "Geometry: 9, \"Geometry::\", \"Mesh\" {{\nVertices: *{count} {{\na: {list}\n}}\nPolygonVertexIndex: *{of} {{\na: {corners}\n}}\n}}\n{}",
+            model(0)
+        )
+    };
+    let shown = link(9, 1000) + &link(1000, 0);
+    bounded(
+        "points",
+        &fbx(&vertices(points.trim_end_matches(','), count * 3, "0,1,-3", 3), &shown),
+        &NoFiles,
+    );
+    let (corners, count) = numbers("0,1,-3,");
+    bounded(
+        "triangles",
+        &fbx(&vertices("0,0,0,1,0,0,0,1,0", 9, &(corners + "0"), count * 3 + 1), &shown),
+        &NoFiles,
+    );
+    let (corners, count) = numbers("0,1,2,");
+    bounded(
+        "one polygon",
+        &fbx(&vertices("0,0,0,1,0,0,0,1,0", 9, &(corners + "-1"), count * 3 + 1), &shown),
+        &NoFiles,
+    );
+    let claimed = fbx(&vertices("0", 2_000_000_000, "0,1,-3", 3), &shown);
+    bounded("points that are not there", &[claimed, vec![b'\n'; 900_000]].concat(), &NoFiles);
+    let (nested, count) = numbers("X: {\n");
+    bounded("things in things", &fbx(&(nested + &"}\n".repeat(count)), ""), &NoFiles);
+    let (properties, _) = numbers("P: \"a\", \"b\", \"\", \"\",1\n");
+    let one = format!("Model: 1, \"Model::\", \"Null\" {{\nProperties70: {{\n{properties}}}\n}}\n");
+    bounded("properties", &fbx(&one, &link(1, 0)), &NoFiles);
+    bounded(
+        "one link",
+        &fbx(&(mesh.clone() + &model(0)), &repeat(WHOLE, |_| link(9, 1000)).0),
+        &NoFiles,
+    );
+
+    // Long lists that refer to each other.
+    let (models, count) = repeat(HALF, model);
+    let of = |to: &dyn Fn(usize) -> String| (0..count).map(to).collect::<String>();
+    bounded(
+        "a deep tree",
+        &fbx(&models, &of(&|n| link(n + 1000, if n == 0 { 0 } else { n + 999 }))),
+        &NoFiles,
+    );
+    let instances = of(&|n| link(9, n + 1000) + &link(n + 1000, 0));
+    bounded("one mesh under many nodes", &fbx(&(mesh.clone() + &models), &instances), &NoFiles);
+    let material = "Material: 8, \"Material::\", \"\" {\n}\n";
+    let same = of(&|_| link(8, 1000));
+    bounded(
+        "one material many times",
+        &fbx(&(mesh.clone() + material + &model(0)), &(shown.clone() + &same)),
+        &NoFiles,
+    );
+
+    // A skin with many bones, on many copies of a mesh.
+    let cluster = |n: usize| {
+        format!(
+            "Deformer: {}, \"SubDeformer::\", \"Cluster\" {{\nIndexes: *1 {{\na: 0\n}}\nWeights: *1 {{\na: 1\n}}\n}}\n",
+            n + 100_000
+        )
+    };
+    let (clusters, bones) = repeat(HALF / 2, cluster);
+    let skin = "Deformer: 7, \"Deformer::\", \"Skin\" {\n}\n";
+    let (copies, shown_by) = repeat(HALF / 3, model);
+    let mut links = link(7, 9) + &link(999, 0);
+    (0..bones).for_each(|n| links += &(link(n + 100_000, 7) + &link(999, n + 100_000)));
+    (0..shown_by).for_each(|n| links += &(link(9, n + 1000) + &link(n + 1000, 0)));
+    let bone = "Model: 999, \"Model::b\", \"LimbNode\" {\n}\n";
+    bounded(
+        "many bones and many copies",
+        &fbx(&[&mesh, skin, bone, &clusters, &copies].concat(), &links),
+        &NoFiles,
+    );
+
+    // Many controls of one large shape.
+    let (offsets, moved) = repeat(HALF / 2, |n| format!("{},", n % 3));
+    let (places, _) = repeat(moved * 6 - 1, |_| "0,0,1,".into());
+    let shape = format!(
+        "Geometry: 6, \"Geometry::\", \"Shape\" {{\nIndexes: *{moved} {{\na: {}\n}}\nVertices: *{} {{\na: {}\n}}\n}}\n",
+        offsets.trim_end_matches(','),
+        moved * 3,
+        places.trim_end_matches(','),
+    );
+    let channel = |n: usize| {
+        format!("Deformer: {}, \"SubDeformer::\", \"BlendShapeChannel\" {{\n}}\n", n + 100_000)
+    };
+    let (channels, controls) = repeat(HALF / 2, channel);
+    let mut links = shown.clone() + &link(5, 9);
+    (0..controls).for_each(|n| links += &(link(n + 100_000, 5) + &link(6, n + 100_000)));
+    let blend = "Deformer: 5, \"Deformer::\", \"BlendShape\" {\n}\n";
+    bounded(
+        "many controls of one shape",
+        &fbx(&[&mesh, blend, &shape, &model(0), &channels].concat(), &links),
+        &NoFiles,
+    );
+
+    // A pivot has to be sampled, and the file says for how long.
+    let turning = r#"Model: 1, "Model::a", "Null" {
+Properties70: {
+P: "RotationPivot", "Vector3D", "Vector", "",1,1,1
+}
+}
+AnimationStack: 2, "AnimStack::", "" {
+Properties70: {
+P: "LocalStop", "KTime", "Time", "",4000000000000000000
+}
+}
+AnimationLayer: 3, "AnimLayer::", "" {
+}
+AnimationCurveNode: 4, "AnimCurveNode::", "" {
+}
+AnimationCurve: 5, "AnimCurve::", "" {
+KeyTime: *2 {
+a: 0,46186158000
+}
+KeyVer: 4008
+KeyValueFloat: *2 {
+a: 0,90
+}
+KeyAttrFlags: *1 {
+a: 260
+}
+KeyAttrDataFloat: *4 {
+a: 0,0,0,0
+}
+KeyAttrRefCount: *1 {
+a: 2
+}
+}
+"#;
+    let links = "C: \"OO\",1,0\nC: \"OO\",3,2\nC: \"OO\",4,3\nC: \"OP\",4,1, \"Lcl Rotation\"\nC: \"OP\",5,4, \"d|X\"\n";
+    refused("a motion of a thousand days", &fbx(turning, links), &NoFiles);
+}

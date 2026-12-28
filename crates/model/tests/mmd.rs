@@ -12,7 +12,7 @@ use mmd_anim::{
     runtime::RuntimeInstance,
 };
 use std::{path::PathBuf, sync::Arc};
-use support::{difference, files, folder, open};
+use support::{difference, files, folder, open, without_ik};
 use wse3_model::{
     BodyMode, BodyShape, Constraint, Finish, Ik, IkLink, ImageData, JointKind, Model, MorphEffect,
     Node, Ramp, Readers, Rig, Solved, Source, Space, SphereMode, Transform,
@@ -423,28 +423,6 @@ fn a_model_in_version_2_1_holds_what_was_written() {
     pose.morphs[group] = 0.5;
     let solved = Rig::new(&read).solve(&pose);
     assert_eq!((solved.morphs[0], solved.morphs[3]), (0.25, -0.5));
-}
-
-/// The same motion with one key that turns the IK of the legs off.
-fn without_ik(vmd: &[u8]) -> Vec<u8> {
-    let count = |at: usize| u32::from_le_bytes(vmd[at..at + 4].try_into().unwrap()) as usize;
-    let mut at = 50;
-    for size in [111, 23, 61, 28, 9] {
-        at += 4 + count(at) * size;
-    }
-    let mut out = vmd[..at].to_vec();
-    out.extend(1u32.to_le_bytes());
-    out.extend(0u32.to_le_bytes());
-    out.push(1);
-    let goals = ["左足ＩＫ", "右足ＩＫ", "左つま先ＩＫ", "右つま先ＩＫ"];
-    out.extend((goals.len() as u32).to_le_bytes());
-    for goal in goals {
-        let mut name = encoding_rs::SHIFT_JIS.encode(goal).0.into_owned();
-        name.resize(20, 0);
-        out.extend(name);
-        out.push(0);
-    }
-    out
 }
 
 /// Puts back the two numbers of each curve that MMD writes over with a switch. The next row of the
