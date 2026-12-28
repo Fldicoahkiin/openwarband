@@ -7,13 +7,14 @@ use std::{
     sync::OnceLock,
 };
 use wse3::{
+    resources::TextureEntry,
     scene::{Person, Scene},
     stage::{Content, Stage},
 };
 use wse3_assets::Library;
 use wse3_c::{
     WSE3_ALPHA_MASK, WSE3_ALPHA_OPAQUE, WSE3_LIGHT_DIRECTIONAL, WSE3_USE_COLOR, WSE3_USE_DATA,
-    wse3_light, wse3_material_data,
+    wse3_cover, wse3_cover_surface, wse3_light, wse3_material_data,
 };
 use wse3_render::{
     Alpha, Api, DeviceOptions, Draw, Material, MaterialId, MeshId, Renderer, TargetDesc,
@@ -92,14 +93,24 @@ fn material(material: &Material) -> wse3_material_data {
         two_sided: material.two_sided.into(),
         writes_depth: material.writes_depth.into(),
         casts_shadow: material.casts_shadow.into(),
+        cover: NO_COVER,
+        ignores_shadows: 0,
     }
 }
+
+const NO_COVER: wse3_cover = wse3_cover {
+    mask: 0,
+    mask_scale: [0.0; 2],
+    mask_offset: [0.0; 2],
+    surfaces: [wse3_cover_surface { base_color: 0, normal: 0, color: [0.0; 3], repeat: 0.0 }; 3],
+};
 
 /// The scene in the order that `read_scene` of `frame.c` reads it.
 fn write_scene(scene: &Scene, path: &Path) {
     let library = library();
     let content = Content::new(&library, scene).unwrap();
-    let moment = content.moment(0.0);
+    let moment = content.moment(0.0, None, None);
+    let catalog = content.catalog;
     let mut out = vec![];
     let mut put = |bytes: &[u8]| out.extend_from_slice(bytes);
     let count = |n: usize| (n as u32).to_le_bytes();
@@ -116,18 +127,20 @@ fn write_scene(scene: &Scene, path: &Path) {
     let lights: Vec<_> = scene.lights().iter().map(light).collect();
     put(&count(lights.len()));
     put(raw(&lights));
-    put(&count(content.textures.len()));
-    for (path, usage) in &content.textures {
+    put(&count(catalog.textures.len()));
+    for (texture, usage) in &catalog.textures {
+        let TextureEntry::File(path) = texture else { panic!("a texture that is no file") };
         let bytes = std::fs::read(path).unwrap();
         let usage = if *usage == TextureUse::Color { WSE3_USE_COLOR } else { WSE3_USE_DATA };
         put(&usage.to_le_bytes());
         put(&count(bytes.len()));
         put(&bytes);
     }
-    put(&count(content.materials.len()));
-    put(raw(&content.materials.iter().map(material).collect::<Vec<_>>()));
-    put(&count(content.meshes.len()));
-    for mesh in &content.meshes {
+    put(&count(catalog.materials.len()));
+    put(raw(&catalog.materials.iter().map(material).collect::<Vec<_>>()));
+    put(&count(catalog.meshes.len()));
+    for mesh in catalog.meshes {
+        let mesh = mesh.source.content().unwrap();
         put(&count(mesh.vertices.len()));
         put(raw(&mesh.vertices));
         put(&count(mesh.indices.len()));

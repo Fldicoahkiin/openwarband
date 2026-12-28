@@ -104,6 +104,11 @@ impl PlantKind {
         self.flags & 0x10_0000 != 0
     }
 
+    /// Always there where it can grow.
+    pub fn is_guaranteed(&self) -> bool {
+        self.flags & 0x100_0000 != 0
+    }
+
     pub fn is_tree(&self) -> bool {
         self.flags & 0x40_0000 != 0
     }
@@ -128,6 +133,8 @@ impl PlantKind {
 pub struct GroundKind {
     pub name: String,
     pub material: String,
+    /// Material with the bare ground, which shows where this kind is thin.
+    pub under: Option<String>,
     /// Metres that the texture covers.
     pub size: f32,
     pub color: Option<[f32; 3]>,
@@ -251,13 +258,13 @@ pub(crate) fn grounds(text: &str) -> Result<Vec<GroundKind>> {
         let flags: u32 = words.number()?;
         let material = words.text()?.to_owned();
         let size: f32 = words.number()?;
-        words.skip(1)?;
+        let under = some(words.text()?);
         let mut color = || Ok::<_, Error>([words.number()?, words.number()?, words.number()?]);
         let color = if flags & 4 != 0 { Some(color()?) } else { None };
         if !(size.is_finite() && size > 0.0) {
             return format(format!("{name} has a texture of {size} metres"));
         }
-        Ok(GroundKind { name, material, size, color })
+        Ok(GroundKind { name, material, under, size, color })
     };
     text.lines().filter(|line| !line.trim().is_empty()).map(kind).collect()
 }

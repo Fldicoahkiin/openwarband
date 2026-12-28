@@ -10,7 +10,7 @@ use glam::Vec3;
 use serde_json::{Value, json};
 use wse3::{
     picture::Picture,
-    scene::{Effects, LightSource, Person, Scene, Shadows, View},
+    scene::{Effects, LightSource, Person, Scene, Shadows, ToneCurve, View},
     stage::Stage,
 };
 use wse3_render::{
@@ -114,7 +114,7 @@ fn sunlit() -> Scene {
         lights: vec![LightSource::Directional { towards: TOWARDS, color: [3.0; 3] }],
         sky: [0.0; 3],
         ground: [0.0; 3],
-        tone_curve: false,
+        tone_curve: ToneCurve::None,
         // The hardest edge there is. A softer one takes thin shadows such as the sword's below half.
         effects: Effects {
             shadows: Some(Shadows { softness: 0.0, ..Default::default() }),

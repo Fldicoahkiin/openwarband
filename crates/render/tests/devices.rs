@@ -5,7 +5,7 @@ use wse3_render::{
     Affine, Alpha, AmbientOcclusion, Api, Camera, Cover, CoverSurface, DeviceOptions, Draw,
     Effects, Error, Fog, Frame, Indices, JointRange, Layer, Light, LightKind, Material, MeshData,
     MeshId, Output, PixelFormat, Previous, Renderer, Shadows, SkyMap, TargetDesc, TargetFormat,
-    TargetId, TextureId, TextureSource, TextureUse, TransparentOrder, Vertex,
+    TargetId, TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder, Vertex,
 };
 
 const SIZE: u32 = 64;
@@ -46,7 +46,7 @@ fn frame(draws: &[Draw]) -> Frame<'_> {
         ground: [1.0; 3],
         background: [0.0; 4],
         effects: Effects::NONE,
-        output: Output { exposure: 1.0, tone_curve: false },
+        output: Output { exposure: 1.0, tone_curve: ToneCurve::None },
         draws,
         ..Frame::new(camera())
     }
@@ -145,12 +145,15 @@ on_each_backend! {
     surfaces_add_to_and_multiply_what_is_behind_them
     black_adds_nothing_even_where_surfaces_shine
     a_mask_says_how_much_covers_a_surface
+    textures_can_be_brighter_than_white
+    normal_maps_can_have_two_channels
     a_white_sky_lights_a_surface_evenly
     the_sky_map_has_its_middle_ahead_and_its_right_half_to_the_right
     corners_receive_less_ambient_light
     temporal_antialiasing_softens_edges_and_comes_to_rest
     a_cut_drops_the_history
     draws_that_nothing_sees_are_left_out
+    shadows_fall_only_on_what_receives_them
     the_graphics_card_reports_its_time
     settings_that_cannot_work_are_errors
     destroyed_resources_are_unknown_and_harmless
@@ -290,6 +293,44 @@ fn even(bench: &mut Bench, color: [u8; 4], usage: TextureUse) -> TextureId {
     bench.renderer.create_texture(source, usage).unwrap()
 }
 
+/// A square whose texture runs along X, under light from its left.
+fn normal_maps_can_have_two_channels(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    // Both lean by 30 degrees to the left: x is -0.5 and z 0.866.
+    let three = even(&mut bench, [64, 128, 238, 255], TextureUse::Data);
+    let two = even(&mut bench, [0, 128, 0, 64], TextureUse::Data);
+    let vertices = square(0.0, 0.0).map(|v| Vertex { tangent: [1.0, 0.0, 0.0, 1.0], ..v });
+    let mesh = bench.mesh(&vertices, false);
+    let lights = [Light {
+        kind: LightKind::Directional,
+        place: [-1.0, 0.0, 0.0],
+        color: [std::f32::consts::PI; 3],
+        range: 0.0,
+        casts_shadow: false,
+    }];
+    let effects = Effects { normal_maps: true, ..Effects::NONE };
+    let mut seen = |normal| {
+        let draws = [bench.draw(mesh, &Material { normal: Some(normal), ..Default::default() })];
+        let black = Frame { sky: [0.0; 3], ground: [0.0; 3], ..frame(&draws) };
+        bench.radiance(&Frame { lights: &lights, effects, ..black })[0]
+    };
+    let seen = [seen(three), seen(two)];
+    assert!(seen.iter().all(|light| (light - 0.5).abs() < 0.01), "{seen:?}");
+}
+
+fn textures_can_be_brighter_than_white(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    // 2, 0.5, 8 and 1 as half floats.
+    let texel = [0x4000u16, 0x3800, 0x4800, 0x3c00].map(u16::to_le_bytes).concat();
+    let source =
+        TextureSource::Pixels { size: [1, 1], format: PixelFormat::Rgba16Float, levels: &[&texel] };
+    let texture = bench.renderer.create_texture(source, TextureUse::Color).unwrap();
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let draws = [bench.draw(mesh, &Material { base_color: Some(texture), ..Default::default() })];
+    let seen = bench.radiance(&frame(&draws));
+    assert!(close(seen, [2.0, 0.5, 8.0]), "{seen:?}");
+}
+
 fn a_mask_says_how_much_covers_a_surface(api: Api) {
     let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
     let mesh = bench.mesh(&square(0.0, 0.0), false);
@@ -331,7 +372,8 @@ fn a_white_sky_lights_a_surface_evenly(api: Api) {
     let mesh = bench.mesh(&square(0.0, 0.0), false);
     let color = [0.5, 0.25, 1.0, 1.0];
     let draws = [bench.draw(mesh, &Material { color, ..Default::default() })];
-    let map = SkyMap { texture, strength: [0.8, 0.8, 0.4], turn: 1.0, visible: false };
+    let map =
+        SkyMap { texture, strength: [0.0; 3], light: [0.8, 0.8, 0.4], turn: 1.0, visible: false };
     let seen = bench.radiance(&Frame {
         sky: [0.0; 3],
         ground: [0.0; 3],
@@ -345,7 +387,7 @@ fn the_sky_map_has_its_middle_ahead_and_its_right_half_to_the_right(api: Api) {
     let mut bench = Bench::new(api, TargetFormat::Rgba8);
     let colors = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255; 4]];
     let texture = quarters(&mut bench, colors);
-    let map = SkyMap { texture, strength: [1.0; 3], turn: 0.0, visible: true };
+    let map = SkyMap { texture, strength: [1.0; 3], light: [0.0; 3], turn: 0.0, visible: true };
     let pixels = bench.pixels(&Frame { sky_map: Some(map), ..frame(&[]) });
     let seen = [(0.2, 0.2), (0.8, 0.2), (0.2, 0.8), (0.8, 0.8)].map(|(x, y)| pixels[at(x, y)]);
     assert_eq!(seen, colors);
@@ -440,6 +482,32 @@ fn draws_that_nothing_sees_are_left_out(api: Api) {
     let draws = [beside, ahead, behind];
     let report = bench.renderer.render(bench.target, &frame(&draws)).unwrap();
     assert_eq!((report.draws, report.visible), (3, 1));
+}
+
+fn shadows_fall_only_on_what_receives_them(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let wall = Material { two_sided: true, ..Default::default() };
+    let mut screen = bench.draw(mesh, &wall);
+    // Between the wall and the sun, and out of the picture.
+    screen.transform =
+        Affine([[4.0, 0.0, 0.0, -2.0], [0.0, 1.0, 0.0, -20.0], [0.0, 0.0, 4.0, -2.0]]);
+    let lights = [Light {
+        kind: LightKind::Directional,
+        place: [0.0, -1.0, 0.0],
+        color: [std::f32::consts::PI; 3],
+        range: 0.0,
+        casts_shadow: true,
+    }];
+    let effects = Effects { shadows: Some(Shadows::default()), ..Effects::NONE };
+    let dark = [bench.draw(mesh, &wall), screen];
+    let bright =
+        [bench.draw(mesh, &Material { receives_shadow: false, ..Default::default() }), screen];
+    let mut seen = |draws: &[Draw]| {
+        let black = Frame { sky: [0.0; 3], ground: [0.0; 3], ..frame(draws) };
+        bench.radiance(&Frame { lights: &lights, effects, ..black })
+    };
+    assert_eq!([seen(&dark)[0] < 0.01, close(seen(&bright), [1.0; 3])], [true; 2]);
 }
 
 fn the_graphics_card_reports_its_time(api: Api) {

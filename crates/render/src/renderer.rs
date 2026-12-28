@@ -86,6 +86,7 @@ struct FrameConstants {
     sky: [f32; 4],
     ground: [f32; 4],
     sky_strength: [f32; 4],
+    sky_radiance: [f32; 4],
     fog: [f32; 4],
     counts: [f32; 4],
     switches: [f32; 4],
@@ -603,7 +604,8 @@ impl Renderer {
         if size.contains(&0) || size.iter().any(|&edge| edge > 16384) {
             return Err(Error::Invalid(format!("texture size {size:?}")));
         }
-        if format != PixelFormat::Rgba8 && size.iter().any(|edge| !edge.is_multiple_of(4)) {
+        let blocks = !matches!(format, PixelFormat::Rgba8 | PixelFormat::Rgba16Float);
+        if blocks && size.iter().any(|edge| !edge.is_multiple_of(4)) {
             return Err(Error::Unsupported(format!(
                 "block compressed texture of {size:?}; edges must be multiples of 4"
             )));
@@ -617,6 +619,8 @@ impl Renderer {
         let format = match (format, usage) {
             (PixelFormat::Rgba8, TextureUse::Color) => Format::Rgba8Srgb,
             (PixelFormat::Rgba8, TextureUse::Data) => Format::Rgba8,
+            // Numbers of this kind are linear whatever they are for.
+            (PixelFormat::Rgba16Float, _) => Format::Rgba16Float,
             (PixelFormat::Bc1, TextureUse::Color) => Format::Bc1Srgb,
             (PixelFormat::Bc1, TextureUse::Data) => Format::Bc1,
             (PixelFormat::Bc2, TextureUse::Color) => Format::Bc2Srgb,
@@ -710,7 +714,7 @@ impl Renderer {
                 flag(material.alpha == Alpha::Add),
             ],
             // Something half covered keeps half the light out, and a shadow map only knows all or none.
-            limits: [limit, if blends { 0.5 } else { cutoff }, 0.0, 0.0],
+            limits: [limit, if blends { 0.5 } else { cutoff }, flag(material.receives_shadow), 0.0],
             cover,
             cover_options: four(
                 normals.map(|normal| flag(normal.is_some())),
@@ -1305,6 +1309,7 @@ fn constants(
         sky: four(frame.sky, 0.0),
         ground: four(frame.ground, 0.0),
         sky_strength: map.map_or([0.0; 4], |map| four(map.strength, map.turn)),
+        sky_radiance: map.map_or([0.0; 4], |map| four(map.light, 0.0)),
         fog: four(frame.fog.color, frame.fog.density),
         counts: [frame.lights.len() as f32, -1.0, 0.0, 0.0],
         switches: [

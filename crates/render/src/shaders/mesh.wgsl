@@ -17,7 +17,8 @@ struct Material {
     reflectance: vec4f,
     // x alpha cutoff, y 1 with a normal map, z 1 with light, w 1 to add to what is behind
     options: vec4f,
-    // x most that any colour is reflected, y alpha cutoff for shadows
+    // x most that any colour is reflected, y alpha cutoff for shadows, z 1 to be in the shadow of
+    // others
     limits: vec4f,
     // For each surface that covers this one: rgb colour, a repeats of its textures
     cover: array<vec4f, 3>,

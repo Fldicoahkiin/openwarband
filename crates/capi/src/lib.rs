@@ -23,7 +23,7 @@ use wse3_render::{
 
 /// Version of the interface: the upper 16 bits change when a program has to be built again, the
 /// lower 16 when something is added.
-pub const WSE3_VERSION: u32 = 1 << 16;
+pub const WSE3_VERSION: u32 = 1 << 16 | 1;
 
 /// A renderer. All calls for it come from the thread that created it.
 pub struct wse3_renderer {
@@ -173,43 +173,59 @@ pub struct wse3_api {
     ) -> wse3_result,
 }
 
-static API: wse3_api = wse3_api {
-    size: size_of::<wse3_api>() as u32,
-    version: WSE3_VERSION,
-    last_error,
-    adapters: list_adapters,
-    default_options,
-    create_renderer,
-    destroy_renderer,
-    adapter,
-    messages,
-    create_mesh,
-    update_mesh,
-    destroy_mesh,
-    create_texture,
-    destroy_texture,
-    default_material,
-    material_from_highlight,
-    create_material,
-    destroy_material,
-    create_target,
-    open_target,
-    shared_handle,
-    target_size,
-    destroy_target,
-    default_frame,
-    render,
-    wait,
-    pass_times,
-    read_target,
-};
+/// A function that fills in a structure.
+type Default<T> = unsafe extern "C" fn(*mut T) -> wse3_result;
+
+static API: wse3_api = table(WSE3_VERSION, default_material, default_frame);
+/// For programs whose materials and frames end where those of the first version did.
+static API_1_0: wse3_api = table(1 << 16, default_first, default_first);
+
+const fn table(
+    version: u32,
+    default_material: Default<wse3_material_data>,
+    default_frame: Default<wse3_frame>,
+) -> wse3_api {
+    wse3_api {
+        size: size_of::<wse3_api>() as u32,
+        version,
+        last_error,
+        adapters: list_adapters,
+        default_options,
+        create_renderer,
+        destroy_renderer,
+        adapter,
+        messages,
+        create_mesh,
+        update_mesh,
+        destroy_mesh,
+        create_texture,
+        destroy_texture,
+        default_material,
+        material_from_highlight,
+        create_material,
+        destroy_material,
+        create_target,
+        open_target,
+        shared_handle,
+        target_size,
+        destroy_target,
+        default_frame,
+        render,
+        wait,
+        pass_times,
+        read_target,
+    }
+}
 
 /// The table of functions, or NULL if the library cannot serve a program built for `version`,
 /// which is WSE3_VERSION of its header.
 #[unsafe(no_mangle)]
 pub extern "C" fn wse3_get_api(version: u32) -> *const wse3_api {
-    let fits = version >> 16 == WSE3_VERSION >> 16 && version <= WSE3_VERSION;
-    if fits { &raw const API } else { std::ptr::null() }
+    match version {
+        WSE3_VERSION => &raw const API,
+        0x1_0000 => &raw const API_1_0,
+        _ => std::ptr::null(),
+    }
 }
 
 thread_local! {
@@ -456,6 +472,20 @@ unsafe extern "C" fn default_material(data: *mut wse3_material_data) -> wse3_res
     guard(|| unsafe { put(data, wse3_material_data::DEFAULT, "data") })
 }
 
+/// Fills in as much of a structure as the first version had.
+unsafe extern "C" fn default_first<T: Input>(data: *mut T) -> wse3_result {
+    guard(|| unsafe {
+        if data.is_null() {
+            return Err(Failure::invalid(format!("{} is NULL", T::NAME)));
+        }
+        let default = T::DEFAULT;
+        std::ptr::copy_nonoverlapping((&raw const default).cast::<u8>(), data.cast(), T::FIRST);
+        // Every input starts with its size.
+        data.cast::<u32>().write(T::FIRST as u32);
+        Ok(())
+    })
+}
+
 unsafe extern "C" fn material_from_highlight(
     exponent: f32,
     color: *const f32,
@@ -641,8 +671,22 @@ mod tests {
     #[test]
     fn older_programs_of_the_same_major_version_are_served() {
         assert!(!wse3_get_api(WSE3_VERSION).is_null());
+        assert!(!wse3_get_api(1 << 16).is_null());
         assert!(wse3_get_api(WSE3_VERSION + 1).is_null());
         assert!(wse3_get_api(WSE3_VERSION + (1 << 16)).is_null());
+    }
+
+    #[test]
+    fn nothing_is_written_beyond_the_shorter_structure_of_an_older_program() {
+        let mut data = wse3_material_data::DEFAULT;
+        data.cover.mask = 77;
+        // SAFETY: the table and the structure are valid.
+        let result = unsafe { ((*wse3_get_api(1 << 16)).default_material)(&raw mut data) };
+        assert_eq!((result, data.cover.mask), (WSE3_OK, 77));
+        // What such a program passes is read as far as it goes.
+        // SAFETY: as above.
+        let read = unsafe { wse3_material_data::read(&raw const data) };
+        assert_eq!(read.map_or(77, |read| read.cover.mask), 0);
     }
 
     #[test]

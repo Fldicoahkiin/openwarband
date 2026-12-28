@@ -9,7 +9,7 @@ mod support;
 use serde_json::json;
 use wse3::{
     picture::Picture,
-    scene::{Effects, Person, Prop, Scene, SkyMap, View},
+    scene::{Effects, Person, Prop, Scene, SkyMap, ToneCurve, View},
     stage::Stage,
 };
 use wse3_render::{Adapter, Api, DeviceOptions, Renderer, TargetDesc, TargetFormat};
@@ -22,7 +22,7 @@ fn soldier() -> Scene {
     Scene {
         // Pure magenta stays the same through the output pass without a tone curve.
         background: [1.0, 0.0, 1.0, 1.0],
-        tone_curve: false,
+        tone_curve: ToneCurve::None,
         floor: 0.0,
         effects: Effects { normal_maps: true, ..Effects::NONE },
         people: vec![Person { progress: Some(0.25), ..soldier::soldier("stand_single") }],

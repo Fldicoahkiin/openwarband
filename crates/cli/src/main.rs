@@ -1,12 +1,14 @@
 //! `wse3`: draws scenes without a window. Every command answers with JSON on standard output.
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, io::Read, path::PathBuf, process::ExitCode, time::Instant};
 use wse3::{
+    day,
     picture::Picture,
-    scene::Scene,
+    resources::Pace,
+    scene::{Place, Scene, View},
     stage::{Figure, Stage},
 };
 use wse3_assets::Library;
@@ -46,28 +48,49 @@ enum Command {
     Render {
         /// JSON file, or - for standard input
         scene: PathBuf,
+        #[command(flatten)]
+        drawing: Drawing,
+    },
+    /// Draw a place of the game in the light of the hour
+    Place {
+        /// Name in scenes.txt, such as scn_village_1
+        name: String,
+        #[arg(long, default_value = "Native")]
+        module: String,
+        /// Folder with the heights of generated grounds. Without it they are flat
+        #[arg(long, env = "WSE3_GROUNDS")]
+        grounds: Option<PathBuf>,
+        #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u32).range(0..24))]
+        hour: u32,
+        /// How much grass grows, compared with the game
+        #[arg(long, default_value_t = 1.0)]
+        grass: f32,
+        /// Entry point to stand at
+        #[arg(long, default_value_t = 0)]
+        entry: u32,
+        /// Metres of the eye above the entry point
+        #[arg(long, default_value_t = 2.2)]
+        above: f32,
+        /// Place of the eye as X,Y,Z instead of an entry point
+        #[arg(long, value_parser = triple, requires = "toward")]
+        eye: Option<[f32; 3]>,
+        /// Direction from the eye as X,Y,Z
+        #[arg(long, value_parser = triple, requires = "eye", allow_hyphen_values = true)]
+        toward: Option<[f32; 3]>,
+        /// Vertical field of view in degrees
+        #[arg(long, default_value_t = 60.0)]
+        fov: f32,
+        /// Width and height as X,Y
+        #[arg(long, default_value = "1920,1080", value_parser = size)]
+        size: [u32; 2],
+        /// JSON file with fields of a scene to use in place of those of the place
         #[arg(long)]
-        out: PathBuf,
-        #[arg(long, value_enum, default_value = "vulkan")]
-        api: ApiName,
-        /// Part of the graphics card's name, or "software" for Direct3D 11 without one
+        with: Option<PathBuf>,
+        /// Print the scene as JSON instead of drawing it
         #[arg(long)]
-        adapter: Option<String>,
-        /// Folder with CommonRes, Textures and Modules
-        #[arg(long, env = "WSE3_GAME")]
-        game: PathBuf,
-        /// Frames to draw, of which the last is kept. Temporal antialiasing settles over 16
-        #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
-        frames: u32,
-        /// Seconds from one frame to the next
-        #[arg(long, default_value_t = 0.0)]
-        step: f32,
-        /// Turn on the API's validation layer, if it is installed
-        #[arg(long)]
-        validation: bool,
-        /// Anisotropic filtering of textures, from 1 for none to 16
-        #[arg(long, default_value_t = 16)]
-        anisotropy: u8,
+        print: bool,
+        #[command(flatten)]
+        drawing: Drawing,
     },
     /// Print the joint matrices of a scene's people, as sent to the graphics card
     Pose {
@@ -84,6 +107,53 @@ enum Command {
         #[arg(long)]
         diff: Option<PathBuf>,
     },
+}
+
+#[derive(Args)]
+struct Drawing {
+    #[arg(long)]
+    out: PathBuf,
+    #[arg(long, value_enum, default_value = "vulkan")]
+    api: ApiName,
+    /// Part of the graphics card's name, or "software" for Direct3D 11 without one
+    #[arg(long)]
+    adapter: Option<String>,
+    /// Folder with CommonRes, Textures and Modules
+    #[arg(long, env = "WSE3_GAME")]
+    game: PathBuf,
+    /// Frames to draw, of which the last is kept. Temporal antialiasing settles over 16
+    #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
+    frames: u32,
+    /// Seconds from one frame to the next
+    #[arg(long, default_value_t = 0.0)]
+    step: f32,
+    /// Turn on the API's validation layer, if it is installed
+    #[arg(long)]
+    validation: bool,
+    /// Anisotropic filtering of textures, from 1 for none to 16
+    #[arg(long, default_value_t = 16)]
+    anisotropy: u8,
+    /// Also write the depth of every pixel to this file, as 32-bit floats from the top left: 1 is as
+    /// near as can be, and 0 far away
+    #[arg(long)]
+    depth: Option<PathBuf>,
+    /// Milliseconds of each frame for uploads while the scene loads
+    #[arg(long, default_value_t = 4.0)]
+    upload: f64,
+}
+
+fn numbers<T: std::str::FromStr, const N: usize>(text: &str) -> Result<[T; N], String> {
+    let numbers: Option<Vec<T>> = text.split(',').map(|n| n.trim().parse().ok()).collect();
+    let numbers = numbers.and_then(|n| n.try_into().ok());
+    numbers.ok_or_else(|| format!("{N} numbers with commas between them"))
+}
+
+fn triple(text: &str) -> Result<[f32; 3], String> {
+    numbers(text)
+}
+
+fn size(text: &str) -> Result<[u32; 2], String> {
+    numbers(text)
 }
 
 fn read_scene(path: &PathBuf) -> Result<Scene> {
@@ -106,6 +176,102 @@ fn milliseconds(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
 }
 
+/// Draws a scene and says what came of it.
+fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Result<Value> {
+    let Drawing { out, api, adapter, frames, step, validation, anisotropy, upload, depth, .. } =
+        drawing;
+    let start = Instant::now();
+    let mut renderer = Renderer::new(&DeviceOptions {
+        api: api.into(),
+        adapter: match adapter {
+            None => AdapterChoice::Default,
+            Some(name) if name == "software" => AdapterChoice::Software,
+            Some(name) => AdapterChoice::Named(name),
+        },
+        validation,
+        anisotropy,
+    })?;
+    let device = milliseconds(start);
+
+    let start = Instant::now();
+    let desc = TargetDesc { size: scene.size, format: TargetFormat::Rgba8, shared: false };
+    let target = renderer.create_target(&desc)?;
+    let blank = wse3_render::Frame::new(scene.camera());
+    let pace = Pace { milliseconds: upload };
+    let stage = Stage::spread(&mut renderer, library, scene, pace, |renderer| {
+        renderer.render(target, &blank)?;
+        Ok(())
+    })?;
+    let uploading = milliseconds(start);
+
+    let mut cpu = vec![];
+    let mut gpu = vec![];
+    let mut gpu_passes: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+    let start = Instant::now();
+    let time = |frame: u32| scene.time - (frames - 1 - frame) as f32 * step;
+    let mut render = |frame: u32| {
+        let before = frame.checked_sub(1).map(time);
+        let report = stage.render(&mut renderer, target, frame, time(frame), before)?;
+        cpu.push(report.cpu.as_secs_f64() * 1000.0);
+        let times = renderer.gpu_times();
+        gpu.push(times.iter().map(|&(_, milliseconds)| f64::from(milliseconds)).sum());
+        for &(pass, milliseconds) in times {
+            gpu_passes.entry(pass).or_default().push(f64::from(milliseconds));
+        }
+        Ok::<_, anyhow::Error>(report)
+    };
+    let mut report = render(0)?;
+    for frame in 1..frames {
+        report = render(frame)?;
+    }
+    renderer.wait()?;
+    let drawing = milliseconds(start) / f64::from(frames);
+    let gpu_passes: BTreeMap<_, _> =
+        gpu_passes.into_iter().map(|(pass, times)| (pass, median(times))).collect();
+    let picture = Picture::new(scene.size, &renderer.read(target)?)?;
+    picture.save(&out)?;
+    if let Some(path) = depth {
+        let depths = renderer.read_layer(target, wse3_render::Layer::Depth)?;
+        std::fs::write(&path, depths).with_context(|| path.display().to_string())?;
+    }
+
+    let adapter = renderer.adapter().clone();
+    let pass = |p: &wse3_render::PassReport| json!({ "name": p.name, "calls": p.calls, "triangles": p.triangles });
+    let content = stage.content();
+    Ok(json!({
+        "out": out,
+        "size": scene.size,
+        "adapter": {
+            "name": adapter.name,
+            "version": adapter.version,
+            "driver": adapter.driver,
+            "luid": adapter.luid.map(|l| format!("{l:#x}")),
+            "validation": adapter.validation,
+            "ray_query": adapter.capabilities.ray_query,
+            "mesh_shader": adapter.capabilities.mesh_shader,
+            "draw_indirect_count": adapter.capabilities.draw_indirect_count,
+        },
+        "place": content.place.as_ref().map(|place| &place.report),
+        "missing": content.catalog.missing,
+        "loaded": stage.load_report(),
+        "draws": report.draws,
+        "visible": report.visible,
+        "joints": report.joints,
+        "passes": report.passes.iter().map(pass).collect::<Vec<_>>(),
+        "milliseconds": {
+            "read_game": loading,
+            "open_device": device,
+            "load": uploading,
+            "frame": drawing,
+            "frame_cpu": median(cpu),
+            "gpu": median(gpu),
+            "gpu_passes": gpu_passes,
+        },
+        "warnings": library.warnings,
+        "validation_messages": renderer.messages(),
+    }))
+}
+
 fn run(command: Command) -> Result<Value> {
     match command {
         Command::Adapters => {
@@ -116,106 +282,57 @@ fn run(command: Command) -> Result<Value> {
             Ok(json!({ "vulkan": list(Api::Vulkan), "d3d11": list(Api::Direct3d11) }))
         }
         Command::Scene => Ok(serde_json::to_value(Scene::default())?),
-        Command::Render {
-            scene,
-            out,
-            api,
-            adapter,
-            game,
-            frames,
-            step,
-            validation,
-            anisotropy,
-        } => {
+        Command::Render { scene, drawing } => {
             let scene = read_scene(&scene)?;
             let start = Instant::now();
-            let library = Library::open(&game, &scene.module)?;
+            let library = Library::open(&drawing.game, &scene.module)?;
+            draw(&scene, &library, milliseconds(start), drawing)
+        }
+        Command::Place {
+            name,
+            module,
+            grounds,
+            hour,
+            grass,
+            entry,
+            above,
+            eye,
+            toward,
+            fov,
+            size,
+            with,
+            print,
+            drawing,
+        } => {
+            let start = Instant::now();
+            let library = Library::open(&drawing.game, &module)?;
             let loading = milliseconds(start);
-
-            let start = Instant::now();
-            let mut renderer = Renderer::new(&DeviceOptions {
-                api: api.into(),
-                adapter: match adapter {
-                    None => AdapterChoice::Default,
-                    Some(name) if name == "software" => AdapterChoice::Software,
-                    Some(name) => AdapterChoice::Named(name),
-                },
-                validation,
-                anisotropy,
-            })?;
-            let device = milliseconds(start);
-
-            let start = Instant::now();
-            let stage = Stage::new(&mut renderer, &library, &scene)?;
-            let target = renderer.create_target(&TargetDesc {
-                size: scene.size,
-                format: TargetFormat::Rgba8,
-                shared: false,
-            })?;
-            let uploading = milliseconds(start);
-
-            let mut cpu = vec![];
-            let mut gpu = vec![];
-            let mut gpu_passes: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
-            let start = Instant::now();
-            let time = |frame: u32| scene.time - (frames - 1 - frame) as f32 * step;
-            let mut render = |frame: u32| {
-                let before = frame.checked_sub(1).map(time);
-                let report = stage.render(&mut renderer, target, frame, time(frame), before)?;
-                cpu.push(report.cpu.as_secs_f64() * 1000.0);
-                let times = renderer.gpu_times();
-                gpu.push(times.iter().map(|&(_, milliseconds)| f64::from(milliseconds)).sum());
-                for &(pass, milliseconds) in times {
-                    gpu_passes.entry(pass).or_default().push(f64::from(milliseconds));
-                }
-                Ok::<_, anyhow::Error>(report)
+            let mut scene = Scene {
+                module,
+                size,
+                place: Some(Place { scene: name, grounds, hour, grass }),
+                camera: View { fov, far: 3000.0, near: 0.1, ..Default::default() },
+                ..Default::default()
             };
-            let mut report = render(0)?;
-            for frame in 1..frames {
-                report = render(frame)?;
+            day::light(&mut scene, &library)?;
+            if let Some(path) = with {
+                let text = std::fs::read_to_string(&path);
+                let text = text.with_context(|| path.display().to_string())?;
+                let mut merged = serde_json::to_value(&scene)?;
+                let wanted: serde_json::Map<String, Value> = serde_json::from_str(&text)?;
+                for (field, value) in wanted {
+                    merged[field] = value;
+                }
+                scene = serde_json::from_value(merged)?;
             }
-            renderer.wait()?;
-            let drawing = milliseconds(start) / f64::from(frames);
-            let gpu_passes: BTreeMap<_, _> =
-                gpu_passes.into_iter().map(|(pass, times)| (pass, median(times))).collect();
-            let picture = Picture::new(scene.size, &renderer.read(target)?)?;
-            picture.save(&out)?;
-
-            let adapter = renderer.adapter().clone();
-            let passes: Vec<_> = report
-                .passes
-                .iter()
-                .map(|p| json!({ "name": p.name, "calls": p.calls, "triangles": p.triangles }))
-                .collect();
-            Ok(json!({
-                "out": out,
-                "size": scene.size,
-                "adapter": {
-                    "name": adapter.name,
-                    "version": adapter.version,
-                    "driver": adapter.driver,
-                    "luid": adapter.luid.map(|l| format!("{l:#x}")),
-                    "validation": adapter.validation,
-                    "ray_query": adapter.capabilities.ray_query,
-                    "mesh_shader": adapter.capabilities.mesh_shader,
-                    "draw_indirect_count": adapter.capabilities.draw_indirect_count,
-                },
-                "draws": report.draws,
-                "visible": report.visible,
-                "joints": report.joints,
-                "passes": passes,
-                "milliseconds": {
-                    "read_game": loading,
-                    "open_device": device,
-                    "upload": uploading,
-                    "frame": drawing,
-                    "frame_cpu": median(cpu),
-                    "gpu": median(gpu),
-                    "gpu_passes": gpu_passes,
-                },
-                "warnings": library.warnings,
-                "validation_messages": renderer.messages(),
-            }))
+            match (eye, toward) {
+                (Some(eye), Some(toward)) => scene.camera.look(eye, toward),
+                _ => day::stand(&mut scene, &library, entry, above)?,
+            }
+            if print {
+                return Ok(serde_json::to_value(&scene)?);
+            }
+            draw(&scene, &library, loading, drawing)
         }
         Command::Pose { scene, game } => {
             let scene = read_scene(&scene)?;

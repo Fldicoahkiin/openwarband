@@ -349,7 +349,7 @@ impl Target {
             self.history = None;
         }
         let settings = self.settings[2];
-        let tone_curve = if frame.output.tone_curve { 1.0 } else { 0.0 };
+        let tone_curve = f32::from(frame.output.tone_curve as u8);
         let values = [frame.output.exposure, tone_curve, 0.0, 0.0];
         device.write_buffer(settings, bytemuck::bytes_of(&values))?;
         let pipeline = match self.format {

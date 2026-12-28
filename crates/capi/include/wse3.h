@@ -93,6 +93,9 @@ typedef const struct wse3_api *(WSE3_CALL *wse3_get_api_function)(uint32_t versi
 // DXT5
 #define WSE3_PIXELS_BC3 3
 
+// Four half floats, linear. Since version 1.1.
+#define WSE3_PIXELS_RGBA16F 4
+
 #define WSE3_ALPHA_OPAQUE 0
 
 // Leaves out pixels with less alpha than `cutoff`.
@@ -122,6 +125,15 @@ typedef const struct wse3_api *(WSE3_CALL *wse3_get_api_function)(uint32_t versi
 // `place` is the position, `color` is intensity.
 #define WSE3_LIGHT_POINT 1
 
+// Light that is too bright for the display is cut off.
+#define WSE3_TONE_NONE 0
+
+// Khronos PBR Neutral. Colours stay as they are up to the brightest ones.
+#define WSE3_TONE_NEUTRAL 1
+
+// x / (1 + x) for each colour. Bright colours turn pale, as on film. Since version 1.1.
+#define WSE3_TONE_FILM 2
+
 // Transparent draws by the distance of their origins, far to near.
 #define WSE3_ORDER_FAR_TO_NEAR 0
 
@@ -143,7 +155,7 @@ typedef const struct wse3_api *(WSE3_CALL *wse3_get_api_function)(uint32_t versi
 
 // Version of the interface: the upper 16 bits change when a program has to be built again, the
 // lower 16 when something is added.
-#define WSE3_VERSION (1 << 16)
+#define WSE3_VERSION ((1 << 16) | 1)
 
 // A renderer. All calls for it come from the thread that created it.
 typedef struct wse3_renderer wse3_renderer;
@@ -248,6 +260,29 @@ typedef struct wse3_texture_data {
 
 typedef uint32_t wse3_texture;
 
+// A surface over that of a material.
+typedef struct wse3_cover_surface {
+  // 0 leaves the surface out.
+  wse3_texture base_color;
+  // 0 for none
+  wse3_texture normal;
+  // Linear, multiplied with the texture.
+  float color[3];
+  // Times that its textures repeat while those of the material repeat once.
+  float repeat;
+} wse3_cover_surface;
+
+// Up to three surfaces over that of a material. A mask says how much there is of each.
+typedef struct wse3_cover {
+  // Red is the first surface, green the second, blue the third. A later one lies over an earlier
+  // one. The edge of the image goes on beyond it. 0 for no cover.
+  wse3_texture mask;
+  // From the mesh's texture coordinates to those of the mask: multiplied, then added.
+  float mask_scale[2];
+  float mask_offset[2];
+  struct wse3_cover_surface surfaces[3];
+} wse3_cover;
+
 typedef struct wse3_material_data {
   uint32_t struct_size;
   // Textures, or 0 for none. The normal map is in tangent space, green towards increasing v.
@@ -273,6 +308,10 @@ typedef struct wse3_material_data {
   // For transparent surfaces: not 0 to hide what is drawn behind them later.
   uint32_t writes_depth;
   uint32_t casts_shadow;
+  // What lies over the surface in places, such as a path on grass. Since version 1.1.
+  struct wse3_cover cover;
+  // Not 0 to be as bright in the shadow of others as in the sun. Since version 1.1.
+  uint32_t ignores_shadows;
 } wse3_material_data;
 
 typedef uint32_t wse3_material;
@@ -309,7 +348,7 @@ typedef struct wse3_camera {
 typedef struct wse3_sky_map {
   // 0 for none
   wse3_texture texture;
-  // Radiance of a white texel.
+  // Radiance of a white texel, as it is seen.
   float strength[3];
   // Radians, counter-clockwise seen from above.
   float turn;
@@ -392,7 +431,7 @@ typedef struct wse3_frame {
   float fog_density;
   float background[4];
   float exposure;
-  // 0 to leave the tone curve out.
+  // WSE3_TONE_
   uint32_t tone_curve;
   struct wse3_effects effects;
   // WSE3_ORDER_
@@ -411,6 +450,9 @@ typedef struct wse3_frame {
   const struct wse3_affine *previous_transforms;
   // The joints in the frame before. Needed next to `previous_transforms` if there are joints.
   const struct wse3_affine *previous_joints;
+  // Radiance of a white texel of the sky map as it lights the scene. Negative for the same as
+  // `sky_map.strength`. Since version 1.1.
+  float sky_light[3];
 } wse3_frame;
 
 typedef struct wse3_cascade {

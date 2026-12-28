@@ -1,0 +1,297 @@
+//! Puts up what a scene file lists: the room or the ground, props, items, plants and lights.
+
+use crate::{
+    grass,
+    ground::{self, Heights, Surface},
+    resources::{Catalog, vertex},
+    scene::Place,
+};
+use anyhow::{Context, Result};
+use glam::{Affine3A, Mat3, Vec2, Vec3};
+use serde::Serialize;
+use std::collections::BTreeMap;
+use wse3_assets::{DayTime, Object, ObjectKind, Part, PropLight, Sky};
+use wse3_render::{Light, LightKind, Material, MaterialId, MeshId};
+
+/// Something that does not move.
+pub struct Static {
+    pub place: Affine3A,
+    /// From the finest to the coarsest.
+    pub levels: Vec<Vec<(MeshId, MaterialId)>>,
+}
+
+/// Where a scene says that people start.
+#[derive(Clone, Copy, Debug)]
+pub struct Entry {
+    pub number: u32,
+    pub position: Vec3,
+    pub front: Vec3,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct PlaceReport {
+    pub scene: String,
+    pub indoors: bool,
+    pub props: u32,
+    pub items: u32,
+    pub plants: u32,
+    /// Tufts that grow by themselves, and are in no file.
+    pub grass: u32,
+    /// Barriers and the like, which only the scene editor shows.
+    pub invisible: u32,
+    pub lights: u32,
+    /// Where the heights of the ground come from.
+    pub ground: String,
+    /// Things that had to be guessed or left out.
+    pub notes: Vec<String>,
+}
+
+pub struct Placed {
+    pub statics: Vec<Static>,
+    pub lights: Vec<Light>,
+    pub heights: Option<Heights>,
+    pub entries: Vec<Entry>,
+    pub report: PlaceReport,
+}
+
+/// The sky for an hour of a day without clouds.
+pub fn sky(skies: &[Sky], hour: u32) -> Option<&Sky> {
+    let time = match hour {
+        7..=17 => DayTime::Day,
+        5 | 6 | 18 | 19 => DayTime::Dawn,
+        _ => DayTime::Night,
+    };
+    let fits = |sky: &&Sky| sky.time() == time && !sky.hdr();
+    skies.iter().filter(fits).min_by_key(|sky| sky.clouds())
+}
+
+/// Towards the sun of a sky. The heading runs from +X to +Y: at noon the game's sun stands towards
+/// -X, which is where its shadows say it is, and its heading is 179 degrees.
+pub fn towards_sun(sky: &Sky) -> Vec3 {
+    let (heading, altitude) = (sky.sun_heading.to_radians(), sky.sun_altitude.to_radians());
+    let flat = Vec2::from_angle(heading) * altitude.cos();
+    flat.extend(altitude.sin())
+}
+
+fn placement(object: &Object) -> Affine3A {
+    let [right, front, up] = object.axes.map(Vec3::from);
+    let [x, y, z] = object.scale;
+    let axes = Mat3::from_cols(right * x, front * y, up * z);
+    Affine3A::from_mat3_translation(axes, object.position.into())
+}
+
+/// Radiant intensity of a light of 100 %, and the metres it reaches.
+///
+/// The game's files say how bright a light is in per cent, and nothing about how it fades. These
+/// numbers were chosen by comparing rooms with pictures of the game.
+const LAMP: f32 = 7.0;
+const REACH: f32 = 12.0;
+
+fn lamp(place: &Affine3A, light: &PropLight) -> Light {
+    // The offset is in metres, whatever the scale of the prop.
+    let axes = [place.matrix3.x_axis, place.matrix3.y_axis, place.matrix3.z_axis];
+    let [x, y, z] = axes.map(|axis| Vec3::from(axis).normalize_or_zero());
+    let offset = x * light.offset[0] + y * light.offset[1] + z * light.offset[2];
+    let brightest = light.color.iter().copied().fold(0.0, f32::max);
+    Light {
+        kind: LightKind::Point,
+        place: (Vec3::from(place.translation) + offset).into(),
+        color: light.color.map(|c| c * LAMP),
+        range: REACH * brightest.max(0.25).sqrt(),
+        casts_shadow: false,
+    }
+}
+
+struct Site<'c, 'a> {
+    catalog: &'c mut Catalog<'a>,
+    out: Placed,
+    /// Copies of materials for things that are mirrored.
+    mirrored: BTreeMap<u32, MaterialId>,
+}
+
+impl Site<'_, '_> {
+    /// Adds a mesh of the game with its levels of detail. `false` if there is no such mesh.
+    fn mesh(&mut self, name: &str, place: Affine3A) -> Result<bool> {
+        let library = self.catalog.library;
+        let mut levels = vec![];
+        for level in 0..=4 {
+            let name = if level == 0 { name.to_owned() } else { format!("{name}.lod{level}") };
+            // Few things have all levels, or any.
+            let parts = match library.meshes(&name) {
+                Err(_) if level > 0 => continue,
+                parts => self.catalog.found(parts)?,
+            };
+            let Some(parts) = parts else { return Ok(false) };
+            let mut drawn = vec![];
+            for mesh in parts {
+                let part = Part {
+                    mesh,
+                    bone: None,
+                    frame: None,
+                    mirror: false,
+                    material: None,
+                    color: !0,
+                };
+                let id = self.catalog.mesh(&part);
+                let material = self.catalog.material(mesh, &mesh.mesh.material, false)?;
+                drawn.push((id, self.facing(material, &place)));
+            }
+            levels.push(drawn);
+        }
+        self.out.statics.push(Static { place, levels });
+        Ok(true)
+    }
+
+    /// Mirroring turns the front of a triangle to its back, so nothing is culled there.
+    fn facing(&mut self, material: MaterialId, place: &Affine3A) -> MaterialId {
+        if place.matrix3.determinant() >= 0.0 {
+            return material;
+        }
+        let catalog = &mut *self.catalog;
+        *self.mirrored.entry(material.0).or_insert_with(|| {
+            let source = catalog.materials[material.0 as usize];
+            catalog.add_material(Material { two_sided: true, ..source })
+        })
+    }
+
+    fn object(&mut self, object: &Object, hour: u32, unknown: &mut Vec<String>) -> Result<()> {
+        let library = self.catalog.library;
+        let place = placement(object);
+        match object.kind {
+            ObjectKind::Prop => {
+                let Some(prop) = self.catalog.found(library.prop(&object.name))? else {
+                    return Ok(());
+                };
+                let started = prop.start(object.scale, hour);
+                self.out.lights.extend(started.lights.iter().map(|light| lamp(&place, light)));
+                let named = started.unknown.iter().map(|code| format!("{} {code}", prop.name));
+                unknown.extend(named);
+                if prop.invisible() {
+                    self.out.report.invisible += 1;
+                } else if let Some(mesh) = &prop.mesh {
+                    self.out.report.props += u32::from(self.mesh(mesh, place)?);
+                }
+            }
+            ObjectKind::Item => {
+                if let Some(item) = self.catalog.found(library.item(&object.name))? {
+                    self.out.report.items += u32::from(self.mesh(&item.mesh, place)?);
+                }
+            }
+            ObjectKind::Plant => {
+                if let Some(kind) = self.catalog.found(library.plant(&object.name))?
+                    && let Some(last) = kind.meshes.len().checked_sub(1)
+                {
+                    let mesh = &kind.meshes[(object.entry as usize).min(last)];
+                    self.out.report.plants += u32::from(self.mesh(mesh, place)?);
+                }
+            }
+            ObjectKind::Entry => self.out.entries.push(Entry {
+                number: object.entry,
+                position: object.position.into(),
+                front: Vec3::from(object.axes[1]),
+            }),
+            ObjectKind::Passage | ObjectKind::Unused => {}
+        }
+        Ok(())
+    }
+
+    fn ground(&mut self, scene: &wse3_assets::Scene, place: &Place) -> Result<()> {
+        let file = self.catalog.found(self.catalog.library.scene_file(&scene.name))?;
+        let paint = file.and_then(|file| file.paint);
+        let given = match &place.grounds {
+            Some(folder) => Heights::read(folder, &scene.name)?,
+            None => None,
+        };
+        let report = &mut self.out.report;
+        report.ground = match (&given, &place.grounds) {
+            (Some(_), Some(folder)) => format!("heights from {}", folder.display()),
+            (_, Some(folder)) => format!("flat: {} does not have it", folder.display()),
+            _ => "flat: the game generates it, and no folder with heights was given".into(),
+        };
+        let heights = given.unwrap_or_else(|| {
+            let corners = paint.as_ref().map_or([101, 101], |paint| [paint.columns, paint.rows]);
+            Heights::flat(2.0, corners[0], corners[1], 0.0)
+        });
+        let mut paint = paint;
+        if let Some(found) = &paint
+            && [found.columns, found.rows] != [heights.columns, heights.rows]
+        {
+            report.notes.push(format!(
+                "what is painted on {} by {} corners does not fit the ground's {} by {}",
+                found.columns, found.rows, heights.columns, heights.rows
+            ));
+            paint = None;
+        }
+        let kinds = &self.catalog.library.grounds;
+        let surface = Surface::new(scene, paint.as_ref(), kinds, &heights)?;
+        for part in ground::build(self.catalog, &heights, &surface)? {
+            self.out.statics.push(Static { place: Affine3A::IDENTITY, levels: vec![vec![part]] });
+        }
+        if let Some(name) = &scene.surroundings {
+            // From 0 to 1 they are as wide as the ground, which lies in their middle.
+            let size = heights.size();
+            let scale = size.extend(size.max_element());
+            self.mesh(name, Affine3A::from_scale(scale))?;
+        }
+        if place.grass > 0.0 {
+            let grass = grass::grow(self.catalog, scene, &heights, &surface, place.grass)?;
+            self.out.report.grass = grass.tufts;
+            self.out.statics.extend(grass.patches);
+        }
+        self.out.heights = Some(heights);
+        Ok(())
+    }
+}
+
+pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
+    let library = catalog.library;
+    let scene = library.scene(&place.scene)?;
+    let out = Placed {
+        statics: vec![],
+        lights: vec![],
+        heights: None,
+        entries: vec![],
+        report: PlaceReport {
+            scene: scene.name.clone(),
+            indoors: scene.indoors(),
+            ..Default::default()
+        },
+    };
+    let mut site = Site { catalog, out, mirrored: BTreeMap::new() };
+    if let Some(mesh) = &scene.mesh {
+        site.mesh(mesh, Affine3A::IDENTITY)?;
+        site.out.report.ground = "the room's own".into();
+    }
+    if scene.generated() {
+        site.ground(scene, place)?;
+    }
+    let mut unknown = vec![];
+    if let Some(file) = site.catalog.found(library.scene_file(&scene.name))? {
+        for (i, object) in file.objects.iter().enumerate() {
+            let done = site.object(object, place.hour, &mut unknown);
+            done.with_context(|| format!("object {i} of {}", scene.name))?;
+        }
+    }
+    unknown.sort_unstable();
+    unknown.dedup();
+    if !unknown.is_empty() {
+        let text = format!("operations in start-up scripts not understood: {}", unknown.join(", "));
+        site.out.report.notes.push(text);
+    }
+    site.out.report.lights = site.out.lights.len() as u32;
+    Ok(site.out)
+}
+
+/// A square floor around the origin.
+pub fn floor(catalog: &mut Catalog, side: f32) -> Static {
+    let half = side / 2.0;
+    let corners = [[-half, -half], [half, -half], [half, half], [-half, half]];
+    let mesh = crate::resources::MeshContent {
+        vertices: corners.map(|[x, y]| vertex(Vec3::new(x, y, 0.0), Vec3::Z, [0.0; 2])).to_vec(),
+        indices: vec![0, 1, 2, 0, 2, 3],
+    };
+    let mesh = catalog.made("floor", mesh);
+    let color = [0.22, 0.21, 0.19, 1.0];
+    let material = catalog.add_material(Material { color, roughness: 0.9, ..Default::default() });
+    Static { place: Affine3A::IDENTITY, levels: vec![vec![(mesh, material)]] }
+}

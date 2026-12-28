@@ -1,7 +1,7 @@
 // Turns linear HDR radiance into display colour for an 8-bit target.
 
 struct Settings {
-    // x exposure, y 1 to apply the tone curve
+    // x exposure, y tone curve: 0 none, 1 neutral, 2 film
     options: vec4f,
 }
 
@@ -35,8 +35,11 @@ fn encode(c: vec3f) -> vec3f {
 @fragment fn display(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let texel = textureLoad(radiance, vec2i(at.xy), 0);
     var color = max(texel.rgb * settings.options.x, vec3f(0.0));
-    if settings.options.y != 0.0 {
+    if settings.options.y == 1.0 {
         color = neutral(color);
+    }
+    if settings.options.y == 2.0 {
+        color = color / (1.0 + color);
     }
     return vec4f(encode(clamp(color, vec3f(0.0), vec3f(1.0))), texel.a);
 }

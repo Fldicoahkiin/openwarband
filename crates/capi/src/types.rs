@@ -145,6 +145,8 @@ pub const WSE3_PIXELS_BC1: u32 = 1;
 pub const WSE3_PIXELS_BC2: u32 = 2;
 /// DXT5
 pub const WSE3_PIXELS_BC3: u32 = 3;
+/// Four half floats, linear. Since version 1.1.
+pub const WSE3_PIXELS_RGBA16F: u32 = 4;
 
 /// Tightly packed rows.
 #[repr(C)]
@@ -211,6 +213,37 @@ pub struct wse3_material_data {
     /// For transparent surfaces: not 0 to hide what is drawn behind them later.
     pub writes_depth: u32,
     pub casts_shadow: u32,
+    /// What lies over the surface in places, such as a path on grass. Since version 1.1.
+    pub cover: wse3_cover,
+    /// Not 0 to be as bright in the shadow of others as in the sun. Since version 1.1.
+    pub ignores_shadows: u32,
+}
+
+/// A surface over that of a material.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct wse3_cover_surface {
+    /// 0 leaves the surface out.
+    pub base_color: wse3_texture,
+    /// 0 for none
+    pub normal: wse3_texture,
+    /// Linear, multiplied with the texture.
+    pub color: [f32; 3],
+    /// Times that its textures repeat while those of the material repeat once.
+    pub repeat: f32,
+}
+
+/// Up to three surfaces over that of a material. A mask says how much there is of each.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct wse3_cover {
+    /// Red is the first surface, green the second, blue the third. A later one lies over an earlier
+    /// one. The edge of the image goes on beyond it. 0 for no cover.
+    pub mask: wse3_texture,
+    /// From the mesh's texture coordinates to those of the mask: multiplied, then added.
+    pub mask_scale: [f32; 2],
+    pub mask_offset: [f32; 2],
+    pub surfaces: [wse3_cover_surface; 3],
 }
 
 /// Display colour, sRGB encoded.
@@ -274,7 +307,7 @@ pub struct wse3_light {
 pub struct wse3_sky_map {
     /// 0 for none
     pub texture: wse3_texture,
-    /// Radiance of a white texel.
+    /// Radiance of a white texel, as it is seen.
     pub strength: [f32; 3],
     /// Radians, counter-clockwise seen from above.
     pub turn: f32,
@@ -329,6 +362,13 @@ pub struct wse3_draw {
     pub uv_offset: [f32; 2],
 }
 
+/// Light that is too bright for the display is cut off.
+pub const WSE3_TONE_NONE: u32 = 0;
+/// Khronos PBR Neutral. Colours stay as they are up to the brightest ones.
+pub const WSE3_TONE_NEUTRAL: u32 = 1;
+/// x / (1 + x) for each colour. Bright colours turn pale, as on film. Since version 1.1.
+pub const WSE3_TONE_FILM: u32 = 2;
+
 /// Transparent draws by the distance of their origins, far to near.
 pub const WSE3_ORDER_FAR_TO_NEAR: u32 = 0;
 /// Transparent draws as they come.
@@ -354,7 +394,7 @@ pub struct wse3_frame {
     pub fog_density: f32,
     pub background: [f32; 4],
     pub exposure: f32,
-    /// 0 to leave the tone curve out.
+    /// WSE3_TONE_
     pub tone_curve: u32,
     pub effects: wse3_effects,
     /// WSE3_ORDER_
@@ -373,6 +413,9 @@ pub struct wse3_frame {
     pub previous_transforms: *const wse3_affine,
     /// The joints in the frame before. Needed next to `previous_transforms` if there are joints.
     pub previous_joints: *const wse3_affine,
+    /// Radiance of a white texel of the sky map as it lights the scene. Negative for the same as
+    /// `sky_map.strength`. Since version 1.1.
+    pub sky_light: [f32; 3],
 }
 
 #[repr(C)]

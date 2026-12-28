@@ -2,6 +2,7 @@
 
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 use wse3_render::{self as render, Camera, Fog, LightKind, Output, TransparentOrder};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -23,7 +24,7 @@ pub struct Scene {
     /// Linear colour and coverage.
     pub background: [f32; 4],
     pub exposure: f32,
-    pub tone_curve: bool,
+    pub tone_curve: ToneCurve,
     pub effects: Effects,
     /// Draw transparent things in the order of the scene instead of far to near.
     pub keep_order: bool,
@@ -33,6 +34,21 @@ pub struct Scene {
     pub floor: f32,
     pub people: Vec<Person>,
     pub props: Vec<Prop>,
+    /// A place of the game with all that stands in it. It takes the place of the floor.
+    pub place: Option<Place>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Place {
+    /// Name in scenes.txt.
+    pub scene: String,
+    /// Folder with the heights of generated grounds. Without it they are flat.
+    pub grounds: Option<PathBuf>,
+    /// From 0 to 23. Some lights burn only at night.
+    pub hour: u32,
+    /// How much grass grows, compared with the game. 0 for none.
+    pub grass: f32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -55,13 +71,26 @@ pub enum LightSource {
     Point { position: [f32; 3], color: [f32; 3], range: f32 },
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToneCurve {
+    None,
+    Neutral,
+    /// Bright colours turn pale. Pictures of the game look like this.
+    Film,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SkyMap {
     /// A sky mesh of the game, such as `skybox_clearday`.
     pub mesh: String,
-    /// Radiance of a white texel.
+    /// Radiance of a white texel, as it is seen.
     pub strength: [f32; 3],
+    /// The same as it lights the scene. Without it, that of `strength`.
+    pub light: Option<[f32; 3]>,
+    /// Use the pair of images with a high range, if the game has one.
+    pub high_range: bool,
     /// Degrees, counter-clockwise seen from above.
     pub turn: f32,
     pub visible: bool,
@@ -140,14 +169,21 @@ impl Default for Scene {
             fog_density: 0.0,
             background: [0.32, 0.38, 0.46, 1.0],
             exposure: 1.0,
-            tone_curve: true,
+            tone_curve: ToneCurve::Neutral,
             effects: Effects::default(),
             keep_order: false,
             time: 0.0,
             floor: 6.0,
             people: vec![],
             props: vec![],
+            place: None,
         }
+    }
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self { scene: String::new(), grounds: None, hour: 12, grass: 1.0 }
     }
 }
 
@@ -159,7 +195,14 @@ impl Default for View {
 
 impl Default for SkyMap {
     fn default() -> Self {
-        Self { mesh: String::new(), strength: [1.0; 3], turn: 0.0, visible: true }
+        Self {
+            mesh: String::new(),
+            strength: [1.0; 3],
+            light: None,
+            high_range: false,
+            turn: 0.0,
+            visible: true,
+        }
     }
 }
 
@@ -235,7 +278,12 @@ impl Scene {
     }
 
     pub fn output(&self) -> Output {
-        Output { exposure: self.exposure, tone_curve: self.tone_curve }
+        let tone_curve = match self.tone_curve {
+            ToneCurve::None => render::ToneCurve::None,
+            ToneCurve::Neutral => render::ToneCurve::Neutral,
+            ToneCurve::Film => render::ToneCurve::Film,
+        };
+        Output { exposure: self.exposure, tone_curve }
     }
 
     pub fn order(&self) -> TransparentOrder {

@@ -20,7 +20,10 @@ pub struct Material {
     pub flags: u32,
     pub shader: String,
     pub diffuse: Option<String>,
+    /// A second colour texture.
+    pub second: Option<String>,
     pub normal: Option<String>,
+    pub environment: Option<String>,
     pub specular: Option<String>,
     /// Exponent of the highlight, and its colour.
     pub gloss: f32,
@@ -206,7 +209,7 @@ impl<'a> Reader<'a> {
             let name = self.text()?;
             Ok((!name.is_empty() && !name.eq_ignore_ascii_case("none")).then_some(name))
         };
-        let [diffuse, _second, normal, _environment, specular] =
+        let [diffuse, second, normal, environment, specular] =
             [map()?, map()?, map()?, map()?, map()?];
         let [gloss, r, g, b] = self.floats()?;
         Ok(Material {
@@ -214,7 +217,9 @@ impl<'a> Reader<'a> {
             flags,
             shader,
             diffuse,
+            second,
             normal,
+            environment,
             specular,
             gloss,
             specular_color: [r, g, b],

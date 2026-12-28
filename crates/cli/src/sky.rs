@@ -30,9 +30,17 @@ impl Rows {
 /// How far the horizon reaches down, so that ground which ends early does not leave a gap.
 const BELOW: f32 = 8.0 * PI / 180.0;
 
-/// RGBA pixels of the panorama of a sky mesh. Below the horizon it soon turns black: what light
-/// comes from there is up to the scene.
-pub fn panorama(library: &Library, mesh: &str) -> Result<Vec<u8>> {
+/// The sun's own disc is over a thousand times as bright as the sky around it.
+const BRIGHTEST: f32 = 64.0;
+
+/// Pixels of the panorama of a sky mesh, as four half floats each. Below the horizon it soon turns
+/// black: what light comes from there is up to the scene.
+///
+/// With `high_range` it comes from the second colour texture of the sky's material and from its
+/// environment texture. The latter holds exponents of two, which the first two numbers of the
+/// material's highlight bring into their range: `module_skyboxes.py` of the public module system
+/// calls them scale and bias.
+pub fn panorama(library: &Library, mesh: &str, high_range: bool) -> Result<Vec<u8>> {
     let located = library.meshes(mesh)?[0];
     let geometry = located.archive.geometry(located.mesh, None)?;
     let points = geometry.vertices.iter().map(|v| (Vec3::from(v.position), v.uv));
@@ -58,19 +66,50 @@ pub fn panorama(library: &Library, mesh: &str) -> Result<Vec<u8>> {
     let rows = Rows(rows);
 
     let material = library.material(located, &located.mesh.material)?;
-    let texture = material.diffuse.as_ref().context("the sky has no texture")?;
-    let path = library.texture(texture)?;
-    let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
-    let image = Image::dds(&bytes)?;
+    let read = |name: &String| {
+        let path = library.texture(name)?;
+        let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
+        let image = Image::dds(&bytes).with_context(|| path.display().to_string())?;
+        Ok::<_, anyhow::Error>((image, path))
+    };
+    let pair = material.second.as_ref().zip(material.environment.as_ref()).filter(|_| high_range);
+    let texture = pair.map(|pair| pair.0).or(material.diffuse.as_ref());
+    let (image, path) = read(texture.context("the sky has no texture")?)?;
     ensure!(image.format == PixelFormat::Bc1, "{} is not DXT1", path.display());
     let [width, height] = image.size;
     let pixels = decode_bc1(&image.levels[0], width as usize, height as usize);
-    let texel = |x: u32, y: u32| pixels[(y * width + x) as usize].map(f32::from);
+    let exponents = match pair {
+        Some((_, name)) => {
+            let (image, path) = read(name)?;
+            ensure!(image.format == PixelFormat::Rgba8, "{} is packed", path.display());
+            Some(image)
+        }
+        None => None,
+    };
+    let [scale, bias, _] = material.specular_color;
+    let bright = |x: u32, y: u32| {
+        let Some(image) = &exponents else { return 1.0 };
+        let [w, h] = image.size;
+        let at = (y * h / height).min(h - 1) * w + (x * w / width).min(w - 1);
+        let exponent = f32::from(image.levels[0][at as usize * 4]) / 255.0;
+        (exponent * scale + bias).exp2().min(BRIGHTEST)
+    };
+    // Linear, so that half of two colours is half of their light.
+    let table: Vec<f32> = (0..=255u8)
+        .map(|c| {
+            let c = f32::from(c) / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        })
+        .collect();
+    let texel = |x: u32, y: u32| {
+        let bright = bright(x, y);
+        pixels[(y * width + x) as usize].map(|c| table[usize::from(c)] * bright)
+    };
 
     let mut out = vec![];
     for y in 0..SIZE[1] {
         let elevation = PI * (0.5 - (y as f32 + 0.5) / SIZE[1] as f32);
-        let bright = (2.0 + 2.0 * elevation / BELOW).clamp(0.0, 1.0);
+        let faded = (2.0 + 2.0 * elevation / BELOW).clamp(0.0, 1.0);
         for x in 0..SIZE[0] {
             let heading = TAU * ((x as f32 + 0.5) / SIZE[0] as f32 - 0.5);
             let u = (-heading / TAU).rem_euclid(1.0) * width as f32 - 0.5;
@@ -84,11 +123,20 @@ pub fn panorama(library: &Library, mesh: &str) -> Result<Vec<u8>> {
                 [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * fx)
             };
             let (a, b) = (row(top as u32), row((top as u32 + 1).min(height - 1)));
-            out.extend([0, 1, 2].map(|i| ((a[i] + (b[i] - a[i]) * fy) * bright).round() as u8));
-            out.push(255);
+            let color = [0, 1, 2].map(|i| (a[i] + (b[i] - a[i]) * fy) * faded);
+            for value in [color[0], color[1], color[2], 1.0] {
+                out.extend(half(value).to_le_bytes());
+            }
         }
     }
     Ok(out)
+}
+
+/// A half float. Numbers below 0.00006 come out as others that small.
+fn half(value: f32) -> u16 {
+    let bits = value.clamp(0.0, 65504.0).to_bits();
+    // The exponent of a half float counts from 15 instead of 127. Its fraction has 13 bits less.
+    (bits >> 13).saturating_sub(112 << 10) as u16
 }
 
 /// Colours of a DXT1 image, by the layout of BC1 in the Direct3D documentation.
@@ -133,4 +181,9 @@ fn a_block_holds_two_colours_and_two_between() {
 fn elevations_between_the_rows_are_interpolated() {
     let rows = Rows(vec![(0.0, 1.0), (1.0, 0.5), (1.5, 0.0)]);
     assert_eq!([0.0, 0.5, 1.25, 2.0].map(|e| rows.at(e)), [1.0, 0.75, 0.25, 0.0]);
+}
+
+#[test]
+fn half_floats_have_the_values_of_the_standard() {
+    assert_eq!([1.0, 0.5, 2.0, 65504.0, 0.0].map(half), [0x3c00, 0x3800, 0x4000, 0x7bff, 0]);
 }

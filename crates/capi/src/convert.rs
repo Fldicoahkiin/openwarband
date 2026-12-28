@@ -2,9 +2,10 @@
 
 use super::*;
 use wse3_render::{
-    Adapter, AdapterChoice, Affine, Alpha, AmbientOcclusion, Camera, DeviceOptions, Draw, Effects,
-    Error, Fog, Frame, Layer, Light, LightKind, Material, Output, PixelFormat, Previous, Report,
-    Shadows, SkyMap, TargetDesc, TargetFormat, TextureUse, TransparentOrder, Vertex,
+    Adapter, AdapterChoice, Affine, Alpha, AmbientOcclusion, Camera, Cover, CoverSurface,
+    DeviceOptions, Draw, Effects, Error, Fog, Frame, Layer, Light, LightKind, Material, Output,
+    PixelFormat, Previous, Report, Shadows, SkyMap, TargetDesc, TargetFormat, TextureUse,
+    ToneCurve, TransparentOrder, Vertex,
 };
 
 /// What a function returns when it fails.
@@ -79,10 +80,13 @@ pub(crate) trait Input: Copy {
 
 macro_rules! input {
     ($name:ident, $default:expr) => {
+        input!($name, $default, size_of::<Self>());
+    };
+    ($name:ident, $default:expr, $first:expr) => {
         impl Input for $name {
             const NAME: &'static str = stringify!($name);
             const DEFAULT: Self = $default;
-            const FIRST: usize = size_of::<Self>();
+            const FIRST: usize = $first;
         }
     };
 }
@@ -149,7 +153,20 @@ input!(
         two_sided: 0,
         writes_depth: 0,
         casts_shadow: 1,
-    }
+        cover: wse3_cover {
+            mask: 0,
+            mask_scale: [1.0; 2],
+            mask_offset: [0.0; 2],
+            surfaces: [wse3_cover_surface {
+                base_color: 0,
+                normal: 0,
+                color: [1.0; 3],
+                repeat: 1.0,
+            }; 3],
+        },
+        ignores_shadows: 0,
+    },
+    std::mem::offset_of!(wse3_material_data, cover)
 );
 input!(
     wse3_target_data,
@@ -186,7 +203,7 @@ input!(
         fog_density: 0.0,
         background: [0.0, 0.0, 0.0, 1.0],
         exposure: 1.0,
-        tone_curve: 1,
+        tone_curve: WSE3_TONE_NEUTRAL,
         effects: wse3_effects {
             normal_maps: 1,
             specular: 1,
@@ -213,7 +230,9 @@ input!(
         draws: std::ptr::null(),
         previous_transforms: std::ptr::null(),
         previous_joints: std::ptr::null(),
-    }
+        sky_light: [-1.0; 3],
+    },
+    std::mem::offset_of!(wse3_frame, sky_light)
 );
 
 /// Structures that are passed through in whole arrays have the same fields in the same places.
@@ -338,6 +357,7 @@ pub(crate) fn pixels(value: u32) -> Result<PixelFormat, Failure> {
         WSE3_PIXELS_BC1 => Ok(PixelFormat::Bc1),
         WSE3_PIXELS_BC2 => Ok(PixelFormat::Bc2),
         WSE3_PIXELS_BC3 => Ok(PixelFormat::Bc3),
+        WSE3_PIXELS_RGBA16F => Ok(PixelFormat::Rgba16Float),
         other => unknown("pixel format", other),
     }
 }
@@ -393,6 +413,15 @@ pub(crate) fn adapter(adapter: &Adapter) -> wse3_adapter {
 
 pub(crate) fn material(data: &wse3_material_data) -> Result<Material, Failure> {
     let texture = |id: wse3_texture| (id != 0).then_some(TextureId(id));
+    let surface = |data: wse3_cover_surface| {
+        Some(CoverSurface {
+            base_color: texture(data.base_color)?,
+            normal: texture(data.normal),
+            color: data.color,
+            repeat: data.repeat,
+        })
+    };
+    let cover = &data.cover;
     Ok(Material {
         base_color: texture(data.base_color),
         normal: texture(data.normal),
@@ -413,6 +442,13 @@ pub(crate) fn material(data: &wse3_material_data) -> Result<Material, Failure> {
         two_sided: data.two_sided != 0,
         writes_depth: data.writes_depth != 0,
         casts_shadow: data.casts_shadow != 0,
+        cover: texture(cover.mask).map(|mask| Cover {
+            mask,
+            mask_scale: cover.mask_scale,
+            mask_offset: cover.mask_offset,
+            surfaces: cover.surfaces.map(surface),
+        }),
+        receives_shadow: data.ignores_shadows == 0,
     })
 }
 
@@ -499,6 +535,7 @@ pub(crate) unsafe fn frame<'a>(
         sky_map: (frame.sky_map.texture != 0).then_some(SkyMap {
             texture: TextureId(frame.sky_map.texture),
             strength: frame.sky_map.strength,
+            light: if frame.sky_light[0] < 0.0 { frame.sky_map.strength } else { frame.sky_light },
             turn: frame.sky_map.turn,
             visible: frame.sky_map.visible != 0,
         }),
@@ -522,7 +559,15 @@ pub(crate) unsafe fn frame<'a>(
             }),
             temporal_antialiasing: effects.temporal_antialiasing != 0,
         },
-        output: Output { exposure: frame.exposure, tone_curve: frame.tone_curve != 0 },
+        output: Output {
+            exposure: frame.exposure,
+            tone_curve: match frame.tone_curve {
+                WSE3_TONE_NONE => ToneCurve::None,
+                WSE3_TONE_FILM => ToneCurve::Film,
+                // What was not 0 meant this before there was a choice.
+                _ => ToneCurve::Neutral,
+            },
+        },
         joints,
         draws,
         order: match frame.order {

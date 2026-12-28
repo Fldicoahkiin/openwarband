@@ -20,6 +20,8 @@ pub enum PixelFormat {
     Bc2,
     /// DXT5
     Bc3,
+    /// Four half floats, linear.
+    Rgba16Float,
 }
 
 /// Decoded texture contents, largest mip level first.
@@ -37,6 +39,7 @@ impl PixelFormat {
         let blocks = width.div_ceil(4) * height.div_ceil(4);
         match self {
             Self::Rgba8 => width * height * 4,
+            Self::Rgba16Float => width * height * 8,
             Self::Bc1 => blocks * 8,
             Self::Bc2 | Self::Bc3 => blocks * 16,
         }

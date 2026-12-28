@@ -20,8 +20,10 @@ struct Frame {
     // Ambient radiance arriving from straight up and straight down.
     sky: vec4f,
     ground: vec4f,
-    // rgb radiance of a white texel of the sky map, a its turn in radians
+    // rgb radiance of a white texel of the sky map as it is seen, a its turn in radians
     sky_strength: vec4f,
+    // The same as it lights the scene.
+    sky_radiance: vec4f,
     // rgb colour, a density per metre
     fog: vec4f,
     // x lights, y index of the light with shadows or -1, z cascades, w softness of shadows in metres
@@ -142,6 +144,15 @@ struct Texels {
     normal: vec3f,
 }
 
+// A normal map holds x, y and z in red, green and blue, or x in alpha and y in green with nothing in
+// blue, where z is what is left of a length of 1.
+fn unpacked(texel: vec4f) -> vec3f {
+    let x = texel.a * 2.0 - 1.0;
+    let y = texel.g * 2.0 - 1.0;
+    let z = sqrt(max(1.0 - x * x - y * y, 0.0));
+    return select(texel.rgb, vec3f(texel.ag, z * 0.5 + 0.5), texel.b < 0.05);
+}
+
 fn covered(below: Texels, share: f32, color: vec3f, normal: vec3f) -> Texels {
     return Texels(
         vec4f(mix(below.color.rgb, color, share), below.color.a),
@@ -151,7 +162,7 @@ fn covered(below: Texels, share: f32, color: vec3f, normal: vec3f) -> Texels {
 
 fn texels(uv: vec2f) -> Texels {
     var out_color = textureSample(base_map, surface_sampler, uv) * material.color;
-    var out_normal = textureSample(normal_map, surface_sampler, uv).xyz;
+    var out_normal = unpacked(textureSample(normal_map, surface_sampler, uv));
     if material.cover_options.w == 0.0 {
         return Texels(out_color, out_normal);
     }
@@ -173,19 +184,19 @@ fn texels(uv: vec2f) -> Texels {
         Texels(out_color, out_normal),
         shares.r,
         textureSample(cover_base_0, surface_sampler, uv_0).rgb * material.cover[0].rgb,
-        select(level, textureSample(cover_normal_0, surface_sampler, uv_0).xyz, has.x),
+        select(level, unpacked(textureSample(cover_normal_0, surface_sampler, uv_0)), has.x),
     );
     let second = covered(
         first,
         shares.g,
         textureSample(cover_base_1, surface_sampler, uv_1).rgb * material.cover[1].rgb,
-        select(level, textureSample(cover_normal_1, surface_sampler, uv_1).xyz, has.y),
+        select(level, unpacked(textureSample(cover_normal_1, surface_sampler, uv_1)), has.y),
     );
     return covered(
         second,
         shares.b,
         textureSample(cover_base_2, surface_sampler, uv_2).rgb * material.cover[2].rgb,
-        select(level, textureSample(cover_normal_2, surface_sampler, uv_2).xyz, has.z),
+        select(level, unpacked(textureSample(cover_normal_2, surface_sampler, uv_2)), has.z),
     );
 }
 
@@ -288,7 +299,7 @@ fn ambient_diffuse(normal: vec3f) -> vec3f {
     if frame.switches.z != 0.0 {
         let uv = sky_position(normal);
         let sky = textureSampleLevel(sky_light, sky_sampler, uv, SKY_LAYERS, 0.0).rgb;
-        light += sky * frame.sky_strength.rgb;
+        light += sky * frame.sky_radiance.rgb;
     }
     return light;
 }
@@ -304,7 +315,7 @@ fn ambient_specular(d: vec3f, roughness: f32) -> vec3f {
         let above = min(below + 1, SKY_LAYERS - 1);
         let a = textureSampleLevel(sky_light, sky_sampler, uv, below, 0.0).rgb;
         let b = textureSampleLevel(sky_light, sky_sampler, uv, above, 0.0).rgb;
-        light += mix(a, b, fract(layer)) * frame.sky_strength.rgb;
+        light += mix(a, b, fract(layer)) * frame.sky_radiance.rgb;
     }
     return light;
 }
@@ -394,7 +405,7 @@ fn shade(v: Varying) -> Lit {
             let window = clamp(1.0 - reach * reach, 0.0, 1.0);
             strength *= window * window / square;
         }
-        if f32(i) == frame.counts.y {
+        if f32(i) == frame.counts.y && material.limits.z != 0.0 {
             strength *= shadow_light(v.world, flat);
         }
         if shiny {

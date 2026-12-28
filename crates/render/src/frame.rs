@@ -116,7 +116,8 @@ impl Alpha {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Material {
     pub base_color: Option<TextureId>,
-    /// Tangent space, green towards increasing v.
+    /// Tangent space, green towards increasing v. Red, green and blue, or alpha and green with
+    /// nothing in blue, as DXT5 is often used.
     pub normal: Option<TextureId>,
     /// Multiplied with `reflectance`.
     pub specular: Option<TextureId>,
@@ -137,6 +138,8 @@ pub struct Material {
     pub writes_depth: bool,
     /// Transparent surfaces only do if they blend and write depth, where they cover by half.
     pub casts_shadow: bool,
+    /// Without it, the surface is as bright in the shadow of others as in the sun.
+    pub receives_shadow: bool,
     /// What lies over the surface in places, such as a path on grass.
     pub cover: Option<Cover>,
 }
@@ -178,6 +181,7 @@ impl Default for Material {
             two_sided: false,
             writes_depth: false,
             casts_shadow: true,
+            receives_shadow: true,
             cover: None,
         }
     }
@@ -313,12 +317,24 @@ pub struct Fog {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Output {
     pub exposure: f32,
-    pub tone_curve: bool,
+    pub tone_curve: ToneCurve,
+}
+
+/// How light that is brighter than a display can show is brought into its range.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToneCurve {
+    /// Cut off.
+    None,
+    /// Khronos PBR Neutral. Colours stay as they are up to the brightest ones.
+    #[default]
+    Neutral,
+    /// `x / (1 + x)` for each colour. Bright colours turn pale, as on film.
+    Film,
 }
 
 impl Default for Output {
     fn default() -> Self {
-        Self { exposure: 1.0, tone_curve: true }
+        Self { exposure: 1.0, tone_curve: ToneCurve::Neutral }
     }
 }
 
@@ -327,8 +343,10 @@ impl Default for Output {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SkyMap {
     pub texture: TextureId,
-    /// Radiance of a white texel.
+    /// Radiance of a white texel, as it is seen.
     pub strength: [f32; 3],
+    /// Radiance of a white texel, as it lights the scene. The same as `strength` in nature.
+    pub light: [f32; 3],
     /// Radians, counter-clockwise seen from above.
     pub turn: f32,
     /// Show it where nothing is drawn, in place of `Frame::background`.

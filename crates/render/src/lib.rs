@@ -18,7 +18,7 @@ pub use frame::{
     Affine, Alpha, AmbientOcclusion, Camera, Cover, CoverSurface, Draw, Effects, Fog, Frame,
     Indices, JointRange, Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId, Output,
     Previous, Shadows, SkyMap, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource,
-    TextureUse, TransparentOrder, Vertex, from_highlight,
+    TextureUse, ToneCurve, TransparentOrder, Vertex, from_highlight,
 };
 pub use gpu::{Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, adapters};
 pub use renderer::{PassReport, Renderer, Report};
