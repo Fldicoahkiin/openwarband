@@ -257,9 +257,19 @@ fn fill(
     comma: &[u8],
     thing: impl Fn(usize) -> Vec<u8>,
 ) -> (Vec<u8>, usize) {
+    fill_to(1_000_000, before, after, comma, thing)
+}
+
+fn fill_to(
+    size: usize,
+    before: &[u8],
+    after: &[u8],
+    comma: &[u8],
+    thing: impl Fn(usize) -> Vec<u8>,
+) -> (Vec<u8>, usize) {
     let mut file = before.to_vec();
     let mut count = 0;
-    while file.len() + after.len() < 1_000_000 {
+    while file.len() + after.len() < size {
         if count > 0 {
             file.extend(comma);
         }
@@ -416,5 +426,67 @@ fn anything_in_a_gltf_file_can_be_named_often() {
         let end = format!("{after}}}");
         let (file, _) = fill(start.as_bytes(), end.as_bytes(), b",", |n| thing(n).into_bytes());
         bounded(&format!("{name}, many times"), &file, &Large(AtomicUsize::new(0)));
+    }
+}
+
+/// Half a file of one thing and half of another: what is long and what is many are slow together
+/// where neither is on its own.
+#[test]
+fn two_long_lists_of_a_gltf_file_do_not_multiply() {
+    let vertices = r#"{"attributes":{"POSITION":0}}"#;
+    let moved = r#"{"attributes":{"POSITION":0},"targets":[{}]}"#;
+    let channel = |path: &str, node: usize| {
+        format!(r#"{{"sampler":0,"target":{{"node":{node},"path":"{path}"}}}}"#)
+    };
+    type Thing = Box<dyn Fn(usize) -> String>;
+    let cases: Vec<(&str, &str, Thing, &str, Thing, &str)> = vec![
+        (
+            "many meshes under many nodes",
+            r#""meshes":[{"primitives":["#,
+            Box::new(|_| vertices.into()),
+            r#"]}],"nodes":["#,
+            Box::new(|_| r#"{"mesh":0}"#.into()),
+            "]",
+        ),
+        (
+            "many meshes and many motions of their morphs",
+            r#""nodes":[{"mesh":0}],"meshes":[{"primitives":["#,
+            Box::new(|_| moved.into()),
+            r#"]}],"animations":[{"samplers":[{"input":1,"output":1}],"channels":["#,
+            Box::new(move |_| channel("weights", 0)),
+            "]}]",
+        ),
+        (
+            "many morphs and many motions of them",
+            r#""nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":["#,
+            Box::new(|_| "{}".into()),
+            r#"]}]}],"animations":[{"samplers":[{"input":1,"output":2}],"channels":["#,
+            Box::new(move |_| channel("weights", 0)),
+            "]}]",
+        ),
+        (
+            "a deep skeleton and many skins with its last joint",
+            r#""nodes":["#,
+            Box::new(|n| format!(r#"{{"children":[{}]}}"#, n + 1)),
+            r#",{}],"skins":["#,
+            Box::new(|_| r#"{"joints":[9999]}"#.into()),
+            "]",
+        ),
+        (
+            "a deep skeleton and many motions",
+            r#""nodes":["#,
+            Box::new(|n| format!(r#"{{"children":[{}]}}"#, n + 1)),
+            r#",{}],"animations":[{"samplers":[{"input":1,"output":0}],"channels":["#,
+            Box::new(move |n| channel("translation", n)),
+            "]}]",
+        ),
+    ];
+    for (name, before, first, middle, second, after) in cases {
+        let start = format!("{SHARED}{ACCESSORS},{before}");
+        let (half, _) = fill_to(500_000, start.as_bytes(), &[], b",", |n| first(n).into_bytes());
+        let half = [&half, middle.as_bytes()].concat();
+        let end = format!("{after}}}");
+        let (file, _) = fill(&half, end.as_bytes(), b",", |n| second(n).into_bytes());
+        bounded(name, &file, &NoFiles);
     }
 }

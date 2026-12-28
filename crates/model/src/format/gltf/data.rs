@@ -219,6 +219,8 @@ impl<'a> Data<'a> {
     /// <https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_draco_mesh_compression>
     pub fn draco(&self, packed: &'a json::Draco) -> Result<Draco<'a>> {
         let data = self.view(packed.buffer_view)?;
+        // Any number of meshes may name the same data, and each one is unpacked again.
+        self.source.spend(data.len() as u64, "a Draco mesh")?;
         let left = self.source.left();
         let limits = DecodeLimits::default()
             .with_max_points(left / 12)

@@ -73,6 +73,7 @@ impl Reader for Gltf {
             data: &data,
             model: Model { losses, ..Model::default() },
             images: Vec::new(),
+            targets: root.meshes.iter().map(json::Mesh::targets).collect(),
             meshes: Vec::new(),
         }
         .build()
@@ -121,6 +122,8 @@ struct Build<'a> {
     model: Model,
     /// For each image of the file, that of the model.
     images: Vec<usize>,
+    /// For each mesh of the file, how many morphs every node with it has.
+    targets: Vec<usize>,
     /// For each mesh of the file, those of the model.
     meshes: Vec<Option<Vec<usize>>>,
 }
@@ -468,7 +471,7 @@ impl Build<'_> {
                 }
             };
             let first = self.model.placements.len();
-            let targets = gltf.targets();
+            let targets = self.targets[mesh];
             let shapes = meshes.len() * size_of::<(usize, usize)>();
             let source = self.data.source;
             source.spend_on::<Placement>(meshes.len(), size_of::<usize>(), "meshes of a node")?;
@@ -803,7 +806,7 @@ impl Build<'_> {
         sampler: &json::AnimationSampler,
         keys: &Keys,
     ) -> Result<()> {
-        let targets = self.root.nodes[node].mesh.map_or(0, |mesh| self.root.meshes[mesh].targets());
+        let targets = self.root.nodes[node].mesh.map_or(0, |mesh| self.targets[mesh]);
         let values = self.data.rows::<1>(sampler.output)?;
         let parts = if keys.mode == "CUBICSPLINE" { 3 } else { 1 };
         if values.len() < keys.times.len().saturating_mul(targets).saturating_mul(parts) {

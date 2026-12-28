@@ -8,9 +8,6 @@ use crate::{
 };
 use glam::{Quat, Vec3};
 
-/// Nodes that IK chains may move, if every chain moves all of them.
-const MOST_FOLLOWERS: usize = 2 << 20;
-
 const REMEDY: &str = "Export the file again.";
 
 struct Check<'a> {
@@ -426,19 +423,18 @@ impl Model {
     /// Leaves out IK chains that would take too long, whether to prepare or for every pose.
     fn chains(&mut self, check: &mut Check) {
         let count = self.nodes.len();
-        let most = (MOST_FOLLOWERS / count.max(1)).max(1);
         let chains = self.constraints.iter().filter(|c| matches!(c, Constraint::Ik(_))).count();
-        let allowance = MOST_STEPS / chains.clamp(1, most);
+        let allowance = MOST_STEPS / chains.max(1);
         let mut paths = Paths::new(count);
-        let mut kept = 0;
         self.constraints.retain_mut(|constraint| {
             let Constraint::Ik(ik) = constraint else { return true };
-            if kept == most {
-                check.repaired(format!("more than {most} IK chains"), "The others do not reach.");
-                return false;
-            }
             let links = ik.links.len();
-            let (path, places) = paths.find(ik, |node| self.nodes[node].parent);
+            // A rig looks at every node once more for each chain.
+            let found = paths.find(ik, |node| self.nodes[node].parent);
+            let Some((path, places)) = found.filter(|_| paths.walk(count)) else {
+                check.repaired("too many IK chains, or too long ones", "The others do not reach.");
+                return false;
+            };
             if places.len() < links {
                 let what = "links of an IK chain that are named twice or are not above its end";
                 check.repaired(what, "They are left out.");
@@ -448,7 +444,6 @@ impl Model {
                 check.repaired(what, "It would take too long and does not reach.");
                 return false;
             }
-            kept += 1;
             true
         });
     }

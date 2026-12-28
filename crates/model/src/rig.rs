@@ -32,31 +32,51 @@ struct Layer {
 /// Places that all chains together may work out for one pose. Real models need a few thousand.
 pub(crate) const MOST_STEPS: usize = 4_000_000;
 
+/// Nodes that may be looked at to prepare all chains of a model.
+const MOST_WALKED: usize = 4_000_000;
+
 /// Finds the nodes between the links of IK chains and their ends.
 pub(crate) struct Paths {
     /// For each node, the last chain that it was above the end of, and how far.
     seen: Vec<(u32, u32)>,
     chain: u32,
+    /// Nodes that may still be looked at, for this chain and all others.
+    left: usize,
 }
 
 impl Paths {
     pub(crate) fn new(nodes: usize) -> Self {
-        Self { seen: vec![(0, 0); nodes], chain: 0 }
+        Self { seen: vec![(0, 0); nodes], chain: 0, left: MOST_WALKED }
+    }
+
+    /// Has to be called before nodes are looked at, whatever becomes of the chain. False if there
+    /// are not so many left.
+    pub(crate) fn walk(&mut self, nodes: usize) -> bool {
+        let enough = nodes <= self.left;
+        self.left = if enough { self.left - nodes } else { 0 };
+        enough
     }
 
     /// The nodes from the topmost link down to the end of a chain. Takes out links that are not
     /// above the end, and those that are named before, and puts the place of each on the path.
+    /// Nothing if it is too far.
     pub(crate) fn find(
         &mut self,
         ik: &mut Ik,
         parent: impl Fn(usize) -> Option<usize>,
-    ) -> (Vec<usize>, Vec<usize>) {
+    ) -> Option<(Vec<usize>, Vec<usize>)> {
+        if !self.walk(1 + ik.links.len()) {
+            return None;
+        }
         self.chain += 1;
         let mut path = vec![ik.effector];
         self.seen[ik.effector] = (self.chain, 0);
         while let Some(parent) = parent(path[path.len() - 1]) {
             if self.seen[parent].0 == self.chain {
                 break;
+            }
+            if !self.walk(1) {
+                return None;
             }
             self.seen[parent] = (self.chain, path.len() as u32);
             path.push(parent);
@@ -74,7 +94,7 @@ impl Paths {
         path.truncate(top);
         path.reverse();
         places.iter_mut().for_each(|place| *place = top - 1 - *place);
-        (path, places)
+        Some((path, places))
     }
 }
 
@@ -152,6 +172,8 @@ fn share_of(rotation: Quat, share: f32) -> Quat {
 }
 
 impl Rig {
+    /// A model from a reader has no more IK chains than this takes. Of one that was changed since
+    /// then, the last chains may be left out.
     pub fn new(model: &Model) -> Self {
         let count = model.nodes.len();
         let parents: Vec<Option<usize>> = model.nodes.iter().map(|node| node.parent).collect();
@@ -213,9 +235,12 @@ impl Rig {
         for ik in chains {
             let layer = layer_of(ik.goal);
             let mut ik = ik.clone();
-            let (path, places) = paths.find(&mut ik, |node| parents[node]);
+            let Some((path, places)) = paths.find(&mut ik, |node| parents[node]) else { break };
             if ik.links.is_empty() {
                 continue;
+            }
+            if !paths.walk(count) {
+                break;
             }
             // MMD goes on until the links could have turned twice around.
             let least = if ik.step > 0.0 { (4.0 * PI / ik.step).min(360.0) as u32 } else { 0 };
@@ -483,4 +508,37 @@ fn groups(model: &Model) -> Vec<GroupMorph> {
             flip: matches!(model.morphs[n].effect, MorphEffect::Flip(_)),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::IkLink;
+    use std::cell::Cell;
+
+    #[test]
+    fn chains_that_are_left_out_are_paid_for_as_well() {
+        let depth = 15_000;
+        let link = |node| IkLink { node, limits: None };
+        let chain = Ik {
+            goal: 0,
+            effector: depth - 1,
+            iterations: 1,
+            step: 0.0,
+            links: vec![link(0), link(1)],
+        };
+        let walked = Cell::new(0);
+        let mut paths = Paths::new(depth);
+        let found = (0..10_000)
+            .filter(|_| {
+                let parent = |node: usize| {
+                    walked.set(walked.get() + 1);
+                    node.checked_sub(1)
+                };
+                paths.find(&mut chain.clone(), parent).is_some()
+            })
+            .count();
+        assert_eq!(found, MOST_WALKED / (depth + 2));
+        assert!(walked.get() <= MOST_WALKED + 10_000);
+    }
 }
