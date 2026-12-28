@@ -40,6 +40,13 @@ SOFTWARE.
 `crates/render/src/shaders/output.wgsl` implements the formula of this specification. Copyright 2024
 The Khronos Group Inc., [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+## mab-tools
+
+<https://github.com/Swyter/mab-tools>
+
+`crates/assets/src/sco.rs` follows the layout in the templates `mab_sco_file.bt` and
+`mab_sco_file_old.bt`. They are in the public domain.
+
 ## mmd-anim
 
 <https://github.com/yohawing/mmd-anim>

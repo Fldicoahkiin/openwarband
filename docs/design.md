@@ -1,6 +1,6 @@
 # Renderer design
 
-[README](../README.md) · **Design** · [Provenance](provenance.md) · [简体中文](zh-CN/design.md)
+[README](../README.md) · **Design** · [Places](places.md) · [Provenance](provenance.md) · [简体中文](zh-CN/design.md)
 
 `wse3-render` is a renderer library. It draws what the caller describes each frame, on Vulkan or
 Direct3D 11, into an image the caller owns. It opens no window, runs no message loop and starts no
@@ -10,8 +10,8 @@ thread, so it works the same inside a standalone program and inside another prog
 |---|---|
 | `wse3-render` | The library: device layer, resources, frame. Knows nothing about Warband |
 | `wse3-capi` | The library for C: `wse3_c.dll` and [`wse3.h`](../crates/capi/include/wse3.h) |
-| `wse3-assets` | Warband files: BRF archives, skeletons, actions, item and skin tables |
-| `wse3` | Headless command line. Takes JSON, writes PNG, answers in JSON |
+| `wse3-assets` | Warband files: BRF archives, skeletons, actions, scenes and the tables behind them |
+| `wse3` | [Places](places.md) and people of the game, and a headless command line that takes JSON, writes PNG and answers in JSON |
 
 - [Choices](#choices)
 - [What the caller gives](#what-the-caller-gives)
@@ -19,6 +19,7 @@ thread, so it works the same inside a standalone program and inside another prog
 - [Resources](#resources)
 - [C interface](#c-interface)
 - [One frame](#one-frame)
+- [Leaving out what cannot be seen](#leaving-out-what-cannot-be-seen)
 - [Light and material](#light-and-material)
 - [Effects](#effects)
 - [Extending](#extending)
@@ -44,7 +45,7 @@ it covers Windows machines whose driver stops short of Vulkan 1.3.
 | [bgfx](https://github.com/bkaradzic/bgfx) | Yes | Yes | Own shader dialect and compiler, no ray tracing interface, C++ |
 | [Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine) | Yes | Yes, with ray tracing and mesh shaders | The closest fit. A large C++ engine layer that also carries Direct3D 12, Metal, OpenGL and WebGPU; its object model would become our public surface |
 
-The cost of our own layer is about 3,300 lines to maintain, and we own the synchronisation bugs. In
+The cost of our own layer is about 4,000 lines to maintain, and we own the synchronisation bugs. In
 return the frame is plain data that either backend executes, shared images and host devices need no
 detour through a library, and Vulkan features are not held to what Direct3D 11 can express.
 
@@ -107,7 +108,7 @@ own.
 |---|---|
 | Mesh | Vertices in memory: position, normal, tangent, UV, colour, four joints with weights. 16 or 32-bit indices. Static, or dynamic with vertices that can be replaced every frame |
 | Texture | A DDS file path, DDS bytes, or raw pixels with mip levels. Marked as colour (sRGB) or data |
-| Material | Base colour, normal and reflectance textures; colour, reflectance and roughness; how it covers what is behind it; culling, whether it casts shadows |
+| Material | Base colour, normal and reflectance textures; colour, reflectance and roughness; how it covers what is behind it; up to three surfaces that lie over it, with their shares in a mask; culling, whether it casts and receives shadows |
 | Target | Size and format: `Rgba8`, `Bgra8`, or `Rgba16Float`. Optionally shareable with another device |
 
 Then for each frame, one `Frame` value:
@@ -117,18 +118,20 @@ Then for each frame, one `Frame` value:
 | `camera` | Position; right, up and forward axes; left, right, bottom, top at the near distance; near; far. The frustum may be off-centre |
 | `lights` | Any number of directional and point lights |
 | `sky`, `ground` | Ambient radiance from above and below |
-| `sky_map` | A panorama that lights the scene, in addition to the two colours, and can be its backdrop |
+| `sky_map` | A panorama that lights the scene, in addition to the two colours, and can be its backdrop. How bright it looks and how much it lights are two numbers |
 | `fog`, `background`, `time` | Fog colour and density per metre, clear colour, seconds |
 | `effects` | A switch for each [effect](#effects), with its settings |
-| `output` | Exposure, and whether to apply the tone curve |
+| `output` | Exposure, and one of three tone curves: none, Khronos PBR Neutral, or `x / (1 + x)`, which turns bright colours pale |
 | `joints` | Joint matrices of every skeleton in the frame, one after another |
 | `draws` | Mesh, material, world transform, colour, texture offset, and a range of `joints` |
 | `order` | Whether transparent draws are sorted far to near, or drawn in the caller's order |
 | `previous`, `index` | Transforms and joints of the frame before, and a number that goes up by one |
+| `occlusion_culling` | Whether to leave out [what others hide](#leaving-out-what-cannot-be-seen) |
 
 A draw names its joints as a first index and a count, so the parts of one character share one set of
-matrices, and nothing limits how many joints a skeleton has. The list needs no order: draws that
-share a mesh and a material become one instanced call.
+matrices. Vertices name joints with 16 bits: a skeleton has up to 65,536, and a draw with more is an
+error. The list needs no order: draws that share a mesh and a material become one instanced call. It
+costs least to arrange when it keeps its order from frame to frame.
 
 The size of the picture belongs to the target, not to the frame.
 
@@ -142,7 +145,8 @@ An `Rgba16Float` target receives linear HDR and skips the output pass.
 - Matrices are three rows of four numbers, applied to column vectors. The fourth number of a row is
   the translation.
 - Counter-clockwise triangles face the viewer.
-- UV origin is the top left of the image. Normal map green points down the image.
+- UV origin is the top left of the image. Normal map green points down the image. A normal map holds
+  red, green and blue, or alpha and green with nothing in blue, as DXT5 is often used.
 - `Vertex::tangent.w` is the sign that makes `cross(normal, tangent) * w` point down the image.
 - Colours in a `Frame` are linear. Vertex colours and colour textures are sRGB.
 - Depth is reversed: 1 at the near plane, 0 at the far plane.
@@ -180,7 +184,7 @@ program loads the library with `LoadLibrary` and links to nothing.
 | | |
 |---|---|
 | **Version** | The upper 16 bits change when programs have to be built again, the lower 16 when something is added. A library answers `NULL` to a version it cannot serve |
-| **Structures** | Those that may grow start with `struct_size`. What an older program does not know keeps its default |
+| **Structures** | Those that may grow start with `struct_size`. What an older program does not know keeps its default. Version 1.1 added surfaces over a material, surfaces without shadows, half float textures, the third tone curve, a separate light of the sky map, and occlusion culling |
 | **Layout** | Fixed-width integers, floats and pointers. Choices and switches are `uint32_t`, checked on the way in. The header is generated from the Rust declarations, and a test fails when they differ |
 | **Errors** | A function returns 0 or a code. `last_error` has the text |
 | **Panics** | Caught at the boundary and returned as `WSE3_ERROR_INTERNAL`. The renderer can then only be destroyed |
@@ -196,21 +200,24 @@ timings.
 
 First the frame is checked: every handle exists, every joint range is inside `joints` and long enough
 for its mesh, every setting makes sense. Then draws outside of the view and of every cascade are left
-out, by boxes that follow the joints, and the rest is sorted by state, material and mesh.
+out, and the rest is sorted by state, material and mesh.
 
 | Pass | Writes | Runs |
 |---|---|---|
 | `sky` | Blurred copies of the sky map, for each roughness and for diffuse light | Once for each sky map |
 | `shadow 0` to `shadow 3` | A depth map for each cascade, 2048 x 2048 | With shadows |
+| `cull` | The draws that the depth of the frame before does not hide | With occlusion culling |
 | `scene` | HDR colour and depth. With ambient occlusion or temporal antialiasing also ambient light, normals and motion | Always |
+| `cull again`, `scene again` | Tiles of the depth so far, and the draws that they do not hide after all | With occlusion culling |
 | `occlusion`, `occlusion blur`, `compose` | Share of ambient light that arrives, then colour with ambient light | With ambient occlusion |
 | `transparent` | Transparent draws over the composed colour | With ambient occlusion or temporal antialiasing. Otherwise they are part of `scene` |
 | `temporal` | Colour blended with the frame before | With temporal antialiasing |
 | `output` | Exposure, tone curve, sRGB, into the caller's target | For 8-bit targets |
 
-Passes are data: a name, attachments, a list of draw calls. A backend walks the list. The Vulkan one
-derives image layouts and barriers from the attachments and bindings it meets; the Direct3D 11 one
-unbinds what would conflict.
+Passes are data: a name, attachments and a list of draw calls, or a name and a list of compute
+shaders. A backend walks the list. The Vulkan one derives image layouts and barriers from the
+attachments and bindings it meets, and puts a barrier between any two compute shaders; the Direct3D 11
+one unbinds what would conflict.
 
 Skinning runs in the vertex shader. Skinning once in a compute shader saves work when several passes
 draw the same character, but a thousand soldiers of ten thousand vertices would need several hundred
@@ -218,7 +225,47 @@ megabytes for the result. Ray tracing needs the vertices in memory and will take
 characters near the camera.
 
 An instance finds its data through a vertex stream of indices. `SV_InstanceID` and `InstanceIndex`
-disagree about the first instance, and a culling shader can later write that stream directly.
+disagree about the first instance, and the culling shader writes that stream directly.
+
+<a id="leaving-out-what-cannot-be-seen"></a>
+## Leaving out what cannot be seen
+
+**Outside of the view: on the processor.** A box around each draw, which follows its joints, is tested
+against the planes of the camera and of each cascade. This takes about 0.06 microseconds for each draw.
+Recording a call takes 0.2 with Vulkan and 0.5 with Direct3D 11, and only the processor can leave a
+call out. With culling on the graphics card alone, every mesh would need a call in every pass, most of
+them for nothing.
+
+**Behind something else: on the graphics card**, since the depth that decides never leaves it. It has
+two rounds, so nothing that is seen can be missing:
+
+1. The boxes of all opaque draws in the view are tested against the depth of the frame before. What is
+   not hidden there is drawn.
+2. The depth so far is reduced to tiles of 8 pixels, each with its farthest depth, and to tiles of
+   twice the size five times over. What the first round left out is tested against these, and drawn if
+   it is not hidden after all.
+
+A box is hidden if its nearest point lies behind the farthest depth of the up to four tiles that it
+touches. Compute shaders write the list of instances and the numbers of each draw call. They keep the
+instances in their order by summing up before they write, instead of handing out places to whoever is
+first. So a frame is the same picture every time, and the same picture as without culling.
+
+Whether it pays depends on what is hidden. A thousand soldiers in a village, 1920 x 1080, every effect,
+Radeon RX 6500 XT, milliseconds of the card for the whole frame, median of five runs:
+
+| Seen from | Opaque draws in the view | Drawn | Vulkan, off and on | Direct3D 11, off and on |
+|---|---:|---:|---:|---:|
+| Among them, finest meshes | 5,930 | 2,583 | 12.0 → 11.2 | 12.5 → 11.7 |
+| A hill 110 m away, finest meshes | 6,387 | 1,329 | 9.6 → 8.1 | 10.1 → 8.6 |
+| Behind a slope, 75 m away, finest meshes | 7,233 | 1,181 | 8.7 → 7.0 | 8.9 → 7.1 |
+| Among them, with [levels of detail](places.md#levels-of-detail) | 5,925 | 2,564 | 8.6 → 8.7 | 9.1 → 9.2 |
+| The hill, with levels of detail | 6,381 | 1,318 | 7.0 → 7.1 | 7.3 → 7.4 |
+| Behind the slope, with levels of detail | 7,227 | 1,176 | 5.7 → 5.8 | 5.7 → 5.8 |
+
+The two rounds cost 0.3 ms of the card, and 0.1 ms of the thread with Vulkan and 0.2 to 0.5 ms with
+Direct3D 11. So it pays for meshes with many
+triangles, and not for crowds whose far soldiers are coarse already. It is off unless a frame asks for
+it.
 
 <a id="light-and-material"></a>
 ## Light and material
@@ -226,6 +273,9 @@ disagree about the first instance, and a culling shader can later write that str
 A surface has a base colour, a **reflectance** (the share of light it mirrors straight back, 0.04 for
 anything but metal) and a **roughness**. The highlight is Cook-Torrance with the GGX distribution,
 height-correlated Smith masking and Schlick's Fresnel term. What is not mirrored is diffuse.
+
+Surfaces that lie over another one mix its colour and normal before any light is worked out, by the
+shares in a mask. The ground of the game's scenes is made that way.
 
 ### From the game's materials
 
@@ -261,7 +311,7 @@ half towards +X, the top row straight up. It adds diffuse light and, with highli
 
 The game's own skies cover the upper half only and run the other way around, with rows that are
 stretched towards the horizon. The `wse3` crate unfolds them by the texture coordinates of the sky
-mesh.
+mesh, and can put their pairs of images together to a high range.
 
 <a id="effects"></a>
 ## Effects
@@ -292,18 +342,19 @@ the sum of the passes by timestamp queries.
 
 | On, thread / card in ms | Vulkan, 451 draws | Direct3D 11, 451 draws | Vulkan, 4,496 draws | Direct3D 11, 4,496 draws |
 |---|---:|---:|---:|---:|
-| None | 0.10 / 0.3 | 0.16 / 0.3 | 0.78 / 1.9 | 0.86 / 2.0 |
-| Normal maps | 0.10 / 0.3 | 0.16 / 0.3 | 0.78 / 2.0 | 0.88 / 2.1 |
-| Highlights | 0.10 / 0.3 | 0.16 / 0.3 | 0.79 / 2.0 | 0.86 / 2.1 |
-| Sky map | 0.10 / 0.3 | 0.16 / 0.3 | 0.77 / 1.9 | 0.89 / 2.2 |
-| Shadows | 0.16 / 1.2 | 0.26 / 1.0 | 1.03 / 4.7 | 1.19 / 4.3 |
-| Ambient occlusion | 0.12 / 0.9 | 0.20 / 0.8 | 0.81 / 2.4 | 0.89 / 2.6 |
-| Temporal antialiasing | 0.13 / 0.5 | 0.19 / 0.5 | 0.96 / 2.2 | 1.03 / 2.4 |
-| All, with a sky map | 0.22 / 2.4 | 0.32 / 1.9 | 1.26 / 6.6 | 1.38 / 5.9 |
+| None | 0.07 / 0.3 | 0.13 / 0.3 | 0.54 / 1.5 | 0.61 / 1.6 |
+| Normal maps | 0.07 / 0.3 | 0.15 / 0.3 | 0.53 / 1.5 | 0.60 / 1.6 |
+| Highlights | 0.07 / 0.3 | 0.14 / 0.4 | 0.53 / 1.5 | 0.60 / 1.6 |
+| Sky map | 0.07 / 0.3 | 0.14 / 0.4 | 0.54 / 1.6 | 0.61 / 1.7 |
+| Shadows | 0.12 / 1.0 | 0.25 / 1.0 | 0.74 / 4.3 | 0.88 / 4.4 |
+| Ambient occlusion | 0.11 / 0.7 | 0.17 / 0.8 | 0.56 / 2.1 | 0.62 / 2.2 |
+| Temporal antialiasing | 0.11 / 0.5 | 0.17 / 0.6 | 0.71 / 1.8 | 0.76 / 2.0 |
+| All, with a sky map | 0.19 / 1.9 | 0.33 / 1.9 | 0.94 / 5.8 | 1.07 / 5.9 |
 
 Shadows cost the most. With 4,496 draws, the four depth maps take 2.3 ms and reading them another
-0.5 ms. Fewer cascades or a shorter distance help first. Of the thread's time with 4,496 draws, 0.2 ms
-go into boxes that follow the joints, by which draws are left out.
+0.5 ms. Fewer cascades or a shorter distance help first. Of the thread's time with 4,496 draws and no
+effect, half goes into the boxes that follow the joints and into copying the draws, a third into writing
+the lists to memory that the card reads, and a tenth into recording the 24 calls that come of them.
 
 <a id="extending"></a>
 ## Extending
@@ -316,8 +367,9 @@ its own version can turn it off.
 `mesh_shader` are reported today. Code asks for the capability, never for the backend. Direct3D 11
 runs without it, and Vulkan is not held back.
 
-**Compute.** GPU culling needs a second kind of pass, with dispatches instead of draws. `Pass` and
-the reflection in `shader.rs` are the two places that change.
+**A compute shader.** `Device::create_compute` makes its pipeline, with bindings read from the shader,
+and `Steps::compute` adds a pass of them. Buffers of the kinds `Work` and `Arguments` can be written by
+a shader and then feed instances and draws. `cull.rs` uses all of it.
 
 **A backend.** Implement `gpu::Device`: buffers, textures, pipelines, bindings, submit, read back.
 Add the shader format to `shader.rs` if it is neither SPIR-V nor HLSL. The comparison test then runs
@@ -330,7 +382,7 @@ The tests draw soldiers from the game's own files, on one graphics card, through
 
 | Check | Limit |
 |---|---|
-| Backends against each other, without anisotropic filtering and effects | No pixel differs |
+| Backends against each other, without anisotropic filtering and effects | One value in a million differs, by 1 of 255 |
 | The same with 16x anisotropic filtering, which each driver samples its own way. A few pixels at alpha-tested edges change sides | Mean difference below 0.25 of 255; at most 0.3 % of pixels differ by more than 8 |
 | Outline against `tests/reference/reference.py`, which reads, poses, projects and rasterises on its own | At most 0.05 % of the covered pixels |
 | Backends against each other with every effect, a sky, and all three kinds of transparency | Mean difference below 0.1; at most 0.1 % of pixels differ by more than 8 |
@@ -342,8 +394,13 @@ The tests draw soldiers from the game's own files, on one graphics card, through
 | Converted materials against the integral of both models | 3 % of the energy |
 | Cascades against the published split and the corners of the view, over 24 camera positions | Corners inside with room for the filter; points stay in place between texels |
 | A picture from the C program against one from Rust, on Vulkan and by both ways to share with Direct3D 11 | No byte differs |
+| Occlusion culling on and off, while a wall slides past a hundred squares, and with a thousand soldiers in a village | No pixel differs |
+| The last of 65,536 joints moves its vertices | Exact |
+| Normals of a leaning square that is stretched and mirrored against their slope | 0.002 |
 | Bind pose stored in the game's animations against the skeleton at rest | 1 mm |
 | Skin against the capsules that the game gives each bone | Mean distance at most 4 cm outside the capsule |
+
+[Places](places.md#checks) lists the checks of whole scenes.
 
 A comparison also requires a minimum share of covered pixels, so two empty pictures do not pass.
 Tests with temporal antialiasing draw a fixed number of frames from an empty history.
@@ -361,16 +418,17 @@ run without `WSE3_GAME`.
 - Only one directional light casts shadows. Point lights cast none.
 - Transparent surfaces leave no motion, so a moving one can blur for a few frames under temporal
   antialiasing.
-- The game's HDR skies are stored as pairs of images. Only the plain image is used.
 - The look of materials was compared with the original by eye, on one soldier in daylight. The
   original's pictures had bloom and automatic exposure, so brightness could not be measured.
-- Where the sun does not reach, the original is brighter than its ambient light in
-  `Data/skyboxes.txt` makes this picture. Its people also seem not to shade themselves, which one set
-  of pictures cannot settle.
+- Next to the ambient light, the sun of the original is about half as strong as `Data/skyboxes.txt`
+  says. [Places](places.md#light) uses factors that were measured. Its people also seem not to shade
+  themselves, which one set of pictures cannot settle.
 - Every light is evaluated for every pixel. Many point lights will need clustering.
-- Output goes to images. The library cannot present to a window.
+- Occlusion culling covers opaque draws of the camera. Transparent draws and shadow maps draw all that
+  lies in their view.
 - Block compressed textures need edges that are multiples of 4, as Direct3D 11 does.
 - A mesh without tangents ignores its normal map.
 - People have no hair or beard, and everyone has the first face of their skin.
-- Tested on 64-bit Windows with one graphics card. The 32-bit library has not been built. The macOS
-  code compiles and has not run; Linux has not been compiled.
+- Tested on Windows with one graphics card, in 64-bit programs, and in 32-bit ones through the C
+  interface. Vulkan has no validation layer for 32 bits. The macOS and Linux code compiles and has not
+  run.

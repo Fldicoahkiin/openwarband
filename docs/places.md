@@ -1,0 +1,272 @@
+# Places of the game
+
+[README](../README.md) · [Design](design.md) · **Places** · [Provenance](provenance.md) · [简体中文](zh-CN/places.md)
+
+A scene of Warband is a list of names and numbers. This page says how it becomes a picture: what the
+files hold, what they leave open and what fills the gap, how it is loaded, and how far the result is
+from the original.
+
+Files are read in `wse3-assets`. Everything else here lives in the `wse3` crate. The renderer library
+gets meshes, textures, lights and draws, and never learns that there is a game.
+
+- [Draw a place](#draw-a-place)
+- [What the files hold](#what-the-files-hold)
+- [Ground](#ground)
+- [Grass](#grass)
+- [Levels of detail](#levels-of-detail)
+- [Light](#light)
+- [Soldiers](#soldiers)
+- [Loading](#loading)
+- [What is missing](#what-is-missing)
+- [Compared with the original](#compared-with-the-original)
+- [Checks](#checks)
+- [Limits today](#limits-today)
+
+<a id="draw-a-place"></a>
+## Draw a place
+
+```sh
+wse3 place scn_village_1 --out village.png                       # from the first entry point, at noon
+wse3 place scn_town_1_tavern --entry 1 --hour 22 --out tavern.png
+wse3 place scn_village_1 --eye=164.7,244.8,11.8 --toward=0.88,0.47,0 --grounds heights --out village.png
+wse3 place scn_village_1 --soldiers 1000 --soldiers-at 195,252 --grounds heights --out army.png
+wse3 tour --grounds heights > places.json                        # every place of the module, one by one
+```
+
+The answer is JSON:
+
+| Field | Contents |
+|---|---|
+| `place` | Props, plants, tufts of grass, lights, particle systems that are not drawn, where the ground comes from, and notes on what else was left out |
+| `missing` | What the scene asks for and the game does not have, with how often |
+| `loaded` | Meshes, triangles, textures, megabytes, milliseconds, frames that the uploads took |
+| `passes`, `milliseconds` | Calls and triangles of each pass, time on the processor and on the graphics card |
+| `culled` | With `occlusion_culling`: instances that were tested, and those that were drawn |
+
+`--print` writes the scene as JSON, and `--with FILE` puts fields of your own over it, down to single
+fields of `effects` or `place`.
+
+<a id="what-the-files-hold"></a>
+## What the files hold
+
+| File | What is read |
+|---|---|
+| `scenes.txt` | Name, whether it is a room, mesh of the room, code of the ground, height of the water, mesh of the hills around it |
+| `SceneObj/*.sco`, versions 1 to 4 | Objects with place, axes, scale and variation; what was painted on the ground. The mesh for soldiers' paths is skipped |
+| `scene_props.txt` | Mesh, flags, start-up script |
+| `flora_kinds.txt` | Meshes of each plant, where it grows, how densely |
+| `ground_specs.txt` | Material of each kind of ground, the bare ground under it, metres that a texture covers |
+| `skyboxes.txt` | Sky mesh, direction and colour of the sun, ambient light, fog |
+
+- **Names count, not numbers.** Files keep both, and tables have changed since the scenes were saved.
+- Props marked `sokf_invisible` are barriers for the editor. They are counted and not drawn.
+- Negative scales mirror a prop. It then uses a mesh with turned triangles, so that culling still
+  removes the back.
+- Lights belong to props whose start-up script adds them. The scripts are run for that purpose with
+  the few operations that decide on lights: arithmetic, comparisons, blocks, the scale of the prop, the
+  time of day, `set_current_color`, `set_position_delta`, `add_point_light`. Any other operation is
+  listed in `notes` with its number.
+- Files come with modules that anyone can make. Counts are checked against the length of the file, a
+  ground has at most 512 corners along an edge and 32 layers, and the name of a scene cannot lead to
+  another folder.
+
+<a id="ground"></a>
+## Ground
+
+The game generates grounds from a code, by rules that no file contains. So the shape is an input:
+`--grounds` names a folder that a player makes with their own game, and without it the ground is flat.
+`notes` and `ground` in the answer say which one it is.
+
+`index.json` in the folder has a line for each scene with `scene`, `cell` in metres, `columns` and
+`rows`. `<scene>.f32` holds the height of every corner, X first, as little-endian floats. `<scene>.u8`
+holds a byte for every square: 1 if its fold runs from (x, y) to (x + 1, y + 1), 0 for the other one.
+
+The look comes partly from files:
+
+| Part | Source |
+|---|---|
+| Kinds of ground that were painted, with their share at every corner | The scene file. Later layers cover earlier ones |
+| Colours that were painted | The scene file, multiplied over everything |
+| Texture, normal map and size of each kind | `ground_specs.txt` and the material |
+| Kind where nothing was painted | **Guess**: turf, steppe, snow or desert, by the climate of the ground's code |
+| Bare ground between the grass | The kind's second material. How much of it shows is a **guess**: a mean share of 0.58 for the grass, which rises and falls within some ten metres |
+| Colour of the whole ground | **Measured** on pictures of three scenes: 0.95, 0.98 and 0.76 of the texture |
+
+The ground is split into pieces of 24 squares, and squares with the same kinds share a mesh. A
+material shows one surface and up to three over it, with their shares in a mask. Where a square has
+more kinds, those that are seen least are left out.
+
+<a id="grass"></a>
+## Grass
+
+Trees and bushes are in the scene file. Kinds that `flora_kinds.txt` calls grass are not: the game
+sows them around the player. Here a patch of 12 metres is one mesh, and the same place always has the
+same grass.
+
+Where a kind may grow, on which ground and how densely, is in the table. How tufts stand together is a
+**guess** that fits pictures of three scenes. Those show the kinds that the table guarantees, and one
+more kind in one of the three; which scenes have one, and which, is a guess as well.
+
+Leaves and grass are lit as if they faced straight up, as the game's materials ask for. They throw
+shadows and receive none.
+
+<a id="levels-of-detail"></a>
+## Levels of detail
+
+Meshes named `name.lod1` to `name.lod4` are coarser versions of `name`. Which one is drawn depends on
+the radius of the mesh on the picture, in halves of its height:
+
+| Level | 0 | 1 | 2 | 3 | 4 | Not drawn |
+|---|---:|---:|---:|---:|---:|---:|
+| Used below | | 0.12 | 0.05 | 0.022 | 0.011 | 0.0015 |
+
+A level that does not exist leaves its share to the next finer one. The same holds for everything that
+people wear. `detail` in a scene moves all limits: with 2, things have to look half as large.
+
+<a id="light"></a>
+## Light
+
+`day::light` takes the sun, ambient light, sky and fog of an hour from `skyboxes.txt`. The table has no
+units, and the original sets its exposure by itself. The factors between them were measured on the same
+surfaces in pictures of the original and of this renderer, after undoing the tone curve
+`x / (1 + x)`, which fits the original's bright colours better than the neutral one.
+
+| Factor | Value | Measured on |
+|---|---|---|
+| Exposure | 1.6 | |
+| Sun | 0.55 of the table | Sunlit ground, thatch, stone |
+| Ambient light | 1.05, 0.95, 0.72 of the table | Wooden walls in the shade |
+| The sky itself | 5.5, 4.5, 6.3 of its texture | Sky above the arena |
+| Leaves of trees, of bushes | 0.44, 0.47, 0.62 and 0.8, 0.8, 1.0 | Trees and bushes in all three scenes |
+| Ambient light in rooms | 0.105 | Upper floor of a tavern |
+| A lamp of 100 % | 12.8 W/sr, fading with the square of the distance | Walls of a tavern, 1.75 to 4.5 m from the lamps |
+
+Lamps above 100 % count as 100 %. Two rooms with lamps of 133 % and 374 % only fit together that way.
+
+The skies come as pairs of images with a high range: colours, and exponents of two with a scale and a
+bias in the sky's material. `module_skyboxes.py` of the public module system names these fields.
+
+<a id="soldiers"></a>
+## Soldiers
+
+`army` in a scene, or `--soldiers`, puts soldiers of the module around a place. Each is a random kind
+from `troops.txt` with armour, boots and a weapon, wears one of the pieces that the table allows for
+each part of the body, and has an action that suits the weapon, at a moment of its own. The dice are
+the same every time. Nobody stands inside the box of a prop or on ground steeper than 40 degrees.
+
+A thousand of them in `scn_village_1`, at 1920 x 1080 with every effect, on a Radeon RX 6500 XT with a
+Ryzen 5 5600. Milliseconds, median of five runs of 300 frames. *Thread* is the time inside `render`.
+Posing the thousand takes another 2 ms on 12 threads.
+
+| Seen from | Draws | Vulkan, thread / card | Direct3D 11, thread / card |
+|---|---:|---:|---:|
+| Among them | 9,089 | 2.5 / 8.6 | 3.6 / 9.1 |
+| A hill 110 m away | 7,763 | 2.0 / 7.0 | 2.7 / 7.3 |
+| Behind a slope, 75 m away | 8,707 | 2.3 / 5.7 | 2.8 / 5.7 |
+
+Between the two backends, no pixel differs by more than 5 of 255 without anisotropic filtering. Each
+driver takes the samples of that filter its own way: with 16 of them the mean difference is 0.29, and
+1.1 % of the pixels, most of them leaves, differ by more than 8.
+
+<a id="loading"></a>
+## Loading
+
+A scene is first put together as a catalog of meshes, materials and textures, each of them once. Then:
+
+1. As many threads as the processor has read files, decode meshes and check textures. Textures stay in
+   the blocks that the graphics card reads.
+2. The calling thread takes finished work in the order of the catalog, whichever thread was first. So
+   the same scene always gets the same handles and the same order of draws.
+3. After a share of time for uploads, 4 ms unless `--upload` says otherwise, it draws a frame and goes
+   on in the next.
+
+Work that waits is limited, so memory does not grow when uploads are slower than reading. A damaged
+file is listed under `missing`, and the scene goes on without it.
+
+Milliseconds from the finished catalog to the last upload, median of five runs, with files that the
+system has in memory. Opening the game, which reads the lists of all archives, takes another 72 ms once.
+
+| Place | Meshes | Textures | Megabytes | Vulkan | Direct3D 11 |
+|---|---:|---:|---:|---:|---:|
+| `scn_town_1_arena` | 254 | 23 | 26 | 19 | 58 |
+| `scn_quick_battle_scene_1` | 486 | 64 | 63 | 40 | 120 |
+| `scn_village_1` | 1,073 | 47 | 95 | 62 | 185 |
+| `scn_town_1_tavern` | 31 | 19 | 15 | 12 | 37 |
+| `scn_castle_1_interior` | 22 | 15 | 10 | 9 | 30 |
+
+The longest that uploads held up one frame was 4.6 ms with Vulkan and 14.5 ms with Direct3D 11, where
+a single large texture takes that long.
+
+<a id="what-is-missing"></a>
+## What is missing
+
+`wse3 tour` loads all 554 places of Native one after the other on one device and draws each of them,
+on both backends, without an error or a message of the validation layers. 333 have measured heights,
+213 are rooms, 5 are open and have none, and 3 have neither ground nor room. The process holds about as
+much memory after the last as after the first fifty.
+
+What Native asks for and does not have:
+
+| | |
+|---|---|
+| Scene files | 19 declared scenes without one: reserved places, ends of lists, camps, `scn_field_3` to `scn_field_5`, `scn_water`, `scn_dhorak_keep`, `scn_multi_scene_21` |
+| Items | 19 names of older versions, such as `itm_arming_sword` and `itm_battle_shield`, in 23 places |
+| Plants | 12 names, among them `tree_2` in 25 places and `oak` in 7 |
+| Others | The mesh `outer_terrain_plain_1` in 2 places and the texture `waterbump` in 7 |
+
+In 23 places the painted layers belong to a ground of another size than the measured one. They are left
+out, and `notes` says so.
+
+<a id="compared-with-the-original"></a>
+## Compared with the original
+
+Fifteen views of five places, next to pictures of the original from the same camera at noon. Shapes,
+places of props and plants, and shadows agree. Median light of the same surface, original divided by
+this renderer: walls in the shade 0.94 to 1.16, sunlit thatch and stone 0.87 to 1.17, sunlit ground
+0.55 to 1.65 where grass and earth lie differently.
+
+What differs in the picture:
+
+| Place | Difference | Why |
+|---|---|---|
+| All under the open sky | The original glows around the sky, and whitens towards the horizon | It has bloom, and this renderer has none |
+| | Grass and earth change places at other spots. The original's have harder edges and more contrast | The pattern is a guess |
+| `scn_village_1` | Bushes stand elsewhere and are fewer on the slope | Grass is sown by our own dice |
+| | Shadows of trees reach a little further to one side | The original's lie 20 cm off, away from what throws them |
+| `scn_quick_battle_scene_1` | Grass grows on the open ground in front, where the original has none | Same dice |
+| | Small trees by the fence are as bright below as above. The original's are darker below | Leaves receive no shadow here |
+| `scn_town_1_arena` | Five trees outside the wall are missing | Their names are not in `flora_kinds.txt`. The original shows no tree where one of them would stand in view |
+| | Tufts of dry grass stand elsewhere | Same dice |
+| | The lowest metre of the walls is not as dark | Not known |
+| `scn_town_1_tavern` | No flames, glow or sparks at the fire bowls | Particles are not drawn |
+| | The rug and the posts next to the bowls are darker | The original adds the glow of the flames |
+| | Stones and boards have less contrast. Between the darkest and the brightest tenth of a surface, the original spans 1.1 to 1.6 times as many stops | Not known. Under the open sky it is about 1.1 times |
+| `scn_castle_1_interior` | No flames at the wall lamps, and less light right next to them | Particles are not drawn |
+| | Less contrast, as in the tavern | Not known |
+| | The player is missing | Only the place is drawn |
+
+<a id="checks"></a>
+## Checks
+
+| Check | Limit |
+|---|---|
+| 503 props and 110 entry points of five scenes against the running game | 0.1 mm in place, 0.00001 in direction |
+| Height of the ground at 67 entry points that the game puts on it, in two scenes | 1 mm |
+| The same at 46 points of the village, where the two measurements disagree with each other | 7 cm |
+| Every scene file of Native | Read to its last byte |
+| A thousand soldiers in the village, on both backends | Without anisotropic filtering: mean difference 0.02 of 255, and no pixel by more than 8 |
+| The same with and without occlusion culling, on each backend | No pixel differs, and fewer than half of the tested instances are drawn |
+| 45 arenas and taverns one after the other on one device | No error, no message |
+
+Scales of props could not be checked: the running game reported 0 for all of them.
+
+<a id="limits-today"></a>
+## Limits today
+
+- Water is not drawn. Neither the height of a river nor its shape is in a file.
+- Particles are not drawn. Their places are read from the start-up scripts.
+- Props do not move, and scripts only decide on lights.
+- Point lights cast no shadows, so a lamp shines through a wall.
+- Clouds, rain and snow are not chosen. The sky is that of a clear day.
+- Grass does not move in the wind.
+- Placements of soldiers use boxes around props, so arches and yards that belong to one mesh stay empty.

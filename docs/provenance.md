@@ -1,6 +1,6 @@
 # Provenance
 
-[README](../README.md) · [Design](design.md) · **Provenance** · [简体中文](zh-CN/provenance.md)
+[README](../README.md) · [Design](design.md) · [Places](places.md) · **Provenance** · [简体中文](zh-CN/provenance.md)
 
 WSE3 is written without knowledge of how Warband or WSE2 work inside. Whoever contributes code has to
 be able to say where each piece of knowledge came from.

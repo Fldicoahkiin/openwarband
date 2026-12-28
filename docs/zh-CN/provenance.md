@@ -1,6 +1,6 @@
 # 来源
 
-[README](../../README.zh-CN.md) · [设计](design.md) · **来源** · [English](../provenance.md)
+[README](../../README.zh-CN.md) · [设计](design.md) · [场景](places.md) · **来源** · [English](../provenance.md)
 
 写 WSE3 时不参考战团和 WSE2 的内部实现。贡献代码的人要能说清每一处知识从哪里来。
 
