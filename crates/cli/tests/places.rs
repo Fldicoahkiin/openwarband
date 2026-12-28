@@ -100,7 +100,8 @@ fn check_tour(api: Api) {
     let mut renderer = renderer(api);
     let mut visit = |only: &str| {
         let size = [320, 180];
-        let plan = Plan { grounds: grounds(), only: only.into(), size, pictures: None };
+        let only = only.into();
+        let plan = Plan { grounds: grounds(), only, rounds: 1, size, pictures: None };
         tour::tour(&mut renderer, &library, &plan, |_| ())
     };
     let tours = [visit("_arena"), visit("_tavern")];

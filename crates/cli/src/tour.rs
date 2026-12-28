@@ -21,6 +21,8 @@ pub struct Plan {
     pub grounds: Option<PathBuf>,
     /// Only places whose name contains this.
     pub only: String,
+    /// How often to go through them all.
+    pub rounds: u32,
     pub size: [u32; 2],
     /// Where to put a picture of each place, seen from its first entry point.
     pub pictures: Option<PathBuf>,
@@ -46,6 +48,9 @@ pub struct Stop {
 
 #[derive(Debug, Default, Serialize)]
 pub struct Tour {
+    pub adapter: String,
+    /// Whether the validation layer was there to say anything.
+    pub validation: bool,
     pub stops: Vec<Stop>,
     /// What some place asks for and the game does not have, with the places.
     pub missing: BTreeMap<String, BTreeSet<String>>,
@@ -122,8 +127,14 @@ pub fn tour(
     plan: &Plan,
     mut done: impl FnMut(&Stop),
 ) -> Tour {
-    let mut tour = Tour::default();
-    for scene in library.scenes.iter().filter(|scene| scene.name.contains(&plan.only)) {
+    let adapter = renderer.adapter();
+    let mut tour = Tour {
+        adapter: format!("{} {}, {:?}", adapter.name, adapter.version, adapter.api),
+        validation: adapter.validation,
+        ..Default::default()
+    };
+    let chosen = |_| library.scenes.iter().filter(|scene| scene.name.contains(&plan.only));
+    for scene in (0..plan.rounds).flat_map(chosen) {
         let name = &scene.name;
         let stop = stop(renderer, library, plan, name).unwrap_or_else(|error| Stop {
             scene: name.clone(),

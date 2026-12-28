@@ -115,6 +115,9 @@ enum Command {
         /// Only places whose name contains this
         #[arg(long, default_value = "")]
         only: String,
+        /// How often to go through them all
+        #[arg(long, default_value_t = 1)]
+        rounds: u32,
         /// Width and height as X,Y
         #[arg(long, default_value = "960,540", value_parser = size)]
         size: [u32; 2],
@@ -405,13 +408,13 @@ fn run(command: Command) -> Result<Value> {
             }
             draw(&scene, &library, loading, drawing)
         }
-        Command::Tour { module, grounds, only, size, pictures, device } => {
+        Command::Tour { module, grounds, only, rounds, size, pictures, device } => {
             let library = Library::open(&device.game, &module)?;
             let mut renderer = device.open()?;
             if let Some(folder) = &pictures {
                 std::fs::create_dir_all(folder).with_context(|| folder.display().to_string())?;
             }
-            let plan = Plan { grounds, only, size, pictures };
+            let plan = Plan { grounds, only, rounds, size, pictures };
             let tour = tour::tour(&mut renderer, &library, &plan, |stop| {
                 eprintln!("{} {}", stop.scene, stop.error.as_deref().unwrap_or("ok"));
             });
