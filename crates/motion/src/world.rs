@@ -18,6 +18,11 @@ use std::collections::BTreeMap;
 const FARTHEST: f32 = 0.04;
 const LEAST_PARTS: usize = 4;
 const MOST_PARTS: usize = 14;
+/// How often the forces of each of them are worked out, and how often when someone falls faster than
+/// this many metres a second, or has just landed so: that squeezes the light parts below the heavy ones.
+const ROUNDS: usize = 3;
+const MANY_ROUNDS: usize = 10;
+const RUSH: f32 = 12.0;
 /// Metres and radians a second below which a part hardly moves.
 const STILL: f32 = 0.2;
 const STILL_TURN: f32 = 1.2;
@@ -37,16 +42,21 @@ const SLACK: f32 = 0.05;
 const DRAG: [f32; 2] = [0.05, 0.3];
 const GROUND_DRAG: [f32; 2] = [4.0, 6.0];
 const MOST_DRAG: f32 = 2.5;
-const SETTLED: f32 = 1.7;
+const SETTLED: f32 = 1.4;
 const STILL_DRAG: f32 = 20.0;
 /// Metres a second of a fall after which a second on the ground counts twice.
-const HARD: f32 = 60.0;
+const HARD: f32 = 50.0;
 /// How much of its speed a body keeps that is hit again.
 const KEEPS: f32 = 0.25;
 /// Radians a second that a blow makes a body spin for each metre that it is off its middle, at
 /// 1 m/s, and at most.
 const SPIN: f32 = 0.9;
 const MOST_SPIN: f32 = 7.0;
+/// Metres that a weapon counts as deep in something at most.
+const GENTLY: f32 = 0.01;
+/// Metres and radians a second at which a part of a body goes at most, whatever pushes it.
+const FASTEST: f32 = 200.0;
+const FASTEST_SPIN: f32 = 60.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PersonId(pub u32);
@@ -196,9 +206,9 @@ impl World {
         let mut physics = r::PhysicsWorld::new();
         physics.gravity = r::Vector::new(0.0, 0.0, -9.81);
         let settings = &mut physics.integration_parameters;
-        settings.num_solver_iterations = 3;
+        settings.num_solver_iterations = ROUNDS;
         // Hard ground, that pushes out at once what has got into it.
-        settings.static_contact_softness = r::SpringCoefficients::new(240.0, 5.0);
+        settings.static_contact_softness = r::SpringCoefficients::new(600.0, 5.0);
         settings.normalized_max_corrective_velocity = 20.0;
         Self {
             people: BTreeMap::new(),
@@ -311,24 +321,27 @@ impl World {
         self.settle(someone);
         let person = &someone.person;
         let physique = person.figure.physique();
-        let mut now: Vec<Rigid> = physique.places(&person.before[0].world).collect();
-        let from_hips = now[0].at;
+        let shown: Vec<Rigid> = physique.places(&person.before[0].world).collect();
+        let mut now = shown.clone();
         let then: Vec<Rigid> = physique.places(&person.before[1].world).collect();
         let state = &person.graph().states[person.base_index()];
         let keeps = state.loose.is_some_and(|loose| loose.keeps_speed);
         let group = (0..GROUPS).min_by_key(|g| self.groups[*g as usize]).unwrap_or(0);
         self.groups[group as usize] += 1;
-        let before: Vec<Vec3> = now.iter().map(|place| place.at).collect();
-        // An arm or a weapon may be in a wall. It starts on the side of the wall that the hips are on.
+        // An arm may be in a wall. It starts on the side of the wall that the hips are on.
         for (part, place) in physique.parts.iter().zip(&mut now).skip(1) {
-            place.at += self.solids.back(from_hips, part, *place);
+            if !part.sticks_out {
+                place.at += self.solids.back(shown[0].at, part, *place);
+            }
         }
         let mut parts = vec![];
         for (n, part) in physique.parts.iter().enumerate() {
             let mut body = r::RigidBodyBuilder::dynamic().pose(pose(now[n]));
             if keeps {
                 let spin = spin_of(now[n].turn * then[n].turn.conjugate()) / STEP;
-                let speed = (before[n] - then[n].at) / STEP;
+                let speed = (shown[n].at - then[n].at) / STEP;
+                let speed = speed.clamp_length_max(FASTEST);
+                let spin = spin.clamp_length_max(FASTEST_SPIN);
                 body = body.linvel(to(speed)).angvel(to(spin));
             }
             let handle = self.physics.bodies.insert(body.soft_ccd_prediction(0.3));
@@ -338,11 +351,16 @@ impl World {
                 part.radius,
             );
             let shape = shape.mass(part.mass).friction(0.8).collision_groups(groups(group));
+            let shape = if part.sticks_out {
+                shape.active_hooks(r::ActiveHooks::MODIFY_SOLVER_CONTACTS)
+            } else {
+                shape
+            };
             self.physics.colliders.insert_with_parent(shape, handle, &mut self.physics.bodies);
             if let Some(parent) = part.parent {
                 let joint = person.before[0].world[part.bone].at;
                 let tie = r::SphericalJointBuilder::new()
-                    .local_anchor1(to(now[parent].inverse().point(joint)))
+                    .local_anchor1(to(shown[parent].inverse().point(joint)))
                     .local_anchor2(to(part.offset.at))
                     .contacts_enabled(false);
                 self.physics.impulse_joints.insert(parts[parent], handle, tie, true);
@@ -391,7 +409,7 @@ impl World {
     }
 
     fn simulate(&mut self, people: &mut BTreeMap<PersonId, Someone>) {
-        let mut fastest = 0.0f32;
+        let (mut fastest, mut rush) = (0.0f32, false);
         for someone in people.values_mut() {
             let Some(body) = &mut someone.body else { continue };
             let touches = body.parts.iter().any(|part| {
@@ -406,6 +424,7 @@ impl World {
             let counts = 1.0 + body.fell / HARD;
             body.touching += if touches { STEP * counts } else { -3.0 * STEP };
             body.touching = body.touching.max(0.0);
+            rush |= body.fell > RUSH && body.touching < 0.5;
             let share = (body.touching * body.touching).min(MOST_DRAG)
                 + STILL_DRAG * ((body.touching - SETTLED) * 2.0).clamp(0.0, 1.0);
             for part in &body.parts {
@@ -419,7 +438,9 @@ impl World {
         }
         let count = (fastest * STEP / FARTHEST).ceil() as usize;
         let count = count.clamp(LEAST_PARTS, MOST_PARTS);
-        self.physics.integration_parameters.dt = STEP / count as f32;
+        let settings = &mut self.physics.integration_parameters;
+        settings.dt = STEP / count as f32;
+        settings.num_solver_iterations = if rush { MANY_ROUNDS } else { ROUNDS };
         let wanted: Vec<(&Body, &Physique, Vec<Quat>)> = people
             .values()
             .filter_map(|someone| {
@@ -440,18 +461,26 @@ impl World {
         for _ in 0..count {
             for (body, physique, turns) in &wanted {
                 muscles(&mut self.physics.bodies, body, physique, turns, STEP / count as f32);
+                for part in &body.parts {
+                    slow(&mut self.physics.bodies[*part]);
+                }
             }
-            self.physics.step();
+            self.physics.step_with_events(&Gently, &());
         }
         drop(wanted);
         for someone in people.values_mut() {
-            self.read(someone);
+            if !self.read(someone) {
+                // The numbers have run over. It goes on at rest, from where it was.
+                let person = &mut someone.person;
+                person.moved(&person.before[0].world.clone(), true, None);
+                self.loosen(someone);
+            }
         }
     }
 
-    /// Puts the bones of someone where the body is.
-    fn read(&mut self, someone: &mut Someone) {
-        let Some(body) = &mut someone.body else { return };
+    /// Puts the bones of someone where the body is. False if the body is nowhere.
+    fn read(&mut self, someone: &mut Someone) -> bool {
+        let Some(body) = &mut someone.body else { return true };
         let person = &mut someone.person;
         let figure = person.figure.clone();
         let physique = figure.physique();
@@ -464,9 +493,7 @@ impl World {
                 from(part.linvel()).length() < STILL && from(part.angvel()).length() < STILL_TURN;
         }
         if !places.iter().all(Rigid::is_finite) {
-            // Nothing sensible came out. The body stays as it was.
-            person.moved(&person.before[0].world.clone(), true, None);
-            return;
+            return false;
         }
         let hips = physique.of_bone[figure.hips].0;
         let mut world: Vec<Rigid> = Vec::with_capacity(figure.bones.len());
@@ -489,6 +516,30 @@ impl World {
         }
         let floor = self.solids.under(places[hips].at, 0.1, figure.height * 60.0);
         person.moved(&world, still, floor.map(|floor| floor.height));
+        true
+    }
+}
+
+/// Pushes a weapon out of what it is in as if it hardly touched it. Nobody holds his spear out of the
+/// wall that he stands at, and pushed out at once it would take him along.
+struct Gently;
+
+impl r::PhysicsHooks for Gently {
+    fn modify_solver_contacts(&self, context: &mut r::ContactModificationContext) {
+        if let r::ModifiableContacts::Rigid(contacts) = &mut context.contacts {
+            contacts.solver_contacts.iter_mut().for_each(|c| c.dist = c.dist.max(-GENTLY));
+        }
+    }
+}
+
+/// Keeps a part from going faster than anything does.
+fn slow(part: &mut r::RigidBody) {
+    let (speed, spin) = (from(part.linvel()), from(part.angvel()));
+    if !(speed.length() <= FASTEST && spin.length() <= FASTEST_SPIN) {
+        let sound =
+            |v: Vec3, most: f32| if v.is_finite() { v.clamp_length_max(most) } else { Vec3::ZERO };
+        part.set_linvel(to(sound(speed, FASTEST)), false);
+        part.set_angvel(to(sound(spin, FASTEST_SPIN)), false);
     }
 }
 

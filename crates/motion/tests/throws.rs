@@ -7,11 +7,15 @@ use glam::{Quat, Vec3};
 use std::{f32::consts::PI, path::PathBuf, sync::Arc};
 use wse3_motion::{Figure, Graph, Part, Person, Rigid, STEP, Told, World};
 
-const THROWS: usize = 200;
+const THROWS: usize = 1000;
 
 /// Metres that a body may be in something, and seconds after the first touch in which it lies still.
 const DEEP: f32 = 0.02;
 const REST: f32 = 3.0;
+
+/// Metres a second at which a push of 10 m throws, ahead and half as fast upwards, with a quarter of the
+/// speed of someone who jogs.
+const THROWN: f32 = 11.9;
 
 struct Place {
     name: &'static str,
@@ -88,6 +92,8 @@ struct Thrown {
     deepest: f32,
     weapon: f32,
     lost: bool,
+    /// Metres a second that it went faster than the throw and the fall can make it.
+    faster: f32,
     touched: f32,
     rested: Option<f32>,
 }
@@ -111,9 +117,12 @@ fn throw(
         "struck",
         Told { x: way.x, y: way.y, push: 10.0, height: random.within(0.4, 1.7), blow: Some(1) },
     );
-    let mut out = Thrown { deepest: 0.0, weapon: 0.0, lost: false, touched: 0.0, rested: None };
+    let mut out =
+        Thrown { deepest: 0.0, weapon: 0.0, lost: false, faster: 0.0, touched: 0.0, rested: None };
     let (mut before, mut still): (Vec<Vec3>, usize) = (vec![], 0);
     let mut touches: Vec<(f32, f32)> = vec![];
+    let start = world.person(id).unwrap().bones()[figure.hips].at;
+    let mut last: Option<Vec3> = None;
     for step in 1..=(9.0 / STEP) as usize {
         world.step();
         if world.person(id).unwrap().state() != "thrown" {
@@ -150,6 +159,14 @@ fn throw(
             let flown = |(at, high): &&(f32, f32)| *at > 0.3 && (high - low).abs() < 1.2;
             out.touched = touches.iter().find(flown).map_or(0.0, |(at, _)| *at);
         }
+        let middle = parts.iter().map(|(part, at)| at.at * part.mass).sum::<Vec3>()
+            / parts.iter().map(|(part, _)| part.mass).sum::<f32>();
+        if let Some(last) = last {
+            let fallen = (start.z - middle.z).max(0.0);
+            let most = (THROWN * THROWN + 2.0 * 9.81 * fallen).sqrt();
+            out.faster = out.faster.max(middle.distance(last) / STEP - most);
+        }
+        last = Some(middle);
         before = now;
     }
     out
@@ -186,9 +203,10 @@ fn thrown_people_stay_out_of_walls_and_come_to_rest() {
         let last = all.iter().map(|t| t.rested.unwrap_or(99.0)).fold(0.0, f32::max);
         let deep = all.iter().filter(|t| t.deepest > DEEP).count();
         let late = rests.iter().filter(|r| **r > REST).count();
+        let faster = all.iter().map(|t| t.faster).fold(f32::MIN, f32::max);
         let lost = all.iter().filter(|t| t.lost).count();
         println!(
-            "{:7} {THROWS} throws: deepest {:.2} cm, median {:.2}, {deep} over 2 cm; {lost} through a wall; at rest {:.2} s after the first touch, median {:.2}, {late} later than 3 s; {last:.2} s after the blow; weapon up to {:.1} cm deep",
+            "{:7} {THROWS} throws: deepest {:.2} cm, median {:.2}, {deep} over 2 cm; {lost} through a wall; {faster:.1} m/s beyond the throw and the fall; at rest {:.2} s after the first touch, median {:.2}, {late} later than 3 s; {last:.2} s after the blow; weapon up to {:.1} cm deep",
             place.name,
             depths[THROWS - 1],
             depths[THROWS / 2],
@@ -196,7 +214,7 @@ fn thrown_people_stay_out_of_walls_and_come_to_rest() {
             rests[THROWS / 2],
             all.iter().map(|t| t.weapon * 100.0).fold(0.0, f32::max),
         );
-        good &= deep == 0 && late == 0 && lost == 0;
+        good &= deep == 0 && late == 0 && lost == 0 && faster < 0.5;
     }
     assert!(good);
 }
