@@ -1,0 +1,251 @@
+//! Mistakes in plugins: none stops the engine or the other plugins, and each is told so that it can
+//! be mended.
+
+#[allow(dead_code)]
+mod support;
+
+use std::time::{Duration, Instant};
+use support::{Folder, deep, log, status, steps};
+use wse3_play::{Host, Options, Play, Problem, Status};
+
+const MODEL: &str = "local model = { bones = { { name = 'hips' }, { name = 'head' } } }\n";
+
+/// Loads one broken plugin beside one that works, runs ten steps and gives the first problem.
+fn broken(name: &str, main: &str) -> (Problem, bool) {
+    let folder = Folder::new(name);
+    folder.write("broken/main.lua", main);
+    folder.write("fine/main.lua", "plugin.on_step(function(s) plugin.log(s.number) end)");
+    let options = Options {
+        step_limit: Duration::from_millis(200),
+        load_limit: Duration::from_millis(400),
+        ..folder.options()
+    };
+    let start = Instant::now();
+    let mut play = Play::new(Host::new(options).unwrap());
+    steps(&mut play, 10);
+    assert!(start.elapsed() < Duration::from_secs(4), "{name} took {:?}", start.elapsed());
+    let numbers: Vec<String> = (1..=10).map(|n| n.to_string()).collect();
+    assert_eq!(log(&mut play), numbers, "the other plugin did not go on beside {name}");
+    let problems = play.plugins.problems();
+    let first = problems.first().unwrap_or_else(|| panic!("nobody noticed {name}")).clone();
+    println!("{name}\n  {}", first.to_string().replace('\n', "\n  "));
+    (first, *status(&play.plugins, "broken") == Status::Running)
+}
+
+#[track_caller]
+fn told(problem: &Problem, line: u32, words: &[&str]) {
+    let text = problem.to_string();
+    assert_eq!(
+        (problem.file.as_deref(), problem.line),
+        (Some("broken/main.lua"), Some(line)),
+        "{text}"
+    );
+    for word in words {
+        assert!(text.contains(word), "{word:?} is not in: {text}");
+    }
+    assert!(problem.fix.is_some(), "no advice: {text}");
+}
+
+#[test]
+fn a_line_that_is_not_lua() {
+    let (problem, running) = broken("syntax", "local x = 1\nif x then\n  x = 2\n");
+    told(&problem, 4, &["'end' expected", "missing end"]);
+    assert!(!running);
+    let (problem, _) = broken("symbol", "local x = 1\nx == 2\n");
+    told(&problem, 2, &[]);
+}
+
+#[test]
+fn loops_without_an_end() {
+    deep(|| {
+        // LuaJIT compiles the first ones into machine code, where the engine has to be let in.
+        for (name, body, line) in [
+            ("loop-empty", "while true do end", 2),
+            ("loop-counting", "local x = 0\nwhile true do x = x + 1 end", 3),
+            ("loop-calls", "local function f(n) return f(n + 1) end f(1)", 2),
+            ("loop-pcall", "while true do pcall(function() while true do end end) end", 2),
+            ("loop-lists", "local t = {}\nwhile true do t[1] = { t[1] and 1 } end", 3),
+            ("loop-engine", "while true do plugin.scene.ground(0, 0, 0, 1) end", 2),
+            ("loop-thread", "coroutine.wrap(function() while true do end end)()", 2),
+        ] {
+            for (when, main) in [
+                ("load", format!("--\n{body}")),
+                ("step", format!("plugin.on_step(function()\n{body}\nend)")),
+                ("frame", format!("plugin.on_frame(function()\n{body}\nend)")),
+            ] {
+                let (problem, running) = broken(&format!("{name}-{when}"), &main);
+                told(&problem, line, &["took too long", "loop"]);
+                assert!(!running, "{name} goes on");
+            }
+        }
+    });
+}
+
+#[test]
+fn functions_that_call_themselves_without_an_end() {
+    deep(|| {
+        for (name, body) in [
+            ("deep-plain", "local function f(x) return 1 + f(x) end f(1)"),
+            ("deep-two", "local g local function f() g() g() end g = function() f() f() end f()"),
+            ("deep-gsub", "local function f() return (('x'):gsub('.', f)) end f()"),
+            (
+                "deep-sort",
+                "local function f(a, b) table.sort({ 3, 2, 1 }, f) return a < b end f(1, 2)",
+            ),
+            (
+                "deep-index",
+                "local t = setmetatable({}, {}) getmetatable(t).__index = function(t, k) return t[k .. 'x'] end local x = t.a",
+            ),
+            (
+                "deep-tostring",
+                "local t = setmetatable({}, {}) getmetatable(t).__tostring = function(t) return tostring(t) .. '' end tostring(t)",
+            ),
+            ("deep-pcall", "local function f() pcall(f) error('again') end f()"),
+        ] {
+            let (problem, _) = broken(name, &format!("plugin.on_step(function()\n{body}\nend)"));
+            if name == "deep-pcall" {
+                assert_eq!(problem.line, Some(2), "{problem}");
+            } else {
+                told(&problem, 2, &["stack overflow", "calls itself"]);
+            }
+        }
+    });
+}
+
+#[test]
+fn more_memory_than_there_is() {
+    deep(|| {
+        let (problem, running) = broken(
+            "memory",
+            "local s = 'x'\nplugin.on_step(function()\nwhile true do s = s .. s end\nend)",
+        );
+        assert!(problem.what.contains("memory") || problem.what.contains("too long"), "{problem}");
+        assert!(running || problem.note.is_some());
+    });
+}
+
+#[test]
+fn poses_that_are_none() {
+    let pose = |change: &str| {
+        format!(
+            "{MODEL}local body = plugin.body(model)
+local values = {{}}
+plugin.on_step(function(step)
+    for i = 0, 1 do for k, v in ipairs({{ 0, 0, 0, 0, 0, 0, 1, 1, 1, 1 }}) do values[i * 10 + k] = v end end
+    {change}
+    body:pose(values)
+end)"
+        )
+    };
+    let (problem, running) = broken("nan", &pose("values[17] = 0 / 0"));
+    told(
+        &problem,
+        7,
+        &["number 17 of values is NaN", "bone 2 \"head\"", "turn w", "division by zero"],
+    );
+    // Five times in a row are enough.
+    assert!(!running);
+    told(&broken("inf", &pose("values[2] = 1 / 0")).0, 7, &["bone 1 \"hips\", place y"]);
+    told(&broken("zero-turn", &pose("values[7] = 0")).0, 7, &["0 0 0 1 is no turn"]);
+    told(
+        &broken("few", &pose("for i = 11, 20 do values[i] = nil end")).0,
+        7,
+        &["10 numbers", "2 bones take 20", "bone 2 \"head\""],
+    );
+    told(
+        &broken("many", &pose("for i = 21, 30 do values[i] = 1 end")).0,
+        7,
+        &["30 numbers", "2 bones take 20"],
+    );
+    let (problem, _) = broken("hole", &pose("values[5] = 'x'"));
+    assert!(problem.what.contains("number 5 of values is the text \"x\""), "{problem}");
+    assert_eq!(problem.line, Some(7));
+}
+
+#[test]
+fn wrong_arguments_are_named() {
+    for (name, call, words) in [
+        ("arg-nil", "plugin.scene.ground(1, 2)", "z has to be a number, not nil"),
+        ("arg-nan", "plugin.scene.ground(1, 0 / 0, 2, 3)", "y has to be a number, not no number"),
+        (
+            "arg-reach",
+            "plugin.scene.ray(0, 0, 0, 1, 0, 0, -3)",
+            "reach has to be a number above 0, not -3",
+        ),
+        (
+            "arg-list",
+            "plugin.scene.add_shape({ 1, 2, 3 })",
+            "3 numbers, which is not a multiple of 9",
+        ),
+        ("arg-function", "plugin.on_step(12)", "f has to be a function, not 12"),
+        (
+            "arg-model",
+            "plugin.body({ bones = { {} }, parts = { { bone = 'tail', corners = {} } } })",
+            "there is no bone the text \"tail\"",
+        ),
+        ("arg-colon", "local s = plugin.shapes() s.triangles({})", "write shapes:triangles(...)"),
+        (
+            "arg-blend",
+            "plugin.shapes():triangles({}, { blend = 'glow' })",
+            "\"mix\", \"add\", \"mark\"",
+        ),
+        ("arg-view", "plugin.set_view({ fov = 50 })", "math.rad(50)"),
+        ("arg-path", "plugin.body('../other/hero.glb')", "outside the folder"),
+        ("arg-require", "require('core.missing')", "core/missing.lua is not in the folder"),
+    ] {
+        let (problem, running) = broken(name, &format!("local a = 1\n{call}\n"));
+        assert_eq!(
+            (problem.file.as_deref(), problem.line),
+            (Some("broken/main.lua"), Some(2)),
+            "{problem}"
+        );
+        assert!(problem.what.contains(words), "{words:?} is not in: {problem}");
+        assert!(!running);
+    }
+}
+
+#[test]
+fn an_error_now_and_then_does_not_stop_a_plugin() {
+    let folder = Folder::new("now-and-then");
+    folder.write(
+        "a/main.lua",
+        "plugin.on_step(function(step)
+    if step.number % 5 ~= 0 then local x = nil; x.y = 1 end
+end)",
+    );
+    folder.write("b/plugin.lua", "return { vital = true }");
+    folder.write("b/main.lua", "plugin.on_step(function() error('always') end)");
+    let mut play = folder.play();
+    steps(&mut play, 20);
+    assert_eq!(*status(&play.plugins, "a"), Status::Running);
+    assert_eq!(*status(&play.plugins, "b"), Status::Running, "it says that it is vital");
+    let problems = play.plugins.problems();
+    assert_eq!(problems.len(), 16 + 20);
+    let first = problems.iter().find(|p| p.plugin == "a").unwrap();
+    assert_eq!(first.line, Some(2));
+    assert!(first.to_string().contains("check its spelling"), "{first}");
+}
+
+#[test]
+fn manifests_with_mistakes() {
+    let refused = |name: &str, text: &str| {
+        let folder = Folder::new(name);
+        folder.write("broken/plugin.lua", text);
+        folder.write("broken/main.lua", "");
+        let host = folder.host();
+        let Status::Refused(problem) = status(&host, "broken").clone() else { panic!("{name}") };
+        println!("{problem}");
+        problem.to_string()
+    };
+    assert!(refused("man-syntax", "return { id = ").starts_with("broken/plugin.lua:1: "));
+    assert!(refused("man-none", "local x = 1").contains("has to return a table"));
+    assert!(
+        refused("man-id", "return { id = 'other' }").contains("the folder is named \"broken\"")
+    );
+    assert!(refused("man-version", "return { version = 'new' }").contains("numbers with dots"));
+    assert!(
+        refused("man-setting", "return { settings = { speed = {} } }").contains("needs a default")
+    );
+    assert!(refused("man-engine", "return { wse3 = '>=9' }").contains("needs WSE3 >=9"));
+    assert!(refused("man-native", "return { native = true }").contains("library of its own"));
+}

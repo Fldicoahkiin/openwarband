@@ -1,0 +1,496 @@
+//! What a plugin can count on.
+
+#[allow(dead_code)]
+mod support;
+
+use support::{Folder, key, log, no_problems, status, steps, tap, texts};
+use wse3_play::{Choice, Host, Language, Options, Status, Ticks};
+
+#[test]
+fn steps_and_frames_tell_what_they_are_for() {
+    let folder = Folder::new("steps");
+    folder.write(
+        "a/main.lua",
+        r#"
+        plugin.on_mission_start(function() plugin.log("start") end)
+        plugin.on_step(function(step)
+            local list = {}
+            for _, e in ipairs(step.events) do
+                list[#list + 1] = ("%s %s %s %.4f"):format(e.key, tostring(e.down), tostring(e.lost), e.at)
+            end
+            plugin.log("step %d %.4f %.4f %s", step.number, step.time, step.length, table.concat(list, ", "))
+        end)
+        plugin.on_frame(function(frame)
+            plugin.log("frame %.4f %.4f %.2f %d %d", frame.time, frame.length, frame.part, frame.mouse.x, frame.mouse.y)
+        end)
+        "#,
+    );
+    let mut play = folder.play();
+    tap(&mut play.input, "space", 0.005, 0.004);
+    play.input.press(key("w"), Ticks::from_seconds(0.020));
+    play.input.moved(key("mouse"), [3.0, -4.0], Ticks::from_seconds(0.030));
+    play.input.moved(key("mouse"), [5.0, 0.0], Ticks::from_seconds(0.0416));
+    play.input.let_go(Ticks::from_seconds(0.045));
+    play.frame(Ticks(Ticks::STEP.0 * 5 / 2));
+    play.frame(Ticks::STEP);
+    no_problems(&mut play);
+    let lines = [
+        "start",
+        "step 1 0.0167 0.0167 space true nil 0.0050, space false nil 0.0090",
+        "step 2 0.0333 0.0167 w true nil 0.0033, mouse nil nil 0.0133",
+        "frame 0.0250 0.0417 0.50 8 -4",
+        "step 3 0.0500 0.0167 mouse nil nil 0.0083, w false true 0.0117",
+        "frame 0.0417 0.0167 0.50 0 0",
+    ];
+    assert_eq!(log(&mut play), lines);
+}
+
+#[test]
+fn every_plugin_has_globals_and_libraries_of_its_own() {
+    let folder = Folder::new("globals");
+    folder.write(
+        "a/main.lua",
+        r#"
+        shared = "a"
+        string.upper = function() return "broken" end
+        math.floor = nil
+        function _G.print2() end
+        "#,
+    );
+    folder.write(
+        "b/main.lua",
+        r#"
+        plugin.log("%s %s %s %s", tostring(shared), ("x"):upper(), tostring(math.floor(1.5)), tostring(print2))
+        "#,
+    );
+    let mut play = folder.play();
+    no_problems(&mut play);
+    assert_eq!(log(&mut play), ["nil X 1 nil"]);
+}
+
+#[test]
+fn files_come_from_the_plugins_own_folder() {
+    let folder = Folder::new("own-files");
+    folder.write("secret.lua", "return 1");
+    folder.write("other/plugin.lua", "return {}").write("other/main.lua", "");
+    folder.write(
+        "a/core/part.lua",
+        "local name = ... return { name = name, count = (count or 0) + 1 }",
+    );
+    folder.write("a/core/init.lua", "return 'whole'");
+    folder.write("a/data.txt", "12 one\ntwo\n\nlast");
+    folder.write(
+        "a/main.lua",
+        r#"
+        local part = require("core.part")
+        plugin.log("%s %s %s", part.name, tostring(part == require("core.part")), require("core"))
+        plugin.log(dofile("core/part.lua").count .. dofile(plugin.folder .. "/core/part.lua").count)
+        for _, path in ipairs({ "../secret.lua", "../other/plugin.lua", "/etc/passwd", "C:/Windows/win.ini" }) do
+            local file, why = io.open(path)
+            local fine, problem = pcall(dofile, path)
+            plugin.log("%s %s %s", tostring(file), tostring(fine), tostring(why:find("outside") and problem:find("outside") and true))
+        end
+        local file = io.open(plugin.folder .. "/data.txt")
+        plugin.log("%s|%s|%s|%s|%s", file:read("*n"), file:read(), file:read("*l"), file:read("*l"), file:read("*a"))
+        plugin.log("%s %s", tostring(file:read()), tostring(io.open("new.txt", "w")))
+        local count = 0
+        for line in io.lines("data.txt") do count = count + 1 end
+        plugin.log(count)
+        for _, name in ipairs({ "getfenv", "setfenv", "newproxy", "module" }) do assert(_G[name] == nil, name) end
+        assert(debug.getregistry == nil and debug.sethook == nil and os.execute == nil and os.remove == nil and io.popen == nil)
+        assert(not pcall(require, "jit.util") and package.loadlib == nil and string.dump == nil and jit.off == nil)
+        assert(not load("\27LJ\2"), "machine code of Lua can break the engine")
+        assert(getmetatable("") == false)
+        "#,
+    );
+    let mut play = folder.play();
+    no_problems(&mut play);
+    let outside = "nil false true";
+    let lines = ["core.part true whole", "11", outside, outside, outside, outside];
+    let more = ["12| one|two||last", "nil nil", "4"];
+    assert_eq!(log(&mut play), [&lines[..], &more[..]].concat());
+}
+
+#[test]
+fn arrays_of_ffi_are_there_and_keep_to_their_length() {
+    let folder = Folder::new("arrays");
+    folder.write(
+        "a/main.lua",
+        r#"
+        local ffi = require("ffi")
+        local a = ffi.new("float[?]", 4)
+        a[0], a[3] = 1.5, 2
+        local b = ffi.new("double[3]", { 1, 2, 3 })
+        ffi.copy(a, b, 0)
+        plugin.log("%g %g %g %d %d %s", a[0], a[1], b[2], ffi.sizeof(a), ffi.sizeof(b), tostring(ffi.istype("float[?]", a)))
+        local bytes = ffi.new("float[?]", 2)
+        ffi.copy(bytes, "\0\0\128\63\0\0\0\64")
+        plugin.log("%g %g", bytes[0], bytes[1])
+        for _, bad in ipairs({
+            function() a[4] = 1 end, function() a[-1] = 1 end, function() return a[1e9] end, function() a[0 / 0] = 1 end,
+            function() ffi.copy(a, b) end, function() ffi.fill(a, 17) end, function() ffi.string(a, 17) end,
+            function() ffi.new("int *") end, function() ffi.new("struct { int x; }") end, function() ffi.new("float[?]", 1e12) end,
+            function() ffi.new("float[?]", -1) end, function() ffi.cast("int *", 1) end, function() ffi.cdef("int system(const char *);") end,
+        }) do assert(not pcall(bad)) end
+        assert(ffi.C == nil and ffi.load == nil and ffi.metatype == nil)
+        local shape = plugin.scene.add_shape(ffi.new("double[9]", { -1, -1, 0, 1, -1, 0, 0, 2, 0 }), "wood")
+        plugin.log(plugin.scene.ground(0, 0, 1, 5).material)
+        "#,
+    );
+    let mut play = folder.play();
+    no_problems(&mut play);
+    assert_eq!(log(&mut play), ["1.5 0 3 16 24 true", "1 2", "wood"]);
+}
+
+#[test]
+fn the_scene_answers_scripts() {
+    let folder = Folder::new("scene");
+    folder.write(
+        "a/main.lua",
+        r#"
+        local scene = plugin.scene
+        local floor = scene.add_shape({ -9, -9, 0, 9, -9, 0, 9, 9, 0, -9, -9, 0, 9, 9, 0, -9, 9, 0 }, "grass")
+        local wall = scene.add_shape({ 3, -9, -1, 3, 9, -1, 3, 0, 9 })
+        local g = scene.ground(1, 1, 2, 5)
+        plugin.log("%g %g %g %g %s", g.z, g.nx, g.ny, g.nz, g.material)
+        plugin.log(tostring(scene.ground(1, 1, 2, 1)))
+        local s = scene.sweep(0, 0, 0, 0.5, 1.8, 10, 0, 0)
+        plugin.log("%.4f %g %g %s %s", s.share, s.x, s.nx, s.material, tostring(s.inside))
+        local r = scene.ray(0, 0, 1, 2, 0, 0, 100)
+        plugin.log("%g %g %g", r.distance, r.x, r.nx)
+        local i = scene.sweep(2.75, 0, 0, 0.5, 1.8, -10, 0, 0)
+        plugin.log("%g %g %g %g %.4f", i.share, i.inside.nx, i.inside.ny, i.inside.nz, i.inside.depth)
+        wall:remove()
+        plugin.log(tostring(scene.sweep(0, 0, 0, 0.5, 1.8, 10, 0, 0)))
+        wall:remove()
+        "#,
+    );
+    let mut play = folder.play();
+    no_problems(&mut play);
+    let lines =
+        ["0 0 0 1 grass", "nil", "0.2500 3 -1 stone nil", "3 3 -1", "0 -1 0 0 0.2500", "nil"];
+    assert_eq!(log(&mut play), lines);
+}
+
+const BODY: &str = r#"
+    local triangle = { 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 1, 1, 1, 1 }
+    model = { bones = { { name = "hips", at = { 0, 0, 1 } }, { name = "head", at = { 0, 0, 2 } } }, parts = { { bone = "head", corners = triangle } } }
+"#;
+
+#[test]
+fn bodies_move_between_the_steps() {
+    let folder = Folder::new("bodies");
+    let main = r#"
+        local body, other = plugin.body(model), plugin.body(model)
+        plugin.log("%d %d %s %g", body.bones.hips, body.bones.head, body.names[2], body.rest[2][3])
+        plugin.on_step(function(step)
+            local x = step.number
+            body:pose({ x, 0, 1, 0, 0, 0, 1, 1, 1, 1, x, 0, 2, 0, 0, 0, 1, 1, 1, 1 }, step.number == 3)
+            if step.number == 2 then other:remove() other:remove() end
+        end)
+    "#;
+    folder.write("a/main.lua", &(BODY.to_owned() + main));
+    let mut play = folder.play();
+    assert_eq!(log(&mut play), ["1 2 head 2"]);
+    let mut seen = vec![];
+    for frame in 0..8 {
+        play.frame(Ticks(Ticks::STEP.0 / 2));
+        let world = play.plugins.world();
+        seen.push((frame, world.bodies().filter(|(_, b)| b.posed()).count()));
+        let step = play.clock().steps();
+        if step > 0 {
+            let part =
+                f64::from(1 - (frame + 1) % 2) * 0.0 + if frame % 2 == 0 { 0.5 } else { 0.0 };
+            let (_, body) = world.bodies().next().unwrap();
+            let joints: Vec<_> = body.joints(step, part).collect();
+            // From the pose it was made in, the model has only moved along x.
+            let x = match (step, part > 0.0) {
+                (1, _) => 1.0,
+                (2, false) => 1.0,
+                (2, true) => 1.5,
+                (3, _) => 3.0,
+                (_, false) => step as f32 - 1.0,
+                (_, true) => step as f32 - 0.5,
+            };
+            for joint in joints {
+                assert!(joint.translation.distance(glam::Vec3A::X * x) < 1e-5, "{step} {part}");
+            }
+        }
+    }
+    no_problems(&mut play);
+    assert_eq!(play.plugins.world().bodies().count(), 1);
+    assert_eq!(seen[0], (0, 0));
+}
+
+#[test]
+fn triangles_are_for_one_picture() {
+    let folder = Folder::new("triangles");
+    folder.write(
+        "a/main.lua",
+        r#"
+        local shapes = plugin.shapes()
+        local corner = { 0, 0, 0, 1, 0.5, 0, 1 }
+        local list = {}
+        for i = 1, 3 do for _, v in ipairs(corner) do list[#list + 1] = v end end
+        plugin.on_frame(function(frame)
+            if frame.time < 0.05 then
+                shapes:triangles(list)
+                shapes:triangles(list, { blend = "add" })
+            end
+        end)
+        "#,
+    );
+    let mut play = folder.play();
+    let mut batches = || {
+        play.frame(Ticks::STEP);
+        play.plugins.world().drawings().map(|(_, d)| d.batches().len()).sum::<usize>()
+    };
+    assert_eq!(
+        [batches(), batches(), batches(), batches(), batches(), batches()],
+        [2, 2, 2, 0, 0, 0]
+    );
+    no_problems(&mut play);
+}
+
+#[test]
+fn the_camera_belongs_to_whoever_sets_it() {
+    let folder = Folder::new("camera");
+    folder.write(
+        "a/main.lua",
+        r#"
+        local yaw = 0
+        plugin.on_step(function(step)
+            local view = plugin.view()
+            for _, e in ipairs(step.events) do if e.key == "mouse" then yaw = yaw - e.x * 0.01 end end
+            plugin.log("%.2f", view.yaw)
+            if step.number <= 3 then plugin.set_view({ x = 1, y = 2, z = 3, yaw = yaw, pitch = 0, fov = 1 }) end
+            if step.number == 4 then plugin.set_view(nil) end
+        end)
+        "#,
+    );
+    let mut play = folder.play();
+    let mouse = |play: &mut wse3_play::Play, at: f64| {
+        play.input.moved(key("mouse"), [100.0, 0.0], Ticks::from_seconds(at));
+    };
+    mouse(&mut play, 0.020);
+    play.frame(Ticks(Ticks::STEP.0 * 5 / 2));
+    // Half way from the first step to the second.
+    let view = play.plugins.world().view();
+    assert!((view.yaw + 0.5).abs() < 1e-9, "{view:?}");
+    steps(&mut play, 3);
+    no_problems(&mut play);
+    // The engine's own camera has followed the mouse meanwhile.
+    assert_eq!(log(&mut play), ["0.00", "0.00", "-1.00", "-1.00", "-0.22"]);
+    assert_eq!(play.plugins.world().view().fov, 50f64.to_radians());
+}
+
+#[test]
+fn plugins_use_each_other() {
+    let folder = Folder::new("use");
+    folder.write(
+        "counter/main.lua",
+        r#"
+        local listeners = {}
+        plugin.provide({
+            version = 1,
+            listen = function(f) listeners[#listeners + 1] = plugin.callback(f) end,
+        })
+        plugin.on_step(function(step) for _, f in ipairs(listeners) do f(step.number) end end)
+        "#,
+    );
+    folder.write(
+        "reader/plugin.lua",
+        "return { id = 'reader', version = '2.0', requires = { 'counter' } }",
+    );
+    folder.write(
+        "reader/main.lua",
+        r#"
+        local counter = plugin.use("counter")
+        counter.listen(function(n)
+            if n == 2 then error("reader does not like 2") end
+            plugin.log("heard %d", n)
+        end)
+        plugin.log(tostring(plugin.use("nobody")))
+        "#,
+    );
+    let mut play = folder.play();
+    let order: Vec<_> = play.plugins.plugins().map(|p| p.id.to_owned()).collect();
+    assert_eq!(order, ["counter", "reader"]);
+    steps(&mut play, 3);
+    assert_eq!(log(&mut play), ["nil", "heard 1", "heard 3"]);
+    let problems = play.plugins.problems();
+    assert_eq!(problems.len(), 1);
+    let at = (problems[0].plugin.as_str(), problems[0].file.as_deref(), problems[0].line);
+    assert_eq!(at, ("reader", Some("reader/main.lua"), Some(4)));
+    // Without the one it needs.
+    folder.write("plugins.txt", "- counter\n");
+    let host = folder.host();
+    let Status::Refused(problem) = status(&host, "reader") else { panic!() };
+    assert!(problem.what.contains("counter, which is switched off"), "{problem}");
+    assert_eq!(*status(&host, "counter"), Status::Off);
+}
+
+#[test]
+fn settings_reach_the_plugin_and_stay() {
+    let folder = Folder::new("settings");
+    folder.write(
+        "a/plugin.lua",
+        r#"return { id = "a", version = "1.0", settings = {
+            speed = { order = 1, name = { zh = "速度", en = "Speed" }, default = 1.5, min = 0.5, max = 3, step = 0.25 },
+            mode = { order = 2, default = "slow", choices = { "slow", "fast" }, labels = { "Slow", "Fast" } },
+            loud = { order = 3, default = false },
+        } }"#,
+    );
+    folder.write(
+        "a/main.lua",
+        r#"
+        plugin.log("%s %s %s", plugin.settings.speed, plugin.settings.mode, tostring(plugin.settings.loud))
+        plugin.on_setting = function(key, value) plugin.log("%s = %s, %s", key, tostring(value), tostring(plugin.settings[key])) end
+        "#,
+    );
+    let options = || Options { settings: Some(folder.0.join("settings.json")), ..folder.options() };
+    let mut host = Host::new(options()).unwrap();
+    assert_eq!(host.set("a", "speed", Choice::Number(2.1)).unwrap(), Choice::Number(2.0));
+    host.set("a", "mode", Choice::Text("fast".into())).unwrap();
+    assert!(host.set("a", "mode", Choice::Text("wild".into())).is_err());
+    assert!(host.set("a", "colour", Choice::Flag(true)).is_err());
+    let log = |host: &mut Host| host.log().into_iter().map(|l| l.text).collect::<Vec<_>>();
+    assert_eq!(log(&mut host), ["1.5 slow false", "speed = 2, 2", "mode = fast, fast"]);
+    let mut again = Host::new(options()).unwrap();
+    assert_eq!(log(&mut again), ["2 fast false"]);
+    let names: Vec<_> = again
+        .plugins()
+        .flat_map(|p| p.manifest.unwrap().settings.iter().map(|s| s.name.zh.clone()))
+        .collect();
+    assert_eq!(names, ["速度", "mode", "loud"]);
+}
+
+#[test]
+fn a_changed_plugin_is_loaded_again_with_those_that_use_it() {
+    let folder = Folder::new("reload");
+    let base = |n: u32| {
+        format!(
+            "plugin.provide({{ n = {n} }}) plugin.data().loads = (plugin.data().loads or 0) + 1
+            plugin.body(require('model')) plugin.on_step(function() plugin.log('base {n}') end)"
+        )
+    };
+    folder.write("base/main.lua", &base(1));
+    folder.write("base/model.lua", &format!("{BODY} return model"));
+    folder.write("user/plugin.lua", "return { requires = { 'base' } }");
+    folder.write(
+        "user/main.lua",
+        "local n = plugin.use('base').n plugin.on_step(function() plugin.log('user ' .. n) end)",
+    );
+    folder.write("apart/main.lua", "plugin.log('apart is loaded')");
+    let mut play = folder.play();
+    steps(&mut play, 1);
+    assert_eq!(log(&mut play), ["apart is loaded", "base 1", "user 1"]);
+
+    // Files have times with a coarse grain on some disks.
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    folder.write("base/main.lua", &base(2));
+    play.plugins.refresh();
+    steps(&mut play, 1);
+    no_problems(&mut play);
+    assert_eq!(log(&mut play), ["base 2", "user 2"]);
+    assert_eq!(play.plugins.world().bodies().count(), 1);
+
+    // A mistake leaves the version before it running, whichever file it is in.
+    for file in ["base/main.lua", "base/model.lua"] {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let good = std::fs::read_to_string(folder.0.join(file)).unwrap();
+        folder.write(file, "x = = 1");
+        play.plugins.refresh();
+        steps(&mut play, 1);
+        let problems = play.plugins.problems();
+        let text = texts(&problems);
+        assert!(text.starts_with(&format!("{file}:1: ")), "{text}");
+        assert!(text.contains("goes on running"), "{text}");
+        assert_eq!(log(&mut play), ["base 2", "user 2"]);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        folder.write(file, &good);
+        play.plugins.refresh();
+        no_problems(&mut play);
+    }
+
+    // New and removed ones.
+    folder.write("fresh/main.lua", "plugin.log('fresh is loaded')");
+    std::fs::remove_dir_all(folder.0.join("base")).unwrap();
+    play.plugins.refresh();
+    steps(&mut play, 1);
+    assert_eq!(log(&mut play), ["fresh is loaded"]);
+    let Status::Refused(problem) = status(&play.plugins, "user") else { panic!() };
+    assert!(problem.what.contains("not installed"), "{problem}");
+    assert_eq!(play.plugins.world().bodies().count(), 0);
+}
+
+#[test]
+fn data_goes_into_saved_games_and_comes_back() {
+    let folder = Folder::new("save");
+    folder.write(
+        "a/main.lua",
+        r#"
+        plugin.on_step(function()
+            local data = plugin.data()
+            data.steps = (data.steps or 0) + 1
+            data.names = data.names or { "one \"two\"\nthree", [10] = true, x = { y = 0.1 } }
+        end)
+        plugin.on_load = function()
+            local data = plugin.data()
+            plugin.log("%d %s %s %.17g", data.steps, data.names[1], tostring(data.names[10]), data.names.x.y)
+        end
+        "#,
+    );
+    let mut play = folder.play();
+    steps(&mut play, 3);
+    let saved = play.plugins.save().unwrap();
+    steps(&mut play, 2);
+    play.plugins.restore(&saved).unwrap();
+    no_problems(&mut play);
+    assert_eq!(log(&mut play), ["3 one \"two\"\nthree true 0.10000000000000001"]);
+    assert_eq!(play.plugins.save().unwrap(), saved);
+    assert!(play.plugins.restore("os.exit()").is_err());
+}
+
+#[test]
+fn texts_come_in_the_language_of_the_game() {
+    let folder = Folder::new("say");
+    folder.write(
+        "a/main.lua",
+        r#"plugin.log(plugin.spaced(plugin.say("还剩 %d 个敌人", "%d enemies left", 3)))"#,
+    );
+    for (language, line) in
+        [(Language::Chinese, "还 剩 3 个 敌 人"), (Language::English, "3 enemies left")]
+    {
+        let mut host = Host::new(Options { language, ..folder.options() }).unwrap();
+        assert_eq!(host.log()[0].text, line);
+    }
+}
+
+#[test]
+fn chance_is_the_same_every_time_and_pictures_do_not_disturb_it() {
+    let folder = Folder::new("chance");
+    folder.write(
+        "a/main.lua",
+        r#"
+        plugin.on_step(function() plugin.log("%.17g %d", math.random(), math.random(1, 6)) end)
+        plugin.on_frame(function() math.random() end)
+        "#,
+    );
+    let run = |frame: Ticks| {
+        let mut play = folder.play();
+        while play.clock().steps() < 60 {
+            play.frame(frame);
+        }
+        no_problems(&mut play);
+        let mut lines = log(&mut play);
+        lines.truncate(60);
+        lines
+    };
+    let lines = run(Ticks::STEP);
+    assert_eq!(run(Ticks(Ticks::STEP.0 / 3)), lines);
+    assert_eq!(run(Ticks(Ticks::STEP.0 * 4)), lines);
+    let faces: std::collections::BTreeSet<_> =
+        lines.iter().map(|l| l.rsplit(' ').next().unwrap()).collect();
+    assert_eq!(faces.len(), 6, "{faces:?}");
+}

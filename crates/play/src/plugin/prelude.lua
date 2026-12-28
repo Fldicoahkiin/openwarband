@@ -1,0 +1,785 @@
+-- What stands between a plugin and the engine: the globals of each plugin, its files, the checks of
+-- what it passes on, and what happens to its errors.
+--
+-- `raw` holds the functions of functions.rs, `wrappers` the text that registry.rs makes for each
+-- function of the list. No plugin ever sees either.
+local raw, wrappers, language = ...
+
+local ffi = require("ffi")
+local type, tostring, tonumber, pairs, ipairs, next, select = type, tostring, tonumber, pairs, ipairs, next, select
+local error, pcall, xpcall, load, setmetatable, getfenv = error, pcall, xpcall, load, setmetatable, getfenv
+local rawget, unpack = rawget, unpack
+local coroutine = { create = coroutine.create, resume = coroutine.resume, yield = coroutine.yield, all = coroutine }
+local floor, getinfo, traceback = math.floor, debug.getinfo, debug.traceback
+local format, gsub, find, match, sub, byte, rep = string.format, string.gsub, string.find, string.match, string.sub, string.byte, string.rep
+local concat, sort = table.concat, table.sort
+
+local host = {}
+-- By the id of a plugin: what is loaded, and what goes into saved games.
+local running, saved = {}, {}
+local owner_of = setmetatable({}, { __mode = "k" }) -- from the globals of a plugin to its instance
+
+-- Numbers ------------------------------------------------------------------------------------------------
+
+-- Arrays of `ffi` as plugins get them. LuaJIT's own would let a wrong index write anywhere.
+local arrays = {}
+local element = { float = "float", double = "double", int8_t = "int8_t", uint8_t = "uint8_t", int16_t = "int16_t", uint16_t = "uint16_t", int32_t = "int32_t", uint32_t = "uint32_t", int = "int32_t", ["unsigned char"] = "uint8_t" }
+local is_array = {}
+
+local function array_type(name)
+	local found = arrays[name]
+	if found then return found end
+	local bounds = {
+		__index = function(self, i)
+			if type(i) == "number" and i >= 0 and i < self.count then return self.at[i] end
+			error(("there is no element %s; the array has %d, counted from 0"):format(tostring(i), self.count), 2)
+		end,
+		__newindex = function(self, i, value)
+			if type(i) == "number" and i >= 0 and i < self.count then self.at[i] = value return end
+			error(("there is no element %s; the array has %d, counted from 0"):format(tostring(i), self.count), 2)
+		end,
+		__metatable = false,
+	}
+	found = ffi.metatype(ffi.typeof("struct { int32_t count; int32_t bytes; " .. name .. " at[?]; }"), bounds)
+	arrays[name] = found
+	return found
+end
+
+local function array_of(value)
+	if type(value) ~= "cdata" then return nil end
+	for _, ctype in pairs(arrays) do
+		if ffi.istype(ctype, value) then return ctype end
+	end
+end
+
+local function parse_type(text)
+	if type(text) == "table" and is_array[text] then return text.name, text.count end
+	local name, count = match(tostring(text), "^%s*([%w_ ]-)%s*%[%s*(%??%d*)%s*%]%s*$")
+	name = name and element[name]
+	if not name or count == "" then
+		error("only arrays of numbers are there, such as \"float[?]\", not " .. tostring(text), 3)
+	end
+	return name, count ~= "?" and tonumber(count) or nil
+end
+
+local most_elements = 2 ^ 26
+
+local function new_array(name, count, first, ...)
+	if type(count) == "table" then return new_array(name, #count, count) end
+	if type(count) ~= "number" or count ~= count or count < 0 or count > most_elements then
+		error(("an array needs a length from 0 to %d, not %s"):format(most_elements, tostring(count)), 3)
+	end
+	count = floor(count)
+	local ctype = array_type(name)
+	local array = ctype(count)
+	array.count, array.bytes = count, count * ffi.sizeof(name)
+	if type(first) == "table" then
+		for i = 1, #first do array[i - 1] = first[i] end
+	elseif first ~= nil then
+		local rest = { first, ... }
+		for i = 0, count - 1 do array[i] = #rest == 1 and first or rest[i + 1] or 0 end
+	end
+	return array
+end
+
+local safe_ffi = { os = ffi.os, arch = ffi.arch }
+
+function safe_ffi.new(ctype, ...)
+	local name, count = parse_type(ctype)
+	if count then return new_array(name, count, ...) end
+	return new_array(name, ...)
+end
+
+function safe_ffi.typeof(ctype)
+	local name, count = parse_type(ctype)
+	local made = setmetatable({ name = name, count = count }, { __call = function(_, ...)
+		if count then return new_array(name, count, ...) end
+		return new_array(name, ...)
+	end })
+	is_array[made] = true
+	return made
+end
+
+function safe_ffi.istype(ctype, value)
+	local name, count = parse_type(ctype)
+	return type(value) == "cdata" and ffi.istype(array_type(name), value) and (not count or value.count == count)
+end
+
+function safe_ffi.sizeof(what)
+	if array_of(what) then return what.bytes end
+	local name, count = parse_type(what)
+	return (count or 1) * ffi.sizeof(name)
+end
+
+function safe_ffi.fill(array, bytes, value)
+	if not array_of(array) then error("this is no array of ffi.new", 2) end
+	if type(bytes) ~= "number" or not (bytes >= 0 and bytes <= array.bytes) then error("the array has " .. array.bytes .. " bytes", 2) end
+	ffi.fill(array.at, bytes, value or 0)
+end
+
+function safe_ffi.copy(array, from, bytes)
+	if not array_of(array) then error("this is no array of ffi.new", 2) end
+	local other = array_of(from)
+	if not other and type(from) ~= "string" then error("copies from a text or from an array of ffi.new", 2) end
+	local held = other and from.bytes or #from
+	bytes = bytes or held
+	if type(bytes) ~= "number" or not (bytes >= 0 and bytes <= held and bytes <= array.bytes) then
+		error(("cannot copy %s of %d bytes into %d"):format(tostring(bytes), held, array.bytes), 2)
+	end
+	ffi.copy(array.at, other and from.at or from, bytes)
+end
+
+function safe_ffi.string(array, bytes)
+	if not array_of(array) then error("this is no array of ffi.new", 2) end
+	bytes = bytes or array.bytes
+	if type(bytes) ~= "number" or not (bytes >= 0 and bytes <= array.bytes) then error("the array has " .. array.bytes .. " bytes", 2) end
+	return ffi.string(array.at, bytes)
+end
+
+-- Lists of numbers go to the engine through these. One for each list in a call.
+local buffers = {}
+
+local function buffer(slot, count)
+	local b = buffers[slot]
+	if not b or b.size < count then
+		local size = 1024
+		while size < count do size = size * 2 end
+		b = { size = size, at = ffi.new("double[?]", size) }
+		b.address = tonumber(ffi.cast("uintptr_t", b.at))
+		buffers[slot] = b
+	end
+	return b
+end
+
+local function shown(value)
+	if type(value) == "string" then return format("the text %q", #value > 40 and sub(value, 1, 40) .. "…" or value) end
+	if type(value) == "table" or type(value) == "function" then return "a " .. type(value) end
+	return tostring(value)
+end
+
+local function no_number(path, name, i, value, level)
+	error(("%s: number %d of %s is %s"):format(path, i, name, shown(value)), level > 0 and level + 1 or 0)
+end
+
+-- The address and the length of a list of numbers. Whether they are finite is checked in the engine,
+-- which knows what each of them is for. `level` is that of `error`, seen from the caller.
+local function numbers(slot, path, name, list, of, level)
+	level = level == 0 and 0 or (level or 2) + 1
+	local count, b
+	if type(list) == "table" then
+		count = #list
+		b = buffer(slot, count)
+		local at = b.at
+		for i = 1, count do
+			local v = list[i]
+			if type(v) ~= "number" then no_number(path, name, i, v, level) end
+			at[i - 1] = v
+		end
+	elseif array_of(list) then
+		count = list.count
+		b = buffer(slot, count)
+		local at, from = b.at, list.at
+		for i = 0, count - 1 do at[i] = from[i] end
+	else
+		error(("%s: %s has to be a list of numbers, not %s"):format(path, name, shown(list)), level)
+	end
+	if count % of ~= 0 then
+		error(("%s: %s has %d numbers, which is not a multiple of %d"):format(path, name, count, of), level)
+	end
+	return b.address, count
+end
+
+-- Objects ------------------------------------------------------------------------------------------------
+
+local handles = setmetatable({}, { __mode = "k" })
+local materials = setmetatable({}, { __index = function(list, id)
+	list[id] = raw.material(id)
+	return list[id]
+end })
+
+local function wrong(path, name, wanted, got)
+	local text = got ~= got and "no number (0/0 or similar)" or shown(got)
+	error(("%s: %s has to be %s, not %s"):format(path, name, wanted, text), 3)
+end
+
+local function no_object(path, got)
+	local kind, name = match(path, "^(%w+):(.+)$")
+	local why = type(got) == "table" and "has been removed, or is none" or "is " .. shown(got)
+	error(("%s: what stands before the colon %s; write %s:%s(...)"):format(path, why, kind, name), 3)
+end
+
+-- For each function of the list, what makes one for a plugin.
+local make = {}
+for path, text in pairs(wrappers) do
+	local scope = { type = type, error = error, handles = handles, materials = materials, numbers = numbers, wrong = wrong, no_object = no_object }
+	-- The kind of object that comes back is known to the instance, see `connect`.
+	make[path] = { text = text, scope = scope }
+end
+
+-- Errors -------------------------------------------------------------------------------------------------
+
+-- What went wrong, with the first place in the plugin's own files. `thread` is where it happened, if it
+-- is over; otherwise this is called at the place itself.
+local function describe_error(problem, thread)
+	local text = problem
+	if type(problem) == "table" then text = rawget(problem, "message") or rawget(problem, "text") or problem end
+	text = gsub(tostring(text), "^engine:%d+: ", "")
+	local file, line, rest = match(text, "^([%w_%-]+/[^:\n]-):(%d+): (.*)$")
+	if file then
+		text = rest
+	else
+		for level = thread and 0 or 3, 60 do
+			local info
+			if thread then info = getinfo(thread, level, "Sl") else info = getinfo(level, "Sl") end
+			if not info then break end
+			if info.currentline > 0 and find(info.source, "^@[%w_%-]+/") then
+				file, line = sub(info.source, 2), info.currentline
+				break
+			end
+		end
+	end
+	return { text = text, file = file, line = tonumber(line), trace = thread and traceback(thread) or traceback("", 3) }
+end
+
+local function report(problem) return describe_error(problem) end
+
+-- Plugins are called in a thread of Lua that serves all of them. When something goes wrong, its stack
+-- stays as it was, and there is room to look at it even if it was the stack that ran out.
+local done, spare = {}, nil
+
+local function serve(f, ...)
+	f(...)
+	while true do
+		local g, a, b = coroutine.yield(done)
+		g(a, b)
+	end
+end
+
+local function call(f, a, b)
+	local thread = spare or coroutine.create(serve)
+	spare = nil
+	local fine, answer = coroutine.resume(thread, f, a, b)
+	if fine and answer == done then
+		spare = thread
+		return true
+	end
+	if fine then answer = "coroutine.yield is outside of any coroutine of the plugin" end
+	return false, describe_error(answer, thread)
+end
+
+-- Files --------------------------------------------------------------------------------------------------
+
+local function path_of(folder, path)
+	-- `plugin.folder .. "/name"` and `name` are the same file.
+	if sub(path, 1, #folder + 1) == folder .. "/" then return sub(path, #folder + 2) end
+	return path
+end
+
+-- A file that has been read, with the functions that Lua gives files.
+local function opened(text)
+	local at, closed = 1, false
+	local file = {}
+	local function one(what)
+		if what == nil then what = "*l" end
+		if type(what) == "number" then
+			if at > #text and what > 0 then return nil end
+			local part = sub(text, at, at + what - 1)
+			at = at + #part
+			return part
+		end
+		local kind = match(what, "^%*?(%a)")
+		if kind == "a" then
+			local part = sub(text, at)
+			at = #text + 1
+			return part
+		elseif kind == "l" or kind == "L" then
+			if at > #text then return nil end
+			local stop = find(text, "\n", at, true) or #text + 1
+			local part = sub(text, at, kind == "L" and stop or stop - 1)
+			at = stop + 1
+			return part
+		elseif kind == "n" then
+			local _, stop = find(text, "^%s*[%w%.%+%-]+", at)
+			local value = stop and tonumber(sub(text, at, stop))
+			at = value and stop + 1 or at
+			return value
+		end
+		error("cannot read " .. tostring(what), 3)
+	end
+	function file:read(...)
+		if closed then error("the file is closed", 2) end
+		if select("#", ...) == 0 then return one() end
+		local list = { ... }
+		for i = 1, #list do list[i] = one(list[i]) end
+		return unpack(list, 1, select("#", ...))
+	end
+	function file:lines()
+		return function() return one() end
+	end
+	function file:seek(from, by)
+		local base = from == "end" and #text or from == "set" and 0 or at - 1
+		at = math.max(0, math.min(#text, base + (by or 0))) + 1
+		return at - 1
+	end
+	function file:close() closed = true return true end
+	function file:write() return nil, "files are only read" end
+	function file:setvbuf() return true end
+	function file:flush() return true end
+	return file
+end
+
+-- Globals ------------------------------------------------------------------------------------------------
+
+local function copy(from, without)
+	local to = {}
+	for key, value in pairs(from) do if key ~= without then to[key] = value end end
+	return to
+end
+
+getmetatable("").__index = copy(string, "dump")
+getmetatable("").__metatable = false
+
+local basic = {}
+for _, name in ipairs({ "assert", "error", "ipairs", "next", "pairs", "pcall", "xpcall", "select", "tonumber", "tostring", "type",
+	"unpack", "rawequal", "rawget", "rawset", "setmetatable", "getmetatable", "_VERSION" }) do
+	basic[name] = _G[name]
+end
+
+-- Numbers that look like chance and come out the same every time (xorshift by Marsaglia, 2003). Steps
+-- and frames have their own, because the number of frames is not the same every time.
+local in_frame = false
+
+local function dice()
+	local bit = bit
+	local bxor, lshift, rshift = bit.bxor, bit.lshift, bit.rshift
+	local state = { [false] = 0x1f123bb5, [true] = 0x5e2d58d9 }
+	local function draw()
+		local x = state[in_frame]
+		x = bxor(x, lshift(x, 13))
+		x = bxor(x, rshift(x, 17))
+		x = bxor(x, lshift(x, 5))
+		state[in_frame] = x
+		return x % 2 ^ 32
+	end
+	local function random(low, high)
+		-- 53 bits, as many as a number holds.
+		local share = (rshift(draw(), 5) * 2 ^ 26 + rshift(draw(), 6)) / 2 ^ 53
+		if not low then return share end
+		if not high then low, high = 1, low end
+		if low > high then error("there is no number from " .. tostring(low) .. " to " .. tostring(high), 2) end
+		return floor(low + share * (floor(high) - low + 1))
+	end
+	local function seed(value)
+		value = bit.tobit((tonumber(value) or 0) * 2654435761 % 2 ^ 32)
+		state[in_frame] = value ~= 0 and value or 0x1f123bb5
+		for _ = 1, 8 do draw() end
+	end
+	return random, seed
+end
+
+local function globals(instance)
+	local env = copy(basic)
+	local id, folder, owner = instance.id, instance.folder, instance.owner
+	local loaded, loading = {}, {}
+	env._G = env
+	env.string, env.table, env.math = copy(string, "dump"), copy(table), copy(math)
+	env.bit, env.coroutine = copy(bit), copy(coroutine.all)
+	env.math.random, env.math.randomseed = dice()
+	env.os = { time = os.time, date = os.date, clock = os.clock, difftime = os.difftime, getenv = function() return nil end }
+	env.debug = { traceback = traceback }
+	env.jit = { version = jit.version, version_num = jit.version_num, os = jit.os, arch = jit.arch }
+	env.collectgarbage = function(what)
+		if what == "count" then return collectgarbage("count") end
+		return 0
+	end
+	env.print = function(...)
+		local list = { ... }
+		for i = 1, select("#", ...) do list[i] = tostring(list[i]) end
+		raw.log(owner, concat(list, "\t"))
+	end
+
+	local function compile(text, name, scope)
+		if sub(name, 1, 7) == "=engine" then name = "=(load)" end
+		return load(text, name, "t", scope or env)
+	end
+	env.load = function(text, name, _, scope)
+		if type(text) == "function" then
+			local parts = {}
+			for part in text do
+				if part == "" then break end
+				parts[#parts + 1] = part
+			end
+			text = concat(parts)
+		end
+		return compile(tostring(text), tostring(name or "=(load)"), scope)
+	end
+	env.loadstring = function(text, name) return compile(tostring(text), tostring(name or text)) end
+
+	local function read(path)
+		if type(path) ~= "string" then error("a path has to be a text, not " .. shown(path), 3) end
+		return raw.read(owner, path_of(folder, path))
+	end
+	local function load_file(path)
+		local text, problem = read(path)
+		if not text then return nil, problem end
+		return compile(text, "@" .. id .. "/" .. gsub(path_of(folder, path), "^%./", ""))
+	end
+	env.loadfile = load_file
+	env.dofile = function(path)
+		local chunk, problem = load_file(path)
+		-- A mistake in the file has its own place.
+		if not chunk then error(problem, find(problem, "^[%w_%-]+/[^:]*:%d+: ") and 0 or 2) end
+		return chunk()
+	end
+	env.io = {
+		open = function(path, mode)
+			if mode and find(mode, "[wa+]") then return nil, tostring(path) .. ": plugins only read files; keep what has to last in plugin.data()" end
+			local text, problem = read(path)
+			if not text then return nil, problem end
+			return opened(text)
+		end,
+		lines = function(path)
+			local text, problem = read(path)
+			if not text then error(problem, 2) end
+			return opened(text):lines()
+		end,
+		write = function(...) env.print(...) end,
+	}
+	for name, library in pairs({ string = env.string, table = env.table, math = env.math, bit = env.bit, coroutine = env.coroutine, jit = env.jit, os = env.os, io = env.io, debug = env.debug, _G = env, ffi = safe_ffi }) do
+		loaded[name] = library
+	end
+	env.package = { loaded = loaded, preload = {}, path = "./?.lua;./?/init.lua", cpath = "" }
+	env.require = function(name)
+		local found = loaded[name]
+		if found ~= nil then return found end
+		if type(name) ~= "string" then error("require takes the name of a file, not " .. shown(name), 2) end
+		if loading[name] then error("require: " .. name .. " needs itself, by way of the files that it needs", 2) end
+		local chunk, problem = env.package.preload[name]
+		local base = gsub(name, "%.", "/")
+		if not chunk then
+			for _, path in ipairs({ base .. ".lua", base .. "/init.lua" }) do
+				local text, why = raw.read(owner, path)
+				if text then
+					chunk, problem = compile(text, "@" .. id .. "/" .. path)
+					if not chunk then error(problem, 0) end
+					break
+				end
+				problem = problem or why
+			end
+		end
+		if not chunk then error("require: " .. problem, 2) end
+		loading[name] = true
+		local ok, value = pcall(chunk, name)
+		loading[name] = nil
+		if not ok then error(value, 0) end
+		if value ~= nil then loaded[name] = value elseif loaded[name] == nil then loaded[name] = true end
+		return loaded[name]
+	end
+	return env
+end
+
+-- Functions of the list that are Lua ----------------------------------------------------------------------
+
+local work = {}
+
+local function listen(name)
+	return function(instance, f)
+		local list = instance[name]
+		list[#list + 1] = { call = f, errors = 0 }
+	end
+end
+work["plugin.on_step"] = listen("step")
+work["plugin.on_frame"] = listen("frame")
+work["plugin.on_mission_start"] = listen("start")
+work["plugin.on_mission_frame"] = listen("mission_frame")
+
+work["plugin.data"] = function(instance)
+	saved[instance.id] = saved[instance.id] or {}
+	return saved[instance.id]
+end
+
+work["plugin.provide"] = function(instance, interface) instance.provided = interface end
+
+work["plugin.use"] = function(_, id)
+	local other = running[id]
+	return other and other.provided
+end
+
+work["plugin.callback"] = function(instance, f)
+	local giver = owner_of[getfenv(f)] or instance
+	local function finish(ok, ...)
+		if ok then return ... end
+		raw.problem(giver.owner, ...)
+	end
+	return function(...)
+		if giver.stopped then return end
+		return finish(xpcall(f, report, ...))
+	end
+end
+
+local function filled(text, ...)
+	local list, count = { ... }, select("#", ...)
+	if count == 0 then return tostring(text) end
+	for i = 1, count do
+		local kind = type(list[i])
+		if kind ~= "number" and kind ~= "string" then list[i] = tostring(list[i]) end
+	end
+	local ok, line = pcall(format, tostring(text), unpack(list, 1, count))
+	return ok and line or tostring(text) .. "\t" .. concat(list, "\t")
+end
+
+work["plugin.log"] = function(instance, text, ...) raw.log(instance.owner, filled(text, ...)) end
+
+work["plugin.say"] = function(_, zh, en, ...) return filled(language == "zh" and zh or en or zh, ...) end
+
+work["plugin.spaced"] = function(_, text)
+	local character = "[\227-\233][\128-\191][\128-\191]"
+	local before
+	repeat
+		before = text
+		text = gsub(text, "(" .. character .. ")(" .. character .. ")", "%1 %2")
+	until text == before
+	return text
+end
+
+-- A model that is a table -------------------------------------------------------------------------------
+
+local figures = setmetatable({}, { __mode = "k" }) -- so that bodies made from one table share it
+
+local function three(value, what, other)
+	if value == nil then return other end
+	if type(value) ~= "table" or type(value[1]) ~= "number" or type(value[2]) ~= "number" or type(value[3]) ~= "number" then
+		error(what .. " has to be three numbers, not " .. shown(value), 0)
+	end
+	return value
+end
+
+local function number(value, what, other)
+	if value == nil then return other end
+	if type(value) ~= "number" then error(what .. " has to be a number, not " .. shown(value), 0) end
+	return value
+end
+
+local function describe(owner, model)
+	if type(model.bones) ~= "table" or #model.bones == 0 then
+		error("model.bones has to list the bones, such as { { name = \"hips\", at = { 0, 0, 1 } } }", 0)
+	end
+	local names, index, rest, places = {}, {}, {}, {}
+	for i, bone in ipairs(model.bones) do
+		local what = "model.bones[" .. i .. "]"
+		if type(bone) ~= "table" then error(what .. " has to be a table, not " .. shown(bone), 0) end
+		names[i] = tostring(bone.name or i)
+		index[names[i]] = i
+		local at = three(bone.at, what .. ".at", { 0, 0, 0 })
+		for k = 1, 3 do places[#places + 1] = at[k] end
+		rest[i] = { at[1], at[2], at[3] }
+	end
+	local figure, problem = raw.figure(owner, names, numbers(1, "plugin.body", "model.bones", places, 3, 0))
+	if not figure then error(problem, 0) end
+	for i, part in ipairs(model.parts or {}) do
+		local what = "model.parts[" .. i .. "]"
+		if type(part) ~= "table" then error(what .. " has to be a table, not " .. shown(part), 0) end
+		local bone = part.bone == nil and 1 or type(part.bone) == "number" and part.bone or index[part.bone]
+		if not bone or not names[bone] then error(what .. ".bone: there is no bone " .. shown(part.bone), 0) end
+		local color = three(part.color, what .. ".color", { 1, 1, 1 })
+		local corners, count = numbers(1, "plugin.body", what .. ".corners", part.corners, 27, 0)
+		local weights, weighed = 0, 0
+		if part.weights then weights, weighed = numbers(2, "plugin.body", what .. ".weights", part.weights, 8, 0) end
+		local fine, why = raw.figure_part(figure, what, corners, count, bone, weights, weighed, color[1], color[2], color[3],
+			number(part.roughness, what .. ".roughness", 0.8), number(part.reflectance, what .. ".reflectance", 0.04), part.glows == true, part.two_sided == true)
+		if not fine then error(why, 0) end
+	end
+	return { id = figure, bones = index, names = names, rest = rest }
+end
+
+work["plugin.body"] = function(instance, model)
+	local figure = figures[model]
+	if type(model) == "string" then
+		local id, names, rest = raw.model(instance.owner, path_of(instance.folder, model))
+		if not id then return false, names end
+		figure = { id = id, bones = {}, names = names, rest = rest }
+		for i, name in ipairs(names) do figure.bones[name] = figure.bones[name] or i end
+	elseif not figure or figure.owner ~= instance.owner then
+		local ok, found = pcall(describe, instance.owner, model)
+		if not ok then return false, found end
+		figure = found
+		figure.owner = instance.owner
+		figures[model] = figure
+	end
+	return raw.body(instance.owner, figure.id), { bones = copy(figure.bones), names = copy(figure.names), rest = figure.rest }
+end
+
+work["shapes:triangles"] = function(instance, handle, at, count, options)
+	local blend = "mix"
+	if type(options) == "table" and options.blend ~= nil then blend = options.blend end
+	if options ~= nil and type(options) ~= "table" then return false, "options has to be a table such as { blend = \"add\" }, not " .. shown(options) end
+	return raw.triangles(instance.owner, handle, at, count, tostring(blend))
+end
+
+-- The camera ---------------------------------------------------------------------------------------------
+
+work["plugin.set_view"] = function(instance, view)
+	if view == nil then return raw.release_view(instance.owner) end
+	if type(view) ~= "table" then return false, "view has to be a table as plugin.view() gives it, or nil, not " .. shown(view) end
+	-- What is left out stays as it is.
+	local x, y, z, yaw, pitch, fov = raw["plugin.view"](instance.owner)
+	local list = { x = x, y = y, z = z, yaw = yaw, pitch = pitch, fov = fov }
+	for name in pairs(list) do
+		local value = view[name]
+		if value ~= nil then
+			if type(value) ~= "number" or value - value ~= 0 then return false, "view." .. name .. " has to be a number, not " .. shown(value) end
+			list[name] = value
+		end
+	end
+	if list.fov <= 0 or list.fov >= 3.1 then return false, "view.fov is " .. list.fov .. "; it is an angle in radians, such as math.rad(50)" end
+	return raw.set_view(instance.owner, list.x, list.y, list.z, list.yaw, list.pitch, list.fov)
+end
+
+-- Instances ----------------------------------------------------------------------------------------------
+
+-- The functions of the list for one plugin.
+local function connect(instance)
+	local methods = {}
+	local function object(kind, id, more)
+		local made = setmetatable(more or {}, methods[kind])
+		handles[made] = id
+		return made
+	end
+	local plugin = instance.plugin
+	for path, maker in pairs(make) do
+		local scope = copy(maker.scope)
+		scope.object = object
+		local own = work[path]
+		local f = load(maker.text, "=engine/" .. path, "t", scope)()(own or raw[path], own and instance or instance.owner)
+		local kind, name = match(path, "^(%w+):(.+)$")
+		if kind then
+			methods[kind] = methods[kind] or { __index = {}, __metatable = false }
+			methods[kind].__index[name] = f
+		else
+			local place = plugin
+			for step in string.gmatch(path, "([%w_]+)%.") do
+				if step ~= "plugin" then
+					place[step] = place[step] or {}
+					place = place[step]
+				end
+			end
+			place[match(path, "([%w_]+)$")] = f
+		end
+	end
+end
+
+-- Runs `plugin.lua`, which has nothing but Lua.
+function host.manifest(id, folder, owner)
+	local instance = { id = id, folder = folder, owner = owner }
+	local env = globals(instance)
+	local result
+	local ok, problem = call(function() result = env.dofile("plugin.lua") end)
+	if not ok then return nil, problem end
+	if type(result) ~= "table" then return nil, { text = "plugin.lua has to return a table, such as return { id = \"" .. id .. "\", version = \"1.0\" }", file = id .. "/plugin.lua" } end
+	return result
+end
+
+function host.create(id, folder, owner, settings)
+	local instance = { id = id, folder = folder, owner = owner, step = {}, frame = {}, start = {}, mission_frame = {}, settings = settings }
+	instance.plugin = { id = id, folder = folder, settings = settings }
+	instance.env = globals(instance)
+	instance.env.plugin = instance.plugin
+	owner_of[instance.env] = instance
+	connect(instance)
+	return instance
+end
+
+function host.main(instance, file)
+	local ok, problem = call(function() instance.env.dofile(file) end)
+	if not ok then return problem end
+end
+
+-- Puts an instance in place of the one before it, or takes one away.
+function host.place(id, instance)
+	local before = running[id]
+	running[id] = instance
+	return before
+end
+
+function host.stop(instance)
+	instance.stopped = true
+	raw.drop(instance.owner)
+end
+
+-- Calls everything that listens. Errors come back as a list; the others are called all the same.
+function host.run(instance, name, frame, argument)
+	in_frame = frame
+	local list = instance[name]
+	local problems
+	for i = 1, #list do
+		local entry = list[i]
+		local ok, problem = call(entry.call, argument)
+		if ok then
+			entry.errors = 0
+		else
+			entry.errors = entry.errors + 1
+			problem.errors = entry.errors
+			problems = problems or {}
+			problems[#problems + 1] = problem
+			if raw.late() then break end
+		end
+	end
+	return problems
+end
+
+-- `plugin.on_load` and `plugin.on_setting`.
+function host.notify(instance, name, ...)
+	local f = rawget(instance.plugin, name)
+	if type(f) ~= "function" then return end
+	in_frame = false
+	local ok, problem = call(f, ...)
+	if not ok then return problem end
+end
+
+-- Saved games -------------------------------------------------------------------------------------------
+
+local function write(value, seen, where)
+	local kind = type(value)
+	if kind == "number" then
+		if value ~= value or value - value ~= 0 then error(where .. " is not a finite number", 0) end
+		return format("%.17g", value)
+	elseif kind == "string" then
+		return (gsub(format("%q", value), "\n", "n"))
+	elseif kind == "boolean" then
+		return tostring(value)
+	elseif kind ~= "table" then
+		error(where .. " is a " .. kind .. ", which cannot be saved", 0)
+	elseif seen[value] then
+		error(where .. " is a table that contains itself", 0)
+	end
+	seen[value] = true
+	local parts = {}
+	for key, item in pairs(value) do
+		if type(key) ~= "string" and type(key) ~= "number" then error(where .. " has a key that is a " .. type(key), 0) end
+		parts[#parts + 1] = "[" .. write(key, seen, where) .. "]=" .. write(item, seen, where .. "." .. tostring(key))
+	end
+	seen[value] = nil
+	sort(parts)
+	return "{" .. concat(parts, ",") .. "}"
+end
+
+function host.save()
+	local parts, problems = {}, {}
+	for id, data in pairs(saved) do
+		local ok, text = pcall(write, data, {}, "plugin.data()")
+		if ok then parts[#parts + 1] = format("[%q]=", id) .. text else problems[id] = text end
+	end
+	sort(parts)
+	return "return {" .. concat(parts, ",\n") .. "}\n", problems
+end
+
+function host.restore(text)
+	local chunk, problem = load(text, "=save", "t", {})
+	if not chunk then return problem end
+	local ok, data = pcall(chunk)
+	if not ok or type(data) ~= "table" then return "this is no saved game" end
+	saved = {}
+	for id, value in pairs(data) do if type(value) == "table" then saved[id] = value end end
+end
+
+return host

@@ -1,0 +1,740 @@
+//! Plugins: finding them, loading them, calling them and keeping them apart.
+
+mod files;
+mod functions;
+mod manifest;
+mod problem;
+mod reference;
+mod registry;
+mod watchdog;
+
+pub use functions::{Line, Models, Skeleton};
+pub use manifest::{Choice, Manifest, Place, Said, Setting, Version, Wanted};
+pub use problem::Problem;
+pub use reference::{Language, reference};
+pub use registry::{By, FUNCTIONS, Field, Function, Gives, HANDED, Handed, Kind, Text, VALUES};
+
+use crate::{
+    Change, Error, Event, Result, Ticks, World,
+    world::{Owner, Phase},
+};
+use functions::{Shared, Source, changed};
+use manifest::Order;
+use mlua::{Lua, LuaOptions, StdLib, Table, Value};
+use std::{
+    cell::{Ref, RefCell, RefMut},
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::{Duration, Instant},
+};
+use watchdog::Watchdog;
+
+// Links LuaJIT.
+extern crate wse3_luajit as _;
+
+pub struct Options {
+    /// Folders that hold plugins, each in a folder of its own. A later one wins.
+    pub folders: Vec<PathBuf>,
+    /// The module that is played, for plugins that name some.
+    pub module: Option<String>,
+    pub language: Language,
+    /// The file that keeps what the player has set.
+    pub settings: Option<PathBuf>,
+    /// The longest that a plugin may take for one step or frame, and for loading.
+    pub step_limit: Duration,
+    pub load_limit: Duration,
+    /// Bytes that all scripts may use together.
+    pub memory: usize,
+    /// Reads the bones of model files. Without it, plugins can only pass tables.
+    pub models: Option<Models>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            folders: vec![],
+            module: None,
+            language: Language::English,
+            settings: None,
+            step_limit: Duration::from_millis(500),
+            load_limit: Duration::from_secs(10),
+            memory: 1 << 30,
+            models: None,
+        }
+    }
+}
+
+/// Errors in a row in one function after which its plugin is stopped.
+const MOST_ERRORS: u32 = 5;
+
+/// Lua and scripts within it may go deep: a function that calls itself through `string.gsub` uses
+/// the stack of the thread. Use the plugins in a thread that has this much.
+pub const STACK: usize = 64 << 20;
+
+struct Instance {
+    owner: Owner,
+    table: Table,
+    settings: Table,
+    manifest: Manifest,
+    /// Time spent in the last step.
+    step_time: Duration,
+    started: bool,
+}
+
+/// How a plugin is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Status {
+    Running,
+    /// Switched off in `plugins.txt`.
+    Off,
+    /// Never got to run.
+    Refused(Problem),
+    /// Ran until this happened.
+    Stopped(Problem),
+}
+
+/// A plugin as others see it.
+#[derive(Clone, Debug)]
+pub struct Plugin<'a> {
+    pub id: &'a str,
+    pub manifest: Option<&'a Manifest>,
+    pub status: &'a Status,
+    /// How long its last step took.
+    pub step_time: Duration,
+}
+
+struct Slot {
+    folder: PathBuf,
+    manifest: Option<Manifest>,
+    status: Status,
+    instance: Option<Instance>,
+    /// Files whose change means loading it again.
+    files: BTreeMap<PathBuf, Option<std::time::SystemTime>>,
+}
+
+pub struct Host {
+    lua: Lua,
+    prelude: Table,
+    shared: Rc<RefCell<Shared>>,
+    watchdog: Rc<Watchdog>,
+    options: Options,
+    slots: BTreeMap<String, Slot>,
+    /// Plugins in the order in which they are called.
+    order: Vec<String>,
+    settings: BTreeMap<String, BTreeMap<String, Choice>>,
+    next: u32,
+    problems: Vec<Problem>,
+}
+
+/// Which of the plugin's functions are called.
+#[derive(Clone, Copy)]
+enum Call {
+    Start,
+    Step,
+    Frame,
+    MissionFrame,
+}
+
+fn lua_error(error: mlua::Error) -> Error {
+    Error::Lua(error.to_string())
+}
+
+impl Host {
+    /// Loads every plugin that is there. What goes wrong with one of them is in [`Self::problems`]
+    /// and [`Self::plugins`]; an error here is one of the engine.
+    pub fn new(mut options: Options) -> Result<Self> {
+        // SAFETY: the libraries that can do harm stay in `prelude.lua`.
+        let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) };
+        lua.set_memory_limit(options.memory).map_err(lua_error)?;
+        let mut shared = Shared::default();
+        shared.models = options.models.take();
+        let shared = Rc::new(RefCell::new(shared));
+        let state = lua.exec_raw_lua(|raw| raw.state());
+        let watchdog = Rc::new(Watchdog::new(state));
+        let prelude = (|| {
+            let raw = functions::raw(&lua, &shared, &watchdog)?;
+            let wrappers = lua.create_table()?;
+            for function in FUNCTIONS {
+                wrappers.raw_set(function.path, function.wrapper())?;
+            }
+            lua.load(include_str!("prelude.lua")).set_name("=engine").call::<Table>((
+                raw,
+                wrappers,
+                options.language.code(),
+            ))
+        })()
+        .map_err(lua_error)?;
+        let settings = match &options.settings {
+            Some(path) if path.exists() => {
+                let text = std::fs::read_to_string(path).map_err(|e| Error::file(path, e))?;
+                serde_json::from_str(&text)
+                    .map_err(|e| Error::Input(format!("{}: {e}", path.display())))?
+            }
+            _ => BTreeMap::new(),
+        };
+        let mut host = Self {
+            lua,
+            prelude,
+            shared,
+            watchdog,
+            options,
+            slots: BTreeMap::new(),
+            order: vec![],
+            settings,
+            next: 0,
+            problems: vec![],
+        };
+        host.refresh();
+        Ok(host)
+    }
+
+    pub fn world(&self) -> Ref<'_, World> {
+        Ref::map(self.shared.borrow(), |shared| &shared.world)
+    }
+
+    pub fn world_mut(&self) -> RefMut<'_, World> {
+        RefMut::map(self.shared.borrow_mut(), |shared| &mut shared.world)
+    }
+
+    /// What went wrong since the last call.
+    pub fn problems(&mut self) -> Vec<Problem> {
+        std::mem::take(&mut self.problems)
+    }
+
+    /// What plugins wrote to the log since the last call.
+    pub fn log(&mut self) -> Vec<Line> {
+        std::mem::take(&mut self.shared.borrow_mut().log)
+    }
+
+    /// Running ones in the order in which they are called, then the others.
+    pub fn plugins(&self) -> impl Iterator<Item = Plugin<'_>> {
+        let others = self.slots.keys().filter(|id| !self.order.contains(id));
+        self.order.iter().chain(others).map(|id| {
+            let slot = &self.slots[id];
+            let step_time = slot.instance.as_ref().map_or(Duration::ZERO, |i| i.step_time);
+            Plugin { id, manifest: slot.manifest.as_ref(), status: &slot.status, step_time }
+        })
+    }
+
+    fn plugin_folders(&self) -> BTreeMap<String, PathBuf> {
+        let mut found = BTreeMap::new();
+        for folder in &self.options.folders {
+            let Ok(entries) = std::fs::read_dir(folder) else { continue };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.join("plugin.lua").is_file() || path.join("main.lua").is_file() {
+                    found.insert(entry.file_name().to_string_lossy().into_owned(), path);
+                }
+            }
+        }
+        found
+    }
+
+    fn wishes(&self) -> Order {
+        let mut order = Order::default();
+        for folder in &self.options.folders {
+            if let Ok(text) = std::fs::read_to_string(folder.join("plugins.txt")) {
+                order.listed.extend(Order::parse(&text).listed);
+            }
+        }
+        order
+    }
+
+    /// Looks for plugins that have been added, changed, switched or removed, and brings the running
+    /// ones up to date. A plugin that fails to load again goes on as it was.
+    pub fn refresh(&mut self) {
+        let mut targets = BTreeSet::new();
+        for (id, folder) in self.plugin_folders() {
+            match self.slots.get(&id) {
+                Some(slot) if slot.folder == folder => {
+                    let old = |(path, time): (&PathBuf, &Option<_>)| changed(path) != *time;
+                    if slot.files.iter().any(old) {
+                        targets.insert(id);
+                    }
+                }
+                _ => _ = targets.insert(id),
+            }
+        }
+        self.load(targets);
+    }
+
+    /// Loads a plugin again, whether or not its files have changed, and those that use it.
+    pub fn reload(&mut self, id: &str) {
+        self.load(BTreeSet::from([id.to_owned()]));
+    }
+
+    fn load(&mut self, targets: BTreeSet<String>) {
+        let folders = self.plugin_folders();
+        // Gone from the disk.
+        let gone: Vec<String> =
+            self.slots.keys().filter(|id| !folders.contains_key(*id)).cloned().collect();
+        for id in gone {
+            if let Some(slot) = self.slots.remove(&id) {
+                self.end(&id, slot.instance);
+            }
+        }
+        // What the plugins say about themselves.
+        let mut fresh: BTreeMap<String, Manifest> = BTreeMap::new();
+        let mut broken = BTreeSet::new();
+        for (id, folder) in &folders {
+            if !targets.contains(id) {
+                continue;
+            }
+            let manifest = self.manifest(id, folder);
+            let instance = self.slots.remove(id).and_then(|slot| slot.instance);
+            let mut slot = Slot {
+                folder: folder.clone(),
+                manifest: None,
+                status: Status::Off,
+                instance,
+                files: self.watched(folder, None),
+            };
+            match manifest {
+                Ok(manifest) => {
+                    slot.manifest = Some(manifest.clone());
+                    fresh.insert(id.clone(), manifest);
+                }
+                Err(problem) => {
+                    slot.manifest = slot.instance.as_ref().map(|i| i.manifest.clone());
+                    if slot.instance.is_some() {
+                        slot.status = Status::Running;
+                    } else {
+                        slot.status = Status::Refused((*problem).clone());
+                    }
+                    broken.insert(id.clone());
+                    self.problems.push(*problem);
+                }
+            }
+            self.slots.insert(id.clone(), slot);
+        }
+        let manifests: BTreeMap<String, Manifest> = self
+            .slots
+            .iter()
+            .filter_map(|(id, slot)| Some((id.clone(), slot.manifest.clone()?)))
+            .collect();
+        let wishes = self.wishes();
+        let engine = Version::parse(env!("CARGO_PKG_VERSION")).expect("the version of the engine");
+        let place = Place { engine, module: self.options.module.clone() };
+        let (order, refused) = manifest::sort(&manifests, &wishes, &place);
+        for id in manifests.keys().filter(|id| !order.contains(id)) {
+            let slot = self.slots.get_mut(id).expect("it has a manifest");
+            let status = match refused.get(id) {
+                Some(reason) => {
+                    Status::Refused(Problem::of(id, format!("is not loaded: {reason}")))
+                }
+                None => Status::Off,
+            };
+            if slot.status != status {
+                if let Status::Refused(problem) = &status {
+                    self.problems.push(problem.clone());
+                }
+                slot.status = status;
+            }
+            let instance = slot.instance.take();
+            self.end(id, instance);
+        }
+        // New ones, and those that use something that has been loaded again.
+        let mut again: BTreeSet<String> = order
+            .iter()
+            .filter(|id| !broken.contains(*id))
+            .filter(|id| {
+                fresh.contains_key(*id)
+                    || matches!(self.slots[*id].status, Status::Off | Status::Refused(_))
+            })
+            .cloned()
+            .collect();
+        for id in &order {
+            let uses = |m: &Manifest| m.requires.iter().any(|(other, _)| again.contains(other));
+            if !broken.contains(id) && uses(&manifests[id]) {
+                again.insert(id.clone());
+            }
+        }
+        self.order = order;
+        // Plugins that depend on each other change together or not at all.
+        let mut groups: Vec<Vec<String>> = vec![];
+        for id in self.order.iter().filter(|id| again.contains(*id)) {
+            let needs = &manifests[id].requires;
+            let tied = |group: &mut Vec<String>| {
+                group.iter().any(|member| needs.iter().any(|(other, _)| other == member))
+            };
+            let mut group: Vec<String> = groups.extract_if(.., tied).flatten().collect();
+            group.push(id.clone());
+            groups.push(group);
+        }
+        for group in groups {
+            self.replace(&group);
+        }
+    }
+
+    /// Loads these anew. If one of them fails that was running, all that were running stay.
+    fn replace(&mut self, group: &[String]) {
+        let mut made: Vec<(String, Instance)> = vec![];
+        let mut failed: Vec<(String, Problem)> = vec![];
+        let mut before: Vec<(String, Value)> = vec![];
+        for id in group {
+            let needs = &self.slots[id].manifest.as_ref().expect("sorted ones have one").requires;
+            if let Some((other, _)) =
+                needs.iter().find(|(other, _)| failed.iter().any(|(id, _)| id == other))
+            {
+                let why = format!("is not loaded: it needs the plugin {other}, which failed");
+                failed.push((id.clone(), Problem::of(id, why)));
+                continue;
+            }
+            match self.create(id) {
+                Ok(instance) => {
+                    let old = self.place(id, Value::Table(instance.table.clone()));
+                    before.push((id.clone(), old));
+                    made.push((id.clone(), instance));
+                }
+                Err(problem) => failed.push((id.clone(), *problem)),
+            }
+        }
+        let was_running = |id: &str| self.slots[id].instance.is_some();
+        let keep_old = failed.iter().any(|(id, _)| was_running(id));
+        if keep_old {
+            for (id, old) in before.into_iter().rev() {
+                self.place(&id, old);
+            }
+            for (_, instance) in made {
+                self.stop(&instance);
+            }
+        } else {
+            for (id, instance) in made {
+                let slot = self.slots.get_mut(&id).expect("it was just loaded");
+                slot.status = Status::Running;
+                let old = slot.instance.replace(instance);
+                if let Some(old) = old {
+                    self.stop(&old);
+                }
+            }
+        }
+        for (id, mut problem) in failed {
+            let slot = self.slots.get_mut(&id).expect("it was just loaded");
+            if slot.instance.is_some() {
+                problem.note = Some("The version from before the change goes on running.".into());
+            } else {
+                slot.status = Status::Refused(problem.clone());
+            }
+            self.problems.push(problem);
+        }
+    }
+
+    /// Watches the files that a loading has read, or at least those that every plugin has.
+    fn watched(
+        &self,
+        folder: &Path,
+        owner: Option<Owner>,
+    ) -> BTreeMap<PathBuf, Option<std::time::SystemTime>> {
+        let mut files: BTreeMap<_, _> = ["plugin.lua", "main.lua"]
+            .map(|name| folder.join(name))
+            .map(|path| (path.clone(), changed(&path)))
+            .into();
+        let shared = self.shared.borrow();
+        if let Some(source) = owner.and_then(|owner| shared.sources.get(&owner)) {
+            files.extend(source.read.clone());
+        }
+        files
+    }
+
+    fn source(&mut self, id: &str, folder: &Path) -> Owner {
+        self.next += 1;
+        let owner = Owner(self.next);
+        let source = Source { id: id.to_owned(), folder: folder.to_owned(), read: BTreeMap::new() };
+        self.shared.borrow_mut().sources.insert(owner, source);
+        owner
+    }
+
+    /// The path of a plugin as the plugin sees it.
+    fn shown(id: &str) -> String {
+        format!("plugins/{id}")
+    }
+
+    fn manifest(&mut self, id: &str, folder: &Path) -> Result<Manifest, Box<Problem>> {
+        let good = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-';
+        if id.is_empty() || !id.chars().all(good) {
+            let why = "is not loaded: the name of its folder may only have the letters a to z, digits, _ and -";
+            return Err(Problem::of(id, why).into());
+        }
+        if !folder.join("plugin.lua").is_file() {
+            return Ok(Manifest::bare(id));
+        }
+        let owner = self.source(id, folder);
+        let limit = self.options.load_limit;
+        let (answer, _) = self.watchdog.watch(limit, || {
+            self.prelude.get::<mlua::Function>("manifest")?.call::<(Value, Value)>((
+                id,
+                Self::shown(id),
+                owner.0,
+            ))
+        });
+        self.shared.borrow_mut().sources.remove(&owner);
+        match answer {
+            Ok((Value::Table(table), _)) => Manifest::read(id, &table).map_err(|what| {
+                let file = Some(format!("{id}/plugin.lua"));
+                Problem { file, ..Problem::of(id, what) }.into()
+            }),
+            Ok((_, Value::Table(problem))) => Err(Problem::read(id, &problem, limit).into()),
+            Ok(_) => Err(Problem::of(id, "plugin.lua failed").into()),
+            Err(error) => Err(Problem::outside(id, &error, limit).into()),
+        }
+    }
+
+    fn create(&mut self, id: &str) -> Result<Instance, Box<Problem>> {
+        let slot = &self.slots[id];
+        let (folder, manifest) = (slot.folder.clone(), slot.manifest.clone());
+        let manifest = manifest.expect("only plugins with a manifest are made");
+        let owner = self.source(id, &folder);
+        let limit = self.options.load_limit;
+        let result = (|| {
+            let settings = self.lua.create_table()?;
+            for setting in &manifest.settings {
+                settings.raw_set(setting.key.as_str(), self.value_of(id, setting))?;
+            }
+            let create = self.prelude.get::<mlua::Function>("create")?;
+            let table: Table = create.call((id, Self::shown(id), owner.0, &settings))?;
+            let main = self.prelude.get::<mlua::Function>("main")?;
+            let (problem, _) = self
+                .watchdog
+                .watch(limit, || main.call::<Option<Table>>((&table, manifest.main.as_str())));
+            Ok((table, settings, problem?))
+        })();
+        let files = self.watched(&folder, Some(owner));
+        let slot = self.slots.get_mut(id).expect("it is being made");
+        slot.files.extend(files);
+        self.other_problems();
+        let problem = match result {
+            Ok((table, settings, None)) => {
+                return Ok(Instance {
+                    owner,
+                    table,
+                    settings,
+                    manifest,
+                    step_time: Duration::ZERO,
+                    started: false,
+                });
+            }
+            Ok((table, _, Some(problem))) => {
+                table.raw_set("stopped", true).ok();
+                Problem::read(id, &problem, limit)
+            }
+            Err(error) => Problem::outside(id, &error, limit),
+        };
+        let mut shared = self.shared.borrow_mut();
+        shared.world.drop_owner(owner);
+        shared.sources.remove(&owner);
+        Err(problem.into())
+    }
+
+    fn place(&self, id: &str, instance: Value) -> Value {
+        let place = self.prelude.get::<mlua::Function>("place");
+        place.and_then(|f| f.call((id, instance))).unwrap_or(Value::Nil)
+    }
+
+    fn stop(&self, instance: &Instance) {
+        // `stopped` is what keeps callbacks quiet.
+        instance.table.raw_set("stopped", true).ok();
+        let mut shared = self.shared.borrow_mut();
+        shared.world.drop_owner(instance.owner);
+        shared.sources.remove(&instance.owner);
+    }
+
+    fn end(&self, id: &str, instance: Option<Instance>) {
+        if let Some(instance) = instance {
+            self.place(id, Value::Nil);
+            self.stop(&instance);
+        }
+    }
+
+    /// Errors in functions that plugins passed to each other.
+    fn other_problems(&mut self) {
+        let list = std::mem::take(&mut self.shared.borrow_mut().problems);
+        for (owner, table) in list {
+            let id = self.shared.borrow().sources.get(&owner).map(|s| s.id.clone());
+            let id = id.unwrap_or_default();
+            self.problems.push(Problem::read(&id, &table, self.options.step_limit));
+        }
+    }
+
+    fn run(&mut self, call: Call, argument: impl Fn(&Lua) -> mlua::Result<Value>) {
+        let (name, in_frame) = match call {
+            Call::Start => ("start", false),
+            Call::Step => ("step", false),
+            Call::Frame => ("frame", true),
+            Call::MissionFrame => ("mission_frame", true),
+        };
+        let limit = self.options.step_limit;
+        for id in self.order.clone() {
+            let Some(slot) = self.slots.get_mut(&id) else { continue };
+            let Some(instance) = &mut slot.instance else { continue };
+            if matches!(call, Call::Start) && std::mem::replace(&mut instance.started, true) {
+                continue;
+            }
+            let start = Instant::now();
+            let (result, late) = self.watchdog.watch(limit, || {
+                let argument = argument(&self.lua)?;
+                let run = self.prelude.raw_get::<mlua::Function>("run")?;
+                run.call::<Option<Vec<Table>>>((&instance.table, name, in_frame, argument))
+            });
+            if matches!(call, Call::Step) {
+                instance.step_time = start.elapsed();
+            }
+            let vital = instance.manifest.vital;
+            let problems = match result {
+                Ok(list) => list
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|table| Problem::read(&id, table, limit))
+                    .collect(),
+                Err(error) => vec![Problem::outside(&id, &error, limit)],
+            };
+            for mut problem in problems {
+                let stop = !vital && (late || problem.errors >= MOST_ERRORS);
+                if stop {
+                    problem.note = Some(if late {
+                        "The plugin is stopped. It loads again when one of its files is saved."
+                            .into()
+                    } else {
+                        format!(
+                            "The plugin is stopped after {MOST_ERRORS} errors in a row. It loads again when one of its files is saved."
+                        )
+                    });
+                }
+                let slot = self.slots.get_mut(&id).expect("it was just called");
+                if stop && slot.instance.is_some() {
+                    slot.status = Status::Stopped(problem.clone());
+                    let instance = slot.instance.take();
+                    self.end(&id, instance);
+                }
+                self.problems.push(problem);
+            }
+            self.other_problems();
+        }
+    }
+
+    /// Runs one step. The events are those of [`crate::Input::take`].
+    pub fn step(&mut self, number: u64, events: &[Event]) {
+        self.world_mut().begin_step(number, events);
+        self.run(Call::Start, |_| Ok(Value::Nil));
+        self.run(Call::Step, |lua| {
+            let list = lua.create_table_with_capacity(events.len(), 0)?;
+            for event in events {
+                let one = lua.create_table_with_capacity(0, 4)?;
+                one.raw_set("key", event.key.name())?;
+                one.raw_set("at", event.at())?;
+                match event.change {
+                    Change::Down => one.raw_set("down", true)?,
+                    Change::Up => one.raw_set("down", false)?,
+                    Change::Lost => {
+                        one.raw_set("down", false)?;
+                        one.raw_set("lost", true)?;
+                    }
+                    Change::Move([x, y]) => {
+                        one.raw_set("x", x)?;
+                        one.raw_set("y", y)?;
+                    }
+                }
+                list.raw_push(one)?;
+            }
+            let step = lua.create_table_with_capacity(0, 4)?;
+            step.raw_set("number", number)?;
+            step.raw_set("time", Ticks(number * Ticks::STEP.0).seconds())?;
+            step.raw_set("length", Ticks::STEP.seconds())?;
+            step.raw_set("events", list)?;
+            Ok(Value::Table(step))
+        });
+        self.world_mut().phase = Phase::Other;
+    }
+
+    /// Runs what comes before a picture. `time` is the moment that it shows, and `mouse` how far
+    /// the mouse has moved since the picture before.
+    pub fn frame(&mut self, time: Ticks, length: Ticks, part: f64, mouse: [f64; 2]) {
+        self.world_mut().begin_frame(part);
+        self.run(Call::MissionFrame, |_| Ok(Value::Nil));
+        self.run(Call::Frame, |lua| {
+            let moved = lua.create_table_with_capacity(0, 2)?;
+            moved.raw_set("x", mouse[0])?;
+            moved.raw_set("y", mouse[1])?;
+            let frame = lua.create_table_with_capacity(0, 4)?;
+            frame.raw_set("mouse", moved)?;
+            frame.raw_set("time", time.seconds())?;
+            frame.raw_set("length", length.seconds())?;
+            frame.raw_set("part", part)?;
+            Ok(Value::Table(frame))
+        });
+        self.world_mut().phase = Phase::Other;
+    }
+
+    fn value_of(&self, id: &str, setting: &Setting) -> Value {
+        let kept = self.settings.get(id).and_then(|values| values.get(&setting.key));
+        let value = kept.and_then(|value| setting.fit(value.clone()).ok());
+        match value.unwrap_or_else(|| setting.default.clone()) {
+            Choice::Flag(v) => Value::Boolean(v),
+            Choice::Number(v) => Value::Number(v),
+            Choice::Text(v) => self.lua.create_string(v).map_or(Value::Nil, Value::String),
+        }
+    }
+
+    /// Changes a setting as the player would, tells the plugin and keeps the value. The answer is
+    /// the value that the setting has now.
+    pub fn set(&mut self, id: &str, key: &str, value: Choice) -> Result<Choice> {
+        let known = self.slots.get(id).and_then(|slot| slot.manifest.as_ref());
+        let setting = known
+            .and_then(|manifest| manifest.settings.iter().find(|s| s.key == key))
+            .cloned()
+            .ok_or_else(|| Error::Input(format!("{id} has no setting named {key}")))?;
+        let value = setting.fit(value).map_err(Error::Input)?;
+        self.settings.entry(id.to_owned()).or_default().insert(key.to_owned(), value.clone());
+        if let Some(path) = &self.options.settings {
+            let text = serde_json::to_string_pretty(&self.settings).expect("texts and numbers");
+            std::fs::write(path, text + "\n").map_err(|e| Error::file(path, e))?;
+        }
+        let now = self.value_of(id, &setting);
+        if let Some(instance) = self.slots.get(id).and_then(|slot| slot.instance.as_ref()) {
+            instance.settings.raw_set(key, &now).map_err(lua_error)?;
+            let table = instance.table.clone();
+            self.notify(id, &table, "on_setting", (key, now));
+        }
+        Ok(value)
+    }
+
+    fn notify(&mut self, id: &str, table: &Table, name: &str, with: (&str, Value)) {
+        let limit = self.options.step_limit;
+        let (result, _) = self.watchdog.watch(limit, || {
+            self.prelude
+                .get::<mlua::Function>("notify")?
+                .call::<Option<Table>>((table, name, with.0, with.1))
+        });
+        match result {
+            Ok(None) => {}
+            Ok(Some(problem)) => self.problems.push(Problem::read(id, &problem, limit)),
+            Err(error) => self.problems.push(Problem::outside(id, &error, limit)),
+        }
+        self.other_problems();
+    }
+
+    /// What all plugins want to keep in a saved game.
+    pub fn save(&mut self) -> Result<String> {
+        let save = self.prelude.get::<mlua::Function>("save").map_err(lua_error)?;
+        let (text, bad): (String, BTreeMap<String, String>) = save.call(()).map_err(lua_error)?;
+        for (id, what) in bad {
+            self.problems.push(Problem::of(&id, format!("nothing of it is saved: {what}")));
+        }
+        Ok(text)
+    }
+
+    /// Gives plugins what [`Self::save`] kept, and calls their `on_load`.
+    pub fn restore(&mut self, text: &str) -> Result<()> {
+        let restore = self.prelude.get::<mlua::Function>("restore").map_err(lua_error)?;
+        if let Some(problem) = restore.call::<Option<String>>(text).map_err(lua_error)? {
+            return Err(Error::Input(problem));
+        }
+        for id in self.order.clone() {
+            let instance = self.slots.get(&id).and_then(|slot| slot.instance.as_ref());
+            if let Some(table) = instance.map(|i| i.table.clone()) {
+                self.notify(&id, &table, "on_load", ("", Value::Nil));
+            }
+        }
+        Ok(())
+    }
+}

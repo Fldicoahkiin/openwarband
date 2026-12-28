@@ -153,6 +153,25 @@ impl Input {
     }
 }
 
+/// Puts movements together that have nothing between them, at the time of the last. A mouse can
+/// report thousands of times a second.
+pub fn merged(events: &[Event]) -> Vec<Event> {
+    let mut list: Vec<Event> = Vec::with_capacity(events.len().min(16));
+    for event in events {
+        if let (Some(last), Change::Move(by)) = (list.last_mut(), event.change)
+            && last.key == event.key
+            && let Change::Move(before) = last.change
+        {
+            let sum = [before[0] + by[0], before[1] + by[1]];
+            last.change = Change::Move(if event.key.adds_up() { sum } else { by });
+            last.time = event.time;
+            continue;
+        }
+        list.push(*event);
+    }
+    list
+}
+
 /// Input and the lengths of frames, to be played again.
 ///
 /// Events are kept by the step they belong to and not by the clock on the wall, so a recording means
@@ -330,6 +349,17 @@ mod tests {
         assert_eq!(up, ["mouse_left", "w"]);
         assert_eq!(events.last().unwrap().change, Change::Move([0.0; 2]));
         assert_eq!(events.len(), 3);
+    }
+
+    #[test]
+    fn movements_add_up_until_something_else_happens() {
+        let mut input = Input::default();
+        for i in 0..8 {
+            input.moved(key("mouse"), [1.0, -2.0], at(0.001 * f64::from(i)));
+        }
+        input.press(key("mouse_left"), at(0.0065));
+        let changes: Vec<_> = merged(&input.take(1)).iter().map(|e| e.change).collect();
+        assert_eq!(changes, [Change::Move([7.0, -14.0]), Change::Down, Change::Move([1.0, -2.0])]);
     }
 
     #[test]

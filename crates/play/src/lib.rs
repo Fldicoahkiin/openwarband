@@ -1,22 +1,41 @@
 //! What goes on in the game from moment to moment: steps of a fixed length, input with its exact
-//! times, and questions to the scene.
+//! times, plugins in Lua, and questions to the scene.
 //!
 //! It opens no window, draws nothing and reads no clock. The same input gives the same result, bit
-//! for bit, whatever the number of pictures.
+//! for bit, whatever the number of pictures. See `docs/script.md`.
 
+mod body;
+mod camera;
 mod clock;
+mod drawing;
 mod input;
+mod play;
+mod plugin;
 mod scene;
+mod world;
 
+pub use body::{Body, Bone, Corner, Figure, NUMBERS, Part};
+pub use camera::View;
 pub use clock::{Clock, Due, MOST_STEPS, Ticks};
+pub use drawing::{Batch, Blend, Drawing, MOST_POINTS, Point};
 pub use input::{Change, Event, Input, KEYS, Key, MOVING, Recording};
+pub use play::Play;
+pub use plugin::{
+    By, Choice, FUNCTIONS, Field, Function, Gives, HANDED, Handed, Host, Kind, Language, Line,
+    Manifest, Models, Options, Place, Plugin, Problem, STACK, Said, Setting, Skeleton, Status,
+    Text, VALUES, Version, Wanted, reference,
+};
 pub use scene::{Ground, Hit, MaterialId, Scene, ShapeId};
+pub use world::{BodyId, DrawingId, Model, ModelId, Owner, Posed, World};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// Something from the caller cannot be used.
     #[error("{0}")]
     Input(String),
+    /// Lua failed outside of any plugin.
+    #[error("Lua: {0}")]
+    Lua(String),
     #[error("{path}: {source}")]
     File { path: std::path::PathBuf, source: std::io::Error },
 }

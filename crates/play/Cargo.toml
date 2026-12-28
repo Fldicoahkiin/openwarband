@@ -1,6 +1,6 @@
 [package]
 name = "wse3-play"
-description = "Steps, input and questions to the scene, without a window"
+description = "Steps, input, plugins and questions to the scene, without a window"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,10 @@ publish.workspace = true
 
 [dependencies]
 glam.workspace = true
+mlua = { version = "0.12", features = ["luajit"] }
+# `wse3-luajit` brings the library itself.
+mlua-sys = { version = "0.14", features = ["external", "luajit"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror.workspace = true
+wse3-luajit.workspace = true

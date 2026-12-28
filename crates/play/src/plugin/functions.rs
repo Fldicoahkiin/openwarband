@@ -1,0 +1,473 @@
+//! The functions of the list that are Rust, and what `prelude.lua` needs besides.
+//!
+//! `prelude.lua` has checked the types of all arguments. A function that cannot do its work answers
+//! `false` and a sentence.
+
+use super::{files, watchdog::Watchdog};
+use crate::{
+    Blend, BodyId, Bone, Corner, Drawing, DrawingId, Figure, MaterialId, Model, ModelId, Part,
+    ShapeId, View, World,
+    body::{NUMBERS, read_bones},
+    world::Owner,
+};
+use glam::{Affine3A, DVec3, Quat, Vec3};
+use mlua::{IntoLuaMulti, Lua, LuaString, MultiValue, Result, Table, Value};
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::SystemTime,
+};
+
+/// The bones in a model file: their names, and where they start at rest.
+pub type Skeleton = Vec<(String, Vec3)>;
+
+/// Reads the bones of a model file. The error is a sentence.
+pub type Models = Box<dyn Fn(&Path) -> std::result::Result<Skeleton, String>>;
+
+/// A line of the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub plugin: String,
+    pub text: String,
+}
+
+/// What the functions share with the host.
+#[derive(Default)]
+pub struct Shared {
+    pub world: World,
+    pub log: Vec<Line>,
+    /// Errors in functions that one plugin passed to another.
+    pub problems: Vec<(Owner, Table)>,
+    pub sources: BTreeMap<Owner, Source>,
+    pub models: Option<Models>,
+    bones: Vec<Bone>,
+}
+
+/// Where the files of one loading come from, and which of them it has read.
+pub struct Source {
+    pub id: String,
+    pub folder: PathBuf,
+    pub read: BTreeMap<PathBuf, Option<SystemTime>>,
+}
+
+pub fn changed(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|about| about.modified()).ok()
+}
+
+fn no(lua: &Lua, why: impl Into<String>) -> Result<MultiValue> {
+    (false, why.into()).into_lua_multi(lua)
+}
+
+/// A list of numbers that `prelude.lua` has put into its buffer.
+///
+/// # Safety
+/// Only `prelude.lua` can call the functions that use this. It passes the address and the length of
+/// an array of doubles that it keeps, and nothing changes the array during the call.
+unsafe fn list<'a>(address: f64, count: f64) -> &'a [f64] {
+    if count <= 0.0 {
+        return &[];
+    }
+    // SAFETY: as above.
+    unsafe { std::slice::from_raw_parts(address as usize as *const f64, count as usize) }
+}
+
+/// The first number that is none, counted from 1.
+fn no_number(values: &[f64]) -> Option<usize> {
+    values.iter().position(|v| !v.is_finite()).map(|i| i + 1)
+}
+
+fn not_finite(list: &str, i: usize) -> String {
+    format!("number {i} of {list} is not a finite number")
+}
+
+fn corners(values: &[f64]) -> Vec<Vec3> {
+    values.as_chunks::<3>().0.iter().map(|&c| DVec3::from(c).as_vec3()).collect()
+}
+
+fn color(value: f64) -> u8 {
+    (value * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// What is wrong with a pose, in the words of whoever wrote it.
+fn bad_pose(figure: &Figure, values: &[f64], at: usize) -> String {
+    const WHAT: [&str; NUMBERS] = [
+        "place x", "place y", "place z", "turn x", "turn y", "turn z", "turn w", "size x",
+        "size y", "size z",
+    ];
+    let (bone, part) = (at / NUMBERS, at % NUMBERS);
+    let name = figure.names.get(bone).map_or("", String::as_str);
+    let of = format!("bone {} \"{name}\"", bone + 1);
+    if values[at].is_finite() && part == 3 {
+        return format!("{of} has a turn of 0 0 0 0, which is no direction; 0 0 0 1 is no turn");
+    }
+    format!("number {} of values is {} ({of}, {})", at + 1, values[at], WHAT[part])
+}
+
+pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> Result<Table> {
+    let raw = lua.create_table()?;
+    // Each function borrows what is shared for as long as it runs, and none calls back into Lua.
+    macro_rules! function {
+        ($name:literal, |$lua:ident, $shared:ident, $($arg:tt : $kind:ty),*| $body:expr) => {{
+            let shared = shared.clone();
+            let f = move |$lua: &Lua, ($($arg,)*): ($($kind,)*)| {
+                #[allow(unused_mut)]
+                let mut $shared = shared.borrow_mut();
+                $body
+            };
+            raw.raw_set($name, lua.create_function(f)?)?;
+        }};
+    }
+
+    // Files and errors.
+    function!("read", |lua, s, owner: u32, path: String| {
+        let Some(source) = s.sources.get_mut(&Owner(owner)) else {
+            return (Value::Nil, "this plugin is gone").into_lua_multi(lua);
+        };
+        match files::read(&source.folder, &path) {
+            Ok((place, bytes)) => {
+                let time = changed(&place);
+                source.read.insert(place, time);
+                lua.create_string(bytes)?.into_lua_multi(lua)
+            }
+            Err(why) => {
+                // It may be there the next time.
+                let place = source.folder.join(&path);
+                let time = changed(&place);
+                source.read.insert(place, time);
+                (Value::Nil, why).into_lua_multi(lua)
+            }
+        }
+    });
+    function!("log", |_lua, s, owner: u32, text: LuaString| {
+        let plugin = s.sources.get(&Owner(owner)).map_or_else(String::new, |s| s.id.clone());
+        s.log.push(Line { plugin, text: text.to_string_lossy() });
+        Ok(())
+    });
+    function!("problem", |_lua, s, owner: u32, problem: Table| {
+        s.problems.push((Owner(owner), problem));
+        Ok(())
+    });
+    function!("drop", |_lua, s, owner: u32| {
+        s.world.drop_owner(Owner(owner));
+        Ok(())
+    });
+    {
+        let watchdog = watchdog.clone();
+        raw.raw_set("late", lua.create_function(move |_, ()| Ok(watchdog.late()))?)?;
+    }
+
+    // The scene.
+    function!("material", |_lua, s, id: u32| Ok(s.world.scene.material(MaterialId(id)).to_owned()));
+    function!("plugin.scene.ground", |lua, s, _owner: u32, x: f64, y: f64, z: f64, reach: f64| {
+        match s.world.scene.ground(DVec3::new(x, y, z), reach) {
+            Some(g) => {
+                (g.height, g.normal.x, g.normal.y, g.normal.z, g.material.0).into_lua_multi(lua)
+            }
+            None => ().into_lua_multi(lua),
+        }
+    });
+    function!("plugin.scene.sweep", |lua,
+                                     s,
+                                     _owner: u32,
+                                     x: f64,
+                                     y: f64,
+                                     z: f64,
+                                     radius: f64,
+                                     height: f64,
+                                     dx: f64,
+                                     dy: f64,
+                                     dz: f64| {
+        let foot = DVec3::new(x, y, z);
+        match s.world.scene.sweep(foot, radius, height, DVec3::new(dx, dy, dz)) {
+            Some(h) => {
+                let (p, n) = (h.point, h.normal);
+                let out = h.out.map(|out| (out.normalize_or_zero(), out.length()));
+                (h.share, p.x, p.y, p.z, n.x, n.y, n.z, h.material.0).into_lua_multi(lua).map(
+                    |mut list| {
+                        if let Some((d, far)) = out {
+                            for value in [d.x, d.y, d.z, far] {
+                                list.push_back(Value::Number(value));
+                            }
+                        }
+                        list
+                    },
+                )
+            }
+            None => ().into_lua_multi(lua),
+        }
+    });
+    function!("plugin.scene.ray", |lua,
+                                   s,
+                                   _owner: u32,
+                                   x: f64,
+                                   y: f64,
+                                   z: f64,
+                                   dx: f64,
+                                   dy: f64,
+                                   dz: f64,
+                                   reach: f64| {
+        let way = DVec3::new(dx, dy, dz).normalize_or_zero() * reach;
+        match s.world.scene.ray(DVec3::new(x, y, z), way) {
+            Some(h) => {
+                let (p, n) = (h.point, h.normal);
+                (h.share * reach, p.x, p.y, p.z, n.x, n.y, n.z, h.material.0).into_lua_multi(lua)
+            }
+            None => ().into_lua_multi(lua),
+        }
+    });
+    function!(
+        "plugin.scene.add_shape",
+        |lua, s, owner: u32, at: f64, count: f64, material: Option<String>| {
+            // SAFETY: called by `prelude.lua`.
+            let values = unsafe { list(at, count) };
+            if let Some(i) = no_number(values) {
+                return no(lua, not_finite("corners", i));
+            }
+            let material = material.as_deref().unwrap_or("stone");
+            s.world.add_shape(Owner(owner), &corners(values), material).0.into_lua_multi(lua)
+        }
+    );
+    function!("shape:remove", |_lua, s, _owner: u32, id: u32| {
+        s.world.remove_shape(ShapeId(id));
+        Ok(())
+    });
+
+    // Bodies.
+    function!("figure", |lua, s, owner: u32, names: Vec<String>, at: f64, count: f64| {
+        // SAFETY: called by `prelude.lua`.
+        let values = unsafe { list(at, count) };
+        if let Some(i) = no_number(values) {
+            return no(lua, not_finite("model.bones", i));
+        }
+        if names.len() > usize::from(u16::MAX) {
+            return no(lua, format!("{} bones; {} are the most", names.len(), u16::MAX));
+        }
+        let figure = Figure { names, rest: corners(values), parts: vec![], file: None };
+        s.world.add_figure(Owner(owner), figure).into_lua_multi(lua)
+    });
+    function!("figure_part", |lua,
+                              s,
+                              figure: u32,
+                              what: String,
+                              at: f64,
+                              count: f64,
+                              bone: u16,
+                              weights_at: f64,
+                              weights_count: f64,
+                              red: f32,
+                              green: f32,
+                              blue: f32,
+                              roughness: f32,
+                              reflectance: f32,
+                              glows: bool,
+                              two_sided: bool| {
+        // SAFETY: called by `prelude.lua`.
+        let (values, weights) = unsafe { (list(at, count), list(weights_at, weights_count)) };
+        if let Some(i) = no_number(values) {
+            return no(lua, not_finite(&format!("{what}.corners"), i));
+        }
+        if let Some(i) = no_number(weights) {
+            return no(lua, not_finite(&format!("{what}.weights"), i));
+        }
+        let places = values.as_chunks::<9>().0;
+        let weights = weights.as_chunks::<8>().0;
+        if !weights.is_empty() && weights.len() != places.len() {
+            let (w, c) = (weights.len(), places.len());
+            return no(lua, format!("{what} has weights for {w} corners, but {c} corners"));
+        }
+        let Some(figure) = s.world.figure_mut(figure) else {
+            return no(lua, "the model is in use");
+        };
+        let bones = figure.names.len();
+        let mut corners = Vec::with_capacity(places.len());
+        for (i, v) in places.iter().enumerate() {
+            let (mut held, mut shares) = ([bone - 1, 0, 0, 0], [1.0f32, 0.0, 0.0, 0.0]);
+            if let Some(w) = weights.get(i) {
+                for k in 0..4 {
+                    let (bone, share) = (w[k], w[k + 4]);
+                    if share != 0.0 && !(bone >= 1.0 && bone <= bones as f64) {
+                        let which = i * 8 + k + 1;
+                        let why = format!("is bone {bone}, but there are bones 1 to {bones}");
+                        return no(lua, format!("number {which} of {what}.weights {why}"));
+                    }
+                    held[k] = if share != 0.0 { bone as u16 - 1 } else { 0 };
+                    shares[k] = share as f32;
+                }
+                let sum: f32 = shares.iter().sum();
+                if sum <= 0.0 {
+                    let which = i + 1;
+                    return no(lua, format!("{what}: the weights of corner {which} add up to 0"));
+                }
+                shares = shares.map(|share| share / sum);
+            }
+            corners.push(Corner {
+                position: [v[0], v[1], v[2]].map(|v| v as f32),
+                normal: DVec3::new(v[3], v[4], v[5]).normalize_or(DVec3::Z).as_vec3().into(),
+                color: [v[6], v[7], v[8]].map(color),
+                bones: held,
+                weights: shares,
+            });
+        }
+        let color = [red, green, blue];
+        let part = Part { corners, color, roughness, reflectance, glows, two_sided };
+        figure.parts.push(part);
+        true.into_lua_multi(lua)
+    });
+    function!("model", |lua, s, owner: u32, path: String| {
+        let Some(source) = s.sources.get_mut(&Owner(owner)) else {
+            return no(lua, "this plugin is gone");
+        };
+        let place = match files::within(&source.folder, &path) {
+            Ok(place) => place,
+            Err(why) => return no(lua, why),
+        };
+        source.read.insert(place.clone(), changed(&place));
+        // Bodies of one model share it.
+        let known = s
+            .world
+            .figures()
+            .find(|(_, o, f)| *o == Owner(owner) && f.file.as_ref() == Some(&place));
+        if let Some((id, _, figure)) = known {
+            let places: Vec<_> = figure.rest.iter().map(Vec3::to_array).collect();
+            return (id, figure.names.clone(), places).into_lua_multi(lua);
+        }
+        let Some(models) = &s.models else {
+            return no(
+                lua,
+                "this program cannot read model files; pass a table with bones and parts",
+            );
+        };
+        match models(&place) {
+            Ok(bones) => {
+                let (names, rest): (Vec<_>, Vec<_>) = bones.into_iter().unzip();
+                let places: Vec<_> = rest.iter().map(Vec3::to_array).collect();
+                let file = Some(place);
+                let figure = Figure { names: names.clone(), rest, parts: vec![], file };
+                (s.world.add_figure(Owner(owner), figure), names, places).into_lua_multi(lua)
+            }
+            Err(why) => no(lua, format!("{path}: {why}")),
+        }
+    });
+    function!("body", |lua, s, owner: u32, figure: u32| {
+        match s.world.add_body(Owner(owner), figure) {
+            Some(id) => id.0.into_lua_multi(lua),
+            None => no(lua, "the model is gone"),
+        }
+    });
+    function!("body:pose", |lua,
+                            s,
+                            _owner: u32,
+                            id: u32,
+                            at: f64,
+                            count: f64,
+                            cut: Option<bool>| {
+        // SAFETY: called by `prelude.lua`.
+        let values = unsafe { list(at, count) };
+        let s = &mut *s;
+        let Some(body) = s.world.body(BodyId(id)) else {
+            return no(lua, "this body has been removed");
+        };
+        let bones = body.figure.names.len();
+        if values.len() != bones * NUMBERS {
+            let (got, whole) = (values.len(), bones * NUMBERS);
+            let name = body.figure.names.get(got / NUMBERS);
+            let missing = match name {
+                Some(name) if got < whole => {
+                    format!("; bone {} \"{name}\" is the first without", got / NUMBERS + 1)
+                }
+                _ => String::new(),
+            };
+            let why = format!("values has {got} numbers, but {bones} bones take {whole}{missing}");
+            return no(lua, why);
+        }
+        if let Err(at) = read_bones(values, &mut s.bones) {
+            return no(lua, bad_pose(&body.figure, values, at));
+        }
+        s.world.pose(BodyId(id), values, &s.bones, cut.unwrap_or(false));
+        true.into_lua_multi(lua)
+    });
+    function!("body:remove", |_lua, s, _owner: u32, id: u32| {
+        s.world.remove_body(BodyId(id));
+        Ok(())
+    });
+
+    // Triangles that are only drawn, and the camera.
+    function!("plugin.shapes", |_lua, s, owner: u32| Ok(s.world.add_drawing(Owner(owner)).0));
+    function!("triangles", |lua, s, _owner: u32, id: u32, at: f64, count: f64, blend: String| {
+        // SAFETY: called by `prelude.lua`.
+        let values = unsafe { list(at, count) };
+        if let Some(i) = no_number(values) {
+            let (corner, part) = ((i - 1) / Drawing::NUMBERS + 1, (i - 1) % Drawing::NUMBERS);
+            let name = ["x", "y", "z", "r", "g", "b", "a"][part];
+            return no(lua, format!("{} ({name} of corner {corner})", not_finite("vertices", i)));
+        }
+        let Some((_, blend)) = Blend::NAMES.into_iter().find(|(name, _)| *name == blend) else {
+            let names = Blend::NAMES.map(|(name, _)| format!("{name:?}")).join(", ");
+            return no(lua, format!("blend is {blend:?}, but has to be one of {names}"));
+        };
+        let call = s.world.call;
+        match s.world.drawing_mut(DrawingId(id)).map(|d| d.add(call, values, blend)) {
+            Some(Ok(())) => true.into_lua_multi(lua),
+            Some(Err(why)) => no(lua, why),
+            None => no(lua, "these shapes have been removed"),
+        }
+    });
+    function!("shapes:remove", |_lua, s, _owner: u32, id: u32| {
+        s.world.remove_drawing(DrawingId(id));
+        Ok(())
+    });
+    function!("plugin.view", |lua, s, _owner: u32| {
+        let v = s.world.view();
+        (v.place.x, v.place.y, v.place.z, v.yaw, v.pitch, v.fov).into_lua_multi(lua)
+    });
+    function!("set_view", |_lua,
+                           s,
+                           owner: u32,
+                           x: f64,
+                           y: f64,
+                           z: f64,
+                           yaw: f64,
+                           pitch: f64,
+                           fov: f64| {
+        let place = DVec3::new(x, y, z);
+        s.world.set_view(Owner(owner), Some(View { place, yaw, pitch, fov }));
+        Ok(true)
+    });
+    function!("release_view", |_lua, s, owner: u32| {
+        s.world.set_view(Owner(owner), None);
+        Ok(true)
+    });
+    function!("plugin.scene.add_model", |lua,
+                                         s,
+                                         owner: u32,
+                                         path: String,
+                                         x: f64,
+                                         y: f64,
+                                         z: f64,
+                                         yaw: f64| {
+        let s = &mut *s;
+        let Some(source) = s.sources.get_mut(&Owner(owner)) else {
+            return no(lua, "this plugin is gone");
+        };
+        let file = match files::within(&source.folder, &path) {
+            Ok(file) => file,
+            Err(why) => return no(lua, why),
+        };
+        source.read.insert(file.clone(), changed(&file));
+        if let Some(Err(why)) = s.models.as_ref().map(|models| models(&file)) {
+            return no(lua, format!("{path}: {why}"));
+        }
+        let place = Affine3A::from_rotation_translation(
+            Quat::from_rotation_z(yaw as f32),
+            DVec3::new(x, y, z).as_vec3(),
+        );
+        s.world.add_model(Owner(owner), Model { file, place }).0.into_lua_multi(lua)
+    });
+    function!("model:remove", |_lua, s, _owner: u32, id: u32| {
+        s.world.remove_model(ModelId(id));
+        Ok(())
+    });
+    Ok(raw)
+}
