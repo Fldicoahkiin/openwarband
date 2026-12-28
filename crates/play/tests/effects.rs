@@ -29,12 +29,8 @@ fn play(folder: &Folder) -> Play {
     Play::new(Host::new(options).unwrap())
 }
 
-const EYE: Eye = Eye {
-    place: DVec3::new(0.0, -5.0, 2.0),
-    right: Vec3::X,
-    up: Vec3::Z,
-    forward: Vec3::Y,
-};
+const EYE: Eye =
+    Eye { place: DVec3::new(0.0, -5.0, 2.0), right: Vec3::X, up: Vec3::Z, forward: Vec3::Y };
 
 fn drawn(play: &mut Play) -> Vec<Batch> {
     play.plugins.world_mut().effects(&EYE)
