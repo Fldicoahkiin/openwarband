@@ -1,8 +1,10 @@
 //! The resources of one module, found by name the way the module declares them.
 
 use crate::{
-    Archive, Clip, Error, Material, Mesh, Result, Skeleton, read, read_text,
+    Archive, Clip, Error, GroundKind, Material, Mesh, PlantKind, PropKind, Result, Scene,
+    SceneFile, Skeleton, Sky, read, read_text,
     tables::{self, Action, Item, Skin},
+    world,
 };
 use std::{
     collections::HashMap,
@@ -26,12 +28,19 @@ pub struct Located<'a> {
 pub struct Library {
     archives: Vec<Archive>,
     textures: [Files; 3],
-    /// Archive and mesh index by lower case name.
+    /// Archive and mesh index by lower case name, and by the name that numbered parts share.
     meshes: HashMap<String, Vec<(usize, usize)>>,
     clips: HashMap<String, (usize, usize)>,
     pub actions: Vec<Action>,
     pub items: Vec<Item>,
     pub skins: Vec<Skin>,
+    pub scenes: Vec<Scene>,
+    pub props: Vec<PropKind>,
+    pub plants: Vec<PlantKind>,
+    /// In the order of their numbers.
+    pub grounds: Vec<GroundKind>,
+    pub skies: Vec<Sky>,
+    scene_files: Files,
     /// Declared archives that are missing or damaged.
     pub warnings: Vec<String>,
 }
@@ -106,6 +115,12 @@ impl Library {
             actions: vec![],
             items: vec![],
             skins: vec![],
+            scenes: vec![],
+            props: vec![],
+            plants: vec![],
+            grounds: vec![],
+            skies: vec![],
+            scene_files: HashMap::new(),
             warnings: vec![],
         };
         let core = CORE.iter().map(|&name| (own.contains_key(name), name));
@@ -123,6 +138,23 @@ impl Library {
         library.items = tables::items(&text).map_err(|e| e.at(&path))?;
         let (path, text) = table("skins.txt")?;
         library.skins = tables::skins(&text).map_err(|e| e.at(&path))?;
+        let (path, text) = table("scenes.txt")?;
+        library.scenes = world::scenes(&text).map_err(|e| e.at(&path))?;
+        let (path, text) = table("scene_props.txt")?;
+        library.props = world::props(&text).map_err(|e| e.at(&path))?;
+        // Tables that a module leaves out are those of the game.
+        let table = |file: &str| {
+            let own = root.join("Data").join(file);
+            let path = if own.exists() { own } else { game.join("Data").join(file) };
+            read_text(&path).map(|text| (path, text))
+        };
+        let (path, text) = table("flora_kinds.txt")?;
+        library.plants = world::plants(&text).map_err(|e| e.at(&path))?;
+        let (path, text) = table("ground_specs.txt")?;
+        library.grounds = world::grounds(&text).map_err(|e| e.at(&path))?;
+        let (path, text) = table("skyboxes.txt")?;
+        library.skies = world::skies(&text).map_err(|e| e.at(&path))?;
+        library.scene_files = files(&root.join("SceneObj"), "sco")?;
         Ok(library)
     }
 
@@ -134,7 +166,12 @@ impl Library {
         };
         let source = self.archives.len();
         for (i, mesh) in archive.meshes.iter().enumerate() {
-            self.meshes.entry(mesh.name.to_ascii_lowercase()).or_default().push((source, i));
+            let name = mesh.name.to_ascii_lowercase();
+            let whole = part_of(&name);
+            if whole != name {
+                self.meshes.entry(whole.to_owned()).or_default().push((source, i));
+            }
+            self.meshes.entry(name).or_default().push((source, i));
         }
         for (i, name) in archive.animations().enumerate() {
             self.clips.entry(name.to_ascii_lowercase()).or_insert((source, i));
@@ -144,20 +181,12 @@ impl Library {
 
     /// A mesh and its numbered parts, from the first archive that has it.
     pub fn meshes(&self, name: &str) -> Result<Vec<Located<'_>>> {
-        let wanted = name.to_ascii_lowercase();
-        let first = self.archives.iter().enumerate().find_map(|(source, archive)| {
-            let parts: Vec<_> = archive
-                .meshes
-                .iter()
-                .filter(|mesh| {
-                    let name = mesh.name.to_ascii_lowercase();
-                    name == wanted || part_of(&name) == wanted
-                })
-                .map(|mesh| Located { archive, mesh, source })
-                .collect();
-            (!parts.is_empty()).then_some(parts)
-        });
-        first.ok_or_else(|| Error::Missing { kind: "mesh", name: name.into() })
+        let found = self.meshes.get(&name.to_ascii_lowercase());
+        let found = found.ok_or_else(|| Error::Missing { kind: "mesh", name: name.into() })?;
+        let source = found[0].0;
+        let parts = found.iter().take_while(|part| part.0 == source);
+        let archive = &self.archives[source];
+        Ok(parts.map(|&(_, i)| Located { archive, mesh: &archive.meshes[i], source }).collect())
     }
 
     /// The material of this name in the mesh's own archive, or else the last one loaded.
@@ -179,6 +208,25 @@ impl Library {
         found
             .map(PathBuf::as_path)
             .ok_or_else(|| Error::Missing { kind: "texture", name: name.clone() })
+    }
+
+    pub fn scene(&self, name: &str) -> Result<&Scene> {
+        named("scene", name, self.scenes.iter(), |s| &s.name)
+    }
+
+    /// What stands in a scene. Some of the names that a module declares have no file.
+    pub fn scene_file(&self, name: &str) -> Result<SceneFile> {
+        let path = self.scene_files.get(&name.to_ascii_lowercase());
+        let path = path.ok_or_else(|| Error::Missing { kind: "scene file", name: name.into() })?;
+        SceneFile::parse(&read(path)?).map_err(|e| e.at(path))
+    }
+
+    pub fn prop(&self, name: &str) -> Result<&PropKind> {
+        named("prop", name, self.props.iter(), |p| &p.name)
+    }
+
+    pub fn plant(&self, name: &str) -> Result<&PlantKind> {
+        named("plant", name, self.plants.iter(), |p| &p.name)
     }
 
     pub fn skeleton(&self, name: &str) -> Result<&Skeleton> {

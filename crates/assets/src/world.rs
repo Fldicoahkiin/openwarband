@@ -1,0 +1,316 @@
+//! The tables behind a scene: scenes, props, plants, kinds of ground and skies.
+//!
+//! Columns and flags are those that the public module system describes in `module_scenes.py`,
+//! `header_scene_props.py`, `module_flora_kinds.py`, `module_ground_specs.py` and
+//! `module_skyboxes.py`.
+
+use crate::{
+    Error, Result, format,
+    script::{self, Started, Trigger},
+    tables::Words,
+};
+
+/// A scene as the module declares it. What stands in it is in its own file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scene {
+    pub name: String,
+    pub flags: u32,
+    /// The room itself, for scenes that are one.
+    pub mesh: Option<String>,
+    /// What the ground is generated from, without the 0x.
+    pub terrain: String,
+    /// The hills around a scene under the open sky.
+    pub surroundings: Option<String>,
+}
+
+/// Climate of the region that a scene lies in, by the numbers of `header_terrain_types.py`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Climate {
+    Steppe,
+    Plain,
+    Snow,
+    Desert,
+}
+
+impl Scene {
+    pub fn indoors(&self) -> bool {
+        self.flags & 1 != 0
+    }
+
+    /// The ground comes from the terrain generator.
+    pub fn generated(&self) -> bool {
+        self.flags & 0x100 != 0
+    }
+
+    /// Climate, and whether the region is a forest.
+    ///
+    /// The number of the region is the first of the last 40 digits. That is read off the module's own
+    /// scenes, whose names say what they are.
+    pub fn region(&self) -> Option<(Climate, bool)> {
+        let digits = self.terrain.as_bytes();
+        let at = digits.len().checked_sub(40)?;
+        let region = char::from(digits[at]).to_digit(16)?;
+        let climate = match region {
+            2 | 10 => Climate::Steppe,
+            1 | 3 | 9 | 11 => Climate::Plain,
+            4 | 12 => Climate::Snow,
+            5 | 13 => Climate::Desert,
+            _ => return None,
+        };
+        Some((climate, region > 8))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PropKind {
+    pub name: String,
+    pub flags: u64,
+    pub mesh: Option<String>,
+    pub(crate) triggers: Vec<Trigger>,
+}
+
+impl PropKind {
+    /// Lights and particles that the prop's script adds when a scene starts at this hour.
+    pub fn start(&self, scale: [f32; 3], hour: u32) -> Started {
+        script::start(&self.triggers, scale, hour)
+    }
+
+    /// Barriers, light sources and other things that only the scene editor shows.
+    pub fn invisible(&self) -> bool {
+        self.flags & 0x4000 != 0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlantKind {
+    pub name: String,
+    flags: u64,
+    /// One for each variation.
+    pub meshes: Vec<String>,
+}
+
+impl PlantKind {
+    /// Stands at a right angle to the ground instead of upright.
+    pub fn follows_ground(&self) -> bool {
+        self.flags & 0x4_0000 != 0
+    }
+
+    /// Grows by itself where the player is, and is in no scene file.
+    pub fn is_grass(&self) -> bool {
+        self.flags & 0x8_0000 != 0
+    }
+
+    pub fn needs_green_ground(&self) -> bool {
+        self.flags & 0x10_0000 != 0
+    }
+
+    pub fn is_tree(&self) -> bool {
+        self.flags & 0x40_0000 != 0
+    }
+
+    /// A share without a unit. Kinds of the game range from 0 to 1,500.
+    pub fn density(&self) -> u32 {
+        (self.flags >> 32 & 0xffff) as u32
+    }
+
+    pub fn grows_in(&self, climate: Climate, forest: bool) -> bool {
+        let open = match climate {
+            Climate::Plain => 0x4,
+            Climate::Steppe => 0x8,
+            Climate::Snow => 0x10,
+            Climate::Desert => 0x20,
+        };
+        self.flags & if forest { open << 8 } else { open } != 0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GroundKind {
+    pub name: String,
+    pub material: String,
+    /// Metres that the texture covers.
+    pub size: f32,
+    pub color: Option<[f32; 3]>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sky {
+    pub mesh: String,
+    flags: u32,
+    /// Degrees
+    pub sun_heading: f32,
+    pub sun_altitude: f32,
+    pub sun: [f32; 3],
+    pub hemisphere: [f32; 3],
+    pub ambient: [f32; 3],
+    pub fog_start: f32,
+    /// 0xAARRGGBB
+    pub fog_color: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DayTime {
+    Day,
+    Dawn,
+    Night,
+}
+
+impl Sky {
+    pub fn time(&self) -> DayTime {
+        match self.flags & 3 {
+            0 => DayTime::Day,
+            1 => DayTime::Dawn,
+            _ => DayTime::Night,
+        }
+    }
+
+    /// From 0 for a clear sky to 3.
+    pub fn clouds(&self) -> u32 {
+        self.flags >> 4 & 3
+    }
+
+    /// Meant for pictures with a high dynamic range.
+    pub fn hdr(&self) -> bool {
+        self.flags & 0x2000_0000 != 0
+    }
+}
+
+/// The game writes `none` or `0` where there is nothing.
+fn some(word: &str) -> Option<String> {
+    (!matches!(word, "none" | "0")).then(|| word.to_owned())
+}
+
+fn heading(words: &mut Words, kind: &str) -> Result<usize> {
+    if [words.text()?, words.text()?, words.text()?] != [kind, "version", "1"] {
+        return format(format!("not a version 1 {kind}"));
+    }
+    words.number()
+}
+
+pub(crate) fn scenes(text: &str) -> Result<Vec<Scene>> {
+    let mut words = Words::new(text);
+    let count = heading(&mut words, "scenesfile")?;
+    let scene = |words: &mut Words| {
+        let name = words.text()?.to_owned();
+        words.skip(1)?;
+        let flags = words.number()?;
+        let mesh = some(words.text()?);
+        // Collision mesh, limits for the player, and height of the water.
+        words.skip(6)?;
+        let terrain = words.text()?.trim_start_matches("0x").to_owned();
+        // Scenes that can be reached, and chests.
+        words.names()?;
+        words.names()?;
+        let surroundings = some(words.text()?);
+        Ok(Scene { name, flags, mesh, terrain, surroundings })
+    };
+    (0..count).map(|_| scene(&mut words)).collect()
+}
+
+pub(crate) fn props(text: &str) -> Result<Vec<PropKind>> {
+    let mut words = Words::new(text);
+    let count = heading(&mut words, "scene_propsfile")?;
+    let prop = |words: &mut Words| {
+        let name = words.text()?.to_owned();
+        let flags = words.number()?;
+        words.skip(1)?;
+        let mesh = some(words.text()?);
+        words.skip(1)?;
+        let triggers = (0..words.number::<usize>()?).map(|_| Trigger::parse(words));
+        Ok(PropKind { name, flags, mesh, triggers: triggers.collect::<Result<_>>()? })
+    };
+    (0..count).map(|_| prop(&mut words)).collect()
+}
+
+pub(crate) fn plants(text: &str) -> Result<Vec<PlantKind>> {
+    let mut words = Words::new(text);
+    let count: usize = words.number()?;
+    let plant = |words: &mut Words| {
+        let name = words.text()?.to_owned();
+        let flags: u64 = words.number()?;
+        let tree = flags & 0x40_0000 != 0;
+        let mut meshes = vec![];
+        for _ in 0..words.number::<usize>()? {
+            meshes.push(words.text()?.to_owned());
+            // Collision mesh, and for trees what they once looked like from afar.
+            words.skip(if tree { 3 } else { 1 })?;
+        }
+        if flags & 0x400_0000 != 0 {
+            // How plants of one kind stand together.
+            words.skip(2)?;
+        }
+        Ok(PlantKind { name, flags, meshes })
+    };
+    (0..count).map(|_| plant(&mut words)).collect()
+}
+
+pub(crate) fn grounds(text: &str) -> Result<Vec<GroundKind>> {
+    let kind = |line: &str| {
+        let mut words = Words::new(line);
+        let name = words.text()?.to_owned();
+        let flags: u32 = words.number()?;
+        let material = words.text()?.to_owned();
+        let size: f32 = words.number()?;
+        words.skip(1)?;
+        let mut color = || Ok::<_, Error>([words.number()?, words.number()?, words.number()?]);
+        let color = if flags & 4 != 0 { Some(color()?) } else { None };
+        if !(size.is_finite() && size > 0.0) {
+            return format(format!("{name} has a texture of {size} metres"));
+        }
+        Ok(GroundKind { name, material, size, color })
+    };
+    text.lines().filter(|line| !line.trim().is_empty()).map(kind).collect()
+}
+
+pub(crate) fn skies(text: &str) -> Result<Vec<Sky>> {
+    let mut words = Words::new(text);
+    let count: usize = words.number()?;
+    let color =
+        |words: &mut Words| Ok::<_, Error>([words.number()?, words.number()?, words.number()?]);
+    let sky = |words: &mut Words| {
+        let mesh = words.text()?.to_owned();
+        let flags = words.number()?;
+        let [sun_heading, sun_altitude] = [words.number()?, words.number()?];
+        // Strength of the flare, and effects on the whole picture.
+        words.skip(2)?;
+        Ok(Sky {
+            mesh,
+            flags,
+            sun_heading,
+            sun_altitude,
+            sun: color(words)?,
+            hemisphere: color(words)?,
+            ambient: color(words)?,
+            fog_start: words.number()?,
+            fog_color: words.number()?,
+        })
+    };
+    (0..count).map(|_| sky(&mut words)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_region_is_a_digit_of_the_terrain_code() {
+        let scene = |code: &str| Scene {
+            name: String::new(),
+            flags: 0x100,
+            mesh: None,
+            terrain: code.into(),
+            surroundings: None,
+        };
+        let region = |code| scene(code).region();
+        // Town 1 of the game lies in the steppe and village 1 in the plains.
+        assert_eq!(
+            region("a0001d9300031ccb0000156f000048ba0000361c"),
+            Some((Climate::Steppe, true))
+        );
+        assert_eq!(
+            region("0000000030081763000589620000338e00004f2c00005cfb"),
+            Some((Climate::Plain, false))
+        );
+        assert_eq!(region("0"), None);
+    }
+}

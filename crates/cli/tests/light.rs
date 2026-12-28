@@ -1,5 +1,7 @@
 //! Light, shadows and movement against sources that do not share the renderer's code.
 
+#[path = "support/python.rs"]
+mod python;
 #[path = "support/soldier.rs"]
 mod soldier;
 mod support;
@@ -77,7 +79,7 @@ fn cascades_hold_what_the_camera_sees_and_do_not_crawl() {
             })
         })
         .collect();
-    let answer = support::reference(
+    let answer = python::reference(
         "cascades",
         &json!({
             "distance": settings.distance,
@@ -136,7 +138,7 @@ fn check_shadow(api: Api, name: &str) {
     let path = soldier::folder("shadow").join(name);
     picture.save(&path).unwrap();
     assert_eq!(renderer.messages(), [""; 0]);
-    let answer = support::reference(
+    let answer = python::reference(
         "shadow",
         &json!({
             "size": scene.size,
@@ -209,7 +211,7 @@ fn motion_is_that_of_the_figure_between_two_moments() {
             "progress": f64::from(time) / 0.8,
         })
     };
-    let answer = support::reference(
+    let answer = python::reference(
         "motion",
         &json!({
             "size": second.size,
@@ -246,7 +248,7 @@ fn converted_materials_send_back_as_much_light_as_the_originals() {
             })
         })
         .collect();
-    let answer = support::reference("materials", &json!(request));
+    let answer = python::reference("materials", &json!(request));
     println!("{answer}");
     assert!(answer["count"].as_u64().unwrap() > 100);
     assert!(answer["energy"].as_f64().unwrap() < 0.03);
@@ -335,7 +337,7 @@ fn highlights_differ(api: Api) -> f64 {
         })
         .collect();
     let expected: Vec<f64> =
-        serde_json::from_value(support::reference("highlight", &json!(request))).unwrap();
+        serde_json::from_value(python::reference("highlight", &json!(request))).unwrap();
     let seen = lit(api, &surfaces);
     println!("{expected:.4?}\n{seen:.4?}");
     let differences = seen.iter().zip(&expected).map(|(a, b)| (f64::from(*a) / b - 1.0).abs());

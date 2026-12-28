@@ -7,27 +7,27 @@
 use crate::{Error, Result, format};
 use std::str::{FromStr, SplitWhitespace};
 
-struct Words<'a>(SplitWhitespace<'a>);
+pub(crate) struct Words<'a>(SplitWhitespace<'a>);
 
 impl<'a> Words<'a> {
-    fn new(text: &'a str) -> Self {
+    pub fn new(text: &'a str) -> Self {
         Self(text.split_whitespace())
     }
 
-    fn text(&mut self) -> Result<&'a str> {
+    pub fn text(&mut self) -> Result<&'a str> {
         self.0.next().map_or_else(|| format("table ends early"), Ok)
     }
 
-    fn number<T: FromStr>(&mut self) -> Result<T> {
+    pub fn number<T: FromStr>(&mut self) -> Result<T> {
         let word = self.text()?;
         word.parse().or_else(|_| format(format!("{word} is not the expected number")))
     }
 
-    fn skip(&mut self, count: usize) -> Result<()> {
+    pub fn skip(&mut self, count: usize) -> Result<()> {
         (0..count).try_for_each(|_| self.text().map(drop))
     }
 
-    fn names(&mut self) -> Result<Vec<String>> {
+    pub fn names(&mut self) -> Result<Vec<String>> {
         let count: usize = self.number()?;
         (0..count).map(|_| self.text().map(str::to_owned)).collect()
     }

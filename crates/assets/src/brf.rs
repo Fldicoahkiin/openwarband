@@ -85,9 +85,9 @@ pub struct Archive {
 pub(crate) struct Reader<'a>(pub &'a [u8]);
 
 impl<'a> Reader<'a> {
-    fn take(&mut self, length: usize) -> Result<&'a [u8]> {
+    pub fn take(&mut self, length: usize) -> Result<&'a [u8]> {
         let Some((head, tail)) = self.0.split_at_checked(length) else {
-            return format("BRF record is cut off");
+            return format("the file is cut off");
         };
         self.0 = tail;
         Ok(head)
@@ -99,11 +99,11 @@ impl<'a> Reader<'a> {
     }
 
     /// A count, followed by that many entries.
-    fn table<const WIDTH: usize>(&mut self) -> Result<&'a [[u8; WIDTH]]> {
+    pub fn table<const WIDTH: usize>(&mut self) -> Result<&'a [[u8; WIDTH]]> {
         let count = self.word()? as usize;
         match count.checked_mul(WIDTH) {
             Some(length) => Ok(self.take(length)?.as_chunks().0),
-            None => format("BRF table is too long"),
+            None => format("a table is too long"),
         }
     }
 
@@ -112,7 +112,7 @@ impl<'a> Reader<'a> {
         let count = self.word()? as usize;
         match count.checked_mul(stride) {
             Some(length) => self.take(length),
-            None => format("BRF table is too long"),
+            None => format("a table is too long"),
         }
     }
 
@@ -123,7 +123,7 @@ impl<'a> Reader<'a> {
     pub fn text(&mut self) -> Result<String> {
         let length = self.word()? as usize;
         if length > 4096 {
-            return format("BRF name is too long");
+            return format("a name is too long");
         }
         let bytes = self.take(length)?;
         let text = match std::str::from_utf8(bytes) {

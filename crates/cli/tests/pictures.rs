@@ -1,5 +1,7 @@
 //! The two backends against each other, and both against an outline worked out in Python.
 
+#[path = "support/python.rs"]
+mod python;
 #[path = "support/soldier.rs"]
 mod soldier;
 mod support;
@@ -156,7 +158,7 @@ fn the_soldier_has_the_outline_of_the_reference() {
     for (picture, path) in draw_both(&scene, 16).iter().zip(&paths) {
         picture.save(path).unwrap();
     }
-    let answer = support::reference(
+    let answer = python::reference(
         "outline",
         &json!({
             "size": scene.size,

@@ -1,5 +1,7 @@
 //! Joint matrices against sources that do not share the renderer's code.
 
+#[path = "support/python.rs"]
+mod python;
 mod support;
 
 use glam::{Mat3, Vec3};
@@ -38,7 +40,7 @@ fn joints_match_the_reference() {
             json!({ "action": action, "variant": variant, "progress": f64::from(*progress) })
         })
         .collect();
-    let expected = support::reference("joints", &json!(requests));
+    let expected = python::reference("joints", &json!(requests));
     let mut worst = 0f64;
     for ((action, variant, progress), expected) in POSES.iter().zip(expected.as_array().unwrap()) {
         let pose = pose(&library, action, *variant, *progress);
