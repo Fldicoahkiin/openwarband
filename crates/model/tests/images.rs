@@ -214,6 +214,8 @@ struct Ktx2 {
     faces: u32,
     byte: u8,
     window: Option<u8>,
+    /// How many times as much a level has as its size makes of it.
+    grows: usize,
     /// What a level says to have, of what it has.
     says: fn(u64) -> u64,
 }
@@ -227,8 +229,19 @@ const UASTC: Ktx2 = Ktx2 {
     faces: 1,
     byte: 0,
     window: None,
+    grows: 1,
     says: |n| n,
 };
+
+/// Not every byte, repeated, is a block of UASTC. This one is.
+fn byte_of_a_block() -> u8 {
+    let read = |byte: &u8| {
+        let bytes = Ktx2 { side: 4, byte: *byte, ..UASTC }.bytes();
+        let image = Image { name: String::new(), data: ImageData::Encoded(bytes.into()) };
+        image.decode(false).is_ok()
+    };
+    (0..=255).find(read).expect("a byte that makes a block")
+}
 
 impl Ktx2 {
     /// With every smaller level.
@@ -248,8 +261,9 @@ impl Ktx2 {
                 0 => side.div_ceil(4).pow(2) * 16,
                 _ => side * side * 4,
             };
-            let packed = zstandard(self.byte, whole as usize, self.window);
-            let says = (self.says)(u64::from(whole));
+            let whole = whole as usize * self.grows;
+            let packed = zstandard(self.byte, whole, self.window);
+            let says = (self.says)(whole as u64);
             out.extend([place, packed.len() as u64, says].map(u64::to_le_bytes).concat());
             place += packed.len() as u64;
             data.extend(packed);
@@ -344,13 +358,7 @@ fn no_kind_of_image_takes_more_than_the_allowance() {
     let read: HashSet<_> = ImageFormat::all().filter(ImageFormat::reading_enabled).collect();
     assert_eq!(read, covered.into_inner());
 
-    // Not every byte is a block. Find one that is.
-    let byte = (0..=255).find(|byte| {
-        let bytes = Ktx2 { side: 4, byte: *byte, ..UASTC }.bytes();
-        let image = Image { name: String::new(), data: ImageData::Encoded(bytes.into()) };
-        image.decode(false).is_ok()
-    });
-    let byte = byte.expect("a byte that makes a block");
+    let byte = byte_of_a_block();
     image_of("KTX2, Basis Universal, all levels", SIDE, &Ktx2 { byte, ..UASTC }.bytes());
     image_of("KTX2, RGBA, all levels", SIDE, &Ktx2 { format: 37, ..UASTC }.bytes());
 }
@@ -365,6 +373,9 @@ fn what_a_file_says_twice_has_to_be_the_same() {
     image_of("KTX2, 16 x 16", 16, &small.bytes());
     refused("KTX2, long levels", 16, &Ktx2 { says: |n| n * 1000, ..small }.bytes());
     refused("KTX2, long levels", 16, &Ktx2 { says: |n| n << 24, side: 16, ..UASTC }.bytes());
+    // 512 MB in 16 KB.
+    let long = Ktx2 { grows: 2 << 20, side: 16, byte: byte_of_a_block(), ..UASTC };
+    refused("KTX2, long levels that are there", 16, &long.bytes());
     refused("KTX2, layers", 16, &Ktx2 { layers: 2000, ..small }.bytes());
     refused("KTX2, faces", 16, &Ktx2 { faces: 6, ..small }.bytes());
     refused("KTX2, short levels", 16, &Ktx2 { says: |n| n / 2, ..small }.bytes());
