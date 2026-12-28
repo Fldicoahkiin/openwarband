@@ -149,6 +149,7 @@ on_each_backend! {
     a_mask_says_how_much_covers_a_surface
     textures_can_be_brighter_than_white
     normal_maps_can_have_two_channels
+    normals_stay_upright_on_what_is_stretched
     a_white_sky_lights_a_surface_evenly
     the_sky_map_has_its_middle_ahead_and_its_right_half_to_the_right
     corners_receive_less_ambient_light
@@ -394,6 +395,40 @@ fn quarters(bench: &mut Bench, colors: [[u8; 4]; 4]) -> TextureId {
         levels: &[&texels],
     };
     bench.renderer.create_texture(source, TextureUse::Color).unwrap()
+}
+
+/// A square that leans back by 45 degrees, twice as deep and mirrored, under light from the eye.
+fn normals_stay_upright_on_what_is_stretched(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let half = 0.5f32.sqrt();
+    let leaning = square(0.0, 0.0).map(|v| {
+        let [x, _, z] = v.position;
+        Vertex { position: [x, z, z], normal: [0.0, -half, half], ..v }
+    });
+    let mesh = bench.mesh(&leaning, false);
+    let mut draw = bench.draw(mesh, &Material { two_sided: true, ..Default::default() });
+    let lights = [Light {
+        kind: LightKind::Directional,
+        place: [0.0, -1.0, 0.0],
+        color: [std::f32::consts::PI; 3],
+        range: 0.0,
+        casts_shadow: false,
+    }];
+    let mut seen = |depth: f32, across: f32| {
+        // Around the middle of the quarter that `radiance` looks at.
+        draw.transform = Affine([
+            [across, 0.0, 0.0, 0.5 - across * 0.5],
+            [0.0, depth, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ]);
+        let draws = [draw];
+        let black = Frame { sky: [0.0; 3], ground: [0.0; 3], ..frame(&draws) };
+        bench.radiance(&Frame { lights: &lights, ..black })[0]
+    };
+    // A slope of two in depth for one in height has its normal at 1 / sqrt(5) towards the eye.
+    let seen = [seen(1.0, 1.0), seen(2.0, 1.0), seen(2.0, -1.0)];
+    let wanted = [half, 0.2f32.sqrt(), 0.2f32.sqrt()];
+    assert!(seen.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.002), "{seen:?}");
 }
 
 fn a_white_sky_lights_a_surface_evenly(api: Api) {

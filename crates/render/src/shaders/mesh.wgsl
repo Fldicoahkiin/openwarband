@@ -68,6 +68,16 @@ fn direction(m: Affine, d: vec3f) -> vec3f {
     return vec3f(dot(m.x.xyz, d), dot(m.y.xyz, d), dot(m.z.xyz, d));
 }
 
+// Where a normal points after a transform. What stretches a surface tilts its normal the other way,
+// so this takes the cofactors, which also keep it on its side of a mirrored surface.
+fn upright(m: Affine, normal: vec3f) -> vec3f {
+    let x = cross(m.y.xyz, m.z.xyz);
+    let y = cross(m.z.xyz, m.x.xyz);
+    let z = cross(m.x.xyz, m.y.xyz);
+    let side = select(1.0, -1.0, dot(m.x.xyz, x) < 0.0);
+    return vec3f(dot(x, normal), dot(y, normal), dot(z, normal)) * side;
+}
+
 fn weighted(a: Affine, b: Affine, c: Affine, d: Affine, weight: vec4f) -> Affine {
     return Affine(
         a.x * weight.x + b.x * weight.y + c.x * weight.z + d.x * weight.w,

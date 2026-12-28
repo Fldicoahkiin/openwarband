@@ -120,7 +120,7 @@ fn linear(c: vec3f) -> vec3f {
     return Varying(
         frame.view_projection * vec4f(world, 1.0),
         world,
-        direction(instance.place, normal),
+        upright(instance.place, normal),
         vec4f(direction(instance.place, tangent), v.tangent.w),
         v.uv + instance.uv_offset,
         vec4f(linear(v.color.rgb), v.color.a) * instance.color,
