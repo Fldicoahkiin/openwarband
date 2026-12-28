@@ -1,0 +1,14 @@
+[package]
+name = "wse3-edit"
+description = "Changes scenes by commands that can be taken back, and finds what is wrong with them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+wse3-assets.workspace = true
+wse3-stage.workspace = true
+wse3-words.workspace = true

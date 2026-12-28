@@ -18,7 +18,7 @@ pub(crate) const MOST_LAYERS: usize = 32;
 /// Bytes of an object in the oldest version, which has the shortest ones.
 pub(crate) const SHORTEST_OBJECT: usize = 68;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ObjectKind {
     Prop,
     Entry,

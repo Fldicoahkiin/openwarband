@@ -4622,6 +4622,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wse3-edit"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.4",
+ "wse3-assets",
+ "wse3-stage",
+ "wse3-words",
+]
+
+[[package]]
 name = "wse3-effects"
 version = "0.1.0"
 dependencies = [
