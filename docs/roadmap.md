@@ -1,0 +1,93 @@
+# Roadmap
+
+[README](../README.md) · [Design](design.md) · **Roadmap** · [Provenance](provenance.md) · [中文](zh-CN/roadmap.md)
+
+WSE3 is an open engine that runs modules of Mount & Blade: Warband. It reads the player's own game files and draws them with a modern renderer, and plugins and AI use it through the same public interface. It targets Windows, Linux and macOS.
+
+- [Layers](#layers)
+- [One list of functions](#registry)
+- [What comes over from existing projects](#existing)
+- [Order](#order)
+- [What vehicle physics needs from the engine](#physics)
+- [Where rules and numbers come from](#rules)
+
+<a id="layers"></a>
+## Layers
+
+```text
+Programs   game · headless
+Plugins    Lua · dynamic libraries with a C interface
+Interface  one list that generates Lua functions, the C header, MCP tools and the reference
+Engine     scenes · battle · campaign · user interface · sound · module scripts
+Base       rendering · game files · collision queries
+```
+
+A layer uses only the ones below it. The renderer does not know about Warband, and plugins see nothing below the interface.
+
+The simulation advances in fixed steps, random numbers have a seed, and input is data. The same start and the same input give the same result. Tests, replays and AI all rely on that.
+
+<a id="registry"></a>
+## One list of functions
+
+Every public function and event of the engine is declared once: its name, the types of its parameters and results, a description, whether it changes the game, and whether the player has to allow it. Everything else is generated from that list.
+
+| Approach | Result |
+|---|---|
+| **One list, generated bindings** | Lua, C, MCP and the documentation always agree. A new function appears everywhere |
+| Bindings written by hand for each language | The three drift apart, and the documentation goes stale first |
+| Direct access to objects inside the engine | The quickest way to open it, but every internal change breaks plugins |
+
+A public function never changes its meaning. A different meaning gets a new name.
+
+<a id="existing"></a>
+## What comes over from existing projects
+
+| What exists | Where it is | In WSE3 |
+|---|---|---|
+| Plugin manifest, dependencies and order, shared hooks, settings, data that follows the save, reloading | `loader/` in [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader) | The same Lua code. Plugins that use only the [documented interface](https://github.com/Fldicoahkiin/warband-plugin-loader/blob/main/docs/writing-plugins.md) run unchanged |
+| `creatures`: creatures and mounts with their own skeletons, paired actions, facial expressions | The same repository, Lua | The format of the cards and the behavior stay. The engine plays any skeleton itself, so actions are no longer replaced |
+| `machines`: machines whose parts have collision | The same repository, Lua | As above |
+| `prop_rigs`, `limits`: skeletons for scene props, more bones | The same repository, DLLs for WSE2 | Part of the engine, no plugin needed |
+| `bridge`: MCP tools | The same repository, Lua and a DLL | The tools keep their names and behavior, and more come from the list of functions |
+| `engine`: the inside of the engine by name | The same repository, a DLL for WSE2 | Replaced by the list of functions |
+| Import of GLB, FBX and SMD | [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio) | The editor keeps writing BRF for the engine to read. The engine also reads GLB directly |
+| Charge damage formula | [warband-charge-formula](https://github.com/Fldicoahkiin/warband-charge-formula) | Rewritten as a Lua plugin |
+| Rigid body physics for vehicles | [warband-vehicle-physics](https://github.com/Fldicoahkiin/warband-vehicle-physics) | A plugin, moved last, see [below](#physics) |
+
+The loader and its plugins for WSE2 stay maintained and get fixes. New features go into WSE3.
+
+<a id="order"></a>
+## Order
+
+Every step ends at something that can be checked, and the next one starts after that.
+
+| | Step | Done when |
+|---|---|---|
+| 1 | Rendering | A scene of the original with a thousand soldiers looks the same in Vulkan and Direct3D 11, and has been compared with the original from the same place |
+| 2 | Scenes | Terrain, props, collision and camera. Every scene of the original can be entered, and the ground is as high as in the original |
+| 3 | Scripts, interface, plugins, MCP | Module scripts run. The example plugins of the loader run. An AI walks through a scene over MCP and reads what is around it |
+| 4 | Battle | A custom battle plays from start to finish. Damage, speeds and reach match measurements of the original |
+| 5 | Campaign | An AI plays a whole game alone: character, quests, trade, recruiting, sieges, becoming a lord, with a save and a load on the way |
+| 6 | Other modules | Prophesy of Pendor and Viking Conquest get through the same game |
+| 7 | Speed | Large battles take less time per frame than in WSE2 on the same machine |
+| 8 | Vehicle physics | The plugin passes all of its own verification scenes with the same numbers as in WSE2 |
+
+MCP is there from step 3, and from then on an AI plays through every step to check it. Multiplayer is not in this table.
+
+<a id="physics"></a>
+## What vehicle physics needs from the engine
+
+Vehicle physics does all of its computing in a dynamic library that exchanges data through a C interface and never touches the game's memory. The core can move as it is, and only the layer that connects it to the game is replaced. By steps 2 to 4 the list of functions has to contain what it uses:
+
+- A call into the plugin before and after every simulation step, with the length of the step.
+- The triangles of the ground and the buildings in an area.
+- Creating, moving and removing props, with position and rotation set by the plugin in every step.
+- Position, speed and collision shape of people and horses, and a way to hurt them and knock them down.
+- Props that stop people and horses, and that people can stand on while they move.
+- Taking over keys from the player and controlling the camera.
+- Playing sounds and particles, and drawing lines for debugging.
+
+<a id="rules"></a>
+## Where rules and numbers come from
+
+What is in the files is read from the files. What is not, such as damage, movement speeds and the generation of terrain, is measured in the running original. The method and the data go into the repository, followed by a rule that fits them and a note of its error. [Provenance](provenance.md) says what may be used.

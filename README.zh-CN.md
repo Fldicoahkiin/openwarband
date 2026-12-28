@@ -35,6 +35,7 @@ let target = renderer.create_target(&TargetDesc { size, format: TargetFormat::Bg
 renderer.render(target, &frame)?;
 ```
 
+[路线图](docs/zh-CN/roadmap.md)写着 WSE3 要做成什么、按什么顺序做。
 [设计文档](docs/zh-CN/design.md)说明一帧要给哪些数据、坐标约定、怎样加新效果和新后端，以及每一部分为什么这样选。
 
 ## 测试

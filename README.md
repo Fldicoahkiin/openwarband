@@ -41,6 +41,7 @@ let target = renderer.create_target(&TargetDesc { size, format: TargetFormat::Bg
 renderer.render(target, &frame)?;
 ```
 
+[Roadmap](docs/roadmap.md) shows where WSE3 is going and in what order.
 [Design](docs/design.md) explains what a frame contains, the conventions, how to add an effect or a
 backend, and why the parts were chosen.
 
