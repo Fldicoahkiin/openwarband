@@ -6,38 +6,6 @@ mod support;
 use support::{difference, files, folder, gltf::posed, open, reference, rows};
 use wse3_model::{Model, Rig};
 
-/// Position, normal and texture coordinates of each vertex.
-fn vertices(model: &Model, placement: usize, solved: &wse3_model::Solved) -> Vec<[f32; 8]> {
-    let mesh = &model.meshes[model.placements[placement].mesh];
-    let out = model.deform(placement, solved);
-    (0..mesh.positions.len())
-        .map(|v| {
-            let ([x, y, z], [i, j, k]) = (out.positions[v].to_array(), out.normals[v].to_array());
-            let [s, t] = out.uvs[0][v];
-            [x, y, z, i, j, k, s, t]
-        })
-        .collect()
-}
-
-/// How many rows of a list are not in the other, which is sorted by its first number.
-fn missing(rows: &[[f32; 8]], sorted: &[[f32; 8]]) -> usize {
-    let near = |a: &[f32; 8], b: &[f32; 8]| {
-        a.iter()
-            .zip(b)
-            .zip([1e-5, 1e-5, 1e-5, 2e-3, 2e-3, 2e-3, 1e-5, 1e-5])
-            .all(|((a, b), by)| (a - b).abs() < by)
-    };
-    rows.iter()
-        .filter(|row| {
-            let from = sorted.partition_point(|other| other[0] < row[0] - 1e-5);
-            !sorted[from..]
-                .iter()
-                .take_while(|other| other[0] < row[0] + 1e-5)
-                .any(|o| near(row, o))
-        })
-        .count()
-}
-
 #[test]
 #[ignore = "needs WSE3_MODELS and Python with numpy"]
 fn nodes_and_vertices_are_where_the_file_puts_them() {
@@ -92,10 +60,10 @@ fn nodes_and_vertices_are_where_the_file_puts_them() {
                 rows.sort_by(|a, b| a[0].total_cmp(&b[0]));
                 rows
             };
-            let ours = sort(vertices(&model, placement, &solved));
+            let ours = sort(support::vertices(&model, placement, &solved));
             let (theirs, _) = answer.numbers(&mesh[2]).as_chunks::<8>();
             let theirs = sort(theirs.to_vec());
-            let apart = [missing(&ours, &theirs), missing(&theirs, &ours)];
+            let apart = [support::missing(&ours, &theirs), support::missing(&theirs, &ours)];
             println!(
                 "    {label}: {} vertices of {}, {apart:?} not in the other",
                 ours.len(),

@@ -303,4 +303,5 @@ def main():
     sys.stdout.buffer.write(json.dumps(answer).encode() + b"\n" + b"".join(out))
 
 
-main()
+if __name__ == "__main__":
+    main()

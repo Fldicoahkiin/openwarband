@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use wse3_model::{Model, Readers};
+use wse3_model::{Model, Readers, Solved};
 
 pub fn folder(variable: &str) -> PathBuf {
     std::env::var_os(variable)
@@ -19,6 +19,27 @@ pub fn folder(variable: &str) -> PathBuf {
 
 pub fn model(name: &str) -> PathBuf {
     folder("WSE3_MODELS").join(name)
+}
+
+/// An empty folder that is gone after the test.
+pub struct Scratch(pub PathBuf);
+
+impl Scratch {
+    pub fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("wse3-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    pub fn text(&self) -> &str {
+        self.0.to_str().unwrap()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// Files of a folder with one of the extensions, in order.
@@ -55,6 +76,10 @@ pub struct Answer {
 }
 
 impl Answer {
+    pub fn all(&self) -> &[f32] {
+        &self.numbers
+    }
+
     /// The numbers that the JSON part names by where they start and how many they are.
     pub fn numbers(&self, place: &Value) -> &[f32] {
         let at = |n: usize| place[n].as_u64().unwrap() as usize;
@@ -124,4 +149,36 @@ pub fn without_ik(vmd: &[u8]) -> Vec<u8> {
         out.push(0);
     }
     out
+}
+
+/// Position, normal and texture coordinates of each vertex.
+pub fn vertices(model: &Model, placement: usize, solved: &Solved) -> Vec<[f32; 8]> {
+    let mesh = &model.meshes[model.placements[placement].mesh];
+    let out = model.deform(placement, solved);
+    (0..mesh.positions.len())
+        .map(|v| {
+            let ([x, y, z], [i, j, k]) = (out.positions[v].to_array(), out.normals[v].to_array());
+            let [s, t] = out.uvs.first().map_or([0.0, 1.0], |uvs| uvs[v]);
+            [x, y, z, i, j, k, s, t]
+        })
+        .collect()
+}
+
+/// How many rows of a list are not in the other, which is sorted by its first number.
+pub fn missing(rows: &[[f32; 8]], sorted: &[[f32; 8]]) -> usize {
+    let near = |a: &[f32; 8], b: &[f32; 8]| {
+        a.iter()
+            .zip(b)
+            .zip([1e-5, 1e-5, 1e-5, 2e-3, 2e-3, 2e-3, 1e-5, 1e-5])
+            .all(|((a, b), by)| (a - b).abs() < by)
+    };
+    rows.iter()
+        .filter(|row| {
+            let from = sorted.partition_point(|other| other[0] < row[0] - 1e-5);
+            !sorted[from..]
+                .iter()
+                .take_while(|other| other[0] < row[0] + 1e-5)
+                .any(|o| near(row, o))
+        })
+        .count()
 }

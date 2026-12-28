@@ -43,6 +43,14 @@ impl Space {
         Some(Self { from, scale, hand })
     }
 
+    /// As [`Self::new`] for a right-handed file, where the right side follows from the other two.
+    pub fn facing(front: (usize, f32), up: (usize, f32), scale: f32) -> Option<Self> {
+        let right = [0, 1, 2].into_iter().find(|axis| *axis != front.0 && *axis != up.0)?;
+        let row = |(axis, sign): (usize, f32)| Vec3::AXES[axis] * sign;
+        let sign = row(front).cross(row(up))[right];
+        Self::new((right, sign), front, up, scale)
+    }
+
     pub fn with_scale(self, scale: f32) -> Self {
         Self { scale, ..self }
     }
@@ -197,6 +205,13 @@ mod tests {
             let point = Vec3::new(1.0, 2.0, 3.0);
             assert!((back.point(space.point(point)) - point).length() < 1e-5);
         }
+    }
+
+    #[test]
+    fn the_right_side_follows_from_front_and_up() {
+        assert_eq!(Space::facing((2, 1.0), (1, 1.0), 1.0), Some(Space::GLTF));
+        assert_eq!(Space::facing((1, 1.0), (2, 1.0), 1.0), Some(Space::ENGINE));
+        assert!(!Space::facing((1, -1.0), (2, 1.0), 1.0).unwrap().mirrors());
     }
 
     #[test]

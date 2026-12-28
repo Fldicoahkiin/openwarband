@@ -1054,3 +1054,94 @@ a: 2
     let links = "C: \"OO\",1,0\nC: \"OO\",3,2\nC: \"OO\",4,3\nC: \"OP\",4,1, \"Lcl Rotation\"\nC: \"OP\",5,4, \"d|X\"\n";
     refused("a motion of a thousand days", &fbx(turning, links), &NoFiles);
 }
+
+#[test]
+fn any_list_of_a_bvh_file_can_be_long() {
+    const WHOLE: usize = 990_000;
+    const HALF: usize = 480_000;
+    let motion = "MOTION\nFrames: 1\nFrame Time: 0.1\n0\n";
+    let frames = |count: usize| format!("MOTION\nFrames: {count}\nFrame Time: 0.1\n");
+    let joint = "JOINT a\n{\nOFFSET 0 1 0\nCHANNELS 1 Xrotation\n}\n";
+    let root = "HIERARCHY\nROOT r\n{\nOFFSET 0 0 0\n";
+    let (wide, _) = repeat(WHOLE, |_| joint.into());
+    bounded("joints", format!("{root}{wide}}}\n{motion}").as_bytes(), &NoFiles);
+    let deep = |size: usize| repeat(size, |_| joint.trim_end_matches("}\n").into());
+    let (nested, count) = deep(WHOLE);
+    let close = "}\n".repeat(count + 1);
+    bounded("joints in joints", format!("{root}{nested}{close}{motion}").as_bytes(), &NoFiles);
+    let (ends, _) = repeat(WHOLE, |_| "End Site\n{\nOFFSET 0 1 0\n}\n".into());
+    bounded("ends", format!("{root}{ends}}}\n{motion}").as_bytes(), &NoFiles);
+    let (offsets, _) = repeat(WHOLE, |_| "OFFSET 0 1 0\n".into());
+    bounded("offsets", format!("{root}{offsets}}}\n{motion}").as_bytes(), &NoFiles);
+    let one = format!("{root}CHANNELS 1 Xrotation\n}}\n");
+    let (numbers, count) = repeat(WHOLE, |_| "0 ".into());
+    bounded("frames", format!("{one}{}{numbers}", frames(count)).as_bytes(), &NoFiles);
+    let more = usize::MAX;
+    bounded(
+        "frames that are not there",
+        format!("{one}{}{numbers}", frames(more)).as_bytes(),
+        &NoFiles,
+    );
+    let none = format!("{root}}}\n{}{numbers}", frames(more));
+    bounded("frames of nothing", none.as_bytes(), &NoFiles);
+    let channels = format!("{root}CHANNELS {more} Xrotation\n}}\n{motion}");
+    bounded("channels that are not there", channels.as_bytes(), &NoFiles);
+    for (name, (joints, count), close) in [
+        ("many joints with many frames", repeat(HALF, |_| joint.into()), 1),
+        ("deep joints with many frames", deep(HALF), 0),
+    ] {
+        let close = "}\n".repeat(if close == 1 { 1 } else { count + 1 });
+        let (numbers, values) = repeat(HALF, |_| "9 ".into());
+        let file = format!("{root}{joints}{close}{}{numbers}", frames(values / count));
+        bounded(name, file.as_bytes(), &NoFiles);
+    }
+}
+
+#[test]
+fn any_list_of_an_smd_file_can_be_long() {
+    const WHOLE: usize = 990_000;
+    const HALF: usize = 480_000;
+    let start = "version 1\nnodes\n0 \"a\" -1\nend\n";
+    let part = |name: &str, lines: &str| format!("{name}\n{lines}end\n");
+    let still = part("skeleton", "time 0\n0 0 0 0 0 0 0\n");
+    let place = |n: usize| format!("{n} 0 1 0 0 0 0\n");
+    let case = |name: &str, file: String| bounded(name, file.as_bytes(), &NoFiles);
+    let bones = |size: usize, parent: &dyn Fn(usize) -> i64| {
+        let (nodes, count) = repeat(size, |n| format!("{n} \"\" {}\n", parent(n)));
+        (format!("version 1\n{}", part("nodes", &nodes)), count)
+    };
+    case("bones", bones(WHOLE, &|_| -1).0);
+    case("bones on bones", bones(WHOLE, &|n| n as i64 - 1).0);
+    case("bones in a ring", bones(WHOLE, &|n| if n == 0 { 9 } else { n as i64 - 1 }).0);
+    let (times, _) = repeat(WHOLE, |n| format!("time {n}\n"));
+    case("times", format!("{start}{}", part("skeleton", &times)));
+    let (keys, _) = repeat(WHOLE, |n| format!("time {n}\n{}", place(0)));
+    case("keys", format!("{start}{}", part("skeleton", &keys)));
+    let (keys, _) = repeat(WHOLE, |_| place(0));
+    case("keys at one time", format!("{start}{}", part("skeleton", &keys)));
+    let (parts, _) = repeat(WHOLE, |_| "skeleton\nend\n".into());
+    case("parts", format!("{start}{parts}"));
+    let corner = "0 0 0 0 0 0 1 0 0\n";
+    let (faces, _) = repeat(WHOLE, |_| format!("m\n{}", corner.repeat(3)));
+    case("triangles", format!("{start}{still}{}", part("triangles", &faces)));
+    let (faces, _) = repeat(WHOLE, |n| format!("{n}\n{}", corner.repeat(3)));
+    case("materials", format!("{start}{still}{}", part("triangles", &faces)));
+    let (faces, _) = repeat(WHOLE, |n| format!("{n}.png\n{}", corner.repeat(3)));
+    case("images", format!("{start}{still}{}", part("triangles", &faces)));
+    let (links, count) = repeat(WHOLE, |_| "0 1 ".into());
+    let face = format!("m\n0 0 0 0 0 0 1 0 0 {count} {links}\n{}", corner.repeat(2));
+    case("links of a vertex", format!("{start}{still}{}", part("triangles", &face)));
+    let face = format!("m\n0 0 0 0 0 0 1 0 0 {} 0 1\n", i64::MAX);
+    case("links that are not there", format!("{start}{still}{}", part("triangles", &face)));
+
+    let (nodes, count) = bones(HALF, &|n| n as i64 - 1);
+    let (links, linked) = repeat(HALF, |n| format!("{} 1 ", n * 7 % count));
+    let face = format!("m\n0 0 0 0 0 0 1 0 0 {linked} {links}\n{}", corner.repeat(2));
+    case("a vertex that follows many bones", format!("{nodes}{}", part("triangles", &face)));
+    let (places, _) = repeat(HALF, |n| if n < count { place(n) } else { String::new() });
+    let file = format!(
+        "{nodes}{}",
+        part("skeleton", &format!("time 0\n{places}time 60000\n{}", place(0)))
+    );
+    case("a deep skeleton that moves", file);
+}
