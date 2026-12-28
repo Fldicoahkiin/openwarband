@@ -1,0 +1,11 @@
+[package]
+name = "wse3-words"
+description = "Texts for people, in English and in Chinese"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+sys-locale = "0.3"
