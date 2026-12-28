@@ -19,6 +19,7 @@ use crate::{
         whole_screen,
     },
     shader::Shader,
+    strokes::{Stroke, Strokes},
 };
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
@@ -260,6 +261,7 @@ pub struct Renderer {
     buffers: FrameBuffers,
     groups: Groups,
     culling: Culling,
+    strokes: Strokes,
     // Kept between frames for their memory.
     sorted: Vec<(SortKey, u32)>,
     instances: Vec<Instance>,
@@ -480,6 +482,7 @@ impl Renderer {
         let scene = ScenePipelines::new(device.as_mut())?;
         let screen = ScreenPipelines::new(device.as_mut())?;
         let culling = Culling::new(device.as_mut())?;
+        let strokes = Strokes::new(device.as_mut())?;
         let white = device.create_texture(&TextureDesc {
             size: [1, 1],
             layers: None,
@@ -509,6 +512,7 @@ impl Renderer {
             buffers,
             groups: Groups::default(),
             culling,
+            strokes,
             sorted: vec![],
             instances: vec![],
             places_before: vec![],
@@ -873,7 +877,18 @@ impl Renderer {
 
     /// Submits one image. The GPU may still be drawing when this returns.
     pub fn render(&mut self, id: TargetId, frame: &Frame) -> Result<Report> {
+        self.render_with_strokes(id, frame, &[])
+    }
+
+    /// The same, with strokes over the scene. They are drawn in their order.
+    pub fn render_with_strokes(
+        &mut self,
+        id: TargetId,
+        frame: &Frame,
+        strokes: &[Stroke],
+    ) -> Result<Report> {
         let start = Instant::now();
+        self.strokes.collect(strokes)?;
         let target = self.targets.get(id.0).ok_or_else(|| missing("target", id.0))?;
         let (size, view_before) = (target.size, target.view);
         let route = Route::new(frame);
@@ -923,7 +938,8 @@ impl Renderer {
 
         let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
         let device = self.device.as_mut();
-        target.finish(device, &self.screen, frame, route, transparent, &mut self.steps)?;
+        let over = (transparent, &mut self.strokes);
+        target.finish(device, &self.screen, frame, route, over, &mut self.steps)?;
         target.view = Some(steady);
         let work = self.steps.work();
         let culled = !self.culling.is_empty();

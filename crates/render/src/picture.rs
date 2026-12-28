@@ -8,6 +8,7 @@ use crate::{
         Pass, Pipeline, PipelineDesc, Resource, Sampler, Texture, TextureDesc, Work,
     },
     shader::Shader,
+    strokes::Strokes,
 };
 use glam::{Mat4, Vec3};
 use std::ops::Range;
@@ -344,19 +345,19 @@ impl Target {
     }
 
     /// Adds the passes that follow the scene. `transparent` are draws for a pass of their own,
-    /// if the scene pass has not taken them.
+    /// if the scene pass has not taken them. Strokes go over them.
     pub fn finish(
         &mut self,
         device: &mut dyn Device,
         pipelines: &ScreenPipelines,
         frame: &Frame,
         route: Route,
-        transparent: Range<usize>,
+        (transparent, strokes): (Range<usize>, &mut Strokes),
         steps: &mut Steps,
     ) -> Result<()> {
         let direct = self.format == TargetFormat::Rgba16Float && !route.layered();
         if direct {
-            return Ok(());
+            return self.strokes(device, frame, route, self.texture, strokes, steps);
         }
         let mut color = self.image(device, Image::Color)?;
         if route.occlusion {
@@ -371,6 +372,7 @@ impl Target {
                 draws: transparent,
             });
         }
+        self.strokes(device, frame, route, color, strokes, steps)?;
         if route.temporal {
             color = self.temporal(device, pipelines, frame, route, color, steps)?;
         } else {
@@ -389,6 +391,32 @@ impl Target {
         let bindings = self.groups.get(device, pipeline, &resources)?;
         let target = Attachment::new(self.texture, Some([0.0; 4]));
         steps.screen("output", pipeline, bindings, target);
+        Ok(())
+    }
+
+    /// Adds the pass that draws strokes over a picture, if there are any.
+    fn strokes(
+        &mut self,
+        device: &mut dyn Device,
+        frame: &Frame,
+        route: Route,
+        color: Texture,
+        strokes: &mut Strokes,
+        steps: &mut Steps,
+    ) -> Result<()> {
+        if strokes.is_empty() {
+            return Ok(());
+        }
+        let depth = self.image(device, Image::Depth)?;
+        let first = steps.calls.len();
+        let view = (&frame.camera, &frame.fog, self.size, route.shift(frame.index));
+        strokes.calls(device, &mut self.groups, depth, view, &mut steps.calls)?;
+        steps.steps.push(Step::Draw {
+            name: "strokes",
+            colors: vec![Attachment::new(color, None)],
+            depth: None,
+            draws: first..steps.calls.len(),
+        });
         Ok(())
     }
 

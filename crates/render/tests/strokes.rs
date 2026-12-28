@@ -1,0 +1,386 @@
+//! Strokes over scenes that are simple enough to follow each ray by hand.
+
+use glam::Vec3;
+use wse3_render::{
+    Affine, Alpha, Api, Camera, DeviceOptions, Draw, Effects, Error, Fog, Frame, Indices,
+    JointRange, Material, MeshData, Output, Previous, Renderer, Stroke, StrokeCorner, StrokeKind,
+    TargetDesc, TargetFormat, TargetId, ToneCurve, TransparentOrder, Vertex,
+};
+
+const SIZE: u32 = 128;
+const FOV: f32 = 0.9;
+
+struct Bench {
+    renderer: Renderer,
+    target: TargetId,
+}
+
+/// A parallelogram: a corner and the two edges from it. It faces where their cross product points.
+#[derive(Clone, Copy)]
+struct Face(Vec3, Vec3, Vec3);
+
+impl Face {
+    fn corners(&self) -> [Vec3; 4] {
+        let Self(at, u, v) = *self;
+        [at, at + u, at + u + v, at + v]
+    }
+
+    /// How far along a ray it is met.
+    fn meet(&self, eye: Vec3, way: Vec3) -> Option<f32> {
+        let Self(at, u, v) = *self;
+        let normal = u.cross(v);
+        let distance = (at - eye).dot(normal) / way.dot(normal);
+        let offset = eye + way * distance - at;
+        let shares = [offset.dot(u) / u.length_squared(), offset.dot(v) / v.length_squared()];
+        let hit = distance > 0.0 && shares.iter().all(|share| (0.0..=1.0).contains(share));
+        hit.then_some(distance)
+    }
+}
+
+impl Bench {
+    fn new(api: Api) -> Self {
+        let options = DeviceOptions { api, validation: true, ..Default::default() };
+        let mut renderer = Renderer::new(&options).unwrap();
+        assert!(renderer.adapter().validation, "{api:?} validation is not on, see README.md");
+        let desc = TargetDesc { size: [SIZE; 2], format: TargetFormat::Rgba8, shared: false };
+        let target = renderer.create_target(&desc).unwrap();
+        Self { renderer, target }
+    }
+
+    fn face(&mut self, face: Face, color: [u8; 4], alpha: Alpha) -> Draw {
+        let vertices = face.corners().map(|position| Vertex {
+            position: position.into(),
+            normal: face.1.cross(face.2).normalize().into(),
+            tangent: [0.0; 4],
+            uv: [0.0; 2],
+            color,
+            joints: [0; 4],
+            weights: [0.0; 4],
+        });
+        let indices = Indices::U16(&[0, 1, 2, 0, 2, 3]);
+        let data = MeshData { vertices: &vertices, indices, dynamic: false };
+        let material = Material { unlit: true, two_sided: true, alpha, ..Material::default() };
+        Draw {
+            mesh: self.renderer.create_mesh(&data).unwrap(),
+            material: self.renderer.create_material(&material).unwrap(),
+            transform: Affine::IDENTITY,
+            color: [1.0; 4],
+            joints: JointRange::default(),
+            uv_offset: [0.0; 2],
+        }
+    }
+
+    fn picture(&mut self, frame: &Frame, strokes: &[Stroke]) -> Vec<[u8; 4]> {
+        self.renderer.render_with_strokes(self.target, frame, strokes).unwrap();
+        self.renderer.read(self.target).unwrap().as_chunks().0.to_vec()
+    }
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert_eq!(self.renderer.messages(), [""; 0]);
+        }
+    }
+}
+
+fn look(eye: Vec3, at: Vec3) -> Camera {
+    Camera::look_at(eye, at, FOV, 1.0, 0.08, 900.0)
+}
+
+fn frame<'a>(camera: Camera, draws: &'a [Draw]) -> Frame<'a> {
+    Frame {
+        effects: Effects::NONE,
+        output: Output { exposure: 1.0, tone_curve: ToneCurve::None },
+        draws,
+        order: TransparentOrder::AsGiven,
+        ..Frame::new(camera)
+    }
+}
+
+fn corners(face: Face, color: [f32; 4]) -> Vec<StrokeCorner> {
+    let [a, b, c, d] = face.corners();
+    [a, b, c, a, c, d].map(|p| StrokeCorner { position: p.into(), color }).to_vec()
+}
+
+/// Where the ray through the middle of a pixel goes, with a length of 1 along the camera's axis.
+fn ray(camera: &Camera, pixel: usize) -> Vec3 {
+    let (x, y) = (pixel % SIZE as usize, pixel / SIZE as usize);
+    let edge = (FOV / 2.0).tan();
+    let share = |i: usize| ((i as f32 + 0.5) / SIZE as f32 * 2.0 - 1.0) * edge;
+    let [right, up, forward] = [camera.right, camera.up, camera.forward].map(Vec3::from);
+    forward + right * share(x) - up * share(y)
+}
+
+/// What a ray meets first: the place and the number of the face.
+fn first(faces: &[Face], camera: &Camera, pixel: usize) -> Option<(Vec3, usize)> {
+    let (eye, way) = (Vec3::from(camera.position), ray(camera, pixel));
+    let hits = faces.iter().enumerate().filter_map(|(i, face)| Some((face.meet(eye, way)?, i)));
+    let (distance, i) = hits.min_by(|a, b| a.0.total_cmp(&b.0))?;
+    Some((eye + way * distance, i))
+}
+
+macro_rules! on_each_backend {
+    ($($name:ident)*) => {
+        mod vulkan {
+            $(#[test] #[ignore = "needs a graphics card"]
+            fn $name() { super::$name(wse3_render::Api::Vulkan) })*
+        }
+        #[cfg(windows)]
+        mod d3d11 {
+            $(#[test] #[ignore = "needs a graphics card"]
+            fn $name() { super::$name(wse3_render::Api::Direct3d11) })*
+        }
+    };
+}
+on_each_backend! {
+    far_from_any_surface_strokes_look_like_transparent_meshes
+    strokes_hide_behind_surfaces_and_fade_in_front_of_them
+    marks_follow_a_step_and_end_where_the_ground_does
+    marks_are_seen_from_within_and_not_from_below
+    marks_look_the_same_far_from_the_origin
+    thin_marks_do_not_flicker
+    bad_strokes_are_errors
+}
+
+const DOWN: Vec3 = Vec3::new(0.0, 0.0, -1.0);
+
+fn far_from_any_surface_strokes_look_like_transparent_meshes(api: Api) {
+    let mut bench = Bench::new(api);
+    let camera = look(Vec3::new(1.0, -4.0, 2.0), Vec3::ZERO);
+    let wall = Face(Vec3::new(-9.0, 9.0, -9.0), Vec3::X * 18.0, Vec3::Z * 18.0);
+    let wall = bench.face(wall, [90, 140, 200, 255], Alpha::Opaque);
+    let first = Face(Vec3::new(-1.0, 0.0, -1.0), Vec3::X * 1.5, Vec3::Z * 1.5);
+    let second = Face(Vec3::new(-0.4, -0.5, -0.3), Vec3::X * 1.5, Vec3::Z * 1.2);
+    let one = bench.face(first, [204, 51, 26, 153], Alpha::Blend);
+    let other = bench.face(second, [102, 153, 51, 204], Alpha::Add);
+    let one_drawn = corners(first, [204, 51, 26, 153].map(|v| v as f32 / 255.0));
+    let other_drawn = corners(second, [102, 153, 51, 204].map(|v| v as f32 / 255.0));
+    let strokes = [
+        Stroke { kind: StrokeKind::Mix { soft: 0.3 }, corners: &one_drawn },
+        Stroke { kind: StrokeKind::Add { soft: 0.3 }, corners: &other_drawn },
+    ];
+    for effects in
+        [Effects::NONE, Effects { ambient_occlusion: Some(Default::default()), ..Effects::NONE }]
+    {
+        let fog = Fog { color: [0.4, 0.5, 0.6], density: 0.08 };
+        let (all, only) = ([wall, one, other], [wall]);
+        let meshes = bench.picture(&Frame { effects, fog, ..frame(camera, &all) }, &[]);
+        let bare = bench.picture(&Frame { effects, fog, ..frame(camera, &only) }, &[]);
+        let drawn = bench.picture(&Frame { effects, fog, ..frame(camera, &only) }, &strokes);
+        let covered = meshes.iter().zip(&bare).filter(|(a, b)| a != b).count();
+        let apart = |a: &[u8; 4], b: &[u8; 4]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max();
+        let most = meshes.iter().zip(&drawn).filter_map(|(a, b)| apart(a, b)).max().unwrap();
+        println!("{covered} pixels, {most} of 255 apart at most");
+        assert!(covered > 2000 && most <= 1);
+    }
+}
+
+fn strokes_hide_behind_surfaces_and_fade_in_front_of_them(api: Api) {
+    let mut bench = Bench::new(api);
+    let camera = look(Vec3::new(0.0, -5.0, 0.0), Vec3::ZERO);
+    let wall = Face(Vec3::new(-9.0, 0.0, -9.0), Vec3::X * 18.0, Vec3::Z * 18.0);
+    let draws = [bench.face(wall, [0, 0, 0, 255], Alpha::Opaque)];
+    // Two metres before the wall on the left, two behind it on the right.
+    let slanted = Face(Vec3::new(-2.0, -2.0, -2.0), Vec3::new(4.0, 4.0, 0.0), Vec3::Z * 4.0);
+    let white = corners(slanted, [1.0; 4]);
+    let linear = |v: u8| (f32::from(v) / 255.0).powf(2.2);
+    for soft in [0.0, 1.0] {
+        let strokes = [Stroke { kind: StrokeKind::Mix { soft }, corners: &white }];
+        let picture = bench.picture(&frame(camera, &draws), &strokes);
+        let row = (SIZE * SIZE / 2) as usize;
+        for pixel in row..row + SIZE as usize {
+            let way = ray(&camera, pixel);
+            let Some(distance) = slanted.meet(camera.position.into(), way) else { continue };
+            // Along the camera's axis the wall is 5 metres away.
+            let gap = 5.0 - distance;
+            let wanted = match soft {
+                0.0 => f32::from(gap > 0.0),
+                soft => (gap / soft).clamp(0.0, 1.0),
+            };
+            let got = linear(picture[pixel][0]);
+            assert!((got - wanted).abs() < 0.02, "soft {soft}, gap {gap}: {got}, not {wanted}");
+        }
+    }
+}
+
+/// A floor, a step of 30 cm, a ledge two metres deep behind it, and a wall.
+fn steps(at: Vec3) -> [Face; 6] {
+    let across = Vec3::X * 8.0;
+    [
+        Face(at + Vec3::new(-4.0, -3.0, 0.0), across, Vec3::Y * 3.0),
+        Face(at + Vec3::new(-4.0, 0.0, 0.0), across, Vec3::Z * 0.3),
+        Face(at + Vec3::new(-4.0, 0.0, 0.3), across, Vec3::Y),
+        Face(at + Vec3::new(-4.0, 1.0, -2.0), across, Vec3::Y * 9.0),
+        // A slope on the left, over the floor.
+        Face(at + Vec3::new(-4.0, -3.0, 0.7), Vec3::new(2.0, 0.0, -0.7), Vec3::Y * 2.0),
+        Face(at + Vec3::new(1.0, -3.0, 0.0), Vec3::Y * 3.0, Vec3::Z * 1.5),
+    ]
+}
+
+fn marks_follow_a_step_and_end_where_the_ground_does(api: Api) {
+    let mut bench = Bench::new(api);
+    let faces = steps(Vec3::ZERO);
+    let camera = look(Vec3::new(-0.8, -3.2, 2.6), Vec3::new(-0.6, 0.0, 0.1));
+    let draws = faces.map(|face| bench.face(face, [255; 4], Alpha::Opaque));
+    let reach = 0.9;
+    let mark = Face(Vec3::new(-2.5, -1.6, 0.05), Vec3::X * 4.0, Vec3::Y * 3.0);
+    let black = corners(mark, [0.0, 0.0, 0.0, 1.0]);
+    // Which way a script winds its triangles makes no difference.
+    let turned: Vec<_> =
+        black.as_chunks::<3>().0.iter().flat_map(|[a, b, c]| [*a, *c, *b]).collect();
+    for black in [black, turned] {
+        let strokes = [Stroke { kind: StrokeKind::Mark { reach }, corners: &black }];
+        let picture = bench.picture(&frame(camera, &draws), &strokes);
+        let mut seen = [[0; 2]; 6];
+        for (pixel, got) in picture.iter().enumerate() {
+            let Some((place, i)) = first(&faces, &camera, pixel) else { continue };
+            let height = (place.z - 0.05).abs();
+            // Nobody can tell on which side a ray along an edge goes by.
+            let inside = |grow: f32| {
+                place.x > -2.5 - grow
+                    && place.x < 1.5 + grow
+                    && place.y > -1.6 - grow
+                    && place.y < 1.4 + grow
+            };
+            let near = [1usize, SIZE as usize].iter().any(|step| {
+                let other = |p: usize| first(&faces, &camera, p).map(|(_, i)| i);
+                pixel >= *step && other(pixel - step) != Some(i)
+                    || pixel + step < picture.len() && other(pixel + step) != Some(i)
+            });
+            if inside(0.04) != inside(-0.04) || near {
+                continue;
+            }
+            // On the wall at the side it ends 25 to 40 centimetres above the triangle.
+            let steep = matches!(i, 1 | 5);
+            let whole = height < if steep { 0.24 } else { 0.62 };
+            let none = height > if steep { 0.41 } else { reach };
+            let wanted = match (inside(0.0), whole, none) {
+                (true, true, _) => 0..=0,
+                (false, ..) | (_, _, true) => 255..=255,
+                _ => 0..=255,
+            };
+            assert!(wanted.contains(&got[0]), "face {i} at {place}: {}", got[0]);
+            seen[i][usize::from(got[0] == 0)] += 1;
+        }
+        println!("bare and painted pixels of each face: {seen:?}");
+        // Floor, front of the step, top of the step, slope and wall are painted; the depth is not.
+        assert!([0, 1, 2, 4, 5].iter().all(|&i: &usize| seen[i][1] > 20));
+        assert!(seen[3][1] == 0 && seen[3][0] > 100);
+    }
+}
+
+fn marks_are_seen_from_within_and_not_from_below(api: Api) {
+    let mut bench = Bench::new(api);
+    let floor = Face(Vec3::new(-9.0, -9.0, 0.0), Vec3::X * 18.0, Vec3::Y * 18.0);
+    let table = Face(Vec3::new(-2.0, 0.5, 0.6), Vec3::X * 4.0, Vec3::Y * 4.0);
+    let draws = [floor, table].map(|face| bench.face(face, [255; 4], Alpha::Opaque));
+    let mark = corners(
+        Face(Vec3::new(-5.0, -5.0, 0.0), Vec3::X * 10.0, Vec3::Y * 10.0),
+        [0.0, 0.0, 0.0, 1.0],
+    );
+    let strokes = [Stroke { kind: StrokeKind::Mark { reach: 1.0 }, corners: &mark }];
+    // Half a metre above the floor, in the middle of what the mark can reach.
+    let camera = look(Vec3::new(0.0, -0.5, 0.45), Vec3::new(0.0, 1.5, 0.45));
+    let picture = bench.picture(&frame(camera, &draws), &strokes);
+    let mut seen = [0; 2];
+    for (pixel, got) in picture.iter().enumerate() {
+        let Some((place, i)) = first(&[floor, table], &camera, pixel) else { continue };
+        if place.y > 4.3 || place.x.abs() > 1.9 {
+            continue;
+        }
+        assert_eq!(got[0], if i == 0 { 0 } else { 255 }, "face {i} at {place}");
+        seen[i] += 1;
+    }
+    println!("floor and lower side of the table: {seen:?} pixels");
+    assert!(seen.iter().all(|&count| count > 1000));
+}
+
+fn marks_look_the_same_far_from_the_origin(api: Api) {
+    let mut bench = Bench::new(api);
+    let mut picture = |at: Vec3| {
+        let draws = steps(at).map(|face| bench.face(face, [255; 4], Alpha::Opaque));
+        let camera = look(at + Vec3::new(-1.0, -3.0, 2.5), at + Vec3::new(-0.5, 0.0, 0.0));
+        let line =
+            Face(at + Vec3::new(-2.0, -1.0, 0.0625), Vec3::new(3.0, 1.5, 0.0), Vec3::Y * 0.125);
+        let line = corners(line, [0.0, 0.0, 0.0, 1.0]);
+        let strokes = [Stroke { kind: StrokeKind::Mark { reach: 0.6 }, corners: &line }];
+        bench.picture(&frame(camera, &draws), &strokes)
+    };
+    let (here, there) = (picture(Vec3::ZERO), picture(Vec3::new(1024.0, 512.0, 32.0)));
+    let painted = here.iter().filter(|p| p[0] < 128).count();
+    let apart = here.iter().zip(&there).filter(|(a, b)| a[0].abs_diff(b[0]) > 8).count();
+    println!("{painted} pixels painted, {apart} differ a kilometre away");
+    assert!(painted > 400 && apart * 50 < painted);
+}
+
+fn thin_marks_do_not_flicker(api: Api) {
+    let mut bench = Bench::new(api);
+    let camera = look(Vec3::new(-0.4, -3.6, 1.6), Vec3::new(-0.4, -0.4, 0.0));
+    let draws = steps(Vec3::ZERO).map(|face| bench.face(face, [255; 4], Alpha::Opaque));
+    let transforms = draws.map(|draw| draw.transform);
+    // Two centimetres wide, which is about a pixel.
+    let line =
+        |from: Vec3, way: Vec3, width: Vec3| corners(Face(from, way, width), [0.0, 0.0, 0.0, 1.0]);
+    let mut cracks = line(Vec3::new(-2.0, -1.4, 0.05), Vec3::new(2.8, 2.2, 0.0), Vec3::Y * 0.02);
+    cracks.extend(line(Vec3::new(-1.0, -2.0, 0.05), Vec3::new(0.3, 2.9, 0.0), Vec3::X * 0.02));
+    // The same lines as triangles close to the surfaces: over the floor and the step, and down the
+    // front of the step, where the cracks cross it.
+    let at =
+        |c: &StrokeCorner| StrokeCorner { position: [c.position[0], c.position[1], 0.31], ..*c };
+    let mut raised: Vec<_> = cracks.iter().map(at).collect();
+    for left in [-0.2437, -0.7931] {
+        raised.extend(line(Vec3::new(left, -0.005, 0.0), Vec3::X * 0.0225, Vec3::Z * 0.3));
+    }
+    let effects = Effects { temporal_antialiasing: true, ..Effects::NONE };
+    let previous = Some(Previous { transforms: &transforms, joints: &[] });
+    let mut change = |kind, corners| {
+        let strokes = [Stroke { kind, corners }];
+        let mut pictures = (0..64).map(|index| {
+            // White all around, so that only the cracks can change.
+            let frame =
+                Frame { background: [1.0; 4], index, effects, previous, ..frame(camera, &draws) };
+            bench.picture(&frame, &strokes)
+        });
+        let mut last = pictures.by_ref().nth(39).unwrap();
+        let (mut most, mut dark) = (0, 0);
+        for picture in pictures {
+            let apart = picture.iter().zip(&last).map(|(a, b)| a[0].abs_diff(b[0])).max();
+            most = most.max(apart.unwrap());
+            dark = picture.iter().filter(|p| p[0] < 250).count();
+            last = picture;
+        }
+        (dark, most)
+    };
+    let marks = change(StrokeKind::Mark { reach: 0.6 }, &cracks);
+    let plain = change(StrokeKind::Mix { soft: 0.0 }, &raised);
+    println!("pixels and their greatest change: {marks:?} as marks, {plain:?} as plain triangles");
+    // The surface that they lie on adds no unrest of its own.
+    assert!(marks.0 > 60 && plain.0 > 60 && marks.1 <= plain.1 + 6);
+}
+
+fn bad_strokes_are_errors(api: Api) {
+    let mut bench = Bench::new(api);
+    let camera = look(Vec3::Y * -5.0, Vec3::ZERO);
+    let face = corners(Face(DOWN, Vec3::X, Vec3::Z), [1.0; 4]);
+    for (kind, count) in [
+        (StrokeKind::Mix { soft: 0.0 }, 4),
+        (StrokeKind::Mix { soft: -1.0 }, 3),
+        (StrokeKind::Mark { reach: f32::NAN }, 3),
+        (StrokeKind::Add { soft: f32::INFINITY }, 3),
+    ] {
+        let strokes = [Stroke { kind, corners: &face[..count] }];
+        let result =
+            bench.renderer.render_with_strokes(bench.target, &frame(camera, &[]), &strokes);
+        assert!(matches!(result, Err(Error::Invalid(_))), "{kind:?}");
+    }
+    // Triangles without an area, and none at all.
+    let nothing = [StrokeCorner { position: [0.0; 3], color: [1.0; 4] }; 3];
+    let strokes = [
+        Stroke { kind: StrokeKind::Mark { reach: 1.0 }, corners: &nothing },
+        Stroke { kind: StrokeKind::Mix { soft: 1.0 }, corners: &nothing },
+        Stroke { kind: StrokeKind::Mix { soft: 1.0 }, corners: &[] },
+    ];
+    let picture = bench.picture(&frame(camera, &[]), &strokes);
+    assert!(picture.iter().all(|p| *p == [0, 0, 0, 255]));
+}

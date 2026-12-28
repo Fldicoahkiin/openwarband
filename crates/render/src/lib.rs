@@ -12,6 +12,7 @@ mod gpu;
 mod picture;
 mod renderer;
 mod shader;
+mod strokes;
 
 pub use cascades::Cascade;
 pub use cull::Culled;
@@ -24,6 +25,7 @@ pub use frame::{
 };
 pub use gpu::{Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, adapters};
 pub use renderer::{PassReport, Renderer, Report, ScreenId};
+pub use strokes::{Stroke, StrokeCorner, StrokeKind};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
