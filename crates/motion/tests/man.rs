@@ -62,6 +62,13 @@ impl Field {
         self.person().bones()[self.figure.bone(bone).unwrap()].at
     }
 
+    /// The middle of his mass.
+    fn middle(&self) -> Vec3 {
+        let parts = self.world.parts(self.id);
+        let mass: f32 = parts.iter().map(|(part, _)| part.mass).sum();
+        parts.iter().map(|(part, at)| at.at * part.mass).sum::<Vec3>() / mass
+    }
+
     fn watched(&self) -> Vec<Vec3> {
         WATCHED.iter().map(|bone| self.at(bone)).collect()
     }
@@ -199,15 +206,10 @@ fn a_strike_is_one_blow_from_its_first_moment_to_its_last() {
 #[test]
 fn a_blow_in_the_air_sends_the_body_another_way() {
     let man = man();
-    let middle = |field: &Field| {
-        let parts = field.world.parts(field.id);
-        let mass: f32 = parts.iter().map(|(part, _)| part.mass).sum();
-        parts.iter().map(|(part, at)| at.at * part.mass).sum::<Vec3>() / mass
-    };
     let speed = |field: &mut Field| {
-        let before = middle(field);
+        let before = field.middle();
         field.world.step();
-        (middle(field) - before) / STEP
+        (field.middle() - before) / STEP
     };
     for turn in 0..8 {
         let way = Quat::from_rotation_z(turn as f32 * std::f32::consts::FRAC_PI_4) * Vec3::Y;
@@ -427,4 +429,29 @@ fn a_blow_waits_until_he_is_no_longer_held() {
     }
     field.world.step();
     assert_eq!(field.person().state(), "pushed");
+}
+
+#[test]
+fn someone_who_is_thrown_flies_as_far_as_the_blow_says() {
+    let man = man();
+    for push in [6.0, 10.0, 16.0] {
+        for turn in 0..4 {
+            let way = Quat::from_rotation_z(turn as f32 * std::f32::consts::FRAC_PI_2) * Vec3::Y;
+            let mut field = Field::new(&man, 0.0);
+            field.go(0.5);
+            let from = field.middle();
+            field.change().send("struck", blow(way, push, 1));
+            field.go(0.2);
+            // Back at the height that he was thrown from.
+            let lands = (0..300).any(|_| {
+                field.world.step();
+                field.middle().z < from.z
+            });
+            let far = (field.middle() - from).dot(way);
+            assert!(
+                lands && (far / push - 1.0).abs() < 0.1,
+                "{push} m, {turn}: he flies {far:.2} m"
+            );
+        }
+    }
 }

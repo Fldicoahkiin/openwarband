@@ -6,6 +6,7 @@
 
 mod feet;
 mod figure;
+mod file;
 mod graph;
 mod leftover;
 mod movement;
@@ -19,6 +20,7 @@ mod world;
 
 pub use feet::{Floor, Ground, Level, Obstacle, Trunk};
 pub use figure::{Bone, Figure, Leg};
+pub use file::GraphFile;
 pub use graph::{
     Amount, At, Condition, FACTS, Fact, Facts, Graph, Layer, Loose, Play, Rule, State, Take,
 };

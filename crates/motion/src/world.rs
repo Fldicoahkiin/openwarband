@@ -1,7 +1,7 @@
 //! Everyone together: people who walk, and bodies that fly, fall and come to rest.
 
 use crate::{
-    Floor, Ground, Obstacle, Person, Rigid, STEP, Trunk,
+    Floor, Graph, Ground, Obstacle, Person, Rigid, STEP, Trunk,
     person::Loosen,
     physique::Physique,
     rigid::{between, spin_of},
@@ -11,7 +11,7 @@ use rapier3d::{
     parry::query::{ShapeCastOptions, cast_shapes},
     prelude as r,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 /// Steps of the physics in one of the game: as many as it takes for nothing to go farther than this
 /// in one of them, between these limits.
@@ -310,6 +310,13 @@ impl World {
 
     pub fn person_mut(&mut self, id: PersonId) -> Option<&mut Person> {
         self.people.get_mut(&id).map(|someone| &mut someone.person)
+    }
+
+    /// Lets everybody who follows a graph follow another version of it, see [`Person::change_graph`].
+    pub fn change_graph(&mut self, old: &Arc<Graph>, new: &Arc<Graph>) {
+        for someone in self.people.values_mut().filter(|one| one.person.follows(old)) {
+            someone.person.change_graph(new.clone());
+        }
     }
 
     /// Everyone, in the order in which they were added.

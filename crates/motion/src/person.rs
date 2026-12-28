@@ -3,7 +3,7 @@
 use crate::{
     Figure, Ground, Leftover, Rigid, Trunk,
     feet::{Feet, Walk, Wish},
-    graph::{Fact, Facts, Graph, Rule},
+    graph::{Fact, Facts, Graph, Rule, Take},
     leftover::{Fade, PLACE, SPEED},
     playing::{Part, Playing, Told, pose, way},
     rigid::{between, spin_of, wrap},
@@ -113,6 +113,8 @@ pub struct Person {
     sway: Fade,
     /// Steps for which nothing moves.
     held: u32,
+    /// Whether the graph has changed since the last step.
+    renewed: bool,
     /// Radians a second.
     turning: f32,
     /// How fast a walk goes round, compared with its movements.
@@ -213,6 +215,7 @@ impl Person {
             slide: Fade::default(),
             sway: Fade::default(),
             held: 0,
+            renewed: false,
             turning: 0.0,
             pace: 1.0,
             target: vec![],
@@ -248,6 +251,43 @@ impl Person {
 
     pub fn graph(&self) -> &Graph {
         &self.graph
+    }
+
+    pub(crate) fn follows(&self, graph: &Arc<Graph>) -> bool {
+        Arc::ptr_eq(&self.graph, graph)
+    }
+
+    /// Follows another version of the graph from the next step on, for the same figure. What the person is
+    /// doing goes on where it is, and the pose goes over into that of the new version without a jump.
+    /// Values keep their size as far as their limits allow. If the new version does not have the state,
+    /// the person begins anew.
+    pub fn change_graph(&mut self, graph: Arc<Graph>) {
+        let old = std::mem::replace(&mut self.graph, graph);
+        let graph = self.graph.clone();
+        let of = |values: &[f32]| -> Vec<f32> {
+            let value = |take: &Take| match old.take(&take.name) {
+                Some(n) => values[n].clamp(take.from, take.to),
+                None => take.start,
+            };
+            graph.takes.iter().map(value).collect()
+        };
+        (self.takes, self.goals) = (of(&self.takes), of(&self.goals));
+        let layers = std::mem::take(&mut self.layers);
+        self.layers = vec![None; graph.layers.len()];
+        for playing in layers.into_iter().flatten() {
+            let state = graph.state(&old.states[playing.state].name);
+            if let Some((state, layer)) = state.and_then(|n| Some((n, graph.states[n].layer?))) {
+                self.layers[layer] = Some(Playing { state, ..playing });
+            }
+        }
+        match graph.state(&old.states[self.base.state].name) {
+            Some(state) if graph.states[state].layer.is_none() => self.base.state = state,
+            _ => {
+                self.begun += 1;
+                self.base = Playing::new(graph.start, Told::default(), false, self.begun);
+            }
+        }
+        self.renewed = true;
     }
 
     /// Tells that something has happened. The graph decides what follows from it, in the next step.
@@ -534,6 +574,10 @@ impl Person {
         if begun.base {
             self.match_steps();
         }
+        let renewed = std::mem::take(&mut self.renewed) && !begun.base;
+        if renewed {
+            begun.layers = u32::MAX;
+        }
         let joins = begun.base || begun.layers != 0;
         let start = if joins { self.poses() } else { std::mem::take(&mut self.target) };
         // Both the body and the movement have to be up, not only one of them on its way.
@@ -554,12 +598,12 @@ impl Person {
         if !on_ground {
             self.feet.release();
         }
-        let speed = self.advance(&begun, switches, on_ground, ground);
+        let speed = self.advance(&begun, switches || renewed, on_ground, ground);
         // The feet want to know where the new movement, with steps as long as they are now, would have
         // had them a step ago.
-        let cut = begun.base.then(|| self.balls(&start));
+        let cut = (begun.base || renewed).then(|| self.balls(&start));
         self.target = self.poses();
-        begun.base |= switches;
+        begun.base |= switches || renewed;
         let joined = (joins || switches).then(|| self.join(&begun, &start));
         if begun.base {
             self.flinch();
@@ -687,7 +731,7 @@ impl Person {
     fn advance(
         &mut self,
         begun: &Begun,
-        switches: bool,
+        changes: bool,
         on_ground: bool,
         ground: &dyn Ground,
     ) -> Vec3 {
@@ -709,7 +753,7 @@ impl Person {
         });
         let from = self.base.parts(&graph, &figure, &self.takes, 0.0);
         let pushed = self.base.told.way().filter(|_| state.push);
-        let begun = begun.base || switches && pushed.is_none();
+        let begun = begun.base || changes && pushed.is_none();
         if begun {
             let old = (self.before[0].root.at - self.before[1].root.at) / STEP;
             let new = wanted.unwrap_or_else(|| {
