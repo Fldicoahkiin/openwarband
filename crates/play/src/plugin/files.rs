@@ -1,54 +1,121 @@
 //! The files of a plugin: everything in its folder and nothing outside.
+//!
+//! A path is checked as a text before anything looks at the disk. On Windows it is enough to ask for
+//! the time of `\\server\share\file` to call that server and tell it who is asking.
 
 use std::{
     io,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
 };
 
 /// More than this is not read at once.
 const MOST_BYTES: u64 = 256 << 20;
+/// Bytes of a path. Longer ones exist only in mistakes and tricks.
+pub const LONGEST_PATH: usize = 1000;
 
-/// The place of a file that a script names by a path within its folder. The error is a sentence.
-pub fn within(folder: &Path, path: &str) -> Result<PathBuf, String> {
-    let outside = || format!("{path} is outside the folder of the plugin");
-    let mut whole = folder.to_owned();
-    // A colon is a drive or a second stream of a file on Windows.
-    if path.contains(':') {
-        return Err(outside());
-    }
-    for part in Path::new(&path.replace('\\', "/")).components() {
-        match part {
-            Component::Normal(name) => whole.push(name),
-            Component::CurDir => {}
-            _ => return Err(outside()),
-        }
-    }
-    let missing = |e: io::Error| match e.kind() {
-        io::ErrorKind::NotFound => format!("{path} is not in the folder of the plugin"),
-        _ => format!("{path}: {e}"),
-    };
-    // Links may lead out as well.
-    let real = whole.canonicalize().map_err(missing)?;
-    if !real.starts_with(folder.canonicalize().map_err(missing)?) {
-        return Err(outside());
-    }
-    Ok(whole)
+/// Why a script does not get a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    /// A sentence.
+    pub why: String,
+    /// Where in the folder the file would be, put together from names that were checked. There is
+    /// none for a path that leads out, and nobody may look at what such a path names.
+    pub place: Option<PathBuf>,
 }
 
-pub fn read(folder: &Path, path: &str) -> Result<(PathBuf, Vec<u8>), String> {
+impl Refusal {
+    fn never(why: String) -> Self {
+        Self { why, place: None }
+    }
+}
+
+/// Names that Windows takes for devices, whatever comes after a dot. Reading some of them waits for a
+/// key or for a cable.
+fn is_device(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_lowercase();
+    let numbered = |start| {
+        let rest = stem.strip_prefix(start);
+        rest.is_some_and(|rest| {
+            ["1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³"].contains(&rest)
+        })
+    };
+    matches!(&*stem, "con" | "prn" | "aux" | "nul" | "conin$" | "conout$")
+        || numbered("com")
+        || numbered("lpt")
+}
+
+/// The names that a path consists of, if it stays in its folder. Does not look at the disk.
+fn names(path: &str) -> Result<Vec<&str>, Refusal> {
+    let shown: String = path.chars().take(80).collect();
+    if path.len() > LONGEST_PATH {
+        let why = format!("{shown}… has {} bytes; {LONGEST_PATH} are the most", path.len());
+        return Err(Refusal::never(why));
+    }
+    let outside = || Refusal::never(format!("{path} is outside the folder of the plugin"));
+    // A colon is a drive, or a second stream of a file. A slash in front is the root or a server.
+    if path.contains([':', '\0']) || path.starts_with(['/', '\\']) {
+        return Err(outside());
+    }
+    let mut names = vec![];
+    for name in path.split(['/', '\\']) {
+        match name {
+            "" | "." => {}
+            ".." => return Err(outside()),
+            // Windows leaves these out, so that they would be another way to write a name.
+            _ if name.ends_with(['.', ' ']) => {
+                let why = format!("{path}: a name cannot end with a dot or a space");
+                return Err(Refusal::never(why));
+            }
+            _ if is_device(name) => {
+                return Err(Refusal::never(format!("{path}: {name} is a device on Windows")));
+            }
+            _ => names.push(name),
+        }
+    }
+    Ok(names)
+}
+
+/// The place of a file that a script names by a path within its folder. The file is there.
+pub fn within(folder: &Path, path: &str) -> Result<PathBuf, Refusal> {
+    let names = names(path)?;
+    let mut place = folder.to_owned();
+    for (i, name) in names.iter().enumerate() {
+        place.push(name);
+        // Asks about the name itself. Whatever a link leads to stays untouched.
+        match std::fs::symlink_metadata(&place) {
+            Ok(about) if about.file_type().is_symlink() => {
+                let why = format!("{path} is outside the folder of the plugin: {name} is a link");
+                return Err(Refusal::never(why));
+            }
+            Ok(_) => {}
+            Err(error) => {
+                let why = match error.kind() {
+                    io::ErrorKind::NotFound => format!("{path} is not in the folder of the plugin"),
+                    _ => format!("{path}: {error}"),
+                };
+                place.extend(&names[i + 1..]);
+                return Err(Refusal { why, place: Some(place) });
+            }
+        }
+    }
+    Ok(place)
+}
+
+pub fn read(folder: &Path, path: &str) -> Result<(PathBuf, Vec<u8>), Refusal> {
     let place = within(folder, path)?;
-    let about = std::fs::metadata(&place).map_err(|e| format!("{path}: {e}"))?;
+    let no = |why: String| Refusal { why, place: Some(place.clone()) };
+    let about = std::fs::metadata(&place).map_err(|e| no(format!("{path}: {e}")))?;
     if about.is_dir() {
-        return Err(format!("{path} is a folder"));
+        return Err(no(format!("{path} is a folder")));
+    }
+    if !about.is_file() {
+        return Err(no(format!("{path} is no file")));
     }
     if about.len() > MOST_BYTES {
-        return Err(format!(
-            "{path} has {} MB; {} are the most",
-            about.len() >> 20,
-            MOST_BYTES >> 20
-        ));
+        let (has, most) = (about.len() >> 20, MOST_BYTES >> 20);
+        return Err(no(format!("{path} has {has} MB; {most} are the most")));
     }
-    let mut bytes = std::fs::read(&place).map_err(|e| format!("{path}: {e}"))?;
+    let mut bytes = std::fs::read(&place).map_err(|e| no(format!("{path}: {e}")))?;
     // Editors on Windows like to put a mark in front that Lua does not know.
     if bytes.starts_with(b"\xef\xbb\xbf") {
         bytes.drain(..3);
@@ -60,35 +127,77 @@ pub fn read(folder: &Path, path: &str) -> Result<(PathBuf, Vec<u8>), String> {
 mod tests {
     use super::*;
 
+    fn folder(name: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!("wse3-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(base.join("mine/core")).unwrap();
+        base
+    }
+
     #[test]
-    fn nothing_outside_the_folder_can_be_named() {
-        let base = std::env::temp_dir().join(format!("wse3-files-{}", std::process::id()));
-        let folder = base.join("mine");
-        std::fs::create_dir_all(folder.join("core")).unwrap();
-        std::fs::write(folder.join("core/a.lua"), "\u{feff}return 1").unwrap();
-        std::fs::write(base.join("secret.lua"), "").unwrap();
-        assert_eq!(read(&folder, "core/a.lua").unwrap().1, b"return 1");
-        assert_eq!(read(&folder, ".\\core\\a.lua").unwrap().1, b"return 1");
-        let full = base.join("secret.lua").display().to_string();
-        for path in ["../secret.lua", "core/../../secret.lua", "C:secret.lua", "/etc/passwd", &full]
-        {
-            let problem = read(&folder, path).unwrap_err();
-            assert!(problem.contains("outside"), "{path}: {problem}");
+    fn files_in_the_folder_are_read() {
+        let mine = folder("files").join("mine");
+        std::fs::write(mine.join("core/a.lua"), "\u{feff}return 1").unwrap();
+        for path in ["core/a.lua", ".\\core\\a.lua", "core//./a.lua"] {
+            assert_eq!(read(&mine, path).unwrap().1, b"return 1", "{path}");
         }
-        assert!(read(&folder, "core/b.lua").unwrap_err().contains("not in the folder"));
-        assert!(read(&folder, "core").unwrap_err().contains("is a folder"));
+        assert!(read(&mine, "core").unwrap_err().why.contains("is a folder"));
+    }
+
+    #[test]
+    fn a_path_that_leads_out_names_no_place_to_look_at() {
+        let base = folder("outside");
+        std::fs::write(base.join("secret.lua"), "").unwrap();
+        let full = base.join("secret.lua").display().to_string();
+        let long = "a/".repeat(100_000);
+        for path in [
+            r"\\server\share\a.ogg",
+            "//server/share/a.ogg",
+            r"\\?\UNC\server\share\a.ogg",
+            r"\\.\pipe\a",
+            "/etc/passwd",
+            r"\a.ogg",
+            "C:a.ogg",
+            r"C:\a.ogg",
+            "a.ogg:stream",
+            "../secret.lua",
+            r"..\secret.lua",
+            "core/../../secret.lua",
+            "con",
+            "core/NUL.ogg",
+            "com1.lua",
+            "a.ogg.",
+            "a.ogg ",
+            "a\0.ogg",
+            &full,
+            &long,
+        ] {
+            let refusal = read(&base.join("mine"), path).unwrap_err();
+            assert_eq!(refusal.place, None, "{path}: {}", refusal.why);
+            assert!(refusal.why.len() < 400, "{}", refusal.why.len());
+        }
+    }
+
+    #[test]
+    fn a_missing_file_has_a_place_in_the_folder() {
+        let mine = folder("missing").join("mine");
+        let refusal = read(&mine, r"core\later\b.lua").unwrap_err();
+        assert!(refusal.why.contains("not in the folder"), "{}", refusal.why);
+        assert_eq!(refusal.place, Some(mine.join("core").join("later").join("b.lua")));
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_link_that_leads_out_is_not_followed() {
-        let base = std::env::temp_dir().join(format!("wse3-links-{}", std::process::id()));
-        std::fs::create_dir_all(base.join("mine")).unwrap();
+    fn links_are_not_followed() {
+        let base = folder("links");
         std::fs::write(base.join("secret.lua"), "").unwrap();
-        let link = base.join("mine/link.lua");
-        if !link.exists() {
-            std::os::unix::fs::symlink(base.join("secret.lua"), &link).unwrap();
+        for (link, to) in [("mine/link.lua", "secret.lua"), ("mine/linked", ".")] {
+            if std::fs::symlink_metadata(base.join(link)).is_err() {
+                std::os::unix::fs::symlink(base.join(to), base.join(link)).unwrap();
+            }
         }
-        assert!(read(&base.join("mine"), "link.lua").unwrap_err().contains("outside"));
+        for path in ["link.lua", "linked/secret.lua"] {
+            let refusal = read(&base.join("mine"), path).unwrap_err();
+            assert!(refusal.why.contains("outside") && refusal.place.is_none(), "{refusal:?}");
+        }
     }
 }

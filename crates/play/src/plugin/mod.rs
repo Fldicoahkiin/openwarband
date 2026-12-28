@@ -6,6 +6,7 @@ mod manifest;
 mod problem;
 mod reference;
 mod registry;
+mod texts;
 mod watchdog;
 
 pub use functions::{Line, Models, Skeleton, SoundFiles};
@@ -244,6 +245,11 @@ impl Host {
 
     pub fn world_mut(&self) -> RefMut<'_, World> {
         RefMut::map(self.shared.borrow_mut(), |shared| &mut shared.world)
+    }
+
+    /// Files whose change means that a plugin loads again. All of them lie in the folders of plugins.
+    pub fn watched_files(&self) -> impl Iterator<Item = &Path> {
+        self.slots.values().flat_map(|slot| slot.files.keys()).map(PathBuf::as_path)
     }
 
     /// What went wrong since the last call.

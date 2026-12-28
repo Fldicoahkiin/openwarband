@@ -707,7 +707,8 @@ work["sound:play"] = function(instance, handle, options)
 	local low, high = pitch, pitch
 	if type(pitch) == "table" then low, high = pitch[1], pitch[2] end
 	if volume < 0 or volume > 10 then return false, "options.volume is " .. volume .. "; it goes from 0 to 10" end
-	return raw.play(instance.owner, handle, options.at, body and handles[body], bone, volume, low, high, options.loop == true, options.near or 2, options.far or 80, options.seed)
+	local at = options.at or {}
+	return raw.play(instance.owner, handle, at[1], at[2], at[3], body and handles[body], bone, volume, low, high, options.loop == true, options.near or 2, options.far or 80, options.seed)
 end
 
 local while_it_plays = { volume = "number", pitch = "size" }

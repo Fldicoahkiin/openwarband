@@ -1,12 +1,18 @@
 //! `plugin.lua` and `plugins.txt`: what a plugin says about itself, and the order of all of them.
 
-use mlua::{Table, Value};
+use super::texts;
+use mlua::{LuaString, Table, Value};
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
     fmt,
 };
+
+/// Entries of a list in a manifest, bytes of a name and of any other text.
+const MOST_ENTRIES: usize = 1000;
+const LONGEST_NAME: usize = 200;
+const LONGEST_TEXT: usize = 10_000;
 
 /// Numbers with dots. What is left out is 0.
 #[derive(Clone, Debug)]
@@ -103,7 +109,7 @@ impl Said {
                 let any = en.clone().or_else(|| zh.clone())?;
                 Some(Self { en: en.unwrap_or_else(|| any.clone()), zh: zh.unwrap_or(any) })
             }
-            Value::String(text) => Some(Self::plain(text.to_string_lossy())),
+            Value::String(text) => Some(Self::plain(texts::start(&text, LONGEST_TEXT))),
             Value::Integer(_) | Value::Number(_) => Some(Self::plain(value.to_string().ok()?)),
             _ => None,
         }
@@ -125,7 +131,7 @@ impl Choice {
             Value::Boolean(v) => Some(Self::Flag(*v)),
             Value::Integer(v) => Some(Self::Number(*v as f64)),
             Value::Number(v) if v.is_finite() => Some(Self::Number(*v)),
-            Value::String(v) => Some(Self::Text(v.to_string_lossy())),
+            Value::String(v) => Some(Self::Text(texts::start(v, LONGEST_TEXT))),
             _ => None,
         }
     }
@@ -205,11 +211,8 @@ pub struct Manifest {
 fn names(table: &Table, key: &str) -> Result<Vec<String>, String> {
     match table.raw_get::<Value>(key) {
         Ok(Value::Nil) => Ok(vec![]),
-        Ok(Value::String(one)) => Ok(vec![one.to_string_lossy()]),
-        Ok(Value::Table(list)) => list
-            .sequence_values::<String>()
-            .collect::<Result<_, _>>()
-            .map_err(|_| format!("{key} has to be a list of names")),
+        Ok(Value::String(one)) => Ok(vec![texts::text(&one, key, LONGEST_NAME)?]),
+        Ok(Value::Table(list)) => texts::list(&list, key, MOST_ENTRIES, LONGEST_NAME),
         _ => Err(format!("{key} has to be a list of names")),
     }
 }
@@ -234,7 +237,7 @@ impl Manifest {
         let mut manifest = Self::bare(id);
         let text = |key: &str| match table.raw_get::<Value>(key) {
             Ok(Value::Nil) => Ok(None),
-            Ok(Value::String(v)) => Ok(Some(v.to_string_lossy())),
+            Ok(Value::String(v)) => texts::text(&v, key, LONGEST_TEXT).map(Some),
             Ok(v @ (Value::Integer(_) | Value::Number(_))) => Ok(v.to_string().ok()),
             _ => Err(format!("{key} has to be a text")),
         };
@@ -260,12 +263,19 @@ impl Manifest {
         manifest.before = names(table, "before")?;
         manifest.after = names(table, "after")?;
         if let Ok(Value::Table(requires)) = table.raw_get::<Value>("requires") {
-            for pair in requires.pairs::<Value, String>() {
+            for pair in requires.pairs::<Value, LuaString>() {
                 let (key, value) = pair.map_err(|_| "requires has to list plugins".to_owned())?;
+                let value = texts::text(&value, "requires", LONGEST_NAME)?;
                 manifest.requires.push(match key {
-                    Value::String(id) => (id.to_string_lossy(), wanted(&value, "requires")?),
+                    Value::String(id) => {
+                        let id = texts::text(&id, "requires", LONGEST_NAME)?;
+                        (id, wanted(&value, "requires")?)
+                    }
                     _ => (value, Wanted::default()),
                 });
+                if manifest.requires.len() > MOST_ENTRIES {
+                    return Err(format!("requires has more than {MOST_ENTRIES} entries"));
+                }
             }
             manifest.requires.sort_by(|a, b| a.0.cmp(&b.0));
         }
@@ -273,11 +283,15 @@ impl Manifest {
         manifest.vital = table.raw_get::<Value>("vital").is_ok_and(|v| v == Value::Boolean(true));
         manifest.main = text("main")?.unwrap_or(manifest.main);
         if let Ok(Value::Table(settings)) = table.raw_get::<Value>("settings") {
-            for pair in settings.pairs::<String, Table>() {
+            for pair in settings.pairs::<LuaString, Table>() {
                 let (key, about) = pair.map_err(|_| {
                     "settings: each has a name and a table with a default".to_owned()
                 })?;
+                let key = texts::text(&key, "the name of a setting", LONGEST_NAME)?;
                 manifest.settings.push(setting(key, &about)?);
+                if manifest.settings.len() > MOST_ENTRIES {
+                    return Err(format!("settings has more than {MOST_ENTRIES} entries"));
+                }
             }
             manifest
                 .settings
@@ -289,13 +303,14 @@ impl Manifest {
 
 fn setting(key: String, about: &Table) -> Result<Setting, String> {
     let number = |name: &str| about.raw_get::<Option<f64>>(name).ok().flatten();
-    let list = |name: &str| -> Vec<Value> {
-        let table = about.raw_get::<Option<Table>>(name).ok().flatten();
-        table.map(|t| t.sequence_values().filter_map(Result::ok).collect()).unwrap_or_default()
+    let list = |name: &str| -> Result<Vec<Value>, String> {
+        let Ok(Some(table)) = about.raw_get::<Option<Table>>(name) else { return Ok(vec![]) };
+        let count = texts::count(&table, &format!("settings.{key}.{name}"), MOST_ENTRIES)?;
+        Ok((1..=count).filter_map(|i| table.raw_get(i).ok()).collect())
     };
     let default = about.raw_get::<Value>("default").ok().and_then(|v| Choice::read(&v));
-    let labels = list("labels");
-    let choices: Vec<(Choice, Said)> = list("choices")
+    let labels = list("labels")?;
+    let choices: Vec<(Choice, Said)> = list("choices")?
         .iter()
         .enumerate()
         .filter_map(|(i, value)| {

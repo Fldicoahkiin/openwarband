@@ -284,7 +284,7 @@ LuaJIT 2.1，语言是 Lua 5.1。每个插件有自己的全局变量，自带�
 | | |
 |---|---|
 | 照常能用 | `string`（没有 `dump`）、`table`、`math`、`bit`、`coroutine`、`pcall`、`setmetatable`、`load`（只收文字），以及其他基本函数 |
-| `require`、`dofile`、`loadfile`、`io.open`、`io.lines` | 只能用插件文件夹里的文件，而且只能读。`require("core.input")` 是 `core/input.lua` 或 `core/input/init.lua` |
+| `require`、`dofile`、`loadfile`、`io.open`、`io.lines` | 只能用插件文件夹里的文件，而且只能读。不跟随链接。`require("core.input")` 是 `core/input.lua` 或 `core/input/init.lua` |
 | `math.random` | 每次运行得到同样的数。步和帧各用各的，帧数不会打乱步里的结果 |
 | `os` | `time`、`date`、`clock`、`difftime` |
 | `debug` | `traceback` |

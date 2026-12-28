@@ -3,7 +3,7 @@
 //! `prelude.lua` has checked the types of all arguments. A function that cannot do its work answers
 //! `false` and a sentence.
 
-use super::{files, watchdog::Watchdog};
+use super::{files, texts, watchdog::Watchdog};
 use crate::{
     Blend, BodyId, Bone, Corner, Drawing, DrawingId, Figure, MaterialId, Model, ModelId, Part,
     Playing, ShapeId, SoundId, View, VoiceId, Walker, Whence, World,
@@ -55,6 +55,38 @@ pub struct Source {
     pub id: String,
     pub folder: PathBuf,
     pub read: BTreeMap<PathBuf, Option<SystemTime>>,
+}
+
+/// Files that are looked at now and then for each loading.
+const MOST_WATCHED: usize = 10_000;
+/// Lines of the log that wait to be written, and bytes of one.
+const MOST_LINES: usize = 10_000;
+const LONGEST_LINE: usize = 10_000;
+/// Bytes of a name, such as that of a bone.
+const LONGEST_NAME: usize = 200;
+
+impl Source {
+    /// Looks at a file now and then. If it changes, the plugin loads again. The place comes from
+    /// [`files`], which has checked it.
+    fn watch(&mut self, place: PathBuf) {
+        if self.read.len() < MOST_WATCHED || self.read.contains_key(&place) {
+            let time = changed(&place);
+            self.read.insert(place, time);
+        }
+    }
+
+    /// The place of a file that is there. One that is missing may come later, so it is watched.
+    fn find(&mut self, path: &LuaString) -> std::result::Result<PathBuf, String> {
+        let path = texts::text(path, "the path", files::LONGEST_PATH)?;
+        files::within(&self.folder, &path).map_err(|refusal| self.refused(refusal))
+    }
+
+    fn refused(&mut self, refusal: files::Refusal) -> String {
+        if let Some(place) = refusal.place {
+            self.watch(place);
+        }
+        refusal.why
+    }
 }
 
 pub fn changed(path: &Path) -> Option<SystemTime> {
@@ -126,28 +158,27 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     }
 
     // Files and errors.
-    function!("read", |lua, s, owner: u32, path: String| {
+    function!("read", |lua, s, owner: u32, path: LuaString| {
         let Some(source) = s.sources.get_mut(&Owner(owner)) else {
             return (Value::Nil, "this plugin is gone").into_lua_multi(lua);
         };
+        let path = match texts::text(&path, "the path", files::LONGEST_PATH) {
+            Ok(path) => path,
+            Err(why) => return (Value::Nil, why).into_lua_multi(lua),
+        };
         match files::read(&source.folder, &path) {
             Ok((place, bytes)) => {
-                let time = changed(&place);
-                source.read.insert(place, time);
+                source.watch(place);
                 lua.create_string(bytes)?.into_lua_multi(lua)
             }
-            Err(why) => {
-                // It may be there the next time.
-                let place = source.folder.join(&path);
-                let time = changed(&place);
-                source.read.insert(place, time);
-                (Value::Nil, why).into_lua_multi(lua)
-            }
+            Err(refusal) => (Value::Nil, source.refused(refusal)).into_lua_multi(lua),
         }
     });
     function!("log", |_lua, s, owner: u32, text: LuaString| {
         let plugin = s.sources.get(&Owner(owner)).map_or_else(String::new, |s| s.id.clone());
-        s.log.push(Line { plugin, text: text.to_string_lossy() });
+        if s.log.len() < MOST_LINES {
+            s.log.push(Line { plugin, text: texts::start(&text, LONGEST_LINE) });
+        }
         Ok(())
     });
     function!("problem", |_lua, s, owner: u32, problem: Table| {
@@ -244,14 +275,18 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     });
     function!(
         "plugin.scene.add_shape",
-        |lua, s, owner: u32, at: f64, count: f64, material: Option<String>| {
+        |lua, s, owner: u32, at: f64, count: f64, material: Option<LuaString>| {
             // SAFETY: called by `prelude.lua`.
             let values = unsafe { list(at, count) };
             if let Some(i) = no_number(values) {
                 return no(lua, not_finite("corners", i));
             }
-            let material = material.as_deref().unwrap_or("stone");
-            s.world.add_shape(Owner(owner), &corners(values), material).0.into_lua_multi(lua)
+            let material = material.map(|name| texts::text(&name, "material", LONGEST_NAME));
+            let material = match material.transpose() {
+                Ok(name) => name.unwrap_or_else(|| "stone".to_owned()),
+                Err(why) => return no(lua, why),
+            };
+            s.world.add_shape(Owner(owner), &corners(values), &material).0.into_lua_multi(lua)
         }
     );
     function!("plugin.scene.entry", |lua, s, _owner: u32, number: f64| {
@@ -266,15 +301,17 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     });
 
     // Bodies.
-    function!("figure", |lua, s, owner: u32, names: Vec<String>, at: f64, count: f64| {
+    function!("figure", |lua, s, owner: u32, names: Table, at: f64, count: f64| {
         // SAFETY: called by `prelude.lua`.
         let values = unsafe { list(at, count) };
         if let Some(i) = no_number(values) {
             return no(lua, not_finite("model.bones", i));
         }
-        if names.len() > usize::from(u16::MAX) {
-            return no(lua, format!("{} bones; {} are the most", names.len(), u16::MAX));
-        }
+        let most = usize::from(u16::MAX);
+        let names = match texts::list(&names, "model.bones", most, LONGEST_NAME) {
+            Ok(names) => names,
+            Err(why) => return no(lua, why),
+        };
         let figure = Figure { names, rest: corners(values), parts: vec![], file: None };
         s.world.add_figure(Owner(owner), figure).into_lua_multi(lua)
     });
@@ -346,15 +383,15 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
         figure.parts.push(part);
         true.into_lua_multi(lua)
     });
-    function!("model", |lua, s, owner: u32, path: String| {
+    function!("model", |lua, s, owner: u32, path: LuaString| {
         let Some(source) = s.sources.get_mut(&Owner(owner)) else {
             return no(lua, "this plugin is gone");
         };
-        let place = match files::within(&source.folder, &path) {
+        let place = match source.find(&path) {
             Ok(place) => place,
             Err(why) => return no(lua, why),
         };
-        source.read.insert(place.clone(), changed(&place));
+        source.watch(place.clone());
         // Bodies of one model share it.
         let known = s
             .world
@@ -378,7 +415,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
                 let figure = Figure { names: names.clone(), rest, parts: vec![], file };
                 (s.world.add_figure(Owner(owner), figure), names, places).into_lua_multi(lua)
             }
-            Err(why) => no(lua, format!("{path}: {why}")),
+            Err(why) => no(lua, format!("{}: {why}", texts::start(&path, LONGEST_NAME))),
         }
     });
     function!("body", |lua, s, owner: u32, figure: u32| {
@@ -432,7 +469,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
                             id: u32,
                             at: f64,
                             count: f64,
-                            blend: String,
+                            blend: LuaString,
                             soft: Value,
                             reach: Value| {
         // SAFETY: called by `prelude.lua`.
@@ -442,8 +479,10 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             let name = ["x", "y", "z", "r", "g", "b", "a"][part];
             return no(lua, format!("{} ({name} of corner {corner})", not_finite("vertices", i)));
         }
-        let Some((_, blend)) = Blend::NAMES.into_iter().find(|(name, _)| *name == blend) else {
+        let known = Blend::NAMES.into_iter().find(|(name, _)| blend.as_bytes() == name.as_bytes());
+        let Some((_, blend)) = known else {
             let names = Blend::NAMES.map(|(name, _)| format!("{name:?}")).join(", ");
+            let blend = texts::start(&blend, LONGEST_NAME);
             return no(lua, format!("blend is {blend:?}, but has to be one of {names}"));
         };
         let (option, mut metres) = blend.option();
@@ -501,7 +540,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     function!("plugin.scene.add_model", |lua,
                                          s,
                                          owner: u32,
-                                         path: String,
+                                         path: LuaString,
                                          x: f64,
                                          y: f64,
                                          z: f64,
@@ -510,13 +549,13 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
         let Some(source) = s.sources.get_mut(&Owner(owner)) else {
             return no(lua, "this plugin is gone");
         };
-        let file = match files::within(&source.folder, &path) {
+        let file = match source.find(&path) {
             Ok(file) => file,
             Err(why) => return no(lua, why),
         };
-        source.read.insert(file.clone(), changed(&file));
+        source.watch(file.clone());
         if let Some(Err(why)) = s.models.as_ref().map(|models| models(&file)) {
-            return no(lua, format!("{path}: {why}"));
+            return no(lua, format!("{}: {why}", texts::start(&path, LONGEST_NAME)));
         }
         let place = Affine3A::from_rotation_translation(
             Quat::from_rotation_z(yaw as f32),
@@ -530,9 +569,9 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     });
 
     // Sounds.
-    function!("sound", |lua, s, owner: u32, paths: Vec<String>| {
-        if paths.is_empty() || paths.len() > MOST_FILES {
-            let count = paths.len();
+    function!("sound", |lua, s, owner: u32, paths: Table| {
+        let count = paths.raw_len();
+        if !(1..=MOST_FILES).contains(&count) {
             return no(lua, format!("files has {count} paths; there have to be 1 to {MOST_FILES}"));
         }
         let s = &mut *s;
@@ -540,20 +579,18 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             return no(lua, "this plugin is gone");
         };
         let mut files = vec![];
-        for path in paths {
-            let found = files::within(&source.folder, &path).and_then(|file| {
-                let read = s.sounds.as_ref().map_or(Ok(0.0), |sounds| sounds(&file));
-                read.map(|_| file).map_err(|why| format!("{path}: {why}"))
-            });
-            match found {
-                Ok(file) => files.push(file),
-                Err(why) => {
-                    // The plugin loads again when it has been put right.
-                    let place = source.folder.join(&path);
-                    source.read.insert(place.clone(), changed(&place));
-                    return no(lua, why);
-                }
+        for i in 1..=count {
+            let path: LuaString = paths.raw_get(i)?;
+            let file = match source.find(&path) {
+                Ok(file) => file,
+                Err(why) => return no(lua, why),
+            };
+            if let Some(Err(why)) = s.sounds.as_ref().map(|sounds| sounds(&file)) {
+                // The plugin loads again when it has been put right.
+                source.watch(file);
+                return no(lua, format!("{}: {why}", texts::start(&path, LONGEST_NAME)));
             }
+            files.push(file);
         }
         s.world.add_sound(Owner(owner), files).0.into_lua_multi(lua)
     });
@@ -561,7 +598,9 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
                        s,
                        owner: u32,
                        id: u32,
-                       place: Option<Vec<f64>>,
+                       x: Option<f64>,
+                       y: Option<f64>,
+                       z: Option<f64>,
                        body: Option<u32>,
                        bone: Option<usize>,
                        volume: f32,
@@ -571,8 +610,9 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
                        near: f32,
                        far: f32,
                        seed: Option<f64>| {
-        let whence = match (place.as_deref(), body, bone) {
-            (Some(&[x, y, z]), None, None) => Whence::At(DVec3::new(x, y, z)),
+        let place = x.zip(y).zip(z).map(|((x, y), z)| DVec3::new(x, y, z));
+        let whence = match (place, body, bone) {
+            (Some(place), None, None) => Whence::At(place),
             // Counted from 1, but the plugin can change the table that it comes from.
             (None, Some(body), Some(bone @ 1..)) => Whence::Bone(BodyId(body), bone - 1),
             _ => Whence::Everywhere,

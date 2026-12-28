@@ -63,6 +63,14 @@ impl Files for Folder {
                 "outside the model's folder",
             ));
         }
+        // A link may lead anywhere, and on Windows to another computer. Only the names are looked at.
+        let mut place = self.0.clone();
+        for part in Path::new(path).components() {
+            place.push(part);
+            if std::fs::symlink_metadata(&place)?.file_type().is_symlink() {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "a link"));
+            }
+        }
         let path = self.0.join(path);
         // Windows has devices under names such as `CON`, which would wait for a key.
         if !std::fs::metadata(&path)?.is_file() {
@@ -225,6 +233,21 @@ mod tests {
         // Devices of Windows, which would wait for a key or a cable, and a folder.
         for path in ["CON", "con.png", "NUL", "COM1", "."] {
             assert!(folder.read(path, 10).is_err(), "{path}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_not_followed() {
+        let folder = std::env::temp_dir().join(format!("wse3-model-links-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, to) in [("a.png", "/etc/hosts"), ("etc", "/etc")] {
+            let _ = std::fs::remove_file(folder.join(name));
+            std::os::unix::fs::symlink(to, folder.join(name)).unwrap();
+        }
+        for path in ["a.png", "etc/hosts", "./etc/hosts"] {
+            let error = Folder(folder.clone()).read(path, 1 << 20).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{path}");
         }
     }
 

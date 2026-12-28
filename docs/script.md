@@ -285,7 +285,7 @@ LuaJIT 2.1, with the language of Lua 5.1. Each plugin has globals and copies of 
 | | |
 |---|---|
 | As usual | `string` (without `dump`), `table`, `math`, `bit`, `coroutine`, `pcall`, `setmetatable`, `load` (text only) and the rest of the basic functions |
-| `require`, `dofile`, `loadfile`, `io.open`, `io.lines` | Only files in the folder of the plugin, and only for reading. `require("core.input")` is `core/input.lua` or `core/input/init.lua` |
+| `require`, `dofile`, `loadfile`, `io.open`, `io.lines` | Only files in the folder of the plugin, and only for reading. Links are not followed. `require("core.input")` is `core/input.lua` or `core/input/init.lua` |
 | `math.random` | The same numbers every time. Steps and pictures have their own, so the number of pictures does not disturb the steps |
 | `os` | `time`, `date`, `clock`, `difftime` |
 | `debug` | `traceback` |
