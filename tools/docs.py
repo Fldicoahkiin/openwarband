@@ -26,7 +26,7 @@ def shape(text):
         "headings": [len(marks) for marks in re.findall(r"^(#+) ", plain, re.M)],
         "rows of tables": len(re.findall(r"^\|", plain, re.M)),
         "blocks of code": len(code_blocks(text)),
-        "marks": re.findall(r"^(?:- |\| )\[([x ])\]", plain, re.M),
+        "marks": ["[ ]" if mark else "" for mark in re.findall(r"^(?:- |\| )(\[ \] )?", plain, re.M)],
     }
 
 
@@ -49,6 +49,8 @@ def compare(name, english, chinese):
     for what in first:
         if first[what] != second[what]:
             yield f"{name}: {what} differ: {first[what]} in English, {second[what]} in Chinese"
+    if any("[x]" in prose(text) for text in texts):
+        yield f"{name}: what works needs no mark, take the [x] away"
     without_links = re.sub(r"\[[^\]]*\]\([^)]*\)", "", prose(texts[0]))
     if len(HAN.findall(without_links)) > 20:
         yield f"{english.relative_to(ROOT)} holds Chinese text"

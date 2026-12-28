@@ -4,7 +4,7 @@
 
 An open engine for modules of Mount & Blade: Warband, written from scratch in Rust. It runs the game from your own copy, draws it with the graphics of today, and gives people and AI the same functions to make, play and test modules: any model, any skeleton, any effect, seen the moment a file is saved.
 
-The pages describe WSE3 as it is going to be. `[x]` marks what works now, `[ ]` what is being built.
+The pages describe WSE3 as it is going to be. What is still being built carries the mark `[ ]`, and everything else works.
 
 - [What it does](#state)
 - [Try it](#try)
@@ -19,8 +19,8 @@ The pages describe WSE3 as it is going to be. `[x]` marks what works now, `[ ]` 
 
 **Characters**
 
-- [x] GLB, glTF, FBX, PMX, VMD, BVH, OBJ, SMD and BRF go straight in, with skeletons of up to 65,536 bones
-- [x] Scripts give every bone, and movement is the same at any frame rate
+- GLB, glTF, FBX, PMX, VMD, BVH, OBJ, SMD and BRF go straight in, with skeletons of up to 65,536 bones
+- Scripts give every bone, and movement is the same at any frame rate
 - [ ] An [animation graph](docs/content.md#animation) in a text file: any two movements join without a jump, and feet stay on the ground
 - [ ] People stagger, are thrown against walls and get up from where they lie
 - [ ] Skeletons change while the game runs: limbs come off, enemies are held, a part of the body is handed over to physics
@@ -28,41 +28,41 @@ The pages describe WSE3 as it is going to be. `[x]` marks what works now, `[ ]` 
 
 **Effects and surfaces**
 
-- [x] Marks, particles, sounds and a shaking camera are written in [one text file](docs/effects.md)
+- Marks, particles, sounds and a shaking camera are written in [one text file](docs/effects.md)
 - [ ] Surfaces creep, glow, melt and get wet, from a few lines of shader
 - [ ] Trails and lights hang on bones
 
 **Picture**
 
-- [x] The same shaders draw with Vulkan 1.3 and with Direct3D 11
-- [x] A thousand soldiers with soft shadows, highlights, ambient occlusion and antialiasing
+- The same shaders draw with Vulkan 1.3 and with Direct3D 11
+- A thousand soldiers with soft shadows, highlights, ambient occlusion and antialiasing
 - [ ] Bloom, a street full of lamps, water, fog and shafts of light
 - [ ] Light that bounces, reflections and upscaling
 - [ ] Ray tracing, and models with millions of triangles
 
 **Making modules**
 
-- [x] Plugins in Lua, loaded again when a file is saved
+- Plugins in Lua, loaded again when a file is saved
 - [ ] Every number of an effect, movement or plugin can be tuned in a panel while playing
 - [ ] People and AI edit scenes together, and WSE2 opens the files
 - [ ] Plugins as WebAssembly or native libraries, and an index that installs them with what they need
 
 **AI**
 
-- [x] An AI on your machine walks, looks, takes pictures, changes values and repeats a recording, [over MCP](docs/ai.md)
+- An AI on your machine walks, looks, takes pictures, changes values and repeats a recording, [over MCP](docs/ai.md)
 - [ ] It makes scenes, effects and characters
 - [ ] It plays from the new character to becoming a lord, and tests a module and reports
 
 **The game**
 
-- [x] Every place of the original, with its collisions, light and fire
+- Every place of the original, with its collisions, light and fire
 - [ ] Battles, sieges and the campaign of Native, with saved games
 - [ ] Prophesy of Pendor, Viking Conquest and other modules, without a change
 - [ ] Larger battles than WSE2 on the same machine
 
 **Where it runs**
 
-- [x] Windows, 64-bit, and as a C library for 32-bit programs
+- Windows, 64-bit, and as a C library for 32-bit programs
 - [ ] Linux and macOS
 - [ ] A download that needs no compiler
 
