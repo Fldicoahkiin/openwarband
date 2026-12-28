@@ -1,6 +1,5 @@
-//! What the messages about mistakes say, and that no file takes long or much.
+//! What the messages about mistakes say, and that a file cannot ask for much.
 
-use std::time::{Duration, Instant};
 use wse3_effects::{Effect, MOST_PARTICLES};
 
 const LANDING: &str = include_str!("../../../examples/plugins/landing/effects/landing.lua");
@@ -77,25 +76,46 @@ fn long(before: &str, again: &str, after: &str) -> String {
 }
 
 #[test]
-fn files_of_a_megabyte_are_refused_at_once() {
+fn files_of_a_megabyte_are_refused_for_what_there_is_too_much_of() {
     let named = |n: usize| (0..n).map(|i| format!("v{i}={{from=0,to=1}},")).collect::<String>();
     let files = [
-        ("lines", long("return {", "{sound=\"a\"},", "}")),
-        ("points", long("return {{shake={by=\"age\",", "{1,2},", "}}}")),
-        ("sounds", long("return {{sound={", "\"a\",", "}}}")),
-        ("values", format!("return {{ takes = {{ {} }} }}", named(40_000))),
-        ("conditions", format!("return {{ {{ sound = \"a\", when = {{ {} }} }} }}", named(40_000))),
-        ("names", format!("return {{ {{ sound = \"a\", {} }} }}", named(40_000))),
-        ("name", format!("return {{ {{ sound = \"{}\" }} }}", "a".repeat(1_000_000))),
-        ("unknown word", format!("return {{ {{ particles = \"{}\" }} }}", "a".repeat(1_000_000))),
-        ("too long", " ".repeat(2_000_000)),
+        (
+            long("return {", "{sound=\"a\"},", "}"),
+            "the effect does 83332 things, and 64 are the most",
+        ),
+        (
+            long("return {{shake={by=\"age\",", "{1,2},", "}}}"),
+            "the curve of shake has 166662 points, and has to have 1 to 32",
+        ),
+        (
+            long("return {{sound={", "\"a\",", "}}}"),
+            "a sound picks from 1 to 32 files, and not from 249995",
+        ),
+        (
+            format!("return {{ takes = {{ {} }} }}", named(40_000)),
+            "the effect takes 40000 values, and 32 are the most",
+        ),
+        (
+            format!("return {{ {{ sound = \"a\", when = {{ {} }} }} }}", named(40_000)),
+            "`when` asks for `v0`, which the effect does not take",
+        ),
+        (
+            format!("return {{ {{ sound = \"a\", {} }} }}", named(40_000)),
+            "a line with `sound` has no `v0`",
+        ),
+        (
+            format!("return {{ {{ sound = \"{}\" }} }}", "a".repeat(1_000_000)),
+            "a sound has to be the name of a file, and is the text \"aaaaaaaa",
+        ),
+        (
+            format!("return {{ {{ particles = \"{}\" }} }}", "a".repeat(1_000_000)),
+            "there are no particles \"aaaaaaaa",
+        ),
+        (" ".repeat(2_000_000), "the file has 2000000 bytes"),
     ];
-    for (name, text) in files {
-        let start = Instant::now();
+    for (text, wanted) in files {
         let message = trouble(&text);
-        let took = start.elapsed();
-        println!("{name}: {} KB in {took:?}: {message}", text.len() >> 10);
-        assert!(took < Duration::from_millis(if cfg!(debug_assertions) { 2000 } else { 200 }));
-        assert!(message.len() < 400, "{name}: a message of {} letters", message.len());
+        assert!(message.starts_with(&format!("test.lua:1: {wanted}")), "{message}");
+        assert!(message.len() < 400, "a message of {} letters", message.len());
     }
 }

@@ -117,6 +117,7 @@ impl<'a> Reader<'a> {
 
     /// Goes past some bytes and counts their lines.
     fn skip(&mut self, bytes: usize) -> &'a str {
+        note(bytes);
         let (passed, rest) = self.rest.split_at(bytes);
         self.line += passed.bytes().filter(|b| *b == b'\n').count() as u32;
         self.rest = rest;
@@ -126,6 +127,7 @@ impl<'a> Reader<'a> {
     /// The length of an opening long bracket, `[[` or `[==[`, that the rest starts with.
     fn long(&self) -> Option<usize> {
         let equals = self.rest.strip_prefix('[')?.bytes().take_while(|b| *b == b'=').count();
+        note(equals);
         (self.rest.as_bytes().get(equals + 1) == Some(&b'[')).then_some(equals + 2)
     }
 
@@ -134,7 +136,9 @@ impl<'a> Reader<'a> {
         let start = self.line;
         let close = format!("]{}]", "=".repeat(open - 2));
         self.skip(open);
-        let Some(length) = self.rest.find(&close) else {
+        let found = self.rest.find(&close);
+        note(found.unwrap_or(self.rest.len()));
+        let Some(length) = found else {
             let what = say!("a long bracket is never closed", "长括号没有结束");
             return Err(Problem::new(start, what)
                 .hint(say!("Close it with `{close}`.", "用 `{close}` 结束它。")));
@@ -391,6 +395,20 @@ impl<'a> Reader<'a> {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Bytes that have been looked at, some of them more than once.
+    static LOOKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Takes note of how many bytes are looked at. Only tests want to know.
+fn note(bytes: usize) {
+    #[cfg(test)]
+    LOOKED.set(LOOKED.get() + bytes);
+    #[cfg(not(test))]
+    let _ = bytes;
+}
+
 fn calculate(left: Value, sign: char, right: &Value) -> Result<Value, Problem> {
     let number = |value: &Value| match value.kind {
         Kind::Number(number) => Ok(number),
@@ -484,9 +502,9 @@ mod tests {
             format!("return {{ x = '{}", "\\'".repeat(400_000)),
         ];
         for text in endless {
-            let start = std::time::Instant::now();
+            LOOKED.set(0);
             assert!(parse(&text).is_err());
-            assert!(start.elapsed().as_secs() < 2, "{}", short(&text));
+            assert!(LOOKED.get() <= 3 * text.len(), "{}: {}", short(&text), LOOKED.get());
         }
         assert!(error(&" ".repeat(MOST_BYTES + 1)).1.contains("bytes"));
     }

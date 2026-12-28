@@ -85,7 +85,10 @@ impl ParticleSystem {
 
 /// Reads `particle_systems.txt`.
 pub(crate) fn systems(text: &str) -> Result<Vec<ParticleSystem>> {
-    let mut words = Words::new(text);
+    table(&mut Words::new(text))
+}
+
+fn table(words: &mut Words) -> Result<Vec<ParticleSystem>> {
     if words.text()? != "particle_systemsfile" {
         return format("no table of particle systems");
     }
@@ -94,7 +97,7 @@ pub(crate) fn systems(text: &str) -> Result<Vec<ParticleSystem>> {
     if count > MOST {
         return format(format!("{count} particle systems, and {MOST} are the most"));
     }
-    (0..count).map(|_| system(&mut words)).collect()
+    (0..count).map(|_| system(words)).collect()
 }
 
 fn system(words: &mut Words) -> Result<ParticleSystem> {
@@ -135,7 +138,6 @@ fn system(words: &mut Words) -> Result<ParticleSystem> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     // Written for this test, in the layout of the module system.
     const FIRE: &str = "psys_test_fire 12818 test_mesh  25 0.8 0.2 -0.1 10.0 0.5 \n\
@@ -158,26 +160,42 @@ mod tests {
         assert_eq!(fire.billboard(), Billboard::Full);
     }
 
+    /// Where reading stopped in a table that is refused.
+    fn refused(text: &str) -> usize {
+        let mut words = Words::new(text);
+        assert!(table(&mut words).is_err(), "{}", &text[..text.len().min(60)]);
+        words.text().map_or(text.len(), |next| next.as_ptr().addr() - text.as_ptr().addr())
+    }
+
     #[test]
-    fn numbers_from_the_file_decide_on_no_memory() {
-        let start = Instant::now();
-        let refused = [
-            format!("particle_systemsfile version 1\n18446744073709551615\n{FIRE}"),
-            format!("particle_systemsfile version 1\n4000000000\n{FIRE}"),
-            format!("particle_systemsfile version 1\n10000\n{FIRE}"),
-            format!("particle_systemsfile version 1\n1\n{}", FIRE.replace("0.8", "inf")),
-            format!("particle_systemsfile version 1\n1\n{}", FIRE.replace("0.8", "NaN")),
-            // About 1 MB of systems, with more of them than may be.
-            format!("particle_systemsfile version 1\n12000\n{}", "a 1 b ".repeat(170_000)),
-            "a".repeat(1_000_000),
-            String::new(),
-        ];
-        for table in refused {
-            assert!(systems(&table).is_err(), "{}", &table[..table.len().min(60)]);
+    fn a_table_is_read_no_further_than_its_first_mistake() {
+        // A name, a flag and a mesh again and again, up to about 1 MB.
+        let many = "a 1 b ".repeat(170_000);
+        for count in ["10001", "4000000000", "18446744073709551615", "-1"] {
+            let head = format!("particle_systemsfile version 1\n{count}\n");
+            assert_eq!(refused(&(head.clone() + &many)), head.len());
         }
+        assert_eq!(refused(&many), 2);
+        for word in ["inf", "NaN", "much"] {
+            let fire = FIRE.replace("0.8", word);
+            let text = format!("particle_systemsfile version 1\n10000\n{}", fire.repeat(5000));
+            let after = text.find(word).unwrap() + word.len() + 1;
+            assert_eq!(refused(&text), after);
+        }
+    }
+
+    #[test]
+    fn a_table_that_ends_early_is_refused() {
+        for text in
+            ["", "particle_systemsfile", &format!("particle_systemsfile version 1\n2\n{FIRE}")]
+        {
+            assert_eq!(refused(text), text.len());
+        }
+    }
+
+    #[test]
+    fn a_module_may_have_thousands_of_systems() {
         let many = format!("particle_systemsfile version 1\n5000\n{}", FIRE.repeat(5000));
-        assert!(many.len() > 900_000);
         assert_eq!(systems(&many).unwrap().len(), 5000);
-        assert!(start.elapsed().as_secs_f32() < 2.0);
     }
 }
