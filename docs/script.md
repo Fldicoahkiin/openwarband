@@ -348,7 +348,7 @@ The action mod was measured before and after it was changed in these ways, with 
 `wse3-window` prints it for each plugin at the end, with `--headless` too:
 
 ```text
-prototype-mod in a step: 0.052 ms, 99 of 100 within 0.269
+my_mod in a step: 0.052 ms, 99 of 100 within 0.269
     in all: compiled 180, gave up 165, threw all away 0
     1.01 ms in step 205: compiled 0, gave up 1 at solve.lua:195, threw all away 0
 ```

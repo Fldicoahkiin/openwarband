@@ -347,7 +347,7 @@ LuaJIT 会把常跑的代码编译成机器码。头几遍慢，编译的那一�
 `wse3-window` 结束时会按插件写出来，用 `--headless` 也有：
 
 ```text
-prototype-mod in a step: 0.052 ms, 99 of 100 within 0.269
+my_mod in a step: 0.052 ms, 99 of 100 within 0.269
     in all: compiled 180, gave up 165, threw all away 0
     1.01 ms in step 205: compiled 0, gave up 1 at solve.lua:195, threw all away 0
 ```
@@ -417,7 +417,7 @@ wse3-window plugins/pillar             # 只运行其中一个
 wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 ```
 
-点一下窗口，鼠标归游戏；按 Esc 还回来；再按一次关窗。没有插件带来地面时，会有一个带台阶、斜坡和墙的院子。`--scene` 改为搭出游戏文件里的一个场景，样子和游戏里一样，镜头从第一个入口点开始。`--grounds` 是什么，见[游戏里的场景](places.md#地面)。
+点一下窗口，鼠标归游戏；按 Esc 还回来；再按一次关窗。没有插件带来地面时，会有一个带台阶、斜坡和墙的院子。`--scene` 改为搭出游戏文件里的一个场景，样子和游戏里一样，镜头从第一个入口点开始。`--grounds` 是什么，见[游戏里的场景](places.md#ground)。
 
 | | |
 |---|---|
@@ -427,7 +427,7 @@ wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 | `--headless 10 --at 1.5,4 --out 文件夹` | 不开窗口，尽快跑完十秒，并在两个时刻各出一张图 |
 | `--close-after 8` | 八秒后关窗，并写出每帧用了多久 |
 | `--hour 22`、`--grass 0.5`、`--module Native` | 场景用的：几点钟，长多少草，是哪个模组的 |
-| `--solid` | 不画场景，只用纯色画出[什么挡路](places.md#什么挡路) |
+| `--solid` | 不画场景，只用纯色画出[什么挡路](places.md#what-stops-people) |
 | `--eye 164.7,244.8,11.8 --toward 0.88,0.47,0 --fov 60` | 不管插件怎么说，画面都从这里看 |
 | `--picture village.png` | 不开窗口，画一张图。同一个镜头下，和 `wse3 place` 画的一个像素也不差 |
 | `--validate` | 让显卡驱动检查每一次调用 |

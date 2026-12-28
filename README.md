@@ -1,56 +1,80 @@
-# WSE3 renderer
+# WSE3
 
 **English** · [简体中文](README.zh-CN.md)
 
-A renderer for Mount & Blade: Warband's own scenes, meshes, textures, skeletons and animations, written
-from scratch in Rust. It draws the same picture with Vulkan 1.3 and with Direct3D 11.
+An open engine for modules of Mount & Blade: Warband, written from scratch in Rust. It reads your own copy of the game, draws with Vulkan 1.3 or Direct3D 11, and lets people and AI build, play and test through the same functions.
 
-- A library first. It opens no window, runs no message loop and starts no thread, so it can live
-  inside another program.
-- Whole scenes of the game with their props, plants, ground, sky and lamps, and a thousand soldiers in
-  them.
-- Skinning on the graphics card, for skeletons of up to 65,536 bones.
-- Compute shaders that leave out what is hidden behind something else.
-- Linear HDR light with soft cascaded shadows, highlights and normal maps, light from the sky,
-  ambient occlusion, fog and temporal antialiasing. Each effect has a switch.
-- A [C interface](crates/capi/include/wse3.h) in one library, with textures shared between Direct3D 11
-  devices.
-- Scenes as JSON in, PNG and JSON out, without a window.
+WSE3 is a working name. It does not run a campaign yet: you can walk through the places of the game, and run plugins with figures, effects and sounds of their own.
 
-WSE3 is a working name.
+- [What works](#state)
+- [Try it](#try)
+- [Which page to read](#pages)
+- [Commands without a window](#commands)
+- [Use it as a library](#library)
+- [Test](#test)
+- [Help](#help)
 
-## Draw a soldier
+<a id="state"></a>
+## What works
 
-You need Rust and your own copy of the game. `--game` names the folder that holds `CommonRes`,
-`Textures` and `Modules`.
+| | Works | Still to come |
+|---|---|---|
+| Picture | Scenes of the game with a thousand soldiers, soft shadows, highlights, ambient occlusion, antialiasing | [Bloom, many lights, water, indirect light, ray tracing](docs/rendering.md) |
+| Models | GLB, glTF, FBX, PMX, VMD, BVH, OBJ, SMD, and BRF of the game. Up to 65,536 bones | Hair and clothes that swing |
+| Movement | Scripts that give every bone, with input that does not depend on the frame rate | [Animation graphs](docs/content.md#animation) and people who are knocked down, in plugins |
+| Effects | Marks, particles, sounds and shaking from one text file, fire of the game's places | Surfaces that move and glow, trails, lights |
+| Plugins | Lua, reloaded when a file is saved | WebAssembly, an index of plugins |
+| AI | Walks, looks, takes pictures, changes values, repeats a recording, over MCP | Fights, talks, trades, travels, edits scenes |
+| Game | Collision of the original, stairs and doorways | Scripts of modules, battles, the campaign |
+
+<a id="try"></a>
+## Try it
+
+You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3, or Windows for Direct3D 11.
 
 ```sh
-cargo run --release -- render examples/soldier.json --game "C:/Games/MountBlade Warband" --out soldier.png
-cargo run --release -- render examples/soldier.json --game "C:/Games/MountBlade Warband" --out soldier-d3d11.png --api d3d11
-cargo run --release -- compare soldier.png soldier-d3d11.png --diff difference.png
+cargo run --release --bin wse3-window -- examples/plugins/blockman
 ```
 
-## Draw a place
+Walk with W A S D, jump with space. A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. With your own copy of the game you can walk through its places:
+
+```sh
+cargo run --release --bin wse3-window -- examples/plugins/blockman --game "C:/Games/MountBlade Warband" --scene scn_town_1_tavern
+```
+
+`--game` names the folder that holds `CommonRes`, `Textures` and `Modules`. The game generates the shape of the ground outdoors, so it is in no file: [Places](docs/places.md#ground) says how to give it.
+
+<a id="pages"></a>
+## Which page to read
+
+| You want to | Read |
+|---|---|
+| Write a plugin | [Plugins in Lua](docs/script.md), then [all functions](docs/script-api.md) |
+| Bring in a model or a motion | [Reading models](docs/model.md), and [the formats](docs/content.md#formats) |
+| Make effects and sounds | [Effects](docs/effects.md) |
+| Let an AI play or test | [AI interface](docs/ai.md), then [its tools](docs/ai-tools.md) |
+| Know how the places of the game are drawn | [Places](docs/places.md) |
+| Use the renderer or add to it | [Design](docs/design.md) |
+| Know what comes next | [Roadmap](docs/roadmap.md), [Models, animation and effects](docs/content.md), [Picture](docs/rendering.md) |
+| Contribute | [Contributing](CONTRIBUTING.md) and [Provenance](docs/provenance.md) |
+
+Every page is in English and in Chinese.
+
+<a id="commands"></a>
+## Commands without a window
 
 ```sh
 cargo run --release -- place scn_village_1 --game "C:/Games/MountBlade Warband" --out village.png
-cargo run --release -- place scn_town_1_tavern --game "C:/Games/MountBlade Warband" --out tavern.png
+cargo run --release -- render examples/soldier.json --game "C:/Games/MountBlade Warband" --out soldier.png
+cargo run --release -- compare one.png another.png --diff difference.png
 ```
 
-The shape of the ground is generated by the game and in no file. Without a folder of heights the ground
-is flat. [Places](docs/places.md) says how to give one, where to stand, and how close the result is to
-the original.
+`tour` loads every place of a module and lists what they lack. `scene` prints a scene with every field, `adapters` lists the graphics cards, and `pose` prints joint matrices. `--api d3d11` draws with Direct3D 11. Every command answers in JSON and exits with 1 on failure.
 
-## Other commands
+<a id="library"></a>
+## Use it as a library
 
-`tour` loads every place of a module and lists what they lack. `scene` prints a scene with every field,
-`adapters` lists the graphics cards, and `pose` prints joint matrices. Every command answers in JSON and
-exits with 1 on failure.
-
-Direct3D 11 needs Windows. Vulkan needs a driver for version 1.3; on macOS that is KosmicKrisp or
-MoltenVK.
-
-## Use the library
+The renderer opens no window, runs no message loop and starts no thread, so it can live inside another program.
 
 ```rust
 let mut renderer = Renderer::new(&DeviceOptions::default())?;
@@ -60,46 +84,29 @@ let target = renderer.create_target(&TargetDesc { size, format: TargetFormat::Bg
 renderer.render(target, &frame)?;
 ```
 
-From C, or anything that can call it:
+`cargo build --release -p wse3-capi` makes `wse3_c.dll` for C and anything that can call it. The interface is in [`wse3.h`](crates/capi/include/wse3.h), and [`frame.c`](crates/capi/examples/frame.c) is a whole program that draws into its own Direct3D 11 texture.
 
-```c
-HMODULE library = LoadLibraryA("wse3_c.dll");
-wse3_get_api_function get = (wse3_get_api_function)GetProcAddress(library, "wse3_get_api");
-const wse3_api *wse3 = get(WSE3_VERSION);
-wse3->create_renderer(&options, &renderer);
-wse3->render(renderer, target, &frame, NULL);
-```
-
-`cargo build --release -p wse3-capi` makes `wse3_c.dll`. [`frame.c`](crates/capi/examples/frame.c) is a
-whole program that draws into its own Direct3D 11 texture.
-
-[Roadmap](docs/roadmap.md) shows where WSE3 is going and in what order.
-[Design](docs/design.md) explains what a frame contains, the conventions, how to add an effect or a
-backend, and why the parts were chosen.
-[Places](docs/places.md) explains how the game's scenes are read and drawn.
-[Plugins in Lua](docs/script.md) explains `wse3-window`, which runs plugins in a window: keyboard, mouse,
-figures that scripts move, and ground and walls for them.
-[AI interface](docs/ai.md) explains how an AI on the same machine plays in it over MCP.
-
+<a id="test"></a>
 ## Test
 
 ```sh
 cargo test                                      # needs neither a graphics card nor the game
 WSE3_GAME=... WSE3_REFERENCE=... cargo test -- --include-ignored   # needs both, and what follows
+python3 tools/docs.py                           # both languages of every page, and all links
 ```
 
-`WSE3_REFERENCE` names a folder with measurements from your own game: places of props in `props` and
-heights of the ground in `ground`, as `crates/cli/tests/scenes.rs` describes them.
+`WSE3_REFERENCE` names a folder with measurements from your own game: places of props in `props` and heights of the ground in `ground`, as `crates/cli/tests/scenes.rs` describes them.
 
-The second also needs Windows, Visual C++, Python with numpy and Pillow, and the Vulkan validation
-layer. Every test on Vulkan fails if the layer is not loaded. Install the
-[Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or copy it and set `VK_ADD_LAYER_PATH` to its `Bin`
-folder. The Vulkan loader ignores that variable in a program that runs as administrator.
+The second command also needs Windows, Visual C++, Python with numpy and Pillow, and the Vulkan validation layer. Every test on Vulkan fails if the layer is not loaded. Install the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or copy it and set `VK_ADD_LAYER_PATH` to its `Bin` folder. The Vulkan loader ignores that variable in a program that runs as administrator.
 
-## Where the knowledge comes from
+<a id="help"></a>
+## Help
 
-Only from game files, the published module system and public documentation. Read
-[Provenance](docs/provenance.md) before you contribute.
+| What happens | What to do |
+|---|---|
+| No graphics card is found | Update its driver. Vulkan needs version 1.3; on macOS that is KosmicKrisp or MoltenVK. On Windows add `--api d3d11` |
+| The ground outdoors is flat | Give the heights with `--grounds`, see [Places](docs/places.md#ground) |
+| A plugin does not start | The window prints the file and the line. The last version that worked goes on |
+| The picture looks wrong | Start with `--validate` and add what it prints to the report |
 
-[MIT](LICENSE). Parts are adapted from [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio),
-see [THIRD_PARTY.md](THIRD_PARTY.md). Not affiliated with TaleWorlds.
+[MIT](LICENSE). Parts are adapted from [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio), see [THIRD_PARTY.md](THIRD_PARTY.md). Not affiliated with TaleWorlds.
