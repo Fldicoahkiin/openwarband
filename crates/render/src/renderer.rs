@@ -260,8 +260,8 @@ pub struct Renderer {
     steps: Steps,
 }
 
-/// Opaque draws group by state. Transparent ones come last, and the far ones first.
-type SortKey = (u32, u32, u32, u32);
+/// Opaque draws group by state, material and mesh. Transparent ones come last, and the far ones first.
+type SortKey = (u64, u64);
 
 fn missing(what: &str, handle: u32) -> Error {
     Error::Invalid(format!("{what} {handle:#x} does not exist"))
@@ -933,16 +933,21 @@ impl Renderer {
         cascades: &[Cascade],
     ) -> Result<()> {
         let eye = Vec3::from(frame.camera.position);
-        self.sorted.clear();
-        for (index, draw) in (0..).zip(frame.draws) {
-            let error = |e: Error| match e {
+        // The same list as in the frame before is almost in order already.
+        let mut sorted = std::mem::take(&mut self.sorted);
+        if sorted.len() != frame.draws.len() {
+            sorted.clear();
+            sorted.extend((0..frame.draws.len() as u32).map(|index| (SortKey::default(), index)));
+        }
+        for (key, index) in &mut sorted {
+            let draw = &frame.draws[*index as usize];
+            *key = self.sort_key(frame, draw, *index, eye).map_err(|e| match e {
                 Error::Invalid(text) => Error::Invalid(format!("draw {index}: {text}")),
                 other => other,
-            };
-            let key = self.sort_key(frame, draw, index, eye).map_err(error)?;
-            self.sorted.push((key, index));
+            })?;
         }
-        self.sorted.sort_unstable();
+        sorted.sort();
+        self.sorted = sorted;
 
         let camera = Planes::new(view);
         let lights: Vec<_> = cascades
@@ -1015,7 +1020,8 @@ impl Renderer {
                 (u32::MAX, !distance.to_bits())
             }
         };
-        Ok((state, place, draw.material.0, draw.mesh.0))
+        let pair = |high: u32, low: u32| u64::from(high) << 32 | u64::from(low);
+        Ok((pair(state, place), pair(draw.material.0, draw.mesh.0)))
     }
 
     /// Clears the images that stand in for missing ones, once.

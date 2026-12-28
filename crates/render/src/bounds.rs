@@ -6,8 +6,9 @@ use glam::{Mat4, Vec3, Vec4, Vec4Swizzles};
 /// A box along the axes of the world.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Bounds {
-    center: Vec3,
-    extent: Vec3,
+    pub center: Vec3,
+    /// From the centre to the sides.
+    pub extent: Vec3,
 }
 
 /// Where a mesh can be, without looking at its vertices again.
@@ -38,11 +39,12 @@ fn point(m: &[Vec4; 3], p: Vec3) -> Vec3 {
 /// The most that a transform makes anything longer. Exact for turns and scaling along the axes,
 /// and too much for anything that skews.
 fn growth(m: &[Vec4; 3]) -> f32 {
-    let [x, y, z] = [0, 1, 2].map(|i| Vec3::new(m[0][i], m[1][i], m[2][i]));
-    // The largest row of the matrix times its transpose bounds the square of the norm.
-    let (xy, yz, zx) = (x.dot(y).abs(), y.dot(z).abs(), z.dot(x).abs());
-    let rows = [x.dot(x) + xy + zx, y.dot(y) + xy + yz, z.dot(z) + yz + zx];
-    rows.into_iter().fold(0.0, f32::max).sqrt()
+    // Of the matrix times its transpose, the diagonal and what lies beside it. The largest sum of
+    // a row bounds the square of the norm.
+    let sum = |[a, b, c]: [Vec4; 3]| a + b + c;
+    let diagonal = sum(m.map(|row| row * row));
+    let beside = sum(m.map(|row| row * row.yzxw())).abs();
+    (diagonal + beside + beside.zxyw()).xyz().max_element().sqrt()
 }
 
 impl MeshBounds {
@@ -98,21 +100,29 @@ impl MeshBounds {
     }
 }
 
-/// The six planes around what a camera or a light sees.
-pub(crate) struct Planes([Vec4; 6]);
+/// The six planes around what a camera or a light sees, four at a time: X, Y, Z and distance of each,
+/// and then the first three without their sign. Two that nothing lies behind fill up the second set.
+pub(crate) struct Planes([[Vec4; 7]; 2]);
 
 impl Planes {
     pub fn new(view_projection: &Mat4) -> Self {
         let [x, y, z, w] = view_projection.transpose().to_cols_array_2d().map(Vec4::from);
-        Self([w + x, w - x, w + y, w - y, z, w - z])
+        let sets = [[w + x, w - x, w + y, w - y], [z, w - z, Vec4::W, Vec4::W]];
+        Self(sets.map(|[a, b, c, d]| {
+            let [x, y, z, w] =
+                Mat4::from_cols(a, b, c, d).transpose().to_cols_array_2d().map(Vec4::from);
+            [x, y, z, w, x.abs(), y.abs(), z.abs()]
+        }))
     }
 
     /// False only for a box that is entirely outside.
     pub fn see(&self, bounds: &Bounds) -> bool {
+        let Bounds { center, extent } = *bounds;
         // A box with a NaN is in front of no plane and behind none, and stays in.
-        !self.0.iter().any(|plane| {
-            let reach = plane.xyz().abs().dot(bounds.extent);
-            plane.dot(bounds.center.extend(1.0)) + reach < 0.0
+        !self.0.iter().any(|[x, y, z, w, ax, ay, az]| {
+            let middle = x * center.x + y * center.y + z * center.z + w;
+            let reach = ax * extent.x + ay * extent.y + az * extent.z;
+            (middle + reach).cmplt(Vec4::ZERO).any()
         })
     }
 }
