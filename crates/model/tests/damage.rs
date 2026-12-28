@@ -8,7 +8,7 @@ mod support;
 
 use std::{collections::BTreeMap, fs, path::PathBuf, sync::Mutex};
 use support::{Scratch, files, folder, model, run};
-use wse3_model::{Folder, Image, ImageData, NoFiles, Readers, Result, Rig, Source};
+use wse3_model::{Folder, Image, ImageData, NoFiles, Readers, Result, Rig, Room, Source};
 
 const SECONDS: f32 = if cfg!(debug_assertions) { 60.0 } else { 6.0 };
 
@@ -230,7 +230,10 @@ fn damaged_images_give_an_error_or_pixels() {
         rounds(&name, &bytes, |damaged| {
             let data = ImageData::Encoded(damaged.into());
             let image = Image { name: name.clone(), data };
-            image.decode(true).and(image.decode(false)).map(drop)
+            image
+                .decode(true, &Room::default())
+                .and(image.decode(false, &Room::default()))
+                .map(drop)
         });
     }
     no_panics_here();

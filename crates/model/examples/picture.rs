@@ -423,7 +423,7 @@ fn split_metal(
 
 fn texels(model: &Model, image: usize) -> Option<Texels> {
     let image = &model.images[image];
-    match image.decode(false) {
+    match image.decode(false, &wse3_model::Room::default()) {
         Ok(pixels) if pixels.format == PixelsFormat::Rgba8 => {
             let (texels, _) = pixels.levels[0].as_chunks::<4>();
             Some((pixels.size, texels.to_vec()))

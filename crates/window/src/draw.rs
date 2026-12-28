@@ -521,7 +521,7 @@ fn texture(renderer: &mut Renderer, image: &wse3_model::Image) -> Result<Option<
     if let Some(dds) = image.dds() {
         return Ok(Some(renderer.create_texture(TextureSource::Dds(dds), TextureUse::Color)?));
     }
-    let Ok(pixels) = image.decode(false) else { return Ok(None) };
+    let Ok(pixels) = image.decode(false, &wse3_model::Room::default()) else { return Ok(None) };
     let levels: Vec<&[u8]> = pixels.levels.iter().map(Vec::as_slice).collect();
     let source =
         TextureSource::Pixels { size: pixels.size, format: PixelFormat::Rgba8, levels: &levels };

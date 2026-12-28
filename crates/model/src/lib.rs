@@ -27,7 +27,7 @@ pub use clip::{
     Span, Switch, Track, Turn, Value, Vector, WeightTrack,
 };
 pub use deform::Deformed;
-pub use image::{Pixels, PixelsFormat};
+pub use image::{Pixels, PixelsFormat, Room};
 pub use loss::{Loss, LossKind, Losses};
 pub use mesh::{Influences, Mesh, Shape, Sphere, Surface};
 pub use model::{

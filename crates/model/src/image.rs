@@ -23,6 +23,22 @@ const EACH: u64 = 32;
 /// On top of that, for tables, colour profiles and rows.
 const TABLES: u64 = 8 << 20;
 
+/// What whoever asks for an image has room for. It is compared with the header, before anything is
+/// unpacked. The limits of this module count in any case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Room {
+    /// The longest side.
+    pub side: u32,
+    /// Bytes of all levels together, once they are unpacked.
+    pub bytes: u64,
+}
+
+impl Default for Room {
+    fn default() -> Self {
+        Self { side: SIDE, bytes: u64::MAX }
+    }
+}
+
 /// Texels, with every smaller level that the image brings along.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pixels {
@@ -84,14 +100,14 @@ impl Image {
 
     /// Unpacks PNG, JPEG, WebP, TGA, BMP and KTX2. With `blocks`, a KTX2 image stays compressed in
     /// a form that graphics cards read, if its sides are multiples of four.
-    pub fn decode(&self, blocks: bool) -> Result<Pixels> {
-        guarded(&self.name, || self.pixels(blocks))
+    pub fn decode(&self, blocks: bool, room: &Room) -> Result<Pixels> {
+        guarded(&self.name, || self.pixels(blocks, room))
     }
 
-    fn pixels(&self, blocks: bool) -> Result<Pixels> {
+    fn pixels(&self, blocks: bool, room: &Room) -> Result<Pixels> {
         let bytes = self.bytes()?;
         if bytes.starts_with(ktx2::MAGIC) {
-            return self.ktx2(bytes, blocks);
+            return self.ktx2(bytes, blocks, room);
         }
         if bytes.starts_with(b"DDS ") {
             return Err(self.wrong("a DDS file goes to the renderer as it is"));
@@ -120,6 +136,7 @@ impl Image {
         let mut decoder = reader.into_decoder().map_err(|error| self.wrong(error))?;
         let size: [u32; 2] = decoder.dimensions().into();
         let texels = self.check(size, bytes)?;
+        self.fits(size, texels * 4, room)?;
         let converted = if decoder.color_type() == image::ColorType::Rgba8 { 0 } else { 4 };
         limits.max_alloc = Some(texels * EACH);
         limits
@@ -147,11 +164,35 @@ impl Image {
         )))
     }
 
-    fn ktx2(&self, bytes: &[u8], blocks: bool) -> Result<Pixels> {
+    fn fits(&self, [width, height]: [u32; 2], bytes: u64, room: &Room) -> Result<()> {
+        if width.max(height) > room.side {
+            let most = room.side;
+            return Err(self.wrong(format!(
+                "{width} x {height} texels, and {most} are the most along a side"
+            )));
+        }
+        if bytes > room.bytes {
+            let left = room.bytes;
+            return Err(
+                self.wrong(format!("its texels take {bytes} bytes, and there is room for {left}"))
+            );
+        }
+        Ok(())
+    }
+
+    fn ktx2(&self, bytes: &[u8], blocks: bool, room: &Room) -> Result<Pixels> {
         let header = ktx2::Header::read(bytes).map_err(|error| self.wrong(error))?;
         self.check(header.size, bytes)?;
         let bytes = header.checked(bytes).map_err(|error| self.wrong(error))?;
+        let whole = |format: PixelsFormat| {
+            let level = |n| {
+                let [width, height] = header.size(n);
+                format.bytes(width, height)
+            };
+            (0..header.levels.len().max(1)).map(level).sum()
+        };
         if let ktx2::Content::Plain(format) = header.content {
+            self.fits(header.size, whole(format), room)?;
             return self.plain_ktx2(bytes, &header, format);
         }
         let image = Transcoder::new(bytes).map_err(|error| self.wrong(format!("{error:?}")))?;
@@ -161,6 +202,7 @@ impl Image {
         } else {
             (TargetFormat::Rgba32, PixelsFormat::Rgba8)
         };
+        self.fits(header.size, whole(format), room)?;
         let levels = (0..image.level_count().max(1))
             .map(|level| image.transcode(level, target, DecodeFlags::NONE))
             .collect::<Result<_, _>>()

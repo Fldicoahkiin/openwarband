@@ -5,7 +5,7 @@ mod support;
 use glam::{Affine3A, Quat, Vec3};
 use std::{fs, path::Path};
 use support::{Scratch, difference, folder, gltf::posed, open, reference, rows, run};
-use wse3_model::{AlphaMode, Assume, Folder, LossKind, Model, Readers, Source, Space};
+use wse3_model::{AlphaMode, Assume, Folder, LossKind, Model, Readers, Room, Source, Space};
 
 /// Reads a file whose unit is known.
 fn open_with(path: &Path, assume: Assume) -> Model {
@@ -192,7 +192,9 @@ fn a_thing_is_the_same_as_glb_and_obj() {
         assert_eq!(triangles(&obj), meshes.iter().map(|m| m.mesh.indices.len() / 3).sum::<usize>());
         assert_eq!(obj.materials.len(), materials.unwrap().len());
         for image in &obj.images {
-            image.decode(false).unwrap_or_else(|error| panic!("{}: {error}", image.name));
+            image
+                .decode(false, &Room::default())
+                .unwrap_or_else(|error| panic!("{}: {error}", image.name));
         }
         assert!(apart.iter().all(|apart| *apart * 500 < ours.len()));
     }

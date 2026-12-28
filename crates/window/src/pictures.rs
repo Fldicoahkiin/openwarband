@@ -9,7 +9,7 @@ use std::{
     time::SystemTime,
 };
 use wse3_effects::Sprite;
-use wse3_model::{Image, ImageData, PixelsFormat};
+use wse3_model::{Image, ImageData, PixelsFormat, Room};
 use wse3_render::{PixelFormat, Renderer, TextureId, TextureSource, TextureUse};
 
 /// Bytes of a file, points along an edge, and bytes of all pictures together.
@@ -94,19 +94,16 @@ impl Pictures {
         let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let image = Image { name, data: ImageData::Encoded(bytes.into()) };
-        let pixels = image.decode(false).map_err(|error| error.to_string())?;
-        let [width, height] = pixels.size;
-        if width > LONGEST || height > LONGEST {
-            return Err(format!(
-                "{width} by {height} points; {LONGEST} are the most along an edge"
-            ));
-        }
+        let old = shelf.files.get(path).map_or(0, |(_, levels)| levels.bytes());
+        // Its smaller versions take a third more.
+        let left = (ALL - (shelf.held - old)) as u64 / 4 * 3;
+        let room = Room { side: LONGEST, bytes: left };
+        let pixels = image.decode(false, &room).map_err(|error| error.to_string())?;
         let (PixelsFormat::Rgba8, Some(first)) = (pixels.format, pixels.levels.into_iter().next())
         else {
             return Err("it is no picture of plain points".into());
         };
-        let levels = Levels::new([width, height], first);
-        let old = shelf.files.get(path).map_or(0, |(_, levels)| levels.bytes());
+        let levels = Levels::new(pixels.size, first);
         let held = shelf.held - old + levels.bytes();
         if held > ALL {
             return Err(format!("all pictures together take more than {} MB", ALL >> 20));
@@ -194,6 +191,7 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             assert!(pictures.load(&path).is_err(), "{name}");
         }
+        assert_eq!(pictures.0.borrow().held, 0);
         assert!(pictures.load(&folder.join("none.png")).is_err());
     }
 }

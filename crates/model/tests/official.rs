@@ -249,7 +249,7 @@ fn ktx2_images_are_what_the_official_transcoder_makes_of_them() {
             let basis = as_basis(bytes);
             let mut transcoder = Transcoder::new();
             transcoder.prepare_transcoding(&basis).unwrap();
-            let pixels = image.decode(false).unwrap();
+            let pixels = image.decode(false, &wse3_model::Room::default()).unwrap();
             for (level, texels) in pixels.levels.iter().enumerate() {
                 let expected = transcoder
                     .transcode_image_level(

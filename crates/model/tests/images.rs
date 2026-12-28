@@ -13,7 +13,7 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 use support::{Scratch, files, folder, run};
-use wse3_model::{Image, ImageData, Pixels, Result};
+use wse3_model::{Image, ImageData, Pixels, Result, Room};
 
 const SIDE: u32 = 2048;
 
@@ -26,8 +26,8 @@ fn alone() -> MutexGuard<'static, ()> {
 fn unpack(name: &str, bytes: &[u8], texels: usize) -> Result<Pixels> {
     let image = Image { name: name.into(), data: ImageData::Encoded(bytes.into()) };
     // Once for the graphics card, and once as plain texels.
-    let (_, blocks, _) = memory::watched(|| image.decode(true).map(drop));
-    let (result, plain, _) = memory::watched(|| image.decode(false));
+    let (_, blocks, _) = memory::watched(|| image.decode(true, &Room::default()).map(drop));
+    let (result, plain, _) = memory::watched(|| image.decode(false, &Room::default()));
     let most = blocks.max(plain);
     let error = result.as_ref().err().map_or(String::new(), |error| format!(": {error}"));
     println!(
@@ -238,7 +238,7 @@ fn byte_of_a_block() -> u8 {
     let read = |byte: &u8| {
         let bytes = Ktx2 { side: 4, byte: *byte, ..UASTC }.bytes();
         let image = Image { name: String::new(), data: ImageData::Encoded(bytes.into()) };
-        image.decode(false).is_ok()
+        image.decode(false, &Room::default()).is_ok()
     };
     (0..=255).find(read).expect("a byte that makes a block")
 }
@@ -411,6 +411,42 @@ fn large_images_need_large_files() {
     refused("PNG, 8193 x 8193", 8193, &huge);
 }
 
+/// Whoever has less room says so, and nothing is unpacked for an answer.
+#[test]
+fn an_image_that_does_not_fit_is_refused_by_its_header() {
+    let _alone = alone();
+    let texels = u64::from(SIDE * SIDE) * 4;
+    // Every level of a KTX2 file is unpacked, down to a single texel.
+    let levels = (0..=SIDE.ilog2()).map(|n| u64::from(SIDE >> n).pow(2) * 4).sum();
+    let byte = byte_of_a_block();
+    for (name, bytes, whole) in [
+        ("PNG", png(SIDE, 8, 6, false, &[]), texels),
+        ("JPEG", jpeg(SIDE, 3, false), texels),
+        ("WebP", riff(&[(b"VP8L", lossless(SIDE))]), texels),
+        ("KTX2, Basis Universal", Ktx2 { byte, ..UASTC }.bytes(), levels),
+        ("KTX2, RGBA", Ktx2 { format: 37, ..UASTC }.bytes(), levels),
+    ] {
+        let size = bytes.len();
+        let image = Image { name: name.into(), data: ImageData::Encoded(bytes.into()) };
+        let decode = |side, bytes| {
+            let room = Room { side, bytes };
+            let (result, most, _) = memory::watched(|| image.decode(false, &room).map(drop));
+            (result.map_err(|error| error.to_string()), most)
+        };
+        assert_eq!(decode(SIDE, whole).0, Ok(()), "{name}");
+        for (side, bytes, says) in
+            [(SIDE - 1, whole, "along a side"), (SIDE, whole - 1, "room for")]
+        {
+            let (result, most) = decode(side, bytes);
+            let error = result.unwrap_err();
+            println!("{name}, {size} bytes: {most} bytes for: {error}");
+            assert!(error.contains(says), "{name}: {error}");
+            // The parts of a file that decoders look at first, and never its texels.
+            assert!(most < 1 << 20, "{name} took {most} bytes");
+        }
+    }
+}
+
 /// Pillow writes what is too much work to write by hand, and models bring images as they are used.
 #[test]
 #[ignore = "needs WSE3_MODELS, WSE3_MMD and Python with Pillow"]
@@ -433,7 +469,8 @@ fn images_of_other_programs_take_no_more_than_the_allowance() {
             if image.dds().is_some() {
                 continue;
             }
-            let [width, height] = image.decode(false).unwrap_or_else(|e| panic!("{e}")).size;
+            let [width, height] =
+                image.decode(false, &Room::default()).unwrap_or_else(|e| panic!("{e}")).size;
             unpack(&image.name, bytes, (width * height) as usize).unwrap();
             let packed = bytes.starts_with(b"\xabKTX");
             *(if packed { &mut compressed } else { &mut others }) += 1;
