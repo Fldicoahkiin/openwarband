@@ -47,9 +47,9 @@ pub struct Shapes {
     pub missing: BTreeMap<String, u32>,
 }
 
-/// The kind of a prop is the last byte of its flags, as `header_scene_props.py` of the module system
-/// has it: barriers for everybody, for those who want to leave, in three dimensions, for the player.
-const BARRIERS: [u64; 4] = [9, 10, 12, 13];
+/// The kind of a prop is the last byte of its flags. In the table of Native these two are what is
+/// hidden and called a barrier: `spr_barrier_4m` and `spr_barrier_box`, for example.
+const BARRIERS: [u64; 2] = [9, 12];
 
 #[derive(Deserialize)]
 struct Line {
