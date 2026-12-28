@@ -2,6 +2,7 @@
 
 use crate::{Problem, short};
 use std::collections::HashSet;
+use wse3_words::{Words, say};
 
 /// Bytes that a file may have.
 pub const MOST_BYTES: usize = 1 << 20;
@@ -39,21 +40,26 @@ impl Table {
 impl Value {
     /// What it is, for a message.
     pub fn what(&self) -> String {
-        match &self.kind {
-            Kind::Nothing => "nil".into(),
-            Kind::Truth(truth) => truth.to_string(),
-            Kind::Number(number) => format!("the number {number}"),
-            Kind::Text(text) => format!("the text \"{}\"", short(text)),
-            Kind::Table(_) => "a table".into(),
-        }
+        let what = match &self.kind {
+            Kind::Nothing => Words::same("nil"),
+            Kind::Truth(truth) => Words::same(truth),
+            Kind::Number(number) => say!("the number {number}", "数字 {number}"),
+            Kind::Text(text) => {
+                let text = short(text);
+                say!("the text \"{text}\"", "文字 \"{text}\"")
+            }
+            Kind::Table(_) => say!("a table", "表"),
+        };
+        what.to_string()
     }
 }
 
 /// Reads the table of a file. The problem names no file.
 pub fn parse(text: &str) -> Result<Table, Problem> {
     if text.len() > MOST_BYTES {
-        return Err(Problem::new(1, format!("the file has {} bytes", text.len()))
-            .hint(format!("At most {MOST_BYTES} are read.")));
+        let bytes = text.len();
+        return Err(Problem::new(1, say!("the file has {bytes} bytes", "文件有 {bytes} 个字节"))
+            .hint(say!("At most {MOST_BYTES} are read.", "最多读 {MOST_BYTES} 个。")));
     }
     // Some editors put a mark of the encoding at the start.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -63,11 +69,13 @@ pub fn parse(text: &str) -> Result<Table, Problem> {
         reader.next()?;
     }
     if reader.token != Token::Sign('{') {
-        return Err(reader.wrong("a table", "The file starts with `return {`."));
+        let hint = say!("The file starts with `return {{`.", "文件以 `return {{` 开头。");
+        return Err(reader.wrong(say!("a table", "表"), hint));
     }
     let table = reader.table(0)?;
     if reader.token != Token::End {
-        return Err(reader.wrong("the end of the file", "Only one table is read."));
+        let hint = say!("Only one table is read.", "一个文件只有一个表。");
+        return Err(reader.wrong(say!("the end of the file", "文件结束"), hint));
     }
     Ok(table)
 }
@@ -90,15 +98,21 @@ struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
-    fn wrong(&self, wanted: &str, hint: &str) -> Problem {
+    fn wrong(&self, wanted: Words, hint: Words) -> Problem {
         let found = match &self.token {
-            Token::Name(name) => format!("`{}`", short(name)),
-            Token::Text(text) => format!("\"{}\"", short(text)),
-            Token::Number(number) => number.to_string(),
-            Token::Sign(sign) => format!("`{sign}`"),
-            Token::End => "the end of the file".into(),
+            Token::Name(name) => Words::same(format_args!("`{}`", short(name))),
+            Token::Text(text) => Words::same(format_args!("\"{}\"", short(text))),
+            Token::Number(number) => Words::same(number),
+            Token::Sign(sign) => Words::same(format_args!("`{sign}`")),
+            Token::End => say!("the end of the file", "文件结束"),
         };
-        Problem::new(self.at, format!("expected {wanted}, found {found}")).hint(hint)
+        let what = say!(
+            "expected {wanted}, found {found}",
+            "这里应该是{wanted}，读到的是 {found}",
+            wanted = wanted,
+            found = found
+        );
+        Problem::new(self.at, what).hint(hint)
     }
 
     /// Goes past some bytes and counts their lines.
@@ -121,8 +135,9 @@ impl<'a> Reader<'a> {
         let close = format!("]{}]", "=".repeat(open - 2));
         self.skip(open);
         let Some(length) = self.rest.find(&close) else {
-            return Err(Problem::new(start, "a long bracket is never closed")
-                .hint(format!("Close it with `{close}`.")));
+            let what = say!("a long bracket is never closed", "长括号没有结束");
+            return Err(Problem::new(start, what)
+                .hint(say!("Close it with `{close}`.", "用 `{close}` 结束它。")));
         };
         let text = self.skip(length);
         self.skip(close.len());
@@ -185,7 +200,10 @@ impl<'a> Reader<'a> {
         };
         match number.filter(|n| n.is_finite()) {
             Some(number) => Ok(Token::Number(number)),
-            None => Err(Problem::new(self.at, format!("`{}` is no number", short(text)))),
+            None => {
+                let text = short(text);
+                Err(Problem::new(self.at, say!("`{text}` is no number", "`{text}` 不是数字")))
+            }
         }
     }
 
@@ -201,8 +219,11 @@ impl<'a> Reader<'a> {
                     Some(c @ ('\\' | '"' | '\'')) => out.push(c),
                     other => {
                         let what = other.map_or(String::new(), |c| c.to_string());
-                        return Err(Problem::new(self.at, format!("a text has `\\{what}` in it"))
-                            .hint("Write a backslash as `\\\\`, or folders with `/`."));
+                        let what = say!("a text has `\\{what}` in it", "文字里有 `\\{what}`");
+                        return Err(Problem::new(self.at, what).hint(say!(
+                            "Write a backslash as `\\\\`, or folders with `/`.",
+                            "反斜杠写成 `\\\\`，文件夹用 `/` 隔开。"
+                        )));
                     }
                 },
                 c if c == quote => {
@@ -212,7 +233,8 @@ impl<'a> Reader<'a> {
                 c => out.push(c),
             }
         }
-        Err(Problem::new(self.at, "a text is never closed").hint(format!("It ends with {quote}.")))
+        Err(Problem::new(self.at, say!("a text is never closed", "文字没有结束"))
+            .hint(say!("It ends with {quote}.", "它以 {quote} 结束。")))
     }
 
     /// The entries up to the closing brace.
@@ -221,7 +243,7 @@ impl<'a> Reader<'a> {
         if depth >= MOST_DEPTH {
             return Err(Problem::new(
                 start,
-                format!("more than {MOST_DEPTH} tables in each other"),
+                say!("more than {MOST_DEPTH} tables in each other", "表套了超过 {MOST_DEPTH} 层"),
             ));
         }
         self.next()?;
@@ -229,16 +251,23 @@ impl<'a> Reader<'a> {
         let mut names = HashSet::new();
         while self.token != Token::Sign('}') {
             if self.token == Token::End {
-                return Err(Problem::new(start, "a table is never closed")
-                    .hint("Each `{` needs a `}`. The line is that of the `{`."));
+                return Err(Problem::new(start, say!("a table is never closed", "表没有结束"))
+                    .hint(say!(
+                        "Each `{{` needs a `}}`. The line is that of the `{{`.",
+                        "每个 `{{` 都要有一个 `}}`。这里写的是 `{{` 所在的行。"
+                    )));
             }
             let line = self.at;
             let name = self.key(depth)?;
             let value = self.sum(depth)?;
             match name {
                 Some(name) if !names.insert(name.clone()) => {
-                    return Err(Problem::new(line, format!("`{}` is there twice", short(&name)))
-                        .hint("Keep one of them."));
+                    let name = short(&name);
+                    return Err(Problem::new(
+                        line,
+                        say!("`{name}` is there twice", "`{name}` 写了两次"),
+                    )
+                    .hint(say!("Keep one of them.", "留下一个。")));
                 }
                 Some(name) => table.named.push((name, value)),
                 None => table.listed.push(value),
@@ -246,7 +275,10 @@ impl<'a> Reader<'a> {
             match self.token {
                 Token::Sign(',' | ';') => self.next()?,
                 Token::Sign('}') | Token::End => {}
-                _ => return Err(self.wrong("a comma or `}`", "Entries are separated by commas.")),
+                _ => {
+                    let hint = say!("Entries are separated by commas.", "每一项之间用逗号隔开。");
+                    return Err(self.wrong(say!("a comma or `}}`", "逗号或 `}}`"), hint));
+                }
             }
         }
         self.next()?;
@@ -255,15 +287,18 @@ impl<'a> Reader<'a> {
 
     /// `name =` or `["name"] =`, if the next entry has one.
     fn key(&mut self, depth: usize) -> Result<Option<String>, Problem> {
-        let hint = "A name is followed by `=` and a value.";
+        let hint = say!("A name is followed by `=` and a value.", "名字后面是 `=` 和一个值。");
         if let Token::Name(name) = self.token
             && !matches!(name, "true" | "false" | "nil")
         {
             self.next()?;
             if self.token != Token::Sign('=') {
-                let what = format!("`{}` stands alone", short(name));
-                return Err(Problem::new(self.at, what)
-                    .hint("Write `name = value`, or put a text between quotes."));
+                let name = short(name);
+                let what = say!("`{name}` stands alone", "`{name}` 单独写在那里");
+                return Err(Problem::new(self.at, what).hint(say!(
+                    "Write `name = value`, or put a text between quotes.",
+                    "写成 `名字 = 值`，文字要放在引号里。"
+                )));
             }
             self.next()?;
             return Ok(Some(name.to_owned()));
@@ -274,11 +309,13 @@ impl<'a> Reader<'a> {
         self.next()?;
         let key = self.sum(depth + 1)?;
         let Kind::Text(name) = key.kind else {
-            return Err(Problem::new(key.line, format!("{} is no name", key.what())));
+            let key_is = key.what();
+            let what = say!("{key_is} is no name", "{key_is}不能当名字");
+            return Err(Problem::new(key.line, what));
         };
         for sign in [']', '='] {
             if self.token != Token::Sign(sign) {
-                return Err(self.wrong(&format!("`{sign}`"), hint));
+                return Err(self.wrong(Words::same(format_args!("`{sign}`")), hint));
             }
             self.next()?;
         }
@@ -310,7 +347,10 @@ impl<'a> Reader<'a> {
         if depth >= MOST_DEPTH {
             return Err(Problem::new(
                 line,
-                format!("more than {MOST_DEPTH} brackets in each other"),
+                say!(
+                    "more than {MOST_DEPTH} brackets in each other",
+                    "括号套了超过 {MOST_DEPTH} 层"
+                ),
             ));
         }
         let kind = match std::mem::replace(&mut self.token, Token::End) {
@@ -331,15 +371,19 @@ impl<'a> Reader<'a> {
                 self.next()?;
                 let value = self.sum(depth + 1)?;
                 if self.token != Token::Sign(')') {
-                    return Err(self.wrong("`)`", "Each `(` needs a `)`."));
+                    let hint = say!("Each `(` needs a `)`.", "每个 `(` 都要有一个 `)`。");
+                    return Err(self.wrong(Words::same("`)`"), hint));
                 }
                 self.next()?;
                 return Ok(value);
             }
             token => {
                 self.token = token;
-                let hint = "A value is a number, a text between quotes, true, false or a table.";
-                return Err(self.wrong("a value", hint));
+                let hint = say!(
+                    "A value is a number, a text between quotes, true, false or a table.",
+                    "值是数字、引号里的文字、true、false 或表。"
+                );
+                return Err(self.wrong(say!("a value", "值"), hint));
             }
         };
         self.next()?;
@@ -350,7 +394,13 @@ impl<'a> Reader<'a> {
 fn calculate(left: Value, sign: char, right: &Value) -> Result<Value, Problem> {
     let number = |value: &Value| match value.kind {
         Kind::Number(number) => Ok(number),
-        _ => Err(Problem::new(value.line, format!("cannot calculate with {}", value.what()))),
+        _ => {
+            let what = value.what();
+            Err(Problem::new(
+                value.line,
+                say!("cannot calculate with {what}", "不能用{what}来计算"),
+            ))
+        }
     };
     let (a, b) = (number(&left)?, number(right)?);
     let out = match sign {
@@ -360,7 +410,8 @@ fn calculate(left: Value, sign: char, right: &Value) -> Result<Value, Problem> {
         _ => a / b,
     };
     if !out.is_finite() {
-        return Err(Problem::new(right.line, format!("{a} {sign} {b} is no number")));
+        let what = say!("{a} {sign} {b} is no number", "{a} {sign} {b} 算不出数字");
+        return Err(Problem::new(right.line, what));
     }
     Ok(Value { line: left.line, kind: Kind::Number(out) })
 }

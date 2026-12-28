@@ -1,8 +1,9 @@
 //! What is wrong with a file, and where.
 
 use std::fmt;
+use wse3_words::{Words, say};
 
-/// A mistake in a file.
+/// A mistake in a file, in the language that the program speaks when it is found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Problem {
     /// As the player knows it. Whoever read the file fills it in.
@@ -14,13 +15,36 @@ pub struct Problem {
     pub hint: String,
 }
 
+/// What can be said about a mistake: a text in both languages, or in one.
+pub trait Said {
+    fn said(self) -> String;
+}
+
+impl Said for Words {
+    fn said(self) -> String {
+        self.to_string()
+    }
+}
+
+impl Said for String {
+    fn said(self) -> String {
+        self
+    }
+}
+
+impl Said for &str {
+    fn said(self) -> String {
+        self.to_owned()
+    }
+}
+
 impl Problem {
-    pub fn new(line: u32, what: impl Into<String>) -> Self {
-        Self { line, what: what.into(), ..Self::default() }
+    pub fn new(line: u32, what: impl Said) -> Self {
+        Self { line, what: what.said(), ..Self::default() }
     }
 
-    pub fn hint(mut self, hint: impl Into<String>) -> Self {
-        self.hint = hint.into();
+    pub fn hint(mut self, hint: impl Said) -> Self {
+        self.hint = hint.said();
         self
     }
 
@@ -32,12 +56,13 @@ impl Problem {
 
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        if self.file.is_empty() {
-            write!(f, "line {}: {}", self.line, self.what)?;
+        let Self { file, line, what, hint } = self;
+        if file.is_empty() {
+            write!(f, "{}{what}", say!("line {line}: ", "第 {line} 行："))?;
         } else {
-            write!(f, "{}:{}: {}", self.file, self.line, self.what)?;
+            write!(f, "{file}:{line}: {what}")?;
         }
-        if self.hint.is_empty() { Ok(()) } else { write!(f, "\n    {}", self.hint) }
+        if hint.is_empty() { Ok(()) } else { write!(f, "\n    {hint}") }
     }
 }
 
@@ -56,17 +81,19 @@ pub fn short(text: &str) -> String {
 pub fn meant<'a>(name: &str, names: impl IntoIterator<Item = &'a str>) -> String {
     let names: Vec<&str> = names.into_iter().filter(|n| !n.is_empty()).take(1000).collect();
     let near = names.iter().map(|n| (apart(name, n), *n)).min();
-    match near {
+    let hint = match near {
         Some((far, near)) if far <= 1 + name.chars().count() / 4 => {
-            format!("Did you mean `{near}`?")
+            say!("Did you mean `{near}`?", "是不是想写 `{near}`？")
         }
-        _ if names.is_empty() => "There are none.".into(),
+        _ if names.is_empty() => say!("There are none.", "现在一个也没有。"),
         _ => {
             const MOST: usize = 24;
             let more = if names.len() > MOST { ", …" } else { "" };
-            format!("There are: {}{more}.", names[..names.len().min(MOST)].join(", "))
+            let some = names[..names.len().min(MOST)].join(", ");
+            say!("There are: {some}{more}.", "可以写：{some}{more}。")
         }
-    }
+    };
+    hint.to_string()
 }
 
 /// How many letters have to be added, taken away or changed to get from one name to another. Long
@@ -92,10 +119,11 @@ mod tests {
 
     #[test]
     fn a_name_that_looks_like_another_is_suggested() {
-        assert_eq!(meant("wlak", ["stand", "walk"]), "Did you mean `walk`?");
-        assert_eq!(meant("Upperarm", ["upperarm.R", "forearm"]), "Did you mean `upperarm.R`?");
-        assert_eq!(meant("fly", ["stand", "walk"]), "There are: stand, walk.");
-        assert_eq!(meant("fly", []), "There are none.");
+        let meant = |name, names: &[&'static str]| meant(name, names.iter().copied());
+        assert_eq!(meant("wlak", &["stand", "walk"]), "Did you mean `walk`?");
+        assert_eq!(meant("Upperarm", &["upperarm.R", "forearm"]), "Did you mean `upperarm.R`?");
+        assert_eq!(meant("fly", &["stand", "walk"]), "There are: stand, walk.");
+        assert_eq!(meant("fly", &[]), "There are none.");
     }
 
     #[test]

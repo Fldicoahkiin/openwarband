@@ -4743,6 +4743,9 @@ dependencies = [
 [[package]]
 name = "wse3-table"
 version = "0.1.0"
+dependencies = [
+ "wse3-words",
+]
 
 [[package]]
 name = "wse3-window"

@@ -6,14 +6,14 @@
 //! a [`Problem`] with the line of the value.
 //!
 //! ```
-//! use wse3_table::{Kind, Problem, meant, parse};
+//! use wse3_table::{Kind, Problem, meant, parse, say};
 //!
 //! let table = parse("return {\n\tsize = 3 / 4,\n\tcolor = \"red\",\n}").unwrap();
 //! assert_eq!(table.get("size").unwrap().kind, Kind::Number(0.75));
 //!
 //! let known = ["size", "colour"];
 //! let (name, value) = table.named.iter().find(|(name, _)| !known.contains(&name.as_str())).unwrap();
-//! let problem = Problem::new(value.line, format!("a lamp has no `{name}`"))
+//! let problem = Problem::new(value.line, say!("a lamp has no `{name}`", "灯没有 `{name}`"))
 //!     .hint(meant(name, known))
 //!     .in_file("lamps/red.lua");
 //! assert_eq!(
@@ -25,5 +25,6 @@
 mod problem;
 mod table;
 
-pub use problem::{Problem, meant, short};
+pub use problem::{Problem, Said, meant, short};
 pub use table::{Kind, MOST_BYTES, MOST_DEPTH, Table, Value, parse};
+pub use wse3_words::{Language, Words, say};
