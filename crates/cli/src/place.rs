@@ -46,6 +46,8 @@ pub struct PlaceReport {
     /// Barriers and the like, which only the scene editor shows.
     pub invisible: u32,
     pub lights: u32,
+    /// Flames, smoke and the like, which are not drawn.
+    pub particles: u32,
     /// Where the heights of the ground come from.
     pub ground: String,
     /// Things that had to be guessed or left out.
@@ -155,6 +157,7 @@ impl Site<'_, '_> {
                     return Ok(());
                 };
                 let started = prop.start(object.scale, hour);
+                self.out.report.particles += started.particles.len() as u32;
                 if lamps > 0.0 {
                     let lit = started.lights.iter().map(|light| lamp(&place, light, lamps));
                     self.out.lights.extend(lit);
