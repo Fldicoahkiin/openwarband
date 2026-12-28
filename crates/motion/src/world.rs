@@ -44,6 +44,8 @@ const GROUND_DRAG: [f32; 2] = [4.0, 6.0];
 const MOST_DRAG: f32 = 2.5;
 const SETTLED: f32 = 1.4;
 const STILL_DRAG: f32 = 20.0;
+/// How much stronger that gets for somebody who still slides on, half a second for each.
+const MOST_STILL: f32 = 3.0;
 /// Metres a second of a fall after which a second on the ground counts twice.
 const HARD: f32 = 50.0;
 /// How much of its speed a body keeps that is hit again.
@@ -70,6 +72,14 @@ pub struct PersonId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SolidId(pub u32);
 
+/// A weapon that is drawn out of what it goes through, and touches nothing meanwhile.
+struct Caught {
+    part: usize,
+    now: bool,
+    /// How long that has taken, all together.
+    seconds: f32,
+}
+
 /// Someone whom physics moves.
 struct Body {
     parts: Vec<r::RigidBodyHandle>,
@@ -79,8 +89,8 @@ struct Body {
     /// Seconds on the ground, or on something else, and the fastest that it fell before.
     touching: f32,
     fell: f32,
-    /// Weapons that go through something, and for how many seconds. They touch nothing.
-    threaded: Vec<(usize, f32)>,
+    /// Weapons that have gone through something since the last blow.
+    caught: Vec<Caught>,
     /// How fast every part goes on when the person is no longer stopped. Empty if it is not.
     held: Vec<[r::Vector; 2]>,
 }
@@ -432,7 +442,7 @@ impl World {
             group,
             touching: 0.0,
             fell: 0.0,
-            threaded: vec![],
+            caught: vec![],
             held: vec![],
         });
     }
@@ -451,6 +461,7 @@ impl World {
     fn push(&mut self, someone: &mut Someone, push: Vec3, height: f32) {
         let Some(body) = &mut someone.body else { return };
         (body.touching, body.fell) = (0.0, 0.0);
+        body.caught.iter_mut().for_each(|caught| caught.seconds = 0.0);
         let bodies = &mut self.physics.bodies;
         let (mut middle, mut speed, mut mass) = (Vec3::ZERO, Vec3::ZERO, 0.0);
         for part in &body.parts {
@@ -492,7 +503,7 @@ impl World {
             body.touching = body.touching.max(0.0);
             rush |= body.fell > RUSH && body.touching < 0.5;
             let share = (body.touching * body.touching).min(MOST_DRAG)
-                + STILL_DRAG * ((body.touching - SETTLED) * 2.0).clamp(0.0, 1.0);
+                + STILL_DRAG * ((body.touching - SETTLED) * 2.0).clamp(0.0, MOST_STILL);
             for part in &body.parts {
                 let part = &mut self.physics.bodies[*part];
                 part.set_linear_damping(DRAG[0] + GROUND_DRAG[0] * share);
@@ -558,20 +569,26 @@ impl World {
                 let end = at.point(*end);
                 Some((end - grip, self.solids.first(holds, end - holds)?))
             });
-            let known = body.threaded.iter().position(|(part, _)| *part == n);
+            let known = body.caught.iter().position(|caught| caught.part == n);
             let group = match (caught, known) {
                 (None, None) => continue,
+                (None, Some(known)) if !body.caught[known].now => continue,
                 (None, Some(known)) => {
-                    body.threaded.remove(known);
+                    body.caught[known].now = false;
                     groups(body.group)
                 }
                 // There is no room for it. It is pushed out like everything else.
-                (Some(_), Some(known)) if body.threaded[known].1 > THREADED => groups(body.group),
+                (Some(_), Some(known)) if body.caught[known].seconds > THREADED => {
+                    body.caught[known].now = false;
+                    groups(body.group)
+                }
                 (Some((way, normal)), known) => {
-                    match known {
-                        Some(known) => body.threaded[known].1 += STEP,
-                        None => body.threaded.push((n, STEP)),
-                    }
+                    let known = known.unwrap_or_else(|| {
+                        body.caught.push(Caught { part: n, now: true, seconds: 0.0 });
+                        body.caught.len() - 1
+                    });
+                    body.caught[known].now = true;
+                    body.caught[known].seconds += STEP;
                     let axis = way.cross(normal).try_normalize();
                     let across = || way.normalize_or(Vec3::Z).any_orthonormal_vector();
                     let spin = axis.unwrap_or_else(across) * DRAWS;
@@ -675,8 +692,8 @@ fn muscles(
     for (n, part) in physique.parts.iter().enumerate() {
         let Some(parent) = part.parent else { continue };
         let (above, below) = (&bodies[body.parts[parent]], &bodies[body.parts[n]]);
-        let drawn = |(part, seconds): &(usize, f32)| *part == n && *seconds <= THREADED;
-        if below.is_sleeping() || body.threaded.iter().any(drawn) {
+        let drawn = |caught: &Caught| caught.part == n && caught.now;
+        if below.is_sleeping() || body.caught.iter().any(drawn) {
             continue;
         }
         let (one, two) = (place(above), place(below));
