@@ -6,6 +6,19 @@ use std::{
     path::Path,
 };
 
+/// Decoders of other authors do a part of the work. What they do wrong must not end the game.
+pub(crate) fn guarded<T>(name: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|panic| {
+        let text = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("unknown");
+        let what = format!("{name}: the reader failed: {text}");
+        Err(Error::Damaged { format: "reader", what, at: None })
+    })
+}
+
 /// Reads one format. Plugins add formats by implementing this.
 pub trait Reader: Send + Sync {
     /// The name of the format.
@@ -103,22 +116,10 @@ impl Readers {
 
     /// Reads a file and checks everything in the result.
     pub fn read(&self, source: &Source) -> Result<Model> {
-        let reader = self.choose(source)?;
-        // Decoders of other authors are part of this. What they do wrong must not end the game.
-        let model =
-            catch_unwind(AssertUnwindSafe(|| reader.read(source))).unwrap_or_else(|panic| {
-                let text = panic
-                    .downcast_ref::<String>()
-                    .map(String::as_str)
-                    .or_else(|| panic.downcast_ref::<&str>().copied())
-                    .unwrap_or("unknown");
-                Err(Error::Damaged {
-                    format: "reader",
-                    what: format!("{}: the reader failed: {text}", source.name),
-                    at: None,
-                })
-            })?;
-        model.checked(reader.name(), source)
+        guarded(source.name, || {
+            let reader = self.choose(source)?;
+            reader.read(source)?.checked(reader.name(), source)
+        })
     }
 
     /// Reads a file from a disk, with everything that it names in its folder.

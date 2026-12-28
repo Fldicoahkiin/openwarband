@@ -1,12 +1,17 @@
 //! Images as models carry them.
 
-use crate::{Error, Image, ImageData, Result};
+use crate::{Error, Image, ImageData, Result, reader::guarded};
+use ::image::ImageDecoder as _;
 use basisu::{DecodeFlags, TargetFormat, Transcoder};
 use std::io::{Cursor, Read};
 
-/// Longest side, and most bytes, of an unpacked image.
+/// The longest side of an image.
 const SIDE: u32 = 16_384;
-const BYTES: u64 = 1 << 30;
+/// Bytes that the texels of any image may take: enough for 4096 x 4096.
+const BASE: u64 = 64 << 20;
+/// Larger images may take this many times the size of the file, and never more than a gigabyte.
+const RATIO: u64 = 256;
+const MOST: u64 = 1 << 30;
 
 /// Texels, with every smaller level that the image brings along.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +62,10 @@ impl Image {
     /// Unpacks PNG, JPEG, WebP, TGA, BMP and KTX2. With `blocks`, a KTX2 image stays compressed in
     /// a form that graphics cards read, if its sides are multiples of four.
     pub fn decode(&self, blocks: bool) -> Result<Pixels> {
+        guarded(&self.name, || self.pixels(blocks))
+    }
+
+    fn pixels(&self, blocks: bool) -> Result<Pixels> {
         let bytes = self.bytes()?;
         if bytes.starts_with(b"\xabKTX 20\xbb\r\n\x1a\n") {
             return self.ktx2(bytes, blocks);
@@ -72,23 +81,31 @@ impl Image {
             reader.set_format(image::ImageFormat::Tga);
         }
         let mut limits = image::Limits::default();
-        limits.max_image_width = Some(SIDE);
-        limits.max_image_height = Some(SIDE);
-        limits.max_alloc = Some(BYTES);
+        limits.max_alloc = Some(MOST);
         reader.limits(limits);
-        let pixels = reader.decode().map_err(|error| self.wrong(error))?.into_rgba8();
-        let size = [pixels.width(), pixels.height()];
+        let decoder = reader.into_decoder().map_err(|error| self.wrong(error))?;
+        let size = self.checked(decoder.dimensions().into(), bytes)?;
+        let pixels = image::DynamicImage::from_decoder(decoder);
+        let pixels = pixels.map_err(|error| self.wrong(error))?.into_rgba8();
         Ok(Pixels { size, format: PixelsFormat::Rgba8, levels: vec![pixels.into_raw()] })
+    }
+
+    /// The size, if an image of so many bytes may have it.
+    fn checked(&self, size: [u32; 2], bytes: &[u8]) -> Result<[u32; 2]> {
+        let [width, height] = size.map(u64::from);
+        let allowed = (bytes.len() as u64 * RATIO).clamp(BASE, MOST);
+        let sides = size.iter().all(|side| (1..=SIDE).contains(side));
+        if sides && width * height * 4 <= allowed {
+            return Ok(size);
+        }
+        Err(self.wrong(format!("a size of {width} x {height} texels in {} bytes", bytes.len())))
     }
 
     fn ktx2(&self, bytes: &[u8], blocks: bool) -> Result<Pixels> {
         let word = |at: usize| {
             bytes.get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         };
-        let size = [word(20), word(24)];
-        if size.contains(&0) || size.iter().any(|side| *side > SIDE) {
-            return Err(self.wrong(format!("a size of {} x {} texels", size[0], size[1])));
-        }
+        let size = self.checked([word(20), word(24)], bytes)?;
         let even = size.iter().all(|side| side % 4 == 0);
         if word(12) != 0 {
             return self.plain_ktx2(bytes, size);
@@ -158,5 +175,30 @@ impl Image {
             levels.push(data);
         }
         Ok(Pixels { size, format, levels })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A TGA file is mostly what its header says.
+    fn tga(width: u16, height: u16) -> Image {
+        let mut bytes = vec![0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        bytes.extend([width.to_le_bytes(), height.to_le_bytes()].concat());
+        bytes.extend([32, 8]);
+        // Runs of 128 texels in five bytes.
+        let runs = usize::from(width) * usize::from(height) / 128;
+        bytes.extend([0xff, 1, 2, 3, 4].repeat(runs.min(1 << 17)));
+        Image { name: "a.tga".into(), data: ImageData::Encoded(bytes.into()) }
+    }
+
+    #[test]
+    fn an_image_may_not_be_much_larger_than_its_file() {
+        assert_eq!(tga(4096, 4096).decode(false).unwrap().size, [4096, 4096]);
+        for size in [16_000, 16_385] {
+            let error = tga(size, size).decode(false).unwrap_err().to_string();
+            assert!(error.contains(&format!("a size of {size} x {size} texels")), "{error}");
+        }
     }
 }
