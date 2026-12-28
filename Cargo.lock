@@ -4269,6 +4269,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wse3-effects"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.4",
+ "libm",
+ "wse3-table",
+]
+
+[[package]]
 name = "wse3-luajit"
 version = "0.1.0"
 dependencies = [
