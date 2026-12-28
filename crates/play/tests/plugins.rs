@@ -603,18 +603,27 @@ fn a_run_with_changed_settings_plays_again_bit_for_bit() {
     run(&mut first, 90, 3);
     first.set("runner", "speed", Choice::Number(0.1)).unwrap();
     run(&mut first, 120, 1);
+    // Nothing runs after this any more, and it still belongs to the recording.
+    first.set("runner", "speed", Choice::Number(9.0)).unwrap();
+    first.input.release(key("w"), first.clock().now());
 
     let path = folder.0.join("run.json");
     first.recording().unwrap().write(&path).unwrap();
     let kept = Recording::read(&path).unwrap();
-    assert_eq!((kept.results.len(), kept.changed.len()), (120, 2));
+    assert_eq!((kept.results.len(), kept.changed.len(), kept.events.len()), (120, 3, 2));
 
     // Other frames, so the changes come between two steps of one frame.
     let mut second = start(&folder, Some(kept.settings.clone()));
     second.replay(&kept);
     run(&mut second, 120, 5);
+    second.end_replay();
     assert_eq!(second.recording().unwrap().results, kept.results);
     assert_eq!(second.recording().unwrap().changed, kept.changed);
+
+    // Both go on in the same way.
+    run(&mut first, 130, 1);
+    run(&mut second, 130, 1);
+    assert_eq!(second.recording().unwrap().results, first.recording().unwrap().results);
 
     // One key a step later: the runs part exactly there.
     let mut third = start(&folder, Some(kept.settings.clone()));
@@ -623,7 +632,7 @@ fn a_run_with_changed_settings_plays_again_bit_for_bit() {
     other.events.push(Event { time, key, change: Change::Up });
     third.replay(&other);
     run(&mut third, 120, 1);
-    let results = &third.recording().unwrap().results;
+    let results = third.recording().unwrap().results;
     let parting = results.iter().zip(&kept.results).position(|(a, b)| a != b);
     assert_eq!(parting, Some(59));
 }

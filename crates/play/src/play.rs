@@ -68,8 +68,11 @@ impl Play {
         Ok(value)
     }
 
-    pub fn recording(&self) -> Option<&Recording> {
-        self.recording.as_ref()
+    /// Everything up to now, with what waits for the next step.
+    pub fn recording(&self) -> Option<Recording> {
+        let mut recording = self.recording.clone()?;
+        recording.events.extend(self.input.waiting_for(self.clock.steps() + 1));
+        Some(recording)
     }
 
     /// Runs the steps that a frame of this length makes due, then what comes before a picture.
@@ -86,13 +89,7 @@ impl Play {
         let mouse = self.input.mouse(self.clock.now());
         let last = self.clock.steps();
         for number in last - due.steps + 1..=last {
-            while let Some(Changed { plugin, setting, value, .. }) =
-                self.coming.pop_front_if(|changed| changed.step <= number)
-            {
-                if let Err(error) = self.set_before(number, &plugin, &setting, value) {
-                    self.plugins.complain(&plugin, &format!("cannot be played again: {error}"));
-                }
-            }
+            self.change_before(number);
             let events: Vec<Event> = self.input.take(number);
             self.plugins.step(number, &merged(&events));
             if let Some(recording) = &mut self.recording {
@@ -104,6 +101,24 @@ impl Play {
             recording.frames.push(length);
         }
         self.plugins.frame(self.shown(due.part), length, due.part, mouse);
+    }
+
+    /// Changes the settings that a recording changes before this step.
+    fn change_before(&mut self, step: u64) {
+        while let Some(Changed { plugin, setting, value, .. }) =
+            self.coming.pop_front_if(|changed| changed.step <= step)
+        {
+            if let Err(error) = self.set_before(step, &plugin, &setting, value) {
+                self.plugins.complain(&plugin, &format!("cannot be played again: {error}"));
+            }
+        }
+    }
+
+    /// Brings a game that has played all steps of a recording to its very end: settings may have
+    /// been changed after the last step. Whatever was held down then is let go.
+    pub fn end_replay(&mut self) {
+        self.change_before(self.clock.steps() + 1);
+        self.input.let_go(self.clock.now());
     }
 
     /// The half of [`Self::frame`] that comes before [`Self::run`].

@@ -112,20 +112,20 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 ",
 };
 
-/// A table of these functions and then a section for each. The last column says for which of them
-/// `marked` holds.
+/// A table of these functions, which are called `each`, and then a section for each. The last column
+/// says for which of them `marked` holds.
 fn describe(
     out: &mut String,
     functions: &[Function],
+    each: &str,
     (mark, marked): (&str, &dyn Fn(&Function) -> bool),
     language: Language,
 ) {
     let mut line = |text: std::fmt::Arguments| writeln!(out, "{text}").expect("into memory");
     let say = |en, zh| language.pick(Text { en, zh });
     let link = |f: &Function| f.path.replace([':', '.', '_'], "-");
-    let (function, does, changes) =
-        (say("Function", "函数"), say("Does", "作用"), say("Changes the game", "改变游戏"));
-    line(format_args!("| {function} | {does} | {changes} | {mark} |\n|---|---|---|---|"));
+    let (does, changes) = (say("Does", "作用"), say("Changes the game", "改变游戏"));
+    line(format_args!("| {each} | {does} | {changes} | {mark} |\n|---|---|---|---|"));
     for function in functions {
         // The first sentence.
         let text = language.pick(function.text);
@@ -183,7 +183,7 @@ pub fn reference(language: Language) -> String {
     let mut out = language.pick(TITLE).to_owned();
     let say = |en, zh| language.pick(Text { en, zh });
     let agents = say("[For agents](ai-tools.md#call)", "[AI 能调用](ai-tools.md#call)");
-    describe(&mut out, FUNCTIONS, (agents, &Function::is_plain), language);
+    describe(&mut out, FUNCTIONS, say("Function", "函数"), (agents, &Function::is_plain), language);
     let mut after = String::new();
     for handed in HANDED {
         writeln!(after, "<a id=\"{0}\"></a>\n## `{0}`\n", handed.name).expect("into memory");
@@ -208,6 +208,7 @@ pub fn tool_reference(
 ) -> String {
     let mut out = language.pick(title).to_owned();
     let mark = language.pick(Text { en: "Only for tests", zh: "只给测试权限" });
-    describe(&mut out, tools, (mark, testing), language);
+    let each = language.pick(Text { en: "Tool", zh: "工具" });
+    describe(&mut out, tools, each, (mark, testing), language);
     format!("{}\n", out.trim_end())
 }

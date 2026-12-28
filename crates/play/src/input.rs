@@ -132,6 +132,11 @@ impl Input {
         self.held.iter().copied()
     }
 
+    /// What has happened already and belongs to this step or an earlier one.
+    pub(crate) fn waiting_for(&self, step: u64) -> impl Iterator<Item = Event> {
+        self.waiting.iter().take_while(move |event| event.step() <= step).copied()
+    }
+
     /// Takes what happened during a step.
     pub fn take(&mut self, step: u64) -> Vec<Event> {
         let end = Ticks(Ticks::of_step(step).0 + Ticks::STEP.0);
@@ -245,6 +250,11 @@ impl Event {
 
 impl Recording {
     pub fn write(&self, path: &Path) -> Result<()> {
+        std::fs::write(path, self.text()).map_err(|e| Error::file(path, e))
+    }
+
+    /// What [`Self::parse`] reads.
+    pub fn text(&self) -> String {
         let line = |event: &Event| {
             let (down, by) = match event.change {
                 Change::Down => (Some(true), None),
@@ -259,15 +269,14 @@ impl Recording {
         let events: Vec<String> = self.events.iter().map(|e| json(&line(e))).collect();
         let frames: Vec<f64> = self.frames.iter().map(|f| f.seconds()).collect();
         let results: String = self.results.iter().map(|r| format!("{r:016x}")).collect();
-        let text = format!(
+        format!(
             "{{\"version\": 1, \"events\": [\n{}\n], \"settings\": {}, \"changed\": {}, \"frames\": {}, \"results\": {}}}\n",
             events.join(",\n"),
             json(&self.settings),
             json(&self.changed),
             json(&frames),
             json(&results)
-        );
-        std::fs::write(path, text).map_err(|e| Error::file(path, e))
+        )
     }
 
     pub fn read(path: &Path) -> Result<Self> {
@@ -315,7 +324,19 @@ impl Recording {
 
     /// Everything of it, ready for the steps.
     pub fn input(&self) -> Input {
-        Input { waiting: self.events.iter().copied().collect(), ..Input::default() }
+        let mut input =
+            Input { waiting: self.events.iter().copied().collect(), ..Input::default() };
+        // What is held when all of it is over.
+        for Event { key, change, .. } in &self.events {
+            match change {
+                Change::Down => _ = input.held.insert(*key),
+                Change::Up | Change::Lost => _ = input.held.remove(key),
+                Change::Move(_) if key.adds_up() => {}
+                Change::Move([0.0, 0.0]) => _ = input.away.remove(key),
+                Change::Move(to) => _ = input.away.insert(*key, *to),
+            }
+        }
+        input
     }
 }
 

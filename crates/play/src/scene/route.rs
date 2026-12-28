@@ -67,6 +67,16 @@ impl Scene {
         }
     }
 
+    /// Whether a place is a small island, such as a roof or the inside of a closed house, and
+    /// somebody at `from` is not on it. This takes a moment, however large the scene is.
+    ///
+    /// Whoever cannot get out of a place cannot get into it.
+    pub fn is_cut_off(&self, from: DVec3, place: DVec3, walker: &Walker, near: f64) -> bool {
+        let mut inside = Search::new(place, DVec3::splat(f64::INFINITY));
+        matches!(inside.run(self, walker, near, ISLAND), End::Everywhere)
+            && !inside.nodes.contains_key(&key(from))
+    }
+
     /// Looks for the way between two places on the ground, which ends within `near` metres of `to`.
     /// It tries `most` places at most; a village has some 200,000.
     pub fn route(
@@ -77,11 +87,8 @@ impl Scene {
         near: f64,
         most: usize,
     ) -> Result<Route, NoRoute> {
-        // Whoever cannot get out of a place cannot get into it. A closed house is found out in moments
-        // this way, and from outside only after everything else has been tried.
-        let mut inside = Search::new(to, DVec3::splat(f64::INFINITY));
-        let closed = matches!(inside.run(self, walker, near, ISLAND), End::Everywhere)
-            && !inside.nodes.contains_key(&key(from));
+        // From outside, a closed house is found out only after everything else has been tried.
+        let closed = self.is_cut_off(from, to, walker, near);
         let mut search = Search::new(from, to);
         match search.run(self, walker, near, if closed { ISLAND * 4 } else { most }) {
             End::There(at) => {

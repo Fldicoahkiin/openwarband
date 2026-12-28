@@ -110,6 +110,11 @@ impl World {
         }
     }
 
+    /// What the last step has seen, or would see now.
+    pub fn view_of_step(&self) -> View {
+        self.camera.in_step(self.step)
+    }
+
     pub(crate) fn set_view(&mut self, owner: Owner, view: Option<View>) {
         self.director = view.map(|_| owner);
         match (view, self.phase) {
@@ -194,7 +199,7 @@ impl World {
     /// One number for everything that plugins gave to bodies since the last call, and for where the
     /// step was seen from. It is another one as soon as a single bit is.
     pub fn result(&mut self) -> u64 {
-        let View { place, yaw, pitch, fov } = self.camera.in_step(self.step);
+        let View { place, yaw, pitch, fov } = self.view_of_step();
         let view = [place.x, place.y, place.z, yaw, pitch, fov];
         view.iter().map(|value| value.to_bits()).fold(std::mem::take(&mut self.mixed), mix)
     }
