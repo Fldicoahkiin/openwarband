@@ -19,7 +19,7 @@ What WSE3 cares about most is that models, animation and effects are easy to mak
 ## Put a file in and use it
 
 - GLB is the first choice for models. Mesh, skeleton, skin, actions, morphs and textures come from one file. Other common formats work directly too, see [the table](#formats).
-- A skeleton can have up to 65,535 bones and does not have to match the human one.
+- A skeleton can have up to 65,536 bones and does not have to match the human one.
 - There is no conversion step. The engine makes its own cache the first time it reads a file.
 - When a file changes, the running game switches to the new one at once. That goes for models, textures, animation, effects, shaders and scripts alike.
 - When a file is broken, the last good version stays, and the message says which file, where, and what to do.
