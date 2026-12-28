@@ -12,6 +12,8 @@ use std::{f32::consts::TAU, path::Path, sync::Arc};
 pub const MOST_EFFECTS: usize = 256;
 /// Marks on the ground at a time, of all effects.
 pub const MOST_MARKS: usize = 64;
+/// Things that shake the camera at a time.
+const MOST_SHAKES: usize = 64;
 /// Corners of all marks in one picture. Four cracks of 3 metres have 20,000.
 const MOST_CORNERS: usize = 400_000;
 
@@ -324,6 +326,10 @@ impl Show {
                 }
                 What::Shake(shake) if waiting => {
                     if on {
+                        // The oldest has calmed down the most.
+                        if self.shaking.len() >= MOST_SHAKES {
+                            self.shaking.remove(0);
+                        }
                         self.shaking.push(Shaking::new(shake, run, dice));
                     }
                     run.lines[n] = Doing::Done;

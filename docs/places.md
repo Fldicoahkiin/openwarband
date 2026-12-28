@@ -184,13 +184,14 @@ columns. Pictures of the first tavern and the first castle settled what the name
 | | |
 |---|---|
 | Brightness of what adds light | 20 times its texture. The glow around a fire bowl has at most 54 of 255 there, and is as bright as the wood behind it in the original |
+| Flames | Take the same factor. Their texture reaches 255, so their middle is white and their last glow redder than in the original |
 | Gravity | A share of 9.81 m/s². Negative numbers rise |
 | Damping | Drag per second |
 | The box that particles start in | Its numbers count to both sides from the middle |
 | Turbulence | Eddies of that size that push with that many m/s² |
 
-All of it has burned for six seconds when a place is put up. Then it goes on in steps of 1/60 s, so a
-moment always looks the same. Beyond 200 m nothing burns. The twelve sources of the tavern take
+All of it has burned for six seconds when a place is first drawn. Then it goes on in steps of 1/60 s,
+so the same run always looks the same. Beyond 200 m nothing burns. The twelve sources of the tavern take
 0.03 ms on the graphics card at 2160 x 1369.
 
 <a id="soldiers"></a>

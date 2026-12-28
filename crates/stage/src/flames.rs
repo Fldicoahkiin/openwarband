@@ -73,6 +73,8 @@ struct Burning {
 }
 
 /// All sources of a scene.
+///
+/// Each has dice of its own, so no two of them burn alike.
 #[derive(Default)]
 pub(crate) struct Flames {
     kinds: Vec<Kind>,
@@ -243,14 +245,15 @@ impl Flames {
         }
         let eye = eye(camera);
         let exact = f64::from(time.max(0.0)) / f64::from(STEP);
-        let due = exact.ceil() as u64;
-        let part = 1.0 - (due as f64 - exact) as f32;
+        // Times that are meant to be those of a step miss it by a little.
+        let due = (exact - 0.01).ceil().max(0.0) as u64;
+        let part = (1.0 - (due as f64 - exact) as f32).min(1.0);
         let passed = match self.steps {
             // Longer than anything burns, so it begins anew.
             Some(steps) if due >= steps && due - steps < (BEFORE / STEP) as u64 => due - steps,
             _ => {
-                for source in &mut self.sources {
-                    source.cloud = Cloud::new(source.pose.place, Dice::new(due));
+                for (n, source) in (0..).zip(&mut self.sources) {
+                    source.cloud = Cloud::new(source.pose.place, Dice::new(n));
                 }
                 (BEFORE / STEP) as u64
             }
@@ -306,5 +309,73 @@ impl Flames {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two bowls that burn next to each other, without the files of the game.
+    fn bowls() -> Flames {
+        let look = Look {
+            sprite: Sprite::None,
+            shape: wse3_effects::square(),
+            facing: Facing::Eye,
+            blend: Blend::Add,
+            soft: SOFT,
+            bright: FIRE,
+            size: Curve(vec![(0.0, 1.0)]),
+            alpha: Curve(vec![(0.0, 1.0)]),
+            color: None,
+            shaded: false,
+        };
+        let birth = Birth {
+            throw: Throw::Box { half: Vec3::splat(0.1), velocity: Vec3::Z, random: 0.2 },
+            starts: [0.0; 2],
+            speed: [0.0; 2],
+            life: [0.5; 2],
+            size: [0.5, 1.0],
+            alpha: [1.0; 2],
+            color: [1.0; 3],
+            turning: 1.0,
+            any_turn: true,
+        };
+        let kind = Kind { birth, motion: Motion::default(), look, rate: 40.0, picture: None };
+        let burning = |x: f64| {
+            let pose = Pose { place: DVec3::new(x, 5.0, 0.0), turn: Mat3::IDENTITY };
+            let cloud = Cloud::new(pose.place, Dice::new(0));
+            Burning { kind: 0, pose, before: pose.place, cloud }
+        };
+        Flames { kinds: vec![kind], sources: vec![burning(-1.0), burning(1.0)], steps: None }
+    }
+
+    fn camera() -> Camera {
+        Camera::look_at(Vec3::ZERO, Vec3::Y, 1.0, 1.0, 0.1, 100.0)
+    }
+
+    /// Where the particles of each bowl are, from its middle.
+    fn burn(flames: &Flames) -> [Vec<Vec3>; 2] {
+        [0, 1].map(|n: usize| flames.sources[n].cloud.places().collect())
+    }
+
+    #[test]
+    fn bowls_of_one_kind_do_not_burn_alike() {
+        let mut flames = bowls();
+        flames.draw(&camera(), 0.0);
+        let [one, other] = burn(&flames);
+        assert!((18..=22).contains(&one.len()) && (18..=22).contains(&other.len()));
+        assert_ne!(one, other);
+    }
+
+    #[test]
+    fn a_run_burns_as_the_one_before_wherever_it_begins() {
+        let run = |first: f32| {
+            let mut flames = bowls();
+            (0..30).for_each(|n| drop(flames.draw(&camera(), first + n as f32 / 60.0)));
+            burn(&flames)
+        };
+        assert_eq!(run(0.0), run(0.0));
+        assert_eq!(run(0.0), run(100.0));
     }
 }
