@@ -6,6 +6,7 @@ What WSE3 cares about most is that models, animation and effects are easy to mak
 
 - [Put a file in and use it](#files)
 - [Animation](#animation)
+- [Changing a skeleton while it runs](#skeleton)
 - [Body physics](#body)
 - [MMD models and motions](#mmd)
 - [Effects](#effects)
@@ -42,6 +43,32 @@ One text file describes how a character moves:
 **Code states intentions, never frames.** It sends "attack left" or "jump", or changes a parameter such as speed, and the graph decides how to get there. Code can always ask which state a character is in, how far along it is, and whether the next move can follow. Input that comes early is kept for a moment and is not lost.
 
 Every direction of attack of every character and weapon can be given another action, and be reset at any time.
+
+<a id="skeleton"></a>
+## Changing a skeleton while it runs
+
+The skeleton in a model file is only how a character starts. Each one can be changed on its own while the game runs. A change counts from the next step, the model is not read again, and other characters with the same model stay as they are.
+
+| What can change | For example |
+|---|---|
+| What moves a bone | The action, physics, code, or a mix of them. A wounded arm hangs down while the rest goes on |
+| Shown or hidden | The skin of a hidden bone is not drawn and can no longer be hit |
+| Parents | Bones can be added, removed and moved to another parent: a tentacle grows, a weapon goes from the hand to the back |
+| Constraints | Added, removed, and changed in strength and range at any time: fixed, hinge, ball joint with limits, spring, IK, look at, follow |
+
+A constraint can connect two characters, or a character and an object. Holding an enemy, riding on somebody and being tied to a rope are all the same thing. It can also break under too much force and send an event.
+
+**Severed limbs** are made of these. The cut goes through a bone, the body hides that part, and the part becomes an object of its own with the pose and speed it had. A material closes the cut. The other actions go on, and the animation graph knows what is missing and can use other actions.
+
+### A step of your own anywhere
+
+A character is computed in a fixed order:
+
+```text
+input → intention → animation graph → layers → constraints and corrections → body physics → skinning → drawing
+```
+
+An author can add a step between any two of them that reads and changes the pose of every bone, or replace one. The engine's own IK and body physics are connected in the same way and have no private entrance, so whatever they can do, a plugin can do too.
 
 <a id="body"></a>
 ## Body physics
