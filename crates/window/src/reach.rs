@@ -4,6 +4,7 @@
 use glam::DVec3;
 use std::collections::BTreeMap;
 use wse3_play::{BodyId, World};
+use wse3_words::{Words, say};
 
 /// Metres below the lowest surface from which on nobody stands or swims any more.
 const BELOW: f64 = 10.0;
@@ -24,10 +25,25 @@ struct Seen {
 /// What is known of one body.
 #[derive(Clone, Copy, Debug)]
 struct Path {
-    first: DVec3,
+    /// Where it was first in the scene.
+    first: Option<DVec3>,
     last: DVec3,
-    /// Steps for which it has gone down below everything.
+    /// Steps for which it has gone down below everything without a pause.
     falls: u32,
+    /// Whether it has fallen out and is not back.
+    out: bool,
+}
+
+/// How a body has fallen out of the scene.
+#[derive(Clone, Copy, Debug, Default)]
+struct Fall {
+    /// The step of the first time, and how often there was one.
+    first: u64,
+    times: u32,
+    /// Steps below the scene in all.
+    below: u64,
+    /// The step in which it was back the last time.
+    back: Option<u64>,
 }
 
 #[derive(Default)]
@@ -36,14 +52,13 @@ pub struct Reach {
     lowest: Option<Seen>,
     /// With the metres along the ground from where it was at first.
     farthest: Option<(f64, Seen)>,
-    /// Who was the first to fall out of the scene, and where the lowest surface was.
-    fallen: Option<(Seen, f64)>,
+    falls: BTreeMap<BodyId, Fall>,
 }
 
 impl Reach {
     /// Looks where everybody is after a step.
     pub fn see(&mut self, world: &World, step: u64) {
-        let mut ground = None;
+        let bottom = world.scene.lowest_floor().map(|floor| floor - BELOW);
         for (body, about) in world.bodies().filter(|(_, body)| body.posed()) {
             let Some(place) = about.bones().first().map(|bone| bone.place.as_dvec3()) else {
                 continue;
@@ -51,51 +66,86 @@ impl Reach {
             if self.paths.len() >= MOST && !self.paths.contains_key(&body) {
                 continue;
             }
-            let path =
-                self.paths.entry(body).or_insert(Path { first: place, last: place, falls: 0 });
+            let new = Path { first: None, last: place, falls: 0, out: false };
+            let path = self.paths.entry(body).or_insert(new);
+            let below = bottom.is_some_and(|bottom| place.z < bottom);
+            path.falls = if below && place.z < path.last.z { path.falls + 1 } else { 0 };
+            path.last = place;
+            if below && !path.out && path.falls >= FALL {
+                path.out = true;
+                let before = u64::from(FALL - 1);
+                let new = Fall { first: step.saturating_sub(before), ..Fall::default() };
+                let fall = self.falls.entry(body).or_insert(new);
+                (fall.times, fall.below) = (fall.times + 1, fall.below + before);
+            }
+            if path.out {
+                let fall = self.falls.entry(body).or_default();
+                fall.back = (!below).then_some(step);
+                fall.below += u64::from(below);
+                path.out = below;
+            } else if below {
+                // What is put away down there is nowhere.
+                continue;
+            }
             let seen = Seen { body, place, step };
-            let far = path.first.truncate().distance(place.truncate());
+            let far = path.first.get_or_insert(place).truncate().distance(place.truncate());
             if self.farthest.is_none_or(|(farthest, _)| far > farthest) {
                 self.farthest = Some((far, seen));
             }
             if self.lowest.is_none_or(|lowest| place.z < lowest.place.z) {
                 self.lowest = Some(seen);
             }
-            let falls = place.z < path.last.z;
-            path.last = place;
-            if !falls || self.fallen.is_some() {
-                path.falls = 0;
-                continue;
-            }
-            // Asked for once in a step, and only if somebody goes down.
-            let bounds = ground.get_or_insert_with(|| world.scene.bounds().map(|[low, _]| low.z));
-            path.falls = match bounds {
-                Some(low) if place.z < *low - BELOW => path.falls + 1,
-                _ => 0,
-            };
-            if let (FALL, Some(low)) = (path.falls, *bounds) {
-                self.fallen = Some((seen, low));
-            }
         }
     }
 
     /// What is worth telling at the end, line by line.
-    pub fn lines(&self) -> Vec<String> {
+    pub fn lines(&self) -> Vec<Words> {
+        /// Bodies whose falls are told one by one.
+        const TOLD: usize = 5;
         let told = |Seen { body, place, step }: &Seen| {
-            let DVec3 { x, y, z } = place;
-            format!("body {} at {x:.1} {y:.1} {z:.1} in step {step}", body.0)
+            let (body, DVec3 { x, y, z }) = (body.0, place);
+            say!(
+                "body {body} at {x:.1} {y:.1} {z:.1} in step {step}",
+                "{body} 号身体在 {x:.1} {y:.1} {z:.1}，第 {step} 步"
+            )
         };
         let mut lines = vec![];
         if let (Some(lowest), Some((far, farthest))) = (&self.lowest, &self.farthest) {
-            lines.push(format!("lowest: {}", told(lowest)));
-            lines.push(format!("farthest: {}, {far:.1} m from its start", told(farthest)));
-        }
-        if let Some((seen, ground)) = &self.fallen {
-            let Seen { body, step, place } = seen;
-            lines.push(format!(
-                "body {} has fallen out of the scene: in step {step} it was at {:.1}, still going down, and the lowest surface is at {ground:.1}. What was measured after that says nothing about the game",
-                body.0, place.z
+            lines.push(say!("lowest: {told}", "最低：{told}", told = told(lowest)));
+            lines.push(say!(
+                "farthest: {told}, {far:.1} m from its start",
+                "最远：{told}，离它开始的地方 {far:.1} 米",
+                told = told(farthest)
             ));
+        }
+        for (body, Fall { first, times, below, back }) in self.falls.iter().take(TOLD) {
+            let body = body.0;
+            let fell = match times {
+                1 => say!(
+                    "body {body} fell out of the scene in step {first}",
+                    "{body} 号身体在第 {first} 步掉出场景"
+                ),
+                _ => say!(
+                    "body {body} fell out of the scene {times} times, first in step {first}",
+                    "{body} 号身体 {times} 次掉出场景，第一次在第 {first} 步"
+                ),
+            };
+            lines.push(match back {
+                Some(back) => say!(
+                    "{fell}. It was back in step {back}, after {below} steps below the scene in all",
+                    "{fell}，第 {back} 步已经回来，在场景以下一共 {below} 步",
+                    fell = fell
+                ),
+                None => say!(
+                    "{fell} and has not come back. What was measured after that says nothing about the game",
+                    "{fell}，一直没有回来。那以后量到的都不能说明游戏怎样",
+                    fell = fell
+                ),
+            });
+        }
+        if self.falls.len() > TOLD {
+            let more = self.falls.len() - TOLD;
+            lines.push(say!("{more} more bodies fell out", "还有 {more} 个身体掉出过场景"));
         }
         lines
     }
@@ -115,6 +165,9 @@ mod tests {
         let host = Host::with_world(options, |world| {
             let corners = [[-20.0, -20.0, 1.0], [40.0, -20.0, 1.0], [-20.0, 40.0, 1.0]];
             world.scene.add_shape(&corners.map(Into::into), "stone");
+            // An edge around the floor that nobody sees, and that reaches deep down.
+            let edge = [[-20.0, -20.0, -200.0], [-20.0, 40.0, -200.0], [-20.0, -20.0, 200.0]];
+            world.scene.add_shape(&edge.map(Into::into), "edge");
         });
         let mut play = Play::new(host.unwrap());
         let mut reach = Reach::default();
@@ -124,7 +177,7 @@ mod tests {
         }
         assert!(play.plugins.problems().is_empty());
         std::fs::remove_dir_all(folder).unwrap();
-        reach.lines()
+        reach.lines().into_iter().map(|line| line.en).collect()
     }
 
     const BODY: &str = "local body = plugin.body({ bones = { { name = 'hips' } } })
@@ -148,16 +201,28 @@ local function at(x, y, z) body:pose({ x, y, z, 0, 0, 0, 1, 1, 1, 1 }) end\n";
             &format!("{BODY} plugin.on_step(function(s) at(100, 0, 2 - s.number) end)"),
         );
         assert!(lines[0].contains("100.0 0.0 -58.0 in step 60"), "{lines:?}");
-        assert!(lines[2].contains("the lowest surface is at 1.0"), "{lines:?}");
-        // From step 11 on it is more than ten metres below, and goes on for half a second.
-        assert!(lines[2].contains("in step 41 it was at -39.0"), "{lines:?}");
+        // More than ten metres below from step 12 on, and that is a fall after half a second.
+        assert!(lines[2].contains("fell out of the scene in step 12 and has not"), "{lines:?}");
     }
 
     #[test]
-    fn a_body_that_is_put_away_below_everything_has_not_fallen() {
-        let main =
-            format!("{BODY} plugin.on_step(function(s) at(0, 0, s.number < 9 and 2 or -100) end)");
+    fn somebody_who_is_brought_back_is_told_with_the_steps_that_do_not_count() {
+        let fall = "local z = 2 plugin.on_step(function() z = z - 1 if z < -44 then z = 2 end";
+        let lines = walked("back", &format!("{BODY} {fall} at(1, 0, z) end)"));
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[2].contains("It was back in step 47, after 35 steps below"), "{lines:?}");
+    }
+
+    #[test]
+    fn a_body_that_is_put_away_below_everything_is_nowhere() {
+        // At first and at the end, as plugins do with bodies that they have in store.
+        let away = "s.number < 5 or s.number > 40";
+        let main = format!(
+            "{BODY} plugin.on_step(function(s) if {away} then at(0, 0, -100) else at(8, 0, 2) end end)"
+        );
         let lines = walked("away", &main);
-        assert!(lines.len() == 2 && lines[0].contains("0.0 0.0 -100.0 in step 9"), "{lines:?}");
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(lines[0].contains("at 8.0 0.0 2.0 in step 5"), "{lines:?}");
+        assert!(lines[1].contains("0.0 m from its start"), "{lines:?}");
     }
 }

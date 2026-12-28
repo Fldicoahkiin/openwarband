@@ -359,12 +359,17 @@ fn headless(
     let game = setup.visit.as_ref().map(Visit::library).transpose()?;
     let mut session = Session::new(setup, game.as_ref())?;
     let mut at = at.iter().copied().peekable();
+    let mut hours = 0;
     while session.play.clock().now() < Ticks::from_seconds(seconds) {
         let length = frames.next().unwrap_or_else(|| Ticks::from_seconds(1.0 / rate));
         let due = session.play.frame(length);
         session.hear(due.played(length).seconds())?;
         session.report(None);
         let now = session.play.clock().now().seconds();
+        if now >= (hours + 1) as f64 * 3600.0 {
+            hours += 1;
+            session.tell_hour(hours)?;
+        }
         // The picture before a wanted one is drawn too: some effects look back at it.
         let near = at.peek().is_some_and(|wanted| now + 8.0 / rate >= *wanted);
         if near {

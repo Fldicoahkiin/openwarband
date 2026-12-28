@@ -49,7 +49,7 @@ plugin.on_step(function(step)
 end)
 ```
 
-它站在前方五米的地面上，大约六秒转一圈。[`examples/plugins/blockman`](../../examples/plugins/blockman/main.lua) 是一个能走能跳的方块人，不到 100 行。
+它站在前方五米的地面上，大约六秒转一圈。[`examples/plugins/blockman`](../../examples/plugins/blockman/main.lua) 是一个方块人，走路和跳跃跟原版的人一样，100 行。
 
 <a id="folder"></a>
 ## 文件夹和清单
@@ -357,19 +357,19 @@ LuaJIT 会把常跑的代码编译成机器码。头几遍慢，编译的那一�
 `wse3-window` 结束时会按插件写出来，用 `--headless` 也有：
 
 ```text
-my_mod in a step: 0.052 ms, 99 of 100 within 0.269
-    in all: compiled 180, gave up 165, threw all away 0
-    1.01 ms in step 205, 0 of them on the processor: compiled 0, gave up 1 at solve.lua:195, threw all away 0
-    64.31 ms in step 3417, 16 of them on the processor: compiled 0, gave up 0, threw all away 0
+my_mod 每一步：0.052 毫秒，一百次里九十九次在 0.269 以内
+    一共：编译 180 段，放弃 165 次，全部丢掉 0 次
+    第 205 步 1.01 毫秒，其中占用处理器 0：编译 0 段，放弃 1 次（在 solve.lua:195），全部丢掉 0 次
+    第 3417 步 64.31 毫秒，其中占用处理器 16：编译 0 段，放弃 0 次，全部丢掉 0 次
 ```
 
 第一行是每一步用时的中位数，和一百步里九十九步以内的用时；下面是最慢的几步，以及那时编译器在做什么。
 
-- 慢的那一步里有 **compiled**（编译了几段）：把这段代码放到载入时先跑几遍。
-- 慢，但只有一小部分 **on the processor**（占用处理器）：是别的程序挡了路，不怪插件。Windows 按 16 毫秒一格来数，所以几毫秒的步上写 0 或 16 都说明不了什么。
-- 反复出现 **gave up**（放弃了几次）：看它指出的那一行。那里在创建函数，或者调用了编译不了的东西。
+- 慢的那一步里**编译**了几段：把这段代码放到载入时先跑几遍。
+- 慢，但只有一小部分**占用处理器**：是别的程序挡了路，不怪插件。Windows 按 16 毫秒一格来数，所以几毫秒的步上写 0 或 16 都说明不了什么。
+- 反复**放弃**：看它指出的那一行。那里在创建函数，或者调用了编译不了的东西。
 - 慢，但**什么也没编译**：多半是在回收内存，去找每次都新建的表。
-- **threw all away**（全部丢掉）：编译好的代码放不下了。引擎留了 [20,000 段的位置](#decisions)，正常不会发生。
+- **全部丢掉**：编译好的代码放不下了。引擎留了 [20,000 段的位置](#decisions)，正常不会发生。
 
 想量自己的某一段代码：
 
@@ -439,7 +439,7 @@ wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 | `--record 文件` | 结束时写下全部输入 |
 | `--replay 文件` | 重放 |
 | `--rate 15` | 每秒多少帧。不写时每帧等屏幕刷新 |
-| `--headless 10 --at 1.5,4 --out 文件夹` | 不开窗口，尽快跑完十秒，并在两个时刻各出一张图。结束时写出插件里的身体最低和最远到过哪里，有没有掉出场景、是第几步掉出去的 |
+| `--headless 10 --at 1.5,4 --out 文件夹` | 不开窗口，尽快跑完十秒，并在两个时刻各出一张图。结束时写出插件里的身体最低和最远到过哪里，有没有掉出场景、第几步掉出去、有没有回来。每满一小时回收一次 Lua 的垃圾，写出 Lua、引擎和显卡驱动各占多少内存 |
 | `--close-after 8` | 八秒后关窗，并写出每帧用了多久 |
 | `--hour 22`、`--grass 0.5`、`--module Native` | 场景用的：几点钟，长多少草，是哪个模组的 |
 | `--solid` | 不画场景，只用纯色画出[什么挡路](places.md#what-stops-people) |

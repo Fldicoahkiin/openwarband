@@ -404,6 +404,12 @@ impl Host {
         self.load(BTreeSet::from([id.to_owned()]));
     }
 
+    /// Clears away what no plugin has any use for. It happens by itself, a little at a time; all at once
+    /// it takes some milliseconds.
+    pub fn clear_garbage(&self) -> Result<()> {
+        self.lua.gc_collect().map_err(lua_error)
+    }
+
     /// Bytes that Lua holds for all plugins, without compiled code.
     pub fn memory(&self) -> usize {
         self.lua.used_memory()

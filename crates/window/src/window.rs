@@ -30,6 +30,7 @@ use winit::{
 };
 use wse3_agent::{Agent, Next};
 use wse3_play::{Due, Key, Ticks};
+use wse3_words::{Words, say};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum What {
@@ -265,22 +266,29 @@ impl From<Sender<Signal>> for Pad {
 struct Times([Spread; 6]);
 
 impl Times {
-    const PARTS: [&str; 6] = [
-        "steps and scripts",
-        "drawing",
-        "showing",
-        "from one to the next",
-        "on the graphics card",
-        "of that, triangles of scripts",
-    ];
+    fn parts() -> [Words; 6] {
+        [
+            say!("steps and scripts", "步和脚本"),
+            say!("drawing", "画"),
+            say!("showing", "显示"),
+            say!("from one to the next", "一张到下一张"),
+            say!("on the graphics card", "显卡"),
+            say!("of that, triangles of scripts", "其中脚本画的三角形"),
+        ]
+    }
 
     fn add(&mut self, times: [Duration; 6]) {
         self.0.iter_mut().zip(times).for_each(|(spread, time)| spread.add(time));
     }
 
     fn print(&self) {
-        println!("{} pictures. Milliseconds: middle, 99 of 100, most", self.0[0].count());
-        for (name, spread) in Self::PARTS.into_iter().zip(&self.0) {
+        let count = self.0[0].count();
+        let head = say!(
+            "{count} pictures. Milliseconds: middle, 99 of 100, most",
+            "{count} 张画面。毫秒：中位数、一百张里九十九张以内、最长"
+        );
+        println!("{head}");
+        for (name, spread) in Self::parts().into_iter().zip(&self.0) {
             let times = [spread.within(0.5), spread.within(0.99), spread.most()];
             let [a, b, c] = times.map(|time| time.as_secs_f64() * 1e3);
             println!("    {name}: {a:.3} {b:.3} {c:.3}");

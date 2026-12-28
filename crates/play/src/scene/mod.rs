@@ -103,11 +103,9 @@ impl Scene {
         self.shapes.values().map(Solid::triangles).sum()
     }
 
-    /// The lowest and the highest corner of a box around everything, if there is anything.
-    pub fn bounds(&self) -> Option<[DVec3; 2]> {
-        let boxes = self.shapes.values().filter_map(Solid::bounds);
-        let around = boxes.reduce(|[low, high], [l, h]| [low.min(l), high.max(h)]);
-        around.map(|corners| corners.map(|corner| corner.as_dvec3()))
+    /// The height of the lowest floor or slope, if there is any. Walls may reach deeper.
+    pub fn lowest_floor(&self) -> Option<f64> {
+        self.shapes.values().filter_map(Solid::lowest_floor).reduce(f32::min).map(f64::from)
     }
 
     fn first(&self, look: impl Fn(&Solid, Option<Found>, &Names) -> Option<Found>) -> Option<Hit> {

@@ -49,7 +49,7 @@ plugin.on_step(function(step)
 end)
 ```
 
-It stands on the ground five metres ahead and turns once in about six seconds. [`examples/plugins/blockman`](../examples/plugins/blockman/main.lua) is a man of blocks who walks and jumps, in less than 100 lines.
+It stands on the ground five metres ahead and turns once in about six seconds. [`examples/plugins/blockman`](../examples/plugins/blockman/main.lua) is a man of blocks who walks and jumps like the people of the original, in 100 lines.
 
 <a id="folder"></a>
 ## Folder and manifest
@@ -438,7 +438,7 @@ A click gives the mouse to the game, Escape gives it back, and Escape once more 
 | `--record file` | Writes all input at the end |
 | `--replay file` | Plays it again |
 | `--rate 15` | Pictures a second. Without it, each one waits for the screen |
-| `--headless 10 --at 1.5,4 --out folder` | Ten seconds without a window, as fast as it can, with pictures of two moments. At the end it says how low and how far the bodies of plugins have been, and when one has fallen out of the scene |
+| `--headless 10 --at 1.5,4 --out folder` | Ten seconds without a window, as fast as it can, with pictures of two moments. At the end it says how low and how far the bodies of plugins have been, and which of them fell out of the scene, when, and whether they came back. At every full hour it clears the garbage of Lua away, and says how much memory Lua, the engine and the graphics driver have |
 | `--close-after 8` | Closes the window after eight seconds and prints how long the pictures took |
 | `--hour 22`, `--grass 0.5`, `--module Native` | For the scene: the hour of the day, how much grass grows, and the module that it is from |
 | `--solid` | Shows [what stops people](places.md#what-stops-people) in the scene instead of the scene, in plain colours |

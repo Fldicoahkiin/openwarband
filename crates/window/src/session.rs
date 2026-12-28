@@ -255,15 +255,35 @@ impl<'a> Session<'a> {
 
     fn tell_memory(&self) {
         let host = &self.play.plugins;
+        let recording = say!(
+            "the recording, and what is left of the one that is played",
+            "录制，和还没有重放完的部分"
+        );
+        memory::print(
+            host.memory() as u64,
+            vec![
+                (recording, self.play.recorded_bytes() as u64),
+                (say!("sounds", "声音"), self.clips.bytes()),
+                (say!("pictures", "图片"), self.drawer.pictures.bytes() as u64),
+            ],
+        );
         let (pieces, code) = host.compiled_code();
-        let events = self.play.recorded_bytes();
-        memory::print(vec![
-            ("what plugins hold in Lua".into(), host.memory() as u64),
-            (format!("{pieces} pieces of compiled Lua"), code),
-            ("the recording, and what is left of the one that is played".into(), events as u64),
-            ("sounds".into(), self.clips.bytes()),
-            ("pictures".into(), self.drawer.pictures.bytes() as u64),
-        ]);
+        let code = code as f64 / f64::from(1 << 20);
+        println!(
+            "    {}",
+            say!(
+                "{pieces} pieces of compiled Lua take {code:.1} MB beside that",
+                "另外，编译好的 {pieces} 段 Lua 占 {code:.1} MB"
+            )
+        );
+    }
+
+    /// Clears garbage away and says in one line what is left, for runs of many hours.
+    pub fn tell_hour(&mut self, hour: u64) -> Result<()> {
+        self.play.plugins.clear_garbage()?;
+        let when = say!("after {hour} h of play", "玩了 {hour} 小时");
+        println!("{}", memory::line(when, self.play.plugins.memory() as u64));
+        Ok(())
     }
 
     /// Prints what the plugins have cost, and writes the recording, if one was asked for.

@@ -87,6 +87,7 @@ pub struct Solid {
     corners: Vec<[Vec3; 3]>,
     /// For each triangle, an index that means something to the owner.
     materials: Vec<u32>,
+    floor: Option<f32>,
 }
 
 /// What a query has found so far.
@@ -158,17 +159,20 @@ impl Solid {
             let length = list.len();
             build(&mut nodes, 0, &mut list, 0, length);
         }
-        let (corners, materials) = list.into_iter().unzip();
-        Self { nodes, corners, materials }
+        let (corners, materials): (Vec<[Vec3; 3]>, _) = list.into_iter().unzip();
+        let flat = |[a, b, c]: &&[Vec3; 3]| (b - a).cross(c - a).normalize_or_zero().z.abs() > 0.1;
+        let floors = corners.iter().filter(flat).flatten().map(|corner| corner.z);
+        let floor = floors.reduce(f32::min);
+        Self { nodes, corners, materials, floor }
     }
 
     pub fn triangles(&self) -> usize {
         self.corners.len()
     }
 
-    /// A box around it, unless it is empty.
-    pub fn bounds(&self) -> Option<[Vec3A; 2]> {
-        self.nodes.first().map(|node| [node.low, node.high])
+    /// The height of its lowest corner that is part of a floor or a slope and not only of upright walls.
+    pub fn lowest_floor(&self) -> Option<f32> {
+        self.floor
     }
 
     /// Calls `visit` for the triangles near a path, roughly from near to far, with the share after

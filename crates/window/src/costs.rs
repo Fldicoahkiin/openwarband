@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
 use wse3_play::{Compiler, Spent};
+use wse3_words::{Words, say};
 
 /// Each part of a [`Spread`] ends this much after the one before.
 const WIDTH: f64 = 1.02;
@@ -87,22 +88,37 @@ impl Costs {
 
     pub fn print(&self) {
         let told = |c: &Compiler| {
-            let at = c.at.as_ref().map(|at| format!(" at {at}")).unwrap_or_default();
-            let Compiler { compiled, given_up, thrown_away, .. } = c;
-            format!("compiled {compiled}, gave up {given_up}{at}, threw all away {thrown_away}")
+            let Compiler { compiled, given_up, thrown_away, at } = c;
+            let at = at.as_ref().map_or_else(Words::default, |at| say!(" at {at}", "（在 {at}）"));
+            say!(
+                "compiled {compiled}, gave up {given_up}{at}, threw all away {thrown_away}",
+                "编译 {compiled} 段，放弃 {given_up} 次{at}，全部丢掉 {thrown_away} 次",
+                at = at
+            )
         };
         let ms = |time: Duration| time.as_secs_f64() * 1e3;
         for ((plugin, picture), calls) in &self.0 {
             let [middle, most] = [0.5, 0.99].map(|share| ms(calls.times.within(share)));
-            let what = if *picture { "before a picture" } else { "in a step" };
-            println!("{plugin} {what}: {middle:.3} ms, 99 of 100 within {most:.3}");
-            println!("    in all: {}", told(&calls.compiler));
+            let what = match picture {
+                true => say!("before a picture", "出图之前"),
+                false => say!("in a step", "每一步"),
+            };
+            let line = say!(
+                "{plugin} {what}: {middle:.3} ms, 99 of 100 within {most:.3}",
+                "{plugin} {what}：{middle:.3} 毫秒，一百次里九十九次在 {most:.3} 以内",
+                what = what
+            );
+            println!("{line}");
+            let all = say!("in all: {told}", "一共：{told}", told = told(&calls.compiler));
+            println!("    {all}");
             for (step, Spent { time, worked, compiler, .. }) in &calls.longest {
                 let (time, worked) = (ms(*time), ms(*worked));
-                println!(
-                    "    {time:.2} ms in step {step}, {worked:.0} of them on the processor: {}",
-                    told(compiler)
+                let line = say!(
+                    "{time:.2} ms in step {step}, {worked:.0} of them on the processor: {told}",
+                    "第 {step} 步 {time:.2} 毫秒，其中占用处理器 {worked:.0}：{told}",
+                    told = told(compiler)
                 );
+                println!("    {line}");
             }
         }
     }
