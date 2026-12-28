@@ -382,7 +382,7 @@ The tests draw soldiers from the game's own files, on one graphics card, through
 
 | Check | Limit |
 |---|---|
-| Backends against each other, without anisotropic filtering and effects | One value in a million differs, by 1 of 255 |
+| Backends against each other, without anisotropic filtering and effects | No pixel differs |
 | The same with 16x anisotropic filtering, which each driver samples its own way. A few pixels at alpha-tested edges change sides | Mean difference below 0.25 of 255; at most 0.3 % of pixels differ by more than 8 |
 | Outline against `tests/reference/reference.py`, which reads, poses, projects and rasterises on its own | At most 0.05 % of the covered pixels |
 | Backends against each other with every effect, a sky, and all three kinds of transparency | Mean difference below 0.1; at most 0.1 % of pixels differ by more than 8 |

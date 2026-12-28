@@ -120,6 +120,7 @@ the radius of the mesh on the picture, in halves of its height:
 |---|---:|---:|---:|---:|---:|---:|
 | Used below | | 0.12 | 0.05 | 0.022 | 0.011 | 0.0015 |
 
+The limits are our choice. They keep props of the five compared places from changing shape visibly.
 A level that does not exist leaves its share to the next finer one. The same holds for everything that
 people wear. `detail` in a scene moves all limits: with 2, things have to look half as large.
 
@@ -194,16 +195,20 @@ system has in memory. Opening the game, which reads the lists of all archives, t
 | `scn_town_1_tavern` | 31 | 19 | 15 | 12 | 37 |
 | `scn_castle_1_interior` | 22 | 15 | 10 | 9 | 30 |
 
-The longest that uploads held up one frame was 4.6 ms with Vulkan and 14.5 ms with Direct3D 11, where
-a single large texture takes that long.
+Vulkan keeps to the 4 ms that a frame may spend on uploads, with 4.6 ms at most. Direct3D 11 does not:
+now and then the driver holds a single call that makes a texture for some 14 ms. It is another texture
+each time, and not the largest.
 
 <a id="what-is-missing"></a>
 ## What is missing
 
 `wse3 tour` loads all 554 places of Native one after the other on one device and draws each of them,
 on both backends, without an error or a message of the validation layers. 333 have measured heights,
-213 are rooms, 5 are open and have none, and 3 have neither ground nor room. The process holds about as
-much memory after the last as after the first fifty.
+213 are rooms, 5 are open and have none, and 3 have neither ground nor room.
+
+Nothing stays behind: after `scn_town_1_arena` was loaded and freed 400 times on one device, memory on
+the card and the number of handles are what they were after the first time, and the memory of the
+process stays between 654 and 692 MB. `--rounds` repeats a tour like that.
 
 What Native asks for and does not have:
 
@@ -240,9 +245,9 @@ What differs in the picture:
 | | The lowest metre of the walls is not as dark | Not known |
 | `scn_town_1_tavern` | No flames, glow or sparks at the fire bowls | Particles are not drawn |
 | | The rug and the posts next to the bowls are darker | The original adds the glow of the flames |
-| | Stones and boards have less contrast. Between the darkest and the brightest tenth of a surface, the original spans 1.1 to 1.6 times as many stops | Not known. Under the open sky it is about 1.1 times |
+| | Stones and boards have less contrast. Between the darkest and the brightest tenth of a surface, the original spans 1.1 to 1.6 times as many stops | Probably the ambient light, which comes evenly from everywhere here. The gap is there in the attic too, where no lamp reaches. Under the open sky it is about 1.1 times |
 | `scn_castle_1_interior` | No flames at the wall lamps, and less light right next to them | Particles are not drawn |
-| | Less contrast, as in the tavern | Not known |
+| | Less contrast | As in the tavern |
 | | The player is missing | Only the place is drawn |
 
 <a id="checks"></a>
