@@ -151,27 +151,44 @@ fn surface_normal(v: Varying) -> vec3f {
 const TAPS: u32 = 24u;
 
 // Share of the light that reaches a point in one cascade.
-fn cascade_light(cascade: u32, world: vec3f, normal: vec3f, towards: vec3f) -> f32 {
+fn cascade_light(cascade: u32, world: vec3f, flat: vec3f) -> f32 {
     let texel = frame.cascade_texels[cascade];
-    let radius = clamp(frame.counts.w / texel, 1.5, 6.0);
-    // The filter reaches over neighbouring texels, whose depth differs by the slope of the surface.
-    // Moving the point off the surface by as much keeps it from shading itself.
-    let facing = clamp(dot(normal, towards), 0.0, 1.0);
-    let lift = texel * (radius + 1.0) * sqrt(1.0 - facing * facing);
-    let moved = world + normal * lift + towards * texel;
-    let at = (frame.cascades[cascade] * vec4f(moved, 1.0)).xyz;
+    let radius = clamp(frame.counts.w / texel, 1.5, 6.0) / frame.numbers.z;
+    let map = frame.cascades[cascade];
+    // A texel holds the depth of its middle, which is off by the slope over half a texel. Moving the
+    // point off the surface by that much keeps it from shading itself.
+    let at = (map * vec4f(world + flat * texel, 1.0)).xyz;
+    // The change of depth on the surface with each step over the map. Surfaces that the light only
+    // grazes are cut off, where the depth would change without end.
+    let along = vec3f(
+        dot(flat, vec3f(map[0].x, map[1].x, map[2].x)),
+        dot(flat, vec3f(map[0].y, map[1].y, map[2].y)),
+        dot(flat, vec3f(map[0].z, map[1].z, map[2].z)),
+    );
+    let sides = vec2f(
+        dot(vec3f(map[0].x, map[1].x, map[2].x), vec3f(map[0].x, map[1].x, map[2].x)),
+        dot(vec3f(map[0].z, map[1].z, map[2].z), vec3f(map[0].z, map[1].z, map[2].z)),
+    );
+    let steepest = 8.0 * sqrt(sides.y / sides.x);
+    let slope = clamp(
+        -along.xy / max(along.z, 1e-9) * (sides.y / sides.x),
+        vec2f(-steepest),
+        vec2f(steepest),
+    );
     var light = 0.0;
     for (var i = 0u; i < TAPS; i++) {
         // A sunflower: even cover of a disc without rows that the eye would find.
-        let distance = sqrt((f32(i) + 0.5) / f32(TAPS)) * radius / frame.numbers.z;
+        let distance = sqrt((f32(i) + 0.5) / f32(TAPS)) * radius;
         let angle = f32(i) * 2.39996323;
-        let uv = at.xy + distance * vec2f(cos(angle), sin(angle));
-        light += textureSampleCompareLevel(shadow_map, shadow_sampler, uv, cascade, at.z);
+        let step = distance * vec2f(cos(angle), sin(angle));
+        let depth = at.z + dot(step, slope);
+        light += textureSampleCompareLevel(shadow_map, shadow_sampler, at.xy + step, cascade, depth);
     }
     return light / f32(TAPS);
 }
 
-fn shadow_light(world: vec3f, normal: vec3f, towards: vec3f) -> f32 {
+// `flat` is the direction that the triangle itself faces.
+fn shadow_light(world: vec3f, flat: vec3f) -> f32 {
     let depth = dot(world - frame.eye.xyz, frame.forward.xyz);
     let count = u32(frame.counts.z);
     var cascade = 0u;
@@ -181,7 +198,7 @@ fn shadow_light(world: vec3f, normal: vec3f, towards: vec3f) -> f32 {
     if cascade == count {
         return 1.0;
     }
-    let light = cascade_light(cascade, world, normal, towards);
+    let light = cascade_light(cascade, world, flat);
     // The last tenth of each cascade fades into the next, and of the last into no shadow.
     var start = 0.0;
     if cascade > 0u {
@@ -194,7 +211,7 @@ fn shadow_light(world: vec3f, normal: vec3f, towards: vec3f) -> f32 {
     }
     var next = 1.0;
     if cascade + 1u < count {
-        next = cascade_light(cascade + 1u, world, normal, towards);
+        next = cascade_light(cascade + 1u, world, flat);
     }
     return mix(light, next, fade);
 }
@@ -278,6 +295,8 @@ fn shade(v: Varying) -> Lit {
     let texel = textureSample(base_map, surface_sampler, v.uv);
     let shine = textureSample(specular_map, surface_sampler, v.uv).rgb;
     let normal = surface_normal(v);
+    let plane = normalize(cross(dpdx(v.world), dpdy(v.world)));
+    let flat = select(plane, -plane, dot(plane, v.normal) < 0.0);
     let color = texel * v.color * material.color;
     if color.a < material.options.x {
         discard;
@@ -286,7 +305,10 @@ fn shade(v: Varying) -> Lit {
         return Lit(color.rgb, vec3f(0.0), color.a);
     }
     let eye = normalize(frame.eye.xyz - v.world);
-    let reflectance = min(material.reflectance.rgb * shine, vec3f(1.0));
+    let wanted = material.reflectance.rgb * shine;
+    let most = max(wanted.r, max(wanted.g, wanted.b));
+    // Scaled as a whole, so that the colour stays.
+    let reflectance = wanted * min(material.limits.x / max(most, 1e-6), 1.0);
     let roughness = max(material.reflectance.a, 0.045);
     let shiny = frame.switches.y != 0.0;
     var direct = vec3f(0.0);
@@ -316,7 +338,7 @@ fn shade(v: Varying) -> Lit {
             strength *= window * window / square;
         }
         if f32(i) == frame.counts.y {
-            strength *= shadow_light(v.world, normalize(v.normal), towards);
+            strength *= shadow_light(v.world, flat);
         }
         if shiny {
             let gloss = highlight(normal, eye, towards, reflectance, roughness);

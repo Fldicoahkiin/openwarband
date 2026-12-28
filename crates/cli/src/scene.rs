@@ -58,8 +58,8 @@ pub enum LightSource {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SkyMap {
-    /// Name of a texture of the game, twice as wide as it is high.
-    pub texture: String,
+    /// A sky mesh of the game, such as `skybox_clearday`.
+    pub mesh: String,
     /// Radiance of a white texel.
     pub strength: [f32; 3],
     /// Degrees, counter-clockwise seen from above.
@@ -159,7 +159,7 @@ impl Default for View {
 
 impl Default for SkyMap {
     fn default() -> Self {
-        Self { texture: String::new(), strength: [1.0; 3], turn: 0.0, visible: true }
+        Self { mesh: String::new(), strength: [1.0; 3], turn: 0.0, visible: true }
     }
 }
 

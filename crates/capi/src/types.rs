@@ -197,6 +197,9 @@ pub struct wse3_material_data {
     pub color: [f32; 4],
     /// Share of light reflected straight back, per colour. About 0.04 for anything but metal.
     pub reflectance: [f32; 3],
+    /// Most that the product of `reflectance` and `specular` may come to in any colour. Steel
+    /// reflects about 0.6 and silver 0.95.
+    pub reflectance_limit: f32,
     /// 0 for a mirror, to 1. The square of it is the width of the GGX distribution.
     pub roughness: f32,
     /// WSE3_ALPHA_
@@ -205,6 +208,8 @@ pub struct wse3_material_data {
     /// Not 0 to show the colour as it is, without light or shadow.
     pub unlit: u32,
     pub two_sided: u32,
+    /// For transparent surfaces: not 0 to hide what is drawn behind them later.
+    pub writes_depth: u32,
     pub casts_shadow: u32,
 }
 

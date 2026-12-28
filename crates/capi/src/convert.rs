@@ -141,11 +141,13 @@ input!(
         specular: 0,
         color: [1.0; 4],
         reflectance: [0.04; 3],
+        reflectance_limit: 1.0,
         roughness: 0.8,
         alpha: WSE3_ALPHA_OPAQUE,
         cutoff: 0.5,
         unlit: 0,
         two_sided: 0,
+        writes_depth: 0,
         casts_shadow: 1,
     }
 );
@@ -397,6 +399,7 @@ pub(crate) fn material(data: &wse3_material_data) -> Result<Material, Failure> {
         specular: texture(data.specular),
         color: data.color,
         reflectance: data.reflectance,
+        reflectance_limit: data.reflectance_limit,
         roughness: data.roughness,
         alpha: match data.alpha {
             WSE3_ALPHA_OPAQUE => Alpha::Opaque,
@@ -408,6 +411,7 @@ pub(crate) fn material(data: &wse3_material_data) -> Result<Material, Failure> {
         },
         unlit: data.unlit != 0,
         two_sided: data.two_sided != 0,
+        writes_depth: data.writes_depth != 0,
         casts_shadow: data.casts_shadow != 0,
     })
 }

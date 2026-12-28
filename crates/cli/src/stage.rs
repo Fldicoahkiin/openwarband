@@ -1,6 +1,9 @@
 //! Turns a scene into resources and draws for the renderer.
 
-use crate::scene::{Person, Prop, Scene};
+use crate::{
+    scene::{Person, Prop, Scene},
+    sky,
+};
 use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Quat, Vec3};
 use std::{
@@ -10,8 +13,8 @@ use std::{
 use wse3_assets::{Clip, Geometry, Library, Located, Outfit, Part, Skeleton};
 use wse3_render::{
     Affine, Alpha, Draw, Frame, Indices, JointRange, Material, MaterialId, MeshData, MeshId,
-    Previous, Renderer, Report, SkyMap, TargetId, TextureId, TextureSource, TextureUse, Vertex,
-    from_highlight,
+    PixelFormat, Previous, Renderer, Report, SkyMap, TargetId, TextureId, TextureSource,
+    TextureUse, Vertex, from_highlight,
 };
 
 /// How a person moves.
@@ -141,6 +144,10 @@ pub struct Moment {
     pub joints: Vec<Affine>,
 }
 
+/// Share of light that iron and steel reflect. The game's highlights are often as bright as if it
+/// were several times as much.
+const STEEL: f32 = 0.6;
+
 type MeshKey = (*const wse3_assets::Mesh, Option<i32>, bool);
 
 /// Adds each resource once, however many people share it.
@@ -148,7 +155,7 @@ struct Builder<'a> {
     library: &'a Library,
     content: Content<'a>,
     meshes: HashMap<MeshKey, MeshId>,
-    materials: HashMap<*const wse3_assets::Material, MaterialId>,
+    materials: HashMap<(*const wse3_assets::Material, bool), MaterialId>,
     textures: HashMap<(PathBuf, bool), TextureId>,
 }
 
@@ -193,23 +200,36 @@ impl Builder<'_> {
         Ok(Some(self.texture(path, usage)))
     }
 
-    fn material(&mut self, near: Located, name: &str) -> Result<MaterialId> {
+    /// `worn` for what people wear.
+    fn material(&mut self, near: Located, name: &str, worn: bool) -> Result<MaterialId> {
         let source = self.library.material(near, name)?;
-        let key = std::ptr::from_ref(source);
+        let key = (std::ptr::from_ref(source), worn);
         if let Some(&id) = self.materials.get(&key) {
             return Ok(id);
         }
         // Alpha test references of the three margins that a material can ask for.
         let cutoff = [None, Some(8.0), Some(136.0), Some(251.0)][(source.flags >> 12 & 3) as usize];
-        let (reflectance, roughness) = from_highlight(source.gloss, source.specular_color);
+        // Materials of skin keep an aged face and its normal map in the slots that hold a second
+        // texture and the reflectance elsewhere.
+        let skin = source.shader.starts_with("faceshader");
+        let specular = source.specular.as_ref().filter(|_| !skin);
+        let plain = Material::default();
+        // The game shows no highlight without a map, whatever the numbers say.
+        let (reflectance, roughness) = match specular {
+            Some(_) => from_highlight(source.gloss, source.specular_color),
+            None => (plain.reflectance, plain.roughness),
+        };
         let material = Material {
             base_color: self.named(source.diffuse.as_ref(), TextureUse::Color)?,
             normal: self.named(source.normal.as_ref(), TextureUse::Data)?,
-            specular: self.named(source.specular.as_ref(), TextureUse::Color)?,
-            // Without a map the highlight's colour stands for nothing that can be seen in the game.
-            reflectance: if source.specular.is_some() { reflectance } else { [0.04; 3] },
+            specular: self.named(specular, TextureUse::Color)?,
+            reflectance,
+            reflectance_limit: STEEL,
             roughness,
             alpha: match (source.flags >> 8 & 7, cutoff) {
+                // Clothes blend at their hems. As masks they still hide what is behind them, and
+                // temporal antialiasing smooths the hem.
+                (1, _) if worn => Alpha::Mask(0.5),
                 (1, _) => Alpha::Blend,
                 (2 | 4, _) => Alpha::Add,
                 (3, _) => Alpha::Multiply,
@@ -217,7 +237,8 @@ impl Builder<'_> {
                 _ => Alpha::Opaque,
             },
             unlit: source.flags & 2 != 0,
-            ..Default::default()
+            writes_depth: source.flags & 8 == 0,
+            ..plain
         };
         let id = MaterialId(self.content.materials.len() as u32);
         self.content.materials.push(material);
@@ -259,7 +280,7 @@ impl Builder<'_> {
         for mesh in self.library.meshes(&prop.mesh)? {
             let part =
                 Part { mesh, bone: None, frame: None, mirror: false, material: None, color: !0 };
-            let draw = plain(self.mesh(&part)?, self.material(mesh, &mesh.mesh.material)?);
+            let draw = plain(self.mesh(&part)?, self.material(mesh, &mesh.mesh.material, false)?);
             self.draw(Anchor::World(place), draw);
         }
         Ok(())
@@ -307,7 +328,8 @@ impl<'a> Content<'a> {
             joint += joints.count;
             for part in &figure.outfit.parts {
                 let material = part.material.as_ref().unwrap_or(&part.mesh.mesh.material);
-                let mut draw = plain(builder.mesh(part)?, builder.material(part.mesh, material)?);
+                let mut draw =
+                    plain(builder.mesh(part)?, builder.material(part.mesh, material, true)?);
                 draw.color = linear(part.color);
                 let anchor = match part.bone {
                     Some(name) => {
@@ -384,10 +406,14 @@ impl<'a> Stage<'a> {
         let sky_map = match &scene.sky_map {
             None => None,
             Some(map) => {
-                let path = library.texture(&map.texture)?;
-                let made = renderer.create_texture(TextureSource::File(path), TextureUse::Color);
+                let pixels = sky::panorama(library, &map.mesh)?;
+                let source = TextureSource::Pixels {
+                    size: sky::SIZE,
+                    format: PixelFormat::Rgba8,
+                    levels: &[&pixels],
+                };
                 Some(SkyMap {
-                    texture: made.with_context(|| format!("texture {}", path.display()))?,
+                    texture: renderer.create_texture(source, TextureUse::Color)?,
                     strength: map.strength,
                     turn: map.turn.to_radians(),
                     visible: map.visible,

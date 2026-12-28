@@ -84,11 +84,13 @@ fn material(material: &Material) -> wse3_material_data {
         specular: texture(material.specular),
         color: material.color,
         reflectance: material.reflectance,
+        reflectance_limit: material.reflectance_limit,
         roughness: material.roughness,
         alpha,
         cutoff,
         unlit: material.unlit.into(),
         two_sided: material.two_sided.into(),
+        writes_depth: material.writes_depth.into(),
         casts_shadow: material.casts_shadow.into(),
     }
 }

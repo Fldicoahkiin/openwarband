@@ -167,6 +167,11 @@ impl Library {
         named("material", name, own.chain(all), |m| &m.name)
     }
 
+    /// Every material of the loaded archives.
+    pub fn materials(&self) -> impl Iterator<Item = &Material> {
+        self.archives.iter().flat_map(|archive| &archive.materials)
+    }
+
     pub fn texture(&self, name: &str) -> Result<&Path> {
         let name = name.to_ascii_lowercase();
         let stem = name.strip_suffix(".dds").unwrap_or(&name);

@@ -115,6 +115,7 @@ struct MaterialConstants {
     color: [f32; 4],
     reflectance: [f32; 4],
     options: [f32; 4],
+    limits: [f32; 4],
 }
 
 struct Mesh {
@@ -139,6 +140,7 @@ struct TextureEntry {
 struct MaterialEntry {
     alpha: Alpha,
     two_sided: bool,
+    writes_depth: bool,
     casts_shadow: bool,
     constants: Buffer,
     bindings: Bindings,
@@ -149,8 +151,8 @@ struct MaterialEntry {
 struct ScenePipelines {
     /// Opaque surfaces: colour alone or with layers, by culling.
     opaque: [[Pipeline; 2]; 2],
-    /// Blend, add and multiply, by culling.
-    transparent: [[Pipeline; 2]; 3],
+    /// Blend, add and multiply, without and with depth, by culling.
+    transparent: [[[Pipeline; 2]; 2]; 3],
     /// Depth for a light, of opaque and of masked surfaces.
     shadow: [Pipeline; 2],
     backdrop: [Pipeline; 2],
@@ -334,10 +336,16 @@ impl ScenePipelines {
             culled("plain", &[hdr], Depth::Write, Blend::Replace)?,
             culled("layered", &layers, Depth::Write, Blend::Replace)?,
         ];
+        let mut over = |fragment, blend| {
+            Ok::<_, Error>([
+                culled(fragment, &[hdr], Depth::Test, blend)?,
+                culled(fragment, &[hdr], Depth::Write, blend)?,
+            ])
+        };
         let transparent = [
-            culled("plain", &[hdr], Depth::Test, Blend::Over)?,
-            culled("mixed", &[hdr], Depth::Test, Blend::Add)?,
-            culled("mixed", &[hdr], Depth::Test, Blend::Multiply)?,
+            over("plain", Blend::Over)?,
+            over("mixed", Blend::Add)?,
+            over("mixed", Blend::Multiply)?,
         ];
         let mut caster = |fragment| {
             device.create_pipeline(&PipelineDesc {
@@ -385,11 +393,12 @@ impl ScenePipelines {
 
     fn for_material(&self, material: &MaterialEntry, layered: bool) -> Pipeline {
         let culling = usize::from(material.two_sided);
+        let depth = usize::from(material.writes_depth);
         match material.alpha {
             Alpha::Opaque | Alpha::Mask(_) => self.opaque[usize::from(layered)][culling],
-            Alpha::Blend => self.transparent[0][culling],
-            Alpha::Add => self.transparent[1][culling],
-            Alpha::Multiply => self.transparent[2][culling],
+            Alpha::Blend => self.transparent[0][depth][culling],
+            Alpha::Add => self.transparent[1][depth][culling],
+            Alpha::Multiply => self.transparent[2][depth][culling],
         }
     }
 }
@@ -662,7 +671,9 @@ impl Renderer {
             Alpha::Mask(cutoff) => cutoff,
             _ => 0.0,
         };
-        let numbers = material.reflectance.iter().chain([&material.roughness, &cutoff]);
+        let blends = material.alpha == Alpha::Blend;
+        let limit = material.reflectance_limit.clamp(0.0, 1.0);
+        let numbers = material.reflectance.iter().chain([&material.roughness, &cutoff, &limit]);
         if !numbers.chain(&material.color).all(|n| n.is_finite()) {
             return Err(Error::Invalid(format!("{material:?}")));
         }
@@ -675,6 +686,8 @@ impl Renderer {
                 flag(!material.unlit),
                 flag(material.alpha == Alpha::Add),
             ],
+            // Something half covered keeps half the light out, and a shadow map only knows all or none.
+            limits: [limit, if blends { 0.5 } else { cutoff }, 0.0, 0.0],
         };
         let bytes = bytemuck::bytes_of(&constants);
         let constants =
@@ -698,7 +711,9 @@ impl Renderer {
         Ok(MaterialId(self.materials.insert(MaterialEntry {
             alpha: material.alpha,
             two_sided: material.two_sided,
-            casts_shadow: material.casts_shadow && !material.alpha.transparent(),
+            writes_depth: material.writes_depth,
+            casts_shadow: material.casts_shadow
+                && (!material.alpha.transparent() || blends && material.writes_depth),
             constants,
             bindings,
             textures,
@@ -1039,7 +1054,7 @@ impl Renderer {
             let pipeline = self.scene.shadow[0];
             let group = self.groups.get(self.device.as_mut(), pipeline, &resources)?;
             let draws = self.add_calls(group, |pipelines, placed, material| {
-                let masked = matches!(material.alpha, Alpha::Mask(_));
+                let masked = material.alpha != Alpha::Opaque;
                 let seen = placed.seen >> (layer + 1) & 1 != 0;
                 seen.then_some(pipelines.shadow[usize::from(masked)])
             });

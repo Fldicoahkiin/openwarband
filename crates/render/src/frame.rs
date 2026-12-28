@@ -124,12 +124,18 @@ pub struct Material {
     pub color: [f32; 4],
     /// Share of light reflected straight back, per colour. About 0.04 for anything but metal.
     pub reflectance: [f32; 3],
+    /// Most that the product of `reflectance` and `specular` may come to in any colour. Steel
+    /// reflects about 0.6 and silver 0.95.
+    pub reflectance_limit: f32,
     /// From 0 for a mirror to 1. The square of it is the width of the GGX distribution.
     pub roughness: f32,
     pub alpha: Alpha,
     /// Shows its colour as it is, without light or shadow.
     pub unlit: bool,
     pub two_sided: bool,
+    /// For transparent surfaces: hide what is drawn behind them later. Opaque ones always do.
+    pub writes_depth: bool,
+    /// Transparent surfaces only do if they blend and write depth, where they cover by half.
     pub casts_shadow: bool,
 }
 
@@ -141,10 +147,12 @@ impl Default for Material {
             specular: None,
             color: [1.0; 4],
             reflectance: [0.04; 3],
+            reflectance_limit: 1.0,
             roughness: 0.8,
             alpha: Alpha::Opaque,
             unlit: false,
             two_sided: false,
+            writes_depth: false,
             casts_shadow: true,
         }
     }
@@ -153,13 +161,16 @@ impl Default for Material {
 /// Reflectance and roughness for a surface described by a classic highlight, `color * cos^exponent`
 /// of the angle between the normal and the half vector, next to a diffuse term `albedo * cos`.
 ///
-/// The roughness gives the GGX distribution the same curvature at its peak. The reflectance makes
-/// the surface send back as much light, seen from straight above and summed over all directions of
-/// the light, as the highlight does.
+/// The roughness gives the GGX distribution the peak of a normalised `cos^exponent`. The
+/// reflectance makes the surface send back as much light, seen from straight above and summed over
+/// all directions of the light, as the highlight does.
 pub fn from_highlight(exponent: f32, color: [f32; 3]) -> ([f32; 3], f32) {
     let exponent = exponent.max(0.0);
     let energy = 8.0 / (exponent + 2.0) * (1.0 - 0.5f32.powf(exponent * 0.5 + 1.0));
-    (color.map(|c| c * energy), (2.0 / (exponent + 2.0)).powf(0.25))
+    let alpha = (2.0 / (exponent + 2.0)).sqrt();
+    // What the masking between microfacets holds back, fitted to the integral of the model.
+    let lost = alpha * alpha * (1.77 - 1.085 * alpha);
+    (color.map(|c| c * energy / (1.0 - lost)), alpha.sqrt())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

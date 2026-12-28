@@ -15,8 +15,10 @@ struct Material {
     color: vec4f,
     // rgb reflectance straight on, a roughness
     reflectance: vec4f,
-    // x alpha cutoff, y 1 with a normal map, z 1 with light, w kind of transparency
+    // x alpha cutoff, y 1 with a normal map, z 1 with light, w 1 to add to what is behind
     options: vec4f,
+    // x most that any colour is reflected, y alpha cutoff for shadows
+    limits: vec4f,
 }
 
 @group(1) @binding(0) var<uniform> material: Material;

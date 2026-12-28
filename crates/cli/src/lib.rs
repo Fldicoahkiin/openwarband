@@ -2,4 +2,5 @@
 
 pub mod picture;
 pub mod scene;
+mod sky;
 pub mod stage;

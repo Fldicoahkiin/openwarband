@@ -32,7 +32,7 @@ struct Varying {
 }
 
 @fragment fn masked(v: Varying) {
-    if textureSample(base_map, surface_sampler, v.uv).a * v.alpha < material.options.x {
+    if textureSample(base_map, surface_sampler, v.uv).a * v.alpha < material.limits.y {
         discard;
     }
 }
