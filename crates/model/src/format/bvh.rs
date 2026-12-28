@@ -300,9 +300,9 @@ impl File<'_> {
             return None;
         }
         let mut axes: [Curve<f32>; 3] = Default::default();
-        for file in 0..3 {
+        for (file, turns) in joint.turns.into_iter().enumerate() {
             let (engine, sign) = space.turning_axis(file);
-            axes[engine] = self.curve(joint.turns[file], times, sign.to_radians(), 0.0);
+            axes[engine] = self.curve(turns, times, sign.to_radians(), 0.0);
         }
         // The first channel is the outermost rotation, and so the last one to be applied.
         let mut order: Vec<usize> = joint.order.iter().rev().copied().collect();

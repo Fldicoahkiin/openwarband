@@ -589,6 +589,11 @@ fn bone(parent: i16, flags: u16, rest: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The number of the bone before one. Files number them with 16 bits, and the longest lists go round.
+fn before(bone: usize) -> i16 {
+    (bone as i16).wrapping_sub(1)
+}
+
 /// What a bone with an IK chain has after its flags, up to the number of links.
 fn chain(end: usize) -> Vec<u8> {
     [&(end as u16).to_le_bytes()[..], &u32::MAX.to_le_bytes(), &0.001f32.to_le_bytes()].concat()
@@ -612,23 +617,24 @@ fn any_list_of_a_pmx_file_can_be_long() {
         ),
         ("materials".into(), plain().full(MATERIALS, |_| vec![0; 8 + 65 + 4 + 2 + 2 + 4 + 4])),
         ("bones".into(), plain().full(BONES, |_| bone(-1, 0, &[]))),
-        ("bones in a line".into(), plain().full(BONES, |n| bone(n as i16 - 1, 0, &[]))),
+        ("bones in a line".into(), plain().full(BONES, |n| bone(before(n), 0, &[]))),
         (
             "bones in a line, the last one first".into(),
-            plain().full(BONES, |n| bone(n as i16 + 1, 0, &[])),
+            plain().full(BONES, |n| bone((n as i16).wrapping_add(1), 0, &[])),
         ),
         (
             "grants".into(),
             plain().full(BONES, |n| {
-                let source = [&(n as u16 + 1).to_le_bytes()[..], &1.0f32.to_le_bytes()].concat();
-                bone(n as i16 - 1, 0x300, &source)
+                let source =
+                    [&(n as u16).wrapping_add(1).to_le_bytes()[..], &1.0f32.to_le_bytes()].concat();
+                bone(before(n), 0x300, &source)
             }),
         ),
         (
             "IK chains".into(),
             plain().full(BONES, |n| {
                 let links = [&number(1)[..], &link(n / 2)].concat();
-                bone(n as i16 - 1, 0x20, &[chain(n), links].concat())
+                bone(before(n), 0x20, &[chain(n), links].concat())
             }),
         ),
         ("one link many times".into(), {
@@ -649,7 +655,7 @@ fn any_list_of_a_pmx_file_can_be_long() {
                 0x20,
                 &[chain(count - 1), number(count - 2).to_vec(), links].concat(),
             ));
-            (1..count).for_each(|n| bones.extend(bone(n as i16 - 1, 0, &[])));
+            (1..count).for_each(|n| bones.extend(bone(before(n), 0, &[])));
             file.0[BONES] = bones;
             file.file()
         }),
@@ -660,7 +666,7 @@ fn any_list_of_a_pmx_file_can_be_long() {
             let links = [&number(2)[..], &link(0), &link(1)].concat();
             let reach = [chain(depth - 1), links].concat();
             let mut bones = number(0).to_vec();
-            (0..depth).for_each(|n| bones.extend(bone(n as i16 - 1, 0, &[])));
+            (0..depth).for_each(|n| bones.extend(bone(before(n), 0, &[])));
             let (mut bones, count) = fill(&bones, &[], &[], |_| bone(-1, 0x20, &reach));
             bones[..4].copy_from_slice(&number(depth + count));
             let mut file = plain();
