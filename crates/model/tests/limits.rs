@@ -490,3 +490,264 @@ fn two_long_lists_of_a_gltf_file_do_not_multiply() {
         bounded(name, &file, &NoFiles);
     }
 }
+
+/// The parts of a PMX file after its header, each with its number first.
+#[derive(Clone)]
+struct Pmx([Vec<u8>; 10]);
+
+const VERTICES: usize = 0;
+const CORNERS: usize = 1;
+const TEXTURES: usize = 2;
+const MATERIALS: usize = 3;
+const BONES: usize = 4;
+const MORPHS: usize = 5;
+const GROUPS: usize = 6;
+const BODIES: usize = 7;
+const JOINTS: usize = 8;
+const SOFT: usize = 9;
+
+fn number(n: usize) -> [u8; 4] {
+    (n as u32).to_le_bytes()
+}
+
+impl Pmx {
+    /// A vertex, a bone, a body and nothing else. Indices take two bytes, and one for vertices.
+    fn new() -> Self {
+        let mut parts: [Vec<u8>; 10] = std::array::from_fn(|_| number(0).to_vec());
+        parts[VERTICES] = [&number(1)[..], &vertex(0)].concat();
+        parts[BONES] = [&number(1)[..], &bone(-1, 0, &[])].concat();
+        Self(parts)
+    }
+
+    fn file(&self) -> Vec<u8> {
+        let mut file = b"PMX ".to_vec();
+        file.extend(2.1f32.to_le_bytes());
+        file.extend([8, 1, 0, 1, 2, 2, 2, 2, 2]);
+        file.extend([0; 16]);
+        self.0.iter().for_each(|part| file.extend(part));
+        file
+    }
+
+    /// The file with one part full of small things.
+    fn full(mut self, part: usize, thing: impl Fn(usize) -> Vec<u8>) -> Vec<u8> {
+        let (mut things, count) = fill(&[0; 4], &[], &[], thing);
+        things[..4].copy_from_slice(&number(count));
+        self.0[part] = things;
+        self.file()
+    }
+
+    /// The file with one thing in a part that has a list of small things of its own.
+    fn inside(
+        mut self,
+        part: usize,
+        before: &[u8],
+        after: &[u8],
+        thing: impl Fn(usize) -> Vec<u8>,
+    ) -> Vec<u8> {
+        let (mut things, count) = fill(&[0; 4], &[], &[], thing);
+        things[..4].copy_from_slice(&number(count));
+        self.0[part] = [&number(1)[..], before, &things, after].concat();
+        self.file()
+    }
+}
+
+fn vertex(kind: u8) -> Vec<u8> {
+    let joints = match kind {
+        0 => 2,
+        1 => 8,
+        3 => 44,
+        _ => 24,
+    };
+    [&[0; 32][..], &[kind], &vec![0; joints], &[0; 4]].concat()
+}
+
+/// Without names. The rest has to fit the flags. No bone is where its parent is, so that IK has
+/// something to turn.
+fn bone(parent: i16, flags: u16, rest: &[u8]) -> Vec<u8> {
+    let mut out = vec![0; 8];
+    let along = f32::from(parent);
+    [along.sin(), along, 0.0].iter().for_each(|v| out.extend(v.to_le_bytes()));
+    out.extend(parent.to_le_bytes());
+    out.extend([0; 4]);
+    out.extend((flags | 1).to_le_bytes());
+    out.extend([255; 2]);
+    out.extend(rest);
+    out
+}
+
+/// What a bone with an IK chain has after its flags, up to the number of links.
+fn chain(end: usize) -> Vec<u8> {
+    [&(end as u16).to_le_bytes()[..], &u32::MAX.to_le_bytes(), &0.001f32.to_le_bytes()].concat()
+}
+
+#[test]
+fn any_list_of_a_pmx_file_can_be_long() {
+    let plain = Pmx::new;
+    let link = |node: usize| [&(node as u16).to_le_bytes()[..], &[0]].concat();
+    let bone_with = |links: &[u8]| [chain(0), links.to_vec()].concat();
+    let morph = |kind: u8| vec![0, 0, 0, 0, 0, 0, 0, 0, 4, kind];
+    let mut files = vec![
+        ("corners".to_owned(), plain().full(CORNERS, |_| vec![0])),
+        ("textures".into(), plain().full(TEXTURES, |_| vec![0; 4])),
+        (
+            "different textures".into(),
+            plain().full(TEXTURES, |n| {
+                let name = format!("{}", n % 3000);
+                [&number(name.len())[..], name.as_bytes()].concat()
+            }),
+        ),
+        ("materials".into(), plain().full(MATERIALS, |_| vec![0; 8 + 65 + 4 + 2 + 2 + 4 + 4])),
+        ("bones".into(), plain().full(BONES, |_| bone(-1, 0, &[]))),
+        ("bones in a line".into(), plain().full(BONES, |n| bone(n as i16 - 1, 0, &[]))),
+        (
+            "bones in a line, the last one first".into(),
+            plain().full(BONES, |n| bone(n as i16 + 1, 0, &[])),
+        ),
+        (
+            "grants".into(),
+            plain().full(BONES, |n| {
+                let source = [&(n as u16 + 1).to_le_bytes()[..], &1.0f32.to_le_bytes()].concat();
+                bone(n as i16 - 1, 0x300, &source)
+            }),
+        ),
+        (
+            "IK chains".into(),
+            plain().full(BONES, |n| {
+                let links = [&number(1)[..], &link(n / 2)].concat();
+                bone(n as i16 - 1, 0x20, &[chain(n), links].concat())
+            }),
+        ),
+        ("one link many times".into(), {
+            let mut file = plain();
+            let (mut links, count) = fill(&[0; 4], &[], &[], |_| link(1));
+            links[..4].copy_from_slice(&number(count));
+            let first = bone(-1, 0x20, &[chain(2), links].concat());
+            file.0[BONES] = [&number(3)[..], &first, &bone(0, 0, &[]), &bone(1, 0, &[])].concat();
+            file.file()
+        }),
+        ("a chain with every bone".into(), {
+            let mut file = plain();
+            let count = 25_000;
+            let links: Vec<u8> = (1..count - 1).flat_map(link).collect();
+            let mut bones = number(count).to_vec();
+            bones.extend(bone(
+                -1,
+                0x20,
+                &[chain(count - 1), number(count - 2).to_vec(), links].concat(),
+            ));
+            (1..count).for_each(|n| bones.extend(bone(n as i16 - 1, 0, &[])));
+            file.0[BONES] = bones;
+            file.file()
+        }),
+        ("a deep skeleton and many chains from its top to its end".into(), {
+            // The links are too many for the way between them, so every chain is left out, and each
+            // of them has to be paid for.
+            let depth = 15_000usize;
+            let links = [&number(2)[..], &link(0), &link(1)].concat();
+            let reach = [chain(depth - 1), links].concat();
+            let mut bones = number(0).to_vec();
+            (0..depth).for_each(|n| bones.extend(bone(n as i16 - 1, 0, &[])));
+            let (mut bones, count) = fill(&bones, &[], &[], |_| bone(-1, 0x20, &reach));
+            bones[..4].copy_from_slice(&number(depth + count));
+            let mut file = plain();
+            file.0[BONES] = bones;
+            file.file()
+        }),
+        (
+            "a chain without links".into(),
+            plain().full(BONES, |_| bone(-1, 0x20, &bone_with(&number(0)))),
+        ),
+        ("groups".into(), plain().full(GROUPS, |_| vec![0; 13])),
+        ("entries of a group".into(), plain().inside(GROUPS, &[0; 9], &[], |_| vec![0; 3])),
+        ("bodies".into(), plain().full(BODIES, |_| vec![0; 8 + 2 + 1 + 2 + 1 + 36 + 20 + 1])),
+        ("joints".into(), plain().full(JOINTS, |_| vec![0; 8 + 1 + 4 + 96])),
+        ("soft bodies".into(), plain().full(SOFT, |_| vec![0; SOFT_BODY + 8])),
+        ("anchors".into(), plain().inside(SOFT, &[0; SOFT_BODY], &[0; 4], |_| vec![0; 4])),
+        ("pins".into(), plain().inside(SOFT, &[0; SOFT_BODY + 4], &[], |_| vec![0])),
+    ];
+    for kind in 0..=4 {
+        files.push((format!("vertices of kind {kind}"), plain().full(VERTICES, |_| vertex(kind))));
+    }
+    for kind in 0..=10u8 {
+        let part = match kind {
+            0 | 9 => 2 + 4,
+            1 => 1 + 12,
+            2 => 2 + 28,
+            3..=7 => 1 + 16,
+            8 => 2 + 113,
+            _ => 2 + 25,
+        };
+        let empty = [morph(kind), number(0).to_vec()].concat();
+        files.push((format!("morphs of kind {kind}"), plain().full(MORPHS, |_| empty.clone())));
+        files.push((
+            format!("parts of a morph of kind {kind}"),
+            plain().inside(MORPHS, &morph(kind), &[], |_| vec![0; part]),
+        ));
+    }
+    let next = |n: usize| [&((n + 1) as u16).to_le_bytes()[..], &1.0f32.to_le_bytes()].concat();
+    files.push((
+        "groups in groups".into(),
+        // Each one sets the next one twice.
+        plain().full(MORPHS, |n| [morph(0), number(2).to_vec(), next(n), next(n)].concat()),
+    ));
+    for (name, file) in files {
+        bounded(&name, &file, &NoFiles);
+    }
+    let lists = include_str!("../src/format/pmx.rs").matches("count::<").count();
+    assert_eq!(lists, 17, "a new list has to be added above");
+}
+
+/// Names, shape, material, group, mask, flags and settings of a soft body.
+const SOFT_BODY: usize = 8 + 1 + 2 + 1 + 2 + 1 + 20 + 48 + 24 + 16 + 12;
+
+/// A VMD file with a megabyte of one part.
+fn vmd(part: usize, thing: impl Fn(usize) -> Vec<u8>) -> Vec<u8> {
+    let (mut things, count) = fill(&[0; 4], &[], &[], thing);
+    things[..4].copy_from_slice(&number(count));
+    let mut file = b"Vocaloid Motion Data 0002\0\0\0\0\0".to_vec();
+    file.extend([0; 20]);
+    file.extend(vec![0; part * 4]);
+    file.extend(things);
+    file.extend(vec![0; (5 - part.min(5)) * 4]);
+    file
+}
+
+#[test]
+fn any_list_of_a_vmd_file_can_be_long() {
+    let named = |n: usize, field: usize, rest: usize| {
+        let mut thing = format!("{n}").into_bytes();
+        thing.resize(field, 0);
+        // The frame comes after the name.
+        thing.extend(number(n));
+        thing.extend(vec![20; rest]);
+        thing
+    };
+    let framed = |n: usize, size: usize| [&number(n)[..], &vec![20; size - 4]].concat();
+    let files = [
+        ("keys of a bone", vmd(0, |n| [&[0; 15][..], &number(n), &[20; 92]].concat())),
+        ("keys of a bone, all at once", vmd(0, |_| vec![0; 111])),
+        ("keys of many bones", vmd(0, |n| named(n, 15, 92))),
+        ("keys of a morph", vmd(1, |n| [&[0; 15][..], &number(n), &[0; 4]].concat())),
+        ("keys of many morphs", vmd(1, |n| named(n, 15, 4))),
+        ("keys of the camera", vmd(2, |n| framed(n, 61))),
+        ("cuts of the camera", vmd(2, |n| framed(n * 2, 61))),
+        ("keys of the light", vmd(3, |n| framed(n, 28))),
+        ("keys of the shadow", vmd(4, |n| framed(n, 9))),
+        ("keys of switches", vmd(5, |n| [&number(n)[..], &[0; 5]].concat())),
+        ("many switches", {
+            let (mut things, count) = fill(&[0; 13], &[], &[], |n| {
+                let mut name = format!("{n}").into_bytes();
+                name.resize(21, 0);
+                name
+            });
+            things[0] = 1;
+            things[9..13].copy_from_slice(&number(count));
+            [&b"Vocaloid Motion Data 0002\0\0\0\0\0"[..], &[0; 20 + 20], &things].concat()
+        }),
+    ];
+    for (name, file) in files {
+        bounded(name, &file, &NoFiles);
+    }
+    let lists = include_str!("../src/format/vmd.rs").matches("count::<").count();
+    assert_eq!(lists, 7, "a new list has to be added above");
+}

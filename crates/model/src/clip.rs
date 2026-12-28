@@ -1,6 +1,6 @@
 //! Motions, with the curves as they are in the file.
 
-use crate::{LossKind, Losses, Model, Pose, names};
+use crate::{Constraint, LossKind, Losses, Model, Pose, names};
 use glam::{Quat, Vec3};
 use std::collections::HashMap;
 
@@ -389,7 +389,8 @@ impl Clip {
     }
 
     /// The clip for another model, matched by the names of nodes and morphs. Names that MMD cut to
-    /// 15 bytes match their beginning.
+    /// 15 bytes match their beginning. As when MMD loads a motion, a node that is fixed to an axis
+    /// turns by the same angle around that axis.
     pub fn bind(&self, from: &Model, to: &Model) -> (Self, Binding) {
         let nodes = names::Index::new(to.nodes.iter().map(|n| n.name.as_str()));
         let morphs = names::Index::new(to.morphs.iter().map(|m| m.name.as_str()));
@@ -411,7 +412,7 @@ impl Clip {
             })
         };
         let mut losses = Losses::default();
-        let tracks: Vec<Track> = self
+        let mut tracks: Vec<Track> = self
             .tracks
             .iter()
             .filter_map(|t| Some(Track { node: node(t.node, &mut losses)?, ..t.clone() }))
@@ -432,6 +433,17 @@ impl Clip {
                     "The model has no morph of this name.",
                     "Rename the morph in the model or in the motion.",
                 ),
+            }
+        }
+        for constraint in &to.constraints {
+            let Constraint::Axis { node, axis } = constraint else { continue };
+            let Some(axis) = axis.try_normalize() else { continue };
+            for track in tracks.iter_mut().filter(|track| track.node == *node) {
+                let Some(Turn::Whole(curve)) = &mut track.rotation else { continue };
+                for q in &mut curve.values {
+                    let around = axis * q.xyz().length().copysign(q.xyz().dot(axis));
+                    *q = Quat::from_vec4(around.extend(q.w));
+                }
             }
         }
         (binding.nodes, binding.morphs, binding.losses) = (tracks.len(), weights.len(), losses);

@@ -33,5 +33,7 @@ draco_decoder = { version = "0.0.31", optional = true }
 meshopt = { version = "0.7", optional = true }
 
 [dev-dependencies]
+encoding_rs = "0.8"
+mmd-anim = "0.5.9"
 serde_json = "1"
 wse3-render.workspace = true
