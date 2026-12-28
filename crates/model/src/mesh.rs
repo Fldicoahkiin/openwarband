@@ -188,7 +188,7 @@ impl Mesh {
             shape.normals.iter_mut().for_each(direction);
         }
         if space.mirrors() {
-            self.indices.chunks_exact_mut(3).for_each(|triangle| triangle.swap(1, 2));
+            self.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|triangle| triangle.swap(1, 2));
         }
     }
 
@@ -199,7 +199,9 @@ impl Mesh {
             indices.iter().map(|i| Vec3::from(self.positions[*i as usize])).collect();
         self.pick(&indices);
         self.normals = corners
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .flat_map(|t| {
                 let normal = (t[1] - t[0]).cross(t[2] - t[0]).normalize_or(Vec3::Z);
                 [normal.to_array(); 3]
@@ -303,7 +305,7 @@ impl Mesh {
         // For each vertex: the sum of the tangents of triangles with either handedness.
         let mut sums = vec![[Vec3::ZERO; 2]; self.positions.len()];
         let mut sides = Vec::with_capacity(self.indices.len() / 3);
-        for triangle in self.indices.chunks_exact(3) {
+        for triangle in self.indices.as_chunks::<3>().0 {
             let corner = |n: usize| triangle[n] as usize;
             let p = [0, 1, 2].map(|n| Vec3::from(self.positions[corner(n)]));
             let t = [0, 1, 2].map(|n| glam::Vec2::from(uvs[corner(n)]));
@@ -326,7 +328,7 @@ impl Mesh {
         let mut picked: Vec<u32> = (0..self.positions.len() as u32).collect();
         let mut signs: Vec<usize> = vec![2; picked.len()];
         let mut twins = std::collections::HashMap::new();
-        for (triangle, side) in self.indices.chunks_exact_mut(3).zip(&sides) {
+        for (triangle, side) in self.indices.as_chunks_mut::<3>().0.iter_mut().zip(&sides) {
             for index in triangle {
                 let vertex = *index as usize;
                 if signs[vertex] == 2 {

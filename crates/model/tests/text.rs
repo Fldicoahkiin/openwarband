@@ -32,7 +32,7 @@ fn joints_of_a_recorded_motion_are_where_the_file_puts_them() {
             let time = frame as f32 * answer.json["step"].as_f64().unwrap() as f32;
             let solved = posed(&model, Some(0), time);
             let theirs: Vec<Affine3A> =
-                there.chunks_exact(12).map(|m| space.affine(matrix(m))).collect();
+                there.as_chunks::<12>().0.iter().map(|m| space.affine(matrix(m))).collect();
             worst = worst.max(difference(&rows(&solved.nodes), &rows(&theirs)));
         }
         println!(
@@ -45,7 +45,7 @@ fn joints_of_a_recorded_motion_are_where_the_file_puts_them() {
     }
 }
 
-fn matrix(rows: &[f32]) -> Affine3A {
+fn matrix(rows: &[f32; 12]) -> Affine3A {
     let at = |row: usize, column: usize| rows[row * 4 + column];
     let column = |n: usize| Vec3::new(at(0, n), at(1, n), at(2, n));
     Affine3A::from_cols(column(0).into(), column(1).into(), column(2).into(), column(3).into())

@@ -115,7 +115,9 @@ impl Check<'_> {
                 self.damaged(format!("the joints of the mesh `{}` do not add up", mesh.name))
             );
         }
-        if mesh.indices.len() % 3 != 0 || mesh.indices.iter().any(|i| *i as usize >= count) {
+        if !mesh.indices.len().is_multiple_of(3)
+            || mesh.indices.iter().any(|i| *i as usize >= count)
+        {
             return Err(self.damaged(format!(
                 "a triangle of the mesh `{}` has a corner that does not exist",
                 mesh.name

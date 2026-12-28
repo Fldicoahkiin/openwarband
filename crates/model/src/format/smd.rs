@@ -392,7 +392,9 @@ impl<'a> File<'a> {
     fn mesh(&mut self, space: &Space) {
         let mut mesh =
             Mesh { uvs: vec![Vec::new()], influences: Influences::new(0), ..Mesh::default() };
-        let mut known: HashMap<([u32; 8], Vec<(u16, u32)>), u32> = HashMap::new();
+        // The numbers of a corner, and its joints with their weights.
+        type Row = ([u32; 8], Vec<(u16, u32)>);
+        let mut known: HashMap<Row, u32> = HashMap::new();
         let mut turned = 0;
         for (material, corners) in std::mem::take(&mut self.corners).into_iter().enumerate() {
             let (first, count) = (mesh.indices.len() as u32, corners.len() as u32);
@@ -413,13 +415,13 @@ impl<'a> File<'a> {
             }
         }
         let point = |i: u32| Vec3::from(mesh.positions[i as usize]);
-        for t in mesh.indices.chunks_exact(3) {
+        for t in mesh.indices.as_chunks::<3>().0 {
             let flat = (point(t[1]) - point(t[0])).cross(point(t[2]) - point(t[0]));
             let normal: Vec3 = t.iter().map(|i| Vec3::from(mesh.normals[*i as usize])).sum();
             turned += usize::from(flat.dot(normal) < 0.0);
         }
         if turned * 2 > mesh.indices.len() / 3 {
-            mesh.indices.chunks_exact_mut(3).for_each(|triangle| triangle.swap(1, 2));
+            mesh.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|triangle| triangle.swap(1, 2));
             self.model.losses.add(
                 LossKind::Repaired,
                 "triangles that face against their normals",

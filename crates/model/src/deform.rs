@@ -48,12 +48,12 @@ impl Mesh {
                     out.normals[*vertex as usize] += Vec3::from(*change) * weight;
                 }
             }
-            if let Some((set, changes)) = &shape.uvs {
-                if let Some(uvs) = out.uvs.get_mut(*set) {
-                    for (vertex, change) in shape.vertices.iter().zip(changes) {
-                        let uv = &mut uvs[*vertex as usize];
-                        *uv = [uv[0] + change[0] * weight, uv[1] + change[1] * weight];
-                    }
+            if let Some((set, changes)) = &shape.uvs
+                && let Some(uvs) = out.uvs.get_mut(*set)
+            {
+                for (vertex, change) in shape.vertices.iter().zip(changes) {
+                    let uv = &mut uvs[*vertex as usize];
+                    *uv = [uv[0] + change[0] * weight, uv[1] + change[1] * weight];
                 }
             }
         }

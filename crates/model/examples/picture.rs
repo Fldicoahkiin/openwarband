@@ -527,7 +527,7 @@ fn upload(
         order.push(vertex);
     }
     if mirrored {
-        order.chunks_exact_mut(3).for_each(|triangle| triangle.swap(1, 2));
+        order.as_chunks_mut::<3>().0.iter_mut().for_each(|triangle| triangle.swap(1, 2));
     }
     let indices = render::Indices::U32(&order);
     Ok(renderer.create_mesh(&render::MeshData { vertices: &vertices, indices, dynamic: false })?)

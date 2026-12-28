@@ -170,8 +170,8 @@ fn an_mmd_model_is_the_same_as_fbx() {
             (corners(&as_pmx, &ours.positions), corners(&as_fbx, &theirs.positions));
         assert_eq!(ours.len(), theirs.len());
         // Triangles start at another corner, so compare their middles.
-        for (a, b) in ours.chunks_exact(3).zip(theirs.chunks_exact(3)) {
-            let middle = |t: &[glam::Vec3]| (t[0] + t[1] + t[2]) / 3.0;
+        for (a, b) in ours.as_chunks::<3>().0.iter().zip(theirs.as_chunks::<3>().0) {
+            let middle = |t: &[glam::Vec3; 3]| (t[0] + t[1] + t[2]) / 3.0;
             worst[1] = worst[1].max((middle(a) * scale - middle(b)).length());
         }
     }

@@ -44,7 +44,7 @@ impl Reader for Fbx {
         let axes = &settings.axes;
         let axis = |axis: ufbx::CoordinateAxis, sign: f32| {
             let axis = axis as usize;
-            (axis / 2, if axis % 2 == 0 { sign } else { -sign })
+            (axis / 2, if axis.is_multiple_of(2) { sign } else { -sign })
         };
         // What is on the right for someone who looks at the front is on the figure's left.
         let (right, front, up) =

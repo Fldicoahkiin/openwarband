@@ -540,7 +540,7 @@ impl<'a> Build<'a> {
             let dual = match skin.skinning_method {
                 ufbx::SkinningMethod::DualQuaternion => true,
                 ufbx::SkinningMethod::BlendedDqLinear => entry.is_some_and(|v| v.dq_weight > 0.5),
-                _ => false,
+                ufbx::SkinningMethod::Rigid | ufbx::SkinningMethod::Linear => false,
             };
             if dual {
                 out.dual.push(vertex as u32);
@@ -751,11 +751,11 @@ impl<'a> Build<'a> {
     fn axes(&self, value: &ufbx::AnimValue, to: impl Fn(usize) -> Axis) -> Result<[Curve<f32>; 3]> {
         let mut out: [Curve<f32>; 3] = Default::default();
         let still = [value.default_value.x, value.default_value.y, value.default_value.z];
-        for file in 0..3 {
+        for (file, (curve, still)) in value.curves.iter().zip(still).enumerate() {
             let (engine, factor) = to(file);
-            out[engine] = match &value.curves[file] {
+            out[engine] = match curve {
                 Some(curve) if !curve.keyframes.is_empty() => self.curve(curve, factor)?,
-                _ => Curve::constant(still[file] as f32 * factor),
+                _ => Curve::constant(still as f32 * factor),
             };
         }
         Ok(out)

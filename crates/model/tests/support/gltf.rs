@@ -57,9 +57,11 @@ pub fn compare(path: &Path, unpacked: Option<&Path>) -> [usize; 2] {
         let normals = corners(&vertices.normals);
         let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
         let wrong = normals
-            .chunks_exact(3)
-            .zip(answer.numbers(&expected[1]).chunks_exact(3))
-            .filter(|(a, b)| dot(b, b) > 0.5 && dot(a, b) < 0.9999)
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(answer.numbers(&expected[1]).as_chunks::<3>().0)
+            .filter(|(a, b)| dot(*b, *b) > 0.5 && dot(*a, *b) < 0.9999)
             .count();
         worst[2] = worst[2].max(wrong as f32 / (normals.len() / 3) as f32);
     }

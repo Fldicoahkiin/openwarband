@@ -11,7 +11,11 @@ use mmd_anim::{
     },
     runtime::RuntimeInstance,
 };
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4},
+    path::PathBuf,
+    sync::Arc,
+};
 use support::{difference, files, folder, open, without_ik};
 use wse3_model::{
     BodyMode, BodyShape, Constraint, Finish, Ik, IkLink, ImageData, JointKind, Model, MorphEffect,
@@ -86,7 +90,8 @@ fn compare_models(model: &Model, expected: &PmxParsedModel) {
     close(mesh.uvs[0].as_flattened(), &geometry.uvs, 0.0);
     close(&mesh.outline, &geometry.edge_scale, 0.0);
     // Mirrored axes turn the triangles round.
-    let indices: Vec<u32> = mesh.indices.chunks_exact(3).flat_map(|t| [t[0], t[2], t[1]]).collect();
+    let indices: Vec<u32> =
+        mesh.indices.as_chunks::<3>().0.iter().flat_map(|t| [t[0], t[2], t[1]]).collect();
     assert_eq!(indices, geometry.indices);
     for vertex in 0..mesh.positions.len() {
         let slots = vertex * 4..vertex * 4 + 4;
@@ -430,7 +435,7 @@ fn a_model_in_version_2_1_holds_what_was_written() {
 fn whole_curves(vmd: &[u8]) -> Vec<u8> {
     let mut out = vmd.to_vec();
     let count = u32::from_le_bytes(vmd[50..54].try_into().unwrap()) as usize;
-    for key in out[54..].chunks_exact_mut(111).take(count) {
+    for key in out[54..].as_chunks_mut::<111>().0.iter_mut().take(count) {
         let table = &mut key[47..];
         [table[2], table[3]] = [table[17], table[18]];
     }
@@ -614,11 +619,11 @@ fn around_z(upper: [f32; 2], lower: [f32; 2]) -> [Option<[[f32; 3]; 2]>; 2] {
 fn measured_in_mmd() -> Vec<Measured> {
     let narrow = around_z([-0.13872045, 0.34116379], [-0.23500146, 2.1945855]);
     let near = Case { goal: [-0.11982713, 1.7151622, 0.0], step: 0.5, limits: narrow, ..PLAIN };
-    let near_turns = [[0.0, 0.0, 0.0424746, 0.99909755], [0.0, 0.0, 0.88462116, 0.46631039]];
-    let near_end = [0.43128252, 0.90988863, 0.0];
-    let narrow = around_z([-0.84857164, -0.83914857], [-0.07899159, 0.88134842]);
+    let near_turns = [[0.0, 0.0, 0.0424746, 0.9990975], [0.0, 0.0, 0.88462116, 0.46631039]];
+    let near_end = [0.43128252, 0.9098886, 0.0];
+    let narrow = around_z([-0.84857164, -0.8391486], [-0.07899159, 0.88134842]);
     let behind = Case { goal: [-1.8436406, 1.1624483, 0.0], limits: narrow, ..PLAIN };
-    let behind_turns = [[0.0, 0.0, -0.40737172, 0.91326245], [0.0, 0.0, -0.44311469, 0.89646496]];
+    let behind_turns = [[0.0, 0.0, -0.40737172, 0.9132624], [0.0, 0.0, -0.4431147, 0.89646496]];
     let behind_end = [1.2753955, -1.5385482, 0.0];
     let aside = Case { goal: [0.5, 1.5, 0.7], iterations: 12, step: 1.0, ..PLAIN };
     let fixed = Case { iterations: 4, axis: Some([0.0, 0.0, 1.0]), ..PLAIN };
@@ -631,7 +636,7 @@ fn measured_in_mmd() -> Vec<Measured> {
         (
             "nothing bounces in a single iteration",
             behind,
-            [[0.0, 0.0, -0.40737172, 0.91326245], [0.0, 0.0, 0.021098363, 0.99977741]],
+            [[0.0, 0.0, -0.40737172, 0.9132624], [0.0, 0.0, 0.021098363, 0.99977741]],
             [1.6672064, -0.70188725, 0.0],
         ),
         ("2 iterations", Case { iterations: 2, ..behind }, behind_turns, behind_end),
@@ -640,48 +645,48 @@ fn measured_in_mmd() -> Vec<Measured> {
             "X within a quarter turn",
             Case { limits: both([-0.4, -0.7, -0.8], [0.5, 0.8, 0.9]), ..aside },
             [
-                [-0.0058293014, -0.15284907, 0.33866415, 0.92839098],
-                [0.0073847481, -0.33153214, 0.70750855, 0.62407023],
+                [-0.005829301, -0.15284907, 0.33866415, 0.928391],
+                [0.007384748, -0.33153214, 0.70750855, 0.6240702],
             ],
-            [0.50292397, 1.508781, 0.70410728],
+            [0.50292397, 1.508781, 0.7041073],
         ),
         (
             "X beyond a quarter turn",
             Case { limits: both([-2.0, -0.7, -0.8], [2.0, 0.8, 0.9]), ..aside },
             [
                 [-0.020551308, -0.15127112, 0.35539074, 0.92216709],
-                [-0.018166348, -0.37404438, 0.67477234, 0.63595841],
+                [-0.018166348, -0.3740444, 0.6747723, 0.63595841],
             ],
-            [0.51117528, 1.5335212, 0.71562403],
+            [0.5111753, 1.5335212, 0.71562403],
         ),
         (
             "X and Y beyond a quarter turn",
             Case { limits: both([-2.0, -2.0, -0.8], [2.0, 2.0, 0.9]), ..aside },
             [
-                [-0.00035498183, -0.15540926, 0.33368626, 0.92978562],
-                [-0.00052965913, -0.3329063, 0.70965708, 0.62093473],
+                [-0.00035498183, -0.15540926, 0.33368626, 0.9297856],
+                [-0.00052965913, -0.3329063, 0.7096571, 0.6209347],
             ],
-            [0.50012344, 1.5022779, 0.70143211],
+            [0.50012344, 1.5022779, 0.7014321],
         ),
         (
             "a sleeve that turns around two axes",
-            Case { limits: both([0.0, -0.7853982, 0.0], [0.0, 0.7853982, 2.0943952]), ..aside },
+            Case { limits: both([0.0, -FRAC_PI_4, 0.0], [0.0, FRAC_PI_4, 2.0943952]), ..aside },
             [
-                [-0.059765754, -0.16741665, 0.33085239, 0.92678824],
-                [-0.13080151, -0.48621036, 0.61234613, 0.60952668],
+                [-0.059765754, -0.16741665, 0.3308524, 0.9267882],
+                [-0.13080151, -0.48621036, 0.6123461, 0.6095267],
             ],
             [0.50228035, 1.5069485, 0.70329714],
         ),
         (
             "a fixed axis with limits",
             Case { goal: [0.5, -1.5, 0.3], limits: around_z([0.2, 1.2], [0.2, 1.2]), ..fixed },
-            [[0.0, 0.0, 0.099833415, 0.99500417], [0.0, 0.0, 0.19866932, 0.98006659]],
-            [1.9011277, 0.58808768, 0.0],
+            [[0.0, 0.0, 0.099833415, 0.9950042], [0.0, 0.0, 0.19866932, 0.9800666]],
+            [1.9011277, 0.5880877, 0.0],
         ),
         (
             "a fixed axis with wide limits",
             Case { goal: [-1.0, 1.0, 0.5], limits: around_z([-2.8, 2.8], [-2.8, 2.8]), ..fixed },
-            [[0.0, 0.0, 0.70179683, 0.71237716], [0.0, 0.0, 0.99997564, -0.006979691]],
+            [[0.0, 0.0, 0.7017968, 0.71237716], [0.0, 0.0, 0.9999756, -0.006979691]],
             [-0.98494005, 0.98592913, 0.0],
         ),
         (
@@ -692,7 +697,7 @@ fn measured_in_mmd() -> Vec<Measured> {
                 axis: Some([0.0, 1.0, 0.0]),
                 ..fixed
             },
-            [[0.0, 0.0, 0.51392443, 0.85783546], [0.0, 0.0, 0.85783549, 0.51392434]],
+            [[0.0, 0.0, 0.5139244, 0.8578355], [0.0, 0.0, 0.8578355, 0.51392434]],
             [-2.3841858e-07, 1.7634503, 0.0],
         ),
         (
@@ -705,8 +710,11 @@ fn measured_in_mmd() -> Vec<Measured> {
                 base: Quat::from_rotation_x(quarter),
                 ..fixed
             },
-            [[0.70710675, 0.0, 0.0, 0.70710681], [0.37174805, 0.60150096, 0.60150092, 0.37174808]],
-            [0.55278647, 0.89442724, -6.7527381e-08],
+            [
+                [FRAC_1_SQRT_2, 0.0, 0.0, FRAC_1_SQRT_2],
+                [0.37174805, 0.601501, 0.6015009, 0.3717481],
+            ],
+            [0.55278647, 0.89442724, -6.752738e-08],
         ),
         (
             "a knee",
@@ -718,7 +726,7 @@ fn measured_in_mmd() -> Vec<Measured> {
                 limits: both([-2.9, 0.0, 0.0], [-0.01, 0.0, 0.0]),
                 ..PLAIN
             },
-            [[-0.10578972, 0.0, 0.0, 0.99438853], [-0.69332368, 0.0, 0.0, 0.72062632]],
+            [[-0.10578972, 0.0, 0.0, 0.9943885], [-0.6933237, 0.0, 0.0, 0.7206263]],
             [0.0, -1.0162218, 1.2096467],
         ),
     ]
