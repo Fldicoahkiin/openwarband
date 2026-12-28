@@ -250,8 +250,11 @@ impl<'a> Build<'a> {
             (&fbx.diffuse_color, &fbx.diffuse_factor)
         };
         let texture = self.reference(base);
-        // A texture takes the place of the colour, but not of its factor.
-        let plain = if texture.is_some() || !base.has_value {
+        // In FBX, a texture takes the place of the colour, but not of its factor. In MTL files, the
+        // two are multiplied, and programs that leave the colour out write zero.
+        let black = color(base, factor) == Vec3::ZERO;
+        let multiplied = self.format == "OBJ" && !black;
+        let plain = if texture.is_some() && !multiplied || !base.has_value {
             Vec3::splat(one(factor, 1.0))
         } else {
             color(base, factor)

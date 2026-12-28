@@ -198,6 +198,8 @@ impl<'a> Source<'a> {
                     self.name
                 )));
             }
+            // Texts of the system are in the language of the system.
+            Err(error) if error.raw_os_error().is_some() => Err(error.kind().to_string()),
             Err(error) => Err(error.to_string()),
         };
         self.beside.borrow_mut().insert(key, found.clone());

@@ -5,7 +5,7 @@ mod support;
 use glam::{Affine3A, Quat, Vec3};
 use std::{fs, path::Path};
 use support::{Scratch, difference, folder, gltf::posed, open, reference, rows, run};
-use wse3_model::{Assume, Folder, Model, Readers, Source, Space};
+use wse3_model::{AlphaMode, Assume, Folder, LossKind, Model, Readers, Source, Space};
 
 /// Reads a file whose unit is known.
 fn open_with(path: &Path, assume: Assume) -> Model {
@@ -196,4 +196,37 @@ fn a_thing_is_the_same_as_glb_and_obj() {
         }
         assert!(apart.iter().all(|apart| *apart * 500 < ours.len()));
     }
+}
+
+#[test]
+fn materials_of_an_obj_file_come_from_the_files_beside_it() {
+    struct Beside;
+    impl wse3_model::Files for Beside {
+        fn read(&self, path: &str, _: u64) -> std::io::Result<Vec<u8>> {
+            match path {
+                "a.mtl" => Ok(b"newmtl red\nKd 1 0 0\nmap_Kd a.png\n\
+                    newmtl zero\nKd 0 0 0\nmap_Kd a.png\nnewmtl half\nKd 1 1 1\nd 0.5\n"
+                    .to_vec()),
+                "a.png" => Ok(b"an image".to_vec()),
+                _ => Err(std::io::ErrorKind::NotFound.into()),
+            }
+        }
+    }
+    let file = "mtllib a.mtl b.mtl b.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\n\
+        usemtl red\nf 1 2 3\nusemtl zero\nf 1 2 3\nusemtl half\nf 1 2 3\n";
+    let source = Source::new("a.obj", file.as_bytes(), &Beside);
+    let model = Readers::default().read(&source).unwrap();
+    let material = |name: &str| model.materials.iter().find(|m| m.name == name).unwrap();
+    let (red, zero, half) = (material("red"), material("zero"), material("half"));
+    // The texture is multiplied with the colour, unless that would leave nothing of it.
+    assert_eq!(red.color.to_array(), [1.0, 0.0, 0.0, 1.0]);
+    assert_eq!(zero.color.to_array(), [1.0; 4]);
+    assert!(red.texture.is_some() && zero.texture.is_some() && model.images.len() == 1);
+    assert_eq!((half.alpha, half.color.w), (AlphaMode::Blend, 0.5));
+    let missing: Vec<_> = model.losses.iter().filter(|l| l.kind == LossKind::Missing).collect();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(
+        (missing[0].what.as_str(), missing[0].count),
+        ("the materials `b.mtl` (entity not found)", 1)
+    );
 }
