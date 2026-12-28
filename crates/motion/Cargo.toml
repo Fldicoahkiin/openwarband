@@ -19,3 +19,4 @@ wse3-table = { path = "../table" }
 [dev-dependencies]
 png = "0.18"
 wse3-render.workspace = true
+wse3-words.workspace = true

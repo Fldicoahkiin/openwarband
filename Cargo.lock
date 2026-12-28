@@ -4685,6 +4685,7 @@ dependencies = [
  "wse3-model",
  "wse3-render",
  "wse3-table",
+ "wse3-words",
 ]
 
 [[package]]
