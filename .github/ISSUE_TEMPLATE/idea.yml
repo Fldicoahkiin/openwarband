@@ -1,0 +1,21 @@
+name: Something is missing · 缺少功能
+description: What you want to make, and what stops you. 你想做什么，现在卡在哪里。
+labels: [enhancement]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want players or authors to see or do? · 你想让玩家或作者看到什么、做到什么？
+      description: Describe the result, not how the engine should do it. 写想要的结果，不用写引擎该怎样实现。
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: What have you tried, and what stops you? · 试过什么，卡在哪里？
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: How would you check that it works? · 怎样算做好？

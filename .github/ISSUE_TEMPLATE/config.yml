@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation · 文档
+    url: https://github.com/Fldicoahkiin/wse3#which-page-to-read
+    about: How to write plugins, effects and models, in English and Chinese. 怎样写插件、特效和模型，中英文都有。

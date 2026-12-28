@@ -1,0 +1,48 @@
+name: Something does not work · 出了问题
+description: The picture is wrong, a plugin fails, or the program stops. 画面不对、插件出错或程序退出。
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write in English or Chinese. 中文英文都可以。
+        Please do not attach files of the game or of modules. 请不要附上游戏或模组的文件。
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect? · 发生了什么，本来应该怎样？
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can somebody else see it? · 别人怎样能看到同样的问题？
+      description: The command you ran, or a recording made with `--record`. 你运行的命令，或者用 `--record` 录下的文件。
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: What did the program print? · 程序写出了什么？
+      description: Start it with `--validate` if the picture is wrong. 画面不对时加上 `--validate` 启动。
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit · 版本或提交
+    validations:
+      required: true
+  - type: input
+    id: machine
+    attributes:
+      label: System, graphics card and driver · 系统、显卡和驱动版本
+      placeholder: Windows 11, Radeon RX 6500 XT, 26.11.1
+    validations:
+      required: true
+  - type: dropdown
+    id: api
+    attributes:
+      label: Graphics interface · 图形接口
+      options: [Vulkan, Direct3D 11, Both · 两种都有, I do not know · 不清楚]
+    validations:
+      required: true
