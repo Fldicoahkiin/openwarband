@@ -13,6 +13,7 @@ A plugin is a folder with Lua files. The engine calls it 60 times a second to de
 - [Ground and walls](#scene)
 - [Camera](#camera)
 - [Triangles](#triangles)
+- [Effects and sounds](#effects)
 - [What Lua has](#lua)
 - [Code that runs fast](#fast)
 - [Settings, other plugins, saved games](#others)
@@ -277,6 +278,24 @@ They are for one picture. What the next one should show has to be given again, s
 
 A mark fades over the last third of its reach. On walls it ends 18 to 28 cm from the triangle, which covers the front of a step and leaves out a wall beside a crack. What does not face the triangle, such as the lower side of a table, takes nothing. Bodies are left alone: marks do not paint them, and nothing fades in front of them.
 
+<a id="effects"></a>
+## Effects and sounds
+
+```lua
+plugin.effect("effects/landing", { at = { x, y, z }, drop = 40 })                -- dust, cracks, a thump, as the file says
+
+local steps = plugin.sound({ "sounds/step_1.ogg", "sounds/step_2.ogg" })
+steps:play({ at = { x, y, z }, volume = 0.6, pitch = { 0.94, 1.06 } })           -- one of them, never quite the same
+
+local hum = plugin.sound("sounds/hum.ogg"):play({ body = body, bone = "right hand", loop = true })
+hum:set({ volume = charge, pitch = 1 + charge / 2 })
+hum:stop(0.3)
+```
+
+What belongs together goes into the file of an effect, where its numbers can be changed while the game runs: see [Effects](effects.md). `plugin.sound` is for a sound alone. WAV, OGG Vorbis, MP3 and FLAC are read.
+
+A sound starts with the picture that shows its step. From there to the loudspeaker it takes about 37 ms with Windows' own mixer. Sounds that have a place get quieter with the distance and come from their side; one on a bone goes where the bone goes. Without a sound card, or while headphones are pulled out, the game goes on in the same way. `--mute` turns sounds off, and `--headless 5 --tape out.wav` writes down what would be heard.
+
 <a id="lua"></a>
 ## What Lua has
 
@@ -461,6 +480,6 @@ mlua, luajit-src, LuaJIT, winit and gilrs may be used in any program; their lice
 <a id="limits"></a>
 ## What is missing
 
-- Sound, particles, enemies and menus.
+- Enemies and menus.
 - Gamepads are connected but have not been tried with a real one.
 - Plugins in WebAssembly and as libraries.

@@ -13,6 +13,7 @@
 - [地面和墙](#scene)
 - [镜头](#camera)
 - [三角形](#triangles)
+- [特效和声音](#effects)
 - [Lua 里有什么](#lua)
 - [写得快](#fast)
 - [设置、别的插件和存档](#others)
@@ -276,6 +277,24 @@ end)
 
 `"mark"` 在最后三分之一的距离里变淡。墙面只画到离三角形 18 到 28 厘米的高度：台阶的立面画得到，裂缝旁边的墙不会整面都是。背对三角形的表面不画，例如桌子底下。角色不受影响：不会被画上，东西在角色前面也不会变淡。
 
+<a id="effects"></a>
+## 特效和声音
+
+```lua
+plugin.effect("effects/landing", { at = { x, y, z }, drop = 40 })                -- 尘土、裂纹和一声闷响，都写在文件里
+
+local steps = plugin.sound({ "sounds/step_1.ogg", "sounds/step_2.ogg" })
+steps:play({ at = { x, y, z }, volume = 0.6, pitch = { 0.94, 1.06 } })           -- 挑一个，每次都略有不同
+
+local hum = plugin.sound("sounds/hum.ogg"):play({ body = body, bone = "right hand", loop = true })
+hum:set({ volume = charge, pitch = 1 + charge / 2 })
+hum:stop(0.3)
+```
+
+一起发生的几样东西写进一个特效文件，里面的数值可以边玩边改，见[特效](effects.md)。`plugin.sound` 用来单独放一个声音，能读 WAV、OGG Vorbis、MP3 和 FLAC。
+
+声音和显示这一步的画面同时开始，经过 Windows 自带的混音器，大约 37 毫秒后到达扬声器。有位置的声音会随距离变小，并从那一侧传来；挂在骨头上的跟着骨头走。没有声卡或者拔掉耳机时，游戏照常运行。`--mute` 关掉声音，`--headless 5 --tape out.wav` 把会听到的内容写成文件。
+
 <a id="lua"></a>
 ## Lua 里有什么
 
@@ -462,6 +481,6 @@ mlua、luajit-src、LuaJIT、winit 和 gilrs 可以用在任何程序里，许�
 <a id="limits"></a>
 ## 还没有的
 
-- 声音、粒子、敌人和菜单。
+- 敌人和菜单。
 - 手柄已经接上，还没有用真的试过。
 - WebAssembly 插件和动态库插件。
