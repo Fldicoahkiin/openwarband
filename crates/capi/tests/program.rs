@@ -60,7 +60,7 @@ fn expected(api: Api) -> Vec<u8> {
     let scene = soldier();
     let mut renderer =
         Renderer::new(&DeviceOptions { api, steady: true, ..Default::default() }).unwrap();
-    let stage = Stage::new(&mut renderer, &library, &scene).unwrap();
+    let mut stage = Stage::new(&mut renderer, &library, &scene).unwrap();
     let desc = TargetDesc { size: scene.size, format: TargetFormat::Bgra8, shared: false };
     let target = renderer.create_target(&desc).unwrap();
     for index in 0..FRAMES {
