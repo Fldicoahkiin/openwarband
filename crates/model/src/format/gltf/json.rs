@@ -1,7 +1,18 @@
 //! The JSON part of a glTF file, as far as it is used.
 
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+use serde_json::value::RawValue;
 use std::collections::BTreeMap;
+
+/// The largest thing that an empty object in the file can become, together with its counterpart in
+/// the model.
+pub const LARGEST: usize = size_of::<Material>() + size_of::<crate::Material>();
+
+fn name<'de, D: Deserializer<'de>>(input: D) -> Result<String, D::Error> {
+    let mut name = String::deserialize(input)?;
+    crate::names::shorten(&mut name);
+    Ok(name)
+}
 
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
@@ -34,6 +45,7 @@ pub struct Asset {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Node {
+    #[serde(deserialize_with = "name")]
     pub name: String,
     pub children: Vec<usize>,
     pub matrix: Option<[f32; 16]>,
@@ -48,19 +60,38 @@ pub struct Node {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Mesh {
+    #[serde(deserialize_with = "name")]
     pub name: String,
     pub primitives: Vec<Primitive>,
     pub weights: Vec<f32>,
-    extras: serde_json::Value,
+    #[serde(rename = "extras", deserialize_with = "target_names")]
+    target_names: Vec<String>,
+}
+
+/// The names of morph targets, which most programs store beside the format's own data.
+fn target_names<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    struct Name(#[serde(deserialize_with = "name")] String);
+    #[derive(Deserialize)]
+    struct Extras {
+        #[serde(rename = "targetNames")]
+        names: Vec<Name>,
+    }
+    // Anything else may be there as well.
+    let extras = Box::<RawValue>::deserialize(input)?;
+    let extras: Option<Extras> = serde_json::from_str(extras.get()).ok();
+    Ok(extras
+        .map_or(Vec::new(), |extras| extras.names.into_iter().map(|Name(name)| name).collect()))
 }
 
 impl Mesh {
-    /// The name that most programs store beside the format's own data.
     pub fn target_name(&self, target: usize) -> String {
-        self.extras
-            .get("targetNames")
-            .and_then(|names| names.get(target)?.as_str())
-            .map_or_else(|| format!("target {target}"), str::to_owned)
+        self.target_names.get(target).cloned().unwrap_or_else(|| format!("target {target}"))
+    }
+
+    /// The most morph targets that any part has.
+    pub fn targets(&self) -> usize {
+        self.primitives.iter().map(|primitive| primitive.targets.len()).max().unwrap_or(0)
     }
 }
 
@@ -166,6 +197,7 @@ pub struct Buffer {
 #[derive(Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Material {
+    #[serde(deserialize_with = "name")]
     pub name: String,
     pub pbr_metallic_roughness: Metal,
     pub normal_texture: Option<TextureInfo>,
@@ -369,7 +401,8 @@ struct TextureSource {
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Image {
-    pub name: Option<String>,
+    #[serde(deserialize_with = "name")]
+    pub name: String,
     pub uri: Option<String>,
     pub buffer_view: Option<usize>,
 }
@@ -392,6 +425,7 @@ pub struct Skin {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Animation {
+    #[serde(deserialize_with = "name")]
     pub name: String,
     pub channels: Vec<Channel>,
     pub samplers: Vec<AnimationSampler>,
@@ -407,6 +441,7 @@ pub struct Channel {
 #[serde(default)]
 pub struct Target {
     pub node: Option<usize>,
+    #[serde(deserialize_with = "name")]
     pub path: String,
 }
 

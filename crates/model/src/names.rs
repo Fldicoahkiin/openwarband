@@ -1,7 +1,17 @@
-//! Names of bones in the encodings that MMD files use.
+//! Names in files: their length, and the encodings that MMD uses.
 
 use encoding_rs::{Encoding, GB18030, SHIFT_JIS};
 use std::collections::HashMap;
+
+/// The longest name that is kept, in bytes. Names are copied to everything that belongs to a thing.
+pub const LONGEST: usize = 256;
+
+pub fn shorten(name: &mut String) {
+    if name.len() > LONGEST {
+        name.truncate(name.floor_char_boundary(LONGEST));
+        name.shrink_to_fit();
+    }
+}
 
 /// How many bytes a motion file keeps of a name.
 const KEPT: usize = 15;

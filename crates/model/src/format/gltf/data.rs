@@ -4,16 +4,16 @@ use super::{
     damaged,
     json::{self, Root},
 };
-use crate::{Result, Source};
+use crate::{Beside, Result, Source};
 use draco_core::{DecodeLimits, MeshDecoder};
-use std::cell::OnceCell;
+use std::{cell::OnceCell, sync::Arc};
 
 pub struct Data<'a> {
     pub source: &'a Source<'a>,
     root: &'a Root,
     binary: Option<&'a [u8]>,
     /// Buffers from other files or from the JSON part.
-    buffers: Vec<OnceCell<Vec<u8>>>,
+    buffers: Vec<OnceCell<Arc<[u8]>>>,
     /// Unpacked buffer views.
     views: Vec<OnceCell<Vec<u8>>>,
 }
@@ -27,24 +27,25 @@ pub struct Draco<'a> {
 
 impl<'a> Data<'a> {
     pub fn new(source: &'a Source<'a>, root: &'a Root, binary: Option<&'a [u8]>) -> Self {
-        let cells = |count| std::iter::repeat_with(OnceCell::new).take(count).collect();
         Self {
             source,
             root,
             binary,
-            buffers: cells(root.buffers.len()),
-            views: cells(root.buffer_views.len()),
+            buffers: root.buffers.iter().map(|_| OnceCell::new()).collect(),
+            views: root.buffer_views.iter().map(|_| OnceCell::new()).collect(),
         }
     }
 
-    /// The content of a `data:` URI or of a file beside the model, or why there is none.
-    pub fn uri(&self, uri: &str) -> Result<Vec<u8>, String> {
-        if let Some(rest) = uri.strip_prefix("data:") {
-            let (_, text) = rest.split_once(";base64,").ok_or("the text in it is not base64")?;
-            return base64(text.as_bytes()).ok_or_else(|| "the base64 text is damaged".into());
-        }
-        let bytes = self.source.beside(&unescape(uri)).map_err(|error| error.to_string())?;
-        Ok(bytes)
+    /// The content of a `data:` URI or of a file beside the model.
+    pub fn uri(&self, uri: &str) -> Result<Beside> {
+        let Some(rest) = uri.strip_prefix("data:") else {
+            return self.source.beside(&unescape(uri));
+        };
+        let Some((_, text)) = rest.split_once(";base64,") else {
+            return Ok(Err("the text in it is not base64".into()));
+        };
+        self.source.spend(text.len() as u64, "a file in the JSON part")?;
+        Ok(base64(text.as_bytes()).map(Arc::from).ok_or("the base64 text is damaged".into()))
     }
 
     fn buffer(&self, index: usize) -> Result<&[u8]> {
@@ -56,7 +57,7 @@ impl<'a> Data<'a> {
         if let Some(bytes) = self.buffers[index].get() {
             return Ok(bytes);
         }
-        let bytes = self.uri(uri).map_err(|why| {
+        let bytes = self.uri(uri)?.map_err(|why| {
             let shown: String = uri.chars().take(60).collect();
             damaged(format!("the buffer `{shown}`: {why}. Keep it next to the model"))
         })?;
@@ -130,6 +131,7 @@ impl<'a> Data<'a> {
             return Ok(out);
         }
         whole(stride == 2 || stride == 4)?;
+        self.source.spend_on::<u32>(count, 0, "compressed indices")?;
         let mut indices = vec![0u32; count];
         match packed.mode.as_str() {
             "TRIANGLES" => {
@@ -163,6 +165,7 @@ impl<'a> Data<'a> {
             if sparse.count > accessor.count {
                 return Err(damaged("a sparse accessor replaces more values than it has"));
             }
+            self.source.spend_on::<[f32; N]>(sparse.count, 8, "a sparse accessor")?;
             let mut places = vec![[0.0f64; 1]; sparse.count];
             let kind = Component::new(sparse.indices.component_type, false)?;
             fill(
@@ -206,7 +209,7 @@ impl<'a> Data<'a> {
         let Some(view) = accessor.buffer_view else {
             return Err(damaged("indices without a buffer view"));
         };
-        self.source.spend(accessor.count as u64 * 4, "indices")?;
+        self.source.spend_on::<u32>(accessor.count, 8, "indices")?;
         let mut out = vec![[0.0f64; 1]; accessor.count];
         let component = Component::new(accessor.component_type, false)?;
         fill(&mut out, self.view(view)?, accessor.byte_offset, None, 1, component)?;

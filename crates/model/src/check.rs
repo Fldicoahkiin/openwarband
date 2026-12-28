@@ -7,6 +7,9 @@ use crate::{
 };
 use glam::{Quat, Vec3};
 
+/// Nodes that IK chains may move, if every chain moves all of them.
+const MOST_FOLLOWERS: usize = 2 << 20;
+
 const REMEDY: &str = "Export the file again.";
 
 struct Check<'a> {
@@ -118,8 +121,8 @@ impl Check<'_> {
             )));
         }
         for surface in &mut mesh.surfaces {
-            let end = surface.first as usize + surface.count as usize;
-            if end > mesh.indices.len() || surface.first % 3 != 0 || surface.count % 3 != 0 {
+            let end = u64::from(surface.first) + u64::from(surface.count);
+            if end > mesh.indices.len() as u64 || surface.first % 3 != 0 || surface.count % 3 != 0 {
                 return Err(self.damaged(format!(
                     "a surface of the mesh `{}` has triangles that do not exist",
                     mesh.name
@@ -350,6 +353,17 @@ impl Model {
             }
             Constraint::Outside { node, .. } => check.index(*node, count, "a node"),
         });
+        // A rig has a list of nodes for each chain.
+        let most = (MOST_FOLLOWERS / count.max(1)).max(1);
+        let mut chains = 0;
+        self.constraints.retain(|constraint| {
+            chains += usize::from(matches!(constraint, Constraint::Ik(_)));
+            let kept = chains <= most || !matches!(constraint, Constraint::Ik(_));
+            if !kept {
+                check.repaired(format!("more than {most} IK chains"), "The others do not reach.");
+            }
+            kept
+        });
         for skin in &mut self.skins {
             if skin.joints.len() != skin.inverse_bind.len()
                 || skin.joints.iter().any(|n| *n >= count)
@@ -475,8 +489,9 @@ impl Model {
                 seen[morph] = Seen::Above;
                 match members.get(at).map(|(member, _)| *member) {
                     Some(member) if seen[member] == Seen::Above => {
-                        members.remove(at);
-                        path.push((morph, at));
+                        // Not a morph. All of them are taken out at the end.
+                        members[at].0 = count;
+                        path.push((morph, at + 1));
                         check.repaired(
                             "a group morph that contains itself",
                             "That member is left out.",
@@ -490,6 +505,11 @@ impl Model {
                     }
                     None => seen[morph] = Seen::Done,
                 }
+            }
+        }
+        for morph in &mut self.morphs {
+            if let MorphEffect::Group(members) | MorphEffect::Flip(members) = &mut morph.effect {
+                members.retain(|(member, _)| *member < count);
             }
         }
     }

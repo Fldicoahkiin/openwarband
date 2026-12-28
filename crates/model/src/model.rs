@@ -2,6 +2,7 @@
 
 use crate::{Clip, Losses, Mesh, Transform};
 use glam::{Affine3A, Quat, Vec2, Vec3, Vec4};
+use std::sync::Arc;
 
 /// Everything read from a file. Indices refer to the lists of this struct, and [`crate::Readers`]
 /// has checked all of them.
@@ -405,7 +406,7 @@ pub struct Image {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ImageData {
     /// PNG, JPEG, WebP, TGA, BMP, KTX2 or DDS.
-    Encoded(Vec<u8>),
+    Encoded(Arc<[u8]>),
     /// The file it should be in, which is not there.
     Missing(String),
 }

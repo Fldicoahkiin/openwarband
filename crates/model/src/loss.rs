@@ -47,6 +47,9 @@ impl fmt::Display for Loss {
     }
 }
 
+/// How many different ones are kept. A damaged file can have one for each of its bytes.
+const MOST: usize = 256;
+
 /// A list that counts repetitions instead of storing them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Losses(Vec<Loss>);
@@ -59,7 +62,22 @@ impl Losses {
         effect: impl Into<String>,
         remedy: impl Into<String>,
     ) {
-        let what = what.into();
+        let mut what = what.into();
+        crate::names::shorten(&mut what);
+        if self.0.len() >= MOST && !self.0.iter().any(|loss| loss.kind == kind && loss.what == what)
+        {
+            let more = "more than can be listed";
+            return match self.0.last_mut() {
+                Some(last) if last.what == more => last.count += 1,
+                _ => self.0.push(Loss {
+                    kind,
+                    what: more.into(),
+                    effect: "Something else is missing or changed.".into(),
+                    remedy: "See to the others first.".into(),
+                    count: 1,
+                }),
+            };
+        }
         match self.0.iter_mut().find(|loss| loss.kind == kind && loss.what == what) {
             Some(loss) => loss.count += 1,
             None => self.0.push(Loss {

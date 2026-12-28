@@ -185,6 +185,26 @@ impl Mesh {
         self.indices = (0..indices.len() as u32).collect();
     }
 
+    /// Bytes that [`Self::pick`] sets aside.
+    pub(crate) fn picked_size(&self, picked: &[u32]) -> u64 {
+        let vectors = 3 + self.uvs.len() + self.extras.len();
+        let mut times = vec![0u64; self.positions.len()];
+        picked.iter().for_each(|vertex| times[*vertex as usize] += 1);
+        let joints: u64 = self
+            .influences
+            .ends
+            .windows(2)
+            .zip(&times)
+            .map(|(ends, times)| u64::from(ends[1] - ends[0]) * times)
+            .sum();
+        let moved: u64 = self
+            .shapes
+            .iter()
+            .map(|shape| shape.vertices.iter().map(|v| times[*v as usize]).sum::<u64>())
+            .sum();
+        picked.len() as u64 * (vectors as u64 * 16 + 8) + joints * 6 + moved * 44
+    }
+
     /// Replaces the vertices by the ones listed, in that order.
     pub(crate) fn pick(&mut self, picked: &[u32]) {
         fn each<T: Copy>(values: &mut Vec<T>, picked: &[u32]) {
@@ -192,6 +212,7 @@ impl Mesh {
                 *values = picked.iter().map(|i| values[*i as usize]).collect();
             }
         }
+        let count = self.positions.len();
         each(&mut self.positions, picked);
         each(&mut self.normals, picked);
         each(&mut self.tangents, picked);
@@ -219,12 +240,27 @@ impl Mesh {
                 .filter_map(|n| Some(Sphere { vertex: n, ..*known.get(&picked[n as usize])? }))
                 .collect();
         }
+        // Where each of the old vertices went: entries `starts[v]..starts[v + 1]` of `places`.
+        if self.shapes.is_empty() {
+            return;
+        }
+        let mut starts = vec![0u32; count + 1];
+        picked.iter().for_each(|vertex| starts[*vertex as usize + 1] += 1);
+        (0..count).for_each(|v| starts[v + 1] += starts[v]);
+        let mut next = starts.clone();
+        let mut places = vec![0u32; picked.len()];
+        for (n, vertex) in picked.iter().enumerate() {
+            let at = &mut next[*vertex as usize];
+            places[*at as usize] = n as u32;
+            *at += 1;
+        }
         for shape in &mut self.shapes {
-            let known: std::collections::HashMap<u32, u32> =
-                shape.vertices.iter().enumerate().map(|(at, v)| (*v, at as u32)).collect();
-            let (vertices, from): (Vec<u32>, Vec<u32>) = (0..picked.len() as u32)
-                .filter_map(|n| Some((n, *known.get(&picked[n as usize])?)))
-                .unzip();
+            let (mut vertices, mut from) = (Vec::new(), Vec::new());
+            for (at, vertex) in shape.vertices.iter().enumerate() {
+                let (start, end) = (starts[*vertex as usize], starts[*vertex as usize + 1]);
+                vertices.extend(&places[start as usize..end as usize]);
+                from.resize(vertices.len(), at as u32);
+            }
             shape.vertices = vertices;
             each(&mut shape.positions, &from);
             each(&mut shape.normals, &from);

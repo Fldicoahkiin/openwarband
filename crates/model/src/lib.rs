@@ -38,7 +38,7 @@ pub use model::{
 pub use pose::{Pose, Transform};
 pub use reader::{Certainty, Reader, Readers};
 pub use rig::{Rig, Solved};
-pub use source::{Assume, Files, Folder, Limits, NoFiles, Source};
+pub use source::{Assume, Beside, Files, Folder, Limits, NoFiles, Source};
 
 /// Why a file could not be read.
 #[derive(Debug, thiserror::Error)]

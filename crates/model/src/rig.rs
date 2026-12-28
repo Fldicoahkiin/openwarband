@@ -29,8 +29,12 @@ struct Layer {
     chains: Vec<Chain>,
 }
 
+/// Places that all chains together may work out for one pose. Real models need a few thousand.
+const MOST_STEPS: usize = 4_000_000;
+
 #[derive(Clone, Debug)]
 struct Chain {
+    /// With the number of iterations that MMD makes of the one in the file.
     ik: Ik,
     /// For each link, the axis that it is fixed to, in the space of its parent.
     axes: Vec<Option<Vec3>>,
@@ -142,12 +146,21 @@ impl Rig {
                 }
             }
         }
+        // Children, and nodes that have a grant.
+        let mut dependents = vec![Vec::new(); count];
+        for node in 0..count {
+            let source = grants[node].map(|grant: Grant| grant.source);
+            for above in [parents[node], source].into_iter().flatten() {
+                dependents[above].push(node);
+            }
+        }
         let mut chains: Vec<&Ik> = model
             .constraints
             .iter()
             .filter_map(|c| if let Constraint::Ik(ik) = c { Some(ik) } else { None })
             .collect();
         chains.sort_by_key(|ik| ik.goal);
+        let allowance = MOST_STEPS / chains.len().max(1);
         for ik in chains {
             let layer = layer_of(ik.goal);
             let mut path = vec![ik.effector];
@@ -162,22 +175,22 @@ impl Rig {
             let top = path.iter().rposition(|node| ik.links.iter().any(|link| link.node == *node));
             path.truncate(top.map_or(0, |top| top + 1));
             path.reverse();
+            // MMD goes on until the links could have turned twice around.
+            let least = if ik.step > 0.0 { (4.0 * PI / ik.step).min(360.0) as u32 } else { 0 };
+            let most = allowance / (ik.links.len() * path.len()).max(1);
+            ik.iterations = ik.iterations.max(least).clamp(1, (most as u32).max(1));
             let mut moved = vec![false; count];
             ik.links.iter().for_each(|link| moved[link.node] = true);
-            let known: Vec<usize> =
-                layers[..=layer].iter().flat_map(|layer| layer.nodes.iter().copied()).collect();
-            // Grants may come before their source, so look until nothing is added.
-            loop {
-                let before = moved.iter().filter(|m| **m).count();
-                for &node in &known {
-                    moved[node] |= parents[node].is_some_and(|parent| moved[parent])
-                        || grants[node].is_some_and(|grant: Grant| moved[grant.source]);
-                }
-                if moved.iter().filter(|m| **m).count() == before {
-                    break;
+            let mut waiting: Vec<usize> = ik.links.iter().map(|link| link.node).collect();
+            while let Some(node) = waiting.pop() {
+                for &follower in &dependents[node] {
+                    if !std::mem::replace(&mut moved[follower], true) {
+                        waiting.push(follower);
+                    }
                 }
             }
-            let followers = known.into_iter().filter(|node| moved[*node]).collect();
+            let known = layers[..=layer].iter().flat_map(|layer| &layer.nodes);
+            let followers = known.copied().filter(|node| moved[*node]).collect();
             let axes = ik.links.iter().map(|link| axes[link.node]).collect();
             layers[layer].chains.push(Chain { ik, axes, path, followers });
         }
@@ -280,10 +293,7 @@ impl Rig {
             return;
         }
         let goal = state.point(ik.goal);
-        // MMD goes on until the links could have turned twice around.
-        let least = if ik.step > 0.0 { (4.0 * PI / ik.step).min(360.0) as u32 } else { 0 };
-        let iterations = ik.iterations.max(least).max(1);
-        for iteration in 0..iterations {
+        for iteration in 0..ik.iterations {
             if state.point(ik.effector).distance(goal) <= 1e-4 * Space::MMD.scale {
                 return;
             }
@@ -305,7 +315,7 @@ impl Rig {
                     most: ik.step * (number + 1) as f32,
                     fixed: chain.axes[number],
                     limits: link.limits,
-                    early: iteration < iterations / 2,
+                    early: iteration < ik.iterations / 2,
                 };
                 state.turns[link.node] = turn.apply(state.turns[link.node]);
                 let top = chain.path.iter().position(|node| *node == link.node).unwrap_or(0);

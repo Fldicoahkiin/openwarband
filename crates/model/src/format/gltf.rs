@@ -8,12 +8,15 @@ use crate::{
     AlphaMode, Certainty, Clip, Curve, CurveShape, Error, Filter, Finish, Image, ImageData,
     Influences, LossKind, Losses, Material, Mesh, Model, Morph, MorphEffect, Node, NormalMap,
     Panel, Placement, Reader, Result, Shape, Skin, Source, Space, Surface, Texture, TextureRef,
-    Track, Transform, Turn, UvTransform, Vector, WeightTrack, Wrap,
+    Track, Transform, Turn, UvTransform, Vector, WeightTrack, Wrap, names,
 };
 use data::Data;
 use glam::{Affine3A, Mat4, Quat, Vec2, Vec3, Vec4};
 use json::Root;
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
 
 const SPACE: Space = Space::GLTF;
 
@@ -49,6 +52,10 @@ impl Reader for Gltf {
     fn read(&self, source: &Source) -> Result<Model> {
         let mut losses = Losses::default();
         let (json, binary) = split(source.bytes, &mut losses)?;
+        // `{}` takes two bytes in the file, and an empty name or a number not many more.
+        let objects = json.iter().filter(|byte| **byte == b'{').count();
+        source.spend_on::<u8>(objects, json::LARGEST, "the JSON part")?;
+        source.spend_on::<u64>(json.len(), 0, "the JSON part")?;
         let root: Root = serde_json::from_slice(json)
             .map_err(|error| damaged(format!("the JSON part: {error}")))?;
         if !root.asset.version.starts_with("2.") {
@@ -57,11 +64,15 @@ impl Reader for Gltf {
                 root.asset.version
             )));
         }
+        if root.nodes.len() > source.limits.nodes {
+            return Err(Error::TooLarge(format!("{}: {} nodes", source.name, root.nodes.len())));
+        }
         let data = Data::new(source, &root, binary);
         Build {
             root: &root,
             data: &data,
             model: Model { losses, ..Model::default() },
+            images: Vec::new(),
             meshes: Vec::new(),
         }
         .build()
@@ -108,6 +119,8 @@ struct Build<'a> {
     root: &'a Root,
     data: &'a Data<'a>,
     model: Model,
+    /// For each image of the file, that of the model.
+    images: Vec<usize>,
     /// For each mesh of the file, those of the model.
     meshes: Vec<Option<Vec<usize>>>,
 }
@@ -235,22 +248,32 @@ impl Build<'_> {
 
     fn images(&mut self) -> Result<()> {
         let (root, data) = (self.root, self.data);
+        // Files name the same image more than once.
+        let mut known = HashMap::new();
         for (n, image) in root.images.iter().enumerate() {
-            let bytes = match (&image.uri, image.buffer_view) {
-                (Some(uri), _) => data.uri(uri),
+            let place = (image.uri.as_deref(), image.buffer_view);
+            if let Some(same) = known.get(&place) {
+                self.images.push(*same);
+                continue;
+            }
+            known.insert(place, self.model.images.len());
+            self.images.push(self.model.images.len());
+            let bytes = match place {
+                (Some(uri), _) => data.uri(uri)?,
                 (None, Some(view)) => {
                     let bytes = data.view(view)?;
                     data.source.spend(bytes.len() as u64, "an image")?;
-                    Ok(bytes.to_vec())
+                    Ok(Arc::from(bytes))
                 }
-                (None, None) => Err(String::new()),
+                (None, None) => Err("it names no file".into()),
             };
             let shown = image.uri.as_deref().filter(|uri| !uri.starts_with("data:"));
-            let name = match (&image.name, shown) {
-                (Some(name), _) if !name.is_empty() => name.clone(),
-                (_, Some(uri)) => uri.to_owned(),
-                _ => format!("image {n}"),
+            let mut name = match shown {
+                _ if !image.name.is_empty() => image.name.clone(),
+                Some(uri) => uri.to_owned(),
+                None => format!("image {n}"),
             };
+            names::shorten(&mut name);
             let bytes = match bytes {
                 Ok(bytes) => ImageData::Encoded(bytes),
                 Err(why) => {
@@ -273,13 +296,14 @@ impl Build<'_> {
                 Some(33648) => Wrap::Mirror,
                 _ => Wrap::Repeat,
             };
-            let image = texture.image().unwrap_or_else(|| {
-                self.model.images.push(Image {
-                    name: "no image".into(),
-                    data: ImageData::Missing(String::new()),
+            let image =
+                texture.image().and_then(|n| self.images.get(n)).copied().unwrap_or_else(|| {
+                    self.model.images.push(Image {
+                        name: "no image".into(),
+                        data: ImageData::Missing(String::new()),
+                    });
+                    self.model.images.len() - 1
                 });
-                self.model.images.len() - 1
-            });
             self.model.textures.push(Texture {
                 image,
                 wrap: [wrap(sampler.wrap_s), wrap(sampler.wrap_t)],
@@ -408,6 +432,7 @@ impl Build<'_> {
     fn skins(&mut self) -> Result<()> {
         for skin in &self.root.skins {
             let count = skin.joints.len();
+            self.data.source.spend_on::<Affine3A>(count, size_of::<usize>(), "a skin")?;
             let mut inverse_bind = vec![Affine3A::IDENTITY; count];
             if let Some(accessor) = skin.inverse_bind_matrices {
                 let matrices = self.data.rows::<16>(accessor)?;
@@ -443,10 +468,14 @@ impl Build<'_> {
                 }
             };
             let first = self.model.placements.len();
+            let targets = gltf.targets();
+            let shapes = meshes.len() * size_of::<(usize, usize)>();
+            let source = self.data.source;
+            source.spend_on::<Placement>(meshes.len(), size_of::<usize>(), "meshes of a node")?;
+            source.spend_on::<Morph>(targets, names::LONGEST + shapes, "morphs of a node")?;
             for mesh in meshes {
                 self.model.placements.push(Placement { mesh, node: Some(n), skin: node.skin });
             }
-            let targets = gltf.primitives.iter().map(|p| p.targets.len()).max().unwrap_or(0);
             if targets > 0 {
                 firsts[n] = Some(self.model.morphs.len());
             }
@@ -481,22 +510,23 @@ impl Build<'_> {
 
     /// Joins primitives that share their vertices.
     fn mesh(&mut self, gltf: &json::Mesh) -> Result<Vec<usize>> {
-        let mut made: Vec<(&json::Primitive, usize)> = Vec::new();
+        let mut meshes = Vec::new();
+        let mut known = HashMap::new();
         for primitive in &gltf.primitives {
-            let known = made.iter().find(|(other, _)| {
-                primitive.extensions.draco.is_none()
-                    && other.extensions.draco.is_none()
-                    && other.attributes == primitive.attributes
-                    && other.targets == primitive.targets
-            });
-            let index = match known {
-                Some((_, index)) => *index,
+            let vertices = (&primitive.attributes, &primitive.targets);
+            let same = known.get(&vertices).filter(|_| primitive.extensions.draco.is_none());
+            let index = match same {
+                Some(index) => *index,
                 None => {
                     let mut mesh = self.vertices(gltf, primitive)?;
                     mesh.name = gltf.name.clone();
                     self.model.meshes.push(mesh);
-                    made.push((primitive, self.model.meshes.len() - 1));
-                    self.model.meshes.len() - 1
+                    let index = self.model.meshes.len() - 1;
+                    meshes.push(index);
+                    if primitive.extensions.draco.is_none() {
+                        known.insert(vertices, index);
+                    }
+                    index
                 }
             };
             if primitive.extensions.draco.is_some() {
@@ -505,8 +535,16 @@ impl Build<'_> {
             let count = self.model.meshes[index].positions.len();
             let indices = match primitive.indices {
                 Some(accessor) => self.data.indices(accessor)?,
-                None => (0..count as u32).collect(),
+                None => {
+                    self.data.source.spend_on::<u32>(count, 0, "a list of all vertices")?;
+                    (0..count as u32).collect()
+                }
             };
+            if matches!(primitive.mode, Some(5 | 6)) {
+                self.data.source.spend_on::<[u32; 3]>(indices.len(), 0, "triangles of a strip")?;
+            }
+            // Once more for the list that they are added to.
+            self.data.source.spend_on::<u32>(indices.len(), 0, "triangles")?;
             let Some(triangles) = triangles(primitive.mode, indices) else {
                 self.lose(
                     LossKind::Unread,
@@ -518,8 +556,6 @@ impl Build<'_> {
             };
             self.surface(index, triangles, primitive.material);
         }
-        let mut meshes: Vec<usize> = made.into_iter().map(|(_, index)| index).collect();
-        meshes.dedup();
         for index in &meshes {
             let mesh = &mut self.model.meshes[*index];
             mesh.convert(&SPACE);
@@ -530,7 +566,7 @@ impl Build<'_> {
                         mesh.name
                     )));
                 }
-                self.data.source.spend(mesh.indices.len() as u64 * 64, "flat normals")?;
+                self.data.source.spend(mesh.picked_size(&mesh.indices), "flat normals")?;
                 mesh.flat_normals();
                 self.model.losses.add(
                     LossKind::Changed,
@@ -705,6 +741,8 @@ impl Build<'_> {
                 let (Some(first), Some(last)) = (times.first(), times.last()) else { continue };
                 clip.start = clip.start.min(*first);
                 clip.end = clip.end.max(*last);
+                // The times and the values once more, wider than in the file.
+                self.data.source.spend_on::<[f32; 16]>(times.len(), 0, "keys")?;
                 let keys =
                     Keys { times, mode: sampler.interpolation.as_deref().unwrap_or("LINEAR") };
                 let track = || Track { node, ..Track::default() };
@@ -765,15 +803,20 @@ impl Build<'_> {
         sampler: &json::AnimationSampler,
         keys: &Keys,
     ) -> Result<()> {
-        let mesh = self.root.nodes[node].mesh.map(|mesh| &self.root.meshes[mesh]);
-        let targets = mesh
-            .and_then(|mesh| mesh.primitives.iter().map(|p| p.targets.len()).max())
-            .unwrap_or(0);
+        let targets = self.root.nodes[node].mesh.map_or(0, |mesh| self.root.meshes[mesh].targets());
         let values = self.data.rows::<1>(sampler.output)?;
         let parts = if keys.mode == "CUBICSPLINE" { 3 } else { 1 };
-        if values.len() < keys.times.len() * targets * parts {
+        if values.len() < keys.times.len().saturating_mul(targets).saturating_mul(parts) {
             return Err(damaged(format!("the motion `{}` has too few weights", clip.name)));
         }
+        // For every target a list of times, one of values, and two of tangents.
+        self.data.source.spend_on::<[f32; 4]>(keys.times.len(), 0, "times")?;
+        self.data.source.spend_on::<[f32; 4]>(
+            keys.times.len().saturating_mul(targets),
+            0,
+            "weights",
+        )?;
+        self.data.source.spend_on::<WeightTrack>(targets, 0, "weights")?;
         for target in 0..targets {
             // For each key: what arrives at all targets, then the values, then what leaves.
             let own: Vec<[f32; 1]> =
