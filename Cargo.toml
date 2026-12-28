@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/assets", "crates/capi", "crates/cli", "crates/model", "crates/render"]
+members = ["crates/assets", "crates/capi", "crates/cli", "crates/luajit", "crates/model", "crates/render"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,6 +11,7 @@ publish = false
 
 [workspace.dependencies]
 wse3-assets = { path = "crates/assets" }
+wse3-luajit = { path = "crates/luajit" }
 wse3-render = { path = "crates/render" }
 bytemuck = { version = "1.24", features = ["derive"] }
 glam = { version = "0.34", features = ["bytemuck"] }
