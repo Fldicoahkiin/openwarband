@@ -1,0 +1,431 @@
+//! An agent plays in a yard of a few walls, over the same way in that real ones use.
+
+use glam::{DVec3, Vec3};
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+use wse3_agent::{Access, Agent, Engine, Next, Opening, Thing};
+use wse3_mcp::{client, key::Key};
+use wse3_play::{Host, Options, Play, STACK, Settings, Ticks, View, World};
+
+/// A box from corner to corner.
+fn block(low: [f32; 3], high: [f32; 3]) -> Vec<Vec3> {
+    let corner = |i: usize| {
+        Vec3::new([low, high][i & 1][0], [low, high][i >> 1 & 1][1], [low, high][i >> 2 & 1][2])
+    };
+    let sides =
+        [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
+    sides.iter().flat_map(|&[a, b, c, d]| [a, b, c, a, c, d].map(corner)).collect()
+}
+
+const HOUSE: ([f32; 3], [f32; 3]) = ([4.0, 10.0, 0.0], [10.0, 16.0, 4.0]);
+const CRATE: ([f32; 3], [f32; 3]) = ([-6.0, 12.0, 0.0], [-5.0, 13.0, 1.0]);
+
+fn yard(world: &mut World) {
+    let mut add = |low, high, name: &str| _ = world.scene.add_shape(&block(low, high), name);
+    add([-30.0, -30.0, -1.0], [30.0, 30.0, 0.0], "grass");
+    // A wall across the way to the north, with a gap in the west.
+    add([-8.0, 6.0, 0.0], [30.0, 6.3, 3.0], "wall");
+    add([-30.0, 6.0, 0.0], [-10.0, 6.3, 3.0], "wall");
+    add(HOUSE.0, HOUSE.1, "house");
+    add(CRATE.0, CRATE.1, "crate");
+    // Stairs up to a floor over the ground.
+    for i in 0..10u8 {
+        let (y, z) = (-10.0 - f32::from(i) * 0.4, 0.3 * f32::from(i + 1));
+        add([-2.0, y - 0.4, 0.0], [0.0, y, z], "stairs");
+    }
+    add([-6.0, -20.0, 2.8], [4.0, -14.0, 3.0], "floor");
+    // Open to the south, with a roof as high as that floor.
+    add([-20.0, -10.0, 0.0], [-16.0, -9.8, 3.0], "shed");
+    add([-20.0, -14.0, 2.9], [-16.0, -10.0, 3.0], "shed");
+    world.entries.insert(0, (DVec3::ZERO, 0.0));
+}
+
+fn things() -> Vec<Thing> {
+    let thing = |name: &str, (low, high): ([f32; 3], [f32; 3])| Thing {
+        name: name.into(),
+        low: Vec3::from(low).as_dvec3(),
+        high: Vec3::from(high).as_dvec3(),
+    };
+    vec![thing("house", HOUSE), thing("crate", CRATE)]
+}
+
+/// The game without anything to draw it.
+struct Bare {
+    play: Play,
+    plugins: Vec<PathBuf>,
+}
+
+impl Bare {
+    fn start(plugins: &[PathBuf], values: Option<Settings>) -> Play {
+        let options = Options { folders: plugins.to_vec(), values, ..Options::default() };
+        let mut play = Play::new(Host::with_world(options, yard).unwrap());
+        play.record();
+        play
+    }
+}
+
+impl Engine for Bare {
+    fn play(&mut self) -> &mut Play {
+        &mut self.play
+    }
+
+    fn fresh(&mut self, values: Settings) -> anyhow::Result<Play> {
+        Ok(Self::start(&self.plugins, Some(values)))
+    }
+
+    fn adopt(&mut self, play: Play) -> anyhow::Result<()> {
+        self.play = play;
+        Ok(())
+    }
+
+    fn picture(&mut self, width: u32, _: Option<View>) -> anyhow::Result<(Vec<u8>, [u32; 2])> {
+        Ok((b"a picture".to_vec(), [width, width / 2]))
+    }
+}
+
+struct Client {
+    key: Key,
+    folder: PathBuf,
+}
+
+impl Client {
+    fn result(&self, tool: &str, arguments: Value) -> Value {
+        let params = json!({ "name": tool, "arguments": arguments });
+        let message =
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
+        let (_, answer) = client::send(&self.key, &message, None).unwrap().answer().unwrap();
+        answer.unwrap()["result"].take()
+    }
+
+    #[track_caller]
+    fn call(&self, tool: &str, arguments: Value) -> Value {
+        let mut result = self.result(tool, arguments);
+        assert_eq!(result["isError"], false, "{tool}: {}", result["structuredContent"]);
+        result["structuredContent"].take()
+    }
+
+    #[track_caller]
+    fn fails(&self, tool: &str, arguments: Value) -> Value {
+        let mut result = self.result(tool, arguments);
+        let answer = result["structuredContent"].take();
+        assert_eq!(result["isError"], true, "{tool}: {answer}");
+        for part in ["failed", "why", "try", "access"] {
+            assert!(answer[part].is_string(), "{answer}");
+        }
+        answer
+    }
+}
+
+fn at(answer: &Value) -> DVec3 {
+    let numbers = answer.as_array().unwrap_or_else(|| panic!("{answer} is no place"));
+    let numbers: Vec<f64> = numbers.iter().filter_map(Value::as_f64).collect();
+    DVec3::from_slice(&numbers)
+}
+
+/// Runs the yard while `script` plays in it as an agent. `more` is a plugin beside the walker.
+fn played(
+    name: &str,
+    access: Access,
+    more: Option<&'static str>,
+    script: impl FnOnce(&Client) + Send + 'static,
+) {
+    let folder = std::env::temp_dir().join(format!("wse3-agent-{}-{name}", std::process::id()));
+    let run = move || {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
+        let own = folder.join("plugins");
+        std::fs::create_dir_all(own.join("other")).unwrap();
+        if let Some(text) = more {
+            std::fs::write(own.join("other/main.lua"), text).unwrap();
+        }
+        let plugins = vec![examples, own];
+        let mut engine = Bare { play: Bare::start(&plugins, None), plugins };
+        let opening =
+            Opening { access, key_file: folder.join("agent.json"), files: folder.join("files") };
+        let mut agent = Agent::open(&opening, "yard".into(), things()).unwrap();
+        // The step in which plugins make their bodies.
+        engine.play.frame(Ticks::STEP);
+        let client = Client { key: Key::read(agent.key_file()).unwrap(), folder: folder.clone() };
+        let script = std::thread::spawn(move || script(&client));
+        let until = Instant::now() + Duration::from_secs(120);
+        while !script.is_finished() {
+            assert!(Instant::now() < until, "this takes too long");
+            if agent.next(&mut engine, Duration::from_millis(5)) == Next::Step {
+                engine.play.frame(Ticks::STEP);
+            }
+            let step = engine.play.clock().steps();
+            let host = &mut engine.play.plugins;
+            let (lines, problems) = (host.log(), host.problems());
+            agent.hear(step, host, &lines, &problems);
+        }
+        if let Err(panic) = script.join() {
+            std::panic::resume_unwind(panic);
+        }
+        drop(agent);
+        std::fs::remove_dir_all(&folder).unwrap();
+    };
+    let thread = std::thread::Builder::new().stack_size(STACK).spawn(run).unwrap();
+    if let Err(panic) = thread.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+#[test]
+fn it_walks_around_walls_and_up_stairs() {
+    played("walks", Access::Player, None, |agent| {
+        let failed = agent.fails("look", json!({ "what": ["entries"] }));
+        assert_eq!(failed["failed"], "not_allowed");
+        let seen = agent.call("look", json!({ "within": 9 }));
+        assert_eq!(seen["access"], "player");
+        assert!(at(&seen["character"]["place"]).length() < 0.1, "{seen}");
+        assert_eq!(seen["character"]["ground"], "grass");
+        // The wall is 6 m ahead, and a person is 0.3 m wide to each side.
+        assert!((seen["around"]["ahead"].as_f64().unwrap() - 5.7).abs() < 0.1, "{seen}");
+        assert_eq!(seen["around"]["back"].as_f64(), None);
+        assert_eq!(seen["plugins"]["blockman"], "runs");
+
+        // North of the wall, which has its gap at x = -9.
+        let went = agent.call("go", json!({ "x": 0, "y": 9 }));
+        assert!(at(&went["place"]).distance(DVec3::new(0.0, 9.0, 0.0)) < 0.6, "{went}");
+        assert!((19.0..28.0).contains(&went["walked"].as_f64().unwrap()), "{went}");
+        // From the middle of a jump.
+        agent.call("press", json!({ "keys": ["space"], "seconds": 0.2 }));
+        agent.call("go", json!({ "x": 3, "y": 9 }));
+        // Up, and then below the same place.
+        let up = agent.call("go", json!({ "x": -3, "y": -17, "z": 3 }));
+        assert!((at(&up["place"]).z - 3.0).abs() < 0.1, "{up}");
+        // Nobody gets onto the roof, so the place below it is meant.
+        let under = agent.call("go", json!({ "x": -18, "y": -12 }));
+        assert!(at(&under["place"]).z.abs() < 0.1, "{under}");
+        let down = agent.call("go", json!({ "x": -3, "y": -17, "z": 0 }));
+        assert!(at(&down["place"]).z.abs() < 0.1, "{down}");
+    });
+}
+
+#[test]
+fn it_goes_to_the_front_of_a_thing_that_it_has_seen() {
+    played("things", Access::Player, None, |agent| {
+        // The wall hides them.
+        assert_eq!(agent.call("look", json!({}))["things"], json!([]));
+        assert_eq!(agent.fails("go", json!({ "thing": 0 }))["failed"], "unknown_thing");
+        agent.call("go", json!({ "x": -2, "y": 9 }));
+        let seen = agent.call("look", json!({ "what": ["things"], "name": "house" }));
+        let house = &seen["things"][0];
+        assert_eq!((&house["name"], &seen["things"][1]), (&json!("house"), &Value::Null));
+        let went = agent.call("go", json!({ "thing": house["thing"] }));
+        let place = at(&went["place"]);
+        assert!((2.0..4.0).contains(&place.x) && (9.0..17.0).contains(&place.y), "{place}");
+        // It looks at it: the house is straight ahead.
+        let seen = agent.call("look", json!({ "name": "house" }));
+        assert!(seen["things"][0]["right"].as_f64().unwrap().abs() < 5.0, "{seen}");
+        assert!(seen["around"]["ahead"].as_f64().unwrap() < 2.0, "{seen}");
+    });
+}
+
+#[test]
+fn it_says_why_it_does_not_get_somewhere() {
+    played("blocked", Access::Player, None, |agent| {
+        let failed = agent.fails("go", json!({ "x": 7, "y": 13, "z": 0 }));
+        assert_eq!(failed["failed"], "path_blocked");
+        assert!(failed["why"].as_str().unwrap().contains("house"), "{failed}");
+        agent.call("go", json!({ "x": at(&failed["nearest"]).x, "y": at(&failed["nearest"]).y }));
+        assert_eq!(agent.fails("go", json!({ "x": 500, "y": 0 }))["failed"], "no_ground");
+        assert_eq!(agent.fails("go", json!({}))["failed"], "bad_argument");
+        let late = agent.fails("go", json!({ "x": 0, "y": -9, "seconds": 0.5 }));
+        assert_eq!((&late["failed"], &late["seconds"]), (&json!("not_there_yet"), &json!(0.5)));
+        let keys = agent.fails("press", json!({ "keys": ["W"] }));
+        assert!(keys["try"].as_str().unwrap().contains("left_shift"));
+        let wrong = agent.fails("wait", json!({ "seconds": "long" }));
+        assert!(wrong["why"].as_str().unwrap().contains("a number above 0"), "{wrong}");
+    });
+}
+
+#[test]
+fn it_turns_and_presses_and_the_game_stands_still_in_between() {
+    played("turns", Access::Player, None, |agent| {
+        let turned = agent.call("turn", json!({ "right": 90, "up": 10 }));
+        let looks = at(&turned["looks"]);
+        let wanted = DVec3::new(10f64.to_radians().cos(), 0.0, 10f64.to_radians().sin());
+        // The camera of the engine looks down a little at the start.
+        assert!(looks.distance(wanted) < 0.2 && looks.y.abs() < 0.02, "{looks}");
+        let turned = agent.call("turn", json!({ "at": [0, -20, 1] }));
+        assert!(at(&turned["looks"]).y < -0.95 && turned["off"].as_f64().unwrap() < 1.0);
+
+        let before = agent.call("look", json!({ "what": ["character"] }));
+        std::thread::sleep(Duration::from_millis(300));
+        let after = agent.call("look", json!({ "what": ["character"] }));
+        assert_eq!(before, after);
+
+        let pressed = agent.call("press", json!({ "keys": ["w", "space"], "seconds": 0.5 }));
+        assert!((1.5..3.0).contains(&pressed["moved"].as_f64().unwrap()), "{pressed}");
+        // Nothing stays pressed.
+        agent.call("wait", json!({ "seconds": 1 }));
+        let one = agent.call("look", json!({ "what": ["character"] }));
+        agent.call("wait", json!({ "seconds": 1 }));
+        let two = agent.call("look", json!({ "what": ["character"] }));
+        assert_eq!(one["character"]["place"], two["character"]["place"]);
+    });
+}
+
+const TALKER: &str = r#"
+plugin.on_step(function(step)
+	if step.number % 60 == 0 then plugin.log("second %d", step.number / 60) end
+	if step.number == 200 then error("a mistake") end
+end)
+"#;
+
+#[test]
+fn it_waits_for_what_happens_and_reads_what_has_happened() {
+    played("events", Access::Player, Some(TALKER), |agent| {
+        let waited =
+            agent.call("wait", json!({ "seconds": 10, "until": ["log"], "text": "second 2" }));
+        assert_eq!((&waited["step"], &waited["event"]["plugin"]), (&json!(120), &json!("other")));
+        let waited = agent.call("wait", json!({ "seconds": 10, "until": ["problem"] }));
+        assert_eq!(waited["step"], 200);
+        let text = waited["event"]["text"].as_str().unwrap();
+        assert!(text.contains("a mistake") && text.contains("main.lua"), "{text}");
+        let after = waited["event"]["number"].as_u64().unwrap();
+        let nothing = agent.call("wait", json!({ "steps": 30, "until": ["problem"] }));
+        assert_eq!((&nothing["event"], &nothing["seconds"]), (&Value::Null, &json!(0.5)));
+        agent.call("wait", json!({ "seconds": 3 }));
+        let read = agent.call("events", json!({ "after": after, "kinds": ["log"], "most": 2 }));
+        let texts: Vec<&Value> =
+            read["events"].as_array().unwrap().iter().map(|event| &event["text"]).collect();
+        assert_eq!(texts, ["second 4", "second 5"]);
+        assert_eq!((&read["later"], &read["lost"]), (&json!(1), &json!(0)));
+        let last = agent.call("events", json!({ "most": 1 }));
+        assert_eq!(last["events"][0]["text"], "second 6");
+    });
+}
+
+const THIEF: &str = r#"
+local file, why = io.open("../../agent.json")
+plugin.log("the key: %s, %s", tostring(file), tostring(why))
+for _, name in ipairs({ "agent", "open_agent", "mcp", "listen" }) do
+	if plugin[name] ~= nil then plugin.log("there is plugin.%s", name) end
+end
+"#;
+
+#[test]
+fn a_plugin_reads_no_key_and_opens_no_way_in() {
+    played("thief", Access::Player, Some(THIEF), |agent| {
+        let read = agent.call("events", json!({ "kinds": ["log"] }));
+        let texts: Vec<&str> = read["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|event| event["text"].as_str().unwrap())
+            .collect();
+        assert!(texts[0].starts_with("the key: nil"), "{texts:?}");
+        assert!(!texts.iter().any(|text| text.contains("there is")), "{texts:?}");
+        assert!(!read.to_string().contains(&agent.key.token));
+    });
+}
+
+#[test]
+fn it_changes_values_and_keeps_them_in_its_own_folder() {
+    played("values", Access::Player, None, |agent| {
+        let all = agent.call("values", json!({}));
+        let speed = &all["values"]["blockman.speed"];
+        assert_eq!((&speed["value"], &speed["max"]), (&json!(5.0), &json!(15.0)));
+        // The closest one that is allowed.
+        let set = agent.call("values", json!({ "set": { "blockman.speed": 99 } }));
+        assert_eq!(set["values"], json!({ "blockman.speed": 15.0 }));
+        agent.call("values", json!({ "save": "fast" }));
+        assert!(agent.folder.join("files/values/fast.json").is_file());
+        let pressed = agent.call("press", json!({ "keys": ["s"], "seconds": 1 }));
+        assert!(pressed["moved"].as_f64().unwrap() > 12.0, "{pressed}");
+        let reset = agent.call("values", json!({ "reset": ["blockman.speed"] }));
+        assert_eq!(reset["values"], json!({ "blockman.speed": 5.0 }));
+        let loaded = agent.call("values", json!({ "load": "fast" }));
+        let kept = json!({ "blockman.speed": 15.0, "blockman.coat": "blue" });
+        assert_eq!(loaded["values"], kept);
+
+        assert_eq!(agent.fails("values", json!({ "save": "fast" }))["failed"], "name_taken");
+        assert_eq!(agent.fails("values", json!({ "save": "../fast" }))["failed"], "bad_name");
+        assert_eq!(agent.fails("values", json!({ "load": "slow" }))["failed"], "unknown_name");
+        // One mistake, and nothing changes.
+        let wrong = json!({ "set": { "blockman.speed": 1, "blockman.size": 2 } });
+        assert_eq!(agent.fails("values", wrong)["failed"], "unknown_name");
+        let wrong = agent.fails("values", json!({ "set": { "blockman.speed": "fast" } }));
+        assert!(wrong["why"].as_str().unwrap().contains("number"));
+        let all = agent.call("values", json!({}));
+        assert_eq!(all["values"]["blockman.speed"]["value"], 15.0);
+    });
+}
+
+#[test]
+fn what_it_did_can_be_repeated_and_compared() {
+    played("runs", Access::Player, None, |agent| {
+        agent.call("go", json!({ "x": 0, "y": 9 }));
+        agent.call("values", json!({ "set": { "blockman.speed": 7.5 } }));
+        agent.call("press", json!({ "keys": ["s", "space"], "seconds": 0.7, "mouse_right": 300 }));
+        let end = agent.call("look", json!({}));
+        let saved = agent.call("recording", json!({ "action": "save", "name": "one" }));
+        assert_eq!(saved["steps"], end["step"]);
+        agent.call("press", json!({ "keys": ["a"], "seconds": 1 }));
+
+        let played = agent.call("recording", json!({ "action": "play", "name": "one" }));
+        assert_eq!((&played["same"], &played["step"]), (&json!(true), &end["step"]), "{played}");
+        // The game is where it was, with the value that it had.
+        let again = agent.call("look", json!({}));
+        for part in ["character", "around", "step"] {
+            assert_eq!(again[part], end[part]);
+        }
+        let values = agent.call("values", json!({}));
+        assert_eq!(values["values"]["blockman.speed"]["value"], 7.5);
+
+        // From here on it does something else.
+        agent.call("press", json!({ "keys": ["d"], "seconds": 0.5 }));
+        agent.call("recording", json!({ "action": "save", "name": "two" }));
+        agent.call("recording", json!({ "action": "play", "name": "one" }));
+        agent.call("press", json!({ "keys": ["a"], "seconds": 0.5 }));
+        let differ = agent.call("recording", json!({ "action": "compare", "name": "two" }));
+        let step = end["step"].as_u64().unwrap() + 1;
+        assert_eq!(differ["same"], false);
+        assert_eq!((&differ["input_parts_at"], &differ["parts_at"]), (&json!(step), &json!(step)));
+        assert_eq!(differ["bone"]["name"], "body", "{differ}");
+        let same = json!({ "action": "compare", "name": "two", "other": "two" });
+        assert_eq!(agent.call("recording", same)["same"], true);
+        let names = agent.call("recording", json!({ "action": "list" }));
+        assert_eq!(names["names"], json!(["one", "two"]));
+    });
+}
+
+#[test]
+fn functions_of_plugins_can_be_called_for_tests_only() {
+    played("calls", Access::Test, None, |agent| {
+        let list = agent.call("call", json!({}));
+        assert!(list["functions"]["plugin.scene.ray"].is_string(), "{list}");
+        let arguments = json!({ "x": 0, "y": 0, "z": 1, "dx": 0, "dy": 1, "dz": 0, "reach": 50 });
+        let ray = json!({ "function": "plugin.scene.ray", "arguments": arguments });
+        let answer = agent.call("call", ray);
+        assert_eq!((&answer["answer"]["distance"], &answer["access"]), (&json!(6), &json!("test")));
+        let failed = agent.fails("call", json!({ "function": "plugin.scene.ray" }));
+        assert!(failed["takes"]["reach"].is_object(), "{failed}");
+        let failed = agent.fails("call", json!({ "function": "plugin.body" }));
+        assert_eq!(failed["failed"], "unknown_function");
+        // Things behind the wall are told as well.
+        let seen = agent.call("look", json!({ "what": ["things", "entries"] }));
+        assert_eq!(seen["things"].as_array().unwrap().len(), 2);
+        assert_eq!(seen["entries"]["0"], json!([0.0, 0.0, 0.0]));
+        let picture = json!({ "from": [0, 0, 5], "toward": [0, 9, 0] });
+        assert_eq!(agent.result("picture", picture)["content"][1]["type"], "image");
+    });
+    played("no-calls", Access::Player, None, |agent| {
+        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" });
+        let list = client::send(&agent.key, &message, None).unwrap().answer().unwrap().1.unwrap();
+        let names: Vec<&str> = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"look") && !names.contains(&"call"), "{names:?}");
+        assert!(agent.result("call", json!({})).is_null());
+        let picture = json!({ "from": [0, 0, 5], "toward": [0, 9, 0] });
+        assert_eq!(agent.fails("picture", picture)["failed"], "not_allowed");
+    });
+}

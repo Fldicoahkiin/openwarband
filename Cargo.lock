@@ -4248,6 +4248,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "wse3-agent"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.34.4",
+ "serde_json",
+ "wse3-mcp",
+ "wse3-play",
+]
+
+[[package]]
 name = "wse3-assets"
 version = "0.1.0"
 dependencies = [

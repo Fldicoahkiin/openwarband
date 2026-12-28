@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/assets", "crates/capi", "crates/cli", "crates/effects", "crates/luajit", "crates/mcp", "crates/model", "crates/play", "crates/render", "crates/sound", "crates/stage", "crates/table", "crates/window"]
+members = ["crates/agent", "crates/assets", "crates/capi", "crates/cli", "crates/effects", "crates/luajit", "crates/mcp", "crates/model", "crates/play", "crates/render", "crates/sound", "crates/stage", "crates/table", "crates/window"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+wse3-agent = { path = "crates/agent" }
 wse3-assets = { path = "crates/assets" }
 wse3-luajit = { path = "crates/luajit" }
 wse3-mcp = { path = "crates/mcp" }
