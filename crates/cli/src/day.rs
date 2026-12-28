@@ -27,8 +27,10 @@ pub fn light(scene: &mut Scene, library: &Library) -> Result<()> {
     if site.indoors() {
         scene.lights = vec![];
         // The table of skies says nothing about rooms. This is what pictures of them suggest.
-        (scene.sky, scene.ground) = ([0.10, 0.10, 0.11], [0.10, 0.09, 0.08]);
+        (scene.sky, scene.ground) = ([0.105; 3], [0.105; 3]);
         scene.background = [0.0, 0.0, 0.0, 1.0];
+        scene.tone_curve = ToneCurve::Film;
+        scene.exposure = EXPOSURE;
         return Ok(());
     }
     let sky = sky(&library.skies, place.hour).context("the table has no sky for this hour")?;

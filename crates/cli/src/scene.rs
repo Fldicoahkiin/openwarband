@@ -49,6 +49,8 @@ pub struct Place {
     pub hour: u32,
     /// How much grass grows, compared with the game. 0 for none.
     pub grass: f32,
+    /// How bright the lights of props are, compared with the game. 0 puts them out.
+    pub lamps: f32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -183,7 +185,7 @@ impl Default for Scene {
 
 impl Default for Place {
     fn default() -> Self {
-        Self { scene: String::new(), grounds: None, hour: 12, grass: 1.0 }
+        Self { scene: String::new(), grounds: None, hour: 12, grass: 1.0, lamps: 1.0 }
     }
 }
 

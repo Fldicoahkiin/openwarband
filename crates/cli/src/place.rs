@@ -80,24 +80,26 @@ fn placement(object: &Object) -> Affine3A {
     Affine3A::from_mat3_translation(axes, object.position.into())
 }
 
-/// Radiant intensity of a light of 100 %, and the metres it reaches.
+/// Radiant intensity of a light of 100 %, and the metres after which it is left out.
 ///
-/// The game's files say how bright a light is in per cent, and nothing about how it fades. These
-/// numbers were chosen by comparing rooms with pictures of the game.
-const LAMP: f32 = 7.0;
-const REACH: f32 = 12.0;
+/// The game's files say how bright a light is in per cent, and nothing about how it fades. In a
+/// picture of the first tavern it does so with the square of the distance, from 1.75 to 4.5 metres.
+/// Lamps of 133 % there and of 374 % in the first castle are about as bright as each other, so more
+/// than 100 % seems to count as that.
+const LAMP: f32 = 12.8;
+const REACH: f32 = 25.0;
 
-fn lamp(place: &Affine3A, light: &PropLight) -> Light {
+fn lamp(place: &Affine3A, light: &PropLight, bright: f32) -> Light {
     // The offset is in metres, whatever the scale of the prop.
     let axes = [place.matrix3.x_axis, place.matrix3.y_axis, place.matrix3.z_axis];
     let [x, y, z] = axes.map(|axis| Vec3::from(axis).normalize_or_zero());
     let offset = x * light.offset[0] + y * light.offset[1] + z * light.offset[2];
-    let brightest = light.color.iter().copied().fold(0.0, f32::max);
+    let brightest = light.color.iter().copied().fold(1.0, f32::max);
     Light {
         kind: LightKind::Point,
         place: (Vec3::from(place.translation) + offset).into(),
-        color: light.color.map(|c| c * LAMP),
-        range: REACH * brightest.max(0.25).sqrt(),
+        color: light.color.map(|c| c / brightest * LAMP * bright),
+        range: REACH,
         casts_shadow: false,
     }
 }
@@ -154,7 +156,8 @@ impl Site<'_, '_> {
         })
     }
 
-    fn object(&mut self, object: &Object, hour: u32, unknown: &mut Vec<String>) -> Result<()> {
+    fn object(&mut self, object: &Object, wanted: &Place, unknown: &mut Vec<String>) -> Result<()> {
+        let Place { hour, lamps, .. } = *wanted;
         let library = self.catalog.library;
         let place = placement(object);
         match object.kind {
@@ -163,7 +166,10 @@ impl Site<'_, '_> {
                     return Ok(());
                 };
                 let started = prop.start(object.scale, hour);
-                self.out.lights.extend(started.lights.iter().map(|light| lamp(&place, light)));
+                if lamps > 0.0 {
+                    let lit = started.lights.iter().map(|light| lamp(&place, light, lamps));
+                    self.out.lights.extend(lit);
+                }
                 let named = started.unknown.iter().map(|code| format!("{} {code}", prop.name));
                 unknown.extend(named);
                 if prop.invisible() {
@@ -268,7 +274,7 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
     let mut unknown = vec![];
     if let Some(file) = site.catalog.found(library.scene_file(&scene.name))? {
         for (i, object) in file.objects.iter().enumerate() {
-            let done = site.object(object, place.hour, &mut unknown);
+            let done = site.object(object, place, &mut unknown);
             done.with_context(|| format!("object {i} of {}", scene.name))?;
         }
     }

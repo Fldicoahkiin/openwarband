@@ -176,6 +176,19 @@ fn milliseconds(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
 }
 
+/// Puts the fields of one JSON object in place of those of another, and does the same with objects in
+/// them.
+fn merge(into: &mut Value, from: Value) {
+    match (into, from) {
+        (Value::Object(into), Value::Object(from)) => {
+            for (field, value) in from {
+                merge(into.entry(field).or_insert(Value::Null), value);
+            }
+        }
+        (into, from) => *into = from,
+    }
+}
+
 /// Draws a scene and says what came of it.
 fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Result<Value> {
     let Drawing { out, api, adapter, frames, step, validation, anisotropy, upload, depth, .. } =
@@ -310,7 +323,7 @@ fn run(command: Command) -> Result<Value> {
             let mut scene = Scene {
                 module,
                 size,
-                place: Some(Place { scene: name, grounds, hour, grass }),
+                place: Some(Place { scene: name, grounds, hour, grass, ..Default::default() }),
                 camera: View { fov, far: 3000.0, near: 0.1, ..Default::default() },
                 ..Default::default()
             };
@@ -319,10 +332,7 @@ fn run(command: Command) -> Result<Value> {
                 let text = std::fs::read_to_string(&path);
                 let text = text.with_context(|| path.display().to_string())?;
                 let mut merged = serde_json::to_value(&scene)?;
-                let wanted: serde_json::Map<String, Value> = serde_json::from_str(&text)?;
-                for (field, value) in wanted {
-                    merged[field] = value;
-                }
+                merge(&mut merged, serde_json::from_str(&text)?);
                 scene = serde_json::from_value(merged)?;
             }
             match (eye, toward) {
