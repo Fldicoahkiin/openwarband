@@ -19,16 +19,16 @@ WSE3 是暂定的名字。
 需要 Rust 和你自己的游戏。`--game` 指向含有 `CommonRes`、`Textures` 和 `Modules` 的文件夹。
 
 ```sh
-cargo run --release --bin wse3 -- render examples/soldier.json --game "C:/Games/MountBlade Warband" --out soldier.png
-cargo run --release --bin wse3 -- render examples/soldier.json --game "C:/Games/MountBlade Warband" --out soldier-d3d11.png --api d3d11
-cargo run --release --bin wse3 -- compare soldier.png soldier-d3d11.png --diff difference.png
+cargo run --release -- render examples/soldier.json --game "C:/Games/MountBlade Warband" --out soldier.png
+cargo run --release -- render examples/soldier.json --game "C:/Games/MountBlade Warband" --out soldier-d3d11.png --api d3d11
+cargo run --release -- compare soldier.png soldier-d3d11.png --diff difference.png
 ```
 
 ## 画一个场景
 
 ```sh
-cargo run --release --bin wse3 -- place scn_village_1 --game "C:/Games/MountBlade Warband" --out village.png
-cargo run --release --bin wse3 -- place scn_town_1_tavern --game "C:/Games/MountBlade Warband" --out tavern.png
+cargo run --release -- place scn_village_1 --game "C:/Games/MountBlade Warband" --out village.png
+cargo run --release -- place scn_town_1_tavern --game "C:/Games/MountBlade Warband" --out tavern.png
 ```
 
 地面的形状由游戏生成，不在任何文件里。没有给高度文件夹时，地面是平的。怎样给、站在哪里看、和原版有多接近，见[场景](docs/zh-CN/places.md)。
