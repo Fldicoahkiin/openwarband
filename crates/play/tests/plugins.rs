@@ -195,6 +195,28 @@ fn scripts_know_where_people_start() {
 }
 
 #[test]
+fn scripts_can_measure_and_the_engine_does_too() {
+    let folder = Folder::new("stopwatch");
+    folder.write(
+        "a/main.lua",
+        "plugin.on_step(function()
+            local start = plugin.stopwatch()
+            while plugin.stopwatch() - start < 0.002 do end
+        end)
+        plugin.on_frame(function() end)",
+    );
+    let mut play = folder.play();
+    steps(&mut play, 3);
+    let spent = play.plugins.spent();
+    let in_steps: Vec<_> = spent.iter().filter(|s| s.step.is_some()).collect();
+    assert_eq!(in_steps.iter().filter_map(|s| s.step).collect::<Vec<_>>(), [1, 2, 3]);
+    assert!(in_steps.iter().all(|s| s.time.as_micros() >= 2000 && &*s.plugin == "a"));
+    assert_eq!(spent.len(), 6);
+    assert!(play.plugins.spent().is_empty());
+    no_problems(&mut play);
+}
+
+#[test]
 fn bodies_move_between_the_steps() {
     let folder = Folder::new("bodies");
     let main = r#"

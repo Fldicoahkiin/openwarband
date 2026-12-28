@@ -31,6 +31,7 @@
 | [`plugin.use(id)`](#plugin-use) | 取得别的插件提供的东西 |  |
 | [`plugin.callback(f)`](#plugin-callback) | 存下函数以前先包一层 |  |
 | [`plugin.log(text[, ...])`](#plugin-log) | 往日志里写一行 |  |
+| [`plugin.stopwatch()`](#plugin-stopwatch) | 读一个精细的时钟，用来量一段代码要多久 |  |
 | [`plugin.say(zh[, en][, ...])`](#plugin-say) | 按游戏的语言取一种文字 |  |
 | [`plugin.spaced(text)`](#plugin-spaced) | 在汉字之间加空格，给没有留字距的字库用 |  |
 
@@ -279,6 +280,13 @@
 |---|---|---|
 | `text` |  |  |
 | `...` | 任意个值，可以不写 | 填进 `%s`、`%d` 等位置。 |
+
+<a id="plugin-stopwatch"></a>
+## `plugin.stopwatch()`
+
+读一个精细的时钟，用来量一段代码要多久。玩法不能依赖它，否则同一份录制每次重放都不一样。
+
+返回数字。引擎启动以来的秒数，精确到百万分之一秒或更细。
 
 <a id="plugin-say"></a>
 ## `plugin.say(zh[, en][, ...])`

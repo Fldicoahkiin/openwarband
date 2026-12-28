@@ -14,6 +14,7 @@ A plugin is a folder with Lua files. The engine calls it 60 times a second to de
 - [Camera](#camera)
 - [Triangles](#triangles)
 - [What Lua has](#lua)
+- [Code that runs fast](#fast)
 - [Settings, other plugins, saved games](#others)
 - [Mistakes](#mistakes)
 - [Run it](#run)
@@ -306,6 +307,44 @@ values[0] = 1.5                               -- counted from 0
 
 An index outside the array is an error at that line. `#values` does not work, as with any array of `ffi`. Wherever a function takes a list of numbers, it takes such an array too, and is a little faster with it.
 
+<a id="fast"></a>
+## Code that runs fast
+
+LuaJIT turns code that runs often into machine code. The first runs are slow, and so is the moment in which it compiles; after that a step costs little. What makes single steps slow is nearly always one of these:
+
+| | Do | Instead of |
+|---|---|---|
+| **Functions** | Write them once, at the top of the file, and pass what they need | `local function turn() … end` inside something that runs in every step. LuaJIT gives up on code that makes functions, tries again later, and that takes time in the middle of the play |
+| **Tables for pictures** | Keep one and fill it again. What is left over at the end is set to nil | A new list for every picture. The collector has to clear thousands of numbers away, which takes 2 to 4 ms at a time |
+| **What happens rarely** | Play it a few dozen times while loading, for nobody and without drawing: a blow, a landing, a crack in the ground | Letting it compile when the player does it for the first time |
+
+The action mod was measured before and after it was changed in these ways, with the same input for 14 seconds. In 99 of 100 steps it had needed up to 0.35 to 0.65 ms, and then 0.26 to 0.40; before a picture up to 0.59 to 1.21 ms, and then 0.36 to 0.52.
+
+### Finding out what is slow
+
+`wse3-window` prints it for each plugin at the end, with `--headless` too:
+
+```text
+prototype-mod in a step: 0.052 ms, 99 of 100 within 0.269
+    in all: compiled 180, gave up 165, threw all away 0
+    1.01 ms in step 205: compiled 0, gave up 1 at solve.lua:195, threw all away 0
+```
+
+- **Compiled** in a step that is slow: warm it up while loading.
+- **Gave up** again and again: look at the line. It makes a function, or calls something that cannot be compiled.
+- Slow and **nothing compiled**: most likely the collector. Look for tables that are made anew.
+- **Threw all away**: there was no more room for compiled code. The engine has room for 20,000 pieces, so this should not happen.
+
+For a part of your own code, take the time yourself:
+
+```lua
+local start = plugin.stopwatch()
+solve(bones)
+plugin.log("%.3f ms", (plugin.stopwatch() - start) * 1000)
+```
+
+`plugin.stopwatch()` is for measuring only. If the game depends on it in any way, the same recording plays differently every time. `os.clock` is too coarse for this: on Windows it moves on by whole milliseconds.
+
 <a id="others"></a>
 ## Settings, other plugins, saved games
 
@@ -383,7 +422,7 @@ The same recording gives the same numbers in every step, bit for bit, at any num
 
 - decides everything in `on_step`,
 - uses there nothing that `on_frame` has worked out, and not `frame.mouse`,
-- does not depend on the order of `pairs`, on `os.time` or on `os.clock`.
+- does not depend on the order of `pairs`, on `os.time`, `os.clock` or `plugin.stopwatch`.
 
 Another processor or system may round `math.sin` and its kind differently.
 

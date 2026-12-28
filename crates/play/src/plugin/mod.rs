@@ -97,6 +97,40 @@ pub enum Status {
     Stopped(Problem),
 }
 
+/// What one call of a plugin cost.
+#[derive(Clone, Debug)]
+pub struct Spent {
+    pub plugin: Rc<str>,
+    /// The number of the step. Nothing for what comes before a picture.
+    pub step: Option<u64>,
+    pub time: Duration,
+    /// What LuaJIT did in this time besides running it.
+    pub compiler: Compiler,
+}
+
+/// LuaJIT turns code that runs often into machine code. That takes far longer than running it once.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Compiler {
+    /// Pieces of code that are compiled now.
+    pub compiled: u32,
+    /// Attempts that came to nothing, and the line of the last one.
+    pub given_up: u32,
+    pub at: Option<String>,
+    /// How often all compiled code was thrown away, because there was no more room for it.
+    pub thrown_away: u32,
+}
+
+/// What it did since the last call.
+fn compiler(prelude: &Table) -> Compiler {
+    let ask = prelude.raw_get::<mlua::Function>("compiler");
+    let answer = ask.and_then(|ask| ask.call::<(u32, u32, u32, Option<String>)>(()));
+    let (compiled, given_up, thrown_away, at) = answer.unwrap_or_default();
+    Compiler { compiled, given_up, at, thrown_away }
+}
+
+/// Costs that are kept for somebody who asks for them.
+const MOST_SPENT: usize = 100_000;
+
 /// A plugin as others see it.
 #[derive(Clone, Debug)]
 pub struct Plugin<'a> {
@@ -128,6 +162,7 @@ pub struct Host {
     settings: BTreeMap<String, BTreeMap<String, Choice>>,
     next: u32,
     problems: Vec<Problem>,
+    spent: Vec<Spent>,
 }
 
 /// Which of the plugin's functions are called.
@@ -193,6 +228,7 @@ impl Host {
             settings,
             next: 0,
             problems: vec![],
+            spent: vec![],
         };
         host.refresh();
         Ok(host)
@@ -209,6 +245,11 @@ impl Host {
     /// What went wrong since the last call.
     pub fn problems(&mut self) -> Vec<Problem> {
         std::mem::take(&mut self.problems)
+    }
+
+    /// What each step and picture cost each plugin since the last call.
+    pub fn spent(&mut self) -> Vec<Spent> {
+        std::mem::take(&mut self.spent)
     }
 
     /// What plugins wrote to the log since the last call.
@@ -512,6 +553,8 @@ impl Host {
                 .watch(limit, || main.call::<Option<Table>>((&table, manifest.main.as_str())));
             Ok((table, settings, problem?))
         })();
+        // What loading compiles is no cost of the first step.
+        compiler(&self.prelude);
         let files = self.watched(&folder, Some(owner));
         let slot = self.slots.get_mut(id).expect("it is being made");
         slot.files.extend(files);
@@ -589,8 +632,18 @@ impl Host {
                 let run = self.prelude.raw_get::<mlua::Function>("run")?;
                 run.call::<Option<Vec<Table>>>((&instance.table, name, in_frame, argument))
             });
-            if matches!(call, Call::Step) {
-                instance.step_time = start.elapsed();
+            let time = start.elapsed();
+            let step = match call {
+                Call::Step => {
+                    instance.step_time = time;
+                    Some(Some(self.shared.borrow().world.step))
+                }
+                Call::Frame => Some(None),
+                _ => None,
+            };
+            if let Some(step) = step.filter(|_| self.spent.len() < MOST_SPENT) {
+                let compiler = compiler(&self.prelude);
+                self.spent.push(Spent { plugin: id.as_str().into(), step, time, compiler });
             }
             let vital = instance.manifest.vital;
             let problems = match result {

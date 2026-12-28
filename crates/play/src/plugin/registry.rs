@@ -561,6 +561,22 @@ pub const FUNCTIONS: &[Function] = &[
         changes: false,
     },
     Function {
+        path: "plugin.stopwatch",
+        takes: &[],
+        gives: Gives::One(
+            Kind::Number,
+            text(
+                "Seconds since the engine started, to a millionth or finer.",
+                "引擎启动以来的秒数，精确到百万分之一秒或更细。",
+            ),
+        ),
+        text: text(
+            "Reads a fine clock, to measure how long code takes. Nothing in the game may depend on it: the same recording would then play differently every time.",
+            "读一个精细的时钟，用来量一段代码要多久。玩法不能依赖它，否则同一份录制每次重放都不一样。",
+        ),
+        changes: false,
+    },
+    Function {
         path: "plugin.say",
         takes: &[
             field("zh", Kind::Text, "", ""),

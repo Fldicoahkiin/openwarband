@@ -14,6 +14,7 @@
 - [镜头](#camera)
 - [三角形](#triangles)
 - [Lua 里有什么](#lua)
+- [写得快](#fast)
 - [设置、别的插件和存档](#others)
 - [写错的时候](#mistakes)
 - [运行](#run)
@@ -305,6 +306,46 @@ values[0] = 1.5                               -- 从 0 数起
 
 下标越界会在那一行报错。`#values` 不能用，`ffi` 的数组都是这样。凡是接受一串数字的函数，都接受这种数组，而且稍快一些。
 
+<a id="fast"></a>
+## 写得快
+
+LuaJIT 会把常跑的代码编译成机器码。头几遍慢，编译的那一刻也慢，之后每一步都花不了多少时间。偶尔有几步特别慢，几乎都是下面三种原因：
+
+| | 这样写 | 不要这样写 |
+|---|---|---|
+| **函数** | 在文件开头写好一次，需要的东西当参数传进去 | 在每一步都会跑到的地方写 `local function turn() … end`。LuaJIT 编译不了会创建函数的代码，过一阵又会再试，正好占用打斗中途的时间 |
+| **画面用的表** | 留着一张反复填，末尾多出来的写成 nil | 每张画面都新建一张。回收几千个数，一次要停 2 到 4 毫秒 |
+| **少见的动作** | 载入时先空跑几十遍，不画出来：出拳、落地、地裂 | 等玩家第一次做的时候才编译 |
+
+动作模组按这几条改过。改动前后用同样 14 秒的输入来量。一百步里的九十九步，原来在 0.35 到 0.65 毫秒以内，改后在 0.26 到 0.40；出一张画面以前要做的事，原来在 0.59 到 1.21 毫秒以内，改后在 0.36 到 0.52。
+
+### 找出慢在哪里
+
+`wse3-window` 结束时会按插件写出来，用 `--headless` 也有：
+
+```text
+prototype-mod in a step: 0.052 ms, 99 of 100 within 0.269
+    in all: compiled 180, gave up 165, threw all away 0
+    1.01 ms in step 205: compiled 0, gave up 1 at solve.lua:195, threw all away 0
+```
+
+第一行是每一步用时的中位数，和一百步里九十九步以内的用时；下面是最慢的几步，以及那时编译器在做什么。
+
+- 慢的那一步里有 **compiled**（编译了几段）：把这段代码放到载入时先跑几遍。
+- 反复出现 **gave up**（放弃了几次）：看它指出的那一行。那里在创建函数，或者调用了编译不了的东西。
+- 慢，但**什么也没编译**：多半是在回收内存，去找每次都新建的表。
+- **threw all away**（全部丢掉）：编译好的代码放不下了。引擎留了 20,000 段的位置，正常不会发生。
+
+想量自己的某一段代码：
+
+```lua
+local start = plugin.stopwatch()
+solve(bones)
+plugin.log("%.3f ms", (plugin.stopwatch() - start) * 1000)
+```
+
+`plugin.stopwatch()` 只能用来量用时。玩法只要用到它，同一份录制每次重放都会不一样。`os.clock` 在这里太粗，Windows 上一格就是一毫秒。
+
 <a id="others"></a>
 ## 设置、别的插件和存档
 
@@ -382,7 +423,7 @@ wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 
 - 决定游戏进程的都写在 `on_step` 里；
 - 那里不用 `on_frame` 算出的东西，也不用 `frame.mouse`；
-- 不依赖 `pairs` 的先后、`os.time` 和 `os.clock`。
+- 不依赖 `pairs` 的先后、`os.time`、`os.clock` 和 `plugin.stopwatch`。
 
 换一种处理器或系统，`math.sin` 这类函数的末位可能不同。
 

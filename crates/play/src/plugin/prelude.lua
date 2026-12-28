@@ -19,6 +19,35 @@ local host = {}
 local running, saved = {}, {}
 local owner_of = setmetatable({}, { __mode = "k" }) -- from the globals of a plugin to its instance
 
+-- What the compiler does ----------------------------------------------------------------------------------
+
+-- LuaJIT keeps 1,000 pieces of compiled code in 2 MB. When either is full it throws all of them away
+-- and starts again, in the middle of the play. All plugins share the room.
+require("jit.opt").start("maxtrace=20000", "maxmcode=65536")
+
+local jit_util = require("jit.util")
+local compiled, given_up, thrown_away, gave_up_at = 0, 0, 0, nil
+
+jit.attach(function(what, _, at, pc)
+	if what == "stop" then
+		compiled = compiled + 1
+	elseif what == "abort" then
+		given_up = given_up + 1
+		local ok, info = pcall(jit_util.funcinfo, at, pc)
+		gave_up_at = ok and info.loc or gave_up_at
+	elseif what == "flush" then
+		thrown_away = thrown_away + 1
+	end
+end, "trace")
+
+-- Since the last call: pieces of code that were compiled, attempts that were given up, times that all
+-- compiled code was thrown away, and where the last attempt was given up.
+function host.compiler()
+	local a, b, c, d = compiled, given_up, thrown_away, gave_up_at
+	compiled, given_up, thrown_away, gave_up_at = 0, 0, 0, nil
+	return a, b, c, d
+end
+
 -- Numbers ------------------------------------------------------------------------------------------------
 
 -- Arrays of `ffi` as plugins get them. LuaJIT's own would let a wrong index write anywhere.

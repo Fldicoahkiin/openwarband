@@ -31,6 +31,7 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`plugin.use(id)`](#plugin-use) | Asks for what another plugin offers |  |
 | [`plugin.callback(f)`](#plugin-callback) | Wraps a function before it is kept |  |
 | [`plugin.log(text[, ...])`](#plugin-log) | Writes a line to the log |  |
+| [`plugin.stopwatch()`](#plugin-stopwatch) | Reads a fine clock, to measure how long code takes |  |
 | [`plugin.say(zh[, en][, ...])`](#plugin-say) | Picks the text in the language of the game |  |
 | [`plugin.spaced(text)`](#plugin-spaced) | Puts spaces between Chinese characters, for fonts that have none of their own |  |
 
@@ -279,6 +280,13 @@ Writes a line to the log. `print` does the same.
 |---|---|---|
 | `text` |  |  |
 | `...` | any values, may be left out | Put in place of `%s`, `%d` and so on. |
+
+<a id="plugin-stopwatch"></a>
+## `plugin.stopwatch()`
+
+Reads a fine clock, to measure how long code takes. Nothing in the game may depend on it: the same recording would then play differently every time.
+
+Gives number. Seconds since the engine started, to a millionth or finer.
 
 <a id="plugin-say"></a>
 ## `plugin.say(zh[, en][, ...])`

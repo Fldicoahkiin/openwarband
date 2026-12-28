@@ -450,6 +450,8 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
         s.world.remove_drawing(DrawingId(id));
         Ok(())
     });
+    let start = std::time::Instant::now();
+    function!("plugin.stopwatch", |_lua, _s, _owner: u32| Ok(start.elapsed().as_secs_f64()));
     function!("plugin.view", |lua, s, _owner: u32| {
         let v = s.world.view();
         (v.place.x, v.place.y, v.place.z, v.yaw, v.pitch, v.fov).into_lua_multi(lua)
