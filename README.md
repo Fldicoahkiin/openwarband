@@ -66,9 +66,9 @@ WSE3 needs the game that you own, for its models, pictures, scenes and texts. It
 **Making modules**
 
 - Plugins in Lua, loaded again when a file is saved
-- Scenes are changed by [commands in a text file](docs/editing.md), which also show what two versions of a scene differ in. A check finds what hangs in the air, is buried or closes a way
+- Scenes are changed by [commands in a text file](docs/editing.md), which also show what two versions of a scene differ in. A check finds what hangs in the air, is buried or closes a way. WSE2 opens the files
 - [ ] Every number of an effect, movement or plugin can be tuned in a panel while playing
-- [ ] People and AI edit scenes together, and WSE2 opens the files
+- [ ] People and AI change the same scene, in the window and over MCP
 - [ ] Plugins as WebAssembly or native libraries, and an index that installs them with what they need
 
 **AI**

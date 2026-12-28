@@ -138,7 +138,7 @@ Every finding names the object and the place, and has the command that mends it 
 - A file is written beside its place, read again and compared, and then put there in one go. If the power fails, the file is either the old one or the new one.
 - The file from before stays beside it with `.old` at the end of its name.
 - A file that could not be written as it was is not opened, so nothing in it is lost.
-- [ ] Changed scenes have been opened in WSE2, with ground that was raised and painted.
+- WSE2 1.1.5.9 opens what is written. In four changed scenes, one of them brought up from version 2, it has shown every object by the right name in the right place, turn and size. Raised and lowered ground was within 0.8 mm of the heights before and what the file adds, and painted ground was where it belongs.
 
 <a id="limits"></a>
 ## What cannot be changed

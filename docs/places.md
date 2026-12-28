@@ -313,6 +313,7 @@ What differs in the picture:
 | Check | Limit |
 |---|---|
 | 503 props and 110 entry points of five scenes against the running game | 0.1 mm in place, 0.00001 in direction |
+| Sizes of all props of four more scenes against the running game | 0.0005 |
 | Height of the ground at 67 entry points that the game puts on it, in two scenes | 1 mm |
 | The same at 46 points of the village, where the two measurements disagree with each other | 7 cm |
 | Every scene file of Native | Read to its last byte |
@@ -321,8 +322,6 @@ What differs in the picture:
 | 45 arenas and taverns one after the other on one device | No error, no message |
 | The painted sun of two skies against the direction of the light in the table | 10 degrees |
 | Colours that [scripts are told](script.md#scene) against pictures of the same square metre in even light, at 272 points of four places | Half of them within 8 %, four fifths within 15 % |
-
-Scales of props could not be checked: the running game reported 0 for all of them.
 
 <a id="limits-today"></a>
 ## What is still being built

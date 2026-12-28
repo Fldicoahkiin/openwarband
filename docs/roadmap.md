@@ -170,7 +170,7 @@ The code is public all the time. WSE3 is announced when every line is done. Each
 | [ ] Skeletons | Examples that run show a limb cut off in a fight, an enemy being held, and a part of the body handed over to physics. Hair and skirts of an MMD model move while it dances |
 | [ ] Effects and shaders | Surfaces that move and glow, trails and hits are written as text files and seen within a second of saving |
 | [ ] Picture | The [first group](rendering.md#order) is complete |
-| [ ] Editing scenes | People and AI can do it, and WSE2 opens the files |
+| [ ] Editing scenes | People do it in the window and AI over MCP, in the same scene. By [commands in a file](editing.md) it can be done already |
 | [ ] AI | Plays from the new character to becoming a lord, and can test a small part and report on it |
 | [ ] The original and modules | Native, Prophesy of Pendor and Viking Conquest can be played from the start, and saved games go on. A module that depends on operations of WSE2 can be played without compiling it again |
 | [ ] Plugins | The charge formula plugin works on both engines. Plugins are found in an index, and what they need is installed with them |
