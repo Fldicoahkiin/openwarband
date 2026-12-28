@@ -62,7 +62,7 @@ fn states_that_lead_to_each_other_in_a_circle_take_a_step_each() {
     let id = world.add(Person::new(figure, graph, Vec3::ZERO, 0.0));
     let mut seen = vec![];
     for _ in 0..600 {
-        (0..100).for_each(|_| world.person_mut(id).unwrap().send("again", Told::default()));
+        (0..100).for_each(|_| _ = world.person_mut(id).unwrap().send("again", Told::default()));
         world.step();
         let person = world.person(id).unwrap();
         seen.push(person.state().to_owned());
@@ -170,7 +170,7 @@ fn random_damage_gives_a_graph_or_problems() {
             let mut world = World::new();
             let id = world.add(Person::new(figure.clone(), Arc::new(graph), Vec3::ZERO, 0.0));
             for event in ["attack", "struck", "attack"] {
-                let told = Told { x: 1.0, push: 9.0, ..Told::default() };
+                let told = Told { dx: 1.0, push: 9.0, ..Told::default() };
                 world.person_mut(id).unwrap().send(event, told);
                 world.person_mut(id).unwrap().set("speed", 2.0);
                 (0..20).for_each(|_| world.step());

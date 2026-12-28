@@ -49,6 +49,7 @@ return {
 | `takes` | [Values](#takes) that the game sets | None |
 | `start` | The state that everybody begins in | It is needed |
 | `states` | What the figure can be doing | It is needed |
+| `turns` | How many radians a second he turns at most | 9 |
 | `go` | [Rules](#rules): what leads from one state to another. The first one that applies is followed | The figure stays in its first state |
 | `layers` | [Parts of the body](#layers) that move by themselves | The whole body moves as one |
 
@@ -83,6 +84,7 @@ Wherever a number may depend on a value, a curve can stand in its place: `over =
 | `in_step` | The figure goes as fast as `speed` says. Steps get longer and quicker with it | The movement carries the figure as far as it goes in its file |
 | `feet` | `"ground"` holds feet where they come down, `"free"` leaves them to the movement | `"ground"` |
 | `at` | From when to when a blow counts: `{ 0.28, 0.46 }`, several such pairs, or `"file"` for what the [model says](#model) | Never |
+| `with` | The bones that he strikes with: `"staff"`, or `{ "foot.L", "foot.R" }` | The weapon, or hands and feet if he holds none |
 | `next_from` | Seconds after which rules may leave the state | At once |
 | `layer` | The [layer](#layers) that the state moves | The whole body |
 | `push` | The figure goes as many metres as the [blow](#blows) says, in its direction | It goes as the movement does |
@@ -122,7 +124,7 @@ Conditions compare numbers with `<`, `<=`, `>`, `>=`, `==` and `~=`, join with `
 | `done` | True when the movement has ended |
 | `at_rest` | Seconds for which a loose body has hardly moved |
 | `alive` | What the game says about it |
-| `push`, `height`, `x`, `y` | What the event of `on` told: metres, height above the feet, direction |
+| `push`, `lift`, `height`, `dx`, `dy` | What the event of `on` told: metres over the ground, metres up, height above the feet, direction |
 
 In one step, a figure and each of its layers follow one rule at most. States that lead to each other in a circle take one step each, and nothing hangs.
 
@@ -160,19 +162,23 @@ For physics, a figure is made of up to 64 solid parts, fitted into its mesh: tru
 <a id="blows"></a>
 ## Blows
 
-The game sends an event of its own choice, such as `struck`, with a direction, a push in metres, a height, and a number.
+The game sends an event of its own choice, such as `struck`, with a direction, a push in metres, a lift, a height, and a number.
 
 - **The number** tells one blow from another. The same one is felt once, however often it is sent
 - **The push** is how far it moves the figure. In a state with `push`, the figure ends that far away, whatever it did before, or at the first wall. Thrown, it flies that far over level ground, and then slides and rolls on
+- **The lift** is how much higher a loose body gets than it was, in metres. The push still says how far away it lands. A lift alone goes straight up, and with a push of 6 and a lift of 3 he flies in a high arc. Without a lift, the push decides how high the arc is
 - **The height** makes a loose body spin, if the blow does not arrive in its middle
 - **In the air**, another blow turns the body around: it keeps a quarter of the speed that it had
 - **A stop** for a moment, when a blow arrives, is up to the game: `hold(0.05)` stops somebody for 0.05 s, with everything that he does. Then he goes on with the same pose and the same speed
 
 Which push makes somebody stagger, slide or fly stands in the rules, as in the example: `when = "push > 5"`.
 
+**Who is hit.** From when until when a blow counts stands in `at`. During that time the engine looks at everything that the weapon goes through and tells who strikes whom, with which bone, where, in which direction and how fast. It tells each blow once for everybody whom it hits. A shield or a weapon counts as a part of its own: if a blow lands on a shield, the bone of the shield is named. Whether anybody is pushed, stopped or hurt is up to the game.
+
 A thrown body collides with the ground and with walls, comes to rest, and gets up from the pose it lies in. People do not collide with each other yet.
 
 - [ ] Bodies that hit other people
+- [ ] People who walk make room for each other
 - [ ] Limbs that come off, bones that are hidden, and joints that change while the game runs
 - [ ] Steps of your own between the movement, the feet and the physics
 
@@ -187,7 +193,7 @@ world.add_solid(&corners);
 let man = world.add(Person::new(figure, graph, Vec3::ZERO, 0.0));
 
 world.person_mut(man).unwrap().set("speed", 1.4);
-world.person_mut(man).unwrap().send("struck", Told { x: 0.0, y: -1.0, push: 3.0, height: 1.2, blow: Some(7) });
+world.person_mut(man).unwrap().send("struck", Told { dy: -1.0, push: 3.0, height: 1.2, blow: Some(7), ..Told::default() });
 world.step();
 let bones = world.person(man).unwrap().bones();
 ```
@@ -205,7 +211,7 @@ match file.refresh() {
 }
 ```
 
-`World::step` goes on by a sixtieth of a second. `Figure::matrices` turns bones into matrices for the renderer. A person can be asked for `state`, for `time` in it, whether an event would be followed now (`can`), and which `blow` counts at the moment.
+`World::step` goes on by a sixtieth of a second. `Figure::matrices` turns bones into matrices for the renderer. A person can be asked for `state`, for `time` in it, whether an event would be followed now (`can`), and which `blow` counts at the moment. After each step, `World::take_hits` tells who has hit whom, and `World::touched` finds everybody whom a ball touches on its way.
 
 <a id="tools"></a>
 ## Looking, checking and filming

@@ -224,6 +224,17 @@ impl Physique {
 
     /// Fits a capsule into the vertices of a part.
     fn shape(&mut self, figure: &Figure, n: usize, points: &[Vec3]) {
+        let (ends, radius) = self.fit(figure, n, points);
+        let centre = (ends[0] + ends[1]) * 0.5;
+        let bone = figure.stands[self.parts[n].bone];
+        let part = &mut self.parts[n];
+        part.radius = radius;
+        part.ends = ends.map(|end| end - centre);
+        part.offset = Rigid::new(bone.turn, bone.at - centre);
+    }
+
+    /// The ends of the line in the middle of a capsule and its radius, in the pose of the file.
+    pub(crate) fn fit(&self, figure: &Figure, n: usize, points: &[Vec3]) -> ([Vec3; 2], f32) {
         let bone = self.parts[n].bone;
         let start = figure.stands[bone].at;
         let scale = figure.height / 1.8;
@@ -282,12 +293,7 @@ impl Physique {
         }
         low = (low + radius).min((low + high) * 0.5);
         high = (high - radius).max((low + high) * 0.5);
-        let ends = [middle + axis * low, middle + axis * high];
-        let centre = (ends[0] + ends[1]) * 0.5;
-        let part = &mut self.parts[n];
-        part.radius = radius;
-        part.ends = ends.map(|end| end - centre);
-        part.offset = Rigid::new(figure.stands[bone].turn, start - centre);
+        ([middle + axis * low, middle + axis * high], radius)
     }
 
     /// Whether another part hangs on a bone.
@@ -390,7 +396,7 @@ pub(crate) fn points(figure: &Figure) -> Vec<Vec<Vec3>> {
 }
 
 /// The direction in which points reach the farthest from their middle.
-fn longest(points: &[Vec3]) -> Option<Vec3> {
+pub(crate) fn longest(points: &[Vec3]) -> Option<Vec3> {
     if points.len() < 2 {
         return None;
     }

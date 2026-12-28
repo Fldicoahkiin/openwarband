@@ -300,5 +300,5 @@ fn block(low: Vec3, high: Vec3) -> Vec<Vec3> {
 
 /// What a blow tells: which way it pushes, and how many metres.
 fn blow(way: Vec3, push: f32, number: u64) -> Told {
-    Told { x: way.x, y: way.y, push, height: 1.2, blow: Some(number) }
+    Told { dx: way.x, dy: way.y, push, height: 1.2, blow: Some(number), ..Told::default() }
 }

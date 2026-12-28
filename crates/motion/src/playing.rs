@@ -16,10 +16,12 @@ const GOES: f32 = 0.2;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Told {
     /// Where a push goes, over the ground.
-    pub x: f32,
-    pub y: f32,
+    pub dx: f32,
+    pub dy: f32,
     /// How many metres it pushes.
     pub push: f32,
+    /// How many metres higher it lifts a loose body than that is. With none, the push decides it.
+    pub lift: f32,
     /// How high above the feet it arrives.
     pub height: f32,
     /// Which blow it is. The same one is only felt once.
@@ -28,15 +30,17 @@ pub struct Told {
 
 /// Metres that a push may go. What is thrown farther would leave every place.
 const MOST_PUSH: f32 = 1000.0;
+const MOST_LIFT: f32 = 1000.0;
 
 impl Told {
     /// The same with nothing in the place of what is no number.
     pub(crate) fn sound(self) -> Self {
         let number = |v: f32| if v.is_finite() { v } else { 0.0 };
         Self {
-            x: number(self.x),
-            y: number(self.y),
+            dx: number(self.dx),
+            dy: number(self.dy),
             push: number(self.push).clamp(-MOST_PUSH, MOST_PUSH),
+            lift: number(self.lift).clamp(0.0, MOST_LIFT),
             height: number(self.height),
             blow: self.blow,
         }
@@ -44,7 +48,7 @@ impl Told {
 
     /// The direction over the ground, if there is one.
     pub fn way(&self) -> Option<Vec3> {
-        Vec3::new(self.x, self.y, 0.0).try_normalize()
+        Vec3::new(self.dx, self.dy, 0.0).try_normalize()
     }
 }
 

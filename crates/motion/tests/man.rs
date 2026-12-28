@@ -75,7 +75,7 @@ impl Field {
 }
 
 fn blow(way: Vec3, push: f32, number: u64) -> Told {
-    Told { x: way.x, y: way.y, push, height: 1.3, blow: Some(number) }
+    Told { dx: way.x, dy: way.y, push, height: 1.3, blow: Some(number), ..Told::default() }
 }
 
 /// Things that he may be doing when a blow arrives.
@@ -87,13 +87,13 @@ fn begin(field: &mut Field, doing: &str, moment: f32) {
     match doing {
         "walk" => _ = field.change().set("speed", 1.4),
         "run" => _ = field.change().set("speed", 4.2),
-        "strike" => field.change().send("attack", Told::default()),
+        "strike" => _ = field.change().send("attack", Told::default()),
         "strike on the way" => {
             field.change().set("speed", 1.4);
             field.go(1.0);
             field.change().send("attack", Told::default());
         }
-        "stagger" => field.change().send("struck", blow(Vec3::NEG_X, 1.0, 900)),
+        "stagger" => _ = field.change().send("struck", blow(Vec3::NEG_X, 1.0, 900)),
         "get up" => {
             field.change().send("struck", blow(Vec3::NEG_Y, 6.0, 901));
             let up = (0..600).any(|_| {

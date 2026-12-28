@@ -3,6 +3,7 @@
 use crate::{
     Error, Movement, Physique, Result, Rigid,
     movement::{About, abouts},
+    touch::Skins,
 };
 use glam::{Affine3A, Vec3};
 use std::{collections::HashMap, path::Path, sync::OnceLock};
@@ -95,6 +96,7 @@ pub struct Figure {
     pub notes: Vec<Words>,
     physique: OnceLock<Physique>,
     soles: OnceLock<Vec<Sole>>,
+    skins: OnceLock<Skins>,
     by_name: HashMap<String, usize>,
     movement_by_name: HashMap<String, usize>,
 }
@@ -259,6 +261,7 @@ impl Figure {
             notes: vec![],
             physique: OnceLock::new(),
             soles: OnceLock::new(),
+            skins: OnceLock::new(),
             by_name,
             movement_by_name: HashMap::new(),
         };
@@ -285,6 +288,11 @@ impl Figure {
     /// What it is made of when physics moves it. Worked out when it is first needed.
     pub fn physique(&self) -> &Physique {
         self.physique.get_or_init(|| Physique::new(self))
+    }
+
+    /// What of it can be hit and can hit. Worked out when it is first needed.
+    pub(crate) fn skins(&self) -> &Skins {
+        self.skins.get_or_init(|| Skins::new(self))
     }
 
     /// The sole of each leg's foot, from the mesh. Worked out when it is first needed.

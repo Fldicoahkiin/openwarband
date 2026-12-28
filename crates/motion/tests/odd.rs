@@ -181,7 +181,7 @@ fn live(figure: Arc<Figure>, random: &mut Random) -> Result<(), String> {
         let person = world.person_mut(id).unwrap();
         person.set("speed", random.of(&[0.0, 1.4, 7.0]));
         let push = random.of(&[0.0, 3.0, 10.0, 1e30, f32::NAN]);
-        let told = Told { x: 0.4, y: 1.0, push, height: 1.2, blow: None };
+        let told = Told { dx: 0.4, dy: 1.0, push, height: 1.2, ..Told::default() };
         person.send(event, told);
         for _ in 0..12 + random.below(20) {
             world.step();
@@ -221,7 +221,7 @@ fn legs_that_a_movement_draws_in_and_stumps_have_places() {
     let id = world.add(Person::new(figure, graph, Vec3::ZERO, 0.0));
     for step in 0..240 {
         if step == 90 {
-            let told = Told { x: 1.0, push: 3.0, ..Told::default() };
+            let told = Told { dx: 1.0, push: 3.0, ..Told::default() };
             world.person_mut(id).unwrap().send("struck", told);
         }
         world.step();
@@ -383,7 +383,7 @@ fn bodies_that_lack_something_walk_and_fall_like_others() {
             }
         }
         let walked = world.person(id).unwrap().root.at.y - begins;
-        let told = Told { x: 0.5, y: 1.0, push: 8.0, height: 1.0, blow: None };
+        let told = Told { dx: 0.5, dy: 1.0, push: 8.0, height: 1.0, ..Told::default() };
         world.person_mut(id).unwrap().set("speed", 0.0);
         world.person_mut(id).unwrap().send("struck", told);
         let (mut apart, mut deep, mut rests, mut steps) = (0.0f32, 0.0f32, 0.0f32, 0);

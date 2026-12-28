@@ -5,6 +5,7 @@ use crate::{
     person::Loosen,
     physique::Physique,
     rigid::{between, spin_of},
+    touch::{Hit, Target, TargetId, Whom},
 };
 use glam::{Quat, Vec3};
 use rapier3d::{
@@ -101,9 +102,13 @@ impl Body {
     }
 }
 
-struct Someone {
-    person: Person,
+pub(crate) struct Someone {
+    pub person: Person,
     body: Option<Body>,
+    /// Whether he has gone on in this step, and has not been stopped.
+    pub goes: bool,
+    /// The last of his blows that has hit somebody, and whom.
+    pub struck: (u64, Vec<Whom>),
 }
 
 /// What stands still.
@@ -204,15 +209,15 @@ impl Solids {
 }
 
 /// Between the vectors of the engine and those of the physics, which are the same numbers.
-fn to(v: Vec3) -> r::Vector {
+pub(crate) fn to(v: Vec3) -> r::Vector {
     r::Vector::from_array(v.to_array())
 }
 
-fn from(v: r::Vector) -> Vec3 {
+pub(crate) fn from(v: r::Vector) -> Vec3 {
     Vec3::from_array(v.to_array())
 }
 
-fn pose(place: Rigid) -> r::Pose {
+pub(crate) fn pose(place: Rigid) -> r::Pose {
     r::Pose::from_parts(to(place.at), r::Rotation::from_array(place.turn.to_array()))
 }
 
@@ -222,7 +227,9 @@ fn place(body: &r::RigidBody) -> Rigid {
 }
 
 pub struct World {
-    people: BTreeMap<PersonId, Someone>,
+    pub(crate) people: BTreeMap<PersonId, Someone>,
+    pub(crate) targets: BTreeMap<TargetId, Target>,
+    pub(crate) hits: Vec<Hit>,
     solids: Solids,
     physics: r::PhysicsWorld,
     groups: [u32; GROUPS as usize],
@@ -250,6 +257,8 @@ impl World {
         settings.normalized_max_corrective_velocity = 20.0;
         Self {
             people: BTreeMap::new(),
+            targets: BTreeMap::new(),
+            hits: vec![],
             solids: Solids::default(),
             physics,
             groups: [0; GROUPS as usize],
@@ -257,7 +266,7 @@ impl World {
         }
     }
 
-    fn id(&mut self) -> u32 {
+    pub(crate) fn id(&mut self) -> u32 {
         self.next += 1;
         self.next
     }
@@ -294,7 +303,7 @@ impl World {
 
     pub fn add(&mut self, person: Person) -> PersonId {
         let id = PersonId(self.id());
-        self.people.insert(id, Someone { person, body: None });
+        self.people.insert(id, Someone { person, body: None, goes: false, struck: (0, vec![]) });
         id
     }
 
@@ -342,6 +351,7 @@ impl World {
         for someone in people.values_mut() {
             let waits = someone.person.wait();
             self.stop(someone, waits);
+            someone.goes = !waits;
             if waits {
                 continue;
             }
@@ -364,6 +374,7 @@ impl World {
             self.simulate(&mut people);
         }
         self.people = people;
+        self.strike();
     }
 
     /// Stops the body of someone in the air, or lets it go on as fast as it was.

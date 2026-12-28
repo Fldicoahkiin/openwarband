@@ -130,6 +130,13 @@ pub const GOOD: &str = r#"return {
 /// What is changed in it, and what the message has to say.
 pub const MISTAKES: &[(&str, &str, &str)] = &[
     (
+        "at = \"file\"",
+        "at = \"file\", with = { \"arm.R\", \"arm\" }",
+        "the model has no bone `arm`\n    Did you mean `arm.R`?",
+    ),
+    ("at = \"file\"", "with = \"arm.R\"", "`with` does nothing without `at`"),
+    ("\tgo = {", "\tturns = \"fast\", go = {", "`turns` is \"fast\", not a number"),
+    (
         "play = \"walk\"",
         "play = \"wlak\"",
         "test.lua:9: the model has no movement `wlak`\n    Did you mean `walk`?",

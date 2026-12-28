@@ -3,13 +3,11 @@
 use crate::{Result, block, blow, usage};
 use glam::{Quat, Vec3};
 use std::{f32::consts::PI, sync::Arc};
-use wse3_motion::{Figure, Graph, Person, PersonId, STEP, Told, World};
+use wse3_motion::{Figure, Graph, Person, PersonId, STEP, Told, Whom, World};
 use wse3_words::say;
 
-/// Metres from the middle of one man to that of another at which a blow arrives, and how far to the side
-/// of where he looks, in radians.
-const REACH: f32 = 2.1;
-const ASIDE: f32 = 0.45;
+/// Metres from the middle of one man to that of another at which he strikes.
+const REACH: f32 = 2.0;
 /// How many metres the blows of the one man push, one after the other. Up to 1 the other one takes a
 /// step, up to 5 he slides, and beyond that he flies.
 const PUSHES: [f32; 6] = [0.7, 8.0, 3.0, 0.8, 9.0, 7.0];
@@ -45,7 +43,6 @@ enum Plot {
     Crowd {
         strikes: usize,
         last: f32,
-        struck: Vec<(u64, PersonId)>,
     },
 }
 
@@ -125,7 +122,7 @@ impl Story {
     }
 
     pub fn crowd(figure: &Arc<Figure>, graph: &Arc<Graph>, count: usize) -> Self {
-        let plot = Plot::Crowd { strikes: 0, last: 0.0, struck: vec![] };
+        let plot = Plot::Crowd { strikes: 0, last: 0.0 };
         let mut story = Self::new(plot, wall(8.0), 14.0);
         let mut add = |at: Vec3, yaw: f32| {
             let person = Person::new(figure.clone(), graph.clone(), at, yaw);
@@ -166,13 +163,13 @@ impl Story {
                     let Some(person) = self.world.person_mut(self.people[0]) else { continue };
                     match &entry.what {
                         What::Set(name, value) => _ = person.set(name, *value),
-                        What::Send(event, told) => person.send(event, *told),
+                        What::Send(event, told) => _ = person.send(event, *told),
                     }
                 }
             }
-            Plot::Crowd { strikes, last, struck } => {
+            Plot::Crowd { strikes, last } => {
                 come(&mut self.world, &self.people);
-                fight(&mut self.world, &self.people, self.time, strikes, last, struck);
+                fight(&mut self.world, &self.people, self.time, strikes, last);
             }
         }
         self.world.step();
@@ -248,56 +245,33 @@ fn come(world: &mut World, people: &[PersonId]) {
     }
 }
 
-/// The first man turns to whoever is closest and strikes. A blow counts while his movement says so, and
-/// for each of the others once.
-fn fight(
-    world: &mut World,
-    people: &[PersonId],
-    time: f32,
-    strikes: &mut usize,
-    last: &mut f32,
-    struck: &mut Vec<(u64, PersonId)>,
-) {
+/// The first man turns to whoever is closest and strikes. Whom his blows hit, the engine says.
+fn fight(world: &mut World, people: &[PersonId], time: f32, strikes: &mut usize, last: &mut f32) {
     let up = |person: &Person| matches!(person.base_state(), "stand" | "walk");
-    let Some(man) = world.person(people[0]) else { return };
-    let (at, yaw, blows, ready) = (man.root.at, man.root.yaw(), man.blow(), man.can("attack"));
-    let mut near: Option<(f32, f32)> = None;
-    let mut hit = None;
-    for id in &people[1..] {
-        let Some(other) = world.person(*id).filter(|person| up(person)) else { continue };
-        let way = other.root.at - at;
-        let (far, angle) = (way.length(), (-way.x).atan2(way.y));
-        if near.is_none_or(|(least, _)| far < least) {
-            near = Some((far, angle));
-        }
-        let aside = wse3_motion::wrap(angle - yaw).abs();
-        if let Some(blow) = blows
-            && far < REACH
-            && aside < ASIDE
-            && struck.iter().all(|(number, _)| *number != blow.number)
-        {
-            hit = Some((blow.number, *id, way / far));
-        }
-    }
-    if let Some((number, id, way)) = hit {
+    for hit in world.take_hits() {
+        let (Whom::Person(id), Some(man)) = (hit.whom, world.person(hit.who)) else { continue };
+        let at = man.root.at;
         let push = PUSHES[strikes.saturating_sub(1) % PUSHES.len()];
         let stop = STOPS[usize::from(push > 5.0)];
-        struck.push((number, id));
-        if let Some(other) = world.person_mut(id) {
-            other.send("struck", blow(way, push, number));
+        if let Some(other) = world.person_mut(id).filter(|person| up(person)) {
+            other.send("struck", blow(other.root.at - at, push, hit.blow));
             other.hold(stop);
         }
-        if let Some(man) = world.person_mut(people[0]) {
+        if let Some(man) = world.person_mut(hit.who) {
             man.hold(stop);
         }
     }
-    let Some(man) = world.person_mut(people[0]) else { return };
-    if let Some((far, angle)) = near {
-        man.facing = Some(angle);
-        let aside = wse3_motion::wrap(angle - man.root.yaw()).abs();
-        if ready && far < REACH - 0.1 && aside < 0.3 && time - *last > 1.15 {
-            man.send("attack", Told::default());
-            (*strikes, *last) = (*strikes + 1, time);
-        }
+    let Some(man) = world.person(people[0]) else { return };
+    let at = man.root.at;
+    let ways = people[1..].iter().filter_map(|id| world.person(*id).filter(|person| up(person)));
+    let ways = ways.map(|person| person.root.at - at);
+    let near = ways.min_by(|a, b| a.length().total_cmp(&b.length()));
+    let (Some(way), Some(man)) = (near, world.person_mut(people[0])) else { return };
+    let angle = (-way.x).atan2(way.y);
+    man.facing = Some(angle);
+    let aside = wse3_motion::wrap(angle - man.root.yaw()).abs();
+    if man.can("attack") && way.length() < REACH && aside < 0.3 && time - *last > 1.15 {
+        man.send("attack", Told::default());
+        (*strikes, *last) = (*strikes + 1, time);
     }
 }

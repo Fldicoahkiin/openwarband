@@ -21,6 +21,10 @@ const MOST_TAKES: usize = 100;
 const MOST_LAYERS: usize = 16;
 /// Movements that one state mixes, and points of one curve.
 const MOST_POINTS: usize = 100;
+/// Bones that one state strikes with.
+const MOST_WITH: usize = 32;
+/// Radians a second at which a figure turns whose graph does not say it.
+const TURNS: f32 = 9.0;
 
 /// A value that the game sets.
 #[derive(Clone, Debug, PartialEq)]
@@ -126,6 +130,9 @@ pub struct State {
     /// Feet that stand keep their place, on whatever ground there is.
     pub ground: bool,
     pub at: Option<At>,
+    /// The bones that a blow strikes with. Empty for the weapon, or the hands and feet of somebody who
+    /// has none.
+    pub with: Vec<usize>,
     /// Seconds after which the next state of the same layer may begin.
     pub next_from: Option<Amount>,
     pub layer: Option<usize>,
@@ -179,6 +186,8 @@ pub struct Graph {
     pub start: usize,
     /// The value that says how fast the figure goes, if a state walks.
     pub speed: Option<usize>,
+    /// Radians a second at which it turns at most.
+    pub turns: Amount,
     by_name: HashMap<String, usize>,
 }
 
@@ -189,6 +198,18 @@ impl Graph {
 
     pub fn take(&self, name: &str) -> Option<usize> {
         self.takes.iter().position(|take| take.name == name)
+    }
+
+    pub fn layer(&self, name: &str) -> Option<usize> {
+        self.layers.iter().position(|layer| layer.name == name)
+    }
+
+    /// The events that its rules wait for, in the order of the alphabet.
+    pub fn events(&self) -> Vec<&str> {
+        let mut events: Vec<&str> = self.rules.iter().filter_map(|r| r.on.as_deref()).collect();
+        events.sort_unstable();
+        events.dedup();
+        events
     }
 
     /// The model that a graph is made for, as its file names it.
@@ -419,7 +440,7 @@ impl Checker<'_> {
     }
 
     fn graph(&mut self, table: &Table) -> Checked<Graph> {
-        let known = ["model", "takes", "start", "states", "go", "layers"];
+        let known = ["model", "takes", "turns", "start", "states", "go", "layers"];
         self.names(table, &say!("a graph", "动画图"), &known);
         if let Some(value) = table.listed.first() {
             let hint = say!("Every part of a graph has a name.", "动画图的每一部分都有名字。");
@@ -435,6 +456,10 @@ impl Checker<'_> {
                 }
             }
         }
+        let turns = match table.get("turns") {
+            Some(value) => self.amount(value, "turns", 0.0, 1000.0).unwrap_or(Amount::Fixed(TURNS)),
+            None => Amount::Fixed(TURNS),
+        };
         let layers = match table.get("layers") {
             Some(value) => self.layers(value)?,
             None => vec![],
@@ -502,6 +527,7 @@ impl Checker<'_> {
             layers,
             start,
             speed,
+            turns,
             by_name: std::mem::take(&mut self.states),
         })
     }
@@ -557,6 +583,7 @@ impl Checker<'_> {
                 "in_step",
                 "feet",
                 "at",
+                "with",
                 "next_from",
                 "layer",
                 "push",
@@ -632,6 +659,21 @@ impl Checker<'_> {
             None => None,
             Some(value) => Some(self.times(value)?),
         };
+        let with = match table.get("with") {
+            None => vec![],
+            Some(value) => {
+                if at.is_none() {
+                    let hint = say!(
+                        "`at = {{ 0.3, 0.5 }}` says from when until when a blow counts.",
+                        "`at = {{ 0.3, 0.5 }}` 写明从什么时候到什么时候算打中。"
+                    );
+                    let what =
+                        say!("`with` does nothing without `at`", "没有 `at`，`with` 不起作用");
+                    self.note(Problem::new(value.line, what).hint(hint));
+                }
+                self.striking(value)?
+            }
+        };
         let next_from = match table.get("next_from") {
             Some(value) => Some(self.amount(value, "next_from", 0.0, 1e4)?),
             None => None,
@@ -669,6 +711,7 @@ impl Checker<'_> {
             in_step: self.truth(table, "in_step")?,
             ground: ground.unwrap_or(loose.is_none()),
             at,
+            with,
             next_from,
             layer,
             push: self.truth(table, "push")?,
@@ -676,6 +719,27 @@ impl Checker<'_> {
             rate,
             line,
         })
+    }
+
+    /// The bones that a blow strikes with: one name, or several.
+    fn striking(&mut self, value: &Value) -> Checked<Vec<usize>> {
+        let Kind::Table(table) = &value.kind else {
+            let name = self.text(value, "with")?;
+            return Ok(vec![self.bone(value.line, name)?]);
+        };
+        self.names(table, &Words::same("`with`"), &[]);
+        self.few(
+            value.line,
+            say!("bones in `with`", "用来打的骨头"),
+            table.listed.len(),
+            MOST_WITH,
+        )?;
+        let mut bones = vec![];
+        for entry in &table.listed {
+            let name = self.text(entry, "with")?;
+            bones.push(self.bone(entry.line, name)?);
+        }
+        Ok(bones)
     }
 
     fn times(&mut self, value: &Value) -> Checked<At> {

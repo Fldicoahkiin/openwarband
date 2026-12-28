@@ -25,8 +25,7 @@ const SHORTEST: f32 = 0.15;
 const LONGEST: f32 = 2.0;
 /// Metres per second and second at which a figure is brought to the speed of its next movement.
 const BRAKE: f32 = 18.0;
-/// Radians that a figure turns in a second to face where it should, and how fast that may change.
-const TURNS: f32 = 9.0;
+/// How fast the turning of a figure may change that faces another way, in radians for each second.
 const TURN_HASTE: f32 = 40.0;
 /// Metres a second from which on the height goes with the slope and not with the feet, for a figure of
 /// 1.8 m, and how closely the root follows it.
@@ -70,6 +69,20 @@ pub struct Blow {
     pub number: u64,
     /// Which of the graph's states strikes it.
     pub state: usize,
+}
+
+/// What a body or a layer of it does at this moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Doing<'a> {
+    pub state: &'a str,
+    /// Seconds since that began.
+    pub time: f32,
+    /// Whether its movement is over.
+    pub done: bool,
+    /// Whether a blow counts at this moment.
+    pub strikes: bool,
+    /// Whether physics moves the body: it flies, rolls or lies there.
+    pub loose: bool,
 }
 
 struct Waiting {
@@ -123,6 +136,7 @@ pub struct Person {
     held: u32,
     /// Whether the graph has changed since the last step.
     renewed: bool,
+    jumped: bool,
     /// Radians a second.
     turning: f32,
     /// How fast a walk goes round, compared with its movements.
@@ -192,8 +206,9 @@ impl Facts for Now<'_> {
             Fact::Alive => truth(self.person.alive),
             Fact::Push => self.told.push,
             Fact::Height => self.told.height,
-            Fact::X => self.told.x,
-            Fact::Y => self.told.y,
+            Fact::Lift => self.told.lift,
+            Fact::Dx => self.told.dx,
+            Fact::Dy => self.told.dy,
         }
     }
 }
@@ -210,6 +225,11 @@ struct Begun {
 impl Person {
     pub fn new(figure: Arc<Figure>, graph: Arc<Graph>, at: Vec3, yaw: f32) -> Self {
         let takes: Vec<f32> = graph.takes.iter().map(|take| take.start).collect();
+        Self::placed(figure, graph, at, yaw, &takes)
+    }
+
+    fn placed(figure: Arc<Figure>, graph: Arc<Graph>, at: Vec3, yaw: f32, takes: &[f32]) -> Self {
+        let takes = takes.to_vec();
         let at = if at.is_finite() { at } else { Vec3::ZERO };
         let mut person = Self {
             left: vec![Leftover::default(); figure.bones.len()],
@@ -227,6 +247,7 @@ impl Person {
             sway: Fade::default(),
             held: 0,
             renewed: false,
+            jumped: false,
             turning: 0.0,
             pace: 1.0,
             target: vec![],
@@ -304,12 +325,12 @@ impl Person {
     }
 
     /// Tells that something has happened. The graph decides what follows from it, in the next step.
-    /// A blow that has been told before is not felt again.
-    pub fn send(&mut self, event: &str, told: Told) {
+    /// A blow that has been told before is not felt again, and the answer is false.
+    pub fn send(&mut self, event: &str, told: Told) -> bool {
         let told = told.sound();
         if let Some(blow) = told.blow {
             if self.blows.contains(&blow) {
-                return;
+                return false;
             }
             if self.blows.len() == MOST_BLOWS {
                 self.blows.remove(0);
@@ -319,6 +340,24 @@ impl Person {
         if self.waiting.len() < MOST_EVENTS {
             self.waiting.push(Waiting { event: event.to_owned(), told, since: 0.0 });
         }
+        true
+    }
+
+    /// Begins anew somewhere else, as if somebody new had been put there: in the first state, at rest,
+    /// with whole time before him. The values that were set stay, and so does [`Self::alive`].
+    pub fn begin_anew(&mut self, at: Vec3, yaw: f32) {
+        let mut anew = Self::placed(self.figure.clone(), self.graph.clone(), at, yaw, &self.goals);
+        anew.alive = self.alive;
+        anew.blows = std::mem::take(&mut self.blows);
+        anew.begun = self.begun + 1;
+        anew.base.number = anew.begun;
+        anew.jumped = true;
+        *self = anew;
+    }
+
+    /// Whether he has begun somewhere else since the last call, and has not gone there.
+    pub fn jumped(&mut self) -> bool {
+        std::mem::take(&mut self.jumped)
     }
 
     /// Stops everything about this person for some seconds, a whole number of steps: movements, the way
@@ -365,6 +404,22 @@ impl Person {
 
     pub(crate) fn base_index(&self) -> usize {
         self.base.state
+    }
+
+    /// What the whole body does, or what one layer does if it does something.
+    pub fn doing(&self, layer: Option<usize>) -> Option<Doing<'_>> {
+        let playing = match layer {
+            Some(layer) => self.layers.get(layer)?.as_ref()?,
+            None => &self.base,
+        };
+        let state = &self.graph.states[playing.state];
+        Some(Doing {
+            state: &state.name,
+            time: playing.time,
+            done: self.is_done(playing),
+            strikes: playing.counts(&self.graph, &self.figure, &self.takes),
+            loose: self.loose && layer.is_none(),
+        })
     }
 
     /// Seconds since [`Self::state`] began.
@@ -508,7 +563,7 @@ impl Person {
             }
         }
         if of.loose.is_some() {
-            let push = told.way().map(|way| throw(way, told.push));
+            let push = throw(&told);
             let height = told.height;
             self.ask = match (self.loose, push) {
                 (true, Some(push)) => Some(Loosen::Push { push, height }),
@@ -905,7 +960,10 @@ impl Person {
     fn turn_to_face(&mut self) {
         let off = self.facing.map_or(0.0, |facing| wrap(facing - self.root.yaw()));
         // As fast as it can still be stopped in time.
-        let most = (2.0 * TURN_HASTE * 0.8 * off.abs()).sqrt().min(TURNS).min(off.abs() / STEP);
+        let most = (2.0 * TURN_HASTE * 0.8 * off.abs())
+            .sqrt()
+            .min(self.graph.turns.at(&self.takes))
+            .min(off.abs() / STEP);
         let change = most.copysign(off) - self.turning;
         self.turning += change.clamp(-TURN_HASTE * STEP, TURN_HASTE * STEP);
         self.root.turn = (Quat::from_rotation_z(self.turning * STEP) * self.root.turn).normalize();
@@ -1182,11 +1240,22 @@ fn back(now: Rigid, next: Rigid) -> Rigid {
     Rigid::new(turn.normalize(), now.at * 2.0 - next.at)
 }
 
-/// The speed that throws someone as far as a push says, on level ground.
-fn throw(way: Vec3, push: f32) -> Vec3 {
-    /// How much of the speed along the ground goes upwards as well.
+/// The speed that throws someone as far as a push says, on level ground, and as high as its lift says.
+fn throw(told: &Told) -> Option<Vec3> {
+    /// How much of the speed along the ground goes upwards as well, if no lift says it.
     const RISE: f32 = 0.5;
-    // A body with the speed `v` ahead is in the air for `2 v rise / g`.
-    let speed = (push.max(0.0) * 9.81 / (2.0 * RISE)).sqrt();
-    way * speed + Vec3::Z * speed * RISE
+    /// The least lift for each metre of a push, so that nobody has to be faster than an arrow.
+    const FLAT: f32 = 0.03;
+    let way = told.way().filter(|_| told.lift <= 0.0 || told.push > 0.0);
+    let Some(way) = way else {
+        return (told.lift > 0.0).then(|| Vec3::Z * (2.0 * GRAVITY * told.lift).sqrt());
+    };
+    let push = told.push.max(0.0);
+    if told.lift <= 0.0 {
+        // A body with the speed `v` ahead is in the air for `2 v rise / g`.
+        let speed = (push * GRAVITY / (2.0 * RISE)).sqrt();
+        return Some(way * speed + Vec3::Z * speed * RISE);
+    }
+    let up = (2.0 * GRAVITY * told.lift.max(push * FLAT)).sqrt();
+    Some(way * (push * GRAVITY / (2.0 * up)) + Vec3::Z * up)
 }

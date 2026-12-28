@@ -115,7 +115,7 @@ fn other_skeletons_change_movements_without_a_jump() {
             let id =
                 world.add(Person::new(figure.clone(), thrown.clone(), Vec3::ZERO, turn as f32));
             (0..10).for_each(|_| world.step());
-            let told = Told { x: 0.3, y: 1.0, push: 6.0, height: 1.0, blow: None };
+            let told = Told { dx: 0.3, dy: 1.0, push: 6.0, height: 1.0, ..Told::default() };
             world.person_mut(id).unwrap().send("struck", told);
             (0..300).for_each(|_| world.step());
             let person = world.person(id).unwrap();

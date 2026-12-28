@@ -118,7 +118,14 @@ fn throw(
     (0..n % 40).for_each(|_| world.step());
     world.person_mut(id).unwrap().send(
         "struck",
-        Told { x: way.x, y: way.y, push: 10.0, height: random.within(0.4, 1.7), blow: Some(1) },
+        Told {
+            dx: way.x,
+            dy: way.y,
+            push: 10.0,
+            height: random.within(0.4, 1.7),
+            blow: Some(1),
+            ..Told::default()
+        },
     );
     let mut out = Thrown {
         deepest: 0.0,

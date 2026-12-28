@@ -17,27 +17,29 @@ pub enum Fact {
     AtRest,
     Alive,
     Push,
+    Lift,
     Height,
-    X,
-    Y,
+    Dx,
+    Dy,
 }
 
 /// Every fact by its name, and whether it is true or false instead of a number.
-pub const FACTS: [(&str, Fact, bool); 8] = [
+pub const FACTS: [(&str, Fact, bool); 9] = [
     ("time", Fact::Time, false),
     ("done", Fact::Done, true),
     ("at_rest", Fact::AtRest, false),
     ("alive", Fact::Alive, true),
     ("push", Fact::Push, false),
+    ("lift", Fact::Lift, false),
     ("height", Fact::Height, false),
-    ("x", Fact::X, false),
-    ("y", Fact::Y, false),
+    ("dx", Fact::Dx, false),
+    ("dy", Fact::Dy, false),
 ];
 
 impl Fact {
     /// Whether it is something about the event that a rule waits for.
     pub fn is_told(self) -> bool {
-        matches!(self, Self::Push | Self::Height | Self::X | Self::Y)
+        matches!(self, Self::Push | Self::Lift | Self::Height | Self::Dx | Self::Dy)
     }
 }
 
