@@ -71,6 +71,17 @@ fn direction(m: Affine, d: vec3f) -> vec3f {
 // Where a normal points after a transform. What stretches a surface tilts its normal the other way,
 // so this takes the cofactors, which also keep it on its side of a mirrored surface.
 fn upright(m: Affine, normal: vec3f) -> vec3f {
+    let sizes = vec3f(
+        dot(m.x.xyz, m.x.xyz),
+        dot(m.y.xyz, m.y.xyz),
+        dot(m.z.xyz, m.z.xyz),
+    );
+    let skew = abs(vec3f(dot(m.x.xyz, m.y.xyz), dot(m.y.xyz, m.z.xyz), dot(m.z.xyz, m.x.xyz)));
+    let stretch = max(sizes.x, max(sizes.y, sizes.z)) - min(sizes.x, min(sizes.y, sizes.z));
+    if skew.x + skew.y + skew.z + stretch < 0.001 * sizes.x {
+        // Turned, and as large along every axis, as nearly everything is.
+        return direction(m, normal);
+    }
     let x = cross(m.y.xyz, m.z.xyz);
     let y = cross(m.z.xyz, m.x.xyz);
     let z = cross(m.x.xyz, m.y.xyz);
