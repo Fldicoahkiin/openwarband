@@ -259,7 +259,7 @@ What differs in the picture:
 |---|---|---|
 | All under the open sky | The original glows around the sky, and whitens towards the horizon | It has bloom, and this renderer has none |
 | | Grass and earth change places at other spots. The original's have harder edges and more contrast | The pattern is a guess |
-| `scn_village_1` | Bushes stand elsewhere and are fewer on the slope | Grass is sown by our own dice |
+| `scn_village_1` | Bushes stand elsewhere, and there is less tall grass on the slope | Grass is sown by our own dice |
 | | Shadows of trees reach a little further to one side | The original's lie 20 cm off, away from what throws them |
 | `scn_quick_battle_scene_1` | Grass grows on the open ground in front, where the original has none | Same dice |
 | | Small trees by the fence are as bright below as above. The original's are darker below | Leaves receive no shadow here |

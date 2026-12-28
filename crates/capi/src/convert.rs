@@ -453,6 +453,7 @@ pub(crate) fn material(data: &wse3_material_data) -> Result<Material, Failure> {
             surfaces: cover.surfaces.map(surface),
         }),
         receives_shadow: data.ignores_shadows == 0,
+        margin: 0.0,
         metal: (data.metal_share != 0.0)
             .then_some(Metal { color: data.metal, share: data.metal_share }),
     })

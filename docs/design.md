@@ -356,6 +356,17 @@ after a cut.
 **Transparent draws** blend, add or multiply. They are sorted by the distance of their origins, or
 drawn as given. Blended ones that write depth cast shadows where they cover by at least half.
 
+A blended surface that writes depth, such as a card with blades of grass on it, is drawn in two parts.
+What covers at least half blends and writes depth, and the rest, its edges, only blends. Pixels below
+`margin` are left out, and clear ones always are. So the empty parts of a card hide neither the grass
+behind it nor dust and marks, and its edges stay soft.
+
+| Way | What comes of it |
+|---|---|
+| **In two parts** | Soft edges that hide nothing. Such surfaces are drawn twice: the grass of the village takes 0.6 to 0.9 ms more at 2160 x 1369 |
+| In one, without what is below a margin | Cheap. Pixels of an edge that can hardly be seen still write depth, and leave a line around it in the dust behind |
+| In one, with only what covers at least half | Cheap, and blades of grass have hard edges |
+
 Time per frame on a Radeon RX 6500 XT with a Ryzen 5 5600, 1280 x 720, release build, median of three
 runs of 400 frames. *Thread* is the calling thread inside `render`, *card* is
 the sum of the passes by timestamp queries.

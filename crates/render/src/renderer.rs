@@ -156,6 +156,8 @@ struct MaterialEntry {
     alpha: Alpha,
     two_sided: bool,
     writes_depth: bool,
+    /// Nothing of it is less than half covered.
+    solid: bool,
     casts_shadow: bool,
     constants: Buffer,
     bindings: Bindings,
@@ -168,6 +170,8 @@ struct ScenePipelines {
     opaque: [[Pipeline; 2]; 2],
     /// Blend, add and multiply, without and with depth, by culling.
     transparent: [[[Pipeline; 2]; 2]; 3],
+    /// What is less than half covered, of surfaces that blend and write depth.
+    thin: [Pipeline; 2],
     /// Depth for a light, of opaque and of masked surfaces.
     shadow: [Pipeline; 2],
     backdrop: [Pipeline; 2],
@@ -355,17 +359,18 @@ impl ScenePipelines {
             culled("plain", &[hdr], Depth::Write, Blend::Replace)?,
             culled("layered", &layers, Depth::Write, Blend::Replace)?,
         ];
+        let blended = [
+            culled("plain", &[hdr], Depth::Test, Blend::Over)?,
+            culled("thick", &[hdr], Depth::Write, Blend::Over)?,
+        ];
+        let thin = culled("thin", &[hdr], Depth::Test, Blend::Over)?;
         let mut over = |fragment, blend| {
             Ok::<_, Error>([
                 culled(fragment, &[hdr], Depth::Test, blend)?,
                 culled(fragment, &[hdr], Depth::Write, blend)?,
             ])
         };
-        let transparent = [
-            over("plain", Blend::Over)?,
-            over("mixed", Blend::Add)?,
-            over("mixed", Blend::Multiply)?,
-        ];
+        let transparent = [blended, over("mixed", Blend::Add)?, over("mixed", Blend::Multiply)?];
         let mut caster = |fragment| {
             device.create_pipeline(&PipelineDesc {
                 shader: &shadow,
@@ -397,6 +402,7 @@ impl ScenePipelines {
         Ok(Self {
             opaque,
             transparent,
+            thin,
             shadow,
             backdrop,
             sky_shrink: screen_pipeline(device, &sky, "shrink", hdr)?,
@@ -419,6 +425,12 @@ impl ScenePipelines {
             Alpha::Add => self.transparent[1][depth][culling],
             Alpha::Multiply => self.transparent[2][depth][culling],
         }
+    }
+
+    /// The second of two pipelines, for a surface whose edges hide nothing.
+    fn for_edges(&self, material: &MaterialEntry) -> Option<Pipeline> {
+        let split = material.alpha == Alpha::Blend && material.writes_depth && !material.solid;
+        split.then(|| self.thin[usize::from(material.two_sided)])
     }
 }
 
@@ -715,6 +727,8 @@ impl Renderer {
         let flag = |on: bool| if on { 1.0 } else { 0.0 };
         let cutoff = match material.alpha {
             Alpha::Mask(cutoff) => cutoff,
+            // Below the smallest step that a texture has.
+            Alpha::Blend => material.margin.max(1.0 / 512.0),
             _ => 0.0,
         };
         let blends = material.alpha == Alpha::Blend;
@@ -780,6 +794,7 @@ impl Renderer {
             alpha: material.alpha,
             two_sided: material.two_sided,
             writes_depth: material.writes_depth,
+            solid: cutoff >= 0.5,
             casts_shadow: material.casts_shadow
                 && (!material.alpha.transparent() || blends && material.writes_depth),
             constants,
@@ -1139,14 +1154,21 @@ impl Renderer {
     }
 
     /// Adds calls for the instances that `choose` gives a pipeline, in their order. Neighbours
-    /// with the same mesh and material become one call.
+    /// with the same mesh and material become one call, or two if `choose` gives another pipeline
+    /// that goes over them again.
     fn add_calls(
         &mut self,
         group: Bindings,
-        choose: impl Fn(&ScenePipelines, &Placed, &MaterialEntry) -> Option<Pipeline>,
+        choose: impl Fn(
+            &ScenePipelines,
+            &Placed,
+            &MaterialEntry,
+        ) -> Option<(Pipeline, Option<Pipeline>)>,
     ) -> Range<usize> {
         let first = self.steps.calls.len();
         let mut last = None;
+        // Where the calls of the last instance begin.
+        let mut latest = first;
         for (instance, placed) in (0..).zip(&self.placed) {
             // `arrange` found both.
             let (Some(mesh), Some(material)) =
@@ -1154,17 +1176,16 @@ impl Renderer {
             else {
                 continue;
             };
-            let Some(pipeline) = choose(&self.scene, placed, material) else { continue };
+            let Some((pipeline, again)) = choose(&self.scene, placed, material) else { continue };
             let at = self.order.len() as u32;
             self.order.push(instance);
-            if last == Some((placed.mesh, placed.material))
-                && let Some(call) = self.steps.calls.last_mut()
-            {
-                call.instances += 1;
+            if last == Some((placed.mesh, placed.material)) {
+                self.steps.calls[latest..].iter_mut().for_each(|call| call.instances += 1);
                 continue;
             }
             last = Some((placed.mesh, placed.material));
-            self.steps.calls.push(DrawCall {
+            latest = self.steps.calls.len();
+            let call = DrawCall {
                 pipeline,
                 bindings: [Some(group), Some(material.bindings)],
                 streams: [Some(mesh.vertices), Some(self.buffers.order)],
@@ -1173,7 +1194,9 @@ impl Renderer {
                 first_instance: at,
                 instances: 1,
                 arguments: None,
-            });
+            };
+            self.steps.calls.push(call);
+            self.steps.calls.extend(again.map(|pipeline| DrawCall { pipeline, ..call }));
         }
         first..self.steps.calls.len()
     }
@@ -1207,7 +1230,7 @@ impl Renderer {
             let draws = self.add_calls(group, |pipelines, placed, material| {
                 let masked = material.alpha != Alpha::Opaque;
                 let seen = placed.seen >> (layer + 1) & 1 != 0;
-                seen.then_some(pipelines.shadow[usize::from(masked)])
+                seen.then_some((pipelines.shadow[usize::from(masked)], None))
             });
             self.steps.steps.push(Step::Draw {
                 name,
@@ -1326,7 +1349,7 @@ impl Renderer {
         let opaque = if self.culling.is_empty() {
             self.add_calls(group, |pipelines, placed, material| {
                 let wanted = placed.seen & 1 != 0 && !material.alpha.transparent();
-                wanted.then(|| pipelines.for_material(material, layered))
+                wanted.then(|| (pipelines.for_material(material, layered), None))
             })
         } else {
             self.culling.upload(device)?;
@@ -1360,7 +1383,8 @@ impl Renderer {
         let end = self.steps.calls.len();
         let transparent = self.add_calls(group, |pipelines, placed, material| {
             let wanted = placed.seen & 1 != 0 && material.alpha.transparent();
-            wanted.then(|| pipelines.for_material(material, layered))
+            wanted
+                .then(|| (pipelines.for_material(material, layered), pipelines.for_edges(material)))
         });
         let (draws, rest) = match layered {
             true => (opaque.start..end, transparent),

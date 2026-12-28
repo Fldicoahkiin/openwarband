@@ -59,7 +59,8 @@ impl Bench {
         });
         let indices = Indices::U16(&[0, 1, 2, 0, 2, 3]);
         let data = MeshData { vertices: &vertices, indices, dynamic: false };
-        let material = Material { unlit: true, two_sided: true, alpha, ..Material::default() };
+        let (unlit, two_sided, writes_depth) = (true, true, true);
+        let material = Material { unlit, two_sided, writes_depth, alpha, ..Material::default() };
         Draw {
             mesh: self.renderer.create_mesh(&data).unwrap(),
             material: self.renderer.create_material(&material).unwrap(),
@@ -138,6 +139,7 @@ on_each_backend! {
     strokes_hide_behind_surfaces_and_fade_in_front_of_them
     marks_follow_a_step_and_end_where_the_ground_does
     marks_are_seen_from_within_and_not_from_below
+    what_is_less_than_half_there_hides_no_strokes
     marks_look_the_same_far_from_the_origin
     meshes_with_joints_are_no_surfaces
     thin_marks_do_not_flicker
@@ -296,6 +298,49 @@ fn marks_are_seen_from_within_and_not_from_below(api: Api) {
     }
     println!("floor and lower side of the table: {seen:?} pixels");
     assert!(seen.iter().all(|&count| count > 1000));
+}
+
+/// Dust and a mark on the ground behind a pane, such as a card with blades of grass on it.
+fn what_is_less_than_half_there_hides_no_strokes(api: Api) {
+    let mut bench = Bench::new(api);
+    let camera = look(Vec3::new(0.0, -4.0, 1.5), Vec3::ZERO);
+    let ground = Face(Vec3::new(-9.0, -9.0, 0.0), Vec3::X * 18.0, Vec3::Y * 18.0);
+    let ground = bench.face(ground, [90, 120, 60, 255], Alpha::Opaque);
+    let pane = Face(Vec3::new(-0.7, -1.0, 0.0), Vec3::X * 1.4, Vec3::Z * 1.2);
+    let dust = corners(
+        Face(Vec3::new(-2.0, 1.0, 0.0), Vec3::X * 4.0, Vec3::Z * 2.0),
+        [0.8, 0.7, 0.6, 0.5],
+    );
+    let mark = corners(
+        Face(Vec3::new(-2.0, -0.8, 0.1), Vec3::X * 4.0, Vec3::Y * 1.2),
+        [0.1, 0.1, 0.1, 0.9],
+    );
+    let strokes = [
+        Stroke { kind: StrokeKind::Mark { reach: 0.5 }, corners: &mark },
+        Stroke { kind: StrokeKind::Mix { soft: 0.1 }, corners: &dust },
+    ];
+    let bare = bench.picture(&frame(camera, &[ground]), &strokes);
+    let empty = bench.picture(&frame(camera, &[ground]), &[]);
+    // With nothing on it, it is as if there were no pane.
+    let clear = bench.face(pane, [40, 200, 40, 0], Alpha::Blend);
+    let seen = bench.picture(&frame(camera, &[ground, clear]), &strokes);
+    assert!(seen == bare, "a pane that is clear leaves a gap");
+    // Where it covers less than half, the strokes go over it, and where it covers more it hides them.
+    for (alpha, hides) in [(100, false), (160, true)] {
+        let pane = bench.face(pane, [40, 200, 40, alpha], Alpha::Blend);
+        let draws = [ground, pane];
+        let [with, without] =
+            [&strokes[..], &[]].map(|strokes| bench.picture(&frame(camera, &draws), strokes));
+        let changed = |a: &[[u8; 4]], b: &[[u8; 4]], n: usize| a[n] != b[n];
+        let pixels = 0..(SIZE * SIZE) as usize;
+        // Pixels with strokes that the pane covers.
+        let behind: Vec<_> =
+            pixels.filter(|&n| changed(&bare, &empty, n) && changed(&without, &empty, n)).collect();
+        let through = behind.iter().filter(|&&n| changed(&with, &without, n)).count();
+        println!("alpha {alpha}: {through} of {} pixels", behind.len());
+        assert!(behind.len() > 500);
+        assert_eq!(through, if hides { 0 } else { behind.len() });
+    }
 }
 
 fn meshes_with_joints_are_no_surfaces(api: Api) {

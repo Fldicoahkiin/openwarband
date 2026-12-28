@@ -360,7 +360,8 @@ struct Lit {
     alpha: f32,
 }
 
-fn shade(v: Varying) -> Lit {
+// Leaves out what has less alpha than the material asks for, and anything not from `low` to `high`.
+fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
     let from_textures = texels(v.uv);
     let texel = from_textures.color;
     let shine = textureSample(specular_map, surface_sampler, v.uv);
@@ -368,7 +369,7 @@ fn shade(v: Varying) -> Lit {
     let plane = normalize(cross(dpdx(v.world), dpdy(v.world)));
     let flat = select(plane, -plane, dot(plane, v.normal) < 0.0);
     let color = texel * v.color;
-    if color.a < material.options.x {
+    if color.a < max(material.options.x, low) || color.a >= high {
         discard;
     }
     if material.options.z == 0.0 {
@@ -425,14 +426,30 @@ fn shade(v: Varying) -> Lit {
     return Lit(direct, ambient, color.a);
 }
 
+fn shade(v: Varying) -> Lit {
+    return shade_part(v, 0.0, 1e9);
+}
+
 fn clearness(world: vec3f) -> f32 {
     return exp(-frame.fog.a * distance(world, frame.eye.xyz));
 }
 
-@fragment fn plain(v: Varying) -> @location(0) vec4f {
-    let lit = shade(v);
+fn through_fog(v: Varying, lit: Lit) -> vec4f {
     let color = mix(frame.fog.rgb, lit.direct + lit.ambient, clearness(v.world));
     return vec4f(color, lit.alpha);
+}
+
+@fragment fn plain(v: Varying) -> @location(0) vec4f {
+    return through_fog(v, shade(v));
+}
+
+// The two halves of a surface that blends: what hides things behind it, and what does not.
+@fragment fn thick(v: Varying) -> @location(0) vec4f {
+    return through_fog(v, shade_part(v, 0.5, 1e9));
+}
+
+@fragment fn thin(v: Varying) -> @location(0) vec4f {
+    return through_fog(v, shade_part(v, 0.0, 0.5));
 }
 
 @fragment fn layered(v: Varying) -> Layers {

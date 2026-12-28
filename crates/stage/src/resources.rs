@@ -266,6 +266,7 @@ impl<'a> Catalog<'a> {
                 (_, Some(cutoff)) => Alpha::Mask(cutoff / 256.0),
                 _ => Alpha::Opaque,
             },
+            margin: cutoff.map_or(0.0, |cutoff| cutoff / 256.0),
             unlit: source.flags & 2 != 0,
             color: [leaves[0], leaves[1], leaves[2], 1.0],
             // Leaves let light through. Their own shadow would turn a tree black.

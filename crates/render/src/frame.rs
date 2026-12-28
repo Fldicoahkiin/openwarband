@@ -98,7 +98,8 @@ pub enum Alpha {
     Opaque,
     /// Leaves out pixels with less alpha than this.
     Mask(f32),
-    /// Covers what is behind it by its alpha.
+    /// Covers what is behind it by its alpha. If it writes depth, only what covers at least half does:
+    /// something seen through the rest, such as dust behind the edge of a leaf, is not hidden.
     Blend,
     /// Adds its colour, scaled by alpha, to what is behind it. Mirrors nothing.
     Add,
@@ -135,6 +136,9 @@ pub struct Material {
     /// From 0 for a mirror to 1. The square of it is the width of the GGX distribution.
     pub roughness: f32,
     pub alpha: Alpha,
+    /// Leaves out pixels of a surface that blends if they have less alpha than this. Those with none
+    /// are always left out.
+    pub margin: f32,
     /// Shows its colour as it is, without light or shadow.
     pub unlit: bool,
     pub two_sided: bool,
@@ -192,6 +196,7 @@ impl Default for Material {
             reflectance_limit: 1.0,
             roughness: 0.8,
             alpha: Alpha::Opaque,
+            margin: 0.0,
             unlit: false,
             two_sided: false,
             writes_depth: false,
