@@ -191,7 +191,7 @@ fn strokes_hide_behind_surfaces_and_fade_in_front_of_them(api: Api) {
         let strokes = [Stroke { kind: StrokeKind::Mix { soft }, corners: &white }];
         let picture = bench.picture(&frame(camera, &draws), &strokes);
         let row = (SIZE * SIZE / 2) as usize;
-        for pixel in row..row + SIZE as usize {
+        for (pixel, got) in picture.iter().enumerate().skip(row).take(SIZE as usize) {
             let way = ray(&camera, pixel);
             let Some(distance) = slanted.meet(camera.position.into(), way) else { continue };
             // Along the camera's axis the wall is 5 metres away.
@@ -200,7 +200,7 @@ fn strokes_hide_behind_surfaces_and_fade_in_front_of_them(api: Api) {
                 0.0 => f32::from(gap > 0.0),
                 soft => (gap / soft).clamp(0.0, 1.0),
             };
-            let got = linear(picture[pixel][0]);
+            let got = linear(got[0]);
             assert!((got - wanted).abs() < 0.02, "soft {soft}, gap {gap}: {got}, not {wanted}");
         }
     }
