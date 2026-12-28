@@ -160,9 +160,9 @@ The second command also needs Windows, Visual C++, Python with numpy and Pillow,
 Without the work of those who came before, there would be no WSE3.
 
 - **Warband Script Enhancer (WSE)**, begun by cmpxchg8b and carried on by [K700](https://github.com/Ruslan-700/WSE), gave modules operations, scripts and triggers that the game did not have, and repaired faults of its engine.
-- **[Warband Script Enhancer 2 (WSE2)](https://github.com/Ruslan-700/WSE2-Releases)** by K700 rebuilt the program of the game, and brought it hundreds of operations, scripts in Lua and a 64-bit version. It is still being developed, and many modules are played on it today.
+- **[Warband Script Enhancer 2 (WSE2)](https://github.com/Ruslan-700/WSE2-Releases)** by K700 rebuilt the program of the game, and brought it hundreds of operations, scripts in Lua and a 64-bit version. It is still being developed.
 - **[OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)** by zhangzhao-gg reads and shows the resources of the game, and parts of WSE3 are adapted from it.
-- **The developers of Warband modules** who gave ideas, samples and advice, and said what they have been missing for years.
+- **The developers of Warband modules** who gave ideas, samples and advice, and said what they need.
 - **TaleWorlds Entertainment** made the game and published its module system, and so made all of this possible.
 
 Being named here does not mean that anybody approves of WSE3 or answers for it.

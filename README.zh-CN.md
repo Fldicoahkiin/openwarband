@@ -160,9 +160,9 @@ python3 tools/docs.py                           # 每一页的两种语言，和
 没有前人的努力，就没有今天的 WSE3。
 
 - **Warband Script Enhancer（WSE）** 由 cmpxchg8b 创始，[K700](https://github.com/Ruslan-700/WSE) 接着维护。它给模组加上了游戏原本没有的操作、脚本和触发器，还修好了引擎的一些错误。
-- **[Warband Script Enhancer 2（WSE2）](https://github.com/Ruslan-700/WSE2-Releases)** 由 K700 开发。它重新实现了游戏的主程序，带来几百个新操作、Lua 脚本和 64 位版本。它仍在更新，今天有很多模组在它上面运行。
+- **[Warband Script Enhancer 2（WSE2）](https://github.com/Ruslan-700/WSE2-Releases)** 由 K700 开发。它重新实现了游戏的主程序，带来几百个新操作、Lua 脚本和 64 位版本。它仍在更新。
 - **[OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)** 由 zhangzhao-gg 开发，用来读取和展示游戏的资源，WSE3 有一部分代码改编自它。
-- **战团的模组开发者们** 出主意、给样本、提建议，也说出了他们多年来一直缺的东西。
+- **战团的模组开发者们** 出主意、给样本、提建议，说出了他们需要什么。
 - **TaleWorlds Entertainment** 做出了这款游戏，并公开了模块系统，才有了后来的一切。
 
 列在这里，不表示他们认可 WSE3，或要为它负责。
