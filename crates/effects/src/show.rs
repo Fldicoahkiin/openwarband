@@ -12,6 +12,8 @@ use std::{f32::consts::TAU, path::Path, sync::Arc};
 pub const MOST_EFFECTS: usize = 256;
 /// Marks on the ground at a time, of all effects.
 pub const MOST_MARKS: usize = 64;
+/// Corners of all marks in one picture. Four cracks of 3 metres have 20,000.
+const MOST_CORNERS: usize = 400_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EffectId(pub u64);
@@ -495,8 +497,15 @@ impl Show {
     /// Marks come first, then what is far away.
     pub fn draw(&self, part: f32, eye: &Eye) -> Vec<Batch> {
         let back = 1.0 - part;
-        let mut out = vec![];
-        for mark in &self.marks {
+        let mut out: Vec<Batch> = vec![];
+        let mut held = 0;
+        // The newest are the last ones, and have to be there.
+        let all = self.marks.iter().rev().take_while(|mark| {
+            held += mark.drawn.corners() * 2;
+            held <= MOST_CORNERS
+        });
+        let hidden = self.marks.len() - all.count();
+        for mark in &self.marks[hidden..] {
             let What::Mark(look) = &mark.effect.lines[mark.line].what else { continue };
             let age = (mark.steps as f32 - back).max(0.0) * STEP;
             let open = if look.opens > 0.0 { (age / look.opens).min(1.0) } else { 1.0 };

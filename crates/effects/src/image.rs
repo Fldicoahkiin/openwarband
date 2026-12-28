@@ -61,12 +61,14 @@ pub fn puffs() -> Picture {
                 let noise: f32 =
                     layers.iter().zip([0.5, 0.27, 0.15, 0.08]).map(|(l, w)| l.at(u, v) * w).sum();
                 let out = ((u - 0.5) * (u - 0.5) + (v - 0.5) * (v - 0.5)).sqrt() * 2.0;
-                // The middle stays, and the noise eats into the rim.
-                let body = 1.0 - out - (1.0 - noise) * 0.75 * out.min(1.0) + (noise - 0.5) * 0.7;
-                let alpha = (body * 1.7).clamp(0.0, 1.0);
+                // The noise eats into the rim, and leaves hollows further in.
+                let body = 1.0 - out * out + (noise - 0.5) * (1.1 + 1.9 * out);
+                let alpha = (body * 1.35 - 0.12).clamp(0.0, 1.0);
+                // Thicker and thinner places within.
+                let thick = 0.45 + 0.55 * (noise * 2.4 - 0.7).clamp(0.0, 1.0);
                 // Nothing may reach the edge of the tile.
                 let rim = ((1.0 - out) * 6.0).clamp(0.0, 1.0);
-                set([kind % 2, kind / 2], x, y, alpha * alpha * (3.0 - 2.0 * alpha) * rim);
+                set([kind % 2, kind / 2], x, y, alpha * alpha * (3.0 - 2.0 * alpha) * rim * thick);
             }
         }
     }

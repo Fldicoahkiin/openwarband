@@ -198,6 +198,11 @@ impl Drawn {
         Self { lines: lines(look, &mut dice), pose, radius, width }
     }
 
+    /// Corners of all triangles once it is open.
+    pub fn corners(&self) -> usize {
+        self.lines.iter().map(|line| (line.points.len() - 1) * 6).sum()
+    }
+
     pub fn place(&self) -> DVec3 {
         self.pose.place
     }

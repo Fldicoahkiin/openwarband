@@ -27,12 +27,8 @@ fn landing(drop: f32, seed: u64) -> Start {
     Start { owner: 1, at, up, way: Vec3::Z, takes: vec![drop], seed }
 }
 
-const EYE: Eye = Eye {
-    place: DVec3::new(120.0, -48.0, 2.0),
-    right: Vec3::X,
-    up: Vec3::Z,
-    forward: Vec3::Y,
-};
+const EYE: Eye =
+    Eye { place: DVec3::new(120.0, -48.0, 2.0), right: Vec3::X, up: Vec3::Z, forward: Vec3::Y };
 
 /// Bits of the places of all particles, after each of 60 steps.
 fn flight(seed: u64, pictures: usize) -> Vec<Vec<[u64; 3]>> {
@@ -63,7 +59,7 @@ fn the_flight_is_the_same_on_every_system() {
     let sum = bytes.fold(0xcbf2_9ce4_8422_2325u64, |sum, byte| {
         (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     });
-    assert_eq!(sum, 0x870c_e5aa_0bdc_67af, "{sum:#x}");
+    assert_eq!(sum, 0xad26_b422_3416_67fa, "{sum:#x}");
 }
 
 #[test]
@@ -220,6 +216,20 @@ fn no_show_has_more_particles_than_there_may_be() {
     show.step(&Floor, EYE.place);
     assert_eq!(show.particles().count(), MOST_PARTICLES);
     assert_eq!(show.lost(), 40_000 - MOST_PARTICLES as u64);
+}
+
+#[test]
+fn a_picture_with_too_many_marks_leaves_out_the_oldest() {
+    let line = r#"{ mark = "crack", radius = 3, rays = 24, forks = 4, arcs = 1, at_once = 16 },"#;
+    let (effect, mut show) =
+        (effect(&format!("return {{ {} }}", line.repeat(64))), Show::default());
+    show.start(&effect, landing(0.0, 1), &Floor);
+    (0..10).for_each(|_| show.step(&Floor, EYE.place));
+    assert_eq!(show.marks(), 64);
+    let batches = show.draw(1.0, &EYE);
+    let corners: usize = batches.iter().map(|batch| batch.corners.len()).sum();
+    println!("{} marks have {corners} corners", batches.len() / 2);
+    assert!((300_000..=400_000).contains(&corners));
 }
 
 #[test]

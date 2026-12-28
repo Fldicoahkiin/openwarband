@@ -19,6 +19,8 @@ use wse3_render::{Camera, Stroke, StrokeCorner, StrokeKind, TextureId, TextureUs
 /// Sources in a scene, and particles of all of them.
 const MOST_SOURCES: usize = 2_000;
 const MOST_PARTICLES: usize = 20_000;
+/// Corners of all of them in one picture. What is farthest away goes first.
+const MOST_CORNERS: usize = 400_000;
 /// Particles of one source.
 const MOST_OF_ONE: f32 = 1_500.0;
 /// Triangles of a mesh that a particle may have.
@@ -274,9 +276,16 @@ impl Flames {
             .filter(|(away, _)| *away > -5.0 && f64::from(*away) < FAR)
             .collect();
         order.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut held = 0;
+        let near = order.iter().rev().take_while(|(_, n)| {
+            let source = &self.sources[*n];
+            held += source.cloud.len() * self.kinds[source.kind].look.shape.len();
+            held <= MOST_CORNERS
+        });
+        let hidden = order.len() - near.count();
         let mut out: Vec<Sprites> = vec![];
         let mut corners = vec![];
-        for (_, n) in order {
+        for &(_, n) in &order[hidden..] {
             let source = &self.sources[n];
             let kind = &self.kinds[source.kind];
             corners.clear();

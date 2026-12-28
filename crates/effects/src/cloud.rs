@@ -263,6 +263,7 @@ impl Cloud {
         let between = |dice: &mut Dice, [low, high]: [f32; 2]| dice.between(low, high);
         let speed = between(dice, birth.speed);
         let out = between(dice, birth.starts);
+        let size = between(dice, birth.size);
         let (place, speed) = match birth.throw {
             Throw::Ring { uneven, rise } => {
                 let angle = dice.between(0.0, TAU);
@@ -272,7 +273,9 @@ impl Cloud {
                 let share = 0.3 + 0.7 * dice.share().sqrt();
                 let way = Vec3::new(libm::cosf(angle), libm::sinf(angle), 0.0);
                 let up = Vec3::Z * between(dice, rise);
-                (way * out, (way + up) * (speed * reach * share))
+                // Its lower edge touches the ground, so that the ground does not cut it in half.
+                let above = Vec3::Z * (0.45 * size);
+                (way * out + above, (way + up) * (speed * reach * share))
             }
             Throw::Cone { aside } => {
                 // Alike for every part of the cap.
@@ -299,7 +302,7 @@ impl Cloud {
             age: 0.0,
             // Never none at all, since ages are divided by it.
             life: between(dice, birth.life).max(1e-3),
-            size: between(dice, birth.size),
+            size,
             alpha: between(dice, birth.alpha),
             color: birth.color,
             turn: if birth.any_turn { dice.between(0.0, TAU) } else { 0.0 },
