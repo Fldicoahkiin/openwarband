@@ -121,8 +121,8 @@ impl Guess {
         if source.assume.unit.is_none() {
             losses.add(
                 LossKind::Changed,
-                format!("a file without a unit; one is taken for {unit} m"),
-                format!("The longest way along the bones is {:.2} m.", size * unit),
+                format_args!("a file without a unit; one is taken for {unit} m"),
+                format_args!("The longest way along the bones is {:.2} m.", size * unit),
                 "Name the unit when opening the file if that is wrong.",
             );
         }

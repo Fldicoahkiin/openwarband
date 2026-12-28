@@ -142,7 +142,7 @@ impl Build<'_> {
         Ok(self.model)
     }
 
-    fn lose(&mut self, kind: LossKind, what: impl Into<String>, effect: &str, remedy: &str) {
+    fn lose(&mut self, kind: LossKind, what: impl std::fmt::Display, effect: &str, remedy: &str) {
         self.model.losses.add(kind, what, effect, remedy);
     }
 
@@ -225,7 +225,7 @@ impl Build<'_> {
             };
             self.model.losses.add(
                 LossKind::Unread,
-                format!("the extension {name}"),
+                format_args!("the extension {name}"),
                 effect,
                 remedy,
             );
@@ -241,7 +241,7 @@ impl Build<'_> {
             if count > 0 {
                 self.lose(
                     LossKind::Unread,
-                    format!("{count} {what}"),
+                    format_args!("{count} {what}"),
                     effect,
                     "Nothing is needed for a model.",
                 );
@@ -282,7 +282,7 @@ impl Build<'_> {
                 Err(why) => {
                     self.lose(
                         LossKind::Missing,
-                        format!("the image `{name}` ({why})"),
+                        format_args!("the image `{name}` ({why})"),
                         "The surface has its plain colour.",
                         "Put the image next to the model, or export as GLB with images inside.",
                     );
@@ -398,7 +398,7 @@ impl Build<'_> {
                     if !parts.abs_diff_eq(matrix, largest * 1e-3) {
                         self.model.losses.add(
                             LossKind::Changed,
-                            format!("the slanted axes of the node `{}`", node.name),
+                            format_args!("the slanted axes of the node `{}`", node.name),
                             "They are at right angles now.",
                             "Apply the transforms before the export.",
                         );
@@ -503,7 +503,7 @@ impl Build<'_> {
         if unused > 0 {
             self.lose(
                 LossKind::Unread,
-                format!("{unused} meshes that no node shows"),
+                format_args!("{unused} meshes that no node shows"),
                 "Nothing is missing from the picture.",
                 "Delete them before the export.",
             );
@@ -573,7 +573,7 @@ impl Build<'_> {
                 mesh.flat_normals();
                 self.model.losses.add(
                     LossKind::Changed,
-                    format!("the mesh `{}` has no normals", mesh.name),
+                    format_args!("the mesh `{}` has no normals", mesh.name),
                     "It is faceted, as the format asks.",
                     "Export with normals for a smooth surface.",
                 );
@@ -643,7 +643,7 @@ impl Build<'_> {
             if loose > 0 {
                 self.lose(
                     LossKind::Repaired,
-                    format!("{loose} vertices without a weight in the mesh `{}`", gltf.name),
+                    format_args!("{loose} vertices without a weight in the mesh `{}`", gltf.name),
                     "They follow the first joint that they name.",
                     "Give them weights.",
                 );
@@ -655,7 +655,7 @@ impl Build<'_> {
             if !known.iter().any(|k| name.starts_with(k)) {
                 self.lose(
                     LossKind::Unread,
-                    format!("the vertex data {name}"),
+                    format_args!("the vertex data {name}"),
                     "Only a shader made for it can use it.",
                     "Put it into a further set of texture coordinates.",
                 );
@@ -785,7 +785,7 @@ impl Build<'_> {
                     }
                     path => self.lose(
                         LossKind::Unread,
-                        format!("a motion of `{path}`"),
+                        format_args!("a motion of `{path}`"),
                         "It stays as it is at rest.",
                         "Animate a morph or a bone instead.",
                     ),

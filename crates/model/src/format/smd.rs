@@ -271,7 +271,7 @@ impl<'a> File<'a> {
                 Err(why) => {
                     self.model.losses.add(
                         LossKind::Missing,
-                        format!("the image `{name}` ({why})"),
+                        format_args!("the image `{name}` ({why})"),
                         "The surface has its plain colour.",
                         "Put the image next to the model.",
                     );

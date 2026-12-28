@@ -2,6 +2,7 @@
 
 use super::{scene, text::Words};
 use crate::{Certainty, Error, LossKind, Losses, Model, Reader, Result, Source, Space};
+use std::collections::HashSet;
 
 pub struct Obj;
 
@@ -71,31 +72,37 @@ impl Reader for Obj {
 fn materials(source: &Source, losses: &mut Losses) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     let mut words = Words::new("OBJ", source.bytes);
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
+    let mut add = |bytes: &[u8]| {
+        source.spend(bytes.len() as u64, "materials")?;
+        out.extend_from_slice(bytes);
+        out.push(b'\n');
+        Ok::<_, Error>(())
+    };
     while words.next_line() {
         if words.here() != Some(b"mtllib") {
             continue;
         }
-        let line = String::from_utf8_lossy(words.rest()).into_owned();
-        if !seen.insert(line.clone()) {
+        let line = words.rest();
+        if !seen.insert(line) {
             continue;
         }
         // Several names may be on one line, but one name may also have spaces.
-        let mut found = vec![source.beside(&line)?];
-        if found[0].is_err() && line.contains(char::is_whitespace) {
-            found =
-                line.split_whitespace().map(|name| source.beside(name)).collect::<Result<_>>()?;
+        if let Ok(bytes) = source.beside(&String::from_utf8_lossy(line))? {
+            add(&bytes)?;
+            continue;
         }
-        for file in found {
-            match file {
-                Ok(bytes) => {
-                    source.spend(bytes.len() as u64, "materials")?;
-                    out.extend_from_slice(&bytes);
-                    out.push(b'\n');
-                }
+        for name in line.split(u8::is_ascii_whitespace).filter(|name| !name.is_empty()) {
+            // A line with one name has been looked for already.
+            if name.len() < line.len() && !seen.insert(name) {
+                continue;
+            }
+            let name = String::from_utf8_lossy(name);
+            match source.beside(&name)? {
+                Ok(bytes) => add(&bytes)?,
                 Err(why) => losses.add(
                     LossKind::Missing,
-                    format!("the materials `{line}` ({why})"),
+                    format_args!("the materials `{name}` ({why})"),
                     "The surfaces are white.",
                     "Put the MTL file next to the model.",
                 ),

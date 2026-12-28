@@ -148,7 +148,7 @@ impl<'a> File<'a> {
         Ok(index)
     }
 
-    fn lose(&mut self, kind: LossKind, what: impl Into<String>, effect: &str, remedy: &str) {
+    fn lose(&mut self, kind: LossKind, what: impl std::fmt::Display, effect: &str, remedy: &str) {
         self.model.losses.add(kind, what, effect, remedy);
     }
 
@@ -245,7 +245,7 @@ impl<'a> File<'a> {
         if loose > 0 {
             self.lose(
                 LossKind::Repaired,
-                format!("{loose} vertices without a bone or a weight"),
+                format_args!("{loose} vertices without a bone or a weight"),
                 "They follow the first bone that they name, or that of the model.",
                 "Give them weights in PMXEditor.",
             );
@@ -268,7 +268,7 @@ impl<'a> File<'a> {
                 Err(error) => {
                     self.lose(
                         LossKind::Missing,
-                        format!("the image `{path}` ({error})"),
+                        format_args!("the image `{path}` ({error})"),
                         "The surface has its plain colour.",
                         "Keep the folders of the model together.",
                     );
@@ -719,7 +719,7 @@ impl<'a> File<'a> {
         if count > 0 {
             self.lose(
                 LossKind::Unread,
-                format!("{count} soft bodies"),
+                format_args!("{count} soft bodies"),
                 "Cloth that was made with them follows its bones only.",
                 "Use rigid bodies and joints, or name the bones that swing in the animation file.",
             );
@@ -732,7 +732,7 @@ impl<'a> File<'a> {
             let left = self.bytes.left();
             self.lose(
                 LossKind::Unread,
-                format!("{left} bytes after the end of the model"),
+                format_args!("{left} bytes after the end of the model"),
                 "It is not known what they are for.",
                 "Save the model again with PMXEditor.",
             );

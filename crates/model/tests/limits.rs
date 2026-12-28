@@ -1176,6 +1176,18 @@ fn any_list_of_an_obj_file_can_be_long() {
         let (parts, _) = repeat(WHOLE, |n| format!("{word} {n}\nf 1 2 3\n"));
         case(&format!("many of {word}"), format!("{points}{parts}"));
     }
+    let face = "f 1 2 3\n";
+    let (names, _) = repeat(WHOLE, |_| "a ".into());
+    case("a line that names one file 490,000 times", format!("{points}mtllib {names}\n{face}"));
+    case("a line that names many files", {
+        let (names, _) = repeat(WHOLE, |n| format!("{n} "));
+        format!("{points}mtllib {names}\n{face}")
+    });
+    let (long, _) = repeat(HALF, |_| "a".into());
+    let (short, _) = repeat(HALF, |n| format!("mtllib {}\n", n % 4000));
+    case("a long name and many short ones", format!("{points}mtllib {long}\n{short}{face}"));
+    let (short, _) = repeat(HALF, |n| format!("{} ", n % 4000));
+    case("a long name among short ones", format!("{points}mtllib {long} {short}\n{face}"));
     let (corners, _) = repeat(WHOLE, |_| "1 2 3 ".into());
     case("one face", format!("{points}f {corners}\n"));
     let (corners, _) = repeat(HALF, |_| "1 2 3 ".into());

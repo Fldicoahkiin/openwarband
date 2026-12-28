@@ -21,7 +21,7 @@ impl Check<'_> {
         Error::Damaged { format: "model", what: format!("{}: {what}", self.name), at: None }
     }
 
-    fn repaired(&mut self, what: impl Into<String>, effect: &str) {
+    fn repaired(&mut self, what: impl std::fmt::Display, effect: &str) {
         self.losses.add(LossKind::Repaired, what, effect, REMEDY);
     }
 
@@ -29,7 +29,7 @@ impl Check<'_> {
     fn index(&mut self, index: usize, length: usize, what: &str) -> bool {
         if index >= length {
             self.repaired(
-                format!("{what} that does not exist"),
+                format_args!("{what} that does not exist"),
                 "The reference to it is left out.",
             );
         }
@@ -49,14 +49,17 @@ impl Check<'_> {
             broken += 1;
         }
         if broken > 0 {
-            self.repaired(format!("{broken} {what} that are not numbers"), "They are zero now.");
+            self.repaired(
+                format_args!("{broken} {what} that are not numbers"),
+                "They are zero now.",
+            );
         }
     }
 
     fn numbers(&mut self, values: &mut [f32], what: &str) {
         for value in values.iter_mut().filter(|value| !value.is_finite()) {
             *value = 0.0;
-            self.repaired(format!("a {what} that is not a number"), "It is zero now.");
+            self.repaired(format_args!("a {what} that is not a number"), "It is zero now.");
         }
     }
 
@@ -77,7 +80,7 @@ impl Check<'_> {
     fn point(&mut self, v: &mut Vec3, what: &str) {
         if !v.is_finite() {
             *v = Vec3::ZERO;
-            self.repaired(format!("a {what} that is not a number"), "It is zero now.");
+            self.repaired(format_args!("a {what} that is not a number"), "It is zero now.");
         }
     }
 

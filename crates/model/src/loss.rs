@@ -1,5 +1,6 @@
 //! What a reader left out, changed or repaired.
 
+use crate::names::short;
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -55,15 +56,17 @@ const MOST: usize = 256;
 pub struct Losses(Vec<Loss>);
 
 impl Losses {
+    /// Pass `format_args!` and not `format!`: texts are cut at a fixed length, and what is behind it
+    /// is not even copied. This matters where the file says how long a text is and how often it
+    /// comes.
     pub fn add(
         &mut self,
         kind: LossKind,
-        what: impl Into<String>,
-        effect: impl Into<String>,
-        remedy: impl Into<String>,
+        what: impl fmt::Display,
+        effect: impl fmt::Display,
+        remedy: impl fmt::Display,
     ) {
-        let mut what = what.into();
-        crate::names::shorten(&mut what);
+        let what = short(what);
         if self.0.len() >= MOST && !self.0.iter().any(|loss| loss.kind == kind && loss.what == what)
         {
             let more = "more than can be listed";
@@ -83,8 +86,8 @@ impl Losses {
             None => self.0.push(Loss {
                 kind,
                 what,
-                effect: effect.into(),
-                remedy: remedy.into(),
+                effect: short(effect),
+                remedy: short(remedy),
                 count: 1,
             }),
         }
@@ -96,5 +99,37 @@ impl Losses {
 
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Endless;
+
+    impl fmt::Display for Endless {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            loop {
+                f.write_str("wörd ")?;
+            }
+        }
+    }
+
+    #[test]
+    fn long_texts_are_cut_before_they_are_written() {
+        let mut losses = Losses::default();
+        losses.add(LossKind::Missing, format_args!("the image `{Endless}`"), Endless, Endless);
+        let loss = losses.iter().next().unwrap();
+        assert!([&loss.what, &loss.effect, &loss.remedy].iter().all(|text| text.len() <= 256));
+        assert!(loss.what.starts_with("the image `wörd wörd"));
+    }
+
+    #[test]
+    fn the_list_ends_with_how_many_more_there_are() {
+        let mut losses = Losses::default();
+        (0..1000).for_each(|n| losses.add(LossKind::Missing, n, "", ""));
+        assert_eq!(losses.iter().count(), MOST + 1);
+        assert_eq!(losses.iter().last().unwrap().count, 1000 - MOST);
     }
 }

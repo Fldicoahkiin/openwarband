@@ -73,9 +73,7 @@ fn affine(m: &ufbx::Matrix) -> Affine3A {
 }
 
 fn name(element: &ufbx::Element) -> String {
-    let mut name = element.name.to_string();
-    names::shorten(&mut name);
-    name
+    names::short(&*element.name)
 }
 
 /// Three numbers of a node that the file has by name. They are zero if they are not there.
@@ -137,7 +135,7 @@ struct Moved<'a> {
 type Axis = (usize, f32);
 
 impl<'a> Build<'a> {
-    fn lose(&mut self, kind: LossKind, what: impl Into<String>, effect: &str, remedy: &str) {
+    fn lose(&mut self, kind: LossKind, what: impl std::fmt::Display, effect: &str, remedy: &str) {
         self.model.losses.add(kind, what, effect, remedy);
     }
 
@@ -206,7 +204,7 @@ impl<'a> Build<'a> {
             Err(why) => {
                 self.lose(
                     LossKind::Missing,
-                    format!("the image `{name}` ({why})"),
+                    format_args!("the image `{name}` ({why})"),
                     "The surface has its plain colour.",
                     "Put the image next to the model, or embed it when exporting.",
                 );
@@ -707,7 +705,7 @@ impl<'a> Build<'a> {
         let Some(node) = ufbx::as_node(&prop.element) else {
             self.lose(
                 LossKind::Unread,
-                format!("a motion of `{}`", &*prop.prop_name),
+                format_args!("a motion of `{}`", &*prop.prop_name),
                 "It stays as it is at rest.",
                 "Animate a morph or a bone instead.",
             );
@@ -727,7 +725,7 @@ impl<'a> Build<'a> {
             name => {
                 self.lose(
                     LossKind::Unread,
-                    format!("a motion of `{name}` of nodes"),
+                    format_args!("a motion of `{name}` of nodes"),
                     "It stays as it is at rest.",
                     "Scale nodes down to hide them.",
                 );
@@ -929,7 +927,7 @@ impl<'a> Build<'a> {
             ),
         ] {
             if count > 0 {
-                self.lose(LossKind::Unread, format!("{count} {what}"), effect, remedy);
+                self.lose(LossKind::Unread, format_args!("{count} {what}"), effect, remedy);
             }
         }
     }

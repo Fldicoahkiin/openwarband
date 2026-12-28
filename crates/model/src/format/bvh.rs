@@ -192,7 +192,7 @@ impl File<'_> {
             self.channels.iter_mut().for_each(|channel| channel.truncate(read));
             model.losses.add(
                 LossKind::Repaired,
-                format!("{read} frames instead of {frames}"),
+                format_args!("{read} frames instead of {frames}"),
                 "The motion is shorter.",
                 "Export the motion again.",
             );
@@ -243,7 +243,7 @@ impl File<'_> {
         if whole > 0 {
             model.losses.add(
                 LossKind::Changed,
-                format!("{whole} joints below the first one that move"),
+                format_args!("{whole} joints below the first one that move"),
                 "Their numbers are taken for whole distances from the parent, since they start there.",
                 "Nothing is needed if the motion looks right.",
             );

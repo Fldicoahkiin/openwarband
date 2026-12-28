@@ -1,10 +1,26 @@
 //! Names in files: their length, and the encodings that MMD uses.
 
 use encoding_rs::{Encoding, GB18030, SHIFT_JIS};
-use std::collections::HashMap;
+use std::{collections::HashMap, fmt};
 
 /// The longest name that is kept, in bytes. Names are copied to everything that belongs to a thing.
 pub const LONGEST: usize = 256;
+
+/// The start of a text, up to the longest that is kept. Nothing behind it is copied or worked out.
+pub fn short(text: impl fmt::Display) -> String {
+    struct Start(String);
+    impl fmt::Write for Start {
+        fn write_str(&mut self, more: &str) -> fmt::Result {
+            let left = LONGEST - self.0.len();
+            self.0.push_str(&more[..more.floor_char_boundary(left)]);
+            if more.len() > left { Err(fmt::Error) } else { Ok(()) }
+        }
+    }
+    let mut start = Start(String::new());
+    // An error says that the text goes on.
+    let _ = fmt::write(&mut start, format_args!("{text}"));
+    start.0
+}
 
 pub fn shorten(name: &mut String) {
     if name.len() > LONGEST {

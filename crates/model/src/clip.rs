@@ -434,7 +434,7 @@ impl Clip {
                 if found.is_none() {
                     losses.add(
                         LossKind::Unread,
-                        format!("motion of `{}`", node.name),
+                        format_args!("motion of `{}`", node.name),
                         "The model has no node of this name.",
                         "Rename the bone in the model or in the motion.",
                     );
@@ -460,7 +460,7 @@ impl Clip {
                 Some(found) => weights.push(WeightTrack { morph: found, ..track.clone() }),
                 None => losses.add(
                     LossKind::Unread,
-                    format!("motion of the morph `{}`", morph.name),
+                    format_args!("motion of the morph `{}`", morph.name),
                     "The model has no morph of this name.",
                     "Rename the morph in the model or in the motion.",
                 ),
