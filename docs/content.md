@@ -6,6 +6,8 @@ What WSE3 cares about most is that models, animation and effects are easy to mak
 
 - [Put a file in and use it](#files)
 - [Animation](#animation)
+- [Body physics](#body)
+- [MMD models and motions](#mmd)
 - [Effects](#effects)
 - [Shaders](#shaders)
 - [Tuning while playing](#tuning)
@@ -14,7 +16,8 @@ What WSE3 cares about most is that models, animation and effects are easy to mak
 <a id="files"></a>
 ## Put a file in and use it
 
-- Models are GLB files. Mesh, skeleton, skin, actions, morphs and textures come from one file. A skeleton can have any number of bones and does not have to match the human one. BRF files of the original are read as before.
+- Models are GLB files. Mesh, skeleton, skin, actions, morphs and textures come from one file. A skeleton can have up to 65,535 bones and does not have to match the human one.
+- PMX models and VMD motions of MikuMikuDance work directly too, see [below](#mmd). BRF files of the original are read as before.
 - There is no conversion step. The engine makes its own cache the first time it reads a file.
 - When a file changes, the running game switches to the new one at once. That goes for models, textures, animation, effects, shaders and scripts alike.
 - When a file is broken, the last good version stays, and the message says which file, where, and what to do.
@@ -39,6 +42,30 @@ One text file describes how a character moves:
 **Code states intentions, never frames.** It sends "attack left" or "jump", or changes a parameter such as speed, and the graph decides how to get there. Code can always ask which state a character is in, how far along it is, and whether the next move can follow. Input that comes early is kept for a moment and is not lost.
 
 Every direction of attack of every character and weapon can be given another action, and be reset at any time.
+
+<a id="body"></a>
+## Body physics
+
+Hair, skirts, capes and pendants swing with the body. Rigid bodies and joints in a model file are used as they are. For other models, the animation file names the chains of bones that swing, with their softness, drag and greatest angle. They touch the body and do not pass through it.
+
+It is computed in fixed steps, so it looks the same at any frame rate. Farther from the camera something cheaper takes over, and beyond that only the action plays.
+
+<a id="mmd"></a>
+## MMD models and motions
+
+PMX and VMD files go into a module as they are. Nothing has to be converted, and there is no need to remove bones, merge textures or store vertices for each frame:
+
+| What | Support |
+|---|---|
+| Skeleton | Every bone, in the order of deformation that the file gives, with IK, bones that follow the rotation of others, and fixed axes |
+| Expressions | Morphs of vertices, bones, materials, texture coordinates and groups, on the graphics card and together with actions |
+| Physics | The rigid bodies and joints in the file |
+| Materials | Toon shading, sphere maps and outlines |
+| Motions | Curves of bones and expressions, IK switches, camera |
+
+An MMD model can also be a character in the game. The engine recognizes head, hands and feet by their standard names, so it can hold a weapon, wear a helmet, be hit, and play the actions of the original. In turn, a dance from a VMD file can be used on other human models. Where the guess is wrong, the animation file corrects it.
+
+Many MMD models may not be passed on or changed. The preview program shows what their authors say. Read it before you publish a module.
 
 <a id="effects"></a>
 ## Effects
@@ -83,7 +110,7 @@ A preview program works without the game. It opens a model, an action or an effe
 
 | Question | Choice | Not chosen |
 |---|---|---|
-| Model format | GLB. The common modeling programs export it, its specification is public, and one file holds everything | FBX has no public specification, and OpenBRF Studio imports it. A format of our own would need an exporter for every program |
+| Model format | GLB first. The common modeling programs export it, its specification is public, and one file holds everything. PMX and VMD are read directly, because GLB would lose following bones, physics and the order of deformation | FBX has no public specification, and OpenBRF Studio imports it. A format of our own would need an exporter for every program |
 | Where an animation graph lives | A text file. It can be compared and merged, and an AI can edit it | Only a graphical editor: pleasant to look at, but hard to merge or to change with a script. An editor comes later and works on the same files |
 | Following one action with another | Fading out the difference in pose and speed | Cross-fading computes two actions at once, blurs their poses and jumps in speed. Transitions made for each pair grow with the square of the number of actions |
 | Source of actions | Skeletal animation | Storing vertices for each frame takes hundreds of megabytes for one character and allows no transitions |
