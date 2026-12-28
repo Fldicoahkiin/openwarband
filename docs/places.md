@@ -121,7 +121,7 @@ The game has two shapes for most things: the mesh that is seen, and a simpler on
 - Balls and capsules in bodies become triangles with twelve sides, which are off by 1.7 % of the radius: five millimetres for a tree trunk 60 cm thick.
 - Faces, balls and capsules carry two numbers each that nobody has explained. They are the same on everything that Native uses, or are only set on furniture, so nothing here depends on them.
 
-A person here is 1.8 m high and 60 cm wide, and gets over 45 cm and up slopes of 57 degrees. The size and these limits are **our own**: they let people up every stair of the five places that were compared. How steep a slope the original lets people climb has not been measured.
+A person here is 1.8 m high and 60 cm wide, and gets over 45 cm and up slopes of 57 degrees. The size and these limits are **our own**: they let people up every stair of the five places that were compared. Those of the original have been [measured](measurements.md#walking): steps of 55 cm and slopes of 60 degrees.
 
 <a id="grass"></a>
 ## Grass

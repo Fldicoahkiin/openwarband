@@ -1,0 +1,69 @@
+# Numbers measured in the original
+
+[README](../README.md) · [Places](places.md) · [Roadmap](roadmap.md) · **Measured numbers** · [Provenance](provenance.md) · [简体中文](zh-CN/measurements.md)
+
+Rules that no file holds are measured in the running original. This page has the method and the results. The engine goes by these numbers. Where it does not yet, there is a `[ ]` in front.
+
+- [How people walk](#walking)
+- [How people jump](#jumping)
+- [Other things](#others)
+- [How it was measured](#how)
+- [Not measured yet](#open)
+
+<a id="walking"></a>
+## How people walk
+
+People without equipment, with an agility of 5 and no athletics. Distances are in metres and speeds in metres a second.
+
+| | Passes | Does not pass |
+|---|---|---|
+| [ ] Height of a step | 0.55 | 0.65 |
+| [ ] Slope | 60 degrees | 65 degrees |
+| [ ] Lower edge of a beam above the ground | 1.70 | 1.60 |
+
+- [ ] Somebody who walks into a wall stops with the middle of the body 0.355 from it.
+- Up to 0.5, a step does not slow anybody down before it is reached. Getting onto it takes 0.8 to 0.9 seconds, at about 2.4 along the ground. A step of 0.55 slows people down first.
+
+Speed along the slope on the way up. The same people do 3.2 to 3.4 on level ground:
+
+| Slope | 35 | 40 | 45 | 50 | 55 | 60 |
+|---|---|---|---|---|---|---|
+| Speed | 2.35 | 2.24 | 2.17 | 2.15 | 2.04 | 2.24 |
+
+The player with the forward key held down:
+
+| Seconds since the key | 0.1 | 0.2 | 0.3 | 0.4 | 0.5 to 2.0 | 2.2 | 2.5 | 2.8 |
+|---|---|---|---|---|---|---|---|---|
+| Speed | 0.96 | 1.65 | 2.37 | 2.87 | 2.93 | 3.07 | 3.24 | 3.42 |
+
+After the key is let go, the player stands still in about 0.5 seconds, slower by about 0.7 every 0.1 seconds.
+
+<a id="jumping"></a>
+## How people jump
+
+A jump from standing, the same three times: 1.008 metres high and 0.90 seconds in the air. The way is a parabola with a gravity of 9.80 metres a second squared and 4.44 metres a second at the start. The largest difference from it is 4 millimetres.
+
+<a id="others"></a>
+## Other things
+
+- Water is at -0.3 metres in the three outdoor scenes that were measured. A scene without water gives -100.
+- The angle of the camera goes by the height of the picture. A wider window shows more to the sides, and the same above and below.
+- Tufts of grass are in the same places when a scene is entered twice.
+
+<a id="how"></a>
+## How it was measured
+
+Warband 1.174 with WSE2 1.1.5.9 (64-bit) and the original module. Only public script operations are used: they put props there, let people walk to a place, and read where they are with every picture.
+
+The terrain slopes, so a level plate lies 4 metres above it. Eight people walk side by side, each in a lane. Slopes and heights were measured from above in the game, and differ from what was asked for by less than 0.1 degrees and 2 millimetres. The scene is entered anew for each thing, because a prop that is moved away leaves its collision behind.
+
+What the player does comes from real keys: forward held for 3 seconds, and jump pressed three times.
+
+<a id="open"></a>
+## Not measured yet
+
+- [ ] The limits for steps, slopes and heights to 1 centimetre and 1 degree.
+- [ ] What agility, athletics and the weight of equipment do to the speed. With the same setup, some people walk at about 3.5 and others run at more than 7. How the game chooses is not clear.
+- [ ] Walking backwards and sideways, and how fast people turn.
+- [ ] Horses.
+- [ ] Damage.

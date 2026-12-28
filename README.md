@@ -118,6 +118,7 @@ cargo run --release --bin wse3-window -- examples/plugins/blockman --game "C:/Ga
 | Make effects and sounds | [Effects](docs/effects.md) |
 | Let an AI play or test | [AI interface](docs/ai.md), then [its tools](docs/ai-tools.md) |
 | Know how the places of the game are drawn | [Places](docs/places.md) |
+| Look up how fast, how high and how steep people go in the original | [Measured numbers](docs/measurements.md) |
 | Use the renderer or add to it | [Design](docs/design.md) |
 | Know what comes next | [Roadmap](docs/roadmap.md), [Models, animation and effects](docs/content.md), [Picture](docs/rendering.md) |
 | Contribute | [Contributing](CONTRIBUTING.md) and [Provenance](docs/provenance.md) |
