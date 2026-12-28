@@ -18,8 +18,8 @@ use windows::Win32::{
             MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
         },
         WindowsAndMessaging::{
-            GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId,
-            PostMessageW, SetCursorPos, WM_CLOSE, WindowFromPoint,
+            GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowTextW,
+            GetWindowThreadProcessId, PostMessageW, SetCursorPos, WM_CLOSE, WindowFromPoint,
         },
     },
 };
@@ -36,18 +36,26 @@ fn ours(window: HWND) -> bool {
     process == std::process::id()
 }
 
-/// The window, as soon as it has the keyboard.
+/// The window, as soon as it has the keyboard and the game in it runs. Then its title tells how many
+/// pictures there are. The first start after a driver has forgotten its shaders takes a while.
 fn window() -> HWND {
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(20) {
+    let mut found = false;
+    while start.elapsed() < Duration::from_secs(60) {
         // SAFETY: only asks.
         let window = unsafe { GetForegroundWindow() };
         if ours(window) {
-            return window;
+            found = true;
+            let mut title = [0; 64];
+            // SAFETY: as above.
+            let length = unsafe { GetWindowTextW(window, &mut title) } as usize;
+            if String::from_utf16_lossy(&title[..length]).contains("pictures a second") {
+                return window;
+            }
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    panic!("another window has the keyboard");
+    panic!("{}", if found { "the game does not run" } else { "another window has the keyboard" });
 }
 
 /// The moments just before and just after an event was handed to Windows.
@@ -102,7 +110,6 @@ fn run(rate: f64) {
     let (listener, heard) = channel();
     let hand = std::thread::spawn(move || {
         let window = window();
-        std::thread::sleep(Duration::from_millis(800));
         let (mut area, mut before) = Default::default();
         // SAFETY: the window is ours and alive.
         unsafe {
@@ -202,6 +209,7 @@ fn run(rate: f64) {
     println!("    in the steps they are off by {a:.3} {b:.3} {c:.3} against each other");
     std::fs::remove_dir_all(&folder).unwrap();
     assert!(e < 1.0, "events are heard {e:.3} ms late");
+    assert!(b < 5.0, "in the steps they are off by {b:.3} ms");
 }
 
 #[test]
