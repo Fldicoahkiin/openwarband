@@ -39,9 +39,9 @@ for i, b in ipairs(blocks) do
 end
 local body, scene = plugin.body(model), plugin.scene
 
-local x, y, z, yaw = 0, 0, 0, 0
-local vx, vy, vz, stands, stride = 0, 0, 0, true, 0
-local held, values = {}, {}
+local start = scene.entry(0) or { x = 0, y = 0, z = 0, yaw = 0 }
+local x, y, z, yaw = start.x, start.y, start.z, start.yaw
+local vx, vy, vz, stands, stride, held, values = 0, 0, 0, true, 0, {}, {}
 
 -- Goes as far as it can, then on along the wall.
 local function walk(dx, dy)
