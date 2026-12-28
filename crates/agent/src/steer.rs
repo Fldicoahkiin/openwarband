@@ -239,6 +239,8 @@ pub struct Go {
     best: (f64, u64),
     /// How often a new way was looked for.
     again: u32,
+    /// The last step in which the view was more or less towards the next point.
+    faced: u64,
     /// Steps since it has arrived.
     arrived: Option<u32>,
     /// What to look at in the end.
@@ -246,6 +248,8 @@ pub struct Go {
     turn: Option<Turn>,
 }
 
+/// Radians within which somebody walks on while they turn.
+const FACES: f64 = 0.6;
 /// Steps without progress after which something is wrong.
 const PATIENCE: u64 = 60;
 
@@ -314,6 +318,7 @@ impl Go {
             walked: 0.0,
             best: (f64::INFINITY, first),
             again: 0,
+            faced: first,
             arrived: None,
             face,
             turn: None,
@@ -417,6 +422,15 @@ impl Task for Go {
         let along = flat(point) - last;
         let side = (flat(foot) - last).perp_dot(along.normalize_or_zero()).abs();
         let on_the_ground = height.is_some_and(|height| height < 0.3);
+        if step - self.faced > PATIENCE {
+            return self.fail(
+                play,
+                foot,
+                "view_fixed",
+                "the mouse was moved and the view did not turn towards the way",
+                "a plugin may hold the camera; look at the plugins and the events",
+            );
+        }
         if (stuck || side > 1.5) && on_the_ground {
             if stuck && self.walked < 0.3 {
                 return self.fail(
@@ -468,12 +482,15 @@ impl Task for Go {
         // Up and down is left as it is.
         missing.y = 0.0;
         self.mouse.turn(play, missing);
+        if missing.x.abs() <= FACES {
+            self.faced = step;
+        }
         // Somebody who runs needs a while to stop, and turns on the spot before a sharp corner.
         let speed = gone.length() / wse3_play::Ticks::STEP.seconds();
         let near = flat(way).length() < speed * 0.12;
         let after = points.get(self.next + 1).map(|after| flat(*after - point));
         let sharp = after.is_none_or(|after| after.angle_to(flat(way)).abs() > 0.8);
-        if missing.x.abs() > 0.6 || (near && sharp && speed > 1.5) {
+        if missing.x.abs() > FACES || (near && sharp && speed > 1.5) {
             play.input.release(key("w"), now);
         } else {
             play.input.press(key("w"), now);

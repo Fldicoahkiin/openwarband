@@ -52,9 +52,9 @@ fn wrong(kind: Kind, value: &Value) -> Option<String> {
 }
 
 impl Function {
-    /// Whether it takes and gives nothing but numbers, texts and flags, so that somebody who is no
-    /// plugin can call it as well.
-    pub fn is_plain(&self) -> bool {
+    /// Whether it only looks at the game, and takes and gives nothing but numbers, texts and flags.
+    /// Then somebody who is no plugin can call it as well.
+    pub fn is_question(&self) -> bool {
         let simple = |kind| matches!(kind, Kind::Number | Kind::Size | Kind::Flag | Kind::Text);
         let gives = match self.gives {
             Gives::Nothing => true,
@@ -63,7 +63,10 @@ impl Function {
                 .iter()
                 .all(|f| simple(f.kind) || matches!(f.kind, Kind::Material | Kind::Out)),
         };
-        !self.is_method() && gives && self.takes.iter().all(|field| simple(field.kind))
+        !self.changes
+            && !self.is_method()
+            && gives
+            && self.takes.iter().all(|field| simple(field.kind))
     }
 
     /// JSON Schema of the arguments, by their names.
@@ -164,17 +167,18 @@ mod tests {
     }
 
     #[test]
-    fn every_plain_function_has_a_complete_schema() {
-        let plain: Vec<&Function> = FUNCTIONS.iter().filter(|f| f.is_plain()).collect();
-        assert!(plain.len() > 5, "{plain:?}");
-        for function in plain {
+    fn every_question_has_a_complete_schema() {
+        let questions: Vec<&Function> = FUNCTIONS.iter().filter(|f| f.is_question()).collect();
+        assert!(questions.len() > 5, "{questions:?}");
+        for function in questions {
+            assert!(!function.changes, "{}", function.path);
             let schema = function.schema();
             for field in function.takes {
                 let property = &schema["properties"][field.name];
                 assert!(property["type"].is_string(), "{}: {}", function.path, field.name);
             }
         }
-        assert!(!named("plugin.on_step").is_plain() && !named("body:pose").is_plain());
+        assert!(!named("plugin.on_step").is_question() && !named("body:pose").is_question());
     }
 
     #[test]

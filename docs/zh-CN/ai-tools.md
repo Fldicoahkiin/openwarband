@@ -4,7 +4,7 @@
 
 这一页由引擎按自己的清单 `crates/agent/src/tools.rs` 写出。怎样连接见 [AI 接口](ai.md#connect)。参数按名称传。下面写的“表”是 JSON 的对象。
 
-每个返回结果里还有 `access`（`player` 或 `test`）、`step`（游戏走到第几步）和 `events`（最近一条[事件](#events)的编号）。工具做不到时，结果里有 `failed`（简短的代码）、`why`（原因）和 `try`（可以怎么办）。
+每个返回结果里还有 `access`（`player` 或 `test`）、`step`（游戏走到第几步）和 `last_event`（最近一条[事件](#events)的编号）。工具做不到时，结果里有 `failed`（简短的代码）、`why`（原因）和 `try`（可以怎么办）。
 
 | 工具 | 作用 | 改变游戏 | 只给测试权限 |
 |---|---|---|---|
@@ -17,7 +17,7 @@
 | [`events([after][, kinds][, most])`](#events) | 说明发生过什么 |  |  |
 | [`values([set][, reset][, save][, load][, name])`](#values) | 列出插件允许玩家改的值，也能改 | 是 |  |
 | [`recording(action[, name][, other])`](#recording) | 存下做过的事，再做一遍 | 是 |  |
-| [`call([function][, arguments])`](#call) | 调用插件能用的函数 | 是 | 是 |
+| [`call([function][, arguments])`](#call) | 调用插件能用的函数 |  | 是 |
 
 <a id="look"></a>
 ## `look([what][, within][, name][, most])`
@@ -197,7 +197,7 @@
 <a id="call"></a>
 ## `call([function][, arguments])`
 
-调用插件能用的函数。只收发数字、文字、真假的函数都能调用，见[全部函数](script-api.md)。
+调用插件能用的函数。只看不改、只收发数字、文字和真假的函数都能调用，见[全部函数](script-api.md)。
 
 | | | |
 |---|---|---|

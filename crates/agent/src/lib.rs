@@ -26,7 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 use wse3_mcp::{About, Answer, Call, Gate};
-use wse3_play::{Host, Key, Line, Play, Problem, Settings, Ticks, View, World};
+use wse3_play::{Host, Key, Line, Play, Problem, Settings, Ticks, View, World, signature};
 
 /// The longest that one call may let the game run, in seconds.
 pub const MOST_SECONDS: f64 = 30.0;
@@ -133,6 +133,8 @@ pub struct Agent {
     gate: Gate,
     desk: Desk,
     busy: Option<(Call, Box<dyn Task>)>,
+    /// The step that the game was at when the task wanted the next one.
+    asked_at: Option<u64>,
     /// When the last call ended, if the game stands still for the next one.
     held: Option<Instant>,
     /// When the last call ended, or since when somebody could call.
@@ -245,7 +247,7 @@ impl Agent {
             values: Shelf::new(files, "values"),
         };
         let gate = Gate::open(about, access.name(), key_file)?;
-        Ok(Self { gate, desk, busy: None, held: None, since: Instant::now() })
+        Ok(Self { gate, desk, busy: None, asked_at: None, held: None, since: Instant::now() })
     }
 
     pub fn key_file(&self) -> &Path {
@@ -275,15 +277,30 @@ impl Agent {
                 if call.is_gone() {
                     let play = engine.play();
                     play.input.let_go(play.clock().now());
+                    self.asked_at = None;
                     self.since = Instant::now();
                     self.held = Some(self.since);
                     continue;
                 }
+                let step = engine.play().clock().steps();
+                if self.asked_at == Some(step) {
+                    // The step has not run yet, and the keys for it are pressed already.
+                    self.busy = Some((call, task));
+                    return Next::Step;
+                }
                 match task.next(&mut self.desk, engine) {
-                    Going::Over(done) => self.answer(call, engine, done, None),
-                    going => {
+                    Going::Over(done) => {
+                        self.asked_at = None;
+                        self.answer(call, engine, done, None);
+                    }
+                    Going::Step => {
+                        self.asked_at = Some(step);
                         self.busy = Some((call, task));
-                        return if matches!(going, Going::Step) { Next::Step } else { Next::Stand };
+                        return Next::Step;
+                    }
+                    Going::Again => {
+                        self.busy = Some((call, task));
+                        return Next::Stand;
                     }
                 }
             }
@@ -305,10 +322,13 @@ impl Agent {
     pub fn close(mut self, engine: &mut dyn Engine) {
         let play = engine.play();
         play.input.let_go(play.clock().now());
-        if let Some((call, _)) = self.busy.take() {
+        let mut waiting = self.busy.take().map(|(call, _)| call);
+        // Those behind it get the same answer.
+        while let Some(call) = waiting.or_else(|| self.gate.next(Duration::ZERO)) {
             let why = "the player has taken the game back";
             let failure = Failure::new("interrupted", why, "ask the player before you go on");
             self.answer(call, engine, Err(failure), None);
+            waiting = None;
         }
     }
 
@@ -374,10 +394,7 @@ impl Agent {
         });
         data.insert("access".into(), self.desk.access.name().into());
         data.insert("step".into(), engine.play().clock().steps().into());
-        data.insert(
-            "events".to_owned() + if data.contains_key("events") { "_last" } else { "" },
-            self.desk.log.last().into(),
-        );
+        data.insert("last_event".into(), self.desk.log.last().into());
         call.answer(Answer { data: Value::Object(data), picture, failed });
         self.since = Instant::now();
         self.held = Some(self.since);
@@ -504,7 +521,7 @@ fn call_function(play: &mut Play, arguments: &Map<String, Value>) -> Done {
         let list = callable().map(|function| {
             let text = function.text.en;
             let end = text.find(['.', ':']).unwrap_or(text.len());
-            (function.path.to_owned(), text[..end].into())
+            (signature(function), text[..end].into())
         });
         return Ok(object(json!({ "functions": list.collect::<Map<String, Value>>() })));
     };

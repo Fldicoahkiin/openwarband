@@ -44,7 +44,8 @@ fn kind(kind: Kind, language: Language) -> &'static str {
     language.pick(Text { en, zh })
 }
 
-fn call(function: &Function) -> String {
+/// How a function is called, with what may be left out in brackets.
+pub fn signature(function: &Function) -> String {
     let mut text = function.path.to_owned();
     text.push('(');
     for (i, field) in function.takes.iter().enumerate() {
@@ -135,13 +136,13 @@ fn describe(
         let (changes, marked) = (yes(function.changes), yes(marked(function)));
         line(format_args!(
             "| [`{}`](#{}) | {text} | {changes} | {marked} |",
-            call(function),
+            signature(function),
             link(function)
         ));
     }
     line(format_args!(""));
     for function in functions {
-        line(format_args!("<a id=\"{}\"></a>\n## `{}`\n", link(function), call(function)));
+        line(format_args!("<a id=\"{}\"></a>\n## `{}`\n", link(function), signature(function)));
         line(format_args!("{}\n", language.pick(function.text)));
         let mut told = String::new();
         if function.takes.iter().any(|f| !f.text.en.is_empty()) {
@@ -183,7 +184,13 @@ pub fn reference(language: Language) -> String {
     let mut out = language.pick(TITLE).to_owned();
     let say = |en, zh| language.pick(Text { en, zh });
     let agents = say("[For agents](ai-tools.md#call)", "[AI 能调用](ai-tools.md#call)");
-    describe(&mut out, FUNCTIONS, say("Function", "函数"), (agents, &Function::is_plain), language);
+    describe(
+        &mut out,
+        FUNCTIONS,
+        say("Function", "函数"),
+        (agents, &Function::is_question),
+        language,
+    );
     let mut after = String::new();
     for handed in HANDED {
         writeln!(after, "<a id=\"{0}\"></a>\n## `{0}`\n", handed.name).expect("into memory");

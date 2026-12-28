@@ -665,5 +665,5 @@ fn somebody_outside_gets_the_same_answers_as_a_plugin() {
     let far = json!({ "x": 50, "y": 0, "z": 3, "reach": 5 });
     assert_eq!(ask("plugin.scene.ground", far), Ok(Value::Null));
     assert!(ask("plugin.scene.ground", json!({ "x": 0 })).unwrap_err().contains("needs y"));
-    assert!(ask("plugin.on_step", json!({})).unwrap_err().contains("only a plugin"));
+    assert!(ask("plugin.on_step", json!({})).unwrap_err().contains("only for plugins"));
 }

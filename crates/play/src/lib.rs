@@ -25,7 +25,7 @@ pub use play::Play;
 pub use plugin::{
     Choice, Compiler, FUNCTIONS, Field, Function, Gives, HANDED, Handed, Host, Kind, Language,
     Line, Manifest, Models, Options, Place, Plugin, Problem, STACK, Said, Setting, Skeleton, Spent,
-    Status, Text, VALUES, Version, Wanted, reference, tool_reference,
+    Status, Text, VALUES, Version, Wanted, reference, signature, tool_reference,
 };
 pub use scene::{Ground, Hit, MaterialId, NoRoute, Route, Scene, ShapeId, Walk, Walker};
 pub use sound::{MOST_VOICES, Playing, SoundEvent, SoundId, VoiceId, Whence};

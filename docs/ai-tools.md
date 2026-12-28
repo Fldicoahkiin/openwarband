@@ -4,7 +4,7 @@
 
 Written by the engine from its own list, `crates/agent/src/tools.rs`. [AI interface](ai.md#connect) explains how to connect. Arguments are passed by name. A table is an object of JSON.
 
-Every answer also has `access`, which is `player` or `test`, `step`, the step that the game is at, and `events`, the number of the latest [event](#events). When a tool cannot do something, the answer has `failed` with a short code, `why` with the reason, and `try` with what helps.
+Every answer also has `access`, which is `player` or `test`, `step`, the step that the game is at, and `last_event`, the number of the latest [event](#events). When a tool cannot do something, the answer has `failed` with a short code, `why` with the reason, and `try` with what helps.
 
 | Tool | Does | Changes the game | Only for tests |
 |---|---|---|---|
@@ -17,7 +17,7 @@ Every answer also has `access`, which is `player` or `test`, `step`, the step th
 | [`events([after][, kinds][, most])`](#events) | Tells what has happened |  |  |
 | [`values([set][, reset][, save][, load][, name])`](#values) | Lists the values that plugins let the player change, and changes them | yes |  |
 | [`recording(action[, name][, other])`](#recording) | Keeps and repeats what was done | yes |  |
-| [`call([function][, arguments])`](#call) | Calls a function that plugins have | yes | yes |
+| [`call([function][, arguments])`](#call) | Calls a function that plugins have |  | yes |
 
 <a id="look"></a>
 ## `look([what][, within][, name][, most])`
@@ -197,7 +197,7 @@ Gives a table.
 <a id="call"></a>
 ## `call([function][, arguments])`
 
-Calls a function that plugins have. Those can be called that take and give only numbers, texts and flags, see [all functions](script-api.md).
+Calls a function that plugins have. Those can be called that only look at the game, and take and give nothing but numbers, texts and flags, see [all functions](script-api.md).
 
 | | | |
 |---|---|---|

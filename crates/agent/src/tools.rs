@@ -441,10 +441,10 @@ pub const TOOLS: &[Function] = &[
             text("", ""),
         ),
         text: text(
-            "Calls a function that plugins have. Those can be called that take and give only numbers, texts and flags, see [all functions](script-api.md).",
-            "调用插件能用的函数。只收发数字、文字、真假的函数都能调用，见[全部函数](script-api.md)。",
+            "Calls a function that plugins have. Those can be called that only look at the game, and take and give nothing but numbers, texts and flags, see [all functions](script-api.md).",
+            "调用插件能用的函数。只看不改、只收发数字、文字和真假的函数都能调用，见[全部函数](script-api.md)。",
         ),
-        changes: true,
+        changes: false,
     },
 ];
 
@@ -455,7 +455,7 @@ pub fn only_for_tests(tool: &Function) -> bool {
 
 /// Functions of plugins that `call` can reach.
 pub fn callable() -> impl Iterator<Item = &'static Function> {
-    FUNCTIONS.iter().filter(|function| function.is_plain())
+    FUNCTIONS.iter().filter(|function| function.is_question())
 }
 
 /// Texts for agents have no links.
@@ -495,7 +495,7 @@ const TITLE: Text = Text {
 
 Written by the engine from its own list, `crates/agent/src/tools.rs`. [AI interface](ai.md#connect) explains how to connect. Arguments are passed by name. A table is an object of JSON.
 
-Every answer also has `access`, which is `player` or `test`, `step`, the step that the game is at, and `events`, the number of the latest [event](#events). When a tool cannot do something, the answer has `failed` with a short code, `why` with the reason, and `try` with what helps.
+Every answer also has `access`, which is `player` or `test`, `step`, the step that the game is at, and `last_event`, the number of the latest [event](#events). When a tool cannot do something, the answer has `failed` with a short code, `why` with the reason, and `try` with what helps.
 
 ",
     zh: "# AI 的全部工具
@@ -504,7 +504,7 @@ Every answer also has `access`, which is `player` or `test`, `step`, the step th
 
 这一页由引擎按自己的清单 `crates/agent/src/tools.rs` 写出。怎样连接见 [AI 接口](ai.md#connect)。参数按名称传。下面写的“表”是 JSON 的对象。
 
-每个返回结果里还有 `access`（`player` 或 `test`）、`step`（游戏走到第几步）和 `events`（最近一条[事件](#events)的编号）。工具做不到时，结果里有 `failed`（简短的代码）、`why`（原因）和 `try`（可以怎么办）。
+每个返回结果里还有 `access`（`player` 或 `test`）、`step`（游戏走到第几步）和 `last_event`（最近一条[事件](#events)的编号）。工具做不到时，结果里有 `failed`（简短的代码）、`why`（原因）和 `try`（可以怎么办）。
 
 ",
 };

@@ -60,7 +60,8 @@ struct Bare {
 
 impl Bare {
     fn start(plugins: &[PathBuf], values: Option<Settings>) -> Play {
-        let options = Options { folders: plugins.to_vec(), values, ..Options::default() };
+        let only = ["blockman", "other"].map(str::to_owned).to_vec();
+        let options = Options { folders: plugins.to_vec(), only, values, ..Options::default() };
         let mut play = Play::new(Host::with_world(options, yard).unwrap());
         play.record();
         play
@@ -132,6 +133,18 @@ fn played(
     more: Option<&'static str>,
     script: impl FnOnce(&Client) + Send + 'static,
 ) {
+    played_slowly(name, access, more, 1, script);
+}
+
+/// The same, where the game asks this many times before it runs a step. A window does so when
+/// pictures come faster than steps.
+fn played_slowly(
+    name: &str,
+    access: Access,
+    more: Option<&'static str>,
+    asks: u32,
+    script: impl FnOnce(&Client) + Send + 'static,
+) {
     let folder = std::env::temp_dir().join(format!("wse3-agent-{}-{name}", std::process::id()));
     let run = move || {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
@@ -152,7 +165,8 @@ fn played(
         let until = Instant::now() + Duration::from_secs(120);
         while !script.is_finished() {
             assert!(Instant::now() < until, "this takes too long");
-            if agent.next(&mut engine, Duration::from_millis(5)) == Next::Step {
+            let patience = Duration::from_millis(5);
+            if (0..asks).all(|_| agent.next(&mut engine, patience) == Next::Step) {
                 engine.play.frame(Ticks::STEP);
             }
             let step = engine.play.clock().steps();
@@ -267,6 +281,24 @@ fn it_turns_and_presses_and_the_game_stands_still_in_between() {
         let two = agent.call("look", json!({ "what": ["character"] }));
         assert_eq!(one["character"]["place"], two["character"]["place"]);
     });
+}
+
+#[test]
+fn it_plays_the_same_however_often_a_step_is_asked_for() {
+    let (sender, results) = std::sync::mpsc::channel();
+    for asks in [1, 3] {
+        let sender = sender.clone();
+        played_slowly(&format!("asks-{asks}"), Access::Player, None, asks, move |agent| {
+            let pressed = json!({ "keys": ["w"], "mouse_right": 300, "seconds": 0.5 });
+            let answers = [
+                agent.call("press", pressed),
+                agent.call("look", json!({ "what": ["character"] })),
+                agent.call("go", json!({ "x": 0, "y": 9 })),
+            ];
+            sender.send(answers).unwrap();
+        });
+    }
+    assert_eq!(results.recv().unwrap(), results.recv().unwrap());
 }
 
 const TALKER: &str = r#"
@@ -394,11 +426,25 @@ fn what_it_did_can_be_repeated_and_compared() {
     });
 }
 
+const DIRECTOR: &str = r#"
+plugin.on_step(function() plugin.set_view({ x = 0, y = -5, z = 2, yaw = 0 }) end)
+"#;
+
+#[test]
+fn it_says_so_when_a_plugin_holds_the_camera() {
+    played("held", Access::Player, Some(DIRECTOR), |agent| {
+        agent.call("wait", json!({ "steps": 2 }));
+        assert_eq!(agent.fails("turn", json!({ "right": 90 }))["failed"], "view_fixed");
+        assert_eq!(agent.fails("go", json!({ "x": 9, "y": 0 }))["failed"], "view_fixed");
+    });
+}
+
 #[test]
 fn functions_of_plugins_can_be_called_for_tests_only() {
     played("calls", Access::Test, None, |agent| {
         let list = agent.call("call", json!({}));
-        assert!(list["functions"]["plugin.scene.ray"].is_string(), "{list}");
+        let ray = "plugin.scene.ray(x, y, z, dx, dy, dz, reach)";
+        assert!(list["functions"][ray].is_string(), "{list}");
         let arguments = json!({ "x": 0, "y": 0, "z": 1, "dx": 0, "dy": 1, "dz": 0, "reach": 50 });
         let ray = json!({ "function": "plugin.scene.ray", "arguments": arguments });
         let answer = agent.call("call", ray);

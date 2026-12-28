@@ -13,7 +13,7 @@ mod watchdog;
 pub use functions::{ImageFiles, Line, Models, Skeleton, SoundFiles};
 pub use manifest::{Choice, Manifest, Place, Said, Setting, Version, Wanted};
 pub use problem::Problem;
-pub use reference::{Language, reference, tool_reference};
+pub use reference::{Language, reference, signature, tool_reference};
 pub use registry::{FUNCTIONS, Field, Function, Gives, HANDED, Handed, Kind, Text, VALUES};
 
 use crate::{
@@ -824,15 +824,15 @@ impl Host {
     }
 
     /// Calls a function of the list for somebody who is no plugin. It has to be a
-    /// [plain](Function::is_plain) one, and `arguments` are checked as those of plugins are. The
+    /// [question](Function::is_question), and `arguments` are checked as those of plugins are. The
     /// error is a sentence.
     pub fn ask(
         &mut self,
         function: &Function,
         arguments: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
-        if !function.is_plain() {
-            return Err(format!("{} takes or gives what only a plugin can have", function.path));
+        if !function.is_question() {
+            return Err(format!("{} is only for plugins", function.path));
         }
         function.check(arguments)?;
         let values = schema::to_lua(&self.lua, function, arguments).map_err(|e| e.to_string())?;

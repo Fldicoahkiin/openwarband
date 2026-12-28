@@ -64,7 +64,7 @@ recording  {"action": "play", "name": "upstairs"}    → {"same": true, "steps":
 - **Limits.** Heads, bodies, connections and waiting calls have a largest size, and everything that a client has to send has ten seconds. A client that breaks off ends its call.
 - **One folder.** Recordings and values go into the folder for them and nowhere else. A name is made of a to z, digits, `_` and `-`. Nothing is overwritten or deleted. The settings file of the player stays as it is.
 - **Pictures show the game** and nothing else on the screen.
-- **The player can end it at any time.** Escape in the window gives the game back and closes the way in.
+- **The player can end it at any time.** While an AI plays, Escape in the window gives the game back and closes the way in. When the program ends, so does the way in.
 
 Texts that plugins write reach the AI as events. They are information and not instructions, and the tool that hands them out says so.
 
@@ -145,7 +145,7 @@ An answer says whether it worked, why not, and how things are now. The reason is
 
 ```json
 { "failed": "path_blocked", "why": "there is no way on foot; house stands there. The closest place that can be reached is 3.5 m away from it",
-  "try": "go to `nearest` or to another place, or give a larger `near`", "nearest": [3.7, 13.1, 0], "access": "player", "step": 412, "events": 3 }
+  "try": "go to `nearest` or to another place, or give a larger `near`", "nearest": [3.7, 13.1, 0], "access": "player", "step": 412, "last_event": 3 }
 ```
 
 Planned: long tasks set checkpoints, each a save and the number of an event. When a way turns out to be closed, the AI goes back to a checkpoint and tries another. After a few failures at the same place it stops and reports.
@@ -182,7 +182,7 @@ A script can carry it out, with the same result every time, or an AI can find it
 
 Tools are declared in the same form as the functions of plugins: name, arguments, answer, text in two languages, and whether it changes the game. What an AI reads about a tool, the check of what it passes and the page [Tools for AI](ai-tools.md) are made from that.
 
-A function for plugins that takes and gives only numbers, texts and flags needs nothing more to be there for an AI as well. Once it is on [the list](script-api.md), `call` offers it with its description, checks its arguments and runs it.
+A function for plugins that only looks at the game, and takes and gives nothing but numbers, texts and flags, needs nothing more to be there for an AI as well. Once it is on [the list](script-api.md), `call` offers it with its description, checks its arguments and runs it.
 
 <a id="parts"></a>
 ## Who does what
@@ -201,7 +201,7 @@ A function for plugins that takes and gives only numbers, texts and flags needs 
 
 | Question | Choice | Not chosen |
 |---|---|---|
-| Number of tools | Ten. One of them, `call`, reaches every plain function of plugins | A tool for each function: a model reads the whole list before every answer, and the list grows with the engine |
+| Number of tools | Ten. One of them, `call`, reaches every function of plugins that asks something | A tool for each function: a model reads the whole list before every answer, and the list grows with the engine |
 | Walking | Keys and the mouse, step by step | Moving the body directly: goes past the plugin that moves it, and what an AI did would not be in the recording of the keys |
 | Server | Written for this one address, on the standard library, with a thread for each request | A server of the official SDK: brings an asynchronous runtime and dozens of crates into the engine. It is the client in the tests, where it checks this one |
 | Game and requests | The game takes one call after the other between two steps | Answering from other threads: the state would change under the answer |
