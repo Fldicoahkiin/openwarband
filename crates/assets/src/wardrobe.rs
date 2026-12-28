@@ -90,8 +90,8 @@ impl<'a> Tailor<'a> {
 }
 
 impl Library {
-    /// A person of this skin with these items, held or worn. Face, hair and beard are the first
-    /// that the skin offers.
+    /// A person of this skin with these items, held or worn. The face is the first that the skin
+    /// offers. Hair and beard are left out.
     pub fn dress(&self, skin: &str, items: &[&str]) -> Result<Outfit<'_>> {
         let skin = self.skin(skin)?;
         let items: Vec<&Item> = items.iter().map(|id| self.item(id)).collect::<Result<_>>()?;
