@@ -40,6 +40,9 @@ pub(crate) const SCENE: [&str; 2] = [MESH, include_str!("shaders/scene.wgsl")];
 
 /// `Vertex` with weights in 16 bits.
 #[repr(C)]
+/// Joints that a vertex can name with 16 bits.
+const MOST_JOINTS: u32 = 1 << 16;
+
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct PackedVertex {
     position: [f32; 3],
@@ -1019,6 +1022,13 @@ impl Renderer {
     fn draw_blanks(&mut self) {
         if self.blanks_drawn {
             return;
+        }
+        if joints.count > MOST_JOINTS {
+            // The indices in the mesh lost their upper bits before they got here.
+            return Err(Error::Invalid(format!(
+                "a skeleton of {} joints, and vertices can only name {MOST_JOINTS}",
+                joints.count
+            )));
         }
         self.blanks_drawn = true;
         self.steps.steps.extend([

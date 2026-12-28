@@ -140,6 +140,8 @@ on_each_backend! {
     up_is_up_and_textures_start_at_the_top_left
     an_hdr_target_receives_linear_light
     a_dynamic_mesh_keeps_its_latest_vertices
+    a_vertex_can_follow_the_last_of_65536_joints
+    more_joints_than_vertices_can_name_are_an_error
     transparent_surfaces_blend_from_far_to_near
     transparent_surfaces_keep_the_callers_order_if_asked
     surfaces_add_to_and_multiply_what_is_behind_them
@@ -232,6 +234,33 @@ fn a_dynamic_mesh_keeps_its_latest_vertices(api: Api) {
 }
 
 fn transparent_surfaces_blend_from_far_to_near(api: Api) {
+/// A square that hangs from one joint of a skeleton.
+fn hanging(bench: &mut Bench, joint: u16, count: u32) -> Draw {
+    let weights = [1.0, 0.0, 0.0, 0.0];
+    let vertices = square(-1.0, 0.0).map(|v| Vertex { joints: [joint; 4], weights, ..v });
+    let mesh = bench.mesh(&vertices, false);
+    let joints = JointRange { first: 0, count };
+    Draw { joints, ..bench.draw(mesh, &Material::default()) }
+}
+
+fn a_vertex_can_follow_the_last_of_65536_joints(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let mut joints = vec![Affine::IDENTITY; 65_536];
+    // One metre to the right, from the upper left quarter to the upper right one.
+    joints[65_535].0[0][3] = 1.0;
+    let draws = [hanging(&mut bench, 65_535, 65_536)];
+    let pixels = bench.pixels(&Frame { joints: &joints, ..frame(&draws) });
+    assert_eq!([(0.25, 0.25), (0.75, 0.25)].map(|(x, y)| pixels[at(x, y)][0]), [0, 255]);
+}
+
+fn more_joints_than_vertices_can_name_are_an_error(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let joints = vec![Affine::IDENTITY; 65_537];
+    let draws = [hanging(&mut bench, 0, 65_537)];
+    let result = bench.renderer.render(bench.target, &Frame { joints: &joints, ..frame(&draws) });
+    assert!(matches!(result, Err(Error::Invalid(text)) if text.contains("65536")));
+}
+
     let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
     // Handed over near to far, with the opaque wall last.
     let draws = sheets(&mut bench);
