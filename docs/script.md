@@ -337,7 +337,7 @@ prototype-mod in a step: 0.052 ms, 99 of 100 within 0.269
 - **Compiled** in a step that is slow: warm it up while loading.
 - **Gave up** again and again: look at the line. It makes a function, or calls something that cannot be compiled.
 - Slow and **nothing compiled**: most likely the collector. Look for tables that are made anew.
-- **Threw all away**: there was no more room for compiled code. The engine has room for 20,000 pieces, so this should not happen.
+- **Threw all away**: there was no more room for compiled code. The engine has [room for 20,000 pieces](#decisions), so this should not happen.
 
 For a part of your own code, take the time yourself:
 
@@ -413,6 +413,8 @@ A click gives the mouse to the game, Escape gives it back, and Escape once more 
 | `--validate` | The graphics driver checks every call |
 | `--api d3d11`, `--size 1920x1080`, `--language zh`, `--settings file` | |
 
+`--agent` lets an AI play, see [AI interface](ai.md#connect).
+
 A recording is text and can be written by hand. An event names its step, counted from 1, and the seconds since that step began:
 
 ```json
@@ -422,6 +424,8 @@ A recording is text and can be written by hand. An event names its step, counted
 {"step": 91, "at": 0.0105, "key": "w", "down": false}
 ]}
 ```
+
+`--record` adds four more things, which may be left out: `settings` with the values at the start, `changed` with those that were changed during the game and the step, `frames` with the lengths of the pictures, and `results` with 16 digits for each step. They stand for all the numbers that plugins gave to bodies in that step, and for where it was seen from. Two runs were the same, bit for bit, for as long as these digits are the same.
 
 <a id="same"></a>
 ## The same result every time
@@ -442,9 +446,10 @@ Another processor or system may round `math.sin` and its kind differently.
 | Language | LuaJIT. Plugins for WSE2 are written for it, and code that runs often becomes machine code | Lua 5.4 and Luau: maintained by more people, but slower for this or without `ffi`, and existing plugins would have to change |
 | Binding | [mlua](https://github.com/mlua-rs/mlua), with LuaJIT built by [luajit-src](https://github.com/mlua-rs/luajit-src-rs). It handles errors that cross between Lua and Rust | A binding of our own: that is the part where mistakes are hardest to find |
 | Stopping endless loops | A thread watches the time and sets a hook. LuaJIT looks for hooks in machine code only if it is built for that, which `crates/luajit` does | Counting instructions: does not reach machine code. Turning the compiler off: steps would take many times as long |
+| Room for compiled code | 20,000 pieces in 64 MB, for all plugins together. LuaJIT itself keeps 1,000 in 2 MB, and when that is full it throws all of them away and compiles again in the middle of the play, which shows as slow steps. One large plugin that plays its moves while loading fills it alone | What LuaJIT does by itself: enough for small programs. No limit at all: a plugin that makes new code without an end would take more and more memory |
 | Keeping plugins apart | One Lua for all, with globals and libraries for each. They can pass functions and tables to each other | One Lua for each: safer, but everything between two plugins would have to be copied |
 | `ffi` | Arrays of numbers that check every index | The whole library: reads and writes any memory, so that a plugin could leave its folder or crash the engine |
-| Functions for Lua | Declared once in `registry.rs`. The checks of the arguments and [the reference](script-api.md) come from it | Writing the binding and the documentation by hand: they drift apart |
+| Functions for Lua | Declared once in `registry.rs`. The checks of the arguments, [the reference](script-api.md) and what an [AI can call](ai.md#one-list) come from it | Writing the binding and the documentation by hand: they drift apart |
 | Time | 60 steps a second in whole numbers, 1/705,600,000 of a second each, of which steps and milliseconds both have a whole number | Steps as long as the picture: jumps would reach another height at another number of pictures |
 | Bones between steps | A straight line between the four numbers of a turn. A step is short enough that the difference to an even turn cannot be seen, and scripts can repeat it exactly | An even turn (slerp): needs a sine and an arc cosine for each bone, in the engine and in every script |
 | Turns of bones | From the model at rest | Along the bone's own axes: other in every format, and changed by reading |

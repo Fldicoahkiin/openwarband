@@ -15,6 +15,8 @@ thread, so it works the same inside a standalone program and inside another prog
 | `wse3` | A headless command line that takes JSON, writes PNG and answers in JSON |
 | `wse3-play` | Steps, input, questions to the ground and walls, and [plugins in Lua](script.md). Draws nothing |
 | `wse3-window` | A window that runs plugins and shows what they do |
+| `wse3-agent` | What an [AI](ai.md) can see and do in the game, and the [list of its tools](ai-tools.md) |
+| `wse3-mcp` | The way in for it, over MCP on this machine, and a small program that forwards standard input and output |
 | `wse3-luajit` | Builds LuaJIT so that a script without end can be stopped |
 
 - [Choices](#choices)

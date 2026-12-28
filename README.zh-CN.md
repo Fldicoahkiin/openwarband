@@ -65,6 +65,7 @@ wse3->render(renderer, target, &frame, NULL);
 [设计文档](docs/zh-CN/design.md)说明一帧要给哪些数据、坐标约定、怎样加新效果和新后端，以及每一部分为什么这样选。
 [场景](docs/zh-CN/places.md)说明游戏的场景怎样读取、怎样画。
 [Lua 插件](docs/zh-CN/script.md)说明 `wse3-window`：它在窗口里运行插件，有键盘、鼠标、由脚本驱动的人物，以及地面和墙。
+[AI 接口](docs/zh-CN/ai.md)说明本机的 AI 怎样通过 MCP 在里面玩。
 
 ## 测试
 

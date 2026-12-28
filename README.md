@@ -79,6 +79,7 @@ backend, and why the parts were chosen.
 [Places](docs/places.md) explains how the game's scenes are read and drawn.
 [Plugins in Lua](docs/script.md) explains `wse3-window`, which runs plugins in a window: keyboard, mouse,
 figures that scripts move, and ground and walls for them.
+[AI interface](docs/ai.md) explains how an AI on the same machine plays in it over MCP.
 
 ## Test
 
