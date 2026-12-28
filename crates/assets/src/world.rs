@@ -17,6 +17,11 @@ pub struct Scene {
     pub flags: u32,
     /// The room itself, for scenes that are one.
     pub mesh: Option<String>,
+    /// Collision body of the room.
+    pub body: Option<String>,
+    /// X and Y between which the player can go, lowest first. Generated grounds have limits of their
+    /// own instead.
+    pub limits: [[f32; 2]; 2],
     /// What the ground is generated from, without the 0x.
     pub terrain: String,
     /// The hills around a scene under the open sky.
@@ -68,6 +73,8 @@ pub struct PropKind {
     pub name: String,
     pub flags: u64,
     pub mesh: Option<String>,
+    /// Collision body. Nothing is stopped by a prop without one.
+    pub body: Option<String>,
     pub(crate) triggers: Vec<Trigger>,
 }
 
@@ -89,6 +96,8 @@ pub struct PlantKind {
     flags: u64,
     /// One for each variation.
     pub meshes: Vec<String>,
+    /// Collision bodies of the variations. Smaller plants have none.
+    pub bodies: Vec<Option<String>>,
 }
 
 impl PlantKind {
@@ -204,15 +213,15 @@ pub(crate) fn scenes(text: &str) -> Result<Vec<Scene>> {
         words.skip(1)?;
         let flags = words.number()?;
         let mesh = some(words.text()?);
-        // Collision mesh, and limits for the player.
-        words.skip(5)?;
+        let body = some(words.text()?);
+        let limits = [[words.number()?, words.number()?], [words.number()?, words.number()?]];
         let water = words.number()?;
         let terrain = words.text()?.trim_start_matches("0x").to_owned();
         // Scenes that can be reached, and chests.
         words.names()?;
         words.names()?;
         let surroundings = some(words.text()?);
-        Ok(Scene { name, flags, mesh, terrain, water, surroundings })
+        Ok(Scene { name, flags, mesh, body, limits, terrain, water, surroundings })
     };
     (0..count).map(|_| scene(&mut words)).collect()
 }
@@ -225,9 +234,9 @@ pub(crate) fn props(text: &str) -> Result<Vec<PropKind>> {
         let flags = words.number()?;
         words.skip(1)?;
         let mesh = some(words.text()?);
-        words.skip(1)?;
+        let body = some(words.text()?);
         let triggers = (0..words.number::<usize>()?).map(|_| Trigger::parse(words));
-        Ok(PropKind { name, flags, mesh, triggers: triggers.collect::<Result<_>>()? })
+        Ok(PropKind { name, flags, mesh, body, triggers: triggers.collect::<Result<_>>()? })
     };
     (0..count).map(|_| prop(&mut words)).collect()
 }
@@ -239,17 +248,20 @@ pub(crate) fn plants(text: &str) -> Result<Vec<PlantKind>> {
         let name = words.text()?.to_owned();
         let flags: u64 = words.number()?;
         let tree = flags & 0x40_0000 != 0;
-        let mut meshes = vec![];
+        let (mut meshes, mut bodies) = (vec![], vec![]);
         for _ in 0..words.number::<usize>()? {
             meshes.push(words.text()?.to_owned());
-            // Collision mesh, and for trees what they once looked like from afar.
-            words.skip(if tree { 3 } else { 1 })?;
+            bodies.push(some(words.text()?));
+            if tree {
+                // What they once looked like from afar.
+                words.skip(2)?;
+            }
         }
         if flags & 0x400_0000 != 0 {
             // How plants of one kind stand together.
             words.skip(2)?;
         }
-        Ok(PlantKind { name, flags, meshes })
+        Ok(PlantKind { name, flags, meshes, bodies })
     };
     (0..count).map(|_| plant(&mut words)).collect()
 }
@@ -330,6 +342,8 @@ mod tests {
             name: String::new(),
             flags: 0x100,
             mesh: None,
+            body: None,
+            limits: [[0.0; 2]; 2],
             terrain: code.into(),
             water: -100.0,
             surroundings: None,

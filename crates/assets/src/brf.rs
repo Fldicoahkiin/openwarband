@@ -79,11 +79,13 @@ pub struct Geometry {
 
 #[derive(Default, Debug)]
 pub struct Archive {
-    bytes: Vec<u8>,
+    pub(crate) bytes: Vec<u8>,
     pub meshes: Vec<Mesh>,
     pub materials: Vec<Material>,
     pub skeletons: Vec<Skeleton>,
     animations: Vec<Animation>,
+    /// Collision bodies by name, which `body.rs` decodes.
+    pub(crate) bodies: Vec<(String, Range<usize>)>,
 }
 
 pub(crate) struct Reader<'a>(pub &'a [u8]);
@@ -293,7 +295,7 @@ impl Weights {
     }
 }
 
-fn floats<const N: usize>(bytes: &[u8]) -> Result<[f32; N]> {
+pub(crate) fn floats<const N: usize>(bytes: &[u8]) -> Result<[f32; N]> {
     let mut out = [0.0; N];
     for (value, raw) in out.iter_mut().zip(bytes.as_chunks::<4>().0) {
         *value = f32::from_le_bytes(*raw);
@@ -346,7 +348,11 @@ impl Archive {
             "skeleton" => self.skeletons.push(reader.skeleton(name)?),
             "skeleton_anim" => self.animations.push(reader.animation(name, size)?),
             "texture" => drop(reader.take(4)?),
-            "body" => reader.body(0)?,
+            "body" => {
+                let start = size - reader.0.len();
+                reader.body(0)?;
+                self.bodies.push((name, start..size - reader.0.len()));
+            }
             "shader" => {
                 reader.take(8)?;
                 reader.text()?;

@@ -1,8 +1,8 @@
 //! The resources of one module, found by name the way the module declares them.
 
 use crate::{
-    Archive, Clip, Error, GroundKind, Material, Mesh, PlantKind, PropKind, Result, Scene,
-    SceneFile, Skeleton, Sky, read, read_text,
+    Archive, BodyShape, Clip, Error, GroundKind, Material, Mesh, PlantKind, PropKind, Result,
+    Scene, SceneFile, Skeleton, Sky, read, read_text,
     tables::{self, Action, Item, Skin, Troop},
     world,
 };
@@ -31,6 +31,8 @@ pub struct Library {
     /// Archive and mesh index by lower case name, and by the name that numbered parts share.
     meshes: HashMap<String, Vec<(usize, usize)>>,
     clips: HashMap<String, (usize, usize)>,
+    /// Collision bodies by lower case name.
+    bodies: HashMap<String, (usize, usize)>,
     pub actions: Vec<Action>,
     pub items: Vec<Item>,
     pub skins: Vec<Skin>,
@@ -113,6 +115,7 @@ impl Library {
             ],
             meshes: HashMap::new(),
             clips: HashMap::new(),
+            bodies: HashMap::new(),
             actions: vec![],
             items: vec![],
             skins: vec![],
@@ -180,6 +183,9 @@ impl Library {
         for (i, name) in archive.animations().enumerate() {
             self.clips.entry(name.to_ascii_lowercase()).or_insert((source, i));
         }
+        for (i, (name, _)) in archive.bodies.iter().enumerate() {
+            self.bodies.entry(name.to_ascii_lowercase()).or_insert((source, i));
+        }
         self.archives.push(archive);
     }
 
@@ -242,6 +248,14 @@ impl Library {
 
     pub fn plant(&self, name: &str) -> Result<&PlantKind> {
         named("plant", name, self.plants.iter(), |p| &p.name)
+    }
+
+    /// The collision body that a prop, a room or a plant names.
+    pub fn body(&self, name: &str) -> Result<Vec<BodyShape>> {
+        match self.bodies.get(&name.to_ascii_lowercase()) {
+            Some(&(source, index)) => self.archives[source].body(index),
+            None => Err(Error::Missing { kind: "collision body", name: name.into() }),
+        }
     }
 
     pub fn skeleton(&self, name: &str) -> Result<&Skeleton> {

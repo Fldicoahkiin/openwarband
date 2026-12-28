@@ -3,6 +3,7 @@
 //! Positions and directions stay in the files' own axes: right-handed, Z up, characters facing +Y,
 //! metres. UVs are flipped once so that their origin is the top left of the image.
 
+mod body;
 mod brf;
 mod library;
 mod rig;
@@ -12,6 +13,7 @@ mod tables;
 mod wardrobe;
 mod world;
 
+pub use body::BodyShape;
 pub use brf::{Archive, Geometry, Material, Mesh, Vertex, Weights};
 pub use library::{Library, Located};
 pub use rig::{Bone, Clip, Skeleton};
