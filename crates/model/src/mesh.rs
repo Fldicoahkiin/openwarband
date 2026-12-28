@@ -168,7 +168,7 @@ pub struct Shape {
 
 impl Mesh {
     /// From the file's axes and unit to the engine's. Texture coordinates stay.
-    pub(crate) fn convert(&mut self, space: &Space) {
+    pub fn convert(&mut self, space: &Space) {
         let point = |v: &mut [f32; 3]| *v = space.point(Vec3::from(*v)).into();
         let direction = |v: &mut [f32; 3]| *v = space.direction(Vec3::from(*v)).into();
         self.positions.iter_mut().for_each(point);
