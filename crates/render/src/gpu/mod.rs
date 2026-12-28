@@ -470,6 +470,10 @@ impl<T> Slots<T> {
         self.items.iter().filter_map(|(_, item)| item.as_ref())
     }
 
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.items.iter_mut().filter_map(|(_, item)| item.as_mut())
+    }
+
     pub fn drain(&mut self) -> impl Iterator<Item = T> {
         self.free.clear();
         std::mem::take(&mut self.items).into_iter().filter_map(|(_, item)| item)

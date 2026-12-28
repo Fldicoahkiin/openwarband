@@ -45,6 +45,16 @@ impl Groups {
             device.destroy_bindings(bindings);
         }
     }
+
+    /// Lets go of the groups with an image that is about to go.
+    pub fn forget(&mut self, device: &mut dyn Device, texture: Texture) {
+        let with = |(_, resources, _): &mut (_, Vec<Resource>, _)| {
+            resources.contains(&Resource::Texture(texture))
+        };
+        for (_, _, bindings) in self.0.extract_if(.., with) {
+            device.destroy_bindings(bindings);
+        }
+    }
 }
 
 /// A pass whose draws or dispatches are a range of the frame's list.
@@ -318,6 +328,11 @@ impl Target {
     /// An image that the latest frame drew.
     pub fn latest(&self, image: Image) -> Option<Texture> {
         self.images[image as usize].filter(|_| self.drawn.contains(&image))
+    }
+
+    /// Lets go of what uses an image that is about to go.
+    pub fn forget(&mut self, device: &mut dyn Device, texture: Texture) {
+        self.groups.forget(device, texture);
     }
 
     /// Attachments of the scene pass, cleared.

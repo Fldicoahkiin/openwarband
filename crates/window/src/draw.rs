@@ -104,6 +104,7 @@ fn strokes(world: &World) -> Vec<(StrokeKind, Vec<StrokeCorner>)> {
         let corner = |point: &Point| StrokeCorner {
             position: point.position,
             color: point.color.map(|v| v.clamp(0.0, 1.0)),
+            uv: [0.0; 2],
         };
         (kind, batch.points.iter().map(corner).collect())
     };
@@ -353,7 +354,7 @@ impl<'a> Drawer<'a> {
         }
         let strokes = strokes(world);
         let strokes: Vec<_> =
-            strokes.iter().map(|(kind, corners)| Stroke { kind: *kind, corners }).collect();
+            strokes.iter().map(|(kind, corners)| Stroke::new(*kind, corners)).collect();
 
         let earlier = list.names.iter().zip(&list.draws);
         let earlier = earlier

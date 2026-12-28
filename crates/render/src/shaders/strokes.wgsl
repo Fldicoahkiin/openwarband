@@ -22,6 +22,8 @@ struct Settings {
 @group(0) @binding(1) var depth_map: texture_depth_2d;
 // Alpha is 0 where a mesh with joints is.
 @group(0) @binding(2) var normal_image: texture_2d<f32>;
+@group(0) @binding(3) var picture: texture_2d<f32>;
+@group(0) @binding(4) var picture_sampler: sampler;
 
 // One triangle.
 struct Corners {
@@ -33,6 +35,9 @@ struct Corners {
     @location(3) color_a: vec4f,
     @location(4) color_b: vec4f,
     @location(5) color_c: vec4f,
+    // Places in the picture
+    @location(6) uv_ab: vec4f,
+    @location(7) uv_c: vec2f,
 }
 
 fn linear(c: vec3f) -> vec3f {
@@ -70,6 +75,7 @@ struct Flat {
     @location(0) color: vec4f,
     @location(1) place: vec3f,
     @location(2) @interpolate(flat) soft: f32,
+    @location(3) uv: vec2f,
 }
 
 @vertex fn flat_vertex(@builtin(vertex_index) index: u32, v: Corners) -> Flat {
@@ -80,6 +86,7 @@ struct Flat {
         vec4f(linear(color.rgb), color.a),
         place,
         v.a.w,
+        select(select(v.uv_c, v.uv_ab.zw, index == 1u), v.uv_ab.xy, index == 0u),
     );
 }
 
@@ -96,13 +103,15 @@ fn in_front(at: vec4f, alpha: f32, soft: f32) -> f32 {
 }
 
 @fragment fn mix_fragment(v: Flat) -> @location(0) vec4f {
-    let alpha = in_front(v.clip, v.color.a, v.soft);
-    return vec4f(mix(settings.fog.rgb, v.color.rgb, clearness(v.place)), alpha);
+    let color = v.color * textureSample(picture, picture_sampler, v.uv);
+    let alpha = in_front(v.clip, color.a, v.soft);
+    return vec4f(mix(settings.fog.rgb, color.rgb, clearness(v.place)), alpha);
 }
 
 @fragment fn add_fragment(v: Flat) -> @location(0) vec4f {
-    let alpha = in_front(v.clip, v.color.a, v.soft);
-    return vec4f(v.color.rgb * clearness(v.place), alpha);
+    let color = v.color * textureSample(picture, picture_sampler, v.uv);
+    let alpha = in_front(v.clip, color.a, v.soft);
+    return vec4f(color.rgb * clearness(v.place), alpha);
 }
 
 struct Volume {

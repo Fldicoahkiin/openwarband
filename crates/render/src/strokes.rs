@@ -1,10 +1,10 @@
 //! Triangles that a program makes anew for every picture: trails, dust, cracks in the ground.
 
 use crate::{
-    Camera, Error, Fog, Result,
+    Camera, Error, Fog, Result, TextureId,
     gpu::{
         Blend, Buffer, BufferKind, Depth, Device, DrawCall, Format, Pipeline, PipelineDesc,
-        Resource, Stream, Texture, TextureDesc, VertexFormat,
+        Resource, Sampler, Stream, Texture, TextureDesc, VertexFormat,
     },
     picture::Groups,
     shader::Shader,
@@ -27,8 +27,10 @@ pub enum StrokeKind {
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct StrokeCorner {
     pub position: [f32; 3],
-    /// sRGB, with linear alpha.
+    /// sRGB, with linear alpha. Numbers above 1 go on in the same way, and are brighter than white.
     pub color: [f32; 4],
+    /// The place in the picture, from its top left corner.
+    pub uv: [f32; 2],
 }
 
 /// Triangles that go over the scene and over the strokes before them. They take no light.
@@ -38,8 +40,17 @@ pub struct StrokeCorner {
 #[derive(Clone, Copy, Debug)]
 pub struct Stroke<'a> {
     pub kind: StrokeKind,
+    /// A picture that is multiplied with the colours. Marks have none.
+    pub picture: Option<TextureId>,
     /// Three for each triangle.
     pub corners: &'a [StrokeCorner],
+}
+
+impl<'a> Stroke<'a> {
+    /// Without a picture.
+    pub fn new(kind: StrokeKind, corners: &'a [StrokeCorner]) -> Self {
+        Self { kind, picture: None, corners }
+    }
 }
 
 /// `Corners` of `strokes.wgsl`.
@@ -48,6 +59,7 @@ pub struct Stroke<'a> {
 struct Triangle {
     places: [[f32; 4]; 3],
     colors: [[f32; 4]; 3],
+    uvs: [[f32; 2]; 3],
 }
 
 const TRIANGLES: Stream = Stream {
@@ -60,6 +72,8 @@ const TRIANGLES: Stream = Stream {
         (3, VertexFormat::Float4, 48),
         (4, VertexFormat::Float4, 64),
         (5, VertexFormat::Float4, 80),
+        (6, VertexFormat::Float4, 96),
+        (7, VertexFormat::Float2, 112),
     ],
 };
 
@@ -83,13 +97,21 @@ const VOLUME: u32 = 24;
 pub(crate) struct Strokes {
     pipelines: [Pipeline; 3],
     settings: Buffer,
-    /// Stands in for the image of normals.
+    /// Stands in for the image of normals, and for a picture.
     blank: Texture,
     /// The triangles of a picture, and for how many there is room.
     triangles: Option<(Buffer, usize)>,
     // Kept between pictures for its memory.
     list: Vec<Triangle>,
-    calls: Vec<(usize, u32, u32)>,
+    calls: Vec<Call>,
+}
+
+/// Triangles that follow each other.
+struct Call {
+    pipeline: usize,
+    picture: Option<Texture>,
+    first: u32,
+    count: u32,
 }
 
 impl Strokes {
@@ -128,8 +150,13 @@ impl Strokes {
         self.calls.is_empty()
     }
 
-    /// Checks what a picture gets and puts it together. Nothing of an earlier one stays.
-    pub fn collect(&mut self, strokes: &[Stroke]) -> Result<()> {
+    /// Checks what a picture gets and puts it together. Nothing of an earlier one stays. `find` finds
+    /// the pictures on them.
+    pub fn collect(
+        &mut self,
+        strokes: &[Stroke],
+        find: impl Fn(TextureId) -> Result<Texture>,
+    ) -> Result<()> {
         self.list.clear();
         self.calls.clear();
         for (i, stroke) in strokes.iter().enumerate() {
@@ -139,18 +166,23 @@ impl Strokes {
                 StrokeKind::Mark { reach } => (2, reach),
             };
             let (triangles, rest) = stroke.corners.as_chunks::<3>();
-            if !(rest.is_empty() && (0.0..=1000.0).contains(&metres)) {
+            let fits = which != 2 || stroke.picture.is_none();
+            if !(rest.is_empty() && fits && (0.0..=1000.0).contains(&metres)) {
                 let count = stroke.corners.len();
-                let text = format!("stroke {i}: {:?} with {count} corners", stroke.kind);
+                let Stroke { kind, picture, .. } = stroke;
+                let text = format!("stroke {i}: {kind:?} with {count} corners and {picture:?}");
                 return Err(Error::Invalid(text));
             }
             let first = self.list.len();
             self.list.extend(triangles.iter().map(|corners| Triangle {
                 places: corners.map(|StrokeCorner { position: [x, y, z], .. }| [x, y, z, metres]),
                 colors: corners.map(|corner| corner.color),
+                uvs: corners.map(|corner| corner.uv),
             }));
             if !triangles.is_empty() {
-                self.calls.push((which, first as u32, triangles.len() as u32));
+                let (first, count) = (first as u32, triangles.len() as u32);
+                let picture = stroke.picture.map(&find).transpose()?;
+                self.calls.push(Call { pipeline: which, picture, first, count });
             }
         }
         Ok(())
@@ -183,22 +215,24 @@ impl Strokes {
             }
         };
         device.write_buffer(buffer, bytemuck::cast_slice(&self.list))?;
-        let resources = [
-            Resource::Buffer(self.settings),
-            Resource::Texture(depth),
-            Resource::Texture(normals.unwrap_or(self.blank)),
-        ];
-        for &(which, first_instance, instances) in &self.calls {
-            let pipeline = self.pipelines[which];
+        for call in &self.calls {
+            let pipeline = self.pipelines[call.pipeline];
+            let resources = [
+                Resource::Buffer(self.settings),
+                Resource::Texture(depth),
+                Resource::Texture(normals.unwrap_or(self.blank)),
+                Resource::Texture(call.picture.unwrap_or(self.blank)),
+                Resource::Sampler(Sampler::Surface),
+            ];
             let bindings = groups.get(device, pipeline, &resources)?;
             calls.push(DrawCall {
                 pipeline,
                 bindings: [Some(bindings), None],
                 streams: [Some(buffer), None],
                 indices: None,
-                count: if which == 2 { VOLUME } else { 3 },
-                first_instance,
-                instances,
+                count: if call.pipeline == 2 { VOLUME } else { 3 },
+                first_instance: call.first,
+                instances: call.count,
                 arguments: None,
             });
         }

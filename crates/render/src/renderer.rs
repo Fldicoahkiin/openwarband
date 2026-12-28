@@ -283,6 +283,12 @@ fn missing(what: &str, handle: u32) -> Error {
     Error::Invalid(format!("{what} {handle:#x} does not exist"))
 }
 
+/// The image of a texture that nobody has destroyed.
+fn usable(textures: &Slots<TextureEntry>, id: TextureId) -> Result<Texture> {
+    let entry = textures.get(id.0).filter(|entry| !entry.released);
+    Ok(entry.ok_or_else(|| missing("texture", id.0))?.texture)
+}
+
 fn pack(vertex: &Vertex) -> PackedVertex {
     let sum: f32 = vertex.weights.iter().sum();
     let mut weights = [0; 4];
@@ -692,13 +698,16 @@ impl Renderer {
         if self.textures.get(id.0).is_some_and(|t| t.released && t.materials == 0)
             && let Some(entry) = self.textures.remove(id.0)
         {
+            // Strokes may have had it on them.
+            for target in self.targets.iter_mut() {
+                target.forget(self.device.as_mut(), entry.texture);
+            }
             self.device.destroy_texture(entry.texture);
         }
     }
 
     fn texture(&self, id: TextureId) -> Result<Texture> {
-        let entry = self.textures.get(id.0).filter(|t| !t.released);
-        Ok(entry.ok_or_else(|| missing("texture", id.0))?.texture)
+        usable(&self.textures, id)
     }
 
     pub fn create_material(&mut self, material: &Material) -> Result<MaterialId> {
@@ -907,7 +916,8 @@ impl Renderer {
         strokes: &[Stroke],
     ) -> Result<Report> {
         let start = Instant::now();
-        self.strokes.collect(strokes)?;
+        let textures = &self.textures;
+        self.strokes.collect(strokes, |id| usable(textures, id))?;
         let target = self.targets.get(id.0).ok_or_else(|| missing("target", id.0))?;
         let (size, view_before) = (target.size, target.view);
         let route = Route::new(frame);

@@ -3,8 +3,9 @@
 use glam::Vec3;
 use wse3_render::{
     Affine, Alpha, Api, Camera, DeviceOptions, Draw, Effects, Error, Fog, Frame, Indices,
-    JointRange, Material, MeshData, Output, Previous, Renderer, Stroke, StrokeCorner, StrokeKind,
-    TargetDesc, TargetFormat, TargetId, ToneCurve, TransparentOrder, Vertex,
+    JointRange, Material, MeshData, Output, PixelFormat, Previous, Renderer, Stroke, StrokeCorner,
+    StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse,
+    ToneCurve, TransparentOrder, Vertex,
 };
 
 const SIZE: u32 = 128;
@@ -101,7 +102,7 @@ fn frame<'a>(camera: Camera, draws: &'a [Draw]) -> Frame<'a> {
 
 fn corners(face: Face, color: [f32; 4]) -> Vec<StrokeCorner> {
     let [a, b, c, d] = face.corners();
-    [a, b, c, a, c, d].map(|p| StrokeCorner { position: p.into(), color }).to_vec()
+    [a, b, c, a, c, d].map(|p| StrokeCorner { position: p.into(), color, uv: [0.0; 2] }).to_vec()
 }
 
 /// Where the ray through the middle of a pixel goes, with a length of 1 along the camera's axis.
@@ -143,6 +144,8 @@ on_each_backend! {
     marks_look_the_same_far_from_the_origin
     meshes_with_joints_are_no_surfaces
     thin_marks_do_not_flicker
+    pictures_lie_on_strokes_as_on_meshes
+    strokes_can_be_brighter_than_white
     bad_strokes_are_errors
     sixty_thousand_corners_take_their_time
 }
@@ -161,8 +164,8 @@ fn far_from_any_surface_strokes_look_like_transparent_meshes(api: Api) {
     let one_drawn = corners(first, [204, 51, 26, 153].map(|v| v as f32 / 255.0));
     let other_drawn = corners(second, [102, 153, 51, 204].map(|v| v as f32 / 255.0));
     let strokes = [
-        Stroke { kind: StrokeKind::Mix { soft: 0.3 }, corners: &one_drawn },
-        Stroke { kind: StrokeKind::Add { soft: 0.3 }, corners: &other_drawn },
+        Stroke::new(StrokeKind::Mix { soft: 0.3 }, &one_drawn),
+        Stroke::new(StrokeKind::Add { soft: 0.3 }, &other_drawn),
     ];
     for effects in
         [Effects::NONE, Effects { ambient_occlusion: Some(Default::default()), ..Effects::NONE }]
@@ -190,7 +193,7 @@ fn strokes_hide_behind_surfaces_and_fade_in_front_of_them(api: Api) {
     let white = corners(slanted, [1.0; 4]);
     let linear = |v: u8| (f32::from(v) / 255.0).powf(2.2);
     for soft in [0.0, 1.0] {
-        let strokes = [Stroke { kind: StrokeKind::Mix { soft }, corners: &white }];
+        let strokes = [Stroke::new(StrokeKind::Mix { soft }, &white)];
         let picture = bench.picture(&frame(camera, &draws), &strokes);
         let row = (SIZE * SIZE / 2) as usize;
         for (pixel, got) in picture.iter().enumerate().skip(row).take(SIZE as usize) {
@@ -234,7 +237,7 @@ fn marks_follow_a_step_and_end_where_the_ground_does(api: Api) {
     let turned: Vec<_> =
         black.as_chunks::<3>().0.iter().flat_map(|[a, b, c]| [*a, *c, *b]).collect();
     for black in [black, turned] {
-        let strokes = [Stroke { kind: StrokeKind::Mark { reach }, corners: &black }];
+        let strokes = [Stroke::new(StrokeKind::Mark { reach }, &black)];
         let picture = bench.picture(&frame(camera, &draws), &strokes);
         let mut seen = [[0; 2]; 6];
         for (pixel, got) in picture.iter().enumerate() {
@@ -283,7 +286,7 @@ fn marks_are_seen_from_within_and_not_from_below(api: Api) {
         Face(Vec3::new(-5.0, -5.0, 0.0), Vec3::X * 10.0, Vec3::Y * 10.0),
         [0.0, 0.0, 0.0, 1.0],
     );
-    let strokes = [Stroke { kind: StrokeKind::Mark { reach: 1.0 }, corners: &mark }];
+    let strokes = [Stroke::new(StrokeKind::Mark { reach: 1.0 }, &mark)];
     // Half a metre above the floor, in the middle of what the mark can reach.
     let camera = look(Vec3::new(0.0, -0.5, 0.45), Vec3::new(0.0, 1.5, 0.45));
     let picture = bench.picture(&frame(camera, &draws), &strokes);
@@ -316,8 +319,8 @@ fn what_is_less_than_half_there_hides_no_strokes(api: Api) {
         [0.1, 0.1, 0.1, 0.9],
     );
     let strokes = [
-        Stroke { kind: StrokeKind::Mark { reach: 0.5 }, corners: &mark },
-        Stroke { kind: StrokeKind::Mix { soft: 0.1 }, corners: &dust },
+        Stroke::new(StrokeKind::Mark { reach: 0.5 }, &mark),
+        Stroke::new(StrokeKind::Mix { soft: 0.1 }, &dust),
     ];
     let bare = bench.picture(&frame(camera, &[ground]), &strokes);
     let empty = bench.picture(&frame(camera, &[ground]), &[]);
@@ -355,7 +358,7 @@ fn meshes_with_joints_are_no_surfaces(api: Api) {
     let middle = (SIZE * SIZE / 2 + SIZE / 2) as usize;
     let mut seen = |kind, count, effects| {
         draws[1].joints = JointRange { first: 0, count };
-        let strokes = [Stroke { kind, corners: &black }];
+        let strokes = [Stroke::new(kind, &black)];
         let frame = Frame { effects, joints: &joints, ..frame(camera, &draws) };
         bench.picture(&frame, &strokes)[middle][0]
     };
@@ -376,7 +379,7 @@ fn marks_look_the_same_far_from_the_origin(api: Api) {
         let line =
             Face(at + Vec3::new(-2.0, -1.0, 0.0625), Vec3::new(3.0, 1.5, 0.0), Vec3::Y * 0.125);
         let line = corners(line, [0.0, 0.0, 0.0, 1.0]);
-        let strokes = [Stroke { kind: StrokeKind::Mark { reach: 0.6 }, corners: &line }];
+        let strokes = [Stroke::new(StrokeKind::Mark { reach: 0.6 }, &line)];
         bench.picture(&frame(camera, &draws), &strokes)
     };
     let (here, there) = (picture(Vec3::ZERO), picture(Vec3::new(1024.0, 512.0, 32.0)));
@@ -407,7 +410,7 @@ fn thin_marks_do_not_flicker(api: Api) {
     let effects = Effects { temporal_antialiasing: true, ..Effects::NONE };
     let previous = Some(Previous { transforms: &transforms, joints: &[] });
     let mut change = |kind, corners| {
-        let strokes = [Stroke { kind, corners }];
+        let strokes = [Stroke::new(kind, corners)];
         let mut pictures = (0..64).map(|index| {
             // White all around, so that only the cracks can change.
             let frame =
@@ -460,14 +463,18 @@ fn sixty_thousand_corners_take_their_time(api: Api) {
         let at = Vec3::new((puff * 2.4).cos(), (puff * 2.4).sin() * 0.6 - 0.6, 0.2);
         let rim = |turn: f32| at + (Vec3::X * turn.cos() + Vec3::Z * turn.sin()) * 0.2;
         for (position, alpha) in [(at, 0.3), (rim(turn), 0.0), (rim(turn + 0.315), 0.0)] {
-            dust.push(StrokeCorner { position: position.into(), color: [0.6, 0.5, 0.4, alpha] });
+            dust.push(StrokeCorner {
+                position: position.into(),
+                color: [0.6, 0.5, 0.4, alpha],
+                uv: [0.0; 2],
+            });
         }
     }
     dust = dust.repeat(2);
     let strokes = [
-        Stroke { kind: StrokeKind::Mark { reach: 1.0 }, corners: &cracks },
-        Stroke { kind: StrokeKind::Add { soft: 0.1 }, corners: &trails },
-        Stroke { kind: StrokeKind::Mix { soft: 0.1 }, corners: &dust },
+        Stroke::new(StrokeKind::Mark { reach: 1.0 }, &cracks),
+        Stroke::new(StrokeKind::Add { soft: 0.1 }, &trails),
+        Stroke::new(StrokeKind::Mix { soft: 0.1 }, &dust),
     ];
     let count: usize = strokes.iter().map(|stroke| stroke.corners.len()).sum();
     let mut middle = |strokes: &[Stroke]| {
@@ -497,6 +504,85 @@ fn sixty_thousand_corners_take_their_time(api: Api) {
     assert_eq!(count, 60_000);
 }
 
+/// Four squares of different colours and alphas.
+fn four_colors(bench: &mut Bench) -> TextureId {
+    let colors = [[255, 0, 0, 255], [0, 255, 0, 128], [0, 0, 255, 64], [255, 255, 255, 0]];
+    let pixel = |n: usize| colors[(n / 32 / 16) * 2 + n % 32 / 16];
+    let pixels: Vec<u8> = (0..32 * 32).flat_map(pixel).collect();
+    let levels: &[&[u8]] = &[&pixels];
+    let source = TextureSource::Pixels { size: [32; 2], format: PixelFormat::Rgba8, levels };
+    bench.renderer.create_texture(source, TextureUse::Color).unwrap()
+}
+
+fn pictures_lie_on_strokes_as_on_meshes(api: Api) {
+    let mut bench = Bench::new(api);
+    let picture = four_colors(&mut bench);
+    let camera = look(Vec3::new(0.0, -4.0, 0.0), Vec3::ZERO);
+    let face = Face(Vec3::new(-1.0, 0.0, -1.0), Vec3::X * 2.0, Vec3::Z * 2.0);
+    let mut corners = corners(face, [0.9, 0.8, 0.7, 0.9]);
+    for corner in &mut corners {
+        corner.uv = [corner.position[0] / 2.0 + 0.5, 0.5 - corner.position[2] / 2.0];
+    }
+    let gray = Frame { background: [0.2, 0.2, 0.2, 1.0], ..frame(camera, &[]) };
+    let stroke =
+        Stroke { picture: Some(picture), ..Stroke::new(StrokeKind::Mix { soft: 0.0 }, &corners) };
+    let seen = bench.picture(&gray, &[stroke]);
+    // The middle of each square, and what comes out by hand: sRGB to light, mixed, and back.
+    let light = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let squares = [
+        ([48, 48], [1.0, 0.0, 0.0], 1.0),
+        ([80, 48], [0.0, 1.0, 0.0], 128.0 / 255.0),
+        ([48, 80], [0.0, 0.0, 1.0], 64.0 / 255.0),
+        ([80, 80], [1.0, 1.0, 1.0], 0.0),
+    ];
+    let plain = bench.picture(&gray, &[])[0];
+    for ([x, y], color, alpha) in squares {
+        let got = seen[y * SIZE as usize + x];
+        if alpha == 0.0 {
+            assert_eq!(got, plain, "{x} {y}");
+            continue;
+        }
+        let alpha = alpha * 0.9;
+        for ((got, color), tint) in got.iter().zip(color).zip([0.9, 0.8, 0.7]) {
+            let mixed = light(color) * light(tint) * alpha + 0.2 * (1.0 - alpha);
+            let wanted = shown(mixed);
+            assert!(wanted.abs_diff(*got) <= 1, "{x} {y}: {got} and not {wanted}");
+        }
+    }
+    // A picture that is gone is an error, and one in its place is not mistaken for it.
+    bench.renderer.destroy_texture(picture).unwrap();
+    let render = bench.renderer.render_with_strokes(bench.target, &gray, &[stroke]);
+    assert!(matches!(render, Err(Error::Invalid(_))));
+    let other = four_colors(&mut bench);
+    let stroke = Stroke { picture: Some(other), ..stroke };
+    assert_eq!(bench.picture(&gray, &[stroke]), seen);
+}
+
+/// How a target stores light, from 0 to 255.
+fn shown(light: f32) -> u8 {
+    let light = light.clamp(0.0, 1.0);
+    let value =
+        if light <= 0.003_130_8 { light * 12.92 } else { 1.055 * light.powf(1.0 / 2.4) - 0.055 };
+    (value * 255.0).round() as u8
+}
+
+fn strokes_can_be_brighter_than_white(api: Api) {
+    let mut bench = Bench::new(api);
+    let camera = look(Vec3::new(0.0, -4.0, 0.0), Vec3::ZERO);
+    let face = Face(Vec3::new(-2.0, 0.0, -2.0), Vec3::X * 4.0, Vec3::Z * 4.0);
+    let middle = (SIZE * SIZE / 2 + SIZE / 2) as usize;
+    // Three times as bright as white, seen a quarter as bright.
+    let color = 1.055 * 3.0f32.powf(1.0 / 2.4) - 0.055;
+    for kind in [StrokeKind::Mix { soft: 0.0 }, StrokeKind::Add { soft: 0.0 }] {
+        let white = corners(face, [color, 0.5, 1.0, 1.0]);
+        let output = Output { exposure: 0.25, tone_curve: ToneCurve::None };
+        let dark = Frame { output, background: [0.0; 4], ..frame(camera, &[]) };
+        let seen = bench.picture(&dark, &[Stroke::new(kind, &white)])[middle];
+        assert!(seen[0].abs_diff(shown(0.75)) <= 1, "{kind:?}: {seen:?}");
+        assert!(seen[2].abs_diff(shown(0.25)) <= 1, "{kind:?}: {seen:?}");
+    }
+}
+
 fn bad_strokes_are_errors(api: Api) {
     let mut bench = Bench::new(api);
     let camera = look(Vec3::Y * -5.0, Vec3::ZERO);
@@ -507,17 +593,21 @@ fn bad_strokes_are_errors(api: Api) {
         (StrokeKind::Mark { reach: f32::NAN }, 3),
         (StrokeKind::Add { soft: f32::INFINITY }, 3),
     ] {
-        let strokes = [Stroke { kind, corners: &face[..count] }];
+        let strokes = [Stroke::new(kind, &face[..count])];
         let result =
             bench.renderer.render_with_strokes(bench.target, &frame(camera, &[]), &strokes);
         assert!(matches!(result, Err(Error::Invalid(_))), "{kind:?}");
     }
+    let picture = Some(four_colors(&mut bench));
+    let mark = Stroke { picture, ..Stroke::new(StrokeKind::Mark { reach: 1.0 }, &face) };
+    let render = bench.renderer.render_with_strokes(bench.target, &frame(camera, &[]), &[mark]);
+    assert!(matches!(render, Err(Error::Invalid(_))));
     // Triangles without an area, and none at all.
-    let nothing = [StrokeCorner { position: [0.0; 3], color: [1.0; 4] }; 3];
+    let nothing = [StrokeCorner { position: [0.0; 3], color: [1.0; 4], uv: [0.0; 2] }; 3];
     let strokes = [
-        Stroke { kind: StrokeKind::Mark { reach: 1.0 }, corners: &nothing },
-        Stroke { kind: StrokeKind::Mix { soft: 1.0 }, corners: &nothing },
-        Stroke { kind: StrokeKind::Mix { soft: 1.0 }, corners: &[] },
+        Stroke::new(StrokeKind::Mark { reach: 1.0 }, &nothing),
+        Stroke::new(StrokeKind::Mix { soft: 1.0 }, &nothing),
+        Stroke::new(StrokeKind::Mix { soft: 1.0 }, &[]),
     ];
     let picture = bench.picture(&frame(camera, &[]), &strokes);
     assert!(picture.iter().all(|p| *p == [0, 0, 0, 255]));
