@@ -3,20 +3,20 @@
 //! The layout is that of the public templates `mab_sco_file.bt` and `mab_sco_file_old.bt` in
 //! <https://github.com/Swyter/mab-tools>, which are in the public domain.
 
-use crate::{Error, Result, brf::Reader, format};
+use crate::{Error, Result, SceneDocument, brf::Reader, format};
 
-const MAGIC: u32 = 0xffff_fd33;
-const GROUND_MAGIC: u32 = 0xff4a_d1a6;
+pub(crate) const MAGIC: u32 = 0xffff_fd33;
+pub(crate) const GROUND_MAGIC: u32 = 0xff4a_d1a6;
 /// Numbers of the two layers that are not a kind of ground.
-const HEIGHTS: i32 = -7793;
-const COLORS: i32 = -12565;
+pub(crate) const HEIGHTS: i32 = -7793;
+pub(crate) const COLORS: i32 = -12565;
 
 /// A few bytes can stand for a whole layer, so the size of a file says nothing about how much memory
 /// it takes. The widest ground of the game has some 300 corners, and 13 layers.
-const LONGEST_EDGE: usize = 512;
-const MOST_LAYERS: usize = 32;
+pub(crate) const LONGEST_EDGE: usize = 512;
+pub(crate) const MOST_LAYERS: usize = 32;
 /// Bytes of an object in the oldest version, which has the shortest ones.
-const SHORTEST_OBJECT: usize = 68;
+pub(crate) const SHORTEST_OBJECT: usize = 68;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObjectKind {
@@ -77,7 +77,7 @@ pub struct SceneFile {
     pub paint: Option<Paint>,
 }
 
-fn object(r: &mut Reader, version: u32) -> Result<Object> {
+pub(crate) fn object(r: &mut Reader, version: u32) -> Result<Object> {
     let kind = match r.word()? {
         0 => ObjectKind::Prop,
         1 => ObjectKind::Entry,
@@ -122,7 +122,7 @@ fn object(r: &mut Reader, version: u32) -> Result<Object> {
 }
 
 /// Runs of corners that were left alone and of values, in turns.
-fn runs<T: Default + Copy, const WIDTH: usize>(
+pub(crate) fn runs<T: Default + Copy, const WIDTH: usize>(
     r: &mut Reader,
     corners: usize,
     value: impl Fn([u8; WIDTH]) -> T,
@@ -147,74 +147,9 @@ fn runs<T: Default + Copy, const WIDTH: usize>(
     Ok(out)
 }
 
-fn paint(r: &mut Reader) -> Result<Paint> {
-    let count = r.word()? as usize;
-    let (columns, rows) = (r.word()? as usize, r.word()? as usize);
-    let edges = 2..=LONGEST_EDGE;
-    if !edges.contains(&columns) || !edges.contains(&rows) || count > MOST_LAYERS {
-        return format(format!("{count} ground layers of {columns} by {rows} corners"));
-    }
-    let corners = columns * rows;
-    let mut paint = Paint { columns, rows, ..Default::default() };
-    let mut seen = vec![];
-    for _ in 0..count {
-        let index = r.word()?.cast_signed();
-        let name = r.text()?;
-        if seen.contains(&index) {
-            return format(format!("ground layer {name} is there twice"));
-        }
-        seen.push(index);
-        if r.word()? == 0 {
-            continue;
-        }
-        match index {
-            HEIGHTS => paint.heights = Some(runs(r, corners, f32::from_le_bytes)?),
-            COLORS => paint.colors = Some(runs(r, corners, u32::from_le_bytes)?),
-            0.. => {
-                let values = runs(r, corners, |[value]: [u8; 1]| value)?;
-                paint.grounds.push(Layer { name, values });
-            }
-            _ => return format(format!("ground layer {name} of the unknown kind {index}")),
-        }
-    }
-    Ok(paint)
-}
-
 impl SceneFile {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
-        let mut r = Reader(bytes);
-        // The oldest files start with their objects.
-        let first = r.word()?;
-        let (version, count) = if first == MAGIC { (r.word()?, r.word()?) } else { (1, first) };
-        if !(1..=4).contains(&version) {
-            return format(format!("scene file of the unknown version {version}"));
-        }
-        if count as usize > r.0.len() / SHORTEST_OBJECT {
-            return format(format!("{count} objects in {} bytes", r.0.len()));
-        }
-        let mut objects = Vec::with_capacity(count as usize);
-        for _ in 0..count {
-            objects.push(object(&mut r, version)?);
-        }
-        if version > 3 && !r.0.is_empty() {
-            // Where people can walk, as a mesh.
-            let length = r.word()? as usize;
-            r.take(length)?;
-        }
-        let mut file = Self { version, objects, paint: None };
-        if !r.0.is_empty() {
-            if r.word()? != GROUND_MAGIC {
-                return format("scene file goes on with something unknown");
-            }
-            let length = r.word()? as usize;
-            let mut section = Reader(r.take(length)?);
-            file.paint = Some(paint(&mut section)?);
-            if !section.0.is_empty() || !r.0.is_empty() {
-                let rest = section.0.len() + r.0.len();
-                return format(format!("{rest} unknown bytes at the end of the scene file"));
-            }
-        }
-        Ok(file)
+        SceneDocument::parse(bytes).map(|document| document.scene())
     }
 }
 

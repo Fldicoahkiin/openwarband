@@ -242,9 +242,15 @@ impl Library {
 
     /// What stands in a scene. Some of the names that a module declares have no file.
     pub fn scene_file(&self, name: &str) -> Result<SceneFile> {
+        let path = self.scene_path(name)?;
+        SceneFile::parse(&read(path)?).map_err(|e| e.at(path))
+    }
+
+    /// The file of a scene.
+    pub fn scene_path(&self, name: &str) -> Result<&Path> {
         let path = self.scene_files.get(&name.to_ascii_lowercase());
         let path = path.ok_or_else(|| Error::Missing { kind: "scene file", name: name.into() })?;
-        SceneFile::parse(&read(path)?).map_err(|e| e.at(path))
+        Ok(path)
     }
 
     pub fn prop(&self, name: &str) -> Result<&PropKind> {

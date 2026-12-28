@@ -5,6 +5,7 @@
 
 mod body;
 mod brf;
+mod document;
 mod library;
 mod particles;
 mod rig;
@@ -16,6 +17,7 @@ mod world;
 
 pub use body::BodyShape;
 pub use brf::{Archive, Geometry, Material, Mesh, Vertex, Weights};
+pub use document::{GroundLayer, GroundPaint, LayerId, Record, SceneDocument, Values};
 pub use library::{Library, Located};
 pub use particles::{Billboard, Keys, ParticleSystem};
 pub use rig::{Bone, Clip, Skeleton};
