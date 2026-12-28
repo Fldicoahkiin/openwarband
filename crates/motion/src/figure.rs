@@ -8,6 +8,16 @@ use glam::{Affine3A, Vec3};
 use std::{collections::HashMap, path::Path, sync::OnceLock};
 use wse3_model::{Model, Readers, Rig};
 
+/// Metres from the origin up to which bones may be and above which a figure is no taller. Whatever is
+/// larger was made with a wrong unit, and its numbers would run over somewhere.
+const MOST_SIZE: f32 = 1000.0;
+pub(crate) const UNIT: &str = "The file may count in another unit than it says.";
+/// Metres. Whatever is lower counts as this high.
+const LEAST_SIZE: f32 = 0.01;
+/// Bones of one figure, and those of all its movements together.
+const MOST_BONES: usize = 4096;
+const MOST_POSES: usize = 20_000_000;
+
 /// One node of the model.
 #[derive(Clone, Debug)]
 pub struct Bone {
@@ -82,11 +92,24 @@ impl Figure {
     }
 
     /// `abouts` says what is known of each of the model's movements. What is missing is worked out
-    /// from how the feet go.
+    /// from how the feet go. The model has to be as its reader has made it, with indices that exist.
+    /// Its sizes and its curves may hold anything.
     pub fn new(model: Model, abouts: Vec<About>) -> Result<Self> {
+        let refuse = |what: String| Err(Error::Figure(what));
         let order = model.parents_first();
         if order.is_empty() {
-            return Err(Error::Figure("the model has no bones".into()));
+            return refuse("the model has no bones".into());
+        }
+        if order.len() < model.nodes.len() {
+            return refuse("bones of the model hang on each other in a circle".into());
+        }
+        if order.len() > MOST_BONES || order.len() * model.clips.len() > MOST_POSES {
+            return refuse(format!(
+                "the model has {} bones and {} movements. {MOST_BONES} bones are the most, and \
+                 {MOST_POSES} in all movements together",
+                order.len(),
+                model.clips.len()
+            ));
         }
         let rig = Rig::new(&model);
         let rest = rig.solve(&model.rest()).nodes;
@@ -98,7 +121,22 @@ impl Figure {
             let (size, place) = apart(&rest[node]);
             let parent = model.nodes[node].parent.map(|parent| of_node[parent]);
             let above = parent.map_or(Rigid::IDENTITY, |parent| world[parent]);
-            let even = size.min_element() > 0.0 && size.max_element() < size.min_element() * 1.001;
+            let name = &model.nodes[node].name;
+            if !within(place.at.length(), MOST_SIZE) {
+                return refuse(format!(
+                    "the bone `{name}` is more than {MOST_SIZE} m away from the middle of the model. \
+                     {UNIT}"
+                ));
+            }
+            if !within(size.abs().max_element(), MOST_SIZE * 1000.0) {
+                return refuse(format!(
+                    "the bone `{name}` makes everything on it more than {} times as large. {UNIT}",
+                    MOST_SIZE * 1000.0
+                ));
+            }
+            // What has no size at all is in one place, however it is turned.
+            let even = size == Vec3::ZERO
+                || size.min_element() > 0.0 && size.max_element() < size.min_element() * 1.001;
             bones.push(Bone {
                 name: model.nodes[node].name.clone(),
                 parent,
@@ -120,6 +158,10 @@ impl Figure {
             }
         }
         let height = height(&model, &rest, &world);
+        if !within(height, MOST_SIZE) {
+            return refuse(format!("the model is more than {MOST_SIZE} m high. {UNIT}"));
+        }
+        let height = height.max(LEAST_SIZE);
         let legs = legs(&bones, &children, &world, height);
         let chain = |leg: &Leg| {
             let line = std::iter::successors(Some(leg.foot), |bone| bones[*bone].parent);
@@ -194,7 +236,7 @@ impl Figure {
         let mut abouts = abouts;
         abouts.resize(figure.model.clips.len(), About::default());
         for (clip, about) in abouts.into_iter().enumerate() {
-            let movement = Movement::new(&figure, clip, about);
+            let movement = Movement::new(&figure, clip, about)?;
             figure.movement_by_name.entry(movement.name.clone()).or_insert(clip);
             figure.movements.push(movement);
         }
@@ -262,6 +304,11 @@ impl Figure {
     }
 }
 
+/// Whether a number is one and no larger than another.
+pub(crate) fn within(value: f32, most: f32) -> bool {
+    value.is_finite() && value <= most
+}
+
 /// Size and place of a matrix.
 pub(crate) fn apart(matrix: &Affine3A) -> (Vec3, Rigid) {
     let (size, turn, at) = matrix.to_scale_rotation_translation();
@@ -292,8 +339,7 @@ fn height(model: &Model, rest: &[Affine3A], world: &[Rigid]) -> f32 {
             top = points.map(|p| p.z).fold(top, f32::max);
         }
     }
-    let height = if top > 0.0 { top } else { bones };
-    if height.is_finite() { height.max(1e-3) } else { 1.0 }
+    if top > 0.0 { top } else { bones }
 }
 
 /// A name without its prefix, its capitals and what separates its words.
@@ -359,7 +405,8 @@ fn legs(bones: &[Bone], children: &[Vec<usize>], world: &[Rigid], height: f32) -
     out
 }
 
-/// What both legs hang on, or else the first bone from the top that is more than a handle.
+/// What both legs hang on, or what the only one does together with something else, or else the first
+/// bone from the top that is more than a handle.
 fn hips(bones: &[Bone], children: &[Vec<usize>], legs: &[Leg], way: Option<usize>) -> usize {
     let line = |bone: usize| std::iter::successors(Some(bone), |b| bones[*b].parent);
     if let [one, two, ..] = legs {
@@ -367,6 +414,12 @@ fn hips(bones: &[Bone], children: &[Vec<usize>], legs: &[Leg], way: Option<usize
         line(two.thigh).for_each(|bone| other[bone] = true);
         let shared = line(one.thigh).skip(1).find(|bone| other[*bone]);
         if let Some(shared) = shared.filter(|bone| Some(*bone) != way) {
+            return shared;
+        }
+    }
+    if let [one] = legs {
+        let mut above = line(one.thigh).skip(1).take_while(|bone| Some(*bone) != way);
+        if let Some(shared) = above.find(|bone| children[*bone].len() > 1) {
             return shared;
         }
     }

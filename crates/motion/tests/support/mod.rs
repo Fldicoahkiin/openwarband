@@ -6,13 +6,15 @@ use std::sync::Arc;
 use wse3_model::{Clip, Curve, CurveShape, Model, Node, Track, Transform, Turn, Vector};
 use wse3_motion::{Figure, abouts};
 
-const BONES: [(&str, &str, [f32; 3]); 14] = [
+const BONES: [(&str, &str, [f32; 3]); 15] = [
     ("root", "", [0.0, 0.0, 0.0]),
     ("hips", "root", [0.0, 0.0, 0.95]),
     ("spine", "hips", [0.0, 0.0, 0.2]),
     ("head", "spine", [0.0, 0.0, 0.45]),
     ("arm.R", "spine", [0.2, 0.0, 0.3]),
     ("arm.L", "spine", [-0.2, 0.0, 0.3]),
+    // Hardly longer than thick.
+    ("hand.R", "arm.R", [0.048, 0.0, 0.0]),
     ("thigh.R", "hips", [0.1, 0.0, 0.0]),
     ("shin.R", "thigh.R", [0.0, 0.02, -0.45]),
     ("foot.R", "shin.R", [0.0, -0.02, -0.42]),
@@ -23,7 +25,8 @@ const BONES: [(&str, &str, [f32; 3]); 14] = [
     ("toe.L", "foot.L", [0.0, 0.13, -0.05]),
 ];
 
-/// `stand` and `cower` go on for ever, `walk` goes ahead at 1.4 m/s, and `wave` and `fall` end.
+/// `stand` and `cower` go on for ever, `walk` goes ahead at 1.4 m/s, and `wave` and `fall` end. `melt`
+/// draws one shin and the other thigh in to nothing.
 pub fn sticks() -> Arc<Figure> {
     let node = |name: &str| BONES.iter().position(|bone| bone.0 == name).unwrap();
     let nodes = BONES.map(|(name, parent, at)| Node {
@@ -73,13 +76,16 @@ pub fn sticks() -> Arc<Figure> {
         clip("wave", 0.6, vec![turn("arm.R", [0.0, 2.5, 0.0], 0.6)]),
         clip("fall", 0.8, vec![turn("hips", [0.0, 0.8, 1.5], 0.8)]),
     ];
+    let melt = vec![shift("foot.R", Vec3::NEG_Z * 0.001, 1.0), shift("shin.L", Vec3::ZERO, 1.0)];
+    let clips = [clips, vec![clip("melt", 1.0, melt)]].concat();
     let model = Model { nodes: nodes.into(), clips, ..Model::default() };
     let about = r#"{"animations": [
         {"extras": {"loops": true, "feet": {"right": [[0, 2]], "left": [[0, 2]]}}},
         {"extras": {"loops": true, "feet": {"right": [[0, 1]], "left": [[0, 1]]}}},
         {"extras": {"loops": true, "feet": {"right": [[0, 0.55]], "left": [[0.5, 1], [0, 0.05]]}}},
         {"extras": {"loops": false, "at": [0.2, 0.3]}},
-        {"extras": {"loops": false}}
+        {"extras": {"loops": false}},
+        {"extras": {"loops": false, "feet": {"right": [[0, 1]], "left": [[0, 1]]}}}
     ]}"#;
     Arc::new(Figure::new(model, abouts(about.as_bytes())).unwrap())
 }

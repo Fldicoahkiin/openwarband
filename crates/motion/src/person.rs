@@ -184,10 +184,11 @@ struct Begun {
 impl Person {
     pub fn new(figure: Arc<Figure>, graph: Arc<Graph>, at: Vec3, yaw: f32) -> Self {
         let takes: Vec<f32> = graph.takes.iter().map(|take| take.start).collect();
+        let at = if at.is_finite() { at } else { Vec3::ZERO };
         let mut person = Self {
             left: vec![Leftover::default(); figure.bones.len()],
             layers: vec![None; graph.layers.len()],
-            root: Rigid::standing(at, yaw),
+            root: Rigid::standing(at, wrap(yaw)),
             facing: None,
             alive: true,
             goals: takes.clone(),
@@ -237,6 +238,7 @@ impl Person {
     /// Tells that something has happened. The graph decides what follows from it, in the next step.
     /// A blow that has been told before is not felt again.
     pub fn send(&mut self, event: &str, told: Told) {
+        let told = told.sound();
         if let Some(blow) = told.blow {
             if self.blows.contains(&blow) {
                 return;

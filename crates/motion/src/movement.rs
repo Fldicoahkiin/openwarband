@@ -1,14 +1,29 @@
 //! One movement of a figure: the curves of the file, the way it goes, and when its feet stand.
 
-use crate::{Figure, Rigid, figure::apart, rigid::yaw_of};
+use crate::{
+    Error, Figure, Result, Rigid,
+    figure::{UNIT, apart, within},
+    rigid::yaw_of,
+};
 use glam::{Quat, Vec3};
 use serde::Deserialize;
 use wse3_model::{Clip, Turn, Vector};
 
 /// Seconds between two looks at a movement whose feet are watched.
 const LOOK: f32 = 1.0 / 60.0;
-/// Looks at one movement at most. A longer one is looked at less often.
+/// Looks at one movement at most, and at the bones of all of them together. Longer ones are looked at
+/// less often.
 const MOST_LOOKS: usize = 3600;
+const MOST_LOOKED: usize = 40_000_000;
+/// Seconds that a movement may last, and below which it is a pose that is held.
+const LONGEST: f32 = 3600.0;
+const SHORTEST: f32 = 0.01;
+/// Metres a second that a movement may go.
+const MOST_SPEED: f32 = 1000.0;
+/// Metres that a bone may be away from the one that it hangs on, and the same in heights of the figure
+/// for those that do not carry it as a whole.
+const FARTHEST: f32 = 1000.0;
+const FARTHEST_PART: f32 = 20.0;
 /// Times that a movement may name for one thing.
 const MOST_TIMES: usize = 1000;
 
@@ -97,15 +112,20 @@ struct Track {
     shift: Option<Vector>,
     /// The size of what the bone hangs on.
     grown: f32,
+    /// Metres that it may be away from there.
+    most: f32,
 }
 
 impl Track {
+    /// Moves a bone, and leaves it alone where a curve runs over.
     fn pose(&self, time: f32, bone: &mut Rigid) {
-        if let Some(turn) = self.turn.as_ref().and_then(|t| t.at(time)) {
+        let turn = self.turn.as_ref().and_then(|t| t.at(time));
+        if let Some(turn) = turn.filter(|turn| (turn.length_squared() - 1.0).abs() < 1e-2) {
             bone.turn = turn;
         }
-        if let Some(shift) = self.shift.as_ref().and_then(|t| t.at(time)) {
-            bone.at = shift * self.grown;
+        let shift = self.shift.as_ref().and_then(|t| t.at(time)).map(|shift| shift * self.grown);
+        if let Some(shift) = shift.filter(|shift| shift.length() <= self.most) {
+            bone.at = shift;
         }
     }
 }
@@ -137,10 +157,18 @@ pub struct Movement {
 }
 
 impl Movement {
-    pub(crate) fn new(figure: &Figure, clip: usize, about: About) -> Self {
+    pub(crate) fn new(figure: &Figure, clip: usize, about: About) -> Result<Self> {
         let of = &figure.model.clips[clip];
+        let refuse =
+            |what: String| Err(Error::Figure(format!("the movement `{}` {what}", of.name)));
         let length = of.end - of.start;
-        let length = if length.is_finite() && length > 1e-4 { length } else { 0.0 };
+        if length < 0.0 || length.is_nan() {
+            return refuse("ends before it starts".into());
+        }
+        if length > LONGEST {
+            return refuse(format!("lasts more than {LONGEST} s"));
+        }
+        let length = if length < SHORTEST { 0.0 } else { length };
         let plain = figure.model.constraints.is_empty()
             && !of.relative
             && of.tracks.iter().all(|track| {
@@ -157,9 +185,16 @@ impl Movement {
                     turn: track.rotation.clone(),
                     shift: track.translation.clone(),
                     grown: above.map_or(1.0, |above| figure.bones[above].size.x),
+                    most: if figure.carries[bone] || bone == figure.hips {
+                        FARTHEST
+                    } else {
+                        FARTHEST_PART * figure.height
+                    },
                 }
             });
-            tracks.collect()
+            let mut tracks: Vec<Track> = tracks.collect();
+            tracks.sort_by_key(|track| track.bone);
+            tracks
         });
         let mut out = Self {
             name: of.name.clone(),
@@ -192,6 +227,9 @@ impl Movement {
             let way = out.whole.at;
             out.speed = way.length() / length;
             out.toward = if way.length() > 1e-3 { (-way.x).atan2(way.y) } else { 0.0 };
+            if !within(out.speed, MOST_SPEED) {
+                return refuse(format!("goes more than {MOST_SPEED} m in a second. {UNIT}"));
+            }
         }
         let feet = match about.feet {
             Some([right, left]) => {
@@ -214,7 +252,7 @@ impl Movement {
             let even = !(0.2..0.8).contains(&(half / length));
             out.beats = Some([first.from, if even { length * 0.5 } else { half }]);
         }
-        out
+        Ok(out)
     }
 
     /// Whether the last pose is the first one.
@@ -288,15 +326,23 @@ impl Movement {
         let clip = &figure.model.clips[self.clip];
         clip.apply(&figure.model, self.start + time, &mut pose);
         let solved = figure.rig.solve(&pose).nodes;
-        figure.bones.iter().map(|bone| apart(&solved[bone.node]).1).collect()
+        let bones = figure.bones.iter().zip(&figure.stands);
+        let place = |(bone, stands): (&crate::Bone, &Rigid)| {
+            let place = apart(&solved[bone.node]).1;
+            // Where the numbers run over, a bone stays as it stands in the file.
+            if place.is_finite() && place.at.length() <= FARTHEST { place } else { *stands }
+        };
+        bones.map(place).collect()
     }
 
     /// One bone alone, relative to its parent.
     fn local(&self, figure: &Figure, bone: usize, time: f32) -> Rigid {
         let mut place = figure.bones[bone].rest;
-        let track = self.tracks.as_ref().and_then(|tracks| tracks.iter().find(|t| t.bone == bone));
-        if let Some(track) = track {
-            track.pose(self.start + time, &mut place);
+        if let Some(tracks) = &self.tracks {
+            let first = tracks.partition_point(|track| track.bone < bone);
+            for track in tracks[first..].iter().take_while(|track| track.bone == bone) {
+                track.pose(self.start + time, &mut place);
+            }
         }
         place
     }
@@ -436,7 +482,9 @@ struct Feet {
 
 impl Feet {
     fn watch(figure: &Figure, movement: &Movement) -> Self {
-        let looks = ((movement.length / LOOK).ceil() as usize).clamp(1, MOST_LOOKS);
+        let bones = figure.bones.len() * figure.model.clips.len();
+        let most = (MOST_LOOKED / bones.max(1)).clamp(1, MOST_LOOKS);
+        let looks = ((movement.length / LOOK).ceil() as usize).clamp(1, most);
         let every = movement.length / looks as f32;
         let mut balls = vec![Vec::with_capacity(looks + 1); figure.legs.len()];
         let (mut local, mut world) = (vec![], vec![]);

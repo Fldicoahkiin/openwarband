@@ -70,6 +70,9 @@ const NEAR: f32 = 0.33;
 /// The share of its length over which a leg in the air becomes straight.
 const SOFT: f32 = 0.04;
 
+/// A leg shorter than this share of the height is none.
+const STUMP: f32 = 0.01;
+
 /// How far the hips are lowered for a foot to reach the ground, as a share of the height.
 const LOWER: f32 = 0.12;
 /// Metres a second from which on they are not lowered at all, and how quickly they come up again.
@@ -398,6 +401,12 @@ impl Feet {
             let mut ankle = foot.ball - turn * ball;
             let hip = world[leg.thigh].at;
             let long = length(world, leg) * STRAIGHT;
+            if long < STUMP * figure.height {
+                // A leg that a movement draws in to nothing reaches for no place.
+                (foot.short, foot.strain) = (0.0, [0.0; 2]);
+                wanted.push(None);
+                continue;
+            }
             if foot.mode == Mode::Down {
                 // A heel comes up before the leg gets too short.
                 let raise = heel(ankle - foot.ball, hip - Vec3::Z * self.drop - foot.ball, long);
@@ -428,7 +437,7 @@ impl Feet {
             // With the hips as low as they go for this.
             let low = (hip.z - ankle.z - lower).max(0.0);
             foot.strain = [(across + low * low).sqrt() / long, foot.strain[0]];
-            wanted.push((ankle, turn));
+            wanted.push(Some((ankle, turn)));
         }
         // Down with the feet, and up again without haste.
         let pull = RISES * RISES * (needed.max(better) - self.drop) - 2.0 * RISES * self.dropping;
@@ -441,7 +450,8 @@ impl Feet {
             local[figure.hips].at -= above.turn.conjugate() * (Vec3::Z * self.drop);
             figure.solve(walk.root, local, world);
         }
-        for (leg, (ankle, turn)) in wanted.into_iter().enumerate() {
+        for (leg, wanted) in wanted.into_iter().enumerate() {
+            let Some((ankle, turn)) = wanted else { continue };
             bend(figure, leg, ankle, turn, &mut self.feet[leg], local, world);
         }
         if !self.feet.is_empty() {
@@ -499,13 +509,18 @@ fn bend(
     let (hip, knee, was) = (world[of.thigh].at, world[of.shin].at, world[of.foot].at);
     let (a, b) = (hip.distance(knee), knee.distance(was));
     let way = ankle - hip;
-    let long = (a + b) * 0.9995;
+    // Between folded and straight. Where one bone is hardly there, there is nothing between them, and
+    // the leg stays as the movement has it.
+    let (folded, long) = ((a - b).abs() * 1.01 + 1e-4, (a + b) * 0.9995);
+    if !(folded < long && way.is_finite()) {
+        return;
+    }
     let soft = if foot.mode == Mode::Down { 0.0 } else { long * SOFT };
     let far = match way.length() - (long - soft) {
         over if soft > 0.0 && over > 0.0 => long - soft * (-over / soft).exp(),
         over => over + long - soft,
     };
-    let far = far.clamp((a - b).abs() * 1.01 + 1e-4, long);
+    let far = far.clamp(folded, long);
     let (Some(old), Some(new)) = ((was - hip).try_normalize(), way.try_normalize()) else { return };
     let swing = Quat::from_rotation_arc(old, new);
     // The side the knee is on. A straight leg has none, so a little of where knees point is added.

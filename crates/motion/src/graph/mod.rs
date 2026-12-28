@@ -13,6 +13,8 @@ use wse3_table::{Kind, Problem, Table, Value, meant, parse, short};
 
 /// Mistakes that are listed for one file.
 const MOST_PROBLEMS: usize = 20;
+/// Numbers that mean what the game makes of them go from the negative of this to it.
+const LARGEST: f32 = 1e6;
 const MOST_STATES: usize = 1000;
 const MOST_RULES: usize = 2000;
 const MOST_TAKES: usize = 100;
@@ -322,7 +324,7 @@ impl Checker<'_> {
                     hint,
                 );
             };
-            let x = self.number(x, name, f32::MIN, f32::MAX)?;
+            let x = self.number(x, name, -LARGEST, LARGEST)?;
             points.push([x, self.number(y, name, least, most)?]);
         }
         self.rising(value.line, points.iter().map(|p| p[0]), name)?;
@@ -475,7 +477,7 @@ impl Checker<'_> {
             return self.refuse(value.line, format!("a value cannot be called `{name}`"), hint);
         }
         let mut read = |field: &str, other: f32| match table.get(field) {
-            Some(value) => self.number(value, field, f32::MIN, f32::MAX),
+            Some(value) => self.number(value, field, -LARGEST, LARGEST),
             None => Ok(other),
         };
         let (from, to) = (read("from", 0.0)?, read("to", 1.0)?);
@@ -666,7 +668,7 @@ impl Checker<'_> {
             let [at, movement] = parts else {
                 return self.refuse(point.line, "a movement without its value", hint);
             };
-            let at = self.number(at, "play", f32::MIN, f32::MAX)?;
+            let at = self.number(at, "play", -LARGEST, LARGEST)?;
             points.push((at, self.movement(movement)?));
         }
         if around {

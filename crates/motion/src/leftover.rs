@@ -19,6 +19,9 @@ use std::f32::consts::TAU;
 pub const PLACE: f32 = 5.773_503;
 pub const SPEED: f32 = 3.94;
 
+/// Metres a second that a bone brings along at most. A curve that jumps in its file is faster.
+const FASTEST: f32 = 200.0;
+
 /// A difference that goes away.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Fade {
@@ -85,9 +88,10 @@ impl Leftover {
     pub fn between(was: [Rigid; 2], now: [Rigid; 2], length: f32, over: f32) -> Self {
         let [spin, before] = spins(was, now);
         let shift = was[0].at - now[0].at;
+        let speed = (shift - (was[1].at - now[1].at)) / length;
         Self {
             spin: Fade::new(spin, (spin - before) / length, over),
-            shift: Fade::new(shift, (shift - (was[1].at - now[1].at)) / length, over),
+            shift: Fade::new(shift, speed.clamp_length_max(FASTEST), over),
         }
     }
 

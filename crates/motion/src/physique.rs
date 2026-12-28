@@ -10,6 +10,9 @@ use glam::{Mat3, Quat, Vec3};
 
 /// Kilograms of a figure that is 1.8 m high. Others weigh as their volume says.
 const MASS: f32 = 85.0;
+/// Kilograms that a part of such a figure has at least, so that no joint has to hold something that is
+/// thousands of times as heavy as what it hangs on.
+const LEAST_MASS: f32 = 0.05;
 /// Radians that a joint bends beyond what the movements show, and the least that it gives way.
 const MARGIN: f32 = 0.15;
 const LEAST_BEND: f32 = 0.1;
@@ -17,7 +20,14 @@ const MOST_BEND: f32 = 2.8;
 /// Solid parts of one figure, looks at its movements, and vertices that are looked at for a part.
 const MOST_PARTS: usize = 64;
 const MOST_LOOKS: usize = 2000;
+const MOST_LOOKED: usize = 4_000_000;
 const MOST_POINTS: usize = 4000;
+
+/// Metres that a limb of such a figure has at least. A shorter one is a stump, and lies where its
+/// vertices are.
+const SHORT: f32 = 0.05;
+/// Metres from the middle of the figure up to which vertices count.
+const FARTHEST: f32 = 1e4;
 
 /// A solid part: a ball that is drawn out into a capsule.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,6 +111,8 @@ impl Joint {
 
     /// Allows all of these turns and a little more.
     fn fit(&mut self, turns: &[Quat]) {
+        // Only as many as are numbers. Nothing comes of a limb that is nowhere.
+        let turns: Vec<Quat> = turns.iter().copied().filter(|turn| turn.is_finite()).collect();
         let Some(first) = turns.first().copied() else { return };
         let sum = turns.iter().fold(glam::Vec4::ZERO, |sum, turn| {
             let turn = glam::Vec4::from(*turn);
@@ -118,7 +130,8 @@ impl Joint {
             self.reach[n] = ((high - low) * 0.5 + MARGIN).clamp(LEAST_BEND, MOST_BEND);
         }
         let (low, high) = range(2);
-        self.twist = [(low - MARGIN).max(-MOST_BEND), (high + MARGIN).min(MOST_BEND)];
+        let low = (low - MARGIN).clamp(-MOST_BEND, MOST_BEND - LEAST_BEND);
+        self.twist = [low, (high + MARGIN).clamp(low + LEAST_BEND, MOST_BEND)];
     }
 }
 
@@ -200,8 +213,11 @@ impl Physique {
             out.shape(figure, n, inside);
         }
         let whole: f32 = out.parts.iter().map(volume).sum();
-        let mass = MASS * (figure.height / 1.8).powi(3) / whole.max(1e-9);
-        out.parts.iter_mut().for_each(|part| part.mass = (volume(part) * mass).max(0.05));
+        let scale = (figure.height / 1.8).powi(3);
+        let share = |part: &Part| if whole > 0.0 { volume(part) / whole } else { 0.0 };
+        for part in &mut out.parts {
+            part.mass = scale * (MASS * share(part)).max(LEAST_MASS);
+        }
         out.joints(figure);
         out
     }
@@ -221,11 +237,11 @@ impl Physique {
         let foot = figure.legs.iter().any(|leg| leg.foot == bone);
         let limb = match children[..] {
             // A limb goes from its joint to the next one.
-            [next] if !trunk && next.distance(start) > 0.05 * scale => Some(next),
+            [next] if !trunk && next.distance(start) > SHORT * scale => Some(next),
             _ => None,
         };
         let axis = match limb {
-            Some(next) => (next - start).normalize(),
+            Some(next) => (next - start).normalize_or(Vec3::Z),
             None => longest(points).unwrap_or(Vec3::Z),
         };
         let middle = match limb {
@@ -247,10 +263,12 @@ impl Physique {
             of.get((last * share).round() as usize).copied()
         };
         let half = limb.map(|next| next.distance(start) * 0.5);
-        let most = half.map_or(0.15 * scale, |half| (half * 0.7).min(0.12 * scale));
+        // A stump is as thick as it is long.
+        let least = 0.02 * scale;
+        let most = half.map_or(0.15 * scale, |half| (half * 0.7).min(0.12 * scale)).max(least);
         // Loose clothes hang around limbs.
         let share = if limb.is_some() { 0.4 } else { 0.7 };
-        let mut radius = part(&around, share).unwrap_or(0.04 * scale).clamp(0.02 * scale, most);
+        let mut radius = part(&around, share).unwrap_or(0.04 * scale).clamp(least, most);
         let (mut low, mut high) = match half {
             Some(half) => (-half, half),
             None => (part(&along, 0.03).unwrap_or(-radius), part(&along, 0.97).unwrap_or(radius)),
@@ -259,7 +277,7 @@ impl Physique {
             // A foot stands on what it is made of, not in it.
             let sole = points.iter().map(|p| p.z).fold(f32::MAX, f32::min);
             if sole.is_finite() && !points.is_empty() {
-                radius = radius.min((middle.z - sole).max(0.02 * scale));
+                radius = radius.min((middle.z - sole).max(least));
             }
         }
         low = (low + radius).min((low + high) * 0.5);
@@ -305,9 +323,14 @@ impl Physique {
         let mut turns: Vec<Vec<Quat>> = vec![vec![]; self.parts.len()];
         let whole: f32 = figure.movements.iter().map(|m| m.length).sum();
         let looks = (whole / 0.05).min(MOST_LOOKS as f32);
+        // Every movement is looked at once, as long as there are not too many bones in all of them.
+        let most = (MOST_LOOKED / figure.bones.len()).max(1);
+        let mut left = most.min(2 * MOST_LOOKS);
         let (mut local, mut world) = (vec![], vec![]);
         for movement in figure.movements.iter().take(MOST_LOOKS) {
-            let count = (looks * movement.length / whole.max(1e-6)).ceil().max(1.0) as usize;
+            let share = if whole > 0.0 { movement.length / whole } else { 0.0 };
+            let count = ((looks * share).ceil() as usize).clamp(1, MOST_LOOKS).min(left);
+            left -= count;
             for look in 0..count {
                 movement.sample(figure, movement.length * look as f32 / count as f32, &mut local);
                 figure.solve(Rigid::IDENTITY, &local, &mut world);
@@ -358,7 +381,7 @@ fn points(figure: &Figure) -> Vec<Vec<Vec3>> {
                 }
                 (None, None) => continue,
             };
-            if at.is_finite() && out[bone].len() < MOST_POINTS {
+            if at.length() <= FARTHEST && out[bone].len() < MOST_POINTS {
                 out[bone].push(at);
             }
         }

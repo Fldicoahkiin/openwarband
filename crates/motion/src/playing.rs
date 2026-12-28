@@ -26,7 +26,22 @@ pub struct Told {
     pub blow: Option<u64>,
 }
 
+/// Metres that a push may go. What is thrown farther would leave every place.
+const MOST_PUSH: f32 = 1000.0;
+
 impl Told {
+    /// The same with nothing in the place of what is no number.
+    pub(crate) fn sound(self) -> Self {
+        let number = |v: f32| if v.is_finite() { v } else { 0.0 };
+        Self {
+            x: number(self.x),
+            y: number(self.y),
+            push: number(self.push).clamp(-MOST_PUSH, MOST_PUSH),
+            height: number(self.height),
+            blow: self.blow,
+        }
+    }
+
     /// The direction over the ground, if there is one.
     pub fn way(&self) -> Option<Vec3> {
         Vec3::new(self.x, self.y, 0.0).try_normalize()
