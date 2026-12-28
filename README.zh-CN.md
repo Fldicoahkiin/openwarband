@@ -6,10 +6,11 @@
 
 - 首先是一个库。它不开窗口、不占消息循环、不建线程，可以装进别的程序里。
 - 蒙皮在显卡上算，骨头数量没有上限。
-- 线性 HDR 光照、法线贴图、雾、平行光和点光。
+- 线性 HDR 光照：边缘柔和的分级阴影、高光和法线贴图、天空光、环境光遮蔽、雾、时间性抗锯齿。每一项都有开关。
+- 一个动态库里的 [C 接口](crates/capi/include/wse3.h)，可以和别的 Direct3D 11 设备共享贴图。
 - 不用窗口：输入 JSON 场景，输出 PNG 和 JSON 结果。
 
-阴影、基于物理的材质、场景、窗口显示和 C 接口还没有做。WSE3 是暂定的名字。
+游戏场景和窗口显示还没有做。WSE3 是暂定的名字。
 
 ## 画一个士兵
 
@@ -35,6 +36,18 @@ let target = renderer.create_target(&TargetDesc { size, format: TargetFormat::Bg
 renderer.render(target, &frame)?;
 ```
 
+从 C 或任何能调用 C 的语言：
+
+```c
+HMODULE library = LoadLibraryA("wse3_c.dll");
+wse3_get_api_function get = (wse3_get_api_function)GetProcAddress(library, "wse3_get_api");
+const wse3_api *wse3 = get(WSE3_VERSION);
+wse3->create_renderer(&options, &renderer);
+wse3->render(renderer, target, &frame, NULL);
+```
+
+`cargo build --release -p wse3-capi` 生成 `wse3_c.dll`。[`frame.c`](crates/capi/examples/frame.c) 是一个完整的程序，画进它自己的 Direct3D 11 贴图。
+
 [路线图](docs/zh-CN/roadmap.md)写着 WSE3 要做成什么、按什么顺序做。
 [设计文档](docs/zh-CN/design.md)说明一帧要给哪些数据、坐标约定、怎样加新效果和新后端，以及每一部分为什么这样选。
 
@@ -42,8 +55,10 @@ renderer.render(target, &frame)?;
 
 ```sh
 cargo test                                      # 不需要显卡和游戏
-WSE3_GAME=... cargo test -- --include-ignored   # 两样都要，还要装有 numpy 和 Pillow 的 Python
+WSE3_GAME=... cargo test -- --include-ignored   # 两样都要，还要下面这些
 ```
+
+第二条还需要 Windows、Visual C++、装有 numpy 和 Pillow 的 Python，以及 Vulkan 校验层。校验层没有载入时，所有 Vulkan 测试都会失败。可以安装 [Vulkan SDK](https://vulkan.lunarg.com/sdk/home)，也可以只复制文件，再把 `VK_ADD_LAYER_PATH` 设成它的 `Bin` 文件夹。以管理员身份运行的程序里，Vulkan 加载器会忽略这个变量。
 
 ## 知识从哪里来
 

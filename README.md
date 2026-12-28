@@ -8,11 +8,13 @@ scratch in Rust. It draws the same picture with Vulkan 1.3 and with Direct3D 11.
 - A library first. It opens no window, runs no message loop and starts no thread, so it can live
   inside another program.
 - Skinning on the graphics card, with no limit on the number of bones.
-- Linear HDR lighting, normal maps, fog, directional and point lights.
+- Linear HDR light with soft cascaded shadows, highlights and normal maps, light from the sky,
+  ambient occlusion, fog and temporal antialiasing. Each effect has a switch.
+- A [C interface](crates/capi/include/wse3.h) in one library, with textures shared between Direct3D 11
+  devices.
 - Scenes as JSON in, PNG and JSON out, without a window.
 
-Shadows, physically based materials, scenes, windows and the C interface are still to come. WSE3 is a
-working name.
+Scenes of the game and windows are still to come. WSE3 is a working name.
 
 ## Draw a soldier
 
@@ -41,6 +43,19 @@ let target = renderer.create_target(&TargetDesc { size, format: TargetFormat::Bg
 renderer.render(target, &frame)?;
 ```
 
+From C, or anything that can call it:
+
+```c
+HMODULE library = LoadLibraryA("wse3_c.dll");
+wse3_get_api_function get = (wse3_get_api_function)GetProcAddress(library, "wse3_get_api");
+const wse3_api *wse3 = get(WSE3_VERSION);
+wse3->create_renderer(&options, &renderer);
+wse3->render(renderer, target, &frame, NULL);
+```
+
+`cargo build --release -p wse3-capi` makes `wse3_c.dll`. [`frame.c`](crates/capi/examples/frame.c) is a
+whole program that draws into its own Direct3D 11 texture.
+
 [Roadmap](docs/roadmap.md) shows where WSE3 is going and in what order.
 [Design](docs/design.md) explains what a frame contains, the conventions, how to add an effect or a
 backend, and why the parts were chosen.
@@ -49,8 +64,13 @@ backend, and why the parts were chosen.
 
 ```sh
 cargo test                                      # needs neither a graphics card nor the game
-WSE3_GAME=... cargo test -- --include-ignored   # needs both, and Python with numpy and Pillow
+WSE3_GAME=... cargo test -- --include-ignored   # needs both, and what follows
 ```
+
+The second also needs Windows, Visual C++, Python with numpy and Pillow, and the Vulkan validation
+layer. Every test on Vulkan fails if the layer is not loaded. Install the
+[Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or copy it and set `VK_ADD_LAYER_PATH` to its `Bin`
+folder. The Vulkan loader ignores that variable in a program that runs as administrator.
 
 ## Where the knowledge comes from
 

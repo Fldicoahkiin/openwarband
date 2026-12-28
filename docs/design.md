@@ -9,6 +9,7 @@ thread, so it works the same inside a standalone program and inside another prog
 | Crate | Contents |
 |---|---|
 | `wse3-render` | The library: device layer, resources, frame. Knows nothing about Warband |
+| `wse3-capi` | The library for C: `wse3_c.dll` and [`wse3.h`](../crates/capi/include/wse3.h) |
 | `wse3-assets` | Warband files: BRF archives, skeletons, actions, item and skin tables |
 | `wse3` | Headless command line. Takes JSON, writes PNG, answers in JSON |
 
@@ -16,7 +17,10 @@ thread, so it works the same inside a standalone program and inside another prog
 - [What the caller gives](#what-the-caller-gives)
 - [Conventions](#conventions)
 - [Resources](#resources)
+- [C interface](#c-interface)
 - [One frame](#one-frame)
+- [Light and material](#light-and-material)
+- [Effects](#effects)
 - [Extending](#extending)
 - [Checking the pictures](#checking-the-pictures)
 - [Limits today](#limits-today)
@@ -40,7 +44,7 @@ it covers Windows machines whose driver stops short of Vulkan 1.3.
 | [bgfx](https://github.com/bkaradzic/bgfx) | Yes | Yes | Own shader dialect and compiler, no ray tracing interface, C++ |
 | [Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine) | Yes | Yes, with ray tracing and mesh shaders | The closest fit. A large C++ engine layer that also carries Direct3D 12, Metal, OpenGL and WebGPU; its object model would become our public surface |
 
-The cost of our own layer is about 2,600 lines to maintain, and we own the synchronisation bugs. In
+The cost of our own layer is about 3,300 lines to maintain, and we own the synchronisation bugs. In
 return the frame is plain data that either backend executes, shared images and host devices need no
 detour through a library, and Vulkan features are not held to what Direct3D 11 can express.
 
@@ -65,10 +69,16 @@ One WGSL source becomes SPIR-V for Vulkan and HLSL 5.0 for Direct3D 11. The syst
 Slang has the better language: modules, generics, interfaces. It is the one to move to if shader
 code outgrows WGSL, and only `shader.rs` knows which language is in use.
 
-naga reads samplers through a Direct3D 12 sampler heap, declared with register spaces that FXC
-rejects for shader model 5.0 (error X3721). `shader.rs` rewrites those declarations to ordinary
-sampler registers and fails if it meets a form it does not know. The naga version is pinned for that
-reason.
+Two things about naga's output need care, and `shader.rs` handles both. The naga version is pinned
+for that reason.
+
+- It reads samplers through a Direct3D 12 sampler heap, declared with register spaces that FXC
+  rejects for shader model 5.0 (error X3721). `shader.rs` rewrites those declarations to ordinary
+  sampler registers and fails if it meets a form it does not know.
+- It gives every structure and array the memory layout it has in buffers, which Vulkan forbids on
+  variables ([wgpu issue 7696](https://github.com/gfx-rs/wgpu/issues/7696)). The shaders build a
+  structure in the expression that returns it, and `shader.rs` rejects a source that declares such a
+  variable.
 
 ### Language: Rust
 
@@ -97,7 +107,7 @@ own.
 |---|---|
 | Mesh | Vertices in memory: position, normal, tangent, UV, colour, four joints with weights. 16 or 32-bit indices. Static, or dynamic with vertices that can be replaced every frame |
 | Texture | A DDS file path, DDS bytes, or raw pixels with mip levels. Marked as colour (sRGB) or data |
-| Material | Base colour and normal textures, colour, alpha mode, culling |
+| Material | Base colour, normal and reflectance textures; colour, reflectance and roughness; how it covers what is behind it; culling, whether it casts shadows |
 | Target | Size and format: `Rgba8`, `Bgra8`, or `Rgba16Float`. Optionally shareable with another device |
 
 Then for each frame, one `Frame` value:
@@ -107,22 +117,20 @@ Then for each frame, one `Frame` value:
 | `camera` | Position; right, up and forward axes; left, right, bottom, top at the near distance; near; far. The frustum may be off-centre |
 | `lights` | Any number of directional and point lights |
 | `sky`, `ground` | Ambient radiance from above and below |
+| `sky_map` | A panorama that lights the scene, in addition to the two colours, and can be its backdrop |
 | `fog`, `background`, `time` | Fog colour and density per metre, clear colour, seconds |
+| `effects` | A switch for each [effect](#effects), with its settings |
 | `output` | Exposure, and whether to apply the tone curve |
 | `joints` | Joint matrices of every skeleton in the frame, one after another |
 | `draws` | Mesh, material, world transform, colour, texture offset, and a range of `joints` |
+| `order` | Whether transparent draws are sorted far to near, or drawn in the caller's order |
+| `previous`, `index` | Transforms and joints of the frame before, and a number that goes up by one |
 
 A draw names its joints as a first index and a count, so the parts of one character share one set of
 matrices, and nothing limits how many joints a skeleton has. The list needs no order: draws that
 share a mesh and a material become one instanced call.
 
 The size of the picture belongs to the target, not to the frame.
-
-`Vertex`, `Affine`, `Camera`, `Light`, `Fog`, `JointRange` and `Draw` are `repr(C)` without pointers,
-so a C interface can pass arrays of them through unchanged. `Frame`, `MeshData`, `TextureSource`,
-`Material`, `Alpha` and `TargetDesc` are Rust types and need C counterparts. So do `LightKind` and the
-`bool` in `Output`, as integers that are checked on the way in. That interface will also carry a
-version number and turn a panic into an error at the boundary.
 
 An `Rgba16Float` target receives linear HDR and skips the output pass.
 
@@ -155,27 +163,54 @@ use it have finished. Direct3D 11 does both inside the driver.
 Every call comes from one thread. `render` returns after submitting; `read` and `wait` block until
 the GPU is done.
 
+Creating the renderer compiles every shader: about 0.1 s with Vulkan once the driver has them in its
+cache and 0.5 s before, and 1 s with Direct3D 11. A plugin does that on a loading screen.
+
 A shared Direct3D 11 target is a `D3D11_RESOURCE_MISC_SHARED` texture. The renderer either creates it
 and returns the handle, or opens a handle the caller made. The Vulkan backend has the same two calls
 and reports them as unsupported; `VK_KHR_external_memory_win32` can import the same handles.
 
+<a id="c-interface"></a>
+## C interface
+
+`wse3_c.dll` exports one function, `wse3_get_api(version)`. It returns a table of functions, so a
+program loads the library with `LoadLibrary` and links to nothing.
+[`frame.c`](../crates/capi/examples/frame.c) is a whole program, with its own Direct3D 11 device.
+
+| | |
+|---|---|
+| **Version** | The upper 16 bits change when programs have to be built again, the lower 16 when something is added. A library answers `NULL` to a version it cannot serve |
+| **Structures** | Those that may grow start with `struct_size`. What an older program does not know keeps its default |
+| **Layout** | Fixed-width integers, floats and pointers. Choices and switches are `uint32_t`, checked on the way in. The header is generated from the Rust declarations, and a test fails when they differ |
+| **Errors** | A function returns 0 or a code. `last_error` has the text |
+| **Panics** | Caught at the boundary and returned as `WSE3_ERROR_INTERNAL`. The renderer can then only be destroyed |
+| **Threads** | Calls from another thread than the creator's return an error. The library starts none |
+| **Runtime** | The Visual C++ runtime is linked in. The library needs nothing but Windows |
+
+Everything the Rust library does is in the table: static and dynamic meshes, textures from files or
+memory, every effect, both ways to share a Direct3D 11 target, images of a frame's layers, and
+timings.
+
 <a id="one-frame"></a>
 ## One frame
 
-1. **Check.** Every handle exists, every joint range is inside `joints` and long enough for its mesh.
-2. **Batch.** Sort draws by blend state, material and mesh. Transparent draws go last, far to near.
-3. **Upload.** Write the frame constants, instances, joints and lights.
-4. **Scene pass.** The vertex shader blends four joint matrices per vertex and applies the instance
-   transform. The target is `Rgba16Float`, depth is `Depth32Float`.
-5. **Output pass.** Exposure, tone curve, sRGB encoding, into the caller's target.
+First the frame is checked: every handle exists, every joint range is inside `joints` and long enough
+for its mesh, every setting makes sense. Then draws outside of the view and of every cascade are left
+out, by boxes that follow the joints, and the rest is sorted by state, material and mesh.
+
+| Pass | Writes | Runs |
+|---|---|---|
+| `sky` | Blurred copies of the sky map, for each roughness and for diffuse light | Once for each sky map |
+| `shadow 0` to `shadow 3` | A depth map for each cascade, 2048 x 2048 | With shadows |
+| `scene` | HDR colour and depth. With ambient occlusion or temporal antialiasing also ambient light, normals and motion | Always |
+| `occlusion`, `occlusion blur`, `compose` | Share of ambient light that arrives, then colour with ambient light | With ambient occlusion |
+| `transparent` | Transparent draws over the composed colour | With ambient occlusion or temporal antialiasing. Otherwise they are part of `scene` |
+| `temporal` | Colour blended with the frame before | With temporal antialiasing |
+| `output` | Exposure, tone curve, sRGB, into the caller's target | For 8-bit targets |
 
 Passes are data: a name, attachments, a list of draw calls. A backend walks the list. The Vulkan one
 derives image layouts and barriers from the attachments and bindings it meets; the Direct3D 11 one
 unbinds what would conflict.
-
-On a Radeon RX 6500 XT with a Ryzen 5 5600, a release build spends 0.07 ms (Vulkan) or 0.13 ms
-(Direct3D 11) of the calling thread on a frame of 451 draws, and 0.4 or 0.5 ms on one of 4,496. With
-no two draws sharing a mesh and material call, these become 0.09, 0.15, 0.6 and 0.7 ms.
 
 Skinning runs in the vertex shader. Skinning once in a compute shader saves work when several passes
 draw the same character, but a thousand soldiers of ten thousand vertices would need several hundred
@@ -185,11 +220,94 @@ characters near the camera.
 An instance finds its data through a vertex stream of indices. `SV_InstanceID` and `InstanceIndex`
 disagree about the first instance, and a culling shader can later write that stream directly.
 
+<a id="light-and-material"></a>
+## Light and material
+
+A surface has a base colour, a **reflectance** (the share of light it mirrors straight back, 0.04 for
+anything but metal) and a **roughness**. The highlight is Cook-Torrance with the GGX distribution,
+height-correlated Smith masking and Schlick's Fresnel term. What is not mirrored is diffuse.
+
+### From the game's materials
+
+The game describes a highlight by a colour and an exponent, and a texture that scales the colour. The
+[OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio) reader names both fields. The
+conversion reads them as the classic highlight `color * cos^exponent`, with the cosine between the
+normal and the half vector. That reading is an assumption. With the sun and the ambient light of
+`Data/skyboxes.txt`, highlights lie in the same places and are about as wide as in the original.
+
+`from_highlight` keeps two things the same, with `p` for the exponent:
+
+- **The peak.** GGX and a normalised `cos^p` are equally high in the middle when `alpha^2 = 2 / (p + 2)`.
+  Roughness is the square root of `alpha`.
+- **The energy.** Seen from straight above, light from the whole hemisphere comes back as
+  `color * 8 / (p + 2) * (1 - 2^(-(p + 2) / 2))`. The reflectance is that, divided by what the masking
+  lets through: `1 - alpha^2 * (1.77 - 1.085 * alpha)`, a fit to the integral.
+
+Of 114 materials with such a texture, none is more than 1.1 % off in energy.
+
+Three rules belong to the game and live in the `wse3` crate:
+
+- A material without the texture gets the 0.04 of ordinary surfaces, as the game shows no highlight.
+- Steel in the game's textures often comes out brighter than any metal. Reflectance is limited to 0.6,
+  about that of iron and steel, without a change of colour.
+- Skin materials keep an aged face and its normal map in the slots of the second texture and of the
+  highlight. They get 0.04 as well.
+
+### Sky
+
+A `SkyMap` is a panorama with rows of equal height: the middle of the image is towards +Y, the right
+half towards +X, the top row straight up. It adds diffuse light and, with highlights on, reflections.
+
+The game's own skies cover the upper half only and run the other way around, with rows that are
+stretched towards the horizon. The `wse3` crate unfolds them by the texture coordinates of the sky
+mesh.
+
+<a id="effects"></a>
+## Effects
+
+Each can be turned off for a caller that has its own.
+
+| Effect | How | Settings |
+|---|---|---|
+| Normal maps | Tangent space, three channels or the two of DXT5 | |
+| Highlights | As above. Off, surfaces are Lambert | |
+| Shadows | Of the first directional light that asks for them. Up to four cascades, split between even steps and a constant ratio. Edges are filtered with 24 samples on a disc that follows the slope of the surface | Distance 80 m, 4 cascades, 2048 texels, softness 2 cm |
+| Ambient occlusion | Horizons in the depth image along two lines per pixel, after Jimenez et al., "Practical Realtime Strategies for Accurate Indirect Occlusion", 2016. Darkens ambient light only | Radius 0.6 m, strength |
+| Temporal antialiasing | Eight shifts within a pixel, a history that follows the motion of every point, cut off at the colours around the pixel | |
+
+**Shadows do not crawl** when the camera moves. A cascade covers a sphere, whose size depends on the
+frustum alone, and its centre moves by whole texels.
+
+**Temporal antialiasing needs `Previous`**: the transform of each draw and all joints of the frame
+before. Without it a frame is drawn as if the effect were off, and starts a new history. Leave it out
+after a cut.
+
+**Transparent draws** blend, add or multiply. They are sorted by the distance of their origins, or
+drawn as given. Blended ones that write depth cast shadows where they cover by at least half.
+
+Time per frame on a Radeon RX 6500 XT with a Ryzen 5 5600, 1280 x 720, release build, median of three
+runs of 400 frames. Every soldier moves. *Thread* is the calling thread inside `render`, *card* is
+the sum of the passes by timestamp queries.
+
+| On, thread / card in ms | Vulkan, 451 draws | Direct3D 11, 451 draws | Vulkan, 4,496 draws | Direct3D 11, 4,496 draws |
+|---|---:|---:|---:|---:|
+| None | 0.10 / 0.3 | 0.16 / 0.3 | 0.78 / 1.9 | 0.86 / 2.0 |
+| Normal maps | 0.10 / 0.3 | 0.16 / 0.3 | 0.78 / 2.0 | 0.88 / 2.1 |
+| Highlights | 0.10 / 0.3 | 0.16 / 0.3 | 0.79 / 2.0 | 0.86 / 2.1 |
+| Sky map | 0.10 / 0.3 | 0.16 / 0.3 | 0.77 / 1.9 | 0.89 / 2.2 |
+| Shadows | 0.16 / 1.2 | 0.26 / 1.0 | 1.03 / 4.7 | 1.19 / 4.3 |
+| Ambient occlusion | 0.12 / 0.9 | 0.20 / 0.8 | 0.81 / 2.4 | 0.89 / 2.6 |
+| Temporal antialiasing | 0.13 / 0.5 | 0.19 / 0.5 | 0.96 / 2.2 | 1.03 / 2.4 |
+| All, with a sky map | 0.22 / 2.4 | 0.32 / 1.9 | 1.26 / 6.6 | 1.38 / 5.9 |
+
+Shadows cost the most. With 4,496 draws, the four depth maps take 2.3 ms and reading them another
+0.5 ms. Fewer cascades or a shorter distance help first.
+
 <a id="extending"></a>
 ## Extending
 
 **An effect.** Write a WGSL file, create its pipeline in `Renderer`, and add a pass between the scene
-and the output. Bindings are read from the shader. Give it a switch in `Output`, so a caller that does
+and the output. Bindings are read from the shader. Give it a switch in `Effects`, so a caller that does
 its own version can turn it off.
 
 **A feature only one backend has.** `Capabilities` says what the device offers; `ray_query` and
@@ -210,15 +328,27 @@ The tests draw soldiers from the game's own files, on one graphics card, through
 
 | Check | Limit |
 |---|---|
-| Backends against each other, without anisotropic filtering | No pixel differs |
+| Backends against each other, without anisotropic filtering and effects | No pixel differs |
 | The same with 16x anisotropic filtering, which each driver samples its own way. A few pixels at alpha-tested edges change sides | Mean difference below 0.25 of 255; at most 0.3 % of pixels differ by more than 8 |
 | Outline against `tests/reference/reference.py`, which reads, poses, projects and rasterises on its own | At most 0.05 % of the covered pixels |
+| Backends against each other with every effect, a sky, and all three kinds of transparency | Mean difference below 0.1; at most 0.1 % of pixels differ by more than 8 |
 | Joint matrices against the same script | 0.00002 per element |
+| 60 bones measured in the running game | 2 mm, 1 degree |
+| Shadow on the ground against the figure projected along the light by the script | At most 3 % of its pixels, none further than 4 pixels from the edge |
+| Motion of every pixel of a running soldier, with a moving camera, against the script | Mean error 0.02 pixels |
+| Highlights of 12 surfaces and lights against the published model in double precision | 0.5 % |
+| Converted materials against the integral of both models | 3 % of the energy |
+| Cascades against the published split and the corners of the view, over 24 camera positions | Corners inside with room for the filter; points stay in place between texels |
+| A picture from the C program against one from Rust, on Vulkan and by both ways to share with Direct3D 11 | No byte differs |
 | Bind pose stored in the game's animations against the skeleton at rest | 1 mm |
 | Skin against the capsules that the game gives each bone | Mean distance at most 4 cm outside the capsule |
 
 A comparison also requires a minimum share of covered pixels, so two empty pictures do not pass.
-Effects that depend on earlier frames have to be off, or run from a fixed history, in these tests.
+Tests with temporal antialiasing draw a fixed number of frames from an empty history.
+
+Every test on Vulkan runs with the validation layer, its synchronisation checks included, and fails if
+the layer is not loaded or has anything to say. One test leaves out a barrier on purpose and expects
+the layer to notice.
 
 The game's files are not in the repository. These tests are marked `ignore`, and fail when they are
 run without `WSE3_GAME`.
@@ -226,12 +356,17 @@ run without `WSE3_GAME`.
 <a id="limits-today"></a>
 ## Limits today
 
-- Lighting is Lambert with ambient. Specular maps, physically based materials, shadows, ambient
-  occlusion and temporal antialiasing are not there yet.
+- Only one directional light casts shadows. Point lights cast none.
+- Transparent surfaces leave no motion, so a moving one can blur for a few frames under temporal
+  antialiasing.
+- The game's HDR skies are stored as pairs of images. Only the plain image is used.
+- The look of materials was compared with the original by eye, on one soldier in daylight. The
+  original's pictures had bloom and automatic exposure, so brightness could not be measured.
+- In the original, people hardly shade themselves. Here they do, and the shaded side is darker.
 - Every light is evaluated for every pixel. Many point lights will need clustering.
 - Output goes to images. The library cannot present to a window.
-- The C interface is designed for and not written.
 - Block compressed textures need edges that are multiples of 4, as Direct3D 11 does.
 - A mesh without tangents ignores its normal map.
 - People have no hair or beard, and everyone has the first face of their skin.
-- Tested on 64-bit Windows. The macOS code compiles and has not run; Linux has not been compiled.
+- Tested on 64-bit Windows with one graphics card. The 32-bit library has not been built. The macOS
+  code compiles and has not run; Linux has not been compiled.
