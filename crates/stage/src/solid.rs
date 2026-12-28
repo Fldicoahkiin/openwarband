@@ -21,6 +21,14 @@ const MARGIN: f32 = 24.0;
 /// the table of Native it has the four props that are called `spr_ai_limiter`.
 const FOR_SOLDIERS: u64 = 8;
 
+/// One thing that stands in a place, with the corners of the box around what stops people.
+#[derive(Clone, Debug)]
+pub struct Object {
+    pub name: String,
+    pub low: Vec3,
+    pub high: Vec3,
+}
+
 #[derive(Debug, Default)]
 pub struct Solid {
     /// Three corners make a triangle.
@@ -29,6 +37,8 @@ pub struct Solid {
     pub owners: Vec<u32>,
     /// Kinds of ground, and names of props, plants and rooms. `edge` is where the player's way ends.
     pub things: Vec<String>,
+    /// Props and plants, in the order of the file.
+    pub objects: Vec<Object>,
     /// What was put up and what was left out, with how often.
     pub counts: BTreeMap<&'static str, u32>,
 }
@@ -192,7 +202,13 @@ impl Solid {
                 *solid.counts.entry("without a body").or_default() += 1;
                 continue;
             };
+            let before = solid.corners.len();
             body(&mut solid, name, &object.name, placement(object))?;
+            let corners = solid.corners[before..].iter();
+            if let Some(low) = corners.clone().copied().reduce(Vec3::min) {
+                let high = corners.fold(low, |high, corner| high.max(*corner));
+                solid.objects.push(Object { name: object.name.clone(), low, high });
+            }
             *solid.counts.entry(kind).or_default() += 1;
         }
         Ok(solid)
