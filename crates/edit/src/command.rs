@@ -80,6 +80,21 @@ impl Default for Turn {
     }
 }
 
+impl Turn {
+    /// Leads to these axes to the last bit, and is short if there are angles for that.
+    pub fn exactly(axes: Axes) -> Self {
+        let bits = |axes: Axes| axes.map(|axis| axis.map(f32::to_bits));
+        let Angles { yaw, pitch, roll } = Angles::of(&axes);
+        // As somebody would have written them, in degrees with up to three digits behind the point.
+        let short = [1.0, 10.0, 100.0, 1000.0].into_iter().map(|share: f64| {
+            let [yaw, pitch, roll] = [yaw, pitch, roll].map(|v| (v * share).round() / share + 0.0);
+            Angles { yaw, pitch, roll }
+        });
+        let same = |angles: &Angles| bits(angles.axes()) == bits(axes);
+        short.into_iter().find(same).map_or(Self::Axes(axes), Self::To)
+    }
+}
+
 impl Angles {
     fn matrix(self) -> DMat3 {
         let [yaw, pitch, roll] = [self.yaw, self.pitch, self.roll].map(f64::to_radians);
@@ -288,6 +303,16 @@ mod tests {
         assert!(near(&axes(90.0, 0.0, 0.0), &left));
         assert!(near(&axes(0.0, 90.0, 0.0), &up));
         assert!(near(&axes(0.0, 0.0, 90.0), &around));
+    }
+
+    #[test]
+    fn a_turn_is_written_in_degrees_where_they_lead_to_the_same_bits() {
+        let angles = Angles { yaw: -120.0, pitch: 0.0, roll: 2.25 };
+        assert_eq!(Turn::exactly(angles.axes()), Turn::To(angles));
+        assert_eq!(Turn::exactly(Angles::default().axes()), Turn::default());
+        let mut off = angles.axes();
+        off[0][0] = f32::from_bits(off[0][0].to_bits() + 1);
+        assert_eq!(Turn::exactly(off), Turn::Axes(off));
     }
 
     #[test]

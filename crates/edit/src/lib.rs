@@ -5,6 +5,7 @@
 //! such commands what one scene has and another has not. See `docs/editing.md`.
 
 mod brush;
+pub mod check;
 mod command;
 mod diff;
 mod draft;
@@ -21,7 +22,7 @@ pub use save::{Saved, save};
 pub use text::{Line, parse, parse_line, write};
 
 use std::fmt;
-use wse3_words::Words;
+use wse3_words::{Words, say};
 
 /// Why something cannot be done, and what helps.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,13 +57,26 @@ impl Problem {
     /// The whole of it in one text.
     pub fn words(&self) -> Words {
         let ([what, help], line) = (&*self.said, self.line);
-        let all =
-            wse3_words::say!("{what}. {help}.", "{what}。{help}。", what = *what, help = *help);
+        let all = sentences(what, help);
         match line {
-            Some(line) => wse3_words::say!("line {line}: {all}", "第 {line} 行：{all}", all = all),
+            Some(line) => say!("line {line}: {all}", "第 {line} 行：{all}", all = all),
             None => all,
         }
     }
+}
+
+fn capital(words: &mut Words) {
+    if let Some(first) = words.en.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+}
+
+/// What is wrong and what helps, one after the other.
+fn sentences(what: &Words, help: &Words) -> Words {
+    let mut help = help.clone();
+    capital(&mut help);
+    let stop = if help.en.ends_with('?') { say!("", "") } else { say!(".", "。") };
+    say!("{what}. {help}{stop}", "{what}。{help}{stop}", what = *what, help = help, stop = stop)
 }
 
 impl fmt::Display for Problem {

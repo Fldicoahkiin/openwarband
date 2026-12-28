@@ -14,6 +14,7 @@
 | `wse3-play` | 步骤、输入、问地面和墙、[Lua 插件](script.md)。不画任何东西 |
 | `wse3-window` | 一个窗口，运行插件并显示它们做的事 |
 | `wse3-agent` | [AI](ai.md) 在游戏里看得到、做得到的，和[它的工具清单](ai-tools.md) |
+| `wse3-edit` | [修改、比较和检查](editing.md)模组的场景 |
 | `wse3-mcp` | 让本机的 AI 通过 MCP 连进来，还有一个转发标准输入输出的小程序 |
 | `wse3-luajit` | 编译 LuaJIT，让停不下来的脚本能被停住 |
 

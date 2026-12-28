@@ -66,6 +66,7 @@ WSE3 需要你自己拥有的游戏，从里面读取模型、贴图、场景和
 **做模组**
 
 - 用 Lua 写插件，保存文件就重新加载
+- 用[文字命令](docs/zh-CN/editing.md)改场景，两份场景的差别也能列成这样的命令。能查出悬空、埋住和堵路的东西
 - [ ] 特效、动作和插件的每个数值，都能边玩边在面板里调
 - [ ] 人和 AI 一起改场景，存成的文件 WSE2 也能打开
 - [ ] WebAssembly 和动态库写的插件，和能自动装上前置的插件索引
@@ -118,6 +119,7 @@ cargo run --release --bin wse3-window -- examples/plugins/blockman --game "C:/Ga
 | 做特效和声音 | [特效](docs/zh-CN/effects.md) |
 | 让 AI 来玩或测试 | [AI 接口](docs/zh-CN/ai.md)，再看[它的工具](docs/zh-CN/ai-tools.md) |
 | 了解游戏的场景怎样画出来 | [场景](docs/zh-CN/places.md) |
+| 改场景、比较两份场景，或者检查场景里的问题 | [改场景](docs/zh-CN/editing.md) |
 | 查原版里人走多快、跳多高、能上多陡的坡 | [量出来的数值](docs/zh-CN/measurements.md) |
 | 使用或扩展渲染器 | [设计](docs/zh-CN/design.md) |
 | 知道接下来做什么 | [路线图](docs/zh-CN/roadmap.md)、[模型、动画和特效](docs/zh-CN/content.md)、[画面](docs/zh-CN/rendering.md) |

@@ -118,6 +118,12 @@ impl PropKind {
         script::start(&self.triggers, scale, hour)
     }
 
+    /// Stops only soldiers who are led by the game, by the last byte of its flags. In the table of
+    /// Native these are the four props that are called `spr_ai_limiter`.
+    pub fn only_for_soldiers(&self) -> bool {
+        self.flags & 0xff == 8
+    }
+
     /// Barriers, light sources and other things that only the scene editor shows.
     pub fn invisible(&self) -> bool {
         self.flags & 0x4000 != 0

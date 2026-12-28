@@ -206,7 +206,7 @@ impl Diff {
                 .push(Command::Move { object: object(), to: Spot { x, y, z: Height::At(z) } });
         }
         if differ(a.axes.as_flattened(), b.axes.as_flattened()) {
-            self.commands.push(Command::Turn { object: object(), to: Turn::Axes(b.axes) });
+            self.commands.push(Command::Turn { object: object(), to: Turn::exactly(b.axes) });
         }
         if differ(&a.scale, &b.scale) {
             self.commands.push(Command::Scale { object: object(), to: b.scale });
@@ -312,7 +312,7 @@ fn place(object: &Object, names: &Names, id: ObjectId, before: Option<ObjectId>)
     };
     let [x, y, z] = object.position;
     let at = Spot { x, y, z: Height::At(z) };
-    let turn = Turn::Axes(object.axes);
+    let turn = Turn::exactly(object.axes);
     Command::Place { what, at, turn, scale: object.scale, vars, id: Some(id), before }
 }
 

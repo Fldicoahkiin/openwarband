@@ -4625,9 +4625,13 @@ dependencies = [
 name = "wse3-edit"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "clap",
  "glam 0.34.4",
  "wse3-assets",
+ "wse3-play",
  "wse3-stage",
+ "wse3-version",
  "wse3-words",
 ]
 
