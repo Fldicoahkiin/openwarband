@@ -12,11 +12,12 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
+use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use wse3_play::{Blend, BodyId, Figure, World};
 use wse3_render::{
     Affine, Alpha, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
     LightKind, Material, MaterialId, MeshData, MeshId, Output, PixelFormat, Previous, Renderer,
-    Shadows, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse,
+    ScreenId, Shadows, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse,
     TransparentOrder, Vertex,
 };
 
@@ -47,6 +48,7 @@ pub struct Drawer {
     renderer: Renderer,
     target: TargetId,
     size: [u32; 2],
+    screen: Option<ScreenId>,
     library: Library,
     files: HashMap<PathBuf, (Rc<Loaded>, Pieces)>,
     /// Figures that a script described. The key is the address of what is kept beside it.
@@ -105,6 +107,7 @@ impl Drawer {
             renderer,
             target,
             size,
+            screen: None,
             library,
             files: HashMap::new(),
             figures: HashMap::new(),
@@ -415,9 +418,38 @@ impl Drawer {
         Ok(())
     }
 
+    /// # Safety
+    /// The window has to live as long as this.
+    pub unsafe fn open(
+        &mut self,
+        window: &(impl HasWindowHandle + HasDisplayHandle),
+        synced: bool,
+    ) -> Result<()> {
+        // SAFETY: as the caller promises.
+        self.screen = Some(unsafe { self.renderer.create_screen(window, self.size, synced)? });
+        Ok(())
+    }
+
+    /// Shows the last picture in the window.
+    pub fn show(&mut self) -> Result<()> {
+        if let Some(screen) = self.screen {
+            self.renderer.show(screen, self.target)?;
+        }
+        Ok(())
+    }
+
     /// Rows from the top, blue first.
     pub fn pixels(&mut self) -> Result<Vec<u8>> {
         Ok(self.renderer.read(self.target)?)
+    }
+
+    /// Prints what the driver has found, if it was asked to look.
+    pub fn report(&mut self) {
+        if self.renderer.adapter().validation {
+            let messages = self.renderer.messages();
+            println!("the driver has {} complaints", messages.len());
+            messages.iter().for_each(|message| println!("{message}"));
+        }
     }
 
     pub fn size(&self) -> [u32; 2] {

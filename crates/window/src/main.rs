@@ -50,6 +50,13 @@ struct Arguments {
     /// Writes all input to a file at the end.
     #[arg(long)]
     record: Option<PathBuf>,
+    /// Closes the window after this many seconds.
+    #[arg(long, value_name = "SECONDS")]
+    close_after: Option<f64>,
+    /// Lets the graphics driver check every call and prints what it finds. Needs the validation
+    /// layer or the debug layer.
+    #[arg(long)]
+    validate: bool,
     /// Runs this many seconds as fast as it can, without a window.
     #[arg(long, value_name = "SECONDS")]
     headless: Option<f64>,
@@ -94,6 +101,7 @@ fn main() -> Result<()> {
             Graphics::Vulkan => Api::Vulkan,
             Graphics::D3d11 => Api::Direct3d11,
         },
+        validation: arguments.validate,
         ..DeviceOptions::default()
     };
     let setup = Setup {
@@ -109,7 +117,9 @@ fn main() -> Result<()> {
         device,
         size: arguments.size,
     };
-    let Some(seconds) = arguments.headless else { return window::run(setup, arguments.rate, None) };
+    let Some(seconds) = arguments.headless else {
+        return window::run(setup, arguments.rate, arguments.close_after, None);
+    };
     let (rate, mut at, out) = (arguments.rate.unwrap_or(60.0), arguments.at, arguments.out);
     ensure!(rate >= 1.0 && rate.is_finite(), "--rate is {rate}");
     at.sort_by(f64::total_cmp);
@@ -152,5 +162,6 @@ fn headless(
     if let Some(middle) = steps.get(steps.len() / 2) {
         println!("a step of the first plugin takes {:.3} ms", middle.as_secs_f64() * 1e3);
     }
+    session.drawer.report();
     session.finish()
 }

@@ -138,7 +138,7 @@ fn run(rate: f64) {
         }
         sent
     });
-    window::run(setup, Some(rate), Some(listener)).unwrap();
+    window::run(setup, Some(rate), None, Some(listener)).unwrap();
     let sent = hand.join().unwrap();
 
     let heard: Vec<_> = heard

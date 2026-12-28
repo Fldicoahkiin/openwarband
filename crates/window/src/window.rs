@@ -7,7 +7,6 @@ use crate::{
 };
 use anyhow::{Result, anyhow};
 use std::{
-    num::NonZeroU32,
     sync::{
         Arc,
         mpsc::{Receiver, Sender, channel},
@@ -74,6 +73,8 @@ struct App {
     setup: Option<Setup>,
     /// Pictures a second, or as many as the screen shows.
     rate: Option<f64>,
+    /// How long the window stays open, if not until somebody closes it.
+    seconds: Option<f64>,
     signals: Sender<Signal>,
     receiver: Option<Receiver<Signal>>,
     /// Somebody else who wants to know everything as well.
@@ -124,10 +125,7 @@ impl App {
             .with_title("WSE3")
             .with_inner_size(PhysicalSize::new(width, height));
         let window = Arc::new(events.create_window(attributes)?);
-        let rate = self.rate.unwrap_or_else(|| {
-            let screen = window.current_monitor().and_then(|m| m.refresh_rate_millihertz());
-            screen.map_or(60.0, |millihertz| f64::from(millihertz) / 1000.0)
-        });
+        let (rate, seconds) = (self.rate, self.seconds);
         let handles = Handles {
             window: window.window_handle()?.as_raw(),
             display: window.display_handle()?.as_raw(),
@@ -137,7 +135,7 @@ impl App {
         crate::pad::watch(self.signals.clone());
         let shown = window.clone();
         let play = move || {
-            let result = play(setup, handles, &receiver, rate, &shown);
+            let result = play(setup, handles, &receiver, rate, seconds, &shown);
             // Wakes the other thread, which then sees that this one is over.
             shown.request_redraw();
             result
@@ -246,20 +244,39 @@ impl From<Sender<Signal>> for Pad {
     }
 }
 
+/// How long the parts of a picture took.
+#[derive(Default)]
+struct Times(Vec<[Duration; 4]>);
+
+impl Times {
+    const PARTS: [&str; 4] = ["steps and scripts", "drawing", "showing", "from one to the next"];
+
+    fn print(&self) {
+        println!("{} pictures. Milliseconds: middle, 99 of 100, most", self.0.len());
+        for (i, name) in Self::PARTS.into_iter().enumerate() {
+            let mut list: Vec<Duration> = self.0.iter().map(|times| times[i]).collect();
+            list.sort();
+            let Some(last) = list.len().checked_sub(1) else { return };
+            let [a, b, c] = [0.5, 0.99, 1.0]
+                .map(|share| list[(last as f64 * share) as usize].as_secs_f64() * 1e3);
+            println!("    {name}: {a:.3} {b:.3} {c:.3}");
+        }
+    }
+}
+
 /// Plays until the window is closed.
 fn play(
     setup: Setup,
     handles: Handles,
     signals: &Receiver<Signal>,
-    rate: f64,
+    rate: Option<f64>,
+    seconds: Option<f64>,
     window: &Window,
 ) -> Result<()> {
     let mut size = setup.size;
-    let handles = Arc::new(handles);
-    let context = softbuffer::Context::new(handles.clone()).map_err(|e| anyhow!("{e}"))?;
-    let mut surface =
-        softbuffer::Surface::new(&context, handles.clone()).map_err(|e| anyhow!("{e}"))?;
     let mut session = Session::new(setup)?;
+    // SAFETY: `handles` keeps the window, and goes after the session.
+    unsafe { session.drawer.open(&handles, rate.is_none())? };
     // The first picture takes the driver a while. Time begins after it.
     session.draw(0.0)?;
     session.drawer.pixels()?;
@@ -268,10 +285,12 @@ fn play(
     // Simulated time is this much behind the clock.
     let mut lost = Ticks::default();
     let mut last = Ticks::default();
-    let period = Duration::from_secs_f64(1.0 / rate.clamp(1.0, 1000.0));
+    let period = rate.map(|rate| Duration::from_secs_f64(1.0 / rate.clamp(1.0, 1000.0)));
     let mut next = start;
     let mut looked = start;
     let mut trouble = None;
+    let mut times = Times::default();
+    let mut before = start;
     let (mut pictures, mut counted) = (0u32, start);
     loop {
         let now = Instant::now();
@@ -293,22 +312,22 @@ fn play(
                 What::Quit => quit = true,
             }
         }
-        if quit {
+        if quit || seconds.is_some_and(|seconds| ticks(now).seconds() > seconds) {
+            times.print();
+            session.drawer.report();
             return session.finish();
         }
         session.play.run(due, length);
         session.report();
         session.drawer.resize(size)?;
-        match session.draw(due.part) {
+        let played = Instant::now();
+        let drawn = session.draw(due.part);
+        let drew = Instant::now();
+        match drawn.and_then(|()| session.drawer.show()) {
             Ok(()) => {
-                let pixels = session.drawer.pixels()?;
-                let edge = |n: u32| NonZeroU32::new(n).ok_or_else(|| anyhow!("an empty window"));
-                surface.resize(edge(size[0])?, edge(size[1])?).map_err(|e| anyhow!("{e}"))?;
-                let mut buffer = surface.buffer_mut().map_err(|e| anyhow!("{e}"))?;
-                for (to, from) in buffer.iter_mut().zip(pixels.as_chunks::<4>().0) {
-                    *to = u32::from_le_bytes(*from) & 0x00ff_ffff;
-                }
-                buffer.present().map_err(|e| anyhow!("{e}"))?;
+                let showed = Instant::now();
+                times.0.push([played - now, drew - played, showed - drew, now - before]);
+                before = now;
             }
             // The picture before stays. A model may be half written, for example.
             Err(error) => {
@@ -317,6 +336,8 @@ fn play(
                     eprintln!("no picture: {text}");
                     trouble = Some(text);
                 }
+                // Nothing else holds the loop back now.
+                std::thread::sleep(Duration::from_millis(10));
             }
         }
         if now.duration_since(looked) > Duration::from_millis(500) {
@@ -331,8 +352,17 @@ fn play(
             window.set_title(&format!("WSE3 · {rate:.0} pictures a second{trouble}"));
             (pictures, counted) = (0, now);
         }
-        next = (next + period).max(Instant::now());
-        std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        match period {
+            Some(period) => {
+                next = (next + period).max(Instant::now());
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            }
+            // A window that nobody sees does not wait for the screen.
+            None if now.elapsed() < Duration::from_millis(1) => {
+                std::thread::sleep(Duration::from_millis(4));
+            }
+            None => {}
+        }
     }
 }
 
@@ -352,8 +382,14 @@ fn hurry() {
     }
 }
 
-/// Opens the window and plays until it is closed. `listener` hears of all input, for tests.
-pub fn run(setup: Setup, rate: Option<f64>, listener: Option<Sender<Signal>>) -> Result<()> {
+/// Opens the window and plays until it is closed or `seconds` are over. `listener` hears of all
+/// input, for tests.
+pub fn run(
+    setup: Setup,
+    rate: Option<f64>,
+    seconds: Option<f64>,
+    listener: Option<Sender<Signal>>,
+) -> Result<()> {
     let (signals, receiver) = channel();
     let mut builder = EventLoop::builder();
     #[cfg(windows)]
@@ -363,6 +399,7 @@ pub fn run(setup: Setup, rate: Option<f64>, listener: Option<Sender<Signal>>) ->
     let mut app = App {
         setup: Some(setup),
         rate,
+        seconds,
         signals,
         receiver: Some(receiver),
         listener,
