@@ -66,10 +66,7 @@ impl Shader {
     }
 
     /// HLSL for shader model 5.0 and the name its entry point ended up with.
-    #[cfg_attr(
-        not(any(windows, test)),
-        expect(dead_code, reason = "used by the Direct3D 11 backend")
-    )]
+    #[cfg(any(windows, test))]
     pub fn hlsl(&self, stage: ShaderStage, entry: &str) -> Result<(String, String)> {
         use naga::back::hlsl;
         let mut binding_map = hlsl::BindingMap::new();
@@ -147,6 +144,7 @@ fn layout(module: &naga::Module) -> std::result::Result<Layout, String> {
 /// static const SamplerState name = nagaSamplerHeap[nagaGroup1SamplerIndexArray[0]];
 /// SamplerState name : register(s0);
 /// ```
+#[cfg(any(windows, test))]
 fn direct_samplers(hlsl: &str) -> std::result::Result<String, String> {
     let mut out = String::with_capacity(hlsl.len());
     for line in hlsl.lines() {
