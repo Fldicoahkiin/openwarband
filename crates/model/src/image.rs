@@ -1,5 +1,8 @@
 //! Images as models carry them.
 
+mod ktx2;
+mod webp;
+
 use crate::{Error, Image, ImageData, Result, reader::guarded};
 use ::image::ImageDecoder as _;
 use basisu::{DecodeFlags, TargetFormat, Transcoder};
@@ -7,14 +10,18 @@ use std::io::{Cursor, Read};
 
 /// The longest side of an image.
 const SIDE: u32 = 16_384;
-/// Bytes that unpacking any image may take, with everything that is there at the same time: enough
-/// for 4096 x 4096 texels in every format.
-const BASE: u64 = 192 << 20;
-/// Larger images may take this many times the size of the file, and never more than a gigabyte.
-const RATIO: u64 = 256;
-const MOST: u64 = 1 << 30;
-/// On top of that, for the rows and tables that decoders work on.
-const ROWS: u64 = 8 << 20;
+/// Texels that any image may have: 4096 x 4096, the size of the finest textures of most models.
+const ANY: u64 = 1 << 24;
+/// A larger one needs a byte in its file for so many texels. Photographs and paintings have twice
+/// that or more, and only surfaces of one colour pack better.
+const PER_BYTE: u64 = 16;
+/// And no more than 8192 x 8192.
+const MOST: u64 = 1 << 26;
+/// Bytes that unpacking may take for each texel, with everything that is there at the same time. The
+/// most that `tests/images.rs` finds is 19, for a JPEG with four parts in scans of their own.
+const EACH: u64 = 32;
+/// On top of that, for tables, colour profiles and rows.
+const TABLES: u64 = 8 << 20;
 
 /// Texels, with every smaller level that the image brings along.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +42,19 @@ pub enum PixelsFormat {
 }
 
 impl PixelsFormat {
+    /// From the numbers of `VkFormat`, each as plain numbers and as sRGB.
+    fn vulkan(number: u32) -> Option<Self> {
+        Some(match number {
+            37 | 43 => Self::Rgba8,
+            131..=134 => Self::Bc1,
+            137 | 138 => Self::Bc3,
+            139 => Self::Bc4,
+            141 => Self::Bc5,
+            145 | 146 => Self::Bc7,
+            _ => return None,
+        })
+    }
+
     fn bytes(self, width: u32, height: u32) -> u64 {
         let blocks = u64::from(width.div_ceil(4)) * u64::from(height.div_ceil(4));
         match self {
@@ -70,7 +90,7 @@ impl Image {
 
     fn pixels(&self, blocks: bool) -> Result<Pixels> {
         let bytes = self.bytes()?;
-        if bytes.starts_with(b"\xabKTX 20\xbb\r\n\x1a\n") {
+        if bytes.starts_with(ktx2::MAGIC) {
             return self.ktx2(bytes, blocks);
         }
         if bytes.starts_with(b"DDS ") {
@@ -79,65 +99,53 @@ impl Image {
         let mut reader = image::ImageReader::new(Cursor::new(bytes))
             .with_guessed_format()
             .map_err(|error| self.wrong(error))?;
-        if reader.format().is_none() {
-            // TGA has no mark of its own.
-            reader.set_format(image::ImageFormat::Tga);
-        }
-        let format = reader.format();
+        // TGA has no mark of its own.
+        let format = reader.format().unwrap_or(image::ImageFormat::Tga);
+        reader.set_format(format);
         let mut limits = image::Limits::default();
-        limits.max_alloc = Some(allowed(bytes) + ROWS);
+        // The header comes first, with profiles and tables. What grows while it is unpacked is there
+        // twice for a moment.
+        limits.max_alloc = Some(TABLES / 2);
         reader.limits(limits.clone());
         let mut decoder = reader.into_decoder().map_err(|error| self.wrong(error))?;
         let size: [u32; 2] = decoder.dimensions().into();
-        let color = decoder.color_type();
-        // What decoders keep next to their output, for each texel, and do not say.
-        let kept = match format {
-            // The numbers that a progressive image adds to, two bytes for up to four channels, and
-            // the row it is at.
-            Some(image::ImageFormat::Jpeg) => 9,
-            // Brightness and two colours, transparency, and the colours before they are joined.
-            Some(image::ImageFormat::WebP) => 7,
-            _ => 0,
-        };
-        // They let go of it before the texels become RGBA.
-        let converted = if color == image::ColorType::Rgba8 { 0 } else { 4 };
-        let texels = u64::from(size[0]) * u64::from(size[1]);
-        let whole = decoder.total_bytes().saturating_add(texels * kept.max(converted));
-        self.check(size, whole, bytes)?;
-        limits.reserve(whole).map_err(|error| self.wrong(error))?;
+        let texels = self.check(size, bytes)?;
+        if format == image::ImageFormat::WebP {
+            webp::check(bytes, size).map_err(|error| self.wrong(error))?;
+        }
+        let converted = if decoder.color_type() == image::ColorType::Rgba8 { 0 } else { 4 };
+        limits.max_alloc = Some(texels * EACH);
+        limits
+            .reserve(decoder.total_bytes().saturating_add(texels * converted))
+            .map_err(|error| self.wrong(error))?;
         decoder.set_limits(limits).map_err(|error| self.wrong(error))?;
         let pixels = image::DynamicImage::from_decoder(decoder);
         let pixels = pixels.map_err(|error| self.wrong(error))?.into_rgba8();
         Ok(Pixels { size, format: PixelsFormat::Rgba8, levels: vec![pixels.into_raw()] })
     }
 
-    /// `whole` is what unpacking takes.
-    fn check(&self, size: [u32; 2], whole: u64, bytes: &[u8]) -> Result<()> {
-        let sides = size.iter().all(|side| (1..=SIDE).contains(side));
-        if sides && whole <= allowed(bytes) {
-            return Ok(());
+    /// The number of texels, if a file of so many bytes may have them.
+    fn check(&self, [width, height]: [u32; 2], bytes: &[u8]) -> Result<u64> {
+        let texels = u64::from(width) * u64::from(height);
+        let allowed = (bytes.len() as u64).saturating_mul(PER_BYTE).clamp(ANY, MOST);
+        if texels > 0 && width.max(height) <= SIDE && texels <= allowed {
+            return Ok(texels);
         }
-        let [width, height] = size;
         Err(self.wrong(format!(
-            "{width} x {height} texels take {whole} bytes, too many for a file of {}",
+            "{width} x {height} texels, too many or too few for a file of {} bytes",
             bytes.len()
         )))
     }
 
     fn ktx2(&self, bytes: &[u8], blocks: bool) -> Result<Pixels> {
-        let word = |at: usize| {
-            bytes.get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-        };
-        let size = [word(20), word(24)];
-        // Four bytes for each texel, a third more for the smaller levels, and the blocks that come
-        // out of the compression around them.
-        let texels = u64::from(size[0]) * u64::from(size[1]);
-        self.check(size, texels.saturating_mul(7), bytes)?;
-        let even = size.iter().all(|side| side % 4 == 0);
-        if word(12) != 0 {
-            return self.plain_ktx2(bytes, size);
+        let header = ktx2::Header::read(bytes).map_err(|error| self.wrong(error))?;
+        self.check(header.size, bytes)?;
+        header.check(bytes).map_err(|error| self.wrong(error))?;
+        if header.format != 0 {
+            return self.plain_ktx2(bytes, &header);
         }
         let image = Transcoder::new(bytes).map_err(|error| self.wrong(format!("{error:?}")))?;
+        let even = header.size.iter().all(|side| side % 4 == 0);
         let (target, format) = if blocks && even && image.supports(TargetFormat::Bc7Rgba) {
             (TargetFormat::Bc7Rgba, PixelsFormat::Bc7)
         } else {
@@ -147,44 +155,23 @@ impl Image {
             .map(|level| image.transcode(level, target, DecodeFlags::NONE))
             .collect::<Result<_, _>>()
             .map_err(|error| self.wrong(format!("{error:?}")))?;
-        Ok(Pixels { size, format, levels })
+        Ok(Pixels { size: header.size, format, levels })
     }
 
     /// A KTX2 file whose texels a graphics card can read as they are.
-    fn plain_ktx2(&self, bytes: &[u8], size: [u32; 2]) -> Result<Pixels> {
-        let number = |at: usize, length: usize| {
-            let mut out = [0; 8];
-            let field = bytes.get(at..at + length)?;
-            out[..length].copy_from_slice(field);
-            Some(u64::from_le_bytes(out))
-        };
-        let short = || self.wrong("the file ends too early");
-        let kind = number(12, 4).ok_or_else(short)?;
-        // Numbers of `VkFormat`, each as plain numbers and as sRGB.
-        let format = match kind {
-            37 | 43 => PixelsFormat::Rgba8,
-            131..=134 => PixelsFormat::Bc1,
-            137 | 138 => PixelsFormat::Bc3,
-            139 => PixelsFormat::Bc4,
-            141 => PixelsFormat::Bc5,
-            145 | 146 => PixelsFormat::Bc7,
-            _ => return Err(self.wrong(format!("a KTX2 file with the Vulkan format {kind}"))),
-        };
-        let packed = number(44, 4).ok_or_else(short)?;
-        let count = number(40, 4).ok_or_else(short)?.clamp(1, 15);
+    fn plain_ktx2(&self, bytes: &[u8], header: &ktx2::Header) -> Result<Pixels> {
+        let format = PixelsFormat::vulkan(header.format).ok_or_else(|| {
+            self.wrong(format!("a KTX2 file with the Vulkan format {}", header.format))
+        })?;
         let mut levels = Vec::new();
-        for level in 0..count as usize {
-            let field = |n: usize| number(80 + level * 24 + n * 8, 8).ok_or_else(short);
-            let (start, length) = (field(0)? as usize, field(1)? as usize);
-            let data = start
-                .checked_add(length)
-                .and_then(|end| bytes.get(start..end))
-                .ok_or_else(short)?;
-            let [width, height] = size.map(|side| (side >> level).max(1));
+        for (n, level) in header.levels.iter().enumerate() {
+            let [width, height] = header.size(n);
             let wanted = format.bytes(width, height);
-            let data = match packed {
-                0 => data.to_vec(),
-                2 => {
+            // The header has been compared with the file.
+            let data = &bytes[level.start..level.start + level.length];
+            let data = match header.packed {
+                0 => data[..data.len().min(wanted as usize + 1)].to_vec(),
+                ktx2::ZSTANDARD => {
                     let mut out = Vec::new();
                     ruzstd::decoding::StreamingDecoder::new(data)
                         .map_err(|error| self.wrong(error))?
@@ -193,44 +180,15 @@ impl Image {
                         .map_err(|error| self.wrong(error))?;
                     out
                 }
-                _ => return Err(self.wrong(format!("a KTX2 file with the compression {packed}"))),
+                packed => {
+                    return Err(self.wrong(format!("a KTX2 file with the compression {packed}")));
+                }
             };
             if data.len() as u64 != wanted {
-                return Err(self
-                    .wrong(format!("level {level} has {} bytes instead of {wanted}", data.len())));
+                return Err(self.wrong(format!("level {n} does not have {wanted} bytes")));
             }
             levels.push(data);
         }
-        Ok(Pixels { size, format, levels })
-    }
-}
-
-/// What unpacking an image of this size may take.
-fn allowed(bytes: &[u8]) -> u64 {
-    (bytes.len() as u64).saturating_mul(RATIO).clamp(BASE, MOST)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A TGA file is mostly what its header says.
-    fn tga(width: u16, height: u16) -> Image {
-        let mut bytes = vec![0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        bytes.extend([width.to_le_bytes(), height.to_le_bytes()].concat());
-        bytes.extend([32, 8]);
-        // Runs of 128 texels in five bytes.
-        let runs = usize::from(width) * usize::from(height) / 128;
-        bytes.extend([0xff, 1, 2, 3, 4].repeat(runs.min(1 << 17)));
-        Image { name: "a.tga".into(), data: ImageData::Encoded(bytes.into()) }
-    }
-
-    #[test]
-    fn an_image_may_not_be_much_larger_than_its_file() {
-        assert_eq!(tga(4096, 4096).decode(false).unwrap().size, [4096, 4096]);
-        for size in [16_000, 16_385] {
-            let error = tga(size, size).decode(false).unwrap_err().to_string();
-            assert!(error.contains(&format!("{size} x {size} texels")), "{error}");
-        }
+        Ok(Pixels { size: header.size, format, levels })
     }
 }

@@ -1,0 +1,416 @@
+//! What unpacking an image takes, in the kinds that need the most. The allowance is the same for
+//! every format, 32 bytes for each texel and 8 MB on top, so a decoder that needs more, after a new
+//! version or for a new format, fails here.
+
+#[path = "support/memory.rs"]
+mod memory;
+mod support;
+
+use image::ImageFormat;
+use std::{cell::RefCell, collections::HashSet};
+use support::{Scratch, files, folder, run};
+use wse3_model::{Image, ImageData, Pixels, Result};
+
+const SIDE: u32 = 2048;
+
+fn unpack(name: &str, bytes: &[u8], texels: usize) -> Result<Pixels> {
+    let image = Image { name: name.into(), data: ImageData::Encoded(bytes.into()) };
+    // Once for the graphics card, and once as plain texels.
+    let (_, blocks, _) = memory::watched(|| image.decode(true).map(drop));
+    let (result, plain, _) = memory::watched(|| image.decode(false));
+    let most = blocks.max(plain);
+    let error = result.as_ref().err().map_or(String::new(), |error| format!(": {error}"));
+    println!(
+        "{name}: {} bytes, {:.1} for each texel{error}",
+        bytes.len(),
+        most as f32 / texels as f32
+    );
+    assert!(most <= texels * 32 + (8 << 20), "{name} took {most} bytes for {texels} texels");
+    result
+}
+
+fn image_of(name: &str, side: u32, bytes: &[u8]) {
+    let pixels = unpack(name, bytes, (side * side) as usize);
+    assert_eq!(pixels.unwrap_or_else(|error| panic!("{name}: {error}")).size, [side, side]);
+}
+
+fn refused(name: &str, side: u32, bytes: &[u8]) {
+    assert!(unpack(name, bytes, (side * side) as usize).is_err(), "{name} was read");
+}
+
+/// Zeros in the form that zlib packs best with its fixed codes: one zero, and copies of it.
+fn zlib_of_zeros(count: usize) -> Vec<u8> {
+    let (mut out, mut held, mut bits) = (vec![0x78, 0x01], 0u32, 0);
+    let mut put = |code: u32, length: u32| {
+        // Codes start with their highest bit.
+        for n in (0..length).rev() {
+            held |= (code >> n & 1) << bits;
+            bits += 1;
+            if bits == 8 {
+                out.push(held as u8);
+                (held, bits) = (0, 0);
+            }
+        }
+    };
+    put(0b110, 3);
+    let copies = count.saturating_sub(1) / 258;
+    (0..count - copies * 258).for_each(|_| put(0b0011_0000, 8));
+    (0..copies).for_each(|_| put(0b1_1000_1010_0000, 13));
+    put(0, 7 + 7);
+    let sum = (count % 65_521) as u32;
+    out.extend((sum << 16 | 1).to_be_bytes());
+    out
+}
+
+fn png(side: u32, depth: u8, color: u8, woven: bool, more: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let channels = [1, 0, 3, 1, 2, 0, 4][usize::from(color)];
+    let row = |width: u32| (width * channels * u32::from(depth)).div_ceil(8) as usize + 1;
+    // Seven pictures that get finer.
+    let parts = [
+        (0, 0, 8, 8),
+        (4, 0, 8, 8),
+        (0, 4, 4, 8),
+        (2, 0, 4, 4),
+        (0, 2, 2, 4),
+        (1, 0, 2, 2),
+        (0, 1, 1, 2),
+    ];
+    let count = if woven {
+        let part = |(x, y, across, down): (u32, u32, u32, u32)| {
+            let of = |from: u32, step: u32| (side.saturating_sub(from)).div_ceil(step);
+            row(of(x, across)) * of(y, down) as usize
+        };
+        parts.map(part).iter().sum()
+    } else {
+        row(side) * side as usize
+    };
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut chunk = |kind: &[u8; 4], data: &[u8]| {
+        out.extend((data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend(kind);
+        out.extend(data);
+        let mut sum = u32::MAX;
+        for byte in &out[start..] {
+            sum ^= u32::from(*byte);
+            (0..8).for_each(|_| sum = sum >> 1 ^ if sum & 1 == 1 { 0xedb8_8320 } else { 0 });
+        }
+        out.extend((!sum).to_be_bytes());
+    };
+    let sides = [side.to_be_bytes(), side.to_be_bytes()].concat();
+    chunk(b"IHDR", &[&sides[..], &[depth, color, 0, 0, u8::from(woven)]].concat());
+    more.iter().for_each(|(kind, data)| chunk(kind, data));
+    chunk(b"IDAT", &zlib_of_zeros(count));
+    chunk(b"IEND", &[]);
+    out
+}
+
+/// A picture of one colour, with every part of it in a scan of its own.
+fn jpeg(side: u32, parts: u8, progressive: bool) -> Vec<u8> {
+    let mut out = vec![0xff, 0xd8];
+    let mut mark = |kind: u8, data: &[u8]| {
+        out.extend([0xff, kind]);
+        out.extend((data.len() as u16 + 2).to_be_bytes());
+        out.extend(data);
+    };
+    mark(0xdb, &[&[0u8][..], &[1; 64]].concat());
+    let side_bytes = (side as u16).to_be_bytes();
+    let mut frame = [&[8][..], &side_bytes, &side_bytes, &[parts]].concat();
+    (1..=parts).for_each(|part| frame.extend([part, 0x11, 0]));
+    mark(if progressive { 0xc2 } else { 0xc0 }, &frame);
+    // One code of one bit each: no difference, and nothing more in this block.
+    let code = [1u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    mark(0xc4, &[&[0x00][..], &code].concat());
+    mark(0xc4, &[&[0x10][..], &code].concat());
+    let blocks = (side.div_ceil(8) * side.div_ceil(8)) as usize;
+    let scans: &[(u8, u8, usize)] =
+        if progressive { &[(0, 0, 1), (1, 63, 1)] } else { &[(0, 63, 2)] };
+    for (first, last, bits) in scans {
+        for part in 1..=parts {
+            out.extend([0xff, 0xda, 0, 8, 1, part, 0, *first, *last, 0]);
+            out.resize(out.len() + (blocks * bits).div_ceil(8), 0);
+        }
+    }
+    out.extend([0xff, 0xd9]);
+    out
+}
+
+/// Runs of the same texel, whose numbers in the palette have two bytes.
+fn tga(side: u32, kind: u8, depth: u8, map: u16) -> Vec<u8> {
+    let mut out = vec![0, u8::from(map > 0), kind, 0, 0];
+    out.extend(map.to_le_bytes());
+    out.extend([if map > 0 { 32 } else { 0 }, 0, 0, 0, 0]);
+    out.extend([(side as u16).to_le_bytes(), (side as u16).to_le_bytes()].concat());
+    out.extend([depth, 0]);
+    out.resize(out.len() + usize::from(map) * 4, 9);
+    let run = [vec![0xff], vec![0; usize::from(depth / 8)]].concat();
+    out.extend(run.repeat((side * side).div_ceil(128) as usize));
+    out
+}
+
+fn bmp(side: u32, depth: u16, packed: u32) -> Vec<u8> {
+    let palette = if depth <= 8 { 4 << depth } else { 0 };
+    let texels = if packed == 1 {
+        let row =
+            [[255u8, 1].repeat(side as usize / 255), vec![(side % 255) as u8, 1, 0, 0]].concat();
+        [row.repeat(side as usize), vec![0, 1]].concat()
+    } else {
+        vec![0; ((side * u32::from(depth)).div_ceil(32) * 4 * side) as usize]
+    };
+    let start = 54 + palette as u32;
+    let mut out = b"BM".to_vec();
+    let whole = start + texels.len() as u32;
+    out.extend([whole, 0, start, 40, side, side].map(u32::to_le_bytes).concat());
+    out.extend([1u16.to_le_bytes(), depth.to_le_bytes()].concat());
+    out.extend([packed, texels.len() as u32, 0, 0, 0, 0].map(u32::to_le_bytes).concat());
+    out.resize(out.len() + palette, 7);
+    out.extend(texels);
+    out
+}
+
+/// A Zstandard frame of one byte, repeated. Four bytes stand for 128 KB.
+fn zstandard(byte: u8, count: usize, window: Option<u8>) -> Vec<u8> {
+    let mut out = vec![0x28, 0xb5, 0x2f, 0xfd];
+    match window {
+        Some(window) => out.extend([0, window]),
+        None => {
+            out.push(0xa0);
+            out.extend((count as u32).to_le_bytes());
+        }
+    }
+    let mut left = count;
+    loop {
+        let part = left.min(128 << 10);
+        left -= part;
+        let head = u32::from(left == 0) | 1 << 1 | (part as u32) << 3;
+        out.extend(&head.to_le_bytes()[..3]);
+        out.push(byte);
+        if left == 0 {
+            return out;
+        }
+    }
+}
+
+struct Ktx2 {
+    format: u32,
+    side: u32,
+    layers: u32,
+    faces: u32,
+    byte: u8,
+    window: Option<u8>,
+    /// What a level says to have, of what it has.
+    says: fn(u64) -> u64,
+}
+
+const UASTC: Ktx2 =
+    Ktx2 { format: 0, side: SIDE, layers: 0, faces: 1, byte: 0, window: None, says: |n| n };
+
+impl Ktx2 {
+    /// With every smaller level.
+    fn bytes(&self) -> Vec<u8> {
+        let count = self.side.ilog2() + 1;
+        let mut out = b"\xabKTX 20\xbb\r\n\x1a\n".to_vec();
+        let start = 80 + count * 24;
+        let head = [self.format, 1, self.side, self.side, 0, self.layers, self.faces, count, 2];
+        out.extend(head.map(u32::to_le_bytes).concat());
+        out.extend([start, 44, 0, 0, 0, 0, 0, 0].map(u32::to_le_bytes).concat());
+        let mut place = u64::from(start) + 44;
+        let mut data = Vec::new();
+        for level in 0..count {
+            let side = (self.side >> level).max(1);
+            let whole = match self.format {
+                0 => side.div_ceil(4).pow(2) * 16,
+                _ => side * side * 4,
+            };
+            let packed = zstandard(self.byte, whole as usize, self.window);
+            let says = (self.says)(u64::from(whole));
+            out.extend([place, packed.len() as u64, says].map(u64::to_le_bytes).concat());
+            place += packed.len() as u64;
+            data.extend(packed);
+        }
+        // UASTC, linear, blocks of 4 x 4, red, green, blue and alpha.
+        let kind = [44, 0, 40 << 16 | 2, 166 | 1 << 8 | 1 << 16, 0x0303, 16, 0, 3 << 24, 0, 0, 0];
+        out.extend(kind.map(u32::to_le_bytes).concat());
+        out.extend(data);
+        out
+    }
+}
+
+fn riff(chunks: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let mut inside = b"WEBP".to_vec();
+    for (kind, data) in chunks {
+        inside.extend(*kind);
+        inside.extend((data.len() as u32).to_le_bytes());
+        inside.extend(data);
+        inside.resize(inside.len().next_multiple_of(2), 0);
+    }
+    [&b"RIFF"[..], &(inside.len() as u32).to_le_bytes(), &inside].concat()
+}
+
+/// The chunk with the image in a file of one colour.
+fn lossless(side: u32) -> Vec<u8> {
+    let image = image::RgbaImage::from_pixel(side, side, image::Rgba([1, 2, 3, 4]));
+    let mut out = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut out, ImageFormat::WebP).unwrap();
+    let out = out.into_inner();
+    assert_eq!(&out[12..16], b"VP8L");
+    out[20..].to_vec()
+}
+
+/// Flags, and the size of the canvas.
+fn envelope(flags: u8, side: u32) -> Vec<u8> {
+    let three = |n: u32| n.to_le_bytes()[..3].to_vec();
+    [vec![flags, 0, 0, 0], three(side - 1), three(side - 1)].concat()
+}
+
+/// A picture of an animation at a place.
+fn moment(at: u32, side: u32, image: Vec<u8>) -> Vec<u8> {
+    let three = |n: u32| n.to_le_bytes()[..3].to_vec();
+    let inside = riff(&[(b"VP8L", image)])[12..].to_vec();
+    [three(at / 2), three(at / 2), three(side - 1), three(side - 1), three(9), vec![0], inside]
+        .concat()
+}
+
+#[test]
+fn no_kind_of_image_takes_more_than_the_allowance() {
+    let covered = RefCell::new(HashSet::new());
+    let good = |kind: ImageFormat, name: &str, side: u32, bytes: Vec<u8>| {
+        covered.borrow_mut().insert(kind);
+        image_of(name, side, &bytes);
+    };
+    use ImageFormat::{Bmp, Jpeg, Png, Tga, WebP};
+    for (name, depth, color) in [
+        ("PNG, 16 bits, RGBA", 16, 6),
+        ("PNG, 16 bits, RGB", 16, 2),
+        ("PNG, 16 bits, grey and alpha", 16, 4),
+        ("PNG, 1 bit, grey", 1, 0),
+    ] {
+        good(Png, name, SIDE, png(SIDE, depth, color, false, &[]));
+        good(Png, &format!("{name}, woven"), SIDE, png(SIDE, depth, color, true, &[]));
+    }
+    let palette = [(b"PLTE", vec![5; 768]), (b"tRNS", vec![9; 256])];
+    good(Png, "PNG with a palette", SIDE, png(SIDE, 8, 3, true, &palette));
+    let one = 1u32.to_be_bytes();
+    let whole = [[0; 4], SIDE.to_be_bytes(), SIDE.to_be_bytes(), [0; 4], [0; 4]].concat();
+    let moving =
+        [(b"acTL", [one, [0; 4]].concat()), (b"fcTL", [whole, vec![0, 1, 0, 1, 0, 0]].concat())];
+    good(Png, "PNG that moves", SIDE, png(SIDE, 16, 6, false, &moving));
+
+    for parts in [1, 3, 4] {
+        good(Jpeg, &format!("JPEG, {parts} scans"), SIDE, jpeg(SIDE, parts, false));
+        good(Jpeg, &format!("JPEG, {parts} parts, progressive"), SIDE, jpeg(SIDE, parts, true));
+    }
+
+    good(Tga, "TGA with a palette", SIDE, tga(SIDE, 9, 16, 65_535));
+    good(Tga, "TGA with a palette of bytes", SIDE, tga(SIDE, 9, 8, 256));
+    good(Tga, "TGA, runs of RGBA", SIDE, tga(SIDE, 10, 32, 0));
+    good(Tga, "TGA, runs of RGB", SIDE, tga(SIDE, 10, 24, 0));
+
+    good(Bmp, "BMP, runs", SIDE, bmp(SIDE, 8, 1));
+    good(Bmp, "BMP, 1 bit", SIDE, bmp(SIDE, 1, 0));
+    good(Bmp, "BMP, 16 bits", SIDE, bmp(SIDE, 16, 0));
+    good(Bmp, "BMP, 32 bits", SIDE, bmp(SIDE, 32, 0));
+
+    let image = lossless(SIDE);
+    good(WebP, "WebP without loss", SIDE, riff(&[(b"VP8L", image.clone())]));
+    good(
+        WebP,
+        "WebP in an envelope",
+        SIDE,
+        riff(&[(b"VP8X", envelope(0x10, SIDE)), (b"VP8L", image.clone())]),
+    );
+    let moments = |side: u32| {
+        let picture = (b"ANMF", moment(0, SIDE, image.clone()));
+        [(b"VP8X", envelope(0x12, side)), (b"ANIM", vec![0; 6]), picture.clone(), picture]
+    };
+    good(WebP, "WebP that moves", SIDE, riff(&moments(SIDE)));
+
+    // Whatever the decoders read has to have its worst kinds above.
+    let read: HashSet<_> = ImageFormat::all().filter(ImageFormat::reading_enabled).collect();
+    assert_eq!(read, covered.into_inner());
+
+    // Not every byte is a block. Find one that is.
+    let byte = (0..=255).find(|byte| {
+        let bytes = Ktx2 { side: 4, byte: *byte, ..UASTC }.bytes();
+        let image = Image { name: String::new(), data: ImageData::Encoded(bytes.into()) };
+        image.decode(false).is_ok()
+    });
+    let byte = byte.expect("a byte that makes a block");
+    image_of("KTX2, Basis Universal, all levels", SIDE, &Ktx2 { byte, ..UASTC }.bytes());
+    image_of("KTX2, RGBA, all levels", SIDE, &Ktx2 { format: 37, ..UASTC }.bytes());
+}
+
+#[test]
+fn what_a_file_says_twice_has_to_be_the_same() {
+    let image = lossless(SIDE);
+    let inside = |side: u32| riff(&[(b"VP8X", envelope(0x10, side)), (b"VP8L", image.clone())]);
+    refused("WebP, 16 x 16 outside", 16, &inside(16));
+    let picture = |at, side, image: &[u8]| {
+        let picture = moment(at, side, image.to_vec());
+        riff(&[(b"VP8X", envelope(0x12, 64)), (b"ANIM", vec![0; 6]), (b"ANMF", picture)])
+    };
+    image_of("WebP, a picture that fits", 64, &picture(0, 64, &lossless(64)));
+    refused("WebP, a picture beyond the edge", 64, &picture(32, 64, &lossless(64)));
+    refused("WebP, a picture with a large one inside", 64, &picture(0, 64, &image));
+
+    let small = Ktx2 { side: 16, format: 37, ..UASTC };
+    image_of("KTX2, 16 x 16", 16, &small.bytes());
+    refused("KTX2, long levels", 16, &Ktx2 { says: |n| n * 1000, ..small }.bytes());
+    refused("KTX2, long levels", 16, &Ktx2 { says: |n| n << 24, side: 16, ..UASTC }.bytes());
+    refused("KTX2, layers", 16, &Ktx2 { layers: 2000, ..small }.bytes());
+    refused("KTX2, faces", 16, &Ktx2 { faces: 6, ..small }.bytes());
+    // 128 MB.
+    refused("KTX2, a window", 16, &Ktx2 { window: Some(17 << 3), ..small }.bytes());
+    refused("KTX2, a window", 16, &Ktx2 { window: Some(17 << 3), side: 16, ..UASTC }.bytes());
+}
+
+#[test]
+fn tables_and_profiles_have_a_limit_of_their_own() {
+    let profile = [b"a\0\0".to_vec(), zlib_of_zeros(200 << 20)].concat();
+    // The profile is left out, since nothing here needs it.
+    let more = [(b"iCCP", profile)];
+    image_of("PNG with a profile of 200 MB", 1, &png(1, 8, 6, false, &more));
+    image_of("PNG with a profile of 200 MB, 16 bits", SIDE, &png(SIDE, 16, 6, false, &more));
+    image_of("TGA with a large palette", 1, &tga(1, 9, 16, 65_535));
+}
+
+#[test]
+fn large_images_need_large_files() {
+    let size = |side: u32| (side * side) as usize;
+    image_of("PNG, 4096 x 4096", 4096, &png(4096, 8, 6, false, &[]));
+    let small = png(4100, 1, 0, false, &[]);
+    assert!(small.len() < size(4100) / 16);
+    refused("PNG, 4100 x 4100 in a small file", 4100, &small);
+    let mut large = png(4100, 1, 0, false, &[]);
+    large.resize(size(4100) / 16 + 1, 0);
+    image_of("PNG, 4100 x 4100 in a larger file", 4100, &large);
+    let mut huge = png(8193, 1, 0, false, &[]);
+    huge.resize(size(8193) / 8, 0);
+    refused("PNG, 8193 x 8193", 8193, &huge);
+}
+
+/// Pillow writes what is too much work to write by hand, and models bring KTX2 files.
+#[test]
+#[ignore = "needs WSE3_MODELS and Python with Pillow"]
+fn images_of_other_programs_take_no_more_than_the_allowance() {
+    let scratch = Scratch::new("images");
+    run("images.py", &[scratch.text(), &SIDE.to_string()]);
+    let made = files(&scratch.0, &["jpg", "webp", "png", "tga", "bmp"]);
+    assert_eq!(made.len(), 12);
+    for path in made {
+        let bytes = std::fs::read(&path).unwrap();
+        image_of(&path.file_name().unwrap().to_string_lossy(), SIDE, &bytes);
+    }
+    let mut compressed = 0;
+    for path in files(&folder("WSE3_MODELS"), &["glb"]) {
+        for image in support::open(&path).images {
+            let ImageData::Encoded(bytes) = &image.data else { continue };
+            if bytes.starts_with(b"\xabKTX") {
+                let [width, height] = image.decode(false).unwrap().size;
+                unpack(&image.name, bytes, (width * height) as usize).unwrap();
+                compressed += 1;
+            }
+        }
+    }
+    assert!(compressed > 0);
+}

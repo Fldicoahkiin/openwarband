@@ -6,7 +6,7 @@ mod memory;
 
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use wse3_model::{Error, Files, Image, ImageData, NoFiles, Readers, Result, Rig, Source};
+use wse3_model::{Error, Files, NoFiles, Readers, Result, Rig, Source};
 
 /// What a file of a megabyte may take at most, to be read and to give one pose.
 const SECONDS: f32 = if cfg!(debug_assertions) { 20.0 } else { 3.0 };
@@ -1179,51 +1179,4 @@ fn any_list_of_an_obj_file_can_be_long() {
         let (_, most) = timed(&name, materials.len(), read);
         assert!(most <= TIMES * materials.len(), "{name}");
     }
-}
-
-/// Reads an image and compares what that took with what a file of its size may have.
-fn unpacked(name: &str, bytes: &[u8]) -> Result<()> {
-    let image = Image { name: name.into(), data: ImageData::Encoded(bytes.into()) };
-    let (result, most) = timed(name, bytes.len(), || image.decode(false).map(drop));
-    // Buffers for a row or a block come on top.
-    let allowed = (bytes.len() * 256).clamp(192 << 20, 1 << 30) + (8 << 20);
-    assert!(most <= allowed, "{name} took {most} bytes instead of {allowed}");
-    result
-}
-
-#[test]
-fn an_image_with_sixteen_bits_for_each_channel_counts_with_all_of_them() {
-    let png = |side: u32| {
-        let image = image::ImageBuffer::from_pixel(side, side, image::Rgba([500u16, 9, 7, 60_000]));
-        let mut out = std::io::Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba16(image)
-            .write_to(&mut out, image::ImageFormat::Png)
-            .unwrap();
-        out.into_inner()
-    };
-    unpacked("a png of 4096 x 4096 with 16 bits", &png(4096)).unwrap();
-    let large = png(5000);
-    assert!(large.len() < 1_000_000);
-    let error = unpacked("a png of 5000 x 5000 with 16 bits", &large).unwrap_err().to_string();
-    assert!(error.contains("5000 x 5000 texels take 300000000 bytes"), "{error}");
-}
-
-#[test]
-#[ignore = "needs Python with Pillow"]
-fn images_take_no_more_than_their_size_allows() {
-    let folder = std::env::temp_dir().join(format!("wse3-images-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    let python = std::env::var("WSE3_PYTHON").unwrap_or("python".into());
-    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reference/images.py");
-    let done = std::process::Command::new(python).arg("-I").arg(script).arg(&folder).status();
-    assert!(done.unwrap().success());
-    let mut read = 0;
-    for entry in std::fs::read_dir(&folder).unwrap() {
-        let path = entry.unwrap().path();
-        let bytes = std::fs::read(&path).unwrap();
-        read += usize::from(unpacked(&path.file_name().unwrap().to_string_lossy(), &bytes).is_ok());
-    }
-    std::fs::remove_dir_all(&folder).unwrap();
-    // Every kind is read up to 4096 x 4096.
-    assert!(read >= 48, "only {read} were read");
 }
