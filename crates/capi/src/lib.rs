@@ -1,0 +1,667 @@
+//! The renderer as a C library: one exported function that hands out a table of the others.
+//!
+//! Everything that comes in is checked here once. Nothing panics across the boundary.
+
+#![allow(non_camel_case_types, reason = "these are the names in the C header")]
+
+mod convert;
+mod types;
+
+pub use types::*;
+
+use convert::{Failure, Input, array, bytes, text, write_text};
+use std::{
+    cell::RefCell,
+    ffi::{CString, c_char, c_void},
+    panic::{AssertUnwindSafe, catch_unwind},
+    thread::{self, ThreadId},
+};
+use wse3_render::{
+    Api, Indices, MaterialId, MeshData, MeshId, Renderer, TargetId, TextureId, adapters,
+    from_highlight,
+};
+
+/// Version of the interface: the upper 16 bits change when a program has to be built again, the
+/// lower 16 when something is added.
+pub const WSE3_VERSION: u32 = 1 << 16;
+
+/// A renderer. All calls for it come from the thread that created it.
+pub struct wse3_renderer {
+    thread: ThreadId,
+    /// Something went wrong halfway through a call.
+    broken: bool,
+    renderer: Renderer,
+}
+
+/// The functions of the library. Newer versions add to the end.
+#[repr(C)]
+pub struct wse3_api {
+    /// Size of this table.
+    pub size: u32,
+    pub version: u32,
+
+    /// Details of the latest call on this thread that failed. UTF-8, valid until the next call.
+    pub last_error: extern "C" fn() -> *const c_char,
+
+    /// Names of the graphics cards that an API can use. Writes at most `capacity` of them, and how
+    /// many there are to `count`.
+    pub adapters: unsafe extern "C" fn(
+        api: u32,
+        names: *mut wse3_name,
+        capacity: u32,
+        count: *mut u32,
+    ) -> wse3_result,
+
+    pub default_options: unsafe extern "C" fn(options: *mut wse3_options) -> wse3_result,
+    /// Opens the device and compiles every shader. This takes about a second.
+    pub create_renderer: unsafe extern "C" fn(
+        options: *const wse3_options,
+        renderer: *mut *mut wse3_renderer,
+    ) -> wse3_result,
+    /// Waits for the graphics card, and frees everything. NULL does nothing.
+    pub destroy_renderer: unsafe extern "C" fn(renderer: *mut wse3_renderer) -> wse3_result,
+    pub adapter: unsafe extern "C" fn(
+        renderer: *mut wse3_renderer,
+        adapter: *mut wse3_adapter,
+    ) -> wse3_result,
+    /// Takes the messages of the validation layer, one per line. What does not fit is lost.
+    pub messages: unsafe extern "C" fn(
+        renderer: *mut wse3_renderer,
+        text: *mut c_char,
+        capacity: u32,
+    ) -> wse3_result,
+
+    /// Resources copy what they are given and reach the graphics card with the next frame, so
+    /// their creation can be spread over as many frames as needed.
+    pub create_mesh: unsafe extern "C" fn(
+        renderer: *mut wse3_renderer,
+        data: *const wse3_mesh_data,
+        mesh: *mut wse3_mesh,
+    ) -> wse3_result,
+    /// Replaces the vertices of a dynamic mesh from the next frame on. The count stays the same.
+    pub update_mesh: unsafe extern "C" fn(
+        renderer: *mut wse3_renderer,
+        mesh: wse3_mesh,
+        vertices: *const wse3_vertex,
+        vertex_count: u32,
+    ) -> wse3_result,
+    pub destroy_mesh:
+        unsafe extern "C" fn(renderer: *mut wse3_renderer, mesh: wse3_mesh) -> wse3_result,
+    pub create_texture: unsafe extern "C" fn(
+        renderer: *mut wse3_renderer,
+        data: *const wse3_texture_data,
+        texture: *mut wse3_texture,
+    ) -> wse3_result,
+    /// The image goes when the last material that uses it is destroyed.
+    pub destroy_texture:
+        unsafe extern "C" fn(renderer: *mut wse3_renderer, texture: wse3_texture) -> wse3_result,
+    pub default_material: unsafe extern "C" fn(data: *mut wse3_material_data) -> wse3_result,
+    /// Reflectance and roughness for a classic highlight: `color` times the cosine between normal
+    /// and half vector to the power of `exponent`, next to a diffuse term of albedo times cosine.
+    /// `color` and `reflectance` are 3 floats each.
+    pub material_from_highlight: unsafe extern "C" fn(
+        exponent: f32,
+        color: *const f32,
+        reflectance: *mut f32,
+        roughness: *mut f32,
+    ) -> wse3_result,
+    pub create_material: unsafe extern "C" fn(
+        renderer: *mut wse3_renderer,
+        data: *const wse3_material_data,
+        material: *mut wse3_material,
+    ) -> wse3_result,
+    pub destroy_material:
+        unsafe extern "C" fn(renderer: *mut wse3_renderer, material: wse3_material) -> wse3_result,
+
+    /// An image to draw into.
+    pub create_target: unsafe extern "C" fn(
+        renderer: *mut wse3_renderer,
+        data: *const wse3_target_data,
+        target: *mut wse3_target,
+    ) -> wse3_result,
+    /// A texture that another Direct3D 11 device on the same adapter created as a render target
+    /// with D3D11_RESOURCE_MISC_SHARED, by the handle from IDXGIResource::GetSharedHandle.
+    pub open_target: unsafe extern "C" fn(
+        renderer: *mut wse3_renderer,
+        handle: *mut c_void,
+        target: *mut wse3_target,
+    ) -> wse3_result,
+    /// For ID3D11Device::OpenSharedResource on another device. Do not close it.
+    pub shared_handle: unsafe extern "C" fn(
+        renderer: *mut wse3_renderer,
+        target: wse3_target,
+        handle: *mut *mut c_void,
+    ) -> wse3_result,
+    pub target_size: unsafe extern "C" fn(
+        renderer: *mut wse3_renderer,
+        target: wse3_target,
+        width: *mut u32,
+        height: *mut u32,
+    ) -> wse3_result,
+    pub destroy_target:
+        unsafe extern "C" fn(renderer: *mut wse3_renderer, target: wse3_target) -> wse3_result,
+
+    /// An empty frame with black surroundings and every effect on.
+    pub default_frame: unsafe extern "C" fn(frame: *mut wse3_frame) -> wse3_result,
+    /// Submits one image, and returns while the graphics card may still be drawing. `report` may
+    /// be NULL. Another device that reads a shared target has to `wait` first.
+    pub render: unsafe extern "C" fn(
+        renderer: *mut wse3_renderer,
+        target: wse3_target,
+        frame: *const wse3_frame,
+        report: *mut wse3_report,
+    ) -> wse3_result,
+    /// Blocks until the graphics card has finished every frame.
+    pub wait: unsafe extern "C" fn(renderer: *mut wse3_renderer) -> wse3_result,
+    /// Milliseconds that the graphics card spent on each pass of the latest frame known to have
+    /// finished. Writes at most `capacity` of them, and how many there are to `count`.
+    pub pass_times: unsafe extern "C" fn(
+        renderer: *mut wse3_renderer,
+        times: *mut wse3_pass_time,
+        capacity: u32,
+        count: *mut u32,
+    ) -> wse3_result,
+    /// Copies an image of the latest frame, top row first, without gaps. Blocks. Writes its size in
+    /// bytes to `size`, also when `capacity` is too small for it.
+    pub read_target: unsafe extern "C" fn(
+        renderer: *mut wse3_renderer,
+        target: wse3_target,
+        layer: u32,
+        data: *mut c_void,
+        capacity: u64,
+        size: *mut u64,
+    ) -> wse3_result,
+}
+
+static API: wse3_api = wse3_api {
+    size: size_of::<wse3_api>() as u32,
+    version: WSE3_VERSION,
+    last_error,
+    adapters: list_adapters,
+    default_options,
+    create_renderer,
+    destroy_renderer,
+    adapter,
+    messages,
+    create_mesh,
+    update_mesh,
+    destroy_mesh,
+    create_texture,
+    destroy_texture,
+    default_material,
+    material_from_highlight,
+    create_material,
+    destroy_material,
+    create_target,
+    open_target,
+    shared_handle,
+    target_size,
+    destroy_target,
+    default_frame,
+    render,
+    wait,
+    pass_times,
+    read_target,
+};
+
+/// The table of functions, or NULL if the library cannot serve a program built for `version`,
+/// which is WSE3_VERSION of its header.
+#[unsafe(no_mangle)]
+pub extern "C" fn wse3_get_api(version: u32) -> *const wse3_api {
+    let fits = version >> 16 == WSE3_VERSION >> 16 && version <= WSE3_VERSION;
+    if fits { &raw const API } else { std::ptr::null() }
+}
+
+thread_local! {
+    static LAST_ERROR: RefCell<CString> = RefCell::default();
+}
+
+type Outcome<T = ()> = Result<T, Failure>;
+
+/// Runs the body of a function. Failures become a code and a text, and so do panics.
+fn guard(body: impl FnOnce() -> Outcome) -> wse3_result {
+    let failure = match catch_unwind(AssertUnwindSafe(body)) {
+        Ok(Ok(())) => return WSE3_OK,
+        Ok(Err(failure)) => failure,
+        Err(panic) => {
+            let text = panic.downcast_ref::<String>().map(String::as_str);
+            let text = text.or(panic.downcast_ref::<&str>().copied()).unwrap_or("unknown");
+            Failure::new(WSE3_ERROR_INTERNAL, format!("internal error: {text}"))
+        }
+    };
+    let text = failure.text.replace('\0', " ");
+    // The text has no 0 left, and a thread that is ending has no use for it.
+    let _ = LAST_ERROR.try_with(|last| *last.borrow_mut() = CString::new(text).unwrap_or_default());
+    failure.code
+}
+
+/// Runs the body of a function with its renderer.
+unsafe fn with(
+    renderer: *mut wse3_renderer,
+    body: impl FnOnce(&mut Renderer) -> Outcome,
+) -> wse3_result {
+    // SAFETY: the caller passes a renderer from `create_renderer` that it has not destroyed, and
+    // the thread check keeps two calls from overlapping.
+    let Some(this) = (unsafe { renderer.as_mut() }) else {
+        return guard(|| Err(Failure::invalid("the renderer is NULL")));
+    };
+    if this.thread != thread::current().id() {
+        let text = "the renderer belongs to another thread";
+        return guard(|| Err(Failure::new(WSE3_ERROR_THREAD, text)));
+    }
+    if this.broken {
+        let text = "the renderer broke in an earlier call";
+        return guard(|| Err(Failure::new(WSE3_ERROR_INTERNAL, text)));
+    }
+    let code = guard(|| body(&mut this.renderer));
+    this.broken = code == WSE3_ERROR_INTERNAL;
+    code
+}
+
+/// Writes a result through a pointer from the caller.
+unsafe fn put<T>(pointer: *mut T, value: T, name: &str) -> Outcome {
+    if pointer.is_null() {
+        return Err(Failure::invalid(format!("{name} is NULL")));
+    }
+    // SAFETY: the caller passes a place for the result.
+    unsafe { pointer.write(value) };
+    Ok(())
+}
+
+/// Writes as many items as fit, and how many there are.
+unsafe fn put_list<T: Copy>(items: &[T], out: *mut T, capacity: u32, count: *mut u32) -> Outcome {
+    // SAFETY: the caller passes room for `capacity` items, and a place for the count.
+    unsafe {
+        put(count, items.len() as u32, "count")?;
+        let fitting = items.len().min(capacity as usize);
+        if fitting > 0 {
+            if out.is_null() {
+                return Err(Failure::invalid("the list is NULL"));
+            }
+            std::ptr::copy_nonoverlapping(items.as_ptr(), out, fitting);
+        }
+    }
+    Ok(())
+}
+
+extern "C" fn last_error() -> *const c_char {
+    LAST_ERROR.try_with(|last| last.borrow().as_ptr()).unwrap_or(c"".as_ptr())
+}
+
+unsafe extern "C" fn list_adapters(
+    api: u32,
+    names: *mut wse3_name,
+    capacity: u32,
+    count: *mut u32,
+) -> wse3_result {
+    guard(|| {
+        let found = adapters(convert::api(api)?)?;
+        let found: Vec<_> = found.iter().map(|name| wse3_name { text: write_text(name) }).collect();
+        // SAFETY: as the header asks of the caller.
+        unsafe { put_list(&found, names, capacity, count) }
+    })
+}
+
+unsafe extern "C" fn default_options(options: *mut wse3_options) -> wse3_result {
+    // SAFETY: as the header asks of the caller. The same holds for the functions below.
+    guard(|| unsafe { put(options, wse3_options::DEFAULT, "options") })
+}
+
+unsafe extern "C" fn create_renderer(
+    options: *const wse3_options,
+    renderer: *mut *mut wse3_renderer,
+) -> wse3_result {
+    guard(|| unsafe {
+        put(renderer, std::ptr::null_mut(), "renderer")?;
+        let options = wse3_options::read(options)?;
+        let made = Renderer::new(&convert::options(&options)?)?;
+        let thread = thread::current().id();
+        let made = Box::new(wse3_renderer { thread, broken: false, renderer: made });
+        put(renderer, Box::into_raw(made), "renderer")
+    })
+}
+
+unsafe extern "C" fn destroy_renderer(renderer: *mut wse3_renderer) -> wse3_result {
+    guard(|| unsafe {
+        let Some(this) = renderer.as_ref() else { return Ok(()) };
+        if this.thread != thread::current().id() {
+            let text = "the renderer belongs to another thread";
+            return Err(Failure::new(WSE3_ERROR_THREAD, text));
+        }
+        drop(Box::from_raw(renderer));
+        Ok(())
+    })
+}
+
+unsafe extern "C" fn adapter(
+    renderer: *mut wse3_renderer,
+    adapter: *mut wse3_adapter,
+) -> wse3_result {
+    unsafe { with(renderer, |r| put(adapter, convert::adapter(r.adapter()), "adapter")) }
+}
+
+unsafe extern "C" fn messages(
+    renderer: *mut wse3_renderer,
+    text: *mut c_char,
+    capacity: u32,
+) -> wse3_result {
+    unsafe {
+        with(renderer, |r| {
+            if text.is_null() || capacity == 0 {
+                return Err(Failure::invalid("there is no room for messages"));
+            }
+            let lines = r.messages().join("\n").replace('\0', " ");
+            let mut length = lines.len().min(capacity as usize - 1);
+            while !lines.is_char_boundary(length) {
+                length -= 1;
+            }
+            std::ptr::copy_nonoverlapping(lines.as_ptr(), text.cast(), length);
+            text.add(length).write(0);
+            Ok(())
+        })
+    }
+}
+
+unsafe extern "C" fn create_mesh(
+    renderer: *mut wse3_renderer,
+    data: *const wse3_mesh_data,
+    mesh: *mut wse3_mesh,
+) -> wse3_result {
+    unsafe {
+        with(renderer, |r| {
+            put(mesh, 0, "mesh")?;
+            let data = wse3_mesh_data::read(data)?;
+            if data.vertex_size as usize != size_of::<wse3_vertex>() {
+                return Err(Failure::invalid("vertex_size is not sizeof(wse3_vertex)"));
+            }
+            let indices = match data.index_size {
+                2 => Indices::U16(array(data.indices.cast(), data.index_count, "indices")?),
+                4 => Indices::U32(array(data.indices.cast(), data.index_count, "indices")?),
+                size => return Err(Failure::invalid(format!("indices of {size} bytes"))),
+            };
+            let made = r.create_mesh(&MeshData {
+                vertices: array(data.vertices.cast(), data.vertex_count, "vertices")?,
+                indices,
+                dynamic: data.dynamic != 0,
+            })?;
+            put(mesh, made.0, "mesh")
+        })
+    }
+}
+
+unsafe extern "C" fn update_mesh(
+    renderer: *mut wse3_renderer,
+    mesh: wse3_mesh,
+    vertices: *const wse3_vertex,
+    vertex_count: u32,
+) -> wse3_result {
+    unsafe {
+        with(renderer, |r| {
+            let vertices = array(vertices.cast(), vertex_count, "vertices")?;
+            Ok(r.update_mesh(MeshId(mesh), vertices)?)
+        })
+    }
+}
+
+unsafe extern "C" fn destroy_mesh(renderer: *mut wse3_renderer, mesh: wse3_mesh) -> wse3_result {
+    unsafe { with(renderer, |r| Ok(r.destroy_mesh(MeshId(mesh))?)) }
+}
+
+unsafe extern "C" fn create_texture(
+    renderer: *mut wse3_renderer,
+    data: *const wse3_texture_data,
+    texture: *mut wse3_texture,
+) -> wse3_result {
+    unsafe {
+        with(renderer, |r| {
+            put(texture, 0, "texture")?;
+            let data = wse3_texture_data::read(data)?;
+            let usage = convert::usage(data.usage)?;
+            let made = match data.source {
+                WSE3_TEXTURE_FILE => {
+                    let path = text(data.path, "path")?;
+                    r.create_texture(wse3_render::TextureSource::File(path.as_ref()), usage)?
+                }
+                WSE3_TEXTURE_DDS => {
+                    let data = bytes(data.data, data.data_size, "data")?;
+                    r.create_texture(wse3_render::TextureSource::Dds(data), usage)?
+                }
+                WSE3_TEXTURE_PIXELS => {
+                    let mut levels = vec![];
+                    for level in array(data.levels, data.level_count, "levels")? {
+                        levels.push(bytes(level.data, level.size, "a level's data")?);
+                    }
+                    let source = wse3_render::TextureSource::Pixels {
+                        size: [data.width, data.height],
+                        format: convert::pixels(data.format)?,
+                        levels: &levels,
+                    };
+                    r.create_texture(source, usage)?
+                }
+                other => return Err(Failure::invalid(format!("texture source {other}"))),
+            };
+            put(texture, made.0, "texture")
+        })
+    }
+}
+
+unsafe extern "C" fn destroy_texture(
+    renderer: *mut wse3_renderer,
+    texture: wse3_texture,
+) -> wse3_result {
+    unsafe { with(renderer, |r| Ok(r.destroy_texture(TextureId(texture))?)) }
+}
+
+unsafe extern "C" fn default_material(data: *mut wse3_material_data) -> wse3_result {
+    guard(|| unsafe { put(data, wse3_material_data::DEFAULT, "data") })
+}
+
+unsafe extern "C" fn material_from_highlight(
+    exponent: f32,
+    color: *const f32,
+    reflectance: *mut f32,
+    roughness: *mut f32,
+) -> wse3_result {
+    guard(|| unsafe {
+        let color = array(color, 3, "color")?;
+        let made = from_highlight(exponent, [color[0], color[1], color[2]]);
+        put(reflectance.cast::<[f32; 3]>(), made.0, "reflectance")?;
+        put(roughness, made.1, "roughness")
+    })
+}
+
+unsafe extern "C" fn create_material(
+    renderer: *mut wse3_renderer,
+    data: *const wse3_material_data,
+    material: *mut wse3_material,
+) -> wse3_result {
+    unsafe {
+        with(renderer, |r| {
+            put(material, 0, "material")?;
+            let data = wse3_material_data::read(data)?;
+            let made = r.create_material(&convert::material(&data)?)?;
+            put(material, made.0, "material")
+        })
+    }
+}
+
+unsafe extern "C" fn destroy_material(
+    renderer: *mut wse3_renderer,
+    material: wse3_material,
+) -> wse3_result {
+    unsafe { with(renderer, |r| Ok(r.destroy_material(MaterialId(material))?)) }
+}
+
+unsafe extern "C" fn create_target(
+    renderer: *mut wse3_renderer,
+    data: *const wse3_target_data,
+    target: *mut wse3_target,
+) -> wse3_result {
+    unsafe {
+        with(renderer, |r| {
+            put(target, 0, "target")?;
+            let data = wse3_target_data::read(data)?;
+            let made = r.create_target(&convert::target(&data)?)?;
+            put(target, made.0, "target")
+        })
+    }
+}
+
+unsafe extern "C" fn open_target(
+    renderer: *mut wse3_renderer,
+    handle: *mut c_void,
+    target: *mut wse3_target,
+) -> wse3_result {
+    unsafe {
+        with(renderer, |r| {
+            put(target, 0, "target")?;
+            let made = r.open_target(handle.expose_provenance() as u64)?;
+            put(target, made.0, "target")
+        })
+    }
+}
+
+unsafe extern "C" fn shared_handle(
+    renderer: *mut wse3_renderer,
+    target: wse3_target,
+    handle: *mut *mut c_void,
+) -> wse3_result {
+    unsafe {
+        with(renderer, |r| {
+            let made = r.shared_handle(TargetId(target))? as usize;
+            put(handle, std::ptr::with_exposed_provenance_mut(made), "handle")
+        })
+    }
+}
+
+unsafe extern "C" fn target_size(
+    renderer: *mut wse3_renderer,
+    target: wse3_target,
+    width: *mut u32,
+    height: *mut u32,
+) -> wse3_result {
+    unsafe {
+        with(renderer, |r| {
+            let size = r.target_size(TargetId(target))?;
+            put(width, size[0], "width")?;
+            put(height, size[1], "height")
+        })
+    }
+}
+
+unsafe extern "C" fn destroy_target(
+    renderer: *mut wse3_renderer,
+    target: wse3_target,
+) -> wse3_result {
+    unsafe { with(renderer, |r| Ok(r.destroy_target(TargetId(target))?)) }
+}
+
+unsafe extern "C" fn default_frame(frame: *mut wse3_frame) -> wse3_result {
+    guard(|| unsafe { put(frame, wse3_frame::DEFAULT, "frame") })
+}
+
+unsafe extern "C" fn render(
+    renderer: *mut wse3_renderer,
+    target: wse3_target,
+    frame: *const wse3_frame,
+    report: *mut wse3_report,
+) -> wse3_result {
+    unsafe {
+        with(renderer, |r| {
+            let frame = wse3_frame::read(frame)?;
+            let lights = convert::lights(array(frame.lights, frame.light_count, "lights")?)?;
+            let made = r.render(TargetId(target), &convert::frame(&frame, &lights)?)?;
+            convert::write_report(&made, report)
+        })
+    }
+}
+
+unsafe extern "C" fn wait(renderer: *mut wse3_renderer) -> wse3_result {
+    unsafe { with(renderer, |r| Ok(r.wait()?)) }
+}
+
+unsafe extern "C" fn pass_times(
+    renderer: *mut wse3_renderer,
+    times: *mut wse3_pass_time,
+    capacity: u32,
+    count: *mut u32,
+) -> wse3_result {
+    unsafe {
+        with(renderer, |r| {
+            let time = |&(name, milliseconds): &(&str, f32)| wse3_pass_time {
+                name: write_text(name),
+                milliseconds,
+            };
+            let made: Vec<_> = r.gpu_times().iter().map(time).collect();
+            put_list(&made, times, capacity, count)
+        })
+    }
+}
+
+unsafe extern "C" fn read_target(
+    renderer: *mut wse3_renderer,
+    target: wse3_target,
+    layer: u32,
+    data: *mut c_void,
+    capacity: u64,
+    size: *mut u64,
+) -> wse3_result {
+    unsafe {
+        with(renderer, |r| {
+            let pixels = r.read_layer(TargetId(target), convert::layer(layer)?)?;
+            if !size.is_null() {
+                size.write(pixels.len() as u64);
+            }
+            if data.is_null() || capacity < pixels.len() as u64 {
+                let text = format!("the image takes {} bytes, not {capacity}", pixels.len());
+                return Err(Failure::invalid(text));
+            }
+            std::ptr::copy_nonoverlapping(pixels.as_ptr(), data.cast(), pixels.len());
+            Ok(())
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CStr;
+
+    fn error() -> String {
+        // SAFETY: the text is valid until the next call on this thread.
+        unsafe { CStr::from_ptr(last_error()) }.to_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_panic_becomes_an_error() {
+        assert_eq!(guard(|| panic!("no {}", "way")), WSE3_ERROR_INTERNAL);
+        assert_eq!(error(), "internal error: no way");
+    }
+
+    #[test]
+    fn older_programs_of_the_same_major_version_are_served() {
+        assert!(!wse3_get_api(WSE3_VERSION).is_null());
+        assert!(wse3_get_api(WSE3_VERSION + 1).is_null());
+        assert!(wse3_get_api(WSE3_VERSION + (1 << 16)).is_null());
+    }
+
+    #[test]
+    fn missing_pointers_and_wrong_sizes_are_named() {
+        // SAFETY: every pointer is NULL or valid.
+        unsafe {
+            assert_eq!(wait(std::ptr::null_mut()), WSE3_ERROR_INVALID);
+            let mut renderer = std::ptr::null_mut();
+            assert_eq!(create_renderer(std::ptr::null(), &mut renderer), WSE3_ERROR_INVALID);
+            assert!(error().contains("wse3_options"), "{}", error());
+            let options = wse3_options { struct_size: 3, ..wse3_options::DEFAULT };
+            assert_eq!(create_renderer(&options, &mut renderer), WSE3_ERROR_INVALID);
+            assert!(error().contains("struct_size"), "{}", error());
+        }
+    }
+
+    #[test]
+    fn unknown_choices_are_errors() {
+        assert!(convert::api(7).is_err());
+        assert!(convert::material(&wse3_material_data { alpha: 9, ..Input::DEFAULT }).is_err());
+    }
+}
