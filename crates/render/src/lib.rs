@@ -15,10 +15,10 @@ mod shader;
 pub use cascades::Cascade;
 pub use dds::{Image, PixelFormat};
 pub use frame::{
-    Affine, Alpha, AmbientOcclusion, Camera, Draw, Effects, Fog, Frame, Indices, JointRange, Layer,
-    Light, LightKind, Material, MaterialId, MeshData, MeshId, Output, Previous, Shadows, SkyMap,
-    TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse, TransparentOrder,
-    Vertex, from_highlight,
+    Affine, Alpha, AmbientOcclusion, Camera, Cover, CoverSurface, Draw, Effects, Fog, Frame,
+    Indices, JointRange, Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId, Output,
+    Previous, Shadows, SkyMap, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource,
+    TextureUse, TransparentOrder, Vertex, from_highlight,
 };
 pub use gpu::{Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, adapters};
 pub use renderer::{PassReport, Renderer, Report};

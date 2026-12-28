@@ -35,7 +35,7 @@ use windows::{
 
 const FRAMES: usize = 2;
 /// Registers t0 up to this one are cleared between passes.
-const VIEWS: usize = 16;
+const VIEWS: usize = 32;
 
 impl From<windows::core::Error> for Error {
     fn from(error: windows::core::Error) -> Self {

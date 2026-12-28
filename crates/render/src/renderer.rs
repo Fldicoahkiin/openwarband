@@ -1,8 +1,8 @@
 //! Resources by handle, and the steps from a `Frame` to an image.
 
 use crate::{
-    Adapter, Affine, Alpha, Cascade, DeviceOptions, Draw, Effects, Error, Frame, Indices, Layer,
-    Light, LightKind, Material, MaterialId, MeshData, MeshId, PixelFormat, Previous, Result,
+    Adapter, Affine, Alpha, Cascade, Cover, DeviceOptions, Draw, Effects, Error, Frame, Indices,
+    Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId, PixelFormat, Previous, Result,
     Shadows, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse,
     TransparentOrder, Vertex,
     bounds::{Bounds, MeshBounds, Planes},
@@ -116,6 +116,9 @@ struct MaterialConstants {
     reflectance: [f32; 4],
     options: [f32; 4],
     limits: [f32; 4],
+    cover: [[f32; 4]; 3],
+    cover_options: [f32; 4],
+    cover_place: [f32; 4],
 }
 
 struct Mesh {
@@ -144,7 +147,7 @@ struct MaterialEntry {
     casts_shadow: bool,
     constants: Buffer,
     bindings: Bindings,
-    textures: [Option<TextureId>; 3],
+    textures: [Option<TextureId>; 10],
 }
 
 /// Pipelines that draw meshes and the sky.
@@ -659,8 +662,23 @@ impl Renderer {
     }
 
     pub fn create_material(&mut self, material: &Material) -> Result<MaterialId> {
-        let textures = [material.base_color, material.normal, material.specular];
-        let mut bound = [self.white; 3];
+        let surface = |i: usize| material.cover.and_then(|cover| cover.surfaces[i]);
+        let surfaces = [surface(0), surface(1), surface(2)];
+        let colors = surfaces.map(|s| s.map(|s| s.base_color));
+        let normals = surfaces.map(|s| s.and_then(|s| s.normal));
+        let textures = [
+            material.base_color,
+            material.normal,
+            material.specular,
+            material.cover.map(|cover| cover.mask),
+            colors[0],
+            colors[1],
+            colors[2],
+            normals[0],
+            normals[1],
+            normals[2],
+        ];
+        let mut bound = [self.white; 10];
         for (slot, id) in bound.iter_mut().zip(textures) {
             if let Some(id) = id {
                 *slot = self.texture(id)?;
@@ -674,7 +692,12 @@ impl Renderer {
         let blends = material.alpha == Alpha::Blend;
         let limit = material.reflectance_limit.clamp(0.0, 1.0);
         let numbers = material.reflectance.iter().chain([&material.roughness, &cutoff, &limit]);
-        if !numbers.chain(&material.color).all(|n| n.is_finite()) {
+        let cover = surfaces.map(|s| s.map_or([0.0; 4], |s| four(s.color, s.repeat)));
+        let place = material.cover.map_or([0.0; 4], |Cover { mask_scale, mask_offset, .. }| {
+            [mask_scale[0], mask_scale[1], mask_offset[0], mask_offset[1]]
+        });
+        let numbers = numbers.chain(&material.color).chain(cover.as_flattened()).chain(&place);
+        if !numbers.copied().all(f32::is_finite) {
             return Err(Error::Invalid(format!("{material:?}")));
         }
         let constants = MaterialConstants {
@@ -688,6 +711,12 @@ impl Renderer {
             ],
             // Something half covered keeps half the light out, and a shadow map only knows all or none.
             limits: [limit, if blends { 0.5 } else { cutoff }, 0.0, 0.0],
+            cover,
+            cover_options: four(
+                normals.map(|normal| flag(normal.is_some())),
+                flag(material.cover.is_some()),
+            ),
+            cover_place: place,
         };
         let bytes = bytemuck::bytes_of(&constants);
         let constants =
@@ -701,6 +730,14 @@ impl Renderer {
                 Resource::Texture(bound[1]),
                 Resource::Texture(bound[2]),
                 Resource::Sampler(Sampler::Surface),
+                Resource::Texture(bound[3]),
+                Resource::Sampler(Sampler::Image),
+                Resource::Texture(bound[4]),
+                Resource::Texture(bound[5]),
+                Resource::Texture(bound[6]),
+                Resource::Texture(bound[7]),
+                Resource::Texture(bound[8]),
+                Resource::Texture(bound[9]),
             ],
         )?;
         for id in textures.into_iter().flatten() {

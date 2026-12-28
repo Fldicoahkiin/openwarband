@@ -19,6 +19,12 @@ struct Material {
     options: vec4f,
     // x most that any colour is reflected, y alpha cutoff for shadows
     limits: vec4f,
+    // For each surface that covers this one: rgb colour, a repeats of its textures
+    cover: array<vec4f, 3>,
+    // xyz 1 for each of them with a normal map, w 1 if there is a cover at all
+    cover_options: vec4f,
+    // From texture coordinates to the mask: xy factor, zw added
+    cover_place: vec4f,
 }
 
 @group(1) @binding(0) var<uniform> material: Material;
@@ -26,6 +32,15 @@ struct Material {
 @group(1) @binding(2) var normal_map: texture_2d<f32>;
 @group(1) @binding(3) var specular_map: texture_2d<f32>;
 @group(1) @binding(4) var surface_sampler: sampler;
+// Shares of the three surfaces in rgb.
+@group(1) @binding(5) var cover_mask: texture_2d<f32>;
+@group(1) @binding(6) var mask_sampler: sampler;
+@group(1) @binding(7) var cover_base_0: texture_2d<f32>;
+@group(1) @binding(8) var cover_base_1: texture_2d<f32>;
+@group(1) @binding(9) var cover_base_2: texture_2d<f32>;
+@group(1) @binding(10) var cover_normal_0: texture_2d<f32>;
+@group(1) @binding(11) var cover_normal_1: texture_2d<f32>;
+@group(1) @binding(12) var cover_normal_2: texture_2d<f32>;
 
 const RIGID: u32 = 0xffffffffu;
 const PI: f32 = 3.14159265;

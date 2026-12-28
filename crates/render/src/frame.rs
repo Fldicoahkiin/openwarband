@@ -137,6 +137,30 @@ pub struct Material {
     pub writes_depth: bool,
     /// Transparent surfaces only do if they blend and write depth, where they cover by half.
     pub casts_shadow: bool,
+    /// What lies over the surface in places, such as a path on grass.
+    pub cover: Option<Cover>,
+}
+
+/// Up to three surfaces over that of a material. A mask says how much there is of each.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cover {
+    /// Red is the first surface, green the second, blue the third. A later one lies over an earlier
+    /// one. The edge of the image goes on beyond it.
+    pub mask: TextureId,
+    /// From the mesh's texture coordinates to those of the mask: multiplied, then added.
+    pub mask_scale: [f32; 2],
+    pub mask_offset: [f32; 2],
+    pub surfaces: [Option<CoverSurface>; 3],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CoverSurface {
+    pub base_color: TextureId,
+    pub normal: Option<TextureId>,
+    /// Linear, multiplied with the texture.
+    pub color: [f32; 3],
+    /// Times that its textures repeat while those of the material repeat once.
+    pub repeat: f32,
 }
 
 impl Default for Material {
@@ -154,6 +178,7 @@ impl Default for Material {
             two_sided: false,
             writes_depth: false,
             casts_shadow: true,
+            cover: None,
         }
     }
 }

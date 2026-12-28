@@ -2,10 +2,10 @@
 
 use glam::Vec3;
 use wse3_render::{
-    Affine, Alpha, AmbientOcclusion, Api, Camera, DeviceOptions, Draw, Effects, Error, Fog, Frame,
-    Indices, JointRange, Layer, Light, LightKind, Material, MeshData, MeshId, Output, PixelFormat,
-    Previous, Renderer, Shadows, SkyMap, TargetDesc, TargetFormat, TargetId, TextureId,
-    TextureSource, TextureUse, TransparentOrder, Vertex,
+    Affine, Alpha, AmbientOcclusion, Api, Camera, Cover, CoverSurface, DeviceOptions, Draw,
+    Effects, Error, Fog, Frame, Indices, JointRange, Layer, Light, LightKind, Material, MeshData,
+    MeshId, Output, PixelFormat, Previous, Renderer, Shadows, SkyMap, TargetDesc, TargetFormat,
+    TargetId, TextureId, TextureSource, TextureUse, TransparentOrder, Vertex,
 };
 
 const SIZE: u32 = 64;
@@ -144,6 +144,7 @@ on_each_backend! {
     transparent_surfaces_keep_the_callers_order_if_asked
     surfaces_add_to_and_multiply_what_is_behind_them
     black_adds_nothing_even_where_surfaces_shine
+    a_mask_says_how_much_covers_a_surface
     a_white_sky_lights_a_surface_evenly
     the_sky_map_has_its_middle_ahead_and_its_right_half_to_the_right
     corners_receive_less_ambient_light
@@ -280,6 +281,35 @@ fn black_adds_nothing_even_where_surfaces_shine(api: Api) {
     let effects = Effects { specular: true, ..Effects::NONE };
     let seen = bench.radiance(&Frame { effects, ..frame(&draws) });
     assert!(close(seen, [0.0; 3]), "{seen:?}");
+}
+
+/// A texture of one colour.
+fn even(bench: &mut Bench, color: [u8; 4], usage: TextureUse) -> TextureId {
+    let source =
+        TextureSource::Pixels { size: [1, 1], format: PixelFormat::Rgba8, levels: &[&color] };
+    bench.renderer.create_texture(source, usage).unwrap()
+}
+
+fn a_mask_says_how_much_covers_a_surface(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let white = even(&mut bench, [255; 4], TextureUse::Color);
+    // Half of the first surface, a quarter of the third, and none of the second, which is missing.
+    let mask = even(&mut bench, [128, 255, 64, 255], TextureUse::Data);
+    let surface =
+        |color| Some(CoverSurface { base_color: white, normal: None, color, repeat: 2.0 });
+    let cover = Cover {
+        mask,
+        mask_scale: [1.0; 2],
+        mask_offset: [0.0; 2],
+        surfaces: [surface([0.0, 1.0, 0.0]), None, surface([0.0, 0.0, 1.0])],
+    };
+    let color = [1.0, 0.0, 0.0, 1.0];
+    let draws = [bench.draw(mesh, &Material { color, cover: Some(cover), ..Default::default() })];
+    let seen = bench.radiance(&frame(&draws));
+    let (first, third) = (128.0 / 255.0, 64.0 / 255.0);
+    let left = 1.0 - third;
+    assert!(close(seen, [(1.0 - first) * left, first * left, third]), "{seen:?}");
 }
 
 /// A panorama with one colour for each quarter: top left, top right, bottom left, bottom right.

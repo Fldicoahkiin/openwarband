@@ -135,11 +135,66 @@ fn motion(now: vec3f, before: vec3f) -> vec2f {
     return (now.xy / now.z - before.xy / before.z) * vec2f(0.5, -0.5);
 }
 
-fn surface_normal(v: Varying) -> vec3f {
+// What the textures say about a surface, with the colours of the material.
+struct Texels {
+    color: vec4f,
+    // In the surface's own space, from 0 to 1. Green points down the image.
+    normal: vec3f,
+}
+
+fn covered(below: Texels, share: f32, color: vec3f, normal: vec3f) -> Texels {
+    return Texels(
+        vec4f(mix(below.color.rgb, color, share), below.color.a),
+        mix(below.normal, normal, share),
+    );
+}
+
+fn texels(uv: vec2f) -> Texels {
+    var out_color = textureSample(base_map, surface_sampler, uv) * material.color;
+    var out_normal = textureSample(normal_map, surface_sampler, uv).xyz;
+    if material.cover_options.w == 0.0 {
+        return Texels(out_color, out_normal);
+    }
+    let level = vec3f(0.5, 0.5, 1.0);
+    out_normal = select(level, out_normal, material.options.y != 0.0);
+    let at = uv * material.cover_place.xy + material.cover_place.zw;
+    let repeats = vec3f(material.cover[0].a, material.cover[1].a, material.cover[2].a);
+    // A surface that is left out repeats zero times.
+    let shares = select(
+        vec3f(0.0),
+        textureSample(cover_mask, mask_sampler, at).rgb,
+        repeats != vec3f(0.0),
+    );
+    let uv_0 = uv * repeats.x;
+    let uv_1 = uv * repeats.y;
+    let uv_2 = uv * repeats.z;
+    let has = material.cover_options.xyz != vec3f(0.0);
+    let first = covered(
+        Texels(out_color, out_normal),
+        shares.r,
+        textureSample(cover_base_0, surface_sampler, uv_0).rgb * material.cover[0].rgb,
+        select(level, textureSample(cover_normal_0, surface_sampler, uv_0).xyz, has.x),
+    );
+    let second = covered(
+        first,
+        shares.g,
+        textureSample(cover_base_1, surface_sampler, uv_1).rgb * material.cover[1].rgb,
+        select(level, textureSample(cover_normal_1, surface_sampler, uv_1).xyz, has.y),
+    );
+    return covered(
+        second,
+        shares.b,
+        textureSample(cover_base_2, surface_sampler, uv_2).rgb * material.cover[2].rgb,
+        select(level, textureSample(cover_normal_2, surface_sampler, uv_2).xyz, has.z),
+    );
+}
+
+fn surface_normal(v: Varying, texel: vec3f) -> vec3f {
     let normal = normalize(v.normal);
-    let sample = textureSample(normal_map, surface_sampler, v.uv).xyz * 2.0 - 1.0;
+    let sample = texel * 2.0 - 1.0;
     let along = v.tangent.xyz - normal * dot(normal, v.tangent.xyz);
-    if material.options.y * frame.switches.x == 0.0 || dot(along, along) < 1e-8 {
+    let mapped = max(material.options.y, material.cover_options.w) * frame.switches.x;
+    if mapped == 0.0 || dot(along, along) < 1e-8 {
         return normal;
     }
     let tangent = normalize(along);
@@ -292,12 +347,13 @@ struct Lit {
 }
 
 fn shade(v: Varying) -> Lit {
-    let texel = textureSample(base_map, surface_sampler, v.uv);
+    let from_textures = texels(v.uv);
+    let texel = from_textures.color;
     let shine = textureSample(specular_map, surface_sampler, v.uv).rgb;
-    let normal = surface_normal(v);
+    let normal = surface_normal(v, from_textures.normal);
     let plane = normalize(cross(dpdx(v.world), dpdy(v.world)));
     let flat = select(plane, -plane, dot(plane, v.normal) < 0.0);
-    let color = texel * v.color * material.color;
+    let color = texel * v.color;
     if color.a < material.options.x {
         discard;
     }
