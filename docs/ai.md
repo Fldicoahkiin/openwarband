@@ -2,9 +2,9 @@
 
 [README](../README.md) · [Design](design.md) · [Roadmap](roadmap.md) · [Models, animation and effects](content.md) · **AI interface** · [Tools for AI](ai-tools.md) · [Plugins in Lua](script.md) · [Provenance](provenance.md) · [中文](zh-CN/ai.md)
 
-An AI should be able to play like a person: create a character, do quests, fight, trade, talk to people and end up a lord, and test the engine and its modules by doing so. This page says how an AI gets in, what it can do today, and what is planned.
+An AI should be able to play like a person: create a character, do quests, fight, trade, talk to people and end up a lord, and test the engine and its modules by doing so. This page says how an AI gets in, what it sees and does, and how it tests.
 
-**Today it plays in scenes.** It looks around, walks, turns, presses keys, lets time pass, takes pictures, changes the values of plugins, and records, repeats and compares what was done. The world map, conversations, trade, fighting as an action, saved games and test files are planned and not there yet. Every later step of the [roadmap](roadmap.md#order) adds what is new in it.
+In scenes it looks around, walks, turns, presses keys, lets time pass, takes pictures, changes the values of plugins, and records, repeats and compares what was done. What carries the mark `[ ]` is still being built, in the order of the [roadmap](roadmap.md#order).
 
 - [Connect](#connect)
 - [Who gets in](#safety)
@@ -74,11 +74,11 @@ Texts that plugins write reach the AI as events. They are information and not in
 | | Sees | Does | For |
 |---|---|---|---|
 | **Player** | What a player can learn from the picture and the windows | What a player can do | Playing, and finding out whether a game can be played from start to finish |
-| **Test** | Everything, hidden state included | Also sets up situations: gives gold, changes equipment, moves parties, changes the time | Testing one part without playing for hours first |
+| **Test** | Everything, hidden state included | Also [ ] sets up situations: gives gold, changes equipment, moves parties, changes the time | Testing one part without playing for hours first |
 
 The player chooses one of the two at the start, and every answer names it, because a path that works with test access may be closed to a player.
 
-Today, test access adds things that cannot be seen from where the character is, the points where people start, pictures from any place, and [`call`](ai-tools.md#call). Setting up situations is planned.
+In scenes, test access adds things that cannot be seen from where the character is, the points where people start, pictures from any place, and [`call`](ai-tools.md#call).
 
 One tool knows more than a player in both cases: `go` finds its way with the walls of the whole scene, as if somebody had been there before.
 
@@ -87,20 +87,18 @@ One tool knows more than a player in both cases: `go` finds its way with the wal
 
 Answers are structured data and short; arguments ask for more. Numbers stay the same within a game. Long lists can be filtered and cut.
 
-In scenes, `look` tells today where the character is and on what ground, how far it can go in eight directions, which things stand around with their size and direction, and how the plugins are.
-
-Planned:
+In scenes, `look` tells where the character is and on what ground, how far it can go in eight directions, which things stand around with their size and direction, and how the plugins are.
 
 | What | For example |
 |---|---|
-| Player | Attributes, skills, equipment, inventory, gold, renown, honor, wounds |
-| Parties | Troops, numbers, morale, prisoners, speed, position, destination |
-| Towns, castles, villages | Owner, relation, prices, recruits, garrison, what is happening there |
-| People | Who they are, where they are, their relation to the player, whether they can be talked to |
-| Quests | Text, deadline, goal, progress |
-| Conversations and menus | What was said, the answers there are now, and why others are not available |
-| Scenes | People nearby, things to pick up, doors and passages |
-| Battles | Numbers on both sides, position and state of everybody, orders, result and loot |
+| [ ] Player | Attributes, skills, equipment, inventory, gold, renown, honor, wounds |
+| [ ] Parties | Troops, numbers, morale, prisoners, speed, position, destination |
+| [ ] Towns, castles, villages | Owner, relation, prices, recruits, garrison, what is happening there |
+| [ ] People | Who they are, where they are, their relation to the player, whether they can be talked to |
+| [ ] Quests | Text, deadline, goal, progress |
+| [ ] Conversations and menus | What was said, the answers there are now, and why others are not available |
+| [ ] Scenes | People nearby, things to pick up, doors and passages |
+| [ ] Battles | Numbers on both sides, position and state of everybody, orders, result and loot |
 
 Pictures are there too: `picture` returns one, to check how things look. The same moment gives the same picture, to the last pixel.
 
@@ -109,34 +107,37 @@ Pictures are there too: `picture` returns one, to check how things look. The sam
 
 One action is one intention of a player. The engine does what has to happen in every frame. The AI only decides.
 
-Today `go` walks to a place or to the front of a thing, around obstacles and up stairs, and `turn` looks somewhere. Both do it with W and the mouse, as a player would, so they work with every plugin whose character walks ahead with W. The character is the first body that a plugin has made.
-
-Planned:
+`go` walks to a place or to the front of a thing, around obstacles and up stairs, and `turn` looks somewhere. Both do it with W and the mouse, as a player would, so they work with every plugin whose character walks ahead with W. The character is the first body that a plugin has made.
 
 | Where | Actions |
 |---|---|
-| Map | Go somewhere, follow, camp, wait, attack, avoid |
-| Towns and villages | Enter, buy and sell, recruit, assign, rest, enter a building |
-| Conversations and menus | Choose an answer, enter a number |
-| Scenes | Walk to a person, use, pick up, mount, dismount |
-| Battles | Attack somebody, defend, keep a distance, change weapons, give orders |
-| Sieges | Choose a way, climb a ladder, hold a place |
-| Saves | Save, load, start another game |
+| [ ] Map | Go somewhere, follow, camp, wait, attack, avoid |
+| [ ] Towns and villages | Enter, buy and sell, recruit, assign, rest, enter a building |
+| [ ] Conversations and menus | Choose an answer, enter a number |
+| [ ] Scenes | Walk to a person, use, pick up, mount, dismount |
+| [ ] Battles | Attack somebody, defend, keep a distance, change weapons, give orders |
+| [ ] Sieges | Choose a way, climb a ladder, hold a place |
+| [ ] Saves | Save, load, start another game |
 
-`values` changes what plugins declare as their [settings](script.md#others), within the limits that they give, and the character or the picture shows it at once. The [parameters](content.md#tuning) of animations, effects and the engine are planned.
+`values` changes what plugins declare as their [settings](script.md#others), within the limits that they give, and the character or the picture shows it at once.
+
+- [ ] The [parameters](content.md#tuning) of animations, effects and the engine are changed in the same way.
 
 `press` holds any keys and moves the mouse. Both ways are there for a reason: actions are fast and reliable, and keys find problems in the controls themselves.
 
 <a id="time"></a>
 ## Events and time
 
-- **No event is lost.** The engine numbers what happens and keeps the last 10,000. An AI names the last number it has seen and gets everything after it, or how many are gone. Today these are lines that plugins write, their errors, plugins that begin or stop, and changed values. Wounds, deaths, changes of quests, encounters and arrivals are planned.
+- **No event is lost.** The engine numbers what happens and keeps the last 10,000. An AI names the last number it has seen and gets everything after it, or how many are gone. These are lines that plugins write, their errors, plugins that begin or stop, and changed values.
+- [ ] Wounds, deaths, changes of quests, encounters and arrivals are events too.
 - **Waiting has conditions.** `wait` lasts until something happens or the time is up, and says which.
 - **The game stands still while the AI thinks.** From the first call on, it runs only inside of calls, for 30 seconds of the game at most. After five minutes without a call, or with `let_go`, it goes on by the clock for the player.
 - **Time need not be real time.** Without a window the simulation runs as fast as it can. In a window it runs by the clock, so that somebody can watch.
 - **It can be repeated.** All input and all changed values since the start are recorded. `recording` saves them, plays them from the first step on, and says whether every bone came out the same, bit for bit. If not, or when two recordings are compared, it names the first step that differs, the first difference in the input, and the bone.
 
-A plugin that was loaded anew in the middle, because its files were changed, is not in the recording, and neither is a saved game at the start; that comes with saved games.
+A plugin that was loaded anew in the middle, because its files were changed, is not in the recording.
+
+- [ ] A recording can begin at a saved game.
 
 <a id="recovery"></a>
 ## When something fails
@@ -148,20 +149,20 @@ An answer says whether it worked, why not, and how things are now. The reason is
   "try": "go to `nearest` or to another place, or give a larger `near`", "nearest": [3.7, 13.1, 0], "access": "player", "step": 412, "last_event": 3 }
 ```
 
-Planned: long tasks set checkpoints, each a save and the number of an event. When a way turns out to be closed, the AI goes back to a checkpoint and tries another. After a few failures at the same place it stops and reports.
+[ ] Long tasks set checkpoints, each a save and the number of an event. When a way turns out to be closed, the AI goes back to a checkpoint and tries another. After a few failures at the same place it stops and reports.
 
 <a id="memory"></a>
 ## Memory
 
-Planned. The engine remembers facts, the AI remembers intentions.
+The engine remembers facts, the AI remembers intentions.
 
-- The engine keeps the whole record of events, which can be searched by person, place and quest and is stored with the save.
-- An AI can write notes of its own into the save, such as its goal, whom it has offended or where iron is cheap. Another AI, or the same one days later, reads them and goes on.
+- [ ] The engine keeps the whole record of events, which can be searched by person, place and quest and is stored with the save.
+- [ ] An AI can write notes of its own into the save, such as its goal, whom it has offended or where iron is cheap. Another AI, or the same one days later, reads them and goes on.
 
 <a id="tests"></a>
 ## Automatic tests
 
-Planned. A test says where it starts, what has to be reached, how long it may take, and what has to be true all the way:
+[ ] A test says where it starts, what has to be reached, how long it may take, and what has to be true all the way:
 
 ```toml
 name = "sell iron in Tihr"
@@ -191,10 +192,10 @@ A function for plugins that only looks at the game, and takes and gives nothing 
 |---|---|
 | Engine | State, actions, events, time and replays, declared in the [lists](#one-list) |
 | MCP | Tools generated from them, inside the engine, with no separate server. `wse3-mcp` forwards standard input and output |
-| Lua plugins | Today: values and events of their own. Planned: state, actions and tests that belong to a module |
+| Lua plugins | Values and events of their own. [ ] State, actions and tests that belong to a module |
 | AI client | Goals, plans, judgment |
 
-`bridge` in [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader/blob/main/docs/ai.md) has part of this for WSE2: reading windows, talking, walking, fighting, traveling, and standing still while the AI thinks. Its tools are planned to work here under their names.
+`bridge` in [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader/blob/main/docs/ai.md) has part of this for WSE2: reading windows, talking, walking, fighting, traveling, and standing still while the AI thinks. [ ] Its tools work here under their names.
 
 <a id="choices"></a>
 ## Why it is built this way

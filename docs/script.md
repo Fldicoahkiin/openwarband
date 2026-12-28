@@ -21,7 +21,7 @@ A plugin is a folder with Lua files. The engine calls it 60 times a second to de
 - [Run it](#run)
 - [The same result every time](#same)
 - [Why it is built this way](#decisions)
-- [What is missing](#limits)
+- [What comes next](#next)
 
 [All functions](script-api.md) lists every function with its arguments.
 
@@ -341,7 +341,7 @@ LuaJIT turns code that runs often into machine code. The first runs are slow, an
 | **Tables for pictures** | Keep one and fill it again. What is left over at the end is set to nil | A new list for every picture. The collector has to clear thousands of numbers away, which takes 2 to 4 ms at a time |
 | **What happens rarely** | Play it a few dozen times while loading, for nobody and without drawing: a blow, a landing, a crack in the ground | Letting it compile when the player does it for the first time |
 
-The action mod was measured before and after it was changed in these ways, with the same input for 14 seconds. In 99 of 100 steps it had needed up to 0.35 to 0.65 ms, and then 0.26 to 0.40; before a picture up to 0.59 to 1.21 ms, and then 0.36 to 0.52.
+A large plugin that moves a figure of 89 bones was measured before and after it was changed in these ways, with the same input for 14 seconds. In 99 of 100 steps it had needed up to 0.35 to 0.65 ms, and then 0.26 to 0.40; before a picture up to 0.59 to 1.21 ms, and then 0.36 to 0.52.
 
 ### Finding out what is slow
 
@@ -477,9 +477,10 @@ Another processor or system may round `math.sin` and its kind differently.
 
 mlua, luajit-src, LuaJIT, winit and gilrs may be used in any program; their licences are listed in [THIRD_PARTY.md](../THIRD_PARTY.md).
 
-<a id="limits"></a>
-## What is missing
+<a id="next"></a>
+## What comes next
 
-- Enemies and menus.
-- Gamepads are connected but have not been tried with a real one.
-- Plugins in WebAssembly and as libraries.
+- [ ] Plugins make people who act on their own, and command them.
+- [ ] Plugins open menus and draw on the screen.
+- [ ] Plugins are written in other languages too, as WebAssembly or native libraries, with the same functions.
+- [ ] Gamepads of the usual makers have been tried. Their buttons and sticks arrive as [events](#events).
