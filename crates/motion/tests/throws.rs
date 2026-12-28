@@ -96,6 +96,8 @@ struct Thrown {
     faster: f32,
     touched: f32,
     rested: Option<f32>,
+    /// At rest: whether a weapon goes through something, how deep it is, and how deep the body is.
+    lies: Option<(bool, f32, f32)>,
 }
 
 fn throw(
@@ -117,8 +119,15 @@ fn throw(
         "struck",
         Told { x: way.x, y: way.y, push: 10.0, height: random.within(0.4, 1.7), blow: Some(1) },
     );
-    let mut out =
-        Thrown { deepest: 0.0, weapon: 0.0, lost: false, faster: 0.0, touched: 0.0, rested: None };
+    let mut out = Thrown {
+        deepest: 0.0,
+        weapon: 0.0,
+        lost: false,
+        faster: 0.0,
+        touched: 0.0,
+        rested: None,
+        lies: None,
+    };
     let (mut before, mut still): (Vec<Vec3>, usize) = (vec![], 0);
     let mut touches: Vec<(f32, f32)> = vec![];
     let start = world.person(id).unwrap().bones()[figure.hips].at;
@@ -167,6 +176,25 @@ fn throw(
             out.faster = out.faster.max(middle.distance(last) / STEP - most);
         }
         last = Some(middle);
+        if out.rested.is_some() && out.lies.is_none() {
+            // Whether something is between a hand and the ends of what it holds, and how high above
+            // the floor the lowest part lies.
+            let blocked = |from: Vec3, to: Vec3| {
+                (1..100).any(|n| depth(&place.boxes, from.lerp(to, n as f32 / 100.0), 0.0) > 0.03)
+            };
+            let through = parts.iter().any(|(part, at)| {
+                part.sticks_out
+                    && part
+                        .ends
+                        .iter()
+                        .any(|end| blocked(parts[part.parent.unwrap()].1.at, at.point(*end)))
+            });
+            let weapon = parts.iter().filter(|(part, _)| part.sticks_out);
+            let deep = weapon.flat_map(|(part, at)| {
+                part.ends.map(|e| depth(&place.boxes, at.point(e), part.radius))
+            });
+            out.lies = Some((through, deep.fold(f32::MIN, f32::max), near));
+        }
         before = now;
     }
     out
@@ -214,7 +242,17 @@ fn thrown_people_stay_out_of_walls_and_come_to_rest() {
             rests[THROWS / 2],
             all.iter().map(|t| t.weapon * 100.0).fold(0.0, f32::max),
         );
-        good &= deep == 0 && late == 0 && lost == 0 && faster < 0.5;
+        let lies: Vec<_> = all.iter().filter_map(|t| t.lies).collect();
+        println!(
+            "        at rest: {} weapons through something, {} deeper than 2 cm, {:.1} cm at most; {} bodies more than 2 cm above what they lie on, {:.2} cm at most",
+            lies.iter().filter(|l| l.0).count(),
+            lies.iter().filter(|l| l.1 > DEEP).count(),
+            lies.iter().map(|l| l.1).fold(f32::MIN, f32::max) * 100.0,
+            lies.iter().filter(|l| l.2 < -DEEP).count(),
+            -lies.iter().map(|l| l.2).fold(f32::MAX, f32::min) * 100.0
+        );
+        good &=
+            lies.iter().all(|l| l.1 < DEEP) && deep == 0 && late == 0 && lost == 0 && faster < 0.5;
     }
     assert!(good);
 }

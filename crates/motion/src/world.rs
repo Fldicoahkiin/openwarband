@@ -52,6 +52,12 @@ const KEEPS: f32 = 0.25;
 /// 1 m/s, and at most.
 const SPIN: f32 = 0.9;
 const MOST_SPIN: f32 = 7.0;
+/// Radians a second at which a weapon that goes through something turns out of it, and the seconds after
+/// which that ends, because there is no room for it.
+const DRAWS: f32 = 9.0;
+/// Metres a second at which it goes the way that the surface faces meanwhile.
+const PULLS: f32 = 1.0;
+const THREADED: f32 = 1.0;
 /// Metres that a weapon counts as deep in something at most.
 const GENTLY: f32 = 0.01;
 /// Metres and radians a second at which a part of a body goes at most, whatever pushes it.
@@ -73,6 +79,8 @@ struct Body {
     /// Seconds on the ground, or on something else, and the fastest that it fell before.
     touching: f32,
     fell: f32,
+    /// Weapons that go through something, and for how many seconds. They touch nothing.
+    threaded: Vec<(usize, f32)>,
 }
 
 struct Someone {
@@ -138,6 +146,18 @@ impl Ground for Solids {
 }
 
 impl Solids {
+    /// Which way the surface faces that is the first one on a way.
+    fn first(&self, from_here: Vec3, way: Vec3) -> Option<Vec3> {
+        let ray = r::Ray::new(to(from_here), to(way));
+        let hits = self
+            .0
+            .values()
+            .filter_map(|solid| solid.shape.cast_local_ray_and_get_normal(&ray, 1.0, false));
+        let hit = hits.min_by(|a, b| a.time_of_impact.total_cmp(&b.time_of_impact))?;
+        let normal = from(hit.normal);
+        Some(if normal.dot(way) > 0.0 { -normal } else { normal })
+    }
+
     /// How far a part has to move so that nothing is between it and a place that is free.
     fn back(&self, free: Vec3, part: &crate::Part, place: Rigid) -> Vec3 {
         let mut out = Vec3::ZERO;
@@ -369,7 +389,8 @@ impl World {
         }
         let mut local = vec![];
         person.figure.locals(person.before[0].root, &person.before[0].world, &mut local);
-        someone.body = Some(Body { parts, local, group, touching: 0.0, fell: 0.0 });
+        someone.body =
+            Some(Body { parts, local, group, touching: 0.0, fell: 0.0, threaded: vec![] });
     }
 
     /// Takes the body of someone away again.
@@ -412,6 +433,7 @@ impl World {
         let (mut fastest, mut rush) = (0.0f32, false);
         for someone in people.values_mut() {
             let Some(body) = &mut someone.body else { continue };
+            self.draw_out(body, someone.person.figure.physique());
             let touches = body.parts.iter().any(|part| {
                 self.physics.bodies[*part].colliders().iter().any(|collider| {
                     let pairs = &mut self.physics.contact_pairs_with(*collider);
@@ -474,6 +496,51 @@ impl World {
                 let person = &mut someone.person;
                 person.moved(&person.before[0].world.clone(), true, None);
                 self.loosen(someone);
+            }
+        }
+    }
+
+    /// Draws weapons out of walls. Whoever is thrown while his spear is in a wall, or has it caught on
+    /// the way, would otherwise hang on it. It turns about the hand until it is on the side of the
+    /// hand, and touches nothing on the way.
+    fn draw_out(&mut self, body: &mut Body, physique: &Physique) {
+        let bodies = &mut self.physics.bodies;
+        for (n, part) in physique.parts.iter().enumerate().filter(|(_, part)| part.sticks_out) {
+            let Some(parent) = part.parent else { continue };
+            let (at, hand) = (place(&bodies[body.parts[n]]), &bodies[body.parts[parent]]);
+            let grip = at.point(part.offset.at);
+            let holds = place(hand).at;
+            let caught = part.ends.iter().find_map(|end| {
+                let end = at.point(*end);
+                Some((end - grip, self.solids.first(holds, end - holds)?))
+            });
+            let known = body.threaded.iter().position(|(part, _)| *part == n);
+            let group = match (caught, known) {
+                (None, None) => continue,
+                (None, Some(known)) => {
+                    body.threaded.remove(known);
+                    groups(body.group)
+                }
+                // There is no room for it. It is pushed out like everything else.
+                (Some(_), Some(known)) if body.threaded[known].1 > THREADED => groups(body.group),
+                (Some((way, normal)), known) => {
+                    match known {
+                        Some(known) => body.threaded[known].1 += STEP,
+                        None => body.threaded.push((n, STEP)),
+                    }
+                    let axis = way.cross(normal).try_normalize();
+                    let across = || way.normalize_or(Vec3::Z).any_orthonormal_vector();
+                    let spin = axis.unwrap_or_else(across) * DRAWS;
+                    let held = from(hand.velocity_at_point(to(grip)));
+                    let weapon = &mut bodies[body.parts[n]];
+                    let arm = from(weapon.center_of_mass()) - grip;
+                    weapon.set_linvel(to(held + normal * PULLS + spin.cross(arm)), true);
+                    weapon.set_angvel(to(spin), true);
+                    r::InteractionGroups::none()
+                }
+            };
+            for collider in bodies[body.parts[n]].colliders() {
+                self.physics.colliders[*collider].set_collision_groups(group);
             }
         }
     }
@@ -564,7 +631,8 @@ fn muscles(
     for (n, part) in physique.parts.iter().enumerate() {
         let Some(parent) = part.parent else { continue };
         let (above, below) = (&bodies[body.parts[parent]], &bodies[body.parts[n]]);
-        if below.is_sleeping() {
+        let drawn = |(part, seconds): &(usize, f32)| *part == n && *seconds <= THREADED;
+        if below.is_sleeping() || body.threaded.iter().any(drawn) {
             continue;
         }
         let (one, two) = (place(above), place(below));

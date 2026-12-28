@@ -46,11 +46,15 @@ def main(folder, path, names):
     plays = json.loads((Path(folder) / "plays.json").read_text())
     width = 8 + 3 * len(names)
     # Every movement by itself, at 240 looks a second, seen from its root.
-    alone = {}
+    alone, drifts = {}, {}
     for m in movements:
         times = np.linspace(0, m.length, max(int(m.length * 240) + 1, 2))
         poses = np.array([model.places(m.locals(model, t)) for t in times])
         alone[m.name] = times, poses[:, bones] - poses[:, [root]] * [1, 1, 0]
+        # How far each toe goes in a step in the file itself, at each of these times.
+        ago = np.maximum(np.arange(len(times)) - round(240 / RATE), 0)
+        toe = poses[:, [bones[t] for t in toes], :2]
+        drifts[m.name] = np.linalg.norm(toe - toe[ago], axis=2)
     worst, wrong = {}, {}
     stands = steps = jumps = 0
 
@@ -60,7 +64,11 @@ def main(folder, path, names):
         if limit is not None and value > limit:
             wrong.setdefault(what, []).append((value, label))
 
-    own_calm = {}
+    # Steps in which the file says that a foot stands, whatever the engine says: soon after a change,
+    # when a foot may still be on its way to its place, and later.
+    # Who lies has his feet on the ground as well, and nothing holds them there.
+    file_says = {"within 0.75 s of a change": [], "later, upright": [], "later, lying": []}
+    hips = names.index("pelvis")
     for play in plays:
         label = f"{play['first']} > {play['second']} at {play['moment']}"
         data = numbers[play["from"]:play["from"] + play["steps"] * width].reshape(-1, width)
@@ -120,11 +128,34 @@ def main(folder, path, names):
             # Where the file says that the foot stands, in the second half of a movement.
             movement = movements[int(data[-1, 4])]
             side = ("right", "left")[leg]
+            before = max(change, 1)
+            for n in range(before, len(data)):
+                goes_on = data[n, 4] == data[n - 1, 4] and data[n, 5] > data[n - 1, 5]
+                if not (goes_on and all(standing(movements[int(data[k, 4])], side, data[k, 5]) for k in (n - 1, n))):
+                    continue
+                name = movements[int(data[n, 4])].name
+                at = min(int(data[n, 5] * 240), len(drifts[name]) - 1)
+                pose = "upright" if by_itself[n, hips, 2] > 0.55 else "lying"
+                when = f"later, {pose}" if n - change > 45 else "within 0.75 s of a change"
+                file_says[when].append((slip[n - 1], drifts[name][at, leg], bool(both[n - 1]), name, label))
             late = [n for n in range(change + 45, len(data)) if data[n, 4] == data[-1, 4] and standing(movement, side, data[n, 5])]
             count = sum(1 for n in late if stood[n])
             if late:
                 note("stands in the file but not here, share", 1 - count / len(late), None, label)
     print(f"{Path(path).stem}: {len(plays)} plays, {steps} steps, {stands} steps of a standing foot, {jumps} steps in which the file jumps")
+    for when, all_ in file_says.items():
+        moves, own, held = (np.array([a[k] for a in all_]) for k in range(3))
+        print(
+            f"   the file says a foot stands, {when}: {len(all_)} steps, held in {held.mean() * 100:.2f} %; "
+            f"it moves {np.median(moves) * 1000:.2f} mm in a step in the middle, {np.quantile(moves, 0.99) * 1000:.2f} mm in 99 of 100, "
+            f"{moves.max() * 1000:.1f} mm at most, over 5 mm in {(moves > SLIP).mean() * 100:.2f} %; "
+            f"in the file {np.median(own) * 1000:.2f}, {np.quantile(own, 0.99) * 1000:.2f}, {own.max() * 1000:.1f} mm, {(own > SLIP).mean() * 100:.2f} %"
+        )
+        far = {}
+        for move, _, _, name, _ in all_:
+            if move > SLIP:
+                far[name] = far.get(name, 0) + 1
+        print("      over 5 mm: " + ", ".join(f"{k} {v}" for k, v in sorted(far.items(), key=lambda kv: -kv[1])[:8]))
     for what, (value, label) in sorted(worst.items()):
         unit = f"{value * 100:8.2f} cm" if "share" not in what else f"{value * 100:8.0f} %"
         print(f"   {what:42} {unit}  {label}")
