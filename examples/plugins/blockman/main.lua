@@ -1,4 +1,9 @@
--- A man of six blocks who walks and jumps: W A S D, space and the mouse.
+-- A man of six blocks who walks and jumps: W A S D, space and the mouse. He is as wide and as fast as
+-- the people of the original, and jumps as high, see docs/measurements.md.
+
+local wide, tall, jump, gravity = 0.355, 1.65, 4.44, 9.8 -- half his width, and how low a beam can be
+-- He begins at 0.86 of his speed, gets faster after two seconds, and could stop 2.1 times in a second.
+local brisk, faster, quick = 0.86, 0.175, 2.1
 
 local coats = { blue = { 0.20, 0.45, 0.70 }, red = { 0.70, 0.16, 0.12 }, green = { 0.18, 0.50, 0.22 } }
 local sin, cos, sqrt, max, min = math.sin, math.cos, math.sqrt, math.max, math.min
@@ -45,22 +50,27 @@ local body, scene = man(), plugin.scene
 
 local start = scene.entry(0) or { x = 0, y = 0, z = 0, yaw = 0 }
 local x, y, z, yaw = start.x, start.y, start.z, start.yaw
-local vx, vy, vz, stands, stride, held, values = 0, 0, 0, true, 0, {}, {}
+local vx, vy, vz, stands, walks, stride, held, values = 0, 0, 0, true, 0, 0, {}, {}
 
 plugin.on_step(function(step)
 	local dt = step.length
 	for _, event in ipairs(step.events) do
 		held[event.key] = event.down
-		if event.key == "space" and event.down and stands then vz, stands = 6.5, false end
+		if event.key == "space" and event.down and stands then vz, stands = jump, false end
 	end
 	-- Ahead is where the camera looks.
 	local right, ahead = (held.d and 1 or 0) - (held.a and 1 or 0), (held.w and 1 or 0) - (held.s and 1 or 0)
 	local look, long = plugin.view().yaw, max(1, sqrt(right * right + ahead * ahead))
-	local speed = plugin.settings.speed / long
+	walks = (right ~= 0 or ahead ~= 0) and walks + dt or 0
+	local share = min(1, brisk + faster * max(0, walks - 2))
+	local speed = plugin.settings.speed * share / long
 	local wx, wy = (cos(look) * right - sin(look) * ahead) * speed, (sin(look) * right + cos(look) * ahead) * speed
-	vx, vy = vx + (wx - vx) * min(1, dt * 12), vy + (wy - vy) * min(1, dt * 12)
-	vz = stands and vz or vz - 18 * dt
-	local at = scene.walk(x, y, z, 0.3, 1.8, vx * dt, vy * dt, vz * dt)
+	local change = sqrt((wx - vx) ^ 2 + (wy - vy) ^ 2)
+	local part = change > 0 and min(1, plugin.settings.speed * quick * dt / change) or 0
+	vx, vy = vx + (wx - vx) * part, vy + (wy - vy) * part
+	local rise = stands and 0 or (vz - gravity * dt / 2) * dt
+	vz = stands and vz or vz - gravity * dt
+	local at = scene.walk(x, y, z, wide, tall, vx * dt, vy * dt, rise)
 	x, y, z, stands = at.x, at.y, at.z, at.ground ~= nil
 	if stands then vz = 0 end
 

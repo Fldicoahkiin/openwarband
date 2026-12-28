@@ -112,7 +112,7 @@ Gives a table. nil when the whole way is free.
 <a id="plugin-scene-walk"></a>
 ## `plugin.scene.walk(x, y, z, radius, height, dx, dy, dz)`
 
-Moves something that walks. It slides along walls, goes up and down steps of up to 45 cm and slopes of up to 57 degrees, stays on the ground in between, and goes nowhere where its head has no room.
+Moves something that walks. It slides along walls, goes up and down steps of up to 60 cm and slopes of up to 62 degrees like the people of the original, stays on the ground in between, and goes nowhere where its head has no room.
 
 | | | |
 |---|---|---|

@@ -121,7 +121,7 @@ The game has two shapes for most things: the mesh that is seen, and a simpler on
 - Balls and capsules in bodies become triangles with twelve sides, which are off by 1.7 % of the radius: five millimetres for a tree trunk 60 cm thick.
 - Faces, balls and capsules carry two numbers each that nobody has explained. They are the same on everything that Native uses, or are only set on furniture, so nothing here depends on them.
 
-A person here is 1.8 m high and 60 cm wide, and gets over 45 cm and up slopes of 57 degrees. The size and these limits are **our own**: they let people up every stair of the five places that were compared. Those of the original have been [measured](measurements.md#walking): steps of 55 cm and slopes of 60 degrees.
+A person is as wide here as in the original, 71 cm, passes under a beam at 1.65 m, and gets over 60 cm and up slopes of 62.5 degrees. Each number lies between what passes and what does not in the [measurements](measurements.md#walking). Scenes are built for just these limits: with steps of 45 cm and slopes of 57 degrees, people cannot walk to those parts of `scn_town_10_walls`, `scn_town_22_walls`, `scn_castle_38_exterior` and `scn_multi_scene_10` where the defenders or the other side start. In all 554 scenes nobody gets beyond the edge.
 
 <a id="grass"></a>
 ## Grass

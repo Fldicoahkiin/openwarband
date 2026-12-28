@@ -10,14 +10,15 @@ pub struct Walker {
     pub height: f64,
     /// Metres that a step may rise.
     pub step: f64,
-    /// Radians beyond which a slope is a wall. The stairs of the game are slopes to their collision
-    /// bodies, of up to 55 degrees.
+    /// Radians beyond which a slope is a wall.
     pub steepest: f64,
 }
 
+/// Like the people of the original, see `docs/measurements.md`. Each number lies in the middle between
+/// what lets them pass and what stops them.
 impl Default for Walker {
     fn default() -> Self {
-        Self { radius: 0.3, height: 1.8, step: 0.45, steepest: 57f64.to_radians() }
+        Self { radius: 0.355, height: 1.65, step: 0.6, steepest: 62.5f64.to_radians() }
     }
 }
 
@@ -78,6 +79,28 @@ impl Walker {
         middle.map(|ground| (ground, true))
     }
 
+    /// The last place on the way from a foot where its head still has room when it has come up to the
+    /// ground there. Something hangs too low above `to`.
+    fn under(&self, scene: &Scene, foot: DVec3, to: DVec3) -> DVec3 {
+        /// Halves of the way, down to a few millimetres.
+        const HALVES: usize = 6;
+        let (mut free, mut last, mut low) = (foot, 0.0, 1.0);
+        for _ in 0..HALVES {
+            let share = (last + low) * 0.5;
+            let at = foot + (to - foot) * share;
+            let ground = self.below(scene, at, self.step).filter(|(ground, _)| {
+                let rise = (ground.height - foot.z).max(0.0);
+                ground.normal.z >= self.steepest.cos()
+                    && self.sweep(scene, at, DVec3::Z * rise).is_none()
+            });
+            match ground {
+                Some((ground, _)) => (free, last) = (at.with_z(ground.height), share),
+                None => low = share,
+            }
+        }
+        free
+    }
+
     /// Goes as far as it can, then on along the wall that is in the way. One that stands follows the
     /// ground.
     fn slide(&self, scene: &Scene, foot: DVec3, way: DVec3, stands: bool) -> (DVec3, Option<Hit>) {
@@ -96,12 +119,12 @@ impl Walker {
                 let above =
                     (rise > 0.0).then(|| self.sweep(scene, next, DVec3::Z * rise)).flatten();
                 if steep || above.is_some() {
-                    // It stays where it was: nobody can climb this, or there is no room above it.
+                    // Nobody can climb this, or there is no room above it.
                     let point = next.with_z(ground.height);
                     let (normal, material) = (ground.normal, ground.material);
                     let slope = Hit { share: 0.0, point, normal, material, out: None };
                     hit = Some(above.filter(|_| !steep).unwrap_or(slope));
-                    next = foot;
+                    next = if steep { foot } else { self.under(scene, foot, next) };
                 } else {
                     next.z = ground.height;
                 }
@@ -191,7 +214,7 @@ mod tests {
             block(&mut scene, [x, -1.0, 0.0], [x + 0.3, 1.0, 0.2 * (i + 1) as f32]);
         }
         block(&mut scene, [5.0, -1.0, 0.0], [9.0, 1.0, 2.0]);
-        block(&mut scene, [9.0, -1.0, 0.0], [12.0, 1.0, 2.5]);
+        block(&mut scene, [9.0, -1.0, 0.0], [12.0, 1.0, 2.65]);
         let walk = go(&scene, DVec3::ZERO, 6.0);
         // The lower end of the body is round, so it comes a little over the edge of what stops it.
         let near = (8.69..8.85).contains(&walk.foot.x);
@@ -199,9 +222,42 @@ mod tests {
         assert!(walk.wall.unwrap().normal.x < -0.5);
     }
 
+    /// What was measured in the original, see `docs/measurements.md`.
+    #[test]
+    fn it_passes_and_stops_where_the_people_of_the_original_do() {
+        for (high, passes) in [(0.55f32, true), (0.65, false)] {
+            let mut scene = floor();
+            block(&mut scene, [2.0, -2.0, 0.0], [9.0, 2.0, high]);
+            assert_eq!(go(&scene, DVec3::ZERO, 1.0).foot.x > 3.0, passes, "a step of {high}");
+        }
+        for (low, passes) in [(1.7f32, true), (1.6, false)] {
+            let mut scene = floor();
+            block(&mut scene, [2.0, -2.0, low], [3.0, 2.0, low + 1.0]);
+            assert_eq!(go(&scene, DVec3::ZERO, 1.0).foot.x > 3.0, passes, "a beam at {low}");
+        }
+        let mut scene = floor();
+        block(&mut scene, [2.0, -2.0, 0.0], [3.0, 2.0, 3.0]);
+        let walk = go(&scene, DVec3::ZERO, 1.0);
+        assert!((2.0 - walk.foot.x - 0.355).abs() < 0.01, "{walk:?}");
+    }
+
+    #[test]
+    fn a_shorter_one_gets_as_far_as_a_taller_one_under_something_that_hangs_down() {
+        let mut scene = floor();
+        let slope = [[2.0, -9.0, 0.0], [2.0, 9.0, 0.0], [5.0, 9.0, 3.0], [5.0, -9.0, 3.0]];
+        let [a, b, c, d] = slope.map(Vec3::from);
+        scene.add_shape(&[a, b, c, a, c, d], "stone");
+        block(&mut scene, [2.5, -5.0, 1.5], [2.6, 5.0, 1.6]);
+        let gone = |height: f64| {
+            let walker = Walker { radius: 0.3, height, step: 0.45, ..Walker::default() };
+            scene.walk(DVec3::X * 2.0, &walker, DVec3::X * 0.4).foot.x
+        };
+        assert!(gone(1.8) > 2.15 && gone(1.65) > gone(1.8) - 0.01, "{} {}", gone(1.65), gone(1.8));
+    }
+
     #[test]
     fn it_follows_slopes_up_to_the_steepest_and_goes_around_others() {
-        for (degrees, climbs) in [(30f32, true), (55.0, true), (62.0, false), (80.0, false)] {
+        for (degrees, climbs) in [(30f32, true), (60.0, true), (65.0, false), (80.0, false)] {
             let mut scene = floor();
             let top = 3.0 * degrees.to_radians().tan();
             let corners = [[2.0, -9.0, 0.0], [2.0, 9.0, 0.0], [5.0, 9.0, top], [5.0, -9.0, top]];
@@ -257,7 +313,7 @@ mod tests {
         block(&mut scene, [6.0, -9.0, 0.0], [7.0, 9.0, 3.0]);
         let walk = go(&scene, DVec3::new(0.0, -7.0, 0.0), 4.0);
         // It has followed the slanted wall to where it meets the other one.
-        assert!((walk.foot.x - 5.7).abs() < 0.01, "{walk:?}");
+        assert!((walk.foot.x - 5.645).abs() < 0.01, "{walk:?}");
         let rest = go(&scene, walk.foot, 1.0);
         assert!(rest.foot.distance(walk.foot) < 1e-3, "{rest:?}");
     }
@@ -286,7 +342,7 @@ mod tests {
         let [a, b, c, d] = roof.map(Vec3::from);
         scene.add_shape(&[a, b, c, a, c, d], "stone");
         let walk = go(&scene, DVec3::ZERO, 3.0);
-        assert!((walk.foot.z - 0.4).abs() < 0.05, "{walk:?}");
+        assert!((walk.foot.z - 0.55).abs() < 0.05, "{walk:?}");
     }
 
     #[test]
@@ -298,6 +354,6 @@ mod tests {
         let roof = [[-1.0, -1.0, 2.0], [1.0, -1.0, 2.0], [1.0, 1.0, 2.0]].map(Vec3::from);
         scene.add_shape(&roof, "stone");
         let walk = scene.walk(DVec3::ZERO, &Walker::default(), DVec3::Z * 0.5);
-        assert!((walk.foot.z - 0.2).abs() < 1e-3, "{walk:?}");
+        assert!((walk.foot.z - 0.35).abs() < 1e-3, "{walk:?}");
     }
 }

@@ -12,6 +12,9 @@ use std::{
 const CELL: f64 = 0.3;
 /// Longest piece of one try. A thin wall is met at any speed, but a gap in the floor is not.
 const PIECE: f64 = 0.15;
+/// Metres from the middle of a cell that still are in it. A passage has to be only two centimetres wider
+/// than a body, wherever the cells lie.
+const ASIDE: f64 = 0.14;
 
 /// How high people jump, see `docs/measurements.md`.
 const JUMP: f64 = 1.0;
@@ -70,6 +73,32 @@ impl Scene {
         }
     }
 
+    /// Where somebody gets who walks towards a place, sliding along what is in the way. `None` if there
+    /// is no ground.
+    fn towards(&self, foot: DVec3, walker: &Walker, to: DVec3) -> Option<DVec3> {
+        let mut foot = foot;
+        let pieces = ((to - foot).with_z(0.0).length() / PIECE).ceil() as u32;
+        for left in (1..=pieces).rev() {
+            let Walk { foot: next, ground, .. } =
+                self.walk(foot, walker, (to - foot).with_z(0.0) / f64::from(left));
+            ground?;
+            foot = next;
+        }
+        Some(foot)
+    }
+
+    /// Walks to a cell right beside. Whoever is pushed a little to the side, as by the post of a door, has
+    /// got there all the same, if walking to just that spot leads there again.
+    fn beside(&self, from: DVec3, walker: &Walker, to: DVec3) -> Option<DVec3> {
+        let off = |foot: DVec3, to: DVec3| (to - foot).with_z(0.0).length();
+        let foot = self.towards(from, walker, to)?;
+        if off(foot, to) < 1e-3 {
+            return Some(foot);
+        }
+        let again = (off(foot, to) < ASIDE).then(|| self.towards(from, walker, foot)).flatten();
+        again.filter(|&again| off(again, foot) < 0.01)
+    }
+
     /// Jumps to a place on the map that is right beside: over something, onto it, or down from it.
     fn hop(&self, foot: DVec3, walker: &Walker, to: DVec3) -> Option<DVec3> {
         // At the highest point feet still get over what is a step higher.
@@ -124,7 +153,7 @@ impl Scene {
             for (dx, dy) in AROUND {
                 let [x, y] = [at.0 + dx, at.1 + dy].map(|v| f64::from(v) * CELL);
                 let goal = DVec3::new(x, y, foot.z);
-                let next = self.straight(foot, walker, goal);
+                let next = self.beside(foot, walker, goal);
                 let Some(foot) = next.or_else(|| self.hop(foot, walker, goal)) else { continue };
                 if let Entry::Vacant(place) = feet.entry(key(foot)) {
                     place.insert(foot);
@@ -255,7 +284,7 @@ impl Search {
             for (dx, dy) in AROUND {
                 let middle = [at.0 + dx, at.1 + dy].map(|v| f64::from(v) * CELL);
                 let goal = DVec3::new(middle[0], middle[1], foot.z);
-                let Some(foot) = scene.straight(foot, walker, goal) else { continue };
+                let Some(foot) = scene.beside(foot, walker, goal) else { continue };
                 let (next, cost) = (key(foot), cost + f64::from(dx * dx + dy * dy).sqrt() * CELL);
                 if self.nodes.get(&next).is_none_or(|known| !known.done && cost < known.cost) {
                     self.nodes.insert(next, Node { foot, from: Some(at), cost, done: false });
@@ -310,9 +339,24 @@ mod tests {
         assert!(route.points.len() < 12, "{route:?}");
         let mut foot = from;
         for &point in &route.points {
-            foot = scene.straight(foot, &Walker::default(), point).unwrap();
+            foot = scene.beside(foot, &Walker::default(), point).unwrap();
         }
         assert!(foot.distance(to) < 0.3);
+    }
+
+    #[test]
+    fn it_finds_a_door_that_is_hardly_wider_than_a_body_wherever_it_is() {
+        for shift in [0.0, 0.05, 0.1, 0.15, 0.2, 0.25f32] {
+            let mut scene = Scene::default();
+            let floor =
+                [[-9.0, -9.0], [9.0, -9.0], [9.0, 9.0], [-9.0, -9.0], [9.0, 9.0], [-9.0, 9.0]];
+            scene.add_shape(&floor.map(|[x, y]| Vec3::new(x, y, 0.0)), "floor");
+            wall(&mut scene, [0.0, -9.0], [0.0, 2.0 + shift], "wall");
+            wall(&mut scene, [0.0, 2.75 + shift], [0.0, 9.0], "wall");
+            let (from, to) = (DVec3::new(-3.0, 0.0, 0.0), DVec3::new(3.0, 0.0, 0.0));
+            let route = scene.route(from, to, &Walker::default(), 0.3, 100_000);
+            assert!(route.is_ok(), "{shift}: {route:?}");
+        }
     }
 
     #[test]
@@ -356,7 +400,7 @@ mod tests {
         let scene = room(false);
         let (from, to) = (DVec3::new(-5.0, -5.0, 0.0), DVec3::new(5.0, -5.0, 0.0));
         let no = scene.route(from, to, &Walker::default(), 0.3, 100_000).unwrap_err();
-        assert!((no.nearest - DVec3::new(-0.3, -5.0, 0.0)).length() < 0.31, "{no:?}");
+        assert!((no.nearest - DVec3::new(-0.355, -5.0, 0.0)).length() < 0.31, "{no:?}");
         assert_eq!(no.walls.iter().map(|&w| scene.material(w)).collect::<Vec<_>>(), ["wall"]);
         assert!(!no.given_up);
     }

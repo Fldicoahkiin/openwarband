@@ -345,8 +345,8 @@ pub const FUNCTIONS: &[Function] = &[
             text("", ""),
         ),
         text: text(
-            "Moves something that walks. It slides along walls, goes up and down steps of up to 45 cm and slopes of up to 57 degrees, stays on the ground in between, and goes nowhere where its head has no room.",
-            "移动一个会走路的东西。它沿着墙滑，上下 45 厘米以内的台阶和 57 度以内的斜坡，途中一直贴着地面，头顶不够高的地方过不去。",
+            "Moves something that walks. It slides along walls, goes up and down steps of up to 60 cm and slopes of up to 62 degrees like the people of the original, stays on the ground in between, and goes nowhere where its head has no room.",
+            "移动一个会走路的东西。它沿着墙滑，上下 60 厘米以内的台阶和 62 度以内的斜坡，和原版的人一样，途中一直贴着地面，头顶不够高的地方过不去。",
         ),
         changes: false,
     },

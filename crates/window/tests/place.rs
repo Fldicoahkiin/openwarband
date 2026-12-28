@@ -174,9 +174,11 @@ fn people_who_run_for_ten_seconds_get_through_nothing_and_stay_on_the_ground() {
                     // It has stood for half a second. Something has to be ahead that is higher than
                     // a step or steeper than people climb, or too low to stand under.
                     let walker = &runner.walker;
-                    let height = walker.height - walker.step - 0.02;
+                    // A little above the step, where the ground is no obstacle.
+                    const ABOVE: f64 = 0.001;
+                    let height = walker.height - walker.step - ABOVE;
                     let fits = |foot: DVec3, way: DVec3| {
-                        let body = foot + DVec3::Z * (walker.step + 0.02);
+                        let body = foot + DVec3::Z * (walker.step + ABOVE);
                         world.scene.sweep(body, walker.radius, height, way)
                     };
                     let name = |material| world.scene.material(material);

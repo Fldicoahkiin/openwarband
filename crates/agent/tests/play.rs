@@ -253,7 +253,7 @@ fn it_goes_to_the_front_of_a_thing_that_it_has_seen() {
         assert_eq!((&house["name"], &seen["things"][1]), (&json!("house"), &Value::Null));
         let went = agent.call("go", json!({ "thing": house["thing"] }));
         let place = at(&went["place"]);
-        assert!((2.0..4.0).contains(&place.x) && (9.0..17.0).contains(&place.y), "{place}");
+        assert!((2.0..4.0).contains(&place.x) && (8.5..17.5).contains(&place.y), "{place}");
         // It looks at it: the house is straight ahead.
         let seen = agent.call("look", json!({ "name": "house" }));
         assert!(seen["things"][0]["right"].as_f64().unwrap().abs() < 5.0, "{seen}");
@@ -296,7 +296,7 @@ fn it_turns_and_presses_and_the_game_stands_still_in_between() {
         assert_eq!(before, after);
 
         let pressed = agent.call("press", json!({ "keys": ["w", "space"], "seconds": 0.5 }));
-        assert!((1.5..3.0).contains(&pressed["moved"].as_f64().unwrap()), "{pressed}");
+        assert!((0.6..1.3).contains(&pressed["moved"].as_f64().unwrap()), "{pressed}");
         // Nothing stays pressed.
         agent.call("wait", json!({ "seconds": 1 }));
         let one = agent.call("look", json!({ "what": ["character"] }));
@@ -378,16 +378,16 @@ fn it_changes_values_and_keeps_them_in_its_own_folder() {
     played("values", Access::Player, None, |agent| {
         let all = agent.call("values", json!({}));
         let speed = &all["values"]["blockman.speed"];
-        assert_eq!((&speed["value"], &speed["max"]), (&json!(5.0), &json!(15.0)));
+        assert_eq!((&speed["value"], &speed["max"]), (&json!(3.4), &json!(15.0)));
         // The closest one that is allowed.
         let set = agent.call("values", json!({ "set": { "blockman.speed": 99 } }));
         assert_eq!(set["values"], json!({ "blockman.speed": 15.0 }));
         agent.call("values", json!({ "save": "fast" }));
         assert!(agent.folder.join("files/values/fast.json").is_file());
         let pressed = agent.call("press", json!({ "keys": ["s"], "seconds": 1 }));
-        assert!(pressed["moved"].as_f64().unwrap() > 12.0, "{pressed}");
+        assert!(pressed["moved"].as_f64().unwrap() > 9.0, "{pressed}");
         let reset = agent.call("values", json!({ "reset": ["blockman.speed"] }));
-        assert_eq!(reset["values"], json!({ "blockman.speed": 5.0 }));
+        assert_eq!(reset["values"], json!({ "blockman.speed": 3.4 }));
         let loaded = agent.call("values", json!({ "load": "fast" }));
         let kept = json!({ "blockman.speed": 15.0, "blockman.coat": "blue" });
         assert_eq!(loaded["values"], kept);
