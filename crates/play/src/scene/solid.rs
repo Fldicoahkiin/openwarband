@@ -1,7 +1,7 @@
 //! Triangles that nothing passes through, in a tree of boxes.
 
 use super::contact::{Capsule, Contact, Triangle, depth, meet, ray};
-use glam::{DVec3, Vec3};
+use glam::{DVec3, Vec3, Vec3A};
 
 /// Triangles in one leaf of the tree, at most.
 const LEAF: usize = 4;
@@ -9,69 +9,74 @@ const BINS: usize = 16;
 
 #[derive(Clone, Copy, Debug)]
 struct Node {
-    low: Vec3,
+    low: Vec3A,
+    high: Vec3A,
     /// The first triangle of a leaf, or the first of two children that stand side by side.
     first: u32,
-    high: Vec3,
     /// Zero for a node with children.
     count: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Bounds {
-    low: Vec3,
-    high: Vec3,
+    low: Vec3A,
+    high: Vec3A,
 }
 
 impl Bounds {
-    const NONE: Self = Self { low: Vec3::INFINITY, high: Vec3::NEG_INFINITY };
+    const NONE: Self = Self { low: Vec3A::INFINITY, high: Vec3A::NEG_INFINITY };
 
     fn with(self, other: Self) -> Self {
         Self { low: self.low.min(other.low), high: self.high.max(other.high) }
     }
 
     fn of(corners: &[Vec3; 3]) -> Self {
-        corners.iter().fold(Self::NONE, |b, &c| b.with(Self { low: c, high: c }))
+        let [a, b, c] = corners.map(Vec3A::from);
+        Self { low: a.min(b).min(c), high: a.max(b).max(c) }
     }
 
     /// Half the surface.
     fn area(self) -> f32 {
-        let s = (self.high - self.low).max(Vec3::ZERO);
+        let s = (self.high - self.low).max(Vec3A::ZERO);
         s.x * s.y + s.y * s.z + s.z * s.x
     }
 }
 
-/// A straight path, and how far around it something may be and still count.
+/// A share of the way, and a little more. Boxes are met in half the digits that triangles are met in,
+/// so one is only left out if it is clearly farther away.
+fn beyond(limit: f64) -> f32 {
+    limit as f32 * (1.0 + 2e-6) + 1e-9
+}
+
+/// A straight path among boxes, which have grown by what is around the path.
 struct Path {
-    start: DVec3,
+    /// What the lower and the upper corner of a box have to be compared with.
+    low: Vec3A,
+    high: Vec3A,
     /// One over each part of the way.
-    inverse: DVec3,
-    /// Added to a box below and above.
-    grow: [DVec3; 2],
+    inverse: Vec3A,
 }
 
 impl Path {
+    /// `grow` is added to a box below and above.
     fn new(start: DVec3, way: DVec3, grow: [DVec3; 2]) -> Self {
-        Self { start, inverse: way.recip(), grow }
+        let largest = [start, way, grow[0], grow[1]].map(|v| v.abs().max_element());
+        let slack = DVec3::splat(largest.iter().sum::<f64>() * 4e-7 + 1e-6);
+        // Ways that do not go along an axis at all get there after a very long time.
+        let slow = |v: f64| if v.abs() < 1e-18 { 1e18 } else { v.recip() as f32 };
+        Self {
+            low: (start + grow[0] + slack).as_vec3a(),
+            high: (start - grow[1] - slack).as_vec3a(),
+            inverse: Vec3A::from_array(way.to_array().map(slow)),
+        }
     }
 
     /// The share of the way after which the path gets into a box, if it does before `limit`.
-    fn enters(&self, low: Vec3, high: Vec3, limit: f64) -> Option<f64> {
-        let low = low.as_dvec3() - self.grow[0] - self.start;
-        let high = high.as_dvec3() + self.grow[1] - self.start;
-        let (mut from, mut to) = (0.0f64, limit);
-        for axis in 0..3 {
-            let (a, b) = (low[axis] * self.inverse[axis], high[axis] * self.inverse[axis]);
-            if self.inverse[axis].is_infinite() {
-                if low[axis] > 0.0 || high[axis] < 0.0 {
-                    return None;
-                }
-                continue;
-            }
-            from = from.max(a.min(b));
-            to = to.min(a.max(b));
-        }
-        (from <= to).then_some(from)
+    fn enters(&self, low: Vec3A, high: Vec3A, limit: f32) -> Option<f32> {
+        let (a, b) = ((low - self.low) * self.inverse, (high - self.high) * self.inverse);
+        let from = a.min(b).max_element().max(0.0);
+        let to = a.max(b).min_element().min(limit);
+        (from <= to * (1.0 + 2e-6)).then_some(from)
     }
 }
 
@@ -149,7 +154,7 @@ impl Solid {
             .collect();
         let mut nodes = vec![];
         if !list.is_empty() {
-            nodes.push(Node { low: Vec3::ZERO, high: Vec3::ZERO, first: 0, count: 0 });
+            nodes.push(Node { low: Vec3A::ZERO, high: Vec3A::ZERO, first: 0, count: 0 });
             let length = list.len();
             build(&mut nodes, 0, &mut list, 0, length);
         }
@@ -161,19 +166,20 @@ impl Solid {
         self.corners.len()
     }
 
-    /// Calls `visit` for the triangles near a path, roughly from near to far. It answers with the
-    /// share of the way beyond which nothing matters any more.
-    fn walk(&self, path: &Path, mut limit: f64, mut visit: impl FnMut(usize, f64) -> f64) {
+    /// Calls `visit` for the triangles near a path, roughly from near to far, with the share after
+    /// which the path gets near them and the one beyond which nothing matters any more. It answers
+    /// with the latter as it is then.
+    fn walk(&self, path: &Path, mut limit: f64, mut visit: impl FnMut(usize, f32, f64) -> f64) {
         let Some(root) = self.nodes.first() else { return };
-        let Some(at) = path.enters(root.low, root.high, limit) else { return };
-        let mut stack = [(0u32, 0.0f64); 64];
+        let Some(at) = path.enters(root.low, root.high, beyond(limit)) else { return };
+        let mut stack = [(0u32, 0.0f32); 64];
         stack[0] = (0, at);
         let mut depth = 1;
         while depth > 0 {
             depth -= 1;
             let (index, at) = stack[depth];
             // Something exactly as far away may still win.
-            if at > limit {
+            if at > beyond(limit) {
                 continue;
             }
             let node = &self.nodes[index as usize];
@@ -181,15 +187,15 @@ impl Solid {
                 for i in node.first..node.first + node.count {
                     let i = i as usize;
                     let Bounds { low, high } = Bounds::of(&self.corners[i]);
-                    if path.enters(low, high, limit).is_some() {
-                        limit = limit.min(visit(i, limit));
+                    if let Some(from) = path.enters(low, high, beyond(limit)) {
+                        limit = limit.min(visit(i, from, limit));
                     }
                 }
                 continue;
             }
             let children = [node.first, node.first + 1].map(|i| {
                 let child = &self.nodes[i as usize];
-                (i, path.enters(child.low, child.high, limit))
+                (i, path.enters(child.low, child.high, beyond(limit)))
             });
             let [(a, near), (b, far)] = children;
             let mut push = |index, at| {
@@ -225,7 +231,7 @@ impl Solid {
         names: &dyn Fn(u32, u32) -> std::cmp::Ordering,
     ) -> Option<Found> {
         let path = Path::new(start, way, [DVec3::ZERO; 2]);
-        self.walk(&path, best.map_or(1.0, |b| b.share), |i, limit| {
+        self.walk(&path, best.map_or(1.0, |b| b.share), |i, _, limit| {
             if let Some((share, contact)) = ray(&self.triangle(i), start, way)
                 && share <= limit
             {
@@ -251,13 +257,15 @@ impl Solid {
         let around = DVec3::splat(capsule.radius);
         let grow = [around + DVec3::Z * capsule.length, around];
         let path = Path::new(capsule.low, way, grow);
-        self.walk(&path, best.map_or(1.0, |b| b.share), |i, limit| {
+        self.walk(&path, best.map_or(1.0, |b| b.share), |i, from, limit| {
             let triangle = self.triangle(i);
             let (material, corners) = (self.materials[i], self.corners[i]);
-            if let Some((depth, contact)) = depth(&triangle, capsule) {
+            // A capsule whose way only comes to the box of a triangle is not near the triangle yet.
+            let near = from == 0.0;
+            if near && let Some((depth, contact)) = depth(&triangle, capsule) {
                 let found = Found { share: 0.0, depth, contact, material, corners };
                 best = Found::or(best, found, names);
-            } else if let Some(share) = meet(&triangle, capsule, way)
+            } else if let Some(share) = meet(&triangle, capsule, way, near)
                 && share <= limit
             {
                 let contact = triangle.contact(&capsule.moved(way * share));

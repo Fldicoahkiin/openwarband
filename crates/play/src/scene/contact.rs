@@ -199,12 +199,11 @@ pub fn depth(triangle: &Triangle, capsule: &Capsule) -> Option<(f64, Contact)> {
 }
 
 /// The share of the way that a capsule can go before it touches a triangle, if it would get into it.
-/// It is not in it now.
-pub fn meet(triangle: &Triangle, capsule: &Capsule, way: DVec3) -> Option<f64> {
-    let (far, _) = triangle.distance(capsule);
+/// It is not in it now, but it may touch it if it is `near`.
+pub fn meet(triangle: &Triangle, capsule: &Capsule, way: DVec3, near: bool) -> Option<f64> {
     let inside = capsule.radius - GRAZE;
     entry(triangle, capsule, way, inside)?;
-    if far <= capsule.radius + TOUCH {
+    if near && triangle.distance(capsule).0 <= capsule.radius + TOUCH {
         return Some(0.0);
     }
     // A path that gets deeper than this has passed through the full radius. Rounding could only

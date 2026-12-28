@@ -184,6 +184,32 @@ elseif mode == "square" then
 		shapes:triangles(glow, { blend = "add" })
 		shapes:triangles(dark)
 	end)
+elseif mode == "questions" then
+	-- Two hundred questions in every step, among all the triangles of the mod's square: as a figure
+	-- asks for them, close to the ground and to walls.
+	local corners, mesh = {}, require("show.plaza").new().mesh
+	for i = 0, #mesh / 9 - 1 do
+		local n = #corners
+		corners[n + 1], corners[n + 2], corners[n + 3] = mesh[i * 9 + 1], mesh[i * 9 + 2], mesh[i * 9 + 3]
+	end
+	local scene = plugin.scene
+	scene.add_shape(corners, "stone")
+	plugin.log("triangles\t%d", #corners / 9)
+	local met = 0
+	plugin.on_step(function(step)
+		for _ = 1, 40 do
+			local x, y = math.random() * 44 - 22, math.random() * 44 - 22
+			local a = math.random() * 2 * math.pi
+			local dx, dy = math.cos(a), math.sin(a)
+			local ground = scene.ground(x, y, 1, 3)
+			scene.ground(x + dx * 0.3, y + dy * 0.3, 1, 3)
+			local z = ground and ground.z or 0
+			if scene.sweep(x, y, z + 0.5, 0.35, 1.3, dx * 0.83, dy * 0.83, 0) then met = met + 1 end
+			scene.sweep(x, y, z + 1.4, 0.2, 0.4, -dx * 5, -dy * 5, 1.2)
+			scene.ray(x, y, z + 1.6, dx, dy, 0.1, 60)
+		end
+		if step.number == 600 then plugin.log("met\t%d", met) end
+	end)
 else
 	-- Many heroes, to see how long they take.
 	local cloth = require("show.cloth")

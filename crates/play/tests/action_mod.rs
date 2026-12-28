@@ -5,6 +5,7 @@
 #[allow(dead_code)]
 mod support;
 
+use glam::DVec3;
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 use support::{Folder, copy, deep, log, texts};
 use wse3_play::{Change, Choice, Event, Host, Key, Options, Play, Recording, Ticks};
@@ -210,6 +211,49 @@ fn how_long_it_takes() {
                 let problems = play.plugins.problems();
                 assert!(problems.is_empty(), "{}", texts(&problems[..1]));
             }
+        }
+        for round in 0..3 {
+            let mut play = play(&folder, &[("mode", text("questions"))]);
+            let mut steps = vec![];
+            for i in 0..1200 {
+                play.frame(Ticks::STEP);
+                if i >= 600 {
+                    steps.push(play.plugins.plugins().next().unwrap().step_time);
+                }
+            }
+            // The same number of questions without Lua.
+            let world = play.plugins.world();
+            let mut alone = vec![];
+            let mut state = 1u64;
+            let mut chance = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 11) as f64 / (1u64 << 53) as f64
+            };
+            for _ in 0..600 {
+                let start = std::time::Instant::now();
+                for _ in 0..40 {
+                    let place = DVec3::new(chance() * 44.0 - 22.0, chance() * 44.0 - 22.0, 1.0);
+                    let (y, x) = (chance() * std::f64::consts::TAU).sin_cos();
+                    let way = DVec3::new(x, y, 0.0);
+                    let z = world.scene.ground(place, 3.0).map_or(0.0, |g| g.height);
+                    std::hint::black_box(world.scene.ground(place + way * 0.3, 3.0));
+                    let foot = place.with_z(z + 0.5);
+                    std::hint::black_box(world.scene.sweep(foot, 0.35, 1.3, way * 0.83));
+                    let foot = place.with_z(z + 1.4);
+                    let back = way * -5.0 + DVec3::Z * 1.2;
+                    std::hint::black_box(world.scene.sweep(foot, 0.2, 0.4, back));
+                    let far = (way + DVec3::Z * 0.1).normalize() * 60.0;
+                    std::hint::black_box(world.scene.ray(place.with_z(z + 1.6), far));
+                }
+                alone.push(start.elapsed());
+            }
+            drop(world);
+            let alone = middle(alone);
+            println!("200 questions without Lua, round {round}: {:.4} {:.4}", alone.0, alone.1);
+            let (step, words) = (middle(steps), log(&mut play).join(", "));
+            println!("200 questions, round {round}: {:.4} {:.4} ({words})", step.0, step.1);
         }
         for session in ["move", "fight", "power"] {
             let mut play = play(&folder, &[("mode", text("square")), ("session", text(session))]);
