@@ -410,6 +410,20 @@ for _, name in ipairs({ "assert", "error", "ipairs", "next", "pairs", "pcall", "
 	basic[name] = _G[name]
 end
 
+-- LuaJIT clears nothing away when memory runs out. Whoever catches that goes on with all of it still
+-- there, although it is garbage by now, and the next thing that is made may not fit. No other error is
+-- worth it: clearing takes milliseconds, and some scripts catch thousands of errors in a step.
+local function caught(ok, ...)
+	if not ok then
+		local problem = ...
+		if type(problem) == "string" and find(problem, "not enough memory", 1, true) then collectgarbage() end
+	end
+	return ok, ...
+end
+
+basic.pcall = function(f, ...) return caught(pcall(f, ...)) end
+basic.xpcall = function(f, handler, ...) return caught(xpcall(f, handler, ...)) end
+
 -- Numbers that look like chance and come out the same every time (xorshift by Marsaglia, 2003). Steps
 -- and frames have their own, because the number of frames is not the same every time.
 local in_frame = false
@@ -449,6 +463,7 @@ local function globals(instance)
 	env._G = env
 	env.string, env.table, env.math = copy(string, "dump"), copy(table), copy(math)
 	env.bit, env.coroutine = copy(bit), copy(coroutine.all)
+	env.coroutine.resume = function(...) return caught(coroutine.resume(...)) end
 	env.math.random, env.math.randomseed = dice()
 	env.os = { time = os.time, date = os.date, clock = os.clock, difftime = os.difftime, getenv = function() return nil end }
 	env.debug = { traceback = traceback }

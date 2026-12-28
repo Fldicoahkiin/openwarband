@@ -7,6 +7,7 @@ mod support;
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     sync::atomic::{AtomicIsize, Ordering},
+    time::Duration,
 };
 use support::{Folder, deep, log, steps};
 use wse3_play::{Host, Options, Play};
@@ -50,7 +51,11 @@ plugin.on_step(function(step)
         try(error, { 'a table' })
     end
     try(deep)
-    if step.number % 20 == 0 then try(fill) end  -- memory runs out in compiled code
+    if step.number % 20 == 0 then
+        try(fill)                                -- memory runs out in compiled code
+        big = ('x'):rep(30000000)                -- and is there again at once
+        big = nil
+    end
     body:pose(fine)
     plugin.log(caught)
 end)";
@@ -60,7 +65,8 @@ fn tens_of_thousands_of_errors_leave_no_memory_and_no_lock_behind() {
     deep(|| {
         let folder = Folder::new("errors-leave-nothing");
         folder.write("clumsy/main.lua", MAIN);
-        let options = Options { memory: 64 << 20, ..folder.options() };
+        let options =
+            Options { memory: 64 << 20, step_limit: Duration::from_secs(60), ..folder.options() };
         let mut play = Play::new(Host::new(options).unwrap());
         // What the engine holds besides Lua.
         let held = |play: &Play| HELD.load(Ordering::Relaxed) - play.plugins.memory() as isize;
