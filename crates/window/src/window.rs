@@ -327,6 +327,7 @@ fn play(
             return session.finish();
         }
         session.play.run(due, length);
+        session.hear(length.seconds())?;
         session.report();
         session.drawer.resize(size)?;
         let played = Instant::now();

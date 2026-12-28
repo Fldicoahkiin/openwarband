@@ -6,5 +6,6 @@ pub mod models;
 mod pad;
 pub mod place;
 pub mod session;
+pub mod sound;
 pub mod window;
 pub mod yard;

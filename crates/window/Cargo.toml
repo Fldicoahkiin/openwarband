@@ -20,6 +20,7 @@ wse3-assets.workspace = true
 wse3-model = { path = "../model" }
 wse3-play.workspace = true
 wse3-render.workspace = true
+wse3-sound = { path = "../sound" }
 wse3-stage.workspace = true
 
 [target.'cfg(windows)'.dependencies]

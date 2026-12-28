@@ -3,6 +3,7 @@
 use crate::{
     draw::Drawer,
     place::{self, Visit},
+    sound::{Clips, Ears, Listening},
     yard::Yard,
 };
 use anyhow::{Context, Result};
@@ -34,6 +35,7 @@ pub struct Setup {
     pub record: Option<PathBuf>,
     pub device: DeviceOptions,
     pub size: [u32; 2],
+    pub listening: Listening,
 }
 
 /// A time, the number of the step in which it was spent, and what the compiler did meanwhile.
@@ -82,6 +84,8 @@ impl Costs {
 pub struct Session<'a> {
     pub play: Play,
     pub drawer: Drawer<'a>,
+    ears: Ears,
+    clips: Clips,
     record: Option<PathBuf>,
     /// The last line that a plugin's mistake was worth.
     pub trouble: Option<String>,
@@ -98,6 +102,8 @@ impl<'a> Session<'a> {
             let scene = day::visit(game, visit.place.clone(), setup.size)?;
             drawer.enter(game, &scene)?;
         }
+        let clips = Clips::default();
+        let ears = Ears::new(&setup.listening, clips.clone())?;
         let reader = drawer.library.clone();
         let options = Options {
             folders: setup.plugins,
@@ -106,6 +112,10 @@ impl<'a> Session<'a> {
             settings: setup.settings,
             models: Some(Box::new(move |path: &Path| {
                 reader.load(path).map(|loaded| loaded.bones.clone()).map_err(|e| format!("{e:#}"))
+            })),
+            sounds: Some(Box::new({
+                let clips = clips.clone();
+                move |path: &Path| clips.load(path).map(|clip| clip.seconds())
             })),
             ..Options::default()
         };
@@ -142,8 +152,15 @@ impl<'a> Session<'a> {
             play.plugins.world_mut().scene.add_shape(&yard.corners(), "stone");
             drawer.put_up(&yard, false)?;
         }
-        let mut session =
-            Self { play, drawer, record: setup.record, trouble: None, costs: Costs::default() };
+        let mut session = Self {
+            play,
+            drawer,
+            ears,
+            clips,
+            record: setup.record,
+            trouble: None,
+            costs: Costs::default(),
+        };
         session.report();
         for plugin in session.play.plugins.plugins() {
             let state = match plugin.status {
@@ -165,11 +182,18 @@ impl<'a> Session<'a> {
         for line in self.play.plugins.log() {
             println!("[{}] {}", line.plugin, line.text);
         }
+        self.clips.complaints().iter().for_each(|complaint| eprintln!("{complaint}"));
         for problem in self.play.plugins.problems() {
             let text = problem.to_string();
             eprintln!("{text}");
             self.trouble = text.lines().next().map(str::to_owned);
         }
+    }
+
+    /// Lets the sounds be heard that belong to the picture which is drawn next. `seconds` go by until
+    /// the one after it.
+    pub fn hear(&mut self, seconds: f64) -> Result<()> {
+        self.ears.hear(&mut self.play.plugins.world_mut(), seconds)
     }
 
     pub fn draw(&mut self, part: f64) -> Result<()> {
@@ -178,8 +202,9 @@ impl<'a> Session<'a> {
     }
 
     /// Prints what the plugins have cost, and writes the recording, if one was asked for.
-    pub fn finish(&self) -> Result<()> {
+    pub fn finish(&mut self) -> Result<()> {
         self.costs.print();
+        self.ears.finish()?;
         if let (Some(path), Some(recording)) = (&self.record, self.play.recording()) {
             recording.write(path)?;
             println!("{} events in {}", recording.events.len(), path.display());

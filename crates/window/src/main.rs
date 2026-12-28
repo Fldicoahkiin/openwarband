@@ -9,6 +9,7 @@ use wse3_stage::scene::{Place, View};
 use wse3_window::{
     place::Visit,
     session::{Session, Setup},
+    sound::Listening,
     window,
 };
 
@@ -87,6 +88,12 @@ struct Arguments {
     /// Closes the window after this many seconds.
     #[arg(long, value_name = "SECONDS")]
     close_after: Option<f64>,
+    /// Plays no sounds. Without a window there are none anyway.
+    #[arg(long)]
+    mute: bool,
+    /// Without a window: writes what would be heard into a WAV file.
+    #[arg(long, value_name = "FILE", requires = "headless")]
+    tape: Option<PathBuf>,
     /// Lets the graphics driver check every call and prints what it finds. Needs the validation
     /// layer or the debug layer.
     #[arg(long)]
@@ -175,6 +182,12 @@ fn main() -> Result<()> {
         record: arguments.record,
         device,
         size: arguments.size,
+        listening: match (arguments.tape, arguments.mute || arguments.picture.is_some()) {
+            (Some(path), _) => Listening::File(path),
+            (None, true) => Listening::Nobody,
+            (None, false) if arguments.headless.is_some() => Listening::Nobody,
+            (None, false) => Listening::Speakers,
+        },
     };
     let thread = std::thread::Builder::new().stack_size(wse3_play::STACK);
     if let Some(path) = arguments.picture {
@@ -220,6 +233,7 @@ fn headless(
     while session.play.clock().now() < Ticks::from_seconds(seconds) {
         let length = frames.next().unwrap_or_else(|| Ticks::from_seconds(1.0 / rate));
         let due = session.play.frame(length);
+        session.hear(length.seconds())?;
         session.report();
         let now = session.play.clock().now().seconds();
         // The picture before a wanted one is drawn too: some effects look back at it.

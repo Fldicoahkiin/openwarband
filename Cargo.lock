@@ -4384,6 +4384,7 @@ dependencies = [
  "wse3-model",
  "wse3-play",
  "wse3-render",
+ "wse3-sound",
  "wse3-stage",
 ]
 
