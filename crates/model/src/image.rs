@@ -7,11 +7,14 @@ use std::io::{Cursor, Read};
 
 /// The longest side of an image.
 const SIDE: u32 = 16_384;
-/// Bytes that the texels of any image may take: enough for 4096 x 4096.
-const BASE: u64 = 64 << 20;
+/// Bytes that unpacking any image may take, with everything that is there at the same time: enough
+/// for 4096 x 4096 texels in every format.
+const BASE: u64 = 192 << 20;
 /// Larger images may take this many times the size of the file, and never more than a gigabyte.
 const RATIO: u64 = 256;
 const MOST: u64 = 1 << 30;
+/// On top of that, for the rows and tables that decoders work on.
+const ROWS: u64 = 8 << 20;
 
 /// Texels, with every smaller level that the image brings along.
 #[derive(Clone, Debug, PartialEq)]
@@ -80,32 +83,56 @@ impl Image {
             // TGA has no mark of its own.
             reader.set_format(image::ImageFormat::Tga);
         }
+        let format = reader.format();
         let mut limits = image::Limits::default();
-        limits.max_alloc = Some(MOST);
-        reader.limits(limits);
-        let decoder = reader.into_decoder().map_err(|error| self.wrong(error))?;
-        let size = self.checked(decoder.dimensions().into(), bytes)?;
+        limits.max_alloc = Some(allowed(bytes) + ROWS);
+        reader.limits(limits.clone());
+        let mut decoder = reader.into_decoder().map_err(|error| self.wrong(error))?;
+        let size: [u32; 2] = decoder.dimensions().into();
+        let color = decoder.color_type();
+        // What decoders keep next to their output, for each texel, and do not say.
+        let kept = match format {
+            // The numbers that a progressive image adds to, two bytes for up to four channels, and
+            // the row it is at.
+            Some(image::ImageFormat::Jpeg) => 9,
+            // Brightness and two colours, transparency, and the colours before they are joined.
+            Some(image::ImageFormat::WebP) => 7,
+            _ => 0,
+        };
+        // They let go of it before the texels become RGBA.
+        let converted = if color == image::ColorType::Rgba8 { 0 } else { 4 };
+        let texels = u64::from(size[0]) * u64::from(size[1]);
+        let whole = decoder.total_bytes().saturating_add(texels * kept.max(converted));
+        self.check(size, whole, bytes)?;
+        limits.reserve(whole).map_err(|error| self.wrong(error))?;
+        decoder.set_limits(limits).map_err(|error| self.wrong(error))?;
         let pixels = image::DynamicImage::from_decoder(decoder);
         let pixels = pixels.map_err(|error| self.wrong(error))?.into_rgba8();
         Ok(Pixels { size, format: PixelsFormat::Rgba8, levels: vec![pixels.into_raw()] })
     }
 
-    /// The size, if an image of so many bytes may have it.
-    fn checked(&self, size: [u32; 2], bytes: &[u8]) -> Result<[u32; 2]> {
-        let [width, height] = size.map(u64::from);
-        let allowed = (bytes.len() as u64 * RATIO).clamp(BASE, MOST);
+    /// `whole` is what unpacking takes.
+    fn check(&self, size: [u32; 2], whole: u64, bytes: &[u8]) -> Result<()> {
         let sides = size.iter().all(|side| (1..=SIDE).contains(side));
-        if sides && width * height * 4 <= allowed {
-            return Ok(size);
+        if sides && whole <= allowed(bytes) {
+            return Ok(());
         }
-        Err(self.wrong(format!("a size of {width} x {height} texels in {} bytes", bytes.len())))
+        let [width, height] = size;
+        Err(self.wrong(format!(
+            "{width} x {height} texels take {whole} bytes, too many for a file of {}",
+            bytes.len()
+        )))
     }
 
     fn ktx2(&self, bytes: &[u8], blocks: bool) -> Result<Pixels> {
         let word = |at: usize| {
             bytes.get(at..at + 4).map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         };
-        let size = self.checked([word(20), word(24)], bytes)?;
+        let size = [word(20), word(24)];
+        // Four bytes for each texel, a third more for the smaller levels, and the blocks that come
+        // out of the compression around them.
+        let texels = u64::from(size[0]) * u64::from(size[1]);
+        self.check(size, texels.saturating_mul(7), bytes)?;
         let even = size.iter().all(|side| side % 4 == 0);
         if word(12) != 0 {
             return self.plain_ktx2(bytes, size);
@@ -178,6 +205,11 @@ impl Image {
     }
 }
 
+/// What unpacking an image of this size may take.
+fn allowed(bytes: &[u8]) -> u64 {
+    (bytes.len() as u64).saturating_mul(RATIO).clamp(BASE, MOST)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -198,7 +230,7 @@ mod tests {
         assert_eq!(tga(4096, 4096).decode(false).unwrap().size, [4096, 4096]);
         for size in [16_000, 16_385] {
             let error = tga(size, size).decode(false).unwrap_err().to_string();
-            assert!(error.contains(&format!("a size of {size} x {size} texels")), "{error}");
+            assert!(error.contains(&format!("{size} x {size} texels")), "{error}");
         }
     }
 }
