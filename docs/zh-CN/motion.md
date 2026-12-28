@@ -218,7 +218,7 @@ cargo run --release -p wse3-motion --example act -- check examples/figure/man.lu
 cargo run --release -p wse3-motion --example act -- film examples/figure/man.lua crowd.png
 ```
 
-`look` 列出认出的骨头、全部动作，以及文件里没能照原样采用的地方。`check` 指出动画图哪里不对。`film` 写出图片：一群人走向一个人，或照 `--do "0.5 speed 1.4, 3 attack, 5 struck back 3"` 写的来演。名字以 `.png` 结尾时全部画面拼成一张，否则写进一个文件夹。`--stairs` 让他走上十级台阶，再走下一段斜坡。`--direct3d` 用 Direct3D 11 画。
+`look` 列出认出的骨头、全部动作，以及文件里没能照原样采用的地方。`check` 指出动画图哪里不对。`film` 写出图片：一群人走向一个人，或照 `--do "0.5 speed 1.4, 3 attack, 5 struck back 3"` 写的来演。名字以 `.png` 结尾时全部画面拼成一张，否则写进一个文件夹。`--stairs` 让他走上十级台阶，再走下一段斜坡；`--slope` 反过来走；`--side` 从侧面贴近腿拍。`--direct3d` 用 Direct3D 11 画。
 
 <a id="how"></a>
 ## 怎样工作

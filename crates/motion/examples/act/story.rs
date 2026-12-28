@@ -27,6 +27,18 @@ enum What {
     Send(String, Told),
 }
 
+/// Where somebody goes to whom happens what a text says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ground {
+    /// Up to a wall.
+    #[default]
+    Level,
+    /// Up ten stairs, over a landing and down a slope.
+    Stairs,
+    /// The other way round.
+    Slope,
+}
+
 enum Plot {
     Script(Vec<Entry>),
     /// The first man stands, and the others come.
@@ -69,12 +81,11 @@ impl Story {
     }
 
     /// One man to whom happens what a text says: `0.5 speed 1.4, 3 attack, 5 struck back 0.8`.
-    /// With `stairs`, he comes to ten of them, a landing and a slope down.
     pub fn told(
         figure: &Arc<Figure>,
         graph: &Arc<Graph>,
         script: &str,
-        stairs: bool,
+        ground: Ground,
     ) -> Result<Self> {
         let mut entries = vec![];
         for part in script.split(',').map(str::trim).filter(|part| !part.is_empty()) {
@@ -101,9 +112,14 @@ impl Story {
             entries.push(Entry { at, what });
         }
         let last = entries.iter().map(|entry| entry.at).fold(0.0, f32::max);
-        let solid = if stairs { self::stairs() } else { wall(9.5) };
+        let (solid, at, yaw) = match ground {
+            Ground::Level => (wall(9.5), Vec3::ZERO, 0.0),
+            Ground::Stairs => (stairs(), Vec3::ZERO, 0.0),
+            Ground::Slope => (stairs(), Vec3::Y * 12.4, PI),
+        };
         let mut story = Self::new(Plot::Script(entries), solid, last + 5.0);
-        let person = Person::new(figure.clone(), graph.clone(), Vec3::ZERO, 0.0);
+        let person = Person::new(figure.clone(), graph.clone(), at, yaw);
+        story.look = at + Vec3::Z * 0.9;
         story.people.push(story.world.add(person));
         Ok(story)
     }
@@ -130,9 +146,13 @@ impl Story {
         if n == 0 { [1.0; 3] } else { CROWD[n % CROWD.len()] }
     }
 
-    /// Where the camera is and what it looks at.
-    pub fn camera(&self) -> (Vec3, Vec3) {
+    /// Where the camera is and what it looks at. `aside` is from the side, close to the legs.
+    pub fn camera(&self, aside: bool) -> (Vec3, Vec3) {
         match self.plot {
+            Plot::Script(_) if aside => {
+                let look = self.look - Vec3::Z * 0.35;
+                (look + Vec3::new(3.6, 0.0, 0.25), look)
+            }
             Plot::Script(_) => (self.look + Vec3::new(5.2, -1.4, 1.1), self.look),
             Plot::Crowd { .. } => (Vec3::new(6.6, -2.4, 2.5), Vec3::new(0.0, 3.0, 0.8)),
         }

@@ -218,7 +218,7 @@ cargo run --release -p wse3-motion --example act -- check examples/figure/man.lu
 cargo run --release -p wse3-motion --example act -- film examples/figure/man.lua crowd.png
 ```
 
-`look` lists the bones that were found, all movements, and what could not be taken from the file as it is. `check` says what is wrong with a graph. `film` writes pictures: of a crowd that walks up to one man, or of what `--do "0.5 speed 1.4, 3 attack, 5 struck back 3"` says. If the name ends with `.png`, all pictures go into one file, and otherwise into a folder. `--stairs` lets him climb ten stairs and go down a slope. `--direct3d` draws with Direct3D 11.
+`look` lists the bones that were found, all movements, and what could not be taken from the file as it is. `check` says what is wrong with a graph. `film` writes pictures: of a crowd that walks up to one man, or of what `--do "0.5 speed 1.4, 3 attack, 5 struck back 3"` says. If the name ends with `.png`, all pictures go into one file, and otherwise into a folder. `--stairs` lets him climb ten stairs and go down a slope, `--slope` the other way round, and `--side` shows him from the side, close to his legs. `--direct3d` draws with Direct3D 11.
 
 <a id="how"></a>
 ## How it works
