@@ -4,30 +4,8 @@ mod support;
 
 use glam::Vec3;
 use std::{sync::Arc, time::Instant};
-use support::sticks;
+use support::{GOOD, MISTAKES, sticks};
 use wse3_motion::{Figure, Graph, Person, Told, World, abouts};
-
-const GOOD: &str = r#"return {
-	takes = {
-		speed = { from = 0, to = 3, start = 0 },
-		fear = { from = 0, to = 1 },
-	},
-	start = "stand",
-	states = {
-		stand = { play = { by = "fear", { 0, "stand" }, { 1, "cower" } } },
-		walk = { play = "walk", in_step = true },
-		wave = { play = "wave", layer = "upper", at = "file", next_from = 0.4 },
-		fall = { play = "fall", feet = "free" },
-	},
-	go = {
-		{ from = "stand", to = "walk", when = "speed > 0.2" },
-		{ from = "walk", to = "stand", when = "speed < 0.1" },
-		{ from = { "stand", "walk" }, to = "wave", on = "attack", keep = 0.25 },
-		{ from = "any", to = "fall", on = "struck", when = "push > 5", over = 0.06 },
-	},
-	layers = { upper = { from = "spine", share = { ["arm.L"] = 0.5 }, over = 0.12 } },
-}
-"#;
 
 fn problems(text: &str, figure: &Figure) -> Vec<String> {
     match Graph::read(text, "test.lua", figure) {
@@ -44,78 +22,7 @@ fn a_good_graph_has_no_problems() {
 #[test]
 fn every_mistake_names_its_line_and_what_to_do() {
     let figure = sticks();
-    // What is changed, and what the message has to say.
-    let mistakes = [
-        (
-            "play = \"walk\"",
-            "play = \"wlak\"",
-            "test.lua:9: the model has no movement `wlak`\n    Did you mean `walk`?",
-        ),
-        (
-            "in_step",
-            "instep",
-            "test.lua:9: the state `walk` has no `instep`\n    Did you mean `in_step`?",
-        ),
-        (
-            "speed > 0.2",
-            "sped > 0.2",
-            "test.lua:14: nothing is called `sped`\n    Did you mean `speed`?",
-        ),
-        ("speed < 0.1", "speed <", "test.lua:15: a condition breaks off"),
-        ("speed < 0.1", "((((speed < 0.1", "test.lua:15: a bracket is never closed"),
-        (
-            "to = \"wave\"",
-            "to = \"wav\"",
-            "test.lua:16: there is no state `wav`\n    Did you mean `wave`?",
-        ),
-        (
-            "layer = \"upper\"",
-            "layer = \"uper\"",
-            "test.lua:10: `layers` has no `uper`\n    Did you mean `upper`?",
-        ),
-        (
-            "from = \"spine\"",
-            "from = \"spin\"",
-            "test.lua:19: the model has no bone `spin`\n    Did you mean `spine`?",
-        ),
-        (
-            "by = \"fear\"",
-            "by = \"feer\"",
-            "test.lua:8: `takes` has no `feer`\n    Did you mean `fear`?",
-        ),
-        (
-            "{ 1, \"cower\" }",
-            "{ -1, \"cower\" }",
-            "test.lua:8: the points of `play` are out of order",
-        ),
-        ("start = \"stand\"", "start = \"wave\"", "`start` is a state of a layer"),
-        ("start = \"stand\"", "begin = \"stand\"", "test.lua:6: a graph has no `begin`"),
-        (
-            "next_from = 0.4",
-            "next_from = \"0.4\"",
-            "test.lua:10: `next_from` is the text \"0.4\", not a number",
-        ),
-        ("keep = 0.25", "keep = -1", "test.lua:16: `keep` is -1"),
-        ("feet = \"free\"", "feet = free", "test.lua:11: expected a value, found `free`"),
-        (
-            "push > 5",
-            "speed > 5 and push",
-            "test.lua:17: `and` between something that is not true or false",
-        ),
-        (
-            ", on = \"struck\", when = \"push > 5\"",
-            ", when = \"push > 5\"",
-            "test.lua:17: `push` belongs to an event",
-        ),
-        (
-            ", on = \"struck\", when = \"push > 5\"",
-            "",
-            "test.lua:17: a rule that never waits for anything",
-        ),
-        ("start = 0 },", "start = 9 },", "test.lua:3: `speed` goes from 0 to 3 and starts at 9"),
-        ("\tlayers = {", "\tlayers = { {", ""),
-    ];
-    for (from, to, wanted) in mistakes {
+    for &(from, to, wanted) in MISTAKES {
         assert!(GOOD.contains(from), "{from}");
         let said = problems(&GOOD.replacen(from, to, 1), &figure);
         assert!(said.iter().any(|said| said.contains(wanted)), "{to}: {said:#?}");

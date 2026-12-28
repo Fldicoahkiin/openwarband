@@ -7,13 +7,12 @@ use std::{
     collections::BTreeMap,
     fmt::Write,
     panic::{AssertUnwindSafe, catch_unwind},
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
 };
+use support::{MAN, man_moves};
 use wse3_model::{Curve, CurveShape, Model, Readers, Turn, Vector};
 use wse3_motion::{About, Error, Figure, Graph, Person, Rigid, Told, World, abouts};
-
-const TRIES: usize = 5000;
 
 struct Random(u64);
 
@@ -200,10 +199,6 @@ fn live(figure: Arc<Figure>, random: &mut Random) -> Result<(), String> {
     Ok(())
 }
 
-fn folder(name: &str) -> PathBuf {
-    std::env::var_os(name).unwrap_or_else(|| panic!("{name} names no folder")).into()
-}
-
 fn open(path: &Path) -> (Model, Vec<About>) {
     let model = Readers::default().open(path).unwrap();
     let mut about = abouts(&std::fs::read(path).unwrap());
@@ -236,19 +231,23 @@ fn legs_that_a_movement_draws_in_and_stumps_have_places() {
 }
 
 #[test]
-#[ignore = "needs WSE3_SOLDIERS and WSE3_MODELS"]
-fn odd_figures_move_or_are_refused_with_a_reason() {
-    let (soldiers, models) = (folder("WSE3_SOLDIERS"), folder("WSE3_MODELS"));
-    let files = [
-        soldiers.join("spearman_a.glb"),
-        soldiers.join("crossbowman.glb"),
-        models.join("Soldier.glb"),
-        models.join("Xbot.glb"),
-        models.join("Michelle.glb"),
-        models.join("RobotExpressive.glb"),
-        models.join("mixamo.fbx"),
-    ]
-    .map(|path| open(&path));
+fn odd_men_of_blocks_move_or_are_refused_with_a_reason() {
+    odd_figures(&[open(Path::new(MAN))], 800);
+}
+
+#[test]
+#[ignore = "needs WSE3_MODELS"]
+fn odd_figures_of_every_kind_move_or_are_refused_with_a_reason() {
+    let folder = std::env::var_os("WSE3_MODELS").expect("WSE3_MODELS names no folder");
+    let files = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
+    let files: Vec<_> =
+        files.map(|path| open(&path)).filter(|(m, _)| !m.clips.is_empty()).collect();
+    assert!(!files.is_empty(), "no model there has a movement");
+    odd_figures(&files, 5000);
+}
+
+/// Makes this many odd figures of the models, and lets each of them live through everything once.
+fn odd_figures(files: &[(Model, Vec<About>)], tries: usize) {
     let one = |n: usize| -> Result<Option<String>, String> {
         let random = &mut Random(n as u64 * 0x9E37_79B9 + 1);
         let (mut model, mut about) = files[n % files.len()].clone();
@@ -256,7 +255,7 @@ fn odd_figures_move_or_are_refused_with_a_reason() {
         odd_movements(&mut model, &mut about, random);
         match Figure::new(model, about) {
             Ok(figure) => live(Arc::new(figure), random).map(|()| None),
-            Err(Error::Figure(why)) => Ok(Some(why)),
+            Err(Error::Figure(why)) => Ok(Some(why.en)),
             Err(other) => Err(other.to_string()),
         }
     };
@@ -267,7 +266,7 @@ fn odd_figures_move_or_are_refused_with_a_reason() {
         let workers: Vec<_> = (0..4)
             .map(|w| {
                 scope.spawn(move || {
-                    let mine = (0..TRIES).filter(move |n| n % 4 == w);
+                    let mine = (0..tries).filter(move |n| n % 4 == w);
                     mine.map(|n| (n, catch_unwind(AssertUnwindSafe(|| one(n))))).collect::<Vec<_>>()
                 })
             })
@@ -286,11 +285,11 @@ fn odd_figures_move_or_are_refused_with_a_reason() {
             }
         }
     });
-    println!("{lived} of {TRIES} odd figures moved");
+    println!("{lived} of {tries} odd figures moved");
     refused.values().for_each(|(count, why)| println!("  {count} refused: {why}"));
     wrong.iter().take(20).for_each(|what| println!("WRONG {what}"));
     assert!(wrong.is_empty(), "{} went wrong", wrong.len());
-    assert!(lived > TRIES / 3, "most of them are refused");
+    assert!(lived > tries / 3, "most of them are refused");
 }
 
 /// Makes what hangs on some bones longer or shorter: how far away it starts, in the pose of the file and
@@ -350,10 +349,8 @@ const BODIES: [(&str, Change); 9] = [
 ];
 
 #[test]
-#[ignore = "needs WSE3_SOLDIERS"]
 fn bodies_that_lack_something_walk_and_fall_like_others() {
-    let (whole, about) = open(&folder("WSE3_SOLDIERS").join("spearman_a.glb"));
-    let text = include_str!("../../../examples/animations/soldier.lua");
+    let (whole, about) = open(Path::new(MAN));
     let c = |x: f32, y: f32| Vec3::new(x, y, 0.0) * 50.0;
     let ground =
         [c(-1.0, -1.0), c(1.0, -1.0), c(1.0, 1.0), c(-1.0, -1.0), c(1.0, 1.0), c(-1.0, 1.0)];
@@ -362,7 +359,7 @@ fn bodies_that_lack_something_walk_and_fall_like_others() {
         let mut model = whole.clone();
         change(&mut model);
         let figure = Arc::new(Figure::new(model, about.clone()).unwrap());
-        let graph = Arc::new(Graph::read(text, "soldier.lua", &figure).unwrap());
+        let graph = man_moves(&figure);
         let mut world = World::new();
         world.add_solid(&ground).unwrap();
         let id = world.add(Person::new(figure.clone(), graph, Vec3::ZERO, 0.0));

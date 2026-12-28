@@ -7,11 +7,11 @@ use crate::{
 use glam::{Affine3A, Vec3};
 use std::{collections::HashMap, path::Path, sync::OnceLock};
 use wse3_model::{Model, Readers, Rig};
+use wse3_table::{Words, say};
 
 /// Metres from the origin up to which bones may be and above which a figure is no taller. Whatever is
 /// larger was made with a wrong unit, and its numbers would run over somewhere.
 const MOST_SIZE: f32 = 1000.0;
-pub(crate) const UNIT: &str = "The file may count in another unit than it says.";
 /// Metres. Whatever is lower counts as this high.
 const LEAST_SIZE: f32 = 0.01;
 /// Bones of one figure, and those of all its movements together.
@@ -95,20 +95,24 @@ impl Figure {
     /// from how the feet go. The model has to be as its reader has made it, with indices that exist.
     /// Its sizes and its curves may hold anything.
     pub fn new(model: Model, abouts: Vec<About>) -> Result<Self> {
-        let refuse = |what: String| Err(Error::Figure(what));
+        let refuse = |what: Words| Err(Error::Figure(what));
         let order = model.parents_first();
         if order.is_empty() {
-            return refuse("the model has no bones".into());
+            return refuse(say!("the model has no bones", "模型没有骨头"));
         }
         if order.len() < model.nodes.len() {
-            return refuse("bones of the model hang on each other in a circle".into());
+            return refuse(say!(
+                "bones of the model hang on each other in a circle",
+                "模型里有几根骨头互相挂着，绕成了一圈"
+            ));
         }
         if order.len() > MOST_BONES || order.len() * model.clips.len() > MOST_POSES {
-            return refuse(format!(
-                "the model has {} bones and {} movements. {MOST_BONES} bones are the most, and \
-                 {MOST_POSES} in all movements together",
-                order.len(),
-                model.clips.len()
+            let (bones, movements) = (order.len(), model.clips.len());
+            return refuse(say!(
+                "the model has {bones} bones and {movements} movements. {MOST_BONES} bones are the \
+                 most, and {MOST_POSES} in all movements together",
+                "模型有 {bones} 根骨头和 {movements} 个动作。最多 {MOST_BONES} 根骨头，全部动作加起来最多 \
+                 {MOST_POSES} 根"
             ));
         }
         let rig = Rig::new(&model);
@@ -123,15 +127,19 @@ impl Figure {
             let above = parent.map_or(Rigid::IDENTITY, |parent| world[parent]);
             let name = &model.nodes[node].name;
             if !within(place.at.length(), MOST_SIZE) {
-                return refuse(format!(
+                return refuse(say!(
                     "the bone `{name}` is more than {MOST_SIZE} m away from the middle of the model. \
-                     {UNIT}"
+                     {unit}",
+                    "骨头 `{name}` 离模型中心超过 {MOST_SIZE} 米。{unit}",
+                    unit = unit()
                 ));
             }
             if !within(size.abs().max_element(), MOST_SIZE * 1000.0) {
-                return refuse(format!(
-                    "the bone `{name}` makes everything on it more than {} times as large. {UNIT}",
-                    MOST_SIZE * 1000.0
+                let most = MOST_SIZE * 1000.0;
+                return refuse(say!(
+                    "the bone `{name}` makes everything on it more than {most} times as large. {unit}",
+                    "骨头 `{name}` 把挂在它上面的东西放大了超过 {most} 倍。{unit}",
+                    unit = unit()
                 ));
             }
             // What has no size at all is in one place, however it is turned.
@@ -159,7 +167,11 @@ impl Figure {
         }
         let height = height(&model, &rest, &world);
         if !within(height, MOST_SIZE) {
-            return refuse(format!("the model is more than {MOST_SIZE} m high. {UNIT}"));
+            return refuse(say!(
+                "the model is more than {MOST_SIZE} m high. {unit}",
+                "模型高度超过 {MOST_SIZE} 米。{unit}",
+                unit = unit()
+            ));
         }
         let height = height.max(LEAST_SIZE);
         let legs = legs(&bones, &children, &world, height);
@@ -302,6 +314,11 @@ impl Figure {
     pub fn sized(&self, bone: usize, place: Rigid) -> Affine3A {
         Affine3A::from_scale_rotation_translation(self.bones[bone].size, place.turn, place.at)
     }
+}
+
+/// The usual reason for a size that nothing has.
+pub(crate) fn unit() -> Words {
+    say!("The file may count in another unit than it says.", "文件实际用的单位可能和它写的不一样。")
 }
 
 /// Whether a number is one and no larger than another.

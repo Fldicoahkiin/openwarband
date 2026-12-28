@@ -5,11 +5,19 @@
 
 use crate::{Figure, Graph, Level, Person, STEP, Told, person::Broken};
 use glam::Vec3;
-use std::{fmt::Write as _, fs, path::PathBuf, process::Command, sync::Arc};
+use std::{
+    fmt::Write as _,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+};
+
+const MAN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/figure/man.glb");
 
 /// When the first movement gives way, as a share of its length.
 const MOMENTS: [f32; 5] = [0.15, 0.5, 0.85, 1.04, 1.6];
-/// Joints that are watched, by their names in the soldiers' models.
+/// Joints that are watched, by their names in the model.
 const WATCHED: [&str; 13] = [
     "pelvis",
     "chest",
@@ -26,15 +34,10 @@ const WATCHED: [&str; 13] = [
     "toe.L",
 ];
 
-pub(crate) fn soldier(name: &str) -> Arc<Figure> {
-    let folder = std::env::var_os("WSE3_SOLDIERS").expect("WSE3_SOLDIERS names no folder");
-    let path = PathBuf::from(folder).join(format!("{name}.glb"));
-    Arc::new(Figure::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
-}
-
 /// A graph in which every movement is a state, and an event with its name leads to it.
-pub(crate) fn every_movement(figure: &Figure) -> Graph {
-    let mut text = String::from("return {\n\tstart = \"idle\",\n\tstates = {\n");
+fn every_movement(figure: &Figure) -> Graph {
+    let first = &figure.movements[0].name;
+    let mut text = format!("return {{\n\tstart = \"{first}\",\n\tstates = {{\n");
     for movement in &figure.movements {
         let feet = if movement.name == "thrown" { ", feet = \"free\"" } else { "" };
         writeln!(text, "\t\t{0} = {{ play = \"{0}\"{feet} }},", movement.name).unwrap();
@@ -50,8 +53,9 @@ pub(crate) fn every_movement(figure: &Figure) -> Graph {
 
 /// Plays all pairs and has them judged. The answer is what the judge prints, and whether it is
 /// content.
-fn judge(name: &str, broken: Option<Broken>, every: usize) -> (String, bool) {
-    let figure = soldier(name);
+fn judge(path: &Path, broken: Option<Broken>, every: usize) -> (String, bool) {
+    let figure = Arc::new(Figure::open(path).unwrap());
+    let name = path.file_stem().unwrap().display();
     let graph = Arc::new(every_movement(&figure));
     let bones: Vec<usize> = WATCHED.iter().map(|name| figure.bone(name).unwrap()).collect();
     let (mut numbers, mut index) = (Vec::<u8>::new(), String::from("["));
@@ -103,11 +107,10 @@ fn judge(name: &str, broken: Option<Broken>, every: usize) -> (String, bool) {
     fs::write(folder.join("plays.json"), index).unwrap();
     let python = std::env::var_os("WSE3_PYTHON").unwrap_or_else(|| "python".into());
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference/pairs.py");
-    let soldiers = PathBuf::from(std::env::var_os("WSE3_SOLDIERS").unwrap());
     let done = Command::new(python)
         .args(["-B", script])
         .arg(&folder)
-        .arg(soldiers.join(format!("{name}.glb")))
+        .arg(path)
         .args(WATCHED)
         .output()
         .unwrap();
@@ -119,23 +122,26 @@ fn judge(name: &str, broken: Option<Broken>, every: usize) -> (String, bool) {
 }
 
 #[test]
-#[ignore = "needs WSE3_SOLDIERS and Python with numpy"]
+#[ignore = "needs Python with numpy"]
 fn any_movement_goes_over_into_any_other_without_a_jump() {
-    let kinds = ["spearman_a", "crossbowman", "sergeant", "warden"];
-    let content = kinds.map(|name| judge(name, None, 1).1);
-    assert!(content.iter().all(|c| *c), "{content:?}");
+    // `WSE3_FIGURES` may name a folder with more models whose bones have the same names.
+    let more = std::env::var_os("WSE3_FIGURES").map(|folder| fs::read_dir(folder).unwrap());
+    let more = more.into_iter().flatten().map(|file| file.unwrap().path());
+    let paths: Vec<PathBuf> = [PathBuf::from(MAN)].into_iter().chain(more).collect();
+    let content: Vec<bool> = paths.iter().map(|path| judge(path, None, 1).1).collect();
+    assert!(content.iter().all(|c| *c), "{paths:?}: {content:?}");
 }
 
 #[test]
-#[ignore = "needs WSE3_SOLDIERS and Python with numpy"]
+#[ignore = "needs Python with numpy"]
 fn a_change_that_loses_the_speed_is_found() {
-    let (said, content) = judge("spearman_a", Some(Broken::Speed), 13);
+    let (said, content) = judge(Path::new(MAN), Some(Broken::Speed), 1);
     assert!(!content && said.contains("WRONG speed"), "{said}");
 }
 
 #[test]
-#[ignore = "needs WSE3_SOLDIERS and Python with numpy"]
+#[ignore = "needs Python with numpy"]
 fn feet_that_slide_are_found() {
-    let (said, content) = judge("spearman_a", Some(Broken::Feet), 13);
+    let (said, content) = judge(Path::new(MAN), Some(Broken::Feet), 1);
     assert!(!content && said.contains("WRONG slip"), "{said}");
 }

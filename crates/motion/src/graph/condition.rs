@@ -3,7 +3,7 @@
 //! They are turned into a short list of operations once, so that asking takes the same few steps
 //! every time.
 
-use wse3_table::{Problem, meant, short};
+use wse3_table::{Problem, meant, say, short};
 
 /// Bytes of one condition.
 const MOST_BYTES: usize = 1000;
@@ -95,8 +95,15 @@ impl Condition {
     /// about.
     pub fn parse(text: &str, takes: &[&str], told: bool, line: u32) -> Result<Self, Problem> {
         if text.len() > MOST_BYTES {
-            return Err(Problem::new(line, format!("a condition has {} letters", text.len()))
-                .hint(format!("At most {MOST_BYTES} are read. Split it over several rules.")));
+            let bytes = text.len();
+            return Err(Problem::new(
+                line,
+                say!("a condition has {bytes} letters", "条件有 {bytes} 个字母"),
+            )
+            .hint(say!(
+                "At most {MOST_BYTES} are read. Split it over several rules.",
+                "最多读 {MOST_BYTES} 个。可以拆成几条规则。"
+            )));
         }
         let mut reader =
             Reader { words: words(text, line)?, at: 0, takes, told, steps: vec![], line };
@@ -105,8 +112,12 @@ impl Condition {
             return Err(reader.unexpected(Some(word)));
         }
         if gives != Gives::Truth {
-            return Err(Problem::new(line, format!("`{}` is a number", short(text)))
-                .hint("Compare it with something, as in `speed > 0.2`."));
+            let text = short(text);
+            return Err(Problem::new(line, say!("`{text}` is a number", "`{text}` 是一个数字"))
+                .hint(say!(
+                    "Compare it with something, as in `speed > 0.2`.",
+                    "拿它和别的比较，例如 `speed > 0.2`。"
+                )));
         }
         let (mut now, mut room) = (0usize, 0);
         for step in &reader.steps {
@@ -166,7 +177,10 @@ fn words(text: &str, line: u32) -> Result<Vec<Word<'_>>, Problem> {
             let number = &rest[..end.unwrap_or(rest.len())];
             match number.parse::<f32>().ok().filter(|n| n.is_finite()) {
                 Some(value) => out.push(Word::Number(value)),
-                None => return Err(Problem::new(line, format!("`{number}` is no number"))),
+                None => {
+                    let what = say!("`{number}` is no number", "`{number}` 不是数字");
+                    return Err(Problem::new(line, what));
+                }
             }
             number.len()
         } else if first.is_alphabetic() || first == '_' {
@@ -177,9 +191,11 @@ fn words(text: &str, line: u32) -> Result<Vec<Word<'_>>, Problem> {
             out.push(Word::Sign(sign));
             sign.len()
         } else {
-            return Err(Problem::new(line, format!("`{first}` in a condition")).hint(
+            let what = say!("`{first}` in a condition", "条件里有 `{first}`");
+            return Err(Problem::new(line, what).hint(say!(
                 "Conditions have names, numbers, and, or, not, < > <= >= == ~= + - * / ( ).",
-            ));
+                "条件里可以有名字、数字、and、or、not、< > <= >= == ~= + - * / ( )。"
+            )));
         };
         rest = rest[taken..].trim_start();
     }
@@ -196,21 +212,32 @@ impl Reader<'_> {
             Some(Word::Name(name)) => short(name),
             Some(Word::Number(number)) => number.to_string(),
             Some(Word::Sign("=")) => {
-                return Problem::new(self.line, "`=` in a condition")
-                    .hint("Two values are compared with `==`.");
+                return Problem::new(self.line, say!("`=` in a condition", "条件里有 `=`"))
+                    .hint(say!("Two values are compared with `==`.", "比较两个值用 `==`。"));
             }
             Some(Word::Sign("!")) => {
-                return Problem::new(self.line, "`!` in a condition")
-                    .hint("Write `not`, or `~=` for two values that differ.");
+                return Problem::new(self.line, say!("`!` in a condition", "条件里有 `!`")).hint(
+                    say!(
+                        "Write `not`, or `~=` for two values that differ.",
+                        "写 `not`，两个值不同写 `~=`。"
+                    ),
+                );
             }
             Some(Word::Sign(sign)) => (*sign).to_owned(),
             None => {
-                return Problem::new(self.line, "a condition breaks off")
-                    .hint("Something is missing at its end, as in `speed >`.");
+                return Problem::new(self.line, say!("a condition breaks off", "条件没有写完"))
+                    .hint(say!(
+                        "Something is missing at its end, as in `speed >`.",
+                        "末尾少了东西，例如 `speed >`。"
+                    ));
             }
         };
-        Problem::new(self.line, format!("`{found}` where a condition does not go on with it"))
-            .hint("Parts are joined with `and` or `or`.")
+        let what = say!(
+            "`{found}` where a condition does not go on with it",
+            "条件在这里不能接 `{found}`"
+        );
+        Problem::new(self.line, what)
+            .hint(say!("Parts are joined with `and` or `or`.", "两部分之间用 `and` 或 `or`。"))
     }
 
     fn level(&mut self, level: usize, depth: usize) -> Result<Gives, Problem> {
@@ -230,11 +257,15 @@ impl Reader<'_> {
             let wanted = if level < 2 { Gives::Truth } else { Gives::Number };
             if left != wanted || right != wanted {
                 let what = if level < 2 {
-                    format!("`{sign}` between something that is not true or false")
+                    say!(
+                        "`{sign}` between something that is not true or false",
+                        "`{sign}` 两边要是成立或不成立的条件"
+                    )
                 } else {
-                    format!("`{sign}` with something that is no number")
+                    say!("`{sign}` with something that is no number", "`{sign}` 两边要是数字")
                 };
-                return Err(Problem::new(self.line, what).hint("As in `time > 0.8 and alive`."));
+                return Err(Problem::new(self.line, what)
+                    .hint(say!("As in `time > 0.8 and alive`.", "例如 `time > 0.8 and alive`。")));
             }
             self.steps.push(Step::Two(sign));
             left = if level < 3 { Gives::Truth } else { Gives::Number };
@@ -245,7 +276,10 @@ impl Reader<'_> {
         if depth > MOST_DEPTH {
             return Err(Problem::new(
                 self.line,
-                format!("more than {MOST_DEPTH} brackets in each other"),
+                say!(
+                    "more than {MOST_DEPTH} brackets in each other",
+                    "括号套了超过 {MOST_DEPTH} 层"
+                ),
             ));
         }
         let word = self.words.get(self.at).cloned();
@@ -260,12 +294,16 @@ impl Reader<'_> {
                     self.steps.push(Step::Negate);
                     Ok(Gives::Number)
                 }
-                Gives::Truth => Err(Problem::new(self.line, "`-` before something true or false")),
+                Gives::Truth => Err(Problem::new(
+                    self.line,
+                    say!("`-` before something true or false", "`-` 后面要是数字"),
+                )),
             },
             Some(Word::Sign("(")) => {
                 let gives = self.level(0, depth + 1)?;
                 if self.words.get(self.at) != Some(&Word::Sign(")")) {
-                    return Err(Problem::new(self.line, "a bracket is never closed"));
+                    let what = say!("a bracket is never closed", "括号没有结束");
+                    return Err(Problem::new(self.line, what));
                 }
                 self.at += 1;
                 Ok(gives)
@@ -275,8 +313,13 @@ impl Reader<'_> {
                     self.steps.push(Step::Not);
                     Ok(Gives::Truth)
                 }
-                Gives::Number => Err(Problem::new(self.line, "`not` before a number")
-                    .hint("Put brackets around what it is about: `not (speed > 1)`.")),
+                Gives::Number => {
+                    let what = say!("`not` before a number", "`not` 后面是数字");
+                    Err(Problem::new(self.line, what).hint(say!(
+                        "Put brackets around what it is about: `not (speed > 1)`.",
+                        "用括号把条件括起来：`not (speed > 1)`。"
+                    )))
+                }
             },
             Some(Word::Name(name)) if name != "and" && name != "or" => self.name(name),
             word => Err(self.unexpected(word.as_ref())),
@@ -290,8 +333,11 @@ impl Reader<'_> {
         }
         match FACTS.iter().find(|(known, _, _)| *known == name) {
             Some((_, fact, _)) if fact.is_told() && !self.told => {
-                Err(Problem::new(self.line, format!("`{name}` belongs to an event"))
-                    .hint("Only a rule with `on` can ask about it."))
+                let what = say!("`{name}` belongs to an event", "`{name}` 是事件带来的");
+                Err(Problem::new(self.line, what).hint(say!(
+                    "Only a rule with `on` can ask about it.",
+                    "只有写了 `on` 的规则才能用它。"
+                )))
             }
             Some((_, fact, truth)) => {
                 self.steps.push(Step::Fact(*fact));
@@ -299,8 +345,10 @@ impl Reader<'_> {
             }
             None => {
                 let known = FACTS.iter().map(|(known, _, _)| *known);
-                Err(Problem::new(self.line, format!("nothing is called `{}`", short(name)))
-                    .hint(meant(name, self.takes.iter().copied().chain(known))))
+                let hint = meant(name, self.takes.iter().copied().chain(known));
+                let name = short(name);
+                let what = say!("nothing is called `{name}`", "没有叫 `{name}` 的参数");
+                Err(Problem::new(self.line, what).hint(hint))
             }
         }
     }

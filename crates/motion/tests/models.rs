@@ -1,8 +1,7 @@
 //! The same with other skeletons, whose files say nothing about feet and speeds.
 
 use glam::Vec3;
-use std::{fmt::Write, path::PathBuf, sync::Arc};
-use wse3_model::Readers;
+use std::{fmt::Write, sync::Arc};
 use wse3_motion::{Figure, Graph, Person, STEP, Told, World};
 
 /// Every movement as a state, and an event that leads there.
@@ -24,10 +23,16 @@ fn ground() -> Vec<Vec3> {
 #[test]
 #[ignore = "needs WSE3_MODELS"]
 fn other_skeletons_change_movements_without_a_jump() {
-    let folder =
-        PathBuf::from(std::env::var_os("WSE3_MODELS").expect("WSE3_MODELS names no folder"));
-    for name in ["Soldier.glb", "Xbot.glb", "Michelle.glb", "RobotExpressive.glb", "mixamo.fbx"] {
-        let figure = Arc::new(Figure::open(&folder.join(name)).unwrap());
+    let folder = std::env::var_os("WSE3_MODELS").expect("WSE3_MODELS names no folder");
+    let mut tried = 0;
+    for file in std::fs::read_dir(folder).unwrap() {
+        let path = file.unwrap().path();
+        let figure = Arc::new(Figure::open(&path).unwrap());
+        if figure.movements.is_empty() {
+            continue;
+        }
+        tried += 1;
+        let name = path.file_name().unwrap().display();
         let legs: Vec<&str> = figure.legs.iter().map(|leg| &*figure.bones[leg.ball].name).collect();
         let walks: Vec<String> = figure
             .movements
@@ -126,15 +131,5 @@ fn other_skeletons_change_movements_without_a_jump() {
             }
         }
     }
-}
-
-#[test]
-#[ignore = "needs WSE3_MODELS"]
-fn a_file_with_only_movements_moves_nothing_it_does_not_know() {
-    let folder =
-        PathBuf::from(std::env::var_os("WSE3_MODELS").expect("WSE3_MODELS names no folder"));
-    let model = Readers::default().open(folder.join("mixamo.fbx")).unwrap();
-    let count = model.clips.len();
-    let figure = Figure::new(model, vec![]).unwrap();
-    assert_eq!(figure.movements.len(), count);
+    assert!(tried > 0, "no model there has a movement");
 }

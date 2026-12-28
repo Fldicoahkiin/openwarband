@@ -9,7 +9,7 @@ pub use condition::{Condition, FACTS, Fact, Facts};
 
 use crate::Figure;
 use std::collections::HashMap;
-use wse3_table::{Kind, Problem, Table, Value, meant, parse, short};
+use wse3_table::{Kind, Problem, Said, Table, Value, Words, meant, parse, say, short};
 
 /// Mistakes that are listed for one file.
 const MOST_PROBLEMS: usize = 20;
@@ -196,7 +196,9 @@ impl Graph {
         let table = parse(text)?;
         match table.get("model").map(|value| (&value.kind, value.line)) {
             Some((Kind::Text(model), _)) => Ok(Some(model.clone())),
-            Some((_, line)) => Err(Problem::new(line, "`model` is no text")),
+            Some((_, line)) => {
+                Err(Problem::new(line, say!("`model` is no text", "`model` 不是文字")))
+            }
             None => Ok(None),
         }
     }
@@ -239,22 +241,18 @@ impl Checker<'_> {
         if self.problems.len() < MOST_PROBLEMS { meant(name, names) } else { String::new() }
     }
 
-    fn refuse<T>(
-        &mut self,
-        line: u32,
-        what: impl Into<String>,
-        hint: impl Into<String>,
-    ) -> Checked<T> {
+    fn refuse<T>(&mut self, line: u32, what: Words, hint: impl Said) -> Checked<T> {
         self.note(Problem::new(line, what).hint(hint));
         Err(())
     }
 
     /// Only these names may stand in a table.
-    fn names(&mut self, table: &Table, place: &str, known: &[&str]) {
+    fn names(&mut self, table: &Table, place: &Words, known: &[&str]) {
         for (name, value) in &table.named {
             if !known.contains(&name.as_str()) {
-                let what = format!("{place} has no `{}`", short(name));
                 let hint = self.meant(name, known.iter().copied());
+                let name = short(name);
+                let what = say!("{place} has no `{name}`", "{place}没有 `{name}`", place = *place);
                 self.note(Problem::new(value.line, what).hint(hint));
             }
         }
@@ -263,7 +261,11 @@ impl Checker<'_> {
     fn table<'v>(&mut self, value: &'v Value, name: &str) -> Checked<&'v Table> {
         match &value.kind {
             Kind::Table(table) => Ok(table),
-            _ => self.refuse(value.line, format!("`{name}` is {}, not a table", value.what()), ""),
+            _ => {
+                let is = value.what();
+                let what = say!("`{name}` is {is}, not a table", "`{name}` 是{is}，不是表");
+                self.refuse(value.line, what, "")
+            }
         }
     }
 
@@ -271,8 +273,13 @@ impl Checker<'_> {
         match &value.kind {
             Kind::Text(text) => Ok(text),
             _ => {
-                let hint = format!("Write it between quotes: `{name} = \"…\"`.");
-                self.refuse(value.line, format!("`{name}` is {}, not a text", value.what()), hint)
+                let hint = say!(
+                    "Write it between quotes: `{name} = \"…\"`.",
+                    "写在引号里：`{name} = \"…\"`。"
+                );
+                let is = value.what();
+                let what = say!("`{name}` is {is}, not a text", "`{name}` 是{is}，不是文字");
+                self.refuse(value.line, what, hint)
             }
         }
     }
@@ -282,7 +289,11 @@ impl Checker<'_> {
             None | Some((Kind::Nothing, _)) => Ok(false),
             Some((Kind::Truth(truth), _)) => Ok(*truth),
             Some((_, value)) => {
-                let what = format!("`{name}` is {}, not true or false", value.what());
+                let is = value.what();
+                let what = say!(
+                    "`{name}` is {is}, not true or false",
+                    "`{name}` 是{is}，不是 true 或 false"
+                );
                 self.refuse(value.line, what, "")
             }
         }
@@ -290,18 +301,16 @@ impl Checker<'_> {
 
     fn number(&mut self, value: &Value, name: &str, least: f32, most: f32) -> Checked<f32> {
         let Kind::Number(number) = value.kind else {
-            return self.refuse(
-                value.line,
-                format!("`{name}` is {}, not a number", value.what()),
-                "",
-            );
+            let is = value.what();
+            let what = say!("`{name}` is {is}, not a number", "`{name}` 是{is}，不是数字");
+            return self.refuse(value.line, what, "");
         };
         let number = number as f32;
         if (least..=most).contains(&number) {
             return Ok(number);
         }
-        let hint = format!("It goes from {least} to {most}.");
-        self.refuse(value.line, format!("`{name}` is {number}"), hint)
+        let hint = say!("It goes from {least} to {most}.", "范围是 {least} 到 {most}。");
+        self.refuse(value.line, say!("`{name}` is {number}", "`{name}` 是 {number}"), hint)
     }
 
     /// A number, or `{ by = "…", { x, y }, … }`.
@@ -309,20 +318,23 @@ impl Checker<'_> {
         let Kind::Table(table) = &value.kind else {
             return self.number(value, name, least, most).map(Amount::Fixed);
         };
-        self.names(table, &format!("the curve of `{name}`"), &["by"]);
+        self.names(table, &say!("the curve of `{name}`", "`{name}` 的曲线"), &["by"]);
         let take = self.taken(value.line, table, "by")?;
         let mut points: Vec<[f32; 2]> = vec![];
         for point in table.listed.iter().take(MOST_POINTS) {
-            let hint = "Each point is two numbers: `{ value, result }`.";
+            let hint = say!(
+                "Each point is two numbers: `{{ value, result }}`.",
+                "每个点是两个数字：`{{ 参数的值, 结果 }}`。"
+            );
             let Kind::Table(Table { listed, .. }) = &point.kind else {
-                return self.refuse(point.line, format!("a point is {}", point.what()), hint);
+                let is = point.what();
+                let what = say!("a point is {is}", "一个点是{is}");
+                return self.refuse(point.line, what, hint);
             };
             let [x, y] = &listed[..] else {
-                return self.refuse(
-                    point.line,
-                    format!("a point has {} parts", listed.len()),
-                    hint,
-                );
+                let parts = listed.len();
+                let what = say!("a point has {parts} parts", "一个点有 {parts} 个值");
+                return self.refuse(point.line, what, hint);
             };
             let x = self.number(x, name, -LARGEST, LARGEST)?;
             points.push([x, self.number(y, name, least, most)?]);
@@ -334,11 +346,16 @@ impl Checker<'_> {
     fn rising(&mut self, line: u32, points: impl Iterator<Item = f32>, name: &str) -> Checked<()> {
         let points: Vec<f32> = points.collect();
         if points.is_empty() {
-            return self.refuse(line, format!("`{name}` has no points"), "");
+            let what = say!("`{name}` has no points", "`{name}` 一个点也没有");
+            return self.refuse(line, what, "");
         }
         if points.windows(2).any(|p| p[0] >= p[1]) {
-            let hint = "Every point comes at a larger value than the one before.";
-            return self.refuse(line, format!("the points of `{name}` are out of order"), hint);
+            let hint = say!(
+                "Every point comes at a larger value than the one before.",
+                "每个点的值都要比前一个大。"
+            );
+            let what = say!("the points of `{name}` are out of order", "`{name}` 的点顺序不对");
+            return self.refuse(line, what, hint);
         }
         Ok(())
     }
@@ -346,14 +363,17 @@ impl Checker<'_> {
     /// The value of the graph that an entry names.
     fn taken(&mut self, line: u32, table: &Table, name: &str) -> Checked<usize> {
         let Some(value) = table.get(name) else {
-            return self.refuse(line, format!("`{name}` is missing"), "It names one of `takes`.");
+            let hint = say!("It names one of `takes`.", "它写的是 `takes` 里的一个名字。");
+            return self.refuse(line, say!("`{name}` is missing", "缺少 `{name}`"), hint);
         };
         let text = self.text(value, name)?;
         match self.takes.iter().position(|take| take.name == text) {
             Some(take) => Ok(take),
             None => {
                 let hint = self.meant(text, self.takes.iter().map(|take| take.name.as_str()));
-                self.refuse(value.line, format!("`takes` has no `{}`", short(text)), hint)
+                let text = short(text);
+                let what = say!("`takes` has no `{text}`", "`takes` 里没有 `{text}`");
+                self.refuse(value.line, what, hint)
             }
         }
     }
@@ -364,7 +384,9 @@ impl Checker<'_> {
             return Ok(movement);
         }
         let hint = self.meant(name, self.figure.movements.iter().map(|m| m.name.as_str()));
-        self.refuse(value.line, format!("the model has no movement `{}`", short(name)), hint)
+        let name = short(name);
+        let what = say!("the model has no movement `{name}`", "模型没有动作 `{name}`");
+        self.refuse(value.line, what, hint)
     }
 
     fn state_named(&mut self, value: &Value, name: &str) -> Checked<usize> {
@@ -375,7 +397,8 @@ impl Checker<'_> {
         let mut names: Vec<&str> = self.states.keys().map(String::as_str).collect();
         names.sort_unstable();
         let hint = self.meant(text, names);
-        self.refuse(value.line, format!("there is no state `{}`", short(text)), hint)
+        let text = short(text);
+        self.refuse(value.line, say!("there is no state `{text}`", "没有状态 `{text}`"), hint)
     }
 
     fn bone(&mut self, line: u32, name: &str) -> Checked<usize> {
@@ -383,26 +406,29 @@ impl Checker<'_> {
             return Ok(bone);
         }
         let hint = self.meant(name, self.figure.bones.iter().take(500).map(|b| b.name.as_str()));
-        self.refuse(line, format!("the model has no bone `{}`", short(name)), hint)
+        let name = short(name);
+        self.refuse(line, say!("the model has no bone `{name}`", "模型没有骨头 `{name}`"), hint)
     }
 
-    fn few(&mut self, line: u32, what: &str, count: usize, most: usize) -> Checked<()> {
+    fn few(&mut self, line: u32, what: Words, count: usize, most: usize) -> Checked<()> {
         if count <= most {
             return Ok(());
         }
-        self.refuse(line, format!("{count} {what}"), format!("At most {most} are read."))
+        let hint = say!("At most {most} are read.", "最多读 {most} 个。");
+        self.refuse(line, say!("{count} {what}", "{count} 个{what}", what = what), hint)
     }
 
     fn graph(&mut self, table: &Table) -> Checked<Graph> {
         let known = ["model", "takes", "start", "states", "go", "layers"];
-        self.names(table, "a graph", &known);
+        self.names(table, &say!("a graph", "动画图"), &known);
         if let Some(value) = table.listed.first() {
-            let hint = "Every part of a graph has a name.";
-            self.note(Problem::new(value.line, "a value without a name").hint(hint));
+            let hint = say!("Every part of a graph has a name.", "动画图的每一部分都有名字。");
+            let what = say!("a value without a name", "有一个值没有名字");
+            self.note(Problem::new(value.line, what).hint(hint));
         }
         if let Some(value) = table.get("takes") {
             let takes = self.table(value, "takes")?;
-            self.few(value.line, "values", takes.named.len(), MOST_TAKES)?;
+            self.few(value.line, say!("values", "参数"), takes.named.len(), MOST_TAKES)?;
             for (name, value) in &takes.named {
                 if let Ok(take) = self.take(name, value) {
                     self.takes.push(take);
@@ -414,11 +440,12 @@ impl Checker<'_> {
             None => vec![],
         };
         let Some(states) = table.get("states") else {
-            return self.refuse(1, "`states` is missing", "A graph has at least one state.");
+            let hint = say!("A graph has at least one state.", "动画图至少有一个状态。");
+            return self.refuse(1, say!("`states` is missing", "缺少 `states`"), hint);
         };
         let line = states.line;
         let named = &self.table(states, "states")?.named;
-        self.few(line, "states", named.len(), MOST_STATES)?;
+        self.few(line, say!("states", "状态"), named.len(), MOST_STATES)?;
         self.states = named.iter().enumerate().map(|(n, (name, _))| (name.clone(), n)).collect();
         let mut states = vec![];
         for (name, value) in named {
@@ -429,18 +456,25 @@ impl Checker<'_> {
         let start = match table.get("start") {
             Some(value) => self.state_named(value, "start").unwrap_or(0),
             None => {
-                let hint = "Name the state that everyone begins in: `start = \"stand\"`.";
-                self.refuse(1, "`start` is missing", hint).unwrap_or(0)
+                let hint = say!(
+                    "Name the state that everyone begins in: `start = \"stand\"`.",
+                    "写出一开始的状态：`start = \"stand\"`。"
+                );
+                self.refuse(1, say!("`start` is missing", "缺少 `start`"), hint).unwrap_or(0)
             }
         };
         if states.get(start).is_some_and(|state: &State| state.layer.is_some()) {
-            let hint = "The state that everyone begins in moves the whole body.";
-            self.note(Problem::new(line, "`start` is a state of a layer").hint(hint));
+            let hint = say!(
+                "The state that everyone begins in moves the whole body.",
+                "一开始的状态要管全身。"
+            );
+            let what = say!("`start` is a state of a layer", "`start` 是某一层的状态");
+            self.note(Problem::new(line, what).hint(hint));
         }
         let mut rules = vec![];
         if let Some(value) = table.get("go") {
             let list = self.table(value, "go")?;
-            self.few(value.line, "rules", list.listed.len(), MOST_RULES)?;
+            self.few(value.line, say!("rules", "规则"), list.listed.len(), MOST_RULES)?;
             for value in &list.listed {
                 if let Ok(rule) = self.rule(value) {
                     rules.push(rule);
@@ -451,9 +485,12 @@ impl Checker<'_> {
         if speed.is_none()
             && let Some(state) = states.iter().find(|state| state.in_step)
         {
-            let hint =
-                "`in_step` follows it: `takes = { speed = { from = 0, to = 6, start = 0 } }`.";
-            self.note(Problem::new(state.line, "`takes` has no `speed`").hint(hint));
+            let hint = say!(
+                "`in_step` follows it: `takes = {{ speed = {{ from = 0, to = 6, start = 0 }} }}`.",
+                "`in_step` 跟着它走：`takes = {{ speed = {{ from = 0, to = 6, start = 0 }} }}`。"
+            );
+            let what = say!("`takes` has no `speed`", "`takes` 里没有 `speed`");
+            self.note(Problem::new(state.line, what).hint(hint));
         }
         if !self.problems.is_empty() || states.len() != self.states.len() {
             return Err(());
@@ -471,10 +508,16 @@ impl Checker<'_> {
 
     fn take(&mut self, name: &str, value: &Value) -> Checked<Take> {
         let table = self.table(value, name)?;
-        self.names(table, "a value", &["from", "to", "start", "change", "unit", "about"]);
+        self.names(
+            table,
+            &say!("a value", "参数"),
+            &["from", "to", "start", "change", "unit", "about"],
+        );
         if FACTS.iter().any(|(fact, _, _)| *fact == name) || ["and", "or", "not"].contains(&name) {
-            let hint = "Conditions use this name for something else.";
-            return self.refuse(value.line, format!("a value cannot be called `{name}`"), hint);
+            let hint =
+                say!("Conditions use this name for something else.", "这个名字在条件里另有意思。");
+            let what = say!("a value cannot be called `{name}`", "参数不能叫 `{name}`");
+            return self.refuse(value.line, what, hint);
         }
         let mut read = |field: &str, other: f32| match table.get(field) {
             Some(value) => self.number(value, field, -LARGEST, LARGEST),
@@ -483,8 +526,13 @@ impl Checker<'_> {
         let (from, to) = (read("from", 0.0)?, read("to", 1.0)?);
         let start = read("start", from.max(0.0).min(to))?;
         if !(from < to && (from..=to).contains(&start)) {
-            let what = format!("`{name}` goes from {from} to {to} and starts at {start}");
-            return self.refuse(value.line, what, "`start` lies between `from` and `to`.");
+            let what = say!(
+                "`{name}` goes from {from} to {to} and starts at {start}",
+                "`{name}` 从 {from} 到 {to}，却从 {start} 开始"
+            );
+            let hint =
+                say!("`start` lies between `from` and `to`.", "`start` 要在 `from` 和 `to` 之间。");
+            return self.refuse(value.line, what, hint);
         }
         let change = match table.get("change") {
             Some(value) => Some(self.number(value, "change", 1e-3, 1e6)?),
@@ -503,7 +551,7 @@ impl Checker<'_> {
         let table = self.table(value, name)?;
         self.names(
             table,
-            &format!("the state `{}`", short(name)),
+            &say!("the state `{name}`", "状态 `{name}`", name = Words::same(short(name))),
             &[
                 "play",
                 "in_step",
@@ -530,29 +578,40 @@ impl Checker<'_> {
                 }),
                 "movement" => None,
                 other => {
-                    let what = format!("`bones` is \"{}\"", short(other));
-                    return self.refuse(value.line, what, "It is \"movement\" or \"physics\".");
+                    let other = short(other);
+                    let hint = say!(
+                        "It is \"movement\" or \"physics\".",
+                        "只能是 \"movement\" 或 \"physics\"。"
+                    );
+                    let what = say!("`bones` is \"{other}\"", "`bones` 是 \"{other}\"");
+                    return self.refuse(value.line, what, hint);
                 }
             },
         };
         if loose.is_none()
             && let Some(value) = table.get("towards").or(table.get("keeps_speed"))
         {
-            let hint = "They say how a body goes on that has `bones = \"physics\"`.";
-            self.note(
-                Problem::new(value.line, "`towards` and `keeps_speed` do nothing").hint(hint),
+            let hint = say!(
+                "They say how a body goes on that has `bones = \"physics\"`.",
+                "它们只对 `bones = \"physics\"` 的身体有用。"
             );
+            let what = say!(
+                "`towards` and `keeps_speed` do nothing",
+                "`towards` 和 `keeps_speed` 在这里没有作用"
+            );
+            self.note(Problem::new(value.line, what).hint(hint));
         }
         let play = match table.get("play") {
             Some(value) => self.play(value)?,
             None if loose.is_some() => Play::Nothing,
             None => {
-                let hint = "`play = \"walk\"` names a movement of the model.";
-                return self.refuse(
-                    line,
-                    format!("the state `{}` plays nothing", short(name)),
-                    hint,
+                let hint = say!(
+                    "`play = \"walk\"` names a movement of the model.",
+                    "`play = \"walk\"` 写的是模型里的一个动作。"
                 );
+                let name = short(name);
+                let what = say!("the state `{name}` plays nothing", "状态 `{name}` 没有动作");
+                return self.refuse(line, what, hint);
             }
         };
         let ground = match table.get("feet") {
@@ -561,8 +620,11 @@ impl Checker<'_> {
                 "ground" => Some(true),
                 "free" => Some(false),
                 other => {
-                    let what = format!("`feet` is \"{}\"", short(other));
-                    return self.refuse(value.line, what, "It is \"ground\" or \"free\".");
+                    let other = short(other);
+                    let hint =
+                        say!("It is \"ground\" or \"free\".", "只能是 \"ground\" 或 \"free\"。");
+                    let what = say!("`feet` is \"{other}\"", "`feet` 是 \"{other}\"");
+                    return self.refuse(value.line, what, hint);
                 }
             },
         };
@@ -582,15 +644,20 @@ impl Checker<'_> {
                     Some(layer) => Some(layer),
                     None => {
                         let hint = self.meant(text, layers.iter().map(|layer| layer.name.as_str()));
-                        let what = format!("`layers` has no `{}`", short(text));
+                        let text = short(text);
+                        let what = say!("`layers` has no `{text}`", "`layers` 里没有 `{text}`");
                         return self.refuse(value.line, what, hint);
                     }
                 }
             }
         };
         if let (Some(_), Some(_)) = (&loose, layer) {
-            let hint = "Physics moves the whole body.";
-            return self.refuse(line, "a layer cannot have `bones = \"physics\"`", hint);
+            let hint = say!("Physics moves the whole body.", "物理管的是全身。");
+            let what = say!(
+                "a layer cannot have `bones = \"physics\"`",
+                "层里的状态不能写 `bones = \"physics\"`"
+            );
+            return self.refuse(line, what, hint);
         }
         let rate = match table.get("rate") {
             Some(value) => self.amount(value, "rate", 0.0, 100.0)?,
@@ -612,17 +679,22 @@ impl Checker<'_> {
     }
 
     fn times(&mut self, value: &Value) -> Checked<At> {
-        let hint = "It is \"file\", or `{ from, until }` in seconds, or several of these.";
+        let hint = say!(
+            "It is \"file\", or `{{ from, until }}` in seconds, or several of these.",
+            "写 \"file\"，或以秒计的 `{{ 开始, 结束 }}`，或几段这样的时间。"
+        );
         if let Kind::Text(text) = &value.kind {
             if text == "file" {
                 return Ok(At::File);
             }
-            return self.refuse(value.line, format!("`at` is \"{}\"", short(text)), hint);
+            let text = short(text);
+            return self.refuse(value.line, say!("`at` is \"{text}\"", "`at` 是 \"{text}\""), hint);
         }
         let table = self.table(value, "at")?;
         let mut pair = |table: &Table| -> Checked<[f32; 2]> {
             let [from, until] = &table.listed[..] else {
-                return self.refuse(value.line, "`at` has something other than two times", hint);
+                let what = say!("`at` has something other than two times", "`at` 里不是两个时间");
+                return self.refuse(value.line, what, hint.clone());
             };
             let from = self.number(from, "at", 0.0, 1e4)?;
             Ok([from, self.number(until, "at", from, 1e4)?])
@@ -643,30 +715,43 @@ impl Checker<'_> {
             return self.movement(value).map(Play::One);
         };
         if table.get("front").is_some() || table.get("back").is_some() {
-            self.names(table, "`play`", &["front", "back"]);
+            self.names(table, &Words::same("`play`"), &["front", "back"]);
             let (Some(front), Some(back)) = (table.get("front"), table.get("back")) else {
-                let hint = "A body may lie either way: `{ front = \"…\", back = \"…\" }`.";
-                return self.refuse(value.line, "`front` or `back` is missing", hint);
+                let hint = say!(
+                    "A body may lie either way: `{{ front = \"…\", back = \"…\" }}`.",
+                    "身体可能趴着也可能躺着：`{{ front = \"…\", back = \"…\" }}`。"
+                );
+                let what = say!("`front` or `back` is missing", "缺少 `front` 或 `back`");
+                return self.refuse(value.line, what, hint);
             };
             return Ok(Play::Lying { front: self.movement(front)?, back: self.movement(back)? });
         }
-        self.names(table, "`play`", &["by", "round", "front", "back"]);
+        self.names(table, &Words::same("`play`"), &["by", "round", "front", "back"]);
         let around = table.get("round").is_some();
         if around == table.get("by").is_some() {
-            let hint = "`by = \"speed\"` mixes along a value, `round = \"toward\"` by a direction.";
-            return self.refuse(value.line, "`play` needs either `by` or `round`", hint);
+            let hint = say!(
+                "`by = \"speed\"` mixes along a value, `round = \"toward\"` by a direction.",
+                "`by = \"speed\"` 按一个参数混合，`round = \"toward\"` 按方向混合。"
+            );
+            let what =
+                say!("`play` needs either `by` or `round`", "`play` 要写 `by` 或 `round` 中的一个");
+            return self.refuse(value.line, what, hint);
         }
         let take = self.taken(value.line, table, if around { "round" } else { "by" })?;
-        self.few(value.line, "movements", table.listed.len(), MOST_POINTS)?;
+        self.few(value.line, say!("movements", "动作"), table.listed.len(), MOST_POINTS)?;
         let mut points = vec![];
         for point in &table.listed {
-            let hint = "Each is a value and a movement: `{ 1.4, \"walk\" }`.";
+            let hint = say!(
+                "Each is a value and a movement: `{{ 1.4, \"walk\" }}`.",
+                "每一项是一个值和一个动作：`{{ 1.4, \"walk\" }}`。"
+            );
             let parts = match &point.kind {
                 Kind::Table(table) => &table.listed[..],
                 _ => &[],
             };
             let [at, movement] = parts else {
-                return self.refuse(point.line, "a movement without its value", hint);
+                let what = say!("a movement without its value", "有一个动作没有写对应的值");
+                return self.refuse(point.line, what, hint);
             };
             let at = self.number(at, "play", -LARGEST, LARGEST)?;
             points.push((at, self.movement(movement)?));
@@ -681,16 +766,20 @@ impl Checker<'_> {
 
     fn rule(&mut self, value: &Value) -> Checked<Rule> {
         let table = self.table(value, "go")?;
-        self.names(table, "a rule", &["from", "to", "when", "on", "keep", "over"]);
+        self.names(table, &say!("a rule", "规则"), &["from", "to", "when", "on", "keep", "over"]);
         let line = value.line;
         let Some(to) = table.get("to") else {
-            return self.refuse(line, "a rule without `to`", "It names the state to go to.");
+            let hint = say!("It names the state to go to.", "它写的是要去的状态。");
+            return self.refuse(line, say!("a rule without `to`", "规则缺少 `to`"), hint);
         };
         let to = self.state_named(to, "to");
         let from = match table.get("from") {
             None => {
-                let hint = "It names one state, several as `{ \"stand\", \"walk\" }`, or \"any\".";
-                return self.refuse(line, "a rule without `from`", hint);
+                let hint = say!(
+                    "It names one state, several as `{{ \"stand\", \"walk\" }}`, or \"any\".",
+                    "写一个状态，或几个 `{{ \"stand\", \"walk\" }}`，或 \"any\"。"
+                );
+                return self.refuse(line, say!("a rule without `from`", "规则缺少 `from`"), hint);
             }
             Some(Value { kind: Kind::Text(text), .. }) if text == "any" => Ok(None),
             Some(Value { kind: Kind::Table(list), .. }) => {
@@ -721,8 +810,12 @@ impl Checker<'_> {
             }
         };
         if on.is_none() && when.is_none() {
-            let hint = "`on` waits for an event, `when` for a condition.";
-            return self.refuse(line, "a rule that never waits for anything", hint);
+            let hint = say!(
+                "`on` waits for an event, `when` for a condition.",
+                "`on` 等一个事件，`when` 等一个条件。"
+            );
+            let what = say!("a rule that never waits for anything", "规则没有写在等什么");
+            return self.refuse(line, what, hint);
         }
         let keep = match table.get("keep") {
             Some(value) => self.number(value, "keep", 0.0, 10.0)?,
@@ -737,11 +830,12 @@ impl Checker<'_> {
 
     fn layers(&mut self, value: &Value) -> Checked<Vec<Layer>> {
         let table = self.table(value, "layers")?;
-        self.few(value.line, "layers", table.named.len(), MOST_LAYERS)?;
+        self.few(value.line, say!("layers", "层"), table.named.len(), MOST_LAYERS)?;
         let mut out = vec![];
         for (name, value) in &table.named {
             let table = self.table(value, name)?;
-            self.names(table, &format!("the layer `{}`", short(name)), &["from", "share", "over"]);
+            let place = say!("the layer `{name}`", "层 `{name}`", name = Words::same(short(name)));
+            self.names(table, &place, &["from", "share", "over"]);
             // From the bone that is named down, until another one is.
             let mut named: HashMap<usize, Amount> = HashMap::new();
             if let Some(value) = table.get("from") {
@@ -755,12 +849,13 @@ impl Checker<'_> {
                 }
             }
             if named.is_empty() {
-                let hint = "`from = \"spine1\"` gives it this bone and all that hang on it.";
-                return self.refuse(
-                    value.line,
-                    format!("the layer `{}` has no bones", short(name)),
-                    hint,
+                let hint = say!(
+                    "`from = \"spine1\"` gives it this bone and all that hang on it.",
+                    "`from = \"spine1\"` 表示这根骨头和挂在它上面的全部骨头。"
                 );
+                let name = short(name);
+                let what = say!("the layer `{name}` has no bones", "层 `{name}` 没有骨头");
+                return self.refuse(value.line, what, hint);
             }
             let mut shares = vec![];
             let mut of_bone: Vec<u32> = Vec::with_capacity(self.figure.bones.len());

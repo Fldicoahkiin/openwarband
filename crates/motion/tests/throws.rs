@@ -1,13 +1,14 @@
-//! Soldiers thrown at walls, into corners, up stairs and off a roof 45 m high.
+//! People thrown at walls, into corners, up stairs and off a roof 45 m high.
 //!
 //! Where they are is compared with the same places written down as solid boxes, whose depth is worked
 //! out here and not by the physics.
 
-use glam::{Quat, Vec3};
-use std::{f32::consts::PI, path::PathBuf, sync::Arc};
-use wse3_motion::{Figure, Graph, Part, Person, Rigid, STEP, Told, World};
+mod support;
 
-const THROWS: usize = 1000;
+use glam::{Quat, Vec3};
+use std::{f32::consts::PI, sync::Arc};
+use support::man;
+use wse3_motion::{Figure, Graph, Part, Person, Rigid, STEP, Told, World};
 
 /// Metres that a body may be in something, and seconds after the first touch in which it lies still.
 const DEEP: f32 = 0.02;
@@ -113,7 +114,7 @@ fn throw(
     let facing = random.within(-PI, PI);
     let id = world.add(Person::new(figure.clone(), graph.clone(), place.start, facing));
     let way = Quat::from_rotation_z(random.within(-0.7, 0.7)) * place.ahead;
-    world.person_mut(id).unwrap().set("speed", if n.is_multiple_of(2) { 0.0 } else { 3.2 });
+    world.person_mut(id).unwrap().set("speed", if n.is_multiple_of(2) { 0.0 } else { 2.8 });
     (0..n % 40).for_each(|_| world.step());
     world.person_mut(id).unwrap().send(
         "struck",
@@ -201,13 +202,19 @@ fn throw(
 }
 
 #[test]
-#[ignore = "needs WSE3_SOLDIERS"]
 fn thrown_people_stay_out_of_walls_and_come_to_rest() {
-    let folder =
-        PathBuf::from(std::env::var_os("WSE3_SOLDIERS").expect("WSE3_SOLDIERS names no folder"));
-    let figure = Arc::new(Figure::open(&folder.join("spearman_a.glb")).unwrap());
-    let text = include_str!("../../../examples/animations/soldier.lua");
-    let graph = Arc::new(Graph::read(text, "soldier.lua", &figure).unwrap());
+    throw_everywhere(40);
+}
+
+#[test]
+#[ignore = "takes minutes"]
+fn a_thousand_thrown_people_stay_out_of_walls_and_come_to_rest() {
+    throw_everywhere(1000);
+}
+
+/// Throws someone this many times at every place, each time another way.
+fn throw_everywhere(throws: usize) {
+    let (figure, graph) = man();
     let mut good = true;
     for place in places() {
         let solid = triangles(&place.boxes);
@@ -216,7 +223,7 @@ fn thrown_people_stay_out_of_walls_and_come_to_rest() {
                 .map(|w| {
                     let (figure, graph, place, solid) = (&figure, &graph, &place, &solid);
                     scope.spawn(move || {
-                        let mine = (0..THROWS).filter(|n| n % 4 == w);
+                        let mine = (0..throws).filter(|n| n % 4 == w);
                         mine.map(|n| throw(figure, graph, place, solid, n)).collect::<Vec<_>>()
                     })
                 })
@@ -234,12 +241,12 @@ fn thrown_people_stay_out_of_walls_and_come_to_rest() {
         let faster = all.iter().map(|t| t.faster).fold(f32::MIN, f32::max);
         let lost = all.iter().filter(|t| t.lost).count();
         println!(
-            "{:7} {THROWS} throws: deepest {:.2} cm, median {:.2}, {deep} over 2 cm; {lost} through a wall; {faster:.1} m/s beyond the throw and the fall; at rest {:.2} s after the first touch, median {:.2}, {late} later than 3 s; {last:.2} s after the blow; weapon up to {:.1} cm deep",
+            "{:7} {throws} throws: deepest {:.2} cm, median {:.2}, {deep} over 2 cm; {lost} through a wall; {faster:.1} m/s beyond the throw and the fall; at rest {:.2} s after the first touch, median {:.2}, {late} later than 3 s; {last:.2} s after the blow; weapon up to {:.1} cm deep",
             place.name,
-            depths[THROWS - 1],
-            depths[THROWS / 2],
-            rests[THROWS - 1],
-            rests[THROWS / 2],
+            depths[throws - 1],
+            depths[throws / 2],
+            rests[throws - 1],
+            rests[throws / 2],
             all.iter().map(|t| t.weapon * 100.0).fold(0.0, f32::max),
         );
         let lies: Vec<_> = all.iter().filter_map(|t| t.lies).collect();

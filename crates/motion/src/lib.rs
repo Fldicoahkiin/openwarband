@@ -29,7 +29,7 @@ pub use physique::{Joint, Part, Physique};
 pub use playing::Told;
 pub use rigid::{Rigid, wrap, yaw_of};
 pub use world::{PersonId, SolidId, World};
-pub use wse3_table::Problem;
+pub use wse3_table::{Language, Problem, Words};
 
 use std::path::{Path, PathBuf};
 
@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 pub enum Error {
     /// A model that cannot move.
     #[error("{0}")]
-    Figure(String),
+    Figure(Words),
     #[error(transparent)]
     Model(#[from] wse3_model::Error),
     #[error("{path}: {source}")]

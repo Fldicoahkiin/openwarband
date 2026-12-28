@@ -2,12 +2,13 @@
 
 use crate::{
     Error, Figure, Result, Rigid,
-    figure::{UNIT, apart, within},
+    figure::{apart, unit, within},
     rigid::yaw_of,
 };
 use glam::{Quat, Vec3};
 use serde::Deserialize;
 use wse3_model::{Clip, Turn, Vector};
+use wse3_table::{Words, say};
 
 /// Seconds between two looks at a movement whose feet are watched.
 const LOOK: f32 = 1.0 / 60.0;
@@ -159,14 +160,17 @@ pub struct Movement {
 impl Movement {
     pub(crate) fn new(figure: &Figure, clip: usize, about: About) -> Result<Self> {
         let of = &figure.model.clips[clip];
-        let refuse =
-            |what: String| Err(Error::Figure(format!("the movement `{}` {what}", of.name)));
+        let name = &of.name;
+        let refuse = |what: Words| {
+            let what = say!("the movement `{name}` {what}", "动作 `{name}` {what}", what = what);
+            Err(Error::Figure(what))
+        };
         let length = of.end - of.start;
         if length < 0.0 || length.is_nan() {
-            return refuse("ends before it starts".into());
+            return refuse(say!("ends before it starts", "还没开始就结束了"));
         }
         if length > LONGEST {
-            return refuse(format!("lasts more than {LONGEST} s"));
+            return refuse(say!("lasts more than {LONGEST} s", "长度超过 {LONGEST} 秒"));
         }
         let length = if length < SHORTEST { 0.0 } else { length };
         let plain = figure.model.constraints.is_empty()
@@ -228,7 +232,11 @@ impl Movement {
             out.speed = way.length() / length;
             out.toward = if way.length() > 1e-3 { (-way.x).atan2(way.y) } else { 0.0 };
             if !within(out.speed, MOST_SPEED) {
-                return refuse(format!("goes more than {MOST_SPEED} m in a second. {UNIT}"));
+                return refuse(say!(
+                    "goes more than {MOST_SPEED} m in a second. {unit}",
+                    "一秒走超过 {MOST_SPEED} 米。{unit}",
+                    unit = unit()
+                ));
             }
         }
         let feet = match about.feet {
