@@ -196,7 +196,9 @@ impl Setting {
                 let stepped = match self.step {
                     Some(step) if step > 0.0 => {
                         let from = self.min.unwrap_or(0.0);
-                        from + ((v - from) / step).round() * step
+                        let stepped = from + ((v - from) / step).round() * step;
+                        // 3.4 and not 3.4000000000000004, which is what steps of 0.1 add up to.
+                        format!("{stepped:.13e}").parse().unwrap_or(stepped)
                     }
                     _ => v,
                 };
@@ -629,6 +631,8 @@ mod tests {
         };
         assert_eq!(speed.fit(Choice::Number(1.3)), Ok(Choice::Number(1.25)));
         assert_eq!(speed.fit(Choice::Number(9.0)), Ok(Choice::Number(3.0)));
+        (speed.min, speed.max, speed.step) = (Some(1.0), Some(15.0), Some(0.1));
+        assert_eq!(speed.fit(Choice::Number(3.4)), Ok(Choice::Number(3.4)));
         assert!(speed.fit(Choice::Flag(true)).unwrap_err().contains("number"));
         speed.choices = vec![(Choice::Text("slow".into()), Said::plain("Slow"))];
         assert!(speed.fit(Choice::Text("fast".into())).unwrap_err().contains("\"slow\""));
