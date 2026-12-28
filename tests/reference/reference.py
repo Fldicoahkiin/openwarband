@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
-"""Works out poses and outlines from the game's files, without using any of this repository's code.
+"""Works out from the game's files what a picture should be, without this repository's code.
 
 The archive layout comes from the published template
 https://github.com/Swyter/mab-tools/blob/master/mab_brf_file.bt. Everything is computed in double
 precision, rotations by turning vectors with quaternions instead of by multiplying matrices.
 
-    reference.py joints  GAME < [{"action": ..., "variant": ..., "progress": ...}, ...]
-    reference.py outline GAME < {"size": ..., "eye": ..., "target": ..., "fov": ..., "near": ...,
-                                 "action": ..., "variant": ..., "progress": ...,
-                                 "parts": [{"mesh": ..., "bone": ..., "mirror": ...}, ...],
-                                 "pictures": [PNG, ...], "background": [r, g, b]}
+    reference.py COMMAND GAME < request.json > answer.json
 
-Both read JSON from standard input and write JSON to standard output.
+    joints      joint matrices of an action at some progress
+    outline     pixels that a figure covers, compared with pictures
+    shadow      pixels of the ground in a figure's shadow, compared with pictures
+    motion      movement of each pixel of a figure between two moments, compared with an image
+    cascades    ranges of shadow cascades, and whether they hold what the camera sees
+    highlight   light that a surface reflects by the Cook-Torrance model
+    materials   energy of classic highlights and of what they were converted to
+
+Each command's function says what its request holds.
 """
 
 import json
@@ -297,51 +301,291 @@ def cover(mask, corners):
     mask[top:bottom, left:right] |= inside
 
 
-def outline(game, request):
-    from PIL import Image
+class View:
+    """A camera with Z up: eye, target, fov in degrees, size."""
 
-    clip, time = sequence(game, request)
+    def __init__(self, request, size):
+        self.width, self.height = size
+        self.eye, target = np.array(request["eye"], float), np.array(request["target"], float)
+        self.forward = (target - self.eye) / np.linalg.norm(target - self.eye)
+        self.right = np.cross(self.forward, [0, 0, 1])
+        self.right /= np.linalg.norm(self.right)
+        self.up = np.cross(self.right, self.forward)
+        self.scale = self.height / 2 / np.tan(np.radians(request["fov"]) / 2)
+
+    def project(self, points):
+        """Pixels right and down, and distance along the view."""
+        view = points - self.eye
+        depth = view @ self.forward
+        x = self.width / 2 + self.scale * (view @ self.right) / depth
+        y = self.height / 2 - self.scale * (view @ self.up) / depth
+        return np.column_stack([x, y]), depth
+
+
+def figure(game, request, moments):
+    """Faces of a figure's parts, with their corners in the world at each moment."""
     parts = request["parts"]
+    clip, _ = sequence(game, moments[0])
     wanted = {("skeleton", SKELETON), ("skeleton_anim", clip)}
     found = load(game, wanted | {("mesh", part["mesh"].lower()) for part in parts})
     bones = found["skeleton", SKELETON]
-    rest, posed = pose(bones), pose(bones, found["skeleton_anim", clip], time)
-
-    width, height = request["size"]
-    eye, target = np.array(request["eye"], float), np.array(request["target"], float)
-    forward = (target - eye) / np.linalg.norm(target - eye)
-    right = np.cross(forward, [0, 0, 1])
-    right /= np.linalg.norm(right)
-    up = np.cross(right, forward)
-    scale = height / 2 / np.tan(np.radians(request["fov"]) / 2)
-
-    mask = np.zeros((height, width), bool)
+    rest = pose(bones)
+    poses = [pose(bones, found["skeleton_anim", clip], sequence(game, m)[1]) for m in moments]
     for part in parts:
         data = found["mesh", part["mesh"].lower()]
         shapes = [data]
         if part.get("mirror"):
-            shapes.append({**data, "points": data["points"] * [-1, 1, 1], "faces": data["faces"][:, ::-1]})
+            mirrored = {"points": data["points"] * [-1, 1, 1], "faces": data["faces"][:, ::-1]}
+            shapes.append({**data, **mirrored})
         for shape in shapes:
-            view = skinned(part, shape, bones, rest, posed) - eye
-            depth = view @ forward
-            assert depth.min() > request["near"], "behind the near plane"
-            screen = np.column_stack(
-                [width / 2 + scale * (view @ right) / depth, height / 2 - scale * (view @ up) / depth]
-            )
-            for corners in screen[shape["faces"]]:
-                # Seen from behind, counter-clockwise faces turn clockwise and are not drawn.
-                (ax, ay), (bx, by), (cx, cy) = corners
-                if (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) < 0:
-                    cover(mask, corners)
+            yield shape["faces"], [skinned(part, shape, bones, rest, posed) for posed in poses]
 
+
+def front(corners):
+    """Seen from behind, counter-clockwise faces turn clockwise and are not drawn."""
+    (ax, ay), (bx, by), (cx, cy) = corners
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) < 0
+
+
+def silhouette(view, near, faces_and_points):
+    mask = np.zeros((view.height, view.width), bool)
+    for faces, points in faces_and_points:
+        screen, depth = view.project(points)
+        assert depth.min() > near, "behind the near plane"
+        for corners in screen[faces]:
+            if front(corners):
+                cover(mask, corners)
+    return mask
+
+
+def picture(path):
+    from PIL import Image
+
+    return np.asarray(Image.open(path))[..., :3]
+
+
+def outline(game, request):
+    """size, camera {eye, target, fov, near}, action, variant, progress, parts, pictures, background"""
+    view = View(request["camera"], request["size"])
+    shapes = [(faces, points) for faces, (points,) in figure(game, request, [request])]
+    mask = silhouette(view, request["camera"]["near"], shapes)
     out = {"covered": int(mask.sum()), "pictures": []}
     for path in request["pictures"]:
-        picture = np.asarray(Image.open(path))[..., :3]
-        drawn = (picture != request["background"]).any(axis=2)
+        drawn = (picture(path) != request["background"]).any(axis=2)
         out["pictures"].append({"covered": int(drawn.sum()), "different": int((drawn != mask).sum())})
     return out
 
 
+def distance_to_edge(pixels, mask):
+    """How many pixels away from the edge of the mask the farthest of the pixels lies."""
+    near = np.zeros_like(mask)
+    near[:, 1:] |= mask[:, 1:] != mask[:, :-1]
+    near[1:] |= mask[1:] != mask[:-1]
+    near[:, :-1] |= near[:, 1:]
+    near[:-1] |= near[1:]
+    distance = 1
+    while (pixels & ~near).any():
+        grown = near.copy()
+        grown[1:] |= near[:-1]
+        grown[:-1] |= near[1:]
+        near = grown.copy()
+        near[:, 1:] |= grown[:, :-1]
+        near[:, :-1] |= grown[:, 1:]
+        distance += 1
+    return distance
+
+
+def shadow(game, request):
+    """As for outline, with towards: the direction to the light. The ground is at height 0, lit by
+    nothing but this light."""
+    view = View(request["camera"], request["size"])
+    towards = np.array(request["towards"], float)
+    shapes = [(faces, points) for faces, (points,) in figure(game, request, [request])]
+    body = silhouette(view, request["camera"]["near"], shapes)
+    dark = np.zeros_like(body)
+    for faces, points in shapes:
+        # Along the light onto the ground. What is under the ground casts nothing on it.
+        fallen = points - towards * (np.maximum(points[:, 2:], 0) / towards[2])
+        fallen[:, 2] = 0
+        for corners in view.project(fallen)[0][faces]:
+            cover(dark, corners)
+    dark &= ~body
+    out = {"shadow": int(dark.sum()), "pictures": []}
+    for path in request["pictures"]:
+        color = picture(path)[..., 0] / 255
+        light = np.where(color <= 0.04045, color / 12.92, ((color + 0.055) / 1.055) ** 2.4)
+        lit = np.median(light[~body & ~dark])
+        drawn = (light < lit / 2) & ~body
+        different = drawn != dark
+        out["pictures"].append({
+            "shadow": int(drawn.sum()),
+            "different": int(different.sum()),
+            "farthest": distance_to_edge(different, dark),
+        })
+    return out
+
+
+def motion(game, request):
+    """size, now and before {eye, target, fov, near, action, variant, progress}, parts, shift: by
+    how much the picture is moved right and down, in pixels, and image: a file of two half floats for
+    each pixel, the movement right and down in shares of the size."""
+    now, before = request["now"], request["before"]
+    size = request["size"]
+    view, view_before = View(now, size), View(before, size)
+    nearest = np.full((view.height, view.width), np.inf)
+    expected = np.zeros((view.height, view.width, 2))
+    for faces, (points, old) in figure(game, request, [now, before]):
+        screen, depth = view.project(points)
+        screen = screen + request["shift"]
+        old = view_before.project(old)
+        for face in faces:
+            corners = screen[face]
+            if not front(corners):
+                continue
+            low = np.maximum(np.floor(corners.min(0)).astype(int) - 1, 0)
+            high = np.minimum(np.ceil(corners.max(0)).astype(int) + 1, [view.width, view.height])
+            if (low >= high).any():
+                continue
+            mask = np.zeros((high[1] - low[1], high[0] - low[0]), bool)
+            cover(mask, corners - low)
+            y, x = np.nonzero(mask)
+            if not len(x):
+                continue
+            at = np.column_stack([x, y]) + low + 0.5
+            # Shares of the corners on the image, and from them on the surface itself.
+            (a, b, c), ab, ac = corners, corners[1] - corners[0], corners[2] - corners[0]
+            area = ab[0] * ac[1] - ab[1] * ac[0]
+            v = ((at - a) @ [ac[1], -ac[0]]) / area
+            w = ((at - a) @ [-ab[1], ab[0]]) / area
+            flat = np.column_stack([1 - v - w, v, w]) / depth[face]
+            distance = 1 / flat.sum(1)
+            share = flat * distance[:, None]
+            # Where the same point of the surface was: homogeneous coordinates blend linearly.
+            weights = share * old[1][face]
+            place = weights @ old[0][face] / weights.sum(1)[:, None]
+            row, column = y + low[1], x + low[0]
+            closer = distance < nearest[row, column]
+            row, column = row[closer], column[closer]
+            nearest[row, column] = distance[closer]
+            expected[row, column] = (at - request["shift"] - place)[closer]
+    image = np.fromfile(request["image"], "<f2").reshape(view.height, view.width, 2)
+    covered = np.isfinite(nearest)
+    gap = np.linalg.norm(image[covered] * size - expected[covered], axis=1)
+    return {
+        "covered": int(covered.sum()),
+        "largest_movement": float(np.linalg.norm(expected[covered], axis=1).max()),
+        "mean_error": float(gap.mean()),
+        "share_over_a_tenth": float((gap > 0.1).mean()),
+    }
+
+
+def cascades(_game, request):
+    """distance, split, resolution, towards, points in the world, and views: each a camera
+    {position, right, up, forward, edges: [left, right, bottom, top], near} with its cascades
+    {start, end, texel, view_projection by columns}."""
+    towards = np.array(request["towards"], float)
+    towards /= np.linalg.norm(towards)
+    out = {"ends": 0.0, "outside": -np.inf, "turned": 0.0, "crawl": 0.0, "moved": np.inf}
+    places = []
+    for view in request["views"]:
+        near, count = view["near"], len(view["cascades"])
+        left, right, bottom, top = np.array(view["edges"]) / near
+        axes = np.array([view["right"], view["up"], view["forward"]])
+        start = near
+        place = []
+        for i, cascade in enumerate(view["cascades"], 1):
+            # Zhang et al., "Parallel-Split Shadow Maps for Large-scale Virtual Environments".
+            ratio = near * (request["distance"] / near) ** (i / count)
+            even = near + (request["distance"] - near) * i / count
+            end = request["split"] * ratio + (1 - request["split"]) * even
+            out["ends"] = max(out["ends"], abs(cascade["start"] / start - 1), abs(cascade["end"] / end - 1))
+            matrix = np.array(cascade["view_projection"]).reshape(4, 4).T
+            corners = [
+                np.array(view["position"]) + np.array([x, y, 1]) * depth @ axes
+                for depth in (start, end)
+                for x in (left, right)
+                for y in (bottom, top)
+            ]
+            clip = np.column_stack([corners, np.ones(8)]) @ matrix.T
+            # Texels by which a corner sticks out of the map, and depth outside of 0 to 1.
+            half = request["resolution"] / 2
+            out["outside"] = max(out["outside"], (np.abs(clip[:, :2]).max() - 1) * half)
+            assert ((clip[:, 2] >= 0) & (clip[:, 2] <= 1)).all(), "a corner is beyond the map's depth"
+            # Moving along the light changes the depth and nothing else.
+            out["turned"] = max(out["turned"], np.abs(matrix[:2, :3] @ towards).max())
+            out["texel"] = max(
+                out.get("texel", 0), abs(np.linalg.norm(matrix[0, :3]) * half * cascade["texel"] - 1)
+            )
+            points = np.column_stack([request["points"], np.ones(len(request["points"]))])
+            place.append((points @ matrix.T)[:, :2] * half)
+            start = end
+        places.append(place)
+    # From view to view, points may move over a map by whole texels only.
+    for place in places[1:]:
+        shift = np.array(place) - np.array(places[0])
+        out["crawl"] = max(out["crawl"], np.abs(shift - np.round(shift)).max())
+        # How far each map did move, for a sign that there was something to test.
+        out["moved"] = min(out["moved"], np.abs(shift).max(axis=(1, 2)).min())
+    return out
+
+
+def reflected(normal, eye, light, reflectance, roughness):
+    """Cook-Torrance with GGX, height-correlated Smith masking and Schlick's Fresnel term, from the
+    papers: Walter et al. 2007, Heitz 2014, Schlick 1994. Directions may be arrays."""
+    alpha = roughness**2
+    half = eye + light
+    half = half / np.linalg.norm(half, axis=-1, keepdims=True)
+    cos_h, cos_l, cos_v = half @ normal, light @ normal, eye @ normal
+    tangent_h = np.sqrt(np.maximum(1 - cos_h**2, 0)) / cos_h
+    distribution = alpha**2 / (np.pi * cos_h**4 * (alpha**2 + tangent_h**2) ** 2)
+
+    def shadowing(cosine):
+        return (np.sqrt(1 + alpha**2 * (1 / cosine**2 - 1)) - 1) / 2
+
+    masking = 1 / (1 + shadowing(cos_l) + shadowing(cos_v))
+    fresnel = reflectance + (1 - reflectance) * (1 - (half * eye).sum(-1)) ** 5
+    return distribution * masking * fresnel / (4 * cos_l * cos_v), fresnel
+
+
+def highlight(_game, request):
+    """A list of normal, eye, light, reflectance, roughness and albedo. Answers with the radiance for
+    an irradiance of pi on a surface facing the light."""
+    out = []
+    for item in request:
+        normal, eye, light = (np.array(item[k], float) for k in ("normal", "eye", "light"))
+        normal, eye, light = (v / np.linalg.norm(v) for v in (normal, eye, light))
+        value, fresnel = reflected(normal, eye, light, item["reflectance"], item["roughness"])
+        diffuse = item["albedo"] * (1 - fresnel) / np.pi
+        out.append(float((value + diffuse) * (light @ normal) * np.pi))
+    return out
+
+
+def materials(_game, request):
+    """A list of exponent, color, reflectance and roughness. Answers with the largest differences: of
+    the energy sent back to an eye straight above, and of the peak of the distributions."""
+    # Directions of the light over the hemisphere, with the solid angle of each.
+    steps = 4000
+    angle = (np.arange(steps) + 0.5) / steps * np.pi / 2
+    light = np.column_stack([np.sin(angle), np.zeros(steps), np.cos(angle)])
+    solid = 2 * np.pi * np.sin(angle) * (np.pi / 2 / steps)
+    up = np.array([0.0, 0.0, 1.0])
+    energy, peak = [], []
+    for item in request:
+        color, reflectance = max(item["color"]), max(item["reflectance"])
+        # The classic model adds color * cos^exponent to albedo * cos, for light whose irradiance
+        # is pi. Its cosine is that of the half vector, at half the light's angle.
+        classic = color / np.pi * (np.cos(angle / 2) ** item["exponent"] * solid).sum()
+        # Schlick's rise towards grazing angles comes on top of what the classic model describes.
+        value, _ = reflected(up, up, light, 1.0, item["roughness"])
+        energy.append(reflectance * (value * light[:, 2] * solid).sum() / classic - 1)
+        ggx = 1 / (np.pi * item["roughness"] ** 4)
+        peak.append(ggx / ((item["exponent"] + 2) / (2 * np.pi)) - 1)
+    return {"count": len(request), "energy": np.abs(energy).max(), "peak": np.abs(peak).max()}
+
+
+COMMANDS = [joints, outline, shadow, motion, cascades, highlight, materials]
+
 if __name__ == "__main__":
     command, root = sys.argv[1:]
-    json.dump({"joints": joints, "outline": outline}[command](Path(root), json.load(sys.stdin)), sys.stdout)
+    run = {function.__name__: function for function in COMMANDS}[command]
+    json.dump(run(Path(root), json.load(sys.stdin)), sys.stdout)

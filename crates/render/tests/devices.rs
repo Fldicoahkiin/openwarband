@@ -1,9 +1,11 @@
 //! The library's interface on a real device, with pictures simple enough to work out by hand.
 
+use glam::Vec3;
 use wse3_render::{
-    Affine, Alpha, Api, Camera, DeviceOptions, Draw, Effects, Error, Fog, Frame, Indices,
-    JointRange, Light, LightKind, Material, MeshData, MeshId, Output, PixelFormat, Renderer,
-    TargetDesc, TargetFormat, TargetId, TextureSource, TextureUse, Vertex,
+    Affine, Alpha, AmbientOcclusion, Api, Camera, DeviceOptions, Draw, Effects, Error, Fog, Frame,
+    Indices, JointRange, Layer, Light, LightKind, Material, MeshData, MeshId, Output, PixelFormat,
+    Previous, Renderer, Shadows, SkyMap, TargetDesc, TargetFormat, TargetId, TextureId,
+    TextureSource, TextureUse, TransparentOrder, Vertex,
 };
 
 const SIZE: u32 = 64;
@@ -131,6 +133,16 @@ on_each_backend! {
     an_hdr_target_receives_linear_light
     a_dynamic_mesh_keeps_its_latest_vertices
     transparent_surfaces_blend_from_far_to_near
+    transparent_surfaces_keep_the_callers_order_if_asked
+    surfaces_add_to_and_multiply_what_is_behind_them
+    a_white_sky_lights_a_surface_evenly
+    the_sky_map_has_its_middle_ahead_and_its_right_half_to_the_right
+    corners_receive_less_ambient_light
+    temporal_antialiasing_softens_edges_and_comes_to_rest
+    a_cut_drops_the_history
+    draws_that_nothing_sees_are_left_out
+    the_graphics_card_reports_its_time
+    settings_that_cannot_work_are_errors
     destroyed_resources_are_unknown_and_harmless
     bad_input_is_an_error_and_leaves_the_renderer_usable
 }
@@ -208,6 +220,14 @@ fn a_dynamic_mesh_keeps_its_latest_vertices(api: Api) {
 
 fn transparent_surfaces_blend_from_far_to_near(api: Api) {
     let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    // Handed over near to far, with the opaque wall last.
+    let draws = sheets(&mut bench);
+    let blended = bench.radiance(&frame(&draws));
+    assert!(close(blended, [0.5, 0.25, 0.25]), "{blended:?}");
+}
+
+/// A sheet of red in front of a sheet of green in front of a blue wall. Both sheets let half through.
+fn sheets(bench: &mut Bench) -> [Draw; 3] {
     let mesh = bench.mesh(&square(0.0, 0.0), false);
     let glass = |color| Material { color, alpha: Alpha::Blend, ..Default::default() };
     let mut near = bench.draw(mesh, &glass([1.0, 0.0, 0.0, 0.5]));
@@ -215,9 +235,193 @@ fn transparent_surfaces_blend_from_far_to_near(api: Api) {
     let wall = bench.draw(mesh, &Material { color: [0.0, 0.0, 1.0, 1.0], ..Default::default() });
     near.transform.0[1][3] = -0.02;
     far.transform.0[1][3] = -0.01;
-    // Handed over near to far, with the opaque wall last.
-    let blended = bench.radiance(&frame(&[near, far, wall]));
-    assert!(close(blended, [0.5, 0.25, 0.25]), "{blended:?}");
+    [near, far, wall]
+}
+
+fn transparent_surfaces_keep_the_callers_order_if_asked(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let draws = sheets(&mut bench);
+    let blended = bench.radiance(&Frame { order: TransparentOrder::AsGiven, ..frame(&draws) });
+    // Green lies over red, though it is further away.
+    assert!(close(blended, [0.25, 0.5, 0.25]), "{blended:?}");
+}
+
+fn surfaces_add_to_and_multiply_what_is_behind_them(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let mut layer = |color, alpha, y| {
+        let mut draw = bench.draw(mesh, &Material { color, alpha, ..Default::default() });
+        draw.transform.0[1][3] = y;
+        draw
+    };
+    let wall = layer([0.5, 0.25, 1.0, 1.0], Alpha::Opaque, 0.0);
+    let glow = layer([0.2, 0.4, 0.6, 0.5], Alpha::Add, -0.01);
+    let shade = layer([0.5, 1.0, 0.0, 0.5], Alpha::Multiply, -0.01);
+    let added = bench.radiance(&frame(&[wall, glow]));
+    let multiplied = bench.radiance(&frame(&[wall, shade]));
+    assert!(close(added, [0.6, 0.45, 1.3]), "{added:?}");
+    assert!(close(multiplied, [0.375, 0.25, 0.5]), "{multiplied:?}");
+}
+
+/// A panorama with one colour for each quarter: top left, top right, bottom left, bottom right.
+fn quarters(bench: &mut Bench, colors: [[u8; 4]; 4]) -> TextureId {
+    let [width, height] = [360u32, 180];
+    let texel = |i: u32| colors[(i / width / 90 * 2 + i % width / 180) as usize];
+    let texels: Vec<u8> = (0..width * height).flat_map(texel).collect();
+    let source = TextureSource::Pixels {
+        size: [width, height],
+        format: PixelFormat::Rgba8,
+        levels: &[&texels],
+    };
+    bench.renderer.create_texture(source, TextureUse::Color).unwrap()
+}
+
+fn a_white_sky_lights_a_surface_evenly(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let texture = quarters(&mut bench, [[255; 4]; 4]);
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let color = [0.5, 0.25, 1.0, 1.0];
+    let draws = [bench.draw(mesh, &Material { color, ..Default::default() })];
+    let map = SkyMap { texture, strength: [0.8, 0.8, 0.4], turn: 1.0, visible: false };
+    let seen = bench.radiance(&Frame {
+        sky: [0.0; 3],
+        ground: [0.0; 3],
+        sky_map: Some(map),
+        ..frame(&draws)
+    });
+    assert!(close(seen, [0.4, 0.2, 0.4]), "{seen:?}");
+}
+
+fn the_sky_map_has_its_middle_ahead_and_its_right_half_to_the_right(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let colors = [[255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255], [255; 4]];
+    let texture = quarters(&mut bench, colors);
+    let map = SkyMap { texture, strength: [1.0; 3], turn: 0.0, visible: true };
+    let pixels = bench.pixels(&Frame { sky_map: Some(map), ..frame(&[]) });
+    let seen = [(0.2, 0.2), (0.8, 0.2), (0.2, 0.8), (0.8, 0.8)].map(|(x, y)| pixels[at(x, y)]);
+    assert_eq!(seen, colors);
+}
+
+/// A rectangle by its corners, counter-clockwise from the front.
+fn rectangle(corners: [[f32; 3]; 4], normal: [f32; 3]) -> [Vertex; 4] {
+    let [a, b, c, d] = square(0.0, 0.0);
+    let [e, f, g, h] = corners;
+    [(a, e), (b, f), (c, g), (d, h)].map(|(vertex, position)| Vertex { position, normal, ..vertex })
+}
+
+/// A floor that ends at a wall, seen from above at 45 degrees with their edge in the middle.
+fn corners_receive_less_ambient_light(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let floor = [[-9.0, -9.0, 0.0], [9.0, -9.0, 0.0], [9.0, 0.0, 0.0], [-9.0, 0.0, 0.0]];
+    let wall = [[-9.0, 0.0, 0.0], [9.0, 0.0, 0.0], [9.0, 0.0, 9.0], [-9.0, 0.0, 9.0]];
+    let floor = bench.mesh(&rectangle(floor, [0.0, 0.0, 1.0]), false);
+    let wall = bench.mesh(&rectangle(wall, [0.0, -1.0, 0.0]), false);
+    let material = Material::default();
+    let draws = [bench.draw(floor, &material), bench.draw(wall, &material)];
+    let camera = Camera::look_at(Vec3::new(0.0, -1.0, 1.0), Vec3::ZERO, 1.0, 1.0, 0.1, 50.0);
+    let occlusion = AmbientOcclusion { radius: 0.6, strength: 1.0 };
+    let effects = Effects { ambient_occlusion: Some(occlusion), ..Effects::NONE };
+    bench.pixels(&Frame { camera, effects, ..frame(&draws) });
+    let image = bench.renderer.read_layer(bench.target, Layer::AmbientOcclusion).unwrap();
+    let texel = image.len() / (SIZE * SIZE) as usize;
+    let share = |row: usize| f32::from(image[(row * SIZE as usize + 32) * texel]) / 255.0;
+    // The edge lies between rows 31 and 32, and row 60 is further from the wall than the radius.
+    let (wall, floor, open) = (share(31), share(32), share(60));
+    println!("wall {wall}, floor {floor}, open floor {open}");
+    // In the edge itself, the other surface is in the way of exactly half of the light.
+    assert!((0.5..0.75).contains(&floor));
+    // Both surfaces face the eye at the same angle.
+    assert!((wall - floor).abs() < 0.04);
+    assert!(open > 0.98);
+}
+
+/// A square turned a little, so that its edges run across the pixels.
+fn turned(bench: &mut Bench) -> Draw {
+    let mesh = bench.mesh(&square(-0.5, -0.5), false);
+    let mut draw = bench.draw(mesh, &Material::default());
+    let (sin, cos) = 0.3f32.sin_cos();
+    draw.transform = Affine([[cos, 0.0, -sin, 0.0], [0.0, 1.0, 0.0, 0.0], [sin, 0.0, cos, 0.0]]);
+    draw
+}
+
+/// Draws frames in which nothing moves, and returns the last picture.
+fn still(bench: &mut Bench, draw: Draw, frames: std::ops::Range<u32>) -> Vec<[u8; 4]> {
+    let (draws, transforms) = ([draw], [draw.transform]);
+    let previous = Previous { transforms: &transforms, joints: &[] };
+    let effects = Effects { temporal_antialiasing: true, ..Effects::NONE };
+    let picture =
+        |index| bench.pixels(&Frame { index, effects, previous: Some(previous), ..frame(&draws) });
+    frames.map(picture).last().unwrap()
+}
+
+fn between_black_and_white(pixels: &[[u8; 4]]) -> usize {
+    pixels.iter().filter(|p| (20..235).contains(&p[0])).count()
+}
+
+fn temporal_antialiasing_softens_edges_and_comes_to_rest(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let draw = turned(&mut bench);
+    assert_eq!(between_black_and_white(&bench.pixels(&frame(&[draw]))), 0);
+    let early = still(&mut bench, draw, 0..40);
+    let late = still(&mut bench, draw, 40..48);
+    assert!(between_black_and_white(&late) > 60);
+    let largest = early.iter().zip(&late).map(|(a, b)| a[0].abs_diff(b[0])).max().unwrap();
+    println!("largest change of a pixel: {largest}");
+    assert!(largest < 24);
+}
+
+fn a_cut_drops_the_history(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let draw = turned(&mut bench);
+    let sharp = bench.pixels(&frame(&[draw]));
+    assert_ne!(still(&mut bench, draw, 0..8), sharp);
+    let effects = Effects { temporal_antialiasing: true, ..Effects::NONE };
+    let draws = [draw];
+    let cut = Frame { index: 8, effects, previous: None, ..frame(&draws) };
+    assert_eq!(bench.pixels(&cut), sharp);
+}
+
+fn draws_that_nothing_sees_are_left_out(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let ahead = bench.draw(mesh, &Material::default());
+    let (mut beside, mut behind) = (ahead, ahead);
+    beside.transform.0[0][3] = 30.0;
+    behind.transform.0[1][3] = -30.0;
+    let draws = [beside, ahead, behind];
+    let report = bench.renderer.render(bench.target, &frame(&draws)).unwrap();
+    assert_eq!((report.draws, report.visible), (3, 1));
+}
+
+fn the_graphics_card_reports_its_time(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let draw = turned(&mut bench);
+    bench.renderer.render(bench.target, &frame(&[draw])).unwrap();
+    bench.renderer.render(bench.target, &frame(&[draw])).unwrap();
+    bench.renderer.wait().unwrap();
+    let times = bench.renderer.gpu_times();
+    println!("{times:?}");
+    assert_eq!(times.iter().map(|t| t.0).collect::<Vec<_>>(), ["scene", "output"]);
+    assert!(times.iter().all(|t| (0.0..100.0).contains(&t.1)));
+    assert!(times.iter().map(|t| t.1).sum::<f32>() > 0.0);
+}
+
+fn settings_that_cannot_work_are_errors(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let mut fails = |frame: Frame| {
+        matches!(bench.renderer.render(bench.target, &frame), Err(Error::Invalid(_)))
+    };
+    let shadows = |shadows| Effects { shadows: Some(shadows), ..Effects::NONE };
+    let five = shadows(Shadows { cascades: 5, ..Default::default() });
+    let nowhere = shadows(Shadows { distance: f32::NAN, ..Default::default() });
+    let occlusion = AmbientOcclusion { radius: 0.0, strength: 1.0 };
+    let flat = Effects { ambient_occlusion: Some(occlusion), ..Effects::NONE };
+    let long = Previous { transforms: &[Affine::IDENTITY], joints: &[] };
+    assert!(fails(Frame { effects: five, ..frame(&[]) }));
+    assert!(fails(Frame { effects: nowhere, ..frame(&[]) }));
+    assert!(fails(Frame { effects: flat, ..frame(&[]) }));
+    assert!(fails(Frame { previous: Some(long), ..frame(&[]) }));
+    assert!(!fails(frame(&[])));
 }
 
 fn destroyed_resources_are_unknown_and_harmless(api: Api) {

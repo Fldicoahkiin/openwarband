@@ -1,18 +1,21 @@
 //! The two backends against each other, and both against an outline worked out in Python.
 
+#[path = "support/soldier.rs"]
+mod soldier;
 mod support;
 
 use serde_json::json;
 use wse3::{
     picture::Picture,
-    scene::{Effects, Person, Scene, View},
+    scene::{Effects, Person, Prop, Scene, SkyMap, View},
     stage::Stage,
 };
 use wse3_render::{Adapter, Api, DeviceOptions, Renderer, TargetDesc, TargetFormat};
 
 const BACKGROUND: [u8; 4] = [255, 0, 255, 255];
+/// Enough for temporal antialiasing to take each of its shifts, where it is on.
+const FRAMES: u32 = 8;
 
-/// A soldier in the game's own equipment, partway through standing guard.
 fn soldier() -> Scene {
     Scene {
         // Pure magenta stays the same through the output pass without a tone curve.
@@ -20,22 +23,7 @@ fn soldier() -> Scene {
         tone_curve: false,
         floor: 0.0,
         effects: Effects { normal_maps: true, ..Effects::NONE },
-        people: vec![Person {
-            skin: "man".into(),
-            items: [
-                "itm_mail_hauberk",
-                "itm_mail_chausses",
-                "itm_leather_gloves",
-                "itm_nordic_huscarl_helmet",
-                "itm_sword_viking_3",
-                "itm_plate_covered_round_shield",
-            ]
-            .map(String::from)
-            .into(),
-            action: "stand_single".into(),
-            progress: Some(0.25),
-            ..Default::default()
-        }],
+        people: vec![Person { progress: Some(0.25), ..soldier::soldier("stand_single") }],
         ..Default::default()
     }
 }
@@ -94,7 +82,10 @@ fn draw(scene: &Scene, api: Api, anisotropy: u8) -> (Picture, Adapter) {
     let stage = Stage::new(&mut renderer, &library, scene).unwrap();
     let desc = TargetDesc { size: scene.size, format: TargetFormat::Rgba8, shared: false };
     let target = renderer.create_target(&desc).unwrap();
-    stage.render(&mut renderer, target, 0, 0.0, None).unwrap();
+    for index in 0..FRAMES {
+        let before = index.checked_sub(1).map(|_| 0.0);
+        stage.render(&mut renderer, target, index, 0.0, before).unwrap();
+    }
     let picture = Picture::new(scene.size, &renderer.read(target).unwrap()).unwrap();
     assert_eq!(renderer.messages(), [""; 0]);
     (picture, renderer.adapter().clone())
@@ -130,46 +121,55 @@ fn backends_look_the_same_with_anisotropic_filtering() {
     assert!(difference.mean < 0.25 && difference.outliers < 0.003);
 }
 
+#[test]
+#[ignore = "needs WSE3_GAME and a graphics card"]
+fn backends_look_the_same_with_every_effect() {
+    let prop = |mesh: &str, position| Prop { mesh: mesh.into(), position, heading: 180.0 };
+    let scene = Scene {
+        effects: Effects::default(),
+        floor: 400.0,
+        fog_color: [0.45, 0.55, 0.7],
+        fog_density: 0.004,
+        sky_map: Some(SkyMap { mesh: "skybox_cloud_1".into(), ..Default::default() }),
+        props: vec![
+            prop("banner_a01", [-1.4, -0.8, 2.15]),
+            prop("prt_mesh_fire_2", [0.9, 0.8, 0.35]),
+            prop("pic_mb_warrior_1", [0.4, 0.9, 0.01]),
+        ],
+        ..group()
+    };
+    let [vulkan, d3d11] = draw_both(&scene, 16);
+    let (difference, _) = vulkan.compare(&d3d11, BACKGROUND).unwrap();
+    println!("{difference:?}");
+    assert!(difference.covered > 0.9);
+    assert!(difference.mean < 0.1 && difference.outliers < 0.001);
+}
+
 /// Archive reading, posing, skinning on the graphics card, projection and culling all have to be
 /// right for the outlines to agree.
 #[test]
 #[ignore = "needs WSE3_GAME, a graphics card and Python with numpy and Pillow"]
 fn the_soldier_has_the_outline_of_the_reference() {
     let scene = soldier();
-    let folder = std::env::temp_dir().join(format!("wse3-outline-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
+    let folder = soldier::folder("outline");
     let paths = ["vulkan.png", "d3d11.png"].map(|name| folder.join(name));
     for (picture, path) in draw_both(&scene, 16).iter().zip(&paths) {
         picture.save(path).unwrap();
     }
-    let part = |mesh: &str, bone: Option<&str>| json!({ "mesh": mesh, "bone": bone });
     let answer = support::reference(
         "outline",
         &json!({
             "size": scene.size,
-            "eye": scene.camera.eye,
-            "target": scene.camera.target,
-            "fov": scene.camera.fov,
-            "near": scene.camera.near,
+            "camera": scene.camera,
             "action": "stand_single",
             "variant": 0,
             "progress": 0.25,
             "background": BACKGROUND[..3],
             "pictures": paths,
-            "parts": [
-                part("hauberk_a_new", None),
-                part("mail_chausses_a", None),
-                part("leather_gloves_L", Some("hand.L")),
-                part("leather_gloves_R", Some("hand.R")),
-                part("Helmet_C_vs2", Some("head")),
-                { "mesh": "male_head", "bone": "head", "mirror": true },
-                part("sword_viking_a", Some("item.R")),
-                part("shield_round_e", Some("forearm.L")),
-            ],
+            "parts": soldier::parts(),
         }),
     );
     println!("{answer}");
-    std::fs::remove_dir_all(&folder).unwrap();
     let covered = answer["covered"].as_u64().unwrap();
     assert!(covered > 100_000);
     for picture in answer["pictures"].as_array().unwrap() {
