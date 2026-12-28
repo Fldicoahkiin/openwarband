@@ -1,6 +1,6 @@
 # Models, animation and effects
 
-[README](../README.md) · [Design](design.md) · [Roadmap](roadmap.md) · **Models, animation and effects** · [AI interface](ai.md) · [Provenance](provenance.md) · [中文](zh-CN/content.md)
+[README](../README.md) · [Design](design.md) · [Roadmap](roadmap.md) · **Models, animation and effects** · [AI interface](ai.md) · [Plugins in Lua](script.md) · [Provenance](provenance.md) · [中文](zh-CN/content.md)
 
 What WSE3 cares about most is that models, animation and effects are easy to make and easy to control in the game. This page describes what an author sees.
 

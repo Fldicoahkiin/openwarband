@@ -21,7 +21,7 @@ pub use drawing::{Batch, Blend, Drawing, MOST_POINTS, Point};
 pub use input::{Change, Event, Input, KEYS, Key, MOVING, Recording};
 pub use play::Play;
 pub use plugin::{
-    By, Choice, FUNCTIONS, Field, Function, Gives, HANDED, Handed, Host, Kind, Language, Line,
+    Choice, FUNCTIONS, Field, Function, Gives, HANDED, Handed, Host, Kind, Language, Line,
     Manifest, Models, Options, Place, Plugin, Problem, STACK, Said, Setting, Skeleton, Status,
     Text, VALUES, Version, Wanted, reference,
 };

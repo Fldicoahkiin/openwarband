@@ -9,6 +9,12 @@ pub struct Yard {
     pub vertices: Vec<Vertex>,
 }
 
+impl Default for Yard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Yard {
     fn face(&mut self, corners: [Vec3; 4], color: [u8; 3]) {
         let [a, b, c, d] = corners;

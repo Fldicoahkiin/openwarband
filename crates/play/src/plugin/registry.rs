@@ -20,6 +20,7 @@ pub enum Kind {
     /// A list of numbers, or an array of `ffi`. The count is a multiple of this.
     Numbers(usize),
     Function,
+    Table,
     /// A table, or a file of the plugin.
     Model,
     Anything,
@@ -49,15 +50,6 @@ pub enum Gives {
     Fields(&'static [Field], Text),
 }
 
-/// Who does the work.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum By {
-    /// `functions.rs`
-    Engine,
-    /// `prelude.lua`
-    Prelude,
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct Function {
     /// As it is written in a plugin. A colon marks a function of an object.
@@ -67,7 +59,6 @@ pub struct Function {
     pub text: Text,
     /// Whether it changes the game, or only looks at it.
     pub changes: bool,
-    pub by: By,
 }
 
 /// A table that the engine hands to a function of the plugin.
@@ -164,7 +155,6 @@ pub const FUNCTIONS: &[Function] = &[
             "每秒调用 60 次 `f(step)`，和画面有多少帧无关。决定发生什么的代码都写在这里：同样的事件得到同样的结果。",
         ),
         changes: true,
-        by: By::Prelude,
     },
     Function {
         path: "plugin.on_frame",
@@ -175,7 +165,6 @@ pub const FUNCTIONS: &[Function] = &[
             "每次出图前调用 `f(frame)`。只影响观看的东西写在这里：镜头、拖尾、火花。",
         ),
         changes: true,
-        by: By::Prelude,
     },
     Function {
         path: "plugin.on_mission_start",
@@ -186,7 +175,6 @@ pub const FUNCTIONS: &[Function] = &[
             "每个场景的第一步之前调用 `f()`。",
         ),
         changes: true,
-        by: By::Prelude,
     },
     Function {
         path: "plugin.on_mission_frame",
@@ -197,7 +185,6 @@ pub const FUNCTIONS: &[Function] = &[
             "每次出图前调用 `f()`。两个引擎共用的写法。",
         ),
         changes: true,
-        by: By::Prelude,
     },
     Function {
         path: "plugin.scene.ground",
@@ -222,7 +209,6 @@ pub const FUNCTIONS: &[Function] = &[
         ),
         text: text("Asks for the ground below a place.", "问一个位置下面的地面。"),
         changes: false,
-        by: By::Engine,
     },
     Function {
         path: "plugin.scene.sweep",
@@ -280,7 +266,6 @@ pub const FUNCTIONS: &[Function] = &[
             "问一个胶囊沿直线能走多远。多快都不会漏掉中间的东西。一开始就贴着表面时，沿表面走和离开表面都不算碰到。",
         ),
         changes: false,
-        by: By::Engine,
     },
     Function {
         path: "plugin.scene.ray",
@@ -303,7 +288,6 @@ pub const FUNCTIONS: &[Function] = &[
             "问一条直线先碰到什么。方向的长短没有关系。",
         ),
         changes: false,
-        by: By::Engine,
     },
     Function {
         path: "plugin.scene.add_shape",
@@ -327,7 +311,6 @@ pub const FUNCTIONS: &[Function] = &[
             "加上挡路的三角形，两面都算。它们不会画出来。",
         ),
         changes: true,
-        by: By::Engine,
     },
     Function {
         path: "shape:remove",
@@ -335,15 +318,14 @@ pub const FUNCTIONS: &[Function] = &[
         gives: Gives::Nothing,
         text: text("Takes it out of the scene.", "从场景里拿掉。"),
         changes: true,
-        by: By::Engine,
     },
     Function {
         path: "plugin.body",
         takes: &[field(
             "model",
             Kind::Model,
-            "The path of a model in the folder of the plugin, or a table, see [below](#model).",
-            "插件文件夹里的一个模型文件，或一张表，见[下文](#model)。",
+            "The path of a model in the folder of the plugin, or a table, see [Figures](script.md#model).",
+            "插件文件夹里的一个模型文件，或一张表，见[角色](script.md#model)。",
         )],
         gives: Gives::One(
             Kind::Object("body"),
@@ -354,7 +336,6 @@ pub const FUNCTIONS: &[Function] = &[
         ),
         text: text("Makes a figure whose bones the plugin moves.", "做一个由插件给出骨头的角色。"),
         changes: true,
-        by: By::Prelude,
     },
     Function {
         path: "body:pose",
@@ -374,11 +355,10 @@ pub const FUNCTIONS: &[Function] = &[
         ],
         gives: Gives::Nothing,
         text: text(
-            "Says where all bones are at the end of this step. Pictures between two steps show them [in between](#between), unless `cut` is true.",
-            "给出这一步结束时全部骨头的样子。两步之间的画面由引擎[补出](#between)，`cut` 为 true 时不补。",
+            "Says where all bones are at the end of this step. Pictures between two steps show them [in between](script.md#between), unless `cut` is true.",
+            "给出这一步结束时全部骨头的样子。两步之间的画面由引擎[补出](script.md#between)，`cut` 为 true 时不补。",
         ),
         changes: true,
-        by: By::Engine,
     },
     Function {
         path: "body:remove",
@@ -386,7 +366,6 @@ pub const FUNCTIONS: &[Function] = &[
         gives: Gives::Nothing,
         text: text("Takes the figure away.", "拿掉这个角色。"),
         changes: true,
-        by: By::Engine,
     },
     Function {
         path: "plugin.shapes",
@@ -397,7 +376,6 @@ pub const FUNCTIONS: &[Function] = &[
             "用来放每次新写的三角形。",
         ),
         changes: true,
-        by: By::Engine,
     },
     Function {
         path: "shapes:triangles",
@@ -410,7 +388,7 @@ pub const FUNCTIONS: &[Function] = &[
             ),
             maybe(
                 "options",
-                Kind::Anything,
+                Kind::Table,
                 "`blend` is `\"mix\"` for covering, `\"add\"` for light, `\"mark\"` for what lies on the ground. `\"mix\"` if left out.",
                 "`blend` 是 `\"mix\"`（盖住）、`\"add\"`（加亮）或 `\"mark\"`（贴在地上），不写时是 `\"mix\"`。",
             ),
@@ -421,7 +399,6 @@ pub const FUNCTIONS: &[Function] = &[
             "给下一张画面加上三角形，按给出的顺序画。画完就没有了，所以要在 `on_frame` 里写。",
         ),
         changes: true,
-        by: By::Prelude,
     },
     Function {
         path: "shapes:remove",
@@ -429,7 +406,6 @@ pub const FUNCTIONS: &[Function] = &[
         gives: Gives::Nothing,
         text: text("Removes the triangles and the place for them.", "连同放三角形的地方一起拿掉。"),
         changes: true,
-        by: By::Engine,
     },
     Function {
         path: "plugin.view",
@@ -443,13 +419,12 @@ pub const FUNCTIONS: &[Function] = &[
         ),
         text: text("Tells where the camera is.", "取得镜头现在的位置和方向。"),
         changes: false,
-        by: By::Engine,
     },
     Function {
         path: "plugin.set_view",
         takes: &[maybe(
             "view",
-            Kind::Anything,
+            Kind::Table,
             "A table like that of `plugin.view()`. What is left out of it stays as it is. nil gives the camera back to the engine, which then follows the first body.",
             "和 `plugin.view()` 返回的一样的表，没写的几项不变。nil 把镜头还给引擎，引擎会跟着第一个角色。",
         )],
@@ -459,7 +434,6 @@ pub const FUNCTIONS: &[Function] = &[
             "摆放镜头，直到下一次调用。`on_frame` 里给的原样用于这一帧；`on_step` 里给的，两步之间的画面像骨头一样由引擎补出。",
         ),
         changes: true,
-        by: By::Prelude,
     },
     Function {
         path: "plugin.scene.add_model",
@@ -481,7 +455,6 @@ pub const FUNCTIONS: &[Function] = &[
             "放一个不动的模型。只管画，不挡路；要挡路另外用 `scene.add_shape`。",
         ),
         changes: true,
-        by: By::Engine,
     },
     Function {
         path: "model:remove",
@@ -489,7 +462,6 @@ pub const FUNCTIONS: &[Function] = &[
         gives: Gives::Nothing,
         text: text("Takes the model away.", "拿掉这个模型。"),
         changes: true,
-        by: By::Engine,
     },
     Function {
         path: "plugin.data",
@@ -503,7 +475,6 @@ pub const FUNCTIONS: &[Function] = &[
         ),
         text: text("What the plugin keeps in saved games.", "跟着存档走的数据。"),
         changes: true,
-        by: By::Prelude,
     },
     Function {
         path: "plugin.provide",
@@ -514,7 +485,6 @@ pub const FUNCTIONS: &[Function] = &[
             "提供给别的插件用的东西，通常是一张装着函数的表。",
         ),
         changes: true,
-        by: By::Prelude,
     },
     Function {
         path: "plugin.use",
@@ -530,7 +500,6 @@ pub const FUNCTIONS: &[Function] = &[
         ),
         text: text("Asks for what another plugin offers.", "取得别的插件提供的东西。"),
         changes: false,
-        by: By::Prelude,
     },
     Function {
         path: "plugin.callback",
@@ -546,7 +515,6 @@ pub const FUNCTIONS: &[Function] = &[
             "存下函数以前先包一层。之后它出错时算在它自己的插件上；那个插件不在了，它就什么都不做。",
         ),
         changes: false,
-        by: By::Prelude,
     },
     Function {
         path: "plugin.log",
@@ -565,7 +533,6 @@ pub const FUNCTIONS: &[Function] = &[
             "往日志里写一行。`print` 也写到那里。",
         ),
         changes: false,
-        by: By::Prelude,
     },
     Function {
         path: "plugin.say",
@@ -577,7 +544,6 @@ pub const FUNCTIONS: &[Function] = &[
         gives: Gives::One(Kind::Text, text("", "")),
         text: text("Picks the text in the language of the game.", "按游戏的语言取一种文字。"),
         changes: false,
-        by: By::Prelude,
     },
     Function {
         path: "plugin.spaced",
@@ -588,15 +554,14 @@ pub const FUNCTIONS: &[Function] = &[
             "在汉字之间加空格，给没有留字距的字库用。",
         ),
         changes: false,
-        by: By::Prelude,
     },
 ];
 
-/// What `f` receives in `plugin.on_step` and `plugin.on_frame`.
+/// The tables that functions of plugins receive.
 pub const HANDED: &[Handed] = &[
     Handed {
         name: "step",
-        text: text("", ""),
+        text: text("What `f` receives in `plugin.on_step`.", "`plugin.on_step` 的 `f` 收到的表。"),
         fields: &[
             field("number", Kind::Number, "Counts from 1.", "从 1 开始数。"),
             field(
@@ -608,15 +573,18 @@ pub const HANDED: &[Handed] = &[
             field("length", Kind::Number, "1/60.", "1/60。"),
             field(
                 "events",
-                Kind::Anything,
-                "What happened during the step, in order, see [below](#events).",
-                "这一步里发生的事，按先后排好，见[下文](#events)。",
+                Kind::Table,
+                "What happened during the step, in order, see [`event`](#event) and [the names of keys](script.md#events).",
+                "这一步里发生的事，按先后排好，见 [`event`](#event) 和[按键的名称](script.md#events)。",
             ),
         ],
     },
     Handed {
         name: "frame",
-        text: text("", ""),
+        text: text(
+            "What `f` receives in `plugin.on_frame`.",
+            "`plugin.on_frame` 的 `f` 收到的表。",
+        ),
         fields: &[
             field(
                 "time",
@@ -638,15 +606,15 @@ pub const HANDED: &[Handed] = &[
             ),
             field(
                 "mouse",
-                Kind::Anything,
-                "How far the mouse has moved since the picture before: `x` to the right and `y` down, in counts of its sensor. The number of pictures decides how this is split up; to turn the view the same way every time, use the events of `on_step`.",
-                "上一帧以来鼠标移动了多少：`x` 向右，`y` 向下，是鼠标自己的计数。每帧分到多少取决于帧数；要让每次转得完全一样，用 `on_step` 里的事件。",
+                Kind::Table,
+                "How far the mouse has moved since the picture before: `x` to the right and `y` down, in counts of its sensor. The number of pictures decides how this is split up, so it is only for what does not change the course of the game. [Otherwise](script.md#events) use the events of `on_step`.",
+                "上一帧以来鼠标移动了多少：`x` 向右，`y` 向下，是鼠标自己的计数。每帧分到多少取决于帧数，所以只用在不影响玩法的地方。[影响玩法的](script.md#events)用 `on_step` 里的事件。",
             ),
         ],
     },
     Handed {
         name: "event",
-        text: text("", ""),
+        text: text("One of `step.events`.", "`step.events` 里的一项。"),
         fields: &[
             field(
                 "key",
@@ -687,9 +655,9 @@ pub const HANDED: &[Handed] = &[
 pub const VALUES: &[Field] = &[
     field(
         "settings",
-        Kind::Anything,
-        "The settings of the manifest with their present values.",
-        "清单里的设置现在的值。",
+        Kind::Table,
+        "The settings of the [manifest](script.md#others) with their present values.",
+        "[清单](script.md#others)里的设置现在的值。",
     ),
     field(
         "folder",
@@ -697,7 +665,7 @@ pub const VALUES: &[Field] = &[
         "The folder of the plugin, for `io.open`.",
         "插件文件夹，给 `io.open` 用。",
     ),
-    field("id", Kind::Text, "", ""),
+    field("id", Kind::Text, "The name of the plugin.", "插件的名称。"),
     maybe(
         "on_setting",
         Kind::Function,
@@ -713,12 +681,6 @@ pub const VALUES: &[Field] = &[
 ];
 
 impl Function {
-    /// The object it belongs to and its own name.
-    pub fn split(&self) -> (&'static str, &'static str) {
-        let at = self.path.rfind([':', '.']).expect("every path has an owner");
-        (&self.path[..at], &self.path[at + 1..])
-    }
-
     pub fn is_method(&self) -> bool {
         self.path.contains(':')
     }
@@ -760,6 +722,7 @@ impl Function {
                 ),
                 Kind::Flag => check(&format!("type({name}) ~= 'boolean'"), "true or false"),
                 Kind::Text => check(&format!("type({name}) ~= 'string'"), "a text"),
+                Kind::Table => check(&format!("type({name}) ~= 'table'"), "a table"),
                 Kind::Function => check(&format!("type({name}) ~= 'function'"), "a function"),
                 Kind::Model => check(
                     &format!("type({name}) ~= 'string' and type({name}) ~= 'table'"),

@@ -32,7 +32,7 @@ fn kind(kind: Kind, language: Language) -> &'static str {
         Kind::Numbers(_) => ("list of numbers", "一串数字"),
         Kind::Function => ("function", "函数"),
         Kind::Model => ("text or table", "文字或表"),
-        Kind::Out => ("table", "表"),
+        Kind::Table | Kind::Out => ("table", "表"),
         Kind::Anything => ("", ""),
         Kind::More => ("any values", "任意个值"),
         Kind::Object(name) => return name,
@@ -55,8 +55,9 @@ fn call(function: &Function) -> String {
     text
 }
 
-/// Fields that go together, such as x, y and z, are explained at the first of them.
-fn table(out: &mut String, fields: &[Field], language: Language) {
+/// Fields that go together, such as x, y and z, are explained at the first of them. `given` tells
+/// what a plugin gets from what it passes.
+fn table(out: &mut String, fields: &[Field], given: bool, language: Language) {
     let mut rows: Vec<(Vec<String>, &Field)> = vec![];
     for field in fields {
         let name = format!("`{}`", field.name);
@@ -68,7 +69,11 @@ fn table(out: &mut String, fields: &[Field], language: Language) {
         }
     }
     out.push_str("| | | |\n|---|---|---|\n");
-    let maybe = language.pick(Text { en: ", may be left out", zh: "，可以不写" });
+    let maybe = language.pick(if given {
+        Text { en: ", not always there", zh: "，不一定有" }
+    } else {
+        Text { en: ", may be left out", zh: "，可以不写" }
+    });
     for (names, field) in rows {
         let what = kind(field.kind, language);
         let maybe = if field.optional { maybe } else { "" };
@@ -80,51 +85,71 @@ fn table(out: &mut String, fields: &[Field], language: Language) {
     out.push('\n');
 }
 
-/// All functions, in the order of the list, as Markdown without a title.
+const TITLE: Text = Text {
+    en: "# All functions for plugins
+
+[README](../README.md) · [Plugins in Lua](script.md) · **All functions** · [中文](zh-CN/script-api.md)
+
+Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [Plugins in Lua](script.md) explains how things work together.
+
+",
+    zh: "# 插件的全部函数
+
+[README](../../README.zh-CN.md) · [Lua 插件](script.md) · **全部函数** · [English](../script-api.md)
+
+这一页由引擎按自己的清单 `crates/play/src/plugin/registry.rs` 写出。怎样配合使用见 [Lua 插件](script.md)。
+
+",
+};
+
+/// All functions, in the order of the list, as a page of Markdown.
 pub fn reference(language: Language) -> String {
-    let mut out = String::new();
+    let mut out = language.pick(TITLE).to_owned();
     let mut line = |text: std::fmt::Arguments| writeln!(out, "{text}").expect("into memory");
     let say = |en, zh| language.pick(Text { en, zh });
     let link = |f: &Function| f.path.replace([':', '.', '_'], "-");
-    line(format_args!("| | |\n|---|---|"));
+    let (function, does, changes) =
+        (say("Function", "函数"), say("Does", "作用"), say("Changes the game", "改变游戏"));
+    line(format_args!("| {function} | {does} | {changes} |\n|---|---|---|"));
     for function in FUNCTIONS {
         // The first sentence.
         let text = language.pick(function.text);
         let end = text.find(['.', '。', '：', ':']).unwrap_or(text.len());
         let text = text[..end].trim();
-        line(format_args!("| [`{}`](#{}) | {text} |", call(function), link(function)));
+        let changes = if function.changes { say("yes", "是") } else { "" };
+        line(format_args!("| [`{}`](#{}) | {text} | {changes} |", call(function), link(function)));
     }
     line(format_args!(""));
     for function in FUNCTIONS {
-        line(format_args!("<a id=\"{}\"></a>\n### `{}`\n", link(function), call(function)));
+        line(format_args!("<a id=\"{}\"></a>\n## `{}`\n", link(function), call(function)));
         line(format_args!("{}\n", language.pick(function.text)));
         let mut told = String::new();
         if function.takes.iter().any(|f| !f.text.en.is_empty()) {
-            table(&mut told, function.takes, language);
+            table(&mut told, function.takes, false, language);
         }
         match function.gives {
             Gives::Nothing => {}
             Gives::One(what, text) => {
                 let text = language.pick(text);
-                let gives = say("Gives", "返回");
+                let gives = say("Gives ", "返回");
                 let name = match what {
                     Kind::Object(name) => format!("`{name}`"),
                     other => kind(other, language).to_owned(),
                 };
                 let stop = say(". ", "。");
                 let line = match (name.is_empty(), text.is_empty()) {
-                    (true, _) => format!("{gives}{}{text}", say(": ", "：")),
-                    (_, true) => format!("{gives} {name}{}", stop.trim_end()),
-                    _ => format!("{gives} {name}{stop}{text}"),
+                    (true, _) => format!("{}{}{text}", gives.trim_end(), say(": ", "：")),
+                    (_, true) => format!("{gives}{name}{}", stop.trim_end()),
+                    _ => format!("{gives}{name}{stop}{text}"),
                 };
                 told.push_str(&line);
                 told.push('\n');
             }
             Gives::Fields(fields, text) => {
-                let lead = say("Gives a table, ", "返回一张表，");
+                let lead = say("Gives a table. ", "返回一张表。");
                 let text = language.pick(text);
                 writeln!(told, "{lead}{text}\n").expect("into memory");
-                table(&mut told, fields, language);
+                table(&mut told, fields, true, language);
             }
         }
         if !told.is_empty() {
@@ -133,16 +158,13 @@ pub fn reference(language: Language) -> String {
     }
     let mut after = String::new();
     for handed in HANDED {
-        writeln!(after, "<a id=\"{0}\"></a>\n### `{0}`\n", handed.name).expect("into memory");
-        table(&mut after, handed.fields, language);
+        writeln!(after, "<a id=\"{0}\"></a>\n## `{0}`\n", handed.name).expect("into memory");
+        writeln!(after, "{}\n", language.pick(handed.text)).expect("into memory");
+        table(&mut after, handed.fields, true, language);
     }
-    writeln!(
-        after,
-        "<a id=\"values\"></a>\n### {}\n",
-        say("Values in `plugin`", "`plugin` 里的值")
-    )
-    .expect("into memory");
-    table(&mut after, VALUES, language);
+    writeln!(after, "<a id=\"values\"></a>\n## {}\n", say("Values in `plugin`", "`plugin` 里的值"))
+        .expect("into memory");
+    table(&mut after, VALUES, false, language);
     out.push_str(after.trim_end());
     out.push('\n');
     out

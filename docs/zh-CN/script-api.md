@@ -1,0 +1,331 @@
+# 插件的全部函数
+
+[README](../../README.zh-CN.md) · [Lua 插件](script.md) · **全部函数** · [English](../script-api.md)
+
+这一页由引擎按自己的清单 `crates/play/src/plugin/registry.rs` 写出。怎样配合使用见 [Lua 插件](script.md)。
+
+| 函数 | 作用 | 改变游戏 |
+|---|---|---|
+| [`plugin.on_step(f)`](#plugin-on-step) | 每秒调用 60 次 `f(step)`，和画面有多少帧无关 | 是 |
+| [`plugin.on_frame(f)`](#plugin-on-frame) | 每次出图前调用 `f(frame)` | 是 |
+| [`plugin.on_mission_start(f)`](#plugin-on-mission-start) | 每个场景的第一步之前调用 `f()` | 是 |
+| [`plugin.on_mission_frame(f)`](#plugin-on-mission-frame) | 每次出图前调用 `f()` | 是 |
+| [`plugin.scene.ground(x, y, z, reach)`](#plugin-scene-ground) | 问一个位置下面的地面 |  |
+| [`plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-sweep) | 问一个胶囊沿直线能走多远 |  |
+| [`plugin.scene.ray(x, y, z, dx, dy, dz, reach)`](#plugin-scene-ray) | 问一条直线先碰到什么 |  |
+| [`plugin.scene.add_shape(corners[, material])`](#plugin-scene-add-shape) | 加上挡路的三角形，两面都算 | 是 |
+| [`shape:remove()`](#shape-remove) | 从场景里拿掉 | 是 |
+| [`plugin.body(model)`](#plugin-body) | 做一个由插件给出骨头的角色 | 是 |
+| [`body:pose(values[, cut])`](#body-pose) | 给出这一步结束时全部骨头的样子 | 是 |
+| [`body:remove()`](#body-remove) | 拿掉这个角色 | 是 |
+| [`plugin.shapes()`](#plugin-shapes) | 用来放每次新写的三角形 | 是 |
+| [`shapes:triangles(vertices[, options])`](#shapes-triangles) | 给下一张画面加上三角形，按给出的顺序画 | 是 |
+| [`shapes:remove()`](#shapes-remove) | 连同放三角形的地方一起拿掉 | 是 |
+| [`plugin.view()`](#plugin-view) | 取得镜头现在的位置和方向 |  |
+| [`plugin.set_view([view])`](#plugin-set-view) | 摆放镜头，直到下一次调用 | 是 |
+| [`plugin.scene.add_model(path, x, y, z, yaw)`](#plugin-scene-add-model) | 放一个不动的模型 | 是 |
+| [`model:remove()`](#model-remove) | 拿掉这个模型 | 是 |
+| [`plugin.data()`](#plugin-data) | 跟着存档走的数据 | 是 |
+| [`plugin.provide(interface)`](#plugin-provide) | 提供给别的插件用的东西，通常是一张装着函数的表 | 是 |
+| [`plugin.use(id)`](#plugin-use) | 取得别的插件提供的东西 |  |
+| [`plugin.callback(f)`](#plugin-callback) | 存下函数以前先包一层 |  |
+| [`plugin.log(text[, ...])`](#plugin-log) | 往日志里写一行 |  |
+| [`plugin.say(zh[, en][, ...])`](#plugin-say) | 按游戏的语言取一种文字 |  |
+| [`plugin.spaced(text)`](#plugin-spaced) | 在汉字之间加空格，给没有留字距的字库用 |  |
+
+<a id="plugin-on-step"></a>
+## `plugin.on_step(f)`
+
+每秒调用 60 次 `f(step)`，和画面有多少帧无关。决定发生什么的代码都写在这里：同样的事件得到同样的结果。
+
+<a id="plugin-on-frame"></a>
+## `plugin.on_frame(f)`
+
+每次出图前调用 `f(frame)`。只影响观看的东西写在这里：镜头、拖尾、火花。
+
+<a id="plugin-on-mission-start"></a>
+## `plugin.on_mission_start(f)`
+
+每个场景的第一步之前调用 `f()`。
+
+<a id="plugin-on-mission-frame"></a>
+## `plugin.on_mission_frame(f)`
+
+每次出图前调用 `f()`。两个引擎共用的写法。
+
+<a id="plugin-scene-ground"></a>
+## `plugin.scene.ground(x, y, z, reach)`
+
+问一个位置下面的地面。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 米，世界坐标。 |
+| `reach` | 大于 0 的数字 | 往下最多找多少米。 |
+
+返回一张表。这个位置和它下面最高的表面；没有时是 nil。
+
+| | | |
+|---|---|---|
+| `z` | 数字 | 它的高度。 |
+| `nx` `ny` `nz` | 数字 | 表面的朝向，长度为 1。 |
+| `material` | 文字 | 加这个形状时给的名称。 |
+
+<a id="plugin-scene-sweep"></a>
+## `plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`
+
+问一个胶囊沿直线能走多远。多快都不会漏掉中间的东西。一开始就贴着表面时，沿表面走和离开表面都不算碰到。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 胶囊的最低点，米。 |
+| `radius` | 大于 0 的数字 |  |
+| `height` | 大于 0 的数字 | 整个胶囊的高度。胶囊总是竖直的。 |
+| `dx` `dy` `dz` | 数字 | 想移动的距离，米。 |
+
+返回一张表。整段都走得通时是 nil。
+
+| | | |
+|---|---|---|
+| `share` | 数字 | 0 到 1，碰到东西以前能走的比例。 |
+| `x` `y` `z` | 数字 | 表面上碰到的位置。 |
+| `nx` `ny` `nz` | 数字 | 从碰到的位置指向胶囊，长度为 1。 |
+| `material` | 文字 | 加这个形状时给的名称。 |
+| `inside` | 表，不一定有 | 只在一开始就陷在东西里面时才有，这时 `share` 是 0。写着推出去的方向 `nx`、`ny`、`nz` 和距离 `depth`。 |
+
+<a id="plugin-scene-ray"></a>
+## `plugin.scene.ray(x, y, z, dx, dy, dz, reach)`
+
+问一条直线先碰到什么。方向的长短没有关系。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 米，世界坐标。 |
+| `dx` `dy` `dz` | 数字 | 方向。 |
+| `reach` | 大于 0 的数字 | 最远多少米。 |
+
+返回一张表。什么都没碰到时是 nil。
+
+| | | |
+|---|---|---|
+| `distance` | 数字 | 米。 |
+| `x` `y` `z` | 数字 | 表面上碰到的位置。 |
+| `nx` `ny` `nz` | 数字 | 表面的朝向，长度为 1。 |
+| `material` | 文字 | 加这个形状时给的名称。 |
+
+<a id="plugin-scene-add-shape"></a>
+## `plugin.scene.add_shape(corners[, material])`
+
+加上挡路的三角形，两面都算。它们不会画出来。
+
+| | | |
+|---|---|---|
+| `corners` | 一串数字 | 每个角三个数，三个角一个三角形。 |
+| `material` | 文字，可以不写 | 任意名称，不写时是 "stone"。 |
+
+返回`shape`。
+
+<a id="shape-remove"></a>
+## `shape:remove()`
+
+从场景里拿掉。
+
+<a id="plugin-body"></a>
+## `plugin.body(model)`
+
+做一个由插件给出骨头的角色。
+
+| | | |
+|---|---|---|
+| `model` | 文字或表 | 插件文件夹里的一个模型文件，或一张表，见[角色](script.md#model)。 |
+
+返回`body`。`body.bones` 从骨头的名称查到编号，从 1 开始；`body.names` 从编号查到名称。`body.rest` 是每根骨头静止时的起点 `{ x, y, z }`。第一次给出姿势以后才显示。
+
+<a id="body-pose"></a>
+## `body:pose(values[, cut])`
+
+给出这一步结束时全部骨头的样子。两步之间的画面由引擎[补出](script.md#between)，`cut` 为 true 时不补。
+
+| | | |
+|---|---|---|
+| `values` | 一串数字 | 按 `body.bones` 的顺序，每根骨头 10 个数：位置 x y z，朝向 x y z w，大小 x y z。都是世界坐标，不传给下级。位置取 `body.rest`、朝向取 0 0 0 1、大小取 1 1 1 就是静止的样子：模型站在原点，面向 +Y。 |
+| `cut` | true 或 false，可以不写 | 角色不是移动过去，而是直接出现在那里时写 true。 |
+
+<a id="body-remove"></a>
+## `body:remove()`
+
+拿掉这个角色。
+
+<a id="plugin-shapes"></a>
+## `plugin.shapes()`
+
+用来放每次新写的三角形。
+
+返回`shapes`。
+
+<a id="shapes-triangles"></a>
+## `shapes:triangles(vertices[, options])`
+
+给下一张画面加上三角形，按给出的顺序画。画完就没有了，所以要在 `on_frame` 里写。
+
+| | | |
+|---|---|---|
+| `vertices` | 一串数字 | 每个角 7 个数，三个角一个三角形：世界坐标 x y z，颜色 r g b（和画图软件里一样）和不透明度，从 0 到 1。 |
+| `options` | 表，可以不写 | `blend` 是 `"mix"`（盖住）、`"add"`（加亮）或 `"mark"`（贴在地上），不写时是 `"mix"`。 |
+
+<a id="shapes-remove"></a>
+## `shapes:remove()`
+
+连同放三角形的地方一起拿掉。
+
+<a id="plugin-view"></a>
+## `plugin.view()`
+
+取得镜头现在的位置和方向。
+
+返回一张表。在 `on_step` 里，是上一步给出的镜头；上一步没有给时，是最后一次给出的。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 米，世界坐标。 |
+| `yaw` | 数字 | 弧度。0 朝 +Y，向左转为正。 |
+| `pitch` | 数字 | 弧度。0 是水平，向上为正。 |
+| `fov` | 数字 | 从画面下沿到上沿的角度，弧度。 |
+
+<a id="plugin-set-view"></a>
+## `plugin.set_view([view])`
+
+摆放镜头，直到下一次调用。`on_frame` 里给的原样用于这一帧；`on_step` 里给的，两步之间的画面像骨头一样由引擎补出。
+
+| | | |
+|---|---|---|
+| `view` | 表，可以不写 | 和 `plugin.view()` 返回的一样的表，没写的几项不变。nil 把镜头还给引擎，引擎会跟着第一个角色。 |
+
+<a id="plugin-scene-add-model"></a>
+## `plugin.scene.add_model(path, x, y, z, yaw)`
+
+放一个不动的模型。只管画，不挡路；要挡路另外用 `scene.add_shape`。
+
+| | | |
+|---|---|---|
+| `path` | 文字 | 插件文件夹里的模型文件。 |
+| `x` `y` `z` | 数字 | 米，世界坐标。 |
+| `yaw` | 数字 | 向左转多少，弧度。 |
+
+返回`model`。
+
+<a id="model-remove"></a>
+## `model:remove()`
+
+拿掉这个模型。
+
+<a id="plugin-data"></a>
+## `plugin.data()`
+
+跟着存档走的数据。
+
+返回：一张表，可以放数字、文字、布尔值和由它们组成的表。读档之后要重新取。
+
+<a id="plugin-provide"></a>
+## `plugin.provide(interface)`
+
+提供给别的插件用的东西，通常是一张装着函数的表。
+
+<a id="plugin-use"></a>
+## `plugin.use(id)`
+
+取得别的插件提供的东西。
+
+| | | |
+|---|---|---|
+| `id` | 文字 | 写在 `requires` 或 `after` 里，这样它会先加载。 |
+
+返回：那个插件提供的东西，没有时是 nil。
+
+<a id="plugin-callback"></a>
+## `plugin.callback(f)`
+
+存下函数以前先包一层。之后它出错时算在它自己的插件上；那个插件不在了，它就什么都不做。
+
+| | | |
+|---|---|---|
+| `f` | 函数 | 别的插件交来的函数。 |
+
+返回函数。
+
+<a id="plugin-log"></a>
+## `plugin.log(text[, ...])`
+
+往日志里写一行。`print` 也写到那里。
+
+| | | |
+|---|---|---|
+| `text` |  |  |
+| `...` | 任意个值，可以不写 | 填进 `%s`、`%d` 等位置。 |
+
+<a id="plugin-say"></a>
+## `plugin.say(zh[, en][, ...])`
+
+按游戏的语言取一种文字。
+
+| | | |
+|---|---|---|
+| `zh` `en` | 文字 |  |
+| `...` | 任意个值，可以不写 | 和 `plugin.log` 一样。 |
+
+返回文字。
+
+<a id="plugin-spaced"></a>
+## `plugin.spaced(text)`
+
+在汉字之间加空格，给没有留字距的字库用。
+
+返回文字。
+
+<a id="step"></a>
+## `step`
+
+`plugin.on_step` 的 `f` 收到的表。
+
+| | | |
+|---|---|---|
+| `number` | 数字 | 从 1 开始数。 |
+| `time` | 数字 | 这一步结束的时刻，秒。 |
+| `length` | 数字 | 1/60。 |
+| `events` | 表 | 这一步里发生的事，按先后排好，见 [`event`](#event) 和[按键的名称](script.md#events)。 |
+
+<a id="frame"></a>
+## `frame`
+
+`plugin.on_frame` 的 `f` 收到的表。
+
+| | | |
+|---|---|---|
+| `time` | 数字 | 画面显示的时刻，秒。 |
+| `length` | 数字 | 离上一次出图多少秒。 |
+| `part` | 数字 | 0 到 1，画面落在上一步和这一步之间的哪里。 |
+| `mouse` | 表 | 上一帧以来鼠标移动了多少：`x` 向右，`y` 向下，是鼠标自己的计数。每帧分到多少取决于帧数，所以只用在不影响玩法的地方。[影响玩法的](script.md#events)用 `on_step` 里的事件。 |
+
+<a id="event"></a>
+## `event`
+
+`step.events` 里的一项。
+
+| | | |
+|---|---|---|
+| `key` | 文字 | 哪个按键、按钮、摇杆或移动。 |
+| `at` | 数字 | 从这一步的开头算起，秒。 |
+| `down` | true 或 false，不一定有 | 按键和按钮：按下是 true，松开是 false。 |
+| `lost` | true 或 false，不一定有 | 不是玩家松手，而是窗口失去焦点或打开了菜单时为 true。 |
+| `x` `y` | 数字，不一定有 | 鼠标、滚轮、摇杆和扳机才有。 |
+
+<a id="values"></a>
+## `plugin` 里的值
+
+| | | |
+|---|---|---|
+| `settings` | 表 | [清单](script.md#others)里的设置现在的值。 |
+| `folder` | 文字 | 插件文件夹，给 `io.open` 用。 |
+| `id` | 文字 | 插件的名称。 |
+| `on_setting` | 函数，可以不写 | 写成 `function(key, value)`：玩家改了设置之后调用。 |
+| `on_load` | 函数，可以不写 | 写成 `function()`：读档之后调用。 |

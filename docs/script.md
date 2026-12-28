@@ -1,0 +1,403 @@
+# Plugins in Lua
+
+[README](../README.md) · [Design](design.md) · [Roadmap](roadmap.md) · [Models, animation and effects](content.md) · **Plugins in Lua** · [All functions](script-api.md) · [Provenance](provenance.md) · [中文](zh-CN/script.md)
+
+A plugin is a folder with Lua files. The engine calls it 60 times a second to decide what happens and once before each picture for what is only looked at. It gives the bones of its figures, asks the scene for ground and walls, and points the camera.
+
+- [A small plugin](#first)
+- [Folder and manifest](#folder)
+- [Steps and pictures](#steps)
+- [Keys, mouse and gamepad](#events)
+- [Figures](#model)
+- [Between two steps](#between)
+- [Ground and walls](#scene)
+- [Camera](#camera)
+- [Triangles](#triangles)
+- [What Lua has](#lua)
+- [Settings, other plugins, saved games](#others)
+- [Mistakes](#mistakes)
+- [Run it](#run)
+- [The same result every time](#same)
+- [Why it is built this way](#decisions)
+- [What is missing](#limits)
+
+[All functions](script-api.md) lists every function with its arguments.
+
+<a id="first"></a>
+## A small plugin
+
+`plugins/pillar/main.lua`:
+
+```lua
+local model = {
+	bones = { { name = "pillar", at = { 0, 0, 0 } } },
+	parts = { { bone = "pillar", two_sided = true, corners = {
+		-- place, normal, colour: three corners make a triangle
+		-0.5, 0, 0,  0, -1, 0,  0.8, 0.3, 0.2,
+		 0.5, 0, 0,  0, -1, 0,  0.8, 0.3, 0.2,
+		 0.0, 0, 2,  0, -1, 0,  0.9, 0.7, 0.3,
+	} } },
+}
+local body = plugin.body(model)
+
+plugin.on_step(function(step)
+	local ground = plugin.scene.ground(0, 5, 10, 100)
+	local half = step.time / 2
+	body:pose({ 0, 5, ground and ground.z or 0,  0, 0, math.sin(half), math.cos(half),  1, 1, 1 })
+end)
+```
+
+It stands on the ground five metres ahead and turns once in about six seconds.
+
+<a id="folder"></a>
+## Folder and manifest
+
+```text
+plugins/
+  plugins.txt          which plugins are on, and their order
+  pillar/
+    plugin.lua         the manifest, may be missing
+    main.lua           runs once when the plugin is loaded
+```
+
+The format is the one of [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader). `plugin.lua` returns a table, and every field may be left out:
+
+| Field | Meaning |
+|---|---|
+| `id` | The name of the folder: lower case letters, digits, `_` and `-` |
+| `name`, `description` | A text, or `{ zh = "…", en = "…" }` |
+| `version` | Numbers with dots, such as `"1.2"` |
+| `wse3` | The versions of this engine it needs, such as `">=0.1 <2"` |
+| `wse2` | The same for WSE2. A plugin with `wse2` and without `wse3` is not loaded here |
+| `modules` | Modules it is for. All if left out |
+| `requires` | Plugins it needs: `{ "creatures" }` or `{ creatures = ">=1.0" }` |
+| `conflicts` | Plugins it does not go together with |
+| `before`, `after` | Order only. The others need not be there |
+| `settings` | What the player can change, see [below](#others) |
+| `main` | The file that runs, `main.lua` if left out |
+| `vital` | `true` keeps it running however often it fails |
+| `native` | Plugins with a library of their own are not loaded here |
+
+Plugins load after what they need, and otherwise in the order of `plugins.txt`: `+ name` is on, `- name` is off, and what is not listed comes last by name.
+
+<a id="steps"></a>
+## Steps and pictures
+
+```lua
+plugin.on_step(function(step) end)     -- 60 times a second
+plugin.on_frame(function(frame) end)   -- before each picture
+```
+
+All steps that are due for a picture run first, then `on_frame`, then the picture is drawn. At 15 pictures a second that is four steps for each, at 144 often none. Six steps for one picture are the most. If a computer is slower than that, the game slows down instead of falling further behind.
+
+`step.time` is the moment at which the step **ends**, in seconds: 1/60 in the first step. What a step gives, such as bones, holds for that moment.
+
+A picture lies between the step before the last and the last, because nobody knows yet what comes after. `frame.part` says where: 0 is the step before, 1 is the last step. `frame.time` is the moment that it shows, so it is up to 1/60 of a second behind `step.time`.
+
+What decides the course of the game belongs into `on_step`. Trails, sparks and a shaking camera belong into `on_frame`.
+
+<a id="events"></a>
+## Keys, mouse and gamepad
+
+`step.events` lists what happened during the step, in order:
+
+```lua
+{ key = "space", down = true, at = 0.0042 }                -- at: seconds since the step began
+{ key = "space", down = false, at = 0.0082 }
+{ key = "mouse", x = 12, y = -3, at = 0.0101 }             -- the mouse, to the right and down
+{ key = "w", down = false, lost = true, at = 0.0120 }      -- the window lost the keyboard
+```
+
+- A tap that is shorter than a step still has both events.
+- `lost` marks keys that the player did not let go: the window lost the keyboard, or a menu opened. A charged blow should then be dropped and not thrown.
+- A held key is one event and does not repeat.
+- Keys are named after their place on an American keyboard, whatever the layout.
+
+| | Names |
+|---|---|
+| Keys | `a` to `z`, `0` to `9`, `f1` to `f12`, `space`, `enter`, `escape`, `tab`, `backspace`, `insert`, `delete`, `home`, `end`, `page_up`, `page_down`, `left`, `right`, `up`, `down`, `caps_lock` |
+| | `left_shift`, `right_shift`, and the same with `ctrl`, `alt` and `meta` |
+| | `minus`, `equals`, `left_bracket`, `right_bracket`, `backslash`, `semicolon`, `quote`, `backquote`, `comma`, `period`, `slash` |
+| Number pad | `num_0` to `num_9`, `num_add`, `num_subtract`, `num_multiply`, `num_divide`, `num_decimal`, `num_enter` |
+| Mouse | `mouse_left`, `mouse_right`, `mouse_middle`, `mouse_4`, `mouse_5` |
+| Gamepad | `pad_a`, `pad_b`, `pad_x`, `pad_y`, `pad_up`, `pad_down`, `pad_left`, `pad_right`, `pad_back`, `pad_start`, `pad_guide`, `pad_left_shoulder`, `pad_right_shoulder`, `pad_left_trigger`, `pad_right_trigger`, `pad_left_thumb`, `pad_right_thumb` |
+
+These have `x` and `y` in place of `down`:
+
+| Name | `x` and `y` |
+|---|---|
+| `mouse` | How far the mouse moved to the right and down, in counts of its sensor. The speed of the pointer does not change it |
+| `wheel` | Notches to the right and up |
+| `stick_left`, `stick_right` | Where the stick is, from -1 to 1 to the right and up |
+| `trigger_left`, `trigger_right` | How far it is pressed, `x` from 0 to 1 |
+
+**Turning the view with the mouse.** Add up the events in `on_step`:
+
+```lua
+plugin.on_step(function(step)
+	for _, event in ipairs(step.events) do
+		if event.key == "mouse" then yaw = yaw - event.x * 0.0022 end
+	end
+	-- "forward" is now the same direction at any number of pictures
+end)
+```
+
+`frame.mouse` has the movement since the picture before. How it is split up depends on the number of pictures, so whatever is worked out from it does too. It is for things that do not change the course of the game, such as a camera for looking only. A figure that walks where a view from `frame.mouse` points takes another path at another number of pictures.
+
+<a id="model"></a>
+## Figures
+
+```lua
+local body = plugin.body("character/hero.glb")
+body.bones.head        -- the number of a bone, counted from 1
+body.names[1]          -- and back
+body.rest[1]           -- { x, y, z }: where the bone starts while the model is at rest
+body:pose(values, cut)
+body:remove()
+```
+
+The file may have any [format](content.md#formats) that the engine reads. Bones are the joints that the meshes are tied to.
+
+`values` has ten numbers for each bone in the order of their numbers: place `x y z`, turn `x y z w`, size `x y z`. It is a plain list, or an array of [`ffi`](#ffi), where the first number of bone `i` has the index `(i - 1) * 10`.
+
+- Everything is in the world. Nothing is handed down from bone to bone, not even the size.
+- **Turn and size are counted from the model at rest**, as it stands at the origin and faces +Y. A bone at its place of `body.rest` with the turn `0 0 0 1` and the size `1 1 1` looks as in the file. The axes that a file gives its bones play no part.
+- Turns need not have the length 1.
+- A step without `pose` leaves the figure where it is. Of several calls in one step, the last counts.
+- The figure shows from its first pose on.
+
+Figures of one file share it, so forty of them are read and uploaded once.
+
+A model can also be a table:
+
+```lua
+{
+	bones = { { name = "hips", at = { 0, 0, 1 } } },   -- where they start at rest
+	parts = { {
+		corners = { … },          -- place x y z, normal x y z, colour r g b from 0 to 1
+		bone = "hips",            -- a name or a number, 1 if left out
+		weights = { … },          -- in place of bone: for each corner four numbers of bones, then four shares
+		color = { 1, 1, 1 },      -- linear, multiplied with that of the corners, may exceed 1
+		roughness = 0.8, reflectance = 0.04, glows = false, two_sided = false,
+	} },
+}
+```
+
+Three corners make a triangle, counter-clockwise seen from the front. Bodies made from the same table share it.
+
+`plugin.scene.add_model(path, x, y, z, yaw)` puts up a model that stands still. It is only drawn. What stops people is added with [`add_shape`](#scene).
+
+<a id="between"></a>
+## Between two steps
+
+Pictures come at other moments than steps. The engine shows each bone `part` of the way from where it was at the end of the step before (`a`) to where it is at the end of this step (`b`). A script that puts something onto a body does the same sum, and this will not change:
+
+```lua
+-- place and size: a straight line
+x = a.x + (b.x - a.x) * part
+
+-- turn: from whichever sign of a is nearer to b, a straight line between the four numbers, then
+-- back to length 1
+local sign = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 and -1 or 1
+local qx = a.x * sign + (b.x - a.x * sign) * part   -- and the same for y, z and w
+local length = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
+qx, qy, qz, qw = qx / length, qy / length, qz / length, qw / length
+```
+
+`body:pose(values, true)` says that the figure did not move there but appears there. All pictures of that step show it at `b`, and nothing in the picture is smeared along the way. Without a `pose` in the last step, the figure stands still at `b`.
+
+The engine uses numbers of 32 bits here.
+
+<a id="scene"></a>
+## Ground and walls
+
+```lua
+local scene = plugin.scene
+scene.ground(x, y, z, reach)                      --> { z, nx, ny, nz, material } or nil
+scene.sweep(x, y, z, radius, height, dx, dy, dz)  --> { share, x, y, z, nx, ny, nz, material, inside } or nil
+scene.ray(x, y, z, dx, dy, dz, reach)             --> { distance, x, y, z, nx, ny, nz, material } or nil
+local shape = scene.add_shape(corners, material)  -- nine numbers for a triangle
+shape:remove()
+```
+
+- **`ground`** looks down from `z`. A surface up to a millimetre above it still counts.
+- **`sweep`** moves an upright capsule. `x y z` is its lowest point and `height` its whole height. If the height is twice the radius, or less, it is a ball. `share` is the part of the way that is free, and `x y z` the place that is touched.
+- **Touching from the start**: going along the surface, or away from it, is free. Going into it gives a `share` of 0.
+- **Inside something from the start**: `share` is 0 whatever the direction, and `inside = { nx, ny, nz, depth }` leads out. In a corner it leads off all the walls.
+- Both sides of a triangle count.
+- However fast the capsule is, it passes through nothing.
+- It may sink a tenth of a millimetre into a surface before it is stopped. The seams of a floor would catch it otherwise.
+
+To slide along a wall, go `share` of the way, take from the rest what points into the normal, and ask again. In a corner that is needed twice.
+
+<a id="camera"></a>
+## Camera
+
+```lua
+local view = plugin.view()        --> { x, y, z, yaw, pitch, fov }
+plugin.set_view(view)
+plugin.set_view(nil)              -- the engine takes over again
+```
+
+All angles are radians. `yaw` 0 looks towards +Y and grows to the left, `pitch` 0 is level and grows upwards, and `fov` reaches from the lower to the upper edge of the picture.
+
+| Set in | Pictures show |
+|---|---|
+| `on_frame` | Exactly this view |
+| `on_step` | A view between those of the last two steps, joined like bones |
+
+In `on_step`, `plugin.view()` gives the view that the step before has set. If it set none, it gives the last one from `on_frame`, which depends on the number of pictures.
+
+While no script sets a view, the engine's own camera follows the first body and turns with the mouse.
+
+<a id="triangles"></a>
+## Triangles
+
+```lua
+local shapes = plugin.shapes()
+plugin.on_frame(function(frame)
+	shapes:triangles(vertices, { blend = "mix" })   -- x y z r g b a for each corner
+end)
+```
+
+They are for one picture. What the next one should show has to be given again, so they belong into `on_frame`. They are drawn in the order in which they are given: `"mix"` covers what is behind it by alpha, `"add"` adds light, `"mark"` lies on the ground. Colours are as in a paint program, alpha is a share, all from 0 to 1. One `shapes` holds up to 250,000 corners.
+
+<a id="lua"></a>
+## What Lua has
+
+LuaJIT 2.1, with the language of Lua 5.1. Each plugin has globals and copies of the libraries of its own, so none can break another's.
+
+| | |
+|---|---|
+| As usual | `string` (without `dump`), `table`, `math`, `bit`, `coroutine`, `pcall`, `setmetatable`, `load` (text only) and the rest of the basic functions |
+| `require`, `dofile`, `loadfile`, `io.open`, `io.lines` | Only files in the folder of the plugin, and only for reading. `require("core.input")` is `core/input.lua` or `core/input/init.lua` |
+| `math.random` | The same numbers every time. Steps and pictures have their own, so the number of pictures does not disturb the steps |
+| `os` | `time`, `date`, `clock`, `difftime` |
+| `debug` | `traceback` |
+| `print` | Writes to the log |
+| Not there | `getfenv`, `setfenv`, `newproxy`, `package.loadlib`, `io.write` to files, `os.execute`, the rest of `debug` and `jit` |
+
+**The order of `pairs` is not fixed.** It differs from one run to the next, even with the same keys. Where the order matters, for example because something random happens in the loop, go through a list, or sort the keys first.
+
+<a id="ffi"></a>
+**`ffi`** has arrays of numbers and nothing else:
+
+```lua
+local ffi = require("ffi")
+local values = ffi.new("float[?]", 890)       -- or "float[890]", with a table or numbers to begin with
+values[0] = 1.5                               -- counted from 0
+```
+
+| | |
+|---|---|
+| Types | `float`, `double`, `int8_t`, `uint8_t`, `int16_t`, `uint16_t`, `int32_t`, `uint32_t`, as `[?]` or `[number]` |
+| Functions | `new`, `typeof`, `istype`, `sizeof`, `fill`, `copy` from an array or a text, `string` |
+| Not there | `cdef`, `cast`, `C`, `load`, `metatype`, structures and pointers |
+
+An index outside the array is an error at that line. `#values` does not work, as with any array of `ffi`. Wherever a function takes a list of numbers, it takes such an array too, and is a little faster with it.
+
+<a id="others"></a>
+## Settings, other plugins, saved games
+
+```lua
+settings = {
+	speed = { order = 1, name = { zh = "速度", en = "Speed" }, default = 1.5, min = 0.5, max = 3, step = 0.25 },
+	mode = { order = 2, default = "slow", choices = { "slow", "fast" }, labels = { "Slow", "Fast" } },
+	loud = { order = 3, default = false },
+}
+```
+
+`plugin.settings.speed` is the present value. `plugin.on_setting = function(key, value) … end` is called after a change.
+
+`plugin.provide(interface)` offers something to others, and `plugin.use(id)` gets it, or nil. A plugin that keeps a function of another one wraps it with `plugin.callback(f)` first: an error in it then counts for the plugin it came from.
+
+`plugin.data()` is a table that goes into saved games. After loading one, `plugin.on_load` is called, and `plugin.data()` gives another table.
+
+<a id="mistakes"></a>
+## Mistakes
+
+A mistake stops neither the engine nor other plugins. The message names the file and the line and says what usually helps:
+
+```text
+hero/main.lua:42: body:pose: number 17 of values is NaN (bone 2 "head", turn w)
+    Look for a division by zero or the root of a negative number in what is passed.
+```
+
+| Mistake | What happens |
+|---|---|
+| An error in `on_step` or `on_frame` | The call ends there. After five in a row in the same function the plugin is stopped |
+| A loop without an end | Stopped after half a second, and the plugin with it. While loading, after ten seconds |
+| A function that calls itself without an end, or more than a gigabyte of memory | An error like any other |
+| Wrong numbers for a pose | An error, and the figure keeps its last pose |
+| An error while loading | The plugin is not loaded |
+
+Saving a file loads the plugin again within half a second, together with those that need it. If that fails, the version from before goes on.
+
+A pattern for `string.find` that tries very many ways, or another single call into a library, cannot be interrupted.
+
+<a id="run"></a>
+## Run it
+
+```sh
+wse3-window plugins                    # all plugins in a folder
+wse3-window plugins/pillar             # one of them
+```
+
+A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. If no plugin brings ground, there is a yard with stairs, a ramp and walls.
+
+| | |
+|---|---|
+| `--record file` | Writes all input at the end |
+| `--replay file` | Plays it again |
+| `--rate 15` | Pictures a second |
+| `--headless 10 --at 1.5,4 --out folder` | Ten seconds without a window, as fast as it can, with pictures of two moments |
+| `--api d3d11`, `--size 1920x1080`, `--language zh`, `--settings file` | |
+
+A recording is text and can be written by hand. An event names its step, counted from 1, and the seconds since that step began:
+
+```json
+{"version": 1, "events": [
+{"step": 31, "at": 0, "key": "w", "down": true},
+{"step": 40, "at": 0.004, "key": "mouse", "move": [12, -3]},
+{"step": 91, "at": 0.0105, "key": "w", "down": false}
+]}
+```
+
+<a id="same"></a>
+## The same result every time
+
+The same recording gives the same numbers in every step, bit for bit, at any number of pictures, on the same computer with the same build. This holds for a plugin that
+
+- decides everything in `on_step`,
+- uses there nothing that `on_frame` has worked out, and not `frame.mouse`,
+- does not depend on the order of `pairs`, on `os.time` or on `os.clock`.
+
+Another processor or system may round `math.sin` and its kind differently.
+
+<a id="decisions"></a>
+## Why it is built this way
+
+| Question | Choice | Not chosen |
+|---|---|---|
+| Language | LuaJIT. Plugins for WSE2 are written for it, and code that runs often becomes machine code | Lua 5.4 and Luau: maintained by more people, but slower for this or without `ffi`, and existing plugins would have to change |
+| Binding | [mlua](https://github.com/mlua-rs/mlua), with LuaJIT built by [luajit-src](https://github.com/mlua-rs/luajit-src-rs). It handles errors that cross between Lua and Rust | A binding of our own: that is the part where mistakes are hardest to find |
+| Stopping endless loops | A thread watches the time and sets a hook. LuaJIT looks for hooks in machine code only if it is built for that, which `crates/luajit` does | Counting instructions: does not reach machine code. Turning the compiler off: steps would take many times as long |
+| Keeping plugins apart | One Lua for all, with globals and libraries for each. They can pass functions and tables to each other | One Lua for each: safer, but everything between two plugins would have to be copied |
+| `ffi` | Arrays of numbers that check every index | The whole library: reads and writes any memory, so that a plugin could leave its folder or crash the engine |
+| Functions for Lua | Declared once in `registry.rs`. The checks of the arguments and [the reference](script-api.md) come from it | Writing the binding and the documentation by hand: they drift apart |
+| Time | 60 steps a second in whole numbers, 1/705,600,000 of a second each, of which steps and milliseconds both have a whole number | Steps as long as the picture: jumps would reach another height at another number of pictures |
+| Bones between steps | A straight line between the four numbers of a turn. A step is short enough that the difference to an even turn cannot be seen, and scripts can repeat it exactly | An even turn (slerp): needs a sine and an arc cosine for each bone, in the engine and in every script |
+| Turns of bones | From the model at rest | Along the bone's own axes: other in every format, and changed by reading |
+| Questions to the scene | Solved for each triangle: its faces, cylinders around the edges and balls around the corners. Nothing is skipped at any speed, and the order of the triangles has no effect | [Parry](https://parry.rs): works towards the answer in rounds that end at a tolerance, and which triangle wins a tie depends on the order. Small steps along the way: pass through thin walls when fast |
+| Window and keyboard | [winit](https://github.com/rust-windowing/winit) and [gilrs](https://gitlab.com/gilrs-project/gilrs). A thread of its own notes the time of each event | Asking for keys before each picture: up to 66 ms off at 15 pictures a second, and short taps are lost |
+
+mlua, luajit-src, LuaJIT, winit and gilrs may be used in any program; their licences are listed in [THIRD_PARTY.md](../THIRD_PARTY.md).
+
+<a id="limits"></a>
+## What is missing
+
+- Shapes that stop people cannot be read from scene files yet.
+- `"mark"` is drawn like `"mix"`: it does not follow steps and edges, and triangles have hard edges where they meet walls.
+- Sound, particles, enemies and menus.
+- Gamepads are connected but have not been tried with a real one.
+- Plugins in WebAssembly and as libraries.

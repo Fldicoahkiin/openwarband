@@ -611,8 +611,7 @@ end
 
 work["shapes:triangles"] = function(instance, handle, at, count, options)
 	local blend = "mix"
-	if type(options) == "table" and options.blend ~= nil then blend = options.blend end
-	if options ~= nil and type(options) ~= "table" then return false, "options has to be a table such as { blend = \"add\" }, not " .. shown(options) end
+	if options and options.blend ~= nil then blend = options.blend end
 	return raw.triangles(instance.owner, handle, at, count, tostring(blend))
 end
 
@@ -620,7 +619,6 @@ end
 
 work["plugin.set_view"] = function(instance, view)
 	if view == nil then return raw.release_view(instance.owner) end
-	if type(view) ~= "table" then return false, "view has to be a table as plugin.view() gives it, or nil, not " .. shown(view) end
 	-- What is left out stays as it is.
 	local x, y, z, yaw, pitch, fov = raw["plugin.view"](instance.owner)
 	local list = { x = x, y = y, z = z, yaw = yaw, pitch = pitch, fov = fov }
@@ -650,6 +648,7 @@ local function connect(instance)
 		local scope = copy(maker.scope)
 		scope.object = object
 		local own = work[path]
+		assert(own or raw[path], path)
 		local f = load(maker.text, "=engine/" .. path, "t", scope)()(own or raw[path], own and instance or instance.owner)
 		local kind, name = match(path, "^(%w+):(.+)$")
 		if kind then

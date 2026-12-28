@@ -1,6 +1,6 @@
 # AI 接口
 
-[README](../../README.zh-CN.md) · [设计](design.md) · [路线图](roadmap.md) · [模型、动画和特效](content.md) · **AI 接口** · [来源](provenance.md) · [English](../ai.md)
+[README](../../README.zh-CN.md) · [设计](design.md) · [路线图](roadmap.md) · [模型、动画和特效](content.md) · **AI 接口** · [Lua 插件](script.md) · [来源](provenance.md) · [English](../ai.md)
 
 目标是让 AI 像玩家一样，从建角开始，一路做任务、打仗、跑商、和人说话，直到当上领主，并借此测试引擎和模组。这一页写明要提供什么、各部分由谁负责。接口从[路线图](roadmap.md#order)的第 4 步开始实现，后面每一步都补上那一步新增的内容。
 

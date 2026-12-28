@@ -12,7 +12,7 @@ pub use functions::{Line, Models, Skeleton};
 pub use manifest::{Choice, Manifest, Place, Said, Setting, Version, Wanted};
 pub use problem::Problem;
 pub use reference::{Language, reference};
-pub use registry::{By, FUNCTIONS, Field, Function, Gives, HANDED, Handed, Kind, Text, VALUES};
+pub use registry::{FUNCTIONS, Field, Function, Gives, HANDED, Handed, Kind, Text, VALUES};
 
 use crate::{
     Change, Error, Event, Result, Ticks, World,

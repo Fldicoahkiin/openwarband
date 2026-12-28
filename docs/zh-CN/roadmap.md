@@ -1,6 +1,6 @@
 # 路线图
 
-[README](../../README.zh-CN.md) · [设计](design.md) · **路线图** · [模型、动画和特效](content.md) · [AI 接口](ai.md) · [来源](provenance.md) · [English](../roadmap.md)
+[README](../../README.zh-CN.md) · [设计](design.md) · **路线图** · [模型、动画和特效](content.md) · [AI 接口](ai.md) · [Lua 插件](script.md) · [来源](provenance.md) · [English](../roadmap.md)
 
 WSE3 是一个能运行《骑马与砍杀：战团》模组的开放引擎。它读取玩家自己的游戏文件，画面用现代的渲染，插件和 AI 都通过同一套公开接口使用它。目标平台是 Windows、Linux 和 macOS。
 

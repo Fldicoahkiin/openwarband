@@ -1,0 +1,402 @@
+# Lua 插件
+
+[README](../../README.zh-CN.md) · [设计](design.md) · [路线图](roadmap.md) · [模型、动画和特效](content.md) · **Lua 插件** · [全部函数](script-api.md) · [来源](provenance.md) · [English](../script.md)
+
+一个插件就是一个装着 Lua 文件的文件夹。引擎每秒叫它 60 次，由它决定发生什么；每次出图前再叫一次，处理只影响观看的东西。它给出角色的骨头，向场景问地面和墙，也可以摆放镜头。
+
+- [一个小插件](#first)
+- [文件夹和清单](#folder)
+- [步和帧](#steps)
+- [键盘、鼠标和手柄](#events)
+- [角色](#model)
+- [两步之间](#between)
+- [地面和墙](#scene)
+- [镜头](#camera)
+- [三角形](#triangles)
+- [Lua 里有什么](#lua)
+- [设置、别的插件和存档](#others)
+- [写错的时候](#mistakes)
+- [运行](#run)
+- [每次都得到同样的结果](#same)
+- [为什么这样做](#decisions)
+- [还没有的](#limits)
+
+每个函数的参数见[全部函数](script-api.md)。
+
+<a id="first"></a>
+## 一个小插件
+
+`plugins/pillar/main.lua`：
+
+```lua
+local model = {
+	bones = { { name = "pillar", at = { 0, 0, 0 } } },
+	parts = { { bone = "pillar", two_sided = true, corners = {
+		-- 位置、法线、颜色；三个角一个三角形
+		-0.5, 0, 0,  0, -1, 0,  0.8, 0.3, 0.2,
+		 0.5, 0, 0,  0, -1, 0,  0.8, 0.3, 0.2,
+		 0.0, 0, 2,  0, -1, 0,  0.9, 0.7, 0.3,
+	} } },
+}
+local body = plugin.body(model)
+
+plugin.on_step(function(step)
+	local ground = plugin.scene.ground(0, 5, 10, 100)
+	local half = step.time / 2
+	body:pose({ 0, 5, ground and ground.z or 0,  0, 0, math.sin(half), math.cos(half),  1, 1, 1 })
+end)
+```
+
+它站在前方五米的地面上，大约六秒转一圈。
+
+<a id="folder"></a>
+## 文件夹和清单
+
+```text
+plugins/
+  plugins.txt          哪些插件打开，以及先后
+  pillar/
+    plugin.lua         清单，可以没有
+    main.lua           载入时运行一次
+```
+
+格式和 [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader) 相同。`plugin.lua` 返回一张表，每一项都可以不写：
+
+| 字段 | 含义 |
+|---|---|
+| `id` | 文件夹的名称：小写字母、数字、`_` 和 `-` |
+| `name`、`description` | 一段文字，或 `{ zh = "…", en = "…" }` |
+| `version` | 用点隔开的数字，例如 `"1.2"` |
+| `wse3` | 需要的引擎版本，例如 `">=0.1 <2"` |
+| `wse2` | 同上，指 WSE2。只写了 `wse2`、没写 `wse3` 的插件在这里不载入 |
+| `modules` | 用于哪些模组，不写就是全部 |
+| `requires` | 需要的插件：`{ "creatures" }` 或 `{ creatures = ">=1.0" }` |
+| `conflicts` | 不能一起用的插件 |
+| `before`、`after` | 只管先后，对方可以没装 |
+| `settings` | 玩家能改的设置，见[下文](#others) |
+| `main` | 运行哪个文件，不写就是 `main.lua` |
+| `vital` | 写 `true` 时，出多少次错都不停用 |
+| `native` | 自带动态库的插件在这里不载入 |
+
+插件总在它需要的插件之后载入，其余按 `plugins.txt` 的先后：`+ 名称` 是开，`- 名称` 是关，没列出的按名称排在最后。
+
+<a id="steps"></a>
+## 步和帧
+
+```lua
+plugin.on_step(function(step) end)     -- 每秒 60 次
+plugin.on_frame(function(frame) end)   -- 每次出图前
+```
+
+一帧里先走完该走的全部步，再调用 `on_frame`，然后出图。每秒 15 帧时，一帧走四步；每秒 144 帧时，常常一步也不走。一帧最多走六步。电脑更慢时，游戏放慢，不会越落越多。
+
+`step.time` 是这一步**结束**的时刻，单位是秒，第一步是 1/60。这一步交出的东西，例如骨头，都是这个时刻的样子。
+
+画面落在上一步和这一步之间，因为再往后会怎样还不知道。`frame.part` 说明在哪里：0 是上一步，1 是这一步。`frame.time` 是画面显示的时刻，所以比 `step.time` 最多晚 1/60 秒。
+
+决定游戏进程的写在 `on_step` 里。拖尾、火花、镜头的抖动写在 `on_frame` 里。
+
+<a id="events"></a>
+## 键盘、鼠标和手柄
+
+`step.events` 列出这一步里发生的事，按先后排好：
+
+```lua
+{ key = "space", down = true, at = 0.0042 }                -- at：从这一步的开头算起，秒
+{ key = "space", down = false, at = 0.0082 }
+{ key = "mouse", x = 12, y = -3, at = 0.0101 }             -- 鼠标，向右和向下
+{ key = "w", down = false, lost = true, at = 0.0120 }      -- 窗口失去了焦点
+```
+
+- 比一步还短的轻点，按下和松开也都在。
+- `lost` 表示不是玩家松手，而是窗口失去焦点，或者打开了菜单。蓄着力的一击这时应该收回，不要打出去。
+- 按着不放只有一个事件，不会重复。
+- 按键的名称按美式键盘上的位置定，和键盘布局、输入法无关。
+
+| | 名称 |
+|---|---|
+| 按键 | `a` 到 `z`、`0` 到 `9`、`f1` 到 `f12`、`space`、`enter`、`escape`、`tab`、`backspace`、`insert`、`delete`、`home`、`end`、`page_up`、`page_down`、`left`、`right`、`up`、`down`、`caps_lock` |
+| | `left_shift`、`right_shift`，`ctrl`、`alt`、`meta` 同理 |
+| | `minus`、`equals`、`left_bracket`、`right_bracket`、`backslash`、`semicolon`、`quote`、`backquote`、`comma`、`period`、`slash` |
+| 数字键盘 | `num_0` 到 `num_9`、`num_add`、`num_subtract`、`num_multiply`、`num_divide`、`num_decimal`、`num_enter` |
+| 鼠标 | `mouse_left`、`mouse_right`、`mouse_middle`、`mouse_4`、`mouse_5` |
+| 手柄 | `pad_a`、`pad_b`、`pad_x`、`pad_y`、`pad_up`、`pad_down`、`pad_left`、`pad_right`、`pad_back`、`pad_start`、`pad_guide`、`pad_left_shoulder`、`pad_right_shoulder`、`pad_left_trigger`、`pad_right_trigger`、`pad_left_thumb`、`pad_right_thumb` |
+
+下面这些没有 `down`，有 `x` 和 `y`：
+
+| 名称 | `x` 和 `y` |
+|---|---|
+| `mouse` | 鼠标向右、向下移动了多少，是鼠标自己的计数，和指针速度的设置无关 |
+| `wheel` | 滚轮向右、向上的格数 |
+| `stick_left`、`stick_right` | 摇杆的位置，向右、向上，从 -1 到 1 |
+| `trigger_left`、`trigger_right` | 扳机按下多少，`x` 从 0 到 1 |
+
+**用鼠标转动视角。** 在 `on_step` 里累加事件：
+
+```lua
+plugin.on_step(function(step)
+	for _, event in ipairs(step.events) do
+		if event.key == "mouse" then yaw = yaw - event.x * 0.0022 end
+	end
+	-- 这时“前”是哪个方向，不管每秒多少帧都一样
+end)
+```
+
+`frame.mouse` 是上一帧以来的移动量。每帧分到多少取决于帧数，所以由它算出的结果也会随帧数变。它只适合不影响玩法的地方，例如只用来看的镜头。角色如果朝着由 `frame.mouse` 算出的方向走，帧数不同，走的路就不同。
+
+<a id="model"></a>
+## 角色
+
+```lua
+local body = plugin.body("character/hero.glb")
+body.bones.head        -- 骨头的编号，从 1 开始
+body.names[1]          -- 从编号查名称
+body.rest[1]           -- { x, y, z }：模型静止时这根骨头的起点
+body:pose(values, cut)
+body:remove()
+```
+
+文件可以是引擎能读的任何[格式](content.md#formats)。骨头就是网格所绑定的关节。
+
+`values` 按编号的先后，每根骨头 10 个数：位置 `x y z`，朝向 `x y z w`，大小 `x y z`。可以是普通的表，也可以是 [`ffi`](#ffi) 的数组；用数组时，第 `i` 根骨头的第一个数在下标 `(i - 1) * 10`。
+
+- 全部是世界坐标。每根骨头管自己的，包括大小，不传给下级。
+- **朝向和大小从模型静止的样子算起**，静止时它站在原点，面向 +Y。位置取 `body.rest`、朝向取 `0 0 0 1`、大小取 `1 1 1`，看上去就和文件里一样。文件给骨头定的轴向没有影响。
+- 朝向的长度不必是 1。
+- 这一步没有调用 `pose`，角色就留在原处。一步里调用几次，最后一次算数。
+- 第一次给出姿势以后才显示。
+
+用同一个文件的角色共用一份模型，所以四十个也只读取、上传一次。
+
+模型也可以是一张表：
+
+```lua
+{
+	bones = { { name = "hips", at = { 0, 0, 1 } } },   -- 静止时的起点
+	parts = { {
+		corners = { … },          -- 位置 x y z，法线 x y z，颜色 r g b（0 到 1）
+		bone = "hips",            -- 名称或编号，不写就是 1
+		weights = { … },          -- 代替 bone：每个角先写四根骨头的编号，再写四个比例
+		color = { 1, 1, 1 },      -- 线性，和每个角的颜色相乘，可以大于 1
+		roughness = 0.8, reflectance = 0.04, glows = false, two_sided = false,
+	} },
+}
+```
+
+三个角一个三角形，从正面看是逆时针。用同一张表做出的角色共用一份模型。
+
+`plugin.scene.add_model(path, x, y, z, yaw)` 放一个不动的模型。它只管画；要挡路，另外用 [`add_shape`](#scene)。
+
+<a id="between"></a>
+## 两步之间
+
+出图的时刻和步对不上。引擎把每根骨头画在从 `a` 到 `b` 的 `part` 处：`a` 是上一步结束时的样子，`b` 是这一步结束时的样子。脚本要把特效贴在身体上，就照同样的算式算一遍。这个算式以后不会变：
+
+```lua
+-- 位置和大小：直线
+x = a.x + (b.x - a.x) * part
+
+-- 朝向：a 先取离 b 较近的正负号，四个数走直线，再把长度变回 1
+local sign = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 and -1 or 1
+local qx = a.x * sign + (b.x - a.x * sign) * part   -- y、z、w 相同
+local length = math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw)
+qx, qy, qz, qw = qx / length, qy / length, qz / length, qw / length
+```
+
+`body:pose(values, true)` 表示角色不是移动过去，而是直接出现在那里。这一步的画面都显示 `b`，沿途也不会留下拖影。最后一步没有调用 `pose` 时，角色停在 `b`。
+
+引擎在这里用 32 位浮点数。
+
+<a id="scene"></a>
+## 地面和墙
+
+```lua
+local scene = plugin.scene
+scene.ground(x, y, z, reach)                      --> { z, nx, ny, nz, material } 或 nil
+scene.sweep(x, y, z, radius, height, dx, dy, dz)  --> { share, x, y, z, nx, ny, nz, material, inside } 或 nil
+scene.ray(x, y, z, dx, dy, dz, reach)             --> { distance, x, y, z, nx, ny, nz, material } 或 nil
+local shape = scene.add_shape(corners, material)  -- 九个数一个三角形
+shape:remove()
+```
+
+- **`ground`** 从 `z` 往下找。比 `z` 高不到一毫米的表面也算。
+- **`sweep`** 移动一个竖直的胶囊。`x y z` 是它的最低点，`height` 是总高。总高等于或小于两倍半径时就是一个球。`share` 是走得通的比例，`x y z` 是碰到的位置。
+- **一开始就贴着表面**：沿着表面走，或者离开它，都走得通。往里走时 `share` 是 0。
+- **一开始就陷在里面**：往哪边走 `share` 都是 0，`inside = { nx, ny, nz, depth }` 给出推出去的方向和距离。在墙角里，它一次离开所有的墙。
+- 三角形两面都算。
+- 不管多快，都不会穿过去。
+- 停下以前最多会陷进表面 0.1 毫米。不留这一点余地，地面自己的接缝会把它绊住。
+
+要沿墙滑动：先走 `share` 那一段，把剩下的路里朝着墙的部分去掉，再问一次。在墙角里要做两次。
+
+<a id="camera"></a>
+## 镜头
+
+```lua
+local view = plugin.view()        --> { x, y, z, yaw, pitch, fov }
+plugin.set_view(view)
+plugin.set_view(nil)              -- 还给引擎
+```
+
+角度都是弧度。`yaw` 为 0 朝 +Y，向左转为正；`pitch` 为 0 是水平，向上为正；`fov` 从画面下沿到上沿。
+
+| 在哪里交 | 画面显示 |
+|---|---|
+| `on_frame` | 就是这个镜头 |
+| `on_step` | 上一步和这一步的镜头之间，像骨头一样补出 |
+
+在 `on_step` 里，`plugin.view()` 是上一步交的镜头。上一步没有交时，是 `on_frame` 里最后一次交的，那就和帧数有关了。
+
+没有脚本交镜头时，引擎自己的镜头跟着第一个角色，随鼠标转动。
+
+<a id="triangles"></a>
+## 三角形
+
+```lua
+local shapes = plugin.shapes()
+plugin.on_frame(function(frame)
+	shapes:triangles(vertices, { blend = "mix" })   -- 每个角 x y z r g b a
+end)
+```
+
+它们只属于这一张画面，下一张要显示就要再交一次，所以写在 `on_frame` 里。按给出的顺序画：`"mix"` 按不透明度盖住后面，`"add"` 加上光，`"mark"` 贴在地上。颜色和画图软件里一样，不透明度是比例，都从 0 到 1。一个 `shapes` 最多 250,000 个角。
+
+<a id="lua"></a>
+## Lua 里有什么
+
+LuaJIT 2.1，语言是 Lua 5.1。每个插件有自己的全局变量，自带的库也各有一份，互相改不到。
+
+| | |
+|---|---|
+| 照常能用 | `string`（没有 `dump`）、`table`、`math`、`bit`、`coroutine`、`pcall`、`setmetatable`、`load`（只收文字），以及其他基本函数 |
+| `require`、`dofile`、`loadfile`、`io.open`、`io.lines` | 只能用插件文件夹里的文件，而且只能读。`require("core.input")` 是 `core/input.lua` 或 `core/input/init.lua` |
+| `math.random` | 每次运行得到同样的数。步和帧各用各的，帧数不会打乱步里的结果 |
+| `os` | `time`、`date`、`clock`、`difftime` |
+| `debug` | `traceback` |
+| `print` | 写进日志 |
+| 没有 | `getfenv`、`setfenv`、`newproxy`、`package.loadlib`、往文件里写、`os.execute`，以及 `debug` 和 `jit` 的其余部分 |
+
+**`pairs` 的先后不固定。** 键完全相同，两次运行的先后也可能不同。先后会影响结果时，例如循环里用了随机数，就改用列表，或者先把键排好序。
+
+<a id="ffi"></a>
+**`ffi`** 只有数字数组：
+
+```lua
+local ffi = require("ffi")
+local values = ffi.new("float[?]", 890)       -- 或 "float[890]"，后面可以跟一张表或几个数作为初值
+values[0] = 1.5                               -- 从 0 数起
+```
+
+| | |
+|---|---|
+| 类型 | `float`、`double`、`int8_t`、`uint8_t`、`int16_t`、`uint16_t`、`int32_t`、`uint32_t`，写成 `[?]` 或 `[数字]` |
+| 函数 | `new`、`typeof`、`istype`、`sizeof`、`fill`、`copy`（从数组或文字复制）、`string` |
+| 没有 | `cdef`、`cast`、`C`、`load`、`metatype`、结构体和指针 |
+
+下标越界会在那一行报错。`#values` 不能用，`ffi` 的数组都是这样。凡是接受一串数字的函数，都接受这种数组，而且稍快一些。
+
+<a id="others"></a>
+## 设置、别的插件和存档
+
+```lua
+settings = {
+	speed = { order = 1, name = { zh = "速度", en = "Speed" }, default = 1.5, min = 0.5, max = 3, step = 0.25 },
+	mode = { order = 2, default = "slow", choices = { "slow", "fast" }, labels = { "Slow", "Fast" } },
+	loud = { order = 3, default = false },
+}
+```
+
+`plugin.settings.speed` 是现在的值。改动以后会调用 `plugin.on_setting = function(key, value) … end`。
+
+`plugin.provide(接口)` 提供给别的插件用，`plugin.use(id)` 取得它，没有时是 nil。要存下别的插件交来的函数，先用 `plugin.callback(f)` 包一层：以后它出错，算在它自己的插件上。
+
+`plugin.data()` 是跟着存档走的一张表。读档之后会调用 `plugin.on_load`，`plugin.data()` 也换成另一张表。
+
+<a id="mistakes"></a>
+## 写错的时候
+
+出错不会影响引擎和别的插件。提示写明文件和行号，以及通常怎样改：
+
+```text
+hero/main.lua:42: body:pose: number 17 of values is NaN (bone 2 "head", turn w)
+    Look for a division by zero or the root of a negative number in what is passed.
+```
+
+| 错误 | 结果 |
+|---|---|
+| `on_step` 或 `on_frame` 里出错 | 这次调用到此为止。同一个函数连续出错五次，停用这个插件 |
+| 停不下来的循环 | 半秒后叫停，并停用这个插件。载入时是十秒 |
+| 没完没了地调用自己，或占用超过 1 GB 内存 | 和其他错误一样处理 |
+| 姿势的数字不对 | 报错，角色保持上一个姿势 |
+| 载入时出错 | 不载入这个插件 |
+
+保存文件以后，半秒内重新载入，需要它的插件也一起。新的写坏了，就继续用上一个好的版本。
+
+要试很多种走法的 `string.find` 样式，以及其他单独一次的库调用，中途叫不停。
+
+<a id="run"></a>
+## 运行
+
+```sh
+wse3-window plugins                    # 一个文件夹里的全部插件
+wse3-window plugins/pillar             # 只运行其中一个
+```
+
+点一下窗口，鼠标归游戏；按 Esc 还回来；再按一次关窗。没有插件带来地面时，会有一个带台阶、斜坡和墙的院子。
+
+| | |
+|---|---|
+| `--record 文件` | 结束时写下全部输入 |
+| `--replay 文件` | 重放 |
+| `--rate 15` | 每秒多少帧 |
+| `--headless 10 --at 1.5,4 --out 文件夹` | 不开窗口，尽快跑完十秒，并在两个时刻各出一张图 |
+| `--api d3d11`、`--size 1920x1080`、`--language zh`、`--settings 文件` | |
+
+录下来的是文字，也可以手写。每个事件写明是第几步，从 1 数起，以及从这一步的开头算起多少秒：
+
+```json
+{"version": 1, "events": [
+{"step": 31, "at": 0, "key": "w", "down": true},
+{"step": 40, "at": 0.004, "key": "mouse", "move": [12, -3]},
+{"step": 91, "at": 0.0105, "key": "w", "down": false}
+]}
+```
+
+<a id="same"></a>
+## 每次都得到同样的结果
+
+同一份录制，在同一台电脑的同一个版本上，不管每秒多少帧，每一步的数字都逐位相同。插件要做到：
+
+- 决定游戏进程的都写在 `on_step` 里；
+- 那里不用 `on_frame` 算出的东西，也不用 `frame.mouse`；
+- 不依赖 `pairs` 的先后、`os.time` 和 `os.clock`。
+
+换一种处理器或系统，`math.sin` 这类函数的末位可能不同。
+
+<a id="decisions"></a>
+## 为什么这样做
+
+| 问题 | 选择 | 没有选的 |
+|---|---|---|
+| 语言 | LuaJIT。WSE2 的插件就是用它写的，常运行的代码会编译成机器码 | Lua 5.4 和 Luau：维护的人更多，但做这件事更慢，或者没有 `ffi`，现有的插件也要改 |
+| 怎样接进引擎 | [mlua](https://github.com/mlua-rs/mlua)，LuaJIT 由 [luajit-src](https://github.com/mlua-rs/luajit-src-rs) 编译。它处理在 Lua 和 Rust 之间穿过的错误 | 自己写接口：这一部分的错误最难找 |
+| 叫停死循环 | 另一个线程看着时间，到时设一个钩子。LuaJIT 要特别编译，机器码才会理会钩子，`crates/luajit` 做的就是这件事 | 数指令：管不到机器码。关掉编译：每一步要慢好几倍 |
+| 插件互不影响 | 共用一个 Lua，全局变量和库各有一份。插件之间可以传函数和表 | 每个插件一个 Lua：隔得更开，但插件之间的一切都要复制 |
+| `ffi` | 只有数字数组，每次都检查下标 | 完整的 `ffi`：能读写任何内存，插件可以跑出自己的文件夹，也可以弄垮引擎 |
+| 给 Lua 的函数 | 在 `registry.rs` 里声明一次，参数的检查和[参考页](script-api.md)都由它生成 | 接口和文档各写一遍：慢慢就不一样了 |
+| 时间 | 每秒 60 步，用整数计时，一格是 1/705,600,000 秒，一步和一毫秒都正好是整数格 | 每帧算一步：帧数不同，跳的高度就不同 |
+| 两步之间的骨头 | 朝向的四个数走直线。一步很短，和匀速转动的差别看不出来，脚本也能照样算 | 匀速转动（slerp）：引擎和每个脚本里，每根骨头都要多算正弦和反余弦 |
+| 骨头的朝向 | 从模型静止的样子算起 | 用骨头自己的轴：每种格式都不同，读取时还会变 |
+| 问场景 | 对每个三角形直接解出答案：它的面、边外的圆柱、角外的球。多快都不会漏，三角形的先后也没有影响 | [Parry](https://parry.rs)：一轮轮逼近，到误差以内为止，相同距离时谁先谁后取决于顺序。分成小段走：速度快时会穿过薄墙 |
+| 窗口和键盘 | [winit](https://github.com/rust-windowing/winit) 和 [gilrs](https://gitlab.com/gilrs-project/gilrs)。由单独的线程记下每个事件的时刻 | 出图前再问按键：每秒 15 帧时最多差 66 毫秒，还会漏掉轻点 |
+
+mlua、luajit-src、LuaJIT、winit 和 gilrs 可以用在任何程序里，许可证列在 [THIRD_PARTY.md](../../THIRD_PARTY.md)。
+
+<a id="limits"></a>
+## 还没有的
+
+- 挡路的形状还不能从场景文件里读。
+- `"mark"` 和 `"mix"` 画得一样：它不会顺着台阶和边缘走，三角形碰到墙的地方是硬边。
+- 声音、粒子、敌人和菜单。
+- 手柄已经接上，还没有用真的试过。
+- WebAssembly 插件和动态库插件。
