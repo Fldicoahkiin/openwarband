@@ -11,6 +11,13 @@ const GROUND_MAGIC: u32 = 0xff4a_d1a6;
 const HEIGHTS: i32 = -7793;
 const COLORS: i32 = -12565;
 
+/// A few bytes can stand for a whole layer, so the size of a file says nothing about how much memory
+/// it takes. The widest ground of the game has some 300 corners, and 13 layers.
+const LONGEST_EDGE: usize = 512;
+const MOST_LAYERS: usize = 32;
+/// Bytes of an object in the oldest version, which has the shortest ones.
+const SHORTEST_OBJECT: usize = 68;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ObjectKind {
     Prop,
@@ -141,17 +148,22 @@ fn runs<T: Default + Copy, const WIDTH: usize>(
 }
 
 fn paint(r: &mut Reader) -> Result<Paint> {
-    let count = r.word()?;
+    let count = r.word()? as usize;
     let (columns, rows) = (r.word()? as usize, r.word()? as usize);
-    // The widest ground of the game has fewer than 300 corners.
-    if !(2..=4096).contains(&columns) || !(2..=4096).contains(&rows) {
-        return format(format!("ground of {columns} by {rows} corners"));
+    let edges = 2..=LONGEST_EDGE;
+    if !edges.contains(&columns) || !edges.contains(&rows) || count > MOST_LAYERS {
+        return format(format!("{count} ground layers of {columns} by {rows} corners"));
     }
     let corners = columns * rows;
     let mut paint = Paint { columns, rows, ..Default::default() };
+    let mut seen = vec![];
     for _ in 0..count {
         let index = r.word()?.cast_signed();
         let name = r.text()?;
+        if seen.contains(&index) {
+            return format(format!("ground layer {name} is there twice"));
+        }
+        seen.push(index);
         if r.word()? == 0 {
             continue;
         }
@@ -177,7 +189,10 @@ impl SceneFile {
         if !(1..=4).contains(&version) {
             return format(format!("scene file of the unknown version {version}"));
         }
-        let mut objects = vec![];
+        if count as usize > r.0.len() / SHORTEST_OBJECT {
+            return format(format!("{count} objects in {} bytes", r.0.len()));
+        }
+        let mut objects = Vec::with_capacity(count as usize);
         for _ in 0..count {
             objects.push(object(&mut r, version)?);
         }
@@ -229,6 +244,39 @@ mod tests {
         assert!(runs(&mut Reader(&bytes), 4, |[v]: [u8; 1]| v).is_err());
     }
 
+    /// A scene without objects whose ground has these corners and layers, all of them left alone.
+    fn ground(columns: u32, rows: u32, layers: &[u32]) -> Vec<u8> {
+        let mut section = words(&[layers.len() as u32, columns, rows]);
+        for &index in layers {
+            section.extend(words(&[index, 0, 1, columns.wrapping_mul(rows)]));
+        }
+        let mut file = words(&[MAGIC, 4, 0, 0, GROUND_MAGIC, section.len() as u32]);
+        file.extend(section);
+        file
+    }
+
+    #[test]
+    fn a_ground_as_large_as_those_of_the_game_can_be_read() {
+        let file = SceneFile::parse(&ground(300, 300, &[0, 1, 2])).unwrap();
+        assert_eq!(file.paint.unwrap().grounds.len(), 3);
+    }
+
+    #[test]
+    fn a_small_file_cannot_ask_for_much_memory() {
+        let many: Vec<u32> = (0..100_000).collect();
+        let errors = [ground(300, 300, &many), ground(65_536, 65_536, &[0]), ground(4096, 2, &[0])]
+            .map(|file| SceneFile::parse(&file).unwrap_err().to_string());
+        assert!(errors.iter().all(|e| e.contains("ground layers of")), "{errors:?}");
+        let objects = SceneFile::parse(&words(&[MAGIC, 4, u32::MAX])).unwrap_err().to_string();
+        assert!(objects.contains("4294967295 objects in 0 bytes"), "{objects}");
+    }
+
+    #[test]
+    fn a_layer_that_is_there_twice_is_an_error() {
+        let error = SceneFile::parse(&ground(3, 3, &[4, 4])).unwrap_err().to_string();
+        assert!(error.contains("twice"), "{error}");
+    }
+
     #[test]
     fn what_follows_the_last_section_is_an_error() {
         let empty = words(&[MAGIC, 4, 0]);
@@ -239,7 +287,8 @@ mod tests {
 
     #[test]
     fn an_unknown_kind_of_object_is_an_error() {
-        let bytes = words(&[MAGIC, 4, 1, 9]);
+        let mut bytes = words(&[MAGIC, 4, 1, 9]);
+        bytes.extend([0; SHORTEST_OBJECT]);
         assert!(SceneFile::parse(&bytes).unwrap_err().to_string().contains("kind 9"));
     }
 }
