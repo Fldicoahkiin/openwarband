@@ -318,6 +318,11 @@ fn run(command: Command) -> Result<Value> {
             let library = Library::open(&drawing.game, &scene.module)?;
             draw(&scene, &library, milliseconds(start), drawing)
         }
+        "culled": renderer.culled().map(|culled| json!({
+            "tested": culled.tested,
+            "drawn": culled.drawn,
+            "triangles": culled.triangles,
+        })),
         Command::Place {
             name,
             module,
@@ -373,7 +378,7 @@ fn run(command: Command) -> Result<Value> {
             let library = Library::open(&game, &scene.module)?;
             let mut people = vec![];
             for person in &scene.people {
-                let figure = Figure::new(&library, person)?;
+                let figure = Figure::new(&library, &mut Clips::new(), person)?;
                 let pose = figure.pose(scene.time);
                 let rows = |m: &glam::Affine3A| wse3_render::Affine::from(*m).0;
                 let bones = figure.skeleton.bones.iter().map(|b| &b.name);

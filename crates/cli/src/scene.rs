@@ -29,6 +29,8 @@ pub struct Scene {
     /// How small things look before their coarser levels of detail take over: with 2, half as large as
     /// with 1.
     pub detail: f32,
+    /// Leave out what others hide. The picture stays the same.
+    pub occlusion_culling: bool,
     /// Draw transparent things in the order of the scene instead of far to near.
     pub keep_order: bool,
     /// Seconds. Moves every person who has no `progress`.
@@ -198,6 +200,7 @@ impl Default for Scene {
             tone_curve: ToneCurve::Neutral,
             effects: Effects::default(),
             detail: 1.0,
+            occlusion_culling: false,
             keep_order: false,
             time: 0.0,
             floor: 6.0,

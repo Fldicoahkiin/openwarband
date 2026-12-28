@@ -9,16 +9,19 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Quat, Vec3};
-use std::time::Duration;
+use std::{collections::HashMap, num::NonZero, sync::Arc, time::Duration};
 use wse3_assets::{Clip, Library, Outfit, Part, Skeleton};
 use wse3_render::{
     Affine, Draw, Frame, JointRange, Light, MaterialId, MeshId, PixelFormat, Previous, Renderer,
     Report, SkyMap, TargetId, TextureSource, TextureUse,
 };
 
+/// Clips by name, for everyone who plays the same.
+pub type Clips = HashMap<String, Arc<Clip>>;
+
 /// How a person moves.
 struct Motion {
-    clip: Clip,
+    clip: Arc<Clip>,
     /// Position in the clip at a share of the sequence, by first and last.
     range: [f32; 2],
     seconds: f32,
@@ -43,7 +46,7 @@ pub struct Pose {
 }
 
 impl<'a> Figure<'a> {
-    pub fn new(library: &'a Library, person: &Person) -> Result<Self> {
+    pub fn new(library: &'a Library, clips: &mut Clips, person: &Person) -> Result<Self> {
         let skin = match person.skin.as_str() {
             "" => &library.skins.first().context("the module has no skins")?.name,
             name => name,
@@ -53,7 +56,7 @@ impl<'a> Figure<'a> {
         let skeleton = library.skeleton(&outfit.skin.skeleton)?;
         let motion = match person.action.as_str() {
             "" => None,
-            name => Some(motion(library, skeleton, name, person.variant)?),
+            name => Some(motion(library, clips, skeleton, name, person.variant)?),
         };
         if let Some(progress) = person.progress {
             ensure!(progress.is_finite(), "progress of {} is not a number", person.action);
@@ -82,13 +85,26 @@ impl<'a> Figure<'a> {
     }
 }
 
-fn motion(library: &Library, skeleton: &Skeleton, name: &str, variant: usize) -> Result<Motion> {
+fn motion(
+    library: &Library,
+    clips: &mut Clips,
+    skeleton: &Skeleton,
+    name: &str,
+    variant: usize,
+) -> Result<Motion> {
     let action = library.action(name)?;
     let sequence = action
         .sequences
         .get(variant)
         .with_context(|| format!("{} has {} variants", action.name, action.sequences.len()))?;
-    let clip = library.clip(&sequence.clip)?;
+    let clip = match clips.get(&sequence.clip) {
+        Some(clip) => clip.clone(),
+        None => {
+            let clip = Arc::new(library.clip(&sequence.clip)?);
+            clips.insert(sequence.clip.clone(), clip.clone());
+            clip
+        }
+    };
     ensure!(
         clip.rotations.len() == skeleton.bones.len(),
         "clip {} moves {} bones, skeleton {} has {}",
@@ -105,10 +121,9 @@ fn motion(library: &Library, skeleton: &Skeleton, name: &str, variant: usize) ->
 /// What a part of a person hangs from.
 #[derive(Clone, Copy)]
 enum Anchor {
-    /// The skeleton itself, by the person's number.
-    Person(usize),
+    Skeleton,
     /// One of its bones.
-    Bone(usize, usize),
+    Bone(usize),
 }
 
 /// Something that a person wears or holds.
@@ -117,11 +132,29 @@ struct Piece {
     levels: Vec<(usize, Vec<(Anchor, Draw)>)>,
 }
 
+/// A person with everything on.
+struct Dressed<'a> {
+    figure: Figure<'a>,
+    pieces: Vec<Piece>,
+}
+
+impl Dressed<'_> {
+    fn at(&self, anchor: Anchor, pose: &Pose) -> Affine3A {
+        match anchor {
+            Anchor::Skeleton => self.figure.transform,
+            Anchor::Bone(bone) => self.figure.transform * pose.world[bone],
+        }
+    }
+}
+
+/// People for whom it is worth to start another thread.
+const SQUAD: usize = 64;
+
 /// Everything in a scene, before it is on a renderer. Handles are positions in the catalog.
 pub struct Content<'a> {
     pub catalog: Catalog<'a>,
-    figures: Vec<Figure<'a>>,
-    pieces: Vec<Piece>,
+    people: Vec<Dressed<'a>>,
+    clips: Clips,
     statics: Vec<Static>,
     /// Lights that belong to things in the scene.
     lights: Vec<Light>,
@@ -136,6 +169,15 @@ pub struct Moment {
     /// Where the same draws and joints were in the frame before.
     transforms_before: Vec<Affine>,
     joints_before: Vec<Affine>,
+}
+
+impl Moment {
+    fn append(&mut self, other: Self) {
+        self.draws.extend(other.draws);
+        self.joints.extend(other.joints);
+        self.transforms_before.extend(other.transforms_before);
+        self.joints_before.extend(other.joints_before);
+    }
 }
 
 /// The eye, and what decides on how large things look to it.
@@ -185,8 +227,8 @@ impl<'a> Content<'a> {
     pub fn new(library: &'a Library, scene: &Scene) -> Result<Self> {
         let mut content = Self {
             catalog: Catalog::new(library),
-            figures: vec![],
-            pieces: vec![],
+            people: vec![],
+            clips: Clips::new(),
             statics: vec![],
             lights: vec![],
             place: None,
@@ -230,9 +272,10 @@ impl<'a> Content<'a> {
     }
 
     fn person(&mut self, person: &Person) -> Result<()> {
-        let figure = Figure::new(self.catalog.library, person)?;
-        let number = self.figures.len();
-        let first = self.figures.iter().map(|f| f.skeleton.bones.len() as u32).sum();
+        let figure = Figure::new(self.catalog.library, &mut self.clips, person)?;
+        let bones = |dressed: &Dressed| dressed.figure.skeleton.bones.len() as u32;
+        let first = self.people.iter().map(bones).sum();
+        let mut pieces = vec![];
         let joints = JointRange { first, count: figure.skeleton.bones.len() as u32 };
         for piece in &figure.outfit.pieces {
             let mut levels = vec![];
@@ -247,32 +290,21 @@ impl<'a> Content<'a> {
                         Some(name) => {
                             let bone = figure.skeleton.bone(name);
                             let bone = bone.with_context(|| format!("no bone named {name}"))?;
-                            Anchor::Bone(number, bone)
+                            Anchor::Bone(bone)
                         }
                         None => {
                             draw.joints = joints;
-                            Anchor::Person(number)
+                            Anchor::Skeleton
                         }
                     };
                     drawn.push((anchor, draw));
                 }
                 levels.push((*level, drawn));
             }
-            self.pieces.push(Piece { levels });
+            pieces.push(Piece { levels });
         }
-        self.figures.push(figure);
+        self.people.push(Dressed { figure, pieces });
         Ok(())
-    }
-
-    fn poses(&self, time: f32) -> Vec<Pose> {
-        self.figures.iter().map(|figure| figure.pose(time)).collect()
-    }
-
-    fn at(&self, anchor: Anchor, poses: &[Pose]) -> Affine3A {
-        match anchor {
-            Anchor::Person(i) => self.figures[i].transform,
-            Anchor::Bone(i, bone) => self.figures[i].transform * poses[i].world[bone],
-        }
     }
 
     /// What there is to draw. `spheres` belong to the meshes of the catalog. Without them, nothing is
@@ -290,29 +322,51 @@ impl<'a> Content<'a> {
         if before.is_some() {
             moment.transforms_before = moment.draws.iter().map(|draw| draw.transform).collect();
         }
-        let poses = self.poses(time);
-        let mut anchors = vec![];
-        for piece in &self.pieces {
-            let sphere = |&(anchor, draw): &(Anchor, Draw)| (self.at(anchor, &poses), draw.mesh);
-            let Some(parts) = level(&piece.levels, view, sphere) else { continue };
-            for &(anchor, draw) in parts {
-                let transform = self.at(anchor, &poses).into();
-                moment.draws.push(Draw { transform, ..draw });
-                anchors.push(anchor);
+        let threads = std::thread::available_parallelism().map_or(1, NonZero::get);
+        let share = self.people.len().div_ceil(threads).max(SQUAD);
+        std::thread::scope(|scope| {
+            let mut squads = self.people.chunks(share);
+            let own = squads.next();
+            let squads: Vec<_> =
+                squads.map(|squad| scope.spawn(move || crowd(squad, time, before, view))).collect();
+            moment.append(own.map(|squad| crowd(squad, time, before, view)).unwrap_or_default());
+            for squad in squads {
+                match squad.join() {
+                    Ok(squad) => moment.append(squad),
+                    Err(panic) => std::panic::resume_unwind(panic),
+                }
             }
-        }
-        let joints = |poses: &[Pose]| {
-            poses.iter().flat_map(|pose| &pose.joints).copied().map(Affine::from).collect()
-        };
-        moment.joints = joints(&poses);
-        if let Some(before) = before {
-            let poses = self.poses(before);
-            let transforms = anchors.iter().map(|&anchor| Affine::from(self.at(anchor, &poses)));
-            moment.transforms_before.extend(transforms);
-            moment.joints_before = joints(&poses);
-        }
+        });
         moment
     }
+}
+
+/// What there is to draw of some people. Their joints follow those of the people before them.
+fn crowd(
+    people: &[Dressed],
+    time: f32,
+    before: Option<f32>,
+    view: Option<(Eye, &[Sphere])>,
+) -> Moment {
+    let mut moment = Moment::default();
+    for person in people {
+        let pose = person.figure.pose(time);
+        let earlier = before.map(|before| person.figure.pose(before));
+        for piece in &person.pieces {
+            let sphere = |&(anchor, draw): &(Anchor, Draw)| (person.at(anchor, &pose), draw.mesh);
+            let Some(parts) = level(&piece.levels, view, sphere) else { continue };
+            for &(anchor, draw) in parts {
+                let transform = person.at(anchor, &pose).into();
+                moment.draws.push(Draw { transform, ..draw });
+                let earlier = earlier.as_ref().map(|pose| Affine::from(person.at(anchor, pose)));
+                moment.transforms_before.extend(earlier);
+            }
+        }
+        moment.joints.extend(pose.joints.into_iter().map(Affine::from));
+        let earlier = earlier.into_iter().flat_map(|pose| pose.joints);
+        moment.joints_before.extend(earlier.map(Affine::from));
+    }
+    moment
 }
 
 /// The level of detail that something is drawn with, if it is large enough for that. `at` gives the
@@ -438,6 +492,7 @@ impl<'a> Stage<'a> {
                 draws: &now.draws,
                 order: scene.order(),
                 previous,
+                occlusion_culling: scene.occlusion_culling,
                 ..Frame::new(scene.camera())
             },
         )?)

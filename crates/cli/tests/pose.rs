@@ -8,7 +8,7 @@ use glam::{Mat3, Vec3};
 use serde_json::json;
 use wse3::{
     scene::Person,
-    stage::{Figure, Pose},
+    stage::{Clips, Figure, Pose},
 };
 use wse3_assets::Library;
 use wse3_render::Affine;
@@ -27,7 +27,7 @@ const POSES: [(&str, usize, f32); 7] = [
 fn pose(library: &Library, action: &str, variant: usize, progress: f32) -> Pose {
     let action = action.into();
     let person = Person { action, variant, progress: Some(progress), ..Default::default() };
-    Figure::new(library, &person).unwrap().pose(0.0)
+    Figure::new(library, &mut Clips::new(), &person).unwrap().pose(0.0)
 }
 
 #[test]
