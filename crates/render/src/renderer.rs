@@ -2,9 +2,9 @@
 
 use crate::{
     Adapter, Affine, Alpha, Cascade, DeviceOptions, Draw, Effects, Error, Frame, Indices, Layer,
-    Light, LightKind, Material, MaterialId, MeshData, MeshId, PixelFormat, Result, Shadows,
-    TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse, TransparentOrder,
-    Vertex,
+    Light, LightKind, Material, MaterialId, MeshData, MeshId, PixelFormat, Previous, Result,
+    Shadows, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse,
+    TransparentOrder, Vertex,
     bounds::{Bounds, MeshBounds, Planes},
     cascades,
     dds::{self, Image as Pixels},
@@ -791,7 +791,9 @@ impl Renderer {
         let cascades = shaded.map_or(vec![], |(index, shadows)| {
             cascades::fit(&frame.camera, &shadows, frame.lights[index].place.into())
         });
-        self.arrange(frame, &steady, &cascades)?;
+        // Without anything that uses it, the frame before costs nothing.
+        let previous = frame.previous.filter(|_| route.temporal);
+        self.arrange(frame, previous, &steady, &cascades)?;
 
         let wait = Instant::now();
         self.device.begin()?;
@@ -822,7 +824,7 @@ impl Renderer {
         let before = view_before.unwrap_or(steady);
         let shaded = shaded.map(|(index, shadows)| (index, shadows, &*cascades));
         let constants = constants(frame, route, [moved, steady, before], shaded, sky.is_some());
-        self.upload(frame, &constants)?;
+        self.upload(frame, previous, &constants)?;
 
         let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
         let device = self.device.as_mut();
@@ -879,7 +881,13 @@ impl Renderer {
     }
 
     /// Checks the draws, and lists those that the camera or a cascade sees, sorted.
-    fn arrange(&mut self, frame: &Frame, view: &Mat4, cascades: &[Cascade]) -> Result<()> {
+    fn arrange(
+        &mut self,
+        frame: &Frame,
+        previous: Option<Previous>,
+        view: &Mat4,
+        cascades: &[Cascade],
+    ) -> Result<()> {
         let eye = Vec3::from(frame.camera.position);
         self.sorted.clear();
         for (index, draw) in (0..).zip(frame.draws) {
@@ -928,7 +936,7 @@ impl Renderer {
                 first_joint: if joints.is_empty() { RIGID } else { draw.joints.first },
                 pad: 0,
             });
-            if let Some(previous) = frame.previous {
+            if let Some(previous) = previous {
                 self.places_before.push(previous.transforms[index as usize]);
             }
         }
@@ -1166,7 +1174,12 @@ impl Renderer {
         Ok(rest)
     }
 
-    fn upload(&mut self, frame: &Frame, constants: &FrameConstants) -> Result<()> {
+    fn upload(
+        &mut self,
+        frame: &Frame,
+        previous: Option<Previous>,
+        constants: &FrameConstants,
+    ) -> Result<()> {
         let light = |light: &Light| match light.kind {
             LightKind::Directional => LightConstants {
                 place: four(Vec3::from(light.place).normalize_or_zero().into(), 0.0),
@@ -1185,7 +1198,7 @@ impl Renderer {
         write(buffers.joints, bytemuck::cast_slice(frame.joints))?;
         write(buffers.lights, bytemuck::cast_slice(&lights))?;
         write(buffers.order, bytemuck::cast_slice(&self.order))?;
-        if let Some(previous) = frame.previous {
+        if let Some(previous) = previous {
             write(buffers.places_before, bytemuck::cast_slice(&self.places_before))?;
             write(buffers.joints_before, bytemuck::cast_slice(previous.joints))?;
         }

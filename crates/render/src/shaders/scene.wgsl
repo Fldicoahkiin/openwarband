@@ -310,7 +310,8 @@ fn shade(v: Varying) -> Lit {
     // Scaled as a whole, so that the colour stays.
     let reflectance = wanted * min(material.limits.x / max(most, 1e-6), 1.0);
     let roughness = max(material.reflectance.a, 0.045);
-    let shiny = frame.switches.y != 0.0;
+    // What adds its colour is no surface that mirrors, so black adds nothing.
+    let shiny = frame.switches.y != 0.0 && material.options.w == 0.0;
     var direct = vec3f(0.0);
     var ambient = color.rgb * ambient_diffuse(normal);
     if shiny {

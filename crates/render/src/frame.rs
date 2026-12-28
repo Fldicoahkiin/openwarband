@@ -100,7 +100,7 @@ pub enum Alpha {
     Mask(f32),
     /// Covers what is behind it by its alpha.
     Blend,
-    /// Adds its colour, scaled by alpha, to what is behind it.
+    /// Adds its colour, scaled by alpha, to what is behind it. Mirrors nothing.
     Add,
     /// Multiplies what is behind it with its colour, as far as alpha says. Takes no light.
     Multiply,

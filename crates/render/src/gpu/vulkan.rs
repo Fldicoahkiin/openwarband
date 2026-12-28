@@ -284,16 +284,24 @@ fn create_instance(entry: &ash::Entry, validation: bool) -> Result<(ash::Instanc
             extensions.push(ext::debug_utils::NAME.as_ptr());
             extensions.push(ext::layer_settings::NAME.as_ptr());
         }
-        // The layer leaves the check for missing barriers off unless it is asked for.
+        // The layer looks for missing barriers only when it is asked to, and at what shaders read
+        // and at load operations only when it is asked for each.
         let on = [vk::TRUE];
-        let mut setting = vk::LayerSettingEXT::default()
-            .layer_name(VALIDATION)
-            .setting_name(c"validate_sync")
-            .ty(vk::LayerSettingTypeEXT::BOOL32)
-            .values(bytemuck::bytes_of(&on));
-        // ash counts bytes here, and the layer counts values.
-        setting.value_count = on.len() as u32;
-        let settings = [setting];
+        let settings = [
+            c"validate_sync",
+            c"syncval_shader_accesses_heuristic",
+            c"syncval_load_op_after_store_op_validation",
+        ]
+        .map(|name| {
+            let mut setting = vk::LayerSettingEXT::default()
+                .layer_name(VALIDATION)
+                .setting_name(name)
+                .ty(vk::LayerSettingTypeEXT::BOOL32)
+                .values(bytemuck::bytes_of(&on));
+            // ash counts bytes here, and the layer counts values.
+            setting.value_count = on.len() as u32;
+            setting
+        });
         let mut settings = vk::LayerSettingsCreateInfoEXT::default().settings(&settings);
         let application = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_3);
         let mut info = vk::InstanceCreateInfo::default()

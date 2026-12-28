@@ -135,6 +135,7 @@ on_each_backend! {
     transparent_surfaces_blend_from_far_to_near
     transparent_surfaces_keep_the_callers_order_if_asked
     surfaces_add_to_and_multiply_what_is_behind_them
+    black_adds_nothing_even_where_surfaces_shine
     a_white_sky_lights_a_surface_evenly
     the_sky_map_has_its_middle_ahead_and_its_right_half_to_the_right
     corners_receive_less_ambient_light
@@ -261,6 +262,16 @@ fn surfaces_add_to_and_multiply_what_is_behind_them(api: Api) {
     let multiplied = bench.radiance(&frame(&[wall, shade]));
     assert!(close(added, [0.6, 0.45, 1.3]), "{added:?}");
     assert!(close(multiplied, [0.375, 0.25, 0.5]), "{multiplied:?}");
+}
+
+fn black_adds_nothing_even_where_surfaces_shine(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let black = Material { color: [0.0, 0.0, 0.0, 1.0], alpha: Alpha::Add, ..Default::default() };
+    let draws = [bench.draw(mesh, &black)];
+    let effects = Effects { specular: true, ..Effects::NONE };
+    let seen = bench.radiance(&Frame { effects, ..frame(&draws) });
+    assert!(close(seen, [0.0; 3]), "{seen:?}");
 }
 
 /// A panorama with one colour for each quarter: top left, top right, bottom left, bottom right.
