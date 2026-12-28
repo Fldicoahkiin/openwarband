@@ -37,7 +37,10 @@ rmcp = { version = "3.17", default-features = false, features = [
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "time"] }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.101", features = ["Win32_System_Threading"] }
+windows = { version = "0.101", features = [
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows = { version = "0.101", features = [

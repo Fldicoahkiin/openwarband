@@ -137,6 +137,11 @@ impl Input {
         self.waiting.iter().take_while(move |event| event.step() <= step).copied()
     }
 
+    /// Bytes of the events that wait.
+    pub(crate) fn bytes(&self) -> usize {
+        self.waiting.capacity() * size_of::<Event>()
+    }
+
     /// Takes what happened during a step.
     pub fn take(&mut self, step: u64) -> Vec<Event> {
         let end = Ticks(Ticks::of_step(step).0 + Ticks::STEP.0);
@@ -249,6 +254,14 @@ impl Event {
 }
 
 impl Recording {
+    /// Bytes that it takes, without the texts in it.
+    pub(crate) fn bytes(&self) -> usize {
+        self.events.capacity() * size_of::<Event>()
+            + self.frames.capacity() * size_of::<Ticks>()
+            + self.changed.capacity() * size_of::<Changed>()
+            + self.results.capacity() * size_of::<u64>()
+    }
+
     pub fn write(&self, path: &Path) -> Result<()> {
         std::fs::write(path, self.text()).map_err(|e| Error::file(path, e))
     }

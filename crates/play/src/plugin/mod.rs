@@ -397,6 +397,17 @@ impl Host {
         self.load(BTreeSet::from([id.to_owned()]));
     }
 
+    /// Bytes that Lua holds for all plugins, without compiled code.
+    pub fn memory(&self) -> usize {
+        self.lua.used_memory()
+    }
+
+    /// How many pieces of compiled code there are, and their bytes.
+    pub fn compiled_code(&self) -> (u32, u64) {
+        let code = self.prelude.raw_get::<mlua::Function>("code");
+        code.and_then(|code| code.call(())).unwrap_or_default()
+    }
+
     /// Starts all plugins again that were stopped, and says how many there were.
     pub fn restart_stopped(&mut self) -> usize {
         let stopped = |(id, slot): (&String, &Slot)| {

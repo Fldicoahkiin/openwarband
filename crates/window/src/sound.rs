@@ -101,6 +101,11 @@ impl Clips {
         }
     }
 
+    /// Bytes of all that have been read.
+    pub fn bytes(&self) -> u64 {
+        self.0.borrow().held
+    }
+
     pub fn complaints(&self) -> Vec<String> {
         std::mem::take(&mut self.0.borrow_mut().complaints)
     }

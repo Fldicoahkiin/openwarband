@@ -113,6 +113,11 @@ impl Pictures {
         Ok(())
     }
 
+    /// Bytes of all that have been read.
+    pub fn bytes(&self) -> usize {
+        self.0.borrow().held
+    }
+
     fn get(&self, path: &Path) -> Option<Rc<Levels>> {
         self.0.borrow().files.get(path).map(|(_, levels)| levels.clone())
     }

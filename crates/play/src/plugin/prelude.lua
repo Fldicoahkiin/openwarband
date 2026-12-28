@@ -50,6 +50,16 @@ function host.compiler()
 	return a, b, c, d
 end
 
+-- How many pieces of compiled code there are, and their bytes.
+function host.code()
+	local count, bytes = 0, 0
+	for i = 1, 20000 do
+		local code = jit_util.tracemc(i)
+		if code then count, bytes = count + 1, bytes + #code end
+	end
+	return count, bytes
+end
+
 -- Numbers ------------------------------------------------------------------------------------------------
 
 -- Arrays of `ffi` as plugins get them. LuaJIT's own would let a wrong index write anywhere.

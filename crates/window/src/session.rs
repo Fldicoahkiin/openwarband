@@ -3,6 +3,7 @@
 use crate::{
     costs::Costs,
     draw::Drawer,
+    memory,
     place::{self, Visit},
     sound::{Clips, Ears, Listening},
     yard::Yard,
@@ -251,9 +252,23 @@ impl<'a> Session<'a> {
         self.drawer.draw(&self.play.plugins.world(), step, part)
     }
 
+    fn tell_memory(&self) {
+        let host = &self.play.plugins;
+        let (pieces, code) = host.compiled_code();
+        let events = self.play.recorded_bytes();
+        memory::print(vec![
+            ("what plugins hold in Lua".into(), host.memory() as u64),
+            (format!("{pieces} pieces of compiled Lua"), code),
+            ("the recording, and what is left of the one that is played".into(), events as u64),
+            ("sounds".into(), self.clips.bytes()),
+            ("pictures".into(), self.drawer.pictures.bytes() as u64),
+        ]);
+    }
+
     /// Prints what the plugins have cost, and writes the recording, if one was asked for.
     pub fn finish(&mut self) -> Result<()> {
         self.costs.print();
+        self.tell_memory();
         self.ears.finish()?;
         if let (Some(path), Some(recording)) = (&self.record, self.play.recording()) {
             recording.write(path)?;

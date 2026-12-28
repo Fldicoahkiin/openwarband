@@ -3,6 +3,7 @@
 mod costs;
 pub mod draw;
 pub mod keys;
+mod memory;
 pub mod models;
 mod pad;
 pub mod pictures;
