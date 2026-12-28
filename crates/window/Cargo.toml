@@ -28,7 +28,7 @@ wse3-stage.workspace = true
 
 # The official SDK, as an agent.
 [dev-dependencies]
-base64 = "0.22"
+base64 = "0.23"
 rmcp = { version = "3.17", default-features = false, features = [
     "client",
     "transport-child-process",
