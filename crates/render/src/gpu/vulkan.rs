@@ -1177,14 +1177,18 @@ impl Vulkan {
     fn stamp(&mut self, name: &'static str) {
         let slot = self.slot();
         let frame = &mut self.frames[slot];
-        let end = name.is_empty();
-        if self.tick == 0.0 || (!end && frame.passes.len() == MAX_PASSES) {
+        if self.tick == 0.0 {
             return;
         }
+        let end = name.is_empty();
         if !end {
             frame.passes.push(name);
         }
-        let query = 2 * (frame.passes.len() as u32 - 1) + u32::from(end);
+        let pass = frame.passes.len() - 1;
+        if pass >= MAX_PASSES {
+            return;
+        }
+        let query = 2 * pass as u32 + u32::from(end);
         // SAFETY: the pool has two queries for each of `MAX_PASSES`, reset at the start.
         unsafe {
             self.device.cmd_write_timestamp2(
@@ -1210,7 +1214,7 @@ impl Vulkan {
         if frame.passes.is_empty() {
             return Ok(());
         }
-        let mut ticks = vec![0u64; 2 * frame.passes.len()];
+        let mut ticks = vec![0u64; 2 * frame.passes.len().min(MAX_PASSES)];
         // SAFETY: every query was written by a submission that has finished.
         unsafe {
             let flags = vk::QueryResultFlags::TYPE_64;

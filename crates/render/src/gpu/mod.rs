@@ -292,8 +292,10 @@ pub(crate) enum Work<'a> {
 /// Words that a frame can report from the graphics card.
 pub(crate) const REPORT: usize = 8;
 
-/// Most passes in one submission, for the timestamps around them.
-pub(crate) const MAX_PASSES: usize = 32;
+/// Passes in one submission that are timed. A frame with everything has 48: 8 for a new sky, 4 for
+/// shadows, 5 for the scene and what hides in it, 3 for occlusion, 1 each for transparent draws,
+/// strokes, history and output, 5 for the eye, and 19 for the bloom of the largest target.
+pub(crate) const MAX_PASSES: usize = 64;
 
 /// What the checks of a pass need to know about a target.
 pub(crate) trait Targets {
