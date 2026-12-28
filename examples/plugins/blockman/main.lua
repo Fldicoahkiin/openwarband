@@ -43,18 +43,6 @@ local start = scene.entry(0) or { x = 0, y = 0, z = 0, yaw = 0 }
 local x, y, z, yaw = start.x, start.y, start.z, start.yaw
 local vx, vy, vz, stands, stride, held, values = 0, 0, 0, true, 0, {}, {}
 
--- Goes as far as it can, then on along the wall.
-local function walk(dx, dy)
-	for _ = 1, 2 do
-		local wall = scene.sweep(x, y, z + 0.4, 0.3, 1.4, dx, dy, 0)
-		if not wall or wall.nz > 0.7 then x, y = x + dx, y + dy return end
-		x, y = x + dx * wall.share, y + dy * wall.share
-		dx, dy = dx * (1 - wall.share), dy * (1 - wall.share)
-		local into = min(0, dx * wall.nx + dy * wall.ny)
-		dx, dy = dx - wall.nx * into, dy - wall.ny * into
-	end
-end
-
 plugin.on_step(function(step)
 	local dt = step.length
 	for _, event in ipairs(step.events) do
@@ -67,12 +55,10 @@ plugin.on_step(function(step)
 	local speed = plugin.settings.speed / long
 	local wx, wy = (cos(look) * right - sin(look) * ahead) * speed, (sin(look) * right + cos(look) * ahead) * speed
 	vx, vy = vx + (wx - vx) * min(1, dt * 12), vy + (wy - vy) * min(1, dt * 12)
-	walk(vx * dt, vy * dt)
-
-	local ground = scene.ground(x, y, z + 0.45, 100)
-	local floor = ground and ground.z or z - 100
-	z, vz = z + vz * dt, vz - 18 * dt
-	if vz <= 0 and z <= floor + (stands and 0.45 or 0) then z, vz, stands = floor, 0, true else stands = false end
+	vz = stands and vz or vz - 18 * dt
+	local at = scene.walk(x, y, z, 0.3, 1.8, vx * dt, vy * dt, vz * dt)
+	x, y, z, stands = at.x, at.y, at.z, at.ground ~= nil
+	if stands then vz = 0 end
 
 	local pace = sqrt(vx * vx + vy * vy)
 	if pace > 0.5 then

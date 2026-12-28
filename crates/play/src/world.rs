@@ -108,6 +108,11 @@ impl World {
         }
     }
 
+    /// Puts the engine's own camera behind somebody who would stand here.
+    pub fn start_at(&mut self, foot: DVec3, yaw: f64) {
+        self.camera.start(foot + DVec3::Z * 1.4, yaw, &self.scene);
+    }
+
     /// Before plugins are called for a step.
     pub(crate) fn begin_step(&mut self, step: u64, events: &[Event]) {
         (self.step, self.phase) = (step, Phase::Step);

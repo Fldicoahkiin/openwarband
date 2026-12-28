@@ -1,0 +1,303 @@
+//! How something on two feet gets about: along walls, up steps, down slopes and off ledges.
+
+use super::{Ground, Hit, Scene};
+use glam::DVec3;
+
+/// What walks. It is as wide as a capsule of this radius.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Walker {
+    pub radius: f64,
+    pub height: f64,
+    /// Metres that a step may rise.
+    pub step: f64,
+    /// Radians beyond which a slope is a wall. The stairs of the game are slopes to their collision
+    /// bodies, of up to 55 degrees.
+    pub steepest: f64,
+}
+
+impl Default for Walker {
+    fn default() -> Self {
+        Self { radius: 0.3, height: 1.8, step: 0.45, steepest: 57f64.to_radians() }
+    }
+}
+
+/// Where a walker has got to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Walk {
+    pub foot: DVec3,
+    /// What it stands on. Nothing in the air.
+    pub ground: Option<Ground>,
+    /// What kept it from going all the way.
+    pub wall: Option<Hit>,
+}
+
+/// Walls that one move may slide along, one after the other.
+const MOST_WALLS: usize = 5;
+/// A foot that is this close to the ground stands on it.
+const TOUCHING: f64 = 0.02;
+
+/// Ground below a foot, and whether it is right under its middle. Otherwise it is a ledge at its side,
+/// or what lies around a gap.
+type Below = (Ground, bool);
+
+impl Walker {
+    /// The part of the body that nothing may get into. What is lower than a step is no obstacle.
+    fn sweep(&self, scene: &Scene, foot: DVec3, way: DVec3) -> Option<Hit> {
+        let height = (self.height - self.step).max(self.radius * 2.0);
+        scene.sweep(foot + DVec3::Z * self.step, self.radius, height, way)
+    }
+
+    /// The ground at most `down` below a foot, or up to a step above it.
+    fn below(&self, scene: &Scene, foot: DVec3, down: f64) -> Option<Below> {
+        let from = foot + DVec3::Z * self.step;
+        // A ball instead of a point, which would fall through the gap between two planks.
+        let radius = self.radius * 0.6;
+        // At a ledge the middle of the ball hangs lower than what holds it.
+        let reach = self.step + down + radius;
+        let hit = scene.sweep(from, radius, radius * 2.0, DVec3::Z * -reach)?;
+        let ball = from.z - reach * hit.share;
+        let near = |height: f64| height >= foot.z - down - 1e-9;
+        let middle = scene.ground(from, self.step + down).filter(|ground| near(ground.height));
+        // On a slope the ball rests this much higher than the ground under its middle.
+        let higher = |ground: &Ground| radius * (1.0 / ground.normal.z.max(0.05) - 1.0) + 0.05;
+        if let Some(ground) = middle.filter(|ground| ball - ground.height <= higher(ground)) {
+            return Some((ground, true));
+        }
+        // It is held at its side. That is a ledge if it is no higher than a step, and if somebody can
+        // stand on what lies behind the point.
+        let behind = hit.point - hit.normal.with_z(0.0).normalize_or_zero() * 0.01;
+        let top = scene.ground(behind + DVec3::Z * 0.05, 0.1);
+        let normal = top.map_or(DVec3::Z, |top| top.normal);
+        let fits = near(hit.point.z)
+            && hit.point.z <= foot.z + self.step
+            && normal.z >= self.steepest.cos();
+        if fits {
+            let material = top.map_or(hit.material, |top| top.material);
+            return Some((Ground { height: hit.point.z, normal, material }, false));
+        }
+        middle.map(|ground| (ground, true))
+    }
+
+    /// Goes as far as it can, then on along the wall that is in the way. One that stands follows the
+    /// ground.
+    fn slide(&self, scene: &Scene, foot: DVec3, way: DVec3, stands: bool) -> (DVec3, Option<Hit>) {
+        let (mut foot, mut rest, mut wall) = (foot, way, None);
+        let mut before = None;
+        for _ in 0..MOST_WALLS {
+            if rest.length_squared() < 1e-12 {
+                break;
+            }
+            let mut hit = self.sweep(scene, foot, rest);
+            let mut next = foot + rest * hit.map_or(1.0, |hit| hit.share);
+            if stands && let Some((ground, middle)) = self.below(scene, next, self.step) {
+                let rise = ground.height - foot.z;
+                let uphill = middle && rise > 1e-6 && rest.dot(ground.normal) < 0.0;
+                let steep = uphill && ground.normal.z < self.steepest.cos();
+                let above =
+                    (rise > 0.0).then(|| self.sweep(scene, next, DVec3::Z * rise)).flatten();
+                if steep || above.is_some() {
+                    // It stays where it was: nobody can climb this, or there is no room above it.
+                    let point = next.with_z(ground.height);
+                    let (normal, material) = (ground.normal, ground.material);
+                    let slope = Hit { share: 0.0, point, normal, material, out: None };
+                    hit = Some(above.filter(|_| !steep).unwrap_or(slope));
+                    next = foot;
+                } else {
+                    next.z = ground.height;
+                }
+            }
+            rest -= (next - foot).with_z(0.0);
+            foot = next;
+            let Some(hit) = hit else { break };
+            wall = Some(hit);
+            let along = hit.normal.with_z(0.0).normalize_or_zero();
+            rest -= along * rest.dot(along).min(0.0);
+            // Where two walls meet, sliding along one of them may lead back into the other.
+            if along == DVec3::ZERO || before.is_some_and(|before| rest.dot(before) < -1e-9) {
+                break;
+            }
+            before = Some(along);
+        }
+        (foot, wall)
+    }
+}
+
+impl Scene {
+    /// Moves something that walks. While it stands and is not sent upwards, it follows the ground up
+    /// and down steps; what is too steep it goes around. In the air, `way.z` is how far it rises or
+    /// falls, until there is ground.
+    pub fn walk(&self, foot: DVec3, walker: &Walker, way: DVec3) -> Walk {
+        let mut foot = foot;
+        // Something may have been put where it is.
+        if let Some(out) = walker.sweep(self, foot, DVec3::ZERO).and_then(|hit| hit.out) {
+            foot += out.with_z(0.0);
+        }
+        let stands = way.z <= 0.0 && walker.below(self, foot, TOUCHING).is_some();
+        if way.z > 0.0 {
+            let head = self.sweep(foot, walker.radius, walker.height, DVec3::Z * way.z);
+            foot.z += way.z * head.map_or(1.0, |hit| hit.share);
+        }
+        let (mut foot, wall) = walker.slide(self, foot, way.with_z(0.0), stands);
+        if way.z > 0.0 {
+            return Walk { foot, ground: None, wall };
+        }
+        let down = if stands { walker.step } else { -way.z };
+        let ground = walker.below(self, foot, down).map(|(ground, _)| ground);
+        foot.z = ground.map_or(foot.z + way.z, |ground| ground.height);
+        Walk { foot, ground, wall }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+
+    /// The top of a box and its four sides.
+    fn block(scene: &mut Scene, low: [f32; 3], high: [f32; 3]) {
+        let [x0, y0, z0] = low;
+        let [x1, y1, z1] = high;
+        let mut side = |a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3]| {
+            scene.add_shape(&[a, b, c, a, c, d].map(Vec3::from), "stone");
+        };
+        side([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]);
+        for (a, b) in
+            [([x0, y0], [x1, y0]), ([x1, y0], [x1, y1]), ([x1, y1], [x0, y1]), ([x0, y1], [x0, y0])]
+        {
+            side([a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z1], [a[0], a[1], z1]);
+        }
+    }
+
+    fn floor() -> Scene {
+        let mut scene = Scene::default();
+        block(&mut scene, [-50.0, -50.0, -1.0], [50.0, 50.0, 0.0]);
+        scene
+    }
+
+    /// Walks towards +X at five metres a second.
+    fn go(scene: &Scene, from: DVec3, seconds: f64) -> Walk {
+        let mut walk = Walk { foot: from, ground: None, wall: None };
+        for _ in 0..(seconds * 60.0) as u32 {
+            walk = scene.walk(walk.foot, &Walker::default(), DVec3::X * (5.0 / 60.0));
+        }
+        walk
+    }
+
+    #[test]
+    fn it_climbs_stairs_and_stops_at_what_is_higher_than_a_step() {
+        let mut scene = floor();
+        for i in 0..10 {
+            let x = 2.0 + i as f32 * 0.3;
+            block(&mut scene, [x, -1.0, 0.0], [x + 0.3, 1.0, 0.2 * (i + 1) as f32]);
+        }
+        block(&mut scene, [5.0, -1.0, 0.0], [9.0, 1.0, 2.0]);
+        block(&mut scene, [9.0, -1.0, 0.0], [12.0, 1.0, 2.5]);
+        let walk = go(&scene, DVec3::ZERO, 6.0);
+        // The lower end of the body is round, so it comes a little over the edge of what stops it.
+        let near = (8.69..8.85).contains(&walk.foot.x);
+        assert!(near && (walk.foot.z - 2.0).abs() < 1e-6, "{walk:?}");
+        assert!(walk.wall.unwrap().normal.x < -0.5);
+    }
+
+    #[test]
+    fn it_follows_slopes_up_to_the_steepest_and_goes_around_others() {
+        for (degrees, climbs) in [(30f32, true), (55.0, true), (62.0, false), (80.0, false)] {
+            let mut scene = floor();
+            let top = 3.0 * degrees.to_radians().tan();
+            let corners = [[2.0, -9.0, 0.0], [2.0, 9.0, 0.0], [5.0, 9.0, top], [5.0, -9.0, top]];
+            let [a, b, c, d] = corners.map(Vec3::from);
+            scene.add_shape(&[a, b, c, a, c, d], "stone");
+            let walk = go(&scene, DVec3::ZERO, 0.9);
+            assert_eq!(walk.foot.z > 1.0, climbs, "{degrees} degrees: {walk:?}");
+        }
+    }
+
+    #[test]
+    fn it_goes_down_steps_without_leaving_them_and_falls_from_ledges() {
+        let mut scene = floor();
+        block(&mut scene, [-9.0, -1.0, 0.0], [1.0, 1.0, 1.2]);
+        for i in 0..4 {
+            let x = 1.0 + i as f32 * 0.3;
+            block(&mut scene, [x, -1.0, 0.0], [x + 0.3, 1.0, 1.2 - 0.3 * (i + 1) as f32]);
+        }
+        let mut foot = DVec3::new(0.0, 0.0, 1.2);
+        for _ in 0..60 {
+            let walk = scene.walk(foot, &Walker::default(), DVec3::X * (5.0 / 60.0));
+            assert!(walk.ground.is_some(), "{walk:?}");
+            foot = walk.foot;
+        }
+        assert_eq!(foot.z, 0.0);
+        // Off the side it is in the air, and lands where the floor is.
+        let side = DVec3::new(-5.0, 1.5, 1.2);
+        let walk = scene.walk(side, &Walker::default(), DVec3::new(0.0, 0.1, -0.1));
+        assert!(walk.ground.is_none() && (walk.foot.z - 1.1).abs() < 1e-9, "{walk:?}");
+        let walk = scene.walk(walk.foot, &Walker::default(), DVec3::Z * -3.0);
+        assert_eq!((walk.ground.is_some(), walk.foot.z), (true, 0.0));
+    }
+
+    #[test]
+    fn it_does_not_fall_through_a_gap_or_get_stuck_at_a_seam() {
+        let mut scene = Scene::default();
+        for i in 0..40 {
+            let x = i as f32 * 0.25;
+            block(&mut scene, [x, -1.0, -0.1], [x + 0.2, 1.0, 0.0]);
+        }
+        let walk = go(&scene, DVec3::new(0.1, 0.0, 0.0), 1.5);
+        assert!((walk.foot - DVec3::new(7.6, 0.0, 0.0)).abs().max_element() < 1e-2, "{walk:?}");
+        assert_eq!(walk.wall, None);
+    }
+
+    #[test]
+    fn it_slides_along_walls_and_stays_in_corners() {
+        let mut scene = floor();
+        // A wall at 45 degrees, then one straight across.
+        let wall = [[2.0, -9.0, 0.0], [13.0, 2.0, 0.0], [13.0, 2.0, 3.0], [2.0, -9.0, 3.0]];
+        let [a, b, c, d] = wall.map(Vec3::from);
+        scene.add_shape(&[a, b, c, a, c, d], "stone");
+        block(&mut scene, [6.0, -9.0, 0.0], [7.0, 9.0, 3.0]);
+        let walk = go(&scene, DVec3::new(0.0, -7.0, 0.0), 4.0);
+        // It has followed the slanted wall to where it meets the other one.
+        assert!((walk.foot.x - 5.7).abs() < 0.01, "{walk:?}");
+        let rest = go(&scene, walk.foot, 1.0);
+        assert!(rest.foot.distance(walk.foot) < 1e-3, "{rest:?}");
+    }
+
+    #[test]
+    fn a_bump_before_a_steep_way_down_is_no_wall() {
+        let mut scene = floor();
+        block(&mut scene, [-9.0, -9.0, 0.0], [1.0, 9.0, 3.0]);
+        // From three millimetres above the edge down to the floor, at 70 degrees.
+        let corners =
+            [[1.0, -9.0, 3.003], [2.093, -9.0, 0.0], [2.093, 9.0, 0.0], [1.0, 9.0, 3.003]];
+        let [a, b, c, d] = corners.map(Vec3::from);
+        scene.add_shape(&[a, b, c, a, c, d], "stone");
+        let walk = go(&scene, DVec3::new(0.0, 0.0, 3.0), 1.0);
+        assert!(walk.foot.x > 1.3 && walk.foot.z < 3.0, "{walk:?}");
+    }
+
+    #[test]
+    fn it_does_not_go_where_its_head_has_no_room() {
+        let mut scene = floor();
+        // A ramp under a ceiling of 2.2 metres.
+        let corners = [[2.0, -2.0, 0.0], [2.0, 2.0, 0.0], [6.0, 2.0, 2.0], [6.0, -2.0, 2.0]];
+        let [a, b, c, d] = corners.map(Vec3::from);
+        scene.add_shape(&[a, b, c, a, c, d], "stone");
+        let roof = [[-9.0, -9.0, 2.2], [9.0, -9.0, 2.2], [9.0, 9.0, 2.2], [-9.0, 9.0, 2.2]];
+        let [a, b, c, d] = roof.map(Vec3::from);
+        scene.add_shape(&[a, b, c, a, c, d], "stone");
+        let walk = go(&scene, DVec3::ZERO, 3.0);
+        assert!((walk.foot.z - 0.4).abs() < 0.05, "{walk:?}");
+    }
+
+    #[test]
+    fn a_jump_rises_under_a_roof_and_leaves_the_ground() {
+        let mut scene = floor();
+        let walk = scene.walk(DVec3::ZERO, &Walker::default(), DVec3::Z * 0.1);
+        assert_eq!((walk.ground, walk.foot.z), (None, 0.1));
+        block(&mut scene, [-1.0, -1.0, 2.0], [1.0, 1.0, 2.1]);
+        let roof = [[-1.0, -1.0, 2.0], [1.0, -1.0, 2.0], [1.0, 1.0, 2.0]].map(Vec3::from);
+        scene.add_shape(&roof, "stone");
+        let walk = scene.walk(DVec3::ZERO, &Walker::default(), DVec3::Z * 0.5);
+        assert!((walk.foot.z - 0.2).abs() < 1e-3, "{walk:?}");
+    }
+}

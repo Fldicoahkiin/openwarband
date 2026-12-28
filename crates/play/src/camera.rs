@@ -123,6 +123,12 @@ impl Camera {
         self.own.next(view, step);
     }
 
+    /// Where the engine's own camera is before there is a body to follow.
+    pub fn start(&mut self, middle: DVec3, yaw: f64, scene: &Scene) {
+        (self.follower.middle, self.follower.yaw) = (middle, yaw);
+        self.own = Stepped::new(self.follower.view(scene), 0);
+    }
+
     pub fn set_in_step(&mut self, step: u64, view: View) {
         self.given = None;
         match &mut self.stepped {

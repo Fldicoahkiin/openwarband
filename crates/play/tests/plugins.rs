@@ -179,6 +179,25 @@ const BODY: &str = r#"
 "#;
 
 #[test]
+fn scripts_can_walk() {
+    let folder = Folder::new("walk");
+    folder.write(
+        "a/main.lua",
+        "local s = plugin.scene
+        s.add_shape({ -9, -9, 0, 9, -9, 0, 9, 9, 0,  -9, -9, 0, 9, 9, 0, -9, 9, 0 }, 'grass')
+        s.add_shape({ 2, -9, 0, 2, 9, 0, 2, 9, 3,  2, -9, 0, 2, 9, 3, 2, -9, 3 }, 'stone')
+        local on = s.walk(0, 0, 0, 0.3, 1.8, 1, 0, 0)
+        plugin.log('%g %g %s %s', on.x, on.z, tostring(on.ground), tostring(on.wall))
+        local at = s.walk(1.5, 0, 0, 0.3, 1.8, 1, 0, 0)
+        plugin.log('%.2f %s %s %g', at.x, at.ground, at.wall, at.nx)
+        local air = s.walk(0, 0, 1, 0.3, 1.8, 0, 0, -0.25)
+        plugin.log('%g %s', air.z, tostring(air.ground))",
+    );
+    let mut play = folder.play();
+    assert_eq!(log(&mut play), ["1 0 grass nil", "1.70 grass stone -1", "0.75 nil"]);
+}
+
+#[test]
 fn scripts_know_where_people_start() {
     let folder = Folder::new("entries");
     folder.write(

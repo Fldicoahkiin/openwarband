@@ -12,6 +12,7 @@
 | [`plugin.on_mission_frame(f)`](#plugin-on-mission-frame) | 每次出图前调用 `f()` | 是 |
 | [`plugin.scene.ground(x, y, z, reach)`](#plugin-scene-ground) | 问一个位置下面的地面 |  |
 | [`plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-sweep) | 问一个胶囊沿直线能走多远 |  |
+| [`plugin.scene.walk(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-walk) | 移动一个会走路的东西 |  |
 | [`plugin.scene.ray(x, y, z, dx, dy, dz, reach)`](#plugin-scene-ray) | 问一条直线先碰到什么 |  |
 | [`plugin.scene.entry(number)`](#plugin-scene-entry) | 取得场景里的入口点，人从那里开始 |  |
 | [`plugin.scene.add_shape(corners[, material])`](#plugin-scene-add-shape) | 加上挡路的三角形，两面都算 | 是 |
@@ -94,6 +95,28 @@
 | `nx` `ny` `nz` | 数字 | 从碰到的位置指向胶囊，长度为 1。 |
 | `material` | 文字 | 加这个形状时给的名称。 |
 | `inside` | 表，不一定有 | 只在一开始就陷在东西里面时才有，这时 `share` 是 0。写着推出去的方向 `nx`、`ny`、`nz` 和距离 `depth`。 |
+
+<a id="plugin-scene-walk"></a>
+## `plugin.scene.walk(x, y, z, radius, height, dx, dy, dz)`
+
+移动一个会走路的东西。它沿着墙滑，上下 45 厘米以内的台阶和 57 度以内的斜坡，途中一直贴着地面，头顶不够高的地方过不去。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 脚的位置，米。 |
+| `radius` | 大于 0 的数字 |  |
+| `height` | 大于 0 的数字 | 从脚到头顶。 |
+| `dx` `dy` | 数字 | 这一步想走的距离，米。 |
+| `dz` | 数字 | 大于 0 是起跳；否则是脚下没有地面时往下落多少。 |
+
+返回一张表。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 脚现在的位置。 |
+| `ground` | 文字，不一定有 | 站在什么上面。在空中时是 nil。 |
+| `wall` | 文字，不一定有 | 没走完时，是什么挡住的。`nx`、`ny`、`nz` 是离开它的方向。 |
+| `nx` `ny` `nz` | 数字，不一定有 |  |
 
 <a id="plugin-scene-ray"></a>
 ## `plugin.scene.ray(x, y, z, dx, dy, dz, reach)`

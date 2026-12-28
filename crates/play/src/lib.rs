@@ -25,7 +25,7 @@ pub use plugin::{
     Line, Manifest, Models, Options, Place, Plugin, Problem, STACK, Said, Setting, Skeleton, Spent,
     Status, Text, VALUES, Version, Wanted, reference,
 };
-pub use scene::{Ground, Hit, MaterialId, Scene, ShapeId};
+pub use scene::{Ground, Hit, MaterialId, NoRoute, Route, Scene, ShapeId, Walk, Walker};
 pub use world::{BodyId, DrawingId, Model, ModelId, Owner, Posed, World};
 
 #[derive(Debug, thiserror::Error)]

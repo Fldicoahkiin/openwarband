@@ -12,6 +12,7 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`plugin.on_mission_frame(f)`](#plugin-on-mission-frame) | Calls `f()` before each picture | yes |
 | [`plugin.scene.ground(x, y, z, reach)`](#plugin-scene-ground) | Asks for the ground below a place |  |
 | [`plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-sweep) | Asks how far a capsule can go in a straight line |  |
+| [`plugin.scene.walk(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-walk) | Moves something that walks |  |
 | [`plugin.scene.ray(x, y, z, dx, dy, dz, reach)`](#plugin-scene-ray) | Asks what a straight line meets first |  |
 | [`plugin.scene.entry(number)`](#plugin-scene-entry) | Tells where the scene says that people start |  |
 | [`plugin.scene.add_shape(corners[, material])`](#plugin-scene-add-shape) | Puts triangles in the way | yes |
@@ -94,6 +95,28 @@ Gives a table. nil when the whole way is free.
 | `nx` `ny` `nz` | number | From the place that is touched towards the capsule, one metre long. |
 | `material` | text | The name that the shape was given. |
 | `inside` | table, not always there | Only when the capsule is inside something from the start, and then `share` is 0. The way out: its direction `nx`, `ny`, `nz` and its length `depth`. |
+
+<a id="plugin-scene-walk"></a>
+## `plugin.scene.walk(x, y, z, radius, height, dx, dy, dz)`
+
+Moves something that walks. It slides along walls, goes up and down steps of up to 45 cm and slopes of up to 57 degrees, stays on the ground in between, and goes nowhere where its head has no room.
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | number | Where the feet are, in metres. |
+| `radius` | number above 0 |  |
+| `height` | number above 0 | From the feet to the top. |
+| `dx` `dy` | number | The way it wants to go in this step, in metres. |
+| `dz` | number | Above 0 it jumps. Otherwise it is how far it falls if there is no ground under it. |
+
+Gives a table. 
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | number | Where the feet are now. |
+| `ground` | text, not always there | What it stands on. nil in the air. |
+| `wall` | text, not always there | What kept it from going all the way, with the direction away from it in `nx`, `ny` and `nz`. |
+| `nx` `ny` `nz` | number, not always there |  |
 
 <a id="plugin-scene-ray"></a>
 ## `plugin.scene.ray(x, y, z, dx, dy, dz, reach)`

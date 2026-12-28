@@ -4,12 +4,16 @@
 //! no bit of them.
 
 mod contact;
+mod route;
 mod solid;
+mod walk;
 
 use contact::Capsule;
 use glam::{DVec3, Vec3};
+pub use route::{NoRoute, Route};
 use solid::{Found, Solid};
 use std::collections::BTreeMap;
+pub use walk::{Walk, Walker};
 
 /// A shape that has been added, until it is removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

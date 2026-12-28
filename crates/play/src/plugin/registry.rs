@@ -268,6 +268,57 @@ pub const FUNCTIONS: &[Function] = &[
         changes: false,
     },
     Function {
+        path: "plugin.scene.walk",
+        takes: &[
+            field("x", Kind::Number, "Where the feet are, in metres.", "脚的位置，米。"),
+            PLACE[1],
+            PLACE[2],
+            field("radius", Kind::Size, "", ""),
+            field("height", Kind::Size, "From the feet to the top.", "从脚到头顶。"),
+            field(
+                "dx",
+                Kind::Number,
+                "The way it wants to go in this step, in metres.",
+                "这一步想走的距离，米。",
+            ),
+            WAY[1],
+            field(
+                "dz",
+                Kind::Number,
+                "Above 0 it jumps. Otherwise it is how far it falls if there is no ground under it.",
+                "大于 0 是起跳；否则是脚下没有地面时往下落多少。",
+            ),
+        ],
+        gives: Gives::Fields(
+            &[
+                field("x", Kind::Number, "Where the feet are now.", "脚现在的位置。"),
+                PLACE[1],
+                PLACE[2],
+                maybe(
+                    "ground",
+                    Kind::Material,
+                    "What it stands on. nil in the air.",
+                    "站在什么上面。在空中时是 nil。",
+                ),
+                maybe(
+                    "wall",
+                    Kind::Material,
+                    "What kept it from going all the way, with the direction away from it in `nx`, `ny` and `nz`.",
+                    "没走完时，是什么挡住的。`nx`、`ny`、`nz` 是离开它的方向。",
+                ),
+                maybe("nx", Kind::Number, "", ""),
+                maybe("ny", Kind::Number, "", ""),
+                maybe("nz", Kind::Number, "", ""),
+            ],
+            text("", ""),
+        ),
+        text: text(
+            "Moves something that walks. It slides along walls, goes up and down steps of up to 45 cm and slopes of up to 57 degrees, stays on the ground in between, and goes nowhere where its head has no room.",
+            "移动一个会走路的东西。它沿着墙滑，上下 45 厘米以内的台阶和 57 度以内的斜坡，途中一直贴着地面，头顶不够高的地方过不去。",
+        ),
+        changes: false,
+    },
+    Function {
         path: "plugin.scene.ray",
         takes: &[PLACE[0], PLACE[1], PLACE[2], WAY[0], WAY[1], WAY[2], REACH],
         gives: Gives::Fields(
@@ -817,6 +868,9 @@ impl Function {
                 line(format_args!("local {} = {call}", list.join(", ")));
                 line(format_args!("if {first} == nil then return nil end"));
                 let table = fields.iter().map(|f| match f.kind {
+                    Kind::Material if f.optional => {
+                        format!("{0} = {0}_ and materials[{0}_]", f.name)
+                    }
                     Kind::Material => format!("{0} = materials[{0}_]", f.name),
                     Kind::Out => format!(
                         "{0} = {0}_x and {{ nx = {0}_x, ny = {0}_y, nz = {0}_z, depth = {0}_far }}",

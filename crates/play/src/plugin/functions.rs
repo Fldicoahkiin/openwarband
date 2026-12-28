@@ -6,7 +6,7 @@
 use super::{files, watchdog::Watchdog};
 use crate::{
     Blend, BodyId, Bone, Corner, Drawing, DrawingId, Figure, MaterialId, Model, ModelId, Part,
-    ShapeId, View, World,
+    ShapeId, View, Walker, World,
     body::{NUMBERS, read_bones},
     world::Owner,
 };
@@ -167,6 +167,26 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             }
             None => ().into_lua_multi(lua),
         }
+    });
+    function!("plugin.scene.walk", |lua,
+                                    s,
+                                    _owner: u32,
+                                    x: f64,
+                                    y: f64,
+                                    z: f64,
+                                    radius: f64,
+                                    height: f64,
+                                    dx: f64,
+                                    dy: f64,
+                                    dz: f64| {
+        let walker = Walker { radius, height, ..Walker::default() };
+        let way = DVec3::new(dx, dy, dz);
+        let walk = s.world.scene.walk(DVec3::new(x, y, z), &walker, way);
+        let (at, ground) = (walk.foot, walk.ground.map(|ground| ground.material.0));
+        let wall = walk.wall.map(|hit| hit.material.0);
+        let away = walk.wall.map(|hit| hit.normal);
+        let [nx, ny, nz] = [0, 1, 2].map(|axis| away.map(|normal| normal[axis]));
+        (at.x, at.y, at.z, ground, wall, nx, ny, nz).into_lua_multi(lua)
     });
     function!("plugin.scene.sweep", |lua,
                                      s,
