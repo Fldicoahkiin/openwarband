@@ -99,6 +99,12 @@ fn a_file_with_only_a_motion_moves_the_model_it_was_made_for() {
     }
 }
 
+/// The middle of each triangle: programs start triangles at different corners.
+fn middles(mesh: &wse3_model::Mesh, points: &[glam::Vec3]) -> Vec<glam::Vec3> {
+    let middle = |t: &[u32; 3]| t.iter().map(|i| points[*i as usize]).sum::<glam::Vec3>() / 3.0;
+    mesh.indices.as_chunks::<3>().0.iter().map(middle).collect()
+}
+
 /// mmd-anim writes a PMX model with its motion as FBX. IK is off, so that the motion is the same.
 #[test]
 #[ignore = "needs WSE3_MMD"]
@@ -162,17 +168,11 @@ fn an_mmd_model_is_the_same_as_fbx() {
             worst[0] = worst[0].max(apart.length());
         }
         let (ours, theirs) = (as_pmx.deform(0, &ours), as_fbx.deform(0, &theirs));
-        // The other program joins no vertices, and this one joins those that are the same.
-        let corners = |model: &Model, points: &[glam::Vec3]| -> Vec<glam::Vec3> {
-            model.meshes[0].indices.iter().map(|i| points[*i as usize]).collect()
-        };
-        let (ours, theirs) =
-            (corners(&as_pmx, &ours.positions), corners(&as_fbx, &theirs.positions));
+        let ours = middles(&as_pmx.meshes[0], &ours.positions);
+        let theirs = middles(&as_fbx.meshes[0], &theirs.positions);
         assert_eq!(ours.len(), theirs.len());
-        // Triangles start at another corner, so compare their middles.
-        for (a, b) in ours.as_chunks::<3>().0.iter().zip(theirs.as_chunks::<3>().0) {
-            let middle = |t: &[glam::Vec3; 3]| (t[0] + t[1] + t[2]) / 3.0;
-            worst[1] = worst[1].max((middle(a) * scale - middle(b)).length());
+        for (a, b) in ours.iter().zip(theirs) {
+            worst[1] = worst[1].max((*a * scale - b).length());
         }
     }
     println!(
@@ -185,6 +185,24 @@ fn an_mmd_model_is_the_same_as_fbx() {
     );
     assert!(worst[0] < 2e-5 && worst[1] < 2e-5);
     assert_eq!(as_fbx.materials.len(), as_pmx.materials.len());
+    // Morphs that move vertices, one at a time and at rest.
+    let (mut compared, mut apart) = (0, 0.0f32);
+    for (n, morph) in as_fbx.morphs.iter().enumerate() {
+        let named = |other: &wse3_model::Morph| other.other_name == morph.name;
+        let same = as_pmx.morphs.iter().position(named).expect("a morph of this name");
+        let moved = |model: &Model, morph: usize| {
+            let mut pose = model.rest();
+            pose.morphs[morph] = 1.0;
+            let shown = model.deform(0, &Rig::new(model).solve(&pose)).positions;
+            middles(&model.meshes[0], &shown)
+        };
+        for (a, b) in moved(&as_pmx, same).iter().zip(moved(&as_fbx, n)) {
+            apart = apart.max((*a * scale - b).length());
+        }
+        compared += 1;
+    }
+    println!("{compared} morphs, error {:.1e} m", apart / scale);
+    assert!(compared > 50 && apart < 2e-5);
     for (ours, theirs) in as_pmx.meshes[0].surfaces.iter().zip(&as_fbx.meshes[0].surfaces) {
         assert_eq!((ours.count, ours.material), (theirs.count, theirs.material));
     }

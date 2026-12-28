@@ -173,12 +173,13 @@ Models come from anywhere. A file may be wrong in any place, and may be made to 
 | Texels of an image | 4096 x 4096 for any file. Up to 8192 x 8192 if the file has a byte for every 16 texels. No side above 16,384 |
 | Memory while an image is unpacked | 32 bytes for each texel, and 8 MB for tables |
 | IK | 4 million places of bones for one pose. Chains beyond that are left out and listed |
+| FBX motions that are sampled | 20 million steps through layers beyond the first. Nodes beyond that stay at rest and are listed |
 
 `Limits` sets the first three. Readers pay for memory before they ask for it, so a file of 1 KB that claims a billion vertices fails at once. Work that takes no memory, such as following a chain of parents, is paid for as well.
 
 **Images.** 4096 x 4096 is as fine as textures of models usually get, and a photograph or a painting of 8192 x 8192 has far more than the 4 MB that its file needs. The memory is the same for all formats. The most that any decoder takes is 19 bytes for each texel, for a JPEG that stores four colours one after the other, and `tests/images.rs` measures the worst case of each. Where a file states a size more than once, as WebP and KTX2 do, all of them have to agree before anything is unpacked.
 
-Only what the library knows is let through. KTX2 may hold ETC1S, UASTC, RGBA, BC1, BC3, BC4, BC5 or BC7, with the compression that belongs to it. The parts of a WebP file have to be in one of the orders of its specification. A glTF file that requires an unknown extension is refused. The message names what is not known.
+Only what the library knows is let through. KTX2 may hold ETC1S, UASTC, RGBA, BC1, BC3, BC4, BC5 or BC7, with the compression that belongs to it. A WebP file holds one still image, with its parts in one of the orders of the specification; one that moves is refused. Decoders see only the part of the file that has been compared. A glTF file that requires an unknown extension is refused. The message names what is not known.
 
 Limits are for one model and one image. A program that loads many at once has to limit how many.
 
@@ -237,10 +238,10 @@ The same model in two formats has to come out the same:
 | Model | Formats | Largest difference |
 |---|---|---|
 | Three figures with a motion | GLB, and SMD and BVH written by a script | 4e-6 m |
-| An MMD model with a dance | PMX with VMD, and FBX written by mmd-anim | 1e-5 m |
+| An MMD model with a dance, and each of its 62 morphs that move vertices | PMX with VMD, and FBX written by mmd-anim | 1e-5 m |
 | Three things | GLB, and OBJ written by trimesh | 1e-5 m |
 
-`tests/limits.rs` repeats every list and every reference of every format until the file has a megabyte, alone, deep and many at once, and a model together with a motion. No file may take longer than 3 seconds or 160 times its size. `tests/images.rs` does the same for images. `tests/damage.rs` damages real files at random; 2,500 versions of each of 21 models and motions and of 10 images gave an error or a result, and no panic.
+`tests/limits.rs` repeats every list and every reference of every format until the file has a megabyte, alone, deep and many at once, and a model together with a motion. No file may take longer than 3 seconds or 160 times its size. The memory of ufbx is not in this count; it has a limit of its own, which is what is left for the model, once for the result and once for the work. `tests/images.rs` does the same for images. `tests/damage.rs` damages real files at random; 2,500 versions of each of 21 models and motions and of 10 images gave an error or a result, and no panic.
 
 The files are not in the repository, so tests that need them are ignored by default:
 
@@ -325,4 +326,4 @@ ufbx is the only one of the default libraries that is not Rust.
 - Soft bodies of PMX 2.1, lights and cameras of glTF and FBX, and everything else that a reader lists.
 - Vertices in SMD files that move the face (`vertexanimation`).
 
-These parts have been compared only with files that another program or a test wrote, for want of a real one: PMX 2.1, spherical skinning (SDEF and QDEF), grants without the source's own grant, VMD files with a camera, with light or with IK switches, turned textures in glTF, and SMD and OBJ as a whole. The library is tested on Windows. It builds on macOS, and has not been tried on Linux.
+These parts have been compared only with files that another program or a test wrote, for want of a real one: PMX 2.1, spherical skinning (SDEF and QDEF), grants without the source's own grant, VMD files with a camera, with light or with IK switches, turned textures in glTF, morphs, text files and images inside of FBX, and SMD and OBJ as a whole. The library is tested on Windows. It builds on macOS, and has not been tried on Linux.

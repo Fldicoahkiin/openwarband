@@ -1018,6 +1018,27 @@ a: 2
 "#;
     let links = "C: \"OO\",1,0\nC: \"OO\",3,2\nC: \"OO\",4,3\nC: \"OP\",4,1, \"Lcl Rotation\"\nC: \"OP\",5,4, \"d|X\"\n";
     refused("a motion of a thousand days", &fbx(turning, links), &NoFiles);
+    // Each of its samples goes through all layers.
+    let hours = turning.replace("4000000000000000000", &(46_186_158_000i64 * 4_000).to_string());
+    let layer = |n: usize| format!("AnimationLayer: {}, \"AnimLayer::\", \"\" {{\n}}\n", n + 100);
+    let (layers, count) = repeat(HALF, layer);
+    let joined: String = (0..count).map(|n| link(n + 100, 2)).collect();
+    let file = fbx(&(hours.clone() + &layers), &(links.to_owned() + &joined));
+    bounded("a long motion with many layers", &file, &NoFiles);
+    let layer = |n: usize| {
+        let value =
+            format!("AnimationCurveNode: {}, \"AnimCurveNode::\", \"\" {{\n}}\n", n + 90_000);
+        layer(n) + &value
+    };
+    let (layers, count) = repeat(HALF, layer);
+    let joined = |n: usize| {
+        let value = n + 90_000;
+        let all = link(n + 100, 2) + &link(value, n + 100);
+        all + &format!("C: \"OP\",{value},1, \"Lcl Rotation\"\nC: \"OP\",5,{value}, \"d|X\"\n")
+    };
+    let joined: String = (0..count).map(joined).collect();
+    let file = fbx(&(hours + &layers), &(links.to_owned() + &joined));
+    bounded("a long motion in many layers", &file, &NoFiles);
 }
 
 #[test]

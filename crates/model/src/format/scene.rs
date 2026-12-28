@@ -12,6 +12,9 @@ use ufbx::Interpolation;
 
 /// Motions that cannot be kept as curves are sampled this often in a second.
 const SAMPLES: f64 = 60.0;
+/// Layers beyond the first that all samples together may go through. A minute of a hundred nodes in
+/// five layers takes a tenth of it.
+const MOST_LAYERS: u64 = 20_000_000;
 /// No skeleton is this deep, and a tree of nodes costs time with its depth.
 const DEPTH: u32 = 4096;
 
@@ -94,7 +97,8 @@ pub fn build(
     space: Space,
     model: Model,
 ) -> Result<Model> {
-    let mut build = Build { source, format, scene, space, model, morphs: HashMap::new() };
+    let morphs = HashMap::new();
+    let mut build = Build { source, format, scene, space, model, morphs, layers: MOST_LAYERS };
     build.about();
     build.images()?;
     build.materials()?;
@@ -113,6 +117,8 @@ struct Build<'a> {
     model: Model,
     /// By the number of its channel.
     morphs: HashMap<u32, usize>,
+    /// Of [`MOST_LAYERS`], those that are left.
+    layers: u64,
 }
 
 /// One version of a mesh: the same mesh may be shown with other materials.
@@ -686,11 +692,11 @@ impl<'a> Build<'a> {
             for (id, moved) in nodes {
                 let node: &ufbx::Node = &self.scene.nodes[id as usize];
                 let Some(index) = index(node) else { continue };
-                clip.tracks.push(if separable(node, &moved) {
-                    self.track(node, index, &moved)?
+                if separable(node, &moved) {
+                    clip.tracks.push(self.track(node, index, &moved)?);
                 } else {
-                    self.sampled(stack, range, node, index)?
-                });
+                    clip.tracks.extend(self.sampled(stack, range, node, index)?);
+                }
             }
             self.model.clips.push(clip);
         }
@@ -809,15 +815,28 @@ impl<'a> Build<'a> {
         Ok(track)
     }
 
-    /// The motion of a node at many times.
+    /// The motion of a node at many times. Nothing if there are too many layers for that.
     fn sampled(
         &mut self,
         stack: &ufbx::AnimStack,
         [start, end]: [f64; 2],
         node: &ufbx::Node,
         index: usize,
-    ) -> Result<Track> {
+    ) -> Result<Option<Track>> {
         let count = ((end - start) * SAMPLES).ceil().min(1e9) as usize + 1;
+        // Every sample goes through every layer.
+        let layers = (count as u64).saturating_mul(stack.layers.len().saturating_sub(1) as u64);
+        let Some(left) = self.layers.checked_sub(layers) else {
+            self.layers = 0;
+            self.lose(
+                LossKind::Unread,
+                "motion of nodes in more layers than can be worked out",
+                "They stay at rest.",
+                "Bake the motion into one layer before the export.",
+            );
+            return Ok(None);
+        };
+        self.layers = left;
         self.source.spend_on::<(f32, Transform)>(count, 24, "a motion that is sampled")?;
         self.lose(
             LossKind::Changed,
@@ -839,7 +858,7 @@ impl<'a> Build<'a> {
         let vector = |values| {
             Some(Vector::Whole(Curve { times: times.clone(), values, shape: CurveShape::Linear }))
         };
-        Ok(Track {
+        Ok(Some(Track {
             node: index,
             translation: vector(places),
             scale: vector(scales),
@@ -848,7 +867,7 @@ impl<'a> Build<'a> {
                 values: turns,
                 shape: shape(),
             })),
-        })
+        }))
     }
 
     fn curve(&self, curve: &ufbx::AnimCurve, factor: f32) -> Result<Curve<f32>> {
