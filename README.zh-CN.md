@@ -1,10 +1,12 @@
-# WSE3：《骑马与砍杀：战团》的开放引擎
+# WSE3：给《战团》模组用的开源引擎
 
 [English](README.md) · **简体中文**
 
-WSE3 用 Rust 从零写成。它直接运行你自己的游戏，用今天的画面技术画出来，人和 AI 用同一套函数制作、游玩和测试模组：任何模型、任何骨架、任何特效，保存文件就能看到。
+WSE3 是开发中的引擎，给《骑马与砍杀：战团》的模组使用，用 Rust 写成。它读取你自己的游戏文件，用 Vulkan 1.3 或 Direct3D 11 画出来，运行 Lua 插件。同一台电脑上的 AI 可以通过 [MCP](docs/zh-CN/ai.md) 使用它。
 
-文档写的是 WSE3 完成后的样子。还在做的前面有 `[ ]`，其余的都已经能用。
+**这是非官方项目。** 它不是 Warband Script Enhancer（WSE）或 WSE2 的某个版本，没有使用它们的代码，也不是由它们的作者或 TaleWorlds Entertainment 制作或认可的。它不附带游戏文件。
+
+文档写的是 WSE3 完成后的样子。还在做的前面有 `[ ]`。其余的都已经能用，并且测试或测量过。
 
 - [它能做什么](#state)
 - [试一试](#try)
@@ -19,8 +21,8 @@ WSE3 用 Rust 从零写成。它直接运行你自己的游戏，用今天的画
 
 **角色**
 
-- GLB、glTF、FBX、PMX、VMD、BVH、OBJ、SMD 和 BRF 放进去就能用，一副骨架最多 65,536 根骨头
-- 脚本给出每一根骨头，动作在任何帧率下都一样
+- 能读 GLB、glTF、FBX、PMX、VMD、BVH、OBJ、SMD 和 BRF 里的模型和动作，一副骨架最多 65,536 根骨头。[模型的读取](docs/zh-CN/model.md)列出了每种格式会丢什么
+- 脚本能摆放每一根骨头，每秒 60 次。同样的输入在每秒 15、60、144 张画面下，得到的骨头逐位相同
 - [ ] [动画图](docs/zh-CN/content.md#animation)写在文字文件里：任意两个动作相接都不跳，脚踩在地上
 - [ ] 人会踉跄、被打飞撞墙，再从躺着的地方爬起来
 - [ ] 游戏运行时改骨架：断肢、抓住敌人、把一段身体交给物理
@@ -34,8 +36,8 @@ WSE3 用 Rust 从零写成。它直接运行你自己的游戏，用今天的画
 
 **画面**
 
-- 同一份着色器，Vulkan 1.3 和 Direct3D 11 都能画
-- 一千名士兵，软边影子、高光、环境光遮蔽和抗锯齿
+- Vulkan 1.3 和 Direct3D 11 用同一份着色器，两边的画面[由测试比较](docs/zh-CN/design.md#checking-the-pictures)
+- 软边影子、高光、环境光遮蔽和抗锯齿，用同一场景里的一千名士兵量过用时
 - [ ] 光晕、一条街的灯、水、雾和光束
 - [ ] 来回反射的光、镜面反射和放大
 - [ ] 光线追踪，和上百万面的模型
@@ -55,15 +57,16 @@ WSE3 用 Rust 从零写成。它直接运行你自己的游戏，用今天的画
 
 **游戏**
 
-- 原版的每一个场景，带着它的碰撞、灯光和火焰
+- 能载入并画出 Native 的 554 个场景，带着它们的碰撞体、灯光和火焰。[场景](docs/zh-CN/places.md)拿其中五个和游戏对比，列出了差别
+- [ ] 这些场景里的河流和海
 - [ ] Native 的战斗、攻城和战役，能存档读档
-- [ ] 《潘德的预言》《维京征服》和其他模组，不用修改
-- [ ] 同一台电脑上，比 WSE2 更大的战斗
+- [ ] 《潘德的预言》和《维京征服》，直接用它们原来的文件
+- [ ] 大规模战斗每帧的用时，在同一台电脑上不超过 WSE2
 
 **在哪里运行**
 
-- Windows 64 位，和给 32 位程序用的 C 库
-- [ ] Linux 和 macOS
+- 64 位 Windows，和给 32 位程序用的 C 库。在 Linux 和 macOS 上能编译，并通过不需要显卡的测试
+- [ ] 在 Linux 和 macOS 上玩
 - [ ] 下载就能用，不需要编译
 
 <a id="try"></a>
@@ -148,4 +151,4 @@ python3 tools/docs.py                           # 每一页的两种语言，和
 | 插件没有启动 | 窗口会写出文件和行号。上一个能用的版本继续运行 |
 | 画面不对 | 加上 `--validate` 启动，把它写出的内容附在报告里 |
 
-[MIT](LICENSE)。部分代码改编自 [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)，见 [THIRD_PARTY.md](THIRD_PARTY.md)。WSE3 是独立的项目：没有使用 WSE 或 WSE2 的代码，和它们的作者以及 TaleWorlds 都没有关系。
+[MIT](LICENSE)。部分代码改编自 [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)，见 [THIRD_PARTY.md](THIRD_PARTY.md)。Mount & Blade（骑马与砍杀）是 TaleWorlds Entertainment 的商标，这里只用来说明引擎适用于哪个游戏。

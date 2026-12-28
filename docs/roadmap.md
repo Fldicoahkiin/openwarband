@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Design](design.md) · **Roadmap** · [Models, animation and effects](content.md) · [AI interface](ai.md) · [Plugins in Lua](script.md) · [Provenance](provenance.md) · [中文](zh-CN/roadmap.md)
 
-WSE3 is an open engine that runs modules of Mount & Blade: Warband. It reads the player's own game files and draws them with a modern renderer, and plugins and AI use it through the same public interface. It targets Windows, Linux and macOS.
+The aim of WSE3 is an open-source engine that runs modules of Mount & Blade: Warband from the player's own game files, on Windows, Linux and macOS, with one public interface for plugins and AI. This page says in which order it gets there.
 
 - [Layers](#layers)
 - [One list of functions](#registry)

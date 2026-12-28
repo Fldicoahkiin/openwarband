@@ -2,7 +2,9 @@
 
 [README](../../README.zh-CN.md) · [设计](design.md) · [场景](places.md) · **来源** · [English](../provenance.md)
 
-写 WSE3 时不参考战团和 WSE2 的内部实现。贡献代码的人要能说清每一处知识从哪里来。
+WSE3 的代码不参考战团和 WSE2 的内部实现。贡献代码的人要能说清每一处知识从哪里来。
+
+这个仓库的所有者也在维护 [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader)，它在 WSE2 内部工作，需要了解那些实现。两边是分开的：接触过 WSE2 内部的人不在这里写引擎代码，他们写的是文档、构建脚本和计划，以及对运行中的游戏的测量，例如地面的高度。
 
 **不能用。在同一问题上用过这些的人，也不要贡献相关代码：**
 

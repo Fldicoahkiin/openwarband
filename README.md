@@ -1,10 +1,12 @@
-# WSE3: an open engine for Mount & Blade: Warband
+# WSE3: an open-source engine for Warband modules
 
 **English** · [简体中文](README.zh-CN.md)
 
-WSE3 is written from scratch in Rust. It runs the game from your own copy, draws it with the graphics of today, and gives people and AI the same functions to make, play and test modules: any model, any skeleton, any effect, seen the moment a file is saved.
+WSE3 is an engine in development for modules of Mount & Blade: Warband, written in Rust. It reads the files of the game that you own, draws them with Vulkan 1.3 or Direct3D 11, and runs plugins in Lua. An AI on the same computer can use it through [MCP](docs/ai.md).
 
-The pages describe WSE3 as it is going to be. What is still being built carries the mark `[ ]`, and everything else works.
+**This is an unofficial project.** It is not a version of Warband Script Enhancer (WSE) or of WSE2, contains none of their code, and is neither made nor approved by their authors or by TaleWorlds Entertainment. It comes without files of the game.
+
+The pages describe WSE3 as it is going to be. What is still being built carries the mark `[ ]`. Everything else works and has been tested or measured.
 
 - [What it does](#state)
 - [Try it](#try)
@@ -19,8 +21,8 @@ The pages describe WSE3 as it is going to be. What is still being built carries 
 
 **Characters**
 
-- GLB, glTF, FBX, PMX, VMD, BVH, OBJ, SMD and BRF go straight in, with skeletons of up to 65,536 bones
-- Scripts give every bone, and movement is the same at any frame rate
+- Reads models and motions from GLB, glTF, FBX, PMX, VMD, BVH, OBJ, SMD and BRF. A skeleton can have up to 65,536 bones. [Reading models](docs/model.md) lists what each format loses
+- A script can place every bone, 60 times a second. The same input gave the same bones, to the last bit, at 15, 60 and 144 pictures a second
 - [ ] An [animation graph](docs/content.md#animation) in a text file: any two movements join without a jump, and feet stay on the ground
 - [ ] People stagger, are thrown against walls and get up from where they lie
 - [ ] Skeletons change while the game runs: limbs come off, enemies are held, a part of the body is handed over to physics
@@ -34,8 +36,8 @@ The pages describe WSE3 as it is going to be. What is still being built carries 
 
 **Picture**
 
-- The same shaders draw with Vulkan 1.3 and with Direct3D 11
-- A thousand soldiers with soft shadows, highlights, ambient occlusion and antialiasing
+- One set of shaders for Vulkan 1.3 and Direct3D 11, whose pictures are [compared by tests](docs/design.md#checking-the-pictures)
+- Soft shadows, highlights, ambient occlusion and antialiasing, measured with a thousand soldiers in one place
 - [ ] Bloom, a street full of lamps, water, fog and shafts of light
 - [ ] Light that bounces, reflections and upscaling
 - [ ] Ray tracing, and models with millions of triangles
@@ -55,15 +57,16 @@ The pages describe WSE3 as it is going to be. What is still being built carries 
 
 **The game**
 
-- Every place of the original, with its collisions, light and fire
+- Loads and draws the 554 scenes of Native, with their collision meshes, lights and fires. [Places](docs/places.md) compares five of them with the game and lists the differences
+- [ ] Rivers and the sea in those scenes
 - [ ] Battles, sieges and the campaign of Native, with saved games
-- [ ] Prophesy of Pendor, Viking Conquest and other modules, without a change
-- [ ] Larger battles than WSE2 on the same machine
+- [ ] Prophesy of Pendor and Viking Conquest, with their files as they are
+- [ ] Large battles in no more time per frame than WSE2 on the same machine
 
 **Where it runs**
 
-- Windows, 64-bit, and as a C library for 32-bit programs
-- [ ] Linux and macOS
+- 64-bit Windows, and a C library for 32-bit programs. On Linux and macOS it compiles and passes the tests that need no graphics card
+- [ ] Played on Linux and macOS
 - [ ] A download that needs no compiler
 
 <a id="try"></a>
@@ -148,4 +151,4 @@ The second command also needs Windows, Visual C++, Python with numpy and Pillow,
 | A plugin does not start | The window prints the file and the line. The last version that worked goes on |
 | The picture looks wrong | Start with `--validate` and add what it prints to the report |
 
-[MIT](LICENSE). Parts are adapted from [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio), see [THIRD_PARTY.md](THIRD_PARTY.md). WSE3 is a project of its own: it shares no code with WSE or WSE2, and is not affiliated with their author or with TaleWorlds.
+[MIT](LICENSE). Parts are adapted from [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio), see [THIRD_PARTY.md](THIRD_PARTY.md). Mount & Blade is a trademark of TaleWorlds Entertainment, named here to say which game the engine is for.
