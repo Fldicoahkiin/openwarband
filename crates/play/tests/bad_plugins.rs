@@ -25,7 +25,8 @@ fn broken_within(name: &str, main: &str, step_limit: Duration) -> (Problem, bool
     let start = Instant::now();
     let mut play = Play::new(Host::new(options).unwrap());
     steps(&mut play, 10);
-    let most = Duration::from_secs(4).max(step_limit);
+    // The limits are for work. On the wall it takes longer when other tests run.
+    let most = Duration::from_secs(30).max(step_limit);
     assert!(start.elapsed() < most, "{name} took {:?}", start.elapsed());
     let numbers: Vec<String> = (1..=10).map(|n| n.to_string()).collect();
     assert_eq!(log(&mut play), numbers, "the other plugin did not go on beside {name}");

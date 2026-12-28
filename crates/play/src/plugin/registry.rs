@@ -825,8 +825,8 @@ pub const HANDED: &[Handed] = &[
             field(
                 "length",
                 Kind::Number,
-                "Seconds since the picture before.",
-                "离上一次出图多少秒。",
+                "Seconds since the picture before. After a pause, only the time that the game makes up for: 0.12 at most.",
+                "离上一次出图多少秒。停顿以后，只算游戏补上的那段时间，最多 0.12。",
             ),
             field(
                 "part",

@@ -4,6 +4,7 @@ pub(crate) mod files;
 mod functions;
 mod manifest;
 mod problem;
+mod processor;
 mod reference;
 mod registry;
 mod schema;
@@ -24,6 +25,7 @@ use files::changed;
 use functions::{Shared, Source};
 use manifest::Order;
 use mlua::{Lua, LuaOptions, StdLib, Table, Value};
+use processor::ThreadClock;
 use std::{
     cell::{Ref, RefCell, RefMut},
     collections::{BTreeMap, BTreeSet},
@@ -83,6 +85,11 @@ impl Default for Options {
 /// Errors in a row in one function after which its plugin is stopped.
 const MOST_ERRORS: u32 = 5;
 
+/// How often a plugin may take too long before it is stopped, if each time comes within `SOON` steps
+/// after the one before. A single time can have a reason that goes away.
+const MOST_LATE: u32 = 3;
+const SOON: u64 = 600;
+
 /// Lua and scripts within it may go deep: a function that calls itself through `string.gsub` uses
 /// the stack of the thread. Use the plugins in a thread that has this much.
 pub const STACK: usize = 64 << 20;
@@ -97,6 +104,18 @@ struct Instance {
     started: bool,
     /// Calls in a row that ended before any of its functions could tell why.
     failures: u32,
+    /// How often it has taken too long, and the step of the last time.
+    late: (u32, u64),
+}
+
+impl Instance {
+    /// Notes that it has taken too long, and says how often it has now.
+    fn was_late(&mut self, step: u64) -> u32 {
+        let (count, last) = self.late;
+        let again = count > 0 && step.saturating_sub(last) <= SOON;
+        self.late = (if again { count + 1 } else { 1 }, step);
+        self.late.0
+    }
 }
 
 /// How a plugin is.
@@ -117,7 +136,11 @@ pub struct Spent {
     pub plugin: Rc<str>,
     /// The number of the step. Nothing for what comes before a picture.
     pub step: Option<u64>,
+    /// By the clock on the wall.
     pub time: Duration,
+    /// How long the processor has worked on it, in steps of up to 16 ms. Far less than `time` means that
+    /// other programs were in the way and not the plugin.
+    pub worked: Duration,
     /// What LuaJIT did in this time besides running it.
     pub compiler: Compiler,
 }
@@ -169,6 +192,7 @@ pub struct Host {
     prelude: Table,
     shared: Rc<RefCell<Shared>>,
     watchdog: Rc<Watchdog>,
+    clock: ThreadClock,
     options: Options,
     slots: BTreeMap<String, Slot>,
     /// Plugins in the order in which they are called.
@@ -251,6 +275,7 @@ impl Host {
             prelude,
             shared,
             watchdog,
+            clock: ThreadClock::here().expect("a clock for this thread"),
             options,
             slots: BTreeMap::new(),
             order: vec![],
@@ -370,6 +395,17 @@ impl Host {
     /// Loads a plugin again, whether or not its files have changed, and those that use it.
     pub fn reload(&mut self, id: &str) {
         self.load(BTreeSet::from([id.to_owned()]));
+    }
+
+    /// Starts all plugins again that were stopped, and says how many there were.
+    pub fn restart_stopped(&mut self) -> usize {
+        let stopped = |(id, slot): (&String, &Slot)| {
+            matches!(slot.status, Status::Stopped(_)).then(|| id.clone())
+        };
+        let stopped: BTreeSet<String> = self.slots.iter().filter_map(stopped).collect();
+        let count = stopped.len();
+        self.load(stopped);
+        count
     }
 
     fn load(&mut self, targets: BTreeSet<String>) {
@@ -624,6 +660,7 @@ impl Host {
                     step_time: Duration::ZERO,
                     started: false,
                     failures: 0,
+                    late: (0, 0),
                 });
             }
             Ok((table, _, Some(problem))) => {
@@ -664,23 +701,27 @@ impl Host {
         for (owner, table) in list {
             let id = self.shared.borrow().sources.get(&owner).map(|s| s.id.clone());
             let id = id.unwrap_or_default();
-            self.judge(&id, Problem::read(&id, &table, self.options.step_limit), false);
+            self.judge(&id, Problem::read(&id, &table, self.options.step_limit), 0);
         }
     }
 
-    /// Puts a problem on the list, and stops the plugin if it must not go on. `late` tells that it had
-    /// to be stopped already in the middle of what it did.
-    fn judge(&mut self, id: &str, mut problem: Problem, late: bool) {
+    /// Puts a problem on the list, and stops the plugin if it must not go on. `late` is how often it has
+    /// taken too long, or 0 if this is about something else.
+    fn judge(&mut self, id: &str, mut problem: Problem, late: u32) {
         const AGAIN: &str = "It loads again when one of its files is saved.";
         // All plugins share the memory. One that has taken it all leaves nothing for the others.
         let full = problem.is_of_memory();
         let slot = self.slots.get_mut(id);
         let running = slot.filter(|slot| slot.instance.as_ref().is_some_and(|i| !i.manifest.vital));
         if let Some(slot) = running
-            && (late || full || problem.errors >= MOST_ERRORS)
+            && (late >= MOST_LATE || full || problem.errors >= MOST_ERRORS)
         {
-            problem.note = Some(match (late, full) {
-                (true, _) => format!("The plugin is stopped. {AGAIN}"),
+            problem.note = Some(match (late >= MOST_LATE, full) {
+                (true, _) => {
+                    format!(
+                        "The plugin is stopped, because this has happened {late} times. {AGAIN}"
+                    )
+                }
                 (_, true) => {
                     format!("The plugin is stopped, so that the others have memory. {AGAIN}")
                 }
@@ -691,6 +732,8 @@ impl Host {
             slot.status = Status::Stopped(problem.clone());
             let instance = slot.instance.take();
             self.end(id, instance);
+        } else if late > 0 {
+            problem.note = Some("The plugin goes on with the next step.".into());
         }
         self.crowded |= full;
         self.problems.push(problem);
@@ -715,6 +758,7 @@ impl Host {
             Call::MissionFrame => ("mission_frame", true),
         };
         let limit = self.options.step_limit;
+        let now = self.shared.borrow().world.step;
         for id in self.order.clone() {
             self.make_room();
             let Some(slot) = self.slots.get_mut(&id) else { continue };
@@ -722,24 +766,28 @@ impl Host {
             if matches!(call, Call::Start) && std::mem::replace(&mut instance.started, true) {
                 continue;
             }
-            let start = Instant::now();
+            let (start, before) = (Instant::now(), self.clock.time());
             let (result, late) = self.watchdog.watch(limit, || {
                 let argument = argument(&self.lua)?;
                 let run = self.prelude.raw_get::<mlua::Function>("run")?;
                 run.call::<Option<Vec<Table>>>((&instance.table, name, in_frame, argument))
             });
             let time = start.elapsed();
+            let worked = match (before, self.clock.time()) {
+                (Some(before), Some(after)) => after.saturating_sub(before),
+                _ => time,
+            };
             let step = match call {
                 Call::Step => {
                     instance.step_time = time;
-                    Some(Some(self.shared.borrow().world.step))
+                    Some(Some(now))
                 }
                 Call::Frame => Some(None),
                 _ => None,
             };
             if let Some(step) = step.filter(|_| self.spent.len() < MOST_SPENT) {
                 let compiler = compiler(&self.prelude);
-                self.spent.push(Spent { plugin: id.as_str().into(), step, time, compiler });
+                self.spent.push(Spent { plugin: id.as_str().into(), step, time, worked, compiler });
             }
             let problems = match result {
                 Ok(list) => {
@@ -753,8 +801,11 @@ impl Host {
                     vec![Problem { errors, ..Problem::outside(&id, &error, limit) }]
                 }
             };
-            for problem in problems {
-                self.judge(&id, problem, late);
+            // Nothing more of the plugin is called after a function that took too long.
+            let last = problems.len().wrapping_sub(1);
+            let late = if late && !problems.is_empty() { instance.was_late(now) } else { 0 };
+            for (i, problem) in problems.into_iter().enumerate() {
+                self.judge(&id, problem, if i == last { late } else { 0 });
             }
             self.other_problems();
         }
@@ -901,10 +952,16 @@ impl Host {
                 .get::<mlua::Function>("notify")?
                 .call::<Option<Table>>((table, name, with.0, with.1))
         });
-        match result {
-            Ok(None) => {}
-            Ok(Some(problem)) => self.judge(id, Problem::read(id, &problem, limit), late),
-            Err(error) => self.judge(id, Problem::outside(id, &error, limit), late),
+        let problem = match result {
+            Ok(None) => None,
+            Ok(Some(problem)) => Some(Problem::read(id, &problem, limit)),
+            Err(error) => Some(Problem::outside(id, &error, limit)),
+        };
+        if let Some(problem) = problem {
+            let now = self.shared.borrow().world.step;
+            let instance = self.slots.get_mut(id).and_then(|slot| slot.instance.as_mut());
+            let late = instance.filter(|_| late).map_or(0, |instance| instance.was_late(now));
+            self.judge(id, problem, late);
         }
         self.other_problems();
     }

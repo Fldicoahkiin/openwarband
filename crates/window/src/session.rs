@@ -1,6 +1,7 @@
 //! One run of the program: plugins, what they draw, and what they report.
 
 use crate::{
+    costs::Costs,
     draw::Drawer,
     place::{self, Visit},
     sound::{Clips, Ears, Listening},
@@ -10,13 +11,12 @@ use anyhow::{Context, Result};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    rc::Rc,
-    time::Duration,
 };
 use wse3_agent::{Agent, Engine, Opening, Thing};
-use wse3_play::{Compiler, Host, Options, Play, Recording, Settings, Spent, Status, Ticks};
+use wse3_play::{Host, Options, Play, Recording, Settings, Status, Ticks};
 use wse3_render::DeviceOptions;
 use wse3_stage::{day, scene::View, solid::Solid};
+use wse3_words::{Words, say};
 
 pub struct Setup {
     /// Folders that hold plugins.
@@ -39,49 +39,6 @@ pub struct Setup {
     pub listening: Listening,
     /// Lets agents play.
     pub agent: Option<Opening>,
-}
-
-/// A time, the number of the step in which it was spent, and what the compiler did meanwhile.
-type Cost = (Duration, u64, Compiler);
-
-/// What each plugin has cost in steps, and before pictures.
-#[derive(Default)]
-struct Costs(BTreeMap<(Rc<str>, bool), Vec<Cost>>);
-
-impl Costs {
-    fn add(&mut self, spent: Vec<Spent>, now: u64) {
-        for Spent { plugin, step, time, compiler } in spent {
-            let list = self.0.entry((plugin, step.is_none())).or_default();
-            list.push((time, step.unwrap_or(now), compiler));
-        }
-    }
-
-    fn print(&self) {
-        let told = |c: &Compiler| {
-            let at = c.at.as_ref().map(|at| format!(" at {at}")).unwrap_or_default();
-            let Compiler { compiled, given_up, thrown_away, .. } = c;
-            format!("compiled {compiled}, gave up {given_up}{at}, threw all away {thrown_away}")
-        };
-        for ((plugin, picture), list) in &self.0 {
-            let mut all = Compiler::default();
-            for (_, _, c) in list {
-                all.compiled += c.compiled;
-                all.given_up += c.given_up;
-                all.thrown_away += c.thrown_away;
-            }
-            let mut list: Vec<&Cost> = list.iter().collect();
-            list.sort_by_key(|cost| cost.0);
-            let last = list.len() - 1;
-            let ms = |time: Duration| time.as_secs_f64() * 1e3;
-            let at = |share: f64| ms(list[(last as f64 * share) as usize].0);
-            let what = if *picture { "before a picture" } else { "in a step" };
-            println!("{plugin} {what}: {:.3} ms, 99 of 100 within {:.3}", at(0.5), at(0.99));
-            println!("    in all: {}", told(&all));
-            for (time, step, compiler) in list.iter().rev().take(5) {
-                println!("    {:.2} ms in step {step}: {}", ms(*time), told(compiler));
-            }
-        }
-    }
 }
 
 /// What every game of a session starts with.
@@ -239,6 +196,25 @@ impl<'a> Session<'a> {
         if let Some(agent) = agent {
             agent.hear(step, host, &lines, &problems);
         }
+    }
+
+    /// Names the plugins that were stopped, and how the player starts them again.
+    pub fn stopped(&self) -> Option<String> {
+        let stopped = |plugin: &wse3_play::Plugin| matches!(plugin.status, Status::Stopped(_));
+        let plugins = self.play.plugins.plugins().filter(stopped);
+        let names: Vec<String> = plugins.map(|plugin| plugin.id.to_owned()).collect();
+        let (en, zh) = (names.join(", "), names.join("、"));
+        let language = match self.start.language {
+            wse3_play::Language::English => wse3_words::Language::English,
+            wse3_play::Language::Chinese => wse3_words::Language::Chinese,
+        };
+        let names = Words { en, zh };
+        let text = say!(
+            "stopped: {names} · press F5 to start again",
+            "已停下：{names} · 按 F5 重新启动",
+            names = names
+        );
+        (!names.en.is_empty()).then(|| text.pick(language).to_owned())
     }
 
     /// Lets agents in. Whoever gets the file with the token can play.

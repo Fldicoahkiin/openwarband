@@ -25,6 +25,7 @@ wse3-play.workspace = true
 wse3-render.workspace = true
 wse3-sound = { path = "../sound" }
 wse3-stage.workspace = true
+wse3-words.workspace = true
 
 # The official SDK, as an agent.
 [dev-dependencies]

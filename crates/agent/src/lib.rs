@@ -135,10 +135,31 @@ pub struct Agent {
     busy: Option<(Call, Box<dyn Task>)>,
     /// The step that the game was at when the task wanted the next one.
     asked_at: Option<u64>,
-    /// When the last call ended, if the game stands still for the next one.
-    held: Option<Instant>,
-    /// When the last call ended, or since when somebody could call.
-    since: Instant,
+    /// The game stands still for the next call.
+    held: bool,
+    /// Since the last call ended, or since somebody could call.
+    idle: Idle,
+}
+
+/// Time in which nobody has called. What a computer sleeps through is not part of it, because nobody
+/// could.
+struct Idle {
+    time: Duration,
+    looked: Instant,
+}
+
+impl Idle {
+    /// Somebody looks at least this often while the program runs.
+    const LOOK: Duration = Duration::from_secs(1);
+
+    fn begin(now: Instant) -> Self {
+        Self { time: Duration::ZERO, looked: now }
+    }
+
+    fn look(&mut self, now: Instant) {
+        self.time += now.saturating_duration_since(self.looked).min(Self::LOOK);
+        self.looked = now;
+    }
 }
 
 /// Where an agent gets in, and how far.
@@ -247,7 +268,14 @@ impl Agent {
             values: Shelf::new(files, "values"),
         };
         let gate = Gate::open(about, access.name(), key_file)?;
-        Ok(Self { gate, desk, busy: None, asked_at: None, held: None, since: Instant::now() })
+        Ok(Self {
+            gate,
+            desk,
+            busy: None,
+            asked_at: None,
+            held: false,
+            idle: Idle::begin(Instant::now()),
+        })
     }
 
     pub fn key_file(&self) -> &Path {
@@ -256,12 +284,12 @@ impl Agent {
 
     /// Whether the game belongs to the agent now.
     pub fn holds(&self) -> bool {
-        self.held.is_some() || self.busy.is_some()
+        self.held || self.busy.is_some()
     }
 
     /// How long nobody has wanted anything.
     pub fn quiet(&self) -> Duration {
-        if self.busy.is_some() { Duration::ZERO } else { self.since.elapsed() }
+        if self.busy.is_some() { Duration::ZERO } else { self.idle.time }
     }
 
     /// Takes in what plugins have written since the last time, and what went wrong with them.
@@ -273,13 +301,14 @@ impl Agent {
     /// the game stands still anyway.
     pub fn next(&mut self, engine: &mut dyn Engine, patience: Duration) -> Next {
         loop {
+            self.idle.look(Instant::now());
             if let Some((call, mut task)) = self.busy.take() {
                 if call.is_gone() {
                     let play = engine.play();
                     play.input.let_go(play.clock().now());
                     self.asked_at = None;
-                    self.since = Instant::now();
-                    self.held = Some(self.since);
+                    self.idle = Idle::begin(Instant::now());
+                    self.held = true;
                     continue;
                 }
                 let step = engine.play().clock().steps();
@@ -304,14 +333,14 @@ impl Agent {
                     }
                 }
             }
-            let patience = if self.held.is_some() { patience } else { Duration::ZERO };
+            let patience = if self.held { patience } else { Duration::ZERO };
             match self.gate.next(patience) {
                 Some(call) => self.begin(call, engine),
-                None if self.held.is_some_and(|since| since.elapsed() < IDLE) => {
+                None if self.held && self.idle.time < IDLE => {
                     return Next::Stand;
                 }
                 None => {
-                    self.held = None;
+                    self.held = false;
                     return Next::Free;
                 }
             }
@@ -333,7 +362,7 @@ impl Agent {
     }
 
     fn begin(&mut self, call: Call, engine: &mut dyn Engine) {
-        if self.held.is_none() {
+        if !self.held {
             // Whatever the player holds down is not meant for the agent.
             let play = engine.play();
             play.input.let_go(play.clock().now());
@@ -365,7 +394,7 @@ impl Agent {
             "wait" => {
                 if arguments.get("let_go") == Some(&Value::Bool(true)) {
                     self.answer(call, engine, Ok(object(json!({ "seconds": 0 }))), None);
-                    self.held = None;
+                    self.held = false;
                     return;
                 }
                 Ok(Box::new(Wait::new(&desk.log, engine.play(), arguments)))
@@ -396,8 +425,8 @@ impl Agent {
         data.insert("step".into(), engine.play().clock().steps().into());
         data.insert("last_event".into(), self.desk.log.last().into());
         call.answer(Answer { data: Value::Object(data), picture, failed });
-        self.since = Instant::now();
-        self.held = Some(self.since);
+        self.idle = Idle::begin(Instant::now());
+        self.held = true;
     }
 }
 
@@ -587,4 +616,18 @@ impl Desk {
 fn needs_test(what: &str) -> Failure {
     let why = format!("{what} is only for tests, and the player allows what a player can do");
     Failure::new("not_allowed", why, "do without it, or ask the player for `--agent test`")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_night_of_sleep_does_not_end_the_wait_for_a_call() {
+        let start = Instant::now();
+        let mut idle = Idle::begin(start);
+        idle.look(start + Duration::from_millis(400));
+        idle.look(start + Duration::from_secs(8 * 3600));
+        assert_eq!(idle.time, Duration::from_millis(1400));
+    }
 }

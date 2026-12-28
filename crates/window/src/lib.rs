@@ -1,5 +1,6 @@
 //! Runs plugins in a window, or without one for tests and pictures.
 
+mod costs;
 pub mod draw;
 pub mod keys;
 pub mod models;

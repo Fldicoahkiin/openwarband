@@ -254,7 +254,8 @@ impl Keeper {
             report.opened += 1;
             (report.device, report.trouble, report.rate) = (Some(name), None, rate);
         });
-        let (mut heard, mut since) = (0, Instant::now());
+        // Counted in looks: while the computer sleeps, nobody looks and no device asks.
+        let (mut heard, mut looks) = (0, 0);
         let why = loop {
             if self.quit.load(Ordering::Relaxed) {
                 break None;
@@ -265,10 +266,11 @@ impl Keeper {
             }
             let asked = self.line.asked.load(Ordering::Relaxed);
             if asked != heard {
-                (heard, since) = (asked, Instant::now());
-            } else if since.elapsed() > DEAF {
+                (heard, looks) = (asked, 0);
+            } else if LOOK * looks > DEAF {
                 break Some("the device does not ask for samples any more".into());
             }
+            looks += 1;
             self.tidy();
             std::thread::park_timeout(LOOK);
         };
@@ -288,7 +290,7 @@ impl Keeper {
                 let desk = self.line.desk.lock();
                 let mut desk = desk.unwrap_or_else(|poisoned| poisoned.into_inner());
                 let rate = f64::from(desk.mixer.rate());
-                let due = (start.elapsed().as_secs_f64() * rate) as usize;
+                let due = (start.elapsed().min(AGAIN).as_secs_f64() * rate) as usize;
                 while made < due {
                     let count = (due - made).min(frames.len());
                     desk.make(&mut frames[..count], None);

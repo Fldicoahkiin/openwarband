@@ -2,6 +2,7 @@
 //! moments do not depend on how long a picture takes. Another thread plays and draws.
 
 use crate::{
+    costs::Spread,
     keys,
     place::Visit,
     session::{Session, Setup},
@@ -41,6 +42,12 @@ pub enum What {
     /// The player wants the game back from an agent.
     TakeBack,
     Quit,
+}
+
+impl What {
+    fn is_down(self, name: &str) -> bool {
+        matches!(self, Self::Down(key) if key.name() == name)
+    }
 }
 
 /// Something that happened, and when the window heard of it.
@@ -255,7 +262,7 @@ impl From<Sender<Signal>> for Pad {
 
 /// How long the parts of a picture took.
 #[derive(Default)]
-struct Times(Vec<[Duration; 6]>);
+struct Times([Spread; 6]);
 
 impl Times {
     const PARTS: [&str; 6] = [
@@ -267,14 +274,15 @@ impl Times {
         "of that, triangles of scripts",
     ];
 
+    fn add(&mut self, times: [Duration; 6]) {
+        self.0.iter_mut().zip(times).for_each(|(spread, time)| spread.add(time));
+    }
+
     fn print(&self) {
-        println!("{} pictures. Milliseconds: middle, 99 of 100, most", self.0.len());
-        for (i, name) in Self::PARTS.into_iter().enumerate() {
-            let mut list: Vec<Duration> = self.0.iter().map(|times| times[i]).collect();
-            list.sort();
-            let Some(last) = list.len().checked_sub(1) else { return };
-            let [a, b, c] = [0.5, 0.99, 1.0]
-                .map(|share| list[(last as f64 * share) as usize].as_secs_f64() * 1e3);
+        println!("{} pictures. Milliseconds: middle, 99 of 100, most", self.0[0].count());
+        for (name, spread) in Self::PARTS.into_iter().zip(&self.0) {
+            let times = [spread.within(0.5), spread.within(0.99), spread.most()];
+            let [a, b, c] = times.map(|time| time.as_secs_f64() * 1e3);
             println!("    {name}: {a:.3} {b:.3} {c:.3}");
         }
     }
@@ -357,6 +365,7 @@ fn play(
         let (mut quit, mut back) = (false, false);
         while let Ok((at, what)) = signals.try_recv() {
             let time = Ticks(ticks(at).0.saturating_add_signed(-lost));
+            let again = what.is_down("f5") && free && session.stopped().is_some();
             let input = &mut session.play.input;
             match what {
                 What::TakeBack => back = true,
@@ -365,6 +374,8 @@ fn play(
                 What::Quit => quit = true,
                 // The game does not listen to the player meanwhile.
                 _ if !free => {}
+                // Nothing of the plugin is left that could have wanted the key.
+                What::Down(_) if again => _ = session.play.plugins.restart_stopped(),
                 What::Down(key) => input.press(key, time),
                 What::Up(key) => input.release(key, time),
                 What::Move(key, by) => input.moved(key, by, time),
@@ -383,7 +394,7 @@ fn play(
         if free {
             session.play.run(due, length);
             session.part = due.part;
-            session.hear(length.seconds())?;
+            session.hear(due.played(length).seconds())?;
         }
         session.report(agent.as_mut());
         session.drawer.resize(size)?;
@@ -395,7 +406,7 @@ fn play(
                 let showed = Instant::now();
                 let [card, strokes] = session.drawer.card();
                 let next = now - before;
-                times.0.push([played - now, drew - played, showed - drew, next, card, strokes]);
+                times.add([played - now, drew - played, showed - drew, next, card, strokes]);
                 before = now;
             }
             // The picture before stays. A model may be half written, for example.
@@ -417,7 +428,8 @@ fn play(
         let passed = now.duration_since(counted).as_secs_f64();
         if passed > 1.0 {
             let rate = f64::from(pictures) / passed;
-            let trouble = session.trouble.as_deref().map(|t| format!(" · {t}")).unwrap_or_default();
+            let trouble = session.stopped().or_else(|| session.trouble.clone());
+            let trouble = trouble.map(|trouble| format!(" · {trouble}")).unwrap_or_default();
             let who = if free { "" } else { " · an agent plays, Escape takes over" };
             window.set_title(&format!("WSE3 · {rate:.0} pictures a second{who}{trouble}"));
             (pictures, counted) = (0, now);

@@ -445,7 +445,7 @@ What `f` receives in `plugin.on_frame`.
 | | | |
 |---|---|---|
 | `time` | number | The moment that the picture shows, in seconds. |
-| `length` | number | Seconds since the picture before. |
+| `length` | number | Seconds since the picture before. After a pause, only the time that the game makes up for: 0.12 at most. |
 | `part` | number | From 0 to 1, where the picture lies between the step before the last and the last. |
 | `mouse` | table | How far the mouse has moved since the picture before: `x` to the right and `y` down, in counts of its sensor. The number of pictures decides how this is split up, so it is only for what does not change the course of the game. [Otherwise](script.md#events) use the events of `on_step`. |
 

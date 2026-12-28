@@ -350,9 +350,11 @@ A large plugin that moves a figure of 89 bones was measured before and after it 
 ```text
 my_mod in a step: 0.052 ms, 99 of 100 within 0.269
     in all: compiled 180, gave up 165, threw all away 0
-    1.01 ms in step 205: compiled 0, gave up 1 at solve.lua:195, threw all away 0
+    1.01 ms in step 205, 0 of them on the processor: compiled 0, gave up 1 at solve.lua:195, threw all away 0
+    64.31 ms in step 3417, 16 of them on the processor: compiled 0, gave up 0, threw all away 0
 ```
 
+- Slow and only a small part **on the processor**: other programs were in the way, and not the plugin. Windows counts this in pieces of 16 ms, so 0 or 16 says nothing about a step of a few milliseconds.
 - **Compiled** in a step that is slow: warm it up while loading.
 - **Gave up** again and again: look at the line. It makes a function, or calls something that cannot be compiled.
 - Slow and **nothing compiled**: most likely the collector. Look for tables that are made anew.
@@ -398,12 +400,15 @@ hero/main.lua:42: body:pose: number 17 of values is NaN (bone 2 "head", turn w)
 | Mistake | What happens |
 |---|---|
 | An error in `on_step` or `on_frame` | The call ends there. After five in a row in the same function the plugin is stopped |
-| A loop without an end | Stopped after half a second, and the plugin with it. While loading, after ten seconds |
-| A function that calls itself without an end, or more than a gigabyte of memory | An error like any other |
+| A loop without an end, or a step that works for longer than half a second | It is broken off, and the plugin goes on with the next step. After the third time, each within ten seconds of the one before, the plugin is stopped. While loading it has ten seconds |
+| More than a gigabyte of memory for all plugins together | The plugin that asks for more is stopped, and the others have its memory |
+| A function that calls itself without an end | An error like any other |
 | Wrong numbers for a pose | An error, and the figure keeps its last pose |
 | An error while loading | The plugin is not loaded |
 
-Saving a file loads the plugin again within half a second, together with those that need it. If that fails, the version from before goes on.
+Saving a file loads the plugin again within half a second, together with those that need it. If that fails, the version from before goes on. A plugin that was stopped begins again in the same way, or with F5: the title of the window names those that are stopped.
+
+Only the work of the plugin itself counts towards these limits. Time in which other programs have the processors or the computer sleeps does not. After a pause, the game goes on where it was and makes up for [six steps](script-api.md#frame) at most.
 
 A pattern for `string.find` that tries very many ways, or another single call into a library, cannot be interrupted.
 
@@ -464,7 +469,7 @@ Another processor or system may round `math.sin` and its kind differently.
 |---|---|---|
 | Language | LuaJIT. Plugins for WSE2 are written for it, and code that runs often becomes machine code | Lua 5.4 and Luau: maintained by more people, but slower for this or without `ffi`, and existing plugins would have to change |
 | Binding | [mlua](https://github.com/mlua-rs/mlua), with LuaJIT built by [luajit-src](https://github.com/mlua-rs/luajit-src-rs). It handles errors that cross between Lua and Rust | A binding of our own: that is the part where mistakes are hardest to find |
-| Stopping endless loops | A thread watches the time and sets a hook. LuaJIT looks for hooks in machine code only if it is built for that, which `crates/luajit` does | Counting instructions: does not reach machine code. Turning the compiler off: steps would take many times as long |
+| Stopping endless loops | A thread looks at how long the processor has worked for the script, and sets a hook. LuaJIT looks for hooks in machine code only if it is built for that, which `crates/luajit` does | Counting instructions: does not reach machine code. Turning the compiler off: steps would take many times as long. The clock on the wall: stops good plugins when the computer is busy or has slept |
 | Room for compiled code | 20,000 pieces in 64 MB, for all plugins together. LuaJIT itself keeps 1,000 in 2 MB, and when that is full it throws all of them away and compiles again in the middle of the play, which shows as slow steps. One large plugin that plays its moves while loading fills it alone | What LuaJIT does by itself: enough for small programs. No limit at all: a plugin that makes new code without an end would take more and more memory |
 | Keeping plugins apart | One Lua for all, with globals and libraries for each. They can pass functions and tables to each other | One Lua for each: safer, but everything between two plugins would have to be copied |
 | `ffi` | Arrays of numbers that check every index | The whole library: reads and writes any memory, so that a plugin could leave its folder or crash the engine |

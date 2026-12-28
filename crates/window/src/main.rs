@@ -290,7 +290,7 @@ fn headless(
     while session.play.clock().now() < Ticks::from_seconds(seconds) {
         let length = frames.next().unwrap_or_else(|| Ticks::from_seconds(1.0 / rate));
         let due = session.play.frame(length);
-        session.hear(length.seconds())?;
+        session.hear(due.played(length).seconds())?;
         session.report(None);
         let now = session.play.clock().now().seconds();
         // The picture before a wanted one is drawn too: some effects look back at it.

@@ -46,6 +46,14 @@ pub struct Due {
     pub lost: Ticks,
 }
 
+impl Due {
+    /// The part of a frame of this length that the simulation has gone through. However long the program
+    /// or the computer has slept, it is a moment.
+    pub fn played(&self, length: Ticks) -> Ticks {
+        Ticks(length.0.saturating_sub(self.lost.0))
+    }
+}
+
 /// Turns the length of frames into steps.
 #[derive(Clone, Debug, Default)]
 pub struct Clock {

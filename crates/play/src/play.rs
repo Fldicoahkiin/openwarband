@@ -100,7 +100,7 @@ impl Play {
         if let Some(recording) = &mut self.recording {
             recording.frames.push(length);
         }
-        self.plugins.frame(self.shown(due.part), length, due.part, mouse);
+        self.plugins.frame(self.shown(due.part), due.played(length), due.part, mouse);
     }
 
     /// Changes the settings that a recording changes before this step.
