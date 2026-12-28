@@ -22,7 +22,8 @@ fn grounds() -> Option<PathBuf> {
 /// Drivers choose the samples of anisotropic filtering, and choose differently for each API. So it is
 /// off here.
 fn renderer(api: Api) -> Renderer {
-    let options = DeviceOptions { api, validation: true, anisotropy: 1, ..Default::default() };
+    let options =
+        DeviceOptions { api, validation: true, anisotropy: 1, steady: true, ..Default::default() };
     let renderer = Renderer::new(&options).unwrap();
     // Without it, having no messages would mean nothing.
     assert!(renderer.adapter().validation, "{api:?} validation is not on, see README.md");
@@ -77,7 +78,8 @@ fn check_culling(api: Api) {
     let culled = culled.unwrap();
     println!("{culled:?}");
     assert_eq!(none, None);
-    assert!(whole.pixels == less.pixels, "the pictures differ");
+    let (difference, _) = whole.compare(&less, [0; 4]).unwrap();
+    assert!(whole.pixels == less.pixels, "{difference:?}");
     // Most of the crowd stands behind houses and other people.
     assert!(culled.tested > 5000 && culled.drawn * 2 < culled.tested);
 }

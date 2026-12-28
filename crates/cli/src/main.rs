@@ -160,6 +160,10 @@ struct Device {
     /// Anisotropic filtering of textures, from 1 for none to 16
     #[arg(long, default_value_t = 16)]
     anisotropy: u8,
+    /// Draw the same picture in every run, to the last bit, even the first time that Direct3D 11 gets
+    /// to see the shaders. The calling thread takes longer
+    #[arg(long)]
+    steady: bool,
 }
 
 impl Device {
@@ -174,6 +178,7 @@ impl Device {
             adapter,
             validation: self.validation,
             anisotropy: self.anisotropy,
+            steady: self.steady,
         })?)
     }
 }

@@ -107,6 +107,7 @@ input!(
         adapter_luid: 0,
         anisotropy: 16,
         validation: 0,
+        steady: 0,
     }
 );
 input!(
@@ -398,6 +399,7 @@ pub(crate) unsafe fn options(options: &wse3_options) -> Result<DeviceOptions, Fa
         adapter,
         validation: options.validation != 0,
         anisotropy: options.anisotropy.clamp(1, 16) as u8,
+        steady: options.steady != 0,
     })
 }
 

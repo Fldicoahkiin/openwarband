@@ -292,7 +292,11 @@ impl Direct3d11 {
                 )
             }
         };
-        let flags = D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        let mut flags = D3D11_CREATE_DEVICE_SINGLETHREADED | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+        if options.steady {
+            // The driver has no threads of its own then, on which it could replace a shader.
+            flags |= D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
+        }
         // The debug layer is an optional part of Windows.
         let validation = options.validation && create(flags | D3D11_CREATE_DEVICE_DEBUG).is_ok();
         if !validation {

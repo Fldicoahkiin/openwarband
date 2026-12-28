@@ -258,6 +258,13 @@ touches. Compute shaders write the list of instances and the numbers of each dra
 instances in their order by summing up before they write, instead of handing out places to whoever is
 first. So a frame is the same picture every time, and the same picture as without culling.
 
+There is one exception that no order of work can mend. Direct3D 11 drivers draw with a shader as soon as
+they can, go on improving it on threads of their own, and then swap it. The two may round the last bit
+another way: on a Radeon, one pixel of 518,400 differed by 1 of 255 in the first picture of a program
+that the driver had never seen. `steady` in the options of a device keeps the driver from having such
+threads. The calling thread then takes about 1.4 times as long, so it is for tests and for pictures that
+are compared, not for playing. Vulkan compiles everything before it draws.
+
 Whether it pays depends on what is hidden. A thousand soldiers in a village, 1920 x 1080, every effect,
 Radeon RX 6500 XT, milliseconds of the card for the whole frame, median of five runs:
 

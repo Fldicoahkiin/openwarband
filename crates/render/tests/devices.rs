@@ -60,7 +60,7 @@ struct Bench {
 
 impl Bench {
     fn new(api: Api, format: TargetFormat) -> Self {
-        let options = DeviceOptions { api, validation: true, ..Default::default() };
+        let options = DeviceOptions { api, validation: true, steady: true, ..Default::default() };
         let mut renderer = Renderer::new(&options).unwrap();
         // Without it, having no messages would mean nothing.
         assert!(renderer.adapter().validation, "{api:?} validation is not on, see README.md");

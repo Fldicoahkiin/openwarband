@@ -35,6 +35,11 @@ pub struct DeviceOptions {
     pub validation: bool,
     /// Samples taken along the longer axis of a stretched texture, from 1 to 16.
     pub anisotropy: u8,
+    /// The same frame is the same picture from the first one on, even if the driver sees the shaders
+    /// for the first time. Without it, Direct3D 11 drivers draw with a shader while they still work on
+    /// a better one, which may round the last bit of a pixel another way. Takes the calling thread
+    /// about 1.4 times as long. Vulkan is always like that, for nothing.
+    pub steady: bool,
 }
 
 impl Default for DeviceOptions {
@@ -44,6 +49,7 @@ impl Default for DeviceOptions {
             adapter: AdapterChoice::Default,
             validation: false,
             anisotropy: 16,
+            steady: false,
         }
     }
 }

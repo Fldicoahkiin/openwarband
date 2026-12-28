@@ -78,7 +78,8 @@ fn group() -> Scene {
 
 fn draw(scene: &Scene, api: Api, anisotropy: u8) -> (Picture, Adapter) {
     let library = support::library();
-    let options = DeviceOptions { api, validation: true, anisotropy, ..Default::default() };
+    let options =
+        DeviceOptions { api, validation: true, anisotropy, steady: true, ..Default::default() };
     let mut renderer = Renderer::new(&options).unwrap();
     // Without it, having no messages would mean nothing.
     assert!(renderer.adapter().validation, "{api:?} validation is not on, see README.md");

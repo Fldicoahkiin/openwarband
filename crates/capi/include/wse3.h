@@ -182,6 +182,10 @@ typedef struct wse3_options {
   uint32_t anisotropy;
   // Not 0 to turn on the API's validation layer, if it is installed.
   uint32_t validation;
+  // Not 0 to make the same frame the same picture from the first one on. Without it, Direct3D 11
+  // drivers improve shaders while they are in use, which may change the last bit of a pixel. Takes
+  // the calling thread about 1.4 times as long. Vulkan is always like that. Since version 1.1.
+  uint32_t steady;
 } wse3_options;
 
 // Text in these fields is UTF-8 and ends with a 0.

@@ -57,6 +57,10 @@ pub struct wse3_options {
     pub anisotropy: u32,
     /// Not 0 to turn on the API's validation layer, if it is installed.
     pub validation: u32,
+    /// Not 0 to make the same frame the same picture from the first one on. Without it, Direct3D 11
+    /// drivers improve shaders while they are in use, which may change the last bit of a pixel. Takes
+    /// the calling thread about 1.4 times as long. Vulkan is always like that. Since version 1.1.
+    pub steady: u32,
 }
 
 /// UTF-8 that ends with a 0.

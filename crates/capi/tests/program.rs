@@ -58,7 +58,8 @@ fn library() -> Library {
 fn expected(api: Api) -> Vec<u8> {
     let library = library();
     let scene = soldier();
-    let mut renderer = Renderer::new(&DeviceOptions { api, ..Default::default() }).unwrap();
+    let mut renderer =
+        Renderer::new(&DeviceOptions { api, steady: true, ..Default::default() }).unwrap();
     let stage = Stage::new(&mut renderer, &library, &scene).unwrap();
     let desc = TargetDesc { size: scene.size, format: TargetFormat::Bgra8, shared: false };
     let target = renderer.create_target(&desc).unwrap();

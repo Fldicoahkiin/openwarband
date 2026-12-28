@@ -219,6 +219,7 @@ int main(int count, char **arguments) {
     check(wse3->default_options(&options), "default_options");
     options.api = strcmp(arguments[2], "vulkan") == 0 ? WSE3_API_VULKAN : WSE3_API_D3D11;
     options.validation = 1;
+    options.steady = 1;
     wse3_renderer *renderer;
     check(wse3->create_renderer(&options, &renderer), "create_renderer");
     wse3_adapter adapter;
