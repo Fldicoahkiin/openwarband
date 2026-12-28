@@ -53,7 +53,9 @@ pub(crate) trait Input: Copy {
         if pointer.is_null() {
             return Err(Failure::invalid(format!("{} is NULL", Self::NAME)));
         }
-        if !pointer.is_aligned() {
+        // C compilers for 32-bit Windows give structures on the stack no more than this, whatever
+        // is in them.
+        if !pointer.cast::<u32>().is_aligned() {
             return Err(Failure::invalid(format!("{} is not aligned", Self::NAME)));
         }
         let mut value = Self::DEFAULT;
@@ -276,6 +278,8 @@ pub(crate) unsafe fn array<'a, T>(
     count: u32,
     name: &str,
 ) -> Result<&'a [T], Failure> {
+    // Callers cannot be asked for more: see `Input::read`.
+    const { assert!(align_of::<T>() <= align_of::<*const T>()) };
     if count == 0 {
         return Ok(&[]);
     }

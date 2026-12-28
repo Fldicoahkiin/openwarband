@@ -279,8 +279,9 @@ unsafe fn put<T>(pointer: *mut T, value: T, name: &str) -> Outcome {
     if pointer.is_null() {
         return Err(Failure::invalid(format!("{name} is NULL")));
     }
-    // SAFETY: the caller passes a place for the result.
-    unsafe { pointer.write(value) };
+    // SAFETY: the caller passes a place for the result. On 32-bit Windows it may lie at a multiple of 4
+    // bytes, even for 64-bit numbers.
+    unsafe { pointer.write_unaligned(value) };
     Ok(())
 }
 
@@ -444,7 +445,12 @@ unsafe extern "C" fn create_texture(
                 }
                 WSE3_TEXTURE_PIXELS => {
                     let mut levels = vec![];
-                    for level in array(data.levels, data.level_count, "levels")? {
+                    if data.levels.is_null() && data.level_count > 0 {
+                        return Err(Failure::invalid("levels is NULL"));
+                    }
+                    for i in 0..data.level_count as usize {
+                        // They hold 64-bit numbers, and lie as `put` says.
+                        let level = data.levels.add(i).read_unaligned();
                         levels.push(bytes(level.data, level.size, "a level's data")?);
                     }
                     let source = wse3_render::TextureSource::Pixels {
@@ -640,7 +646,7 @@ unsafe extern "C" fn read_target(
         with(renderer, |r| {
             let pixels = r.read_layer(TargetId(target), convert::layer(layer)?)?;
             if !size.is_null() {
-                size.write(pixels.len() as u64);
+                size.write_unaligned(pixels.len() as u64);
             }
             if data.is_null() || capacity < pixels.len() as u64 {
                 let text = format!("the image takes {} bytes, not {capacity}", pixels.len());
@@ -687,6 +693,22 @@ mod tests {
         // SAFETY: as above.
         let read = unsafe { wse3_material_data::read(&raw const data) };
         assert_eq!(read.map_or(77, |read| read.cover.mask), 0);
+    }
+
+    #[test]
+    fn structures_may_lie_at_any_multiple_of_four_bytes() {
+        // In one of these places every number of 64 bits is off by 4.
+        let mut room = [[0u32; size_of::<wse3_options>() / 4 + 2]; 2];
+        let places = [room[0].as_mut_ptr(), room[1][1..].as_mut_ptr()];
+        let read = places.map(|place| {
+            let options = wse3_options { adapter_luid: 1 << 40, ..wse3_options::DEFAULT };
+            // SAFETY: there is room for the structure at both places.
+            unsafe {
+                put(place.cast(), options, "options").ok();
+                wse3_options::read(place.cast_const().cast()).map(|read| read.adapter_luid).ok()
+            }
+        });
+        assert_eq!(read, [Some(1 << 40); 2]);
     }
 
     #[test]
