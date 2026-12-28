@@ -160,6 +160,47 @@ pub(crate) fn items(text: &str) -> Result<Vec<Item>> {
     Ok(items)
 }
 
+/// A kind of soldier, or one person with a name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Troop {
+    pub id: String,
+    flags: u32,
+    /// What its soldiers may carry, as positions in the table of items.
+    pub items: Vec<usize>,
+}
+
+impl Troop {
+    /// Position in the table of skins.
+    pub fn skin(&self) -> usize {
+        (self.flags & 15) as usize
+    }
+
+    /// There is only one of them.
+    pub fn hero(&self) -> bool {
+        self.flags & 0x10 != 0
+    }
+}
+
+pub(crate) fn troops(text: &str) -> Result<Vec<Troop>> {
+    let mut lines = text.lines();
+    let mut troops = vec![];
+    while let Some(line) = lines.next() {
+        if !line.starts_with("trp_") {
+            continue;
+        }
+        let mut head = Words::new(line);
+        let id = head.text()?.to_owned();
+        // Name, plural and picture.
+        head.skip(3)?;
+        let flags: u64 = head.number()?;
+        // Pairs of an item and its modifier. Empty places have -1.
+        let row = lines.next().unwrap_or_default().split_whitespace().step_by(2);
+        let items = row.filter_map(|item| item.parse().ok()).collect();
+        troops.push(Troop { id, flags: flags as u32, items });
+    }
+    Ok(troops)
+}
+
 /// A kind of person: man, woman, or what a mod adds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Skin {

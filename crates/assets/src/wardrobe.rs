@@ -30,16 +30,22 @@ pub struct Part<'a> {
     pub color: u32,
 }
 
+/// Something worn or held, or a part of the body.
+pub struct Piece<'a> {
+    /// Levels of detail by number, from 0 for the finest to 4. Some are missing. One of them is drawn.
+    pub levels: Vec<(usize, Vec<Part<'a>>)>,
+}
+
 pub struct Outfit<'a> {
     pub skin: &'a Skin,
-    pub parts: Vec<Part<'a>>,
+    pub pieces: Vec<Piece<'a>>,
 }
 
 struct Tailor<'a> {
     library: &'a Library,
     /// Vertex animation frame of clothes for this body.
     fit: Option<i32>,
-    parts: Vec<Part<'a>>,
+    pieces: Vec<Piece<'a>>,
 }
 
 #[derive(Clone)]
@@ -57,16 +63,19 @@ impl<'a> Tailor<'a> {
         if name.is_empty() || name.eq_ignore_ascii_case("none") {
             return Ok(());
         }
-        for mesh in self.library.meshes(name)? {
-            self.parts.push(Part {
-                mesh,
-                bone: style.bone.filter(|_| !mesh.mesh.skinned),
-                frame: style.frame,
-                mirror: style.material.is_some() && mesh.mesh.half,
-                material: style.material.clone(),
-                color: style.color,
-            });
+        let part = |mesh: Located<'a>| Part {
+            mesh,
+            bone: style.bone.filter(|_| !mesh.mesh.skinned),
+            frame: style.frame,
+            mirror: style.material.is_some() && mesh.mesh.half,
+            material: style.material.clone(),
+            color: style.color,
+        };
+        let mut levels = vec![];
+        for (level, meshes) in self.library.levels(name)? {
+            levels.push((level, meshes.into_iter().map(part).collect()));
         }
+        self.pieces.push(Piece { levels });
         Ok(())
     }
 
@@ -99,8 +108,11 @@ impl Library {
         let flags = |kind| worn(kind).map_or(0, |item| item.flags);
 
         let body_type = (skin.flags & 7) as i32;
-        let mut tailor =
-            Tailor { library: self, fit: (body_type > 0).then_some(body_type * 10), parts: vec![] };
+        let mut tailor = Tailor {
+            library: self,
+            fit: (body_type > 0).then_some(body_type * 10),
+            pieces: vec![],
+        };
         let face = skin.faces.first();
         let color = face.map_or(u32::MAX, |face| face.color);
         let held = |kind| items.iter().any(|item| hold(item) == Some(kind));
@@ -142,7 +154,7 @@ impl Library {
             let frame = fit.filter(|_| matches!(item.kind, ItemKind::Body | ItemKind::Foot));
             tailor.add(&item.mesh, Style { bone, frame, ..PLAIN })?;
         }
-        Ok(Outfit { skin, parts: tailor.parts })
+        Ok(Outfit { skin, pieces: tailor.pieces })
     }
 }
 

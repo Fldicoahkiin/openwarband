@@ -1,5 +1,6 @@
 //! Scenes described as JSON, built from the game's files and drawn without a window.
 
+mod army;
 pub mod day;
 mod grass;
 pub mod ground;

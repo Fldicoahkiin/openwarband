@@ -26,6 +26,9 @@ pub struct Scene {
     pub exposure: f32,
     pub tone_curve: ToneCurve,
     pub effects: Effects,
+    /// How small things look before their coarser levels of detail take over: with 2, half as large as
+    /// with 1.
+    pub detail: f32,
     /// Draw transparent things in the order of the scene instead of far to near.
     pub keep_order: bool,
     /// Seconds. Moves every person who has no `progress`.
@@ -36,6 +39,19 @@ pub struct Scene {
     pub props: Vec<Prop>,
     /// A place of the game with all that stands in it. It takes the place of the floor.
     pub place: Option<Place>,
+    pub army: Option<Army>,
+}
+
+/// Soldiers of the module, each in gear that the table of troops allows and with an action of their
+/// own.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Army {
+    pub soldiers: u32,
+    /// X and Y of the middle. Without it, the first entry point of the place, or the origin.
+    pub position: Option<[f32; 2]>,
+    /// Metres from one to the next.
+    pub spacing: f32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -139,6 +155,8 @@ pub struct Person {
     pub variant: usize,
     /// Share of the sequence that has passed, 0 to 1. Without it, `time` decides.
     pub progress: Option<f32>,
+    /// Seconds that the person is ahead of `time`.
+    pub ahead: f32,
     pub position: [f32; 3],
     /// Degrees, counter-clockwise from +Y.
     pub heading: f32,
@@ -152,6 +170,12 @@ pub struct Prop {
     pub position: [f32; 3],
     /// Degrees, counter-clockwise from +Y.
     pub heading: f32,
+}
+
+impl Default for Army {
+    fn default() -> Self {
+        Self { soldiers: 100, position: None, spacing: 1.6 }
+    }
 }
 
 impl Default for Scene {
@@ -173,12 +197,14 @@ impl Default for Scene {
             exposure: 1.0,
             tone_curve: ToneCurve::Neutral,
             effects: Effects::default(),
+            detail: 1.0,
             keep_order: false,
             time: 0.0,
             floor: 6.0,
             people: vec![],
             props: vec![],
             place: None,
+            army: None,
         }
     }
 }

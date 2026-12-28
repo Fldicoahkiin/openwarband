@@ -3,7 +3,7 @@
 use crate::{
     Archive, Clip, Error, GroundKind, Material, Mesh, PlantKind, PropKind, Result, Scene,
     SceneFile, Skeleton, Sky, read, read_text,
-    tables::{self, Action, Item, Skin},
+    tables::{self, Action, Item, Skin, Troop},
     world,
 };
 use std::{
@@ -34,6 +34,7 @@ pub struct Library {
     pub actions: Vec<Action>,
     pub items: Vec<Item>,
     pub skins: Vec<Skin>,
+    pub troops: Vec<Troop>,
     pub scenes: Vec<Scene>,
     pub props: Vec<PropKind>,
     pub plants: Vec<PlantKind>,
@@ -115,6 +116,7 @@ impl Library {
             actions: vec![],
             items: vec![],
             skins: vec![],
+            troops: vec![],
             scenes: vec![],
             props: vec![],
             plants: vec![],
@@ -138,6 +140,8 @@ impl Library {
         library.items = tables::items(&text).map_err(|e| e.at(&path))?;
         let (path, text) = table("skins.txt")?;
         library.skins = tables::skins(&text).map_err(|e| e.at(&path))?;
+        let (path, text) = table("troops.txt")?;
+        library.troops = tables::troops(&text).map_err(|e| e.at(&path))?;
         let (path, text) = table("scenes.txt")?;
         library.scenes = world::scenes(&text).map_err(|e| e.at(&path))?;
         let (path, text) = table("scene_props.txt")?;
@@ -179,14 +183,25 @@ impl Library {
         self.archives.push(archive);
     }
 
-    /// A mesh and its numbered parts, from the first archive that has it.
+    /// A mesh and its numbered parts, from the first archive that has it. Parts without triangles are
+    /// left out: some coarse levels of detail are nothing else.
     pub fn meshes(&self, name: &str) -> Result<Vec<Located<'_>>> {
         let found = self.meshes.get(&name.to_ascii_lowercase());
         let found = found.ok_or_else(|| Error::Missing { kind: "mesh", name: name.into() })?;
         let source = found[0].0;
         let parts = found.iter().take_while(|part| part.0 == source);
         let archive = &self.archives[source];
+        let parts = parts.filter(|&&(_, i)| archive.meshes[i].triangles > 0);
         Ok(parts.map(|&(_, i)| Located { archive, mesh: &archive.meshes[i], source }).collect())
+    }
+
+    /// A mesh in all its levels of detail, by number from 0 for the finest to 4. Few things have all
+    /// of them.
+    pub fn levels(&self, name: &str) -> Result<Vec<(usize, Vec<Located<'_>>)>> {
+        let mut levels = vec![(0, self.meshes(name)?)];
+        let coarse = (1..=4).map(|level| (level, self.meshes(&format!("{name}.lod{level}"))));
+        levels.extend(coarse.filter_map(|(level, meshes)| Some((level, meshes.ok()?))));
+        Ok(levels)
     }
 
     /// The material of this name in the mesh's own archive, or else the last one loaded.

@@ -34,6 +34,8 @@ fn soldier() -> Scene {
         "itm_plate_covered_round_shield",
     ];
     Scene {
+        // The C program draws the finest meshes.
+        detail: 1000.0,
         size: [480, 640],
         // As a new frame has it.
         background: [0.0, 0.0, 0.0, 1.0],

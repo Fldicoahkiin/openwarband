@@ -3,12 +3,18 @@
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, io::Read, path::PathBuf, process::ExitCode, time::Instant};
+use std::{
+    collections::BTreeMap,
+    io::Read,
+    path::PathBuf,
+    process::ExitCode,
+    time::{Duration, Instant},
+};
 use wse3::{
     day,
     picture::Picture,
     resources::Pace,
-    scene::{Place, Scene, View},
+    scene::{Army, Place, Scene, View},
     stage::{Figure, Stage},
 };
 use wse3_assets::Library;
@@ -65,6 +71,12 @@ enum Command {
         /// How much grass grows, compared with the game
         #[arg(long, default_value_t = 1.0)]
         grass: f32,
+        /// Soldiers of the module to put there, in their own gear
+        #[arg(long, default_value_t = 0)]
+        soldiers: u32,
+        /// X,Y of the middle of the soldiers instead of the first entry point
+        #[arg(long, value_parser = pair, requires = "soldiers")]
+        soldiers_at: Option<[f32; 2]>,
         /// Entry point to stand at
         #[arg(long, default_value_t = 0)]
         entry: u32,
@@ -152,6 +164,10 @@ fn triple(text: &str) -> Result<[f32; 3], String> {
     numbers(text)
 }
 
+fn pair(text: &str) -> Result<[f32; 2], String> {
+    numbers(text)
+}
+
 fn size(text: &str) -> Result<[u32; 2], String> {
     numbers(text)
 }
@@ -210,7 +226,8 @@ fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Res
     let desc = TargetDesc { size: scene.size, format: TargetFormat::Rgba8, shared: false };
     let target = renderer.create_target(&desc)?;
     let blank = wse3_render::Frame::new(scene.camera());
-    let pace = Pace { milliseconds: upload };
+    let per_frame = Duration::try_from_secs_f64(upload / 1000.0).context("--upload")?;
+    let pace = Pace { per_frame };
     let stage = Stage::spread(&mut renderer, library, scene, pace, |renderer| {
         renderer.render(target, &blank)?;
         Ok(())
@@ -307,6 +324,8 @@ fn run(command: Command) -> Result<Value> {
             grounds,
             hour,
             grass,
+            soldiers,
+            soldiers_at,
             entry,
             above,
             eye,
@@ -324,6 +343,11 @@ fn run(command: Command) -> Result<Value> {
                 module,
                 size,
                 place: Some(Place { scene: name, grounds, hour, grass, ..Default::default() }),
+                army: (soldiers > 0).then(|| Army {
+                    soldiers,
+                    position: soldiers_at,
+                    ..Default::default()
+                }),
                 camera: View { fov, far: 3000.0, near: 0.1, ..Default::default() },
                 ..Default::default()
             };

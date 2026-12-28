@@ -58,6 +58,8 @@ pub struct Placed {
     pub lights: Vec<Light>,
     pub heights: Option<Heights>,
     pub entries: Vec<Entry>,
+    /// Meshes and places of props, which nobody can stand in.
+    pub obstacles: Vec<(String, Affine3A)>,
     pub report: PlaceReport,
 }
 
@@ -122,15 +124,9 @@ impl Site<'_, '_> {
     /// Adds a mesh of the game with its levels of detail. `false` if there is no such mesh.
     fn mesh(&mut self, name: &str, place: Affine3A) -> Result<bool> {
         let library = self.catalog.library;
+        let Some(found) = self.catalog.found(library.levels(name))? else { return Ok(false) };
         let mut levels = vec![];
-        for level in 0..=4 {
-            let name = if level == 0 { name.to_owned() } else { format!("{name}.lod{level}") };
-            // Few things have all levels, or any.
-            let parts = match library.meshes(&name) {
-                Err(_) if level > 0 => continue,
-                parts => self.catalog.found(parts)?,
-            };
-            let Some(parts) = parts else { return Ok(false) };
+        for (level, parts) in found {
             let mut drawn = vec![];
             for mesh in parts {
                 let part = Part {
@@ -183,6 +179,7 @@ impl Site<'_, '_> {
                     self.out.report.invisible += 1;
                 } else if let Some(mesh) = &prop.mesh {
                     self.out.report.props += u32::from(self.mesh(mesh, place)?);
+                    self.out.obstacles.push((mesh.clone(), place));
                 }
             }
             ObjectKind::Item => {
@@ -264,6 +261,7 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
         lights: vec![],
         heights: None,
         entries: vec![],
+        obstacles: vec![],
         report: PlaceReport {
             scene: scene.name.clone(),
             indoors: scene.indoors(),

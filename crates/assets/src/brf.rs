@@ -39,6 +39,7 @@ pub struct Mesh {
     pub skinned: bool,
     /// Half of a symmetric mesh: nothing on one side of X.
     pub half: bool,
+    pub triangles: usize,
     stride: usize,
     body: Range<usize>,
 }
@@ -190,13 +191,14 @@ impl<'a> Reader<'a> {
             self.table::<12>()?;
         }
         self.vertices(stride)?;
-        self.table::<12>()?;
+        let triangles = self.table::<12>()?.len();
         Ok(Mesh {
             name,
             material,
             frames,
             skinned: bones > 0,
             half: low > -0.001 || high < 0.001,
+            triangles,
             stride,
             body: start..size - self.0.len(),
         })

@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use wse3::scene::Person;
 
+/// For `detail`. The reference has the finest meshes, whatever their size on the picture.
+pub const FINEST: f32 = 1000.0;
+
 pub fn soldier(action: &str) -> Person {
     let items = [
         "itm_mail_hauberk",

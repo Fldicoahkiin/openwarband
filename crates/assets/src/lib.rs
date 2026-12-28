@@ -17,8 +17,8 @@ pub use library::{Library, Located};
 pub use rig::{Bone, Clip, Skeleton};
 pub use sco::{Layer, Object, ObjectKind, Paint, SceneFile};
 pub use script::{PropLight, Started};
-pub use tables::{Action, Attachment, Item, ItemKind, Sequence, Skin};
-pub use wardrobe::{Outfit, Part};
+pub use tables::{Action, Attachment, Item, ItemKind, Sequence, Skin, Troop};
+pub use wardrobe::{Outfit, Part, Piece};
 pub use world::{Climate, DayTime, GroundKind, PlantKind, PropKind, Scene, Sky};
 
 use std::path::{Path, PathBuf};

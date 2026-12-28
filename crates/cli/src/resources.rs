@@ -26,8 +26,8 @@ const STEEL: f32 = 0.6;
 const EVEN_LIGHT: u32 = 0x40;
 /// Colour of trees and smaller plants next to a surface that faces the sun. Pictures of the game say
 /// so. Trees have a shader of their own.
-const TREES: [f32; 3] = [0.35, 0.45, 0.37];
-const PLANTS: [f32; 3] = [0.8; 3];
+const TREES: [f32; 3] = [0.44, 0.47, 0.62];
+const PLANTS: [f32; 3] = [0.8, 0.8, 1.0];
 /// Flag of materials for coarse levels of detail.
 const COARSE: u32 = 0x8_0000;
 
@@ -233,12 +233,15 @@ impl<'a> Catalog<'a> {
             Some(_) => from_highlight(source.gloss, source.specular_color),
             None => (plain.reflectance, plain.roughness),
         };
+        // With normals that all point up, leaves would mirror the sky for an eye below them.
+        let (reflectance, reflectance_limit) =
+            if even { ([0.0; 3], 0.0) } else { (reflectance, STEEL) };
         let material = Material {
             base_color: self.named(source.diffuse.as_ref(), TextureUse::Color)?,
             normal: self.named(source.normal.as_ref(), TextureUse::Data)?,
             specular: self.named(specular, TextureUse::Color)?,
             reflectance,
-            reflectance_limit: STEEL,
+            reflectance_limit,
             roughness,
             alpha: match (source.flags >> 8 & 7, cutoff) {
                 // Clothes blend at their hems. As masks they still hide what is behind them, and
@@ -344,8 +347,8 @@ impl Job<'_> {
 /// How the uploads are spread.
 #[derive(Clone, Copy, Debug)]
 pub struct Pace {
-    /// Milliseconds of the calling thread for each frame. A single large texture may take longer.
-    pub milliseconds: f64,
+    /// Time of the calling thread for each frame. A single large texture may take longer.
+    pub per_frame: Duration,
 }
 
 /// Loads everything in a catalog. `frame` runs whenever a frame's share of the uploads is done, and
@@ -394,7 +397,6 @@ pub fn load(
             });
         }
         drop(sender);
-        let budget = Duration::from_secs_f64(pace.milliseconds / 1000.0);
         let mut spent = Duration::ZERO;
         let mut close = |spent: &mut Duration, renderer: &mut Renderer| {
             report.longest_frame = report.longest_frame.max(spent.as_secs_f64() * 1000.0);
@@ -446,7 +448,7 @@ pub fn load(
                     }
                 }
                 spent += begin.elapsed();
-                if spent >= budget {
+                if spent >= pace.per_frame {
                     close(&mut spent, renderer)?;
                 }
             }

@@ -1,6 +1,7 @@
 //! Turns a scene into resources and draws for the renderer.
 
 use crate::{
+    army,
     place::{self, Placed, Static},
     resources::{self, Catalog, LoadReport, Loaded, Pace, Sphere},
     scene::{Person, Prop, Scene},
@@ -8,6 +9,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Quat, Vec3};
+use std::time::Duration;
 use wse3_assets::{Clip, Library, Outfit, Part, Skeleton};
 use wse3_render::{
     Affine, Draw, Frame, JointRange, Light, MaterialId, MeshId, PixelFormat, Previous, Renderer,
@@ -28,6 +30,7 @@ pub struct Figure<'a> {
     pub skeleton: &'a Skeleton,
     motion: Option<Motion>,
     progress: Option<f32>,
+    ahead: f32,
     pub transform: Affine3A,
 }
 
@@ -60,15 +63,16 @@ impl<'a> Figure<'a> {
             Quat::from_rotation_z(person.heading.to_radians()),
             person.position.into(),
         );
-        Ok(Self { outfit, skeleton, motion, progress: person.progress, transform })
+        let Person { progress, ahead, .. } = *person;
+        Ok(Self { outfit, skeleton, motion, progress, ahead, transform })
     }
 
     pub fn pose(&self, time: f32) -> Pose {
         let world = match &self.motion {
             None => self.skeleton.pose(None, 0.0),
             Some(motion) => {
-                let progress =
-                    self.progress.unwrap_or_else(|| (time / motion.seconds).rem_euclid(1.0));
+                let passed = || ((time + self.ahead) / motion.seconds).rem_euclid(1.0);
+                let progress = self.progress.unwrap_or_else(passed);
                 let [first, last] = motion.range;
                 self.skeleton.pose(Some(&motion.clip), first + (last - first) * progress)
             }
@@ -107,12 +111,17 @@ enum Anchor {
     Bone(usize, usize),
 }
 
+/// Something that a person wears or holds.
+struct Piece {
+    /// Levels of detail by number, with parts that are complete but for the transforms.
+    levels: Vec<(usize, Vec<(Anchor, Draw)>)>,
+}
+
 /// Everything in a scene, before it is on a renderer. Handles are positions in the catalog.
 pub struct Content<'a> {
     pub catalog: Catalog<'a>,
     figures: Vec<Figure<'a>>,
-    /// Parts of people, complete but for the transforms.
-    parts: Vec<(Anchor, Draw)>,
+    pieces: Vec<Piece>,
     statics: Vec<Static>,
     /// Lights that belong to things in the scene.
     lights: Vec<Light>,
@@ -135,12 +144,15 @@ pub struct Eye {
     position: Vec3,
     /// Size on the image, in halves of its height, of something a metre large and a metre away.
     scale: f32,
+    /// How much smaller than usual things look before coarser levels take over.
+    detail: f32,
 }
 
 impl Eye {
     pub fn new(scene: &Scene) -> Self {
         let camera = scene.camera();
-        Self { position: camera.position.into(), scale: camera.near / camera.top_edge }
+        let scale = camera.near / camera.top_edge;
+        Self { position: camera.position.into(), scale, detail: scene.detail }
     }
 }
 
@@ -174,7 +186,7 @@ impl<'a> Content<'a> {
         let mut content = Self {
             catalog: Catalog::new(library),
             figures: vec![],
-            parts: vec![],
+            pieces: vec![],
             statics: vec![],
             lights: vec![],
             place: None,
@@ -190,6 +202,12 @@ impl<'a> Content<'a> {
         }
         for prop in &scene.props {
             content.prop(prop)?;
+        }
+        if let Some(wanted) = &scene.army {
+            let soldiers = army::muster(library, content.place.as_ref(), wanted)?;
+            for soldier in &soldiers {
+                content.person(soldier).with_context(|| format!("{soldier:?}"))?;
+            }
         }
         for (i, person) in scene.people.iter().enumerate() {
             content.person(person).with_context(|| format!("person {i}"))?;
@@ -216,22 +234,31 @@ impl<'a> Content<'a> {
         let number = self.figures.len();
         let first = self.figures.iter().map(|f| f.skeleton.bones.len() as u32).sum();
         let joints = JointRange { first, count: figure.skeleton.bones.len() as u32 };
-        for part in &figure.outfit.parts {
-            let material = part.material.as_ref().unwrap_or(&part.mesh.mesh.material);
-            let material = self.catalog.material(part.mesh, material, true)?;
-            let mut draw = plain(self.catalog.mesh(part), material);
-            draw.color = linear(part.color);
-            let anchor = match part.bone {
-                Some(name) => {
-                    let bone = figure.skeleton.bone(name);
-                    Anchor::Bone(number, bone.with_context(|| format!("no bone named {name}"))?)
+        for piece in &figure.outfit.pieces {
+            let mut levels = vec![];
+            for (level, parts) in &piece.levels {
+                let mut drawn = vec![];
+                for part in parts {
+                    let material = part.material.as_ref().unwrap_or(&part.mesh.mesh.material);
+                    let material = self.catalog.material(part.mesh, material, true)?;
+                    let mut draw = plain(self.catalog.mesh(part), material);
+                    draw.color = linear(part.color);
+                    let anchor = match part.bone {
+                        Some(name) => {
+                            let bone = figure.skeleton.bone(name);
+                            let bone = bone.with_context(|| format!("no bone named {name}"))?;
+                            Anchor::Bone(number, bone)
+                        }
+                        None => {
+                            draw.joints = joints;
+                            Anchor::Person(number)
+                        }
+                    };
+                    drawn.push((anchor, draw));
                 }
-                None => {
-                    draw.joints = joints;
-                    Anchor::Person(number)
-                }
-            };
-            self.parts.push((anchor, draw));
+                levels.push((*level, drawn));
+            }
+            self.pieces.push(Piece { levels });
         }
         self.figures.push(figure);
         Ok(())
@@ -241,12 +268,11 @@ impl<'a> Content<'a> {
         self.figures.iter().map(|figure| figure.pose(time)).collect()
     }
 
-    fn part(&self, anchor: Anchor, poses: &[Pose]) -> Affine {
-        let transform = match anchor {
+    fn at(&self, anchor: Anchor, poses: &[Pose]) -> Affine3A {
+        match anchor {
             Anchor::Person(i) => self.figures[i].transform,
             Anchor::Bone(i, bone) => self.figures[i].transform * poses[i].world[bone],
-        };
-        transform.into()
+        }
     }
 
     /// What there is to draw. `spheres` belong to the meshes of the catalog. Without them, nothing is
@@ -254,10 +280,10 @@ impl<'a> Content<'a> {
     pub fn moment(&self, time: f32, before: Option<f32>, view: Option<(Eye, &[Sphere])>) -> Moment {
         let mut moment = Moment::default();
         for object in &self.statics {
-            let level = view.map_or(Some(0), |(eye, spheres)| level(object, eye, spheres));
-            let Some(level) = level else { continue };
+            let sphere = |&(mesh, _): &(MeshId, MaterialId)| (object.place, mesh);
+            let Some(parts) = level(&object.levels, view, sphere) else { continue };
             let transform = object.place.into();
-            for &(mesh, material) in &object.levels[level].1 {
+            for &(mesh, material) in parts {
                 moment.draws.push(Draw { transform, ..plain(mesh, material) });
             }
         }
@@ -265,8 +291,15 @@ impl<'a> Content<'a> {
             moment.transforms_before = moment.draws.iter().map(|draw| draw.transform).collect();
         }
         let poses = self.poses(time);
-        for &(anchor, draw) in &self.parts {
-            moment.draws.push(Draw { transform: self.part(anchor, &poses), ..draw });
+        let mut anchors = vec![];
+        for piece in &self.pieces {
+            let sphere = |&(anchor, draw): &(Anchor, Draw)| (self.at(anchor, &poses), draw.mesh);
+            let Some(parts) = level(&piece.levels, view, sphere) else { continue };
+            for &(anchor, draw) in parts {
+                let transform = self.at(anchor, &poses).into();
+                moment.draws.push(Draw { transform, ..draw });
+                anchors.push(anchor);
+            }
         }
         let joints = |poses: &[Pose]| {
             poses.iter().flat_map(|pose| &pose.joints).copied().map(Affine::from).collect()
@@ -274,7 +307,7 @@ impl<'a> Content<'a> {
         moment.joints = joints(&poses);
         if let Some(before) = before {
             let poses = self.poses(before);
-            let transforms = self.parts.iter().map(|&(anchor, _)| self.part(anchor, &poses));
+            let transforms = anchors.iter().map(|&anchor| Affine::from(self.at(anchor, &poses)));
             moment.transforms_before.extend(transforms);
             moment.joints_before = joints(&poses);
         }
@@ -282,20 +315,29 @@ impl<'a> Content<'a> {
     }
 }
 
-/// Position of the level of detail that something is drawn with, if it is large enough for that.
-fn level(object: &Static, eye: Eye, spheres: &[Sphere]) -> Option<usize> {
-    let largest = object.place.matrix3.x_axis.length().max(object.place.matrix3.y_axis.length());
-    let scale = largest.max(object.place.matrix3.z_axis.length());
-    let size = |&(mesh, _): &(MeshId, MaterialId)| {
+/// The level of detail that something is drawn with, if it is large enough for that. `at` gives the
+/// place of a part and its mesh.
+fn level<'l, T>(
+    levels: &'l [(usize, Vec<T>)],
+    view: Option<(Eye, &[Sphere])>,
+    at: impl Fn(&T) -> (Affine3A, MeshId),
+) -> Option<&'l [T]> {
+    let finest = &levels.first()?.1;
+    let Some((eye, spheres)) = view else { return Some(finest) };
+    let size = |part: &T| {
+        let (place, mesh) = at(part);
         let sphere = spheres[mesh.0 as usize];
-        let radius = sphere.radius * scale;
-        let center = object.place.transform_point3(sphere.center);
+        let [x, y, z] = [place.matrix3.x_axis, place.matrix3.y_axis, place.matrix3.z_axis];
+        let radius = sphere.radius * x.length().max(y.length()).max(z.length());
+        let distance = place.transform_point3(sphere.center).distance(eye.position);
         // Inside of it, it is as large as can be.
-        radius * eye.scale / (center.distance(eye.position) - radius).max(1e-3)
+        radius * eye.scale / (distance - radius).max(1e-3)
     };
-    let size = object.levels.first()?.1.iter().map(size).fold(0.0, f32::max);
-    let fits = |(number, _): &(usize, _)| size < COARSER[*number];
-    if size < TINY { None } else { object.levels.iter().rposition(fits) }
+    let size = finest.iter().map(size).fold(0.0, f32::max);
+    if size < TINY {
+        return None;
+    }
+    levels.iter().rfind(|level| size * eye.detail < COARSER[level.0]).map(|level| &*level.1)
 }
 
 /// A scene on a renderer, ready to draw at any time.
@@ -308,7 +350,7 @@ pub struct Stage<'a> {
 
 impl<'a> Stage<'a> {
     pub fn new(renderer: &mut Renderer, library: &'a Library, scene: &'a Scene) -> Result<Self> {
-        Self::spread(renderer, library, scene, Pace { milliseconds: f64::INFINITY }, |_| Ok(()))
+        Self::spread(renderer, library, scene, Pace { per_frame: Duration::MAX }, |_| Ok(()))
     }
 
     /// Loads with some of the uploads at a time, and runs `frame` after each of them.
