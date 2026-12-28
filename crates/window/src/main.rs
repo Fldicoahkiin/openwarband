@@ -142,6 +142,8 @@ fn main() -> Result<()> {
             Graphics::D3d11 => Api::Direct3d11,
         },
         validation: arguments.validate,
+        // Pictures that are kept are there to be compared.
+        steady: arguments.picture.is_some(),
         ..DeviceOptions::default()
     };
     let setup = Setup {
