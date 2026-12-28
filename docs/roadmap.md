@@ -132,15 +132,15 @@ Every step ends at something that can be checked, and the next one starts after 
 
 | | Step | Done when |
 |---|---|---|
-| 1 | Rendering | A scene of the original with a thousand soldiers looks the same in Vulkan and Direct3D 11, and has been compared with the original from the same place |
-| 2 | Scenes | Terrain, props, collision and camera. Every scene of the original can be entered, and the ground is as high as in the original |
-| 3 | [Animation and effects](content.md) | There is a window, input and a main loop, and a character runs, jumps, fights, is hit and falls in a scene. Any two actions follow each other without a jump in pose or speed, checked by tests. A change to a file of an animation, effect or shader shows within a second. A PMX model with more than two hundred bones dances to a VMD file with its expressions and skirt moving, and its bones are where MMD puts them. An arm is cut off in a fight, the cut is closed, the arm falls, and the other actions go on |
-| 4 | Scripts, interface, plugins, MCP | Module scripts run. The example plugins of the loader run. An AI walks through a scene over [MCP](ai.md) and reads what is around it. The index of plugins is online and dependencies install themselves |
-| 5 | Battle | A custom battle plays from start to finish. Damage, speeds and reach match measurements of the original. The charge formula plugin gives the same results in both engines |
-| 6 | Campaign | An AI plays a whole game alone: character, quests, trade, recruiting, sieges, becoming a lord, with a save and a load on the way |
-| 7 | Other modules | Prophesy of Pendor and Viking Conquest get through the same game |
-| 8 | Speed | Large battles take less time per frame than in WSE2 on the same machine |
-| 9 | Vehicle physics | The plugin passes all of its own verification scenes with the same numbers as in WSE2 |
+| [x] 1 | Rendering | A scene of the original with a thousand soldiers looks the same in Vulkan and Direct3D 11, and has been compared with the original from the same place |
+| [x] 2 | Scenes | Terrain, props, collision and camera. Every scene of the original can be entered, and the ground is as high as in the original |
+| [ ] 3 | [Animation and effects](content.md) | There is a window, input and a main loop, and a character runs, jumps, fights, is hit and falls in a scene. Any two actions follow each other without a jump in pose or speed, checked by tests. A change to a file of an animation, effect or shader shows within a second. A PMX model with more than two hundred bones dances to a VMD file with its expressions and skirt moving, and its bones are where MMD puts them. An arm is cut off in a fight, the cut is closed, the arm falls, and the other actions go on |
+| [ ] 4 | Scripts, interface, plugins, MCP | Module scripts run. The example plugins of the loader run. An AI walks through a scene over [MCP](ai.md) and reads what is around it. The index of plugins is online and dependencies install themselves |
+| [ ] 5 | Battle | A custom battle plays from start to finish. Damage, speeds and reach match measurements of the original. The charge formula plugin gives the same results in both engines |
+| [ ] 6 | Campaign | An AI plays a whole game alone: character, quests, trade, recruiting, sieges, becoming a lord, with a save and a load on the way |
+| [ ] 7 | Other modules | Prophesy of Pendor and Viking Conquest get through the same game |
+| [ ] 8 | Speed | Large battles take less time per frame than in WSE2 on the same machine |
+| [ ] 9 | Vehicle physics | The plugin passes all of its own verification scenes with the same numbers as in WSE2 |
 
 Step 3 is made together with an action module, which says what it needs and shows whether it is good to use. MCP is there from step 4, and from then on an AI plays through every step to check it. Multiplayer is not in this table.
 
@@ -151,18 +151,18 @@ The code is public all the time. WSE3 is announced when every line is done. Each
 
 | | Done when |
 |---|---|
-| Characters | Somebody downloads a model with movements and follows a tutorial to a figure that walks, fights and is knocked down |
-| Skeletons | Examples that run show a limb cut off in a fight, an enemy being held, and a part of the body handed over to physics. Hair and skirts of an MMD model move while it dances |
-| Effects and shaders | Surfaces that move and glow, trails and hits are written as text files and seen within a second of saving |
-| Picture | The [first group](rendering.md#order) is complete |
-| Editing scenes | People and AI can do it, and WSE2 opens the files |
-| AI | Plays from the new character to becoming a lord, and can test a small part and report on it |
-| The original and modules | Native, Prophesy of Pendor and Viking Conquest can be played from the start, and saved games go on |
-| Plugins | The charge formula plugin works on both engines. Plugins are found in an index, and what they need is installed with them |
-| Platforms | Somebody has played on a real machine with Windows, with Linux and with macOS |
-| Speed | Large battles are no slower than in WSE2 |
-| Documentation | Every page and every message is in English and in Chinese, and somebody has succeeded with every tutorial |
-| Installing | Download, unpack, name the folder of the game and play, without compiling |
+| [ ] Characters | Somebody downloads a model with movements and follows a tutorial to a figure that walks, fights and is knocked down |
+| [ ] Skeletons | Examples that run show a limb cut off in a fight, an enemy being held, and a part of the body handed over to physics. Hair and skirts of an MMD model move while it dances |
+| [ ] Effects and shaders | Surfaces that move and glow, trails and hits are written as text files and seen within a second of saving |
+| [ ] Picture | The [first group](rendering.md#order) is complete |
+| [ ] Editing scenes | People and AI can do it, and WSE2 opens the files |
+| [ ] AI | Plays from the new character to becoming a lord, and can test a small part and report on it |
+| [ ] The original and modules | Native, Prophesy of Pendor and Viking Conquest can be played from the start, and saved games go on |
+| [ ] Plugins | The charge formula plugin works on both engines. Plugins are found in an index, and what they need is installed with them |
+| [ ] Platforms | Somebody has played on a real machine with Windows, with Linux and with macOS |
+| [ ] Speed | Large battles are no slower than in WSE2 |
+| [ ] Documentation | Every page and every message is in English and in Chinese, and somebody has succeeded with every tutorial |
+| [ ] Installing | Download, unpack, name the folder of the game and play, without compiling |
 
 Vehicle physics moves after that.
 

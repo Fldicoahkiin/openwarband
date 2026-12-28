@@ -26,6 +26,7 @@ A need of one module becomes a function that any module can use, or it stays in 
 ## Documentation
 
 - Every page exists in English and in Chinese, with the same sections, tables and examples. A change goes into both in the same commit.
+- Pages describe the engine as it is going to be. Whatever a reader could try carries a mark: `[x]` when it works, `[ ]` while it is being built. Both languages carry the same marks, and whoever finishes something sets its mark in the same commit.
 - Whoever adds something that authors use also writes how to use it, with an example that runs.
 - Texts that players and authors see, such as errors, settings and the names of tools, exist in both languages too. An error says which file and line, what is wrong and what to do.
 

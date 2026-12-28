@@ -26,6 +26,7 @@ def shape(text):
         "headings": [len(marks) for marks in re.findall(r"^(#+) ", plain, re.M)],
         "rows of tables": len(re.findall(r"^\|", plain, re.M)),
         "blocks of code": len(code_blocks(text)),
+        "marks": re.findall(r"^(?:- |\| )\[([x ])\]", plain, re.M),
     }
 
 

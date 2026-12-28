@@ -24,30 +24,30 @@ What the picture still gets, in which order, and when each part counts as done. 
 
 | Effect | What is seen | Done when |
 |---|---|---|
-| Bloom, exposure, tone | Bright spots spread softly, and the eye adapts between indoors and outdoors | Compared with pictures of the original that have bloom. Dark parts do not turn grey |
-| Many lights | The windows and torches of a street really light it | 200 lights in less than 3 ms on an RX 6500 XT |
-| Shadows of point lights | A person beside a fire bowl casts a moving shadow on the wall | The nearest lights have shadows, and changing between them does not jump |
-| Skin, hair, cloth, coated metal | Ears glow red, hair has two highlights, silk and velvet differ | The standard material extensions of GLB are read and compared with public pictures |
-| Toon style | Shade ramps, outlines and sphere maps of MMD models | Compared with MMD, same model and pose |
-| Water | Depth, reflections, waves at the shore, and people can wade in | Every scene of the original with water can be drawn |
-| Fog and shafts of light | Morning fog lies on the ground, light falls through a window | No stripes and no flicker while walking |
-| Wet ground, snow and blood | Stone shines after rain, snow lies on what faces up | Textures of the models stay as they are |
+| [ ] Bloom, exposure, tone | Bright spots spread softly, and the eye adapts between indoors and outdoors | Compared with pictures of the original that have bloom. Dark parts do not turn grey |
+| [ ] Many lights | The windows and torches of a street really light it | 200 lights in less than 3 ms on an RX 6500 XT |
+| [ ] Shadows of point lights | A person beside a fire bowl casts a moving shadow on the wall | The nearest lights have shadows, and changing between them does not jump |
+| [ ] Skin, hair, cloth, coated metal | Ears glow red, hair has two highlights, silk and velvet differ | The standard material extensions of GLB are read and compared with public pictures |
+| [ ] Toon style | Shade ramps, outlines and sphere maps of MMD models | Compared with MMD, same model and pose |
+| [ ] Water | Depth, reflections, waves at the shore, and people can wade in | Every scene of the original with water can be drawn |
+| [ ] Fog and shafts of light | Morning fog lies on the ground, light falls through a window | No stripes and no flicker while walking |
+| [ ] Wet ground, snow and blood | Stone shines after rain, snow lies on what faces up | Textures of the models stay as they are |
 
 ### Second: light that bounces
 
 | Effect | What is seen | On Direct3D 11 |
 |---|---|---|
-| Indirect light | Sunlight on the floor lights the wall. Rooms need no false ambient light | Points worked out in advance, which do not follow doors and windows |
-| Reflections | Armour and water mirror what is around them | Only what is visible in the picture |
-| Upscaling and added frames | A smaller picture is drawn and enlarged, close to the full size | Upscaling, no added frames |
+| [ ] Indirect light | Sunlight on the floor lights the wall. Rooms need no false ambient light | Points worked out in advance, which do not follow doors and windows |
+| [ ] Reflections | Armour and water mirror what is around them | Only what is visible in the picture |
+| [ ] Upscaling and added frames | A smaller picture is drawn and enlarged, close to the full size | Upscaling, no added frames |
 
 ### Third: for new graphics cards, on Vulkan only
 
 | Effect | What is seen | On Direct3D 11 |
 |---|---|---|
-| Ray traced shadows, reflections and indirect light | Distant shadows get soft edges, mirrors show what is outside of the picture | The methods above |
-| Mesh shaders and automatic detail | Models with millions of triangles go straight into a scene without visible steps | Prepared levels of detail |
-| Path tracing | The best quality for screenshots and films, and the reference that other methods are checked against | None |
+| [ ] Ray traced shadows, reflections and indirect light | Distant shadows get soft edges, mirrors show what is outside of the picture | The methods above |
+| [ ] Mesh shaders and automatic detail | Models with millions of triangles go straight into a scene without visible steps | Prepared levels of detail |
+| [ ] Path tracing | The best quality for screenshots and films, and the reference that other methods are checked against | None |
 
 <a id="authors"></a>
 ## What authors control

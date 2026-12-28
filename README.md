@@ -2,11 +2,11 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-An open engine for modules of Mount & Blade: Warband, written from scratch in Rust. It reads your own copy of the game, draws with Vulkan 1.3 or Direct3D 11, and lets people and AI build, play and test through the same functions.
+An open engine for modules of Mount & Blade: Warband, written from scratch in Rust. It runs the game from your own copy, draws it with the graphics of today, and gives people and AI the same functions to make, play and test modules: any model, any skeleton, any effect, seen the moment a file is saved.
 
-WSE3 does not run a campaign yet: you can walk through the places of the game, and run plugins with figures, effects and sounds of their own.
+The pages describe WSE3 as it is going to be. `[x]` marks what works now, `[ ]` what is being built.
 
-- [What works](#state)
+- [What it does](#state)
 - [Try it](#try)
 - [Which page to read](#pages)
 - [Commands without a window](#commands)
@@ -15,17 +15,56 @@ WSE3 does not run a campaign yet: you can walk through the places of the game, a
 - [Help](#help)
 
 <a id="state"></a>
-## What works
+## What it does
 
-| | Works | Still to come |
-|---|---|---|
-| Picture | Scenes of the game with a thousand soldiers, soft shadows, highlights, ambient occlusion, antialiasing | [Bloom, many lights, water, indirect light, ray tracing](docs/rendering.md) |
-| Models | GLB, glTF, FBX, PMX, VMD, BVH, OBJ, SMD, and BRF of the game. Up to 65,536 bones | Hair and clothes that swing |
-| Movement | Scripts that give every bone, with input that does not depend on the frame rate | [Animation graphs](docs/content.md#animation) and people who are knocked down, in plugins |
-| Effects | Marks, particles, sounds and shaking from one text file, fire of the game's places | Surfaces that move and glow, trails, lights |
-| Plugins | Lua, reloaded when a file is saved | WebAssembly, an index of plugins |
-| AI | Walks, looks, takes pictures, changes values, repeats a recording, over MCP | Fights, talks, trades, travels, edits scenes |
-| Game | Collision of the original, stairs and doorways | Scripts of modules, battles, the campaign |
+**Characters**
+
+- [x] GLB, glTF, FBX, PMX, VMD, BVH, OBJ, SMD and BRF go straight in, with skeletons of up to 65,536 bones
+- [x] Scripts give every bone, and movement is the same at any frame rate
+- [ ] An [animation graph](docs/content.md#animation) in a text file: any two movements join without a jump, and feet stay on the ground
+- [ ] People stagger, are thrown against walls and get up from where they lie
+- [ ] Skeletons change while the game runs: limbs come off, enemies are held, a part of the body is handed over to physics
+- [ ] Hair, skirts and capes swing, and MMD models dance with them
+
+**Effects and surfaces**
+
+- [x] Marks, particles, sounds and a shaking camera are written in [one text file](docs/effects.md)
+- [ ] Surfaces creep, glow, melt and get wet, from a few lines of shader
+- [ ] Trails and lights hang on bones
+
+**Picture**
+
+- [x] The same shaders draw with Vulkan 1.3 and with Direct3D 11
+- [x] A thousand soldiers with soft shadows, highlights, ambient occlusion and antialiasing
+- [ ] Bloom, a street full of lamps, water, fog and shafts of light
+- [ ] Light that bounces, reflections and upscaling
+- [ ] Ray tracing, and models with millions of triangles
+
+**Making modules**
+
+- [x] Plugins in Lua, loaded again when a file is saved
+- [ ] Every number of an effect, movement or plugin can be tuned in a panel while playing
+- [ ] People and AI edit scenes together, and WSE2 opens the files
+- [ ] Plugins as WebAssembly or native libraries, and an index that installs them with what they need
+
+**AI**
+
+- [x] An AI on your machine walks, looks, takes pictures, changes values and repeats a recording, [over MCP](docs/ai.md)
+- [ ] It makes scenes, effects and characters
+- [ ] It plays from the new character to becoming a lord, and tests a module and reports
+
+**The game**
+
+- [x] Every place of the original, with its collisions, light and fire
+- [ ] Battles, sieges and the campaign of Native, with saved games
+- [ ] Prophesy of Pendor, Viking Conquest and other modules, without a change
+- [ ] Larger battles than WSE2 on the same machine
+
+**Where it runs**
+
+- [x] Windows, 64-bit, and as a C library for 32-bit programs
+- [ ] Linux and macOS
+- [ ] A download that needs no compiler
 
 <a id="try"></a>
 ## Try it
