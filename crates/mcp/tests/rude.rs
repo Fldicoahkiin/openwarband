@@ -133,7 +133,13 @@ fn nobody_reaches_it_by_the_address_that_other_machines_use() {
     };
     let port: u16 = address(&program).rsplit_once(':').unwrap().1.parse().unwrap();
     let tried = TcpStream::connect_timeout(&(ip, port).into(), Duration::from_secs(2));
-    assert!(tried.is_err(), "{ip} is open");
+    // A tunnel of a proxy takes every connection, with nobody behind it.
+    let Ok(mut stream) = tried else { return };
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let _ = stream.write_all(&request(&program, |_| {}, LIST));
+    let mut text = vec![];
+    let _ = stream.read_to_end(&mut text);
+    assert!(text.is_empty(), "{ip} answers: {}", String::from_utf8_lossy(&text));
 }
 
 #[test]
