@@ -259,7 +259,12 @@ impl Checker<'_> {
 
     /// Names that may stand somewhere, as long as anyone is told about them.
     fn meant<'n>(&self, name: &str, names: impl IntoIterator<Item = &'n str>) -> String {
-        if self.problems.len() < MOST_PROBLEMS { meant(name, names) } else { String::new() }
+        if self.problems.len() >= MOST_PROBLEMS {
+            return String::new();
+        }
+        #[cfg(test)]
+        tests::COMPARED.with(|compared| compared.set(compared.get() + 1));
+        meant(name, names)
     }
 
     fn refuse<T>(&mut self, line: u32, what: Words, hint: impl Said) -> Checked<T> {
@@ -938,5 +943,34 @@ impl Checker<'_> {
             out.push(Layer { name: name.clone(), shares, of_bone, over });
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use wse3_model::{Model, Node};
+
+    thread_local! {
+        /// How often a wrong name was compared with all that are there.
+        pub static COMPARED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn not_all_of_a_thousand_mistakes_are_told_and_none_is_looked_into_after_that() {
+        let nodes = vec![Node { name: "bone".into(), ..Node::default() }];
+        let figure = Figure::new(Model { nodes, ..Model::default() }, vec![]).unwrap();
+        let rule = "{ from = \"nowhere\", to = \"nothing\", on = \"x\", when = \"sped > 1\" },";
+        let state = "a = { bones = \"physics\" }";
+        let text = format!(
+            "return {{ start = \"a\", states = {{ {state} }}, go = {{ {} }} }}",
+            rule.repeat(1500)
+        );
+        COMPARED.set(0);
+        let problems = Graph::read(&text, "test.lua", &figure).unwrap_err();
+        assert_eq!(problems.len(), MOST_PROBLEMS);
+        let compared = COMPARED.get();
+        assert!((1..=MOST_PROBLEMS).contains(&compared), "{compared} names");
     }
 }

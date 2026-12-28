@@ -30,18 +30,11 @@ fn every_mistake_names_its_line_and_what_to_do() {
 }
 
 #[test]
-fn several_mistakes_are_told_at_once_but_not_all_of_a_thousand() {
+fn several_mistakes_are_told_at_once() {
     let figure = sticks();
     let two = GOOD.replace("sped", "").replace("\"walk\", in_step", "\"wak\", in_step");
     let two = two.replace("speed < 0.1", "sped < 0.1");
     assert_eq!(problems(&two, &figure).len(), 2);
-    let rules = "{ from = \"nowhere\", to = \"nothing\", on = \"x\" },".repeat(1500);
-    let start = Instant::now();
-    assert_eq!(
-        problems(&GOOD.replace("\tgo = {", &format!("\tgo = {{ {rules}")), &figure).len(),
-        20
-    );
-    assert!(start.elapsed().as_secs() < 2);
 }
 
 #[test]
