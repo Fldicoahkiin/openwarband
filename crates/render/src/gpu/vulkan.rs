@@ -319,8 +319,15 @@ fn create_instance(entry: &ash::Entry, validation: bool) -> Result<(ash::Instanc
         if validation {
             info = info.push_next(&mut settings);
         }
-        let instance = settled("vkCreateInstance", || entry.create_instance(&info, None))?;
-        Ok((instance, validation))
+        let created = settled("vkCreateInstance", || match entry.create_instance(&info, None) {
+            Err(vk::Result::ERROR_LAYER_NOT_PRESENT) if validation => Ok(None),
+            instance => instance.map(Some),
+        })?;
+        match created {
+            Some(instance) => Ok((instance, validation)),
+            // The loader lists a layer even if it is built for 64 bits and the program for 32.
+            None => create_instance(entry, false),
+        }
     }
 }
 
