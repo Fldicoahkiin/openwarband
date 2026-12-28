@@ -31,7 +31,7 @@ fn kind(kind: Kind, language: Language) -> &'static str {
         Kind::Text | Kind::Material => ("text", "文字"),
         Kind::Numbers(_) => ("list of numbers", "一串数字"),
         Kind::Function => ("function", "函数"),
-        Kind::Model => ("text or table", "文字或表"),
+        Kind::Model | Kind::Files => ("text or table", "文字或表"),
         Kind::Table | Kind::Out => ("table", "表"),
         Kind::Anything => ("", ""),
         Kind::More => ("any values", "任意个值"),

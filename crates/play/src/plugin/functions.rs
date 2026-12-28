@@ -6,8 +6,9 @@
 use super::{files, watchdog::Watchdog};
 use crate::{
     Blend, BodyId, Bone, Corner, Drawing, DrawingId, Figure, MaterialId, Model, ModelId, Part,
-    ShapeId, View, Walker, World,
+    Playing, ShapeId, SoundId, View, VoiceId, Walker, Whence, World,
     body::{NUMBERS, read_bones},
+    sound::MOST_FILES,
     world::Owner,
 };
 use glam::{Affine3A, DVec3, Quat, Vec3};
@@ -26,6 +27,9 @@ pub type Skeleton = Vec<(String, Vec3)>;
 /// Reads the bones of a model file. The error is a sentence.
 pub type Models = Box<dyn Fn(&Path) -> std::result::Result<Skeleton, String>>;
 
+/// Reads a sound file. The answer is how many seconds it takes. The error is a sentence.
+pub type SoundFiles = Box<dyn Fn(&Path) -> std::result::Result<f64, String>>;
+
 /// A line of the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
@@ -42,6 +46,7 @@ pub struct Shared {
     pub problems: Vec<(Owner, Table)>,
     pub sources: BTreeMap<Owner, Source>,
     pub models: Option<Models>,
+    pub sounds: Option<SoundFiles>,
     bones: Vec<Bone>,
 }
 
@@ -521,6 +526,82 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     });
     function!("model:remove", |_lua, s, _owner: u32, id: u32| {
         s.world.remove_model(ModelId(id));
+        Ok(())
+    });
+
+    // Sounds.
+    function!("sound", |lua, s, owner: u32, paths: Vec<String>| {
+        if paths.is_empty() || paths.len() > MOST_FILES {
+            let count = paths.len();
+            return no(lua, format!("files has {count} paths; there have to be 1 to {MOST_FILES}"));
+        }
+        let s = &mut *s;
+        let Some(source) = s.sources.get_mut(&Owner(owner)) else {
+            return no(lua, "this plugin is gone");
+        };
+        let mut files = vec![];
+        for path in paths {
+            let found = files::within(&source.folder, &path).and_then(|file| {
+                let read = s.sounds.as_ref().map_or(Ok(0.0), |sounds| sounds(&file));
+                read.map(|_| file).map_err(|why| format!("{path}: {why}"))
+            });
+            match found {
+                Ok(file) => files.push(file),
+                Err(why) => {
+                    // The plugin loads again when it has been put right.
+                    let place = source.folder.join(&path);
+                    source.read.insert(place.clone(), changed(&place));
+                    return no(lua, why);
+                }
+            }
+        }
+        s.world.add_sound(Owner(owner), files).0.into_lua_multi(lua)
+    });
+    function!("play", |lua,
+                       s,
+                       owner: u32,
+                       id: u32,
+                       place: Option<Vec<f64>>,
+                       body: Option<u32>,
+                       bone: Option<usize>,
+                       volume: f32,
+                       low: f32,
+                       high: f32,
+                       looped: bool,
+                       near: f32,
+                       far: f32,
+                       seed: Option<f64>| {
+        let whence = match (place.as_deref(), body, bone) {
+            (Some(&[x, y, z]), None, None) => Whence::At(DVec3::new(x, y, z)),
+            // Counted from 1, but the plugin can change the table that it comes from.
+            (None, Some(body), Some(bone @ 1..)) => Whence::Bone(BodyId(body), bone - 1),
+            _ => Whence::Everywhere,
+        };
+        let seed = seed.map(f64::to_bits);
+        let playing = Playing { whence, volume, pitch: [low, high], looped, near, far, seed };
+        let s = &mut *s;
+        let seconds = |file: &Path| s.sounds.as_ref().map_or(Ok(0.0), |sounds| sounds(file));
+        match s.world.play_sound(Owner(owner), SoundId(id), &playing, seconds) {
+            Ok(voice) => voice.0.into_lua_multi(lua),
+            Err(why) => no(lua, why),
+        }
+    });
+    function!("sound:remove", |_lua, s, _owner: u32, id: u32| {
+        s.world.remove_sound(SoundId(id));
+        Ok(())
+    });
+    function!("change", |_lua, s, id: u32, volume: Option<f32>, pitch: Option<f32>| {
+        s.world.change_sound(VoiceId(id), None, volume, pitch);
+        Ok(true)
+    });
+    function!("voice:move", |_lua, s, _owner: u32, id: u32, x: f64, y: f64, z: f64| {
+        let whence = Whence::At(DVec3::new(x, y, z));
+        s.world.change_sound(VoiceId(id), Some(whence), None, None);
+        Ok(())
+    });
+    function!("voice:stop", |_lua, s, _owner: u32, id: u32, seconds: Option<f64>| {
+        let seconds = seconds.unwrap_or(0.05).clamp(0.0, 3600.0);
+        s.world.stop_sound(VoiceId(id), seconds as f32);
         Ok(())
     });
     Ok(raw)

@@ -1,6 +1,9 @@
 //! What plugins look at and change. It knows nothing of Lua.
 
-use crate::{Body, Bone, Drawing, Event, Figure, Scene, ShapeId, View, camera::Camera};
+use crate::{
+    Body, Bone, Drawing, Event, Figure, Playing, Scene, ShapeId, SoundEvent, SoundId, View,
+    VoiceId, Whence, camera::Camera, sound::Sounds,
+};
 use glam::{Affine3A, DVec3, Vec3};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
@@ -52,6 +55,7 @@ pub struct World {
     bodies: BTreeMap<BodyId, (Owner, Body)>,
     drawings: BTreeMap<DrawingId, (Owner, Drawing)>,
     models: BTreeMap<ModelId, (Owner, Model)>,
+    sounds: Sounds,
     camera: Camera,
     /// Whoever gave the camera its last view.
     director: Option<Owner>,
@@ -117,6 +121,7 @@ impl World {
     pub(crate) fn begin_step(&mut self, step: u64, events: &[Event]) {
         (self.step, self.phase) = (step, Phase::Step);
         self.call += 1;
+        self.sounds.step();
         let body = self.bodies.values().find_map(|(_, body)| body.bones().first());
         let place = body.map(|bone| bone.place.as_dvec3());
         self.camera.step(step, events, place, &self.scene);
@@ -205,12 +210,77 @@ impl World {
         self.drawings.remove(&id).is_some()
     }
 
+    /// What has happened to sounds since the last call, in order.
+    pub fn take_sounds(&mut self) -> Vec<SoundEvent> {
+        self.sounds.take()
+    }
+
+    /// Voices that hang on a bone, and where they are in this picture.
+    pub fn carried_sounds(&self) -> impl Iterator<Item = (VoiceId, DVec3)> {
+        self.sounds.carried().filter_map(|(id, whence)| Some((id, self.heard_from(whence)?)))
+    }
+
+    /// Where a sound comes from in this picture. Nothing if it comes from everywhere, or from a body
+    /// that is not there.
+    pub fn heard_from(&self, whence: Whence) -> Option<DVec3> {
+        match whence {
+            Whence::Everywhere => None,
+            Whence::At(place) => Some(place),
+            Whence::Bone(body, bone) => {
+                let place = self.body(body)?.between(self.step, self.part).nth(bone)?.place;
+                Some(place.as_dvec3())
+            }
+        }
+    }
+
+    pub(crate) fn add_sound(&mut self, owner: Owner, files: Vec<PathBuf>) -> SoundId {
+        let id = SoundId(self.id());
+        self.sounds.add(id, owner, files);
+        id
+    }
+
+    pub(crate) fn remove_sound(&mut self, id: SoundId) {
+        self.sounds.remove(id);
+    }
+
+    /// Starts one of the files of a sound. `seconds` tells how long a file takes. The error is a
+    /// sentence.
+    pub(crate) fn play_sound(
+        &mut self,
+        owner: Owner,
+        id: SoundId,
+        playing: &Playing,
+        seconds: impl FnOnce(&std::path::Path) -> Result<f64, String>,
+    ) -> Result<VoiceId, String> {
+        let picked = self.sounds.pick(id, playing, self.phase == Phase::Frame);
+        let picked = picked.ok_or("this sound has been removed")?;
+        let seconds = seconds(&picked.0)?;
+        let voice = VoiceId(self.id());
+        self.sounds.start(voice, owner, picked, seconds, playing)?;
+        Ok(voice)
+    }
+
+    pub(crate) fn change_sound(
+        &mut self,
+        voice: VoiceId,
+        whence: Option<Whence>,
+        volume: Option<f32>,
+        pitch: Option<f32>,
+    ) {
+        self.sounds.change(voice, whence, volume, pitch);
+    }
+
+    pub(crate) fn stop_sound(&mut self, voice: VoiceId, seconds: f32) {
+        self.sounds.stop(voice, seconds);
+    }
+
     /// Takes away everything that one loading of a plugin made.
     pub(crate) fn drop_owner(&mut self, owner: Owner) {
         self.figures.retain(|_, (o, _)| *o != owner);
         self.bodies.retain(|_, (o, _)| *o != owner);
         self.drawings.retain(|_, (o, _)| *o != owner);
         self.models.retain(|_, (o, _)| *o != owner);
+        self.sounds.drop_owner(owner);
         for (id, _) in self.shapes.extract_if(.., |_, o| *o == owner) {
             self.scene.remove_shape(id);
         }

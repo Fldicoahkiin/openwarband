@@ -23,6 +23,8 @@ pub enum Kind {
     Table,
     /// A table, or a file of the plugin.
     Model,
+    /// A file of the plugin, or a list of them.
+    Files,
     Anything,
     /// The name of a material of the scene.
     Material,
@@ -541,6 +543,77 @@ pub const FUNCTIONS: &[Function] = &[
         changes: true,
     },
     Function {
+        path: "plugin.sound",
+        takes: &[field(
+            "files",
+            Kind::Files,
+            "WAV, OGG Vorbis, MP3 or FLAC files in the plugin's folder, 64 at most. Of several, one is picked each time.",
+            "插件文件夹里的 WAV、OGG Vorbis、MP3 或 FLAC 文件，最多 64 个。给几个时，每次随机挑一个。",
+        )],
+        gives: Gives::One(Kind::Object("sound"), text("", "")),
+        text: text(
+            "Reads sounds, so that they start without a delay. A file that is saved again is heard from the next `sound:play` on.",
+            "读入声音，这样播放时不用等。文件重新保存以后，下一次 `sound:play` 就用新的。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "sound:play",
+        takes: &[maybe(
+            "options",
+            Kind::Table,
+            "`at = { x, y, z }` for a place, or `body` with `bone`, a name or a number, for a bone that carries the sound along. With neither, it comes from everywhere. `volume` is 1 as in the file, and at most 10. `pitch` is 1 as in the file and 2 an octave higher and twice as fast; `{ 0.94, 1.06 }` picks a number in between. `loop = true` starts again at the end until it is stopped. Up to `near` metres it has its full volume, 2 if left out, and twice as far away half of it. From `far` metres on it cannot be heard, 80 if left out. The same `seed` picks the same file and pitch.",
+            "`at = { x, y, z }` 是一个位置；`body` 加 `bone`（名称或编号）让声音跟着一根骨头走。都不写时，声音来自四面八方。`volume` 是 1 时和文件里一样响，最大 10。`pitch` 是 1 时和文件里一样，2 高八度、快一倍；`{ 0.94, 1.06 }` 在两者之间挑一个。`loop = true` 放完再从头放，直到停下。`near` 米以内是全部音量，不写时是 2；远一倍就小一半。`far` 米以外听不到，不写时是 80。`seed` 相同，挑到的文件和音高就相同。",
+        )],
+        gives: Gives::One(Kind::Object("voice"), text("", "")),
+        text: text(
+            "Plays it once, or in a loop. It is heard with the picture that shows this step or frame.",
+            "放一遍，或循环播放。它和显示这一步、这一帧的画面同时响起。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "sound:remove",
+        takes: &[],
+        gives: Gives::Nothing,
+        text: text("Forgets the files. What plays goes on.", "不再需要这些文件。正在放的会放完。"),
+        changes: true,
+    },
+    Function {
+        path: "voice:set",
+        takes: &[field(
+            "options",
+            Kind::Table,
+            "`volume` and `pitch`, as in `sound:play`. What is left out stays as it is.",
+            "`volume` 和 `pitch`，和 `sound:play` 里一样。没写的不变。",
+        )],
+        gives: Gives::Nothing,
+        text: text(
+            "Changes a sound while it plays, evenly and without a click. Does nothing once it has ended, as do the next two.",
+            "改变正在放的声音，变化是平滑的，没有杂音。声音已经放完时什么都不做，下面两个也一样。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "voice:move",
+        takes: &PLACE,
+        gives: Gives::Nothing,
+        text: text("Moves it to a place. It then leaves its bone.", "移到一个位置，不再跟着骨头。"),
+        changes: true,
+    },
+    Function {
+        path: "voice:stop",
+        takes: &[maybe(
+            "seconds",
+            Kind::Number,
+            "How long it takes to fade out, 0.05 if left out.",
+            "用多久淡出，不写时是 0.05。",
+        )],
+        gives: Gives::Nothing,
+        text: text("Stops it.", "停下。"),
+        changes: true,
+    },
+    Function {
         path: "plugin.data",
         takes: &[],
         gives: Gives::One(
@@ -820,6 +893,10 @@ impl Function {
                 Kind::Model => check(
                     &format!("type({name}) ~= 'string' and type({name}) ~= 'table'"),
                     "the path of a model or a table",
+                ),
+                Kind::Files => check(
+                    &format!("type({name}) ~= 'string' and type({name}) ~= 'table'"),
+                    "the path of a file or a list of paths",
                 ),
                 Kind::Material | Kind::Out | Kind::Object(_) => {
                     unreachable!("{path}: {name} is of a kind that is only given")

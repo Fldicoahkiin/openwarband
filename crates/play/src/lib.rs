@@ -12,6 +12,7 @@ mod input;
 mod play;
 mod plugin;
 mod scene;
+mod sound;
 mod world;
 
 pub use body::{Body, Bone, Corner, Figure, NUMBERS, Part};
@@ -26,6 +27,7 @@ pub use plugin::{
     Status, Text, VALUES, Version, Wanted, reference,
 };
 pub use scene::{Ground, Hit, MaterialId, NoRoute, Route, Scene, ShapeId, Walk, Walker};
+pub use sound::{MOST_VOICES, Playing, SoundEvent, SoundId, VoiceId, Whence};
 pub use world::{BodyId, DrawingId, Model, ModelId, Owner, Posed, World};
 
 #[derive(Debug, thiserror::Error)]

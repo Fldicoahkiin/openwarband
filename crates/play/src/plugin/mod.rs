@@ -8,7 +8,7 @@ mod reference;
 mod registry;
 mod watchdog;
 
-pub use functions::{Line, Models, Skeleton};
+pub use functions::{Line, Models, Skeleton, SoundFiles};
 pub use manifest::{Choice, Manifest, Place, Said, Setting, Version, Wanted};
 pub use problem::Problem;
 pub use reference::{Language, reference};
@@ -50,6 +50,8 @@ pub struct Options {
     pub memory: usize,
     /// Reads the bones of model files. Without it, plugins can only pass tables.
     pub models: Option<Models>,
+    /// Reads sound files. Without it, plugins may ask for sounds, and nothing looks into the files.
+    pub sounds: Option<SoundFiles>,
 }
 
 impl Default for Options {
@@ -64,6 +66,7 @@ impl Default for Options {
             load_limit: Duration::from_secs(10),
             memory: 1 << 30,
             models: None,
+            sounds: None,
         }
     }
 }
@@ -192,6 +195,7 @@ impl Host {
         lua.set_memory_limit(options.memory).map_err(lua_error)?;
         let mut shared = Shared::default();
         shared.models = options.models.take();
+        shared.sounds = options.sounds.take();
         fill(&mut shared.world);
         let shared = Rc::new(RefCell::new(shared));
         let state = lua.exec_raw_lua(|raw| raw.state());

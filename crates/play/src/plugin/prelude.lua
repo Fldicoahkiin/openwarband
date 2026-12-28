@@ -644,6 +644,81 @@ work["shapes:triangles"] = function(instance, handle, at, count, options)
 	return raw.triangles(instance.owner, handle, at, count, tostring(blend), options.soft, options.reach)
 end
 
+-- Sounds -------------------------------------------------------------------------------------------------
+
+local kinds = {
+	number = function(v) return type(v) == "number" and v - v == 0, "a number" end,
+	size = function(v) return type(v) == "number" and v - v == 0 and v > 0, "a number above 0" end,
+	flag = function(v) return type(v) == "boolean", "true or false" end,
+	place = function(v)
+		local fine = type(v) == "table" and #v == 3
+		for i = 1, 3 do fine = fine and type(v[i]) == "number" and v[i] - v[i] == 0 end
+		return fine, "three numbers, x y z"
+	end,
+	range = function(v)
+		if type(v) == "table" then
+			return #v == 2 and type(v[1]) == "number" and type(v[2]) == "number" and v[1] > 0 and v[2] >= v[1] and v[2] - v[2] == 0, "a number above 0 or two of them, the smaller one first"
+		end
+		return type(v) == "number" and v - v == 0 and v > 0, "a number above 0 or two of them, the smaller one first"
+	end,
+	object = function(v) return handles[v] ~= nil, "a body of plugin.body that has not been removed" end,
+	bone = function(v) return type(v) == "string" or type(v) == "number", "the name or the number of a bone" end,
+}
+
+-- What is wrong with a table of options, or nil. A name that nobody knows is a mistake.
+local function bad_option(options, known)
+	for name, value in pairs(options) do
+		local kind = known[name]
+		if not kind then
+			local names = {}
+			for each in pairs(known) do names[#names + 1] = each end
+			sort(names)
+			return "options." .. tostring(name) .. " means nothing here; there are " .. concat(names, ", ")
+		end
+		local fine, wanted = kinds[kind](value)
+		if not fine then return "options." .. name .. " has to be " .. wanted .. ", not " .. shown(value) end
+	end
+end
+
+work["plugin.sound"] = function(instance, files)
+	local paths = {}
+	for i, path in ipairs(type(files) == "table" and files or { files }) do
+		if type(path) ~= "string" then return false, "files[" .. i .. "] has to be a path, not " .. shown(path) end
+		paths[i] = path_of(instance.folder, path)
+	end
+	return raw.sound(instance.owner, paths)
+end
+
+local how_to_play = { at = "place", body = "object", bone = "bone", volume = "number", pitch = "range", loop = "flag", near = "size", far = "size", seed = "number" }
+
+work["sound:play"] = function(instance, handle, options)
+	options = options or {}
+	local problem = bad_option(options, how_to_play)
+	if problem then return false, problem end
+	local body, bone = options.body, options.bone
+	if (body == nil) ~= (bone == nil) then return false, "options.body and options.bone go together" end
+	if body and options.at then return false, "options has a place and a bone; a sound comes from one of them" end
+	if body then
+		local index = type(bone) == "number" and body.names[bone] and bone or body.bones[bone]
+		if not index then return false, "options.bone: the body has no bone " .. shown(bone) end
+		bone = index
+	end
+	local pitch, volume = options.pitch or 1, options.volume or 1
+	local low, high = pitch, pitch
+	if type(pitch) == "table" then low, high = pitch[1], pitch[2] end
+	if volume < 0 or volume > 10 then return false, "options.volume is " .. volume .. "; it goes from 0 to 10" end
+	return raw.play(instance.owner, handle, options.at, body and handles[body], bone, volume, low, high, options.loop == true, options.near or 2, options.far or 80, options.seed)
+end
+
+local while_it_plays = { volume = "number", pitch = "size" }
+
+work["voice:set"] = function(_, handle, options)
+	local problem = bad_option(options, while_it_plays)
+	if problem then return false, problem end
+	if options.volume and (options.volume < 0 or options.volume > 10) then return false, "options.volume is " .. options.volume .. "; it goes from 0 to 10" end
+	return raw.change(handle, options.volume, options.pitch)
+end
+
 -- The camera ---------------------------------------------------------------------------------------------
 
 work["plugin.set_view"] = function(instance, view)
