@@ -120,7 +120,7 @@ Many MMD models may not be passed on or changed. The preview program shows what 
 
 An effect is a text file too, with several things on one timeline:
 
-- Particles, computed on the graphics card, that can collide with the ground
+- Particles with weight and drag that collide with the ground and walls. The same seed gives the same result, see [Effects](effects.md)
 - Trails that hang on bones, with adjustable shape, width and tearing
 - Marks on the ground and walls, such as cracks and blood
 - Lights, screen effects, camera shake, slow motion
