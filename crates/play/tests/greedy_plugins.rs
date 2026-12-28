@@ -4,7 +4,7 @@
 mod support;
 
 use std::time::{Duration, Instant};
-use support::{Folder, log, no_problems};
+use support::{Folder, log, no_problems, status};
 use wse3_play::{Host, Options, Play, Status};
 
 /// Paths that lead out of the folder of a plugin, in the notation of Lua.
@@ -112,38 +112,51 @@ fn long_lists_and_names_are_refused_before_they_are_copied() {
 
 #[test]
 fn manifests_with_long_lists_are_refused() {
-    let folder = Folder::new("long-manifests");
-    for (id, fields) in [
-        (
-            "modules",
-            r#"modules = (function() local l = {} for i = 1, 1001 do l[i] = "a" end return l end)()"#,
-        ),
-        (
-            "requires",
-            r#"requires = (function() local l = {} for i = 1, 1001 do l[i] = "a" .. i end return l end)()"#,
-        ),
-        (
-            "settings",
-            r#"settings = (function() local l = {} for i = 1, 1001 do l["a" .. i] = { default = 1 } end return l end)()"#,
-        ),
+    // A list of so many entries, which `i` counts.
+    let many = |count: u32, entry: &str| {
+        format!("(function() local l = {{}} for i = 1, {count} do {entry} end return l end)()")
+    };
+    let named = many(1001, "l[i] = 'a' .. i");
+    let cases = [
+        ("modules", format!("modules = {named}"), "1000"),
+        ("requires", format!("requires = {named}"), "1000"),
+        ("settings", format!("settings = {}", many(1001, "l['a' .. i] = { default = 1 }")), "1000"),
         (
             "choices",
-            r#"settings = { one = { choices = (function() local l = {} for i = 1, 1001 do l[i] = i end return l end)() } }"#,
+            format!("settings = {{ one = {{ choices = {} }} }}", many(101, "l[i] = i")),
+            "settings.one.choices has 101 entries; 100 are the most",
         ),
-        ("name", r#"after = { ("x"):rep(1000) }"#),
-        ("main", r#"main = "\\\\server\\share\\main.lua""#),
-    ] {
+        (
+            "choice",
+            "settings = { one = { choices = { ('x'):rep(1000) } } }".to_owned(),
+            "settings.one.choices has 1000 bytes; 200 are the most",
+        ),
+        (
+            "together",
+            format!("settings = {}", many(900, "l['a' .. i] = { choices = { 1, 2, 3, 4, 5 } }")),
+            "all lists together may have 5000 entries",
+        ),
+        (
+            "texts",
+            format!("settings = {}", many(100, "l['a' .. i] = { default = ('x'):rep(9000) }")),
+            "all texts 500000 bytes",
+        ),
+        (
+            "name",
+            "after = { ('x'):rep(1000) }".to_owned(),
+            "after has 1000 bytes; 200 are the most",
+        ),
+        ("main", r"main = '\\\\server\\share\\main.lua'".to_owned(), "outside the folder"),
+    ];
+    let folder = Folder::new("long-manifests");
+    for (id, fields, _) in &cases {
         folder.write(&format!("{id}/plugin.lua"), &format!("return {{ {fields} }}"));
         folder.write(&format!("{id}/main.lua"), "");
     }
     let play = folder.play();
-    for plugin in play.plugins.plugins() {
-        let Status::Refused(problem) = plugin.status else { panic!("{} is loaded", plugin.id) };
+    for (id, _, wanted) in cases {
+        let Status::Refused(problem) = status(&play.plugins, id) else { panic!("{id} is loaded") };
         let text = problem.to_string();
-        assert!(
-            text.contains("1000") || text.contains("200") || text.contains("outside"),
-            "{text}"
-        );
+        assert!(text.contains(wanted), "{id}: {text}");
     }
-    assert_eq!(play.plugins.plugins().count(), 6);
 }

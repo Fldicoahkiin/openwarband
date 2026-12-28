@@ -4,6 +4,7 @@
 //! So everything here looks at how many there are and how long they are before it copies any of them.
 
 use mlua::{LuaString, Table, Value};
+use std::cell::Cell;
 
 /// A text of at most so many bytes. `what` names it. The error is a sentence.
 pub fn text(value: &LuaString, what: &str, longest: usize) -> Result<String, String> {
@@ -48,4 +49,47 @@ pub fn list(list: &Table, what: &str, most: usize, longest: usize) -> Result<Vec
         }
     }
     (1..=count).map(|i| text(&entry(i)?, what, longest)).collect()
+}
+
+/// What all texts and lists of one manifest may take together. Each has a limit of its own too, but
+/// many of them may still be a lot.
+pub struct Allowance {
+    entries: Cell<usize>,
+    bytes: Cell<usize>,
+    /// For the message.
+    most: [usize; 2],
+}
+
+impl Allowance {
+    pub fn new(entries: usize, bytes: usize) -> Self {
+        Self { entries: entries.into(), bytes: bytes.into(), most: [entries, bytes] }
+    }
+
+    /// Has to be called before anything is copied. The error is a sentence that names what was too
+    /// much.
+    pub fn take(&self, what: &str, entries: usize, bytes: usize) -> Result<(), String> {
+        let left = self.entries.get().checked_sub(entries).zip(self.bytes.get().checked_sub(bytes));
+        let Some((entries, bytes)) = left else {
+            let [entries, bytes] = self.most;
+            return Err(format!(
+                "{what} is too much: all lists together may have {entries} entries, and all texts \
+                 {bytes} bytes"
+            ));
+        };
+        self.entries.set(entries);
+        self.bytes.set(bytes);
+        Ok(())
+    }
+
+    pub fn text(&self, value: &LuaString, what: &str, longest: usize) -> Result<String, String> {
+        self.take(what, 0, value.as_bytes().len().min(longest))?;
+        text(value, what, longest)
+    }
+
+    /// The entries of a list, without what they hold.
+    pub fn values(&self, list: &Table, what: &str, most: usize) -> Result<Vec<Value>, String> {
+        let count = count(list, what, most)?;
+        self.take(what, count, 0)?;
+        Ok((1..=count).filter_map(|i| list.raw_get(i).ok()).collect())
+    }
 }

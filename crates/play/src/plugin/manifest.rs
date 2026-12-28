@@ -1,6 +1,6 @@
 //! `plugin.lua` and `plugins.txt`: what a plugin says about itself, and the order of all of them.
 
-use super::texts;
+use super::texts::Allowance;
 use mlua::{LuaString, Table, Value};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -9,10 +9,15 @@ use std::{
     fmt,
 };
 
-/// Entries of a list in a manifest, bytes of a name and of any other text.
+/// Entries of a list in a manifest, and choices of a setting.
 const MOST_ENTRIES: usize = 1000;
+const MOST_CHOICES: usize = 100;
+/// Bytes of a name or a choice, and of any other text.
 const LONGEST_NAME: usize = 200;
 const LONGEST_TEXT: usize = 10_000;
+/// Entries and bytes of a whole manifest.
+const ALL_ENTRIES: usize = 5000;
+const ALL_BYTES: usize = 500_000;
 
 /// Numbers with dots. What is left out is 0.
 #[derive(Clone, Debug)]
@@ -101,18 +106,28 @@ impl Said {
         Self { zh: en.clone(), en }
     }
 
-    fn read(value: Value) -> Option<Self> {
-        match value {
+    /// Nothing if it is no text. The error is that there is too much of it.
+    fn read(
+        value: Value,
+        what: &str,
+        longest: usize,
+        allowance: &Allowance,
+    ) -> Result<Option<Self>, String> {
+        let text = |value: &LuaString| allowance.text(value, what, longest);
+        Ok(match value {
             Value::Table(table) => {
-                let get = |key: &str| table.raw_get::<Option<String>>(key).ok().flatten();
-                let (en, zh) = (get("en"), get("zh"));
-                let any = en.clone().or_else(|| zh.clone())?;
-                Some(Self { en: en.unwrap_or_else(|| any.clone()), zh: zh.unwrap_or(any) })
+                let get = |key: &str| {
+                    let value = table.raw_get::<Option<LuaString>>(key).ok().flatten();
+                    value.as_ref().map(text).transpose()
+                };
+                let (en, zh) = (get("en")?, get("zh")?);
+                let any = en.clone().or_else(|| zh.clone());
+                any.map(|any| Self { en: en.unwrap_or_else(|| any.clone()), zh: zh.unwrap_or(any) })
             }
-            Value::String(text) => Some(Self::plain(texts::start(&text, LONGEST_TEXT))),
-            Value::Integer(_) | Value::Number(_) => Some(Self::plain(value.to_string().ok()?)),
+            Value::String(value) => Some(Self::plain(text(&value)?)),
+            Value::Integer(_) | Value::Number(_) => value.to_string().ok().map(Self::plain),
             _ => None,
-        }
+        })
     }
 }
 
@@ -126,14 +141,20 @@ pub enum Choice {
 }
 
 impl Choice {
-    fn read(value: &Value) -> Option<Self> {
-        match value {
+    /// Nothing if it is none. The error is that there is too much of it.
+    fn read(
+        value: &Value,
+        what: &str,
+        longest: usize,
+        allowance: &Allowance,
+    ) -> Result<Option<Self>, String> {
+        Ok(match value {
             Value::Boolean(v) => Some(Self::Flag(*v)),
             Value::Integer(v) => Some(Self::Number(*v as f64)),
             Value::Number(v) if v.is_finite() => Some(Self::Number(*v)),
-            Value::String(v) => Some(Self::Text(texts::start(v, LONGEST_TEXT))),
+            Value::String(v) => Some(Self::Text(allowance.text(v, what, longest)?)),
             _ => None,
-        }
+        })
     }
 }
 
@@ -208,11 +229,17 @@ pub struct Manifest {
     pub vital: bool,
 }
 
-fn names(table: &Table, key: &str) -> Result<Vec<String>, String> {
+fn names(table: &Table, key: &str, allowance: &Allowance) -> Result<Vec<String>, String> {
+    let name = |value: &Value| match value {
+        Value::String(name) => allowance.text(name, key, LONGEST_NAME),
+        _ => Err(format!("{key} has to be a list of names")),
+    };
     match table.raw_get::<Value>(key) {
         Ok(Value::Nil) => Ok(vec![]),
-        Ok(Value::String(one)) => Ok(vec![texts::text(&one, key, LONGEST_NAME)?]),
-        Ok(Value::Table(list)) => texts::list(&list, key, MOST_ENTRIES, LONGEST_NAME),
+        Ok(one @ Value::String(_)) => Ok(vec![name(&one)?]),
+        Ok(Value::Table(list)) => {
+            allowance.values(&list, key, MOST_ENTRIES)?.iter().map(name).collect()
+        }
         _ => Err(format!("{key} has to be a list of names")),
     }
 }
@@ -235,9 +262,10 @@ impl Manifest {
 
     pub fn read(id: &str, table: &Table) -> Result<Self, String> {
         let mut manifest = Self::bare(id);
+        let allowance = Allowance::new(ALL_ENTRIES, ALL_BYTES);
         let text = |key: &str| match table.raw_get::<Value>(key) {
             Ok(Value::Nil) => Ok(None),
-            Ok(Value::String(v)) => texts::text(&v, key, LONGEST_TEXT).map(Some),
+            Ok(Value::String(v)) => allowance.text(&v, key, LONGEST_TEXT).map(Some),
             Ok(v @ (Value::Integer(_) | Value::Number(_))) => Ok(v.to_string().ok()),
             _ => Err(format!("{key} has to be a text")),
         };
@@ -248,9 +276,12 @@ impl Manifest {
                 "id is {own:?}, but the folder is named {id:?}; use the same name"
             ));
         }
-        let said = |key: &str| table.raw_get::<Value>(key).ok().and_then(Said::read);
-        manifest.name = said("name").unwrap_or(manifest.name);
-        manifest.description = said("description").unwrap_or_default();
+        let said = |key: &str| {
+            let value = table.raw_get(key).unwrap_or(Value::Nil);
+            Said::read(value, key, LONGEST_TEXT, &allowance)
+        };
+        manifest.name = said("name")?.unwrap_or(manifest.name);
+        manifest.description = said("description")?.unwrap_or_default();
         if let Some(version) = text("version")? {
             manifest.version = Some(Version::parse(&version).ok_or_else(|| {
                 format!("version {version:?} has to be numbers with dots, such as \"1.2\"")
@@ -258,17 +289,18 @@ impl Manifest {
         }
         manifest.wse2 = text("wse2")?.map(|v| wanted(&v, "wse2")).transpose()?;
         manifest.wse3 = text("wse3")?.map(|v| wanted(&v, "wse3")).transpose()?;
-        manifest.modules = names(table, "modules")?;
-        manifest.conflicts = names(table, "conflicts")?;
-        manifest.before = names(table, "before")?;
-        manifest.after = names(table, "after")?;
+        manifest.modules = names(table, "modules", &allowance)?;
+        manifest.conflicts = names(table, "conflicts", &allowance)?;
+        manifest.before = names(table, "before", &allowance)?;
+        manifest.after = names(table, "after", &allowance)?;
         if let Ok(Value::Table(requires)) = table.raw_get::<Value>("requires") {
             for pair in requires.pairs::<Value, LuaString>() {
                 let (key, value) = pair.map_err(|_| "requires has to list plugins".to_owned())?;
-                let value = texts::text(&value, "requires", LONGEST_NAME)?;
+                allowance.take("requires", 1, 0)?;
+                let value = allowance.text(&value, "requires", LONGEST_NAME)?;
                 manifest.requires.push(match key {
                     Value::String(id) => {
-                        let id = texts::text(&id, "requires", LONGEST_NAME)?;
+                        let id = allowance.text(&id, "requires", LONGEST_NAME)?;
                         (id, wanted(&value, "requires")?)
                     }
                     _ => (value, Wanted::default()),
@@ -287,8 +319,9 @@ impl Manifest {
                 let (key, about) = pair.map_err(|_| {
                     "settings: each has a name and a table with a default".to_owned()
                 })?;
-                let key = texts::text(&key, "the name of a setting", LONGEST_NAME)?;
-                manifest.settings.push(setting(key, &about)?);
+                allowance.take("settings", 1, 0)?;
+                let key = allowance.text(&key, "the name of a setting", LONGEST_NAME)?;
+                manifest.settings.push(setting(key, &about, &allowance)?);
                 if manifest.settings.len() > MOST_ENTRIES {
                     return Err(format!("settings has more than {MOST_ENTRIES} entries"));
                 }
@@ -301,33 +334,31 @@ impl Manifest {
     }
 }
 
-fn setting(key: String, about: &Table) -> Result<Setting, String> {
+fn setting(key: String, about: &Table, allowance: &Allowance) -> Result<Setting, String> {
     let number = |name: &str| about.raw_get::<Option<f64>>(name).ok().flatten();
-    let list = |name: &str| -> Result<Vec<Value>, String> {
-        let Ok(Some(table)) = about.raw_get::<Option<Table>>(name) else { return Ok(vec![]) };
-        let count = texts::count(&table, &format!("settings.{key}.{name}"), MOST_ENTRIES)?;
-        Ok((1..=count).filter_map(|i| table.raw_get(i).ok()).collect())
+    let value = |name: &str| about.raw_get(name).unwrap_or(Value::Nil);
+    let of = |name: &str| format!("settings.{key}.{name}");
+    let list = |name: &str| match value(name) {
+        Value::Table(list) => allowance.values(&list, &of(name), MOST_CHOICES),
+        _ => Ok(vec![]),
     };
-    let default = about.raw_get::<Value>("default").ok().and_then(|v| Choice::read(&v));
-    let labels = list("labels")?;
-    let choices: Vec<(Choice, Said)> = list("choices")?
-        .iter()
-        .enumerate()
-        .filter_map(|(i, value)| {
-            let choice = Choice::read(value)?;
-            let label = labels.get(i).or(Some(value)).cloned().and_then(Said::read);
-            Some((choice, label.unwrap_or_default()))
-        })
-        .collect();
+    let default = Choice::read(&value("default"), &of("default"), LONGEST_TEXT, allowance)?;
+    let (labels, values) = (list("labels")?, list("choices")?);
+    let mut choices = vec![];
+    for (i, value) in values.iter().enumerate() {
+        let Some(choice) = Choice::read(value, &of("choices"), LONGEST_NAME, allowance)? else {
+            continue;
+        };
+        let label = labels.get(i).unwrap_or(value).clone();
+        let label = Said::read(label, &of("labels"), LONGEST_NAME, allowance)?;
+        choices.push((choice, label.unwrap_or_default()));
+    }
+    let name = Said::read(value("name"), &of("name"), LONGEST_NAME, allowance)?;
     let default = default
         .or_else(|| choices.first().map(|(choice, _)| choice.clone()))
         .ok_or_else(|| format!("settings.{key} needs a default: a number, a text or true/false"))?;
     Ok(Setting {
-        name: about
-            .raw_get::<Value>("name")
-            .ok()
-            .and_then(Said::read)
-            .unwrap_or_else(|| Said::plain(&key)),
+        name: name.unwrap_or_else(|| Said::plain(&key)),
         order: number("order").unwrap_or(f64::MAX),
         default,
         min: number("min"),
