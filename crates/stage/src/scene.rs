@@ -276,12 +276,19 @@ impl Effects {
     };
 }
 
+impl View {
+    /// The camera for a picture of this size.
+    pub fn seen_at(&self, size: [u32; 2]) -> Camera {
+        let [width, height] = size.map(|edge| edge as f32);
+        let (eye, target) = (Vec3::from(self.eye), Vec3::from(self.target));
+        let fov = self.fov.to_radians();
+        Camera::look_at(eye, target, fov, width / height, self.near, self.far)
+    }
+}
+
 impl Scene {
     pub fn camera(&self) -> Camera {
-        let [width, height] = self.size.map(|edge| edge as f32);
-        let View { eye, target, fov, near, far } = self.camera;
-        let (eye, target) = (Vec3::from(eye), Vec3::from(target));
-        Camera::look_at(eye, target, fov.to_radians(), width / height, near, far)
+        self.camera.seen_at(self.size)
     }
 
     pub fn lights(&self) -> Vec<render::Light> {

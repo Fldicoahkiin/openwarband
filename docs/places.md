@@ -6,7 +6,8 @@ A scene of Warband is a list of names and numbers. This page says how it becomes
 files hold, what they leave open and what fills the gap, how it is loaded, and how far the result is
 from the original.
 
-Files are read in `wse3-assets`. Everything else here lives in the `wse3` crate. The renderer library
+Files are read in `wse3-assets`. Everything else here lives in
+`wse3-stage`, which the command line `wse3` and the window `wse3-window` share. The renderer library
 gets meshes, textures, lights and draws, and never learns that there is a game.
 
 - [Draw a place](#draw-a-place)

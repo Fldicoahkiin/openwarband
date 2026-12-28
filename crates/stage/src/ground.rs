@@ -97,6 +97,19 @@ impl Heights {
         self.heights[y.min(self.rows - 1) * self.columns + x.min(self.columns - 1)]
     }
 
+    /// The two triangles of a square, folded as it is.
+    pub fn square(&self, x: usize, y: usize) -> [[Vec3; 3]; 2] {
+        let corner = |x: usize, y: usize| {
+            Vec3::new(x as f32 * self.cell, y as f32 * self.cell, self.corner(x, y))
+        };
+        let (a, b) = (corner(x, y), corner(x + 1, y));
+        let (c, d) = (corner(x + 1, y + 1), corner(x, y + 1));
+        match self.folds[y * (self.columns - 1) + x] {
+            0 => [[a, b, d], [b, c, d]],
+            _ => [[a, b, c], [a, c, d]],
+        }
+    }
+
     /// Height at a place. Beyond the edge it is that of the edge.
     pub fn at(&self, place: Vec2) -> f32 {
         let at = (place / self.cell).max(Vec2::ZERO);

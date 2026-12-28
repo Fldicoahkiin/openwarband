@@ -83,7 +83,7 @@ pub fn towards_sun(sky: &Sky) -> Vec3 {
     flat.extend(altitude.sin())
 }
 
-fn placement(object: &Object) -> Affine3A {
+pub(crate) fn placement(object: &Object) -> Affine3A {
     let [right, front, up] = object.axes.map(Vec3::from);
     let [x, y, z] = object.scale;
     let axes = Mat3::from_cols(right * x, front * y, up * z);

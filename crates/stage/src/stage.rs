@@ -12,8 +12,8 @@ use glam::{Affine3A, Quat, Vec3};
 use std::{collections::HashMap, num::NonZero, sync::Arc, time::Duration};
 use wse3_assets::{Clip, Library, Outfit, Part, Skeleton};
 use wse3_render::{
-    Affine, Draw, Frame, JointRange, Light, MaterialId, MeshId, PixelFormat, Previous, Renderer,
-    Report, SkyMap, TargetId, TextureSource, TextureUse,
+    Affine, Camera, Draw, Frame, JointRange, Light, MaterialId, MeshId, PixelFormat, Previous,
+    Renderer, Report, SkyMap, TargetId, TextureSource, TextureUse,
 };
 
 /// Clips by name, for everyone who plays the same.
@@ -166,9 +166,9 @@ pub struct Content<'a> {
 pub struct Moment {
     pub draws: Vec<Draw>,
     pub joints: Vec<Affine>,
-    /// Where the same draws and joints were in the frame before.
-    transforms_before: Vec<Affine>,
-    joints_before: Vec<Affine>,
+    /// Where the same draws and joints were in the frame before, if there was one.
+    pub transforms_before: Vec<Affine>,
+    pub joints_before: Vec<Affine>,
 }
 
 impl Moment {
@@ -191,10 +191,8 @@ pub struct Eye {
 }
 
 impl Eye {
-    pub fn new(scene: &Scene) -> Self {
-        let camera = scene.camera();
-        let scale = camera.near / camera.top_edge;
-        Self { position: camera.position.into(), scale, detail: scene.detail }
+    pub fn new(camera: &Camera, detail: f32) -> Self {
+        Self { position: camera.position.into(), scale: camera.near / camera.top_edge, detail }
     }
 }
 
@@ -396,14 +394,16 @@ fn level<'l, T>(
 
 /// A scene on a renderer, ready to draw at any time.
 pub struct Stage<'a> {
-    scene: &'a Scene,
+    pub scene: Scene,
     content: Content<'a>,
     loaded: Loaded,
     sky_map: Option<SkyMap>,
+    /// Those of the scene and of the things in it.
+    lights: Vec<Light>,
 }
 
 impl<'a> Stage<'a> {
-    pub fn new(renderer: &mut Renderer, library: &'a Library, scene: &'a Scene) -> Result<Self> {
+    pub fn new(renderer: &mut Renderer, library: &'a Library, scene: &Scene) -> Result<Self> {
         Self::spread(renderer, library, scene, Pace { per_frame: Duration::MAX }, |_| Ok(()))
     }
 
@@ -411,7 +411,7 @@ impl<'a> Stage<'a> {
     pub fn spread(
         renderer: &mut Renderer,
         library: &'a Library,
-        scene: &'a Scene,
+        scene: &Scene,
         pace: Pace,
         frame: impl FnMut(&mut Renderer) -> Result<()>,
     ) -> Result<Self> {
@@ -435,7 +435,9 @@ impl<'a> Stage<'a> {
                 })
             }
         };
-        Ok(Self { scene, content, loaded, sky_map })
+        let mut lights = scene.lights();
+        lights.extend(&content.lights);
+        Ok(Self { scene: scene.clone(), content, loaded, sky_map, lights })
     }
 
     pub fn content(&self) -> &Content<'a> {
@@ -455,7 +457,52 @@ impl<'a> Stage<'a> {
         Ok(())
     }
 
-    /// Draws one frame. `before` is the time of the frame before it, if there was one.
+    /// What there is to draw, for a camera. `before` is the time of the frame before this one, if
+    /// there was one.
+    pub fn moment(&self, camera: &Camera, time: f32, before: Option<f32>) -> Moment {
+        let view = Some((Eye::new(camera, self.scene.detail), &self.loaded.spheres[..]));
+        let mut moment = self.content.moment(time, before, view);
+        for draw in &mut moment.draws {
+            draw.mesh = self.loaded.meshes[draw.mesh.0 as usize];
+            draw.material = self.loaded.materials[draw.material.0 as usize];
+        }
+        moment
+    }
+
+    /// The frame that shows a moment in the light of the scene. The moment may have got more to draw
+    /// since the scene gave it.
+    pub fn frame<'f>(
+        &'f self,
+        camera: Camera,
+        moment: &'f Moment,
+        index: u32,
+        time: f32,
+        before: Option<f32>,
+    ) -> Frame<'f> {
+        let scene = &self.scene;
+        let previous =
+            Previous { transforms: &moment.transforms_before, joints: &moment.joints_before };
+        Frame {
+            lights: &self.lights,
+            sky: scene.sky,
+            ground: scene.ground,
+            sky_map: self.sky_map,
+            fog: scene.fog(),
+            background: scene.background,
+            time,
+            index,
+            effects: scene.effects(),
+            output: scene.output(),
+            joints: &moment.joints,
+            draws: &moment.draws,
+            order: scene.order(),
+            previous: before.map(|_| previous),
+            occlusion_culling: scene.occlusion_culling,
+            ..Frame::new(camera)
+        }
+    }
+
+    /// Draws one frame as the scene's own camera sees it.
     pub fn render(
         &self,
         renderer: &mut Renderer,
@@ -464,37 +511,8 @@ impl<'a> Stage<'a> {
         time: f32,
         before: Option<f32>,
     ) -> Result<Report> {
-        let scene = self.scene;
-        let view = Some((Eye::new(scene), &self.loaded.spheres[..]));
-        let mut now = self.content.moment(time, before, view);
-        for draw in &mut now.draws {
-            draw.mesh = self.loaded.meshes[draw.mesh.0 as usize];
-            draw.material = self.loaded.materials[draw.material.0 as usize];
-        }
-        let previous = before
-            .map(|_| Previous { transforms: &now.transforms_before, joints: &now.joints_before });
-        let mut lights = scene.lights();
-        lights.extend(&self.content.lights);
-        Ok(renderer.render(
-            target,
-            &Frame {
-                lights: &lights,
-                sky: scene.sky,
-                ground: scene.ground,
-                sky_map: self.sky_map,
-                fog: scene.fog(),
-                background: scene.background,
-                time,
-                index,
-                effects: scene.effects(),
-                output: scene.output(),
-                joints: &now.joints,
-                draws: &now.draws,
-                order: scene.order(),
-                previous,
-                occlusion_culling: scene.occlusion_culling,
-                ..Frame::new(scene.camera())
-            },
-        )?)
+        let camera = self.scene.camera();
+        let moment = self.moment(&camera, time, before);
+        Ok(renderer.render(target, &self.frame(camera, &moment, index, time, before))?)
     }
 }

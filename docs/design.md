@@ -11,7 +11,8 @@ thread, so it works the same inside a standalone program and inside another prog
 | `wse3-render` | The library: device layer, resources, frame. Knows nothing about Warband |
 | `wse3-capi` | The library for C: `wse3_c.dll` and [`wse3.h`](../crates/capi/include/wse3.h) |
 | `wse3-assets` | Warband files: BRF archives, skeletons, actions, scenes and the tables behind them |
-| `wse3` | [Places](places.md) and people of the game, and a headless command line that takes JSON, writes PNG and answers in JSON |
+| `wse3-stage` | [Places](places.md) and people of the game on the renderer: the ground, props, plants, lights, sky, and what stops people |
+| `wse3` | A headless command line that takes JSON, writes PNG and answers in JSON |
 | `wse3-play` | Steps, input, questions to the ground and walls, and [plugins in Lua](script.md). Draws nothing |
 | `wse3-window` | A window that runs plugins and shows what they do |
 | `wse3-luajit` | Builds LuaJIT so that a script without end can be stopped |

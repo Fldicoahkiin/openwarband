@@ -1,11 +1,6 @@
 //! Loads the places of a module one after the other on one device, and says what they lack.
 
-use crate::{
-    day,
-    picture::Picture,
-    scene::{Place, Scene, View},
-    stage::Stage,
-};
+use crate::{day, picture::Picture, scene::Place, stage::Stage};
 use anyhow::{Context, Result};
 use serde::Serialize;
 use std::{
@@ -62,17 +57,9 @@ fn milliseconds(start: Instant) -> f64 {
 }
 
 fn stop(renderer: &mut Renderer, library: &Library, plan: &Plan, name: &str) -> Result<Stop> {
-    let mut scene = Scene {
-        size: plan.size,
-        place: Some(Place {
-            scene: name.into(),
-            grounds: plan.grounds.clone(),
-            ..Default::default()
-        }),
-        camera: View { fov: 60.0, far: 3000.0, near: 0.1, ..Default::default() },
-        ..Default::default()
-    };
-    day::light(&mut scene, library)?;
+    let grounds = plan.grounds.clone();
+    let place = Place { scene: name.into(), grounds, ..Default::default() };
+    let mut scene = day::visit(library, place, plan.size)?;
     // Some places have no entry point, and some no file at all.
     let first = library.scene_file(name).ok().and_then(|file| {
         let entries = file.objects.iter().filter(|o| o.kind == wse3_assets::ObjectKind::Entry);

@@ -14,7 +14,7 @@ use wse3::{
     day,
     picture::Picture,
     resources::Pace,
-    scene::{Army, Place, Scene, View},
+    scene::{Army, Place, Scene},
     stage::{Clips, Figure, Stage},
     tour::{self, Plan},
 };
@@ -379,19 +379,15 @@ fn run(command: Command) -> Result<Value> {
             let start = Instant::now();
             let library = Library::open(&drawing.device.game, &module)?;
             let loading = milliseconds(start);
-            let mut scene = Scene {
-                module,
-                size,
-                place: Some(Place { scene: name, grounds, hour, grass, ..Default::default() }),
-                army: (soldiers > 0).then(|| Army {
-                    soldiers,
-                    position: soldiers_at,
-                    ..Default::default()
-                }),
-                camera: View { fov, far: 3000.0, near: 0.1, ..Default::default() },
+            let place = Place { scene: name, grounds, hour, grass, ..Default::default() };
+            let mut scene = day::visit(&library, place, size)?;
+            scene.module = module;
+            scene.camera.fov = fov;
+            scene.army = (soldiers > 0).then(|| Army {
+                soldiers,
+                position: soldiers_at,
                 ..Default::default()
-            };
-            day::light(&mut scene, &library)?;
+            });
             if let Some(path) = with {
                 let text = std::fs::read_to_string(&path);
                 let text = text.with_context(|| path.display().to_string())?;

@@ -2,7 +2,7 @@
 
 use crate::{
     place::{sky, towards_sun},
-    scene::{LightSource, Scene, SkyMap, ToneCurve, View},
+    scene::{LightSource, Place, Scene, SkyMap, ToneCurve, View},
 };
 use anyhow::{Context, Result};
 use glam::Vec3;
@@ -17,6 +17,19 @@ const EXPOSURE: f32 = 1.6;
 const SUN: f32 = 0.55;
 const AMBIENT: [f32; 3] = [1.05, 0.95, 0.72];
 const SKY: [f32; 3] = [5.5, 4.5, 6.3];
+
+/// A place in the light of its hour, with a camera that sees near and far enough for it. The camera
+/// still has to be put somewhere: see [`stand`] and [`View::look`].
+pub fn visit(library: &Library, place: Place, size: [u32; 2]) -> Result<Scene> {
+    let mut scene = Scene {
+        size,
+        place: Some(place),
+        camera: View { fov: 60.0, far: 3000.0, near: 0.1, ..Default::default() },
+        ..Default::default()
+    };
+    light(&mut scene, library)?;
+    Ok(scene)
+}
 
 /// Sets sun, sky, ambient light and fog to those of the scene's place and hour.
 ///

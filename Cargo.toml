@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/assets", "crates/capi", "crates/cli", "crates/luajit", "crates/model", "crates/play", "crates/render", "crates/table", "crates/window"]
+members = ["crates/assets", "crates/capi", "crates/cli", "crates/luajit", "crates/model", "crates/play", "crates/render", "crates/stage", "crates/table", "crates/window"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,7 @@ wse3-assets = { path = "crates/assets" }
 wse3-luajit = { path = "crates/luajit" }
 wse3-play = { path = "crates/play" }
 wse3-render = { path = "crates/render" }
+wse3-stage = { path = "crates/stage" }
 bytemuck = { version = "1.24", features = ["derive"] }
 glam = { version = "0.34", features = ["bytemuck"] }
 thiserror = "2"

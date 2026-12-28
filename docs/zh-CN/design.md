@@ -9,7 +9,8 @@
 | `wse3-render` | 渲染库：设备层、资源、每帧步骤。不知道战团的存在 |
 | `wse3-capi` | 给 C 用的库：`wse3_c.dll` 和 [`wse3.h`](../../crates/capi/include/wse3.h) |
 | `wse3-assets` | 战团的文件：BRF 资源包、骨架、动作、场景，以及它们用到的各张表 |
-| `wse3` | 游戏里的[场景](places.md)和人物，以及无窗口命令行：输入 JSON，写出 PNG，用 JSON 回答 |
+| `wse3-stage` | 把游戏里的[场景](places.md)和人物交给渲染库：地面、物件、植物、灯、天空，以及挡路的形状 |
+| `wse3` | 无窗口命令行：输入 JSON，写出 PNG，用 JSON 回答 |
 | `wse3-play` | 步骤、输入、问地面和墙、[Lua 插件](script.md)。不画任何东西 |
 | `wse3-window` | 一个窗口，运行插件并显示它们做的事 |
 | `wse3-luajit` | 编译 LuaJIT，让停不下来的脚本能被停住 |

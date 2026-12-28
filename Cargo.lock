@@ -3182,6 +3182,7 @@ dependencies = [
  "serde_json",
  "wse3-assets",
  "wse3-render",
+ "wse3-stage",
 ]
 
 [[package]]
@@ -3261,6 +3262,18 @@ dependencies = [
  "raw-window-handle",
  "thiserror 2.0.27",
  "windows 0.101.0",
+]
+
+[[package]]
+name = "wse3-stage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.34.4",
+ "serde",
+ "serde_json",
+ "wse3-assets",
+ "wse3-render",
 ]
 
 [[package]]
