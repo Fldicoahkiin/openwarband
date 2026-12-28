@@ -192,6 +192,17 @@ fn codebooks_that_unpack_to_gigabytes_are_refused() {
     let numbers = [(1, 4), (0, 32), (0, 32), (0, 4), (0, 1), (0, 2)];
     let ordered = [&start(16)[..], &[(1, 1), (16, 5), (entries, 18)], &numbers].concat();
     refused("256 codebooks with vectors", &ogg(vorbis(1, 256, &ordered), 1, 0));
+    // No codes of 1 to 272 bits, and then all of them. The decoder would take that for 17.
+    let mut round = [&start(1)[..], &[(1, 1), (0, 5)]].concat();
+    round.extend([(0, 18)].repeat(272));
+    round.extend([(entries, 18), (0, 4)]);
+    let answer = read("lengths that go round", &ogg(vorbis(1, 256, &round), 1, 0));
+    assert!(matches!(answer, Err(Error::Damaged { .. })), "{answer:?}");
+    // The first one is wrong in another way, and the large ones come after it.
+    let mut wrong = vorbis(1, 200, &ordered);
+    wrong[2][8] ^= 1;
+    let answer = read("large codebooks behind a wrong one", &ogg(wrong, 1, 0));
+    assert!(matches!(answer, Err(Error::Damaged { .. })), "{answer:?}");
     // Codes of eight bits need no more than one table, so more of these fit.
     let short = [(0x56_4342, 24), (8, 16), (256, 24), (1, 1), (7, 5), (256, 9)];
     let short = [&short[..], &numbers].concat();

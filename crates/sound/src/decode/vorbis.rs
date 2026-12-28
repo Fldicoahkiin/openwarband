@@ -6,14 +6,16 @@
 //! 17 bits can have one to themselves: 131,072 of them take 134 MB. And there may be 256 codebooks.
 //!
 //! The layout is that of section 3.2.1 of the
-//! [Vorbis I specification](https://xiph.org/vorbis/doc/Vorbis_I_spec.html).
+//! [Vorbis I specification](https://xiph.org/vorbis/doc/Vorbis_I_spec.html). Whatever is not as it says
+//! there is refused here. To leave that to the decoder would mean to trust that it stops at the same
+//! place, and what it reads after that nobody would have counted.
 
 use super::Budget;
-use crate::Result;
+use crate::{Error, Result};
 
-/// The first header, then the kind of the last one and its name.
-const BEFORE: usize = 30 + 7;
-/// Codebooks beyond this are refused by the decoder.
+/// Where the last header begins, behind the first.
+const LAST: usize = 30;
+/// No codebook of a real file has more than this, and the decoder takes no more either.
 const MOST_ENTRIES: u32 = 128 * 1024;
 const MOST_DIMENSIONS: u32 = 32;
 /// Lists grow by doubling, and while one moves there are the old and the new one.
@@ -25,10 +27,12 @@ const WIDE: usize = 8;
 /// Bytes for a table: eight for each of its places, and what it is made from.
 const TABLE: u64 = (8 << WIDE) * GROWTH + 512;
 
-/// Moments in the longest packet, by the first header.
-pub fn longest(headers: &[u8]) -> u64 {
-    // The upper half of this byte is the power of two. The decoder refuses more than 13.
-    1 << (headers.get(28).copied().unwrap_or_default() >> 4).min(13)
+/// Moments in the longest packet, by the first header. Nothing if this is no such header.
+fn longest(headers: &[u8]) -> Option<u64> {
+    let sizes = *headers.strip_prefix(b"\x01vorbis")?.get(21)?;
+    // Powers of two for the short packets and for the long ones.
+    let (short, long) = (sizes & 15, sizes >> 4);
+    (6 <= short && short <= long && long <= 13).then_some(1 << long)
 }
 
 /// The most tables that codes of these lengths can need. `lengths` has how many there are of each.
@@ -67,8 +71,9 @@ impl Bits<'_> {
     }
 }
 
-/// The largest number that is at most `entries` when taken to the power of `dimensions`.
-fn root(entries: u32, dimensions: u32) -> u32 {
+/// The largest number that is at most `entries` when taken to the power of `dimensions`. Decoders work
+/// it out with a root, which may come out as one less. What they read then is not what the file means.
+fn root(entries: u32, dimensions: u32) -> Option<u32> {
     let fits = |n: u32| n.checked_pow(dimensions).is_some_and(|power| power <= entries);
     let mut root = f64::from(entries).powf(1.0 / f64::from(dimensions)) as u32;
     while fits(root + 1) {
@@ -77,11 +82,12 @@ fn root(entries: u32, dimensions: u32) -> u32 {
     while root > 0 && !fits(root) {
         root -= 1;
     }
-    root
+    let theirs = (entries as f32).powf(1.0 / dimensions as f32).floor() as u32;
+    (root == theirs).then_some(root)
 }
 
-/// Goes past one codebook. The answer is how much memory it takes, or nothing if the decoder will
-/// refuse it.
+/// Goes past one codebook. The answer is how much memory it takes, or nothing if it is not as it has
+/// to be.
 fn codebook(bits: &mut Bits) -> Option<u64> {
     if bits.take(24)? != 0x56_4342 {
         return None;
@@ -102,7 +108,7 @@ fn codebook(bits: &mut Bits) -> Option<u64> {
             if done > entries {
                 return None;
             }
-            // Codes of more than 32 bits do not exist. The decoder says so.
+            // Codes of more than 32 bits do not exist, not even none of them.
             *lengths.get_mut(length)? += count;
             length += 1;
         }
@@ -121,7 +127,7 @@ fn codebook(bits: &mut Bits) -> Option<u64> {
         let wide = bits.take(4)? + 1;
         bits.skip(1)?;
         let values = match kind {
-            1 => root(entries, dimensions),
+            1 => root(entries, dimensions)?,
             2 => entries * dimensions,
             _ => return None,
         };
@@ -132,16 +138,23 @@ fn codebook(bits: &mut Bits) -> Option<u64> {
     Some(bytes)
 }
 
-/// `headers` are the first and the last header of the stream, as the reader keeps them.
-pub fn check(headers: &[u8], budget: &mut Budget) -> Result<()> {
-    let mut bits = Bits { bytes: headers.get(BEFORE..).unwrap_or_default(), at: 0 };
-    let count = bits.take(8).map_or(0, |count| count + 1);
+/// Pays for the codebooks. `headers` are the first and the last header of the stream, one after the
+/// other. The answer is how many moments the longest packet has.
+pub fn check(headers: &[u8], budget: &mut Budget) -> Result<u64> {
+    let damaged = |what: &str| Error::Damaged { name: budget.name.into(), what: what.into() };
+    let longest = longest(headers).ok_or_else(|| damaged("its first header is none of Vorbis"));
+    let longest = longest?;
+    let last = headers.get(LAST..).and_then(|last| last.strip_prefix(b"\x05vorbis"));
+    let mut bits = Bits { bytes: last.ok_or_else(|| damaged("it has no codebooks"))?, at: 0 };
+    let wrong = "its codebooks are not as they have to be";
+    let count = bits.take(8).ok_or_else(|| damaged(wrong))? + 1;
     for _ in 0..count {
-        // The decoder stops at the same place, and says why.
-        let Some(bytes) = codebook(&mut bits) else { break };
+        let Some(bytes) = codebook(&mut bits) else {
+            return Err(Error::Damaged { name: budget.name.into(), what: wrong.into() });
+        };
         budget.spend(bytes, "its codebooks")?;
     }
-    Ok(())
+    Ok(longest)
 }
 
 #[cfg(test)]
@@ -161,8 +174,16 @@ mod tests {
             (1, 32, 1),
             (131_072, 1, 131_072),
         ] {
-            assert_eq!(root(entries, dimensions), expected, "{entries} {dimensions}");
+            let root = root(entries, dimensions);
+            assert_eq!(root, Some(expected), "{entries} {dimensions}");
         }
+    }
+
+    /// The first header, and the start of the last.
+    fn before() -> Vec<u8> {
+        let mut start = b"\x01vorbis".to_vec();
+        start.resize(LAST, 0xdd);
+        [start, b"\x05vorbis".to_vec()].concat()
     }
 
     /// Writes numbers as [`Bits`] reads them.
@@ -178,7 +199,7 @@ mod tests {
         let start = [(0x56_4342, 24), (1, 16), (MOST_ENTRIES, 24)];
         let mut numbers = vec![(count - 1, 8)];
         (0..count).for_each(|_| numbers.extend(start.iter().chain(codebook)));
-        [vec![0; BEFORE], pack(&numbers)].concat()
+        [before(), pack(&numbers)].concat()
     }
 
     fn left(headers: &[u8]) -> u64 {
@@ -215,7 +236,7 @@ mod tests {
             [(1, 1), (16, 5), (MOST_ENTRIES, 18), (1, 4), (0, 32), (0, 32), (0, 4), (0, 1), (0, 1)];
         let numbers: Vec<_> = [(0, 8)].into_iter().chain(start).chain(rest).collect();
         let few = headers(1, &[(1, 1), (16, 5), (MOST_ENTRIES, 18), (0, 4)]);
-        let many = [vec![0; BEFORE], pack(&numbers)].concat();
+        let many = [before(), pack(&numbers)].concat();
         // The one number of the file counts too.
         assert_eq!(left(&many) - left(&few), (16 << 20) + 6);
     }

@@ -147,15 +147,12 @@ fn unpack(format: Format, bytes: &[u8], mut budget: Budget) -> Result<Clip> {
     // too little.
     let headers = parameters.extra_data.as_deref().unwrap_or_default();
     let longest = match format {
-        Format::Ogg => vorbis::longest(headers),
+        Format::Ogg => vorbis::check(headers, &mut budget)?,
         Format::Mp3 => MP3,
         _ => parameters.max_frames_per_packet.unwrap_or(LONGEST),
     };
     let channels = channels as u64;
     budget.spend(longest.saturating_mul(channels * WORK), "its buffers")?;
-    if format == Format::Ogg {
-        vorbis::check(headers, &mut budget)?;
-    }
     let codecs = symphonia::default::get_codecs();
     let decoder = codecs.make_audio_decoder(parameters, &AudioDecoderOptions::default());
     let mut decoder = decoder.map_err(trouble)?;
