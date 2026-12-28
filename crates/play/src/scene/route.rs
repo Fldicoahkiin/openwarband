@@ -5,13 +5,16 @@ use super::{MaterialId, Scene, Walk, Walker};
 use glam::DVec3;
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, HashMap},
+    collections::{BinaryHeap, HashMap, hash_map::Entry},
 };
 
 /// Metres between the places that are tried.
 const CELL: f64 = 0.3;
 /// Longest piece of one try. A thin wall is met at any speed, but a gap in the floor is not.
 const PIECE: f64 = 0.15;
+
+/// How high people jump, see `docs/measurements.md`.
+const JUMP: f64 = 1.0;
 
 /// Points to go to one after the other, each in a straight line.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,6 +70,24 @@ impl Scene {
         }
     }
 
+    /// Jumps to a place on the map that is right beside: over something, onto it, or down from it.
+    fn hop(&self, foot: DVec3, walker: &Walker, to: DVec3) -> Option<DVec3> {
+        // At the highest point feet still get over what is a step higher.
+        let rise = JUMP - walker.step;
+        let high = self.walk(foot, walker, DVec3::Z * rise).foot;
+        let Walk { foot: over, ground, .. } = self.walk(high, walker, (to - foot).with_z(0.0));
+        if (to - over).with_z(0.0).length() > 1e-3 {
+            return None;
+        }
+        match ground {
+            Some(_) => Some(over),
+            None => {
+                let down = self.walk(over, walker, DVec3::Z * -(rise + JUMP));
+                down.ground.map(|_| down.foot)
+            }
+        }
+    }
+
     /// Whether a place is a small island, such as a roof or the inside of a closed house, and
     /// somebody at `from` is not on it. This takes a moment, however large the scene is.
     ///
@@ -75,6 +96,43 @@ impl Scene {
         let mut inside = Search::new(place, DVec3::splat(f64::INFINITY));
         matches!(inside.run(self, walker, near, ISLAND), End::Everywhere)
             && !inside.nodes.contains_key(&key(from))
+    }
+
+    /// All places that somebody gets to who is shut in: they get neither `far` metres away along the map,
+    /// nor to within half a metre of one of these places. None if they get out. They also jump, so that a
+    /// chair or a low fence keeps nobody in.
+    ///
+    /// It tries first what leads away, so the answer comes at once in the open. Only in a place that is
+    /// closed and small is everything tried.
+    pub fn shut_in(
+        &self,
+        from: DVec3,
+        far: f64,
+        places: &[DVec3],
+        walker: &Walker,
+    ) -> Option<Vec<DVec3>> {
+        let away = |foot: DVec3| foot.truncate().distance(from.truncate());
+        let mut feet = HashMap::from([(key(from), from)]);
+        let mut open = BinaryHeap::from([(0, key(from))]);
+        while let Some((_, at)) = open.pop() {
+            let foot = feet[&at];
+            let there = |place: &DVec3| place.distance(foot) < 0.5;
+            // Beyond so many places it is not small, whatever its shape.
+            if away(foot) >= far || places.iter().any(there) || feet.len() > ISLAND * 4 {
+                return None;
+            }
+            for (dx, dy) in AROUND {
+                let [x, y] = [at.0 + dx, at.1 + dy].map(|v| f64::from(v) * CELL);
+                let goal = DVec3::new(x, y, foot.z);
+                let next = self.straight(foot, walker, goal);
+                let Some(foot) = next.or_else(|| self.hop(foot, walker, goal)) else { continue };
+                if let Entry::Vacant(place) = feet.entry(key(foot)) {
+                    place.insert(foot);
+                    open.push((whole(away(foot)), key(foot)));
+                }
+            }
+        }
+        Some(feet.into_values().collect())
     }
 
     /// Looks for the way between two places on the ground, which ends within `near` metres of `to`.
@@ -136,6 +194,10 @@ impl Scene {
     }
 }
 
+/// The eight places around one.
+const AROUND: [(i32, i32); 8] =
+    [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, 1), (-1, -1), (1, -1)];
+
 /// Places that are tried from the goal outwards.
 const ISLAND: usize = 3000;
 
@@ -190,7 +252,7 @@ impl Search {
             if self.far(foot) < self.far(self.nodes[&self.nearest].foot) {
                 self.nearest = at;
             }
-            for (dx, dy) in [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, 1), (-1, -1), (1, -1)] {
+            for (dx, dy) in AROUND {
                 let middle = [at.0 + dx, at.1 + dy].map(|v| f64::from(v) * CELL);
                 let goal = DVec3::new(middle[0], middle[1], foot.z);
                 let Some(foot) = scene.straight(foot, walker, goal) else { continue };
@@ -251,6 +313,42 @@ mod tests {
             foot = scene.straight(foot, &Walker::default(), point).unwrap();
         }
         assert!(foot.distance(to) < 0.3);
+    }
+
+    #[test]
+    fn whoever_is_shut_in_gets_all_over_their_room_and_nowhere_else() {
+        let start = DVec3::new(-5.0, -5.0, 0.0);
+        let (other, walker) = (DVec3::new(5.0, -5.0, 0.0), Walker::default());
+        assert!(room(true).shut_in(start, 30.0, &[other], &walker).is_none());
+        // Eight metres away is still in the same room, and so is the other end of it.
+        assert!(room(false).shut_in(start, 8.0, &[], &walker).is_none());
+        let end = DVec3::new(-2.0, 7.0, 0.0);
+        assert!(room(false).shut_in(start, 30.0, &[end], &walker).is_none());
+        let places = room(false).shut_in(start, 30.0, &[other], &walker).unwrap();
+        assert!(places.iter().any(|place| place.distance(end) < 0.5));
+        assert!(places.iter().all(|place| place.x < 0.0));
+    }
+
+    #[test]
+    fn a_low_fence_and_a_table_keep_nobody_in() {
+        let (start, walker) = (DVec3::new(-5.0, -5.0, 0.0), Walker::default());
+        for (high, shut) in [(0.9, false), (1.3, true)] {
+            let mut scene = room(true);
+            let around = [[-6.0, -6.0], [-4.0, -6.0], [-4.0, -4.0], [-6.0, -4.0]];
+            for i in 0..4 {
+                let (from, to): ([f32; 2], [f32; 2]) = (around[i], around[(i + 1) % 4]);
+                let at = |p: [f32; 2], z: f32| Vec3::new(p[0], p[1], z);
+                let [a, b, c, d] = [at(from, 0.0), at(to, 0.0), at(to, high), at(from, high)];
+                scene.add_shape(&[a, b, c, a, c, d], "fence");
+            }
+            let area = scene.shut_in(start, 5.0, &[], &walker);
+            assert_eq!(area.is_some(), shut, "{high} m");
+        }
+        let mut scene = room(true);
+        let top =
+            [[-5.5, -5.5], [-4.5, -5.5], [-4.5, -4.5], [-5.5, -5.5], [-4.5, -4.5], [-5.5, -4.5]];
+        scene.add_shape(&top.map(|[x, y]| Vec3::new(x, y, 0.8)), "table");
+        assert!(scene.shut_in(start.with_z(0.8), 5.0, &[], &walker).is_none());
     }
 
     #[test]
