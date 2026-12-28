@@ -56,3 +56,32 @@ The numbers that were measured in MikuMikuDance, in `crates/model/tests/mmd.rs`,
 Copyright (c) 2026 Yohawing.
 
 The text of the licence is the same as [above](#openbrf-studio).
+
+## LuaJIT
+
+<https://luajit.org/>
+
+`wse3-window`, and every program that is built from `crates/play`, contains LuaJIT, which runs the
+plugins. [`luajit-src`](https://github.com/mlua-rs/luajit-src-rs) brings the source, and
+[`mlua`](https://github.com/mlua-rs/mlua) connects it to Rust. A copy of such a program has to come
+with these notices:
+
+- LuaJIT: Copyright (C) 2005-2026 Mike Pall
+- Lua 5.1 and 5.2, of which LuaJIT includes code: Copyright (C) 1994-2012 Lua.org, PUC-Rio
+- luajit-src: Copyright (c) 2020-2025 Aleksandr Orlenko
+- mlua: Copyright (c) 2019-2021 A. Orlenko, Copyright (c) 2017 rlua
+
+All of them are under the MIT License, whose text is the same as [above](#openbrf-studio). LuaJIT also
+includes dlmalloc by Doug Lea, which is in the public domain.
+
+## Window, keyboard and gamepads
+
+| Crate | Used for | Licence |
+|---|---|---|
+| [winit](https://github.com/rust-windowing/winit) | Window, keyboard, mouse | Apache-2.0 |
+| [gilrs](https://gitlab.com/gilrs-project/gilrs) | Gamepads | MIT or Apache-2.0 |
+| [ash-window](https://github.com/ash-rs/ash), [raw-window-handle](https://github.com/rust-windowing/raw-window-handle) | Pictures in the window | MIT or Apache-2.0 |
+
+gilrs includes the table of gamepads from
+[SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB), Copyright (C) 1997-2025 Sam
+Lantinga, under the zlib License.
