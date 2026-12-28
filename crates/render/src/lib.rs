@@ -23,7 +23,7 @@ pub use frame::{
     TextureUse, ToneCurve, TransparentOrder, Vertex, from_highlight,
 };
 pub use gpu::{Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, adapters};
-pub use renderer::{PassReport, Renderer, Report};
+pub use renderer::{PassReport, Renderer, Report, ScreenId};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

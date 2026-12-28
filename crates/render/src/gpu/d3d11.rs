@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
     Error, Result,
+    gpu::{Screen, ScreenDesc},
     shader::{Shader, Slot, SlotKind},
 };
 use naga::ShaderStage;
@@ -33,6 +34,8 @@ use windows::{
     },
     core::{BOOL, Interface, PCSTR, s},
 };
+
+mod screen;
 
 const FRAMES: usize = 2;
 /// Registers t0 up to this one are cleared between passes.
@@ -141,6 +144,7 @@ pub(super) struct Direct3d11 {
     timings: Vec<(&'static str, f32)>,
     reported: Option<[u32; REPORT]>,
     count: u64,
+    screens: Slots<screen::ScreenEntry>,
 }
 
 fn factory() -> Result<IDXGIFactory1> {
@@ -389,6 +393,7 @@ impl Direct3d11 {
                 timings: vec![],
                 reported: None,
                 count: 0,
+                screens: Slots::default(),
             })
         }
     }
@@ -1186,6 +1191,18 @@ impl Device for Direct3d11 {
             self.finish((self.slot() + offset) % FRAMES)?;
         }
         Ok(())
+    }
+
+    fn create_screen(&mut self, desc: &ScreenDesc) -> Result<Screen> {
+        self.make_screen(desc)
+    }
+
+    fn show(&mut self, screen: Screen, texture: Texture) -> Result<()> {
+        self.show_texture(screen, texture)
+    }
+
+    fn destroy_screen(&mut self, screen: Screen) {
+        self.screens.remove(screen.0);
     }
 
     fn timings(&self) -> &[(&'static str, f32)] {

@@ -9,15 +9,18 @@ publish.workspace = true
 
 [dependencies]
 ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
+ash-window = "0.13"
 bytemuck.workspace = true
 glam.workspace = true
 gpu-allocator = { version = "0.28", default-features = false, features = ["std", "vulkan"] }
 # The Direct3D 11 path adjusts naga's HLSL (see shader.rs), so the version is exact.
 naga = { version = "=31.0.1", default-features = false, features = ["wgsl-in", "spv-out", "hlsl-out"] }
+raw-window-handle = "0.6"
 thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [
+    "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
     "Win32_Graphics_Direct3D_Fxc",

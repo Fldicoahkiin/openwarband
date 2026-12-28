@@ -5,6 +5,7 @@ mod d3d11;
 mod vulkan;
 
 use crate::{Error, Result, shader::Shader};
+use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Api {
@@ -73,7 +74,16 @@ macro_rules! handles {
         pub(crate) struct $name(pub u32);
     )*};
 }
-handles!(Buffer Texture Pipeline Bindings);
+handles!(Buffer Texture Pipeline Bindings Screen);
+
+/// A window to show targets in.
+pub(crate) struct ScreenDesc {
+    pub window: RawWindowHandle,
+    pub display: RawDisplayHandle,
+    pub size: [u32; 2],
+    /// Each picture stays for at least one refresh of the screen.
+    pub synced: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BufferKind {
@@ -363,6 +373,10 @@ pub(crate) trait Device {
     /// `report` is a buffer whose first `REPORT` words `reported` gives once the work is done.
     fn submit(&mut self, work: &[Work], report: Option<Buffer>) -> Result<()>;
     fn wait(&mut self) -> Result<()>;
+    fn create_screen(&mut self, desc: &ScreenDesc) -> Result<Screen>;
+    /// Copies a target into a window, after everything that has been submitted.
+    fn show(&mut self, screen: Screen, texture: Texture) -> Result<()>;
+    fn destroy_screen(&mut self, screen: Screen);
     /// Tightly packed rows of the first mip level and layer.
     fn read_texture(&mut self, texture: Texture) -> Result<Vec<u8>>;
     /// Milliseconds that the graphics card spent on each pass of the latest submission known to
@@ -444,6 +458,10 @@ impl<T> Slots<T> {
         *generation = ((*generation + 1) & (u32::MAX >> INDEX_BITS)).max(1);
         self.free.push(index as u32);
         Some(item)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &T> {
+        self.items.iter().filter_map(|(_, item)| item.as_ref())
     }
 
     pub fn drain(&mut self) -> impl Iterator<Item = T> {

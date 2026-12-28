@@ -8,6 +8,7 @@ use super::{
 };
 use crate::{
     Error, Result,
+    gpu::{Screen, ScreenDesc},
     shader::{Shader, Slot, SlotKind},
 };
 use ash::{ext, khr, vk};
@@ -23,6 +24,10 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
+
+mod screen;
+
+use screen::{Presenter, ScreenEntry};
 
 /// Frames submitted and not yet known to be finished.
 const FRAMES: usize = 2;
@@ -229,6 +234,9 @@ pub(super) struct Vulkan {
     /// Submissions so far. The next one uses `frames[count % FRAMES]`.
     count: u64,
     queue: vk::Queue,
+    presenter: Option<Presenter>,
+    /// Empty while a picture is on its way to the screen.
+    screens: Slots<Option<ScreenEntry>>,
     // Dropped by hand, before the device it allocates from.
     allocator: ManuallyDrop<Allocator>,
     device: ash::Device,
@@ -279,7 +287,7 @@ fn create_instance(entry: &ash::Entry, validation: bool) -> Result<(ash::Instanc
         let portability = available
             .iter()
             .any(|e| e.extension_name_as_c_str() == Ok(khr::portability_enumeration::NAME));
-        let mut extensions = vec![];
+        let mut extensions = screen::extensions(&available);
         let mut flags = vk::InstanceCreateFlags::empty();
         if portability {
             extensions.push(khr::portability_enumeration::NAME.as_ptr());
@@ -478,6 +486,9 @@ fn open(instance: &ash::Instance, options: &DeviceOptions) -> Result<Opened> {
         if chosen.has(khr::portability_subset::NAME) {
             extensions.push(khr::portability_subset::NAME.as_ptr());
         }
+        if chosen.has(khr::swapchain::NAME) {
+            extensions.push(khr::swapchain::NAME.as_ptr());
+        }
         let features = vk::PhysicalDeviceFeatures::default()
             .sampler_anisotropy(true)
             .texture_compression_bc(true)
@@ -575,6 +586,13 @@ impl Vulkan {
         };
         // SAFETY: the family came from this physical device, and has at least one queue.
         let queue = unsafe { device.get_device_queue(family, 0) };
+        let presents = screen::supported(&entry) && chosen.has(khr::swapchain::NAME);
+        let presenter = presents.then(|| Presenter {
+            physical: chosen.device,
+            family,
+            surfaces: khr::surface::Instance::new(&entry, &instance),
+            swapchains: khr::swapchain::Device::new(&instance, &device),
+        });
         let mut vulkan = Self {
             adapter: Adapter { validation, ..chosen.adapter },
             buffers: Slots::default(),
@@ -592,6 +610,8 @@ impl Vulkan {
             frames: vec![],
             count: 0,
             queue,
+            presenter,
+            screens: Slots::default(),
             allocator: ManuallyDrop::new(allocator),
             device,
             messenger: None,
@@ -1782,6 +1802,7 @@ impl Device for Vulkan {
     fn destroy_texture(&mut self, texture: Texture) {
         let Some(entry) = self.textures.remove(texture.0) else { return };
         self.cancel(|to| matches!(to, UploadTarget::Texture(i, _) if *i == entry.image));
+        self.finish_screens(entry.image);
         self.retire(Garbage::Texture(entry));
     }
 
@@ -1831,6 +1852,20 @@ impl Device for Vulkan {
             }
         }
         Ok(())
+    }
+
+    fn create_screen(&mut self, desc: &ScreenDesc) -> Result<Screen> {
+        self.make_screen(desc)
+    }
+
+    fn show(&mut self, screen: Screen, texture: Texture) -> Result<()> {
+        self.show_texture(screen, texture)
+    }
+
+    fn destroy_screen(&mut self, screen: Screen) {
+        if let Some(entry) = self.screens.remove(screen.0).flatten() {
+            self.free_screen(entry);
+        }
     }
 
     fn timings(&self) -> &[(&'static str, f32)] {
@@ -1908,6 +1943,9 @@ impl Vulkan {
 
 impl Drop for Vulkan {
     fn drop(&mut self) {
+        for entry in self.screens.drain().flatten().collect::<Vec<_>>() {
+            self.free_screen(entry);
+        }
         // Nothing can be done about a failure here; the driver frees the rest with the device.
         let _ = self.wait();
         let mut garbage: Vec<_> =

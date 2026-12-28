@@ -11,8 +11,8 @@ use crate::{
     dds::{self, Image as Pixels},
     gpu::{
         self, Attachment, Bindings, Blend, Buffer, BufferKind, Depth, Device, DrawCall, Format,
-        Pipeline, PipelineDesc, Resource, Sampler, Slots, Stream, Texture, TextureDesc,
-        VertexFormat, Work,
+        Pipeline, PipelineDesc, Resource, Sampler, Screen, ScreenDesc, Slots, Stream, Texture,
+        TextureDesc, VertexFormat, Work,
     },
     picture::{
         self, Groups, Image, Route, ScreenPipelines, Step, Steps, Target, screen_pipeline,
@@ -22,10 +22,15 @@ use crate::{
 };
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::{
     ops::Range,
     time::{Duration, Instant},
 };
+
+/// A window that targets are shown in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ScreenId(u32);
 
 /// Marks an instance without joints in the shaders.
 const RIGID: u32 = u32::MAX;
@@ -829,6 +834,41 @@ impl Renderer {
         self.culling.forget(self.device.as_mut());
         target.destroy(self.device.as_mut());
         Ok(())
+    }
+
+    /// Prepares a window for [`Self::show`]. With `synced`, a picture stays for at least one refresh
+    /// of the screen, and `show` waits when pictures come faster.
+    ///
+    /// # Safety
+    /// The window has to live until the screen is destroyed or the renderer is dropped.
+    pub unsafe fn create_screen(
+        &mut self,
+        window: &(impl HasWindowHandle + HasDisplayHandle),
+        size: [u32; 2],
+        synced: bool,
+    ) -> Result<ScreenId> {
+        let gone = |e| Error::Invalid(format!("the window has no handle: {e}"));
+        let desc = ScreenDesc {
+            window: window.window_handle().map_err(gone)?.as_raw(),
+            display: window.display_handle().map_err(gone)?.as_raw(),
+            size,
+            synced,
+        };
+        Ok(ScreenId(self.device.create_screen(&desc)?.0))
+    }
+
+    /// Shows what a target holds, scaled to the window. The target is `Bgra8`, and the window may
+    /// have changed its size.
+    pub fn show(&mut self, screen: ScreenId, target: TargetId) -> Result<()> {
+        let entry = self.targets.get(target.0).ok_or_else(|| missing("target", target.0))?;
+        if entry.format != TargetFormat::Bgra8 {
+            return Err(Error::Invalid(format!("a window cannot show {:?}", entry.format)));
+        }
+        self.device.show(Screen(screen.0), entry.texture)
+    }
+
+    pub fn destroy_screen(&mut self, screen: ScreenId) {
+        self.device.destroy_screen(Screen(screen.0));
     }
 
     /// Submits one image. The GPU may still be drawing when this returns.
