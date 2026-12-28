@@ -36,6 +36,8 @@ extern crate wse3_luajit as _;
 pub struct Options {
     /// Folders that hold plugins, each in a folder of its own. A later one wins.
     pub folders: Vec<PathBuf>,
+    /// If there are any, only these plugins are looked at.
+    pub only: Vec<String>,
     /// The module that is played, for plugins that name some.
     pub module: Option<String>,
     pub language: Language,
@@ -54,6 +56,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             folders: vec![],
+            only: vec![],
             module: None,
             language: Language::English,
             settings: None,
@@ -223,8 +226,12 @@ impl Host {
             let Ok(entries) = std::fs::read_dir(folder) else { continue };
             for entry in entries.flatten() {
                 let path = entry.path();
+                let id = entry.file_name().to_string_lossy().into_owned();
+                if !self.options.only.is_empty() && !self.options.only.contains(&id) {
+                    continue;
+                }
                 if path.join("plugin.lua").is_file() || path.join("main.lua").is_file() {
-                    found.insert(entry.file_name().to_string_lossy().into_owned(), path);
+                    found.insert(id, path);
                 }
             }
         }
