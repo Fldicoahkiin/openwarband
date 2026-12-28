@@ -131,8 +131,8 @@ pub const GOOD: &str = r#"return {
 pub const MISTAKES: &[(&str, &str, &str)] = &[
     (
         "at = \"file\"",
-        "at = \"file\", with = { \"arm.R\", \"arm\" }",
-        "the model has no bone `arm`\n    Did you mean `arm.R`?",
+        "at = \"file\", with = { \"arm.L\", \"amr.R\" }",
+        "the model has no bone `amr.R`\n    Did you mean `arm.R`?",
     ),
     ("at = \"file\"", "with = \"arm.R\"", "`with` does nothing without `at`"),
     ("\tgo = {", "\tturns = \"fast\", go = {", "`turns` is \"fast\", not a number"),
