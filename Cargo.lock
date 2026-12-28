@@ -2487,6 +2487,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tobj"
+version = "4.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6eb8e04167c1c0c76b5de63226fd733485ad63ef71e40de31e16272f47b099e2"
+dependencies = [
+ "ahash 0.8.17",
+]
+
+[[package]]
 name = "tokio"
 version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3318,6 +3327,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.27",
+ "tobj",
  "ufbx",
  "wse3-render",
 ]
