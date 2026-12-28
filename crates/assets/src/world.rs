@@ -20,6 +20,8 @@ pub struct Scene {
     /// What the ground is generated from, without the 0x.
     pub terrain: String,
     /// The hills around a scene under the open sky.
+    /// Height of the water. Scenes without water have -100.
+    pub water: f32,
     pub surroundings: Option<String>,
 }
 
@@ -202,14 +204,15 @@ pub(crate) fn scenes(text: &str) -> Result<Vec<Scene>> {
         words.skip(1)?;
         let flags = words.number()?;
         let mesh = some(words.text()?);
-        // Collision mesh, limits for the player, and height of the water.
-        words.skip(6)?;
+        // Collision mesh, and limits for the player.
+        words.skip(5)?;
+        let water = words.number()?;
         let terrain = words.text()?.trim_start_matches("0x").to_owned();
         // Scenes that can be reached, and chests.
         words.names()?;
         words.names()?;
         let surroundings = some(words.text()?);
-        Ok(Scene { name, flags, mesh, terrain, surroundings })
+        Ok(Scene { name, flags, mesh, terrain, water, surroundings })
     };
     (0..count).map(|_| scene(&mut words)).collect()
 }
@@ -328,6 +331,7 @@ mod tests {
             flags: 0x100,
             mesh: None,
             terrain: code.into(),
+            water: -100.0,
             surroundings: None,
         };
         let region = |code| scene(code).region();

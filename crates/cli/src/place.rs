@@ -218,6 +218,10 @@ impl Site<'_, '_> {
             ));
             paint = None;
         }
+        if heights.lowest() < scene.water {
+            let text = format!("water at a height of {} m is not drawn", scene.water);
+            self.out.report.notes.push(text);
+        }
         let kinds = &self.catalog.library.grounds;
         let surface = Surface::new(scene, paint.as_ref(), kinds, &heights)?;
         for part in ground::build(self.catalog, &heights, &surface)? {

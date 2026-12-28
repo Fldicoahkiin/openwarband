@@ -89,6 +89,10 @@ impl Heights {
         Vec2::new((self.columns - 1) as f32, (self.rows - 1) as f32) * self.cell
     }
 
+    pub fn lowest(&self) -> f32 {
+        self.heights.iter().copied().fold(f32::INFINITY, f32::min)
+    }
+
     fn corner(&self, x: usize, y: usize) -> f32 {
         self.heights[y.min(self.rows - 1) * self.columns + x.min(self.columns - 1)]
     }
