@@ -2,7 +2,7 @@
 
 mod support;
 
-use glam::Vec3;
+use glam::{Mat3, Vec3};
 use serde_json::json;
 use wse3::{scene::Person, stage};
 use wse3_render::Affine;
@@ -49,6 +49,49 @@ fn joints_match_the_reference() {
     }
     println!("largest difference of a matrix element: {worst:e}");
     assert!(worst < 2e-5, "{worst}");
+}
+
+/// One line of `tests/reference/stand_single.txt`.
+struct Measured {
+    progress: f32,
+    bone: usize,
+    position: Vec3,
+    axes: Mat3,
+}
+
+fn measured() -> Vec<Measured> {
+    let text = include_str!("../../../tests/reference/stand_single.txt");
+    text.lines()
+        .filter(|line| !line.starts_with('#'))
+        .map(|line| {
+            let n: Vec<f32> = line.split(' ').map(|word| word.parse().unwrap()).collect();
+            Measured {
+                progress: n[0],
+                bone: n[1] as usize,
+                position: Vec3::from_slice(&n[2..]),
+                axes: Mat3::from_cols_slice(&n[5..]),
+            }
+        })
+        .collect()
+}
+
+/// The game answers with the same origin and axes that its files give a bone.
+#[test]
+#[ignore = "needs WSE3_GAME"]
+fn bones_are_where_the_running_game_has_them() {
+    let library = support::library();
+    let measured = measured();
+    assert_eq!(measured.len(), 60);
+    let differences = measured.iter().map(|m| {
+        let figure = stage::figure(&library, &person("stand_single", 0, m.progress), 0.0).unwrap();
+        let bone = figure.pose[m.bone];
+        let turned = Mat3::from(bone.matrix3).transpose() * m.axes;
+        let angle = (0.5 * (turned.x_axis.x + turned.y_axis.y + turned.z_axis.z - 1.0)).min(1.0);
+        (Vec3::from(bone.translation).distance(m.position), angle.acos().to_degrees())
+    });
+    let (distance, angle) = differences.fold((0f32, 0f32), |a, b| (a.0.max(b.0), a.1.max(b.1)));
+    println!("largest distance {distance} m, largest angle {angle} degrees");
+    assert!(distance < 0.002 && angle < 1.0);
 }
 
 /// The first frame of `anim_human` holds the pose in which the game's meshes were modelled.
