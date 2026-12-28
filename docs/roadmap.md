@@ -8,6 +8,7 @@ The aim of WSE3 is an open-source engine that runs modules of Mount & Blade: War
 - [One list of functions](#registry)
 - [Graphics](#graphics)
 - [Plugins](#plugins)
+- [Operations of module scripts](#operations)
 - [A place to publish plugins](#index)
 - [What comes over from existing projects](#existing)
 - [Order](#order)
@@ -92,6 +93,20 @@ One package supports both engines and has two layers:
 
 In WSE2 the connection replaces functions of the engine or uses Lua, and the loader opens all dynamic libraries. That stays as it is. In WSE3 the engine offers events, and nothing has to be replaced. The core has one set of tests, which runs in both and has to give the same numbers.
 
+<a id="operations"></a>
+## Operations of module scripts
+
+Module scripts are written in operations, such as spawning somebody or playing an animation. The original has 1,054 of them, and [WSE2](https://github.com/Ruslan-700/WSE2-Releases) adds 447.
+
+- [ ] Every operation of the original works.
+- [ ] As many as possible of the operations that WSE2 adds work, with all of them as the goal.
+- [ ] Names, numbers and parameters stay the same, so a module that is already compiled runs as it is. `game.name(...)` in Lua calls the same operations.
+- [ ] A page lists which operations work. It is generated from the engine, so it always says what is true.
+- [ ] When a module uses an operation that is missing, the engine names the operation and the script it is in, and does not quit.
+- [ ] When a new version of WSE2 adds operations, the list follows.
+
+What modules really use comes first: the `scripts.txt` of ten modules together use 781 operations, all of them from the original. Those of WSE2 are ordered by how much the modules that depend on it use them. What an operation means comes from public descriptions, is checked in the running game and is kept by an automatic test. For an operation that only makes sense inside WSE2, the list says what to use here.
+
 <a id="index"></a>
 ## A place to publish plugins
 
@@ -135,7 +150,7 @@ Every step ends at something that can be checked, and the next one starts after 
 | 1 | Rendering | A scene of the original with a thousand soldiers looks the same in Vulkan and Direct3D 11, and has been compared with the original from the same place |
 | 2 | Scenes | Terrain, props, collision and camera. Every scene of the original can be entered, and the ground is as high as in the original |
 | [ ] 3 | [Animation and effects](content.md) | There is a window, input and a main loop, and a character runs, jumps, fights, is hit and falls in a scene. Any two actions follow each other without a jump in pose or speed, checked by tests. A change to a file of an animation, effect or shader shows within a second. A PMX model with more than two hundred bones dances to a VMD file with its expressions and skirt moving, and its bones are where MMD puts them. An arm is cut off in a fight, the cut is closed, the arm falls, and the other actions go on |
-| [ ] 4 | Scripts, interface, plugins, MCP | Module scripts run. The example plugins of the loader run. An AI walks through a scene over [MCP](ai.md) and reads what is around it. The index of plugins is online and dependencies install themselves |
+| [ ] 4 | Scripts, interface, plugins, MCP | Module scripts run, with every [operation](#operations) they use. The example plugins of the loader run. An AI walks through a scene over [MCP](ai.md) and reads what is around it. The index of plugins is online and dependencies install themselves |
 | [ ] 5 | Battle | A custom battle plays from start to finish. Damage, speeds and reach match measurements of the original. The charge formula plugin gives the same results in both engines |
 | [ ] 6 | Campaign | An AI plays a whole game alone: character, quests, trade, recruiting, sieges, becoming a lord, with a save and a load on the way |
 | [ ] 7 | Other modules | Prophesy of Pendor and Viking Conquest get through the same game |
@@ -157,7 +172,7 @@ The code is public all the time. WSE3 is announced when every line is done. Each
 | [ ] Picture | The [first group](rendering.md#order) is complete |
 | [ ] Editing scenes | People and AI can do it, and WSE2 opens the files |
 | [ ] AI | Plays from the new character to becoming a lord, and can test a small part and report on it |
-| [ ] The original and modules | Native, Prophesy of Pendor and Viking Conquest can be played from the start, and saved games go on |
+| [ ] The original and modules | Native, Prophesy of Pendor and Viking Conquest can be played from the start, and saved games go on. A module that depends on operations of WSE2 can be played without compiling it again |
 | [ ] Plugins | The charge formula plugin works on both engines. Plugins are found in an index, and what they need is installed with them |
 | [ ] Platforms | Somebody has played on a real machine with Windows, with Linux and with macOS |
 | [ ] Stability | Four hours of play without a stop and without getting slower. 500 changes of scene in a row use no more memory, on the card either. No broken model, plugin or file of a module ends the program. If it does end, it leaves a report that people can read, and the game goes on after the next start |
