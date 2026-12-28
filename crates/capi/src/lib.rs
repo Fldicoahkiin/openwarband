@@ -6,6 +6,7 @@
 
 mod convert;
 mod types;
+mod versions;
 
 pub use types::*;
 
@@ -176,12 +177,13 @@ pub struct wse3_api {
 /// A function that fills in a structure.
 type Default<T> = unsafe extern "C" fn(*mut T) -> wse3_result;
 
-static API: wse3_api = table(WSE3_VERSION, default_material, default_frame);
-/// For programs whose materials and frames end where those of the first version did.
-static API_1_0: wse3_api = table(1 << 16, default_first, default_first);
+static API: wse3_api = table(WSE3_VERSION, default_options, default_material, default_frame);
+/// For programs whose structures end where those of the first version did.
+static API_1_0: wse3_api = table(1 << 16, default_first, default_first, default_first);
 
 const fn table(
     version: u32,
+    default_options: Default<wse3_options>,
     default_material: Default<wse3_material_data>,
     default_frame: Default<wse3_frame>,
 ) -> wse3_api {
@@ -682,17 +684,50 @@ mod tests {
         assert!(wse3_get_api(WSE3_VERSION + (1 << 16)).is_null());
     }
 
+    /// Lets a function of the first version fill in a structure, and looks at the bytes behind what
+    /// that version had. Then reads the structure as such a program passes it.
+    fn check_first<T: Input>(
+        name: &str,
+        first: usize,
+        fill: unsafe extern "C" fn(*mut T) -> wse3_result,
+    ) {
+        let mut room = std::mem::MaybeUninit::<T>::uninit();
+        // SAFETY: there is room for the whole structure, and every byte of it is set. All that is in
+        // it are numbers and pointers.
+        let (result, bytes, read) = unsafe {
+            let bytes = |place: *const T| {
+                std::slice::from_raw_parts(place.cast::<u8>(), size_of::<T>()).to_vec()
+            };
+            room.as_mut_ptr().write_bytes(0xa5, 1);
+            let result = fill(room.as_mut_ptr());
+            let read = T::read(room.as_ptr()).map(|read| bytes(&raw const read));
+            (result, bytes(room.as_ptr()), read)
+        };
+        assert_eq!(result, WSE3_OK, "{name}");
+        assert!(
+            bytes[first..].iter().all(|b| *b == 0xa5),
+            "{name} is written beyond {first} bytes"
+        );
+        assert_eq!(bytes[..4], (first as u32).to_ne_bytes(), "{name} says another size");
+        // What it does not have gets its default, and nothing of what lies behind it.
+        let read = read.map(|bytes| bytes[first..].to_vec());
+        let default = T::DEFAULT;
+        // SAFETY: as above. The structures have no gaps.
+        let default = unsafe {
+            std::slice::from_raw_parts((&raw const default).cast::<u8>(), size_of::<T>())
+        };
+        assert_eq!(read.ok().as_deref(), Some(&default[first..]), "{name} of the first version");
+    }
+
     #[test]
     fn nothing_is_written_beyond_the_shorter_structure_of_an_older_program() {
-        let mut data = wse3_material_data::DEFAULT;
-        data.cover.mask = 77;
-        // SAFETY: the table and the structure are valid.
-        let result = unsafe { ((*wse3_get_api(1 << 16)).default_material)(&raw mut data) };
-        assert_eq!((result, data.cover.mask), (WSE3_OK, 77));
-        // What such a program passes is read as far as it goes.
-        // SAFETY: as above.
-        let read = unsafe { wse3_material_data::read(&raw const data) };
-        assert_eq!(read.map_or(77, |read| read.cover.mask), 0);
+        // SAFETY: the table is valid for as long as the library is loaded.
+        let old = unsafe { &*wse3_get_api(1 << 16) };
+        // As a C compiler says of the header of that version.
+        let wide = cfg!(target_pointer_width = "64");
+        check_first("wse3_options", if wide { 40 } else { 32 }, old.default_options);
+        check_first("wse3_material_data", 76, old.default_material);
+        check_first("wse3_frame", if wide { 280 } else { 260 }, old.default_frame);
     }
 
     #[test]

@@ -186,6 +186,8 @@ typedef struct wse3_options {
   // drivers improve shaders while they are in use, which may change the last bit of a pixel. Takes
   // the calling thread about 1.4 times as long. Vulkan is always like that. Since version 1.1.
   uint32_t steady;
+  // 0. Room for later. Since version 1.1.
+  uint32_t reserved;
 } wse3_options;
 
 // Text in these fields is UTF-8 and ends with a 0.

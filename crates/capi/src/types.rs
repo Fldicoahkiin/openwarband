@@ -61,6 +61,8 @@ pub struct wse3_options {
     /// drivers improve shaders while they are in use, which may change the last bit of a pixel. Takes
     /// the calling thread about 1.4 times as long. Vulkan is always like that. Since version 1.1.
     pub steady: u32,
+    /// 0. Room for later. Since version 1.1.
+    pub reserved: u32,
 }
 
 /// UTF-8 that ends with a 0.

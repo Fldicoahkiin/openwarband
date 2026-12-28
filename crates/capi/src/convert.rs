@@ -1,6 +1,6 @@
 //! Between the structures of the header and those of the renderer.
 
-use super::*;
+use super::{versions::Versions, *};
 use wse3_render::{
     Adapter, AdapterChoice, Affine, Alpha, AmbientOcclusion, Camera, Cover, CoverSurface,
     DeviceOptions, Draw, Effects, Error, Fog, Frame, Layer, Light, LightKind, Material, Metal,
@@ -38,11 +38,11 @@ impl From<Error> for Failure {
 }
 
 /// A structure that starts with its size and comes from the caller.
-pub(crate) trait Input: Copy {
+pub(crate) trait Input: Copy + Versions {
     const NAME: &'static str;
     const DEFAULT: Self;
     /// Size in the first version of the header.
-    const FIRST: usize;
+    const FIRST: usize = Self::SIZES[0];
 
     /// Copies as much as the caller has, over the defaults.
     ///
@@ -82,13 +82,9 @@ pub(crate) trait Input: Copy {
 
 macro_rules! input {
     ($name:ident, $default:expr) => {
-        input!($name, $default, size_of::<Self>());
-    };
-    ($name:ident, $default:expr, $first:expr) => {
         impl Input for $name {
             const NAME: &'static str = stringify!($name);
             const DEFAULT: Self = $default;
-            const FIRST: usize = $first;
         }
     };
 }
@@ -108,6 +104,7 @@ input!(
         anisotropy: 16,
         validation: 0,
         steady: 0,
+        reserved: 0,
     }
 );
 input!(
@@ -170,8 +167,7 @@ input!(
         ignores_shadows: 0,
         metal: [0.0; 3],
         metal_share: 0.0,
-    },
-    std::mem::offset_of!(wse3_material_data, cover)
+    }
 );
 input!(
     wse3_target_data,
@@ -237,8 +233,7 @@ input!(
         previous_joints: std::ptr::null(),
         sky_light: [-1.0; 3],
         occlusion_culling: 0,
-    },
-    std::mem::offset_of!(wse3_frame, sky_light)
+    }
 );
 
 /// Structures that are passed through in whole arrays have the same fields in the same places.
