@@ -6,6 +6,8 @@ WSE3 是开发中的开源引擎，给《骑马与砍杀：战团》的模组使
 
 **这是非官方项目。** WSE3 是 Warband Standalone Engine 的缩写。它不是 Warband Script Enhancer（WSE）或 WSE2 的某个版本，没有使用它们的代码，也不是由它们的作者或 TaleWorlds Entertainment 制作或认可的。它不附带游戏文件。
 
+3 是名字的一部分，不是版本号。这个名字沿用了 WSE 和 WSE2 的叫法，它们先为战团扩展了引擎，见[致谢](#thanks)。
+
 文档写的是 WSE3 完成后的样子。还在做的前面有 `[ ]`。其余的都已经能用，并且测试或测量过。
 
 - [它能做什么](#state)
@@ -15,6 +17,7 @@ WSE3 是开发中的开源引擎，给《骑马与砍杀：战团》的模组使
 - [当作库来用](#library)
 - [测试](#test)
 - [遇到问题](#help)
+- [致谢](#thanks)
 
 <a id="state"></a>
 ## 它能做什么
@@ -150,5 +153,18 @@ python3 tools/docs.py                           # 每一页的两种语言，和
 | 室外的地面是平的 | 用 `--grounds` 提供高度，见[场景](docs/zh-CN/places.md#ground) |
 | 插件没有启动 | 窗口会写出文件和行号。上一个能用的版本继续运行 |
 | 画面不对 | 加上 `--validate` 启动，把它写出的内容附在报告里 |
+
+<a id="thanks"></a>
+## 致谢
+
+没有前人的努力，就没有今天的 WSE3。
+
+- **Warband Script Enhancer（WSE）** 由 cmpxchg8b 创始，[K700](https://github.com/Ruslan-700/WSE) 接着维护。它给模组加上了游戏原本没有的操作、脚本和触发器，还修好了引擎的一些错误。
+- **[Warband Script Enhancer 2（WSE2）](https://github.com/Ruslan-700/WSE2-Releases)** 由 K700 开发。它重新实现了游戏的主程序，带来几百个新操作、Lua 脚本和 64 位版本。它仍在更新，今天有很多模组在它上面运行。
+- **[OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)** 由 zhangzhao-gg 开发，用来读取和展示游戏的资源，WSE3 有一部分代码改编自它。
+- **战团的模组开发者们** 出主意、给样本、提建议，也说出了他们多年来一直缺的东西。
+- **TaleWorlds Entertainment** 做出了这款游戏，并公开了模块系统，才有了后来的一切。
+
+列在这里，不表示他们认可 WSE3，或要为它负责。
 
 [MIT](LICENSE)。部分代码改编自 [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)，见 [THIRD_PARTY.md](THIRD_PARTY.md)。Mount & Blade（骑马与砍杀）是 TaleWorlds Entertainment 的商标，这里只用来说明引擎适用于哪个游戏。

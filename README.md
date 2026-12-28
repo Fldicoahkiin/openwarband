@@ -6,6 +6,8 @@ WSE3 is an open-source engine in development for modules of Mount & Blade: Warba
 
 **This is an unofficial project.** WSE3 stands for Warband Standalone Engine. It is not a version of Warband Script Enhancer (WSE) or of WSE2, contains none of their code, and is neither made nor approved by their authors or by TaleWorlds Entertainment. It comes without files of the game.
 
+The 3 belongs to the name and is no version number. The name follows WSE and WSE2, which extended the engine of Warband first: see [Thanks](#thanks).
+
 The pages describe WSE3 as it is going to be. What is still being built carries the mark `[ ]`. Everything else works and has been tested or measured.
 
 - [What it does](#state)
@@ -15,6 +17,7 @@ The pages describe WSE3 as it is going to be. What is still being built carries 
 - [Use it as a library](#library)
 - [Test](#test)
 - [Help](#help)
+- [Thanks](#thanks)
 
 <a id="state"></a>
 ## What it does
@@ -150,5 +153,18 @@ The second command also needs Windows, Visual C++, Python with numpy and Pillow,
 | The ground outdoors is flat | Give the heights with `--grounds`, see [Places](docs/places.md#ground) |
 | A plugin does not start | The window prints the file and the line. The last version that worked goes on |
 | The picture looks wrong | Start with `--validate` and add what it prints to the report |
+
+<a id="thanks"></a>
+## Thanks
+
+Without the work of those who came before, there would be no WSE3.
+
+- **Warband Script Enhancer (WSE)**, begun by cmpxchg8b and carried on by [K700](https://github.com/Ruslan-700/WSE), gave modules operations, scripts and triggers that the game did not have, and repaired faults of its engine.
+- **[Warband Script Enhancer 2 (WSE2)](https://github.com/Ruslan-700/WSE2-Releases)** by K700 rebuilt the program of the game, and brought it hundreds of operations, scripts in Lua and a 64-bit version. It is still being developed, and many modules are played on it today.
+- **[OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)** by zhangzhao-gg reads and shows the resources of the game, and parts of WSE3 are adapted from it.
+- **The developers of Warband modules** who gave ideas, samples and advice, and said what they have been missing for years.
+- **TaleWorlds Entertainment** made the game and published its module system, and so made all of this possible.
+
+Being named here does not mean that anybody approves of WSE3 or answers for it.
 
 [MIT](LICENSE). Parts are adapted from [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio), see [THIRD_PARTY.md](THIRD_PARTY.md). Mount & Blade is a trademark of TaleWorlds Entertainment, named here to say which game the engine is for.
