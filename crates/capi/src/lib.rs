@@ -1,4 +1,5 @@
-//! The renderer as a C library: one exported function that hands out a table of the others.
+//! The renderer as a C library: one exported function that hands out a table of the others, and one that
+//! tells which version this is.
 //!
 //! Everything that comes in is checked here once. Nothing panics across the boundary.
 
@@ -15,6 +16,7 @@ use std::{
     cell::RefCell,
     ffi::{CString, c_char, c_void},
     panic::{AssertUnwindSafe, catch_unwind},
+    sync::OnceLock,
     thread::{self, ThreadId},
 };
 use wse3_render::{
@@ -235,6 +237,15 @@ pub extern "C" fn wse3_get_api(version: u32) -> *const wse3_api {
         0x1_0001 => &raw const API_1_1,
         _ => std::ptr::null(),
     }
+}
+
+/// The version of the library and the commit that it was built from, such as `0.1.0 (1234567)`. Name it
+/// when you report a problem. A program gets it also if there is no table for it. UTF-8, valid as long
+/// as the library is loaded.
+#[unsafe(no_mangle)]
+pub extern "C" fn wse3_build() -> *const c_char {
+    static TEXT: OnceLock<CString> = OnceLock::new();
+    TEXT.get_or_init(|| CString::new(wse3_version::VERSION).unwrap_or_default()).as_ptr()
 }
 
 thread_local! {

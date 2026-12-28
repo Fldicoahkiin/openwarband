@@ -19,3 +19,4 @@ serde_json = "1"
 wse3-assets.workspace = true
 wse3-render.workspace = true
 wse3-stage.workspace = true
+wse3-version.workspace = true

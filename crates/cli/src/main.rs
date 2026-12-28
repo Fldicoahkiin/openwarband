@@ -22,9 +22,10 @@ use wse3_assets::Library;
 use wse3_render::{
     AdapterChoice, Api, DeviceOptions, Renderer, TargetDesc, TargetFormat, adapters,
 };
+use wse3_version::VERSION;
 
 #[derive(Parser)]
-#[command(about = "Draws Warband scenes without a window and answers in JSON", version)]
+#[command(about = "Draws Warband scenes without a window and answers in JSON", version = VERSION)]
 struct Arguments {
     #[command(subcommand)]
     command: Command,

@@ -42,7 +42,9 @@ fn name_calling_convention(header: &str) -> String {
         let starts = line.contains("(*") && !line.contains("WSE3_CALL");
         inside = (inside || starts) && !line.ends_with(';');
         let line = if starts { line.replacen("(*", &format!("({call}*"), 1) } else { line.into() };
-        let line = line.replace("*wse3_get_api(", &format!("*{call}wse3_get_api("));
+        let line = ["get_api", "build"].into_iter().fold(line, |line, name| {
+            line.replace(&format!("*wse3_{name}("), &format!("*{call}wse3_{name}("))
+        });
         out += &format!("{indent}{line}\n");
     }
     out
@@ -73,6 +75,7 @@ const CALL: &str = "
 
 struct wse3_api;
 typedef const struct wse3_api *(WSE3_CALL *wse3_get_api_function)(uint32_t version);
+typedef const char *(WSE3_CALL *wse3_build_function)(void);
 ";
 
 #[test]

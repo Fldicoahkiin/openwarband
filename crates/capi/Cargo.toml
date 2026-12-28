@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 wse3-render.workspace = true
+wse3-version.workspace = true
 
 [dev-dependencies]
 bytemuck.workspace = true

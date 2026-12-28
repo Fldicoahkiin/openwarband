@@ -26,6 +26,7 @@
 
 struct wse3_api;
 typedef const struct wse3_api *(WSE3_CALL *wse3_get_api_function)(uint32_t version);
+typedef const char *(WSE3_CALL *wse3_build_function)(void);
 
 
 #define WSE3_OK 0
@@ -619,6 +620,11 @@ extern "C" {
 // The table of functions, or NULL if the library cannot serve a program built for `version`,
 // which is WSE3_VERSION of its header.
 const struct wse3_api *WSE3_CALL wse3_get_api(uint32_t version);
+
+// The version of the library and the commit that it was built from, such as `0.1.0 (1234567)`. Name it
+// when you report a problem. A program gets it also if there is no table for it. UTF-8, valid as long
+// as the library is loaded.
+const char *WSE3_CALL wse3_build(void);
 
 #ifdef __cplusplus
 }  // extern "C"

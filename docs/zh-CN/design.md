@@ -146,7 +146,7 @@ Direct3D 11 的共享目标图是一张 `D3D11_RESOURCE_MISC_SHARED` 贴图。�
 <a id="c-interface"></a>
 ## C 接口
 
-`wse3_c.dll` 只导出一个函数 `wse3_get_api(version)`，它返回一张函数表，所以程序用 `LoadLibrary` 载入就行，不用链接任何东西。[`frame.c`](../../crates/capi/examples/frame.c) 是一个完整的程序，带着自己的 Direct3D 11 设备。
+`wse3_c.dll` 导出 `wse3_get_api(version)`，它返回一张函数表，所以程序用 `LoadLibrary` 载入就行，不用链接任何东西。`wse3_build()` 以文字给出版本和提交，报告问题时请写上。[`frame.c`](../../crates/capi/examples/frame.c) 是一个完整的程序，带着自己的 Direct3D 11 设备。
 
 | | |
 |---|---|

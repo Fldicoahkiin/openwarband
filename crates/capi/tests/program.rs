@@ -212,6 +212,7 @@ fn drawn(api: &str, mode: &str) -> Vec<u8> {
     // The end of the program too: Vulkan reports what is still alive when the device goes.
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success() && errors.is_empty(), "{errors}");
+    assert!(text.contains(&format!("WSE3 {}", wse3_version::VERSION)), "{text}");
     // Without it, having no messages would mean nothing. There is no Vulkan layer for 32 bits.
     let checked = cfg!(target_pointer_width = "64") || api != "vulkan";
     assert!(!checked || text.contains("validation 1"), "validation is not on, see README.md");

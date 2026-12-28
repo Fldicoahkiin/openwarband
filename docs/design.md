@@ -188,8 +188,9 @@ card. The caller makes the window, runs its messages and keeps it alive.
 <a id="c-interface"></a>
 ## C interface
 
-`wse3_c.dll` exports one function, `wse3_get_api(version)`. It returns a table of functions, so a
-program loads the library with `LoadLibrary` and links to nothing.
+`wse3_c.dll` exports `wse3_get_api(version)`. It returns a table of functions, so a
+program loads the library with `LoadLibrary` and links to nothing. `wse3_build()` gives the version
+and the commit as text, for reports of problems.
 [`frame.c`](../crates/capi/examples/frame.c) is a whole program, with its own Direct3D 11 device.
 
 | | |

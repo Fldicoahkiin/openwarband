@@ -212,6 +212,8 @@ int main(int count, char **arguments) {
     if (!library) fail("the library does not load");
     wse3_get_api_function get =
         (wse3_get_api_function)(void *)GetProcAddress(library, "wse3_get_api");
+    wse3_build_function build = (wse3_build_function)(void *)GetProcAddress(library, "wse3_build");
+    if (build) printf("WSE3 %s\n", build());
     wse3 = get ? get(WSE3_VERSION) : NULL;
     if (!wse3) fail("the library does not serve this version");
 
