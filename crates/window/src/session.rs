@@ -229,7 +229,7 @@ impl<'a> Session<'a> {
     }
 
     /// Lets agents in. Whoever gets the file with the token can play.
-    pub fn open(&self, opening: &Opening) -> Result<Agent> {
+    pub fn open(&mut self, opening: &Opening) -> Result<Agent> {
         let things = self.start.solid.iter().flat_map(|solid| &solid.objects);
         let things = things.map(|object| Thing {
             name: object.name.clone(),
@@ -237,7 +237,9 @@ impl<'a> Session<'a> {
             high: object.high.as_dvec3(),
         });
         let place = self.drawer.placed().map_or("yard", |placed| placed.report.scene.as_str());
-        let agent = Agent::open(opening, place.to_owned(), things.collect())?;
+        let mut agent = Agent::open(opening, place.to_owned(), things.collect())?;
+        // Before the first call is answered it knows what the plugins said when they were loaded.
+        self.report(Some(&mut agent));
         let (access, file) = (opening.access.name(), agent.key_file().display());
         println!("an agent can play with the access of a {access}; the key is in {file}");
         Ok(agent)

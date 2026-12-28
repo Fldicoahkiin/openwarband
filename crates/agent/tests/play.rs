@@ -120,10 +120,31 @@ impl Client {
     }
 }
 
+/// Everything in the log, as soon as there is a line that begins like this.
+fn log_with(agent: &Client, start: &str) -> Vec<String> {
+    loop {
+        let read = agent.call("events", json!({ "kinds": ["log"] }));
+        let texts = read["events"].as_array().unwrap().iter();
+        let texts: Vec<String> =
+            texts.map(|event| event["text"].as_str().unwrap().to_owned()).collect();
+        if texts.iter().any(|text| text.starts_with(start)) {
+            return texts;
+        }
+    }
+}
+
 fn at(answer: &Value) -> DVec3 {
     let numbers = answer.as_array().unwrap_or_else(|| panic!("{answer} is no place"));
     let numbers: Vec<f64> = numbers.iter().filter_map(Value::as_f64).collect();
     DVec3::from_slice(&numbers)
+}
+
+/// Passes on what the plugins have said.
+fn hear(agent: &mut Agent, play: &mut Play) {
+    let step = play.clock().steps();
+    let host = &mut play.plugins;
+    let (lines, problems) = (host.log(), host.problems());
+    agent.hear(step, host, &lines, &problems);
 }
 
 /// Runs the yard while `script` plays in it as an agent. `more` is a plugin beside the walker.
@@ -164,6 +185,7 @@ fn played_slowly(
         let mut agent = Agent::open(&opening, "yard".into(), things()).unwrap();
         // The step in which plugins make their bodies.
         engine.play.frame(Ticks::STEP);
+        hear(&mut agent, &mut engine.play);
         let client = Client { key: Key::read(agent.key_file()).unwrap(), folder: folder.clone() };
         let script = std::thread::spawn(move || script(&client));
         let until = Instant::now() + Duration::from_secs(120);
@@ -173,10 +195,7 @@ fn played_slowly(
             if (0..asks).all(|_| agent.next(&mut engine, patience) == Next::Step) {
                 engine.play.frame(Ticks::STEP);
             }
-            let step = engine.play.clock().steps();
-            let host = &mut engine.play.plugins;
-            let (lines, problems) = (host.log(), host.problems());
-            agent.hear(step, host, &lines, &problems);
+            hear(&mut agent, &mut engine.play);
         }
         if let Err(panic) = script.join() {
             std::panic::resume_unwind(panic);
@@ -347,16 +366,10 @@ end
 #[test]
 fn a_plugin_reads_no_key_and_opens_no_way_in() {
     played("thief", Access::Player, Some(THIEF), |agent| {
-        let read = agent.call("events", json!({ "kinds": ["log"] }));
-        let texts: Vec<&str> = read["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|event| event["text"].as_str().unwrap())
-            .collect();
+        let texts = log_with(agent, "the key: ");
         assert!(texts[0].starts_with("the key: nil"), "{texts:?}");
         assert!(!texts.iter().any(|text| text.contains("there is")), "{texts:?}");
-        assert!(!read.to_string().contains(&agent.key.token));
+        assert!(!texts.concat().contains(&agent.key.token));
     });
 }
 
