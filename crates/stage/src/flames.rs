@@ -31,10 +31,10 @@ const FAR: f64 = 200.0;
 const BEFORE: f32 = 6.0;
 /// Metres over which a particle fades in front of a surface.
 const SOFT: f32 = 0.12;
-/// How many times as bright as their texture particles are that add light. The brightest point of the
-/// glow around a fire has 54 of 255 in its texture, and in pictures of the first tavern it adds
-/// about as much light as the wood behind it has.
-const FIRE: f32 = 20.0;
+/// How many times as bright particles are that add light as the numbers in their texture, which are
+/// taken as light without the curve of a picture. In pictures of the first tavern both the flames and
+/// the glow around them, whose texture never gets beyond 54 of 255, are right with this.
+const FIRE: f32 = 2.5;
 
 /// Something in a scene that gives off particles.
 #[derive(Clone, Copy, Debug)]
@@ -145,11 +145,13 @@ impl Kind {
         let Some(material) = catalog.found(library.material(mesh, &mesh.mesh.material))? else {
             return Ok(None);
         };
+        let blend = if matches!(material.flags >> 8 & 7, 2 | 4) { Blend::Add } else { Blend::Mix };
+        // Light is taken as the file has it, without the curve of a picture.
+        let usage = if blend == Blend::Add { TextureUse::Data } else { TextureUse::Color };
         let picture = match &material.diffuse {
-            Some(name) => catalog.texture(name, TextureUse::Color)?,
+            Some(name) => catalog.texture(name, usage)?,
             None => None,
         };
-        let blend = if matches!(material.flags >> 8 & 7, 2 | 4) { Blend::Add } else { Blend::Mix };
 
         let life = system.life.clamp(0.02, 60.0);
         let rate = system.rate.clamp(0.0, MOST_OF_ONE / life);

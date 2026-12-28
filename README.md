@@ -58,7 +58,8 @@ WSE3 needs the game that you own, for its models, pictures, scenes and texts. It
 
 - One set of shaders for Vulkan 1.3 and Direct3D 11, whose pictures are [compared by tests](docs/design.md#checking-the-pictures)
 - Soft shadows, highlights, ambient occlusion and antialiasing, measured with a thousand soldiers in one place
-- [ ] Bloom, a street full of lamps, water, fog and shafts of light
+- Bloom around bright spots, and an eye that gets used to dark and to bright places
+- [ ] A street full of lamps, water, fog and shafts of light
 - [ ] Light that bounces, reflections and upscaling
 - [ ] Ray tracing, and models with millions of triangles
 

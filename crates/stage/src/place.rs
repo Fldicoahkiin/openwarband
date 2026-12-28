@@ -99,8 +99,8 @@ pub(crate) fn placement(object: &Object) -> Affine3A {
 /// The game's files say how bright a light is in per cent, and nothing about how it fades. In a
 /// picture of the first tavern it does so with the square of the distance, from 1.75 to 4.5 metres.
 /// Lamps of 133 % there and of 374 % in the first castle are about as bright as each other, so more
-/// than 100 % seems to count as that.
-const LAMP: f32 = 12.8;
+/// than 100 % seems to count as that. The colour of a lamp is a little warmer than the file says.
+const LAMP: [f32; 3] = [18.2, 15.8, 11.3];
 const REACH: f32 = 25.0;
 
 fn lamp(place: &Affine3A, light: &PropLight, bright: f32) -> Light {
@@ -112,7 +112,7 @@ fn lamp(place: &Affine3A, light: &PropLight, bright: f32) -> Light {
     Light {
         kind: LightKind::Point,
         place: (Vec3::from(place.translation) + offset).into(),
-        color: light.color.map(|c| c / brightest * LAMP * bright),
+        color: [0, 1, 2].map(|i| light.color[i] / brightest * LAMP[i] * bright),
         range: REACH,
         casts_shadow: false,
     }

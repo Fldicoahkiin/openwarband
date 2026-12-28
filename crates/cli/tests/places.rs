@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use wse3::{
     day,
     picture::Picture,
-    scene::{Army, Place, Scene, View},
+    place::{sky, towards_sun},
+    scene::{Army, Effects, Place, Scene, ToneCurve, View},
     stage::Stage,
     tour::{self, Plan},
 };
@@ -96,6 +97,40 @@ fn leaving_out_hidden_soldiers_changes_no_pixel_on_direct3d() {
     check_culling(Api::Direct3d11);
 }
 
+/// The table says where the light comes from, and the sky is an image. High above a village, looking
+/// towards the light, the sun of the image is near the middle.
+#[test]
+#[ignore = "needs WSE3_GAME and a graphics card"]
+fn the_painted_sun_stands_where_the_light_comes_from() {
+    let library = support::library();
+    let mut renderer = renderer(Api::Vulkan);
+    for hour in [6, 12] {
+        let place = Place { scene: "scn_village_1".into(), hour, ..Default::default() };
+        let mut scene = day::visit(&library, place, [256; 2]).unwrap();
+        let sun = towards_sun(sky(&library.skies, hour).unwrap());
+        scene.camera.look([200.0, 200.0, 900.0], sun.into());
+        // So dark that only the disc of the sun is left.
+        (scene.exposure, scene.tone_curve) = (0.01, ToneCurve::None);
+        (scene.effects, scene.adaptation) = (Effects::NONE, None);
+        let mut stage = Stage::new(&mut renderer, &library, &scene).unwrap();
+        let desc = TargetDesc { size: scene.size, format: TargetFormat::Rgba8, shared: false };
+        let target = renderer.create_target(&desc).unwrap();
+        stage.render(&mut renderer, target, 0, 0.0, None).unwrap();
+        let pixels = renderer.read(target).unwrap();
+        let bright = (0..256 * 256).filter(|i| pixels[i * 4] > 128);
+        let (count, x, y) =
+            bright.fold((0, 0, 0), |(n, x, y), i| (n + 1, x + i % 256, y + i / 256));
+        assert!(count > 0, "no sun at {hour}");
+        // A picture of 60 degrees. Heights in the table differ from the images by up to 8.
+        let [x, y] =
+            [x, y].map(|sum| (sum as f32 / count as f32 / 128.0 - 1.0) * 30f32.to_radians().tan());
+        let away = x.hypot(y).atan().to_degrees();
+        println!("{count} pixels, {away:.1} degrees from the middle at {hour}");
+        assert!(away < 10.0, "{away} degrees at {hour}");
+    }
+    assert_eq!(renderer.messages(), [""; 0]);
+}
+
 /// Two seconds of the first tavern, from the middle of the room towards its fire bowls.
 fn tavern(api: Api) -> Picture {
     let library = support::library();
@@ -123,8 +158,8 @@ fn tavern(api: Api) -> Picture {
 #[ignore = "needs WSE3_GAME and a graphics card"]
 fn fires_burn_the_same_on_both_backends() {
     let [vulkan, d3d11] = [Api::Vulkan, Api::Direct3d11].map(tavern);
-    // Nothing else in the room is as yellow and as bright as this.
-    let burns = vulkan.pixels.iter().filter(|[r, g, b, _]| *r > 200 && *g > 140 && *b < *g / 2);
+    // Nothing else in the room is as bright as this.
+    let burns = vulkan.pixels.iter().filter(|[r, _, b, _]| *r > 200 && *r > b.saturating_add(60));
     assert!(burns.count() > 100);
     let (difference, _) = vulkan.compare(&d3d11, [0; 4]).unwrap();
     println!("{difference:?}");

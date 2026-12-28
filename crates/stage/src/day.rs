@@ -2,21 +2,31 @@
 
 use crate::{
     place::{sky, towards_sun},
-    scene::{LightSource, Place, Scene, SkyMap, ToneCurve, View},
+    scene::{Adaptation, LightSource, Place, Scene, SkyMap, ToneCurve, View},
 };
 use anyhow::{Context, Result};
 use glam::Vec3;
 use std::f32::consts::PI;
-use wse3_assets::{Library, ObjectKind};
+use wse3_assets::{DayTime, Library, ObjectKind};
 
 /// What makes a clear day look as in pictures of the game, which sets its exposure by itself.
 const EXPOSURE: f32 = 1.6;
+/// The light that the game shows as white. In pictures of five places, a sky of this brightness is.
+const WHITE: f32 = 3.5;
 /// What the numbers of the table of skies come to. The table gives no units. These were measured on
 /// the same surfaces in pictures of the game: ground and roofs for the sun, walls in the shade for
 /// the ambient light, and the sky itself.
 const SUN: f32 = 0.55;
 const AMBIENT: [f32; 3] = [1.05, 0.95, 0.72];
-const SKY: [f32; 3] = [5.5, 4.5, 6.3];
+const SKY: [f32; 3] = [4.8, 3.8, 2.9];
+/// Degrees. The sun is painted a quarter of a turn from where the table and the shadows in pictures of
+/// the game have it, in every sky.
+const SKY_TURN: f32 = -90.0;
+/// Rooms, about which the table says nothing: the light from everywhere, and how much more contrast
+/// their pictures have. Fitted together to six views of a tavern and a castle.
+const ROOM: [f32; 3] = [0.150, 0.129, 0.092];
+const ROOM_CONTRAST: f32 = 1.175;
+const ROOM_SATURATION: f32 = 0.91;
 
 /// A place in the light of its hour, with a camera that sees near and far enough for it. The camera
 /// still has to be put somewhere: see [`stand`] and [`View::look`].
@@ -39,11 +49,13 @@ pub fn light(scene: &mut Scene, library: &Library) -> Result<()> {
     let site = library.scene(&place.scene)?;
     if site.indoors() {
         scene.lights = vec![];
-        // The table of skies says nothing about rooms. This is what pictures of them suggest.
-        (scene.sky, scene.ground) = ([0.105; 3], [0.105; 3]);
+        (scene.sky, scene.ground) = (ROOM, ROOM);
         scene.background = [0.0, 0.0, 0.0, 1.0];
         scene.tone_curve = ToneCurve::Film;
-        scene.exposure = EXPOSURE;
+        (scene.exposure, scene.white) = (EXPOSURE, Some(WHITE));
+        (scene.contrast, scene.saturation) = (ROOM_CONTRAST, ROOM_SATURATION);
+        // Rooms lie well between the two. The door to a yard does not.
+        scene.adaptation = Some(Adaptation { dark: -7.0, bright: -2.5, ..Default::default() });
         return Ok(());
     }
     let sky = sky(&library.skies, place.hour).context("the table has no sky for this hour")?;
@@ -59,10 +71,14 @@ pub fn light(scene: &mut Scene, library: &Library) -> Result<()> {
         // The table's ambient light is all that comes from the sky.
         light: Some([0.0; 3]),
         high_range: true,
+        turn: SKY_TURN,
         ..Default::default()
     });
     scene.tone_curve = ToneCurve::Film;
-    scene.exposure = EXPOSURE;
+    (scene.exposure, scene.white) = (EXPOSURE, Some(WHITE));
+    // Open country by day lies between -3.2 and -1.8, and a night may stay dark.
+    let dark = if sky.time() == DayTime::Night { -9.0 } else { -5.0 };
+    scene.adaptation = Some(Adaptation { dark, bright: -0.5, ..Default::default() });
     Ok(())
 }
 

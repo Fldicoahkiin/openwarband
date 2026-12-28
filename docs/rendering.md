@@ -24,7 +24,7 @@ What the picture still gets, in which order, and when each part counts as done. 
 
 | Effect | What is seen | Done when |
 |---|---|---|
-| [ ] Bloom, exposure, tone | Bright spots spread softly, and the eye adapts between indoors and outdoors | Compared with pictures of the original that have bloom. Dark parts do not turn grey |
+| Bloom, exposure, tone | Bright spots spread softly, and the eye adapts between indoors and outdoors | Compared with pictures of the original that have bloom. Dark parts do not turn grey |
 | [ ] Many lights | The windows and torches of a street really light it | 200 lights in less than 3 ms on an RX 6500 XT |
 | [ ] Shadows of point lights | A person beside a fire bowl casts a moving shadow on the wall | The nearest lights have shadows, and changing between them does not jump |
 | [ ] Skin, hair, cloth, coated metal | Ears glow red, hair has two highlights, silk and velvet differ | The standard material extensions of GLB are read and compared with public pictures |

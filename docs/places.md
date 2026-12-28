@@ -20,10 +20,10 @@ gets meshes, textures, lights and draws, and never learns that there is a game.
 - [Flames and smoke](#flames)
 - [Soldiers](#soldiers)
 - [Loading](#loading)
-- [What is missing](#what-is-missing)
+- [What the game itself does not have](#what-is-missing)
 - [Compared with the original](#compared-with-the-original)
 - [Checks](#checks)
-- [Limits today](#limits-today)
+- [What is still being built](#limits-today)
 
 <a id="draw-a-place"></a>
 ## Draw a place
@@ -156,23 +156,33 @@ people wear. `detail` in a scene moves all limits: with 2, things have to look h
 
 `day::light` takes the sun, ambient light, sky and fog of an hour from `skyboxes.txt`. The table has no
 units, and the original sets its exposure by itself. The factors between them were measured on the same
-surfaces in pictures of the original and of this renderer, after undoing the tone curve
-`x / (1 + x)`, which fits the original's bright colours better than the neutral one.
+surfaces in pictures of the original and of this renderer, after undoing the tone curve of film,
+which fits the original's bright colours better than the neutral one.
 
 | Factor | Value | Measured on |
 |---|---|---|
 | Exposure | 1.6 | |
 | Sun | 0.55 of the table | Sunlit ground, thatch, stone |
 | Ambient light | 1.05, 0.95, 0.72 of the table | Wooden walls in the shade |
-| The sky itself | 5.5, 4.5, 6.3 of its texture | Sky above the arena |
+| The sky itself | 4.8, 3.8, 2.9 of its texture | Sky in nine views |
+| The light that is shown as white | 3.5 | The same |
+| Bloom | [Strength 0.25, spread 2](design.md#bloom) | Halo around trees and towers in seven views |
 | Leaves of trees, of bushes | 0.44, 0.47, 0.62 and 0.8, 0.8, 1.0 | Trees and bushes in all three scenes |
-| Ambient light in rooms | 0.105 | Upper floor of a tavern |
-| A lamp of 100 % | 12.8 W/sr, fading with the square of the distance | Walls of a tavern, 1.75 to 4.5 m from the lamps |
+| Ambient light in rooms | 0.150, 0.129, 0.092 | Six views of a tavern and a castle |
+| Contrast and saturation in rooms | 1.175 and 0.91 | The same |
+| A lamp of 100 % | 18.2, 15.8, 11.3 W/sr, fading with the square of the distance | Walls of a tavern, 1.75 to 4.5 m from the lamps |
 
 Lamps above 100 % count as 100 %. Two rooms with lamps of 133 % and 374 % only fit together that way.
 
+The eye [adapts](design.md#bloom) outside of what such places show: below -7 and above -2.5 in rooms,
+below -5 and above -0.5 under the open sky by day. A night may be as dark as -9.
+
+- [ ] The settings of a module's `postfx.txt` decide on exposure and bloom.
+
 The skies come as pairs of images with a high range: colours, and exponents of two with a scale and a
-bias in the sky's material. `module_skyboxes.py` of the public module system names these fields.
+bias in the sky's material. `module_skyboxes.py` of the public module system names these fields. The sun
+is painted a quarter of a turn from where the table has it, in every sky. The game turns the sky by that
+much, and so it is done here.
 
 <a id="flames"></a>
 ## Flames and smoke
@@ -183,8 +193,7 @@ columns. Pictures of the first tavern and the first castle settled what the name
 
 | | |
 |---|---|
-| Brightness of what adds light | 20 times its texture. The glow around a fire bowl has at most 54 of 255 there, and is as bright as the wood behind it in the original |
-| Flames | Take the same factor. Their texture reaches 255, so their middle is white and their last glow redder than in the original |
+| Brightness of what adds light | 2.5 times the numbers of its texture, taken as light without the curve of a picture. That is right for flames, whose texture reaches 255, and for the glow around them, which has at most 54 |
 | Gravity | A share of 9.81 m/s². Negative numbers rise |
 | Damping | Drag per second |
 | The box that particles start in | Its numbers count to both sides from the middle |
@@ -247,7 +256,7 @@ now and then the driver holds a single call that makes a texture for some 14 ms.
 same texture from one run to the next.
 
 <a id="what-is-missing"></a>
-## What is missing
+## What the game itself does not have
 
 `wse3 tour` loads all 554 places of Native one after the other on one device and draws each of them,
 on both backends, without an error or a message of the validation layers. 333 have measured heights,
@@ -274,14 +283,15 @@ out, and `notes` says so.
 
 Fifteen views of five places, next to pictures of the original from the same camera at noon. Shapes,
 places of props and plants, and shadows agree. Median light of the same surface, original divided by
-this renderer: walls in the shade 0.94 to 1.16, sunlit thatch and stone 0.87 to 1.17, sunlit ground
-0.55 to 1.65 where grass and earth lie differently.
+this renderer: walls in the shade 0.81 to 1.16, sunlit thatch and stone 0.91 to 1.17, a mill in front of
+the sky 0.67 to 0.74, sunlit ground 0.54 to 1.96 where grass and earth lie differently.
 
 What differs in the picture:
 
 | Place | Difference | Why |
 |---|---|---|
-| All under the open sky | The original glows around the sky, and whitens towards the horizon | It has bloom, and this renderer has none |
+| All under the open sky | The sky is up to 12 of 255 darker or brighter than in the original, one view with another, and as bright on the average | The original sets its exposure anew in each view |
+| | The light around the sky is a little bluer | The original's halo has less blue than its sky |
 | | Grass and earth change places at other spots. The original's have harder edges and more contrast | The pattern is a guess |
 | `scn_village_1` | Bushes stand elsewhere, and there is less tall grass on the slope | Grass is sown by our own dice |
 | | Shadows of trees reach a little further to one side | The original's lie 20 cm off, away from what throws them |
@@ -290,9 +300,9 @@ What differs in the picture:
 | `scn_town_1_arena` | Five trees outside the wall are missing | Their names are not in `flora_kinds.txt`. The original shows no tree where one of them would stand in view |
 | | Tufts of dry grass stand elsewhere | Same dice |
 | | The lowest metre of the walls is not as dark | Not known |
-| `scn_town_1_tavern` | Flames have other shapes and are not as white in the middle, and no light spreads from them over the picture | Our own dice, and no bloom |
+| `scn_town_1_tavern` | Flames have other shapes, and are a little paler | Our own dice. The colours of rooms are a little weaker |
 | | The rug is darker | Not known |
-| | Stones and boards have less contrast. Between the darkest and the brightest tenth of a surface, the original spans 1.1 to 1.6 times as many stops | Probably the ambient light, which comes evenly from everywhere here. The gap is there in the attic too, where no lamp reaches. Under the open sky it is about 1.1 times |
+| | The pattern of stones and boards has 0.85 to 0.9 of the contrast | Not known. It is there in the attic too, where no lamp reaches |
 | `scn_castle_1_interior` | The bowls and the walls right next to the flames are darker | Lamps above 100 % count as 100 % |
 | | Less contrast | As in the tavern |
 | | The player is missing | Only the place is drawn |
@@ -309,17 +319,18 @@ What differs in the picture:
 | A thousand soldiers in the village, on both backends | Without anisotropic filtering: mean difference 0.02 of 255, and no pixel by more than 8 |
 | The same with and without occlusion culling, on each backend | No pixel differs, and fewer than half of the tested instances are drawn |
 | 45 arenas and taverns one after the other on one device | No error, no message |
+| The painted sun of two skies against the direction of the light in the table | 10 degrees |
 
 Scales of props could not be checked: the running game reported 0 for all of them.
 
 <a id="limits-today"></a>
-## Limits today
+## What is still being built
 
-- Water is not drawn. Neither the height of a river nor its shape is in a file.
-- Particles that burst now and then, and those with a mesh of more than 64 triangles, are not drawn.
-  Smoke takes no light, so it is as bright at night.
-- Props do not move, and scripts only decide on lights.
-- Point lights cast no shadows, so a lamp shines through a wall.
-- Clouds, rain and snow are not chosen. The sky is that of a clear day.
-- Grass does not move in the wind.
-- Placements of soldiers use boxes around props, so arches and yards that belong to one mesh stay empty.
+- [ ] Rivers and the sea. Neither the height of a river nor its shape is in a file.
+- [ ] Particles that burst now and then, and those that are whole things, such as the pieces of a gourd.
+- [ ] Smoke takes the light around it, and is dark at night.
+- [ ] Props move, and their scripts do more than add lights and flames.
+- [ ] Lamps cast shadows, and do not shine through walls.
+- [ ] Clouds, rain and snow.
+- [ ] Grass bends in the wind, and lies in the shadow of trees.
+- [ ] Soldiers stand under arches and in yards. Now a box around each prop keeps them out.
