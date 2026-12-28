@@ -1,0 +1,345 @@
+//! What a soldier does when he follows `examples/animations/soldier.lua`.
+
+use glam::{Quat, Vec3};
+use std::{path::PathBuf, sync::Arc};
+use wse3_motion::{Figure, Graph, Person, PersonId, STEP, Told, World};
+
+const WATCHED: [&str; 13] = [
+    "pelvis",
+    "chest",
+    "head",
+    "forearm.R",
+    "forearm.L",
+    "hand.R",
+    "hand.L",
+    "shin.R",
+    "shin.L",
+    "foot.R",
+    "foot.L",
+    "toe.R",
+    "toe.L",
+];
+
+struct Field {
+    world: World,
+    id: PersonId,
+    figure: Arc<Figure>,
+}
+
+fn figure() -> Arc<Figure> {
+    let folder = std::env::var_os("WSE3_SOLDIERS").expect("WSE3_SOLDIERS names no folder");
+    Arc::new(Figure::open(&PathBuf::from(folder).join("spearman_a.glb")).unwrap())
+}
+
+impl Field {
+    /// A soldier on level ground, who faces a direction.
+    fn new(figure: &Arc<Figure>, facing: f32) -> Self {
+        let text = include_str!("../../../examples/animations/soldier.lua");
+        let graph = Arc::new(Graph::read(text, "soldier.lua", figure).unwrap());
+        let mut world = World::new();
+        let mut corners = vec![];
+        for (x, y) in (-20..20).flat_map(|x| (-20..20).map(move |y| (x as f32, y as f32))) {
+            let at = |u: f32, v: f32| Vec3::new(x + u, y + v, 0.0) * 3.0;
+            let [a, b, c, d] = [at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)];
+            corners.extend([a, b, c, a, c, d]);
+        }
+        world.add_solid(&corners).unwrap();
+        let id = world.add(Person::new(figure.clone(), graph, Vec3::ZERO, facing));
+        Self { world, id, figure: figure.clone() }
+    }
+
+    fn person(&self) -> &Person {
+        self.world.person(self.id).unwrap()
+    }
+
+    fn change(&mut self) -> &mut Person {
+        self.world.person_mut(self.id).unwrap()
+    }
+
+    fn go(&mut self, seconds: f32) {
+        (0..(seconds / STEP).round() as usize).for_each(|_| self.world.step());
+    }
+
+    fn at(&self, bone: &str) -> Vec3 {
+        self.person().bones()[self.figure.bone(bone).unwrap()].at
+    }
+
+    fn watched(&self) -> Vec<Vec3> {
+        WATCHED.iter().map(|bone| self.at(bone)).collect()
+    }
+}
+
+fn blow(way: Vec3, push: f32, number: u64) -> Told {
+    Told { x: way.x, y: way.y, push, height: 1.3, blow: Some(number) }
+}
+
+/// Things that a soldier may be doing when a blow arrives.
+const DOING: [&str; 9] =
+    ["stand", "walk", "jog", "run", "strike", "strike on the way", "cower", "stagger", "get up"];
+
+fn begin(field: &mut Field, doing: &str, moment: f32) {
+    field.go(0.5);
+    match doing {
+        "walk" => _ = field.change().set("speed", 1.4),
+        "jog" => _ = field.change().set("speed", 3.2),
+        "run" => _ = field.change().set("speed", 6.0),
+        "strike" => field.change().send("attack", Told::default()),
+        "strike on the way" => {
+            field.change().set("speed", 1.4);
+            field.go(1.0);
+            field.change().send("attack", Told::default());
+        }
+        "cower" => _ = field.change().set("fear", 1.0),
+        "stagger" => field.change().send("struck", blow(Vec3::NEG_X, 1.0, 900)),
+        "get up" => {
+            field.change().send("struck", blow(Vec3::NEG_Y, 6.0, 901));
+            let up = (0..600).any(|_| {
+                field.world.step();
+                field.person().state() == "get_up"
+            });
+            assert!(up, "he does not get up");
+        }
+        _ => {}
+    }
+    field.go(moment);
+}
+
+/// How far each joint is from where its speed would have carried it, on average.
+fn beside([a, b, c]: [&Vec<Vec3>; 3]) -> f32 {
+    let off = |n: usize| (c[n] - b[n] * 2.0 + a[n]).length();
+    (0..a.len()).map(off).sum::<f32>() / a.len() as f32
+}
+
+#[test]
+#[ignore = "needs WSE3_SOLDIERS"]
+fn whatever_he_does_a_blow_moves_him_in_the_next_step() {
+    let figure = figure();
+    let (mut least, mut count) = (f32::MAX, 0);
+    for doing in DOING {
+        for moment in [0.05, 0.4, 0.9] {
+            for push in [1.0, 9.0] {
+                for turn in 0..8 {
+                    let way =
+                        Quat::from_rotation_z(turn as f32 * std::f32::consts::FRAC_PI_4) * Vec3::Y;
+                    let [mut struck, mut spared] = [(); 2].map(|()| {
+                        let mut field = Field::new(&figure, 0.7);
+                        begin(&mut field, doing, moment);
+                        field
+                    });
+                    struck.change().send("struck", blow(way, push, 1));
+                    struck.world.step();
+                    spared.world.step();
+                    let moved = |field: &Field| {
+                        ["pelvis", "chest", "head"].map(|bone| field.at(bone)).iter().sum::<Vec3>()
+                            / 3.0
+                    };
+                    let gave = (moved(&struck) - moved(&spared)).dot(way);
+                    let wanted = if push > 5.0 { "thrown" } else { "stagger" };
+                    assert_eq!(struck.person().state(), wanted, "{doing}");
+                    assert!(
+                        gave > 0.001,
+                        "{doing} at {moment}, push {push}, {turn}: {:.2} mm",
+                        gave * 1e3
+                    );
+                    least = least.min(gave);
+                    count += 1;
+                }
+            }
+        }
+    }
+    println!(
+        "{count} blows: the trunk gives way by at least {:.1} mm in the next step",
+        least * 1e3
+    );
+}
+
+#[test]
+#[ignore = "needs WSE3_SOLDIERS"]
+fn the_same_blow_is_felt_once() {
+    let figure = figure();
+    for push in [1.0, 9.0] {
+        let [mut once, mut often] = [(); 2].map(|()| {
+            let mut field = Field::new(&figure, 0.0);
+            field.go(0.5);
+            field.change().send("struck", blow(Vec3::X, push, 7));
+            field
+        });
+        for _ in 0..40 {
+            often.change().send("struck", blow(Vec3::X, push, 7));
+            once.world.step();
+            often.world.step();
+        }
+        assert_eq!(once.watched(), often.watched());
+        often.change().send("struck", blow(Vec3::X, push, 8));
+        often.world.step();
+        once.world.step();
+        assert_ne!(once.watched(), often.watched());
+    }
+}
+
+#[test]
+#[ignore = "needs WSE3_SOLDIERS"]
+fn a_strike_is_one_blow_from_its_first_moment_to_its_last() {
+    let mut field = Field::new(&figure(), 0.0);
+    let mut seen: Vec<(u64, f32, f32)> = vec![];
+    field.go(0.5);
+    for step in 0..180 {
+        if step % 90 == 0 {
+            field.change().send("attack", Told::default());
+        }
+        field.world.step();
+        let time = field.person().time();
+        if let Some(blow) = field.person().blow() {
+            match seen.last_mut() {
+                Some((number, _, until)) if *number == blow.number => *until = time,
+                _ => seen.push((blow.number, time, time)),
+            }
+        }
+    }
+    // The file says from 0.30 to 0.40 s.
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    for (_, from, until) in seen {
+        assert!((from - 0.30).abs() < 0.02 && (until - 0.40).abs() < 0.02, "{from} {until}");
+    }
+}
+
+#[test]
+#[ignore = "needs WSE3_SOLDIERS"]
+fn a_blow_in_the_air_sends_the_body_another_way() {
+    let figure = figure();
+    let middle = |field: &Field| {
+        let parts = field.world.parts(field.id);
+        let mass: f32 = parts.iter().map(|(part, _)| part.mass).sum();
+        parts.iter().map(|(part, at)| at.at * part.mass).sum::<Vec3>() / mass
+    };
+    let speed = |field: &mut Field| {
+        let before = middle(field);
+        field.world.step();
+        (middle(field) - before) / STEP
+    };
+    for turn in 0..8 {
+        let way = Quat::from_rotation_z(turn as f32 * std::f32::consts::FRAC_PI_4) * Vec3::Y;
+        let mut field = Field::new(&figure, 0.0);
+        field.go(0.5);
+        field.change().send("struck", blow(Vec3::Y, 10.0, 1));
+        field.go(0.3);
+        let before = speed(&mut field);
+        field.change().send("struck", blow(way, 8.0, 2));
+        let after = speed(&mut field);
+        // Eight metres are 8.9 m/s ahead and half of that upwards. A quarter of the old speed stays.
+        let wanted = way * 8.859 + Vec3::Z * 4.43 + before * 0.25;
+        assert!((after - wanted).length() < 0.8, "{turn}: {before} then {after}, not {wanted}");
+        assert_eq!(field.person().state(), "thrown");
+    }
+}
+
+#[test]
+#[ignore = "needs WSE3_SOLDIERS"]
+fn his_legs_go_on_while_his_arms_strike() {
+    let figure = figure();
+    let legs =
+        ["thigh.R", "shin.R", "foot.R", "toe.R", "thigh.L", "shin.L", "foot.L", "toe.L", "pelvis"];
+    for (speed, moment) in [(1.4, 0.0), (1.4, 0.3), (3.2, 0.2), (6.0, 0.1), (0.0, 0.0)] {
+        let [mut striking, mut walking] = [(); 2].map(|()| {
+            let mut field = Field::new(&figure, 0.3);
+            field.change().set("speed", speed);
+            field.go(1.0 + moment);
+            field
+        });
+        striking.change().send("attack", Told::default());
+        let (mut far, mut last) = (0.0f32, vec![striking.watched(), striking.watched()]);
+        let mut worst = 0.0f32;
+        for step in 0..90 {
+            striking.world.step();
+            walking.world.step();
+            for bone in legs {
+                assert_eq!(striking.at(bone), walking.at(bone), "{bone} at step {step}");
+            }
+            far = far.max(striking.at("hand.R").distance(walking.at("hand.R")));
+            let now = striking.watched();
+            if step > 1 {
+                worst = worst.max(beside([&last[0], &last[1], &now]));
+            }
+            last = vec![last.remove(1), now];
+        }
+        assert!(far > 0.3, "the hand is at most {far} m from where it is without a blow");
+        assert_eq!(striking.person().state(), walking.person().state());
+        println!(
+            "{speed} m/s: the hand goes {far:.2} m, joints are beside their course by {:.2} cm at most",
+            worst * 100.0
+        );
+        assert!(worst < 0.062);
+    }
+}
+
+#[test]
+#[ignore = "needs WSE3_SOLDIERS"]
+fn he_gets_up_from_the_pose_he_lies_in() {
+    let figure = figure();
+    let (mut fronts, mut backs, mut worst, mut off, mut slip) = (0, 0, 0.0f32, 0.0f32, 0.0f32);
+    for n in 0..60 {
+        let mut field = Field::new(&figure, n as f32 * 0.7);
+        field.go(0.3);
+        let way = Quat::from_rotation_z(n as f32 * 1.9) * Vec3::Y;
+        let height = [0.4, 1.0, 1.7][n % 3];
+        let push = 5.0 + (n % 5) as f32 * 2.0;
+        field.change().send("struck", Told { height, ..blow(way, push, 1) });
+        let mut last = vec![field.watched(), field.watched()];
+        let mut stood: Vec<Option<Vec3>> = vec![None; 2];
+        let mut up = 0;
+        for _ in 0..(12.0 / STEP) as usize {
+            let state = field.person().state().to_owned();
+            let faces = field.person().bones()[figure.hips].turn * Vec3::Y;
+            field.world.step();
+            let now = field.watched();
+            if field.person().state() == "get_up" && state == "thrown" {
+                up = 1;
+                if faces.z < 0.0 {
+                    fronts += 1
+                } else {
+                    backs += 1
+                }
+                off = off.max(beside([&last[0], &last[1], &now]));
+            } else if up > 0 {
+                up += 1;
+                worst = worst.max(beside([&last[0], &last[1], &now]));
+                for (leg, stood) in stood.iter_mut().enumerate() {
+                    let ball = field.person().bones()[figure.legs[leg].ball].at;
+                    let stands = field.person().standing(leg).map(|_| ball);
+                    if let (Some(a), Some(b)) = (*stood, stands) {
+                        slip = slip.max(Vec3::new(a.x - b.x, a.y - b.y, 0.0).length());
+                    }
+                    *stood = stands;
+                }
+            }
+            last = vec![last.remove(1), now];
+        }
+        assert_eq!(field.person().state(), "stand", "throw {n}");
+        assert!(field.at("head").z > 1.4);
+    }
+    println!(
+        "{fronts} from the front, {backs} from the back; joints beside their course, in the world: {:.2} cm in the first step, {:.2} cm later; standing feet slide {:.2} mm",
+        off * 100.0,
+        worst * 100.0,
+        slip * 1000.0
+    );
+    assert!(fronts > 5 && backs > 5);
+    assert!(off < 0.062 && worst < 0.062 && slip < 0.005);
+}
+
+#[test]
+#[ignore = "needs WSE3_SOLDIERS"]
+fn the_same_steps_give_the_same_bits() {
+    let figure = figure();
+    let run = || {
+        let mut field = Field::new(&figure, 0.2);
+        for doing in ["run", "strike", "stagger", "get up"] {
+            begin(&mut field, doing, 0.3);
+        }
+        field.go(2.0);
+        let bits = field.person().bones().iter().flat_map(|b| b.at.to_array().map(f32::to_bits));
+        bits.collect::<Vec<u32>>()
+    };
+    let first = run();
+    assert!((0..3).all(|_| run() == first));
+}

@@ -96,3 +96,13 @@ Lantinga, under the zlib License.
 [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/): a program that contains it has to say where
 its source can be had, which is the address above and [crates.io](https://crates.io/crates/symphonia),
 in the version that `Cargo.lock` names. The licence does not reach the rest of the program.
+
+## Rapier
+
+<https://github.com/dimforge/rapier>
+
+`crates/motion` uses it unchanged for bodies and joints, with
+[Parry](https://github.com/dimforge/parry), [nalgebra](https://github.com/dimforge/nalgebra) and
+[simba](https://github.com/dimforge/simba) from the same authors. All of them are by Sébastien Crozet
+and others, under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). A copy of a
+program that contains them has to come with the text of that licence.

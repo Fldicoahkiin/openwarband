@@ -1,0 +1,781 @@
+//! Animation graphs: what a figure does when, read from a text file.
+//!
+//! `docs/motion.md` describes the file. Everything in it is checked against the figure once, so what
+//! runs has no names to look up and nothing left to go wrong.
+
+mod condition;
+
+pub use condition::{Condition, FACTS, Fact, Facts};
+
+use crate::Figure;
+use std::collections::HashMap;
+use wse3_table::{Kind, Problem, Table, Value, meant, parse, short};
+
+/// Mistakes that are listed for one file.
+const MOST_PROBLEMS: usize = 20;
+const MOST_STATES: usize = 1000;
+const MOST_RULES: usize = 2000;
+const MOST_TAKES: usize = 100;
+const MOST_LAYERS: usize = 16;
+/// Movements that one state mixes, and points of one curve.
+const MOST_POINTS: usize = 100;
+
+/// A value that the game sets.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Take {
+    pub name: String,
+    pub from: f32,
+    pub to: f32,
+    pub start: f32,
+    /// How much it may change in a second. What the game sets is reached at this pace.
+    pub change: Option<f32>,
+    pub unit: String,
+    pub about: String,
+}
+
+/// A number, or one that follows a value of the graph.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Amount {
+    Fixed(f32),
+    /// Straight lines between the points, and the same beyond the first and the last.
+    Along {
+        take: usize,
+        points: Vec<[f32; 2]>,
+    },
+}
+
+impl Amount {
+    pub fn at(&self, takes: &[f32]) -> f32 {
+        match self {
+            Self::Fixed(number) => *number,
+            Self::Along { take, points } => {
+                let x = takes[*take];
+                let next = points.partition_point(|p| p[0] <= x);
+                match (next.checked_sub(1).map(|n| points[n]), points.get(next)) {
+                    (Some(a), Some(b)) => a[1] + (b[1] - a[1]) * ((x - a[0]) / (b[0] - a[0])),
+                    (Some(a), None) => a[1],
+                    (None, Some(b)) => b[1],
+                    (None, None) => 0.0,
+                }
+            }
+        }
+    }
+}
+
+/// Which movements a state plays.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Play {
+    /// Stays in the pose it began with.
+    Nothing,
+    One(usize),
+    /// Mixes the two movements on both sides of a value.
+    Along {
+        take: usize,
+        points: Vec<(f32, usize)>,
+    },
+    /// The same for a direction in radians, where the last goes over into the first.
+    Around {
+        take: usize,
+        points: Vec<(f32, usize)>,
+    },
+    /// One for a body that lies on its front, one for its back.
+    Lying {
+        front: usize,
+        back: usize,
+    },
+}
+
+impl Play {
+    pub fn movements(&self) -> Vec<usize> {
+        match self {
+            Self::Nothing => vec![],
+            Self::One(one) => vec![*one],
+            Self::Along { points, .. } | Self::Around { points, .. } => {
+                points.iter().map(|(_, movement)| *movement).collect()
+            }
+            Self::Lying { front, back } => vec![*front, *back],
+        }
+    }
+}
+
+/// When a blow counts.
+#[derive(Clone, Debug, PartialEq)]
+pub enum At {
+    /// As the model file says for the movement.
+    File,
+    Times(Vec<[f32; 2]>),
+}
+
+/// How the body goes on when physics takes it over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Loose {
+    /// Goes on with the speed that every part had.
+    pub keeps_speed: bool,
+    /// The pose that the muscles pull towards.
+    pub towards: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct State {
+    pub name: String,
+    pub play: Play,
+    /// The movements are walks. Their pace follows `speed`, and their steps fall together.
+    pub in_step: bool,
+    /// Feet that stand keep their place, on whatever ground there is.
+    pub ground: bool,
+    pub at: Option<At>,
+    /// Seconds after which the next state of the same layer may begin.
+    pub next_from: Option<Amount>,
+    pub layer: Option<usize>,
+    /// Carried as far as the blow says, in its direction.
+    pub push: bool,
+    pub loose: Option<Loose>,
+    /// How fast it plays.
+    pub rate: Amount,
+    pub line: u32,
+}
+
+/// A way from one state to another.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rule {
+    /// Any state if there is none.
+    pub from: Option<Vec<usize>>,
+    pub to: usize,
+    pub when: Option<Condition>,
+    /// The event it waits for.
+    pub on: Option<String>,
+    /// Seconds for which an event that comes too early is kept.
+    pub keep: f32,
+    /// Seconds until nothing is left of the movement before.
+    pub over: Option<Amount>,
+}
+
+/// Bones that play a state of their own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layer {
+    pub name: String,
+    shares: Vec<Amount>,
+    /// For each bone of the figure, which of `shares` it has, counted from 1.
+    of_bone: Vec<u32>,
+    pub over: Option<Amount>,
+}
+
+impl Layer {
+    /// How much of a bone belongs to the layer.
+    pub fn share(&self, bone: usize, takes: &[f32]) -> f32 {
+        let share = (self.of_bone[bone] as usize).checked_sub(1);
+        share.map_or(0.0, |share| self.shares[share].at(takes))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Graph {
+    pub takes: Vec<Take>,
+    pub states: Vec<State>,
+    pub rules: Vec<Rule>,
+    pub layers: Vec<Layer>,
+    pub start: usize,
+    /// The value that says how fast the figure goes, if a state walks.
+    pub speed: Option<usize>,
+    by_name: HashMap<String, usize>,
+}
+
+impl Graph {
+    pub fn state(&self, name: &str) -> Option<usize> {
+        self.by_name.get(name).copied()
+    }
+
+    pub fn take(&self, name: &str) -> Option<usize> {
+        self.takes.iter().position(|take| take.name == name)
+    }
+
+    /// The model that a graph is made for, as its file names it.
+    pub fn model(text: &str) -> Result<Option<String>, Problem> {
+        let table = parse(text)?;
+        match table.get("model").map(|value| (&value.kind, value.line)) {
+            Some((Kind::Text(model), _)) => Ok(Some(model.clone())),
+            Some((_, line)) => Err(Problem::new(line, "`model` is no text")),
+            None => Ok(None),
+        }
+    }
+
+    /// Reads a graph for a figure. `file` is only named in what is wrong.
+    pub fn read(text: &str, file: &str, figure: &Figure) -> Result<Self, Vec<Problem>> {
+        let mut checker =
+            Checker { figure, takes: vec![], states: HashMap::new(), problems: vec![] };
+        let graph = parse(text)
+            .map_err(|problem| checker.problems.push(problem))
+            .and_then(|table| checker.graph(&table));
+        checker.problems.iter_mut().for_each(|problem| problem.file = file.to_owned());
+        match graph {
+            Ok(graph) if checker.problems.is_empty() => Ok(graph),
+            _ => Err(checker.problems),
+        }
+    }
+}
+
+/// Puts a graph together and notes everything that does not fit.
+struct Checker<'a> {
+    figure: &'a Figure,
+    takes: Vec<Take>,
+    states: HashMap<String, usize>,
+    problems: Vec<Problem>,
+}
+
+/// Notes the problem of something that could not be read.
+type Checked<T> = Result<T, ()>;
+
+impl Checker<'_> {
+    fn note(&mut self, problem: Problem) {
+        if self.problems.len() < MOST_PROBLEMS {
+            self.problems.push(problem);
+        }
+    }
+
+    /// Names that may stand somewhere, as long as anyone is told about them.
+    fn meant<'n>(&self, name: &str, names: impl IntoIterator<Item = &'n str>) -> String {
+        if self.problems.len() < MOST_PROBLEMS { meant(name, names) } else { String::new() }
+    }
+
+    fn refuse<T>(
+        &mut self,
+        line: u32,
+        what: impl Into<String>,
+        hint: impl Into<String>,
+    ) -> Checked<T> {
+        self.note(Problem::new(line, what).hint(hint));
+        Err(())
+    }
+
+    /// Only these names may stand in a table.
+    fn names(&mut self, table: &Table, place: &str, known: &[&str]) {
+        for (name, value) in &table.named {
+            if !known.contains(&name.as_str()) {
+                let what = format!("{place} has no `{}`", short(name));
+                let hint = self.meant(name, known.iter().copied());
+                self.note(Problem::new(value.line, what).hint(hint));
+            }
+        }
+    }
+
+    fn table<'v>(&mut self, value: &'v Value, name: &str) -> Checked<&'v Table> {
+        match &value.kind {
+            Kind::Table(table) => Ok(table),
+            _ => self.refuse(value.line, format!("`{name}` is {}, not a table", value.what()), ""),
+        }
+    }
+
+    fn text<'v>(&mut self, value: &'v Value, name: &str) -> Checked<&'v str> {
+        match &value.kind {
+            Kind::Text(text) => Ok(text),
+            _ => {
+                let hint = format!("Write it between quotes: `{name} = \"…\"`.");
+                self.refuse(value.line, format!("`{name}` is {}, not a text", value.what()), hint)
+            }
+        }
+    }
+
+    fn truth(&mut self, table: &Table, name: &str) -> Checked<bool> {
+        match table.get(name).map(|value| (&value.kind, value)) {
+            None | Some((Kind::Nothing, _)) => Ok(false),
+            Some((Kind::Truth(truth), _)) => Ok(*truth),
+            Some((_, value)) => {
+                let what = format!("`{name}` is {}, not true or false", value.what());
+                self.refuse(value.line, what, "")
+            }
+        }
+    }
+
+    fn number(&mut self, value: &Value, name: &str, least: f32, most: f32) -> Checked<f32> {
+        let Kind::Number(number) = value.kind else {
+            return self.refuse(
+                value.line,
+                format!("`{name}` is {}, not a number", value.what()),
+                "",
+            );
+        };
+        let number = number as f32;
+        if (least..=most).contains(&number) {
+            return Ok(number);
+        }
+        let hint = format!("It goes from {least} to {most}.");
+        self.refuse(value.line, format!("`{name}` is {number}"), hint)
+    }
+
+    /// A number, or `{ by = "…", { x, y }, … }`.
+    fn amount(&mut self, value: &Value, name: &str, least: f32, most: f32) -> Checked<Amount> {
+        let Kind::Table(table) = &value.kind else {
+            return self.number(value, name, least, most).map(Amount::Fixed);
+        };
+        self.names(table, &format!("the curve of `{name}`"), &["by"]);
+        let take = self.taken(value.line, table, "by")?;
+        let mut points: Vec<[f32; 2]> = vec![];
+        for point in table.listed.iter().take(MOST_POINTS) {
+            let hint = "Each point is two numbers: `{ value, result }`.";
+            let Kind::Table(Table { listed, .. }) = &point.kind else {
+                return self.refuse(point.line, format!("a point is {}", point.what()), hint);
+            };
+            let [x, y] = &listed[..] else {
+                return self.refuse(
+                    point.line,
+                    format!("a point has {} parts", listed.len()),
+                    hint,
+                );
+            };
+            let x = self.number(x, name, f32::MIN, f32::MAX)?;
+            points.push([x, self.number(y, name, least, most)?]);
+        }
+        self.rising(value.line, points.iter().map(|p| p[0]), name)?;
+        Ok(Amount::Along { take, points })
+    }
+
+    fn rising(&mut self, line: u32, points: impl Iterator<Item = f32>, name: &str) -> Checked<()> {
+        let points: Vec<f32> = points.collect();
+        if points.is_empty() {
+            return self.refuse(line, format!("`{name}` has no points"), "");
+        }
+        if points.windows(2).any(|p| p[0] >= p[1]) {
+            let hint = "Every point comes at a larger value than the one before.";
+            return self.refuse(line, format!("the points of `{name}` are out of order"), hint);
+        }
+        Ok(())
+    }
+
+    /// The value of the graph that an entry names.
+    fn taken(&mut self, line: u32, table: &Table, name: &str) -> Checked<usize> {
+        let Some(value) = table.get(name) else {
+            return self.refuse(line, format!("`{name}` is missing"), "It names one of `takes`.");
+        };
+        let text = self.text(value, name)?;
+        match self.takes.iter().position(|take| take.name == text) {
+            Some(take) => Ok(take),
+            None => {
+                let hint = self.meant(text, self.takes.iter().map(|take| take.name.as_str()));
+                self.refuse(value.line, format!("`takes` has no `{}`", short(text)), hint)
+            }
+        }
+    }
+
+    fn movement(&mut self, value: &Value) -> Checked<usize> {
+        let name = self.text(value, "play")?;
+        if let Some(movement) = self.figure.movement(name) {
+            return Ok(movement);
+        }
+        let hint = self.meant(name, self.figure.movements.iter().map(|m| m.name.as_str()));
+        self.refuse(value.line, format!("the model has no movement `{}`", short(name)), hint)
+    }
+
+    fn state_named(&mut self, value: &Value, name: &str) -> Checked<usize> {
+        let text = self.text(value, name)?;
+        if let Some(state) = self.states.get(text) {
+            return Ok(*state);
+        }
+        let mut names: Vec<&str> = self.states.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        let hint = self.meant(text, names);
+        self.refuse(value.line, format!("there is no state `{}`", short(text)), hint)
+    }
+
+    fn bone(&mut self, line: u32, name: &str) -> Checked<usize> {
+        if let Some(bone) = self.figure.bone(name) {
+            return Ok(bone);
+        }
+        let hint = self.meant(name, self.figure.bones.iter().take(500).map(|b| b.name.as_str()));
+        self.refuse(line, format!("the model has no bone `{}`", short(name)), hint)
+    }
+
+    fn few(&mut self, line: u32, what: &str, count: usize, most: usize) -> Checked<()> {
+        if count <= most {
+            return Ok(());
+        }
+        self.refuse(line, format!("{count} {what}"), format!("At most {most} are read."))
+    }
+
+    fn graph(&mut self, table: &Table) -> Checked<Graph> {
+        let known = ["model", "takes", "start", "states", "go", "layers"];
+        self.names(table, "a graph", &known);
+        if let Some(value) = table.listed.first() {
+            let hint = "Every part of a graph has a name.";
+            self.note(Problem::new(value.line, "a value without a name").hint(hint));
+        }
+        if let Some(value) = table.get("takes") {
+            let takes = self.table(value, "takes")?;
+            self.few(value.line, "values", takes.named.len(), MOST_TAKES)?;
+            for (name, value) in &takes.named {
+                if let Ok(take) = self.take(name, value) {
+                    self.takes.push(take);
+                }
+            }
+        }
+        let layers = match table.get("layers") {
+            Some(value) => self.layers(value)?,
+            None => vec![],
+        };
+        let Some(states) = table.get("states") else {
+            return self.refuse(1, "`states` is missing", "A graph has at least one state.");
+        };
+        let line = states.line;
+        let named = &self.table(states, "states")?.named;
+        self.few(line, "states", named.len(), MOST_STATES)?;
+        self.states = named.iter().enumerate().map(|(n, (name, _))| (name.clone(), n)).collect();
+        let mut states = vec![];
+        for (name, value) in named {
+            if let Ok(state) = self.state(name, value, &layers) {
+                states.push(state);
+            }
+        }
+        let start = match table.get("start") {
+            Some(value) => self.state_named(value, "start").unwrap_or(0),
+            None => {
+                let hint = "Name the state that everyone begins in: `start = \"stand\"`.";
+                self.refuse(1, "`start` is missing", hint).unwrap_or(0)
+            }
+        };
+        if states.get(start).is_some_and(|state: &State| state.layer.is_some()) {
+            let hint = "The state that everyone begins in moves the whole body.";
+            self.note(Problem::new(line, "`start` is a state of a layer").hint(hint));
+        }
+        let mut rules = vec![];
+        if let Some(value) = table.get("go") {
+            let list = self.table(value, "go")?;
+            self.few(value.line, "rules", list.listed.len(), MOST_RULES)?;
+            for value in &list.listed {
+                if let Ok(rule) = self.rule(value) {
+                    rules.push(rule);
+                }
+            }
+        }
+        let speed = self.takes.iter().position(|take| take.name == "speed");
+        if speed.is_none()
+            && let Some(state) = states.iter().find(|state| state.in_step)
+        {
+            let hint =
+                "`in_step` follows it: `takes = { speed = { from = 0, to = 6, start = 0 } }`.";
+            self.note(Problem::new(state.line, "`takes` has no `speed`").hint(hint));
+        }
+        if !self.problems.is_empty() || states.len() != self.states.len() {
+            return Err(());
+        }
+        Ok(Graph {
+            takes: std::mem::take(&mut self.takes),
+            states,
+            rules,
+            layers,
+            start,
+            speed,
+            by_name: std::mem::take(&mut self.states),
+        })
+    }
+
+    fn take(&mut self, name: &str, value: &Value) -> Checked<Take> {
+        let table = self.table(value, name)?;
+        self.names(table, "a value", &["from", "to", "start", "change", "unit", "about"]);
+        if FACTS.iter().any(|(fact, _, _)| *fact == name) || ["and", "or", "not"].contains(&name) {
+            let hint = "Conditions use this name for something else.";
+            return self.refuse(value.line, format!("a value cannot be called `{name}`"), hint);
+        }
+        let mut read = |field: &str, other: f32| match table.get(field) {
+            Some(value) => self.number(value, field, f32::MIN, f32::MAX),
+            None => Ok(other),
+        };
+        let (from, to) = (read("from", 0.0)?, read("to", 1.0)?);
+        let start = read("start", from.max(0.0).min(to))?;
+        if !(from < to && (from..=to).contains(&start)) {
+            let what = format!("`{name}` goes from {from} to {to} and starts at {start}");
+            return self.refuse(value.line, what, "`start` lies between `from` and `to`.");
+        }
+        let change = match table.get("change") {
+            Some(value) => Some(self.number(value, "change", 1e-3, 1e6)?),
+            None => None,
+        };
+        let mut words = |field: &str| match table.get(field) {
+            Some(value) => self.text(value, field).map(str::to_owned),
+            None => Ok(String::new()),
+        };
+        let (unit, about) = (words("unit")?, words("about")?);
+        Ok(Take { name: name.to_owned(), from, to, start, change, unit, about })
+    }
+
+    fn state(&mut self, name: &str, value: &Value, layers: &[Layer]) -> Checked<State> {
+        let line = value.line;
+        let table = self.table(value, name)?;
+        self.names(
+            table,
+            &format!("the state `{}`", short(name)),
+            &[
+                "play",
+                "in_step",
+                "feet",
+                "at",
+                "next_from",
+                "layer",
+                "push",
+                "bones",
+                "keeps_speed",
+                "towards",
+                "rate",
+            ],
+        );
+        let loose = match table.get("bones") {
+            None => None,
+            Some(value) => match self.text(value, "bones")? {
+                "physics" => Some(Loose {
+                    keeps_speed: self.truth(table, "keeps_speed")?,
+                    towards: match table.get("towards") {
+                        Some(value) => Some(self.movement(value)?),
+                        None => None,
+                    },
+                }),
+                "movement" => None,
+                other => {
+                    let what = format!("`bones` is \"{}\"", short(other));
+                    return self.refuse(value.line, what, "It is \"movement\" or \"physics\".");
+                }
+            },
+        };
+        if loose.is_none()
+            && let Some(value) = table.get("towards").or(table.get("keeps_speed"))
+        {
+            let hint = "They say how a body goes on that has `bones = \"physics\"`.";
+            self.note(
+                Problem::new(value.line, "`towards` and `keeps_speed` do nothing").hint(hint),
+            );
+        }
+        let play = match table.get("play") {
+            Some(value) => self.play(value)?,
+            None if loose.is_some() => Play::Nothing,
+            None => {
+                let hint = "`play = \"walk\"` names a movement of the model.";
+                return self.refuse(
+                    line,
+                    format!("the state `{}` plays nothing", short(name)),
+                    hint,
+                );
+            }
+        };
+        let ground = match table.get("feet") {
+            None => None,
+            Some(value) => match self.text(value, "feet")? {
+                "ground" => Some(true),
+                "free" => Some(false),
+                other => {
+                    let what = format!("`feet` is \"{}\"", short(other));
+                    return self.refuse(value.line, what, "It is \"ground\" or \"free\".");
+                }
+            },
+        };
+        let at = match table.get("at") {
+            None => None,
+            Some(value) => Some(self.times(value)?),
+        };
+        let next_from = match table.get("next_from") {
+            Some(value) => Some(self.amount(value, "next_from", 0.0, 1e4)?),
+            None => None,
+        };
+        let layer = match table.get("layer") {
+            None => None,
+            Some(value) => {
+                let text = self.text(value, "layer")?;
+                match layers.iter().position(|layer| layer.name == text) {
+                    Some(layer) => Some(layer),
+                    None => {
+                        let hint = self.meant(text, layers.iter().map(|layer| layer.name.as_str()));
+                        let what = format!("`layers` has no `{}`", short(text));
+                        return self.refuse(value.line, what, hint);
+                    }
+                }
+            }
+        };
+        if let (Some(_), Some(_)) = (&loose, layer) {
+            let hint = "Physics moves the whole body.";
+            return self.refuse(line, "a layer cannot have `bones = \"physics\"`", hint);
+        }
+        let rate = match table.get("rate") {
+            Some(value) => self.amount(value, "rate", 0.0, 100.0)?,
+            None => Amount::Fixed(1.0),
+        };
+        Ok(State {
+            name: name.to_owned(),
+            play,
+            in_step: self.truth(table, "in_step")?,
+            ground: ground.unwrap_or(loose.is_none()),
+            at,
+            next_from,
+            layer,
+            push: self.truth(table, "push")?,
+            loose,
+            rate,
+            line,
+        })
+    }
+
+    fn times(&mut self, value: &Value) -> Checked<At> {
+        let hint = "It is \"file\", or `{ from, until }` in seconds, or several of these.";
+        if let Kind::Text(text) = &value.kind {
+            if text == "file" {
+                return Ok(At::File);
+            }
+            return self.refuse(value.line, format!("`at` is \"{}\"", short(text)), hint);
+        }
+        let table = self.table(value, "at")?;
+        let mut pair = |table: &Table| -> Checked<[f32; 2]> {
+            let [from, until] = &table.listed[..] else {
+                return self.refuse(value.line, "`at` has something other than two times", hint);
+            };
+            let from = self.number(from, "at", 0.0, 1e4)?;
+            Ok([from, self.number(until, "at", from, 1e4)?])
+        };
+        if table.listed.first().is_some_and(|first| matches!(first.kind, Kind::Number(_))) {
+            return Ok(At::Times(vec![pair(table)?]));
+        }
+        let mut times = vec![];
+        for entry in table.listed.iter().take(MOST_POINTS) {
+            let empty = Table::default();
+            times.push(pair(if let Kind::Table(table) = &entry.kind { table } else { &empty })?);
+        }
+        Ok(At::Times(times))
+    }
+
+    fn play(&mut self, value: &Value) -> Checked<Play> {
+        let Kind::Table(table) = &value.kind else {
+            return self.movement(value).map(Play::One);
+        };
+        if table.get("front").is_some() || table.get("back").is_some() {
+            self.names(table, "`play`", &["front", "back"]);
+            let (Some(front), Some(back)) = (table.get("front"), table.get("back")) else {
+                let hint = "A body may lie either way: `{ front = \"…\", back = \"…\" }`.";
+                return self.refuse(value.line, "`front` or `back` is missing", hint);
+            };
+            return Ok(Play::Lying { front: self.movement(front)?, back: self.movement(back)? });
+        }
+        self.names(table, "`play`", &["by", "round", "front", "back"]);
+        let around = table.get("round").is_some();
+        if around == table.get("by").is_some() {
+            let hint = "`by = \"speed\"` mixes along a value, `round = \"toward\"` by a direction.";
+            return self.refuse(value.line, "`play` needs either `by` or `round`", hint);
+        }
+        let take = self.taken(value.line, table, if around { "round" } else { "by" })?;
+        self.few(value.line, "movements", table.listed.len(), MOST_POINTS)?;
+        let mut points = vec![];
+        for point in &table.listed {
+            let hint = "Each is a value and a movement: `{ 1.4, \"walk\" }`.";
+            let parts = match &point.kind {
+                Kind::Table(table) => &table.listed[..],
+                _ => &[],
+            };
+            let [at, movement] = parts else {
+                return self.refuse(point.line, "a movement without its value", hint);
+            };
+            let at = self.number(at, "play", f32::MIN, f32::MAX)?;
+            points.push((at, self.movement(movement)?));
+        }
+        if around {
+            points.iter_mut().for_each(|(at, _)| *at = crate::rigid::wrap(*at));
+            points.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        self.rising(value.line, points.iter().map(|(at, _)| *at), "play")?;
+        Ok(if around { Play::Around { take, points } } else { Play::Along { take, points } })
+    }
+
+    fn rule(&mut self, value: &Value) -> Checked<Rule> {
+        let table = self.table(value, "go")?;
+        self.names(table, "a rule", &["from", "to", "when", "on", "keep", "over"]);
+        let line = value.line;
+        let Some(to) = table.get("to") else {
+            return self.refuse(line, "a rule without `to`", "It names the state to go to.");
+        };
+        let to = self.state_named(to, "to");
+        let from = match table.get("from") {
+            None => {
+                let hint = "It names one state, several as `{ \"stand\", \"walk\" }`, or \"any\".";
+                return self.refuse(line, "a rule without `from`", hint);
+            }
+            Some(Value { kind: Kind::Text(text), .. }) if text == "any" => Ok(None),
+            Some(Value { kind: Kind::Table(list), .. }) => {
+                let states = list.listed.iter().take(MOST_STATES);
+                states
+                    .map(|value| self.state_named(value, "from"))
+                    .collect::<Checked<_>>()
+                    .map(Some)
+            }
+            Some(value) => self.state_named(value, "from").map(|state| Some(vec![state])),
+        };
+        let on = match table.get("on") {
+            Some(value) => Some(self.text(value, "on")?.to_owned()),
+            None => None,
+        };
+        let when = match table.get("when") {
+            None => None,
+            Some(value) => {
+                let text = self.text(value, "when")?;
+                let takes: Vec<&str> = self.takes.iter().map(|take| take.name.as_str()).collect();
+                match Condition::parse(text, &takes, on.is_some(), value.line) {
+                    Ok(condition) => Some(condition),
+                    Err(problem) => {
+                        self.note(problem);
+                        return Err(());
+                    }
+                }
+            }
+        };
+        if on.is_none() && when.is_none() {
+            let hint = "`on` waits for an event, `when` for a condition.";
+            return self.refuse(line, "a rule that never waits for anything", hint);
+        }
+        let keep = match table.get("keep") {
+            Some(value) => self.number(value, "keep", 0.0, 10.0)?,
+            None => 0.0,
+        };
+        let over = match table.get("over") {
+            Some(value) => Some(self.amount(value, "over", 0.0, 5.0)?),
+            None => None,
+        };
+        Ok(Rule { from: from?, to: to?, when, on, keep, over })
+    }
+
+    fn layers(&mut self, value: &Value) -> Checked<Vec<Layer>> {
+        let table = self.table(value, "layers")?;
+        self.few(value.line, "layers", table.named.len(), MOST_LAYERS)?;
+        let mut out = vec![];
+        for (name, value) in &table.named {
+            let table = self.table(value, name)?;
+            self.names(table, &format!("the layer `{}`", short(name)), &["from", "share", "over"]);
+            // From the bone that is named down, until another one is.
+            let mut named: HashMap<usize, Amount> = HashMap::new();
+            if let Some(value) = table.get("from") {
+                let text = self.text(value, "from")?;
+                named.insert(self.bone(value.line, text)?, Amount::Fixed(1.0));
+            }
+            if let Some(value) = table.get("share") {
+                for (bone, share) in &self.table(value, "share")?.named {
+                    let share = self.amount(share, bone, 0.0, 1.0)?;
+                    named.insert(self.bone(value.line, bone)?, share);
+                }
+            }
+            if named.is_empty() {
+                let hint = "`from = \"spine1\"` gives it this bone and all that hang on it.";
+                return self.refuse(
+                    value.line,
+                    format!("the layer `{}` has no bones", short(name)),
+                    hint,
+                );
+            }
+            let mut shares = vec![];
+            let mut of_bone: Vec<u32> = Vec::with_capacity(self.figure.bones.len());
+            for (n, bone) in self.figure.bones.iter().enumerate() {
+                if let Some(share) = named.remove(&n) {
+                    shares.push(share);
+                    of_bone.push(shares.len() as u32);
+                } else {
+                    of_bone.push(bone.parent.map_or(0, |parent| of_bone[parent]));
+                }
+            }
+            let over = match table.get("over") {
+                Some(value) => Some(self.amount(value, "over", 0.0, 5.0)?),
+                None => None,
+            };
+            out.push(Layer { name: name.clone(), shares, of_bone, over });
+        }
+        Ok(out)
+    }
+}

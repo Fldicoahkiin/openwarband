@@ -1,0 +1,21 @@
+[package]
+name = "wse3-motion"
+description = "Animation graphs, movements that join without a jump, and people who can be knocked down"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+glam.workspace = true
+rapier3d = { version = "0.36.1", features = ["enhanced-determinism"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror.workspace = true
+wse3-model = { path = "../model" }
+wse3-table = { path = "../table" }
+
+[dev-dependencies]
+png = "0.18"
+wse3-render.workspace = true

@@ -1,0 +1,1021 @@
+//! Someone who moves as an animation graph says.
+
+use crate::{
+    Figure, Ground, Leftover, Rigid, Trunk,
+    feet::{Feet, Walk, Wish},
+    graph::{Fact, Facts, Graph, Rule},
+    leftover::{Fade, PLACE, SPEED},
+    playing::{Part, Playing, Told, pose, way},
+    rigid::{between, spin_of, wrap},
+};
+use glam::{Quat, Vec3};
+use std::sync::Arc;
+
+/// Seconds between two steps.
+pub const STEP: f32 = 1.0 / 60.0;
+
+/// Metres per second and second at which what is left of a movement may speed bones up, on average:
+/// where the graph does not say how long it takes, and where it does.
+const GENTLE: f32 = 46.0;
+const SUDDEN: f32 = 130.0;
+/// Seconds that joining a movement takes at least and at most.
+const SHORTEST: f32 = 0.15;
+const LONGEST: f32 = 2.0;
+/// Metres per second and second at which a figure is brought to the speed of its next movement.
+const BRAKE: f32 = 18.0;
+/// Radians that a figure turns in a second to face where it should, and how fast that may change.
+const TURNS: f32 = 9.0;
+const TURN_HASTE: f32 = 40.0;
+/// Metres per second and second at which `speed` changes when the graph does not say.
+const HASTE: f32 = 9.0;
+/// How high the hips are, as a share of the length of the legs, when feet take hold of the ground and
+/// when they let go of it. Someone who lies does not stand.
+const UPRIGHT: [f32; 2] = [0.55, 0.45];
+/// How far the hips may lean for that, as the upward part of what points up when they stand.
+const LEANS: [f32; 2] = [0.75, 0.6];
+/// How many times as fast as it is a walk may be played.
+const FASTEST: f32 = 2.2;
+/// Radians a second at which the trunk bends away from a blow that pushes a metre, and the most metres
+/// a second at which the whole figure gives way at once.
+const FLINCH: f32 = 3.0;
+const MOST_GIVE: f32 = 1.5;
+/// How quickly the length of the steps follows the speed.
+const STRIDES: f32 = 14.0;
+/// How quickly a body that lies is lifted out of the ground.
+const LIFTS: f32 = 16.0;
+/// Events that wait at the same time, and blows that are remembered.
+const MOST_EVENTS: usize = 32;
+const MOST_BLOWS: usize = 64;
+
+/// A blow that counts at this moment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Blow {
+    /// The same as long as it is the same blow.
+    pub number: u64,
+    /// Which of the graph's states strikes it.
+    pub state: usize,
+}
+
+struct Waiting {
+    event: String,
+    told: Told,
+    /// Seconds since it was sent.
+    since: f32,
+}
+
+/// Where the bones of someone were at the end of a step.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Shown {
+    pub root: Rigid,
+    /// Relative to the parents, before the feet were put on the ground.
+    pub local: Vec<Rigid>,
+    /// In the world, as they are drawn.
+    pub world: Vec<Rigid>,
+}
+
+/// What a person asks of the physics.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Loosen {
+    /// Become a body. A push gives it another speed.
+    Begin { push: Option<Vec3>, height: f32 },
+    /// Go on as a body, but with another speed.
+    Push { push: Vec3, height: f32 },
+}
+
+pub struct Person {
+    pub figure: Arc<Figure>,
+    graph: Arc<Graph>,
+    /// On the ground, facing where the figure faces.
+    pub root: Rigid,
+    /// The direction to face, as an angle to the left of +Y.
+    pub facing: Option<f32>,
+    pub alive: bool,
+    takes: Vec<f32>,
+    goals: Vec<f32>,
+    base: Playing,
+    layers: Vec<Option<Playing>>,
+    waiting: Vec<Waiting>,
+    blows: Vec<u64>,
+    begun: u64,
+    left: Vec<Leftover>,
+    /// The speed over the ground that is left from the movement before.
+    slide: Fade,
+    /// Radians a second.
+    turning: f32,
+    /// How fast a walk goes round, compared with its movements.
+    pace: f32,
+    /// Where the movements alone have the bones.
+    target: Vec<Rigid>,
+    local: Vec<Rigid>,
+    world: Vec<Rigid>,
+    /// One step ago and two steps ago.
+    pub(crate) before: [Shown; 2],
+    feet: Feet,
+    /// How deep a body that lies is in the ground, and how much of that is left from before.
+    lies: bool,
+    deep: f32,
+    sunk: Fade,
+    /// How far it is lifted so that it does not sink deeper, and how fast that changes.
+    lift: [f32; 2],
+    /// Seconds for which a loose body has hardly moved.
+    at_rest: f32,
+    /// Whether physics moves the bones.
+    pub(crate) loose: bool,
+    pub(crate) ask: Option<Loosen>,
+    spare: Spare,
+    /// Something that is done wrong on purpose.
+    #[cfg(test)]
+    pub(crate) broken: Option<Broken>,
+}
+
+/// Mistakes that the tests have to find.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Broken {
+    /// New movements are joined from the right place, but at rest.
+    Speed,
+    /// Feet go where the movement has them.
+    Feet,
+}
+
+#[derive(Default)]
+struct Spare {
+    a: Vec<Rigid>,
+    b: Vec<Rigid>,
+    c: Vec<Rigid>,
+}
+
+/// What a condition may ask about.
+struct Now<'a> {
+    person: &'a Person,
+    playing: &'a Playing,
+    told: Told,
+}
+
+impl Facts for Now<'_> {
+    fn take(&self, take: usize) -> f32 {
+        self.person.takes[take]
+    }
+
+    fn fact(&self, fact: Fact) -> f32 {
+        let truth = |truth: bool| f32::from(u8::from(truth));
+        match fact {
+            Fact::Time => self.playing.time,
+            Fact::Done => truth(self.person.is_done(self.playing)),
+            Fact::AtRest => self.person.at_rest,
+            Fact::Alive => truth(self.person.alive),
+            Fact::Push => self.told.push,
+            Fact::Height => self.told.height,
+            Fact::X => self.told.x,
+            Fact::Y => self.told.y,
+        }
+    }
+}
+
+/// What has begun in a step.
+#[derive(Clone, Copy, Debug, Default)]
+struct Begun {
+    base: bool,
+    /// The layers that changed, as bits.
+    layers: u32,
+    over: Option<f32>,
+}
+
+impl Person {
+    pub fn new(figure: Arc<Figure>, graph: Arc<Graph>, at: Vec3, yaw: f32) -> Self {
+        let takes: Vec<f32> = graph.takes.iter().map(|take| take.start).collect();
+        let mut person = Self {
+            left: vec![Leftover::default(); figure.bones.len()],
+            layers: vec![None; graph.layers.len()],
+            root: Rigid::standing(at, yaw),
+            facing: None,
+            alive: true,
+            goals: takes.clone(),
+            takes,
+            base: Playing::new(graph.start, Told::default(), false, 1),
+            waiting: vec![],
+            blows: vec![],
+            begun: 1,
+            slide: Fade::default(),
+            turning: 0.0,
+            pace: 1.0,
+            target: vec![],
+            local: vec![],
+            world: vec![],
+            before: Default::default(),
+            feet: Feet::default(),
+            lies: false,
+            deep: 0.0,
+            sunk: Fade::default(),
+            lift: [0.0; 2],
+            at_rest: 0.0,
+            loose: false,
+            ask: None,
+            #[cfg(test)]
+            broken: None,
+            spare: Spare::default(),
+            figure,
+            graph,
+        };
+        person.local = person.poses();
+        person.target = person.local.clone();
+        person.figure.solve(person.root, &person.local, &mut person.world);
+        let shown = person.shown(person.local.clone());
+        person.before = [shown.clone(), shown];
+        person
+    }
+
+    /// Where every bone is in the world.
+    pub fn bones(&self) -> &[Rigid] {
+        &self.world
+    }
+
+    pub fn graph(&self) -> &Graph {
+        &self.graph
+    }
+
+    /// Tells that something has happened. The graph decides what follows from it, in the next step.
+    /// A blow that has been told before is not felt again.
+    pub fn send(&mut self, event: &str, told: Told) {
+        if let Some(blow) = told.blow {
+            if self.blows.contains(&blow) {
+                return;
+            }
+            if self.blows.len() == MOST_BLOWS {
+                self.blows.remove(0);
+            }
+            self.blows.push(blow);
+        }
+        if self.waiting.len() < MOST_EVENTS {
+            self.waiting.push(Waiting { event: event.to_owned(), told, since: 0.0 });
+        }
+    }
+
+    /// Sets one of the graph's values. False if it has none of this name.
+    pub fn set(&mut self, name: &str, value: f32) -> bool {
+        let Some(take) = self.graph.take(name) else { return false };
+        let of = &self.graph.takes[take];
+        self.goals[take] = if value.is_finite() { value.clamp(of.from, of.to) } else { of.start };
+        true
+    }
+
+    /// What one of the graph's values is at this moment.
+    pub fn get(&self, name: &str) -> Option<f32> {
+        self.graph.take(name).map(|take| self.takes[take])
+    }
+
+    /// The state of the uppermost layer that has one, or else that of the whole body.
+    pub fn state(&self) -> &str {
+        &self.graph.states[self.top().state].name
+    }
+
+    /// The state that moves the whole body.
+    pub fn base_state(&self) -> &str {
+        &self.graph.states[self.base.state].name
+    }
+
+    pub(crate) fn base_index(&self) -> usize {
+        self.base.state
+    }
+
+    /// Seconds since [`Self::state`] began.
+    pub fn time(&self) -> f32 {
+        self.top().time
+    }
+
+    /// Whether a leg stands, and the place on the ground that the ball of its foot has to keep.
+    pub fn standing(&self, leg: usize) -> Option<Vec3> {
+        self.feet.standing(leg)
+    }
+
+    /// The movements that move the whole body: which of `Figure::movements`, how much of each, and
+    /// the second that it is at.
+    pub fn movements(&self) -> Vec<(usize, f32, f32)> {
+        let parts = self.base.parts(&self.graph, &self.figure, &self.takes, 0.0);
+        let of = |part: &Part| &self.figure.movements[part.movement];
+        parts.iter().map(|part| (part.movement, part.weight, of(part).moment(part.time))).collect()
+    }
+
+    /// What is played, the uppermost layer first.
+    fn playing(&self) -> impl Iterator<Item = &Playing> {
+        self.layers.iter().rev().flatten().chain([&self.base])
+    }
+
+    fn top(&self) -> &Playing {
+        self.playing().next().unwrap_or(&self.base)
+    }
+
+    /// Whether an event would be followed at once.
+    pub fn can(&self, event: &str) -> bool {
+        self.graph.rules.iter().filter(|rule| rule.on.as_deref() == Some(event)).any(|rule| {
+            let holds = |playing| self.holds(rule, playing, Told::default());
+            self.may(rule).is_some_and(holds)
+        })
+    }
+
+    /// The blow that counts at this moment, if there is one.
+    pub fn blow(&self) -> Option<Blow> {
+        self.playing()
+            .find(|playing| playing.counts(&self.graph, &self.figure, &self.takes))
+            .map(|playing| Blow { number: playing.number, state: playing.state })
+    }
+
+    fn is_done(&self, playing: &Playing) -> bool {
+        let length = playing.length(&self.graph, &self.figure, &self.takes);
+        length.is_some_and(|length| playing.time >= length - 1e-4)
+    }
+
+    fn holds(&self, rule: &Rule, playing: &Playing, told: Told) -> bool {
+        rule.when.as_ref().is_none_or(|when| when.holds(&Now { person: self, playing, told }))
+    }
+
+    /// The state that a rule would lead away from, if the figure is in it and it lets go.
+    fn may(&self, rule: &Rule) -> Option<&Playing> {
+        // Whatever comes from any state breaks into what is going on. All others wait for it.
+        let Some(from) = &rule.from else { return Some(self.top()) };
+        let from = self.playing().find(|playing| from.contains(&playing.state))?;
+        let busy = match self.graph.states[rule.to].layer {
+            Some(layer) => self.layers[layer].as_ref(),
+            None => Some(&self.base),
+        };
+        let lets_go = |playing: &Playing| {
+            let next = &self.graph.states[playing.state].next_from;
+            next.as_ref().is_none_or(|next| playing.time >= next.at(&self.takes))
+        };
+        busy.into_iter().chain([from]).all(lets_go).then_some(from)
+    }
+
+    /// Follows the first rule that applies, for the whole body and for each layer. No more than one
+    /// for each, so states that lead to each other in a circle take a step for every change.
+    fn decide(&mut self) -> Begun {
+        let mut begun = Begun::default();
+        let mut used = vec![false; self.waiting.len()];
+        let mut moved = vec![false; self.layers.len() + 1];
+        let graph = self.graph.clone();
+        for rule in &graph.rules {
+            let layer = graph.states[rule.to].layer;
+            let slot = layer.map_or(0, |layer| layer + 1);
+            if moved[slot] {
+                continue;
+            }
+            let Some(playing) = self.may(rule) else { continue };
+            let told = match &rule.on {
+                None => {
+                    // Going on in the same state is not beginning it anew.
+                    let now = layer.map_or(Some(&self.base), |layer| self.layers[layer].as_ref());
+                    let same = now.is_some_and(|now| now.state == rule.to);
+                    if same || !self.holds(rule, playing, Told::default()) {
+                        continue;
+                    }
+                    Told::default()
+                }
+                Some(on) => {
+                    let found = self.waiting.iter().zip(&used).position(|(waiting, used)| {
+                        !used && waiting.event == *on && self.holds(rule, playing, waiting.told)
+                    });
+                    let Some(found) = found else { continue };
+                    used[found] = true;
+                    self.waiting[found].told
+                }
+            };
+            moved[slot] = true;
+            let over = rule.over.as_ref().map(|over| over.at(&self.takes));
+            begun.over = match (begun.over, over) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            self.begin(rule.to, told, rule.from.is_none(), &mut begun);
+        }
+        // An event is kept as long as the most patient rule for it says.
+        let mut used = used.into_iter();
+        self.waiting.retain_mut(|waiting| {
+            let keep = graph.rules.iter().filter(|rule| rule.on.as_deref() == Some(&waiting.event));
+            let keep = keep.map(|rule| rule.keep).fold(0.0, f32::max);
+            waiting.since += STEP;
+            used.next() != Some(true) && waiting.since <= keep
+        });
+        begun
+    }
+
+    fn begin(&mut self, state: usize, told: Told, from_any: bool, begun: &mut Begun) {
+        self.begun += 1;
+        if let (Some(way), Some(take)) = (told.way(), self.graph.take("given")) {
+            // The direction of a push, seen from the figure, for states that mix by it.
+            let given = wrap((-way.x).atan2(way.y) - self.root.yaw());
+            (self.takes[take], self.goals[take]) = (given, given);
+        }
+        let playing = Playing::new(state, told, self.lies_on_front(), self.begun);
+        let of = &self.graph.states[state];
+        if let Some(layer) = of.layer {
+            self.layers[layer] = Some(playing);
+            begun.layers |= 1 << layer;
+            return;
+        }
+        if from_any || of.loose.is_some() {
+            for (n, layer) in self.layers.iter_mut().enumerate() {
+                if layer.take().is_some() {
+                    begun.layers |= 1 << n;
+                }
+            }
+        }
+        if of.loose.is_some() {
+            let push = told.way().map(|way| throw(way, told.push));
+            let height = told.height;
+            self.ask = match (self.loose, push) {
+                (true, Some(push)) => Some(Loosen::Push { push, height }),
+                (true, None) => None,
+                (false, push) => Some(Loosen::Begin { push, height }),
+            };
+            self.at_rest = 0.0;
+        }
+        self.base = playing;
+        begun.base = true;
+    }
+
+    /// Whether the body faces the ground.
+    fn lies_on_front(&self) -> bool {
+        let hips = self.figure.hips;
+        let rest = self.figure.stands[hips].turn;
+        (self.world[hips].turn * rest.conjugate() * Vec3::Y).z < 0.0
+    }
+
+    /// Where the movements alone have every bone at this moment.
+    fn poses(&mut self) -> Vec<Rigid> {
+        let figure = self.figure.clone();
+        let mut spare = std::mem::take(&mut self.spare);
+        let mut out = vec![];
+        let mut parts = self.base.parts(&self.graph, &figure, &self.takes, 0.0);
+        if let Some(towards) = self.graph.states[self.base.state].loose.and_then(|l| l.towards) {
+            parts = vec![Part { movement: towards, weight: 1.0, time: self.base.time }];
+        }
+        pose(&figure, &parts, &mut out, &mut spare.a);
+        for (n, playing) in self.layers.iter().enumerate() {
+            let Some(playing) = playing else { continue };
+            let parts = playing.parts(&self.graph, &figure, &self.takes, 0.0);
+            pose(&figure, &parts, &mut spare.b, &mut spare.a);
+            // The turns of both, seen from the figure, so that a layer keeps its direction whatever
+            // the bones below it do.
+            figure.solve(Rigid::IDENTITY, &spare.b, &mut spare.c);
+            figure.solve(Rigid::IDENTITY, &out, &mut spare.a);
+            let layer = &self.graph.layers[n];
+            let mut mixed: Vec<(Quat, bool)> = Vec::with_capacity(figure.bones.len());
+            for (n, bone) in figure.bones.iter().enumerate() {
+                let share = layer.share(n, &self.takes);
+                let (above, whole) =
+                    bone.parent.map_or((Quat::IDENTITY, false), |parent| mixed[parent]);
+                if share >= 1.0 && whole {
+                    out[n] = spare.b[n];
+                } else if share > 0.0 {
+                    let turn = between(spare.a[n].turn, spare.c[n].turn, share);
+                    out[n].turn = (above.conjugate() * turn).normalize();
+                    out[n].at = out[n].at.lerp(spare.b[n].at, share);
+                }
+                mixed.push((above * out[n].turn, share >= 1.0));
+            }
+        }
+        self.spare = spare;
+        out
+    }
+
+    /// One step, up to where physics takes over.
+    pub(crate) fn step(&mut self, ground: &dyn Ground) {
+        self.follow();
+        let was_loose = self.loose;
+        let mut begun = self.decide();
+        self.end_layers(&mut begun);
+        self.loose = self.graph.states[self.base.state].loose.is_some();
+        if self.loose {
+            self.lies = false;
+            self.feet.release();
+            self.advance_time();
+            self.target = self.poses();
+            return;
+        }
+        if was_loose {
+            self.stand_where_it_lies();
+            begun.base = true;
+        }
+        if begun.base {
+            self.match_steps();
+        }
+        let joins = begun.base || begun.layers != 0;
+        let start = if joins { self.poses() } else { std::mem::take(&mut self.target) };
+        // Both the body and the movement have to be up, not only one of them on its way.
+        let stands = self.graph.states[self.base.state].ground && !self.figure.legs.is_empty();
+        let on_ground = stands && self.is_upright(&self.before[0].local) && self.is_upright(&start);
+        // When the feet take hold of the ground or let go of it, the pose goes on from where the ground
+        // had brought it.
+        let switches = on_ground == self.feet.is_free();
+        if switches {
+            let figure = self.figure.clone();
+            for shown in &mut self.before {
+                figure.locals(shown.root, &shown.world, &mut shown.local);
+            }
+        }
+        if !on_ground {
+            self.feet.release();
+        }
+        let speed = self.advance(begun.base || switches, on_ground, ground);
+        // The feet want to know where the new movement, with steps as long as they are now, would have
+        // had them a step ago.
+        let cut = begun.base.then(|| self.balls(&start));
+        self.target = self.poses();
+        begun.base |= switches;
+        let joined = (joins || switches).then(|| self.join(&begun, &start));
+        if begun.base {
+            self.flinch();
+        }
+        self.local.clear();
+        self.local.extend_from_slice(&self.target);
+        for (bone, left) in self.local.iter_mut().zip(&mut self.left) {
+            left.pass(STEP);
+            left.apply(bone);
+        }
+        self.turn_to_face();
+        let settled = self.local.clone();
+        if on_ground {
+            self.lies = false;
+            self.stand(ground, speed, cut.as_deref(), was_loose);
+        } else {
+            let height = self.figure.height;
+            if let Some(floor) = ground.under(self.root.at, height * 0.5, height * 4.0) {
+                self.root.at.z += (floor.height - self.root.at.z) * 0.2;
+            }
+            self.lie(ground, joined);
+        }
+        self.remember(settled);
+    }
+
+    /// Lets a walk begin with the step that the feet are nearest to.
+    fn match_steps(&mut self) {
+        const TRIES: usize = 24;
+        let Some(round) = self.base.round(&self.graph, &self.figure, &self.takes) else { return };
+        if self.figure.legs.is_empty() || !self.graph.states[self.base.state].ground {
+            return;
+        }
+        let [now, before] = &self.before;
+        let speed = (now.root.at - before.root.at) / STEP;
+        let share = (speed.length() / round.speed()).min(FASTEST);
+        let pace = share.sqrt().max(0.5);
+        let ball = |shown: &Shown, leg: &crate::Leg| shown.world[leg.ball].at;
+        let legs = self.figure.legs.iter();
+        let feet: Vec<[Vec3; 2]> = legs
+            .map(|leg| {
+                let at = now.root.inverse().point(ball(now, leg));
+                let moves = (ball(now, leg) - ball(before, leg)) / STEP - speed;
+                [at, now.root.turn.conjugate() * moves]
+            })
+            .collect();
+        self.base.stride = share / pace;
+        let mut tries: Vec<Vec<Rigid>> = Vec::with_capacity(TRIES);
+        for n in 0..TRIES {
+            self.base.rounds = n as f32 / TRIES as f32;
+            let local = self.poses();
+            tries.push(self.balls(&local));
+        }
+        let apart = round.length / pace / TRIES as f32;
+        let off = |n: usize| -> f32 {
+            let next = &tries[(n + 1) % TRIES];
+            let legs = tries[n].iter().zip(next).zip(&feet);
+            legs.map(|((ball, next), [at, moves])| {
+                let own = (next.at - ball.at) / apart;
+                ball.at.distance_squared(*at) + 0.01 * own.distance_squared(*moves)
+            })
+            .sum()
+        };
+        let best = (0..TRIES).min_by(|a, b| off(*a).total_cmp(&off(*b))).unwrap_or(0);
+        self.base.rounds = best as f32 / TRIES as f32;
+    }
+
+    /// Whether the hips are high enough and straight enough in a pose for the feet to carry them.
+    fn is_upright(&self, local: &[Rigid]) -> bool {
+        let figure = &self.figure;
+        let line = std::iter::successors(Some(figure.hips), |bone| figure.bones[*bone].parent);
+        let hips = line.fold(Rigid::IDENTITY, |place, bone| local[bone] * place);
+        let up = hips.turn * (figure.stands[figure.hips].turn.conjugate() * Vec3::Z);
+        let holds = usize::from(!self.feet.is_free());
+        hips.at.z > figure.leg_length * UPRIGHT[holds] && up.z > LEANS[holds]
+    }
+
+    fn shown(&self, local: Vec<Rigid>) -> Shown {
+        Shown { root: self.root, local, world: self.world.clone() }
+    }
+
+    fn remember(&mut self, local: Vec<Rigid>) {
+        self.before.swap(0, 1);
+        self.before[0] = self.shown(local);
+    }
+
+    /// Lets the values go where the game wants them.
+    fn follow(&mut self) {
+        for (n, take) in self.graph.takes.iter().enumerate() {
+            let most = take.change.or((Some(n) == self.graph.speed).then_some(HASTE));
+            let most = most.map_or(f32::MAX, |most| most * STEP);
+            self.takes[n] += (self.goals[n] - self.takes[n]).clamp(-most, most);
+        }
+    }
+
+    /// Takes away the states of layers that have come to their end.
+    fn end_layers(&mut self, begun: &mut Begun) {
+        for n in 0..self.layers.len() {
+            let done = self.layers[n].as_ref().is_some_and(|playing| self.is_done(playing));
+            if done && begun.layers & (1 << n) == 0 {
+                self.layers[n] = None;
+                begun.layers |= 1 << n;
+                let over = self.graph.layers[n].over.as_ref().map(|over| over.at(&self.takes));
+                begun.over = begun.over.or(over);
+            }
+        }
+    }
+
+    fn advance_time(&mut self) {
+        for playing in self.layers.iter_mut().flatten().chain([&mut self.base]) {
+            playing.time += STEP * self.graph.states[playing.state].rate.at(&self.takes);
+        }
+    }
+
+    /// Goes on by a step, and says how fast the root goes over the ground.
+    fn advance(&mut self, begun: bool, on_ground: bool, ground: &dyn Ground) -> Vec3 {
+        let (figure, graph) = (self.figure.clone(), self.graph.clone());
+        let round = self.base.round(&graph, &figure, &self.takes);
+        let state = &graph.states[self.base.state];
+        let facing = self.root.turn;
+        // The speed that a walk should have, once the figure is on its feet.
+        let feet = state.ground && !figure.legs.is_empty();
+        let wanted = round.map(|round| {
+            if feet && !on_ground {
+                return Vec3::ZERO;
+            }
+            let speed = match graph.speed.filter(|_| state.in_step) {
+                Some(take) => self.takes[take],
+                None => round.speed(),
+            };
+            facing * round.way.normalize_or_zero() * speed
+        });
+        let from = self.base.parts(&graph, &figure, &self.takes, 0.0);
+        if begun {
+            let old = (self.before[0].root.at - self.before[1].root.at) / STEP;
+            let new = wanted.unwrap_or_else(|| {
+                let to = self.base.parts(&graph, &figure, &self.takes, STEP);
+                facing * self.carried(&from, &to).at / STEP
+            });
+            let mut off = Vec3::new(old.x - new.x, old.y - new.y, 0.0);
+            if let Some(way) = self.base.told.way().filter(|_| state.push) {
+                off += way * self.base.told.push.clamp(0.0, MOST_GIVE);
+            }
+            self.slide = Fade::new(off, Vec3::ZERO, off.length() * 1.9 / BRAKE);
+        }
+        self.slide.pass(STEP);
+        let slide = self.slide.value();
+        let before = self.root.at;
+        self.advance_time();
+        if let (Some(round), Some(wanted)) = (round, wanted) {
+            let speed = self.keep_clear(wanted + slide, ground);
+            let ahead = facing * round.way.normalize_or_zero();
+            // Someone who still goes much faster than this walk is meant for does not take faster steps
+            // than legs can.
+            let share = (speed.dot(ahead) / round.speed()).clamp(0.0, FASTEST);
+            // A slow walk takes shorter steps as well as slower ones, if there are feet to place.
+            self.pace = if feet { share.sqrt().max(0.5) } else { share };
+            let stride = if self.pace > 0.0 { share / self.pace } else { 1.0 };
+            let of = &mut self.base;
+            if begun || !feet {
+                (of.stride, of.striding) = (stride, 0.0);
+            } else {
+                of.striding +=
+                    (STRIDES * STRIDES * (stride - of.stride) - 2.0 * STRIDES * of.striding) * STEP;
+                of.stride += of.striding * STEP;
+            }
+            self.base.rounds += self.pace * STEP / round.length;
+            self.root.at += speed * STEP;
+        } else {
+            self.pace = 1.0;
+            let to = self.base.parts(&graph, &figure, &self.takes, 0.0);
+            self.root = self.root * self.carried(&from, &to);
+            let speed = (self.root.at - before) / STEP + slide;
+            self.root.at = before + self.keep_clear(speed, ground) * STEP;
+        }
+        (self.root.at - before) / STEP
+    }
+
+    /// The speed with which a figure does not run into a wall: it slows down before one, and goes on
+    /// along it.
+    fn keep_clear(&self, mut speed: Vec3, ground: &dyn Ground) -> Vec3 {
+        let height = self.figure.height;
+        let at = |share: f32| self.root.at + Vec3::Z * (height * share);
+        let trunk = Trunk { low: at(0.37), high: at(0.8), radius: height * 0.17 };
+        for _ in 0..3 {
+            let fast = speed.length();
+            let Some(way) = speed.try_normalize().filter(|_| fast > 0.01) else { break };
+            let look = fast * fast / (2.0 * BRAKE) + fast * STEP;
+            let Some(obstacle) = ground.ahead(trunk, way, look) else { break };
+            let normal = Vec3::new(obstacle.normal.x, obstacle.normal.y, 0.0);
+            // A slope that can be walked is none.
+            let Some(away) = normal.try_normalize().filter(|_| normal.length() > 0.7) else {
+                break;
+            };
+            let into = -speed.dot(away);
+            let left = obstacle.far * -way.dot(away);
+            let most = (2.0 * BRAKE * (left - fast * STEP).max(0.0)).sqrt();
+            if into <= most {
+                break;
+            }
+            speed += away * (into - most);
+        }
+        speed
+    }
+
+    /// The way of a movement, or that of the push that began it: as far, in its direction.
+    fn carried(&self, from: &[Part], to: &[Part]) -> Rigid {
+        let own = way(&self.figure, from, to);
+        let state = &self.graph.states[self.base.state];
+        let Some(push) = self.base.told.way().filter(|_| state.push) else { return own };
+        let movements = &self.figure.movements;
+        let whole: Vec3 = from.iter().map(|p| movements[p.movement].whole.at * p.weight).sum();
+        let length = whole.length();
+        let share = if length > 0.05 { own.at.dot(whole) / (length * length) } else { 0.0 };
+        let push = self.root.turn.conjugate() * push * self.base.told.push;
+        Rigid::new(own.turn, push * share)
+    }
+
+    fn turn_to_face(&mut self) {
+        let off = self.facing.map_or(0.0, |facing| wrap(facing - self.root.yaw()));
+        // As fast as it can still be stopped in time.
+        let most = (2.0 * TURN_HASTE * 0.8 * off.abs()).sqrt().min(TURNS).min(off.abs() / STEP);
+        let change = most.copysign(off) - self.turning;
+        self.turning += change.clamp(-TURN_HASTE * STEP, TURN_HASTE * STEP);
+        self.root.turn = (Quat::from_rotation_z(self.turning * STEP) * self.root.turn).normalize();
+    }
+
+    /// Puts the root where the movement that begins has its hips over where the body lies.
+    fn stand_where_it_lies(&mut self) {
+        let figure = self.figure.clone();
+        let start = self.poses();
+        let mut world = vec![];
+        figure.solve(Rigid::IDENTITY, &start, &mut world);
+        // From the hips to the head, over the ground.
+        let angle = |bones: &[Rigid]| {
+            let v = bones[figure.top].at - bones[figure.hips].at;
+            (-v.x).atan2(v.y)
+        };
+        let turn = Quat::from_rotation_z(wrap(angle(&self.world) - angle(&world)));
+        let hips = self.world[figure.hips].at - turn * world[figure.hips].at;
+        self.root = Rigid::new(turn, Vec3::new(hips.x, hips.y, self.root.at.z));
+        for shown in &mut self.before {
+            shown.root = self.root;
+            // What only carries the hips starts where the movement has it.
+            let mut place: Vec<Rigid> = Vec::with_capacity(start.len());
+            for (n, bone) in figure.bones.iter().enumerate() {
+                let above = bone.parent.map_or(self.root, |parent| place[parent]);
+                let own = if figure.carries[n] { above * start[n] } else { shown.world[n] };
+                shown.local[n] = above.inverse() * own;
+                place.push(own);
+            }
+        }
+        self.left.fill(Leftover::default());
+        self.turning = 0.0;
+    }
+
+    /// Keeps the difference between where the bones are and where the new movement has them, in place
+    /// and in speed, for every bone that has another movement now. `start` is the pose of the new
+    /// movement one step ago. Returns the seconds in which the difference goes away.
+    fn join(&mut self, begun: &Begun, start: &[Rigid]) -> f32 {
+        let figure = self.figure.clone();
+        let layers = &self.graph.layers;
+        let touched: Vec<bool> = (0..figure.bones.len())
+            .map(|bone| {
+                let share = |layer: usize| layers[layer].share(bone, &self.takes);
+                let covered = |layer: usize| self.layers[layer].is_some() && share(layer) >= 1.0;
+                let changed = |layer: usize| begun.layers & (1 << layer) != 0 && share(layer) > 0.0;
+                begun.base && !(0..layers.len()).any(covered) || (0..layers.len()).any(changed)
+            })
+            .collect();
+        // Where the new movement would have been one step earlier, at the speed it starts with.
+        let earlier: Vec<Rigid> =
+            start.iter().zip(&self.target).map(|(now, next)| back(*now, *next)).collect();
+        let over = self.over(begun.over, start, &earlier, &touched);
+        for n in (0..figure.bones.len()).filter(|n| touched[*n]) {
+            let was = [self.before[0].local[n], self.before[1].local[n]];
+            #[cfg(test)]
+            let was = if self.broken == Some(Broken::Speed) { [was[0]; 2] } else { was };
+            self.left[n] = Leftover::between(was, [start[n], earlier[n]], STEP, over);
+        }
+        over
+    }
+
+    /// Lets the trunk bend away from a push at once, before the movement that answers it gets going.
+    fn flinch(&mut self) {
+        let state = &self.graph.states[self.base.state];
+        let Some(way) = self.base.told.way().filter(|_| state.push && self.base.time < 1.5 * STEP)
+        else {
+            return;
+        };
+        let figure = &self.figure;
+        let strong = self.base.told.push.clamp(0.3, 1.5);
+        let axis = Vec3::Z.cross(way) * (FLINCH * strong / figure.spine.len().max(1) as f32);
+        for &bone in &figure.spine {
+            let above = figure.bones[bone].parent.map_or(self.root, |parent| self.world[parent]);
+            self.left[bone].push(above.turn.conjugate() * axis, 0.25);
+        }
+    }
+
+    /// Seconds in which the difference to a new movement goes away: as long as the graph says, but
+    /// not so short that the body would jump.
+    fn over(&self, over: Option<f32>, start: &[Rigid], earlier: &[Rigid], touched: &[bool]) -> f32 {
+        let solve = |local: &[Rigid]| {
+            let mut world = vec![];
+            self.figure.solve(Rigid::IDENTITY, local, &mut world);
+            world
+        };
+        let (new, new_before) = (solve(start), solve(earlier));
+        let (old, old_before) = (solve(&self.before[0].local), solve(&self.before[1].local));
+        // Every joint turns back by itself and takes along what hangs on it. That way round is longer
+        // than the straight one, but not all of them go in the same direction.
+        let (hips, bones) = (self.figure.hips, &self.figure.bones);
+        let turns: Vec<f32> = (0..bones.len())
+            .map(|n| {
+                let off = self.before[0].local[n].turn * start[n].turn.conjugate();
+                if touched[n] && !self.figure.carries[n] { spin_of(off).length() } else { 0.0 }
+            })
+            .collect();
+        let round = |n: usize| {
+            let above = std::iter::successors(bones[n].parent, |bone| bones[*bone].parent);
+            let ways = above.map(|above| turns[above] * new[n].at.distance(new[above].at));
+            ways.sum::<f32>() * 0.6
+        };
+        let (mut apart, mut faster, mut count) = (0.0, 0.0, 0.0);
+        for &n in self.figure.main.iter().filter(|n| touched[**n]) {
+            apart += old[n].at.distance(new[n].at).max(round(n));
+            let speed = (old[n].at - old_before[n].at) - (new[n].at - new_before[n].at);
+            faster += speed.length() / STEP;
+            count += 1.0;
+        }
+        if count == 0.0 {
+            return over.unwrap_or(SHORTEST);
+        }
+        let (apart, faster) = (apart / count * PLACE, faster / count * SPEED);
+        // The time for which `apart / t² + faster / t` is the most that is allowed.
+        let needed =
+            |most: f32| (faster + (faster * faster + 4.0 * most * apart).sqrt()) / (2.0 * most);
+        let over = match over {
+            Some(over) => over.max(needed(SUDDEN)),
+            None => needed(GENTLE).max(SHORTEST),
+        };
+        // Nobody who lies is up at once, and the ground is in the way as well.
+        let up = |bones: &[Rigid]| {
+            bones[hips].turn * (self.figure.stands[hips].turn.conjugate() * Vec3::Z)
+        };
+        let tilts = if touched[hips] { up(&old).angle_between(up(&new)) } else { 0.0 };
+        (over * (1.0 + 1.6 * (tilts - 0.5).max(0.0))).min(LONGEST)
+    }
+
+    /// How much longer the steps of the walk are than those of its movements, along its way.
+    fn stretch(&self, ball: Vec3) -> Vec3 {
+        let round = self.base.round(&self.graph, &self.figure, &self.takes);
+        let ahead = round.map_or(Vec3::ZERO, |round| round.way.normalize_or_zero());
+        ball + ahead * (ball.dot(ahead) * (self.base.stride - 1.0))
+    }
+
+    /// The feet in a pose, seen from the root.
+    fn balls(&self, local: &[Rigid]) -> Vec<Rigid> {
+        let mut world = vec![];
+        self.figure.solve(Rigid::IDENTITY, local, &mut world);
+        let legs = self.figure.legs.iter();
+        legs.map(|l| Rigid::new(world[l.foot].turn, self.stretch(world[l.ball].at))).collect()
+    }
+
+    /// Keeps a body that does not stand from sinking into the ground on its way to another pose. As
+    /// deep as the movement itself has it, it may be.
+    fn lie(&mut self, ground: &dyn Ground, changes: Option<f32>) {
+        let figure = self.figure.clone();
+        let height = figure.height;
+        if let Some(floor) = ground.under(self.root.at, height * 0.5, height * 4.0) {
+            self.root.at.z += (floor.height - self.root.at.z) * 0.2;
+        }
+        figure.solve(self.root, &self.local, &mut self.world);
+        let mut own = vec![];
+        figure.solve(Rigid::IDENTITY, &self.target, &mut own);
+        let physique = figure.physique();
+        let floor = |at: Vec3| ground.under(at, height * 0.5, height).map(|floor| floor.height);
+        if !std::mem::replace(&mut self.lies, true) {
+            self.deep = physique.depth(&self.before[0].world, floor);
+            self.lift = [0.0; 2];
+        }
+        let (deep, own) = (physique.depth(&self.world, floor), physique.depth(&own, |_| Some(0.0)));
+        // What was deep enough a moment ago does not become too deep at once.
+        if let Some(over) = changes {
+            self.sunk = Fade::new(Vec3::Z * (self.deep - own), Vec3::ZERO, over);
+        }
+        self.sunk.pass(STEP);
+        let sinks = (deep - own - self.sunk.value().z).max(0.0);
+        let [up, speed] = &mut self.lift;
+        *speed += (LIFTS * LIFTS * (sinks - *up) - 2.0 * LIFTS * *speed) * STEP;
+        *up = (*up + *speed * STEP).max(0.0);
+        let up = *up;
+        self.deep = deep - up;
+        if up > 0.0 {
+            let above = figure.bones[figure.hips].parent;
+            let above = above.map_or(self.root, |parent| self.world[parent]);
+            self.local[figure.hips].at += above.turn.conjugate() * (Vec3::Z * up);
+            figure.solve(self.root, &self.local, &mut self.world);
+        }
+    }
+
+    /// Puts the feet on the ground.
+    fn stand(&mut self, ground: &dyn Ground, speed: Vec3, cut: Option<&[Rigid]>, was_loose: bool) {
+        let figure = self.figure.clone();
+        let goals = self.balls(&self.target);
+        let wishes = self.wishes();
+        let mut walk = Walk {
+            figure: &figure,
+            ground,
+            root: self.root,
+            speed,
+            goals: &goals,
+            cut,
+            wishes: &wishes,
+            step: STEP,
+        };
+        if self.feet.is_free() || was_loose {
+            let ball = |n: usize, leg: &crate::Leg| self.before[n].world[leg.ball].at;
+            let balls: Vec<Vec3> = figure.legs.iter().map(|leg| ball(0, leg)).collect();
+            let speeds = figure.legs.iter().map(|leg| (ball(0, leg) - ball(1, leg)) / STEP);
+            self.feet.hold(&walk, &balls, &speeds.collect::<Vec<_>>());
+        }
+        if let Some(height) = self.feet.height() {
+            self.root.at.z = height;
+            walk.root = self.root;
+        }
+        self.feet.plan(&walk);
+        figure.solve(self.root, &self.local, &mut self.world);
+        #[cfg(test)]
+        if self.broken == Some(Broken::Feet) {
+            return;
+        }
+        self.feet.bend(&walk, &mut self.local, &mut self.world);
+    }
+
+    /// What the movements want of each foot.
+    fn wishes(&self) -> Vec<Wish> {
+        let (figure, graph) = (&self.figure, &self.graph);
+        let parts = self.base.parts(graph, figure, &self.takes, 0.0);
+        let rate = graph.states[self.base.state].rate.at(&self.takes);
+        // Seconds of the movement in one of the game, a little of it even when it stands still.
+        let pace = (self.pace * rate).max(0.05);
+        let of = |leg: usize| {
+            let (mut down, mut stays, mut lands) = (0.0, 0.0, 0.0);
+            let (mut ball, mut weight) = (Vec3::ZERO, 0.0);
+            for part in &parts {
+                let movement = &figure.movements[part.movement];
+                if let Some(stand) = movement.stand(leg, part.time) {
+                    down += part.weight;
+                    stays += part.weight * (movement.until(&stand, part.time) / pace).min(1e3);
+                } else if let Some((left, stand)) = movement.landing(leg, part.time) {
+                    lands += part.weight * left / pace;
+                    ball += part.weight * self.stretch(stand.ball);
+                    weight += part.weight;
+                }
+            }
+            if down >= 0.5 {
+                Wish { down: true, next: stays, landing: None }
+            } else if weight > 0.0 {
+                Wish { down: false, next: lands / weight, landing: Some(ball / weight) }
+            } else {
+                Wish { down: false, next: 0.3, landing: None }
+            }
+        };
+        (0..figure.legs.len()).map(of).collect()
+    }
+
+    /// Takes the bones as physics has moved them, over a floor at some height. `still` says whether
+    /// they hardly move.
+    pub(crate) fn moved(&mut self, world: &[Rigid], still: bool, floor: Option<f32>) {
+        self.world.clear();
+        self.world.extend_from_slice(world);
+        self.at_rest = if still { self.at_rest + STEP } else { 0.0 };
+        let hips = self.world[self.figure.hips].at;
+        self.root.at = Vec3::new(hips.x, hips.y, floor.unwrap_or(self.root.at.z));
+        self.figure.locals(self.root, &self.world, &mut self.local);
+        self.remember(self.local.clone());
+    }
+
+    /// The pose that the muscles of a loose body pull towards.
+    pub(crate) fn wanted(&self) -> &[Rigid] {
+        &self.target
+    }
+}
+
+/// Where a bone was a step before `now`, if it goes on from there to `next` at an even pace.
+fn back(now: Rigid, next: Rigid) -> Rigid {
+    let turn = now.turn * next.turn.conjugate() * now.turn;
+    Rigid::new(turn.normalize(), now.at * 2.0 - next.at)
+}
+
+/// The speed that throws someone as far as a push says, on level ground.
+fn throw(way: Vec3, push: f32) -> Vec3 {
+    /// How much of the speed along the ground goes upwards as well.
+    const RISE: f32 = 0.5;
+    // A body with the speed `v` ahead is in the air for `2 v rise / g`.
+    let speed = (push.max(0.0) * 9.81 / (2.0 * RISE)).sqrt();
+    way * speed + Vec3::Z * speed * RISE
+}

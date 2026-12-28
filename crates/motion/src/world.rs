@@ -1,0 +1,555 @@
+//! Everyone together: people who walk, and bodies that fly, fall and come to rest.
+
+use crate::{
+    Floor, Ground, Obstacle, Person, Rigid, STEP, Trunk,
+    person::Loosen,
+    physique::Physique,
+    rigid::{between, spin_of},
+};
+use glam::{Quat, Vec3};
+use rapier3d::{
+    parry::query::{ShapeCastOptions, cast_shapes},
+    prelude as r,
+};
+use std::collections::BTreeMap;
+
+/// Steps of the physics in one of the game: as many as it takes for nothing to go farther than this
+/// in one of them, between these limits.
+const FARTHEST: f32 = 0.04;
+const LEAST_PARTS: usize = 4;
+const MOST_PARTS: usize = 14;
+/// Metres and radians a second below which a part hardly moves.
+const STILL: f32 = 0.2;
+const STILL_TURN: f32 = 1.2;
+/// How quickly the muscles of a loose body pull towards a pose, and how quickly they give way, both
+/// for one second.
+const PULL: f32 = 3.0;
+const YIELD: f32 = 8.0;
+/// How quickly a joint that has gone too far comes back, for one second, and at most, in radians a
+/// second.
+const STOPS: f32 = 4.0;
+const MOST_STOP: f32 = 6.0;
+/// Radians by which it may stay too far.
+const SLACK: f32 = 0.05;
+/// How quickly a body loses its speed and its spin in the air, for one second, and how much more after
+/// it has been on the ground for a second. This grows with the square of the time there, up to a limit
+/// that still lets a raised arm fall. After [`SETTLED`] seconds nothing is left but to lie still.
+const DRAG: [f32; 2] = [0.05, 0.3];
+const GROUND_DRAG: [f32; 2] = [4.0, 6.0];
+const MOST_DRAG: f32 = 2.5;
+const SETTLED: f32 = 1.7;
+const STILL_DRAG: f32 = 20.0;
+/// Metres a second of a fall after which a second on the ground counts twice.
+const HARD: f32 = 60.0;
+/// How much of its speed a body keeps that is hit again.
+const KEEPS: f32 = 0.25;
+/// Radians a second that a blow makes a body spin for each metre that it is off its middle, at
+/// 1 m/s, and at most.
+const SPIN: f32 = 0.9;
+const MOST_SPIN: f32 = 7.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PersonId(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SolidId(pub u32);
+
+/// Someone whom physics moves.
+struct Body {
+    parts: Vec<r::RigidBodyHandle>,
+    /// Bones between two parts keep how they were turned.
+    local: Vec<Rigid>,
+    group: u32,
+    /// Seconds on the ground, or on something else, and the fastest that it fell before.
+    touching: f32,
+    fell: f32,
+}
+
+struct Someone {
+    person: Person,
+    body: Option<Body>,
+}
+
+/// What stands still.
+struct Solid {
+    shape: r::SharedShape,
+    /// The box around it.
+    low: Vec3,
+    high: Vec3,
+    handle: r::ColliderHandle,
+}
+
+#[derive(Default)]
+struct Solids(BTreeMap<SolidId, Solid>);
+
+impl Ground for Solids {
+    fn under(&self, at: Vec3, above: f32, below: f32) -> Option<Floor> {
+        let ray = r::Ray::new(to(at + Vec3::Z * above), to(-Vec3::Z));
+        let over = |solid: &&Solid| {
+            at.x >= solid.low.x
+                && at.x <= solid.high.x
+                && at.y >= solid.low.y
+                && at.y <= solid.high.y
+        };
+        let hits = self.0.values().filter(over).filter_map(|solid| {
+            solid.shape.cast_local_ray_and_get_normal(&ray, above + below, false)
+        });
+        hits.min_by(|a, b| a.time_of_impact.total_cmp(&b.time_of_impact)).map(|hit| {
+            let normal = from(hit.normal);
+            // Both sides of a triangle count, and the ground is always seen from above.
+            let normal = if normal.z < 0.0 { -normal } else { normal };
+            Floor { height: at.z + above - hit.time_of_impact, normal }
+        })
+    }
+
+    fn ahead(&self, trunk: Trunk, way: Vec3, far: f32) -> Option<Obstacle> {
+        let shape = r::Capsule::new(to(trunk.low), to(trunk.high), trunk.radius);
+        let options = ShapeCastOptions {
+            max_time_of_impact: far,
+            // Whoever stands in something may leave it.
+            stop_at_penetration: false,
+            ..ShapeCastOptions::default()
+        };
+        let still = (r::Pose::IDENTITY, r::Vector::ZERO);
+        let ends = [trunk.low, trunk.high, trunk.low + way * far, trunk.high + way * far];
+        let low = ends.into_iter().fold(Vec3::MAX, Vec3::min) - trunk.radius;
+        let high = ends.into_iter().fold(Vec3::MIN, Vec3::max) + trunk.radius;
+        let near = |solid: &&Solid| solid.low.cmple(high).all() && solid.high.cmpge(low).all();
+        let hits = self.0.values().filter(near).filter_map(|solid| {
+            let (at, none) = still;
+            cast_shapes(&at, to(way), &shape, &at, none, &*solid.shape, options).ok()?
+        });
+        hits.min_by(|a, b| a.time_of_impact.total_cmp(&b.time_of_impact)).map(|hit| {
+            let normal = -from(hit.normal1);
+            let normal = if normal.dot(way) > 0.0 { -normal } else { normal };
+            Obstacle { far: hit.time_of_impact, normal }
+        })
+    }
+}
+
+impl Solids {
+    /// How far a part has to move so that nothing is between it and a place that is free.
+    fn back(&self, free: Vec3, part: &crate::Part, place: Rigid) -> Vec3 {
+        let mut out = Vec3::ZERO;
+        for end in part.ends {
+            let end = place.point(end);
+            let Some(way) = (end - free).try_normalize() else { continue };
+            let far = end.distance(free);
+            let ray = r::Ray::new(to(free), to(way));
+            let hit = |solid: &Solid| {
+                solid.shape.cast_local_ray_and_get_normal(&ray, far + part.radius, false)
+            };
+            let hits = self.0.values().filter_map(hit);
+            let first = hits.min_by(|a, b| a.time_of_impact.total_cmp(&b.time_of_impact));
+            let Some(hit) = first else { continue };
+            let normal = from(hit.normal);
+            let normal = if normal.dot(way) > 0.0 { -normal } else { normal };
+            // Along the normal, until the ball at this end is on the free side.
+            let deep = (free + way * hit.time_of_impact - end).dot(normal) + part.radius;
+            let left = normal * deep - out.project_onto_normalized(normal);
+            if left.dot(normal) > 0.0 {
+                out += left;
+            }
+        }
+        out
+    }
+}
+
+/// Between the vectors of the engine and those of the physics, which are the same numbers.
+fn to(v: Vec3) -> r::Vector {
+    r::Vector::from_array(v.to_array())
+}
+
+fn from(v: r::Vector) -> Vec3 {
+    Vec3::from_array(v.to_array())
+}
+
+fn pose(place: Rigid) -> r::Pose {
+    r::Pose::from_parts(to(place.at), r::Rotation::from_array(place.turn.to_array()))
+}
+
+fn place(body: &r::RigidBody) -> Rigid {
+    let turn = Quat::from_array(body.rotation().to_array());
+    Rigid::new(turn.normalize(), from(body.translation()))
+}
+
+pub struct World {
+    people: BTreeMap<PersonId, Someone>,
+    solids: Solids,
+    physics: r::PhysicsWorld,
+    groups: [u32; GROUPS as usize],
+    next: u32,
+}
+
+/// Bodies of one person do not touch each other. Everyone who is loose has a group, and those of the
+/// same group pass through each other; the least used one is taken.
+const GROUPS: u32 = 31;
+
+impl Default for World {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl World {
+    pub fn new() -> Self {
+        let mut physics = r::PhysicsWorld::new();
+        physics.gravity = r::Vector::new(0.0, 0.0, -9.81);
+        let settings = &mut physics.integration_parameters;
+        settings.num_solver_iterations = 3;
+        // Hard ground, that pushes out at once what has got into it.
+        settings.static_contact_softness = r::SpringCoefficients::new(240.0, 5.0);
+        settings.normalized_max_corrective_velocity = 20.0;
+        Self {
+            people: BTreeMap::new(),
+            solids: Solids::default(),
+            physics,
+            groups: [0; GROUPS as usize],
+            next: 0,
+        }
+    }
+
+    fn id(&mut self) -> u32 {
+        self.next += 1;
+        self.next
+    }
+
+    /// Adds something solid that stands still. Three corners make a triangle, and both of its sides
+    /// count. Nothing if there is no triangle with an area.
+    pub fn add_solid(&mut self, corners: &[Vec3]) -> Option<SolidId> {
+        let triangles = corners.as_chunks::<3>().0.iter();
+        let real = triangles.filter(|[a, b, c]| (*b - *a).cross(*c - *a).length() > 1e-9);
+        let vertices: Vec<r::Vector> = real.flatten().map(|p| to(*p)).collect();
+        if vertices.is_empty() || !vertices.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        let count = vertices.len() as u32 / 3;
+        let indices = (0..count).map(|n| [3 * n, 3 * n + 1, 3 * n + 2]).collect();
+        // Nothing says which side of a triangle is out, because levels are not made that way.
+        let flags = r::TriMeshFlags::MERGE_DUPLICATE_VERTICES;
+        let shape = r::SharedShape::trimesh_with_flags(vertices, indices, flags).ok()?;
+        let still =
+            r::ColliderBuilder::new(shape.clone()).friction(0.8).collision_groups(groups(GROUPS));
+        let handle = self.physics.colliders.insert(still);
+        let id = SolidId(self.id());
+        let bounds = shape.compute_local_aabb();
+        let (low, high) = (from(bounds.mins), from(bounds.maxs));
+        self.solids.0.insert(id, Solid { shape, low, high, handle });
+        Some(id)
+    }
+
+    pub fn remove_solid(&mut self, id: SolidId) -> bool {
+        let Some(solid) = self.solids.0.remove(&id) else { return false };
+        self.physics.remove_collider(solid.handle);
+        true
+    }
+
+    pub fn add(&mut self, person: Person) -> PersonId {
+        let id = PersonId(self.id());
+        self.people.insert(id, Someone { person, body: None });
+        id
+    }
+
+    pub fn remove(&mut self, id: PersonId) -> bool {
+        let Some(mut someone) = self.people.remove(&id) else { return false };
+        self.settle(&mut someone);
+        true
+    }
+
+    pub fn person(&self, id: PersonId) -> Option<&Person> {
+        self.people.get(&id).map(|someone| &someone.person)
+    }
+
+    pub fn person_mut(&mut self, id: PersonId) -> Option<&mut Person> {
+        self.people.get_mut(&id).map(|someone| &mut someone.person)
+    }
+
+    /// Everyone, in the order in which they were added.
+    pub fn people(&self) -> impl Iterator<Item = (PersonId, &Person)> {
+        self.people.iter().map(|(id, someone)| (*id, &someone.person))
+    }
+
+    /// The solid parts of someone and where they are.
+    pub fn parts(&self, id: PersonId) -> Vec<(crate::Part, Rigid)> {
+        let Some(someone) = self.people.get(&id) else { return vec![] };
+        let physique = someone.person.figure.physique();
+        physique.parts.iter().cloned().zip(physique.places(someone.person.bones())).collect()
+    }
+
+    /// The ground below a place.
+    pub fn ground(&self, at: Vec3, above: f32, below: f32) -> Option<Floor> {
+        self.solids.under(at, above, below)
+    }
+
+    /// Goes on by [`STEP`].
+    pub fn step(&mut self) {
+        let mut people = std::mem::take(&mut self.people);
+        for someone in people.values_mut() {
+            someone.person.step(&self.solids);
+            match someone.person.ask.take() {
+                Some(Loosen::Begin { push, height }) => {
+                    self.loosen(someone);
+                    if let Some(push) = push {
+                        self.push(someone, push, height);
+                    }
+                }
+                Some(Loosen::Push { push, height }) => self.push(someone, push, height),
+                None => {}
+            }
+            if !someone.person.loose {
+                self.settle(someone);
+            }
+        }
+        if people.values().any(|someone| someone.body.is_some()) {
+            self.simulate(&mut people);
+        }
+        self.people = people;
+    }
+
+    /// Makes a body of someone, where the bones are and with the speeds they have.
+    fn loosen(&mut self, someone: &mut Someone) {
+        self.settle(someone);
+        let person = &someone.person;
+        let physique = person.figure.physique();
+        let mut now: Vec<Rigid> = physique.places(&person.before[0].world).collect();
+        let from_hips = now[0].at;
+        let then: Vec<Rigid> = physique.places(&person.before[1].world).collect();
+        let state = &person.graph().states[person.base_index()];
+        let keeps = state.loose.is_some_and(|loose| loose.keeps_speed);
+        let group = (0..GROUPS).min_by_key(|g| self.groups[*g as usize]).unwrap_or(0);
+        self.groups[group as usize] += 1;
+        let before: Vec<Vec3> = now.iter().map(|place| place.at).collect();
+        // An arm or a weapon may be in a wall. It starts on the side of the wall that the hips are on.
+        for (part, place) in physique.parts.iter().zip(&mut now).skip(1) {
+            place.at += self.solids.back(from_hips, part, *place);
+        }
+        let mut parts = vec![];
+        for (n, part) in physique.parts.iter().enumerate() {
+            let mut body = r::RigidBodyBuilder::dynamic().pose(pose(now[n]));
+            if keeps {
+                let spin = spin_of(now[n].turn * then[n].turn.conjugate()) / STEP;
+                let speed = (before[n] - then[n].at) / STEP;
+                body = body.linvel(to(speed)).angvel(to(spin));
+            }
+            let handle = self.physics.bodies.insert(body.soft_ccd_prediction(0.3));
+            let shape = r::ColliderBuilder::capsule_from_endpoints(
+                to(part.ends[0]),
+                to(part.ends[1]),
+                part.radius,
+            );
+            let shape = shape.mass(part.mass).friction(0.8).collision_groups(groups(group));
+            self.physics.colliders.insert_with_parent(shape, handle, &mut self.physics.bodies);
+            if let Some(parent) = part.parent {
+                let joint = person.before[0].world[part.bone].at;
+                let tie = r::SphericalJointBuilder::new()
+                    .local_anchor1(to(now[parent].inverse().point(joint)))
+                    .local_anchor2(to(part.offset.at))
+                    .contacts_enabled(false);
+                self.physics.impulse_joints.insert(parts[parent], handle, tie, true);
+            }
+            parts.push(handle);
+        }
+        let mut local = vec![];
+        person.figure.locals(person.before[0].root, &person.before[0].world, &mut local);
+        someone.body = Some(Body { parts, local, group, touching: 0.0, fell: 0.0 });
+    }
+
+    /// Takes the body of someone away again.
+    fn settle(&mut self, someone: &mut Someone) {
+        let Some(body) = someone.body.take() else { return };
+        self.groups[body.group as usize] -= 1;
+        for part in body.parts {
+            self.physics.remove_body_with_colliders(part, true);
+        }
+    }
+
+    /// Gives a body the speed of a blow. It keeps a little of the one it had, and spins if the blow
+    /// arrives above or below its middle.
+    fn push(&mut self, someone: &mut Someone, push: Vec3, height: f32) {
+        let Some(body) = &mut someone.body else { return };
+        (body.touching, body.fell) = (0.0, 0.0);
+        let bodies = &mut self.physics.bodies;
+        let (mut middle, mut speed, mut mass) = (Vec3::ZERO, Vec3::ZERO, 0.0);
+        for part in &body.parts {
+            let part = &bodies[*part];
+            middle += from(part.center_of_mass()) * part.mass();
+            speed += from(part.linvel()) * part.mass();
+            mass += part.mass();
+        }
+        (middle, speed) = (middle / mass, speed / mass);
+        let change = push - speed * (1.0 - KEEPS);
+        let off = if height > 0.0 { someone.person.root.at.z + height - middle.z } else { 0.0 };
+        let spin = (Vec3::Z * off.clamp(-0.6, 0.6)).cross(push) * SPIN;
+        let spin = spin.clamp_length_max(MOST_SPIN);
+        for part in &body.parts {
+            let part = &mut bodies[*part];
+            let away = from(part.center_of_mass()) - middle;
+            let speed = from(part.linvel()) + change + spin.cross(away);
+            part.set_linvel(to(speed), true);
+            part.set_angvel(to(from(part.angvel()) + spin), true);
+        }
+    }
+
+    fn simulate(&mut self, people: &mut BTreeMap<PersonId, Someone>) {
+        let mut fastest = 0.0f32;
+        for someone in people.values_mut() {
+            let Some(body) = &mut someone.body else { continue };
+            let touches = body.parts.iter().any(|part| {
+                self.physics.bodies[*part].colliders().iter().any(|collider| {
+                    let pairs = &mut self.physics.contact_pairs_with(*collider);
+                    pairs.any(|pair| pair.has_any_active_contact())
+                })
+            });
+            let falls = -self.physics.bodies[body.parts[0]].linvel().z;
+            body.fell = if touches { body.fell } else { body.fell.max(falls) };
+            // A bounce is no new flight. After a hard landing, less is left to go on with.
+            let counts = 1.0 + body.fell / HARD;
+            body.touching += if touches { STEP * counts } else { -3.0 * STEP };
+            body.touching = body.touching.max(0.0);
+            let share = (body.touching * body.touching).min(MOST_DRAG)
+                + STILL_DRAG * ((body.touching - SETTLED) * 2.0).clamp(0.0, 1.0);
+            for part in &body.parts {
+                let part = &mut self.physics.bodies[*part];
+                part.set_linear_damping(DRAG[0] + GROUND_DRAG[0] * share);
+                part.set_angular_damping(DRAG[1] + GROUND_DRAG[1] * share);
+                if !part.is_sleeping() {
+                    fastest = fastest.max(from(part.linvel()).length());
+                }
+            }
+        }
+        let count = (fastest * STEP / FARTHEST).ceil() as usize;
+        let count = count.clamp(LEAST_PARTS, MOST_PARTS);
+        self.physics.integration_parameters.dt = STEP / count as f32;
+        let wanted: Vec<(&Body, &Physique, Vec<Quat>)> = people
+            .values()
+            .filter_map(|someone| {
+                let body = someone.body.as_ref()?;
+                let mut world = vec![];
+                let person = &someone.person;
+                person.figure.solve(Rigid::IDENTITY, person.wanted(), &mut world);
+                let physique = person.figure.physique();
+                let places: Vec<Rigid> = physique.places(&world).collect();
+                let turn = |(n, part): (usize, &crate::Part)| match part.parent {
+                    Some(parent) => places[parent].turn.conjugate() * places[n].turn,
+                    None => Quat::IDENTITY,
+                };
+                let turns = physique.parts.iter().enumerate().map(turn).collect();
+                Some((body, physique, turns))
+            })
+            .collect();
+        for _ in 0..count {
+            for (body, physique, turns) in &wanted {
+                muscles(&mut self.physics.bodies, body, physique, turns, STEP / count as f32);
+            }
+            self.physics.step();
+        }
+        drop(wanted);
+        for someone in people.values_mut() {
+            self.read(someone);
+        }
+    }
+
+    /// Puts the bones of someone where the body is.
+    fn read(&mut self, someone: &mut Someone) {
+        let Some(body) = &mut someone.body else { return };
+        let person = &mut someone.person;
+        let figure = person.figure.clone();
+        let physique = figure.physique();
+        let bodies = &self.physics.bodies;
+        let mut still = true;
+        let places: Vec<Rigid> = body.parts.iter().map(|part| place(&bodies[*part])).collect();
+        for part in &body.parts {
+            let part = &bodies[*part];
+            still &=
+                from(part.linvel()).length() < STILL && from(part.angvel()).length() < STILL_TURN;
+        }
+        if !places.iter().all(Rigid::is_finite) {
+            // Nothing sensible came out. The body stays as it was.
+            person.moved(&person.before[0].world.clone(), true, None);
+            return;
+        }
+        let hips = physique.of_bone[figure.hips].0;
+        let mut world: Vec<Rigid> = Vec::with_capacity(figure.bones.len());
+        for (n, bone) in figure.bones.iter().enumerate() {
+            let (part, own) = physique.of_bone[n];
+            if own {
+                world.push(places[part] * physique.parts[part].offset);
+                continue;
+            }
+            if n > figure.hips && !physique.leads(n) {
+                // What only hangs on a part goes over into the pose that the body relaxes to.
+                let to = person.wanted()[n];
+                let from = &mut body.local[n];
+                *from = Rigid::new(between(from.turn, to.turn, 0.1), from.at.lerp(to.at, 0.1));
+            }
+            match bone.parent {
+                Some(parent) => world.push(world[parent] * body.local[n]),
+                None => world.push(Rigid::standing(places[hips].at, 0.0)),
+            }
+        }
+        let floor = self.solids.under(places[hips].at, 0.1, figure.height * 60.0);
+        person.moved(&world, still, floor.map(|floor| floor.height));
+    }
+}
+
+/// The group of the bodies of one person: they touch everything but each other.
+fn groups(group: u32) -> r::InteractionGroups {
+    let own = r::Group::from_bits_retain(1 << group);
+    let others = r::Group::from_bits_retain(if group == GROUPS { u32::MAX } else { !(1 << group) });
+    r::InteractionGroups::new(own, others, r::InteractionTestMode::And)
+}
+
+/// Pulls every joint a little towards the turn that it should have, slows it down, and brings one that
+/// has gone too far back. Both parts turn about the joint, against each other, and nothing is added to
+/// the way they go together.
+fn muscles(
+    bodies: &mut r::RigidBodySet,
+    body: &Body,
+    physique: &Physique,
+    turns: &[Quat],
+    seconds: f32,
+) {
+    let share = 1.0 - (-YIELD * seconds).exp();
+    for (n, part) in physique.parts.iter().enumerate() {
+        let Some(parent) = part.parent else { continue };
+        let (above, below) = (&bodies[body.parts[parent]], &bodies[body.parts[n]]);
+        if below.is_sleeping() {
+            continue;
+        }
+        let (one, two) = (place(above), place(below));
+        let apart = one.turn.conjugate() * two.turn;
+        let toward = |turn: Quat| spin_of(one.turn * turn * two.turn.conjugate());
+        let speeds = [from(below.angvel()), from(above.angvel())];
+        let mut turning = speeds[0] - speeds[1];
+        let goal = part.joint.allowed(turns[n]).unwrap_or(turns[n]);
+        // On the ground they relax.
+        let tense = 1.0 - body.touching.min(1.0);
+        turning += (toward(goal) * PULL * tense - turning) * share;
+        if let Some(back) = part.joint.allowed(apart) {
+            let off = toward(back);
+            if let Some(way) = off.try_normalize() {
+                let wanted = ((off.length() - SLACK) * STOPS * tense).clamp(0.0, MOST_STOP);
+                turning += way * (wanted - turning.dot(way)).max(0.0);
+            }
+        }
+        let change = turning - (speeds[0] - speeds[1]);
+        let joint = two.point(part.offset.at);
+        let arms = [below, above].map(|body| from(body.center_of_mass()) - joint);
+        let weight = |body: &r::RigidBody, arm: Vec3| {
+            let size = body.mass_properties().local_mprops.principal_inertia();
+            (size.x + size.y + size.z) / 3.0 + body.mass() * arm.length_squared()
+        };
+        let weights = [weight(below, arms[0]), weight(above, arms[1])];
+        let masses = [below.mass(), above.mass()];
+        let whole = weights[0] + weights[1];
+        let turned = [change * (weights[1] / whole), -change * (weights[0] / whole)];
+        let moved = [turned[0].cross(arms[0]), turned[1].cross(arms[1])];
+        let both = (moved[0] * masses[0] + moved[1] * masses[1]) / (masses[0] + masses[1]);
+        for (n, index) in [n, parent].into_iter().enumerate() {
+            let part = &mut bodies[body.parts[index]];
+            let (speed, spin) = (from(part.linvel()), from(part.angvel()));
+            part.set_linvel(to(speed + moved[n] - both), false);
+            part.set_angvel(to(spin + turned[n]), false);
+        }
+    }
+}
