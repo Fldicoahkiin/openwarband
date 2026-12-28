@@ -80,7 +80,7 @@ fn a_file_with_only_a_motion_moves_the_model_it_was_made_for() {
     let path = folder("WSE3_MODELS").join("mixamo.fbx");
     let model = open(&path);
     let file = std::env::temp_dir().join(format!("wse3-motion-{}.fbx", std::process::id()));
-    support::run("fbx_motion.py", &[path.to_str().unwrap(), file.to_str().unwrap()]);
+    support::run("fbx_rewrite.py", &["motion", path.to_str().unwrap(), file.to_str().unwrap()]);
     let motion = open(&file);
     println!("{} of {} bytes", file.metadata().unwrap().len(), path.metadata().unwrap().len());
     std::fs::remove_file(&file).unwrap();

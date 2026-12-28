@@ -1,47 +1,16 @@
 //! Small files that ask for a lot. Each has to be refused before the memory is used, and none may
 //! take long.
 
+#[path = "support/memory.rs"]
+mod memory;
+
 use serde_json::json;
-use std::{
-    alloc::{GlobalAlloc, Layout, System},
-    sync::{
-        Mutex,
-        atomic::{AtomicUsize, Ordering::Relaxed},
-    },
-    time::Instant,
-};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use wse3_model::{Error, Files, NoFiles, Readers, Result, Rig, Source};
 
 /// What a file of a megabyte may take at most, to be read and to give one pose.
 const SECONDS: f32 = if cfg!(debug_assertions) { 20.0 } else { 3.0 };
 const TIMES: usize = 160;
-
-/// Counts what is allocated, and the most there was at one time.
-struct Counting;
-
-static NOW: AtomicUsize = AtomicUsize::new(0);
-static MOST: AtomicUsize = AtomicUsize::new(0);
-
-// SAFETY: every call goes to the system's allocator as it came.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        MOST.fetch_max(NOW.fetch_add(layout.size(), Relaxed) + layout.size(), Relaxed);
-        // SAFETY: as above.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, at: *mut u8, layout: Layout) {
-        NOW.fetch_sub(layout.size(), Relaxed);
-        // SAFETY: as above.
-        unsafe { System.dealloc(at, layout) }
-    }
-}
-
-#[global_allocator]
-static COUNTING: Counting = Counting;
-
-/// One test at a time, so that the count belongs to it.
-static TURN: Mutex<()> = Mutex::new(());
 
 /// Reads a file and says how many bytes it took at most.
 fn measured(name: &str, bytes: &[u8], files: &dyn Files) -> (Result<()>, usize) {
@@ -77,13 +46,7 @@ fn together(name: &str, model: &[u8], motion: &[u8]) {
 }
 
 fn timed(name: &str, size: usize, read: impl Fn() -> Result<()>) -> (Result<()>, usize) {
-    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let start = Instant::now();
-    let before = NOW.load(Relaxed);
-    MOST.store(before, Relaxed);
-    let result = read();
-    let most = MOST.load(Relaxed) - before;
-    let seconds = start.elapsed().as_secs_f32();
+    let (result, most, seconds) = memory::watched(read);
     println!(
         "{name}: {} bytes, {:.1} MB at most, {:.0} times the file, {seconds:.2} s, {}",
         size,
@@ -1084,7 +1047,8 @@ fn any_list_of_a_bvh_file_can_be_long() {
     );
     let none = format!("{root}}}\n{}{numbers}", frames(more));
     bounded("frames of nothing", none.as_bytes(), &NoFiles);
-    let channels = format!("{root}CHANNELS {more} Xrotation\n}}\n{motion}");
+    let blank = "\n".repeat(WHOLE);
+    let channels = format!("{root}CHANNELS {more} Xrotation\n}}\n{motion}{blank}");
     bounded("channels that are not there", channels.as_bytes(), &NoFiles);
     for (name, (joints, count), close) in [
         ("many joints with many frames", repeat(HALF, |_| joint.into()), 1),
@@ -1132,7 +1096,8 @@ fn any_list_of_an_smd_file_can_be_long() {
     let face = format!("m\n0 0 0 0 0 0 1 0 0 {count} {links}\n{}", corner.repeat(2));
     case("links of a vertex", format!("{start}{still}{}", part("triangles", &face)));
     let face = format!("m\n0 0 0 0 0 0 1 0 0 {} 0 1\n", i64::MAX);
-    case("links that are not there", format!("{start}{still}{}", part("triangles", &face)));
+    let blank = "\n".repeat(WHOLE);
+    case("links that are not there", format!("{start}{still}{}{blank}", part("triangles", &face)));
 
     let (nodes, count) = bones(HALF, &|n| n as i64 - 1);
     let (links, linked) = repeat(HALF, |n| format!("{} 1 ", n * 7 % count));

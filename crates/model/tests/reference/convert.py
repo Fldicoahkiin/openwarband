@@ -2,7 +2,8 @@
 
 python -I convert.py <file> <folder> <frames>
 
-model.smd and motion.smd count in decimetres, with Y ahead and Z up, as files for Warband do.
+Images that colour the model go next to it, and its materials are named after them. model.smd and
+motion.smd count in decimetres, with Y ahead and Z up, as files for Warband do.
 motion.bvh counts in centimetres, with Y up and Z ahead, and has channels for the place of every
 joint.
 """
@@ -83,6 +84,20 @@ def main():
             there = world[joint] @ binds[n] @ np.linalg.inv(whole)
             assert np.abs(there - motion[-1][n] @ np.linalg.inv(bind[n])).max() < 1e-4
 
+    def image(primitive):
+        """Writes the image of a surface and gives its name, or a name for the surface."""
+        material = file.root.get("materials", [{}])[primitive.get("material", 0)]
+        texture = material.get("pbrMetallicRoughness", {}).get("baseColorTexture")
+        if texture is None:
+            return f"material {number}"
+        source = file.root["images"][file.root["textures"][texture["index"]]["source"]]
+        end = {"image/png": "png", "image/jpeg": "jpg"}[source["mimeType"]]
+        # Each surface has a material of its own, which keeps the order of the triangles.
+        name = f"surface {number}.{end}"
+        with open(os.path.join(folder, name), "wb") as out:
+            out.write(file.view(source["bufferView"])[0])
+        return name
+
     def skeleton(poses):
         lines = ["version 1", "nodes"]
         lines += [f'{n} "{name}" {parents[n]}' for n, name in enumerate(names)]
@@ -121,9 +136,10 @@ def main():
                 uv = [uvs[v, 0], 1 - uvs[v, 1]]
                 row = f"{held[v, 0]} {text(points[v])} {text(normals[v])} {text(uv)}"
                 rows.append(f"{row} {len(links)} {' '.join(links)}")
+            material = image(primitive)
             for n, corner in enumerate(file.corners(primitive)):
                 if n % 3 == 0:
-                    lines.append(f"material {number}")
+                    lines.append(material)
                 lines.append(rows[corner])
             number += 1
     with open(os.path.join(folder, "model.smd"), "w") as out:
