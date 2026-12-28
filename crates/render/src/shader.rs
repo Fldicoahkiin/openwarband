@@ -40,13 +40,16 @@ pub(crate) struct Shader {
 }
 
 impl Shader {
-    pub fn parse(name: &str, source: &str) -> Result<Self> {
+    /// The source may be in parts that build on each other.
+    pub fn parse(name: &str, parts: &[&str]) -> Result<Self> {
+        let source = &parts.concat();
         let error = |message| Error::Shader { name: name.into(), message };
         let module = naga::front::wgsl::parse_str(source)
             .map_err(|e| error(e.emit_to_string_with_path(source, name)))?;
         let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
             .validate(&module)
             .map_err(|e| error(e.emit_to_string_with_path(source, name)))?;
+        check_variables(&module).map_err(error)?;
         let layout = layout(&module).map_err(error)?;
         Ok(Self { name: name.into(), module, info, layout })
     }
@@ -98,6 +101,29 @@ impl Shader {
             None => return Err(self.error("no entry point was written")),
         };
         Ok((direct_samplers(&text).map_err(|e| self.error(e))?, name))
+    }
+}
+
+/// Rejects variables that are structures or arrays.
+///
+/// naga gives every such type the memory layout it has in buffers, and Vulkan forbids a layout on
+/// variables outside of buffers (VUID-StandaloneSpirv-None-10684,
+/// <https://github.com/gfx-rs/wgpu/issues/7696>). Values of these types are fine, so shaders
+/// build a structure in the expression that returns it.
+fn check_variables(module: &naga::Module) -> std::result::Result<(), String> {
+    let laid_out =
+        |ty| matches!(module.types[ty].inner, TypeInner::Struct { .. } | TypeInner::Array { .. });
+    let entry_points = module.entry_points.iter().map(|entry| &entry.function);
+    let functions = module.functions.iter().map(|(_, function)| function).chain(entry_points);
+    let locals = functions.flat_map(|f| f.local_variables.iter().map(|(_, v)| (&v.name, v.ty)));
+    let own = |space| matches!(space, AddressSpace::Private | AddressSpace::WorkGroup);
+    let globals = module.global_variables.iter().map(|(_, v)| v).filter(|v| own(v.space));
+    match locals.chain(globals.map(|v| (&v.name, v.ty))).find(|&(_, ty)| laid_out(ty)) {
+        Some((name, _)) => Err(format!(
+            "variable {} is a structure or an array",
+            name.as_deref().unwrap_or("without a name")
+        )),
+        None => Ok(()),
     }
 }
 
@@ -180,7 +206,7 @@ mod tests {
     use super::*;
 
     fn scene() -> Shader {
-        Shader::parse("scene", include_str!("shaders/scene.wgsl")).unwrap()
+        Shader::parse("scene", &crate::renderer::SCENE).unwrap()
     }
 
     #[test]
@@ -201,8 +227,9 @@ mod tests {
 
     #[test]
     fn samplers_get_their_own_register() {
-        let (hlsl, _) = scene().hlsl(ShaderStage::Fragment, "fragment").unwrap();
-        assert!(hlsl.contains("SamplerState surface_sampler : register(s0);"), "{hlsl}");
+        let (hlsl, _) = scene().hlsl(ShaderStage::Fragment, "plain").unwrap();
+        assert!(hlsl.contains("SamplerComparisonState shadow_sampler : register(s0);"), "{hlsl}");
+        assert!(hlsl.contains("SamplerState surface_sampler : register(s2);"), "{hlsl}");
         assert!(!hlsl.contains("space"), "{hlsl}");
     }
 
@@ -213,8 +240,19 @@ mod tests {
     }
 
     #[test]
+    fn a_variable_that_vulkan_would_reject_is_an_error() {
+        let source = "struct A { x: f32 } fn f() -> A { var a: A; a.x = 1.0; return a; }";
+        let error = Shader::parse("layout", &[source]).err().unwrap();
+        assert!(error.to_string().contains("variable a"), "{error}");
+        assert!(
+            Shader::parse("layout", &["struct A { x: f32 } fn f() -> A { return A(1.0); }"])
+                .is_ok()
+        );
+    }
+
+    #[test]
     fn mistakes_name_the_shader() {
-        let error = Shader::parse("broken", "fn a() { b(); }").err().unwrap();
+        let error = Shader::parse("broken", &["fn a() { b(); }"]).err().unwrap();
         assert!(error.to_string().contains("broken"));
     }
 }

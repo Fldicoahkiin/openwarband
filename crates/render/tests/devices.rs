@@ -1,9 +1,9 @@
 //! The library's interface on a real device, with pictures simple enough to work out by hand.
 
 use wse3_render::{
-    Affine, Alpha, Api, Camera, DeviceOptions, Draw, Error, Fog, Frame, Indices, JointRange, Light,
-    LightKind, Material, MeshData, MeshId, Output, PixelFormat, Renderer, TargetDesc, TargetFormat,
-    TargetId, TextureSource, TextureUse, Vertex,
+    Affine, Alpha, Api, Camera, DeviceOptions, Draw, Effects, Error, Fog, Frame, Indices,
+    JointRange, Light, LightKind, Material, MeshData, MeshId, Output, PixelFormat, Renderer,
+    TargetDesc, TargetFormat, TargetId, TextureSource, TextureUse, Vertex,
 };
 
 const SIZE: u32 = 64;
@@ -40,16 +40,13 @@ fn camera() -> Camera {
 /// A frame lit so that a surface shows its own colour.
 fn frame(draws: &[Draw]) -> Frame<'_> {
     Frame {
-        camera: camera(),
-        lights: &[],
         sky: [1.0; 3],
         ground: [1.0; 3],
-        fog: Fog::default(),
-        background: [0.0, 0.0, 0.0, 0.0],
-        time: 0.0,
+        background: [0.0; 4],
+        effects: Effects::NONE,
         output: Output { exposure: 1.0, tone_curve: false },
-        joints: &[],
         draws,
+        ..Frame::new(camera())
     }
 }
 
@@ -62,6 +59,8 @@ impl Bench {
     fn new(api: Api, format: TargetFormat) -> Self {
         let options = DeviceOptions { api, validation: true, ..Default::default() };
         let mut renderer = Renderer::new(&options).unwrap();
+        // Without it, having no messages would mean nothing.
+        assert!(renderer.adapter().validation, "{api:?} validation is not on, see README.md");
         let desc = TargetDesc { size: [SIZE; 2], format, shared: false };
         let target = renderer.create_target(&desc).unwrap();
         Self { renderer, target }
@@ -173,6 +172,7 @@ fn an_hdr_target_receives_linear_light(api: Api) {
         place,
         color: [std::f32::consts::PI * 4.0; 3],
         range: 0.0,
+        casts_shadow: false,
     };
     (frame.sky, frame.ground) = ([0.0; 3], [0.0; 3]);
     let lights = [sun([0.0, -1.0, 0.0])];

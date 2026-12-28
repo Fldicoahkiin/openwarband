@@ -98,7 +98,19 @@ pub enum Alpha {
     Opaque,
     /// Leaves out pixels with less alpha than this.
     Mask(f32),
+    /// Covers what is behind it by its alpha.
     Blend,
+    /// Adds its colour, scaled by alpha, to what is behind it.
+    Add,
+    /// Multiplies what is behind it with its colour, as far as alpha says. Takes no light.
+    Multiply,
+}
+
+impl Alpha {
+    /// Drawn after the opaque surfaces, over them.
+    pub(crate) fn transparent(self) -> bool {
+        matches!(self, Self::Blend | Self::Add | Self::Multiply)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -106,10 +118,19 @@ pub struct Material {
     pub base_color: Option<TextureId>,
     /// Tangent space, green towards increasing v.
     pub normal: Option<TextureId>,
+    /// Multiplied with `reflectance`.
+    pub specular: Option<TextureId>,
     /// Linear, multiplied with the texture.
     pub color: [f32; 4],
+    /// Share of light reflected straight back, per colour. About 0.04 for anything but metal.
+    pub reflectance: [f32; 3],
+    /// From 0 for a mirror to 1. The square of it is the width of the GGX distribution.
+    pub roughness: f32,
     pub alpha: Alpha,
+    /// Shows its colour as it is, without light or shadow.
+    pub unlit: bool,
     pub two_sided: bool,
+    pub casts_shadow: bool,
 }
 
 impl Default for Material {
@@ -117,11 +138,28 @@ impl Default for Material {
         Self {
             base_color: None,
             normal: None,
+            specular: None,
             color: [1.0; 4],
+            reflectance: [0.04; 3],
+            roughness: 0.8,
             alpha: Alpha::Opaque,
+            unlit: false,
             two_sided: false,
+            casts_shadow: true,
         }
     }
+}
+
+/// Reflectance and roughness for a surface described by a classic highlight, `color * cos^exponent`
+/// of the angle between the normal and the half vector, next to a diffuse term `albedo * cos`.
+///
+/// The roughness gives the GGX distribution the same curvature at its peak. The reflectance makes
+/// the surface send back as much light, seen from straight above and summed over all directions of
+/// the light, as the highlight does.
+pub fn from_highlight(exponent: f32, color: [f32; 3]) -> ([f32; 3], f32) {
+    let exponent = exponent.max(0.0);
+    let energy = 8.0 / (exponent + 2.0) * (1.0 - 0.5f32.powf(exponent * 0.5 + 1.0));
+    (color.map(|c| c * energy), (2.0 / (exponent + 2.0)).powf(0.25))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,6 +260,8 @@ pub struct Light {
     pub color: [f32; 3],
     /// Distance in metres at which a point light has faded out.
     pub range: f32,
+    /// Used for the first directional light that asks for it.
+    pub casts_shadow: bool,
 }
 
 #[repr(C)]
@@ -244,6 +284,108 @@ impl Default for Output {
     fn default() -> Self {
         Self { exposure: 1.0, tone_curve: true }
     }
+}
+
+/// A panorama of the sky, twice as wide as it is high. The middle of the image is towards +Y, and
+/// its right half towards +X. The top row is straight up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkyMap {
+    pub texture: TextureId,
+    /// Radiance of a white texel.
+    pub strength: [f32; 3],
+    /// Radians, counter-clockwise seen from above.
+    pub turn: f32,
+    /// Show it where nothing is drawn, in place of `Frame::background`.
+    pub visible: bool,
+}
+
+/// Shadows of one directional light, in cascades that get coarser with distance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shadows {
+    /// Metres from the camera.
+    pub distance: f32,
+    /// From 1 to 4.
+    pub cascades: u32,
+    /// Side of each cascade's depth map in texels.
+    pub resolution: u32,
+    /// 0 splits the distance evenly, 1 by a constant ratio.
+    pub split: f32,
+    /// Metres over which a shadow's edge fades. Coarse cascades fade over a few texels at least.
+    pub softness: f32,
+}
+
+impl Default for Shadows {
+    fn default() -> Self {
+        Self { distance: 80.0, cascades: 4, resolution: 2048, split: 0.8, softness: 0.02 }
+    }
+}
+
+/// Darkens ambient light where nearby surfaces are in its way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AmbientOcclusion {
+    /// Metres within which a surface counts as nearby.
+    pub radius: f32,
+    /// 0 for no effect, 1 for the computed amount.
+    pub strength: f32,
+}
+
+impl Default for AmbientOcclusion {
+    fn default() -> Self {
+        Self { radius: 0.6, strength: 1.0 }
+    }
+}
+
+/// Parts of the picture that can be left out one by one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Effects {
+    pub normal_maps: bool,
+    /// Highlights and reflections.
+    pub specular: bool,
+    pub shadows: Option<Shadows>,
+    pub ambient_occlusion: Option<AmbientOcclusion>,
+    /// Needs `Frame::previous`, and is off for frames without it.
+    pub temporal_antialiasing: bool,
+}
+
+impl Effects {
+    pub const NONE: Self = Self {
+        normal_maps: false,
+        specular: false,
+        shadows: None,
+        ambient_occlusion: None,
+        temporal_antialiasing: false,
+    };
+}
+
+impl Default for Effects {
+    fn default() -> Self {
+        Self {
+            normal_maps: true,
+            specular: true,
+            shadows: Some(Shadows::default()),
+            ambient_occlusion: Some(AmbientOcclusion::default()),
+            temporal_antialiasing: true,
+        }
+    }
+}
+
+/// Order of transparent draws. Opaque ones are always reordered to share state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TransparentOrder {
+    /// By the distance of the draws' origins, far to near.
+    #[default]
+    FarToNear,
+    /// As they come in `Frame::draws`.
+    AsGiven,
+}
+
+/// Where things were in the frame before. Leave it out for the first frame and after a cut.
+#[derive(Clone, Copy, Debug)]
+pub struct Previous<'a> {
+    /// One for each of `Frame::draws`. The current one for something that has just appeared.
+    pub transforms: &'a [Affine],
+    /// One for each of `Frame::joints`.
+    pub joints: &'a [Affine],
 }
 
 /// Part of `Frame::joints`. A count of zero draws the mesh as it is.
@@ -274,15 +416,59 @@ pub struct Frame<'a> {
     /// Ambient radiance from straight up and straight down.
     pub sky: [f32; 3],
     pub ground: [f32; 3],
+    /// Adds its light to `sky` and `ground`.
+    pub sky_map: Option<SkyMap>,
     pub fog: Fog,
     pub background: [f32; 4],
     /// Seconds. Nothing in the library reads a clock.
     pub time: f32,
+    /// Goes up by one from frame to frame. Picks the sample of temporal antialiasing.
+    pub index: u32,
+    pub effects: Effects,
     pub output: Output,
     /// Joint matrices of every skeleton, from the mesh's bind pose to the skeleton's space.
     pub joints: &'a [Affine],
-    /// In any order.
     pub draws: &'a [Draw],
+    pub order: TransparentOrder,
+    pub previous: Option<Previous<'a>>,
+}
+
+impl Frame<'_> {
+    /// An empty frame with black surroundings and every effect at its default.
+    pub fn new(camera: Camera) -> Self {
+        Self {
+            camera,
+            lights: &[],
+            sky: [0.0; 3],
+            ground: [0.0; 3],
+            sky_map: None,
+            fog: Fog::default(),
+            background: [0.0, 0.0, 0.0, 1.0],
+            time: 0.0,
+            index: 0,
+            effects: Effects::default(),
+            output: Output::default(),
+            joints: &[],
+            draws: &[],
+            order: TransparentOrder::default(),
+            previous: None,
+        }
+    }
+}
+
+/// Images that a frame leaves behind in its target. All but the first exist only while an effect
+/// needs them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    /// The picture, in the target's format.
+    Picture,
+    /// One `f32`: 1 at the near plane, 0 at the far plane and where nothing is drawn.
+    Depth,
+    /// Two `f16`: how far a point has moved since the frame before, right and down, in shares of
+    /// the picture's width and height.
+    Motion,
+    /// Four `u8`: the first is the share of ambient light that arrives.
+    AmbientOcclusion,
 }
 
 #[cfg(test)]

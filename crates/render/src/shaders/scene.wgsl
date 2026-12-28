@@ -1,26 +1,35 @@
-// Forward pass. Lighting is computed in linear space; the target holds HDR radiance.
+// Surfaces under light. Everything is computed in linear space; colours are HDR radiance.
 
 struct Frame {
+    // World to clip space, moved by a part of a pixel for temporal antialiasing.
     view_projection: mat4x4f,
+    // World to clip space of this frame and of the one before, not moved.
+    steady: mat4x4f,
+    steady_before: mat4x4f,
+    // World to the depth map of each cascade: xy from 0 to 1, z depth.
+    cascades: array<mat4x4f, 4>,
+    // View depth at which each cascade ends, and the width of its texels in metres.
+    cascade_ends: vec4f,
+    cascade_texels: vec4f,
     eye: vec4f,
-    // Radiance arriving from straight up and straight down.
+    forward: vec4f,
+    // Direction through the top left corner of the image, and its change towards the other corners.
+    corner: vec4f,
+    across: vec4f,
+    down: vec4f,
+    // Ambient radiance arriving from straight up and straight down.
     sky: vec4f,
     ground: vec4f,
+    // rgb radiance of a white texel of the sky map, a its turn in radians
+    sky_strength: vec4f,
     // rgb colour, a density per metre
     fog: vec4f,
-    // x seconds, y number of lights
-    time: vec4f,
-}
-
-// Row-major affine transform. The fourth component of each row is the translation.
-struct Affine { x: vec4f, y: vec4f, z: vec4f }
-
-struct Instance {
-    place: Affine,
-    color: vec4f,
-    uv_offset: vec2f,
-    first_joint: u32,
-    pad: u32,
+    // x lights, y index of the light with shadows or -1, z cascades, w softness of shadows in metres
+    counts: vec4f,
+    // x normal maps, y specular, z sky map, w 1 when things have a place before
+    switches: vec4f,
+    // x seconds, y 1 to keep ambient light apart, z resolution of the shadow maps
+    numbers: vec4f,
 }
 
 struct Light {
@@ -30,37 +39,21 @@ struct Light {
     color: vec4f,
 }
 
-struct Material {
-    color: vec4f,
-    // x alpha cutoff, y 1 when a normal map is bound
-    options: vec4f,
-}
-
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> instances: array<Instance>;
 @group(0) @binding(2) var<storage, read> joints: array<Affine>;
 @group(0) @binding(3) var<storage, read> lights: array<Light>;
+// In the order of `instances`.
+@group(0) @binding(4) var<storage, read> places_before: array<Affine>;
+@group(0) @binding(5) var<storage, read> joints_before: array<Affine>;
+@group(0) @binding(6) var shadow_map: texture_depth_2d_array;
+@group(0) @binding(7) var shadow_sampler: sampler_comparison;
+// Radiance of the sky map, blurred by roughness from layer to layer. The last is irradiance / pi.
+@group(0) @binding(8) var sky_light: texture_2d_array<f32>;
+@group(0) @binding(9) var sky_map: texture_2d<f32>;
+@group(0) @binding(10) var sky_sampler: sampler;
 
-@group(1) @binding(0) var<uniform> material: Material;
-@group(1) @binding(1) var base_map: texture_2d<f32>;
-@group(1) @binding(2) var normal_map: texture_2d<f32>;
-@group(1) @binding(3) var surface_sampler: sampler;
-
-const RIGID: u32 = 0xffffffffu;
-const PI: f32 = 3.14159265;
-
-struct Vertex {
-    @location(0) position: vec3f,
-    @location(1) normal: vec3f,
-    @location(2) tangent: vec4f,
-    @location(3) uv: vec2f,
-    @location(4) color: vec4f,
-    @location(5) joint: vec4u,
-    @location(6) weight: vec4f,
-    // Per instance. Instance indices from the API differ in whether they include the
-    // first instance, so the index comes from a vertex stream instead.
-    @location(7) instance: u32,
-}
+const SKY_LAYERS: i32 = 6;
 
 struct Varying {
     @builtin(position) clip: vec4f,
@@ -69,27 +62,17 @@ struct Varying {
     @location(2) tangent: vec4f,
     @location(3) uv: vec2f,
     @location(4) color: vec4f,
+    // x, y and w of the steady clip position, now and in the frame before
+    @location(5) now: vec3f,
+    @location(6) before: vec3f,
 }
 
-fn point(m: Affine, p: vec3f) -> vec3f {
-    let v = vec4f(p, 1.0);
-    return vec3f(dot(m.x, v), dot(m.y, v), dot(m.z, v));
-}
-
-fn direction(m: Affine, d: vec3f) -> vec3f {
-    return vec3f(dot(m.x.xyz, d), dot(m.y.xyz, d), dot(m.z.xyz, d));
-}
-
-fn blend(first: u32, joint: vec4u, weight: vec4f) -> Affine {
-    let a = joints[first + joint.x];
-    let b = joints[first + joint.y];
-    let c = joints[first + joint.z];
-    let d = joints[first + joint.w];
-    return Affine(
-        a.x * weight.x + b.x * weight.y + c.x * weight.z + d.x * weight.w,
-        a.y * weight.x + b.y * weight.y + c.y * weight.z + d.y * weight.w,
-        a.z * weight.x + b.z * weight.y + c.z * weight.z + d.z * weight.w,
-    );
+// What the scene pass leaves for later ones.
+struct Layers {
+    @location(0) color: vec4f,
+    @location(1) ambient: vec4f,
+    @location(2) normal: vec4f,
+    @location(3) motion: vec2f,
 }
 
 fn linear(c: vec3f) -> vec3f {
@@ -100,30 +83,63 @@ fn linear(c: vec3f) -> vec3f {
 
 @vertex fn vertex(v: Vertex) -> Varying {
     let instance = instances[v.instance];
+    let skinned = instance.first_joint != RIGID;
+    let at = v.joint + instance.first_joint;
     var position = v.position;
     var normal = v.normal;
     var tangent = v.tangent.xyz;
-    if instance.first_joint != RIGID {
-        let skin = blend(instance.first_joint, v.joint, v.weight);
+    if skinned {
+        let skin = weighted(joints[at.x], joints[at.y], joints[at.z], joints[at.w], v.weight);
         position = point(skin, position);
         normal = direction(skin, normal);
         tangent = direction(skin, tangent);
     }
-    var out: Varying;
-    out.world = point(instance.place, position);
-    out.clip = frame.view_projection * vec4f(out.world, 1.0);
-    out.normal = direction(instance.place, normal);
-    out.tangent = vec4f(direction(instance.place, tangent), v.tangent.w);
-    out.uv = v.uv + instance.uv_offset;
-    out.color = vec4f(linear(v.color.rgb), v.color.a) * instance.color;
-    return out;
+    let world = point(instance.place, position);
+    var now = vec3f(0.0);
+    var before = vec3f(0.0);
+    if frame.switches.w != 0.0 {
+        var old = v.position;
+        if skinned {
+            old = point(
+                weighted(
+                    joints_before[at.x],
+                    joints_before[at.y],
+                    joints_before[at.z],
+                    joints_before[at.w],
+                    v.weight,
+                ),
+                old,
+            );
+        }
+        old = point(places_before[v.instance], old);
+        now = (frame.steady * vec4f(world, 1.0)).xyw;
+        before = (frame.steady_before * vec4f(old, 1.0)).xyw;
+    }
+    return Varying(
+        frame.view_projection * vec4f(world, 1.0),
+        world,
+        direction(instance.place, normal),
+        vec4f(direction(instance.place, tangent), v.tangent.w),
+        v.uv + instance.uv_offset,
+        vec4f(linear(v.color.rgb), v.color.a) * instance.color,
+        now,
+        before,
+    );
+}
+
+// Movement on the image since the frame before, right and down.
+fn motion(now: vec3f, before: vec3f) -> vec2f {
+    if frame.switches.w == 0.0 {
+        return vec2f(0.0);
+    }
+    return (now.xy / now.z - before.xy / before.z) * vec2f(0.5, -0.5);
 }
 
 fn surface_normal(v: Varying) -> vec3f {
     let normal = normalize(v.normal);
     let sample = textureSample(normal_map, surface_sampler, v.uv).xyz * 2.0 - 1.0;
     let along = v.tangent.xyz - normal * dot(normal, v.tangent.xyz);
-    if material.options.y == 0.0 || dot(along, along) < 1e-8 {
+    if material.options.y * frame.switches.x == 0.0 || dot(along, along) < 1e-8 {
         return normal;
     }
     let tangent = normalize(along);
@@ -132,27 +148,257 @@ fn surface_normal(v: Varying) -> vec3f {
     return normalize(tangent * sample.x + bitangent * sample.y + normal * sample.z);
 }
 
-@fragment fn fragment(v: Varying) -> @location(0) vec4f {
+const TAPS: u32 = 24u;
+
+// Share of the light that reaches a point in one cascade.
+fn cascade_light(cascade: u32, world: vec3f, normal: vec3f, towards: vec3f) -> f32 {
+    let texel = frame.cascade_texels[cascade];
+    let radius = clamp(frame.counts.w / texel, 1.5, 6.0);
+    // The filter reaches over neighbouring texels, whose depth differs by the slope of the surface.
+    // Moving the point off the surface by as much keeps it from shading itself.
+    let facing = clamp(dot(normal, towards), 0.0, 1.0);
+    let lift = texel * (radius + 1.0) * sqrt(1.0 - facing * facing);
+    let moved = world + normal * lift + towards * texel;
+    let at = (frame.cascades[cascade] * vec4f(moved, 1.0)).xyz;
+    var light = 0.0;
+    for (var i = 0u; i < TAPS; i++) {
+        // A sunflower: even cover of a disc without rows that the eye would find.
+        let distance = sqrt((f32(i) + 0.5) / f32(TAPS)) * radius / frame.numbers.z;
+        let angle = f32(i) * 2.39996323;
+        let uv = at.xy + distance * vec2f(cos(angle), sin(angle));
+        light += textureSampleCompareLevel(shadow_map, shadow_sampler, uv, cascade, at.z);
+    }
+    return light / f32(TAPS);
+}
+
+fn shadow_light(world: vec3f, normal: vec3f, towards: vec3f) -> f32 {
+    let depth = dot(world - frame.eye.xyz, frame.forward.xyz);
+    let count = u32(frame.counts.z);
+    var cascade = 0u;
+    while cascade < count && depth > frame.cascade_ends[cascade] {
+        cascade++;
+    }
+    if cascade == count {
+        return 1.0;
+    }
+    let light = cascade_light(cascade, world, normal, towards);
+    // The last tenth of each cascade fades into the next, and of the last into no shadow.
+    var start = 0.0;
+    if cascade > 0u {
+        start = frame.cascade_ends[cascade - 1u];
+    }
+    let end = frame.cascade_ends[cascade];
+    let fade = clamp((depth - end) / ((end - start) * 0.1) + 1.0, 0.0, 1.0);
+    if fade == 0.0 {
+        return light;
+    }
+    var next = 1.0;
+    if cascade + 1u < count {
+        next = cascade_light(cascade + 1u, world, normal, towards);
+    }
+    return mix(light, next, fade);
+}
+
+// Position on the sky map for a direction.
+fn sky_position(d: vec3f) -> vec2f {
+    let turn = frame.sky_strength.a;
+    let x = d.x * cos(turn) + d.y * sin(turn);
+    let y = d.y * cos(turn) - d.x * sin(turn);
+    let up = clamp(d.z / max(length(d), 1e-6), -1.0, 1.0);
+    // atan2 of two zeros is undefined, and any answer will do straight up.
+    let heading = atan2(x, select(y, 1e-6, abs(x) + abs(y) < 1e-6));
+    return vec2f(heading / (2.0 * PI) + 0.5, acos(up) / PI);
+}
+
+// Ambient light on a diffuse surface, as the radiance a white one would show.
+fn ambient_diffuse(normal: vec3f) -> vec3f {
+    var light = mix(frame.ground.rgb, frame.sky.rgb, normal.z * 0.5 + 0.5);
+    if frame.switches.z != 0.0 {
+        let uv = sky_position(normal);
+        let sky = textureSampleLevel(sky_light, sky_sampler, uv, SKY_LAYERS, 0.0).rgb;
+        light += sky * frame.sky_strength.rgb;
+    }
+    return light;
+}
+
+// Ambient light from around a direction, blurred by roughness.
+fn ambient_specular(d: vec3f, roughness: f32) -> vec3f {
+    let width = max(roughness * roughness, 0.02);
+    var light = mix(frame.ground.rgb, frame.sky.rgb, smoothstep(-width, width, d.z));
+    if frame.switches.z != 0.0 {
+        let uv = sky_position(d);
+        let layer = roughness * f32(SKY_LAYERS - 1);
+        let below = i32(layer);
+        let above = min(below + 1, SKY_LAYERS - 1);
+        let a = textureSampleLevel(sky_light, sky_sampler, uv, below, 0.0).rgb;
+        let b = textureSampleLevel(sky_light, sky_sampler, uv, above, 0.0).rgb;
+        light += mix(a, b, fract(layer)) * frame.sky_strength.rgb;
+    }
+    return light;
+}
+
+// Share of ambient light that a surface reflects towards the eye: x for each unit of reflectance,
+// y on top of that. A fit published by Brian Karis, "Physically Based Shading on Mobile".
+fn ambient_reflectance(roughness: f32, facing: f32) -> vec2f {
+    let r = roughness * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
+    let a = min(r.x * r.x, exp2(-9.28 * facing)) * r.x + r.y;
+    return vec2f(-1.04, 1.04) * a + r.zw;
+}
+
+// The Cook-Torrance highlight with the GGX distribution, Smith's height-correlated masking and
+// Schlick's Fresnel term. rgb highlight, a what is left for diffuse.
+fn highlight(normal: vec3f, eye: vec3f, light: vec3f, reflectance: vec3f, roughness: f32) -> vec4f {
+    let middle = normalize(eye + light);
+    let nl = clamp(dot(normal, light), 0.0, 1.0);
+    let nv = max(dot(normal, eye), 1e-3);
+    let nh = clamp(dot(normal, middle), 0.0, 1.0);
+    let vh = clamp(dot(eye, middle), 0.0, 1.0);
+    let alpha = roughness * roughness;
+    let square = alpha * alpha;
+    let d = nh * nh * (square - 1.0) + 1.0;
+    let distribution = square / (PI * d * d);
+    let masking = 0.5 / (nl * sqrt(nv * nv * (1.0 - square) + square)
+        + nv * sqrt(nl * nl * (1.0 - square) + square));
+    let rise = pow(1.0 - vh, 5.0);
+    // Nothing real reflects less than 2 % straight on, so less stands for a cavity.
+    let edge = clamp(50.0 * max(reflectance.r, max(reflectance.g, reflectance.b)), 0.0, 1.0);
+    let fresnel = reflectance + (edge - reflectance) * rise;
+    let most = max(fresnel.r, max(fresnel.g, fresnel.b));
+    return vec4f(fresnel * distribution * masking, 1.0 - most);
+}
+
+struct Lit {
+    // Light with a known direction
+    direct: vec3f,
+    ambient: vec3f,
+    alpha: f32,
+}
+
+fn shade(v: Varying) -> Lit {
     let texel = textureSample(base_map, surface_sampler, v.uv);
+    let shine = textureSample(specular_map, surface_sampler, v.uv).rgb;
     let normal = surface_normal(v);
     let color = texel * v.color * material.color;
     if color.a < material.options.x {
         discard;
     }
-    var radiance = color.rgb * mix(frame.ground.rgb, frame.sky.rgb, normal.z * 0.5 + 0.5);
-    for (var i = 0u; i < u32(frame.time.y); i++) {
+    if material.options.z == 0.0 {
+        return Lit(color.rgb, vec3f(0.0), color.a);
+    }
+    let eye = normalize(frame.eye.xyz - v.world);
+    let reflectance = min(material.reflectance.rgb * shine, vec3f(1.0));
+    let roughness = max(material.reflectance.a, 0.045);
+    let shiny = frame.switches.y != 0.0;
+    var direct = vec3f(0.0);
+    var ambient = color.rgb * ambient_diffuse(normal);
+    if shiny {
+        let nv = clamp(dot(normal, eye), 0.0, 1.0);
+        let fit = ambient_reflectance(roughness, nv);
+        let edge = clamp(50.0 * max(reflectance.r, max(reflectance.g, reflectance.b)), 0.0, 1.0);
+        let mirrored = clamp(reflectance * fit.x + edge * fit.y, vec3f(0.0), vec3f(1.0));
+        let rest = 1.0 - max(mirrored.r, max(mirrored.g, mirrored.b));
+        ambient = ambient * rest + mirrored * ambient_specular(reflect(-eye, normal), roughness);
+    }
+    for (var i = 0u; i < u32(frame.counts.x); i++) {
         let light = lights[i];
         let offset = light.place.xyz - v.world * light.place.w;
         let square = max(dot(offset, offset), 1e-4);
-        var strength = max(dot(normal, offset) / sqrt(square), 0.0);
+        let towards = offset / sqrt(square);
+        let cosine = max(dot(normal, towards), 0.0);
+        if cosine == 0.0 {
+            continue;
+        }
+        var strength = cosine;
         if light.place.w != 0.0 {
             // Inverse square, windowed so that it reaches zero at the range.
             let reach = square / max(light.color.a * light.color.a, 1e-4);
             let window = clamp(1.0 - reach * reach, 0.0, 1.0);
             strength *= window * window / square;
         }
-        radiance += color.rgb / PI * light.color.rgb * strength;
+        if f32(i) == frame.counts.y {
+            strength *= shadow_light(v.world, normalize(v.normal), towards);
+        }
+        if shiny {
+            let gloss = highlight(normal, eye, towards, reflectance, roughness);
+            direct += (color.rgb / PI * gloss.a + gloss.rgb) * light.color.rgb * strength;
+        } else {
+            direct += color.rgb / PI * light.color.rgb * strength;
+        }
     }
-    let clear = exp(-frame.fog.a * distance(v.world, frame.eye.xyz));
-    return vec4f(mix(frame.fog.rgb, radiance, clear), color.a);
+    return Lit(direct, ambient, color.a);
+}
+
+fn clearness(world: vec3f) -> f32 {
+    return exp(-frame.fog.a * distance(world, frame.eye.xyz));
+}
+
+@fragment fn plain(v: Varying) -> @location(0) vec4f {
+    let lit = shade(v);
+    let color = mix(frame.fog.rgb, lit.direct + lit.ambient, clearness(v.world));
+    return vec4f(color, lit.alpha);
+}
+
+@fragment fn layered(v: Varying) -> Layers {
+    let lit = shade(v);
+    let clear = clearness(v.world);
+    var seen = lit.direct + lit.ambient;
+    var ambient = vec4f(0.0);
+    if frame.numbers.y != 0.0 {
+        seen = lit.direct;
+        ambient = vec4f(lit.ambient * clear, 1.0);
+    }
+    return Layers(
+        vec4f(mix(frame.fog.rgb, seen, clear), lit.alpha),
+        ambient,
+        vec4f(normalize(v.normal) * 0.5 + 0.5, 1.0),
+        motion(v.now, v.before),
+    );
+}
+
+// Surfaces that add to or multiply what is behind them. Fog takes their effect away.
+@fragment fn mixed(v: Varying) -> @location(0) vec4f {
+    let clear = clearness(v.world);
+    if material.options.w == 1.0 {
+        let lit = shade(v);
+        return vec4f((lit.direct + lit.ambient) * clear, lit.alpha);
+    }
+    let texel = textureSample(base_map, surface_sampler, v.uv);
+    let color = texel * v.color * material.color;
+    return vec4f(mix(vec3f(1.0), color.rgb, color.a * clear), 1.0);
+}
+
+struct Backdrop {
+    // At the far plane, so that everything is in front of it.
+    @builtin(position) clip: vec4f,
+    @location(0) uv: vec2f,
+}
+
+@vertex fn backdrop(@builtin(vertex_index) index: u32) -> Backdrop {
+    let corner = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
+    return Backdrop(vec4f(corner * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), 0.0, 1.0), corner);
+}
+
+fn backdrop_direction(uv: vec2f) -> vec3f {
+    return frame.corner.xyz + frame.across.xyz * uv.x + frame.down.xyz * uv.y;
+}
+
+@fragment fn backdrop_plain(v: Backdrop) -> @location(0) vec4f {
+    let uv = sky_position(backdrop_direction(v.uv));
+    let color = textureSampleLevel(sky_map, sky_sampler, uv, 0.0).rgb * frame.sky_strength.rgb;
+    return vec4f(color, 1.0);
+}
+
+@fragment fn backdrop_layered(v: Backdrop) -> Layers {
+    let direction = backdrop_direction(v.uv);
+    let uv = sky_position(direction);
+    // The sky is too far away for the eye's own movement to matter.
+    let now = (frame.steady * vec4f(direction, 0.0)).xyw;
+    let before = (frame.steady_before * vec4f(direction, 0.0)).xyw;
+    let color = textureSampleLevel(sky_map, sky_sampler, uv, 0.0).rgb * frame.sky_strength.rgb;
+    return Layers(
+        vec4f(color, 1.0),
+        vec4f(0.0),
+        vec4f(0.5, 0.5, 0.5, 1.0),
+        motion(now, before),
+    );
 }

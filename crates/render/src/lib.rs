@@ -3,17 +3,22 @@
 //! The library opens no window, runs no message loop and starts no thread. See `docs/design.md`
 //! for the conventions and for how a frame is put together.
 
+mod bounds;
+mod cascades;
 mod dds;
 mod frame;
 mod gpu;
+mod picture;
 mod renderer;
 mod shader;
 
+pub use cascades::Cascade;
 pub use dds::{Image, PixelFormat};
 pub use frame::{
-    Affine, Alpha, Camera, Draw, Fog, Frame, Indices, JointRange, Light, LightKind, Material,
-    MaterialId, MeshData, MeshId, Output, TargetDesc, TargetFormat, TargetId, TextureId,
-    TextureSource, TextureUse, Vertex,
+    Affine, Alpha, AmbientOcclusion, Camera, Draw, Effects, Fog, Frame, Indices, JointRange, Layer,
+    Light, LightKind, Material, MaterialId, MeshData, MeshId, Output, Previous, Shadows, SkyMap,
+    TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse, TransparentOrder,
+    Vertex, from_highlight,
 };
 pub use gpu::{Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, adapters};
 pub use renderer::{PassReport, Renderer, Report};
@@ -39,3 +44,6 @@ pub enum Error {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[cfg(test)]
+const NO_VALIDATION: &str = "the Vulkan validation layer is not loaded, see Test in README.md";

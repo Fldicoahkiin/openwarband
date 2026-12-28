@@ -4,9 +4,7 @@
 mod d3d11;
 mod vulkan;
 
-#[cfg(not(windows))]
-use crate::Error;
-use crate::Result;
+use crate::{Error, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Api {
@@ -90,6 +88,8 @@ pub(crate) enum Format {
     Rgba8,
     Rgba8Srgb,
     Bgra8,
+    Rgb10a2,
+    Rg16Float,
     Rgba16Float,
     Depth32Float,
     Bc1,
@@ -104,7 +104,12 @@ impl Format {
     /// Edge of a block in pixels, and its size in bytes.
     pub fn block(self) -> (u32, u32) {
         match self {
-            Self::Rgba8 | Self::Rgba8Srgb | Self::Bgra8 | Self::Depth32Float => (1, 4),
+            Self::Rgba8
+            | Self::Rgba8Srgb
+            | Self::Bgra8
+            | Self::Rgb10a2
+            | Self::Rg16Float
+            | Self::Depth32Float => (1, 4),
             Self::Rgba16Float => (1, 8),
             Self::Bc1 | Self::Bc1Srgb => (4, 8),
             Self::Bc2 | Self::Bc2Srgb | Self::Bc3 | Self::Bc3Srgb => (4, 16),
@@ -120,6 +125,8 @@ impl Format {
 
 pub(crate) struct TextureDesc<'a> {
     pub size: [u32; 2],
+    /// Layers of an array, which only targets can be.
+    pub layers: Option<u32>,
     pub format: Format,
     /// Contents per mip level, largest first. Empty for a target.
     pub levels: Vec<&'a [u8]>,
@@ -127,13 +134,30 @@ pub(crate) struct TextureDesc<'a> {
     pub shared: bool,
 }
 
+impl TextureDesc<'_> {
+    /// An image that passes draw into.
+    pub fn target(size: [u32; 2], format: Format) -> Self {
+        Self { size, layers: None, format, levels: vec![], shared: false }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Sampler {
     /// Trilinear or anisotropic, repeating.
     Surface,
+    /// Bilinear, held at the edges.
+    Image,
+    /// Bilinear, repeating sideways and held at the top and bottom.
+    Panorama,
+    /// Bilinear share of texels that are not nearer than the reference.
+    Shadow,
 }
 
-#[derive(Clone, Copy, Debug)]
+impl Sampler {
+    pub const ALL: [Self; 4] = [Self::Surface, Self::Image, Self::Panorama, Self::Shadow];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Resource {
     Buffer(Buffer),
     Texture(Texture),
@@ -159,13 +183,36 @@ pub(crate) struct Stream {
     pub attributes: &'static [(u32, VertexFormat, u32)],
 }
 
+/// How the first colour attachment takes a pixel. The others are overwritten.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Blend {
+    Replace,
+    Over,
+    Add,
+    Multiply,
+}
+
+/// Depth is 1 at the near plane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Depth {
+    Off,
+    /// Nearer pixels are drawn and stored.
+    Write,
+    /// Nearer pixels are drawn.
+    Test,
+    /// Pixels are drawn where nothing has been stored.
+    Behind,
+}
+
 pub(crate) struct PipelineDesc<'a> {
     pub shader: &'a crate::shader::Shader,
+    pub vertex: &'static str,
+    /// Without one, only depth is written.
+    pub fragment: Option<&'static str>,
     pub streams: &'a [Stream],
-    pub color: Format,
-    pub depth: bool,
-    /// Blend over the target with source alpha, and leave depth unwritten.
-    pub blend: bool,
+    pub colors: &'a [Format],
+    pub depth: Depth,
+    pub blend: Blend,
     pub two_sided: bool,
 }
 
@@ -182,12 +229,65 @@ pub(crate) struct DrawCall {
     pub instances: u32,
 }
 
-/// Draws into one set of attachments. The attachments are cleared first.
+/// One layer of a texture to draw into.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Attachment<C> {
+    pub texture: Texture,
+    pub layer: u32,
+    /// Without a value, what earlier passes drew stays.
+    pub clear: Option<C>,
+}
+
+impl<C> Attachment<C> {
+    pub fn new(texture: Texture, clear: Option<C>) -> Self {
+        Self { texture, layer: 0, clear }
+    }
+}
+
+/// Draws into one set of attachments of the same size.
 pub(crate) struct Pass<'a> {
     pub name: &'static str,
-    pub color: (Texture, [f32; 4]),
-    pub depth: Option<Texture>,
+    pub colors: Vec<Attachment<[f32; 4]>>,
+    pub depth: Option<Attachment<f32>>,
     pub draws: &'a [DrawCall],
+}
+
+/// Most passes in one submission, for the timestamps around them.
+pub(crate) const MAX_PASSES: usize = 32;
+
+/// What the checks of a pass need to know about a target.
+pub(crate) trait Targets {
+    /// Targets among the resources of a group of bindings.
+    fn bound(&self, bindings: Bindings) -> &[Texture];
+    fn drawn(&self, texture: Texture) -> bool;
+}
+
+/// Rejects a pass that would read what it draws into, or what nothing has been drawn into yet.
+/// The APIs leave the result of either undefined.
+pub(crate) fn check_pass(pass: &Pass, targets: &impl Targets) -> Result<()> {
+    let error = |what: &str| Err(Error::Invalid(format!("pass {} {what}", pass.name)));
+    let depth = pass.depth.iter().map(|d| (d.texture, d.clear.is_none()));
+    let attached: Vec<_> =
+        pass.colors.iter().map(|c| (c.texture, c.clear.is_none())).chain(depth).collect();
+    if attached.iter().any(|&(texture, kept)| kept && !targets.drawn(texture)) {
+        return error("keeps an attachment that is empty");
+    }
+    let mut last = None;
+    for bindings in pass.draws.iter().flat_map(|d| d.bindings).flatten() {
+        if last == Some(bindings) {
+            continue;
+        }
+        last = Some(bindings);
+        for texture in targets.bound(bindings) {
+            if attached.iter().any(|(a, _)| a == texture) {
+                return error("reads its own attachment");
+            }
+            if !targets.drawn(*texture) {
+                return error("reads a target that is empty");
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) trait Device {
@@ -207,7 +307,8 @@ pub(crate) trait Device {
     fn open_shared_texture(&mut self, handle: u64) -> Result<(Texture, [u32; 2], Format)>;
     fn shared_handle(&self, texture: Texture) -> Result<u64>;
     fn create_pipeline(&mut self, desc: &PipelineDesc) -> Result<Pipeline>;
-    /// `resources` follow the order of the bindings in the group.
+    /// `resources` follow the order of the bindings in the group. Pipelines whose group has the
+    /// same bindings can share them.
     fn create_bindings(
         &mut self,
         pipeline: Pipeline,
@@ -223,8 +324,11 @@ pub(crate) trait Device {
     fn begin(&mut self) -> Result<()>;
     fn submit(&mut self, passes: &[Pass]) -> Result<()>;
     fn wait(&mut self) -> Result<()>;
-    /// Tightly packed rows of the first mip level.
+    /// Tightly packed rows of the first mip level and layer.
     fn read_texture(&mut self, texture: Texture) -> Result<Vec<u8>>;
+    /// Milliseconds that the graphics card spent on each pass of the latest submission known to
+    /// have finished. Empty if the card cannot tell.
+    fn timings(&self) -> &[(&'static str, f32)];
     /// Validation messages since the last call.
     fn messages(&mut self) -> Vec<String>;
 }
@@ -251,7 +355,8 @@ pub fn adapters(api: Api) -> Result<Vec<String>> {
 }
 
 /// Values addressed by handles. A handle is an index and the generation of its place, so one that
-/// outlives its value finds nothing instead of the next value put there.
+/// outlives its value finds nothing instead of the next value put there. Generations start at 1,
+/// so 0 is never a handle.
 pub(crate) struct Slots<T> {
     items: Vec<(u32, Option<T>)>,
     free: Vec<u32>,
@@ -268,7 +373,7 @@ impl<T> Default for Slots<T> {
 impl<T> Slots<T> {
     pub fn insert(&mut self, item: T) -> u32 {
         let index = self.free.pop().unwrap_or_else(|| {
-            self.items.push((0, None));
+            self.items.push((1, None));
             self.items.len() as u32 - 1
         });
         let (generation, place) = &mut self.items[index as usize];
@@ -295,7 +400,7 @@ impl<T> Slots<T> {
         let index = self.place(handle)?;
         let (generation, place) = &mut self.items[index];
         let item = place.take()?;
-        *generation = (*generation + 1) & (u32::MAX >> INDEX_BITS);
+        *generation = ((*generation + 1) & (u32::MAX >> INDEX_BITS)).max(1);
         self.free.push(index as u32);
         Some(item)
     }

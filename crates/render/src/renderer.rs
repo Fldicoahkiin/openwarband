@@ -1,21 +1,42 @@
 //! Resources by handle, and the steps from a `Frame` to an image.
 
 use crate::{
-    Adapter, Affine, Alpha, DeviceOptions, Draw, Error, Frame, Image, Indices, LightKind, Material,
-    MaterialId, MeshData, MeshId, PixelFormat, Result, TargetDesc, TargetFormat, TargetId,
-    TextureId, TextureSource, TextureUse, Vertex, dds,
+    Adapter, Affine, Alpha, Cascade, DeviceOptions, Draw, Effects, Error, Frame, Indices, Layer,
+    Light, LightKind, Material, MaterialId, MeshData, MeshId, PixelFormat, Result, Shadows,
+    TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse, TransparentOrder,
+    Vertex,
+    bounds::{Bounds, MeshBounds, Planes},
+    cascades,
+    dds::{self, Image as Pixels},
     gpu::{
-        self, Bindings, Buffer, BufferKind, Device, DrawCall, Format, Pass, Pipeline, PipelineDesc,
-        Resource, Sampler, Slots, Stream, Texture, TextureDesc, VertexFormat,
+        self, Attachment, Bindings, Blend, Buffer, BufferKind, Depth, Device, DrawCall, Format,
+        Pipeline, PipelineDesc, Resource, Sampler, Slots, Stream, Texture, TextureDesc,
+        VertexFormat,
+    },
+    picture::{
+        self, Groups, Image, Route, ScreenPipelines, Step, Steps, Target, screen_pipeline,
+        whole_screen,
     },
     shader::Shader,
 };
 use bytemuck::{Pod, Zeroable};
-use glam::Vec3;
-use std::time::{Duration, Instant};
+use glam::{Mat4, Vec3};
+use std::{
+    ops::Range,
+    time::{Duration, Instant},
+};
 
-/// Marks an instance without joints in `scene.wgsl`.
+/// Marks an instance without joints in the shaders.
 const RIGID: u32 = u32::MAX;
+/// Most cascades of a light.
+const CASCADES: usize = 4;
+/// Roughness of the layers of a sky's light. One more layer holds the irradiance.
+const SKY_ROUGHNESS: [f32; 6] = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0];
+const SKY_SIZE: [u32; 2] = [256, 128];
+
+const MESH: &str = include_str!("shaders/mesh.wgsl");
+/// Source of the scene pass, in parts.
+pub(crate) const SCENE: [&str; 2] = [MESH, include_str!("shaders/scene.wgsl")];
 
 /// `Vertex` with weights in 16 bits.
 #[repr(C)]
@@ -47,16 +68,28 @@ const STREAMS: [Stream; 2] = [
     Stream { stride: 4, per_instance: true, attributes: &[(7, VertexFormat::Uint, 0)] },
 ];
 
-/// Uniform and storage layouts of `scene.wgsl` and `output.wgsl`.
+/// `Frame` of `scene.wgsl`.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct FrameConstants {
     view_projection: [[f32; 4]; 4],
+    steady: [[f32; 4]; 4],
+    steady_before: [[f32; 4]; 4],
+    cascades: [[[f32; 4]; 4]; CASCADES],
+    cascade_ends: [f32; 4],
+    cascade_texels: [f32; 4],
     eye: [f32; 4],
+    forward: [f32; 4],
+    corner: [f32; 4],
+    across: [f32; 4],
+    down: [f32; 4],
     sky: [f32; 4],
     ground: [f32; 4],
+    sky_strength: [f32; 4],
     fog: [f32; 4],
-    time: [f32; 4],
+    counts: [f32; 4],
+    switches: [f32; 4],
+    numbers: [f32; 4],
 }
 
 #[repr(C)]
@@ -80,6 +113,7 @@ struct LightConstants {
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct MaterialConstants {
     color: [f32; 4],
+    reflectance: [f32; 4],
     options: [f32; 4],
 }
 
@@ -92,6 +126,7 @@ struct Mesh {
     dynamic: bool,
     /// Joints a draw has to supply: one more than the highest index used.
     joints: u32,
+    bounds: MeshBounds,
 }
 
 struct TextureEntry {
@@ -102,27 +137,26 @@ struct TextureEntry {
 }
 
 struct MaterialEntry {
-    pipeline: usize,
-    blend: bool,
+    alpha: Alpha,
+    two_sided: bool,
+    casts_shadow: bool,
     constants: Buffer,
     bindings: Bindings,
-    textures: [Option<TextureId>; 2],
+    textures: [Option<TextureId>; 3],
 }
 
-struct Target {
-    texture: Texture,
-    size: [u32; 2],
-    format: TargetFormat,
-    depth: Texture,
-    /// The HDR image of the scene pass, and what the output pass needs. Absent when the scene is
-    /// drawn into the target itself.
-    scene: Option<Scene>,
-}
-
-struct Scene {
-    color: Texture,
-    settings: Buffer,
-    bindings: Bindings,
+/// Pipelines that draw meshes and the sky.
+struct ScenePipelines {
+    /// Opaque surfaces: colour alone or with layers, by culling.
+    opaque: [[Pipeline; 2]; 2],
+    /// Blend, add and multiply, by culling.
+    transparent: [[Pipeline; 2]; 3],
+    /// Depth for a light, of opaque and of masked surfaces.
+    shadow: [Pipeline; 2],
+    backdrop: [Pipeline; 2],
+    sky_shrink: Pipeline,
+    sky_blur: Pipeline,
+    sky_irradiance: Pipeline,
 }
 
 /// Buffers holding the contents of one frame, as long as the largest frame so far.
@@ -131,10 +165,42 @@ struct FrameBuffers {
     instances: Buffer,
     joints: Buffer,
     lights: Buffer,
-    /// 0, 1, 2 and so on: the per-instance stream that tells the shader its instance.
+    places_before: Buffer,
+    joints_before: Buffer,
+    /// World to clip space of each cascade.
+    cascades: [Buffer; CASCADES],
+    /// The instances that each pass draws, one list after another. It is the per-instance stream
+    /// that tells the shader its instance.
     order: Buffer,
-    bindings: Bindings,
-    capacity: [usize; 3],
+    capacity: Capacity,
+}
+
+/// Lengths of the frame's lists.
+#[derive(Clone, Copy, PartialEq)]
+struct Capacity {
+    instances: usize,
+    joints: usize,
+    lights: usize,
+    order: usize,
+}
+
+/// The light of a sky map, blurred for each roughness.
+struct Sky {
+    id: TextureId,
+    light: Texture,
+    /// The map at the size of `light`, which everything else is made from.
+    small: Texture,
+    settings: Vec<Buffer>,
+    ready: bool,
+}
+
+/// An instance and the passes that see it.
+#[derive(Clone, Copy)]
+struct Placed {
+    mesh: MeshId,
+    material: MaterialId,
+    /// Bit 0 for the camera, bit 1 and up for the cascades.
+    seen: u8,
 }
 
 #[derive(Clone, Debug)]
@@ -148,8 +214,11 @@ pub struct PassReport {
 #[derive(Clone, Debug)]
 pub struct Report {
     pub draws: usize,
+    /// Draws that the camera or a light can see.
+    pub visible: usize,
     pub joints: usize,
     pub passes: Vec<PassReport>,
+    pub cascades: Vec<Cascade>,
     /// Time that `render` worked on the calling thread.
     pub cpu: Duration,
     /// Time that `render` waited for the GPU to finish the frame before the last.
@@ -158,35 +227,32 @@ pub struct Report {
 
 pub struct Renderer {
     device: Box<dyn Device>,
-    /// Scene pipelines by alpha mode and culling, see `pipeline_index`.
-    pipelines: Vec<Pipeline>,
-    output_shader: Shader,
-    output_pipelines: Vec<(Format, Pipeline)>,
+    scene: ScenePipelines,
+    screen: ScreenPipelines,
     meshes: Slots<Mesh>,
     textures: Slots<TextureEntry>,
     materials: Slots<MaterialEntry>,
     targets: Slots<Target>,
     white: Texture,
+    /// Stand in for shadow maps and sky light in frames without them.
+    blank_shadow: Texture,
+    blank_sky: Texture,
+    blanks_drawn: bool,
+    shadow_map: Option<(Texture, [u32; 2])>,
+    skies: Vec<Sky>,
     buffers: FrameBuffers,
+    groups: Groups,
     // Kept between frames for their memory.
-    order: Vec<(SortKey, u32)>,
+    sorted: Vec<(SortKey, u32)>,
     instances: Vec<Instance>,
-    calls: Vec<DrawCall>,
+    places_before: Vec<Affine>,
+    placed: Vec<Placed>,
+    order: Vec<u32>,
+    steps: Steps,
 }
 
 /// Opaque draws group by state. Transparent ones come last, and the far ones first.
 type SortKey = (u32, u32, u32, u32);
-
-const BLEND: usize = 2;
-
-fn pipeline_index(alpha: Alpha, two_sided: bool) -> usize {
-    let mode = match alpha {
-        Alpha::Opaque => 0,
-        Alpha::Mask(_) => 1,
-        Alpha::Blend => BLEND,
-    };
-    mode * 2 + usize::from(two_sided)
-}
 
 fn missing(what: &str, handle: u32) -> Error {
     Error::Invalid(format!("{what} {handle:#x} does not exist"))
@@ -238,81 +304,190 @@ fn pack_all(vertices: &[Vertex]) -> Result<(Vec<PackedVertex>, u32)> {
     Ok((packed, joints))
 }
 
-fn create_frame_buffers(
-    device: &mut dyn Device,
-    pipeline: Pipeline,
-    capacity: [usize; 3],
-) -> Result<FrameBuffers> {
-    let [instances, joints, lights] = capacity;
-    let mut storage =
-        |size: usize| device.create_buffer(BufferKind::Storage, size as u64, &[], true);
-    let instance_buffer = storage(instances * size_of::<Instance>())?;
-    let joint_buffer = storage(joints * size_of::<Affine>())?;
-    let light_buffer = storage(lights * size_of::<LightConstants>())?;
-    let constants =
-        device.create_buffer(BufferKind::Uniform, size_of::<FrameConstants>() as u64, &[], true)?;
-    let numbers: Vec<u32> = (0..instances as u32).collect();
-    let order = device.create_buffer(
-        BufferKind::Vertex,
-        size_of_val(&*numbers) as u64,
-        bytemuck::cast_slice(&numbers),
-        false,
-    )?;
-    let bindings = device.create_bindings(
-        pipeline,
-        0,
-        &[constants, instance_buffer, joint_buffer, light_buffer].map(Resource::Buffer),
-    )?;
-    Ok(FrameBuffers {
-        constants,
-        instances: instance_buffer,
-        joints: joint_buffer,
-        lights: light_buffer,
-        order,
-        bindings,
-        capacity,
-    })
+impl ScenePipelines {
+    fn new(device: &mut dyn Device) -> Result<Self> {
+        let scene = Shader::parse("scene", &SCENE)?;
+        let shadow = Shader::parse("shadow", &[MESH, include_str!("shaders/shadow.wgsl")])?;
+        let sky = [include_str!("shaders/screen.wgsl"), include_str!("shaders/sky.wgsl")];
+        let sky = Shader::parse("sky", &sky)?;
+        let hdr = Format::Rgba16Float;
+        let layers = [hdr, hdr, Image::Normal.format(), Image::Motion.format()];
+        let mut mesh = |fragment, colors: &[Format], depth, blend, two_sided| {
+            device.create_pipeline(&PipelineDesc {
+                shader: &scene,
+                vertex: "vertex",
+                fragment: Some(fragment),
+                streams: &STREAMS,
+                colors,
+                depth,
+                blend,
+                two_sided,
+            })
+        };
+        let mut culled = |fragment, colors: &[Format], depth, blend| {
+            Ok::<_, Error>([
+                mesh(fragment, colors, depth, blend, false)?,
+                mesh(fragment, colors, depth, blend, true)?,
+            ])
+        };
+        let opaque = [
+            culled("plain", &[hdr], Depth::Write, Blend::Replace)?,
+            culled("layered", &layers, Depth::Write, Blend::Replace)?,
+        ];
+        let transparent = [
+            culled("plain", &[hdr], Depth::Test, Blend::Over)?,
+            culled("mixed", &[hdr], Depth::Test, Blend::Add)?,
+            culled("mixed", &[hdr], Depth::Test, Blend::Multiply)?,
+        ];
+        let mut caster = |fragment| {
+            device.create_pipeline(&PipelineDesc {
+                shader: &shadow,
+                vertex: "vertex",
+                fragment,
+                streams: &STREAMS,
+                colors: &[],
+                depth: Depth::Write,
+                blend: Blend::Replace,
+                // Clothes are open surfaces. Seen from inside they still keep light out.
+                two_sided: true,
+            })
+        };
+        let shadow = [caster(None)?, caster(Some("masked"))?];
+        let mut backdrop = |fragment, colors: &[Format]| {
+            device.create_pipeline(&PipelineDesc {
+                shader: &scene,
+                vertex: "backdrop",
+                fragment: Some(fragment),
+                streams: &[],
+                colors,
+                depth: Depth::Behind,
+                blend: Blend::Replace,
+                two_sided: true,
+            })
+        };
+        let backdrop =
+            [backdrop("backdrop_plain", &[hdr])?, backdrop("backdrop_layered", &layers)?];
+        Ok(Self {
+            opaque,
+            transparent,
+            shadow,
+            backdrop,
+            sky_shrink: screen_pipeline(device, &sky, "shrink", hdr)?,
+            sky_blur: screen_pipeline(device, &sky, "blur", hdr)?,
+            sky_irradiance: screen_pipeline(device, &sky, "irradiance", hdr)?,
+        })
+    }
+
+    /// Any pipeline of the scene shader, for its groups of bindings.
+    fn any(&self) -> Pipeline {
+        self.opaque[0][0]
+    }
+
+    fn for_material(&self, material: &MaterialEntry, layered: bool) -> Pipeline {
+        let culling = usize::from(material.two_sided);
+        match material.alpha {
+            Alpha::Opaque | Alpha::Mask(_) => self.opaque[usize::from(layered)][culling],
+            Alpha::Blend => self.transparent[0][culling],
+            Alpha::Add => self.transparent[1][culling],
+            Alpha::Multiply => self.transparent[2][culling],
+        }
+    }
+}
+
+impl FrameBuffers {
+    fn new(device: &mut dyn Device, capacity: Capacity) -> Result<Self> {
+        let mut make = |kind, count: usize, size: usize| {
+            device.create_buffer(kind, (count * size) as u64, &[], true)
+        };
+        let (affine, matrix) = (size_of::<Affine>(), size_of::<Mat4>());
+        let mut cascade = || make(BufferKind::Uniform, 1, matrix);
+        let cascades = [cascade()?, cascade()?, cascade()?, cascade()?];
+        Ok(Self {
+            constants: make(BufferKind::Uniform, 1, size_of::<FrameConstants>())?,
+            instances: make(BufferKind::Storage, capacity.instances, size_of::<Instance>())?,
+            joints: make(BufferKind::Storage, capacity.joints, affine)?,
+            lights: make(BufferKind::Storage, capacity.lights, size_of::<LightConstants>())?,
+            places_before: make(BufferKind::Storage, capacity.instances, affine)?,
+            joints_before: make(BufferKind::Storage, capacity.joints, affine)?,
+            cascades,
+            order: make(BufferKind::Vertex, capacity.order, size_of::<u32>())?,
+            capacity,
+        })
+    }
+
+    fn destroy(self, device: &mut dyn Device) {
+        let single = [
+            self.constants,
+            self.instances,
+            self.joints,
+            self.lights,
+            self.places_before,
+            self.joints_before,
+            self.order,
+        ];
+        for buffer in single.into_iter().chain(self.cascades) {
+            device.destroy_buffer(buffer);
+        }
+    }
+}
+
+impl Capacity {
+    /// At least as long as needed. Growing by doubling keeps new buffers rare.
+    fn grown(self, needed: Self) -> Self {
+        let grow = |have: usize, need: usize| have.max(need.next_power_of_two());
+        Self {
+            instances: grow(self.instances, needed.instances),
+            joints: grow(self.joints, needed.joints),
+            lights: grow(self.lights, needed.lights),
+            order: grow(self.order, needed.order),
+        }
+    }
+}
+
+fn four(v: [f32; 3], w: f32) -> [f32; 4] {
+    [v[0], v[1], v[2], w]
 }
 
 impl Renderer {
     /// Opens the device and compiles every shader.
     pub fn new(options: &DeviceOptions) -> Result<Self> {
         let mut device = gpu::open(options)?;
-        let shader = Shader::parse("scene", include_str!("shaders/scene.wgsl"))?;
-        let mut pipelines = vec![];
-        for blend in [false, false, true] {
-            for two_sided in [false, true] {
-                pipelines.push(device.create_pipeline(&PipelineDesc {
-                    shader: &shader,
-                    streams: &STREAMS,
-                    color: Format::Rgba16Float,
-                    depth: true,
-                    blend,
-                    two_sided,
-                })?);
-            }
-        }
+        let scene = ScenePipelines::new(device.as_mut())?;
+        let screen = ScreenPipelines::new(device.as_mut())?;
         let white = device.create_texture(&TextureDesc {
             size: [1, 1],
+            layers: None,
             format: Format::Rgba8,
             levels: vec![&[255; 4]],
             shared: false,
         })?;
-        let buffers = create_frame_buffers(device.as_mut(), pipelines[0], [256, 1024, 16])?;
+        let blank = |format| TextureDesc { layers: Some(1), ..TextureDesc::target([1, 1], format) };
+        let blank_shadow = device.create_texture(&blank(Format::Depth32Float))?;
+        let blank_sky = device.create_texture(&blank(Format::Rgba16Float))?;
+        let capacity = Capacity { instances: 256, joints: 1024, lights: 16, order: 1024 };
+        let buffers = FrameBuffers::new(device.as_mut(), capacity)?;
         Ok(Self {
             device,
-            pipelines,
-            output_shader: Shader::parse("output", include_str!("shaders/output.wgsl"))?,
-            output_pipelines: vec![],
+            scene,
+            screen,
             meshes: Slots::default(),
             textures: Slots::default(),
             materials: Slots::default(),
             targets: Slots::default(),
             white,
+            blank_shadow,
+            blank_sky,
+            blanks_drawn: false,
+            shadow_map: None,
+            skies: vec![],
             buffers,
-            order: vec![],
+            groups: Groups::default(),
+            sorted: vec![],
             instances: vec![],
-            calls: vec![],
+            places_before: vec![],
+            placed: vec![],
+            order: vec![],
+            steps: Steps::default(),
         })
     }
 
@@ -323,6 +498,13 @@ impl Renderer {
     /// Messages from the API's validation layer since the last call.
     pub fn messages(&mut self) -> Vec<String> {
         self.device.messages()
+    }
+
+    /// Milliseconds that the graphics card spent on each pass of the latest frame known to have
+    /// finished, which is the one before the last unless `wait` was called. Empty if the card
+    /// cannot tell.
+    pub fn gpu_times(&self) -> &[(&'static str, f32)] {
+        self.device.timings()
     }
 
     pub fn create_mesh(&mut self, data: &MeshData) -> Result<MeshId> {
@@ -360,6 +542,7 @@ impl Renderer {
             vertex_count: count,
             dynamic: data.dynamic,
             joints,
+            bounds: MeshBounds::new(data.vertices),
         })))
     }
 
@@ -374,6 +557,7 @@ impl Renderer {
         }
         let (packed, joints) = pack_all(vertices)?;
         mesh.joints = joints;
+        mesh.bounds = MeshBounds::new(vertices);
         self.device.begin()?;
         self.device.write_buffer(mesh.vertices, bytemuck::cast_slice(&packed))
     }
@@ -394,13 +578,13 @@ impl Renderer {
         let (size, format, levels) = match source {
             TextureSource::Pixels { size, format, levels } => (size, format, levels.to_vec()),
             TextureSource::Dds(bytes) => {
-                image = Image::dds(bytes)?;
+                image = Pixels::dds(bytes)?;
                 (image.size, image.format, image.levels.iter().map(Vec::as_slice).collect())
             }
             TextureSource::File(path) => {
                 let bytes = std::fs::read(path)
                     .map_err(|source| Error::File { path: path.to_owned(), source })?;
-                image = Image::dds(&bytes)?;
+                image = Pixels::dds(&bytes)?;
                 (image.size, image.format, image.levels.iter().map(Vec::as_slice).collect())
             }
         };
@@ -428,7 +612,7 @@ impl Renderer {
             (PixelFormat::Bc3, TextureUse::Color) => Format::Bc3Srgb,
             (PixelFormat::Bc3, TextureUse::Data) => Format::Bc3,
         };
-        let desc = TextureDesc { size, format, levels, shared: false };
+        let desc = TextureDesc { size, layers: None, format, levels, shared: false };
         let texture = self.device.create_texture(&desc)?;
         let entry = TextureEntry { texture, materials: 0, released: false };
         Ok(TextureId(self.textures.insert(entry)))
@@ -438,6 +622,16 @@ impl Renderer {
     pub fn destroy_texture(&mut self, id: TextureId) -> Result<()> {
         let entry = self.textures.get_mut(id.0).filter(|t| !t.released);
         entry.ok_or_else(|| missing("texture", id.0))?.released = true;
+        if let Some(index) = self.skies.iter().position(|sky| sky.id == id) {
+            let sky = self.skies.swap_remove(index);
+            self.groups.clear(self.device.as_mut());
+            for texture in [sky.light, sky.small] {
+                self.device.destroy_texture(texture);
+            }
+            for buffer in sky.settings {
+                self.device.destroy_buffer(buffer);
+            }
+        }
         self.collect_texture(id);
         Ok(())
     }
@@ -450,33 +644,49 @@ impl Renderer {
         }
     }
 
+    fn texture(&self, id: TextureId) -> Result<Texture> {
+        let entry = self.textures.get(id.0).filter(|t| !t.released);
+        Ok(entry.ok_or_else(|| missing("texture", id.0))?.texture)
+    }
+
     pub fn create_material(&mut self, material: &Material) -> Result<MaterialId> {
-        let textures = [material.base_color, material.normal];
-        let mut bound = [self.white; 2];
+        let textures = [material.base_color, material.normal, material.specular];
+        let mut bound = [self.white; 3];
         for (slot, id) in bound.iter_mut().zip(textures) {
             if let Some(id) = id {
-                let entry = self.textures.get(id.0).filter(|t| !t.released);
-                *slot = entry.ok_or_else(|| missing("texture", id.0))?.texture;
+                *slot = self.texture(id)?;
             }
         }
+        let flag = |on: bool| if on { 1.0 } else { 0.0 };
         let cutoff = match material.alpha {
             Alpha::Mask(cutoff) => cutoff,
             _ => 0.0,
         };
-        let normal_mapped = if material.normal.is_some() { 1.0 } else { 0.0 };
-        let constants =
-            MaterialConstants { color: material.color, options: [cutoff, normal_mapped, 0.0, 0.0] };
+        let numbers = material.reflectance.iter().chain([&material.roughness, &cutoff]);
+        if !numbers.chain(&material.color).all(|n| n.is_finite()) {
+            return Err(Error::Invalid(format!("{material:?}")));
+        }
+        let constants = MaterialConstants {
+            color: material.color,
+            reflectance: four(material.reflectance, material.roughness.clamp(0.0, 1.0)),
+            options: [
+                cutoff,
+                flag(material.normal.is_some()),
+                flag(!material.unlit),
+                flag(material.alpha == Alpha::Add),
+            ],
+        };
         let bytes = bytemuck::bytes_of(&constants);
         let constants =
             self.device.create_buffer(BufferKind::Uniform, bytes.len() as u64, bytes, false)?;
-        let pipeline = pipeline_index(material.alpha, material.two_sided);
         let bindings = self.device.create_bindings(
-            self.pipelines[pipeline],
+            self.scene.any(),
             1,
             &[
                 Resource::Buffer(constants),
                 Resource::Texture(bound[0]),
                 Resource::Texture(bound[1]),
+                Resource::Texture(bound[2]),
                 Resource::Sampler(Sampler::Surface),
             ],
         )?;
@@ -485,9 +695,14 @@ impl Renderer {
                 entry.materials += 1;
             }
         }
-        let blend = material.alpha == Alpha::Blend;
-        let entry = MaterialEntry { pipeline, blend, constants, bindings, textures };
-        Ok(MaterialId(self.materials.insert(entry)))
+        Ok(MaterialId(self.materials.insert(MaterialEntry {
+            alpha: material.alpha,
+            two_sided: material.two_sided,
+            casts_shadow: material.casts_shadow && !material.alpha.transparent(),
+            constants,
+            bindings,
+            textures,
+        })))
     }
 
     pub fn destroy_material(&mut self, id: MaterialId) -> Result<()> {
@@ -514,18 +729,23 @@ impl Renderer {
             TargetFormat::Rgba16Float => Format::Rgba16Float,
         };
         let texture = self.device.create_texture(&TextureDesc {
-            size: desc.size,
-            format,
-            levels: vec![],
             shared: desc.shared,
+            ..TextureDesc::target(desc.size, format)
         })?;
-        self.add_target(texture, desc.size, format)
+        let target = Target::new(self.device.as_mut(), texture, desc.size, desc.format)?;
+        Ok(TargetId(self.targets.insert(target)))
     }
 
     /// A target that another Direct3D 11 device on the same card created as shared.
     pub fn open_target(&mut self, handle: u64) -> Result<TargetId> {
         let (texture, size, format) = self.device.open_shared_texture(handle)?;
-        self.add_target(texture, size, format)
+        let format = match format {
+            Format::Bgra8 => TargetFormat::Bgra8,
+            Format::Rgba16Float => TargetFormat::Rgba16Float,
+            _ => TargetFormat::Rgba8,
+        };
+        let target = Target::new(self.device.as_mut(), texture, size, format)?;
+        Ok(TargetId(self.targets.insert(target)))
     }
 
     /// The handle by which other devices open a target created as shared.
@@ -534,215 +754,174 @@ impl Renderer {
         self.device.shared_handle(target.texture)
     }
 
-    fn add_target(&mut self, texture: Texture, size: [u32; 2], format: Format) -> Result<TargetId> {
-        let image = |format| TextureDesc { size, format, levels: vec![], shared: false };
-        let depth = self.device.create_texture(&image(Format::Depth32Float))?;
-        let (public, scene) = match format {
-            Format::Rgba16Float => (TargetFormat::Rgba16Float, None),
-            _ => {
-                let color = self.device.create_texture(&image(Format::Rgba16Float))?;
-                let settings = self.device.create_buffer(BufferKind::Uniform, 16, &[], true)?;
-                let pipeline = self.output_pipeline(format)?;
-                let bindings = self.device.create_bindings(
-                    pipeline,
-                    0,
-                    &[Resource::Buffer(settings), Resource::Texture(color)],
-                )?;
-                let public = match format {
-                    Format::Bgra8 => TargetFormat::Bgra8,
-                    _ => TargetFormat::Rgba8,
-                };
-                (public, Some(Scene { color, settings, bindings }))
-            }
-        };
-        let target = Target { texture, size, format: public, depth, scene };
-        Ok(TargetId(self.targets.insert(target)))
-    }
-
-    fn output_pipeline(&mut self, format: Format) -> Result<Pipeline> {
-        if let Some((_, pipeline)) = self.output_pipelines.iter().find(|(f, _)| *f == format) {
-            return Ok(*pipeline);
-        }
-        let pipeline = self.device.create_pipeline(&PipelineDesc {
-            shader: &self.output_shader,
-            streams: &[],
-            color: format,
-            depth: false,
-            blend: false,
-            two_sided: true,
-        })?;
-        self.output_pipelines.push((format, pipeline));
-        Ok(pipeline)
-    }
-
     pub fn destroy_target(&mut self, id: TargetId) -> Result<()> {
         let target = self.targets.remove(id.0).ok_or_else(|| missing("target", id.0))?;
-        if let Some(scene) = target.scene {
-            self.device.destroy_bindings(scene.bindings);
-            self.device.destroy_buffer(scene.settings);
-            self.device.destroy_texture(scene.color);
-        }
-        self.device.destroy_texture(target.depth);
-        self.device.destroy_texture(target.texture);
+        target.destroy(self.device.as_mut());
         Ok(())
     }
 
     /// Submits one image. The GPU may still be drawing when this returns.
     pub fn render(&mut self, id: TargetId, frame: &Frame) -> Result<Report> {
         let start = Instant::now();
-        let view_projection = frame.camera.view_projection()?;
-        self.batch(frame)?;
+        let target = self.targets.get(id.0).ok_or_else(|| missing("target", id.0))?;
+        let (size, view_before) = (target.size, target.view);
+        let route = Route::new(frame);
+        self.check(frame)?;
+        let steady = frame.camera.view_projection()?;
+        let shaded = frame.effects.shadows.and_then(|shadows| {
+            let casts = |l: &Light| l.casts_shadow && l.kind == LightKind::Directional;
+            let index = frame.lights.iter().position(casts)?;
+            Some((index, shadows))
+        });
+        let cascades = shaded.map_or(vec![], |(index, shadows)| {
+            cascades::fit(&frame.camera, &shadows, frame.lights[index].place.into())
+        });
+        self.arrange(frame, &steady, &cascades)?;
+
         let wait = Instant::now();
         self.device.begin()?;
         let waited = wait.elapsed();
-        self.reserve([self.instances.len(), frame.joints.len(), frame.lights.len()])?;
 
-        let four = |v: [f32; 3], w: f32| [v[0], v[1], v[2], w];
-        let constants = FrameConstants {
-            view_projection: view_projection.to_cols_array_2d(),
-            eye: four(frame.camera.position, 1.0),
-            sky: four(frame.sky, 0.0),
-            ground: four(frame.ground, 0.0),
-            fog: four(frame.fog.color, frame.fog.density),
-            time: [frame.time, frame.lights.len() as f32, 0.0, 0.0],
+        self.steps.clear();
+        self.draw_blanks();
+        let needed = Capacity {
+            instances: self.instances.len(),
+            joints: frame.joints.len(),
+            lights: frame.lights.len(),
+            order: self.placed.len() * (1 + cascades.len()),
         };
-        let lights: Vec<_> = frame
-            .lights
-            .iter()
-            .map(|light| match light.kind {
-                LightKind::Directional => LightConstants {
-                    place: four(Vec3::from(light.place).normalize_or_zero().into(), 0.0),
-                    color: four(light.color, 0.0),
-                },
-                LightKind::Point => LightConstants {
-                    place: four(light.place, 1.0),
-                    color: four(light.color, light.range),
-                },
-            })
-            .collect();
-        let buffers = &self.buffers;
-        for (buffer, bytes) in [
-            (buffers.constants, bytemuck::bytes_of(&constants)),
-            (buffers.instances, bytemuck::cast_slice(&self.instances)),
-            (buffers.joints, bytemuck::cast_slice(frame.joints)),
-            (buffers.lights, bytemuck::cast_slice(&lights)),
-        ] {
-            self.device.write_buffer(buffer, bytes)?;
+        let capacity = self.buffers.capacity.grown(needed);
+        if capacity != self.buffers.capacity {
+            let new = FrameBuffers::new(self.device.as_mut(), capacity)?;
+            self.groups.clear(self.device.as_mut());
+            std::mem::replace(&mut self.buffers, new).destroy(self.device.as_mut());
         }
-        for call in &mut self.calls {
-            call.bindings[0] = Some(self.buffers.bindings);
-            call.streams[1] = Some(self.buffers.order);
-        }
+        let shadow_map = self.draw_shadows(shaded.map(|(_, shadows)| shadows), &cascades)?;
+        let sky = frame.sky_map.map(|map| self.prepare_sky(map.texture)).transpose()?;
+        let transparent = self.draw_scene(id, frame, route, shadow_map, sky)?;
 
-        let target = self.targets.get(id.0).ok_or_else(|| missing("target", id.0))?;
-        let mut passes = vec![Pass {
-            name: "scene",
-            color: (target.scene.as_ref().map_or(target.texture, |s| s.color), frame.background),
-            depth: Some(target.depth),
-            draws: &self.calls,
-        }];
-        let output;
-        if let Some(scene) = &target.scene {
-            let tone_curve = if frame.output.tone_curve { 1.0 } else { 0.0 };
-            let settings = [frame.output.exposure, tone_curve, 0.0, 0.0];
-            self.device.write_buffer(scene.settings, bytemuck::bytes_of(&settings))?;
-            let format = match target.format {
-                TargetFormat::Bgra8 => Format::Bgra8,
-                _ => Format::Rgba8,
-            };
-            let pipeline = self.output_pipelines.iter().find(|(f, _)| *f == format);
-            output = [DrawCall {
-                pipeline: pipeline.ok_or_else(|| missing("output for target", id.0))?.1,
-                bindings: [Some(scene.bindings), None],
-                streams: [None; 2],
-                indices: None,
-                count: 3,
-                first_instance: 0,
-                instances: 1,
-            }];
-            passes.push(Pass {
-                name: "output",
-                color: (target.texture, [0.0; 4]),
-                depth: None,
-                draws: &output,
-            });
+        let [right, down] = route.shift(frame.index);
+        let [width, height] = size.map(|edge| edge as f32);
+        let shift = Vec3::new(2.0 * right / width, -2.0 * down / height, 0.0);
+        let moved = Mat4::from_translation(shift) * steady;
+        let before = view_before.unwrap_or(steady);
+        let shaded = shaded.map(|(index, shadows)| (index, shadows, &*cascades));
+        let constants = constants(frame, route, [moved, steady, before], shaded, sky.is_some());
+        self.upload(frame, &constants)?;
+
+        let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
+        let device = self.device.as_mut();
+        target.finish(device, &self.screen, frame, route, transparent, &mut self.steps)?;
+        target.view = Some(steady);
+        let passes = self.steps.passes();
+        device.submit(&passes)?;
+        for sky in &mut self.skies {
+            sky.ready = true;
         }
-        self.device.submit(&passes)?;
-        let passes = passes
-            .iter()
-            .map(|pass| PassReport {
-                name: pass.name,
-                calls: pass.draws.len(),
-                triangles: pass
-                    .draws
-                    .iter()
-                    .map(|d| u64::from(d.count / 3) * u64::from(d.instances))
-                    .sum(),
-            })
-            .collect();
+        let report = |pass: &gpu::Pass| PassReport {
+            name: pass.name,
+            calls: pass.draws.len(),
+            triangles: pass
+                .draws
+                .iter()
+                .map(|d| u64::from(d.count / 3) * u64::from(d.instances))
+                .sum(),
+        };
         Ok(Report {
             draws: frame.draws.len(),
+            visible: self.placed.len(),
             joints: frame.joints.len(),
-            passes,
+            passes: passes.iter().map(report).collect(),
+            cascades,
             cpu: start.elapsed() - waited,
             waited,
         })
     }
 
-    /// Checks the draws and turns them into `instances` and `calls`.
-    fn batch(&mut self, frame: &Frame) -> Result<()> {
+    fn check(&self, frame: &Frame) -> Result<()> {
+        if let Some(shadows) = frame.effects.shadows {
+            let Shadows { distance, cascades, resolution, split, softness } = shadows;
+            if !(distance > 0.0 && (1..=CASCADES as u32).contains(&cascades))
+                || !(64..=8192).contains(&resolution)
+                || !((0.0..=1.0).contains(&split) && softness >= 0.0)
+            {
+                return Err(Error::Invalid(format!("{shadows:?}")));
+            }
+        }
+        if let Some(previous) = frame.previous
+            && (previous.transforms.len() != frame.draws.len()
+                || previous.joints.len() != frame.joints.len())
+        {
+            return Err(Error::Invalid(format!(
+                "{} transforms and {} joints of the frame before, for {} draws and {} joints",
+                previous.transforms.len(),
+                previous.joints.len(),
+                frame.draws.len(),
+                frame.joints.len()
+            )));
+        }
+        picture::check(frame)
+    }
+
+    /// Checks the draws, and lists those that the camera or a cascade sees, sorted.
+    fn arrange(&mut self, frame: &Frame, view: &Mat4, cascades: &[Cascade]) -> Result<()> {
         let eye = Vec3::from(frame.camera.position);
-        self.order.clear();
+        self.sorted.clear();
         for (index, draw) in (0..).zip(frame.draws) {
             let error = |e: Error| match e {
                 Error::Invalid(text) => Error::Invalid(format!("draw {index}: {text}")),
                 other => other,
             };
-            let key = self.check(frame, draw, eye).map_err(error)?;
-            self.order.push((key, index));
+            let key = self.sort_key(frame, draw, index, eye).map_err(error)?;
+            self.sorted.push((key, index));
         }
-        self.order.sort_unstable();
+        self.sorted.sort_unstable();
 
+        let camera = Planes::new(view);
+        let lights: Vec<_> = cascades
+            .iter()
+            .map(|c| Planes::new(&Mat4::from_cols_array_2d(&c.view_projection)))
+            .collect();
         self.instances.clear();
-        self.calls.clear();
-        let mut last = None;
-        for &(_, index) in &self.order {
+        self.places_before.clear();
+        self.placed.clear();
+        for &(_, index) in &self.sorted {
             let draw = &frame.draws[index as usize];
-            let instance = self.instances.len() as u32;
-            self.instances.push(Instance {
-                place: draw.transform,
-                color: draw.color,
-                uv_offset: draw.uv_offset,
-                first_joint: if draw.joints.count == 0 { RIGID } else { draw.joints.first },
-                pad: 0,
-            });
-            if last == Some((draw.mesh, draw.material))
-                && let Some(call) = self.calls.last_mut()
-            {
-                call.instances += 1;
-                continue;
-            }
-            last = Some((draw.mesh, draw.material));
-            // `check` found both.
+            // `sort_key` found both.
             let (Some(mesh), Some(material)) =
                 (self.meshes.get(draw.mesh.0), self.materials.get(draw.material.0))
             else {
                 continue;
             };
-            self.calls.push(DrawCall {
-                pipeline: self.pipelines[material.pipeline],
-                bindings: [None, Some(material.bindings)],
-                streams: [Some(mesh.vertices), None],
-                indices: Some((mesh.indices, mesh.wide)),
-                count: mesh.index_count,
-                first_instance: instance,
-                instances: 1,
+            let first = draw.joints.first as usize;
+            let joints = &frame.joints[first..first + draw.joints.count as usize];
+            let bounds: Bounds = mesh.bounds.at(&draw.transform, joints);
+            let mut seen = u8::from(camera.see(&bounds));
+            if material.casts_shadow {
+                for (cascade, light) in lights.iter().enumerate() {
+                    seen |= u8::from(light.see(&bounds)) << (cascade + 1);
+                }
+            }
+            if seen == 0 {
+                continue;
+            }
+            self.placed.push(Placed { mesh: draw.mesh, material: draw.material, seen });
+            self.instances.push(Instance {
+                place: draw.transform,
+                color: draw.color,
+                uv_offset: draw.uv_offset,
+                first_joint: if joints.is_empty() { RIGID } else { draw.joints.first },
+                pad: 0,
             });
+            if let Some(previous) = frame.previous {
+                self.places_before.push(previous.transforms[index as usize]);
+            }
         }
+        self.order.clear();
         Ok(())
     }
 
-    fn check(&self, frame: &Frame, draw: &Draw, eye: Vec3) -> Result<SortKey> {
+    fn sort_key(&self, frame: &Frame, draw: &Draw, index: u32, eye: Vec3) -> Result<SortKey> {
         let mesh = self.meshes.get(draw.mesh.0).ok_or_else(|| missing("mesh", draw.mesh.0))?;
         let material = self.materials.get(draw.material.0);
         let material = material.ok_or_else(|| missing("material", draw.material.0))?;
@@ -756,29 +935,244 @@ impl Renderer {
                     mesh.joints
                 )));
             }
+        } else if joints.first as usize > frame.joints.len() {
+            return Err(Error::Invalid(format!("{joints:?} of {} joints", frame.joints.len())));
         }
-        let (state, far_first) = if material.blend {
-            let distance = eye.distance_squared(draw.transform.translation());
-            (u32::MAX, !distance.to_bits())
-        } else {
-            (material.pipeline as u32, 0)
+        let state =
+            u32::from(matches!(material.alpha, Alpha::Mask(_))) * 2 + u32::from(material.two_sided);
+        let (state, place) = match (material.alpha.transparent(), frame.order) {
+            (false, _) => (state, 0),
+            (true, TransparentOrder::AsGiven) => (u32::MAX, index),
+            (true, TransparentOrder::FarToNear) => {
+                let distance = eye.distance_squared(draw.transform.translation());
+                (u32::MAX, !distance.to_bits())
+            }
         };
-        Ok((state, far_first, draw.material.0, draw.mesh.0))
+        Ok((state, place, draw.material.0, draw.mesh.0))
     }
 
-    /// Makes the frame buffers at least this long, in instances, joints and lights.
-    fn reserve(&mut self, needed: [usize; 3]) -> Result<()> {
-        let mut capacity = self.buffers.capacity;
-        for (have, need) in capacity.iter_mut().zip(needed) {
-            *have = (*have).max(need.next_power_of_two());
+    /// Clears the images that stand in for missing ones, once.
+    fn draw_blanks(&mut self) {
+        if self.blanks_drawn {
+            return;
         }
-        if capacity != self.buffers.capacity {
-            let new = create_frame_buffers(self.device.as_mut(), self.pipelines[0], capacity)?;
-            let old = std::mem::replace(&mut self.buffers, new);
-            self.device.destroy_bindings(old.bindings);
-            for buffer in [old.constants, old.instances, old.joints, old.lights, old.order] {
-                self.device.destroy_buffer(buffer);
+        self.blanks_drawn = true;
+        self.steps.steps.extend([
+            Step {
+                name: "blank shadow",
+                colors: vec![],
+                depth: Some(Attachment::new(self.blank_shadow, Some(0.0))),
+                draws: 0..0,
+            },
+            Step {
+                name: "blank sky",
+                colors: vec![Attachment::new(self.blank_sky, Some([0.0; 4]))],
+                depth: None,
+                draws: 0..0,
+            },
+        ]);
+    }
+
+    /// Adds calls for the instances that `choose` gives a pipeline, in their order. Neighbours
+    /// with the same mesh and material become one call.
+    fn add_calls(
+        &mut self,
+        group: Bindings,
+        choose: impl Fn(&ScenePipelines, &Placed, &MaterialEntry) -> Option<Pipeline>,
+    ) -> Range<usize> {
+        let first = self.steps.calls.len();
+        let mut last = None;
+        for (instance, placed) in (0..).zip(&self.placed) {
+            // `arrange` found both.
+            let (Some(mesh), Some(material)) =
+                (self.meshes.get(placed.mesh.0), self.materials.get(placed.material.0))
+            else {
+                continue;
+            };
+            let Some(pipeline) = choose(&self.scene, placed, material) else { continue };
+            let at = self.order.len() as u32;
+            self.order.push(instance);
+            if last == Some((placed.mesh, placed.material))
+                && let Some(call) = self.steps.calls.last_mut()
+            {
+                call.instances += 1;
+                continue;
             }
+            last = Some((placed.mesh, placed.material));
+            self.steps.calls.push(DrawCall {
+                pipeline,
+                bindings: [Some(group), Some(material.bindings)],
+                streams: [Some(mesh.vertices), Some(self.buffers.order)],
+                indices: Some((mesh.indices, mesh.wide)),
+                count: mesh.index_count,
+                first_instance: at,
+                instances: 1,
+            });
+        }
+        first..self.steps.calls.len()
+    }
+
+    /// Adds a pass for each cascade, and returns the image that holds them.
+    fn draw_shadows(&mut self, shadows: Option<Shadows>, cascades: &[Cascade]) -> Result<Texture> {
+        let Some(shadows) = shadows else { return Ok(self.blank_shadow) };
+        let shape = [shadows.resolution, shadows.cascades];
+        let map = match self.shadow_map {
+            Some((map, known)) if known == shape => map,
+            old => {
+                if let Some((texture, _)) = old {
+                    self.groups.clear(self.device.as_mut());
+                    self.device.destroy_texture(texture);
+                }
+                let desc = TextureDesc::target([shape[0]; 2], Format::Depth32Float);
+                let desc = TextureDesc { layers: Some(shape[1]), ..desc };
+                let map = self.device.create_texture(&desc)?;
+                self.shadow_map = Some((map, shape));
+                map
+            }
+        };
+        let names = ["shadow 0", "shadow 1", "shadow 2", "shadow 3"];
+        for ((layer, cascade), name) in (0..).zip(cascades).zip(names) {
+            let constants = self.buffers.cascades[layer as usize];
+            self.device.write_buffer(constants, bytemuck::bytes_of(&cascade.view_projection))?;
+            let resources = [constants, self.buffers.instances, self.buffers.joints];
+            let resources = resources.map(Resource::Buffer);
+            let pipeline = self.scene.shadow[0];
+            let group = self.groups.get(self.device.as_mut(), pipeline, &resources)?;
+            let draws = self.add_calls(group, |pipelines, placed, material| {
+                let masked = matches!(material.alpha, Alpha::Mask(_));
+                let seen = placed.seen >> (layer + 1) & 1 != 0;
+                seen.then_some(pipelines.shadow[usize::from(masked)])
+            });
+            self.steps.steps.push(Step {
+                name,
+                colors: vec![],
+                depth: Some(Attachment { texture: map, layer, clear: Some(0.0) }),
+                draws,
+            });
+        }
+        Ok(map)
+    }
+
+    /// The light of a sky map and the map itself. Adds passes that make the light the first time.
+    fn prepare_sky(&mut self, id: TextureId) -> Result<[Texture; 2]> {
+        let source = self.texture(id)?;
+        let known = self.skies.iter().position(|sky| sky.id == id);
+        let index = match known {
+            Some(index) => index,
+            None => {
+                let device = self.device.as_mut();
+                let desc = TextureDesc::target(SKY_SIZE, Format::Rgba16Float);
+                let small = device.create_texture(&desc)?;
+                let layers = Some(SKY_ROUGHNESS.len() as u32 + 1);
+                let light = device.create_texture(&TextureDesc { layers, ..desc })?;
+                let mut settings = vec![];
+                for roughness in SKY_ROUGHNESS {
+                    let values = [roughness, 0.0, 0.0, 0.0];
+                    let bytes = bytemuck::bytes_of(&values);
+                    settings.push(device.create_buffer(BufferKind::Uniform, 16, bytes, false)?);
+                }
+                self.skies.push(Sky { id, light, small, settings, ready: false });
+                self.skies.len() - 1
+            }
+        };
+        let sky = &self.skies[index];
+        if !sky.ready {
+            let device = self.device.as_mut();
+            let mut step = |pipeline, setting: usize, from, to| {
+                let resources = [
+                    Resource::Buffer(sky.settings[setting]),
+                    Resource::Texture(from),
+                    Resource::Sampler(Sampler::Panorama),
+                ];
+                let group = self.groups.get(device, pipeline, &resources)?;
+                self.steps.screen("sky", pipeline, group, to);
+                Ok::<_, Error>(())
+            };
+            let layer = |layer| Attachment { texture: sky.light, layer, clear: Some([0.0; 4]) };
+            let small = Attachment::new(sky.small, Some([0.0; 4]));
+            step(self.scene.sky_shrink, 0, source, small)?;
+            step(self.scene.sky_shrink, 0, source, layer(0))?;
+            for i in 1..SKY_ROUGHNESS.len() {
+                step(self.scene.sky_blur, i, sky.small, layer(i as u32))?;
+            }
+            let last = SKY_ROUGHNESS.len() as u32;
+            step(self.scene.sky_irradiance, 0, sky.small, layer(last))?;
+        }
+        Ok([sky.light, source])
+    }
+
+    /// Adds the scene pass. Returns the transparent draws that need a pass of their own.
+    fn draw_scene(
+        &mut self,
+        id: TargetId,
+        frame: &Frame,
+        route: Route,
+        shadow_map: Texture,
+        sky: Option<[Texture; 2]>,
+    ) -> Result<Range<usize>> {
+        let [sky_light, sky_map] = sky.unwrap_or([self.blank_sky, self.white]);
+        let buffers = &self.buffers;
+        let resources = [
+            Resource::Buffer(buffers.constants),
+            Resource::Buffer(buffers.instances),
+            Resource::Buffer(buffers.joints),
+            Resource::Buffer(buffers.lights),
+            Resource::Buffer(buffers.places_before),
+            Resource::Buffer(buffers.joints_before),
+            Resource::Texture(shadow_map),
+            Resource::Sampler(Sampler::Shadow),
+            Resource::Texture(sky_light),
+            Resource::Texture(sky_map),
+            Resource::Sampler(Sampler::Panorama),
+        ];
+        let group = self.groups.get(self.device.as_mut(), self.scene.any(), &resources)?;
+        let layered = route.layered();
+        let opaque = self.add_calls(group, |pipelines, placed, material| {
+            let wanted = placed.seen & 1 != 0 && !material.alpha.transparent();
+            wanted.then(|| pipelines.for_material(material, layered))
+        });
+        if frame.sky_map.is_some_and(|map| map.visible) {
+            let pipeline = self.scene.backdrop[usize::from(layered)];
+            self.steps.calls.push(whole_screen(pipeline, Some(group)));
+        }
+        let end = self.steps.calls.len();
+        let transparent = self.add_calls(group, |pipelines, placed, material| {
+            let wanted = placed.seen & 1 != 0 && material.alpha.transparent();
+            wanted.then(|| pipelines.for_material(material, layered))
+        });
+        let (draws, rest) = match layered {
+            true => (opaque.start..end, transparent),
+            false => (opaque.start..transparent.end, 0..0),
+        };
+        let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
+        let (colors, depth) =
+            target.scene_attachments(self.device.as_mut(), route, frame.background)?;
+        self.steps.steps.push(Step { name: "scene", colors, depth: Some(depth), draws });
+        Ok(rest)
+    }
+
+    fn upload(&mut self, frame: &Frame, constants: &FrameConstants) -> Result<()> {
+        let light = |light: &Light| match light.kind {
+            LightKind::Directional => LightConstants {
+                place: four(Vec3::from(light.place).normalize_or_zero().into(), 0.0),
+                color: four(light.color, 0.0),
+            },
+            LightKind::Point => LightConstants {
+                place: four(light.place, 1.0),
+                color: four(light.color, light.range),
+            },
+        };
+        let lights: Vec<_> = frame.lights.iter().map(light).collect();
+        let buffers = &self.buffers;
+        let mut write = |buffer, bytes| self.device.write_buffer(buffer, bytes);
+        write(buffers.constants, bytemuck::bytes_of(constants))?;
+        write(buffers.instances, bytemuck::cast_slice(&self.instances))?;
+        write(buffers.joints, bytemuck::cast_slice(frame.joints))?;
+        write(buffers.lights, bytemuck::cast_slice(&lights))?;
+        write(buffers.order, bytemuck::cast_slice(&self.order))?;
+        if let Some(previous) = frame.previous {
+            write(buffers.places_before, bytemuck::cast_slice(&self.places_before))?;
+            write(buffers.joints_before, bytemuck::cast_slice(previous.joints))?;
         }
         Ok(())
     }
@@ -790,13 +1184,86 @@ impl Renderer {
 
     /// The target's pixels in its own format, top row first. Blocks.
     pub fn read(&mut self, id: TargetId) -> Result<Vec<u8>> {
+        self.read_layer(id, Layer::Picture)
+    }
+
+    /// An image of the latest frame, top row first. Blocks.
+    pub fn read_layer(&mut self, id: TargetId, layer: Layer) -> Result<Vec<u8>> {
         let target = self.targets.get(id.0).ok_or_else(|| missing("target", id.0))?;
-        self.device.read_texture(target.texture)
+        let texture = match layer {
+            Layer::Picture => Some(target.texture),
+            Layer::Depth => target.latest(Image::Depth),
+            Layer::Motion => target.latest(Image::Motion),
+            Layer::AmbientOcclusion => target.latest(Image::Shade),
+        };
+        let texture = texture
+            .ok_or_else(|| Error::Invalid(format!("the latest frame did not draw {layer:?}")))?;
+        self.device.read_texture(texture)
     }
 
     pub fn target_size(&self, id: TargetId) -> Result<[u32; 2]> {
         Ok(self.targets.get(id.0).ok_or_else(|| missing("target", id.0))?.size)
     }
+}
+
+/// `views` are the world to clip space matrices of this frame with its shift, without it, and of
+/// the frame before.
+fn constants(
+    frame: &Frame,
+    route: Route,
+    views: [Mat4; 3],
+    shaded: Option<(usize, Shadows, &[Cascade])>,
+    sky: bool,
+) -> FrameConstants {
+    let camera = &frame.camera;
+    let [right, up, forward] = [camera.right, camera.up, camera.forward].map(Vec3::from);
+    let near = camera.near;
+    let corner = forward + right * (camera.left_edge / near) + up * (camera.top_edge / near);
+    let across = right * ((camera.right_edge - camera.left_edge) / near);
+    let down = up * ((camera.bottom_edge - camera.top_edge) / near);
+    let flag = |on: bool| if on { 1.0 } else { 0.0 };
+    let map = frame.sky_map;
+    let Effects { normal_maps, specular, .. } = frame.effects;
+    let [view_projection, steady, steady_before] = views.map(|m| m.to_cols_array_2d());
+    let mut constants = FrameConstants {
+        view_projection,
+        steady,
+        steady_before,
+        cascades: Zeroable::zeroed(),
+        cascade_ends: [0.0; 4],
+        cascade_texels: [1.0; 4],
+        eye: four(camera.position, 1.0),
+        forward: four(camera.forward, 0.0),
+        corner: corner.extend(0.0).into(),
+        across: across.extend(0.0).into(),
+        down: down.extend(0.0).into(),
+        sky: four(frame.sky, 0.0),
+        ground: four(frame.ground, 0.0),
+        sky_strength: map.map_or([0.0; 4], |map| four(map.strength, map.turn)),
+        fog: four(frame.fog.color, frame.fog.density),
+        counts: [frame.lights.len() as f32, -1.0, 0.0, 0.0],
+        switches: [
+            flag(normal_maps),
+            flag(specular),
+            flag(sky),
+            flag(frame.previous.is_some() && route.layered()),
+        ],
+        numbers: [frame.time, flag(route.occlusion), 1.0, 0.0],
+    };
+    if let Some((index, shadows, cascades)) = shaded {
+        for (i, cascade) in cascades.iter().enumerate() {
+            constants.cascades[i] = cascade.to_map().to_cols_array_2d();
+            constants.cascade_ends[i] = cascade.end;
+            constants.cascade_texels[i] = cascade.texel;
+        }
+        constants.counts[1..].copy_from_slice(&[
+            index as f32,
+            cascades.len() as f32,
+            shadows.softness,
+        ]);
+        constants.numbers[2] = shadows.resolution as f32;
+    }
+    constants
 }
 
 #[cfg(test)]

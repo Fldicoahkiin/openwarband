@@ -4,9 +4,9 @@
 //! dynamic buffer when its contents are discarded, so neither appears here.
 
 use super::{
-    Adapter, AdapterChoice, Api, Bindings, Buffer, BufferKind, Capabilities, Device, DeviceOptions,
-    DrawCall, Format, Pass, Pipeline, PipelineDesc, Resource, Sampler, Slots, Texture, TextureDesc,
-    VertexFormat,
+    Adapter, AdapterChoice, Api, Bindings, Blend, Buffer, BufferKind, Capabilities, Depth, Device,
+    DeviceOptions, DrawCall, Format, MAX_PASSES, Pass, Pipeline, PipelineDesc, Resource, Sampler,
+    Slots, Targets, Texture, TextureDesc, VertexFormat, check_pass,
 };
 use crate::{
     Error, Result,
@@ -16,11 +16,12 @@ use naga::ShaderStage;
 use std::collections::HashMap;
 use windows::{
     Win32::{
-        Foundation::{HANDLE, HMODULE},
+        Foundation::{HANDLE, HMODULE, S_FALSE, S_OK},
         Graphics::{
             Direct3D::{
                 D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL,
                 D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1, D3D_SRV_DIMENSION_BUFFEREX,
+                D3D_SRV_DIMENSION_TEXTURE2D, D3D_SRV_DIMENSION_TEXTURE2DARRAY,
                 D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
                 Fxc::{D3DCOMPILE_ENABLE_STRICTNESS, D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile},
                 ID3DBlob,
@@ -61,21 +62,44 @@ struct BufferEntry {
 struct TextureEntry {
     texture: ID3D11Texture2D,
     view: Option<ID3D11ShaderResourceView>,
-    color: Option<ID3D11RenderTargetView>,
-    depth: Option<ID3D11DepthStencilView>,
+    /// Each layer of a target, to draw into.
+    layers: Vec<LayerView>,
     size: [u32; 2],
     format: Format,
+    drawn: bool,
+}
+
+enum LayerView {
+    Color(ID3D11RenderTargetView),
+    Depth(ID3D11DepthStencilView),
 }
 
 struct PipelineEntry {
     vertex: ID3D11VertexShader,
-    fragment: ID3D11PixelShader,
+    fragment: Option<ID3D11PixelShader>,
     input: Option<ID3D11InputLayout>,
     strides: Vec<u32>,
     raster: ID3D11RasterizerState,
     depth: ID3D11DepthStencilState,
     blend: ID3D11BlendState,
     groups: Vec<Vec<Slot>>,
+}
+
+struct BindingsEntry {
+    /// In the order of the group's bindings. A pipeline decides on the registers.
+    resources: Vec<Bound>,
+    targets: Vec<Texture>,
+}
+
+struct Frame {
+    /// Signalled when the submission has finished.
+    done: ID3D11Query,
+    submitted: bool,
+    /// Tells how fast the clock ran, and whether it was steady.
+    clock: ID3D11Query,
+    /// Two for each pass.
+    stamps: Vec<ID3D11Query>,
+    passes: Vec<&'static str>,
 }
 
 enum Bound {
@@ -92,12 +116,13 @@ pub(super) struct Direct3d11 {
     buffers: Slots<BufferEntry>,
     textures: Slots<TextureEntry>,
     pipelines: Slots<PipelineEntry>,
-    bindings: Slots<Vec<(u32, Bound)>>,
-    /// Compiled shaders by name and stage. FXC is slow, and pipelines share shaders.
-    code: HashMap<(String, ShaderStage), Vec<u8>>,
-    surface_sampler: ID3D11SamplerState,
-    /// Signalled when a submission has finished.
-    frames: [(ID3D11Query, bool); FRAMES],
+    bindings: Slots<BindingsEntry>,
+    /// Compiled shaders by name and entry point. FXC is slow, and pipelines share shaders.
+    code: HashMap<(String, &'static str), Vec<u8>>,
+    /// In the order of `Sampler::ALL`.
+    samplers: Vec<ID3D11SamplerState>,
+    frames: Vec<Frame>,
+    timings: Vec<(&'static str, f32)>,
     count: u64,
 }
 
@@ -157,8 +182,11 @@ fn format(format: Format) -> DXGI_FORMAT {
         Format::Rgba8 => DXGI_FORMAT_R8G8B8A8_UNORM,
         Format::Rgba8Srgb => DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
         Format::Bgra8 => DXGI_FORMAT_B8G8R8A8_UNORM,
+        Format::Rgb10a2 => DXGI_FORMAT_R10G10B10A2_UNORM,
+        Format::Rg16Float => DXGI_FORMAT_R16G16_FLOAT,
         Format::Rgba16Float => DXGI_FORMAT_R16G16B16A16_FLOAT,
-        Format::Depth32Float => DXGI_FORMAT_D32_FLOAT,
+        // Views read it as a float and draw into it as depth.
+        Format::Depth32Float => DXGI_FORMAT_R32_TYPELESS,
         Format::Bc1 => DXGI_FORMAT_BC1_UNORM,
         Format::Bc1Srgb => DXGI_FORMAT_BC1_UNORM_SRGB,
         Format::Bc2 => DXGI_FORMAT_BC2_UNORM,
@@ -259,30 +287,58 @@ impl Direct3d11 {
             let part = |shift: u32| version >> shift & 0xffff;
             let messages = validation.then(|| device.cast::<ID3D11InfoQueue>()).transpose()?;
 
-            let mut sampler = None;
-            device.CreateSamplerState(
-                &D3D11_SAMPLER_DESC {
-                    Filter: if options.anisotropy > 1 {
-                        D3D11_FILTER_ANISOTROPIC
-                    } else {
-                        D3D11_FILTER_MIN_MAG_MIP_LINEAR
-                    },
-                    AddressU: D3D11_TEXTURE_ADDRESS_WRAP,
-                    AddressV: D3D11_TEXTURE_ADDRESS_WRAP,
-                    AddressW: D3D11_TEXTURE_ADDRESS_WRAP,
-                    MaxAnisotropy: u32::from(options.anisotropy.clamp(1, 16)),
+            let mut samplers = vec![];
+            for sampler in Sampler::ALL {
+                let held = D3D11_TEXTURE_ADDRESS_CLAMP;
+                let mut desc = D3D11_SAMPLER_DESC {
+                    Filter: D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT,
+                    AddressU: held,
+                    AddressV: held,
+                    AddressW: held,
                     MaxLOD: f32::MAX,
                     ..Default::default()
-                },
-                Some(&mut sampler),
-            )?;
-            let query = || {
+                };
+                match sampler {
+                    Sampler::Surface => {
+                        desc.Filter = match options.anisotropy {
+                            ..=1 => D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                            _ => D3D11_FILTER_ANISOTROPIC,
+                        };
+                        desc.MaxAnisotropy = u32::from(options.anisotropy.clamp(1, 16));
+                        desc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP;
+                        desc.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
+                    }
+                    Sampler::Image => {}
+                    Sampler::Panorama => desc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP,
+                    Sampler::Shadow => {
+                        desc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+                        desc.ComparisonFunc = D3D11_COMPARISON_GREATER_EQUAL;
+                    }
+                }
+                let mut sampler = None;
+                device.CreateSamplerState(&desc, Some(&mut sampler))?;
+                samplers.push(made(sampler)?);
+            }
+            let query = |kind| {
                 let mut query = None;
-                let desc = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
+                let desc = D3D11_QUERY_DESC { Query: kind, MiscFlags: 0 };
                 device.CreateQuery(&desc, Some(&mut query))?;
                 made(query)
             };
-            let frames = [(query()?, false), (query()?, false)];
+            let mut frames = vec![];
+            for _ in 0..FRAMES {
+                let mut stamps = vec![];
+                for _ in 0..2 * MAX_PASSES {
+                    stamps.push(query(D3D11_QUERY_TIMESTAMP)?);
+                }
+                frames.push(Frame {
+                    done: query(D3D11_QUERY_EVENT)?,
+                    submitted: false,
+                    clock: query(D3D11_QUERY_TIMESTAMP_DISJOINT)?,
+                    stamps,
+                    passes: vec![],
+                });
+            }
             Ok(Self {
                 adapter: Adapter {
                     api: Api::Direct3d11,
@@ -301,90 +357,104 @@ impl Direct3d11 {
                 pipelines: Slots::default(),
                 bindings: Slots::default(),
                 code: HashMap::new(),
-                surface_sampler: made(sampler)?,
+                samplers,
                 frames,
+                timings: vec![],
                 count: 0,
             })
         }
     }
 
-    fn code(&mut self, shader: &Shader, stage: ShaderStage) -> Result<Vec<u8>> {
-        let key = (shader.name.clone(), stage);
+    fn code(
+        &mut self,
+        shader: &Shader,
+        stage: ShaderStage,
+        entry: &'static str,
+    ) -> Result<Vec<u8>> {
+        let key = (shader.name.clone(), entry);
         if let Some(code) = self.code.get(&key) {
             return Ok(code.clone());
         }
-        let code = match stage {
-            ShaderStage::Vertex => compile(shader, stage, "vertex", s!("vs_5_0"))?,
-            _ => compile(shader, stage, "fragment", s!("ps_5_0"))?,
+        let profile = match stage {
+            ShaderStage::Vertex => s!("vs_5_0"),
+            _ => s!("ps_5_0"),
         };
+        let code = compile(shader, stage, entry, profile)?;
         self.code.insert(key, code.clone());
         Ok(code)
     }
 
-    /// Views for the ways a texture is used, and a handle to it.
-    fn add_texture(
-        &mut self,
-        texture: ID3D11Texture2D,
-        size: [u32; 2],
-        format: Format,
-        target: bool,
-    ) -> Result<Texture> {
-        let (mut view, mut color, mut depth) = (None, None, None);
-        // SAFETY: the texture was created with the bind flags these views need.
-        unsafe {
-            if format == Format::Depth32Float {
-                self.device.CreateDepthStencilView(&texture, None, Some(&mut depth))?;
-            } else {
-                self.device.CreateShaderResourceView(&texture, None, Some(&mut view))?;
-                if target {
-                    self.device.CreateRenderTargetView(&texture, None, Some(&mut color))?;
-                }
+    /// The result of a query, once the graphics card has it.
+    fn answer<T: Default>(&self, query: &ID3D11Query) -> Result<T> {
+        let size = size_of::<T>() as u32;
+        loop {
+            let mut answer = T::default();
+            // SAFETY: callers ask for the type that belongs to the kind of query.
+            let status = unsafe {
+                let get = Interface::vtable(&self.context).GetData;
+                get(
+                    Interface::as_raw(&self.context),
+                    Interface::as_raw(query),
+                    (&raw mut answer).cast(),
+                    size,
+                    0,
+                )
+            };
+            match status {
+                S_OK => return Ok(answer),
+                S_FALSE => std::thread::yield_now(),
+                error => error.ok()?,
             }
         }
-        let entry = TextureEntry { texture, view, color, depth, size, format };
-        Ok(Texture(self.textures.insert(entry)))
     }
 
-    fn wait_for(&self, query: &ID3D11Query) -> Result<()> {
-        let mut done = BOOL(0);
-        while !done.as_bool() {
-            // SAFETY: an event query returns one BOOL.
-            unsafe {
-                self.context.GetData(
-                    query,
-                    Some((&raw mut done).cast()),
-                    size_of::<BOOL>() as u32,
-                    0,
-                )?;
-            }
-            if !done.as_bool() {
-                std::thread::yield_now();
-            }
+    /// Waits for a submission, and reads the times of its passes.
+    fn finish(&mut self, slot: usize) -> Result<()> {
+        if !self.frames[slot].submitted {
+            return Ok(());
         }
+        let _: BOOL = self.answer(&self.frames[slot].done)?;
+        self.frames[slot].submitted = false;
+        let frame = &self.frames[slot];
+        let clock: D3D11_QUERY_DATA_TIMESTAMP_DISJOINT = self.answer(&frame.clock)?;
+        if clock.Disjoint.as_bool() || clock.Frequency == 0 {
+            return Ok(());
+        }
+        let mut timings = vec![];
+        for (name, [from, to]) in frame.passes.iter().zip(frame.stamps.as_chunks().0) {
+            let ticks = self.answer::<u64>(to)?.wrapping_sub(self.answer(from)?);
+            timings.push((*name, (ticks as f64 * 1000.0 / clock.Frequency as f64) as f32));
+        }
+        self.timings = timings;
         Ok(())
     }
 
-    fn bind(&self, bindings: Bindings) -> Result<()> {
+    /// Binds a group to the registers its pipeline expects it in.
+    fn bind(&self, slots: &[Slot], bindings: Bindings) -> Result<()> {
         let entry = self.bindings.get(bindings.0).ok_or_else(|| missing("bindings"))?;
+        if slots.len() != entry.resources.len() {
+            return Err(Error::Invalid("bindings of another group".into()));
+        }
         let context = &self.context;
-        for (register, bound) in entry {
+        for (slot, bound) in slots.iter().zip(&entry.resources) {
+            let register = slot.register;
             // SAFETY: the objects are alive. The context keeps its own references.
             unsafe {
                 match bound {
                     Bound::Uniform(buffer) => {
                         let buffer = [Some(buffer.clone())];
-                        context.VSSetConstantBuffers(*register, Some(&buffer));
-                        context.PSSetConstantBuffers(*register, Some(&buffer));
+                        context.VSSetConstantBuffers(register, Some(&buffer));
+                        context.PSSetConstantBuffers(register, Some(&buffer));
                     }
                     Bound::View(view) => {
                         let view = [Some(view.clone())];
-                        context.VSSetShaderResources(*register, Some(&view));
-                        context.PSSetShaderResources(*register, Some(&view));
+                        context.VSSetShaderResources(register, Some(&view));
+                        context.PSSetShaderResources(register, Some(&view));
                     }
                     Bound::Sampler(sampler) => {
                         let sampler = [Some(sampler.clone())];
-                        context.VSSetSamplers(*register, Some(&sampler));
-                        context.PSSetSamplers(*register, Some(&sampler));
+                        context.VSSetSamplers(register, Some(&sampler));
+                        context.PSSetSamplers(register, Some(&sampler));
                     }
                 }
             }
@@ -406,15 +476,17 @@ impl Direct3d11 {
                 context.IASetInputLayout(pipeline.input.as_ref());
                 context.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                 context.VSSetShader(&pipeline.vertex, None);
-                context.PSSetShader(&pipeline.fragment, None);
+                context.PSSetShader(pipeline.fragment.as_ref(), None);
                 context.RSSetState(&pipeline.raster);
                 context.OMSetDepthStencilState(&pipeline.depth, 0);
                 context.OMSetBlendState(&pipeline.blend, None, u32::MAX);
             }
             for (group, bindings) in draw.bindings.iter().enumerate() {
                 let Some(bindings) = bindings else { continue };
-                if !last.is_some_and(|l| l.bindings[group] == Some(*bindings)) {
-                    self.bind(*bindings)?;
+                // Another pipeline may have the group in other registers.
+                if !same_pipeline || last.is_none_or(|l| l.bindings[group] != Some(*bindings)) {
+                    let slots = pipeline.groups.get(group);
+                    self.bind(slots.ok_or_else(|| missing("binding group"))?, *bindings)?;
                 }
             }
             for (slot, stream) in draw.streams.iter().enumerate() {
@@ -440,24 +512,53 @@ impl Direct3d11 {
         Ok(())
     }
 
-    fn pass(&self, pass: &Pass) -> Result<()> {
-        let texture = |t: Texture| self.textures.get(t.0).ok_or_else(|| missing("target"));
-        let target = texture(pass.color.0)?;
-        let color = target.color.clone().ok_or_else(|| missing("colour target"))?;
-        let depth =
-            pass.depth.map(|d| texture(d)?.depth.clone().ok_or_else(|| missing("depth target")));
-        let depth = depth.transpose()?;
-        let [width, height] = target.size;
+    fn pass(&mut self, pass: &Pass) -> Result<()> {
+        check_pass(pass, self)?;
+        let slot = self.slot();
+        let index = self.frames[slot].passes.len();
+        let stamps = self.frames[slot].stamps.as_chunks::<2>().0.get(index).cloned();
+        self.frames[slot].passes.push(pass.name);
+
+        let mut size = None;
+        let mut view = |texture: Texture, layer: u32| {
+            let entry = self.textures.get(texture.0).ok_or_else(|| missing("target"))?;
+            if *size.get_or_insert(entry.size) != entry.size {
+                return Err(Error::Invalid(format!("attachments of {} differ in size", pass.name)));
+            }
+            entry.layers.get(layer as usize).ok_or_else(|| missing("layer"))
+        };
+        let mut colors = vec![];
+        for color in &pass.colors {
+            match view(color.texture, color.layer)? {
+                LayerView::Color(view) => colors.push(Some(view.clone())),
+                LayerView::Depth(_) => return Err(Error::Invalid("depth drawn as colour".into())),
+            }
+        }
+        let mut depth_view = None;
+        if let Some(depth) = &pass.depth {
+            match view(depth.texture, depth.layer)? {
+                LayerView::Depth(view) => depth_view = Some(view.clone()),
+                LayerView::Color(_) => return Err(Error::Invalid("colour drawn as depth".into())),
+            }
+        }
+        let [width, height] = size.ok_or_else(|| missing("attachment"))?;
         // SAFETY: views are alive. A texture may not be bound for reading and writing at once, so
         // the views of the pass before go first.
         unsafe {
             let context = &self.context;
+            if let Some([start, _]) = &stamps {
+                context.End(start);
+            }
             context.VSSetShaderResources(0, Some(&[const { None }; VIEWS]));
             context.PSSetShaderResources(0, Some(&[const { None }; VIEWS]));
-            context.OMSetRenderTargets(Some(&[Some(color.clone())]), depth.as_ref());
-            context.ClearRenderTargetView(&color, &pass.color.1);
-            if let Some(depth) = &depth {
-                context.ClearDepthStencilView(depth, D3D11_CLEAR_DEPTH.0, 0.0, 0);
+            context.OMSetRenderTargets(Some(&colors), depth_view.as_ref());
+            for (color, view) in pass.colors.iter().zip(&colors) {
+                if let (Some(clear), Some(view)) = (&color.clear, view) {
+                    context.ClearRenderTargetView(view, clear);
+                }
+            }
+            if let (Some(clear), Some(view)) = (pass.depth.and_then(|d| d.clear), &depth_view) {
+                context.ClearDepthStencilView(view, D3D11_CLEAR_DEPTH.0, clear, 0);
             }
             context.RSSetViewports(Some(&[D3D11_VIEWPORT {
                 Width: width as f32,
@@ -472,8 +573,74 @@ impl Direct3d11 {
             last = Some(draw);
         }
         // SAFETY: as above.
-        unsafe { self.context.OMSetRenderTargets(None, None) };
+        unsafe {
+            self.context.OMSetRenderTargets(None, None);
+            if let Some([_, end]) = &stamps {
+                self.context.End(end);
+            }
+        }
+        for texture in
+            pass.colors.iter().map(|c| c.texture).chain(pass.depth.iter().map(|d| d.texture))
+        {
+            if let Some(entry) = self.textures.get_mut(texture.0) {
+                entry.drawn = true;
+            }
+        }
         Ok(())
+    }
+
+    /// A view to draw into one layer.
+    unsafe fn layer_view(
+        &self,
+        texture: &ID3D11Texture2D,
+        desc: &TextureDesc,
+        layer: u32,
+    ) -> Result<LayerView> {
+        let array = desc.layers.is_some();
+        if desc.format == Format::Depth32Float {
+            let mut info = D3D11_DEPTH_STENCIL_VIEW_DESC {
+                Format: DXGI_FORMAT_D32_FLOAT,
+                ViewDimension: D3D11_DSV_DIMENSION_TEXTURE2D,
+                ..Default::default()
+            };
+            if array {
+                info.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+                info.Anonymous.Texture2DArray =
+                    D3D11_TEX2D_ARRAY_DSV { MipSlice: 0, FirstArraySlice: layer, ArraySize: 1 };
+            }
+            let mut view = None;
+            // SAFETY: the caller made the texture with depth binding and this layer.
+            unsafe { self.device.CreateDepthStencilView(texture, Some(&info), Some(&mut view))? };
+            return Ok(LayerView::Depth(made(view)?));
+        }
+        let mut info = D3D11_RENDER_TARGET_VIEW_DESC {
+            Format: format(desc.format),
+            ViewDimension: D3D11_RTV_DIMENSION_TEXTURE2D,
+            ..Default::default()
+        };
+        if array {
+            info.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2DARRAY;
+            info.Anonymous.Texture2DArray =
+                D3D11_TEX2D_ARRAY_RTV { MipSlice: 0, FirstArraySlice: layer, ArraySize: 1 };
+        }
+        let mut view = None;
+        // SAFETY: the caller made the texture with target binding and this layer.
+        unsafe { self.device.CreateRenderTargetView(texture, Some(&info), Some(&mut view))? };
+        Ok(LayerView::Color(made(view)?))
+    }
+
+    fn slot(&self) -> usize {
+        (self.count % FRAMES as u64) as usize
+    }
+}
+
+impl Targets for Direct3d11 {
+    fn bound(&self, bindings: Bindings) -> &[Texture] {
+        self.bindings.get(bindings.0).map_or(&[], |entry| &entry.targets)
+    }
+
+    fn drawn(&self, texture: Texture) -> bool {
+        self.textures.get(texture.0).is_some_and(|entry| entry.drawn)
     }
 }
 
@@ -556,17 +723,18 @@ impl Device for Direct3d11 {
 
     fn create_texture(&mut self, desc: &TextureDesc) -> Result<Texture> {
         let target = desc.levels.is_empty();
-        let bind = match (target, desc.format) {
-            (false, _) => D3D11_BIND_SHADER_RESOURCE,
-            (true, Format::Depth32Float) => D3D11_BIND_DEPTH_STENCIL,
-            (true, _) => D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET,
-        };
+        let is_depth = desc.format == Format::Depth32Float;
+        let mut bind = D3D11_BIND_SHADER_RESOURCE;
+        if target {
+            bind |= if is_depth { D3D11_BIND_DEPTH_STENCIL } else { D3D11_BIND_RENDER_TARGET };
+        }
         let [width, height] = desc.size;
+        let layers = desc.layers.unwrap_or(1);
         let info = D3D11_TEXTURE2D_DESC {
             Width: width,
             Height: height,
             MipLevels: desc.levels.len().max(1) as u32,
-            ArraySize: 1,
+            ArraySize: layers,
             Format: format(desc.format),
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
             Usage: D3D11_USAGE_DEFAULT,
@@ -582,13 +750,47 @@ impl Device for Direct3d11 {
                 SysMemSlicePitch: 0,
             })
             .collect();
-        let mut texture = None;
-        // SAFETY: there is one description per mip level, each pointing at that level's rows.
-        unsafe {
-            let initial = (!target).then_some(levels.as_ptr());
-            self.device.CreateTexture2D(&info, initial, Some(&mut texture))?;
+        let read_as = if is_depth { DXGI_FORMAT_R32_FLOAT } else { format(desc.format) };
+        let mut read = D3D11_SHADER_RESOURCE_VIEW_DESC {
+            Format: read_as,
+            ViewDimension: D3D_SRV_DIMENSION_TEXTURE2D,
+            Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+                Texture2D: D3D11_TEX2D_SRV { MostDetailedMip: 0, MipLevels: info.MipLevels },
+            },
+        };
+        if desc.layers.is_some() {
+            read.ViewDimension = D3D_SRV_DIMENSION_TEXTURE2DARRAY;
+            read.Anonymous.Texture2DArray = D3D11_TEX2D_ARRAY_SRV {
+                MostDetailedMip: 0,
+                MipLevels: 1,
+                FirstArraySlice: 0,
+                ArraySize: layers,
+            };
         }
-        self.add_texture(made(texture)?, desc.size, desc.format, target)
+        let mut texture = None;
+        let mut view = None;
+        let mut entry = TextureEntry {
+            // SAFETY: there is one description per mip level, each pointing at that level's rows.
+            texture: unsafe {
+                let initial = (!target).then_some(levels.as_ptr());
+                self.device.CreateTexture2D(&info, initial, Some(&mut texture))?;
+                made(texture)?
+            },
+            view: None,
+            layers: vec![],
+            size: desc.size,
+            format: desc.format,
+            drawn: false,
+        };
+        // SAFETY: the texture has the bind flags and layers these views need.
+        unsafe {
+            self.device.CreateShaderResourceView(&entry.texture, Some(&read), Some(&mut view))?;
+            entry.view = view;
+            for layer in 0..if target { layers } else { 0 } {
+                entry.layers.push(self.layer_view(&entry.texture, desc, layer)?);
+            }
+        }
+        Ok(Texture(self.textures.insert(entry)))
     }
 
     fn open_shared_texture(&mut self, handle: u64) -> Result<(Texture, [u32; 2], Format)> {
@@ -616,7 +818,8 @@ impl Device for Direct3d11 {
         let mut color = None;
         // SAFETY: the texture is alive and is a render target.
         unsafe { self.device.CreateRenderTargetView(&texture, None, Some(&mut color))? };
-        let entry = TextureEntry { texture, view: None, color, depth: None, size, format };
+        let layers = vec![LayerView::Color(made(color)?)];
+        let entry = TextureEntry { texture, view: None, layers, size, format, drawn: false };
         Ok((Texture(self.textures.insert(entry)), size, format))
     }
 
@@ -631,8 +834,9 @@ impl Device for Direct3d11 {
     }
 
     fn create_pipeline(&mut self, desc: &PipelineDesc) -> Result<Pipeline> {
-        let vertex_code = self.code(desc.shader, ShaderStage::Vertex)?;
-        let fragment_code = self.code(desc.shader, ShaderStage::Fragment)?;
+        let vertex_code = self.code(desc.shader, ShaderStage::Vertex, desc.vertex)?;
+        let fragment_code = desc.fragment.map(|e| self.code(desc.shader, ShaderStage::Fragment, e));
+        let fragment_code = fragment_code.transpose()?;
         let mut elements = vec![];
         for (slot, stream) in (0..).zip(desc.streams) {
             elements.extend(stream.attributes.iter().map(|&(location, format, offset)| {
@@ -652,16 +856,43 @@ impl Device for Direct3d11 {
                 }
             }));
         }
-        let mut blend = D3D11_BLEND_DESC::default();
-        blend.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
-            BlendEnable: desc.blend.into(),
-            SrcBlend: D3D11_BLEND_SRC_ALPHA,
-            DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+        let [source, target, source_alpha, target_alpha] = match desc.blend {
+            Blend::Replace => {
+                [D3D11_BLEND_ONE, D3D11_BLEND_ZERO, D3D11_BLEND_ONE, D3D11_BLEND_ZERO]
+            }
+            Blend::Over => {
+                let rest = D3D11_BLEND_INV_SRC_ALPHA;
+                [D3D11_BLEND_SRC_ALPHA, rest, D3D11_BLEND_ONE, rest]
+            }
+            Blend::Add => {
+                [D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_ZERO, D3D11_BLEND_ONE]
+            }
+            Blend::Multiply => {
+                [D3D11_BLEND_ZERO, D3D11_BLEND_SRC_COLOR, D3D11_BLEND_ZERO, D3D11_BLEND_ONE]
+            }
+        };
+        let replace = D3D11_RENDER_TARGET_BLEND_DESC {
+            BlendEnable: false.into(),
+            SrcBlend: D3D11_BLEND_ONE,
+            DestBlend: D3D11_BLEND_ZERO,
             BlendOp: D3D11_BLEND_OP_ADD,
             SrcBlendAlpha: D3D11_BLEND_ONE,
-            DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
+            DestBlendAlpha: D3D11_BLEND_ZERO,
             BlendOpAlpha: D3D11_BLEND_OP_ADD,
             RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+        };
+        let mut blend = D3D11_BLEND_DESC {
+            IndependentBlendEnable: true.into(),
+            RenderTarget: [replace; 8],
+            ..Default::default()
+        };
+        blend.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+            BlendEnable: (desc.blend != Blend::Replace).into(),
+            SrcBlend: source,
+            DestBlend: target,
+            SrcBlendAlpha: source_alpha,
+            DestBlendAlpha: target_alpha,
+            ..replace
         };
         let raster = D3D11_RASTERIZER_DESC {
             FillMode: D3D11_FILL_SOLID,
@@ -670,15 +901,16 @@ impl Device for Direct3d11 {
             DepthClipEnable: true.into(),
             ..Default::default()
         };
-        let writes = desc.depth && !desc.blend;
         let depth = D3D11_DEPTH_STENCIL_DESC {
-            DepthEnable: desc.depth.into(),
-            DepthWriteMask: if writes {
-                D3D11_DEPTH_WRITE_MASK_ALL
-            } else {
-                D3D11_DEPTH_WRITE_MASK_ZERO
+            DepthEnable: (desc.depth != Depth::Off).into(),
+            DepthWriteMask: match desc.depth {
+                Depth::Write => D3D11_DEPTH_WRITE_MASK_ALL,
+                _ => D3D11_DEPTH_WRITE_MASK_ZERO,
             },
-            DepthFunc: D3D11_COMPARISON_GREATER,
+            DepthFunc: match desc.depth {
+                Depth::Behind => D3D11_COMPARISON_GREATER_EQUAL,
+                _ => D3D11_COMPARISON_GREATER,
+            },
             ..Default::default()
         };
         let (mut vertex, mut fragment, mut input) = (None, None, None);
@@ -687,7 +919,9 @@ impl Device for Direct3d11 {
         unsafe {
             let device = &self.device;
             device.CreateVertexShader(&vertex_code, None, Some(&mut vertex))?;
-            device.CreatePixelShader(&fragment_code, None, Some(&mut fragment))?;
+            if let Some(code) = &fragment_code {
+                device.CreatePixelShader(code, None, Some(&mut fragment))?;
+            }
             if !elements.is_empty() {
                 device.CreateInputLayout(&elements, &vertex_code, Some(&mut input))?;
             }
@@ -697,7 +931,7 @@ impl Device for Direct3d11 {
         }
         Ok(Pipeline(self.pipelines.insert(PipelineEntry {
             vertex: made(vertex)?,
-            fragment: made(fragment)?,
+            fragment,
             input,
             strides: desc.streams.iter().map(|s| s.stride).collect(),
             raster: made(raster_state)?,
@@ -722,29 +956,31 @@ impl Device for Direct3d11 {
                 resources.len()
             )));
         }
-        let mut bound = vec![];
+        let mut entry = BindingsEntry { resources: vec![], targets: vec![] };
         for (slot, resource) in slots.iter().zip(resources) {
-            let item = match (resource, slot.kind) {
+            entry.resources.push(match (resource, slot.kind) {
                 (Resource::Buffer(b), SlotKind::Uniform) => {
-                    let entry = self.buffers.get(b.0).ok_or_else(|| missing("buffer"))?;
-                    Bound::Uniform(entry.buffer.clone())
+                    let buffer = self.buffers.get(b.0).ok_or_else(|| missing("buffer"))?;
+                    Bound::Uniform(buffer.buffer.clone())
                 }
                 (Resource::Buffer(b), SlotKind::Storage) => {
-                    let entry = self.buffers.get(b.0).ok_or_else(|| missing("buffer"))?;
-                    Bound::View(entry.view.clone().ok_or_else(|| missing("storage view"))?)
+                    let buffer = self.buffers.get(b.0).ok_or_else(|| missing("buffer"))?;
+                    Bound::View(buffer.view.clone().ok_or_else(|| missing("storage view"))?)
                 }
                 (Resource::Texture(t), SlotKind::Texture) => {
-                    let entry = self.textures.get(t.0).ok_or_else(|| missing("texture"))?;
-                    Bound::View(entry.view.clone().ok_or_else(|| missing("texture view"))?)
+                    let texture = self.textures.get(t.0).ok_or_else(|| missing("texture"))?;
+                    if !texture.layers.is_empty() {
+                        entry.targets.push(*t);
+                    }
+                    Bound::View(texture.view.clone().ok_or_else(|| missing("texture view"))?)
                 }
-                (Resource::Sampler(Sampler::Surface), SlotKind::Sampler) => {
-                    Bound::Sampler(self.surface_sampler.clone())
+                (Resource::Sampler(sampler), SlotKind::Sampler) => {
+                    Bound::Sampler(self.samplers[*sampler as usize].clone())
                 }
                 _ => return Err(Error::Invalid(format!("{resource:?} bound as {:?}", slot.kind))),
-            };
-            bound.push((slot.register, item));
+            });
         }
-        Ok(Bindings(self.bindings.insert(bound)))
+        Ok(Bindings(self.bindings.insert(entry)))
     }
 
     fn destroy_buffer(&mut self, buffer: Buffer) {
@@ -760,35 +996,36 @@ impl Device for Direct3d11 {
     }
 
     fn begin(&mut self) -> Result<()> {
-        let slot = (self.count % FRAMES as u64) as usize;
-        if self.frames[slot].1 {
-            self.wait_for(&self.frames[slot].0)?;
-            self.frames[slot].1 = false;
-        }
-        Ok(())
+        self.finish(self.slot())
     }
 
     fn submit(&mut self, passes: &[Pass]) -> Result<()> {
-        passes.iter().try_for_each(|pass| self.pass(pass))?;
-        let slot = (self.count % FRAMES as u64) as usize;
+        let slot = self.slot();
+        self.frames[slot].passes.clear();
         // SAFETY: the query is alive.
+        unsafe { self.context.Begin(&self.frames[slot].clock) };
+        let result = passes.iter().try_for_each(|pass| self.pass(pass));
+        // SAFETY: the queries are alive.
         unsafe {
-            self.context.End(&self.frames[slot].0);
+            self.context.End(&self.frames[slot].clock);
+            self.context.End(&self.frames[slot].done);
             self.context.Flush();
         }
-        self.frames[slot].1 = true;
+        self.frames[slot].submitted = true;
         self.count += 1;
-        Ok(())
+        result
     }
 
     fn wait(&mut self) -> Result<()> {
-        for slot in 0..FRAMES {
-            if self.frames[slot].1 {
-                self.wait_for(&self.frames[slot].0)?;
-                self.frames[slot].1 = false;
-            }
+        // The older one first, so that the times of the newer one stay.
+        for offset in 0..FRAMES {
+            self.finish((self.slot() + offset) % FRAMES)?;
         }
         Ok(())
+    }
+
+    fn timings(&self) -> &[(&'static str, f32)] {
+        &self.timings
     }
 
     fn read_texture(&mut self, texture: Texture) -> Result<Vec<u8>> {
