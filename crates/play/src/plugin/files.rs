@@ -8,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
     time::SystemTime,
 };
+use wse3_words::{Words, say};
 
 /// More than this is not read at once.
 const MOST_BYTES: u64 = 256 << 20;
@@ -25,8 +26,8 @@ pub struct Refusal {
 }
 
 impl Refusal {
-    fn never(why: String) -> Self {
-        Self { why, place: None }
+    fn never(why: Words) -> Self {
+        Self { why: why.to_string(), place: None }
     }
 }
 
@@ -49,10 +50,18 @@ fn is_device(name: &str) -> bool {
 fn names(path: &str) -> Result<Vec<&str>, Refusal> {
     let shown: String = path.chars().take(80).collect();
     if path.len() > LONGEST_PATH {
-        let why = format!("{shown}… has {} bytes; {LONGEST_PATH} are the most", path.len());
-        return Err(Refusal::never(why));
+        let bytes = path.len();
+        return Err(Refusal::never(say!(
+            "{shown}… has {bytes} bytes; {LONGEST_PATH} are the most",
+            "{shown}… 有 {bytes} 字节，最多 {LONGEST_PATH} 字节"
+        )));
     }
-    let outside = || Refusal::never(format!("{path} is outside the folder of the plugin"));
+    let outside = || {
+        Refusal::never(say!(
+            "{path} is outside the folder of the plugin",
+            "{path} 在插件的文件夹外面"
+        ))
+    };
     // A colon is a drive, or a second stream of a file. A slash in front is the root or a server.
     if path.contains([':', '\0']) || path.starts_with(['/', '\\']) {
         return Err(outside());
@@ -64,11 +73,16 @@ fn names(path: &str) -> Result<Vec<&str>, Refusal> {
             ".." => return Err(outside()),
             // Windows leaves these out, so that they would be another way to write a name.
             _ if name.ends_with(['.', ' ']) => {
-                let why = format!("{path}: a name cannot end with a dot or a space");
-                return Err(Refusal::never(why));
+                return Err(Refusal::never(say!(
+                    "{path}: a name cannot end with a dot or a space",
+                    "{path}：名称不能以点或空格结尾"
+                )));
             }
             _ if is_device(name) => {
-                return Err(Refusal::never(format!("{path}: {name} is a device on Windows")));
+                return Err(Refusal::never(say!(
+                    "{path}: {name} is a device on Windows",
+                    "{path}：{name} 在 Windows 上是设备的名称"
+                )));
             }
             _ => names.push(name),
         }
@@ -85,17 +99,22 @@ pub fn within(folder: &Path, path: &str) -> Result<PathBuf, Refusal> {
         // Asks about the name itself. Whatever a link leads to stays untouched.
         match std::fs::symlink_metadata(&place) {
             Ok(about) if about.file_type().is_symlink() => {
-                let why = format!("{path} is outside the folder of the plugin: {name} is a link");
-                return Err(Refusal::never(why));
+                return Err(Refusal::never(say!(
+                    "{path} is outside the folder of the plugin: {name} is a link",
+                    "{path} 在插件的文件夹外面：{name} 是一个链接"
+                )));
             }
             Ok(_) => {}
             Err(error) => {
                 let why = match error.kind() {
-                    io::ErrorKind::NotFound => format!("{path} is not in the folder of the plugin"),
-                    _ => format!("{path}: {error}"),
+                    io::ErrorKind::NotFound => say!(
+                        "{path} is not in the folder of the plugin",
+                        "插件的文件夹里没有 {path}"
+                    ),
+                    _ => say!("{path}: {error}", "{path}：{error}"),
                 };
                 place.extend(&names[i + 1..]);
-                return Err(Refusal { why, place: Some(place) });
+                return Err(Refusal { why: why.to_string(), place: Some(place) });
             }
         }
     }
@@ -109,19 +128,23 @@ pub fn changed(place: &Path) -> Option<SystemTime> {
 
 pub fn read(folder: &Path, path: &str) -> Result<(PathBuf, Vec<u8>), Refusal> {
     let place = within(folder, path)?;
-    let no = |why: String| Refusal { why, place: Some(place.clone()) };
-    let about = std::fs::metadata(&place).map_err(|e| no(format!("{path}: {e}")))?;
+    let no = |why: Words| Refusal { why: why.to_string(), place: Some(place.clone()) };
+    let failed = |error: io::Error| no(say!("{path}: {error}", "{path}：{error}"));
+    let about = std::fs::metadata(&place).map_err(failed)?;
     if about.is_dir() {
-        return Err(no(format!("{path} is a folder")));
+        return Err(no(say!("{path} is a folder", "{path} 是文件夹")));
     }
     if !about.is_file() {
-        return Err(no(format!("{path} is no file")));
+        return Err(no(say!("{path} is no file", "{path} 不是文件")));
     }
     if about.len() > MOST_BYTES {
         let (has, most) = (about.len() >> 20, MOST_BYTES >> 20);
-        return Err(no(format!("{path} has {has} MB; {most} are the most")));
+        return Err(no(say!(
+            "{path} has {has} MB; {most} are the most",
+            "{path} 有 {has} MB，最多 {most} MB"
+        )));
     }
-    let mut bytes = std::fs::read(&place).map_err(|e| no(format!("{path}: {e}")))?;
+    let mut bytes = std::fs::read(&place).map_err(failed)?;
     // Editors on Windows like to put a mark in front that Lua does not know.
     if bytes.starts_with(b"\xef\xbb\xbf") {
         bytes.drain(..3);

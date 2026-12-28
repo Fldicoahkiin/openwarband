@@ -4597,6 +4597,7 @@ dependencies = [
  "wse3-mcp",
  "wse3-play",
  "wse3-version",
+ "wse3-words",
 ]
 
 [[package]]
@@ -4704,6 +4705,7 @@ dependencies = [
  "windows 0.101.0",
  "wse3-effects",
  "wse3-luajit",
+ "wse3-words",
 ]
 
 [[package]]
@@ -4789,6 +4791,7 @@ dependencies = [
 name = "wse3-words"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "sys-locale",
 ]
 

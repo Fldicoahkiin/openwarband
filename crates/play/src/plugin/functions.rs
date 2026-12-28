@@ -17,11 +17,13 @@ use mlua::{IntoLuaMulti, Lua, LuaString, MultiValue, Result, Table, Value};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
+    fmt::Display,
     path::{Path, PathBuf},
     rc::Rc,
     time::SystemTime,
 };
 use wse3_effects::EffectId;
+use wse3_words::{Words, say};
 
 /// The bones in a model file: their names, and where they start at rest.
 pub type Skeleton = Vec<(String, Vec3)>;
@@ -93,7 +95,7 @@ impl Source {
 
     /// The place of a file that is there. One that is missing may come later, so it is watched.
     fn find(&mut self, path: &LuaString) -> std::result::Result<PathBuf, String> {
-        let path = texts::text(path, "the path", files::LONGEST_PATH)?;
+        let path = texts::path(path)?;
         files::within(&self.folder, &path).map_err(|refusal| self.refused(refusal))
     }
 
@@ -105,8 +107,8 @@ impl Source {
     }
 }
 
-fn no(lua: &Lua, why: impl Into<String>) -> Result<MultiValue> {
-    (false, why.into()).into_lua_multi(lua)
+fn no(lua: &Lua, why: impl Display) -> Result<MultiValue> {
+    (false, why.to_string()).into_lua_multi(lua)
 }
 
 /// A list of numbers that `prelude.lua` has put into its buffer.
@@ -127,8 +129,13 @@ fn no_number(values: &[f64]) -> Option<usize> {
     values.iter().position(|v| !v.is_finite()).map(|i| i + 1)
 }
 
-fn not_finite(list: &str, i: usize) -> String {
-    format!("number {i} of {list} is not a finite number")
+fn not_finite(list: &str, i: usize) -> Words {
+    say!("number {i} of {list} is not a finite number", "{list} 的第 {i} 个数不是有限的数字")
+}
+
+/// For functions that a plugin has left behind.
+fn gone() -> String {
+    say!("this plugin is gone", "这个插件已经不在了").to_string()
 }
 
 fn corners(values: &[f64]) -> Vec<Vec3> {
@@ -140,18 +147,37 @@ fn color(value: f64) -> u8 {
 }
 
 /// What is wrong with a pose, in the words of whoever wrote it.
-fn bad_pose(figure: &Figure, values: &[f64], at: usize) -> String {
-    const WHAT: [&str; NUMBERS] = [
-        "place x", "place y", "place z", "turn x", "turn y", "turn z", "turn w", "size x",
-        "size y", "size z",
+fn bad_pose(figure: &Figure, values: &[f64], at: usize) -> Words {
+    const WHAT: [(&str, &str); NUMBERS] = [
+        ("place x", "位置 x"),
+        ("place y", "位置 y"),
+        ("place z", "位置 z"),
+        ("turn x", "旋转 x"),
+        ("turn y", "旋转 y"),
+        ("turn z", "旋转 z"),
+        ("turn w", "旋转 w"),
+        ("size x", "大小 x"),
+        ("size y", "大小 y"),
+        ("size z", "大小 z"),
     ];
     let (bone, part) = (at / NUMBERS, at % NUMBERS);
     let name = figure.names.get(bone).map_or("", String::as_str);
-    let of = format!("bone {} \"{name}\"", bone + 1);
-    if values[at].is_finite() && part == 3 {
-        return format!("{of} has a turn of 0 0 0 0, which is no direction; 0 0 0 1 is no turn");
+    let (bone, value, at) = (bone + 1, values[at], at + 1);
+    let of = say!("bone {bone} \"{name}\"", "第 {bone} 根骨头 \"{name}\"");
+    if value.is_finite() && part == 3 {
+        return say!(
+            "{of} has a turn of 0 0 0 0, which is no direction; 0 0 0 1 is no turn",
+            "{of}的旋转是 0 0 0 0，这不是方向；不转写 0 0 0 1",
+            of = of
+        );
     }
-    format!("number {} of values is {} ({of}, {})", at + 1, values[at], WHAT[part])
+    let what = Words { en: WHAT[part].0.into(), zh: WHAT[part].1.into() };
+    say!(
+        "number {at} of values is {value} ({of}, {what})",
+        "values 的第 {at} 个数是 {value}（{of}，{what}）",
+        of = of,
+        what = what
+    )
 }
 
 pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> Result<Table> {
@@ -172,9 +198,9 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     // Files and errors.
     function!("read", |lua, s, owner: u32, path: LuaString| {
         let Some(source) = s.sources.get_mut(&Owner(owner)) else {
-            return (Value::Nil, "this plugin is gone").into_lua_multi(lua);
+            return (Value::Nil, gone()).into_lua_multi(lua);
         };
-        let path = match texts::text(&path, "the path", files::LONGEST_PATH) {
+        let path = match texts::path(&path) {
             Ok(path) => path,
             Err(why) => return (Value::Nil, why).into_lua_multi(lua),
         };
@@ -355,10 +381,14 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
         let weights = weights.as_chunks::<8>().0;
         if !weights.is_empty() && weights.len() != places.len() {
             let (w, c) = (weights.len(), places.len());
-            return no(lua, format!("{what} has weights for {w} corners, but {c} corners"));
+            let why = say!(
+                "{what} has weights for {w} corners, but {c} corners",
+                "{what} 有 {w} 个角的权重，却有 {c} 个角"
+            );
+            return no(lua, why);
         }
         let Some(figure) = s.world.figure_mut(figure) else {
-            return no(lua, "the model is in use");
+            return no(lua, say!("the model is in use", "这个模型正在使用"));
         };
         let bones = figure.names.len();
         let mut corners = Vec::with_capacity(places.len());
@@ -369,8 +399,11 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
                     let (bone, share) = (w[k], w[k + 4]);
                     if share != 0.0 && !(bone >= 1.0 && bone <= bones as f64) {
                         let which = i * 8 + k + 1;
-                        let why = format!("is bone {bone}, but there are bones 1 to {bones}");
-                        return no(lua, format!("number {which} of {what}.weights {why}"));
+                        let why = say!(
+                            "number {which} of {what}.weights is bone {bone}, but there are bones 1 to {bones}",
+                            "{what}.weights 的第 {which} 个数是骨头 {bone}，但骨头只有 1 到 {bones}"
+                        );
+                        return no(lua, why);
                     }
                     held[k] = if share != 0.0 { bone as u16 - 1 } else { 0 };
                     shares[k] = share as f32;
@@ -378,7 +411,11 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
                 let sum: f32 = shares.iter().sum();
                 if sum <= 0.0 {
                     let which = i + 1;
-                    return no(lua, format!("{what}: the weights of corner {which} add up to 0"));
+                    let why = say!(
+                        "{what}: the weights of corner {which} add up to 0",
+                        "{what}：第 {which} 个角的权重加起来是 0"
+                    );
+                    return no(lua, why);
                 }
                 shares = shares.map(|share| share / sum);
             }
@@ -397,7 +434,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     });
     function!("model", |lua, s, owner: u32, path: LuaString| {
         let Some(source) = s.sources.get_mut(&Owner(owner)) else {
-            return no(lua, "this plugin is gone");
+            return no(lua, gone());
         };
         let place = match source.find(&path) {
             Ok(place) => place,
@@ -414,10 +451,11 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             return (id, figure.names.clone(), places).into_lua_multi(lua);
         }
         let Some(models) = &s.models else {
-            return no(
-                lua,
+            let why = say!(
                 "this program cannot read model files; pass a table with bones and parts",
+                "这个程序不能读模型文件，请传一张写明骨头和部件的表"
             );
+            return no(lua, why);
         };
         match models(&place) {
             Ok(bones) => {
@@ -433,7 +471,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     function!("body", |lua, s, owner: u32, figure: u32| {
         match s.world.add_body(Owner(owner), figure) {
             Some(id) => id.0.into_lua_multi(lua),
-            None => no(lua, "the model is gone"),
+            None => no(lua, say!("the model is gone", "这个模型已经不在了")),
         }
     });
     function!("body:pose", |lua,
@@ -447,7 +485,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
         let values = unsafe { list(at, count) };
         let s = &mut *s;
         let Some(body) = s.world.body(BodyId(id)) else {
-            return no(lua, "this body has been removed");
+            return no(lua, say!("this body has been removed", "这个身体已经移除"));
         };
         let bones = body.figure.names.len();
         if values.len() != bones * NUMBERS {
@@ -455,11 +493,19 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             let name = body.figure.names.get(got / NUMBERS);
             let missing = match name {
                 Some(name) if got < whole => {
-                    format!("; bone {} \"{name}\" is the first without", got / NUMBERS + 1)
+                    let bone = got / NUMBERS + 1;
+                    say!(
+                        "; bone {bone} \"{name}\" is the first without",
+                        "；从第 {bone} 根骨头 \"{name}\" 起没有数字"
+                    )
                 }
-                _ => String::new(),
+                _ => Words::default(),
             };
-            let why = format!("values has {got} numbers, but {bones} bones take {whole}{missing}");
+            let why = say!(
+                "values has {got} numbers, but {bones} bones take {whole}{missing}",
+                "values 有 {got} 个数，但 {bones} 根骨头要 {whole} 个{missing}",
+                missing = missing
+            );
             return no(lua, why);
         }
         if let Err(at) = read_bones(values, &mut s.bones) {
@@ -489,13 +535,22 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
         if let Some(i) = no_number(values) {
             let (corner, part) = ((i - 1) / Drawing::NUMBERS + 1, (i - 1) % Drawing::NUMBERS);
             let name = ["x", "y", "z", "r", "g", "b", "a"][part];
-            return no(lua, format!("{} ({name} of corner {corner})", not_finite("vertices", i)));
+            let why = say!(
+                "{why} ({name} of corner {corner})",
+                "{why}（第 {corner} 个角的 {name}）",
+                why = not_finite("vertices", i)
+            );
+            return no(lua, why);
         }
         let known = Blend::NAMES.into_iter().find(|(name, _)| blend.as_bytes() == name.as_bytes());
         let Some((_, blend)) = known else {
             let names = Blend::NAMES.map(|(name, _)| format!("{name:?}")).join(", ");
             let blend = texts::start(&blend, LONGEST_NAME);
-            return no(lua, format!("blend is {blend:?}, but has to be one of {names}"));
+            let why = say!(
+                "blend is {blend:?}, but has to be one of {names}",
+                "blend 是 {blend:?}，只能是 {names} 里的一个"
+            );
+            return no(lua, why);
         };
         let (option, mut metres) = blend.option();
         for (name, value) in [("soft", soft), ("reach", reach)] {
@@ -503,7 +558,11 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
                 continue;
             }
             if name != option {
-                return no(lua, format!("{name} means nothing here: this blend has {option}"));
+                let why = say!(
+                    "{name} means nothing here: this blend has {option}",
+                    "{name} 在这里没有用：这种 blend 用的是 {option}"
+                );
+                return no(lua, why);
             }
             let number = match value {
                 Value::Integer(value) => value as f64,
@@ -512,14 +571,20 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             };
             match Some(number).filter(|v| (0.0..=100.0).contains(v)) {
                 Some(value) => metres = value,
-                None => return no(lua, format!("{name} has to be a number from 0 to 100")),
+                None => {
+                    let why = say!(
+                        "{name} has to be a number from 0 to 100",
+                        "{name} 只能是 0 到 100 的数字"
+                    );
+                    return no(lua, why);
+                }
             }
         }
         let call = s.world.call;
         match s.world.drawing_mut(DrawingId(id)).map(|d| d.add(call, values, blend, metres)) {
             Some(Ok(())) => true.into_lua_multi(lua),
             Some(Err(why)) => no(lua, why),
-            None => no(lua, "these shapes have been removed"),
+            None => no(lua, say!("these shapes have been removed", "这些形状已经移除")),
         }
     });
     function!("shapes:remove", |_lua, s, _owner: u32, id: u32| {
@@ -559,7 +624,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
                                          yaw: f64| {
         let s = &mut *s;
         let Some(source) = s.sources.get_mut(&Owner(owner)) else {
-            return no(lua, "this plugin is gone");
+            return no(lua, gone());
         };
         let file = match source.find(&path) {
             Ok(file) => file,
@@ -584,11 +649,15 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     function!("sound", |lua, s, owner: u32, paths: Table| {
         let count = paths.raw_len();
         if !(1..=MOST_FILES).contains(&count) {
-            return no(lua, format!("files has {count} paths; there have to be 1 to {MOST_FILES}"));
+            let why = say!(
+                "files has {count} paths; there have to be 1 to {MOST_FILES}",
+                "files 有 {count} 个路径，只能是 1 到 {MOST_FILES} 个"
+            );
+            return no(lua, why);
         }
         let s = &mut *s;
         let Some(source) = s.sources.get_mut(&Owner(owner)) else {
-            return no(lua, "this plugin is gone");
+            return no(lua, gone());
         };
         let mut files = vec![];
         for i in 1..=count {
@@ -661,9 +730,9 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     function!("read_effect", |lua, s, owner: u32, path: LuaString| {
         let s = &mut *s;
         let Some(source) = s.sources.get_mut(&Owner(owner)) else {
-            return no(lua, "this plugin is gone");
+            return no(lua, gone());
         };
-        let path = match texts::text(&path, "the path", files::LONGEST_PATH) {
+        let path = match texts::path(&path) {
             Ok(path) => path,
             Err(why) => return no(lua, why),
         };

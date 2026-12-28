@@ -4,6 +4,7 @@ use crate::{Desk, Done, Failure, list, object, words};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use wse3_play::{Choice, Host, Play, Setting, Settings};
+use wse3_words::{Language, Words, say};
 
 /// Every value by its name, such as `blockman.speed`.
 fn all(host: &Host) -> BTreeMap<String, (String, Setting)> {
@@ -17,7 +18,7 @@ fn all(host: &Host) -> BTreeMap<String, (String, Setting)> {
     found
 }
 
-fn told(host: &Host, id: &str, setting: &Setting) -> Value {
+fn told(host: &Host, id: &str, setting: &Setting, language: Language) -> Value {
     let mut told = object(json!({ "value": host.value(id, setting), "default": setting.default }));
     let choices: Vec<&Choice> = setting.choices.iter().map(|(choice, _)| choice).collect();
     if !choices.is_empty() {
@@ -26,8 +27,12 @@ fn told(host: &Host, id: &str, setting: &Setting) -> Value {
     for (name, limit) in [("min", setting.min), ("max", setting.max), ("step", setting.step)] {
         told.extend(limit.map(|limit| (name.to_owned(), limit.into())));
     }
-    if !setting.name.en.is_empty() {
-        told.insert("means".into(), setting.name.en.clone().into());
+    let name = match language {
+        Language::English => &setting.name.en,
+        Language::Chinese => &setting.name.zh,
+    };
+    if !name.is_empty() {
+        told.insert("means".into(), name.clone().into());
     }
     Value::Object(told)
 }
@@ -37,11 +42,13 @@ impl Desk {
         let known = all(&play.plugins);
         let unknown = |name: &str| {
             let names: Vec<&str> = known.keys().map(String::as_str).collect();
-            let help = match names.as_slice() {
-                [] => "no plugin has any values".to_owned(),
-                _ => format!("the names are {}", names.join(", ")),
+            let names = names.join(", ");
+            let help = match names.is_empty() {
+                true => say!("no plugin has any values", "没有插件有数值"),
+                false => say!("the names are {names}", "名称有这些：{names}"),
             };
-            Failure::new("unknown_name", format!("there is no value named {name}"), help)
+            let why = say!("there is no value named {name}", "没有叫 {name} 的数值");
+            Failure::new("unknown_name", why, help)
         };
         // Everything is looked at first, so that a mistake changes nothing.
         let mut wanted: Vec<(&str, Choice)> = vec![];
@@ -57,7 +64,8 @@ impl Desk {
         if let Some(name) = words(arguments, "load") {
             let text = self.values.load(name)?;
             kept = serde_json::from_str(&text).map_err(|error| {
-                Failure::new("damaged_file", format!("{name}: {error}"), "take another one")
+                let why = say!("{name}: {error}", "{name}：{error}");
+                Failure::new("damaged_file", why, say!("take another one", "换一份"))
             })?;
             for (id, values) in &kept {
                 for (key, value) in values {
@@ -71,14 +79,18 @@ impl Desk {
         for (name, value) in set.into_iter().flatten() {
             let (name, _) = known.get_key_value(name).ok_or_else(|| unknown(name))?;
             let value = serde_json::from_value(value.clone()).map_err(|_| {
-                let why = format!("{name} cannot be {value}");
-                Failure::new("bad_argument", why, "give a number, a text, true or false")
+                let why = say!("{name} cannot be {value}", "{name} 不能是 {value}");
+                let help =
+                    say!("give a number, a text, true or false", "写数字、文字，或者 true、false");
+                Failure::new("bad_argument", why, help)
             })?;
             wanted.push((name, value));
         }
         for (name, value) in &wanted {
             known[*name].1.fit(value.clone()).map_err(|why| {
-                Failure::new("bad_argument", why, "list the values to see what they can be")
+                let help =
+                    say!("list the values to see what they can be", "列出数值，看看它们可以是什么");
+                Failure::new("bad_argument", Words::same(why), help)
             })?;
         }
         let mut changed = BTreeSet::new();
@@ -86,7 +98,8 @@ impl Desk {
             let (id, setting) = &known[name];
             let before = play.plugins.value(id, setting);
             let now = play.set(id, &setting.key, value).map_err(|error| {
-                Failure::new("not_changed", error.to_string(), "look at the events of the plugin")
+                let help = say!("look at the events of the plugin", "看看这个插件的事件");
+                Failure::new("not_changed", Words::same(error), help)
             })?;
             if now != before {
                 let step = play.clock().steps() + 1;
@@ -109,7 +122,7 @@ impl Desk {
             false => changed.contains(name.as_str()),
         });
         let values = shown.map(|(name, (id, setting))| {
-            let told = told(&play.plugins, id, setting);
+            let told = told(&play.plugins, id, setting, self.language);
             // Whoever has just changed it knows the rest.
             let told = if changed.is_empty() { told } else { told["value"].clone() };
             (name.clone(), told)

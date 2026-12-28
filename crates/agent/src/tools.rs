@@ -489,15 +489,15 @@ fn plain(text: &str) -> String {
 }
 
 /// The tools for this access, as the protocol wants them.
-pub fn tools(access: Access) -> Vec<Tool> {
+pub fn tools(access: Access, language: Language) -> Vec<Tool> {
     let allowed = TOOLS.iter().filter(|tool| access == Access::Test || !only_for_tests(tool));
     let tool = |function: &Function| {
-        let mut schema = function.schema();
+        let mut schema = function.schema(language);
         if function.path == "call" {
             schema["properties"]["function"]["enum"] =
                 callable().map(|function| Value::from(function.path)).collect();
         }
-        let text = plain(function.text.en);
+        let text = plain(function.text.pick(language));
         Tool { name: function.path.to_owned(), text, schema, changes: function.changes }
     };
     allowed.map(tool).collect()
@@ -530,8 +530,13 @@ pub fn reference(language: Language) -> String {
     tool_reference(TOOLS, *LAST, &only_for_tests, language)
 }
 
-pub const INSTRUCTIONS: &str = "You play a game that runs on this machine. It stands still between your calls. \
+pub const INSTRUCTIONS: Text = Text {
+    en: "You play a game that runs on this machine. It stands still between your calls. \
 Begin with `look`. Use `go`, `turn` and `press` to act, `wait` to let time pass, and `picture` to see it. \
-Places are x, y and z in metres; z is up. When something fails, read `why` and `try` in the answer.";
+Places are x, y and z in metres; z is up. When something fails, read `why` and `try` in the answer.",
+    zh: "你在玩这台机器上的一个游戏。两次调用之间，游戏是停住的。\
+先用 `look` 看看。用 `go`、`turn`、`press` 行动，用 `wait` 让时间往前走，用 `picture` 看画面。\
+位置是 x、y、z，单位是米，z 向上。做不到时，看结果里的 `why` 和 `try`。",
+};
 
 const _: () = assert!(MOST_SECONDS == 30.0, "the texts above say 30");

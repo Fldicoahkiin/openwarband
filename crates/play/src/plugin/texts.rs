@@ -3,16 +3,31 @@
 //! What a script has made lies in memory that Lua counts, and there is an end to that. A copy does not.
 //! So everything here looks at how many there are and how long they are before it copies any of them.
 
+use super::files;
 use mlua::{LuaString, Table, Value};
 use std::cell::Cell;
+use wse3_words::say;
 
 /// A text of at most so many bytes. `what` names it. The error is a sentence.
 pub fn text(value: &LuaString, what: &str, longest: usize) -> Result<String, String> {
     let bytes = value.as_bytes();
     if bytes.len() > longest {
-        return Err(format!("{what} has {} bytes; {longest} are the most", bytes.len()));
+        return Err(too_long(what, bytes.len(), longest));
     }
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The path of a file.
+pub fn path(value: &LuaString) -> Result<String, String> {
+    text(value, &say!("the path", "路径").to_string(), files::LONGEST_PATH)
+}
+
+fn too_long(what: &str, bytes: usize, longest: usize) -> String {
+    say!(
+        "{what} has {bytes} bytes; {longest} are the most",
+        "{what} 有 {bytes} 字节，最多 {longest} 字节"
+    )
+    .to_string()
 }
 
 /// The start of a text, for messages and for the log.
@@ -29,7 +44,11 @@ pub fn start(value: &LuaString, longest: usize) -> String {
 pub fn count(list: &Table, what: &str, most: usize) -> Result<usize, String> {
     let count = list.raw_len();
     if count > most {
-        return Err(format!("{what} has {count} entries; {most} are the most"));
+        let why = say!(
+            "{what} has {count} entries; {most} are the most",
+            "{what} 有 {count} 项，最多 {most} 项"
+        );
+        return Err(why.to_string());
     }
     Ok(count)
 }
@@ -39,13 +58,13 @@ pub fn list(list: &Table, what: &str, most: usize, longest: usize) -> Result<Vec
     let count = count(list, what, most)?;
     let entry = |i: usize| match list.raw_get::<Value>(i) {
         Ok(Value::String(value)) => Ok(value),
-        _ => Err(format!("{what}[{i}] has to be a text")),
+        _ => Err(say!("{what}[{i}] has to be a text", "{what}[{i}] 要是一段文字").to_string()),
     };
     // The whole list first, then the copies.
     for i in 1..=count {
         let bytes = entry(i)?.as_bytes().len();
         if bytes > longest {
-            return Err(format!("{what}[{i}] has {bytes} bytes; {longest} are the most"));
+            return Err(too_long(&format!("{what}[{i}]"), bytes, longest));
         }
     }
     (1..=count).map(|i| text(&entry(i)?, what, longest)).collect()
@@ -71,10 +90,11 @@ impl Allowance {
         let left = self.entries.get().checked_sub(entries).zip(self.bytes.get().checked_sub(bytes));
         let Some((entries, bytes)) = left else {
             let [entries, bytes] = self.most;
-            return Err(format!(
-                "{what} is too much: all lists together may have {entries} entries, and all texts \
-                 {bytes} bytes"
-            ));
+            let why = say!(
+                "{what} is too much: all lists together may have {entries} entries, and all texts {bytes} bytes",
+                "加上 {what} 就太多了：所有清单加起来最多 {entries} 项，所有文字加起来最多 {bytes} 字节"
+            );
+            return Err(why.to_string());
         };
         self.entries.set(entries);
         self.bytes.set(bytes);

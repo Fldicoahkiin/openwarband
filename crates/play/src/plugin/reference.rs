@@ -2,23 +2,13 @@
 
 use super::registry::{FUNCTIONS, Field, Function, Gives, HANDED, Kind, Text, VALUES};
 use std::fmt::Write;
+use wse3_words::Language;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Language {
-    #[default]
-    English,
-    Chinese,
-}
-
-impl Language {
-    pub(super) fn code(self) -> &'static str {
-        self.pick(Text { en: "en", zh: "zh" })
-    }
-
-    fn pick(self, text: Text) -> &'static str {
-        match self {
-            Self::English => text.en,
-            Self::Chinese => text.zh,
+impl Text {
+    pub fn pick(self, language: Language) -> &'static str {
+        match language {
+            Language::English => self.en,
+            Language::Chinese => self.zh,
         }
     }
 }
@@ -41,7 +31,7 @@ fn kind(kind: Kind, language: Language) -> &'static str {
         Kind::OneOf(_) => ("one word", "一个词"),
         Kind::SomeOf(_) => ("list of words", "一串词"),
     };
-    language.pick(Text { en, zh })
+    Text { en, zh }.pick(language)
 }
 
 /// How a function is called, with what may be left out in brackets.
@@ -74,11 +64,12 @@ fn table(out: &mut String, fields: &[Field], given: bool, language: Language) {
         }
     }
     out.push_str("| | | |\n|---|---|---|\n");
-    let maybe = language.pick(if given {
+    let maybe = if given {
         Text { en: ", not always there", zh: "，不一定有" }
     } else {
         Text { en: ", may be left out", zh: "，可以不写" }
-    });
+    };
+    let maybe = maybe.pick(language);
     for (names, field) in rows {
         let mut what = kind(field.kind, language).to_owned();
         if let Kind::OneOf(words) | Kind::SomeOf(words) = field.kind {
@@ -90,7 +81,7 @@ fn table(out: &mut String, fields: &[Field], given: bool, language: Language) {
         let maybe = if field.optional { maybe } else { "" };
         let what = format!("{what}{maybe}");
         let what = what.trim_start_matches([',', ' ', '，']);
-        let text = language.pick(field.text);
+        let text = field.text.pick(language);
         writeln!(out, "| {} | {what} | {text} |", names.join(" ")).expect("into memory");
     }
     out.push('\n');
@@ -123,13 +114,13 @@ fn describe(
     language: Language,
 ) {
     let mut line = |text: std::fmt::Arguments| writeln!(out, "{text}").expect("into memory");
-    let say = |en, zh| language.pick(Text { en, zh });
+    let say = |en, zh| Text { en, zh }.pick(language);
     let link = |f: &Function| f.path.replace([':', '.', '_'], "-");
     let (does, changes) = (say("Does", "作用"), say("Changes the game", "改变游戏"));
     line(format_args!("| {each} | {does} | {changes} | {mark} |\n|---|---|---|---|"));
     for function in functions {
         // The first sentence.
-        let text = language.pick(function.text);
+        let text = function.text.pick(language);
         let end = text.find(['.', '。', '：', ':']).unwrap_or(text.len());
         let text = text[..end].trim();
         let yes = |flag| if flag { say("yes", "是") } else { "" };
@@ -143,7 +134,7 @@ fn describe(
     line(format_args!(""));
     for function in functions {
         line(format_args!("<a id=\"{}\"></a>\n## `{}`\n", link(function), signature(function)));
-        line(format_args!("{}\n", language.pick(function.text)));
+        line(format_args!("{}\n", function.text.pick(language)));
         let mut told = String::new();
         if function.takes.iter().any(|f| !f.text.en.is_empty()) {
             table(&mut told, function.takes, false, language);
@@ -151,7 +142,7 @@ fn describe(
         match function.gives {
             Gives::Nothing => {}
             Gives::One(what, text) => {
-                let text = language.pick(text);
+                let text = text.pick(language);
                 let gives = say("Gives ", "返回");
                 let name = match what {
                     Kind::Object(name) => format!("`{name}`"),
@@ -168,7 +159,7 @@ fn describe(
             }
             Gives::Fields(fields, text) => {
                 let lead = say("Gives a table. ", "返回一张表。");
-                let text = language.pick(text);
+                let text = text.pick(language);
                 writeln!(told, "{lead}{text}\n").expect("into memory");
                 table(&mut told, fields, true, language);
             }
@@ -181,8 +172,8 @@ fn describe(
 
 /// All functions, in the order of the list, as a page of Markdown.
 pub fn reference(language: Language) -> String {
-    let mut out = language.pick(TITLE).to_owned();
-    let say = |en, zh| language.pick(Text { en, zh });
+    let mut out = TITLE.pick(language).to_owned();
+    let say = |en, zh| Text { en, zh }.pick(language);
     let agents = say("[For agents](ai-tools.md#call)", "[AI 能调用](ai-tools.md#call)");
     describe(
         &mut out,
@@ -194,7 +185,7 @@ pub fn reference(language: Language) -> String {
     let mut after = String::new();
     for handed in HANDED {
         writeln!(after, "<a id=\"{0}\"></a>\n## `{0}`\n", handed.name).expect("into memory");
-        writeln!(after, "{}\n", language.pick(handed.text)).expect("into memory");
+        writeln!(after, "{}\n", handed.text.pick(language)).expect("into memory");
         table(&mut after, handed.fields, true, language);
     }
     writeln!(after, "<a id=\"values\"></a>\n## {}\n", say("Values in `plugin`", "`plugin` 里的值"))
@@ -213,9 +204,9 @@ pub fn tool_reference(
     testing: &dyn Fn(&Function) -> bool,
     language: Language,
 ) -> String {
-    let mut out = language.pick(title).to_owned();
-    let mark = language.pick(Text { en: "Only for tests", zh: "只给测试权限" });
-    let each = language.pick(Text { en: "Tool", zh: "工具" });
+    let mut out = title.pick(language).to_owned();
+    let mark = Text { en: "Only for tests", zh: "只给测试权限" }.pick(language);
+    let each = Text { en: "Tool", zh: "工具" }.pick(language);
     describe(&mut out, tools, each, (mark, testing), language);
     format!("{}\n", out.trim_end())
 }

@@ -391,7 +391,7 @@ settings = {
 <a id="mistakes"></a>
 ## 写错的时候
 
-出错不会影响引擎和别的插件。提示写明文件和行号，以及通常怎样改：
+出错不会影响引擎和别的插件。提示写明文件和行号，以及通常怎样改。它用程序的语言，只有 LuaJIT 自己说的话总是英文：
 
 ```text
 hero/main.lua:42: body:pose: number 17 of values is NaN (bone 2 "head", turn w)
@@ -437,7 +437,8 @@ wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 | `--picture village.png` | 不开窗口，画一张图。同一个镜头下，和 `wse3 place` 画的一个像素也不差 |
 | `--validate` | 让显卡驱动检查每一次调用 |
 | `--version` | 写出这是哪个版本，是从哪个提交编译的。每次运行的第一行也是它。报告问题时请写上 |
-| `--api d3d11`、`--size 1920x1080`、`--language zh`、`--settings 文件` | |
+| `--language zh` | 插件、全部消息和 `--help` 用的语言。不写就跟随系统 |
+| `--api d3d11`、`--size 1920x1080`、`--settings 文件` | |
 
 `--agent` 让 AI 来玩，见 [AI 接口](ai.md#connect)。
 

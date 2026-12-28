@@ -5,6 +5,7 @@ use serde_json::{Map, Value, json};
 use std::time::{Duration, Instant};
 use wse3_play::{Play, Posed, Recording, Ticks};
 use wse3_version::VERSION;
+use wse3_words::{Words, say};
 
 /// Time for a hidden run before the window gets its turn again.
 const SLICE: Duration = Duration::from_millis(20);
@@ -19,7 +20,11 @@ fn length(recording: &Recording) -> u64 {
 }
 
 fn failed(error: anyhow::Error) -> Failure {
-    Failure::new("not_started", format!("{error:#}"), "tell the player")
+    Failure::new(
+        "not_started",
+        Words::same(format!("{error:#}")),
+        say!("tell the player", "告诉玩家"),
+    )
 }
 
 /// A run that nobody sees, as fast as it goes.
@@ -103,7 +108,11 @@ impl Task for Again {
         if let Some(step) = parts {
             told.insert("parts_at".into(), step.into());
         } else if recording.results.is_empty() {
-            told.insert("note".into(), "this recording does not hold what came of it".into());
+            let note = say!(
+                "this recording does not hold what came of it",
+                "这份录制里没有记下当时的结果"
+            );
+            told.insert("note".into(), note.pick(desk.language).into());
         }
         // What was written while it ran is about steps that are over.
         play.plugins.log();
@@ -116,11 +125,13 @@ impl Task for Again {
             return Going::Over(Err(failed(error)));
         }
         desk.seen.clear();
+        let name = &self.name;
         desk.log.add(
             count,
             "plugin",
             "",
-            &format!("the game was started again and played {}", self.name),
+            say!("the game was started again and played {name}", "游戏重新开始，重放了 {name}")
+                .pick(desk.language),
         );
         Going::Over(Ok(told))
     }
@@ -181,11 +192,12 @@ impl Task for Compare {
 impl Desk {
     fn recorded(&self, name: &str) -> Result<Recording, Failure> {
         let recording = Recording::parse(&self.recordings.load(name)?).map_err(|error| {
-            Failure::new("damaged_file", format!("{name}: {error}"), "take another one")
+            let why = say!("{name}: {error}", "{name}：{error}");
+            Failure::new("damaged_file", why, say!("take another one", "换一份"))
         })?;
         if length(&recording) > MOST_STEPS {
-            let why = format!("{name} is longer than two hours");
-            return Err(Failure::new("too_long", why, "take a shorter one"));
+            let why = say!("{name} is longer than two hours", "{name} 超过两个小时");
+            return Err(Failure::new("too_long", why, say!("take a shorter one", "换短一些的")));
         }
         Ok(recording)
     }
@@ -196,12 +208,15 @@ impl Desk {
         arguments: &Map<String, Value>,
     ) -> Result<Box<dyn Task>, Done> {
         let name = || {
-            words(arguments, "name")
-                .ok_or_else(|| Err(Failure::new("bad_argument", "this needs a name", "give name")))
+            words(arguments, "name").ok_or_else(|| {
+                let why = say!("this needs a name", "这里要有名称");
+                Err(Failure::new("bad_argument", why, say!("give name", "写上 name")))
+            })
         };
         let present = |engine: &mut dyn Engine| {
             engine.play().recording().ok_or_else(|| {
-                Err(Failure::new("not_recorded", "this game is not recorded", "play one instead"))
+                let why = say!("this game is not recorded", "这一局没有录制");
+                Err(Failure::new("not_recorded", why, say!("play one instead", "改为重放一份录制")))
             })
         };
         match words(arguments, "action").unwrap_or_default() {

@@ -28,7 +28,7 @@ A need of one module becomes a function that any module can use, or it stays in 
 - Every page exists in English and in Chinese, with the same sections, tables and examples. A change goes into both in the same commit.
 - Pages describe the engine as it is going to be. What works is simply described. Whatever a reader could try and is still being built carries the mark `[ ]`. Both languages carry the same marks, and whoever finishes something takes its mark away in the same commit.
 - Whoever adds something that authors use also writes how to use it, with an example that runs.
-- Texts that players and authors see, such as errors, settings and the names of tools, exist in both languages too. An error says which file and line, what is wrong and what to do.
+- Texts that players and authors see, such as errors, settings and the names of tools, exist in both languages too. An error says which file and line, what is wrong and what to do. Rust writes them with `say!`, see [`crates/words`](crates/words/src/lib.rs), and `prelude.lua` with `say(en, zh, …)`.
 
 <a id="checks"></a>
 ## Checks

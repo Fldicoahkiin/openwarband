@@ -3,6 +3,8 @@
 //! The functions that Lua sees, the checks of what is passed to them and the reference in
 //! `docs/script-api.md` are all made from it.
 
+use wse3_words::{Words, say};
+
 /// The same sentence in both languages of the documentation.
 #[derive(Clone, Copy, Debug)]
 pub struct Text {
@@ -937,30 +939,40 @@ impl Function {
         for (i, field) in self.takes.iter().enumerate() {
             let name = field.name;
             let maybe = if field.optional { format!("{name} ~= nil and ") } else { String::new() };
-            let mut check = |wrong: &str, wanted: &str| {
+            let mut check = |wrong: &str, wanted: Words| {
                 line(format_args!(
                     "if {maybe}({wrong}) then wrong('{path}', '{name}', '{wanted}', {name}) end"
                 ));
             };
             match field.kind {
-                Kind::Number => {
-                    check(&format!("type({name}) ~= 'number' or {name} - {name} ~= 0"), "a number")
-                }
+                Kind::Number => check(
+                    &format!("type({name}) ~= 'number' or {name} - {name} ~= 0"),
+                    say!("a number", "数字"),
+                ),
                 Kind::Size => check(
                     &format!("type({name}) ~= 'number' or {name} - {name} ~= 0 or {name} <= 0"),
-                    "a number above 0",
+                    say!("a number above 0", "大于 0 的数字"),
                 ),
-                Kind::Flag => check(&format!("type({name}) ~= 'boolean'"), "true or false"),
-                Kind::Text => check(&format!("type({name}) ~= 'string'"), "a text"),
-                Kind::Table => check(&format!("type({name}) ~= 'table'"), "a table"),
-                Kind::Function => check(&format!("type({name}) ~= 'function'"), "a function"),
+                Kind::Flag => check(
+                    &format!("type({name}) ~= 'boolean'"),
+                    say!("true or false", "true 或 false"),
+                ),
+                Kind::Text => {
+                    check(&format!("type({name}) ~= 'string'"), say!("a text", "一段文字"))
+                }
+                Kind::Table => {
+                    check(&format!("type({name}) ~= 'table'"), say!("a table", "一张表"))
+                }
+                Kind::Function => {
+                    check(&format!("type({name}) ~= 'function'"), say!("a function", "一个函数"))
+                }
                 Kind::Model => check(
                     &format!("type({name}) ~= 'string' and type({name}) ~= 'table'"),
-                    "the path of a model or a table",
+                    say!("the path of a model or a table", "模型的路径，或者一张表"),
                 ),
                 Kind::Files => check(
                     &format!("type({name}) ~= 'string' and type({name}) ~= 'table'"),
-                    "the path of a file or a list of paths",
+                    say!("the path of a file or a list of paths", "文件的路径，或者一串路径"),
                 ),
                 Kind::Material | Kind::Out | Kind::Object(_) => {
                     unreachable!("{path}: {name} is of a kind that is only given")

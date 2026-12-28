@@ -14,3 +14,4 @@ serde_json = "1"
 wse3-mcp.workspace = true
 wse3-play.workspace = true
 wse3-version.workspace = true
+wse3-words.workspace = true

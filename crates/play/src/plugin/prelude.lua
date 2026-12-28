@@ -5,6 +5,13 @@
 -- function of the list. No plugin ever sees either.
 local raw, wrappers, language = ...
 
+-- A text for people, in English or in Chinese. What follows goes into it like into `string.format`.
+local function say(en, zh, ...)
+	local text = language == "zh" and zh or en
+	if select("#", ...) == 0 then return text end
+	return text:format(...)
+end
+
 local ffi = require("ffi")
 local type, tostring, tonumber, pairs, ipairs, next, select = type, tostring, tonumber, pairs, ipairs, next, select
 local error, pcall, xpcall, load, setmetatable, getfenv = error, pcall, xpcall, load, setmetatable, getfenv
@@ -73,11 +80,11 @@ local function array_type(name)
 	local bounds = {
 		__index = function(self, i)
 			if type(i) == "number" and i >= 0 and i < self.count then return self.at[i] end
-			error(("there is no element %s; the array has %d, counted from 0"):format(tostring(i), self.count), 2)
+			error(say("there is no element %s; the array has %d, counted from 0", "没有第 %s 个；这个数组有 %d 个，从 0 数起", tostring(i), self.count), 2)
 		end,
 		__newindex = function(self, i, value)
 			if type(i) == "number" and i >= 0 and i < self.count then self.at[i] = value return end
-			error(("there is no element %s; the array has %d, counted from 0"):format(tostring(i), self.count), 2)
+			error(say("there is no element %s; the array has %d, counted from 0", "没有第 %s 个；这个数组有 %d 个，从 0 数起", tostring(i), self.count), 2)
 		end,
 		__metatable = false,
 	}
@@ -98,7 +105,7 @@ local function parse_type(text)
 	local name, count = match(tostring(text), "^%s*([%w_ ]-)%s*%[%s*(%??%d*)%s*%]%s*$")
 	name = name and element[name]
 	if not name or count == "" then
-		error("only arrays of numbers are there, such as \"float[?]\", not " .. tostring(text), 3)
+		error(say('only arrays of numbers are there, such as "float[?]", not %s', '只有数字的数组，例如 "float[?]"，没有 %s', tostring(text)), 3)
 	end
 	return name, count ~= "?" and tonumber(count) or nil
 end
@@ -108,7 +115,7 @@ local most_elements = 2 ^ 26
 local function new_array(name, count, first, ...)
 	if type(count) == "table" then return new_array(name, #count, count) end
 	if type(count) ~= "number" or count ~= count or count < 0 or count > most_elements then
-		error(("an array needs a length from 0 to %d, not %s"):format(most_elements, tostring(count)), 3)
+		error(say("an array needs a length from 0 to %d, not %s", "数组的长度是 0 到 %d，不能是 %s", most_elements, tostring(count)), 3)
 	end
 	count = floor(count)
 	local ctype = array_type(name)
@@ -153,27 +160,27 @@ function safe_ffi.sizeof(what)
 end
 
 function safe_ffi.fill(array, bytes, value)
-	if not array_of(array) then error("this is no array of ffi.new", 2) end
-	if type(bytes) ~= "number" or not (bytes >= 0 and bytes <= array.bytes) then error("the array has " .. array.bytes .. " bytes", 2) end
+	if not array_of(array) then error(say("this is no array of ffi.new", "这不是 ffi.new 做出的数组"), 2) end
+	if type(bytes) ~= "number" or not (bytes >= 0 and bytes <= array.bytes) then error(say("the array has %d bytes", "这个数组有 %d 字节", array.bytes), 2) end
 	ffi.fill(array.at, bytes, value or 0)
 end
 
 function safe_ffi.copy(array, from, bytes)
-	if not array_of(array) then error("this is no array of ffi.new", 2) end
+	if not array_of(array) then error(say("this is no array of ffi.new", "这不是 ffi.new 做出的数组"), 2) end
 	local other = array_of(from)
-	if not other and type(from) ~= "string" then error("copies from a text or from an array of ffi.new", 2) end
+	if not other and type(from) ~= "string" then error(say("copies from a text or from an array of ffi.new", "只能从文字或 ffi.new 做出的数组复制"), 2) end
 	local held = other and from.bytes or #from
 	bytes = bytes or held
 	if type(bytes) ~= "number" or not (bytes >= 0 and bytes <= held and bytes <= array.bytes) then
-		error(("cannot copy %s of %d bytes into %d"):format(tostring(bytes), held, array.bytes), 2)
+		error(say("cannot copy %s of %d bytes into %d", "要复制 %s 字节，来源有 %d 字节，目标有 %d 字节", tostring(bytes), held, array.bytes), 2)
 	end
 	ffi.copy(array.at, other and from.at or from, bytes)
 end
 
 function safe_ffi.string(array, bytes)
-	if not array_of(array) then error("this is no array of ffi.new", 2) end
+	if not array_of(array) then error(say("this is no array of ffi.new", "这不是 ffi.new 做出的数组"), 2) end
 	bytes = bytes or array.bytes
-	if type(bytes) ~= "number" or not (bytes >= 0 and bytes <= array.bytes) then error("the array has " .. array.bytes .. " bytes", 2) end
+	if type(bytes) ~= "number" or not (bytes >= 0 and bytes <= array.bytes) then error(say("the array has %d bytes", "这个数组有 %d 字节", array.bytes), 2) end
 	return ffi.string(array.at, bytes)
 end
 
@@ -193,13 +200,14 @@ local function buffer(slot, count)
 end
 
 local function shown(value)
-	if type(value) == "string" then return format("the text %q", #value > 40 and sub(value, 1, 40) .. "…" or value) end
-	if type(value) == "table" or type(value) == "function" then return "a " .. type(value) end
+	if type(value) == "string" then return say("the text %q", "文字 %q", #value > 40 and sub(value, 1, 40) .. "…" or value) end
+	if type(value) == "table" then return say("a table", "一张表") end
+	if type(value) == "function" then return say("a function", "一个函数") end
 	return tostring(value)
 end
 
 local function no_number(path, name, i, value, level)
-	error(("%s: number %d of %s is %s"):format(path, i, name, shown(value)), level > 0 and level + 1 or 0)
+	error(say("%s: number %d of %s is %s", "%s：第 %d 个数（%s）是 %s", path, i, name, shown(value)), level > 0 and level + 1 or 0)
 end
 
 -- The address and the length of a list of numbers. Whether they are finite is checked in the engine,
@@ -222,10 +230,10 @@ local function numbers(slot, path, name, list, of, level)
 		local at, from = b.at, list.at
 		for i = 0, count - 1 do at[i] = from[i] end
 	else
-		error(("%s: %s has to be a list of numbers, not %s"):format(path, name, shown(list)), level)
+		error(say("%s: %s has to be a list of numbers, not %s", "%s：%s 要是一串数字，不能是%s", path, name, shown(list)), level)
 	end
 	if count % of ~= 0 then
-		error(("%s: %s has %d numbers, which is not a multiple of %d"):format(path, name, count, of), level)
+		error(say("%s: %s has %d numbers, which is not a multiple of %d", "%s：%s 有 %d 个数，不是 %d 的倍数", path, name, count, of), level)
 	end
 	return b.address, count
 end
@@ -239,14 +247,14 @@ local materials = setmetatable({}, { __index = function(list, id)
 end })
 
 local function wrong(path, name, wanted, got)
-	local text = got ~= got and "no number (0/0 or similar)" or shown(got)
-	error(("%s: %s has to be %s, not %s"):format(path, name, wanted, text), 3)
+	local text = got ~= got and say("no number (0/0 or similar)", "算不出的数（0/0 之类）") or shown(got)
+	error(say("%s: %s has to be %s, not %s", "%s：%s 要是%s，不能是%s", path, name, wanted, text), 3)
 end
 
 local function no_object(path, got)
 	local kind, name = match(path, "^(%w+):(.+)$")
-	local why = type(got) == "table" and "has been removed, or is none" or "is " .. shown(got)
-	error(("%s: what stands before the colon %s; write %s:%s(...)"):format(path, why, kind, name), 3)
+	local why = type(got) == "table" and say("has been removed, or is none", "已经移除，或者不是这种东西") or say("is %s", "是%s", shown(got))
+	error(say("%s: what stands before the colon %s; write %s:%s(...)", "%s：冒号前面的东西%s；要写成 %s:%s(...)", path, why, kind, name), 3)
 end
 
 -- For each function of the list, what makes one for a plugin.
@@ -284,7 +292,7 @@ local function describe_error(problem, thread)
 		end
 		if around then
 			file, line = sub(around.source, 2), around.linedefined
-			text = text .. ", somewhere in the function that begins here"
+			text = say("%s, somewhere in the function that begins here", "%s，出在从这里开始的函数里", text)
 		end
 	end
 	return { text = text, file = file, line = tonumber(line), trace = thread and traceback(thread) or traceback("", 3) }
@@ -316,7 +324,7 @@ local function call(f, a, b)
 		spare = thread
 		return true
 	end
-	if fine then answer = "coroutine.yield is outside of any coroutine of the plugin" end
+	if fine then answer = say("coroutine.yield is outside of any coroutine of the plugin", "coroutine.yield 不在插件自己的协程里") end
 	if answer == "not enough memory" or type(answer) == "userdata" then
 		reserve = nil
 		collectgarbage()
@@ -361,10 +369,10 @@ local function opened(text)
 			at = value and stop + 1 or at
 			return value
 		end
-		error("cannot read " .. tostring(what), 3)
+		error(say("cannot read %s", "不能读 %s", tostring(what)), 3)
 	end
 	function file:read(...)
-		if closed then error("the file is closed", 2) end
+		if closed then error(say("the file is closed", "这个文件已经关上"), 2) end
 		if select("#", ...) == 0 then return one() end
 		local list = { ... }
 		for i = 1, #list do list[i] = one(list[i]) end
@@ -423,7 +431,7 @@ local function dice()
 		local share = (rshift(draw(), 5) * 2 ^ 26 + rshift(draw(), 6)) / 2 ^ 53
 		if not low then return share end
 		if not high then low, high = 1, low end
-		if low > high then error("there is no number from " .. tostring(low) .. " to " .. tostring(high), 2) end
+		if low > high then error(say("there is no number from %s to %s", "%s 到 %s 之间没有数", tostring(low), tostring(high)), 2) end
 		return floor(low + share * (floor(high) - low + 1))
 	end
 	local function seed(value)
@@ -473,7 +481,7 @@ local function globals(instance)
 	env.loadstring = function(text, name) return compile(tostring(text), tostring(name or text)) end
 
 	local function read(path)
-		if type(path) ~= "string" then error("a path has to be a text, not " .. shown(path), 3) end
+		if type(path) ~= "string" then error(say("a path has to be a text, not %s", "路径要是一段文字，不能是%s", shown(path)), 3) end
 		return raw.read(owner, path_of(folder, path))
 	end
 	local function load_file(path)
@@ -490,7 +498,7 @@ local function globals(instance)
 	end
 	env.io = {
 		open = function(path, mode)
-			if mode and find(mode, "[wa+]") then return nil, tostring(path) .. ": plugins only read files; keep what has to last in plugin.data()" end
+			if mode and find(mode, "[wa+]") then return nil, say("%s: plugins only read files; keep what has to last in plugin.data()", "%s：插件只能读文件，要留住的内容放进 plugin.data()", tostring(path)) end
 			local text, problem = read(path)
 			if not text then return nil, problem end
 			return opened(text)
@@ -509,8 +517,8 @@ local function globals(instance)
 	env.require = function(name)
 		local found = loaded[name]
 		if found ~= nil then return found end
-		if type(name) ~= "string" then error("require takes the name of a file, not " .. shown(name), 2) end
-		if loading[name] then error("require: " .. name .. " needs itself, by way of the files that it needs", 2) end
+		if type(name) ~= "string" then error(say("require takes the name of a file, not %s", "require 要一个文件的名称，不能是%s", shown(name)), 2) end
+		if loading[name] then error(say("require: %s needs itself, by way of the files that it needs", "require：%s 绕了一圈又需要它自己", name), 2) end
 		local chunk, problem = env.package.preload[name]
 		local base = gsub(name, "%.", "/")
 		if not chunk then
@@ -610,25 +618,25 @@ local figures = setmetatable({}, { __mode = "k" }) -- so that bodies made from o
 local function three(value, what, other)
 	if value == nil then return other end
 	if type(value) ~= "table" or type(value[1]) ~= "number" or type(value[2]) ~= "number" or type(value[3]) ~= "number" then
-		error(what .. " has to be three numbers, not " .. shown(value), 0)
+		error(say("%s has to be three numbers, not %s", "%s 要是三个数字，不能是%s", what, shown(value)), 0)
 	end
 	return value
 end
 
 local function number(value, what, other)
 	if value == nil then return other end
-	if type(value) ~= "number" then error(what .. " has to be a number, not " .. shown(value), 0) end
+	if type(value) ~= "number" then error(say("%s has to be a number, not %s", "%s 要是数字，不能是%s", what, shown(value)), 0) end
 	return value
 end
 
 local function describe(owner, model)
 	if type(model.bones) ~= "table" or #model.bones == 0 then
-		error("model.bones has to list the bones, such as { { name = \"hips\", at = { 0, 0, 1 } } }", 0)
+		error(say('model.bones has to list the bones, such as { { name = "hips", at = { 0, 0, 1 } } }', 'model.bones 要列出骨头，例如 { { name = "hips", at = { 0, 0, 1 } } }'), 0)
 	end
 	local names, index, rest, places = {}, {}, {}, {}
 	for i, bone in ipairs(model.bones) do
 		local what = "model.bones[" .. i .. "]"
-		if type(bone) ~= "table" then error(what .. " has to be a table, not " .. shown(bone), 0) end
+		if type(bone) ~= "table" then error(say("%s has to be a table, not %s", "%s 要是一张表，不能是%s", what, shown(bone)), 0) end
 		names[i] = tostring(bone.name or i)
 		index[names[i]] = i
 		local at = three(bone.at, what .. ".at", { 0, 0, 0 })
@@ -639,9 +647,9 @@ local function describe(owner, model)
 	if not figure then error(problem, 0) end
 	for i, part in ipairs(model.parts or {}) do
 		local what = "model.parts[" .. i .. "]"
-		if type(part) ~= "table" then error(what .. " has to be a table, not " .. shown(part), 0) end
+		if type(part) ~= "table" then error(say("%s has to be a table, not %s", "%s 要是一张表，不能是%s", what, shown(part)), 0) end
 		local bone = part.bone == nil and 1 or type(part.bone) == "number" and part.bone or index[part.bone]
-		if not bone or not names[bone] then error(what .. ".bone: there is no bone " .. shown(part.bone), 0) end
+		if not bone or not names[bone] then error(say("%s.bone: there is no bone %s", "%s.bone：没有这根骨头：%s", what, shown(part.bone)), 0) end
 		local color = three(part.color, what .. ".color", { 1, 1, 1 })
 		local corners, count = numbers(1, "plugin.body", what .. ".corners", part.corners, 27, 0)
 		local weights, weighed = 0, 0
@@ -679,22 +687,23 @@ end
 -- Sounds -------------------------------------------------------------------------------------------------
 
 local kinds = {
-	number = function(v) return type(v) == "number" and v - v == 0, "a number" end,
-	size = function(v) return type(v) == "number" and v - v == 0 and v > 0, "a number above 0" end,
-	flag = function(v) return type(v) == "boolean", "true or false" end,
+	number = function(v) return type(v) == "number" and v - v == 0, say("a number", "数字") end,
+	size = function(v) return type(v) == "number" and v - v == 0 and v > 0, say("a number above 0", "大于 0 的数字") end,
+	flag = function(v) return type(v) == "boolean", say("true or false", "true 或 false") end,
 	place = function(v)
 		local fine = type(v) == "table" and #v == 3
 		for i = 1, 3 do fine = fine and type(v[i]) == "number" and v[i] - v[i] == 0 end
-		return fine, "three numbers, x y z"
+		return fine, say("three numbers, x y z", "三个数字 x y z")
 	end,
 	range = function(v)
+		local wanted = say("a number above 0 or two of them, the smaller one first", "一个大于 0 的数字，或者两个，小的在前")
 		if type(v) == "table" then
-			return #v == 2 and type(v[1]) == "number" and type(v[2]) == "number" and v[1] > 0 and v[2] >= v[1] and v[2] - v[2] == 0, "a number above 0 or two of them, the smaller one first"
+			return #v == 2 and type(v[1]) == "number" and type(v[2]) == "number" and v[1] > 0 and v[2] >= v[1] and v[2] - v[2] == 0, wanted
 		end
-		return type(v) == "number" and v - v == 0 and v > 0, "a number above 0 or two of them, the smaller one first"
+		return type(v) == "number" and v - v == 0 and v > 0, wanted
 	end,
-	object = function(v) return handles[v] ~= nil, "a body of plugin.body that has not been removed" end,
-	bone = function(v) return type(v) == "string" or type(v) == "number", "the name or the number of a bone" end,
+	object = function(v) return handles[v] ~= nil, say("a body of plugin.body that has not been removed", "plugin.body 做出的、还没有移除的身体") end,
+	bone = function(v) return type(v) == "string" or type(v) == "number", say("the name or the number of a bone", "骨头的名称或编号") end,
 }
 
 -- What is wrong with a table of options, or nil. A name that nobody knows is a mistake.
@@ -705,17 +714,17 @@ local function bad_option(options, known)
 			local names = {}
 			for each in pairs(known) do names[#names + 1] = each end
 			sort(names)
-			return "options." .. tostring(name) .. " means nothing here; there are " .. concat(names, ", ")
+			return say("options.%s means nothing here; there are %s", "这里没有 options.%s，有的是 %s", tostring(name), concat(names, ", "))
 		end
 		local fine, wanted = kinds[kind](value)
-		if not fine then return "options." .. name .. " has to be " .. wanted .. ", not " .. shown(value) end
+		if not fine then return say("options.%s has to be %s, not %s", "options.%s 要是%s，不能是%s", name, wanted, shown(value)) end
 	end
 end
 
 work["plugin.sound"] = function(instance, files)
 	local paths = {}
 	for i, path in ipairs(type(files) == "table" and files or { files }) do
-		if type(path) ~= "string" then return false, "files[" .. i .. "] has to be a path, not " .. shown(path) end
+		if type(path) ~= "string" then return false, say("files[%d] has to be a path, not %s", "files[%d] 要是路径，不能是%s", i, shown(path)) end
 		paths[i] = path_of(instance.folder, path)
 	end
 	return raw.sound(instance.owner, paths)
@@ -728,17 +737,17 @@ work["sound:play"] = function(instance, handle, options)
 	local problem = bad_option(options, how_to_play)
 	if problem then return false, problem end
 	local body, bone = options.body, options.bone
-	if (body == nil) ~= (bone == nil) then return false, "options.body and options.bone go together" end
-	if body and options.at then return false, "options has a place and a bone; a sound comes from one of them" end
+	if (body == nil) ~= (bone == nil) then return false, say("options.body and options.bone go together", "options.body 和 options.bone 要一起写") end
+	if body and options.at then return false, say("options has a place and a bone; a sound comes from one of them", "options 里既有位置又有骨头，声音只能从其中一处来") end
 	if body then
 		local index = type(bone) == "number" and body.names[bone] and bone or body.bones[bone]
-		if not index then return false, "options.bone: the body has no bone " .. shown(bone) end
+		if not index then return false, say("options.bone: the body has no bone %s", "options.bone：这个身体没有这根骨头：%s", shown(bone)) end
 		bone = index
 	end
 	local pitch, volume = options.pitch or 1, options.volume or 1
 	local low, high = pitch, pitch
 	if type(pitch) == "table" then low, high = pitch[1], pitch[2] end
-	if volume < 0 or volume > 10 then return false, "options.volume is " .. volume .. "; it goes from 0 to 10" end
+	if volume < 0 or volume > 10 then return false, say("options.volume is %s; it goes from 0 to 10", "options.volume 是 %s，只能是 0 到 10", volume) end
 	local at = options.at or {}
 	return raw.play(instance.owner, handle, at[1], at[2], at[3], body and handles[body], bone, volume, low, high, options.loop == true, options.near or 2, options.far or 80, options.seed)
 end
@@ -748,7 +757,7 @@ local while_it_plays = { volume = "number", pitch = "size" }
 work["voice:set"] = function(_, handle, options)
 	local problem = bad_option(options, while_it_plays)
 	if problem then return false, problem end
-	if options.volume and (options.volume < 0 or options.volume > 10) then return false, "options.volume is " .. options.volume .. "; it goes from 0 to 10" end
+	if options.volume and (options.volume < 0 or options.volume > 10) then return false, say("options.volume is %s; it goes from 0 to 10", "options.volume 是 %s，只能是 0 到 10", options.volume) end
 	return raw.change(handle, options.volume, options.pitch)
 end
 
@@ -764,12 +773,12 @@ work["plugin.effect"] = function(instance, path, options)
 	local values = {}
 	for name, value in pairs(options) do
 		local kind = of_an_effect[name] or "number"
-		if type(name) ~= "string" then return false, "options has a value without a name: " .. shown(value) end
+		if type(name) ~= "string" then return false, say("options has a value without a name: %s", "options 里有一个没有名称的值：%s", shown(value)) end
 		local right, wanted = kinds[kind](value)
-		if not right then return false, "options." .. name .. " has to be " .. wanted .. ", not " .. shown(value) end
+		if not right then return false, say("options.%s has to be %s, not %s", "options.%s 要是%s，不能是%s", name, wanted, shown(value)) end
 		if not of_an_effect[name] then values[name] = value end
 	end
-	if not options.at then return false, "options.at is missing: an effect needs a place, such as at = { 0, 0, 0 }" end
+	if not options.at then return false, say("options.at is missing: an effect needs a place, such as at = { 0, 0, 0 }", "少了 options.at：特效要有位置，例如 at = { 0, 0, 0 }") end
 	return raw.start_effect(instance.owner, path, options.at, options.up, options.way, options.seed, values)
 end
 
@@ -785,11 +794,11 @@ work["plugin.set_view"] = function(instance, view)
 	for name in pairs(list) do
 		local value = view[name]
 		if value ~= nil then
-			if type(value) ~= "number" or value - value ~= 0 then return false, "view." .. name .. " has to be a number, not " .. shown(value) end
+			if type(value) ~= "number" or value - value ~= 0 then return false, say("view.%s has to be a number, not %s", "view.%s 要是数字，不能是%s", name, shown(value)) end
 			list[name] = value
 		end
 	end
-	if list.fov <= 0 or list.fov >= 3.1 then return false, "view.fov is " .. list.fov .. "; it is an angle in radians, such as math.rad(50)" end
+	if list.fov <= 0 or list.fov >= 3.1 then return false, say("view.fov is %s; it is an angle in radians, such as math.rad(50)", "view.fov 是 %s；它是弧度，例如 math.rad(50)", list.fov) end
 	return raw.set_view(instance.owner, list.x, list.y, list.z, list.yaw, list.pitch, list.fov)
 end
 
@@ -834,7 +843,7 @@ function host.manifest(id, folder, owner)
 	local result
 	local ok, problem = call(function() result = env.dofile("plugin.lua") end)
 	if not ok then return nil, problem end
-	if type(result) ~= "table" then return nil, { text = "plugin.lua has to return a table, such as return { id = \"" .. id .. "\", version = \"1.0\" }", file = id .. "/plugin.lua" } end
+	if type(result) ~= "table" then return nil, { text = say('plugin.lua has to return a table, such as return { id = "%s", version = "1.0" }', 'plugin.lua 要返回一张表，例如 return { id = "%s", version = "1.0" }', id), file = id .. "/plugin.lua" } end
 	return result
 end
 
@@ -914,21 +923,21 @@ end
 local function write(value, seen, where)
 	local kind = type(value)
 	if kind == "number" then
-		if value ~= value or value - value ~= 0 then error(where .. " is not a finite number", 0) end
+		if value ~= value or value - value ~= 0 then error(say("%s is not a finite number", "%s 不是有限的数字", where), 0) end
 		return format("%.17g", value)
 	elseif kind == "string" then
 		return (gsub(format("%q", value), "\n", "n"))
 	elseif kind == "boolean" then
 		return tostring(value)
 	elseif kind ~= "table" then
-		error(where .. " is a " .. kind .. ", which cannot be saved", 0)
+		error(say("%s is a %s, which cannot be saved", "%s 是 %s，存不下来", where, kind), 0)
 	elseif seen[value] then
-		error(where .. " is a table that contains itself", 0)
+		error(say("%s is a table that contains itself", "%s 这张表里有它自己", where), 0)
 	end
 	seen[value] = true
 	local parts = {}
 	for key, item in pairs(value) do
-		if type(key) ~= "string" and type(key) ~= "number" then error(where .. " has a key that is a " .. type(key), 0) end
+		if type(key) ~= "string" and type(key) ~= "number" then error(say("%s has a key that is a %s", "%s 有一个键是 %s", where, type(key)), 0) end
 		parts[#parts + 1] = "[" .. write(key, seen, where) .. "]=" .. write(item, seen, where .. "." .. tostring(key))
 	end
 	seen[value] = nil

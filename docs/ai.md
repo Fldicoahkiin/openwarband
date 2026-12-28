@@ -33,6 +33,7 @@ wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds h
 | `--agent player`, `--agent test` | Lets an AI play with this [access](#access) |
 | `--agent-key file` | The file with the address and the token. It is `wse3\agent.json` in `%LOCALAPPDATA%`, `~/Library/Application Support` or `~/.local/state` if left out |
 | `--agent-files folder` | The folder for what the AI saves. It is `agent-files` beside the key if left out |
+| `--agent-language zh` | The tools and their answers in Chinese. They are in English if left out |
 | `--headless 60` | Without a window, as fast as it can, until no AI has called for 60 seconds |
 
 An AI client speaks the [Model Context Protocol](https://modelcontextprotocol.io) with `wse3-mcp`, a small program that passes everything on to the engine and finds it by the key file. In a client that is set up with JSON:

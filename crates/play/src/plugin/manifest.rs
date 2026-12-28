@@ -8,6 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
 };
+use wse3_words::say;
 
 /// Entries of a list in a manifest, and choices of a setting.
 const MOST_ENTRIES: usize = 1000;
@@ -175,6 +176,7 @@ pub struct Setting {
 impl Setting {
     /// The nearest value that the setting can have.
     pub fn fit(&self, value: Choice) -> Result<Choice, String> {
+        let key = &self.key;
         if !self.choices.is_empty() {
             return if self.choices.iter().any(|(choice, _)| *choice == value) {
                 Ok(value)
@@ -184,7 +186,8 @@ impl Setting {
                     .iter()
                     .map(|(c, _)| serde_json::to_string(c).unwrap_or_default())
                     .collect();
-                Err(format!("{} is one of {}", self.key, known.join(", ")))
+                let known = known.join(", ");
+                Err(say!("{key} is one of {known}", "{key} 是这些里的一个：{known}").to_string())
             };
         }
         match (&self.default, value) {
@@ -201,9 +204,11 @@ impl Setting {
             }
             (Choice::Flag(_), Choice::Flag(v)) => Ok(Choice::Flag(v)),
             (Choice::Text(_), Choice::Text(v)) => Ok(Choice::Text(v)),
-            (Choice::Number(_), _) => Err(format!("{} is a number", self.key)),
-            (Choice::Flag(_), _) => Err(format!("{} is true or false", self.key)),
-            (Choice::Text(_), _) => Err(format!("{} is a text", self.key)),
+            (Choice::Number(_), _) => Err(say!("{key} is a number", "{key} 是数字").to_string()),
+            (Choice::Flag(_), _) => {
+                Err(say!("{key} is true or false", "{key} 是 true 或 false").to_string())
+            }
+            (Choice::Text(_), _) => Err(say!("{key} is a text", "{key} 是文字").to_string()),
         }
     }
 }
@@ -230,9 +235,10 @@ pub struct Manifest {
 }
 
 fn names(table: &Table, key: &str, allowance: &Allowance) -> Result<Vec<String>, String> {
+    let wrong = || say!("{key} has to be a list of names", "{key} 要是一串名称").to_string();
     let name = |value: &Value| match value {
         Value::String(name) => allowance.text(name, key, LONGEST_NAME),
-        _ => Err(format!("{key} has to be a list of names")),
+        _ => Err(wrong()),
     };
     match table.raw_get::<Value>(key) {
         Ok(Value::Nil) => Ok(vec![]),
@@ -240,13 +246,22 @@ fn names(table: &Table, key: &str, allowance: &Allowance) -> Result<Vec<String>,
         Ok(Value::Table(list)) => {
             allowance.values(&list, key, MOST_ENTRIES)?.iter().map(name).collect()
         }
-        _ => Err(format!("{key} has to be a list of names")),
+        _ => Err(wrong()),
     }
 }
 
+fn too_many(list: &str) -> String {
+    say!("{list} has more than {MOST_ENTRIES} entries", "{list} 超过 {MOST_ENTRIES} 项").to_string()
+}
+
 fn wanted(text: &str, key: &str) -> Result<Wanted, String> {
-    Wanted::parse(text)
-        .ok_or_else(|| format!("{key}: {text:?} is not a condition such as \">=1.0 <2\""))
+    let wrong = || {
+        say!(
+            "{key}: {text:?} is not a condition such as \">=1.0 <2\"",
+            "{key}：{text:?} 不是条件，条件写成 \">=1.0 <2\" 这样"
+        )
+    };
+    Wanted::parse(text).ok_or_else(|| wrong().to_string())
 }
 
 impl Manifest {
@@ -267,14 +282,16 @@ impl Manifest {
             Ok(Value::Nil) => Ok(None),
             Ok(Value::String(v)) => allowance.text(&v, key, LONGEST_TEXT).map(Some),
             Ok(v @ (Value::Integer(_) | Value::Number(_))) => Ok(v.to_string().ok()),
-            _ => Err(format!("{key} has to be a text")),
+            _ => Err(say!("{key} has to be a text", "{key} 要是一段文字").to_string()),
         };
         if let Some(own) = text("id")?
             && own != id
         {
-            return Err(format!(
-                "id is {own:?}, but the folder is named {id:?}; use the same name"
-            ));
+            let why = say!(
+                "id is {own:?}, but the folder is named {id:?}; use the same name",
+                "id 是 {own:?}，文件夹却叫 {id:?}，两处要用同一个名称"
+            );
+            return Err(why.to_string());
         }
         let said = |key: &str| {
             let value = table.raw_get(key).unwrap_or(Value::Nil);
@@ -284,7 +301,11 @@ impl Manifest {
         manifest.description = said("description")?.unwrap_or_default();
         if let Some(version) = text("version")? {
             manifest.version = Some(Version::parse(&version).ok_or_else(|| {
-                format!("version {version:?} has to be numbers with dots, such as \"1.2\"")
+                let why = say!(
+                    "version {version:?} has to be numbers with dots, such as \"1.2\"",
+                    "version {version:?} 要是用点隔开的数字，例如 \"1.2\""
+                );
+                why.to_string()
             })?);
         }
         manifest.wse2 = text("wse2")?.map(|v| wanted(&v, "wse2")).transpose()?;
@@ -295,7 +316,9 @@ impl Manifest {
         manifest.after = names(table, "after", &allowance)?;
         if let Ok(Value::Table(requires)) = table.raw_get::<Value>("requires") {
             for pair in requires.pairs::<Value, LuaString>() {
-                let (key, value) = pair.map_err(|_| "requires has to list plugins".to_owned())?;
+                let (key, value) = pair.map_err(|_| {
+                    say!("requires has to list plugins", "requires 要列出插件").to_string()
+                })?;
                 allowance.take("requires", 1, 0)?;
                 let value = allowance.text(&value, "requires", LONGEST_NAME)?;
                 manifest.requires.push(match key {
@@ -306,7 +329,7 @@ impl Manifest {
                     _ => (value, Wanted::default()),
                 });
                 if manifest.requires.len() > MOST_ENTRIES {
-                    return Err(format!("requires has more than {MOST_ENTRIES} entries"));
+                    return Err(too_many("requires"));
                 }
             }
             manifest.requires.sort_by(|a, b| a.0.cmp(&b.0));
@@ -317,13 +340,18 @@ impl Manifest {
         if let Ok(Value::Table(settings)) = table.raw_get::<Value>("settings") {
             for pair in settings.pairs::<LuaString, Table>() {
                 let (key, about) = pair.map_err(|_| {
-                    "settings: each has a name and a table with a default".to_owned()
+                    let why = say!(
+                        "settings: each has a name and a table with a default",
+                        "settings：每一项有一个名称，和一张写着 default 的表"
+                    );
+                    why.to_string()
                 })?;
                 allowance.take("settings", 1, 0)?;
-                let key = allowance.text(&key, "the name of a setting", LONGEST_NAME)?;
+                let what = say!("the name of a setting", "设置的名称").to_string();
+                let key = allowance.text(&key, &what, LONGEST_NAME)?;
                 manifest.settings.push(setting(key, &about, &allowance)?);
                 if manifest.settings.len() > MOST_ENTRIES {
-                    return Err(format!("settings has more than {MOST_ENTRIES} entries"));
+                    return Err(too_many("settings"));
                 }
             }
             manifest
@@ -354,9 +382,14 @@ fn setting(key: String, about: &Table, allowance: &Allowance) -> Result<Setting,
         choices.push((choice, label.unwrap_or_default()));
     }
     let name = Said::read(value("name"), &of("name"), LONGEST_NAME, allowance)?;
-    let default = default
-        .or_else(|| choices.first().map(|(choice, _)| choice.clone()))
-        .ok_or_else(|| format!("settings.{key} needs a default: a number, a text or true/false"))?;
+    let default =
+        default.or_else(|| choices.first().map(|(choice, _)| choice.clone())).ok_or_else(|| {
+            let why = say!(
+                "settings.{key} needs a default: a number, a text or true/false",
+                "settings.{key} 要有 default：数字、文字，或者 true/false"
+            );
+            why.to_string()
+        })?;
     Ok(Setting {
         name: name.unwrap_or_else(|| Said::plain(&key)),
         order: number("order").unwrap_or(f64::MAX),
@@ -421,24 +454,37 @@ pub fn sort(
     for manifest in wished {
         let reason = if manifest.wse3.as_ref().is_some_and(|w| !w.allows(&place.engine)) {
             let wanted = manifest.wse3.as_ref().expect("just looked at");
-            Some(format!("it needs WSE3 {wanted}; this is {}", place.engine))
+            let engine = &place.engine;
+            Some(say!(
+                "it needs WSE3 {wanted}; this is {engine}",
+                "它要 WSE3 {wanted}，这里是 {engine}"
+            ))
         } else if manifest.wse2.is_some() && manifest.wse3.is_none() {
-            Some("it is made for WSE2; if it also works here, add wse3 = \">=0.1\"".to_owned())
+            Some(say!(
+                "it is made for WSE2; if it also works here, add wse3 = \">=0.1\"",
+                "它是给 WSE2 做的。如果在这里也能用，加上 wse3 = \">=0.1\""
+            ))
         } else if manifest.native {
-            Some("it brings a library of its own, which this engine cannot load".to_owned())
+            Some(say!(
+                "it brings a library of its own, which this engine cannot load",
+                "它带有自己的动态库，这个引擎不能加载"
+            ))
         } else if let Some(module) = &place.module
             && !manifest.modules.is_empty()
             && !manifest.modules.contains(module)
         {
-            Some(format!("it is only for {}", manifest.modules.join(", ")))
+            let modules = manifest.modules.join(", ");
+            Some(say!("it is only for {modules}", "它只给这些模组用：{modules}"))
         } else {
             let clash = |m: &&&Manifest| {
                 manifest.conflicts.contains(&m.id) || m.conflicts.contains(&manifest.id)
             };
-            kept.iter().find(clash).map(|m| format!("it does not go together with {}", m.id))
+            kept.iter().find(clash).map(|Manifest { id, .. }| {
+                say!("it does not go together with {id}", "它不能和 {id} 一起用")
+            })
         };
         match reason {
-            Some(reason) => _ = refused.insert(manifest.id.clone(), reason),
+            Some(reason) => _ = refused.insert(manifest.id.clone(), reason.to_string()),
             None => kept.push(manifest),
         }
     }
@@ -449,18 +495,27 @@ pub fn sort(
                 let reason = match kept.iter().find(|k| k.id == *id) {
                     Some(other) => {
                         let version = other.version.clone().unwrap_or(Version(vec![0]));
-                        (!wanted.allows(&version))
-                            .then(|| format!("it needs {id} {wanted}; version {version} is there"))
+                        (!wanted.allows(&version)).then(|| {
+                            say!(
+                                "it needs {id} {wanted}; version {version} is there",
+                                "它要 {id} {wanted}，装的是 {version} 版"
+                            )
+                        })
                     }
-                    None if !manifests.contains_key(id) => {
-                        Some(format!("it needs the plugin {id}, which is not installed"))
-                    }
-                    None if !order.wants(id) => {
-                        Some(format!("it needs the plugin {id}, which is switched off"))
-                    }
-                    None => Some(format!("it needs the plugin {id}, which cannot be loaded")),
+                    None if !manifests.contains_key(id) => Some(say!(
+                        "it needs the plugin {id}, which is not installed",
+                        "它要插件 {id}，还没有安装"
+                    )),
+                    None if !order.wants(id) => Some(say!(
+                        "it needs the plugin {id}, which is switched off",
+                        "它要插件 {id}，但那个插件关着"
+                    )),
+                    None => Some(say!(
+                        "it needs the plugin {id}, which cannot be loaded",
+                        "它要插件 {id}，但那个插件加载不了"
+                    )),
                 }?;
-                Some((m.id.clone(), reason))
+                Some((m.id.clone(), reason.to_string()))
             })
         });
         let Some((id, reason)) = missing else { break };
@@ -478,7 +533,8 @@ pub fn sort(
         };
         let Some(at) = kept.iter().position(|m| !waits(m)) else {
             let circle: Vec<&str> = kept.iter().map(|m| m.id.as_str()).collect();
-            let reason = format!("{} wait for each other", circle.join(", "));
+            let circle = circle.join(", ");
+            let reason = say!("{circle} wait for each other", "{circle} 互相等着对方").to_string();
             refused.extend(kept.iter().map(|m| (m.id.clone(), reason.clone())));
             break;
         };

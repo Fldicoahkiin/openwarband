@@ -28,6 +28,7 @@ use std::{
 use wse3_mcp::{About, Answer, Call, Gate};
 use wse3_play::{Host, Key, Line, Play, Problem, Settings, Ticks, View, World, signature};
 use wse3_version::VERSION;
+use wse3_words::{Language, Words, say};
 
 /// The longest that one call may let the game run, in seconds.
 pub const MOST_SECONDS: f64 = 30.0;
@@ -83,16 +84,15 @@ pub enum Next {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Failure {
     pub code: &'static str,
-    why: String,
-    /// What helps.
-    help: String,
+    /// Why, and what helps.
+    said: Box<[Words; 2]>,
     /// More about it.
     more: Map<String, Value>,
 }
 
 impl Failure {
-    fn new(code: &'static str, why: impl Into<String>, help: impl Into<String>) -> Self {
-        Self { code, why: why.into(), help: help.into(), more: Map::new() }
+    fn new(code: &'static str, why: Words, help: Words) -> Self {
+        Self { code, said: Box::new([why, help]), more: Map::new() }
     }
 
     fn with(mut self, name: &str, value: impl Into<Value>) -> Self {
@@ -121,6 +121,7 @@ trait Task {
 /// What the tools share.
 struct Desk {
     access: Access,
+    language: Language,
     place: String,
     things: Vec<Thing>,
     /// Things that a player has seen in this game.
@@ -171,6 +172,8 @@ pub struct Opening {
     pub key_file: PathBuf,
     /// The folder for what agents keep.
     pub files: PathBuf,
+    /// What the tools and their answers are written in.
+    pub language: Language,
 }
 
 fn object(value: Value) -> Map<String, Value> {
@@ -234,8 +237,11 @@ impl Character {
         let root = bone.map(|bone| bone.place.as_dvec3()).ok_or_else(|| {
             Failure::new(
                 "no_character",
-                "no plugin has made a body yet",
-                "look at the plugins and the events, and wait a little",
+                say!("no plugin has made a body yet", "还没有插件做出身体"),
+                say!(
+                    "look at the plugins and the events, and wait a little",
+                    "看看插件和事件，再等一会儿"
+                ),
             )
         })?;
         let below = world.scene.ground(root, 200.0).map(|ground| root.z - ground.height);
@@ -252,15 +258,16 @@ fn key(name: &str) -> Key {
 impl Agent {
     /// `place` is the name of the scene, and `things` is what stands in it.
     pub fn open(opening: &Opening, place: String, things: Vec<Thing>) -> Result<Self> {
-        let Opening { access, key_file, files } = opening;
+        let Opening { access, key_file, files, language } = opening;
         let about = About {
             name: "wse3".into(),
             version: VERSION.into(),
-            instructions: INSTRUCTIONS.into(),
-            tools: tools(*access),
+            instructions: INSTRUCTIONS.pick(*language).into(),
+            tools: tools(*access, *language),
         };
         let desk = Desk {
             access: *access,
+            language: *language,
             place,
             things,
             seen: BTreeSet::new(),
@@ -355,8 +362,9 @@ impl Agent {
         let mut waiting = self.busy.take().map(|(call, _)| call);
         // Those behind it get the same answer.
         while let Some(call) = waiting.or_else(|| self.gate.next(Duration::ZERO)) {
-            let why = "the player has taken the game back";
-            let failure = Failure::new("interrupted", why, "ask the player before you go on");
+            let why = say!("the player has taken the game back", "玩家把游戏收回去了");
+            let help = say!("ask the player before you go on", "先问过玩家再继续");
+            let failure = Failure::new("interrupted", why, help);
             self.answer(call, engine, Err(failure), None);
             waiting = None;
         }
@@ -369,11 +377,15 @@ impl Agent {
             play.input.let_go(play.clock().now());
         }
         let Some(tool) = TOOLS.iter().find(|tool| tool.path == call.tool) else {
-            let failure = Failure::new("unknown_tool", call.tool.clone(), "list the tools");
+            let name = &call.tool;
+            let why = say!("there is no tool named {name}", "没有叫 {name} 的工具");
+            let help = say!("list the tools", "列出全部工具看看");
+            let failure = Failure::new("unknown_tool", why, help);
             return self.answer(call, engine, Err(failure), None);
         };
         if let Err(why) = tool.check(&call.arguments) {
-            let failure = Failure::new("bad_argument", why, "change the arguments");
+            let failure =
+                Failure::new("bad_argument", why, say!("change the arguments", "改一下参数"));
             return self.answer(call, engine, Err(failure), None);
         }
         let arguments = &call.arguments;
@@ -387,7 +399,7 @@ impl Agent {
             })),
             "events" => Err(Ok(desk.events(arguments))),
             "values" => Err(desk.change_values(engine.play(), arguments)),
-            "call" => Err(call_function(engine.play(), arguments)),
+            "call" => Err(call_function(engine.play(), arguments, desk.language)),
             "recording" => desk.recording(engine, arguments),
             "go" => steer::Go::begin(desk, engine.play(), arguments).map_err(Err),
             "turn" => steer::Turn::begin(desk, engine.play(), arguments).map_err(Err),
@@ -416,9 +428,15 @@ impl Agent {
         picture: Option<Vec<u8>>,
     ) {
         let failed = done.is_err();
+        let language = self.desk.language;
         let mut data = done.unwrap_or_else(|failure| {
-            let Failure { code, why, help, more } = failure;
-            let mut map = object(json!({ "failed": code, "why": why, "try": help }));
+            let Failure { code, said, more } = failure;
+            let [why, help] = *said;
+            let mut map = object(json!({
+                "failed": code,
+                "why": why.pick(language),
+                "try": help.pick(language),
+            }));
             map.extend(more);
             map
         });
@@ -494,15 +512,22 @@ impl Press {
         for name in list(arguments, "keys").unwrap_or_default() {
             let key = Key::named(name).filter(|_| wse3_play::KEYS.contains(&name));
             keys.push(key.ok_or_else(|| {
-                let help = format!("the keys are {}", wse3_play::KEYS.join(", "));
-                Failure::new("unknown_key", format!("there is no key named {name}"), help)
+                let known = wse3_play::KEYS.join(", ");
+                let help = say!("the keys are {known}", "可以用的键：{known}");
+                let why = say!("there is no key named {name}", "没有叫 {name} 的键");
+                Failure::new("unknown_key", why, help)
             })?);
         }
         let mouse =
             ["mouse_right", "mouse_down"].map(|name| number(arguments, name).unwrap_or(0.0));
         if keys.is_empty() && mouse == [0.0; 2] {
-            let why = "there is nothing to press and nothing to move";
-            return Err(Failure::new("bad_argument", why, "give keys, mouse_right or mouse_down"));
+            let why =
+                say!("there is nothing to press and nothing to move", "没有要按的键，鼠标也不用动");
+            let help = say!(
+                "give keys, mouse_right or mouse_down",
+                "写上 keys、mouse_right 或 mouse_down"
+            );
+            return Err(Failure::new("bad_argument", why, help));
         }
         Ok(Box::new(Self {
             keys,
@@ -546,26 +571,30 @@ impl Task for Press {
 }
 
 /// Runs a function of the plugins, or lists them.
-fn call_function(play: &mut Play, arguments: &Map<String, Value>) -> Done {
+fn call_function(play: &mut Play, arguments: &Map<String, Value>, language: Language) -> Done {
     let Some(path) = words(arguments, "function") else {
         let list = callable().map(|function| {
-            let text = function.text.en;
-            let end = text.find(['.', ':']).unwrap_or(text.len());
+            let text = function.text.pick(language);
+            let end = text.find(['.', ':', '。', '：']).unwrap_or(text.len());
             (signature(function), text[..end].into())
         });
         return Ok(object(json!({ "functions": list.collect::<Map<String, Value>>() })));
     };
     let Some(function) = callable().find(|function| function.path == path) else {
-        let why = format!("{path} is no function that can be called from here");
-        return Err(Failure::new("unknown_function", why, "call it without `function` for a list"));
+        let why = say!(
+            "{path} is no function that can be called from here",
+            "{path} 不是能从这里调用的函数"
+        );
+        let help = say!("call it without `function` for a list", "不写 `function` 就会列出全部");
+        return Err(Failure::new("unknown_function", why, help));
     };
     let none = Map::new();
     let given = arguments.get("arguments").and_then(Value::as_object).unwrap_or(&none);
     match play.plugins.ask(function, given) {
         Ok(answer) => Ok(object(json!({ "answer": answer }))),
         Err(why) => {
-            let failure = Failure::new("bad_argument", why, "see `takes`");
-            Err(failure.with("takes", function.schema()["properties"].clone()))
+            let failure = Failure::new("bad_argument", why, say!("see `takes`", "看 `takes`"));
+            Err(failure.with("takes", function.schema(language)["properties"].clone()))
         }
     }
 }
@@ -578,20 +607,27 @@ impl Desk {
     ) -> Result<(Map<String, Value>, Vec<u8>), Failure> {
         let from = match (place(arguments, "from"), place(arguments, "toward")) {
             (None, None) => None,
-            _ if self.access != Access::Test => return Err(needs_test("a picture from elsewhere")),
+            _ if self.access != Access::Test => {
+                return Err(needs_test(say!("a picture from elsewhere", "从别处取的画面")));
+            }
             (Some(from), Some(toward)) if from.distance(toward) > 1e-3 => {
                 let way = (toward - from).normalize();
                 let (yaw, pitch) = ((-way.x).atan2(way.y), way.z.asin());
                 Some(View { place: from, yaw, pitch, fov: 60f64.to_radians() })
             }
             _ => {
-                let why = "from and toward go together and are two places";
-                return Err(Failure::new("bad_argument", why, "give both, or neither"));
+                let why = say!(
+                    "from and toward go together and are two places",
+                    "from 和 toward 要一起写，而且是两个不同的位置"
+                );
+                let help = say!("give both, or neither", "两个都写，或者都不写");
+                return Err(Failure::new("bad_argument", why, help));
             }
         };
         let width = number(arguments, "width").unwrap_or(640.0).clamp(64.0, 4096.0) as u32;
         let (png, size) = engine.picture(width, from).map_err(|error| {
-            Failure::new("no_picture", format!("{error:#}"), "look at the events of the plugins")
+            let help = say!("look at the events of the plugins", "看看插件的事件");
+            Failure::new("no_picture", Words::same(format!("{error:#}")), help)
         })?;
         Ok((object(json!({ "size": size })), png))
     }
@@ -614,9 +650,17 @@ impl Desk {
     }
 }
 
-fn needs_test(what: &str) -> Failure {
-    let why = format!("{what} is only for tests, and the player allows what a player can do");
-    Failure::new("not_allowed", why, "do without it, or ask the player for `--agent test`")
+fn needs_test(what: Words) -> Failure {
+    let why = say!(
+        "{what} is only for tests, and the player allows what a player can do",
+        "{what}只给测试用，而玩家只允许做玩家能做的事",
+        what = what
+    );
+    let help = say!(
+        "do without it, or ask the player for `--agent test`",
+        "不用它，或者请玩家用 `--agent test` 启动"
+    );
+    Failure::new("not_allowed", why, help)
 }
 
 #[cfg(test)]

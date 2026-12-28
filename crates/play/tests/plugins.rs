@@ -658,7 +658,7 @@ fn somebody_outside_gets_the_same_answers_as_a_plugin() {
     .unwrap();
     let mut ask = |path: &str, arguments: Value| {
         let function = FUNCTIONS.iter().find(|function| function.path == path).unwrap();
-        host.ask(function, arguments.as_object().unwrap())
+        host.ask(function, arguments.as_object().unwrap()).map_err(|why| why.en)
     };
     let ground = ask("plugin.scene.ground", json!({ "x": 0, "y": 0, "z": 3, "reach": 5 })).unwrap();
     assert_eq!((&ground["z"], &ground["material"]), (&json!(1.5), &json!("grass")));

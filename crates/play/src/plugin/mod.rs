@@ -14,7 +14,7 @@ mod watchdog;
 pub use functions::{ImageFiles, Line, Models, Skeleton, SoundFiles};
 pub use manifest::{Choice, Manifest, Place, Said, Setting, Version, Wanted};
 pub use problem::Problem;
-pub use reference::{Language, reference, signature, tool_reference};
+pub use reference::{reference, signature, tool_reference};
 pub use registry::{FUNCTIONS, Field, Function, Gives, HANDED, Handed, Kind, Text, VALUES};
 
 use crate::{
@@ -34,6 +34,7 @@ use std::{
     time::{Duration, Instant},
 };
 use watchdog::Watchdog;
+use wse3_words::{Language, Words, say};
 
 // Links LuaJIT.
 extern crate wse3_luajit as _;
@@ -69,7 +70,7 @@ impl Default for Options {
             folders: vec![],
             only: vec![],
             module: None,
-            language: Language::English,
+            language: Language::spoken(),
             settings: None,
             values: None,
             step_limit: Duration::from_millis(500),
@@ -386,7 +387,13 @@ impl Host {
             self.problems.push(Problem {
                 file: (!file.is_empty()).then(|| format!("{}/{file}", source.id)),
                 line: (line > 0).then_some(line),
-                note: Some("The effect from before is used until this is put right.".into()),
+                note: Some(
+                    say!(
+                        "The effect from before is used until this is put right.",
+                        "改好以前，继续用上一个好的特效。"
+                    )
+                    .to_string(),
+                ),
                 ..Problem::of(&source.id, what)
             });
         }
@@ -475,9 +482,10 @@ impl Host {
         for id in manifests.keys().filter(|id| !order.contains(id)) {
             let slot = self.slots.get_mut(id).expect("it has a manifest");
             let status = match refused.get(id) {
-                Some(reason) => {
-                    Status::Refused(Problem::of(id, format!("is not loaded: {reason}")))
-                }
+                Some(reason) => Status::Refused(Problem::of(
+                    id,
+                    say!("is not loaded: {reason}", "没有加载：{reason}"),
+                )),
                 None => Status::Off,
             };
             if slot.status != status {
@@ -532,7 +540,10 @@ impl Host {
             if let Some((other, _)) =
                 needs.iter().find(|(other, _)| failed.iter().any(|(id, _)| id == other))
             {
-                let why = format!("is not loaded: it needs the plugin {other}, which failed");
+                let why = say!(
+                    "is not loaded: it needs the plugin {other}, which failed",
+                    "没有加载：它要插件 {other}，而那个插件出错了"
+                );
                 failed.push((id.clone(), Problem::of(id, why)));
                 continue;
             }
@@ -608,7 +619,10 @@ impl Host {
     fn manifest(&mut self, id: &str, folder: &Path) -> Result<Manifest, Box<Problem>> {
         let good = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-';
         if id.is_empty() || !id.chars().all(good) {
-            let why = "is not loaded: the name of its folder may only have the letters a to z, digits, _ and -";
+            let why = say!(
+                "is not loaded: the name of its folder may only have the letters a to z, digits, _ and -",
+                "没有加载：文件夹的名称只能用小写字母 a 到 z、数字、_ 和 -"
+            );
             return Err(Problem::of(id, why).into());
         }
         if !folder.join("plugin.lua").is_file() {
@@ -630,7 +644,7 @@ impl Host {
                 Problem { file, ..Problem::of(id, what) }.into()
             }),
             Ok((_, Value::Table(problem))) => Err(Problem::read(id, &problem, limit).into()),
-            Ok(_) => Err(Problem::of(id, "plugin.lua failed").into()),
+            Ok(_) => Err(Problem::of(id, say!("plugin.lua failed", "plugin.lua 出错了")).into()),
             Err(error) => Err(Problem::outside(id, &error, limit).into()),
         }
     }
@@ -719,7 +733,6 @@ impl Host {
     /// Puts a problem on the list, and stops the plugin if it must not go on. `late` is how often it has
     /// taken too long, or 0 if this is about something else.
     fn judge(&mut self, id: &str, mut problem: Problem, late: u32) {
-        const AGAIN: &str = "It loads again when one of its files is saved.";
         // All plugins share the memory. One that has taken it all leaves nothing for the others.
         let full = problem.is_of_memory();
         let slot = self.slots.get_mut(id);
@@ -727,24 +740,32 @@ impl Host {
         if let Some(slot) = running
             && (late >= MOST_LATE || full || problem.errors >= MOST_ERRORS)
         {
-            problem.note = Some(match (late >= MOST_LATE, full) {
-                (true, _) => {
-                    format!(
-                        "The plugin is stopped, because this has happened {late} times. {AGAIN}"
-                    )
-                }
-                (_, true) => {
-                    format!("The plugin is stopped, so that the others have memory. {AGAIN}")
-                }
-                _ => {
-                    format!("The plugin is stopped after {MOST_ERRORS} errors in a row. {AGAIN}")
-                }
-            });
+            let why = match (late >= MOST_LATE, full) {
+                (true, _) => say!(
+                    "The plugin is stopped, because this has happened {late} times.",
+                    "已经第 {late} 次，这个插件停下了。"
+                ),
+                (_, true) => say!(
+                    "The plugin is stopped, so that the others have memory.",
+                    "这个插件停下了，把内存让给别的插件。"
+                ),
+                _ => say!(
+                    "The plugin is stopped after {MOST_ERRORS} errors in a row.",
+                    "连续出错 {MOST_ERRORS} 次，这个插件停下了。"
+                ),
+            };
+            let note = say!(
+                "{why} It loads again when one of its files is saved.",
+                "{why}保存它的任何一个文件，就会重新加载。",
+                why = why
+            );
+            problem.note = Some(note.to_string());
             slot.status = Status::Stopped(problem.clone());
             let instance = slot.instance.take();
             self.end(id, instance);
         } else if late > 0 {
-            problem.note = Some("The plugin goes on with the next step.".into());
+            let note = say!("The plugin goes on with the next step.", "插件从下一步接着运行。");
+            problem.note = Some(note.to_string());
         }
         self.crowded |= full;
         self.problems.push(problem);
@@ -912,7 +933,10 @@ impl Host {
         let setting = known
             .and_then(|manifest| manifest.settings.iter().find(|s| s.key == key))
             .cloned()
-            .ok_or_else(|| Error::Input(format!("{id} has no setting named {key}")))?;
+            .ok_or_else(|| {
+                let why = say!("{id} has no setting named {key}", "{id} 没有叫 {key} 的设置");
+                Error::Input(why.to_string())
+            })?;
         let value = setting.fit(value).map_err(Error::Input)?;
         self.settings.entry(id.to_owned()).or_default().insert(key.to_owned(), value.clone());
         let now = self.value_of(id, &setting);
@@ -930,18 +954,18 @@ impl Host {
     }
 
     /// Calls a function of the list for somebody who is no plugin. It has to be a
-    /// [question](Function::is_question), and `arguments` are checked as those of plugins are. The
-    /// error is a sentence.
+    /// [question](Function::is_question), and `arguments` are checked as those of plugins are.
     pub fn ask(
         &mut self,
         function: &Function,
         arguments: &serde_json::Map<String, serde_json::Value>,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<serde_json::Value, Words> {
         if !function.is_question() {
-            return Err(format!("{} is only for plugins", function.path));
+            let path = function.path;
+            return Err(say!("{path} is only for plugins", "{path} 只给插件用"));
         }
         function.check(arguments)?;
-        let values = schema::to_lua(&self.lua, function, arguments).map_err(|e| e.to_string())?;
+        let values = schema::to_lua(&self.lua, function, arguments).map_err(Words::same)?;
         let limit = self.options.step_limit;
         let (answer, _) = self.watchdog.watch(limit, || {
             self.prelude
@@ -949,9 +973,9 @@ impl Host {
                 .call::<(Value, Option<String>)>((function.path, values))
         });
         match answer {
-            Ok((value, None)) => schema::to_json(value),
-            Ok((_, Some(problem))) => Err(problem),
-            Err(error) => Err(error.to_string()),
+            Ok((value, None)) => schema::to_json(value).map_err(Words::same),
+            Ok((_, Some(problem))) => Err(Words::same(problem)),
+            Err(error) => Err(Words::same(error)),
         }
     }
 
@@ -982,7 +1006,10 @@ impl Host {
         let save = self.prelude.get::<mlua::Function>("save").map_err(lua_error)?;
         let (text, bad): (String, BTreeMap<String, String>) = save.call(()).map_err(lua_error)?;
         for (id, what) in bad {
-            self.problems.push(Problem::of(&id, format!("nothing of it is saved: {what}")));
+            self.problems.push(Problem::of(
+                &id,
+                say!("nothing of it is saved: {what}", "它的内容没有存下来：{what}"),
+            ));
         }
         Ok(text)
     }

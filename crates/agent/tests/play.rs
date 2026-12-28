@@ -8,7 +8,7 @@ use std::{
 };
 use wse3_agent::{Access, Agent, Engine, Next, Opening, Thing};
 use wse3_mcp::{client, key::Key};
-use wse3_play::{Host, Options, Play, STACK, Settings, Ticks, View, World};
+use wse3_play::{Host, Language, Options, Play, STACK, Settings, Ticks, View, World};
 
 /// A box from corner to corner.
 fn block(low: [f32; 3], high: [f32; 3]) -> Vec<Vec3> {
@@ -155,8 +155,12 @@ fn played_slowly(
         }
         let plugins = vec![examples, own];
         let mut engine = Bare { play: Bare::start(&plugins, None), plugins };
-        let opening =
-            Opening { access, key_file: folder.join("agent.json"), files: folder.join("files") };
+        let opening = Opening {
+            access,
+            key_file: folder.join("agent.json"),
+            files: folder.join("files"),
+            language: Language::English,
+        };
         let mut agent = Agent::open(&opening, "yard".into(), things()).unwrap();
         // The step in which plugins make their bodies.
         engine.play.frame(Ticks::STEP);

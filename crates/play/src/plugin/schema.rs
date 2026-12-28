@@ -4,6 +4,7 @@
 use super::registry::{Field, Function, Gives, Kind};
 use mlua::{Lua, Table, Value as LuaValue};
 use serde_json::{Map, Value, json};
+use wse3_words::{Language, Words, say};
 
 /// The schema of a value, or nothing if it cannot be written as JSON.
 fn schema(kind: Kind) -> Option<Value> {
@@ -26,29 +27,41 @@ fn schema(kind: Kind) -> Option<Value> {
 }
 
 /// What is wrong with a value, as the end of a sentence that begins with its name.
-fn wrong(kind: Kind, value: &Value) -> Option<String> {
+fn wrong(kind: Kind, value: &Value) -> Option<Words> {
     let words = |words: &[&str]| words.join(", ");
     let one_of = |list: &[&str], value: &Value| value.as_str().is_some_and(|v| list.contains(&v));
     let all = |f: &dyn Fn(&Value) -> bool| value.as_array().is_some_and(|list| list.iter().all(f));
     let (fine, wanted) = match kind {
-        Kind::Number => (value.is_number(), "a number".to_owned()),
-        Kind::Size => (value.as_f64().is_some_and(|v| v > 0.0), "a number above 0".to_owned()),
-        Kind::Flag => (value.is_boolean(), "true or false".to_owned()),
-        Kind::Text => (value.is_string(), "a text".to_owned()),
-        Kind::Table => (value.is_object(), "an object".to_owned()),
+        Kind::Number => (value.is_number(), say!("a number", "数字")),
+        Kind::Size => {
+            (value.as_f64().is_some_and(|v| v > 0.0), say!("a number above 0", "大于 0 的数字"))
+        }
+        Kind::Flag => (value.is_boolean(), say!("true or false", "true 或 false")),
+        Kind::Text => (value.is_string(), say!("a text", "一段文字")),
+        Kind::Table => (value.is_object(), say!("an object", "一个对象")),
         Kind::Place => {
             let three = value.as_array().is_some_and(|list| list.len() == 3);
-            (three && all(&Value::is_number), "a list of three numbers, x, y and z".to_owned())
+            (
+                three && all(&Value::is_number),
+                say!("a list of three numbers, x, y and z", "三个数字 x、y、z"),
+            )
         }
-        Kind::Texts => (all(&Value::is_string), "a list of texts".to_owned()),
-        Kind::OneOf(list) => (one_of(list, value), format!("one of {}", words(list))),
+        Kind::Texts => (all(&Value::is_string), say!("a list of texts", "一串文字")),
+        Kind::OneOf(list) => {
+            let known = words(list);
+            (one_of(list, value), say!("one of {known}", "这些里的一个：{known}"))
+        }
         Kind::SomeOf(list) => {
-            (all(&|value| one_of(list, value)), format!("a list with some of {}", words(list)))
+            let known = words(list);
+            let wanted = say!("a list with some of {known}", "一张表，里面是这些里的几个：{known}");
+            (all(&|value| one_of(list, value)), wanted)
         }
-        _ => return Some("cannot be passed as JSON".to_owned()),
+        _ => return Some(say!("cannot be passed as JSON", "不能用 JSON 传")),
     };
     let shown: String = value.to_string().chars().take(60).collect();
-    (!fine).then(|| format!("has to be {wanted}, and is {shown}"))
+    (!fine).then(|| {
+        say!("has to be {wanted}, and is {shown}", "要是{wanted}，现在是 {shown}", wanted = wanted)
+    })
 }
 
 impl Function {
@@ -70,12 +83,13 @@ impl Function {
     }
 
     /// JSON Schema of the arguments, by their names.
-    pub fn schema(&self) -> Value {
+    pub fn schema(&self, language: Language) -> Value {
         let mut properties = Map::new();
         for Field { name, kind, text, .. } in self.takes {
             let mut property = schema(*kind).unwrap_or_else(|| json!({}));
-            if !text.en.is_empty() {
-                property["description"] = text.en.into();
+            let text = text.pick(language);
+            if !text.is_empty() {
+                property["description"] = text.into();
             }
             properties.insert((*name).to_owned(), property);
         }
@@ -89,22 +103,26 @@ impl Function {
         })
     }
 
-    /// Whether these are arguments that it takes. The error is a sentence.
-    pub fn check(&self, arguments: &Map<String, Value>) -> Result<(), String> {
+    /// Whether these are arguments that it takes.
+    pub fn check(&self, arguments: &Map<String, Value>) -> Result<(), Words> {
+        let path = self.path;
         let known: Vec<&str> = self.takes.iter().map(|field| field.name).collect();
         if let Some(name) = arguments.keys().find(|name| !known.contains(&name.as_str())) {
-            return Err(match known.as_slice() {
-                [] => format!("{} takes no arguments, and got {name}", self.path),
-                _ => format!("{} takes {}, and not {name}", self.path, known.join(", ")),
-            });
+            let known = known.join(", ");
+            let why = if known.is_empty() {
+                say!("{path} takes no arguments, and got {name}", "{path} 没有参数，却收到 {name}")
+            } else {
+                say!("{path} takes {known}, and not {name}", "{path} 的参数是 {known}，没有 {name}")
+            };
+            return Err(why);
         }
         for Field { name, kind, optional, .. } in self.takes {
             match arguments.get(*name) {
                 None | Some(Value::Null) if *optional => {}
-                None => return Err(format!("{} needs {name}", self.path)),
+                None => return Err(say!("{path} needs {name}", "{path} 要有 {name}")),
                 Some(value) => {
                     if let Some(wrong) = wrong(*kind, value) {
-                        return Err(format!("{name} {wrong}"));
+                        return Err(say!("{name} {wrong}", "{name} {wrong}", wrong = wrong));
                     }
                 }
             }
@@ -149,7 +167,10 @@ pub fn to_json(value: LuaValue) -> Result<Value, String> {
             }
             Value::Object(map)
         }
-        other => return Err(format!("the answer is a {}", other.type_name())),
+        other => {
+            let kind = other.type_name();
+            return Err(say!("the answer is a {kind}", "得到的是 {kind}").to_string());
+        }
     })
 }
 
@@ -163,7 +184,7 @@ mod tests {
     }
 
     fn check(path: &str, arguments: Value) -> Result<(), String> {
-        named(path).check(arguments.as_object().unwrap())
+        named(path).check(arguments.as_object().unwrap()).map_err(|why| why.en)
     }
 
     #[test]
@@ -172,7 +193,7 @@ mod tests {
         assert!(questions.len() > 5, "{questions:?}");
         for function in questions {
             assert!(!function.changes, "{}", function.path);
-            let schema = function.schema();
+            let schema = function.schema(Language::English);
             for field in function.takes {
                 let property = &schema["properties"][field.name];
                 assert!(property["type"].is_string(), "{}: {}", function.path, field.name);

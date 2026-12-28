@@ -1,6 +1,7 @@
 //! Triangles that a script writes anew for every picture.
 
 use serde::Serialize;
+use wse3_words::say;
 
 /// How triangles go over what is behind them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -83,7 +84,12 @@ impl Drawing {
         let new = values.len() / Self::NUMBERS;
         let held: usize = self.batches.iter().map(|b| b.points.len()).sum();
         if held + new > MOST_POINTS {
-            return Err(format!("{} corners in all; {MOST_POINTS} are the most", held + new));
+            let all = held + new;
+            let why = say!(
+                "{all} corners in all; {MOST_POINTS} are the most",
+                "一共 {all} 个角，最多 {MOST_POINTS} 个"
+            );
+            return Err(why.to_string());
         }
         if new == 0 {
             return Ok(());

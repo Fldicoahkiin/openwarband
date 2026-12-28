@@ -206,17 +206,13 @@ impl<'a> Session<'a> {
         let plugins = self.play.plugins.plugins().filter(stopped);
         let names: Vec<String> = plugins.map(|plugin| plugin.id.to_owned()).collect();
         let (en, zh) = (names.join(", "), names.join("、"));
-        let language = match self.start.language {
-            wse3_play::Language::English => wse3_words::Language::English,
-            wse3_play::Language::Chinese => wse3_words::Language::Chinese,
-        };
         let names = Words { en, zh };
         let text = say!(
             "stopped: {names} · press F5 to start again",
             "已停下：{names} · 按 F5 重新启动",
             names = names
         );
-        (!names.en.is_empty()).then(|| text.pick(language).to_owned())
+        (!names.en.is_empty()).then(|| text.pick(self.start.language).to_owned())
     }
 
     /// Lets agents in. Whoever gets the file with the token can play.

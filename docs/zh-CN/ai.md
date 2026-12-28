@@ -33,6 +33,7 @@ wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds h
 | `--agent player`、`--agent test` | 让 AI 按这种[权限](#access)来玩 |
 | `--agent-key 文件` | 写着地址和口令的文件。不写时是 `wse3\agent.json`，放在 `%LOCALAPPDATA%`、`~/Library/Application Support` 或 `~/.local/state` 里 |
 | `--agent-files 文件夹` | AI 存东西的文件夹。不写时是口令文件旁边的 `agent-files` |
+| `--agent-language zh` | 工具的说明和回答用中文。不写时是英文 |
 | `--headless 60` | 不开窗口，能跑多快就跑多快，直到 60 秒没有 AI 来调用 |
 
 AI 客户端通过 `wse3-mcp` 使用 [MCP](https://modelcontextprotocol.io)。它是一个小程序，按口令文件找到引擎，把收到的都转过去。用 JSON 配置的客户端这样写：

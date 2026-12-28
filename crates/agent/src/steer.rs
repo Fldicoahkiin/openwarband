@@ -8,6 +8,7 @@ use glam::{DVec2, DVec3};
 use serde_json::{Map, Value, json};
 use std::f64::consts::{PI, TAU};
 use wse3_play::{Play, Route, Scene, View, Walker};
+use wse3_words::{Words, say};
 
 /// Radians that the view turns for one count of the mouse, unless it turns out to be another
 /// number. The camera of the engine has this one.
@@ -106,8 +107,12 @@ impl Turn {
             (None, None) => {
                 let angles = ["right", "up"].map(|name| number(arguments, name));
                 if angles == [None; 2] {
-                    let why = "turn needs right, up, at or thing";
-                    return Err(Failure::new("bad_argument", why, "give one of them"));
+                    let why = say!(
+                        "turn needs right, up, at or thing",
+                        "turn 要有 right、up、at 或 thing"
+                    );
+                    let help = say!("give one of them", "写上其中一个");
+                    return Err(Failure::new("bad_argument", why, help));
                 }
                 let [right, up] = angles.map(|angle| angle.unwrap_or(0.0).to_radians());
                 let mut view = play.plugins.world().view_of_step();
@@ -144,8 +149,12 @@ impl Task for Turn {
         let now = play.plugins.world().view_of_step().forward();
         let missing = done["off"].as_f64().unwrap_or(0.0);
         if missing > 5.0 && now.distance(self.start.forward()) < 1e-3 {
-            let why = "the mouse was moved and the view stayed as it was";
-            let help = "a plugin may hold the camera; let some time pass and try again";
+            let why =
+                say!("the mouse was moved and the view stayed as it was", "鼠标动了，视线没有变");
+            let help = say!(
+                "a plugin may hold the camera; let some time pass and try again",
+                "可能有插件占着镜头，过一会儿再试"
+            );
             return Going::Over(Err(Failure::new("view_fixed", why, help)));
         }
         Going::Over(Ok(done))
@@ -160,8 +169,12 @@ impl Desk {
             && number >= 0.0
             && (self.access == crate::Access::Test || self.seen.contains(&index));
         self.things.get(index).filter(|_| known).ok_or_else(|| {
-            let why = format!("there is no thing {number} that you have seen");
-            Failure::new("unknown_thing", why, "take a number that look has given")
+            let why = say!(
+                "there is no thing {number} that you have seen",
+                "你没有见过编号是 {number} 的东西"
+            );
+            let help = say!("take a number that look has given", "用 look 给出的编号");
+            Failure::new("unknown_thing", why, help)
         })
     }
 }
@@ -196,12 +209,24 @@ fn find_way(scene: &Scene, foot: DVec3, to: DVec3, near: f64) -> Result<Route, F
         let walls: Vec<&str> = none.walls.iter().map(|wall| scene.material(*wall)).collect();
         let left = round(none.nearest.distance(to));
         let what = match (none.given_up, walls.is_empty()) {
-            (true, _) => "no way was found before the search ended".to_owned(),
-            (false, true) => "there is no way on foot".to_owned(),
-            (false, false) => format!("there is no way on foot; {} stands there", walls.join(", ")),
+            (true, _) => {
+                say!("no way was found before the search ended", "搜索结束时还没有找到路")
+            }
+            (false, true) => say!("there is no way on foot", "走不过去"),
+            (false, false) => {
+                let walls = walls.join(", ");
+                say!("there is no way on foot; {walls} stands there", "走不过去，{walls} 挡在那里")
+            }
         };
-        let why = format!("{what}. The closest place that can be reached is {left} m away from it");
-        let help = "go to `nearest` or to another place, or give a larger `near`";
+        let why = say!(
+            "{what}. The closest place that can be reached is {left} m away from it",
+            "{what}。能走到的最近的地方离它 {left} 米",
+            what = what
+        );
+        let help = say!(
+            "go to `nearest` or to another place, or give a larger `near`",
+            "改去 `nearest` 或别处，或者把 `near` 写大一些"
+        );
         Failure::new("path_blocked", why, help).with("nearest", told(none.nearest))
     })
 }
@@ -273,9 +298,12 @@ impl Go {
                     None => open_place(scene, foot, &floors(scene, x, y, foot.z), near),
                 };
                 let to = to.ok_or_else(|| {
-                    let help =
-                        "take a place inside of the scene, and leave z out if you do not know it";
-                    Failure::new("no_ground", "there is no ground at this place", help)
+                    let help = say!(
+                        "take a place inside of the scene, and leave z out if you do not know it",
+                        "选场景里面的位置，不知道 z 就不写"
+                    );
+                    let why = say!("there is no ground at this place", "这个位置没有地面");
+                    Failure::new("no_ground", why, help)
                 })?;
                 (to, find_way(scene, foot, to, near)?, None)
             }
@@ -294,15 +322,18 @@ impl Go {
                 }
                 let (to, route) = found.ok_or_else(|| {
                     last.unwrap_or_else(|| {
-                        let why = "there is no ground around this thing";
-                        Failure::new("path_blocked", why, "go to a place instead")
+                        let why =
+                            say!("there is no ground around this thing", "这个东西周围没有地面");
+                        let help = say!("go to a place instead", "改为走到某个位置");
+                        Failure::new("path_blocked", why, help)
                     })
                 })?;
                 (to, route, Some(thing.middle()))
             }
             _ => {
-                let why = "go needs either x and y, or thing";
-                return Err(Failure::new("bad_argument", why, "give one of them"));
+                let why = say!("go needs either x and y, or thing", "go 要有 x 和 y，或者 thing");
+                let help = say!("give one of them", "写上其中一种");
+                return Err(Failure::new("bad_argument", why, help));
             }
         };
         let first = play.clock().steps();
@@ -346,8 +377,8 @@ impl Go {
         play: &mut Play,
         foot: DVec3,
         code: &'static str,
-        why: &str,
-        help: &str,
+        why: Words,
+        help: Words,
     ) -> Going {
         play.input.release(key("w"), play.clock().now());
         let mut failure = Failure::new(code, why, help);
@@ -427,8 +458,14 @@ impl Task for Go {
                 play,
                 foot,
                 "view_fixed",
-                "the mouse was moved and the view did not turn towards the way",
-                "a plugin may hold the camera; look at the plugins and the events",
+                say!(
+                    "the mouse was moved and the view did not turn towards the way",
+                    "鼠标动了，视线没有转向要走的方向"
+                ),
+                say!(
+                    "a plugin may hold the camera; look at the plugins and the events",
+                    "可能有插件占着镜头，看看插件和事件"
+                ),
             );
         }
         if (stuck || side > 1.5) && on_the_ground {
@@ -437,8 +474,11 @@ impl Task for Go {
                     play,
                     foot,
                     "does_not_move",
-                    "w is held and the character stays where it is",
-                    "a plugin may take other keys; try them with press",
+                    say!("w is held and the character stays where it is", "按着 w，角色没有动"),
+                    say!(
+                        "a plugin may take other keys; try them with press",
+                        "插件可能用别的键，用 press 试试"
+                    ),
                 );
             }
             self.again += 1;
@@ -456,8 +496,14 @@ impl Task for Go {
                         play,
                         foot,
                         "stuck",
-                        "the character does not get on, whatever way it takes",
-                        "look at what is around, press keys, or go somewhere else first",
+                        say!(
+                            "the character does not get on, whatever way it takes",
+                            "换了几条路，角色还是过不去"
+                        ),
+                        say!(
+                            "look at what is around, press keys, or go somewhere else first",
+                            "看看周围，按键试试，或者先去别处"
+                        ),
                     );
                 }
                 Err(failure) => {
@@ -471,8 +517,8 @@ impl Task for Go {
                 play,
                 foot,
                 "not_there_yet",
-                "the time was over before it got there",
-                "call go again with the same place",
+                say!("the time was over before it got there", "时间到了，还没有走到"),
+                say!("call go again with the same place", "用同一个位置再调用一次 go"),
             );
         }
 

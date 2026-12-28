@@ -7,5 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# The help of programs with a command line.
+clap = ["dep:clap"]
+
 [dependencies]
+clap = { version = "4.5", optional = true }
 sys-locale = "0.3"

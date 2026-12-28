@@ -7,6 +7,7 @@ use glam::DVec3;
 use serde_json::{Map, Value, json};
 use wse3_play::{Play, Scene, View, World};
 use wse3_version::VERSION;
+use wse3_words::say;
 
 /// Something that stands in the scene, with the corners of the box around it.
 #[derive(Clone, Debug, PartialEq)]
@@ -136,7 +137,7 @@ impl Desk {
         }
         if wants("entries") {
             if self.access != Access::Test {
-                return Err(needs_test("the list of entries"));
+                return Err(needs_test(say!("the list of entries", "入口点的清单")));
             }
             let entries = world.entries.iter();
             let entries =

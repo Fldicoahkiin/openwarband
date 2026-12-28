@@ -1,7 +1,7 @@
 //! Runs plugins: in a window, or without one for tests and pictures.
 
 use anyhow::{Context, Result, bail, ensure};
-use clap::{Parser, ValueEnum};
+use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
 use std::{path::PathBuf, time::Duration};
 use wse3_agent::{Access, Agent, Next, Opening};
 use wse3_play::{Language, Recording, Ticks};
@@ -14,6 +14,7 @@ use wse3_window::{
     sound::Listening,
     window,
 };
+use wse3_words::arguments;
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Graphics {
@@ -25,6 +26,15 @@ enum Graphics {
 enum Speech {
     En,
     Zh,
+}
+
+impl From<Speech> for Language {
+    fn from(speech: Speech) -> Self {
+        match speech {
+            Speech::En => Self::English,
+            Speech::Zh => Self::Chinese,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -45,10 +55,13 @@ struct Arguments {
     /// A folder that holds plugins, each in a folder of its own, or the folder of one plugin.
     #[arg(required_unless_present = "scene")]
     plugins: Vec<PathBuf>,
+    /// What draws.
     #[arg(long, default_value = "vulkan")]
     api: Graphics,
-    #[arg(long, default_value = "en")]
-    language: Speech,
+    /// The language of plugins and of all messages. That of the system if left out.
+    #[arg(long)]
+    language: Option<Speech>,
+    /// The size of the picture in pixels, as WIDTHxHEIGHT.
     #[arg(long, default_value = "1280x720", value_parser = size)]
     size: [u32; 2],
     /// Pictures a second. As many as the screen shows if left out, or 60 without a window.
@@ -63,6 +76,7 @@ struct Arguments {
     /// The folder of the game, with `CommonRes`, `Textures` and `Modules`.
     #[arg(long, env = "WSE3_GAME")]
     game: Option<PathBuf>,
+    /// The module that the scene is from.
     #[arg(long, default_value = "Native")]
     module: String,
     /// A folder with the heights of the grounds, see `docs/places.md`. They are flat without it.
@@ -121,6 +135,9 @@ struct Arguments {
     /// The folder into which the agent can write recordings and values. Beside the key if left out.
     #[arg(long, value_name = "FOLDER", requires = "agent")]
     agent_files: Option<PathBuf>,
+    /// The language of the tools for the agent, and of their answers.
+    #[arg(long, value_name = "LANGUAGE", requires = "agent", default_value = "en")]
+    agent_language: Speech,
     /// Without a window: a picture at each of these moments, in seconds.
     #[arg(long, value_delimiter = ',', requires = "headless")]
     at: Vec<f64>,
@@ -128,6 +145,52 @@ struct Arguments {
     #[arg(long, default_value = ".")]
     out: PathBuf,
 }
+
+const ABOUT: &str =
+    "运行一个文件夹里的插件。点一下窗口，鼠标就归游戏。按 Esc 收回鼠标，再按一次关闭窗口。";
+
+/// What the arguments do, in Chinese.
+const CHINESE: &[(&str, &str)] = &[
+    ("plugins", "放着插件的文件夹，每个插件各占一个文件夹；也可以直接写某个插件的文件夹"),
+    ("api", "用什么画图"),
+    ("language", "插件和全部消息用的语言，不写就跟随系统"),
+    ("size", "画面的宽和高，单位是像素，写成 宽x高"),
+    ("rate", "每秒多少张画面。不写时和屏幕一致，没有窗口时是 60"),
+    ("settings", "保存插件设置的文件"),
+    ("scene", "搭起游戏里的一个场景，例如 `scn_village_1`"),
+    (
+        "game",
+        "游戏的文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。也可以写在环境变量 WSE3_GAME 里",
+    ),
+    ("module", "场景属于哪个模组"),
+    (
+        "grounds",
+        "放着地面高度的文件夹，见 `docs/zh-CN/places.md`。没有它，地面是平的。也可以写在环境变量 WSE3_GROUNDS 里",
+    ),
+    ("hour", "场景里是几点"),
+    ("grass", "场景里长多少草，和游戏里相比"),
+    ("solid", "不显示场景本身，只用纯色显示会挡住人的东西"),
+    ("eye", "从这个位置 X,Y,Z 取画面，不管插件想从哪里看"),
+    ("toward", "从 --eye 往哪个方向看，写成 X,Y,Z"),
+    ("fov", "从 --eye 看时的垂直视角，单位是度"),
+    ("picture", "不开窗口，把开头画 16 遍，最后一张存成这个文件"),
+    ("replay", "重放一份录制，不听键盘的"),
+    ("record", "结束时把全部输入写进这个文件"),
+    ("close_after", "这么多秒以后关闭窗口"),
+    ("mute", "不出声。没有窗口时本来就没有声音"),
+    ("tape", "没有窗口时，把会听到的声音写成 WAV 文件"),
+    ("validate", "让显卡驱动检查每一次调用，并写出它发现的问题。需要验证层或调试层"),
+    ("headless", "不开窗口，尽快跑完这么多秒。和 --agent 一起用时，跑到这么久没有 AI 调用为止"),
+    (
+        "agent",
+        "让这台机器上的 AI 通过 MCP 来玩：player 只有玩家看得到、做得到的，test 是全部，给测试用。见 `docs/zh-CN/ai.md`",
+    ),
+    ("agent_key", "告诉 AI 地址和口令的文件，只有你能读"),
+    ("agent_files", "AI 可以把录制和数值写进这个文件夹。不写就放在口令旁边"),
+    ("agent_language", "给 AI 的工具说明和回答用哪种语言"),
+    ("at", "没有窗口时，在这些时刻各取一张画面，单位是秒，用逗号隔开"),
+    ("out", "画面存到哪里"),
+];
 
 fn triple(text: &str) -> Result<[f32; 3], String> {
     let numbers: Option<Vec<f32>> = text.split(',').map(|n| n.trim().parse().ok()).collect();
@@ -169,11 +232,18 @@ fn opening(arguments: &Arguments) -> Result<Option<Opening>> {
         Allowed::Player => Access::Player,
         Allowed::Test => Access::Test,
     };
-    Ok(Some(Opening { access, key_file, files }))
+    let language = arguments.agent_language.into();
+    Ok(Some(Opening { access, key_file, files, language }))
 }
 
 fn main() -> Result<()> {
-    let arguments = Arguments::parse();
+    let language = arguments::language(std::env::args_os());
+    language.speak();
+    let command = match language {
+        Language::English => Arguments::command(),
+        Language::Chinese => arguments::in_chinese(Arguments::command(), ABOUT, CHINESE),
+    };
+    let arguments = Arguments::from_arg_matches(&command.get_matches())?;
     let agent = opening(&arguments)?;
     let (plugins, only) = folders(&arguments.plugins)?;
     println!("WSE3 {VERSION}");
@@ -194,10 +264,7 @@ fn main() -> Result<()> {
     let setup = Setup {
         plugins,
         only,
-        language: match arguments.language {
-            Speech::En => Language::English,
-            Speech::Zh => Language::Chinese,
-        },
+        language: arguments.language.map_or(language, Language::from),
         settings: arguments.settings,
         visit: arguments.scene.zip(arguments.game).map(|(scene, game)| Visit {
             game,
@@ -309,4 +376,13 @@ fn headless(
     }
     session.drawer.report();
     session.finish()
+}
+
+#[test]
+fn every_argument_is_explained_in_both_languages() {
+    let command = Arguments::command();
+    assert_eq!(arguments::untranslated(&command, CHINESE), [""; 0]);
+    let silent = command.get_arguments().find(|argument| argument.get_help().is_none());
+    assert_eq!(silent.map(|argument| argument.get_id().as_str()), None);
+    arguments::in_chinese(command, ABOUT, CHINESE).debug_assert();
 }

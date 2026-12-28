@@ -6,6 +6,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+use wse3_words::{Words, say};
 
 /// Files of one kind that may be there.
 const MOST: usize = 1000;
@@ -35,8 +36,11 @@ impl Shelf {
         if !fine || is_device(name) {
             return Err(Failure::new(
                 "bad_name",
-                "this name cannot be used for a file",
-                "use up to 64 letters a to z, digits, _ and -",
+                say!("this name cannot be used for a file", "这个名称不能用作文件名"),
+                say!(
+                    "use up to 64 letters a to z, digits, _ and -",
+                    "最多 64 个小写字母 a 到 z、数字、_ 和 -"
+                ),
             ));
         }
         Ok(self.folder.join(format!("{name}.json")))
@@ -58,16 +62,18 @@ impl Shelf {
         let failed = |error: std::io::Error| match error.kind() {
             std::io::ErrorKind::AlreadyExists => Failure::new(
                 "name_taken",
-                format!("there is something named {name} already"),
-                "take another name",
+                say!("there is something named {name} already", "已经有叫 {name} 的了"),
+                say!("take another name", "换一个名称"),
             ),
-            _ => Failure::new("not_written", error.to_string(), "tell the player"),
+            _ => {
+                Failure::new("not_written", Words::same(error), say!("tell the player", "告诉玩家"))
+            }
         };
         if self.names().len() >= MOST {
             return Err(Failure::new(
                 "too_many_files",
-                format!("{MOST} are kept already"),
-                "ask the player to clear the folder",
+                say!("{MOST} are kept already", "已经存了 {MOST} 份"),
+                say!("ask the player to clear the folder", "请玩家清理那个文件夹"),
             ));
         }
         std::fs::create_dir_all(&self.folder).map_err(failed)?;
@@ -79,9 +85,13 @@ impl Shelf {
         let path = self.path(name)?;
         std::fs::read_to_string(path).map_err(|_| {
             let names = self.names();
-            let known = if names.is_empty() { "nothing".to_owned() } else { names.join(", ") };
-            let why = format!("there is nothing named {name}");
-            Failure::new("unknown_name", why, format!("kept so far: {known}"))
+            let known = match names.is_empty() {
+                true => say!("nothing", "什么也没有"),
+                false => Words::same(names.join(", ")),
+            };
+            let why = say!("there is nothing named {name}", "没有叫 {name} 的");
+            let help = say!("kept so far: {known}", "存下的有：{known}", known = known);
+            Failure::new("unknown_name", why, help)
         })
     }
 }

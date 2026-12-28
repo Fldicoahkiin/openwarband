@@ -30,6 +30,9 @@
 //! assert_eq!(told.zh, "第 3 行：many 不是数字");
 //! ```
 
+#[cfg(feature = "clap")]
+pub mod arguments;
+
 use std::{
     error::Error,
     fmt,

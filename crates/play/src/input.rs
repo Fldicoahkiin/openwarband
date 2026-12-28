@@ -6,6 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     path::Path,
 };
+use wse3_words::{Words, say};
 
 /// A key, a button, or something that moves, by its name in [`KEYS`] or [`MOVING`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -308,36 +309,60 @@ impl Recording {
     pub fn parse(text: &str) -> Result<Self, String> {
         let file: RecordingFile = serde_json::from_str(text).map_err(|e| e.to_string())?;
         if file.version != 1 {
-            return Err(format!("version {} of a recording; this program reads 1", file.version));
+            let version = file.version;
+            let why = say!(
+                "version {version} of a recording; this program reads 1",
+                "这份录制是版本 {version}，这个程序读版本 1"
+            );
+            return Err(why.to_string());
         }
         let mut events = vec![];
         for (i, line) in file.events.iter().enumerate() {
-            let wrong = |what: &str| format!("event {}: {what}", i + 1);
-            let key = Key::named(&line.key)
-                .ok_or_else(|| wrong(&format!("there is no key named {}", line.key)))?;
+            let number = i + 1;
+            let wrong = |what: Words| {
+                say!("event {number}: {what}", "第 {number} 个事件：{what}", what = what)
+                    .to_string()
+            };
+            let name = &line.key;
+            let key = Key::named(name)
+                .ok_or_else(|| wrong(say!("there is no key named {name}", "没有叫 {name} 的键")))?;
             let change = match (line.down, line.by) {
                 (Some(true), None) => Change::Down,
                 (Some(false), None) if line.lost => Change::Lost,
                 (Some(false), None) => Change::Up,
                 (None, Some(by)) => Change::Move(by),
-                _ => return Err(wrong("it needs either \"down\" or \"move\"")),
+                _ => {
+                    return Err(wrong(say!(
+                        "it needs either \"down\" or \"move\"",
+                        "\"down\" 和 \"move\" 要写其中一个"
+                    )));
+                }
             };
             let step = Ticks::STEP.seconds();
             if line.step == 0 || line.step > 1 << 40 || !(0.0..step).contains(&line.at) {
-                return Err(wrong("\"step\" counts from 1 and \"at\" is from 0 to 1/60"));
+                return Err(wrong(say!(
+                    "\"step\" counts from 1 and \"at\" is from 0 to 1/60",
+                    "\"step\" 从 1 数起，\"at\" 在 0 到 1/60 之间"
+                )));
             }
             let time = Ticks(Ticks::of_step(line.step).0 + Ticks::from_seconds(line.at).0);
             events.push(Event { time, key, change });
         }
         events.sort_by_key(|e| e.time);
         if !file.changed.is_sorted_by_key(|changed| changed.step) {
-            return Err("\"changed\" has to be in the order of the steps".to_owned());
+            let why = say!(
+                "\"changed\" has to be in the order of the steps",
+                "\"changed\" 要按步的先后排列"
+            );
+            return Err(why.to_string());
         }
         let digits = file.results.as_bytes().chunks(16).map(|sixteen| {
             let text = std::str::from_utf8(sixteen).ok().filter(|text| text.len() == 16)?;
             u64::from_str_radix(text, 16).ok()
         });
-        let results = digits.collect::<Option<_>>().ok_or("\"results\" is damaged")?;
+        let results = digits
+            .collect::<Option<_>>()
+            .ok_or_else(|| say!("\"results\" is damaged", "\"results\" 损坏了").to_string())?;
         let frames = file.frames.into_iter().map(Ticks::from_seconds).collect();
         let (settings, changed) = (file.settings, file.changed);
         Ok(Self { engine: file.engine, events, frames, settings, changed, results })

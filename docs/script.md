@@ -390,7 +390,7 @@ settings = {
 <a id="mistakes"></a>
 ## Mistakes
 
-A mistake stops neither the engine nor other plugins. The message names the file and the line and says what usually helps:
+A mistake stops neither the engine nor other plugins. The message names the file and the line and says what usually helps. It is in the language of the program; only what LuaJIT itself says is always in English:
 
 ```text
 hero/main.lua:42: body:pose: number 17 of values is NaN (bone 2 "head", turn w)
@@ -436,7 +436,8 @@ A click gives the mouse to the game, Escape gives it back, and Escape once more 
 | `--picture village.png` | Draws one picture without a window. From the same eye it is the one that `wse3 place` draws, to the last pixel |
 | `--validate` | The graphics driver checks every call |
 | `--version` | Says which version this is, and from which commit it was built. It is also the first line of every run. Name it when you report a problem |
-| `--api d3d11`, `--size 1920x1080`, `--language zh`, `--settings file` | |
+| `--language zh` | The language of plugins, of all messages and of `--help`. Without it, that of the system |
+| `--api d3d11`, `--size 1920x1080`, `--settings file` | |
 
 `--agent` lets an AI play, see [AI interface](ai.md#connect).
 

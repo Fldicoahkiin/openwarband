@@ -10,6 +10,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
 };
+use wse3_words::say;
 
 /// Sounds of which one is picked each time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -141,7 +142,11 @@ impl Sounds {
         playing: &Playing,
     ) -> Result<(), String> {
         if self.voices.len() >= MOST_VOICES {
-            return Err(format!("{MOST_VOICES} sounds play already; stop those with loop = true"));
+            let why = say!(
+                "{MOST_VOICES} sounds play already; stop those with loop = true",
+                "已经有 {MOST_VOICES} 个声音在响，请停掉 loop = true 的那些"
+            );
+            return Err(why.to_string());
         }
         let Playing { whence, volume, looped, near, far, .. } = *playing;
         let left = (!looped).then_some(seconds);

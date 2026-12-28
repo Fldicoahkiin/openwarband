@@ -10,6 +10,7 @@ use crate::{
 use glam::{Affine3A, DVec3, Vec3};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use wse3_effects::{EffectId, Eye, Start};
+use wse3_words::say;
 
 /// One loading of a plugin. Everything it made goes when it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -251,7 +252,9 @@ impl World {
         values: &[(String, f32)],
         seed: Option<f64>,
     ) -> Result<EffectId, String> {
-        let effect = self.effects.known(owner, path).ok_or("the file of this effect is gone")?;
+        let effect = self.effects.known(owner, path).ok_or_else(|| {
+            say!("the file of this effect is gone", "这个特效的文件已经不在了").to_string()
+        })?;
         let mut takes: Vec<f32> = effect.takes.iter().map(|take| take.start).collect();
         for (name, value) in values {
             takes[effect.take(name)?] = *value;
@@ -357,7 +360,8 @@ impl World {
         seconds: impl FnOnce(&std::path::Path) -> Result<f64, String>,
     ) -> Result<VoiceId, String> {
         let picked = self.sounds.pick(id, playing, self.phase == Phase::Frame);
-        let picked = picked.ok_or("this sound has been removed")?;
+        let picked = picked
+            .ok_or_else(|| say!("this sound has been removed", "这个声音已经移除").to_string())?;
         let seconds = seconds(&picked.0)?;
         let voice = VoiceId(self.id());
         self.sounds.start(voice, owner, picked, seconds, playing)?;
