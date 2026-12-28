@@ -17,7 +17,7 @@
 - [How long it takes](#time)
 - [Why it is like this](#decisions)
 - [Libraries and licences](#libraries)
-- [What is missing](#missing)
+- [What is still being built](#missing)
 
 <a id="use"></a>
 ## Read a model and pose it
@@ -319,11 +319,10 @@ Only for tests: mmd-anim (MIT), tobj (MIT), and with the feature `official` drac
 ufbx is the only one of the default libraries that is not Rust.
 
 <a id="missing"></a>
-## What is missing
+## What is still being built
 
-- Physics. Bodies and joints are read, and nothing moves them.
-- Fitting a motion to a skeleton with other proportions or another pose at rest.
-- Soft bodies of PMX 2.1, lights and cameras of glTF and FBX, and everything else that a reader lists.
-- Vertices in SMD files that move the face (`vertexanimation`).
-
-These parts have been compared only with files that another program or a test wrote, for want of a real one: PMX 2.1, spherical skinning (SDEF and QDEF), grants without the source's own grant, VMD files with a camera, with light or with IK switches, turned textures in glTF, morphs, text files and images inside of FBX, and SMD and OBJ as a whole. What unpacking an ETC1S image takes was measured with one real image, not with the worst that one could make. The library is tested on Windows. It builds on macOS, and has not been tried on Linux.
+- [ ] Hair and skirts swing. Bodies and joints are read already, and wait for the physics that moves them.
+- [ ] A motion fits a skeleton with other proportions or another pose at rest.
+- [ ] Soft bodies of PMX 2.1, lights and cameras of glTF and FBX, and everything else that a reader lists.
+- [ ] Vertices in SMD files that move the face (`vertexanimation`).
+- [ ] A real file for each part of a format. For want of one, these have been compared only with files that another program or a test wrote: PMX 2.1, spherical skinning (SDEF and QDEF), grants without the source's own grant, VMD files with a camera, with light or with IK switches, turned textures in glTF, morphs, text files and images inside of FBX, and SMD and OBJ as a whole. What unpacking an ETC1S image takes was measured with one real image, not with the worst that one could make.

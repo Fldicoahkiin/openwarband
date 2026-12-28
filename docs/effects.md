@@ -16,7 +16,7 @@ An effect is a text file. It lists what happens when something hits the ground, 
 - [Why it is built this way](#decisions)
 - [How it is checked](#checks)
 - [What it costs](#cost)
-- [Limits today](#limits)
+- [What is still being built](#limits)
 
 <a id="file"></a>
 ## A file
@@ -69,7 +69,7 @@ A name that nobody knows, a number beyond its limits or a missing file is a mist
 |---|---|---|
 | `radius` | Metres to the end of the longest ray | Has to be there |
 | `opens` | Seconds from the middle to the edge | 0.07 |
-| `stays_within` | It stays while the camera is within so many metres | 22 |
+| `stays_within` | It stays while the camera is within so many metres. Once nobody looks from near enough, it fades and does not come back | 22 |
 | `fades` | Seconds that it takes to go after that | 2.2 |
 | `at_once` | With one more of this line, the oldest one fades | 4 |
 | `rays`, `forks`, `arcs`, `rough` | How many rays, how often each forks, the share of gaps that are bridged, how much lines wander in radians | `{ 7, 11 }`, 1.4, 0.55, 0.5 |
@@ -195,10 +195,12 @@ Radeon RX 6500 XT with a Ryzen 5 5600, 1920 x 1080, release build.
 At most 256 effects run at a time, with 10,000 particles and 64 marks between them. One file has at most 64 lines, 32 values and 32 points in a curve.
 
 <a id="limits"></a>
-## Limits today
+## What is still being built
 
-- Particles take no light. Dust is as bright at night as by day, and casts no shadow.
-- Particles only bounce off the scene, not off people.
-- The only mark is a crack. Pictures cannot be painted onto the ground.
-- An effect starts at a place, not on a bone. A plugin can move it along.
-- Trails, lights and slow motion are not part of an effect.
+- [ ] Particles take the light around them: dust is dark at night, and casts a shadow.
+- [ ] Pictures are painted onto the ground and onto walls, such as blood and scorch marks.
+- [ ] An effect hangs on a bone and goes where it goes.
+- [ ] Trails and lights are part of an effect, and so is slow motion.
+
+Particles bounce off the scene and not off people. Dust and splinters are gone within a second or two, and
+looking for people around each of ten thousand of them would cost more than drawing them.
