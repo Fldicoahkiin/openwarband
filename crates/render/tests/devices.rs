@@ -271,6 +271,22 @@ fn bad_input_is_an_error_and_leaves_the_renderer_usable(api: Api) {
     assert_eq!(bench.pixels(&frame)[at(0.75, 0.25)], [255; 4]);
 }
 
+/// Hosts and their overlays create devices whenever they like.
+#[cfg(windows)]
+#[test]
+#[ignore = "needs a graphics card"]
+fn renderers_of_both_backends_can_start_at_the_same_time() {
+    let start = |api: Api| {
+        std::thread::spawn(move || {
+            let options = DeviceOptions { api, ..Default::default() };
+            (0..40).filter_map(|_| Renderer::new(&options).err()).collect::<Vec<_>>()
+        })
+    };
+    let threads = [Api::Vulkan, Api::Direct3d11, Api::Vulkan, Api::Direct3d11].map(start);
+    let errors: Vec<_> = threads.into_iter().flat_map(|t| t.join().unwrap()).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
 #[cfg(windows)]
 #[test]
 #[ignore = "needs a graphics card"]

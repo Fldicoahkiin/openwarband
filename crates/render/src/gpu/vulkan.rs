@@ -20,6 +20,7 @@ use std::{
     ffi::{CStr, c_void},
     mem::ManuallyDrop,
     sync::Mutex,
+    time::Duration,
 };
 
 /// Frames submitted and not yet known to be finished.
@@ -33,6 +34,30 @@ impl From<vk::Result> for Error {
             _ => Self::Device(format!("Vulkan: {error}")),
         }
     }
+}
+
+/// Names the call that failed.
+fn failed(call: &'static str) -> impl Fn(vk::Result) -> Error {
+    move |error| match Error::from(error) {
+        Error::Device(message) => Error::Device(format!("{call}: {message}")),
+        other => other,
+    }
+}
+
+/// Repeats a call of the Vulkan loader for as long as its answer is `INCOMPLETE`.
+///
+/// The Windows loader looks for drivers inside these calls. When another part of the process
+/// creates a graphics device meanwhile, the search can come out as `INCOMPLETE`, also from calls
+/// that return no list or only its length. The next search succeeds.
+fn settled<T>(call: &'static str, attempt: impl Fn() -> Result<T, vk::Result>) -> Result<T> {
+    const ATTEMPTS: u32 = 200;
+    for _ in 1..ATTEMPTS {
+        match attempt() {
+            Err(vk::Result::INCOMPLETE) => std::thread::sleep(Duration::from_millis(1)),
+            answer => return answer.map_err(failed(call)),
+        }
+    }
+    attempt().map_err(failed(call))
 }
 
 impl From<gpu_allocator::AllocationError> for Error {
@@ -212,12 +237,14 @@ fn load() -> Result<ash::Entry> {
 fn create_instance(entry: &ash::Entry, validation: bool) -> Result<(ash::Instance, bool)> {
     // SAFETY: plain enumeration and creation with pointers that live through the call.
     unsafe {
-        let validation = validation
-            && entry
-                .enumerate_instance_layer_properties()?
-                .iter()
-                .any(|l| l.layer_name_as_c_str() == Ok(VALIDATION));
-        let available = entry.enumerate_instance_extension_properties(None)?;
+        let layers = settled("vkEnumerateInstanceLayerProperties", || {
+            entry.enumerate_instance_layer_properties()
+        })?;
+        let validation =
+            validation && layers.iter().any(|l| l.layer_name_as_c_str() == Ok(VALIDATION));
+        let available = settled("vkEnumerateInstanceExtensionProperties", || {
+            entry.enumerate_instance_extension_properties(None)
+        })?;
         let portability = available
             .iter()
             .any(|e| e.extension_name_as_c_str() == Ok(khr::portability_enumeration::NAME));
@@ -238,7 +265,8 @@ fn create_instance(entry: &ash::Entry, validation: bool) -> Result<(ash::Instanc
             .application_info(&application)
             .enabled_layer_names(&layers)
             .enabled_extension_names(&extensions);
-        Ok((entry.create_instance(&info, None)?, validation))
+        let instance = settled("vkCreateInstance", || entry.create_instance(&info, None))?;
+        Ok((instance, validation))
     }
 }
 
@@ -261,7 +289,9 @@ fn candidates(instance: &ash::Instance) -> Result<Vec<Candidate>> {
     let mut found = vec![];
     // SAFETY: queries on devices the instance returned.
     unsafe {
-        for device in instance.enumerate_physical_devices()? {
+        for device in
+            settled("vkEnumeratePhysicalDevices", || instance.enumerate_physical_devices())?
+        {
             let mut ids = vk::PhysicalDeviceVulkan11Properties::default();
             let mut driver = vk::PhysicalDeviceVulkan12Properties::default();
             let mut properties = vk::PhysicalDeviceProperties2::default();
@@ -286,7 +316,9 @@ fn candidates(instance: &ash::Instance) -> Result<Vec<Candidate>> {
             {
                 continue;
             }
-            let extensions = instance.enumerate_device_extension_properties(device)?;
+            let extensions = settled("vkEnumerateDeviceExtensionProperties", || {
+                instance.enumerate_device_extension_properties(device)
+            })?;
             let text = |t: Result<&CStr, _>| t.unwrap_or_default().to_string_lossy().into_owned();
             let mut candidate = Candidate {
                 device,
@@ -392,7 +424,8 @@ fn open(instance: &ash::Instance, options: &DeviceOptions) -> Result<Opened> {
             .enabled_extension_names(&extensions)
             .enabled_features(&features)
             .push_next(&mut thirteen);
-        let device = instance.create_device(chosen.device, &info, None)?;
+        let device =
+            instance.create_device(chosen.device, &info, None).map_err(failed("vkCreateDevice"))?;
         let allocator = Allocator::new(&AllocatorCreateDesc {
             instance: instance.clone(),
             device: device.clone(),
@@ -1478,5 +1511,32 @@ impl Drop for Vulkan {
             }
             self.instance.destroy_instance(None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn an_unfinished_driver_search_is_repeated() {
+        let answers = Cell::new(0);
+        let settled = settled("call", || {
+            answers.set(answers.get() + 1);
+            if answers.get() < 4 { Err(vk::Result::INCOMPLETE) } else { Ok(answers.get()) }
+        });
+        assert_eq!(settled.unwrap(), 4);
+    }
+
+    #[test]
+    fn other_errors_are_returned_at_once_with_the_call() {
+        let error = settled::<()>("vkCall", || Err(vk::Result::ERROR_INCOMPATIBLE_DRIVER));
+        assert!(error.unwrap_err().to_string().contains("vkCall"));
+    }
+
+    #[test]
+    fn a_search_that_never_finishes_is_an_error() {
+        assert!(settled::<()>("vkCall", || Err(vk::Result::INCOMPLETE)).is_err());
     }
 }
