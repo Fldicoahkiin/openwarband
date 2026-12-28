@@ -13,6 +13,7 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`plugin.scene.ground(x, y, z, reach)`](#plugin-scene-ground) | Asks for the ground below a place |  |
 | [`plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-sweep) | Asks how far a capsule can go in a straight line |  |
 | [`plugin.scene.ray(x, y, z, dx, dy, dz, reach)`](#plugin-scene-ray) | Asks what a straight line meets first |  |
+| [`plugin.scene.entry(number)`](#plugin-scene-entry) | Tells where the scene says that people start |  |
 | [`plugin.scene.add_shape(corners[, material])`](#plugin-scene-add-shape) | Puts triangles in the way | yes |
 | [`shape:remove()`](#shape-remove) | Takes it out of the scene | yes |
 | [`plugin.body(model)`](#plugin-body) | Makes a figure whose bones the plugin moves | yes |
@@ -112,6 +113,22 @@ Gives a table. nil when nothing is hit.
 | `x` `y` `z` | number | Where the surface is touched. |
 | `nx` `ny` `nz` | number | The direction the surface faces, one metre long. |
 | `material` | text | The name that the shape was given. |
+
+<a id="plugin-scene-entry"></a>
+## `plugin.scene.entry(number)`
+
+Tells where the scene says that people start.
+
+| | | |
+|---|---|---|
+| `number` | number | Counted from 0. |
+
+Gives a table. nil if the scene has no such point, or if there is no scene of the game.
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | number | Metres, in the world. |
+| `yaw` | number | Where people face there, as in `plugin.view()`. |
 
 <a id="plugin-scene-add-shape"></a>
 ## `plugin.scene.add_shape(corners[, material])`

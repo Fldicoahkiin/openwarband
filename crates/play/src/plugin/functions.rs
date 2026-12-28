@@ -229,6 +229,12 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             s.world.add_shape(Owner(owner), &corners(values), material).0.into_lua_multi(lua)
         }
     );
+    function!("plugin.scene.entry", |lua, s, _owner: u32, number: f64| {
+        match s.world.entries.get(&(number as u32)).filter(|_| number.fract() == 0.0) {
+            Some((place, yaw)) => (place.x, place.y, place.z, *yaw).into_lua_multi(lua),
+            None => ().into_lua_multi(lua),
+        }
+    });
     function!("shape:remove", |_lua, s, _owner: u32, id: u32| {
         s.world.remove_shape(ShapeId(id));
         Ok(())

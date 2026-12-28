@@ -1,7 +1,7 @@
 //! What plugins look at and change. It knows nothing of Lua.
 
 use crate::{Body, Bone, Drawing, Event, Figure, Scene, ShapeId, View, camera::Camera};
-use glam::{Affine3A, Vec3};
+use glam::{Affine3A, DVec3, Vec3};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 /// One loading of a plugin. Everything it made goes when it does.
@@ -45,6 +45,8 @@ pub struct Posed {
 #[derive(Debug, Default)]
 pub struct World {
     pub scene: Scene,
+    /// Where people start, by number: a place, and the direction they face as in [`View::yaw`].
+    pub entries: BTreeMap<u32, (DVec3, f64)>,
     shapes: BTreeMap<ShapeId, Owner>,
     figures: BTreeMap<u32, (Owner, Arc<Figure>)>,
     bodies: BTreeMap<BodyId, (Owner, Body)>,

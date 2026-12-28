@@ -13,6 +13,7 @@
 | [`plugin.scene.ground(x, y, z, reach)`](#plugin-scene-ground) | 问一个位置下面的地面 |  |
 | [`plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-sweep) | 问一个胶囊沿直线能走多远 |  |
 | [`plugin.scene.ray(x, y, z, dx, dy, dz, reach)`](#plugin-scene-ray) | 问一条直线先碰到什么 |  |
+| [`plugin.scene.entry(number)`](#plugin-scene-entry) | 取得场景里的入口点，人从那里开始 |  |
 | [`plugin.scene.add_shape(corners[, material])`](#plugin-scene-add-shape) | 加上挡路的三角形，两面都算 | 是 |
 | [`shape:remove()`](#shape-remove) | 从场景里拿掉 | 是 |
 | [`plugin.body(model)`](#plugin-body) | 做一个由插件给出骨头的角色 | 是 |
@@ -112,6 +113,22 @@
 | `x` `y` `z` | 数字 | 表面上碰到的位置。 |
 | `nx` `ny` `nz` | 数字 | 表面的朝向，长度为 1。 |
 | `material` | 文字 | 加这个形状时给的名称。 |
+
+<a id="plugin-scene-entry"></a>
+## `plugin.scene.entry(number)`
+
+取得场景里的入口点，人从那里开始。
+
+| | | |
+|---|---|---|
+| `number` | 数字 | 从 0 数起。 |
+
+返回一张表。场景里没有这个点，或者没有载入游戏的场景时是 nil。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 米，世界坐标。 |
+| `yaw` | 数字 | 站在那里时的朝向，和 `plugin.view()` 里的一样。 |
 
 <a id="plugin-scene-add-shape"></a>
 ## `plugin.scene.add_shape(corners[, material])`

@@ -3,8 +3,9 @@
 #[allow(dead_code)]
 mod support;
 
+use glam::DVec3;
 use support::{Folder, key, log, no_problems, status, steps, tap, texts};
-use wse3_play::{Choice, Host, Language, Options, Status, Ticks};
+use wse3_play::{Choice, Host, Language, Options, Play, Status, Ticks};
 
 #[test]
 fn steps_and_frames_tell_what_they_are_for() {
@@ -176,6 +177,22 @@ const BODY: &str = r#"
     local triangle = { 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 1, 1, 1, 1 }
     model = { bones = { { name = "hips", at = { 0, 0, 1 } }, { name = "head", at = { 0, 0, 2 } } }, parts = { { bone = "head", corners = triangle } } }
 "#;
+
+#[test]
+fn scripts_know_where_people_start() {
+    let folder = Folder::new("entries");
+    folder.write(
+        "a/main.lua",
+        "local e = plugin.scene.entry(3)
+        plugin.log('%g %g %g %g', e.x, e.y, e.z, e.yaw)
+        plugin.log(tostring(plugin.scene.entry(4)) .. tostring(plugin.scene.entry(3.5)))",
+    );
+    let host = Host::with_world(folder.options(), |world| {
+        world.entries.insert(3, (DVec3::new(1.0, 2.0, 0.5), 1.5));
+    });
+    let mut play = Play::new(host.unwrap());
+    assert_eq!(log(&mut play), ["1 2 0.5 1.5", "nilnil"]);
+}
 
 #[test]
 fn bodies_move_between_the_steps() {

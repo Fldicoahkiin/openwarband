@@ -146,12 +146,18 @@ fn lua_error(error: mlua::Error) -> Error {
 impl Host {
     /// Loads every plugin that is there. What goes wrong with one of them is in [`Self::problems`]
     /// and [`Self::plugins`]; an error here is one of the engine.
-    pub fn new(mut options: Options) -> Result<Self> {
+    pub fn new(options: Options) -> Result<Self> {
+        Self::with_world(options, |_| ())
+    }
+
+    /// The same, with something in the world before the first plugin looks at it.
+    pub fn with_world(mut options: Options, fill: impl FnOnce(&mut World)) -> Result<Self> {
         // SAFETY: the libraries that can do harm stay in `prelude.lua`.
         let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) };
         lua.set_memory_limit(options.memory).map_err(lua_error)?;
         let mut shared = Shared::default();
         shared.models = options.models.take();
+        fill(&mut shared.world);
         let shared = Rc::new(RefCell::new(shared));
         let state = lua.exec_raw_lua(|raw| raw.state());
         let watchdog = Rc::new(Watchdog::new(state));

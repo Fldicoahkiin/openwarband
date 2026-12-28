@@ -290,6 +290,32 @@ pub const FUNCTIONS: &[Function] = &[
         changes: false,
     },
     Function {
+        path: "plugin.scene.entry",
+        takes: &[field("number", Kind::Number, "Counted from 0.", "从 0 数起。")],
+        gives: Gives::Fields(
+            &[
+                PLACE[0],
+                PLACE[1],
+                PLACE[2],
+                field(
+                    "yaw",
+                    Kind::Number,
+                    "Where people face there, as in `plugin.view()`.",
+                    "站在那里时的朝向，和 `plugin.view()` 里的一样。",
+                ),
+            ],
+            text(
+                "nil if the scene has no such point, or if there is no scene of the game.",
+                "场景里没有这个点，或者没有载入游戏的场景时是 nil。",
+            ),
+        ),
+        text: text(
+            "Tells where the scene says that people start.",
+            "取得场景里的入口点，人从那里开始。",
+        ),
+        changes: false,
+    },
+    Function {
         path: "plugin.scene.add_shape",
         takes: &[
             field(
