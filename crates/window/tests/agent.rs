@@ -109,6 +109,18 @@ impl Game {
     }
 }
 
+/// Red, green and blue in the middle of a picture, where the back of the character is.
+fn middle(picture: &str) -> [u8; 3] {
+    let bytes = base64::Engine::decode(&base64::prelude::BASE64_STANDARD, picture).unwrap();
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    // A little below the head.
+    let (x, y) = (info.width as usize / 2, info.height as usize * 58 / 100);
+    let at = (y * info.width as usize + x) * 4;
+    [pixels[at], pixels[at + 1], pixels[at + 2]]
+}
+
 fn place(answer: &Value) -> [f64; 3] {
     [0, 1, 2].map(|i| answer["place"][i].as_f64().unwrap())
 }
@@ -122,10 +134,12 @@ async fn it_goes_upstairs_in_the_tavern() {
     let went = game.call("go", up).await;
     let [x, y, z] = place(&went);
     assert!((x + 1.795).hypot(y + 4.127) < 0.6 && (z - 5.341).abs() < 0.05, "{went}");
-    let blue = game.picture("tavern-blue").await;
+    let [red, _, blue] = middle(&game.picture("tavern-blue").await);
+    assert!(blue > red + 20, "red {red} and blue {blue}");
     let set = json!({ "set": { "blockman.coat": "red", "blockman.speed": 8 } });
     game.call("values", set).await;
-    assert!(game.picture("tavern-red").await != blue, "the coat is still blue");
+    let [red, _, blue] = middle(&game.picture("tavern-red").await);
+    assert!(red > blue + 20, "red {red} and blue {blue}");
     game.again("tavern").await;
     game.end().await;
 }

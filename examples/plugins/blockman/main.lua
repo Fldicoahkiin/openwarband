@@ -33,12 +33,15 @@ local function block(low, high, colour)
 	return list
 end
 
-local model = { bones = {}, parts = {} }
-for i, b in ipairs(blocks) do
-	model.bones[i] = { name = b[1], at = b[2] }
-	model.parts[i] = { bone = b[1], corners = block(b[3], b[4], b[5]) }
+local function man()
+	local model = { bones = {}, parts = {} }
+	for i, b in ipairs(blocks) do
+		model.bones[i] = { name = b[1], at = b[2] }
+		model.parts[i] = { bone = b[1], corners = block(b[3], b[4], b[5]) }
+	end
+	return plugin.body(model)
 end
-local body, scene = plugin.body(model), plugin.scene
+local body, scene = man(), plugin.scene
 
 local start = scene.entry(0) or { x = 0, y = 0, z = 0, yaw = 0 }
 local x, y, z, yaw = start.x, start.y, start.z, start.yaw
@@ -78,11 +81,11 @@ plugin.on_step(function(step)
 	body:pose(values, step.number == 1)
 end)
 
--- Another coat is another model.
+-- Another coat is another model, and so another table.
 function plugin.on_setting(key, value)
 	if key ~= "coat" then return end
-	model.parts[1].corners = block(blocks[1][3], blocks[1][4], coats[value])
+	blocks[1][5] = coats[value]
 	body:remove()
-	body = plugin.body(model)
+	body = man()
 	if values[1] then body:pose(values, true) end
 end
