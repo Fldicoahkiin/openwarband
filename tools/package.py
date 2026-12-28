@@ -3,19 +3,19 @@
 Run it in the root after `cargo build --workspace --release`: python3 tools/package.py windows-x64"""
 
 import pathlib
+import re
 import sys
-import tomllib
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PROGRAMS = ["wse3-window", "wse3", "wse3-mcp"]
+PROGRAMS = ["wse3-window", "wse3", "wse3-mcp", "wse3-edit"]
 LIBRARY = {"windows": "wse3_c.dll", "linux": "libwse3_c.so", "macos": "libwse3_c.dylib"}
 TEXTS = ["README.md", "README.zh-CN.md", "LICENSE", "THIRD_PARTY.md"]
 
 
 def main(name):
     system = name.split("-")[0]
-    version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
+    version = re.search(r'^version = "(.+)"$', (ROOT / "Cargo.toml").read_text(), re.MULTILINE)[1]
     folder = f"wse3-{version}-{name}"
     built = ROOT / "target" / "release"
     files = {program + (".exe" if system == "windows" else ""): None for program in PROGRAMS}
