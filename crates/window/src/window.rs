@@ -246,10 +246,17 @@ impl From<Sender<Signal>> for Pad {
 
 /// How long the parts of a picture took.
 #[derive(Default)]
-struct Times(Vec<[Duration; 4]>);
+struct Times(Vec<[Duration; 6]>);
 
 impl Times {
-    const PARTS: [&str; 4] = ["steps and scripts", "drawing", "showing", "from one to the next"];
+    const PARTS: [&str; 6] = [
+        "steps and scripts",
+        "drawing",
+        "showing",
+        "from one to the next",
+        "on the graphics card",
+        "of that, triangles of scripts",
+    ];
 
     fn print(&self) {
         println!("{} pictures. Milliseconds: middle, 99 of 100, most", self.0.len());
@@ -326,7 +333,9 @@ fn play(
         match drawn.and_then(|()| session.drawer.show()) {
             Ok(()) => {
                 let showed = Instant::now();
-                times.0.push([played - now, drew - played, showed - drew, now - before]);
+                let [card, strokes] = session.drawer.card();
+                let next = now - before;
+                times.0.push([played - now, drew - played, showed - drew, next, card, strokes]);
                 before = now;
             }
             // The picture before stays. A model may be half written, for example.

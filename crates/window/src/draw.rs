@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
+    time::Duration,
 };
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use wse3_play::{Batch, Blend, BodyId, Figure, Point, World};
@@ -382,6 +383,16 @@ impl Drawer {
     /// Rows from the top, blue first.
     pub fn pixels(&mut self) -> Result<Vec<u8>> {
         Ok(self.renderer.read(self.target)?)
+    }
+
+    /// How long the graphics card worked on the latest picture that it has finished, and on the
+    /// triangles of scripts in it.
+    pub fn card(&self) -> [Duration; 2] {
+        let sum = |only: &str| {
+            let passes = self.renderer.gpu_times().iter().filter(|(name, _)| name.contains(only));
+            Duration::from_secs_f32(passes.map(|(_, time)| time).sum::<f32>() / 1e3)
+        };
+        [sum(""), sum("strokes")]
     }
 
     /// Prints what the driver has found, if it was asked to look.
