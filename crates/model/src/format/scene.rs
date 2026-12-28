@@ -4,7 +4,7 @@ use crate::{
     AlphaMode, Angles, Clip, Curve, CurveShape, Error, Finish, Handles, Image, ImageData,
     Influences, LossKind, Material, Mesh, Model, Morph, MorphEffect, Node, NormalMap, Panel,
     Placement, Result, Shape, Skin, Source, Space, Span, Surface, Texture, TextureRef, Track,
-    Transform, Turn, UvTransform, Vector, WeightTrack, Wrap, names,
+    Transform, Turn, UvTransform, Vector, WeightTrack, Wrap, model::linear, names,
 };
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use std::{collections::HashMap, sync::Arc};
@@ -43,8 +43,11 @@ pub fn load(
             format!("{}: takes more memory than a file of its size may", source.name),
         ),
         _ => {
-            let (what, more) = (error.description.to_string(), error.info().to_string());
-            let what = if more.is_empty() { what } else { format!("{what}: {more}") };
+            let what = match (&*error.description, error.info()) {
+                ("Failed to load", "") => "its numbers or parts do not fit together".into(),
+                (what, "") => what.to_owned(),
+                (what, more) => format!("{what}: {more}"),
+            };
             Error::Damaged { format, what, at: None }
         }
     })?;
@@ -235,11 +238,14 @@ impl<'a> Build<'a> {
         let one = |map: &ufbx::MaterialMap, or: f32| {
             if map.has_value { map.value_vec4.x as f32 } else { or }
         };
+        let physical = material.features.pbr.enabled;
+        // Older materials have the colours that programs show, as three.js takes them.
         let color = |map: &ufbx::MaterialMap, factor: &ufbx::MaterialMap| {
             let v = &map.value_vec4;
-            Vec3::new(v.x as f32, v.y as f32, v.z as f32) * one(factor, 1.0)
+            let color = Vec3::new(v.x as f32, v.y as f32, v.z as f32);
+            let color = if physical { color } else { linear(color.extend(1.0)).truncate() };
+            color * one(factor, 1.0)
         };
-        let physical = material.features.pbr.enabled;
         let (base, factor) = if physical {
             (&pbr.base_color, &pbr.base_factor)
         } else {

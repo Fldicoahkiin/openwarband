@@ -1,0 +1,106 @@
+//! Wavefront OBJ with its MTL files, through ufbx: <https://github.com/ufbx/ufbx>.
+
+use super::{scene, text::Words};
+use crate::{Certainty, Error, LossKind, Losses, Model, Reader, Result, Source, Space};
+
+pub struct Obj;
+
+const WORDS: [&[u8]; 9] = [b"v", b"vt", b"vn", b"f", b"o", b"g", b"s", b"mtllib", b"usemtl"];
+
+impl Reader for Obj {
+    fn name(&self) -> &str {
+        "OBJ"
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &["obj"]
+    }
+
+    fn recognize(&self, source: &Source) -> Certainty {
+        let mut words = Words::new("OBJ", source.bytes);
+        // Comments come first, and the names of materials and objects.
+        for _ in 0..256 {
+            match words.here() {
+                Some(b"v") => {
+                    let place = [(); 3].map(|()| words.here());
+                    let place = place.iter().all(|word| words.parse(*word).is_ok());
+                    return if place { Certainty::Yes } else { Certainty::No };
+                }
+                Some(word) if !word.starts_with(b"#") && !WORDS.contains(&word) => {
+                    return Certainty::No;
+                }
+                _ => {}
+            }
+            if !words.next_line() {
+                return Certainty::No;
+            }
+        }
+        Certainty::Maybe
+    }
+
+    fn read(&self, source: &Source) -> Result<Model> {
+        let mut losses = Losses::default();
+        let materials = materials(source, &mut losses)?;
+        let options = ufbx::LoadOpts {
+            file_format: ufbx::FileFormat::Obj,
+            obj_mtl_data: materials.as_slice().into(),
+            ..scene::options(source)
+        };
+        let scene = scene::load(source, "OBJ", options)?;
+        let assume = source.assume;
+        if assume.unit.is_none() || assume.front.is_none() || assume.up.is_none() {
+            losses.add(
+                LossKind::Changed,
+                "a file without a unit and axes",
+                "One unit is taken for 1 m, Y to be up, and Z to be ahead.",
+                "Name them when opening the file if that is wrong.",
+            );
+        }
+        let front = assume.front.unwrap_or((2, 1.0));
+        let space = Space::facing(front, assume.up.unwrap_or((1, 1.0)), assume.unit.unwrap_or(1.0));
+        let space = space.ok_or_else(|| Error::Damaged {
+            format: "OBJ",
+            what: "front and up are taken to be along the same axis".into(),
+            at: None,
+        })?;
+        scene::build(source, "OBJ", &scene, space, Model { losses, ..Model::default() })
+    }
+}
+
+/// All files with materials that the model names, one after the other.
+fn materials(source: &Source, losses: &mut Losses) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut words = Words::new("OBJ", source.bytes);
+    let mut seen = std::collections::HashSet::new();
+    while words.next_line() {
+        if words.here() != Some(b"mtllib") {
+            continue;
+        }
+        let line = String::from_utf8_lossy(words.rest()).into_owned();
+        if !seen.insert(line.clone()) {
+            continue;
+        }
+        // Several names may be on one line, but one name may also have spaces.
+        let mut found = vec![source.beside(&line)?];
+        if found[0].is_err() && line.contains(char::is_whitespace) {
+            found =
+                line.split_whitespace().map(|name| source.beside(name)).collect::<Result<_>>()?;
+        }
+        for file in found {
+            match file {
+                Ok(bytes) => {
+                    source.spend(bytes.len() as u64, "materials")?;
+                    out.extend_from_slice(&bytes);
+                    out.push(b'\n');
+                }
+                Err(why) => losses.add(
+                    LossKind::Missing,
+                    format!("the materials `{line}` ({why})"),
+                    "The surfaces are white.",
+                    "Put the MTL file next to the model.",
+                ),
+            }
+        }
+    }
+    Ok(out)
+}

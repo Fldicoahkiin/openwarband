@@ -1145,3 +1145,61 @@ fn any_list_of_an_smd_file_can_be_long() {
     );
     case("a deep skeleton that moves", file);
 }
+
+#[test]
+fn any_list_of_an_obj_file_can_be_long() {
+    const WHOLE: usize = 990_000;
+    const HALF: usize = 480_000;
+    let points = "v 0 0 0\nv 1 0 0\nv 0 1 0\n";
+    let lines = [
+        ("v 0 0 0\n", "f 1 2 3\n"),
+        ("vt 0 0\n", "f 1/1 2/1 3/1\n"),
+        ("vn 0 0 1\n", "f 1//1 2//1 3//1\n"),
+        ("f 1 2 3\n", ""),
+        ("f -1 -2 -3\n", ""),
+        ("g a\n", "f 1 2 3\n"),
+        ("usemtl a\n", "f 1 2 3\n"),
+        ("mtllib a\n", "f 1 2 3\n"),
+        ("s 1\n", "f 1 2 3\n"),
+        ("l 1 2\n", ""),
+        ("p 1\n", ""),
+        ("# a\n", ""),
+        ("o a\nf 1 2 3\n", ""),
+        ("g a\nf 1 2 3\n", ""),
+        ("usemtl a\nf 1 2 3\n", ""),
+    ];
+    let case = |name: &str, file: String| bounded(name, file.as_bytes(), &NoFiles);
+    for (line, end) in lines {
+        case(line.trim(), format!("{points}{}{end}", repeat(WHOLE, |_| line.into()).0));
+    }
+    for word in ["o", "g", "usemtl", "s"] {
+        let (parts, _) = repeat(WHOLE, |n| format!("{word} {n}\nf 1 2 3\n"));
+        case(&format!("many of {word}"), format!("{points}{parts}"));
+    }
+    let (corners, _) = repeat(WHOLE, |_| "1 2 3 ".into());
+    case("one face", format!("{points}f {corners}\n"));
+    let (corners, _) = repeat(HALF, |_| "1 2 3 ".into());
+    let (names, _) = repeat(HALF, |n| format!("usemtl {n}\nf 1 2 3\n"));
+    case("one face and many materials", format!("{points}f {corners}\n{names}"));
+
+    struct Same(Vec<u8>);
+    impl Files for Same {
+        fn read(&self, _: &str, _: u64) -> std::io::Result<Vec<u8>> {
+            Ok(self.0.clone())
+        }
+    }
+    let object = format!("{points}mtllib a.mtl\nf 1 2 3\n");
+    for line in ["newmtl {}\n", "newmtl a\nKd 1 1 1\n", "newmtl {}\nmap_Kd {}.png\n", "map_Kd a\n"]
+    {
+        let (materials, _) = repeat(WHOLE, |n| line.replace("{}", &n.to_string()));
+        let materials = format!("newmtl z\n{materials}");
+        let name = format!("materials: {}", line.trim());
+        let read = || {
+            Readers::default()
+                .read(&Source::new("a.obj", object.as_bytes(), &Same(materials.clone().into())))
+                .map(drop)
+        };
+        let (_, most) = timed(&name, materials.len(), read);
+        assert!(most <= TIMES * materials.len(), "{name}");
+    }
+}

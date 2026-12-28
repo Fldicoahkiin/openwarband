@@ -1,4 +1,4 @@
-//! BVH and SMD. Other programs write the files, or work out what is in them.
+//! BVH, SMD and OBJ. Other programs write the files, or work out what is in them.
 
 mod support;
 
@@ -122,5 +122,78 @@ fn a_figure_is_the_same_as_glb_smd_and_bvh() {
             model.losses.iter().for_each(|loss| println!("    {loss}"));
         }
         assert!(worst[0] < 2e-5 && worst[1] < 2e-5 && worst[2] < 2e-3 && worst[3] < 2e-5);
+    }
+}
+
+/// trimesh writes a model as OBJ, and tobj reads it as well.
+#[test]
+#[ignore = "needs WSE3_MODELS and Python with trimesh"]
+fn a_thing_is_the_same_as_glb_and_obj() {
+    for name in ["steampunk_camera.glb", "car.glb", "PrimaryIonDrive.glb"] {
+        let scratch = Scratch::new("thing");
+        let path = support::model(name);
+        run("obj.py", &[path.to_str().unwrap(), scratch.text()]);
+        let glb = open(&path);
+        let file = scratch.0.join("model.obj");
+        let obj = open(&file);
+        let sorted = |mut rows: Vec<[f32; 8]>| {
+            rows.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            rows
+        };
+        let all = |model: &Model| {
+            let solved = posed(model, None, 0.0);
+            sorted(
+                (0..model.placements.len())
+                    .flat_map(|n| support::vertices(model, n, &solved))
+                    .collect(),
+            )
+        };
+        let ours = all(&obj);
+        let options =
+            tobj::LoadOptions { triangulate: true, single_index: true, ..Default::default() };
+        let (meshes, materials) = tobj::load_obj(&file, &options).unwrap();
+        let theirs = sorted(
+            meshes
+                .iter()
+                .flat_map(|model| {
+                    let mesh = &model.mesh;
+                    (0..mesh.positions.len() / 3).map(|v| {
+                        let [x, y, z] = [0, 1, 2].map(|n| mesh.positions[v * 3 + n]);
+                        let [i, j, k] = [0, 1, 2].map(|n| mesh.normals[v * 3 + n]);
+                        // Some have no length, and Y is up.
+                        let n = Vec3::new(i, j, k).normalize_or(Vec3::Y);
+                        let uv = mesh.texcoords.get(v * 2..v * 2 + 2).unwrap_or(&[0.0, 0.0]);
+                        [-x, z, y, -n.x, n.z, n.y, uv[0], 1.0 - uv[1]]
+                    })
+                })
+                .collect(),
+        );
+        let triangles = |model: &Model| -> usize {
+            model.placements.iter().map(|p| model.meshes[p.mesh].indices.len() / 3).sum()
+        };
+        // trimesh works out other normals.
+        let plain = |rows: &[[f32; 8]]| -> Vec<[f32; 8]> {
+            rows.iter().map(|r| [r[0], r[1], r[2], 0.0, 0.0, 0.0, r[6], r[7]]).collect()
+        };
+        let apart = [
+            support::missing(&ours, &theirs),
+            support::missing(&theirs, &ours),
+            support::missing(&plain(&ours), &plain(&all(&glb))),
+        ];
+        println!(
+            "{name}: {} triangles, {} vertices, {} materials and {} images; {apart:?} vertices differ",
+            triangles(&obj),
+            ours.len(),
+            obj.materials.len(),
+            obj.images.len()
+        );
+        obj.losses.iter().for_each(|loss| println!("    {loss}"));
+        assert_eq!(triangles(&obj), triangles(&glb));
+        assert_eq!(triangles(&obj), meshes.iter().map(|m| m.mesh.indices.len() / 3).sum::<usize>());
+        assert_eq!(obj.materials.len(), materials.unwrap().len());
+        for image in &obj.images {
+            image.decode(false).unwrap_or_else(|error| panic!("{}: {error}", image.name));
+        }
+        assert!(apart.iter().all(|apart| *apart * 500 < ours.len()));
     }
 }

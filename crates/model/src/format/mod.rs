@@ -3,6 +3,7 @@
 mod bvh;
 mod fbx;
 mod gltf;
+mod obj;
 mod pmx;
 mod scene;
 mod smd;
@@ -19,5 +20,6 @@ pub fn all() -> Vec<Box<dyn Reader>> {
         Box::new(vmd::Vmd),
         Box::new(bvh::Bvh),
         Box::new(smd::Smd),
+        Box::new(obj::Obj),
     ]
 }
