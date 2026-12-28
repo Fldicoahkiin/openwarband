@@ -1,6 +1,6 @@
 # 渲染器设计
 
-[README](../../README.zh-CN.md) · **设计** · [场景](places.md) · [来源](provenance.md) · [English](../design.md)
+[README](../../README.zh-CN.md) · **设计** · [场景](places.md) · [Lua 插件](script.md) · [来源](provenance.md) · [English](../design.md)
 
 `wse3-render` 是一个渲染库。调用方每帧描述要画什么，它用 Vulkan 或 Direct3D 11 画进调用方拥有的一张图。它不开窗口、不占消息循环、不建线程，所以在独立程序里和在别人的进程里用法相同。
 
@@ -10,6 +10,9 @@
 | `wse3-capi` | 给 C 用的库：`wse3_c.dll` 和 [`wse3.h`](../../crates/capi/include/wse3.h) |
 | `wse3-assets` | 战团的文件：BRF 资源包、骨架、动作、场景，以及它们用到的各张表 |
 | `wse3` | 游戏里的[场景](places.md)和人物，以及无窗口命令行：输入 JSON，写出 PNG，用 JSON 回答 |
+| `wse3-play` | 步骤、输入、问地面和墙、[Lua 插件](script.md)。不画任何东西 |
+| `wse3-window` | 一个窗口，运行插件并显示它们做的事 |
+| `wse3-luajit` | 编译 LuaJIT，让停不下来的脚本能被停住 |
 
 - [取舍](#取舍)
 - [调用方给什么](#调用方给什么)
@@ -134,6 +137,8 @@ naga 的输出有两处要处理，都在 `shader.rs` 里，所以 naga 的版�
 
 Direct3D 11 的共享目标图是一张 `D3D11_RESOURCE_MISC_SHARED` 贴图。可以由渲染器创建并返回句柄，也可以打开调用方创建的句柄。Vulkan 后端有同样的两个调用，目前返回不支持。`VK_KHR_external_memory_win32` 可以导入同样的句柄。
 
+`create_screen` 接过调用方的一个窗口，`show` 在显卡上把一张 `Bgra8` 目标图复制进去。窗口由调用方创建、处理消息，并保证它一直在。
+
 <a id="c-接口"></a>
 ## C 接口
 
@@ -149,7 +154,7 @@ Direct3D 11 的共享目标图是一张 `D3D11_RESOURCE_MISC_SHARED` 贴图。�
 | **线程** | 从别的线程调用会返回错误。库自己不建线程 |
 | **运行库** | Visual C++ 运行库已经链接在里面，只需要 Windows |
 
-Rust 库能做的都在表里：静态和动态网格、文件或内存里的贴图、每项效果、两种共享 Direct3D 11 目标图的方式、读出一帧的各层图像，以及耗时。
+Rust 库能做的都在表里：静态和动态网格、文件或内存里的贴图、每项效果、两种共享 Direct3D 11 目标图的方式、读出一帧的各层图像，以及耗时。只有 `create_screen`、`show` 和 `render_with_strokes` 不在。
 
 <a id="一帧"></a>
 ## 一帧
@@ -165,6 +170,7 @@ Rust 库能做的都在表里：静态和动态网格、文件或内存里的贴
 | `cull again`、`scene again` | 到此为止的深度分成的方格，以及按它们看并没有被挡住的绘制项 | 开遮挡剔除时 |
 | `occlusion`、`occlusion blur`、`compose` | 能照到的环境光比例，再合成颜色 | 开环境光遮蔽时 |
 | `transparent` | 在合成好的颜色上画半透明的东西 | 开环境光遮蔽或时间性抗锯齿时，其他时候并在 `scene` 里 |
+| `strokes` | 每帧都变的三角形。它们读场景的深度，在表面前面变淡，或者画在表面上 | 用 `render_with_strokes` 时 |
 | `temporal` | 和上一帧混合后的颜色 | 开时间性抗锯齿时 |
 | `output` | 曝光、色调映射、sRGB 编码，写进调用方的目标图 | 8 位目标图 |
 
