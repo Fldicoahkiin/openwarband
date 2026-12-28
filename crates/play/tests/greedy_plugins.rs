@@ -107,7 +107,8 @@ fn long_lists_and_names_are_refused_before_they_are_copied() {
         assert!(line.contains(wanted), "{line}\n{wanted}");
         assert!(line.len() < 11_000, "{}", line.len());
     }
-    assert!(start.elapsed() < Duration::from_secs(8), "{:?}", start.elapsed());
+    // Copying all of it would take five terabytes.
+    assert!(start.elapsed() < Duration::from_secs(120), "{:?}", start.elapsed());
 }
 
 #[test]

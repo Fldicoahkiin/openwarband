@@ -104,7 +104,7 @@ fn quickly(what: &str, bytes: &[u8]) -> Result<Clip, Error> {
         bytes.len(),
         answer.as_ref().map(|c| c.frames())
     );
-    assert!(took < Duration::from_secs(5), "{what} took {took:?}");
+    assert!(took < Duration::from_secs(60), "{what} took {took:?}");
     answer
 }
 

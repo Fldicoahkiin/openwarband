@@ -4,30 +4,34 @@
 #[allow(dead_code)]
 mod support;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use support::{Folder, deep, log, status, steps};
 use wse3_play::{Host, Options, Play, Problem, Status};
 
 const MODEL: &str = "local model = { bones = { { name = 'hips' }, { name = 'head' } } }\n";
 
-/// Loads one broken plugin beside one that works, runs ten steps and gives the first problem.
+/// Bytes that are filled in a moment.
+const SMALL: usize = 64 << 20;
+
+/// Loads one broken plugin beside one that works, runs ten steps and gives the first problem. There is
+/// time enough for everything that comes to an end, however slow the machine is.
 fn broken(name: &str, main: &str) -> (Problem, bool) {
+    broken_within(name, main, Duration::from_secs(60))
+}
+
+/// The same with a limit that something without an end reaches soon.
+fn endless(name: &str, main: &str) -> (Problem, bool) {
     broken_within(name, main, Duration::from_millis(200))
 }
 
-/// The same with another limit for the time of a step.
 fn broken_within(name: &str, main: &str, step_limit: Duration) -> (Problem, bool) {
     let folder = Folder::new(name);
     folder.write("broken/main.lua", main);
     folder.write("fine/main.lua", "plugin.on_step(function(s) plugin.log(s.number) end)");
-    let options =
-        Options { step_limit, load_limit: Duration::from_millis(400), ..folder.options() };
-    let start = Instant::now();
+    let load_limit = step_limit * 2;
+    let options = Options { step_limit, load_limit, memory: SMALL, ..folder.options() };
     let mut play = Play::new(Host::new(options).unwrap());
     steps(&mut play, 10);
-    // The limits are for work. On the wall it takes longer when other tests run.
-    let most = Duration::from_secs(30).max(step_limit);
-    assert!(start.elapsed() < most, "{name} took {:?}", start.elapsed());
     let numbers: Vec<String> = (1..=10).map(|n| n.to_string()).collect();
     assert_eq!(log(&mut play), numbers, "the other plugin did not go on beside {name}");
     let problems = play.plugins.problems();
@@ -77,7 +81,7 @@ fn loops_without_an_end() {
                 ("step", format!("plugin.on_step(function()\n{body}\nend)")),
                 ("frame", format!("plugin.on_frame(function()\n{body}\nend)")),
             ] {
-                let (problem, running) = broken(&format!("{name}-{when}"), &main);
+                let (problem, running) = endless(&format!("{name}-{when}"), &main);
                 told(&problem, line, &["took too long", "loop"]);
                 assert!(!running, "{name} goes on");
             }
@@ -106,10 +110,13 @@ fn functions_that_call_themselves_without_an_end() {
             ),
             ("deep-pcall", "local function f() pcall(f) error('again') end f()"),
         ] {
-            let (problem, _) = broken(name, &format!("plugin.on_step(function()\n{body}\nend)"));
+            let main = format!("plugin.on_step(function()\n{body}\nend)");
+            // Whoever catches every error and goes on is broken off by the time.
             if name == "deep-pcall" {
+                let (problem, _) = endless(name, &main);
                 assert_eq!(problem.line, Some(2), "{problem}");
             } else {
+                let (problem, _) = broken(name, &main);
                 told(&problem, 2, &["stack overflow", "calls itself"]);
             }
         }
@@ -142,7 +149,7 @@ fn a_plugin_that_has_taken_all_memory_is_stopped_at_once() {
             ("memory-small", "local all = {}", "for i = 1, 1e9 do all[i] = { i } end"),
         ] {
             let main = format!("{start}\nplugin.on_step(function()\n{more}\nend)");
-            let (problem, running) = broken_within(name, &main, Duration::from_secs(60));
+            let (problem, running) = broken(name, &main);
             assert!(problem.what.contains("not enough memory"), "{problem}");
             told(
                 &problem,
@@ -168,9 +175,10 @@ fn a_setting_can_take_all_memory_too() {
         );
         folder.write(
             "fine/main.lua",
-            "plugin.on_step(function(s) plugin.log(#('x'):rep(300000000)) end)",
+            "plugin.on_step(function(s) plugin.log(#('x'):rep(20000000)) end)",
         );
-        let options = Options { step_limit: Duration::from_secs(60), ..folder.options() };
+        let step_limit = Duration::from_secs(60);
+        let options = Options { step_limit, memory: SMALL, ..folder.options() };
         let mut play = Play::new(Host::new(options).unwrap());
         play.plugins.set("broken", "size", wse3_play::Choice::Number(2.0)).unwrap();
         steps(&mut play, 2);
@@ -178,7 +186,7 @@ fn a_setting_can_take_all_memory_too() {
         assert_eq!(problems.len(), 1, "{problems:?}");
         told(&problems[0], 2, &["grows without an end", "have memory"]);
         assert!(matches!(status(&play.plugins, "broken"), Status::Stopped(_)));
-        assert_eq!(log(&mut play), ["300000000", "300000000"]);
+        assert_eq!(log(&mut play), ["20000000", "20000000"]);
     });
 }
 
@@ -190,7 +198,7 @@ fn a_plugin_that_is_loaded_again_and_again_leaves_nothing_behind() {
         let folder = Folder::new("memory-again");
         folder.write(
             "large/main.lua",
-            "local all = ('x'):rep(100000000)\nplugin.provide({ listen = function(f) kept = plugin.callback(f) end, size = function() return #all end })",
+            "local all = ('x'):rep(6000000)\nplugin.provide({ listen = function(f) kept = plugin.callback(f) end, size = function() return #all end })",
         );
         folder.write("large/plugin.lua", "return { id = 'large', version = '1' }");
         folder.write(
@@ -199,9 +207,10 @@ fn a_plugin_that_is_loaded_again_and_again_leaves_nothing_behind() {
         );
         folder.write(
             "small/main.lua",
-            "local mine = ('y'):rep(50000000)\nplugin.use('large').listen(function() return #mine end)\nplugin.on_step(function() plugin.log(plugin.use('large').size()) end)",
+            "local mine = ('y'):rep(3000000)\nplugin.use('large').listen(function() return #mine end)\nplugin.on_step(function() plugin.log(plugin.use('large').size()) end)",
         );
-        let mut play = folder.play();
+        let options = Options { memory: SMALL, ..folder.options() };
+        let mut play = Play::new(Host::new(options).unwrap());
         // Four times as much as there is altogether.
         for _ in 0..40 {
             play.plugins.reload("large");
@@ -209,7 +218,7 @@ fn a_plugin_that_is_loaded_again_and_again_leaves_nothing_behind() {
             let problems = play.plugins.problems();
             assert!(problems.is_empty(), "{}", problems[0]);
         }
-        assert_eq!(log(&mut play), vec!["100000000"; 40]);
+        assert_eq!(log(&mut play), vec!["6000000"; 40]);
     });
 }
 

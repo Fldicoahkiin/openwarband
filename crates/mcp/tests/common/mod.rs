@@ -15,7 +15,8 @@ use wse3_mcp::{About, Answer, Gate, Tool, key::Key};
 pub struct Program {
     pub key_file: PathBuf,
     pub key: Key,
-    /// Calls of `slow` that nobody waited for any more.
+    /// Calls of `slow` that have begun, and those of them that nobody waited for any more.
+    pub begun: Arc<AtomicUsize>,
     pub left: Arc<AtomicUsize>,
     over: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -44,12 +45,14 @@ impl Program {
         let gate = Gate::open(about, "player", &key_file).unwrap();
         let key = Key::read(gate.key_file()).unwrap();
         let (over, left) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
-        let (ending, counted) = (over.clone(), left.clone());
+        let begun = Arc::new(AtomicUsize::new(0));
+        let (ending, begins, counted) = (over.clone(), begun.clone(), left.clone());
         let work = move || {
             while !ending.load(Ordering::Relaxed) {
                 let Some(call) = gate.next(Duration::from_millis(20)) else { continue };
                 match call.tool.as_str() {
                     "slow" => {
+                        begins.fetch_add(1, Ordering::Relaxed);
                         while !call.is_gone() && !ending.load(Ordering::Relaxed) {
                             std::thread::sleep(Duration::from_millis(5));
                         }
@@ -68,7 +71,7 @@ impl Program {
             }
         };
         let thread = Some(std::thread::spawn(work));
-        Self { key_file, key, left, over, thread }
+        Self { key_file, key, begun, left, over, thread }
     }
 }
 

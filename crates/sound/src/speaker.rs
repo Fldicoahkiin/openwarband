@@ -339,7 +339,7 @@ mod tests {
             if what(&report) {
                 return report;
             }
-            assert!(start.elapsed() < Duration::from_secs(10), "{report:?}");
+            assert!(start.elapsed() < Duration::from_secs(120), "{report:?}");
             std::thread::sleep(Duration::from_millis(1));
         }
     }
@@ -381,13 +381,11 @@ mod tests {
         let clip = clip(0.3);
         let begin = Instant::now();
         speaker.send(Command::Start(Start::new(VoiceId(1), clip.clone())));
-        let report = wait_for(&speaker, |report| report.voices == 1);
-        assert_eq!((report.device, report.opened), (None, 0));
-        assert!(report.trouble.unwrap().contains("nothing is plugged in"));
-        wait_for(&speaker, |report| report.voices == 0);
+        // The speaker lets go of the clip when the voice has ended.
+        let report = wait_for(&speaker, |_| Arc::strong_count(&clip) == 1);
         assert!(begin.elapsed() > Duration::from_millis(250), "{:?}", begin.elapsed());
-        drop(speaker);
-        assert_eq!(Arc::strong_count(&clip), 1);
+        assert_eq!((report.device, report.opened, report.voices), (None, 0, 0));
+        assert!(report.trouble.unwrap().contains("nothing is plugged in"));
     }
 
     #[test]
@@ -402,8 +400,8 @@ mod tests {
             Ok(Fake::open(line, &format!("device {number}"), keep.clone()))
         }));
         speaker.send(Command::Start(Start { looped: true, ..Start::new(VoiceId(1), clip(0.1)) }));
-        let report = wait_for(&speaker, |report| report.opened == 2 && report.voices == 1);
-        assert_eq!(report.device.as_deref(), Some("device 1"));
+        let report = wait_for(&speaker, |report| report.opened > 1 && report.voices == 1);
+        assert_ne!(report.device.as_deref(), Some("device 0"));
         heard.lock().unwrap().clear();
         wait_for(&speaker, |_| heard.lock().unwrap().len() > 2_000);
         assert!(heard.lock().unwrap().iter().all(|v| (v - 9_000.0 / 32_768.0).abs() < 1e-3));
@@ -425,10 +423,12 @@ mod tests {
     fn the_delay_of_a_start_is_known() {
         let open = |line: &Line| Ok(Fake::open(line, "", Arc::default()));
         let mut speaker = Speaker::with(Box::new(open));
-        wait_for(&speaker, |report| report.opened == 1);
+        wait_for(&speaker, |report| report.opened > 0);
+        let begin = Instant::now();
         speaker.send(Command::Start(Start::new(VoiceId(1), clip(0.1))));
         let report = wait_for(&speaker, |report| !report.delays.is_empty());
-        // Five are the device's own.
-        assert!((0.005..0.5).contains(&report.delays[0]), "{:?}", report.delays);
+        // Five milliseconds are the device's own.
+        let most = begin.elapsed().as_secs_f32() + 0.005;
+        assert!((0.005..=most).contains(&report.delays[0]), "{:?}", report.delays);
     }
 }

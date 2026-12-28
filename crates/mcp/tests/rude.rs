@@ -7,9 +7,12 @@ use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
     net::{Shutdown, TcpStream, UdpSocket},
-    sync::atomic::Ordering,
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
+
+/// Whatever takes longer than this does not happen at all, however busy the machine is.
+const LONG: Duration = Duration::from_secs(120);
 
 fn address(program: &Program) -> &str {
     program.key.url.strip_prefix("http://").unwrap().split('/').next().unwrap()
@@ -18,7 +21,7 @@ fn address(program: &Program) -> &str {
 /// Sends these bytes and gives the status of the answer, or nothing if there is none.
 fn send(program: &Program, bytes: &[u8]) -> Option<u16> {
     let mut stream = TcpStream::connect(address(program)).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    stream.set_read_timeout(Some(LONG)).unwrap();
     // The engine may have answered and closed before all of it has gone.
     let _ = stream.write_all(bytes);
     let mut text = vec![];
@@ -180,12 +183,17 @@ fn somebody_who_stops_in_the_middle_holds_nobody_up() {
             stream
         })
         .collect();
-    let start = Instant::now();
     works(&program);
-    assert!(start.elapsed() < Duration::from_secs(2));
+    // It has not waited until they were given up.
+    for stream in &half {
+        stream.set_nonblocking(true).unwrap();
+        let answer = stream.peek(&mut [0]).map_err(|error| error.kind());
+        assert_eq!(answer, Err(std::io::ErrorKind::WouldBlock));
+        stream.set_nonblocking(false).unwrap();
+    }
     // Sooner or later the engine gives up on them.
     for mut stream in half {
-        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        stream.set_read_timeout(Some(LONG)).unwrap();
         let mut text = String::new();
         stream.read_to_string(&mut text).unwrap();
         assert!(text.starts_with("HTTP/1.1 408"), "{text}");
@@ -198,7 +206,7 @@ fn a_crowd_is_turned_away_and_the_place_is_free_again_afterwards() {
     let crowd: Vec<TcpStream> =
         (0..64).map(|_| TcpStream::connect(address(&program)).unwrap()).collect();
     drop(crowd);
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + LONG;
     while send(&program, &request(&program, |_| {}, LIST)) != Some(200) {
         assert!(Instant::now() < until, "nobody gets in any more");
         std::thread::sleep(Duration::from_millis(20));
@@ -208,21 +216,22 @@ fn a_crowd_is_turned_away_and_the_place_is_free_again_afterwards() {
 #[test]
 fn a_call_stops_when_its_connection_goes_or_it_is_cancelled() {
     let program = Program::start("gone");
-    let slow = |id: i64| {
+    let reach = |count: &AtomicUsize, wanted: usize| {
+        let until = Instant::now() + LONG;
+        while count.load(Ordering::Relaxed) < wanted {
+            assert!(Instant::now() < until, "call {wanted} does not get there");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let slow = |id: usize| {
         let params = json!({ "name": "slow", "arguments": {} });
         let body = json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params });
         let mut stream = TcpStream::connect(address(&program)).unwrap();
         stream.write_all(&request(&program, |_| {}, &body.to_string())).unwrap();
-        std::thread::sleep(Duration::from_millis(200));
+        reach(&program.begun, id);
         stream
     };
-    let left = |count: usize| {
-        let until = Instant::now() + Duration::from_secs(5);
-        while program.left.load(Ordering::Relaxed) < count {
-            assert!(Instant::now() < until, "call {count} goes on");
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    };
+    let left = |count: usize| reach(&program.left, count);
     slow(1).shutdown(Shutdown::Both).unwrap();
     left(1);
     let waiting = slow(2);

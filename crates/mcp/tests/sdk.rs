@@ -14,10 +14,16 @@ use rmcp::{
     },
 };
 use serde_json::{Value, json};
-use std::{sync::atomic::Ordering, time::Duration};
+use std::{
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
 use tokio::{process::Command, time::timeout};
 
 type Client = RunningService<RoleClient, ()>;
+
+/// Whatever takes longer than this does not happen at all, however busy the machine is.
+const LONG: Duration = Duration::from_secs(120);
 
 fn lives() -> [ClientLifecycleMode; 2] {
     let preferred_versions = vec![ProtocolVersion::V_2026_07_28];
@@ -74,9 +80,15 @@ async fn the_sdk_lists_and_calls_tools_in_every_way() {
             over_http(&program, life.clone()).await,
             through_the_forwarder(&program, life.clone()).await,
         ] {
-            timeout(Duration::from_secs(20), use_it(&client)).await.unwrap();
+            timeout(LONG, use_it(&client)).await.unwrap();
             client.cancel().await.unwrap();
         }
+    }
+}
+
+async fn reach(count: &AtomicUsize, wanted: usize) {
+    while count.load(Ordering::Relaxed) < wanted {
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 
@@ -85,16 +97,15 @@ async fn a_client_that_leaves_in_the_middle_stops_its_call() {
     let program = Program::start("leaves");
     for (i, life) in lives().into_iter().enumerate() {
         let client = through_the_forwarder(&program, life).await;
-        let slow = client.call_tool(call("slow", json!({})));
-        timeout(Duration::from_millis(500), slow).await.unwrap_err();
+        // It gives up when the engine is in the middle of it.
+        let begun = timeout(LONG, reach(&program.begun, i + 1));
+        tokio::select! {
+            answer = client.call_tool(call("slow", json!({}))) => panic!("{answer:?}"),
+            begun = begun => begun.unwrap(),
+        }
         // The forwarder ends with the client, and its connection with it.
         client.cancel().await.unwrap();
-        let noticed = async {
-            while program.left.load(Ordering::Relaxed) <= i {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        };
-        timeout(Duration::from_secs(5), noticed).await.unwrap();
+        timeout(LONG, reach(&program.left, i + 1)).await.unwrap();
         // The next client is served as before.
         let client = over_http(&program, ClientLifecycleMode::Initialize).await;
         client.call_tool(call("echo", json!({}))).await.unwrap();
@@ -107,6 +118,6 @@ async fn without_the_engine_the_forwarder_says_so_at_once() {
     command.arg("--key").arg(std::env::temp_dir().join("wse3-no-such-key.json"));
     let transport = TokioChildProcess::new(command).unwrap();
     let start = ().serve_with_lifecycle(transport, ClientLifecycleMode::Initialize);
-    let error = timeout(Duration::from_secs(5), start).await.unwrap().unwrap_err();
+    let error = timeout(LONG, start).await.unwrap().unwrap_err();
     assert!(error.to_string().contains("--agent"), "{error}");
 }

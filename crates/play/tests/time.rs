@@ -9,7 +9,7 @@ use std::{
         Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 use support::{Folder, deep, log, status, steps};
 use wse3_play::{Host, Options, Play, Status, Ticks};
@@ -43,105 +43,31 @@ fn play(name: &str, main: &str, step_limit: Duration) -> (Folder, Play) {
     (folder, play)
 }
 
-/// Seconds on the wall of the last step.
-fn took(play: &mut Play) -> f64 {
-    log(play).last().expect("it writes in every step").parse().unwrap()
-}
-
-#[cfg(windows)]
-mod stand {
-    use std::time::Duration;
-    use windows::Win32::System::Threading::{
-        GetCurrentThreadId, OpenThread, ResumeThread, SuspendThread, THREAD_SUSPEND_RESUME,
-    };
-
-    pub struct Thread(u32);
-
-    impl Thread {
-        pub fn here() -> Self {
-            // SAFETY: it only asks for a number.
-            Self(unsafe { GetCurrentThreadId() })
-        }
-
-        /// The thread does nothing for this long.
-        pub fn stand_still(&self, time: Duration) {
-            // SAFETY: the thread runs a test that waits for this one, and nothing here needs a lock that
-            // it could hold meanwhile.
-            unsafe {
-                let thread = OpenThread(THREAD_SUSPEND_RESUME, false, self.0).unwrap();
-                assert_ne!(SuspendThread(thread), u32::MAX);
-                std::thread::sleep(time);
-                assert_ne!(ResumeThread(thread), u32::MAX);
-            }
-        }
-    }
-}
-
-#[cfg(unix)]
-mod stand {
-    use std::{
-        sync::atomic::{AtomicU64, Ordering},
-        time::Duration,
-    };
-
-    static NANOSECONDS: AtomicU64 = AtomicU64::new(0);
-
-    pub struct Thread(libc::pthread_t);
-
-    // SAFETY: the number of a thread can be used everywhere.
-    unsafe impl Send for Thread {}
-
-    extern "C" fn sleep(_: libc::c_int) {
-        let time = Duration::from_nanos(NANOSECONDS.load(Ordering::Relaxed));
-        let time =
-            libc::timespec { tv_sec: time.as_secs() as _, tv_nsec: time.subsec_nanos() as _ };
-        // SAFETY: this is allowed in the middle of anything.
-        unsafe { libc::nanosleep(&time, std::ptr::null_mut()) };
-    }
-
-    impl Thread {
-        pub fn here() -> Self {
-            // SAFETY: it only asks for a number.
-            Self(unsafe { libc::pthread_self() })
-        }
-
-        /// The thread does nothing for this long.
-        pub fn stand_still(&self, time: Duration) {
-            NANOSECONDS.store(time.as_nanos() as u64, Ordering::Relaxed);
-            // SAFETY: the thread runs a test that waits for this one, and `sleep` only sleeps.
-            unsafe {
-                libc::signal(libc::SIGUSR1, sleep as *const () as libc::sighandler_t);
-                assert_eq!(libc::pthread_kill(self.0, libc::SIGUSR1), 0);
-            }
-            std::thread::sleep(time);
-        }
-    }
-}
-
 #[test]
 fn a_plugin_goes_on_after_the_computer_stood_still_in_the_middle_of_it() {
     let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     deep(|| {
-        let (_folder, mut play) = play("stood-still", &worker(0.3), Duration::from_secs(1));
-        let begin = Instant::now();
-        // Until it has been in the middle of the script, and not beside it.
-        loop {
-            let thread = stand::Thread::here();
-            let other = std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(100));
-                thread.stand_still(Duration::from_secs(2));
-            });
-            steps(&mut play, 1);
-            other.join().unwrap();
-            let problems = play.plugins.problems();
-            assert!(problems.is_empty(), "{}", problems[0]);
-            if took(&mut play) > 2.0 {
-                break;
-            }
-            assert!(begin.elapsed() < Duration::from_secs(60), "it never met the script");
-        }
-        steps(&mut play, 1);
-        assert_eq!(status(&play.plugins, "worker"), &Status::Running);
+        let folder = Folder::new("stood-still");
+        folder.write("worker/still.glb", "");
+        folder.write(
+            "worker/main.lua",
+            "plugin.on_step(function(step)
+    if step.number == 4 then plugin.body('still.glb') end
+    plugin.log(step.number)
+end)",
+        );
+        // In the middle of the call, the thread does nothing for four times as long as it may work.
+        let still: wse3_play::Models = Box::new(|_| {
+            std::thread::sleep(Duration::from_secs(2));
+            Ok(vec![("hips".into(), glam::Vec3::ZERO)])
+        });
+        let step_limit = Duration::from_millis(500);
+        let options = Options { step_limit, models: Some(still), ..folder.options() };
+        let mut play = Play::new(Host::new(options).unwrap());
+        steps(&mut play, 5);
+        let problems = play.plugins.problems();
+        assert!(problems.is_empty(), "{}", problems[0]);
+        assert_eq!(log(&mut play), ["1", "2", "3", "4", "5"]);
     });
 }
 
@@ -191,10 +117,12 @@ fn a_loop_without_an_end_is_broken_off_while_other_programs_have_all_processors(
         let main = "plugin.on_step(function(step) while step.number == 4 do end end)";
         let (_folder, mut play) = play("crowded-loop", main, Duration::from_millis(100));
         let _crowd = Crowd::new(2);
-        let start = Instant::now();
+        play.plugins.spent();
         steps(&mut play, 1);
-        assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
         assert!(play.plugins.problems()[0].what.contains("took too long"));
+        // Not on the wall: that depends on how many others want the processors.
+        let worked = play.plugins.spent().iter().map(|spent| spent.worked).max().unwrap();
+        assert!(worked < Duration::from_secs(1), "{worked:?}");
     });
 }
 

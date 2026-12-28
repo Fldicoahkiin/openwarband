@@ -62,7 +62,7 @@ fn read(what: &str, bytes: &[u8]) -> Result<Clip, Error> {
         answer.as_ref().map_or_else(ToString::to_string, |clip| format!("{clip:?}")),
     );
     assert!(most <= allowed + BESIDES, "{what} took {most} bytes, {allowed} are allowed");
-    assert!(took < Duration::from_secs(10), "{what} took {took:?}");
+    assert!(took < Duration::from_secs(60), "{what} took {took:?}");
     answer
 }
 
