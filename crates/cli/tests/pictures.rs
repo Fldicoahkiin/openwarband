@@ -83,7 +83,7 @@ fn draw(scene: &Scene, api: Api, anisotropy: u8) -> (Picture, Adapter) {
     let mut renderer = Renderer::new(&options).unwrap();
     // Without it, having no messages would mean nothing.
     assert!(renderer.adapter().validation, "{api:?} validation is not on, see README.md");
-    let stage = Stage::new(&mut renderer, &library, scene).unwrap();
+    let mut stage = Stage::new(&mut renderer, &library, scene).unwrap();
     let desc = TargetDesc { size: scene.size, format: TargetFormat::Rgba8, shared: false };
     let target = renderer.create_target(&desc).unwrap();
     for index in 0..FRAMES {

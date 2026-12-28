@@ -268,7 +268,7 @@ fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Res
     let blank = wse3_render::Frame::new(scene.camera());
     let per_frame = Duration::try_from_secs_f64(upload / 1000.0).context("--upload")?;
     let pace = Pace { per_frame };
-    let stage = Stage::spread(&mut renderer, library, scene, pace, |renderer| {
+    let mut stage = Stage::spread(&mut renderer, library, scene, pace, |renderer| {
         renderer.render(target, &blank)?;
         Ok(())
     })?;

@@ -17,6 +17,7 @@ gets meshes, textures, lights and draws, and never learns that there is a game.
 - [Grass](#grass)
 - [Levels of detail](#levels-of-detail)
 - [Light](#light)
+- [Flames and smoke](#flames)
 - [Soldiers](#soldiers)
 - [Loading](#loading)
 - [What is missing](#what-is-missing)
@@ -39,7 +40,7 @@ The answer is JSON:
 
 | Field | Contents |
 |---|---|
-| `place` | Props, plants, tufts of grass, lights, particle systems that are not drawn, where the ground comes from, and notes on what else was left out |
+| `place` | Props, plants, tufts of grass, lights, particle systems and how many of them are drawn, where the ground comes from, and notes on what else was left out |
 | `missing` | What the scene asks for and the game does not have, with how often |
 | `loaded` | Meshes, triangles, textures, megabytes, milliseconds, frames that the uploads took |
 | `passes`, `milliseconds` | Calls and triangles of each pass, time on the processor and on the graphics card |
@@ -59,18 +60,21 @@ fields of `effects` or `place`.
 | `flora_kinds.txt` | Meshes of each plant, where it grows, how densely |
 | `ground_specs.txt` | Material of each kind of ground, the bare ground under it, metres that a texture covers |
 | `skyboxes.txt` | Sky mesh, direction and colour of the sun, ambient light, fog |
+| `particle_systems.txt` | Mesh, rate, life, speed, colours and sizes of flames, sparks and smoke |
 
 - **Names count, not numbers.** Files keep both, and tables have changed since the scenes were saved.
 - Props marked `sokf_invisible` are barriers for the editor. They are counted and not drawn, and still [stop people](#what-stops-people).
 - Negative scales mirror a prop. It then uses a mesh with turned triangles, so that culling still
   removes the back.
-- Lights belong to props whose start-up script adds them. The scripts are run for that purpose with
-  the few operations that decide on lights: arithmetic, comparisons, blocks, the scale of the prop, the
-  time of day, `set_current_color`, `set_position_delta`, `add_point_light`. Any other operation is
+- Lights, flames and smoke belong to props whose start-up script adds them. The scripts are run for
+  that purpose with the few operations that decide on them: arithmetic, comparisons, blocks, the scale of the prop, the
+  time of day, `set_current_color`, `set_position_delta`, `add_point_light`,
+  `particle_system_add_new`. Any other operation is
   listed in `notes` with its number.
 - Files come with modules that anyone can make. Counts are checked against the length of the file, a
   ground has at most 512 corners along an edge and 32 layers, and the name of a scene cannot lead to
-  another folder.
+  another folder. The scripts of a prop run at most 10,000 operations, and those of a scene a million:
+  the longest of the game has 22.
 
 <a id="ground"></a>
 ## Ground
@@ -170,6 +174,25 @@ Lamps above 100 % count as 100 %. Two rooms with lamps of 133 % and 374 % only f
 The skies come as pairs of images with a high range: colours, and exponents of two with a scale and a
 bias in the sky's material. `module_skyboxes.py` of the public module system names these fields.
 
+<a id="flames"></a>
+## Flames and smoke
+
+They are [particles](effects.md) like any other. `particle_systems.txt` says how many there are, how
+long they live and how their colour, size and alpha change, and the public module system names the
+columns. Pictures of the first tavern and the first castle settled what the names leave open:
+
+| | |
+|---|---|
+| Brightness of what adds light | 20 times its texture. The glow around a fire bowl has at most 54 of 255 there, and is as bright as the wood behind it in the original |
+| Gravity | A share of 9.81 m/s². Negative numbers rise |
+| Damping | Drag per second |
+| The box that particles start in | Its numbers count to both sides from the middle |
+| Turbulence | Eddies of that size that push with that many m/s² |
+
+All of it has burned for six seconds when a place is put up. Then it goes on in steps of 1/60 s, so a
+moment always looks the same. Beyond 200 m nothing burns. The twelve sources of the tavern take
+0.03 ms on the graphics card at 2160 x 1369.
+
 <a id="soldiers"></a>
 ## Soldiers
 
@@ -266,10 +289,10 @@ What differs in the picture:
 | `scn_town_1_arena` | Five trees outside the wall are missing | Their names are not in `flora_kinds.txt`. The original shows no tree where one of them would stand in view |
 | | Tufts of dry grass stand elsewhere | Same dice |
 | | The lowest metre of the walls is not as dark | Not known |
-| `scn_town_1_tavern` | No flames, glow or sparks at the fire bowls | Particles are not drawn |
-| | The rug and the posts next to the bowls are darker | The original adds the glow of the flames |
+| `scn_town_1_tavern` | Flames have other shapes and are not as white in the middle, and no light spreads from them over the picture | Our own dice, and no bloom |
+| | The rug is darker | Not known |
 | | Stones and boards have less contrast. Between the darkest and the brightest tenth of a surface, the original spans 1.1 to 1.6 times as many stops | Probably the ambient light, which comes evenly from everywhere here. The gap is there in the attic too, where no lamp reaches. Under the open sky it is about 1.1 times |
-| `scn_castle_1_interior` | No flames at the wall lamps, and less light right next to them | Particles are not drawn |
+| `scn_castle_1_interior` | The bowls and the walls right next to the flames are darker | Lamps above 100 % count as 100 % |
 | | Less contrast | As in the tavern |
 | | The player is missing | Only the place is drawn |
 
@@ -292,7 +315,8 @@ Scales of props could not be checked: the running game reported 0 for all of the
 ## Limits today
 
 - Water is not drawn. Neither the height of a river nor its shape is in a file.
-- Particles are not drawn. Their places are read from the start-up scripts.
+- Particles that burst now and then, and those with a mesh of more than 64 triangles, are not drawn.
+  Smoke takes no light, so it is as bright at night.
 - Props do not move, and scripts only decide on lights.
 - Point lights cast no shadows, so a lamp shines through a wall.
 - Clouds, rain and snow are not chosen. The sky is that of a clear day.

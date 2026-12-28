@@ -4369,6 +4369,7 @@ dependencies = [
  "serde",
  "serde_json",
  "wse3-assets",
+ "wse3-effects",
  "wse3-render",
 ]
 

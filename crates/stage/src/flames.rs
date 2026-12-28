@@ -1,0 +1,300 @@
+//! Flames, sparks and smoke that props of a scene give off, as the module's particle systems say.
+//!
+//! They fly like the particles of any other effect, in steps of a fixed length. The files leave some
+//! things open, which were set by pictures of the game: `gravity` is a share of that of the earth,
+//! `damping` is the drag per second, the box that particles start in reaches as far as its numbers
+//! say to both sides, and the front of a mesh, which is its +y side, faces the eye.
+
+use crate::resources::Catalog;
+use anyhow::Result;
+use glam::{Affine3A, DVec3, Mat3, Vec3};
+use std::sync::Arc;
+use wse3_assets::{Billboard, Keys, ParticleSystem};
+use wse3_effects::{
+    Birth, Blend, Cloud, Corner, Curve, Dice, Eye, Facing, Look, Motion, Nothing, Pose, STEP,
+    Sprite, Throw,
+};
+use wse3_render::{Camera, Stroke, StrokeCorner, StrokeKind, TextureId, TextureUse};
+
+/// Sources in a scene, and particles of all of them.
+const MOST_SOURCES: usize = 2_000;
+const MOST_PARTICLES: usize = 20_000;
+/// Particles of one source.
+const MOST_OF_ONE: f32 = 1_500.0;
+/// Triangles of a mesh that a particle may have.
+const MOST_TRIANGLES: usize = 64;
+/// Metres beyond which nobody sees a flame.
+const FAR: f64 = 200.0;
+/// Seconds that everything has burned when a scene begins, at most.
+const BEFORE: f32 = 6.0;
+/// Metres over which a particle fades in front of a surface.
+const SOFT: f32 = 0.12;
+/// How many times as bright as their texture particles are that add light. The brightest point of the
+/// glow around a fire has 54 of 255 in its texture, and in pictures of the first tavern it adds
+/// about as much light as the wood behind it has.
+const FIRE: f32 = 20.0;
+
+/// Something in a scene that gives off particles.
+#[derive(Clone, Copy, Debug)]
+pub struct Source {
+    /// Number of the particle system.
+    pub system: u32,
+    /// Its place, and its axes without the scale of the prop.
+    pub pose: Pose,
+}
+
+impl Source {
+    /// Sits at an offset, in metres along the axes of a prop.
+    pub(crate) fn new(system: u32, place: &Affine3A, offset: [f32; 3]) -> Self {
+        let axes = [place.matrix3.x_axis, place.matrix3.y_axis, place.matrix3.z_axis];
+        let [x, y, z] = axes.map(|axis| Vec3::from(axis).normalize_or_zero());
+        let turn = Mat3::from_cols(x, y, z);
+        let place = Vec3::from(place.translation) + turn * Vec3::from(offset);
+        Self { system, pose: Pose { place: place.as_dvec3(), turn } }
+    }
+}
+
+struct Kind {
+    birth: Birth,
+    motion: Motion,
+    look: Look,
+    rate: f32,
+    /// Of the catalog.
+    picture: Option<TextureId>,
+}
+
+struct Burning {
+    kind: usize,
+    pose: Pose,
+    before: DVec3,
+    cloud: Cloud,
+}
+
+/// All sources of a scene.
+#[derive(Default)]
+pub(crate) struct Flames {
+    kinds: Vec<Kind>,
+    sources: Vec<Burning>,
+    /// Steps that they have taken since the scene began.
+    steps: Option<u64>,
+}
+
+/// Particles that are drawn together.
+pub struct Sprites {
+    pub kind: StrokeKind,
+    pub picture: Option<TextureId>,
+    pub corners: Vec<StrokeCorner>,
+}
+
+impl Sprites {
+    pub fn stroke(&self) -> Stroke<'_> {
+        Stroke { picture: self.picture, ..Stroke::new(self.kind, &self.corners) }
+    }
+}
+
+pub(crate) fn eye(camera: &Camera) -> Eye {
+    let [place, right, up, forward] =
+        [camera.position, camera.right, camera.up, camera.forward].map(Vec3::from);
+    Eye { place: place.as_dvec3(), right, up, forward }
+}
+
+/// Corners as strokes have them.
+pub fn corner(corner: &Corner) -> StrokeCorner {
+    let Corner { position, color, uv } = *corner;
+    StrokeCorner { position, color, uv }
+}
+
+fn curve(keys: Keys) -> Curve<f32> {
+    let [[first, a], [second, b]] = keys;
+    // Two keys in the wrong order, or at the same time, are one step in the middle.
+    Curve(if second > first { vec![(first, a), (second, b)] } else { vec![(0.0, a), (1.0, b)] })
+}
+
+/// Colours have keys for each channel at times of their own.
+fn colors(keys: [Keys; 3]) -> Curve<[f32; 3]> {
+    let curves = keys.map(curve);
+    let mut times: Vec<f32> = curves.iter().flat_map(|c| c.0.iter().map(|(at, _)| *at)).collect();
+    times.sort_by(f32::total_cmp);
+    times.dedup();
+    let at = |time: f32| [0, 1, 2].map(|n: usize| curves[n].at(time).unwrap_or(1.0).max(0.0));
+    Curve(times.into_iter().map(|time| (time, at(time))).collect())
+}
+
+impl Kind {
+    /// Nothing for systems that burst now and then, and for meshes that are more than a few
+    /// triangles.
+    fn new(catalog: &mut Catalog, system: &ParticleSystem) -> Result<Option<Self>> {
+        let library = catalog.library;
+        if !system.always_emits() {
+            return Ok(None);
+        }
+        let Some(meshes) = catalog.found(library.meshes(&system.mesh))? else { return Ok(None) };
+        let Some(&mesh) = meshes.first() else { return Ok(None) };
+        let geometry = mesh.archive.geometry(mesh.mesh, None)?;
+        if geometry.indices.len() > MOST_TRIANGLES * 3 {
+            return Ok(None);
+        }
+        let corners = geometry.indices.iter().map(|&n| &geometry.vertices[n as usize]);
+        let shape: Arc<[_]> =
+            corners.map(|v| ([-v.position[0], -v.position[1], v.position[2]], v.uv)).collect();
+        let Some(material) = catalog.found(library.material(mesh, &mesh.mesh.material))? else {
+            return Ok(None);
+        };
+        let picture = match &material.diffuse {
+            Some(name) => catalog.texture(name, TextureUse::Color)?,
+            None => None,
+        };
+        let blend = if matches!(material.flags >> 8 & 7, 2 | 4) { Blend::Add } else { Blend::Mix };
+
+        let life = system.life.clamp(0.02, 60.0);
+        let rate = system.rate.clamp(0.0, MOST_OF_ONE / life);
+        // Particles come out of nothing.
+        let mut alpha = curve(system.alpha);
+        if alpha.0[0].0 > 0.0 {
+            alpha.0.insert(0, (0.0, 0.0));
+        }
+        let near = |v: f32, most: f32| v.clamp(-most, most);
+        Ok(Some(Self {
+            birth: Birth {
+                throw: Throw::Box {
+                    half: Vec3::from(system.emit_box.map(|edge| near(edge, 100.0))).abs(),
+                    velocity: Vec3::from(system.velocity.map(|v| near(v, 100.0))),
+                    random: near(system.randomness, 100.0),
+                },
+                starts: [0.0; 2],
+                speed: [0.0; 2],
+                life: [life; 2],
+                size: if system.any_size() { [0.7, 1.3] } else { [1.0; 2] },
+                alpha: [1.0; 2],
+                color: [1.0; 3],
+                turning: near(system.rotation, 3600.0).abs().to_radians(),
+                any_turn: system.any_rotation(),
+            },
+            motion: Motion {
+                drag: system.damping.clamp(0.0, 60.0),
+                turn_drag: system.rotation_damping.clamp(0.0, 60.0),
+                gravity: near(system.gravity * 9.81, 100.0),
+                bounce: None,
+                swirl: [system.turbulence_size.clamp(0.01, 1000.0), near(system.turbulence, 100.0)],
+            },
+            look: Look {
+                sprite: Sprite::None,
+                shape,
+                facing: match system.billboard() {
+                    _ if system.turns_to_velocity() => Facing::Way,
+                    Billboard::Full => Facing::Eye,
+                    Billboard::Upright => Facing::Upright,
+                    Billboard::None => Facing::Free,
+                },
+                blend,
+                soft: SOFT,
+                bright: if blend == Blend::Add { FIRE } else { 1.0 },
+                size: curve(system.scale),
+                alpha,
+                color: Some(colors(system.color)),
+                shaded: false,
+            },
+            rate,
+            picture,
+        }))
+    }
+}
+
+impl Flames {
+    /// Beyond [`MOST_SOURCES`] they are left out. The answer also says how many burn.
+    pub fn new(catalog: &mut Catalog, sources: &[Source]) -> Result<(Self, usize)> {
+        let systems = &catalog.library.particle_systems;
+        let mut known: Vec<(u32, Option<usize>)> = vec![];
+        let mut out = Self::default();
+        for (n, source) in sources.iter().take(MOST_SOURCES).enumerate() {
+            let kind = match known.iter().find(|(system, _)| *system == source.system) {
+                Some((_, kind)) => *kind,
+                None => {
+                    let system = systems.get(source.system as usize);
+                    let kind = system.map(|system| Kind::new(catalog, system)).transpose()?;
+                    let place = kind.flatten().map(|kind| {
+                        out.kinds.push(kind);
+                        out.kinds.len() - 1
+                    });
+                    known.push((source.system, place));
+                    place
+                }
+            };
+            let Some(kind) = kind else { continue };
+            let mut pose = source.pose;
+            if systems[source.system as usize].global_direction() {
+                pose.turn = Mat3::IDENTITY;
+            }
+            let cloud = Cloud::new(pose.place, Dice::new(n as u64));
+            out.sources.push(Burning { kind, pose, before: pose.place, cloud });
+        }
+        let burn = out.sources.len();
+        Ok((out, burn))
+    }
+
+    /// Goes on to a moment, in seconds, and gives what there is to draw then. The pictures are those
+    /// of the catalog.
+    pub fn draw(&mut self, camera: &Camera, time: f32) -> Vec<Sprites> {
+        if self.sources.is_empty() {
+            return vec![];
+        }
+        let eye = eye(camera);
+        let exact = f64::from(time.max(0.0)) / f64::from(STEP);
+        let due = exact.ceil() as u64;
+        let part = 1.0 - (due as f64 - exact) as f32;
+        let passed = match self.steps {
+            // Longer than anything burns, so it begins anew.
+            Some(steps) if due >= steps && due - steps < (BEFORE / STEP) as u64 => due - steps,
+            _ => {
+                for source in &mut self.sources {
+                    source.cloud = Cloud::new(source.pose.place, Dice::new(due));
+                }
+                (BEFORE / STEP) as u64
+            }
+        };
+        self.steps = Some(due);
+        let near = |source: &&mut Burning| source.pose.place.distance(eye.place) < FAR;
+        let mut all: usize = self.sources.iter().map(|source| source.cloud.len()).sum();
+        for source in self.sources.iter_mut().filter(near) {
+            let kind = &self.kinds[source.kind];
+            // A flame that burns for half a second does not have to burn for six before it is seen.
+            let whole = (kind.birth.life[1] * 1.2 / STEP) as u64 + 1;
+            for _ in 0..passed.min(whole.max(1)) {
+                all -= source.cloud.len();
+                source.cloud.step(&kind.motion, &Nothing);
+                let room = MOST_PARTICLES.saturating_sub(all + source.cloud.len());
+                let from = (source.before, &source.pose);
+                source.cloud.pour(kind.rate, &kind.birth, from, &kind.motion, room);
+                all += source.cloud.len();
+            }
+        }
+        let mut order: Vec<(f32, usize)> = (self.sources.iter().enumerate())
+            .map(|(n, source)| ((source.pose.place - eye.place).as_vec3().dot(eye.forward), n))
+            .filter(|(away, _)| *away > -5.0 && f64::from(*away) < FAR)
+            .collect();
+        order.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut out: Vec<Sprites> = vec![];
+        let mut corners = vec![];
+        for (_, n) in order {
+            let source = &self.sources[n];
+            let kind = &self.kinds[source.kind];
+            corners.clear();
+            source.cloud.draw(&kind.look, part, &eye, source.pose.turn.z_axis, &mut corners);
+            let blend = match kind.look.blend {
+                Blend::Mix => StrokeKind::Mix { soft: SOFT },
+                Blend::Add => StrokeKind::Add { soft: SOFT },
+            };
+            let corners = corners.iter().map(corner);
+            match out.last_mut() {
+                Some(last) if (last.kind, last.picture) == (blend, kind.picture) => {
+                    last.corners.extend(corners);
+                }
+                _ => {
+                    let corners = corners.collect();
+                    out.push(Sprites { kind: blend, picture: kind.picture, corners });
+                }
+            }
+        }
+        out
+    }
+}

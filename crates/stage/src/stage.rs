@@ -2,6 +2,7 @@
 
 use crate::{
     army,
+    flames::{Flames, Sprites},
     place::{self, Placed, Static},
     resources::{self, Catalog, LoadReport, Loaded, Pace, Sphere},
     scene::{Person, Prop, Scene},
@@ -158,6 +159,7 @@ pub struct Content<'a> {
     statics: Vec<Static>,
     /// Lights that belong to things in the scene.
     lights: Vec<Light>,
+    flames: Flames,
     pub place: Option<Placed>,
 }
 
@@ -229,6 +231,7 @@ impl<'a> Content<'a> {
             clips: Clips::new(),
             statics: vec![],
             lights: vec![],
+            flames: Flames::default(),
             place: None,
         };
         if scene.floor > 0.0 && scene.place.is_none() {
@@ -238,6 +241,9 @@ impl<'a> Content<'a> {
             let mut placed = place::put_up(&mut content.catalog, wanted)?;
             content.statics.append(&mut placed.statics);
             content.lights.append(&mut placed.lights);
+            let (flames, burn) = Flames::new(&mut content.catalog, &placed.sources)?;
+            placed.report.particles_drawn = burn as u32;
+            content.flames = flames;
             content.place = Some(placed);
         }
         for prop in &scene.props {
@@ -469,6 +475,15 @@ impl<'a> Stage<'a> {
         moment
     }
 
+    /// Flames, sparks and smoke of the scene at a time, which go over a frame.
+    pub fn flames(&mut self, camera: &Camera, time: f32) -> Vec<Sprites> {
+        let mut sprites = self.content.flames.draw(camera, time);
+        for Sprites { picture, .. } in &mut sprites {
+            *picture = picture.map(|id| self.loaded.textures[id.0 as usize]);
+        }
+        sprites
+    }
+
     /// The frame that shows a moment in the light of the scene. The moment may have got more to draw
     /// since the scene gave it.
     pub fn frame<'f>(
@@ -504,7 +519,7 @@ impl<'a> Stage<'a> {
 
     /// Draws one frame as the scene's own camera sees it.
     pub fn render(
-        &self,
+        &mut self,
         renderer: &mut Renderer,
         target: TargetId,
         index: u32,
@@ -512,7 +527,10 @@ impl<'a> Stage<'a> {
         before: Option<f32>,
     ) -> Result<Report> {
         let camera = self.scene.camera();
+        let flames = self.flames(&camera, time);
+        let strokes: Vec<_> = flames.iter().map(Sprites::stroke).collect();
         let moment = self.moment(&camera, time, before);
-        Ok(renderer.render(target, &self.frame(camera, &moment, index, time, before))?)
+        let frame = self.frame(camera, &moment, index, time, before);
+        Ok(renderer.render_with_strokes(target, &frame, &strokes)?)
     }
 }

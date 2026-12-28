@@ -2,7 +2,7 @@
 //!
 //! A prop such as `spr_light` is nothing but a script that adds a light. The scripts are lists of
 //! operations with the numbers of `header_operations.py` in the public module system. This runs the
-//! few that decide on lights, and says which others it met.
+//! few that decide on lights and particles, and says which others it met.
 
 use crate::{Result, tables::Words};
 use std::collections::HashMap;
@@ -15,6 +15,10 @@ const NEGATED: u64 = 0x8000_0000;
 const KIND: u32 = 56;
 const REGISTER: u64 = 1;
 const VARIABLE: u64 = 17;
+/// Operations that one prop runs. The longest scripts of the game have some dozens.
+const MOST_RUN: usize = 10_000;
+/// Different operations that are listed as not understood.
+const MOST_UNKNOWN: usize = 100;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Operation {
@@ -64,6 +68,8 @@ pub struct Started {
     pub particles: Vec<(u32, [f32; 3])>,
     /// Operations that nothing here understands.
     pub unknown: Vec<u64>,
+    /// How many operations it had.
+    pub operations: usize,
 }
 
 struct Machine {
@@ -138,7 +144,7 @@ impl Machine {
             2071 | 1852 | 702 => {}
             // Sounds, bursts of particles, moves of a position for them, hit points, and banners.
             600 | 700 | 721 | 722 | 1968 | 1969 | 1814 | 1982 | 521 => {}
-            _ if self.out.unknown.contains(&code) => {}
+            _ if self.out.unknown.len() >= MOST_UNKNOWN || self.out.unknown.contains(&code) => {}
             _ => self.out.unknown.push(code),
         }
         None
@@ -161,6 +167,10 @@ pub(crate) fn start(triggers: &[Trigger], scale: [f32; 3], hour: u32) -> Started
         // For each open block, whether what follows runs, and whether an else would still run.
         let mut blocks: Vec<(bool, bool)> = vec![(true, false)];
         for Operation { code, values } in &trigger.operations {
+            if machine.out.operations == MOST_RUN {
+                return machine.out;
+            }
+            machine.out.operations += 1;
             let runs = blocks.last().is_some_and(|block| block.0);
             match code {
                 // try_begin

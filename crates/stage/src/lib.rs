@@ -3,6 +3,7 @@
 
 mod army;
 pub mod day;
+mod flames;
 mod grass;
 pub mod ground;
 pub mod place;
@@ -11,3 +12,5 @@ pub mod scene;
 mod sky;
 pub mod solid;
 pub mod stage;
+
+pub use flames::{Source, Sprites, corner};

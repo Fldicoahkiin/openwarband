@@ -1,6 +1,7 @@
 //! Puts up what a scene file lists: the room or the ground, props, items, plants and lights.
 
 use crate::{
+    flames::Source,
     grass,
     ground::{self, Heights, Surface},
     resources::{Catalog, vertex},
@@ -46,8 +47,9 @@ pub struct PlaceReport {
     /// Barriers and the like, which only the scene editor shows.
     pub invisible: u32,
     pub lights: u32,
-    /// Flames, smoke and the like, which are not drawn.
+    /// Flames, smoke and the like, and how many of them are drawn.
     pub particles: u32,
+    pub particles_drawn: u32,
     /// Where the heights of the ground come from.
     pub ground: String,
     /// Things that had to be guessed or left out.
@@ -57,6 +59,8 @@ pub struct PlaceReport {
 pub struct Placed {
     pub statics: Vec<Static>,
     pub lights: Vec<Light>,
+    /// Flames, smoke and the like.
+    pub sources: Vec<Source>,
     pub heights: Option<Heights>,
     pub entries: Vec<Entry>,
     /// Meshes and places of props, which nobody can stand in.
@@ -114,9 +118,15 @@ fn lamp(place: &Affine3A, light: &PropLight, bright: f32) -> Light {
     }
 }
 
+/// Operations that the start-up scripts of all props run together. The largest scenes of the game need
+/// some thousands.
+const MOST_OPERATIONS: usize = 1_000_000;
+
 struct Site<'c, 'a> {
     catalog: &'c mut Catalog<'a>,
     out: Placed,
+    /// Operations that scripts may still run.
+    operations: usize,
 }
 
 impl Site<'_, '_> {
@@ -156,8 +166,18 @@ impl Site<'_, '_> {
                 let Some(prop) = self.catalog.found(library.prop(&object.name))? else {
                     return Ok(());
                 };
-                let started = prop.start(object.scale, hour);
-                self.out.report.particles += started.particles.len() as u32;
+                let started = match self.operations {
+                    0 => Default::default(),
+                    _ => prop.start(object.scale, hour),
+                };
+                self.operations = self.operations.saturating_sub(started.operations);
+                if self.operations == 0 && started.operations > 0 {
+                    let text = "start-up scripts were cut off: they run too long".into();
+                    self.out.report.notes.push(text);
+                }
+                let sources = started.particles.iter();
+                let sources = sources.map(|(system, at)| Source::new(*system, &place, *at));
+                self.out.sources.extend(sources);
                 if lamps > 0.0 {
                     let lit = started.lights.iter().map(|light| lamp(&place, light, lamps));
                     self.out.lights.extend(lit);
@@ -252,6 +272,7 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
     let out = Placed {
         statics: vec![],
         lights: vec![],
+        sources: vec![],
         heights: None,
         entries: vec![],
         obstacles: vec![],
@@ -261,7 +282,7 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
             ..Default::default()
         },
     };
-    let mut site = Site { catalog, out };
+    let mut site = Site { catalog, out, operations: MOST_OPERATIONS };
     if let Some(mesh) = &scene.mesh {
         site.mesh(mesh, Affine3A::IDENTITY)?;
         site.out.report.ground = "the room's own".into();
@@ -283,6 +304,7 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
         site.out.report.notes.push(text);
     }
     site.out.report.lights = site.out.lights.len() as u32;
+    site.out.report.particles = site.out.sources.len() as u32;
     Ok(site.out)
 }
 

@@ -6,6 +6,7 @@
 mod body;
 mod brf;
 mod library;
+mod particles;
 mod rig;
 mod sco;
 mod script;
@@ -16,6 +17,7 @@ mod world;
 pub use body::BodyShape;
 pub use brf::{Archive, Geometry, Material, Mesh, Vertex, Weights};
 pub use library::{Library, Located};
+pub use particles::{Billboard, Keys, ParticleSystem};
 pub use rig::{Bone, Clip, Skeleton};
 pub use sco::{Layer, Object, ObjectKind, Paint, SceneFile};
 pub use script::{PropLight, Started};

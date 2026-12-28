@@ -131,7 +131,7 @@ fn check_shadow(api: Api, name: &str) {
     let scene = sunlit();
     let library = support::library();
     let mut renderer = renderer(api);
-    let stage = Stage::new(&mut renderer, &library, &scene).unwrap();
+    let mut stage = Stage::new(&mut renderer, &library, &scene).unwrap();
     let desc = TargetDesc { size: scene.size, format: TargetFormat::Rgba8, shared: false };
     let target = renderer.create_target(&desc).unwrap();
     stage.render(&mut renderer, target, 0, 0.0, None).unwrap();
@@ -196,9 +196,9 @@ fn motion_is_that_of_the_figure_between_two_moments() {
     let target = renderer.create_target(&desc).unwrap();
     // The action takes 0.8 seconds.
     let times = [0.20f32, 0.24];
-    let stage = Stage::new(&mut renderer, &library, &first).unwrap();
+    let mut stage = Stage::new(&mut renderer, &library, &first).unwrap();
     stage.render(&mut renderer, target, 0, times[0], None).unwrap();
-    let stage = Stage::new(&mut renderer, &library, &second).unwrap();
+    let mut stage = Stage::new(&mut renderer, &library, &second).unwrap();
     stage.render(&mut renderer, target, 1, times[1], Some(times[0])).unwrap();
     let path = soldier::folder("motion").join("motion.bin");
     std::fs::write(&path, renderer.read_layer(target, Layer::Motion).unwrap()).unwrap();

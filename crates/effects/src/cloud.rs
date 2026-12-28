@@ -421,7 +421,7 @@ fn axes(
     match facing {
         Facing::Eye => {
             let (sin, cos) = (libm::sinf(turn), libm::cosf(turn));
-            [eye.right * cos + eye.up * sin, eye.up * cos - eye.right * sin, -eye.forward]
+            [eye.right * cos + eye.up * sin, eye.up * cos - eye.right * sin, toward]
         }
         Facing::Upright => standing(up),
         Facing::Way => standing(p.speed.normalize_or(up)),

@@ -71,7 +71,7 @@ fn stop(renderer: &mut Renderer, library: &Library, plan: &Plan, name: &str) -> 
     }
 
     let start = Instant::now();
-    let stage = Stage::new(renderer, library, &scene)?;
+    let mut stage = Stage::new(renderer, library, &scene)?;
     renderer.wait()?;
     let load = milliseconds(start);
     let desc = TargetDesc { size: scene.size, format: TargetFormat::Rgba8, shared: false };

@@ -1,8 +1,8 @@
 //! The resources of one module, found by name the way the module declares them.
 
 use crate::{
-    Archive, BodyShape, Clip, Error, GroundKind, Material, Mesh, PlantKind, PropKind, Result,
-    Scene, SceneFile, Skeleton, Sky, read, read_text,
+    Archive, BodyShape, Clip, Error, GroundKind, Material, Mesh, ParticleSystem, PlantKind,
+    PropKind, Result, Scene, SceneFile, Skeleton, Sky, particles, read, read_text,
     tables::{self, Action, Item, Skin, Troop},
     world,
 };
@@ -43,6 +43,8 @@ pub struct Library {
     /// In the order of their numbers.
     pub grounds: Vec<GroundKind>,
     pub skies: Vec<Sky>,
+    /// In the order of their numbers.
+    pub particle_systems: Vec<ParticleSystem>,
     scene_files: Files,
     /// Declared archives that are missing or damaged.
     pub warnings: Vec<String>,
@@ -125,6 +127,7 @@ impl Library {
             plants: vec![],
             grounds: vec![],
             skies: vec![],
+            particle_systems: vec![],
             scene_files: HashMap::new(),
             warnings: vec![],
         };
@@ -137,6 +140,8 @@ impl Library {
             }
         }
         let table = |file: &str| read_text(&root.join(file)).map(|text| (root.join(file), text));
+        let (path, text) = table("particle_systems.txt")?;
+        library.particle_systems = particles::systems(&text).map_err(|e| e.at(&path))?;
         let (path, text) = table("actions.txt")?;
         library.actions = tables::actions(&text).map_err(|e| e.at(&path))?;
         let (path, text) = table("item_kinds1.txt")?;
