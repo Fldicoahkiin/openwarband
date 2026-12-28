@@ -187,3 +187,57 @@ fn dual(influences: impl Iterator<Item = (u16, f32)>, joints: &[Affine3A]) -> Af
     let shift = Quat::from_vec4(moved / length) * turn.conjugate() * 2.0;
     Affine3A::from_rotation_translation(turn, shift.xyz())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Influences, Node, Sphere};
+
+    /// A vertex beside a bone along Z, halfway between two joints of which one is twisted.
+    fn twisted(angle: f32, prepare: impl Fn(&mut Mesh)) -> Vec3 {
+        let mut mesh = Mesh {
+            positions: vec![[0.1, 0.0, 1.0]],
+            normals: vec![[1.0, 0.0, 0.0]],
+            influences: Influences::new(1),
+            ..Mesh::default()
+        };
+        mesh.influences.push([(0, 0.5), (1, 0.5)]);
+        prepare(&mut mesh);
+        let model = Model {
+            nodes: vec![Node::default(); 2],
+            skins: vec![Skin { joints: vec![0, 1], inverse_bind: vec![Affine3A::IDENTITY; 2] }],
+            placements: vec![Placement { mesh: 0, node: None, skin: Some(0) }],
+            meshes: vec![mesh],
+            ..Model::default()
+        };
+        let shift = Affine3A::from_translation(Vec3::new(3.0, 4.0, 5.0));
+        let nodes = vec![shift, shift * Affine3A::from_rotation_z(angle)];
+        let solved = Solved { nodes, morphs: Vec::new(), shown: true };
+        model.deform(0, &solved).positions[0] - Vec3::new(3.0, 4.0, 5.0)
+    }
+
+    fn sphere(mesh: &mut Mesh) {
+        let on_bone = Vec3::Z;
+        mesh.spheres.push(Sphere {
+            vertex: 0,
+            center: on_bone,
+            ends: [on_bone; 2],
+            joints: [0, 1],
+            weight: 0.5,
+        });
+    }
+
+    #[test]
+    fn plain_skinning_loses_the_distance_from_a_twisted_bone() {
+        let place = twisted(2.0, |_| {});
+        assert!(place.truncate().length() < 0.06);
+    }
+
+    #[test]
+    fn spheres_and_dual_quaternions_keep_the_distance_from_a_twisted_bone() {
+        for place in [twisted(2.0, sphere), twisted(2.0, |mesh| mesh.dual.push(0))] {
+            let expected = Vec3::new(0.1 * 1.0f32.cos(), 0.1 * 1.0f32.sin(), 1.0);
+            assert!((place - expected).length() < 1e-5, "{place}");
+        }
+    }
+}

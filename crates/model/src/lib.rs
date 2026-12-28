@@ -6,6 +6,7 @@
 //! listed in [`Model::losses`]. See `docs/model.md`.
 
 mod axes;
+mod bytes;
 mod check;
 mod clip;
 mod deform;
