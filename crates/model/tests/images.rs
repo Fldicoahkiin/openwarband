@@ -411,6 +411,58 @@ fn large_images_need_large_files() {
     refused("PNG, 8193 x 8193", 8193, &huge);
 }
 
+/// Programs give their threads as little as 1 MB. An image that takes more ends the whole program, and
+/// nothing can catch that.
+#[test]
+fn no_image_needs_much_of_the_stack() {
+    let _alone = alone();
+    const STACK: usize = 256 << 10;
+    let side = 512;
+    let byte = byte_of_a_block();
+    let palette = [(b"PLTE", vec![5; 768]), (b"tRNS", vec![9; 256])];
+    let mut kinds = vec![
+        ("PNG, 16 bits, woven", png(side, 16, 6, true, &[])),
+        ("PNG with a palette", png(side, 8, 3, true, &palette)),
+        ("JPEG", jpeg(side, 3, false)),
+        ("JPEG, progressive", jpeg(side, 4, true)),
+        ("TGA with a palette", tga(side, 9, 16, 65_535)),
+        ("TGA, runs", tga(side, 10, 32, 0)),
+        ("BMP, runs", bmp(side, 8, 1)),
+        ("WebP", riff(&[(b"VP8L", lossless(side))])),
+        ("KTX2, Basis Universal", Ktx2 { side, byte, ..UASTC }.bytes()),
+        ("KTX2, RGBA", Ktx2 { side, format: 37, ..UASTC }.bytes()),
+    ];
+    // Each of them broken off, with a wrong byte in every place of its first 600, and with nothing but
+    // zeros behind its header.
+    let broken: Vec<_> = kinds
+        .iter()
+        .flat_map(|(name, bytes)| {
+            let wrong = |at: usize| {
+                let mut bytes = bytes.clone();
+                bytes[at] ^= 0xff;
+                (*name, bytes)
+            };
+            let half = (*name, bytes[..bytes.len() / 2].to_vec());
+            let mut empty = bytes[..bytes.len().min(64)].to_vec();
+            empty.resize(1 << 20, 0);
+            (0..bytes.len().min(600)).step_by(7).map(wrong).chain([half, (*name, empty)])
+        })
+        .collect();
+    let good = kinds.len();
+    kinds.extend(broken);
+    let count = kinds.len();
+    let unpack = move || {
+        let read = |(name, bytes): &(&str, Vec<u8>)| {
+            let image = Image { name: (*name).into(), data: ImageData::Encoded(bytes[..].into()) };
+            image.decode(false, &Room::default()).is_ok()
+        };
+        assert!(kinds[..good].iter().all(read));
+        kinds[good..].iter().filter(|kind| read(kind)).count()
+    };
+    let thread = std::thread::Builder::new().stack_size(STACK).spawn(unpack).unwrap();
+    println!("{} of {} broken ones are read all the same", thread.join().unwrap(), count - good);
+}
+
 /// Whoever has less room says so, and nothing is unpacked for an answer.
 #[test]
 fn an_image_that_does_not_fit_is_refused_by_its_header() {

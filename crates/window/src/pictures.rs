@@ -183,7 +183,7 @@ mod tests {
         // A header that promises 60,000 by 60,000 points, and nothing behind it.
         let mut huge =
             b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\xea\x60\0\0\xea\x60\x08\x06\0\0\0".to_vec();
-        huge.extend([0; 1 << 20]);
+        huge.resize(1 << 20, 0);
         for (name, bytes) in
             [("huge.png", huge), ("noise.png", vec![7; 1 << 20]), ("empty.png", vec![])]
         {
