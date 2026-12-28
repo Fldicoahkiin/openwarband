@@ -16,8 +16,15 @@ use wse3_render::{Light, LightKind, Material, MaterialId, MeshId};
 /// Something that does not move.
 pub struct Static {
     pub place: Affine3A,
-    /// From the finest to the coarsest.
-    pub levels: Vec<Vec<(MeshId, MaterialId)>>,
+    /// Levels of detail by number, from 0 for the finest to 4. Some are missing.
+    pub levels: Vec<(usize, Vec<(MeshId, MaterialId)>)>,
+}
+
+impl Static {
+    /// Something that looks the same from everywhere.
+    pub fn plain(place: Affine3A, parts: Vec<(MeshId, MaterialId)>) -> Self {
+        Self { place, levels: vec![(0, parts)] }
+    }
 }
 
 /// Where a scene says that people start.
@@ -138,7 +145,7 @@ impl Site<'_, '_> {
                 let material = self.catalog.material(mesh, &mesh.mesh.material, false)?;
                 drawn.push((id, self.facing(material, &place)));
             }
-            levels.push(drawn);
+            levels.push((level, drawn));
         }
         self.out.statics.push(Static { place, levels });
         Ok(true)
@@ -231,7 +238,7 @@ impl Site<'_, '_> {
         let kinds = &self.catalog.library.grounds;
         let surface = Surface::new(scene, paint.as_ref(), kinds, &heights)?;
         for part in ground::build(self.catalog, &heights, &surface)? {
-            self.out.statics.push(Static { place: Affine3A::IDENTITY, levels: vec![vec![part]] });
+            self.out.statics.push(Static::plain(Affine3A::IDENTITY, vec![part]));
         }
         if let Some(name) = &scene.surroundings {
             // From 0 to 1 they are as wide as the ground, which lies in their middle.
@@ -299,5 +306,5 @@ pub fn floor(catalog: &mut Catalog, side: f32) -> Static {
     let mesh = catalog.made("floor", mesh);
     let color = [0.22, 0.21, 0.19, 1.0];
     let material = catalog.add_material(Material { color, roughness: 0.9, ..Default::default() });
-    Static { place: Affine3A::IDENTITY, levels: vec![vec![(mesh, material)]] }
+    Static::plain(Affine3A::IDENTITY, vec![(mesh, material)])
 }

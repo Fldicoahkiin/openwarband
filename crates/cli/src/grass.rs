@@ -159,10 +159,7 @@ pub fn grow(
             }
             for (material, content) in drawn {
                 let mesh = catalog.made("grass", content);
-                grass.patches.push(Static {
-                    place: Affine3A::IDENTITY,
-                    levels: vec![vec![(mesh, material)]],
-                });
+                grass.patches.push(Static::plain(Affine3A::IDENTITY, vec![(mesh, material)]));
             }
         }
     }

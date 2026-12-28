@@ -144,8 +144,9 @@ impl Eye {
     }
 }
 
-/// Radius on the image, in halves of its height, below which each coarser level takes over.
-const COARSER: [f32; 4] = [0.35, 0.18, 0.09, 0.045];
+/// Radius on the image, in halves of its height, below which the level of each number may be used.
+/// Those of the game are made for afar: level 3 of a round shield is a square.
+const COARSER: [f32; 5] = [f32::INFINITY, 0.12, 0.05, 0.022, 0.011];
 /// Things that look smaller than this are not drawn.
 const TINY: f32 = 0.0015;
 
@@ -206,7 +207,7 @@ impl<'a> Content<'a> {
             let material = self.catalog.material(mesh, &mesh.mesh.material, false)?;
             parts.push((self.catalog.mesh(&part), material));
         }
-        self.statics.push(Static { place, levels: vec![parts] });
+        self.statics.push(Static::plain(place, parts));
         Ok(())
     }
 
@@ -256,7 +257,7 @@ impl<'a> Content<'a> {
             let level = view.map_or(Some(0), |(eye, spheres)| level(object, eye, spheres));
             let Some(level) = level else { continue };
             let transform = object.place.into();
-            for &(mesh, material) in &object.levels[level] {
+            for &(mesh, material) in &object.levels[level].1 {
                 moment.draws.push(Draw { transform, ..plain(mesh, material) });
             }
         }
@@ -281,7 +282,7 @@ impl<'a> Content<'a> {
     }
 }
 
-/// The level of detail that something is drawn with, if it is large enough to be drawn.
+/// Position of the level of detail that something is drawn with, if it is large enough for that.
 fn level(object: &Static, eye: Eye, spheres: &[Sphere]) -> Option<usize> {
     let largest = object.place.matrix3.x_axis.length().max(object.place.matrix3.y_axis.length());
     let scale = largest.max(object.place.matrix3.z_axis.length());
@@ -292,9 +293,9 @@ fn level(object: &Static, eye: Eye, spheres: &[Sphere]) -> Option<usize> {
         // Inside of it, it is as large as can be.
         radius * eye.scale / (center.distance(eye.position) - radius).max(1e-3)
     };
-    let size = object.levels.first()?.iter().map(size).fold(0.0, f32::max);
-    let wanted = COARSER.iter().filter(|&&limit| size < limit).count();
-    (size >= TINY).then(|| wanted.min(object.levels.len() - 1))
+    let size = object.levels.first()?.1.iter().map(size).fold(0.0, f32::max);
+    let fits = |(number, _): &(usize, _)| size < COARSER[*number];
+    if size < TINY { None } else { object.levels.iter().rposition(fits) }
 }
 
 /// A scene on a renderer, ready to draw at any time.
