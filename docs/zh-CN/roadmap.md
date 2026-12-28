@@ -116,7 +116,7 @@ Vulkan 和 Direct3D 11 一直都维护，Vulkan 决定画面能做到多好。
 | `prop_rigs`、`limits`：场景物件的骨架、更多骨头 | 同上，WSE2 专用的 DLL | 由引擎自带，插件不再需要 |
 | `bridge`：MCP 工具 | 同上，Lua 加 DLL | 工具的名称和行为不变，从接口清单取得更多工具 |
 | `engine`：按名称使用引擎内部 | 同上，WSE2 专用的 DLL | 由接口清单代替 |
-| GLB、FBX、SMD 的导入 | [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio) | 编辑器继续写 BRF，引擎读取；引擎另外直接读 GLB |
+| GLB、FBX、SMD 的导入 | [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio) | 编辑器继续写 BRF，引擎读取。引擎另外[直接读](content.md#formats)这些格式 |
 | 坐骑冲撞公式 | [warband-charge-formula](https://github.com/Fldicoahkiin/warband-charge-formula) | 公式和设置文件不变，两个引擎共用。引擎提供“坐骑撞到人”的事件 |
 | 载具刚体物理 | [warband-vehicle-physics](https://github.com/Fldicoahkiin/warband-vehicle-physics) | 物理核心不变，两个引擎共用。最后搬，见[下文](#physics) |
 

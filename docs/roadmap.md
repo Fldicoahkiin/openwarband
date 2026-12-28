@@ -116,7 +116,7 @@ A plugin with a dynamic library can do anything the player's account can do. It 
 | `prop_rigs`, `limits`: skeletons for scene props, more bones | The same repository, DLLs for WSE2 | Part of the engine, no plugin needed |
 | `bridge`: MCP tools | The same repository, Lua and a DLL | The tools keep their names and behavior, and more come from the list of functions |
 | `engine`: the inside of the engine by name | The same repository, a DLL for WSE2 | Replaced by the list of functions |
-| Import of GLB, FBX and SMD | [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio) | The editor keeps writing BRF for the engine to read. The engine also reads GLB directly |
+| Import of GLB, FBX and SMD | [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio) | The editor keeps writing BRF for the engine to read. The engine also reads these formats [directly](content.md#formats) |
 | Charge damage formula | [warband-charge-formula](https://github.com/Fldicoahkiin/warband-charge-formula) | Formula and settings file stay and are shared by both engines. The engine offers the event of a horse running into somebody |
 | Rigid body physics for vehicles | [warband-vehicle-physics](https://github.com/Fldicoahkiin/warband-vehicle-physics) | The physics core stays and is shared by both engines. Moved last, see [below](#physics) |
 

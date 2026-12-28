@@ -5,6 +5,7 @@
 What WSE3 cares about most is that models, animation and effects are easy to make and easy to control in the game. This page describes what an author sees.
 
 - [Put a file in and use it](#files)
+- [Formats](#formats)
 - [Animation](#animation)
 - [Changing a skeleton while it runs](#skeleton)
 - [Body physics](#body)
@@ -17,11 +18,31 @@ What WSE3 cares about most is that models, animation and effects are easy to mak
 <a id="files"></a>
 ## Put a file in and use it
 
-- Models are GLB files. Mesh, skeleton, skin, actions, morphs and textures come from one file. A skeleton can have up to 65,535 bones and does not have to match the human one.
-- PMX models and VMD motions of MikuMikuDance work directly too, see [below](#mmd). BRF files of the original are read as before.
+- GLB is the first choice for models. Mesh, skeleton, skin, actions, morphs and textures come from one file. Other common formats work directly too, see [the table](#formats).
+- A skeleton can have up to 65,535 bones and does not have to match the human one.
 - There is no conversion step. The engine makes its own cache the first time it reads a file.
 - When a file changes, the running game switches to the new one at once. That goes for models, textures, animation, effects, shaders and scripts alike.
 - When a file is broken, the last good version stays, and the message says which file, where, and what to do.
+
+<a id="formats"></a>
+## Formats
+
+| Kind | Used directly |
+|---|---|
+| Models and actions | GLB, glTF, FBX, PMX, SMD, and BRF of the original |
+| Actions alone | VMD, BVH, and FBX and GLB without a mesh |
+| Objects without a skeleton | OBJ |
+| Textures | DDS, PNG, JPEG, TGA, BMP, WebP, KTX2 |
+| Skies | HDR, EXR, and the skyboxes of the original |
+| Sounds | WAV, OGG, MP3, FLAC |
+
+Compression and older ways of writing GLB are read as well: Draco, meshopt, integer coordinates, WebP textures, and the old specular-glossiness materials. Models downloaded from the web often have them.
+
+Project files of modeling programs such as Blender, 3ds Max and Maya have to be exported as GLB or FBX first.
+
+**Every format is a reader.** All of them turn a file into the same form, and animation, physics and rendering do not care where it came from. A plugin can add a reader through the same entrance.
+
+How they are checked: each format with real files, against values from an independent program. The same model in several formats has to come out with the same skeleton, actions and looks. Whatever cannot be read is listed item by item and never dropped in silence.
 
 <a id="animation"></a>
 ## Animation
@@ -137,7 +158,7 @@ A preview program works without the game. It opens a model, an action or an effe
 
 | Question | Choice | Not chosen |
 |---|---|---|
-| Model format | GLB first. The common modeling programs export it, its specification is public, and one file holds everything. PMX and VMD are read directly, because GLB would lose following bones, physics and the order of deformation | FBX has no public specification, and OpenBRF Studio imports it. A format of our own would need an exporter for every program |
+| Model format | GLB first. The common modeling programs export it, its specification is public, and one file holds everything. PMX and VMD are read directly, because GLB would lose following bones, physics and the order of deformation. A proven open source library reads FBX, because most ready-made actions come in it | Taking GLB only and converting the rest adds a step to every change and loses things. A format of our own would need an exporter for every program |
 | Where an animation graph lives | A text file. It can be compared and merged, and an AI can edit it | Only a graphical editor: pleasant to look at, but hard to merge or to change with a script. An editor comes later and works on the same files |
 | Following one action with another | Fading out the difference in pose and speed | Cross-fading computes two actions at once, blurs their poses and jumps in speed. Transitions made for each pair grow with the square of the number of actions |
 | Source of actions | Skeletal animation | Storing vertices for each frame takes hundreds of megabytes for one character and allows no transitions |
