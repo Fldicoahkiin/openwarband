@@ -135,7 +135,11 @@ pub const MISTAKES: &[(&str, &str, &str)] = &[
         "the model has no bone `amr.R`\n    Did you mean `arm.R`?",
     ),
     ("at = \"file\"", "with = \"arm.R\"", "`with` does nothing without `at`"),
-    ("\tgo = {", "\tturns = \"fast\", go = {", "`turns` is \"fast\", not a number"),
+    (
+        "\tgo = {",
+        "\tturns = \"fast\", go = {",
+        "test.lua:13: `turns` is the text \"fast\", not a number",
+    ),
     (
         "play = \"walk\"",
         "play = \"wlak\"",
