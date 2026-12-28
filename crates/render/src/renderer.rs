@@ -7,11 +7,12 @@ use crate::{
     TransparentOrder, Vertex,
     bounds::{Bounds, MeshBounds, Planes},
     cascades,
+    cull::{self, Culled, Culling, Round, Tiles},
     dds::{self, Image as Pixels},
     gpu::{
         self, Attachment, Bindings, Blend, Buffer, BufferKind, Depth, Device, DrawCall, Format,
         Pipeline, PipelineDesc, Resource, Sampler, Slots, Stream, Texture, TextureDesc,
-        VertexFormat,
+        VertexFormat, Work,
     },
     picture::{
         self, Groups, Image, Route, ScreenPipelines, Step, Steps, Target, screen_pipeline,
@@ -39,10 +40,10 @@ const MESH: &str = include_str!("shaders/mesh.wgsl");
 pub(crate) const SCENE: [&str; 2] = [MESH, include_str!("shaders/scene.wgsl")];
 
 /// `Vertex` with weights in 16 bits.
-#[repr(C)]
 /// Joints that a vertex can name with 16 bits.
 const MOST_JOINTS: u32 = 1 << 16;
 
+#[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct PackedVertex {
     position: [f32; 3],
@@ -215,7 +216,9 @@ struct Placed {
 #[derive(Clone, Debug)]
 pub struct PassReport {
     pub name: &'static str,
+    /// Draw calls, or compute shaders.
     pub calls: usize,
+    /// With occlusion culling, `Renderer::culled` tells how many of the scene's were drawn.
     pub triangles: u64,
 }
 
@@ -223,7 +226,7 @@ pub struct PassReport {
 #[derive(Clone, Debug)]
 pub struct Report {
     pub draws: usize,
-    /// Draws that the camera or a light can see.
+    /// Draws that lie in the view of the camera or a light.
     pub visible: usize,
     pub joints: usize,
     pub passes: Vec<PassReport>,
@@ -251,6 +254,7 @@ pub struct Renderer {
     skies: Vec<Sky>,
     buffers: FrameBuffers,
     groups: Groups,
+    culling: Culling,
     // Kept between frames for their memory.
     sorted: Vec<(SortKey, u32)>,
     instances: Vec<Instance>,
@@ -470,6 +474,7 @@ impl Renderer {
         let mut device = gpu::open(options)?;
         let scene = ScenePipelines::new(device.as_mut())?;
         let screen = ScreenPipelines::new(device.as_mut())?;
+        let culling = Culling::new(device.as_mut())?;
         let white = device.create_texture(&TextureDesc {
             size: [1, 1],
             layers: None,
@@ -498,6 +503,7 @@ impl Renderer {
             skies: vec![],
             buffers,
             groups: Groups::default(),
+            culling,
             sorted: vec![],
             instances: vec![],
             places_before: vec![],
@@ -521,6 +527,11 @@ impl Renderer {
     /// cannot tell.
     pub fn gpu_times(&self) -> &[(&'static str, f32)] {
         self.device.timings()
+    }
+
+    /// What occlusion culling came to in the same frame, if it was on.
+    pub fn culled(&self) -> Option<Culled> {
+        self.device.reported().map(Culled::from)
     }
 
     pub fn create_mesh(&mut self, data: &MeshData) -> Result<MeshId> {
@@ -815,6 +826,7 @@ impl Renderer {
 
     pub fn destroy_target(&mut self, id: TargetId) -> Result<()> {
         let target = self.targets.remove(id.0).ok_or_else(|| missing("target", id.0))?;
+        self.culling.forget(self.device.as_mut());
         target.destroy(self.device.as_mut());
         Ok(())
     }
@@ -859,12 +871,11 @@ impl Renderer {
         }
         let shadow_map = self.draw_shadows(shaded.map(|(_, shadows)| shadows), &cascades)?;
         let sky = frame.sky_map.map(|map| self.prepare_sky(map.texture)).transpose()?;
-        let transparent = self.draw_scene(id, frame, route, shadow_map, sky)?;
-
         let [right, down] = route.shift(frame.index);
         let [width, height] = size.map(|edge| edge as f32);
         let shift = Vec3::new(2.0 * right / width, -2.0 * down / height, 0.0);
         let moved = Mat4::from_translation(shift) * steady;
+        let transparent = self.draw_scene(id, frame, route, &moved, shadow_map, sky)?;
         let before = view_before.unwrap_or(steady);
         let shaded = shaded.map(|(index, shadows)| (index, shadows, &*cascades));
         let constants = constants(frame, route, [moved, steady, before], shaded, sky.is_some());
@@ -874,25 +885,31 @@ impl Renderer {
         let device = self.device.as_mut();
         target.finish(device, &self.screen, frame, route, transparent, &mut self.steps)?;
         target.view = Some(steady);
-        let passes = self.steps.passes();
-        device.submit(&passes)?;
+        let work = self.steps.work();
+        let culled = !self.culling.is_empty();
+        device.submit(&work, self.culling.report().filter(|_| culled))?;
         for sky in &mut self.skies {
             sky.ready = true;
         }
-        let report = |pass: &gpu::Pass| PassReport {
-            name: pass.name,
-            calls: pass.draws.len(),
-            triangles: pass
-                .draws
-                .iter()
-                .map(|d| u64::from(d.count / 3) * u64::from(d.instances))
-                .sum(),
+        let report = |work: &Work| match work {
+            Work::Draw(pass) => PassReport {
+                name: pass.name,
+                calls: pass.draws.len(),
+                triangles: pass
+                    .draws
+                    .iter()
+                    .map(|d| u64::from(d.count / 3) * u64::from(d.instances))
+                    .sum(),
+            },
+            Work::Compute { name, dispatches } => {
+                PassReport { name, calls: dispatches.len(), triangles: 0 }
+            }
         };
         Ok(Report {
             draws: frame.draws.len(),
             visible: self.placed.len(),
             joints: frame.joints.len(),
-            passes: passes.iter().map(report).collect(),
+            passes: work.iter().map(report).collect(),
             cascades,
             cpu: start.elapsed() - waited,
             waited,
@@ -957,6 +974,8 @@ impl Renderer {
         self.instances.clear();
         self.places_before.clear();
         self.placed.clear();
+        self.culling.clear();
+        let mut last = None;
         for &(_, index) in &self.sorted {
             let draw = &frame.draws[index as usize];
             // `sort_key` found both.
@@ -976,6 +995,12 @@ impl Renderer {
             }
             if seen == 0 {
                 continue;
+            }
+            if frame.occlusion_culling && seen & 1 != 0 && !material.alpha.transparent() {
+                let this = Some((draw.mesh, draw.material));
+                let next = (last != this).then_some(mesh.index_count);
+                self.culling.add(self.placed.len() as u32, &bounds, next);
+                last = this;
             }
             self.placed.push(Placed { mesh: draw.mesh, material: draw.material, seen });
             self.instances.push(Instance {
@@ -998,6 +1023,13 @@ impl Renderer {
         let material = self.materials.get(draw.material.0);
         let material = material.ok_or_else(|| missing("material", draw.material.0))?;
         let joints = draw.joints;
+        if joints.count > MOST_JOINTS {
+            // The indices in the mesh lost their upper bits before they got here.
+            return Err(Error::Invalid(format!(
+                "a skeleton of {} joints, and vertices can only name {MOST_JOINTS}",
+                joints.count
+            )));
+        }
         if joints.count != 0 {
             let end = u64::from(joints.first) + u64::from(joints.count);
             if joints.count < mesh.joints || end > frame.joints.len() as u64 {
@@ -1029,22 +1061,15 @@ impl Renderer {
         if self.blanks_drawn {
             return;
         }
-        if joints.count > MOST_JOINTS {
-            // The indices in the mesh lost their upper bits before they got here.
-            return Err(Error::Invalid(format!(
-                "a skeleton of {} joints, and vertices can only name {MOST_JOINTS}",
-                joints.count
-            )));
-        }
         self.blanks_drawn = true;
         self.steps.steps.extend([
-            Step {
+            Step::Draw {
                 name: "blank shadow",
                 colors: vec![],
                 depth: Some(Attachment::new(self.blank_shadow, Some(0.0))),
                 draws: 0..0,
             },
-            Step {
+            Step::Draw {
                 name: "blank sky",
                 colors: vec![Attachment::new(self.blank_sky, Some([0.0; 4]))],
                 depth: None,
@@ -1087,6 +1112,7 @@ impl Renderer {
                 count: mesh.index_count,
                 first_instance: at,
                 instances: 1,
+                arguments: None,
             });
         }
         first..self.steps.calls.len()
@@ -1123,7 +1149,7 @@ impl Renderer {
                 let seen = placed.seen >> (layer + 1) & 1 != 0;
                 seen.then_some(pipelines.shadow[usize::from(masked)])
             });
-            self.steps.steps.push(Step {
+            self.steps.steps.push(Step::Draw {
                 name,
                 colors: vec![],
                 depth: Some(Attachment { texture: map, layer, clear: Some(0.0) }),
@@ -1181,12 +1207,39 @@ impl Renderer {
         Ok([sky.light, source])
     }
 
+    /// Adds calls whose numbers a round of culling writes, one for each batch.
+    fn add_culled_calls(&mut self, group: Bindings, layered: bool, round: Round) -> Range<usize> {
+        let first = self.steps.calls.len();
+        let Some((order, numbers, mut place)) = self.culling.draws(round) else { return 0..0 };
+        for batch in &self.culling.batches {
+            let placed = self.placed[batch.instance as usize];
+            // `arrange` found both.
+            if let (Some(mesh), Some(material)) =
+                (self.meshes.get(placed.mesh.0), self.materials.get(placed.material.0))
+            {
+                self.steps.calls.push(DrawCall {
+                    pipeline: self.scene.for_material(material, layered),
+                    bindings: [Some(group), Some(material.bindings)],
+                    streams: [Some(mesh.vertices), Some(order)],
+                    indices: Some((mesh.indices, mesh.wide)),
+                    count: batch.indices,
+                    first_instance: 0,
+                    instances: if round == Round::First { batch.count } else { 0 },
+                    arguments: Some((numbers, place)),
+                });
+            }
+            place += cull::NUMBERS;
+        }
+        first..self.steps.calls.len()
+    }
+
     /// Adds the scene pass. Returns the transparent draws that need a pass of their own.
     fn draw_scene(
         &mut self,
         id: TargetId,
         frame: &Frame,
         route: Route,
+        view: &Mat4,
         shadow_map: Texture,
         sky: Option<[Texture; 2]>,
     ) -> Result<Range<usize>> {
@@ -1207,10 +1260,39 @@ impl Renderer {
         ];
         let group = self.groups.get(self.device.as_mut(), self.scene.any(), &resources)?;
         let layered = route.layered();
-        let opaque = self.add_calls(group, |pipelines, placed, material| {
-            let wanted = placed.seen & 1 != 0 && !material.alpha.transparent();
-            wanted.then(|| pipelines.for_material(material, layered))
-        });
+        let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
+        let device = self.device.as_mut();
+        let (mut colors, mut depth) = target.scene_attachments(device, route, frame.background)?;
+        let opaque = if self.culling.is_empty() {
+            self.add_calls(group, |pipelines, placed, material| {
+                let wanted = placed.seen & 1 != 0 && !material.alpha.transparent();
+                wanted.then(|| pipelines.for_material(material, layered))
+            })
+        } else {
+            self.culling.upload(device)?;
+            let tiles = match &mut target.tiles {
+                Some(tiles) => tiles,
+                none => none.insert(Tiles::new(device, target.size)?),
+            };
+            self.culling.round(device, tiles, Round::First, None, &mut self.steps)?;
+            let draws = self.add_culled_calls(group, layered, Round::First);
+            self.steps.steps.push(Step::Draw {
+                name: "scene",
+                colors: colors.clone(),
+                depth: Some(depth),
+                draws,
+            });
+            // The second round adds to what the first one drew.
+            colors.iter_mut().for_each(|color| color.clear = None);
+            depth.clear = None;
+            let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
+            if let Some(tiles) = &mut target.tiles {
+                let drawn = Some((depth.texture, *view));
+                let device = self.device.as_mut();
+                self.culling.round(device, tiles, Round::Second, drawn, &mut self.steps)?;
+            }
+            self.add_culled_calls(group, layered, Round::Second)
+        };
         if frame.sky_map.is_some_and(|map| map.visible) {
             let pipeline = self.scene.backdrop[usize::from(layered)];
             self.steps.calls.push(whole_screen(pipeline, Some(group)));
@@ -1224,10 +1306,8 @@ impl Renderer {
             true => (opaque.start..end, transparent),
             false => (opaque.start..transparent.end, 0..0),
         };
-        let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
-        let (colors, depth) =
-            target.scene_attachments(self.device.as_mut(), route, frame.background)?;
-        self.steps.steps.push(Step { name: "scene", colors, depth: Some(depth), draws });
+        let name = if self.culling.is_empty() { "scene" } else { "scene again" };
+        self.steps.steps.push(Step::Draw { name, colors, depth: Some(depth), draws });
         Ok(rest)
     }
 

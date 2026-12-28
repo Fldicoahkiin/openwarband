@@ -453,6 +453,9 @@ typedef struct wse3_frame {
   // Radiance of a white texel of the sky map as it lights the scene. Negative for the same as
   // `sky_map.strength`. Since version 1.1.
   float sky_light[3];
+  // Not 0 to leave out opaque draws that others hide. The picture stays the same. Since version
+  // 1.1.
+  uint32_t occlusion_culling;
 } wse3_frame;
 
 typedef struct wse3_cascade {

@@ -16,6 +16,8 @@ use std::collections::BTreeMap;
 pub(crate) enum SlotKind {
     Uniform,
     Storage,
+    /// Storage that the shader writes to.
+    Work,
     Texture,
     Sampler,
 }
@@ -61,7 +63,12 @@ impl Shader {
     pub fn spirv(&self, stage: ShaderStage, entry: &str) -> Result<Vec<u32>> {
         use naga::back::spv;
         // The Vulkan viewport is flipped instead of the shader output.
-        let mut options = spv::Options { lang_version: (1, 6), ..Default::default() };
+        let mut options = spv::Options {
+            lang_version: (1, 6),
+            // Every loop here ends. Counting its steps would only cost time.
+            force_loop_bounding: false,
+            ..Default::default()
+        };
         options.flags.remove(spv::WriterFlags::ADJUST_COORDINATE_SPACE);
         let pipeline = spv::PipelineOptions { shader_stage: stage, entry_point: entry.into() };
         spv::write_vec(&self.module, &self.info, &options, Some(&pipeline))
@@ -138,6 +145,7 @@ fn layout(module: &naga::Module) -> std::result::Result<Layout, String> {
             {
                 SlotKind::Storage
             }
+            (AddressSpace::Storage { .. }, _) => SlotKind::Work,
             (AddressSpace::Handle, TypeInner::Image { .. }) => SlotKind::Texture,
             (AddressSpace::Handle, TypeInner::Sampler { .. }) => SlotKind::Sampler,
             _ => return Err(format!("binding {binding:?} has an unsupported kind")),
@@ -145,14 +153,15 @@ fn layout(module: &naga::Module) -> std::result::Result<Layout, String> {
         found.insert((binding.group, binding.binding), kind);
     }
     let mut layout = Layout::new();
-    // Registers b, t and s. Read-only buffers and textures share t.
-    let mut next = [0; 3];
+    // Registers b, t, s and u. Read-only buffers and textures share t.
+    let mut next = [0; 4];
     for ((group, binding), kind) in found {
         layout.resize(layout.len().max(group as usize + 1), vec![]);
         let class = match kind {
             SlotKind::Uniform => 0,
             SlotKind::Storage | SlotKind::Texture => 1,
             SlotKind::Sampler => 2,
+            SlotKind::Work => 3,
         };
         layout[group as usize].push(Slot { binding, kind, register: next[class] });
         next[class] += 1;

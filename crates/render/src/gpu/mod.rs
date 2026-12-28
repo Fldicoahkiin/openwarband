@@ -4,7 +4,7 @@
 mod d3d11;
 mod vulkan;
 
-use crate::{Error, Result};
+use crate::{Error, Result, shader::Shader};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Api {
@@ -81,6 +81,10 @@ pub(crate) enum BufferKind {
     Index,
     Uniform,
     Storage,
+    /// Written by compute shaders, and read by others or as a stream of instances.
+    Work,
+    /// Written by compute shaders, and read as the numbers of draws.
+    Arguments,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -205,7 +209,7 @@ pub(crate) enum Depth {
 }
 
 pub(crate) struct PipelineDesc<'a> {
-    pub shader: &'a crate::shader::Shader,
+    pub shader: &'a Shader,
     pub vertex: &'static str,
     /// Without one, only depth is written.
     pub fragment: Option<&'static str>,
@@ -227,6 +231,9 @@ pub(crate) struct DrawCall {
     pub count: u32,
     pub first_instance: u32,
     pub instances: u32,
+    /// Buffer and place in bytes of the numbers to draw with. A compute shader wrote them, and they
+    /// are used instead of the three above.
+    pub arguments: Option<(Buffer, u32)>,
 }
 
 /// One layer of a texture to draw into.
@@ -251,6 +258,23 @@ pub(crate) struct Pass<'a> {
     pub depth: Option<Attachment<f32>>,
     pub draws: &'a [DrawCall],
 }
+
+/// Runs a compute shader. Each one sees what those before it wrote.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Dispatch {
+    pub pipeline: Pipeline,
+    pub bindings: Bindings,
+    /// Workgroups across and down.
+    pub groups: [u32; 2],
+}
+
+pub(crate) enum Work<'a> {
+    Draw(Pass<'a>),
+    Compute { name: &'static str, dispatches: &'a [Dispatch] },
+}
+
+/// Words that a frame can report from the graphics card.
+pub(crate) const REPORT: usize = 8;
 
 /// Most passes in one submission, for the timestamps around them.
 pub(crate) const MAX_PASSES: usize = 32;
@@ -290,6 +314,19 @@ pub(crate) fn check_pass(pass: &Pass, targets: &impl Targets) -> Result<()> {
     Ok(())
 }
 
+/// Rejects compute shaders that would read what nothing has been drawn into yet.
+pub(crate) fn check_dispatches(
+    name: &str,
+    dispatches: &[Dispatch],
+    targets: &impl Targets,
+) -> Result<()> {
+    let bound = dispatches.iter().flat_map(|d| targets.bound(d.bindings));
+    match bound.into_iter().any(|&texture| !targets.drawn(texture)) {
+        true => Err(Error::Invalid(format!("pass {name} reads a target that is empty"))),
+        false => Ok(()),
+    }
+}
+
 pub(crate) trait Device {
     fn adapter(&self) -> &Adapter;
 
@@ -307,6 +344,7 @@ pub(crate) trait Device {
     fn open_shared_texture(&mut self, handle: u64) -> Result<(Texture, [u32; 2], Format)>;
     fn shared_handle(&self, texture: Texture) -> Result<u64>;
     fn create_pipeline(&mut self, desc: &PipelineDesc) -> Result<Pipeline>;
+    fn create_compute(&mut self, shader: &Shader, entry: &'static str) -> Result<Pipeline>;
     /// `resources` follow the order of the bindings in the group. Pipelines whose group has the
     /// same bindings can share them.
     fn create_bindings(
@@ -322,13 +360,16 @@ pub(crate) trait Device {
 
     /// Waits until the frame before the last has finished, and frees what it used.
     fn begin(&mut self) -> Result<()>;
-    fn submit(&mut self, passes: &[Pass]) -> Result<()>;
+    /// `report` is a buffer whose first `REPORT` words `reported` gives once the work is done.
+    fn submit(&mut self, work: &[Work], report: Option<Buffer>) -> Result<()>;
     fn wait(&mut self) -> Result<()>;
     /// Tightly packed rows of the first mip level and layer.
     fn read_texture(&mut self, texture: Texture) -> Result<Vec<u8>>;
     /// Milliseconds that the graphics card spent on each pass of the latest submission known to
     /// have finished. Empty if the card cannot tell.
     fn timings(&self) -> &[(&'static str, f32)];
+    /// What the latest submission known to have finished has reported.
+    fn reported(&self) -> Option<[u32; REPORT]>;
     /// Validation messages since the last call.
     fn messages(&mut self) -> Vec<String>;
 }

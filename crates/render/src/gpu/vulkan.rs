@@ -2,8 +2,9 @@
 
 use super::{
     Adapter, AdapterChoice, Api, Bindings, Blend, Buffer, BufferKind, Capabilities, Depth, Device,
-    DeviceOptions, DrawCall, Format, MAX_PASSES, Pass, Pipeline, PipelineDesc, Resource, Sampler,
-    Slots, Targets, Texture, TextureDesc, VertexFormat, check_pass,
+    DeviceOptions, Dispatch, DrawCall, Format, MAX_PASSES, Pass, Pipeline, PipelineDesc, REPORT,
+    Resource, Sampler, Slots, Targets, Texture, TextureDesc, VertexFormat, Work, check_dispatches,
+    check_pass,
 };
 use crate::{
     Error, Result,
@@ -108,7 +109,8 @@ const SAMPLED: Access = Access {
     layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
     stage: vk::PipelineStageFlags2::from_raw(
         vk::PipelineStageFlags2::VERTEX_SHADER.as_raw()
-            | vk::PipelineStageFlags2::FRAGMENT_SHADER.as_raw(),
+            | vk::PipelineStageFlags2::FRAGMENT_SHADER.as_raw()
+            | vk::PipelineStageFlags2::COMPUTE_SHADER.as_raw(),
     ),
     access: vk::AccessFlags2::SHADER_SAMPLED_READ,
 };
@@ -154,6 +156,7 @@ impl TextureEntry {
 
 struct PipelineEntry {
     pipeline: vk::Pipeline,
+    point: vk::PipelineBindPoint,
     layout: vk::PipelineLayout,
     groups: Vec<(vk::DescriptorSetLayout, Vec<Slot>)>,
 }
@@ -191,6 +194,9 @@ struct Frame {
     queries: vk::QueryPool,
     passes: Vec<&'static str>,
     submitted: bool,
+    /// Where the words of a report go.
+    report: Option<RawBuffer>,
+    reports: bool,
     garbage: Vec<Garbage>,
 }
 
@@ -206,8 +212,8 @@ pub(super) struct Vulkan {
     textures: Slots<TextureEntry>,
     pipelines: Slots<PipelineEntry>,
     bindings: Slots<BindingsEntry>,
-    /// By binding number and kind.
-    set_layouts: HashMap<Vec<(u32, SlotKind)>, vk::DescriptorSetLayout>,
+    /// By the kind of pipeline, and binding number and kind.
+    set_layouts: HashMap<(vk::PipelineBindPoint, Vec<(u32, SlotKind)>), vk::DescriptorSetLayout>,
     /// SPIR-V by shader and entry point.
     code: HashMap<(String, &'static str), Vec<u32>>,
     descriptor_pools: Vec<vk::DescriptorPool>,
@@ -216,6 +222,7 @@ pub(super) struct Vulkan {
     /// Nanoseconds per tick of the graphics card's clock, or 0 if it has none.
     tick: f32,
     timings: Vec<(&'static str, f32)>,
+    reported: Option<[u32; REPORT]>,
     uploads: Vec<Upload>,
     /// As many as `FRAMES`.
     frames: Vec<Frame>,
@@ -360,6 +367,7 @@ fn candidates(instance: &ash::Instance) -> Result<Vec<Candidate>> {
                 || thirteen.synchronization2 == vk::FALSE
                 || features.sampler_anisotropy == vk::FALSE
                 || features.texture_compression_bc == vk::FALSE
+                || features.draw_indirect_first_instance == vk::FALSE
             {
                 continue;
             }
@@ -465,7 +473,8 @@ fn open(instance: &ash::Instance, options: &DeviceOptions) -> Result<Opened> {
         }
         let features = vk::PhysicalDeviceFeatures::default()
             .sampler_anisotropy(true)
-            .texture_compression_bc(true);
+            .texture_compression_bc(true)
+            .draw_indirect_first_instance(true);
         let mut thirteen = vk::PhysicalDeviceVulkan13Features::default()
             .dynamic_rendering(true)
             .synchronization2(true);
@@ -534,7 +543,7 @@ fn aspect(format: Format) -> vk::ImageAspectFlags {
 fn descriptor_type(kind: SlotKind) -> vk::DescriptorType {
     match kind {
         SlotKind::Uniform => vk::DescriptorType::UNIFORM_BUFFER,
-        SlotKind::Storage => vk::DescriptorType::STORAGE_BUFFER,
+        SlotKind::Storage | SlotKind::Work => vk::DescriptorType::STORAGE_BUFFER,
         SlotKind::Texture => vk::DescriptorType::SAMPLED_IMAGE,
         SlotKind::Sampler => vk::DescriptorType::SAMPLER,
     }
@@ -571,6 +580,7 @@ impl Vulkan {
             samplers: vec![],
             tick: 0.0,
             timings: vec![],
+            reported: None,
             uploads: vec![],
             frames: vec![],
             count: 0,
@@ -607,8 +617,16 @@ impl Vulkan {
                     queries: vk::QueryPool::null(),
                     passes: vec![],
                     submitted: false,
+                    report: None,
+                    reports: false,
                     garbage: vec![],
                 });
+            }
+            for index in 0..FRAMES {
+                let usage = vk::BufferUsageFlags::TRANSFER_DST;
+                let size = (REPORT * 4) as u64;
+                let report = self.raw_buffer(size, usage, MemoryLocation::GpuToCpu)?;
+                self.frames[index].report = Some(report);
             }
             for frame in &mut self.frames {
                 let info = vk::CommandBufferAllocateInfo::default()
@@ -772,11 +790,19 @@ impl Vulkan {
         Ok(unsafe { self.device.create_image_view(&info, None)? })
     }
 
-    fn set_layout(&mut self, slots: &[Slot]) -> Result<vk::DescriptorSetLayout> {
-        let key: Vec<_> = slots.iter().map(|slot| (slot.binding, slot.kind)).collect();
+    fn set_layout(
+        &mut self,
+        point: vk::PipelineBindPoint,
+        slots: &[Slot],
+    ) -> Result<vk::DescriptorSetLayout> {
+        let key = (point, slots.iter().map(|slot| (slot.binding, slot.kind)).collect());
         if let Some(&layout) = self.set_layouts.get(&key) {
             return Ok(layout);
         }
+        let stages = match point {
+            vk::PipelineBindPoint::COMPUTE => vk::ShaderStageFlags::COMPUTE,
+            _ => vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+        };
         let bindings: Vec<_> = slots
             .iter()
             .map(|slot| {
@@ -784,7 +810,7 @@ impl Vulkan {
                     .binding(slot.binding)
                     .descriptor_type(descriptor_type(slot.kind))
                     .descriptor_count(1)
-                    .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT)
+                    .stage_flags(stages)
             })
             .collect();
         let info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
@@ -923,7 +949,8 @@ impl Vulkan {
             .dst_stage_mask(
                 vk::PipelineStageFlags2::VERTEX_INPUT
                     | vk::PipelineStageFlags2::VERTEX_SHADER
-                    | vk::PipelineStageFlags2::FRAGMENT_SHADER,
+                    | vk::PipelineStageFlags2::FRAGMENT_SHADER
+                    | vk::PipelineStageFlags2::COMPUTE_SHADER,
             )
             .dst_access_mask(vk::AccessFlags2::MEMORY_READ);
         // SAFETY: the command buffer is recording.
@@ -1037,6 +1064,88 @@ impl Vulkan {
         result
     }
 
+    fn record_compute(&mut self, name: &'static str, dispatches: &[Dispatch]) -> Result<()> {
+        use vk::{AccessFlags2 as Access, PipelineStageFlags2 as Stage};
+        check_dispatches(name, dispatches, self)?;
+        let slot = self.slot();
+        let commands = self.frames[slot].commands;
+        for dispatch in dispatches {
+            for texture in self.bound(dispatch.bindings).to_vec() {
+                self.transition(texture, SAMPLED, true)?;
+            }
+        }
+        self.stamp(name);
+        let used = Access::SHADER_STORAGE_READ | Access::SHADER_STORAGE_WRITE;
+        // The frame before may still draw with what is written here.
+        let mut from = Stage::VERTEX_INPUT | Stage::DRAW_INDIRECT | Stage::COPY;
+        for dispatch in dispatches {
+            let entry = self.pipelines.get(dispatch.pipeline.0);
+            let entry = entry.ok_or_else(|| missing("pipeline"))?;
+            let bindings = self.bindings.get(dispatch.bindings.0);
+            let sets = &bindings.ok_or_else(|| missing("bindings"))?.sets;
+            self.barrier(
+                [from | Stage::COMPUTE_SHADER, Stage::COMPUTE_SHADER],
+                [Access::SHADER_STORAGE_WRITE, used],
+            );
+            from = Stage::COMPUTE_SHADER;
+            let [across, down] = dispatch.groups;
+            // SAFETY: the command buffer is outside of a rendering scope, and every handle was
+            // looked up. The shaders stay within their buffers.
+            unsafe {
+                self.device.cmd_bind_pipeline(commands, entry.point, entry.pipeline);
+                self.device.cmd_bind_descriptor_sets(
+                    commands,
+                    entry.point,
+                    entry.layout,
+                    0,
+                    &[sets[slot % sets.len()]],
+                    &[],
+                );
+                self.device.cmd_dispatch(commands, across, down, 1);
+            }
+        }
+        self.barrier(
+            [Stage::COMPUTE_SHADER, Stage::VERTEX_INPUT | Stage::DRAW_INDIRECT | Stage::COPY],
+            [
+                Access::SHADER_STORAGE_WRITE,
+                Access::VERTEX_ATTRIBUTE_READ
+                    | Access::INDIRECT_COMMAND_READ
+                    | Access::TRANSFER_READ,
+            ],
+        );
+        self.stamp("");
+        Ok(())
+    }
+
+    /// Makes the second stages wait for the first, and see what they wrote.
+    fn barrier(&self, stages: [vk::PipelineStageFlags2; 2], access: [vk::AccessFlags2; 2]) {
+        let barrier = [vk::MemoryBarrier2::default()
+            .src_stage_mask(stages[0])
+            .dst_stage_mask(stages[1])
+            .src_access_mask(access[0])
+            .dst_access_mask(access[1])];
+        let commands = self.frames[self.slot()].commands;
+        let info = vk::DependencyInfo::default().memory_barriers(&barrier);
+        // SAFETY: the command buffer is recording.
+        unsafe { self.device.cmd_pipeline_barrier2(commands, &info) };
+    }
+
+    /// Copies the words of a report to where the processor can read them.
+    fn record_report(&mut self, report: Buffer) -> Result<()> {
+        let slot = self.slot();
+        let from = self.buffers.get(report.0).ok_or_else(|| missing("buffer"))?.copies[0].buffer;
+        let to = self.frames[slot].report.as_ref().ok_or_else(|| missing("report"))?.buffer;
+        let region = [vk::BufferCopy::default().size((REPORT * 4) as u64)];
+        // SAFETY: both buffers are alive and hold at least a report.
+        unsafe { self.device.cmd_copy_buffer(self.frames[slot].commands, from, to, &region) };
+        self.barrier(
+            [vk::PipelineStageFlags2::COPY, vk::PipelineStageFlags2::HOST],
+            [vk::AccessFlags2::TRANSFER_WRITE, vk::AccessFlags2::HOST_READ],
+        );
+        self.frames[slot].reports = true;
+        Ok(())
+    }
+
     /// Records the time before a pass, or after it without a name.
     fn stamp(&mut self, name: &'static str) {
         let slot = self.slot();
@@ -1060,9 +1169,17 @@ impl Vulkan {
         }
     }
 
-    /// Reads the timestamps of a frame that has finished.
-    fn collect_timings(&mut self, slot: usize) -> Result<()> {
+    /// Reads the report and the timestamps of a frame that has finished.
+    fn collect(&mut self, slot: usize) -> Result<()> {
         let frame = &self.frames[slot];
+        if frame.reports {
+            let mapped = frame.report.as_ref().and_then(|raw| raw.memory.mapped_slice());
+            let words = mapped.and_then(|bytes| bytes.as_chunks().0.get(..REPORT));
+            self.reported = words.map(|w| std::array::from_fn(|i| u32::from_ne_bytes(w[i])));
+        } else if !frame.passes.is_empty() {
+            self.reported = None;
+        }
+        // The submission that reads a picture has no passes, and says nothing about a frame.
         if frame.passes.is_empty() {
             return Ok(());
         }
@@ -1133,6 +1250,11 @@ impl Vulkan {
                 let kind = if wide { vk::IndexType::UINT32 } else { vk::IndexType::UINT16 };
                 device.cmd_bind_index_buffer(commands, buffer(indices)?, 0, kind);
             }
+            if let Some((arguments, place)) = draw.arguments {
+                let place = u64::from(place);
+                device.cmd_draw_indexed_indirect(commands, buffer(arguments)?, place, 1, 0);
+                return Ok(());
+            }
             device.cmd_draw_indexed(
                 commands,
                 draw.count,
@@ -1163,6 +1285,7 @@ impl Vulkan {
                 self.device.cmd_reset_query_pool(commands, queries, 0, 2 * MAX_PASSES as u32);
             }
             self.frames[slot].passes.clear();
+            self.frames[slot].reports = false;
             self.record_uploads();
             record(self)?;
             self.device.end_command_buffer(commands)?;
@@ -1245,6 +1368,14 @@ impl Device for Vulkan {
             BufferKind::Index => vk::BufferUsageFlags::INDEX_BUFFER,
             BufferKind::Uniform => vk::BufferUsageFlags::UNIFORM_BUFFER,
             BufferKind::Storage => vk::BufferUsageFlags::STORAGE_BUFFER,
+            BufferKind::Work => {
+                vk::BufferUsageFlags::STORAGE_BUFFER
+                    | vk::BufferUsageFlags::VERTEX_BUFFER
+                    | vk::BufferUsageFlags::TRANSFER_SRC
+            }
+            BufferKind::Arguments => {
+                vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::INDIRECT_BUFFER
+            }
         };
         let mut copies = vec![];
         if dynamic {
@@ -1389,7 +1520,8 @@ impl Device for Vulkan {
     fn create_pipeline(&mut self, desc: &PipelineDesc) -> Result<Pipeline> {
         let mut groups = vec![];
         for slots in &desc.shader.layout {
-            groups.push((self.set_layout(slots)?, slots.clone()));
+            let layout = self.set_layout(vk::PipelineBindPoint::GRAPHICS, slots)?;
+            groups.push((layout, slots.clone()));
         }
         let mut code = vec![(
             vk::ShaderStageFlags::VERTEX,
@@ -1518,9 +1650,46 @@ impl Device for Vulkan {
             match made {
                 Ok(pipelines) => Ok(Pipeline(self.pipelines.insert(PipelineEntry {
                     pipeline: pipelines[0],
+                    point: vk::PipelineBindPoint::GRAPHICS,
                     layout,
                     groups,
                 }))),
+                Err((_, e)) => {
+                    self.device.destroy_pipeline_layout(layout, None);
+                    Err(e.into())
+                }
+            }
+        }
+    }
+
+    fn create_compute(&mut self, shader: &Shader, entry: &'static str) -> Result<Pipeline> {
+        let point = vk::PipelineBindPoint::COMPUTE;
+        let mut groups = vec![];
+        for slots in &shader.layout {
+            groups.push((self.set_layout(point, slots)?, slots.clone()));
+        }
+        let layouts: Vec<_> = groups.iter().map(|g| g.0).collect();
+        let code = self.code(shader, ShaderStage::Compute, entry)?;
+        let name = entry_name(entry)?;
+        // SAFETY: naga validated the shader, and every create info lives through its call.
+        unsafe {
+            let info = vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts);
+            let layout = self.device.create_pipeline_layout(&info, None)?;
+            let info = vk::ShaderModuleCreateInfo::default().code(&code);
+            let module = self.device.create_shader_module(&info, None)?;
+            let stage = vk::PipelineShaderStageCreateInfo::default()
+                .stage(vk::ShaderStageFlags::COMPUTE)
+                .module(module)
+                .name(&name);
+            let info = vk::ComputePipelineCreateInfo::default().stage(stage).layout(layout);
+            let made =
+                self.device.create_compute_pipelines(vk::PipelineCache::null(), &[info], None);
+            self.device.destroy_shader_module(module, None);
+            match made {
+                Ok(pipelines) => {
+                    let entry = PipelineEntry { pipeline: pipelines[0], point, layout, groups };
+                    Ok(Pipeline(self.pipelines.insert(entry)))
+                }
                 Err((_, e)) => {
                     self.device.destroy_pipeline_layout(layout, None);
                     Err(e.into())
@@ -1625,7 +1794,7 @@ impl Device for Vulkan {
                 self.device.reset_fences(&fence)?;
             }
             self.frames[slot].submitted = false;
-            self.collect_timings(slot)?;
+            self.collect(slot)?;
         }
         for garbage in std::mem::take(&mut self.frames[slot].garbage) {
             self.free(garbage);
@@ -1633,22 +1802,36 @@ impl Device for Vulkan {
         Ok(())
     }
 
-    fn submit(&mut self, passes: &[Pass]) -> Result<()> {
-        self.run(|vulkan| passes.iter().try_for_each(|pass| vulkan.record_pass(pass)))
+    fn submit(&mut self, work: &[Work], report: Option<Buffer>) -> Result<()> {
+        self.run(|vulkan| {
+            work.iter().try_for_each(|work| match work {
+                Work::Draw(pass) => vulkan.record_pass(pass),
+                Work::Compute { name, dispatches } => vulkan.record_compute(name, dispatches),
+            })?;
+            report.map_or(Ok(()), |report| vulkan.record_report(report))
+        })
     }
 
     fn wait(&mut self) -> Result<()> {
         // SAFETY: the device is alive, and one thread owns its queue.
         unsafe { self.device.device_wait_idle()? };
-        let last = (self.count.saturating_sub(1) % FRAMES as u64) as usize;
-        if self.frames.get(last).is_some_and(|frame| frame.submitted) {
-            self.collect_timings(last)?;
+        // The older one first, so that what is known of the newer one stays. Dropping a device that
+        // was never complete comes here too.
+        for offset in 0..self.frames.len() {
+            let slot = (self.slot() + offset) % FRAMES;
+            if self.frames[slot].submitted {
+                self.collect(slot)?;
+            }
         }
         Ok(())
     }
 
     fn timings(&self) -> &[(&'static str, f32)] {
         &self.timings
+    }
+
+    fn reported(&self) -> Option<[u32; REPORT]> {
+        self.reported
     }
 
     fn read_texture(&mut self, texture: Texture) -> Result<Vec<u8>> {
@@ -1725,6 +1908,7 @@ impl Drop for Vulkan {
         garbage.extend(
             std::mem::take(&mut self.uploads).into_iter().map(|u| Garbage::Buffer(u.source)),
         );
+        garbage.extend(self.frames.iter_mut().filter_map(|f| f.report.take()).map(Garbage::Buffer));
         garbage.extend(self.buffers.drain().flat_map(|b| b.copies).map(Garbage::Buffer));
         garbage.extend(self.textures.drain().map(Garbage::Texture));
         for item in garbage {

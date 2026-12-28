@@ -485,6 +485,9 @@ pub struct Frame<'a> {
     pub draws: &'a [Draw],
     pub order: TransparentOrder,
     pub previous: Option<Previous<'a>>,
+    /// Leave out opaque draws that others hide. The graphics card finds them with the depth of the
+    /// picture, which stays the same. This pays where walls or crowds hide much that is costly.
+    pub occlusion_culling: bool,
 }
 
 impl Frame<'_> {
@@ -506,6 +509,7 @@ impl Frame<'_> {
             draws: &[],
             order: TransparentOrder::default(),
             previous: None,
+            occlusion_culling: false,
         }
     }
 }

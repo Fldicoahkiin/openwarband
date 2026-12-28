@@ -155,6 +155,7 @@ on_each_backend! {
     temporal_antialiasing_softens_edges_and_comes_to_rest
     a_cut_drops_the_history
     draws_that_nothing_sees_are_left_out
+    hidden_draws_are_left_out_of_the_same_picture
     shadows_fall_only_on_what_receives_them
     the_graphics_card_reports_its_time
     settings_that_cannot_work_are_errors
@@ -233,7 +234,6 @@ fn a_dynamic_mesh_keeps_its_latest_vertices(api: Api) {
     assert_eq!(corners(&bench.pixels(&frame)), [0, 0, 255]);
 }
 
-fn transparent_surfaces_blend_from_far_to_near(api: Api) {
 /// A square that hangs from one joint of a skeleton.
 fn hanging(bench: &mut Bench, joint: u16, count: u32) -> Draw {
     let weights = [1.0, 0.0, 0.0, 0.0];
@@ -261,6 +261,7 @@ fn more_joints_than_vertices_can_name_are_an_error(api: Api) {
     assert!(matches!(result, Err(Error::Invalid(text)) if text.contains("65536")));
 }
 
+fn transparent_surfaces_blend_from_far_to_near(api: Api) {
     let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
     // Handed over near to far, with the opaque wall last.
     let draws = sheets(&mut bench);
@@ -511,6 +512,36 @@ fn draws_that_nothing_sees_are_left_out(api: Api) {
     let draws = [beside, ahead, behind];
     let report = bench.renderer.render(bench.target, &frame(&draws)).unwrap();
     assert_eq!((report.draws, report.visible), (3, 1));
+}
+
+/// A wall slides past in front of a hundred small squares.
+fn hidden_draws_are_left_out_of_the_same_picture(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let mut wall = bench.draw(mesh, &Material::default());
+    let small = Draw { material: wall.material, ..wall };
+    let squares = (0..100u8).map(|i| {
+        let [x, z] = [i % 10, i / 10].map(|n| f32::from(n) * 0.2 - 1.0);
+        let transform = Affine([[0.15, 0.0, 0.0, x], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 0.15, z]]);
+        Draw { transform, color: [f32::from(i) / 100.0, 1.0, 0.5, 1.0], ..small }
+    });
+    let squares: Vec<_> = squares.collect();
+    let effects = Effects { temporal_antialiasing: true, ..Effects::NONE };
+    let mut pictures = |x: f32| {
+        wall.transform = Affine([[1.5, 0.0, 0.0, x], [0.0, 1.0, 0.0, -2.0], [0.0, 0.0, 3.0, -1.5]]);
+        let draws: Vec<_> = squares.iter().copied().chain([wall]).collect();
+        let all = Frame { effects, ..frame(&draws) };
+        let whole = bench.pixels(&all);
+        let less = bench.pixels(&Frame { occlusion_culling: true, ..all });
+        bench.renderer.wait().unwrap();
+        (whole == less, bench.renderer.culled().unwrap())
+    };
+    let seen = [-3.0, -1.5, -0.7, -0.6, 0.0, -1.5].map(&mut pictures);
+    println!("{seen:?}");
+    assert_eq!(seen.map(|(same, _)| same), [true; 6]);
+    assert_eq!(seen.map(|(_, culled)| culled.tested), [100, 101, 101, 101, 101, 101]);
+    // From -0.6 the wall reaches over all but the first three columns or so.
+    assert!(seen[0].1.drawn == 100 && seen[3].1.drawn < 60, "{seen:?}");
 }
 
 fn shadows_fall_only_on_what_receives_them(api: Api) {

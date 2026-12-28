@@ -2,9 +2,10 @@
 
 use crate::{
     Camera, Error, Frame, Result, TargetFormat,
+    cull::Tiles,
     gpu::{
-        Attachment, Bindings, Blend, Buffer, BufferKind, Depth, Device, DrawCall, Format, Pass,
-        Pipeline, PipelineDesc, Resource, Sampler, Texture, TextureDesc,
+        Attachment, Bindings, Blend, Buffer, BufferKind, Depth, Device, Dispatch, DrawCall, Format,
+        Pass, Pipeline, PipelineDesc, Resource, Sampler, Texture, TextureDesc, Work,
     },
     shader::Shader,
 };
@@ -45,24 +46,32 @@ impl Groups {
     }
 }
 
-/// A pass whose draws are a range of the frame's list.
-pub(crate) struct Step {
-    pub name: &'static str,
-    pub colors: Vec<Attachment<[f32; 4]>>,
-    pub depth: Option<Attachment<f32>>,
-    pub draws: Range<usize>,
+/// A pass whose draws or dispatches are a range of the frame's list.
+pub(crate) enum Step {
+    Draw {
+        name: &'static str,
+        colors: Vec<Attachment<[f32; 4]>>,
+        depth: Option<Attachment<f32>>,
+        draws: Range<usize>,
+    },
+    Compute {
+        name: &'static str,
+        dispatches: Range<usize>,
+    },
 }
 
 /// The passes of a frame while they are put together.
 #[derive(Default)]
 pub(crate) struct Steps {
     pub calls: Vec<DrawCall>,
+    dispatches: Vec<Dispatch>,
     pub steps: Vec<Step>,
 }
 
 impl Steps {
     pub fn clear(&mut self) {
         self.calls.clear();
+        self.dispatches.clear();
         self.steps.clear();
     }
 
@@ -77,17 +86,29 @@ impl Steps {
         let first = self.calls.len();
         self.calls.push(whole_screen(pipeline, Some(bindings)));
         let draws = first..self.calls.len();
-        self.steps.push(Step { name, colors: vec![color], depth: None, draws });
+        self.steps.push(Step::Draw { name, colors: vec![color], depth: None, draws });
     }
 
-    pub fn passes(&self) -> Vec<Pass<'_>> {
-        let pass = |step: &Step| Pass {
-            name: step.name,
-            colors: step.colors.clone(),
-            depth: step.depth,
-            draws: &self.calls[step.draws.clone()],
+    /// Adds a pass of compute shaders.
+    pub fn compute(&mut self, name: &'static str, dispatches: impl IntoIterator<Item = Dispatch>) {
+        let first = self.dispatches.len();
+        self.dispatches.extend(dispatches);
+        self.steps.push(Step::Compute { name, dispatches: first..self.dispatches.len() });
+    }
+
+    pub fn work(&self) -> Vec<Work<'_>> {
+        let work = |step: &Step| match step {
+            Step::Draw { name, colors, depth, draws } => Work::Draw(Pass {
+                name,
+                colors: colors.clone(),
+                depth: *depth,
+                draws: &self.calls[draws.clone()],
+            }),
+            Step::Compute { name, dispatches } => {
+                Work::Compute { name, dispatches: &self.dispatches[dispatches.clone()] }
+            }
         };
-        self.steps.iter().map(pass).collect()
+        self.steps.iter().map(work).collect()
     }
 }
 
@@ -101,6 +122,7 @@ pub(crate) fn whole_screen(pipeline: Pipeline, bindings: Option<Bindings>) -> Dr
         count: 3,
         first_instance: 0,
         instances: 1,
+        arguments: None,
     }
 }
 
@@ -199,6 +221,8 @@ pub(crate) struct Target {
     groups: Groups,
     /// Settings of the occlusion, temporal and output passes.
     settings: [Buffer; 3],
+    /// What the culling of the next frame starts from.
+    pub tiles: Option<Tiles>,
     /// World to clip space of the latest frame, without its shift.
     pub view: Option<Mat4>,
     /// Which history image holds the latest frame, if that frame had temporal antialiasing.
@@ -260,6 +284,7 @@ impl Target {
             drawn: vec![],
             groups: Groups::default(),
             settings: [settings(80)?, settings(32)?, settings(16)?],
+            tiles: None,
             view: None,
             history: None,
         })
@@ -269,6 +294,9 @@ impl Target {
         self.groups.clear(device);
         for buffer in self.settings {
             device.destroy_buffer(buffer);
+        }
+        if let Some(tiles) = self.tiles {
+            tiles.destroy(device);
         }
         for texture in self.images.into_iter().flatten().chain([self.texture]) {
             device.destroy_texture(texture);
@@ -336,7 +364,7 @@ impl Target {
         }
         if !transparent.is_empty() {
             let depth = self.image(device, Image::Depth)?;
-            steps.steps.push(Step {
+            steps.steps.push(Step::Draw {
                 name: "transparent",
                 colors: vec![Attachment::new(color, None)],
                 depth: Some(Attachment::new(depth, None)),

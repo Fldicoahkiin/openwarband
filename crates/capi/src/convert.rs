@@ -231,6 +231,7 @@ input!(
         previous_transforms: std::ptr::null(),
         previous_joints: std::ptr::null(),
         sky_light: [-1.0; 3],
+        occlusion_culling: 0,
     },
     std::mem::offset_of!(wse3_frame, sky_light)
 );
@@ -575,6 +576,7 @@ pub(crate) unsafe fn frame<'a>(
             WSE3_ORDER_AS_GIVEN => TransparentOrder::AsGiven,
             other => return unknown("order", other),
         },
+        occlusion_culling: frame.occlusion_culling != 0,
         previous,
     })
 }

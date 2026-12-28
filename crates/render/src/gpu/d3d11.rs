@@ -5,8 +5,9 @@
 
 use super::{
     Adapter, AdapterChoice, Api, Bindings, Blend, Buffer, BufferKind, Capabilities, Depth, Device,
-    DeviceOptions, DrawCall, Format, MAX_PASSES, Pass, Pipeline, PipelineDesc, Resource, Sampler,
-    Slots, Targets, Texture, TextureDesc, VertexFormat, check_pass,
+    DeviceOptions, Dispatch, DrawCall, Format, MAX_PASSES, Pass, Pipeline, PipelineDesc, REPORT,
+    Resource, Sampler, Slots, Targets, Texture, TextureDesc, VertexFormat, Work, check_dispatches,
+    check_pass,
 };
 use crate::{
     Error, Result,
@@ -57,6 +58,8 @@ struct BufferEntry {
     buffer: ID3D11Buffer,
     size: u64,
     view: Option<ID3D11ShaderResourceView>,
+    /// For compute shaders to write to.
+    work: Option<ID3D11UnorderedAccessView>,
 }
 
 struct TextureEntry {
@@ -75,6 +78,16 @@ enum LayerView {
 }
 
 struct PipelineEntry {
+    stages: Stages,
+    groups: Vec<Vec<Slot>>,
+}
+
+enum Stages {
+    Draw(Box<DrawStages>),
+    Compute(ID3D11ComputeShader),
+}
+
+struct DrawStages {
     vertex: ID3D11VertexShader,
     fragment: Option<ID3D11PixelShader>,
     input: Option<ID3D11InputLayout>,
@@ -82,7 +95,6 @@ struct PipelineEntry {
     raster: ID3D11RasterizerState,
     depth: ID3D11DepthStencilState,
     blend: ID3D11BlendState,
-    groups: Vec<Vec<Slot>>,
 }
 
 struct BindingsEntry {
@@ -100,11 +112,15 @@ struct Frame {
     /// Two for each pass.
     stamps: Vec<ID3D11Query>,
     passes: Vec<&'static str>,
+    /// Where the words of a report go.
+    report: ID3D11Buffer,
+    reports: bool,
 }
 
 enum Bound {
     Uniform(ID3D11Buffer),
     View(ID3D11ShaderResourceView),
+    Work(ID3D11UnorderedAccessView),
     Sampler(ID3D11SamplerState),
 }
 
@@ -123,6 +139,7 @@ pub(super) struct Direct3d11 {
     samplers: Vec<ID3D11SamplerState>,
     frames: Vec<Frame>,
     timings: Vec<(&'static str, f32)>,
+    reported: Option<[u32; REPORT]>,
     count: u64,
 }
 
@@ -331,7 +348,17 @@ impl Direct3d11 {
                 for _ in 0..2 * MAX_PASSES {
                     stamps.push(query(D3D11_QUERY_TIMESTAMP)?);
                 }
+                let desc = D3D11_BUFFER_DESC {
+                    ByteWidth: (REPORT * 4) as u32,
+                    Usage: D3D11_USAGE_STAGING,
+                    CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                    ..Default::default()
+                };
+                let mut report = None;
+                device.CreateBuffer(&desc, None, Some(&mut report))?;
                 frames.push(Frame {
+                    report: made(report)?,
+                    reports: false,
                     done: query(D3D11_QUERY_EVENT)?,
                     submitted: false,
                     clock: query(D3D11_QUERY_TIMESTAMP_DISJOINT)?,
@@ -360,6 +387,7 @@ impl Direct3d11 {
                 samplers,
                 frames,
                 timings: vec![],
+                reported: None,
                 count: 0,
             })
         }
@@ -377,6 +405,7 @@ impl Direct3d11 {
         }
         let profile = match stage {
             ShaderStage::Vertex => s!("vs_5_0"),
+            ShaderStage::Compute => s!("cs_5_0"),
             _ => s!("ps_5_0"),
         };
         let code = compile(shader, stage, entry, profile)?;
@@ -408,7 +437,7 @@ impl Direct3d11 {
         }
     }
 
-    /// Waits for a submission, and reads the times of its passes.
+    /// Waits for a submission, and reads its report and the times of its passes.
     fn finish(&mut self, slot: usize) -> Result<()> {
         if !self.frames[slot].submitted {
             return Ok(());
@@ -416,6 +445,18 @@ impl Direct3d11 {
         let _: BOOL = self.answer(&self.frames[slot].done)?;
         self.frames[slot].submitted = false;
         let frame = &self.frames[slot];
+        self.reported = None;
+        if frame.reports {
+            let mut words = [0; REPORT];
+            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+            // SAFETY: mapping gives the whole buffer, which holds a report.
+            unsafe {
+                self.context.Map(&frame.report, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                std::ptr::copy_nonoverlapping(mapped.pData.cast(), words.as_mut_ptr(), REPORT);
+                self.context.Unmap(&frame.report, 0);
+            }
+            self.reported = Some(words);
+        }
         let clock: D3D11_QUERY_DATA_TIMESTAMP_DISJOINT = self.answer(&frame.clock)?;
         if clock.Disjoint.as_bool() || clock.Frequency == 0 {
             return Ok(());
@@ -430,7 +471,7 @@ impl Direct3d11 {
     }
 
     /// Binds a group to the registers its pipeline expects it in.
-    fn bind(&self, slots: &[Slot], bindings: Bindings) -> Result<()> {
+    fn bind(&self, slots: &[Slot], bindings: Bindings, compute: bool) -> Result<()> {
         let entry = self.bindings.get(bindings.0).ok_or_else(|| missing("bindings"))?;
         if slots.len() != entry.resources.len() {
             return Err(Error::Invalid("bindings of another group".into()));
@@ -441,6 +482,19 @@ impl Direct3d11 {
             // SAFETY: the objects are alive. The context keeps its own references.
             unsafe {
                 match bound {
+                    Bound::Uniform(buffer) if compute => {
+                        context.CSSetConstantBuffers(register, Some(&[Some(buffer.clone())]));
+                    }
+                    Bound::View(view) if compute => {
+                        context.CSSetShaderResources(register, Some(&[Some(view.clone())]));
+                    }
+                    Bound::Sampler(sampler) if compute => {
+                        context.CSSetSamplers(register, Some(&[Some(sampler.clone())]));
+                    }
+                    Bound::Work(view) => {
+                        let view = Some(view.clone());
+                        context.CSSetUnorderedAccessViews(register, 1, Some(&raw const view), None);
+                    }
                     Bound::Uniform(buffer) => {
                         let buffer = [Some(buffer.clone())];
                         context.VSSetConstantBuffers(register, Some(&buffer));
@@ -464,7 +518,10 @@ impl Direct3d11 {
 
     fn draw(&self, last: Option<&DrawCall>, draw: &DrawCall) -> Result<()> {
         let context = &self.context;
-        let pipeline = self.pipelines.get(draw.pipeline.0).ok_or_else(|| missing("pipeline"))?;
+        let entry = self.pipelines.get(draw.pipeline.0).ok_or_else(|| missing("pipeline"))?;
+        let Stages::Draw(pipeline) = &entry.stages else {
+            return Err(Error::Invalid("a compute shader cannot draw".into()));
+        };
         let buffer = |handle: Buffer| {
             let entry = self.buffers.get(handle.0).ok_or_else(|| missing("buffer"))?;
             Ok::<_, Error>(entry.buffer.clone())
@@ -485,8 +542,8 @@ impl Direct3d11 {
                 let Some(bindings) = bindings else { continue };
                 // Another pipeline may have the group in other registers.
                 if !same_pipeline || last.is_none_or(|l| l.bindings[group] != Some(*bindings)) {
-                    let slots = pipeline.groups.get(group);
-                    self.bind(slots.ok_or_else(|| missing("binding group"))?, *bindings)?;
+                    let slots = entry.groups.get(group);
+                    self.bind(slots.ok_or_else(|| missing("binding group"))?, *bindings, false)?;
                 }
             }
             for (slot, stream) in draw.streams.iter().enumerate() {
@@ -506,6 +563,10 @@ impl Direct3d11 {
             if last.is_none_or(|l| l.indices != draw.indices) {
                 let format = if wide { DXGI_FORMAT_R32_UINT } else { DXGI_FORMAT_R16_UINT };
                 context.IASetIndexBuffer(&buffer(indices)?, format, 0);
+            }
+            if let Some((arguments, place)) = draw.arguments {
+                context.DrawIndexedInstancedIndirect(&buffer(arguments)?, place);
+                return Ok(());
             }
             context.DrawIndexedInstanced(draw.count, draw.instances, 0, 0, draw.first_instance);
         }
@@ -589,6 +650,58 @@ impl Direct3d11 {
         Ok(())
     }
 
+    fn compute(&mut self, name: &'static str, dispatches: &[Dispatch]) -> Result<()> {
+        check_dispatches(name, dispatches, self)?;
+        let slot = self.slot();
+        let index = self.frames[slot].passes.len();
+        let stamps = self.frames[slot].stamps.as_chunks::<2>().0.get(index).cloned();
+        self.frames[slot].passes.push(name);
+        let context = &self.context;
+        // SAFETY: every handle is looked up. What a shader writes may not be bound for reading, so
+        // the streams of the passes before go first, and so does what each shader has bound.
+        unsafe {
+            if let Some([start, _]) = &stamps {
+                context.End(start);
+            }
+            let (buffers, zeros) = ([const { None }; 2], [0; 2]);
+            let numbers = Some(zeros.as_ptr());
+            context.IASetVertexBuffers(0, 2, Some(buffers.as_ptr()), numbers, numbers);
+            for dispatch in dispatches {
+                let entry = self.pipelines.get(dispatch.pipeline.0);
+                let entry = entry.ok_or_else(|| missing("pipeline"))?;
+                let Stages::Compute(shader) = &entry.stages else {
+                    return Err(Error::Invalid("only compute shaders can be dispatched".into()));
+                };
+                let slots = entry.groups.first().ok_or_else(|| missing("binding group"))?;
+                context.CSSetShader(shader, None);
+                self.bind(slots, dispatch.bindings, true)?;
+                context.Dispatch(dispatch.groups[0], dispatch.groups[1], 1);
+                let nothing = [const { None }; 8];
+                context.CSSetUnorderedAccessViews(0, 8, Some(nothing.as_ptr()), None);
+                context.CSSetShaderResources(0, Some(&[const { None }; VIEWS]));
+            }
+            if let Some([_, end]) = &stamps {
+                context.End(end);
+            }
+        }
+        Ok(())
+    }
+
+    /// Copies the words of a report to where the processor can read them.
+    fn report(&mut self, report: Buffer) -> Result<()> {
+        let slot = self.slot();
+        let entry = self.buffers.get(report.0).ok_or_else(|| missing("buffer"))?;
+        let words =
+            D3D11_BOX { left: 0, top: 0, front: 0, right: (REPORT * 4) as u32, bottom: 1, back: 1 };
+        // SAFETY: both buffers are alive and hold at least a report.
+        unsafe {
+            let to = &self.frames[slot].report;
+            self.context.CopySubresourceRegion(to, 0, 0, 0, 0, &entry.buffer, 0, Some(&words));
+        }
+        self.frames[slot].reports = true;
+        Ok(())
+    }
+
     /// A view to draw into one layer.
     unsafe fn layer_view(
         &self,
@@ -660,33 +773,59 @@ impl Device for Direct3d11 {
         let size = size.next_multiple_of(16);
         let mut contents = data.to_vec();
         contents.resize(size as usize, 0);
+        let written = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
         let bind = match kind {
             BufferKind::Vertex => D3D11_BIND_VERTEX_BUFFER,
             BufferKind::Index => D3D11_BIND_INDEX_BUFFER,
             BufferKind::Uniform => D3D11_BIND_CONSTANT_BUFFER,
             BufferKind::Storage => D3D11_BIND_SHADER_RESOURCE,
+            BufferKind::Work => written | D3D11_BIND_VERTEX_BUFFER,
+            BufferKind::Arguments => written,
         };
-        let raw = kind == BufferKind::Storage;
+        let work = matches!(kind, BufferKind::Work | BufferKind::Arguments);
+        let raw = work || kind == BufferKind::Storage;
+        let mut uses = 0;
+        if raw {
+            uses |= D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS.0;
+        }
+        if kind == BufferKind::Arguments {
+            uses |= D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS.0;
+        }
         let desc = D3D11_BUFFER_DESC {
             ByteWidth: u32::try_from(size)
                 .map_err(|_| Error::Invalid("buffer larger than 4 GB".into()))?,
             Usage: if dynamic { D3D11_USAGE_DYNAMIC } else { D3D11_USAGE_DEFAULT },
             BindFlags: bind.0 as u32,
             CPUAccessFlags: if dynamic { D3D11_CPU_ACCESS_WRITE.0 as u32 } else { 0 },
-            MiscFlags: if raw { D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS.0 as u32 } else { 0 },
+            MiscFlags: uses as u32,
             StructureByteStride: 0,
         };
         let initial =
             D3D11_SUBRESOURCE_DATA { pSysMem: contents.as_ptr().cast(), ..Default::default() };
         let mut buffer = None;
-        let mut view = None;
+        let (mut view, mut written) = (None, None);
         // SAFETY: `contents` has the size named in the description.
         unsafe {
             self.device.CreateBuffer(&desc, Some(&initial), Some(&mut buffer))?;
         }
         let buffer = made(buffer)?;
-        // SAFETY: the view covers the whole buffer.
+        let words = desc.ByteWidth / 4;
+        // SAFETY: the views cover the whole buffer.
         unsafe {
+            if work {
+                let desc = D3D11_UNORDERED_ACCESS_VIEW_DESC {
+                    Format: DXGI_FORMAT_R32_TYPELESS,
+                    ViewDimension: D3D11_UAV_DIMENSION_BUFFER,
+                    Anonymous: D3D11_UNORDERED_ACCESS_VIEW_DESC_0 {
+                        Buffer: D3D11_BUFFER_UAV {
+                            FirstElement: 0,
+                            NumElements: words,
+                            Flags: D3D11_BUFFER_UAV_FLAG_RAW.0 as u32,
+                        },
+                    },
+                };
+                self.device.CreateUnorderedAccessView(&buffer, Some(&desc), Some(&mut written))?;
+            }
             if raw {
                 let desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
                     Format: DXGI_FORMAT_R32_TYPELESS,
@@ -694,7 +833,7 @@ impl Device for Direct3d11 {
                     Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
                         BufferEx: D3D11_BUFFEREX_SRV {
                             FirstElement: 0,
-                            NumElements: desc.ByteWidth / 4,
+                            NumElements: words,
                             Flags: D3D11_BUFFEREX_SRV_FLAG_RAW.0 as u32,
                         },
                     },
@@ -702,7 +841,7 @@ impl Device for Direct3d11 {
                 self.device.CreateShaderResourceView(&buffer, Some(&desc), Some(&mut view))?;
             }
         }
-        let entry = BufferEntry { buffer, size, view };
+        let entry = BufferEntry { buffer, size, view, work: written };
         Ok(Buffer(self.buffers.insert(entry)))
     }
 
@@ -929,7 +1068,7 @@ impl Device for Direct3d11 {
             device.CreateDepthStencilState(&depth, Some(&mut depth_state))?;
             device.CreateBlendState(&blend, Some(&mut blend_state))?;
         }
-        Ok(Pipeline(self.pipelines.insert(PipelineEntry {
+        let stages = DrawStages {
             vertex: made(vertex)?,
             fragment,
             input,
@@ -937,7 +1076,21 @@ impl Device for Direct3d11 {
             raster: made(raster_state)?,
             depth: made(depth_state)?,
             blend: made(blend_state)?,
+        };
+        Ok(Pipeline(self.pipelines.insert(PipelineEntry {
+            stages: Stages::Draw(Box::new(stages)),
             groups: desc.shader.layout.clone(),
+        })))
+    }
+
+    fn create_compute(&mut self, shader: &Shader, entry: &'static str) -> Result<Pipeline> {
+        let code = self.code(shader, ShaderStage::Compute, entry)?;
+        let mut made_shader = None;
+        // SAFETY: the byte code outlives the call.
+        unsafe { self.device.CreateComputeShader(&code, None, Some(&mut made_shader))? };
+        Ok(Pipeline(self.pipelines.insert(PipelineEntry {
+            stages: Stages::Compute(made(made_shader)?),
+            groups: shader.layout.clone(),
         })))
     }
 
@@ -966,6 +1119,10 @@ impl Device for Direct3d11 {
                 (Resource::Buffer(b), SlotKind::Storage) => {
                     let buffer = self.buffers.get(b.0).ok_or_else(|| missing("buffer"))?;
                     Bound::View(buffer.view.clone().ok_or_else(|| missing("storage view"))?)
+                }
+                (Resource::Buffer(b), SlotKind::Work) => {
+                    let buffer = self.buffers.get(b.0).ok_or_else(|| missing("buffer"))?;
+                    Bound::Work(buffer.work.clone().ok_or_else(|| missing("view to write to"))?)
                 }
                 (Resource::Texture(t), SlotKind::Texture) => {
                     let texture = self.textures.get(t.0).ok_or_else(|| missing("texture"))?;
@@ -999,12 +1156,19 @@ impl Device for Direct3d11 {
         self.finish(self.slot())
     }
 
-    fn submit(&mut self, passes: &[Pass]) -> Result<()> {
+    fn submit(&mut self, work: &[Work], report: Option<Buffer>) -> Result<()> {
         let slot = self.slot();
         self.frames[slot].passes.clear();
+        self.frames[slot].reports = false;
         // SAFETY: the query is alive.
         unsafe { self.context.Begin(&self.frames[slot].clock) };
-        let result = passes.iter().try_for_each(|pass| self.pass(pass));
+        let mut result = work.iter().try_for_each(|work| match work {
+            Work::Draw(pass) => self.pass(pass),
+            Work::Compute { name, dispatches } => self.compute(name, dispatches),
+        });
+        if let (Ok(()), Some(report)) = (&result, report) {
+            result = self.report(report);
+        }
         // SAFETY: the queries are alive.
         unsafe {
             self.context.End(&self.frames[slot].clock);
@@ -1026,6 +1190,10 @@ impl Device for Direct3d11 {
 
     fn timings(&self) -> &[(&'static str, f32)] {
         &self.timings
+    }
+
+    fn reported(&self) -> Option<[u32; REPORT]> {
+        self.reported
     }
 
     fn read_texture(&mut self, texture: Texture) -> Result<Vec<u8>> {

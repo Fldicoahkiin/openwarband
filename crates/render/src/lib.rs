@@ -5,6 +5,7 @@
 
 mod bounds;
 mod cascades;
+mod cull;
 mod dds;
 mod frame;
 mod gpu;
@@ -13,6 +14,7 @@ mod renderer;
 mod shader;
 
 pub use cascades::Cascade;
+pub use cull::Culled;
 pub use dds::{Image, PixelFormat};
 pub use frame::{
     Affine, Alpha, AmbientOcclusion, Camera, Cover, CoverSurface, Draw, Effects, Fog, Frame,
