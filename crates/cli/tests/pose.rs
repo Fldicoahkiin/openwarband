@@ -1,0 +1,149 @@
+//! Joint matrices against sources that do not share the renderer's code.
+
+mod support;
+
+use glam::Vec3;
+use serde_json::json;
+use wse3::{scene::Person, stage};
+use wse3_render::Affine;
+
+/// Poses in every kind of action a soldier has, at times on and between key frames.
+const POSES: [(&str, usize, f32); 7] = [
+    ("stand", 0, 0.5),
+    ("stand_single", 0, 0.25),
+    ("stand_man", 0, 0.1234),
+    ("walk_forward", 0, 0.6),
+    ("run_forward_onehanded", 0, 0.3),
+    ("run_forward_onehanded", 0, 0.987),
+    ("stand_to_crouch", 0, 0.777),
+];
+
+fn person(action: &str, variant: usize, progress: f32) -> Person {
+    Person { action: action.into(), variant, progress: Some(progress), ..Default::default() }
+}
+
+#[test]
+#[ignore = "needs WSE3_GAME and Python"]
+fn joints_match_the_reference() {
+    let library = support::library();
+    let requests: Vec<_> = POSES
+        .iter()
+        .map(|(action, variant, progress)| {
+            json!({ "action": action, "variant": variant, "progress": f64::from(*progress) })
+        })
+        .collect();
+    let expected = support::reference("joints", &json!(requests));
+    let mut worst = 0f64;
+    for ((action, variant, progress), expected) in POSES.iter().zip(expected.as_array().unwrap()) {
+        let figure = stage::figure(&library, &person(action, *variant, *progress), 0.0).unwrap();
+        // The values in the type that is uploaded.
+        let joints: Vec<_> = figure.joints.iter().copied().map(Affine::from).collect();
+        let expected: Vec<[[f64; 4]; 3]> =
+            serde_json::from_value(expected["joints"].clone()).unwrap();
+        assert_eq!(joints.len(), expected.len());
+        for (joint, expected) in joints.iter().zip(&expected) {
+            for (a, b) in joint.0.iter().flatten().zip(expected.iter().flatten()) {
+                worst = worst.max((f64::from(*a) - b).abs());
+            }
+        }
+    }
+    println!("largest difference of a matrix element: {worst:e}");
+    assert!(worst < 2e-5, "{worst}");
+}
+
+/// The first frame of `anim_human` holds the pose in which the game's meshes were modelled.
+#[test]
+#[ignore = "needs WSE3_GAME"]
+fn the_bind_pose_in_the_animations_is_the_rest_pose_of_the_skeleton() {
+    let library = support::library();
+    let skeleton = library.skeleton("skel_human").unwrap();
+    let clip = library.clip("anim_human").unwrap();
+    let rest = skeleton.pose(None, 0.0);
+    let posed = skeleton.pose(Some(&clip), 0.0);
+    let mut worst = 0f32;
+    for (a, b) in rest.iter().zip(&posed) {
+        // A point at the length of a forearm shows rotation and position alike.
+        for probe in [Vec3::X, Vec3::Y, Vec3::Z] {
+            let probe = probe * 0.3;
+            worst = worst.max(a.transform_point3(probe).distance(b.transform_point3(probe)));
+        }
+    }
+    println!("largest distance: {worst} m");
+    assert!(worst < 0.001, "{worst}");
+}
+
+struct Capsule {
+    bone: String,
+    ends: [Vec3; 2],
+    radius: f32,
+}
+
+/// The game describes the body of each human bone as a capsule in the bone's own space.
+fn capsules() -> Vec<Capsule> {
+    let text = std::fs::read_to_string(support::game().join("Data/skeleton_bodies.xml")).unwrap();
+    let human = text.split("<Skeleton ").find(|s| s.starts_with("name=\"skel_human\"")).unwrap();
+    let value = |element: &str, name: &str| {
+        let (_, rest) = element.split_once(&format!(" {name}=\"")).unwrap_or(("", "0\""));
+        rest.split_once('"').unwrap().0.trim().to_owned()
+    };
+    human
+        .split("<Bone ")
+        .skip(1)
+        .filter(|bone| bone.contains("type=\"capsule\""))
+        .map(|bone| {
+            let body = &bone[bone.find("<body").unwrap()..];
+            let number = |name| value(body, name).parse().unwrap();
+            let name = value(&format!(" {bone}"), "name");
+            let name = name.trim_start_matches("hb_");
+            Capsule {
+                bone: match name.rsplit_once('_') {
+                    Some((base, side)) => format!("{base}.{side}"),
+                    None => name.to_owned(),
+                },
+                ends: [
+                    Vec3::new(number("pos_x"), number("pos_y"), number("pos_z")),
+                    Vec3::new(number("pos2_x"), number("pos2_y"), number("pos2_z")),
+                ],
+                radius: number("radius"),
+            }
+        })
+        .collect()
+}
+
+fn distance(point: Vec3, [a, b]: [Vec3; 2]) -> f32 {
+    let along = b - a;
+    let t = (point - a).dot(along) / along.length_squared().max(1e-9);
+    point.distance(a + along * t.clamp(0.0, 1.0))
+}
+
+/// Skin that belongs to a bone surrounds the body the game gives that bone. With two axes of the
+/// bones swapped, or one of them reversed, the skin is 4 to 40 cm outside the capsules.
+#[test]
+#[ignore = "needs WSE3_GAME"]
+fn skin_surrounds_the_bodies_the_game_gives_its_bones() {
+    let library = support::library();
+    let skeleton = library.skeleton("skel_human").unwrap();
+    let rest = skeleton.pose(None, 0.0);
+    let mesh = library.meshes("man_body").unwrap()[0];
+    let geometry = mesh.archive.geometry(mesh.mesh, None).unwrap();
+    let mut checked = 0;
+    for capsule in capsules() {
+        let bone = skeleton.bone(&capsule.bone).unwrap();
+        let ends = capsule.ends.map(|end| rest[bone].transform_point3(end));
+        let distances: Vec<_> = geometry
+            .vertices
+            .iter()
+            .filter(|v| v.skin.bones[0] == bone as u16 && v.skin.weights[0] > 0.8)
+            .map(|v| distance(v.position.into(), ends))
+            .collect();
+        // Hands, feet and head are separate meshes.
+        if distances.len() < 8 {
+            continue;
+        }
+        let mean = distances.iter().sum::<f32>() / distances.len() as f32;
+        println!("{}: {:.3} m outside its capsule", capsule.bone, mean - capsule.radius);
+        assert!(mean < capsule.radius + 0.04, "{}: {mean}", capsule.bone);
+        checked += 1;
+    }
+    assert!(checked >= 11, "{checked}");
+}

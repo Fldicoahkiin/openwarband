@@ -1,0 +1,51 @@
+# WSE3 渲染器
+
+[English](README.md) · **简体中文**
+
+用 Rust 从零写的渲染器，直接读取《骑马与砍杀：战团》自己的网格、贴图、骨架和动作。Vulkan 1.3 和 Direct3D 11 画出同样的画面。
+
+- 首先是一个库。它不开窗口、不占消息循环、不建线程，可以装进别的程序里。
+- 蒙皮在显卡上算，骨头数量没有上限。
+- 线性 HDR 光照、法线贴图、雾、平行光和点光。
+- 不用窗口：输入 JSON 场景，输出 PNG 和 JSON 结果。
+
+阴影、基于物理的材质、场景、窗口显示和 C 接口还没有做。WSE3 是暂定的名字。
+
+## 画一个士兵
+
+需要 Rust 和你自己的游戏。`--game` 指向含有 `CommonRes`、`Textures` 和 `Modules` 的文件夹。
+
+```sh
+cargo run --release -- render examples/soldier.json --game "C:/Games/MountBlade Warband" --out soldier.png
+cargo run --release -- render examples/soldier.json --game "C:/Games/MountBlade Warband" --out soldier-d3d11.png --api d3d11
+cargo run --release -- compare soldier.png soldier-d3d11.png --diff difference.png
+```
+
+`scene` 打印一份写全所有字段的场景，`adapters` 列出显卡，`pose` 打印骨骼矩阵。每条命令都用 JSON 回答，失败时退出码为 1。
+
+Direct3D 11 只能在 Windows 上用。Vulkan 需要支持 1.3 的驱动，macOS 上是 KosmicKrisp 或 MoltenVK。
+
+## 使用渲染库
+
+```rust
+let mut renderer = Renderer::new(&DeviceOptions::default())?;
+let mesh = renderer.create_mesh(&MeshData { vertices, indices, dynamic: false })?;
+let material = renderer.create_material(&Material::default())?;
+let target = renderer.create_target(&TargetDesc { size, format: TargetFormat::Bgra8, shared: false })?;
+renderer.render(target, &Frame { camera, lights, joints, draws, .. })?;
+```
+
+[设计文档](docs/zh-CN/design.md)说明一帧要给哪些数据、坐标约定、怎样加新效果和新后端，以及每一部分为什么这样选。
+
+## 测试
+
+```sh
+cargo test                                      # 不需要显卡和游戏
+WSE3_GAME=... cargo test -- --include-ignored   # 两样都要，还要装有 numpy 和 Pillow 的 Python
+```
+
+## 知识从哪里来
+
+只来自游戏文件、公开的模块系统和公开的文档。贡献之前请读[来源](docs/zh-CN/provenance.md)。
+
+[MIT 许可证](LICENSE)。部分代码改写自 [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)，见 [THIRD_PARTY.md](THIRD_PARTY.md)。与 TaleWorlds 没有关系。

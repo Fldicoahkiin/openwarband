@@ -1,0 +1,11 @@
+{
+  "people": [
+    {
+      "skin": "man",
+      "items": ["itm_mail_hauberk", "itm_mail_chausses", "itm_leather_gloves", "itm_nordic_huscarl_helmet",
+                "itm_sword_viking_3", "itm_plate_covered_round_shield"],
+      "action": "stand_single",
+      "progress": 0.25
+    }
+  ]
+}
