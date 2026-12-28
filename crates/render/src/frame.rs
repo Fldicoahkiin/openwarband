@@ -119,12 +119,16 @@ pub struct Material {
     /// Tangent space, green towards increasing v. Red, green and blue, or alpha and green with
     /// nothing in blue, as DXT5 is often used.
     pub normal: Option<TextureId>,
-    /// Multiplied with `reflectance`.
+    /// Multiplied with `reflectance`. For a surface with a part that is metal, red, green and blue go to
+    /// that part instead, and alpha is multiplied with its share.
     pub specular: Option<TextureId>,
     /// Linear, multiplied with the texture.
     pub color: [f32; 4],
     /// Share of light reflected straight back, per colour. About 0.04 for anything but metal.
     pub reflectance: [f32; 3],
+    /// The part of the surface that is metal. What it reflects also takes the colour of the vertices
+    /// and of the draw, which `reflectance` does not.
+    pub metal: Option<Metal>,
     /// Most that the product of `reflectance` and `specular` may come to in any colour. Steel
     /// reflects about 0.6 and silver 0.95.
     pub reflectance_limit: f32,
@@ -142,6 +146,16 @@ pub struct Material {
     pub receives_shadow: bool,
     /// What lies over the surface in places, such as a path on grass.
     pub cover: Option<Cover>,
+}
+
+/// Metal has no colour but that of what it reflects. So the `color` of its material is black, or as far
+/// from black as there is something else between the metal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metal {
+    /// Share of light reflected straight back, per colour.
+    pub color: [f32; 3],
+    /// How much of the surface is metal, from 0 to 1. The rest has the `reflectance` of the material.
+    pub share: f32,
 }
 
 /// Up to three surfaces over that of a material. A mask says how much there is of each.
@@ -174,6 +188,7 @@ impl Default for Material {
             specular: None,
             color: [1.0; 4],
             reflectance: [0.04; 3],
+            metal: None,
             reflectance_limit: 1.0,
             roughness: 0.8,
             alpha: Alpha::Opaque,

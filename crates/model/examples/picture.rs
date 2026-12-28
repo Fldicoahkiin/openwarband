@@ -282,6 +282,7 @@ impl Scene<'_> {
         let mut color = from.color;
         let mut base_color = self.texture(renderer, from.texture, Use::Color)?;
         let mut specular = None;
+        let mut metal = None;
         let (reflectance, roughness) = match &from.finish {
             Finish::Metal { metallic, roughness, texture, reflectance } => {
                 let mean = texture.map_or(Vec4::ONE, |texture| average(model, texture));
@@ -289,17 +290,17 @@ impl Scene<'_> {
                 if *metallic > 0.0 && (texture.is_some() || from.texture.is_some()) {
                     // Metal shows its colour only in what it reflects, so texel by texel the colour
                     // goes to one image or the other.
-                    let [plain, reflected] =
-                        split_metal(model, from, *metallic, *texture, *reflectance);
+                    let [plain, reflected] = split_metal(model, from, *metallic, *texture);
                     let usage = render::TextureUse::Color;
                     base_color = Some(create(renderer, plain, usage)?);
                     specular = Some(create(renderer, reflected, usage)?);
                     color = Vec3::ONE.extend(color.w);
-                    ([1.0; 3], roughness * mean.y)
+                    metal = Some(render::Metal { color: [1.0; 3], share: 1.0 });
                 } else {
                     color = (base * (1.0 - metallic)).extend(color.w);
-                    (reflectance.lerp(base, *metallic).to_array(), roughness * mean.y)
+                    metal = Some(render::Metal { color: base.to_array(), share: *metallic });
                 }
+                (reflectance.to_array(), roughness * mean.y)
             }
             Finish::Gloss { specular: reflected, glossiness, texture } => {
                 let mean = texture.map_or(Vec4::ONE, |texture| average(model, texture));
@@ -334,6 +335,7 @@ impl Scene<'_> {
             specular,
             color: color.to_array(),
             reflectance,
+            metal,
             roughness,
             alpha,
             unlit: from.unlit,
@@ -387,13 +389,12 @@ fn create(
     Ok(renderer.create_texture(source, usage)?)
 }
 
-/// The colour of a surface where it is no metal, and what it reflects.
+/// The colour of a surface where it is no metal, and that of the metal with its share in alpha.
 fn split_metal(
     model: &Model,
     from: &Material,
     metallic: f32,
     share: Option<TextureRef>,
-    reflectance: Vec3,
 ) -> [Texels; 2] {
     let load = |texture: Option<TextureRef>| {
         let found = texture.and_then(|t| texels(model, model.textures[t.texture].image));
@@ -414,7 +415,7 @@ fn split_metal(
             let metal = metallic * f32::from(at(&shares, x, y)[2]) / 255.0;
             let alpha = f32::from(texel[3]) / 255.0;
             plain.push(display((base * (1.0 - metal)).extend(alpha).to_array()));
-            reflected.push(display(reflectance.lerp(base, metal).extend(1.0).to_array()));
+            reflected.push(display(base.extend(metal).to_array()));
         }
     }
     [(size, plain), (size, reflected)]

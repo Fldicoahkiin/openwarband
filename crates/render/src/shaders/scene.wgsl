@@ -363,7 +363,7 @@ struct Lit {
 fn shade(v: Varying) -> Lit {
     let from_textures = texels(v.uv);
     let texel = from_textures.color;
-    let shine = textureSample(specular_map, surface_sampler, v.uv).rgb;
+    let shine = textureSample(specular_map, surface_sampler, v.uv);
     let normal = surface_normal(v, from_textures.normal);
     let plane = normalize(cross(dpdx(v.world), dpdy(v.world)));
     let flat = select(plane, -plane, dot(plane, v.normal) < 0.0);
@@ -375,7 +375,11 @@ fn shade(v: Varying) -> Lit {
         return Lit(color.rgb, vec3f(0.0), color.a);
     }
     let eye = normalize(frame.eye.xyz - v.world);
-    let wanted = material.reflectance.rgb * shine;
+    var wanted = material.reflectance.rgb * shine.rgb;
+    if material.metal.a != 0.0 {
+        let metal = material.metal.rgb * shine.rgb * v.color.rgb;
+        wanted = mix(material.reflectance.rgb, metal, material.metal.a * shine.a);
+    }
     let most = max(wanted.r, max(wanted.g, wanted.b));
     // Scaled as a whole, so that the colour stays.
     let reflectance = wanted * min(material.limits.x / max(most, 1e-6), 1.0);

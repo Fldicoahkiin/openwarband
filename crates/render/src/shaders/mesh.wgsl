@@ -26,6 +26,8 @@ struct Material {
     cover_options: vec4f,
     // From texture coordinates to the mask: xy factor, zw added
     cover_place: vec4f,
+    // rgb reflectance of the part that is metal, a its share of the surface
+    metal: vec4f,
 }
 
 @group(1) @binding(0) var<uniform> material: Material;

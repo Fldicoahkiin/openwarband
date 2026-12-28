@@ -312,6 +312,12 @@ typedef struct wse3_material_data {
   struct wse3_cover cover;
   // Not 0 to be as bright in the shadow of others as in the sun. Since version 1.1.
   uint32_t ignores_shadows;
+  // Share of light that the metal in the surface reflects straight back, per colour. It also takes
+  // the colour of the vertices and of the draw. With metal, `specular` is multiplied with this
+  // instead of `reflectance`, and its alpha with `metal_share`. Since version 1.1.
+  float metal[3];
+  // How much of the surface is metal, from 0 to 1. The rest has `reflectance`. Since version 1.1.
+  float metal_share;
 } wse3_material_data;
 
 typedef uint32_t wse3_material;

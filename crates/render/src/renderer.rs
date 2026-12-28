@@ -2,8 +2,8 @@
 
 use crate::{
     Adapter, Affine, Alpha, Cascade, Cover, DeviceOptions, Draw, Effects, Error, Frame, Indices,
-    Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId, PixelFormat, Previous, Result,
-    Shadows, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse,
+    Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId, Metal, PixelFormat, Previous,
+    Result, Shadows, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse,
     TransparentOrder, Vertex,
     bounds::{Bounds, MeshBounds, Planes},
     cascades,
@@ -130,6 +130,7 @@ struct MaterialConstants {
     cover: [[f32; 4]; 3],
     cover_options: [f32; 4],
     cover_place: [f32; 4],
+    metal: [f32; 4],
 }
 
 struct Mesh {
@@ -718,7 +719,9 @@ impl Renderer {
         };
         let blends = material.alpha == Alpha::Blend;
         let limit = material.reflectance_limit.clamp(0.0, 1.0);
+        let metal = material.metal.unwrap_or(Metal { color: [0.0; 3], share: 0.0 });
         let numbers = material.reflectance.iter().chain([&material.roughness, &cutoff, &limit]);
+        let numbers = numbers.chain(&metal.color).chain([&metal.share]);
         let cover = surfaces.map(|s| s.map_or([0.0; 4], |s| four(s.color, s.repeat)));
         let place = material.cover.map_or([0.0; 4], |Cover { mask_scale, mask_offset, .. }| {
             [mask_scale[0], mask_scale[1], mask_offset[0], mask_offset[1]]
@@ -744,6 +747,7 @@ impl Renderer {
                 flag(material.cover.is_some()),
             ),
             cover_place: place,
+            metal: four(metal.color, metal.share.clamp(0.0, 1.0)),
         };
         let bytes = bytemuck::bytes_of(&constants);
         let constants =

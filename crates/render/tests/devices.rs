@@ -4,8 +4,9 @@ use glam::Vec3;
 use wse3_render::{
     Affine, Alpha, AmbientOcclusion, Api, Camera, Cover, CoverSurface, DeviceOptions, Draw,
     Effects, Error, Fog, Frame, Indices, JointRange, Layer, Light, LightKind, Material, MeshData,
-    MeshId, Output, PixelFormat, Previous, Renderer, Shadows, SkyMap, TargetDesc, TargetFormat,
-    TargetId, TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder, Vertex,
+    MeshId, Metal, Output, PixelFormat, Previous, Renderer, Shadows, SkyMap, TargetDesc,
+    TargetFormat, TargetId, TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder,
+    Vertex,
 };
 
 const SIZE: u32 = 64;
@@ -150,6 +151,7 @@ on_each_backend! {
     textures_can_be_brighter_than_white
     normal_maps_can_have_two_channels
     normals_stay_upright_on_what_is_stretched
+    only_metal_reflects_the_colour_of_its_vertices
     a_white_sky_lights_a_surface_evenly
     the_sky_map_has_its_middle_ahead_and_its_right_half_to_the_right
     corners_receive_less_ambient_light
@@ -429,6 +431,28 @@ fn normals_stay_upright_on_what_is_stretched(api: Api) {
     let seen = [seen(1.0, 1.0), seen(2.0, 1.0), seen(2.0, -1.0)];
     let wanted = [half, 0.2f32.sqrt(), 0.2f32.sqrt()];
     assert!(seen.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.002), "{seen:?}");
+}
+
+/// Squares with red vertices that show nothing but what they reflect of an even light.
+fn only_metal_reflects_the_colour_of_its_vertices(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let mesh =
+        bench.mesh(&square(0.0, 0.0).map(|v| Vertex { color: [255, 0, 0, 255], ..v }), false);
+    let effects = Effects { specular: true, ..Effects::NONE };
+    let mut seen = |metal| {
+        let color = [0.0, 0.0, 0.0, 1.0];
+        let reflectance = [0.25; 3];
+        let material = Material { color, reflectance, metal, roughness: 0.5, ..Default::default() };
+        let draws = [bench.draw(mesh, &material)];
+        bench.radiance(&Frame { effects, ..frame(&draws) })
+    };
+    let metal = |share| Some(Metal { color: [1.0; 3], share });
+    let [none, half, all] = [seen(None), seen(metal(0.5)), seen(metal(1.0))];
+    println!("{none:?} {half:?} {all:?}");
+    assert!(none[0] > 0.0 && none == [none[0]; 3], "without metal, the vertices do not matter");
+    assert!(all[1] < 0.01 * all[0] && all[2] < 0.01 * all[0], "all of the metal is red");
+    let between = [0, 1, 2].map(|n| (none[n] + all[n]) / 2.0);
+    assert!((0..3).all(|n| (half[n] - between[n]).abs() < 0.001), "half metal is half of each");
 }
 
 fn a_white_sky_lights_a_surface_evenly(api: Api) {

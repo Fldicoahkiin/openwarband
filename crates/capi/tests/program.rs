@@ -97,6 +97,8 @@ fn material(material: &Material) -> wse3_material_data {
         casts_shadow: material.casts_shadow.into(),
         cover: NO_COVER,
         ignores_shadows: 0,
+        metal: [0.0; 3],
+        metal_share: 0.0,
     }
 }
 

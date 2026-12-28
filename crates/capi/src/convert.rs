@@ -3,8 +3,8 @@
 use super::*;
 use wse3_render::{
     Adapter, AdapterChoice, Affine, Alpha, AmbientOcclusion, Camera, Cover, CoverSurface,
-    DeviceOptions, Draw, Effects, Error, Fog, Frame, Layer, Light, LightKind, Material, Output,
-    PixelFormat, Previous, Report, Shadows, SkyMap, TargetDesc, TargetFormat, TextureUse,
+    DeviceOptions, Draw, Effects, Error, Fog, Frame, Layer, Light, LightKind, Material, Metal,
+    Output, PixelFormat, Previous, Report, Shadows, SkyMap, TargetDesc, TargetFormat, TextureUse,
     ToneCurve, TransparentOrder, Vertex,
 };
 
@@ -167,6 +167,8 @@ input!(
             }; 3],
         },
         ignores_shadows: 0,
+        metal: [0.0; 3],
+        metal_share: 0.0,
     },
     std::mem::offset_of!(wse3_material_data, cover)
 );
@@ -454,6 +456,8 @@ pub(crate) fn material(data: &wse3_material_data) -> Result<Material, Failure> {
             surfaces: cover.surfaces.map(surface),
         }),
         receives_shadow: data.ignores_shadows == 0,
+        metal: (data.metal_share != 0.0)
+            .then_some(Metal { color: data.metal, share: data.metal_share }),
     })
 }
 

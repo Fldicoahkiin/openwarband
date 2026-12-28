@@ -281,6 +281,11 @@ A surface has a base colour, a **reflectance** (the share of light it mirrors st
 anything but metal) and a **roughness**. The highlight is Cook-Torrance with the GGX distribution,
 height-correlated Smith masking and Schlick's Fresnel term. What is not mirrored is diffuse.
 
+A material can say how much of its surface is **metal**, and which colour that reflects. Metal has no
+colour but that of its reflection, so the colours of vertices and draws are multiplied with it, as
+glTF asks. They never touch the reflectance of the rest. Materials of the game have no metal part: a
+colour there is paint, such as that of a team, and leaves the highlight as it is.
+
 Surfaces that lie over another one mix its colour and normal before any light is worked out, by the
 shares in a mask. The ground of the game's scenes is made that way.
 

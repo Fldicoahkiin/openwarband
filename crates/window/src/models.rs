@@ -11,7 +11,7 @@ use std::{
 };
 use wse3_model::{AlphaMode, Finish, Model, Readers, Rig};
 use wse3_play::Skeleton;
-use wse3_render::{Alpha, Material, Vertex};
+use wse3_render::{Alpha, Material, Metal, Vertex};
 
 /// Triangles of one material. The vertices are where they are while the model is at rest, and their
 /// joints are the bones of the model.
@@ -67,12 +67,14 @@ pub fn srgb(linear: [f32; 4]) -> [u8; 4] {
 
 fn material(from: &wse3_model::Material) -> Material {
     let mut color = from.color;
+    let mut metal = None;
     let (mut reflectance, roughness) = match from.finish {
         Finish::Metal { metallic, roughness, reflectance, .. } => {
             // A metal has no colour but that of what it reflects.
-            let metal = color.truncate() * 0.55;
+            let reflected = (color.truncate() * 0.55).to_array();
+            metal = Some(Metal { color: reflected, share: metallic });
             color = (color.truncate() * (1.0 - 0.75 * metallic)).extend(color.w);
-            (reflectance.lerp(metal, metallic), roughness)
+            (reflectance, roughness)
         }
         Finish::Gloss { specular, glossiness, .. } => (specular, 1.0 - glossiness),
         Finish::Highlight { specular, exponent, .. } => {
@@ -85,10 +87,12 @@ fn material(from: &wse3_model::Material) -> Material {
     if glows {
         color = from.emission.extend(color.w);
         reflectance = Vec3::ZERO;
+        metal = None;
     }
     Material {
         color: color.to_array(),
         reflectance: reflectance.to_array(),
+        metal,
         roughness: roughness.clamp(0.05, 1.0),
         alpha: match from.alpha {
             AlphaMode::Opaque => Alpha::Opaque,

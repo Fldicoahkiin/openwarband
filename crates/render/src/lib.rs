@@ -19,9 +19,9 @@ pub use cull::Culled;
 pub use dds::{Image, PixelFormat};
 pub use frame::{
     Affine, Alpha, AmbientOcclusion, Camera, Cover, CoverSurface, Draw, Effects, Fog, Frame,
-    Indices, JointRange, Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId, Output,
-    Previous, Shadows, SkyMap, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource,
-    TextureUse, ToneCurve, TransparentOrder, Vertex, from_highlight,
+    Indices, JointRange, Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId, Metal,
+    Output, Previous, Shadows, SkyMap, TargetDesc, TargetFormat, TargetId, TextureId,
+    TextureSource, TextureUse, ToneCurve, TransparentOrder, Vertex, from_highlight,
 };
 pub use gpu::{Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, adapters};
 pub use renderer::{PassReport, Renderer, Report, ScreenId};

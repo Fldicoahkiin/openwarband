@@ -217,6 +217,12 @@ pub struct wse3_material_data {
     pub cover: wse3_cover,
     /// Not 0 to be as bright in the shadow of others as in the sun. Since version 1.1.
     pub ignores_shadows: u32,
+    /// Share of light that the metal in the surface reflects straight back, per colour. It also takes
+    /// the colour of the vertices and of the draw. With metal, `specular` is multiplied with this
+    /// instead of `reflectance`, and its alpha with `metal_share`. Since version 1.1.
+    pub metal: [f32; 3],
+    /// How much of the surface is metal, from 0 to 1. The rest has `reflectance`. Since version 1.1.
+    pub metal_share: f32,
 }
 
 /// A surface over that of a material.
