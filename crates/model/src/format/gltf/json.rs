@@ -1,12 +1,44 @@
 //! The JSON part of a glTF file, as far as it is used.
 
-use serde::{Deserialize, Deserializer};
+use serde::{
+    Deserialize, Deserializer,
+    de::{MapAccess, Visitor, value::MapAccessDeserializer},
+};
 use serde_json::value::RawValue;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt, marker::PhantomData};
 
 /// The largest thing that an empty object in the file can become, together with its counterpart in
 /// the model.
 pub const LARGEST: usize = size_of::<Material>() + size_of::<crate::Material>();
+
+/// A list of structs that are written as objects. Serde would also take arrays for them, of which
+/// an empty one takes as little room in the file as a number and as much in memory as an object.
+fn objects<'de, D, T>(input: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Object<T>(T);
+    struct Fields<T>(PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Fields<T> {
+        type Value = Object<T>;
+
+        fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("an object")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Object<T>, A::Error> {
+            T::deserialize(MapAccessDeserializer::new(map)).map(Object)
+        }
+    }
+    impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+        fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+            input.deserialize_map(Fields(PhantomData))
+        }
+    }
+    let list = Vec::<Object<T>>::deserialize(input)?;
+    Ok(list.into_iter().map(|Object(value)| value).collect())
+}
 
 fn name<'de, D: Deserializer<'de>>(input: D) -> Result<String, D::Error> {
     let mut name = String::deserialize(input)?;
@@ -19,16 +51,27 @@ fn name<'de, D: Deserializer<'de>>(input: D) -> Result<String, D::Error> {
 pub struct Root {
     pub asset: Asset,
     pub scenes: Vec<serde::de::IgnoredAny>,
+    #[serde(deserialize_with = "objects")]
     pub nodes: Vec<Node>,
+    #[serde(deserialize_with = "objects")]
     pub meshes: Vec<Mesh>,
+    #[serde(deserialize_with = "objects")]
     pub accessors: Vec<Accessor>,
+    #[serde(deserialize_with = "objects")]
     pub buffer_views: Vec<BufferView>,
+    #[serde(deserialize_with = "objects")]
     pub buffers: Vec<Buffer>,
+    #[serde(deserialize_with = "objects")]
     pub materials: Vec<Material>,
+    #[serde(deserialize_with = "objects")]
     pub textures: Vec<Texture>,
+    #[serde(deserialize_with = "objects")]
     pub images: Vec<Image>,
+    #[serde(deserialize_with = "objects")]
     pub samplers: Vec<Sampler>,
+    #[serde(deserialize_with = "objects")]
     pub skins: Vec<Skin>,
+    #[serde(deserialize_with = "objects")]
     pub animations: Vec<Animation>,
     pub cameras: Vec<serde::de::IgnoredAny>,
     pub extensions_used: Vec<String>,
@@ -62,6 +105,7 @@ pub struct Node {
 pub struct Mesh {
     #[serde(deserialize_with = "name")]
     pub name: String,
+    #[serde(deserialize_with = "objects")]
     pub primitives: Vec<Primitive>,
     pub weights: Vec<f32>,
     #[serde(rename = "extras", deserialize_with = "target_names")]
@@ -427,7 +471,9 @@ pub struct Skin {
 pub struct Animation {
     #[serde(deserialize_with = "name")]
     pub name: String,
+    #[serde(deserialize_with = "objects")]
     pub channels: Vec<Channel>,
+    #[serde(deserialize_with = "objects")]
     pub samplers: Vec<AnimationSampler>,
 }
 

@@ -12,6 +12,10 @@ use std::{
 };
 use wse3_model::{Error, Files, NoFiles, Readers, Result, Rig, Source};
 
+/// What a file of a megabyte may take at most, to be read and to give one pose.
+const SECONDS: f32 = if cfg!(debug_assertions) { 20.0 } else { 3.0 };
+const TIMES: usize = 160;
+
 /// Counts what is allocated, and the most there was at one time.
 struct Counting;
 
@@ -47,7 +51,11 @@ fn measured(name: &str, bytes: &[u8], files: &dyn Files) -> (Result<()>, usize) 
     MOST.store(before, Relaxed);
     let result = Readers::default().read(&Source::new(name, bytes, files)).map(|model| {
         // What a file asks for may also come when it is played.
-        Rig::new(&model).solve(&model.rest());
+        let mut pose = model.rest();
+        for clip in model.clips.iter().take(2) {
+            clip.apply(&model, clip.end * 0.5, &mut pose);
+        }
+        Rig::new(&model).solve(&pose);
     });
     let most = MOST.load(Relaxed) - before;
     let seconds = start.elapsed().as_secs_f32();
@@ -58,16 +66,17 @@ fn measured(name: &str, bytes: &[u8], files: &dyn Files) -> (Result<()>, usize) 
         most as f32 / bytes.len() as f32,
         result.as_ref().err().map_or("read".into(), |error| error.to_string()),
     );
-    assert!(seconds < 5.0, "{name} took {seconds} s");
+    assert!(seconds < SECONDS, "{name} took {seconds} s");
     (result, most)
 }
 
-/// The file has to be refused for its size, and may use what a small file is allowed.
+/// The file has to be refused for its size. Small ones may use 64 MB as well, and a list that grows
+/// is there three times over for a moment.
 fn refused(name: &str, bytes: &[u8], files: &dyn Files) {
     assert!(bytes.len() < 1 << 20);
     let (result, most) = measured(name, bytes, files);
     assert!(matches!(result, Err(Error::TooLarge(_))), "{name} was not refused for its size");
-    assert!(most < 160 << 20, "{name} took {most} bytes");
+    assert!(most < 192 << 20, "{name} took {most} bytes");
 }
 
 fn gltf(root: serde_json::Value) -> Vec<u8> {
@@ -239,4 +248,173 @@ fn many_different_things_do_not_take_long() {
 fn many_missing_files_do_not_take_long() {
     let images: Vec<_> = (0..40_000).map(|n| json!({ "uri": format!("{n}") })).collect();
     refused("missing.gltf", &gltf(json!({ "images": images })), &NoFiles);
+}
+
+/// Fills a file up to a megabyte with one small thing after the other.
+fn fill(
+    before: &[u8],
+    after: &[u8],
+    comma: &[u8],
+    thing: impl Fn(usize) -> Vec<u8>,
+) -> (Vec<u8>, usize) {
+    let mut file = before.to_vec();
+    let mut count = 0;
+    while file.len() + after.len() < 1_000_000 {
+        if count > 0 {
+            file.extend(comma);
+        }
+        file.extend(thing(count));
+        count += 1;
+    }
+    file.extend(after);
+    (file, count)
+}
+
+/// Reads such a file, whether it can be read or not.
+fn bounded(name: &str, file: &[u8], files: &dyn Files) {
+    let (_, most) = measured(name, file, files);
+    assert!(most <= TIMES * file.len(), "{name} took {} times its size", most / file.len());
+}
+
+/// Lists of the JSON part: the name, and what is around it.
+const LISTS: [(&str, &str, &str); 23] = [
+    ("scenes", "", ""),
+    ("nodes", "", ""),
+    ("meshes", "", ""),
+    ("accessors", "", ""),
+    ("bufferViews", "", ""),
+    ("buffers", "", ""),
+    ("materials", "", ""),
+    ("textures", "", ""),
+    ("images", "", ""),
+    ("samplers", "", ""),
+    ("skins", "", ""),
+    ("animations", "", ""),
+    ("cameras", "", ""),
+    ("extensionsUsed", "", ""),
+    ("children", r#""nodes":[{"#, "}]"),
+    ("weights", r#""nodes":[{"#, "}]"),
+    ("weights", r#""meshes":[{"#, "}]"),
+    ("primitives", r#""nodes":[{"mesh":0}],"meshes":[{"#, "}]"),
+    ("targetNames", r#""meshes":[{"extras":{"#, "}}]"),
+    (
+        "targets",
+        r#""nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"#,
+        "}]}]",
+    ),
+    ("joints", r#""nodes":[{}],"skins":[{"#, "}]"),
+    ("channels", r#""nodes":[{}],"animations":[{"samplers":[{"input":1,"output":0}],"#, "}]"),
+    ("samplers", r#""animations":[{"#, "}]"),
+];
+
+/// Things that others refer to.
+const SHARED: &str = r#"{"asset":{"version":"2.0"},"#;
+const ACCESSORS: &str = r#""accessors":[{"componentType":5126,"count":3,"type":"VEC3"},{"componentType":5126,"count":3,"type":"SCALAR"},{"componentType":5126,"count":30000,"type":"SCALAR"},{"componentType":5126,"count":30000,"type":"VEC4"}]"#;
+
+#[test]
+fn any_list_of_a_gltf_file_can_be_long() {
+    let things = ["{}", "[]", "0", "\"\"", "null", "[0]", "{\"name\":\"\"}"];
+    for (list, before, after) in LISTS {
+        for thing in things {
+            let shared = if list == "accessors" { String::new() } else { format!("{ACCESSORS},") };
+            let start = format!("{SHARED}{shared}{before}\"{list}\":[");
+            let (file, _) =
+                fill(start.as_bytes(), format!("]{after}}}").as_bytes(), b",", |_| thing.into());
+            bounded(&format!("{list} of {thing}"), &file, &NoFiles);
+        }
+    }
+    // A new list has to be added above.
+    for line in include_str!("../src/format/gltf/json.rs").lines() {
+        let Some((field, kind)) = line.trim().split_once(": ") else { continue };
+        if !(line.starts_with("    ")
+            && (kind.starts_with("Vec<") || kind.starts_with("Option<Vec<")))
+        {
+            continue;
+        }
+        let words: Vec<&str> = field.trim_start_matches("pub ").split('_').collect();
+        let mut name = words[0].to_owned();
+        for word in &words[1..] {
+            name.push_str(&word[..1].to_uppercase());
+            name.push_str(&word[1..]);
+        }
+        let known = LISTS.iter().any(|(list, ..)| *list == name) || name == "names";
+        assert!(known, "the list `{name}` is not tested");
+    }
+}
+
+#[test]
+fn anything_in_a_gltf_file_can_be_named_often() {
+    let mesh = r#""meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":[{"POSITION":0},{}]}]}]"#;
+    let clip = |channels: &str| {
+        format!(
+            r#"{{"channels":[{channels}],"samplers":[{{"input":2,"output":3}},{{"input":1,"output":0}}]}}"#
+        )
+    };
+    let channel = |sampler: usize, path: &str| {
+        format!(r#"{{"sampler":{sampler},"target":{{"node":0,"path":"{path}"}}}}"#)
+    };
+    let (long, short) = (channel(0, "rotation"), channel(1, "translation"));
+    let cases: Vec<(&str, String, &str, Box<dyn Fn(usize) -> String>)> = vec![
+        ("a mesh", format!("{mesh},\"nodes\":["), "]", Box::new(|_| r#"{"mesh":0}"#.into())),
+        (
+            "a skin",
+            format!(r#"{mesh},"skins":[{{"joints":[0]}}],"nodes":["#),
+            "]",
+            Box::new(|_| r#"{"mesh":0,"skin":0}"#.into()),
+        ),
+        (
+            "vertices",
+            r#""nodes":[{"mesh":0}],"meshes":[{"primitives":["#.into(),
+            "]}]",
+            Box::new(|_| r#"{"attributes":{"POSITION":0}}"#.into()),
+        ),
+        (
+            "vertices in other words",
+            r#""nodes":[{"mesh":0}],"meshes":[{"primitives":["#.into(),
+            "]}]",
+            Box::new(|n| format!(r#"{{"attributes":{{"POSITION":0,"_{n}":0}}}}"#)),
+        ),
+        (
+            "a target",
+            r#""nodes":[{"mesh":0}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"targets":["#.into(),
+            "]}]}]",
+            Box::new(|_| r#"{"POSITION":0}"#.into()),
+        ),
+        (
+            "matrices",
+            r#""nodes":[{}],"skins":["#.into(),
+            "]",
+            Box::new(|_| r#"{"joints":[0,0,0],"inverseBindMatrices":0}"#.into()),
+        ),
+        (
+            "long keys",
+            r#""nodes":[{}],"animations":[{"samplers":[{"input":2,"output":3}],"channels":["#.into(),
+            "]}]",
+            Box::new(move |_| long.clone()),
+        ),
+        ("a motion", r#""nodes":[{}],"animations":["#.into(), "]", Box::new(move |_| clip(&short))),
+        ("a child", r#""nodes":["#.into(), "]", Box::new(|_| r#"{"children":[0]}"#.into())),
+        (
+            "the next node",
+            r#""nodes":["#.into(),
+            ",{}]",
+            Box::new(|n| format!(r#"{{"children":[{}]}}"#, n + 1)),
+        ),
+        ("an image", r#""images":[{}],"textures":["#.into(), "]", Box::new(|_| r#"{"source":0}"#.into())),
+        ("a view", r#""bufferViews":[{}],"images":["#.into(), "]", Box::new(|_| r#"{"bufferView":0}"#.into())),
+        ("a file", r#""images":["#.into(), "]", Box::new(|n| format!(r#"{{"uri":"{}"}}"#, n % 3000))),
+        ("a buffer", r#""buffers":["#.into(), "]", Box::new(|_| r#"{"uri":"a"}"#.into())),
+        (
+            "a texture",
+            r#""textures":[{}],"materials":["#.into(),
+            "]",
+            Box::new(|_| r#"{"normalTexture":{"index":0},"occlusionTexture":{"index":0}}"#.into()),
+        ),
+    ];
+    for (name, before, after, thing) in cases {
+        let start = format!("{SHARED}{ACCESSORS},{before}");
+        let end = format!("{after}}}");
+        let (file, _) = fill(start.as_bytes(), end.as_bytes(), b",", |n| thing(n).into_bytes());
+        bounded(&format!("{name}, many times"), &file, &Large(AtomicUsize::new(0)));
+    }
 }

@@ -30,7 +30,53 @@ struct Layer {
 }
 
 /// Places that all chains together may work out for one pose. Real models need a few thousand.
-const MOST_STEPS: usize = 4_000_000;
+pub(crate) const MOST_STEPS: usize = 4_000_000;
+
+/// Finds the nodes between the links of IK chains and their ends.
+pub(crate) struct Paths {
+    /// For each node, the last chain that it was above the end of, and how far.
+    seen: Vec<(u32, u32)>,
+    chain: u32,
+}
+
+impl Paths {
+    pub(crate) fn new(nodes: usize) -> Self {
+        Self { seen: vec![(0, 0); nodes], chain: 0 }
+    }
+
+    /// The nodes from the topmost link down to the end of a chain. Takes out links that are not
+    /// above the end, and those that are named before, and puts the place of each on the path.
+    pub(crate) fn find(
+        &mut self,
+        ik: &mut Ik,
+        parent: impl Fn(usize) -> Option<usize>,
+    ) -> (Vec<usize>, Vec<usize>) {
+        self.chain += 1;
+        let mut path = vec![ik.effector];
+        self.seen[ik.effector] = (self.chain, 0);
+        while let Some(parent) = parent(path[path.len() - 1]) {
+            if self.seen[parent].0 == self.chain {
+                break;
+            }
+            self.seen[parent] = (self.chain, path.len() as u32);
+            path.push(parent);
+        }
+        let mut places = Vec::with_capacity(ik.links.len().min(path.len()));
+        ik.links.retain(|link| {
+            let (chain, place) = std::mem::take(&mut self.seen[link.node]);
+            let above = chain == self.chain && place > 0;
+            if above {
+                places.push(place as usize);
+            }
+            above
+        });
+        let top = places.iter().copied().max().map_or(0, |top| top + 1);
+        path.truncate(top);
+        path.reverse();
+        places.iter_mut().for_each(|place| *place = top - 1 - *place);
+        (path, places)
+    }
+}
 
 #[derive(Clone, Debug)]
 struct Chain {
@@ -40,6 +86,8 @@ struct Chain {
     axes: Vec<Option<Vec3>>,
     /// From the topmost link down to the effector.
     path: Vec<usize>,
+    /// Where each link is on the path.
+    places: Vec<usize>,
     /// Nodes that move with the links and are worked out by the time of this chain.
     followers: Vec<usize>,
 }
@@ -161,20 +209,14 @@ impl Rig {
             .collect();
         chains.sort_by_key(|ik| ik.goal);
         let allowance = MOST_STEPS / chains.len().max(1);
+        let mut paths = Paths::new(count);
         for ik in chains {
             let layer = layer_of(ik.goal);
-            let mut path = vec![ik.effector];
-            while let Some(parent) = parents[path[path.len() - 1]] {
-                if path.len() > count {
-                    break;
-                }
-                path.push(parent);
-            }
             let mut ik = ik.clone();
-            ik.links.retain(|link| path[1..].contains(&link.node));
-            let top = path.iter().rposition(|node| ik.links.iter().any(|link| link.node == *node));
-            path.truncate(top.map_or(0, |top| top + 1));
-            path.reverse();
+            let (path, places) = paths.find(&mut ik, |node| parents[node]);
+            if ik.links.is_empty() {
+                continue;
+            }
             // MMD goes on until the links could have turned twice around.
             let least = if ik.step > 0.0 { (4.0 * PI / ik.step).min(360.0) as u32 } else { 0 };
             let most = allowance / (ik.links.len() * path.len()).max(1);
@@ -192,7 +234,7 @@ impl Rig {
             let known = layers[..=layer].iter().flat_map(|layer| &layer.nodes);
             let followers = known.copied().filter(|node| moved[*node]).collect();
             let axes = ik.links.iter().map(|link| axes[link.node]).collect();
-            layers[layer].chains.push(Chain { ik, axes, path, followers });
+            layers[layer].chains.push(Chain { ik, axes, path, places, followers });
         }
         let offsets = model
             .morphs
@@ -289,9 +331,6 @@ impl Rig {
     /// again (cyclic coordinate descent).
     fn reach(&self, state: &mut State, chain: &Chain) {
         let ik = &chain.ik;
-        if chain.path.is_empty() {
-            return;
-        }
         let goal = state.point(ik.goal);
         for iteration in 0..ik.iterations {
             if state.point(ik.effector).distance(goal) <= 1e-4 * Space::MMD.scale {
@@ -318,8 +357,7 @@ impl Rig {
                     early: iteration < ik.iterations / 2,
                 };
                 state.turns[link.node] = turn.apply(state.turns[link.node]);
-                let top = chain.path.iter().position(|node| *node == link.node).unwrap_or(0);
-                for &node in &chain.path[top..] {
+                for &node in &chain.path[chain.places[number]..] {
                     state.place(node, self.parents[node]);
                 }
             }

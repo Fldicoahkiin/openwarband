@@ -4,6 +4,7 @@
 use crate::{
     Clip, Constraint, Curve, CurveShape, Error, Finish, GroupEntry, LossKind, Losses, Material,
     Mesh, Model, MorphEffect, Ramp, Result, Source, TextureRef, Transform, Turn, Vector,
+    rig::{MOST_STEPS, Paths},
 };
 use glam::{Quat, Vec3};
 
@@ -353,17 +354,7 @@ impl Model {
             }
             Constraint::Outside { node, .. } => check.index(*node, count, "a node"),
         });
-        // A rig has a list of nodes for each chain.
-        let most = (MOST_FOLLOWERS / count.max(1)).max(1);
-        let mut chains = 0;
-        self.constraints.retain(|constraint| {
-            chains += usize::from(matches!(constraint, Constraint::Ik(_)));
-            let kept = chains <= most || !matches!(constraint, Constraint::Ik(_));
-            if !kept {
-                check.repaired(format!("more than {most} IK chains"), "The others do not reach.");
-            }
-            kept
-        });
+        self.chains(&mut check);
         for skin in &mut self.skins {
             if skin.joints.len() != skin.inverse_bind.len()
                 || skin.joints.iter().any(|n| *n >= count)
@@ -430,6 +421,36 @@ impl Model {
         }
         self.losses = check.losses;
         Ok(self)
+    }
+
+    /// Leaves out IK chains that would take too long, whether to prepare or for every pose.
+    fn chains(&mut self, check: &mut Check) {
+        let count = self.nodes.len();
+        let most = (MOST_FOLLOWERS / count.max(1)).max(1);
+        let chains = self.constraints.iter().filter(|c| matches!(c, Constraint::Ik(_))).count();
+        let allowance = MOST_STEPS / chains.clamp(1, most);
+        let mut paths = Paths::new(count);
+        let mut kept = 0;
+        self.constraints.retain_mut(|constraint| {
+            let Constraint::Ik(ik) = constraint else { return true };
+            if kept == most {
+                check.repaired(format!("more than {most} IK chains"), "The others do not reach.");
+                return false;
+            }
+            let links = ik.links.len();
+            let (path, places) = paths.find(ik, |node| self.nodes[node].parent);
+            if places.len() < links {
+                let what = "links of an IK chain that are named twice or are not above its end";
+                check.repaired(what, "They are left out.");
+            }
+            if path.len() * places.len() > allowance {
+                let what = format!("an IK chain with {} links", places.len());
+                check.repaired(what, "It would take too long and does not reach.");
+                return false;
+            }
+            kept += 1;
+            true
+        });
     }
 
     fn morphs(&mut self, check: &mut Check) {
