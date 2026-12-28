@@ -338,7 +338,7 @@ impl Voice {
             if !silent {
                 let shares = table.at((self.at - whole) as f32);
                 let first = whole as i64 - (TAPS as i64 / 2 - 1);
-                let heard = heard(clip.samples(), frames, wide, first, self.start.looped, &shares);
+                let heard = heard(clip, first, self.start.looped, &shares);
                 let sides = if apart {
                     heard
                 } else if wide {
@@ -365,34 +365,12 @@ impl Voice {
 }
 
 /// What the samples around a place add up to, for each channel.
-fn heard(
-    samples: &[i16],
-    frames: usize,
-    wide: bool,
-    first: i64,
-    looped: bool,
-    shares: &[f32; TAPS],
-) -> [f32; 2] {
+fn heard(clip: &Clip, first: i64, looped: bool, shares: &[f32; TAPS]) -> [f32; 2] {
     const SCALE: f32 = 1.0 / 32768.0;
-    let channels = if wide { 2 } else { 1 };
-    let mut window = [0i16; TAPS * 2];
-    let inside = first >= 0 && first as usize + TAPS <= frames;
-    let window = if inside {
-        &samples[first as usize * channels..][..TAPS * channels]
-    } else {
-        for tap in 0..TAPS {
-            let at = first + tap as i64;
-            let at = if looped { at.rem_euclid(frames as i64) } else { at };
-            if (0..frames as i64).contains(&at) {
-                for channel in 0..channels {
-                    window[tap * channels + channel] = samples[at as usize * channels + channel];
-                }
-            }
-        }
-        &window[..TAPS * channels]
-    };
+    let mut room = [0; TAPS * 2];
+    let window = clip.window(first, TAPS, looped, &mut room);
     let mut sum = [0.0f32; 2];
-    if wide {
+    if clip.channels() == 2 {
         for (pair, share) in window.as_chunks::<2>().0.iter().zip(shares) {
             sum[0] += f32::from(pair[0]) * share;
             sum[1] += f32::from(pair[1]) * share;
@@ -412,8 +390,8 @@ mod tests {
     const RATE: u32 = 48_000;
 
     fn mono(samples: impl IntoIterator<Item = f32>) -> Arc<Clip> {
-        let samples = samples.into_iter().map(|v| (v * 32767.0).round() as i16).collect();
-        Arc::new(Clip::new(RATE, 1, samples).unwrap())
+        let samples = samples.into_iter().map(|v| (v * 32767.0).round() as i16);
+        Arc::new(Clip::new(RATE, 1, &samples.collect::<Vec<_>>()).unwrap())
     }
 
     fn tone(hertz: f32, seconds: f32, loud: f32) -> Arc<Clip> {
@@ -453,12 +431,24 @@ mod tests {
     #[test]
     fn a_clip_of_the_same_rate_comes_out_as_it_is() {
         let samples: Vec<i16> = (0..2000).map(|n| (n * 7919 % 60_000 - 30_000) as i16).collect();
-        let clip = Arc::new(Clip::new(RATE, 2, samples.clone()).unwrap());
+        let clip = Arc::new(Clip::new(RATE, 2, &samples).unwrap());
         let mut mixer = Mixer::new(RATE);
         mixer.apply(Command::Start(start(1, &clip)));
         let heard: Vec<i16> =
             hear(&mut mixer, 0.02).iter().flatten().map(|v| (v * 32768.0) as i16).collect();
         assert_eq!(heard, samples[..heard.len()]);
+    }
+
+    #[test]
+    fn a_long_clip_has_no_seams_between_its_blocks() {
+        let samples: Vec<i16> = (0..100_000).map(|n| (n * 7919 % 60_000 - 30_000) as i16).collect();
+        let clip = Arc::new(Clip::new(RATE, 1, &samples).unwrap());
+        assert_eq!((clip.frames(), clip.samples().count()), (100_000, 100_000));
+        let mut mixer = Mixer::new(RATE);
+        mixer.apply(Command::Start(start(1, &clip)));
+        let heard = hear(&mut mixer, 2.0);
+        let same = |(frame, sample): (&[f32; 2], &i16)| (frame[0] * 32768.0) as i16 == *sample;
+        assert!(heard.iter().zip(&samples).all(same));
     }
 
     #[test]

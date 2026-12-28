@@ -24,6 +24,13 @@ use symphonia::{
 const MOST_CHANNELS: usize = 8;
 /// What a packet costs at least, whatever comes out of it.
 const PACKET: u64 = 1024;
+/// Bytes that a decoder works with for each moment of its longest packet and each channel. Vorbis has
+/// five arrays of numbers.
+const WORK: u64 = 32;
+/// Moments in a packet of MP3.
+const MP3: u64 = 1152;
+/// Moments in a packet, if the file does not say how many there may be. FLAC cannot have more.
+const LONGEST: u64 = 65_536;
 /// Packets in a file that may be broken before it is given up.
 const MOST_BROKEN: u32 = 64;
 
@@ -132,16 +139,29 @@ fn unpack(format: Format, bytes: &[u8], mut budget: Budget) -> Result<Clip> {
     })?;
     let parameters = track.codec_params.as_ref().and_then(|p| p.audio());
     let parameters = parameters.ok_or_else(|| damaged("it has no sound".into()))?;
+    let channels = parameters.channels.as_ref().map_or(0, Channels::count);
+    if !(1..=MOST_CHANNELS).contains(&channels) {
+        return Err(damaged(format!("it has {channels} channels, or an unknown number")));
+    }
+    // Everything is taken from the budget before the decoder gets to work, and rather too much than
+    // too little.
+    let headers = parameters.extra_data.as_deref().unwrap_or_default();
+    let longest = match format {
+        Format::Ogg => vorbis::longest(headers),
+        Format::Mp3 => MP3,
+        _ => parameters.max_frames_per_packet.unwrap_or(LONGEST),
+    };
+    let channels = channels as u64;
+    budget.spend(longest.saturating_mul(channels * WORK), "its buffers")?;
     if format == Format::Ogg {
-        vorbis::check(parameters.extra_data.as_deref().unwrap_or_default(), &mut budget)?;
+        vorbis::check(headers, &mut budget)?;
     }
     let codecs = symphonia::default::get_codecs();
     let decoder = codecs.make_audio_decoder(parameters, &AudioDecoderOptions::default());
     let mut decoder = decoder.map_err(trouble)?;
     let track = track.id;
 
-    let mut out: Option<(u32, Mix)> = None;
-    let mut samples: Vec<i16> = vec![];
+    let mut out: Option<(Clip, Mix)> = None;
     let mut broken = 0;
     loop {
         let packet = match reader.next_packet() {
@@ -157,6 +177,15 @@ fn unpack(format: Format, bytes: &[u8], mut budget: Budget) -> Result<Clip> {
         if packet.track_id != track {
             continue;
         }
+        // Also what the file says to leave out has to be decoded. Packets of WAV and FLAC know how
+        // long they are, and the others are never longer than this.
+        let whole = [packet.trim_start, packet.dur, packet.trim_end];
+        let whole = whole.iter().fold(0u64, |sum, part| sum.saturating_add(part.get()));
+        let paid = match format {
+            Format::Ogg | Format::Mp3 => longest.max(whole),
+            Format::Wav | Format::Flac => whole,
+        };
+        budget.spend(paid.saturating_mul(channels * 2), "its sound")?;
         let audio = match decoder.decode(&packet) {
             Ok(audio) => audio,
             Err(error) => {
@@ -168,27 +197,28 @@ fn unpack(format: Format, bytes: &[u8], mut budget: Budget) -> Result<Clip> {
                 continue;
             }
         };
-        let (frames, spec) = (audio.frames(), audio.spec());
-        let channels = spec.channels().count();
-        if channels == 0 || channels > MOST_CHANNELS {
-            return Err(damaged(format!("it has {channels} channels")));
+        let spec = audio.spec();
+        if audio.frames() as u64 > paid {
+            return Err(damaged("a part of it is longer than it says".into()));
         }
-        budget.spend((frames * channels * 2) as u64, "its sound")?;
-        let (rate, mix) = out.get_or_insert_with(|| (spec.rate(), Mix::new(spec.channels())));
-        if (*rate, mix.channels()) != (spec.rate(), channels) {
+        let (clip, mix) = match &mut out {
+            Some(out) => out,
+            None => {
+                let mix = Mix::new(spec.channels());
+                let clip = Clip::empty(spec.rate(), mix.wide());
+                out.insert((clip.map_err(|error| damaged(error.to_string()))?, mix))
+            }
+        };
+        if (clip.rate(), mix.channels()) != (spec.rate(), spec.channels().count()) {
             damage.get_or_insert_with(|| "its rate or its channels change on the way".into());
             break;
         }
-        mix.add(&audio, &mut samples);
+        mix.add(&audio, clip);
     }
-    let Some((rate, mix)) = out.filter(|_| !samples.is_empty()) else {
+    let Some((mut clip, _)) = out.filter(|(clip, _)| clip.frames() > 0) else {
         return Err(damaged(damage.unwrap_or_else(|| "it has no sound".into())));
     };
-    if !Clip::RATES.contains(&rate) {
-        return Err(damaged(format!("it has {rate} samples a second")));
-    }
-    samples.shrink_to_fit();
-    let mut clip = Clip::new(rate, mix.wide(), samples)?;
+    clip.finish();
     clip.damage = damage;
     Ok(clip)
 }
@@ -241,21 +271,20 @@ impl Mix {
         self.count.min(2)
     }
 
-    fn add(&mut self, audio: &GenericAudioBufferRef, out: &mut Vec<i16>) {
+    fn add(&mut self, audio: &GenericAudioBufferRef, out: &mut Clip) {
         self.whole.resize(audio.samples_interleaved(), 0.0);
         audio.copy_to_slice_interleaved(&mut self.whole[..]);
         let sample = |v: f32| (v * 32768.0).round().clamp(-32768.0, 32767.0) as i16;
-        if self.shares.is_empty() {
-            out.extend(self.whole.iter().copied().map(sample));
-            return;
-        }
         for frame in self.whole.chunks_exact(self.count) {
             let mut sides = [0.0; 2];
+            if self.shares.is_empty() {
+                sides[..frame.len()].copy_from_slice(frame);
+            }
             for (value, share) in frame.iter().zip(&self.shares) {
                 sides[0] += value * share[0];
                 sides[1] += value * share[1];
             }
-            out.extend(sides.map(sample));
+            out.push(&sides.map(sample)[..self.wide()]);
         }
     }
 }

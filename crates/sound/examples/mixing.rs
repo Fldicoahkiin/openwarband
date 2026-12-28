@@ -8,7 +8,7 @@ use wse3_sound::{Clip, Command, Mixer, Place, Start, VoiceId};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let noise = |n: i64| ((n * 48_271 % 65_536) - 32_768) as i16 / 8;
-    let clip = Arc::new(Clip::new(44_100, 1, (0..44_100).map(noise).collect())?);
+    let clip = Arc::new(Clip::new(44_100, 1, &(0..44_100).map(noise).collect::<Vec<_>>())?);
     for voices in [1, 32, 96] {
         let mut mixer = Mixer::new(48_000);
         for number in 0..voices {

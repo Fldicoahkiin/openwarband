@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::thread::sleep(Duration::from_millis(5));
     }
     // Voices that keep the mixer busy with nothing to hear.
-    let nothing = Arc::new(Clip::new(44_100, 1, vec![0; 44_100])?);
+    let nothing = Arc::new(Clip::new(44_100, 1, &[0; 44_100])?);
     for number in 0..voices {
         let start = Start::new(VoiceId(1_000_000 + number), nothing.clone());
         speaker.send(Command::Start(Start { looped: true, pitch: 1.03, ..start }));
@@ -57,7 +57,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     recorder.play()?;
     std::thread::sleep(Duration::from_millis(500));
 
-    let click = Arc::new(Clip::new(rate, 1, vec![33; rate as usize / 1000])?);
+    let click = Arc::new(Clip::new(rate, 1, &vec![33; rate as usize / 1000])?);
     let mut delays = vec![];
     for number in 0..CLICKS {
         if let Ok(mut heard) = heard.lock() {

@@ -1,7 +1,11 @@
 //! Counts what the codebooks of a Vorbis stream unpack to, before the decoder builds them.
 //!
-//! A codebook takes some 20 bytes in the file if it says the same of all of its entries, and up to
-//! 16 MB in memory, and there may be 256. The layout is that of section 3.2.1 of the
+//! A codebook takes some 20 bytes in the file if it says the same of all of its entries. In memory it
+//! has numbers for each entry, up to 16 MB of them, and tables in which a code is looked up eight bits
+//! at a time. A code of more than eight bits leads from table to table, so two entries with codes of
+//! 17 bits can have one to themselves: 131,072 of them take 134 MB. And there may be 256 codebooks.
+//!
+//! The layout is that of section 3.2.1 of the
 //! [Vorbis I specification](https://xiph.org/vorbis/doc/Vorbis_I_spec.html).
 
 use super::Budget;
@@ -12,8 +16,31 @@ const BEFORE: usize = 30 + 7;
 /// Codebooks beyond this are refused by the decoder.
 const MOST_ENTRIES: u32 = 128 * 1024;
 const MOST_DIMENSIONS: u32 = 32;
-/// Bytes for an entry: its length, its code, its number, and its share of the tree.
-const ENTRY: u64 = 64;
+/// Lists grow by doubling, and while one moves there are the old and the new one.
+const GROWTH: u64 = 3;
+/// Bytes for an entry: its length, its code, its number, and its place in a table that is being made.
+const ENTRY: u64 = (1 + 4 + 4 + 8) * GROWTH;
+/// Bits that a table takes at a time. The decoder takes fewer only if all codes are shorter.
+const WIDE: usize = 8;
+/// Bytes for a table: eight for each of its places, and what it is made from.
+const TABLE: u64 = (8 << WIDE) * GROWTH + 512;
+
+/// Moments in the longest packet, by the first header.
+pub fn longest(headers: &[u8]) -> u64 {
+    // The upper half of this byte is the power of two. The decoder refuses more than 13.
+    1 << (headers.get(28).copied().unwrap_or_default() >> 4).min(13)
+}
+
+/// The most tables that codes of these lengths can need. `lengths` has how many there are of each.
+fn tables(lengths: &[u32; 33]) -> u64 {
+    let mut tables = 1;
+    for start in (WIDE..32).step_by(WIDE) {
+        // There is one for each different beginning of so many bits.
+        let codes: u64 = lengths[start + 1..].iter().map(|count| u64::from(*count)).sum();
+        tables += codes.min(1 << start);
+    }
+    tables
+}
 
 /// Bits of a packet, the lowest of each byte first.
 struct Bits<'a> {
@@ -63,26 +90,31 @@ fn codebook(bits: &mut Bits) -> Option<u64> {
     if !(1..=MOST_DIMENSIONS).contains(&dimensions) || entries > MOST_ENTRIES {
         return None;
     }
+    // How many codes there are of each length from 1 to 32.
+    let mut lengths = [0u32; 33];
     if bits.take(1)? == 1 {
-        // How many entries have each length.
-        bits.take(5)?;
+        // The file has these numbers, from a first length on.
+        let mut length = bits.take(5)? as usize + 1;
         let mut done = 0;
         while done < entries {
-            done += bits.take(32 - (entries - done).leading_zeros())?;
-        }
-        if done > entries {
-            return None;
-        }
-    } else if bits.take(1)? == 1 {
-        for _ in 0..entries {
-            if bits.take(1)? == 1 {
-                bits.take(5)?;
+            let count = bits.take(32 - (entries - done).leading_zeros())?;
+            done += count;
+            if done > entries {
+                return None;
             }
+            // Codes of more than 32 bits do not exist. The decoder says so.
+            *lengths.get_mut(length)? += count;
+            length += 1;
         }
     } else {
-        bits.skip(u64::from(entries) * 5)?;
+        let sparse = bits.take(1)? == 1;
+        for _ in 0..entries {
+            if !sparse || bits.take(1)? == 1 {
+                lengths[bits.take(5)? as usize + 1] += 1;
+            }
+        }
     }
-    let mut bytes = u64::from(entries) * ENTRY;
+    let mut bytes = u64::from(entries) * ENTRY + tables(&lengths) * TABLE;
     let kind = bits.take(4)?;
     if kind > 0 {
         bits.skip(64)?;
@@ -94,7 +126,8 @@ fn codebook(bits: &mut Bits) -> Option<u64> {
             _ => return None,
         };
         bits.skip(u64::from(values) * u64::from(wide))?;
-        bytes += u64::from(entries * dimensions) * 4;
+        // The numbers as they are in the file, and the vectors that are made of them.
+        bytes += u64::from(values) * 2 * GROWTH + u64::from(entries * dimensions) * 4;
     }
     Some(bytes)
 }
@@ -140,32 +173,50 @@ mod tests {
         bits.chunks(8).map(|b| b.iter().enumerate().map(|(n, b)| (b << n) as u8).sum()).collect()
     }
 
+    /// A stream with a codebook of 131,072 entries, `count` times.
+    fn headers(count: u32, codebook: &[(u32, u32)]) -> Vec<u8> {
+        let start = [(0x56_4342, 24), (1, 16), (MOST_ENTRIES, 24)];
+        let mut numbers = vec![(count - 1, 8)];
+        (0..count).for_each(|_| numbers.extend(start.iter().chain(codebook)));
+        [vec![0; BEFORE], pack(&numbers)].concat()
+    }
+
+    fn left(headers: &[u8]) -> u64 {
+        let mut budget = Budget { name: "bomb.ogg", left: 1 << 40 };
+        check(headers, &mut budget).unwrap();
+        (1 << 40) - budget.left
+    }
+
     #[test]
-    fn codebooks_that_unpack_to_gigabytes_are_refused() {
-        // 131,072 entries of 32 numbers, all of the same length and the same value.
-        let one = [
-            (0x56_4342, 24),
-            (32, 16),
-            (MOST_ENTRIES, 24),
-            (1, 1),
-            (16, 5),
-            (MOST_ENTRIES, 18),
-            (1, 4),
-            (0, 32),
-            (0, 32),
-            (0, 4),
-            (0, 1),
-            (0, 1),
-        ];
-        let mut numbers = vec![(255, 8)];
-        (0..256).for_each(|_| numbers.extend(one));
-        let mut headers = vec![0; BEFORE];
-        headers.extend(pack(&numbers));
-        assert!(headers.len() < 8000);
-        let mut budget = Budget { name: "bomb.ogg", left: 100 << 20 };
-        let error = check(&headers, &mut budget).unwrap_err();
-        assert!(matches!(error, Error::TooLarge { .. }), "{error}");
-        // Four of them fit.
-        assert_eq!(budget.left, (100 << 20) - 4 * (131_072 * (64 + 32 * 4)));
+    fn long_codes_are_paid_for_with_their_tables() {
+        // Codes of 17 bits lead through 256 tables to 65,536 others, of 2 KB each.
+        let needed = (1 + 256 + 65_536) * 2048;
+        // In order of their length: the first length less 1, and how many have it. Then no numbers.
+        let ordered = headers(1, &[(1, 1), (16, 5), (MOST_ENTRIES, 18), (0, 4)]);
+        assert!(ordered.len() < 60);
+        assert!(left(&ordered) > needed);
+        // One after the other, and those that exist after a mark.
+        let each = |entry: &[(u32, u32)]| {
+            let entries = (0..MOST_ENTRIES).flat_map(|_| entry.iter().copied());
+            [(0, 1), (entry.len() as u32 - 1, 1)].into_iter().chain(entries).collect::<Vec<_>>()
+        };
+        assert_eq!(left(&headers(1, &each(&[(16, 5)]))), left(&ordered));
+        assert_eq!(left(&headers(1, &each(&[(1, 1), (16, 5)]))), left(&ordered));
+        // What a file may use at most by default is less than that.
+        let mut budget = Budget { name: "bomb.ogg", left: 256 << 20 };
+        assert!(matches!(check(&ordered, &mut budget), Err(Error::TooLarge { .. })));
+    }
+
+    #[test]
+    fn numbers_for_each_entry_are_paid_for() {
+        // 32 for each of 131,072 entries, all of the same value.
+        let start = [(0x56_4342, 24), (32, 16), (MOST_ENTRIES, 24)];
+        let rest =
+            [(1, 1), (16, 5), (MOST_ENTRIES, 18), (1, 4), (0, 32), (0, 32), (0, 4), (0, 1), (0, 1)];
+        let numbers: Vec<_> = [(0, 8)].into_iter().chain(start).chain(rest).collect();
+        let few = headers(1, &[(1, 1), (16, 5), (MOST_ENTRIES, 18), (0, 4)]);
+        let many = [vec![0; BEFORE], pack(&numbers)].concat();
+        // The one number of the file counts too.
+        assert_eq!(left(&many) - left(&few), (16 << 20) + 6);
     }
 }

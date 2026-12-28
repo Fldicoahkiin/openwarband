@@ -326,7 +326,7 @@ mod tests {
     use std::sync::atomic::AtomicU32;
 
     fn clip(seconds: f32) -> Arc<Clip> {
-        Arc::new(Clip::new(8_000, 1, vec![9_000; (seconds * 8_000.0) as usize]).unwrap())
+        Arc::new(Clip::new(8_000, 1, &vec![9_000; (seconds * 8_000.0) as usize]).unwrap())
     }
 
     /// Waits until the report says so.

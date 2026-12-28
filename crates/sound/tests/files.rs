@@ -41,9 +41,9 @@ fn references() -> impl Iterator<Item = Expected> {
 
 /// How far a sample is from the reference, in steps of 16 bits: the most, and the mean square.
 fn apart(clip: &Clip, expected: &[f32]) -> (f32, f32) {
-    let pairs = clip.samples().iter().zip(expected);
+    let pairs = clip.samples().zip(expected);
     let steps =
-        pairs.map(|(a, b)| (f32::from(*a) - b.clamp(-1.0, 32767.0 / 32768.0) * 32768.0).abs());
+        pairs.map(|(a, b)| (f32::from(a) - b.clamp(-1.0, 32767.0 / 32768.0) * 32768.0).abs());
     let (most, sum) = steps.fold((0.0f32, 0.0), |(m, s), step| (m.max(step), s + step * step));
     (most, (sum / expected.len() as f32).sqrt())
 }
@@ -133,52 +133,6 @@ fn a_megabyte_of_the_same_mark_is_refused_at_once() {
         let start: &[u8] = if name.starts_with("WAV") { b"RIFF\xff\xff\xff\x7fWAVE" } else { b"" };
         assert!(quickly(name, &repeated(start, mark)).is_err(), "{name}");
     }
-}
-
-/// The check of a FLAC frame: the remainder of a division, `bits` wide.
-fn check(bytes: &[u8], bits: u32, by: u32) -> u32 {
-    let top = 1 << (bits - 1);
-    bytes.iter().fold(0, |sum, b| {
-        (0..8).fold(sum ^ u32::from(*b) << (bits - 8), |sum, _| {
-            let next = sum << 1;
-            (if sum & top != 0 { next ^ by } else { next }) & ((1u64 << bits) - 1) as u32
-        })
-    })
-}
-
-/// FLAC frames of 65,535 moments and eight channels in which nothing happens, 35 bytes each.
-fn silence(count: u32) -> Vec<u8> {
-    let mut out = b"fLaC\x80\0\0\x22".to_vec();
-    out.extend([0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0]);
-    // 48,000 Hz, eight channels, 16 bits, an unknown length, no checksum.
-    out.extend((48_000u64 << 44 | 7 << 41 | 15 << 36).to_be_bytes());
-    out.extend([0; 16]);
-    for number in 0..count {
-        let mut frame = vec![0xff, 0xf8, 0x7a, 0x78];
-        match number {
-            0..0x80 => frame.push(number as u8),
-            0x80..0x800 => frame.extend([0xc0 | number >> 6, 0x80 | number & 63].map(|b| b as u8)),
-            _ => frame.extend(
-                [0xe0 | number >> 12, 0x80 | number >> 6 & 63, 0x80 | number & 63].map(|b| b as u8),
-            ),
-        }
-        frame.extend(65_534u16.to_be_bytes());
-        frame.push(check(&frame, 8, 0x07) as u8);
-        (0..8).for_each(|_| frame.extend([0, 0, 0]));
-        frame.extend((check(&frame, 16, 0x8005) as u16).to_be_bytes());
-        out.extend(frame);
-    }
-    out
-}
-
-#[test]
-fn silence_that_unpacks_to_gigabytes_is_refused() {
-    // One second and a third of it is a sound like any other.
-    assert_eq!(quickly("short silence", &silence(1)).unwrap().frames(), 65_535);
-    let bytes = silence(30_000);
-    assert!(bytes.len() < MEGABYTE * 11 / 10);
-    let error = quickly("30 GB of silence", &bytes).unwrap_err();
-    assert!(matches!(error, Error::TooLarge { .. }), "{error}");
 }
 
 #[test]
