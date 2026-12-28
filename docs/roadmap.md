@@ -1,12 +1,14 @@
 # Roadmap
 
-[README](../README.md) · [Design](design.md) · **Roadmap** · [Provenance](provenance.md) · [中文](zh-CN/roadmap.md)
+[README](../README.md) · [Design](design.md) · **Roadmap** · [AI interface](ai.md) · [Provenance](provenance.md) · [中文](zh-CN/roadmap.md)
 
 WSE3 is an open engine that runs modules of Mount & Blade: Warband. It reads the player's own game files and draws them with a modern renderer, and plugins and AI use it through the same public interface. It targets Windows, Linux and macOS.
 
 - [Layers](#layers)
 - [One list of functions](#registry)
+- [Graphics](#graphics)
 - [Plugins](#plugins)
+- [A place to publish plugins](#index)
 - [What comes over from existing projects](#existing)
 - [Order](#order)
 - [What vehicle physics needs from the engine](#physics)
@@ -40,6 +42,13 @@ Every public function and event of the engine is declared once: its name, the ty
 
 A public function never changes its meaning. A different meaning gets a new name.
 
+<a id="graphics"></a>
+## Graphics
+
+Vulkan and Direct3D 11 are both maintained for good, and Vulkan decides how good the picture can get.
+
+A new effect starts in Vulkan. What Direct3D 11 can do as well exists in both, and automatic tests compare them. What it cannot, such as ray tracing and mesh shaders, is there in Vulkan only, and Direct3D 11 uses something simpler. Vulkan leads because it reaches everything a new graphics card can do and runs on Windows, Linux and macOS. Direct3D 11 is for computers whose drivers are too old.
+
 <a id="plugins"></a>
 ## Plugins
 
@@ -55,6 +64,33 @@ Both use the same kind of plugin: the same folder, manifest and Lua. A plugin th
 
 Plugins such as `creatures` and `machines` remain folders of their own that can be updated and switched off separately.
 
+### Plugins with a dynamic library
+
+One package supports both engines and has two layers:
+
+| | Contains | In the two engines |
+|---|---|---|
+| Core | The computing itself: rigid bodies, the charge formula, the settings file | The same code, which does not know where it runs |
+| Connection | Gets data from the engine and hands back results | One for each engine, and thin |
+
+In WSE2 the connection replaces functions of the engine or uses Lua, and the loader opens all dynamic libraries. That stays as it is. In WSE3 the engine offers events, and nothing has to be replaced. The core has one set of tests, which runs in both and has to give the same numbers.
+
+<a id="index"></a>
+## A place to publish plugins
+
+Players and authors need a place to find plugins and what they depend on, as the mods of The Elder Scrolls have.
+
+It is an index in a public repository, with one file for each plugin: its name, author, license, the engines and versions it works with, its dependencies, the address of the download and the checksum. The plugin itself stays on its author's release page. Automatic checks download the file, compare the checksum and the manifest, make sure that all dependencies are in the index, and generate a website and a list for programs. WSE3 installs plugins from that list, dependencies included. Players of WSE2 download them from the website.
+
+| Approach | Result |
+|---|---|
+| **An index, with files at their authors** | No server, authors can update at any time, and every change is on record |
+| A website of our own for uploads | Easiest for authors, but somebody has to pay, review and deal with stolen work for years |
+| Existing mod sites only | There today, but they cannot install dependencies or check versions |
+
+A plugin with a dynamic library can do anything the player's account can do. It has to say where its source is, and both the website and the installation point that out.
+
+
 <a id="existing"></a>
 ## What comes over from existing projects
 
@@ -67,8 +103,8 @@ Plugins such as `creatures` and `machines` remain folders of their own that can 
 | `bridge`: MCP tools | The same repository, Lua and a DLL | The tools keep their names and behavior, and more come from the list of functions |
 | `engine`: the inside of the engine by name | The same repository, a DLL for WSE2 | Replaced by the list of functions |
 | Import of GLB, FBX and SMD | [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio) | The editor keeps writing BRF for the engine to read. The engine also reads GLB directly |
-| Charge damage formula | [warband-charge-formula](https://github.com/Fldicoahkiin/warband-charge-formula) | Rewritten as a Lua plugin |
-| Rigid body physics for vehicles | [warband-vehicle-physics](https://github.com/Fldicoahkiin/warband-vehicle-physics) | A plugin, moved last, see [below](#physics) |
+| Charge damage formula | [warband-charge-formula](https://github.com/Fldicoahkiin/warband-charge-formula) | Formula and settings file stay and are shared by both engines. The engine offers the event of a horse running into somebody |
+| Rigid body physics for vehicles | [warband-vehicle-physics](https://github.com/Fldicoahkiin/warband-vehicle-physics) | The physics core stays and is shared by both engines. Moved last, see [below](#physics) |
 
 The loader and its plugins for WSE2 stay maintained and get fixes. New features go into WSE3.
 
@@ -81,8 +117,8 @@ Every step ends at something that can be checked, and the next one starts after 
 |---|---|---|
 | 1 | Rendering | A scene of the original with a thousand soldiers looks the same in Vulkan and Direct3D 11, and has been compared with the original from the same place |
 | 2 | Scenes | Terrain, props, collision and camera. Every scene of the original can be entered, and the ground is as high as in the original |
-| 3 | Scripts, interface, plugins, MCP | Module scripts run. The example plugins of the loader run. An AI walks through a scene over MCP and reads what is around it |
-| 4 | Battle | A custom battle plays from start to finish. Damage, speeds and reach match measurements of the original |
+| 3 | Scripts, interface, plugins, MCP | Module scripts run. The example plugins of the loader run. An AI walks through a scene over [MCP](ai.md) and reads what is around it. The index of plugins is online and dependencies install themselves |
+| 4 | Battle | A custom battle plays from start to finish. Damage, speeds and reach match measurements of the original. The charge formula plugin gives the same results in both engines |
 | 5 | Campaign | An AI plays a whole game alone: character, quests, trade, recruiting, sieges, becoming a lord, with a save and a load on the way |
 | 6 | Other modules | Prophesy of Pendor and Viking Conquest get through the same game |
 | 7 | Speed | Large battles take less time per frame than in WSE2 on the same machine |
