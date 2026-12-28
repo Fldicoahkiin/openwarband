@@ -47,7 +47,7 @@ fn frame(draws: &[Draw]) -> Frame<'_> {
         ground: [1.0; 3],
         background: [0.0; 4],
         effects: Effects::NONE,
-        output: Output { exposure: 1.0, tone_curve: ToneCurve::None },
+        output: Output { tone_curve: ToneCurve::None, ..Output::default() },
         draws,
         ..Frame::new(camera())
     }

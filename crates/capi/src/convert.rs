@@ -2,10 +2,10 @@
 
 use super::{versions::Versions, *};
 use wse3_render::{
-    Adapter, AdapterChoice, Affine, Alpha, AmbientOcclusion, Camera, Cover, CoverSurface,
-    DeviceOptions, Draw, Effects, Error, Fog, Frame, Layer, Light, LightKind, Material, Metal,
-    Output, PixelFormat, Previous, Report, Shadows, SkyMap, TargetDesc, TargetFormat, TextureUse,
-    ToneCurve, TransparentOrder, Vertex,
+    Adaptation, Adapter, AdapterChoice, Affine, Alpha, AmbientOcclusion, Bloom, Camera, Cover,
+    CoverSurface, DeviceOptions, Draw, Effects, Error, Fog, Frame, Layer, Light, LightKind,
+    Material, Metal, Output, PixelFormat, Previous, Report, Shadows, SkyMap, TargetDesc,
+    TargetFormat, TextureUse, ToneCurve, TransparentOrder, Vertex,
 };
 
 /// What a function returns when it fails.
@@ -43,6 +43,12 @@ pub(crate) trait Input: Copy + Versions {
     const DEFAULT: Self;
     /// Size in the first version of the header.
     const FIRST: usize = Self::SIZES[0];
+
+    /// Size in version 1.`minor`: that of the latest change up to then.
+    fn size_in(minor: u32) -> usize {
+        let sizes = Self::SIZES.iter().zip(Self::SINCE);
+        sizes.take_while(|(_, since)| **since <= minor).last().map_or(0, |(size, _)| *size)
+    }
 
     /// Copies as much as the caller has, over the defaults.
     ///
@@ -233,6 +239,16 @@ input!(
         previous_joints: std::ptr::null(),
         sky_light: [-1.0; 3],
         occlusion_culling: 0,
+        bloom_strength: 0.0,
+        bloom_spread: 2.0,
+        contrast: 1.0,
+        saturation: 1.0,
+        white: 0.0,
+        adaptation: 0,
+        adaptation_dark: -6.5,
+        adaptation_bright: -1.0,
+        adaptation_seconds: 0.4,
+        reserved: 0,
     }
 );
 
@@ -565,6 +581,8 @@ pub(crate) unsafe fn frame<'a>(
                 strength: effects.occlusion_strength,
             }),
             temporal_antialiasing: effects.temporal_antialiasing != 0,
+            bloom: (frame.bloom_strength != 0.0)
+                .then_some(Bloom { strength: frame.bloom_strength, spread: frame.bloom_spread }),
         },
         output: Output {
             exposure: frame.exposure,
@@ -574,6 +592,14 @@ pub(crate) unsafe fn frame<'a>(
                 // What was not 0 meant this before there was a choice.
                 _ => ToneCurve::Neutral,
             },
+            white: if frame.white == 0.0 { f32::INFINITY } else { frame.white },
+            contrast: frame.contrast,
+            saturation: frame.saturation,
+            adaptation: (frame.adaptation != 0).then_some(Adaptation {
+                dark: frame.adaptation_dark,
+                bright: frame.adaptation_bright,
+                seconds: frame.adaptation_seconds,
+            }),
         },
         joints,
         draws,

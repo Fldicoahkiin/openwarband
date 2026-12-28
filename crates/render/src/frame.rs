@@ -333,11 +333,37 @@ pub struct Fog {
 }
 
 /// Steps between the scene and the target. `Rgba16Float` targets skip all of them.
-#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Output {
     pub exposure: f32,
     pub tone_curve: ToneCurve,
+    /// The light that [`ToneCurve::Film`] shows as white. With infinity, nothing gets all the way.
+    pub white: f32,
+    /// Above 1, what is brighter than middle grey gets brighter, and what is darker gets darker.
+    pub contrast: f32,
+    /// 0 for grey, and above 1 for stronger colours.
+    pub saturation: f32,
+    /// An eye that gets used to dark and to bright places. Without it, the exposure stays.
+    pub adaptation: Option<Adaptation>,
+}
+
+/// When and how fast an eye gets used to a place.
+///
+/// Brightness is counted in steps of twice as much light, after the exposure, with white at 0. As long
+/// as the mean of a picture lies between `dark` and `bright`, nothing changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Adaptation {
+    pub dark: f32,
+    pub bright: f32,
+    /// Seconds after which a third of the way to a brighter place is left. To a darker one it takes
+    /// three times as long.
+    pub seconds: f32,
+}
+
+impl Default for Adaptation {
+    fn default() -> Self {
+        Self { dark: -6.5, bright: -1.0, seconds: 0.4 }
+    }
 }
 
 /// How light that is brighter than a display can show is brought into its range.
@@ -348,13 +374,21 @@ pub enum ToneCurve {
     /// Khronos PBR Neutral. Colours stay as they are up to the brightest ones.
     #[default]
     Neutral,
-    /// `x / (1 + x)` for each colour. Bright colours turn pale, as on film.
+    /// `x / (1 + x)` for each colour, or `x * (1 + x / white²) / (1 + x)`. Bright colours turn pale, as
+    /// on film.
     Film,
 }
 
 impl Default for Output {
     fn default() -> Self {
-        Self { exposure: 1.0, tone_curve: ToneCurve::Neutral }
+        Self {
+            exposure: 1.0,
+            tone_curve: ToneCurve::Neutral,
+            white: f32::INFINITY,
+            contrast: 1.0,
+            saturation: 1.0,
+            adaptation: None,
+        }
     }
 }
 
@@ -419,6 +453,24 @@ pub struct Effects {
     pub ambient_occlusion: Option<AmbientOcclusion>,
     /// Needs `Frame::previous`, and is off for frames without it.
     pub temporal_antialiasing: bool,
+    pub bloom: Option<Bloom>,
+}
+
+/// Light that spreads around what is brighter than white after the exposure. Whatever has nothing
+/// that bright near it stays as it is, to the last bit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bloom {
+    /// The share of the light above white that is added around it.
+    pub strength: f32,
+    /// How much more of it goes far than near: 0 for a narrow rim, 1 for as much at every distance,
+    /// 4 for a haze. It ends some twentieth of the height of the picture away.
+    pub spread: f32,
+}
+
+impl Default for Bloom {
+    fn default() -> Self {
+        Self { strength: 0.25, spread: 2.0 }
+    }
 }
 
 impl Effects {
@@ -428,6 +480,7 @@ impl Effects {
         shadows: None,
         ambient_occlusion: None,
         temporal_antialiasing: false,
+        bloom: None,
     };
 }
 
@@ -439,6 +492,7 @@ impl Default for Effects {
             shadows: Some(Shadows::default()),
             ambient_occlusion: Some(AmbientOcclusion::default()),
             temporal_antialiasing: true,
+            bloom: Some(Bloom::default()),
         }
     }
 }

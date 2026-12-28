@@ -18,13 +18,13 @@ use std::{
     thread::{self, ThreadId},
 };
 use wse3_render::{
-    Api, Indices, MaterialId, MeshData, MeshId, Renderer, TargetId, TextureId, adapters,
+    Api, Bloom, Indices, MaterialId, MeshData, MeshId, Renderer, TargetId, TextureId, adapters,
     from_highlight,
 };
 
 /// Version of the interface: the upper 16 bits change when a program has to be built again, the
 /// lower 16 when something is added.
-pub const WSE3_VERSION: u32 = 1 << 16 | 1;
+pub const WSE3_VERSION: u32 = 1 << 16 | 2;
 
 /// A renderer. All calls for it come from the thread that created it.
 pub struct wse3_renderer {
@@ -178,8 +178,14 @@ pub struct wse3_api {
 type Default<T> = unsafe extern "C" fn(*mut T) -> wse3_result;
 
 static API: wse3_api = table(WSE3_VERSION, default_options, default_material, default_frame);
-/// For programs whose structures end where those of the first version did.
-static API_1_0: wse3_api = table(1 << 16, default_first, default_first, default_first);
+/// For programs whose structures end where those of older versions did.
+static API_1_0: wse3_api = older::<0>();
+static API_1_1: wse3_api = older::<1>();
+
+const fn older<const MINOR: u32>() -> wse3_api {
+    let version = 1 << 16 | MINOR;
+    table(version, default_in::<_, MINOR>, default_in::<_, MINOR>, default_in::<_, MINOR>)
+}
 
 const fn table(
     version: u32,
@@ -226,6 +232,7 @@ pub extern "C" fn wse3_get_api(version: u32) -> *const wse3_api {
     match version {
         WSE3_VERSION => &raw const API,
         0x1_0000 => &raw const API_1_0,
+        0x1_0001 => &raw const API_1_1,
         _ => std::ptr::null(),
     }
 }
@@ -480,16 +487,16 @@ unsafe extern "C" fn default_material(data: *mut wse3_material_data) -> wse3_res
     guard(|| unsafe { put(data, wse3_material_data::DEFAULT, "data") })
 }
 
-/// Fills in as much of a structure as the first version had.
-unsafe extern "C" fn default_first<T: Input>(data: *mut T) -> wse3_result {
+/// Fills in as much of a structure as version 1.`MINOR` had.
+unsafe extern "C" fn default_in<T: Input, const MINOR: u32>(data: *mut T) -> wse3_result {
     guard(|| unsafe {
         if data.is_null() {
             return Err(Failure::invalid(format!("{} is NULL", T::NAME)));
         }
-        let default = T::DEFAULT;
-        std::ptr::copy_nonoverlapping((&raw const default).cast::<u8>(), data.cast(), T::FIRST);
+        let (default, size) = (T::DEFAULT, T::size_in(MINOR));
+        std::ptr::copy_nonoverlapping((&raw const default).cast::<u8>(), data.cast(), size);
         // Every input starts with its size.
-        data.cast::<u32>().write(T::FIRST as u32);
+        data.cast::<u32>().write(size as u32);
         Ok(())
     })
 }
@@ -595,7 +602,10 @@ unsafe extern "C" fn destroy_target(
 }
 
 unsafe extern "C" fn default_frame(frame: *mut wse3_frame) -> wse3_result {
-    guard(|| unsafe { put(frame, wse3_frame::DEFAULT, "frame") })
+    // Frames of older versions have no bloom, so what a frame leaves out has none either.
+    let Bloom { strength: bloom_strength, spread: bloom_spread } = Bloom::default();
+    let made = wse3_frame { bloom_strength, bloom_spread, ..wse3_frame::DEFAULT };
+    guard(|| unsafe { put(frame, made, "frame") })
 }
 
 unsafe extern "C" fn render(
@@ -680,13 +690,14 @@ mod tests {
     fn older_programs_of_the_same_major_version_are_served() {
         assert!(!wse3_get_api(WSE3_VERSION).is_null());
         assert!(!wse3_get_api(1 << 16).is_null());
+        assert!(!wse3_get_api(1 << 16 | 1).is_null());
         assert!(wse3_get_api(WSE3_VERSION + 1).is_null());
         assert!(wse3_get_api(WSE3_VERSION + (1 << 16)).is_null());
     }
 
-    /// Lets a function of the first version fill in a structure, and looks at the bytes behind what
+    /// Lets a function of an older version fill in a structure, and looks at the bytes behind what
     /// that version had. Then reads the structure as such a program passes it.
-    fn check_first<T: Input>(
+    fn check_older<T: Input>(
         name: &str,
         first: usize,
         fill: unsafe extern "C" fn(*mut T) -> wse3_result,
@@ -716,18 +727,24 @@ mod tests {
         let default = unsafe {
             std::slice::from_raw_parts((&raw const default).cast::<u8>(), size_of::<T>())
         };
-        assert_eq!(read.ok().as_deref(), Some(&default[first..]), "{name} of the first version");
+        assert_eq!(read.ok().as_deref(), Some(&default[first..]), "{name} of an older version");
     }
 
     #[test]
     fn nothing_is_written_beyond_the_shorter_structure_of_an_older_program() {
-        // SAFETY: the table is valid for as long as the library is loaded.
-        let old = unsafe { &*wse3_get_api(1 << 16) };
-        // As a C compiler says of the header of that version.
-        let wide = cfg!(target_pointer_width = "64");
-        check_first("wse3_options", if wide { 40 } else { 32 }, old.default_options);
-        check_first("wse3_material_data", 76, old.default_material);
-        check_first("wse3_frame", if wide { 280 } else { 260 }, old.default_frame);
+        // As C compilers say of the headers of those versions.
+        let here = |wide, narrow| if cfg!(target_pointer_width = "64") { wide } else { narrow };
+        for (version, options, material, frame) in [
+            (1 << 16, here(40, 32), 76, here(280, 260)),
+            (1 << 16 | 1, here(48, 40), 188, here(296, 276)),
+        ] {
+            // SAFETY: the table is valid for as long as the library is loaded.
+            let old = unsafe { &*wse3_get_api(version) };
+            assert_eq!(old.version, version);
+            check_older("wse3_options", options, old.default_options);
+            check_older("wse3_material_data", material, old.default_material);
+            check_older("wse3_frame", frame, old.default_frame);
+        }
     }
 
     #[test]

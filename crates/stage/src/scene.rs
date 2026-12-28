@@ -25,6 +25,14 @@ pub struct Scene {
     pub background: [f32; 4],
     pub exposure: f32,
     pub tone_curve: ToneCurve,
+    /// The light that the tone curve of film shows as white. Without it, nothing gets all the way.
+    pub white: Option<f32>,
+    /// Above 1, bright parts get brighter and dark ones darker.
+    pub contrast: f32,
+    /// 0 for grey, and above 1 for stronger colours.
+    pub saturation: f32,
+    /// Without it, the exposure stays as it is.
+    pub adaptation: Option<Adaptation>,
     pub effects: Effects,
     /// How small things look before their coarser levels of detail take over: with 2, half as large as
     /// with 1.
@@ -125,6 +133,24 @@ pub struct Effects {
     pub ambient_occlusion: Option<AmbientOcclusion>,
     /// Takes more than one frame to show.
     pub temporal_antialiasing: bool,
+    pub bloom: Option<Bloom>,
+}
+
+/// An eye that gets used to dark and to bright places. See `wse3_render::Adaptation`.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Adaptation {
+    pub dark: f32,
+    pub bright: f32,
+    pub seconds: f32,
+}
+
+/// Light around what is brighter than white.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Bloom {
+    pub strength: f32,
+    pub spread: f32,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -198,6 +224,10 @@ impl Default for Scene {
             background: [0.32, 0.38, 0.46, 1.0],
             exposure: 1.0,
             tone_curve: ToneCurve::Neutral,
+            white: None,
+            contrast: 1.0,
+            saturation: 1.0,
+            adaptation: None,
             effects: Effects::default(),
             detail: 1.0,
             occlusion_culling: false,
@@ -247,7 +277,22 @@ impl Default for Effects {
             shadows: Some(Shadows::default()),
             ambient_occlusion: Some(AmbientOcclusion::default()),
             temporal_antialiasing,
+            bloom: Some(Bloom::default()),
         }
+    }
+}
+
+impl Default for Adaptation {
+    fn default() -> Self {
+        let render::Adaptation { dark, bright, seconds } = Default::default();
+        Self { dark, bright, seconds }
+    }
+}
+
+impl Default for Bloom {
+    fn default() -> Self {
+        let render::Bloom { strength, spread } = Default::default();
+        Self { strength, spread }
     }
 }
 
@@ -273,6 +318,7 @@ impl Effects {
         shadows: None,
         ambient_occlusion: None,
         temporal_antialiasing: false,
+        bloom: None,
     };
 }
 
@@ -321,7 +367,19 @@ impl Scene {
             ToneCurve::Neutral => render::ToneCurve::Neutral,
             ToneCurve::Film => render::ToneCurve::Film,
         };
-        Output { exposure: self.exposure, tone_curve }
+        let eye = |eye: Adaptation| render::Adaptation {
+            dark: eye.dark,
+            bright: eye.bright,
+            seconds: eye.seconds,
+        };
+        Output {
+            exposure: self.exposure,
+            tone_curve,
+            white: self.white.unwrap_or(f32::INFINITY),
+            contrast: self.contrast,
+            saturation: self.saturation,
+            adaptation: self.adaptation.map(eye),
+        }
     }
 
     pub fn order(&self) -> TransparentOrder {
@@ -346,6 +404,10 @@ impl Scene {
             shadows: self.effects.shadows.map(shadows),
             ambient_occlusion: self.effects.ambient_occlusion.map(occlusion),
             temporal_antialiasing: self.effects.temporal_antialiasing,
+            bloom: self
+                .effects
+                .bloom
+                .map(|b| render::Bloom { strength: b.strength, spread: b.spread }),
         }
     }
 }

@@ -93,7 +93,7 @@ fn look(eye: Vec3, at: Vec3) -> Camera {
 fn frame<'a>(camera: Camera, draws: &'a [Draw]) -> Frame<'a> {
     Frame {
         effects: Effects::NONE,
-        output: Output { exposure: 1.0, tone_curve: ToneCurve::None },
+        output: Output { tone_curve: ToneCurve::None, ..Output::default() },
         draws,
         order: TransparentOrder::AsGiven,
         ..Frame::new(camera)
@@ -575,7 +575,7 @@ fn strokes_can_be_brighter_than_white(api: Api) {
     let color = 1.055 * 3.0f32.powf(1.0 / 2.4) - 0.055;
     for kind in [StrokeKind::Mix { soft: 0.0 }, StrokeKind::Add { soft: 0.0 }] {
         let white = corners(face, [color, 0.5, 1.0, 1.0]);
-        let output = Output { exposure: 0.25, tone_curve: ToneCurve::None };
+        let output = Output { exposure: 0.25, tone_curve: ToneCurve::None, ..Output::default() };
         let dark = Frame { output, background: [0.0; 4], ..frame(camera, &[]) };
         let seen = bench.picture(&dark, &[Stroke::new(kind, &white)])[middle];
         assert!(seen[0].abs_diff(shown(0.75)) <= 1, "{kind:?}: {seen:?}");

@@ -30,7 +30,7 @@ thread, so it works the same inside a standalone program and inside another prog
 - [Effects](#effects)
 - [Extending](#extending)
 - [Checking the pictures](#checking-the-pictures)
-- [Limits today](#limits-today)
+- [What is still being built](#limits-today)
 
 <a id="choices"></a>
 ## Choices
@@ -127,7 +127,7 @@ Then for each frame, one `Frame` value:
 | `sky_map` | A panorama that lights the scene, in addition to the two colours, and can be its backdrop. How bright it looks and how much it lights are two numbers |
 | `fog`, `background`, `time` | Fog colour and density per metre, clear colour, seconds |
 | `effects` | A switch for each [effect](#effects), with its settings |
-| `output` | Exposure, and one of three tone curves: none, Khronos PBR Neutral, or `x / (1 + x)`, which turns bright colours pale |
+| `output` | Exposure, contrast, saturation, an eye that [adapts](#bloom), and one of three tone curves: none, Khronos PBR Neutral, or that of film, which turns bright colours pale and shows a light of your choice as white |
 | `joints` | Joint matrices of every skeleton in the frame, one after another |
 | `draws` | Mesh, material, world transform, colour, texture offset, and a range of `joints` |
 | `order` | Whether transparent draws are sorted far to near, or drawn in the caller's order |
@@ -141,7 +141,8 @@ costs least to arrange when it keeps its order from frame to frame.
 
 The size of the picture belongs to the target, not to the frame.
 
-An `Rgba16Float` target receives linear HDR and skips the output pass.
+An `Rgba16Float` target receives linear HDR with the light of bloom in it. Exposure, contrast and the
+tone curve are left to whoever takes it from there.
 
 <a id="conventions"></a>
 ## Conventions
@@ -193,7 +194,7 @@ program loads the library with `LoadLibrary` and links to nothing.
 | | |
 |---|---|
 | **Version** | The upper 16 bits change when programs have to be built again, the lower 16 when something is added. A library answers `NULL` to a version it cannot serve |
-| **Structures** | Those that may grow start with `struct_size`. What an older program does not know keeps its default. Version 1.1 added surfaces over a material, surfaces without shadows, half float textures, the third tone curve, a separate light of the sky map, and occlusion culling |
+| **Structures** | Those that may grow start with `struct_size`. What an older program does not know keeps its default. Version 1.1 added surfaces over a material, surfaces without shadows, half float textures, the third tone curve, a separate light of the sky map, and occlusion culling. Version 1.2 added bloom, contrast, saturation, the light that is shown as white, and an eye that adapts |
 | **Layout** | Fixed-width integers, floats and pointers. Choices and switches are `uint32_t`, checked on the way in. The header is generated from the Rust declarations, and a test fails when they differ |
 | **Errors** | A function returns 0 or a code. `last_error` has the text |
 | **Panics** | Caught at the boundary and returned as `WSE3_ERROR_INTERNAL`. The renderer can then only be destroyed |
@@ -222,7 +223,9 @@ out, and the rest is sorted by state, material and mesh.
 | `transparent` | Transparent draws over the composed colour | With ambient occlusion or temporal antialiasing. Otherwise they are part of `scene` |
 | `strokes` | Triangles that change with every picture. They read the depth of the scene, to fade in front of surfaces or to be painted onto them | With `render_with_strokes` |
 | `temporal` | Colour blended with the frame before | With temporal antialiasing |
-| `output` | Exposure, tone curve, sRGB, into the caller's target | For 8-bit targets |
+| `adaptation` | How bright the picture is on the whole, and how far the eye has got used to it | With `adaptation` in the output |
+| `bloom` | What is brighter than white, in smaller and smaller images and back | With bloom |
+| `output` | Exposure, bloom, contrast, tone curve, sRGB, into the caller's target | For 8-bit targets |
 
 Passes are data: a name, attachments and a list of draw calls, or a name and a list of compute
 shaders. A backend walks the list. The Vulkan one derives image layouts and barriers from the
@@ -347,6 +350,7 @@ Each can be turned off for a caller that has its own.
 | Shadows | Of the first directional light that asks for them. Up to four cascades, split between even steps and a constant ratio. Edges are filtered with 24 samples on a disc that follows the slope of the surface | Distance 80 m, 4 cascades, 2048 texels, softness 2 cm |
 | Ambient occlusion | Horizons in the depth image along two lines per pixel, after Jimenez et al., "Practical Realtime Strategies for Accurate Indirect Occlusion", 2016. Darkens ambient light only | Radius 0.6 m, strength |
 | Temporal antialiasing | Eight shifts within a pixel, a history that follows the motion of every point, cut off at the colours around the pixel | |
+| [Bloom](#bloom) | Light above white spreads through images of half the size, a quarter and so on, after Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare", 2014 | Strength 0.25, spread 2 |
 
 **Shadows do not crawl** when the camera moves. A cascade covers a sphere, whose size depends on the
 frustum alone, and its centre moves by whole texels.
@@ -369,6 +373,28 @@ behind it nor dust and marks, and its edges stay soft.
 | In one, without what is below a margin | Cheap. Pixels of an edge that can hardly be seen still write depth, and leave a line around it in the dust behind |
 | In one, with only what covers at least half | Cheap, and blades of grass have hard edges |
 
+<a id="bloom"></a>
+**Bloom begins at white**, after the exposure. A picture with nothing brighter is the same with and
+without it, to the last bit, so dark parts do not turn grey. The brightest channel decides, and embers
+glow that are only brighter than white in red. No colour of a point counts for more than 2, or
+the disc of the sun, hundreds of times as bright as white, would fill the picture. The width of the halo
+was measured around trees and towers in pictures of the original, where its middle spread is 1.75 % of
+the height of the picture.
+
+**The eye gets used to a place** in `adaptation` seconds, and three times as slowly to a darker one. It
+measures the mean of the logarithm of brightness. As long as that lies between `dark` and `bright`, in
+steps of twice as much light with white at 0, nothing changes at all. So an ordinary view keeps the
+exposure that was chosen for the place, and only the way from a yard into a cellar is followed. After a
+cut it sees at once.
+
+| Way | What comes of it |
+|---|---|
+| **A range in which nothing changes** | A place looks the same in every direction, and pictures can be compared. Somebody has to say what is ordinary there |
+| Always towards middle grey, as in photography | Needs no numbers. A night is as bright as a day, and looking up at the sky darkens the street |
+| A fixed exposure | Costs nothing. Cellars are black, or yards white |
+
+**Contrast** turns brightness around middle grey, which is 0.18, and leaves the hue.
+
 Time per frame on a Radeon RX 6500 XT with a Ryzen 5 5600, 1280 x 720, release build, median of three
 runs of 400 frames. *Thread* is the calling thread inside `render`, *card* is
 the sum of the passes by timestamp queries.
@@ -383,6 +409,8 @@ the sum of the passes by timestamp queries.
 | Ambient occlusion | 0.11 / 0.7 | 0.17 / 0.8 | 0.56 / 2.1 | 0.62 / 2.2 |
 | Temporal antialiasing | 0.11 / 0.5 | 0.17 / 0.6 | 0.71 / 1.8 | 0.76 / 2.0 |
 | All, with a sky map | 0.19 / 1.9 | 0.33 / 1.9 | 0.94 / 5.8 | 1.07 / 5.9 |
+
+Bloom takes another 0.24 ms and the eye 0.12 ms at 2160 x 1369, whatever is in the picture.
 
 Shadows cost the most. With 4,496 draws, the four depth maps take 2.3 ms and reading them another
 0.5 ms. Fewer cascades or a shorter distance help first. Of the thread's time with 4,496 draws and no
@@ -430,6 +458,10 @@ The tests draw soldiers from the game's own files, on one graphics card, through
 | Occlusion culling on and off, while a wall slides past a hundred squares, and with a thousand soldiers in a village | No pixel differs |
 | The last of 65,536 joints moves its vertices | Exact |
 | Normals of a leaning square that is stretched and mirrored against their slope | 0.002 |
+| Bloom on and off, in a picture with 48 colours up to white | No byte differs |
+| Light that bloom adds around a square | Falls evenly to all sides within 3 %, and 85 to 105 % of it arrives |
+| A light of two pixels that moves in 16 steps | The light around it changes by at most 15 % |
+| Contrast, saturation, the light that is shown as white, and an eye in front of walls of -7 and 0, against values by hand | 1, 1, 1 and 3 of 255 |
 | Bind pose stored in the game's animations against the skeleton at rest | 1 mm |
 | Skin against the capsules that the game gives each bone | Mean distance at most 4 cm outside the capsule |
 
@@ -446,22 +478,17 @@ The game's files are not in the repository. These tests are marked `ignore`, and
 run without `WSE3_GAME`.
 
 <a id="limits-today"></a>
-## Limits today
+## What is still being built
 
-- Only one directional light casts shadows. Point lights cast none.
-- Transparent surfaces leave no motion, so a moving one can blur for a few frames under temporal
-  antialiasing.
-- The look of materials was compared with the original by eye, on one soldier in daylight. The
-  original's pictures had bloom and automatic exposure, so brightness could not be measured.
-- Next to the ambient light, the sun of the original is about half as strong as `Data/skyboxes.txt`
-  says. [Places](places.md#light) uses factors that were measured. Its people also seem not to shade
-  themselves, which one set of pictures cannot settle.
-- Every light is evaluated for every pixel. Many point lights will need clustering.
-- Occlusion culling covers opaque draws of the camera. Transparent draws and shadow maps draw all that
-  lies in their view.
-- Block compressed textures need edges that are multiples of 4, as Direct3D 11 does.
-- A mesh without tangents ignores its normal map.
-- People have no hair or beard, and everyone has the first face of their skin.
-- Tested on Windows with one graphics card, in 64-bit programs, and in 32-bit ones through the C
-  interface. Vulkan has no validation layer for 32 bits. The macOS and Linux code compiles and has not
-  run.
+- [ ] More than one light casts shadows, point lights too.
+- [ ] Many lights cost little: each pixel only looks at those that reach it.
+- [ ] Transparent surfaces leave their motion, and stay sharp when they move.
+- [ ] Transparent draws and shadow maps leave out what is hidden behind something else.
+- [ ] Meshes without tangents get them, and show their normal map.
+- [ ] People have hair and beards, and faces of their own.
+- [ ] Run on real machines with Linux and macOS, and with graphics cards of all makers. So far the pictures come from one card on Windows, in programs of 64 and of 32 bits.
+
+Two things stay as they are:
+
+- Block compressed textures need edges that are multiples of 4, because Direct3D 11 does.
+- Next to the ambient light, the sun of the original is about half as strong as `Data/skyboxes.txt` says. The table gives no units, so [Places](places.md#light) uses factors that were measured.

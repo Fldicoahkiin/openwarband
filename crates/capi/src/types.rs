@@ -378,7 +378,8 @@ pub struct wse3_draw {
 pub const WSE3_TONE_NONE: u32 = 0;
 /// Khronos PBR Neutral. Colours stay as they are up to the brightest ones.
 pub const WSE3_TONE_NEUTRAL: u32 = 1;
-/// x / (1 + x) for each colour. Bright colours turn pale, as on film. Since version 1.1.
+/// x / (1 + x) for each colour, or x * (1 + x / white^2) / (1 + x). Bright colours turn pale, as on
+/// film. Since version 1.1.
 pub const WSE3_TONE_FILM: u32 = 2;
 
 /// Transparent draws by the distance of their origins, far to near.
@@ -431,6 +432,29 @@ pub struct wse3_frame {
     /// Not 0 to leave out opaque draws that others hide. The picture stays the same. Since version
     /// 1.1.
     pub occlusion_culling: u32,
+    /// Share of the light above white that is added around it. 0 for none. Since version 1.2, as are
+    /// the rest: frames of older versions look as they did.
+    pub bloom_strength: f32,
+    /// How much more of it goes far than near, from 0 for a narrow rim to 4 for a haze.
+    pub bloom_spread: f32,
+    /// Above 1, what is brighter than middle grey gets brighter, and what is darker gets darker.
+    pub contrast: f32,
+    /// 0 for grey, and above 1 for stronger colours.
+    pub saturation: f32,
+    /// The light that WSE3_TONE_FILM shows as white. 0 for none, so that nothing gets all the way.
+    pub white: f32,
+    /// Not 0 for an eye that gets used to dark and to bright places. `previous_transforms` tells that
+    /// there was no cut.
+    pub adaptation: u32,
+    /// Nothing changes while the mean brightness of a picture lies between these two. Counted in steps
+    /// of twice as much light, after the exposure, with white at 0.
+    pub adaptation_dark: f32,
+    pub adaptation_bright: f32,
+    /// Seconds after which a third of the way to a brighter place is left. To a darker one it takes
+    /// three times as long.
+    pub adaptation_seconds: f32,
+    /// 0. Room for later.
+    pub reserved: u32,
 }
 
 #[repr(C)]

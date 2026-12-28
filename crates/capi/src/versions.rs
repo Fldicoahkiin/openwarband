@@ -16,19 +16,23 @@ use super::*;
 /// The sizes of a structure, the first version of the header first.
 pub(crate) trait Versions {
     const SIZES: &'static [usize];
+    /// The version 1.x that brought each of them.
+    const SINCE: &'static [u32];
 }
 
 /// `name: size with 64 bits, size with 32 bits, last field`. A line that starts with `then` is for a
-/// version that has added fields: the new sizes, and the first and the last of the fields.
+/// version that has added fields: its number after the point, the new sizes, and the first and the
+/// last of the fields.
 macro_rules! versions {
     ($(
         $name:ident: $wide:literal $narrow:literal $last:ident
-        $(then $later_wide:literal $later_narrow:literal $from:ident to $to:ident)*;
+        $(then $minor:literal: $later_wide:literal $later_narrow:literal $from:ident to $to:ident)*;
     )*) => {
         $(
             impl Versions for $name {
                 const SIZES: &'static [usize] =
                     &[here($wide, $narrow) $(, here($later_wide, $later_narrow))*];
+                const SINCE: &'static [u32] = &[0 $(, $minor)*];
             }
             const _: () = {
                 let sizes = <$name>::SIZES;
@@ -60,7 +64,7 @@ const fn here(wide: usize, narrow: usize) -> usize {
 versions! {
     wse3_name: 128 128 text;
     wse3_options: 40 32 validation
-        then 48 40 steady to reserved;
+        then 1: 48 40 steady to reserved;
     wse3_adapter: 352 352 draw_indirect_count;
     wse3_vertex: 76 76 weights;
     wse3_mesh_data: 40 32 dynamic;
@@ -69,7 +73,7 @@ versions! {
     wse3_cover_surface: 24 24 repeat;
     wse3_cover: 92 92 surfaces;
     wse3_material_data: 76 76 casts_shadow
-        then 188 188 cover to metal_share;
+        then 1: 188 188 cover to metal_share;
     wse3_target_data: 20 20 shared;
     wse3_camera: 72 72 far_plane;
     wse3_sky_map: 24 24 visible;
@@ -79,7 +83,8 @@ versions! {
     wse3_affine: 48 48 rows;
     wse3_draw: 88 88 uv_offset;
     wse3_frame: 280 260 previous_joints
-        then 296 276 sky_light to occlusion_culling;
+        then 1: 296 276 sky_light to occlusion_culling
+        then 2: 336 316 bloom_strength to reserved;
     wse3_cascade: 76 76 view_projection;
     wse3_report: 336 336 cascades;
     wse3_pass_time: 36 36 milliseconds;

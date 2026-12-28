@@ -131,7 +131,8 @@ typedef const struct wse3_api *(WSE3_CALL *wse3_get_api_function)(uint32_t versi
 // Khronos PBR Neutral. Colours stay as they are up to the brightest ones.
 #define WSE3_TONE_NEUTRAL 1
 
-// x / (1 + x) for each colour. Bright colours turn pale, as on film. Since version 1.1.
+// x / (1 + x) for each colour, or x * (1 + x / white^2) / (1 + x). Bright colours turn pale, as on
+// film. Since version 1.1.
 #define WSE3_TONE_FILM 2
 
 // Transparent draws by the distance of their origins, far to near.
@@ -155,7 +156,7 @@ typedef const struct wse3_api *(WSE3_CALL *wse3_get_api_function)(uint32_t versi
 
 // Version of the interface: the upper 16 bits change when a program has to be built again, the
 // lower 16 when something is added.
-#define WSE3_VERSION ((1 << 16) | 1)
+#define WSE3_VERSION ((1 << 16) | 2)
 
 // A renderer. All calls for it come from the thread that created it.
 typedef struct wse3_renderer wse3_renderer;
@@ -468,6 +469,29 @@ typedef struct wse3_frame {
   // Not 0 to leave out opaque draws that others hide. The picture stays the same. Since version
   // 1.1.
   uint32_t occlusion_culling;
+  // Share of the light above white that is added around it. 0 for none. Since version 1.2, as are
+  // the rest: frames of older versions look as they did.
+  float bloom_strength;
+  // How much more of it goes far than near, from 0 for a narrow rim to 4 for a haze.
+  float bloom_spread;
+  // Above 1, what is brighter than middle grey gets brighter, and what is darker gets darker.
+  float contrast;
+  // 0 for grey, and above 1 for stronger colours.
+  float saturation;
+  // The light that WSE3_TONE_FILM shows as white. 0 for none, so that nothing gets all the way.
+  float white;
+  // Not 0 for an eye that gets used to dark and to bright places. `previous_transforms` tells that
+  // there was no cut.
+  uint32_t adaptation;
+  // Nothing changes while the mean brightness of a picture lies between these two. Counted in steps
+  // of twice as much light, after the exposure, with white at 0.
+  float adaptation_dark;
+  float adaptation_bright;
+  // Seconds after which a third of the way to a brighter place is left. To a darker one it takes
+  // three times as long.
+  float adaptation_seconds;
+  // 0. Room for later.
+  uint32_t reserved;
 } wse3_frame;
 
 typedef struct wse3_cascade {
