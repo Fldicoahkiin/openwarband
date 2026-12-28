@@ -97,6 +97,7 @@ fn run(rate: f64) {
         device: Default::default(),
         size: [800, 450],
         listening: Default::default(),
+        agent: None,
     };
     let (listener, heard) = channel();
     let hand = std::thread::spawn(move || {

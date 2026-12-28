@@ -2,7 +2,8 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{Parser, ValueEnum};
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
+use wse3_agent::{Access, Agent, Next, Opening};
 use wse3_play::{Language, Recording, Ticks};
 use wse3_render::{Api, DeviceOptions};
 use wse3_stage::scene::{Place, View};
@@ -23,6 +24,14 @@ enum Graphics {
 enum Speech {
     En,
     Zh,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Allowed {
+    /// What a player can see and do.
+    Player,
+    /// Everything, for tests.
+    Test,
 }
 
 /// Runs the plugins in a folder.
@@ -98,9 +107,19 @@ struct Arguments {
     /// layer or the debug layer.
     #[arg(long)]
     validate: bool,
-    /// Runs this many seconds as fast as it can, without a window.
+    /// Runs this many seconds as fast as it can, without a window. With --agent, until no agent has
+    /// called for this long.
     #[arg(long, value_name = "SECONDS")]
     headless: Option<f64>,
+    /// Lets an AI agent on this machine play, over MCP. See `docs/ai.md`.
+    #[arg(long, value_name = "ACCESS", conflicts_with_all = ["replay", "picture", "at"])]
+    agent: Option<Allowed>,
+    /// The file that tells the agent the address and the token. Only you can read it.
+    #[arg(long, value_name = "FILE", requires = "agent")]
+    agent_key: Option<PathBuf>,
+    /// The folder into which the agent can write recordings and values. Beside the key if left out.
+    #[arg(long, value_name = "FOLDER", requires = "agent")]
+    agent_files: Option<PathBuf>,
     /// Without a window: a picture at each of these moments, in seconds.
     #[arg(long, value_delimiter = ',', requires = "headless")]
     at: Vec<f64>,
@@ -139,8 +158,22 @@ fn folders(paths: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<String>)> {
     Ok((folders, only))
 }
 
+/// Where the agent gets in, if it does.
+fn opening(arguments: &Arguments) -> Result<Option<Opening>> {
+    let Some(allowed) = arguments.agent else { return Ok(None) };
+    let key_file = arguments.agent_key.clone().map_or_else(wse3_mcp::key::usual_place, Ok)?;
+    let beside = || key_file.with_file_name("agent-files");
+    let files = arguments.agent_files.clone().unwrap_or_else(beside);
+    let access = match allowed {
+        Allowed::Player => Access::Player,
+        Allowed::Test => Access::Test,
+    };
+    Ok(Some(Opening { access, key_file, files }))
+}
+
 fn main() -> Result<()> {
     let arguments = Arguments::parse();
+    let agent = opening(&arguments)?;
     let (plugins, only) = folders(&arguments.plugins)?;
     let replay = arguments.replay.as_deref().map(Recording::read).transpose()?;
     let device = DeviceOptions {
@@ -188,6 +221,7 @@ fn main() -> Result<()> {
             (None, false) if arguments.headless.is_some() => Listening::Nobody,
             (None, false) => Listening::Speakers,
         },
+        agent,
     };
     let thread = std::thread::Builder::new().stack_size(wse3_play::STACK);
     if let Some(path) = arguments.picture {
@@ -199,6 +233,11 @@ fn main() -> Result<()> {
     };
     let (rate, mut at, out) = (arguments.rate.unwrap_or(60.0), arguments.at, arguments.out);
     ensure!(rate >= 1.0 && rate.is_finite(), "--rate is {rate}");
+    if setup.agent.is_some() {
+        let patience = Duration::try_from_secs_f64(seconds).context("--headless")?;
+        let run = thread.spawn(move || serve(setup, patience))?;
+        return run.join().unwrap_or_else(|_| bail!("ended by a panic"));
+    }
     at.sort_by(f64::total_cmp);
     let run = thread.spawn(move || headless(setup, seconds, rate, &at, &out))?;
     run.join().unwrap_or_else(|_| bail!("ended by a panic"))
@@ -208,11 +247,29 @@ fn main() -> Result<()> {
 fn picture(setup: Setup, path: &std::path::Path) -> Result<()> {
     let game = setup.visit.as_ref().map(Visit::library).transpose()?;
     let mut session = Session::new(setup, game.as_ref())?;
-    session.report();
+    session.report(None);
     for _ in 0..16 {
         session.draw(0.0)?;
     }
     session.save_picture(path)
+}
+
+/// Lets agents play without a window, until none has called for a while.
+fn serve(setup: Setup, patience: Duration) -> Result<()> {
+    let opening = setup.agent.clone().context("nobody is let in")?;
+    let game = setup.visit.as_ref().map(Visit::library).transpose()?;
+    let mut session = Session::new(setup, game.as_ref())?;
+    let mut agent = session.open(&opening)?;
+    // The step in which plugins make their bodies.
+    session.step(&mut agent)?;
+    while agent.quiet() < patience {
+        if agent.next(&mut session, Duration::from_millis(100)) == Next::Step {
+            session.step(&mut agent)?;
+        }
+    }
+    drop::<Agent>(agent);
+    session.drawer.report();
+    session.finish()
 }
 
 fn headless(
@@ -234,7 +291,7 @@ fn headless(
         let length = frames.next().unwrap_or_else(|| Ticks::from_seconds(1.0 / rate));
         let due = session.play.frame(length);
         session.hear(length.seconds())?;
-        session.report();
+        session.report(None);
         let now = session.play.clock().now().seconds();
         // The picture before a wanted one is drawn too: some effects look back at it.
         let near = at.peek().is_some_and(|wanted| now + 8.0 / rate >= *wanted);

@@ -10,6 +10,7 @@ use anyhow::{Result, anyhow};
 use std::{
     sync::{
         Arc,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
     thread::JoinHandle,
@@ -26,7 +27,8 @@ use winit::{
     },
     window::{CursorGrabMode, Window, WindowId},
 };
-use wse3_play::{Key, Ticks};
+use wse3_agent::{Agent, Next};
+use wse3_play::{Due, Key, Ticks};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum What {
@@ -36,6 +38,8 @@ pub enum What {
     /// The keyboard belongs to somebody else now, or the player has let go of the mouse.
     Lost,
     Size([u32; 2]),
+    /// The player wants the game back from an agent.
+    TakeBack,
     Quit,
 }
 
@@ -83,6 +87,8 @@ struct App {
     window: Option<Arc<Window>>,
     /// The mouse belongs to the game.
     caught: bool,
+    /// An agent plays.
+    held: Arc<AtomicBool>,
     player: Option<JoinHandle<Result<()>>>,
     result: Result<()>,
 }
@@ -134,9 +140,9 @@ impl App {
         };
         let receiver = self.receiver.take().ok_or_else(|| anyhow!("started twice"))?;
         crate::pad::watch(self.signals.clone());
-        let shown = window.clone();
+        let (shown, held) = (window.clone(), self.held.clone());
         let play = move || {
-            let result = play(setup, handles, &receiver, rate, seconds, &shown);
+            let result = play(setup, handles, &receiver, rate, seconds, &shown, &held);
             // Wakes the other thread, which then sees that this one is over.
             shown.request_redraw();
             result
@@ -182,9 +188,11 @@ impl ApplicationHandler for App {
             WindowEvent::KeyboardInput { event, .. } if !event.repeat => {
                 let Some(key) = keys::key(event.physical_key) else { return };
                 match event.state {
-                    // Gives the pointer back to the player first, then ends the game.
+                    // Gives the game back to the player, then the pointer, then ends the game.
                     ElementState::Pressed if key.name() == "escape" => {
-                        if self.caught {
+                        if self.held.swap(false, Ordering::Relaxed) {
+                            self.send(What::TakeBack);
+                        } else if self.caught {
                             self.catch(false)
                         } else {
                             self.end(events)
@@ -272,6 +280,29 @@ impl Times {
     }
 }
 
+/// Steps of an agent that are made up for in one picture.
+const MOST_STEPS: u64 = 6;
+
+/// Runs the steps of an agent by the clock, so that somebody can watch. `time` is what has gone by
+/// and was not used yet. True if the game belongs to the player.
+fn follow(session: &mut Session, agent: &mut Agent, time: &mut Ticks) -> Result<bool> {
+    // What piles up while a picture takes long is let go.
+    time.0 = time.0.min(MOST_STEPS * Ticks::STEP.0);
+    loop {
+        match agent.next(session, Duration::ZERO) {
+            Next::Step if time.0 >= Ticks::STEP.0 => {
+                time.0 -= Ticks::STEP.0;
+                session.step(agent)?;
+            }
+            Next::Step => return Ok(false),
+            next => {
+                time.0 = 0;
+                return Ok(next == Next::Free);
+            }
+        }
+    }
+}
+
 /// Plays until the window is closed.
 fn play(
     setup: Setup,
@@ -280,8 +311,10 @@ fn play(
     rate: Option<f64>,
     seconds: Option<f64>,
     window: &Window,
+    held: &AtomicBool,
 ) -> Result<()> {
     let mut size = setup.size;
+    let opening = setup.agent.clone();
     let game = setup.visit.as_ref().map(Visit::library).transpose()?;
     let mut session = Session::new(setup, game.as_ref())?;
     // SAFETY: `handles` keeps the window, and goes after the session.
@@ -291,8 +324,12 @@ fn play(
     session.drawer.pixels()?;
     let start = Instant::now();
     let ticks = |at: Instant| Ticks::from(at.saturating_duration_since(start));
-    // Simulated time is this much behind the clock.
-    let mut lost = Ticks::default();
+    let mut agent = opening.map(|opening| session.open(&opening)).transpose()?;
+    // Time that has gone by and belongs to the steps of an agent.
+    let mut owed = Ticks::default();
+    // Simulated time is this much behind the clock. It is ahead after an agent has played a
+    // recording.
+    let mut lost = 0i64;
     let mut last = Ticks::default();
     let period = rate.map(|rate| Duration::from_secs_f64(1.0 / rate.clamp(1.0, 1000.0)));
     let mut next = start;
@@ -305,30 +342,50 @@ fn play(
         let now = Instant::now();
         let length = Ticks(ticks(now).0 - last.0);
         last = ticks(now);
-        let due = session.play.advance(length);
-        lost.0 += due.lost.0;
-        let mut quit = false;
+        owed.0 += length.0;
+        let free = agent.as_mut().map(|agent| follow(&mut session, agent, &mut owed));
+        let free = free.transpose()?.unwrap_or(true);
+        held.store(!free, Ordering::Relaxed);
+        let due = match free {
+            true => session.play.advance(length),
+            false => Due { steps: 0, part: session.part, lost: Ticks::default() },
+        };
+        lost += due.lost.0 as i64;
+        if !free {
+            lost = last.0 as i64 - session.play.clock().now().0 as i64;
+        }
+        let (mut quit, mut back) = (false, false);
         while let Ok((at, what)) = signals.try_recv() {
-            let time = Ticks(ticks(at).0.saturating_sub(lost.0));
+            let time = Ticks(ticks(at).0.saturating_add_signed(-lost));
             let input = &mut session.play.input;
             match what {
+                What::TakeBack => back = true,
+                What::Size(new) if new[0] > 0 && new[1] > 0 => size = new,
+                What::Size(_) => {}
+                What::Quit => quit = true,
+                // The game does not listen to the player meanwhile.
+                _ if !free => {}
                 What::Down(key) => input.press(key, time),
                 What::Up(key) => input.release(key, time),
                 What::Move(key, by) => input.moved(key, by, time),
                 What::Lost => input.let_go(time),
-                What::Size(new) if new[0] > 0 && new[1] > 0 => size = new,
-                What::Size(_) => {}
-                What::Quit => quit = true,
             }
+        }
+        if back && let Some(agent) = agent.take() {
+            agent.close(&mut session);
+            println!("the player has taken the game back, and no agent gets in any more");
         }
         if quit || seconds.is_some_and(|seconds| ticks(now).seconds() > seconds) {
             times.print();
             session.drawer.report();
             return session.finish();
         }
-        session.play.run(due, length);
-        session.hear(length.seconds())?;
-        session.report();
+        if free {
+            session.play.run(due, length);
+            session.part = due.part;
+            session.hear(length.seconds())?;
+        }
+        session.report(agent.as_mut());
         session.drawer.resize(size)?;
         let played = Instant::now();
         let drawn = session.draw(due.part);
@@ -361,7 +418,8 @@ fn play(
         if passed > 1.0 {
             let rate = f64::from(pictures) / passed;
             let trouble = session.trouble.as_deref().map(|t| format!(" · {t}")).unwrap_or_default();
-            window.set_title(&format!("WSE3 · {rate:.0} pictures a second{trouble}"));
+            let who = if free { "" } else { " · an agent plays, Escape takes over" };
+            window.set_title(&format!("WSE3 · {rate:.0} pictures a second{who}{trouble}"));
             (pictures, counted) = (0, now);
         }
         match period {
@@ -417,6 +475,7 @@ pub fn run(
         listener,
         window: None,
         caught: false,
+        held: Arc::default(),
         player: None,
         result: Ok(()),
     };

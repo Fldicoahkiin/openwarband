@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use glam::Vec3;
-use std::{collections::BTreeMap, path::PathBuf};
+use std::path::PathBuf;
 use wse3_assets::Library;
 use wse3_play::{MaterialId, World};
 use wse3_stage::{place::Placed, scene::Place, solid::Solid};
@@ -21,15 +21,8 @@ impl Visit {
     }
 }
 
-/// Puts what stops people into the world, and the points where they start. The answer is what was
-/// put there.
-pub fn fill(
-    world: &mut World,
-    library: &Library,
-    placed: &Placed,
-    missing: &mut BTreeMap<String, u32>,
-) -> Result<Solid> {
-    let solid = Solid::new(library, placed, missing)?;
+/// Puts what stops people into the world, and the points where they start.
+pub fn fill(world: &mut World, placed: &Placed, solid: &Solid) {
     let ids: Vec<MaterialId> =
         solid.things.iter().map(|name| world.scene.material_id(name)).collect();
     let owners: Vec<MaterialId> = solid.owners.iter().map(|&owner| ids[owner as usize]).collect();
@@ -42,5 +35,4 @@ pub fn fill(
     if let Some((_, &(place, yaw))) = world.entries.first_key_value() {
         world.start_at(place, yaw);
     }
-    Ok(solid)
 }

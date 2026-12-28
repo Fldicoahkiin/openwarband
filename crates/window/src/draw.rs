@@ -147,6 +147,16 @@ impl<'a> Drawer<'a> {
         Ok(())
     }
 
+    /// Forgets the pictures before, so that the next one does not depend on them.
+    pub fn begin_again(&mut self) {
+        self.index = 0;
+    }
+
+    /// Takes pictures from here instead of from where the plugins want to.
+    pub fn look_from(&mut self, still: Option<View>) -> Option<View> {
+        std::mem::replace(&mut self.still, still)
+    }
+
     pub fn leave(&mut self) -> Result<()> {
         self.index = 0;
         self.stage.take().map_or(Ok(()), |stage| stage.destroy(&mut self.renderer))

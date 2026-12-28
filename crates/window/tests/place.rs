@@ -7,7 +7,7 @@ use glam::{DVec3, Vec3Swizzles};
 use std::{collections::BTreeMap, path::PathBuf};
 use wse3_assets::Library;
 use wse3_play::{Hit, Walker, World};
-use wse3_stage::{day, place::Placed, scene, stage::Content};
+use wse3_stage::{day, place::Placed, scene, solid::Solid, stage::Content};
 use wse3_window::place;
 
 /// Those that the running game was asked about.
@@ -35,7 +35,8 @@ fn enter(library: &Library, name: &str) -> (World, Placed) {
     let placed = Content::new(library, &scene).unwrap().place.unwrap();
     let mut world = World::default();
     let mut missing = BTreeMap::new();
-    place::fill(&mut world, library, &placed, &mut missing).unwrap();
+    let solid = Solid::new(library, &placed, &mut missing).unwrap();
+    place::fill(&mut world, &placed, &solid);
     assert!(missing.is_empty(), "{name}: {missing:?}");
     (world, placed)
 }

@@ -55,13 +55,14 @@ fn picture(folder: &Path, name: &str, main: &str) -> Vec<u8> {
             device: DeviceOptions::default(),
             size: [480, 640],
             listening: Default::default(),
+            agent: None,
         },
         None,
     )
     .unwrap();
     for _ in 0..12 {
         let due = session.play.frame(Ticks::STEP);
-        session.report();
+        session.report(None);
         session.draw(due.part).unwrap();
     }
     assert_eq!(session.trouble, None);

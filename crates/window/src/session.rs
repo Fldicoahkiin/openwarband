@@ -13,9 +13,10 @@ use std::{
     rc::Rc,
     time::Duration,
 };
-use wse3_play::{Compiler, Host, Options, Play, Recording, Spent, Status};
+use wse3_agent::{Agent, Engine, Opening, Thing};
+use wse3_play::{Compiler, Host, Options, Play, Recording, Settings, Spent, Status, Ticks};
 use wse3_render::DeviceOptions;
-use wse3_stage::{day, scene::View};
+use wse3_stage::{day, scene::View, solid::Solid};
 
 pub struct Setup {
     /// Folders that hold plugins.
@@ -36,6 +37,8 @@ pub struct Setup {
     pub device: DeviceOptions,
     pub size: [u32; 2],
     pub listening: Listening,
+    /// Lets agents play.
+    pub agent: Option<Opening>,
 }
 
 /// A time, the number of the step in which it was spent, and what the compiler did meanwhile.
@@ -81,12 +84,64 @@ impl Costs {
     }
 }
 
+/// What every game of a session starts with.
+struct Start {
+    plugins: Vec<PathBuf>,
+    only: Vec<String>,
+    language: wse3_play::Language,
+    settings: Option<PathBuf>,
+    solid: Option<Solid>,
+    listening: Listening,
+}
+
+impl Start {
+    /// A game before its first step. True if there is no place and no plugin has made one either,
+    /// and it has got the yard.
+    fn play(
+        &self,
+        drawer: &Drawer,
+        clips: &Clips,
+        values: Option<Settings>,
+    ) -> Result<(Play, bool)> {
+        let (reader, clips) = (drawer.library.clone(), clips.clone());
+        let options = Options {
+            folders: self.plugins.clone(),
+            only: self.only.clone(),
+            language: self.language,
+            settings: self.settings.clone(),
+            values,
+            models: Some(Box::new(move |path: &Path| {
+                reader.load(path).map(|loaded| loaded.bones.clone()).map_err(|e| format!("{e:#}"))
+            })),
+            sounds: Some(Box::new(move |path: &Path| clips.load(path).map(|clip| clip.seconds()))),
+            ..Options::default()
+        };
+        // Plugins ask for the scene from the start.
+        let host = Host::with_world(options, |world| {
+            if let (Some(solid), Some(placed)) = (&self.solid, drawer.placed()) {
+                place::fill(world, placed, solid);
+            }
+        })?;
+        let bare = {
+            let world = host.world();
+            world.scene.triangles() == 0 && world.models().next().is_none()
+        };
+        if bare {
+            host.world_mut().scene.add_shape(&Yard::new().corners(), "stone");
+        }
+        Ok((Play::new(host), bare))
+    }
+}
+
 pub struct Session<'a> {
     pub play: Play,
     pub drawer: Drawer<'a>,
+    start: Start,
     ears: Ears,
     clips: Clips,
     record: Option<PathBuf>,
+    /// Where the last frame was between two steps.
+    pub part: f64,
     /// The last line that a plugin's mistake was worth.
     pub trouble: Option<String>,
     costs: Costs,
@@ -104,41 +159,30 @@ impl<'a> Session<'a> {
         }
         let clips = Clips::default();
         let ears = Ears::new(&setup.listening, clips.clone())?;
-        let reader = drawer.library.clone();
-        let options = Options {
-            folders: setup.plugins,
+        let mut missing = BTreeMap::new();
+        let solid = match (game, drawer.placed()) {
+            (Some(game), Some(placed)) => Some(Solid::new(game, placed, &mut missing)?),
+            _ => None,
+        };
+        let start = Start {
+            plugins: setup.plugins,
             only: setup.only,
             language: setup.language,
             settings: setup.settings,
-            models: Some(Box::new(move |path: &Path| {
-                reader.load(path).map(|loaded| loaded.bones.clone()).map_err(|e| format!("{e:#}"))
-            })),
-            sounds: Some(Box::new({
-                let clips = clips.clone();
-                move |path: &Path| clips.load(path).map(|clip| clip.seconds())
-            })),
-            ..Options::default()
+            solid,
+            listening: setup.listening,
         };
-        // Plugins ask for the scene from the start.
-        let (mut solid, mut missing) = (None, BTreeMap::new());
-        let host = Host::with_world(options, |world| {
-            if let (Some(game), Some(placed)) = (game, drawer.placed()) {
-                solid = Some(place::fill(world, game, placed, &mut missing));
-            }
-        })?;
-        let solid = solid.transpose()?;
-        let mut play = Play::new(host);
+        // A recording knows the values that it was made with if it knows what came of it.
+        let values = setup.replay.as_ref().filter(|replay| !replay.results.is_empty());
+        let values = values.map(|replay| replay.settings.clone());
+        let (mut play, bare) = start.play(&drawer, &clips, values)?;
         if let Some(replay) = &setup.replay {
-            play.input = replay.input();
+            play.replay(replay);
         }
-        if setup.record.is_some() {
+        if setup.record.is_some() || setup.agent.is_some() {
             play.record();
         }
-        let bare = {
-            let world = play.plugins.world();
-            world.scene.triangles() == 0 && world.models().next().is_none()
-        };
-        if let Some(solid) = solid {
+        if let Some(solid) = &start.solid {
             println!("in the way: {:?}", solid.counts);
             if !missing.is_empty() {
                 println!("not in the game: {missing:?}");
@@ -148,20 +192,20 @@ impl<'a> Session<'a> {
                 drawer.put_up(&Yard::plain(&solid.corners, &solid.owners), true)?;
             }
         } else if bare {
-            let yard = Yard::new();
-            play.plugins.world_mut().scene.add_shape(&yard.corners(), "stone");
-            drawer.put_up(&yard, false)?;
+            drawer.put_up(&Yard::new(), false)?;
         }
         let mut session = Self {
             play,
             drawer,
+            start,
             ears,
             clips,
             record: setup.record,
+            part: 0.0,
             trouble: None,
             costs: Costs::default(),
         };
-        session.report();
+        session.report(None);
         for plugin in session.play.plugins.plugins() {
             let state = match plugin.status {
                 Status::Running => "runs",
@@ -175,19 +219,47 @@ impl<'a> Session<'a> {
         Ok(session)
     }
 
-    /// Prints what plugins have written and what went wrong with them.
-    pub fn report(&mut self) {
+    /// Prints what plugins have written and what went wrong with them, and tells it to the agent.
+    pub fn report(&mut self, agent: Option<&mut Agent>) {
         let step = self.play.clock().steps();
-        self.costs.add(self.play.plugins.spent(), step);
-        for line in self.play.plugins.log() {
+        let host = &mut self.play.plugins;
+        self.costs.add(host.spent(), step);
+        let (lines, problems) = (host.log(), host.problems());
+        for line in &lines {
             println!("[{}] {}", line.plugin, line.text);
         }
         self.clips.complaints().iter().for_each(|complaint| eprintln!("{complaint}"));
-        for problem in self.play.plugins.problems() {
+        for problem in &problems {
             let text = problem.to_string();
             eprintln!("{text}");
             self.trouble = text.lines().next().map(str::to_owned);
         }
+        if let Some(agent) = agent {
+            agent.hear(step, host, &lines, &problems);
+        }
+    }
+
+    /// Lets agents in. Whoever gets the file with the token can play.
+    pub fn open(&self, opening: &Opening) -> Result<Agent> {
+        let things = self.start.solid.iter().flat_map(|solid| &solid.objects);
+        let things = things.map(|object| Thing {
+            name: object.name.clone(),
+            low: object.low.as_dvec3(),
+            high: object.high.as_dvec3(),
+        });
+        let place = self.drawer.placed().map_or("yard", |placed| placed.report.scene.as_str());
+        let agent = Agent::open(opening, place.to_owned(), things.collect())?;
+        let (access, file) = (opening.access.name(), agent.key_file().display());
+        println!("an agent can play with the access of a {access}; the key is in {file}");
+        Ok(agent)
+    }
+
+    /// One step of the game for an agent.
+    pub fn step(&mut self, agent: &mut Agent) -> Result<()> {
+        self.part = self.play.frame(Ticks::STEP).part;
+        self.hear(Ticks::STEP.seconds())?;
+        self.report(Some(agent));
+        Ok(())
     }
 
     /// Lets the sounds be heard that belong to the picture which is drawn next. `seconds` go by until
@@ -213,18 +285,117 @@ impl<'a> Session<'a> {
     }
 
     pub fn save_picture(&mut self, path: &Path) -> Result<()> {
-        let mut pixels = self.drawer.pixels()?;
-        for pixel in pixels.as_chunks_mut::<4>().0 {
-            pixel.swap(0, 2);
-            pixel[3] = 255;
-        }
-        let [width, height] = self.drawer.size();
-        let file = std::fs::File::create(path).with_context(|| path.display().to_string())?;
-        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.write_header()?.write_image_data(&pixels)?;
+        let pixels = self.drawer.pixels()?;
+        let png = png(pixels, self.drawer.size())?;
+        std::fs::write(path, png).with_context(|| path.display().to_string())?;
         println!("{}", path.display());
         Ok(())
+    }
+}
+
+/// Pictures that are drawn before one is kept, so that its edges are smooth.
+const PICTURES: u32 = 16;
+
+impl Engine for Session<'_> {
+    fn play(&mut self) -> &mut Play {
+        &mut self.play
+    }
+
+    fn fresh(&mut self, values: Settings) -> Result<Play> {
+        let (mut play, _) = self.start.play(&self.drawer, &self.clips, Some(values))?;
+        play.record();
+        Ok(play)
+    }
+
+    fn adopt(&mut self, play: Play) -> Result<()> {
+        // What was heard meanwhile is over, and so is what the game before has started.
+        play.plugins.world_mut().take_sounds();
+        if self.start.listening == Listening::Speakers {
+            self.ears = Ears::new(&self.start.listening, self.clips.clone())?;
+        }
+        self.play = play;
+        self.drawer.begin_again();
+        Ok(())
+    }
+
+    fn picture(
+        &mut self,
+        width: u32,
+        from: Option<wse3_play::View>,
+    ) -> Result<(Vec<u8>, [u32; 2])> {
+        let from = from.map(|from| {
+            let fov = from.fov.to_degrees() as f32;
+            let mut view = View { fov, near: 0.1, far: 3000.0, ..View::default() };
+            view.look(from.place.as_vec3().into(), from.forward().as_vec3().into());
+            view
+        });
+        let elsewhere = from.is_some();
+        let before = elsewhere.then(|| self.drawer.look_from(from));
+        self.drawer.begin_again();
+        let drawn = (0..PICTURES).try_for_each(|_| self.draw(self.part));
+        let pixels = drawn.and_then(|()| self.drawer.pixels());
+        if let Some(before) = before {
+            self.drawer.look_from(before);
+            self.drawer.begin_again();
+        }
+        let (pixels, size) = smaller(&pixels?, self.drawer.size(), width);
+        Ok((png(pixels, size)?, size))
+    }
+}
+
+/// A PNG file. The pixels come with blue first.
+fn png(mut pixels: Vec<u8>, [width, height]: [u32; 2]) -> Result<Vec<u8>> {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+        pixel[3] = 255;
+    }
+    let mut out = vec![];
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header()?.write_image_data(&pixels)?;
+    Ok(out)
+}
+
+/// The same picture with at most this width. Each pixel is the middle of those that it stands for.
+fn smaller(pixels: &[u8], [w, h]: [u32; 2], width: u32) -> (Vec<u8>, [u32; 2]) {
+    if width >= w {
+        return (pixels.to_vec(), [w, h]);
+    }
+    let height = (h * width).div_ceil(w).max(1);
+    let mut out = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        let rows = y * h / height..((y + 1) * h / height).max(y * h / height + 1);
+        for x in 0..width {
+            let columns = x * w / width..((x + 1) * w / width).max(x * w / width + 1);
+            let count = (rows.len() * columns.len()) as u32;
+            for channel in 0..4 {
+                let sum: u32 = rows
+                    .clone()
+                    .flat_map(|row| columns.clone().map(move |column| (row * w + column) * 4))
+                    .map(|at| u32::from(pixels[at as usize + channel]))
+                    .sum();
+                out.push(((sum + count / 2) / count) as u8);
+            }
+        }
+    }
+    (out, [width, height])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_smaller_picture_has_the_middle_of_the_pixels() {
+        // Two rows of four pixels, dark on the left and bright on the right.
+        let pixels: Vec<u8> = [0, 20, 100, 200, 40, 60, 100, 200]
+            .into_iter()
+            .flat_map(|grey| [grey, grey, grey, 255])
+            .collect();
+        let (small, size) = smaller(&pixels, [4, 2], 2);
+        assert_eq!(size, [2, 1]);
+        assert_eq!(small, [30, 30, 30, 255, 150, 150, 150, 255]);
+        assert_eq!(smaller(&pixels, [4, 2], 9), (pixels, [4, 2]));
     }
 }
