@@ -153,8 +153,9 @@ impl Input {
 
     /// How far the mouse has moved since the last call, up to and including `now`.
     pub fn mouse(&mut self, now: Ticks) -> [f64; 2] {
-        let since = |e: &&Event| e.time >= self.done && e.time <= now;
-        let moved = self.waiting.iter().filter(since).filter_map(|e| match e.change {
+        // A recording that is played has all that is still to come behind that.
+        let past = self.waiting.iter().take_while(|e| e.time <= now);
+        let moved = past.filter(|e| e.time >= self.done).filter_map(|e| match e.change {
             Change::Move(by) if e.key.0 == "mouse" => Some(by),
             _ => None,
         });
