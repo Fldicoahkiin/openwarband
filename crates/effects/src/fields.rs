@@ -2,7 +2,10 @@
 //! left over is a mistake, and the message can say which names there are.
 
 use crate::amount::{Amount, Between, Curve, MOST_POINTS};
-use std::{cell::RefCell, ops::RangeInclusive};
+use std::{
+    cell::{Cell, RefCell},
+    ops::RangeInclusive,
+};
 use wse3_table::{Kind, Problem, Table, Value, meant, short};
 
 pub type Answer<T> = Result<T, Problem>;
@@ -16,6 +19,8 @@ pub struct Fields<'a> {
     what: String,
     line: u32,
     asked: RefCell<Vec<&'static str>>,
+    /// Names that some line of this kind has.
+    known: Cell<&'static [&'static str]>,
     takes: Takes<'a>,
 }
 
@@ -52,7 +57,7 @@ impl<'a> Fields<'a> {
     }
 
     pub fn of(table: &'a Table, what: String, line: u32, takes: Takes<'a>) -> Self {
-        Self { table, what, line, asked: RefCell::default(), takes }
+        Self { table, what, line, asked: RefCell::default(), known: Cell::default(), takes }
     }
 
     pub fn line(&self) -> u32 {
@@ -81,11 +86,27 @@ impl<'a> Fields<'a> {
         Problem::new(self.line, format!("{} needs `{name}`", self.what))
     }
 
+    /// Every name is one of these. Said first, since a wrong name also leaves the right one missing.
+    pub fn check(&self, names: &'static [&'static str]) -> Answer<()> {
+        self.known.set(names);
+        match self.table.named.iter().find(|(name, _)| !names.contains(&&**name)) {
+            Some((name, value)) => {
+                let what = format!("{} has no `{}`", self.what, short(name));
+                Err(Problem::new(value.line, what).hint(meant(name, names.iter().copied())))
+            }
+            None => Ok(()),
+        }
+    }
+
     /// Everything has been asked for. What nobody wanted is a mistake.
     pub fn finish(self) -> Answer<()> {
         let asked = self.asked.into_inner();
         if let Some((name, value)) = self.table.named.iter().find(|(n, _)| !asked.contains(&&**n)) {
-            let what = format!("{} has no `{}`", self.what, short(name));
+            let what = if self.known.get().contains(&&**name) {
+                format!("`{name}` means nothing next to the rest of {}", self.what)
+            } else {
+                format!("{} has no `{}`", self.what, short(name))
+            };
             return Err(Problem::new(value.line, what).hint(meant(name, asked)));
         }
         match self.table.listed.first() {

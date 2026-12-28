@@ -14,7 +14,7 @@ pub const MOST_EFFECTS: usize = 256;
 pub const MOST_MARKS: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct EffectId(u64);
+pub struct EffectId(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VoiceId(pub u64);
@@ -39,6 +39,8 @@ pub struct Start {
 pub enum Heard {
     Start {
         voice: VoiceId,
+        /// See [`Start::owner`].
+        owner: u64,
         file: Arc<Path>,
         place: DVec3,
         volume: f32,
@@ -223,8 +225,14 @@ impl Show {
         }
     }
 
+    /// The effect that runs under a number, unless it has ended.
+    pub fn effect(&self, id: EffectId) -> Option<&Arc<Effect>> {
+        let at = self.running.binary_search_by_key(&id, |run| run.id).ok()?;
+        self.running.get(at).map(|run| &run.effect)
+    }
+
     pub fn runs(&self, id: EffectId) -> bool {
-        self.running.binary_search_by_key(&id, |run| run.id).is_ok()
+        self.effect(id).is_some()
     }
 
     fn run(&mut self, id: EffectId) -> Option<&mut Running> {
@@ -351,6 +359,7 @@ impl Show {
                             let voice = VoiceId(self.next_voice);
                             self.heard.push(Heard::Start {
                                 voice,
+                                owner: run.owner,
                                 file: sound.files[pick].clone(),
                                 place,
                                 volume,

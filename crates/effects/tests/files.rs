@@ -26,6 +26,14 @@ fn a_mistake_is_named_with_its_line_and_what_was_meant() {
             "test.lua:3: a line with `particles` has no `grwos`\n    Did you mean `grows`?",
         ),
         (
+            "return {\n\t{ particles = \"dust\", cuont = 5, life = 1, size = 1 },\n}",
+            "test.lua:2: a line with `particles` has no `cuont`\n    Did you mean `count`?",
+        ),
+        (
+            "return {\n\t{ particles = \"dust\", count = 5, life = 1, size = 1, throw = \"up\", uneven = 1 },\n}",
+            "test.lua:2: `uneven` means nothing next to the rest of a line with `particles`",
+        ),
+        (
             "return {\n\t{ particle = \"dust\", count = 5 },\n}",
             "test.lua:2: the line does not say what it does\n    Did you mean `particles`?",
         ),
@@ -51,7 +59,8 @@ fn a_mistake_is_named_with_its_line_and_what_was_meant() {
         ),
     ];
     for (text, message) in cases {
-        assert_eq!(trouble(text), message);
+        let told = trouble(text);
+        assert!(told.starts_with(message), "{told}");
     }
 }
 

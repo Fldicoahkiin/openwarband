@@ -33,6 +33,10 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`voice:set(options)`](#voice-set) | Changes a sound while it plays, evenly and without a click | yes |  |
 | [`voice:move(x, y, z)`](#voice-move) | Moves it to a place | yes |  |
 | [`voice:stop([seconds])`](#voice-stop) | Stops it | yes |  |
+| [`plugin.effect(path[, options])`](#plugin-effect) | Starts an effect | yes |  |
+| [`effect:set(name, value)`](#effect-set) | Changes a value of an effect while it runs | yes |  |
+| [`effect:move(x, y, z)`](#effect-move) | Moves it to a place | yes |  |
+| [`effect:stop()`](#effect-stop) | Stops it | yes |  |
 | [`plugin.data()`](#plugin-data) | What the plugin keeps in saved games | yes |  |
 | [`plugin.provide(interface)`](#plugin-provide) | Offers something to other plugins, usually a table with functions | yes |  |
 | [`plugin.use(id)`](#plugin-use) | Asks for what another plugin offers |  |  |
@@ -319,6 +323,37 @@ Stops it.
 | | | |
 |---|---|---|
 | `seconds` | number, may be left out | How long it takes to fade out, 0.05 if left out. |
+
+<a id="plugin-effect"></a>
+## `plugin.effect(path[, options])`
+
+Starts an effect: marks, particles, sounds and a shaking camera, as its file says. Without `options` it only gets the file ready, so that the first time takes no longer than the others. A file that is saved again counts from the next call on.
+
+| | | |
+|---|---|---|
+| `path` | text | A file of an effect in the folder of the plugin, such as `effects/landing`. `.lua` may be left out. |
+| `options` | table, may be left out | `at = { x, y, z }` is the place. Every value that the file takes can be given by its name, such as `drop = 40`; a value beyond its limits counts as the nearest that is allowed. `up` is where the ground faces, straight up if left out, and `way` where particles go that are thrown ahead. The same `seed` gives the same effect. |
+
+Gives `effect`. Nothing without `options`.
+
+<a id="effect-set"></a>
+## `effect:set(name, value)`
+
+Changes a value of an effect while it runs. What lasts follows it: particles that keep coming, and sounds in a loop. Does nothing once the effect has ended, as do the next two.
+
+<a id="effect-move"></a>
+## `effect:move(x, y, z)`
+
+Moves it to a place. Particles that are in the air and marks stay where they are.
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | number | Metres, in the world. |
+
+<a id="effect-stop"></a>
+## `effect:stop()`
+
+Stops it. Particles that are in the air fly on, and marks stay as long as the file says.
 
 <a id="plugin-data"></a>
 ## `plugin.data()`

@@ -1,6 +1,6 @@
 //! Plugins: finding them, loading them, calling them and keeping them apart.
 
-mod files;
+pub(crate) mod files;
 mod functions;
 mod manifest;
 mod problem;
@@ -10,7 +10,7 @@ mod schema;
 mod texts;
 mod watchdog;
 
-pub use functions::{Line, Models, Skeleton, SoundFiles};
+pub use functions::{ImageFiles, Line, Models, Skeleton, SoundFiles};
 pub use manifest::{Choice, Manifest, Place, Said, Setting, Version, Wanted};
 pub use problem::Problem;
 pub use reference::{Language, reference, tool_reference};
@@ -20,7 +20,8 @@ use crate::{
     Change, Error, Event, Result, Settings, Ticks, World,
     world::{Owner, Phase},
 };
-use functions::{Shared, Source, changed};
+use files::changed;
+use functions::{Shared, Source};
 use manifest::Order;
 use mlua::{Lua, LuaOptions, StdLib, Table, Value};
 use std::{
@@ -56,6 +57,8 @@ pub struct Options {
     pub models: Option<Models>,
     /// Reads sound files. Without it, plugins may ask for sounds, and nothing looks into the files.
     pub sounds: Option<SoundFiles>,
+    /// The same for pictures on particles.
+    pub images: Option<ImageFiles>,
 }
 
 impl Default for Options {
@@ -72,6 +75,7 @@ impl Default for Options {
             memory: 1 << 30,
             models: None,
             sounds: None,
+            images: None,
         }
     }
 }
@@ -201,6 +205,7 @@ impl Host {
         let mut shared = Shared::default();
         shared.models = options.models.take();
         shared.sounds = options.sounds.take();
+        shared.images = options.images.take();
         fill(&mut shared.world);
         let shared = Rc::new(RefCell::new(shared));
         let state = lua.exec_raw_lua(|raw| raw.state());
@@ -326,6 +331,24 @@ impl Host {
             }
         }
         self.load(targets);
+        self.refresh_effects();
+    }
+
+    /// Reads effects again that were saved. Those that run already go on as they are.
+    fn refresh_effects(&mut self) {
+        let mut shared = self.shared.borrow_mut();
+        let problems = shared.refresh_effects();
+        for (owner, problem) in problems {
+            let Some(source) = shared.sources.get(&owner) else { continue };
+            let wse3_effects::Problem { file, line, what, hint } = problem;
+            let what = if hint.is_empty() { what } else { format!("{what}. {hint}") };
+            self.problems.push(Problem {
+                file: (!file.is_empty()).then(|| format!("{}/{file}", source.id)),
+                line: (line > 0).then_some(line),
+                note: Some("The effect from before is used until this is put right.".into()),
+                ..Problem::of(&source.id, what)
+            });
+        }
     }
 
     /// Loads a plugin again, whether or not its files have changed, and those that use it.

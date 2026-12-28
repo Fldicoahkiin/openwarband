@@ -8,6 +8,7 @@ mod body;
 mod camera;
 mod clock;
 mod drawing;
+mod effects;
 mod input;
 mod play;
 mod plugin;

@@ -720,6 +720,29 @@ work["voice:set"] = function(_, handle, options)
 	return raw.change(handle, options.volume, options.pitch)
 end
 
+-- Effects -------------------------------------------------------------------------------------------------
+
+local of_an_effect = { at = "place", up = "place", way = "place", seed = "number" }
+
+work["plugin.effect"] = function(instance, path, options)
+	path = path_of(instance.folder, path)
+	local fine, problem = raw.read_effect(instance.owner, path)
+	if not fine then return false, problem end
+	if options == nil then return nil end
+	local values = {}
+	for name, value in pairs(options) do
+		local kind = of_an_effect[name] or "number"
+		if type(name) ~= "string" then return false, "options has a value without a name: " .. shown(value) end
+		local right, wanted = kinds[kind](value)
+		if not right then return false, "options." .. name .. " has to be " .. wanted .. ", not " .. shown(value) end
+		if not of_an_effect[name] then values[name] = value end
+	end
+	if not options.at then return false, "options.at is missing: an effect needs a place, such as at = { 0, 0, 0 }" end
+	return raw.start_effect(instance.owner, path, options.at, options.up, options.way, options.seed, values)
+end
+
+work["effect:set"] = function(_, handle, name, value) return raw.set_effect(handle, name, value) end
+
 -- The camera ---------------------------------------------------------------------------------------------
 
 work["plugin.set_view"] = function(instance, view)

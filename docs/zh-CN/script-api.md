@@ -33,6 +33,10 @@
 | [`voice:set(options)`](#voice-set) | 改变正在放的声音，变化是平滑的，没有杂音 | 是 |  |
 | [`voice:move(x, y, z)`](#voice-move) | 移到一个位置，不再跟着骨头 | 是 |  |
 | [`voice:stop([seconds])`](#voice-stop) | 停下 | 是 |  |
+| [`plugin.effect(path[, options])`](#plugin-effect) | 放一个特效 | 是 |  |
+| [`effect:set(name, value)`](#effect-set) | 改变正在放的特效的一个数值 | 是 |  |
+| [`effect:move(x, y, z)`](#effect-move) | 移到一个位置 | 是 |  |
+| [`effect:stop()`](#effect-stop) | 停下 | 是 |  |
 | [`plugin.data()`](#plugin-data) | 跟着存档走的数据 | 是 |  |
 | [`plugin.provide(interface)`](#plugin-provide) | 提供给别的插件用的东西，通常是一张装着函数的表 | 是 |  |
 | [`plugin.use(id)`](#plugin-use) | 取得别的插件提供的东西 |  |  |
@@ -319,6 +323,37 @@
 | | | |
 |---|---|---|
 | `seconds` | 数字，可以不写 | 用多久淡出，不写时是 0.05。 |
+
+<a id="plugin-effect"></a>
+## `plugin.effect(path[, options])`
+
+放一个特效：痕迹、粒子、声音和镜头震动，都写在它的文件里。不给 `options` 时只把文件准备好，第一次放就不会更慢。文件重新保存以后，下一次调用就用新的。
+
+| | | |
+|---|---|---|
+| `path` | 文字 | 插件文件夹里的特效文件，例如 `effects/landing`，`.lua` 可以不写。 |
+| `options` | 表，可以不写 | `at = { x, y, z }` 是位置。文件里登记的每个数值都可以按名称给出，例如 `drop = 40`，超出范围时按最近的允许值算。`up` 是地面朝哪边，不写时朝正上方；`way` 是向前抛的粒子往哪边去。`seed` 相同，特效就相同。 |
+
+返回`effect`。没有 `options` 时什么都不返回。
+
+<a id="effect-set"></a>
+## `effect:set(name, value)`
+
+改变正在放的特效的一个数值。持续的部分会跟着变：不断冒出的粒子和循环的声音。特效已经结束时什么都不做，下面两个也一样。
+
+<a id="effect-move"></a>
+## `effect:move(x, y, z)`
+
+移到一个位置。已经飞出的粒子和地上的痕迹留在原处。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 米，世界坐标。 |
+
+<a id="effect-stop"></a>
+## `effect:stop()`
+
+停下。已经飞出的粒子会飞完，痕迹按文件里写的时间留着。
 
 <a id="plugin-data"></a>
 ## `plugin.data()`

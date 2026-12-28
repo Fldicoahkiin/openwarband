@@ -4342,6 +4342,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.27",
+ "wse3-effects",
  "wse3-luajit",
 ]
 

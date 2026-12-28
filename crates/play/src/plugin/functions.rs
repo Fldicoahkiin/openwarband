@@ -8,6 +8,7 @@ use crate::{
     Blend, BodyId, Bone, Corner, Drawing, DrawingId, Figure, MaterialId, Model, ModelId, Part,
     Playing, ShapeId, SoundId, View, VoiceId, Walker, Whence, World,
     body::{NUMBERS, read_bones},
+    effects::Readers,
     sound::MOST_FILES,
     world::Owner,
 };
@@ -20,6 +21,7 @@ use std::{
     rc::Rc,
     time::SystemTime,
 };
+use wse3_effects::EffectId;
 
 /// The bones in a model file: their names, and where they start at rest.
 pub type Skeleton = Vec<(String, Vec3)>;
@@ -29,6 +31,9 @@ pub type Models = Box<dyn Fn(&Path) -> std::result::Result<Skeleton, String>>;
 
 /// Reads a sound file. The answer is how many seconds it takes. The error is a sentence.
 pub type SoundFiles = Box<dyn Fn(&Path) -> std::result::Result<f64, String>>;
+
+/// Reads a picture for whoever draws it. The error is a sentence.
+pub type ImageFiles = Box<dyn Fn(&Path) -> std::result::Result<(), String>>;
 
 /// A line of the log.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,7 +52,18 @@ pub struct Shared {
     pub sources: BTreeMap<Owner, Source>,
     pub models: Option<Models>,
     pub sounds: Option<SoundFiles>,
+    pub images: Option<ImageFiles>,
     bones: Vec<Bone>,
+}
+
+impl Shared {
+    /// Reads the files of effects again that have changed. The answers are the mistakes in them, with
+    /// whose they are.
+    pub fn refresh_effects(&mut self) -> Vec<(Owner, wse3_effects::Problem)> {
+        let readers = Readers { sounds: self.sounds.as_deref(), images: self.images.as_deref() };
+        let folder = |owner| self.sources.get(&owner).map(|source| source.folder.clone());
+        self.world.effects.refresh(folder, readers)
+    }
 }
 
 /// Where the files of one loading come from, and which of them it has read.
@@ -70,7 +86,7 @@ impl Source {
     /// [`files`], which has checked it.
     fn watch(&mut self, place: PathBuf) {
         if self.read.len() < MOST_WATCHED || self.read.contains_key(&place) {
-            let time = changed(&place);
+            let time = files::changed(&place);
             self.read.insert(place, time);
         }
     }
@@ -87,10 +103,6 @@ impl Source {
         }
         refusal.why
     }
-}
-
-pub fn changed(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path).and_then(|about| about.modified()).ok()
 }
 
 fn no(lua: &Lua, why: impl Into<String>) -> Result<MultiValue> {
@@ -642,6 +654,68 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     function!("voice:stop", |_lua, s, _owner: u32, id: u32, seconds: Option<f64>| {
         let seconds = seconds.unwrap_or(0.05).clamp(0.0, 3600.0);
         s.world.stop_sound(VoiceId(id), seconds as f32);
+        Ok(())
+    });
+
+    // Effects.
+    function!("read_effect", |lua, s, owner: u32, path: LuaString| {
+        let s = &mut *s;
+        let Some(source) = s.sources.get_mut(&Owner(owner)) else {
+            return no(lua, "this plugin is gone");
+        };
+        let path = match texts::text(&path, "the path", files::LONGEST_PATH) {
+            Ok(path) => path,
+            Err(why) => return no(lua, why),
+        };
+        let readers = Readers { sounds: s.sounds.as_deref(), images: s.images.as_deref() };
+        match s.world.effects.read(Owner(owner), &source.folder, &path, readers) {
+            Ok(_) => true.into_lua_multi(lua),
+            Err((why, places)) => {
+                // The plugin loads again when one of them has been put right.
+                places.into_iter().for_each(|place| source.watch(place));
+                no(lua, why)
+            }
+        }
+    });
+    function!("start_effect", |lua,
+                               s,
+                               owner: u32,
+                               path: LuaString,
+                               at: [f64; 3],
+                               up: Option<[f64; 3]>,
+                               way: Option<[f64; 3]>,
+                               seed: Option<f64>,
+                               values: Table| {
+        let path = path.to_string_lossy();
+        let mut given = vec![];
+        for pair in values.pairs::<LuaString, f64>() {
+            let (name, value) = pair?;
+            given.push((texts::start(&name, LONGEST_NAME), value as f32));
+            // The effect takes fewer, so one of them is a mistake.
+            if given.len() > 64 {
+                break;
+            }
+        }
+        let up = up.map_or(Vec3::Z, |up| DVec3::from(up).as_vec3());
+        let way = way.map_or(up, |way| DVec3::from(way).as_vec3());
+        match s.world.start_effect(Owner(owner), &path, at.into(), [up, way], &given, seed) {
+            Ok(id) => (id.0 as f64).into_lua_multi(lua),
+            Err(why) => no(lua, why),
+        }
+    });
+    function!("set_effect", |lua, s, id: f64, name: LuaString, value: f64| {
+        let name = texts::start(&name, LONGEST_NAME);
+        match s.world.set_effect(EffectId(id as u64), &name, value as f32) {
+            Ok(()) => true.into_lua_multi(lua),
+            Err(why) => no(lua, why),
+        }
+    });
+    function!("effect:move", |_lua, s, _owner: u32, id: f64, x: f64, y: f64, z: f64| {
+        s.world.effects.show.move_to(EffectId(id as u64), DVec3::new(x, y, z));
+        Ok(())
+    });
+    function!("effect:stop", |_lua, s, _owner: u32, id: f64| {
+        s.world.effects.show.stop(EffectId(id as u64));
         Ok(())
     });
     Ok(raw)

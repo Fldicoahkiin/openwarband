@@ -6,6 +6,7 @@
 use std::{
     io,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 /// More than this is not read at once.
@@ -99,6 +100,11 @@ pub fn within(folder: &Path, path: &str) -> Result<PathBuf, Refusal> {
         }
     }
     Ok(place)
+}
+
+/// When a file was saved. Nothing if it is not there.
+pub fn changed(place: &Path) -> Option<SystemTime> {
+    std::fs::metadata(place).and_then(|about| about.modified()).ok()
 }
 
 pub fn read(folder: &Path, path: &str) -> Result<(PathBuf, Vec<u8>), Refusal> {

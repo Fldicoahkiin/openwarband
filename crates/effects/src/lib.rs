@@ -26,7 +26,7 @@ pub use file::{Effect, Flow, Line, Mark, Needs, Particles, Shake, Sound, Take, W
 pub use image::{Picture, puffs};
 pub use mark::Lines;
 pub use show::{Batch, BatchKind, EffectId, Heard, MOST_EFFECTS, MOST_MARKS, Show, Start, VoiceId};
-pub use wse3_table::Problem;
+pub use wse3_table::{MOST_BYTES, Problem};
 
 use glam::{DVec3, Vec3};
 

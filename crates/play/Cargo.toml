@@ -16,4 +16,5 @@ serde = { version = "1", features = ["derive"] }
 # Recordings have to give back every bit of a number.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror.workspace = true
+wse3-effects = { path = "../effects" }
 wse3-luajit.workspace = true

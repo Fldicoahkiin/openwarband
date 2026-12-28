@@ -15,6 +15,8 @@ pub const MOST_LINES: usize = 64;
 pub const MOST_FILES: usize = 32;
 /// Letters of a name.
 const LONGEST: usize = 200;
+/// Words that whoever starts an effect needs for other things, or that a curve does.
+const TAKEN: [&str; 6] = ["by", "age", "at", "up", "way", "seed"];
 
 /// A value that whoever starts an effect gives it.
 #[derive(Clone, Debug, PartialEq)]
@@ -140,6 +142,62 @@ pub struct Sound {
 /// The four words that a line can begin with.
 const KINDS: [&str; 4] = ["mark", "particles", "shake", "sound"];
 
+/// The names in a line that begins with each of them.
+const NAMES: [&[&str]; 4] = [
+    &[
+        "mark",
+        "at",
+        "when",
+        "radius",
+        "opens",
+        "stays_within",
+        "fades",
+        "at_once",
+        "reach",
+        "rays",
+        "forks",
+        "arcs",
+        "rough",
+        "width",
+        "widens",
+        "colour",
+        "alpha",
+        "rim",
+        "rim_alpha",
+    ],
+    &[
+        "particles",
+        "at",
+        "when",
+        "count",
+        "rate",
+        "for",
+        "throw",
+        "uneven",
+        "rise",
+        "aside",
+        "starts",
+        "speed",
+        "drag",
+        "gravity",
+        "bounce",
+        "swirl",
+        "life",
+        "size",
+        "grows",
+        "colour",
+        "alpha",
+        "fading",
+        "bright",
+        "adds",
+        "soft",
+        "streaks",
+        "turning",
+    ],
+    &["shake", "at", "when", "falls", "reach"],
+    &["sound", "at", "when", "volume", "pitch", "loop", "near", "far"],
+];
+
 /// A square across the way of whoever looks at it.
 pub fn square() -> Shape {
     let corner = |x: f32, z: f32| ([x, 0.0, z], [x + 0.5, 0.5 - z]);
@@ -188,6 +246,15 @@ impl Effect {
         Ok(Self { name: name.into(), takes, lines })
     }
 
+    /// The number of a value by its name. The error is a sentence.
+    pub fn take(&self, name: &str) -> Result<usize, String> {
+        let found = self.takes.iter().position(|take| take.name == name);
+        found.ok_or_else(|| {
+            let known = meant(name, self.takes.iter().map(|take| take.name.as_str()));
+            format!("{} takes no value `{}`. {known}", self.name, short(name))
+        })
+    }
+
     /// The files that it needs, as they are written in it and with the line, for whoever finds out
     /// where they are.
     pub fn files(&mut self) -> impl Iterator<Item = (u32, Needs, &mut Arc<Path>)> {
@@ -221,7 +288,7 @@ fn takes(value: &Value) -> Answer<Vec<Take>> {
     named
         .iter()
         .map(|(name, value)| {
-            if name == "by" || name == "age" || name.len() > LONGEST {
+            if TAKEN.contains(&name.as_str()) || name.len() > LONGEST {
                 let what = format!("a value cannot be called `{}`", short(name));
                 return Err(Problem::new(value.line, what));
             }
@@ -268,6 +335,8 @@ fn line(value: &Value, takes: Takes) -> Answer<Line> {
         }
     };
     let fields = Fields::new(value, format!("a line with `{kind}`"), takes)?;
+    let names = KINDS.iter().position(|known| known == kind).map_or(&[][..], |n| NAMES[n]);
+    fields.check(names)?;
     let at = fields.number("at", 0.0..=60.0, 0.0)?;
     let when = fields.get("when").map_or(Ok(vec![]), |value| when(value, takes))?;
     let what = match kind.as_str() {

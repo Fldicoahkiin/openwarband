@@ -622,6 +622,62 @@ pub const FUNCTIONS: &[Function] = &[
         changes: true,
     },
     Function {
+        path: "plugin.effect",
+        takes: &[
+            field(
+                "path",
+                Kind::Text,
+                "A file of an effect in the folder of the plugin, such as `effects/landing`. `.lua` may be left out.",
+                "插件文件夹里的特效文件，例如 `effects/landing`，`.lua` 可以不写。",
+            ),
+            maybe(
+                "options",
+                Kind::Table,
+                "`at = { x, y, z }` is the place. Every value that the file takes can be given by its name, such as `drop = 40`; a value beyond its limits counts as the nearest that is allowed. `up` is where the ground faces, straight up if left out, and `way` where particles go that are thrown ahead. The same `seed` gives the same effect.",
+                "`at = { x, y, z }` 是位置。文件里登记的每个数值都可以按名称给出，例如 `drop = 40`，超出范围时按最近的允许值算。`up` 是地面朝哪边，不写时朝正上方；`way` 是向前抛的粒子往哪边去。`seed` 相同，特效就相同。",
+            ),
+        ],
+        gives: Gives::One(
+            Kind::Object("effect"),
+            text("Nothing without `options`.", "没有 `options` 时什么都不返回。"),
+        ),
+        text: text(
+            "Starts an effect: marks, particles, sounds and a shaking camera, as its file says. Without `options` it only gets the file ready, so that the first time takes no longer than the others. A file that is saved again counts from the next call on.",
+            "放一个特效：痕迹、粒子、声音和镜头震动，都写在它的文件里。不给 `options` 时只把文件准备好，第一次放就不会更慢。文件重新保存以后，下一次调用就用新的。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "effect:set",
+        takes: &[field("name", Kind::Text, "", ""), field("value", Kind::Number, "", "")],
+        gives: Gives::Nothing,
+        text: text(
+            "Changes a value of an effect while it runs. What lasts follows it: particles that keep coming, and sounds in a loop. Does nothing once the effect has ended, as do the next two.",
+            "改变正在放的特效的一个数值。持续的部分会跟着变：不断冒出的粒子和循环的声音。特效已经结束时什么都不做，下面两个也一样。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "effect:move",
+        takes: &PLACE,
+        gives: Gives::Nothing,
+        text: text(
+            "Moves it to a place. Particles that are in the air and marks stay where they are.",
+            "移到一个位置。已经飞出的粒子和地上的痕迹留在原处。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "effect:stop",
+        takes: &[],
+        gives: Gives::Nothing,
+        text: text(
+            "Stops it. Particles that are in the air fly on, and marks stay as long as the file says.",
+            "停下。已经飞出的粒子会飞完，痕迹按文件里写的时间留着。",
+        ),
+        changes: true,
+    },
+    Function {
         path: "plugin.data",
         takes: &[],
         gives: Gives::One(

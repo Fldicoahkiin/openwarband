@@ -2,10 +2,14 @@
 
 use crate::{
     Body, Bone, Drawing, Event, Figure, Playing, Scene, ShapeId, SoundEvent, SoundId, View,
-    VoiceId, Whence, camera::Camera, sound::Sounds,
+    VoiceId, Whence,
+    camera::Camera,
+    effects::{Effects, Ground, Voice},
+    sound::Sounds,
 };
 use glam::{Affine3A, DVec3, Vec3};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use wse3_effects::{EffectId, Eye, Start};
 
 /// One loading of a plugin. Everything it made goes when it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -56,6 +60,7 @@ pub struct World {
     drawings: BTreeMap<DrawingId, (Owner, Drawing)>,
     models: BTreeMap<ModelId, (Owner, Model)>,
     sounds: Sounds,
+    pub(crate) effects: Effects,
     camera: Camera,
     /// Whoever gave the camera its last view.
     director: Option<Owner>,
@@ -134,6 +139,9 @@ impl World {
         (self.step, self.phase) = (step, Phase::Step);
         self.call += 1;
         self.sounds.step();
+        let viewer = self.camera.in_step(step.saturating_sub(1)).place;
+        self.effects.show.step(&Ground(&self.scene), viewer);
+        self.play_effects();
         let body = self.bodies.values().find_map(|(_, body)| body.bones().first());
         let place = body.map(|bone| bone.place.as_dvec3());
         self.camera.step(step, events, place, &self.scene);
@@ -232,6 +240,80 @@ impl World {
         self.drawings.remove(&id).is_some()
     }
 
+    /// Starts an effect whose file has been read. `values` are those that it takes. The error is a
+    /// sentence.
+    pub(crate) fn start_effect(
+        &mut self,
+        owner: Owner,
+        path: &str,
+        at: DVec3,
+        [up, way]: [Vec3; 2],
+        values: &[(String, f32)],
+        seed: Option<f64>,
+    ) -> Result<EffectId, String> {
+        let effect = self.effects.known(owner, path).ok_or("the file of this effect is gone")?;
+        let mut takes: Vec<f32> = effect.takes.iter().map(|take| take.start).collect();
+        for (name, value) in values {
+            takes[effect.take(name)?] = *value;
+        }
+        let owner = u64::from(owner.0);
+        let start = Start { owner, at, up, way, takes, seed: 0 };
+        let in_frame = self.phase == Phase::Frame;
+        let id = self.effects.start(&self.scene, &effect, start, seed.map(f64::to_bits), in_frame);
+        self.play_effects();
+        Ok(id)
+    }
+
+    /// An effect that has ended takes no orders. That is no mistake: nobody can tell when it does.
+    pub(crate) fn set_effect(
+        &mut self,
+        id: EffectId,
+        name: &str,
+        value: f32,
+    ) -> Result<(), String> {
+        let Some(effect) = self.effects.show.effect(id) else { return Ok(()) };
+        let take = effect.take(name)?;
+        self.effects.show.set(id, take, value);
+        Ok(())
+    }
+
+    /// Gives the sounds of effects numbers, and lets them be heard like any others.
+    fn play_effects(&mut self) {
+        for voice in self.effects.heard() {
+            match voice {
+                Voice::Start(lasting, owner, file, seconds, playing) => {
+                    let number = VoiceId(self.id());
+                    let picked = (file.to_path_buf(), playing.pitch[0]);
+                    let started = self.sounds.start(number, owner, picked, seconds, &playing);
+                    // Beyond the most that may play, one more is not missed.
+                    if let (Ok(()), Some(voice)) = (started, lasting) {
+                        self.effects.name(voice, number);
+                    }
+                }
+                Voice::Change(voice, place, volume, pitch) => {
+                    let whence = Some(Whence::At(place));
+                    self.sounds.change(voice, whence, Some(volume), Some(pitch));
+                }
+                Voice::Stop(voice, seconds) => self.sounds.stop(voice, seconds),
+            }
+        }
+    }
+
+    /// Triangles of effects in this picture, for somebody who looks from here.
+    pub fn effects(&self, eye: &Eye) -> Vec<wse3_effects::Batch> {
+        self.effects.show.draw(self.part as f32, eye)
+    }
+
+    /// Where the picture is taken from: the view, moved by what shakes it.
+    pub fn shaken_view(&self) -> View {
+        let mut view = self.view();
+        let moved = self.effects.show.shake(self.part as f32, view.place).as_dvec3();
+        let (sin, cos) = view.yaw.sin_cos();
+        let (right, forward) = (DVec3::new(cos, sin, 0.0), view.forward());
+        view.place += right * moved.x + right.cross(forward) * moved.y + forward * moved.z;
+        view
+    }
+
     /// What has happened to sounds since the last call, in order.
     pub fn take_sounds(&mut self) -> Vec<SoundEvent> {
         self.sounds.take()
@@ -303,6 +385,7 @@ impl World {
         self.drawings.retain(|_, (o, _)| *o != owner);
         self.models.retain(|_, (o, _)| *o != owner);
         self.sounds.drop_owner(owner);
+        self.effects.drop_owner(owner);
         for (id, _) in self.shapes.extract_if(.., |_, o| *o == owner) {
             self.scene.remove_shape(id);
         }
