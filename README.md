@@ -1,8 +1,8 @@
-# WSE3
+# WSE3: an open engine for Mount & Blade: Warband
 
 **English** · [简体中文](README.zh-CN.md)
 
-An open engine for modules of Mount & Blade: Warband, written from scratch in Rust. It runs the game from your own copy, draws it with the graphics of today, and gives people and AI the same functions to make, play and test modules: any model, any skeleton, any effect, seen the moment a file is saved.
+WSE3 is written from scratch in Rust. It runs the game from your own copy, draws it with the graphics of today, and gives people and AI the same functions to make, play and test modules: any model, any skeleton, any effect, seen the moment a file is saved.
 
 The pages describe WSE3 as it is going to be. What is still being built carries the mark `[ ]`, and everything else works.
 
