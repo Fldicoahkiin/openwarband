@@ -84,6 +84,17 @@ impl Heights {
         Self { cell, columns, rows, heights: vec![height; columns * rows], folds }
     }
 
+    /// The same ground with every corner higher by so many metres.
+    pub fn raised(&self, by: impl IntoIterator<Item = f32>) -> Self {
+        let heights = self.heights.iter().zip(by).map(|(height, by)| height + by).collect();
+        Self { heights, folds: self.folds.clone(), ..*self }
+    }
+
+    /// Whether a place lies on it.
+    pub fn has(&self, place: Vec2) -> bool {
+        place.cmpge(Vec2::ZERO).all() && place.cmple(self.size()).all()
+    }
+
     /// Metres along X and Y.
     pub fn size(&self) -> Vec2 {
         Vec2::new((self.columns - 1) as f32, (self.rows - 1) as f32) * self.cell
