@@ -198,7 +198,7 @@ pub(crate) fn scenes(text: &str) -> Result<Vec<Scene>> {
     let mut words = Words::new(text);
     let count = heading(&mut words, "scenesfile")?;
     let scene = |words: &mut Words| {
-        let name = words.text()?.to_owned();
+        let name = words.file_name()?.to_owned();
         words.skip(1)?;
         let flags = words.number()?;
         let mesh = some(words.text()?);
@@ -298,6 +298,28 @@ pub(crate) fn skies(text: &str) -> Result<Vec<Sky>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A table with two scenes, each on two lines, of which the second has this name.
+    fn second_scene(name: &str) -> Result<String> {
+        let rest = "x 256 none none 0 0 100 100 -100 0x0\n  0 0 none";
+        let table = format!("scenesfile version 1\n 2\nscn_first {rest}\n{name} {rest}\n");
+        Ok(scenes(&table)?.remove(1).name)
+    }
+
+    #[test]
+    fn scenes_keep_their_names() {
+        assert_eq!(second_scene("scn_town_1-2.b").unwrap(), "scn_town_1-2.b");
+    }
+
+    #[test]
+    fn a_scene_whose_name_leads_to_another_folder_is_an_error_with_its_line() {
+        let names = ["..\\..\\x", "../x", "/x", "C:x", "a\0b", ".", ".."];
+        let told = names.map(|name| {
+            let error = second_scene(name).unwrap_err().to_string();
+            error.starts_with("line 5: ") && error.ends_with("cannot be the name of a file")
+        });
+        assert_eq!(told, [true; 7]);
+    }
 
     #[test]
     fn the_region_is_a_digit_of_the_terrain_code() {

@@ -7,15 +7,31 @@
 use crate::{Error, Result, format};
 use std::str::{FromStr, SplitWhitespace};
 
-pub(crate) struct Words<'a>(SplitWhitespace<'a>);
+pub(crate) struct Words<'a> {
+    table: &'a str,
+    rest: SplitWhitespace<'a>,
+}
 
 impl<'a> Words<'a> {
-    pub fn new(text: &'a str) -> Self {
-        Self(text.split_whitespace())
+    pub fn new(table: &'a str) -> Self {
+        Self { table, rest: table.split_whitespace() }
     }
 
     pub fn text(&mut self) -> Result<&'a str> {
-        self.0.next().map_or_else(|| format("table ends early"), Ok)
+        self.rest.next().map_or_else(|| format("table ends early"), Ok)
+    }
+
+    /// A name that files are called by. Tables come with modules that anyone can make, so a name must
+    /// not lead out of the folder that it is looked for or written in.
+    pub fn file_name(&mut self) -> Result<&'a str> {
+        let word = self.text()?;
+        if matches!(word, "." | "..") || word.contains(['/', '\\', ':', '\0']) {
+            // The word is a part of the table.
+            let place = word.as_ptr().addr() - self.table.as_ptr().addr();
+            let line = self.table[..place].matches('\n').count() + 1;
+            return format(format!("line {line}: {word:?} cannot be the name of a file"));
+        }
+        Ok(word)
     }
 
     pub fn number<T: FromStr>(&mut self) -> Result<T> {
