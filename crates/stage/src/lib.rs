@@ -9,4 +9,5 @@ pub mod place;
 pub mod resources;
 pub mod scene;
 mod sky;
+pub mod solid;
 pub mod stage;

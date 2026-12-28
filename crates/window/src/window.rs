@@ -3,6 +3,7 @@
 
 use crate::{
     keys,
+    place::Visit,
     session::{Session, Setup},
 };
 use anyhow::{Result, anyhow};
@@ -281,7 +282,8 @@ fn play(
     window: &Window,
 ) -> Result<()> {
     let mut size = setup.size;
-    let mut session = Session::new(setup)?;
+    let game = setup.visit.as_ref().map(Visit::library).transpose()?;
+    let mut session = Session::new(setup, game.as_ref())?;
     // SAFETY: `handles` keeps the window, and goes after the session.
     unsafe { session.drawer.open(&handles, rate.is_none())? };
     // The first picture takes the driver a while. Time begins after it.

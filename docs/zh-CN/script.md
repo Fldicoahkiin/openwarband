@@ -48,7 +48,7 @@ plugin.on_step(function(step)
 end)
 ```
 
-它站在前方五米的地面上，大约六秒转一圈。[`examples/plugins/blockman`](../../examples/plugins/blockman/main.lua) 是一个能走能跳的方块人，100 行。
+它站在前方五米的地面上，大约六秒转一圈。[`examples/plugins/blockman`](../../examples/plugins/blockman/main.lua) 是一个能走能跳的方块人，不到 100 行。
 
 <a id="folder"></a>
 ## 文件夹和清单
@@ -213,6 +213,7 @@ qx, qy, qz, qw = qx / length, qy / length, qz / length, qw / length
 
 ```lua
 local scene = plugin.scene
+scene.walk(x, y, z, radius, height, dx, dy, dz)   --> { x, y, z, ground, wall, nx, ny, nz }
 scene.ground(x, y, z, reach)                      --> { z, nx, ny, nz, material } 或 nil
 scene.sweep(x, y, z, radius, height, dx, dy, dz)  --> { share, x, y, z, nx, ny, nz, material, inside } 或 nil
 scene.ray(x, y, z, dx, dy, dz, reach)             --> { distance, x, y, z, nx, ny, nz, material } 或 nil
@@ -221,6 +222,7 @@ local shape = scene.add_shape(corners, material)  -- 九个数一个三角形
 shape:remove()
 ```
 
+- **`walk`** 给用两只脚走路的东西用：沿着墙滑，上下 45 厘米以内的台阶和 57 度以内的斜坡，一直贴着地面，头顶不够高的地方过不去。`dz` 大于 0 是起跳，否则是脚下没有地面时往下落多少。
 - **`ground`** 从 `z` 往下找。比 `z` 高不到一毫米的表面也算。
 - **`sweep`** 移动一个竖直的胶囊。`x y z` 是它的最低点，`height` 是总高。总高等于或小于两倍半径时就是一个球。`share` 是走得通的比例，`x y z` 是碰到的位置。
 - **一开始就贴着表面**：沿着表面走，或者离开它，都走得通。往里走时 `share` 是 0。
@@ -230,7 +232,9 @@ shape:remove()
 - **`entry`** 是游戏场景里的入口点，人从那里开始。有些点悬在地面上方，最多 0.7 米，所以要再用 `ground` 找地面。
 - 停下以前最多会陷进表面 0.1 毫米。不留这一点余地，地面自己的接缝会把它绊住。
 
-要沿墙滑动：先走 `share` 那一段，把剩下的路里朝着墙的部分去掉，再问一次。在墙角里要做两次。
+`material`，以及 `walk` 给出的 `ground` 和 `wall`，是脚本给形状起的名字。在游戏场景里，它是刷在那里的地面种类，或者物件、植物、房间的名字，例如 `spr_village_house_a`。`edge` 是玩家能走的范围的边界。
+
+用 `sweep` 时，要沿墙滑动：先走 `share` 那一段，把剩下的路里朝着墙的部分去掉，再问一次。在墙角里要做两次。
 
 <a id="camera"></a>
 ## 镜头
@@ -394,7 +398,7 @@ wse3-window plugins/pillar             # 只运行其中一个
 wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 ```
 
-点一下窗口，鼠标归游戏；按 Esc 还回来；再按一次关窗。没有插件带来地面时，会有一个带台阶、斜坡和墙的院子。`--scene` 改为搭出游戏文件里的一个场景，只用纯色，显示的就是挡路的东西。`--grounds` 是什么，见[游戏里的场景](places.md#地面)。
+点一下窗口，鼠标归游戏；按 Esc 还回来；再按一次关窗。没有插件带来地面时，会有一个带台阶、斜坡和墙的院子。`--scene` 改为搭出游戏文件里的一个场景，样子和游戏里一样，镜头从第一个入口点开始。`--grounds` 是什么，见[游戏里的场景](places.md#地面)。
 
 | | |
 |---|---|
@@ -403,8 +407,12 @@ wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 | `--rate 15` | 每秒多少帧。不写时每帧等屏幕刷新 |
 | `--headless 10 --at 1.5,4 --out 文件夹` | 不开窗口，尽快跑完十秒，并在两个时刻各出一张图 |
 | `--close-after 8` | 八秒后关窗，并写出每帧用了多久 |
+| `--hour 22`、`--grass 0.5`、`--module Native` | 场景用的：几点钟，长多少草，是哪个模组的 |
+| `--solid` | 不画场景，只用纯色画出[什么挡路](places.md#什么挡路) |
+| `--eye 164.7,244.8,11.8 --toward 0.88,0.47,0 --fov 60` | 不管插件怎么说，画面都从这里看 |
+| `--picture village.png` | 不开窗口，画一张图。同一个镜头下，和 `wse3 place` 画的一个像素也不差 |
 | `--validate` | 让显卡驱动检查每一次调用 |
-| `--api d3d11`、`--size 1920x1080`、`--language zh`、`--settings 文件`、`--module Native` | |
+| `--api d3d11`、`--size 1920x1080`、`--language zh`、`--settings 文件` | |
 
 录下来的是文字，也可以手写。每个事件写明是第几步，从 1 数起，以及从这一步的开头算起多少秒：
 
@@ -449,7 +457,6 @@ mlua、luajit-src、LuaJIT、winit 和 gilrs 可以用在任何程序里，许�
 <a id="limits"></a>
 ## 还没有的
 
-- 游戏场景里挡路的是看得见的模型：房间、物件、空气墙和地面。游戏另有一套更简单的碰撞体，现在还没有读。植物不挡路，因为模型里连着叶子。
 - 声音、粒子、敌人和菜单。
 - 手柄已经接上，还没有用真的试过。
 - WebAssembly 插件和动态库插件。

@@ -41,17 +41,22 @@ fn picture(folder: &Path, name: &str, main: &str) -> Vec<u8> {
     std::fs::create_dir_all(&plugin).unwrap();
     std::fs::copy(mod_folder().join("character/hero.glb"), plugin.join("hero.glb")).unwrap();
     std::fs::write(plugin.join("main.lua"), main).unwrap();
-    let mut session = Session::new(Setup {
-        plugins: vec![folder.to_owned()],
-        only: vec![name.to_owned()],
-        language: Default::default(),
-        settings: None,
-        place: None,
-        replay: None,
-        record: None,
-        device: DeviceOptions::default(),
-        size: [480, 640],
-    })
+    let mut session = Session::new(
+        Setup {
+            plugins: vec![folder.to_owned()],
+            only: vec![name.to_owned()],
+            language: Default::default(),
+            settings: None,
+            visit: None,
+            solid: false,
+            still: None,
+            replay: None,
+            record: None,
+            device: DeviceOptions::default(),
+            size: [480, 640],
+        },
+        None,
+    )
     .unwrap();
     for _ in 0..12 {
         let due = session.play.frame(Ticks::STEP);

@@ -13,6 +13,7 @@ gets meshes, textures, lights and draws, and never learns that there is a game.
 - [Draw a place](#draw-a-place)
 - [What the files hold](#what-the-files-hold)
 - [Ground](#ground)
+- [What stops people](#what-stops-people)
 - [Grass](#grass)
 - [Levels of detail](#levels-of-detail)
 - [Light](#light)
@@ -54,13 +55,13 @@ fields of `effects` or `place`.
 |---|---|
 | `scenes.txt` | Name, whether it is a room, mesh of the room, code of the ground, height of the water, mesh of the hills around it |
 | `SceneObj/*.sco`, versions 1 to 4 | Objects with place, axes, scale and variation; what was painted on the ground. The mesh for soldiers' paths is skipped |
-| `scene_props.txt` | Mesh, flags, start-up script |
+| `scene_props.txt` | Mesh, collision body, flags, start-up script |
 | `flora_kinds.txt` | Meshes of each plant, where it grows, how densely |
 | `ground_specs.txt` | Material of each kind of ground, the bare ground under it, metres that a texture covers |
 | `skyboxes.txt` | Sky mesh, direction and colour of the sun, ambient light, fog |
 
 - **Names count, not numbers.** Files keep both, and tables have changed since the scenes were saved.
-- Props marked `sokf_invisible` are barriers for the editor. They are counted and not drawn.
+- Props marked `sokf_invisible` are barriers for the editor. They are counted and not drawn, and still [stop people](#what-stops-people).
 - Negative scales mirror a prop. It then uses a mesh with turned triangles, so that culling still
   removes the back.
 - Lights belong to props whose start-up script adds them. The scripts are run for that purpose with
@@ -96,6 +97,27 @@ The look comes partly from files:
 The ground is split into pieces of 24 squares, and squares with the same kinds share a mesh. A
 material shows one surface and up to three over it, with their shares in a mask. Where a square has
 more kinds, those that are seen least are left out.
+
+<a id="what-stops-people"></a>
+## What stops people
+
+The game has two shapes for most things: the mesh that is seen, and a simpler one that people and arrows meet. The second is called a collision body, and the tables say which one belongs to what. `solid::Solid` puts them together for a place:
+
+| | Body | Where it is named |
+|---|---|---|
+| The room | One for each of the 214 rooms of Native | `scenes.txt` |
+| Props | 717 of 1,046 kinds have one | `scene_props.txt` |
+| Plants | Every tree, and rocks and larger bushes: 114 of 204 variations | `flora_kinds.txt` |
+| Ground | The ground itself | `--grounds` |
+
+- **No body, no obstacle.** What has none in the table is carpets, food, flags, smoke, houses in the distance, and grass. The visible mesh is never used instead.
+- **Barriers** that only the editor shows have bodies and stop people. The four `spr_ai_limiter` do not: they are for soldiers whom the game leads.
+- **The edge.** The player is stopped 24 metres before the edge of a generated ground. `get_scene_boundaries` answers that in the running game for each of the 333 grounds that were measured, whatever `scenes.txt` says. In rooms the limits of `scenes.txt` hold.
+- **Stairs are slopes.** The bodies of stairs have no steps: most rise by 30 to 45 degrees, some by 55.
+- Balls and capsules in bodies become triangles with twelve sides, which are off by 1.7 % of the radius: five millimetres for a tree trunk 60 cm thick.
+- Faces, balls and capsules carry two numbers each that nobody has explained. They are the same on everything that Native uses, or are only set on furniture, so nothing here depends on them.
+
+A person here is 1.8 m high and 60 cm wide, and gets over 45 cm and up slopes of 57 degrees. The size and these limits are **our own**: they let people up every stair of the five places that were compared. How steep a slope the original lets people climb has not been measured.
 
 <a id="grass"></a>
 ## Grass

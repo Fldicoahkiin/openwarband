@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow = "1"
-clap = { version = "4.5", features = ["derive"] }
+clap = { version = "4.5", features = ["derive", "env"] }
 gilrs = "0.11"
 glam.workspace = true
 png = "0.18"
@@ -20,6 +20,7 @@ wse3-assets.workspace = true
 wse3-model = { path = "../model" }
 wse3-play.workspace = true
 wse3-render.workspace = true
+wse3-stage.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = ["Win32_System_Threading"] }

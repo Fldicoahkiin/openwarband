@@ -5,7 +5,7 @@ use crate::{
     yard::Yard,
 };
 use anyhow::Result;
-use glam::{Affine3A, Vec3};
+use glam::Affine3A;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -17,9 +17,14 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use wse3_play::{Batch, Blend, BodyId, Figure, Point, World};
 use wse3_render::{
     Affine, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
-    LightKind, Material, MaterialId, MeshData, MeshId, Output, PixelFormat, Previous, Renderer,
-    ScreenId, Shadows, Stroke, StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId,
-    TextureId, TextureSource, TextureUse, TransparentOrder, Vertex,
+    LightKind, Material, MaterialId, MeshData, MeshId, PixelFormat, Previous, Renderer, ScreenId,
+    Shadows, Stroke, StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId,
+    TextureSource, TextureUse, TransparentOrder, Vertex,
+};
+use wse3_stage::{
+    place::Placed,
+    scene::{Scene, View},
+    stage::{Moment, Stage},
 };
 
 /// A surface on the graphics card.
@@ -39,12 +44,17 @@ struct Seen {
     count: usize,
 }
 
-pub struct Drawer {
+pub struct Drawer<'a> {
     renderer: Renderer,
     target: TargetId,
     size: [u32; 2],
     screen: Option<ScreenId>,
-    library: Library,
+    pub library: Library,
+    /// The place of the game that is there.
+    stage: Option<Stage<'a>>,
+    still: Option<View>,
+    /// The moment that the last picture showed.
+    shown: Option<f32>,
     files: HashMap<PathBuf, (Rc<Loaded>, Pieces)>,
     /// Figures that a script described. The key is the address of what is kept beside it.
     figures: HashMap<usize, (Arc<Figure>, Pieces)>,
@@ -100,8 +110,8 @@ fn strokes(world: &World) -> Vec<(StrokeKind, Vec<StrokeCorner>)> {
     batches.map(stroke).collect()
 }
 
-impl Drawer {
-    pub fn new(options: &DeviceOptions, size: [u32; 2], library: Library) -> Result<Self> {
+impl<'a> Drawer<'a> {
+    pub fn new(options: &DeviceOptions, size: [u32; 2], still: Option<View>) -> Result<Self> {
         let mut renderer = Renderer::new(options)?;
         let target = Self::target(&mut renderer, size)?;
         Ok(Self {
@@ -109,7 +119,10 @@ impl Drawer {
             target,
             size,
             screen: None,
-            library,
+            library: Library::default(),
+            stage: None,
+            still,
+            shown: None,
             files: HashMap::new(),
             figures: HashMap::new(),
             yard: None,
@@ -118,6 +131,29 @@ impl Drawer {
             joints: vec![],
             index: 0,
         })
+    }
+
+    /// Puts up a place of the game, in its own light.
+    pub fn enter(&mut self, game: &'a wse3_assets::Library, scene: &Scene) -> Result<()> {
+        self.leave()?;
+        let stage = Stage::new(&mut self.renderer, game, scene)?;
+        let missing = &stage.content().catalog.missing;
+        if !missing.is_empty() {
+            println!("not in the game: {missing:?}");
+        }
+        println!("{:?}", stage.load_report());
+        self.stage = Some(stage);
+        Ok(())
+    }
+
+    pub fn leave(&mut self) -> Result<()> {
+        self.index = 0;
+        self.stage.take().map_or(Ok(()), |stage| stage.destroy(&mut self.renderer))
+    }
+
+    /// What is in the place of the game.
+    pub fn placed(&self) -> Option<&Placed> {
+        self.stage.as_ref()?.content().place.as_ref()
     }
 
     fn target(renderer: &mut Renderer, size: [u32; 2]) -> Result<TargetId> {
@@ -254,6 +290,25 @@ impl Drawer {
 
     /// Draws the moment that lies `part` of the way from the step before `step` to `step`.
     pub fn draw(&mut self, world: &World, step: u64, part: f64) -> Result<()> {
+        let time = step as f32 / 60.0;
+        let before = self.shown.filter(|_| self.index > 0);
+        let view = world.view();
+        let camera = match (&self.still, &self.stage) {
+            (Some(view), _) => view.seen_at(self.size),
+            (None, stage) => {
+                let (eye, forward) = (view.place.as_vec3(), view.forward().as_vec3());
+                let aspect = self.size[0] as f32 / self.size[1] as f32;
+                let depth = stage.as_ref().map(|stage| &stage.scene.camera);
+                let (near, far) = depth.map_or((0.08, 900.0), |view| (view.near, view.far));
+                Camera::look_at(eye, eye + forward, view.fov as f32, aspect, near, far)
+            }
+        };
+        let mut moment = match &self.stage {
+            Some(stage) => stage.moment(&camera, time, before),
+            None => Moment::default(),
+        };
+        // The people of the place have the first joints.
+        let taken = moment.joints.len() as u32;
         let mut list = List::default();
         if let Some(yard) = self.yard.clone() {
             list.add(0, &yard, Affine::IDENTITY, JointRange::default());
@@ -273,9 +328,9 @@ impl Drawer {
             list.joints.extend(moved.iter().map(|m| Affine::from(*m)));
             for (i, piece) in pieces.iter().enumerate() {
                 let range = match &piece.tied {
-                    None => JointRange { first: first as u32, count: moved.len() as u32 },
+                    None => JointRange { first: taken + first as u32, count: moved.len() as u32 },
                     Some(ties) => {
-                        let first = list.joints.len() as u32;
+                        let first = taken + list.joints.len() as u32;
                         list.joints
                             .extend(ties.iter().map(|(b, tie)| Affine::from(moved[*b] * *tie)));
                         JointRange { first, count: ties.len() as u32 }
@@ -300,47 +355,20 @@ impl Drawer {
         let strokes: Vec<_> =
             strokes.iter().map(|(kind, corners)| Stroke { kind: *kind, corners }).collect();
 
-        let before: Vec<Affine> = list
-            .names
-            .iter()
-            .zip(&list.draws)
-            .map(|(name, draw)| self.transforms.get(name).copied().unwrap_or(draw.transform))
-            .collect();
-        let view = world.view();
-        let (eye, forward) = (view.place.as_vec3(), view.forward().as_vec3());
-        let aspect = self.size[0] as f32 / self.size[1] as f32;
-        let camera = Camera::look_at(eye, eye + forward, view.fov as f32, aspect, 0.08, 900.0);
-        let sun = Vec3::new(0.55, -0.45, 0.72).normalize();
-        let lights = [Light {
-            kind: LightKind::Directional,
-            place: sun.into(),
-            color: [4.6, 4.1, 3.4],
-            range: 0.0,
-            casts_shadow: true,
-        }];
-        let sky = [0.42, 0.52, 0.68];
-        let frame = Frame {
-            lights: &lights,
-            sky: [0.62, 0.72, 0.92],
-            ground: [0.26, 0.23, 0.2],
-            fog: Fog { color: sky, density: 0.0028 },
-            background: [sky[0], sky[1], sky[2], 1.0],
-            time: step as f32 / 60.0,
-            index: self.index,
-            effects: Effects {
-                shadows: Some(Shadows { distance: 70.0, ..Shadows::default() }),
-                ..Effects::default()
-            },
-            output: Output::default(),
-            joints: &list.joints,
-            draws: &list.draws,
-            order: TransparentOrder::AsGiven,
-            previous: (self.index > 0)
-                .then_some(Previous { transforms: &before, joints: &list.before }),
-            ..Frame::new(camera)
+        let earlier = list.names.iter().zip(&list.draws);
+        let earlier = earlier
+            .map(|(name, draw)| self.transforms.get(name).copied().unwrap_or(draw.transform));
+        moment.transforms_before.extend(earlier);
+        moment.joints_before.extend(&list.before);
+        moment.draws.extend(&list.draws);
+        moment.joints.extend(&list.joints);
+        let frame = match &self.stage {
+            Some(stage) => stage.frame(camera, &moment, self.index, time, before),
+            None => plain_frame(camera, &moment, self.index, time, before),
         };
         self.renderer.render_with_strokes(self.target, &frame, &strokes)?;
         self.index += 1;
+        self.shown = Some(time);
         self.seen = seen;
         self.transforms =
             list.names.iter().copied().zip(list.draws.iter().map(|d| d.transform)).collect();
@@ -406,6 +434,44 @@ impl Drawer {
 
     pub fn size(&self) -> [u32; 2] {
         self.size
+    }
+}
+
+/// The light where there is no place of the game: a clear day.
+fn plain_frame(
+    camera: Camera,
+    moment: &Moment,
+    index: u32,
+    time: f32,
+    before: Option<f32>,
+) -> Frame<'_> {
+    const SUN: [Light; 1] = [Light {
+        kind: LightKind::Directional,
+        place: [0.5436758, -0.4448256, 0.711721],
+        color: [4.6, 4.1, 3.4],
+        range: 0.0,
+        casts_shadow: true,
+    }];
+    let sky = [0.42, 0.52, 0.68];
+    let previous =
+        Previous { transforms: &moment.transforms_before, joints: &moment.joints_before };
+    Frame {
+        lights: &SUN,
+        sky: [0.62, 0.72, 0.92],
+        ground: [0.26, 0.23, 0.2],
+        fog: Fog { color: sky, density: 0.0028 },
+        background: [sky[0], sky[1], sky[2], 1.0],
+        time,
+        index,
+        effects: Effects {
+            shadows: Some(Shadows { distance: 70.0, ..Shadows::default() }),
+            ..Effects::default()
+        },
+        joints: &moment.joints,
+        draws: &moment.draws,
+        order: TransparentOrder::AsGiven,
+        previous: before.map(|_| previous),
+        ..Frame::new(camera)
     }
 }
 

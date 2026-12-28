@@ -48,7 +48,7 @@ plugin.on_step(function(step)
 end)
 ```
 
-It stands on the ground five metres ahead and turns once in about six seconds. [`examples/plugins/blockman`](../examples/plugins/blockman/main.lua) is a man of blocks who walks and jumps, in 100 lines.
+It stands on the ground five metres ahead and turns once in about six seconds. [`examples/plugins/blockman`](../examples/plugins/blockman/main.lua) is a man of blocks who walks and jumps, in less than 100 lines.
 
 <a id="folder"></a>
 ## Folder and manifest
@@ -214,6 +214,7 @@ The engine uses numbers of 32 bits here.
 
 ```lua
 local scene = plugin.scene
+scene.walk(x, y, z, radius, height, dx, dy, dz)   --> { x, y, z, ground, wall, nx, ny, nz }
 scene.ground(x, y, z, reach)                      --> { z, nx, ny, nz, material } or nil
 scene.sweep(x, y, z, radius, height, dx, dy, dz)  --> { share, x, y, z, nx, ny, nz, material, inside } or nil
 scene.ray(x, y, z, dx, dy, dz, reach)             --> { distance, x, y, z, nx, ny, nz, material } or nil
@@ -222,6 +223,7 @@ local shape = scene.add_shape(corners, material)  -- nine numbers for a triangle
 shape:remove()
 ```
 
+- **`walk`** is for whoever goes on two feet: it slides along walls, takes steps of up to 45 cm and slopes of up to 57 degrees up and down, stays on the ground, and goes nowhere where its head has no room. `dz` above 0 is a jump; otherwise it says how far to fall where there is no ground.
 - **`ground`** looks down from `z`. A surface up to a millimetre above it still counts.
 - **`sweep`** moves an upright capsule. `x y z` is its lowest point and `height` its whole height. If the height is twice the radius, or less, it is a ball. `share` is the part of the way that is free, and `x y z` the place that is touched.
 - **Touching from the start**: going along the surface, or away from it, is free. Going into it gives a `share` of 0.
@@ -231,7 +233,9 @@ shape:remove()
 - **`entry`** is where a scene of the game says that people start. Some of these points hang up to 0.7 m above the floor, so look for it with `ground`.
 - It may sink a tenth of a millimetre into a surface before it is stopped. The seams of a floor would catch it otherwise.
 
-To slide along a wall, go `share` of the way, take from the rest what points into the normal, and ask again. In a corner that is needed twice.
+`material`, and what `walk` calls `ground` and `wall`, is the name that a script gave to its shape. In a scene of the game it is the kind of ground that is painted there, or the name of the prop, plant or room, such as `spr_village_house_a`. `edge` is where the player's way ends.
+
+With `sweep`, to slide along a wall, go `share` of the way, take from the rest what points into the normal, and ask again. In a corner that is needed twice.
 
 <a id="camera"></a>
 ## Camera
@@ -393,7 +397,7 @@ wse3-window plugins/pillar             # one of them
 wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 ```
 
-A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. If no plugin brings ground, there is a yard with stairs, a ramp and walls. `--scene` puts up a scene from the files of the game instead, in plain colours: it shows what stands in the way. [Places of the game](places.md#ground) says what `--grounds` is.
+A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. If no plugin brings ground, there is a yard with stairs, a ramp and walls. `--scene` puts up a scene from the files of the game instead, as the game shows it, and the camera starts at the first entry point. [Places of the game](places.md#ground) says what `--grounds` is.
 
 | | |
 |---|---|
@@ -402,8 +406,12 @@ A click gives the mouse to the game, Escape gives it back, and Escape once more 
 | `--rate 15` | Pictures a second. Without it, each one waits for the screen |
 | `--headless 10 --at 1.5,4 --out folder` | Ten seconds without a window, as fast as it can, with pictures of two moments |
 | `--close-after 8` | Closes the window after eight seconds and prints how long the pictures took |
+| `--hour 22`, `--grass 0.5`, `--module Native` | For the scene: the hour of the day, how much grass grows, and the module that it is from |
+| `--solid` | Shows [what stops people](places.md#what-stops-people) in the scene instead of the scene, in plain colours |
+| `--eye 164.7,244.8,11.8 --toward 0.88,0.47,0 --fov 60` | Takes the pictures from there, whatever plugins say |
+| `--picture village.png` | Draws one picture without a window. From the same eye it is the one that `wse3 place` draws, to the last pixel |
 | `--validate` | The graphics driver checks every call |
-| `--api d3d11`, `--size 1920x1080`, `--language zh`, `--settings file`, `--module Native` | |
+| `--api d3d11`, `--size 1920x1080`, `--language zh`, `--settings file` | |
 
 A recording is text and can be written by hand. An event names its step, counted from 1, and the seconds since that step began:
 
@@ -448,7 +456,6 @@ mlua, luajit-src, LuaJIT, winit and gilrs may be used in any program; their lice
 <a id="limits"></a>
 ## What is missing
 
-- What stops people in a scene of the game is what they see: the meshes of the room, of props and of barriers, and the ground. The game has simpler bodies for that, which are not read yet. Plants stop nobody, because their meshes include the leaves.
 - Sound, particles, enemies and menus.
 - Gamepads are connected but have not been tried with a real one.
 - Plugins in WebAssembly and as libraries.

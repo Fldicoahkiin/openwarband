@@ -309,7 +309,7 @@ wide as they do there.
 
 Of 114 materials with such a texture, none is more than 1.1 % off in energy.
 
-Three rules belong to the game and live in the `wse3` crate:
+Three rules belong to the game and live in `wse3-stage`:
 
 - A material without the texture gets the 0.04 of ordinary surfaces, as the game shows no highlight.
 - Steel in the game's textures often comes out brighter than any metal. Reflectance is limited to 0.6,
@@ -323,7 +323,7 @@ A `SkyMap` is a panorama with rows of equal height: the middle of the image is t
 half towards +X, the top row straight up. It adds diffuse light and, with highlights on, reflections.
 
 The game's own skies cover the upper half only and run the other way around, with rows that are
-stretched towards the horizon. The `wse3` crate unfolds them by the texture coordinates of the sky
+stretched towards the horizon. `wse3-stage` unfolds them by the texture coordinates of the sky
 mesh, and can put their pairs of images together to a high range.
 
 <a id="effects"></a>

@@ -5,8 +5,9 @@ use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
 use wse3_play::{Language, Recording, Ticks};
 use wse3_render::{Api, DeviceOptions};
+use wse3_stage::scene::{Place, View};
 use wse3_window::{
-    place::Wanted,
+    place::Visit,
     session::{Session, Setup},
     window,
 };
@@ -31,7 +32,7 @@ enum Speech {
 #[command(name = "wse3-window", version)]
 struct Arguments {
     /// A folder that holds plugins, each in a folder of its own, or the folder of one plugin.
-    #[arg(required = true)]
+    #[arg(required_unless_present = "scene")]
     plugins: Vec<PathBuf>,
     #[arg(long, default_value = "vulkan")]
     api: Graphics,
@@ -45,17 +46,38 @@ struct Arguments {
     /// A file that keeps the settings of the plugins.
     #[arg(long)]
     settings: Option<PathBuf>,
-    /// Puts up the shapes of a scene of the game, such as `scn_village_1`, in plain colours.
+    /// Puts up a scene of the game, such as `scn_village_1`.
     #[arg(long, requires = "game")]
     scene: Option<String>,
-    /// The folder of the game, with `CommonRes` and `Modules`.
-    #[arg(long)]
+    /// The folder of the game, with `CommonRes`, `Textures` and `Modules`.
+    #[arg(long, env = "WSE3_GAME")]
     game: Option<PathBuf>,
     #[arg(long, default_value = "Native")]
     module: String,
     /// A folder with the heights of the grounds, see `docs/places.md`. They are flat without it.
-    #[arg(long)]
+    #[arg(long, env = "WSE3_GROUNDS")]
     grounds: Option<PathBuf>,
+    /// The hour of the day in the scene.
+    #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u32).range(0..24))]
+    hour: u32,
+    /// How much grass grows in the scene, compared with the game.
+    #[arg(long, default_value_t = 1.0)]
+    grass: f32,
+    /// Shows what stops people in the scene instead of the scene itself, in plain colours.
+    #[arg(long, requires = "scene")]
+    solid: bool,
+    /// Takes the pictures from this place, X,Y,Z, instead of from where the plugins want to.
+    #[arg(long, value_parser = triple, requires = "toward", allow_hyphen_values = true)]
+    eye: Option<[f32; 3]>,
+    /// Direction from the eye, X,Y,Z.
+    #[arg(long, value_parser = triple, requires = "eye", allow_hyphen_values = true)]
+    toward: Option<[f32; 3]>,
+    /// Vertical field of view from the eye, in degrees.
+    #[arg(long, default_value_t = 60.0)]
+    fov: f32,
+    /// Draws 16 pictures of the start without a window and keeps the last one as this file.
+    #[arg(long, value_name = "FILE", conflicts_with = "headless")]
+    picture: Option<PathBuf>,
     /// Plays a recording instead of listening to the keyboard.
     #[arg(long)]
     replay: Option<PathBuf>,
@@ -78,6 +100,12 @@ struct Arguments {
     /// Where the pictures go.
     #[arg(long, default_value = ".")]
     out: PathBuf,
+}
+
+fn triple(text: &str) -> Result<[f32; 3], String> {
+    let numbers: Option<Vec<f32>> = text.split(',').map(|n| n.trim().parse().ok()).collect();
+    let numbers = numbers.and_then(|numbers| numbers.try_into().ok());
+    numbers.ok_or_else(|| "three numbers with commas between them".to_owned())
 }
 
 fn size(text: &str) -> Result<[u32; 2], String> {
@@ -124,26 +152,52 @@ fn main() -> Result<()> {
             Speech::Zh => Language::Chinese,
         },
         settings: arguments.settings,
-        place: arguments.scene.zip(arguments.game).map(|(scene, game)| Wanted {
+        visit: arguments.scene.zip(arguments.game).map(|(scene, game)| Visit {
             game,
             module: arguments.module,
-            scene,
-            grounds: arguments.grounds,
+            place: Place {
+                scene,
+                grounds: arguments.grounds,
+                hour: arguments.hour,
+                grass: arguments.grass,
+                ..Place::default()
+            },
+        }),
+        solid: arguments.solid,
+        still: arguments.eye.zip(arguments.toward).map(|(eye, toward)| {
+            let mut view = View { fov: arguments.fov, near: 0.1, far: 3000.0, ..View::default() };
+            view.look(eye, toward);
+            view
         }),
         replay,
         record: arguments.record,
         device,
         size: arguments.size,
     };
+    let thread = std::thread::Builder::new().stack_size(wse3_play::STACK);
+    if let Some(path) = arguments.picture {
+        let run = thread.spawn(move || picture(setup, &path))?;
+        return run.join().unwrap_or_else(|_| bail!("ended by a panic"));
+    }
     let Some(seconds) = arguments.headless else {
         return window::run(setup, arguments.rate, arguments.close_after, None);
     };
     let (rate, mut at, out) = (arguments.rate.unwrap_or(60.0), arguments.at, arguments.out);
     ensure!(rate >= 1.0 && rate.is_finite(), "--rate is {rate}");
     at.sort_by(f64::total_cmp);
-    let thread = std::thread::Builder::new().stack_size(wse3_play::STACK);
     let run = thread.spawn(move || headless(setup, seconds, rate, &at, &out))?;
     run.join().unwrap_or_else(|_| bail!("ended by a panic"))
+}
+
+/// As many pictures as the command line program draws, so that both come to the same one.
+fn picture(setup: Setup, path: &std::path::Path) -> Result<()> {
+    let game = setup.visit.as_ref().map(Visit::library).transpose()?;
+    let mut session = Session::new(setup, game.as_ref())?;
+    session.report();
+    for _ in 0..16 {
+        session.draw(0.0)?;
+    }
+    session.save_picture(path)
 }
 
 fn headless(
@@ -158,14 +212,13 @@ fn headless(
     if !at.is_empty() {
         std::fs::create_dir_all(out).with_context(|| out.display().to_string())?;
     }
-    let mut session = Session::new(setup)?;
+    let game = setup.visit.as_ref().map(Visit::library).transpose()?;
+    let mut session = Session::new(setup, game.as_ref())?;
     let mut at = at.iter().copied().peekable();
-    let mut steps = vec![];
     while session.play.clock().now() < Ticks::from_seconds(seconds) {
         let length = frames.next().unwrap_or_else(|| Ticks::from_seconds(1.0 / rate));
         let due = session.play.frame(length);
         session.report();
-        steps.extend(session.play.plugins.plugins().next().map(|p| p.step_time));
         let now = session.play.clock().now().seconds();
         // The picture before a wanted one is drawn too: some effects look back at it.
         let near = at.peek().is_some_and(|wanted| now + 8.0 / rate >= *wanted);
@@ -175,10 +228,6 @@ fn headless(
         while at.next_if(|wanted| now >= *wanted).is_some() {
             session.save_picture(&out.join(format!("{now:07.3}.png")))?;
         }
-    }
-    steps.sort();
-    if let Some(middle) = steps.get(steps.len() / 2) {
-        println!("a step of the first plugin takes {:.3} ms", middle.as_secs_f64() * 1e3);
     }
     session.drawer.report();
     session.finish()
