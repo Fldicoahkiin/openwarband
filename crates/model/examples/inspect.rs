@@ -1,4 +1,5 @@
-//! Lists what is in models and motions, and how long they take to read.
+//! Lists what is in models and motions, how long they take to read, and how long one pose of the
+//! skeleton takes.
 //!
 //! inspect [--losses] [--bones] <file or folder>...
 
@@ -17,9 +18,9 @@ fn main() {
     }
     let readers = Readers::default();
     println!(
-        "| File | Size | Read in | Nodes | Triangles | Vertices | Materials | Images | Morphs | IK | Motions |"
+        "| File | Size | Read in | Nodes | Triangles | Vertices | Materials | Images | Morphs | IK | Motions | Pose |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
     let mut listed = Vec::new();
     for path in paths {
         let known = path.extension().is_some_and(|extension| {
@@ -83,12 +84,29 @@ fn row(name: &str, size: u64, seconds: f32, model: &Model) -> String {
         ),
     };
     format!(
-        "| {name} | {:.1} MB | {:.1} ms | {} | {triangles} | {vertices} | {} | {} | {} | {chains} | {motions} |",
+        "| {name} | {:.1} MB | {:.1} ms | {} | {triangles} | {vertices} | {} | {} | {} | {chains} | {motions} | {:.0} µs |",
         size as f32 / 1e6,
         seconds * 1e3,
         model.nodes.len(),
         model.materials.len(),
         model.images.len(),
         model.morphs.len(),
+        pose(model) * 1e6,
     )
+}
+
+/// Seconds for one pose, with the first motion if there is one.
+fn pose(model: &Model) -> f32 {
+    let rig = Rig::new(model);
+    let mut pose = model.rest();
+    let count = 200;
+    let start = Instant::now();
+    for n in 0..count {
+        if let Some(clip) = model.clips.first() {
+            let share = n as f32 / count as f32;
+            clip.apply(model, clip.start + (clip.end - clip.start) * share, &mut pose);
+        }
+        std::hint::black_box(rig.solve(&pose));
+    }
+    start.elapsed().as_secs_f32() / count as f32
 }
