@@ -49,6 +49,8 @@ Vulkan and Direct3D 11 are both maintained for good, and Vulkan decides how good
 
 A new effect starts in Vulkan. What Direct3D 11 can do as well exists in both, and automatic tests compare them. What it cannot, such as ray tracing and mesh shaders, is there in Vulkan only, and Direct3D 11 uses something simpler. Vulkan leads because it reaches everything a new graphics card can do and runs on Windows, Linux and macOS. Direct3D 11 is for computers whose drivers are too old.
 
+The next steps of the picture come in [three groups](rendering.md#order), one at a time, alongside the steps below.
+
 <a id="plugins"></a>
 ## Plugins
 

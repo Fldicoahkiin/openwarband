@@ -49,6 +49,8 @@ Vulkan 和 Direct3D 11 一直都维护，Vulkan 决定画面能做到多好。
 
 新效果先在 Vulkan 上做。Direct3D 11 做得出的，两边都有，并且用自动测试比较；做不出的，例如光线追踪和网格着色器，只在 Vulkan 上打开，Direct3D 11 换成较简单的做法。选 Vulkan 领头，是因为它能用上新显卡的全部功能，在 Windows、Linux 和 macOS 上都有。Direct3D 11 留给驱动太旧的电脑。
 
+画面的下一步按[三批](rendering.md#order)做，和下面的步骤同时推进，每次一项。
+
 <a id="plugins"></a>
 ## 插件系统
 
