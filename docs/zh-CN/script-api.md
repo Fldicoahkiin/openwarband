@@ -27,6 +27,12 @@
 | [`plugin.set_view([view])`](#plugin-set-view) | 摆放镜头，直到下一次调用 | 是 |
 | [`plugin.scene.add_model(path, x, y, z, yaw)`](#plugin-scene-add-model) | 放一个不动的模型 | 是 |
 | [`model:remove()`](#model-remove) | 拿掉这个模型 | 是 |
+| [`plugin.sound(files)`](#plugin-sound) | 读入声音，这样播放时不用等 | 是 |
+| [`sound:play([options])`](#sound-play) | 放一遍，或循环播放 | 是 |
+| [`sound:remove()`](#sound-remove) | 不再需要这些文件 | 是 |
+| [`voice:set(options)`](#voice-set) | 改变正在放的声音，变化是平滑的，没有杂音 | 是 |
+| [`voice:move(x, y, z)`](#voice-move) | 移到一个位置，不再跟着骨头 | 是 |
+| [`voice:stop([seconds])`](#voice-stop) | 停下 | 是 |
 | [`plugin.data()`](#plugin-data) | 跟着存档走的数据 | 是 |
 | [`plugin.provide(interface)`](#plugin-provide) | 提供给别的插件用的东西，通常是一张装着函数的表 | 是 |
 | [`plugin.use(id)`](#plugin-use) | 取得别的插件提供的东西 |  |
@@ -259,6 +265,60 @@
 ## `model:remove()`
 
 拿掉这个模型。
+
+<a id="plugin-sound"></a>
+## `plugin.sound(files)`
+
+读入声音，这样播放时不用等。文件重新保存以后，下一次 `sound:play` 就用新的。
+
+| | | |
+|---|---|---|
+| `files` | 文字或表 | 插件文件夹里的 WAV、OGG Vorbis、MP3 或 FLAC 文件，最多 64 个。给几个时，每次随机挑一个。 |
+
+返回`sound`。
+
+<a id="sound-play"></a>
+## `sound:play([options])`
+
+放一遍，或循环播放。它和显示这一步、这一帧的画面同时响起。
+
+| | | |
+|---|---|---|
+| `options` | 表，可以不写 | `at = { x, y, z }` 是一个位置；`body` 加 `bone`（名称或编号）让声音跟着一根骨头走。都不写时，声音来自四面八方。`volume` 是 1 时和文件里一样响，最大 10。`pitch` 是 1 时和文件里一样，2 高八度、快一倍；`{ 0.94, 1.06 }` 在两者之间挑一个。`loop = true` 放完再从头放，直到停下。`near` 米以内是全部音量，不写时是 2；远一倍就小一半。`far` 米以外听不到，不写时是 80。`seed` 相同，挑到的文件和音高就相同。 |
+
+返回`voice`。
+
+<a id="sound-remove"></a>
+## `sound:remove()`
+
+不再需要这些文件。正在放的会放完。
+
+<a id="voice-set"></a>
+## `voice:set(options)`
+
+改变正在放的声音，变化是平滑的，没有杂音。声音已经放完时什么都不做，下面两个也一样。
+
+| | | |
+|---|---|---|
+| `options` | 表 | `volume` 和 `pitch`，和 `sound:play` 里一样。没写的不变。 |
+
+<a id="voice-move"></a>
+## `voice:move(x, y, z)`
+
+移到一个位置，不再跟着骨头。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 米，世界坐标。 |
+
+<a id="voice-stop"></a>
+## `voice:stop([seconds])`
+
+停下。
+
+| | | |
+|---|---|---|
+| `seconds` | 数字，可以不写 | 用多久淡出，不写时是 0.05。 |
 
 <a id="plugin-data"></a>
 ## `plugin.data()`

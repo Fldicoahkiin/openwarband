@@ -27,6 +27,12 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`plugin.set_view([view])`](#plugin-set-view) | Points the camera, until the next call | yes |
 | [`plugin.scene.add_model(path, x, y, z, yaw)`](#plugin-scene-add-model) | Puts up a model that stands still | yes |
 | [`model:remove()`](#model-remove) | Takes the model away | yes |
+| [`plugin.sound(files)`](#plugin-sound) | Reads sounds, so that they start without a delay | yes |
+| [`sound:play([options])`](#sound-play) | Plays it once, or in a loop | yes |
+| [`sound:remove()`](#sound-remove) | Forgets the files | yes |
+| [`voice:set(options)`](#voice-set) | Changes a sound while it plays, evenly and without a click | yes |
+| [`voice:move(x, y, z)`](#voice-move) | Moves it to a place | yes |
+| [`voice:stop([seconds])`](#voice-stop) | Stops it | yes |
 | [`plugin.data()`](#plugin-data) | What the plugin keeps in saved games | yes |
 | [`plugin.provide(interface)`](#plugin-provide) | Offers something to other plugins, usually a table with functions | yes |
 | [`plugin.use(id)`](#plugin-use) | Asks for what another plugin offers |  |
@@ -259,6 +265,60 @@ Gives `model`.
 ## `model:remove()`
 
 Takes the model away.
+
+<a id="plugin-sound"></a>
+## `plugin.sound(files)`
+
+Reads sounds, so that they start without a delay. A file that is saved again is heard from the next `sound:play` on.
+
+| | | |
+|---|---|---|
+| `files` | text or table | WAV, OGG Vorbis, MP3 or FLAC files in the plugin's folder, 64 at most. Of several, one is picked each time. |
+
+Gives `sound`.
+
+<a id="sound-play"></a>
+## `sound:play([options])`
+
+Plays it once, or in a loop. It is heard with the picture that shows this step or frame.
+
+| | | |
+|---|---|---|
+| `options` | table, may be left out | `at = { x, y, z }` for a place, or `body` with `bone`, a name or a number, for a bone that carries the sound along. With neither, it comes from everywhere. `volume` is 1 as in the file, and at most 10. `pitch` is 1 as in the file and 2 an octave higher and twice as fast; `{ 0.94, 1.06 }` picks a number in between. `loop = true` starts again at the end until it is stopped. Up to `near` metres it has its full volume, 2 if left out, and twice as far away half of it. From `far` metres on it cannot be heard, 80 if left out. The same `seed` picks the same file and pitch. |
+
+Gives `voice`.
+
+<a id="sound-remove"></a>
+## `sound:remove()`
+
+Forgets the files. What plays goes on.
+
+<a id="voice-set"></a>
+## `voice:set(options)`
+
+Changes a sound while it plays, evenly and without a click. Does nothing once it has ended, as do the next two.
+
+| | | |
+|---|---|---|
+| `options` | table | `volume` and `pitch`, as in `sound:play`. What is left out stays as it is. |
+
+<a id="voice-move"></a>
+## `voice:move(x, y, z)`
+
+Moves it to a place. It then leaves its bone.
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | number | Metres, in the world. |
+
+<a id="voice-stop"></a>
+## `voice:stop([seconds])`
+
+Stops it.
+
+| | | |
+|---|---|---|
+| `seconds` | number, may be left out | How long it takes to fade out, 0.05 if left out. |
 
 <a id="plugin-data"></a>
 ## `plugin.data()`
