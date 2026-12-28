@@ -88,7 +88,6 @@ impl Bench {
     fn pixels(&mut self, frame: &Frame) -> Vec<[u8; 4]> {
         self.renderer.render(self.target, frame).unwrap();
         let bytes = self.renderer.read(self.target).unwrap();
-        assert_eq!(self.renderer.messages(), [""; 0]);
         bytes.as_chunks().0.to_vec()
     }
 
@@ -98,6 +97,15 @@ impl Bench {
         let bytes = self.renderer.read(self.target).unwrap();
         let pixel = &bytes.as_chunks::<8>().0[at(0.75, 0.25)];
         [0, 2, 4].map(|i| half(u16::from_le_bytes([pixel[i], pixel[i + 1]])))
+    }
+}
+
+/// Whatever a test looks at, the validation layer must have had nothing to say.
+impl Drop for Bench {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            assert_eq!(self.renderer.messages(), [""; 0]);
+        }
     }
 }
 

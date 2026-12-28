@@ -1754,6 +1754,10 @@ impl Drop for Vulkan {
             self.device.destroy_device(None);
             if let Some(messenger) = self.messenger.take() {
                 messenger.instance.destroy_debug_utils_messenger(messenger.messenger, None);
+                // Among them, what was still alive when the device went. Nobody can ask for these.
+                for text in messenger.text.lock().iter().flat_map(|text| text.iter()) {
+                    eprintln!("{text}");
+                }
             }
             self.instance.destroy_instance(None);
         }

@@ -189,7 +189,9 @@ fn drawn(api: &str, mode: &str) -> Vec<u8> {
         .unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     println!("{text}");
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    // The end of the program too: Vulkan reports what is still alive when the device goes.
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success() && errors.is_empty(), "{errors}");
     // Without it, having no messages would mean nothing.
     assert!(text.contains("validation 1"), "validation is not on, see README.md");
     std::fs::read(picture).unwrap()

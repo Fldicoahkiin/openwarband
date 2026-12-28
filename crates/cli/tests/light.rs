@@ -88,6 +88,7 @@ fn cascades_hold_what_the_camera_sees_and_do_not_crawl() {
             "views": views,
         }),
     );
+    assert_eq!(renderer.messages(), [""; 0]);
     println!("{answer}");
     let number = |name: &str| answer[name].as_f64().unwrap();
     assert!(number("ends") < 1e-5, "ranges follow the published split");
@@ -270,7 +271,7 @@ fn lit(api: Api, surfaces: &[(Material, [f32; 3])]) -> Vec<f32> {
     let mesh = renderer.create_mesh(&mesh).unwrap();
     let desc = TargetDesc { size: [15, 15], format: TargetFormat::Rgba16Float, shared: false };
     let target = renderer.create_target(&desc).unwrap();
-    surfaces
+    let radiance = surfaces
         .iter()
         .map(|(material, towards)| {
             let draws = [Draw {
@@ -299,7 +300,9 @@ fn lit(api: Api, surfaces: &[(Material, [f32; 3])]) -> Vec<f32> {
             let bits = u16::from_le_bytes([pixels[at], pixels[at + 1]]);
             f32::from(1024 + (bits & 1023)) * 2f32.powi(i32::from(bits >> 10 & 31) - 25)
         })
-        .collect()
+        .collect();
+    assert_eq!(renderer.messages(), [""; 0]);
+    radiance
 }
 
 const EYE: [f32; 3] = [3.0, -9.0, 2.0];
