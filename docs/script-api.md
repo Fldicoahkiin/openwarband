@@ -4,43 +4,43 @@
 
 Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [Plugins in Lua](script.md) explains how things work together.
 
-| Function | Does | Changes the game |
-|---|---|---|
-| [`plugin.on_step(f)`](#plugin-on-step) | Calls `f(step)` 60 times a second, whatever the number of pictures | yes |
-| [`plugin.on_frame(f)`](#plugin-on-frame) | Calls `f(frame)` before each picture | yes |
-| [`plugin.on_mission_start(f)`](#plugin-on-mission-start) | Calls `f()` before the first step of a scene | yes |
-| [`plugin.on_mission_frame(f)`](#plugin-on-mission-frame) | Calls `f()` before each picture | yes |
-| [`plugin.scene.ground(x, y, z, reach)`](#plugin-scene-ground) | Asks for the ground below a place |  |
-| [`plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-sweep) | Asks how far a capsule can go in a straight line |  |
-| [`plugin.scene.walk(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-walk) | Moves something that walks |  |
-| [`plugin.scene.ray(x, y, z, dx, dy, dz, reach)`](#plugin-scene-ray) | Asks what a straight line meets first |  |
-| [`plugin.scene.entry(number)`](#plugin-scene-entry) | Tells where the scene says that people start |  |
-| [`plugin.scene.add_shape(corners[, material])`](#plugin-scene-add-shape) | Puts triangles in the way | yes |
-| [`shape:remove()`](#shape-remove) | Takes it out of the scene | yes |
-| [`plugin.body(model)`](#plugin-body) | Makes a figure whose bones the plugin moves | yes |
-| [`body:pose(values[, cut])`](#body-pose) | Says where all bones are at the end of this step | yes |
-| [`body:remove()`](#body-remove) | Takes the figure away | yes |
-| [`plugin.shapes()`](#plugin-shapes) | A place for triangles that are written anew all the time | yes |
-| [`shapes:triangles(vertices[, options])`](#shapes-triangles) | Adds triangles to the next picture, drawn in this order | yes |
-| [`shapes:remove()`](#shapes-remove) | Removes the triangles and the place for them | yes |
-| [`plugin.view()`](#plugin-view) | Tells where the camera is |  |
-| [`plugin.set_view([view])`](#plugin-set-view) | Points the camera, until the next call | yes |
-| [`plugin.scene.add_model(path, x, y, z, yaw)`](#plugin-scene-add-model) | Puts up a model that stands still | yes |
-| [`model:remove()`](#model-remove) | Takes the model away | yes |
-| [`plugin.sound(files)`](#plugin-sound) | Reads sounds, so that they start without a delay | yes |
-| [`sound:play([options])`](#sound-play) | Plays it once, or in a loop | yes |
-| [`sound:remove()`](#sound-remove) | Forgets the files | yes |
-| [`voice:set(options)`](#voice-set) | Changes a sound while it plays, evenly and without a click | yes |
-| [`voice:move(x, y, z)`](#voice-move) | Moves it to a place | yes |
-| [`voice:stop([seconds])`](#voice-stop) | Stops it | yes |
-| [`plugin.data()`](#plugin-data) | What the plugin keeps in saved games | yes |
-| [`plugin.provide(interface)`](#plugin-provide) | Offers something to other plugins, usually a table with functions | yes |
-| [`plugin.use(id)`](#plugin-use) | Asks for what another plugin offers |  |
-| [`plugin.callback(f)`](#plugin-callback) | Wraps a function before it is kept |  |
-| [`plugin.log(text[, ...])`](#plugin-log) | Writes a line to the log |  |
-| [`plugin.stopwatch()`](#plugin-stopwatch) | Reads a fine clock, to measure how long code takes |  |
-| [`plugin.say(zh[, en][, ...])`](#plugin-say) | Picks the text in the language of the game |  |
-| [`plugin.spaced(text)`](#plugin-spaced) | Puts spaces between Chinese characters, for fonts that have none of their own |  |
+| Function | Does | Changes the game | [For agents](ai-tools.md#call) |
+|---|---|---|---|
+| [`plugin.on_step(f)`](#plugin-on-step) | Calls `f(step)` 60 times a second, whatever the number of pictures | yes |  |
+| [`plugin.on_frame(f)`](#plugin-on-frame) | Calls `f(frame)` before each picture | yes |  |
+| [`plugin.on_mission_start(f)`](#plugin-on-mission-start) | Calls `f()` before the first step of a scene | yes |  |
+| [`plugin.on_mission_frame(f)`](#plugin-on-mission-frame) | Calls `f()` before each picture | yes |  |
+| [`plugin.scene.ground(x, y, z, reach)`](#plugin-scene-ground) | Asks for the ground below a place |  | yes |
+| [`plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-sweep) | Asks how far a capsule can go in a straight line |  | yes |
+| [`plugin.scene.walk(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-walk) | Moves something that walks |  | yes |
+| [`plugin.scene.ray(x, y, z, dx, dy, dz, reach)`](#plugin-scene-ray) | Asks what a straight line meets first |  | yes |
+| [`plugin.scene.entry(number)`](#plugin-scene-entry) | Tells where the scene says that people start |  | yes |
+| [`plugin.scene.add_shape(corners[, material])`](#plugin-scene-add-shape) | Puts triangles in the way | yes |  |
+| [`shape:remove()`](#shape-remove) | Takes it out of the scene | yes |  |
+| [`plugin.body(model)`](#plugin-body) | Makes a figure whose bones the plugin moves | yes |  |
+| [`body:pose(values[, cut])`](#body-pose) | Says where all bones are at the end of this step | yes |  |
+| [`body:remove()`](#body-remove) | Takes the figure away | yes |  |
+| [`plugin.shapes()`](#plugin-shapes) | A place for triangles that are written anew all the time | yes |  |
+| [`shapes:triangles(vertices[, options])`](#shapes-triangles) | Adds triangles to the next picture, drawn in this order | yes |  |
+| [`shapes:remove()`](#shapes-remove) | Removes the triangles and the place for them | yes |  |
+| [`plugin.view()`](#plugin-view) | Tells where the camera is |  | yes |
+| [`plugin.set_view([view])`](#plugin-set-view) | Points the camera, until the next call | yes |  |
+| [`plugin.scene.add_model(path, x, y, z, yaw)`](#plugin-scene-add-model) | Puts up a model that stands still | yes |  |
+| [`model:remove()`](#model-remove) | Takes the model away | yes |  |
+| [`plugin.sound(files)`](#plugin-sound) | Reads sounds, so that they start without a delay | yes |  |
+| [`sound:play([options])`](#sound-play) | Plays it once, or in a loop | yes |  |
+| [`sound:remove()`](#sound-remove) | Forgets the files | yes |  |
+| [`voice:set(options)`](#voice-set) | Changes a sound while it plays, evenly and without a click | yes |  |
+| [`voice:move(x, y, z)`](#voice-move) | Moves it to a place | yes |  |
+| [`voice:stop([seconds])`](#voice-stop) | Stops it | yes |  |
+| [`plugin.data()`](#plugin-data) | What the plugin keeps in saved games | yes |  |
+| [`plugin.provide(interface)`](#plugin-provide) | Offers something to other plugins, usually a table with functions | yes |  |
+| [`plugin.use(id)`](#plugin-use) | Asks for what another plugin offers |  |  |
+| [`plugin.callback(f)`](#plugin-callback) | Wraps a function before it is kept |  |  |
+| [`plugin.log(text[, ...])`](#plugin-log) | Writes a line to the log |  |  |
+| [`plugin.stopwatch()`](#plugin-stopwatch) | Reads a fine clock, to measure how long code takes |  | yes |
+| [`plugin.say(zh[, en][, ...])`](#plugin-say) | Picks the text in the language of the game |  |  |
+| [`plugin.spaced(text)`](#plugin-spaced) | Puts spaces between Chinese characters, for fonts that have none of their own |  | yes |
 
 <a id="plugin-on-step"></a>
 ## `plugin.on_step(f)`

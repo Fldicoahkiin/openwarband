@@ -19,12 +19,12 @@ pub use body::{Body, Bone, Corner, Figure, NUMBERS, Part};
 pub use camera::View;
 pub use clock::{Clock, Due, MOST_STEPS, Ticks};
 pub use drawing::{Batch, Blend, Drawing, MOST_POINTS, Point};
-pub use input::{Change, Event, Input, KEYS, Key, MOVING, Recording};
+pub use input::{Change, Changed, Event, Input, KEYS, Key, MOVING, Recording, Settings};
 pub use play::Play;
 pub use plugin::{
     Choice, Compiler, FUNCTIONS, Field, Function, Gives, HANDED, Handed, Host, Kind, Language,
     Line, Manifest, Models, Options, Place, Plugin, Problem, STACK, Said, Setting, Skeleton, Spent,
-    Status, Text, VALUES, Version, Wanted, reference,
+    Status, Text, VALUES, Version, Wanted, reference, tool_reference,
 };
 pub use scene::{Ground, Hit, MaterialId, NoRoute, Route, Scene, ShapeId, Walk, Walker};
 pub use sound::{MOST_VOICES, Playing, SoundEvent, SoundId, VoiceId, Whence};

@@ -1,6 +1,9 @@
 //! The loop: input goes in, steps run, and pictures are made ready.
 
-use crate::{Clock, Due, Event, Host, Input, Recording, Ticks, input::merged};
+use crate::{
+    Changed, Choice, Clock, Due, Event, Host, Input, Recording, Result, Ticks, input::merged,
+};
+use std::collections::VecDeque;
 
 /// Everything that goes on from step to step.
 ///
@@ -11,20 +14,58 @@ pub struct Play {
     clock: Clock,
     /// What the steps have received, if somebody wants to play it again.
     recording: Option<Recording>,
+    /// Settings that a recording changes later.
+    coming: VecDeque<Changed>,
 }
 
 impl Play {
     pub fn new(plugins: Host) -> Self {
-        Self { plugins, input: Input::default(), clock: Clock::default(), recording: None }
+        Self {
+            plugins,
+            input: Input::default(),
+            clock: Clock::default(),
+            recording: None,
+            coming: VecDeque::new(),
+        }
     }
 
     pub fn clock(&self) -> &Clock {
         &self.clock
     }
 
-    /// Starts to keep all input from here on.
+    /// Starts to keep all input from here on. Only what is kept from the first step on can be
+    /// played again.
     pub fn record(&mut self) {
-        self.recording = Some(Recording::default());
+        let settings = self.plugins.settings().clone();
+        self.recording = Some(Recording { settings, ..Recording::default() });
+    }
+
+    /// Plays this instead of what comes from the keyboard. The plugins have to have been loaded with
+    /// its [`Recording::settings`].
+    pub fn replay(&mut self, recording: &Recording) {
+        self.input = recording.input();
+        self.coming = recording.changed.iter().cloned().collect();
+    }
+
+    /// Changes a setting before the next step, and keeps that in the recording. The answer is the
+    /// value that the setting has now.
+    pub fn set(&mut self, plugin: &str, setting: &str, value: Choice) -> Result<Choice> {
+        self.set_before(self.clock.steps() + 1, plugin, setting, value)
+    }
+
+    fn set_before(
+        &mut self,
+        step: u64,
+        plugin: &str,
+        setting: &str,
+        value: Choice,
+    ) -> Result<Choice> {
+        let value = self.plugins.change(plugin, setting, value)?;
+        if let Some(recording) = &mut self.recording {
+            let (plugin, setting) = (plugin.to_owned(), setting.to_owned());
+            recording.changed.push(Changed { step, plugin, setting, value: value.clone() });
+        }
+        Ok(value)
     }
 
     pub fn recording(&self) -> Option<&Recording> {
@@ -45,10 +86,18 @@ impl Play {
         let mouse = self.input.mouse(self.clock.now());
         let last = self.clock.steps();
         for number in last - due.steps + 1..=last {
+            while let Some(Changed { plugin, setting, value, .. }) =
+                self.coming.pop_front_if(|changed| changed.step <= number)
+            {
+                if let Err(error) = self.set_before(number, &plugin, &setting, value) {
+                    self.plugins.complain(&plugin, &format!("cannot be played again: {error}"));
+                }
+            }
             let events: Vec<Event> = self.input.take(number);
             self.plugins.step(number, &merged(&events));
             if let Some(recording) = &mut self.recording {
                 recording.events.extend(events);
+                recording.results.push(self.plugins.world_mut().result());
             }
         }
         if let Some(recording) = &mut self.recording {

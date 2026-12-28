@@ -4,8 +4,12 @@
 mod support;
 
 use glam::DVec3;
+use serde_json::{Value, json};
 use support::{Folder, key, log, no_problems, status, steps, tap, texts};
-use wse3_play::{Choice, Host, Language, Options, Play, Status, Ticks};
+use wse3_play::{
+    Change, Choice, Event, FUNCTIONS, Host, Language, Options, Play, Recording, Settings, Status,
+    Ticks,
+};
 
 #[test]
 fn steps_and_frames_tell_what_they_are_for() {
@@ -552,4 +556,105 @@ fn chance_is_the_same_every_time_and_pictures_do_not_disturb_it() {
     let faces: std::collections::BTreeSet<_> =
         lines.iter().map(|l| l.rsplit(' ').next().unwrap()).collect();
     assert_eq!(faces.len(), 6, "{faces:?}");
+}
+
+const RUNNER: &str = r#"
+local body = plugin.body({ bones = { { name = "all" } } })
+local x, held = 0, false
+plugin.on_step(function(step)
+	for _, event in ipairs(step.events) do if event.key == "w" then held = event.down end end
+	if held then x = x + plugin.settings.speed * step.length end
+	body:pose({ x, 0, 0, 0, 0, 0, 1, 1, 1, 1 })
+end)
+"#;
+
+const RUNNER_SETTINGS: &str = r#"return { id = "runner", version = "1", settings = {
+	speed = { name = "Speed", default = 5, min = 0, max = 20 },
+} }"#;
+
+fn runner(name: &str) -> Folder {
+    let folder = Folder::new(name);
+    folder.write("runner/main.lua", RUNNER).write("runner/plugin.lua", RUNNER_SETTINGS);
+    folder
+}
+
+fn start(folder: &Folder, values: Option<Settings>) -> Play {
+    let mut play = Play::new(Host::new(Options { values, ..folder.options() }).unwrap());
+    play.record();
+    play
+}
+
+/// Runs to this step, some steps in each frame.
+fn run(play: &mut Play, to: u64, steps: u64) {
+    while play.clock().steps() < to {
+        let left = to - play.clock().steps();
+        play.frame(Ticks(Ticks::STEP.0 * steps.min(left)));
+    }
+}
+
+#[test]
+fn a_run_with_changed_settings_plays_again_bit_for_bit() {
+    let folder = runner("again");
+    let values = [("speed".to_owned(), Choice::Number(3.7))].into();
+    let mut first = start(&folder, Some([("runner".to_owned(), values)].into()));
+    first.input.press(key("w"), Ticks::default());
+    run(&mut first, 40, 1);
+    assert_eq!(first.set("runner", "speed", Choice::Number(99.0)).unwrap(), Choice::Number(20.0));
+    run(&mut first, 90, 3);
+    first.set("runner", "speed", Choice::Number(0.1)).unwrap();
+    run(&mut first, 120, 1);
+
+    let path = folder.0.join("run.json");
+    first.recording().unwrap().write(&path).unwrap();
+    let kept = Recording::read(&path).unwrap();
+    assert_eq!((kept.results.len(), kept.changed.len()), (120, 2));
+
+    // Other frames, so the changes come between two steps of one frame.
+    let mut second = start(&folder, Some(kept.settings.clone()));
+    second.replay(&kept);
+    run(&mut second, 120, 5);
+    assert_eq!(second.recording().unwrap().results, kept.results);
+    assert_eq!(second.recording().unwrap().changed, kept.changed);
+
+    // One key a step later: the runs part exactly there.
+    let mut third = start(&folder, Some(kept.settings.clone()));
+    let mut other = kept.clone();
+    let (key, time) = (key("w"), Ticks::of_step(60));
+    other.events.push(Event { time, key, change: Change::Up });
+    third.replay(&other);
+    run(&mut third, 120, 1);
+    let results = &third.recording().unwrap().results;
+    let parting = results.iter().zip(&kept.results).position(|(a, b)| a != b);
+    assert_eq!(parting, Some(59));
+}
+
+#[test]
+fn a_recorded_setting_that_is_gone_is_reported() {
+    let folder = runner("gone");
+    let mut play = folder.play();
+    let text = r#"{"version": 1, "events": [], "changed": [{"step": 2, "plugin": "runner", "setting": "size", "value": 1}]}"#;
+    play.replay(&Recording::parse(text).unwrap());
+    run(&mut play, 3, 1);
+    let problems = play.plugins.problems();
+    assert_eq!(problems.len(), 1);
+    assert!(problems[0].what.contains("size"), "{}", problems[0]);
+}
+
+#[test]
+fn somebody_outside_gets_the_same_answers_as_a_plugin() {
+    let mut host = Host::with_world(Options::default(), |world| {
+        let corners = [[-9.0, -9.0, 1.5], [9.0, -9.0, 1.5], [0.0, 9.0, 1.5]].map(Into::into);
+        world.scene.add_shape(&corners, "grass");
+    })
+    .unwrap();
+    let mut ask = |path: &str, arguments: Value| {
+        let function = FUNCTIONS.iter().find(|function| function.path == path).unwrap();
+        host.ask(function, arguments.as_object().unwrap())
+    };
+    let ground = ask("plugin.scene.ground", json!({ "x": 0, "y": 0, "z": 3, "reach": 5 })).unwrap();
+    assert_eq!((&ground["z"], &ground["material"]), (&json!(1.5), &json!("grass")));
+    let far = json!({ "x": 50, "y": 0, "z": 3, "reach": 5 });
+    assert_eq!(ask("plugin.scene.ground", far), Ok(Value::Null));
+    assert!(ask("plugin.scene.ground", json!({ "x": 0 })).unwrap_err().contains("needs y"));
+    assert!(ask("plugin.on_step", json!({})).unwrap_err().contains("only a plugin"));
 }

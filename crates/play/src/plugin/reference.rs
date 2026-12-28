@@ -36,6 +36,10 @@ fn kind(kind: Kind, language: Language) -> &'static str {
         Kind::Anything => ("", ""),
         Kind::More => ("any values", "任意个值"),
         Kind::Object(name) => return name,
+        Kind::Place => ("x, y and z", "x、y、z"),
+        Kind::Texts => ("list of texts", "一串文字"),
+        Kind::OneOf(_) => ("one word", "一个词"),
+        Kind::SomeOf(_) => ("list of words", "一串词"),
     };
     language.pick(Text { en, zh })
 }
@@ -75,7 +79,13 @@ fn table(out: &mut String, fields: &[Field], given: bool, language: Language) {
         Text { en: ", may be left out", zh: "，可以不写" }
     });
     for (names, field) in rows {
-        let what = kind(field.kind, language);
+        let mut what = kind(field.kind, language).to_owned();
+        if let Kind::OneOf(words) | Kind::SomeOf(words) = field.kind {
+            let words: Vec<String> = words.iter().map(|word| format!("`{word}`")).collect();
+            let [colon, comma] = [("：", "、"), (": ", ", ")].map(|(a, b)| [a, b])
+                [usize::from(language == Language::English)];
+            write!(what, "{colon}{}", words.join(comma)).expect("into memory");
+        }
         let maybe = if field.optional { maybe } else { "" };
         let what = format!("{what}{maybe}");
         let what = what.trim_start_matches([',', ' ', '，']);
@@ -102,25 +112,35 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 ",
 };
 
-/// All functions, in the order of the list, as a page of Markdown.
-pub fn reference(language: Language) -> String {
-    let mut out = language.pick(TITLE).to_owned();
+/// A table of these functions and then a section for each. The last column says for which of them
+/// `marked` holds.
+fn describe(
+    out: &mut String,
+    functions: &[Function],
+    (mark, marked): (&str, &dyn Fn(&Function) -> bool),
+    language: Language,
+) {
     let mut line = |text: std::fmt::Arguments| writeln!(out, "{text}").expect("into memory");
     let say = |en, zh| language.pick(Text { en, zh });
     let link = |f: &Function| f.path.replace([':', '.', '_'], "-");
     let (function, does, changes) =
         (say("Function", "函数"), say("Does", "作用"), say("Changes the game", "改变游戏"));
-    line(format_args!("| {function} | {does} | {changes} |\n|---|---|---|"));
-    for function in FUNCTIONS {
+    line(format_args!("| {function} | {does} | {changes} | {mark} |\n|---|---|---|---|"));
+    for function in functions {
         // The first sentence.
         let text = language.pick(function.text);
         let end = text.find(['.', '。', '：', ':']).unwrap_or(text.len());
         let text = text[..end].trim();
-        let changes = if function.changes { say("yes", "是") } else { "" };
-        line(format_args!("| [`{}`](#{}) | {text} | {changes} |", call(function), link(function)));
+        let yes = |flag| if flag { say("yes", "是") } else { "" };
+        let (changes, marked) = (yes(function.changes), yes(marked(function)));
+        line(format_args!(
+            "| [`{}`](#{}) | {text} | {changes} | {marked} |",
+            call(function),
+            link(function)
+        ));
     }
     line(format_args!(""));
-    for function in FUNCTIONS {
+    for function in functions {
         line(format_args!("<a id=\"{}\"></a>\n## `{}`\n", link(function), call(function)));
         line(format_args!("{}\n", language.pick(function.text)));
         let mut told = String::new();
@@ -156,6 +176,14 @@ pub fn reference(language: Language) -> String {
             line(format_args!("{}\n", told.trim_end()));
         }
     }
+}
+
+/// All functions, in the order of the list, as a page of Markdown.
+pub fn reference(language: Language) -> String {
+    let mut out = language.pick(TITLE).to_owned();
+    let say = |en, zh| language.pick(Text { en, zh });
+    let agents = say("[For agents](ai-tools.md#call)", "[AI 能调用](ai-tools.md#call)");
+    describe(&mut out, FUNCTIONS, (agents, &Function::is_plain), language);
     let mut after = String::new();
     for handed in HANDED {
         writeln!(after, "<a id=\"{0}\"></a>\n## `{0}`\n", handed.name).expect("into memory");
@@ -168,4 +196,18 @@ pub fn reference(language: Language) -> String {
     out.push_str(after.trim_end());
     out.push('\n');
     out
+}
+
+/// The tools of agents as a page of Markdown. `title` is what comes before them, and `testing` tells
+/// which of them the player allows only for tests.
+pub fn tool_reference(
+    tools: &[Function],
+    title: Text,
+    testing: &dyn Fn(&Function) -> bool,
+    language: Language,
+) -> String {
+    let mut out = language.pick(title).to_owned();
+    let mark = language.pick(Text { en: "Only for tests", zh: "只给测试权限" });
+    describe(&mut out, tools, (mark, testing), language);
+    format!("{}\n", out.trim_end())
 }

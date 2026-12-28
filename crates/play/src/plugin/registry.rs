@@ -34,6 +34,14 @@ pub enum Kind {
     More,
     /// An object with functions of its own.
     Object(&'static str),
+    /// A list of x, y and z. This and what follows is only for tools of agents.
+    Place,
+    /// A list of texts.
+    Texts,
+    /// One of these words.
+    OneOf(&'static [&'static str]),
+    /// A list of some of these words.
+    SomeOf(&'static [&'static str]),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -900,6 +908,9 @@ impl Function {
                 ),
                 Kind::Material | Kind::Out | Kind::Object(_) => {
                     unreachable!("{path}: {name} is of a kind that is only given")
+                }
+                Kind::Place | Kind::Texts | Kind::OneOf(_) | Kind::SomeOf(_) => {
+                    unreachable!("{path}: {name} is of a kind that only tools take")
                 }
                 Kind::Anything | Kind::More => {}
                 Kind::Numbers(of) => {

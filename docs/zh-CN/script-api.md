@@ -4,43 +4,43 @@
 
 这一页由引擎按自己的清单 `crates/play/src/plugin/registry.rs` 写出。怎样配合使用见 [Lua 插件](script.md)。
 
-| 函数 | 作用 | 改变游戏 |
-|---|---|---|
-| [`plugin.on_step(f)`](#plugin-on-step) | 每秒调用 60 次 `f(step)`，和画面有多少帧无关 | 是 |
-| [`plugin.on_frame(f)`](#plugin-on-frame) | 每次出图前调用 `f(frame)` | 是 |
-| [`plugin.on_mission_start(f)`](#plugin-on-mission-start) | 每个场景的第一步之前调用 `f()` | 是 |
-| [`plugin.on_mission_frame(f)`](#plugin-on-mission-frame) | 每次出图前调用 `f()` | 是 |
-| [`plugin.scene.ground(x, y, z, reach)`](#plugin-scene-ground) | 问一个位置下面的地面 |  |
-| [`plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-sweep) | 问一个胶囊沿直线能走多远 |  |
-| [`plugin.scene.walk(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-walk) | 移动一个会走路的东西 |  |
-| [`plugin.scene.ray(x, y, z, dx, dy, dz, reach)`](#plugin-scene-ray) | 问一条直线先碰到什么 |  |
-| [`plugin.scene.entry(number)`](#plugin-scene-entry) | 取得场景里的入口点，人从那里开始 |  |
-| [`plugin.scene.add_shape(corners[, material])`](#plugin-scene-add-shape) | 加上挡路的三角形，两面都算 | 是 |
-| [`shape:remove()`](#shape-remove) | 从场景里拿掉 | 是 |
-| [`plugin.body(model)`](#plugin-body) | 做一个由插件给出骨头的角色 | 是 |
-| [`body:pose(values[, cut])`](#body-pose) | 给出这一步结束时全部骨头的样子 | 是 |
-| [`body:remove()`](#body-remove) | 拿掉这个角色 | 是 |
-| [`plugin.shapes()`](#plugin-shapes) | 用来放每次新写的三角形 | 是 |
-| [`shapes:triangles(vertices[, options])`](#shapes-triangles) | 给下一张画面加上三角形，按给出的顺序画 | 是 |
-| [`shapes:remove()`](#shapes-remove) | 连同放三角形的地方一起拿掉 | 是 |
-| [`plugin.view()`](#plugin-view) | 取得镜头现在的位置和方向 |  |
-| [`plugin.set_view([view])`](#plugin-set-view) | 摆放镜头，直到下一次调用 | 是 |
-| [`plugin.scene.add_model(path, x, y, z, yaw)`](#plugin-scene-add-model) | 放一个不动的模型 | 是 |
-| [`model:remove()`](#model-remove) | 拿掉这个模型 | 是 |
-| [`plugin.sound(files)`](#plugin-sound) | 读入声音，这样播放时不用等 | 是 |
-| [`sound:play([options])`](#sound-play) | 放一遍，或循环播放 | 是 |
-| [`sound:remove()`](#sound-remove) | 不再需要这些文件 | 是 |
-| [`voice:set(options)`](#voice-set) | 改变正在放的声音，变化是平滑的，没有杂音 | 是 |
-| [`voice:move(x, y, z)`](#voice-move) | 移到一个位置，不再跟着骨头 | 是 |
-| [`voice:stop([seconds])`](#voice-stop) | 停下 | 是 |
-| [`plugin.data()`](#plugin-data) | 跟着存档走的数据 | 是 |
-| [`plugin.provide(interface)`](#plugin-provide) | 提供给别的插件用的东西，通常是一张装着函数的表 | 是 |
-| [`plugin.use(id)`](#plugin-use) | 取得别的插件提供的东西 |  |
-| [`plugin.callback(f)`](#plugin-callback) | 存下函数以前先包一层 |  |
-| [`plugin.log(text[, ...])`](#plugin-log) | 往日志里写一行 |  |
-| [`plugin.stopwatch()`](#plugin-stopwatch) | 读一个精细的时钟，用来量一段代码要多久 |  |
-| [`plugin.say(zh[, en][, ...])`](#plugin-say) | 按游戏的语言取一种文字 |  |
-| [`plugin.spaced(text)`](#plugin-spaced) | 在汉字之间加空格，给没有留字距的字库用 |  |
+| 函数 | 作用 | 改变游戏 | [AI 能调用](ai-tools.md#call) |
+|---|---|---|---|
+| [`plugin.on_step(f)`](#plugin-on-step) | 每秒调用 60 次 `f(step)`，和画面有多少帧无关 | 是 |  |
+| [`plugin.on_frame(f)`](#plugin-on-frame) | 每次出图前调用 `f(frame)` | 是 |  |
+| [`plugin.on_mission_start(f)`](#plugin-on-mission-start) | 每个场景的第一步之前调用 `f()` | 是 |  |
+| [`plugin.on_mission_frame(f)`](#plugin-on-mission-frame) | 每次出图前调用 `f()` | 是 |  |
+| [`plugin.scene.ground(x, y, z, reach)`](#plugin-scene-ground) | 问一个位置下面的地面 |  | 是 |
+| [`plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-sweep) | 问一个胶囊沿直线能走多远 |  | 是 |
+| [`plugin.scene.walk(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-walk) | 移动一个会走路的东西 |  | 是 |
+| [`plugin.scene.ray(x, y, z, dx, dy, dz, reach)`](#plugin-scene-ray) | 问一条直线先碰到什么 |  | 是 |
+| [`plugin.scene.entry(number)`](#plugin-scene-entry) | 取得场景里的入口点，人从那里开始 |  | 是 |
+| [`plugin.scene.add_shape(corners[, material])`](#plugin-scene-add-shape) | 加上挡路的三角形，两面都算 | 是 |  |
+| [`shape:remove()`](#shape-remove) | 从场景里拿掉 | 是 |  |
+| [`plugin.body(model)`](#plugin-body) | 做一个由插件给出骨头的角色 | 是 |  |
+| [`body:pose(values[, cut])`](#body-pose) | 给出这一步结束时全部骨头的样子 | 是 |  |
+| [`body:remove()`](#body-remove) | 拿掉这个角色 | 是 |  |
+| [`plugin.shapes()`](#plugin-shapes) | 用来放每次新写的三角形 | 是 |  |
+| [`shapes:triangles(vertices[, options])`](#shapes-triangles) | 给下一张画面加上三角形，按给出的顺序画 | 是 |  |
+| [`shapes:remove()`](#shapes-remove) | 连同放三角形的地方一起拿掉 | 是 |  |
+| [`plugin.view()`](#plugin-view) | 取得镜头现在的位置和方向 |  | 是 |
+| [`plugin.set_view([view])`](#plugin-set-view) | 摆放镜头，直到下一次调用 | 是 |  |
+| [`plugin.scene.add_model(path, x, y, z, yaw)`](#plugin-scene-add-model) | 放一个不动的模型 | 是 |  |
+| [`model:remove()`](#model-remove) | 拿掉这个模型 | 是 |  |
+| [`plugin.sound(files)`](#plugin-sound) | 读入声音，这样播放时不用等 | 是 |  |
+| [`sound:play([options])`](#sound-play) | 放一遍，或循环播放 | 是 |  |
+| [`sound:remove()`](#sound-remove) | 不再需要这些文件 | 是 |  |
+| [`voice:set(options)`](#voice-set) | 改变正在放的声音，变化是平滑的，没有杂音 | 是 |  |
+| [`voice:move(x, y, z)`](#voice-move) | 移到一个位置，不再跟着骨头 | 是 |  |
+| [`voice:stop([seconds])`](#voice-stop) | 停下 | 是 |  |
+| [`plugin.data()`](#plugin-data) | 跟着存档走的数据 | 是 |  |
+| [`plugin.provide(interface)`](#plugin-provide) | 提供给别的插件用的东西，通常是一张装着函数的表 | 是 |  |
+| [`plugin.use(id)`](#plugin-use) | 取得别的插件提供的东西 |  |  |
+| [`plugin.callback(f)`](#plugin-callback) | 存下函数以前先包一层 |  |  |
+| [`plugin.log(text[, ...])`](#plugin-log) | 往日志里写一行 |  |  |
+| [`plugin.stopwatch()`](#plugin-stopwatch) | 读一个精细的时钟，用来量一段代码要多久 |  | 是 |
+| [`plugin.say(zh[, en][, ...])`](#plugin-say) | 按游戏的语言取一种文字 |  |  |
+| [`plugin.spaced(text)`](#plugin-spaced) | 在汉字之间加空格，给没有留字距的字库用 |  | 是 |
 
 <a id="plugin-on-step"></a>
 ## `plugin.on_step(f)`

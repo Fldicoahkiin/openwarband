@@ -840,6 +840,24 @@ function host.notify(instance, name, ...)
 	if not ok then return problem end
 end
 
+-- Somebody who is no plugin has the functions of the list too, and owns nothing.
+local outside
+
+-- Calls a function with a list of values, the last of which may be left out.
+function host.ask(path, values)
+	if not outside then
+		outside = { id = "", folder = "", owner = 0, step = {}, frame = {}, start = {}, mission_frame = {}, settings = {}, plugin = {} }
+		connect(outside)
+	end
+	local f = outside
+	for step in string.gmatch(path, "[%w_]+") do f = f[step] end
+	in_frame = false
+	local answer
+	local ok, problem = call(function() answer = f(unpack(values, 1, values.count)) end)
+	if not ok then return nil, tostring(problem.text) end
+	return answer
+end
+
 -- Saved games -------------------------------------------------------------------------------------------
 
 local function write(value, seen, where)

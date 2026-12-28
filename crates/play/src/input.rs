@@ -1,6 +1,6 @@
 //! Keys, buttons, sticks and the mouse as one list of events, each with its moment.
 
-use crate::{Error, Result, Ticks};
+use crate::{Choice, Error, Result, Ticks};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -172,6 +172,19 @@ pub fn merged(events: &[Event]) -> Vec<Event> {
     list
 }
 
+/// Values of settings, by plugin and by key.
+pub type Settings = BTreeMap<String, BTreeMap<String, Choice>>;
+
+/// A setting that got another value while the game ran, before this step.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Changed {
+    pub step: u64,
+    pub plugin: String,
+    pub setting: String,
+    pub value: Choice,
+}
+
 /// Input and the lengths of frames, to be played again.
 ///
 /// Events are kept by the step they belong to and not by the clock on the wall, so a recording means
@@ -181,14 +194,27 @@ pub struct Recording {
     pub events: Vec<Event>,
     /// May be left out: a recording plays with frames of any length.
     pub frames: Vec<Ticks>,
+    /// Settings that did not have their default at the start.
+    pub settings: Settings,
+    pub changed: Vec<Changed>,
+    /// One number for what came out of each step, see [`crate::World::result`]. Two runs were the
+    /// same for as long as these are.
+    pub results: Vec<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct RecordingFile {
     version: u32,
     events: Vec<EventLine>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     frames: Vec<f64>,
+    #[serde(default)]
+    settings: Settings,
+    #[serde(default)]
+    changed: Vec<Changed>,
+    /// Sixteen digits for each step.
+    #[serde(default)]
+    results: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -232,10 +258,14 @@ impl Recording {
         // One event in a line, for people and for `diff`.
         let events: Vec<String> = self.events.iter().map(|e| json(&line(e))).collect();
         let frames: Vec<f64> = self.frames.iter().map(|f| f.seconds()).collect();
+        let results: String = self.results.iter().map(|r| format!("{r:016x}")).collect();
         let text = format!(
-            "{{\"version\": 1, \"events\": [\n{}\n], \"frames\": {}}}\n",
+            "{{\"version\": 1, \"events\": [\n{}\n], \"settings\": {}, \"changed\": {}, \"frames\": {}, \"results\": {}}}\n",
             events.join(",\n"),
-            json(&frames)
+            json(&self.settings),
+            json(&self.changed),
+            json(&frames),
+            json(&results)
         );
         std::fs::write(path, text).map_err(|e| Error::file(path, e))
     }
@@ -270,8 +300,17 @@ impl Recording {
             events.push(Event { time, key, change });
         }
         events.sort_by_key(|e| e.time);
+        if !file.changed.is_sorted_by_key(|changed| changed.step) {
+            return Err("\"changed\" has to be in the order of the steps".to_owned());
+        }
+        let digits = file.results.as_bytes().chunks(16).map(|sixteen| {
+            let text = std::str::from_utf8(sixteen).ok().filter(|text| text.len() == 16)?;
+            u64::from_str_radix(text, 16).ok()
+        });
+        let results = digits.collect::<Option<_>>().ok_or("\"results\" is damaged")?;
         let frames = file.frames.into_iter().map(Ticks::from_seconds).collect();
-        Ok(Self { events, frames })
+        let (settings, changed) = (file.settings, file.changed);
+        Ok(Self { events, frames, settings, changed, results })
     }
 
     /// Everything of it, ready for the steps.
@@ -401,7 +440,13 @@ mod tests {
             let key = key(if i % 4 == 3 { "mouse" } else { "space" });
             recording.events.push(Event { time, key, change });
             recording.frames.push(Ticks(i * 123_457));
+            recording.results.push(i.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            let (plugin, setting) = ("walker".to_owned(), "speed".to_owned());
+            let value = Choice::Number((i as f64).sqrt() / 7.0);
+            recording.changed.push(Changed { step: i, plugin, setting, value });
         }
+        let values = BTreeMap::from([("name".to_owned(), Choice::Text("步\"\n".to_owned()))]);
+        recording.settings.insert("walker".to_owned(), values);
         let path = std::env::temp_dir().join(format!("wse3-recording-{}.json", std::process::id()));
         recording.write(&path).unwrap();
         assert_eq!(Recording::read(&path).unwrap(), recording);
@@ -415,5 +460,7 @@ mod tests {
         assert!(parse(r#"{"step": 1, "at": 0, "key": "spaec", "down": true}"#).contains("spaec"));
         assert!(parse(r#"{"step": 1, "at": 0.5, "key": "a", "down": true}"#).contains("1/60"));
         assert!(parse(r#"{"step": 1, "at": 0, "key": "a"}"#).contains("event 1"));
+        let results = r#"{"version": 1, "events": [], "results": "0123456789abcdef0"}"#;
+        assert!(Recording::parse(results).unwrap_err().contains("results"));
     }
 }

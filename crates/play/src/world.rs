@@ -69,6 +69,13 @@ pub struct World {
     pub(crate) call: u64,
     /// Every pose, for those who compare them. Off unless asked for.
     pub poses: Option<Vec<Posed>>,
+    /// All poses since the last step in one number.
+    mixed: u64,
+}
+
+/// Puts a number into the sum of those before it. No other number would give the same sum.
+fn mix(sum: u64, number: u64) -> u64 {
+    (sum.rotate_left(5) ^ number).wrapping_mul(0x517c_c1b7_2722_0a95)
 }
 
 impl World {
@@ -176,10 +183,20 @@ impl World {
     pub(crate) fn pose(&mut self, id: BodyId, values: &[f64], bones: &[Bone], cut: bool) -> bool {
         let Some((_, body)) = self.bodies.get_mut(&id) else { return false };
         body.pose(self.step, bones.iter().copied(), cut);
+        self.mixed = [u64::from(id.0), u64::from(cut)].into_iter().fold(self.mixed, mix);
+        self.mixed = values.iter().map(|value| value.to_bits()).fold(self.mixed, mix);
         if let Some(poses) = &mut self.poses {
             poses.push(Posed { step: self.step, body: id, values: values.to_vec() });
         }
         true
+    }
+
+    /// One number for everything that plugins gave to bodies since the last call, and for where the
+    /// step was seen from. It is another one as soon as a single bit is.
+    pub fn result(&mut self) -> u64 {
+        let View { place, yaw, pitch, fov } = self.camera.in_step(self.step);
+        let view = [place.x, place.y, place.z, yaw, pitch, fov];
+        view.iter().map(|value| value.to_bits()).fold(std::mem::take(&mut self.mixed), mix)
     }
 
     pub(crate) fn remove_body(&mut self, id: BodyId) -> bool {

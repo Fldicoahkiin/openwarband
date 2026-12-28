@@ -6,17 +6,18 @@ mod manifest;
 mod problem;
 mod reference;
 mod registry;
+mod schema;
 mod texts;
 mod watchdog;
 
 pub use functions::{Line, Models, Skeleton, SoundFiles};
 pub use manifest::{Choice, Manifest, Place, Said, Setting, Version, Wanted};
 pub use problem::Problem;
-pub use reference::{Language, reference};
+pub use reference::{Language, reference, tool_reference};
 pub use registry::{FUNCTIONS, Field, Function, Gives, HANDED, Handed, Kind, Text, VALUES};
 
 use crate::{
-    Change, Error, Event, Result, Ticks, World,
+    Change, Error, Event, Result, Settings, Ticks, World,
     world::{Owner, Phase},
 };
 use functions::{Shared, Source, changed};
@@ -44,6 +45,8 @@ pub struct Options {
     pub language: Language,
     /// The file that keeps what the player has set.
     pub settings: Option<PathBuf>,
+    /// What settings have at the start instead of what is in that file.
+    pub values: Option<Settings>,
     /// The longest that a plugin may take for one step or frame, and for loading.
     pub step_limit: Duration,
     pub load_limit: Duration,
@@ -63,6 +66,7 @@ impl Default for Options {
             module: None,
             language: Language::English,
             settings: None,
+            values: None,
             step_limit: Duration::from_millis(500),
             load_limit: Duration::from_secs(10),
             memory: 1 << 30,
@@ -163,7 +167,7 @@ pub struct Host {
     slots: BTreeMap<String, Slot>,
     /// Plugins in the order in which they are called.
     order: Vec<String>,
-    settings: BTreeMap<String, BTreeMap<String, Choice>>,
+    settings: Settings,
     next: u32,
     problems: Vec<Problem>,
     spent: Vec<Spent>,
@@ -214,8 +218,9 @@ impl Host {
             ))
         })()
         .map_err(lua_error)?;
-        let settings = match &options.settings {
-            Some(path) if path.exists() => {
+        let settings = match (&mut options.values, &options.settings) {
+            (Some(values), _) => std::mem::take(values),
+            (None, Some(path)) if path.exists() => {
                 let text = std::fs::read_to_string(path).map_err(|e| Error::file(path, e))?;
                 serde_json::from_str(&text)
                     .map_err(|e| Error::Input(format!("{}: {e}", path.display())))?
@@ -741,19 +746,39 @@ impl Host {
         self.world_mut().phase = Phase::Other;
     }
 
-    fn value_of(&self, id: &str, setting: &Setting) -> Value {
+    /// The value that a setting of this plugin has.
+    pub fn value(&self, id: &str, setting: &Setting) -> Choice {
         let kept = self.settings.get(id).and_then(|values| values.get(&setting.key));
         let value = kept.and_then(|value| setting.fit(value.clone()).ok());
-        match value.unwrap_or_else(|| setting.default.clone()) {
+        value.unwrap_or_else(|| setting.default.clone())
+    }
+
+    /// All values that somebody has set.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    fn value_of(&self, id: &str, setting: &Setting) -> Value {
+        match self.value(id, setting) {
             Choice::Flag(v) => Value::Boolean(v),
             Choice::Number(v) => Value::Number(v),
             Choice::Text(v) => self.lua.create_string(v).map_or(Value::Nil, Value::String),
         }
     }
 
-    /// Changes a setting as the player would, tells the plugin and keeps the value. The answer is
-    /// the value that the setting has now.
+    /// Changes a setting as the player would, tells the plugin and keeps the value in the file. The
+    /// answer is the value that the setting has now.
     pub fn set(&mut self, id: &str, key: &str, value: Choice) -> Result<Choice> {
+        let value = self.change(id, key, value)?;
+        if let Some(path) = &self.options.settings {
+            let text = serde_json::to_string_pretty(&self.settings).expect("texts and numbers");
+            std::fs::write(path, text + "\n").map_err(|e| Error::file(path, e))?;
+        }
+        Ok(value)
+    }
+
+    /// The same, but only for as long as the game runs.
+    pub fn change(&mut self, id: &str, key: &str, value: Choice) -> Result<Choice> {
         let known = self.slots.get(id).and_then(|slot| slot.manifest.as_ref());
         let setting = known
             .and_then(|manifest| manifest.settings.iter().find(|s| s.key == key))
@@ -761,10 +786,6 @@ impl Host {
             .ok_or_else(|| Error::Input(format!("{id} has no setting named {key}")))?;
         let value = setting.fit(value).map_err(Error::Input)?;
         self.settings.entry(id.to_owned()).or_default().insert(key.to_owned(), value.clone());
-        if let Some(path) = &self.options.settings {
-            let text = serde_json::to_string_pretty(&self.settings).expect("texts and numbers");
-            std::fs::write(path, text + "\n").map_err(|e| Error::file(path, e))?;
-        }
         let now = self.value_of(id, &setting);
         if let Some(instance) = self.slots.get(id).and_then(|slot| slot.instance.as_ref()) {
             instance.settings.raw_set(key, &now).map_err(lua_error)?;
@@ -772,6 +793,37 @@ impl Host {
             self.notify(id, &table, "on_setting", (key, now));
         }
         Ok(value)
+    }
+
+    /// Puts something that is not the fault of its code on the list of what went wrong.
+    pub(crate) fn complain(&mut self, id: &str, what: &str) {
+        self.problems.push(Problem::of(id, what));
+    }
+
+    /// Calls a function of the list for somebody who is no plugin. It has to be a
+    /// [plain](Function::is_plain) one, and `arguments` are checked as those of plugins are. The
+    /// error is a sentence.
+    pub fn ask(
+        &mut self,
+        function: &Function,
+        arguments: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        if !function.is_plain() {
+            return Err(format!("{} takes or gives what only a plugin can have", function.path));
+        }
+        function.check(arguments)?;
+        let values = schema::to_lua(&self.lua, function, arguments).map_err(|e| e.to_string())?;
+        let limit = self.options.step_limit;
+        let (answer, _) = self.watchdog.watch(limit, || {
+            self.prelude
+                .get::<mlua::Function>("ask")?
+                .call::<(Value, Option<String>)>((function.path, values))
+        });
+        match answer {
+            Ok((value, None)) => schema::to_json(value),
+            Ok((_, Some(problem))) => Err(problem),
+            Err(error) => Err(error.to_string()),
+        }
     }
 
     fn notify(&mut self, id: &str, table: &Table, name: &str, with: (&str, Value)) {
