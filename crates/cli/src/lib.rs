@@ -3,4 +3,4 @@
 pub mod picture;
 pub mod tour;
 
-pub use wse3_stage::{day, ground, place, resources, scene, stage};
+pub use wse3_stage::{day, ground, place, resources, scene, solid, stage};

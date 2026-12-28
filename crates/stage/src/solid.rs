@@ -4,7 +4,10 @@
 //! A prop or a plant without a body stops nobody. In the game's own tables these are carpets, food,
 //! flags, smoke, houses far away, and plants that have no trunk.
 
-use crate::place::{Placed, placement};
+use crate::{
+    ground::Soils,
+    place::{Placed, placement},
+};
 use anyhow::{Context, Result};
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use std::{
@@ -112,24 +115,14 @@ impl Solid {
     }
 
     /// The ground with what is painted on it: each square has the name of the kind that covers most
-    /// of it, and later kinds lie over earlier ones.
-    fn ground(&mut self, library: &Library, placed: &Placed) {
+    /// of it.
+    fn ground(&mut self, placed: &Placed) {
         let Some(heights) = &placed.heights else { return };
-        let (columns, rows) = (heights.columns, heights.rows);
-        let paint = library.scene_file(&placed.report.scene).ok().and_then(|file| file.paint);
-        let paint = paint.filter(|paint| [paint.columns, paint.rows] == [columns, rows]);
-        for y in 0..rows - 1 {
-            for x in 0..columns - 1 {
-                let covers = |values: &[u8]| {
-                    let corners = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
-                    corners.map(|(x, y)| u32::from(values[y * columns + x])).iter().sum::<u32>()
-                        > 510
-                };
-                let kinds = paint.iter().flat_map(|paint| paint.grounds.iter().rev());
-                let kind = kinds.into_iter().find(|layer| covers(&layer.values));
-                let owner = self.thing(kind.map_or("ground", |layer| &layer.name));
-                self.add(owner, heights.square(x, y).into_iter().flatten());
-            }
+        let Soils { names, squares, .. } = &placed.soils;
+        let columns = heights.columns - 1;
+        for (i, &(kind, painted)) in squares.iter().enumerate() {
+            let owner = self.thing(if painted { &names[usize::from(kind)] } else { "ground" });
+            self.add(owner, heights.square(i % columns, i / columns).into_iter().flatten());
         }
         let size = heights.size();
         self.limits(Vec2::splat(MARGIN), size - MARGIN, heights.lowest());
@@ -170,7 +163,7 @@ impl Solid {
             Ok(())
         };
         let scene = library.scene(&placed.report.scene)?;
-        solid.ground(library, placed);
+        solid.ground(placed);
         if let Some(name) = &scene.body {
             body(&mut solid, name, &scene.name, Affine3A::IDENTITY)?;
             if placed.heights.is_none() {

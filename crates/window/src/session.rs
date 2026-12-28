@@ -3,7 +3,7 @@
 use crate::{
     costs::Costs,
     draw::Drawer,
-    memory,
+    looks, memory,
     place::{self, Visit},
     reach::Reach,
     sound::{Clips, Ears, Listening},
@@ -13,11 +13,12 @@ use anyhow::{Context, Result};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 use wse3_agent::{Agent, Engine, Opening, Thing};
 use wse3_play::{Host, Options, Play, Recording, Settings, Status, Ticks};
 use wse3_render::DeviceOptions;
-use wse3_stage::{day, scene::View, solid::Solid};
+use wse3_stage::{Looks, day, scene::View, solid::Solid};
 use wse3_version::VERSION;
 use wse3_words::{Words, say};
 
@@ -51,6 +52,8 @@ struct Start {
     language: wse3_play::Language,
     settings: Option<PathBuf>,
     solid: Option<Solid>,
+    /// What the surfaces of the place look like.
+    looks: Option<Rc<Looks>>,
     listening: Listening,
 }
 
@@ -83,13 +86,18 @@ impl Start {
             if let (Some(solid), Some(placed)) = (&self.solid, drawer.placed()) {
                 place::fill(world, placed, solid);
             }
+            if let Some(looks) = &self.looks {
+                looks::show(world, looks);
+            }
         })?;
         let bare = {
             let world = host.world();
             world.scene.triangles() == 0 && world.models().next().is_none()
         };
         if bare {
-            host.world_mut().scene.add_shape(&Yard::new().corners(), "stone");
+            let (yard, mut world) = (Yard::new(), host.world_mut());
+            world.scene.add_shape(&yard.corners(), "stone");
+            looks::show(&mut world, &Rc::new(Looks::plain("stone", &yard.vertices)));
         }
         Ok((Play::new(host), bare))
     }
@@ -133,6 +141,7 @@ impl<'a> Session<'a> {
             language: setup.language,
             settings: setup.settings,
             solid,
+            looks: drawer.looks().map(Rc::new),
             listening: setup.listening,
         };
         // A recording knows the values that it was made with if it knows what came of it.

@@ -216,7 +216,7 @@ The engine uses numbers of 32 bits here.
 ```lua
 local scene = plugin.scene
 scene.walk(x, y, z, radius, height, dx, dy, dz)   --> { x, y, z, ground, wall, nx, ny, nz }
-scene.ground(x, y, z, reach)                      --> { z, nx, ny, nz, material } or nil
+scene.ground(x, y, z, reach)                      --> { z, nx, ny, nz, material, soil, surface, r, g, b } or nil
 scene.sweep(x, y, z, radius, height, dx, dy, dz)  --> { share, x, y, z, nx, ny, nz, material, inside } or nil
 scene.ray(x, y, z, dx, dy, dz, reach)             --> { distance, x, y, z, nx, ny, nz, material } or nil
 scene.entry(number)                               --> { x, y, z, yaw } or nil
@@ -225,7 +225,7 @@ shape:remove()
 ```
 
 - **`walk`** is for whoever goes on two feet: it slides along walls, takes steps of up to 45 cm and slopes of up to 57 degrees up and down, stays on the ground, and goes nowhere where its head has no room. `dz` above 0 is a jump; otherwise it says how far to fall where there is no ground.
-- **`ground`** looks down from `z`. A surface up to a millimetre above it still counts.
+- **`ground`** looks down from `z`. A surface up to a millimetre above it still counts. It also says what is to be seen there, so that dust and splinters fit the ground: `soil` is the kind of ground, `surface` the material, and `r`, `g`, `b` its colour without any light.
 - **Nothing below**: `ground` with a long reach gives nil where there is no surface at any depth. Whoever is in the air there falls out of the scene and would fall for ever, so bring them back:
 
   ```lua

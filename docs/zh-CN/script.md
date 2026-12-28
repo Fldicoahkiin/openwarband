@@ -215,7 +215,7 @@ qx, qy, qz, qw = qx / length, qy / length, qz / length, qw / length
 ```lua
 local scene = plugin.scene
 scene.walk(x, y, z, radius, height, dx, dy, dz)   --> { x, y, z, ground, wall, nx, ny, nz }
-scene.ground(x, y, z, reach)                      --> { z, nx, ny, nz, material } 或 nil
+scene.ground(x, y, z, reach)                      --> { z, nx, ny, nz, material, soil, surface, r, g, b } 或 nil
 scene.sweep(x, y, z, radius, height, dx, dy, dz)  --> { share, x, y, z, nx, ny, nz, material, inside } 或 nil
 scene.ray(x, y, z, dx, dy, dz, reach)             --> { distance, x, y, z, nx, ny, nz, material } 或 nil
 scene.entry(number)                               --> { x, y, z, yaw } 或 nil
@@ -224,7 +224,7 @@ shape:remove()
 ```
 
 - **`walk`** 给用两只脚走路的东西用：沿着墙滑，上下 45 厘米以内的台阶和 57 度以内的斜坡，一直贴着地面，头顶不够高的地方过不去。`dz` 大于 0 是起跳，否则是脚下没有地面时往下落多少。
-- **`ground`** 从 `z` 往下找。比 `z` 高不到一毫米的表面也算。
+- **`ground`** 从 `z` 往下找。比 `z` 高不到一毫米的表面也算。它还说明那里看上去是什么，尘土和碎屑就能和地面相配：`soil` 是地面的种类，`surface` 是材质，`r`、`g`、`b` 是不含光照的颜色。
 - **下面什么都没有**：把 `reach` 写得很长，`ground` 仍然给 nil，就说明那里多深都没有表面。这时悬空的人已经掉出场景，会一直往下掉，要把他送回去：
 
   ```lua

@@ -1,7 +1,7 @@
 //! What plugins look at and change. It knows nothing of Lua.
 
 use crate::{
-    Body, Bone, Drawing, Event, Figure, Playing, Scene, ShapeId, SoundEvent, SoundId, View,
+    Body, Bone, Drawing, Event, Figure, Looks, Playing, Scene, ShapeId, SoundEvent, SoundId, View,
     VoiceId, Whence,
     camera::Camera,
     effects::{Effects, Ground, Voice},
@@ -53,6 +53,8 @@ pub struct Posed {
 #[derive(Debug, Default)]
 pub struct World {
     pub scene: Scene,
+    /// What the surfaces of the scene look like, if anybody can tell.
+    pub looks: Option<Box<dyn Looks>>,
     /// Where people start, by number: a place, and the direction they face as in [`View::yaw`].
     pub entries: BTreeMap<u32, (DVec3, f64)>,
     shapes: BTreeMap<ShapeId, Owner>,

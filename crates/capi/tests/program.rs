@@ -142,7 +142,7 @@ fn write_scene(scene: &Scene, path: &Path) {
         put(&bytes);
     }
     put(&count(catalog.materials.len()));
-    put(raw(&catalog.materials.iter().map(material).collect::<Vec<_>>()));
+    put(raw(&catalog.materials.iter().map(|(_, m)| material(m)).collect::<Vec<_>>()));
     put(&count(catalog.meshes.len()));
     for mesh in catalog.meshes {
         let mesh = mesh.source.content().unwrap();

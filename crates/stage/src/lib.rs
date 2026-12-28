@@ -6,6 +6,7 @@ pub mod day;
 mod flames;
 mod grass;
 pub mod ground;
+mod looks;
 pub mod place;
 pub mod resources;
 pub mod scene;
@@ -14,3 +15,4 @@ pub mod solid;
 pub mod stage;
 
 pub use flames::{Source, Sprites, corner, eye};
+pub use looks::{Look, Looks};

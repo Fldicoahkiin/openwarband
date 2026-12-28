@@ -164,6 +164,88 @@ impl Image {
         }
         Ok(Self { size, format: blocks.unwrap_or(PixelFormat::Rgba8), levels })
     }
+
+    /// From the first level that is no larger than this on. If all are larger, the last one.
+    pub fn smaller_than(&self, edge: u32) -> Self {
+        let fits = |&n: &usize| level(self.size, n).iter().all(|length| *length <= edge);
+        let last = self.levels.len() - 1;
+        let first = (0..last).find(fits).unwrap_or(last);
+        let levels = self.levels[first..].to_vec();
+        Self { size: level(self.size, first), format: self.format, levels }
+    }
+
+    /// Width and height of a level.
+    pub fn level_size(&self, index: usize) -> [u32; 2] {
+        level(self.size, index)
+    }
+
+    /// Red, green, blue and alpha of a pixel as they are stored, from 0 to 1. Nothing beyond the edges.
+    pub fn pixel(&self, index: usize, x: u32, y: u32) -> [f32; 4] {
+        let [width, height] = self.level_size(index);
+        let level = self.levels.get(index).filter(|_| x < width && y < height);
+        let Some(bytes) = level else { return [0.0; 4] };
+        let (x, y, width) = (x as usize, y as usize, width as usize);
+        let read = |at: usize, count: usize| bytes.get(at * count..(at + 1) * count);
+        let found = match self.format {
+            PixelFormat::Rgba8 => read(y * width + x, 4)
+                .map(|bytes| std::array::from_fn(|n| f32::from(bytes[n]) / 255.0)),
+            PixelFormat::Rgba16Float => read(y * width + x, 8).map(|bytes| {
+                std::array::from_fn(|n| half(u16::from_le_bytes([bytes[2 * n], bytes[2 * n + 1]])))
+            }),
+            format => read(y / 4 * width.div_ceil(4) + x / 4, format.bytes([4, 4]))
+                .map(|block| block_pixel(format, block, y % 4 * 4 + x % 4)),
+        };
+        found.unwrap_or_default()
+    }
+}
+
+fn half(bits: u16) -> f32 {
+    let size = match bits >> 10 & 31 {
+        0 => f32::from(bits & 1023) * 2f32.powi(-24),
+        31 => f32::INFINITY,
+        power => f32::from(1024 + (bits & 1023)) * 2f32.powi(i32::from(power) - 25),
+    };
+    if bits >> 15 == 0 { size } else { -size }
+}
+
+/// One of the sixteen pixels of a compressed block, counted row by row.
+fn block_pixel(format: PixelFormat, block: &[u8], i: usize) -> [f32; 4] {
+    let (alpha, color) = block.split_at(block.len() - 8);
+    let ends = [0, 2].map(|at| u16::from_le_bytes([color[at], color[at + 1]]));
+    let [a, b] = ends.map(|end| {
+        let part = |shift: u32, most: u16| f32::from(end >> shift & most) / f32::from(most);
+        [part(11, 31), part(5, 63), part(0, 31)]
+    });
+    let between = |share: f32| [0, 1, 2].map(|c| a[c] + (b[c] - a[c]) * share);
+    // With the ends the other way round, the last of the four is a hole.
+    let holes = format == PixelFormat::Bc1 && ends[0] <= ends[1];
+    let pick = word(color, 4) >> (2 * i) & 3;
+    let [red, green, blue] = match (pick, holes) {
+        (0, _) => a,
+        (1, _) => b,
+        (2, false) => between(1.0 / 3.0),
+        (2, true) => between(0.5),
+        (_, false) => between(2.0 / 3.0),
+        (_, true) => [0.0; 3],
+    };
+    let alpha = match format {
+        PixelFormat::Bc2 => f32::from(alpha[i / 2] >> (4 * (i % 2)) & 15) / 15.0,
+        PixelFormat::Bc3 => {
+            let [first, last] = [alpha[0], alpha[1]].map(f32::from);
+            let picks = alpha[2..8].iter().rev().fold(0, |all, b| all << 8 | u64::from(*b));
+            let steps = if alpha[0] > alpha[1] { 7.0 } else { 5.0 };
+            let value = match picks >> (3 * i) & 7 {
+                0 => first,
+                1 => last,
+                6 if steps == 5.0 => 0.0,
+                7 if steps == 5.0 => 255.0,
+                n => first + (last - first) * (n - 1) as f32 / steps,
+            };
+            value / 255.0
+        }
+        _ => f32::from(u8::from(!holes || pick != 3)),
+    };
+    [red, green, blue, alpha]
 }
 
 #[cfg(test)]
@@ -197,6 +279,57 @@ mod tests {
         let format = [32, RGB, 0, 16, 0xf800, 0x07e0, 0x001f, 0];
         let image = Image::dds(&file([1, 1], 1, format, &[0xff, 0xff])).unwrap();
         assert_eq!(image.levels, [[255; 4]]);
+    }
+
+    /// The first four pixels of a block.
+    fn four(format: PixelFormat, block: &[u8]) -> [[f32; 4]; 4] {
+        let image = Image { size: [4, 4], format, levels: vec![block.to_vec()] };
+        [0, 1, 2, 3].map(|x| image.pixel(0, x, 0))
+    }
+
+    #[test]
+    fn blocks_have_pixels() {
+        let close = |a: [f32; 4], b: [f32; 4]| (0..4).all(|c| (a[c] - b[c]).abs() < 1e-6);
+        // Red, blue, and a third and two thirds of the way between them, one after the other.
+        let color = [0x00, 0xf8, 0x1f, 0x00, 0b1110_0100, 0, 0, 0];
+        let pixels = four(PixelFormat::Bc1, &color);
+        assert_eq!(pixels[..2], [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]]);
+        assert!(close(pixels[2], [2.0 / 3.0, 0.0, 1.0 / 3.0, 1.0]), "{:?}", pixels[2]);
+        assert!(close(pixels[3], [1.0 / 3.0, 0.0, 2.0 / 3.0, 1.0]), "{:?}", pixels[3]);
+        // With the ends the other way round, half of the way, and nothing at all.
+        let color = [0x1f, 0x00, 0x00, 0xf8, 0b1110_0100, 0, 0, 0];
+        assert_eq!(four(PixelFormat::Bc1, &color)[2..], [[0.5, 0.0, 0.5, 1.0], [0.0; 4]]);
+        // Alpha from 255 to 0 in eight steps, of which the first pixels take the first three.
+        let block = [&[255, 0, 0b1000_1000, 0, 0, 0, 0, 0], &color[..]].concat();
+        let pixels = four(PixelFormat::Bc3, &block);
+        assert_eq!([pixels[0][3], pixels[1][3]], [1.0, 0.0]);
+        assert!((pixels[2][3] - 6.0 / 7.0).abs() < 1e-6, "{}", pixels[2][3]);
+    }
+
+    #[test]
+    fn every_block_has_its_place() {
+        // 8 by 8 pixels in four blocks of one colour each, and a last level of one.
+        let block =
+            |color: u16| [color.to_le_bytes(), color.to_le_bytes(), [0; 2], [0; 2]].concat();
+        let blocks = [0xf800, 0x07e0, 0x001f, 0xffff].map(block).concat();
+        let levels = vec![blocks, block(0x07e0), block(0), block(0xf800)];
+        let image = Image { size: [8, 8], format: PixelFormat::Bc1, levels };
+        let corners = [(1, 1), (5, 2), (3, 7), (4, 4)].map(|(x, y)| image.pixel(0, x, y));
+        let [red, green, blue] =
+            [0, 1, 2].map(|c| std::array::from_fn(|n| f32::from(n == c || n == 3)));
+        assert_eq!(corners, [red, green, blue, [1.0; 4]]);
+        assert_eq!([image.pixel(1, 3, 3), image.pixel(3, 0, 0)], [green, red]);
+        assert_eq!([image.pixel(0, 8, 0), image.pixel(4, 0, 0)], [[0.0; 4]; 2]);
+    }
+
+    #[test]
+    fn small_levels_are_found() {
+        // 16x16, 8x8, 4x4, 2x2 and 1x1.
+        let image = Image::dds(&file([16, 16], 5, DXT1, &[0; 184])).unwrap();
+        let small = image.smaller_than(8);
+        assert_eq!((small.size, small.levels.len()), ([8, 8], 4));
+        let single = Image::dds(&file([16, 16], 1, DXT1, &[0; 128])).unwrap();
+        assert_eq!(single.smaller_than(8), single);
     }
 
     #[test]

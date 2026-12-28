@@ -213,6 +213,26 @@ pub const FUNCTIONS: &[Function] = &[
                 NORMAL[1],
                 NORMAL[2],
                 MATERIAL,
+                maybe(
+                    "soil",
+                    Kind::Material,
+                    "The kind of ground that is painted there, such as `turf`, also under a plant or a prop. nil where there is no such ground, as in rooms.",
+                    "那里刷的地面种类，例如 `turf`。上面有植物或物件时也给出。没有这种地面的地方是 nil，例如室内。",
+                ),
+                maybe(
+                    "surface",
+                    Kind::Material,
+                    "The material that is seen there. On a prop that of its mesh, and on the ground the same as `soil`. nil where nothing is seen, as on a shape that a plugin has added.",
+                    "看到的材质。物件上是网格的材质，地面上和 `soil` 一样。那里没有画出来的表面时是 nil，例如插件加的形状。",
+                ),
+                maybe(
+                    "r",
+                    Kind::Number,
+                    "What colour the surface has, on the average of a metre or so. Linear from 0 to 1, as drawings and effects take it, and without any light: at night it is the same.",
+                    "表面的颜色，取周围一米左右的平均。线性的，0 到 1，可以直接用在绘图和特效里。不含光照，夜里也一样。",
+                ),
+                maybe("g", Kind::Number, "", ""),
+                maybe("b", Kind::Number, "", ""),
             ],
             text(
                 "The highest surface at or below the place, or nil.",

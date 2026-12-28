@@ -320,6 +320,7 @@ What differs in the picture:
 | The same with and without occlusion culling, on each backend | No pixel differs, and fewer than half of the tested instances are drawn |
 | 45 arenas and taverns one after the other on one device | No error, no message |
 | The painted sun of two skies against the direction of the light in the table | 10 degrees |
+| Colours that [scripts are told](script.md#scene) against pictures of the same square metre in even light, at 272 points of four places | Half of them within 8 %, four fifths within 15 % |
 
 Scales of props could not be checked: the running game reported 0 for all of them.
 

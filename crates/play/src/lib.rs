@@ -10,6 +10,7 @@ mod clock;
 mod drawing;
 mod effects;
 mod input;
+mod looks;
 mod play;
 mod plugin;
 mod scene;
@@ -21,6 +22,7 @@ pub use camera::View;
 pub use clock::{Clock, Due, MOST_STEPS, Ticks};
 pub use drawing::{Batch, Blend, Drawing, MOST_POINTS, Point};
 pub use input::{Change, Changed, Event, Input, KEYS, Key, MOVING, Recording, Settings};
+pub use looks::{Look, Looks};
 pub use play::Play;
 pub use plugin::{
     Choice, Compiler, FUNCTIONS, Field, Function, Gives, HANDED, Handed, Host, Kind, Line,

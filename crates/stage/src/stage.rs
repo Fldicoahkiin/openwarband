@@ -3,6 +3,7 @@
 use crate::{
     army,
     flames::{Flames, Sprites},
+    looks::Looks,
     place::{self, Placed, Static},
     resources::{self, Catalog, LoadReport, Loaded, Pace, Sphere},
     scene::{Person, Prop, Scene},
@@ -422,7 +423,10 @@ impl<'a> Stage<'a> {
         frame: impl FnMut(&mut Renderer) -> Result<()>,
     ) -> Result<Self> {
         let mut content = Content::new(library, scene)?;
-        let loaded = resources::load(renderer, &mut content.catalog, pace, frame)?;
+        let touched = content.statics.iter().filter(|object| object.solid);
+        let finest = touched.filter_map(|object| object.levels.first());
+        let wanted = finest.flat_map(|(_, parts)| parts.iter().map(|part| part.0)).collect();
+        let loaded = resources::load(renderer, &mut content.catalog, &wanted, pace, frame)?;
         let sky_map = match &scene.sky_map {
             None => None,
             Some(map) => {
@@ -448,6 +452,15 @@ impl<'a> Stage<'a> {
 
     pub fn content(&self) -> &Content<'a> {
         &self.content
+    }
+
+    /// What the surfaces look like that can be touched.
+    pub fn looks(&self) -> Looks {
+        let Loaded { contents, spheres, kept, .. } = &self.loaded;
+        let Content { statics, catalog, .. } = &self.content;
+        let soils = self.content.place.as_ref().map(|place| place.soils.clone());
+        let (materials, textures) = (catalog.materials.clone(), kept.clone());
+        Looks::new(statics, contents, spheres, materials, textures, soils.unwrap_or_default())
     }
 
     pub fn load_report(&self) -> &LoadReport {

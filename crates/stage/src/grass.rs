@@ -83,23 +83,17 @@ fn sorts<'a>(catalog: &mut Catalog<'a>, scene: &Scene) -> Result<Vec<Sort<'a>>> 
                 };
                 let material = catalog.material(mesh, &mesh.mesh.material, false)?;
                 // The shadow of a blade of grass is thinner than what a shadow map can hold.
-                let plain = catalog.materials[material.0 as usize];
-                let known = catalog.materials.iter().position(|m| {
-                    *m == Material {
-                        receives_shadow: true,
-                        casts_shadow: false,
-                        two_sided: true,
-                        ..plain
-                    }
-                });
+                let (name, plain) = catalog.materials[material.0 as usize].clone();
+                let blades = Material {
+                    receives_shadow: true,
+                    casts_shadow: false,
+                    two_sided: true,
+                    ..plain
+                };
+                let known = catalog.materials.iter().position(|(_, other)| *other == blades);
                 let material = match known {
                     Some(i) => MaterialId(i as u32),
-                    None => catalog.add_material(Material {
-                        receives_shadow: true,
-                        casts_shadow: false,
-                        two_sided: true,
-                        ..plain
-                    }),
+                    None => catalog.add_material(&name, blades),
                 };
                 parts.push((source.content()?, material));
             }
@@ -165,7 +159,8 @@ pub fn grow(
             }
             for (material, content) in drawn {
                 let mesh = catalog.made("grass", content);
-                grass.patches.push(Static::plain(Affine3A::IDENTITY, vec![(mesh, material)]));
+                let patch = Static::plain(Affine3A::IDENTITY, vec![(mesh, material)]);
+                grass.patches.push(Static { solid: false, ..patch });
             }
         }
     }

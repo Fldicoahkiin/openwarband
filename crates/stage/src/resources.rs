@@ -4,12 +4,13 @@
 //! reads and decodes on worker threads, and hands everything to the renderer on the calling thread,
 //! a few megabytes at a time.
 
+use crate::looks::{Kept, Small};
 use anyhow::{Context, Result};
 use glam::Vec3;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Mutex, mpsc},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 use wse3_assets::{Error, Geometry, Library, Located, Part};
@@ -58,7 +59,7 @@ pub fn vertex(position: Vec3, normal: Vec3, uv: [f32; 2]) -> Vertex {
 }
 
 impl MeshContent {
-    fn sphere(&self) -> Sphere {
+    pub(crate) fn sphere(&self) -> Sphere {
         let points = || self.vertices.iter().map(|v| Vec3::from(v.position));
         let start = (Vec3::INFINITY, Vec3::NEG_INFINITY);
         let (low, high) = points().fold(start, |(low, high), p| (low.min(p), high.max(p)));
@@ -141,7 +142,8 @@ pub enum TextureEntry {
 pub struct Catalog<'a> {
     pub library: &'a Library,
     pub meshes: Vec<MeshEntry<'a>>,
-    pub materials: Vec<Material>,
+    /// With their names. That of the ground is empty: the kind of ground at a place is its name.
+    pub materials: Vec<(String, Material)>,
     pub textures: Vec<(TextureEntry, TextureUse)>,
     /// Names that something asked for and nothing has, with how often.
     pub missing: BTreeMap<String, u32>,
@@ -220,7 +222,7 @@ impl<'a> Catalog<'a> {
     /// The material of a mesh, `worn` if people wear it. Plain where the files have none.
     pub fn material(&mut self, near: Located<'a>, name: &str, worn: bool) -> Result<MaterialId> {
         let Some(source) = self.found(self.library.material(near, name))? else {
-            return Ok(self.add_material(Material::default()));
+            return Ok(self.add_material(name, Material::default()));
         };
         let key = (std::ptr::from_ref(source), worn);
         if let Some(&id) = self.material_ids.get(&key) {
@@ -274,13 +276,13 @@ impl<'a> Catalog<'a> {
             writes_depth: source.flags & 8 == 0,
             ..plain
         };
-        let id = self.add_material(material);
+        let id = self.add_material(name, material);
         self.material_ids.insert(key, id);
         Ok(id)
     }
 
-    pub fn add_material(&mut self, material: Material) -> MaterialId {
-        self.materials.push(material);
+    pub fn add_material(&mut self, name: &str, material: Material) -> MaterialId {
+        self.materials.push((name.to_owned(), material));
         MaterialId(self.materials.len() as u32 - 1)
     }
 }
@@ -309,6 +311,9 @@ pub struct Loaded {
     pub spheres: Vec<Sphere>,
     pub materials: Vec<MaterialId>,
     pub textures: Vec<TextureId>,
+    /// Meshes that somebody wants to have, and what there is to say about their textures.
+    pub contents: Vec<Option<Arc<MeshContent>>>,
+    pub kept: Vec<Option<Kept>>,
     /// In place of textures that could not be read.
     white: Option<TextureId>,
     pub report: LoadReport,
@@ -330,7 +335,7 @@ enum Job<'a> {
 
 enum Done {
     Mesh(MeshContent, Sphere),
-    Texture(Vec<u8>, TextureUse),
+    Texture(Vec<u8>, Small, TextureUse),
     Pixels([u32; 2], Vec<u8>, TextureUse),
 }
 
@@ -349,8 +354,9 @@ impl Job<'_> {
                 let bytes = std::fs::read(&path);
                 let bytes = bytes.with_context(|| format!("texture {}", path.display()))?;
                 // Damaged files are found here, where nobody waits.
-                Image::dds(&bytes).with_context(|| format!("texture {}", path.display()))?;
-                Ok(Done::Texture(bytes, usage))
+                let image = Image::dds(&bytes);
+                let image = image.with_context(|| format!("texture {}", path.display()))?;
+                Ok(Done::Texture(bytes, Small::new(&image, usage), usage))
             }
         }
     }
@@ -363,11 +369,13 @@ pub struct Pace {
     pub per_frame: Duration,
 }
 
-/// Loads everything in a catalog. `frame` runs whenever a frame's share of the uploads is done, and
-/// may draw what is there. Files that are damaged go on the list of what is missing.
+/// Loads everything in a catalog, and keeps the meshes that `wanted` names. `frame` runs whenever a
+/// frame's share of the uploads is done, and may draw what is there. Files that are damaged go on the
+/// list of what is missing.
 pub fn load(
     renderer: &mut Renderer,
     catalog: &mut Catalog,
+    wanted: &HashSet<MeshId>,
     pace: Pace,
     mut frame: impl FnMut(&mut Renderer) -> Result<()>,
 ) -> Result<Loaded> {
@@ -437,8 +445,11 @@ pub fn load(
                         report.triangles += content.indices.len() / 3;
                         let bytes = size_of_val(&content.vertices[..]) + content.indices.len() * 4;
                         report.megabytes += bytes as f64 / 1e6;
+                        let id = MeshId(out.contents.len() as u32);
+                        out.contents.push(wanted.contains(&id).then(|| Arc::new(content)));
                     }
-                    Ok(Done::Texture(bytes, usage)) => {
+                    Ok(Done::Texture(bytes, small, usage)) => {
+                        out.kept.push(Some(Kept::Small(small)));
                         let texture = TextureSource::Dds(&bytes);
                         out.textures.push(renderer.create_texture(texture, usage)?);
                         report.megabytes += bytes.len() as f64 / 1e6;
@@ -448,13 +459,16 @@ pub fn load(
                         let texture = TextureSource::Pixels { size, format, levels: &[&pixels] };
                         out.textures.push(renderer.create_texture(texture, usage)?);
                         report.megabytes += pixels.len() as f64 / 1e6;
+                        out.kept.push(Some(Kept::Pixels { size, pixels }));
                     }
                     Err(error) => {
                         *missing.entry(format!("damaged {error:#}")).or_default() += 1;
                         if texture {
                             out.textures.push(white);
+                            out.kept.push(None);
                         } else {
                             meshes.push(None);
+                            out.contents.push(None);
                             out.spheres.push(Sphere::default());
                         }
                     }
@@ -480,7 +494,7 @@ pub fn load(
         });
     }
     let made = |id: Option<TextureId>| id.map(|id| out.textures[id.0 as usize]);
-    for material in &catalog.materials {
+    for (_, material) in &catalog.materials {
         let cover = material.cover.map(|cover| Cover {
             mask: out.textures[cover.mask.0 as usize],
             surfaces: cover.surfaces.map(|surface| {

@@ -83,6 +83,9 @@ Gives a table. The highest surface at or below the place, or nil.
 | `z` | number | Its height. |
 | `nx` `ny` `nz` | number | The direction the surface faces, one metre long. |
 | `material` | text | The name that the shape was given. |
+| `soil` | text, not always there | The kind of ground that is painted there, such as `turf`, also under a plant or a prop. nil where there is no such ground, as in rooms. |
+| `surface` | text, not always there | The material that is seen there. On a prop that of its mesh, and on the ground the same as `soil`. nil where nothing is seen, as on a shape that a plugin has added. |
+| `r` `g` `b` | number, not always there | What colour the surface has, on the average of a metre or so. Linear from 0 to 1, as drawings and effects take it, and without any light: at night it is the same. |
 
 <a id="plugin-scene-sweep"></a>
 ## `plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`

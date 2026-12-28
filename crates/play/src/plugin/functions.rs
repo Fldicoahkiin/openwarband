@@ -12,7 +12,7 @@ use crate::{
     sound::MOST_FILES,
     world::Owner,
 };
-use glam::{Affine3A, DVec3, Quat, Vec3};
+use glam::{Affine3A, DVec2, DVec3, Quat, Vec3};
 use mlua::{IntoLuaMulti, Lua, LuaString, MultiValue, Result, Table, Value};
 use std::{
     cell::RefCell,
@@ -235,12 +235,16 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     // The scene.
     function!("material", |_lua, s, id: u32| Ok(s.world.scene.material(MaterialId(id)).to_owned()));
     function!("plugin.scene.ground", |lua, s, _owner: u32, x: f64, y: f64, z: f64, reach: f64| {
-        match s.world.scene.ground(DVec3::new(x, y, z), reach) {
-            Some(g) => {
-                (g.height, g.normal.x, g.normal.y, g.normal.z, g.material.0).into_lua_multi(lua)
-            }
-            None => ().into_lua_multi(lua),
-        }
+        let Some(g) = s.world.scene.ground(DVec3::new(x, y, z), reach) else {
+            return ().into_lua_multi(lua);
+        };
+        let looks = s.world.looks.as_ref();
+        let look = looks.and_then(|looks| looks.look(DVec3::new(x, y, g.height), g.normal));
+        let soil = looks.and_then(|looks| looks.soil(DVec2::new(x, y)));
+        let [red, green, blue] = [0, 1, 2].map(|c| look.map(|look| look.color[c]));
+        let DVec3 { x: nx, y: ny, z: nz } = g.normal;
+        let seen = (look.map(|look| look.material.0), red, green, blue);
+        (g.height, nx, ny, nz, g.material.0, soil.map(|soil| soil.0), seen).into_lua_multi(lua)
     });
     function!("plugin.scene.walk", |lua,
                                     s,

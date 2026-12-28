@@ -24,7 +24,7 @@ use wse3_render::{
     TextureSource, TextureUse, TransparentOrder, Vertex,
 };
 use wse3_stage::{
-    Sprites,
+    Looks, Sprites,
     place::Placed,
     scene::{Scene, View},
     stage::{Moment, Stage},
@@ -191,6 +191,11 @@ impl<'a> Drawer<'a> {
     pub fn leave(&mut self) -> Result<()> {
         self.index = 0;
         self.stage.take().map_or(Ok(()), |stage| stage.destroy(&mut self.renderer))
+    }
+
+    /// What the surfaces of the place of the game look like.
+    pub fn looks(&self) -> Option<Looks> {
+        self.stage.as_ref().map(Stage::looks)
     }
 
     /// What is in the place of the game.

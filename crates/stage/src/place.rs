@@ -3,7 +3,7 @@
 use crate::{
     flames::Source,
     grass,
-    ground::{self, Heights, Surface},
+    ground::{self, Heights, Soils, Surface},
     resources::{Catalog, vertex},
     scene::Place,
 };
@@ -18,12 +18,14 @@ pub struct Static {
     pub place: Affine3A,
     /// Levels of detail by number, from 0 for the finest to 4. Some are missing.
     pub levels: Vec<(usize, Vec<(MeshId, MaterialId)>)>,
+    /// Not for grass, which nobody can touch.
+    pub solid: bool,
 }
 
 impl Static {
     /// Something that looks the same from everywhere.
     pub fn plain(place: Affine3A, parts: Vec<(MeshId, MaterialId)>) -> Self {
-        Self { place, levels: vec![(0, parts)] }
+        Self { place, levels: vec![(0, parts)], solid: true }
     }
 }
 
@@ -62,6 +64,8 @@ pub struct Placed {
     /// Flames, smoke and the like.
     pub sources: Vec<Source>,
     pub heights: Option<Heights>,
+    /// What is painted on it.
+    pub soils: Soils,
     pub entries: Vec<Entry>,
     /// Meshes and places of props, which nobody can stand in.
     pub obstacles: Vec<(String, Affine3A)>,
@@ -153,7 +157,7 @@ impl Site<'_, '_> {
             }
             levels.push((level, drawn));
         }
-        self.out.statics.push(Static { place, levels });
+        self.out.statics.push(Static { place, levels, solid: true });
         Ok(true)
     }
 
@@ -261,6 +265,7 @@ impl Site<'_, '_> {
             self.out.report.grass = grass.tufts;
             self.out.statics.extend(grass.patches);
         }
+        self.out.soils = surface.soils(kinds, &heights);
         self.out.heights = Some(heights);
         Ok(())
     }
@@ -274,6 +279,7 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
         lights: vec![],
         sources: vec![],
         heights: None,
+        soils: Soils::default(),
         entries: vec![],
         obstacles: vec![],
         report: PlaceReport {
@@ -318,6 +324,7 @@ pub fn floor(catalog: &mut Catalog, side: f32) -> Static {
     };
     let mesh = catalog.made("floor", mesh);
     let color = [0.22, 0.21, 0.19, 1.0];
-    let material = catalog.add_material(Material { color, roughness: 0.9, ..Default::default() });
+    let material = Material { color, roughness: 0.9, ..Default::default() };
+    let material = catalog.add_material("floor", material);
     Static::plain(Affine3A::IDENTITY, vec![(mesh, material)])
 }

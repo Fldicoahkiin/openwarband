@@ -4,16 +4,20 @@
 
 mod support;
 
-use std::path::PathBuf;
+use glam::Vec3;
+use std::{collections::BTreeMap, path::PathBuf};
 use wse3::{
     day,
     picture::Picture,
     place::{sky, towards_sun},
     scene::{Army, Effects, Place, Scene, ToneCurve, View},
+    solid::Solid,
     stage::Stage,
     tour::{self, Plan},
 };
-use wse3_render::{Api, Culled, DeviceOptions, Renderer, TargetDesc, TargetFormat};
+use wse3_render::{
+    Api, Camera, Culled, DeviceOptions, Fog, Frame, Output, Renderer, TargetDesc, TargetFormat,
+};
 
 fn grounds() -> Option<PathBuf> {
     let folder = std::env::var_os("WSE3_REFERENCE").expect("WSE3_REFERENCE names a folder");
@@ -127,6 +131,116 @@ fn the_painted_sun_stands_where_the_light_comes_from() {
         let away = x.hypot(y).atan().to_degrees();
         println!("{count} pixels, {away:.1} degrees from the middle at {hour}");
         assert!(away < 10.0, "{away} degrees at {hour}");
+    }
+    assert_eq!(renderer.messages(), [""; 0]);
+}
+
+/// Whether a straight way goes through a triangle. Möller and Trumbore, 1997.
+fn meets(from: Vec3, way: Vec3, [a, b, c]: [Vec3; 3]) -> bool {
+    let (ab, ac, across) = (b - a, c - a, way.cross(c - a));
+    let turn = 1.0 / ab.dot(across);
+    let u = (from - a).dot(across) * turn;
+    let side = (from - a).cross(ab);
+    let v = way.dot(side) * turn;
+    turn.is_finite()
+        && u >= 0.0
+        && v >= 0.0
+        && u + v <= 1.0
+        && (0.0..1.0).contains(&(ac.dot(side) * turn))
+}
+
+/// Floors, roofs and slopes from close by, in light that comes evenly from everywhere. So the picture
+/// has the colours of the surfaces and nothing else, and comes from the textures on the card.
+#[test]
+#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and a graphics card"]
+fn surfaces_have_the_colour_that_scripts_are_told() {
+    let library = support::library();
+    let mut renderer = renderer(Api::Direct3d11);
+    let desc = TargetDesc { size: [64; 2], format: TargetFormat::Rgba8, shared: false };
+    let target = renderer.create_target(&desc).unwrap();
+    let linear = |byte: u8| {
+        let c = f32::from(byte) / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    // Vaults are only there for those who stand below them, so the castle ends under its own.
+    let places = [
+        ("scn_village_1", f32::INFINITY),
+        ("scn_town_1_arena", f32::INFINITY),
+        ("scn_town_1_tavern", f32::INFINITY),
+        ("scn_castle_1_interior", 7.0),
+    ];
+    for (name, vault) in places {
+        let place =
+            Place { scene: name.into(), grounds: grounds(), grass: 0.0, ..Default::default() };
+        let scene = day::visit(&library, place, [64; 2]).unwrap();
+        let stage = Stage::new(&mut renderer, &library, &scene).unwrap();
+        let looks = stage.looks();
+        let names: Vec<&str> = looks.names().collect();
+        let placed = stage.content().place.as_ref().unwrap();
+        let solid = Solid::new(&library, placed, &mut BTreeMap::new()).unwrap();
+        let middle = placed.entries[0].position;
+        let near = solid.corners.as_chunks::<3>().0.iter().filter_map(|&[a, b, c]| {
+            let (point, across) = ((a + b + c) / 3.0, (b - a).cross(c - a) / 2.0);
+            // Large enough that the picture shows little else.
+            let (area, normal) = (across.length(), across.normalize_or_zero());
+            let normal = normal * normal.z.signum();
+            let fits = area > 1.5 && normal.z > 0.7 && point.z < vault;
+            let fits = fits && point.distance(middle) < 40.0;
+            fits.then_some((point, normal))
+        });
+        // Without furniture that stands in the way of the camera.
+        let near = near.filter(|&(point, normal)| {
+            let [from, way] = [point + normal * 0.05, normal * 1.5];
+            !solid.corners.as_chunks::<3>().0.iter().any(|corners| meets(from, way, *corners))
+        });
+        let near: Vec<(Vec3, Vec3)> = near.collect();
+        let mut away: Vec<(f32, String)> = vec![];
+        for &(point, normal) in near.iter().step_by((near.len() / 100).max(1)) {
+            let Some(look) = looks.at(point, normal) else { continue };
+            // A metre of the surface from top to bottom.
+            let camera = Camera::look_at(
+                point + normal * 1.5,
+                point,
+                2.0 * (1f32 / 3.0).atan(),
+                1.0,
+                0.05,
+                50.0,
+            );
+            let moment = stage.moment(&camera, 0.0, None);
+            let frame = Frame {
+                lights: &[],
+                sky: [1.0; 3],
+                ground: [1.0; 3],
+                sky_map: None,
+                fog: Fog::default(),
+                effects: wse3_render::Effects::NONE,
+                output: Output { tone_curve: wse3_render::ToneCurve::None, ..Output::default() },
+                ..stage.frame(camera, &moment, 0, 0.0, None)
+            };
+            renderer.render(target, &frame).unwrap();
+            let pixels = renderer.read(target).unwrap();
+            let sum = pixels.as_chunks::<4>().0.iter().fold([0.0; 3], |sum: [f32; 3], pixel| {
+                [0, 1, 2].map(|c| sum[c] + linear(pixel[c]) / 4096.0)
+            });
+            let most = (0..3).map(|c| (sum[c] - look.color[c]).abs()).fold(0.0, f32::max);
+            let bright = sum.into_iter().fold(0.02, f32::max);
+            let text =
+                format!("{} at {point}: {:?}, drawn {sum:?}", names[look.material], look.color);
+            away.push((most / bright, text));
+        }
+        away.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let at = |share: f32| away[(away.len() as f32 * share) as usize].0;
+        println!(
+            "{name}: {} of {}, {:.3} {:.3} {:.3}",
+            away.len(),
+            near.len(),
+            at(0.5),
+            at(0.8),
+            at(0.95)
+        );
+        away.iter().rev().take(6).for_each(|(far, text)| println!("  {far:.2} {text}"));
+        assert!(away.len() > 20 && at(0.5) < 0.08 && at(0.8) < 0.15, "{name}");
+        stage.destroy(&mut renderer).unwrap();
     }
     assert_eq!(renderer.messages(), [""; 0]);
 }

@@ -157,6 +157,30 @@ pub struct Surface {
     columns: usize,
 }
 
+/// The kind of ground of each square.
+#[derive(Clone, Debug, Default)]
+pub struct Soils {
+    columns: usize,
+    cell: f32,
+    /// Names of the kinds.
+    pub names: Vec<String>,
+    /// A position in `names`, and whether it was painted there. Along X first.
+    pub squares: Vec<(u16, bool)>,
+}
+
+impl Soils {
+    /// A position in `names`. `None` beside the ground, and in rooms, which have none.
+    pub fn at(&self, place: Vec2) -> Option<usize> {
+        let rows = self.squares.len().checked_div(self.columns)?;
+        let at = place / self.cell;
+        let within = at.cmpge(Vec2::ZERO).all()
+            && at.cmple(Vec2::new(self.columns as f32, rows as f32)).all();
+        // The last corner belongs to the last square.
+        let (x, y) = ((at.x as usize).min(self.columns - 1), (at.y as usize).min(rows - 1));
+        within.then(|| usize::from(self.squares[y * self.columns + x].0))
+    }
+}
+
 /// The kind of ground that a climate has where nothing was painted.
 ///
 /// This is a guess from pictures of the game. The scene files do not say it.
@@ -236,6 +260,37 @@ impl Surface {
             left -= seen;
             (i, seen)
         })
+    }
+
+    /// What covers most of each square: the last kind that was painted over more than half of it, or
+    /// else what is there where nothing was painted, which is grass or the bare ground under it.
+    pub fn soils(&self, kinds: &[GroundKind], heights: &Heights) -> Soils {
+        let (columns, rows) = (heights.columns - 1, heights.rows - 1);
+        let grown = usize::from(kinds[self.base].under.is_some());
+        let bare = kinds[self.base].under.as_ref();
+        let bare = bare.and_then(|under| kinds.iter().position(|kind| kind.material == *under));
+        let square = |x: usize, y: usize| {
+            let covers = |values: &[u8]| {
+                let corners = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
+                let sum = |(x, y)| u32::from(values[y * self.columns + x]);
+                corners.map(sum).iter().sum::<u32>() > 510
+            };
+            let painted = self.layers[grown..].iter().rev().find(|layer| covers(&layer.1));
+            match (painted, self.layers[..grown].first()) {
+                (Some((kind, _)), _) => (*kind as u16, true),
+                (None, Some((_, grass))) if !covers(grass) => {
+                    (bare.unwrap_or(self.base) as u16, false)
+                }
+                _ => (self.base as u16, false),
+            }
+        };
+        let places = (0..rows).flat_map(|y| (0..columns).map(move |x| (x, y)));
+        Soils {
+            columns,
+            cell: heights.cell,
+            names: kinds.iter().map(|kind| kind.name.clone()).collect(),
+            squares: places.map(|(x, y)| square(x, y)).collect(),
+        }
     }
 
     /// How much of a corner is covered by a kind of ground that is as green as grass.
@@ -342,14 +397,15 @@ pub fn build(
                 surfaces,
             })
         };
-        let material = catalog.add_material(Material {
+        let material = Material {
             base_color: base.0,
             normal: base.1,
             color: [TINT[0], TINT[1], TINT[2], 1.0],
             roughness: 0.95,
             cover,
             ..Default::default()
-        });
+        };
+        let material = catalog.add_material("", material);
         let mut pieces: BTreeMap<[usize; 2], Vec<[usize; 2]>> = BTreeMap::new();
         for [x, y] in squares {
             pieces.entry([x / PIECE, y / PIECE]).or_default().push([x, y]);
@@ -419,6 +475,38 @@ mod tests {
         // Folded between the two low corners, or from the low corner to the high one.
         assert_eq!(square(0).at(middle), 0.0);
         assert_eq!(square(1).at(middle), 0.5);
+    }
+
+    #[test]
+    fn the_last_kind_that_covers_most_of_a_square_is_there() {
+        let kind = |name: &str, material: &str, under: Option<&str>| GroundKind {
+            name: name.into(),
+            material: material.into(),
+            under: under.map(str::to_owned),
+            size: 4.0,
+            color: None,
+        };
+        let kinds = [
+            kind("turf", "grass", Some("bare")),
+            kind("earth", "bare", None),
+            kind("path", "gravel", None),
+        ];
+        // Three squares in a row: grass, earth because grass is thin, and earth with a path over it.
+        let grass = vec![200, 200, 50, 0, 200, 200, 50, 0];
+        let path = vec![0, 0, 100, 255, 0, 0, 100, 255];
+        let surface =
+            Surface { layers: vec![(0, grass), (2, path)], base: 0, colors: None, columns: 4 };
+        let soils = surface.soils(&kinds, &Heights::flat(2.0, 4, 2, 0.0));
+        let at = |x: f32| soils.at(Vec2::new(x, 1.0)).map(|kind| soils.names[kind].as_str());
+        assert_eq!(
+            [at(1.0), at(3.0), at(5.0), at(6.0)],
+            [Some("turf"), Some("earth"), Some("path"), Some("path")]
+        );
+        assert_eq!([at(-0.1), at(6.1)], [None, None]);
+        assert_eq!(
+            soils.squares.iter().map(|square| square.1).collect::<Vec<_>>(),
+            [false, false, true]
+        );
     }
 
     #[test]
