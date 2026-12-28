@@ -155,15 +155,18 @@ fn run(command: Command) -> Result<Value> {
             let uploading = milliseconds(start);
 
             let mut cpu = vec![];
-            let mut gpu: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+            let mut gpu = vec![];
+            let mut gpu_passes: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
             let start = Instant::now();
             let time = |frame: u32| scene.time - (frames - 1 - frame) as f32 * step;
             let mut render = |frame: u32| {
                 let before = frame.checked_sub(1).map(time);
                 let report = stage.render(&mut renderer, target, frame, time(frame), before)?;
                 cpu.push(report.cpu.as_secs_f64() * 1000.0);
-                for &(pass, milliseconds) in renderer.gpu_times() {
-                    gpu.entry(pass).or_default().push(f64::from(milliseconds));
+                let times = renderer.gpu_times();
+                gpu.push(times.iter().map(|&(_, milliseconds)| f64::from(milliseconds)).sum());
+                for &(pass, milliseconds) in times {
+                    gpu_passes.entry(pass).or_default().push(f64::from(milliseconds));
                 }
                 Ok::<_, anyhow::Error>(report)
             };
@@ -173,7 +176,8 @@ fn run(command: Command) -> Result<Value> {
             }
             renderer.wait()?;
             let drawing = milliseconds(start) / f64::from(frames);
-            let gpu: BTreeMap<_, _> = gpu.into_iter().map(|(k, v)| (k, median(v))).collect();
+            let gpu_passes: BTreeMap<_, _> =
+                gpu_passes.into_iter().map(|(pass, times)| (pass, median(times))).collect();
             let picture = Picture::new(scene.size, &renderer.read(target)?)?;
             picture.save(&out)?;
 
@@ -206,8 +210,8 @@ fn run(command: Command) -> Result<Value> {
                     "upload": uploading,
                     "frame": drawing,
                     "frame_cpu": median(cpu),
-                    "gpu": gpu.values().sum::<f64>(),
-                    "gpu_passes": gpu,
+                    "gpu": median(gpu),
+                    "gpu_passes": gpu_passes,
                 },
                 "warnings": library.warnings,
                 "validation_messages": renderer.messages(),
