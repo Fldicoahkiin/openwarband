@@ -38,7 +38,7 @@ let mut renderer = Renderer::new(&DeviceOptions::default())?;
 let mesh = renderer.create_mesh(&MeshData { vertices, indices, dynamic: false })?;
 let material = renderer.create_material(&Material::default())?;
 let target = renderer.create_target(&TargetDesc { size, format: TargetFormat::Bgra8, shared: false })?;
-renderer.render(target, &Frame { camera, lights, joints, draws, .. })?;
+renderer.render(target, &frame)?;
 ```
 
 [Design](docs/design.md) explains what a frame contains, the conventions, how to add an effect or a

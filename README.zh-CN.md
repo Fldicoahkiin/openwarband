@@ -32,7 +32,7 @@ let mut renderer = Renderer::new(&DeviceOptions::default())?;
 let mesh = renderer.create_mesh(&MeshData { vertices, indices, dynamic: false })?;
 let material = renderer.create_material(&Material::default())?;
 let target = renderer.create_target(&TargetDesc { size, format: TargetFormat::Bgra8, shared: false })?;
-renderer.render(target, &Frame { camera, lights, joints, draws, .. })?;
+renderer.render(target, &frame)?;
 ```
 
 [设计文档](docs/zh-CN/design.md)说明一帧要给哪些数据、坐标约定、怎样加新效果和新后端，以及每一部分为什么这样选。

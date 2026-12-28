@@ -116,9 +116,13 @@ A draw names its joints as a first index and a count, so the parts of one charac
 matrices, and nothing limits how many joints a skeleton has. The list needs no order: draws that
 share a mesh and a material become one instanced call.
 
-All of these are `repr(C)` values without pointers inside the arrays. The C interface will pass them
-through unchanged, with a version number checked at start-up, and will turn a panic into an error at
-the boundary.
+The size of the picture belongs to the target, not to the frame.
+
+`Vertex`, `Affine`, `Camera`, `Light`, `Fog`, `JointRange` and `Draw` are `repr(C)` without pointers,
+so a C interface can pass arrays of them through unchanged. `Frame`, `MeshData`, `TextureSource`,
+`Material`, `Alpha` and `TargetDesc` are Rust types and need C counterparts. So do `LightKind` and the
+`bool` in `Output`, as integers that are checked on the way in. That interface will also carry a
+version number and turn a panic into an error at the boundary.
 
 An `Rgba16Float` target receives linear HDR and skips the output pass.
 
@@ -207,7 +211,7 @@ The tests draw soldiers from the game's own files, on one graphics card, through
 | Check | Limit |
 |---|---|
 | Backends against each other, without anisotropic filtering | No pixel differs |
-| The same with 16x anisotropic filtering, which each driver samples its own way | Mean difference below 0.25 of 255; at most 0.3 % of pixels differ by more than 8 |
+| The same with 16x anisotropic filtering, which each driver samples its own way. A few pixels at alpha-tested edges change sides | Mean difference below 0.25 of 255; at most 0.3 % of pixels differ by more than 8 |
 | Outline against `tests/reference/reference.py`, which reads, poses, projects and rasterises on its own | At most 0.05 % of the covered pixels |
 | Joint matrices against the same script | 0.00002 per element |
 | Bind pose stored in the game's animations against the skeleton at rest | 1 mm |
@@ -229,3 +233,5 @@ run without `WSE3_GAME`.
 - The C interface is designed for and not written.
 - Block compressed textures need edges that are multiples of 4, as Direct3D 11 does.
 - A mesh without tangents ignores its normal map.
+- People have no hair or beard, and everyone has the first face of their skin.
+- Tested on 64-bit Windows. The macOS code compiles and has not run; Linux has not been compiled.
