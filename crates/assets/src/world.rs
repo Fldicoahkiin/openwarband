@@ -66,6 +66,40 @@ impl Scene {
         };
         Some((climate, region > 8))
     }
+
+    /// How large the ground is and how it is divided, for scenes that have a generated one.
+    ///
+    /// Read off the code in the same way: 333 grounds of the game were measured, and these bits of
+    /// their codes say the same for every one of them.
+    pub fn grid(&self) -> Option<Grid> {
+        let digits = self.terrain.as_bytes();
+        // Some digits, counted from the end. Leading zeros are left out in the table.
+        let number = |from: usize, count: usize| {
+            let digit = |i: usize| match digits.len().checked_sub(i) {
+                Some(at) => char::from(digits[at]).to_digit(16),
+                None => Some(0),
+            };
+            (0..count).try_fold(0, |sum, i| Some(sum * 16 + digit(from - i)?))
+        };
+        if !self.generated() {
+            return None;
+        }
+        let cell = number(41, 1)? % 4 + 2;
+        let size = number(29, 5)?;
+        let corners = |metres: u32| (metres / cell + 1) as usize;
+        let (columns, rows) = (corners(size % 1024), corners(size / 1024));
+        (columns > 1 && rows > 1).then_some(Grid { cell: cell as f32, columns, rows })
+    }
+}
+
+/// Squares of a generated ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grid {
+    /// Side of a square in metres.
+    pub cell: f32,
+    /// Corners along X and Y.
+    pub columns: usize,
+    pub rows: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -359,5 +393,11 @@ mod tests {
             Some((Climate::Plain, false))
         );
         assert_eq!(region("0"), None);
+        // The outside of castle 10 is 298 by 295 metres in squares of 4.
+        assert_eq!(
+            scene("000000023007b23200049d2a00003c37000040ef000037cd").grid(),
+            Some(Grid { cell: 4.0, columns: 75, rows: 74 })
+        );
+        assert_eq!(scene("0").grid(), None);
     }
 }
