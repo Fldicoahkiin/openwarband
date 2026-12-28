@@ -11,7 +11,7 @@
 <a id="start"></a>
 ## Before you start
 
-Read [Provenance](docs/provenance.md). The engine is written from game files, published documents and what can be seen and measured in the running game. Whoever has read decompiled or leaked code of the game or of its extenders cannot write engine code here, but can describe behaviour, measure, test and write documentation.
+Read [Provenance](docs/provenance.md). The engine is written from game files, published documents and what can be seen and measured in the running game. Decompiled or leaked code of the game or of its extenders does not go in.
 
 Never add files of the game, of WSE2 or of modules. Models, sounds and pictures need a licence that allows them to be passed on, and an entry in [THIRD_PARTY.md](THIRD_PARTY.md).
 

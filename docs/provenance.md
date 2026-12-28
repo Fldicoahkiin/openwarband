@@ -2,16 +2,10 @@
 
 [README](../README.md) · [Design](design.md) · [Places](places.md) · **Provenance** · [简体中文](zh-CN/provenance.md)
 
-The code of WSE3 is written without knowledge of how Warband or WSE2 work inside. Whoever contributes
-code has to be able to say where each piece of knowledge came from.
+WSE3 is based on the sources below. Whoever contributes code has to be able to say where each piece
+of knowledge came from.
 
-The owner of this repository also maintains
-[warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader), which works inside of
-WSE2 and needs such knowledge. The two are kept apart: whoever has worked on the inside of WSE2 writes
-no engine code here. They wrote documentation, build scripts and plans, and measured the running game,
-for example the heights of the ground.
-
-**Do not use, and do not contribute if you have used them for the same subject:**
+**Do not use in contributions:**
 
 - Disassembled or decompiled code of Warband, WSE or WSE2, their `.pdb` files, and memory layouts or
   addresses taken from them.
