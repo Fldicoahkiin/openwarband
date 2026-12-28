@@ -127,6 +127,9 @@ fn headless(
 ) -> Result<()> {
     let recorded = setup.replay.as_ref().map(|r| r.frames.clone()).unwrap_or_default();
     let mut frames = recorded.into_iter();
+    if !at.is_empty() {
+        std::fs::create_dir_all(out).with_context(|| out.display().to_string())?;
+    }
     let mut session = Session::new(setup)?;
     let mut at = at.iter().copied().peekable();
     let mut steps = vec![];
