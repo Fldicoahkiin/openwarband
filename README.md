@@ -10,6 +10,7 @@ The 3 belongs to the name and is no version number. The name follows WSE and WSE
 
 The pages describe WSE3 as it is going to be. What is still being built carries the mark `[ ]`. Everything else works and has been tested or measured.
 
+- [How it relates to the game](#relation)
 - [What it does](#state)
 - [Try it](#try)
 - [Which page to read](#pages)
@@ -18,6 +19,21 @@ The pages describe WSE3 as it is going to be. What is still being built carries 
 - [Test](#test)
 - [Help](#help)
 - [Thanks](#thanks)
+
+<a id="relation"></a>
+## How it relates to the game
+
+WSE3 needs the game that you own, for its models, pictures, scenes and texts. It does not use, change or contain the program of the game.
+
+| | How it works | Program that runs |
+|---|---|---|
+| WSE | Is loaded into the program of the game and extends it there | The one of the game |
+| WSE2 | Implements the game again and comes with a program of its own | The one of WSE2 |
+| WSE3 | Is written from scratch, reads the files of the game and comes with a program of its own | The one of WSE3 |
+
+- **They live side by side.** The game, WSE2 and WSE3 can all be installed, and you start the one that you want. Removing WSE3 leaves the game as it was.
+- **Why a program of its own:** drawing, skeletons, movement and the main loop are all inside of the program. WSE3 brings its own for each of them, and so can decide how they work and run on other systems.
+- **What it costs:** everything that the program of the game does has to be written again. Battles and the campaign are not there yet, so a whole game is played with the original or with WSE2 for now.
 
 <a id="state"></a>
 ## What it does
