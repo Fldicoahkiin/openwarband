@@ -166,6 +166,11 @@ impl Solid {
         self.corners.len()
     }
 
+    /// A box around it, unless it is empty.
+    pub fn bounds(&self) -> Option<[Vec3A; 2]> {
+        self.nodes.first().map(|node| [node.low, node.high])
+    }
+
     /// Calls `visit` for the triangles near a path, roughly from near to far, with the share after
     /// which the path gets near them and the one beyond which nothing matters any more. It answers
     /// with the latter as it is then.

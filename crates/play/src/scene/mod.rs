@@ -103,6 +103,13 @@ impl Scene {
         self.shapes.values().map(Solid::triangles).sum()
     }
 
+    /// The lowest and the highest corner of a box around everything, if there is anything.
+    pub fn bounds(&self) -> Option<[DVec3; 2]> {
+        let boxes = self.shapes.values().filter_map(Solid::bounds);
+        let around = boxes.reduce(|[low, high], [l, h]| [low.min(l), high.max(h)]);
+        around.map(|corners| corners.map(|corner| corner.as_dvec3()))
+    }
+
     fn first(&self, look: impl Fn(&Solid, Option<Found>, &Names) -> Option<Found>) -> Option<Hit> {
         let names = |a: u32, b: u32| self.materials[a as usize].cmp(&self.materials[b as usize]);
         let found = self.shapes.values().fold(None, |best, solid| look(solid, best, &names))?;

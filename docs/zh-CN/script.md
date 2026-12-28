@@ -225,6 +225,16 @@ shape:remove()
 
 - **`walk`** 给用两只脚走路的东西用：沿着墙滑，上下 45 厘米以内的台阶和 57 度以内的斜坡，一直贴着地面，头顶不够高的地方过不去。`dz` 大于 0 是起跳，否则是脚下没有地面时往下落多少。
 - **`ground`** 从 `z` 往下找。比 `z` 高不到一毫米的表面也算。
+- **下面什么都没有**：把 `reach` 写得很长，`ground` 仍然给 nil，就说明那里多深都没有表面。这时悬空的人已经掉出场景，会一直往下掉，要把他送回去：
+
+  ```lua
+  if scene.ground(x, y, z, 10000) then
+      if on_the_ground then last = { x, y, z } end
+  elseif last then
+      x, y, z = last[1], last[2], last[3]
+  end
+  ```
+
 - **`sweep`** 移动一个竖直的胶囊。`x y z` 是它的最低点，`height` 是总高。总高等于或小于两倍半径时就是一个球。`share` 是走得通的比例，`x y z` 是碰到的位置。
 - **一开始就贴着表面**：沿着表面走，或者离开它，都走得通。往里走时 `share` 是 0。
 - **一开始就陷在里面**：往哪边走 `share` 都是 0，`inside = { nx, ny, nz, depth }` 给出推出去的方向和距离。在墙角里，它一次离开所有的墙。
@@ -429,7 +439,7 @@ wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 | `--record 文件` | 结束时写下全部输入 |
 | `--replay 文件` | 重放 |
 | `--rate 15` | 每秒多少帧。不写时每帧等屏幕刷新 |
-| `--headless 10 --at 1.5,4 --out 文件夹` | 不开窗口，尽快跑完十秒，并在两个时刻各出一张图 |
+| `--headless 10 --at 1.5,4 --out 文件夹` | 不开窗口，尽快跑完十秒，并在两个时刻各出一张图。结束时写出插件里的身体最低和最远到过哪里，有没有掉出场景、是第几步掉出去的 |
 | `--close-after 8` | 八秒后关窗，并写出每帧用了多久 |
 | `--hour 22`、`--grass 0.5`、`--module Native` | 场景用的：几点钟，长多少草，是哪个模组的 |
 | `--solid` | 不画场景，只用纯色画出[什么挡路](places.md#what-stops-people) |

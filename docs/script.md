@@ -226,6 +226,16 @@ shape:remove()
 
 - **`walk`** is for whoever goes on two feet: it slides along walls, takes steps of up to 45 cm and slopes of up to 57 degrees up and down, stays on the ground, and goes nowhere where its head has no room. `dz` above 0 is a jump; otherwise it says how far to fall where there is no ground.
 - **`ground`** looks down from `z`. A surface up to a millimetre above it still counts.
+- **Nothing below**: `ground` with a long reach gives nil where there is no surface at any depth. Whoever is in the air there falls out of the scene and would fall for ever, so bring them back:
+
+  ```lua
+  if scene.ground(x, y, z, 10000) then
+      if on_the_ground then last = { x, y, z } end
+  elseif last then
+      x, y, z = last[1], last[2], last[3]
+  end
+  ```
+
 - **`sweep`** moves an upright capsule. `x y z` is its lowest point and `height` its whole height. If the height is twice the radius, or less, it is a ball. `share` is the part of the way that is free, and `x y z` the place that is touched.
 - **Touching from the start**: going along the surface, or away from it, is free. Going into it gives a `share` of 0.
 - **Inside something from the start**: `share` is 0 whatever the direction, and `inside = { nx, ny, nz, depth }` leads out. In a corner it leads off all the walls.
@@ -428,7 +438,7 @@ A click gives the mouse to the game, Escape gives it back, and Escape once more 
 | `--record file` | Writes all input at the end |
 | `--replay file` | Plays it again |
 | `--rate 15` | Pictures a second. Without it, each one waits for the screen |
-| `--headless 10 --at 1.5,4 --out folder` | Ten seconds without a window, as fast as it can, with pictures of two moments |
+| `--headless 10 --at 1.5,4 --out folder` | Ten seconds without a window, as fast as it can, with pictures of two moments. At the end it says how low and how far the bodies of plugins have been, and when one has fallen out of the scene |
 | `--close-after 8` | Closes the window after eight seconds and prints how long the pictures took |
 | `--hour 22`, `--grass 0.5`, `--module Native` | For the scene: the hour of the day, how much grass grows, and the module that it is from |
 | `--solid` | Shows [what stops people](places.md#what-stops-people) in the scene instead of the scene, in plain colours |

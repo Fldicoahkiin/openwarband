@@ -5,6 +5,7 @@ use crate::{
     draw::Drawer,
     memory,
     place::{self, Visit},
+    reach::Reach,
     sound::{Clips, Ears, Listening},
     yard::Yard,
 };
@@ -106,6 +107,7 @@ pub struct Session<'a> {
     /// The last line that a plugin's mistake was worth.
     pub trouble: Option<String>,
     costs: Costs,
+    reach: Reach,
 }
 
 impl<'a> Session<'a> {
@@ -165,6 +167,7 @@ impl<'a> Session<'a> {
             part: 0.0,
             trouble: None,
             costs: Costs::default(),
+            reach: Reach::default(),
         };
         session.report(None);
         for plugin in session.play.plugins.plugins() {
@@ -185,6 +188,7 @@ impl<'a> Session<'a> {
         let step = self.play.clock().steps();
         let host = &mut self.play.plugins;
         self.costs.add(host.spent(), step);
+        self.reach.see(&host.world(), step);
         let (lines, problems) = (host.log(), host.problems());
         for line in &lines {
             println!("[{}] {}", line.plugin, line.text);
@@ -265,6 +269,7 @@ impl<'a> Session<'a> {
     /// Prints what the plugins have cost, and writes the recording, if one was asked for.
     pub fn finish(&mut self) -> Result<()> {
         self.costs.print();
+        self.reach.lines().iter().for_each(|line| println!("{line}"));
         self.tell_memory();
         self.ears.finish()?;
         if let (Some(path), Some(recording)) = (&self.record, self.play.recording()) {

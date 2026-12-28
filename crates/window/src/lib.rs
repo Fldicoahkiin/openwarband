@@ -8,6 +8,7 @@ pub mod models;
 mod pad;
 pub mod pictures;
 pub mod place;
+mod reach;
 pub mod session;
 pub mod sound;
 pub mod window;

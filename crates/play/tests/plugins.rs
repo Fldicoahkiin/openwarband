@@ -667,3 +667,36 @@ fn somebody_outside_gets_the_same_answers_as_a_plugin() {
     assert!(ask("plugin.scene.ground", json!({ "x": 0 })).unwrap_err().contains("needs y"));
     assert!(ask("plugin.on_step", json!({})).unwrap_err().contains("only for plugins"));
 }
+
+/// The way that `docs/script.md` shows.
+#[test]
+fn somebody_who_leaves_the_scene_is_brought_back() {
+    let folder = Folder::new("brought-back");
+    folder.write(
+        "walker/main.lua",
+        "local scene = plugin.scene
+local corners = { -5, -5, 0, 5, -5, 0, 5, 5, 0, -5, -5, 0, 5, 5, 0, -5, 5, 0 }
+scene.add_shape(corners, 'stone')
+local x, y, z, last, returns, lowest = 0, 0, 0, nil, 0, 0
+plugin.on_step(function()
+    local on_the_ground = scene.ground(x, y, z + 0.1, 0.2) ~= nil
+    if scene.ground(x, y, z, 10000) then
+        if on_the_ground then last = { x, y, z } end
+    elseif last then
+        x, y, z = last[1], last[2], last[3]
+        returns = returns + 1
+    end
+    lowest = math.min(lowest, z)
+    x = x + 0.5
+    if not scene.ground(x, y, z + 0.1, 0.2) then z = z - 1 end
+    plugin.log(returns .. ' ' .. lowest)
+end)",
+    );
+    let mut play = folder.play();
+    steps(&mut play, 100);
+    no_problems(&mut play);
+    let lines = log(&mut play);
+    let (returns, lowest) = lines.last().unwrap().split_once(' ').unwrap();
+    assert!(returns.parse::<u32>().unwrap() > 10, "{returns}");
+    assert_eq!(lowest, "0");
+}
