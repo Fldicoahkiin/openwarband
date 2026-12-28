@@ -33,6 +33,8 @@ const HASTE: f32 = 9.0;
 const UPRIGHT: [f32; 2] = [0.55, 0.45];
 /// How far the hips may lean for that, as the upward part of what points up when they stand.
 const LEANS: [f32; 2] = [0.75, 0.6];
+/// How long a leg is, as a share of its bones, when its foot takes hold of the ground.
+const OPEN: f32 = 0.4;
 /// How many times as fast as it is a walk may be played.
 const FASTEST: f32 = 2.2;
 /// Radians a second at which the trunk bends away from a blow that pushes a metre, and the most metres
@@ -43,6 +45,12 @@ const MOST_GIVE: f32 = 1.5;
 const STRIDES: f32 = 14.0;
 /// How quickly a body that lies is lifted out of the ground.
 const LIFTS: f32 = 16.0;
+/// Seconds for which someone may be stopped.
+const LONGEST_HOLD: f32 = 60.0;
+/// Seconds that the speed of someone who is pushed takes to turn into that of the push, for each metre a
+/// second that they differ, and at least.
+const SWAYS: f32 = 0.13;
+const LEAST_SWAY: f32 = 0.15;
 /// Events that wait at the same time, and blows that are remembered.
 const MOST_EVENTS: usize = 32;
 const MOST_BLOWS: usize = 64;
@@ -100,6 +108,11 @@ pub struct Person {
     left: Vec<Leftover>,
     /// The speed over the ground that is left from the movement before.
     slide: Fade,
+    /// The same for someone who is pushed, as a way that leads back to where it began, so that he ends
+    /// up as far away as the push says.
+    sway: Fade,
+    /// Steps for which nothing moves.
+    held: u32,
     /// Radians a second.
     turning: f32,
     /// How fast a walk goes round, compared with its movements.
@@ -198,6 +211,8 @@ impl Person {
             blows: vec![],
             begun: 1,
             slide: Fade::default(),
+            sway: Fade::default(),
+            held: 0,
             turning: 0.0,
             pace: 1.0,
             target: vec![],
@@ -251,6 +266,25 @@ impl Person {
         if self.waiting.len() < MOST_EVENTS {
             self.waiting.push(Waiting { event: event.to_owned(), told, since: 0.0 });
         }
+    }
+
+    /// Stops everything about this person for some seconds, a whole number of steps: movements, the way
+    /// over the ground, and a body in the air. After that it goes on with the pose and the speed that it
+    /// had. Events wait until then. Of two stops at the same time the longer one counts.
+    pub fn hold(&mut self, seconds: f32) {
+        let steps = (seconds.clamp(0.0, LONGEST_HOLD) / STEP).round();
+        self.held = self.held.max(steps as u32);
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.held > 0
+    }
+
+    /// Lets one step of a stop go by. False if there is none.
+    pub(crate) fn wait(&mut self) -> bool {
+        let held = self.held > 0;
+        self.held = self.held.saturating_sub(1);
+        held
     }
 
     /// Sets one of the graph's values. False if it has none of this name.
@@ -504,7 +538,10 @@ impl Person {
         let start = if joins { self.poses() } else { std::mem::take(&mut self.target) };
         // Both the body and the movement have to be up, not only one of them on its way.
         let stands = self.graph.states[self.base.state].ground && !self.figure.legs.is_empty();
-        let on_ground = stands && self.is_upright(&self.before[0].local) && self.is_upright(&start);
+        let on_ground = stands
+            && self.is_upright(&self.before[0].local)
+            && self.is_upright(&start)
+            && (!self.feet.is_free() || self.legs_are_open());
         // When the feet take hold of the ground or let go of it, the pose goes on from where the ground
         // had brought it.
         let switches = on_ground == self.feet.is_free();
@@ -517,7 +554,7 @@ impl Person {
         if !on_ground {
             self.feet.release();
         }
-        let speed = self.advance(begun.base || switches, on_ground, ground);
+        let speed = self.advance(&begun, switches, on_ground, ground);
         // The feet want to know where the new movement, with steps as long as they are now, would have
         // had them a step ago.
         let cut = begun.base.then(|| self.balls(&start));
@@ -599,6 +636,16 @@ impl Person {
         hips.at.z > figure.leg_length * UPRIGHT[holds] && up.z > LEANS[holds]
     }
 
+    /// Whether no foot is drawn up to its hip. The direction of such a leg means nothing, and it would
+    /// turn over if the foot were taken to a place on the ground.
+    fn legs_are_open(&self) -> bool {
+        let world = &self.before[0].world;
+        self.figure.legs.iter().all(|leg| {
+            let [hip, knee, foot] = [leg.thigh, leg.shin, leg.foot].map(|bone| world[bone].at);
+            hip.distance(foot) >= OPEN * (hip.distance(knee) + knee.distance(foot))
+        })
+    }
+
     fn shown(&self, local: Vec<Rigid>) -> Shown {
         Shown { root: self.root, local, world: self.world.clone() }
     }
@@ -637,7 +684,13 @@ impl Person {
     }
 
     /// Goes on by a step, and says how fast the root goes over the ground.
-    fn advance(&mut self, begun: bool, on_ground: bool, ground: &dyn Ground) -> Vec3 {
+    fn advance(
+        &mut self,
+        begun: &Begun,
+        switches: bool,
+        on_ground: bool,
+        ground: &dyn Ground,
+    ) -> Vec3 {
         let (figure, graph) = (self.figure.clone(), self.graph.clone());
         let round = self.base.round(&graph, &figure, &self.takes);
         let state = &graph.states[self.base.state];
@@ -655,20 +708,34 @@ impl Person {
             facing * round.way.normalize_or_zero() * speed
         });
         let from = self.base.parts(&graph, &figure, &self.takes, 0.0);
+        let pushed = self.base.told.way().filter(|_| state.push);
+        let begun = begun.base || switches && pushed.is_none();
         if begun {
             let old = (self.before[0].root.at - self.before[1].root.at) / STEP;
             let new = wanted.unwrap_or_else(|| {
                 let to = self.base.parts(&graph, &figure, &self.takes, STEP);
                 facing * self.carried(&from, &to).at / STEP
             });
-            let mut off = Vec3::new(old.x - new.x, old.y - new.y, 0.0);
-            if let Some(way) = self.base.told.way().filter(|_| state.push) {
-                off += way * self.base.told.push.clamp(0.0, MOST_GIVE);
-            }
-            self.slide = Fade::new(off, Vec3::ZERO, off.length() * 1.9 / BRAKE);
+            let off = Vec3::new(old.x - new.x, old.y - new.y, 0.0);
+            (self.slide, self.sway) = match pushed {
+                Some(way) => {
+                    // Whoever is struck gives way at once.
+                    let off = off + way * self.base.told.push.clamp(0.0, MOST_GIVE);
+                    let whole = self.base.length(&graph, &figure, &self.takes).unwrap_or(f32::MAX);
+                    let over = (off.length() * SWAYS).max(LEAST_SWAY).min(whole);
+                    (Fade::default(), Fade::new(Vec3::ZERO, off, over))
+                }
+                None => {
+                    let over = off.length() * 1.9 / BRAKE;
+                    (Fade::new(off, Vec3::ZERO, over), Fade::default())
+                }
+            };
         }
+        let sways = self.sway.value();
+        self.sway.pass(STEP);
+        let sways = (self.sway.value() - sways) / STEP;
         self.slide.pass(STEP);
-        let slide = self.slide.value();
+        let slide = self.slide.value() + sways;
         let before = self.root.at;
         self.advance_time();
         if let (Some(round), Some(wanted)) = (round, wanted) {
@@ -727,15 +794,27 @@ impl Person {
         speed
     }
 
-    /// The way of a movement, or that of the push that began it: as far, in its direction.
+    /// The way of a movement, or that of the push that began it: as far, in its direction. A movement
+    /// that goes nowhere is pushed fast at first and then slower.
     fn carried(&self, from: &[Part], to: &[Part]) -> Rigid {
         let own = way(&self.figure, from, to);
         let state = &self.graph.states[self.base.state];
         let Some(push) = self.base.told.way().filter(|_| state.push) else { return own };
         let movements = &self.figure.movements;
         let whole: Vec3 = from.iter().map(|p| movements[p.movement].whole.at * p.weight).sum();
-        let length = whole.length();
-        let share = if length > 0.05 { own.at.dot(whole) / (length * length) } else { 0.0 };
+        let share = if whole.length() > 0.05 {
+            own.at.dot(whole) / whole.length_squared()
+        } else {
+            let gone = |parts: &[Part]| -> f32 {
+                let left = |p: &Part| {
+                    let length = movements[p.movement].length;
+                    let left = if length > 0.0 { 1.0 - p.time / length } else { 0.0 };
+                    p.weight * left.clamp(0.0, 1.0).powi(2)
+                };
+                1.0 - parts.iter().map(left).sum::<f32>()
+            };
+            gone(to) - gone(from)
+        };
         let push = self.root.turn.conjugate() * push * self.base.told.push;
         Rigid::new(own.turn, push * share)
     }

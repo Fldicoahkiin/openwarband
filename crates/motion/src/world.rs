@@ -81,6 +81,14 @@ struct Body {
     fell: f32,
     /// Weapons that go through something, and for how many seconds. They touch nothing.
     threaded: Vec<(usize, f32)>,
+    /// How fast every part goes on when the person is no longer stopped. Empty if it is not.
+    held: Vec<[r::Vector; 2]>,
+}
+
+impl Body {
+    fn goes(&self) -> bool {
+        self.held.is_empty()
+    }
 }
 
 struct Someone {
@@ -315,6 +323,11 @@ impl World {
     pub fn step(&mut self) {
         let mut people = std::mem::take(&mut self.people);
         for someone in people.values_mut() {
+            let waits = someone.person.wait();
+            self.stop(someone, waits);
+            if waits {
+                continue;
+            }
             someone.person.step(&self.solids);
             match someone.person.ask.take() {
                 Some(Loosen::Begin { push, height }) => {
@@ -330,10 +343,34 @@ impl World {
                 self.settle(someone);
             }
         }
-        if people.values().any(|someone| someone.body.is_some()) {
+        if people.values().any(|someone| someone.body.as_ref().is_some_and(Body::goes)) {
             self.simulate(&mut people);
         }
         self.people = people;
+    }
+
+    /// Stops the body of someone in the air, or lets it go on as fast as it was.
+    fn stop(&mut self, someone: &mut Someone, waits: bool) {
+        let Some(body) = &mut someone.body else { return };
+        if waits != body.held.is_empty() {
+            return;
+        }
+        let bodies = &mut self.physics.bodies;
+        if waits {
+            body.held =
+                body.parts.iter().map(|p| [bodies[*p].linvel(), bodies[*p].angvel()]).collect();
+        }
+        for (part, [speed, spin]) in body.parts.iter().zip(&body.held) {
+            let part = &mut bodies[*part];
+            part.set_enabled(!waits);
+            if !waits {
+                part.set_linvel(*speed, true);
+                part.set_angvel(*spin, true);
+            }
+        }
+        if !waits {
+            body.held.clear();
+        }
     }
 
     /// Makes a body of someone, where the bones are and with the speeds they have.
@@ -389,8 +426,15 @@ impl World {
         }
         let mut local = vec![];
         person.figure.locals(person.before[0].root, &person.before[0].world, &mut local);
-        someone.body =
-            Some(Body { parts, local, group, touching: 0.0, fell: 0.0, threaded: vec![] });
+        someone.body = Some(Body {
+            parts,
+            local,
+            group,
+            touching: 0.0,
+            fell: 0.0,
+            threaded: vec![],
+            held: vec![],
+        });
     }
 
     /// Takes the body of someone away again.
@@ -432,7 +476,7 @@ impl World {
     fn simulate(&mut self, people: &mut BTreeMap<PersonId, Someone>) {
         let (mut fastest, mut rush) = (0.0f32, false);
         for someone in people.values_mut() {
-            let Some(body) = &mut someone.body else { continue };
+            let Some(body) = someone.body.as_mut().filter(|body| body.goes()) else { continue };
             self.draw_out(body, someone.person.figure.physique());
             let touches = body.parts.iter().any(|part| {
                 self.physics.bodies[*part].colliders().iter().any(|collider| {
@@ -466,7 +510,7 @@ impl World {
         let wanted: Vec<(&Body, &Physique, Vec<Quat>)> = people
             .values()
             .filter_map(|someone| {
-                let body = someone.body.as_ref()?;
+                let body = someone.body.as_ref().filter(|body| body.goes())?;
                 let mut world = vec![];
                 let person = &someone.person;
                 person.figure.solve(Rigid::IDENTITY, person.wanted(), &mut world);
@@ -547,7 +591,7 @@ impl World {
 
     /// Puts the bones of someone where the body is. False if the body is nowhere.
     fn read(&mut self, someone: &mut Someone) -> bool {
-        let Some(body) = &mut someone.body else { return true };
+        let Some(body) = someone.body.as_mut().filter(|body| body.goes()) else { return true };
         let person = &mut someone.person;
         let figure = person.figure.clone();
         let physique = figure.physique();

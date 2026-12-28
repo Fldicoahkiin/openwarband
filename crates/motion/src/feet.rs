@@ -179,8 +179,8 @@ struct Foot {
     short: f32,
     /// The side of the leg that the knee is on.
     side: Vec3,
-    /// The shortest that the leg gets, as a share of its bones.
-    near: f32,
+    /// How far below the hip the ankle has to be, once it has been in the air.
+    below: Option<f32>,
 }
 
 /// Feet of one person.
@@ -424,15 +424,15 @@ impl Feet {
                 let share = (foot.since / foot.over.max(1e-3)).clamp(0.0, 1.0);
                 let share = ((share - 0.4) / 0.6).max(0.0);
                 better = better.max(high.min(lower) * share * share * (3.0 - 2.0 * share));
-                // A foot that passes under the hip keeps some distance from it, down to the ground.
+                // A foot that passes under the hip keeps some distance from it, down to the ground. One
+                // that is closer, or above the hip, gets there without haste.
                 let low = hip.z - self.drop;
-                let now =
-                    Vec3::new(ankle.x - hip.x, ankle.y - hip.y, ankle.z - low).length() / long;
-                let grown = if foot.near > 0.0 { foot.near + walk.step } else { now };
-                foot.near = grown.min(NEAR);
-                let near = ((foot.near * long).powi(2) - across).max(0.0).sqrt();
+                let below = ((NEAR * long).powi(2) - across).max(0.0).sqrt();
+                let was = foot.below.map_or(low - ankle.z, |below| below + long * walk.step);
+                let below = was.min(below);
+                foot.below = Some(below);
                 let least = foot.base.at + figure.stands[leg.foot].at.z;
-                ankle.z = ankle.z.min((low - near).max(least));
+                ankle.z = ankle.z.min((low - below).max(least));
             }
             // With the hips as low as they go for this.
             let low = (hip.z - ankle.z - lower).max(0.0);
