@@ -31,7 +31,7 @@ def shape(text):
 
 def pages():
     """Yields a name with the English and the Chinese file. One of them may be missing."""
-    for name in ("README", "CONTRIBUTING"):
+    for name in ("README", "CONTRIBUTING", "SECURITY"):
         yield name, ROOT / f"{name}.md", ROOT / f"{name}.zh-CN.md"
     english, chinese = ROOT / "docs", ROOT / "docs" / "zh-CN"
     for name in sorted({p.name for d in (english, chinese) for p in d.glob("*.md")}):

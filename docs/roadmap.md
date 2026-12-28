@@ -11,7 +11,7 @@ WSE3 is an open engine that runs modules of Mount & Blade: Warband. It reads the
 - [A place to publish plugins](#index)
 - [What comes over from existing projects](#existing)
 - [Order](#order)
-- [What the first public version has](#release)
+- [What is done before WSE3 is announced](#release)
 - [What vehicle physics needs from the engine](#physics)
 - [Where rules and numbers come from](#rules)
 
@@ -145,9 +145,9 @@ Every step ends at something that can be checked, and the next one starts after 
 Step 3 is made together with an action module, which says what it needs and shows whether it is good to use. MCP is there from step 4, and from then on an AI plays through every step to check it. Multiplayer is not in this table.
 
 <a id="release"></a>
-## What the first public version has
+## What is done before WSE3 is announced
 
-WSE3 is announced when every line is done. Each is confirmed by a person or an AI who took no part in making it and only follows the documentation.
+The code is public all the time. WSE3 is announced when every line is done. Each is confirmed by a person or an AI who took no part in making it and only follows the documentation.
 
 | | Done when |
 |---|---|
