@@ -5,7 +5,7 @@ mod support;
 use serde_json::json;
 use wse3::{
     picture::Picture,
-    scene::{Person, Scene, View},
+    scene::{Effects, Person, Scene, View},
     stage::Stage,
 };
 use wse3_render::{Adapter, Api, DeviceOptions, Renderer, TargetDesc, TargetFormat};
@@ -19,6 +19,7 @@ fn soldier() -> Scene {
         background: [1.0, 0.0, 1.0, 1.0],
         tone_curve: false,
         floor: 0.0,
+        effects: Effects { normal_maps: true, ..Effects::NONE },
         people: vec![Person {
             skin: "man".into(),
             items: [
@@ -88,10 +89,12 @@ fn draw(scene: &Scene, api: Api, anisotropy: u8) -> (Picture, Adapter) {
     let library = support::library();
     let options = DeviceOptions { api, validation: true, anisotropy, ..Default::default() };
     let mut renderer = Renderer::new(&options).unwrap();
+    // Without it, having no messages would mean nothing.
+    assert!(renderer.adapter().validation, "{api:?} validation is not on, see README.md");
     let stage = Stage::new(&mut renderer, &library, scene).unwrap();
     let desc = TargetDesc { size: scene.size, format: TargetFormat::Rgba8, shared: false };
     let target = renderer.create_target(&desc).unwrap();
-    stage.render(&mut renderer, target).unwrap();
+    stage.render(&mut renderer, target, 0, 0.0, None).unwrap();
     let picture = Picture::new(scene.size, &renderer.read(target).unwrap()).unwrap();
     assert_eq!(renderer.messages(), [""; 0]);
     (picture, renderer.adapter().clone())

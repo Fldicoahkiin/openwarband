@@ -4,7 +4,11 @@ mod support;
 
 use glam::{Mat3, Vec3};
 use serde_json::json;
-use wse3::{scene::Person, stage};
+use wse3::{
+    scene::Person,
+    stage::{Figure, Pose},
+};
+use wse3_assets::Library;
 use wse3_render::Affine;
 
 /// Poses in every kind of action a soldier has, at times on and between key frames.
@@ -18,8 +22,10 @@ const POSES: [(&str, usize, f32); 7] = [
     ("stand_to_crouch", 0, 0.777),
 ];
 
-fn person(action: &str, variant: usize, progress: f32) -> Person {
-    Person { action: action.into(), variant, progress: Some(progress), ..Default::default() }
+fn pose(library: &Library, action: &str, variant: usize, progress: f32) -> Pose {
+    let action = action.into();
+    let person = Person { action, variant, progress: Some(progress), ..Default::default() };
+    Figure::new(library, &person).unwrap().pose(0.0)
 }
 
 #[test]
@@ -35,9 +41,9 @@ fn joints_match_the_reference() {
     let expected = support::reference("joints", &json!(requests));
     let mut worst = 0f64;
     for ((action, variant, progress), expected) in POSES.iter().zip(expected.as_array().unwrap()) {
-        let figure = stage::figure(&library, &person(action, *variant, *progress), 0.0).unwrap();
+        let pose = pose(&library, action, *variant, *progress);
         // The values in the type that is uploaded.
-        let joints: Vec<_> = figure.joints.iter().copied().map(Affine::from).collect();
+        let joints: Vec<_> = pose.joints.iter().copied().map(Affine::from).collect();
         let expected: Vec<[[f64; 4]; 3]> =
             serde_json::from_value(expected["joints"].clone()).unwrap();
         assert_eq!(joints.len(), expected.len());
@@ -83,8 +89,7 @@ fn bones_are_where_the_running_game_has_them() {
     let measured = measured();
     assert_eq!(measured.len(), 60);
     let differences = measured.iter().map(|m| {
-        let figure = stage::figure(&library, &person("stand_single", 0, m.progress), 0.0).unwrap();
-        let bone = figure.pose[m.bone];
+        let bone = pose(&library, "stand_single", 0, m.progress).world[m.bone];
         let turned = Mat3::from(bone.matrix3).transpose() * m.axes;
         let angle = (0.5 * (turned.x_axis.x + turned.y_axis.y + turned.z_axis.z - 1.0)).min(1.0);
         (Vec3::from(bone.translation).distance(m.position), angle.acos().to_degrees())

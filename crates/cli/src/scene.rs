@@ -2,7 +2,7 @@
 
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
-use wse3_render::{Camera, Fog, Light, LightKind, Output};
+use wse3_render::{self as render, Camera, Fog, LightKind, Output, TransparentOrder};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -16,6 +16,7 @@ pub struct Scene {
     /// Linear radiance from above and below.
     pub sky: [f32; 3],
     pub ground: [f32; 3],
+    pub sky_map: Option<SkyMap>,
     pub fog_color: [f32; 3],
     /// Per metre.
     pub fog_density: f32,
@@ -23,11 +24,15 @@ pub struct Scene {
     pub background: [f32; 4],
     pub exposure: f32,
     pub tone_curve: bool,
+    pub effects: Effects,
+    /// Draw transparent things in the order of the scene instead of far to near.
+    pub keep_order: bool,
     /// Seconds. Moves every person who has no `progress`.
     pub time: f32,
     /// Side of a square floor around the origin, in metres. 0 leaves it out.
     pub floor: f32,
     pub people: Vec<Person>,
+    pub props: Vec<Prop>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -44,10 +49,50 @@ pub struct View {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum LightSource {
-    /// `towards` points at the light. `color` is irradiance.
+    /// `towards` points at the light. `color` is irradiance. The first one casts shadows.
     Directional { towards: [f32; 3], color: [f32; 3] },
     /// `color` is intensity. The light fades out at `range` metres.
     Point { position: [f32; 3], color: [f32; 3], range: f32 },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SkyMap {
+    /// Name of a texture of the game, twice as wide as it is high.
+    pub texture: String,
+    /// Radiance of a white texel.
+    pub strength: [f32; 3],
+    /// Degrees, counter-clockwise seen from above.
+    pub turn: f32,
+    pub visible: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Effects {
+    pub normal_maps: bool,
+    pub specular: bool,
+    pub shadows: Option<Shadows>,
+    pub ambient_occlusion: Option<AmbientOcclusion>,
+    /// Takes more than one frame to show.
+    pub temporal_antialiasing: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Shadows {
+    pub distance: f32,
+    pub cascades: u32,
+    pub resolution: u32,
+    pub split: f32,
+    pub softness: f32,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AmbientOcclusion {
+    pub radius: f32,
+    pub strength: f32,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -68,6 +113,16 @@ pub struct Person {
     pub heading: f32,
 }
 
+/// A mesh of the game standing on its own.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Prop {
+    pub mesh: String,
+    pub position: [f32; 3],
+    /// Degrees, counter-clockwise from +Y.
+    pub heading: f32,
+}
+
 impl Default for Scene {
     fn default() -> Self {
         Self {
@@ -80,14 +135,18 @@ impl Default for Scene {
             }],
             sky: [0.42, 0.47, 0.55],
             ground: [0.16, 0.14, 0.12],
+            sky_map: None,
             fog_color: [0.0; 3],
             fog_density: 0.0,
             background: [0.32, 0.38, 0.46, 1.0],
             exposure: 1.0,
             tone_curve: true,
+            effects: Effects::default(),
+            keep_order: false,
             time: 0.0,
             floor: 6.0,
             people: vec![],
+            props: vec![],
         }
     }
 }
@@ -98,6 +157,51 @@ impl Default for View {
     }
 }
 
+impl Default for SkyMap {
+    fn default() -> Self {
+        Self { texture: String::new(), strength: [1.0; 3], turn: 0.0, visible: true }
+    }
+}
+
+impl Default for Effects {
+    fn default() -> Self {
+        let render::Effects { normal_maps, specular, temporal_antialiasing, .. } =
+            Default::default();
+        Self {
+            normal_maps,
+            specular,
+            shadows: Some(Shadows::default()),
+            ambient_occlusion: Some(AmbientOcclusion::default()),
+            temporal_antialiasing,
+        }
+    }
+}
+
+impl Default for Shadows {
+    fn default() -> Self {
+        let render::Shadows { distance, cascades, resolution, split, softness } =
+            Default::default();
+        Self { distance, cascades, resolution, split, softness }
+    }
+}
+
+impl Default for AmbientOcclusion {
+    fn default() -> Self {
+        let render::AmbientOcclusion { radius, strength } = Default::default();
+        Self { radius, strength }
+    }
+}
+
+impl Effects {
+    pub const NONE: Self = Self {
+        normal_maps: false,
+        specular: false,
+        shadows: None,
+        ambient_occlusion: None,
+        temporal_antialiasing: false,
+    };
+}
+
 impl Scene {
     pub fn camera(&self) -> Camera {
         let [width, height] = self.size.map(|edge| edge as f32);
@@ -106,18 +210,24 @@ impl Scene {
         Camera::look_at(eye, target, fov.to_radians(), width / height, near, far)
     }
 
-    pub fn lights(&self) -> Vec<Light> {
-        self.lights
-            .iter()
-            .map(|light| match *light {
-                LightSource::Directional { towards, color } => {
-                    Light { kind: LightKind::Directional, place: towards, color, range: 0.0 }
-                }
-                LightSource::Point { position, color, range } => {
-                    Light { kind: LightKind::Point, place: position, color, range }
-                }
-            })
-            .collect()
+    pub fn lights(&self) -> Vec<render::Light> {
+        let light = |light: &LightSource| match *light {
+            LightSource::Directional { towards, color } => render::Light {
+                kind: LightKind::Directional,
+                place: towards,
+                color,
+                range: 0.0,
+                casts_shadow: true,
+            },
+            LightSource::Point { position, color, range } => render::Light {
+                kind: LightKind::Point,
+                place: position,
+                color,
+                range,
+                casts_shadow: false,
+            },
+        };
+        self.lights.iter().map(light).collect()
     }
 
     pub fn fog(&self) -> Fog {
@@ -126,5 +236,30 @@ impl Scene {
 
     pub fn output(&self) -> Output {
         Output { exposure: self.exposure, tone_curve: self.tone_curve }
+    }
+
+    pub fn order(&self) -> TransparentOrder {
+        if self.keep_order { TransparentOrder::AsGiven } else { TransparentOrder::FarToNear }
+    }
+
+    pub fn effects(&self) -> render::Effects {
+        let shadows = |s: Shadows| render::Shadows {
+            distance: s.distance,
+            cascades: s.cascades,
+            resolution: s.resolution,
+            split: s.split,
+            softness: s.softness,
+        };
+        let occlusion = |o: AmbientOcclusion| render::AmbientOcclusion {
+            radius: o.radius,
+            strength: o.strength,
+        };
+        render::Effects {
+            normal_maps: self.effects.normal_maps,
+            specular: self.effects.specular,
+            shadows: self.effects.shadows.map(shadows),
+            ambient_occlusion: self.effects.ambient_occlusion.map(occlusion),
+            temporal_antialiasing: self.effects.temporal_antialiasing,
+        }
     }
 }

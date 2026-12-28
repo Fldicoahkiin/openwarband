@@ -3,11 +3,11 @@
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
-use std::{io::Read, path::PathBuf, process::ExitCode, time::Instant};
+use std::{collections::BTreeMap, io::Read, path::PathBuf, process::ExitCode, time::Instant};
 use wse3::{
     picture::Picture,
     scene::Scene,
-    stage::{self, Stage},
+    stage::{Figure, Stage},
 };
 use wse3_assets::Library;
 use wse3_render::{
@@ -56,9 +56,12 @@ enum Command {
         /// Folder with CommonRes, Textures and Modules
         #[arg(long, env = "WSE3_GAME")]
         game: PathBuf,
-        /// Draw this many times and report the time per frame
-        #[arg(long, default_value_t = 1)]
+        /// Frames to draw, of which the last is kept. Temporal antialiasing settles over 16
+        #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u32).range(1..))]
         frames: u32,
+        /// Seconds from one frame to the next
+        #[arg(long, default_value_t = 0.0)]
+        step: f32,
         /// Turn on the API's validation layer, if it is installed
         #[arg(long)]
         validation: bool,
@@ -94,6 +97,11 @@ fn read_scene(path: &PathBuf) -> Result<Scene> {
     serde_json::from_str(&text).with_context(|| format!("scene {}", path.display()))
 }
 
+fn median(mut values: Vec<f64>) -> f64 {
+    values.sort_by(f64::total_cmp);
+    values.get(values.len() / 2).copied().unwrap_or_default()
+}
+
 fn milliseconds(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
 }
@@ -108,7 +116,17 @@ fn run(command: Command) -> Result<Value> {
             Ok(json!({ "vulkan": list(Api::Vulkan), "d3d11": list(Api::Direct3d11) }))
         }
         Command::Scene => Ok(serde_json::to_value(Scene::default())?),
-        Command::Render { scene, out, api, adapter, game, frames, validation, anisotropy } => {
+        Command::Render {
+            scene,
+            out,
+            api,
+            adapter,
+            game,
+            frames,
+            step,
+            validation,
+            anisotropy,
+        } => {
             let scene = read_scene(&scene)?;
             let start = Instant::now();
             let library = Library::open(&game, &scene.module)?;
@@ -136,16 +154,26 @@ fn run(command: Command) -> Result<Value> {
             })?;
             let uploading = milliseconds(start);
 
+            let mut cpu = vec![];
+            let mut gpu: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
             let start = Instant::now();
-            let mut report = stage.render(&mut renderer, target)?;
-            let mut cpu = report.cpu;
-            for _ in 1..frames {
-                report = stage.render(&mut renderer, target)?;
-                cpu += report.cpu;
+            let time = |frame: u32| scene.time - (frames - 1 - frame) as f32 * step;
+            let mut render = |frame: u32| {
+                let before = frame.checked_sub(1).map(time);
+                let report = stage.render(&mut renderer, target, frame, time(frame), before)?;
+                cpu.push(report.cpu.as_secs_f64() * 1000.0);
+                for &(pass, milliseconds) in renderer.gpu_times() {
+                    gpu.entry(pass).or_default().push(f64::from(milliseconds));
+                }
+                Ok::<_, anyhow::Error>(report)
+            };
+            let mut report = render(0)?;
+            for frame in 1..frames {
+                report = render(frame)?;
             }
             renderer.wait()?;
-            let drawing = milliseconds(start) / f64::from(frames.max(1));
-            let cpu = cpu.as_secs_f64() * 1000.0 / f64::from(frames.max(1));
+            let drawing = milliseconds(start) / f64::from(frames);
+            let gpu: BTreeMap<_, _> = gpu.into_iter().map(|(k, v)| (k, median(v))).collect();
             let picture = Picture::new(scene.size, &renderer.read(target)?)?;
             picture.save(&out)?;
 
@@ -169,6 +197,7 @@ fn run(command: Command) -> Result<Value> {
                     "draw_indirect_count": adapter.capabilities.draw_indirect_count,
                 },
                 "draws": report.draws,
+                "visible": report.visible,
                 "joints": report.joints,
                 "passes": passes,
                 "milliseconds": {
@@ -176,7 +205,9 @@ fn run(command: Command) -> Result<Value> {
                     "open_device": device,
                     "upload": uploading,
                     "frame": drawing,
-                    "frame_cpu": cpu,
+                    "frame_cpu": median(cpu),
+                    "gpu": gpu.values().sum::<f64>(),
+                    "gpu_passes": gpu,
                 },
                 "warnings": library.warnings,
                 "validation_messages": renderer.messages(),
@@ -187,14 +218,15 @@ fn run(command: Command) -> Result<Value> {
             let library = Library::open(&game, &scene.module)?;
             let mut people = vec![];
             for person in &scene.people {
-                let figure = stage::figure(&library, person, scene.time)?;
+                let figure = Figure::new(&library, person)?;
+                let pose = figure.pose(scene.time);
                 let rows = |m: &glam::Affine3A| wse3_render::Affine::from(*m).0;
                 let bones = figure.skeleton.bones.iter().map(|b| &b.name);
                 people.push(json!({
                     "skeleton": figure.skeleton.name,
                     "bones": bones.collect::<Vec<_>>(),
-                    "world": figure.pose.iter().map(rows).collect::<Vec<_>>(),
-                    "joints": figure.joints.iter().map(rows).collect::<Vec<_>>(),
+                    "world": pose.world.iter().map(rows).collect::<Vec<_>>(),
+                    "joints": pose.joints.iter().map(rows).collect::<Vec<_>>(),
                 }));
             }
             Ok(json!({ "people": people }))
