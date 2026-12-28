@@ -1,0 +1,318 @@
+//! The device layer: resources, pipelines and passes, without knowledge of what is drawn.
+
+#[cfg(windows)]
+mod d3d11;
+mod vulkan;
+
+#[cfg(not(windows))]
+use crate::Error;
+use crate::Result;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Api {
+    Vulkan,
+    Direct3d11,
+}
+
+/// Which graphics card to use.
+#[derive(Clone, Debug, Default)]
+pub enum AdapterChoice {
+    /// The first discrete card, or else the first of any kind.
+    #[default]
+    Default,
+    /// The first whose name contains this text, ignoring case.
+    Named(String),
+    /// The one Windows gives this locally unique identifier.
+    Luid(u64),
+    /// Microsoft's software rasteriser. Direct3D 11 only.
+    Software,
+}
+
+#[derive(Clone, Debug)]
+pub struct DeviceOptions {
+    pub api: Api,
+    pub adapter: AdapterChoice,
+    /// Turn on the API's validation when its layer is installed.
+    pub validation: bool,
+    /// Samples taken along the longer axis of a stretched texture, from 1 to 16.
+    pub anisotropy: u8,
+}
+
+impl Default for DeviceOptions {
+    fn default() -> Self {
+        Self {
+            api: Api::Vulkan,
+            adapter: AdapterChoice::Default,
+            validation: false,
+            anisotropy: 16,
+        }
+    }
+}
+
+/// What the device offers beyond the common base. Effects ask for these, never for the API.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Capabilities {
+    pub ray_query: bool,
+    pub mesh_shader: bool,
+    pub draw_indirect_count: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Adapter {
+    pub api: Api,
+    pub name: String,
+    /// Vulkan version or Direct3D feature level.
+    pub version: String,
+    pub driver: String,
+    pub luid: Option<u64>,
+    pub validation: bool,
+    pub capabilities: Capabilities,
+}
+
+macro_rules! handles {
+    ($($name:ident)*) => {$(
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        pub(crate) struct $name(pub u32);
+    )*};
+}
+handles!(Buffer Texture Pipeline Bindings);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BufferKind {
+    Vertex,
+    Index,
+    Uniform,
+    Storage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Format {
+    Rgba8,
+    Rgba8Srgb,
+    Bgra8,
+    Rgba16Float,
+    Depth32Float,
+    Bc1,
+    Bc1Srgb,
+    Bc2,
+    Bc2Srgb,
+    Bc3,
+    Bc3Srgb,
+}
+
+impl Format {
+    /// Edge of a block in pixels, and its size in bytes.
+    pub fn block(self) -> (u32, u32) {
+        match self {
+            Self::Rgba8 | Self::Rgba8Srgb | Self::Bgra8 | Self::Depth32Float => (1, 4),
+            Self::Rgba16Float => (1, 8),
+            Self::Bc1 | Self::Bc1Srgb => (4, 8),
+            Self::Bc2 | Self::Bc2Srgb | Self::Bc3 | Self::Bc3Srgb => (4, 16),
+        }
+    }
+
+    /// Bytes per row of blocks and number of rows.
+    pub fn rows(self, width: u32, height: u32) -> (u32, u32) {
+        let (edge, bytes) = self.block();
+        (width.div_ceil(edge) * bytes, height.div_ceil(edge))
+    }
+}
+
+pub(crate) struct TextureDesc<'a> {
+    pub size: [u32; 2],
+    pub format: Format,
+    /// Contents per mip level, largest first. Empty for a target.
+    pub levels: Vec<&'a [u8]>,
+    /// Usable from other devices through a handle.
+    pub shared: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Sampler {
+    /// Trilinear or anisotropic, repeating.
+    Surface,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Resource {
+    Buffer(Buffer),
+    Texture(Texture),
+    Sampler(Sampler),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum VertexFormat {
+    Float2,
+    Float3,
+    Float4,
+    Unorm8x4,
+    Uint16x4,
+    Unorm16x4,
+    Uint,
+}
+
+/// One buffer of vertex data. Attributes are (location, format, offset).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Stream {
+    pub stride: u32,
+    pub per_instance: bool,
+    pub attributes: &'static [(u32, VertexFormat, u32)],
+}
+
+pub(crate) struct PipelineDesc<'a> {
+    pub shader: &'a crate::shader::Shader,
+    pub streams: &'a [Stream],
+    pub color: Format,
+    pub depth: bool,
+    /// Blend over the target with source alpha, and leave depth unwritten.
+    pub blend: bool,
+    pub two_sided: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DrawCall {
+    pub pipeline: Pipeline,
+    pub bindings: [Option<Bindings>; 2],
+    pub streams: [Option<Buffer>; 2],
+    /// Buffer and whether its indices are 32-bit.
+    pub indices: Option<(Buffer, bool)>,
+    /// Indices, or vertices without an index buffer.
+    pub count: u32,
+    pub first_instance: u32,
+    pub instances: u32,
+}
+
+/// Draws into one set of attachments. The attachments are cleared first.
+pub(crate) struct Pass<'a> {
+    pub name: &'static str,
+    pub color: (Texture, [f32; 4]),
+    pub depth: Option<Texture>,
+    pub draws: &'a [DrawCall],
+}
+
+pub(crate) trait Device {
+    fn adapter(&self) -> &Adapter;
+
+    /// A buffer with `dynamic` set is written through `write_buffer`, up to once a frame.
+    fn create_buffer(
+        &mut self,
+        kind: BufferKind,
+        size: u64,
+        data: &[u8],
+        dynamic: bool,
+    ) -> Result<Buffer>;
+    /// Replaces the contents of a dynamic buffer from the next submission on.
+    fn write_buffer(&mut self, buffer: Buffer, data: &[u8]) -> Result<()>;
+    fn create_texture(&mut self, desc: &TextureDesc) -> Result<Texture>;
+    fn open_shared_texture(&mut self, handle: u64) -> Result<(Texture, [u32; 2], Format)>;
+    fn shared_handle(&self, texture: Texture) -> Result<u64>;
+    fn create_pipeline(&mut self, desc: &PipelineDesc) -> Result<Pipeline>;
+    /// `resources` follow the order of the bindings in the group.
+    fn create_bindings(
+        &mut self,
+        pipeline: Pipeline,
+        group: usize,
+        resources: &[Resource],
+    ) -> Result<Bindings>;
+
+    fn destroy_buffer(&mut self, buffer: Buffer);
+    fn destroy_texture(&mut self, texture: Texture);
+    fn destroy_bindings(&mut self, bindings: Bindings);
+
+    /// Waits until the frame before the last has finished, and frees what it used.
+    fn begin(&mut self) -> Result<()>;
+    fn submit(&mut self, passes: &[Pass]) -> Result<()>;
+    fn wait(&mut self) -> Result<()>;
+    /// Tightly packed rows of the first mip level.
+    fn read_texture(&mut self, texture: Texture) -> Result<Vec<u8>>;
+    /// Validation messages since the last call.
+    fn messages(&mut self) -> Vec<String>;
+}
+
+pub(crate) fn open(options: &DeviceOptions) -> Result<Box<dyn Device>> {
+    match options.api {
+        Api::Vulkan => Ok(Box::new(vulkan::Vulkan::new(options)?)),
+        #[cfg(windows)]
+        Api::Direct3d11 => Ok(Box::new(d3d11::Direct3d11::new(options)?)),
+        #[cfg(not(windows))]
+        Api::Direct3d11 => Err(Error::Unsupported("Direct3D 11 needs Windows".into())),
+    }
+}
+
+/// Names of the graphics cards an API can use.
+pub fn adapters(api: Api) -> Result<Vec<String>> {
+    match api {
+        Api::Vulkan => vulkan::adapters(),
+        #[cfg(windows)]
+        Api::Direct3d11 => d3d11::adapters(),
+        #[cfg(not(windows))]
+        Api::Direct3d11 => Err(Error::Unsupported("Direct3D 11 needs Windows".into())),
+    }
+}
+
+/// Values addressed by handles. A handle is an index and the generation of its place, so one that
+/// outlives its value finds nothing instead of the next value put there.
+pub(crate) struct Slots<T> {
+    items: Vec<(u32, Option<T>)>,
+    free: Vec<u32>,
+}
+
+const INDEX_BITS: u32 = 20;
+
+impl<T> Default for Slots<T> {
+    fn default() -> Self {
+        Self { items: vec![], free: vec![] }
+    }
+}
+
+impl<T> Slots<T> {
+    pub fn insert(&mut self, item: T) -> u32 {
+        let index = self.free.pop().unwrap_or_else(|| {
+            self.items.push((0, None));
+            self.items.len() as u32 - 1
+        });
+        let (generation, place) = &mut self.items[index as usize];
+        *place = Some(item);
+        *generation << INDEX_BITS | index
+    }
+
+    fn place(&self, handle: u32) -> Option<usize> {
+        let index = (handle & ((1 << INDEX_BITS) - 1)) as usize;
+        let generation = self.items.get(index)?.0;
+        (generation == handle >> INDEX_BITS).then_some(index)
+    }
+
+    pub fn get(&self, handle: u32) -> Option<&T> {
+        self.items[self.place(handle)?].1.as_ref()
+    }
+
+    pub fn get_mut(&mut self, handle: u32) -> Option<&mut T> {
+        let index = self.place(handle)?;
+        self.items[index].1.as_mut()
+    }
+
+    pub fn remove(&mut self, handle: u32) -> Option<T> {
+        let index = self.place(handle)?;
+        let (generation, place) = &mut self.items[index];
+        let item = place.take()?;
+        *generation = (*generation + 1) & (u32::MAX >> INDEX_BITS);
+        self.free.push(index as u32);
+        Some(item)
+    }
+
+    pub fn drain(&mut self) -> impl Iterator<Item = T> {
+        self.free.clear();
+        std::mem::take(&mut self.items).into_iter().filter_map(|(_, item)| item)
+    }
+}
+
+#[test]
+fn a_handle_does_not_find_the_next_value_in_its_place() {
+    let mut slots = Slots::default();
+    let first = slots.insert("first");
+    slots.remove(first);
+    let second = slots.insert("second");
+    assert_eq!(slots.get(first), None);
+    assert_eq!(slots.remove(first), None);
+    assert_eq!(slots.get(second), Some(&"second"));
+}

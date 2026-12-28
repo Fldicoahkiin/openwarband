@@ -1,0 +1,41 @@
+//! Draws what the caller describes each frame, on Vulkan or Direct3D 11, into an image.
+//!
+//! The library opens no window, runs no message loop and starts no thread. See `docs/design.md`
+//! for the conventions and for how a frame is put together.
+
+mod dds;
+mod frame;
+mod gpu;
+mod renderer;
+mod shader;
+
+pub use dds::{Image, PixelFormat};
+pub use frame::{
+    Affine, Alpha, Camera, Draw, Fog, Frame, Indices, JointRange, Light, LightKind, Material,
+    MaterialId, MeshData, MeshId, Output, TargetDesc, TargetFormat, TargetId, TextureId,
+    TextureSource, TextureUse, Vertex,
+};
+pub use gpu::{Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, adapters};
+pub use renderer::{PassReport, Renderer, Report};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// A value from the caller cannot be used.
+    #[error("invalid input: {0}")]
+    Invalid(String),
+    /// The device or the system lacks something.
+    #[error("not supported: {0}")]
+    Unsupported(String),
+    #[error("shader {name}: {message}")]
+    Shader { name: String, message: String },
+    /// An API call failed.
+    #[error("{0}")]
+    Device(String),
+    /// The graphics card was reset or removed. Everything has to be created again.
+    #[error("the graphics device was lost")]
+    Lost,
+    #[error("{path}: {source}")]
+    File { path: std::path::PathBuf, source: std::io::Error },
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
