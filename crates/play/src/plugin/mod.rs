@@ -95,6 +95,8 @@ struct Instance {
     /// Time spent in the last step.
     step_time: Duration,
     started: bool,
+    /// Calls in a row that ended before any of its functions could tell why.
+    failures: u32,
 }
 
 /// How a plugin is.
@@ -175,6 +177,10 @@ pub struct Host {
     next: u32,
     problems: Vec<Problem>,
     spent: Vec<Spent>,
+    /// A plugin has run out of memory, and what it had is still there.
+    crowded: bool,
+    /// Bytes that were left after garbage was last cleared away.
+    kept: usize,
 }
 
 /// Which of the plugin's functions are called.
@@ -184,6 +190,14 @@ enum Call {
     Step,
     Frame,
     MissionFrame,
+}
+
+/// Keeps functions quiet that a plugin has given to others. Nothing is made for this, so it works
+/// without any memory left.
+fn quiet(instance: &Table) {
+    let life = instance.raw_get::<Table>("life");
+    let stopped = life.and_then(|life| life.raw_set("stopped", true));
+    debug_assert!(stopped.is_ok(), "{stopped:?}");
 }
 
 fn lua_error(error: mlua::Error) -> Error {
@@ -244,6 +258,8 @@ impl Host {
             next: 0,
             problems: vec![],
             spent: vec![],
+            crowded: false,
+            kept: 0,
         };
         host.refresh();
         Ok(host)
@@ -573,6 +589,7 @@ impl Host {
     }
 
     fn create(&mut self, id: &str) -> Result<Instance, Box<Problem>> {
+        self.make_room();
         let slot = &self.slots[id];
         let (folder, manifest) = (slot.folder.clone(), slot.manifest.clone());
         let manifest = manifest.expect("only plugins with a manifest are made");
@@ -606,14 +623,16 @@ impl Host {
                     manifest,
                     step_time: Duration::ZERO,
                     started: false,
+                    failures: 0,
                 });
             }
             Ok((table, _, Some(problem))) => {
-                table.raw_set("stopped", true).ok();
+                quiet(&table);
                 Problem::read(id, &problem, limit)
             }
             Err(error) => Problem::outside(id, &error, limit),
         };
+        self.crowded |= problem.is_of_memory();
         let mut shared = self.shared.borrow_mut();
         shared.world.drop_owner(owner);
         shared.sources.remove(&owner);
@@ -626,8 +645,7 @@ impl Host {
     }
 
     fn stop(&self, instance: &Instance) {
-        // `stopped` is what keeps callbacks quiet.
-        instance.table.raw_set("stopped", true).ok();
+        quiet(&instance.table);
         let mut shared = self.shared.borrow_mut();
         shared.world.drop_owner(instance.owner);
         shared.sources.remove(&instance.owner);
@@ -646,7 +664,46 @@ impl Host {
         for (owner, table) in list {
             let id = self.shared.borrow().sources.get(&owner).map(|s| s.id.clone());
             let id = id.unwrap_or_default();
-            self.problems.push(Problem::read(&id, &table, self.options.step_limit));
+            self.judge(&id, Problem::read(&id, &table, self.options.step_limit), false);
+        }
+    }
+
+    /// Puts a problem on the list, and stops the plugin if it must not go on. `late` tells that it had
+    /// to be stopped already in the middle of what it did.
+    fn judge(&mut self, id: &str, mut problem: Problem, late: bool) {
+        const AGAIN: &str = "It loads again when one of its files is saved.";
+        // All plugins share the memory. One that has taken it all leaves nothing for the others.
+        let full = problem.is_of_memory();
+        let slot = self.slots.get_mut(id);
+        let running = slot.filter(|slot| slot.instance.as_ref().is_some_and(|i| !i.manifest.vital));
+        if let Some(slot) = running
+            && (late || full || problem.errors >= MOST_ERRORS)
+        {
+            problem.note = Some(match (late, full) {
+                (true, _) => format!("The plugin is stopped. {AGAIN}"),
+                (_, true) => {
+                    format!("The plugin is stopped, so that the others have memory. {AGAIN}")
+                }
+                _ => {
+                    format!("The plugin is stopped after {MOST_ERRORS} errors in a row. {AGAIN}")
+                }
+            });
+            slot.status = Status::Stopped(problem.clone());
+            let instance = slot.instance.take();
+            self.end(id, instance);
+        }
+        self.crowded |= full;
+        self.problems.push(problem);
+    }
+
+    /// Clears garbage away before a plugin is called, if there is little memory left. LuaJIT does not
+    /// do so by itself when an allocation fails, and the next plugin would be blamed for it.
+    fn make_room(&mut self) {
+        let used = self.lua.used_memory();
+        let grown = used > self.options.memory / 4 * 3 && used > self.kept / 4 * 5;
+        if (self.crowded || grown) && self.lua.gc_collect().is_ok() {
+            self.crowded = false;
+            self.kept = self.lua.used_memory();
         }
     }
 
@@ -659,6 +716,7 @@ impl Host {
         };
         let limit = self.options.step_limit;
         for id in self.order.clone() {
+            self.make_room();
             let Some(slot) = self.slots.get_mut(&id) else { continue };
             let Some(instance) = &mut slot.instance else { continue };
             if matches!(call, Call::Start) && std::mem::replace(&mut instance.started, true) {
@@ -683,34 +741,20 @@ impl Host {
                 let compiler = compiler(&self.prelude);
                 self.spent.push(Spent { plugin: id.as_str().into(), step, time, compiler });
             }
-            let vital = instance.manifest.vital;
             let problems = match result {
-                Ok(list) => list
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|table| Problem::read(&id, table, limit))
-                    .collect(),
-                Err(error) => vec![Problem::outside(&id, &error, limit)],
+                Ok(list) => {
+                    instance.failures = 0;
+                    let list = list.unwrap_or_default();
+                    list.iter().map(|table| Problem::read(&id, table, limit)).collect()
+                }
+                Err(error) => {
+                    instance.failures += 1;
+                    let errors = instance.failures;
+                    vec![Problem { errors, ..Problem::outside(&id, &error, limit) }]
+                }
             };
-            for mut problem in problems {
-                let stop = !vital && (late || problem.errors >= MOST_ERRORS);
-                if stop {
-                    problem.note = Some(if late {
-                        "The plugin is stopped. It loads again when one of its files is saved."
-                            .into()
-                    } else {
-                        format!(
-                            "The plugin is stopped after {MOST_ERRORS} errors in a row. It loads again when one of its files is saved."
-                        )
-                    });
-                }
-                let slot = self.slots.get_mut(&id).expect("it was just called");
-                if stop && slot.instance.is_some() {
-                    slot.status = Status::Stopped(problem.clone());
-                    let instance = slot.instance.take();
-                    self.end(&id, instance);
-                }
-                self.problems.push(problem);
+            for problem in problems {
+                self.judge(&id, problem, late);
             }
             self.other_problems();
         }
@@ -850,16 +894,17 @@ impl Host {
     }
 
     fn notify(&mut self, id: &str, table: &Table, name: &str, with: (&str, Value)) {
+        self.make_room();
         let limit = self.options.step_limit;
-        let (result, _) = self.watchdog.watch(limit, || {
+        let (result, late) = self.watchdog.watch(limit, || {
             self.prelude
                 .get::<mlua::Function>("notify")?
                 .call::<Option<Table>>((table, name, with.0, with.1))
         });
         match result {
             Ok(None) => {}
-            Ok(Some(problem)) => self.problems.push(Problem::read(id, &problem, limit)),
-            Err(error) => self.problems.push(Problem::outside(id, &error, limit)),
+            Ok(Some(problem)) => self.judge(id, Problem::read(id, &problem, limit), late),
+            Err(error) => self.judge(id, Problem::outside(id, &error, limit), late),
         }
         self.other_problems();
     }

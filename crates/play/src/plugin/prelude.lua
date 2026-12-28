@@ -17,7 +17,9 @@ local concat, sort = table.concat, table.sort
 local host = {}
 -- By the id of a plugin: what is loaded, and what goes into saved games.
 local running, saved = {}, {}
-local owner_of = setmetatable({}, { __mode = "k" }) -- from the globals of a plugin to its instance
+-- From the globals of a plugin to its life: a table with its `owner` and whether it is `stopped`. That
+-- leads nowhere else. If it led back to the globals, no plugin would ever be cleared away.
+local life_of = setmetatable({}, { __mode = "k" })
 
 -- What the compiler does ----------------------------------------------------------------------------------
 
@@ -254,6 +256,7 @@ local function describe_error(problem, thread)
 	if type(problem) == "table" then text = rawget(problem, "message") or rawget(problem, "text") or problem end
 	text = gsub(tostring(text), "^engine:%d+: ", "")
 	local file, line, rest = match(text, "^([%w_%-]+/[^:\n]-):(%d+): (.*)$")
+	local around
 	if file then
 		text = rest
 	else
@@ -264,7 +267,14 @@ local function describe_error(problem, thread)
 			if info.currentline > 0 and find(info.source, "^@[%w_%-]+/") then
 				file, line = sub(info.source, 2), info.currentline
 				break
+			elseif not around and info.linedefined > 0 and find(info.source, "^@[%w_%-]+/") then
+				-- Once memory has run out, nobody knows any more how far the last function had come.
+				around = info
 			end
+		end
+		if around then
+			file, line = sub(around.source, 2), around.linedefined
+			text = text .. ", somewhere in the function that begins here"
 		end
 	end
 	return { text = text, file = file, line = tonumber(line), trace = thread and traceback(thread) or traceback("", 3) }
@@ -276,6 +286,9 @@ local function report(problem) return describe_error(problem) end
 -- stays as it was, and there is room to look at it even if it was the stack that ran out.
 local done, spare = {}, nil
 
+-- Some memory that nobody uses. When all of it is taken, this is what is left to say so.
+local reserve
+
 local function serve(f, ...)
 	f(...)
 	while true do
@@ -285,6 +298,7 @@ local function serve(f, ...)
 end
 
 local function call(f, a, b)
+	reserve = reserve or ffi.new("char[?]", 1048576)
 	local thread = spare or coroutine.create(serve)
 	spare = nil
 	local fine, answer = coroutine.resume(thread, f, a, b)
@@ -293,6 +307,10 @@ local function call(f, a, b)
 		return true
 	end
 	if fine then answer = "coroutine.yield is outside of any coroutine of the plugin" end
+	if answer == "not enough memory" or type(answer) == "userdata" then
+		reserve = nil
+		collectgarbage()
+	end
 	return false, describe_error(answer, thread)
 end
 
@@ -535,13 +553,17 @@ work["plugin.use"] = function(_, id)
 end
 
 work["plugin.callback"] = function(instance, f)
-	local giver = owner_of[getfenv(f)] or instance
+	local giver = life_of[getfenv(f)] or instance.life
 	local function finish(ok, ...)
 		if ok then return ... end
 		raw.problem(giver.owner, ...)
 	end
 	return function(...)
-		if giver.stopped then return end
+		if giver.stopped then
+			-- Whoever has this function must not keep all that the plugin had.
+			f = nil
+			return
+		end
 		return finish(xpcall(f, report, ...))
 	end
 end
@@ -808,10 +830,11 @@ end
 
 function host.create(id, folder, owner, settings)
 	local instance = { id = id, folder = folder, owner = owner, step = {}, frame = {}, start = {}, mission_frame = {}, settings = settings }
+	instance.life = { owner = owner, stopped = false }
 	instance.plugin = { id = id, folder = folder, settings = settings }
 	instance.env = globals(instance)
 	instance.env.plugin = instance.plugin
-	owner_of[instance.env] = instance
+	life_of[instance.env] = instance.life
 	connect(instance)
 	return instance
 end
@@ -826,11 +849,6 @@ function host.place(id, instance)
 	local before = running[id]
 	running[id] = instance
 	return before
-end
-
-function host.stop(instance)
-	instance.stopped = true
-	raw.drop(instance.owner)
 end
 
 -- Calls everything that listens. Errors come back as a list; the others are called all the same.

@@ -77,6 +77,13 @@ impl Problem {
         }
     }
 
+    /// Whether Lua had no memory left. The words are its own, and functions of the engine put some
+    /// before them.
+    pub(super) fn is_of_memory(&self) -> bool {
+        let first = self.what.lines().next().unwrap_or_default();
+        first.trim_start_matches("memory error: ").starts_with("not enough memory")
+    }
+
     /// From an error that got past `report`, which needs some stack and memory itself.
     pub(super) fn outside(plugin: &str, error: &mlua::Error, limit: Duration) -> Self {
         let whole = error.to_string();

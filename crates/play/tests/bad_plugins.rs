@@ -12,18 +12,21 @@ const MODEL: &str = "local model = { bones = { { name = 'hips' }, { name = 'head
 
 /// Loads one broken plugin beside one that works, runs ten steps and gives the first problem.
 fn broken(name: &str, main: &str) -> (Problem, bool) {
+    broken_within(name, main, Duration::from_millis(200))
+}
+
+/// The same with another limit for the time of a step.
+fn broken_within(name: &str, main: &str, step_limit: Duration) -> (Problem, bool) {
     let folder = Folder::new(name);
     folder.write("broken/main.lua", main);
     folder.write("fine/main.lua", "plugin.on_step(function(s) plugin.log(s.number) end)");
-    let options = Options {
-        step_limit: Duration::from_millis(200),
-        load_limit: Duration::from_millis(400),
-        ..folder.options()
-    };
+    let options =
+        Options { step_limit, load_limit: Duration::from_millis(400), ..folder.options() };
     let start = Instant::now();
     let mut play = Play::new(Host::new(options).unwrap());
     steps(&mut play, 10);
-    assert!(start.elapsed() < Duration::from_secs(4), "{name} took {:?}", start.elapsed());
+    let most = Duration::from_secs(4).max(step_limit);
+    assert!(start.elapsed() < most, "{name} took {:?}", start.elapsed());
     let numbers: Vec<String> = (1..=10).map(|n| n.to_string()).collect();
     assert_eq!(log(&mut play), numbers, "the other plugin did not go on beside {name}");
     let problems = play.plugins.problems();
@@ -121,6 +124,91 @@ fn more_memory_than_there_is() {
         );
         assert!(problem.what.contains("memory") || problem.what.contains("too long"), "{problem}");
         assert!(running || problem.note.is_some());
+    });
+}
+
+/// With enough time it is always the memory that ends, and all other plugins need some of it.
+#[test]
+fn a_plugin_that_has_taken_all_memory_is_stopped_at_once() {
+    deep(|| {
+        for (name, start, more) in [
+            ("memory-text", "local s = 'x'", "while true do s = s .. s end"),
+            (
+                "memory-list",
+                "local all = {}",
+                "while true do all[#all + 1] = ('x'):rep(1000000) .. #all end",
+            ),
+            ("memory-small", "local all = {}", "for i = 1, 1e9 do all[i] = { i } end"),
+        ] {
+            let main = format!("{start}\nplugin.on_step(function()\n{more}\nend)");
+            let (problem, running) = broken_within(name, &main, Duration::from_secs(60));
+            assert!(problem.what.contains("not enough memory"), "{problem}");
+            told(
+                &problem,
+                2,
+                &["function that begins here", "grows without an end", "is stopped", "have memory"],
+            );
+            assert!(!running, "{problem}");
+        }
+    });
+}
+
+/// The same holds outside of steps, and what was taken is there again for the others.
+#[test]
+fn a_setting_can_take_all_memory_too() {
+    deep(|| {
+        let folder = Folder::new("memory-setting");
+        let manifest =
+            "return { id = 'broken', version = '1', settings = { size = { default = 1 } } }";
+        folder.write("broken/plugin.lua", manifest);
+        folder.write(
+            "broken/main.lua",
+            "local all = {}\nfunction plugin.on_setting()\nfor i = 1, 1e9 do all[i] = { i } end\nend",
+        );
+        folder.write(
+            "fine/main.lua",
+            "plugin.on_step(function(s) plugin.log(#('x'):rep(300000000)) end)",
+        );
+        let options = Options { step_limit: Duration::from_secs(60), ..folder.options() };
+        let mut play = Play::new(Host::new(options).unwrap());
+        play.plugins.set("broken", "size", wse3_play::Choice::Number(2.0)).unwrap();
+        steps(&mut play, 2);
+        let problems = play.plugins.problems();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        told(&problems[0], 2, &["grows without an end", "have memory"]);
+        assert!(matches!(status(&play.plugins, "broken"), Status::Stopped(_)));
+        assert_eq!(log(&mut play), ["300000000", "300000000"]);
+    });
+}
+
+/// An author saves a file many times. What the plugin had before each time has to go, also when
+/// another plugin still has one of its functions.
+#[test]
+fn a_plugin_that_is_loaded_again_and_again_leaves_nothing_behind() {
+    deep(|| {
+        let folder = Folder::new("memory-again");
+        folder.write(
+            "large/main.lua",
+            "local all = ('x'):rep(100000000)\nplugin.provide({ listen = function(f) kept = plugin.callback(f) end, size = function() return #all end })",
+        );
+        folder.write("large/plugin.lua", "return { id = 'large', version = '1' }");
+        folder.write(
+            "small/plugin.lua",
+            "return { id = 'small', version = '1', requires = { large = '>=1' } }",
+        );
+        folder.write(
+            "small/main.lua",
+            "local mine = ('y'):rep(50000000)\nplugin.use('large').listen(function() return #mine end)\nplugin.on_step(function() plugin.log(plugin.use('large').size()) end)",
+        );
+        let mut play = folder.play();
+        // Four times as much as there is altogether.
+        for _ in 0..40 {
+            play.plugins.reload("large");
+            steps(&mut play, 1);
+            let problems = play.plugins.problems();
+            assert!(problems.is_empty(), "{}", problems[0]);
+        }
+        assert_eq!(log(&mut play), vec!["100000000"; 40]);
     });
 }
 
