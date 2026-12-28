@@ -1,0 +1,8 @@
+[package]
+name = "wse3-table"
+description = "Reads text files that hold a Lua table with nothing but data"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true

@@ -3264,6 +3264,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wse3-table"
+version = "0.1.0"
+
+[[package]]
 name = "wse3-window"
 version = "0.1.0"
 dependencies = [

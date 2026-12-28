@@ -1,0 +1,29 @@
+//! Reads text files that hold a Lua table with nothing but data.
+//!
+//! `return { … }` with names, texts, numbers, sums of numbers, and tables within tables. Nothing in
+//! it can be called, so reading a file takes no longer than its length allows, and every value knows
+//! the line it is on. What the names mean is up to the caller, who can report a mistake of his own as
+//! a [`Problem`] with the line of the value.
+//!
+//! ```
+//! use wse3_table::{Kind, Problem, meant, parse};
+//!
+//! let table = parse("return {\n\tsize = 3 / 4,\n\tcolor = \"red\",\n}").unwrap();
+//! assert_eq!(table.get("size").unwrap().kind, Kind::Number(0.75));
+//!
+//! let known = ["size", "colour"];
+//! let (name, value) = table.named.iter().find(|(name, _)| !known.contains(&name.as_str())).unwrap();
+//! let problem = Problem::new(value.line, format!("a lamp has no `{name}`"))
+//!     .hint(meant(name, known))
+//!     .in_file("lamps/red.lua");
+//! assert_eq!(
+//!     problem.to_string(),
+//!     "lamps/red.lua:3: a lamp has no `color`\n    Did you mean `colour`?"
+//! );
+//! ```
+
+mod problem;
+mod table;
+
+pub use problem::{Problem, meant, short};
+pub use table::{Kind, MOST_BYTES, MOST_DEPTH, Table, Value, parse};
