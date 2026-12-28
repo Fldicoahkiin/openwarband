@@ -160,6 +160,7 @@ The code is public all the time. WSE3 is announced when every line is done. Each
 | [ ] The original and modules | Native, Prophesy of Pendor and Viking Conquest can be played from the start, and saved games go on |
 | [ ] Plugins | The charge formula plugin works on both engines. Plugins are found in an index, and what they need is installed with them |
 | [ ] Platforms | Somebody has played on a real machine with Windows, with Linux and with macOS |
+| [ ] Stability | Four hours of play without a stop and without getting slower. 500 changes of scene in a row use no more memory, on the card either. No broken model, plugin or file of a module ends the program. If it does end, it leaves a report that people can read, and the game goes on after the next start |
 | [ ] Speed | Large battles are no slower than in WSE2 |
 | [ ] Documentation | Every page and every message is in English and in Chinese, and somebody has succeeded with every tutorial |
 | [ ] Installing | Download, unpack, name the folder of the game and play, without compiling |
