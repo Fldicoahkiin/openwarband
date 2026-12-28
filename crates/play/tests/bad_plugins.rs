@@ -189,6 +189,16 @@ fn wrong_arguments_are_named() {
             "plugin.shapes():triangles({}, { blend = 'glow' })",
             "\"mix\", \"add\", \"mark\"",
         ),
+        (
+            "arg-soft",
+            "plugin.shapes():triangles({}, { blend = 'mark', soft = 1 })",
+            "soft means nothing here: this blend has reach",
+        ),
+        (
+            "arg-far",
+            "plugin.shapes():triangles({}, { blend = 'mark', reach = -1 })",
+            "reach has to be a number from 0 to 100",
+        ),
         ("arg-view", "plugin.set_view({ fov = 50 })", "math.rad(50)"),
         ("arg-path", "plugin.body('../other/hero.glb')", "outside the folder"),
         ("arg-require", "require('core.missing')", "core/missing.lua is not in the folder"),

@@ -13,12 +13,12 @@ use std::{
     sync::Arc,
 };
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
-use wse3_play::{Blend, BodyId, Figure, World};
+use wse3_play::{Batch, Blend, BodyId, Figure, Point, World};
 use wse3_render::{
-    Affine, Alpha, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
+    Affine, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
     LightKind, Material, MaterialId, MeshData, MeshId, Output, PixelFormat, Previous, Renderer,
-    ScreenId, Shadows, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse,
-    TransparentOrder, Vertex,
+    ScreenId, Shadows, Stroke, StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId,
+    TextureId, TextureSource, TextureUse, TransparentOrder, Vertex,
 };
 
 /// A surface on the graphics card.
@@ -38,12 +38,6 @@ struct Seen {
     count: usize,
 }
 
-/// Triangles that change from picture to picture.
-struct Slot {
-    mesh: MeshId,
-    capacity: usize,
-}
-
 pub struct Drawer {
     renderer: Renderer,
     target: TargetId,
@@ -54,8 +48,6 @@ pub struct Drawer {
     /// Figures that a script described. The key is the address of what is kept beside it.
     figures: HashMap<usize, (Arc<Figure>, Pieces)>,
     yard: Option<Pieces>,
-    slots: Vec<Slot>,
-    inks: [MaterialId; 3],
     seen: HashMap<BodyId, Seen>,
     transforms: HashMap<u64, Affine>,
     joints: Vec<Affine>,
@@ -88,21 +80,29 @@ impl List {
     }
 }
 
+/// The triangles of all drawings, in their order.
+fn strokes(world: &World) -> Vec<(StrokeKind, Vec<StrokeCorner>)> {
+    let batches = world.drawings().flat_map(|(_, drawing)| drawing.batches());
+    let stroke = |batch: &Batch| {
+        let metres = batch.metres;
+        let kind = match batch.blend {
+            Blend::Mix => StrokeKind::Mix { soft: metres },
+            Blend::Add => StrokeKind::Add { soft: metres },
+            Blend::Mark => StrokeKind::Mark { reach: metres },
+        };
+        let corner = |point: &Point| StrokeCorner {
+            position: point.position,
+            color: point.color.map(|v| v.clamp(0.0, 1.0)),
+        };
+        (kind, batch.points.iter().map(corner).collect())
+    };
+    batches.map(stroke).collect()
+}
+
 impl Drawer {
     pub fn new(options: &DeviceOptions, size: [u32; 2], library: Library) -> Result<Self> {
         let mut renderer = Renderer::new(options)?;
         let target = Self::target(&mut renderer, size)?;
-        let mut ink = |alpha| {
-            renderer.create_material(&Material {
-                alpha,
-                unlit: true,
-                two_sided: true,
-                casts_shadow: false,
-                receives_shadow: false,
-                ..Material::default()
-            })
-        };
-        let inks = [ink(Alpha::Blend)?, ink(Alpha::Add)?, ink(Alpha::Blend)?];
         Ok(Self {
             renderer,
             target,
@@ -112,8 +112,6 @@ impl Drawer {
             files: HashMap::new(),
             figures: HashMap::new(),
             yard: None,
-            slots: vec![],
-            inks,
             seen: HashMap::new(),
             transforms: HashMap::new(),
             joints: vec![],
@@ -253,65 +251,6 @@ impl Drawer {
         Ok(())
     }
 
-    /// The triangles of all drawings, in their order.
-    fn strokes(&mut self, world: &World, list: &mut List) -> Result<()> {
-        let mut used = 0;
-        for (_, drawing) in world.drawings() {
-            for batch in drawing.batches() {
-                let points = &batch.points;
-                let mut vertices: Vec<Vertex> = points
-                    .iter()
-                    .map(|p| {
-                        let [r, g, b, a] = p.color;
-                        Vertex {
-                            position: p.position,
-                            normal: [0.0, 0.0, 1.0],
-                            tangent: [0.0; 4],
-                            uv: [0.0; 2],
-                            color: [r, g, b, a].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8),
-                            joints: [0; 4],
-                            weights: [0.0; 4],
-                        }
-                    })
-                    .collect();
-                let Some(last) = vertices.last().copied() else { continue };
-                let fits = self.slots.get(used).is_some_and(|s| s.capacity >= vertices.len());
-                let capacity = if fits {
-                    self.slots[used].capacity
-                } else {
-                    // A multiple of three, with room to grow.
-                    vertices.len().div_ceil(3).next_power_of_two().max(64) * 3
-                };
-                // What is left over has no area.
-                vertices.resize(capacity, last);
-                if fits {
-                    self.renderer.update_mesh(self.slots[used].mesh, &vertices)?;
-                } else {
-                    let indices: Vec<u32> = (0..capacity as u32).collect();
-                    let indices = Indices::U32(&indices);
-                    let data = MeshData { vertices: &vertices, indices, dynamic: true };
-                    let slot = Slot { mesh: self.renderer.create_mesh(&data)?, capacity };
-                    match self.slots.get_mut(used) {
-                        Some(old) => {
-                            let old = std::mem::replace(old, slot);
-                            self.renderer.destroy_mesh(old.mesh)?;
-                        }
-                        None => self.slots.push(slot),
-                    }
-                }
-                let material = self.inks[match batch.blend {
-                    Blend::Mix => 0,
-                    Blend::Add => 1,
-                    Blend::Mark => 2,
-                }];
-                let piece = Piece { mesh: self.slots[used].mesh, material, tied: None };
-                list.add(3 << 32 | used as u64, &[piece], Affine::IDENTITY, JointRange::default());
-                used += 1;
-            }
-        }
-        Ok(())
-    }
-
     /// Draws the moment that lies `part` of the way from the step before `step` to `step`.
     pub fn draw(&mut self, world: &World, step: u64, part: f64) -> Result<()> {
         let mut list = List::default();
@@ -356,7 +295,9 @@ impl Drawer {
             }
             seen.insert(id, Seen { cuts, first, count });
         }
-        self.strokes(world, &mut list)?;
+        let strokes = strokes(world);
+        let strokes: Vec<_> =
+            strokes.iter().map(|(kind, corners)| Stroke { kind: *kind, corners }).collect();
 
         let before: Vec<Affine> = list
             .names
@@ -397,7 +338,7 @@ impl Drawer {
                 .then_some(Previous { transforms: &before, joints: &list.before }),
             ..Frame::new(camera)
         };
-        self.renderer.render(self.target, &frame)?;
+        self.renderer.render_with_strokes(self.target, &frame, &strokes)?;
         self.index += 1;
         self.seen = seen;
         self.transforms =

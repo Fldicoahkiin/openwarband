@@ -262,7 +262,15 @@ plugin.on_frame(function(frame)
 end)
 ```
 
-They are for one picture. What the next one should show has to be given again, so they belong into `on_frame`. They are drawn in the order in which they are given: `"mix"` covers what is behind it by alpha, `"add"` adds light, `"mark"` lies on the ground. Colours are as in a paint program, alpha is a share, all from 0 to 1. One `shapes` holds up to 250,000 corners.
+They are for one picture. What the next one should show has to be given again, so they belong into `on_frame`. They are drawn in the order in which they are given. Colours are as in a paint program, alpha is a share, all from 0 to 1. One `shapes` holds up to 250,000 corners.
+
+| `blend` | What it does | Option |
+|---|---|---|
+| `"mix"` | Covers what is behind it by alpha | `soft`: metres over which it fades in front of a surface, so that dust has no hard edge on the ground. 0.1 if left out, 0 for a sharp edge |
+| `"add"` | Adds light to what is behind it | `soft` |
+| `"mark"` | Is painted onto the ground: down a step, up a slope, and nowhere in the air | `reach`: metres to either side of the triangle within which surfaces are painted. 1 if left out |
+
+A mark fades over the last third of its reach. On walls it ends 18 to 28 cm from the triangle, which covers the front of a step and leaves out a wall beside a crack. What does not face the triangle, such as the lower side of a table, takes nothing. Bodies are left alone: marks do not paint them, and nothing fades in front of them.
 
 <a id="lua"></a>
 ## What Lua has
@@ -402,7 +410,6 @@ mlua, luajit-src, LuaJIT, winit and gilrs may be used in any program; their lice
 ## What is missing
 
 - What stops people in a scene of the game is what they see: the meshes of the room, of props and of barriers, and the ground. The game has simpler bodies for that, which are not read yet. Plants stop nobody, because their meshes include the leaves.
-- `"mark"` is drawn like `"mix"`: it does not follow steps and edges, and triangles have hard edges where they meet walls.
 - Sound, particles, enemies and menus.
 - Gamepads are connected but have not been tried with a real one.
 - Plugins in WebAssembly and as libraries.

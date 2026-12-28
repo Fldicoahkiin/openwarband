@@ -415,8 +415,8 @@ pub const FUNCTIONS: &[Function] = &[
             maybe(
                 "options",
                 Kind::Table,
-                "`blend` is `\"mix\"` for covering, `\"add\"` for light, `\"mark\"` for what lies on the ground. `\"mix\"` if left out.",
-                "`blend` 是 `\"mix\"`（盖住）、`\"add\"`（加亮）或 `\"mark\"`（贴在地上），不写时是 `\"mix\"`。",
+                "`blend` is `\"mix\"` for covering, `\"add\"` for light, `\"mark\"` for what lies on the ground. `\"mix\"` if left out. `soft` goes with the first two: metres over which they fade in front of a surface, 0.1 if left out. `reach` goes with `\"mark\"`: metres to either side of a triangle within which surfaces are painted, 1 if left out.",
+                "`blend` 是 `\"mix\"`（盖住）、`\"add\"`（加亮）或 `\"mark\"`（贴在地上），不写时是 `\"mix\"`。前两种可以给 `soft`：离表面多少米开始变淡，不写时是 0.1。`\"mark\"` 可以给 `reach`：三角形两侧多少米以内的表面会被画上，不写时是 1。",
             ),
         ],
         gives: Gives::Nothing,

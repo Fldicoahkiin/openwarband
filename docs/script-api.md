@@ -188,7 +188,7 @@ Adds triangles to the next picture, drawn in this order. They are gone after it,
 | | | |
 |---|---|---|
 | `vertices` | list of numbers | Seven numbers for a corner, three corners for a triangle: x y z in the world, r g b as in a paint program and alpha, from 0 to 1. |
-| `options` | table, may be left out | `blend` is `"mix"` for covering, `"add"` for light, `"mark"` for what lies on the ground. `"mix"` if left out. |
+| `options` | table, may be left out | `blend` is `"mix"` for covering, `"add"` for light, `"mark"` for what lies on the ground. `"mix"` if left out. `soft` goes with the first two: metres over which they fade in front of a surface, 0.1 if left out. `reach` goes with `"mark"`: metres to either side of a triangle within which surfaces are painted, 1 if left out. |
 
 <a id="shapes-remove"></a>
 ## `shapes:remove()`

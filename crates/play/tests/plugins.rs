@@ -252,7 +252,8 @@ fn triangles_are_for_one_picture() {
         plugin.on_frame(function(frame)
             if frame.time < 0.05 then
                 shapes:triangles(list)
-                shapes:triangles(list, { blend = "add" })
+                shapes:triangles(list, { blend = "add", soft = 0 })
+                shapes:triangles(list, { blend = "add", soft = 0.5 })
             end
         end)
         "#,
@@ -264,7 +265,7 @@ fn triangles_are_for_one_picture() {
     };
     assert_eq!(
         [batches(), batches(), batches(), batches(), batches(), batches()],
-        [2, 2, 2, 0, 0, 0]
+        [3, 3, 3, 0, 0, 0]
     );
     no_problems(&mut play);
 }

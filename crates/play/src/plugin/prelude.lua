@@ -610,9 +610,9 @@ work["plugin.body"] = function(instance, model)
 end
 
 work["shapes:triangles"] = function(instance, handle, at, count, options)
-	local blend = "mix"
-	if options and options.blend ~= nil then blend = options.blend end
-	return raw.triangles(instance.owner, handle, at, count, tostring(blend))
+	options = options or {}
+	local blend = options.blend == nil and "mix" or options.blend
+	return raw.triangles(instance.owner, handle, at, count, tostring(blend), options.soft, options.reach)
 end
 
 -- The camera ---------------------------------------------------------------------------------------------

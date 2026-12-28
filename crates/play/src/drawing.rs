@@ -17,6 +17,15 @@ pub enum Blend {
 impl Blend {
     pub const NAMES: [(&'static str, Self); 3] =
         [("mix", Self::Mix), ("add", Self::Add), ("mark", Self::Mark)];
+
+    /// The option that says over how many metres it does what it does with a surface, and its value
+    /// if a script does not say.
+    pub fn option(self) -> (&'static str, f64) {
+        match self {
+            Self::Mix | Self::Add => ("soft", 0.1),
+            Self::Mark => ("reach", 1.0),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,6 +39,8 @@ pub struct Point {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Batch {
     pub blend: Blend,
+    /// See [`Blend::option`].
+    pub metres: f32,
     pub points: Vec<Point>,
 }
 
@@ -58,7 +69,13 @@ impl Drawing {
 
     /// Adds triangles to those of the same call and puts those of an earlier one away: of several
     /// steps before a picture, the last one counts. The error is what is wrong with them.
-    pub fn add(&mut self, call: u64, values: &[f64], blend: Blend) -> Result<(), String> {
+    pub fn add(
+        &mut self,
+        call: u64,
+        values: &[f64],
+        blend: Blend,
+        metres: f64,
+    ) -> Result<(), String> {
         if self.call != call {
             self.call = call;
             self.batches.clear();
@@ -71,11 +88,12 @@ impl Drawing {
         if new == 0 {
             return Ok(());
         }
-        // Neighbours with the same blending are one batch.
+        let metres = metres as f32;
+        // Neighbours that are drawn in the same way are one batch.
         let points = match self.batches.last_mut() {
-            Some(last) if last.blend == blend => &mut last.points,
+            Some(last) if (last.blend, last.metres) == (blend, metres) => &mut last.points,
             _ => {
-                self.batches.push(Batch { blend, points: Vec::with_capacity(new) });
+                self.batches.push(Batch { blend, metres, points: Vec::with_capacity(new) });
                 &mut self.batches.last_mut().expect("just added").points
             }
         };
@@ -96,14 +114,16 @@ mod tests {
     #[test]
     fn calls_within_a_step_add_up_and_the_next_step_starts_again() {
         let mut drawing = Drawing::default();
-        drawing.add(1, &TRIANGLE, Blend::Mix).unwrap();
-        drawing.add(1, &TRIANGLE, Blend::Mix).unwrap();
-        drawing.add(1, &TRIANGLE, Blend::Add).unwrap();
+        drawing.add(1, &TRIANGLE, Blend::Mix, 0.1).unwrap();
+        drawing.add(1, &TRIANGLE, Blend::Mix, 0.1).unwrap();
+        drawing.add(1, &TRIANGLE, Blend::Add, 0.1).unwrap();
         let sizes: Vec<_> = drawing.batches().iter().map(|b| (b.blend, b.points.len())).collect();
         assert_eq!(sizes, [(Blend::Mix, 6), (Blend::Add, 3)]);
-        drawing.add(2, &TRIANGLE, Blend::Mark).unwrap();
+        drawing.add(1, &TRIANGLE, Blend::Add, 0.2).unwrap();
+        assert_eq!(drawing.batches().len(), 3);
+        drawing.add(2, &TRIANGLE, Blend::Mark, 0.1).unwrap();
         assert_eq!(drawing.batches().len(), 1);
-        drawing.add(3, &[], Blend::Mark).unwrap();
+        drawing.add(3, &[], Blend::Mark, 0.1).unwrap();
         assert!(drawing.batches().is_empty());
     }
 
@@ -111,7 +131,7 @@ mod tests {
     fn a_drawing_without_end_is_refused() {
         let mut drawing = Drawing::default();
         let many = vec![0.0; 21 * 50_000];
-        assert!(drawing.add(1, &many, Blend::Mix).is_ok());
-        assert!(drawing.add(1, &many, Blend::Mix).unwrap_err().contains("250000"));
+        assert!(drawing.add(1, &many, Blend::Mix, 0.1).is_ok());
+        assert!(drawing.add(1, &many, Blend::Mix, 0.1).unwrap_err().contains("250000"));
     }
 }

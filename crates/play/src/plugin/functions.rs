@@ -401,7 +401,15 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
 
     // Triangles that are only drawn, and the camera.
     function!("plugin.shapes", |_lua, s, owner: u32| Ok(s.world.add_drawing(Owner(owner)).0));
-    function!("triangles", |lua, s, _owner: u32, id: u32, at: f64, count: f64, blend: String| {
+    function!("triangles", |lua,
+                            s,
+                            _owner: u32,
+                            id: u32,
+                            at: f64,
+                            count: f64,
+                            blend: String,
+                            soft: Value,
+                            reach: Value| {
         // SAFETY: called by `prelude.lua`.
         let values = unsafe { list(at, count) };
         if let Some(i) = no_number(values) {
@@ -413,8 +421,26 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             let names = Blend::NAMES.map(|(name, _)| format!("{name:?}")).join(", ");
             return no(lua, format!("blend is {blend:?}, but has to be one of {names}"));
         };
+        let (option, mut metres) = blend.option();
+        for (name, value) in [("soft", soft), ("reach", reach)] {
+            if value.is_nil() {
+                continue;
+            }
+            if name != option {
+                return no(lua, format!("{name} means nothing here: this blend has {option}"));
+            }
+            let number = match value {
+                Value::Integer(value) => value as f64,
+                Value::Number(value) => value,
+                _ => f64::NAN,
+            };
+            match Some(number).filter(|v| (0.0..=100.0).contains(v)) {
+                Some(value) => metres = value,
+                None => return no(lua, format!("{name} has to be a number from 0 to 100")),
+            }
+        }
         let call = s.world.call;
-        match s.world.drawing_mut(DrawingId(id)).map(|d| d.add(call, values, blend)) {
+        match s.world.drawing_mut(DrawingId(id)).map(|d| d.add(call, values, blend, metres)) {
             Some(Ok(())) => true.into_lua_multi(lua),
             Some(Err(why)) => no(lua, why),
             None => no(lua, "these shapes have been removed"),
