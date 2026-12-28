@@ -67,6 +67,8 @@ struct Varying {
     // x, y and w of the steady clip position, now and in the frame before
     @location(5) now: vec3f,
     @location(6) before: vec3f,
+    // 0 for what follows joints, 1 for the rest
+    @location(7) @interpolate(flat) still: f32,
 }
 
 // What the scene pass leaves for later ones.
@@ -126,6 +128,7 @@ fn linear(c: vec3f) -> vec3f {
         vec4f(linear(v.color.rgb), v.color.a) * instance.color,
         now,
         before,
+        select(1.0, 0.0, skinned),
     );
 }
 
@@ -440,7 +443,7 @@ fn clearness(world: vec3f) -> f32 {
     return Layers(
         vec4f(mix(frame.fog.rgb, seen, clear), lit.alpha),
         ambient,
-        vec4f(normalize(v.normal) * 0.5 + 0.5, 1.0),
+        vec4f(normalize(v.normal) * 0.5 + 0.5, v.still),
         motion(v.now, v.before),
     );
 }

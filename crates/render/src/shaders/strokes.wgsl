@@ -9,7 +9,7 @@ struct Settings {
     eye: vec4f,
     // View position of a pixel at distance 1: xy of the top left corner, zw of the step to the next
     rays: vec4f,
-    // Distance is y / (depth + x).
+    // Distance is y / (depth + x). z 1 with the image of normals
     depth: vec4f,
     right: vec4f,
     up: vec4f,
@@ -20,6 +20,8 @@ struct Settings {
 
 @group(0) @binding(0) var<uniform> settings: Settings;
 @group(0) @binding(1) var depth_map: texture_depth_2d;
+// Alpha is 0 where a mesh with joints is.
+@group(0) @binding(2) var normal_image: texture_2d<f32>;
 
 // One triangle.
 struct Corners {
@@ -55,6 +57,10 @@ fn seen(pixel: vec2i, depth: f32) -> vec3f {
     return direction * away(depth);
 }
 
+fn is_body(pixel: vec2i) -> bool {
+    return settings.depth.z != 0.0 && textureLoad(normal_image, pixel, 0).a < 0.5;
+}
+
 fn clearness(place: vec3f) -> f32 {
     return exp(-settings.fog.a * length(place));
 }
@@ -83,7 +89,7 @@ fn in_front(at: vec4f, alpha: f32, soft: f32) -> f32 {
     if at.z <= depth {
         discard;
     }
-    if soft <= 0.0 || depth == 0.0 {
+    if soft <= 0.0 || depth == 0.0 || is_body(vec2i(at.xy)) {
         return alpha;
     }
     return alpha * clamp((away(depth) - away(at.z)) / soft, 0.0, 1.0);
@@ -155,7 +161,7 @@ fn beside(pixel: vec2i, here: vec3f, step: vec2i) -> vec3f {
 @fragment fn mark_fragment(v: Volume) -> @location(0) vec4f {
     let pixel = vec2i(v.clip.xy);
     let depth = textureLoad(depth_map, pixel, 0);
-    if depth == 0.0 {
+    if depth == 0.0 || is_body(pixel) {
         discard;
     }
     let here = seen(pixel, depth);
@@ -182,7 +188,7 @@ fn beside(pixel: vec2i, here: vec3f, step: vec2i) -> vec3f {
     // On walls it ends soon, but the front of a step is no wall yet.
     let wall = 1.0 - smoothstep(0.25, 0.45, facing);
     var left = 1.0 - smoothstep(0.7 * v.a.w, v.a.w, height);
-    left *= 1.0 - wall * smoothstep(0.25, 0.4, height);
+    left *= 1.0 - wall * smoothstep(0.18, 0.28, height);
     // From the first corner on, so that three equal colours stay what they are.
     let color = v.color_a + (v.color_b - v.color_a) * share_b + (v.color_c - v.color_a) * share_c;
     return vec4f(mix(settings.fog.rgb, linear(color.rgb), clearness(here)), color.a * left);

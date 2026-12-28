@@ -410,7 +410,8 @@ impl Target {
         let depth = self.image(device, Image::Depth)?;
         let first = steps.calls.len();
         let view = (&frame.camera, &frame.fog, self.size, route.shift(frame.index));
-        strokes.calls(device, &mut self.groups, depth, view, &mut steps.calls)?;
+        let surfaces = (depth, self.latest(Image::Normal));
+        strokes.calls(device, &mut self.groups, surfaces, view, &mut steps.calls)?;
         steps.steps.push(Step::Draw {
             name: "strokes",
             colors: vec![Attachment::new(color, None)],

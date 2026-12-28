@@ -55,7 +55,7 @@ impl Bench {
             uv: [0.0; 2],
             color,
             joints: [0; 4],
-            weights: [0.0; 4],
+            weights: [1.0, 0.0, 0.0, 0.0],
         });
         let indices = Indices::U16(&[0, 1, 2, 0, 2, 3]);
         let data = MeshData { vertices: &vertices, indices, dynamic: false };
@@ -139,8 +139,10 @@ on_each_backend! {
     marks_follow_a_step_and_end_where_the_ground_does
     marks_are_seen_from_within_and_not_from_below
     marks_look_the_same_far_from_the_origin
+    meshes_with_joints_are_no_surfaces
     thin_marks_do_not_flicker
     bad_strokes_are_errors
+    sixty_thousand_corners_take_their_time
 }
 
 const DOWN: Vec3 = Vec3::new(0.0, 0.0, -1.0);
@@ -251,10 +253,10 @@ fn marks_follow_a_step_and_end_where_the_ground_does(api: Api) {
             if inside(0.04) != inside(-0.04) || near {
                 continue;
             }
-            // On the wall at the side it ends 25 to 40 centimetres above the triangle.
+            // On the wall at the side it ends 18 to 28 centimetres above the triangle.
             let steep = matches!(i, 1 | 5);
-            let whole = height < if steep { 0.24 } else { 0.62 };
-            let none = height > if steep { 0.41 } else { reach };
+            let whole = height < if steep { 0.17 } else { 0.62 };
+            let none = height > if steep { 0.29 } else { reach };
             let wanted = match (inside(0.0), whole, none) {
                 (true, true, _) => 0..=0,
                 (false, ..) | (_, _, true) => 255..=255,
@@ -294,6 +296,31 @@ fn marks_are_seen_from_within_and_not_from_below(api: Api) {
     }
     println!("floor and lower side of the table: {seen:?} pixels");
     assert!(seen.iter().all(|&count| count > 1000));
+}
+
+fn meshes_with_joints_are_no_surfaces(api: Api) {
+    let mut bench = Bench::new(api);
+    let camera = look(Vec3::new(0.0, -3.0, 1.5), Vec3::ZERO);
+    let floor = Face(Vec3::new(-9.0, -9.0, 0.0), Vec3::X * 18.0, Vec3::Y * 18.0);
+    let board = Face(Vec3::new(-0.5, -0.5, 0.1), Vec3::X, Vec3::Y);
+    let mut draws = [floor, board].map(|face| bench.face(face, [255; 4], Alpha::Opaque));
+    let everywhere = Face(Vec3::new(-9.0, -9.0, 0.12), Vec3::X * 18.0, Vec3::Y * 18.0);
+    let black = corners(everywhere, [0.0, 0.0, 0.0, 1.0]);
+    let joints = [Affine::IDENTITY];
+    let middle = (SIZE * SIZE / 2 + SIZE / 2) as usize;
+    let mut seen = |kind, count, effects| {
+        draws[1].joints = JointRange { first: 0, count };
+        let strokes = [Stroke { kind, corners: &black }];
+        let frame = Frame { effects, joints: &joints, ..frame(camera, &draws) };
+        bench.picture(&frame, &strokes)[middle][0]
+    };
+    let effects = Effects { ambient_occlusion: Some(Default::default()), ..Effects::NONE };
+    let (mark, soft) = (StrokeKind::Mark { reach: 0.5 }, StrokeKind::Mix { soft: 100.0 });
+    assert_eq!([seen(mark, 0, effects), seen(mark, 1, effects)], [0, 255]);
+    // Two centimetres in front of the board there is next to nothing left of it.
+    assert_eq!([seen(soft, 0, effects) > 250, seen(soft, 1, effects) == 0], [true, true]);
+    // Without the image of normals everything is a surface.
+    assert_eq!(seen(mark, 1, Effects::NONE), 0);
 }
 
 fn marks_look_the_same_far_from_the_origin(api: Api) {
@@ -357,6 +384,72 @@ fn thin_marks_do_not_flicker(api: Api) {
     println!("pixels and their greatest change: {marks:?} as marks, {plain:?} as plain triangles");
     // The surface that they lie on adds no unrest of its own.
     assert!(marks.0 > 60 && plain.0 > 60 && marks.1 <= plain.1 + 6);
+}
+
+/// Prints how long a picture with as many triangles as the action mod may draw takes, at 1920 by
+/// 1080. Nothing but the machine decides how much that is.
+fn sixty_thousand_corners_take_their_time(api: Api) {
+    let options = DeviceOptions { api, ..Default::default() };
+    let mut renderer = Renderer::new(&options).unwrap();
+    let desc = TargetDesc { size: [1920, 1080], format: TargetFormat::Bgra8, shared: false };
+    let target = renderer.create_target(&desc).unwrap();
+    let mut bench = Bench { renderer, target };
+    let draws = steps(Vec3::ZERO).map(|face| bench.face(face, [255; 4], Alpha::Opaque));
+    let eye = Vec3::new(-0.8, -4.0, 2.2);
+    let camera = Camera::look_at(eye, Vec3::new(-0.6, 0.0, 0.3), FOV, 16.0 / 9.0, 0.08, 900.0);
+    let (mut cracks, mut dust, mut trails) = (vec![], vec![], vec![]);
+    // Lines of 10 by 2 centimetres that lead away from four places, 1.4 metres at most.
+    for i in 0..2500 {
+        let (turn, away) = (i as f32 * 2.4, 0.1 + (i % 13) as f32 * 0.1);
+        let way = Vec3::new(turn.cos(), turn.sin(), 0.0);
+        let middle = Vec3::new(-2.0 + (i % 4) as f32, -1.2 + (i % 3) as f32 * 0.6, 0.05);
+        let side = Vec3::new(-way.y, way.x, 0.0) * 0.02;
+        cracks.extend(corners(Face(middle + way * away, way * 0.1, side), [0.0, 0.0, 0.0, 0.8]));
+        let near = middle + way * away * 0.3 + Vec3::Z * 0.2;
+        trails.extend(corners(Face(near, way * 0.06, Vec3::Z * 0.06), [0.8, 0.2, 0.1, 0.5]));
+    }
+    // Puffs of twenty triangles, 40 centimetres wide.
+    for i in 0..5000 {
+        let turn = (i % 20) as f32 * std::f32::consts::TAU / 20.0;
+        let puff = (i / 20) as f32;
+        let at = Vec3::new((puff * 2.4).cos(), (puff * 2.4).sin() * 0.6 - 0.6, 0.2);
+        let rim = |turn: f32| at + (Vec3::X * turn.cos() + Vec3::Z * turn.sin()) * 0.2;
+        for (position, alpha) in [(at, 0.3), (rim(turn), 0.0), (rim(turn + 0.315), 0.0)] {
+            dust.push(StrokeCorner { position: position.into(), color: [0.6, 0.5, 0.4, alpha] });
+        }
+    }
+    dust = dust.repeat(2);
+    let strokes = [
+        Stroke { kind: StrokeKind::Mark { reach: 1.0 }, corners: &cracks },
+        Stroke { kind: StrokeKind::Add { soft: 0.1 }, corners: &trails },
+        Stroke { kind: StrokeKind::Mix { soft: 0.1 }, corners: &dust },
+    ];
+    let count: usize = strokes.iter().map(|stroke| stroke.corners.len()).sum();
+    let mut middle = |strokes: &[Stroke]| {
+        let (mut drawing, mut calling) = (vec![], vec![]);
+        for _ in 0..200 {
+            let frame = frame(camera, &draws);
+            let report = bench.renderer.render_with_strokes(bench.target, &frame, strokes).unwrap();
+            calling.push(report.cpu.as_secs_f32() * 1e3);
+            let times = bench.renderer.gpu_times();
+            drawing.extend(times.iter().filter(|(name, _)| *name == "strokes").map(|t| t.1));
+        }
+        [&mut drawing, &mut calling].map(|list| {
+            list.sort_by(f32::total_cmp);
+            list.get(list.len() / 2).copied().unwrap_or_default()
+        })
+    };
+    for (name, strokes) in [
+        ("nothing", &strokes[..0]),
+        ("cracks", &strokes[..1]),
+        ("trails", &strokes[1..2]),
+        ("dust", &strokes[2..]),
+        ("all of them", &strokes[..]),
+    ] {
+        let [drawing, calling] = middle(strokes);
+        println!("{name}: {drawing:.3} ms on the graphics card, {calling:.3} ms on the processor");
+    }
+    assert_eq!(count, 60_000);
 }
 
 fn bad_strokes_are_errors(api: Api) {

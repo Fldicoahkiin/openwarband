@@ -4,7 +4,7 @@ use crate::{
     Camera, Error, Fog, Result,
     gpu::{
         Blend, Buffer, BufferKind, Depth, Device, DrawCall, Format, Pipeline, PipelineDesc,
-        Resource, Stream, Texture, VertexFormat,
+        Resource, Stream, Texture, TextureDesc, VertexFormat,
     },
     picture::Groups,
     shader::Shader,
@@ -19,7 +19,7 @@ pub enum StrokeKind {
     /// Adds its colour, scaled by alpha, to what is behind it.
     Add { soft: f32 },
     /// Is painted onto the surfaces that lie within `reach` metres on either side of the triangle.
-    /// It fades over the last third, and on walls after a quarter of a metre.
+    /// It fades over the last third, and on walls between 18 and 28 centimetres.
     Mark { reach: f32 },
 }
 
@@ -32,6 +32,9 @@ pub struct StrokeCorner {
 }
 
 /// Triangles that go over the scene and over the strokes before them. They take no light.
+///
+/// Meshes with joints are no surfaces here: nothing fades in front of them, and marks leave them
+/// out. Frames without ambient occlusion and temporal antialiasing do not know which ones they are.
 #[derive(Clone, Copy, Debug)]
 pub struct Stroke<'a> {
     pub kind: StrokeKind,
@@ -80,6 +83,8 @@ const VOLUME: u32 = 24;
 pub(crate) struct Strokes {
     pipelines: [Pipeline; 3],
     settings: Buffer,
+    /// Stands in for the image of normals.
+    blank: Texture,
     /// The triangles of a picture, and for how many there is room.
     triangles: Option<(Buffer, usize)>,
     // Kept between pictures for its memory.
@@ -109,7 +114,14 @@ impl Strokes {
         ];
         let size = size_of::<Settings>() as u64;
         let settings = device.create_buffer(BufferKind::Uniform, size, &[], true)?;
-        Ok(Self { pipelines, settings, triangles: None, list: vec![], calls: vec![] })
+        let blank = device.create_texture(&TextureDesc {
+            size: [1, 1],
+            layers: None,
+            format: Format::Rgba8,
+            levels: vec![&[255; 4]],
+            shared: false,
+        })?;
+        Ok(Self { pipelines, settings, blank, triangles: None, list: vec![], calls: vec![] })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -150,11 +162,12 @@ impl Strokes {
         &mut self,
         device: &mut dyn Device,
         groups: &mut Groups,
-        depth: Texture,
+        (depth, normals): (Texture, Option<Texture>),
         (camera, fog, size, shift): (&Camera, &Fog, [u32; 2], [f32; 2]),
         calls: &mut Vec<DrawCall>,
     ) -> Result<()> {
-        let settings = settings(camera, fog, size, shift)?;
+        let mut settings = settings(camera, fog, size, shift)?;
+        settings.depth[2] = f32::from(normals.is_some());
         device.write_buffer(self.settings, bytemuck::bytes_of(&settings))?;
         let buffer = match self.triangles {
             Some((buffer, room)) if room >= self.list.len() => buffer,
@@ -170,7 +183,11 @@ impl Strokes {
             }
         };
         device.write_buffer(buffer, bytemuck::cast_slice(&self.list))?;
-        let resources = [Resource::Buffer(self.settings), Resource::Texture(depth)];
+        let resources = [
+            Resource::Buffer(self.settings),
+            Resource::Texture(depth),
+            Resource::Texture(normals.unwrap_or(self.blank)),
+        ];
         for &(which, first_instance, instances) in &self.calls {
             let pipeline = self.pipelines[which];
             let bindings = groups.get(device, pipeline, &resources)?;
