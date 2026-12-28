@@ -215,6 +215,7 @@ local scene = plugin.scene
 scene.ground(x, y, z, reach)                      --> { z, nx, ny, nz, material } 或 nil
 scene.sweep(x, y, z, radius, height, dx, dy, dz)  --> { share, x, y, z, nx, ny, nz, material, inside } 或 nil
 scene.ray(x, y, z, dx, dy, dz, reach)             --> { distance, x, y, z, nx, ny, nz, material } 或 nil
+scene.entry(number)                               --> { x, y, z, yaw } 或 nil
 local shape = scene.add_shape(corners, material)  -- 九个数一个三角形
 shape:remove()
 ```
@@ -225,6 +226,7 @@ shape:remove()
 - **一开始就陷在里面**：往哪边走 `share` 都是 0，`inside = { nx, ny, nz, depth }` 给出推出去的方向和距离。在墙角里，它一次离开所有的墙。
 - 三角形两面都算。
 - 不管多快，都不会穿过去。
+- **`entry`** 是游戏场景里的入口点，人从那里开始。有些点悬在地面上方，最多 0.7 米，所以要再用 `ground` 找地面。
 - 停下以前最多会陷进表面 0.1 毫米。不留这一点余地，地面自己的接缝会把它绊住。
 
 要沿墙滑动：先走 `share` 那一段，把剩下的路里朝着墙的部分去掉，再问一次。在墙角里要做两次。
@@ -340,17 +342,20 @@ hero/main.lua:42: body:pose: number 17 of values is NaN (bone 2 "head", turn w)
 ```sh
 wse3-window plugins                    # 一个文件夹里的全部插件
 wse3-window plugins/pillar             # 只运行其中一个
+wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 ```
 
-点一下窗口，鼠标归游戏；按 Esc 还回来；再按一次关窗。没有插件带来地面时，会有一个带台阶、斜坡和墙的院子。
+点一下窗口，鼠标归游戏；按 Esc 还回来；再按一次关窗。没有插件带来地面时，会有一个带台阶、斜坡和墙的院子。`--scene` 改为搭出游戏文件里的一个场景，只用纯色，显示的就是挡路的东西。`--grounds` 是什么，见[游戏里的场景](places.md#地面)。
 
 | | |
 |---|---|
 | `--record 文件` | 结束时写下全部输入 |
 | `--replay 文件` | 重放 |
-| `--rate 15` | 每秒多少帧 |
+| `--rate 15` | 每秒多少帧。不写时每帧等屏幕刷新 |
 | `--headless 10 --at 1.5,4 --out 文件夹` | 不开窗口，尽快跑完十秒，并在两个时刻各出一张图 |
-| `--api d3d11`、`--size 1920x1080`、`--language zh`、`--settings 文件` | |
+| `--close-after 8` | 八秒后关窗，并写出每帧用了多久 |
+| `--validate` | 让显卡驱动检查每一次调用 |
+| `--api d3d11`、`--size 1920x1080`、`--language zh`、`--settings 文件`、`--module Native` | |
 
 录下来的是文字，也可以手写。每个事件写明是第几步，从 1 数起，以及从这一步的开头算起多少秒：
 
@@ -395,7 +400,7 @@ mlua、luajit-src、LuaJIT、winit 和 gilrs 可以用在任何程序里，许�
 <a id="limits"></a>
 ## 还没有的
 
-- 挡路的形状还不能从场景文件里读。
+- 游戏场景里挡路的是看得见的模型：房间、物件、空气墙和地面。游戏另有一套更简单的碰撞体，现在还没有读。植物不挡路，因为模型里连着叶子。
 - `"mark"` 和 `"mix"` 画得一样：它不会顺着台阶和边缘走，三角形碰到墙的地方是硬边。
 - 声音、粒子、敌人和菜单。
 - 手柄已经接上，还没有用真的试过。

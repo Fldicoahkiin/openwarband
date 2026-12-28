@@ -4,6 +4,7 @@ pub mod draw;
 pub mod keys;
 pub mod models;
 mod pad;
+pub mod place;
 pub mod session;
 pub mod window;
 pub mod yard;

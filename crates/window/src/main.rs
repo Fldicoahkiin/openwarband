@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use wse3_play::{Language, Recording, Ticks};
 use wse3_render::{Api, DeviceOptions};
 use wse3_window::{
+    place::Wanted,
     session::{Session, Setup},
     window,
 };
@@ -44,6 +45,17 @@ struct Arguments {
     /// A file that keeps the settings of the plugins.
     #[arg(long)]
     settings: Option<PathBuf>,
+    /// Puts up the shapes of a scene of the game, such as `scn_village_1`, in plain colours.
+    #[arg(long, requires = "game")]
+    scene: Option<String>,
+    /// The folder of the game, with `CommonRes` and `Modules`.
+    #[arg(long)]
+    game: Option<PathBuf>,
+    #[arg(long, default_value = "Native")]
+    module: String,
+    /// A folder with the heights of the grounds, see `docs/places.md`. They are flat without it.
+    #[arg(long)]
+    grounds: Option<PathBuf>,
     /// Plays a recording instead of listening to the keyboard.
     #[arg(long)]
     replay: Option<PathBuf>,
@@ -112,6 +124,12 @@ fn main() -> Result<()> {
             Speech::Zh => Language::Chinese,
         },
         settings: arguments.settings,
+        place: arguments.scene.zip(arguments.game).map(|(scene, game)| Wanted {
+            game,
+            module: arguments.module,
+            scene,
+            grounds: arguments.grounds,
+        }),
         replay,
         record: arguments.record,
         device,

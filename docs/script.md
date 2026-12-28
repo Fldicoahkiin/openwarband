@@ -216,6 +216,7 @@ local scene = plugin.scene
 scene.ground(x, y, z, reach)                      --> { z, nx, ny, nz, material } or nil
 scene.sweep(x, y, z, radius, height, dx, dy, dz)  --> { share, x, y, z, nx, ny, nz, material, inside } or nil
 scene.ray(x, y, z, dx, dy, dz, reach)             --> { distance, x, y, z, nx, ny, nz, material } or nil
+scene.entry(number)                               --> { x, y, z, yaw } or nil
 local shape = scene.add_shape(corners, material)  -- nine numbers for a triangle
 shape:remove()
 ```
@@ -226,6 +227,7 @@ shape:remove()
 - **Inside something from the start**: `share` is 0 whatever the direction, and `inside = { nx, ny, nz, depth }` leads out. In a corner it leads off all the walls.
 - Both sides of a triangle count.
 - However fast the capsule is, it passes through nothing.
+- **`entry`** is where a scene of the game says that people start. Some of these points hang up to 0.7 m above the floor, so look for it with `ground`.
 - It may sink a tenth of a millimetre into a surface before it is stopped. The seams of a floor would catch it otherwise.
 
 To slide along a wall, go `share` of the way, take from the rest what points into the normal, and ask again. In a corner that is needed twice.
@@ -341,17 +343,20 @@ A pattern for `string.find` that tries very many ways, or another single call in
 ```sh
 wse3-window plugins                    # all plugins in a folder
 wse3-window plugins/pillar             # one of them
+wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 ```
 
-A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. If no plugin brings ground, there is a yard with stairs, a ramp and walls.
+A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. If no plugin brings ground, there is a yard with stairs, a ramp and walls. `--scene` puts up a scene from the files of the game instead, in plain colours: it shows what stands in the way. [Places of the game](places.md#ground) says what `--grounds` is.
 
 | | |
 |---|---|
 | `--record file` | Writes all input at the end |
 | `--replay file` | Plays it again |
-| `--rate 15` | Pictures a second |
+| `--rate 15` | Pictures a second. Without it, each one waits for the screen |
 | `--headless 10 --at 1.5,4 --out folder` | Ten seconds without a window, as fast as it can, with pictures of two moments |
-| `--api d3d11`, `--size 1920x1080`, `--language zh`, `--settings file` | |
+| `--close-after 8` | Closes the window after eight seconds and prints how long the pictures took |
+| `--validate` | The graphics driver checks every call |
+| `--api d3d11`, `--size 1920x1080`, `--language zh`, `--settings file`, `--module Native` | |
 
 A recording is text and can be written by hand. An event names its step, counted from 1, and the seconds since that step began:
 
@@ -396,7 +401,7 @@ mlua, luajit-src, LuaJIT, winit and gilrs may be used in any program; their lice
 <a id="limits"></a>
 ## What is missing
 
-- Shapes that stop people cannot be read from scene files yet.
+- What stops people in a scene of the game is what they see: the meshes of the room, of props and of barriers, and the ground. The game has simpler bodies for that, which are not read yet. Plants stop nobody, because their meshes include the leaves.
 - `"mark"` is drawn like `"mix"`: it does not follow steps and edges, and triangles have hard edges where they meet walls.
 - Sound, particles, enemies and menus.
 - Gamepads are connected but have not been tried with a real one.

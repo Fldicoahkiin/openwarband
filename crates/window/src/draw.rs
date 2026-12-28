@@ -247,8 +247,8 @@ impl Drawer {
         })
     }
 
-    pub fn put_up(&mut self, yard: &Yard) -> Result<()> {
-        let material = Material { roughness: 0.9, ..Material::default() };
+    pub fn put_up(&mut self, yard: &Yard, two_sided: bool) -> Result<()> {
+        let material = Material { roughness: 0.9, two_sided, ..Material::default() };
         self.yard = Some(Rc::new(vec![self.piece(&yard.vertices, &material)?]));
         Ok(())
     }

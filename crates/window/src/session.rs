@@ -1,9 +1,14 @@
 //! One run of the program: plugins, what they draw, and what they report.
 
-use crate::{draw::Drawer, models::Library, yard::Yard};
+use crate::{
+    draw::Drawer,
+    models::Library,
+    place::{Shapes, Wanted},
+    yard::Yard,
+};
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
-use wse3_play::{Host, Options, Play, Recording, Status};
+use wse3_play::{Host, Options, Play, Recording, Status, World};
 use wse3_render::DeviceOptions;
 
 pub struct Setup {
@@ -13,6 +18,8 @@ pub struct Setup {
     pub only: Vec<String>,
     pub language: wse3_play::Language,
     pub settings: Option<PathBuf>,
+    /// A scene of the game to put up.
+    pub place: Option<Wanted>,
     pub replay: Option<Recording>,
     pub record: Option<PathBuf>,
     pub device: DeviceOptions,
@@ -25,6 +32,26 @@ pub struct Session {
     record: Option<PathBuf>,
     /// The last line that a plugin's mistake was worth.
     pub trouble: Option<String>,
+}
+
+fn read_place(wanted: &Wanted) -> Result<Shapes> {
+    let library = wse3_assets::Library::open(&wanted.game, &wanted.module)?;
+    let shapes = Shapes::read(&library, wanted)?;
+    println!("{}: {} entry points, {:?}", wanted.scene, shapes.entries.len(), shapes.counts);
+    if !shapes.missing.is_empty() {
+        println!("not in the module: {:?}", shapes.missing);
+    }
+    Ok(shapes)
+}
+
+fn put_into(world: &mut World, shapes: &Shapes) {
+    let ids: Vec<_> = shapes.names.iter().map(|name| world.scene.material_id(name)).collect();
+    let materials: Vec<_> = shapes.materials.iter().map(|&name| ids[name]).collect();
+    world.scene.add_mixed_shape(&shapes.corners, &materials);
+    for entry in &shapes.entries {
+        let place = (entry.position.as_dvec3(), f64::from(entry.yaw));
+        world.entries.entry(entry.number).or_insert(place);
+    }
 }
 
 impl Session {
@@ -41,7 +68,13 @@ impl Session {
             })),
             ..Options::default()
         };
-        let host = Host::new(options)?;
+        // Plugins ask for the scene from the start.
+        let place = setup.place.as_ref().map(read_place).transpose()?;
+        let host = Host::with_world(options, |world| {
+            if let Some(shapes) = &place {
+                put_into(world, shapes);
+            }
+        })?;
         let mut play = Play::new(host);
         if let Some(replay) = &setup.replay {
             play.input = replay.input();
@@ -55,10 +88,12 @@ impl Session {
             let world = play.plugins.world();
             world.scene.triangles() == 0 && world.models().next().is_none()
         };
-        if bare {
+        if let Some(shapes) = &place {
+            drawer.put_up(&Yard::plain(&shapes.corners, &shapes.materials), true)?;
+        } else if bare {
             let yard = Yard::new();
             play.plugins.world_mut().scene.add_shape(&yard.corners(), "stone");
-            drawer.put_up(&yard)?;
+            drawer.put_up(&yard, false)?;
         }
         let mut session = Self { play, drawer, record: setup.record, trouble: None };
         session.report();

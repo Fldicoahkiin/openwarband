@@ -81,6 +81,27 @@ impl Yard {
         yard
     }
 
+    /// Other triangles, each kind in a colour of its own.
+    pub fn plain(corners: &[Vec3], kinds: &[usize]) -> Self {
+        let mut yard = Self { vertices: Vec::with_capacity(corners.len()) };
+        for ([a, b, c], kind) in corners.as_chunks::<3>().0.iter().zip(kinds) {
+            // Muted colours that go round the circle in steps of the golden angle.
+            let turn = *kind as f32 * 2.4;
+            let color = [0.0, 2.1, 4.2].map(|at| (150.0 + 45.0 * (turn + at).cos()) as u8);
+            let normal = (*b - *a).cross(*c - *a).normalize_or(Vec3::Z).to_array();
+            yard.vertices.extend([a, b, c].map(|position| Vertex {
+                position: position.to_array(),
+                normal,
+                tangent: [0.0; 4],
+                uv: [0.0; 2],
+                color: [color[0], color[1], color[2], 255],
+                joints: [0; 4],
+                weights: [0.0; 4],
+            }));
+        }
+        yard
+    }
+
     pub fn corners(&self) -> Vec<Vec3> {
         self.vertices.iter().map(|v| v.position.into()).collect()
     }

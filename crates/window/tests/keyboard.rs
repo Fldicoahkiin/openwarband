@@ -89,6 +89,7 @@ fn run(rate: f64) {
         only: vec![],
         language: Default::default(),
         settings: None,
+        place: None,
         replay: None,
         record: Some(record.clone()),
         device: Default::default(),

@@ -46,6 +46,7 @@ fn picture(folder: &Path, name: &str, main: &str) -> Vec<u8> {
         only: vec![name.to_owned()],
         language: Default::default(),
         settings: None,
+        place: None,
         replay: None,
         record: None,
         device: DeviceOptions::default(),
