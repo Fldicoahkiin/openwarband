@@ -169,7 +169,7 @@ pub fn waves(place: Vec2, length: f32, seed: u32) -> f32 {
 /// pattern itself is not.
 fn growth(place: Vec2) -> f32 {
     let waves = waves(place, 13.0, 1) * 0.65 + waves(place, 5.0, 2) * 0.35;
-    (0.62 + (waves - 0.5) * 1.5).clamp(0.05, 1.0)
+    (0.58 + (waves - 0.5) * 2.5).clamp(0.05, 1.0)
 }
 
 impl Surface {

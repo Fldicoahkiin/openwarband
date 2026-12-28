@@ -74,7 +74,13 @@ fn sorts<'a>(catalog: &mut Catalog<'a>, scene: &Scene) -> Result<Vec<Sort<'a>>> 
             let Some(meshes) = catalog.found(library.meshes(name))? else { continue };
             let mut parts = vec![];
             for mesh in meshes {
-                let source = MeshSource::Game { mesh, frame: None, mirror: false, even: true };
+                let source = MeshSource::Game {
+                    mesh,
+                    frame: None,
+                    mirror: false,
+                    even: true,
+                    turned: false,
+                };
                 let material = catalog.material(mesh, &mesh.mesh.material, false)?;
                 // The shadow of a blade of grass is thinner than what a shadow map can hold.
                 let plain = catalog.materials[material.0 as usize];

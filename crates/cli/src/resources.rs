@@ -76,6 +76,8 @@ pub enum MeshSource<'a> {
         mirror: bool,
         /// Lit from above on every side, as the game does with leaves.
         even: bool,
+        /// For places that mirror, which turn the front of a triangle to its back.
+        turned: bool,
     },
     Made(MeshContent),
 }
@@ -102,7 +104,7 @@ impl MeshSource<'_> {
     pub fn content(self) -> Result<MeshContent> {
         match self {
             Self::Made(content) => Ok(content),
-            Self::Game { mesh, frame, mirror, even } => {
+            Self::Game { mesh, frame, mirror, even, turned } => {
                 let mut geometry = mesh.archive.geometry(mesh.mesh, frame)?;
                 if mirror {
                     geometry.mirror();
@@ -113,13 +115,17 @@ impl MeshSource<'_> {
                         (vertex.normal, vertex.tangent) = ([0.0, 0.0, 1.0], [0.0; 4]);
                     }
                 }
+                if turned {
+                    geometry.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
+                    vertices.iter_mut().for_each(|vertex| vertex.tangent[3] *= -1.0);
+                }
                 Ok(MeshContent { vertices, indices: geometry.indices })
             }
         }
     }
 }
 
-type MeshKey = (*const wse3_assets::Mesh, Option<i32>, bool);
+type MeshKey = (*const wse3_assets::Mesh, Option<i32>, bool, bool);
 
 #[derive(Clone)]
 pub enum TextureEntry {
@@ -176,11 +182,16 @@ impl<'a> Catalog<'a> {
     }
 
     pub fn mesh(&mut self, part: &Part<'a>) -> MeshId {
+        self.placed_mesh(part, false)
+    }
+
+    /// A mesh for a place that mirrors, or for any other.
+    pub fn placed_mesh(&mut self, part: &Part<'a>, turned: bool) -> MeshId {
         let (mesh, frame, mirror) = (part.mesh, part.frame, part.mirror);
         let material = self.library.material(mesh, &mesh.mesh.material);
         let even = material.is_ok_and(|material| material.flags & EVEN_LIGHT != 0);
-        *self.mesh_ids.entry((mesh.mesh, frame, mirror)).or_insert_with(|| {
-            let source = MeshSource::Game { mesh, frame, mirror, even };
+        *self.mesh_ids.entry((mesh.mesh, frame, mirror, turned)).or_insert_with(|| {
+            let source = MeshSource::Game { mesh, frame, mirror, even, turned };
             self.meshes.push(MeshEntry { name: mesh.mesh.name.clone(), source });
             MeshId(self.meshes.len() as u32 - 1)
         })

@@ -9,7 +9,6 @@ use crate::{
 use anyhow::{Context, Result};
 use glam::{Affine3A, Mat3, Vec2, Vec3};
 use serde::Serialize;
-use std::collections::BTreeMap;
 use wse3_assets::{DayTime, Object, ObjectKind, Part, PropLight, Sky};
 use wse3_render::{Light, LightKind, Material, MaterialId, MeshId};
 
@@ -116,8 +115,6 @@ fn lamp(place: &Affine3A, light: &PropLight, bright: f32) -> Light {
 struct Site<'c, 'a> {
     catalog: &'c mut Catalog<'a>,
     out: Placed,
-    /// Copies of materials for things that are mirrored.
-    mirrored: BTreeMap<u32, MaterialId>,
 }
 
 impl Site<'_, '_> {
@@ -125,6 +122,7 @@ impl Site<'_, '_> {
     fn mesh(&mut self, name: &str, place: Affine3A) -> Result<bool> {
         let library = self.catalog.library;
         let Some(found) = self.catalog.found(library.levels(name))? else { return Ok(false) };
+        let turned = place.matrix3.determinant() < 0.0;
         let mut levels = vec![];
         for (level, parts) in found {
             let mut drawn = vec![];
@@ -137,26 +135,14 @@ impl Site<'_, '_> {
                     material: None,
                     color: !0,
                 };
-                let id = self.catalog.mesh(&part);
+                let id = self.catalog.placed_mesh(&part, turned);
                 let material = self.catalog.material(mesh, &mesh.mesh.material, false)?;
-                drawn.push((id, self.facing(material, &place)));
+                drawn.push((id, material));
             }
             levels.push((level, drawn));
         }
         self.out.statics.push(Static { place, levels });
         Ok(true)
-    }
-
-    /// Mirroring turns the front of a triangle to its back, so nothing is culled there.
-    fn facing(&mut self, material: MaterialId, place: &Affine3A) -> MaterialId {
-        if place.matrix3.determinant() >= 0.0 {
-            return material;
-        }
-        let catalog = &mut *self.catalog;
-        *self.mirrored.entry(material.0).or_insert_with(|| {
-            let source = catalog.materials[material.0 as usize];
-            catalog.add_material(Material { two_sided: true, ..source })
-        })
     }
 
     fn object(&mut self, object: &Object, wanted: &Place, unknown: &mut Vec<String>) -> Result<()> {
@@ -268,7 +254,7 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
             ..Default::default()
         },
     };
-    let mut site = Site { catalog, out, mirrored: BTreeMap::new() };
+    let mut site = Site { catalog, out };
     if let Some(mesh) = &scene.mesh {
         site.mesh(mesh, Affine3A::IDENTITY)?;
         site.out.report.ground = "the room's own".into();
