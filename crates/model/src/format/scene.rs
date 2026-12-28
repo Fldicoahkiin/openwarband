@@ -250,11 +250,9 @@ impl<'a> Build<'a> {
             (&fbx.diffuse_color, &fbx.diffuse_factor)
         };
         let texture = self.reference(base);
-        // In FBX, a texture takes the place of the colour, but not of its factor. In MTL files, the
-        // two are multiplied, and programs that leave the colour out write zero.
-        let black = color(base, factor) == Vec3::ZERO;
-        let multiplied = self.format == "OBJ" && !black;
-        let plain = if texture.is_some() && !multiplied || !base.has_value {
+        // A texture takes the place of the colour, but not of its factor. MTL files are meant to
+        // multiply the two, but programs write some grey next to an image that is meant alone.
+        let plain = if texture.is_some() || !base.has_value {
             Vec3::splat(one(factor, 1.0))
         } else {
             color(base, factor)
@@ -275,11 +273,19 @@ impl<'a> Build<'a> {
                 reflectance: Vec3::splat(0.04),
             }
         } else {
-            Finish::Highlight {
-                specular: color(&fbx.specular_color, &fbx.specular_factor),
-                exponent: one(&fbx.specular_exponent, 0.0),
-                texture: self.reference(&fbx.specular_color),
+            let exponent = one(&fbx.specular_exponent, 0.0);
+            let mut specular = color(&fbx.specular_color, &fbx.specular_factor);
+            if exponent <= 1.0 && specular != Vec3::ZERO {
+                // Such a highlight lies over everything like fog.
+                specular = Vec3::ZERO;
+                self.model.losses.add(
+                    LossKind::Changed,
+                    "highlights as wide as the surface",
+                    "They are left out: programs write them when they know of no highlight.",
+                    "Set an exponent above 1.",
+                );
             }
+            Finish::Highlight { specular, exponent, texture: self.reference(&fbx.specular_color) }
         };
         let maps = [
             (

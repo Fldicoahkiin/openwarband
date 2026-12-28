@@ -204,8 +204,8 @@ fn materials_of_an_obj_file_come_from_the_files_beside_it() {
     impl wse3_model::Files for Beside {
         fn read(&self, path: &str, _: u64) -> std::io::Result<Vec<u8>> {
             match path {
-                "a.mtl" => Ok(b"newmtl red\nKd 1 0 0\nmap_Kd a.png\n\
-                    newmtl zero\nKd 0 0 0\nmap_Kd a.png\nnewmtl half\nKd 1 1 1\nd 0.5\n"
+                "a.mtl" => Ok(b"newmtl image\nKd 0.8 0.8 0.8\nmap_Kd a.png\n\
+                    newmtl red\nKd 1 0 0\nnewmtl half\nKd 1 1 1\nd 0.5\n"
                     .to_vec()),
                 "a.png" => Ok(b"an image".to_vec()),
                 _ => Err(std::io::ErrorKind::NotFound.into()),
@@ -213,15 +213,14 @@ fn materials_of_an_obj_file_come_from_the_files_beside_it() {
         }
     }
     let file = "mtllib a.mtl b.mtl b.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\n\
-        usemtl red\nf 1 2 3\nusemtl zero\nf 1 2 3\nusemtl half\nf 1 2 3\n";
+        usemtl image\nf 1 2 3\nusemtl red\nf 1 2 3\nusemtl half\nf 1 2 3\n";
     let source = Source::new("a.obj", file.as_bytes(), &Beside);
     let model = Readers::default().read(&source).unwrap();
     let material = |name: &str| model.materials.iter().find(|m| m.name == name).unwrap();
-    let (red, zero, half) = (material("red"), material("zero"), material("half"));
-    // The texture is multiplied with the colour, unless that would leave nothing of it.
-    assert_eq!(red.color.to_array(), [1.0, 0.0, 0.0, 1.0]);
-    assert_eq!(zero.color.to_array(), [1.0; 4]);
-    assert!(red.texture.is_some() && zero.texture.is_some() && model.images.len() == 1);
+    let (image, red, half) = (material("image"), material("red"), material("half"));
+    // A texture takes the place of the colour.
+    assert_eq!([image.color.to_array(), red.color.to_array()], [[1.0; 4], [1.0, 0.0, 0.0, 1.0]]);
+    assert!(image.texture.is_some() && red.texture.is_none() && model.images.len() == 1);
     assert_eq!((half.alpha, half.color.w), (AlphaMode::Blend, 0.5));
     let missing: Vec<_> = model.losses.iter().filter(|l| l.kind == LossKind::Missing).collect();
     assert_eq!(missing.len(), 1);
