@@ -86,3 +86,13 @@ includes dlmalloc by Doug Lea, which is in the public domain.
 gilrs includes the table of gamepads from
 [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB), Copyright (C) 1997-2025 Sam
 Lantinga, under the zlib License.
+
+<a id="symphonia"></a>
+## Symphonia
+
+<https://github.com/pdeljanov/Symphonia>
+
+`crates/sound` uses it unchanged to decode WAV, OGG Vorbis, MP3 and FLAC. It is under the
+[Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/): a program that contains it has to say where
+its source can be had, which is the address above and [crates.io](https://crates.io/crates/symphonia),
+in the version that `Cargo.lock` names. The licence does not reach the rest of the program.
