@@ -17,6 +17,8 @@ const LEAST_SIZE: f32 = 0.01;
 /// Bones of one figure, and those of all its movements together.
 const MOST_BONES: usize = 4096;
 const MOST_POSES: usize = 20_000_000;
+/// Remarks about one file.
+const MOST_NOTES: usize = 10;
 
 /// One node of the model.
 #[derive(Clone, Debug)]
@@ -89,6 +91,8 @@ pub struct Figure {
     pub height: f32,
     /// Whether the hips hang on a bone. Such bones only carry the figure as a whole.
     pub(crate) carries: Vec<bool>,
+    /// What could not be taken from the file as it is, for whoever made it.
+    pub notes: Vec<Words>,
     physique: OnceLock<Physique>,
     soles: OnceLock<Vec<Sole>>,
     by_name: HashMap<String, usize>,
@@ -252,6 +256,7 @@ impl Figure {
             stands: world,
             height,
             carries,
+            notes: vec![],
             physique: OnceLock::new(),
             soles: OnceLock::new(),
             by_name,
@@ -261,6 +266,16 @@ impl Figure {
         abouts.resize(figure.model.clips.len(), About::default());
         for (clip, about) in abouts.into_iter().enumerate() {
             let movement = Movement::new(&figure, clip, about)?;
+            if movement.is_coarse() && figure.notes.len() < MOST_NOTES {
+                let name = &movement.name;
+                figure.notes.push(say!(
+                    "the file has so many bones and movements that the feet in `{name}` were not \
+                     looked at often enough. Where they swing fast, they go from one place to the \
+                     next in an even way. Fewer or shorter movements in one file help",
+                    "这个文件的骨头和动作太多，`{name}` 里的脚没有看得足够密。脚摆得快的地方，会按一条固定的\
+                     曲线从一处到下一处。减少一个文件里的动作，或缩短它们，就不会这样"
+                ));
+            }
             figure.movement_by_name.entry(movement.name.clone()).or_insert(clip);
             figure.movements.push(movement);
         }
@@ -290,8 +305,12 @@ impl Figure {
         let aside = Vec3::new(ahead.y, -ahead.x, 0.0);
         let long = (ball - ankle.at).dot(ahead);
         let mut sole = Sole { high: ball.z.clamp(0.0, 0.1 * self.height), ..Sole::default() };
-        let bones = (leg.foot..self.bones.len()).filter(|bone| self.is_below(*bone, leg.foot));
-        for &p in bones.flat_map(|bone| &points[bone]) {
+        let mut below = vec![false; self.bones.len()];
+        for (n, bone) in self.bones.iter().enumerate().skip(leg.foot) {
+            below[n] = n == leg.foot || bone.parent.is_some_and(|parent| below[parent]);
+        }
+        let own = points.iter().zip(below).filter(|(_, below)| *below);
+        for &p in own.flat_map(|(points, _)| points) {
             if p.z <= ankle.at.z {
                 let off = p - ball;
                 sole.back = sole.back.max(-off.dot(ahead));

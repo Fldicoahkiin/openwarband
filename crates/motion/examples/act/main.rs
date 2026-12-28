@@ -194,6 +194,9 @@ fn look(figure: &Figure) {
         let ends = wide(&ends.to_string(), 8);
         println!("{}", format!("{name:16} {length:5.2} s  {ends} {walks:9} {counts}").trim_end());
     }
+    for note in &figure.notes {
+        println!("{}", say!("\nnote: {note}", "\n提示：{note}", note = *note));
+    }
 }
 
 /// A text with spaces up to a width. Chinese letters are as wide as two others.

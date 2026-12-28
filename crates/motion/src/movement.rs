@@ -236,6 +236,8 @@ pub struct Movement {
     tracks: Option<Vec<Track>>,
     /// Added to the way, for a movement on the spot that is meant to go.
     drift: Vec3,
+    /// Seconds between two looks at the feet.
+    every: f32,
 }
 
 impl Movement {
@@ -296,6 +298,7 @@ impl Movement {
             first: Rigid::IDENTITY,
             tracks,
             drift: Vec3::ZERO,
+            every: 0.0,
         };
         out.first = figure.way.map_or(Rigid::IDENTITY, |way| out.carrier(figure, way, 0.0));
         out.whole = out.way_within(figure, length);
@@ -327,6 +330,7 @@ impl Movement {
             }
             None => seen.stands(figure, out.drift),
         };
+        let back = out.whole.inverse();
         let stands = feet.into_iter().enumerate().map(|(leg, times)| {
             let times = tidy(times, length, out.loops);
             let stand = |(n, &[from, until]): (usize, &[f32; 2])| {
@@ -338,13 +342,19 @@ impl Movement {
                 let air = (from - last).max(0.0);
                 let place = |share: f32| {
                     let time = from - air * (1.0 - share);
-                    out.way(figure, time).point(seen.ball(leg, out.moment(time)))
+                    let over = |time: f32| seen.over(leg, time) + out.drift * time;
+                    // It may have been lifted in the round before.
+                    if time < 0.0 { back.point(over(time + length)) } else { over(time) }
                 };
-                Stand { from, until, ball: seen.ball(leg, from), air, comes: comes(place) }
+                // Between two looks nobody knows how it goes.
+                let known = seen.every * 3.0 <= air || seen.every <= LOOK;
+                let comes = if known { comes(place) } else { Curve::default() };
+                Stand { from, until, ball: seen.ball(leg, from), air, comes }
             };
             times.iter().enumerate().map(stand).collect()
         });
         out.stands = stands.collect();
+        out.every = seen.every;
         if let [Some(first), Some(second), ..] =
             out.stands.iter().map(|stands| stands.first()).collect::<Vec<_>>()[..]
             && length > 0.0
@@ -380,8 +390,19 @@ impl Movement {
         }
     }
 
+    /// Whether there was so much to look at in a file that not every step of the feet was seen.
+    pub(crate) fn is_coarse(&self) -> bool {
+        self.every > LOOK * 1.01
+    }
+
     /// Every bone relative to its parent, without the way that the movement has gone.
     pub fn sample(&self, figure: &Figure, time: f32, out: &mut Vec<Rigid>) {
+        self.sample_and_way(figure, time, out);
+    }
+
+    /// The same, and the way that it has gone in this round, without what [`Self::drift`] adds.
+    fn sample_and_way(&self, figure: &Figure, time: f32, out: &mut Vec<Rigid>) -> Rigid {
+        worked(figure.bones.len());
         let time = self.moment(time);
         out.clear();
         if let Some(tracks) = &self.tracks {
@@ -395,8 +416,11 @@ impl Movement {
         if let Some(way) = figure.way {
             let above = above(figure, way, out);
             let place = above * out[way];
-            out[way] = above.inverse() * (self.way_of(place).inverse() * place);
+            let gone = self.way_of(place);
+            out[way] = above.inverse() * (gone.inverse() * place);
+            return gone;
         }
+        Rigid::IDENTITY
     }
 
     /// How far the bone that carries the figure is from where it starts, over the ground.
@@ -438,6 +462,7 @@ impl Movement {
 
     /// One bone alone, relative to its parent.
     fn local(&self, figure: &Figure, bone: usize, time: f32) -> Rigid {
+        worked(1);
         let mut place = figure.bones[bone].rest;
         if let Some(tracks) = &self.tracks {
             let first = tracks.partition_point(|track| track.bone < bone);
@@ -523,6 +548,12 @@ impl Movement {
     }
 }
 
+/// Counts bones and places of feet that are worked out, for the test of how much a file can ask for.
+fn worked(_count: usize) {
+    #[cfg(test)]
+    tests::WORK.with(|work| work.set(work.get() + _count));
+}
+
 /// How the way of a foot goes on, whose place after each share of the time is known.
 fn comes(place: impl Fn(f32) -> Vec3) -> Curve {
     let (from, to) = (place(0.0), place(1.0));
@@ -592,8 +623,9 @@ fn tidy(mut times: Vec<[f32; 2]>, length: f32, loops: bool) -> Vec<[f32; 2]> {
 /// Where the balls of the feet are throughout a movement, seen from where it has got to.
 struct Feet {
     every: f32,
-    /// For each leg, one place for each look.
+    /// For each leg, one place for each look, and the same over the ground, from the start of the round.
     balls: Vec<Vec<Vec3>>,
+    over: Vec<Vec<Vec3>>,
     low: f32,
 }
 
@@ -604,29 +636,36 @@ impl Feet {
         let looks = ((movement.length / LOOK).ceil() as usize).clamp(1, most);
         let every = movement.length / looks as f32;
         let mut balls = vec![Vec::with_capacity(looks + 1); figure.legs.len()];
+        let mut over = balls.clone();
         let (mut local, mut world) = (vec![], vec![]);
         if !figure.legs.is_empty() {
             for look in 0..=looks {
-                movement.sample(
-                    figure,
-                    (look as f32 * every).min(movement.length * 0.99999),
-                    &mut local,
-                );
+                let time = (look as f32 * every).min(movement.length * 0.99999);
+                let way = movement.sample_and_way(figure, time, &mut local);
                 figure.solve(Rigid::IDENTITY, &local, &mut world);
-                for (leg, balls) in figure.legs.iter().zip(&mut balls) {
-                    balls.push(world[leg.ball].at);
+                for (n, leg) in figure.legs.iter().enumerate() {
+                    balls[n].push(world[leg.ball].at);
+                    over[n].push(way.point(world[leg.ball].at));
                 }
             }
         }
         let low = balls.iter().flatten().map(|p| p.z).fold(f32::MAX, f32::min);
-        Self { every, balls, low }
+        Self { every, balls, over, low }
     }
 
     fn ball(&self, leg: usize, time: f32) -> Vec3 {
-        let balls = &self.balls[leg];
+        self.between(&self.balls[leg], time)
+    }
+
+    fn over(&self, leg: usize, time: f32) -> Vec3 {
+        self.between(&self.over[leg], time)
+    }
+
+    fn between(&self, places: &[Vec3], time: f32) -> Vec3 {
+        worked(1);
         let at = if self.every > 0.0 { time / self.every } else { 0.0 };
-        let n = (at as usize).min(balls.len() - 1);
-        balls[n].lerp(balls[(n + 1).min(balls.len() - 1)], (at - n as f32).clamp(0.0, 1.0))
+        let n = (at as usize).min(places.len() - 1);
+        places[n].lerp(places[(n + 1).min(places.len() - 1)], (at - n as f32).clamp(0.0, 1.0))
     }
 
     /// Ways of a foot from look to look while it is near the ground, over the ground.
@@ -678,5 +717,94 @@ impl Feet {
             out
         };
         self.balls.iter().map(of).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use wse3_model::{Curve as Keys, CurveShape, Model, Node, Track as Keyed, Transform};
+
+    thread_local! {
+        pub static WORK: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Bones in a long line, with the one that carries the figure deep in it, and with movements that
+    /// each say a thousand times that the feet stand.
+    fn line(bones: usize, clips: usize, long: f32, stands: usize) -> (Model, Vec<About>) {
+        let last = ["root", "hips", "thigh.R", "shin.R", "foot.R", "thigh.L", "shin.L", "foot.L"];
+        let way = bones - last.len();
+        let mut nodes: Vec<Node> = (0..bones)
+            .map(|n| Node {
+                name: n.checked_sub(way).map_or(format!("b{n}"), |n| last[n].to_owned()),
+                parent: n.checked_sub(1),
+                rest: Transform {
+                    translation: Vec3::Z * if n > way + 1 { -0.45 } else { 0.95 / way as f32 },
+                    ..Transform::IDENTITY
+                },
+                ..Node::default()
+            })
+            .collect();
+        nodes[way + 5].parent = Some(way + 1);
+        let goes = Keys {
+            times: vec![0.0, long],
+            values: vec![Vec3::Z * 0.004, Vec3::new(0.0, long, 0.004)],
+            shape: CurveShape::Linear,
+        };
+        let track = Keyed { node: way, translation: Some(Vector::Whole(goes)), ..Keyed::default() };
+        let clip = |n: usize| Clip {
+            name: format!("walk{n}"),
+            end: long,
+            tracks: vec![track.clone()],
+            ..Clip::default()
+        };
+        let model = Model { nodes, clips: (0..clips).map(clip).collect(), ..Model::default() };
+        let times: Vec<[f32; 2]> = (0..stands)
+            .map(|n| [0.0, 0.5].map(|t| (n as f32 + t) * long / stands as f32))
+            .collect();
+        let about =
+            About { loops: Some(true), feet: Some([times.clone(), times]), ..About::default() };
+        (model, vec![about; clips])
+    }
+
+    #[test]
+    fn a_file_cannot_ask_for_endless_work() {
+        let (bones, clips, stands) = (300, 300, MOST_TIMES);
+        let (model, abouts) = line(bones, clips, 4.0, stands);
+        WORK.set(0);
+        let figure = Figure::new(model, abouts).unwrap();
+        assert_eq!(figure.legs.len(), 2);
+        assert_eq!(figure.movements[0].stands[0].len(), stands);
+        // Looking at all bones 60 times a second, and a few places for each time that a foot stands.
+        let most = 2 * bones * clips * 242 + (PIECES + 2) * 2 * clips * stands;
+        assert!(WORK.get() < most, "{} of {most}", WORK.get());
+    }
+
+    #[test]
+    fn a_file_with_too_much_to_look_at_is_taken_with_a_note() {
+        let (model, abouts) = line(2000, 1000, 1.0, 10);
+        WORK.set(0);
+        let figure = Figure::new(model, abouts).unwrap();
+        assert!(WORK.get() < 3 * MOST_LOOKED, "{}", WORK.get());
+        assert!(figure.movements[0].is_coarse());
+        assert_eq!(figure.movements[0].stands[0][0].comes, Curve::default());
+        assert!(figure.notes[0].en.contains("walk0"), "{:?}", figure.notes);
+    }
+
+    #[test]
+    fn a_foot_goes_as_the_file_says_between_two_stands() {
+        let (model, mut abouts) = line(20, 1, 1.0, 1);
+        // Down for the first half of the round, and in the air for the second, while the figure goes on
+        // evenly.
+        abouts[0].feet = Some([vec![[0.0, 0.5]], vec![[0.25, 0.75]]]);
+        let figure = Figure::new(model, abouts).unwrap();
+        for stand in figure.movements[0].stands.iter().flatten() {
+            assert!((stand.air - 0.5).abs() < 1e-4);
+            for n in 0..=PIECES {
+                let even = n as f32 / PIECES as f32;
+                assert!((stand.comes.0[n] - even).abs() < 0.01, "{:?}", stand.comes);
+            }
+        }
     }
 }
