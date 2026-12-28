@@ -52,6 +52,25 @@ pub struct Influences {
     pub weights: Vec<f32>,
 }
 
+/// Up to this many joints, comparing each with each other is the fastest way.
+const FEW: usize = 8;
+
+/// Joins what has the same joint, and puts the heaviest first.
+fn sort_many(joints: &mut Vec<u16>, weights: &mut Vec<f32>, start: usize) {
+    let mut all: Vec<(u16, f32)> = joints.drain(start..).zip(weights.drain(start..)).collect();
+    all.sort_by_key(|(joint, _)| *joint);
+    all.dedup_by(|next, kept| {
+        let same = next.0 == kept.0;
+        if same {
+            kept.1 += next.1;
+        }
+        same
+    });
+    all.sort_by(|a, b| b.1.total_cmp(&a.1));
+    joints.extend(all.iter().map(|(joint, _)| joint));
+    weights.extend(all.iter().map(|(_, weight)| weight));
+}
+
 impl Influences {
     pub fn new(vertices: usize) -> Self {
         let mut ends = Vec::with_capacity(vertices + 1);
@@ -72,7 +91,8 @@ impl Influences {
             if !(weight > 0.0 && weight.is_finite()) {
                 continue;
             }
-            match self.joints[start..].iter().position(|j| *j == joint) {
+            let few = self.joints.len() - start <= FEW;
+            match self.joints[start..].iter().position(|j| few && *j == joint) {
                 Some(at) => self.weights[start + at] += weight,
                 None => {
                     self.joints.push(joint);
@@ -80,11 +100,14 @@ impl Influences {
                 }
             }
         }
+        if self.joints.len() - start > FEW {
+            sort_many(&mut self.joints, &mut self.weights, start);
+        }
         let total: f32 = self.weights[start..].iter().sum();
         let weighted = total > 0.0 && total.is_finite();
         if weighted {
             self.weights[start..].iter_mut().for_each(|w| *w /= total);
-            // Insertion sort: a vertex rarely has more than four joints.
+            // Insertion sort. More than a few are in order already.
             for i in start + 1..self.weights.len() {
                 let mut j = i;
                 while j > start && self.weights[j - 1] < self.weights[j] {
@@ -383,6 +406,16 @@ mod tests {
         assert!(influences.push([(3, 0.1), (5, 0.4), (3, 0.3), (7, 0.0)]));
         assert_eq!(influences.joints, [3, 5]);
         assert!((influences.weights[0] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn many_joints_are_joined_and_sorted_like_a_few() {
+        let mut influences = Influences::new(1);
+        // Every joint comes twice, and the later ones are heavier.
+        influences.push((0..40_000u32).map(|n| ((n % 20_000) as u16, (n % 20_000 + 1) as f32)));
+        assert_eq!(influences.joints.len(), 20_000);
+        assert_eq!(influences.joints[..3], [19_999, 19_998, 19_997]);
+        assert!((influences.weights.iter().sum::<f32>() - 1.0).abs() < 1e-3);
     }
 
     #[test]

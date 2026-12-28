@@ -377,6 +377,16 @@ impl Model {
         for mesh in &mut self.meshes {
             check.mesh(mesh, materials)?;
         }
+        // How many joints a skin needs for each mesh, which any number of nodes may show.
+        let needed: Vec<usize> = self
+            .meshes
+            .iter()
+            .map(|mesh| {
+                let spheres = mesh.spheres.iter().flat_map(|sphere| sphere.joints);
+                let all = mesh.influences.joints.iter().copied().chain(spheres);
+                all.max().map_or(0, |joint| usize::from(joint) + 1)
+            })
+            .collect();
         for placement in &mut self.placements {
             let Some(mesh) = self.meshes.get(placement.mesh) else {
                 return Err(check.damaged("a placement has a mesh that does not exist".into()));
@@ -384,8 +394,7 @@ impl Model {
             check.optional(&mut placement.node, count, "a node with a mesh");
             check.optional(&mut placement.skin, self.skins.len(), "a skin");
             let joints = placement.skin.map_or(usize::MAX, |skin| self.skins[skin].joints.len());
-            let spheres = mesh.spheres.iter().flat_map(|sphere| sphere.joints);
-            if mesh.influences.joints.iter().copied().chain(spheres).any(|j| j as usize >= joints) {
+            if needed[placement.mesh] > joints {
                 return Err(check.damaged(format!(
                     "the mesh `{}` follows a joint that does not exist",
                     mesh.name

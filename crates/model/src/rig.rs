@@ -19,7 +19,10 @@ pub struct Rig {
     layers: Vec<Layer>,
     /// Morphs that set others, before the ones they set.
     groups: Vec<GroupMorph>,
+    /// What a morph does to bones, and to the shapes of placements.
     offsets: Vec<(usize, Vec<crate::BoneOffset>)>,
+    shapes: Vec<(usize, Vec<(usize, usize)>)>,
+    placements: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -126,6 +129,8 @@ pub struct Solved {
     pub nodes: Vec<Affine3A>,
     /// The weight of each morph, with what groups add to it.
     pub morphs: Vec<f32>,
+    /// For each placement, the shapes of its mesh that are not at zero, with their weights.
+    pub shapes: Vec<Vec<(usize, f32)>>,
     pub shown: bool,
 }
 
@@ -261,15 +266,14 @@ impl Rig {
             let axes = ik.links.iter().map(|link| axes[link.node]).collect();
             layers[layer].chains.push(Chain { ik, axes, path, places, followers });
         }
-        let offsets = model
-            .morphs
-            .iter()
-            .enumerate()
-            .filter_map(|(n, morph)| match &morph.effect {
-                MorphEffect::Bones(offsets) => Some((n, offsets.clone())),
-                _ => None,
-            })
-            .collect();
+        let (mut offsets, mut shapes) = (Vec::new(), Vec::new());
+        for (n, morph) in model.morphs.iter().enumerate() {
+            match &morph.effect {
+                MorphEffect::Bones(of) => offsets.push((n, of.clone())),
+                MorphEffect::Shapes(of) => shapes.push((n, of.clone())),
+                _ => {}
+            }
+        }
         Self {
             parents,
             rest: model.nodes.iter().map(|node| node.rest.translation).collect(),
@@ -277,6 +281,8 @@ impl Rig {
             layers,
             groups: groups(model),
             offsets,
+            shapes,
+            placements: model.placements.len(),
         }
     }
 
@@ -329,7 +335,13 @@ impl Rig {
                 }
             }
         }
-        Solved { nodes: state.places, morphs, shown: pose.shown }
+        let mut shapes = vec![Vec::new(); self.placements];
+        for (morph, of) in &self.shapes {
+            if morphs[*morph] != 0.0 {
+                of.iter().for_each(|(at, shape)| shapes[*at].push((*shape, morphs[*morph])));
+            }
+        }
+        Solved { nodes: state.places, morphs, shapes, shown: pose.shown }
     }
 
     /// Replaces what a node has from its source by what the source has now.

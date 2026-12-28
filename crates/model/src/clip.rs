@@ -435,15 +435,20 @@ impl Clip {
                 ),
             }
         }
+        let mut axes = vec![None; to.nodes.len()];
         for constraint in &to.constraints {
-            let Constraint::Axis { node, axis } = constraint else { continue };
-            let Some(axis) = axis.try_normalize() else { continue };
-            for track in tracks.iter_mut().filter(|track| track.node == *node) {
-                let Some(Turn::Whole(curve)) = &mut track.rotation else { continue };
-                for q in &mut curve.values {
-                    let around = axis * q.xyz().length().copysign(q.xyz().dot(axis));
-                    *q = Quat::from_vec4(around.extend(q.w));
-                }
+            if let Constraint::Axis { node, axis } = constraint {
+                axes[*node] = axis.try_normalize();
+            }
+        }
+        for track in &mut tracks {
+            let (Some(axis), Some(Turn::Whole(curve))) = (axes[track.node], &mut track.rotation)
+            else {
+                continue;
+            };
+            for q in &mut curve.values {
+                let around = axis * q.xyz().length().copysign(q.xyz().dot(axis));
+                *q = Quat::from_vec4(around.extend(q.w));
             }
         }
         (binding.nodes, binding.morphs, binding.losses) = (tracks.len(), weights.len(), losses);

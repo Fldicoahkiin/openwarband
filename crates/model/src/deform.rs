@@ -1,7 +1,7 @@
 //! Skinning and morphs on the processor, with any number of joints per vertex. The renderer does
 //! the same on the graphics card for the common cases; this is the reference for it.
 
-use crate::{Mesh, Model, MorphEffect, Placement, Skin, Solved};
+use crate::{Mesh, Model, Placement, Skin, Solved};
 use glam::{Affine3A, Mat3, Quat, Vec3, Vec4};
 
 /// The vertices of one placement in the space of the model.
@@ -62,30 +62,10 @@ impl Mesh {
 }
 
 impl Model {
-    /// The shapes of a placement that are not at zero.
-    pub fn shapes<'a>(
-        &'a self,
-        placement: usize,
-        solved: &'a Solved,
-    ) -> impl Iterator<Item = (usize, f32)> + 'a {
-        self.morphs.iter().zip(&solved.morphs).filter(|(_, weight)| **weight != 0.0).flat_map(
-            move |(morph, weight)| {
-                let shapes = match &morph.effect {
-                    MorphEffect::Shapes(shapes) => shapes.as_slice(),
-                    _ => &[],
-                };
-                shapes
-                    .iter()
-                    .filter(move |(p, _)| *p == placement)
-                    .map(|(_, shape)| (*shape, *weight))
-            },
-        )
-    }
-
     pub fn deform(&self, placement: usize, solved: &Solved) -> Deformed {
         let Placement { mesh, node, skin } = self.placements[placement];
         let mesh = &self.meshes[mesh];
-        let mut out = mesh.shaped(self.shapes(placement, solved));
+        let mut out = mesh.shaped(solved.shapes[placement].iter().copied());
         match skin {
             Some(skin) if !mesh.influences.is_empty() => {
                 mesh.skin(&self.skins[skin].matrices(solved), &mut out);
@@ -212,7 +192,7 @@ mod tests {
         };
         let shift = Affine3A::from_translation(Vec3::new(3.0, 4.0, 5.0));
         let nodes = vec![shift, shift * Affine3A::from_rotation_z(angle)];
-        let solved = Solved { nodes, morphs: Vec::new(), shown: true };
+        let solved = Solved { nodes, morphs: Vec::new(), shapes: vec![Vec::new()], shown: true };
         model.deform(0, &solved).positions[0] - Vec3::new(3.0, 4.0, 5.0)
     }
 

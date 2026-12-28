@@ -6,7 +6,7 @@ use crate::{
     Group, GroupEntry, Ik, IkLink, Image, ImageData, Impulse, Influences, Joint, JointKind,
     LossKind, Material, MaterialOffset, Mesh, Model, Morph, MorphEffect, Node, Outline, Panel,
     Placement, Ramp, Reader, Result, Shape, Skin, Source, Space, Sphere, SphereMap, SphereMode,
-    Surface, Texture, TextureRef, Toon, Transform, bytes::Bytes, clip::turn, model::linear,
+    Surface, Texture, TextureRef, Toon, Transform, bytes::Bytes, clip::turn, model::linear, names,
 };
 use glam::{Affine3A, Quat, Vec3, Vec4};
 
@@ -117,6 +117,14 @@ impl<'a> File<'a> {
         })
     }
 
+    /// The two names that most things have.
+    fn names(&mut self) -> Result<(String, String)> {
+        let mut names = (self.text()?, self.text()?);
+        names::shorten(&mut names.0);
+        names::shorten(&mut names.1);
+        Ok(names)
+    }
+
     /// An index into a list, or nothing if it is -1.
     fn index(&mut self, size: usize) -> Result<Option<usize>> {
         let index = match size {
@@ -145,8 +153,8 @@ impl<'a> File<'a> {
     }
 
     fn about(&mut self) -> Result<()> {
-        self.model.name = self.text()?;
-        let other_name = self.text()?;
+        let (name, other_name) = self.names()?;
+        self.model.name = name;
         let comment = self.text()?;
         let other_comment = self.text()?;
         if self.model.name.is_empty() {
@@ -284,7 +292,7 @@ impl<'a> File<'a> {
             .bytes
             .count::<(Material, Surface)>(NAMES + 71 + 2 * self.sizes.texture, "materials")?
         {
-            let (name, other_name) = (self.text()?, self.text()?);
+            let (name, other_name) = self.names()?;
             let color = self.bytes.vec4()?;
             let specular = self.bytes.vec3()?;
             let exponent = self.bytes.f32()?;
@@ -372,7 +380,7 @@ impl<'a> File<'a> {
         }
         let mut tails = Vec::with_capacity(count);
         for node in 0..count {
-            let (name, other_name) = (self.text()?, self.text()?);
+            let (name, other_name) = self.names()?;
             self.places.push(self.bytes.vec3()?);
             let parent = self.index(self.sizes.bone)?;
             let layer = self.bytes.i32()?;
@@ -478,7 +486,7 @@ impl<'a> File<'a> {
 
     fn morphs(&mut self) -> Result<()> {
         for _ in 0..self.bytes.count::<(Morph, Shape)>(NAMES + 6, "morphs")? {
-            let (name, other_name) = (self.text()?, self.text()?);
+            let (name, other_name) = self.names()?;
             let panel = match self.bytes.u8()? {
                 0 => Panel::Hidden,
                 1 => Panel::Brows,
@@ -587,7 +595,7 @@ impl<'a> File<'a> {
 
     fn groups(&mut self) -> Result<()> {
         for _ in 0..self.bytes.count::<Group>(NAMES + 5, "groups")? {
-            let (name, other_name) = (self.text()?, self.text()?);
+            let (name, other_name) = self.names()?;
             let special = self.bytes.u8()? != 0;
             let mut entries = Vec::new();
             for _ in 0..self.bytes.count::<GroupEntry>(2, "entries of a group")? {
@@ -609,7 +617,7 @@ impl<'a> File<'a> {
 
     fn bodies(&mut self) -> Result<()> {
         for _ in 0..self.bytes.count::<Body>(NAMES + 61 + self.sizes.bone, "bodies")? {
-            let (name, other_name) = (self.text()?, self.text()?);
+            let (name, other_name) = self.names()?;
             let node = self.index(self.sizes.bone)?;
             let group = self.bytes.u8()?;
             let collides_with = self.bytes.u16()?;
@@ -652,7 +660,7 @@ impl<'a> File<'a> {
 
     fn joints(&mut self) -> Result<()> {
         for _ in 0..self.bytes.count::<Joint>(NAMES + 97 + 2 * self.sizes.body, "joints")? {
-            let (name, other_name) = (self.text()?, self.text()?);
+            let (name, other_name) = self.names()?;
             let kind = match self.bytes.u8()? {
                 0 => JointKind::Spring,
                 1 => JointKind::Free,

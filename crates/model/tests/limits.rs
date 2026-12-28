@@ -45,25 +45,50 @@ static TURN: Mutex<()> = Mutex::new(());
 
 /// Reads a file and says how many bytes it took at most.
 fn measured(name: &str, bytes: &[u8], files: &dyn Files) -> (Result<()>, usize) {
-    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let start = Instant::now();
-    let before = NOW.load(Relaxed);
-    MOST.store(before, Relaxed);
-    let result = Readers::default().read(&Source::new(name, bytes, files)).map(|model| {
+    let read = || {
+        let model = Readers::default().read(&Source::new(name, bytes, files))?;
         // What a file asks for may also come when it is played.
         let mut pose = model.rest();
         for clip in model.clips.iter().take(2) {
             clip.apply(&model, clip.end * 0.5, &mut pose);
         }
         Rig::new(&model).solve(&pose);
-    });
+        Ok(())
+    };
+    timed(name, bytes.len(), read)
+}
+
+/// The same for a model and a motion for it: how long they take to be read, matched and played.
+fn together(name: &str, model: &[u8], motion: &[u8]) {
+    let read = || {
+        let readers = Readers::default();
+        let model = readers.read(&Source::new("model", model, &NoFiles))?;
+        let motion = readers.read(&Source::new("motion", motion, &NoFiles))?;
+        let (clip, _) = motion.clips[0].bind(&motion, &model);
+        let mut pose = model.rest();
+        clip.apply(&model, clip.end * 0.5, &mut pose);
+        Rig::new(&model).solve(&pose);
+        Ok(())
+    };
+    let size = model.len() + motion.len();
+    let (result, most) = timed(name, size, read);
+    result.unwrap();
+    assert!(most <= TIMES * size, "{name} took {} times its size", most / size);
+}
+
+fn timed(name: &str, size: usize, read: impl Fn() -> Result<()>) -> (Result<()>, usize) {
+    let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let start = Instant::now();
+    let before = NOW.load(Relaxed);
+    MOST.store(before, Relaxed);
+    let result = read();
     let most = MOST.load(Relaxed) - before;
     let seconds = start.elapsed().as_secs_f32();
     println!(
         "{name}: {} bytes, {:.1} MB at most, {:.0} times the file, {seconds:.2} s, {}",
-        bytes.len(),
+        size,
         most as f32 / 1e6,
-        most as f32 / bytes.len() as f32,
+        most as f32 / size as f32,
         result.as_ref().err().map_or("read".into(), |error| error.to_string()),
     );
     assert!(seconds < SECONDS, "{name} took {seconds} s");
@@ -491,6 +516,30 @@ fn two_long_lists_of_a_gltf_file_do_not_multiply() {
     }
 }
 
+/// One mesh with many vertices or joints that take no room in the file, under many nodes.
+#[test]
+fn a_mesh_is_looked_through_once_for_all_its_nodes() {
+    let zeros = |count: usize, kind: &str| {
+        format!(r#"{{"componentType":5126,"count":{count},"type":"{kind}"}}"#)
+    };
+    let sets: Vec<String> =
+        (0..5_000).map(|n| format!(r#""JOINTS_{n}":1,"WEIGHTS_{n}":1"#)).collect();
+    let cases = [
+        ("a large mesh under many nodes", 200_000, r#""JOINTS_0":1,"WEIGHTS_0":1"#.to_owned()),
+        ("a vertex with many joints under many nodes", 3, sets.join(",")),
+    ];
+    for (name, count, joints) in cases {
+        let start = format!(
+            r#"{SHARED}"accessors":[{},{}],"skins":[{{"joints":[0]}}],"meshes":[{{"primitives":[{{"mode":0,"attributes":{{"POSITION":0,"NORMAL":0,{joints}}}}}]}}],"nodes":["#,
+            zeros(count, "VEC3"),
+            zeros(count, "VEC4"),
+        );
+        let node = |_| br#"{"mesh":0,"skin":0}"#.to_vec();
+        let (file, _) = fill_to(700_000, start.as_bytes(), b"]}", b",", node);
+        bounded(name, &file, &NoFiles);
+    }
+}
+
 /// The parts of a PMX file after its header, each with its number first.
 #[derive(Clone)]
 struct Pmx([Vec<u8>; 10]);
@@ -750,4 +799,73 @@ fn any_list_of_a_vmd_file_can_be_long() {
     }
     let lists = include_str!("../src/format/vmd.rs").matches("count::<").count();
     assert_eq!(lists, 7, "a new list has to be added above");
+}
+
+/// Two megabytes each time: many bones or morphs in the model, and a motion for each of them.
+#[test]
+fn a_long_model_and_a_long_motion_do_not_multiply() {
+    let text = |n: usize| format!("{n}").into_bytes();
+    let named =
+        |name: &[u8], rest: &[u8]| [&number(name.len())[..], name, &number(0), rest].concat();
+    // The part of a bone after its names.
+    let plain = |flags: u16, rest: &[u8]| bone(-1, flags, rest)[8..].to_vec();
+    let axis = [&1.0f32.to_le_bytes()[..], &[0; 8]].concat();
+    let goal = [chain(0), number(1).to_vec(), vec![0, 0, 0]].concat();
+    let source = [&[0u8, 0][..], &1.0f32.to_le_bytes()].concat();
+    let model = |part: usize, thing: &dyn Fn(usize) -> Vec<u8>| Pmx::new().full(part, thing);
+    let key = |name: Vec<u8>, rest: usize| {
+        let mut key = name;
+        key.resize(15, 0);
+        key.extend(vec![20; 4 + rest]);
+        key
+    };
+    let motion = |name: &dyn Fn(usize) -> Vec<u8>| vmd(0, |n| key(name(n), 92));
+    let morph = |n: usize| named(&text(n), &[4, 0, 0, 0, 0, 0]);
+    let switches = {
+        let (mut things, count) = fill(&[0; 13], &[], &[], |n| {
+            let mut name = text(n);
+            name.resize(21, 0);
+            name
+        });
+        things[0] = 1;
+        things[9..13].copy_from_slice(&number(count));
+        [&b"Vocaloid Motion Data 0002\0\0\0\0\0"[..], &[0; 20 + 20], &things].concat()
+    };
+    let each = |n: usize| text(n);
+    let same = |_: usize| text(0);
+    let other = |n: usize| format!("x{n}").into_bytes();
+    let cases: [(&str, Vec<u8>, Vec<u8>); 9] = [
+        ("bones", model(BONES, &|n| named(&text(n), &plain(0, &[]))), motion(&each)),
+        (
+            "bones with a fixed axis",
+            model(BONES, &|n| named(&text(n), &plain(0x400, &axis))),
+            motion(&each),
+        ),
+        (
+            "bones with a fixed axis, and all keys for one",
+            model(BONES, &|n| named(&text(n), &plain(0x400, &axis))),
+            motion(&same),
+        ),
+        (
+            "bones with one name",
+            model(BONES, &|_| named(&text(0), &plain(0x400, &axis))),
+            motion(&each),
+        ),
+        (
+            "bones that the motion does not have",
+            model(BONES, &|n| named(&text(n), &plain(0, &[]))),
+            motion(&other),
+        ),
+        ("grants", model(BONES, &|n| named(&text(n), &plain(0x100, &source))), motion(&each)),
+        ("IK chains", model(BONES, &|n| named(&text(n), &plain(0x20, &goal))), motion(&each)),
+        (
+            "IK chains and switches for them",
+            model(BONES, &|n| named(&text(n), &plain(0x20, &goal))),
+            switches,
+        ),
+        ("morphs", model(MORPHS, &morph), vmd(1, |n| key(text(n), 4))),
+    ];
+    for (name, model, motion) in cases {
+        together(&format!("{name}, with a motion"), &model, &motion);
+    }
 }
