@@ -39,3 +39,13 @@ SOFTWARE.
 
 `crates/render/src/shaders/output.wgsl` implements the formula of this specification. Copyright 2024
 The Khronos Group Inc., [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+## mmd-anim
+
+<https://github.com/yohawing/mmd-anim>
+
+The numbers that were measured in MikuMikuDance, in `crates/model/tests/mmd.rs`, are from its tests.
+`crates/model/src/rig.rs` follows the rules of grants and IK that its source describes. MIT License,
+Copyright (c) 2026 Yohawing.
+
+The text of the licence is the same as [above](#openbrf-studio).

@@ -40,7 +40,7 @@ Compression and older ways of writing GLB are read as well: Draco, meshopt, inte
 
 Project files of modeling programs such as Blender, 3ds Max and Maya have to be exported as GLB or FBX first.
 
-**Every format is a reader.** All of them turn a file into the same form, and animation, physics and rendering do not care where it came from. A plugin can add a reader through the same entrance.
+**Every format is a reader.** All of them turn a file into the same form, and animation, physics and rendering do not care where it came from. A plugin can add a reader through the same entrance. [Reading models and motions](model.md) describes how.
 
 How they are checked: each format with real files, against values from an independent program. The same model in several formats has to come out with the same skeleton, actions and looks. Whatever cannot be read is listed item by item and never dropped in silence.
 
