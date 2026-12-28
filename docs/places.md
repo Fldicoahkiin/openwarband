@@ -196,8 +196,8 @@ system has in memory. Opening the game, which reads the lists of all archives, t
 | `scn_castle_1_interior` | 22 | 15 | 10 | 9 | 30 |
 
 Vulkan keeps to the 4 ms that a frame may spend on uploads, with 4.6 ms at most. Direct3D 11 does not:
-now and then the driver holds a single call that makes a texture for some 14 ms. It is another texture
-each time, and not the largest.
+now and then the driver holds a single call that makes a texture for some 14 ms. It is not the
+same texture from one run to the next.
 
 <a id="what-is-missing"></a>
 ## What is missing
