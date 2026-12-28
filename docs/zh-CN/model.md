@@ -326,4 +326,4 @@ cargo test --release -p wse3-model --features official --test official -- --igno
 - PMX 2.1 的软体，glTF 和 FBX 的灯光和镜头，以及读取器列出的其他内容。
 - SMD 文件里让脸动起来的顶点（`vertexanimation`）。
 
-下面这些没有找到真实文件，只用别的程序或测试写出的文件对照过：PMX 2.1、球面蒙皮（SDEF 和 QDEF）、不含来源自身付与的付与、带镜头、灯光或 IK 开关的 VMD、glTF 里旋转的贴图，FBX 的形变、文本文件和内嵌图片，以及全部的 SMD 和 OBJ。库在 Windows 上测试过，在 macOS 上能编译，还没有在 Linux 上试过。
+下面这些没有找到真实文件，只用别的程序或测试写出的文件对照过：PMX 2.1、球面蒙皮（SDEF 和 QDEF）、不含来源自身付与的付与、带镜头、灯光或 IK 开关的 VMD、glTF 里旋转的贴图，FBX 的形变、文本文件和内嵌图片，以及全部的 SMD 和 OBJ。解开 ETC1S 图片要多少内存，只用一张真实图片量过，没有造出最不利的写法。库在 Windows 上测试过，在 macOS 上能编译，还没有在 Linux 上试过。
