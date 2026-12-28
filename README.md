@@ -1,10 +1,10 @@
-# WSE3: an open-source engine for Warband modules
+# WSE3: Warband Standalone Engine
 
 **English** · [简体中文](README.zh-CN.md)
 
-WSE3 is an engine in development for modules of Mount & Blade: Warband, written in Rust. It reads the files of the game that you own, draws them with Vulkan 1.3 or Direct3D 11, and runs plugins in Lua. An AI on the same computer can use it through [MCP](docs/ai.md).
+WSE3 is an open-source engine in development for modules of Mount & Blade: Warband, written in Rust. It is standalone: a program of its own that does not run inside the program of the game. It reads the files of the game that you own, draws them with Vulkan 1.3 or Direct3D 11, and runs plugins in Lua. An AI on the same computer can use it through [MCP](docs/ai.md).
 
-**This is an unofficial project.** It is not a version of Warband Script Enhancer (WSE) or of WSE2, contains none of their code, and is neither made nor approved by their authors or by TaleWorlds Entertainment. It comes without files of the game.
+**This is an unofficial project.** WSE3 stands for Warband Standalone Engine. It is not a version of Warband Script Enhancer (WSE) or of WSE2, contains none of their code, and is neither made nor approved by their authors or by TaleWorlds Entertainment. It comes without files of the game.
 
 The pages describe WSE3 as it is going to be. What is still being built carries the mark `[ ]`. Everything else works and has been tested or measured.
 

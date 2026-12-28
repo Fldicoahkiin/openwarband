@@ -1,10 +1,10 @@
-# WSE3：给《战团》模组用的开源引擎
+# WSE3：Warband Standalone Engine，战团独立引擎
 
 [English](README.md) · **简体中文**
 
-WSE3 是开发中的引擎，给《骑马与砍杀：战团》的模组使用，用 Rust 写成。它读取你自己的游戏文件，用 Vulkan 1.3 或 Direct3D 11 画出来，运行 Lua 插件。同一台电脑上的 AI 可以通过 [MCP](docs/zh-CN/ai.md) 使用它。
+WSE3 是开发中的开源引擎，给《骑马与砍杀：战团》的模组使用，用 Rust 写成。“独立”是指它自己就是一个程序，不在游戏的程序里运行。它读取你自己的游戏文件，用 Vulkan 1.3 或 Direct3D 11 画出来，运行 Lua 插件。同一台电脑上的 AI 可以通过 [MCP](docs/zh-CN/ai.md) 使用它。
 
-**这是非官方项目。** 它不是 Warband Script Enhancer（WSE）或 WSE2 的某个版本，没有使用它们的代码，也不是由它们的作者或 TaleWorlds Entertainment 制作或认可的。它不附带游戏文件。
+**这是非官方项目。** WSE3 是 Warband Standalone Engine 的缩写。它不是 Warband Script Enhancer（WSE）或 WSE2 的某个版本，没有使用它们的代码，也不是由它们的作者或 TaleWorlds Entertainment 制作或认可的。它不附带游戏文件。
 
 文档写的是 WSE3 完成后的样子。还在做的前面有 `[ ]`。其余的都已经能用，并且测试或测量过。
 
