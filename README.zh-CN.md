@@ -42,8 +42,9 @@ WSE3 需要你自己拥有的游戏，从里面读取模型、贴图、场景和
 
 - 能读 GLB、glTF、FBX、PMX、VMD、BVH、OBJ、SMD 和 BRF 里的模型和动作，一副骨架最多 65,536 根骨头。[模型的读取](docs/zh-CN/model.md)列出了每种格式会丢什么
 - 脚本能摆放每一根骨头，每秒 60 次。同样的输入在每秒 15、60、144 张画面下，得到的骨头逐位相同
-- [ ] [动画图](docs/zh-CN/content.md#animation)写在文字文件里：任意两个动作相接都不跳，脚踩在地上
-- [ ] 人会踉跄、被打飞撞墙，再从躺着的地方爬起来
+- 一个[文字文件](docs/zh-CN/motion.md)写明角色怎样动。任意两个动作相接都不跳，脚落在哪里就留在哪里
+- 人会踉跄、滑退、被打飞撞墙，再从躺着的姿势爬起来。有一个程序不开窗口就能[拍下来](docs/zh-CN/motion-tutorial.md)
+- [ ] 插件用这些文件控制角色，保存文件就重新读取
 - [ ] 游戏运行时改骨架：断肢、抓住敌人、把一段身体交给物理
 - [ ] 头发、裙摆和披风会摆动，MMD 模型带着它们跳舞
 
@@ -112,6 +113,7 @@ cargo run --release --bin wse3-window -- examples/plugins/blockman --game "C:/Ga
 |---|---|
 | 写插件 | [Lua 插件](docs/zh-CN/script.md)，再看[全部函数](docs/zh-CN/script-api.md) |
 | 放进模型或动作 | [模型的读取](docs/zh-CN/model.md)，和[支持的格式](docs/zh-CN/content.md#formats) |
+| 让角色走路、打斗、倒下 | [教程：一个会打的角色](docs/zh-CN/motion-tutorial.md)，再看[动作](docs/zh-CN/motion.md) |
 | 做特效和声音 | [特效](docs/zh-CN/effects.md) |
 | 让 AI 来玩或测试 | [AI 接口](docs/zh-CN/ai.md)，再看[它的工具](docs/zh-CN/ai-tools.md) |
 | 了解游戏的场景怎样画出来 | [场景](docs/zh-CN/places.md) |

@@ -1,0 +1,290 @@
+# Movement
+
+[README](../README.md) · [Design](design.md) · [Models, animation and effects](content.md) · [Reading models](model.md) · **Movement** · [Tutorial: a fighter](motion-tutorial.md) · [中文](zh-CN/motion.md)
+
+A text file says how a figure moves: which movements of its model it plays, what leads from one to the next, and which blows knock it down. The game sends intentions such as "attack" and values such as a speed. The engine joins any two movements without a jump, keeps feet on the ground, and hands the body over to physics when it is thrown.
+
+![One man with a staff before a wall. Six others walk up to him; he makes one stagger, shoves another one back and throws others against the wall, and they get up and come back.](pictures/motion.png)
+
+If this is new to you, begin with the [tutorial](motion-tutorial.md). This page lists everything.
+
+- [The file](#file)
+- [Values that the game sets](#takes)
+- [States](#states)
+- [Rules](#rules)
+- [Layers](#layers)
+- [What the model says](#model)
+- [Blows](#blows)
+- [From a program](#code)
+- [Looking, checking and filming](#tools)
+- [How it works](#how)
+- [Why it is built this way](#decisions)
+- [How it is checked](#checks)
+- [Libraries and licences](#libraries)
+
+<a id="file"></a>
+## The file
+
+[`examples/figure/man.lua`](../examples/figure/man.lua) moves the man of blocks. This is a shorter one:
+
+```lua
+return {
+	model = "man.glb",
+	takes = { speed = { from = 0, to = 4.2, unit = "m/s" } },
+	start = "stand",
+	states = {
+		stand = { play = "stand" },
+		walk = { play = { by = "speed", { 1.4, "walk" }, { 4.2, "run" } }, in_step = true },
+	},
+	go = {
+		{ from = "stand", to = "walk", when = "speed > 0.2" },
+		{ from = "walk", to = "stand", when = "speed < 0.1" },
+	},
+}
+```
+
+| Part | Holds | If left out |
+|---|---|---|
+| `model` | The model, seen from the folder of this file | Whoever loads the file brings the model |
+| `takes` | [Values](#takes) that the game sets | None |
+| `start` | The state that everybody begins in | It is needed |
+| `states` | What the figure can be doing | It is needed |
+| `go` | [Rules](#rules): what leads from one state to another. The first one that applies is followed | The figure stays in its first state |
+| `layers` | [Parts of the body](#layers) that move by themselves | The whole body moves as one |
+
+The file is a Lua table and nothing else. Comments and sums such as `40 / 60` work, and there is nothing to call. A mistake is told with the file and the line, with what is wrong, and with the name that was probably meant, in English or in Chinese.
+
+**Saving it while the game runs.** Within a second, everybody who follows the file follows the new version. They go on with what they are doing, and the pose goes over into that of the new version without a jump. With a mistake in the file, the last good version stays, and the mistake is told once.
+
+- [ ] Plugins load these files and move figures with them
+
+<a id="takes"></a>
+## Values that the game sets
+
+`speed = { from = 0, to = 4.2, start = 0, change = 9, unit = "m/s", about = "How fast he goes" }`
+
+| Field | Means | If left out |
+|---|---|---|
+| `from`, `to` | Limits. What the game sets beyond them is cut off | 0 and 1 |
+| `start` | The value before anybody sets one | The one closest to 0 |
+| `change` | How much it changes in a second at most, so that it does not jump | At once, and 9 for `speed` |
+| `unit`, `about` | Words for people | |
+
+Two names have a meaning of their own. `speed` is how fast a state with `in_step` goes. `given` is set to the direction of a blow when one is felt, as an angle seen from the figure: 0 is ahead, 1.57 to the left.
+
+Wherever a number may depend on a value, a curve can stand in its place: `over = { by = "speed", { 0, 0.1 }, { 4, 0.3 } }`.
+
+<a id="states"></a>
+## States
+
+| Field | Means | If left out |
+|---|---|---|
+| `play` | The movement, see below | It is needed, unless `bones = "physics"` |
+| `in_step` | The figure goes as fast as `speed` says. Steps get longer and quicker with it | The movement carries the figure as far as it goes in its file |
+| `feet` | `"ground"` holds feet where they come down, `"free"` leaves them to the movement | `"ground"` |
+| `at` | From when to when a blow counts: `{ 0.28, 0.46 }`, several such pairs, or `"file"` for what the [model says](#model) | Never |
+| `next_from` | Seconds after which rules may leave the state | At once |
+| `layer` | The [layer](#layers) that the state moves | The whole body |
+| `push` | The figure goes as many metres as the [blow](#blows) says, in its direction | It goes as the movement does |
+| `rate` | How fast the state plays, 1 is as in the file | 1 |
+| `bones` | `"physics"` makes a loose body of the figure | `"movement"` |
+| `keeps_speed` | A loose body starts with the speed that every bone has | It starts at rest |
+| `towards` | The movement whose pose the muscles of a loose body pull towards | The pose of the file |
+
+`play` is one of these:
+
+| Written as | Plays |
+|---|---|
+| `"stand"` | This movement |
+| `{ by = "speed", { 1.4, "walk" }, { 4.2, "run" } }` | A mix of the two movements around the value. With `in_step`, their steps fall together |
+| `{ round = "given", { 0, "ahead" }, { 1.57, "left" }, { 3.14, "back" }, { -1.57, "right" } }` | A mix of the two directions around an angle |
+| `{ front = "get_up_front", back = "get_up_back" }` | One or the other, depending on which side the body lies |
+
+<a id="rules"></a>
+## Rules
+
+`{ from = { "stand", "walk" }, to = "strike", on = "attack", when = "speed < 5", keep = 0.25, over = 0.1 }`
+
+| Field | Means | If left out |
+|---|---|---|
+| `from` | One state, several, or `"any"`. A rule from any state also breaks into states whose `next_from` has not passed | It is needed |
+| `to` | The state to go to | It is needed |
+| `on` | An event that the game sends | Only `when` decides |
+| `when` | A condition | Only `on` decides |
+| `keep` | Seconds for which an event waits that comes too early | It is lost |
+| `over` | Seconds in which what is left of the last movement goes away. It takes longer where the body would be thrown around otherwise | As long as is gentle |
+
+Conditions compare numbers with `<`, `<=`, `>`, `>=`, `==` and `~=`, join with `and`, `or`, `not` and brackets, and calculate with `+ - * /`. They know the values of `takes` and these:
+
+| Name | Is |
+|---|---|
+| `time` | Seconds since the state began |
+| `done` | True when the movement has ended |
+| `at_rest` | Seconds for which a loose body has hardly moved |
+| `alive` | What the game says about it |
+| `push`, `height`, `x`, `y` | What the event of `on` told: metres, height above the feet, direction |
+
+In one step, a figure and each of its layers follow one rule at most. States that lead to each other in a circle take one step each, and nothing hangs.
+
+<a id="layers"></a>
+## Layers
+
+`layers = { upper = { from = "spine1", share = { ["upperarm.L"] = 0.5 }, over = 0.12 } }`
+
+A state with `layer = "upper"` moves the bone in `from` and everything that hangs on it, and the rest goes on. `share` gives single bones, with everything on them, another share between 0 and 1. `over` is how long the layer takes to go away when its state ends.
+
+<a id="model"></a>
+## What the model says
+
+A movement in a glTF or GLB file can carry `extras`:
+
+```json
+{ "name": "walk", "extras": { "loops": true, "speed": 1.4, "feet": { "right": [[0, 0.6]], "left": [[0, 0.1], [0.5, 1]] } } }
+```
+
+| Field | Means | If left out |
+|---|---|---|
+| `loops` | It goes on from the start | It does if the last pose is the first one |
+| `feet` | From when to when each foot stands, in seconds | When it is near the ground and moves as the ground does |
+| `speed` | Metres a second, for a movement that goes. Say it even if the movement stays on the spot | Read from the root, or from how fast the ground passes under the feet |
+| `at` | From when to when a blow counts | Never |
+
+What is left out is read from the movement itself, so files without `extras` and other formats work too.
+
+The engine finds bones by their names. Feet are bones with `foot` or `ankle` in the name and a side: `foot.R`, `LeftFoot`, `mixamorig:RightFoot`. Shin, thigh and hips are the bones above them. A bone called `root` that moves is the one that carries the figure over the ground. A figure without feet that are found moves as its file says, and can be thrown all the same.
+
+For physics, a figure is made of up to 64 solid parts, fitted into its mesh: trunk, head, arms, legs, and whatever sticks out far, such as a weapon. Joints bend as far as the movements show, and a little more. Skeletons with other proportions, with one leg, or with a bone shrunk to nothing work the same way. A model that is more than a kilometre high, or a movement that ends before it starts, is refused with a reason.
+
+- [ ] Feet on slopes and stairs. They look for the ground, and have been tested on level ground so far
+- [ ] Rigid bodies and joints from PMX files
+
+<a id="blows"></a>
+## Blows
+
+The game sends an event of its own choice, such as `struck`, with a direction, a push in metres, a height, and a number.
+
+- **The number** tells one blow from another. The same one is felt once, however often it is sent
+- **The push** is how far it moves the figure. In a state with `push`, the figure ends that far away, whatever it did before, or at the first wall. Thrown, it flies that far over level ground, and then slides and rolls on
+- **The height** makes a loose body spin, if the blow does not arrive in its middle
+- **In the air**, another blow turns the body around: it keeps a quarter of the speed that it had
+- **A stop** for a moment, when a blow arrives, is up to the game: `hold(0.05)` stops somebody for 0.05 s, with everything that he does. Then he goes on with the same pose and the same speed
+
+Which push makes somebody stagger, slide or fly stands in the rules, as in the example: `when = "push > 5"`.
+
+A thrown body collides with the ground and with walls, comes to rest, and gets up from the pose it lies in. People do not collide with each other yet.
+
+- [ ] Bodies that hit other people
+- [ ] Limbs that come off, bones that are hidden, and joints that change while the game runs
+- [ ] Steps of your own between the movement, the feet and the physics
+
+<a id="code"></a>
+## From a program
+
+```rust
+let figure = Arc::new(Figure::open(Path::new("man.glb"))?);
+let graph = Arc::new(Graph::read(&text, "man.lua", &figure).map_err(Error::Graph)?);
+let mut world = World::new();
+world.add_solid(&corners);
+let man = world.add(Person::new(figure, graph, Vec3::ZERO, 0.0));
+
+world.person_mut(man).unwrap().set("speed", 1.4);
+world.person_mut(man).unwrap().send("struck", Told { x: 0.0, y: -1.0, push: 3.0, height: 1.2, blow: Some(7) });
+world.step();
+let bones = world.person(man).unwrap().bones();
+```
+
+To follow a file that is edited, open it with `GraphFile` and ask a few times a second:
+
+```rust
+let mut file = GraphFile::open(path, "man.lua", figure.clone())?;
+// …
+let old = file.graph().clone();
+match file.refresh() {
+    Some(Ok(new)) => world.change_graph(&old, &new),
+    Some(Err(mistakes)) => println!("{mistakes}"),
+    None => {}
+}
+```
+
+`World::step` goes on by a sixtieth of a second. `Figure::matrices` turns bones into matrices for the renderer. A person can be asked for `state`, for `time` in it, whether an event would be followed now (`can`), and which `blow` counts at the moment.
+
+<a id="tools"></a>
+## Looking, checking and filming
+
+A program shows figures without a window:
+
+```sh
+cargo run --release -p wse3-motion --example act -- look examples/figure/man.glb
+cargo run --release -p wse3-motion --example act -- check examples/figure/man.lua
+cargo run --release -p wse3-motion --example act -- film examples/figure/man.lua crowd.png
+```
+
+`look` lists the bones that were found and all movements. `check` says what is wrong with a graph. `film` writes pictures: of a crowd that walks up to one man, or of what `--do "0.5 speed 1.4, 3 attack, 5 struck back 3"` says. If the name ends with `.png`, all pictures go into one file, and otherwise into a folder. `--direct3d` draws with Direct3D 11.
+
+<a id="how"></a>
+## How it works
+
+Every step of a sixtieth of a second:
+
+1. The rules decide whether another state begins, for the whole body and for each layer
+2. The movements of the state give every bone. If another state has begun, the difference between where each bone is and where the new movement has it, in place and in speed, is kept
+3. What is left of these differences is added. Each goes to nothing along a curve of fifth degree that starts with exactly this difference and this speed, and ends without speed and without acceleration
+4. Feet that stand stay where they came down. If the movement wants one somewhere else, it takes a step. Hips come down and heels come up as far as legs need it
+5. Loose bodies fly, in 4 to 14 smaller steps depending on how fast they are. When one gets up, its pose is the start of the next movement
+
+Only one state is played at a time, so joining costs the same however quickly states follow each other.
+
+<a id="decisions"></a>
+## Why it is built this way
+
+**Differences that fade, instead of two movements that are mixed.** Mixing the old movement with the new one needs both to run on, and a third when a blow interrupts the change. It also slows the body down in the middle. Fading the difference needs the new movement only, starts at once, and keeps the speed of every bone. The price is that a pose far away takes up to two seconds to go away.
+
+**A table of data, instead of a script.** A graph that can only name things can be checked as a whole before it runs, and cannot hang. What needs a decision that the rules cannot make is sent by the game as an event.
+
+**Rapier, instead of Jolt or Box3D.** All three are open source and made for games. A figure of 16 parts was thrown 60 times at each of four places with Rapier 0.36 and Jolt 5.7: neither let anybody through a wall, both sank a few centimetres deep on hard landings before they were tuned, and both took about as long for 40 bodies. Rapier is written in Rust, needs no C++ compiler, and builds for 32-bit Windows. The bindings of Jolt for Rust need a C++ compiler and come for 64 bits only. Box3D was at its first version, 0.1. It needs CMake and a C compiler and was not measured.
+
+**Muscles outside of the physics library.** Joints with motors and limits made limbs shake at rest. Here joints only hold parts together. How far they bend, how they relax and how they come to rest is worked out in the engine, by turning two parts against each other without adding anything to the way they go together.
+
+**Walls are thick, weapons are not.** A body never passes through anything. A spear that is caught in a wall when its owner is thrown is drawn out of it within a moment, because pushing it out at once shot people away.
+
+<a id="checks"></a>
+## How it is checked
+
+`tests/reference/clips.py` plays movements from the file by itself. It shares no code with the engine, and `pairs.py` compares.
+
+| What | How | Result |
+|---|---|---|
+| Any movement after any other | The man of blocks: 15 movements, all pairs at 5 moments, 1,125 changes | In one step, joints leave their course by 2.3 cm on average at most, beyond what the file does itself. The limit is 3.3 cm |
+| The same, broken on purpose | The new movement starts at rest, or feet are not held | Both are found |
+| Feet that stand | The same changes | They move 0.7 mm in a step at most |
+| Thrown at a wall, into a corner, up stairs and off a roof 45 m high | 1000 times each, compared with the places as boxes | Nobody passes through anything, and nobody sinks deeper than 1.0 cm. All lie still 2.8 s after they touch the ground. On the stairs 3 end up on their staff, up to 9 cm above the step |
+| Pushes | 200, from standing, walking, running, striking and staggering | They end where the blow says, to a tenth of a millimetre |
+| A stop | Compared with somebody who was not stopped | The same afterwards, to the last bit |
+| Saving the file while somebody walks | Another movement for the same state, a new state, a mistake, no text at all | Noticed after a fifth of a second at most. Joints stay within the limit above, and the walk goes on |
+| Odd figures | 5000 versions of real models with bones between 0 and endless, and damaged movements | Each moves, or is refused with a reason |
+| Graphs with mistakes | 19 by hand, 20,000 at random | Each mistake names its line. Nothing hangs |
+
+`cargo test -p wse3-motion` runs what needs no other program. Three more need something:
+
+```sh
+WSE3_MODELS=... WSE3_PYTHON=... cargo test --release -p wse3-motion -- --include-ignored
+```
+
+`WSE3_MODELS` names a folder with GLB and FBX files that have movements, and `WSE3_PYTHON` a Python with numpy. `WSE3_FIGURES` may name a folder with more GLB files whose bones are called as in the example; all pairs of their movements are judged too.
+
+The same steps give the same bits in one build on one machine. The 32-bit build passes the same tests, but its results differ in the last digits.
+
+- [ ] The same results on every system
+- [ ] How long a step takes with 500 people
+
+<a id="libraries"></a>
+## Libraries and licences
+
+| Library | For | Licence |
+|---|---|---|
+| Rapier, with Parry, nalgebra and simba | Bodies and joints | Apache-2.0 |
+| glam | Vectors and turns | MIT or Apache-2.0 |
+| serde, serde_json | `extras` in glTF files | MIT or Apache-2.0 |
+| thiserror | Errors | MIT or Apache-2.0 |
+
+The man of blocks is made for WSE3 and under its MIT License. [`examples/figure/man.py`](../examples/figure/man.py) writes the whole file, mesh, skeleton and movements, from numbers, with nothing but Python.

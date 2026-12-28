@@ -42,8 +42,9 @@ WSE3 needs the game that you own, for its models, pictures, scenes and texts. It
 
 - Reads models and motions from GLB, glTF, FBX, PMX, VMD, BVH, OBJ, SMD and BRF. A skeleton can have up to 65,536 bones. [Reading models](docs/model.md) lists what each format loses
 - A script can place every bone, 60 times a second. The same input gave the same bones, to the last bit, at 15, 60 and 144 pictures a second
-- [ ] An [animation graph](docs/content.md#animation) in a text file: any two movements join without a jump, and feet stay on the ground
-- [ ] People stagger, are thrown against walls and get up from where they lie
+- One [text file](docs/motion.md) says how a figure moves. Any two movements join without a jump, and feet stay where they come down
+- People stagger, slide, are thrown against walls and get up from the pose they lie in. A program [films them](docs/motion-tutorial.md) without a window
+- [ ] Plugins move their figures with these files, which are read again when they are saved
 - [ ] Skeletons change while the game runs: limbs come off, enemies are held, a part of the body is handed over to physics
 - [ ] Hair, skirts and capes swing, and MMD models dance with them
 
@@ -112,6 +113,7 @@ cargo run --release --bin wse3-window -- examples/plugins/blockman --game "C:/Ga
 |---|---|
 | Write a plugin | [Plugins in Lua](docs/script.md), then [all functions](docs/script-api.md) |
 | Bring in a model or a motion | [Reading models](docs/model.md), and [the formats](docs/content.md#formats) |
+| Let a figure walk, fight and fall | [Tutorial: a fighter](docs/motion-tutorial.md), then [Movement](docs/motion.md) |
 | Make effects and sounds | [Effects](docs/effects.md) |
 | Let an AI play or test | [AI interface](docs/ai.md), then [its tools](docs/ai-tools.md) |
 | Know how the places of the game are drawn | [Places](docs/places.md) |

@@ -47,23 +47,25 @@ How they are checked: each format with real files, against values from an indepe
 <a id="animation"></a>
 ## Animation
 
-One text file describes how a character moves:
+One text file describes how a character moves. [Movement](motion.md) lists what it can say, and a [tutorial](motion-tutorial.md) begins with a model:
 
 | Part | Does |
 |---|---|
 | States | Play an action, or mix several by speed and direction |
 | Transitions | From where to where, when they are allowed, how long they take |
-| Layers | Upper body, face and additions play apart from the legs |
-| Events | Sent at a moment of an action: a step, the start and end of damage, an effect, a sound |
+| Layers | Parts of the body, such as the arms, play apart from the rest |
+| [ ] Additions | Movements that are added to others, for the face and for breath |
+| [ ] Events | Sent at a moment of an action: a step, the start and end of damage, an effect, a sound |
 | Movement | Driven by the action, or by code with the action keeping up |
-| Corrections | Feet on the ground, hands on the weapon, the head toward a target |
-| Physics | A blow pushes some bones, a fallen body goes limp and gets up again |
+| Feet | Stay on the ground where they come down |
+| [ ] Other corrections | Hands on the weapon, the head toward a target |
+| Physics | A blow makes a body stagger, slide or fly, and a fallen body gets up again |
 
 **Any action can follow any other smoothly.** A new action starts at once, and what is left of the old one, the difference in pose and in speed, fades within a short time. Neither jumps, and nobody has to make a transition for every pair of actions. A special one can still be added where it is wanted.
 
 **Code states intentions, never frames.** It sends "attack left" or "jump", or changes a parameter such as speed, and the graph decides how to get there. Code can always ask which state a character is in, how far along it is, and whether the next move can follow. Input that comes early is kept for a moment and is not lost.
 
-Every direction of attack of every character and weapon can be given another action, and be reset at any time.
+- [ ] Every direction of attack of every character and weapon can be given another action, and be reset at any time
 
 <a id="skeleton"></a>
 ## Changing a skeleton while it runs
@@ -72,14 +74,15 @@ The skeleton in a model file is only how a character starts. Each one can be cha
 
 | What can change | For example |
 |---|---|
-| What moves a bone | The action, physics, code, or a mix of them. A wounded arm hangs down while the rest goes on |
-| Shown or hidden | The skin of a hidden bone is not drawn and can no longer be hit |
-| Parents | Bones can be added, removed and moved to another parent: a tentacle grows, a weapon goes from the hand to the back |
-| Constraints | Added, removed, and changed in strength and range at any time: fixed, hinge, ball joint with limits, spring, IK, look at, follow |
+| What moves the whole body | The movement or physics, from one step to the next |
+| [ ] What moves a bone | The action, physics, code, or a mix of them. A wounded arm hangs down while the rest goes on |
+| [ ] Shown or hidden | The skin of a hidden bone is not drawn and can no longer be hit |
+| [ ] Parents | Bones can be added, removed and moved to another parent: a tentacle grows, a weapon goes from the hand to the back |
+| [ ] Constraints | Added, removed, and changed in strength and range at any time: fixed, hinge, ball joint with limits, spring, IK, look at, follow |
 
 A constraint can connect two characters, or a character and an object. Holding an enemy, riding on somebody and being tied to a rope are all the same thing. It can also break under too much force and send an event.
 
-**Severed limbs** are made of these. The cut goes through a bone, the body hides that part, and the part becomes an object of its own with the pose and speed it had. A material closes the cut. The other actions go on, and the animation graph knows what is missing and can use other actions.
+- [ ] **Severed limbs** are made of these. The cut goes through a bone, the body hides that part, and the part becomes an object of its own with the pose and speed it had. A material closes the cut. The other actions go on, and the animation graph knows what is missing and can use other actions.
 
 ### A step of your own anywhere
 
@@ -89,12 +92,12 @@ A character is computed in a fixed order:
 input → intention → animation graph → layers → constraints and corrections → body physics → skinning → drawing
 ```
 
-An author can add a step between any two of them that reads and changes the pose of every bone, or replace one. The engine's own IK and body physics are connected in the same way and have no private entrance, so whatever they can do, a plugin can do too.
+- [ ] An author can add a step between any two of them that reads and changes the pose of every bone, or replace one. The engine's own IK and body physics are connected in the same way and have no private entrance, so whatever they can do, a plugin can do too.
 
 <a id="body"></a>
 ## Body physics
 
-Hair, skirts, capes and pendants swing with the body. Rigid bodies and joints in a model file are used as they are. For other models, the animation file names the chains of bones that swing, with their softness, drag and greatest angle. They touch the body and do not pass through it.
+- [ ] Hair, skirts, capes and pendants swing with the body. Rigid bodies and joints in a model file are used as they are. For other models, the animation file names the chains of bones that swing, with their softness, drag and greatest angle. They touch the body and do not pass through it.
 
 It is computed in fixed steps, so it looks the same at any frame rate. Farther from the camera something cheaper takes over, and beyond that only the action plays.
 
@@ -106,12 +109,12 @@ PMX and VMD files go into a module as they are. Nothing has to be converted, and
 | What | Support |
 |---|---|
 | Skeleton | Every bone, in the order of deformation that the file gives, with IK, bones that follow the rotation of others, and fixed axes |
-| Expressions | Morphs of vertices, bones, materials, texture coordinates and groups, on the graphics card and together with actions |
-| Physics | The rigid bodies and joints in the file |
-| Materials | Toon shading, sphere maps and outlines |
+| [ ] Expressions | Morphs of vertices, bones, materials, texture coordinates and groups, on the graphics card and together with actions |
+| [ ] Physics | The rigid bodies and joints in the file |
+| [ ] Materials | Toon shading, sphere maps and outlines |
 | Motions | Curves of bones and expressions, IK switches, camera |
 
-An MMD model can also be a character in the game. The engine recognizes head, hands and feet by their standard names, so it can hold a weapon, wear a helmet, be hit, and play the actions of the original. In turn, a dance from a VMD file can be used on other human models. Where the guess is wrong, the animation file corrects it.
+- [ ] An MMD model can also be a character in the game. The engine recognizes head, hands and feet by their standard names, so it can hold a weapon, wear a helmet, be hit, and play the actions of the original. In turn, a dance from a VMD file can be used on other human models. Where the guess is wrong, the animation file corrects it.
 
 Many MMD models may not be passed on or changed. The preview program shows what their authors say. Read it before you publish a module.
 
