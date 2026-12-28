@@ -1,10 +1,11 @@
 -- A man of six blocks who walks and jumps: W A S D, space and the mouse.
 
+local coats = { blue = { 0.20, 0.45, 0.70 }, red = { 0.70, 0.16, 0.12 }, green = { 0.18, 0.50, 0.22 } }
 local sin, cos, sqrt, max, min = math.sin, math.cos, math.sqrt, math.max, math.min
 
 -- name, where the bone starts, the two corners of the block, colour
 local blocks = {
-	{ "body", { 0, 0, 1.15 }, { -0.25, -0.13, 0.80 }, { 0.25, 0.13, 1.45 }, { 0.20, 0.45, 0.70 } },
+	{ "body", { 0, 0, 1.15 }, { -0.25, -0.13, 0.80 }, { 0.25, 0.13, 1.45 }, coats[plugin.settings.coat] },
 	{ "head", { 0, 0, 1.45 }, { -0.16, -0.16, 1.48 }, { 0.16, 0.16, 1.80 }, { 0.90, 0.72, 0.58 } },
 	{ "right arm", { 0.33, 0, 1.40 }, { 0.26, -0.08, 0.80 }, { 0.41, 0.08, 1.45 }, { 0.90, 0.72, 0.58 } },
 	{ "left arm", { -0.33, 0, 1.40 }, { -0.41, -0.08, 0.80 }, { -0.26, 0.08, 1.45 }, { 0.90, 0.72, 0.58 } },
@@ -76,3 +77,12 @@ plugin.on_step(function(step)
 	end
 	body:pose(values, step.number == 1)
 end)
+
+-- Another coat is another model.
+function plugin.on_setting(key, value)
+	if key ~= "coat" then return end
+	model.parts[1].corners = block(blocks[1][3], blocks[1][4], coats[value])
+	body:remove()
+	body = plugin.body(model)
+	if values[1] then body:pose(values, true) end
+end
