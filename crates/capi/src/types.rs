@@ -179,7 +179,7 @@ pub const WSE3_ALPHA_OPAQUE: u32 = 0;
 pub const WSE3_ALPHA_MASK: u32 = 1;
 /// Covers what is behind it by its alpha.
 pub const WSE3_ALPHA_BLEND: u32 = 2;
-/// Adds its colour, scaled by alpha, to what is behind it.
+/// Adds its colour, scaled by alpha, to what is behind it. Mirrors nothing.
 pub const WSE3_ALPHA_ADD: u32 = 3;
 /// Multiplies what is behind it with its colour, as far as alpha says. Takes no light.
 pub const WSE3_ALPHA_MULTIPLY: u32 = 4;

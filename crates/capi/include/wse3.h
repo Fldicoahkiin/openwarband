@@ -101,7 +101,7 @@ typedef const struct wse3_api *(WSE3_CALL *wse3_get_api_function)(uint32_t versi
 // Covers what is behind it by its alpha.
 #define WSE3_ALPHA_BLEND 2
 
-// Adds its colour, scaled by alpha, to what is behind it.
+// Adds its colour, scaled by alpha, to what is behind it. Mirrors nothing.
 #define WSE3_ALPHA_ADD 3
 
 // Multiplies what is behind it with its colour, as far as alpha says. Takes no light.
