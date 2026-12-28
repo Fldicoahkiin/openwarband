@@ -43,6 +43,11 @@ impl Fade {
         self.since += seconds;
     }
 
+    /// How many seconds it takes in all.
+    pub fn lasts(&self) -> f32 {
+        self.over
+    }
+
     pub fn is_over(&self) -> bool {
         self.since >= self.over
     }

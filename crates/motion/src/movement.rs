@@ -3,6 +3,7 @@
 use crate::{
     Error, Figure, Result, Rigid,
     figure::{apart, unit, within},
+    leftover::Fade,
     rigid::yaw_of,
 };
 use glam::{Quat, Vec3};
@@ -104,6 +105,86 @@ pub struct Stand {
     pub until: f32,
     /// Where the ball of the foot is when it comes down, seen from where the movement has got to.
     pub ball: Vec3,
+    /// Seconds that the foot has been in the air before that, and how it got there.
+    pub(crate) air: f32,
+    pub(crate) comes: Curve,
+}
+
+/// How many pieces the way of a foot through the air has.
+pub(crate) const PIECES: usize = 12;
+
+/// What a foot has gone of its way, or how high it is on it, after each piece of the time. In between it
+/// goes on smoothly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Curve(pub [f32; PIECES + 1]);
+
+impl Default for Curve {
+    /// From rest to rest.
+    fn default() -> Self {
+        let mut out = [0.0; PIECES + 1];
+        for (n, gone) in out.iter_mut().enumerate() {
+            let s = n as f32 / PIECES as f32;
+            *gone = s * s * s * (10.0 - 15.0 * s + 6.0 * s * s);
+        }
+        Self(out)
+    }
+}
+
+impl Curve {
+    pub const ZERO: Self = Self([0.0; PIECES + 1]);
+
+    /// After a share of the time.
+    pub fn at(&self, share: f32) -> f32 {
+        let place = share.clamp(0.0, 1.0) * PIECES as f32;
+        let first = (place as usize).min(PIECES - 1);
+        let t = place - first as f32;
+        let of = |n: usize| self.0[n.min(PIECES)];
+        let (b, c) = (of(first), of(first + 1));
+        // How fast it goes at both ends of the piece.
+        let into = if first == 0 { 0.0 } else { (c - of(first - 1)) * 0.5 };
+        let out = if first + 1 == PIECES { 0.0 } else { (of(first + 2) - b) * 0.5 };
+        let (t2, t3) = (t * t, t * t * t);
+        b * (2.0 * t3 - 3.0 * t2 + 1.0)
+            + into * (t3 - 2.0 * t2 + t)
+            + c * (3.0 * t2 - 2.0 * t3)
+            + out * (t3 - t2)
+    }
+
+    /// At an even pace.
+    pub fn even() -> Self {
+        Self(std::array::from_fn(|n| n as f32 / PIECES as f32))
+    }
+
+    /// The same for a foot that goes from beside the start to the end, and is nearer to the way after
+    /// each piece of the time.
+    pub fn beside(&self, start: Vec3, end: Vec3, off: Fade) -> Self {
+        let from = start + off.value();
+        let way = Vec3::new(end.x - from.x, end.y - from.y, 0.0);
+        if way.length() < 0.02 {
+            return Self::default();
+        }
+        let mut out = [0.0; PIECES + 1];
+        for n in 1..PIECES {
+            let mut off = off;
+            off.pass(off.lasts() * n as f32 / PIECES as f32);
+            let at = start + (end - start) * self.0[n] + off.value();
+            out[n] = ((at - from).dot(way) / way.length_squared()).clamp(out[n - 1], 1.0);
+        }
+        out[PIECES] = 1.0;
+        Self(out)
+    }
+
+    /// What is left of the way after a share of the time, as a way of its own.
+    pub fn after(&self, share: f32) -> Self {
+        let share = share.clamp(0.0, 0.95);
+        let gone = self.at(share);
+        let mut out = [1.0; PIECES + 1];
+        for (n, of) in out.iter_mut().enumerate().take(PIECES) {
+            let then = self.at(share + (1.0 - share) * n as f32 / PIECES as f32);
+            *of = (then - gone) / (1.0 - gone).max(1e-3);
+        }
+        Self(out)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -248,8 +329,20 @@ impl Movement {
         };
         let stands = feet.into_iter().enumerate().map(|(leg, times)| {
             let times = tidy(times, length, out.loops);
-            let stand = |[from, until]: [f32; 2]| Stand { from, until, ball: seen.ball(leg, from) };
-            times.into_iter().map(stand).collect()
+            let stand = |(n, &[from, until]): (usize, &[f32; 2])| {
+                let last = match n {
+                    0 if out.loops => times[times.len() - 1][1] - length,
+                    0 => 0.0,
+                    _ => times[n - 1][1],
+                };
+                let air = (from - last).max(0.0);
+                let place = |share: f32| {
+                    let time = from - air * (1.0 - share);
+                    out.way(figure, time).point(seen.ball(leg, out.moment(time)))
+                };
+                Stand { from, until, ball: seen.ball(leg, from), air, comes: comes(place) }
+            };
+            times.iter().enumerate().map(stand).collect()
         });
         out.stands = stands.collect();
         if let [Some(first), Some(second), ..] =
@@ -428,6 +521,22 @@ impl Movement {
             Some((first.from + self.length - time, *first))
         })
     }
+}
+
+/// How the way of a foot goes on, whose place after each share of the time is known.
+fn comes(place: impl Fn(f32) -> Vec3) -> Curve {
+    let (from, to) = (place(0.0), place(1.0));
+    let way = Vec3::new(to.x - from.x, to.y - from.y, 0.0);
+    if !(way.length() > 0.02 && way.is_finite()) {
+        return Curve::default();
+    }
+    let mut out = Curve([0.0; PIECES + 1]);
+    for n in 1..PIECES {
+        let gone = (place(n as f32 / PIECES as f32) - from).dot(way) / way.length_squared();
+        out.0[n] = if gone.is_finite() { gone.clamp(out.0[n - 1], 1.0) } else { out.0[n - 1] };
+    }
+    out.0[PIECES] = 1.0;
+    out
 }
 
 /// Where the bones above another are.

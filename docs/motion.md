@@ -155,7 +155,6 @@ The engine finds bones by their names. Feet are bones with `foot` or `ankle` in 
 
 For physics, a figure is made of up to 64 solid parts, fitted into its mesh: trunk, head, arms, legs, and whatever sticks out far, such as a weapon. Joints bend as far as the movements show, and a little more. Skeletons with other proportions, with one leg, or with a bone shrunk to nothing work the same way. A model that is more than a kilometre high, or a movement that ends before it starts, is refused with a reason.
 
-- [ ] Feet on slopes and stairs. They look for the ground, and have been tested on level ground so far
 - [ ] Rigid bodies and joints from PMX files
 
 <a id="blows"></a>
@@ -219,7 +218,7 @@ cargo run --release -p wse3-motion --example act -- check examples/figure/man.lu
 cargo run --release -p wse3-motion --example act -- film examples/figure/man.lua crowd.png
 ```
 
-`look` lists the bones that were found and all movements. `check` says what is wrong with a graph. `film` writes pictures: of a crowd that walks up to one man, or of what `--do "0.5 speed 1.4, 3 attack, 5 struck back 3"` says. If the name ends with `.png`, all pictures go into one file, and otherwise into a folder. `--direct3d` draws with Direct3D 11.
+`look` lists the bones that were found and all movements. `check` says what is wrong with a graph. `film` writes pictures: of a crowd that walks up to one man, or of what `--do "0.5 speed 1.4, 3 attack, 5 struck back 3"` says. If the name ends with `.png`, all pictures go into one file, and otherwise into a folder. `--stairs` lets him climb ten stairs and go down a slope. `--direct3d` draws with Direct3D 11.
 
 <a id="how"></a>
 ## How it works
@@ -229,7 +228,11 @@ Every step of a sixtieth of a second:
 1. The rules decide whether another state begins, for the whole body and for each layer
 2. The movements of the state give every bone. If another state has begun, the difference between where each bone is and where the new movement has it, in place and in speed, is kept
 3. What is left of these differences is added. Each goes to nothing along a curve of fifth degree that starts with exactly this difference and this speed, and ends without speed and without acceleration
-4. Feet that stand stay where they came down. If the movement wants one somewhere else, it takes a step. Hips come down and heels come up as far as legs need it
+4. Feet that stand stay where they came down. If the movement wants one somewhere else, it takes a step. Hips come down and heels come up as far as legs need it. On slopes and stairs:
+   - The hips follow the ground as if it were smoothed over a metre, so stairs are a slope for them
+   - A foot comes down where the whole sole has room, up to 18 cm beside the place that the movement has for it, and leans with a slope
+   - On its way it is lifted over every edge. Down stairs, the ball of the foot comes first
+   - Whoever walks over an edge falls, and walks on where he lands
 5. Loose bodies fly, in 4 to 14 smaller steps depending on how fast they are. When one gets up, its pose is the start of the next movement
 
 Only one state is played at a time, so joining costs the same however quickly states follow each other.
@@ -257,7 +260,8 @@ Only one state is played at a time, so joining costs the same however quickly st
 | Any movement after any other | The man of blocks: 15 movements, all pairs at 5 moments, 1,125 changes | In one step, joints leave their course by 2.3 cm on average at most, beyond what the file does itself. The limit is 3.3 cm |
 | The same, broken on purpose | The new movement starts at rest, or feet are not held | Both are found |
 | Feet that stand | The same changes | They move 0.7 mm in a step at most |
-| Thrown at a wall, into a corner, up stairs and off a roof 45 m high | 1000 times each, compared with the places as boxes | Nobody passes through anything, and nobody sinks deeper than 1.0 cm. All lie still 2.8 s after they touch the ground. On the stairs 3 end up on their staff, up to 9 cm above the step |
+| Slopes of 10°, 20° and 30°, stairs of 10, 18 and 25 cm | Standing, walking and running over them, askew and along them, compared with the same steps on level ground | Soles that stand are no more than 1.9 cm deeper in the ground, and a passing foot brushes an edge by up to 3.5 cm. From one step to the next, the hips of a walking man change their pace up or down by 0.4 cm at most, and those of a running one by 1.2 cm. On stairs of 25 cm, 42° steep, a passing foot goes 5 cm into an edge and 12 cm when he runs, and the hips change by up to 1.0 and 1.7 cm |
+| Thrown at a wall, into a corner, up stairs and off a roof 45 m high | 1000 times each, compared with the places as boxes | Nobody passes through anything, and nobody sinks deeper than 1.0 cm. All lie still 2.8 s after they touch the ground. On the stairs 2 end up on their staff, up to 9 cm above the step |
 | Pushes | 200, from standing, walking, running, striking and staggering | They end where the blow says, to a tenth of a millimetre |
 | A stop | Compared with somebody who was not stopped | The same afterwards, to the last bit |
 | Saving the file while somebody walks | Another movement for the same state, a new state, a mistake, no text at all | Noticed after a fifth of a second at most. Joints stay within the limit above, and the walk goes on |
@@ -272,9 +276,10 @@ WSE3_MODELS=... WSE3_PYTHON=... cargo test --release -p wse3-motion -- --include
 
 `WSE3_MODELS` names a folder with GLB and FBX files that have movements, and `WSE3_PYTHON` a Python with numpy. `WSE3_FIGURES` may name a folder with more GLB files whose bones are called as in the example; all pairs of their movements are judged too.
 
-The same steps give the same bits in one build on one machine. The 32-bit build passes the same tests, but its results differ in the last digits.
+In one build on one machine, the same steps give the same bits.
 
-- [ ] The same results on every system
+- [ ] The same bits in the 32-bit and the 64-bit build. Both pass the same tests, and their results differ in the last digits
+- [ ] The same bits on Windows, Linux and macOS
 - [ ] How long a step takes with 500 people
 
 <a id="libraries"></a>

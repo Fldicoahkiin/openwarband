@@ -50,14 +50,15 @@ pub struct Story {
 }
 
 impl Story {
-    fn new(plot: Plot, wall: f32, lasts: f32) -> Self {
+    /// `solid` stands on the ground, each piece with its colour.
+    fn new(plot: Plot, solid: Vec<(Vec<Vec3>, [f32; 3])>, lasts: f32) -> Self {
         let ground = block(Vec3::new(-30.0, -30.0, -0.5), Vec3::new(30.0, 30.0, 0.0));
-        let wall = block(Vec3::new(-7.0, wall, 0.0), Vec3::new(7.0, wall + 0.4, 2.6));
         let mut world = World::new();
-        for corners in [&ground, &wall] {
-            world.add_solid(corners).expect("a box has triangles");
+        let mut still = vec![(ground, [0.33, 0.33, 0.31])];
+        still.extend(solid);
+        for (corners, _) in &still {
+            world.add_solid(corners).expect("it has triangles");
         }
-        let mut still = vec![(ground, [0.33, 0.33, 0.31]), (wall, [0.42, 0.38, 0.33])];
         // Lines across the way, one metre apart, show whether feet slide.
         for n in -4..12 {
             let y = n as f32;
@@ -68,7 +69,13 @@ impl Story {
     }
 
     /// One man to whom happens what a text says: `0.5 speed 1.4, 3 attack, 5 struck back 0.8`.
-    pub fn told(figure: &Arc<Figure>, graph: &Arc<Graph>, script: &str) -> Result<Self> {
+    /// With `stairs`, he comes to ten of them, a landing and a slope down.
+    pub fn told(
+        figure: &Arc<Figure>,
+        graph: &Arc<Graph>,
+        script: &str,
+        stairs: bool,
+    ) -> Result<Self> {
         let mut entries = vec![];
         for part in script.split(',').map(str::trim).filter(|part| !part.is_empty()) {
             let wrong = || say!("cannot read `{part}` in --do", "--do 里的 `{part}` 读不懂");
@@ -94,7 +101,8 @@ impl Story {
             entries.push(Entry { at, what });
         }
         let last = entries.iter().map(|entry| entry.at).fold(0.0, f32::max);
-        let mut story = Self::new(Plot::Script(entries), 9.5, last + 5.0);
+        let solid = if stairs { self::stairs() } else { wall(9.5) };
+        let mut story = Self::new(Plot::Script(entries), solid, last + 5.0);
         let person = Person::new(figure.clone(), graph.clone(), Vec3::ZERO, 0.0);
         story.people.push(story.world.add(person));
         Ok(story)
@@ -102,7 +110,7 @@ impl Story {
 
     pub fn crowd(figure: &Arc<Figure>, graph: &Arc<Graph>, count: usize) -> Self {
         let plot = Plot::Crowd { strikes: 0, last: 0.0, struck: vec![] };
-        let mut story = Self::new(plot, 8.0, 14.0);
+        let mut story = Self::new(plot, wall(8.0), 14.0);
         let mut add = |at: Vec3, yaw: f32| {
             let person = Person::new(figure.clone(), graph.clone(), at, yaw);
             story.people.push(story.world.add(person));
@@ -151,9 +159,38 @@ impl Story {
         self.time += STEP;
         if let Some(person) = self.world.person(self.people[0]) {
             let hips = person.bones()[person.figure.hips].at;
-            self.look += (Vec3::new(hips.x * 0.6, hips.y, 0.85) - self.look) * 0.12;
+            let up = person.root.at.z + 0.85;
+            self.look += (Vec3::new(hips.x * 0.6, hips.y, up) - self.look) * 0.12;
         }
     }
+}
+
+fn wall(at: f32) -> Vec<(Vec<Vec3>, [f32; 3])> {
+    let (low, high) = (Vec3::new(-7.0, at, 0.0), Vec3::new(7.0, at + 0.4, 2.6));
+    vec![(block(low, high), [0.42, 0.38, 0.33])]
+}
+
+fn stairs() -> Vec<(Vec<Vec3>, [f32; 3])> {
+    const STAIRS: usize = 10;
+    let (rise, run, from, wide) = (0.18, 0.30, 1.5, 1.6);
+    let top = from + run * STAIRS as f32 + 1.5;
+    let mut out: Vec<_> = (0..STAIRS)
+        .map(|n| {
+            let (at, up) = (from + run * n as f32, rise * n as f32);
+            let ends = [Vec3::new(-wide, at, up), Vec3::new(wide, top, up + rise)];
+            (
+                block(ends[0], ends[1]),
+                if n % 2 == 0 { [0.44, 0.41, 0.36] } else { [0.38, 0.35, 0.31] },
+            )
+        })
+        .collect();
+    // Twenty degrees down to the ground.
+    let (high, end) = (rise * STAIRS as f32, top + rise * STAIRS as f32 / 20f32.to_radians().tan());
+    let [a, b, c, d] = [(-wide, top, high), (wide, top, high), (wide, end, 0.0), (-wide, end, 0.0)]
+        .map(|(x, y, z)| Vec3::new(x, y, z));
+    let (left, right) = (Vec3::new(-wide, top, 0.0), Vec3::new(wide, top, 0.0));
+    out.push((vec![a, b, c, a, c, d, a, d, left, b, right, c], [0.40, 0.42, 0.36]));
+    out
 }
 
 /// Everybody but the first walks up to him in rows of three, whoever is closest in the first one, and

@@ -3,12 +3,14 @@
 use crate::{
     Figure, Ground, Leftover, Rigid, Trunk,
     feet::{Feet, Walk, Wish},
+    footing::{Around, Footing, smooth},
     graph::{Fact, Facts, Graph, Rule, Take},
     leftover::{Fade, PLACE, SPEED},
+    movement::Curve,
     playing::{Part, Playing, Told, pose, way},
     rigid::{between, spin_of, wrap},
 };
-use glam::{Quat, Vec3};
+use glam::{Quat, Vec3, Vec3Swizzles};
 use std::sync::Arc;
 
 /// Seconds between two steps.
@@ -26,6 +28,12 @@ const BRAKE: f32 = 18.0;
 /// Radians that a figure turns in a second to face where it should, and how fast that may change.
 const TURNS: f32 = 9.0;
 const TURN_HASTE: f32 = 40.0;
+/// Metres a second from which on the height goes with the slope and not with the feet, for a figure of
+/// 1.8 m, and how closely the root follows it.
+const GOES: f32 = 0.7;
+const FOLLOWS: f32 = 16.0;
+const GRAVITY: f32 = 9.81;
+const FASTEST_FALL: f32 = 25.0;
 /// Metres per second and second at which `speed` changes when the graph does not say.
 const HASTE: f32 = 9.0;
 /// How high the hips are, as a share of the length of the legs, when feet take hold of the ground and
@@ -126,6 +134,9 @@ pub struct Person {
     /// One step ago and two steps ago.
     pub(crate) before: [Shown; 2],
     feet: Feet,
+    /// The ground around, and metres a second at which the root goes up.
+    around: Around,
+    rises: f32,
     /// How deep a body that lies is in the ground, and how much of that is left from before.
     lies: bool,
     deep: f32,
@@ -223,6 +234,8 @@ impl Person {
             world: vec![],
             before: Default::default(),
             feet: Feet::default(),
+            around: Around::default(),
+            rises: 0.0,
             lies: false,
             deep: 0.0,
             sunk: Fade::default(),
@@ -582,7 +595,10 @@ impl Person {
         let start = if joins { self.poses() } else { std::mem::take(&mut self.target) };
         // Both the body and the movement have to be up, not only one of them on its way.
         let stands = self.graph.states[self.base.state].ground && !self.figure.legs.is_empty();
+        let was = self.root.at;
+        let footing = self.around.look(ground, was, self.figure.height);
         let on_ground = stands
+            && footing.is_some()
             && self.is_upright(&self.before[0].local)
             && self.is_upright(&start)
             && (!self.feet.is_free() || self.legs_are_open());
@@ -618,15 +634,36 @@ impl Person {
         let settled = self.local.clone();
         if on_ground {
             self.lies = false;
-            self.stand(ground, speed, cut.as_deref(), was_loose);
-        } else {
-            let height = self.figure.height;
-            if let Some(floor) = ground.under(self.root.at, height * 0.5, height * 4.0) {
-                self.root.at.z += (floor.height - self.root.at.z) * 0.2;
-            }
-            self.lie(ground, joined);
+        }
+        let footing = footing.map(|footing| {
+            let height = footing.height + footing.slope.dot((self.root.at - was).xy());
+            Footing { height, ..footing }
+        });
+        self.keep_height(footing, speed, on_ground);
+        match footing.filter(|_| on_ground) {
+            Some(footing) => self.stand(ground, footing, speed, cut.as_deref(), was_loose),
+            None => self.lie(ground, joined),
         }
         self.remember(settled);
+    }
+
+    /// Takes the root up and down with the ground. Where there is none, someone falls.
+    fn keep_height(&mut self, footing: Option<Footing>, speed: Vec3, on_ground: bool) {
+        let Some(footing) = footing else {
+            self.rises = (self.rises - GRAVITY * STEP).max(-FASTEST_FALL);
+            self.root.at.z += self.rises * STEP;
+            return;
+        };
+        let size = self.figure.height / 1.8;
+        // On the way, the hips do not go up and down with every stair. Someone who stands is as high as
+        // his feet.
+        let goes = smooth(speed.xy().length() / (GOES * size));
+        let feet = self.feet.height().filter(|_| on_ground).unwrap_or(footing.height);
+        let goal = feet + (footing.height - feet) * goes;
+        let climbs = footing.slope.dot(speed.xy()) * goes;
+        let pull = FOLLOWS * FOLLOWS * (goal - self.root.at.z);
+        self.rises += (pull + 2.0 * FOLLOWS * (climbs - self.rises)) * STEP;
+        self.root.at.z += self.rises * STEP;
     }
 
     /// Lets a walk begin with the step that the feet are nearest to.
@@ -727,7 +764,7 @@ impl Person {
         }
     }
 
-    /// Goes on by a step, and says how fast the root goes over the ground.
+    /// Curve on by a step, and says how fast the root goes over the ground.
     fn advance(
         &mut self,
         begun: &Begun,
@@ -818,8 +855,10 @@ impl Person {
         let at = |share: f32| self.root.at + Vec3::Z * (height * share);
         let trunk = Trunk { low: at(0.37), high: at(0.8), radius: height * 0.17 };
         for _ in 0..3 {
-            let fast = speed.length();
-            let Some(way) = speed.try_normalize().filter(|_| fast > 0.01) else { break };
+            // It goes up and down with the ground.
+            let goes = speed + Vec3::Z * self.around.slope().dot(speed.xy());
+            let fast = goes.length();
+            let Some(way) = goes.try_normalize().filter(|_| fast > 0.01) else { break };
             let look = fast * fast / (2.0 * BRAKE) + fast * STEP;
             let Some(obstacle) = ground.ahead(trunk, way, look) else { break };
             let normal = Vec3::new(obstacle.normal.x, obstacle.normal.y, 0.0);
@@ -1014,9 +1053,6 @@ impl Person {
     fn lie(&mut self, ground: &dyn Ground, changes: Option<f32>) {
         let figure = self.figure.clone();
         let height = figure.height;
-        if let Some(floor) = ground.under(self.root.at, height * 0.5, height * 4.0) {
-            self.root.at.z += (floor.height - self.root.at.z) * 0.2;
-        }
         figure.solve(self.root, &self.local, &mut self.world);
         let mut own = vec![];
         figure.solve(Rigid::IDENTITY, &self.target, &mut own);
@@ -1047,13 +1083,21 @@ impl Person {
     }
 
     /// Puts the feet on the ground.
-    fn stand(&mut self, ground: &dyn Ground, speed: Vec3, cut: Option<&[Rigid]>, was_loose: bool) {
+    fn stand(
+        &mut self,
+        ground: &dyn Ground,
+        footing: Footing,
+        speed: Vec3,
+        cut: Option<&[Rigid]>,
+        was_loose: bool,
+    ) {
         let figure = self.figure.clone();
         let goals = self.balls(&self.target);
         let wishes = self.wishes();
-        let mut walk = Walk {
+        let walk = Walk {
             figure: &figure,
             ground,
+            footing,
             root: self.root,
             speed,
             goals: &goals,
@@ -1066,10 +1110,6 @@ impl Person {
             let balls: Vec<Vec3> = figure.legs.iter().map(|leg| ball(0, leg)).collect();
             let speeds = figure.legs.iter().map(|leg| (ball(0, leg) - ball(1, leg)) / STEP);
             self.feet.hold(&walk, &balls, &speeds.collect::<Vec<_>>());
-        }
-        if let Some(height) = self.feet.height() {
-            self.root.at.z = height;
-            walk.root = self.root;
         }
         self.feet.plan(&walk);
         figure.solve(self.root, &self.local, &mut self.world);
@@ -1090,6 +1130,7 @@ impl Person {
         let of = |leg: usize| {
             let (mut down, mut stays, mut lands) = (0.0, 0.0, 0.0);
             let (mut ball, mut weight) = (Vec3::ZERO, 0.0);
+            let mut goes = Curve::ZERO;
             for part in &parts {
                 let movement = &figure.movements[part.movement];
                 if let Some(stand) = movement.stand(leg, part.time) {
@@ -1099,14 +1140,18 @@ impl Person {
                     lands += part.weight * left / pace;
                     ball += part.weight * self.stretch(stand.ball);
                     weight += part.weight;
+                    let gone = if stand.air > 0.0 { 1.0 - left / stand.air } else { 0.0 };
+                    let own = stand.comes.after(gone);
+                    goes.0.iter_mut().zip(own.0).for_each(|(goes, own)| *goes += part.weight * own);
                 }
             }
             if down >= 0.5 {
-                Wish { down: true, next: stays, landing: None }
+                Wish { down: true, next: stays, landing: None, goes: Curve::default() }
             } else if weight > 0.0 {
-                Wish { down: false, next: lands / weight, landing: Some(ball / weight) }
+                goes.0.iter_mut().for_each(|goes| *goes /= weight);
+                Wish { down: false, next: lands / weight, landing: Some(ball / weight), goes }
             } else {
-                Wish { down: false, next: 0.3, landing: None }
+                Wish { down: false, next: 0.3, landing: None, goes: Curve::default() }
             }
         };
         (0..figure.legs.len()).map(of).collect()
@@ -1120,6 +1165,7 @@ impl Person {
         self.at_rest = if still { self.at_rest + STEP } else { 0.0 };
         let hips = self.world[self.figure.hips].at;
         self.root.at = Vec3::new(hips.x, hips.y, floor.unwrap_or(self.root.at.z));
+        self.rises = 0.0;
         self.figure.locals(self.root, &self.world, &mut self.local);
         self.remember(self.local.clone());
     }

@@ -7,6 +7,7 @@
 mod feet;
 mod figure;
 mod file;
+mod footing;
 mod graph;
 mod leftover;
 mod movement;

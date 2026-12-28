@@ -357,7 +357,7 @@ fn volume(part: &Part) -> f32 {
 }
 
 /// Where the vertices are that each bone carries, in the pose of the file.
-fn points(figure: &Figure) -> Vec<Vec<Vec3>> {
+pub(crate) fn points(figure: &Figure) -> Vec<Vec<Vec3>> {
     let model = &figure.model;
     let mut out = vec![vec![]; figure.bones.len()];
     for placement in &model.placements {

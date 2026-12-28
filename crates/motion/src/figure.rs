@@ -46,6 +46,16 @@ pub struct Leg {
     pub left: bool,
 }
 
+/// How far the sole of a foot reaches from the ball, in metres: behind it, ahead of it and to each side.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Sole {
+    pub back: f32,
+    pub front: f32,
+    pub side: f32,
+    /// How high the ball is above the ground at rest.
+    pub high: f32,
+}
+
 /// What many people may share: a model with everything that is worked out from it once.
 #[derive(Debug)]
 pub struct Figure {
@@ -80,6 +90,7 @@ pub struct Figure {
     /// Whether the hips hang on a bone. Such bones only carry the figure as a whole.
     pub(crate) carries: Vec<bool>,
     physique: OnceLock<Physique>,
+    soles: OnceLock<Vec<Sole>>,
     by_name: HashMap<String, usize>,
     movement_by_name: HashMap<String, usize>,
 }
@@ -242,6 +253,7 @@ impl Figure {
             height,
             carries,
             physique: OnceLock::new(),
+            soles: OnceLock::new(),
             by_name,
             movement_by_name: HashMap::new(),
         };
@@ -258,6 +270,41 @@ impl Figure {
     /// What it is made of when physics moves it. Worked out when it is first needed.
     pub fn physique(&self) -> &Physique {
         self.physique.get_or_init(|| Physique::new(self))
+    }
+
+    /// The sole of each leg's foot, from the mesh. Worked out when it is first needed.
+    pub(crate) fn soles(&self) -> &[Sole] {
+        self.soles.get_or_init(|| {
+            let points = crate::physique::points(self);
+            self.legs
+                .iter()
+                .zip(&self.ahead)
+                .map(|(leg, ahead)| self.sole(leg, ahead[0], &points))
+                .collect()
+        })
+    }
+
+    fn sole(&self, leg: &Leg, ahead: Vec3, points: &[Vec<Vec3>]) -> Sole {
+        let (ankle, ball) = (self.stands[leg.foot], self.stands[leg.ball].at);
+        let ahead = ankle.turn * ahead;
+        let aside = Vec3::new(ahead.y, -ahead.x, 0.0);
+        let long = (ball - ankle.at).dot(ahead);
+        let mut sole = Sole { high: ball.z.clamp(0.0, 0.1 * self.height), ..Sole::default() };
+        let bones = (leg.foot..self.bones.len()).filter(|bone| self.is_below(*bone, leg.foot));
+        for &p in bones.flat_map(|bone| &points[bone]) {
+            if p.z <= ankle.at.z {
+                let off = p - ball;
+                sole.back = sole.back.max(-off.dot(ahead));
+                sole.front = sole.front.max(off.dot(ahead));
+                sole.side = sole.side.max(off.dot(aside).abs());
+            }
+        }
+        // A foot without a mesh is as long as most are, and what hangs on a foot is no sole.
+        let of = |share: f32| share * self.height;
+        sole.back = sole.back.clamp(long + of(0.01), long.max(0.0) + of(0.06));
+        sole.front = sole.front.clamp(of(0.02), of(0.12));
+        sole.side = sole.side.clamp(of(0.015), of(0.05));
+        sole
     }
 
     pub fn bone(&self, name: &str) -> Option<usize> {

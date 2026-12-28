@@ -5,7 +5,7 @@
 //! act check <graph.lua>
 //! act film <graph.lua> <folder, or picture.png> [--do "<second> <what>, …"] [--crowd <how many>]
 //!          [--from <second>] [--to <second>] [--every <steps>] [--columns <pictures>]
-//!          [--size <width>x<height>] [--direct3d]
+//!          [--size <width>x<height>] [--stairs] [--direct3d]
 //! ```
 //!
 //! `--language en` or `--language zh` chooses the language, which is otherwise that of the system.
@@ -35,16 +35,17 @@ struct Options {
     columns: usize,
     size: [u32; 2],
     api: wse3_render::Api,
+    stairs: bool,
 }
 
 fn usage() -> Words {
     say!(
         "act look <model>\nact check <graph.lua>\nact film <graph.lua> <folder, or picture.png> \
          [--do \"0.5 speed 1.4, 3 attack, 5 struck back 0.8\"] [--crowd 6] [--from 0] [--to 10] \
-         [--every 2] [--columns 6] [--size 960x540] [--direct3d]\nall: [--language en|zh]",
+         [--every 2] [--columns 6] [--size 960x540] [--stairs] [--direct3d]\nall: [--language en|zh]",
         "act look <模型>\nact check <动画图.lua>\nact film <动画图.lua> <文件夹，或 图片.png> \
          [--do \"0.5 speed 1.4, 3 attack, 5 struck back 0.8\"] [--crowd 6] [--from 0] [--to 10] \
-         [--every 2] [--columns 6] [--size 960x540] [--direct3d]\n都可以加：[--language en|zh]"
+         [--every 2] [--columns 6] [--size 960x540] [--stairs] [--direct3d]\n都可以加：[--language en|zh]"
     )
 }
 
@@ -94,11 +95,16 @@ fn options(out: &str, words: &[String]) -> Result<Options> {
         columns: 6,
         size: [960, 540],
         api: wse3_render::Api::Vulkan,
+        stairs: false,
     };
     let mut words = words.iter();
     while let Some(word) = words.next() {
         if word == "--direct3d" {
             found.api = wse3_render::Api::Direct3d11;
+            continue;
+        }
+        if word == "--stairs" {
+            found.stairs = true;
             continue;
         }
         let value = words.next().ok_or_else(usage)?;
@@ -199,7 +205,7 @@ fn wide(text: &str, width: usize) -> String {
 fn film(path: &Path, options: &Options) -> Result<()> {
     let (figure, graph) = open(path)?;
     let mut story = match &options.script {
-        Some(script) => Story::told(&figure, &graph, script)?,
+        Some(script) => Story::told(&figure, &graph, script, options.stairs)?,
         None => Story::crowd(&figure, &graph, if options.crowd > 0 { options.crowd } else { 6 }),
     };
     let sheet = options.out.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("png"));
