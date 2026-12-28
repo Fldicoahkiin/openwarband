@@ -1,0 +1,13 @@
+[package]
+name = "wse3-assets"
+description = "Reader for Mount & Blade: Warband game files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+encoding_rs = "0.8"
+glam.workspace = true
+thiserror.workspace = true

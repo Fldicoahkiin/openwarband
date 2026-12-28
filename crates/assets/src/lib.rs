@@ -1,0 +1,59 @@
+//! Reads the files of Mount & Blade: Warband and of its mods.
+//!
+//! Positions and directions stay in the files' own axes: right-handed, Z up, characters facing +Y,
+//! metres. UVs are flipped once so that their origin is the top left of the image.
+
+mod brf;
+mod library;
+mod rig;
+mod tables;
+mod wardrobe;
+
+pub use brf::{Archive, Geometry, Material, Mesh, Vertex, Weights};
+pub use library::{Library, Located};
+pub use rig::{Bone, Clip, Skeleton};
+pub use tables::{Action, Attachment, Item, ItemKind, Sequence, Skin};
+pub use wardrobe::{Outfit, Part};
+
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{path}: {source}")]
+    File { path: PathBuf, source: std::io::Error },
+    #[error("{0}")]
+    Format(String),
+    #[error("{path}: {message}")]
+    InFile { path: PathBuf, message: String },
+    #[error("no {kind} named {name}")]
+    Missing { kind: &'static str, name: String },
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+impl Error {
+    /// Names the file that a format error came from.
+    fn at(self, path: &Path) -> Self {
+        match self {
+            Self::Format(message) => Self::InFile { path: path.to_owned(), message },
+            other => other,
+        }
+    }
+}
+
+fn format<T>(message: impl Into<String>) -> Result<T> {
+    Err(Error::Format(message.into()))
+}
+
+fn read(path: &Path) -> Result<Vec<u8>> {
+    std::fs::read(path).map_err(|source| Error::File { path: path.to_owned(), source })
+}
+
+/// Text files are UTF-8 or, from older tools, Windows-1252.
+fn read_text(path: &Path) -> Result<String> {
+    let bytes = read(path)?;
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
+        Err(e) => encoding_rs::WINDOWS_1252.decode(e.as_bytes()).0.into_owned(),
+    })
+}

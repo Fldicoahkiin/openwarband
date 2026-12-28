@@ -1,0 +1,248 @@
+//! The compiled text tables of a module: actions, items and skins.
+//!
+//! Column meanings and flag values are those of the public module system
+//! (`header_items.py`, `header_skins.py`, `header_animations.py`). The readers are adapted from
+//! OpenBRF Studio (MIT), see THIRD_PARTY.md.
+
+use crate::{Error, Result, format};
+use std::str::{FromStr, SplitWhitespace};
+
+struct Words<'a>(SplitWhitespace<'a>);
+
+impl<'a> Words<'a> {
+    fn new(text: &'a str) -> Self {
+        Self(text.split_whitespace())
+    }
+
+    fn text(&mut self) -> Result<&'a str> {
+        self.0.next().map_or_else(|| format("table ends early"), Ok)
+    }
+
+    fn number<T: FromStr>(&mut self) -> Result<T> {
+        let word = self.text()?;
+        word.parse().or_else(|_| format(format!("{word} is not the expected number")))
+    }
+
+    fn skip(&mut self, count: usize) -> Result<()> {
+        (0..count).try_for_each(|_| self.text().map(drop))
+    }
+
+    fn names(&mut self) -> Result<Vec<String>> {
+        let count: usize = self.number()?;
+        (0..count).map(|_| self.text().map(str::to_owned)).collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Action {
+    pub name: String,
+    pub sequences: Vec<Sequence>,
+}
+
+/// Part of a clip, played over a time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sequence {
+    pub clip: String,
+    pub start: f32,
+    pub end: f32,
+    pub seconds: f32,
+}
+
+impl Sequence {
+    /// Position in the clip after a share of the sequence, from 0 to 1.
+    pub fn time(&self, progress: f32) -> f32 {
+        self.start + (self.end - self.start) * progress
+    }
+}
+
+pub(crate) fn actions(text: &str) -> Result<Vec<Action>> {
+    let mut lines = text.lines().filter(|line| !line.trim().is_empty());
+    let mut line = || lines.next().ok_or_else(|| Error::Format("action table ends early".into()));
+    let count: usize = Words::new(line()?).number()?;
+    let mut actions = vec![];
+    for _ in 0..count {
+        let head = line()?;
+        let name = Words::new(head).text()?.to_owned();
+        let last = head.split_whitespace().next_back().unwrap_or_default();
+        let mut sequences = vec![];
+        for _ in 0..Words::new(last).number::<usize>()? {
+            let mut row = Words::new(line()?);
+            sequences.push(Sequence {
+                seconds: row.number()?,
+                clip: row.text()?.to_owned(),
+                start: row.number()?,
+                end: row.number()?,
+            });
+        }
+        actions.push(Action { name, sequences });
+    }
+    Ok(actions)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemKind {
+    Melee,
+    Bow,
+    Crossbow,
+    Thrown,
+    Firearm,
+    Shield,
+    Head,
+    Body,
+    Foot,
+    Hand,
+    /// Horses, ammunition, goods and other things that are not worn or held.
+    Other,
+}
+
+/// Where the item flags put the mesh.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attachment {
+    LeftHand,
+    RightHand,
+    LeftForearm,
+    /// Skinned to the whole skeleton.
+    Armature,
+    /// Whatever is usual for the kind.
+    Default,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub id: String,
+    pub kind: ItemKind,
+    pub flags: u64,
+    pub attachment: Attachment,
+    /// The mesh without an item modifier.
+    pub mesh: String,
+}
+
+pub(crate) fn items(text: &str) -> Result<Vec<Item>> {
+    let mut items = vec![];
+    for line in text.lines().filter(|line| line.trim_start().starts_with("itm_")) {
+        let mut row = Words::new(line);
+        let id = row.text()?.to_owned();
+        row.skip(2)?;
+        let mut meshes = vec![];
+        for _ in 0..row.number::<usize>()? {
+            meshes.push((row.text()?.to_owned(), row.number::<u64>()?));
+        }
+        let flags: u64 = row.number()?;
+        // The top bits tell inventory, carried and projectile meshes from the item itself.
+        let plain = meshes.iter().find(|m| m.1 == 0);
+        let mesh = plain.or(meshes.first()).map(|m| m.0.clone()).unwrap_or_default();
+        items.push(Item {
+            id,
+            kind: match flags & 0xff {
+                2..=4 => ItemKind::Melee,
+                7 => ItemKind::Shield,
+                8 => ItemKind::Bow,
+                9 => ItemKind::Crossbow,
+                10 => ItemKind::Thrown,
+                12 => ItemKind::Head,
+                13 => ItemKind::Body,
+                14 => ItemKind::Foot,
+                15 => ItemKind::Hand,
+                16 | 17 => ItemKind::Firearm,
+                _ => ItemKind::Other,
+            },
+            flags,
+            attachment: match flags >> 8 & 15 {
+                1 => Attachment::LeftHand,
+                2 => Attachment::RightHand,
+                3 => Attachment::LeftForearm,
+                15 => Attachment::Armature,
+                _ => Attachment::Default,
+            },
+            mesh,
+        });
+    }
+    Ok(items)
+}
+
+/// A kind of person: man, woman, or what a mod adds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Skin {
+    pub name: String,
+    pub flags: u32,
+    pub body: String,
+    /// Left foot and hand. The right ones end in R instead of L.
+    pub calf: String,
+    pub hand: String,
+    pub head: String,
+    pub hair: Vec<String>,
+    pub beards: Vec<String>,
+    pub hair_materials: Vec<String>,
+    pub beard_materials: Vec<String>,
+    pub faces: Vec<Face>,
+    pub skeleton: String,
+    pub scale: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Face {
+    pub material: String,
+    /// Skin colour as 0xAARRGGBB.
+    pub color: u32,
+}
+
+/// Colours are written as signed or unsigned.
+fn color(word: &str) -> Result<u32> {
+    word.parse::<i64>().map(|v| v as u32).or_else(|_| format(format!("{word} is not a colour")))
+}
+
+fn skin(words: &mut Words) -> Result<Skin> {
+    let name = words.text()?.to_owned();
+    let flags = words.number()?;
+    let [body, calf, hand, head] =
+        [words.text()?, words.text()?, words.text()?, words.text()?].map(str::to_owned);
+    // Face sliders: name, time, unused, minimum, maximum, label.
+    let sliders: usize = words.number()?;
+    words.skip(sliders * 6)?;
+    let (hair, beards) = (words.names()?, words.names()?);
+    let (hair_materials, beard_materials) = (words.names()?, words.names()?);
+    let mut faces = vec![];
+    for _ in 0..words.number::<usize>()? {
+        let material = words.text()?.to_owned();
+        let tint = color(words.text()?)?;
+        let hair: usize = words.number()?;
+        let colors: usize = words.number()?;
+        words.skip(hair + colors)?;
+        faces.push(Face { material, color: tint });
+    }
+    let voices: usize = words.number()?;
+    words.skip(voices * 2)?;
+    let skeleton = words.text()?.to_owned();
+    let scale = words.number()?;
+    // Blood particles, then constraints between face sliders.
+    words.skip(2)?;
+    for _ in 0..words.number::<usize>()? {
+        words.skip(2)?;
+        let pairs: usize = words.number()?;
+        words.skip(pairs * 2)?;
+    }
+    Ok(Skin {
+        name,
+        flags,
+        body,
+        calf,
+        hand,
+        head,
+        hair,
+        beards,
+        hair_materials,
+        beard_materials,
+        faces,
+        skeleton,
+        scale,
+    })
+}
+
+pub(crate) fn skins(text: &str) -> Result<Vec<Skin>> {
+    let mut words = Words::new(text);
+    if [words.text()?, words.text()?, words.text()?] != ["skins_file", "version", "1"] {
+        return format("not a version 1 skin table");
+    }
+    let count: usize = words.number()?;
+    (0..count).map(|_| skin(&mut words)).collect()
+}

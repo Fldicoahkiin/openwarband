@@ -1,0 +1,158 @@
+//! Which meshes make up a person wearing a set of items, and what they hang from.
+//!
+//! The rules are adapted from OpenBRF Studio (MIT), see THIRD_PARTY.md.
+
+use crate::{
+    Library, Located, Result,
+    tables::{Attachment, Item, ItemKind, Skin},
+};
+
+// Item flags of the module system that decide which parts of the body stay visible.
+const COVERS_LEGS: u64 = 1 << 24;
+const COVERS_HEAD: u64 = 1 << 31;
+const SHOWS_BODY: u64 = 1 << 40;
+
+/// Vertex animation time at which a hand is closed around a grip.
+const GRIP: i32 = 20;
+
+#[derive(Clone)]
+pub struct Part<'a> {
+    pub mesh: Located<'a>,
+    /// Bone that carries the mesh. Without one the mesh is skinned.
+    pub bone: Option<&'static str>,
+    /// Frame of the mesh's vertex animation.
+    pub frame: Option<i32>,
+    /// Half a mesh, to be completed by its mirror image.
+    pub mirror: bool,
+    /// Material to use in place of the mesh's own.
+    pub material: Option<String>,
+    /// 0xAARRGGBB
+    pub color: u32,
+}
+
+pub struct Outfit<'a> {
+    pub skin: &'a Skin,
+    pub parts: Vec<Part<'a>>,
+}
+
+struct Tailor<'a> {
+    library: &'a Library,
+    /// Vertex animation frame of clothes for this body.
+    fit: Option<i32>,
+    parts: Vec<Part<'a>>,
+}
+
+#[derive(Clone)]
+struct Style {
+    bone: Option<&'static str>,
+    frame: Option<i32>,
+    material: Option<String>,
+    color: u32,
+}
+
+const PLAIN: Style = Style { bone: None, frame: None, material: None, color: u32::MAX };
+
+impl<'a> Tailor<'a> {
+    fn add(&mut self, name: &str, style: Style) -> Result<()> {
+        if name.is_empty() || name.eq_ignore_ascii_case("none") {
+            return Ok(());
+        }
+        for mesh in self.library.meshes(name)? {
+            self.parts.push(Part {
+                mesh,
+                bone: style.bone.filter(|_| !mesh.mesh.skinned),
+                frame: style.frame,
+                mirror: style.material.is_some() && mesh.mesh.half,
+                material: style.material.clone(),
+                color: style.color,
+            });
+        }
+        Ok(())
+    }
+
+    /// The left mesh and its counterpart, named with R in place of the final L.
+    fn pair(
+        &mut self,
+        name: &str,
+        bones: [&'static str; 2],
+        frames: [Option<i32>; 2],
+        color: u32,
+    ) -> Result<()> {
+        let Some(base) = name.strip_suffix(['l', 'L']) else {
+            return self.add(name, Style { frame: frames[0], color, ..PLAIN });
+        };
+        let right = format!("{base}R");
+        for (name, (bone, frame)) in [name, &right].into_iter().zip(bones.into_iter().zip(frames)) {
+            self.add(name, Style { bone: Some(bone), frame, color, ..PLAIN })?;
+        }
+        Ok(())
+    }
+}
+
+impl Library {
+    /// A person of this skin with these items, held or worn. Face, hair and beard are the first
+    /// that the skin offers.
+    pub fn dress(&self, skin: &str, items: &[&str]) -> Result<Outfit<'_>> {
+        let skin = self.skin(skin)?;
+        let items: Vec<&Item> = items.iter().map(|id| self.item(id)).collect::<Result<_>>()?;
+        let worn = |kind| items.iter().copied().find(|item| item.kind == kind);
+        let flags = |kind| worn(kind).map_or(0, |item| item.flags);
+
+        let body_type = (skin.flags & 7) as i32;
+        let mut tailor =
+            Tailor { library: self, fit: (body_type > 0).then_some(body_type * 10), parts: vec![] };
+        let face = skin.faces.first();
+        let color = face.map_or(u32::MAX, |face| face.color);
+        let held = |kind| items.iter().any(|item| hold(item) == Some(kind));
+        let hands = ["item.L", "item.R"].map(|bone| held(bone).then_some(GRIP));
+
+        let fit = tailor.fit;
+        let body = flags(ItemKind::Body);
+        if worn(ItemKind::Body).is_none() || body & SHOWS_BODY != 0 {
+            tailor.add(&skin.body, Style { frame: fit, color, ..PLAIN })?;
+        }
+        if worn(ItemKind::Foot).is_none() && body & COVERS_LEGS == 0 {
+            tailor.pair(&skin.calf, ["calf.L", "calf.R"], [fit; 2], color)?;
+        }
+        if worn(ItemKind::Hand).is_none() {
+            tailor.pair(&skin.hand, ["hand.L", "hand.R"], hands, color)?;
+        }
+        if flags(ItemKind::Head) & COVERS_HEAD == 0
+            && let Some(face) = face
+        {
+            let material = Some(face.material.clone());
+            tailor.add(&skin.head, Style { bone: Some("head"), material, ..PLAIN })?;
+        }
+
+        for item in &items {
+            let bone = match item.kind {
+                ItemKind::Foot if item.attachment != Attachment::Armature => {
+                    tailor.pair(&item.mesh, ["calf.L", "calf.R"], [fit; 2], u32::MAX)?;
+                    continue;
+                }
+                ItemKind::Hand if item.attachment != Attachment::Armature => {
+                    tailor.pair(&item.mesh, ["hand.L", "hand.R"], hands, u32::MAX)?;
+                    continue;
+                }
+                ItemKind::Head => Some("head"),
+                _ => hold(item),
+            };
+            let frame = fit.filter(|_| matches!(item.kind, ItemKind::Body | ItemKind::Foot));
+            tailor.add(&item.mesh, Style { bone, frame, ..PLAIN })?;
+        }
+        Ok(Outfit { skin, parts: tailor.parts })
+    }
+}
+
+/// The bone a held item hangs from.
+fn hold(item: &Item) -> Option<&'static str> {
+    match (item.attachment, item.kind) {
+        (Attachment::Armature, _) => None,
+        (Attachment::LeftHand, _) => Some("item.L"),
+        (Attachment::RightHand, _) => Some("item.R"),
+        (Attachment::LeftForearm, _) | (_, ItemKind::Shield) => Some("forearm.L"),
+        (_, ItemKind::Bow | ItemKind::Crossbow) => Some("item.L"),
+        (_, ItemKind::Melee | ItemKind::Thrown | ItemKind::Firearm) => Some("item.R"),
+        _ => None,
+    }
+}
