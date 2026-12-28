@@ -285,8 +285,13 @@ fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Res
         cpu.push(report.cpu.as_secs_f64() * 1000.0);
         let times = renderer.gpu_times();
         gpu.push(times.iter().map(|&(_, milliseconds)| f64::from(milliseconds)).sum());
+        // Some passes have several steps of the same name.
+        let mut whole: BTreeMap<&str, f64> = BTreeMap::new();
         for &(pass, milliseconds) in times {
-            gpu_passes.entry(pass).or_default().push(f64::from(milliseconds));
+            *whole.entry(pass).or_default() += f64::from(milliseconds);
+        }
+        for (pass, milliseconds) in whole {
+            gpu_passes.entry(pass).or_default().push(milliseconds);
         }
         Ok::<_, anyhow::Error>(report)
     };
