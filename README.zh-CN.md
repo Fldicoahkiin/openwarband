@@ -19,16 +19,16 @@ WSE3 是暂定的名字。
 需要 Rust 和你自己的游戏。`--game` 指向含有 `CommonRes`、`Textures` 和 `Modules` 的文件夹。
 
 ```sh
-cargo run --release -- render examples/soldier.json --game "C:/Games/MountBlade Warband" --out soldier.png
-cargo run --release -- render examples/soldier.json --game "C:/Games/MountBlade Warband" --out soldier-d3d11.png --api d3d11
-cargo run --release -- compare soldier.png soldier-d3d11.png --diff difference.png
+cargo run --release --bin wse3 -- render examples/soldier.json --game "C:/Games/MountBlade Warband" --out soldier.png
+cargo run --release --bin wse3 -- render examples/soldier.json --game "C:/Games/MountBlade Warband" --out soldier-d3d11.png --api d3d11
+cargo run --release --bin wse3 -- compare soldier.png soldier-d3d11.png --diff difference.png
 ```
 
 ## 画一个场景
 
 ```sh
-cargo run --release -- place scn_village_1 --game "C:/Games/MountBlade Warband" --out village.png
-cargo run --release -- place scn_town_1_tavern --game "C:/Games/MountBlade Warband" --out tavern.png
+cargo run --release --bin wse3 -- place scn_village_1 --game "C:/Games/MountBlade Warband" --out village.png
+cargo run --release --bin wse3 -- place scn_town_1_tavern --game "C:/Games/MountBlade Warband" --out tavern.png
 ```
 
 地面的形状由游戏生成，不在任何文件里。没有给高度文件夹时，地面是平的。怎样给、站在哪里看、和原版有多接近，见[场景](docs/zh-CN/places.md)。
@@ -64,6 +64,7 @@ wse3->render(renderer, target, &frame, NULL);
 [路线图](docs/zh-CN/roadmap.md)写着 WSE3 要做成什么、按什么顺序做。
 [设计文档](docs/zh-CN/design.md)说明一帧要给哪些数据、坐标约定、怎样加新效果和新后端，以及每一部分为什么这样选。
 [场景](docs/zh-CN/places.md)说明游戏的场景怎样读取、怎样画。
+[Lua 插件](docs/zh-CN/script.md)说明 `wse3-window`：它在窗口里运行插件，有键盘、鼠标、由脚本驱动的人物，以及地面和墙。
 
 ## 测试
 

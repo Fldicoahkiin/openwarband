@@ -1,6 +1,6 @@
 # Renderer design
 
-[README](../README.md) · **Design** · [Places](places.md) · [Provenance](provenance.md) · [简体中文](zh-CN/design.md)
+[README](../README.md) · **Design** · [Places](places.md) · [Plugins in Lua](script.md) · [Provenance](provenance.md) · [简体中文](zh-CN/design.md)
 
 `wse3-render` is a renderer library. It draws what the caller describes each frame, on Vulkan or
 Direct3D 11, into an image the caller owns. It opens no window, runs no message loop and starts no
@@ -12,6 +12,9 @@ thread, so it works the same inside a standalone program and inside another prog
 | `wse3-capi` | The library for C: `wse3_c.dll` and [`wse3.h`](../crates/capi/include/wse3.h) |
 | `wse3-assets` | Warband files: BRF archives, skeletons, actions, scenes and the tables behind them |
 | `wse3` | [Places](places.md) and people of the game, and a headless command line that takes JSON, writes PNG and answers in JSON |
+| `wse3-play` | Steps, input, questions to the ground and walls, and [plugins in Lua](script.md). Draws nothing |
+| `wse3-window` | A window that runs plugins and shows what they do |
+| `wse3-luajit` | Builds LuaJIT so that a script without end can be stopped |
 
 - [Choices](#choices)
 - [What the caller gives](#what-the-caller-gives)
@@ -174,6 +177,9 @@ A shared Direct3D 11 target is a `D3D11_RESOURCE_MISC_SHARED` texture. The rende
 and returns the handle, or opens a handle the caller made. The Vulkan backend has the same two calls
 and reports them as unsupported; `VK_KHR_external_memory_win32` can import the same handles.
 
+`create_screen` takes a window of the caller, and `show` copies a `Bgra8` target into it on the graphics
+card. The caller makes the window, runs its messages and keeps it alive.
+
 <a id="c-interface"></a>
 ## C interface
 
@@ -191,9 +197,9 @@ program loads the library with `LoadLibrary` and links to nothing.
 | **Threads** | Calls from another thread than the creator's return an error. The library starts none |
 | **Runtime** | The Visual C++ runtime is linked in. The library needs nothing but Windows |
 
-Everything the Rust library does is in the table: static and dynamic meshes, textures from files or
+What the Rust library does is in the table: static and dynamic meshes, textures from files or
 memory, every effect, both ways to share a Direct3D 11 target, images of a frame's layers, and
-timings.
+timings. Only `create_screen`, `show` and `render_with_strokes` are not.
 
 <a id="one-frame"></a>
 ## One frame
@@ -211,6 +217,7 @@ out, and the rest is sorted by state, material and mesh.
 | `cull again`, `scene again` | Tiles of the depth so far, and the draws that they do not hide after all | With occlusion culling |
 | `occlusion`, `occlusion blur`, `compose` | Share of ambient light that arrives, then colour with ambient light | With ambient occlusion |
 | `transparent` | Transparent draws over the composed colour | With ambient occlusion or temporal antialiasing. Otherwise they are part of `scene` |
+| `strokes` | Triangles that change with every picture. They read the depth of the scene, to fade in front of surfaces or to be painted onto them | With `render_with_strokes` |
 | `temporal` | Colour blended with the frame before | With temporal antialiasing |
 | `output` | Exposure, tone curve, sRGB, into the caller's target | For 8-bit targets |
 
