@@ -6,6 +6,7 @@ WSE3 is an open engine that runs modules of Mount & Blade: Warband. It reads the
 
 - [Layers](#layers)
 - [One list of functions](#registry)
+- [Plugins](#plugins)
 - [What comes over from existing projects](#existing)
 - [Order](#order)
 - [What vehicle physics needs from the engine](#physics)
@@ -39,12 +40,27 @@ Every public function and event of the engine is declared once: its name, the ty
 
 A public function never changes its meaning. A different meaning gets a new name.
 
+<a id="plugins"></a>
+## Plugins
+
+The plugin system is part of the engine and is there as soon as WSE3 is installed. [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader) is a separate project for WSE2, which cannot load plugins by itself.
+
+Both use the same kind of plugin: the same folder, manifest and Lua. A plugin that keeps to the documented interface runs in either. A plugin that works in only one of them says so in its manifest, the way the field `wse2` does today.
+
+| Approach | Result |
+|---|---|
+| **Part of the engine, with the plugin format of the WSE2 loader** | One thing less to install, plugins reach the whole interface of the engine, and authors write them once |
+| One loader for both engines | Almost half of it exists to get into WSE2 from outside, which WSE3 has no use for |
+| A new plugin format for WSE3 | No burden from the past, but every existing plugin has to be rewritten |
+
+Plugins such as `creatures` and `machines` remain folders of their own that can be updated and switched off separately.
+
 <a id="existing"></a>
 ## What comes over from existing projects
 
 | What exists | Where it is | In WSE3 |
 |---|---|---|
-| Plugin manifest, dependencies and order, shared hooks, settings, data that follows the save, reloading | `loader/` in [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader) | The same Lua code. Plugins that use only the [documented interface](https://github.com/Fldicoahkiin/warband-plugin-loader/blob/main/docs/writing-plugins.md) run unchanged |
+| Plugin manifest, dependencies and order, shared hooks, settings, data that follows the save, reloading | `loader/` in [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader) | Part of the engine, with the same Lua code. Plugins that use only the [documented interface](https://github.com/Fldicoahkiin/warband-plugin-loader/blob/main/docs/writing-plugins.md) run unchanged |
 | `creatures`: creatures and mounts with their own skeletons, paired actions, facial expressions | The same repository, Lua | The format of the cards and the behavior stay. The engine plays any skeleton itself, so actions are no longer replaced |
 | `machines`: machines whose parts have collision | The same repository, Lua | As above |
 | `prop_rigs`, `limits`: skeletons for scene props, more bones | The same repository, DLLs for WSE2 | Part of the engine, no plugin needed |

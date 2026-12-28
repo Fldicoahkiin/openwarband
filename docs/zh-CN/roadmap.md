@@ -6,6 +6,7 @@ WSE3 是一个能运行《骑马与砍杀：战团》模组的开放引擎。它
 
 - [分层](#layers)
 - [一份接口清单](#registry)
+- [插件系统](#plugins)
 - [从现有项目搬来什么](#existing)
 - [顺序](#order)
 - [载具物理对引擎的要求](#physics)
@@ -39,12 +40,27 @@ WSE3 是一个能运行《骑马与砍杀：战团》模组的开放引擎。它
 
 公开的函数以后只增加，不改含义。要改时用新的名字。
 
+<a id="plugins"></a>
+## 插件系统
+
+插件系统是引擎的一部分，装好 WSE3 就有。[warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader) 是给 WSE2 用的独立项目：WSE2 自己不能加载插件，所以要另外装一个加载器。
+
+两边用同一种插件：同样的文件夹、清单和 Lua 写法。只用公开写法的插件，放进哪一边都能运行。只能用在其中一个引擎上的插件，在清单里写明，写法和现在的 `wse2` 字段一样。
+
+| 做法 | 结果 |
+|---|---|
+| **引擎自带，和 WSE2 的加载器共用插件格式** | 玩家少装一样东西，插件能用上引擎的全部接口，作者不用写两份 |
+| 加载器同时支持两个引擎 | 它有将近一半的代码是为了从外面进入 WSE2，在 WSE3 里没有用处 |
+| WSE3 另定一种插件格式 | 没有旧的负担，但现有的插件都要重写 |
+
+`creatures`、`machines` 这样的插件仍然是独立的文件夹，可以单独更新和关掉。
+
 <a id="existing"></a>
 ## 从现有项目搬来什么
 
 | 现有的 | 现在在哪里 | 在 WSE3 里 |
 |---|---|---|
-| 插件的清单、依赖和顺序、共用钩子、设置、跟随存档的数据、重新加载 | [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader) 的 `loader/` | 直接用这些 Lua 代码。只用到[公开写法](https://github.com/Fldicoahkiin/warband-plugin-loader/blob/main/docs/zh-CN/writing-plugins.md)的插件不用改 |
+| 插件的清单、依赖和顺序、共用钩子、设置、跟随存档的数据、重新加载 | [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader) 的 `loader/` | 引擎自带，直接用这些 Lua 代码。只用到[公开写法](https://github.com/Fldicoahkiin/warband-plugin-loader/blob/main/docs/zh-CN/writing-plugins.md)的插件不用改 |
 | `creatures`：外来骨架的生物、坐骑、双人动作、表情 | 同上，Lua | 说明卡的格式和行为不变。引擎直接支持任意骨架，不再需要替换动作 |
 | `machines`：每个零件有碰撞的机械 | 同上，Lua | 同上 |
 | `prop_rigs`、`limits`：场景物件的骨架、更多骨头 | 同上，WSE2 专用的 DLL | 由引擎自带，插件不再需要 |
