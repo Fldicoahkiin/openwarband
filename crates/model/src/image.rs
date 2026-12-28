@@ -96,6 +96,11 @@ impl Image {
         if bytes.starts_with(b"DDS ") {
             return Err(self.wrong("a DDS file goes to the renderer as it is"));
         }
+        let bytes = if bytes.starts_with(b"RIFF") {
+            webp::checked(bytes).map_err(|error| self.wrong(error))?
+        } else {
+            bytes
+        };
         let mut reader = image::ImageReader::new(Cursor::new(bytes))
             .with_guessed_format()
             .map_err(|error| self.wrong(error))?;
@@ -115,9 +120,6 @@ impl Image {
         let mut decoder = reader.into_decoder().map_err(|error| self.wrong(error))?;
         let size: [u32; 2] = decoder.dimensions().into();
         let texels = self.check(size, bytes)?;
-        if format == WebP {
-            webp::check(bytes, size).map_err(|error| self.wrong(error))?;
-        }
         let converted = if decoder.color_type() == image::ColorType::Rgba8 { 0 } else { 4 };
         limits.max_alloc = Some(texels * EACH);
         limits
@@ -126,6 +128,9 @@ impl Image {
         decoder.set_limits(limits).map_err(|error| self.wrong(error))?;
         let pixels = image::DynamicImage::from_decoder(decoder);
         let pixels = pixels.map_err(|error| self.wrong(error))?.into_rgba8();
+        if pixels.dimensions() != size.into() {
+            return Err(self.wrong("the image has another size than its header"));
+        }
         Ok(Pixels { size, format: PixelsFormat::Rgba8, levels: vec![pixels.into_raw()] })
     }
 
@@ -145,7 +150,7 @@ impl Image {
     fn ktx2(&self, bytes: &[u8], blocks: bool) -> Result<Pixels> {
         let header = ktx2::Header::read(bytes).map_err(|error| self.wrong(error))?;
         self.check(header.size, bytes)?;
-        header.check(bytes).map_err(|error| self.wrong(error))?;
+        let bytes = header.checked(bytes).map_err(|error| self.wrong(error))?;
         if let ktx2::Content::Plain(format) = header.content {
             return self.plain_ktx2(bytes, &header, format);
         }

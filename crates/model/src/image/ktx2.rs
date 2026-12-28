@@ -21,6 +21,8 @@ pub struct Header {
     /// Levels are packed with Zstandard.
     pub packed: bool,
     pub levels: Vec<Level>,
+    /// What else the header points at: where it is and how long.
+    others: [(&'static str, u64, u64); 3],
 }
 
 pub struct Level {
@@ -78,15 +80,28 @@ impl Header {
         };
         let levels = (0..count as usize).map(level).collect::<Option<_>>();
         let levels = levels.ok_or("the list of levels ends too early")?;
-        Ok(Self { content, size, packed: packed == 2, levels })
+        let tables = |at: usize| wide(at).ok_or("the file ends too early");
+        let others = [
+            ("the description", one(48)?.into(), one(52)?.into()),
+            ("the list of remarks", one(56)?.into(), one(60)?.into()),
+            ("the common tables", tables(64)?, tables(72)?),
+        ];
+        Ok(Self { content, size, packed: packed == 2, levels, others })
     }
 
     pub fn size(&self, level: usize) -> [u32; 2] {
         self.size.map(|side| (side >> level).max(1))
     }
 
-    /// Compares every level with what the size of the image makes of it.
-    pub fn check(&self, bytes: &[u8]) -> Result<(), String> {
+    /// Compares every level with what the size of the image makes of it. Gives the part of the file
+    /// that the header describes, which is all that a decoder may see.
+    pub fn checked<'a>(&self, bytes: &'a [u8]) -> Result<&'a [u8], String> {
+        let mut end = 0;
+        for (what, start, length) in self.others {
+            let last = start.checked_add(length).filter(|last| *last <= bytes.len() as u64);
+            let last = last.ok_or_else(|| format!("{what} goes beyond the end of the file"))?;
+            end = end.max(last as usize);
+        }
         for (n, level) in self.levels.iter().enumerate() {
             let [width, height] = self.size(n);
             let wanted = match self.content {
@@ -100,11 +115,11 @@ impl Header {
                 let whole = level.whole;
                 return Err(format!("level {n} says {whole} bytes, and its size makes {wanted}"));
             }
-            let data = level.start.checked_add(level.length).and_then(|end| {
-                // Behind the header.
-                bytes.get(level.start..end).filter(|_| level.start >= 80)
-            });
+            let last = level.start.saturating_add(level.length);
+            // Behind the header.
+            let data = bytes.get(level.start..last).filter(|_| level.start >= 80);
             let data = data.ok_or_else(|| format!("level {n} is not in the file"))?;
+            end = end.max(last);
             if self.packed {
                 let window = window(data).ok_or_else(|| format!("level {n} is no Zstandard"))?;
                 // A decoder keeps that much of what it has unpacked. Encoders round up.
@@ -115,7 +130,7 @@ impl Header {
                 return Err(format!("level {n} has {} bytes instead of {wanted}", data.len()));
             }
         }
-        Ok(())
+        Ok(&bytes[..end])
     }
 }
 

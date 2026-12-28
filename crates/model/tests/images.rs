@@ -290,14 +290,6 @@ fn envelope(flags: u8, side: u32) -> Vec<u8> {
     [vec![flags, 0, 0, 0], three(side - 1), three(side - 1)].concat()
 }
 
-/// A picture of an animation at a place.
-fn moment(at: u32, side: u32, image: Vec<u8>) -> Vec<u8> {
-    let three = |n: u32| n.to_le_bytes()[..3].to_vec();
-    let inside = riff(&[(b"VP8L", image)])[12..].to_vec();
-    [three(at / 2), three(at / 2), three(side - 1), three(side - 1), three(9), vec![0], inside]
-        .concat()
-}
-
 #[test]
 fn no_kind_of_image_takes_more_than_the_allowance() {
     let _alone = alone();
@@ -347,11 +339,6 @@ fn no_kind_of_image_takes_more_than_the_allowance() {
         SIDE,
         riff(&[(b"VP8X", envelope(0x10, SIDE)), (b"VP8L", image.clone())]),
     );
-    let moments = |side: u32| {
-        let picture = (b"ANMF", moment(0, SIDE, image.clone()));
-        [(b"VP8X", envelope(0x12, side)), (b"ANIM", vec![0; 6]), picture.clone(), picture]
-    };
-    good(WebP, "WebP that moves", SIDE, riff(&moments(SIDE)));
 
     // Whatever the decoders read has to have its worst kinds above.
     let read: HashSet<_> = ImageFormat::all().filter(ImageFormat::reading_enabled).collect();
@@ -374,14 +361,6 @@ fn what_a_file_says_twice_has_to_be_the_same() {
     let image = lossless(SIDE);
     let inside = |side: u32| riff(&[(b"VP8X", envelope(0x10, side)), (b"VP8L", image.clone())]);
     refused("WebP, 16 x 16 outside", 16, &inside(16));
-    let picture = |at, side, image: &[u8]| {
-        let picture = moment(at, side, image.to_vec());
-        riff(&[(b"VP8X", envelope(0x12, 64)), (b"ANIM", vec![0; 6]), (b"ANMF", picture)])
-    };
-    image_of("WebP, a picture that fits", 64, &picture(0, 64, &lossless(64)));
-    refused("WebP, a picture beyond the edge", 64, &picture(32, 64, &lossless(64)));
-    refused("WebP, a picture with a large one inside", 64, &picture(0, 64, &image));
-
     let small = Ktx2 { side: 16, format: 37, ..UASTC };
     image_of("KTX2, 16 x 16", 16, &small.bytes());
     refused("KTX2, long levels", 16, &Ktx2 { says: |n| n * 1000, ..small }.bytes());
@@ -421,31 +400,36 @@ fn large_images_need_large_files() {
     refused("PNG, 8193 x 8193", 8193, &huge);
 }
 
-/// Pillow writes what is too much work to write by hand, and models bring KTX2 files.
+/// Pillow writes what is too much work to write by hand, and models bring images as they are used.
 #[test]
-#[ignore = "needs WSE3_MODELS and Python with Pillow"]
+#[ignore = "needs WSE3_MODELS, WSE3_MMD and Python with Pillow"]
 fn images_of_other_programs_take_no_more_than_the_allowance() {
     let _alone = alone();
     let scratch = Scratch::new("images");
     run("images.py", &[scratch.text(), &SIDE.to_string()]);
     let made = files(&scratch.0, &["jpg", "webp", "png", "tga", "bmp"]);
-    assert_eq!(made.len(), 12);
+    assert_eq!(made.len(), 11);
     for path in made {
         let bytes = std::fs::read(&path).unwrap();
         image_of(&path.file_name().unwrap().to_string_lossy(), SIDE, &bytes);
     }
-    let mut compressed = 0;
-    for path in files(&folder("WSE3_MODELS"), &["glb"]) {
+    let mut models = files(&folder("WSE3_MODELS"), &["glb", "fbx"]);
+    models.extend(files(&folder("WSE3_MMD"), &["pmx"]));
+    let (mut compressed, mut others) = (0, 0);
+    for path in models {
         for image in support::open(&path).images {
             let ImageData::Encoded(bytes) = &image.data else { continue };
-            if bytes.starts_with(b"\xabKTX") {
-                let [width, height] = image.decode(false).unwrap().size;
-                unpack(&image.name, bytes, (width * height) as usize).unwrap();
-                compressed += 1;
+            if image.dds().is_some() {
+                continue;
             }
+            let [width, height] = image.decode(false).unwrap_or_else(|e| panic!("{e}")).size;
+            unpack(&image.name, bytes, (width * height) as usize).unwrap();
+            let packed = bytes.starts_with(b"\xabKTX");
+            *(if packed { &mut compressed } else { &mut others }) += 1;
         }
     }
-    assert!(compressed > 0);
+    println!("{compressed} KTX2 images and {others} others from models");
+    assert!(compressed > 0 && others > 80);
 }
 
 #[test]
@@ -479,20 +463,12 @@ fn only_arrangements_that_are_known_are_let_through() {
     let still = |parts: &[(&[u8; 4], Vec<u8>)]| {
         riff(&[&[(b"VP8X", envelope(0x10, 16))][..], parts].concat())
     };
-    let moving = |parts: &[(&[u8; 4], Vec<u8>)]| {
-        let three = |n: u32| n.to_le_bytes()[..3].to_vec();
-        let inside = riff(parts)[12..].to_vec();
-        let head = [vec![0; 6], three(15), three(15), three(9), vec![0]].concat();
-        let picture = [head, inside].concat();
-        riff(&[(b"VP8X", envelope(0x12, 16)), (b"ANIM", vec![0; 6]), (b"ANMF", picture)])
-    };
     let alpha = || (b"ALPH", vec![0; 257]);
     image_of(
         "WebP, with a profile",
         16,
         &still(&[(b"ICCP", vec![1; 9]), (b"VP8L", image.clone())]),
     );
-    image_of("WebP, moving", 16, &moving(&[(b"VP8L", image.clone())]));
     let renamed: [(&str, Parts); 6] = [
         ("nothing", vec![]),
         ("only transparency", vec![alpha()]),
@@ -503,11 +479,32 @@ fn only_arrangements_that_are_known_are_let_through() {
     ];
     for (name, parts) in renamed {
         refused(&format!("WebP, {name}"), 16, &still(&parts));
-        refused(&format!("WebP, moving, {name}"), 16, &moving(&parts));
     }
-    refused("WebP, a picture in one that does not move", 16, &{
-        riff(&[(b"VP8X", envelope(0x10, 16)), (b"ANMF", moment(0, 16, image.clone()))])
-    });
+    // A picture of an animation, as large as the largest image, in front, behind and outside.
+    let head =
+        [&[0; 6][..], &2047u32.to_le_bytes()[..3], &2047u32.to_le_bytes()[..3], &[9; 4]].concat();
+    let picture = (b"ANMF", [head, riff(&[(b"VP8L", lossless(SIDE))])[12..].to_vec()].concat());
+    let good = (b"VP8L", image.clone());
+    let moves = |flags: u8, parts: &[(&[u8; 4], Vec<u8>)]| {
+        riff(&[&[(b"VP8X", envelope(flags, 16))][..], parts].concat())
+    };
+    for (name, bytes) in [
+        ("a picture", moves(0x12, &[(b"ANIM", vec![0; 6]), picture.clone()])),
+        ("a picture without the mark", moves(0x10, std::slice::from_ref(&picture))),
+        ("a picture behind an image", moves(0x10, &[good.clone(), picture.clone()])),
+        ("the mark and no picture", moves(0x12, std::slice::from_ref(&good))),
+        ("the mark and nothing else", moves(0x12, &[])),
+    ] {
+        let error = unpack(&format!("WebP, {name}"), &bytes, 256).unwrap_err().to_string();
+        assert!(error.contains("a WebP file that moves cannot be a texture"), "{error}");
+    }
+    // Behind the envelope, a decoder does not see it.
+    for flags in [0x10, 0x12] {
+        let outside = riff(std::slice::from_ref(&picture))[12..].to_vec();
+        let bytes = [moves(flags, std::slice::from_ref(&good)), outside].concat();
+        let read = unpack(&format!("WebP, a picture outside, flags {flags:#x}"), &bytes, 256);
+        assert_eq!(read.is_ok(), flags == 0x10);
+    }
     let mut short = riff(&[(b"VP8L", image)]);
     short.truncate(short.len() - 9);
     refused("WebP, cut off", 16, &short);
