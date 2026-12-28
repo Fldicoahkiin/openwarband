@@ -47,7 +47,7 @@ plugin.on_step(function(step)
 end)
 ```
 
-它站在前方五米的地面上，大约六秒转一圈。
+它站在前方五米的地面上，大约六秒转一圈。[`examples/plugins/blockman`](../../examples/plugins/blockman/main.lua) 是一个能走能跳的方块人，100 行。
 
 <a id="folder"></a>
 ## 文件夹和清单

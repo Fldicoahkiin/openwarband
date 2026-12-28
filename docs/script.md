@@ -47,7 +47,7 @@ plugin.on_step(function(step)
 end)
 ```
 
-It stands on the ground five metres ahead and turns once in about six seconds.
+It stands on the ground five metres ahead and turns once in about six seconds. [`examples/plugins/blockman`](../examples/plugins/blockman/main.lua) is a man of blocks who walks and jumps, in 100 lines.
 
 <a id="folder"></a>
 ## Folder and manifest
