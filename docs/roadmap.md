@@ -11,6 +11,7 @@ WSE3 is an open engine that runs modules of Mount & Blade: Warband. It reads the
 - [A place to publish plugins](#index)
 - [What comes over from existing projects](#existing)
 - [Order](#order)
+- [What the first public version has](#release)
 - [What vehicle physics needs from the engine](#physics)
 - [Where rules and numbers come from](#rules)
 
@@ -142,6 +143,28 @@ Every step ends at something that can be checked, and the next one starts after 
 | 9 | Vehicle physics | The plugin passes all of its own verification scenes with the same numbers as in WSE2 |
 
 Step 3 is made together with an action module, which says what it needs and shows whether it is good to use. MCP is there from step 4, and from then on an AI plays through every step to check it. Multiplayer is not in this table.
+
+<a id="release"></a>
+## What the first public version has
+
+WSE3 is announced when every line is done. Each is confirmed by a person or an AI who took no part in making it and only follows the documentation.
+
+| | Done when |
+|---|---|
+| Characters | Somebody downloads a model with movements and follows a tutorial to a figure that walks, fights and is knocked down |
+| Skeletons | Examples that run show a limb cut off in a fight, an enemy being held, and a part of the body handed over to physics. Hair and skirts of an MMD model move while it dances |
+| Effects and shaders | Surfaces that move and glow, trails and hits are written as text files and seen within a second of saving |
+| Picture | The [first group](rendering.md#order) is complete |
+| Editing scenes | People and AI can do it, and WSE2 opens the files |
+| AI | Plays from the new character to becoming a lord, and can test a small part and report on it |
+| The original and modules | Native, Prophesy of Pendor and Viking Conquest can be played from the start, and saved games go on |
+| Plugins | The charge formula plugin works on both engines. Plugins are found in an index, and what they need is installed with them |
+| Platforms | Somebody has played on a real machine with Windows, with Linux and with macOS |
+| Speed | Large battles are no slower than in WSE2 |
+| Documentation | Every page and every message is in English and in Chinese, and somebody has succeeded with every tutorial |
+| Installing | Download, unpack, name the folder of the game and play, without compiling |
+
+Vehicle physics moves after that.
 
 <a id="physics"></a>
 ## What vehicle physics needs from the engine

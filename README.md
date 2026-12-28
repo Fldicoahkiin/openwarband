@@ -4,7 +4,7 @@
 
 An open engine for modules of Mount & Blade: Warband, written from scratch in Rust. It reads your own copy of the game, draws with Vulkan 1.3 or Direct3D 11, and lets people and AI build, play and test through the same functions.
 
-WSE3 is a working name. It does not run a campaign yet: you can walk through the places of the game, and run plugins with figures, effects and sounds of their own.
+WSE3 does not run a campaign yet: you can walk through the places of the game, and run plugins with figures, effects and sounds of their own.
 
 - [What works](#state)
 - [Try it](#try)
@@ -109,4 +109,4 @@ The second command also needs Windows, Visual C++, Python with numpy and Pillow,
 | A plugin does not start | The window prints the file and the line. The last version that worked goes on |
 | The picture looks wrong | Start with `--validate` and add what it prints to the report |
 
-[MIT](LICENSE). Parts are adapted from [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio), see [THIRD_PARTY.md](THIRD_PARTY.md). Not affiliated with TaleWorlds.
+[MIT](LICENSE). Parts are adapted from [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio), see [THIRD_PARTY.md](THIRD_PARTY.md). WSE3 is a project of its own: it shares no code with WSE or WSE2, and is not affiliated with their author or with TaleWorlds.

@@ -4,7 +4,7 @@
 
 给《骑马与砍杀：战团》模组用的开放引擎，用 Rust 从零写成。它读取你自己的游戏，用 Vulkan 1.3 或 Direct3D 11 画出来，人和 AI 用同一套函数制作、游玩和测试。
 
-WSE3 是暂定的名字。它还不能玩战役：现在能走进游戏里的场景，也能运行插件，插件可以带自己的角色、特效和声音。
+WSE3 还不能玩战役：现在能走进游戏里的场景，也能运行插件，插件可以带自己的角色、特效和声音。
 
 - [现在能做什么](#state)
 - [试一试](#try)
@@ -109,4 +109,4 @@ python3 tools/docs.py                           # 每一页的两种语言，和
 | 插件没有启动 | 窗口会写出文件和行号。上一个能用的版本继续运行 |
 | 画面不对 | 加上 `--validate` 启动，把它写出的内容附在报告里 |
 
-[MIT](LICENSE)。部分代码改编自 [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)，见 [THIRD_PARTY.md](THIRD_PARTY.md)。和 TaleWorlds 没有关系。
+[MIT](LICENSE)。部分代码改编自 [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)，见 [THIRD_PARTY.md](THIRD_PARTY.md)。WSE3 是独立的项目：没有使用 WSE 或 WSE2 的代码，和它们的作者以及 TaleWorlds 都没有关系。
