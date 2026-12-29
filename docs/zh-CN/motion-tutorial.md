@@ -137,12 +137,14 @@ get_up = { play = { front = "get_up_front", back = "get_up_back" } },
 { from = "thrown", to = "thrown", on = "struck" },
 { from = "any", to = "pushed", on = "struck", when = "push > 1", over = 0.06 },
 { from = "any", to = "stagger", on = "struck", over = 0.06 },
+{ from = "any", to = "thrown", on = "bumped", when = "push > 0.8" },
+{ from = "any", to = "stagger", on = "bumped", over = 0.06 },
 { from = { "stagger", "pushed" }, to = "stand", when = "done" },
 { from = "thrown", to = "get_up", when = "at_rest > 0.8 and alive" },
 { from = "get_up", to = "stand", when = "done" },
 ```
 
-每次挨打都写明推多少米。1 米以内他退几步，5 米以内两脚滑着退，再大就飞出去。`push = true` 让他正好停在那么远的地方。`given` 是方向，用来选动作。`thrown` 把身体交给物理；躺着不动 0.8 秒后，他按趴着还是躺着的样子爬起来。
+每次挨打都写明推多少米。1 米以内他退几步，5 米以内两脚滑着退，再大就飞出去。`push = true` 让他正好停在那么远的地方。`given` 是方向，用来选动作。`thrown` 把身体交给物理；躺着不动 0.8 秒后，他按趴着还是躺着的样子爬起来。`bumped` 由引擎自己发，发给被飞来的人撞到的那个人。
 
 ```sh
 cargo run --release -p wse3-motion --example act -- film examples/figure/fighter.lua blows.png --do "0.5 attack, 2 struck back 0.7, 4 struck left 3, 6 struck ahead 9"

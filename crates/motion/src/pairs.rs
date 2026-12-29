@@ -3,7 +3,7 @@
 //! The test only writes down where the bones are. `tests/reference/pairs.py` reads the movements from
 //! the model by itself and says how far the joints leave their course.
 
-use crate::{Figure, Graph, Level, Person, STEP, Told, person::Broken};
+use crate::{Figure, Graph, Level, Person, PersonId, STEP, Told, crowd::Crowd, person::Broken};
 use glam::Vec3;
 use std::{
     fmt::Write as _,
@@ -78,7 +78,7 @@ fn judge(path: &Path, broken: Option<Broken>, every: usize) -> (String, bool) {
                     if step == before {
                         person.send(&second.name, Told::default());
                     }
-                    person.step(&Level);
+                    person.step(PersonId(0), &Level, &Crowd::default());
                     let stands = [0, 1].map(|leg| f32::from(person.standing(leg).is_some()));
                     let (movement, _, time) = person.movements()[0];
                     let root = person.root;

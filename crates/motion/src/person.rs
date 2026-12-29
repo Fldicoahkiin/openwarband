@@ -1,7 +1,8 @@
 //! Someone who moves as an animation graph says.
 
 use crate::{
-    Figure, Ground, Leftover, Rigid, Trunk,
+    Figure, Ground, Leftover, PersonId, Rigid, Trunk,
+    crowd::{Crowd, Stander, TRUNK, Yielding},
     feet::{Feet, Walk, Wish},
     footing::{Around, Footing, smooth},
     graph::{Fact, Facts, Graph, Rule, Take},
@@ -31,7 +32,7 @@ const TURN_HASTE: f32 = 40.0;
 /// 1.8 m, and how closely the root follows it.
 const GOES: f32 = 0.7;
 const FOLLOWS: f32 = 16.0;
-const GRAVITY: f32 = 9.81;
+pub(crate) const GRAVITY: f32 = 9.81;
 const FASTEST_FALL: f32 = 25.0;
 /// Metres per second and second at which `speed` changes when the graph does not say.
 const HASTE: f32 = 9.0;
@@ -132,6 +133,8 @@ pub struct Person {
     /// The same for someone who is pushed, as a way that leads back to where it began, so that he ends
     /// up as far away as the push says.
     sway: Fade,
+    /// How he gets out of the way of others.
+    yielding: Yielding,
     /// Steps for which nothing moves.
     held: u32,
     /// Whether the graph has changed since the last step.
@@ -245,6 +248,7 @@ impl Person {
             begun: 1,
             slide: Fade::default(),
             sway: Fade::default(),
+            yielding: Yielding::default(),
             held: 0,
             renewed: false,
             jumped: false,
@@ -622,7 +626,7 @@ impl Person {
     }
 
     /// One step, up to where physics takes over.
-    pub(crate) fn step(&mut self, ground: &dyn Ground) {
+    pub(crate) fn step(&mut self, id: PersonId, ground: &dyn Ground, crowd: &Crowd) {
         self.follow();
         let was_loose = self.loose;
         let mut begun = self.decide();
@@ -669,7 +673,8 @@ impl Person {
         if !on_ground {
             self.feet.release();
         }
-        let speed = self.advance(&begun, switches || renewed, on_ground, ground);
+        let around = (ground, crowd, self.stander(id));
+        let speed = self.advance(&begun, switches || renewed, on_ground, around);
         // The feet want to know where the new movement, with steps as long as they are now, would have
         // had them a step ago.
         let cut = (begun.base || renewed).then(|| self.balls(&start));
@@ -825,7 +830,7 @@ impl Person {
         begun: &Begun,
         changes: bool,
         on_ground: bool,
-        ground: &dyn Ground,
+        (ground, crowd, own): (&dyn Ground, &Crowd, Stander),
     ) -> Vec3 {
         let (figure, graph) = (self.figure.clone(), self.graph.clone());
         let round = self.base.round(&graph, &figure, &self.takes);
@@ -876,7 +881,8 @@ impl Person {
         let before = self.root.at;
         self.advance_time();
         if let (Some(round), Some(wanted)) = (round, wanted) {
-            let speed = self.keep_clear(wanted + slide, ground);
+            let speed = crowd.make_room(&own, wanted + slide, &mut self.yielding);
+            let speed = self.keep_clear(speed, ground);
             let ahead = facing * round.way.normalize_or_zero();
             // Someone who still goes much faster than this walk is meant for does not take faster steps
             // than legs can.
@@ -899,6 +905,7 @@ impl Person {
             let to = self.base.parts(&graph, &figure, &self.takes, 0.0);
             self.root = self.root * self.carried(&from, &to);
             let speed = (self.root.at - before) / STEP + slide;
+            let speed = crowd.make_room(&own, speed, &mut self.yielding);
             self.root.at = before + self.keep_clear(speed, ground) * STEP;
         }
         (self.root.at - before) / STEP
@@ -909,7 +916,7 @@ impl Person {
     fn keep_clear(&self, mut speed: Vec3, ground: &dyn Ground) -> Vec3 {
         let height = self.figure.height;
         let at = |share: f32| self.root.at + Vec3::Z * (height * share);
-        let trunk = Trunk { low: at(0.37), high: at(0.8), radius: height * 0.17 };
+        let trunk = Trunk { low: at(0.37), high: at(0.8), radius: height * TRUNK };
         for _ in 0..3 {
             // It goes up and down with the ground.
             let goes = speed + Vec3::Z * self.around.slope().dot(speed.xy());

@@ -69,7 +69,7 @@ fn wrong_names_of_people_are_told_in_chinese() {
     deep(|| {
         let wanted = [
             r#"他的动画图里没有叫 "sped" 的数值，有的是 "speed", "given", "alive""#,
-            r#"没有叫 "atack" 的事件，有的是 "attack", "struck""#,
+            r#"没有叫 "atack" 的事件，有的是 "attack", "bumped", "struck""#,
             r#"没有叫 "jump" 的事件"#,
             r#"没有叫 "legs" 的层，有的是 "upper""#,
             "他没有这根骨头：",

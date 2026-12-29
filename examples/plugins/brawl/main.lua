@@ -140,8 +140,10 @@ plugin.on_step(function(step)
 		if nearest then strike(hero, nearest.x, nearest.y, nearest.far < 2 and step.time or -1, 1.1) end
 	end
 	local x, y, z = hero:place()
-	local back, above = 5 * cos(pitch), 1.3 - 5 * sin(pitch)
-	plugin.set_view({ x = x + sin(look) * back, y = y - cos(look) * back, z = z + above, yaw = look, pitch = pitch, fov = math.rad(55) })
+	-- Farther away and higher up if there are many.
+	local far, down = 4 + 0.2 * settings.men, pitch - 0.01 * settings.men
+	local back, above = far * cos(down), 1.3 - far * sin(down)
+	plugin.set_view({ x = x + sin(look) * back, y = y - cos(look) * back, z = z + above, yaw = look, pitch = down, fov = math.rad(55) })
 end)
 
 -- A ring on the ground shows which of them is the hero.

@@ -113,7 +113,7 @@ Wherever a number may depend on a value, a curve can stand in its place: `over =
 |---|---|---|
 | `from` | One state, several, or `"any"`. A rule from any state also breaks into states whose `next_from` has not passed | It is needed |
 | `to` | The state to go to | It is needed |
-| `on` | An event that the game sends | Only `when` decides |
+| `on` | An event that the game sends, or [`bumped`](#blows) | Only `when` decides |
 | `when` | A condition | Only `on` decides |
 | `keep` | Seconds for which an event waits that comes too early | It is lost |
 | `over` | Seconds in which what is left of the last movement goes away. It takes longer where the body would be thrown around otherwise | As long as is gentle |
@@ -177,10 +177,12 @@ Which push makes somebody stagger, slide or fly stands in the rules, as in the e
 
 **Who is hit.** From when until when a blow counts stands in `at`. During that time the engine looks at everything that the weapon goes through and tells who strikes whom, with which bone, where, in which direction and how fast. It tells each blow once for everybody whom it hits. A shield or a weapon counts as a part of its own: if a blow lands on a shield, the bone of the shield is named. Whether anybody is pushed, stopped or hurt is up to the game.
 
-A thrown body collides with the ground and with walls, comes to rest, and gets up from the pose it lies in. People do not collide with each other yet.
+A thrown body collides with the ground and with walls, comes to rest, and gets up from the pose it lies in.
 
-- [ ] Bodies that hit other people
-- [ ] People who walk make room for each other
+**Into somebody else.** A body that flies into somebody who stands there loses speed to him, more if it hits him with the trunk than with a hand. The engine sends him the event `bumped`, with the direction, the height, and a push: as many metres as somebody flies who is thrown so fast. The rules say what he does, as after a blow: `{ from = "any", to = "thrown", on = "bumped", when = "push > 0.8" }`. Without a rule for `bumped` he stands there like a post. People walk over whoever lies still.
+
+**Room.** People go around each other, slow down behind whoever is in the way, and slowly come apart if they stand in each other. They look 1.2 s ahead, and pass on the right if both sides are free. Nobody is told about it, and no rule is needed. Each one is a third as wide as he is high. A [target](script.md#people) gives way to nobody, so everybody else goes around it.
+
 - [ ] Limbs that come off, bones that are hidden, and joints that change while the game runs
 - [ ] Steps of your own between the movement, the feet and the physics
 

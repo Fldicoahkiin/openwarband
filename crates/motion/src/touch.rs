@@ -2,6 +2,7 @@
 
 use crate::{
     Figure, PersonId, Rigid, STEP, World,
+    crowd::Mark,
     physique::{longest, points},
     rigid::between,
     world::{from, pose, to},
@@ -190,7 +191,7 @@ impl Skin {
 
 impl Target {
     /// Half its length without the round ends, its radius, and where it is.
-    fn capsule(&self) -> (r::Capsule, Rigid) {
+    pub(crate) fn capsule(&self) -> (r::Capsule, Rigid) {
         let radius = self.radius.min(self.height * 0.5).max(0.001);
         let half = (self.height * 0.5 - radius).max(0.0);
         let middle = self.at + Vec3::Z * (radius + half);
@@ -234,12 +235,12 @@ fn ball(start: Vec3, way: Vec3, radius: f32, other: &Placed) -> Option<(f32, Vec
 impl World {
     pub fn add_target(&mut self, target: Target) -> TargetId {
         let id = TargetId(self.id());
-        self.targets.insert(id, target);
+        self.targets.insert(id, Mark { target, was: target.at });
         id
     }
 
     pub fn target_mut(&mut self, id: TargetId) -> Option<&mut Target> {
-        self.targets.get_mut(&id)
+        self.targets.get_mut(&id).map(|mark| &mut mark.target)
     }
 
     pub fn remove_target(&mut self, id: TargetId) -> bool {
@@ -270,7 +271,7 @@ impl World {
             });
             out.extend(near.min_by(|a, b| a.share.total_cmp(&b.share)));
         }
-        for (id, target) in &self.targets {
+        for (id, Mark { target, .. }) in &self.targets {
             let (shape, place) = target.capsule();
             let other = Placed { bone: None, place, shape: &shape, reach: target.reach() };
             let touch = ball(start, way, radius, &other);
@@ -328,7 +329,7 @@ impl World {
                     sweeps(&placed)
                 });
             }
-            for (other, target) in &self.targets {
+            for (other, Mark { target, .. }) in &self.targets {
                 let (shape, place) = target.capsule();
                 let reach = target.reach();
                 look(Whom::Target(*other), place.at, reach, &|| {

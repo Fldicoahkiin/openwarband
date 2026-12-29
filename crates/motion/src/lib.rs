@@ -4,6 +4,8 @@
 //! [`Person`] follows a graph. Whatever a person does, the next thing may begin at once: bones never
 //! jump, neither in place nor in speed.
 
+mod bump;
+mod crowd;
 mod feet;
 mod figure;
 mod file;
@@ -20,6 +22,7 @@ mod rigid;
 mod touch;
 mod world;
 
+pub use bump::BUMPED;
 pub use feet::{Floor, Ground, Level, Obstacle, Trunk};
 pub use figure::{Bone, Figure, Leg};
 pub use file::GraphFile;

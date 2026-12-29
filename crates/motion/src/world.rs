@@ -2,10 +2,12 @@
 
 use crate::{
     Floor, Graph, Ground, Obstacle, Person, Rigid, STEP, Trunk,
+    bump::{Meets, Posts, Touching},
+    crowd::Marks,
     person::Loosen,
     physique::Physique,
     rigid::{between, spin_of},
-    touch::{Hit, Target, TargetId, Whom},
+    touch::{Hit, Whom},
 };
 use glam::{Quat, Vec3};
 use rapier3d::{
@@ -54,7 +56,7 @@ const KEEPS: f32 = 0.25;
 /// Radians a second that a blow makes a body spin for each metre that it is off its middle, at
 /// 1 m/s, and at most.
 const SPIN: f32 = 0.9;
-const MOST_SPIN: f32 = 7.0;
+pub(crate) const MOST_SPIN: f32 = 7.0;
 /// Radians a second at which a weapon that goes through something turns out of it, and the seconds after
 /// which that ends, because there is no room for it.
 const DRAWS: f32 = 9.0;
@@ -82,8 +84,8 @@ struct Caught {
 }
 
 /// Someone whom physics moves.
-struct Body {
-    parts: Vec<r::RigidBodyHandle>,
+pub(crate) struct Body {
+    pub parts: Vec<r::RigidBodyHandle>,
     /// Bones between two parts keep how they were turned.
     local: Vec<Rigid>,
     group: u32,
@@ -92,19 +94,21 @@ struct Body {
     fell: f32,
     /// Weapons that have gone through something since the last blow.
     caught: Vec<Caught>,
+    /// Those who stand near it, and those whom it has hit since the last blow.
+    pub meets: BTreeMap<Whom, Meets>,
     /// How fast every part goes on when the person is no longer stopped. Empty if it is not.
     held: Vec<[r::Vector; 2]>,
 }
 
 impl Body {
-    fn goes(&self) -> bool {
+    pub fn goes(&self) -> bool {
         self.held.is_empty()
     }
 }
 
 pub(crate) struct Someone {
     pub person: Person,
-    body: Option<Body>,
+    pub body: Option<Body>,
     /// Whether he has gone on in this step, and has not been stopped.
     pub goes: bool,
     /// The last of his blows that has hit somebody, and whom.
@@ -221,24 +225,26 @@ pub(crate) fn pose(place: Rigid) -> r::Pose {
     r::Pose::from_parts(to(place.at), r::Rotation::from_array(place.turn.to_array()))
 }
 
-fn place(body: &r::RigidBody) -> Rigid {
+pub(crate) fn place(body: &r::RigidBody) -> Rigid {
     let turn = Quat::from_array(body.rotation().to_array());
     Rigid::new(turn.normalize(), from(body.translation()))
 }
 
 pub struct World {
     pub(crate) people: BTreeMap<PersonId, Someone>,
-    pub(crate) targets: BTreeMap<TargetId, Target>,
+    pub(crate) targets: Marks,
     pub(crate) hits: Vec<Hit>,
+    /// Those who stand in the way of bodies.
+    pub(crate) posts: Posts,
     solids: Solids,
-    physics: r::PhysicsWorld,
+    pub(crate) physics: r::PhysicsWorld,
     groups: [u32; GROUPS as usize],
     next: u32,
 }
 
 /// Bodies of one person do not touch each other. Everyone who is loose has a group, and those of the
 /// same group pass through each other; the least used one is taken.
-const GROUPS: u32 = 31;
+pub(crate) const GROUPS: u32 = 31;
 
 impl Default for World {
     fn default() -> Self {
@@ -257,8 +263,9 @@ impl World {
         settings.normalized_max_corrective_velocity = 20.0;
         Self {
             people: BTreeMap::new(),
-            targets: BTreeMap::new(),
+            targets: Marks::new(),
             hits: vec![],
+            posts: Posts::new(),
             solids: Solids::default(),
             physics,
             groups: [0; GROUPS as usize],
@@ -347,18 +354,19 @@ impl World {
 
     /// Goes on by [`STEP`].
     pub fn step(&mut self) {
+        let crowd = self.crowd();
         let mut people = std::mem::take(&mut self.people);
-        for someone in people.values_mut() {
+        for (id, someone) in &mut people {
             let waits = someone.person.wait();
             self.stop(someone, waits);
             someone.goes = !waits;
             if waits {
                 continue;
             }
-            someone.person.step(&self.solids);
+            someone.person.step(*id, &self.solids, &crowd);
             match someone.person.ask.take() {
                 Some(Loosen::Begin { push, height }) => {
-                    self.loosen(someone);
+                    self.loosen(*id, someone);
                     if let Some(push) = push {
                         self.push(someone, push, height);
                     }
@@ -371,10 +379,12 @@ impl World {
             }
         }
         if people.values().any(|someone| someone.body.as_ref().is_some_and(Body::goes)) {
-            self.simulate(&mut people);
+            let touching = self.meet(&mut people);
+            self.simulate(&mut people, touching);
         }
         self.people = people;
         self.strike();
+        self.targets.values_mut().for_each(|mark| mark.was = mark.target.at);
     }
 
     /// Stops the body of someone in the air, or lets it go on as fast as it was.
@@ -402,7 +412,7 @@ impl World {
     }
 
     /// Makes a body of someone, where the bones are and with the speeds they have.
-    fn loosen(&mut self, someone: &mut Someone) {
+    fn loosen(&mut self, id: PersonId, someone: &mut Someone) {
         self.settle(someone);
         let person = &someone.person;
         let physique = person.figure.physique();
@@ -434,7 +444,8 @@ impl World {
         }
         let mut parts = vec![];
         for (n, part) in physique.parts.iter().enumerate() {
-            let mut body = r::RigidBodyBuilder::dynamic().pose(pose(now[n]));
+            let body = r::RigidBodyBuilder::dynamic().pose(pose(now[n]));
+            let mut body = body.user_data(id.0.into());
             if keeps {
                 let spin = spin_of(now[n].turn * then[n].turn.conjugate()) / STEP;
                 let speed = (shown[n].at - then[n].at) / STEP;
@@ -474,6 +485,7 @@ impl World {
             touching: 0.0,
             fell: 0.0,
             caught: vec![],
+            meets: BTreeMap::new(),
             held: vec![],
         });
     }
@@ -493,15 +505,10 @@ impl World {
         let Some(body) = &mut someone.body else { return };
         (body.touching, body.fell) = (0.0, 0.0);
         body.caught.iter_mut().for_each(|caught| caught.seconds = 0.0);
+        body.meets.clear();
+        let body = &*body;
+        let (middle, speed, _) = self.whole(body);
         let bodies = &mut self.physics.bodies;
-        let (mut middle, mut speed, mut mass) = (Vec3::ZERO, Vec3::ZERO, 0.0);
-        for part in &body.parts {
-            let part = &bodies[*part];
-            middle += from(part.center_of_mass()) * part.mass();
-            speed += from(part.linvel()) * part.mass();
-            mass += part.mass();
-        }
-        (middle, speed) = (middle / mass, speed / mass);
         let change = push - speed * (1.0 - KEEPS);
         let off = if height > 0.0 { someone.person.root.at.z + height - middle.z } else { 0.0 };
         let spin = (Vec3::Z * off.clamp(-0.6, 0.6)).cross(push) * SPIN;
@@ -515,7 +522,7 @@ impl World {
         }
     }
 
-    fn simulate(&mut self, people: &mut BTreeMap<PersonId, Someone>) {
+    fn simulate(&mut self, people: &mut BTreeMap<PersonId, Someone>, touching: Touching) {
         let (mut fastest, mut rush) = (0.0f32, false);
         for someone in people.values_mut() {
             let Some(body) = someone.body.as_mut().filter(|body| body.goes()) else { continue };
@@ -570,6 +577,7 @@ impl World {
         let before = before.flat_map(|body| &body.parts).copied();
         let before: Vec<Vec3> =
             before.map(|part| from(self.physics.bodies[part].translation())).collect();
+        let hooks = Hooks { touching };
         for _ in 0..count {
             for (body, physique, turns) in &wanted {
                 muscles(&mut self.physics.bodies, body, physique, turns, STEP / count as f32);
@@ -577,16 +585,16 @@ impl World {
                     slow(&mut self.physics.bodies[*part]);
                 }
             }
-            self.physics.step_with_events(&Gently, &());
+            self.physics.step_with_events(&hooks, &());
         }
         drop(wanted);
         self.hold_back(people, &before);
-        for someone in people.values_mut() {
+        for (id, someone) in people.iter_mut() {
             if !self.read(someone) {
                 // The numbers have run over. It goes on at rest, from where it was.
                 let person = &mut someone.person;
                 person.moved(&person.before[0].world.clone(), true, None);
-                self.loosen(someone);
+                self.loosen(*id, someone);
             }
         }
     }
@@ -707,11 +715,22 @@ impl World {
     }
 }
 
-/// Pushes a weapon out of what it is in as if it hardly touched it. Nobody holds his spear out of the
-/// wall that he stands at, and pushed out at once it would take him along.
-struct Gently;
+/// What decides about contacts between two bodies.
+struct Hooks {
+    touching: Touching,
+}
 
-impl r::PhysicsHooks for Gently {
+impl r::PhysicsHooks for Hooks {
+    /// Bodies stop only at some of those who stand.
+    fn filter_contact_pair(&self, context: &r::PairFilterContext) -> Option<r::SolverFlags> {
+        let number = |body: Option<r::RigidBodyHandle>| Some(context.bodies.get(body?)?.user_data);
+        let (a, b) = (number(context.rigid_body1)?, number(context.rigid_body2)?);
+        let touch = self.touching.contains(&(a, b)) || self.touching.contains(&(b, a));
+        touch.then_some(r::SolverFlags::COMPUTE_RIGID_IMPULSES)
+    }
+
+    /// Pushes a weapon out of what it is in as if it hardly touched it. Nobody holds his spear out of the
+    /// wall that he stands at, and pushed out at once it would take him along.
     fn modify_solver_contacts(&self, context: &mut r::ContactModificationContext) {
         if let r::ModifiableContacts::Rigid(contacts) = &mut context.contacts {
             contacts.solver_contacts.iter_mut().for_each(|c| c.dist = c.dist.max(-GENTLY));
@@ -731,7 +750,7 @@ fn slow(part: &mut r::RigidBody) {
 }
 
 /// The group of the bodies of one person: they touch everything but each other.
-fn groups(group: u32) -> r::InteractionGroups {
+pub(crate) fn groups(group: u32) -> r::InteractionGroups {
     let own = r::Group::from_bits_retain(1 << group);
     let others = r::Group::from_bits_retain(if group == GROUPS { u32::MAX } else { !(1 << group) });
     r::InteractionGroups::new(own, others, r::InteractionTestMode::And)

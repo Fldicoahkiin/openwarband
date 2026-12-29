@@ -236,7 +236,7 @@ who:send("struck", {
 - People of all plugins are in the same world and can hit each other. Those of a plugin go when it is loaded again.
 - `man:place()` gives four numbers, and `state`, `bone`, `get_pose` and `scene.people` fill a table that they are given. With hundreds of people that leaves no garbage behind.
 - Saving the graph while the game runs changes everybody who follows it, and the plugin goes on. Saving the model loads the plugin again.
-- [ ] People make room for each other and for targets when they walk.
+- People [make room](motion.md#blows) for each other and for targets when they walk, and whoever is thrown into somebody knocks against him. No plugin has to do anything for it.
 
 <a id="between"></a>
 ## Between two steps

@@ -292,7 +292,7 @@ fn a_wrong_name_is_told_with_those_that_are_there() {
     deep(|| {
         let wanted = [
             r#"his graph has no value called "sped"; it has "speed", "given", "alive""#,
-            r#"his graph has no event called "atack"; it has "attack", "struck""#,
+            r#"his graph has no event called "atack"; it has "attack", "bumped", "struck""#,
             r#"his graph has no event called "jump""#,
             r#"his graph has no layer called "legs"; it has "upper""#,
             r#"he has no bone the text "hed"; he has "#,
@@ -437,30 +437,39 @@ fn people_go_with_their_plugin() {
 }
 
 #[test]
-fn the_example_fight_goes_on_for_a_minute() {
+fn the_example_fight_goes_on_for_a_minute_and_nobody_stands_in_anybody() {
     deep(|| {
         let options = Options {
             folders: vec![Path::new(FIGURE).join("../plugins")],
             only: vec!["brawl".into()],
+            values: serde_json::from_str(r#"{ "brawl": { "men": 15 } }"#).unwrap(),
             ..Options::default()
         };
         let ground = [(-40, -40), (40, -40), (40, 40), (-40, -40), (40, 40), (-40, 40)];
         let ground = ground.map(|(x, y)| Vec3::new(x as f32, y as f32, 0.0));
         let host = Host::with_world(options, |world| _ = world.scene.add_shape(&ground, "stone"));
         let mut play = Play::new(host.unwrap());
-        let (mut flew, mut lowest) = (0.0f32, 0.0f32);
+        let (mut flew, mut lowest, mut nearest) = (0.0f32, 0.0f32, f32::MAX);
         for _ in 0..3600 {
             steps(&mut play, 1);
+            let mut stand = vec![];
             for (_, body) in play.plugins.world().bodies() {
-                let head = body.figure.names.iter().position(|name| name == "head").unwrap();
-                let at = body.bones()[head].place;
+                let bone = |name| body.figure.names.iter().position(|other| other == name).unwrap();
+                let [at, chest] = ["head", "chest"].map(|name| body.bones()[bone(name)].place);
                 assert!(at.is_finite() && at.truncate().length() < 60.0, "{at}");
                 (flew, lowest) = (flew.max(at.z), lowest.min(at.z));
+                if (1.4..1.6).contains(&at.z) {
+                    stand.push(chest.truncate());
+                }
+            }
+            for (n, one) in stand.iter().enumerate() {
+                nearest = stand[..n].iter().map(|two| one.distance(*two)).fold(nearest, f32::min);
             }
         }
         no_problems(&mut play);
-        assert_eq!(play.plugins.world().bodies().count(), 6);
+        assert_eq!(play.plugins.world().bodies().count(), 16);
         // Somebody has been thrown higher than anybody can stand, and nobody is in the ground.
         assert!(flew > 1.9 && lowest > -0.05, "from {lowest} to {flew} m");
+        assert!(nearest > 0.4, "two who stand are {nearest} m apart");
     });
 }

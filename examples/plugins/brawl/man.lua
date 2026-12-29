@@ -33,6 +33,9 @@ return {
 		{ from = "thrown", to = "thrown", on = "struck" },
 		{ from = "any", to = "pushed", on = "struck", when = "push > 1", over = 0.06 },
 		{ from = "any", to = "stagger", on = "struck", over = 0.06 },
+		-- Somebody who flies has hit him.
+		{ from = "any", to = "thrown", on = "bumped", when = "push > 0.8" },
+		{ from = "any", to = "stagger", on = "bumped", over = 0.06 },
 		{ from = "stand", to = "walk", when = "speed > 0.2" },
 		{ from = "walk", to = "stand", when = "speed < 0.1" },
 		{ from = { "stand", "walk" }, to = "strike", on = "attack", keep = 0.25 },

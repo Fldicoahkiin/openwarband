@@ -137,12 +137,14 @@ get_up = { play = { front = "get_up_front", back = "get_up_back" } },
 { from = "thrown", to = "thrown", on = "struck" },
 { from = "any", to = "pushed", on = "struck", when = "push > 1", over = 0.06 },
 { from = "any", to = "stagger", on = "struck", over = 0.06 },
+{ from = "any", to = "thrown", on = "bumped", when = "push > 0.8" },
+{ from = "any", to = "stagger", on = "bumped", over = 0.06 },
 { from = { "stagger", "pushed" }, to = "stand", when = "done" },
 { from = "thrown", to = "get_up", when = "at_rest > 0.8 and alive" },
 { from = "get_up", to = "stand", when = "done" },
 ```
 
-A blow comes with a push in metres. Up to 1 he takes steps, up to 5 he slides on both feet, and beyond that he flies. `push = true` makes him end exactly that far away. `given` is the direction, and picks the movement. `thrown` hands his body over to physics; when it has lain still for 0.8 s, he gets up from the side he lies on.
+A blow comes with a push in metres. Up to 1 he takes steps, up to 5 he slides on both feet, and beyond that he flies. `push = true` makes him end exactly that far away. `given` is the direction, and picks the movement. `thrown` hands his body over to physics; when it has lain still for 0.8 s, he gets up from the side he lies on. The engine sends `bumped` itself, to whoever stands where somebody else flies.
 
 ```sh
 cargo run --release -p wse3-motion --example act -- film examples/figure/fighter.lua blows.png --do "0.5 attack, 2 struck back 0.7, 4 struck left 3, 6 struck ahead 9"
