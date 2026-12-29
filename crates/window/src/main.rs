@@ -82,6 +82,10 @@ struct Arguments {
     /// The module that the scene is from.
     #[arg(long, default_value = "Native")]
     module: String,
+    /// The scene of this module of yours, and what is changed is written into it. Otherwise that is kept
+    /// beside the key for agents. See `docs/editing.md`.
+    #[arg(long, value_name = "MODULE", requires = "scene", requires = "agent")]
+    edit: Option<String>,
     /// A folder with the heights of the grounds, see `docs/places.md`. They are flat without it.
     #[arg(long, env = "WSE3_GROUNDS")]
     grounds: Option<PathBuf>,
@@ -166,6 +170,10 @@ const CHINESE: &[(&str, &str)] = &[
         "游戏的文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。也可以写在环境变量 WSE3_GAME 里",
     ),
     ("module", "场景属于哪个模组"),
+    (
+        "edit",
+        "用你自己这个模组的场景，改动也写进它里面。不写时，改动存在 AI 口令文件旁边。见 `docs/zh-CN/editing.md`",
+    ),
     (
         "grounds",
         "放着地面高度的文件夹，见 `docs/zh-CN/places.md`。没有它，地面是平的。也可以写在环境变量 WSE3_GROUNDS 里",
@@ -265,9 +273,9 @@ fn main() -> Result<()> {
         steady: arguments.picture.is_some(),
         ..DeviceOptions::default()
     };
-    // Changes go beside the key, and the module stays as it is.
-    let keep = match arguments.agent {
-        Some(Allowed::Editor) => {
+    let keep = match (arguments.agent, &arguments.edit) {
+        (Some(Allowed::Editor), Some(_)) => Some(Keep::Module),
+        (Some(Allowed::Editor), None) => {
             let key = arguments.agent_key.clone().map_or_else(wse3_mcp::key::usual_place, Ok)?;
             Some(Keep::Own(key.with_file_name("edits")))
         }
@@ -280,7 +288,7 @@ fn main() -> Result<()> {
         settings: arguments.settings,
         visit: arguments.scene.zip(arguments.game).map(|(scene, game)| Visit {
             game,
-            module: arguments.module,
+            module: arguments.edit.unwrap_or(arguments.module),
             place: Place {
                 scene,
                 grounds: arguments.grounds,

@@ -28,6 +28,11 @@ pub struct Game {
 impl Game {
     /// `before` can put something into the folder of the key, which is empty.
     pub async fn start(scene: &str, access: &str, before: impl FnOnce(&Path)) -> Self {
+        Self::start_in(&named("WSE3_GAME"), &["--scene", scene, "--agent", access], before).await
+    }
+
+    /// The same with another folder of the game.
+    pub async fn start_in(game: &Path, options: &[&str], before: impl FnOnce(&Path)) -> Self {
         let folder = std::env::temp_dir().join(format!("wse3-plays-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
@@ -36,9 +41,9 @@ impl Game {
         let program = env!("CARGO_BIN_EXE_wse3-window");
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/blockman");
         let mut command = std::process::Command::new(program);
-        command.arg(plugin).args(["--scene", scene, "--headless", "60", "--agent", access]);
+        command.arg(plugin).args(["--headless", "60"]).args(options);
         command.arg("--grounds").arg(named("WSE3_REFERENCE").join("ground"));
-        command.arg("--game").arg(named("WSE3_GAME")).arg("--agent-key").arg(&key_file);
+        command.arg("--game").arg(game).arg("--agent-key").arg(&key_file);
         let program = command.stdout(Stdio::null()).spawn().unwrap();
         let until = Instant::now() + Duration::from_secs(120);
         while Key::read(&key_file).is_err() {

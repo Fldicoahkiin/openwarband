@@ -14,16 +14,13 @@ use wse3_assets::{Library, ObjectKind, SceneDocument};
 use wse3_edit::{
     Command, Draft, Line, Names, ObjectId, Site, Step,
     check::{Checker, Finding, Found, Mark, Module, Query, Report},
-    diff, save, write,
+    diff, is_original, save, write,
 };
 use wse3_stage::{
     ground::Heights,
     scene::{Place, View},
 };
 use wse3_words::{Language, Words, say};
-
-/// The modules that come with the game. Nothing is written into them.
-const ORIGINALS: [&str; 4] = ["Native", "Napoleonic Wars", "Viking Conquest", "Ogniem i Mieczem"];
 
 /// Where changes are kept.
 #[derive(Clone, Debug)]
@@ -57,6 +54,11 @@ fn read(path: &Path) -> Result<Vec<u8>> {
     std::fs::read(path).with_context(|| path.display().to_string())
 }
 
+/// Where the file of a scene stays as it was before anybody changed it.
+fn untouched(scene: &Path) -> PathBuf {
+    scene.with_extension("sco.original")
+}
+
 impl Work {
     /// Makes the folder, and lets the library and the place take the scene from there.
     pub fn begin(
@@ -70,10 +72,10 @@ impl Work {
         let target = match keep {
             Keep::Module => {
                 ensure!(
-                    !ORIGINALS.iter().any(|name| name.eq_ignore_ascii_case(module)),
+                    !is_original(module),
                     say!(
-                        "{module} comes with the game, and nothing is written into it. Copy its folder under a new name and take that one",
-                        "{module} 是游戏自带的模组，不会往里面写。先把它的文件夹换个名称复制一份，再用那一份"
+                        "{module} comes with the game, and nothing is written into it. Make a module of your own with `wse3-edit copy {module} MyModule` and take that one",
+                        "{module} 是游戏自带的模组，不会往里面写。先用 `wse3-edit copy {module} 我的模组` 复制一份，再用那一份"
                     )
                 );
                 original.clone()
@@ -86,16 +88,18 @@ impl Work {
         let measured = grounds.as_deref().map(|folder| Heights::read(folder, &about.name));
         let heights = measured.transpose()?.flatten();
         let mut site = Site { names: Names::new(library), grid: about.grid(), heights };
-        let mut first = read(&original)?;
-        if target != original && target.exists() {
+        let untouched = untouched(&original);
+        let from_before = target == original && untouched.exists();
+        let mut first = read(if from_before { &untouched } else { &original })?;
+        let now = if target.exists() { read(&target)? } else { first.clone() };
+        if now != first {
             // Somebody goes on with what they have saved. The heights were measured without that.
-            let kept = read(&target)?;
             let mut draft = Draft::open(&first, site.clone())?;
-            let kept_scene = SceneDocument::parse(&kept)?;
-            let commands = diff(draft.document(), &kept_scene, &site.names).commands;
+            let scene = SceneDocument::parse(&now)?;
+            let commands = diff(draft.document(), &scene, &site.names).commands;
             draft.run("as it was kept", &commands)?;
             site.heights = draft.heights().cloned();
-            first = kept;
+            first = now;
         }
         let index = grounds.as_deref().map(|folder| -> Result<Option<(PathBuf, Value)>> {
             let index: Vec<Value> = serde_json::from_slice(&read(&folder.join("index.json"))?)?;
@@ -265,7 +269,7 @@ impl<'a> Editing<'a> {
         }
         let mut first = None;
         if *target == self.work.original {
-            let kept = target.with_extension("sco.original");
+            let kept = untouched(target);
             if !kept.exists() {
                 save(&kept, &self.work.first)?;
                 first = Some(kept);

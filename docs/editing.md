@@ -10,6 +10,7 @@ People and AI change the scenes of a module with the same commands. A command is
 - [What two scenes differ in](#diff)
 - [Mistakes that are found](#check)
 - [With an AI](#ai)
+- [In a module of your own](#module)
 - [Files](#files)
 - [What cannot be changed](#limits)
 - [Why it is made this way](#decisions)
@@ -193,12 +194,40 @@ This lets an AI change the scene as well as play in it. How it connects is writt
 
 The module stays as it was. `save` writes the scene into the folder `edits` beside the key file, and the next start goes on with it.
 
+<a id="module"></a>
+## In a module of your own
+
+Nothing is written into the modules that come with the game. Make one of your own first:
+
+```sh
+wse3-edit copy Native MyModule --game C:\Warband
+```
+
+```text
+Native: 704 files, 76 MB
+10 %
+...
+made C:\Warband\Modules\MyModule
+```
+
+Without a new name, only the size is told. `--light` copies only what this engine reads, without languages and sounds; the game itself does not start such a module.
+
+`--edit MyModule` takes the scene from that module and writes it back there:
+
+```sh
+wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent editor --edit MyModule
+```
+
+Only the person who starts the program chooses the module. An AI cannot take another one, and writes nothing but this scene in the folder `SceneObj`.
+
+The first time a scene is written, its file from before stays beside it as `scn_village_1.sco.original`. To have it back, delete `scn_village_1.sco` and take `.original` off the other name.
+
 <a id="files"></a>
 ## Files
 
 - What was not changed is written as it was, byte for byte, also what nobody knows the meaning of.
 - A file is written beside its place, read again and compared, and then put there in one go. If the power fails, the file is either the old one or the new one.
-- The file from before stays beside it with `.old` at the end of its name.
+- The file from before stays beside it with `.old` at the end of its name. In [a module of your own](#module), the very first one stays as well.
 - A file that could not be written as it was is not opened, so nothing in it is lost.
 - WSE2 1.1.5.9 opens what is written. In four changed scenes, one of them brought up from version 2, it has shown every object by the right name in the right place, turn and size. Raised and lowered ground was within 0.8 mm of the heights before and what the file adds, and painted ground was where it belongs.
 

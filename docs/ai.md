@@ -63,7 +63,7 @@ recording  {"action": "play", "name": "upstairs"}    → {"same": true, "steps":
 - **A token that is new every time.** It is in the key file, which only the user who runs the engine can read, and goes when the engine ends. It is never printed.
 - **No pages.** A request with an `Origin`, with another `Host`, or that is not JSON is refused, so that no page can come in through a browser.
 - **Limits.** Heads, bodies, connections and waiting calls have a largest size, and everything that a client has to send has ten seconds. A client that breaks off ends its call.
-- **Its own folders.** Recordings and values go into the folder for them and nowhere else, and a scene that an [editor](editing.md#ai) saves goes into `edits` beside the key. A name is made of a to z, digits, `_` and `-`. No recording and no values are overwritten or deleted, and of a scene the one saved before is kept. The settings file of the player stays as it is.
+- **Its own folders.** Recordings and values go into the folder for them and nowhere else, and a scene that an [editor](editing.md#ai) saves goes into `edits` beside the key, or into the [module](editing.md#module) that was named at the start. A name is made of a to z, digits, `_` and `-`. No recording and no values are overwritten or deleted, and of a scene the one saved before is kept. The settings file of the player stays as it is.
 - **Pictures show the game** and nothing else on the screen.
 - **The player can end it at any time.** While an AI plays, Escape in the window gives the game back and closes the way in. When the program ends, so does the way in.
 

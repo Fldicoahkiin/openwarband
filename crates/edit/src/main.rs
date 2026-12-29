@@ -5,7 +5,7 @@ use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
 use wse3_assets::{Library, ObjectKind, SceneDocument};
 use wse3_edit::{
-    Draft, LeftOut, Line, Names, Site, Step,
+    Copy, Draft, LeftOut, Line, Names, Site, Step,
     check::{Checker, Finding, Found, Module, Query, Report},
     diff, save, write,
 };
@@ -137,6 +137,19 @@ enum Order {
         #[arg(long)]
         since: Option<PathBuf>,
     },
+    /// Makes a module of your own out of another one, and says first how large it is.
+    Copy {
+        /// The module to copy, a folder in `Modules`.
+        module: String,
+        /// The name of the new one. If left out, nothing is copied and only the size is told.
+        name: Option<String>,
+        /// The folder of the game, with `CommonRes`, `Textures` and `Modules`.
+        #[arg(long, env = "WSE3_GAME")]
+        game: PathBuf,
+        /// Copies only what the engine reads. The game does not start such a module.
+        #[arg(long)]
+        light: bool,
+    },
 }
 
 const ABOUT: &str = "修改、比较、检查一个模组的场景";
@@ -192,6 +205,15 @@ const CHINESE: &[(&str, &str, Texts)] = &[
         "check",
         "检查场景：悬空的、埋住的、互相插着的，还有走不通的路",
         &[("since", "以前的一份场景文件。只说从那以后新出现的问题")],
+    ),
+    (
+        "copy",
+        "把一个模组复制成自己的模组，先说有多大",
+        &[
+            ("module", "要复制的模组，Modules 里的一个文件夹"),
+            ("name", "新模组的名称。不写就只说大小，什么也不复制"),
+            ("light", "只复制引擎要读的。这样的模组在原版游戏里启动不了"),
+        ],
     ),
 ];
 const SPEECH: (&str, &str) = ("language", "全部消息用的语言，不写就跟随系统");
@@ -322,6 +344,28 @@ fn run(mut open: Open, script: &Path, out: Option<PathBuf>, only_try: bool) -> R
     Ok(())
 }
 
+fn copy(game: &Path, module: &str, name: Option<String>, light: bool) -> Result<()> {
+    let copy = Copy::of(game, module, light)?;
+    let (count, size) = (copy.files(), copy.bytes().div_ceil(1 << 20));
+    println!(
+        "{}",
+        say!("{module}: {count} files, {size} MB", "{module}：{count} 个文件，{size} MB")
+    );
+    let Some(name) = name else { return Ok(()) };
+    let mut told = 0;
+    let made = copy.make(&name, |bytes| {
+        // Ten lines, however large it is.
+        let part = bytes * 10 / copy.bytes().max(1);
+        if part > told {
+            told = part;
+            println!("{} %", part * 10);
+        }
+    })?;
+    let folder = made.display();
+    println!("{}", say!("made {folder}", "已建好 {folder}"));
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let language = arguments::language(std::env::args_os());
     language.speak();
@@ -368,6 +412,7 @@ fn main() -> Result<()> {
                 None => told(&report.findings.iter().collect::<Vec<_>>()),
             }
         }
+        Order::Copy { module, name, game, light } => copy(&game, &module, name, light)?,
     }
     Ok(())
 }

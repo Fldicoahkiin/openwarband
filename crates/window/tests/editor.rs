@@ -6,11 +6,7 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::Game;
-
-fn named(name: &str) -> std::path::PathBuf {
-    std::env::var_os(name).unwrap_or_else(|| panic!("{name} names a folder")).into()
-}
+use support::{Game, named};
 
 fn list(value: &Value) -> &Vec<Value> {
     value.as_array().unwrap_or_else(|| panic!("{value} is no list"))
@@ -108,7 +104,7 @@ async fn it_finds_and_mends_what_somebody_has_done_wrong() {
         std::fs::write(folder.join(format!("{SCENE}.sco")), draft.bytes().unwrap()).unwrap();
     })
     .await;
-    let view = json!({ "at": [110, 104, 0], "above": 50, "numbers": true });
+    let view = json!({ "at": [110, 103, 36.5], "from": [104, 84, 43], "numbers": true });
     game.seen("editor-spoiled", "view", view.clone()).await;
     let found = game.call("edit", json!({ "do": "check" })).await;
     let mut kinds: Vec<&str> =
@@ -127,4 +123,73 @@ async fn it_finds_and_mends_what_somebody_has_done_wrong() {
     assert_eq!((&left["faults_in_all"], list(&left["done"]).len()), (&json!(0), 5));
     game.seen("editor-mended", "view", view).await;
     game.end().await;
+}
+
+/// The game with nothing of its own but the folder for modules.
+fn game_beside(name: &str) -> std::path::PathBuf {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink as symlink_dir;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_dir;
+    let folder = std::env::temp_dir().join(format!("wse3-game-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(folder.join("Modules")).unwrap();
+    let game = named("WSE3_GAME");
+    for part in ["CommonRes", "Data", "Textures", "TexturesHD", "Modules/Native"] {
+        if game.join(part).is_dir() {
+            symlink_dir(game.join(part), folder.join(part)).unwrap();
+        }
+    }
+    folder
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and a graphics card"]
+async fn it_writes_into_a_module_of_ones_own_and_keeps_what_was_there() {
+    const SCENE: &str = "scn_quick_battle_3";
+    let folder = game_beside("own");
+    let options = |module: &'static str| ["--scene", SCENE, "--agent", "editor", "--edit", module];
+    // The modules of the game stay as they are.
+    let refused = std::process::Command::new(env!("CARGO_BIN_EXE_wse3-window"))
+        .args(["--headless", "1", "--game"])
+        .arg(&folder)
+        .arg("--agent-key")
+        .arg(folder.join("agent.json"))
+        .args(options("Native"))
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success() && said.contains("wse3-edit copy Native"), "{said}");
+
+    wse3_edit::Copy::of(&folder, "Native", false).unwrap().make("Mine", |_| ()).unwrap();
+    let scene = |module: &str| folder.join("Modules").join(module).join("SceneObj");
+    let file = scene("Mine").join(format!("{SCENE}.sco"));
+    let before = std::fs::read(&file).unwrap();
+    let game = Game::start_in(&folder, &options("Mine"), |_| ()).await;
+    let script = "raise at 345 200 radius 10 soft 0.5 by 3\nplace spr_barrel at 345 200 ground";
+    game.call("edit", json!({ "script": script })).await;
+    let near = json!({ "near": [345, 200, 0], "within": 2, "name": "barrel" });
+    let barrel = game.call("find", near.clone()).await["things"][0]["place"].clone();
+    let saved = game.call("edit", json!({ "do": "save" })).await;
+    let kept = std::path::PathBuf::from(saved["original"].as_str().unwrap());
+    assert_eq!(std::path::Path::new(saved["file"].as_str().unwrap()), file);
+    assert_eq!(std::fs::read(&kept).unwrap(), before);
+    // The next time it is there already, and stays.
+    game.call("edit", json!({ "script": "place spr_barrel at 348 200 ground" })).await;
+    assert_eq!(game.call("edit", json!({ "do": "save" })).await["original"], Value::Null);
+    assert_eq!(std::fs::read(&kept).unwrap(), before);
+    game.end().await;
+
+    // Another day: everything is where it was, the raised ground as well.
+    let game = Game::start_in(&folder, &options("Mine"), |_| ()).await;
+    assert_eq!(game.call("edit", json!({ "do": "changes" })).await["commands_in_all"], 0);
+    assert_eq!(game.call("find", near).await["things"][0]["place"], barrel);
+    assert_eq!(game.call("edit", json!({ "do": "check" })).await["faults_in_all"], 0);
+    let on_top = json!({ "x": 345, "y": 198, "near": 0.5 });
+    let foot = game.call("go", on_top).await["place"][2].as_f64().unwrap();
+    assert!((foot - barrel[2].as_f64().unwrap()).abs() < 0.6, "{foot} beside {barrel}");
+    game.end().await;
+    let original =
+        std::fs::read(named("WSE3_GAME").join(format!("Modules/Native/SceneObj/{SCENE}.sco")));
+    assert_eq!(original.unwrap(), before);
+    std::fs::remove_dir_all(folder.join("Modules/Mine")).unwrap();
 }

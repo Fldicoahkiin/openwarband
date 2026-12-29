@@ -10,6 +10,7 @@
 - [两份场景差在哪里](#diff)
 - [能查出的问题](#check)
 - [让 AI 来改](#ai)
+- [改自己的模组](#module)
 - [文件](#files)
 - [不能改的](#limits)
 - [为什么这样做](#decisions)
@@ -193,12 +194,40 @@ wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds h
 
 模组保持原样。`save` 把场景写进口令文件旁边的 `edits` 文件夹，下次启动从那里接着改。
 
+<a id="module"></a>
+## 改自己的模组
+
+游戏自带的模组不会写。先复制一份自己的：
+
+```sh
+wse3-edit copy Native MyModule --game C:\Warband
+```
+
+```text
+Native：704 个文件，76 MB
+10 %
+...
+已建好 C:\Warband\Modules\MyModule
+```
+
+不写新名称，就只说有多大。`--light` 只复制这个引擎要读的，不带语言和声音；这样的模组在原版游戏里启动不了。
+
+`--edit MyModule` 从这个模组取场景，改完也写回那里：
+
+```sh
+wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent editor --edit MyModule
+```
+
+改哪个模组只由启动程序的人决定。AI 换不了，它也只写 `SceneObj` 文件夹里的这一个场景。
+
+第一次写某个场景时，原来的文件留在旁边，名称是 `scn_village_1.sco.original`。要还原，删掉 `scn_village_1.sco`，再把另一个文件名末尾的 `.original` 去掉。
+
 <a id="files"></a>
 ## 文件
 
 - 没有改过的内容按原样写回，逐字节相同，不知道含义的部分也一样。
 - 新文件先写在旁边，读出来比较过，再一次换上去。中途断电，文件要么是旧的，要么是新的。
-- 之前的一份留在旁边，名称末尾加 `.old`。
+- 之前的一份留在旁边，名称末尾加 `.old`。[改自己的模组](#module)时，最早的一份也会留着。
 - 不能按原样写回的文件不会打开，所以不会丢内容。
 - 写出来的文件能在 WSE2 1.1.5.9 里打开。核对过四个改过的场景，其中一个是从版本 2 升上来的：每个物件的名称、位置、朝向和大小都对。抬高和压低的地面，和“原来的高度加上文件里增加的高度”最多差 0.8 毫米，刷过的地面也都在该在的地方。
 
