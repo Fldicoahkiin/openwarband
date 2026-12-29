@@ -204,8 +204,8 @@ fn a_pose_that_is_read_is_one_that_a_body_takes() {
             plugin.on_step(function(step)
                 if step.number ~= 30 then return end
                 local values = man:get_pose()
-                assert(values.count == #man.names * 10)
-                assert(man:get_pose(room) == room and man:get_pose(list) == list and #list == values.count)
+                assert(ffi.sizeof(values) == #man.names * 10 * 8)
+                assert(man:get_pose(room) == room and man:get_pose(list) == list and #list == #man.names * 10)
                 local bone = man:bone("chest")
                 local at = (man.bones.chest - 1) * 10
                 assert(values[at] == bone.x and values[at + 6] == bone.qw and list[at + 1] == bone.x)

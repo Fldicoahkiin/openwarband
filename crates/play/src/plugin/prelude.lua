@@ -69,58 +69,70 @@ end
 
 -- Numbers ------------------------------------------------------------------------------------------------
 
--- Arrays of `ffi` as plugins get them. LuaJIT's own would let a wrong index write anywhere.
-local arrays = {}
+-- A value in the words of an error.
+local function shown(value)
+	if type(value) == "string" then return say("the text %q", "文字 %q", #value > 40 and sub(value, 1, 40) .. "…" or value) end
+	if type(value) == "table" then return say("a table", "一张表") end
+	if type(value) == "function" then return say("a function", "一个函数") end
+	-- Of what has no other name, no address either.
+	if type(value) == "userdata" or type(value) == "thread" then return type(value) end
+	return tostring(value)
+end
+
+-- Arrays of `ffi` as plugins get them. LuaJIT's own would let a wrong index write anywhere, and it finds
+-- the fields of a structure before it asks whoever guards it. So what a plugin holds is a structure with
+-- nothing in it. All about the array is here: its numbers `at`, their `count` and `bytes`, and the `name`
+-- of their type. Nothing of this gets to a plugin, and nothing that a plugin says is taken for it.
+local kept = setmetatable({}, { __mode = "k" })
 local element = { float = "float", double = "double", int8_t = "int8_t", uint8_t = "uint8_t", int16_t = "int16_t", uint16_t = "uint16_t", int32_t = "int32_t", uint32_t = "uint32_t", int = "int32_t", ["unsigned char"] = "uint8_t" }
-local is_array = {}
 
-local function array_type(name)
-	local found = arrays[name]
-	if found then return found end
-	local bounds = {
-		__index = function(self, i)
-			if type(i) == "number" and i >= 0 and i < self.count then return self.at[i] end
-			error(say("there is no element %s; the array has %d, counted from 0", "没有第 %s 个；这个数组有 %d 个，从 0 数起", tostring(i), self.count), 2)
-		end,
-		__newindex = function(self, i, value)
-			if type(i) == "number" and i >= 0 and i < self.count then self.at[i] = value return end
-			error(say("there is no element %s; the array has %d, counted from 0", "没有第 %s 个；这个数组有 %d 个，从 0 数起", tostring(i), self.count), 2)
-		end,
-		__metatable = false,
-	}
-	found = ffi.metatype(ffi.typeof("struct { int32_t count; int32_t bytes; " .. name .. " at[?]; }"), bounds)
-	arrays[name] = found
-	return found
+local function no_element(array, i)
+	error(say("there is no element %s; the array has %d, counted from 0", "没有第 %s 个；这个数组有 %d 个，从 0 数起", shown(i), array.count), 3)
 end
 
-local function array_of(value)
-	if type(value) ~= "cdata" then return nil end
-	for _, ctype in pairs(arrays) do
-		if ffi.istype(ctype, value) then return ctype end
-	end
-end
+local handle = ffi.metatype("struct { }", {
+	__index = function(self, i)
+		local array = kept[self]
+		if type(i) == "number" and i >= 0 and i < array.count then return array.at[i] end
+		no_element(array, i)
+	end,
+	__newindex = function(self, i, value)
+		local array = kept[self]
+		if type(i) == "number" and i >= 0 and i < array.count then array.at[i] = value return end
+		no_element(array, i)
+	end,
+	__tostring = function(self) return format("%s[%d]", kept[self].name, kept[self].count) end,
+	__metatable = false,
+})
+
+-- What `ffi.typeof` has given away, with the name and the count that it stands for. Plugins can write into
+-- the tables that they have, so it is not kept there: a name goes into a declaration in C.
+local declared = setmetatable({}, { __mode = "k" })
+
+local most_elements = 2 ^ 26
 
 local function parse_type(text)
-	if type(text) == "table" and is_array[text] then return text.name, text.count end
+	local known = type(text) == "table" and declared[text]
+	if known then return known.name, known.count end
 	local name, count = match(tostring(text), "^%s*([%w_ ]-)%s*%[%s*(%??%d*)%s*%]%s*$")
 	name = name and element[name]
 	if not name or count == "" then
-		error(say('only arrays of numbers are there, such as "float[?]", not %s', '只有数字的数组，例如 "float[?]"，没有 %s', tostring(text)), 3)
+		error(say('only arrays of numbers are there, such as "float[?]", not %s', '只有数字的数组，例如 "float[?]"，没有%s', shown(text)), 3)
 	end
-	return name, count ~= "?" and tonumber(count) or nil
+	count = count ~= "?" and tonumber(count) or nil
+	if count and count > most_elements then error(say("an array has at most %d elements", "数组最多有 %d 个", most_elements), 3) end
+	return name, count
 end
-
-local most_elements = 2 ^ 26
 
 local function new_array(name, count, first, ...)
 	if type(count) == "table" then return new_array(name, #count, count) end
 	if type(count) ~= "number" or count ~= count or count < 0 or count > most_elements then
-		error(say("an array needs a length from 0 to %d, not %s", "数组的长度是 0 到 %d，不能是 %s", most_elements, tostring(count)), 3)
+		error(say("an array needs a length from 0 to %d, not %s", "数组的长度是 0 到 %d，不能是%s", most_elements, shown(count)), 3)
 	end
 	count = floor(count)
-	local ctype = array_type(name)
-	local array = ctype(count)
-	array.count, array.bytes = count, count * ffi.sizeof(name)
+	local at = ffi.new(name .. "[?]", count)
+	local array = handle()
+	kept[array] = { at = at, count = count, bytes = count * ffi.sizeof(name), name = name }
 	if type(first) == "table" then
 		for i = 1, #first do array[i - 1] = first[i] end
 	elseif first ~= nil then
@@ -130,6 +142,7 @@ local function new_array(name, count, first, ...)
 	return array
 end
 
+-- Each plugin gets a copy.
 local safe_ffi = { os = ffi.os, arch = ffi.arch }
 
 function safe_ffi.new(ctype, ...)
@@ -140,51 +153,69 @@ end
 
 function safe_ffi.typeof(ctype)
 	local name, count = parse_type(ctype)
-	local made = setmetatable({ name = name, count = count }, { __call = function(_, ...)
+	local made = setmetatable({}, { __metatable = false, __call = function(_, ...)
 		if count then return new_array(name, count, ...) end
 		return new_array(name, ...)
 	end })
-	is_array[made] = true
+	declared[made] = { name = name, count = count }
 	return made
 end
 
 function safe_ffi.istype(ctype, value)
 	local name, count = parse_type(ctype)
-	return type(value) == "cdata" and ffi.istype(array_type(name), value) and (not count or value.count == count)
+	local array = value ~= nil and kept[value]
+	return array and array.name == name and (not count or array.count == count) or false
 end
 
 function safe_ffi.sizeof(what)
-	if array_of(what) then return what.bytes end
+	local array = what ~= nil and kept[what]
+	if array then return array.bytes end
 	local name, count = parse_type(what)
 	return (count or 1) * ffi.sizeof(name)
 end
 
+local function array_of(value)
+	local array = value ~= nil and kept[value]
+	if not array then error(say("this is no array of ffi.new", "这不是 ffi.new 做出的数组"), 3) end
+	return array
+end
+
+-- How many bytes somebody means who may leave it out.
+local function within(array, bytes)
+	if bytes == nil then return array.bytes end
+	if type(bytes) ~= "number" or not (bytes >= 0 and bytes <= array.bytes) then error(say("the array has %d bytes", "这个数组有 %d 字节", array.bytes), 3) end
+	return bytes
+end
+
 function safe_ffi.fill(array, bytes, value)
-	if not array_of(array) then error(say("this is no array of ffi.new", "这不是 ffi.new 做出的数组"), 2) end
-	if type(bytes) ~= "number" or not (bytes >= 0 and bytes <= array.bytes) then error(say("the array has %d bytes", "这个数组有 %d 字节", array.bytes), 2) end
+	array = array_of(array)
+	bytes = within(array, bytes or "none")
+	if value ~= nil and type(value) ~= "number" then error(say("fills with a number, not with %s", "只能用数字填，不能是%s", shown(value)), 2) end
 	ffi.fill(array.at, bytes, value or 0)
 end
 
 function safe_ffi.copy(array, from, bytes)
-	if not array_of(array) then error(say("this is no array of ffi.new", "这不是 ffi.new 做出的数组"), 2) end
-	local other = array_of(from)
+	array = array_of(array)
+	local other = from ~= nil and kept[from]
 	if not other and type(from) ~= "string" then error(say("copies from a text or from an array of ffi.new", "只能从文字或 ffi.new 做出的数组复制"), 2) end
-	local held = other and from.bytes or #from
-	bytes = bytes or held
+	local held = other and other.bytes or #from
+	if bytes == nil then bytes = held end
 	if type(bytes) ~= "number" or not (bytes >= 0 and bytes <= held and bytes <= array.bytes) then
-		error(say("cannot copy %s of %d bytes into %d", "要复制 %s 字节，来源有 %d 字节，目标有 %d 字节", tostring(bytes), held, array.bytes), 2)
+		error(say("cannot copy %s of %d bytes into %d", "要复制 %s 字节，来源有 %d 字节，目标有 %d 字节", shown(bytes), held, array.bytes), 2)
 	end
-	ffi.copy(array.at, other and from.at or from, bytes)
+	ffi.copy(array.at, other and other.at or from, bytes)
 end
 
 function safe_ffi.string(array, bytes)
-	if not array_of(array) then error(say("this is no array of ffi.new", "这不是 ffi.new 做出的数组"), 2) end
-	bytes = bytes or array.bytes
-	if type(bytes) ~= "number" or not (bytes >= 0 and bytes <= array.bytes) then error(say("the array has %d bytes", "这个数组有 %d 字节", array.bytes), 2) end
-	return ffi.string(array.at, bytes)
+	array = array_of(array)
+	return ffi.string(array.at, within(array, bytes))
 end
 
 -- Lists of numbers go to the engine through these. One for each list in a call.
+--
+-- An address of one may be on its way while code of a plugin runs, which can ask for a larger one: a list
+-- can be a table that works out its numbers. So none is ever cleared away; together they take less than
+-- twice what the largest takes.
 local buffers = {}
 
 local function buffer(slot, count)
@@ -192,18 +223,11 @@ local function buffer(slot, count)
 	if not b or b.size < count then
 		local size = 1024
 		while size < count do size = size * 2 end
-		b = { size = size, at = ffi.new("double[?]", size) }
+		b = { size = size, at = ffi.new("double[?]", size), before = b }
 		b.address = tonumber(ffi.cast("uintptr_t", b.at))
 		buffers[slot] = b
 	end
 	return b
-end
-
-local function shown(value)
-	if type(value) == "string" then return say("the text %q", "文字 %q", #value > 40 and sub(value, 1, 40) .. "…" or value) end
-	if type(value) == "table" then return say("a table", "一张表") end
-	if type(value) == "function" then return say("a function", "一个函数") end
-	return tostring(value)
 end
 
 local function no_number(path, name, i, value, level)
@@ -214,7 +238,7 @@ end
 -- which knows what each of them is for. `level` is that of `error`, seen from the caller.
 local function numbers(slot, path, name, list, of, level)
 	level = level == 0 and 0 or (level or 2) + 1
-	local count, b
+	local array, count, b = list ~= nil and kept[list], nil, nil
 	if type(list) == "table" then
 		count = #list
 		b = buffer(slot, count)
@@ -224,10 +248,10 @@ local function numbers(slot, path, name, list, of, level)
 			if type(v) ~= "number" then no_number(path, name, i, v, level) end
 			at[i - 1] = v
 		end
-	elseif array_of(list) then
-		count = list.count
+	elseif array then
+		count = array.count
 		b = buffer(slot, count)
-		local at, from = b.at, list.at
+		local at, from = b.at, array.at
 		for i = 0, count - 1 do at[i] = from[i] end
 	else
 		error(say("%s: %s has to be a list of numbers, not %s", "%s：%s 要是一串数字，不能是%s", path, name, shown(list)), level)
@@ -525,7 +549,7 @@ local function globals(instance)
 		end,
 		write = function(...) env.print(...) end,
 	}
-	for name, library in pairs({ string = env.string, table = env.table, math = env.math, bit = env.bit, coroutine = env.coroutine, jit = env.jit, os = env.os, io = env.io, debug = env.debug, _G = env, ffi = safe_ffi }) do
+	for name, library in pairs({ string = env.string, table = env.table, math = env.math, bit = env.bit, coroutine = env.coroutine, jit = env.jit, os = env.os, io = env.io, debug = env.debug, _G = env, ffi = copy(safe_ffi) }) do
 		loaded[name] = library
 	end
 	env.package = { loaded = loaded, preload = {}, path = "./?.lua;./?/init.lua", cpath = "" }
@@ -833,9 +857,10 @@ work["person:get_pose"] = function(_, handle, values)
 		return values
 	end
 	values = values or new_array("double", count)
-	if not array_of(values) then return false, say("values is no array of ffi.new", "values 不是 ffi.new 做出的数组") end
-	if values.count < count then return false, say("values has room for %d numbers; %d bones take %d", "values 放得下 %d 个数，%d 根骨头要 %d 个", values.count, bones, count) end
-	local to = values.at
+	local array = kept[values]
+	if not array then return false, say("values is no array of ffi.new", "values 不是 ffi.new 做出的数组") end
+	if array.count < count then return false, say("values has room for %d numbers; %d bones take %d", "values 放得下 %d 个数，%d 根骨头要 %d 个", array.count, bones, count) end
+	local to = array.at
 	for i = 0, count - 1 do to[i] = at[i] end
 	return values
 end

@@ -389,7 +389,7 @@ values[0] = 1.5                               -- counted from 0
 | Functions | `new`, `typeof`, `istype`, `sizeof`, `fill`, `copy` from an array or a text, `string` |
 | Not there | `cdef`, `cast`, `C`, `load`, `metatype`, structures and pointers |
 
-An index outside the array is an error at that line. `#values` does not work, as with any array of `ffi`. Wherever a function takes a list of numbers, it takes such an array too, and is a little faster with it.
+An index outside the array is an error at that line. An array has its elements and nothing else, so `#values` does not work; `ffi.sizeof(values)` is its length in bytes. Wherever a function takes a list of numbers, it takes such an array too, and is a little faster with it.
 
 <a id="fast"></a>
 ## Code that runs fast
@@ -535,7 +535,7 @@ Another processor or system may round `math.sin` and its kind differently.
 | Stopping endless loops | A thread looks at how long the processor has worked for the script, and sets a hook. LuaJIT looks for hooks in machine code only if it is built for that, which `crates/luajit` does | Counting instructions: does not reach machine code. Turning the compiler off: steps would take many times as long. The clock on the wall: stops good plugins when the computer is busy or has slept |
 | Room for compiled code | 20,000 pieces in 64 MB, for all plugins together. LuaJIT itself keeps 1,000 in 2 MB, and when that is full it throws all of them away and compiles again in the middle of the play, which shows as slow steps. One large plugin that plays its moves while loading fills it alone | What LuaJIT does by itself: enough for small programs. No limit at all: a plugin that makes new code without an end would take more and more memory |
 | Keeping plugins apart | One Lua for all, with globals and libraries for each. They can pass functions and tables to each other | One Lua for each: safer, but everything between two plugins would have to be copied |
-| `ffi` | Arrays of numbers that check every index | The whole library: reads and writes any memory, so that a plugin could leave its folder or crash the engine |
+| `ffi` | Arrays of numbers that check every index. What a plugin holds is empty; the numbers and their count are in a table that it never sees | The whole library: reads and writes any memory, so that a plugin could leave its folder or crash the engine |
 | Functions for Lua | Declared once in `registry.rs`. The checks of the arguments, [the reference](script-api.md) and what an [AI can call](ai.md#one-list) come from it | Writing the binding and the documentation by hand: they drift apart |
 | Time | 60 steps a second in whole numbers, 1/705,600,000 of a second each, of which steps and milliseconds both have a whole number | Steps as long as the picture: jumps would reach another height at another number of pictures |
 | Bones between steps | A straight line between the four numbers of a turn. A step is short enough that the difference to an even turn cannot be seen, and scripts can repeat it exactly | An even turn (slerp): needs a sine and an arc cosine for each bone, in the engine and in every script |
