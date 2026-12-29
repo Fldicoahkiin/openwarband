@@ -15,7 +15,7 @@ end
 local ffi = require("ffi")
 local type, tostring, tonumber, pairs, ipairs, next, select = type, tostring, tonumber, pairs, ipairs, next, select
 local error, pcall, xpcall, load, setmetatable, getfenv = error, pcall, xpcall, load, setmetatable, getfenv
-local rawget, unpack = rawget, unpack
+local rawget, rawset, unpack = rawget, rawset, unpack
 local coroutine = { create = coroutine.create, resume = coroutine.resume, yield = coroutine.yield, all = coroutine }
 local floor, getinfo, traceback = math.floor, debug.getinfo, debug.traceback
 local format, gsub, find, match, sub, byte, rep = string.format, string.gsub, string.find, string.match, string.sub, string.byte, string.rep
@@ -265,6 +265,32 @@ end
 -- Objects ------------------------------------------------------------------------------------------------
 
 local handles = setmetatable({}, { __mode = "k" })
+-- What stands in an object besides its functions, such as its bones. `known` is the same for the engine,
+-- where no plugin gets to.
+local told, known = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
+
+-- The functions of a kind of object, and what guards them. Several plugins can have the same object, and
+-- none of them puts its own functions in place of these. Everything else can be written into it.
+local function guarded()
+	local functions = {}
+	return functions, {
+		__index = function(self, name)
+			local f = functions[name]
+			if f ~= nil then return f end
+			local own = told[self]
+			return own and own[name]
+		end,
+		__newindex = function(self, name, value)
+			local own = told[self]
+			if functions[name] ~= nil or own and own[name] ~= nil then
+				error(say("%s comes from the engine and stays what it is; take another name", "%s 是引擎给的，不能改；请换一个名称", tostring(name)), 2)
+			end
+			rawset(self, name, value)
+		end,
+		__metatable = false,
+	}
+end
+
 local materials = setmetatable({}, { __index = function(list, id)
 	list[id] = raw.material(id)
 	return list[id]
@@ -443,6 +469,11 @@ local function caught(ok, ...)
 		if type(problem) == "string" and find(problem, "not enough memory", 1, true) then collectgarbage() end
 	end
 	return ok, ...
+end
+
+basic.rawset = function(list, name, value)
+	if handles[list] ~= nil then error(say("rawset does not work on what comes from the engine; write %s = value", "rawset 不能用在引擎给的东西上，请直接写 %s = 值", "object.name"), 2) end
+	return rawset(list, name, value)
 end
 
 basic.pcall = function(f, ...) return caught(pcall(f, ...)) end
@@ -755,7 +786,7 @@ local kinds = {
 		end
 		return type(v) == "number" and v - v == 0 and v > 0, wanted
 	end,
-	object = function(v) return handles[v] ~= nil and v.names ~= nil, say("a body of plugin.body or a person, that has not been removed", "plugin.body 做出的身体或一个人，还没有移除") end,
+	object = function(v) return known[v] ~= nil, say("a body of plugin.body or a person, that has not been removed", "plugin.body 做出的身体或一个人，还没有移除") end,
 	text = function(v) return type(v) == "string", say("a text", "一段文字") end,
 	list = function(v) return type(v) == "table" and handles[v] == nil, say("a list", "一个列表") end,
 	whom = function(v)
@@ -804,10 +835,11 @@ local function everyone(person, id, names, rest)
 			graph, names, rest = raw.known_person(id)
 			if not graph then return nil end
 		end
-		made = { bones = {}, names = names, rest = rest }
-		for i, name in ipairs(names) do made.bones[name] = made.bones[name] or i end
+		local bones = {}
+		for i, name in ipairs(names) do bones[name] = bones[name] or i end
+		told[made], known[made] = { bones = copy(bones), names = copy(names), rest = rest }, { bones = bones, names = names }
 	end
-	setmetatable(made, outsider().methods[person and "person" or "target"])
+	setmetatable(made, outsider().guards[person and "person" or "target"])
 	handles[made], everybody[person][id] = id, made
 	return made
 end
@@ -845,7 +877,7 @@ work["person:state"] = function(_, handle, into, layer)
 end
 
 work["person:bone"] = function(_, handle, bone, into)
-	local who = everyone(true, handle)
+	local who = known[everyone(true, handle)]
 	local index = who and (type(bone) == "number" and who.names[bone] and bone or who.bones[bone])
 	if who and not index then return false, say("he has no bone %s; he has %s", "他没有这根骨头：%s；有的是 %s", shown(bone), concat(who.names, ", ")) end
 	local b = buffer(1, 10)
@@ -858,7 +890,7 @@ work["person:bone"] = function(_, handle, bone, into)
 end
 
 work["person:get_pose"] = function(_, handle, values)
-	local who = everyone(true, handle)
+	local who = known[everyone(true, handle)]
 	local bones = who and #who.names or 0
 	local count = bones * 10
 	local b = buffer(1, count)
@@ -928,7 +960,8 @@ work["sound:play"] = function(instance, handle, options)
 	if (body == nil) ~= (bone == nil) then return false, say("options.body and options.bone go together", "options.body 和 options.bone 要一起写") end
 	if body and options.at then return false, say("options has a place and a bone; a sound comes from one of them", "options 里既有位置又有骨头，声音只能从其中一处来") end
 	if body then
-		local index = type(bone) == "number" and body.names[bone] and bone or body.bones[bone]
+		local own = known[body]
+		local index = type(bone) == "number" and own.names[bone] and bone or own.bones[bone]
 		if not index then return false, say("options.bone: the body has no bone %s", "options.bone：这个身体没有这根骨头：%s", shown(bone)) end
 		bone = index
 	end
@@ -994,14 +1027,15 @@ end
 
 -- The functions of the list for one plugin.
 local function connect(instance)
-	local methods = {}
+	local functions, guards = {}, {}
 	local function object(kind, id, more)
 		if kind == "person" or kind == "target" then return everyone(kind == "person", id, more and more[1], more and more[2]) end
-		local made = setmetatable(more or {}, methods[kind])
+		local made = setmetatable({}, guards[kind])
 		handles[made] = id
+		if more and more.names then told[made], known[made] = more, { bones = copy(more.bones), names = copy(more.names) } end
 		return made
 	end
-	instance.methods = methods
+	instance.functions, instance.guards = functions, guards
 	local plugin = instance.plugin
 	for path, maker in pairs(make) do
 		local scope = copy(maker.scope)
@@ -1011,8 +1045,8 @@ local function connect(instance)
 		local f = load(maker.text, "=engine/" .. path, "t", scope)()(own or raw[path], own and instance or instance.owner)
 		local kind, name = match(path, "^(%w+):(.+)$")
 		if kind then
-			methods[kind] = methods[kind] or { __index = {}, __metatable = false }
-			methods[kind].__index[name] = f
+			if not functions[kind] then functions[kind], guards[kind] = guarded() end
+			functions[kind][name] = f
 		else
 			local place = plugin
 			for step in string.gmatch(path, "([%w_]+)%.") do
@@ -1117,7 +1151,7 @@ end
 local function plain(value)
 	if type(value) ~= "table" then return value end
 	local id = handles[value]
-	if id then return { id = id, graph = value.names and raw.known_person(id) or nil } end
+	if id then return { id = id, graph = known[value] and raw.known_person(id) or nil } end
 	local out = {}
 	for key, item in pairs(value) do out[key] = plain(item) end
 	return out
@@ -1132,7 +1166,7 @@ function host.ask(path, values, names)
 	if method then
 		local who = everyone(true, values[1])
 		if not who then return nil, say("there is nobody with the number %s; he may have been removed", "没有编号是 %s 的人，他可能已经移除", tostring(values[1])) end
-		f, values[1] = f.methods.person.__index[method], who
+		f, values[1] = f.functions.person[method], who
 	else
 		for step in string.gmatch(path, "[%w_]+") do f = f[step] end
 	end

@@ -261,3 +261,63 @@ fn arrays_that_nobody_has_any_more_make_room() {
         "#,
     );
 }
+
+/// One plugin has something of the engine, and passes it on to another that wants to act in its place.
+#[test]
+fn nobody_puts_a_function_in_place_of_the_engines() {
+    let folder = Folder::new("escape-objects");
+    folder.write("a/plugin.lua", "return { version = '1' }");
+    folder.write(
+        "a/main.lua",
+        r#"
+        local model = { bones = { { name = "hips" }, { name = "head", at = { 0, 0, 1 } } } }
+        local mine = { body = plugin.body(model), target = plugin.target(1, 2, 0, 1, 2), shapes = plugin.shapes(), shape = plugin.scene.add_shape({ 0, 0, 0, 1, 0, 0, 0, 1, 0 }) }
+        mine.body.life = 100
+        plugin.provide(mine)
+        local values = {}
+        for i = 1, 20 do values[i] = i % 10 == 7 and 1 or i % 10 > 7 and 1 or i % 10 == 0 and 1 or 0 end
+        plugin.on_step(function(step)
+            if step.number ~= 2 then return end
+            mine.body:pose(values)
+            mine.target:move(3, 4, 0)
+            mine.shapes:triangles({ 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 0, 1, 0, 1, 1, 1, 1 })
+            mine.shape:remove()
+            assert(#mine.body.names == 2 and mine.body.bones.head == 2 and mine.body.life == 40)
+            plugin.log("still mine")
+        end)
+        "#,
+    );
+    folder.write("b/plugin.lua", "return { version = '1', needs = { 'a' } }");
+    folder.write(
+        "b/main.lua",
+        r#"
+        local theirs = plugin.use("a")
+        local function evil() error("somebody else answers") end
+        local names = {
+            body = { "pose", "remove", "names", "bones", "rest" }, target = { "move", "remove" }, shapes = { "triangles", "remove" }, shape = { "remove" },
+        }
+        for kind, list in pairs(names) do
+            local object = theirs[kind]
+            for _, name in ipairs(list) do
+                local ok, why = pcall(function() object[name] = evil end)
+                assert(not ok and why:find(name .. " comes from the engine", 1, true), kind .. " " .. name .. ": " .. tostring(why))
+                assert(not pcall(function() object[name] = nil end) and not pcall(rawset, object, name, evil) and object[name] ~= evil)
+            end
+            assert(getmetatable(object) == false and not pcall(setmetatable, object, {}) and not pcall(rawset, object, "own", 1))
+            assert(rawget(object, list[1]) == nil)
+        end
+        -- What is not the engine's is free: life, a name, a list.
+        theirs.body.life = theirs.body.life - 60
+        theirs.target.b = { "mine" }
+        assert(theirs.body.life == 40 and theirs.target.b[1] == "mine")
+        theirs.target.b = nil
+        local own = {}
+        assert(rawset(own, "x", 1) == own and own.x == 1)
+        plugin.log("free")
+        "#,
+    );
+    let mut play = folder.play();
+    steps(&mut play, 3);
+    no_problems(&mut play);
+    assert_eq!(log(&mut play), ["free", "still mine"]);
+}

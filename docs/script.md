@@ -232,7 +232,7 @@ who:send("struck", {
 
 **Whom something hits** that is no person, such as the claws of a hero whose bones the plugin gives, tells `plugin.scene.people`: a ball that goes along a line, and everybody whom it touches. `plugin.target` is the other way round: it lets people hit that hero.
 
-- A person is always the same object, whether it comes from `plugin.person`, `on_hit` or `scene.people`, and in every plugin. `==` compares two, and a table can have something for each: `health[who] = 100`.
+- A person is always the same object, whether it comes from `plugin.person`, `on_hit` or `scene.people`, and in every plugin. `==` compares two, and a table can have something for each: `health[who] = 100`. Every plugin can also write into the person itself, such as `who.life = 100`, and the others see it. The names of the engine, such as `send` or `bones`, are taken.
 - People of all plugins are in the same world and can hit each other. Those of a plugin go when it is loaded again.
 - `man:place()` gives four numbers, and `state`, `bone`, `get_pose` and `scene.people` fill a table that they are given. With hundreds of people that leaves no garbage behind.
 - Saving the graph while the game runs changes everybody who follows it, and the plugin goes on. Saving the model loads the plugin again.
