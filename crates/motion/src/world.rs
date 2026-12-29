@@ -14,18 +14,32 @@ use rapier3d::{
     parry::query::{ShapeCastOptions, cast_shapes},
     prelude as r,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use rayon::{ThreadPool, ThreadPoolBuilder, prelude::*};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, OnceLock, PoisonError},
+    time::{Duration, Instant},
+};
 
 /// Steps of the physics in one of the game: as many as it takes for nothing to go farther than this
-/// in one of them, between these limits.
-const FARTHEST: f32 = 0.04;
-const LEAST_PARTS: usize = 4;
-const MOST_PARTS: usize = 14;
-/// How often the forces of each of them are worked out, and how often when someone falls faster than
-/// this many metres a second, or has just landed so: that squeezes the light parts below the heavy ones.
-const ROUNDS: usize = 3;
-const MANY_ROUNDS: usize = 10;
+/// in one of them, up to a limit. It looks ahead by twice as much.
+const FARTHEST: f32 = 0.15;
+const MOST_PARTS: usize = 4;
+/// How often the forces of each of them are worked out.
+const ROUNDS: usize = 6;
+/// The same while someone falls faster than this many metres a second, or has just landed so. That
+/// squeezes the light parts below the heavy ones.
 const RUSH: f32 = 12.0;
+const RUSH_FARTHEST: f32 = 0.08;
+const RUSH_PARTS: usize = 7;
+const RUSH_ROUNDS: usize = 10;
+/// The share of the weight below which a part of a body does not touch other bodies.
+const LIGHT: f32 = 0.04;
+/// Threads that are used at most, and from how many people on they are worth it.
+const MOST_THREADS: usize = 4;
+const WORTH_THREADS: usize = 50;
+/// Metres a second below which every part of a body has to be for half a second to fall asleep.
+const SLEEPS: f32 = 0.15;
 /// Metres and radians a second below which a part hardly moves.
 const STILL: f32 = 0.2;
 const STILL_TURN: f32 = 1.2;
@@ -92,6 +106,8 @@ pub(crate) struct Body {
     /// Seconds on the ground, or on something else, and the fastest that it fell before.
     touching: f32,
     fell: f32,
+    /// Whether it lies still, and physics has nothing to do with it until something touches it.
+    sleeps: bool,
     /// Weapons that have gone through something since the last blow.
     caught: Vec<Caught>,
     /// Those who stand near it, and those whom it has hit since the last blow.
@@ -103,6 +119,10 @@ pub(crate) struct Body {
 impl Body {
     pub fn goes(&self) -> bool {
         self.held.is_empty()
+    }
+
+    fn moves(&self) -> bool {
+        self.goes() && !self.sleeps
     }
 }
 
@@ -240,6 +260,24 @@ pub struct World {
     pub(crate) physics: r::PhysicsWorld,
     groups: [u32; GROUPS as usize],
     next: u32,
+    pub(crate) watched: bool,
+    times: Times,
+    threads: Option<usize>,
+}
+
+/// How long the parts of a step have taken.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Times {
+    /// Graphs, movements and feet, and making room.
+    pub people: Duration,
+    /// Of that, people who go around each other. It is the sum of what all threads have worked for it, and
+    /// only known if times are watched.
+    pub room: Duration,
+    /// Bodies that hit people who stand.
+    pub bumps: Duration,
+    pub physics: Duration,
+    /// Who strikes whom.
+    pub hits: Duration,
 }
 
 /// Bodies of one person do not touch each other. Everyone who is loose has a group, and those of the
@@ -270,6 +308,9 @@ impl World {
             physics,
             groups: [0; GROUPS as usize],
             next: 0,
+            watched: false,
+            times: Times::default(),
+            threads: None,
         }
     }
 
@@ -352,18 +393,51 @@ impl World {
         self.solids.under(at, above, below)
     }
 
+    /// How many threads a step uses, whatever there is to do. Without that, it takes some more if there are
+    /// many people. The result is the same to the last bit.
+    pub fn use_threads(&mut self, count: usize) {
+        self.threads = Some(count.max(1));
+    }
+
+    /// How many threads are worth it for the work of so many people.
+    pub(crate) fn threads_for(&self, people: usize) -> usize {
+        let more = || if people < WORTH_THREADS { 1 } else { threads_here() };
+        self.threads.unwrap_or_else(more)
+    }
+
+    /// Whether [`Self::times`] are wanted. To look at the clock takes a little time as well.
+    pub fn watch_times(&mut self, watched: bool) {
+        self.watched = watched;
+    }
+
+    /// How long the parts of the last step have taken.
+    pub fn times(&self) -> Times {
+        self.times
+    }
+
     /// Goes on by [`STEP`].
     pub fn step(&mut self) {
+        let start = Instant::now();
         let crowd = self.crowd();
+        let sorted = start.elapsed();
         let mut people = std::mem::take(&mut self.people);
-        for (id, someone) in &mut people {
-            let waits = someone.person.wait();
-            self.stop(someone, waits);
-            someone.goes = !waits;
-            if waits {
-                continue;
-            }
-            someone.person.step(*id, &self.solids, &crowd);
+        for someone in people.values_mut() {
+            someone.goes = !someone.person.wait();
+            self.stop(someone, !someone.goes);
+        }
+        // Nobody sees what the others do in this step, so they can all go on at the same time.
+        let threads = self.threads_for(people.len());
+        let going = people.iter_mut().filter(|(_, someone)| someone.goes);
+        if threads > 1 {
+            let mut going: Vec<_> = going.collect();
+            let step = |(id, someone): &mut (&PersonId, &mut Someone)| {
+                someone.person.step(**id, &self.solids, &crowd);
+            };
+            pool(threads).install(|| going.par_iter_mut().for_each(step));
+        } else {
+            going.for_each(|(id, someone)| someone.person.step(*id, &self.solids, &crowd));
+        }
+        for (id, someone) in people.iter_mut().filter(|(_, someone)| someone.goes) {
             match someone.person.ask.take() {
                 Some(Loosen::Begin { push, height }) => {
                     self.loosen(*id, someone);
@@ -378,12 +452,19 @@ impl World {
                 self.settle(someone);
             }
         }
+        self.times =
+            Times { people: start.elapsed(), room: sorted + crowd.took(), ..Times::default() };
         if people.values().any(|someone| someone.body.as_ref().is_some_and(Body::goes)) {
+            let start = Instant::now();
             let touching = self.meet(&mut people);
+            self.times.bumps = start.elapsed();
             self.simulate(&mut people, touching);
+            self.times.physics = start.elapsed() - self.times.bumps;
         }
         self.people = people;
+        let start = Instant::now();
         self.strike();
+        self.times.hits = start.elapsed();
         self.targets.values_mut().for_each(|mark| mark.was = mark.target.at);
     }
 
@@ -442,6 +523,7 @@ impl World {
                 place.at += self.solids.back(hips, part, *place);
             }
         }
+        let whole: f32 = physique.parts.iter().map(|part| part.mass).sum();
         let mut parts = vec![];
         for (n, part) in physique.parts.iter().enumerate() {
             let body = r::RigidBodyBuilder::dynamic().pose(pose(now[n]));
@@ -453,13 +535,19 @@ impl World {
                 let spin = spin.clamp_length_max(FASTEST_SPIN);
                 body = body.linvel(to(speed)).angvel(to(spin));
             }
-            let handle = self.physics.bodies.insert(body.soft_ccd_prediction(0.3));
+            let mut body = body.soft_ccd_prediction(0.3).build();
+            body.activation_mut().normalized_linear_threshold = SLEEPS;
+            let handle = self.physics.bodies.insert(body);
             let shape = r::ColliderBuilder::capsule_from_endpoints(
                 to(part.ends[0]),
                 to(part.ends[1]),
                 part.radius,
             );
-            let shape = shape.mass(part.mass).friction(0.8).collision_groups(groups(group));
+            // Hands, feet and what is held go through other bodies. There would be hundreds of touches
+            // where some lie on each other, and nobody misses these.
+            let light = part.sticks_out || part.mass < whole * LIGHT;
+            let own = if light { alone(group) } else { groups(group) };
+            let shape = shape.mass(part.mass).friction(0.8).collision_groups(own);
             let shape = if part.sticks_out {
                 shape.active_hooks(r::ActiveHooks::MODIFY_SOLVER_CONTACTS)
             } else {
@@ -484,6 +572,7 @@ impl World {
             group,
             touching: 0.0,
             fell: 0.0,
+            sleeps: false,
             caught: vec![],
             meets: BTreeMap::new(),
             held: vec![],
@@ -526,6 +615,10 @@ impl World {
         let (mut fastest, mut rush) = (0.0f32, false);
         for someone in people.values_mut() {
             let Some(body) = someone.body.as_mut().filter(|body| body.goes()) else { continue };
+            body.sleeps = body.parts.iter().all(|part| self.physics.bodies[*part].is_sleeping());
+            if body.sleeps {
+                continue;
+            }
             self.draw_out(body, someone.person.figure.physique());
             let touches = body.parts.iter().any(|part| {
                 self.physics.bodies[*part].colliders().iter().any(|collider| {
@@ -551,15 +644,18 @@ impl World {
                 }
             }
         }
-        let count = (fastest * STEP / FARTHEST).ceil() as usize;
-        let count = count.clamp(LEAST_PARTS, MOST_PARTS);
+        let (far, most, rounds) = match rush {
+            true => (RUSH_FARTHEST, RUSH_PARTS, RUSH_ROUNDS),
+            false => (FARTHEST, MOST_PARTS, ROUNDS),
+        };
+        let count = ((fastest * STEP / far).ceil() as usize).clamp(1, most);
         let settings = &mut self.physics.integration_parameters;
         settings.dt = STEP / count as f32;
-        settings.num_solver_iterations = if rush { MANY_ROUNDS } else { ROUNDS };
+        settings.num_solver_iterations = rounds;
         let wanted: Vec<(&Body, &Physique, Vec<Quat>)> = people
             .values()
             .filter_map(|someone| {
-                let body = someone.body.as_ref().filter(|body| body.goes())?;
+                let body = someone.body.as_ref().filter(|body| body.moves())?;
                 let mut world = vec![];
                 let person = &someone.person;
                 person.figure.solve(Rigid::IDENTITY, person.wanted(), &mut world);
@@ -573,10 +669,13 @@ impl World {
                 Some((body, physique, turns))
             })
             .collect();
-        let before = people.values().filter_map(|one| one.body.as_ref().filter(|b| b.goes()));
+        let before = people.values().filter_map(|one| one.body.as_ref().filter(|b| b.moves()));
         let before = before.flat_map(|body| &body.parts).copied();
         let before: Vec<Vec3> =
             before.map(|part| from(self.physics.bodies[part].translation())).collect();
+        // One body is as much work as a few people who walk.
+        let threads = self.threads_for(wanted.len() * 4);
+        self.physics.physics_pipeline.set_thread_pool(Some(pool(threads)));
         let hooks = Hooks { touching };
         for _ in 0..count {
             for (body, physique, turns) in &wanted {
@@ -604,7 +703,7 @@ impl World {
     fn hold_back(&mut self, people: &BTreeMap<PersonId, Someone>, before: &[Vec3]) {
         let mut before = before.iter();
         for someone in people.values() {
-            let Some(body) = someone.body.as_ref().filter(|body| body.goes()) else { continue };
+            let Some(body) = someone.body.as_ref().filter(|body| body.moves()) else { continue };
             let parts = &someone.person.figure.physique().parts;
             for ((part, handle), start) in parts.iter().zip(&body.parts).zip(&mut before) {
                 let now = place(&self.physics.bodies[*handle]);
@@ -642,12 +741,12 @@ impl World {
                 (None, Some(known)) if !body.caught[known].now => continue,
                 (None, Some(known)) => {
                     body.caught[known].now = false;
-                    groups(body.group)
+                    alone(body.group)
                 }
                 // There is no room for it. It is pushed out like everything else.
                 (Some(_), Some(known)) if body.caught[known].seconds > THREADED => {
                     body.caught[known].now = false;
-                    groups(body.group)
+                    alone(body.group)
                 }
                 (Some((way, normal)), known) => {
                     let known = known.unwrap_or_else(|| {
@@ -677,6 +776,10 @@ impl World {
     fn read(&mut self, someone: &mut Someone) -> bool {
         let Some(body) = someone.body.as_mut().filter(|body| body.goes()) else { return true };
         let person = &mut someone.person;
+        if body.sleeps && self.physics.bodies[body.parts[0]].is_sleeping() {
+            person.sleeps();
+            return true;
+        }
         let figure = person.figure.clone();
         let physique = figure.physique();
         let bodies = &self.physics.bodies;
@@ -747,6 +850,32 @@ fn slow(part: &mut r::RigidBody) {
         part.set_linvel(to(sound(speed, FASTEST)), false);
         part.set_angvel(to(sound(spin, FASTEST_SPIN)), false);
     }
+}
+
+/// Threads that are left for people here. Two are for the game and for the pictures.
+fn threads_here() -> usize {
+    static HERE: OnceLock<usize> = OnceLock::new();
+    let all = || std::thread::available_parallelism().map_or(1, usize::from);
+    *HERE.get_or_init(|| all().saturating_sub(2).clamp(1, MOST_THREADS))
+}
+
+/// So many threads, which all worlds share.
+pub(crate) fn pool(threads: usize) -> Arc<ThreadPool> {
+    static POOLS: Mutex<BTreeMap<usize, Arc<ThreadPool>>> = Mutex::new(BTreeMap::new());
+    let mut pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
+    let new = || {
+        let threads = ThreadPoolBuilder::new().num_threads(threads);
+        let threads = threads.thread_name(|n| format!("physics {n}"));
+        Arc::new(threads.build().expect("the system gives no thread"))
+    };
+    pools.entry(threads).or_insert_with(new).clone()
+}
+
+/// The group of somebody's part that touches only what stands still.
+fn alone(group: u32) -> r::InteractionGroups {
+    let own = r::Group::from_bits_retain(1 << group);
+    let still = r::Group::from_bits_retain(1 << GROUPS);
+    r::InteractionGroups::new(own, still, r::InteractionTestMode::And)
 }
 
 /// The group of the bodies of one person: they touch everything but each other.

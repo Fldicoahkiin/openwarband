@@ -19,6 +19,7 @@ If this is new to you, begin with the [tutorial](motion-tutorial.md). This page 
 - [Looking, checking and filming](#tools)
 - [How it works](#how)
 - [Why it is built this way](#decisions)
+- [How long it takes](#time)
 - [How it is checked](#checks)
 - [Libraries and licences](#libraries)
 
@@ -243,7 +244,7 @@ Every step of a sixtieth of a second:
    - A foot comes down where the whole sole has room, up to 18 cm beside the place that the movement has for it, and leans with a slope
    - On its way it is lifted over every edge. Down stairs, the ball of the foot comes first
    - Whoever walks over an edge falls, and walks on where he lands
-5. Loose bodies fly, in 4 to 14 smaller steps depending on how fast they are. When one gets up, its pose is the start of the next movement
+5. Loose bodies fly, in up to 4 smaller steps depending on how fast they are, and in up to 7 when somebody falls hard. Hands, feet and weapons do not touch other bodies. A body that lies still for half a second sleeps until something touches it. When one gets up, its pose is the start of the next movement
 
 Only one state is played at a time, so joining costs the same however quickly states follow each other.
 
@@ -256,9 +257,35 @@ Only one state is played at a time, so joining costs the same however quickly st
 
 **Rapier, instead of Jolt or Box3D.** All three are open source and made for games. A figure of 16 parts was thrown 60 times at each of four places with Rapier 0.36 and Jolt 5.7: neither let anybody through a wall, both sank a few centimetres deep on hard landings before they were tuned, and both took about as long for 40 bodies. Rapier is written in Rust, needs no C++ compiler, and builds for 32-bit Windows. The bindings of Jolt for Rust need a C++ compiler and come for 64 bits only. Box3D was at its first version, 0.1. It needs CMake and a C compiler and was not measured.
 
+**Fewer looks for contacts, and more rounds for the forces.** With 5 looks in each step on average and 3 rounds after each of them, 217 loose bodies took 111 ms in a crowd, on a machine that was busy. With 1 or 2 looks, 6 rounds and hands that touch nobody, they took 43 ms, and 23 ms on four threads. The price is that a body lies half a centimetre deep in the ground, instead of a tenth of that.
+
 **Muscles outside of the physics library.** Joints with motors and limits made limbs shake at rest. Here joints only hold parts together. How far they bend, how they relax and how they come to rest is worked out in the engine, by turning two parts against each other without adding anything to the way they go together.
 
 **Walls are thick, weapons are not.** A body never passes through anything. A spear that is caught in a wall when its owner is thrown is drawn out of it within a moment, because pushing it out at once shot people away.
+
+<a id="time"></a>
+## How long it takes
+
+Two armies of 250 men of blocks walk up to each other and fight for half a minute. Whoever is thrown twice stays on the ground and comes back after six seconds.
+
+```sh
+cargo run --release -p wse3-motion --example battle -- examples/figure/man.lua 500 30 20
+```
+
+The last number says that one blow in 20 throws somebody. Ryzen 5 5600, Windows, four threads, and nothing else to do. The numbers are the median of all steps after the first ten seconds, from the middle one of three runs. In brackets, 99 of 100 steps take no longer.
+
+| | One blow in 1,000 throws | One in 20 | One in 5 |
+|---|---:|---:|---:|
+| People who follow the graph | 498 | 419 | 331 |
+| People whom physics moves | 2 | 81 | 169 |
+| Of those, lying still for half a second | 0 | 16 | 43 |
+| **A whole step**, ms | **3.9** (5.1) | **11.0** (14.7) | **15.3** (22.2) |
+| Graphs, movements, feet and room, ms | 1.8 | 1.7 | 1.4 |
+| Bodies that hit people who stand, ms | 0.0 | 1.0 | 1.1 |
+| Physics, ms | 0.2 | 6.7 | 11.6 |
+| Who hits whom, ms | 1.8 | 1.5 | 1.0 |
+
+A step has 16.7 ms at 60 steps a second, for everything in the game. What matters is not the five hundred, but how many of them are loose at the same time: each one takes about 0.08 ms. A plugin in Lua that commands both armies takes 1 ms more.
 
 <a id="checks"></a>
 ## How it is checked
@@ -271,7 +298,7 @@ Only one state is played at a time, so joining costs the same however quickly st
 | The same, broken on purpose | The new movement starts at rest, or feet are not held | Both are found |
 | Feet that stand | The same changes | They move 0.7 mm in a step at most |
 | Slopes of 10°, 20° and 30°, stairs of 10, 18 and 25 cm | Standing, walking and running over them, askew and along them, compared with the same steps on level ground | Soles that stand are no more than 1.9 cm deeper in the ground, and a passing foot brushes an edge by up to 3.5 cm. From one step to the next, the hips of a walking man change their pace up or down by 0.4 cm at most, and those of a running one by 1.2 cm. On stairs of 25 cm, 42° steep, a passing foot goes 5 cm into an edge and 12 cm when he runs, and the hips change by up to 1.0 and 1.7 cm |
-| Thrown at a wall, into a corner, up stairs and off a roof 45 m high | 1000 times each, compared with the places as boxes | Nobody passes through anything, and nobody sinks deeper than 1.0 cm. All lie still 2.8 s after they touch the ground. On the stairs 2 end up on their staff, up to 9 cm above the step |
+| Thrown at a wall, into a corner, up stairs and off a roof 45 m high | 1000 times each, compared with the places as boxes | Nobody passes through anything, and nobody sinks deeper than 1.8 cm. All lie still 2.7 s after they touch the ground |
 | Pushes | 200, from standing, walking, running, striking and staggering | They end where the blow says, to a tenth of a millimetre |
 | A stop | Compared with somebody who was not stopped | The same afterwards, to the last bit |
 | Saving the file while somebody walks | Another movement for the same state, a new state, a mistake, no text at all | Noticed after a fifth of a second at most. Joints stay within the limit above, and the walk goes on |
@@ -286,12 +313,11 @@ WSE3_MODELS=... WSE3_PYTHON=... cargo test --release -p wse3-motion -- --include
 
 `WSE3_MODELS` names a folder with GLB and FBX files that have movements, and `WSE3_PYTHON` a Python with numpy. `WSE3_FIGURES` may name a folder with more GLB files whose bones are called as in the example; all pairs of their movements are judged too.
 
-In one build on one machine, the same steps give the same bits.
+In one build on one machine, the same steps give the same bits, on any number of threads.
 
 - [ ] Figures that are only a few centimetres high stay on the ground when they are thrown for metres. A figure of 3 cm with many thin limbs fell through it
 - [ ] The same bits in the 32-bit and the 64-bit build. Both pass the same tests, and their results differ in the last digits
 - [ ] The same bits on Windows, Linux and macOS
-- [ ] How long a step takes with 500 people
 
 <a id="libraries"></a>
 ## Libraries and licences
@@ -300,6 +326,7 @@ In one build on one machine, the same steps give the same bits.
 |---|---|---|
 | Rapier, with Parry, nalgebra and simba | Bodies and joints | Apache-2.0 |
 | glam | Vectors and turns | MIT or Apache-2.0 |
+| rayon | Threads | MIT or Apache-2.0 |
 | serde, serde_json | `extras` in glTF files | MIT or Apache-2.0 |
 | thiserror | Errors | MIT or Apache-2.0 |
 

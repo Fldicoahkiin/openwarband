@@ -5,13 +5,14 @@ use crate::{
     crowd::Mark,
     physique::{longest, points},
     rigid::between,
-    world::{from, pose, to},
+    world::{Someone, from, pool, pose, to},
 };
 use glam::{Mat3, Quat, Vec3};
 use rapier3d::{
     parry::query::{ShapeCastOptions, cast_shapes, contact},
     prelude as r,
 };
+use rayon::prelude::*;
 
 /// What is held has a shape of its own if it reaches this far, as a share of the height.
 const HELD: f32 = 0.12;
@@ -284,59 +285,16 @@ impl World {
 
     /// Looks whom the blows of this step hit.
     pub(crate) fn strike(&mut self) {
-        let mut hits = vec![];
-        for (id, striker) in self.people.iter().filter(|(_, one)| one.goes) {
-            let person = &striker.person;
-            let Some(blow) = person.blow() else { continue };
-            let (figure, skins) = (&person.figure, person.figure.skins());
-            let with = &person.graph().states[blow.state].with;
-            let own = |skin: &&Skin| match with.is_empty() {
-                true => skin.strikes,
-                false => with.iter().any(|bone| figure.is_below(skin.bone, *bone)),
-            };
-            let own: Vec<&Skin> = skins.all.iter().filter(own).collect();
-            let [now, before] = [0, 1].map(|n| &person.before[n].world);
-            let hips = now[figure.hips].at;
-            let mut look =
-                |whom: Whom, middle: Vec3, reach: f32, others: &dyn Fn() -> Vec<First>| {
-                    let known = striker.struck.0 == blow.number && striker.struck.1.contains(&whom);
-                    if known || middle.distance(hips) > skins.reach + reach {
-                        return;
-                    }
-                    let first = others().into_iter().min_by(|a, b| a.share.total_cmp(&b.share));
-                    hits.extend(first.map(|first| Hit {
-                        who: *id,
-                        whom,
-                        at: first.at,
-                        bone: first.bone,
-                        way: first.speed.try_normalize().unwrap_or(person.root.turn * Vec3::Y),
-                        speed: first.speed.length(),
-                        with: first.with,
-                        state: blow.state,
-                        blow: blow.number,
-                    }));
-                };
-            let sweeps = |others: &[Placed]| -> Vec<First> {
-                let size = figure.height / 1.8;
-                own.iter().filter_map(|skin| sweep(size, skin, before, now, others)).collect()
-            };
-            for (other, struck) in self.people.iter().filter(|(other, _)| *other != id) {
-                let (world, figure) = (struck.person.bones(), &struck.person.figure);
-                let theirs = figure.skins();
-                look(Whom::Person(*other), world[figure.hips].at, theirs.reach, &|| {
-                    let placed: Vec<Placed> =
-                        theirs.all.iter().map(|skin| skin.placed(world)).collect();
-                    sweeps(&placed)
-                });
-            }
-            for (other, Mark { target, .. }) in &self.targets {
-                let (shape, place) = target.capsule();
-                let reach = target.reach();
-                look(Whom::Target(*other), place.at, reach, &|| {
-                    sweeps(&[Placed { bone: None, place, shape: &shape, reach }])
-                });
-            }
-        }
+        let strikers =
+            self.people.iter().filter(|(_, one)| one.goes && one.person.blow().is_some());
+        let strikers: Vec<_> = strikers.collect();
+        let hits: Vec<Hit> = match self.threads_for(strikers.len()) {
+            1 => strikers.iter().flat_map(|(id, one)| self.struck_by(**id, one)).collect(),
+            threads => pool(threads).install(|| {
+                let each = strikers.par_iter().map(|(id, one)| self.struck_by(**id, one));
+                each.collect::<Vec<_>>().concat()
+            }),
+        };
         for hit in &hits {
             let struck = &mut self.people.get_mut(&hit.who).expect("he has just struck").struck;
             if struck.0 != hit.blow {
@@ -348,6 +306,61 @@ impl World {
         // Whoever does not ask loses what is old.
         let old = self.hits.len().saturating_sub(MOST_HITS);
         self.hits.drain(..old);
+    }
+
+    /// Whom one blow hits in this step.
+    fn struck_by(&self, id: PersonId, striker: &Someone) -> Vec<Hit> {
+        let mut hits = vec![];
+        let person = &striker.person;
+        let Some(blow) = person.blow() else { return hits };
+        let (figure, skins) = (&person.figure, person.figure.skins());
+        let with = &person.graph().states[blow.state].with;
+        let own = |skin: &&Skin| match with.is_empty() {
+            true => skin.strikes,
+            false => with.iter().any(|bone| figure.is_below(skin.bone, *bone)),
+        };
+        let own: Vec<&Skin> = skins.all.iter().filter(own).collect();
+        let [now, before] = [0, 1].map(|n| &person.before[n].world);
+        let hips = now[figure.hips].at;
+        let mut look = |whom: Whom, middle: Vec3, reach: f32, others: &dyn Fn() -> Vec<First>| {
+            let known = striker.struck.0 == blow.number && striker.struck.1.contains(&whom);
+            if known || middle.distance(hips) > skins.reach + reach {
+                return;
+            }
+            let first = others().into_iter().min_by(|a, b| a.share.total_cmp(&b.share));
+            hits.extend(first.map(|first| Hit {
+                who: id,
+                whom,
+                at: first.at,
+                bone: first.bone,
+                way: first.speed.try_normalize().unwrap_or(person.root.turn * Vec3::Y),
+                speed: first.speed.length(),
+                with: first.with,
+                state: blow.state,
+                blow: blow.number,
+            }));
+        };
+        let sweeps = |others: &[Placed]| -> Vec<First> {
+            let size = figure.height / 1.8;
+            own.iter().filter_map(|skin| sweep(size, skin, before, now, others)).collect()
+        };
+        for (other, struck) in self.people.iter().filter(|(other, _)| **other != id) {
+            let (world, figure) = (struck.person.bones(), &struck.person.figure);
+            let theirs = figure.skins();
+            look(Whom::Person(*other), world[figure.hips].at, theirs.reach, &|| {
+                let placed: Vec<Placed> =
+                    theirs.all.iter().map(|skin| skin.placed(world)).collect();
+                sweeps(&placed)
+            });
+        }
+        for (other, Mark { target, .. }) in &self.targets {
+            let (shape, place) = target.capsule();
+            let reach = target.reach();
+            look(Whom::Target(*other), place.at, reach, &|| {
+                sweeps(&[Placed { bone: None, place, shape: &shape, reach }])
+            });
+        }
+        hits
     }
 }
 

@@ -36,7 +36,7 @@ pub use physique::{Joint, Part, Physique};
 pub use playing::Told;
 pub use rigid::{Rigid, wrap, yaw_of};
 pub use touch::{Hit, Target, TargetId, Touch, Whom};
-pub use world::{PersonId, SolidId, World};
+pub use world::{PersonId, SolidId, Times, World};
 pub use wse3_table::{Language, Problem, Words};
 
 use std::path::{Path, PathBuf};

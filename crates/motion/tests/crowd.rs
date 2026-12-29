@@ -247,3 +247,27 @@ fn people_walk_over_somebody_who_lies_there() {
     assert!(game.at(walks).y > before.y + 1.5, "{}", game.at(walks));
     assert!(game.at(lies).distance(before) < 0.02, "{}", game.at(lies).distance(before));
 }
+
+/// Where every bone of forty people is who are thrown into each other.
+fn heap(threads: usize) -> Vec<Vec3> {
+    let mut game = Game::new();
+    game.world.use_threads(threads);
+    let all: Vec<PersonId> = (0..40)
+        .map(|n| game.add((n % 8) as f32 * 0.8, (n / 8) as f32 * 0.9, n as f32, 0.0))
+        .collect();
+    game.world.step();
+    for (n, id) in all.iter().enumerate() {
+        let way = Vec3::new(2.8, 1.8, 0.0) - game.at(*id);
+        game.throw(*id, way.x, way.y + 0.1, 5.5 + (n % 4) as f32);
+    }
+    (0..150).for_each(|_| game.world.step());
+    let bones = all.iter().flat_map(|id| game.world.person(*id).unwrap().bones());
+    bones.map(|bone| bone.at).collect()
+}
+
+#[test]
+fn the_number_of_threads_changes_not_one_bit() {
+    let one = heap(1);
+    assert!(one.iter().all(|at| at.is_finite() && at.z > -0.05));
+    assert_eq!(one, heap(4));
+}

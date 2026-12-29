@@ -2,6 +2,10 @@
 
 use crate::{Person, PersonId, STEP, Target, TargetId, Whom, World};
 use glam::{Vec2, Vec3, Vec3Swizzles};
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
+};
 
 /// How wide the trunk of somebody is, as a share of the height: half of what others keep clear of.
 pub(crate) const TRUNK: f32 = 0.17;
@@ -42,6 +46,8 @@ pub(crate) struct Crowd {
     /// From left to right.
     all: Vec<Stander>,
     widest: f32,
+    /// Nanoseconds for which people have looked for room, if that is to be known.
+    took: Option<AtomicU64>,
 }
 
 /// How somebody has got out of the way so far.
@@ -76,7 +82,7 @@ impl World {
             people.chain(targets).filter(|one| one.at.is_finite() && one.radius >= 0.0).collect();
         all.sort_by(|a, b| a.at.x.total_cmp(&b.at.x).then(a.whom.cmp(&b.whom)));
         let widest = all.iter().map(|one| one.radius).fold(0.0, f32::max);
-        Crowd { all, widest }
+        Crowd { all, widest, took: self.watched.then(AtomicU64::default) }
     }
 }
 
@@ -95,6 +101,10 @@ impl Person {
 }
 
 impl Crowd {
+    pub fn took(&self) -> Duration {
+        Duration::from_nanos(self.took.as_ref().map_or(0, |took| took.load(Ordering::Relaxed)))
+    }
+
     /// Everybody whose trunk is less than so far away from that of somebody else, but for himself.
     fn near(&self, own: &Stander, far: f32) -> Vec<&Stander> {
         let reach = own.radius + far;
@@ -115,6 +125,14 @@ impl Crowd {
     /// he is on his way, and comes apart from those whom he stands in. Of two people each one does half
     /// of it, and beside a target he does all.
     pub fn make_room(&self, own: &Stander, speed: Vec3, yielding: &mut Yielding) -> Vec3 {
+        let Some(took) = &self.took else { return self.room(own, speed, yielding) };
+        let start = Instant::now();
+        let speed = self.room(own, speed, yielding);
+        took.fetch_add(start.elapsed().as_nanos() as u64, Ordering::Relaxed);
+        speed
+    }
+
+    fn room(&self, own: &Stander, speed: Vec3, yielding: &mut Yielding) -> Vec3 {
         let wanted = speed.xy();
         let fast = wanted.length();
         let mut near = self.near(own, (fast * fast / (2.0 * SLOWS)).max(fast * FREE) + 0.1);

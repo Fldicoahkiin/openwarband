@@ -372,6 +372,11 @@ impl Person {
         self.held = self.held.max(steps as u32);
     }
 
+    /// Seconds for which a loose body has hardly moved.
+    pub fn rests(&self) -> f32 {
+        self.at_rest
+    }
+
     pub fn is_held(&self) -> bool {
         self.held > 0
     }
@@ -1223,6 +1228,13 @@ impl Person {
         self.rises = 0.0;
         self.figure.locals(self.root, &self.world, &mut self.local);
         self.remember(self.local.clone());
+    }
+
+    /// The same for a body that sleeps: nothing about it has moved.
+    pub(crate) fn sleeps(&mut self) {
+        self.at_rest += STEP;
+        let [now, before] = &mut self.before;
+        before.clone_from(now);
     }
 
     /// The pose that the muscles of a loose body pull towards.

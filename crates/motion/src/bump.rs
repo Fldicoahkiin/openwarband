@@ -197,15 +197,21 @@ impl World {
             let known = std::mem::take(&mut body.meets);
             let capsules = self.capsules(body, physique);
             let mut told = vec![];
+            let (middle, mut own_speed, mass) = self.whole(body);
+            let own_reach = reach(middle, &capsules);
             for stands in &standing {
-                let (middle, speed, mass) = self.whole(body);
-                let speed = speed - stands.speed;
+                let speed = own_speed - stands.speed;
                 let far = speed.length() * AHEAD + AROUND;
-                if middle.distance(stands.middle) > reach(middle, &capsules) + stands.reach + far {
+                if middle.distance(stands.middle) > own_reach + stands.reach + far {
                     continue;
                 }
-                let pairs =
-                    capsules.iter().flat_map(|a| stands.capsules.iter().map(move |b| (a, b)));
+                let around = |capsule: &&Capsule| {
+                    let middle = (capsule.ends[0] + capsule.ends[1]) * 0.5;
+                    let long = capsule.ends[0].distance(middle) + capsule.radius;
+                    middle.distance(stands.middle) < long + stands.reach + far
+                };
+                let close = capsules.iter().filter(around);
+                let pairs = close.flat_map(|a| stands.capsules.iter().map(move |b| (a, b)));
                 let nearest = pairs.map(|(a, b)| {
                     let [on_a, on_b] = a.nearest(b);
                     (on_a.distance(on_b) - a.radius - b.radius, on_a, on_b, a.radius)
@@ -234,6 +240,9 @@ impl World {
                 if *meets == Meets::Inside {
                     continue;
                 }
+                if left > far && !matches!(meets, Meets::Hitting(_)) {
+                    continue;
+                }
                 near.insert(stands.whom);
                 // The body does not stop at him until he knows that he is hit.
                 let (Meets::Hitting(blow), Some((weighs, feet))) = (meets, stands.weighs) else {
@@ -257,6 +266,7 @@ impl World {
                     (blow.hardest, blow.height) = (hard, at.z - feet);
                 }
                 self.recoil(body, middle, at, way * -hard / mass, size);
+                own_speed = self.whole(body).1;
             }
             for (whom, told) in told {
                 if let Whom::Person(other) = whom {
