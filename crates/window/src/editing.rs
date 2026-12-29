@@ -517,27 +517,32 @@ impl<'a> Editing<'a> {
         Ok(Sight { view, size, plan, numbers, before })
     }
 
-    /// Numbers of objects and where they are on a picture. From above, all that are on it, and else those
-    /// that are seen. None stands on another one: what the last step has changed comes first, and then
-    /// what is large. The second value is how many have found no room.
+    /// Numbers of objects and where they are on a picture. What the last step has changed always gets one,
+    /// and of the others what is large enough on the picture to carry it, if it is seen. None stands on
+    /// another one. The second value is how many are left out.
     pub fn labels(&mut self, sight: &Sight) -> Result<(Vec<Label>, usize), Failure> {
         let eye = sight.plan.is_none().then_some(sight.view.eye);
         let marks = self.checker.marks(&self.draft, eye).map_err(|problem| failure(&problem))?;
         let last = self.draft.done().last().map(Step::objects).unwrap_or_default();
         let eye = Vec3::from(sight.view.eye);
-        let mut wanted: Vec<(bool, f32, [i32; 2], String)> = marks
-            .iter()
-            .filter(|mark| mark.kind != ObjectKind::Plant)
-            .filter_map(|mark| {
-                let (low, high) = (Vec3::from(mark.low), Vec3::from(mark.high));
-                let middle = (low + high) / 2.0;
-                let at = on_picture(&sight.view, sight.size, middle)?;
-                let seems = (high - low).length() / eye.distance(middle).max(0.1);
-                Some((last.contains(&mark.id), seems, at, mark.id.to_string()))
-            })
-            .collect();
+        let (mut count, scale) = (0, sight.scale());
+        let per_radian = sight.size[1] as f32 / (sight.view.fov.to_radians() / 2.0).tan() / 2.0;
+        let mut wanted: Vec<(bool, f32, [i32; 2], String)> = vec![];
+        for mark in marks.iter().filter(|mark| mark.kind != ObjectKind::Plant) {
+            let (low, high) = (Vec3::from(mark.low), Vec3::from(mark.high));
+            let middle = (low + high) / 2.0;
+            let Some(at) = on_picture(&sight.view, sight.size, middle) else { continue };
+            count += 1;
+            // Nobody sees from above how high something is. What cannot be seen at all, such as an entry
+            // point, counts as a metre.
+            let size = if sight.plan.is_some() { (high - low).with_z(0.0) } else { high - low };
+            let pixels = size.length().max(1.0) * per_radian / eye.distance(middle).max(0.1);
+            let (changed, text) = (last.contains(&mark.id), mark.id.to_string());
+            if changed || pixels >= (font::width(&text) * scale) as f32 {
+                wanted.push((changed, pixels, at, text));
+            }
+        }
         wanted.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)));
-        let (count, scale) = (wanted.len(), sight.scale());
         let mut labels: Vec<Label> = vec![];
         for (_, _, at, text) in wanted {
             let apart = |Label { at: other, text: name }: &Label| {

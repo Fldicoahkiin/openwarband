@@ -27,7 +27,7 @@ use wse3_render::{
 use wse3_stage::{
     Looks, Sprites,
     place::Placed,
-    scene::{Prop, Scene, View},
+    scene::{LightSource, Prop, Scene, View},
     stage::{Moment, Stage},
 };
 
@@ -228,7 +228,14 @@ impl<'a> Drawer<'a> {
         let scene = Scene {
             size,
             props: props.collect(),
-            background: [0.62, 0.66, 0.7, 1.0],
+            // From behind whoever looks, so that dark and thin things are seen as well.
+            lights: vec![LightSource::Directional {
+                towards: [0.35, -0.75, 0.8],
+                color: [4.2, 4.1, 3.9],
+            }],
+            sky: [1.1, 1.15, 1.2],
+            ground: [0.7, 0.68, 0.65],
+            background: [0.84, 0.87, 0.9, 1.0],
             ..Scene::default()
         };
         let mut stage = Stage::new(&mut self.renderer, game, &scene)?;

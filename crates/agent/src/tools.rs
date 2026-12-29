@@ -632,8 +632,8 @@ pub const TOOLS: &[Function] = &[
             maybe(
                 "numbers",
                 Kind::Flag,
-                "Writes the number of each object on it, as scripts name it. Plants have none.",
-                "在图上写出每个物件在脚本里的编号。植物不写。",
+                "Writes the numbers of objects on it, as scripts name them: of large ones, and of all that the last step has changed. Plants have none.",
+                "在图上写出物件在脚本里的编号：大的物件，和最后一步改过的全部物件。植物不写。",
             ),
             maybe(
                 "before",
@@ -655,8 +655,8 @@ pub const TOOLS: &[Function] = &[
                 maybe(
                     "without_number",
                     Kind::Number,
-                    "How many objects have no number because others stand too close. Come nearer to see them.",
-                    "有多少物件因为太挤没有写上编号，靠近一些就能看到。",
+                    "How many objects on it have no number, because they are too small there or stand too close to others. Come nearer to see them.",
+                    "图上有多少物件没有写编号：在这张图上太小，或者离别的太近。靠近一些就能看到。",
                 ),
                 maybe(
                     "metres",

@@ -274,7 +274,7 @@ Shows a part of the scene from any place or as a plan, also before and after the
 | `at` | x, y and z | The middle of the picture. |
 | `from` | x, y and z, may be left out | Where it is taken from. A few metres to the south west and above if left out. |
 | `above` | number above 0, may be left out | Takes a plan from straight above instead, with north at the top. This many metres from its upper to its lower edge. |
-| `numbers` | true or false, may be left out | Writes the number of each object on it, as scripts name it. Plants have none. |
+| `numbers` | true or false, may be left out | Writes the numbers of objects on it, as scripts name them: of large ones, and of all that the last step has changed. Plants have none. |
 | `before` | true or false, may be left out | Two pictures from the same place: before the last step on the left, and now on the right. |
 | `width` | number above 0, may be left out | Pixels of one picture. That of the game if left out, and never more. |
 
@@ -283,5 +283,5 @@ Gives a table. The picture comes with it.
 | | | |
 |---|---|---|
 | `width` `height` | number |  |
-| `without_number` | number, not always there | How many objects have no number because others stand too close. Come nearer to see them. |
+| `without_number` | number, not always there | How many objects on it have no number, because they are too small there or stand too close to others. Come nearer to see them. |
 | `metres` | table, not always there | Of a plan: how many it shows from left to right and from top to bottom. |
