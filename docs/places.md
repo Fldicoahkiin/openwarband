@@ -243,13 +243,16 @@ file is listed under `missing`, and the scene goes on without it.
 Milliseconds from the finished catalog to the last upload, median of five runs, with files that the
 system has in memory. Opening the game, which reads the lists of all archives, takes another 72 ms once.
 
-| Place | Meshes | Textures | Megabytes | Vulkan | Direct3D 11 |
-|---|---:|---:|---:|---:|---:|
-| `scn_town_1_arena` | 254 | 23 | 26 | 19 | 58 |
-| `scn_quick_battle_scene_1` | 486 | 64 | 63 | 40 | 120 |
-| `scn_village_1` | 1,073 | 47 | 95 | 62 | 185 |
-| `scn_town_1_tavern` | 31 | 19 | 15 | 12 | 37 |
-| `scn_castle_1_interior` | 22 | 15 | 10 | 9 | 30 |
+| Place | Meshes | Textures | Megabytes | Vulkan | Direct3D 11 | Megabytes with `TexturesHD` |
+|---|---:|---:|---:|---:|---:|---:|
+| `scn_town_1_arena` | 254 | 23 | 26 | 19 | 58 | 31 |
+| `scn_quick_battle_scene_1` | 486 | 64 | 63 | 40 | 120 | 81 |
+| `scn_village_1` | 1,073 | 47 | 95 | 62 | 185 | 103 |
+| `scn_town_1_tavern` | 31 | 19 | 15 | 12 | 37 | 16 |
+| `scn_castle_1_interior` | 22 | 15 | 10 | 9 | 30 | 11 |
+
+A texture of `TexturesHD` is taken instead of the one in `Textures` with the same name. The times are
+those without that folder.
 
 Vulkan keeps to the 4 ms that a frame may spend on uploads, with 4.6 ms at most. Direct3D 11 does not:
 now and then the driver holds a single call that makes a texture for some 14 ms. It is not the

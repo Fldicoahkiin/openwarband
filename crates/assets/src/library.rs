@@ -109,11 +109,11 @@ impl Library {
         let own = files(&root.join("Resource"), "brf")?;
         let mut library = Self {
             archives: vec![],
-            // The module's own textures win over the game's.
+            // The module's own textures win over the game's, and the finer ones of those over the others.
             textures: [
                 files(&root.join("Textures"), "dds")?,
-                files(&game.join("Textures"), "dds")?,
                 files(&game.join("TexturesHD"), "dds")?,
+                files(&game.join("Textures"), "dds")?,
             ],
             meshes: HashMap::new(),
             clips: HashMap::new(),
@@ -244,6 +244,12 @@ impl Library {
     pub fn scene_file(&self, name: &str) -> Result<SceneFile> {
         let path = self.scene_path(name)?;
         SceneFile::parse(&read(path)?).map_err(|e| e.at(path))
+    }
+
+    /// Takes a scene from another file from now on, such as one that somebody is changing. The answer is
+    /// where it was before.
+    pub fn take_scene_from(&mut self, name: &str, path: PathBuf) -> Option<PathBuf> {
+        self.scene_files.insert(name.to_ascii_lowercase(), path)
     }
 
     /// The file of a scene.
