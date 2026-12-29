@@ -37,8 +37,10 @@ fn reached(scene: &Scene, from: DVec3, walker: &Walker) -> HashMap<Key, DVec3> {
     while let Some(foot) = open.pop_front() {
         let (x, y, z) = key(foot);
         for (dx, dy) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
-            // The same floor has been reached there another way.
-            if (-1..=1).any(|dz| places.contains_key(&(x + dx, y + dy, z + dz))) {
+            // The same floor has been reached there another way. One below or above it is at least as far
+            // away as a body is high, and a way up between two cells may take a metre of that.
+            let known = |dz: i32| places.get(&(x + dx, y + dy, z + dz));
+            if (-1..=1).filter_map(known).any(|there| (there.z - foot.z).abs() < 0.4) {
                 continue;
             }
             // To the middle of the next cell, so that nobody drifts off the grid.
