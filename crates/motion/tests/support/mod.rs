@@ -2,12 +2,28 @@
 #![allow(dead_code, reason = "each test uses some of it")]
 
 use glam::{Quat, Vec3};
-use std::{path::Path, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use wse3_model::{Clip, Curve, CurveShape, Model, Node, Track, Transform, Turn, Vector};
 use wse3_motion::{Figure, Graph, abouts};
 
 pub const MAN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/figure/man.glb");
 pub const MAN_MOVES: &str = include_str!("../../../../examples/figure/man.lua");
+
+/// The models in the folder that `WSE3_MODELS` names. Whatever else lies there is left alone.
+pub fn models() -> Vec<PathBuf> {
+    let folder = std::env::var_os("WSE3_MODELS").expect("WSE3_MODELS names no folder");
+    let files = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
+    let is_model = |path: &PathBuf| {
+        let kind = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+        ["glb", "gltf", "fbx"].contains(&&*kind)
+    };
+    let mut files: Vec<PathBuf> = files.filter(is_model).collect();
+    files.sort();
+    files
+}
 
 /// The man of blocks, and how he moves.
 pub fn man() -> (Arc<Figure>, Arc<Graph>) {

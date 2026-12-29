@@ -355,10 +355,8 @@ fn odd_men_of_blocks_move_or_are_refused_with_a_reason() {
 #[test]
 #[ignore = "needs WSE3_MODELS"]
 fn odd_figures_of_every_kind_move_or_are_refused_with_a_reason() {
-    let folder = std::env::var_os("WSE3_MODELS").expect("WSE3_MODELS names no folder");
-    let files = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
-    let files: Vec<_> =
-        files.map(|path| open(&path)).filter(|(m, _)| !m.clips.is_empty()).collect();
+    let files = support::models().into_iter().map(|path| open(&path));
+    let files: Vec<_> = files.filter(|(model, _)| !model.clips.is_empty()).collect();
     assert!(!files.is_empty(), "no model there has a movement");
     odd_figures(&files, 5000);
 }

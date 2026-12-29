@@ -1,8 +1,37 @@
 //! The same with other skeletons, whose files say nothing about feet and speeds.
 
+mod support;
+
 use glam::Vec3;
 use std::{fmt::Write, sync::Arc};
-use wse3_motion::{Figure, Graph, Person, STEP, Told, World};
+use wse3_motion::{Figure, Graph, Movement, Person, STEP, Told, World};
+
+/// How big somebody is compared with a man, whichever way he is long: a plane is hardly high.
+fn size(figure: &Figure) -> f32 {
+    let bones = || figure.stands.iter().map(|bone| bone.at);
+    let wide = bones().fold(Vec3::MIN, Vec3::max) - bones().fold(Vec3::MAX, Vec3::min);
+    wide.max_element().max(figure.height) / 1.8
+}
+
+/// How far bones leave their course in a step of a movement by itself, on average, at most around a
+/// moment.
+fn own(figure: &Figure, movement: &Movement, moment: f32, watched: &[usize]) -> f32 {
+    let (mut local, mut world) = (vec![], vec![]);
+    let places = |step: i32| -> Vec<Vec3> {
+        let time = (moment + step as f32 * STEP).max(0.0);
+        movement.sample(figure, time, &mut local);
+        figure.solve(movement.way(figure, time), &local, &mut world);
+        watched.iter().map(|bone| world[*bone].at).collect()
+    };
+    let all: Vec<Vec<Vec3>> = (-3..=3).map(places).collect();
+    all.windows(3).map(|w| off([&w[0], &w[1], &w[2]])).fold(0.0, f32::max)
+}
+
+/// How far places are from where they would be at the speed that they had, on average.
+fn off(three: [&[Vec3]; 3]) -> f32 {
+    let bone = |n: usize| (three[0][n] - three[1][n] * 2.0 + three[2][n]).length();
+    (0..three[0].len()).map(bone).sum::<f32>() / three[0].len() as f32
+}
 
 /// Every movement as a state, and an event that leads there.
 fn graph(figure: &Figure) -> Arc<Graph> {
@@ -23,10 +52,8 @@ fn ground() -> Vec<Vec3> {
 #[test]
 #[ignore = "needs WSE3_MODELS"]
 fn other_skeletons_change_movements_without_a_jump() {
-    let folder = std::env::var_os("WSE3_MODELS").expect("WSE3_MODELS names no folder");
-    let mut tried = 0;
-    for file in std::fs::read_dir(folder).unwrap() {
-        let path = file.unwrap().path();
+    let (mut tried, mut wrong) = (0, vec![]);
+    for path in support::models() {
         let figure = Arc::new(Figure::open(&path).unwrap());
         if figure.movements.is_empty() {
             continue;
@@ -51,7 +78,8 @@ fn other_skeletons_change_movements_without_a_jump() {
         );
         let graph = graph(&figure);
         let watched: Vec<usize> = figure.physique().parts.iter().map(|part| part.bone).collect();
-        let (mut plays, mut change, mut slip) = (0, (0.0f32, String::new()), 0.0f32);
+        let size = size(&figure);
+        let (mut plays, mut change, mut slip) = (0, (0.0f32, 0.0f32, String::new()), 0.0f32);
         for (a, first) in figure.movements.iter().enumerate() {
             for (b, second) in figure.movements.iter().enumerate() {
                 for moment in [0.2, 0.55, 0.9] {
@@ -72,18 +100,21 @@ fn other_skeletons_change_movements_without_a_jump() {
                             watched.iter().map(|b| person.bones()[*b].at).collect();
                         assert!(now.iter().all(|p| p.is_finite()));
                         if step == before {
-                            let off = |n: usize| (now[n] - last[1][n] * 2.0 + last[0][n]).length();
-                            let mean = (0..now.len()).map(off).sum::<f32>() / now.len() as f32;
-                            if mean / figure.height * 1.8 > change.0 {
+                            // Whatever is quick at this moment by itself is so in this step as well.
+                            let time = before as f32 * STEP;
+                            let own = own(&figure, first, time, &watched)
+                                .max(own(&figure, second, 0.0, &watched));
+                            let more = (off([&last[0], &last[1], &now]) - own) / size;
+                            if more > change.0 {
                                 let label = format!("{} > {} at {moment}", first.name, second.name);
-                                change = (mean / figure.height * 1.8, label);
+                                change = (more, own / size, label);
                             }
                         }
                         for (leg, stood) in stood.iter_mut().enumerate() {
                             let ball = person.bones()[figure.legs[leg].ball].at;
                             let stands = person.standing(leg).map(|_| ball);
                             if let (Some(a), Some(b)) = (*stood, stands) {
-                                slip = slip.max(Vec3::new(a.x - b.x, a.y - b.y, 0.0).length());
+                                slip = slip.max((a - b).truncate().length() / size);
                             }
                             *stood = stands;
                         }
@@ -97,19 +128,23 @@ fn other_skeletons_change_movements_without_a_jump() {
             }
         }
         println!(
-            "   {plays} plays: joints beside their course in the step of the change {:.2} cm at most ({}), standing feet slide {:.2} mm",
+            "   {plays} plays: in the step of the change, joints leave their course by {:.2} cm more than the {:.2} cm of the movements ({}), standing feet slide {:.2} mm, as if 1.8 m long",
             change.0 * 100.0,
-            change.1,
+            change.1 * 100.0,
+            change.2,
             slip * 1e3
         );
-        assert!(change.0 < 0.02 && slip < 0.005);
+        if change.0 >= 0.02 || slip >= 0.005 {
+            wrong.push(format!("{name}: a change jumps, or feet slide"));
+        }
         // Thrown about, every one of them comes to rest on the ground.
         let text = "return { start = \"s\", states = { s = { play = \"".to_owned()
             + &figure.movements[0].name
             + "\" }, thrown = { bones = \"physics\", keeps_speed = true } },
             go = { { from = \"any\", to = \"thrown\", on = \"struck\" } } }";
         let thrown = Arc::new(Graph::read(&text, "thrown.lua", &figure).unwrap());
-        for turn in 0..12 {
+        let mut lowest = (0.0f32, String::new());
+        for turn in 0..60 {
             let mut world = World::new();
             world.add_solid(&ground()).unwrap();
             let id =
@@ -122,14 +157,17 @@ fn other_skeletons_change_movements_without_a_jump() {
             assert!(person.bones().iter().all(|bone| bone.is_finite()));
             for (part, at) in world.parts(id) {
                 let low = part.ends.map(|end| at.point(end).z).into_iter().fold(f32::MAX, f32::min);
-                assert!(
-                    low - part.radius > -0.02,
-                    "{name}: {} at {:.3}",
-                    figure.bones[part.bone].name,
-                    low - part.radius
-                );
+                let low = (low - part.radius) / size;
+                if low < lowest.0 {
+                    lowest = (low, format!("{} after throw {turn}", figure.bones[part.bone].name));
+                }
             }
+        }
+        println!("   thrown: {:.2} cm deep in the ground at most, {}", -lowest.0 * 100.0, lowest.1);
+        if lowest.0 < -0.02 {
+            wrong.push(format!("{name}: {} is {:.3} m deep", lowest.1, -lowest.0));
         }
     }
     assert!(tried > 0, "no model there has a movement");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
