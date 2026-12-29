@@ -53,6 +53,7 @@ WSE3 需要你自己拥有的游戏，从里面读取模型、贴图、场景和
 - 痕迹、粒子、声音和镜头震动写在[一个文字文件](docs/zh-CN/effects.md)里
 - [ ] 表面会蠕动、发光、溶解、变湿，只要写几行着色器
 - [ ] 拖尾和灯光挂在骨头上
+- [ ] 地面和墙能[裂开](docs/zh-CN/breaking.md)，碎块保持原来的样子，人能走进坑里
 
 **画面**
 
@@ -122,7 +123,7 @@ cargo run --release --bin wse3-window -- examples/plugins/blockman --game "C:/Ga
 | 改场景、比较两份场景，或者检查场景里的问题 | [改场景](docs/zh-CN/editing.md) |
 | 查原版里人走多快、跳多高、能上多陡的坡 | [量出来的数值](docs/zh-CN/measurements.md) |
 | 使用或扩展渲染器 | [设计](docs/zh-CN/design.md) |
-| 知道接下来做什么 | [路线图](docs/zh-CN/roadmap.md)、[模型、动画和特效](docs/zh-CN/content.md)、[画面](docs/zh-CN/rendering.md) |
+| 知道接下来做什么 | [路线图](docs/zh-CN/roadmap.md)、[模型、动画和特效](docs/zh-CN/content.md)、[画面](docs/zh-CN/rendering.md)、[裂开的地面和墙](docs/zh-CN/breaking.md) |
 | 参与开发 | [参与开发](CONTRIBUTING.zh-CN.md)和[来源](docs/zh-CN/provenance.md) |
 
 每一页都有中文和英文。

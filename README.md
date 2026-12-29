@@ -53,6 +53,7 @@ WSE3 needs the game that you own, for its models, pictures, scenes and texts. It
 - Marks, particles, sounds and a shaking camera are written in [one text file](docs/effects.md)
 - [ ] Surfaces creep, glow, melt and get wet, from a few lines of shader
 - [ ] Trails and lights hang on bones
+- [ ] Ground and walls [break](docs/breaking.md) into pieces that keep their looks, and people walk into the crater
 
 **Picture**
 
@@ -122,7 +123,7 @@ cargo run --release --bin wse3-window -- examples/plugins/blockman --game "C:/Ga
 | Change a scene, compare two of them, or find mistakes in one | [Editing scenes](docs/editing.md) |
 | Look up how fast, how high and how steep people go in the original | [Measured numbers](docs/measurements.md) |
 | Use the renderer or add to it | [Design](docs/design.md) |
-| Know what comes next | [Roadmap](docs/roadmap.md), [Models, animation and effects](docs/content.md), [Picture](docs/rendering.md) |
+| Know what comes next | [Roadmap](docs/roadmap.md), [Models, animation and effects](docs/content.md), [Picture](docs/rendering.md), [Breaking ground and walls](docs/breaking.md) |
 | Contribute | [Contributing](CONTRIBUTING.md) and [Provenance](docs/provenance.md) |
 
 Every page is in English and in Chinese.
