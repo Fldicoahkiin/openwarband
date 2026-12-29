@@ -9,7 +9,7 @@ use crate::{
     Playing, ShapeId, SoundId, View, VoiceId, Walker, Whence, World,
     body::{NUMBERS, read_bones},
     effects::Readers,
-    people::{self, Origin},
+    people::{self, Origin, Who},
     sound::MOST_FILES,
     world::Owner,
 };
@@ -24,7 +24,7 @@ use std::{
     time::SystemTime,
 };
 use wse3_effects::EffectId;
-use wse3_motion::{Person, Target, Told};
+use wse3_motion::{Cause, Person, Target, Told};
 use wse3_words::{Words, say};
 
 /// The bones in a model file: their names, and where they start at rest.
@@ -701,7 +701,13 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
                        push: f64,
                        lift: f64,
                        hold: f64,
-                       blow: Option<f64>| {
+                       blow: Option<f64>,
+                       by_person: Option<bool>,
+                       by: Option<u32>| {
+        let by = by.zip(by_person).and_then(|(id, person)| {
+            let who = if person { Who::Person(BodyId(id)) } else { Who::Target(id) };
+            s.world.people.whom(who)
+        });
         let Some(person) = s.world.people.person_mut(BodyId(id)) else { return nobody(lua) };
         let event = texts::start(&event, LONGEST_NAME);
         if let Some(why) = no_event(person, &event) {
@@ -714,6 +720,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             lift: lift as f32,
             height: z.map_or(0.0, |z| z as f32 - person.root.at.z),
             blow: blow.map(f64::to_bits),
+            cause: Cause { by, ..Cause::default() },
         };
         let felt = person.send(&event, told);
         if felt && hold > 0.0 {

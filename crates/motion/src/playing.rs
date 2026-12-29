@@ -1,7 +1,7 @@
 //! A state while it plays: which movements, how far into them, and where they carry the figure.
 
 use crate::{
-    Figure, Rigid,
+    Figure, Rigid, Whom,
     graph::{At, Graph, Play, State},
     movement::Movement,
     rigid::{between, wrap},
@@ -26,6 +26,17 @@ pub struct Told {
     pub height: f32,
     /// Which blow it is. The same one is only felt once.
     pub blow: Option<u64>,
+    /// What this comes from, if that is something else than this blow.
+    pub cause: Cause,
+}
+
+/// What has set a body loose.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cause {
+    /// The number of the blow, as it was told.
+    pub blow: Option<u64>,
+    /// Who has struck it.
+    pub by: Option<Whom>,
 }
 
 /// Metres that a push may go. What is thrown farther would leave every place.
@@ -43,6 +54,7 @@ impl Told {
             lift: number(self.lift).clamp(0.0, MOST_LIFT),
             height: number(self.height),
             blow: self.blow,
+            cause: Cause { blow: self.cause.blow.or(self.blow), ..self.cause },
         }
     }
 

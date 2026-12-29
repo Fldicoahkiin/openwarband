@@ -5,10 +5,10 @@
 //! has been hit.
 
 use crate::{
-    Part, Person, PersonId, Rigid, STEP, TargetId, Told, Whom, World,
+    Cause, Part, Person, PersonId, Rigid, STEP, TargetId, Told, Whom, World,
     crowd::Mark,
     person::GRAVITY,
-    physique::Physique,
+    physique::{MASS, Physique},
     world::{Body, GROUPS, MOST_SPIN, Someone, from, groups, place, pose, to},
 };
 use glam::{Quat, Vec3, Vec3Swizzles};
@@ -18,8 +18,37 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The event that somebody is told who is hit by a body.
 pub const BUMPED: &str = "bumped";
 
+/// A loose body has flown into something.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bump {
+    pub who: PersonId,
+    /// Whom he hits. Nobody if it is something solid.
+    pub whom: Option<Whom>,
+    pub at: Vec3,
+    /// Which way he flew, and how many metres a second he came towards what he hits.
+    pub way: Vec3,
+    pub speed: f32,
+    /// As many metres as somebody flies who is thrown as fast as the other one is by this.
+    pub push: f32,
+    /// The bone with which he hits first, and the one of the other person that is there.
+    pub with: usize,
+    pub bone: Option<usize>,
+    /// Which way something solid faces there.
+    pub normal: Option<Vec3>,
+    /// What has thrown him.
+    pub cause: Cause,
+}
+
 /// Metres a second from which on a body hits somebody. A slower one only touches him.
 const HITS: f32 = 1.0;
+/// The same for something solid: that is a fall from half a metre.
+const HITS_SOLID: f32 = 3.0;
+/// Seconds after which a body that has touched nothing solid hits it anew, and the cosine of the angle
+/// between two surfaces from which on they are two.
+const AWAY: f32 = 0.2;
+const OTHER: f32 = 0.7;
+/// Bumps that wait for somebody to ask for them.
+pub(crate) const MOST_BUMPS: usize = 10_000;
 /// Metres a second below which a body does not fly or slide any more, and people walk over it.
 const LIES: f32 = 0.8;
 /// How far away a body is still told about somebody, in seconds of its way and in metres.
@@ -53,20 +82,43 @@ pub(crate) enum Meets {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Blow {
     steps: u8,
+    /// Which way the body flew at first, how fast it came, and which bones met.
+    way: Vec3,
+    speed: f32,
+    bones: [Option<usize>; 2],
     /// How fast it makes him in all.
     gets: Vec3,
-    /// The hardest of it, and how far above his feet that was.
+    /// The hardest of it, and where that was.
     hardest: f32,
-    height: f32,
+    at: Vec3,
 }
 
 impl Blow {
-    fn told(&self, speed: Vec3) -> Told {
-        let along = self.gets.xy().try_normalize().or(speed.xy().try_normalize());
+    fn told(&self, feet: f32, cause: Cause) -> Told {
+        let along = self.gets.xy().try_normalize().or(self.way.xy().try_normalize());
         let along = along.unwrap_or_default();
-        // As far as somebody flies who is thrown so fast.
-        let push = self.gets.length_squared() / GRAVITY;
-        Told { dx: along.x, dy: along.y, push, height: self.height, ..Told::default() }
+        let height = self.at.z - feet;
+        Told { dx: along.x, dy: along.y, push: self.push(), height, cause, ..Told::default() }
+    }
+
+    fn bump(&self, who: PersonId, whom: Whom, cause: Cause) -> Bump {
+        Bump {
+            who,
+            whom: Some(whom),
+            at: self.at,
+            way: self.way,
+            speed: self.speed,
+            push: self.push(),
+            with: self.bones[0].unwrap_or(0),
+            bone: self.bones[1],
+            normal: None,
+            cause,
+        }
+    }
+
+    /// As far as somebody flies who is thrown so fast.
+    fn push(&self) -> f32 {
+        self.gets.length_squared() / GRAVITY
     }
 }
 
@@ -81,11 +133,12 @@ pub(crate) type Posts = BTreeMap<Whom, Post>;
 /// Which bodies and who else touch each other in this step. Everybody has a number.
 pub(crate) type Touching = BTreeSet<(u128, u128)>;
 
-/// A capsule somewhere: its ends and its radius.
+/// A capsule somewhere: its ends, its radius, and the bone that it is around.
 #[derive(Clone, Copy)]
 struct Capsule {
     ends: [Vec3; 2],
     radius: f32,
+    bone: Option<usize>,
 }
 
 /// Somebody whose body is on its way, and how far around its middle others may have to do with it.
@@ -103,8 +156,8 @@ struct Stands {
     speed: Vec3,
     reach: f32,
     capsules: Vec<Capsule>,
-    /// Kilograms, and the height of his feet, if he is a person.
-    weighs: Option<(f32, f32)>,
+    /// Kilograms. A target weighs as much as a person of its height.
+    weighs: f32,
     size: f32,
 }
 
@@ -117,7 +170,11 @@ pub(crate) fn number(whom: Whom) -> u128 {
 
 impl Capsule {
     fn of(part: &Part, at: Rigid) -> Self {
-        Self { ends: part.ends.map(|end| at.point(end)), radius: part.radius }
+        Self {
+            ends: part.ends.map(|end| at.point(end)),
+            radius: part.radius,
+            bone: Some(part.bone),
+        }
     }
 
     /// The places of the lines in two capsules that are the nearest to each other.
@@ -153,7 +210,7 @@ impl Stands {
             speed: speed / STEP,
             reach: reach(middle, &capsules),
             capsules,
-            weighs: Some((whole, person.root.at.z)),
+            weighs: whole,
             size: person.figure.height / 1.8,
         }
     }
@@ -161,14 +218,14 @@ impl Stands {
     fn target(id: TargetId, mark: &Mark) -> Self {
         let (capsule, at) = mark.target.capsule();
         let ends = [capsule.segment.a, capsule.segment.b].map(|end| at.point(from(end)));
-        let capsules = vec![Capsule { ends, radius: capsule.radius }];
+        let capsules = vec![Capsule { ends, radius: capsule.radius, bone: None }];
         Self {
             whom: Whom::Target(id),
             middle: at.at,
             speed: mark.target.speed(mark.was),
             reach: reach(at.at, &capsules),
             capsules,
-            weighs: None,
+            weighs: MASS * (mark.target.height / 1.8).powi(3),
             size: mark.target.height / 1.8,
         }
     }
@@ -214,26 +271,28 @@ impl World {
                 let pairs = close.flat_map(|a| stands.capsules.iter().map(move |b| (a, b)));
                 let nearest = pairs.map(|(a, b)| {
                     let [on_a, on_b] = a.nearest(b);
-                    (on_a.distance(on_b) - a.radius - b.radius, on_a, on_b, a.radius)
+                    (on_a.distance(on_b) - a.radius - b.radius, on_a, on_b, [a, b])
                 });
                 let nearest = nearest.min_by(|a, b| a.0.total_cmp(&b.0));
-                let Some((left, one, two, radius)) = nearest else { continue };
+                let Some((left, one, two, [own, theirs])) = nearest else { continue };
                 let way = (two - one).normalize_or(speed.normalize_or(Vec3::Y));
                 let into = speed.dot(way);
                 let hits = left <= into * STEP;
-                let known = known.get(&stands.whom).copied();
-                let meets = match (known, stands.weighs) {
-                    (None, _) if left < 0.0 => Meets::Inside,
-                    (Some(Meets::Inside), _) if left < APART => Meets::Inside,
-                    (Some(Meets::Hitting(blow)), _) if blow.steps == FELT => {
-                        told.push((stands.whom, blow.told(speed)));
+                let meets = match known.get(&stands.whom).copied() {
+                    None if left < 0.0 => Meets::Inside,
+                    Some(Meets::Inside) if left < APART => Meets::Inside,
+                    Some(Meets::Hitting(blow)) if blow.steps == FELT => {
+                        told.push((stands.whom, blow));
                         Meets::Hit
                     }
-                    (Some(Meets::Hitting(blow)), _) => {
+                    Some(Meets::Hitting(blow)) => {
                         Meets::Hitting(Blow { steps: blow.steps + 1, ..blow })
                     }
-                    (Some(Meets::Hit), _) => Meets::Hit,
-                    (_, Some(_)) if hits && into >= HITS => Meets::Hitting(Blow::default()),
+                    Some(Meets::Hit) => Meets::Hit,
+                    _ if hits && into >= HITS => {
+                        let (way, bones) = (own_speed.normalize_or(way), [own.bone, theirs.bone]);
+                        Meets::Hitting(Blow { way, speed: into, bones, ..Blow::default() })
+                    }
                     _ => Meets::Outside,
                 };
                 let meets = body.meets.entry(stands.whom).or_insert(meets);
@@ -245,37 +304,110 @@ impl World {
                 }
                 near.insert(stands.whom);
                 // The body does not stop at him until he knows that he is hit.
-                let (Meets::Hitting(blow), Some((weighs, feet))) = (meets, stands.weighs) else {
+                let Meets::Hitting(blow) = meets else {
                     touching.insert((id.0.into(), number(stands.whom)));
                     continue;
                 };
                 if !hits {
                     continue;
                 }
-                // Both go on together, as far as each one is hit in the middle.
-                let at = one + way * radius;
+                let at = one + way * own.radius;
                 let light = |mass: f32, middle: Vec3, size: f32| {
                     let off = (at - middle).cross(way).length() / (SPREAD * size);
                     mass / (1.0 + off * off)
                 };
                 let own = light(mass, middle, size);
-                let theirs = light(weighs, stands.middle, stands.size);
+                let theirs = light(stands.weighs, stands.middle, stands.size);
                 let hard = into * own * theirs / (own + theirs);
-                blow.gets += way * (hard / weighs);
+                blow.gets += way * (hard / stands.weighs);
                 if hard > blow.hardest {
-                    (blow.hardest, blow.height) = (hard, at.z - feet);
+                    (blow.hardest, blow.at) = (hard, at);
                 }
+                // Two people go on together, as far as each one is hit in the middle. A target stands.
+                let gives = matches!(stands.whom, Whom::Person(_));
+                let hard = if gives { hard } else { into * own };
                 self.recoil(body, middle, at, way * -hard / mass, size);
                 own_speed = self.whole(body).1;
             }
-            for (whom, told) in told {
-                if let Whom::Person(other) = whom {
-                    people.get_mut(&other).expect("he stands there").person.send(BUMPED, told);
+            // Whoever flies away again at once has hit him all the same.
+            told.extend(known.iter().filter_map(|(whom, meets)| match meets {
+                Meets::Hitting(blow) if !body.meets.contains_key(whom) => Some((*whom, *blow)),
+                _ => None,
+            }));
+            let cause = someone.person.cause;
+            for (whom, blow) in told {
+                self.bumps.push(blow.bump(id, whom, cause));
+                let Whom::Person(other) = whom else { continue };
+                if let Some(other) = people.get_mut(&other).filter(|other| !other.person.loose) {
+                    let feet = other.person.root.at.z;
+                    other.person.send(BUMPED, blow.told(feet, cause));
                 }
             }
         }
         self.put_up(&standing, &near);
         touching
+    }
+
+    /// Who has flown into what since the last call. In one flight, everybody is told once whom somebody
+    /// hits.
+    pub fn take_bumps(&mut self) -> Vec<Bump> {
+        std::mem::take(&mut self.bumps)
+    }
+
+    /// Looks whether a body has hit something solid in this step.
+    pub(crate) fn land(&mut self, id: PersonId, someone: &mut Someone) {
+        let moves = |body: &&mut Body| body.goes() && !body.sleeps;
+        let Some(body) = someone.body.as_mut().filter(moves) else { return };
+        let parts = &someone.person.figure.physique().parts;
+        let mut hardest: Option<(f32, usize, Vec3, Vec3, Vec3)> = None;
+        for (part, handle) in parts.iter().zip(&body.parts).filter(|(part, _)| !part.sticks_out) {
+            for own in self.physics.bodies[*handle].colliders() {
+                for pair in self.physics.narrow_phase.contact_pairs_with(*own) {
+                    let first = pair.collider1 == *own;
+                    let other = if first { pair.collider2 } else { pair.collider1 };
+                    let solid = self.physics.colliders[other].parent().is_none();
+                    let touches =
+                        |m: &&r::ContactManifold| m.contacts().iter().any(|c| c.dist < 0.01);
+                    for manifold in pair.manifolds().iter().filter(|_| solid).filter(touches) {
+                        let normal = from(manifold.data.normal) * if first { -1.0 } else { 1.0 };
+                        // It is slowed down a little before it touches.
+                        let into = |speed: &Vec3| -speed.dot(normal);
+                        let fast = |a: Vec3, b: Vec3| if into(&b) > into(&a) { b } else { a };
+                        let speed = body.speeds.into_iter().reduce(fast).unwrap_or_default();
+                        let into = into(&speed);
+                        if hardest.is_none_or(|(most, ..)| into > most) {
+                            let at = place(&self.physics.bodies[*handle]);
+                            let ends = part.ends.map(|end| at.point(end) - normal * part.radius);
+                            let low = ends[0].dot(normal) < ends[1].dot(normal);
+                            let at = ends[usize::from(!low)];
+                            hardest = Some((into, part.bone, normal, at, speed));
+                        }
+                    }
+                }
+            }
+        }
+        let Some((into, with, normal, at, speed)) = hardest else {
+            body.away += STEP;
+            return;
+        };
+        let known = body.away < AWAY && body.surface.is_some_and(|last| last.dot(normal) > OTHER);
+        body.away = 0.0;
+        if known || into < HITS_SOLID {
+            return;
+        }
+        body.surface = Some(normal);
+        self.bumps.push(Bump {
+            who: id,
+            whom: None,
+            at,
+            way: speed.normalize_or(-normal),
+            speed: into,
+            push: 0.0,
+            with,
+            bone: None,
+            normal: Some(normal),
+            cause: someone.person.cause,
+        });
     }
 
     /// Everybody who stands near somebody who flies.

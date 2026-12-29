@@ -35,6 +35,7 @@
 | [`person:move(x, y, z[, yaw])`](#person-move) | 直接换到一个地方，用来重生和传送 | 是 |  |
 | [`person:remove()`](#person-remove) | 拿掉他 | 是 |  |
 | [`plugin.on_hit(f)`](#plugin-on-hit) | 有人打中别人时调用 `f(who, other, hit)` | 是 |  |
+| [`plugin.on_bump(f)`](#plugin-on-bump) | 松开的身体撞上东西时调用 `f(who, other, bump)` | 是 |  |
 | [`plugin.target(x, y, z, radius, height)`](#plugin-target) | 放一个打得中的东西，不画出来 | 是 |  |
 | [`target:move(x, y, z[, height])`](#target-move) | 移到一个位置 | 是 |  |
 | [`target:remove()`](#target-remove) | 拿掉它 | 是 |  |
@@ -397,6 +398,11 @@
 
 有人打中别人时调用 `f(who, other, hit)`。`who` 是出手的人，`other` 是被打中的人或 [`target`](#plugin-target)，[`hit`](#hit) 写着怎样打中的。同一击打中同一个人只报一次，在下一次 `on_step` 之前。每个插件都收到所有的打击，包括别的插件放的人。引擎只报告：推不推、停不停、扣多少血由插件决定。
 
+<a id="plugin-on-bump"></a>
+## `plugin.on_bump(f)`
+
+松开的身体撞上东西时调用 `f(who, other, bump)`。`who` 是飞着的人；`other` 是被撞的人或 [`target`](#plugin-target)，撞到场景时是 nil；[`bump`](#bump) 写着怎样撞的。在 `on_hit` 之后、下一次 `on_step` 之前调用，每个插件都收到全部。一次飞行里，同一个人或同一个 target 只报一次；再挨一下就算新的飞行。撞人的速度不到每秒 1 米，撞场景不到每秒 3 米，只算碰到，不报。每秒 3 米大约是从半米高掉下来。被撞的人怎样反应由他的动画图决定，那里会收到事件 [`bumped`](motion.md#blows)，和有没有插件在听无关。
+
 <a id="plugin-target"></a>
 ## `plugin.target(x, y, z, radius, height)`
 
@@ -679,6 +685,24 @@
 | `state` | 文字 | 出手的人在哪个状态，不同的招数可以给不同的伤害。 |
 | `blow` | 数字 | 这一击的编号，可以原样交给 `person:send`。 |
 
+<a id="bump"></a>
+## `bump`
+
+`plugin.on_bump` 的 `f` 收到的表。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 碰在哪里。 |
+| `dx` `dy` `dz` | 数字 | 他往哪边飞，长度为 1。 |
+| `speed` | 数字 | 他朝对方或表面去的速度，米每秒。 |
+| `push` | 数字，不一定有 | 对方被撞得多重：以这样的速度被扔出去的人能飞多少米，和动画图随 `bumped` 收到的一样。撞场景时没有。 |
+| `with` | 文字 | 他先用哪根骨头撞上。 |
+| `bone` | 文字，不一定有 | 被撞的骨头的名称。target 和场景没有。 |
+| `by` | 人或 target，不一定有 | 是谁把他打飞的。被他撞飞的人再撞到别人，也还是这个人。不知道是谁、或者那个人已经移除时没有。 |
+| `blow` | 数字，不一定有 | 把他打飞的那一击的编号。 |
+| `nx` `ny` `nz` | 数字，不一定有 | 表面朝哪边。地面的 `nz` 接近 1，墙的接近 0。撞人和 target 时没有。 |
+| `material` | 文字，不一定有 | 表面的名称，和 `plugin.scene.ground` 给出的一样。撞人和 target 时没有。 |
+
 <a id="blow"></a>
 ## `blow`
 
@@ -692,6 +716,7 @@
 | `x` `y` `z` | 数字，不一定有 | 打在哪里。高于或低于身体中间时，松开的身体会转。 |
 | `hold` | 数字，不一定有 | 他停住多少秒，和 `person:hold` 一样。 |
 | `blow` | 数字，不一定有 | 这一击的编号，同一个编号只有第一次算。 |
+| `by` | 人或 target，不一定有 | 是谁打的，给 [`bump.by`](#bump) 用。写了 `blow = hit.blow` 时可以不写，引擎知道那一击是谁打的。 |
 
 <a id="step"></a>
 ## `step`

@@ -641,6 +641,7 @@ work["plugin.on_frame"] = listen("frame")
 work["plugin.on_mission_start"] = listen("start")
 work["plugin.on_mission_frame"] = listen("mission_frame")
 work["plugin.on_hit"] = listen("hits")
+work["plugin.on_bump"] = listen("bumps")
 
 work["plugin.data"] = function(instance)
 	saved[instance.id] = saved[instance.id] or {}
@@ -770,6 +771,10 @@ end
 
 -- Sounds -------------------------------------------------------------------------------------------------
 
+-- Everybody who follows a graph, and every target, by number: one object each, whoever asks for it and
+-- wherever it comes from. Nothing here keeps an object that no plugin has any more.
+local everybody = { [true] = setmetatable({}, { __mode = "v" }), [false] = setmetatable({}, { __mode = "v" }) }
+
 local kinds = {
 	number = function(v) return type(v) == "number" and v - v == 0, say("a number", "数字") end,
 	size = function(v) return type(v) == "number" and v - v == 0 and v > 0, say("a number above 0", "大于 0 的数字") end,
@@ -789,6 +794,10 @@ local kinds = {
 	object = function(v) return known[v] ~= nil, say("a body of plugin.body or a person, that has not been removed", "plugin.body 做出的身体或一个人，还没有移除") end,
 	text = function(v) return type(v) == "string", say("a text", "一段文字") end,
 	list = function(v) return type(v) == "table" and handles[v] == nil, say("a list", "一个列表") end,
+	who = function(v)
+		local id = handles[v]
+		return id ~= nil and (everybody[true][id] == v or everybody[false][id] == v), say("a person or a target", "一个人或一个 target")
+	end,
 	whom = function(v)
 		local fine = type(v) == "table"
 		if fine and handles[v] == nil then
@@ -818,9 +827,6 @@ end
 
 -- People -------------------------------------------------------------------------------------------------
 
--- Everybody who follows a graph, and every target, by number: one object each, whoever asks for it and
--- wherever it comes from. Nothing here keeps an object that no plugin has any more.
-local everybody = { [true] = setmetatable({}, { __mode = "v" }), [false] = setmetatable({}, { __mode = "v" }) }
 
 -- Whose functions they have. They work for everybody, and go on when the plugin that made somebody ends.
 local outsider
@@ -857,14 +863,14 @@ end
 
 work["person:set"] = function(_, handle, name, value) return raw.set(handle, name, value) end
 
-local of_a_blow = { x = "number", y = "number", z = "number", dx = "number", dy = "number", push = "number", lift = "number", hold = "number", blow = "number" }
+local of_a_blow = { x = "number", y = "number", z = "number", dx = "number", dy = "number", push = "number", lift = "number", hold = "number", blow = "number", by = "who" }
 local nothing = {}
 
 work["person:send"] = function(_, handle, event, blow)
 	local problem = blow and bad_option(blow, of_a_blow, "blow")
 	if problem then return false, problem end
 	blow = blow or nothing
-	return raw.send(handle, event, blow.z, blow.dx or 0, blow.dy or 0, blow.push or 0, blow.lift or 0, blow.hold or 0, blow.blow)
+	return raw.send(handle, event, blow.z, blow.dx or 0, blow.dy or 0, blow.push or 0, blow.lift or 0, blow.hold or 0, blow.blow, blow.by and blow.by.names ~= nil, blow.by and handles[blow.by])
 end
 
 work["person:state"] = function(_, handle, into, layer)
@@ -1072,7 +1078,7 @@ function host.manifest(id, folder, owner)
 end
 
 function host.create(id, folder, owner, settings)
-	local instance = { id = id, folder = folder, owner = owner, step = {}, frame = {}, start = {}, mission_frame = {}, hits = {}, settings = settings }
+	local instance = { id = id, folder = folder, owner = owner, step = {}, frame = {}, start = {}, mission_frame = {}, hits = {}, bumps = {}, settings = settings }
 	instance.life = { owner = owner, stopped = false }
 	instance.plugin = { id = id, folder = folder, settings = settings }
 	instance.env = globals(instance)
@@ -1122,6 +1128,15 @@ function host.run(instance, name, frame, argument)
 			-- Somebody may have been taken away a moment ago.
 			if who and other and tell(instance.hits, problems, who, other, hit.hit) then break end
 		end
+	elseif name == "bumps" then
+		for i = 1, #argument do
+			local told = argument[i]
+			local who, other = everyone(true, told.who), told.other and everyone(told.person, told.other)
+			if who and (other or not told.other) then
+				told.bump.by = told.by and everyone(told.by_person, told.by) or nil
+				if tell(instance.bumps, problems, who, other, told.bump) then break end
+			end
+		end
 	else
 		tell(instance[name], problems, argument)
 	end
@@ -1141,7 +1156,7 @@ end
 local outside
 outsider = function()
 	if not outside then
-		outside = { id = "", folder = "", owner = 0, step = {}, frame = {}, start = {}, mission_frame = {}, hits = {}, settings = {}, plugin = {} }
+		outside = { id = "", folder = "", owner = 0, step = {}, frame = {}, start = {}, mission_frame = {}, hits = {}, bumps = {}, settings = {}, plugin = {} }
 		connect(outside)
 	end
 	return outside

@@ -230,6 +230,22 @@ who:send("struck", {
 
 **谁打中了谁** 由引擎按武器和身体的形状算出来，在下一次 `on_step` 之前告诉 `plugin.on_hit`。打中以后推不推、停不停、扣多少血，由插件决定。`hit.bone` 是盾或武器的骨头时，说明被挡住了。
 
+**谁飞出去撞到了什么** 由 `plugin.on_bump` 告诉插件：撞到人、target、墙和地面都算。`bump.by` 是把他打飞的人；一个撞倒下一个时也往下传，所以倒下的都能算在最先出手的人头上。
+
+```lua
+plugin.on_bump(function(who, other, bump)
+	if other then
+		hurt(other, bump.push * 5, bump.by)
+	elseif bump.nz < 0.5 then                      -- 墙
+		hurt(who, bump.speed * 4, bump.by)
+	elseif bump.speed > 9 then                     -- 地面，从四米多高摔下来
+		hurt(who, (bump.speed - 9) * 10, bump.by)
+	end
+end)
+```
+
+每次打飞最后都会落地，超过每秒 3 米也会报，这大约是从半米高掉下来的速度。出手的不是 `person` 时，在这一击里写明是谁：`who:send("struck", { push = 8, by = hero })`。
+
 **不是人的东西打中了谁**，例如由插件给出骨头的主角的爪子，用 `plugin.scene.people` 问：一个球沿直线走过去，碰到了哪些人。`plugin.target` 反过来，让人打得中这个主角。
 
 - 同一个人始终是同一个对象，不管来自 `plugin.person`、`on_hit` 还是 `scene.people`，在每个插件里都一样。可以用 `==` 比较，也可以在表里给每个人存东西：`health[who] = 100`。还可以直接写在这个人身上，例如 `who.life = 100`，别的插件也看得到。引擎用掉的名称不能写，例如 `send` 和 `bones`。

@@ -5,7 +5,7 @@ use crate::{
     View, VoiceId, Whence,
     camera::Camera,
     effects::{Effects, Ground, Voice},
-    people::People,
+    people::{Bump, People},
     sound::Sounds,
 };
 use glam::{Affine3A, DVec3, Vec3};
@@ -177,6 +177,11 @@ impl World {
                 *mixed = bits.fold(*mixed, mix);
             }
         });
+    }
+
+    /// Who has flown into what in the last step.
+    pub(crate) fn take_bumps(&mut self) -> Vec<Bump> {
+        self.people.take_bumps(&self.scene)
     }
 
     /// Before the steps that belong to a picture.

@@ -5,7 +5,7 @@ mod support;
 use glam::Vec3;
 use std::{f32::consts::PI, sync::Arc};
 use support::{MAN_MOVES, man};
-use wse3_motion::{Figure, Graph, Person, PersonId, STEP, Target, Told, World};
+use wse3_motion::{Cause, Figure, Graph, Person, PersonId, STEP, Target, Told, Whom, World};
 
 /// How wide apart two of them are who touch each other.
 const TOUCH: f32 = 0.61;
@@ -218,9 +218,13 @@ fn a_body_stops_at_a_target() {
     let flies = game.add(0.0, 0.0, 0.0, 0.0);
     (0..10).for_each(|_| game.world.step());
     game.throw(flies, 0.0, 1.0, 6.0);
-    (0..240).for_each(|_| game.world.step());
-    let end = game.at(flies);
-    assert!(end.y < 1.5, "{end}");
+    let mut nearest = f32::MAX;
+    for _ in 0..240 {
+        game.world.step();
+        let hips = game.world.person(flies).unwrap().bones()[game.figure.hips].at;
+        nearest = nearest.min(hips.distance(Vec3::new(0.0, 1.5, hips.z.clamp(0.35, 1.45))));
+    }
+    assert!(nearest > 0.35 && game.at(flies).y < 2.6, "{nearest} m, {}", game.at(flies));
 }
 
 #[test]
@@ -270,4 +274,88 @@ fn the_number_of_threads_changes_not_one_bit() {
     let one = heap(1);
     assert!(one.iter().all(|at| at.is_finite() && at.z > -0.05));
     assert_eq!(one, heap(4));
+}
+
+#[test]
+fn whoever_is_thrown_into_a_crowd_is_told_with_what_has_thrown_him() {
+    let mut game = Game::new();
+    let hero = game.world.add_target(Target { at: Vec3::Y * -3.0, radius: 0.35, height: 1.8 });
+    let one = game.add(0.0, 0.0, 0.0, 0.0);
+    let two = game.add(0.0, 1.5, PI, 0.0);
+    let three = game.add(0.3, 3.2, PI, 0.0);
+    (0..10).for_each(|_| game.world.step());
+    let by = Some(Whom::Target(hero));
+    let cause = Cause { by, ..Cause::default() };
+    // One blow goes through two of them, and the first one flies into the second one.
+    let told = Told { dy: 1.0, push: 7.0, height: 1.0, blow: Some(41), cause, ..Told::default() };
+    assert!(game.world.person_mut(one).unwrap().send("struck", told));
+    assert!(game.world.person_mut(two).unwrap().send("struck", Told { push: 0.5, ..told }));
+    let mut bumps = vec![];
+    let mut states = vec![];
+    for _ in 0..200 {
+        game.world.step();
+        bumps.extend(game.world.take_bumps());
+        let state = game.state(two).to_owned();
+        if states.last() != Some(&state) {
+            states.push(state);
+        }
+    }
+    // He takes a step for the blow, and is thrown by the one who flies into him.
+    assert_eq!(states[..2], ["stagger", "thrown"], "{states:?}");
+    let into = |who, whom| {
+        let mut all = bumps.iter().filter(|b| b.who == who && b.whom == Some(Whom::Person(whom)));
+        let first = *all.next().unwrap_or_else(|| panic!("{who:?} into {whom:?}: {bumps:#?}"));
+        assert!(all.next().is_none(), "told twice");
+        first
+    };
+    let first = into(one, two);
+    assert!(first.speed > 5.0 && first.push > 0.8 && first.way.y > 0.8, "{first:?}");
+    assert!(first.at.distance(Vec3::new(0.0, 1.4, 1.0)) < 0.7 && first.bone.is_some(), "{first:?}");
+    // It is still the hero's, whoever is knocked over by whom.
+    let last = into(two, three);
+    let cause = Cause { blow: Some(41), by };
+    assert_eq!((first.cause, last.cause), (cause, cause));
+}
+
+#[test]
+fn walls_and_the_ground_are_told_once_each_with_the_way_they_face() {
+    let mut game = Game::new();
+    let c = |x: f32, z: f32| Vec3::new(x * 10.0, 3.0, z * 10.0);
+    let wall = [c(-1.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(-1.0, 0.0), c(1.0, 1.0), c(-1.0, 1.0)];
+    game.world.add_solid(&wall).unwrap();
+    let one = game.add(0.0, 0.0, 0.0, 0.0);
+    (0..10).for_each(|_| game.world.step());
+    game.throw(one, 0.0, 1.0, 12.0);
+    (0..200).for_each(|_| game.world.step());
+    let bumps = game.world.take_bumps();
+    assert!(bumps.iter().all(|bump| bump.whom.is_none() && bump.speed >= 3.0), "{bumps:#?}");
+    let facing = |x: f32, y: f32, z: f32| {
+        let normal = Vec3::new(x, y, z);
+        bumps.iter().filter(|b| b.normal.unwrap().dot(normal) > 0.99).collect::<Vec<_>>()
+    };
+    let (walls, floors) = (facing(0.0, -1.0, 0.0), facing(0.0, 0.0, 1.0));
+    assert_eq!((walls.len(), bumps.len()), (1, 1 + floors.len()), "{bumps:#?}");
+    assert!((walls[0].at.y - 3.0).abs() < 0.1 && walls[0].speed > 7.0, "{:?}", walls[0]);
+    // He bounces off the ground once at most.
+    assert!((1..=2).contains(&floors.len()) && floors[0].at.z.abs() < 0.1, "{bumps:#?}");
+}
+
+#[test]
+fn a_fall_from_a_height_is_told_and_a_stumble_is_not() {
+    let fall = |height: f32| {
+        let mut game = Game::new();
+        let c = |x: f32, y: f32| Vec3::new(x, y * 2.0 - 1.9, height);
+        let roof = [c(-1., -1.), c(1., -1.), c(1., 1.), c(-1., -1.), c(1., 1.), c(-1., 1.)];
+        game.world.add_solid(&roof).unwrap();
+        let at = Vec3::new(0.0, -0.4, height);
+        let one = game.world.add(Person::new(game.figure.clone(), game.graph.clone(), at, 0.0));
+        (0..10).for_each(|_| game.world.step());
+        game.throw(one, 0.0, 1.0, 5.2);
+        (0..240).for_each(|_| game.world.step());
+        let bumps = game.world.take_bumps();
+        bumps.iter().filter(|b| b.at.z < 0.1).map(|b| b.speed).fold(0.0, f32::max)
+    };
+    let (low, high) = (fall(0.0), fall(8.0));
+    println!("{low:.1} m/s on level ground, {high:.1} m/s from 8 m");
+    assert!((10.0..15.0).contains(&high) && low < 6.0);
 }

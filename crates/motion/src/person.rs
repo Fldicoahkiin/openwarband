@@ -8,7 +8,7 @@ use crate::{
     graph::{Fact, Facts, Graph, Rule, Take},
     leftover::{Fade, PLACE, SPEED},
     movement::Curve,
-    playing::{Part, Playing, Told, pose, way},
+    playing::{Cause, Part, Playing, Told, pose, way},
     rigid::{between, spin_of, wrap},
 };
 use glam::{Quat, Vec3, Vec3Swizzles};
@@ -162,8 +162,9 @@ pub struct Person {
     lift: [f32; 2],
     /// Seconds for which a loose body has hardly moved.
     at_rest: f32,
-    /// Whether physics moves the bones.
+    /// Whether physics moves the bones, and why.
     pub(crate) loose: bool,
+    pub(crate) cause: Cause,
     pub(crate) ask: Option<Loosen>,
     spare: Spare,
     /// Something that is done wrong on purpose.
@@ -267,6 +268,7 @@ impl Person {
             lift: [0.0; 2],
             at_rest: 0.0,
             loose: false,
+            cause: Cause::default(),
             ask: None,
             #[cfg(test)]
             broken: None,
@@ -574,6 +576,9 @@ impl Person {
         if of.loose.is_some() {
             let push = throw(&told);
             let height = told.height;
+            if push.is_some() || !self.loose {
+                self.cause = told.cause;
+            }
             self.ask = match (self.loose, push) {
                 (true, Some(push)) => Some(Loosen::Push { push, height }),
                 (true, None) => None,

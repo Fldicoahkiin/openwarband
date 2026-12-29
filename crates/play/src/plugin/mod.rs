@@ -19,7 +19,7 @@ pub use registry::{FUNCTIONS, Field, Function, Gives, HANDED, Handed, Kind, Text
 
 use crate::{
     Change, Error, Event, Result, Settings, Ticks, World,
-    people::Blow,
+    people::{Blow, Bump, Who},
     world::{Owner, Phase},
 };
 use files::changed;
@@ -215,9 +215,42 @@ enum Call {
     Start,
     /// Blows that have hit somebody.
     Hits,
+    /// Loose bodies that have flown into something.
+    Bumps,
     Step,
     Frame,
     MissionFrame,
+}
+
+/// Somebody who has flown into something, as `prelude.lua` takes it.
+fn flown(lua: &Lua, bump: &Bump) -> mlua::Result<Table> {
+    let table = lua.create_table_with_capacity(0, 16)?;
+    let (at, way) = (bump.at, bump.way);
+    for (name, value) in
+        [("x", at.x), ("y", at.y), ("z", at.z), ("dx", way.x), ("dy", way.y), ("dz", way.z)]
+    {
+        table.raw_set(name, value)?;
+    }
+    table.raw_set("speed", bump.speed)?;
+    table.raw_set("push", bump.push)?;
+    table.raw_set("with", &*bump.with)?;
+    table.raw_set("bone", bump.bone.as_deref())?;
+    table.raw_set("blow", bump.blow)?;
+    if let Some((normal, material)) = &bump.surface {
+        for (name, value) in [("nx", normal.x), ("ny", normal.y), ("nz", normal.z)] {
+            table.raw_set(name, value)?;
+        }
+        table.raw_set("material", &**material)?;
+    }
+    let out = lua.create_table_from([("who", Value::Number(bump.who.0.into()))])?;
+    for (kind, name, who) in [("person", "other", bump.other), ("by_person", "by", bump.by)] {
+        if let Some((person, id)) = who.map(Who::number) {
+            out.raw_set(kind, person)?;
+            out.raw_set(name, id)?;
+        }
+    }
+    out.raw_set("bump", table)?;
+    Ok(out)
 }
 
 /// A blow as `prelude.lua` takes it.
@@ -846,6 +879,7 @@ impl Host {
         let (name, in_frame) = match call {
             Call::Start => ("start", false),
             Call::Hits => ("hits", false),
+            Call::Bumps => ("bumps", false),
             Call::Step => ("step", false),
             Call::Frame => ("frame", true),
             Call::MissionFrame => ("mission_frame", true),
@@ -914,6 +948,14 @@ impl Host {
                 let hits = blows.iter().map(|blow| told(lua, blow));
                 let hits = hits.collect::<mlua::Result<Vec<Table>>>()?;
                 Ok(Value::Table(lua.create_sequence_from(hits)?))
+            });
+        }
+        let bumps = self.world_mut().take_bumps();
+        if !bumps.is_empty() {
+            self.run(Call::Bumps, |lua| {
+                let bumps = bumps.iter().map(|bump| flown(lua, bump));
+                let bumps = bumps.collect::<mlua::Result<Vec<Table>>>()?;
+                Ok(Value::Table(lua.create_sequence_from(bumps)?))
             });
         }
         self.run(Call::Step, |lua| {

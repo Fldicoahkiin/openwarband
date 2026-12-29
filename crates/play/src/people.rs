@@ -36,6 +36,9 @@ impl Who {
     }
 }
 
+/// The lower bits of the number of a blow count the blows of one person. The others are his own number.
+const BLOW_BITS: u32 = 21;
+
 /// A blow as a plugin hears of it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blow {
@@ -48,6 +51,25 @@ pub struct Blow {
     pub with: String,
     pub state: String,
     pub number: u64,
+}
+
+/// Somebody who has flown into something, as a plugin hears of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bump {
+    pub who: BodyId,
+    /// Nobody for something solid.
+    pub other: Option<Who>,
+    pub at: Vec3,
+    pub way: Vec3,
+    pub speed: f32,
+    pub push: Option<f32>,
+    pub with: String,
+    pub bone: Option<String>,
+    /// Who has thrown him, and the number of that blow.
+    pub by: Option<Who>,
+    pub blow: Option<f64>,
+    /// Which way something solid faces, and what it is made of.
+    pub surface: Option<(Vec3, String)>,
 }
 
 /// Somebody whom a ball touches.
@@ -292,10 +314,58 @@ impl People {
                 with: striker.figure.bones[hit.with].name.clone(),
                 state: striker.graph().states[hit.state].name.clone(),
                 // No two people have a blow of the same number, and Lua keeps every bit of it.
-                number: u64::from(who.0) << 21 | hit.blow & ((1 << 21) - 1),
+                number: u64::from(who.0) << BLOW_BITS | hit.blow & ((1 << BLOW_BITS) - 1),
             })
         };
         hits.into_iter().filter_map(of).collect()
+    }
+
+    /// Who has flown into what in the last step.
+    pub fn take_bumps(&mut self, scene: &Scene) -> Vec<Bump> {
+        let bumps = self.world.take_bumps();
+        let of = |bump: motion::Bump| {
+            let who = *self.of_person.get(&bump.who)?;
+            let other = match bump.whom {
+                Some(whom) => Some(self.who(whom)?),
+                None => None,
+            };
+            let blow = bump.cause.blow.map(f64::from_bits);
+            let by = bump.cause.by.and_then(|by| self.who(by));
+            let surface = bump.normal.map(|normal| {
+                let (at, up) = (bump.at.as_dvec3(), normal.as_dvec3());
+                let hit = scene.ray(at + up * 0.1, up * -0.3);
+                (normal, hit.map_or(String::new(), |hit| scene.material(hit.material).to_owned()))
+            });
+            Some(Bump {
+                who,
+                other,
+                at: bump.at,
+                way: bump.way,
+                speed: bump.speed,
+                push: other.is_some().then_some(bump.push),
+                with: self.world.person(bump.who)?.figure.bones[bump.with].name.clone(),
+                bone: bump.whom.and_then(|whom| self.bone_of(whom, bump.bone)),
+                by: by.or_else(|| self.striker(blow?)),
+                blow,
+                surface,
+            })
+        };
+        bumps.into_iter().filter_map(of).collect()
+    }
+
+    /// Whose blow has a number that [`Self::take_blows`] has given.
+    fn striker(&self, blow: f64) -> Option<Who> {
+        let whole = blow.fract() == 0.0 && blow >= f64::from(1 << BLOW_BITS);
+        let id = BodyId(u32::try_from(blow as u64 >> BLOW_BITS).ok().filter(|_| whole)?);
+        self.everybody.contains_key(&id).then_some(Who::Person(id))
+    }
+
+    /// Whom a plugin means, for [`motion::Cause`].
+    pub fn whom(&self, who: Who) -> Option<Whom> {
+        match who {
+            Who::Person(id) => Some(Whom::Person(self.everybody.get(&id)?.id)),
+            Who::Target(number) => Some(Whom::Target(self.targets.get(&number)?.1)),
+        }
     }
 
     /// Everybody whom a ball touches on its way, the first ones first.

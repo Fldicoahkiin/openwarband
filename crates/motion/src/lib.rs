@@ -22,7 +22,7 @@ mod rigid;
 mod touch;
 mod world;
 
-pub use bump::BUMPED;
+pub use bump::{BUMPED, Bump};
 pub use feet::{Floor, Ground, Level, Obstacle, Trunk};
 pub use figure::{Bone, Figure, Leg};
 pub use file::GraphFile;
@@ -33,7 +33,7 @@ pub use leftover::{Fade, Leftover};
 pub use movement::{About, Movement, Stand, abouts};
 pub use person::{Blow, Doing, Person, STEP};
 pub use physique::{Joint, Part, Physique};
-pub use playing::Told;
+pub use playing::{Cause, Told};
 pub use rigid::{Rigid, wrap, yaw_of};
 pub use touch::{Hit, Target, TargetId, Touch, Whom};
 pub use world::{PersonId, SolidId, Times, World};

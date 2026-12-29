@@ -230,6 +230,22 @@ who:send("struck", {
 
 **Who hits whom** is what the engine finds out, from the shape of the weapon and of the bodies. `plugin.on_hit` hears of it before the next `on_step`. What comes of a blow, such as a push, a stop or harm, is up to the plugin. If `hit.bone` is that of a shield or a weapon, the blow was caught.
 
+**Who flies into what** tells `plugin.on_bump`: people, targets, walls and the ground. `bump.by` is whoever has thrown him, also after one has knocked over the next, so that everybody who falls counts for the one who began it.
+
+```lua
+plugin.on_bump(function(who, other, bump)
+	if other then
+		hurt(other, bump.push * 5, bump.by)
+	elseif bump.nz < 0.5 then                      -- a wall
+		hurt(who, bump.speed * 4, bump.by)
+	elseif bump.speed > 9 then                     -- the ground, from more than four metres up
+		hurt(who, (bump.speed - 9) * 10, bump.by)
+	end
+end)
+```
+
+Every throw ends on the ground, and that is told as well if it is faster than 3 m/s, as fast as after a fall from half a metre. If somebody who is no `person` strikes, the blow says who: `who:send("struck", { push = 8, by = hero })`.
+
 **Whom something hits** that is no person, such as the claws of a hero whose bones the plugin gives, tells `plugin.scene.people`: a ball that goes along a line, and everybody whom it touches. `plugin.target` is the other way round: it lets people hit that hero.
 
 - A person is always the same object, whether it comes from `plugin.person`, `on_hit` or `scene.people`, and in every plugin. `==` compares two, and a table can have something for each: `health[who] = 100`. Every plugin can also write into the person itself, such as `who.life = 100`, and the others see it. The names of the engine, such as `send` or `bones`, are taken.

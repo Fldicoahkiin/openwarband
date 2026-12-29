@@ -35,6 +35,7 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`person:move(x, y, z[, yaw])`](#person-move) | Puts him somewhere else at once, to bring him back or to take him to another place | yes |  |
 | [`person:remove()`](#person-remove) | Takes him away | yes |  |
 | [`plugin.on_hit(f)`](#plugin-on-hit) | Calls `f(who, other, hit)` when somebody hits somebody | yes |  |
+| [`plugin.on_bump(f)`](#plugin-on-bump) | Calls `f(who, other, bump)` when a loose body flies into something | yes |  |
 | [`plugin.target(x, y, z, radius, height)`](#plugin-target) | Puts up something that people can hit, and that is not drawn | yes |  |
 | [`target:move(x, y, z[, height])`](#target-move) | Moves it to a place | yes |  |
 | [`target:remove()`](#target-remove) | Takes it away | yes |  |
@@ -397,6 +398,11 @@ Takes him away.
 
 Calls `f(who, other, hit)` when somebody hits somebody. `who` strikes, `other` is the person or the [`target`](#plugin-target) that is hit, and [`hit`](#hit) says how. A blow is told once for each one whom it hits, before the next `on_step`. Every plugin hears of all blows, also of those of people that other plugins have placed. The engine only tells: whether anybody is pushed, stopped or hurt is up to plugins.
 
+<a id="plugin-on-bump"></a>
+## `plugin.on_bump(f)`
+
+Calls `f(who, other, bump)` when a loose body flies into something. `who` is the one who flies, and `other` is the person or the [`target`](#plugin-target) that he hits, or nil if it is the scene. [`bump`](#bump) says how. It is told before the next `on_step`, after `on_hit`, and every plugin hears of all of them. In one flight, each person and each target is told once; a new blow begins a new flight. Whoever is slower than 1 m/s against somebody, or 3 m/s against the scene, only touches, and that is not told: 3 m/s is a fall from half a metre. What the one who is hit does is up to his graph, which gets the event [`bumped`](motion.md#blows), whether a plugin listens or not.
+
 <a id="plugin-target"></a>
 ## `plugin.target(x, y, z, radius, height)`
 
@@ -679,6 +685,24 @@ What `f` receives in `plugin.on_hit`.
 | `state` | text | The state of the one who strikes, so that each strike can do its own harm. |
 | `blow` | number | The number of this blow, which `person:send` takes as it is. |
 
+<a id="bump"></a>
+## `bump`
+
+What `f` receives in `plugin.on_bump`.
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | number | Where they touch. |
+| `dx` `dy` `dz` | number | Which way he flew, one metre long. |
+| `speed` | number | How fast he came towards the other one or the surface, in metres a second. |
+| `push` | number, not always there | How hard the other one is hit: as many metres as somebody flies who is thrown so. It is what the graph gets with `bumped`. nil for the scene. |
+| `with` | text | The name of the bone with which he hits first. |
+| `bone` | text, not always there | The name of the bone that is hit. nil for a target and the scene. |
+| `by` | person or target, not always there | Who has thrown him. Whoever is knocked over by him and flies into somebody else passes it on. nil if nobody knows, or if that one is gone. |
+| `blow` | number, not always there | The number of the blow that has thrown him. |
+| `nx` `ny` `nz` | number, not always there | Which way the surface faces. `nz` is close to 1 for a floor and close to 0 for a wall. nil for people and targets. |
+| `material` | text, not always there | The name of the surface, as `plugin.scene.ground` gives it. nil for people and targets. |
+
 <a id="blow"></a>
 ## `blow`
 
@@ -692,6 +716,7 @@ What `person:send` takes as its second value. Everything may be left out.
 | `x` `y` `z` | number, not always there | Where it lands. A loose body spins if that is above or below its middle. |
 | `hold` | number, not always there | Seconds for which he stops, as in `person:hold`. |
 | `blow` | number, not always there | The number of the blow. Only the first one with the same number counts. |
+| `by` | person or target, not always there | Who strikes, for [`bump.by`](#bump). With `blow = hit.blow` it can be left out: the engine knows who has struck that blow. |
 
 <a id="step"></a>
 ## `step`

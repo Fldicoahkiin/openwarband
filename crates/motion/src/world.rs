@@ -2,7 +2,7 @@
 
 use crate::{
     Floor, Graph, Ground, Obstacle, Person, Rigid, STEP, Trunk,
-    bump::{Meets, Posts, Touching},
+    bump::{Bump, MOST_BUMPS, Meets, Posts, Touching},
     crowd::Marks,
     person::Loosen,
     physique::Physique,
@@ -107,9 +107,14 @@ pub(crate) struct Body {
     touching: f32,
     fell: f32,
     /// Whether it lies still, and physics has nothing to do with it until something touches it.
-    sleeps: bool,
+    pub sleeps: bool,
     /// Weapons that have gone through something since the last blow.
     caught: Vec<Caught>,
+    /// Which way the last surface faced that it has hit, and seconds since it has touched one.
+    pub surface: Option<Vec3>,
+    pub away: f32,
+    /// How fast it was in the last steps, the latest one first.
+    pub speeds: [Vec3; 3],
     /// Those who stand near it, and those whom it has hit since the last blow.
     pub meets: BTreeMap<Whom, Meets>,
     /// How fast every part goes on when the person is no longer stopped. Empty if it is not.
@@ -254,6 +259,7 @@ pub struct World {
     pub(crate) people: BTreeMap<PersonId, Someone>,
     pub(crate) targets: Marks,
     pub(crate) hits: Vec<Hit>,
+    pub(crate) bumps: Vec<Bump>,
     /// Those who stand in the way of bodies.
     pub(crate) posts: Posts,
     solids: Solids,
@@ -303,6 +309,7 @@ impl World {
             people: BTreeMap::new(),
             targets: Marks::new(),
             hits: vec![],
+            bumps: vec![],
             posts: Posts::new(),
             solids: Solids::default(),
             physics,
@@ -573,6 +580,9 @@ impl World {
             touching: 0.0,
             fell: 0.0,
             sleeps: false,
+            surface: None,
+            away: 0.0,
+            speeds: [Vec3::ZERO; 3],
             caught: vec![],
             meets: BTreeMap::new(),
             held: vec![],
@@ -595,6 +605,7 @@ impl World {
         (body.touching, body.fell) = (0.0, 0.0);
         body.caught.iter_mut().for_each(|caught| caught.seconds = 0.0);
         body.meets.clear();
+        body.surface = None;
         let body = &*body;
         let (middle, speed, _) = self.whole(body);
         let bodies = &mut self.physics.bodies;
@@ -619,6 +630,8 @@ impl World {
             if body.sleeps {
                 continue;
             }
+            let [now, before, _] = body.speeds;
+            body.speeds = [self.whole(body).1, now, before];
             self.draw_out(body, someone.person.figure.physique());
             let touches = body.parts.iter().any(|part| {
                 self.physics.bodies[*part].colliders().iter().any(|collider| {
@@ -688,6 +701,11 @@ impl World {
         }
         drop(wanted);
         self.hold_back(people, &before);
+        for (id, someone) in people.iter_mut() {
+            self.land(*id, someone);
+        }
+        let old = self.bumps.len().saturating_sub(MOST_BUMPS);
+        self.bumps.drain(..old);
         for (id, someone) in people.iter_mut() {
             if !self.read(someone) {
                 // The numbers have run over. It goes on at rest, from where it was.

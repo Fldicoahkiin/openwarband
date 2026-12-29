@@ -115,6 +115,72 @@ fn every_plugin_hears_who_hits_whom_and_gets_the_same_objects() {
 }
 
 #[test]
+fn whoever_flies_into_something_is_told_with_who_has_thrown_him() {
+    deep(|| {
+        let folder = folder(
+            "people-bump",
+            r#"
+            plugin.scene.add_shape({ -9,4,0, 9,4,0, 9,4,9, -9,4,0, 9,4,9, -9,4,9 }, "brick")
+            local hero = plugin.target(0, -2, 0, 0.35, 1.8)
+            local one = plugin.person("man/man.lua", 0, 0, 0, 0)
+            local two = plugin.person("man/man.lua", 0, 1.5, 0, math.pi)
+            local names = { [hero] = "hero", [one] = "one", [two] = "two" }
+            plugin.on_step(function(step)
+                if step.number == 10 then one:send("struck", { dy = 1, push = 9, blow = 7, by = hero }) end
+                if step.number == 200 then two:move(-5, 0, 0, 0) end
+                if step.number == 210 then one:remove() two:send("struck", { dy = 1, push = 12, blow = 8 }) end
+            end)
+            plugin.on_bump(function(who, other, bump)
+                assert(bump.speed >= 1 and #bump.with > 0)
+                local about = other and ("push " .. tostring(bump.push > 0.8) .. ", bone " .. tostring(bump.bone ~= nil))
+                    or ("push " .. tostring(bump.push) .. ", " .. bump.material .. (bump.nz > 0.7 and " floor" or " wall"))
+                plugin.log("%s into %s: %s, blow %s by %s", names[who], names[other] or "nobody", about,
+                    tostring(bump.blow), tostring(names[bump.by]))
+            end)
+            "#,
+        );
+        let mut play = folder.play();
+        steps(&mut play, 190);
+        let first = log(&mut play);
+        assert_eq!(first[0], "one into two: push true, bone true, blow 7 by hero");
+        // Whatever comes of it is still the hero's.
+        assert!(first.len() > 2 && first.iter().all(|line| line.ends_with("blow 7 by hero")));
+        steps(&mut play, 200);
+        no_problems(&mut play);
+        let second = log(&mut play);
+        assert_eq!(second[0], "two into nobody: push nil, brick wall, blow 8 by nil");
+        assert!(
+            second[1..].contains(&"two into nobody: push nil, stone floor, blow 8 by nil".into())
+        );
+    });
+}
+
+#[test]
+fn whose_blow_it_was_is_known_without_being_said() {
+    deep(|| {
+        let folder = folder(
+            "people-by",
+            r#"
+            local striker = plugin.person("man/man.lua", 0, 0, 0, 0)
+            local struck = plugin.person("man/man.lua", 0, 1.5, 0, math.pi)
+            local other = plugin.person("man/man.lua", 0, 3.2, 0, math.pi)
+            plugin.on_step(function(step) if step.number == 10 then striker:send("attack") end end)
+            plugin.on_hit(function(who, whom, hit)
+                if whom == struck then whom:send("struck", { dy = 1, push = 9, blow = hit.blow }) end
+            end)
+            plugin.on_bump(function(who, whom, bump)
+                if whom then plugin.log("%s %s", tostring(who == struck and whom == other), tostring(bump.by == striker)) end
+            end)
+            "#,
+        );
+        let mut play = folder.play();
+        steps(&mut play, 200);
+        no_problems(&mut play);
+        assert_eq!(log(&mut play), ["true true"]);
+    });
+}
+
+#[test]
 fn the_same_steps_give_the_same_bits() {
     deep(|| {
         let folder = folder("people-bits", FIGHT);
@@ -298,7 +364,7 @@ fn a_wrong_name_is_told_with_those_that_are_there() {
             r#"he has no bone the text "hed"; he has "#,
             "alive is true or false",
             "speed takes a number",
-            "blow.pusch means nothing here; there are blow, dx, dy, hold, lift, push, x, y, z",
+            "blow.pusch means nothing here; there are blow, by, dx, dy, hold, lift, push, x, y, z",
             "options.size means nothing here; there are model",
             "man/nobody.lua",
             "options.into has to be a list",

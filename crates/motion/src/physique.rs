@@ -9,7 +9,7 @@ use crate::{
 use glam::{Mat3, Quat, Vec3};
 
 /// Kilograms of a figure that is 1.8 m high. Others weigh as their volume says.
-const MASS: f32 = 85.0;
+pub(crate) const MASS: f32 = 85.0;
 /// Kilograms that a part of such a figure has at least, so that no joint has to hold something that is
 /// thousands of times as heavy as what it hangs on.
 const LEAST_MASS: f32 = 0.05;

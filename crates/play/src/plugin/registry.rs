@@ -800,6 +800,16 @@ pub const FUNCTIONS: &[Function] = &[
         changes: true,
     },
     Function {
+        path: "plugin.on_bump",
+        takes: CALLED,
+        gives: Gives::Nothing,
+        text: text(
+            "Calls `f(who, other, bump)` when a loose body flies into something. `who` is the one who flies, and `other` is the person or the [`target`](#plugin-target) that he hits, or nil if it is the scene. [`bump`](#bump) says how. It is told before the next `on_step`, after `on_hit`, and every plugin hears of all of them. In one flight, each person and each target is told once; a new blow begins a new flight. Whoever is slower than 1 m/s against somebody, or 3 m/s against the scene, only touches, and that is not told: 3 m/s is a fall from half a metre. What the one who is hit does is up to his graph, which gets the event [`bumped`](motion.md#blows), whether a plugin listens or not.",
+            "松开的身体撞上东西时调用 `f(who, other, bump)`。`who` 是飞着的人；`other` 是被撞的人或 [`target`](#plugin-target)，撞到场景时是 nil；[`bump`](#bump) 写着怎样撞的。在 `on_hit` 之后、下一次 `on_step` 之前调用，每个插件都收到全部。一次飞行里，同一个人或同一个 target 只报一次；再挨一下就算新的飞行。撞人的速度不到每秒 1 米，撞场景不到每秒 3 米，只算碰到，不报。每秒 3 米大约是从半米高掉下来。被撞的人怎样反应由他的动画图决定，那里会收到事件 [`bumped`](motion.md#blows)，和有没有插件在听无关。",
+        ),
+        changes: true,
+    },
+    Function {
         path: "plugin.target",
         takes: &[
             field(
@@ -1271,6 +1281,73 @@ pub const HANDED: &[Handed] = &[
         ],
     },
     Handed {
+        name: "bump",
+        text: text("What `f` receives in `plugin.on_bump`.", "`plugin.on_bump` 的 `f` 收到的表。"),
+        fields: &[
+            field("x", Kind::Number, "Where they touch.", "碰在哪里。"),
+            field("y", Kind::Number, "", ""),
+            field("z", Kind::Number, "", ""),
+            field(
+                "dx",
+                Kind::Number,
+                "Which way he flew, one metre long.",
+                "他往哪边飞，长度为 1。",
+            ),
+            field("dy", Kind::Number, "", ""),
+            field("dz", Kind::Number, "", ""),
+            field(
+                "speed",
+                Kind::Number,
+                "How fast he came towards the other one or the surface, in metres a second.",
+                "他朝对方或表面去的速度，米每秒。",
+            ),
+            maybe(
+                "push",
+                Kind::Number,
+                "How hard the other one is hit: as many metres as somebody flies who is thrown so. It is what the graph gets with `bumped`. nil for the scene.",
+                "对方被撞得多重：以这样的速度被扔出去的人能飞多少米，和动画图随 `bumped` 收到的一样。撞场景时没有。",
+            ),
+            field(
+                "with",
+                Kind::Text,
+                "The name of the bone with which he hits first.",
+                "他先用哪根骨头撞上。",
+            ),
+            maybe(
+                "bone",
+                Kind::Text,
+                "The name of the bone that is hit. nil for a target and the scene.",
+                "被撞的骨头的名称。target 和场景没有。",
+            ),
+            maybe(
+                "by",
+                Kind::Who,
+                "Who has thrown him. Whoever is knocked over by him and flies into somebody else passes it on. nil if nobody knows, or if that one is gone.",
+                "是谁把他打飞的。被他撞飞的人再撞到别人，也还是这个人。不知道是谁、或者那个人已经移除时没有。",
+            ),
+            maybe(
+                "blow",
+                Kind::Number,
+                "The number of the blow that has thrown him.",
+                "把他打飞的那一击的编号。",
+            ),
+            maybe(
+                "nx",
+                Kind::Number,
+                "Which way the surface faces. `nz` is close to 1 for a floor and close to 0 for a wall. nil for people and targets.",
+                "表面朝哪边。地面的 `nz` 接近 1，墙的接近 0。撞人和 target 时没有。",
+            ),
+            maybe("ny", Kind::Number, "", ""),
+            maybe("nz", Kind::Number, "", ""),
+            maybe(
+                "material",
+                Kind::Text,
+                "The name of the surface, as `plugin.scene.ground` gives it. nil for people and targets.",
+                "表面的名称，和 `plugin.scene.ground` 给出的一样。撞人和 target 时没有。",
+            ),
+        ],
+    },
+    Handed {
         name: "blow",
         text: text(
             "What `person:send` takes as its second value. Everything may be left out.",
@@ -1315,6 +1392,12 @@ pub const HANDED: &[Handed] = &[
                 Kind::Number,
                 "The number of the blow. Only the first one with the same number counts.",
                 "这一击的编号，同一个编号只有第一次算。",
+            ),
+            maybe(
+                "by",
+                Kind::Who,
+                "Who strikes, for [`bump.by`](#bump). With `blow = hit.blow` it can be left out: the engine knows who has struck that blow.",
+                "是谁打的，给 [`bump.by`](#bump) 用。写了 `blow = hit.blow` 时可以不写，引擎知道那一击是谁打的。",
             ),
         ],
     },
