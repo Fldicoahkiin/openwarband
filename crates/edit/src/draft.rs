@@ -1,7 +1,8 @@
 //! A scene that is being changed, and what was done to it.
 
 use crate::{
-    Area, Command, Ground, Height, Line, Names, ObjectId, Problem, Result, Spot, What,
+    Area, Arrange, Command, Ground, Height, Line, Names, ObjectId, Problem, Result, Spot, What,
+    check::Plan,
     command::{Cells, Target, check_place, check_scale, check_turn},
     text,
 };
@@ -11,7 +12,7 @@ use wse3_assets::{
     Grid, GroundLayer, GroundPaint, LayerId, Object, Record, SceneDocument, SceneFile, Values,
 };
 use wse3_stage::ground::Heights;
-use wse3_words::say;
+use wse3_words::{Words, say};
 
 /// The largest scenes that were looked at have 5,000.
 const MOST_OBJECTS: usize = 50_000;
@@ -36,6 +37,21 @@ enum Change {
     Swap { at: usize, id: ObjectId, before: Record, after: Record },
     Layer { before: Option<GroundLayer>, after: GroundLayer },
     Upgrade { before: Box<SceneDocument>, after: Box<SceneDocument> },
+}
+
+/// What came of a script.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ran {
+    pub steps: usize,
+    pub left_out: Vec<LeftOut>,
+}
+
+/// Something that a line would have put there, and why it did not.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LeftOut {
+    pub line: usize,
+    pub at: [f32; 2],
+    pub why: Words,
 }
 
 /// Commands that belong together. They are taken back as one.
@@ -179,30 +195,52 @@ impl Draft {
     /// Does all of these commands or, if one of them cannot be done, none. The problem says which one,
     /// counted from 1.
     pub fn run(&mut self, title: &str, commands: &[Command]) -> Result<&Step> {
-        let numbered = commands.iter().enumerate().map(|(i, command)| (i + 1, command.clone()));
-        let step = self.do_all(title, numbered)?;
+        let numbered = commands.iter().cloned().map(Line::Command).enumerate();
+        let numbered = numbered.map(|(i, line)| (i + 1, line));
+        let step = self.do_all(title, numbered, &mut |_, _| Ok(Plan::default()), &mut vec![])?;
         self.undone.clear();
         self.done.push(step);
         Ok(self.done.last().expect("it was just put there"))
     }
 
-    /// Does everything that a script says, or nothing. The answer is how many steps it has.
+    /// Does everything that a script says, or nothing. The answer is how many steps it has. Lines that
+    /// stand for many commands need [`Self::run_script_with`].
     pub fn run_script(&mut self, script: &str) -> Result<usize> {
-        let mut parts: Vec<(String, Vec<(usize, Command)>)> = vec![];
+        let nobody = |_: &Self, _: &Arrange| {
+            Err(Problem::new(
+                "needs_module",
+                say!(
+                    "ring, row, fill and against go by the sizes of things, which are not known here",
+                    "ring、row、fill 和 against 要知道东西的大小，这里没有"
+                ),
+                say!("open the scene with its module", "请连同模组一起打开场景"),
+            ))
+        };
+        self.run_script_with(script, nobody).map(|ran| ran.steps)
+    }
+
+    /// The same. `plan` works out the lines that stand for many commands, each with the scene as the lines
+    /// before it have left it.
+    pub fn run_script_with(
+        &mut self,
+        script: &str,
+        mut plan: impl FnMut(&Self, &Arrange) -> Result<Plan>,
+    ) -> Result<Ran> {
+        let mut parts: Vec<(String, Vec<(usize, Line)>)> = vec![];
         for (number, line) in text::parse(script)? {
             match line {
                 Line::Step(title) => parts.push((title, vec![])),
-                Line::Command(command) => {
+                line => {
                     if parts.is_empty() {
                         parts.push((String::new(), vec![]));
                     }
-                    parts.last_mut().expect("there is one").1.push((number, command));
+                    parts.last_mut().expect("there is one").1.push((number, line));
                 }
             }
         }
-        let mut steps: Vec<Step> = vec![];
-        for (title, commands) in parts.into_iter().filter(|(_, commands)| !commands.is_empty()) {
-            match self.do_all(&title, commands) {
+        let (mut steps, mut ran): (Vec<Step>, Ran) = Default::default();
+        for (title, lines) in parts.into_iter().filter(|(_, lines)| !lines.is_empty()) {
+            match self.do_all(&title, lines, &mut plan, &mut ran.left_out) {
                 Ok(step) => steps.push(step),
                 Err(problem) => {
                     steps.iter().rev().for_each(|step| self.revert(&step.changes));
@@ -210,42 +248,57 @@ impl Draft {
                 }
             }
         }
-        let count = steps.len();
-        if count > 0 {
+        ran.steps = steps.len();
+        if ran.steps > 0 {
             self.undone.clear();
             self.done.extend(steps);
         }
-        Ok(count)
+        Ok(ran)
     }
 
     fn do_all(
         &mut self,
         title: &str,
-        commands: impl IntoIterator<Item = (usize, Command)>,
+        lines: impl IntoIterator<Item = (usize, Line)>,
+        plan: &mut impl FnMut(&Self, &Arrange) -> Result<Plan>,
+        left_out: &mut Vec<LeftOut>,
     ) -> Result<Step> {
         let mut step = Step { title: title.to_owned(), commands: vec![], changes: vec![] };
         let next = self.next;
-        for (number, command) in commands {
-            let before = step.changes.len();
-            match self.resolve(command, &mut step.changes) {
-                Ok(command) => step.commands.push(command),
-                Err(problem) => {
-                    step.changes.truncate(before);
-                    self.revert(&step.changes);
-                    self.next = next;
-                    return Err(problem.at(number));
-                }
-            }
-            // A command is looked at as a whole before anything of it is done.
-            let changes = step.changes[before..].to_vec();
-            let heights = |change: &Change| matches!(change, Change::Layer { after, .. } if after.id() == LayerId::Heights);
-            let raised = changes.iter().any(heights);
-            changes.into_iter().for_each(|change| self.forward(change));
-            if raised {
-                self.raise_heights();
+        for (number, line) in lines {
+            let commands = match line {
+                Line::Step(_) => Ok(vec![]),
+                Line::Command(command) => Ok(vec![command]),
+                Line::Arrange(line) => plan(self, &line).map(|plan| {
+                    let left = plan.left_out.into_iter();
+                    left_out.extend(left.map(|(at, why)| LeftOut { line: number, at, why }));
+                    plan.commands
+                }),
+            };
+            let done = commands.and_then(|commands| {
+                commands.into_iter().try_for_each(|command| self.do_one(command, &mut step))
+            });
+            if let Err(problem) = done {
+                self.revert(&step.changes);
+                self.next = next;
+                return Err(problem.at(number));
             }
         }
         Ok(step)
+    }
+
+    /// A command is looked at as a whole before anything of it is done.
+    fn do_one(&mut self, command: Command, step: &mut Step) -> Result<()> {
+        let mut changes = vec![];
+        step.commands.push(self.resolve(command, &mut changes)?);
+        let heights = |change: &Change| matches!(change, Change::Layer { after, .. } if after.id() == LayerId::Heights);
+        let raised = changes.iter().any(heights);
+        changes.iter().cloned().for_each(|change| self.forward(change));
+        step.changes.extend(changes);
+        if raised {
+            self.raise_heights();
+        }
+        Ok(())
     }
 
     /// Takes the last step back.

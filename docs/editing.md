@@ -84,10 +84,50 @@ Places are in metres, X and Y along the map and Z up. Angles are in degrees. `//
 
 After a number, the name can follow: `delete #12 spr_barrel`. If #12 is something else, the command is refused. Scripts that are written by the program always have the names, so that they cannot hit another object in a file that has changed.
 
+<a id="arrange"></a>
+### Many at once
+
+Such a line is worked out where it stands in the script. What is done and kept are ordinary `place` commands with exact numbers, so it can be read, compared and taken back like everything else.
+
+| Line | Does |
+|---|---|
+| `ring spr_barrel at 160 240 radius 8` | All around a place, one beside the other. `count 6` or `every 3` sets how many, or the metres from one to the next |
+| `row spr_crude_fence_small along 150 230 160 235 175 235 beside 3 beside -3` | Along a road, here on both sides, 3 metres to the left and to the right. Without `count` or `every`, the parts of a fence meet |
+| `fill pine_1,tree_6 at 200 200 radius 25 every 6` | An area with things by chance. `inside` and the corners of an area take the place of `at` |
+| `place spr_barrel against #12 from 150 230` | With its back to #12, on the side that is seen from there. `against any` takes the wall that is nearest |
+
+These can follow, in any order:
+
+| | |
+|---|---|
+| `open 200 180 4` | Leaves a way free: in a ring or an area from its middle towards this place, and in a row at this place. The last number is how wide |
+| `facing in`, `out`, `along`, `200 180` | Where the front points, which is the Y axis of a thing. In a ring it is `in` without this. `turned 90` is added |
+| `vary turn 20`, `vary shift 0.5`, `vary scale 0.8 1.2` | A little different each time |
+| `seed 2` | Other places by chance. The same seed gives the same ones |
+| `tilted` | Leans with the ground. Without it, things stand upright, low enough that no corner hangs |
+| `ground-0.2`, `scaled 1.5` | For all of them |
+| `level 4.5` | In a room: the floor below this height. Without it, that where the player starts |
+| `crowded` | Also where something stands already |
+
+Nothing is put where something stands, where somebody starts, or where nobody gets to. Each place that stays free is told, with what is there. Bushes and grass give way.
+
 A name that the module does not have is refused, and the nearest ones are named. To put it there all the same, write its kind: `place prop:spr_later at 1 2 3`.
 
-- [ ] Find by meaning, such as everything like a cart that is up to three metres long, with small pictures.
-- [ ] Put things against walls, along a road, in a ring, or all over an area.
+<a id="find"></a>
+### Finding things
+
+```sh
+wse3-edit find scn_village_1 --game C:\Warband --name fence --size 1,4
+```
+
+```text
+spr_crude_fence_small  2.7x0.3x2.3
+spr_crude_fence_small_b  0.2x0.2x2.3
+```
+
+This is what the module has, with its three sides in metres. `--name` takes several parts of a name, `--kind` one of prop, item and plant, and `--size` the longest side at least and at most. `wse3-edit list` takes the same for what is in the scene, and `--near`.
+
+- [ ] Small pictures of what was found.
 
 <a id="steps"></a>
 ## Steps, undoing and scripts

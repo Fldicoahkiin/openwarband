@@ -3,10 +3,10 @@
 use anyhow::{Context, Result, ensure};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use std::path::{Path, PathBuf};
-use wse3_assets::{Library, SceneDocument};
+use wse3_assets::{Library, ObjectKind, SceneDocument};
 use wse3_edit::{
-    Draft, Line, Names, Site, Step,
-    check::{Checker, Finding, Module, Report},
+    Draft, LeftOut, Line, Names, Site, Step,
+    check::{Checker, Finding, Found, Module, Query, Report},
     diff, save, write,
 };
 use wse3_stage::ground::Heights;
@@ -49,21 +49,64 @@ struct From {
     grounds: Option<PathBuf>,
 }
 
+/// What is looked for.
+#[derive(Args)]
+struct Wanted {
+    /// Parts of the name, such as "fence small".
+    #[arg(long, default_value = "")]
+    name: String,
+    /// Only props, items, plants, entry points or passages.
+    #[arg(long)]
+    kind: Option<Sort>,
+    /// Metres of the longest side, as LEAST,MOST.
+    #[arg(long, value_parser = pair)]
+    size: Option<[f32; 2]>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Sort {
+    Prop,
+    Item,
+    Plant,
+    Entry,
+    Passage,
+}
+
+impl Wanted {
+    fn query(self) -> Query {
+        let kind = self.kind.map(|kind| match kind {
+            Sort::Prop => ObjectKind::Prop,
+            Sort::Item => ObjectKind::Item,
+            Sort::Plant => ObjectKind::Plant,
+            Sort::Entry => ObjectKind::Entry,
+            Sort::Passage => ObjectKind::Passage,
+        });
+        let size = self.size.unwrap_or(Query::default().size);
+        Query { name: self.name, kind, size, ..Query::default() }
+    }
+}
+
 #[derive(Subcommand)]
 enum Order {
     /// Lists what is in a scene.
     List {
         #[command(flatten)]
         from: From,
-        /// Only things with this in their name.
-        #[arg(long, default_value = "")]
-        name: String,
+        #[command(flatten)]
+        what: Wanted,
         /// Only things near this place, as X,Y.
         #[arg(long, value_parser = pair, allow_hyphen_values = true)]
         near: Option<[f32; 2]>,
         /// Metres from that place.
         #[arg(long, default_value_t = 20.0)]
         within: f32,
+    },
+    /// Lists what the module has to put into a scene, with its size.
+    Find {
+        #[command(flatten)]
+        from: From,
+        #[command(flatten)]
+        what: Wanted,
     },
     /// Does what a script says, and writes the scene into another file.
     Run {
@@ -119,9 +162,20 @@ const CHINESE: &[(&str, &str, Texts)] = &[
         "list",
         "列出场景里有什么",
         &[
-            ("name", "只列名称里有这段文字的"),
+            ("name", "名称里的几段文字，例如 \"fence small\""),
+            ("kind", "只列物件、物品、植物、入口点或通道"),
+            ("size", "最长一边是多少米，写成 最小,最大"),
             ("near", "只列这个位置附近的，写成 X,Y"),
             ("within", "离那个位置多少米以内"),
+        ],
+    ),
+    (
+        "find",
+        "列出模组里能放进场景的东西，带大小",
+        &[
+            ("name", "名称里的几段文字，例如 \"fence small\""),
+            ("kind", "只列物件、物品、植物、入口点或通道"),
+            ("size", "最长一边是多少米，写成 最小,最大"),
         ],
     ),
     (
@@ -186,8 +240,12 @@ impl Open {
     }
 
     fn checker(&self) -> Result<Checker<Module<'_>>> {
-        Ok(Checker::new(Module::new(&self.library, &self.scene)?))
+        checker(&self.library, &self.scene)
     }
+}
+
+fn checker<'a>(library: &'a Library, scene: &str) -> Result<Checker<Module<'a>>> {
+    Ok(Checker::new(Module::new(library, scene)?))
 }
 
 fn told(findings: &[&Finding]) {
@@ -201,16 +259,13 @@ fn told(findings: &[&Finding]) {
     println!("{}", say!("found: {count}", "一共 {count} 处"));
 }
 
-fn list(open: &Open, name: &str, near: Option<[f32; 2]>, within: f32) {
-    let name = name.to_ascii_lowercase();
-    for (id, object) in open.draft.objects() {
-        let what = open.draft.names().what(object).to_string();
-        let [x, y, z] = object.position;
-        let far = near.map(|[a, b]| (x - a).hypot(y - b));
-        if what.to_ascii_lowercase().contains(&name) && far.is_none_or(|far| far <= within) {
-            let far = far.map(|far| format!("  {far:.1} m")).unwrap_or_default();
-            println!("{id} {what}  {x:.2} {y:.2} {z:.2}{far}");
-        }
+/// Prints things with their sides, one on each line.
+fn list(found: &[Found]) {
+    for Found { id, name, size: [x, y, z], at, far, .. } in found {
+        let id = id.map(|id| format!("{id} ")).unwrap_or_default();
+        let at = at.map(|[x, y, z]| format!("  {x:.2} {y:.2} {z:.2}")).unwrap_or_default();
+        let far = far.map(|far| format!("  {far:.1} m")).unwrap_or_default();
+        println!("{id}{name}{at}  {x:.1}x{y:.1}x{z:.1}{far}");
     }
 }
 
@@ -218,7 +273,8 @@ fn run(mut open: Open, script: &Path, out: Option<PathBuf>, only_try: bool) -> R
     let text = String::from_utf8(read(script)?).ok();
     let not_text = || say!("the script is no text in UTF-8", "脚本不是 UTF-8 文字");
     let text = text.with_context(not_text)?;
-    open.draft.run_script(&text).with_context(|| script.display().to_string())?;
+    let ran = checker(&open.library, &open.scene)?.run(&mut open.draft, &text);
+    let ran = ran.with_context(|| script.display().to_string())?;
     for step in open.draft.done() {
         let Step { title, commands, .. } = step;
         let (objects, commands) = (step.objects().len(), commands.len());
@@ -229,6 +285,14 @@ fn run(mut open: Open, script: &Path, out: Option<PathBuf>, only_try: bool) -> R
                 "{title}：{commands} 条命令，{objects} 个物件"
             )
         );
+    }
+    for LeftOut { line, at: [x, y], why } in &ran.left_out {
+        let said = say!(
+            "line {line}: nothing at {x:.1} {y:.1}, because {why}",
+            "第 {line} 行：{x:.1} {y:.1} 没有放，因为{why}",
+            why = *why
+        );
+        println!("{said}");
     }
     let bytes = open.draft.bytes()?;
     // With the numbers of the script, so that its next lines can go by what is told.
@@ -275,7 +339,15 @@ fn main() -> Result<()> {
     }
     let arguments = Arguments::from_arg_matches(&command.get_matches())?;
     match arguments.command {
-        Order::List { from, name, near, within } => list(&Open::new(&from)?, &name, near, within),
+        Order::List { from, what, near, within } => {
+            let open = Open::new(&from)?;
+            let near = near.map(|near| (near, within));
+            list(&open.checker()?.objects(&open.draft, &Query { near, ..what.query() })?);
+        }
+        Order::Find { from, what } => {
+            let open = Open::new(&from)?;
+            list(&open.checker()?.known(open.draft.names(), &what.query())?);
+        }
         Order::Run { from, script, out, try_out } => {
             run(Open::new(&from)?, &script, out, try_out)?;
         }

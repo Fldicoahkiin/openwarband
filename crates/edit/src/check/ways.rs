@@ -1,6 +1,6 @@
 //! Whether people can walk away from where they start, and what keeps them from it.
 
-use super::{Check, Fault};
+use super::{Check, Fault, MARGIN};
 use glam::{DVec3, Vec2, Vec3};
 use wse3_assets::ObjectKind;
 use wse3_play::{Scene, ShapeId, Walker};
@@ -9,8 +9,6 @@ use wse3_words::say;
 /// Entry points of the game hang up to 0.7 m above the floor, and a few lie a little below it.
 const ABOVE: f64 = 0.5;
 const BELOW: f64 = 3.0;
-/// Metres from the edge of a generated ground at which the player is stopped.
-const MARGIN: f32 = 24.0;
 /// Whoever gets this many metres away is not shut in.
 const AWAY: f64 = 15.0;
 /// Things that are tried out as what closes a way, and how near they stand to it, in metres.

@@ -63,6 +63,14 @@ impl Names {
         Some(Known { kind, name: &table[number], number: number as u32 })
     }
 
+    /// Everything that can be put into a scene by its name.
+    pub fn all(&self) -> impl Iterator<Item = Known<'_>> {
+        [ObjectKind::Prop, ObjectKind::Item, ObjectKind::Plant].into_iter().flat_map(|kind| {
+            let names = self.table(kind).iter().enumerate();
+            names.map(move |(i, name)| Known { kind, name, number: i as u32 })
+        })
+    }
+
     /// Something that has a name and no kind.
     pub fn any(&self, name: &str) -> Option<Known<'_>> {
         let kinds = [ObjectKind::Prop, ObjectKind::Item, ObjectKind::Plant];

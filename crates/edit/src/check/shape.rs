@@ -34,7 +34,7 @@ impl Bounds {
     }
 }
 
-type Triangle = [Vec3; 3];
+pub type Triangle = [Vec3; 3];
 
 /// The point of a segment that is closest to another point.
 fn on_segment(point: Vec3, from: Vec3, to: Vec3) -> Vec3 {
@@ -235,16 +235,21 @@ impl Shape {
 
     /// Where a ray meets it first, as metres along a direction of length 1.
     pub fn ray(&self, from: Vec3, way: Vec3, most: f32) -> Option<f32> {
-        let mut best = None;
-        self.each_hit(from, way, most, |far| {
-            if best.is_none_or(|best| far < best) {
-                best = Some(far);
-            }
-        });
-        best
+        self.hit(from, way, most).map(|(far, _)| far)
     }
 
-    fn each_hit(&self, from: Vec3, way: Vec3, most: f32, mut visit: impl FnMut(f32)) {
+    /// The same, with the direction that the surface has there, on either side of it.
+    pub fn hit(&self, from: Vec3, way: Vec3, most: f32) -> Option<(f32, Vec3)> {
+        let mut best: Option<(f32, Triangle)> = None;
+        self.each_hit(from, way, most, |far, triangle| {
+            if best.is_none_or(|(best, _)| far < best) {
+                best = Some((far, *triangle));
+            }
+        });
+        best.map(|(far, [a, b, c])| (far, (b - a).cross(c - a).normalize_or_zero()))
+    }
+
+    fn each_hit(&self, from: Vec3, way: Vec3, most: f32, mut visit: impl FnMut(f32, &Triangle)) {
         if self.is_empty() {
             return;
         }
@@ -265,7 +270,7 @@ impl Shape {
                 if let Some(far) =
                     meets(from, way, triangle).filter(|far| (0.0..=most).contains(far))
                 {
-                    visit(far);
+                    visit(far, triangle);
                 }
             }
         }
@@ -285,7 +290,7 @@ impl Shape {
         ways.iter().all(|way| {
             let mut count = 0;
             // A surface that the point lies on is not above it.
-            self.each_hit(point, way.normalize(), most, |far| count += u32::from(far > THROUGH));
+            self.each_hit(point, way.normalize(), most, |far, _| count += u32::from(far > THROUGH));
             count % 2 == 1
         })
     }

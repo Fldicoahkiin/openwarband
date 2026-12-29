@@ -5,6 +5,7 @@
 
 use crate::{
     Angles, Area, Command, Ground, Height, ObjectId, Problem, Result, Shape, Spot, Turn, What,
+    arrange::{Arrange, Count, Facing, How},
     command::{Cells, Target},
 };
 use std::{fmt, iter::Peekable, str::FromStr, str::SplitWhitespace};
@@ -17,6 +18,8 @@ pub enum Line {
     /// What follows belongs together, up to the next of these.
     Step(String),
     Command(Command),
+    /// Stands for as many commands as it takes.
+    Arrange(Arrange),
 }
 
 const KINDS: [(&str, ObjectKind); 4] = [
@@ -48,6 +51,25 @@ fn expected(what: Words, found: Option<&str>) -> Problem {
         ),
         say!("docs/editing.md has all commands", "全部命令见 docs/zh-CN/editing.md"),
     )
+}
+
+fn a_name() -> Words {
+    say!("a name, such as spr_barrel or entry:5", "一个名称，例如 spr_barrel 或 entry:5")
+}
+
+fn named(word: &str) -> Result<What> {
+    let Some((kind, name)) = word.split_once(':') else {
+        return Ok(What::Named(None, word.to_owned()));
+    };
+    let wrong = || expected(a_name(), Some(word));
+    match kind {
+        "entry" => name.parse().map(What::Entry).map_err(|_| wrong()),
+        "passage" => name.parse().map(What::Passage).map_err(|_| wrong()),
+        _ => {
+            let known = KINDS.iter().find(|(known, _)| *known == kind).ok_or_else(wrong)?;
+            Ok(What::Named(Some(known.1), name.to_owned()))
+        }
+    }
 }
 
 impl<'a> Tokens<'a> {
@@ -105,22 +127,150 @@ impl<'a> Tokens<'a> {
     }
 
     fn what(&mut self) -> Result<What> {
-        let what = || {
-            say!("a name, such as spr_barrel or entry:5", "一个名称，例如 spr_barrel 或 entry:5")
-        };
+        let word = self.next(a_name)?;
+        named(word)
+    }
+
+    /// One or more of them, with commas and nothing else between them.
+    fn all_of(&mut self) -> Result<Vec<What>> {
+        let word = self.next(a_name)?;
+        word.split(',').map(named).collect()
+    }
+
+    fn points(&mut self, least: usize) -> Result<Vec<[f32; 2]>> {
+        let mut points = vec![];
+        while self.more() {
+            points.push([self.number()?, self.number()?]);
+        }
+        if (least..=MOST_POINTS).contains(&points.len()) {
+            return Ok(points);
+        }
+        let what = say!("{least} to {MOST_POINTS} points", "{least} 到 {MOST_POINTS} 个点");
+        Err(expected(what, self.0.next()))
+    }
+
+    /// A number that is above 0 and not larger than any scene.
+    fn size(&mut self) -> Result<f32> {
+        let what = || say!("a number above 0", "大于 0 的数字");
         let word = self.next(what)?;
-        let Some((kind, name)) = word.split_once(':') else {
-            return Ok(What::Named(None, word.to_owned()));
-        };
-        let wrong = || expected(what(), Some(word));
-        match kind {
-            "entry" => name.parse().map(What::Entry).map_err(|_| wrong()),
-            "passage" => name.parse().map(What::Passage).map_err(|_| wrong()),
-            _ => {
-                let known = KINDS.iter().find(|(known, _)| *known == kind).ok_or_else(wrong)?;
-                Ok(What::Named(Some(known.1), name.to_owned()))
+        let number = word.parse().ok().filter(|v| *v > 0.0 && *v <= 10_000.0);
+        number.ok_or_else(|| expected(what(), Some(word)))
+    }
+
+    /// What says how the things of a line are put there, up to its end.
+    fn arrange(&mut self, what: Vec<What>, how: How) -> Result<Line> {
+        let mut line = Arrange::new(what, how);
+        while let Some(word) = self.0.next() {
+            match word {
+                "every" => line.count = Count::Every(self.size()?),
+                "count" => line.count = Count::Of(self.number()?),
+                "open" => {
+                    let place = [self.number()?, self.number()?];
+                    line.open.push((place, self.size()?));
+                }
+                "facing" => {
+                    line.facing = Some(if self.is("in") {
+                        Facing::In
+                    } else if self.is("out") {
+                        Facing::Out
+                    } else if self.is("along") {
+                        Facing::Along
+                    } else {
+                        Facing::To([self.number()?, self.number()?])
+                    });
+                }
+                "turned" => line.turned = self.finite()?,
+                "level" => line.level = Some(self.number()?),
+                "scaled" => line.scale = self.size()?,
+                "vary" => {
+                    let what = || say!("turn, shift or scale", "turn、shift 或 scale");
+                    match self.next(what)? {
+                        "turn" => line.vary.turn = self.finite()?,
+                        "shift" => line.vary.shift = self.size()?,
+                        "scale" => line.vary.scale = [self.size()?, self.size()?],
+                        word => return Err(expected(what(), Some(word))),
+                    }
+                }
+                "tilted" => line.tilted = true,
+                "crowded" => line.crowded = true,
+                "seed" => line.seed = self.number()?,
+                "ground" => {}
+                _ => match word.strip_prefix("ground").and_then(|above| above.parse().ok()) {
+                    Some(above) => line.above = above,
+                    None => {
+                        let what = say!(
+                            "every, count, open, facing, turned, ground, level, scaled, vary, tilted, crowded or seed",
+                            "every、count、open、facing、turned、ground、level、scaled、vary、tilted、crowded 或 seed"
+                        );
+                        return Err(expected(what, Some(word)));
+                    }
+                },
             }
         }
+        Ok(Line::Arrange(line))
+    }
+
+    fn finite(&mut self) -> Result<f64> {
+        let what = || say!("a number", "一个数字");
+        let word = self.next(what)?;
+        let number = word.parse().ok().filter(|v: &f64| v.abs() <= 1e6);
+        number.ok_or_else(|| expected(what(), Some(word)))
+    }
+
+    /// A line that stands for many commands, if it is one.
+    fn many(&mut self) -> Result<Option<Line>> {
+        if self.is("ring") {
+            let what = self.all_of()?;
+            self.word("at")?;
+            let middle = [self.number()?, self.number()?];
+            self.word("radius")?;
+            let how = How::Ring { middle, radius: self.size()? };
+            return self.arrange(what, how).map(Some);
+        }
+        if self.is("row") {
+            let what = self.all_of()?;
+            self.word("along")?;
+            let points = self.points(2)?;
+            let mut beside = vec![];
+            while self.is("beside") {
+                beside.push(self.number()?);
+            }
+            return self.arrange(what, How::Row { points, beside }).map(Some);
+        }
+        if self.is("fill") {
+            let what = self.all_of()?;
+            let how = if self.is("inside") {
+                How::Inside { points: self.points(3)? }
+            } else {
+                self.word("at")?;
+                let middle = [self.number()?, self.number()?];
+                self.word("radius")?;
+                How::Disc { middle, radius: self.size()? }
+            };
+            return self.arrange(what, how).map(Some);
+        }
+        Ok(None)
+    }
+
+    /// `place` and what follows. With `against` it finds its place by itself.
+    fn put(&mut self) -> Result<Line> {
+        let what = self.all_of()?;
+        if self.is("against") {
+            let target = if self.is("any") { None } else { Some(self.target(&["from"])?) };
+            self.word("from")?;
+            let from = [self.number()?, self.number()?];
+            return self.arrange(what, How::Against { what: target, from });
+        }
+        let [what] = <[What; 1]>::try_from(what)
+            .map_err(|_| expected(say!("one name before at", "at 前面只写一个名称"), None))?;
+        self.place(what).map(Line::Command)
+    }
+
+    fn line(&mut self) -> Result<Line> {
+        if let Some(line) = self.many()? {
+            return Ok(line);
+        }
+        if self.is("place") { self.put() } else { self.command().map(Line::Command) }
     }
 
     fn spot(&mut self) -> Result<Spot> {
@@ -153,15 +303,7 @@ impl<'a> Tokens<'a> {
 
     fn area(&mut self) -> Result<Area> {
         let shape = if self.is("along") {
-            let mut points = vec![];
-            while self.more() {
-                points.push([self.number()?, self.number()?]);
-            }
-            if !(2..=MOST_POINTS).contains(&points.len()) {
-                let what = say!("2 to {MOST_POINTS} points", "2 到 {MOST_POINTS} 个点");
-                return Err(expected(what, self.0.next()));
-            }
-            Shape::Path(points)
+            Shape::Path(self.points(2)?)
         } else {
             self.word("at")?;
             Shape::Spot([self.number()?, self.number()?])
@@ -201,8 +343,7 @@ impl<'a> Tokens<'a> {
         Ok(values)
     }
 
-    fn place(&mut self) -> Result<Command> {
-        let what = self.what()?;
+    fn place(&mut self, what: What) -> Result<Command> {
         self.word("at")?;
         let at = self.spot()?;
         let (mut turn, mut scale, mut vars) = (Turn::default(), [1.0; 3], [0; 2]);
@@ -264,7 +405,6 @@ impl<'a> Tokens<'a> {
         };
         let word = self.next(what)?;
         Ok(match word {
-            "place" => self.place()?,
             "move" => {
                 let object = self.target(&["to", "by"])?;
                 if self.is("by") {
@@ -332,9 +472,9 @@ pub fn parse_line(line: &str) -> Result<Option<Line>> {
         return Ok(Some(Line::Step(title.trim().to_owned())));
     }
     let mut tokens = Tokens(line.split_whitespace().peekable());
-    let command = tokens.command()?;
+    let line = tokens.line()?;
     match tokens.0.next() {
-        None => Ok(Some(Line::Command(command))),
+        None => Ok(Some(line)),
         Some(word) => Err(expected(say!("the end of the line", "这一行的结尾"), Some(word))),
     }
 }
@@ -363,6 +503,7 @@ impl fmt::Display for Line {
                 write!(f, "step {}", words.join(" ").replace("//", "/"))
             }
             Self::Command(command) => command.fmt(f),
+            Self::Arrange(arrange) => arrange.fmt(f),
         }
     }
 }
@@ -551,6 +692,14 @@ cells path 3 4 0 255*12 7
 cells heights 0 0 0.1*3 -0 0.0000001
 cells colors 0 0 00000000 ff112233*2
 upgrade
+ring spr_tent,spr_barrel at 10 20 radius 8.5 count 12 open 50 60 4 facing in turned -90 ground-0.1 vary turn 10 vary shift 0.5
+ring spr_tent at 10 20 radius 8 facing out scaled 1.5 vary scale 0.8 1.2 tilted crowded seed 7
+row spr_fence along 1 2 3 4 5 -6 beside 3 beside -3 every 2.5 open 3 4 6 facing along
+row spr_fence along 1 2 3 4 facing 10 20 level 3.5
+fill plant:pine at 10 20 radius 30 every 6
+fill pine,oak inside 1 2 30 2 30 40 count 25
+place spr_bench against #12 spr_wall from 10 20
+place spr_bench against any from 10 20 turned 180
 ";
         let lines = parse(script).unwrap();
         assert_eq!(lines.len(), script.lines().count());

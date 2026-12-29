@@ -4,6 +4,7 @@
 //! of text, and commands that belong together make a step that can be taken back. [`diff`] says in
 //! such commands what one scene has and another has not. See `docs/editing.md`.
 
+mod arrange;
 mod brush;
 pub mod check;
 mod command;
@@ -13,10 +14,11 @@ mod names;
 mod save;
 mod text;
 
+pub use arrange::{Arrange, Count, Facing, How, Vary};
 pub use brush::{Area, Shape};
 pub use command::{Angles, Command, Ground, Height, ObjectId, Spot, Turn, What};
 pub use diff::{Diff, diff};
-pub use draft::{Draft, Site, Step};
+pub use draft::{Draft, LeftOut, Ran, Site, Step};
 pub use names::{Known, Names};
 pub use save::{Saved, save};
 pub use text::{Line, parse, parse_line, write};

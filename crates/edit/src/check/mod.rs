@@ -4,16 +4,23 @@
 //! where there is an obvious one. Scenes of the game have things in them that look like mistakes and are
 //! meant so. [`Report::since`] therefore gives what a change has brought in.
 
+mod find;
+mod plan;
 mod shape;
 mod ways;
 
-use crate::{Command, Draft, ObjectId, Problem, Result, Spot, What, command::Target};
+pub use find::{Found, Query};
+pub use plan::Plan;
+
+use crate::{Command, Draft, ObjectId, Problem, Ran, Result, Spot, What, command::Target};
 use glam::{Affine3A, Mat3, Vec2, Vec3};
 use shape::{Bounds, Shape, placed};
 use std::{collections::HashMap, rc::Rc};
 use wse3_assets::{BodyShape, Error, Library, Object, ObjectKind, Scene};
 use wse3_words::{Words, say};
 
+/// Metres from the edge of a generated ground at which the player is stopped.
+const MARGIN: f32 = 24.0;
 /// Metres between two things that still hold each other.
 const GAP: f32 = 0.1;
 /// Metres that something may stick in something else. Scenes are full of things that do so by less.
@@ -148,6 +155,10 @@ pub trait Source {
     fn looks(&self, object: &Object) -> Result<Looks>;
     /// The scene itself, where it is a room.
     fn room(&self) -> Result<Looks>;
+    /// In how many ways an object can look, by its first free number.
+    fn variants(&self, _object: &Object) -> u32 {
+        1
+    }
 }
 
 /// A scene of a module.
@@ -284,6 +295,15 @@ impl Source for Module<'_> {
         Ok(Looks { seen: or_none(seen), stops: or_none(stops), missing: false })
     }
 
+    fn variants(&self, object: &Object) -> u32 {
+        match object.kind {
+            ObjectKind::Plant => {
+                self.library.plant(&object.name).map_or(1, |plant| plant.meshes.len() as u32)
+            }
+            _ => 1,
+        }
+    }
+
     fn looks(&self, object: &Object) -> Result<Looks> {
         let missing = Looks { missing: true, ..Looks::default() };
         let (seen, stops) = match object.kind {
@@ -337,8 +357,8 @@ impl<S: Source> Checker<S> {
         Ok(looks)
     }
 
-    /// Looks at everything in a scene as it is now.
-    pub fn check(&mut self, draft: &Draft) -> Result<Report> {
+    /// Everything in a scene, in its place.
+    fn things(&mut self, draft: &Draft) -> Result<Vec<Thing>> {
         let mut things = vec![];
         for (id, object) in draft.objects() {
             let looks = self.looks(object)?;
@@ -347,10 +367,31 @@ impl<S: Source> Checker<S> {
             let name = draft.names().what(object).to_string();
             things.push(Thing { id, name, object: object.clone(), looks, place, shape });
         }
+        Ok(things)
+    }
+
+    /// Where the player can go at most, as the lowest and the highest place.
+    fn limits(&self, draft: &Draft) -> [Vec2; 2] {
+        let scene = self.source.scene();
+        match draft.heights().filter(|_| scene.mesh.is_none()) {
+            Some(heights) => [Vec2::splat(MARGIN), heights.size() - MARGIN],
+            None => scene.limits.map(Vec2::from),
+        }
+    }
+
+    /// Does what a script says, also its lines that stand for many commands.
+    pub fn run(&mut self, draft: &mut Draft, script: &str) -> Result<Ran> {
+        draft.run_script_with(script, |draft, line| self.plan(draft, line))
+    }
+
+    /// Looks at everything in a scene as it is now.
+    pub fn check(&mut self, draft: &Draft) -> Result<Report> {
+        let (things, limits) = (self.things(draft)?, self.limits(draft));
         let room = self.source.room()?;
         let mut check = Check {
             scene: self.source.scene(),
             draft,
+            limits,
             things,
             room: Shape::new(room.seen.to_vec()),
             report: Report::default(),
@@ -374,6 +415,7 @@ impl<S: Source> Checker<S> {
 struct Check<'a> {
     scene: &'a Scene,
     draft: &'a Draft,
+    limits: [Vec2; 2],
     things: Vec<Thing>,
     /// The scene itself, where it is a room.
     room: Shape,
@@ -455,13 +497,8 @@ impl Check<'_> {
     }
 
     fn outside(&mut self) {
-        /// Metres from the edge of a generated ground at which the player is stopped.
-        const MARGIN: f32 = 24.0;
         let ground = self.draft.heights().map(|heights| [Vec2::ZERO, heights.size()]);
-        let limits = match ground.filter(|_| self.scene.mesh.is_none()) {
-            Some([low, high]) => [low + MARGIN, high - MARGIN],
-            None => self.scene.limits.map(Vec2::from),
-        };
+        let limits = self.limits;
         for i in 0..self.things.len() {
             let place = Vec3::from(self.things[i].object.position);
             let within = |[low, high]: [Vec2; 2]| {
@@ -765,6 +802,8 @@ mod tests {
                 "spr_crate" => (cube([-0.5, -0.5, 0.0], [0.5, 0.5, 1.0]), true),
                 "spr_wall" => (cube([-5.0, -0.2, 0.0], [5.0, 0.2, 3.0]), true),
                 "spr_carpet" => (cube([-1.0, -1.0, 0.0], [1.0, 1.0, 0.01]), false),
+                // Two metres long, one deep, and its origin at one end.
+                "spr_bench" => (cube([0.0, 0.0, 0.0], [2.0, 1.0, 0.5]), true),
                 "" => return Ok(Looks::default()),
                 _ => return Ok(Looks { missing: true, ..Looks::default() }),
             };
@@ -787,7 +826,7 @@ mod tests {
     }
 
     fn site() -> Site {
-        let props = ["spr_crate", "spr_wall", "spr_carpet"].map(Into::into).into();
+        let props = ["spr_crate", "spr_wall", "spr_carpet", "spr_bench"].map(Into::into).into();
         Site {
             names: Names { props, ..Names::default() },
             grid: None,
@@ -924,5 +963,176 @@ place spr_wall at 100 103 ground\nplace spr_wall at 100 97 ground\nplace spr_wal
         let bytes = draft().bytes().unwrap();
         let draft = Draft::open(&bytes, Site::default()).unwrap();
         assert_eq!(Checker::new(meadow()).check(&draft).unwrap().unchecked.len(), 2);
+    }
+
+    /// Everything of a name in a scene after a script, as its place, its front and its size.
+    fn put(script: &str) -> (Vec<(Vec2, Vec2, f32)>, Ran, Draft) {
+        let mut draft = draft();
+        let ran = Checker::new(meadow()).run(&mut draft, script).unwrap();
+        let things = draft.objects().filter_map(|(_, object)| {
+            let place = placement(object);
+            let looks = Meadow::looks(&meadow(), object).unwrap();
+            let middle = Shape::new(placed(&looks.seen, place)).bounds()?.middle();
+            Some((middle.truncate(), Vec3::from(object.axes[1]).truncate(), object.scale[0]))
+        });
+        (things.collect(), ran, draft)
+    }
+
+    fn near(a: Vec2, b: Vec2) -> bool {
+        a.distance(b) < 0.02
+    }
+
+    #[test]
+    fn a_ring_looks_at_its_middle_and_leaves_a_way_open() {
+        let (things, ran, draft) = put("ring spr_bench at 100 100 radius 10 count 8");
+        assert_eq!((things.len(), ran.left_out.len()), (8, 0));
+        let middle = Vec2::splat(100.0);
+        for (place, front, _) in &things {
+            assert!((place.distance(middle) - 10.0).abs() < 0.02, "{place}");
+            assert!(front.dot((middle - place).normalize()) > 0.999, "{place} {front}");
+        }
+        assert!(Checker::new(meadow()).check(&draft).unwrap().findings.is_empty());
+        // Towards the north, four metres wide: the bench that stood there is gone, and no other.
+        let (open, ..) = put("ring spr_bench at 100 100 radius 10 count 8 open 100 180 4");
+        assert_eq!(open.len(), 7);
+        assert!(open.iter().all(|(place, ..)| place.y < 109.0), "{open:?}");
+        let (out, ..) = put("ring spr_bench at 100 100 radius 10 count 4 facing out turned 90");
+        // Out of the ring and then a quarter to the left.
+        let (place, front, _) = out[0];
+        assert!(near(place, Vec2::new(110.0, 100.0)) && front.distance(Vec2::Y) < 0.01, "{front}");
+    }
+
+    #[test]
+    fn a_fence_follows_a_road_and_its_parts_meet() {
+        let (things, ran, draft) = put("row spr_wall along 40 40 70 40 70 60 beside 4 beside -4");
+        // Fifty metres of walls that are ten long, on both sides.
+        assert_eq!((things.len(), ran.left_out.len()), (10, 0), "{ran:?}");
+        assert!(
+            near(things[0].0, Vec2::new(45.0, 44.0)) && near(things[5].0, Vec2::new(45.0, 36.0))
+        );
+        // Its long side goes along the road, first to the east and then to the north.
+        assert!(things[0].1.x.abs() < 0.01 && things[4].1.y.abs() < 0.01, "{things:?}");
+        assert!(draft.script().iter().all(|line| !matches!(line, crate::Line::Arrange(_))));
+        let (gate, ..) = put("row spr_wall along 40 40 90 40 open 65 40 6");
+        let left: Vec<f32> = gate.iter().map(|(place, ..)| place.x).collect();
+        assert_eq!(left, [45.0, 55.0, 75.0, 85.0].map(|x: f32| x));
+    }
+
+    #[test]
+    fn an_area_is_filled_by_chance_and_the_same_way_each_time() {
+        let line = "fill spr_crate at 100 100 radius 20 every 4 vary scale 0.5 2 vary turn 180";
+        let (things, ..) = put(line);
+        assert!((40..=90).contains(&things.len()), "{}", things.len());
+        for (i, (place, ..)) in things.iter().enumerate() {
+            assert!(place.distance(Vec2::splat(100.0)) < 20.1);
+            assert!(things[..i].iter().all(|(other, ..)| other.distance(*place) > 3.97));
+        }
+        assert!(things.iter().any(|t| t.2 < 0.8) && things.iter().any(|t| t.2 > 1.7));
+        assert_eq!(put(line).0, things);
+        assert_ne!(put(&format!("{line} seed 2")).0, things);
+        let (inside, ..) = put("fill spr_crate inside 50 50 90 50 90 90 count 12");
+        assert_eq!(inside.len(), 12);
+        assert!(inside.iter().all(|(place, ..)| place.x > place.y - 0.1), "{inside:?}");
+    }
+
+    #[test]
+    fn what_stands_there_already_stays_and_is_named() {
+        let (things, ran, draft) = put(
+            "place spr_wall at 110 100 ground\nplace entry:4 at 90 100 ground\nring spr_crate at 100 100 radius 10 count 4",
+        );
+        assert_eq!((draft.objects().count(), things.len()), (4, 3));
+        let why: Vec<&str> = ran.left_out.iter().map(|left| left.why.en.as_str()).collect();
+        assert_eq!(why, ["#0 spr_wall is there", "#1 entry:4 is there"]);
+        assert_eq!(ran.left_out[0].line, 3);
+        let (all, ..) = put(
+            "place spr_wall at 110 100 ground\nring spr_crate at 100 100 radius 10 count 4 crowded",
+        );
+        assert_eq!(all.len(), 5);
+        // Nobody gets to the edge of a ground, so nothing is put there.
+        let (_, ran, _) = put("ring spr_crate at 30 100 radius 10 count 4");
+        assert_eq!(ran.left_out.len(), 1);
+    }
+
+    #[test]
+    fn something_stands_with_its_back_to_the_wall() {
+        for (from, wanted) in [("100 95", 99.8 - 0.52), ("100 105", 100.2 + 0.52)] {
+            let (things, _, draft) = put(&format!(
+                "place spr_wall at 100 100 ground\nplace spr_bench against #0 spr_wall from {from}\nplace spr_crate at 40 40 ground"
+            ));
+            let (place, front, _) = things[1];
+            assert!(near(place, Vec2::new(100.0, wanted)), "{place}");
+            // It looks at whoever comes from there.
+            assert!((front.y < 0.0) == (wanted < 100.0) && front.x.abs() < 0.01, "{front}");
+            assert_eq!(told(&Checker::new(meadow()).check(&draft).unwrap()), [""; 0]);
+        }
+        let mut draft = draft();
+        let line = "place spr_bench against any from 100 100";
+        let problem = Checker::new(meadow()).run(&mut draft, line).unwrap_err();
+        assert!(problem.to_string().contains("no wall is seen"), "{problem}");
+        assert_eq!(draft.objects().count(), 0);
+    }
+
+    #[test]
+    fn on_a_slope_nothing_hangs_and_what_leans_lies_flat() {
+        let slope = "raise at 100 100 radius 30 soft 1 by 10\n";
+        let mut checker = Checker::new(meadow());
+        for (line, leans) in [
+            ("ring spr_bench at 100 100 radius 15 count 9", false),
+            ("ring spr_bench at 100 100 radius 15 count 9 tilted", true),
+        ] {
+            let mut draft = draft();
+            checker.run(&mut draft, &format!("{slope}{line}")).unwrap();
+            assert_eq!(told(&checker.check(&draft).unwrap()), [""; 0], "{line}");
+            let up = draft.objects().map(|(_, object)| object.axes[2][2]).fold(1.0, f32::min);
+            assert_eq!(up < 0.99, leans, "{up}");
+        }
+    }
+
+    #[test]
+    fn things_are_found_by_name_size_and_place() {
+        let mut draft = draft();
+        let script = "place spr_crate at 50 50 ground\nplace spr_crate at 60 50 ground scaled 3\nplace spr_wall at 55 52 ground\nplace entry:7 at 52 50 ground";
+        draft.run_script(script).unwrap();
+        let mut checker = Checker::new(meadow());
+        let mut found = |query: &Query| -> Vec<String> {
+            let found = checker.objects(&draft, query).unwrap();
+            found.iter().map(|f| format!("{} {}", f.id.unwrap(), f.name)).collect()
+        };
+        let all = Query::default();
+        assert_eq!(
+            found(&Query { name: "CRATE".into(), ..all.clone() }),
+            ["#0 spr_crate", "#1 spr_crate"]
+        );
+        assert_eq!(found(&Query { name: "spr all".into(), ..all.clone() }), ["#2 spr_wall"]);
+        assert_eq!(found(&Query { size: [2.0, 5.0], ..all.clone() }), ["#1 spr_crate"]);
+        // The nearest first.
+        let near = Query { near: Some(([51.0, 50.0], 5.0)), ..all.clone() };
+        assert_eq!(found(&near), ["#0 spr_crate", "#3 entry:7", "#2 spr_wall"]);
+        assert_eq!(found(&Query { kind: Some(ObjectKind::Entry), ..all.clone() }), ["#3 entry:7"]);
+        // What the module has, whether the scene has it or not.
+        let known = checker.known(draft.names(), &Query { size: [1.5, 3.0], ..all }).unwrap();
+        let names: Vec<(&str, [f32; 3])> = known.iter().map(|f| (&*f.name, f.size)).collect();
+        assert_eq!(names, [("spr_bench", [2.0, 1.0, 0.5]), ("spr_carpet", [2.0, 2.0, 0.01])]);
+    }
+
+    #[test]
+    fn a_line_that_would_be_too_much_is_refused_as_a_whole() {
+        let mut draft = draft();
+        let mut checker = Checker::new(meadow());
+        for (line, why) in [
+            ("fill spr_crate at 100 100 radius 90 every 0.5", "2000 are the most"),
+            ("ring spr_crate at 100 100 radius 10 count 5000", "2000 are the most"),
+            ("ring spr_gone at 100 100 radius 10", "no prop, item or plant named spr_gone"),
+            ("ring entry:4 at 100 100 radius 10", "cannot be put there many times"),
+        ] {
+            let script = format!("place spr_crate at 50 50 ground\n{line}");
+            let problem = checker.run(&mut draft, &script).unwrap_err();
+            assert!(problem.to_string().contains(why) && problem.line == Some(2), "{problem}");
+            assert_eq!(draft.objects().count(), 0);
+        }
+        assert_eq!(
+            draft.run_script("ring spr_crate at 9 9 radius 3").unwrap_err().code,
+            "needs_module"
+        );
     }
 }
