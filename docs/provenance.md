@@ -24,4 +24,9 @@ of knowledge came from.
 Tests read the game from a folder named by `WSE3_GAME`. A shader's name in a material is data; its
 contents are not to be opened.
 
+**Numbers that were measured.** The light of places comes from pictures of the running game that were
+taken for it. The curve for the brightness of the ground by the angle of view is a fit to eight of
+them. [Places](places.md#ground) has the numbers of each picture next to the curve. Shaders of that
+kind are common, and none was looked at for it.
+
 Say in the pull request what a file format rule, constant or formula is based on.

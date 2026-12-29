@@ -105,7 +105,10 @@ The ground is split into pieces of 24 squares, and squares with the same kinds s
 material shows one surface and up to three over it, with their shares in a mask. Where a square has
 more kinds, those that are seen least are left out.
 
+Whoever plays makes both files with their own game. None of them is in the repository or in a package.
+
 - [ ] A tool that makes `<scene>.kinds` from such pictures.
+- [ ] The shape of the ground and what lies on it are worked out from the code of the scene, and the folder is not needed any more.
 
 **The angle of view.** The ground of the original is brightest for who looks along it, and prop and tree
 in the same light are not. This was measured in eight pictures of three places at noon. Each pixel of the
