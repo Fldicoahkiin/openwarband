@@ -5,7 +5,7 @@
 mod support;
 
 use std::time::Duration;
-use support::{Folder, deep, log, status, steps};
+use support::{Folder, deep, log, no_problems, status, steps};
 use wse3_play::{Host, Options, Play, Problem, Status};
 
 const MODEL: &str = "local model = { bones = { { name = 'hips' }, { name = 'head' } } }\n";
@@ -356,4 +356,31 @@ fn manifests_with_mistakes() {
     );
     assert!(refused("man-engine", "return { wse3 = '>=9' }").contains("needs WSE3 >=9"));
     assert!(refused("man-native", "return { native = true }").contains("library of its own"));
+}
+
+/// The library of C ends the program on Windows at a letter that it does not know.
+#[test]
+fn dates_that_nobody_can_write() {
+    let folder = Folder::new("dates");
+    folder.write(
+        "a/main.lua",
+        r#"
+        for _, text in ipairs({ "%", "%Q", "%Ez", "%5", "%!", "!%", "%Y%", "%#", "%\0", "%%%", "%Od", "%\n", 5, {}, true }) do
+            local ok, why = pcall(os.date, text)
+            if ok then error(tostring(text) .. " goes through") end
+        end
+        assert(os.date("%Y-%m-%d", 0):find("^19[67]%d%-") and os.date("!%H:%M %%", 3600) == "01:00 %")
+        assert(os.date("!*t", 0).year == 1970 and #os.date() > 0 and #os.date(nil, 0) > 0)
+        os.date(("%c"):rep(3000))
+        for _, time in ipairs({ -1, -1e10, 1e12, 1e18, 1e300, 0 / 0, 1 / 0, -1 / 0 }) do pcall(os.date, "%c", time) pcall(os.date, "*t", time) end
+        for _, year in ipairs({ -1e9, -1, 0, 1e4, 1e9, 1e300, 0 / 0 }) do
+            pcall(os.time, { year = year, month = 1, day = 1 })
+            pcall(os.time, { year = 2024, month = year, day = year, hour = year, min = year, sec = year })
+        end
+        plugin.log("through")
+        "#,
+    );
+    let mut play = folder.play();
+    no_problems(&mut play);
+    assert_eq!(log(&mut play), ["through"]);
 }

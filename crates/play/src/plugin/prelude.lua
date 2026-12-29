@@ -480,6 +480,19 @@ local function dice()
 	return random, seed
 end
 
+-- Windows ends the whole program at a letter after `%` that it does not know. These are known everywhere.
+local letters = "aAbBcdHIjmMpSUwWxXyYzZ%"
+
+local function date(text, time)
+	if text ~= nil and type(text) ~= "string" then error(say("os.date takes a text such as \"%%H:%%M\", not %s", "os.date 要一段文字，例如 \"%%H:%%M\"，不能是%s", shown(text)), 2) end
+	for letter in string.gmatch(text or "", "%%(.?)") do
+		if letter == "" or not find(letters, letter, 1, true) then
+			error(say("os.date does not know %%%s; the letters are %s", "os.date 不认识 %%%s，能用的字母是 %s", letter, letters), 2)
+		end
+	end
+	return os.date(text, time)
+end
+
 local function globals(instance)
 	local env = copy(basic)
 	local id, folder, owner = instance.id, instance.folder, instance.owner
@@ -489,7 +502,7 @@ local function globals(instance)
 	env.bit, env.coroutine = copy(bit), copy(coroutine.all)
 	env.coroutine.resume = function(...) return caught(coroutine.resume(...)) end
 	env.math.random, env.math.randomseed = dice()
-	env.os = { time = os.time, date = os.date, clock = os.clock, difftime = os.difftime, getenv = function() return nil end }
+	env.os = { time = os.time, date = date, clock = os.clock, difftime = os.difftime, getenv = function() return nil end }
 	env.debug = { traceback = traceback }
 	env.jit = { version = jit.version, version_num = jit.version_num, os = jit.os, arch = jit.arch }
 	env.collectgarbage = function(what)
