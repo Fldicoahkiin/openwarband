@@ -6,22 +6,8 @@ mod support;
 use glam::Vec3;
 use serde_json::{Value, json};
 use std::{cell::RefCell, path::Path};
-use support::{Folder, deep, log, no_problems, steps, texts};
+use support::{FIGURE, WRONG_NAMES, deep, log, no_problems, steps, texts, with_man as folder};
 use wse3_play::{FUNCTIONS, Host, Language, Options, Play};
-
-const FIGURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/figure");
-
-/// Level ground, and the man of blocks in the folder of the plugin `test`.
-fn folder(name: &str, main: &str) -> Folder {
-    let folder = Folder::new(name);
-    support::copy(Path::new(FIGURE), &folder.0.join("test/man"));
-    let ground =
-        "plugin.scene.add_shape({ -40,-40,0, 40,-40,0, 40,40,0, -40,-40,0, 40,40,0, -40,40,0 })\n";
-    folder
-        .write("test/plugin.lua", "return { id = 'test', version = '1' }")
-        .write("test/main.lua", &format!("{ground}{main}"));
-    folder
-}
 
 fn ask(play: &mut Play, path: &str, arguments: Value) -> Result<Value, String> {
     let function = FUNCTIONS.iter().find(|function| function.path == path).unwrap();
@@ -304,86 +290,23 @@ fn he_is_put_somewhere_else_without_a_way_between() {
 #[test]
 fn a_wrong_name_is_told_with_those_that_are_there() {
     deep(|| {
-        let folder = folder(
-            "people-names",
-            r#"
-            local man = plugin.person("man/man.lua", 0, 0, 0, 0)
-            local gone = plugin.person("man/man.lua", 5, 0, 0, 0)
-            gone:remove()
-            local tries = {
-                function() man:set("sped", 1) end,
-                function() man:send("atack") end,
-                function() man:can("jump") end,
-                function() man:state(nil, "legs") end,
-                function() man:bone("hed") end,
-                function() man:set("alive", 1) end,
-                function() man:set("speed", true) end,
-                function() man:send("struck", { x = 1, pusch = 3 }) end,
-                function() plugin.person("man/man.lua", 0, 0, 0, 0, { size = 2 }) end,
-                function() plugin.person("man/nobody.lua", 0, 0, 0, 0) end,
-                function() plugin.scene.people(0, 0, 0, 1, 0, 0, 0, { except = {} , into = man }) end,
-                function() gone:place() end,
-                function() gone:set("speed", 1) end,
-                function() plugin.sound({}) end,
-            }
-            for _, try in ipairs(tries) do
-                local _, why = pcall(try)
-                plugin.log(why)
-            end
-            "#,
-        );
-        for (language, wanted) in [
-            (
-                Language::English,
-                [
-                    r#"his graph has no value called "sped"; it has "speed", "given", "alive""#,
-                    r#"his graph has no event called "atack"; it has "attack", "struck""#,
-                    r#"his graph has no event called "jump""#,
-                    r#"his graph has no layer called "legs"; it has "upper""#,
-                    r#"he has no bone the text "hed"; he has "#,
-                    "alive is true or false",
-                    "speed takes a number",
-                    "blow.pusch means nothing here; there are blow, dx, dy, hold, lift, push, x, y, z",
-                    "options.size means nothing here; there are model",
-                    "man/nobody.lua",
-                    "options.into has to be a list",
-                    "this person has been removed",
-                    "this person has been removed",
-                    "files has 0 paths",
-                ],
-            ),
-            (
-                Language::Chinese,
-                [
-                    r#"他的动画图里没有叫 "sped" 的数值，有的是 "speed", "given", "alive""#,
-                    r#"没有叫 "atack" 的事件，有的是 "attack", "struck""#,
-                    r#"没有叫 "jump" 的事件"#,
-                    r#"没有叫 "legs" 的层，有的是 "upper""#,
-                    "他没有这根骨头：",
-                    "alive 只能是 true 或 false",
-                    "speed 要数字",
-                    "这里没有 blow.pusch",
-                    "这里没有 options.size",
-                    "man/nobody.lua",
-                    "options.into 要是一个列表",
-                    "这个人已经移除",
-                    "这个人已经移除",
-                    "files 有 0 个路径",
-                ],
-            ),
-        ] {
-            // Messages of the engine are in the language of the program.
-            language.speak();
-            let options = Options { language, ..folder.options() };
-            let mut play = Play::new(Host::new(options).unwrap());
-            no_problems(&mut play);
-            let log = log(&mut play);
-            assert_eq!(log.len(), wanted.len(), "{log:#?}");
-            for (said, wanted) in log.iter().zip(wanted) {
-                assert!(said.contains(wanted), "{said}\n  has no: {wanted}");
-            }
-        }
-        Language::English.speak();
+        let wanted = [
+            r#"his graph has no value called "sped"; it has "speed", "given", "alive""#,
+            r#"his graph has no event called "atack"; it has "attack", "struck""#,
+            r#"his graph has no event called "jump""#,
+            r#"his graph has no layer called "legs"; it has "upper""#,
+            r#"he has no bone the text "hed"; he has "#,
+            "alive is true or false",
+            "speed takes a number",
+            "blow.pusch means nothing here; there are blow, dx, dy, hold, lift, push, x, y, z",
+            "options.size means nothing here; there are model",
+            "man/nobody.lua",
+            "options.into has to be a list",
+            "this person has been removed",
+            "this person has been removed",
+            "files has 0 paths",
+        ];
+        support::says("people-names", WRONG_NAMES, Language::English, &wanted);
     });
 }
 
