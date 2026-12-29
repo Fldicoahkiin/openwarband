@@ -7,7 +7,7 @@ Report a weakness [in private](https://github.com/Fldicoahkiin/wse3/security/adv
 These count as weaknesses:
 
 - A model, picture, sound, scene, module or recording that writes outside of its own memory, or uses far more memory or time than its size justifies.
-- A plugin in Lua that reads files outside of its folder or writes any, gets at memory beyond its own arrays, changes the functions of another plugin, reaches the network, or stops the engine.
+- A plugin in Lua that reads files outside of its folder or writes any, gets at memory beyond its own arrays, changes the globals or the libraries of another plugin, reaches the network, or stops the engine. People, targets and what `plugin.provide` passes on are shared on purpose: every plugin that has one can change it.
 - Anything that gets into the [AI interface](docs/ai.md#safety) without the token, from a web page or from another computer.
 
 Plugins run inside the program, and nobody but its authors has examined what keeps them in. Until somebody has, only run plugins from people you trust.
