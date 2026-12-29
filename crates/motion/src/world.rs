@@ -413,10 +413,23 @@ impl World {
         let keeps = state.loose.is_some_and(|loose| loose.keeps_speed);
         let group = (0..GROUPS).min_by_key(|g| self.groups[*g as usize]).unwrap_or(0);
         self.groups[group as usize] += 1;
+        // Somebody whose trunk is in the ground that he stands on starts on top of it.
+        let feet = person.root.at.z;
+        let trunk = &physique.parts[0];
+        let deep = trunk.ends.map(|end| {
+            let end = now[0].point(end);
+            let floor = self.solids.under(end.with_z(feet), 0.1, (feet - end.z).max(0.0));
+            floor.map_or(0.0, |floor| floor.height - end.z)
+        });
+        let deep = deep[0].max(deep[1]);
+        if deep > 0.0 {
+            now.iter_mut().for_each(|place| place.at.z += deep + trunk.radius);
+        }
         // An arm may be in a wall. It starts on the side of the wall that the hips are on.
+        let hips = now[0].at;
         for (part, place) in physique.parts.iter().zip(&mut now).skip(1) {
             if !part.sticks_out {
-                place.at += self.solids.back(shown[0].at, part, *place);
+                place.at += self.solids.back(hips, part, *place);
             }
         }
         let mut parts = vec![];
@@ -553,6 +566,10 @@ impl World {
                 Some((body, physique, turns))
             })
             .collect();
+        let before = people.values().filter_map(|one| one.body.as_ref().filter(|b| b.goes()));
+        let before = before.flat_map(|body| &body.parts).copied();
+        let before: Vec<Vec3> =
+            before.map(|part| from(self.physics.bodies[part].translation())).collect();
         for _ in 0..count {
             for (body, physique, turns) in &wanted {
                 muscles(&mut self.physics.bodies, body, physique, turns, STEP / count as f32);
@@ -563,12 +580,36 @@ impl World {
             self.physics.step_with_events(&Gently, &());
         }
         drop(wanted);
+        self.hold_back(people, &before);
         for someone in people.values_mut() {
             if !self.read(someone) {
                 // The numbers have run over. It goes on at rest, from where it was.
                 let person = &mut someone.person;
                 person.moved(&person.before[0].world.clone(), true, None);
                 self.loosen(someone);
+            }
+        }
+    }
+
+    /// Puts parts of bodies back that have gone through something in this step. That happens to very small
+    /// ones that hang on something heavy.
+    fn hold_back(&mut self, people: &BTreeMap<PersonId, Someone>, before: &[Vec3]) {
+        let mut before = before.iter();
+        for someone in people.values() {
+            let Some(body) = someone.body.as_ref().filter(|body| body.goes()) else { continue };
+            let parts = &someone.person.figure.physique().parts;
+            for ((part, handle), start) in parts.iter().zip(&body.parts).zip(&mut before) {
+                let now = place(&self.physics.bodies[*handle]);
+                let way = now.at - *start;
+                if part.sticks_out || way.length_squared() < 1e-12 {
+                    continue;
+                }
+                let Some(normal) = self.solids.first(*start, way) else { continue };
+                let back = self.solids.back(*start, part, now);
+                let part = &mut self.physics.bodies[*handle];
+                part.set_translation(to(now.at + back), true);
+                let speed = from(part.linvel());
+                part.set_linvel(to(speed - normal * speed.dot(normal).min(0.0)), true);
             }
         }
     }

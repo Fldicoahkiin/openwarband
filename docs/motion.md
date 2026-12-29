@@ -286,6 +286,7 @@ WSE3_MODELS=... WSE3_PYTHON=... cargo test --release -p wse3-motion -- --include
 
 In one build on one machine, the same steps give the same bits.
 
+- [ ] Figures that are only a few centimetres high stay on the ground when they are thrown for metres. A figure of 3 cm with many thin limbs fell through it
 - [ ] The same bits in the 32-bit and the 64-bit build. Both pass the same tests, and their results differ in the last digits
 - [ ] The same bits on Windows, Linux and macOS
 - [ ] How long a step takes with 500 people

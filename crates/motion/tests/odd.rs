@@ -11,7 +11,9 @@ use std::{
     sync::Arc,
 };
 use support::{MAN, man_moves};
-use wse3_model::{Curve, CurveShape, Model, Readers, Turn, Vector};
+use wse3_model::{
+    Clip, Curve, CurveShape, Mesh, Model, Node, Placement, Readers, Transform, Turn, Vector,
+};
 use wse3_motion::{About, Error, Figure, Graph, Person, Rigid, Told, World, abouts};
 
 struct Random(u64);
@@ -263,6 +265,86 @@ fn a_push_goes_no_farther_with_a_movement_that_comes_back() {
 fn a_push_ends_where_it_says_with_a_movement_that_is_over_at_once() {
     let (end, most) = pushed("blink");
     assert!((end - 3.0).abs() < 0.05 && most < 3.1, "{end} m, {most} m at most");
+}
+
+#[test]
+fn whoever_is_half_in_the_ground_at_rest_does_not_fall_through_it() {
+    // A die turns about its middle, and so that is where its file has it.
+    let node = |name: &str, parent, z| Node {
+        name: name.into(),
+        parent,
+        rest: Transform { translation: Vec3::Z * z, ..Transform::IDENTITY },
+        ..Node::default()
+    };
+    let nodes = vec![node("die", None, -0.4), node("top", Some(0), 1.0)];
+    let clips = vec![Clip { name: "roll".into(), end: 1.0, ..Clip::default() }];
+    let model = Model { nodes, clips, ..Model::default() };
+    let figure = Arc::new(Figure::new(model, vec![]).unwrap());
+    let text = r#"return {
+        start = "roll",
+        states = { roll = { play = "roll" }, thrown = { bones = "physics" } },
+        go = { { from = "roll", to = "thrown", on = "struck" } },
+    }"#;
+    let graph = Arc::new(Graph::read(text, "die.lua", &figure).unwrap());
+    let mut world = World::new();
+    let ground = [Vec3::new(-20.0, -20.0, 0.0), Vec3::X * 60.0, Vec3::Y * 60.0];
+    world.add_solid(&ground).unwrap();
+    let id = world.add(Person::new(figure, graph, Vec3::ZERO, 0.0));
+    world.step();
+    world.person_mut(id).unwrap().send("struck", Told { dx: 1.0, push: 2.0, ..Told::default() });
+    (0..240).for_each(|_| world.step());
+    for (part, at) in world.parts(id) {
+        let low = part.ends.map(|end| at.point(end).z - part.radius);
+        assert!(low.iter().all(|low| *low > -0.02), "a part is at {low:?}");
+    }
+}
+
+/// A box around its node, as a mesh.
+fn a_box(node: usize, half: Vec3) -> (Mesh, Placement) {
+    let corner = |n: usize| {
+        let side = |bit: usize| if n & bit == 0 { -1.0 } else { 1.0 };
+        (half * Vec3::new(side(1), side(2), side(4))).to_array()
+    };
+    let mesh = Mesh { positions: (0..8).map(corner).collect(), ..Mesh::default() };
+    (mesh, Placement { mesh: node, node: Some(node), skin: None })
+}
+
+#[test]
+fn a_heavy_part_draws_nothing_that_it_hangs_on_through_the_ground() {
+    // A toy, whose model stands on a point.
+    let node = |name: &str, parent, z| Node {
+        name: name.into(),
+        parent,
+        rest: Transform { translation: Vec3::Z * z, ..Transform::IDENTITY },
+        ..Node::default()
+    };
+    let nodes = vec![node("point", None, 0.0), node("toy", Some(0), 0.055)];
+    let boxes = [a_box(0, Vec3::splat(0.002)), a_box(1, Vec3::new(0.03, 0.12, 0.02))];
+    let (meshes, placements) = boxes.into_iter().unzip();
+    let clips = vec![Clip { name: "still".into(), end: 1.0, ..Clip::default() }];
+    let model = Model { nodes, meshes, placements, clips, ..Model::default() };
+    let figure = Arc::new(Figure::new(model, vec![]).unwrap());
+    let text = r#"return {
+        start = "still",
+        states = { still = { play = "still" }, thrown = { bones = "physics" } },
+        go = { { from = "still", to = "thrown", on = "struck" } },
+    }"#;
+    let graph = Arc::new(Graph::read(text, "toy.lua", &figure).unwrap());
+    let mut lowest = 0.0f32;
+    for turn in 0..60 {
+        let mut world = World::new();
+        let ground = [Vec3::new(-20.0, -20.0, 0.0), Vec3::X * 60.0, Vec3::Y * 60.0];
+        world.add_solid(&ground).unwrap();
+        let id = world.add(Person::new(figure.clone(), graph.clone(), Vec3::ZERO, turn as f32));
+        let told = Told { dx: 0.3, dy: 1.0, push: 6.0, height: 1.0, ..Told::default() };
+        world.person_mut(id).unwrap().send("struck", told);
+        (0..240).for_each(|_| world.step());
+        for (part, at) in world.parts(id) {
+            let low = part.ends.map(|end| at.point(end).z - part.radius);
+            lowest = lowest.min(low[0]).min(low[1]);
+        }
+    }
+    assert!(lowest > -0.004, "a part is {lowest} m deep");
 }
 
 #[test]
