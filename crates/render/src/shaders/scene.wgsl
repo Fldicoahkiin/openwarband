@@ -1,4 +1,7 @@
 // Surfaces under light. Everything is computed in linear space; colours are HDR radiance.
+//
+// Lines that begin with a slash, a slash and an at sign are for surfaces that have a function of an
+// author. They are taken into a second version of this shader, see surface.rs.
 
 struct Frame {
     // World to clip space, moved by a part of a pixel for temporal antialiasing.
@@ -70,6 +73,9 @@ struct Varying {
     // 0 for what follows joints, 1 for the rest
     @location(7) @interpolate(flat) still: f32,
     @location(8) @interpolate(flat) light: u32,
+    //@ @location(9) rest: vec3f,
+    //@ @location(10) rest_normal: vec3f,
+    //@ @location(11) @interpolate(flat) values: u32,
 }
 
 // What the scene pass leaves for later ones.
@@ -80,13 +86,7 @@ struct Layers {
     @location(3) motion: vec2f,
 }
 
-fn linear(c: vec3f) -> vec3f {
-    let low = c / 12.92;
-    let high = pow(abs(c + 0.055) / 1.055, vec3f(2.4));
-    return select(high, low, c <= vec3f(0.04045));
-}
-
-@vertex fn vertex(v: Vertex) -> Varying {
+@vertex fn vertex(v: Corner) -> Varying {
     let instance = instances[v.instance];
     let skinned = instance.first_joint != RIGID;
     let at = v.joint + instance.first_joint;
@@ -99,7 +99,14 @@ fn linear(c: vec3f) -> vec3f {
         normal = direction(skin, normal);
         tangent = direction(skin, tangent);
     }
-    let world = point(instance.place, position);
+    var world = point(instance.place, position);
+    //@ let first = value_places[v.instance];
+    //@ let corner = vec4f(linear(v.color.rgb), v.color.a) * instance.color;
+    //@ let rest_normal = normalize(v.normal);
+    //@ let faces = normalize(upright(instance.place, normal));
+    //@ let uv = v.uv + instance.uv_offset;
+    //@ load_now(first);
+    //@ world += moved(Vertex(v.position, rest_normal, world, faces, uv, corner));
     var now = vec3f(0.0);
     var before = vec3f(0.0);
     if frame.switches.w != 0.0 {
@@ -117,6 +124,9 @@ fn linear(c: vec3f) -> vec3f {
             );
         }
         old = point(places_before[v.instance], old);
+        //@ // It turns so little in a frame that the way it faces now will do.
+        //@ load_before(first);
+        //@ old += moved(Vertex(v.position, rest_normal, old, faces, uv, corner));
         now = (frame.steady * vec4f(world, 1.0)).xyw;
         before = (frame.steady_before * vec4f(old, 1.0)).xyw;
     }
@@ -131,6 +141,9 @@ fn linear(c: vec3f) -> vec3f {
         before,
         select(1.0, 0.0, skinned),
         instance.light,
+        //@ v.position,
+        //@ rest_normal,
+        //@ first,
     );
 }
 
@@ -221,6 +234,19 @@ fn surface_normal(v: Varying, texel: vec3f) -> vec3f {
     let bitangent = cross(normal, tangent) * v.tangent.w;
     return normalize(tangent * sample.x + bitangent * sample.y + normal * sample.z);
 }
+
+//@ // Which way a surface faces that has been moved by a height, from how the height changes over the
+//@ // picture. Mikkelsen, "Bump Mapping Unparametrized Surfaces on the GPU", 2010.
+//@ fn swollen(world: vec3f, normal: vec3f, height: f32) -> vec3f {
+//@     let across = dpdx(world);
+//@     let down = dpdy(world);
+//@     let right = cross(down, normal);
+//@     let up = cross(normal, across);
+//@     let size = dot(across, right);
+//@     let slope = sign(size) * (dpdx(height) * right + dpdy(height) * up);
+//@     let tilted = abs(size) * normal - slope;
+//@     return select(normal, normalize(tilted), dot(tilted, tilted) > 1e-30);
+//@ }
 
 const TAPS: u32 = 24u;
 
@@ -370,16 +396,10 @@ fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
     let from_textures = texels(v.uv);
     let texel = from_textures.color;
     let shine = textureSample(specular_map, surface_sampler, v.uv);
-    let normal = surface_normal(v, from_textures.normal);
+    var normal = surface_normal(v, from_textures.normal);
     let plane = normalize(cross(dpdx(v.world), dpdy(v.world)));
     let flat = select(plane, -plane, dot(plane, v.normal) < 0.0);
-    let color = texel * v.color;
-    if color.a < max(material.options.x, low) || color.a >= high {
-        discard;
-    }
-    if material.options.z == 0.0 {
-        return Lit(color.rgb, vec3f(0.0), color.a);
-    }
+    var color = texel * v.color;
     let eye = normalize(frame.eye.xyz - v.world);
     var wanted = material.reflectance.rgb * shine.rgb;
     if material.metal.a != 0.0 {
@@ -388,8 +408,34 @@ fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
     }
     let most = max(wanted.r, max(wanted.g, wanted.b));
     // Scaled as a whole, so that the colour stays.
-    let reflectance = wanted * min(material.limits.x / max(most, 1e-6), 1.0);
-    let roughness = max(material.reflectance.a, 0.045);
+    var reflectance = wanted * min(material.limits.x / max(most, 1e-6), 1.0);
+    var roughness = max(material.reflectance.a, 0.045);
+    //@ load_now(v.values);
+    //@ let smooth_normal = normalize(v.normal);
+    //@ let rest_normal = normalize(v.rest_normal);
+    //@ if DISPLACES {
+    //@     let here = Vertex(v.rest, rest_normal, v.world, smooth_normal, v.uv, v.color);
+    //@     normal = swollen(v.world, normal, dot(moved(here), smooth_normal));
+    //@ }
+    //@ let from_model = Surface(color.rgb, color.a, normal, roughness, reflectance, vec3f(0.0));
+    //@ let made = author_surface(Point(
+    //@     v.rest, rest_normal, v.world, smooth_normal, v.uv, v.color, eye, from_model,
+    //@ ));
+    //@ // What is no number becomes black, and nothing is brighter than a target can hold.
+    //@ color = vec4f(clamp(made.color, vec3f(0.0), vec3f(1e4)), clamp(made.alpha, 0.0, 1.0));
+    //@ let length_of_normal = dot(made.normal, made.normal);
+    //@ let usable = length_of_normal > 1e-12 && length_of_normal < 1e12;
+    //@ normal = select(normal, made.normal * inverseSqrt(max(length_of_normal, 1e-12)), usable);
+    //@ roughness = clamp(made.roughness, 0.045, 1.0);
+    //@ reflectance = clamp(made.reflectance, vec3f(0.0), vec3f(1.0));
+    //@ let emission = clamp(made.emission, vec3f(0.0), vec3f(1e4));
+    if color.a < max(material.options.x, low) || color.a >= high {
+        discard;
+    }
+    if material.options.z == 0.0 {
+        //@ color = vec4f(color.rgb + emission, color.a);
+        return Lit(color.rgb, vec3f(0.0), color.a);
+    }
     // What adds its colour is no surface that mirrors, so black adds nothing.
     let shiny = frame.switches.y != 0.0 && material.options.w == 0.0;
     var direct = vec3f(0.0);
@@ -441,6 +487,7 @@ fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
         direct *= bright;
         ambient *= bright;
     }
+    //@ direct += emission;
     return Lit(direct, ambient, color.a);
 }
 

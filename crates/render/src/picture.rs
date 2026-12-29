@@ -33,11 +33,22 @@ impl Groups {
         pipeline: Pipeline,
         resources: &[Resource],
     ) -> Result<Bindings> {
+        self.of(device, pipeline, 0, resources)
+    }
+
+    /// Any group of a pipeline with these resources, which differ from group to group.
+    pub fn of(
+        &mut self,
+        device: &mut dyn Device,
+        pipeline: Pipeline,
+        group: usize,
+        resources: &[Resource],
+    ) -> Result<Bindings> {
         let known = self.0.iter().find(|(p, r, _)| *p == pipeline && r == resources);
         if let Some((_, _, bindings)) = known {
             return Ok(*bindings);
         }
-        let bindings = device.create_bindings(pipeline, 0, resources)?;
+        let bindings = device.create_bindings(pipeline, group, resources)?;
         self.0.push((pipeline, resources.to_vec(), bindings));
         Ok(bindings)
     }
@@ -129,7 +140,7 @@ impl Steps {
 pub(crate) fn whole_screen(pipeline: Pipeline, bindings: Option<Bindings>) -> DrawCall {
     DrawCall {
         pipeline,
-        bindings: [bindings, None],
+        bindings: [bindings, None, None],
         streams: [None; 2],
         indices: None,
         count: 3,
@@ -246,7 +257,7 @@ pub(crate) enum Image {
 impl Image {
     const COUNT: usize = 10;
 
-    pub fn format(self) -> Format {
+    pub const fn format(self) -> Format {
         match self {
             Self::Depth => Format::Depth32Float,
             Self::Normal => Format::Rgb10a2,

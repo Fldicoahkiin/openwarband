@@ -227,7 +227,7 @@ impl Strokes {
             let bindings = groups.get(device, pipeline, &resources)?;
             calls.push(DrawCall {
                 pipeline,
-                bindings: [Some(bindings), None],
+                bindings: [Some(bindings), None, None],
                 streams: [Some(buffer), None],
                 indices: None,
                 count: if call.pipeline == 2 { VOLUME } else { 3 },

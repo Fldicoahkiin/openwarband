@@ -1,10 +1,10 @@
 //! Resources by handle, and the steps from a `Frame` to an image.
 
 use crate::{
-    Adapter, Affine, Alpha, Cascade, Cover, DeviceOptions, Draw, EVERY_LIGHT, Effects, Error,
-    Frame, Indices, Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId, Metal,
-    PixelFormat, Previous, Result, Shadows, TargetDesc, TargetFormat, TargetId, TextureId,
-    TextureSource, TextureUse, TransparentOrder, Vertex,
+    Adapter, Affine, Alpha, BodyValues, Cascade, Cover, DeviceOptions, Draw, EVERY_LIGHT, Effects,
+    Error, Frame, Indices, Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId, Metal,
+    PixelFormat, Previous, Result, Shadows, SurfaceCode, SurfaceId, TargetDesc, TargetFormat,
+    TargetId, TextureId, TextureSource, TextureUse, TransparentOrder, Vertex,
     bounds::{Bounds, MeshBounds, Planes},
     cascades,
     cull::{self, Culled, Culling, Round, Tiles},
@@ -44,6 +44,8 @@ const SKY_SIZE: [u32; 2] = [256, 128];
 const MESH: &str = include_str!("shaders/mesh.wgsl");
 /// Source of the scene pass, in parts.
 pub(crate) const SCENE: [&str; 2] = [MESH, include_str!("shaders/scene.wgsl")];
+/// The same of the passes for shadow maps.
+pub(crate) const SHADOW: [&str; 2] = [MESH, include_str!("shaders/shadow.wgsl")];
 
 /// `Vertex` with weights in 16 bits.
 /// Joints that a vertex can name with 16 bits.
@@ -156,25 +158,52 @@ struct TextureEntry {
 struct MaterialEntry {
     alpha: Alpha,
     two_sided: bool,
-    writes_depth: bool,
-    /// Nothing of it is less than half covered.
-    solid: bool,
     casts_shadow: bool,
     constants: Buffer,
     bindings: Bindings,
     textures: [Option<TextureId>; 10],
+    pipelines: MaterialPipelines,
+    surface: Option<SurfaceId>,
+    /// Metres that its corners may move.
+    reach: f32,
+}
+
+/// What draws the surfaces of a material.
+#[derive(Clone, Copy)]
+struct MaterialPipelines {
+    /// Colour alone, and with layers.
+    main: [Pipeline; 2],
+    /// Goes over the same surfaces again, for edges that hide nothing.
+    edges: Option<Pipeline>,
+    /// Depth for a light.
+    shadow: Pipeline,
+}
+
+/// What a pipeline does with the surfaces that it draws. The rest is the same for all.
+#[derive(Clone, Copy, PartialEq)]
+struct Way {
+    fragment: Option<&'static str>,
+    layered: bool,
+    depth: Depth,
+    blend: Blend,
+    two_sided: bool,
+}
+
+/// A function that an author wrote, with the pipelines of the materials that have it.
+struct SurfaceEntry {
+    code: SurfaceCode,
+    pipelines: Vec<(Way, Pipeline)>,
+    /// Values of bodies that say nothing.
+    start: Vec<[f32; 4]>,
+    materials: u32,
+    /// Destroyed by the caller, and waiting for its last material.
+    released: bool,
 }
 
 /// Pipelines that draw meshes and the sky.
 struct ScenePipelines {
-    /// Opaque surfaces: colour alone or with layers, by culling.
-    opaque: [[Pipeline; 2]; 2],
-    /// Blend, add and multiply, without and with depth, by culling.
-    transparent: [[[Pipeline; 2]; 2]; 3],
-    /// What is less than half covered, of surfaces that blend and write depth.
-    thin: [Pipeline; 2],
-    /// Depth for a light, of opaque and of masked surfaces.
-    shadow: [Pipeline; 2],
+    /// Those of materials without a function of an author.
+    ways: Vec<(Way, Pipeline)>,
     backdrop: [Pipeline; 2],
     sky_shrink: Pipeline,
     sky_blur: Pipeline,
@@ -189,6 +218,9 @@ struct FrameBuffers {
     lights: Buffer,
     places_before: Buffer,
     joints_before: Buffer,
+    /// Where the values of each instance begin, and the values.
+    value_places: Buffer,
+    values: Buffer,
     /// World to clip space of each cascade.
     cascades: [Buffer; CASCADES],
     /// The instances that each pass draws, one list after another. It is the per-instance stream
@@ -204,6 +236,7 @@ struct Capacity {
     joints: usize,
     lights: usize,
     order: usize,
+    values: usize,
 }
 
 /// The light of a sky map, blurred for each roughness.
@@ -256,6 +289,7 @@ pub struct Renderer {
     meshes: Slots<Mesh>,
     textures: Slots<TextureEntry>,
     materials: Slots<MaterialEntry>,
+    surfaces: Slots<SurfaceEntry>,
     targets: Slots<Target>,
     white: Texture,
     /// Stand in for shadow maps and sky light in frames without them.
@@ -272,6 +306,8 @@ pub struct Renderer {
     sorted: Vec<(SortKey, u32)>,
     instances: Vec<Instance>,
     places_before: Vec<Affine>,
+    value_places: Vec<u32>,
+    values: Vec<[f32; 4]>,
     placed: Vec<Placed>,
     order: Vec<u32>,
     steps: Steps,
@@ -336,62 +372,68 @@ fn pack_all(vertices: &[Vertex]) -> Result<(Vec<PackedVertex>, u32)> {
     Ok((packed, joints))
 }
 
+const LAYERS: [Format; 4] =
+    [Format::Rgba16Float, Format::Rgba16Float, Image::Normal.format(), Image::Motion.format()];
+
+impl Way {
+    /// Every way that a material without a function of an author can ask for.
+    fn all() -> impl Iterator<Item = Self> {
+        let kinds = [
+            (Some("plain"), false, Depth::Write, Blend::Replace),
+            (Some("layered"), true, Depth::Write, Blend::Replace),
+            (Some("plain"), false, Depth::Test, Blend::Over),
+            (Some("thick"), false, Depth::Write, Blend::Over),
+            (Some("thin"), false, Depth::Test, Blend::Over),
+            (Some("mixed"), false, Depth::Test, Blend::Add),
+            (Some("mixed"), false, Depth::Write, Blend::Add),
+            (Some("mixed"), false, Depth::Test, Blend::Multiply),
+            (Some("mixed"), false, Depth::Write, Blend::Multiply),
+        ];
+        let kinds = kinds.into_iter().flat_map(|(fragment, layered, depth, blend)| {
+            [false, true].map(|two_sided| Self { fragment, layered, depth, blend, two_sided })
+        });
+        kinds.chain([Self::shadow(false), Self::shadow(true)])
+    }
+
+    /// Clothes are open surfaces. Seen from inside they still keep light out.
+    fn shadow(masked: bool) -> Self {
+        let fragment = masked.then_some("masked");
+        let (depth, blend) = (Depth::Write, Blend::Replace);
+        Self { fragment, layered: false, depth, blend, two_sided: true }
+    }
+
+    fn is_shadow(&self) -> bool {
+        matches!(self.fragment, None | Some("masked"))
+    }
+
+    fn pipeline(&self, device: &mut dyn Device, shaders: [&Shader; 2]) -> Result<Pipeline> {
+        let colors: &[Format] = match self {
+            _ if self.is_shadow() => &[],
+            Self { layered: true, .. } => &LAYERS,
+            _ => &LAYERS[..1],
+        };
+        device.create_pipeline(&PipelineDesc {
+            shader: shaders[usize::from(self.is_shadow())],
+            vertex: "vertex",
+            fragment: self.fragment,
+            streams: &STREAMS,
+            colors,
+            depth: self.depth,
+            blend: self.blend,
+            two_sided: self.two_sided,
+        })
+    }
+}
+
 impl ScenePipelines {
     fn new(device: &mut dyn Device) -> Result<Self> {
         let scene = Shader::parse("scene", &SCENE)?;
-        let shadow = Shader::parse("shadow", &[MESH, include_str!("shaders/shadow.wgsl")])?;
+        let shadow = Shader::parse("shadow", &SHADOW)?;
         let sky = [include_str!("shaders/screen.wgsl"), include_str!("shaders/sky.wgsl")];
         let sky = Shader::parse("sky", &sky)?;
         let hdr = Format::Rgba16Float;
-        let layers = [hdr, hdr, Image::Normal.format(), Image::Motion.format()];
-        let mut mesh = |fragment, colors: &[Format], depth, blend, two_sided| {
-            device.create_pipeline(&PipelineDesc {
-                shader: &scene,
-                vertex: "vertex",
-                fragment: Some(fragment),
-                streams: &STREAMS,
-                colors,
-                depth,
-                blend,
-                two_sided,
-            })
-        };
-        let mut culled = |fragment, colors: &[Format], depth, blend| {
-            Ok::<_, Error>([
-                mesh(fragment, colors, depth, blend, false)?,
-                mesh(fragment, colors, depth, blend, true)?,
-            ])
-        };
-        let opaque = [
-            culled("plain", &[hdr], Depth::Write, Blend::Replace)?,
-            culled("layered", &layers, Depth::Write, Blend::Replace)?,
-        ];
-        let blended = [
-            culled("plain", &[hdr], Depth::Test, Blend::Over)?,
-            culled("thick", &[hdr], Depth::Write, Blend::Over)?,
-        ];
-        let thin = culled("thin", &[hdr], Depth::Test, Blend::Over)?;
-        let mut over = |fragment, blend| {
-            Ok::<_, Error>([
-                culled(fragment, &[hdr], Depth::Test, blend)?,
-                culled(fragment, &[hdr], Depth::Write, blend)?,
-            ])
-        };
-        let transparent = [blended, over("mixed", Blend::Add)?, over("mixed", Blend::Multiply)?];
-        let mut caster = |fragment| {
-            device.create_pipeline(&PipelineDesc {
-                shader: &shadow,
-                vertex: "vertex",
-                fragment,
-                streams: &STREAMS,
-                colors: &[],
-                depth: Depth::Write,
-                blend: Blend::Replace,
-                // Clothes are open surfaces. Seen from inside they still keep light out.
-                two_sided: true,
-            })
-        };
-        let shadow = [caster(None)?, caster(Some("masked"))?];
+        let ways = Way::all().map(|way| Ok((way, way.pipeline(device, [&scene, &shadow])?)));
+        let ways = ways.collect::<Result<_>>()?;
         let mut backdrop = |fragment, colors: &[Format]| {
             device.create_pipeline(&PipelineDesc {
                 shader: &scene,
@@ -405,12 +447,9 @@ impl ScenePipelines {
             })
         };
         let backdrop =
-            [backdrop("backdrop_plain", &[hdr])?, backdrop("backdrop_layered", &layers)?];
+            [backdrop("backdrop_plain", &[hdr])?, backdrop("backdrop_layered", &LAYERS)?];
         Ok(Self {
-            opaque,
-            transparent,
-            thin,
-            shadow,
+            ways,
             backdrop,
             sky_shrink: screen_pipeline(device, &sky, "shrink", hdr)?,
             sky_blur: screen_pipeline(device, &sky, "blur", hdr)?,
@@ -420,25 +459,43 @@ impl ScenePipelines {
 
     /// Any pipeline of the scene shader, for its groups of bindings.
     fn any(&self) -> Pipeline {
-        self.opaque[0][0]
+        self.ways[0].1
     }
 
-    fn for_material(&self, material: &MaterialEntry, layered: bool) -> Pipeline {
-        let culling = usize::from(material.two_sided);
-        let depth = usize::from(material.writes_depth);
-        match material.alpha {
-            Alpha::Opaque | Alpha::Mask(_) => self.opaque[usize::from(layered)][culling],
-            Alpha::Blend => self.transparent[0][depth][culling],
-            Alpha::Add => self.transparent[1][depth][culling],
-            Alpha::Multiply => self.transparent[2][depth][culling],
-        }
+    /// Any pipeline of the shader for shadow maps. They come last.
+    fn any_shadow(&self) -> Pipeline {
+        self.ways[self.ways.len() - 1].1
     }
+}
 
-    /// The second of two pipelines, for a surface whose edges hide nothing.
-    fn for_edges(&self, material: &MaterialEntry) -> Option<Pipeline> {
-        let split = material.alpha == Alpha::Blend && material.writes_depth && !material.solid;
-        split.then(|| self.thin[usize::from(material.two_sided)])
-    }
+/// The pipelines of a material, where `find` has or makes one.
+fn pipelines_for(
+    material: &Material,
+    solid: bool,
+    holes: bool,
+    mut find: impl FnMut(Way) -> Result<Pipeline>,
+) -> Result<MaterialPipelines> {
+    let two_sided = material.two_sided;
+    let (writes, both) = (material.writes_depth, material.alpha == Alpha::Blend);
+    let depth = if writes { Depth::Write } else { Depth::Test };
+    let mut way = |fragment, layered, depth, blend| {
+        find(Way { fragment: Some(fragment), layered, depth, blend, two_sided })
+    };
+    let one = |pipeline| [pipeline; 2];
+    let main = match material.alpha {
+        Alpha::Opaque | Alpha::Mask(_) => [
+            way("plain", false, Depth::Write, Blend::Replace)?,
+            way("layered", true, Depth::Write, Blend::Replace)?,
+        ],
+        Alpha::Blend if writes => one(way("thick", false, depth, Blend::Over)?),
+        Alpha::Blend => one(way("plain", false, depth, Blend::Over)?),
+        Alpha::Add => one(way("mixed", false, depth, Blend::Add)?),
+        Alpha::Multiply => one(way("mixed", false, depth, Blend::Multiply)?),
+    };
+    let split = both && writes && !solid;
+    let edges = split.then(|| way("thin", false, Depth::Test, Blend::Over)).transpose()?;
+    let shadow = find(Way::shadow(holes || material.alpha != Alpha::Opaque))?;
+    Ok(MaterialPipelines { main, edges, shadow })
 }
 
 impl FrameBuffers {
@@ -456,6 +513,8 @@ impl FrameBuffers {
             lights: make(BufferKind::Storage, capacity.lights, size_of::<LightConstants>())?,
             places_before: make(BufferKind::Storage, capacity.instances, affine)?,
             joints_before: make(BufferKind::Storage, capacity.joints, affine)?,
+            value_places: make(BufferKind::Storage, capacity.instances, size_of::<u32>())?,
+            values: make(BufferKind::Storage, capacity.values, size_of::<[f32; 4]>())?,
             cascades,
             order: make(BufferKind::Vertex, capacity.order, size_of::<u32>())?,
             capacity,
@@ -470,6 +529,8 @@ impl FrameBuffers {
             self.lights,
             self.places_before,
             self.joints_before,
+            self.value_places,
+            self.values,
             self.order,
         ];
         for buffer in single.into_iter().chain(self.cascades) {
@@ -487,6 +548,7 @@ impl Capacity {
             joints: grow(self.joints, needed.joints),
             lights: grow(self.lights, needed.lights),
             order: grow(self.order, needed.order),
+            values: grow(self.values, needed.values),
         }
     }
 }
@@ -513,7 +575,8 @@ impl Renderer {
         let blank = |format| TextureDesc { layers: Some(1), ..TextureDesc::target([1, 1], format) };
         let blank_shadow = device.create_texture(&blank(Format::Depth32Float))?;
         let blank_sky = device.create_texture(&blank(Format::Rgba16Float))?;
-        let capacity = Capacity { instances: 256, joints: 1024, lights: 16, order: 1024 };
+        let capacity =
+            Capacity { instances: 256, joints: 1024, lights: 16, order: 1024, values: 16 };
         let buffers = FrameBuffers::new(device.as_mut(), capacity)?;
         Ok(Self {
             device,
@@ -522,6 +585,7 @@ impl Renderer {
             meshes: Slots::default(),
             textures: Slots::default(),
             materials: Slots::default(),
+            surfaces: Slots::default(),
             targets: Slots::default(),
             white,
             blank_shadow,
@@ -536,6 +600,8 @@ impl Renderer {
             sorted: vec![],
             instances: vec![],
             places_before: vec![],
+            value_places: vec![],
+            values: vec![],
             placed: vec![],
             order: vec![],
             steps: Steps::default(),
@@ -711,6 +777,39 @@ impl Renderer {
         usable(&self.textures, id)
     }
 
+    /// Makes a surface function ready for materials.
+    pub fn create_surface(&mut self, code: SurfaceCode) -> SurfaceId {
+        let start = code.file.start();
+        let pipelines = vec![];
+        SurfaceId(self.surfaces.insert(SurfaceEntry {
+            code,
+            pipelines,
+            start,
+            materials: 0,
+            released: false,
+        }))
+    }
+
+    /// Materials that have it keep it until they are destroyed too.
+    pub fn destroy_surface(&mut self, id: SurfaceId) -> Result<()> {
+        let entry = self.surfaces.get_mut(id.0).filter(|entry| !entry.released);
+        entry.ok_or_else(|| missing("surface", id.0))?.released = true;
+        self.collect_surface(id);
+        Ok(())
+    }
+
+    fn collect_surface(&mut self, id: SurfaceId) {
+        let done = |entry: &SurfaceEntry| entry.released && entry.materials == 0;
+        if self.surfaces.get(id.0).is_some_and(done)
+            && let Some(entry) = self.surfaces.remove(id.0)
+        {
+            self.groups.clear(self.device.as_mut());
+            for (_, pipeline) in entry.pipelines {
+                self.device.destroy_pipeline(pipeline);
+            }
+        }
+    }
+
     pub fn create_material(&mut self, material: &Material) -> Result<MaterialId> {
         let surface = |i: usize| material.cover.and_then(|cover| cover.surfaces[i]);
         let surfaces = [surface(0), surface(1), surface(2)];
@@ -741,6 +840,17 @@ impl Renderer {
             Alpha::Blend => material.margin.max(1.0 / 512.0),
             _ => 0.0,
         };
+        let file = material.surface.map(|id| {
+            let entry = self.surfaces.get(id.0).filter(|entry| !entry.released);
+            Ok::<_, Error>(entry.ok_or_else(|| missing("surface", id.0))?.code.file.clone())
+        });
+        let file = file.transpose()?;
+        if file.is_some() && material.alpha == Alpha::Multiply {
+            return Err(Error::Invalid("a surface that multiplies has no function".into()));
+        }
+        let holes = file.as_ref().is_some_and(|file| file.holes);
+        // An author who decides on what is covered can make holes in anything.
+        let cutoff = if holes { cutoff.max(1.0 / 512.0) } else { cutoff };
         let blends = material.alpha == Alpha::Blend;
         let limit = material.reflectance_limit.clamp(0.0, 1.0);
         let metal = material.metal.unwrap_or(Metal { color: [0.0; 3], share: 0.0 });
@@ -778,6 +888,24 @@ impl Renderer {
             metal: four(metal.color, metal.share.clamp(0.0, 1.0)),
             corners: [material.ambient_power, by_angle[0], by_angle[1], 0.0],
         };
+        let solid = cutoff >= 0.5;
+        let pipelines = match material.surface.and_then(|id| self.surfaces.get_mut(id.0)) {
+            Some(SurfaceEntry { code, pipelines: known, .. }) => {
+                let device = self.device.as_mut();
+                pipelines_for(material, solid, holes, |way| {
+                    if let Some((_, pipeline)) = known.iter().find(|(known, _)| *known == way) {
+                        return Ok(*pipeline);
+                    }
+                    let pipeline = way.pipeline(device, [&code.scene, &code.shadow])?;
+                    known.push((way, pipeline));
+                    Ok(pipeline)
+                })?
+            }
+            None => pipelines_for(material, solid, holes, |way| {
+                let found = self.scene.ways.iter().find(|(known, _)| *known == way);
+                Ok(found.ok_or_else(|| Error::Invalid(format!("{material:?}")))?.1)
+            })?,
+        };
         let bytes = bytemuck::bytes_of(&constants);
         let constants =
             self.device.create_buffer(BufferKind::Uniform, bytes.len() as u64, bytes, false)?;
@@ -805,16 +933,20 @@ impl Renderer {
                 entry.materials += 1;
             }
         }
+        if let Some(entry) = material.surface.and_then(|id| self.surfaces.get_mut(id.0)) {
+            entry.materials += 1;
+        }
         Ok(MaterialId(self.materials.insert(MaterialEntry {
             alpha: material.alpha,
             two_sided: material.two_sided,
-            writes_depth: material.writes_depth,
-            solid: cutoff >= 0.5,
             casts_shadow: material.casts_shadow
                 && (!material.alpha.transparent() || blends && material.writes_depth),
             constants,
             bindings,
             textures,
+            pipelines,
+            surface: material.surface,
+            reach: file.filter(|file| file.displaces).map_or(0.0, |file| file.reach),
         })))
     }
 
@@ -827,6 +959,12 @@ impl Renderer {
                 texture.materials -= 1;
             }
             self.collect_texture(id);
+        }
+        if let Some(id) = entry.surface {
+            if let Some(surface) = self.surfaces.get_mut(id.0) {
+                surface.materials -= 1;
+            }
+            self.collect_surface(id);
         }
         Ok(())
     }
@@ -952,6 +1090,7 @@ impl Renderer {
             joints: frame.joints.len(),
             lights: frame.lights.len(),
             order: self.placed.len() * (1 + cascades.len()),
+            values: self.values.len(),
         };
         let capacity = self.buffers.capacity.grown(needed);
         if capacity != self.buffers.capacity {
@@ -1064,6 +1203,8 @@ impl Renderer {
             .collect();
         self.instances.clear();
         self.places_before.clear();
+        self.value_places.clear();
+        self.values.clear();
         self.placed.clear();
         self.culling.clear();
         let mut last = None;
@@ -1077,7 +1218,8 @@ impl Renderer {
             };
             let first = draw.joints.first as usize;
             let joints = &frame.joints[first..first + draw.joints.count as usize];
-            let bounds: Bounds = mesh.bounds.at(&draw.transform, joints);
+            let mut bounds: Bounds = mesh.bounds.at(&draw.transform, joints);
+            bounds.extent += material.reach;
             let mut seen = u8::from(camera.see(&bounds));
             if material.casts_shadow {
                 for (cascade, light) in lights.iter().enumerate() {
@@ -1103,6 +1245,34 @@ impl Renderer {
             });
             if let Some(previous) = previous {
                 self.places_before.push(previous.transforms[index as usize]);
+            }
+            let surface = material.surface.and_then(|id| self.surfaces.get(id.0));
+            let place = self.values.len() as u32;
+            self.value_places.push(if surface.is_some() { place } else { 0 });
+            if let Some(SurfaceEntry { start, .. }) = surface {
+                let found = frame.values.binary_search_by_key(&index, |values| values.draw);
+                let own = found.ok().map(|found| frame.values[found]);
+                let still = BodyValues {
+                    draw: index,
+                    seed: 0.0,
+                    time: [frame.time; 2],
+                    now: start,
+                    before: start,
+                };
+                let BodyValues { seed, time: [now, then], now: values, before, .. } =
+                    own.unwrap_or(still);
+                if [values.len(), before.len()] != [start.len(); 2] {
+                    return Err(Error::Invalid(format!(
+                        "draw {index}: {} and {} groups of values for a surface with {}",
+                        values.len(),
+                        before.len(),
+                        start.len()
+                    )));
+                }
+                let stood = previous.map_or(&draw.transform, |p| &p.transforms[index as usize]);
+                let place = |transform: &Affine| transform.translation().extend(0.0).into();
+                self.values.extend([[seed, now, then, 0.0], place(&draw.transform), place(stood)]);
+                self.values.extend(values.iter().chain(before));
             }
         }
         self.order.clear();
@@ -1174,12 +1344,8 @@ impl Renderer {
     /// that goes over them again.
     fn add_calls(
         &mut self,
-        group: Bindings,
-        choose: impl Fn(
-            &ScenePipelines,
-            &Placed,
-            &MaterialEntry,
-        ) -> Option<(Pipeline, Option<Pipeline>)>,
+        groups: [Option<Bindings>; 2],
+        choose: impl Fn(&Placed, &MaterialEntry) -> Option<(Pipeline, Option<Pipeline>)>,
     ) -> Range<usize> {
         let first = self.steps.calls.len();
         let mut last = None;
@@ -1192,7 +1358,7 @@ impl Renderer {
             else {
                 continue;
             };
-            let Some((pipeline, again)) = choose(&self.scene, placed, material) else { continue };
+            let Some((pipeline, again)) = choose(placed, material) else { continue };
             let at = self.order.len() as u32;
             self.order.push(instance);
             if last == Some((placed.mesh, placed.material)) {
@@ -1203,7 +1369,7 @@ impl Renderer {
             latest = self.steps.calls.len();
             let call = DrawCall {
                 pipeline,
-                bindings: [Some(group), Some(material.bindings)],
+                bindings: bindings_of(groups, material),
                 streams: [Some(mesh.vertices), Some(self.buffers.order)],
                 indices: Some((mesh.indices, mesh.wide)),
                 count: mesh.index_count,
@@ -1241,12 +1407,12 @@ impl Renderer {
             self.device.write_buffer(constants, bytemuck::bytes_of(&cascade.view_projection))?;
             let resources = [constants, self.buffers.instances, self.buffers.joints];
             let resources = resources.map(Resource::Buffer);
-            let pipeline = self.scene.shadow[0];
+            let pipeline = self.scene.any_shadow();
             let group = self.groups.get(self.device.as_mut(), pipeline, &resources)?;
-            let draws = self.add_calls(group, |pipelines, placed, material| {
-                let masked = material.alpha != Alpha::Opaque;
+            let groups = [Some(group), self.values_group(true)?];
+            let draws = self.add_calls(groups, |placed, material| {
                 let seen = placed.seen >> (layer + 1) & 1 != 0;
-                seen.then_some((pipelines.shadow[usize::from(masked)], None))
+                seen.then_some((material.pipelines.shadow, None))
             });
             self.steps.steps.push(Step::Draw {
                 name,
@@ -1306,8 +1472,22 @@ impl Renderer {
         Ok([sky.light, source])
     }
 
+    /// The buffers with the values of bodies, for whatever has a function of an author.
+    fn values_group(&mut self, shadow: bool) -> Result<Option<Bindings>> {
+        let mut ways = self.surfaces.iter().flat_map(|entry| &entry.pipelines);
+        let one = ways.find(|(way, _)| way.is_shadow() == shadow).map(|(_, pipeline)| *pipeline);
+        let Some(pipeline) = one else { return Ok(None) };
+        let resources = [self.buffers.value_places, self.buffers.values].map(Resource::Buffer);
+        self.groups.of(self.device.as_mut(), pipeline, 2, &resources).map(Some)
+    }
+
     /// Adds calls whose numbers a round of culling writes, one for each batch.
-    fn add_culled_calls(&mut self, group: Bindings, layered: bool, round: Round) -> Range<usize> {
+    fn add_culled_calls(
+        &mut self,
+        groups: [Option<Bindings>; 2],
+        layered: bool,
+        round: Round,
+    ) -> Range<usize> {
         let first = self.steps.calls.len();
         let Some((order, numbers, mut place)) = self.culling.draws(round) else { return 0..0 };
         for batch in &self.culling.batches {
@@ -1317,8 +1497,8 @@ impl Renderer {
                 (self.meshes.get(placed.mesh.0), self.materials.get(placed.material.0))
             {
                 self.steps.calls.push(DrawCall {
-                    pipeline: self.scene.for_material(material, layered),
-                    bindings: [Some(group), Some(material.bindings)],
+                    pipeline: material.pipelines.main[usize::from(layered)],
+                    bindings: bindings_of(groups, material),
                     streams: [Some(mesh.vertices), Some(order)],
                     indices: Some((mesh.indices, mesh.wide)),
                     count: batch.indices,
@@ -1358,14 +1538,15 @@ impl Renderer {
             Resource::Sampler(Sampler::Panorama),
         ];
         let group = self.groups.get(self.device.as_mut(), self.scene.any(), &resources)?;
+        let groups = [Some(group), self.values_group(false)?];
         let layered = route.layered();
         let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
         let device = self.device.as_mut();
         let (mut colors, mut depth) = target.scene_attachments(device, route, frame.background)?;
         let opaque = if self.culling.is_empty() {
-            self.add_calls(group, |pipelines, placed, material| {
+            self.add_calls(groups, |placed, material| {
                 let wanted = placed.seen & 1 != 0 && !material.alpha.transparent();
-                wanted.then(|| (pipelines.for_material(material, layered), None))
+                wanted.then(|| (material.pipelines.main[usize::from(layered)], None))
             })
         } else {
             self.culling.upload(device)?;
@@ -1374,7 +1555,7 @@ impl Renderer {
                 none => none.insert(Tiles::new(device, target.size)?),
             };
             self.culling.round(device, tiles, Round::First, None, &mut self.steps)?;
-            let draws = self.add_culled_calls(group, layered, Round::First);
+            let draws = self.add_culled_calls(groups, layered, Round::First);
             self.steps.steps.push(Step::Draw {
                 name: "scene",
                 colors: colors.clone(),
@@ -1390,17 +1571,16 @@ impl Renderer {
                 let device = self.device.as_mut();
                 self.culling.round(device, tiles, Round::Second, drawn, &mut self.steps)?;
             }
-            self.add_culled_calls(group, layered, Round::Second)
+            self.add_culled_calls(groups, layered, Round::Second)
         };
         if frame.sky_map.is_some_and(|map| map.visible) {
             let pipeline = self.scene.backdrop[usize::from(layered)];
             self.steps.calls.push(whole_screen(pipeline, Some(group)));
         }
         let end = self.steps.calls.len();
-        let transparent = self.add_calls(group, |pipelines, placed, material| {
+        let transparent = self.add_calls(groups, |placed, material| {
             let wanted = placed.seen & 1 != 0 && material.alpha.transparent();
-            wanted
-                .then(|| (pipelines.for_material(material, layered), pipelines.for_edges(material)))
+            wanted.then_some((material.pipelines.main[0], material.pipelines.edges))
         });
         let (draws, rest) = match layered {
             true => (opaque.start..end, transparent),
@@ -1435,6 +1615,10 @@ impl Renderer {
         write(buffers.joints, bytemuck::cast_slice(frame.joints))?;
         write(buffers.lights, bytemuck::cast_slice(&lights))?;
         write(buffers.order, bytemuck::cast_slice(&self.order))?;
+        if !self.values.is_empty() {
+            write(buffers.value_places, bytemuck::cast_slice(&self.value_places))?;
+            write(buffers.values, bytemuck::cast_slice(&self.values))?;
+        }
         if let Some(previous) = previous {
             write(buffers.places_before, bytemuck::cast_slice(&self.places_before))?;
             write(buffers.joints_before, bytemuck::cast_slice(previous.joints))?;
@@ -1469,6 +1653,14 @@ impl Renderer {
     pub fn target_size(&self, id: TargetId) -> Result<[u32; 2]> {
         Ok(self.targets.get(id.0).ok_or_else(|| missing("target", id.0))?.size)
     }
+}
+
+/// The groups of a call: those of the pass, with the material's between them.
+fn bindings_of(
+    [pass, values]: [Option<Bindings>; 2],
+    material: &MaterialEntry,
+) -> [Option<Bindings>; 3] {
+    [pass, Some(material.bindings), material.surface.and(values)]
 }
 
 /// `views` are the world to clip space matrices of this frame with its shift, without it, and of

@@ -14,6 +14,8 @@ macro_rules! handles {
     )*};
 }
 handles! {
+    /// A function that an author wrote for surfaces.
+    SurfaceId
     MeshId
     TextureId
     MaterialId
@@ -148,6 +150,8 @@ pub struct Material {
     pub casts_shadow: bool,
     /// Without it, the surface is as bright in the shadow of others as in the sun.
     pub receives_shadow: bool,
+    /// A function that an author wrote for it. It works on everything but surfaces that multiply.
+    pub surface: Option<SurfaceId>,
     /// Share of that light that comes through what throws the shadow. Leaves let some through.
     pub through: f32,
     /// Share that it shows of the light of [`Frame::lights`], next to ambient light. Leaves turn every
@@ -230,6 +234,7 @@ impl Default for Material {
             through: 0.0,
             direct: 1.0,
             by_angle: None,
+            surface: None,
             ambient_power: 1.0,
             cover: None,
         }
@@ -565,6 +570,21 @@ pub struct Draw {
     pub uv_offset: [f32; 2],
 }
 
+/// The values of a body whose material has a function of an author.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyValues<'a> {
+    /// Position in [`Frame::draws`].
+    pub draw: u32,
+    /// From 0 to 1, for another start of its patterns.
+    pub seed: f32,
+    /// Seconds that have gone by in the game, now and in the frame before.
+    pub time: [f32; 2],
+    /// The numbers of all values, four to a group, as [`SurfaceFile::place`] has them.
+    pub now: &'a [[f32; 4]],
+    /// In the frame before. As many.
+    pub before: &'a [[f32; 4]],
+}
+
 /// In [`Frame::only_light`], for draws that all point lights shine on.
 pub const EVERY_LIGHT: u32 = u32::MAX;
 
@@ -593,6 +613,9 @@ pub struct Frame<'a> {
     /// [`EVERY_LIGHT`]. The rest get all if there are fewer than draws. This is for scenes of games that
     /// light large pieces by one lamp each, and look wrong with all of them.
     pub only_light: &'a [u32],
+    /// Values of draws whose material has a function of an author, by rising `draw`. The others get those
+    /// that the file starts with, and the time of the frame.
+    pub values: &'a [BodyValues<'a>],
     pub order: TransparentOrder,
     pub previous: Option<Previous<'a>>,
     /// Leave out opaque draws that others hide. The graphics card finds them with the depth of the
@@ -618,6 +641,7 @@ impl Frame<'_> {
             joints: &[],
             draws: &[],
             only_light: &[],
+            values: &[],
             order: TransparentOrder::default(),
             previous: None,
             occlusion_culling: false,

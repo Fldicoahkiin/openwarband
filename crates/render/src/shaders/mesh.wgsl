@@ -54,7 +54,7 @@ const RIGID: u32 = 0xffffffffu;
 const EVERY_LIGHT: u32 = 0xffffffffu;
 const PI: f32 = 3.14159265;
 
-struct Vertex {
+struct Corner {
     @location(0) position: vec3f,
     @location(1) normal: vec3f,
     @location(2) tangent: vec4f,
@@ -65,6 +65,12 @@ struct Vertex {
     // Per instance. Instance indices from the API differ in whether they include the
     // first instance, so the index comes from a vertex stream instead.
     @location(7) instance: u32,
+}
+
+fn linear(c: vec3f) -> vec3f {
+    let low = c / 12.92;
+    let high = pow(abs(c + 0.055) / 1.055, vec3f(2.4));
+    return select(high, low, c <= vec3f(0.04045));
 }
 
 fn point(m: Affine, p: vec3f) -> vec3f {

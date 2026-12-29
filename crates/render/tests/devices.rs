@@ -2,11 +2,11 @@
 
 use glam::Vec3;
 use wse3_render::{
-    Affine, Alpha, AmbientOcclusion, Api, ByAngle, Camera, Cover, CoverSurface, DeviceOptions,
-    Draw, EVERY_LIGHT, Effects, Error, Fog, Frame, Indices, JointRange, Layer, Light, LightKind,
-    Material, MeshData, MeshId, Metal, Output, PixelFormat, Previous, Renderer, Shadows, SkyMap,
-    TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse, ToneCurve,
-    TransparentOrder, Vertex,
+    Affine, Alpha, AmbientOcclusion, Api, BodyValues, ByAngle, Camera, Cover, CoverSurface,
+    DeviceOptions, Draw, EVERY_LIGHT, Effects, Error, Fog, Frame, Indices, Job, JointRange, Layer,
+    Light, LightKind, Material, MeshData, MeshId, Metal, Output, PixelFormat, Previous, Renderer,
+    Shadows, SkyMap, SurfaceCode, SurfaceFile, SurfaceId, TargetDesc, TargetFormat, TargetId,
+    TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder, Vertex,
 };
 
 const SIZE: u32 = 64;
@@ -164,6 +164,10 @@ on_each_backend! {
     a_draw_can_have_one_lamp_of_its_own
     ambient_light_reaches_dark_corners_if_the_material_says_so
     loose_ground_is_brighter_for_who_looks_along_it
+    an_author_paints_each_body_with_its_own_values
+    an_author_moves_a_surface_with_its_shadow_and_its_motion
+    a_loop_without_end_does_not_stop_the_graphics_card
+    a_surface_that_was_changed_is_drawn_anew
     the_graphics_card_reports_its_time
     settings_that_cannot_work_are_errors
     destroyed_resources_are_unknown_and_harmless
@@ -717,6 +721,130 @@ fn loose_ground_is_brighter_for_who_looks_along_it(api: Api) {
     let seen = [seen(eye), seen(tilted)];
     let wanted = [0.5, 2.0 * 0.8f32.powf(1.75)];
     assert!(seen.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.01), "{seen:?} {wanted:?}");
+}
+
+/// Compiles what an author wrote.
+fn surface(bench: &mut Bench, api: Api, text: &str) -> SurfaceId {
+    let file = SurfaceFile::parse("test", text).unwrap();
+    let on_threads = |count, job: Job| {
+        std::thread::scope(|scope| (0..count).for_each(|n| _ = scope.spawn(move || job(n))));
+    };
+    bench.renderer.create_surface(SurfaceCode::new(&file, api, on_threads).unwrap())
+}
+
+const PAINT: &str = "//! share = 0.25, 0 .. 1\n//! glow = 0, 0, 0, 0 .. 8\n\
+    fn surface(p: Point) -> Surface {\n    var s = p.material;\n    s.color *= share;\n\
+    s.emission = glow;\n    return s;\n}";
+
+fn an_author_paints_each_body_with_its_own_values(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let surface = Some(surface(&mut bench, api, PAINT));
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let material = Material { color: [1.0, 0.5, 0.25, 1.0], surface, ..Default::default() };
+    let mut left = bench.draw(mesh, &material);
+    left.transform = Affine([[1.0, 0.0, 0.0, -1.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]);
+    let draws = [left, Draw { transform: Affine::IDENTITY, ..left }];
+    // The file has the values of the left one. `share`, and `glow` behind it.
+    let own = [[0.5, 0.0, 3.0, 0.0]];
+    let values = [BodyValues { draw: 1, seed: 0.0, time: [0.0; 2], now: &own, before: &own }];
+    bench.renderer.render(bench.target, &Frame { values: &values, ..frame(&draws) }).unwrap();
+    let bytes = bench.renderer.read(bench.target).unwrap();
+    let seen = [0.25, 0.75].map(|x| {
+        let pixel = &bytes.as_chunks::<8>().0[at(x, 0.25)];
+        [0, 2, 4].map(|i| half(u16::from_le_bytes([pixel[i], pixel[i + 1]])))
+    });
+    assert!(close(seen[0], [0.25, 0.125, 0.0625]), "{seen:?}");
+    assert!(close(seen[1], [0.5, 3.25, 0.125]), "{seen:?}");
+    // Too few numbers would be somebody else's.
+    let short = [BodyValues { now: &[], before: &[], ..values[0] }];
+    let short = Frame { values: &short, ..frame(&draws) };
+    assert!(bench.renderer.render(bench.target, &short).is_err());
+}
+
+const MOVE: &str = "//! aside = 0, 0 .. 1\n//! reach = 1\n\
+    fn displace(v: Vertex) -> vec3f { return vec3f(aside, 0.0, 0.0); }";
+
+fn an_author_moves_a_surface_with_its_shadow_and_its_motion(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let surface = Some(surface(&mut bench, api, MOVE));
+    // It lies left of the picture, and is moved into its left half.
+    let mesh = bench.mesh(&square(-2.0, 0.0), false);
+    let draws = [bench.draw(mesh, &Material { surface, ..Default::default() })];
+    let (all, half) = ([[1.0, 0.0, 0.0, 0.0]], [[0.75, 0.0, 0.0, 0.0]]);
+    let values = [BodyValues { draw: 0, seed: 0.0, time: [0.0; 2], now: &all, before: &half }];
+    let transforms = [Affine::IDENTITY];
+    let previous = Some(Previous { transforms: &transforms, joints: &[] });
+    let effects = Effects { temporal_antialiasing: true, ..Effects::NONE };
+    let moved = Frame { values: &values, previous, effects, ..frame(&draws) };
+    let pixels = bench.pixels(&moved);
+    assert_eq!([0.25, 0.75].map(|x| pixels[at(x, 0.25)][0] > 200), [true, false]);
+    let motion = bench.renderer.read_layer(bench.target, Layer::Motion).unwrap();
+    let motion = &motion.as_chunks::<4>().0[at(0.25, 0.25)];
+    let motion = half_signed(u16::from_le_bytes([motion[0], motion[1]]));
+    // An eighth of the picture to the right.
+    assert!((motion - 0.125).abs() < 0.001, "{motion}");
+
+    // Between a wall and the sun, from -3.5 to 0.5 and moved by one, it takes the light away from the
+    // edge of the picture at 0.96.
+    let wall = bench.mesh(&square(0.0, 0.0), false);
+    let mut screen = draws[0];
+    screen.transform =
+        Affine([[4.0, 0.0, 0.0, 4.5], [0.0, 1.0, 0.0, -20.0], [0.0, 0.0, 4.0, -2.0]]);
+    let draws = [bench.draw(wall, &Material::default()), screen];
+    let lights = [Light {
+        kind: LightKind::Directional,
+        place: [0.0, -1.0, 0.0],
+        color: [std::f32::consts::PI; 3],
+        range: 0.0,
+        casts_shadow: true,
+    }];
+    let effects = Effects { shadows: Some(Shadows::default()), ..Effects::NONE };
+    let mut lit = |aside: f32| {
+        let now = [[aside, 0.0, 0.0, 0.0]];
+        let values = [BodyValues { draw: 1, seed: 0.0, time: [0.0; 2], now: &now, before: &now }];
+        let black = Frame { sky: [0.0; 3], ground: [0.0; 3], ..frame(&draws) };
+        bench.pixels(&Frame { values: &values, lights: &lights, effects, ..black })[at(0.98, 0.25)]
+            [0]
+    };
+    assert_eq!([lit(0.0), lit(1.0)], [255, 0]);
+}
+
+/// A half float with its sign.
+fn half_signed(bits: u16) -> f32 {
+    if bits & 0x7fff == 0 { 0.0 } else { half(bits) * if bits >> 15 == 1 { -1.0 } else { 1.0 } }
+}
+
+fn a_loop_without_end_does_not_stop_the_graphics_card(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let endless = "fn surface(p: Point) -> Surface { var s = p.material; var x = p.uv.x;\n\
+        loop { x = fract(x * 1.7 + 0.1); if x > 2.0 { break; } } s.color.r = x * 0.0; return s; }";
+    let surface = Some(surface(&mut bench, api, endless));
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let draws = [bench.draw(mesh, &Material { surface, ..Default::default() })];
+    let seen = bench.radiance(&frame(&draws));
+    assert!(close(seen, [0.0, 1.0, 1.0]), "{seen:?}");
+}
+
+fn a_surface_that_was_changed_is_drawn_anew(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let mut seen = |color: &str| {
+        let text = format!(
+            "fn surface(p: Point) -> Surface {{ var s = p.material; s.color = vec3f({color}); return s; }}"
+        );
+        let id = surface(&mut bench, api, &text);
+        let draws = [bench.draw(mesh, &Material { surface: Some(id), ..Default::default() })];
+        // Whoever still has it keeps it.
+        bench.renderer.destroy_surface(id).unwrap();
+        let seen = bench.radiance(&frame(&draws));
+        assert!(bench.renderer.destroy_surface(id).is_err());
+        let gone = Material { surface: Some(id), ..Default::default() };
+        assert!(bench.renderer.create_material(&gone).is_err());
+        bench.renderer.destroy_material(draws[0].material).unwrap();
+        seen
+    };
+    assert!(close(seen("0.5, 0.0, 0.0"), [0.5, 0.0, 0.0]));
+    assert!(close(seen("0.0, 0.25, 0.0"), [0.0, 0.25, 0.0]));
 }
 
 fn the_graphics_card_reports_its_time(api: Api) {

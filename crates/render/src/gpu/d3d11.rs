@@ -238,7 +238,12 @@ fn blob(blob: &ID3DBlob) -> &[u8] {
     unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
 }
 
-fn compile(shader: &Shader, stage: ShaderStage, entry: &str, profile: PCSTR) -> Result<Vec<u8>> {
+pub(crate) fn compile(shader: &Shader, stage: ShaderStage, entry: &str) -> Result<Vec<u8>> {
+    let profile = match stage {
+        ShaderStage::Vertex => s!("vs_5_0"),
+        ShaderStage::Compute => s!("cs_5_0"),
+        _ => s!("ps_5_0"),
+    };
     let (text, entry) = shader.hlsl(stage, entry)?;
     let entry = std::ffi::CString::new(entry)
         .map_err(|_| Error::Invalid("entry point name contains a null".into()))?;
@@ -408,16 +413,14 @@ impl Direct3d11 {
         stage: ShaderStage,
         entry: &'static str,
     ) -> Result<Vec<u8>> {
+        if let Some(code) = shader.ready.get(entry) {
+            return Ok(code.clone());
+        }
         let key = (shader.name.clone(), entry);
         if let Some(code) = self.code.get(&key) {
             return Ok(code.clone());
         }
-        let profile = match stage {
-            ShaderStage::Vertex => s!("vs_5_0"),
-            ShaderStage::Compute => s!("cs_5_0"),
-            _ => s!("ps_5_0"),
-        };
-        let code = compile(shader, stage, entry, profile)?;
+        let code = compile(shader, stage, entry)?;
         self.code.insert(key, code.clone());
         Ok(code)
     }
@@ -1159,6 +1162,10 @@ impl Device for Direct3d11 {
 
     fn destroy_bindings(&mut self, bindings: Bindings) {
         self.bindings.remove(bindings.0);
+    }
+
+    fn destroy_pipeline(&mut self, pipeline: Pipeline) {
+        self.pipelines.remove(pipeline.0);
     }
 
     fn begin(&mut self) -> Result<()> {

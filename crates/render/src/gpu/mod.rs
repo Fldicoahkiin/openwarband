@@ -239,7 +239,7 @@ pub(crate) struct PipelineDesc<'a> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DrawCall {
     pub pipeline: Pipeline,
-    pub bindings: [Option<Bindings>; 2],
+    pub bindings: [Option<Bindings>; 3],
     pub streams: [Option<Buffer>; 2],
     /// Buffer and whether its indices are 32-bit.
     pub indices: Option<(Buffer, bool)>,
@@ -375,6 +375,7 @@ pub(crate) trait Device {
     fn destroy_buffer(&mut self, buffer: Buffer);
     fn destroy_texture(&mut self, texture: Texture);
     fn destroy_bindings(&mut self, bindings: Bindings);
+    fn destroy_pipeline(&mut self, pipeline: Pipeline);
 
     /// Waits until the frame before the last has finished, and frees what it used.
     fn begin(&mut self) -> Result<()>;
@@ -395,6 +396,9 @@ pub(crate) trait Device {
     /// Validation messages since the last call.
     fn messages(&mut self) -> Vec<String>;
 }
+
+#[cfg(windows)]
+pub(crate) use d3d11::compile;
 
 pub(crate) fn open(options: &DeviceOptions) -> Result<Box<dyn Device>> {
     match options.api {

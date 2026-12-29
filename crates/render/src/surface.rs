@@ -1,0 +1,122 @@
+//! The shaders of the engine with a function of an author in them.
+//!
+//! [`wse3_surface`] has read and checked the function. Here it becomes a part of the shaders of the scene
+//! and of shadow maps. Lines of theirs that begin with `//@` are for that, and are comments otherwise.
+
+use crate::{
+    Api, Result,
+    renderer::{SCENE, SHADOW},
+    shader::Shader,
+};
+use wse3_surface::SurfaceFile;
+
+const VALUES: &str = include_str!("shaders/values.wgsl");
+
+fn shader(file: &SurfaceFile, name: &str, [mesh, engine]: [&str; 2]) -> Result<Shader> {
+    let name = format!("{name} with {}", file.name);
+    let parts = [mesh, &file.source(), VALUES, &engine.replace("//@ ", "")];
+    Shader::with_foreign(&name, &parts, wse3_surface::bound)
+}
+
+/// The shaders of a surface for one graphics interface. They are made without a renderer, on any thread,
+/// and [`Renderer::create_surface`](crate::Renderer::create_surface) is quick then.
+pub struct SurfaceCode {
+    pub(crate) file: SurfaceFile,
+    pub(crate) scene: Shader,
+    pub(crate) shadow: Shader,
+}
+
+/// Something that is called with each number below another.
+pub type Job<'a> = &'a (dyn Fn(usize) + Sync);
+
+impl SurfaceCode {
+    /// For Direct3D 11 there are eight parts to compile, which take up to a second each. `run` gets their
+    /// number and what does one of them. It may use as many threads as it likes, and
+    /// [`one_by_one`] uses none.
+    pub fn new(file: &SurfaceFile, api: Api, run: impl FnOnce(usize, Job)) -> Result<Self> {
+        let mut scene = shader(file, "scene", SCENE)?;
+        let mut shadow = shader(file, "shadow", SHADOW)?;
+        if api == Api::Direct3d11 {
+            prepare(&mut scene, &mut shadow, run)?;
+        }
+        Ok(Self { file: file.clone(), scene, shadow })
+    }
+}
+
+/// Does all parts of a job on this thread.
+pub fn one_by_one(count: usize, job: Job) {
+    (0..count).for_each(job);
+}
+
+/// What Direct3D 11 runs. No other system has its compiler.
+#[cfg(not(windows))]
+fn prepare(_: &mut Shader, _: &mut Shader, _: impl FnOnce(usize, Job)) -> Result<()> {
+    Err(crate::Error::Unsupported("Direct3D 11 needs Windows".into()))
+}
+
+#[cfg(windows)]
+fn prepare(scene: &mut Shader, shadow: &mut Shader, run: impl FnOnce(usize, Job)) -> Result<()> {
+    use naga::ShaderStage::{Fragment, Vertex};
+    use std::sync::OnceLock;
+    let of_scene = ["plain", "layered", "thick", "thin", "mixed"].map(|entry| (Fragment, entry));
+    let of_scene = [(Vertex, "vertex")].into_iter().chain(of_scene).map(|stage| (false, stage));
+    let of_shadow = [(Vertex, "vertex"), (Fragment, "masked")].map(|stage| (true, stage));
+    let parts: Vec<_> = of_scene.chain(of_shadow).map(|part| (part, OnceLock::new())).collect();
+    let job = |n: usize| {
+        let ((shadowed, (stage, entry)), done) = &parts[n];
+        let shader: &Shader = if *shadowed { shadow } else { scene };
+        done.get_or_init(|| crate::gpu::compile(shader, *stage, entry));
+    };
+    run(parts.len(), &job);
+    for ((shadowed, (stage, entry)), done) in parts {
+        let shader = if shadowed { &mut *shadow } else { &mut *scene };
+        // Whoever ran it may have left some out.
+        let code = done.into_inner();
+        let code = code.unwrap_or_else(|| crate::gpu::compile(shader, stage, entry))?;
+        shader.ready.insert(entry, code);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use naga::ShaderStage::{Fragment, Vertex};
+
+    /// Every stage of the engine's shaders with the author's part in it, for both interfaces.
+    #[test]
+    fn it_becomes_shaders_for_both_interfaces() {
+        let ember = include_str!("../../../examples/plugins/ember/surfaces/ember.wgsl");
+        let holes = "fn surface(p: Point) -> Surface {\n    var s = p.material;\n\
+            s.alpha *= noise(p.rest_position);\n    return s;\n}";
+        let moves = "fn displace(v: Vertex) -> vec3f { return v.normal * 0.01; }";
+        // Names that the engine has as well.
+        let same = "struct Light { linear: f32 }\nfn linear(x: f32) -> f32 { return x; }\n\
+            fn surface(p: Point) -> Surface {\n    var s = p.material;\n\
+            let l = Light(0.5);\n    s.roughness = linear(l.linear);\n    return s;\n}";
+        for text in [ember, holes, moves, same] {
+            let file = SurfaceFile::parse("test", text).unwrap();
+            let SurfaceCode { scene, shadow, .. } =
+                SurfaceCode::new(&file, Api::Vulkan, one_by_one).unwrap();
+            let of_scene = ["plain", "layered", "thick", "thin", "mixed"].map(|e| (Fragment, e));
+            for (stage, entry) in of_scene.into_iter().chain([(Vertex, "vertex")]) {
+                scene.hlsl(stage, entry).unwrap();
+                scene.spirv(stage, entry).unwrap();
+            }
+            for (stage, entry) in [(Vertex, "vertex"), (Fragment, "masked")] {
+                shadow.hlsl(stage, entry).unwrap();
+                shadow.spirv(stage, entry).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn loops_of_an_author_count_their_steps() {
+        let endless = "fn surface(p: Point) -> Surface {\n    var s = p.material;\n\
+            loop { s.roughness += 0.1; if s.roughness < 0.0 { break; } }\n    return s;\n}";
+        let file = SurfaceFile::parse("endless", endless).unwrap();
+        let code = SurfaceCode::new(&file, Api::Vulkan, one_by_one).unwrap();
+        let (text, _) = code.scene.hlsl(Fragment, "plain").unwrap();
+        assert!(text.contains("steps_of_loops"), "{text}");
+    }
+}

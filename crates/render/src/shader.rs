@@ -6,11 +6,9 @@
 //! (group, binding) order.
 
 use crate::{Error, Result};
-use naga::{
-    AddressSpace, ShaderStage, TypeInner,
-    valid::{Capabilities, ModuleInfo, ValidationFlags, Validator},
-};
-use std::collections::BTreeMap;
+use naga::{AddressSpace, ShaderStage, TypeInner, valid::ModuleInfo};
+use std::collections::{BTreeMap, BTreeSet};
+use wse3_surface::validate;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum SlotKind {
@@ -39,6 +37,11 @@ pub(crate) struct Shader {
     module: naga::Module,
     info: ModuleInfo,
     pub layout: Layout,
+    /// What Direct3D 11 runs, for shaders that are compiled ahead of time.
+    #[cfg(windows)]
+    pub ready: BTreeMap<&'static str, Vec<u8>>,
+    /// It has a part that somebody else wrote, who may use any variables and any loops.
+    pub foreign: bool,
 }
 
 impl Shader {
@@ -48,12 +51,46 @@ impl Shader {
         let error = |message| Error::Shader { name: name.into(), message };
         let module = naga::front::wgsl::parse_str(source)
             .map_err(|e| error(e.emit_to_string_with_path(source, name)))?;
-        let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
-            .validate(&module)
-            .map_err(|e| error(e.emit_to_string_with_path(source, name)))?;
+        let info =
+            validate(&module).map_err(|e| error(e.emit_to_string_with_path(source, name)))?;
         check_variables(&module).map_err(error)?;
         let layout = layout(&module).map_err(error)?;
-        Ok(Self { name: name.into(), module, info, layout })
+        Ok(Self::made(name, module, info, layout, false))
+    }
+
+    /// A shader with a part that somebody else wrote. `bound` puts an end to its loops.
+    pub fn with_foreign(
+        name: &str,
+        parts: &[&str],
+        bound: impl FnOnce(&mut naga::Module),
+    ) -> Result<Self> {
+        let source = &parts.concat();
+        let error = |message| Error::Shader { name: name.into(), message };
+        let mut module = naga::front::wgsl::parse_str(source)
+            .map_err(|e| error(e.emit_to_string_with_path(source, name)))?;
+        bound(&mut module);
+        let info =
+            validate(&module).map_err(|e| error(e.emit_to_string_with_path(source, name)))?;
+        let layout = layout(&module).map_err(error)?;
+        Ok(Self::made(name, module, info, layout, true))
+    }
+
+    fn made(
+        name: &str,
+        module: naga::Module,
+        info: ModuleInfo,
+        layout: Layout,
+        foreign: bool,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            module,
+            info,
+            layout,
+            #[cfg(windows)]
+            ready: BTreeMap::new(),
+            foreign,
+        }
     }
 
     fn error(&self, message: impl ToString) -> Error {
@@ -65,14 +102,19 @@ impl Shader {
         // The Vulkan viewport is flipped instead of the shader output.
         let mut options = spv::Options {
             lang_version: (1, 6),
-            // Every loop here ends. Counting its steps would only cost time.
-            force_loop_bounding: false,
+            // Every loop of our own ends. Counting its steps would only cost time.
+            force_loop_bounding: self.foreign,
             ..Default::default()
         };
         options.flags.remove(spv::WriterFlags::ADJUST_COORDINATE_SPACE);
         let pipeline = spv::PipelineOptions { shader_stage: stage, entry_point: entry.into() };
-        spv::write_vec(&self.module, &self.info, &options, Some(&pipeline))
-            .map_err(|e| self.error(e))
+        let words = spv::write_vec(&self.module, &self.info, &options, Some(&pipeline));
+        let words = words.map_err(|e| self.error(e))?;
+        if self.foreign {
+            without_needless_layouts(&words).map_err(|e| self.error(e))
+        } else {
+            Ok(words)
+        }
     }
 
     /// HLSL for shader model 5.0 and the name its entry point ended up with.
@@ -92,7 +134,7 @@ impl Shader {
             shader_model: hlsl::ShaderModel::V5_0,
             binding_map,
             restrict_indexing: false,
-            force_loop_bounding: false,
+            force_loop_bounding: self.foreign,
             ..Default::default()
         };
         let pipeline =
@@ -132,6 +174,75 @@ fn check_variables(module: &naga::Module) -> std::result::Result<(), String> {
         )),
         None => Ok(()),
     }
+}
+
+/// Takes the memory layout from types that are in no buffer.
+///
+/// naga gives every structure and array one, and Vulkan forbids it on variables outside of buffers, see
+/// [`check_variables`]. A type that is in both cannot be told apart, and is an error.
+fn without_needless_layouts(words: &[u32]) -> std::result::Result<Vec<u32>, String> {
+    const HEADER: usize = 5;
+    const MATRIX: u32 = 24;
+    const ARRAY: u32 = 28;
+    const RUNTIME_ARRAY: u32 = 29;
+    const STRUCT: u32 = 30;
+    const POINTER: u32 = 32;
+    const DECORATE: u32 = 71;
+    const MEMBER_DECORATE: u32 = 72;
+    // RowMajor, ColMajor, ArrayStride, MatrixStride and Offset.
+    const LAYOUT: [u32; 5] = [4, 5, 6, 7, 35];
+    // Uniform, PushConstant and StorageBuffer.
+    const BUFFERS: [u32; 3] = [2, 9, 12];
+    let instructions = || {
+        let mut rest = words.get(HEADER..).unwrap_or_default();
+        std::iter::from_fn(move || {
+            let count = (*rest.first()? >> 16) as usize;
+            let (one, after) = rest.split_at_checked(count.max(1))?;
+            rest = after;
+            Some(one)
+        })
+    };
+    let mut parts: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let (mut stored, mut open): (_, Vec<u32>) = (BTreeSet::new(), vec![]);
+    // Structures and arrays, and types of variables outside of buffers.
+    let (mut laid_out, mut variables) = (BTreeSet::new(), vec![]);
+    for one in instructions() {
+        match (one[0] & 0xffff, &one[1..]) {
+            (MATRIX, [id, column, ..]) => _ = parts.insert(*id, vec![*column]),
+            (ARRAY | RUNTIME_ARRAY, [id, inner, ..]) => {
+                parts.insert(*id, vec![*inner]);
+                laid_out.insert(*id);
+            }
+            (STRUCT, [id, members @ ..]) => {
+                parts.insert(*id, members.to_vec());
+                laid_out.insert(*id);
+            }
+            (POINTER, [_, class, inner]) if BUFFERS.contains(class) => open.push(*inner),
+            (POINTER, [_, _, inner]) => variables.push(*inner),
+            _ => {}
+        }
+    }
+    while let Some(id) = open.pop() {
+        if stored.insert(id) {
+            open.extend(parts.get(&id).into_iter().flatten());
+        }
+    }
+    if variables.iter().any(|id| stored.contains(id) && laid_out.contains(id)) {
+        return Err("a variable has the type of something in a buffer".into());
+    }
+    let mut out = words[..HEADER].to_vec();
+    for one in instructions() {
+        let layout = match (one[0] & 0xffff, &one[1..]) {
+            (DECORATE, [id, what, ..]) | (MEMBER_DECORATE, [id, _, what, ..]) => {
+                LAYOUT.contains(what) && !stored.contains(id)
+            }
+            _ => false,
+        };
+        if !layout {
+            out.extend(one);
+        }
+    }
+    Ok(out)
 }
 
 fn layout(module: &naga::Module) -> std::result::Result<Layout, String> {

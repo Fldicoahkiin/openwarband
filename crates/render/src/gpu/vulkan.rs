@@ -177,6 +177,7 @@ enum Garbage {
     Buffer(RawBuffer),
     Texture(TextureEntry),
     Sets(vk::DescriptorPool, Vec<vk::DescriptorSet>),
+    Pipeline(PipelineEntry),
 }
 
 /// A copy from a staging buffer, recorded ahead of the next submission.
@@ -725,6 +726,10 @@ impl Vulkan {
         unsafe {
             match garbage {
                 Garbage::Buffer(raw) => self.free_buffer(raw),
+                Garbage::Pipeline(entry) => {
+                    self.device.destroy_pipeline(entry.pipeline, None);
+                    self.device.destroy_pipeline_layout(entry.layout, None);
+                }
                 Garbage::Texture(t) => {
                     for view in t.layers.into_iter().chain([t.view]) {
                         self.device.destroy_image_view(view, None);
@@ -853,6 +858,10 @@ impl Vulkan {
         stage: ShaderStage,
         entry: &'static str,
     ) -> Result<Vec<u32>> {
+        // Two versions of what an author wrote have the same name.
+        if shader.foreign {
+            return shader.spirv(stage, entry);
+        }
         let key = (shader.name.clone(), entry);
         if let Some(code) = self.code.get(&key) {
             return Ok(code.clone());
@@ -1813,6 +1822,12 @@ impl Device for Vulkan {
     fn destroy_bindings(&mut self, bindings: Bindings) {
         if let Some(entry) = self.bindings.remove(bindings.0) {
             self.retire(Garbage::Sets(entry.pool, entry.sets));
+        }
+    }
+
+    fn destroy_pipeline(&mut self, pipeline: Pipeline) {
+        if let Some(entry) = self.pipelines.remove(pipeline.0) {
+            self.retire(Garbage::Pipeline(entry));
         }
     }
 

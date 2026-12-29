@@ -13,20 +13,23 @@ mod picture;
 mod renderer;
 mod shader;
 mod strokes;
+mod surface;
 
 pub use cascades::Cascade;
 pub use cull::Culled;
 pub use dds::{Image, PixelFormat};
 pub use frame::{
-    Adaptation, Affine, Alpha, AmbientOcclusion, Bloom, ByAngle, Camera, Cover, CoverSurface, Draw,
-    EVERY_LIGHT, Effects, Fog, Frame, Indices, JointRange, Layer, Light, LightKind, Material,
-    MaterialId, MeshData, MeshId, Metal, Output, Previous, Shadows, SkyMap, TargetDesc,
-    TargetFormat, TargetId, TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder,
-    Vertex, from_highlight,
+    Adaptation, Affine, Alpha, AmbientOcclusion, Bloom, BodyValues, ByAngle, Camera, Cover,
+    CoverSurface, Draw, EVERY_LIGHT, Effects, Fog, Frame, Indices, JointRange, Layer, Light,
+    LightKind, Material, MaterialId, MeshData, MeshId, Metal, Output, Previous, Shadows, SkyMap,
+    SurfaceId, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse, ToneCurve,
+    TransparentOrder, Vertex, from_highlight,
 };
 pub use gpu::{Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, adapters};
 pub use renderer::{PassReport, Renderer, Report, ScreenId};
 pub use strokes::{Stroke, StrokeCorner, StrokeKind};
+pub use surface::{Job, SurfaceCode, one_by_one};
+pub use wse3_surface::{Parameter, SurfaceFile, SurfaceProblem};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
