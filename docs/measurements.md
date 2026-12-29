@@ -17,10 +17,10 @@ People without equipment, with an agility of 5 and no athletics. Distances are i
 
 | | Passes | Does not pass |
 |---|---|---|
-| [ ] Height of a step | 0.56 | 0.57 |
-| [ ] Slope | 61.5 degrees | 64 degrees |
-| [ ] Lower edge of a beam above the ground | 1.64 | 1.63 |
-| [ ] Gap between two walls | 0.615 | 0.595 |
+| Height of a step | 0.56 | 0.57 |
+| Slope | 61.5 degrees | 64 degrees |
+| Lower edge of a beam above the ground | 1.64 | 1.63 |
+| Gap between two walls | 0.615 | 0.595 |
 
 - Somebody who walks into a wall stops with the middle of the body 0.355 from it.
 - [ ] Up to 0.5, a step does not slow anybody down before it is reached. Getting onto it takes 0.8 to 0.9 seconds, at about 2.4 along the ground. A step of 0.55 slows people down first.

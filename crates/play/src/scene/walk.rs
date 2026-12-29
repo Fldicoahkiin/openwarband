@@ -3,9 +3,11 @@
 use super::{Ground, Hit, Scene};
 use glam::DVec3;
 
-/// What walks. It is as wide as a capsule of this radius.
+/// What walks. Its body is a capsule.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Walker {
+    /// How far from its middle a wall stops it that it walks into. At its sides it is narrower, see
+    /// [`Walker::side`].
     pub radius: f64,
     pub height: f64,
     /// Metres that a step may rise.
@@ -18,7 +20,7 @@ pub struct Walker {
 /// what lets them pass and what stops them.
 impl Default for Walker {
     fn default() -> Self {
-        Self { radius: 0.355, height: 1.65, step: 0.6, steepest: 62.5f64.to_radians() }
+        Self { radius: 0.355, height: 1.635, step: 0.565, steepest: 62.5f64.to_radians() }
     }
 }
 
@@ -41,11 +43,28 @@ const TOUCHING: f64 = 0.02;
 /// or what lies around a gap.
 type Below = (Ground, bool);
 
+/// Half as wide as the narrowest gap between two walls that people of the original pass, for each metre
+/// that a wall ahead stops them from.
+const SIDE: f64 = 0.3025 / 0.355;
+
 impl Walker {
+    /// Half the width of the body.
+    pub fn side(&self) -> f64 {
+        self.radius * SIDE
+    }
+
     /// The part of the body that nothing may get into. What is lower than a step is no obstacle.
     fn sweep(&self, scene: &Scene, foot: DVec3, way: DVec3) -> Option<Hit> {
-        let height = (self.height - self.step).max(self.radius * 2.0);
-        scene.sweep(foot + DVec3::Z * self.step, self.radius, height, way)
+        let height = (self.height - self.step).max(self.side() * 2.0);
+        scene.sweep(foot + DVec3::Z * self.step, self.side(), height, way)
+    }
+
+    /// The same for a level way. What it walks into stops it a little earlier than what is beside it.
+    fn ahead(&self, scene: &Scene, foot: DVec3, way: DVec3) -> Option<Hit> {
+        let (length, more) = (way.length(), self.radius - self.side());
+        let hit = self.sweep(scene, foot, way * ((length + more) / length))?;
+        let share = (hit.share * (length + more) - more).max(0.0) / length;
+        (share < 1.0).then_some(Hit { share, ..hit })
     }
 
     /// The ground at most `down` below a foot, or up to a step above it.
@@ -110,7 +129,7 @@ impl Walker {
             if rest.length_squared() < 1e-12 {
                 break;
             }
-            let mut hit = self.sweep(scene, foot, rest);
+            let mut hit = self.ahead(scene, foot, rest);
             let mut next = foot + rest * hit.map_or(1.0, |hit| hit.share);
             if stands && let Some((ground, middle)) = self.below(scene, next, self.step) {
                 let rise = ground.height - foot.z;
@@ -157,7 +176,7 @@ impl Scene {
         }
         let stands = way.z <= 0.0 && walker.below(self, foot, TOUCHING).is_some();
         if way.z > 0.0 {
-            let head = self.sweep(foot, walker.radius, walker.height, DVec3::Z * way.z);
+            let head = self.sweep(foot, walker.side(), walker.height, DVec3::Z * way.z);
             foot.z += way.z * head.map_or(1.0, |hit| hit.share);
         }
         let (mut foot, wall) = walker.slide(self, foot, way.with_z(0.0), stands);
@@ -225,20 +244,33 @@ mod tests {
     /// What was measured in the original, see `docs/measurements.md`.
     #[test]
     fn it_passes_and_stops_where_the_people_of_the_original_do() {
-        for (high, passes) in [(0.55f32, true), (0.65, false)] {
+        for (high, passes) in [(0.56f32, true), (0.57, false)] {
             let mut scene = floor();
             block(&mut scene, [2.0, -2.0, 0.0], [9.0, 2.0, high]);
             assert_eq!(go(&scene, DVec3::ZERO, 1.0).foot.x > 3.0, passes, "a step of {high}");
         }
-        for (low, passes) in [(1.7f32, true), (1.6, false)] {
+        for (low, passes) in [(1.64f32, true), (1.63, false)] {
             let mut scene = floor();
             block(&mut scene, [2.0, -2.0, low], [3.0, 2.0, low + 1.0]);
             assert_eq!(go(&scene, DVec3::ZERO, 1.0).foot.x > 3.0, passes, "a beam at {low}");
         }
+        for (wide, passes) in [(0.615f32, true), (0.595, false)] {
+            // Somebody who comes a little beside the middle finds the way in as well.
+            for beside in [0.0, 0.1, -0.15] {
+                let mut scene = floor();
+                block(&mut scene, [2.0, -9.0, 0.0], [6.0, -wide / 2.0, 3.0]);
+                block(&mut scene, [2.0, wide / 2.0, 0.0], [6.0, 9.0, 3.0]);
+                let walk = go(&scene, DVec3::Y * beside, 1.5);
+                assert_eq!(walk.foot.x > 6.5, passes, "a gap of {wide} from {beside}: {walk:?}");
+            }
+        }
         let mut scene = floor();
         block(&mut scene, [2.0, -2.0, 0.0], [3.0, 2.0, 3.0]);
         let walk = go(&scene, DVec3::ZERO, 1.0);
-        assert!((2.0 - walk.foot.x - 0.355).abs() < 0.01, "{walk:?}");
+        assert!((2.0 - walk.foot.x - 0.355).abs() < 1e-3, "{walk:?}");
+        // Whoever stands there and turns goes along the wall, and does not come nearer.
+        let along = scene.walk(walk.foot, &Walker::default(), DVec3::new(0.05, 0.05, 0.0));
+        assert!((along.foot - walk.foot - DVec3::Y * 0.05).length() < 0.02, "{along:?}");
     }
 
     #[test]
@@ -312,8 +344,9 @@ mod tests {
         scene.add_shape(&[a, b, c, a, c, d], "stone");
         block(&mut scene, [6.0, -9.0, 0.0], [7.0, 9.0, 3.0]);
         let walk = go(&scene, DVec3::new(0.0, -7.0, 0.0), 4.0);
-        // It has followed the slanted wall to where it meets the other one.
-        assert!((walk.foot.x - 5.645).abs() < 0.01, "{walk:?}");
+        // It has followed the slanted wall to where it meets the other one, which it comes to neither
+        // straight ahead nor with its side.
+        assert!((5.645..5.6975).contains(&walk.foot.x), "{walk:?}");
         let rest = go(&scene, walk.foot, 1.0);
         assert!(rest.foot.distance(walk.foot) < 1e-3, "{rest:?}");
     }
@@ -354,6 +387,6 @@ mod tests {
         let roof = [[-1.0, -1.0, 2.0], [1.0, -1.0, 2.0], [1.0, 1.0, 2.0]].map(Vec3::from);
         scene.add_shape(&roof, "stone");
         let walk = scene.walk(DVec3::ZERO, &Walker::default(), DVec3::Z * 0.5);
-        assert!((walk.foot.z - 0.35).abs() < 1e-3, "{walk:?}");
+        assert!((walk.foot.z - 0.365).abs() < 1e-3, "{walk:?}");
     }
 }
