@@ -17,9 +17,10 @@ People without equipment, with an agility of 5 and no athletics. Distances are i
 
 | | Passes | Does not pass |
 |---|---|---|
-| Height of a step | 0.55 | 0.65 |
-| Slope | 60 degrees | 65 degrees |
-| Lower edge of a beam above the ground | 1.70 | 1.60 |
+| [ ] Height of a step | 0.56 | 0.57 |
+| [ ] Slope | 61.5 degrees | 64 degrees |
+| [ ] Lower edge of a beam above the ground | 1.64 | 1.63 |
+| [ ] Gap between two walls | 0.615 | 0.595 |
 
 - Somebody who walks into a wall stops with the middle of the body 0.355 from it.
 - [ ] Up to 0.5, a step does not slow anybody down before it is reached. Getting onto it takes 0.8 to 0.9 seconds, at about 2.4 along the ground. A step of 0.55 slows people down first.
@@ -29,6 +30,12 @@ People without equipment, with an agility of 5 and no athletics. Distances are i
 | Slope | 35 | 40 | 45 | 50 | 55 | 60 |
 |---|---|---|---|---|---|---|
 | Speed | 2.35 | 2.24 | 2.17 | 2.15 | 2.04 | 2.24 |
+
+[ ] At 62 degrees people do not stop at once. They become slow all of a sudden. Metres gained in height every second:
+
+| Slope | 61.5 | 62 | 62.5 | 63 | 63.5 | 64 |
+|---|---|---|---|---|---|---|
+| Height | 1.9 | 0.83 | 0.36 | 0.23 | 0.04 | 0 |
 
 The player with the forward key held down:
 
@@ -55,15 +62,13 @@ A jump from standing, the same three times: 1.008 metres high and 0.90 seconds i
 
 Warband 1.174 with WSE2 1.1.5.9 (64-bit) and the original module. Only public script operations are used: they put props there, let people walk to a place, and read where they are with every picture.
 
-The terrain slopes, so a level plate lies 4 metres above it. Eight people walk side by side, each in a lane. Slopes and heights were measured from above in the game, and differ from what was asked for by less than 0.1 degrees and 2 millimetres. The scene is entered anew for each thing, because a prop that is moved away leaves its collision behind.
+The terrain slopes, so a level plate lies 4 metres above it. Eight to ten people walk side by side, each in a lane. Slopes, heights and the width of gaps were measured from above in the game. Slopes and heights differ from what was asked for by less than 0.1 degrees and 2 millimetres. The scene is entered anew for each thing, because a prop that is moved away leaves its collision behind.
 
 What the player does comes from real keys: forward held for 3 seconds, and jump pressed three times.
 
 <a id="open"></a>
 ## Not measured yet
 
-- [ ] The limits for steps, slopes and heights to 1 centimetre and 1 degree.
-- [ ] The narrowest gap between two walls that people pass.
 - [ ] What agility, athletics and the weight of equipment do to the speed. With the same setup, some people walk at about 3.5 and others run at more than 7. How the game chooses is not clear.
 - [ ] Walking backwards and sideways, and how fast people turn.
 - [ ] Horses.
