@@ -1,9 +1,9 @@
 //! Models from files, as plugins move them and as the renderer draws them.
 
 use anyhow::{Context, Result};
-use glam::{Affine3A, Vec3};
+use glam::{Affine3A, Vec3, Vec3A};
 use std::{
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
@@ -11,7 +11,8 @@ use std::{
 };
 use wse3_model::{AlphaMode, Finish, Model, Readers, Rig};
 use wse3_play::Skeleton;
-use wse3_render::{Alpha, Material, Metal, Vertex};
+use wse3_render::{Alpha, Image, Material, Metal, PixelFormat, TextureId, Vertex};
+use wse3_stage::{Looks, resources::MeshContent};
 
 /// Triangles of one material. The vertices are where they are while the model is at rest, and their
 /// joints are the bones of the model.
@@ -19,6 +20,8 @@ pub struct Part {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
     pub material: Material,
+    /// Its position in the model.
+    pub look: Option<usize>,
     /// The image of the material's colour.
     pub image: Option<usize>,
     /// For a skin that was tied on in another pose than that of rest: the bone of each joint, and
@@ -30,6 +33,11 @@ pub struct Loaded {
     pub bones: Skeleton,
     pub parts: Vec<Part>,
     pub model: Model,
+    /// The box around it at rest.
+    pub reach: [Vec3A; 2],
+    /// What its materials are called that have no name.
+    name: String,
+    looks: OnceCell<Looks>,
 }
 
 /// Every file is read once, until it changes.
@@ -41,6 +49,12 @@ struct Known {
     loaded: Rc<Loaded>,
 }
 
+impl std::fmt::Debug for Library {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{} models", self.0.borrow().len())
+    }
+}
+
 impl Library {
     pub fn load(&self, path: &Path) -> Result<Rc<Loaded>> {
         let time = std::fs::metadata(path).and_then(|about| about.modified()).ok();
@@ -48,11 +62,27 @@ impl Library {
             return Ok(known.loaded.clone());
         }
         let model = Readers::default().open(path)?;
-        let loaded = Rc::new(Loaded::new(model).with_context(|| path.display().to_string())?);
+        let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let loaded = Loaded::new(model, name).with_context(|| path.display().to_string())?;
+        let loaded = Rc::new(loaded);
         let known = Known { changed: time, loaded: loaded.clone() };
         self.0.borrow_mut().insert(path.to_owned(), known);
         Ok(loaded)
     }
+
+    /// As it was when it was loaded last.
+    pub fn known(&self, path: &Path) -> Option<Rc<Loaded>> {
+        self.0.borrow().get(path).map(|known| known.loaded.clone())
+    }
+}
+
+/// The colours of an image. Nothing if it cannot be read.
+fn colors(image: &wse3_model::Image) -> Option<Image> {
+    if let Some(dds) = image.dds() {
+        return Image::dds(dds).ok();
+    }
+    let pixels = image.decode(false, &wse3_model::Room::default()).ok()?;
+    Some(Image { size: pixels.size, format: PixelFormat::Rgba8, levels: pixels.levels })
 }
 
 /// sRGB with linear alpha.
@@ -114,7 +144,7 @@ fn same(a: &Affine3A, b: &Affine3A) -> bool {
 }
 
 impl Loaded {
-    fn new(model: Model) -> Result<Self> {
+    fn new(model: Model, name: String) -> Result<Self> {
         let rest = Rig::new(&model).solve(&model.rest()).nodes;
         // Joints in the order of the skins, then whatever else carries a mesh.
         let mut nodes: Vec<usize> = vec![];
@@ -206,11 +236,146 @@ impl Loaded {
                     vertices,
                     indices,
                     material: look.map_or_else(Material::default, material),
+                    look: surface.material,
                     image: look.and_then(|m| m.texture).map(|t| model.textures[t.texture].image),
                     tied: tied.then(|| ties.clone()),
                 });
             }
         }
-        Ok(Self { bones, parts, model })
+        let mut loaded = Self {
+            bones,
+            parts,
+            model,
+            reach: [Vec3A::INFINITY, Vec3A::NEG_INFINITY],
+            name,
+            looks: OnceCell::new(),
+        };
+        let places = loaded.parts.iter().flat_map(|part| part.at_rest());
+        loaded.reach = places.fold(loaded.reach, |[low, high], (place, _)| {
+            [low.min(place.into()), high.max(place.into())]
+        });
+        Ok(loaded)
+    }
+
+    /// What its surfaces look like at rest. The images are read when somebody asks for the first time.
+    pub fn looks(&self) -> &Looks {
+        self.looks.get_or_init(|| {
+            let mut images = vec![None; self.model.images.len()];
+            let mut materials = vec![];
+            let mut meshes = vec![];
+            for (n, part) in self.parts.iter().enumerate() {
+                let look = part.look.map(|look| &self.model.materials[look]);
+                if let Some(image) = part.image
+                    && images[image].is_none()
+                {
+                    images[image] = colors(&self.model.images[image]);
+                }
+                let name = look.map(|look| look.name.clone()).filter(|name| !name.is_empty());
+                // As the file has it, and not as the renderer splits it between metal and paint.
+                let color = look.map_or(part.material.color, |look| {
+                    if look.emission.max_element() > 0.0 {
+                        look.emission.extend(look.color.w).to_array()
+                    } else {
+                        look.color.to_array()
+                    }
+                });
+                let base_color = part.image.map(|image| TextureId(image as u32));
+                let material = Material { color, base_color, ..part.material };
+                materials.push((name.unwrap_or_else(|| self.name.clone()), material));
+                let vertices =
+                    part.vertices.iter().zip(part.at_rest()).map(|(vertex, (place, normal))| {
+                        Vertex { position: place.to_array(), normal: normal.to_array(), ..*vertex }
+                    });
+                let content =
+                    MeshContent { vertices: vertices.collect(), indices: part.indices.clone() };
+                meshes.push((content, n));
+            }
+            Looks::of(meshes, materials, &images)
+        })
+    }
+}
+
+impl Part {
+    /// Where each corner is at rest, and the way that it faces there.
+    fn at_rest(&self) -> impl Iterator<Item = (Vec3, Vec3)> {
+        self.vertices.iter().map(|vertex| {
+            let (place, normal) = (Vec3::from(vertex.position), Vec3::from(vertex.normal));
+            let Some(ties) = &self.tied else { return (place, normal) };
+            let joints = vertex.joints.iter().zip(vertex.weights).filter(|(_, share)| *share > 0.0);
+            joints.fold((Vec3::ZERO, Vec3::ZERO), |(there, faces), (joint, share)| {
+                let tie = &ties[usize::from(*joint)].1;
+                (
+                    there + tie.transform_point3(place) * share,
+                    faces + tie.transform_vector3(normal) * share,
+                )
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{Engine, prelude::BASE64_STANDARD};
+
+    /// A slab of two by two metres, whose top lies at the height of 0. Its one texture is grey.
+    fn slab() -> String {
+        let corners = [[-1.0f32, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 0.0, -1.0], [-1.0, 0.0, -1.0]];
+        let order = [0u16, 1, 2, 0, 2, 3];
+        let places = corners.as_flattened().iter().flat_map(|v| v.to_le_bytes());
+        let uvs = [0.5f32; 8];
+        let uvs = uvs.iter().flat_map(|v| v.to_le_bytes());
+        let order = order.iter().flat_map(|v| v.to_le_bytes());
+        let buffer = BASE64_STANDARD.encode(places.chain(uvs).chain(order).collect::<Vec<u8>>());
+        let mut png = vec![];
+        let mut picture = png::Encoder::new(&mut png, 1, 1);
+        picture.set_color(png::ColorType::Rgb);
+        picture.write_header().unwrap().write_image_data(&[188; 3]).unwrap();
+        let picture = BASE64_STANDARD.encode(png);
+        serde_json::json!({
+            "asset": { "version": "2.0" },
+            "scene": 0, "scenes": [{ "nodes": [0] }], "nodes": [{ "mesh": 0 }],
+            "meshes": [{ "primitives": [{
+                "attributes": { "POSITION": 0, "TEXCOORD_0": 1 }, "indices": 2, "material": 0
+            }] }],
+            "materials": [{ "name": "slate", "pbrMetallicRoughness": {
+                "baseColorFactor": [0.5, 0.25, 1.0, 1.0],
+                "baseColorTexture": { "index": 0 }, "metallicFactor": 1.0
+            } }],
+            "textures": [{ "source": 0 }],
+            "images": [{ "uri": format!("data:image/png;base64,{picture}") }],
+            "buffers": [{
+                "uri": format!("data:application/octet-stream;base64,{buffer}"), "byteLength": 92
+            }],
+            "bufferViews": [
+                { "buffer": 0, "byteOffset": 0, "byteLength": 48 },
+                { "buffer": 0, "byteOffset": 48, "byteLength": 32 },
+                { "buffer": 0, "byteOffset": 80, "byteLength": 12 }
+            ],
+            "accessors": [
+                { "bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3",
+                  "min": [-1, 0, -1], "max": [1, 0, 1] },
+                { "bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC2" },
+                { "bufferView": 2, "componentType": 5123, "count": 6, "type": "SCALAR" }
+            ]
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn a_model_has_the_colours_of_its_file() {
+        let file = std::env::temp_dir().join(format!("wse3-slab-{}.gltf", std::process::id()));
+        std::fs::write(&file, slab()).unwrap();
+        let library = Library::default();
+        let loaded = library.load(&file);
+        std::fs::remove_file(&file).unwrap();
+        let loaded = loaded.unwrap();
+        assert_eq!(loaded.reach, [Vec3A::new(-1.0, -1.0, 0.0), Vec3A::new(1.0, 1.0, 0.0)]);
+        let looks = loaded.looks();
+        let look = looks.at(Vec3::new(0.2, 0.3, 0.05), Vec3::Z).unwrap();
+        assert_eq!(looks.names().collect::<Vec<_>>(), ["slate"]);
+        // 188 of 255 is half of the light.
+        let near = look.color.iter().zip([0.25, 0.125, 0.5]).all(|(a, b)| (a - b).abs() < 0.005);
+        assert!(near, "{:?}", look.color);
     }
 }

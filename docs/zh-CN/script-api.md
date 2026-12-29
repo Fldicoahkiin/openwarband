@@ -11,6 +11,7 @@
 | [`plugin.on_mission_start(f)`](#plugin-on-mission-start) | 每个场景的第一步之前调用 `f()` | 是 |  |
 | [`plugin.on_mission_frame(f)`](#plugin-on-mission-frame) | 每次出图前调用 `f()` | 是 |  |
 | [`plugin.scene.ground(x, y, z, reach)`](#plugin-scene-ground) | 问一个位置下面的地面 |  | 是 |
+| [`plugin.scene.surface(x, y, z[, reach])`](#plugin-scene-surface) | 问一个位置下面的地面看上去是什么，尘土和碎屑就能和它相配 |  | 是 |
 | [`plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-sweep) | 问一个胶囊沿直线能走多远 |  | 是 |
 | [`plugin.scene.walk(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-walk) | 移动一个会走路的东西 |  | 是 |
 | [`plugin.scene.ray(x, y, z, dx, dy, dz, reach)`](#plugin-scene-ray) | 问一条直线先碰到什么 |  | 是 |
@@ -101,8 +102,24 @@
 | `z` | 数字 | 它的高度。 |
 | `nx` `ny` `nz` | 数字 | 表面的朝向，长度为 1。 |
 | `material` | 文字 | 加这个形状时给的名称。 |
+
+<a id="plugin-scene-surface"></a>
+## `plugin.scene.surface(x, y, z[, reach])`
+
+问一个位置下面的地面看上去是什么，尘土和碎屑就能和它相配。一次约 30 微秒，抵得上几十次 `plugin.scene.ground`，所以只在需要的那一下问，不要每步都问。第一次问到插件放进来的某个模型时，还要读这个模型的贴图。
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | 数字 | 米，世界坐标。 |
+| `reach` | 大于 0 的数字，可以不写 | 往下最多找多少米，不写是 1。 |
+
+返回一张表。这个位置和它下面最高的表面看上去是什么；没有时是 nil。
+
+| | | |
+|---|---|---|
+| `z` | 数字 | 它的高度。 |
 | `soil` | 文字，不一定有 | 那里刷的地面种类，例如 `turf`。上面有植物或物件时也给出。没有这种地面的地方是 nil，例如室内。 |
-| `surface` | 文字，不一定有 | 看到的材质。物件上是网格的材质，地面上和 `soil` 一样。那里没有画出来的表面时是 nil，例如插件加的形状。 |
+| `surface` | 文字，不一定有 | 看到的材质。物件上是网格的材质，地面上和 `soil` 一样。在插件放进来的模型上是模型的材质。那里没有画出来的表面时是 nil，例如只加了形状、没有放模型。 |
 | `r` `g` `b` | 数字，不一定有 | 表面的颜色，取周围一米左右的平均。线性的，0 到 1，可以直接用在绘图和特效里。不含光照，夜里也一样。 |
 
 <a id="plugin-scene-sweep"></a>

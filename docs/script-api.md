@@ -11,6 +11,7 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`plugin.on_mission_start(f)`](#plugin-on-mission-start) | Calls `f()` before the first step of a scene | yes |  |
 | [`plugin.on_mission_frame(f)`](#plugin-on-mission-frame) | Calls `f()` before each picture | yes |  |
 | [`plugin.scene.ground(x, y, z, reach)`](#plugin-scene-ground) | Asks for the ground below a place |  | yes |
+| [`plugin.scene.surface(x, y, z[, reach])`](#plugin-scene-surface) | Asks what the ground below a place looks like, so that dust and splinters fit it |  | yes |
 | [`plugin.scene.sweep(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-sweep) | Asks how far a capsule can go in a straight line |  | yes |
 | [`plugin.scene.walk(x, y, z, radius, height, dx, dy, dz)`](#plugin-scene-walk) | Moves something that walks |  | yes |
 | [`plugin.scene.ray(x, y, z, dx, dy, dz, reach)`](#plugin-scene-ray) | Asks what a straight line meets first |  | yes |
@@ -101,8 +102,24 @@ Gives a table. The highest surface at or below the place, or nil.
 | `z` | number | Its height. |
 | `nx` `ny` `nz` | number | The direction the surface faces, one metre long. |
 | `material` | text | The name that the shape was given. |
+
+<a id="plugin-scene-surface"></a>
+## `plugin.scene.surface(x, y, z[, reach])`
+
+Asks what the ground below a place looks like, so that dust and splinters fit it. This takes some 30 microseconds, as long as dozens of calls of `plugin.scene.ground`, so ask at the moment when it is needed and not in every step. The first question at a model of a plugin also reads the images of the model.
+
+| | | |
+|---|---|---|
+| `x` `y` `z` | number | Metres, in the world. |
+| `reach` | number above 0, may be left out | How far down to look, in metres. 1 if it is left out. |
+
+Gives a table. What the highest surface at or below the place looks like, or nil.
+
+| | | |
+|---|---|---|
+| `z` | number | Its height. |
 | `soil` | text, not always there | The kind of ground that is painted there, such as `turf`, also under a plant or a prop. nil where there is no such ground, as in rooms. |
-| `surface` | text, not always there | The material that is seen there. On a prop that of its mesh, and on the ground the same as `soil`. nil where nothing is seen, as on a shape that a plugin has added. |
+| `surface` | text, not always there | The material that is seen there. On a prop that of its mesh, and on the ground the same as `soil`. On a model that a plugin has put up it is that of the model. nil where nothing is seen, as on a shape without a model. |
 | `r` `g` `b` | number, not always there | What colour the surface has, on the average of a metre or so. Linear from 0 to 1, as drawings and effects take it, and without any light: at night it is the same. |
 
 <a id="plugin-scene-sweep"></a>

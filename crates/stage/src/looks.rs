@@ -350,6 +350,9 @@ pub struct Look {
 
 /// A triangle in its place.
 struct Triangle<'l> {
+    /// Where it is from, and the position of that among those that were asked.
+    looks: &'l Looks,
+    part: usize,
     /// 0 if it covers by itself, and 1 if it does by its alpha.
     kind: usize,
     thing: &'l Thing,
@@ -406,6 +409,67 @@ fn best<'l>(
     best.map(|best| best.map(|(_, found)| found))
 }
 
+/// What is seen at a point that faces about this way, where several looks are together, and in which of
+/// them. Each has its place in the world. What people walk on and bump into are simple bodies, and what
+/// is seen may lie a little away from them.
+pub fn seen_at(parts: &[(&Looks, Affine3A)], point: Vec3, normal: Vec3) -> Option<(usize, Look)> {
+    let around = |reach: f32| {
+        let mut triangles = vec![];
+        for (part, (looks, place)) in parts.iter().enumerate() {
+            looks.near((part, *place), point, reach, &mut triangles);
+        }
+        triangles
+    };
+    let mut near = REACH.iter().map(|reach| (*reach, around(*reach + STEP)));
+    let (triangles, (part, material, color, covers)) = near.find_map(|(reach, triangles)| {
+        let seen = seen(&triangles, point, normal, reach, true)?;
+        Some((triangles, seen))
+    })?;
+    let side = normal.any_orthonormal_vector() * STEP;
+    let other = normal.cross(side);
+    let ways =
+        [side, -side, other, -other, side + other, side - other, other - side, -side - other];
+    let around =
+        ways.iter().filter_map(|way| seen(&triangles, point + *way, normal, REACH[0], false));
+    // Where leaves leave a hole, there is nothing to add.
+    let start = (color.map(|c| c * covers), covers);
+    let (sum, whole) = around.fold(start, |(sum, whole), (_, _, color, covers)| {
+        ([0, 1, 2].map(|c| sum[c] + color[c] * covers), whole + covers)
+    });
+    let (looks, place) = parts[part];
+    let known = (!looks.materials[material].0.is_empty()).then_some(material);
+    let there = || looks.soil(place.inverse().transform_point3(point).truncate());
+    let material = known.or_else(there)?;
+    Some((part, Look { material, color: sum.map(|c| c / whole.max(1e-4)) }))
+}
+
+/// Where the triangle is from that is seen on a line through a point, or `beside` it, with its material,
+/// the colour, and how much of it is covered.
+fn seen(
+    triangles: &[Triangle],
+    point: Vec3,
+    normal: Vec3,
+    reach: f32,
+    beside: bool,
+) -> Option<(usize, usize, [f32; 3], f32)> {
+    let [below, over] = best(triangles, point, normal, reach, beside);
+    let color = |found: &Found| found.triangle.looks.color(found);
+    // Earth on a floor, or a shadow that is painted there, covers what it lies on by its alpha.
+    let (found, color, covers) = match (below, over) {
+        (Some(below), Some(over)) if over.above >= below.above - 1e-3 => {
+            let [[r, g, b, covers], [x, y, z, alpha]] = [&below, &over].map(color);
+            let color = [(r, x), (g, y), (b, z)].map(|(a, b)| a + (b - a) * alpha);
+            (if alpha < 0.5 { below } else { over }, color, covers.max(alpha))
+        }
+        (Some(one), _) | (None, Some(one)) => {
+            let [r, g, b, covers] = color(&one);
+            (one, [r, g, b], covers)
+        }
+        (None, None) => return None,
+    };
+    Some((found.triangle.part, found.triangle.thing.material, color, covers))
+}
+
 impl Looks {
     /// `meshes`, `spheres`, `materials` and `textures` are those that handles in `statics` name.
     pub(crate) fn new(
@@ -452,19 +516,30 @@ impl Looks {
         }
     }
 
+    /// Things that no place of the game has: meshes with a position in `materials` each. Handles in
+    /// those are positions in `images`, which are colours.
+    pub fn of(
+        meshes: Vec<(MeshContent, usize)>,
+        materials: Vec<(String, Material)>,
+        images: &[Option<Image>],
+    ) -> Self {
+        let kept = |image: &Image| Kept::Small(Small::new(image, TextureUse::Color));
+        let textures = images.iter().map(|image| image.as_ref().map(kept)).collect();
+        let mut looks = Self { materials, textures, ..Self::default() };
+        for (shape, (content, material)) in meshes.into_iter().enumerate() {
+            let (sphere, material) = (content.sphere(), MaterialId(material as u32));
+            looks.things.push(Thing::new(Affine3A::IDENTITY, sphere, shape, material));
+            looks.shapes.push(Shape { content: Arc::new(content), tree: OnceCell::new() });
+        }
+        looks.divide();
+        looks
+    }
+
     /// Triangles without a texture, in the colours of their corners.
     pub fn plain(name: &str, vertices: &[Vertex]) -> Self {
         let indices = (0..vertices.len() as u32).collect();
         let content = MeshContent { vertices: vertices.to_vec(), indices };
-        let thing = Thing::new(Affine3A::IDENTITY, content.sphere(), 0, MaterialId(0));
-        let mut looks = Self {
-            things: vec![thing],
-            shapes: vec![Shape { content: Arc::new(content), tree: OnceCell::new() }],
-            materials: vec![(name.to_owned(), Material::default())],
-            ..Self::default()
-        };
-        looks.divide();
-        looks
+        Self::of(vec![(content, 0)], vec![(name.to_owned(), Material::default())], &[])
     }
 
     /// Names of materials and of kinds of ground.
@@ -477,63 +552,21 @@ impl Looks {
         Some(self.materials.len() + self.soils.at(place)?)
     }
 
-    /// The surface at a point that faces about this way. What people walk on and bump into are simple
-    /// bodies, and what is seen may lie a little away from them.
+    /// The surface at a point that faces about this way.
     pub fn at(&self, point: Vec3, normal: Vec3) -> Option<Look> {
-        let mut near = REACH.iter().map(|reach| (*reach, self.near(point, *reach + STEP)));
-        let (triangles, (material, color, covers)) = near.find_map(|(reach, triangles)| {
-            let seen = self.seen(&triangles, point, normal, reach, true)?;
-            Some((triangles, seen))
-        })?;
-        let side = normal.any_orthonormal_vector() * STEP;
-        let other = normal.cross(side);
-        let ways =
-            [side, -side, other, -other, side + other, side - other, other - side, -side - other];
-        let around = ways
-            .iter()
-            .filter_map(|way| self.seen(&triangles, point + *way, normal, REACH[0], false));
-        // Where leaves leave a hole, there is nothing to add.
-        let start = (color.map(|c| c * covers), covers);
-        let (sum, whole) = around.fold(start, |(sum, whole), (_, color, covers)| {
-            ([0, 1, 2].map(|c| sum[c] + color[c] * covers), whole + covers)
-        });
-        let known = (!self.materials[material].0.is_empty()).then_some(material);
-        let material = known.or_else(|| self.soil(point.truncate()))?;
-        Some(Look { material, color: sum.map(|c| c / whole.max(1e-4)) })
+        seen_at(&[(self, Affine3A::IDENTITY)], point, normal).map(|(_, look)| look)
     }
 
-    /// The material and the colour that is seen on a line through a point, or `beside` it, and how much
-    /// of it is covered.
-    fn seen(
-        &self,
-        triangles: &[Triangle],
+    /// Adds the triangles around a point of the world, where this is the part with a number at a place.
+    fn near<'l>(
+        &'l self,
+        (part, home): (usize, Affine3A),
         point: Vec3,
-        normal: Vec3,
         reach: f32,
-        beside: bool,
-    ) -> Option<(usize, [f32; 3], f32)> {
-        let [below, over] = best(triangles, point, normal, reach, beside);
-        // Earth on a floor, or a shadow that is painted there, covers what it lies on by its alpha.
-        match (below, over) {
-            (Some(below), Some(over)) if over.above >= below.above - 1e-3 => {
-                let [[r, g, b, covers], [x, y, z, alpha]] =
-                    [&below, &over].map(|one| self.color(one));
-                let color = [(r, x), (g, y), (b, z)].map(|(a, b)| a + (b - a) * alpha);
-                let material = if alpha < 0.5 { below } else { over }.triangle.thing.material;
-                Some((material, color, covers.max(alpha)))
-            }
-            (Some(one), _) | (None, Some(one)) => {
-                let [r, g, b, covers] = self.color(&one);
-                Some((one.triangle.thing.material, [r, g, b], covers))
-            }
-            (None, None) => None,
-        }
-    }
-
-    /// The triangles around a point.
-    fn near(&self, point: Vec3, reach: f32) -> Vec<Triangle<'_>> {
+        out: &mut Vec<Triangle<'l>>,
+    ) {
+        let point = home.inverse().transform_point3(point);
         let square = (point.truncate() / SQUARE).floor().as_ivec2();
-        let mut out = vec![];
         let there = self.squares.get(&square.to_array()).into_iter().flatten();
         for &n in self.large.iter().chain(there) {
             let thing = &self.things[n as usize];
@@ -552,14 +585,14 @@ impl Looks {
             let Mat3A { x_axis, y_axis, z_axis } = thing.back.matrix3;
             let half = Vec3::from((x_axis.abs() + y_axis.abs() + z_axis.abs()) * reach);
             let tree = shape.tree.get_or_init(|| Tree::new(mesh));
+            let place = home * thing.place;
             tree.near(middle - half, middle + half, |t| {
                 let at = t as usize * 3;
                 let corners = [0, 1, 2].map(|n| &mesh.vertices[mesh.indices[at + n] as usize]);
-                let places = corners.map(|v| thing.place.transform_point3(v.position.into()));
-                out.push(Triangle { kind, thing, corners, places });
+                let places = corners.map(|v| place.transform_point3(v.position.into()));
+                out.push(Triangle { looks: self, part, kind, thing, corners, places });
             });
         }
-        out
     }
 
     /// As `texels` in `scene.wgsl`, over as much of the texture as lies between two of the places that
@@ -752,6 +785,34 @@ mod tests {
         check(at(2.0), [0.25, 0.0, 0.75]);
         check(at(6.0), [0.75, 0.0, 0.25]);
         assert_eq!([at(2.0), at(6.0)].map(|look| look.unwrap().material), [0, 1]);
+    }
+
+    #[test]
+    fn a_slab_on_a_meadow_hides_it_wherever_it_lies() {
+        let square = |edge: f32, color: [u8; 4]| {
+            let corners = [[-edge, -edge], [edge, -edge], [edge, edge], [-edge, edge]];
+            let vertices = corners
+                .map(|[x, y]| Vertex { color, ..vertex(Vec3::new(x, y, 0.0), Vec3::Z, [0.0; 2]) });
+            MeshContent { vertices: vertices.to_vec(), indices: vec![0, 1, 2, 0, 2, 3] }
+        };
+        let of = |name: &str, content| {
+            Looks::of(vec![(content, 0)], vec![(name.to_owned(), Material::default())], &[])
+        };
+        let meadow = of("meadow", square(50.0, [0, 255, 0, 255]));
+        let slab = of("slab", square(1.0, [255, 0, 0, 255]));
+        // Far from the middle of the meadow, turned by an eighth, and five centimetres high.
+        let place = Affine3A::from_rotation_translation(
+            glam::Quat::from_rotation_z(0.785),
+            Vec3::new(30.0, -20.0, 0.05),
+        );
+        let parts = [(&meadow, Affine3A::IDENTITY), (&slab, place)];
+        let at = |x: f32, y: f32| seen_at(&parts, Vec3::new(x, y, 0.0), Vec3::Z).unwrap();
+        // Its corners reach further than its edges.
+        let [middle, corner, beside] = [at(30.0, -20.0), at(31.3, -20.0), at(31.3, -21.3)];
+        assert_eq!([middle.0, corner.0, beside.0], [1, 1, 0]);
+        assert_eq!([middle.1.color, beside.1.color], [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        // What is there without the slab.
+        assert!(slab.at(Vec3::new(30.0, -20.0, 0.0), Vec3::Z).is_none());
     }
 
     #[test]

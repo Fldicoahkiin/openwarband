@@ -53,7 +53,7 @@ struct Start {
     settings: Option<PathBuf>,
     solid: Option<Solid>,
     /// What the surfaces of the place look like.
-    looks: Option<Rc<Looks>>,
+    looks: Rc<Looks>,
     listening: Listening,
 }
 
@@ -86,9 +86,7 @@ impl Start {
             if let (Some(solid), Some(placed)) = (&self.solid, drawer.placed()) {
                 place::fill(world, placed, solid);
             }
-            if let Some(looks) = &self.looks {
-                looks::show(world, looks);
-            }
+            looks::show(world, &self.looks, &drawer.library);
         })?;
         let bare = {
             let world = host.world();
@@ -97,7 +95,8 @@ impl Start {
         if bare {
             let (yard, mut world) = (Yard::new(), host.world_mut());
             world.scene.add_shape(&yard.corners(), "stone");
-            looks::show(&mut world, &Rc::new(Looks::plain("stone", &yard.vertices)));
+            let stones = Looks::plain("stone", &yard.vertices);
+            looks::show(&mut world, &Rc::new(stones), &drawer.library);
         }
         Ok((Play::new(host), bare))
     }
@@ -141,7 +140,7 @@ impl<'a> Session<'a> {
             language: setup.language,
             settings: setup.settings,
             solid,
-            looks: drawer.looks().map(Rc::new),
+            looks: Rc::new(drawer.looks().unwrap_or_default()),
             listening: setup.listening,
         };
         // A recording knows the values that it was made with if it knows what came of it.

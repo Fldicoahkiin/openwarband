@@ -1,29 +1,51 @@
 //! What surfaces look like, for plugins that ask.
 
-use glam::{DVec2, DVec3};
+use crate::models::Library;
+use glam::{Affine3A, DVec2, DVec3, Vec3A};
 use std::rc::Rc;
-use wse3_play::{Look, Looks, MaterialId, World};
+use wse3_play::{Look, Looks, Model, World};
+use wse3_stage::seen_at;
 
-/// The looks of a scene, with the numbers that its names have in a world.
+/// The looks of a place, and the files that plugins may have put up there.
 #[derive(Debug)]
 struct Seen {
-    looks: Rc<wse3_stage::Looks>,
-    ids: Vec<MaterialId>,
+    place: Rc<wse3_stage::Looks>,
+    library: Library,
 }
 
+/// Metres from a point within which a model counts.
+const NEAR: f32 = 2.0;
+
 impl Looks for Seen {
-    fn look(&self, point: DVec3, normal: DVec3) -> Option<Look> {
-        let look = self.looks.at(point.as_vec3(), normal.as_vec3())?;
-        Some(Look { material: self.ids[look.material], color: look.color })
+    fn look(
+        &self,
+        models: &mut dyn Iterator<Item = &Model>,
+        point: DVec3,
+        normal: DVec3,
+    ) -> Option<Look> {
+        let at = point.as_vec3();
+        let near = models.filter_map(|model| {
+            let loaded = self.library.known(&model.file)?;
+            let [low, high] = loaded.reach;
+            let there = Vec3A::from(model.place.inverse().transform_point3(at));
+            let away = (there - there.clamp(low, high)).length();
+            (away < NEAR).then_some((loaded, model.place))
+        });
+        let near: Vec<_> = near.collect();
+        let models = near.iter().map(|(loaded, place)| (loaded.looks(), *place));
+        let parts: Vec<_> =
+            [(&*self.place, Affine3A::IDENTITY)].into_iter().chain(models).collect();
+        let (part, look) = seen_at(&parts, at, normal.as_vec3())?;
+        let material = parts[part].0.names().nth(look.material)?.to_owned();
+        Some(Look { material, color: look.color })
     }
 
-    fn soil(&self, place: DVec2) -> Option<MaterialId> {
-        self.looks.soil(place.as_vec2()).map(|soil| self.ids[soil])
+    fn soil(&self, place: DVec2) -> Option<&str> {
+        self.place.names().nth(self.place.soil(place.as_vec2())?)
     }
 }
 
 /// Lets plugins of this world ask for them.
-pub fn show(world: &mut World, looks: &Rc<wse3_stage::Looks>) {
-    let ids = looks.names().map(|name| world.scene.material_id(name)).collect();
-    world.looks = Some(Box::new(Seen { looks: looks.clone(), ids }));
+pub fn show(world: &mut World, place: &Rc<wse3_stage::Looks>, library: &Library) {
+    world.looks = Some(Box::new(Seen { place: place.clone(), library: library.clone() }));
 }

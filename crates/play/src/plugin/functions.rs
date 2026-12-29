@@ -321,13 +321,27 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
         let Some(g) = s.world.scene.ground(DVec3::new(x, y, z), reach) else {
             return ().into_lua_multi(lua);
         };
+        (g.height, g.normal.x, g.normal.y, g.normal.z, g.material.0).into_lua_multi(lua)
+    });
+    function!("plugin.scene.surface", |lua,
+                                       s,
+                                       _owner: u32,
+                                       x: f64,
+                                       y: f64,
+                                       z: f64,
+                                       reach: Option<f64>| {
+        let s = &mut *s;
+        let Some(g) = s.world.scene.ground(DVec3::new(x, y, z), reach.unwrap_or(1.0)) else {
+            return ().into_lua_multi(lua);
+        };
+        let look = s.world.look(DVec3::new(x, y, g.height), g.normal);
         let looks = s.world.looks.as_ref();
-        let look = looks.and_then(|looks| looks.look(DVec3::new(x, y, g.height), g.normal));
         let soil = looks.and_then(|looks| looks.soil(DVec2::new(x, y)));
-        let [red, green, blue] = [0, 1, 2].map(|c| look.map(|look| look.color[c]));
-        let DVec3 { x: nx, y: ny, z: nz } = g.normal;
-        let seen = (look.map(|look| look.material.0), red, green, blue);
-        (g.height, nx, ny, nz, g.material.0, soil.map(|soil| soil.0), seen).into_lua_multi(lua)
+        let soil = soil.map(|name| s.world.scene.material_id(name).0);
+        let (material, color) = look.map(|look| (look.material, look.color)).unzip();
+        let material = material.map(|name| s.world.scene.material_id(&name).0);
+        let [red, green, blue] = [0, 1, 2].map(|c| color.map(|color| color[c]));
+        (g.height, soil, material, red, green, blue).into_lua_multi(lua)
     });
     function!("plugin.scene.walk", |lua,
                                     s,

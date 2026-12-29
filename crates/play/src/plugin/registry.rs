@@ -245,6 +245,31 @@ pub const FUNCTIONS: &[Function] = &[
                 NORMAL[1],
                 NORMAL[2],
                 MATERIAL,
+            ],
+            text(
+                "The highest surface at or below the place, or nil.",
+                "这个位置和它下面最高的表面；没有时是 nil。",
+            ),
+        ),
+        text: text("Asks for the ground below a place.", "问一个位置下面的地面。"),
+        changes: false,
+    },
+    Function {
+        path: "plugin.scene.surface",
+        takes: &[
+            PLACE[0],
+            PLACE[1],
+            PLACE[2],
+            maybe(
+                "reach",
+                Kind::Size,
+                "How far down to look, in metres. 1 if it is left out.",
+                "往下最多找多少米，不写是 1。",
+            ),
+        ],
+        gives: Gives::Fields(
+            &[
+                field("z", Kind::Number, "Its height.", "它的高度。"),
                 maybe(
                     "soil",
                     Kind::Material,
@@ -254,8 +279,8 @@ pub const FUNCTIONS: &[Function] = &[
                 maybe(
                     "surface",
                     Kind::Material,
-                    "The material that is seen there. On a prop that of its mesh, and on the ground the same as `soil`. nil where nothing is seen, as on a shape that a plugin has added.",
-                    "看到的材质。物件上是网格的材质，地面上和 `soil` 一样。那里没有画出来的表面时是 nil，例如插件加的形状。",
+                    "The material that is seen there. On a prop that of its mesh, and on the ground the same as `soil`. On a model that a plugin has put up it is that of the model. nil where nothing is seen, as on a shape without a model.",
+                    "看到的材质。物件上是网格的材质，地面上和 `soil` 一样。在插件放进来的模型上是模型的材质。那里没有画出来的表面时是 nil，例如只加了形状、没有放模型。",
                 ),
                 maybe(
                     "r",
@@ -267,11 +292,14 @@ pub const FUNCTIONS: &[Function] = &[
                 maybe("b", Kind::Number, "", ""),
             ],
             text(
-                "The highest surface at or below the place, or nil.",
-                "这个位置和它下面最高的表面；没有时是 nil。",
+                "What the highest surface at or below the place looks like, or nil.",
+                "这个位置和它下面最高的表面看上去是什么；没有时是 nil。",
             ),
         ),
-        text: text("Asks for the ground below a place.", "问一个位置下面的地面。"),
+        text: text(
+            "Asks what the ground below a place looks like, so that dust and splinters fit it. This takes some 30 microseconds, as long as dozens of calls of `plugin.scene.ground`, so ask at the moment when it is needed and not in every step. The first question at a model of a plugin also reads the images of the model.",
+            "问一个位置下面的地面看上去是什么，尘土和碎屑就能和它相配。一次约 30 微秒，抵得上几十次 `plugin.scene.ground`，所以只在需要的那一下问，不要每步都问。第一次问到插件放进来的某个模型时，还要读这个模型的贴图。",
+        ),
         changes: false,
     },
     Function {

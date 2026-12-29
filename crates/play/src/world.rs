@@ -1,8 +1,8 @@
 //! What plugins look at and change. It knows nothing of Lua.
 
 use crate::{
-    Body, Bone, Drawing, Event, Figure, Looks, Playing, Scene, ShapeId, SoundEvent, SoundId, View,
-    VoiceId, Whence,
+    Body, Bone, Drawing, Event, Figure, Look, Looks, Playing, Scene, ShapeId, SoundEvent, SoundId,
+    View, VoiceId, Whence,
     camera::Camera,
     effects::{Effects, Ground, Voice},
     people::People,
@@ -105,6 +105,13 @@ impl World {
 
     pub fn models(&self) -> impl Iterator<Item = (ModelId, &Model)> {
         self.models.iter().map(|(&id, (_, model))| (id, model))
+    }
+
+    /// What the surface at a point looks like that faces this way. This takes far longer than to find
+    /// the point.
+    pub(crate) fn look(&self, point: DVec3, normal: DVec3) -> Option<Look> {
+        let models = &mut self.models.values().map(|(_, model)| model);
+        self.looks.as_ref()?.look(models, point, normal)
     }
 
     /// Triangles of this picture, in the order in which they are drawn.

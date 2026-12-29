@@ -188,7 +188,7 @@ body:remove()
 
 三个角一个三角形，从正面看是逆时针。用同一张表做出的角色共用一份模型。
 
-`plugin.scene.add_model(path, x, y, z, yaw)` 放一个不动的模型。它只管画；要挡路，另外用 [`add_shape`](#scene)。
+`plugin.scene.add_model(path, x, y, z, yaw)` 放一个不动的模型。它只管画；要挡路，另外用 [`add_shape`](#scene)，这时 [`surface`](#scene) 会给出模型的材质和颜色。
 
 <a id="people"></a>
 ## 人
@@ -264,7 +264,8 @@ qx, qy, qz, qw = qx / length, qy / length, qz / length, qw / length
 ```lua
 local scene = plugin.scene
 scene.walk(x, y, z, radius, height, dx, dy, dz)   --> { x, y, z, ground, wall, nx, ny, nz }
-scene.ground(x, y, z, reach)                      --> { z, nx, ny, nz, material, soil, surface, r, g, b } 或 nil
+scene.ground(x, y, z, reach)                      --> { z, nx, ny, nz, material } 或 nil
+scene.surface(x, y, z, reach)                     --> { z, soil, surface, r, g, b } 或 nil
 scene.sweep(x, y, z, radius, height, dx, dy, dz)  --> { share, x, y, z, nx, ny, nz, material, inside } 或 nil
 scene.ray(x, y, z, dx, dy, dz, reach)             --> { distance, x, y, z, nx, ny, nz, material } 或 nil
 scene.entry(number)                               --> { x, y, z, yaw } 或 nil
@@ -273,7 +274,8 @@ shape:remove()
 ```
 
 - **`walk`** 给用两只脚走路的东西用：沿着墙滑，上下 60 厘米以内的台阶和 62 度以内的斜坡，一直贴着地面，头顶不够高的地方过不去。`dz` 大于 0 是起跳，否则是脚下没有地面时往下落多少。
-- **`ground`** 从 `z` 往下找。比 `z` 高不到一毫米的表面也算。它还说明那里看上去是什么，尘土和碎屑就能和地面相配：`soil` 是地面的种类，`surface` 是材质，`r`、`g`、`b` 是不含光照的颜色。
+- **`ground`** 从 `z` 往下找。比 `z` 高不到一毫米的表面也算。
+- **`surface`** 找的是同一个位置，说明那里看上去是什么，尘土和碎屑就能和它相配：`soil` 是那里刷的地面种类，`surface` 是材质，`r`、`g`、`b` 是不含光照的颜色。在 [`add_model`](#model) 放进来的模型上，给出的是模型的材质和颜色。一次约 30 微秒，抵得上几十次 `ground`。高度可以随便问，样子只在脚落地或打中的那一下问。`reach` 不写是 1。
 - **下面什么都没有**：把 `reach` 写得很长，`ground` 仍然给 nil，就说明那里多深都没有表面。这时悬空的人已经掉出场景，会一直往下掉，要把他送回去：
 
   ```lua

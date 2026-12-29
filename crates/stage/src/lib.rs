@@ -15,4 +15,4 @@ pub mod solid;
 pub mod stage;
 
 pub use flames::{Source, Sprites, corner, eye};
-pub use looks::{Look, Looks};
+pub use looks::{Look, Looks, seen_at};
