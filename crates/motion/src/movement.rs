@@ -25,6 +25,10 @@ const MOST_SPEED: f32 = 1000.0;
 /// Metres that a bone may be away from the one that it hangs on, and the same in heights of the figure
 /// for those that do not carry it as a whole.
 const FARTHEST: f32 = 1000.0;
+/// How many times as far as its end a movement may be on the way there, for a push to follow it.
+const DETOUR: f32 = 1.5;
+/// Seconds that a push takes at least with a movement that has no end.
+const LEAST_PUSH: f32 = 0.4;
 const FARTHEST_PART: f32 = 20.0;
 /// Times that a movement may name for one thing.
 const MOST_TIMES: usize = 1000;
@@ -226,6 +230,8 @@ pub struct Movement {
     pub at: Vec<[f32; 2]>,
     /// The way from start to end.
     pub whole: Rigid,
+    /// Whether it goes there, and not much farther on the way and back again.
+    goes: bool,
     /// When the first leg comes down, and how much later the second one does.
     beats: Option<[f32; 2]>,
     clip: usize,
@@ -292,6 +298,7 @@ impl Movement {
             toward: 0.0,
             at: about.at.iter().copied().filter(|[a, b]| *a <= *b && *a >= 0.0).collect(),
             whole: Rigid::IDENTITY,
+            goes: false,
             beats: None,
             clip,
             start: of.start,
@@ -311,6 +318,9 @@ impl Movement {
                 out.whole.at = out.drift * length;
             }
         }
+        let far = |n: u8| out.way_within(figure, length * f32::from(n) / 32.0).at.length();
+        let far = (1..=32).map(far).fold(0.0, f32::max);
+        out.goes = out.whole.at.length() > (far / DETOUR).max(0.05);
         if length > 0.0 {
             let way = out.whole.at;
             out.speed = way.length() / length;
@@ -496,6 +506,26 @@ impl Movement {
         // Turning on the way: only a few rounds are ever asked for at once.
         let one = if rounds < 0.0 { self.whole.inverse() } else { self.whole };
         (0..rounds.abs().min(64.0) as usize).fold(Rigid::IDENTITY, |way, _| way * one) * within
+    }
+
+    /// Seconds in which a push with this movement is over. One that has no end takes some time all the
+    /// same, however short it is.
+    pub(crate) fn pushes(&self) -> f32 {
+        let ends = !self.loops && self.length > 0.0;
+        if ends || self.goes { self.length } else { self.length.max(LEAST_PUSH) }
+    }
+
+    /// How much of a push is over after some seconds, up to 1. It goes as the movement does. With one
+    /// that goes nowhere, it is fast at first and then slower.
+    pub(crate) fn pushed(&self, figure: &Figure, time: f32) -> f32 {
+        let over = self.pushes();
+        if time >= over {
+            return 1.0;
+        }
+        if self.goes {
+            return self.way(figure, time).at.dot(self.whole.at) / self.whole.at.length_squared();
+        }
+        1.0 - (1.0 - time / over).powi(2)
     }
 
     /// The moment of a walk after some rounds. A round starts when the first leg comes down, and is

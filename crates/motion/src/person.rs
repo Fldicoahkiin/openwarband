@@ -857,7 +857,8 @@ impl Person {
                 Some(way) => {
                     // Whoever is struck gives way at once.
                     let off = off + way * self.base.told.push.clamp(0.0, MOST_GIVE);
-                    let whole = self.base.length(&graph, &figure, &self.takes).unwrap_or(f32::MAX);
+                    let of = |p: &Part| figure.movements[p.movement].pushes() * p.weight;
+                    let whole = from.iter().map(of).sum();
                     let over = (off.length() * SWAYS).max(LEAST_SWAY).min(whole);
                     (Fade::default(), Fade::new(Vec3::ZERO, off, over))
                 }
@@ -932,27 +933,16 @@ impl Person {
         speed
     }
 
-    /// The way of a movement, or that of the push that began it: as far, in its direction. A movement
-    /// that goes nowhere is pushed fast at first and then slower.
+    /// The way of a movement, or that of the push that began it: as far, in its direction.
     fn carried(&self, from: &[Part], to: &[Part]) -> Rigid {
         let own = way(&self.figure, from, to);
         let state = &self.graph.states[self.base.state];
         let Some(push) = self.base.told.way().filter(|_| state.push) else { return own };
-        let movements = &self.figure.movements;
-        let whole: Vec3 = from.iter().map(|p| movements[p.movement].whole.at * p.weight).sum();
-        let share = if whole.length() > 0.05 {
-            own.at.dot(whole) / whole.length_squared()
-        } else {
-            let gone = |parts: &[Part]| -> f32 {
-                let left = |p: &Part| {
-                    let length = movements[p.movement].length;
-                    let left = if length > 0.0 { 1.0 - p.time / length } else { 0.0 };
-                    p.weight * left.clamp(0.0, 1.0).powi(2)
-                };
-                1.0 - parts.iter().map(left).sum::<f32>()
-            };
-            gone(to) - gone(from)
+        let pushed = |parts: &[Part]| -> f32 {
+            let of = |p: &Part| &self.figure.movements[p.movement];
+            parts.iter().map(|p| of(p).pushed(&self.figure, p.time) * p.weight).sum()
         };
+        let share = pushed(to) - pushed(from);
         let push = self.root.turn.conjugate() * push * self.base.told.push;
         Rigid::new(own.turn, push * share)
     }

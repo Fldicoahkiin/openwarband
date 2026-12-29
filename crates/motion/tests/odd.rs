@@ -230,6 +230,41 @@ fn legs_that_a_movement_draws_in_and_stumps_have_places() {
     }
 }
 
+/// How far somebody is after a push of 3 m with a movement, and how far he was at most on the way.
+fn pushed(movement: &str) -> (f32, f32) {
+    let figure = support::sticks();
+    let text = r#"return {
+        start = "stand",
+        states = { stand = { play = "stand" }, struck = { play = "MOVEMENT", push = true } },
+        go = { { from = "stand", to = "struck", on = "struck" } },
+    }"#;
+    let text = text.replace("MOVEMENT", movement);
+    let graph = Arc::new(Graph::read(&text, "pushed.lua", &figure).unwrap());
+    let mut world = World::new();
+    let ground = [Vec3::new(-20.0, -20.0, 0.0), Vec3::X * 60.0, Vec3::Y * 60.0];
+    world.add_solid(&ground).unwrap();
+    let id = world.add(Person::new(figure, graph, Vec3::ZERO, 0.0));
+    world.person_mut(id).unwrap().send("struck", Told { dx: 1.0, push: 3.0, ..Told::default() });
+    let far = (0..90).map(|_| {
+        world.step();
+        world.person(id).unwrap().root.at.length()
+    });
+    let far: Vec<f32> = far.collect();
+    (far[89], far.iter().copied().fold(0.0, f32::max))
+}
+
+#[test]
+fn a_push_goes_no_farther_with_a_movement_that_comes_back() {
+    let (end, most) = pushed("lunge");
+    assert!((end - 3.0).abs() < 0.05 && most < 3.1, "{end} m, {most} m at most");
+}
+
+#[test]
+fn a_push_ends_where_it_says_with_a_movement_that_is_over_at_once() {
+    let (end, most) = pushed("blink");
+    assert!((end - 3.0).abs() < 0.05 && most < 3.1, "{end} m, {most} m at most");
+}
+
 #[test]
 fn odd_men_of_blocks_move_or_are_refused_with_a_reason() {
     odd_figures(&[open(Path::new(MAN))], 800);

@@ -40,7 +40,8 @@ const BONES: [(&str, &str, [f32; 3]); 15] = [
 ];
 
 /// `stand` and `cower` go on for ever, `walk` goes ahead at 1.4 m/s, and `wave` and `fall` end. `melt`
-/// draws one shin and the other thigh in to nothing.
+/// draws one shin and the other thigh in to nothing. `lunge` goes 2 m ahead and nearly back again,
+/// and `blink` goes on for ever, but is over in less than a step.
 pub fn sticks() -> Arc<Figure> {
     let node = |name: &str| BONES.iter().position(|bone| bone.0 == name).unwrap();
     let nodes = BONES.map(|(name, parent, at)| Node {
@@ -91,7 +92,17 @@ pub fn sticks() -> Arc<Figure> {
         clip("fall", 0.8, vec![turn("hips", [0.0, 0.8, 1.5], 0.8)]),
     ];
     let melt = vec![shift("foot.R", Vec3::NEG_Z * 0.001, 1.0), shift("shin.L", Vec3::ZERO, 1.0)];
-    let clips = [clips, vec![clip("melt", 1.0, melt)]].concat();
+    let lunge = Track {
+        node: node("root"),
+        translation: Some(Vector::Whole(Curve {
+            times: vec![0.0, 0.5, 1.0],
+            values: [0.0, 2.0, 0.06].map(|y| Vec3::Y * y).to_vec(),
+            shape: CurveShape::Linear,
+        })),
+        ..Track::default()
+    };
+    let clips = [clips, vec![clip("melt", 1.0, melt), clip("lunge", 1.0, vec![lunge])]].concat();
+    let clips = [clips, vec![clip("blink", 0.011, vec![])]].concat();
     let model = Model { nodes: nodes.into(), clips, ..Model::default() };
     let about = r#"{"animations": [
         {"extras": {"loops": true, "feet": {"right": [[0, 2]], "left": [[0, 2]]}}},
@@ -99,7 +110,9 @@ pub fn sticks() -> Arc<Figure> {
         {"extras": {"loops": true, "feet": {"right": [[0, 0.55]], "left": [[0.5, 1], [0, 0.05]]}}},
         {"extras": {"loops": false, "at": [0.2, 0.3]}},
         {"extras": {"loops": false}},
-        {"extras": {"loops": false, "feet": {"right": [[0, 1]], "left": [[0, 1]]}}}
+        {"extras": {"loops": false, "feet": {"right": [[0, 1]], "left": [[0, 1]]}}},
+        {"extras": {"loops": false}},
+        {"extras": {"loops": true, "feet": {"right": [[0, 1]], "left": [[0, 1]]}}}
     ]}"#;
     Arc::new(Figure::new(model, abouts(about.as_bytes())).unwrap())
 }
