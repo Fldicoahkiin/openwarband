@@ -1,10 +1,8 @@
 //! A place of the game for a session: which one, and what of it plugins can ask for.
 
-use anyhow::Result;
 use glam::Vec3;
 use std::path::PathBuf;
-use wse3_assets::Library;
-use wse3_play::{MaterialId, World};
+use wse3_play::{MaterialId, ShapeId, World};
 use wse3_stage::{place::Placed, scene::Place, solid::Solid};
 
 /// Which place, and where the files of the game are.
@@ -15,18 +13,13 @@ pub struct Visit {
     pub place: Place,
 }
 
-impl Visit {
-    pub fn library(&self) -> Result<Library> {
-        Ok(Library::open(&self.game, &self.module)?)
-    }
-}
-
-/// Puts what stops people into the world, and the points where they start.
-pub fn fill(world: &mut World, placed: &Placed, solid: &Solid) {
+/// Puts what stops people into the world, and the points where they start. The answer is the shape that
+/// it all is.
+pub fn fill(world: &mut World, placed: &Placed, solid: &Solid) -> ShapeId {
     let ids: Vec<MaterialId> =
         solid.things.iter().map(|name| world.scene.material_id(name)).collect();
     let owners: Vec<MaterialId> = solid.owners.iter().map(|&owner| ids[owner as usize]).collect();
-    world.scene.add_mixed_shape(&solid.corners, &owners);
+    let shape = world.scene.add_mixed_shape(&solid.corners, &owners);
     for entry in &placed.entries {
         let Vec3 { x, y, .. } = entry.front;
         let place = (entry.position.as_dvec3(), f64::from((-x).atan2(y)));
@@ -35,4 +28,5 @@ pub fn fill(world: &mut World, placed: &Placed, solid: &Solid) {
     if let Some((_, &(place, yaw))) = world.entries.first_key_value() {
         world.start_at(place, yaw);
     }
+    shape
 }

@@ -82,6 +82,7 @@ impl Step {
 }
 
 /// A scene that is being changed.
+#[derive(Clone)]
 pub struct Draft {
     site: Site,
     document: SceneDocument,

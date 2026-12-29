@@ -48,6 +48,7 @@ fn picture(folder: &Path, name: &str, main: &str) -> Vec<u8> {
             language: Default::default(),
             settings: None,
             visit: None,
+            keep: None,
             solid: false,
             still: None,
             replay: None,
@@ -57,6 +58,7 @@ fn picture(folder: &Path, name: &str, main: &str) -> Vec<u8> {
             listening: Default::default(),
             agent: None,
         },
+        None,
         None,
     )
     .unwrap();

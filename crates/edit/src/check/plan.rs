@@ -538,11 +538,19 @@ impl Planner<'_> {
         } else {
             flat
         };
+        let highest = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        let lowest = heights.iter().copied().fold(f32::INFINITY, f32::min);
+        let (drop, high) = (highest - lowest, bounds.size().z * scale);
+        if !line.tilted && !line.crowded && drop > (high * 0.4).max(0.4) {
+            return Err(say!(
+                "the ground falls by {drop:.1} m under it; write tilted, or take a place that is more level",
+                "它下面的地面高低差 {drop:.1} 米；加上 tilted，或者换个平一些的地方"
+            ));
+        }
         let turn = axes(angles);
         // Its middle stands there, wherever its own origin is.
         let origin = middle.extend(0.0) - turn * foot;
         let [x, y] = [origin.x, origin.y].map(|v| (v * 100.0).round() / 100.0);
-        let lowest = heights.iter().copied().fold(f32::INFINITY, f32::min);
         let z = if line.tilted { heights[4] - (turn * foot).z } else { lowest };
         // Its lowest point may lie above or below its origin. What hangs over it stays so.
         let z = z + line.above - bounds.low.z.max(0.0) * scale;

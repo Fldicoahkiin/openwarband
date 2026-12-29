@@ -2,7 +2,7 @@
 
 use super::{Bounds, Checker, Shape, Source, placement, round};
 use crate::{Draft, Names, ObjectId, Result};
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use wse3_assets::{Object, ObjectKind};
 
 /// What somebody looks for. Everything that is said has to be so.
@@ -47,18 +47,68 @@ pub struct Found {
     pub kind: ObjectKind,
     /// Its three sides in metres. All 0 if it cannot be seen.
     pub size: [f32; 3],
+    /// Where its middle is, from its own origin.
+    pub middle: [f32; 3],
     pub at: Option<[f32; 3]>,
     /// Metres from the place that was asked for.
     pub far: Option<f32>,
 }
 
+/// An object as it stands there: its number and the box around it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub id: ObjectId,
+    pub name: String,
+    pub kind: ObjectKind,
+    pub low: [f32; 3],
+    pub high: [f32; 3],
+}
+
 impl<S: Source> Checker<S> {
+    /// The boxes of all objects. With an eye, only of those whose middle or upper end is seen from there.
+    pub fn marks(&mut self, draft: &Draft, eye: Option<[f32; 3]>) -> Result<Vec<Mark>> {
+        let things = self.things(draft)?;
+        let room = Shape::new(self.source.room()?.seen.to_vec());
+        let hides = |from: Vec3, to: Vec3, own: usize| {
+            let (way, far) = ((to - from).normalize_or(Vec3::X), from.distance(to));
+            // What is in front of the thing itself, but for what it leans on.
+            let most = (far - 0.3).max(0.0);
+            let others = things.iter().enumerate().filter(|(i, _)| *i != own);
+            let ground = draft.heights().is_some_and(|heights| {
+                let steps = (most / 1.5) as usize;
+                (1..steps)
+                    .map(|i| from + way * (i as f32 * 1.5))
+                    .any(|at| heights.has(at.truncate()) && heights.at(at.truncate()) > at.z + 0.1)
+            });
+            ground
+                || room.ray(from, way, most).is_some()
+                || others.into_iter().any(|(_, other)| other.shape.ray(from, way, most).is_some())
+        };
+        let marks = things.iter().enumerate().filter_map(|(i, thing)| {
+            let at = Vec3::from(thing.object.position);
+            let around = thing.shape.bounds().unwrap_or(Bounds { low: at, high: at });
+            let (middle, top) = (around.middle(), around.middle().with_z(around.high.z));
+            let seen = eye.is_none_or(|eye| {
+                let eye = Vec3::from(eye);
+                !hides(eye, middle, i) || !hides(eye, top, i)
+            });
+            let (low, high) = (around.low.into(), around.high.into());
+            let (id, name, kind) = (thing.id, thing.name.clone(), thing.object.kind);
+            seen.then_some(Mark { id, name, kind, low, high })
+        });
+        Ok(marks.collect())
+    }
+
     /// How large something is as it lies there, without what it is turned by.
-    fn size(&mut self, object: &Object) -> Result<[f32; 3]> {
+    /// Where its middle is comes with it.
+    fn size(&mut self, object: &Object) -> Result<[[f32; 3]; 2]> {
         let seen = self.looks(object)?.seen;
-        let bounds = Bounds::of(seen.iter().flatten().copied());
-        let size = if seen.is_empty() { glam::Vec3::ZERO } else { bounds.size() };
-        Ok((size * glam::Vec3::from(object.scale).abs()).to_array().map(round))
+        if seen.is_empty() {
+            return Ok([[0.0; 3]; 2]);
+        }
+        let (bounds, scale) =
+            (Bounds::of(seen.iter().flatten().copied()), Vec3::from(object.scale));
+        Ok([bounds.size() * scale.abs(), bounds.middle() * scale].map(|v| v.to_array().map(round)))
     }
 
     /// Objects of a scene, the nearest first if a place is asked for, and else in the order of the file.
@@ -85,10 +135,10 @@ impl<S: Source> Checker<S> {
                 place.cmpge(low).all() && place.cmple(high).all()
             });
             let near = far.zip(query.near).is_none_or(|(far, (_, most))| far <= most);
-            let size = self.size(object)?;
+            let [size, middle] = self.size(object)?;
             if within && near && query.sized(size) {
                 let (kind, at, far) = (object.kind, Some(object.position), far.map(round));
-                found.push(Found { id: Some(id), name, kind, size, at, far });
+                found.push(Found { id: Some(id), name, kind, size, middle, at, far });
             }
         }
         found.sort_by(|a, b| a.far.unwrap_or(0.0).total_cmp(&b.far.unwrap_or(0.0)));
@@ -113,10 +163,10 @@ impl<S: Source> Checker<S> {
                 entry: 0,
                 variation: 0,
             };
-            let size = self.size(&object)?;
+            let [size, middle] = self.size(&object)?;
             if query.sized(size) {
                 let (name, kind) = (known.name.to_owned(), known.kind);
-                found.push(Found { id: None, name, kind, size, at: None, far: None });
+                found.push(Found { id: None, name, kind, size, middle, at: None, far: None });
             }
         }
         found.sort_by(|a, b| a.name.cmp(&b.name));

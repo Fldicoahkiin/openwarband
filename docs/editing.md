@@ -9,6 +9,7 @@ People and AI change the scenes of a module with the same commands. A command is
 - [Steps, undoing and scripts](#steps)
 - [What two scenes differ in](#diff)
 - [Mistakes that are found](#check)
+- [With an AI](#ai)
 - [Files](#files)
 - [What cannot be changed](#limits)
 - [Why it is made this way](#decisions)
@@ -104,7 +105,7 @@ These can follow, in any order:
 | `facing in`, `out`, `along`, `200 180` | Where the front points, which is the Y axis of a thing. In a ring it is `in` without this. `turned 90` is added |
 | `vary turn 20`, `vary shift 0.5`, `vary scale 0.8 1.2` | A little different each time |
 | `seed 2` | Other places by chance. The same seed gives the same ones |
-| `tilted` | Leans with the ground. Without it, things stand upright, low enough that no corner hangs |
+| `tilted` | Leans with the ground. Without it, things stand upright, low enough that no corner hangs, and are left out where the ground is too steep for that |
 | `ground-0.2`, `scaled 1.5` | For all of them |
 | `level 4.5` | In a room: the floor below this height. Without it, that where the player starts |
 | `crowded` | Also where something stands already |
@@ -127,14 +128,16 @@ spr_crude_fence_small_b  0.2x0.2x2.3
 
 This is what the module has, with its three sides in metres. `--name` takes several parts of a name, `--kind` one of prop, item and plant, and `--size` the longest side at least and at most. `wse3-edit list` takes the same for what is in the scene, and `--near`.
 
-- [ ] Small pictures of what was found.
+Through the [AI interface](#ai), small pictures of what was found come with it.
 
 <a id="steps"></a>
 ## Steps, undoing and scripts
 
 `step` begins commands that belong together. A step is taken back as a whole and can be done again, and then the file is the same to the last byte.
 
-- [ ] Undo and redo in the window, and through the AI interface.
+Through the [AI interface](#ai), the last steps can be taken back and done again while the scene is up.
+
+- [ ] Undo and redo in the window.
 
 <a id="diff"></a>
 ## What two scenes differ in
@@ -170,6 +173,25 @@ wse3-edit check scn_village_1 --file changed.sco --since before.sco --game C:\Wa
 | `unknown` | The module does not have it | The nearest names |
 
 Every finding names the object and the place, and has the command that mends it where there is an obvious one. Scenes of the game have many things in them that look like mistakes and are meant so: a wall is built out of pieces that are in each other. `--since` tells only what is new.
+
+<a id="ai"></a>
+## With an AI
+
+```sh
+wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent editor
+```
+
+This lets an AI change the scene as well as play in it. How it connects is written in [AI interface](ai.md#connect). It gets three more tools:
+
+| | |
+|---|---|
+| [`find`](ai-tools.md#find) | What stands in the scene, or what the module has, by name, kind, size and place. With `picture`, a sheet with a small picture of each |
+| [`edit`](ai-tools.md#edit) | Runs a script of the [commands](#commands) above, or only tells what would come of it. Undoes, does again, checks, lists all changes and saves |
+| [`view`](ai-tools.md#view) | A picture from any place, or a plan from above. Both can have the numbers of the objects on them, and both can show the scene before and after the last step beside each other |
+
+`edit` answers with the faults that are new since the change, so an AI can put them right at once, and with everything that found no room. The game goes on in the changed scene: the character walks between the tents that have just been put up.
+
+The module stays as it was. `save` writes the scene into the folder `edits` beside the key file, and the next start goes on with it.
 
 <a id="files"></a>
 ## Files

@@ -3,20 +3,24 @@
 use crate::{
     costs::Costs,
     draw::Drawer,
-    looks, memory,
+    editing::{Editing, Keep, Label, Portrait, Sight, Work},
+    font, looks, memory,
     place::{self, Visit},
     reach::Reach,
     sound::{Clips, Ears, Listening},
     yard::Yard,
 };
 use anyhow::{Context, Result};
+use serde_json::{Map, Value};
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     path::{Path, PathBuf},
     rc::Rc,
 };
-use wse3_agent::{Agent, Engine, Opening, Thing};
-use wse3_play::{Host, Options, Play, Recording, Settings, Status, Ticks};
+use wse3_agent::{Agent, Edited, Engine, Failure, Opening, Thing};
+use wse3_assets::Library;
+use wse3_play::{Host, Options, Play, Recording, Settings, ShapeId, Status, Ticks};
 use wse3_render::DeviceOptions;
 use wse3_stage::{Looks, day, scene::View, solid::Solid};
 use wse3_version::VERSION;
@@ -31,6 +35,8 @@ pub struct Setup {
     pub settings: Option<PathBuf>,
     /// A place of the game to put up.
     pub visit: Option<Visit>,
+    /// Lets that place be changed, and says where the changes are kept.
+    pub keep: Option<Keep>,
     /// Shows what stops people in that place instead of the place itself, each thing in a plain
     /// colour.
     pub solid: bool,
@@ -45,6 +51,19 @@ pub struct Setup {
     pub agent: Option<Opening>,
 }
 
+impl Setup {
+    /// Opens the files of the game, and what it takes to change the scene if that is wanted. Both have to
+    /// be there for as long as the session.
+    pub fn game(&mut self) -> Result<(Option<Library>, Option<Work>)> {
+        let Some(visit) = &mut self.visit else { return Ok((None, None)) };
+        let mut library = Library::open(&visit.game, &visit.module)?;
+        let keep = self.keep.as_ref();
+        let work =
+            keep.map(|keep| Work::begin(&mut library, &visit.module, &mut visit.place, keep));
+        Ok((Some(library), work.transpose()?))
+    }
+}
+
 /// What every game of a session starts with.
 struct Start {
     plugins: Vec<PathBuf>,
@@ -52,6 +71,8 @@ struct Start {
     language: wse3_play::Language,
     settings: Option<PathBuf>,
     solid: Option<Solid>,
+    /// What stops people in the place. It is the first shape of every game, and so has the same number.
+    ground: Cell<Option<ShapeId>>,
     /// What the surfaces of the place look like.
     looks: Rc<Looks>,
     listening: Listening,
@@ -84,7 +105,7 @@ impl Start {
         // Plugins ask for the scene from the start.
         let host = Host::with_world(options, |world| {
             if let (Some(solid), Some(placed)) = (&self.solid, drawer.placed()) {
-                place::fill(world, placed, solid);
+                self.ground.set(Some(place::fill(world, placed, solid)));
             }
             looks::show(world, &self.looks, &drawer.library);
         })?;
@@ -106,6 +127,9 @@ pub struct Session<'a> {
     pub play: Play,
     pub drawer: Drawer<'a>,
     start: Start,
+    game: Option<&'a Library>,
+    visit: Option<Visit>,
+    pub editing: Option<Editing<'a>>,
     ears: Ears,
     clips: Clips,
     record: Option<PathBuf>,
@@ -118,8 +142,8 @@ pub struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
-    /// `game` is the library of `setup.visit`, if there is one.
-    pub fn new(setup: Setup, game: Option<&'a wse3_assets::Library>) -> Result<Self> {
+    /// `game` and `work` are what [`Setup::game`] gives.
+    pub fn new(setup: Setup, game: Option<&'a Library>, work: Option<Work>) -> Result<Self> {
         let mut drawer = Drawer::new(&setup.device, setup.size, setup.still)?;
         println!("{}", drawer.adapter());
         // The place comes first: which of two surfaces in the same spot is seen depends on that.
@@ -134,12 +158,21 @@ impl<'a> Session<'a> {
             (Some(game), Some(placed)) => Some(Solid::new(game, placed, &mut missing)?),
             _ => None,
         };
+        let editing = match (work, game, &setup.visit) {
+            (Some(work), Some(game), Some(visit)) => {
+                // The answers for an agent are in the language of its tools.
+                let language = setup.agent.as_ref().map_or(setup.language, |agent| agent.language);
+                Some(Editing::new(work, game, &visit.place.scene, language)?)
+            }
+            _ => None,
+        };
         let start = Start {
             plugins: setup.plugins,
             only: setup.only,
             language: setup.language,
             settings: setup.settings,
             solid,
+            ground: Cell::new(None),
             looks: Rc::new(drawer.looks().unwrap_or_default()),
             listening: setup.listening,
         };
@@ -169,6 +202,9 @@ impl<'a> Session<'a> {
             play,
             drawer,
             start,
+            game,
+            visit: setup.visit,
+            editing,
             ears,
             clips,
             record: setup.record,
@@ -310,6 +346,99 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    /// Loads the scene again from where the draft is kept, and puts it in place of the one that is there. The
+    /// game goes on in it.
+    fn load(&mut self) -> Result<()> {
+        let (Some(visit), Some(game)) = (&self.visit, self.game) else { return Ok(()) };
+        let scene = day::visit(game, visit.place.clone(), self.drawer.size())?;
+        self.drawer.enter(game, &scene)?;
+        let placed = self.drawer.placed().context("the scene is not there")?;
+        let solid = Solid::new(game, placed, &mut BTreeMap::new())?;
+        let mut world = self.play.plugins.world_mut();
+        if let Some(ground) = self.start.ground.take() {
+            world.scene.remove_shape(ground);
+        }
+        world.entries.clear();
+        self.start.ground.set(Some(place::fill(&mut world, placed, &solid)));
+        self.start.looks = Rc::new(self.drawer.looks().unwrap_or_default());
+        looks::show(&mut world, &self.start.looks, &self.drawer.library);
+        self.start.solid = Some(solid);
+        Ok(())
+    }
+
+    /// Brings what is seen and what stops people up to the draft, if that has changed.
+    pub fn renew(&mut self) -> Result<()> {
+        let Some(editing) = self.editing.as_mut().filter(|editing| editing.changed) else {
+            return Ok(());
+        };
+        editing.put()?;
+        self.load()
+    }
+
+    /// Pictures of the scene for whoever changes it.
+    fn sight(&mut self, sight: &Sight, labels: &[Label]) -> Result<(Vec<u8>, [u32; 2])> {
+        let before = self.drawer.look_from(Some(sight.view.clone()));
+        let haze = sight.plan.map(|_| self.drawer.set_haze(0.0));
+        let one = |session: &mut Self| -> Result<(Vec<u8>, [u32; 2])> {
+            if haze.is_some() {
+                session.drawer.set_haze(0.0);
+            }
+            session.drawer.begin_again();
+            (0..PICTURES).try_for_each(|_| session.draw(session.part))?;
+            let pixels = session.drawer.pixels()?;
+            Ok(smaller(&pixels, session.drawer.size(), sight.size[0]))
+        };
+        let mut seen = vec![];
+        let drawn = (|| -> Result<()> {
+            if sight.before
+                && let Some(editing) = &mut self.editing
+            {
+                editing.put_before()?;
+                self.load()?;
+                seen.push(one(self)?);
+                self.renew()?;
+            }
+            let (mut now, size) = one(self)?;
+            for Label { at, text } in labels {
+                font::write(&mut now, size, *at, text, sight.scale());
+            }
+            seen.push((now, size));
+            Ok(())
+        })();
+        self.drawer.look_from(before);
+        if let Some(Some(haze)) = haze {
+            self.drawer.set_haze(haze);
+        }
+        self.drawer.begin_again();
+        drawn?;
+        let mut seen = seen.into_iter();
+        let (first, size) = seen.next().context("nothing was drawn")?;
+        let Some((second, _)) = seen.next() else { return Ok((first, size)) };
+        Ok(beside(&first, &second, size))
+    }
+
+    /// One picture with a small one of each thing, and its number.
+    fn sheet(&mut self, portraits: &[Portrait]) -> Result<Vec<u8>> {
+        const EDGE: u32 = 192;
+        const ACROSS: u32 = 6;
+        let game = self.game.context("there are no files of the game")?;
+        let shown = self.drawer.portraits(game, portraits, EDGE)?;
+        let count = portraits.len() as u32;
+        let size = [count.clamp(1, ACROSS) * EDGE, count.div_ceil(ACROSS).max(1) * EDGE];
+        let mut sheet = vec![200u8; (size[0] * size[1] * 4) as usize];
+        for (i, (portrait, pixels)) in portraits.iter().zip(&shown).enumerate() {
+            let (x, y) = (i as u32 % ACROSS * EDGE, i as u32 / ACROSS * EDGE);
+            for (row, line) in pixels.as_chunks::<{ EDGE as usize * 4 }>().0.iter().enumerate() {
+                let at = (((y + row as u32) * size[0] + x) * 4) as usize;
+                sheet[at..at + line.len()].copy_from_slice(line);
+            }
+            let text = portrait.number.to_string();
+            let middle = [x as i32 + 12 + 5 * text.len() as i32, y as i32 + 14];
+            font::write(&mut sheet, size, middle, &text, 2);
+        }
+        png(sheet, size)
+    }
+
     pub fn save_picture(&mut self, path: &Path) -> Result<()> {
         let pixels = self.drawer.pixels()?;
         let png = png(pixels, self.drawer.size())?;
@@ -367,6 +496,74 @@ impl Engine for Session<'_> {
         let (pixels, size) = smaller(&pixels?, self.drawer.size(), width);
         Ok((png(pixels, size)?, size))
     }
+
+    fn edit(&mut self, tool: &str, arguments: &Map<String, Value>) -> Result<Edited, Failure> {
+        let size = self.drawer.size();
+        let Some(editing) = &mut self.editing else {
+            return Err(Failure::new(
+                "no_scene",
+                say!("no scene of the game is up that could be changed", "没有搭起可以改的场景"),
+                say!("start the program with --game and --scene", "启动时写上 --game 和 --scene"),
+            ));
+        };
+        match tool {
+            "edit" => {
+                let edited = editing.edit(arguments)?;
+                self.renew().map_err(|error| not_drawn(&error))?;
+                Ok(edited)
+            }
+            "find" => {
+                let (mut edited, portraits) = editing.find(arguments)?;
+                if !portraits.is_empty() {
+                    let sheet = self.sheet(&portraits).map_err(|error| not_drawn(&error))?;
+                    edited.picture = Some(sheet);
+                }
+                Ok(edited)
+            }
+            _ => {
+                let sight = editing.sight(arguments, size)?;
+                let none = (vec![], 0);
+                let (labels, without) = if sight.numbers { editing.labels(&sight)? } else { none };
+                let drawn = self.sight(&sight, &labels);
+                let (pixels, [width, height]) = drawn.map_err(|error| not_drawn(&error))?;
+                let mut told = Map::new();
+                told.insert("width".into(), width.into());
+                told.insert("height".into(), height.into());
+                if without > 0 {
+                    told.insert("without_number".into(), without.into());
+                }
+                if let Some(high) = sight.plan {
+                    let wide = high * sight.size[0] as f32 / sight.size[1] as f32;
+                    let metres = [wide, high].map(|v| (f64::from(v) * 10.0).round() / 10.0);
+                    told.insert("metres".into(), metres.to_vec().into());
+                }
+                let picture = png(pixels, [width, height]).map_err(|error| not_drawn(&error))?;
+                Ok(Edited { told, picture: Some(picture) })
+            }
+        }
+    }
+}
+
+/// What did not work while a picture was made.
+fn not_drawn(error: &anyhow::Error) -> Failure {
+    Failure::new(
+        "not_drawn",
+        say!("{error:#}", "{error:#}"),
+        say!("try again, or look at another place", "再试一次，或者换个位置"),
+    )
+}
+
+/// Two pictures of the same size with a line between them.
+fn beside(left: &[u8], right: &[u8], [width, height]: [u32; 2]) -> (Vec<u8>, [u32; 2]) {
+    const LINE: u32 = 6;
+    let bytes = width as usize * 4;
+    let mut out = Vec::with_capacity((bytes * 2 + LINE as usize * 4) * height as usize);
+    for (left, right) in left.chunks_exact(bytes).zip(right.chunks_exact(bytes)) {
+        out.extend_from_slice(left);
+        out.resize(out.len() + LINE as usize * 4, 255);
+        out.extend_from_slice(right);
+    }
+    (out, [width * 2 + LINE, height])
 }
 
 /// A PNG file. The pixels come with blue first.

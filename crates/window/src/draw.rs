@@ -1,12 +1,13 @@
 //! From what plugins have put into the world to a picture.
 
 use crate::{
+    editing::Portrait,
     models::{Library, Loaded},
     pictures::{Hung, Pictures},
     yard::Yard,
 };
 use anyhow::Result;
-use glam::Affine3A;
+use glam::{Affine3A, Vec3};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -26,7 +27,7 @@ use wse3_render::{
 use wse3_stage::{
     Looks, Sprites,
     place::Placed,
-    scene::{Scene, View},
+    scene::{Prop, Scene, View},
     stage::{Moment, Stage},
 };
 
@@ -201,6 +202,59 @@ impl<'a> Drawer<'a> {
     /// What is in the place of the game.
     pub fn placed(&self) -> Option<&Placed> {
         self.stage.as_ref()?.content().place.as_ref()
+    }
+
+    /// How much haze lies between near and far things, for pictures from far away. The answer is what it was.
+    pub fn set_haze(&mut self, density: f32) -> Option<f32> {
+        let stage = self.stage.as_mut()?;
+        Some(std::mem::replace(&mut stage.scene.fog_density, density))
+    }
+
+    /// Small square pictures of things, each by itself. What has no mesh is empty.
+    pub fn portraits(
+        &mut self,
+        game: &'a wse3_assets::Library,
+        things: &[Portrait],
+        edge: u32,
+    ) -> Result<Vec<Vec<u8>>> {
+        /// Metres from one to the next, so that none is seen beside another.
+        const APART: f32 = 400.0;
+        let place = |i: usize| [(i + 1) as f32 * APART, 0.0, 0.0];
+        let props = things.iter().enumerate().filter_map(|(i, thing)| {
+            let mesh = thing.mesh.clone().filter(|mesh| game.meshes(mesh).is_ok())?;
+            Some(Prop { mesh, position: place(i), heading: 0.0 })
+        });
+        let size = [edge; 2];
+        let scene = Scene {
+            size,
+            props: props.collect(),
+            background: [0.62, 0.66, 0.7, 1.0],
+            ..Scene::default()
+        };
+        let mut stage = Stage::new(&mut self.renderer, game, &scene)?;
+        let target = Self::target(&mut self.renderer, size)?;
+        let mut pictures = vec![];
+        for (i, thing) in things.iter().enumerate() {
+            let [x, y, z] = thing.size.map(|v| v.max(0.02));
+            let radius = (x * x + y * y + z * z).sqrt() / 2.0;
+            let middle = Vec3::from(place(i)) + Vec3::from(thing.middle);
+            let far = radius / 20f32.to_radians().sin();
+            let eye = middle + Vec3::new(0.55, -0.7, 0.45).normalize() * far;
+            stage.scene.camera = View {
+                eye: eye.into(),
+                target: middle.into(),
+                fov: 40.0,
+                near: (far - radius).max(far * 0.02),
+                far: far + radius * 40.0,
+            };
+            for index in 0..4 {
+                stage.render(&mut self.renderer, target, index, 0.0, None)?;
+            }
+            pictures.push(self.renderer.read(target)?);
+        }
+        self.renderer.destroy_target(target)?;
+        stage.destroy(&mut self.renderer)?;
+        Ok(pictures)
     }
 
     fn target(renderer: &mut Renderer, size: [u32; 2]) -> Result<TargetId> {

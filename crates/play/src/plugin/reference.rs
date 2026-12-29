@@ -106,12 +106,12 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 };
 
 /// A table of these functions, which are called `each`, and then a section for each. The last column
-/// says for which of them `marked` holds.
+/// has what `marked` says of them.
 fn describe(
     out: &mut String,
     functions: &[Function],
     each: &str,
-    (mark, marked): (&str, &dyn Fn(&Function) -> bool),
+    (mark, marked): (&str, &dyn Fn(&Function) -> &'static str),
     language: Language,
 ) {
     let mut line = |text: std::fmt::Arguments| writeln!(out, "{text}").expect("into memory");
@@ -125,7 +125,7 @@ fn describe(
         let end = text.find(['.', '。', '：', ':']).unwrap_or(text.len());
         let text = text[..end].trim();
         let yes = |flag| if flag { say("yes", "是") } else { "" };
-        let (changes, marked) = (yes(function.changes), yes(marked(function)));
+        let (changes, marked) = (yes(function.changes), marked(function));
         line(format_args!(
             "| [`{}`](#{}) | {text} | {changes} | {marked} |",
             signature(function),
@@ -189,7 +189,7 @@ pub fn reference(language: Language) -> String {
         &mut out,
         FUNCTIONS,
         say("Function", "函数"),
-        (agents, &Function::is_question),
+        (agents, &|function| if function.is_question() { say("yes", "是") } else { "" }),
         language,
     );
     let mut after = String::new();
@@ -206,17 +206,18 @@ pub fn reference(language: Language) -> String {
     out
 }
 
-/// The tools of agents as a page of Markdown. `title` is what comes before them, and `testing` tells
-/// which of them the player allows only for tests.
+/// The tools of agents as a page of Markdown. `title` is what comes before them, and `only_for` tells who
+/// has a tool, if not everybody.
 pub fn tool_reference(
     tools: &[Function],
     title: Text,
-    testing: &dyn Fn(&Function) -> bool,
+    only_for: &dyn Fn(&Function) -> Option<Text>,
     language: Language,
 ) -> String {
     let mut out = title.pick(language).to_owned();
-    let mark = Text { en: "Only for tests", zh: "只给测试权限" }.pick(language);
+    let mark = Text { en: "Only for", zh: "只给" }.pick(language);
+    let only_for = |tool: &Function| only_for(tool).map_or("", |text| text.pick(language));
     let each = Text { en: "Tool", zh: "工具" }.pick(language);
-    describe(&mut out, tools, each, (mark, testing), language);
+    describe(&mut out, tools, each, (mark, &only_for), language);
     format!("{}\n", out.trim_end())
 }

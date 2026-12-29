@@ -167,7 +167,7 @@ impl Desk {
         let index = number as usize;
         let known = number.fract() == 0.0
             && number >= 0.0
-            && (self.access == crate::Access::Test || self.seen.contains(&index));
+            && (self.access.sees_all() || self.seen.contains(&index));
         self.things.get(index).filter(|_| known).ok_or_else(|| {
             let why = say!(
                 "there is no thing {number} that you have seen",

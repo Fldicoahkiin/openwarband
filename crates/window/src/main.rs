@@ -9,6 +9,7 @@ use wse3_render::{Api, DeviceOptions};
 use wse3_stage::scene::{Place, View};
 use wse3_version::VERSION;
 use wse3_window::{
+    editing::Keep,
     place::Visit,
     session::{Session, Setup},
     sound::Listening,
@@ -41,8 +42,10 @@ impl From<Speech> for Language {
 enum Allowed {
     /// What a player can see and do.
     Player,
-    /// Everything, for tests.
+    /// Everything but changing the scene, for tests.
     Test,
+    /// All of that, and changing the scene.
+    Editor,
 }
 
 /// Runs the plugins in a folder.
@@ -231,6 +234,7 @@ fn opening(arguments: &Arguments) -> Result<Option<Opening>> {
     let access = match allowed {
         Allowed::Player => Access::Player,
         Allowed::Test => Access::Test,
+        Allowed::Editor => Access::Editor,
     };
     let language = arguments.agent_language.into();
     Ok(Some(Opening { access, key_file, files, language }))
@@ -261,6 +265,14 @@ fn main() -> Result<()> {
         steady: arguments.picture.is_some(),
         ..DeviceOptions::default()
     };
+    // Changes go beside the key, and the module stays as it is.
+    let keep = match arguments.agent {
+        Some(Allowed::Editor) => {
+            let key = arguments.agent_key.clone().map_or_else(wse3_mcp::key::usual_place, Ok)?;
+            Some(Keep::Own(key.with_file_name("edits")))
+        }
+        _ => None,
+    };
     let setup = Setup {
         plugins,
         only,
@@ -277,6 +289,7 @@ fn main() -> Result<()> {
                 ..Place::default()
             },
         }),
+        keep,
         solid: arguments.solid,
         still: arguments.eye.zip(arguments.toward).map(|(eye, toward)| {
             let mut view = View { fov: arguments.fov, near: 0.1, far: 3000.0, ..View::default() };
@@ -316,9 +329,9 @@ fn main() -> Result<()> {
 }
 
 /// As many pictures as the command line program draws, so that both come to the same one.
-fn picture(setup: Setup, path: &std::path::Path) -> Result<()> {
-    let game = setup.visit.as_ref().map(Visit::library).transpose()?;
-    let mut session = Session::new(setup, game.as_ref())?;
+fn picture(mut setup: Setup, path: &std::path::Path) -> Result<()> {
+    let (game, work) = setup.game()?;
+    let mut session = Session::new(setup, game.as_ref(), work)?;
     session.report(None);
     for _ in 0..16 {
         session.draw(0.0)?;
@@ -327,10 +340,10 @@ fn picture(setup: Setup, path: &std::path::Path) -> Result<()> {
 }
 
 /// Lets agents play without a window, until none has called for a while.
-fn serve(setup: Setup, patience: Duration) -> Result<()> {
+fn serve(mut setup: Setup, patience: Duration) -> Result<()> {
     let opening = setup.agent.clone().context("nobody is let in")?;
-    let game = setup.visit.as_ref().map(Visit::library).transpose()?;
-    let mut session = Session::new(setup, game.as_ref())?;
+    let (game, work) = setup.game()?;
+    let mut session = Session::new(setup, game.as_ref(), work)?;
     let mut agent = session.open(&opening)?;
     // The step in which plugins make their bodies.
     session.step(&mut agent)?;
@@ -345,7 +358,7 @@ fn serve(setup: Setup, patience: Duration) -> Result<()> {
 }
 
 fn headless(
-    setup: Setup,
+    mut setup: Setup,
     seconds: f64,
     rate: f64,
     at: &[f64],
@@ -356,8 +369,8 @@ fn headless(
     if !at.is_empty() {
         std::fs::create_dir_all(out).with_context(|| out.display().to_string())?;
     }
-    let game = setup.visit.as_ref().map(Visit::library).transpose()?;
-    let mut session = Session::new(setup, game.as_ref())?;
+    let (game, work) = setup.game()?;
+    let mut session = Session::new(setup, game.as_ref(), work)?;
     let mut at = at.iter().copied().peekable();
     let mut hours = 0;
     while session.play.clock().now() < Ticks::from_seconds(seconds) {

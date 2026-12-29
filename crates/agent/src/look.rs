@@ -1,8 +1,6 @@
 //! What is there.
 
-use crate::{
-    Access, Character, Desk, Done, list, log, needs_test, number, object, round, told, words,
-};
+use crate::{Character, Desk, Done, list, log, needs_test, number, object, round, told, words};
 use glam::DVec3;
 use serde_json::{Map, Value, json};
 use wse3_play::{Play, Scene, View, World};
@@ -66,7 +64,7 @@ impl Desk {
             let away = |i: &usize| self.things[*i].away(from);
             away(a).total_cmp(&away(b)).then(a.cmp(b))
         });
-        if self.access == Access::Player {
+        if !self.access.sees_all() {
             let eyes = [from + DVec3::Z * 1.6, world.view_of_step().place];
             found.retain(|&i| eyes.iter().any(|eye| self.things[i].is_seen(&world.scene, *eye)));
         }
@@ -136,7 +134,7 @@ impl Desk {
             told.insert("plugins".into(), Value::Object(list.collect()));
         }
         if wants("entries") {
-            if self.access != Access::Test {
+            if !self.access.sees_all() {
                 return Err(needs_test(say!("the list of entries", "入口点的清单")));
             }
             let entries = world.entries.iter();

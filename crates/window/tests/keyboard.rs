@@ -98,6 +98,7 @@ fn run(rate: f64) {
         language: Default::default(),
         settings: None,
         visit: None,
+        keep: None,
         solid: false,
         still: None,
         replay: None,

@@ -4,9 +4,9 @@
 
 Written by the engine from its own list, `crates/agent/src/tools.rs`. [AI interface](ai.md#connect) explains how to connect. Arguments are passed by name. A table is an object of JSON.
 
-Every answer also has `access`, which is `player` or `test`, `step`, the step that the game is at, and `last_event`, the number of the latest [event](#events). When a tool cannot do something, the answer has `failed` with a short code, `why` with the reason, and `try` with what helps.
+Every answer also has `access`, which is `player`, `test` or `editor`, `step`, the step that the game is at, and `last_event`, the number of the latest [event](#events). When a tool cannot do something, the answer has `failed` with a short code, `why` with the reason, and `try` with what helps.
 
-| Tool | Does | Changes the game | Only for tests |
+| Tool | Does | Changes the game | Only for |
 |---|---|---|---|
 | [`look([what][, within][, name][, most])`](#look) | Tells what is there |  |  |
 | [`picture([width][, from][, toward])`](#picture) | Gives one picture of what the game shows now |  |  |
@@ -17,7 +17,10 @@ Every answer also has `access`, which is `player` or `test`, `step`, the step th
 | [`events([after][, kinds][, most])`](#events) | Tells what has happened |  |  |
 | [`values([set][, reset][, save][, load][, name])`](#values) | Lists the values that plugins let the player change, and changes them | yes |  |
 | [`recording(action[, name][, other])`](#recording) | Keeps and repeats what was done | yes |  |
-| [`call([function][, arguments])`](#call) | Calls a function that plugins have |  | yes |
+| [`call([function][, arguments])`](#call) | Calls a function that plugins have |  | tests |
+| [`find([of][, name][, kind][, least][, most][, near][, within][, page][, picture])`](#find) | Finds objects of the scene, or things that can be put into it |  | editing |
+| [`edit([do][, script][, page])`](#edit) | Changes the scene, tells what went wrong with that, and takes it back | yes | editing |
+| [`view(at[, from][, above][, numbers][, before][, width])`](#view) | Shows a part of the scene from any place or as a plan, also before and after the last step |  | editing |
 
 <a id="look"></a>
 ## `look([what][, within][, name][, most])`
@@ -211,3 +214,74 @@ Gives a table.
 | | | |
 |---|---|---|
 | `answer` | not always there | What the function gives. |
+
+<a id="find"></a>
+## `find([of][, name][, kind][, least][, most][, near][, within][, page][, picture])`
+
+Finds objects of the scene, or things that can be put into it: by parts of the name, by size and by place.
+
+| | | |
+|---|---|---|
+| `of` | one word: `scene`, `module`, may be left out | `scene` for the objects that stand there, or `module` for all that can be put there. `scene` if left out. |
+| `name` | text, may be left out | Parts of the name, with spaces between them. All of them are in it, such as `fence small`. |
+| `kind` | one word: `prop`, `item`, `plant`, `entry`, `passage`, may be left out |  |
+| `least` | number above 0, may be left out | How long its longest side is at least, in metres. |
+| `most` | number above 0, may be left out | And at most. |
+| `near` | x, y and z, may be left out | Only objects near this place. Its height does not matter. |
+| `within` | number above 0, may be left out | How far from there, in metres. 20 if left out. |
+| `page` | number above 0, may be left out | 24 are on each. 1 if left out. |
+| `picture` | true or false, may be left out | Gives a sheet with a small picture of each, under its `number`. |
+
+Gives a table. 
+
+| | | |
+|---|---|---|
+| `things` | table | `number` in the list, `object` as scripts name it, such as `#12`, `name`, `place`, `size` along its right, its front and up, and `metres` from `near`. |
+| `in_all` `pages` | number |  |
+
+<a id="edit"></a>
+## `edit([do][, script][, page])`
+
+Changes the scene, tells what went wrong with that, and takes it back. The game goes on with the changed scene.
+
+| | | |
+|---|---|---|
+| `do` | one word: `run`, `try`, `undo`, `redo`, `check`, `changes`, `save`, may be left out | `run` does what `script` says, all of it or nothing. `try` tells what would come of it and changes nothing. `undo` and `redo` go one step back and forward. `check` lists everything that looks wrong. `changes` is all that was done, as a script. `save` writes the file. `run` if left out. |
+| `script` | text, may be left out | Commands, one on each line, see [editing](editing.md#commands). `step a camp` begins a step with a name. Examples: `place spr_barrel at 160 240 ground turned 30`, `move #12 by 0 0 -0.2`, `delete #12`, `ring spr_barrel at 160 240 radius 8 open 200 180 4`, `row spr_crude_fence_small along 150 230 160 235 beside 3 beside -3`, `fill pine_1,tree_6 at 200 200 radius 25 every 6`, `place spr_barrel against #12 from 150 230`, `raise at 200 180 radius 8 soft 0.5 by 1.5`, `paint path along 150 230 160 235 radius 2`. |
+| `page` | number above 0, may be left out | Of the faults that `check` finds. |
+
+Gives a table. Lists are cut at 30, and `…_in_all` tells how many there are.
+
+| | | |
+|---|---|---|
+| `steps` | table, not always there | What was done: `title`, how many `commands` and which `objects`, and the `script` that it came to, with exact numbers. |
+| `left_out` | table, not always there | Where a line would have put something and did not: `line`, `place` and `why`. |
+| `new_faults` | table, not always there | What looks wrong now and did not before: `fault`, `object`, `name`, `place`, `text`, and `mend`, a command that puts it right. |
+| `faults` | table, not always there | The same for the whole scene. |
+| `script` | text, not always there | All changes since the scene was opened. |
+| `file` | text, not always there | Where the scene was written. |
+| `original` | text, not always there | Where the file is that was there before the first change. |
+| `done` | table | The last steps, the latest first. |
+| `taken_back` | table | Steps that `redo` does again. |
+
+<a id="view"></a>
+## `view(at[, from][, above][, numbers][, before][, width])`
+
+Shows a part of the scene from any place or as a plan, also before and after the last step.
+
+| | | |
+|---|---|---|
+| `at` | x, y and z | The middle of the picture. |
+| `from` | x, y and z, may be left out | Where it is taken from. A few metres to the south west and above if left out. |
+| `above` | number above 0, may be left out | Takes a plan from straight above instead, with north at the top. This many metres from its upper to its lower edge. |
+| `numbers` | true or false, may be left out | Writes the number of each object on it, as scripts name it. Plants have none. |
+| `before` | true or false, may be left out | Two pictures from the same place: before the last step on the left, and now on the right. |
+| `width` | number above 0, may be left out | Pixels of one picture. That of the game if left out, and never more. |
+
+Gives a table. The picture comes with it.
+
+| | | |
+|---|---|---|
+| `width` `height` | number |  |
+| `without_number` | number, not always there | How many objects have no number because others stand too close. Come nearer to see them. |
+| `metres` | table, not always there | Of a plan: how many it shows from left to right and from top to bottom. |

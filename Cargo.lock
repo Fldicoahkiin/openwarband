@@ -4802,6 +4802,7 @@ dependencies = [
  "winit",
  "wse3-agent",
  "wse3-assets",
+ "wse3-edit",
  "wse3-effects",
  "wse3-mcp",
  "wse3-model",

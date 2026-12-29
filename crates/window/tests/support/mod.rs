@@ -1,0 +1,94 @@
+//! The program with an agent of the official SDK in it, which starts `wse3-mcp` as a client does.
+
+use rmcp::{
+    RoleClient,
+    model::{CallToolRequestParams, CallToolResult, ProtocolVersion},
+    service::{ClientLifecycleMode, ClientServiceExt, RunningService},
+    transport::TokioChildProcess,
+};
+use serde_json::Value;
+use std::{
+    path::{Path, PathBuf},
+    process::{Child, Stdio},
+    time::{Duration, Instant},
+};
+use tokio::process::Command;
+use wse3_mcp::key::Key;
+
+pub fn named(name: &str) -> PathBuf {
+    std::env::var_os(name).unwrap_or_else(|| panic!("{name} names a folder")).into()
+}
+
+pub struct Game {
+    program: Child,
+    agent: RunningService<RoleClient, ()>,
+    pub key_file: PathBuf,
+}
+
+impl Game {
+    /// `before` can put something into the folder of the key, which is empty.
+    pub async fn start(scene: &str, access: &str, before: impl FnOnce(&Path)) -> Self {
+        let folder = std::env::temp_dir().join(format!("wse3-plays-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        before(&folder);
+        let key_file = folder.join("agent.json");
+        let program = env!("CARGO_BIN_EXE_wse3-window");
+        let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/blockman");
+        let mut command = std::process::Command::new(program);
+        command.arg(plugin).args(["--scene", scene, "--headless", "60", "--agent", access]);
+        command.arg("--grounds").arg(named("WSE3_REFERENCE").join("ground"));
+        command.arg("--game").arg(named("WSE3_GAME")).arg("--agent-key").arg(&key_file);
+        let program = command.stdout(Stdio::null()).spawn().unwrap();
+        let until = Instant::now() + Duration::from_secs(120);
+        while Key::read(&key_file).is_err() {
+            assert!(Instant::now() < until, "nobody is let in");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let forwarder = Path::new(env!("CARGO_BIN_EXE_wse3-window"))
+            .with_file_name(format!("wse3-mcp{}", std::env::consts::EXE_SUFFIX));
+        assert!(forwarder.is_file(), "cargo build -p wse3-mcp first");
+        let mut command = Command::new(forwarder);
+        command.arg("--key").arg(&key_file);
+        let versions = vec![ProtocolVersion::V_2026_07_28];
+        let life = ClientLifecycleMode::Discover { preferred_versions: versions };
+        let transport = TokioChildProcess::new(command).unwrap();
+        let agent = ().serve_with_lifecycle(transport, life).await.unwrap();
+        Self { program, agent, key_file }
+    }
+
+    pub async fn result(&self, tool: &'static str, arguments: Value) -> CallToolResult {
+        let arguments = arguments.as_object().unwrap().clone();
+        let call = CallToolRequestParams::new(tool).with_arguments(arguments);
+        let answer = self.agent.call_tool(call);
+        tokio::time::timeout(Duration::from_secs(120), answer).await.unwrap().unwrap()
+    }
+
+    pub async fn call(&self, tool: &'static str, arguments: Value) -> Value {
+        println!("{tool} {arguments}");
+        let result = self.result(tool, arguments).await;
+        let told = result.structured_content.unwrap();
+        println!("    {told}");
+        assert_ne!(result.is_error, Some(true), "{tool}: {told}");
+        told
+    }
+
+    /// The bytes of a picture that a tool gives, kept under this name.
+    pub async fn seen(&self, name: &str, tool: &'static str, arguments: Value) -> String {
+        println!("{tool} {arguments}");
+        let result = self.result(tool, arguments).await;
+        println!("    {}", result.structured_content.as_ref().unwrap());
+        let picture = result.content[1].as_image().unwrap().data.clone();
+        if let Some(out) = std::env::var_os("WSE3_OUT") {
+            let bytes = base64::Engine::decode(&base64::prelude::BASE64_STANDARD, &picture);
+            std::fs::write(Path::new(&out).join(format!("{name}.png")), bytes.unwrap()).unwrap();
+        }
+        picture
+    }
+
+    pub async fn end(mut self) {
+        self.agent.cancel().await.unwrap();
+        self.program.kill().unwrap();
+        self.program.wait().unwrap();
+    }
+}

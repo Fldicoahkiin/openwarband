@@ -4,9 +4,9 @@
 
 这一页由引擎按自己的清单 `crates/agent/src/tools.rs` 写出。怎样连接见 [AI 接口](ai.md#connect)。参数按名称传。下面写的“表”是 JSON 的对象。
 
-每个返回结果里还有 `access`（`player` 或 `test`）、`step`（游戏走到第几步）和 `last_event`（最近一条[事件](#events)的编号）。工具做不到时，结果里有 `failed`（简短的代码）、`why`（原因）和 `try`（可以怎么办）。
+每个返回结果里还有 `access`（`player`、`test` 或 `editor`）、`step`（游戏走到第几步）和 `last_event`（最近一条[事件](#events)的编号）。工具做不到时，结果里有 `failed`（简短的代码）、`why`（原因）和 `try`（可以怎么办）。
 
-| 工具 | 作用 | 改变游戏 | 只给测试权限 |
+| 工具 | 作用 | 改变游戏 | 只给 |
 |---|---|---|---|
 | [`look([what][, within][, name][, most])`](#look) | 说明有什么 |  |  |
 | [`picture([width][, from][, toward])`](#picture) | 给出一张游戏现在的画面，不含屏幕上的其他内容 |  |  |
@@ -17,7 +17,10 @@
 | [`events([after][, kinds][, most])`](#events) | 说明发生过什么 |  |  |
 | [`values([set][, reset][, save][, load][, name])`](#values) | 列出插件允许玩家改的值，也能改 | 是 |  |
 | [`recording(action[, name][, other])`](#recording) | 存下做过的事，再做一遍 | 是 |  |
-| [`call([function][, arguments])`](#call) | 调用插件能用的函数 |  | 是 |
+| [`call([function][, arguments])`](#call) | 调用插件能用的函数 |  | 测试 |
+| [`find([of][, name][, kind][, least][, most][, near][, within][, page][, picture])`](#find) | 找场景里的物件，或者能放进场景的东西 |  | 编辑 |
+| [`edit([do][, script][, page])`](#edit) | 改场景，说明带来了哪些问题，也能撤销 | 是 | 编辑 |
+| [`view(at[, from][, above][, numbers][, before][, width])`](#view) | 从任何位置或者从正上方看场景的一处，也能对比最后一步的前后 |  | 编辑 |
 
 <a id="look"></a>
 ## `look([what][, within][, name][, most])`
@@ -211,3 +214,74 @@
 | | | |
 |---|---|---|
 | `answer` | 不一定有 | 函数返回的内容。 |
+
+<a id="find"></a>
+## `find([of][, name][, kind][, least][, most][, near][, within][, page][, picture])`
+
+找场景里的物件，或者能放进场景的东西：按名称的一部分、大小和位置。
+
+| | | |
+|---|---|---|
+| `of` | 一个词：`scene`、`module`，可以不写 | `scene` 找场景里已经有的物件，`module` 找模组里所有能放进去的东西，不写是 `scene`。 |
+| `name` | 文字，可以不写 | 名称里的几段文字，用空格隔开，全部都要有，例如 `fence small`。 |
+| `kind` | 一个词：`prop`、`item`、`plant`、`entry`、`passage`，可以不写 |  |
+| `least` | 大于 0 的数字，可以不写 | 最长一边至少多少米。 |
+| `most` | 大于 0 的数字，可以不写 | 最多多少米。 |
+| `near` | x、y、z，可以不写 | 只找这个位置附近的物件，高度不算。 |
+| `within` | 大于 0 的数字，可以不写 | 离那里多少米以内，不写是 20。 |
+| `page` | 大于 0 的数字，可以不写 | 每页 24 样，不写是第 1 页。 |
+| `picture` | true 或 false，可以不写 | 附一张图，每样东西一个小图，标着它的 `number`。 |
+
+返回一张表。
+
+| | | |
+|---|---|---|
+| `things` | 表 | `number` 是清单里的第几样，`object` 是脚本里的写法，例如 `#12`，还有 `name`、`place`，`size` 是向右、向前、向上各多长，`metres` 是离 `near` 多远。 |
+| `in_all` `pages` | 数字 |  |
+
+<a id="edit"></a>
+## `edit([do][, script][, page])`
+
+改场景，说明带来了哪些问题，也能撤销。游戏接着用改过的场景。
+
+| | | |
+|---|---|---|
+| `do` | 一个词：`run`、`try`、`undo`、`redo`、`check`、`changes`、`save`，可以不写 | `run` 按 `script` 做，要么全做，要么不做。`try` 只说会怎样，什么也不改。`undo` 和 `redo` 退回一步、再做一步。`check` 列出所有看上去不对的地方。`changes` 把做过的全部写成脚本。`save` 写进文件。不写是 `run`。 |
+| `script` | 文字，可以不写 | 一行一条命令，见[改场景](editing.md#commands)。`step 营地` 开始一个有名称的步骤。例如：`place spr_barrel at 160 240 ground turned 30`、`move #12 by 0 0 -0.2`、`delete #12`、`ring spr_barrel at 160 240 radius 8 open 200 180 4`、`row spr_crude_fence_small along 150 230 160 235 beside 3 beside -3`、`fill pine_1,tree_6 at 200 200 radius 25 every 6`、`place spr_barrel against #12 from 150 230`、`raise at 200 180 radius 8 soft 0.5 by 1.5`、`paint path along 150 230 160 235 radius 2`。 |
+| `page` | 大于 0 的数字，可以不写 | `check` 结果的第几页。 |
+
+返回一张表。清单最多 30 条，`…_in_all` 是总数。
+
+| | | |
+|---|---|---|
+| `steps` | 表，不一定有 | 做了什么：`title`、多少条 `commands`、哪些 `objects`，以及换算成确切数字的 `script`。 |
+| `left_out` | 表，不一定有 | 本来要放而没有放的地方：`line`、`place` 和 `why`。 |
+| `new_faults` | 表，不一定有 | 这次新出现的问题：`fault`、`object`、`name`、`place`、`text`，以及 `mend`：能改好它的命令。 |
+| `faults` | 表，不一定有 | 整个场景的问题，写法相同。 |
+| `script` | 文字，不一定有 | 打开以来的全部改动。 |
+| `file` | 文字，不一定有 | 场景写到了哪里。 |
+| `original` | 文字，不一定有 | 第一次改动以前的文件留在哪里。 |
+| `done` | 表 | 最近的步骤，后做的在前。 |
+| `taken_back` | 表 | 可以用 `redo` 重做的步骤。 |
+
+<a id="view"></a>
+## `view(at[, from][, above][, numbers][, before][, width])`
+
+从任何位置或者从正上方看场景的一处，也能对比最后一步的前后。
+
+| | | |
+|---|---|---|
+| `at` | x、y、z | 画面正中对着的位置。 |
+| `from` | x、y、z，可以不写 | 从哪里看过去，不写就从西南边几米的上方。 |
+| `above` | 大于 0 的数字，可以不写 | 改为从正上方往下看的平面图，北在上。上下两边相距这么多米。 |
+| `numbers` | true 或 false，可以不写 | 在图上写出每个物件在脚本里的编号。植物不写。 |
+| `before` | true 或 false，可以不写 | 同一个镜头的两张图：左边是最后一步以前，右边是现在。 |
+| `width` | 大于 0 的数字，可以不写 | 一张图多少像素宽。不写就和游戏画面一样，也不会更大。 |
+
+返回一张表。图跟着结果一起返回。
+
+| | | |
+|---|---|---|
+| `width` `height` | 数字 |  |
+| `without_number` | 数字，不一定有 | 有多少物件因为太挤没有写上编号，靠近一些就能看到。 |
+| `metres` | 表，不一定有 | 平面图从左到右、从上到下各是多少米。 |

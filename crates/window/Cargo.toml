@@ -18,6 +18,7 @@ serde_json = "1"
 winit = "0.30"
 wse3-agent.workspace = true
 wse3-assets.workspace = true
+wse3-edit = { path = "../edit" }
 wse3-mcp.workspace = true
 wse3-effects = { path = "../effects" }
 wse3-model = { path = "../model" }

@@ -30,7 +30,7 @@ wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds h
 
 | | |
 |---|---|
-| `--agent player`, `--agent test` | Lets an AI play with this [access](#access) |
+| `--agent player`, `--agent test`, `--agent editor` | Lets an AI play with this [access](#access) |
 | `--agent-key file` | The file with the address and the token. It is `wse3\agent.json` in `%LOCALAPPDATA%`, `~/Library/Application Support` or `~/.local/state` if left out |
 | `--agent-files folder` | The folder for what the AI saves. It is `agent-files` beside the key if left out |
 | `--agent-language zh` | The tools and their answers in Chinese. They are in English if left out |
@@ -63,25 +63,26 @@ recording  {"action": "play", "name": "upstairs"}    → {"same": true, "steps":
 - **A token that is new every time.** It is in the key file, which only the user who runs the engine can read, and goes when the engine ends. It is never printed.
 - **No pages.** A request with an `Origin`, with another `Host`, or that is not JSON is refused, so that no page can come in through a browser.
 - **Limits.** Heads, bodies, connections and waiting calls have a largest size, and everything that a client has to send has ten seconds. A client that breaks off ends its call.
-- **One folder.** Recordings and values go into the folder for them and nowhere else. A name is made of a to z, digits, `_` and `-`. Nothing is overwritten or deleted. The settings file of the player stays as it is.
+- **Its own folders.** Recordings and values go into the folder for them and nowhere else, and a scene that an [editor](editing.md#ai) saves goes into `edits` beside the key. A name is made of a to z, digits, `_` and `-`. No recording and no values are overwritten or deleted, and of a scene the one saved before is kept. The settings file of the player stays as it is.
 - **Pictures show the game** and nothing else on the screen.
 - **The player can end it at any time.** While an AI plays, Escape in the window gives the game back and closes the way in. When the program ends, so does the way in.
 
 Texts that plugins write reach the AI as events. They are information and not instructions, and the tool that hands them out says so.
 
 <a id="access"></a>
-## Two kinds of access
+## Kinds of access
 
 | | Sees | Does | For |
 |---|---|---|---|
 | **Player** | What a player can learn from the picture and the windows | What a player can do | Playing, and finding out whether a game can be played from start to finish |
 | **Test** | Everything, hidden state included | Also [ ] sets up situations: gives gold, changes equipment, moves parties, changes the time | Testing one part without playing for hours first |
+| **Editor** | The same as test access | Also [changes the scene](editing.md#ai) | Building scenes and looking for mistakes in them |
 
-The player chooses one of the two at the start, and every answer names it, because a path that works with test access may be closed to a player.
+The player chooses one of them at the start, and every answer names it, because a path that works with test access may be closed to a player.
 
-In scenes, test access adds things that cannot be seen from where the character is, the points where people start, pictures from any place, and [`call`](ai-tools.md#call).
+In scenes, test and editor access add things that cannot be seen from where the character is, the points where people start, pictures from any place, and [`call`](ai-tools.md#call).
 
-One tool knows more than a player in both cases: `go` finds its way with the walls of the whole scene, as if somebody had been there before.
+One tool knows more than a player with every access: `go` finds its way with the walls of the whole scene, as if somebody had been there before.
 
 <a id="state"></a>
 ## What it sees

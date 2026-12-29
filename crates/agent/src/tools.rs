@@ -461,11 +461,239 @@ pub const TOOLS: &[Function] = &[
         ),
         changes: false,
     },
+    Function {
+        path: "find",
+        takes: &[
+            maybe(
+                "of",
+                Kind::OneOf(&["scene", "module"]),
+                "`scene` for the objects that stand there, or `module` for all that can be put there. `scene` if left out.",
+                "`scene` 找场景里已经有的物件，`module` 找模组里所有能放进去的东西，不写是 `scene`。",
+            ),
+            maybe(
+                "name",
+                Kind::Text,
+                "Parts of the name, with spaces between them. All of them are in it, such as `fence small`.",
+                "名称里的几段文字，用空格隔开，全部都要有，例如 `fence small`。",
+            ),
+            maybe("kind", Kind::OneOf(&["prop", "item", "plant", "entry", "passage"]), "", ""),
+            maybe(
+                "least",
+                Kind::Size,
+                "How long its longest side is at least, in metres.",
+                "最长一边至少多少米。",
+            ),
+            maybe("most", Kind::Size, "And at most.", "最多多少米。"),
+            maybe(
+                "near",
+                Kind::Place,
+                "Only objects near this place. Its height does not matter.",
+                "只找这个位置附近的物件，高度不算。",
+            ),
+            maybe(
+                "within",
+                Kind::Size,
+                "How far from there, in metres. 20 if left out.",
+                "离那里多少米以内，不写是 20。",
+            ),
+            maybe(
+                "page",
+                Kind::Size,
+                "24 are on each. 1 if left out.",
+                "每页 24 样，不写是第 1 页。",
+            ),
+            maybe(
+                "picture",
+                Kind::Flag,
+                "Gives a sheet with a small picture of each, under its `number`.",
+                "附一张图，每样东西一个小图，标着它的 `number`。",
+            ),
+        ],
+        gives: Gives::Fields(
+            &[
+                given(
+                    "things",
+                    Kind::Table,
+                    "`number` in the list, `object` as scripts name it, such as `#12`, `name`, `place`, `size` along its right, its front and up, and `metres` from `near`.",
+                    "`number` 是清单里的第几样，`object` 是脚本里的写法，例如 `#12`，还有 `name`、`place`，`size` 是向右、向前、向上各多长，`metres` 是离 `near` 多远。",
+                ),
+                given("in_all", Kind::Number, "", ""),
+                given("pages", Kind::Number, "", ""),
+            ],
+            text("", ""),
+        ),
+        text: text(
+            "Finds objects of the scene, or things that can be put into it: by parts of the name, by size and by place.",
+            "找场景里的物件，或者能放进场景的东西：按名称的一部分、大小和位置。",
+        ),
+        changes: false,
+    },
+    Function {
+        path: "edit",
+        takes: &[
+            maybe(
+                "do",
+                Kind::OneOf(&["run", "try", "undo", "redo", "check", "changes", "save"]),
+                "`run` does what `script` says, all of it or nothing. `try` tells what would come of it and changes nothing. `undo` and `redo` go one step back and forward. `check` lists everything that looks wrong. `changes` is all that was done, as a script. `save` writes the file. `run` if left out.",
+                "`run` 按 `script` 做，要么全做，要么不做。`try` 只说会怎样，什么也不改。`undo` 和 `redo` 退回一步、再做一步。`check` 列出所有看上去不对的地方。`changes` 把做过的全部写成脚本。`save` 写进文件。不写是 `run`。",
+            ),
+            maybe(
+                "script",
+                Kind::Text,
+                "Commands, one on each line, see [editing](editing.md#commands). `step a camp` begins a step with a name. Examples: `place spr_barrel at 160 240 ground turned 30`, `move #12 by 0 0 -0.2`, `delete #12`, `ring spr_barrel at 160 240 radius 8 open 200 180 4`, `row spr_crude_fence_small along 150 230 160 235 beside 3 beside -3`, `fill pine_1,tree_6 at 200 200 radius 25 every 6`, `place spr_barrel against #12 from 150 230`, `raise at 200 180 radius 8 soft 0.5 by 1.5`, `paint path along 150 230 160 235 radius 2`.",
+                "一行一条命令，见[改场景](editing.md#commands)。`step 营地` 开始一个有名称的步骤。例如：`place spr_barrel at 160 240 ground turned 30`、`move #12 by 0 0 -0.2`、`delete #12`、`ring spr_barrel at 160 240 radius 8 open 200 180 4`、`row spr_crude_fence_small along 150 230 160 235 beside 3 beside -3`、`fill pine_1,tree_6 at 200 200 radius 25 every 6`、`place spr_barrel against #12 from 150 230`、`raise at 200 180 radius 8 soft 0.5 by 1.5`、`paint path along 150 230 160 235 radius 2`。",
+            ),
+            maybe(
+                "page",
+                Kind::Size,
+                "Of the faults that `check` finds.",
+                "`check` 结果的第几页。",
+            ),
+        ],
+        gives: Gives::Fields(
+            &[
+                maybe(
+                    "steps",
+                    Kind::Table,
+                    "What was done: `title`, how many `commands` and which `objects`, and the `script` that it came to, with exact numbers.",
+                    "做了什么：`title`、多少条 `commands`、哪些 `objects`，以及换算成确切数字的 `script`。",
+                ),
+                maybe(
+                    "left_out",
+                    Kind::Table,
+                    "Where a line would have put something and did not: `line`, `place` and `why`.",
+                    "本来要放而没有放的地方：`line`、`place` 和 `why`。",
+                ),
+                maybe(
+                    "new_faults",
+                    Kind::Table,
+                    "What looks wrong now and did not before: `fault`, `object`, `name`, `place`, `text`, and `mend`, a command that puts it right.",
+                    "这次新出现的问题：`fault`、`object`、`name`、`place`、`text`，以及 `mend`：能改好它的命令。",
+                ),
+                maybe(
+                    "faults",
+                    Kind::Table,
+                    "The same for the whole scene.",
+                    "整个场景的问题，写法相同。",
+                ),
+                maybe(
+                    "script",
+                    Kind::Text,
+                    "All changes since the scene was opened.",
+                    "打开以来的全部改动。",
+                ),
+                maybe("file", Kind::Text, "Where the scene was written.", "场景写到了哪里。"),
+                maybe(
+                    "original",
+                    Kind::Text,
+                    "Where the file is that was there before the first change.",
+                    "第一次改动以前的文件留在哪里。",
+                ),
+                given(
+                    "done",
+                    Kind::Table,
+                    "The last steps, the latest first.",
+                    "最近的步骤，后做的在前。",
+                ),
+                given(
+                    "taken_back",
+                    Kind::Table,
+                    "Steps that `redo` does again.",
+                    "可以用 `redo` 重做的步骤。",
+                ),
+            ],
+            text(
+                "Lists are cut at 30, and `…_in_all` tells how many there are.",
+                "清单最多 30 条，`…_in_all` 是总数。",
+            ),
+        ),
+        text: text(
+            "Changes the scene, tells what went wrong with that, and takes it back. The game goes on with the changed scene.",
+            "改场景，说明带来了哪些问题，也能撤销。游戏接着用改过的场景。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "view",
+        takes: &[
+            given("at", Kind::Place, "The middle of the picture.", "画面正中对着的位置。"),
+            maybe(
+                "from",
+                Kind::Place,
+                "Where it is taken from. A few metres to the south west and above if left out.",
+                "从哪里看过去，不写就从西南边几米的上方。",
+            ),
+            maybe(
+                "above",
+                Kind::Size,
+                "Takes a plan from straight above instead, with north at the top. This many metres from its upper to its lower edge.",
+                "改为从正上方往下看的平面图，北在上。上下两边相距这么多米。",
+            ),
+            maybe(
+                "numbers",
+                Kind::Flag,
+                "Writes the number of each object on it, as scripts name it. Plants have none.",
+                "在图上写出每个物件在脚本里的编号。植物不写。",
+            ),
+            maybe(
+                "before",
+                Kind::Flag,
+                "Two pictures from the same place: before the last step on the left, and now on the right.",
+                "同一个镜头的两张图：左边是最后一步以前，右边是现在。",
+            ),
+            maybe(
+                "width",
+                Kind::Size,
+                "Pixels of one picture. That of the game if left out, and never more.",
+                "一张图多少像素宽。不写就和游戏画面一样，也不会更大。",
+            ),
+        ],
+        gives: Gives::Fields(
+            &[
+                given("width", Kind::Number, "", ""),
+                given("height", Kind::Number, "", ""),
+                maybe(
+                    "without_number",
+                    Kind::Number,
+                    "How many objects have no number because others stand too close. Come nearer to see them.",
+                    "有多少物件因为太挤没有写上编号，靠近一些就能看到。",
+                ),
+                maybe(
+                    "metres",
+                    Kind::Table,
+                    "Of a plan: how many it shows from left to right and from top to bottom.",
+                    "平面图从左到右、从上到下各是多少米。",
+                ),
+            ],
+            text("The picture comes with it.", "图跟着结果一起返回。"),
+        ),
+        text: text(
+            "Shows a part of the scene from any place or as a plan, also before and after the last step.",
+            "从任何位置或者从正上方看场景的一处，也能对比最后一步的前后。",
+        ),
+        changes: false,
+    },
 ];
 
-/// Whether a player's access is not enough.
-pub fn only_for_tests(tool: &Function) -> bool {
-    tool.path == "call"
+/// The tools for changing the scene. The program around the game does what they are for.
+pub const EDITING: [&str; 3] = ["find", "edit", "view"];
+
+/// Whether somebody with this access has a tool.
+pub fn allows(access: Access, tool: &Function) -> bool {
+    match tool.path {
+        "call" => access.sees_all(),
+        name if EDITING.contains(&name) => access == Access::Editor,
+        _ => true,
+    }
+}
+
+/// Who has a tool, if not everybody.
+fn only_for(tool: &Function) -> Option<Text> {
+    match tool.path {
+        "call" => Some(text("tests", "测试")),
+        name if EDITING.contains(&name) => Some(text("editing", "编辑")),
+        _ => None,
+    }
 }
 
 /// Functions of plugins that `call` can reach.
@@ -490,7 +718,7 @@ fn plain(text: &str) -> String {
 
 /// The tools for this access, as the protocol wants them.
 pub fn tools(access: Access, language: Language) -> Vec<Tool> {
-    let allowed = TOOLS.iter().filter(|tool| access == Access::Test || !only_for_tests(tool));
+    let allowed = TOOLS.iter().filter(|tool| allows(access, tool));
     let tool = |function: &Function| {
         let mut schema = function.schema(language);
         if function.path == "call" {
@@ -510,7 +738,7 @@ const TITLE: Text = Text {
 
 Written by the engine from its own list, `crates/agent/src/tools.rs`. [AI interface](ai.md#connect) explains how to connect. Arguments are passed by name. A table is an object of JSON.
 
-Every answer also has `access`, which is `player` or `test`, `step`, the step that the game is at, and `last_event`, the number of the latest [event](#events). When a tool cannot do something, the answer has `failed` with a short code, `why` with the reason, and `try` with what helps.
+Every answer also has `access`, which is `player`, `test` or `editor`, `step`, the step that the game is at, and `last_event`, the number of the latest [event](#events). When a tool cannot do something, the answer has `failed` with a short code, `why` with the reason, and `try` with what helps.
 
 ",
     zh: "# AI 的全部工具
@@ -519,7 +747,7 @@ Every answer also has `access`, which is `player` or `test`, `step`, the step th
 
 这一页由引擎按自己的清单 `crates/agent/src/tools.rs` 写出。怎样连接见 [AI 接口](ai.md#connect)。参数按名称传。下面写的“表”是 JSON 的对象。
 
-每个返回结果里还有 `access`（`player` 或 `test`）、`step`（游戏走到第几步）和 `last_event`（最近一条[事件](#events)的编号）。工具做不到时，结果里有 `failed`（简短的代码）、`why`（原因）和 `try`（可以怎么办）。
+每个返回结果里还有 `access`（`player`、`test` 或 `editor`）、`step`（游戏走到第几步）和 `last_event`（最近一条[事件](#events)的编号）。工具做不到时，结果里有 `failed`（简短的代码）、`why`（原因）和 `try`（可以怎么办）。
 
 ",
 };
@@ -527,7 +755,7 @@ Every answer also has `access`, which is `player` or `test`, `step`, the step th
 /// All tools as a page of Markdown.
 pub fn reference(language: Language) -> String {
     static LAST: LazyLock<Text> = LazyLock::new(|| TITLE);
-    tool_reference(TOOLS, *LAST, &only_for_tests, language)
+    tool_reference(TOOLS, *LAST, &only_for, language)
 }
 
 pub const INSTRUCTIONS: Text = Text {
@@ -537,6 +765,15 @@ Places are x, y and z in metres; z is up. When something fails, read `why` and `
     zh: "你在玩这台机器上的一个游戏。两次调用之间，游戏是停住的。\
 先用 `look` 看看。用 `go`、`turn`、`press` 行动，用 `wait` 让时间往前走，用 `picture` 看画面。\
 位置是 x、y、z，单位是米，z 向上。做不到时，看结果里的 `why` 和 `try`。",
+};
+
+/// What an editor is told besides.
+pub const EDITOR: Text = Text {
+    en: " You can also change the scene. `find` what is there and what can be put there, `edit` it with a script, \
+and look at it with `view`. Try a script first if you are not sure, and put right what `new_faults` says. \
+Save when it is done.",
+    zh: "你还可以改场景：用 `find` 找已有的和能放的东西，用 `edit` 按脚本改，用 `view` 看结果。\
+没有把握就先 `try`，`new_faults` 里说的问题要改好，做完再 `save`。",
 };
 
 const _: () = assert!(MOST_SECONDS == 30.0, "the texts above say 30");

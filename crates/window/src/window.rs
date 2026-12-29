@@ -4,7 +4,6 @@
 use crate::{
     costs::Spread,
     keys,
-    place::Visit,
     session::{Session, Setup},
 };
 use anyhow::{Result, anyhow};
@@ -321,7 +320,7 @@ fn follow(session: &mut Session, agent: &mut Agent, time: &mut Ticks) -> Result<
 
 /// Plays until the window is closed.
 fn play(
-    setup: Setup,
+    mut setup: Setup,
     handles: Handles,
     signals: &Receiver<Signal>,
     rate: Option<f64>,
@@ -331,8 +330,8 @@ fn play(
 ) -> Result<()> {
     let mut size = setup.size;
     let opening = setup.agent.clone();
-    let game = setup.visit.as_ref().map(Visit::library).transpose()?;
-    let mut session = Session::new(setup, game.as_ref())?;
+    let (game, work) = setup.game()?;
+    let mut session = Session::new(setup, game.as_ref(), work)?;
     // SAFETY: `handles` keeps the window, and goes after the session.
     unsafe { session.drawer.open(&handles, rate.is_none())? };
     // The first picture takes the driver a while. Time begins after it.

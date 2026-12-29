@@ -492,3 +492,23 @@ fn functions_of_plugins_can_be_called_for_tests_only() {
         assert_eq!(agent.fails("picture", picture)["failed"], "not_allowed");
     });
 }
+
+#[test]
+fn only_an_editor_can_change_the_scene() {
+    let change = json!({ "script": "delete #0" });
+    let changes = change.clone();
+    played("no-edits", Access::Test, None, move |agent| {
+        for tool in ["find", "edit", "view"] {
+            assert!(agent.result(tool, json!({})).is_null(), "{tool}");
+        }
+        assert!(agent.result("edit", changes).is_null());
+    });
+    played("edits", Access::Editor, None, move |agent| {
+        // This yard is none of the game's scenes.
+        assert_eq!(agent.fails("edit", change)["failed"], "no_scene");
+        // An editor may know what a player cannot see.
+        let seen = agent.call("look", json!({ "what": ["entries"] }));
+        assert_eq!(seen["access"], "editor");
+        assert_eq!(seen["entries"]["0"], json!([0.0, 0.0, 0.0]));
+    });
+}

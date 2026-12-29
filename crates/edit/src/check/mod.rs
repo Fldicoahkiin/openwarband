@@ -9,7 +9,7 @@ mod plan;
 mod shape;
 mod ways;
 
-pub use find::{Found, Query};
+pub use find::{Found, Mark, Query};
 pub use plan::Plan;
 
 use crate::{Command, Draft, ObjectId, Problem, Ran, Result, Spot, What, command::Target};
@@ -506,11 +506,14 @@ impl Check<'_> {
             };
             let nearest = |[low, high]: [Vec2; 2]| place.truncate().clamp(low + 1.0, high - 1.0);
             let entry = self.things[i].object.kind == ObjectKind::Entry;
+            let back = |area: [Vec2; 2]| {
+                let to = nearest(area);
+                Spot { x: round(to.x), y: round(to.y), z: crate::Height::Ground(0.0) }
+            };
             if let Some(ground) = ground.filter(|ground| !within(*ground)) {
                 let what = say!("it lies beyond the ground", "它在地面范围之外");
                 let help = say!("bring it back, or delete it", "移回来，或者删掉");
-                let to = nearest(if entry { limits } else { ground });
-                let to = Spot { x: round(to.x), y: round(to.y), z: crate::Height::Ground(0.0) };
+                let to = back(if entry { limits } else { ground });
                 let mend = Command::Move { object: self.target(i), to };
                 self.find(Fault::Outside, i, what, help, Some(mend));
             } else if entry && limits[0] != limits[1] && !within(limits) {
@@ -520,7 +523,10 @@ impl Check<'_> {
                     "有人从这里开始，玩家却走不到：能走的范围是 {low} 到 {high}"
                 );
                 let help = say!("move it inside of that", "移到这个范围里");
-                self.find(Fault::Outside, i, what, help, None);
+                // Without ground there is no height that it could be put at.
+                let mend =
+                    ground.map(|_| Command::Move { object: self.target(i), to: back(limits) });
+                self.find(Fault::Outside, i, what, help, mend);
             }
         }
     }
@@ -926,7 +932,6 @@ place spr_wall at 100 103 ground\nplace spr_wall at 100 97 ground\nplace spr_wal
         let (mut draft, report) =
             found("place spr_crate at 250 50 5\nplace entry:3 at 10 100 ground");
         assert_eq!(told(&report), ["outside #0 spr_crate", "outside #1 entry:3"]);
-        draft.run_script("move #1 to 30 100 ground").unwrap();
         assert_eq!(told(&mended(&mut draft)), [""; 0]);
     }
 
@@ -1074,18 +1079,23 @@ place spr_wall at 100 103 ground\nplace spr_wall at 100 97 ground\nplace spr_wal
 
     #[test]
     fn on_a_slope_nothing_hangs_and_what_leans_lies_flat() {
-        let slope = "raise at 100 100 radius 30 soft 1 by 10\n";
         let mut checker = Checker::new(meadow());
-        for (line, leans) in [
-            ("ring spr_bench at 100 100 radius 15 count 9", false),
-            ("ring spr_bench at 100 100 radius 15 count 9 tilted", true),
-        ] {
+        let mut placed = |height: f32, line: &str| {
             let mut draft = draft();
-            checker.run(&mut draft, &format!("{slope}{line}")).unwrap();
+            let slope = format!("raise at 100 100 radius 30 soft 1 by {height}");
+            let script = format!("{slope}\nring spr_bench at 100 100 radius 15 count 9 {line}");
+            let ran = checker.run(&mut draft, &script).unwrap();
             assert_eq!(told(&checker.check(&draft).unwrap()), [""; 0], "{line}");
             let up = draft.objects().map(|(_, object)| object.axes[2][2]).fold(1.0, f32::min);
-            assert_eq!(up < 0.99, leans, "{up}");
-        }
+            (draft.objects().count(), up, ran.left_out)
+        };
+        let (count, up, _) = placed(3.0, "");
+        assert_eq!((count, up), (9, 1.0));
+        let (count, up, _) = placed(10.0, "tilted");
+        assert!(count == 9 && up < 0.97, "{up}");
+        // Upright on ground so steep, one side of them would be buried.
+        let (count, _, left) = placed(10.0, "");
+        assert!(count == 0 && left[0].why.en.contains("write tilted"), "{left:?}");
     }
 
     #[test]

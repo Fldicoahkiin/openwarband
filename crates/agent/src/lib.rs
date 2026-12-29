@@ -13,7 +13,7 @@ mod tools;
 mod values;
 
 pub use look::Thing;
-pub use tools::{INSTRUCTIONS, TOOLS, callable, only_for_tests, reference, tools};
+pub use tools::{EDITING, INSTRUCTIONS, TOOLS, allows, callable, reference, tools};
 
 use anyhow::Result;
 use files::Shelf;
@@ -26,7 +26,9 @@ use std::{
     time::{Duration, Instant},
 };
 use wse3_mcp::{About, Answer, Call, Gate};
-use wse3_play::{Host, Key, Line, Play, Problem, Settings, Ticks, View, World, signature};
+use wse3_play::{
+    Function, Host, Key, Line, Play, Problem, Settings, Ticks, View, World, signature,
+};
 use wse3_version::VERSION;
 use wse3_words::{Language, Words, say};
 
@@ -40,8 +42,10 @@ pub const IDLE: Duration = Duration::from_secs(300);
 pub enum Access {
     /// What a player can see and do.
     Player,
-    /// Everything.
+    /// Everything but changing the scene.
     Test,
+    /// All of that, and changing the scene.
+    Editor,
 }
 
 impl Access {
@@ -49,8 +53,22 @@ impl Access {
         match self {
             Self::Player => "player",
             Self::Test => "test",
+            Self::Editor => "editor",
         }
     }
+
+    /// Whether somebody may know what a player cannot see.
+    pub fn sees_all(self) -> bool {
+        self != Self::Player
+    }
+}
+
+/// What came of a tool that has to do with changing the scene.
+#[derive(Clone, Debug, Default)]
+pub struct Edited {
+    pub told: Map<String, Value>,
+    /// A PNG file.
+    pub picture: Option<Vec<u8>>,
 }
 
 /// The program around the game.
@@ -67,6 +85,15 @@ pub trait Engine {
     /// A picture of now as a PNG file that is this wide at most, and its size. It is the same one
     /// every time for the same moment.
     fn picture(&mut self, width: u32, from: Option<View>) -> Result<(Vec<u8>, [u32; 2])>;
+
+    /// Does what one of [`tools::EDITING`] is for.
+    fn edit(&mut self, _tool: &str, _arguments: &Map<String, Value>) -> Result<Edited, Failure> {
+        Err(Failure::new(
+            "no_scene",
+            say!("there is no scene of the game that could be changed", "没有可以改的场景"),
+            say!("start the program with --game and --scene", "启动时写上 --game 和 --scene"),
+        ))
+    }
 }
 
 /// What the game has to do next.
@@ -91,7 +118,7 @@ pub struct Failure {
 }
 
 impl Failure {
-    fn new(code: &'static str, why: Words, help: Words) -> Self {
+    pub fn new(code: &'static str, why: Words, help: Words) -> Self {
         Self { code, said: Box::new([why, help]), more: Map::new() }
     }
 
@@ -262,7 +289,12 @@ impl Agent {
         let about = About {
             name: "wse3".into(),
             version: VERSION.into(),
-            instructions: INSTRUCTIONS.pick(*language).into(),
+            instructions: match access {
+                Access::Editor => {
+                    INSTRUCTIONS.pick(*language).to_owned() + tools::EDITOR.pick(*language)
+                }
+                _ => INSTRUCTIONS.pick(*language).into(),
+            },
             tools: tools(*access, *language),
         };
         let desk = Desk {
@@ -376,7 +408,8 @@ impl Agent {
             let play = engine.play();
             play.input.let_go(play.clock().now());
         }
-        let Some(tool) = TOOLS.iter().find(|tool| tool.path == call.tool) else {
+        let known = |tool: &&Function| tool.path == call.tool && allows(self.desk.access, tool);
+        let Some(tool) = TOOLS.iter().find(known) else {
             let name = &call.tool;
             let why = say!("there is no tool named {name}", "没有叫 {name} 的工具");
             let help = say!("list the tools", "列出全部工具看看");
@@ -411,6 +444,12 @@ impl Agent {
                     return;
                 }
                 Ok(Box::new(Wait::new(&desk.log, engine.play(), arguments)))
+            }
+            name if tools::EDITING.contains(&name) => {
+                Err(engine.edit(name, arguments).map(|edited| {
+                    picture = edited.picture;
+                    edited.told
+                }))
             }
             _ => unreachable!("{} is on the list and nobody does it", tool.path),
         };

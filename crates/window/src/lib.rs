@@ -2,6 +2,8 @@
 
 mod costs;
 pub mod draw;
+pub mod editing;
+mod font;
 pub mod keys;
 mod looks;
 mod memory;
