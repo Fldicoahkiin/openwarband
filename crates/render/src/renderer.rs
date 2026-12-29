@@ -1,10 +1,10 @@
 //! Resources by handle, and the steps from a `Frame` to an image.
 
 use crate::{
-    Adapter, Affine, Alpha, Cascade, Cover, DeviceOptions, Draw, Effects, Error, Frame, Indices,
-    Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId, Metal, PixelFormat, Previous,
-    Result, Shadows, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse,
-    TransparentOrder, Vertex,
+    Adapter, Affine, Alpha, Cascade, Cover, DeviceOptions, Draw, EVERY_LIGHT, Effects, Error,
+    Frame, Indices, Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId, Metal,
+    PixelFormat, Previous, Result, Shadows, TargetDesc, TargetFormat, TargetId, TextureId,
+    TextureSource, TextureUse, TransparentOrder, Vertex,
     bounds::{Bounds, MeshBounds, Planes},
     cascades,
     cull::{self, Culled, Culling, Round, Tiles},
@@ -110,7 +110,7 @@ struct Instance {
     color: [f32; 4],
     uv_offset: [f32; 2],
     first_joint: u32,
-    pad: u32,
+    light: u32,
 }
 
 #[repr(C)]
@@ -131,6 +131,7 @@ struct MaterialConstants {
     cover_options: [f32; 4],
     cover_place: [f32; 4],
     metal: [f32; 4],
+    corners: [f32; 4],
 }
 
 struct Mesh {
@@ -745,6 +746,9 @@ impl Renderer {
         let metal = material.metal.unwrap_or(Metal { color: [0.0; 3], share: 0.0 });
         let numbers = material.reflectance.iter().chain([&material.roughness, &cutoff, &limit]);
         let numbers = numbers.chain(&metal.color).chain([&metal.share]);
+        let numbers = numbers.chain([&material.through, &material.direct, &material.ambient_power]);
+        let by_angle = material.by_angle.map_or([1.0, 0.0], |by| [by.straight, by.along]);
+        let numbers = numbers.chain(&by_angle);
         let cover = surfaces.map(|s| s.map_or([0.0; 4], |s| four(s.color, s.repeat)));
         let place = material.cover.map_or([0.0; 4], |Cover { mask_scale, mask_offset, .. }| {
             [mask_scale[0], mask_scale[1], mask_offset[0], mask_offset[1]]
@@ -753,6 +757,7 @@ impl Renderer {
         if !numbers.copied().all(f32::is_finite) {
             return Err(Error::Invalid(format!("{material:?}")));
         }
+        let shaded = flag(material.receives_shadow) * (1.0 - material.through.clamp(0.0, 1.0));
         let constants = MaterialConstants {
             color: material.color,
             reflectance: four(material.reflectance, material.roughness.clamp(0.0, 1.0)),
@@ -763,14 +768,15 @@ impl Renderer {
                 flag(material.alpha == Alpha::Add),
             ],
             // Something half covered keeps half the light out, and a shadow map only knows all or none.
-            limits: [limit, if blends { 0.5 } else { cutoff }, flag(material.receives_shadow), 0.0],
+            limits: [limit, if blends { 0.5 } else { cutoff }, shaded, material.direct],
             cover,
             cover_options: four(
                 normals.map(|normal| flag(normal.is_some())),
-                flag(material.cover.is_some()),
+                material.cover.map_or(0.0, |cover| if cover.encoded { 2.0 } else { 1.0 }),
             ),
             cover_place: place,
             metal: four(metal.color, metal.share.clamp(0.0, 1.0)),
+            corners: [material.ambient_power, by_angle[0], by_angle[1], 0.0],
         };
         let bytes = bytemuck::bytes_of(&constants);
         let constants =
@@ -1093,7 +1099,7 @@ impl Renderer {
                 color: draw.color,
                 uv_offset: draw.uv_offset,
                 first_joint: if joints.is_empty() { RIGID } else { draw.joints.first },
-                pad: 0,
+                light: frame.only_light.get(index as usize).copied().unwrap_or(EVERY_LIGHT),
             });
             if let Some(previous) = previous {
                 self.places_before.push(previous.transforms[index as usize]);

@@ -8,7 +8,8 @@ struct Instance {
     color: vec4f,
     uv_offset: vec2f,
     first_joint: u32,
-    pad: u32,
+    // The one point light that shines on it, or EVERY_LIGHT
+    light: u32,
 }
 
 struct Material {
@@ -17,17 +18,21 @@ struct Material {
     reflectance: vec4f,
     // x alpha cutoff, y 1 with a normal map, z 1 with light, w 1 to add to what is behind
     options: vec4f,
-    // x most that any colour is reflected, y alpha cutoff for shadows, z 1 to be in the shadow of
-    // others
+    // x most that any colour is reflected, y alpha cutoff for shadows, z how dark the shadow
+    // of others is, w share of direct light that it shows
     limits: vec4f,
     // For each surface that covers this one: rgb colour, a repeats of its textures
     cover: array<vec4f, 3>,
-    // xyz 1 for each of them with a normal map, w 1 if there is a cover at all
+    // xyz 1 for each of them with a normal map, w 0 without a cover, 1 with one, and 2 to
+    // mix colours as sRGB has them
     cover_options: vec4f,
     // From texture coordinates to the mask: xy factor, zw added
     cover_place: vec4f,
     // rgb reflectance of the part that is metal, a its share of the surface
     metal: vec4f,
+    // x power of the corners' colours in ambient light, yz brightness for who looks straight at it
+    // and for who looks along it, z 0 for the same at every angle
+    corners: vec4f,
 }
 
 @group(1) @binding(0) var<uniform> material: Material;
@@ -46,6 +51,7 @@ struct Material {
 @group(1) @binding(12) var cover_normal_2: texture_2d<f32>;
 
 const RIGID: u32 = 0xffffffffu;
+const EVERY_LIGHT: u32 = 0xffffffffu;
 const PI: f32 = 3.14159265;
 
 struct Vertex {

@@ -69,6 +69,7 @@ struct Varying {
     @location(6) before: vec3f,
     // 0 for what follows joints, 1 for the rest
     @location(7) @interpolate(flat) still: f32,
+    @location(8) @interpolate(flat) light: u32,
 }
 
 // What the scene pass leaves for later ones.
@@ -129,6 +130,7 @@ fn linear(c: vec3f) -> vec3f {
         now,
         before,
         select(1.0, 0.0, skinned),
+        instance.light,
     );
 }
 
@@ -157,10 +159,13 @@ fn unpacked(texel: vec4f) -> vec3f {
 }
 
 fn covered(below: Texels, share: f32, color: vec3f, normal: vec3f) -> Texels {
-    return Texels(
-        vec4f(mix(below.color.rgb, color, share), below.color.a),
-        mix(below.normal, normal, share),
-    );
+    var mixed = mix(below.color.rgb, color, share);
+    if material.cover_options.w > 1.5 {
+        // A square root is as near to sRGB as eyes can tell, and costs less.
+        let root = mix(sqrt(below.color.rgb), sqrt(color), share);
+        mixed = root * root;
+    }
+    return Texels(vec4f(mixed, below.color.a), mix(below.normal, normal, share));
 }
 
 fn texels(uv: vec2f) -> Texels {
@@ -207,7 +212,7 @@ fn surface_normal(v: Varying, texel: vec3f) -> vec3f {
     let normal = normalize(v.normal);
     let sample = texel * 2.0 - 1.0;
     let along = v.tangent.xyz - normal * dot(normal, v.tangent.xyz);
-    let mapped = max(material.options.y, material.cover_options.w) * frame.switches.x;
+    let mapped = max(material.options.y, min(material.cover_options.w, 1.0)) * frame.switches.x;
     if mapped == 0.0 || dot(along, along) < 1e-8 {
         return normal;
     }
@@ -389,6 +394,10 @@ fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
     let shiny = frame.switches.y != 0.0 && material.options.w == 0.0;
     var direct = vec3f(0.0);
     var ambient = color.rgb * ambient_diffuse(normal);
+    if material.corners.x != 1.0 {
+        let corner = max(dot(v.color.rgb, vec3f(0.2126, 0.7152, 0.0722)), 1e-3);
+        ambient *= pow(corner, material.corners.x - 1.0);
+    }
     if shiny {
         let nv = clamp(dot(normal, eye), 0.0, 1.0);
         let fit = ambient_reflectance(roughness, nv);
@@ -399,6 +408,9 @@ fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
     }
     for (var i = 0u; i < u32(frame.counts.x); i++) {
         let light = lights[i];
+        if light.place.w != 0.0 && v.light != EVERY_LIGHT && v.light != i {
+            continue;
+        }
         let offset = light.place.xyz - v.world * light.place.w;
         let square = max(dot(offset, offset), 1e-4);
         let towards = offset / sqrt(square);
@@ -406,7 +418,7 @@ fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
         if cosine == 0.0 {
             continue;
         }
-        var strength = cosine;
+        var strength = cosine * material.limits.w;
         if light.place.w != 0.0 {
             // Inverse square, windowed so that it reaches zero at the range.
             let reach = square / max(light.color.a * light.color.a, 1e-4);
@@ -414,7 +426,7 @@ fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
             strength *= window * window / square;
         }
         if f32(i) == frame.counts.y && material.limits.z != 0.0 {
-            strength *= shadow_light(v.world, flat);
+            strength *= mix(1.0, shadow_light(v.world, flat), material.limits.z);
         }
         if shiny {
             let gloss = highlight(normal, eye, towards, reflectance, roughness);
@@ -422,6 +434,12 @@ fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
         } else {
             direct += color.rgb / PI * light.color.rgb * strength;
         }
+    }
+    if material.corners.z != 0.0 {
+        let aside = 1.0 - clamp(dot(normalize(v.normal), eye), 0.0, 1.0);
+        let bright = max(material.corners.y, material.corners.z * pow(aside, 1.75));
+        direct *= bright;
+        ambient *= bright;
     }
     return Lit(direct, ambient, color.a);
 }

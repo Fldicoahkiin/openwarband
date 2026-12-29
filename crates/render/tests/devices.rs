@@ -2,11 +2,11 @@
 
 use glam::Vec3;
 use wse3_render::{
-    Affine, Alpha, AmbientOcclusion, Api, Camera, Cover, CoverSurface, DeviceOptions, Draw,
-    Effects, Error, Fog, Frame, Indices, JointRange, Layer, Light, LightKind, Material, MeshData,
-    MeshId, Metal, Output, PixelFormat, Previous, Renderer, Shadows, SkyMap, TargetDesc,
-    TargetFormat, TargetId, TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder,
-    Vertex,
+    Affine, Alpha, AmbientOcclusion, Api, ByAngle, Camera, Cover, CoverSurface, DeviceOptions,
+    Draw, EVERY_LIGHT, Effects, Error, Fog, Frame, Indices, JointRange, Layer, Light, LightKind,
+    Material, MeshData, MeshId, Metal, Output, PixelFormat, Previous, Renderer, Shadows, SkyMap,
+    TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse, ToneCurve,
+    TransparentOrder, Vertex,
 };
 
 const SIZE: u32 = 64;
@@ -160,6 +160,10 @@ on_each_backend! {
     draws_that_nothing_sees_are_left_out
     hidden_draws_are_left_out_of_the_same_picture
     shadows_fall_only_on_what_receives_them
+    leaves_show_a_share_of_the_light_and_let_some_through
+    a_draw_can_have_one_lamp_of_its_own
+    ambient_light_reaches_dark_corners_if_the_material_says_so
+    loose_ground_is_brighter_for_who_looks_along_it
     the_graphics_card_reports_its_time
     settings_that_cannot_work_are_errors
     destroyed_resources_are_unknown_and_harmless
@@ -377,13 +381,21 @@ fn a_mask_says_how_much_covers_a_surface(api: Api) {
         mask_scale: [1.0; 2],
         mask_offset: [0.0; 2],
         surfaces: [surface([0.0, 1.0, 0.0]), None, surface([0.0, 0.0, 1.0])],
+        encoded: false,
     };
-    let color = [1.0, 0.0, 0.0, 1.0];
-    let draws = [bench.draw(mesh, &Material { color, cover: Some(cover), ..Default::default() })];
-    let seen = bench.radiance(&frame(&draws));
+    let mut seen = |cover| {
+        let color = [1.0, 0.0, 0.0, 1.0];
+        let material = Material { color, cover: Some(cover), ..Default::default() };
+        let draws = [bench.draw(mesh, &material)];
+        bench.radiance(&frame(&draws))
+    };
     let (first, third) = (128.0 / 255.0, 64.0 / 255.0);
-    let left = 1.0 - third;
-    assert!(close(seen, [(1.0 - first) * left, first * left, third]), "{seen:?}");
+    let shares = [(1.0 - first) * (1.0 - third), first * (1.0 - third), third];
+    let light = seen(cover);
+    assert!(close(light, shares), "{light:?}");
+    // Shares of numbers that stand for the square of themselves.
+    let numbers = seen(Cover { encoded: true, ..cover });
+    assert!(close(numbers, shares.map(|share| share * share)), "{numbers:?}");
 }
 
 /// A panorama with one colour for each quarter: top left, top right, bottom left, bottom right.
@@ -605,12 +617,21 @@ fn hidden_draws_are_left_out_of_the_same_picture(api: Api) {
 
 fn shadows_fall_only_on_what_receives_them(api: Api) {
     let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let dark = in_the_sun(&mut bench, &Material::default(), true);
+    let bright = Material { receives_shadow: false, ..Default::default() };
+    let bright = in_the_sun(&mut bench, &bright, true);
+    assert_eq!([dark[0] < 0.01, close(bright, [1.0; 3])], [true; 2]);
+}
+
+/// How bright a square is that faces the sun, with nothing else to light it, or in the shadow of
+/// something that is out of the picture.
+fn in_the_sun(bench: &mut Bench, material: &Material, shaded: bool) -> [f32; 3] {
     let mesh = bench.mesh(&square(0.0, 0.0), false);
-    let wall = Material { two_sided: true, ..Default::default() };
-    let mut screen = bench.draw(mesh, &wall);
-    // Between the wall and the sun, and out of the picture.
+    let mut screen = bench.draw(mesh, &Material { two_sided: true, ..Default::default() });
+    // Between the square and the sun, or far to the side.
+    let aside = if shaded { -2.0 } else { 50.0 };
     screen.transform =
-        Affine([[4.0, 0.0, 0.0, -2.0], [0.0, 1.0, 0.0, -20.0], [0.0, 0.0, 4.0, -2.0]]);
+        Affine([[4.0, 0.0, 0.0, aside], [0.0, 1.0, 0.0, -20.0], [0.0, 0.0, 4.0, -2.0]]);
     let lights = [Light {
         kind: LightKind::Directional,
         place: [0.0, -1.0, 0.0],
@@ -619,14 +640,83 @@ fn shadows_fall_only_on_what_receives_them(api: Api) {
         casts_shadow: true,
     }];
     let effects = Effects { shadows: Some(Shadows::default()), ..Effects::NONE };
-    let dark = [bench.draw(mesh, &wall), screen];
-    let bright =
-        [bench.draw(mesh, &Material { receives_shadow: false, ..Default::default() }), screen];
-    let mut seen = |draws: &[Draw]| {
-        let black = Frame { sky: [0.0; 3], ground: [0.0; 3], ..frame(draws) };
-        bench.radiance(&Frame { lights: &lights, effects, ..black })
+    let draws = [bench.draw(mesh, material), screen];
+    let black = Frame { sky: [0.0; 3], ground: [0.0; 3], ..frame(&draws) };
+    bench.radiance(&Frame { lights: &lights, effects, ..black })
+}
+
+fn leaves_show_a_share_of_the_light_and_let_some_through(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let leaves = Material { direct: 0.5, through: 0.25, ..Default::default() };
+    let sun = [false, true].map(|shaded| in_the_sun(&mut bench, &leaves, shaded));
+    assert!(close(sun[0], [0.5; 3]) && close(sun[1], [0.125; 3]), "{sun:?}");
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let draws = [bench.draw(mesh, &leaves)];
+    let ambient = bench.radiance(&frame(&draws));
+    assert!(close(ambient, [1.0; 3]), "{ambient:?}");
+}
+
+fn a_draw_can_have_one_lamp_of_its_own(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let draws = [bench.draw(mesh, &Material::default())];
+    // A red one and a blue one, as bright and as far away, and the green sun.
+    let lamp = |color| Light {
+        kind: LightKind::Point,
+        place: [0.5, -2.0, 0.5],
+        color,
+        range: 100.0,
+        casts_shadow: false,
     };
-    assert_eq!([seen(&dark)[0] < 0.01, close(seen(&bright), [1.0; 3])], [true; 2]);
+    let sun = Light {
+        kind: LightKind::Directional,
+        place: [0.0, -1.0, 0.0],
+        color: [0.0, std::f32::consts::PI, 0.0],
+        ..lamp([0.0; 3])
+    };
+    let lights = [sun, lamp([9.0, 0.0, 0.0]), lamp([0.0, 0.0, 9.0])];
+    let mut seen = |only_light: &[u32]| {
+        let black = Frame { sky: [0.0; 3], ground: [0.0; 3], ..frame(&draws) };
+        bench.radiance(&Frame { lights: &lights, only_light, ..black })
+    };
+    let [red, green, blue] = seen(&[]);
+    assert!(red > 0.5 && red == blue && (green - 1.0).abs() < 0.002, "{red} {green} {blue}");
+    assert_eq!(seen(&[EVERY_LIGHT]), [red, green, blue]);
+    // The sun is no lamp, and shines on everything.
+    let alone = [seen(&[1]), seen(&[2])];
+    let wanted = [[red, green, 0.0], [0.0, green, blue]];
+    assert!(close(alone[0], wanted[0]) && close(alone[1], wanted[1]), "{alone:?}");
+}
+
+fn ambient_light_reaches_dark_corners_if_the_material_says_so(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    // 137 of 255 is a quarter of the light.
+    let dark = square(0.0, 0.0).map(|v| Vertex { color: [137, 137, 137, 255], ..v });
+    let mesh = bench.mesh(&dark, false);
+    let mut seen = |ambient_power| {
+        let draws = [bench.draw(mesh, &Material { ambient_power, ..Default::default() })];
+        bench.radiance(&frame(&draws))[0]
+    };
+    let seen = [1.0, 0.5, 0.0].map(&mut seen);
+    assert!(seen.iter().zip([0.25, 0.5, 1.0]).all(|(a, b)| (a - b).abs() < 0.004), "{seen:?}");
+}
+
+fn loose_ground_is_brighter_for_who_looks_along_it(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let by_angle = Some(ByAngle { straight: 0.5, along: 2.0 });
+    let mut seen = |faces: Vec3| {
+        let tilted = square(0.0, 0.0).map(|v| Vertex { normal: faces.to_array(), ..v });
+        let mesh = bench.mesh(&tilted, false);
+        let draws = [bench.draw(mesh, &Material { by_angle, ..Default::default() })];
+        bench.radiance(&frame(&draws))[0]
+    };
+    // From the middle of the square to the eye.
+    let eye = Vec3::new(-0.5, -10.0, -0.5).normalize();
+    let across = eye.any_orthonormal_vector();
+    let tilted = eye * 0.2 + across * 0.96f32.sqrt();
+    let seen = [seen(eye), seen(tilted)];
+    let wanted = [0.5, 2.0 * 0.8f32.powf(1.75)];
+    assert!(seen.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.01), "{seen:?} {wanted:?}");
 }
 
 fn the_graphics_card_reports_its_time(api: Api) {

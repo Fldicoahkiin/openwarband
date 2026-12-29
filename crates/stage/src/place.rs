@@ -3,7 +3,7 @@
 use crate::{
     flames::Source,
     grass,
-    ground::{self, Heights, Soils, Surface},
+    ground::{self, Heights, Seen, Soils, Surface},
     resources::{Catalog, vertex},
     scene::Place,
 };
@@ -100,11 +100,10 @@ pub(crate) fn placement(object: &Object) -> Affine3A {
 
 /// Radiant intensity of a light of 100 %, and the metres after which it is left out.
 ///
-/// The game's files say how bright a light is in per cent, and nothing about how it fades. In a
-/// picture of the first tavern it does so with the square of the distance, from 1.75 to 4.5 metres.
-/// Lamps of 133 % there and of 374 % in the first castle are about as bright as each other, so more
-/// than 100 % seems to count as that. The colour of a lamp is a little warmer than the file says.
-const LAMP: [f32; 3] = [18.2, 15.8, 11.3];
+/// The game's files say how bright a light is in per cent, and nothing about how it fades. In pictures
+/// of the first tavern and the first castle it does so with the square of the distance, and with this
+/// brightness for lamps of 133 % as for those of 374 %, on every kind of wall and floor.
+const LAMP: f32 = 22.0;
 const REACH: f32 = 25.0;
 
 fn lamp(place: &Affine3A, light: &PropLight, bright: f32) -> Light {
@@ -112,11 +111,10 @@ fn lamp(place: &Affine3A, light: &PropLight, bright: f32) -> Light {
     let axes = [place.matrix3.x_axis, place.matrix3.y_axis, place.matrix3.z_axis];
     let [x, y, z] = axes.map(|axis| Vec3::from(axis).normalize_or_zero());
     let offset = x * light.offset[0] + y * light.offset[1] + z * light.offset[2];
-    let brightest = light.color.iter().copied().fold(1.0, f32::max);
     Light {
         kind: LightKind::Point,
         place: (Vec3::from(place.translation) + offset).into(),
-        color: [0, 1, 2].map(|i| light.color[i] / brightest * LAMP[i] * bright),
+        color: light.color.map(|c| c * LAMP * bright),
         range: REACH,
         casts_shadow: false,
     }
@@ -231,6 +229,7 @@ impl Site<'_, '_> {
             (_, Some(folder)) => format!("flat: {} does not have it", folder.display()),
             _ => "flat: the game generates it, and no folder with heights was given".into(),
         };
+        let known = given.is_some();
         let heights = given.unwrap_or_else(|| {
             let corners = paint.as_ref().map_or([101, 101], |paint| [paint.columns, paint.rows]);
             Heights::flat(2.0, corners[0], corners[1], 0.0)
@@ -250,7 +249,11 @@ impl Site<'_, '_> {
             self.out.report.notes.push(text);
         }
         let kinds = &self.catalog.library.grounds;
-        let surface = Surface::new(scene, paint.as_ref(), kinds, &heights)?;
+        let seen = match place.grounds.as_ref().filter(|_| known) {
+            Some(folder) => Seen::read(folder, &scene.name, &heights)?,
+            None => None,
+        };
+        let surface = Surface::new(scene, paint.as_ref(), kinds, &heights, seen.as_ref())?;
         for part in ground::build(self.catalog, &heights, &surface)? {
             self.out.statics.push(Static::plain(Affine3A::IDENTITY, vec![part]));
         }
@@ -288,6 +291,7 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
             ..Default::default()
         },
     };
+    catalog.indoors = scene.indoors();
     let mut site = Site { catalog, out, operations: MOST_OPERATIONS };
     if let Some(mesh) = &scene.mesh {
         site.mesh(mesh, Affine3A::IDENTITY)?;

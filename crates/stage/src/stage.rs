@@ -14,8 +14,8 @@ use glam::{Affine3A, Quat, Vec3};
 use std::{collections::HashMap, num::NonZero, sync::Arc, time::Duration};
 use wse3_assets::{Clip, Library, Outfit, Part, Skeleton};
 use wse3_render::{
-    Affine, Camera, Draw, Frame, JointRange, Light, MaterialId, MeshId, PixelFormat, Previous,
-    Renderer, Report, SkyMap, TargetId, TextureSource, TextureUse,
+    Affine, Camera, Draw, EVERY_LIGHT, Frame, JointRange, Light, MaterialId, MeshId, PixelFormat,
+    Previous, Renderer, Report, SkyMap, TargetId, TextureSource, TextureUse,
 };
 
 /// Clips by name, for everyone who plays the same.
@@ -160,6 +160,9 @@ pub struct Content<'a> {
     statics: Vec<Static>,
     /// Lights that belong to things in the scene.
     lights: Vec<Light>,
+    /// For each of `statics` the lamp that shines brightest on it, as a position in the lights of the
+    /// stage.
+    lamps: Vec<u32>,
     flames: Flames,
     pub place: Option<Placed>,
 }
@@ -168,6 +171,8 @@ pub struct Content<'a> {
 #[derive(Default)]
 pub struct Moment {
     pub draws: Vec<Draw>,
+    /// The one lamp that shines on each of the first draws, as in [`Frame::only_light`].
+    pub only_light: Vec<u32>,
     pub joints: Vec<Affine>,
     /// Where the same draws and joints were in the frame before, if there was one.
     pub transforms_before: Vec<Affine>,
@@ -232,6 +237,7 @@ impl<'a> Content<'a> {
             clips: Clips::new(),
             statics: vec![],
             lights: vec![],
+            lamps: vec![],
             flames: Flames::default(),
             place: None,
         };
@@ -260,6 +266,22 @@ impl<'a> Content<'a> {
             content.person(person).with_context(|| format!("person {i}"))?;
         }
         Ok(content)
+    }
+
+    /// Finds the lamp for each static thing. In the lights of the stage they begin at `first`.
+    fn choose_lamps(&mut self, first: u32) {
+        let bright = |light: &Light, place: Vec3| {
+            let most = light.color.into_iter().fold(0.0, f32::max);
+            most / place.distance_squared(light.place.into()).max(1e-4)
+        };
+        let lamps = &self.lights;
+        let choose = |object: &Static| {
+            let place = object.place.translation.into();
+            let shines = lamps.iter().enumerate().map(|(i, lamp)| (i, bright(lamp, place)));
+            let best = shines.max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)));
+            best.map_or(EVERY_LIGHT, |(i, _)| first + i as u32)
+        };
+        self.lamps = self.statics.iter().map(choose).collect();
     }
 
     fn prop(&mut self, prop: &Prop) -> Result<()> {
@@ -316,12 +338,15 @@ impl<'a> Content<'a> {
     /// left out, and everything has its finest level.
     pub fn moment(&self, time: f32, before: Option<f32>, view: Option<(Eye, &[Sphere])>) -> Moment {
         let mut moment = Moment::default();
-        for object in &self.statics {
+        let all = std::iter::repeat(&EVERY_LIGHT);
+        for (object, &lamp) in self.statics.iter().zip(self.lamps.iter().chain(all)) {
             let sphere = |&(mesh, _): &(MeshId, MaterialId)| (object.place, mesh);
             let Some(parts) = level(&object.levels, view, sphere) else { continue };
             let transform = object.place.into();
             for &(mesh, material) in parts {
                 moment.draws.push(Draw { transform, ..plain(mesh, material) });
+                let one = self.catalog.one_lamp.contains(&material);
+                moment.only_light.push(if one { lamp } else { EVERY_LIGHT });
             }
         }
         if before.is_some() {
@@ -446,6 +471,7 @@ impl<'a> Stage<'a> {
             }
         };
         let mut lights = scene.lights();
+        content.choose_lamps(lights.len() as u32);
         lights.extend(&content.lights);
         Ok(Self { scene: scene.clone(), content, loaded, sky_map, lights })
     }
@@ -523,6 +549,7 @@ impl<'a> Stage<'a> {
             output: scene.output(),
             joints: &moment.joints,
             draws: &moment.draws,
+            only_light: &moment.only_light,
             order: scene.order(),
             previous: before.map(|_| previous),
             occlusion_culling: scene.occlusion_culling,

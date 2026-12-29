@@ -14,11 +14,19 @@ use std::{
     path::{Path, PathBuf},
 };
 use wse3_assets::{Climate, GroundKind, Paint, Scene};
-use wse3_render::{Cover, CoverSurface, Material, MaterialId, MeshId, TextureId, TextureUse};
+use wse3_render::{
+    ByAngle, Cover, CoverSurface, Material, MaterialId, MeshId, TextureId, TextureUse,
+};
 
-/// What every ground is multiplied with. The game's shaders have a colour for the terrain, and its
-/// value is measured on pictures of three scenes.
-const TINT: [f32; 3] = [0.95, 0.98, 0.76];
+/// How bright the ground is by the angle that it is seen at, next to props in the same light. One curve
+/// fits seven pictures of three places within 2 %, from 3 to 50 metres away.
+const BY_ANGLE: ByAngle = ByAngle { straight: 0.72, along: 1.33 };
+/// Metres on which a texture repeats as often as the table says. Pictures from above show steppe again
+/// after 13.35 metres and turf after 12.15, and the table has 3.0 and 3.3 for them.
+const REPEATS: f32 = 40.0;
+/// How much more of a kind has to be painted at a corner than pictures of it show, so that it has been
+/// painted since. Where nothing has been, the two are never further apart than 0.3.
+const PAINTED: f32 = 0.35;
 /// Squares along the edge of a piece of ground, which is seen or not seen as a whole.
 const PIECE: usize = 24;
 
@@ -29,6 +37,19 @@ struct Entry {
     columns: Option<usize>,
     rows: Option<usize>,
     flat: Option<f32>,
+    /// Kinds of ground whose shares are known at every corner.
+    kinds: Option<Vec<String>>,
+}
+
+/// What the index of a folder says about a scene.
+fn entry(folder: &Path, scene: &str) -> Result<Option<Entry>> {
+    let index = read(folder.join("index.json"))?;
+    let index: Vec<Entry> = serde_json::from_slice(&index).context("index of the grounds")?;
+    Ok(index.into_iter().find(|entry| entry.scene.eq_ignore_ascii_case(scene)))
+}
+
+fn read(path: PathBuf) -> Result<Vec<u8>> {
+    std::fs::read(&path).with_context(|| format!("ground {}", path.display()))
 }
 
 /// Heights on a grid, from (0, 0) towards +X and +Y.
@@ -47,14 +68,7 @@ pub struct Heights {
 impl Heights {
     /// `None` if the folder does not have the scene.
     pub fn read(folder: &Path, scene: &str) -> Result<Option<Self>> {
-        let read = |path: PathBuf| {
-            std::fs::read(&path).with_context(|| format!("ground {}", path.display()))
-        };
-        let index = read(folder.join("index.json"))?;
-        let index: Vec<Entry> = serde_json::from_slice(&index).context("index of the grounds")?;
-        let Some(entry) = index.into_iter().find(|e| e.scene.eq_ignore_ascii_case(scene)) else {
-            return Ok(None);
-        };
+        let Some(entry) = entry(folder, scene)? else { return Ok(None) };
         if let Some(height) = entry.flat {
             return Ok(Some(Self::flat(2.0, 101, 101, height)));
         }
@@ -145,13 +159,49 @@ impl Heights {
     }
 }
 
+/// What a scene's ground looks like at every corner, as pictures of the running game from above say.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    kinds: Vec<String>,
+    /// For each corner, red, green and blue that everything is multiplied with, and then the share of
+    /// each of `kinds`.
+    corners: Vec<u8>,
+}
+
+impl Seen {
+    /// `None` if the folder does not say it for this scene.
+    pub fn read(folder: &Path, scene: &str, heights: &Heights) -> Result<Option<Self>> {
+        let Some((scene, kinds)) =
+            entry(folder, scene)?.and_then(|entry| Some((entry.scene, entry.kinds?)))
+        else {
+            return Ok(None);
+        };
+        let corners = read(folder.join(format!("{scene}.kinds")))?;
+        ensure!(
+            (1..=32).contains(&kinds.len())
+                && corners.len() == heights.columns * heights.rows * (3 + kinds.len()),
+            "the kinds of ground of {scene} do not fit its {} by {} corners",
+            heights.columns,
+            heights.rows
+        );
+        Ok(Some(Self { kinds, corners }))
+    }
+
+    fn corners(&self) -> impl Iterator<Item = &[u8]> {
+        self.corners.chunks_exact(3 + self.kinds.len())
+    }
+}
+
 /// How a scene's ground looks, corner by corner.
 pub struct Surface {
     /// Kinds of ground by position in the table, each lying over those before it, with the share
     /// that it covers at every corner.
     layers: Vec<(usize, Vec<u8>)>,
-    /// Kind whose bare ground lies under everything.
+    /// Kind that lies under everything, and the material that is there.
     base: usize,
+    bottom: String,
+    /// Shares of what was painted, where the layers come from pictures and not from that.
+    painted: Option<Vec<Vec<u8>>>,
     /// sRGB, multiplied with everything.
     colors: Option<Vec<u32>>,
     columns: usize,
@@ -230,8 +280,17 @@ impl Surface {
         paint: Option<&Paint>,
         kinds: &[GroundKind],
         heights: &Heights,
+        seen: Option<&Seen>,
     ) -> Result<Self> {
         let position = |name: &str| kinds.iter().position(|kind| kind.name == name);
+        let known =
+            |name: &str| position(name).with_context(|| format!("no kind of ground named {name}"));
+        if let Some(seen) = seen {
+            let painted = paint.iter().flat_map(|paint| &paint.grounds);
+            let painted = painted.map(|layer| Ok((known(&layer.name)?, layer.values.clone())));
+            let painted = painted.collect::<Result<_>>()?;
+            return Self::from_pictures(seen, painted, kinds, &known, heights.columns);
+        }
         let climate = scene.region().map_or(Climate::Plain, |region| region.0);
         let base = position(usual(climate)).context("the table has no such ground")?;
         let mut layers = vec![];
@@ -243,12 +302,65 @@ impl Surface {
             layers.push((base, corners.map(share).collect()));
         }
         for layer in paint.iter().flat_map(|paint| &paint.grounds) {
-            let kind = position(&layer.name);
-            let kind = kind.with_context(|| format!("no kind of ground named {}", layer.name))?;
-            layers.push((kind, layer.values.clone()));
+            layers.push((known(&layer.name)?, layer.values.clone()));
         }
         let colors = paint.and_then(|paint| paint.colors.clone());
-        Ok(Self { layers, base, colors, columns: heights.columns })
+        let GroundKind { material, under, .. } = &kinds[base];
+        let bottom = under.as_ref().unwrap_or(material).clone();
+        Ok(Self { layers, base, bottom, painted: None, colors, columns: heights.columns })
+    }
+
+    /// The kind that is seen most lies under the others.
+    fn from_pictures(
+        seen: &Seen,
+        painted: Vec<(usize, Vec<u8>)>,
+        kinds: &[GroundKind],
+        known: &dyn Fn(&str) -> Result<usize>,
+        columns: usize,
+    ) -> Result<Self> {
+        let names = seen.kinds.iter().map(|name| known(name)).collect::<Result<Vec<_>>>()?;
+        // For each corner a share of every kind in the table.
+        let mut shares = vec![];
+        for (corner, look) in seen.corners().enumerate() {
+            let mut there = vec![0.0; kinds.len()];
+            let sum = look[3..].iter().map(|&share| f32::from(share)).sum::<f32>().max(1.0);
+            for (&kind, &share) in names.iter().zip(&look[3..]) {
+                there[kind] += f32::from(share) / sum;
+            }
+            // What has been painted since the pictures were taken.
+            let mut left = 1.0;
+            let mut new = vec![0.0; kinds.len()];
+            for (kind, values) in painted.iter().rev() {
+                let share = values.get(corner).map_or(0.0, |&value| f32::from(value) / 255.0);
+                new[*kind] += left * share;
+                left -= left * share;
+            }
+            if new.iter().zip(&there).any(|(new, there)| new - there > PAINTED) {
+                there.iter_mut().zip(new).for_each(|(there, new)| *there = *there * left + new);
+            }
+            shares.push(there);
+        }
+        let all = |kind: usize| shares.iter().map(|there| f64::from(there[kind])).sum::<f64>();
+        let mut order: Vec<(usize, f64)> = (0..kinds.len()).map(|kind| (kind, all(kind))).collect();
+        order.retain(|(_, all)| *all > 0.0);
+        order.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let order: Vec<usize> = order.into_iter().map(|(kind, _)| kind).collect();
+        let base = *order.first().context("the pictures of the ground show no kind of it")?;
+        let layer = |n: usize| {
+            // Its share of what is there up to it is what it covers of the ones below.
+            let covers = |there: &Vec<f32>| {
+                let below = order[..n].iter().map(|&kind| there[kind]).sum::<f32>();
+                let share = there[order[n]];
+                (share / (below + share).max(1e-6) * 255.0).round() as u8
+            };
+            (order[n], shares.iter().map(covers).collect())
+        };
+        let layers = (1..order.len()).map(layer).collect();
+        let color = |look: &[u8]| u32::from_le_bytes([look[2], look[1], look[0], 255]);
+        let colors = Some(seen.corners().map(color).collect());
+        let painted = Some(painted.into_iter().map(|(_, values)| values).collect());
+        let bottom = kinds[base].material.clone();
+        Ok(Self { layers, base, bottom, painted, colors, columns })
     }
 
     /// Shares of each layer that can be seen at a corner, below those that lie over it.
@@ -270,11 +382,26 @@ impl Surface {
         let bare = kinds[self.base].under.as_ref();
         let bare = bare.and_then(|under| kinds.iter().position(|kind| kind.material == *under));
         let square = |x: usize, y: usize| {
+            let corners = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
             let covers = |values: &[u8]| {
-                let corners = [(x, y), (x + 1, y), (x, y + 1), (x + 1, y + 1)];
                 let sum = |(x, y)| u32::from(values[y * self.columns + x]);
                 corners.map(sum).iter().sum::<u32>() > 510
             };
+            if let Some(painted) = &self.painted {
+                let mut shares = vec![0.0; self.layers.len() + 1];
+                for (x, y) in corners {
+                    let mut left = 1.0;
+                    for (layer, seen) in self.seen(x, y) {
+                        shares[layer + 1] += seen;
+                        left -= seen;
+                    }
+                    shares[0] += left;
+                }
+                let most = (0..shares.len()).max_by(|a, b| shares[*a].total_cmp(&shares[*b]));
+                let layer = most.and_then(|most| self.layers.get(most.checked_sub(1)?));
+                let kind = layer.map_or(self.base, |layer| layer.0);
+                return (kind as u16, painted.iter().any(|values| covers(values)));
+            }
             let painted = self.layers[grown..].iter().rev().find(|layer| covers(&layer.1));
             match (painted, self.layers[..grown].first()) {
                 (Some((kind, _)), _) => (*kind as u16, true),
@@ -295,9 +422,14 @@ impl Surface {
 
     /// How much of a corner is covered by a kind of ground that is as green as grass.
     pub fn green(&self, x: usize, y: usize, kinds: &[GroundKind]) -> f32 {
-        let green =
-            |kind: usize| matches!(kinds[self.layers[kind].0].name.as_str(), "turf" | "steppe");
-        self.seen(x, y).filter(|&(i, _)| green(i)).map(|(_, seen)| seen).sum()
+        let green = |kind: usize| matches!(kinds[kind].name.as_str(), "turf" | "steppe");
+        let (mut sum, mut left) = (0.0, 1.0);
+        for (layer, seen) in self.seen(x, y) {
+            left -= seen;
+            sum += if green(self.layers[layer].0) { seen } else { 0.0 };
+        }
+        // Otherwise it is bare ground that lies there.
+        if self.painted.is_some() && green(self.base) { sum + left } else { sum }
     }
 }
 
@@ -329,8 +461,8 @@ pub fn build(
     let kinds = &catalog.library.grounds;
     let (columns, rows) = (heights.columns, heights.rows);
     let lowest = &kinds[surface.base];
-    let base = textures(catalog, lowest.under.as_ref().unwrap_or(&lowest.material))?;
-    let size = lowest.size;
+    let base = textures(catalog, &surface.bottom)?;
+    let size = REPEATS / lowest.size;
     let mut sets: BTreeMap<Vec<usize>, Vec<[usize; 2]>> = BTreeMap::new();
     for y in 0..rows - 1 {
         for x in 0..columns - 1 {
@@ -384,23 +516,24 @@ pub fn build(
                 *slot = base_color.map(|base_color| CoverSurface {
                     base_color,
                     normal,
-                    color: TINT,
-                    repeat: size / kind.size,
+                    color: [1.0; 3],
+                    repeat: kind.size / lowest.size,
                 });
             }
             // Corners of the ground are the middles of the mask's pixels.
             let to_mask = |corners: usize| size / heights.cell / corners as f32;
             Some(Cover {
                 mask: catalog.pixels([columns as u32, rows as u32], mask, TextureUse::Data),
-                mask_scale: [to_mask(columns), to_mask(rows)],
+                mask_scale: [to_mask(columns), -to_mask(rows)],
                 mask_offset: [0.5 / columns as f32, 0.5 / rows as f32],
                 surfaces,
+                encoded: true,
             })
         };
         let material = Material {
             base_color: base.0,
             normal: base.1,
-            color: [TINT[0], TINT[1], TINT[2], 1.0],
+            by_angle: Some(BY_ANGLE),
             roughness: 0.95,
             cover,
             ..Default::default()
@@ -432,10 +565,11 @@ fn piece(
                 let place = Vec2::new(x as f32, y as f32) * heights.cell;
                 let normal = heights.normal(place);
                 let position = place.extend(heights.corner(x, y));
-                let mut corner = vertex(position, normal, (place / size).into());
-                // The texture's v runs along +Y.
+                // The top of a texture lies towards +Y, in pictures from above for each of eight kinds.
+                let uv = place / size * Vec2::new(1.0, -1.0);
+                let mut corner = vertex(position, normal, uv.into());
                 let along = (Vec3::X - normal * normal.x).normalize();
-                corner.tangent = along.extend(1.0).into();
+                corner.tangent = along.extend(-1.0).into();
                 let color = colors.and_then(|c| c.get(y * heights.columns + x)).copied();
                 // Corners that nobody coloured are 0.
                 if let Some(color) = color.filter(|&c| c & 0xff_ffff != 0) {
@@ -494,8 +628,14 @@ mod tests {
         // Three squares in a row: grass, earth because grass is thin, and earth with a path over it.
         let grass = vec![200, 200, 50, 0, 200, 200, 50, 0];
         let path = vec![0, 0, 100, 255, 0, 0, 100, 255];
-        let surface =
-            Surface { layers: vec![(0, grass), (2, path)], base: 0, colors: None, columns: 4 };
+        let surface = Surface {
+            layers: vec![(0, grass), (2, path)],
+            base: 0,
+            bottom: "bare".into(),
+            painted: None,
+            colors: None,
+            columns: 4,
+        };
         let soils = surface.soils(&kinds, &Heights::flat(2.0, 4, 2, 0.0));
         let at = |x: f32| soils.at(Vec2::new(x, 1.0)).map(|kind| soils.names[kind].as_str());
         assert_eq!(
@@ -507,6 +647,54 @@ mod tests {
             soils.squares.iter().map(|square| square.1).collect::<Vec<_>>(),
             [false, false, true]
         );
+    }
+
+    #[test]
+    fn pictures_from_above_say_which_kind_is_where() {
+        let kind = |name: &str| GroundKind {
+            name: name.into(),
+            material: name.into(),
+            under: Some("bare".into()),
+            size: 4.0,
+            color: None,
+        };
+        let kinds = [kind("turf"), kind("path"), kind("earth")];
+        // Two squares in a row, with shares of earth, turf and path: mostly turf, and mostly path.
+        let corner = |shares: [u8; 3]| [[255, 250, 245], shares].concat();
+        let row = [[51, 204, 0], [51, 204, 0], [0, 51, 204]].map(corner).concat();
+        let seen = Seen {
+            kinds: ["earth", "turf", "path"].map(str::to_owned).to_vec(),
+            corners: [row.clone(), row].concat(),
+        };
+        let heights = Heights::flat(2.0, 3, 2, 0.0);
+        let known = |name: &str| Ok(kinds.iter().position(|kind| kind.name == name).unwrap());
+        let path = |values: [u8; 3]| vec![(1, [values, values].concat())];
+        let surface = Surface::from_pictures(&seen, path([0, 0, 204]), &kinds, &known, 3).unwrap();
+        // Turf is seen most, so it lies below. What the others leave of it is its share.
+        assert_eq!((surface.base, surface.bottom.as_str()), (0, "turf"));
+        let shares = |surface: &Surface, x: usize| {
+            let mut left = 1.0;
+            let mut out = [0.0; 3];
+            surface.seen(x, 0).for_each(|(layer, seen)| {
+                out[surface.layers[layer].0] = seen;
+                left -= seen;
+            });
+            out[surface.base] += left;
+            out
+        };
+        for (x, wanted) in [(0, [0.8, 0.0, 0.2]), (2, [0.2, 0.8, 0.0])] {
+            let found = shares(&surface, x);
+            let near = found.iter().zip(wanted).all(|(a, b): (&f32, f32)| (a - b).abs() < 0.01);
+            assert!(near, "{found:?}");
+        }
+        assert!((surface.green(0, 0, &kinds) - 0.8).abs() < 0.01);
+        assert_eq!(surface.soils(&kinds, &heights).squares, [(0, false), (0, false)]);
+        // Somebody paints the path further, over the first corner by half.
+        let surface =
+            Surface::from_pictures(&seen, path([128, 255, 204]), &kinds, &known, 3).unwrap();
+        let [first, second] = [0, 1].map(|x| shares(&surface, x)[1]);
+        assert!((first - 0.5).abs() < 0.01 && second > 0.99, "{first} {second}");
+        assert_eq!(surface.soils(&kinds, &heights).squares, [(1, true), (1, true)]);
     }
 
     #[test]

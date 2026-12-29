@@ -467,8 +467,13 @@ pub(crate) fn material(data: &wse3_material_data) -> Result<Material, Failure> {
             mask_scale: cover.mask_scale,
             mask_offset: cover.mask_offset,
             surfaces: cover.surfaces.map(surface),
+            encoded: false,
         }),
         receives_shadow: data.ignores_shadows == 0,
+        through: 0.0,
+        direct: 1.0,
+        by_angle: None,
+        ambient_power: 1.0,
         margin: 0.0,
         metal: (data.metal_share != 0.0)
             .then_some(Metal { color: data.metal, share: data.metal_share }),
@@ -603,6 +608,7 @@ pub(crate) unsafe fn frame<'a>(
         },
         joints,
         draws,
+        only_light: &[],
         order: match frame.order {
             WSE3_ORDER_FAR_TO_NEAR => TransparentOrder::FarToNear,
             WSE3_ORDER_AS_GIVEN => TransparentOrder::AsGiven,

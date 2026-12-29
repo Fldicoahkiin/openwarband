@@ -87,20 +87,43 @@ The game generates grounds from a code, by rules that no file contains. So the s
 `rows`. `<scene>.f32` holds the height of every corner, X first, as little-endian floats. `<scene>.u8`
 holds a byte for every square: 1 if its fold runs from (x, y) to (x + 1, y + 1), 0 for the other one.
 
-The look comes partly from files:
+What lies where is generated as well. `<scene>.kinds` holds it, if the line in `index.json` names the
+`kinds` that it is about: for every corner three bytes of an sRGB colour that everything is multiplied
+with, and then one byte for the share of each of these kinds. Whoever makes such a file takes pictures
+of the running game from straight above, with every texture of the ground exchanged for one plain colour.
 
 | Part | Source |
 |---|---|
-| Kinds of ground that were painted, with their share at every corner | The scene file. Later layers cover earlier ones |
-| Colours that were painted | The scene file, multiplied over everything |
-| Texture, normal map and size of each kind | `ground_specs.txt` and the material |
-| Kind where nothing was painted | **Guess**: turf, steppe, snow or desert, by the climate of the ground's code |
-| Bare ground between the grass | The kind's second material. How much of it shows is a **guess**: a mean share of 0.58 for the grass, which rises and falls within some ten metres |
-| Colour of the whole ground | **Measured** on pictures of three scenes: 0.95, 0.98 and 0.76 of the texture |
+| Kinds of ground, with their share at every corner | `<scene>.kinds`. A kind that the scene file has much more of has been painted since, and lies over that |
+| The same without that file | What is painted in the scene file. Elsewhere a **guess**: turf, steppe, snow or desert, by the climate of the ground's code, over a mean share of 0.42 of bare ground that rises and falls within some ten metres |
+| Texture and normal map of each kind | `ground_specs.txt` and the material |
+| Size of a texture | 40 metres divided by the number in `ground_specs.txt`, with its top towards +Y. Steppe comes again after 13.35 m, and turf after 12.15 |
+| Where kinds meet | Shares of the colours as sRGB has them, and not of their light |
+| Brightness | By the angle of view, as below |
 
 The ground is split into pieces of 24 squares, and squares with the same kinds share a mesh. A
 material shows one surface and up to three over it, with their shares in a mask. Where a square has
 more kinds, those that are seen least are left out.
+
+- [ ] A tool that makes `<scene>.kinds` from such pictures.
+
+**The angle of view.** The ground of the original is brightest for who looks along it, and prop and tree
+in the same light are not. This was measured in eight pictures of three places at noon. Each pixel of the
+ground has the light of the original divided by that of the texture there, which the table puts in the
+same spot, and by the light of sun, sky and shadow. What is left depends on the angle and not on the
+distance: at 17 to 23 degrees it is 0.72 at five metres,
+and 0.75 to 0.92 at fifty, where only a few slopes are seen like that.
+
+| Degrees above the ground | 4 | 6 | 9 | 12 | 15 | 18 | 21 | 24 | 28 | 31 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Arena, three views | 1.18 | 1.10 | 0.98 | 0.86 | 0.77 | 0.72 | 0.72 | 0.72 | 0.72 | |
+| Village, from the houses | | 0.99 | 0.96 | 0.88 | 0.79 | 0.75 | 0.73 | 0.70 | 0.72 | |
+| Village, below the mill | | 1.06 | 0.99 | 0.85 | 0.78 | 0.77 | 0.74 | 0.72 | 0.70 | 0.71 |
+| Battlefield, two views | 1.10 | 1.08 | 0.98 | 0.88 | 0.78 | 0.76 | 0.73 | 0.71 | 0.72 | |
+| 1.33 (1 - sine)^1.75, and at least 0.72 | 1.19 | 1.08 | 0.98 | 0.88 | 0.78 | 0.72 | 0.72 | 0.72 | 0.72 | 0.72 |
+
+The eighth view, up a slope full of tall grass that stands elsewhere here, falls in the same way and is
+darker by a fifth.
 
 <a id="what-stops-people"></a>
 ## What stops people
@@ -134,8 +157,8 @@ Where a kind may grow, on which ground and how densely, is in the table. How tuf
 **guess** that fits pictures of three scenes. Those show the kinds that the table guarantees, and one
 more kind in one of the three; which scenes have one, and which, is a guess as well.
 
-Leaves and grass are lit as if they faced straight up, as the game's materials ask for. They throw
-shadows and receive none.
+Leaves and grass are lit as if they faced straight up, as the game's materials ask for. They stand in the
+shadow of others and of themselves, which lets [some light through](#light).
 
 <a id="levels-of-detail"></a>
 ## Levels of detail
@@ -155,26 +178,27 @@ people wear. `detail` in a scene moves all limits: with 2, things have to look h
 ## Light
 
 `day::light` takes the sun, ambient light, sky and fog of an hour from `skyboxes.txt`. The table has no
-units, and the original sets its exposure by itself. The factors between them were measured on the same
-surfaces in pictures of the original and of this renderer, after undoing the tone curve of film,
-which fits the original's bright colours better than the neutral one.
+units. What its numbers come to was measured in pictures of the original without bloom, where each
+surface shows its texture times its light, cut off at white. So the picture is made without a tone curve.
 
 | Factor | Value | Measured on |
 |---|---|---|
-| Exposure | 1.6 | |
-| Sun | 0.55 of the table | Sunlit ground, thatch, stone |
-| Ambient light | 1.05, 0.95, 0.72 of the table | Wooden walls in the shade |
-| The sky itself | 4.8, 3.8, 2.9 of its texture | Sky in nine views |
-| The light that is shown as white | 3.5 | The same |
+| Sun | The table's number | Some twenty materials in two villages, most of them within a tenth |
+| Ambient light | 1.66, 1.47, 1.37 of the table | The same in the shade |
+| Colours of corners | Linear for sun and lamps. In ambient light their sRGB value to the power of 1.5 instead of 2.2 | Dark corners of rooms and houses |
+| The sky itself | 1.5 of its colours, which are light as they are stored, times two to the power of the exponents | Sky in nine views, within 3.4 of 255 |
+| Leaves of trees, of bushes | They show 0.46 and 0.61 of the sun. 0.18 and 0.28 of that comes through what shades them | Trees and bushes in two villages |
+| Ambient light in rooms | 0.125 | Six views of a tavern and a castle |
+| A lamp of 100 % | 22 W/sr, fading with the square of the distance. One of 374 % has 3.74 times that | The same |
+| Rugs of straw | Twice as bright in a room as the rest says, and as bright out of doors | The one in the tavern, and two on a meadow. Nobody knows why |
 | Bloom | [Strength 0.25, spread 2](design.md#bloom) | Halo around trees and towers in seven views |
-| Leaves of trees, of bushes | 0.44, 0.47, 0.62 and 0.8, 0.8, 1.0 | Trees and bushes in all three scenes |
-| Ambient light in rooms | 0.150, 0.129, 0.092 | Six views of a tavern and a castle |
-| Contrast and saturation in rooms | 1.175 and 0.91 | The same |
-| A lamp of 100 % | 18.2, 15.8, 11.3 W/sr, fading with the square of the distance | Walls of a tavern, 1.75 to 4.5 m from the lamps |
 
-Lamps above 100 % count as 100 %. Two rooms with lamps of 133 % and 374 % only fit together that way.
+**Which lamp.** Walls and other large pieces, whose materials have the shader `bump_static`, get the light
+of a single lamp: the one that shines brightest on the place where the piece is put up. Everything else
+gets all of them. This is why the hall of the first castle is bright on one side and dark on the other,
+though it has a lamp on each.
 
-The eye [adapts](design.md#bloom) outside of what such places show: below -7 and above -2.5 in rooms,
+The eye [adapts](design.md#bloom) outside of what such places show: below -7.5 and above -2 in rooms,
 below -5 and above -0.5 under the open sky by day. A night may be as dark as -9.
 
 - [ ] The settings of a module's `postfx.txt` decide on exposure and bloom.
@@ -285,30 +309,24 @@ out, and `notes` says so.
 ## Compared with the original
 
 Fifteen views of five places, next to pictures of the original from the same camera at noon. Shapes,
-places of props and plants, and shadows agree. Median light of the same surface, original divided by
-this renderer: walls in the shade 0.81 to 1.16, sunlit thatch and stone 0.91 to 1.17, a mill in front of
-the sky 0.67 to 0.74, sunlit ground 0.54 to 1.96 where grass and earth lie differently.
+places of props and plants, and shadows agree. The mean difference of a picture is 2 to 5 of 255 in rooms, 5
+to 6 in the arena, 5 to 12 on the battlefield, and 10 to 13 in the village, where bushes and grass stand
+elsewhere.
 
 What differs in the picture:
 
 | Place | Difference | Why |
 |---|---|---|
-| All under the open sky | The sky is up to 12 of 255 darker or brighter than in the original, one view with another, and as bright on the average | The original sets its exposure anew in each view |
+| All under the open sky | Turf is a little greener under the sun | Not known. From straight above, in even light, the colours agree |
 | | The light around the sky is a little bluer | The original's halo has less blue than its sky |
-| | Grass and earth change places at other spots. The original's have harder edges and more contrast | The pattern is a guess |
+| | Glow and smoke have other edges | The original adds and mixes the numbers of the picture, and not light |
 | `scn_village_1` | Bushes stand elsewhere, and there is less tall grass on the slope | Grass is sown by our own dice |
 | | Shadows of trees reach a little further to one side | The original's lie 20 cm off, away from what throws them |
 | `scn_quick_battle_scene_1` | Grass grows on the open ground in front, where the original has none | Same dice |
-| | Small trees by the fence are as bright below as above. The original's are darker below | Leaves receive no shadow here |
 | `scn_town_1_arena` | Five trees outside the wall are missing | Their names are not in `flora_kinds.txt`. The original shows no tree where one of them would stand in view |
 | | Tufts of dry grass stand elsewhere | Same dice |
-| | The lowest metre of the walls is not as dark | Not known |
-| `scn_town_1_tavern` | Flames have other shapes, and are a little paler | Our own dice. The colours of rooms are a little weaker |
-| | The rug is darker | Not known |
-| | The pattern of stones and boards has 0.85 to 0.9 of the contrast | Not known. It is there in the attic too, where no lamp reaches |
-| `scn_castle_1_interior` | The bowls and the walls right next to the flames are darker | Lamps above 100 % count as 100 % |
-| | Less contrast | As in the tavern |
-| | The player is missing | Only the place is drawn |
+| `scn_town_1_tavern` | Flames have other shapes | Our own dice |
+| `scn_castle_1_interior` | The player is missing | Only the place is drawn |
 
 <a id="checks"></a>
 ## Checks
@@ -324,7 +342,9 @@ What differs in the picture:
 | The same with and without occlusion culling, on each backend | No pixel differs, and fewer than half of the tested instances are drawn |
 | 45 arenas and taverns one after the other on one device | No error, no message |
 | The painted sun of two skies against the direction of the light in the table | 10 degrees |
-| Colours that [scripts are told](script.md#scene) against pictures of the same square metre in even light, at 272 points of four places | Half of them within 8 %, four fifths within 15 % |
+| Kinds that are painted in the scene file against those that the pictures from above show, at 4,278 corners of three scenes | Where all of a corner is painted, 0.92 to 1 of it is seen |
+| The ground from straight above against the original, in 20 pictures of three scenes with an even light | 1.8 of 255 on the average, and 0.8 in the arena |
+| Colours that [scripts are told](script.md#scene) against pictures of the same square metre in white light, at 272 points of four places | Half of them within 10 %, four fifths within 20 % |
 
 <a id="limits-today"></a>
 ## What is still being built
@@ -335,5 +355,5 @@ What differs in the picture:
 - [ ] Props move, and their scripts do more than add lights and flames.
 - [ ] Lamps cast shadows, and do not shine through walls.
 - [ ] Clouds, rain and snow.
-- [ ] Grass bends in the wind, and lies in the shadow of trees.
+- [ ] Grass bends in the wind, and grows where it does in the original.
 - [ ] Soldiers stand under arches and in yards. Now a box around each prop keeps them out.

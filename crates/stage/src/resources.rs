@@ -25,10 +25,19 @@ const STEEL: f32 = 0.6;
 
 /// Flag of materials whose surfaces are as bright on every side. Leaves and grass have it.
 const EVEN_LIGHT: u32 = 0x40;
-/// Colour of trees and smaller plants next to a surface that faces the sun. Pictures of the game say
-/// so. Trees have a shader of their own.
-const TREES: [f32; 3] = [0.44, 0.47, 0.62];
-const PLANTS: [f32; 3] = [0.8, 0.8, 1.0];
+/// Shares of the sun that leaves show of trees and of smaller plants, and of that what is still there in
+/// the shadow of others. All leaves face straight up. From four pictures of two villages.
+const TREES: [f32; 2] = [0.46, 0.18];
+const PLANTS: [f32; 2] = [0.61, 0.28];
+/// The shader and the way of blending of one material, that of rugs of straw. Pictures show it as
+/// bright as any other out of doors, and twice as bright in a room. Nobody knows why.
+const TWICE: (&str, u32) = ("tex_mul_color_alpha", 7);
+/// Shader of large pieces such as walls. Of all lamps, only the one that shines brightest on the place
+/// of a piece reaches it, as pictures of a tavern and a castle show piece by piece.
+const ONE_LAMP: &str = "bump_static";
+/// How corner colours count for ambient light. In the shade of those pictures they do with a power of
+/// 1.5 of their sRGB values, and with 2.2 for lamps and for the sun.
+const AMBIENT_POWER: f32 = 1.5 / 2.2;
 /// Flag of materials for coarse levels of detail.
 const COARSE: u32 = 0x8_0000;
 
@@ -145,6 +154,10 @@ pub struct Catalog<'a> {
     /// With their names. That of the ground is empty: the kind of ground at a place is its name.
     pub materials: Vec<(String, Material)>,
     pub textures: Vec<(TextureEntry, TextureUse)>,
+    /// Whether it is for a room.
+    pub indoors: bool,
+    /// Materials that a single lamp shines on.
+    pub one_lamp: HashSet<MaterialId>,
     /// Names that something asked for and nothing has, with how often.
     pub missing: BTreeMap<String, u32>,
     mesh_ids: HashMap<MeshKey, MeshId>,
@@ -159,6 +172,8 @@ impl<'a> Catalog<'a> {
             meshes: vec![],
             materials: vec![],
             textures: vec![],
+            indoors: false,
+            one_lamp: HashSet::new(),
             missing: BTreeMap::new(),
             mesh_ids: HashMap::new(),
             material_ids: HashMap::new(),
@@ -235,26 +250,26 @@ impl<'a> Catalog<'a> {
         let skin = source.shader.starts_with("faceshader");
         let specular = source.specular.as_ref().filter(|_| !skin);
         let even = source.flags & EVEN_LIGHT != 0;
-        let leaves = match source.shader.as_str() {
-            _ if !even => [1.0; 3],
+        let [direct, through] = match source.shader.as_str() {
             "flora_shader" => TREES,
-            _ => PLANTS,
+            _ if even => PLANTS,
+            _ => [1.0, 0.0],
         };
+        let twice = (source.shader.as_str(), source.flags >> 8 & 7) == TWICE;
+        let bright = if twice && self.indoors { 2.0 } else { 1.0 };
         let plain = Material::default();
-        // The game shows no highlight without a map, whatever the numbers say.
-        let (reflectance, roughness) = match specular {
-            Some(_) => from_highlight(source.gloss, source.specular_color),
-            None => (plain.reflectance, plain.roughness),
-        };
+        // The game shows no highlight without a map, whatever the numbers say, and mirrors nothing there.
         // With normals that all point up, leaves would mirror the sky for an eye below them.
-        let (reflectance, reflectance_limit) =
-            if even { ([0.0; 3], 0.0) } else { (reflectance, STEEL) };
+        let (reflectance, roughness) = match specular {
+            Some(_) if !even => from_highlight(source.gloss, source.specular_color),
+            _ => ([0.0; 3], plain.roughness),
+        };
         let material = Material {
             base_color: self.named(source.diffuse.as_ref(), TextureUse::Color)?,
             normal: self.named(source.normal.as_ref(), TextureUse::Data)?,
             specular: self.named(specular, TextureUse::Color)?,
             reflectance,
-            reflectance_limit,
+            reflectance_limit: STEEL,
             roughness,
             alpha: match (source.flags >> 8 & 7, cutoff) {
                 // Clothes blend at their hems. As masks they still hide what is behind them, and
@@ -270,14 +285,18 @@ impl<'a> Catalog<'a> {
             },
             margin: cutoff.map_or(0.0, |cutoff| cutoff / 256.0),
             unlit: source.flags & 2 != 0,
-            color: [leaves[0], leaves[1], leaves[2], 1.0],
-            // Leaves let light through. Their own shadow would turn a tree black.
-            receives_shadow: !even,
+            color: [bright, bright, bright, 1.0],
+            direct,
+            through,
+            ambient_power: if worn { 1.0 } else { AMBIENT_POWER },
             writes_depth: source.flags & 8 == 0,
             ..plain
         };
         let id = self.add_material(name, material);
         self.material_ids.insert(key, id);
+        if source.shader == ONE_LAMP {
+            self.one_lamp.insert(id);
+        }
         Ok(id)
     }
 

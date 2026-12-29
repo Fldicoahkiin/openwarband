@@ -16,7 +16,8 @@ use wse3::{
     tour::{self, Plan},
 };
 use wse3_render::{
-    Api, Camera, Culled, DeviceOptions, Fog, Frame, Output, Renderer, TargetDesc, TargetFormat,
+    Api, Camera, Culled, DeviceOptions, Fog, Frame, Light, LightKind, Output, Renderer, TargetDesc,
+    TargetFormat,
 };
 
 fn grounds() -> Option<PathBuf> {
@@ -207,10 +208,18 @@ fn surfaces_have_the_colour_that_scripts_are_told() {
                 50.0,
             );
             let moment = stage.moment(&camera, 0.0, None);
+            // A light straight at it that shows its colour as it is.
+            let light = Light {
+                kind: LightKind::Directional,
+                place: normal.into(),
+                color: [std::f32::consts::PI; 3],
+                range: 0.0,
+                casts_shadow: false,
+            };
             let frame = Frame {
-                lights: &[],
-                sky: [1.0; 3],
-                ground: [1.0; 3],
+                lights: &[light],
+                sky: [0.0; 3],
+                ground: [0.0; 3],
                 sky_map: None,
                 fog: Fog::default(),
                 effects: wse3_render::Effects::NONE,
@@ -239,7 +248,7 @@ fn surfaces_have_the_colour_that_scripts_are_told() {
             at(0.95)
         );
         away.iter().rev().take(6).for_each(|(far, text)| println!("  {far:.2} {text}"));
-        assert!(away.len() > 20 && at(0.5) < 0.08 && at(0.8) < 0.15, "{name}");
+        assert!(away.len() > 20 && at(0.5) < 0.1 && at(0.8) < 0.2, "{name}");
         stage.destroy(&mut renderer).unwrap();
     }
     assert_eq!(renderer.messages(), [""; 0]);

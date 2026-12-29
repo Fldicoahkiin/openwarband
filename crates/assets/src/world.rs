@@ -186,7 +186,7 @@ pub struct GroundKind {
     pub material: String,
     /// Material with the bare ground, which shows where this kind is thin.
     pub under: Option<String>,
-    /// Metres that the texture covers.
+    /// How often the texture repeats on 40 metres.
     pub size: f32,
     pub color: Option<[f32; 3]>,
 }

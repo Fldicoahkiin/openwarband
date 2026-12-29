@@ -148,8 +148,30 @@ pub struct Material {
     pub casts_shadow: bool,
     /// Without it, the surface is as bright in the shadow of others as in the sun.
     pub receives_shadow: bool,
+    /// Share of that light that comes through what throws the shadow. Leaves let some through.
+    pub through: f32,
+    /// Share that it shows of the light of [`Frame::lights`], next to ambient light. Leaves turn every
+    /// way, and show less than a surface that faces the light.
+    pub direct: f32,
+    /// `None` for the same at every angle.
+    pub by_angle: Option<ByAngle>,
+    /// How the colours of its corners count for ambient light, next to all other light: a power, so 1 for
+    /// the same and 0 for not at all. Many games paint shade into the corners that ambient light reaches
+    /// better than that.
+    pub ambient_power: f32,
     /// What lies over the surface in places, such as a path on grass.
     pub cover: Option<Cover>,
+}
+
+/// How bright a surface is by the angle that it is seen at, as a factor on all its light. Loose ground,
+/// grass and cloth are brightest for who looks along them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ByAngle {
+    /// For who looks straight at it, and up to where the curve from `along` comes down to it.
+    pub straight: f32,
+    /// For who looks along it. In between, it is this times the power 1.75 of one minus the cosine of
+    /// the angle between the eye and the way that the surface faces.
+    pub along: f32,
 }
 
 /// Metal has no colour but that of what it reflects. So the `color` of its material is black, or as far
@@ -172,6 +194,9 @@ pub struct Cover {
     pub mask_scale: [f32; 2],
     pub mask_offset: [f32; 2],
     pub surfaces: [Option<CoverSurface>; 3],
+    /// Mix the colours as sRGB has them, and not as light. The middle between a dark and a bright
+    /// surface comes out darker, as in games that mix what they have already drawn.
+    pub encoded: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -202,6 +227,10 @@ impl Default for Material {
             writes_depth: false,
             casts_shadow: true,
             receives_shadow: true,
+            through: 0.0,
+            direct: 1.0,
+            by_angle: None,
+            ambient_power: 1.0,
             cover: None,
         }
     }
@@ -536,6 +565,9 @@ pub struct Draw {
     pub uv_offset: [f32; 2],
 }
 
+/// In [`Frame::only_light`], for draws that all point lights shine on.
+pub const EVERY_LIGHT: u32 = u32::MAX;
+
 /// Everything about one image. Colours are linear.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame<'a> {
@@ -557,6 +589,10 @@ pub struct Frame<'a> {
     /// Joint matrices of every skeleton, from the mesh's bind pose to the skeleton's space.
     pub joints: &'a [Affine],
     pub draws: &'a [Draw],
+    /// For each of `draws` the one point light that shines on it, as a position in `lights`, or
+    /// [`EVERY_LIGHT`]. The rest get all if there are fewer than draws. This is for scenes of games that
+    /// light large pieces by one lamp each, and look wrong with all of them.
+    pub only_light: &'a [u32],
     pub order: TransparentOrder,
     pub previous: Option<Previous<'a>>,
     /// Leave out opaque draws that others hide. The graphics card finds them with the depth of the
@@ -581,6 +617,7 @@ impl Frame<'_> {
             output: Output::default(),
             joints: &[],
             draws: &[],
+            only_light: &[],
             order: TransparentOrder::default(),
             previous: None,
             occlusion_culling: false,

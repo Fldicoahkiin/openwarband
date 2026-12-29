@@ -115,7 +115,7 @@ own.
 |---|---|
 | Mesh | Vertices in memory: position, normal, tangent, UV, colour, four joints with weights. 16 or 32-bit indices. Static, or dynamic with vertices that can be replaced every frame |
 | Texture | A DDS file path, DDS bytes, or raw pixels with mip levels. Marked as colour (sRGB) or data |
-| Material | Base colour, normal and reflectance textures; colour, reflectance and roughness; how it covers what is behind it; up to three surfaces that lie over it, with their shares in a mask; culling, whether it casts and receives shadows |
+| Material | Base colour, normal and reflectance textures; colour, reflectance and roughness; how it covers what is behind it; up to three surfaces that lie over it, with their shares in a mask; culling, whether it casts and receives shadows; how much it shows of direct light and lets through where it is in the shadow; how much the colours of corners count for ambient light; how bright it is by the angle that it is seen at |
 | Target | Size and format: `Rgba8`, `Bgra8`, or `Rgba16Float`. Optionally shareable with another device |
 
 Then for each frame, one `Frame` value:
@@ -123,7 +123,7 @@ Then for each frame, one `Frame` value:
 | Field | Contents |
 |---|---|
 | `camera` | Position; right, up and forward axes; left, right, bottom, top at the near distance; near; far. The frustum may be off-centre |
-| `lights` | Any number of directional and point lights |
+| `lights`, `only_light` | Any number of directional and point lights. A draw can have one point light of its own instead of all |
 | `sky`, `ground` | Ambient radiance from above and below |
 | `sky_map` | A panorama that lights the scene, in addition to the two colours, and can be its backdrop. How bright it looks and how much it lights are two numbers |
 | `fog`, `background`, `time` | Fog colour and density per metre, clear colour, seconds |
@@ -483,6 +483,7 @@ run without `WSE3_GAME`.
 ## What is still being built
 
 - [ ] More than one light casts shadows, point lights too.
+- [ ] The C interface has what a material says about direct light, corners and the angle of view, and the one light of a draw.
 - [ ] Many lights cost little: each pixel only looks at those that reach it.
 - [ ] Transparent surfaces leave their motion, and stay sharp when they move.
 - [ ] Transparent draws and shadow maps leave out what is hidden behind something else.

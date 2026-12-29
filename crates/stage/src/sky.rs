@@ -94,11 +94,19 @@ pub fn panorama(library: &Library, mesh: &str, high_range: bool) -> Result<Vec<u
         let exponent = f32::from(image.levels[0][at as usize * 4]) / 255.0;
         (exponent * scale + bias).exp2().min(BRIGHTEST)
     };
-    // Linear, so that half of two colours is half of their light.
+    // Linear, so that half of two colours is half of their light. With exponents, colours are light as
+    // they are stored: skies in nine pictures of the game are within 3.4 of 255 like that, and 8 to 15 off
+    // in three other ways.
     let table: Vec<f32> = (0..=255u8)
         .map(|c| {
             let c = f32::from(c) / 255.0;
-            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            if exponents.is_some() {
+                c
+            } else if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
         })
         .collect();
     let texel = |x: u32, y: u32| {
