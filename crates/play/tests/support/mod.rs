@@ -1,7 +1,7 @@
 //! Folders with plugins that tests write themselves.
 
 use std::path::{Path, PathBuf};
-use wse3_play::{Host, Input, Key, Options, Play, Problem, STACK, Status, Ticks};
+use wse3_play::{Host, Input, Key, Language, Options, Play, Problem, STACK, Status, Ticks};
 
 /// A folder of its own for each test.
 pub struct Folder(pub PathBuf);
@@ -90,5 +90,61 @@ pub fn copy(from: &Path, to: &Path) {
         let entry = entry.unwrap();
         let (from, to) = (entry.path(), to.join(entry.file_name()));
         if from.is_dir() { copy(&from, &to) } else { _ = std::fs::copy(&from, &to).unwrap() }
+    }
+}
+
+/// The man of blocks and how he moves.
+pub const FIGURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/figure");
+
+/// Level ground, and the man of blocks in the folder of the plugin `test`.
+pub fn with_man(name: &str, main: &str) -> Folder {
+    let folder = Folder::new(name);
+    copy(Path::new(FIGURE), &folder.0.join("test/man"));
+    let ground =
+        "plugin.scene.add_shape({ -40,-40,0, 40,-40,0, 40,40,0, -40,-40,0, 40,40,0, -40,40,0 })\n";
+    folder
+        .write("test/plugin.lua", "return { id = 'test', version = '1' }")
+        .write("test/main.lua", &format!("{ground}{main}"));
+    folder
+}
+
+/// What a plugin can get wrong about people. Each of them is logged.
+pub const WRONG_NAMES: &str = r#"
+local man = plugin.person("man/man.lua", 0, 0, 0, 0)
+local gone = plugin.person("man/man.lua", 5, 0, 0, 0)
+gone:remove()
+local tries = {
+    function() man:set("sped", 1) end,
+    function() man:send("atack") end,
+    function() man:can("jump") end,
+    function() man:state(nil, "legs") end,
+    function() man:bone("hed") end,
+    function() man:set("alive", 1) end,
+    function() man:set("speed", true) end,
+    function() man:send("struck", { x = 1, pusch = 3 }) end,
+    function() plugin.person("man/man.lua", 0, 0, 0, 0, { size = 2 }) end,
+    function() plugin.person("man/nobody.lua", 0, 0, 0, 0) end,
+    function() plugin.scene.people(0, 0, 0, 1, 0, 0, 0, { except = {} , into = man }) end,
+    function() gone:place() end,
+    function() gone:set("speed", 1) end,
+    function() plugin.sound({}) end,
+}
+for _, try in ipairs(tries) do
+    local _, why = pcall(try)
+    plugin.log(why)
+end
+"#;
+
+/// Runs a plugin that logs what is wrong, and looks for some words in every line of it.
+#[track_caller]
+pub fn says(name: &str, main: &str, language: Language, wanted: &[&str]) {
+    let folder = with_man(name, main);
+    let options = Options { language, ..folder.options() };
+    let mut play = Play::new(Host::new(options).unwrap());
+    no_problems(&mut play);
+    let log = log(&mut play);
+    assert_eq!(log.len(), wanted.len(), "{log:#?}");
+    for (said, wanted) in log.iter().zip(wanted) {
+        assert!(said.contains(wanted), "{said}\n  has no: {wanted}");
     }
 }

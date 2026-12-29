@@ -1,11 +1,11 @@
 //! Whoever speaks Chinese is told in Chinese what is wrong with a plugin. The language holds for the
-//! whole program, so this is one of its own.
+//! whole program, so this is one of its own, and every test in it speaks Chinese.
 
 #[allow(dead_code)]
 mod support;
 
 use std::time::Duration;
-use support::{Folder, deep, steps};
+use support::{Folder, WRONG_NAMES, deep, steps};
 use wse3_play::{Host, Language, Options, Play, Recording};
 
 /// The first problem of a plugin with these files.
@@ -60,5 +60,29 @@ fn mistakes_are_told_in_chinese() {
         let damaged =
             r#"{"version": 1, "events": [{"step": 0, "at": 0, "key": "w", "down": true}]}"#;
         assert!(Recording::parse(damaged).unwrap_err().starts_with("第 1 个事件："));
+    });
+}
+
+#[test]
+fn wrong_names_of_people_are_told_in_chinese() {
+    Language::Chinese.speak();
+    deep(|| {
+        let wanted = [
+            r#"他的动画图里没有叫 "sped" 的数值，有的是 "speed", "given", "alive""#,
+            r#"没有叫 "atack" 的事件，有的是 "attack", "struck""#,
+            r#"没有叫 "jump" 的事件"#,
+            r#"没有叫 "legs" 的层，有的是 "upper""#,
+            "他没有这根骨头：",
+            "alive 只能是 true 或 false",
+            "speed 要数字",
+            "这里没有 blow.pusch",
+            "这里没有 options.size",
+            "man/nobody.lua",
+            "options.into 要是一个列表",
+            "这个人已经移除",
+            "这个人已经移除",
+            "files 有 0 个路径",
+        ];
+        support::says("zh-people", WRONG_NAMES, Language::Chinese, &wanted);
     });
 }

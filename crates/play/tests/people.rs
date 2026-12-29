@@ -231,6 +231,47 @@ fn a_pose_that_is_read_is_one_that_a_body_takes() {
 }
 
 #[test]
+fn he_does_what_his_plugin_says_whoever_else_has_him() {
+    deep(|| {
+        let folder = folder(
+            "people-theirs",
+            r#"
+            local man = plugin.person("man/man.lua", 0, 0, 0, 0)
+            man.life = 3
+            plugin.on_step(function(step)
+                if step.number ~= 5 then return end
+                assert(man:send("attack") and man:can("attack") ~= nil and man:bone("head").z > 1)
+                assert(#man:get_pose({}) == man.count * 10 and man.life == 2)
+                plugin.log("his own")
+            end)
+            "#,
+        );
+        folder.write("thief/plugin.lua", "return { version = '1', needs = { 'test' } }");
+        folder.write(
+            "thief/main.lua",
+            r#"
+            local evil = function() error("somebody else answers") end
+            plugin.on_step(function(step)
+                if step.number ~= 3 then return end
+                local man = plugin.scene.people(0, 0, 1, 2, 0, 0, 0)[1].who
+                for _, name in ipairs({ "send", "bone", "get_pose", "can", "remove", "names", "bones", "rest" }) do
+                    assert(not pcall(function() man[name] = evil end) and not pcall(rawset, man, name, evil), name)
+                end
+                man.life, man.count = man.life - 1, #man.names
+                -- The lists are there to be read. What is done to them changes nothing of him.
+                for i = #man.names, 1, -1 do man.names[i] = nil end
+                for name in pairs(man.bones) do man.bones[name] = 1e9 end
+            end)
+            "#,
+        );
+        let mut play = folder.play();
+        steps(&mut play, 6);
+        no_problems(&mut play);
+        assert_eq!(log(&mut play), ["his own"]);
+    });
+}
+
+#[test]
 fn he_is_put_somewhere_else_without_a_way_between() {
     deep(|| {
         let folder = folder(
