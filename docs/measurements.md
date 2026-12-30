@@ -7,6 +7,7 @@ Rules that no file holds are measured in the running original. This page has the
 - [How people walk](#walking)
 - [How people jump](#jumping)
 - [How a crowd fights one man](#crowd)
+- [Being hit, falling and dying](#hits)
 - [Other things](#others)
 - [How it was measured](#how)
 - [Not measured yet](#open)
@@ -68,6 +69,37 @@ Nord footmen are ordered to charge a player who stands still. Measured every 0.0
 - Two people are rarely closer than 0.6 m: 1% to 3% of the pairs within 3 m of the player.
 - The player does not walk, and is still pushed 4 to 7 m away.
 - A few always stay 14 to 20 m away and do not come. The reason is not known yet.
+
+<a id="hits"></a>
+## Being hit, falling and dying
+
+Forty foot soldiers on two sides fight each other for 45 seconds, recorded 77 times a second: 133 hits and 32 deaths. There are no horses, no kicks and no arrows.
+
+**Being hit**
+
+- From 3 points of damage on, the upper body changes to a movement for being hit, and a strike that is being drawn or released stops. All 63 of those who were striking at that moment stopped.
+- With 2 points or less, or when the hit is blocked, nothing happens and the strike goes on. None of 13 stopped.
+- This limit is `damage_interrupt_attack_threshold = 3.0` in `module.ini`.
+- Which movement it is depends on the place, head, chest, abdomen or legs, and on the side that the hit comes from. The names are like `strike2_chest_front`. They last as long as `actions.txt` says, about 0.55 s.
+- The legs go on walking. Nobody staggers or slides.
+
+**Dying**
+
+- First comes a movement for falling, whose name begins with `fall_`. After some time it stops, and the body is handed over to physics. That time is the last number of the movement:
+
+| Movement | Times | Handed over after | Number in `actions.txt` |
+|---|---|---|---|
+| `fall_chest_front` | 13 | 0.50 s | 0.5 |
+| `fall_right_front` | 11 | 1.00 s | 1.0 |
+| `fall_body_back` | 3 | 1.78 s | 1.8 |
+| `fall_face_hold` | 3 | 0.60 s | 0.6 |
+| `fall_abdomen_hold_front`, `fall_head_front` | 1 each | 0.5, 0.80 s | 0.5, 0.8 |
+
+- The body lies still 1.2 to 2.5 s after death, less than 1.3 m from where the man died, with a median of 0.7 m.
+
+**How many one strike hits**
+
+- In 133 hits, no strike hit two people.
 
 <a id="others"></a>
 ## Other things
