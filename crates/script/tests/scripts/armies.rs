@@ -195,6 +195,23 @@ fn a_party_loses_those_who_fall_and_heroes_keep_their_wounds() {
     mission.ends = Some(0.0);
     assert!(!machine.go_on(&Level));
     assert_eq!(machine.state.campaign.troops[0].hurt, 25);
+    assert_eq!(machine.state.campaign.troops[1].hurt, 100);
+}
+
+#[test]
+fn a_hero_who_has_fallen_goes_home_with_the_health_that_a_script_gives_him() {
+    let module = Module::default().script("mend", "agent_set_hit_points 0 90");
+    let (mut machine, _) = war("mended", module, &["0 33558528 0 16 1"]);
+    machine.state.campaign.shown.met.party = -1;
+    machine.begin_mission(rules(), &stage()).unwrap();
+    assert!(machine.mission.as_mut().unwrap().hurt(0, 1000.0, true));
+    machine.count_fallen(0);
+    assert_eq!(machine.state.campaign.troops[0].hurt, 100);
+    let mend = machine.program().named("mend").unwrap();
+    machine.run(mend, &[]);
+    machine.mission.as_mut().unwrap().ends = Some(0.0);
+    assert!(!machine.go_on(&Level));
+    assert_eq!(machine.state.campaign.troops[0].hurt, 10);
 }
 
 #[test]

@@ -101,8 +101,8 @@ fn the_custom_battle_of_the_original_is_fought_to_its_end() {
 }
 
 /// Goes through the beginning of a campaign: always the first choice, everybody fights by himself, and the player
-/// does not fall. The answer is what has come one after the other.
-fn begin_campaign(module: &str, screens: usize) -> Vec<String> {
+/// does not fall, or at the first blow. The answer is what has come one after the other.
+fn begin_campaign(module: &str, screens: usize, wins: bool) -> Vec<String> {
     let game: PathBuf = std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME").into();
     let library = Library::open(&game, module).unwrap();
     let rules = Arc::new(Rulebook::open(&game, module, &library).unwrap());
@@ -113,7 +113,7 @@ fn begin_campaign(module: &str, screens: usize) -> Vec<String> {
         machine.settle();
         let shown = machine.state.campaign.shown.clone();
         if machine.take_mission() {
-            said.push(fight(&mut machine, &library, &rules));
+            said.push(fight(&mut machine, &library, &rules, wins));
             machine.back();
         } else if shown.making == Making::Character {
             machine.character_is_made();
@@ -136,7 +136,7 @@ fn begin_campaign(module: &str, screens: usize) -> Vec<String> {
 }
 
 /// Lets the mission that is next go on until it is over.
-fn fight(machine: &mut Machine, library: &Library, rules: &Arc<Rulebook>) -> String {
+fn fight(machine: &mut Machine, library: &Library, rules: &Arc<Rulebook>, wins: bool) -> String {
     let next = machine.state.campaign.next;
     let scene = machine.data().names.scenes[next.scene as usize].clone();
     let template = machine.data().missions[next.mission as usize].id.clone();
@@ -159,7 +159,9 @@ fn fight(machine: &mut Machine, library: &Library, rules: &Arc<Rulebook>) -> Str
     };
     let came = count(mission);
     if let Some(player) = mission.player {
-        mission.agents.lives[player].cannot_die = true;
+        let life = &mut mission.agents.lives[player];
+        life.cannot_die = wins;
+        life.health = if wins { life.health } else { 1.0 };
     }
     let (mut steps, mut talks) = (0, 0);
     let mut heard: Vec<String> = vec![];
@@ -200,8 +202,11 @@ fn fight(machine: &mut Machine, library: &Library, rules: &Arc<Rulebook>) -> Str
 #[test]
 #[ignore = "needs OPENWARBAND_GAME"]
 fn the_campaign_of_the_original_goes_on_behind_its_first_fight() {
-    let said = begin_campaign("Native", 60);
-    said.iter().for_each(|line| println!("{line}"));
-    let has = |wanted: &str| said.iter().any(|line| line.contains(wanted));
-    assert!(has("mst_alley_fight") && has("start_phase_4"), "it stops there");
+    for wins in [true, false] {
+        let said = begin_campaign("Native", 60, wins);
+        said.iter().for_each(|line| println!("{line}"));
+        let has = |wanted: &str| said.iter().any(|line| line.contains(wanted));
+        assert!(has("mst_alley_fight") && has("start_phase_4"), "it stops there");
+        assert_eq!(said.last().map(String::as_str), Some("map"));
+    }
 }

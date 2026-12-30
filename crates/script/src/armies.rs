@@ -311,13 +311,14 @@ impl Machine {
         }
     }
 
-    /// Heroes who still stand keep the health that they have when a mission is over.
+    /// Heroes who still stand keep the health that they have when a mission is over, and so do those who have
+    /// fallen and got some back from a script.
     pub(crate) fn come_home(&mut self) {
         let Some(mission) = &self.mission else { return };
         let agents = &mission.agents;
-        let alive = agents.iter().filter(|id| agents.is_alive(*id));
-        let people = alive.filter(|id| agents.kinds[*id] == Kind::Human);
-        let health = people.map(|id| {
+        let people = agents.iter().filter(|id| agents.kinds[*id] == Kind::Human);
+        let healthy = people.filter(|id| agents.is_alive(*id) || agents.lives[*id].health > 0.0);
+        let health = healthy.map(|id| {
             let life = &agents.lives[id];
             (agents.origins[id].troop, 100.0 - life.health / life.most.max(1.0) * 100.0)
         });
