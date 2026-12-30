@@ -13,8 +13,8 @@ use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Quat, Vec3};
 use openwarband_assets::{Clip, Library, Outfit, Part, Skeleton};
 use openwarband_render::{
-    Affine, Camera, Draw, EVERY_LIGHT, Frame, JointRange, Light, MaterialId, MeshId, PixelFormat,
-    Previous, Renderer, Report, SkyMap, TargetId, TextureSource, TextureUse,
+    Affine, Camera, Draw, EVERY_LIGHT, Frame, JointRange, Light, MaterialId, MeshId, Over,
+    PixelFormat, Previous, Renderer, Report, SkyMap, TargetId, TextureSource, TextureUse,
 };
 use std::{collections::HashMap, num::NonZero, sync::Arc, time::Duration};
 
@@ -571,6 +571,6 @@ impl<'a> Stage<'a> {
         let strokes: Vec<_> = flames.iter().map(Sprites::stroke).collect();
         let moment = self.moment(&camera, time, before);
         let frame = self.frame(camera, &moment, index, time, before);
-        Ok(renderer.render_with_strokes(target, &frame, &strokes)?)
+        Ok(renderer.render_over(target, &frame, Over { strokes: &strokes, ..Over::default() })?)
     }
 }

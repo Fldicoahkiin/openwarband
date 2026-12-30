@@ -19,6 +19,7 @@ use crate::{
         whole_screen,
     },
     shader::Shader,
+    sheet::{Piece, Run, Sheet, SheetId, Sheets},
     strokes::{Stroke, Strokes},
 };
 use bytemuck::{Pod, Zeroable};
@@ -304,6 +305,8 @@ pub struct Renderer {
     groups: Groups,
     culling: Culling,
     strokes: Strokes,
+    sheet: Sheets,
+    sheets: Slots<Sheet>,
     // Kept between frames for their memory.
     sorted: Vec<(SortKey, u32)>,
     instances: Vec<Instance>,
@@ -317,6 +320,15 @@ pub struct Renderer {
 
 /// Opaque draws group by state, material and mesh. Transparent ones come last, and the far ones first.
 type SortKey = (u64, u64);
+
+/// What goes over a scene.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Over<'a> {
+    /// In their order, over the scene itself.
+    pub strokes: &'a [Stroke<'a>],
+    /// In their order, over the finished picture.
+    pub sheets: &'a [SheetId],
+}
 
 fn missing(what: &str, handle: u32) -> Error {
     Error::Invalid(format!("{what} {handle:#x} does not exist"))
@@ -567,6 +579,7 @@ impl Renderer {
         let screen = ScreenPipelines::new(device.as_mut())?;
         let culling = Culling::new(device.as_mut())?;
         let strokes = Strokes::new(device.as_mut())?;
+        let sheet = Sheets::new(device.as_mut())?;
         let white = device.create_texture(&TextureDesc {
             size: [1, 1],
             layers: None,
@@ -599,6 +612,8 @@ impl Renderer {
             groups: Groups::default(),
             culling,
             strokes,
+            sheet,
+            sheets: Slots::default(),
             sorted: vec![],
             instances: vec![],
             places_before: vec![],
@@ -693,6 +708,25 @@ impl Renderer {
         Ok(())
     }
 
+    /// An empty sheet.
+    pub fn create_sheet(&mut self) -> SheetId {
+        SheetId(self.sheets.insert(Sheet::default()))
+    }
+
+    /// Replaces everything on a sheet, from the next frame on. It stays there until the next time, so a
+    /// menu that does not change costs nothing here. The runs follow each other through the pieces.
+    pub fn update_sheet(&mut self, id: SheetId, pieces: &[Piece], runs: &[Run]) -> Result<()> {
+        let sheet = self.sheets.get_mut(id.0).ok_or_else(|| missing("sheet", id.0))?;
+        self.device.begin()?;
+        sheet.replace(self.device.as_mut(), pieces, runs)
+    }
+
+    pub fn destroy_sheet(&mut self, id: SheetId) -> Result<()> {
+        let sheet = self.sheets.remove(id.0).ok_or_else(|| missing("sheet", id.0))?;
+        sheet.destroy(self.device.as_mut());
+        Ok(())
+    }
+
     pub fn create_texture(
         &mut self,
         source: TextureSource,
@@ -771,6 +805,7 @@ impl Renderer {
             for target in self.targets.iter_mut() {
                 target.forget(self.device.as_mut(), entry.texture);
             }
+            self.sheet.groups.forget(self.device.as_mut(), entry.texture);
             self.device.destroy_texture(entry.texture);
         }
     }
@@ -1069,20 +1104,25 @@ impl Renderer {
 
     /// Submits one image. The GPU may still be drawing when this returns.
     pub fn render(&mut self, id: TargetId, frame: &Frame) -> Result<Report> {
-        self.render_with_strokes(id, frame, &[])
+        self.render_over(id, frame, Over::default())
     }
 
-    /// The same, with strokes over the scene. They are drawn in their order.
-    pub fn render_with_strokes(
-        &mut self,
-        id: TargetId,
-        frame: &Frame,
-        strokes: &[Stroke],
-    ) -> Result<Report> {
+    /// The same, with strokes over the scene and sheets over the finished picture.
+    pub fn render_over(&mut self, id: TargetId, frame: &Frame, over: Over) -> Result<Report> {
         let start = Instant::now();
         let textures = &self.textures;
-        self.strokes.collect(strokes, |id| usable(textures, id))?;
+        self.strokes.collect(over.strokes, |id| usable(textures, id))?;
         let target = self.targets.get(id.0).ok_or_else(|| missing("target", id.0))?;
+        for sheet in over.sheets {
+            let sheet = self.sheets.get(sheet.0).ok_or_else(|| missing("sheet", sheet.0))?;
+            let pictures = sheet.runs().iter().filter_map(|run| run.picture);
+            pictures.map(|id| usable(textures, id)).collect::<Result<Vec<_>>>()?;
+            if target.format == TargetFormat::Rgba16Float {
+                return Err(Error::Invalid(
+                    "sheets go over finished pictures, not over light".into(),
+                ));
+            }
+        }
         let (size, view_before) = (target.size, target.view);
         let route = Route::new(frame);
         self.check(frame)?;
@@ -1132,8 +1172,14 @@ impl Renderer {
 
         let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
         let device = self.device.as_mut();
-        let over = (transparent, &mut self.strokes);
-        target.finish(device, &self.screen, frame, route, over, &mut self.steps)?;
+        let strokes = (transparent, &mut self.strokes);
+        target.finish(device, &self.screen, frame, route, strokes, &mut self.steps)?;
+        if !over.sheets.is_empty() {
+            let to = (target.texture, target.size, target.format == TargetFormat::Bgra8);
+            let sheets = over.sheets.iter().filter_map(|id| self.sheets.get(id.0));
+            let find = |id| usable(&self.textures, id);
+            self.sheet.draw(device, to, sheets, find, &mut self.steps)?;
+        }
         target.view = Some(steady);
         let work = self.steps.work();
         let culled = !self.culling.is_empty();

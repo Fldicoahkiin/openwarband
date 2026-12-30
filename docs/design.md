@@ -205,7 +205,7 @@ and the commit as text, for reports of problems.
 
 What the Rust library does is in the table: static and dynamic meshes, textures from files or
 memory, every effect, both ways to share a Direct3D 11 target, images of a frame's layers, and
-timings. Only `create_screen`, `show` and `render_with_strokes` are not.
+timings. Only `create_screen`, `show`, sheets and `render_over` are not.
 
 <a id="one-frame"></a>
 ## One frame
@@ -223,11 +223,12 @@ out, and the rest is sorted by state, material and mesh.
 | `cull again`, `scene again` | Tiles of the depth so far, and the draws that they do not hide after all | With occlusion culling |
 | `occlusion`, `occlusion blur`, `compose` | Share of ambient light that arrives, then colour with ambient light | With ambient occlusion |
 | `transparent` | Transparent draws over the composed colour | With ambient occlusion or temporal antialiasing. Otherwise they are part of `scene` |
-| `strokes` | Triangles that change with every picture. They read the depth of the scene, to fade in front of surfaces or to be painted onto them | With `render_with_strokes` |
+| `strokes` | Triangles that change with every picture. They read the depth of the scene, to fade in front of surfaces or to be painted onto them | With `Over::strokes` |
 | `temporal` | Colour blended with the frame before | With temporal antialiasing |
 | `adaptation` | How bright the picture is on the whole, and how far the eye has got used to it | With `adaptation` in the output |
 | `bloom` | What is brighter than white, in smaller and smaller images and back | With bloom |
 | `output` | Exposure, bloom, contrast, tone curve, sRGB, into the caller's target | For 8-bit targets |
+| `sheets` | Flat pieces over the finished picture, for menus and texts. They are mixed as the numbers of the screen, like the menus of the game. A sheet stays on the card until it is replaced | With `Over::sheets` |
 
 Passes are data: a name, attachments and a list of draw calls, or a name and a list of compute
 shaders. A backend walks the list. The Vulkan one derives image layouts and barriers from the

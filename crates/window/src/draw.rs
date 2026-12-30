@@ -14,7 +14,7 @@ use openwarband_model::Room;
 use openwarband_play::{Batch, Blend, BodyId, Figure, Point, Wearer, World};
 use openwarband_render::{
     Affine, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
-    LightKind, Material, MaterialId, MeshData, MeshId, Previous, Renderer, ScreenId, Shadows,
+    LightKind, Material, MaterialId, MeshData, MeshId, Over, Previous, Renderer, ScreenId, Shadows,
     StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource,
     TextureUse, TransparentOrder, Vertex,
 };
@@ -541,7 +541,11 @@ impl<'a> Drawer<'a> {
             None => plain_frame(camera, &moment, self.index, time, before),
         };
         let frame = Frame { values: &values, ..frame };
-        self.renderer.render_with_strokes(self.target, &frame, &strokes)?;
+        self.renderer.render_over(
+            self.target,
+            &frame,
+            Over { strokes: &strokes, ..Over::default() },
+        )?;
         drop(values);
         self.surfaces.end(&mut self.renderer)?;
         self.beat = beat;

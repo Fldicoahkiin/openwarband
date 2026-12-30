@@ -4,9 +4,10 @@ use glam::Vec3;
 use openwarband_render::{
     Affine, Alpha, AmbientOcclusion, Api, BodyValues, ByAngle, Camera, Cover, CoverSurface,
     DeviceOptions, Draw, EVERY_LIGHT, Effects, Error, Finish, Fog, Frame, Indices, Job, JointRange,
-    Layer, Light, LightKind, Material, MeshData, MeshId, Metal, Output, PixelFormat, Previous,
-    Renderer, Shadows, SkyMap, SurfaceCode, SurfaceFile, SurfaceId, TargetDesc, TargetFormat,
-    TargetId, TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder, Vertex,
+    Layer, Light, LightKind, Material, MeshData, MeshId, Metal, Output, Over, Piece, PixelFormat,
+    Previous, Renderer, Run, Shadows, SheetId, SheetKind, SkyMap, SurfaceCode, SurfaceFile,
+    SurfaceId, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse, ToneCurve,
+    TransparentOrder, Vertex,
 };
 
 const SIZE: u32 = 64;
@@ -173,6 +174,9 @@ on_each_backend! {
     an_author_moves_a_surface_with_its_shadow_and_its_motion
     a_loop_without_end_does_not_stop_the_graphics_card
     a_surface_that_was_changed_is_drawn_anew
+    pieces_of_a_sheet_lie_where_they_were_put_and_mix_as_numbers
+    a_sheet_stays_until_it_is_replaced
+    letters_of_the_game_have_a_rim
     the_graphics_card_reports_its_time
     settings_that_cannot_work_are_errors
     destroyed_resources_are_unknown_and_harmless
@@ -950,6 +954,81 @@ fn a_surface_that_was_changed_is_drawn_anew(api: Api) {
     };
     assert!(close(seen("0.5, 0.0, 0.0"), [0.5, 0.0, 0.0]));
     assert!(close(seen("0.0, 0.25, 0.0"), [0.0, 0.25, 0.0]));
+}
+
+/// A finished picture with sheets over it, on black.
+fn over(bench: &mut Bench, sheets: &[SheetId]) -> Vec<[u8; 4]> {
+    let over = Over { sheets, ..Over::default() };
+    bench.renderer.render_over(bench.target, &frame(&[]), over).unwrap();
+    bench.renderer.read(bench.target).unwrap().as_chunks().0.to_vec()
+}
+
+fn pieces_of_a_sheet_lie_where_they_were_put_and_mix_as_numbers(api: Api) {
+    for (format, red) in [(TargetFormat::Rgba8, 0), (TargetFormat::Bgra8, 2)] {
+        let mut bench = Bench::new(api, format);
+        let sheet = bench.renderer.create_sheet();
+        let whole = [0.0, 0.0, 1.0, 1.0];
+        let pieces = [
+            Piece::upright([8.0, 16.0, 24.0, 40.0], whole, [200, 0, 0, 255]),
+            // Over the lower half of the first, and beyond it.
+            Piece::upright([8.0, 28.0, 32.0, 40.0], whole, [0, 100, 0, 128]),
+        ];
+        let run = Run { kind: SheetKind::Picture, picture: None, count: 2 };
+        bench.renderer.update_sheet(sheet, &pieces, &[run]).unwrap();
+        let pixels = over(&mut bench, &[sheet]);
+        let seen = |x: usize, y: usize| pixels[y * SIZE as usize + x];
+        assert_eq!([seen(7, 20), seen(8, 15), seen(24, 20)].map(|p| p[red]), [0; 3]);
+        assert_eq!([seen(8, 16), seen(23, 27)].map(|p| [p[red], p[1]]), [[200, 0]; 2]);
+        // Half of 200 and half of 100, as numbers and not as light.
+        assert_eq!([seen(8, 28), seen(23, 39)].map(|p| [p[red], p[1]]), [[100, 50]; 2]);
+        assert_eq!([seen(31, 39), seen(32, 39)].map(|p| [p[red], p[1]]), [[0, 50], [0, 0]]);
+    }
+}
+
+fn a_sheet_stays_until_it_is_replaced(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let texture = quarters(&mut bench, [[255; 4], [0, 0, 0, 255], [0, 0, 0, 255], [255; 4]]);
+    let [below, above] = [bench.renderer.create_sheet(), bench.renderer.create_sheet()];
+    let fill = |color| Piece::upright([0.0, 0.0, 64.0, 64.0], [0.0, 0.0, 1.0, 1.0], color);
+    let run = |picture| [Run { kind: SheetKind::Picture, picture, count: 1 }];
+    bench.renderer.update_sheet(below, &[fill([0, 0, 90, 255])], &run(None)).unwrap();
+    bench.renderer.update_sheet(above, &[fill([70, 0, 0, 255])], &run(Some(texture))).unwrap();
+    // The upper left quarter of the picture is white, and the upper right one black.
+    let quarters = |pixels: Vec<[u8; 4]>| [pixels[at(0.25, 0.25)], pixels[at(0.75, 0.25)]];
+    for _ in 0..4 {
+        let seen = quarters(over(&mut bench, &[below, above]));
+        assert_eq!(seen, [[70, 0, 0, 255], [0, 0, 0, 255]]);
+    }
+    assert_eq!(quarters(over(&mut bench, &[above, below])), [[0, 0, 90, 255]; 2]);
+    bench.renderer.update_sheet(above, &[], &[]).unwrap();
+    assert_eq!(quarters(over(&mut bench, &[below, above])), [[0, 0, 90, 255]; 2]);
+    // A picture that is gone is an error and not a crash, and so are runs that do not fit.
+    bench.renderer.update_sheet(above, &[fill([255; 4])], &run(Some(texture))).unwrap();
+    bench.renderer.destroy_texture(texture).unwrap();
+    let sheets = Over { sheets: &[above], ..Over::default() };
+    assert!(bench.renderer.render_over(bench.target, &frame(&[]), sheets).is_err());
+    assert!(bench.renderer.update_sheet(above, &[fill([255; 4])], &[]).is_err());
+}
+
+fn letters_of_the_game_have_a_rim(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    // The letter, the band around it, and nothing, as in the font of the game.
+    let texels = [[255, 255, 255, 255], [49, 49, 49, 0], [255, 255, 255, 0], [255, 255, 255, 0]];
+    let pixels: Vec<u8> = (0..16 * 16).flat_map(|n| texels[n % 16 / 4]).collect();
+    let source =
+        TextureSource::Pixels { size: [16, 16], format: PixelFormat::Rgba8, levels: &[&pixels] };
+    let font = bench.renderer.create_texture(source, TextureUse::Data).unwrap();
+    let sheet = bench.renderer.create_sheet();
+    let mut seen = |rim| {
+        let letter =
+            Piece::upright([0.0, 0.0, 64.0, 64.0], [0.0, 0.0, 1.0, 1.0], [250, 240, 0, 255]);
+        let run = Run { kind: SheetKind::Letters, picture: Some(font), count: 1 };
+        bench.renderer.update_sheet(sheet, &[Piece { rim, ..letter }], &[run]).unwrap();
+        let pixels = over(&mut bench, &[sheet]);
+        [0.125, 0.375, 0.625].map(|x| pixels[at(x, 0.5)][..3].to_vec())
+    };
+    assert_eq!(seen([0; 4]), [vec![250, 240, 0], vec![0, 0, 0], vec![0, 0, 0]]);
+    assert_eq!(seen([0, 0, 200, 255]), [vec![250, 240, 0], vec![0, 0, 200], vec![0, 0, 0]]);
 }
 
 fn the_graphics_card_reports_its_time(api: Api) {

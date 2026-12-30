@@ -3,13 +3,17 @@
 use glam::Vec3;
 use openwarband_render::{
     Affine, Alpha, Api, Camera, DeviceOptions, Draw, Effects, Error, Fog, Frame, Indices,
-    JointRange, Material, MeshData, Output, PixelFormat, Previous, Renderer, Stroke, StrokeCorner,
-    StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse,
-    ToneCurve, TransparentOrder, Vertex,
+    JointRange, Material, MeshData, Output, Over, PixelFormat, Previous, Renderer, Stroke,
+    StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource,
+    TextureUse, ToneCurve, TransparentOrder, Vertex,
 };
 
 const SIZE: u32 = 128;
 const FOV: f32 = 0.9;
+
+fn over<'a>(strokes: &'a [Stroke<'a>]) -> Over<'a> {
+    Over { strokes, ..Over::default() }
+}
 
 struct Bench {
     renderer: Renderer,
@@ -73,7 +77,7 @@ impl Bench {
     }
 
     fn picture(&mut self, frame: &Frame, strokes: &[Stroke]) -> Vec<[u8; 4]> {
-        self.renderer.render_with_strokes(self.target, frame, strokes).unwrap();
+        self.renderer.render_over(self.target, frame, over(strokes)).unwrap();
         self.renderer.read(self.target).unwrap().as_chunks().0.to_vec()
     }
 }
@@ -481,7 +485,7 @@ fn sixty_thousand_corners_take_their_time(api: Api) {
         let (mut drawing, mut calling) = (vec![], vec![]);
         for _ in 0..200 {
             let frame = frame(camera, &draws);
-            let report = bench.renderer.render_with_strokes(bench.target, &frame, strokes).unwrap();
+            let report = bench.renderer.render_over(bench.target, &frame, over(strokes)).unwrap();
             calling.push(report.cpu.as_secs_f32() * 1e3);
             let times = bench.renderer.gpu_times();
             drawing.extend(times.iter().filter(|(name, _)| *name == "strokes").map(|t| t.1));
@@ -551,7 +555,7 @@ fn pictures_lie_on_strokes_as_on_meshes(api: Api) {
     }
     // A picture that is gone is an error, and one in its place is not mistaken for it.
     bench.renderer.destroy_texture(picture).unwrap();
-    let render = bench.renderer.render_with_strokes(bench.target, &gray, &[stroke]);
+    let render = bench.renderer.render_over(bench.target, &gray, over(&[stroke]));
     assert!(matches!(render, Err(Error::Invalid(_))));
     let other = four_colors(&mut bench);
     let stroke = Stroke { picture: Some(other), ..stroke };
@@ -594,13 +598,12 @@ fn bad_strokes_are_errors(api: Api) {
         (StrokeKind::Add { soft: f32::INFINITY }, 3),
     ] {
         let strokes = [Stroke::new(kind, &face[..count])];
-        let result =
-            bench.renderer.render_with_strokes(bench.target, &frame(camera, &[]), &strokes);
+        let result = bench.renderer.render_over(bench.target, &frame(camera, &[]), over(&strokes));
         assert!(matches!(result, Err(Error::Invalid(_))), "{kind:?}");
     }
     let picture = Some(four_colors(&mut bench));
     let mark = Stroke { picture, ..Stroke::new(StrokeKind::Mark { reach: 1.0 }, &face) };
-    let render = bench.renderer.render_with_strokes(bench.target, &frame(camera, &[]), &[mark]);
+    let render = bench.renderer.render_over(bench.target, &frame(camera, &[]), over(&[mark]));
     assert!(matches!(render, Err(Error::Invalid(_))));
     // Triangles without an area, and none at all.
     let nothing = [StrokeCorner { position: [0.0; 3], color: [1.0; 4], uv: [0.0; 2] }; 3];

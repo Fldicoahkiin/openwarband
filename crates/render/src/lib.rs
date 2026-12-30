@@ -12,6 +12,7 @@ mod gpu;
 mod picture;
 mod renderer;
 mod shader;
+mod sheet;
 mod strokes;
 mod surface;
 
@@ -27,7 +28,8 @@ pub use frame::{
 };
 pub use gpu::{Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, adapters};
 pub use openwarband_surface::{Parameter, SurfaceFile, SurfaceProblem};
-pub use renderer::{PassReport, Renderer, Report, ScreenId};
+pub use renderer::{Over, PassReport, Renderer, Report, ScreenId};
+pub use sheet::{Piece, Run, SheetId, SheetKind};
 pub use strokes::{Stroke, StrokeCorner, StrokeKind};
 pub use surface::{Job, SurfaceCode, one_by_one};
 
