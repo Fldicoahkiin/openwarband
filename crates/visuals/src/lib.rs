@@ -1,0 +1,268 @@
+//! Folders with steps that change the picture: what somebody packs up and gives to others.
+//!
+//! `visuals.lua` lists the images that the steps share and what happens in which order, and each effect is a file
+//! of WGSL with its values at the top. An author writes functions. What binds them to the graphics card is made
+//! here, from the images that a function names, so nothing has to be listed twice.
+//!
+//! A folder is read and checked in full before a graphics card sees any of it, by the rules that
+//! [surfaces](openwarband_surface) follow: names of the engine cannot be reached, every loop comes to an end, and a
+//! mistake is named with the author's own file and line.
+
+mod file;
+mod preset;
+mod source;
+
+pub use file::{Effect, Image, ImageFormat, Pack, Place, Step, When};
+pub use openwarband_surface::Parameter;
+pub use openwarband_table::Problem;
+use openwarband_table::{Origin, Parameter as EngineParameter, say};
+pub use preset::Preset;
+pub use source::{Binding, ENGINES, LOOPS, Shape, Source};
+
+/// Lamps that can have maps for their shadows.
+pub const MOST_LAMPS: usize = 8;
+/// What the engine itself can do beyond the original picture. All of it is off at first.
+pub static PARAMETERS: [EngineParameter; 4] = [
+    EngineParameter::number("lamps.fires", 0.0, [0.0, 4.0], Origin::Engine, || {
+        say!(
+            "How bright fires are that the scene has no lamp for. With 0 they light nothing, as in the original. With 1 they are as bright as their flames are large.",
+            "场景里没有配灯的火有多亮。0 是不照亮周围，和原版一样；1 是火焰有多大就有多亮。"
+        )
+    })
+    .varying(),
+    EngineParameter::number("lamps.hidden", 1.0, [0.0, 4.0], Origin::Engine, || {
+        say!(
+            "How bright lamps are that stand where nothing burns. Scenes have them to brighten a room, and they cast no shadows.",
+            "放在没有火的地方的灯有多亮。场景用它们把屋子照亮，它们不投影。"
+        )
+    })
+    .varying(),
+    EngineParameter::whole("lamps.shadows", 0.0, [0.0, MOST_LAMPS as f64], Origin::Engine, || {
+        say!(
+            "How many lamps cast shadows. Those come first whose light covers most of the picture.",
+            "几盏灯能投影。照亮画面最多的几盏优先。"
+        )
+    }),
+    EngineParameter::whole("lamps.shadow_size", 512.0, [128.0, 2048.0], Origin::Engine, || {
+        say!(
+            "How fine the shadows of lamps are, in texels along the edge of each of the six maps of a lamp.",
+            "灯的影子有多细：每盏灯有六张影子图，这是每张的边长。"
+        )
+    }),
+];
+
+/// What reads the maps of lamps, for the shaders of the engine itself. It wants `lamps`, `lamp_maps`,
+/// `lamp_maps_moving` and `shadow_sampler`.
+pub const LAMPS: &str = include_str!("lamps.wgsl");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    const EVENING: &str = include_str!("../../../examples/visuals/evening/visuals.lua");
+    const STEPS: &str = include_str!("../../../examples/visuals/evening/steps/evening.wgsl");
+
+    fn example() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/visuals/evening")
+    }
+
+    /// The example with another text in place of a part of one of its files.
+    fn changed(name: &str, file: &str, from: &str, to: &str) -> Result<Pack, Problem> {
+        let folder =
+            std::env::temp_dir().join(format!("openwarband-visuals-{name}-{}", std::process::id()));
+        for part in ["steps", "presets"] {
+            std::fs::create_dir_all(folder.join(part)).unwrap();
+        }
+        for path in ["visuals.lua", "steps/evening.wgsl", "presets/clear.lua", "presets/hazy.lua"] {
+            let mut text = std::fs::read_to_string(example().join(path)).unwrap();
+            if path == file {
+                assert!(text.contains(from), "{from}");
+                text = text.replacen(from, to, 1);
+            }
+            std::fs::write(folder.join(path), text).unwrap();
+        }
+        let pack = Pack::read(&folder);
+        std::fs::remove_dir_all(&folder).unwrap();
+        pack
+    }
+
+    fn problem(name: &str, file: &str, from: &str, to: &str) -> String {
+        changed(name, file, from, to).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn the_example_says_what_it_does() {
+        let pack = Pack::read(&example()).unwrap();
+        assert_eq!((&*pack.name.en, &*pack.name.zh), ("Evening", "傍晚"));
+        let steps: Vec<_> = pack.steps.iter().map(|step| (&*step.name, step.when)).collect();
+        let before = When::Before(Place::Picture);
+        assert_eq!(steps, [("evening.shrink", before), ("evening.warm", before)]);
+        let bound = |n: usize| pack.steps[n].source.bindings.clone();
+        assert_eq!(bound(0), [Binding::View, Binding::Smooth, Binding::Image("color".into())]);
+        assert_eq!(
+            bound(1)[2..],
+            [Binding::Image("color".into()), Binding::Image("small".into()), Binding::Values,]
+        );
+        let names: Vec<_> = pack.names().collect();
+        assert_eq!(names, ["evening.on", "evening.haze", "evening.corners", "evening.tint"]);
+        let hazy = &pack.presets[1];
+        assert_eq!(hazy.name.zh, "朦胧");
+        assert_eq!(
+            hazy.values[..3],
+            [
+                ("evening.haze".into(), vec![0.4]),
+                ("evening.haze@night".into(), vec![0.6]),
+                ("evening.haze@room".into(), vec![0.3]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_function_that_returns_nothing_writes_by_itself() {
+        let writes = "fn shrink(p: Pixel) {\n    textureStore(small, p.at, vec4f(light_at(p.at * 4), 1.0));\n}\n\
+            fn unused(p: Pixel) -> vec4f {";
+        let pack =
+            changed("stores", "steps/evening.wgsl", "fn shrink(p: Pixel) -> vec4f {", writes)
+                .unwrap();
+        let source = &pack.steps[0].source;
+        assert_eq!(source.shape, Shape::Compute);
+        assert_eq!(source.bindings[2], Binding::Store("small".into(), 0));
+    }
+
+    #[test]
+    fn a_name_of_its_own_hides_an_image_of_the_engine() {
+        let pack = changed(
+            "hides",
+            "steps/evening.wgsl",
+            "    var sum",
+            "    let depth = 1.0;\n    var sum",
+        )
+        .unwrap();
+        assert!(!pack.steps[0].source.reads().any(|name| name == "depth"));
+    }
+
+    #[test]
+    fn a_step_gets_what_it_names_and_what_that_needs() {
+        let lamps = "    sum += vec3f(f32(lamps.count) + lamps.list[0].reach);\n    return vec4f(sum / 4.0, 1.0);";
+        let last = "    return vec4f(sum / 4.0, 1.0);";
+        let pack = changed("lamps", "steps/evening.wgsl", last, lamps).unwrap();
+        assert!(pack.steps[0].source.bindings.contains(&Binding::Lamps));
+        let sun = "    sum *= sun_open(world_at(p.uv, depth_at(p.at)), flat_at(p.at));\n    return vec4f(sum / 4.0, 1.0);";
+        let pack = changed("sun", "steps/evening.wgsl", last, sun).unwrap();
+        let bindings = &pack.steps[0].source.bindings;
+        assert!(
+            bindings.contains(&Binding::SunMaps)
+                && bindings.contains(&Binding::Image("depth".into()))
+        );
+        assert!(!bindings.contains(&Binding::Lamps));
+    }
+
+    #[test]
+    fn mistakes_name_the_file_the_line_and_a_way_out() {
+        let shader = "steps/evening.wgsl";
+        let wrong = problem("typo", shader, "light_at(p.at), around", "light_at(p.at), arround");
+        assert!(
+            wrong.starts_with("steps/evening.wgsl:25: ") && wrong.contains("arround"),
+            "{wrong}"
+        );
+        let wrong = problem("run", "visuals.lua", "run = \"warm\"", "run = \"warn\"");
+        assert!(
+            wrong.contains("no function `warn`") && wrong.contains("Did you mean `warm`?"),
+            "{wrong}"
+        );
+        let wrong = problem(
+            "place",
+            "visuals.lua",
+            "before = \"picture\", writes = { \"color\"",
+            "before = \"scene\", writes = { \"color\"",
+        );
+        assert!(
+            wrong.starts_with("visuals.lua:13: `color` is only there after `scene`"),
+            "{wrong}"
+        );
+        let wrong = problem("format", "visuals.lua", "rgba16float", "rgba32float");
+        assert!(wrong.contains("visuals.lua:5: there is no `rgba32float` here"), "{wrong}");
+        let wrong = problem(
+            "gives",
+            shader,
+            "fn warm(p: Pixel) -> vec4f {",
+            "fn warm(p: Pixel, more: f32) -> vec4f {",
+        );
+        assert!(
+            wrong.starts_with("steps/evening.wgsl:16: ")
+                && wrong.contains("fn warm(p: Pixel) -> vec4f"),
+            "{wrong}"
+        );
+        let wrong = problem("preset", "presets/hazy.lua", "evening.corners", "evening.corner");
+        assert!(
+            wrong.starts_with("presets/hazy.lua: ")
+                && wrong.contains("Did you mean `evening.corners`?"),
+            "{wrong}"
+        );
+        let wrong = problem("moment", "presets/hazy.lua", "night =", "nigt =");
+        assert!(
+            wrong.starts_with("presets/hazy.lua:4: ") && wrong.contains("Did you mean `night`?"),
+            "{wrong}"
+        );
+    }
+
+    #[test]
+    fn nothing_outside_of_the_folder_is_read() {
+        for path in [
+            "../evening.wgsl",
+            "/etc/x.wgsl",
+            "C:x.wgsl",
+            "steps\\\\evening.wgsl",
+            "steps/con.wgsl",
+            "steps/../x.wgsl",
+        ] {
+            let wrong = problem("outside", "visuals.lua", "steps/evening.wgsl", path);
+            assert!(wrong.contains("cannot be the name of a file"), "{path}: {wrong}");
+        }
+    }
+
+    #[test]
+    fn an_author_cannot_bind_or_loop_for_ever() {
+        let with = |text: &str| {
+            problem("binds", "steps/evening.wgsl", "fn shrink", &format!("{text}\nfn shrink"))
+        };
+        assert!(with("@group(0) @binding(0) var<uniform> mine: vec4f;").contains("attributes"));
+        let forever =
+            "    loop { sum += 0.1; if sum.x < 0.0 { break; } }\n    return vec4f(sum / 4.0, 1.0);";
+        let pack =
+            changed("loops", "steps/evening.wgsl", "    return vec4f(sum / 4.0, 1.0);", forever)
+                .unwrap();
+        let source = &pack.steps[0].source;
+        let mut module = naga::front::wgsl::parse_str(&source.text).unwrap();
+        source.bound(&mut module);
+        let counts = module
+            .global_variables
+            .iter()
+            .any(|(_, global)| global.name.as_deref() == Some("steps_of_loops"));
+        assert!(counts);
+    }
+
+    #[test]
+    fn what_only_one_interface_can_do_is_a_mistake() {
+        let last = "    return vec4f(sum / 4.0, 1.0);";
+        let looped = "    var each = vec4f(0.0);\n    for (var n = 0; n < 4; n++) {\n        each[n] = 1.0;\n    }\n    return each;";
+        let wrong = problem("each", "steps/evening.wgsl", last, looped);
+        assert!(
+            wrong.starts_with("steps/evening.wgsl:15: ")
+                && wrong.contains("put(numbers, n, value)"),
+            "{wrong}"
+        );
+        let put = looped.replace("each[n] = 1.0", "each = put(each, u32(n), 1.0)");
+        changed("put", "steps/evening.wgsl", last, &put).unwrap();
+    }
+
+    #[test]
+    fn images_have_a_limit() {
+        let many: String =
+            (0..20).map(|n| format!("more_{n} = {{ format = \"rgba16float\" }}, ")).collect();
+        let wrong = problem("many", "visuals.lua", "small = ", &format!("{many}small = "));
+        assert!(wrong.contains("128 bytes"), "{wrong}");
+        assert!(EVENING.contains("small") && STEPS.contains("//! haze"));
+    }
+}

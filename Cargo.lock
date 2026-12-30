@@ -2823,6 +2823,15 @@ name = "openwarband-version"
 version = "0.1.0"
 
 [[package]]
+name = "openwarband-visuals"
+version = "0.1.0"
+dependencies = [
+ "naga",
+ "openwarband-surface",
+ "openwarband-table",
+]
+
+[[package]]
 name = "openwarband-window"
 version = "0.1.0"
 dependencies = [
