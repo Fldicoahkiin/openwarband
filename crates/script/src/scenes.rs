@@ -69,6 +69,7 @@ impl Machine {
                     record,
                     player: None,
                     party: -1,
+                    group: None,
                 };
                 if !self.bring(&who) {
                     return false;

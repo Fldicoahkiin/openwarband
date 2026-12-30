@@ -208,7 +208,7 @@ impl Catalog<'_> {
             } else if let Ok(levels) = self.library.levels(name) {
                 let used = levels.iter().flat_map(|(_, parts)| parts);
                 let used = used.filter_map(|part| packs.instead(&part.mesh.material));
-                materials.extend(used.map(|used| used.what.material.as_str()));
+                materials.extend(used.map(|used| used.what.as_str()));
             }
         }
         let wanted: Vec<_> = wanted.into_iter().collect();
@@ -293,7 +293,7 @@ impl Catalog<'_> {
         original: &Material,
     ) -> Option<MaterialId> {
         let used = self.remade.packs.instead(&source.name)?;
-        let (new, pack) = (used.what.material.clone(), used.pack.name.clone());
+        let (new, pack) = (used.what.clone(), used.pack.name.clone());
         let technique = self.library.technique(&source.shader).unwrap_or_default();
         let (rule, one_lamp) = techniques::remade(technique);
         let id = self.made_material(&new, rule, original.two_sided, &source.name)?;

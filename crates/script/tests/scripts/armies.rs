@@ -272,6 +272,9 @@ fn others_come_while_the_battle_goes_on_and_it_is_known_how_many_teams_are_left(
     };
     assert!(run(&mut machine, "two"));
     run(&mut machine, "more");
+    // A script goes on before anybody comes.
+    assert_eq!(there(&machine), [(0, 0, 1)]);
+    machine.go_on(&Level);
     assert_eq!(there(&machine), [(-1, 3, 4), (0, 0, 1)]);
     assert!(!run(&mut machine, "two"));
     let why: Vec<_> = machine.mistakes().map(|own| own.why.en.clone()).collect();

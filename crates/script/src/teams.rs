@@ -306,6 +306,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             record: None,
             player: None,
             party: -1,
+            group: None,
         })
     }),
     ("spawn_horse", |m, v| {

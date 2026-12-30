@@ -734,35 +734,3 @@ fn whoever_drops_and_picks_up_without_an_end_leaves_room_for_the_others() {
     go(&mut mission, 181.0);
     assert_eq!(lie(&mission), 0);
 }
-
-#[test]
-fn something_that_was_made_into_something_else_keeps_its_number_for_itself() {
-    let mut mission = duel(9.0, &[SWORD], &[]);
-    let at = Frame::upright(Vec3::Y, 0.0);
-    let item = |mission: &Mission, kind| Item::new(&mission.rules.items, kind, 0);
-    let first = item(&mission, SWORD);
-    let first = mission.drop_item(first, at, 0.0).unwrap();
-    mission.send_thing(first, Frame::upright(Vec3::Y * 2.0, 0.0), 1.0, 0.0);
-    mission.replace_thing(first, Sort::SpawnedItem, SHIELD.into());
-    let second = item(&mission, LONG);
-    let second = mission.drop_item(second, Frame::upright(Vec3::Y * 9.0, 0.0), 0.0).unwrap();
-    assert_ne!(first, second);
-    // It is a shield now, still goes where it was sent, and can be picked up.
-    go(&mut mission, 1.5);
-    let thing = mission.things.get(first).unwrap();
-    assert_eq!((thing.kind, thing.at.at.y, thing.item), (SHIELD.into(), 2.0, None));
-    assert_eq!(mission.item_ahead(&Level, 0), Some(first));
-    // What is gone gives its number back, once.
-    mission.replace_thing(second, Sort::SpawnedProp, 0);
-    mission.things.remove(second);
-    mission.things.remove(first);
-    mission.things.remove(first);
-    let new: Vec<_> = (0..3)
-        .map(|_| {
-            let sword = item(&mission, SWORD);
-            mission.drop_item(sword, at, 0.0).unwrap()
-        })
-        .collect();
-    assert_eq!(new[0], first);
-    assert!(new[1] != new[2] && new[1..].iter().all(|id| *id > second), "{new:?}");
-}

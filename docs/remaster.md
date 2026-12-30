@@ -98,14 +98,12 @@ Most objects will not be remade for a long time. Two ways change how they look u
 
 ```lua
 return {
-	["planks"] = { material = "old_planks", metres = 2.0 },
+	["planks"] = "old_planks",
 	["planks_1"] = "old_planks",
 }
 ```
 
-`metres` is how much one repeat of its pictures covers, from 0.01 to 100. The engine stretches the UVs of each object so that this holds on average over its surface. With the name alone the UVs stay as they are, which is right for pictures that are laid out like the original ones.
-
-It applies to props and rooms. Where something could be seen through the original, the original's rules for that stay. What people wear and carry keeps its own materials.
+It applies to props and rooms, with the UVs that they have. Where something could be seen through the original, the original's rules for that stay. What people wear and carry keeps its own materials.
 
 **A picture for a picture.** `textures/<name>.webp`, without `.dds` in the name, stands in for a texture of the game wherever it is used, on clothes and weapons too. All rules of the original stay, so its channels need the same meaning as in the original. Normal maps are the exception: write them with green pointing up like all others here, and the engine turns them into what the original's rules read.
 

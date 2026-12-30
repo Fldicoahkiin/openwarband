@@ -8,10 +8,11 @@ use crate::{
     battle::{Comes, MOST_ITEMS_OF_RECORD, Record, Stage},
     campaign::Stack,
     machine::{Does, Given, Machine},
+    online::Role,
     scenes::in_group,
 };
 use glam::Vec2;
-use openwarband_mission::{AgentId, Frame, Kind, MOST_AGENTS, Status};
+use openwarband_mission::{AgentId, Frame, Kind, MOST_AGENTS, Status, TEAMS};
 use openwarband_words::say;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, f32::consts::PI, rc::Rc};
@@ -113,7 +114,30 @@ pub(crate) struct Armies {
     has_player: bool,
     /// The records of the mission, as scripts have changed them.
     records: Rc<[Record]>,
+    /// Those whom scripts have called into the mission that goes on. They come when the scripts have ended.
+    called: Vec<Called>,
 }
+
+impl Armies {
+    /// Nobody waits for the mission before any more.
+    pub(crate) fn dismiss(&mut self) {
+        self.called.clear();
+    }
+}
+
+/// Visitors who are to come in by a record.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Called {
+    line: i64,
+    troop: i64,
+    count: i64,
+    /// Another team and another group than those of the record.
+    team: Option<i32>,
+    group: Option<i32>,
+}
+
+/// Calls that wait at most.
+const MOST_CALLED: usize = 1024;
 
 /// What a script has set for a record of a template until the template is chosen anew.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -134,6 +158,35 @@ impl Override {
 }
 
 impl Machine {
+    /// Lets those come whom scripts have called. A script goes on behind `add_visitors_to_current_scene` before
+    /// anybody comes: the multiplayer missions of Native count on that.
+    pub(crate) fn bring_called(&mut self) {
+        for Called { line, troop, count, team, group } in std::mem::take(&mut self.armies.called) {
+            let records = self.armies.records.clone();
+            let record = usize::try_from(line).ok().and_then(|line| records.get(line));
+            let Some(record) = record else { continue };
+            for n in 0..count.clamp(0, MOST_AGENTS as i64) {
+                let Some(at) = self.entry_place(record.entry, n) else { break };
+                let who = Comes {
+                    troop,
+                    at,
+                    team: team.unwrap_or(record.team()),
+                    entry: line,
+                    dna: None,
+                    record: Some(record),
+                    player: None,
+                    party: -1,
+                    group,
+                };
+                if !self.bring(&who) {
+                    let why = self.take_reason();
+                    self.complain(why);
+                    return;
+                }
+            }
+        }
+    }
+
     /// The records of a template, with what scripts have changed.
     pub(crate) fn records(&self, template: i64) -> Rc<[Record]> {
         let own = usize::try_from(template).ok().and_then(|n| self.data.missions.get(n));
@@ -253,7 +306,8 @@ impl Machine {
             let parts = records.filter(|own| own.flags & flag != 0).map(|own| own.count());
             Army { parties, most, parts: parts.sum(), came: 0 }
         });
-        self.armies = Armies { sides, defends, has_player: false, records };
+        let called = std::mem::take(&mut self.armies.called);
+        self.armies = Armies { sides, defends, has_player: false, records, called };
     }
 
     /// Which side a record brings.
@@ -347,6 +401,7 @@ impl Machine {
                 record: Some(record),
                 player: None,
                 party,
+                group: None,
             };
             if !self.bring(&who) {
                 return false;
@@ -462,27 +517,25 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("add_visitors_to_current_scene", |m, v| {
         let [line, troop, count] = [0, 1, 2].map(|n| m.get(v, n));
-        let records = m.armies.records.clone();
-        let record = usize::try_from(line).ok().and_then(|line| records.get(line));
-        let Some(record) = record else {
+        if usize::try_from(line).ok().is_none_or(|line| line >= m.armies.records.len()) {
             m.wrong(say!("the mission has no record {line}", "这场任务没有第 {line} 条记录"));
             return true;
+        }
+        // The other two only count when several people play.
+        let is_shared = m.online.role != Role::Alone;
+        let given = |n: usize| {
+            let own = (is_shared && v.count > n).then(|| m.get(v, n));
+            own.and_then(|own| i32::try_from(own).ok())
         };
-        for n in 0..count.clamp(0, MOST_AGENTS as i64) {
-            let Some(at) = m.entry_place(record.entry, n) else { return true };
-            let who = Comes {
-                troop,
-                at,
-                team: record.team(),
-                entry: line,
-                dna: None,
-                record: Some(record),
-                player: None,
-                party: -1,
-            };
-            if !m.bring(&who) {
-                return false;
-            }
+        let team = given(3).filter(|team| (0..TEAMS as i32).contains(team));
+        let called = Called { line, troop, count, team, group: given(4) };
+        if m.armies.called.len() < MOST_CALLED {
+            m.armies.called.push(called);
+        } else {
+            m.wrong(say!(
+                "{MOST_CALLED} calls for visitors wait already",
+                "已经有 {MOST_CALLED} 批 visitors 等着进场"
+            ));
         }
         true
     }),

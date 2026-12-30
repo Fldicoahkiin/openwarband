@@ -157,16 +157,11 @@ pub fn check(folder: &Path, library: Option<&Library>) -> Result<Value> {
             Err(why) => problems.push(why),
         }
     }
-    let replace: BTreeMap<_, _> = pack
-        .replace
-        .iter()
-        .map(|(old, new)| (old, json!({ "material": new.material, "metres": new.metres })))
-        .collect();
     Ok(json!({
         "pack": pack.name,
         "meshes": meshes,
         "pictures": pictures,
-        "replace": replace,
+        "replace": pack.replace,
         "problems": problems.iter().map(said).collect::<Vec<_>>(),
     }))
 }
@@ -395,7 +390,7 @@ mod tests {
         pack(&from, &out, 32, |_| ()).unwrap();
         let packed = Pack::open(&out).unwrap();
         assert!(packed.problems.is_empty(), "{:?}", packed.problems);
-        assert_eq!(packed.replace["planks"].material, "wood");
+        assert_eq!(packed.replace["planks"], "wood");
         assert_eq!(fs::read(out.join("remaster/CREDITS.txt")).unwrap(), b"me");
         let (old, new) = (Pack::open(&from).unwrap(), packed);
         let kinds = [PixelFormat::Bc7, PixelFormat::Bc5, PixelFormat::Bc7];

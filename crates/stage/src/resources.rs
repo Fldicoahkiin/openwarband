@@ -75,22 +75,6 @@ impl MeshContent {
         self.vertices.iter_mut().for_each(|vertex| vertex.tangent[3] *= -1.0);
     }
 
-    /// Lets a texture repeat once in so many metres, on average over the whole mesh.
-    fn repeat_every(&mut self, metres: f32) {
-        let (mut seen, mut painted) = (0.0, 0.0);
-        for corners in self.indices.as_chunks::<3>().0 {
-            let [a, b, c] = corners.map(|corner| &self.vertices[corner as usize]);
-            let edges = [b, c].map(|v| Vec3::from(v.position) - Vec3::from(a.position));
-            seen += edges[0].cross(edges[1]).length();
-            let [s, t] = [b, c].map(|v| [v.uv[0] - a.uv[0], v.uv[1] - a.uv[1]]);
-            painted += (s[0] * t[1] - s[1] * t[0]).abs();
-        }
-        let share = (seen / painted).sqrt() / metres;
-        if share.is_normal() {
-            self.vertices.iter_mut().for_each(|vertex| vertex.uv = vertex.uv.map(|c| c * share));
-        }
-    }
-
     /// Works out which way the texture runs, unless the file says it.
     ///
     /// Lengyel, "Foundations of Game Engine Development, Volume 2: Rendering", 2019, section 7.5.
@@ -123,13 +107,6 @@ impl MeshContent {
     }
 }
 
-/// What a material of a pack changes about a mesh of the game.
-#[derive(Clone, Copy, Debug)]
-pub struct Fresh {
-    /// How much one repeat of its pictures covers, if it says that.
-    pub metres: Option<f32>,
-}
-
 /// Where a mesh comes from.
 #[derive(Clone)]
 pub enum MeshSource<'a> {
@@ -142,8 +119,8 @@ pub enum MeshSource<'a> {
         even: bool,
         /// For places that mirror, which turn the front of a triangle to its back.
         turned: bool,
-        /// Its material is one of a pack.
-        fresh: Option<Fresh>,
+        /// Its material has a normal map, and the original one may have had none.
+        bumps: bool,
     },
     /// A part of a level of a model that a pack has.
     Remade {
@@ -186,7 +163,7 @@ impl MeshSource<'_> {
                 }
                 Ok(content)
             }
-            Self::Game { mesh, frame, shape, mirror, even, turned, fresh } => {
+            Self::Game { mesh, frame, shape, mirror, even, turned, bumps } => {
                 let shape = shape.as_deref().unwrap_or_default();
                 let mut geometry = mesh.archive.shaped(mesh.mesh, frame, shape)?;
                 if mirror {
@@ -199,10 +176,8 @@ impl MeshSource<'_> {
                     }
                 }
                 let mut content = MeshContent { vertices, indices: geometry.indices };
-                if let Some(Fresh { metres }) = fresh {
-                    // The new one has a normal map, and the original one may have had none.
+                if bumps {
                     content.make_tangents();
-                    metres.into_iter().for_each(|metres| content.repeat_every(metres));
                 }
                 if turned {
                     content.turn();
@@ -321,8 +296,7 @@ impl<'a> Catalog<'a> {
         let (mesh, frame, mirror) = (part.mesh, part.frame, part.mirror);
         let material = self.library.material(mesh, &mesh.mesh.material);
         let even = material.is_ok_and(|material| material.flags & EVEN_LIGHT != 0);
-        let fresh = self.remade.packs.instead(&mesh.mesh.material);
-        let fresh = fresh.map(|used| Fresh { metres: used.what.metres });
+        let bumps = self.remade.packs.instead(&mesh.mesh.material).is_some();
         // Shapes are compared by the bits of their numbers.
         let bits = part.shape.iter().flat_map(|shape| shape.iter());
         let bits = bits.flat_map(|(time, share)| [*time as u32, share.to_bits()]).collect();
@@ -332,7 +306,7 @@ impl<'a> Catalog<'a> {
         }
         let shape = part.shape.clone();
         let is_bent = shape.is_some();
-        let source = MeshSource::Game { mesh, frame, shape, mirror, even, turned, fresh };
+        let source = MeshSource::Game { mesh, frame, shape, mirror, even, turned, bumps };
         let id = self.add_mesh(MeshEntry { name: mesh.mesh.name.clone(), source });
         if is_bent {
             self.bent.insert(id, key.clone());
@@ -1082,24 +1056,4 @@ pub fn load(
     report.remaster = catalog.remade.report.clone();
     out.report = report;
     Ok(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_texture_repeats_as_often_as_its_material_says() {
-        // Two metres wide with four repeats, and one metre high with two.
-        let corners = [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 1.0]];
-        let corner = |[x, y]: [f32; 2]| vertex(Vec3::new(x, y, 0.0), Vec3::Z, [x * 2.0, y * 2.0]);
-        let mut wall =
-            MeshContent { vertices: corners.map(corner).to_vec(), indices: vec![0, 1, 2, 0, 2, 3] };
-        wall.repeat_every(2.0);
-        assert_eq!(wall.vertices[2].uv, [1.0, 0.5]);
-        // One without any size in the texture stays as it is.
-        wall.vertices.iter_mut().for_each(|vertex| vertex.uv = [0.25; 2]);
-        wall.repeat_every(2.0);
-        assert_eq!(wall.vertices[2].uv, [0.25; 2]);
-    }
 }

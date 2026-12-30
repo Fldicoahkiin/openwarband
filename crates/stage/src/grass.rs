@@ -83,7 +83,7 @@ fn sorts<'a>(catalog: &mut Catalog<'a>, scene: &Scene) -> Result<Vec<Sort<'a>>> 
                     mirror: false,
                     even: true,
                     turned: false,
-                    fresh: None,
+                    bumps: false,
                 };
                 let material = catalog.material(mesh, &mesh.mesh.material, false)?;
                 // The shadow of a blade of grass is thinner than what a shadow map can hold.

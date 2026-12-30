@@ -137,6 +137,8 @@ pub(crate) struct Comes<'a> {
     pub player: Option<i64>,
     /// The party that he belongs to, or -1.
     pub party: i64,
+    /// His group, if it is not that of his team.
+    pub group: Option<i32>,
 }
 
 fn on_four_legs(mission: &Mission, item: Item, at: Frame) -> Arrival {
@@ -196,6 +198,7 @@ impl Machine {
         self.mission = Some(Box::new(mission));
         self.missions += 1;
         self.struck.clear();
+        self.armies.dismiss();
         // Those of the mission before are gone.
         self.online.players().for_each(|player| player.agent = None);
         self.scene = SceneState::default();
@@ -263,6 +266,7 @@ impl Machine {
                     record: Some(record),
                     player: None,
                     party: -1,
+                    group: None,
                 };
                 if !self.bring(&who) {
                     self.mission = None;
@@ -304,8 +308,17 @@ impl Machine {
                 return true;
             }
             let (team, record) = (record.team(), Some(record));
-            let who =
-                Comes { troop, at, team, entry: line, dna: None, record, player: None, party: -1 };
+            let who = Comes {
+                troop,
+                at,
+                team,
+                entry: line,
+                dna: None,
+                record,
+                player: None,
+                party: -1,
+                group: None,
+            };
             if !self.bring(&who) {
                 return false;
             }
@@ -336,10 +349,11 @@ impl Machine {
     /// The second half: the triggers hear of it, and blows have their effect. A trigger may end the mission.
     pub fn tell_mission(&mut self) -> bool {
         self.answer_questions();
-        let Some(mission) = &mut self.mission else { return false };
-        if self.scene.stands_still {
+        if self.scene.stands_still && self.mission.is_some() {
             return true;
         }
+        self.bring_called();
+        let Some(mission) = &mut self.mission else { return false };
         let (mut blows, speed) = (mission.take_blows(), mission.time_speed);
         // What comes of a blow is decided on the server, and guests hear of it.
         if self.online.role == Role::Guest {
@@ -491,7 +505,13 @@ impl Machine {
             able: troop.able(),
             at: who.at,
             health: health * 100i64.saturating_sub(troop.hurt).clamp(1, 100) as f32 / 100.0,
-            side: Side { team, group: team, class, division, own_division: division },
+            side: Side {
+                team,
+                group: who.group.unwrap_or(team),
+                class,
+                division,
+                own_division: division,
+            },
             gear,
             scale: 1.0,
         };

@@ -16,5 +16,5 @@ mod folder;
 pub mod picture;
 pub mod shape;
 
-pub use folder::{Made, Pack, Packs, StandIn, Used, bytes};
+pub use folder::{Made, Pack, Packs, Used, bytes};
 pub use openwarband_table::Problem;

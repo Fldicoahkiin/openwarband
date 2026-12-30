@@ -691,6 +691,7 @@ impl Machine {
             record: None,
             player: Some(number),
             party: -1,
+            group: None,
         })
     }
 
