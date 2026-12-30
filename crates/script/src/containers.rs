@@ -5,6 +5,7 @@ use crate::{
     machine::{Does, Given, Machine},
     objects::{Array, Element, Full, Object, fitting, numbers, places, texts, with_array},
     state::Position,
+    text::MOST_TEXT,
 };
 use openwarband_words::{Words, say};
 use std::{cmp::Ordering, ops::Bound};
@@ -37,6 +38,12 @@ fn write(m: &mut Machine, v: Given, value: String) -> bool {
         }
         Err(Full) => m.full(),
     }
+}
+
+/// Claims room for a copy of an array or a dictionary, before anybody makes one.
+fn claim_like(m: &mut Machine, number: i64) -> bool {
+    let bytes = m.state.objects.get(number).map_or(0, Object::bytes);
+    m.claim(&[bytes], 1).is_some()
 }
 
 /// How something that is loaded comes to what is there already.
@@ -73,6 +80,9 @@ fn load_file(m: &mut Machine, v: Given, ending: &str, read: fn(&[u8]) -> Option<
 
 fn save_file(m: &mut Machine, v: Given, ending: &str, bytes: fn(&Entries) -> Vec<u8>) -> bool {
     let Some(path) = m.file(v, 1, ending) else { return true };
+    if !claim_like(m, m.get(v, 0)) {
+        return false;
+    }
     if let Some(bytes) = look(m, v, 0, bytes) {
         m.write_file(&path, &bytes);
     }
@@ -246,7 +256,10 @@ fn sorted<T: Element>(
         of(object).map(|array| places.iter().map(|at| array.elements[*at].clone()).collect())
     };
     let Some(Ok(Some(elements))) = m.state.objects.change(number, take) else { return true };
-    m.spend(size_of::<T>() * places.len() * 16);
+    // It takes about as long as sixteen copies.
+    if m.claim(&[places.len(), 16], size_of::<T>()).is_none() {
+        return false;
+    }
     let Some(elements) = sort(m, elements) else { return true };
     // Its own script may have changed the array.
     let back = |object: &mut Object| {
@@ -363,6 +376,13 @@ fn sort_custom(m: &mut Machine, v: Given) -> bool {
 fn create(m: &mut Machine, v: Given) -> bool {
     let (kind, sizes) = (m.get(v, 1), indices(m, v, 2));
     let wanted: Option<Vec<_>> = sizes.iter().map(|size| usize::try_from(*size).ok()).collect();
+    let each = [size_of::<i64>(), size_of::<String>(), size_of::<Position>()];
+    let each = usize::try_from(kind).ok().and_then(|kind| each.get(kind));
+    if let (Some(sizes), Some(each)) = (&wanted, each)
+        && m.claim(sizes, *each).is_none()
+    {
+        return false;
+    }
     let array = wanted.filter(|sizes| !sizes.is_empty()).and_then(|sizes| match kind {
         0 => Array::new(sizes).map(Object::Numbers),
         1 => Array::new(sizes).map(Object::Texts),
@@ -443,6 +463,9 @@ fn push(m: &mut Machine, v: Given) -> bool {
         return done(m, number, &[], pushed);
     }
     let other = m.get(v, 1);
+    if !claim_like(m, other) {
+        return false;
+    }
     let fits = |object: &&Object| object.kind() == kind && *object.sizes() == sizes[1..];
     let Some(more) = m.state.objects.get(other).filter(fits).cloned() else {
         let wanted = shown(&sizes[1..].iter().map(|size| *size as i64).collect::<Vec<_>>());
@@ -452,7 +475,6 @@ fn push(m: &mut Machine, v: Given) -> bool {
         ));
         return true;
     };
-    m.spend(size_of_val(&more) + more.sizes().iter().product::<usize>() * size_of::<Position>());
     let pushed = m.state.objects.change(number, |object| {
         match (object, more) {
             (Object::Numbers(array), Object::Numbers(more)) => {
@@ -481,12 +503,9 @@ fn set_all(m: &mut Machine, v: Given) -> bool {
     let Some(kind) = kind(m, number) else { return true };
     let (value, place) = (m.get(v, 1), m.position(v, 1));
     let text = if kind == 1 { m.text(v, 1) } else { String::new() };
-    let count: usize =
-        m.state.objects.get(number).map_or(0, |object| object.sizes().iter().product());
-    m.spend(count * size_of::<Position>().max(text.len()));
-    // It must not take more than there is before anybody sees that.
-    if count.saturating_mul(text.len()) > 1 << 28 {
-        return m.full();
+    let count = m.state.objects.get(number).map_or(0, |object| object.sizes().iter().product());
+    if m.claim(&[count], size_of::<Position>().max(text.len())).is_none() {
+        return false;
     }
     let changed = m.state.objects.change(number, |object| match object {
         Object::Numbers(array) => array.elements.fill(value),
@@ -514,6 +533,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         _ => load_file(m, v, "ini", |bytes| Some(files::from_lines(&text_of(bytes)))),
     }),
     ("dict_load_dict", |m, v| {
+        if !claim_like(m, m.get(v, 1)) {
+            return false;
+        }
         let found = look(m, v, 1, Clone::clone);
         found.is_none() || load(m, v, m.get(v, 2), found)
     }),
@@ -595,9 +617,18 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         load(m, v, m.get(v, 2), found)
     }),
     ("dict_to_url_encoded_json", |m, v| {
+        let number = m.get(v, 1);
+        let bytes = m.state.objects.get(number).map_or(0, Object::bytes);
+        if bytes > MOST_TEXT {
+            m.wrong(say!(
+                "dictionary {number} is too long for a text",
+                "字典 {number} 太长，放不进一段文字"
+            ));
+            return true;
+        }
+        m.spend(bytes * 4);
         // What WSE writes ends with the end of a line.
         if let Some(text) = look(m, v, 1, |entries| files::to_url(&(json(entries) + "\n"))) {
-            m.spend(text.len());
             m.put_text(v, 0, fitting(&text));
         }
         true
@@ -623,16 +654,22 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         if kind(m, number).is_none() {
             return true;
         }
+        if !claim_like(m, number) {
+            return false;
+        }
         let Some(array) = m.state.objects.get(number).cloned() else { return true };
-        m.spend(array.sizes().iter().product::<usize>() * size_of::<Position>());
         m.keep(v, array)
     }),
     ("array_save_file", |m, v| {
         let number = m.get(v, 0);
         let Some(path) = m.file(v, 1, "wsearray") else { return true };
-        if kind(m, number).is_some()
-            && let Some(bytes) = m.state.objects.get(number).and_then(files::array_bytes)
-        {
+        if kind(m, number).is_none() {
+            return true;
+        }
+        if !claim_like(m, number) {
+            return false;
+        }
+        if let Some(bytes) = m.state.objects.get(number).and_then(files::array_bytes) {
             m.write_file(&path, &bytes);
         }
         true
@@ -698,16 +735,24 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         if kind(m, number).is_none() {
             return true;
         }
-        m.spend(usize::try_from(size).unwrap_or(0).min(1 << 28));
-        match m.state.objects.resize(number, which, size) {
-            Ok(true) => true,
-            Ok(false) => {
-                m.wrong(say!(
-                    "dimension {which} of array {number} cannot have the size {size}",
-                    "数组 {number} 的第 {which} 维不能改成 {size}"
-                ));
-                true
-            }
+        let Some(array) = m.state.objects.get(number) else { return true };
+        let (mut sizes, each) = (array.sizes().to_vec(), array.each());
+        let place = usize::try_from(which).ok().filter(|which| *which < sizes.len());
+        let (Some(place), Ok(new @ 1..)) = (place, usize::try_from(size)) else {
+            m.wrong(say!(
+                "dimension {which} of array {number} cannot have the size {size}",
+                "数组 {number} 的第 {which} 维不能改成 {size}"
+            ));
+            return true;
+        };
+        // All of it is made anew, however little is left of it.
+        let old = sizes[place];
+        sizes[place] = new.max(old);
+        if m.claim(&sizes, each).is_none() {
+            return false;
+        }
+        match m.state.objects.resize(number, place, new) {
+            Ok(()) => true,
             Err(Full) => m.full(),
         }
     }),

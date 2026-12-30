@@ -18,7 +18,7 @@ Every answer also has `access`, which is `player`, `test` or `editor`, `step`, t
 | [`values([set][, reset][, save][, load][, name][, write])`](#values) | Lists the values that plugins let the player change, and changes them | yes |  |
 | [`recording(action[, name][, other])`](#recording) | Keeps and repeats what was done | yes |  |
 | [`call([function][, arguments])`](#call) | Calls a function that plugins have |  | tests |
-| [`module([find][, call][, values][, hours][, show])`](#module) | Runs operations and scripts of the module that is played, and shows its registers and variables | yes | tests |
+| [`module([find][, call][, values][, choose][, hours][, show])`](#module) | Runs operations and scripts of the module that is played, takes choices in its menus and talks, and shows its registers and variables | yes | tests |
 | [`find([of][, name][, kind][, least][, most][, near][, within][, page][, picture])`](#find) | Finds objects of the scene, or things that can be put into it |  | editing |
 | [`edit([do][, script][, page])`](#edit) | Changes the scene, tells what went wrong with that, and takes it back | yes | editing |
 | [`view(at[, from][, above][, numbers][, before][, width])`](#view) | Shows a part of the scene from any place or as a plan, also before and after the last step |  | editing |
@@ -222,16 +222,17 @@ Gives a table.
 | `answer` | not always there | What the function gives. |
 
 <a id="module"></a>
-## `module([find][, call][, values][, hours][, show])`
+## `module([find][, call][, values][, choose][, hours][, show])`
 
-Runs operations and scripts of the module that is played, and shows its registers and variables. The game has to be started with `--campaign`.
+Runs operations and scripts of the module that is played, takes choices in its menus and talks, and shows its registers and variables. The game has to be started with `--campaign`.
 
 | | | |
 |---|---|---|
 | `find` | text, may be left out | Lists operations and scripts with this in their name, and what each operation takes. |
 | `call` | text, may be left out | An operation such as `troop_get_slot`, or a script such as `script_game_start`. |
 | `values` | list of numbers and texts, may be left out | What it takes, in the order of the module system. Put 0 where the operation stores a result. Numbers have to be whole. |
-| `hours` | number above 0, may be left out | Lets so many hours pass on the map behind that, with the triggers of the module. 72 at most. |
+| `choose` | number above 0, may be left out | Takes this choice of the open menu, or this answer in the talk, counted from 1. In a talk without answers, any number goes on. |
+| `hours` | number above 0, may be left out | Lets so many hours pass on the map behind that, with the triggers of the module. 72 at most. Time stands still while a menu or a talk is open. |
 | `show` | list of texts, may be left out | Registers and global variables to look at in the end, such as `reg0`, `s1` and `$g_talk_troop`. |
 
 Gives a table. 
@@ -244,6 +245,9 @@ Gives a table.
 | `holds` | true or false, not always there | Whether the condition holds, or the script has not failed. |
 | `stored` | list of numbers and texts, not always there | What the operation has stored, in its order. |
 | `shown` | table, not always there | What `show` asked for, by name. |
+| `hours` | number, not always there | How many hours have passed. |
+| `menu` | table, not always there | The open menu: its `id`, `text` and `choices`. |
+| `talk` | table, not always there | The talk that goes on: `with` whom, the `speaker` of the last line, its `text`, and the `answers`. |
 | `said` | list of texts, not always there | What the module has said to the player meanwhile. |
 | `mistakes` | list of texts, not always there | New mistakes in its scripts, with the script and the number of the operation in it, counted from 0. |
 

@@ -3,6 +3,7 @@
 use crate::{
     machine::{Given, Machine},
     objects::{Array, Element, Object, fitting},
+    room,
     state::Position,
 };
 use openwarband_words::{Words, say};
@@ -242,11 +243,8 @@ pub(crate) fn array_bytes(object: &Object) -> Option<Vec<u8>> {
 }
 
 fn elements<T: Stored>(sizes: Vec<usize>, mut bytes: Bytes) -> Option<Array<T>> {
-    // Every element has four bytes at least, so a small file does not ask for much.
-    let wanted = sizes.iter().try_fold(1usize, |all, size| all.checked_mul(*size))?;
-    if wanted > bytes.0.len() / 4 {
-        return None;
-    }
+    // Every element has four bytes at least, so a small file does not get much.
+    room::count(&sizes, size_of::<T>()).filter(|count| *count <= bytes.0.len() / 4)?;
     let mut array = Array::<T>::new(sizes)?;
     for element in &mut array.elements {
         let count = bytes.count()?;

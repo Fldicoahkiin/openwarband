@@ -197,6 +197,12 @@ fn played_slowly(
         small::Module::default()
             .script("game_start", "assign $begun 1")
             .script("greet", "store_current_hours reg0\ndisplay_message \"hour {reg0}\"\nstr_store_string 300 \"lost\"")
+            .script("stays", "eq 1 0")
+            .script("rides", "assign $rides 1\nchange_screen_return")
+            .file("menus.txt", |module| {
+                let [none, rides, stays] = ["", "rides", "stays"].map(|name| module.operations(name));
+                format!("menusfile version 1\n 1\nmenu_home 0 Where_to? none {none} 2\n mno_stay {stays} Stay {none} .  mno_ride {none} Ride_out {rides} . \n\n")
+            })
             .file("triggers.txt", |module| {
                 let (never, greet) = (module.operations(""), module.operations("greet"));
                 format!("triggersfile version 1\n1\n1.000000 0.000000 0.000000  {never} {greet} \n")
@@ -594,6 +600,14 @@ fn it_runs_operations_of_the_module_and_lets_time_pass_on_its_map() {
         let text =
             json!({ "call": "str_store_string", "values": [4, "five"], "show": ["s4", "$begun"] });
         assert_eq!(agent.call("module", text)["shown"], json!({ "s4": "five", "$begun": 1 }));
+        // The first menu is open, so no time passes before a choice is taken.
+        let menu = agent.call("module", json!({ "hours": 1 }));
+        let wanted = json!({ "id": "menu_home", "text": "Where to?", "choices": ["Ride out"] });
+        assert_eq!((&menu["menu"], &menu["hours"]), (&wanted, &json!(0.0)));
+        let failed = agent.fails("module", json!({ "choose": 2 }));
+        assert_eq!(failed["try"], "they are counted from 1 to 1");
+        let rides = agent.call("module", json!({ "choose": 1, "show": ["$rides"] }));
+        assert_eq!((&rides["shown"]["$rides"], rides.get("menu")), (&json!(1), None));
         // Each hour the module says something, and has a mistake in the same place.
         let later = agent.call("module", json!({ "hours": 2.5 }));
         assert_eq!(later["said"], json!(["hour 1", "hour 2"]));

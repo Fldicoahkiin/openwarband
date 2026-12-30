@@ -545,13 +545,12 @@ fn arrays_and_dictionaries_have_a_limit_together() {
         "try_for_range :i 0 100000000\narray_create :x 0 1000000\ntry_end",
         "array_create $x 1 1000\nstr_store_string s0 \"0123456789\"\ntry_for_range :i 0 20\nstr_store_string s0 \"{s0}{s0}\"\ntry_end\narray_set_val_all $x s0",
         "array_create $x 0 1000000\ntry_for_range :i 0 100\narray_create :y 0 0 1000000\ntry_for_range :j 0 100\narray_push :y $x\ntry_end\ntry_end",
-        "array_create $x 1 1000\narray_resize_dim $x 0 1000000000000",
         "dict_create $d\nstr_store_string s0 \"0123456789\"\ntry_for_range :i 0 16\nstr_store_string s0 \"{s0}{s0}\"\ntry_end\ntry_for_range :i 0 100000000\nassign reg0 :i\nstr_store_string s1 \"{reg0}\"\ndict_set_str $d s1 s0\ntry_end",
     ] {
         let mut ready = Module::default().script("test", script).machine();
         assert!(!ready.run("test"), "{script}");
         let why = &ready.machine.stopped().unwrap().why.en;
-        assert_eq!(why, "arrays and dictionaries take more than 256 MB", "{script}");
+        assert!(why.ends_with("more than 256 MB"), "{script}: {why}");
     }
 }
 
@@ -597,4 +596,58 @@ fn what_the_module_calls_things_is_told() {
     );
     assert_eq!(machine.mistakes().count(), 1);
     assert_eq!(["$a", "$b", "$c", "$d"].map(|name| global(&machine, name)), [0, 1, 0, 0]);
+}
+
+#[test]
+fn one_operation_cannot_take_all_memory() {
+    // Among them sizes whose product, or whose product with the size of an element, is too large to be counted.
+    for script in [
+        "array_create $x 1 1000\narray_resize_dim $x 0 1000000000000",
+        "array_create $x 0 1 100000\narray_resize_dim $x 0 100000",
+        "array_create $x 0 4294967296 4294967296",
+        "assign $n 1\nval_shl $n 60\narray_create $x 0 $n",
+        "assign $n 1\nval_shl $n 61\nval_add $n 1\narray_create $x 0 $n",
+        "array_create $x 2 100000 100000",
+    ] {
+        let mut ready = Module::default().script("test", script).machine();
+        assert!(!ready.run("test"), "{script}");
+        let why = &ready.machine.stopped().unwrap().why.en;
+        assert_eq!(why, "one operation asks for more than 256 MB", "{script}");
+    }
+}
+
+#[test]
+fn whatever_is_made_takes_time() {
+    // What each of these makes is thrown away again, so only time can end it.
+    let long = "str_store_string s0 \"0123456789abcdef\"\ntry_for_range :i 0 16\nstr_store_string s0 \"{s0}{s0}\"\ntry_end\n";
+    for (name, before, body) in [
+        ("made", "", "array_create :x 0 1000 1000\narray_free :x"),
+        (
+            "resized",
+            "array_create $x 0 1 100000\n",
+            "array_resize_dim $x 0 10\narray_resize_dim $x 0 1",
+        ),
+        ("copied", "array_create $x 0 1000000\n", "array_copy :y $x\narray_free :y"),
+        ("sorted", "array_create $x 0 1000000\n", "array_sort $x 0"),
+        ("filled", "array_create $x 0 1000000\n", "array_set_val_all $x 1"),
+        ("joined", long, "str_store_join s1 0 1 \"x\""),
+        ("replaced", long, "str_store_replace s1 s0 \"a\" \"bb\""),
+        ("turned", long, "str_store_reverse s1 s0"),
+    ] {
+        let script = format!("{before}try_for_range :i 0 100000000\n{body}\ntry_end");
+        let mut ready = Module::default().script("test", &script).machine();
+        ready.machine.most = 5_000_000;
+        assert!(!ready.run("test"), "{name}");
+        // Sixty-four bytes take as long as an operation.
+        assert!(ready.machine.count() < 8_000_000, "{name}: {}", ready.machine.count());
+    }
+}
+
+#[test]
+fn what_is_found_can_be_repeated_only_so_often() {
+    let ready = after("str_store_regex_replace s1 s0 \"(.*)\" s2", |machine| {
+        machine.state.strings[0] = "a".repeat(60_000);
+        machine.state.strings[2] = "$1".repeat(500_000);
+    });
+    assert_eq!(ready.machine.state.strings[1].len(), 1 << 20);
 }

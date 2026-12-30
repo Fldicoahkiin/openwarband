@@ -14,6 +14,7 @@ use crate::{
     answers::Answers,
     campaign::{Campaign, Data, open},
     hooks::{Enter, Hooks},
+    menus,
     operation::{operation, operations},
     outside::{ASKED, Keys, Options},
     parameters::Rules,
@@ -21,12 +22,14 @@ use crate::{
         Act, EITHER, GIVE_UP, GIVEN_TEXT, GLOBAL, Instruction, LOCAL, NEGATED, Part, Program,
         QUICK_STRING, REGISTER, STRING, kind, number, tagged,
     },
+    shown::Tables,
     state::{Kind, State},
+    talks,
     text::{MOST_TEXT, fill, within},
     triggers::{Happening, Triggers},
 };
 use openwarband_mission::Mission;
-use openwarband_module::{Problem, Row};
+use openwarband_module::{Problem, Row, Table};
 use openwarband_screens::Screens;
 use openwarband_table::meant;
 use openwarband_words::{Words, say};
@@ -118,6 +121,9 @@ impl Mistake {
     /// All of it in one line.
     pub fn said(&self) -> Words {
         let Self { script, place, operation, why, .. } = self;
+        if script.is_empty() {
+            return why.clone();
+        }
         say!(
             "{script}, operation {place} ({operation}): {why}",
             "{script} 第 {place} 个操作（{operation}）：{why}"
@@ -128,7 +134,8 @@ impl Mistake {
 /// Something in a script that cannot be right, such as a register that is not there. The script goes on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mistake {
-    /// The script, and the operation in it, counted from 0.
+    /// The script, and the operation in it, counted from 0. It has no name if the tables of the module do not
+    /// fit together.
     pub script: String,
     pub place: u32,
     pub operation: &'static str,
@@ -214,6 +221,9 @@ pub struct Machine {
     /// What the engine can do, in the order of the list of all operations, and whether plugins are asked before.
     does: Vec<(Option<How>, bool)>,
     pub(crate) hooks: Hooks,
+    pub(crate) tables: Arc<Tables>,
+    /// What the present line of a talk is about, if there is one for every troop, party and so on.
+    pub(crate) repeated: i64,
     pub(crate) triggers: Triggers,
     pub(crate) happening: Happening,
     missing: BTreeMap<u32, Missing>,
@@ -295,6 +305,8 @@ impl Machine {
             screens: Screens::default(),
             mission: None,
             hooks: Hooks::default(),
+            tables: Arc::default(),
+            repeated: 0,
             triggers: Triggers::default(),
             happening: Happening::default(),
             does,
@@ -355,7 +367,14 @@ impl Machine {
                 true => open(folder, file).map(Some),
                 false => Ok(None),
             })?;
+        let table = |file: &str| -> Result<Option<Table>, Problem> {
+            folder.join(file).is_file().then(|| open(folder, file)).transpose()
+        };
+        let menus = table("menus.txt")?.map_or(vec![], |table| menus::read(&mut program, &table));
+        let lines =
+            table("conversation.txt")?.map_or(vec![], |table| talks::read(&mut program, &table));
         let mut machine = Self::new(program, texts, state);
+        machine.tables = Arc::new(Tables { menus, lines });
         machine.triggers = triggers;
         machine.data = Arc::new(data);
         Ok(machine)
@@ -413,6 +432,20 @@ impl Machine {
                 Mistake { script, place, operation, why, times: 0 }
             };
             self.mistakes.entry(key).or_insert_with(new).times += 1;
+        }
+    }
+
+    /// Says that something is wrong with the tables of the module, and not with a single operation.
+    pub(crate) fn complain(&mut self, why: Words) {
+        let of_tables = (u32::MAX, 0)..=(u32::MAX, u32::MAX);
+        let count = self.mistakes.len() as u32;
+        let mut known = self.mistakes.range_mut(of_tables).map(|(_, mistake)| mistake);
+        if let Some(mistake) = known.find(|mistake| mistake.why == why) {
+            mistake.times += 1;
+        } else if self.mistakes.len() < MOST_MISTAKES {
+            let mistake = Mistake { script: String::new(), place: 0, operation: "", why, times: 1 };
+            self.mistakes.insert((u32::MAX, count), mistake);
+            self.fresh.push((u32::MAX, count));
         }
     }
 
@@ -757,6 +790,17 @@ impl Machine {
         let frame = self.frames.last()?;
         let at = usize::try_from(number).ok()?.checked_sub(1)?;
         self.given[frame.given as usize..].get(at).copied()
+    }
+
+    /// The agent of a troop in the present mission, the first one if there are several.
+    pub(crate) fn agent_of(&self, troop: i64) -> Option<i64> {
+        let agents = &self.mission.as_ref()?.agents;
+        agents.iter().find(|id| agents.origins[*id].troop == troop).map(|id| id as i64)
+    }
+
+    pub(crate) fn troop_of(&self, agent: i64) -> Option<i64> {
+        let agents = &self.mission.as_ref()?.agents;
+        Some(agents.origins[agents.find(agent)?].troop)
     }
 
     /// Runs a script or another part. False if it has failed.

@@ -5,7 +5,7 @@
 //! ```
 
 use openwarband_module::{Value, names, read};
-use openwarband_script::{Machine, is_of_missions, operation};
+use openwarband_script::{Machine, is_of_menus, is_of_missions, operation};
 use openwarband_words::{Language, say};
 use std::{
     cmp::Reverse,
@@ -51,6 +51,7 @@ fn operations(folder: &Path) -> BTreeMap<u32, usize> {
 fn waits(operation: &str) -> bool {
     ["overlay", "presentation"].iter().any(|word| operation.contains(word))
         || is_of_missions(operation)
+        || is_of_menus(operation)
 }
 
 fn line(title: &str, folder: &Path) -> Line {

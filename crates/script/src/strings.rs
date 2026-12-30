@@ -4,6 +4,7 @@ use crate::{
     floats::leading,
     machine::{Does, Given, Machine},
     md5::md5,
+    room::Growing,
     text::{MOST_TEXT, within},
 };
 use fancy_regex::{Captures, Regex, RegexBuilder};
@@ -83,21 +84,17 @@ fn found(m: &mut Machine, v: Given, last: bool) -> bool {
 }
 
 /// Replaces one text by another one for as long as there is room.
-fn replaced(text: &str, old: &str, new: &str) -> String {
-    if old.is_empty() {
-        return text.to_owned();
-    }
-    let mut out = String::with_capacity(text.len());
+fn replaced(text: &str, old: &str, new: &str) -> Growing {
+    let mut out = Growing::default();
     let mut rest = text;
-    while let Some((before, after)) = rest.split_once(old) {
-        if out.len() > MOST_TEXT {
+    while let Some((before, after)) = rest.split_once(old).filter(|_| !old.is_empty()) {
+        if !out.push(before) || !out.push(new) {
             return out;
         }
-        out.push_str(before);
-        out.push_str(new);
         rest = after;
     }
-    out + rest
+    out.push(rest);
+    out
 }
 
 fn change(m: &mut Machine, v: Given, how: fn(&str) -> String) -> bool {
@@ -154,12 +151,11 @@ fn matches(m: &mut Machine, v: Given, whole: bool) -> bool {
     searched(m, answer).unwrap_or(false)
 }
 
-/// Fills in `$1`, `$&` and so on.
-fn fill(format: &str, captures: &Captures<str>, text: &str, out: &mut String) {
+/// Fills in `$1`, `$&` and so on. False once there is no more room.
+fn fill(format: &str, captures: &Captures<str>, text: &str, out: &mut Growing) -> bool {
     let whole = captures.get(0).map_or(0..0, |found| found.range());
     let mut rest = format;
     while let Some((before, after)) = rest.split_once('$') {
-        out.push_str(before);
         let digits = after.bytes().take(2).take_while(u8::is_ascii_digit).count();
         // Of two digits, only the first one counts if there are not so many groups.
         let group = (1..=digits).rev().find_map(|length| {
@@ -176,27 +172,28 @@ fn fill(format: &str, captures: &Captures<str>, text: &str, out: &mut String) {
             (None, Some(b'$')) => ("$", 1),
             _ => ("$", 0),
         };
-        out.push_str(part);
+        if !out.push(before) || !out.push(part) {
+            return false;
+        }
         rest = &after[length..];
     }
-    out.push_str(rest);
+    out.push(rest)
 }
 
-fn replace_found(m: &mut Machine, text: &str, regex: &Regex, format: &str) -> Option<String> {
-    let mut out = String::with_capacity(text.len());
+fn replace_found(m: &mut Machine, text: &str, regex: &Regex, format: &str) -> Option<Growing> {
+    let mut out = Growing::default();
     let mut end = 0;
     for captures in regex.captures_iter(text) {
         let captures = searched(m, captures)?;
         let place = captures.get(0)?.range();
-        m.spend((text.len() - place.start) * 4 + 4096);
-        out.push_str(&text[end..place.start]);
-        fill(format, &captures, text, &mut out);
-        end = place.end;
-        if out.len() > MOST_TEXT {
+        m.spend((text.len() - place.start) * 4 + format.len() + 4096);
+        if !out.push(&text[end..place.start]) || !fill(format, &captures, text, &mut out) {
             return Some(out);
         }
+        end = place.end;
     }
-    Some(out + &text[end..])
+    out.push(&text[end..]);
+    Some(out)
 }
 
 /// Name and text of a skill, or nothing if there is none with this number.
@@ -315,7 +312,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("str_store_replace", |m, v| {
         let (text, old, new) = (m.text(v, 1), m.text(v, 2), m.text(v, 3));
-        m.store_made(v, 0, &replaced(&text, &old, &new))
+        m.store_made(v, 0, replaced(&text, &old, &new).text())
     }),
     ("str_store_md5", |m, v| {
         let text = m.text(v, 1);
@@ -342,17 +339,13 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let (first, count, sign) = (m.get(v, 1), m.get(v, 2), m.text(v, 3));
         let start = usize::try_from(first).unwrap_or(usize::MAX);
         let count = usize::try_from(count).unwrap_or(0);
-        let mut out = String::new();
+        let mut out = Growing::default();
         for (at, text) in m.state.strings.iter().skip(start).take(count).enumerate() {
-            if at > 0 {
-                out += &sign;
-            }
-            out += text;
-            if out.len() > MOST_TEXT {
+            if (at > 0 && !out.push(&sign)) || !out.push(text) {
                 break;
             }
         }
-        m.store_made(v, 0, &out)
+        m.store_made(v, 0, out.text())
     }),
     ("str_store_replace_spaces_with_underscores", |m, v| change(m, v, |t| t.replace(' ', "_"))),
     ("str_store_replace_underscores_with_spaces", |m, v| change(m, v, |t| t.replace('_', " "))),
@@ -424,7 +417,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let Some((text, regex)) = expression(m, v, 1, false) else { return true };
         let format = m.text(v, 3);
         match replace_found(m, &text, &regex, &format) {
-            Some(made) => m.store_made(v, 0, &made),
+            Some(made) => m.store_made(v, 0, made.text()),
             None => true,
         }
     }),

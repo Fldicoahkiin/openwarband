@@ -29,6 +29,7 @@ mod hooks;
 mod machine;
 mod map;
 mod md5;
+mod menus;
 mod numbers;
 mod objects;
 mod operation;
@@ -38,12 +39,15 @@ mod parties;
 mod places;
 mod program;
 mod realms;
+mod room;
 mod save;
 mod screens;
+mod shown;
 mod slots;
 mod state;
 mod steps;
 mod strings;
+mod talks;
 mod teams;
 mod text;
 mod triggers;
@@ -53,38 +57,50 @@ mod words;
 pub use answers::Answers;
 pub use battle::{Record, Stage, Template as MissionTemplate};
 pub use campaign::{
-    AT_HAND, About, Campaign, Data, Faction, Item, Names, Party, Quest, Skill, Stack, Template,
-    Thing, Troop,
+    AT_HAND, About, Campaign, Data, Faction, Item, Names, Next, Party, Quest, Skill, Stack,
+    Template, Thing, Troop,
 };
 pub use hooks::{Enter, HookId, Operate, OperationHook, ScriptHook, TriggerHook};
 pub use machine::{Called, Event, Handed, Machine, Missing, Mistake, Stopped, Texts};
 pub use map::{Ground, Map};
+pub use menus::{Choice, Menu, Tableau};
 pub use operation::{Operation, Parameter, named, operation, operations};
 pub use outside::{Keys, Options};
 pub use parameters::{PARAMETERS, Rules};
 pub use program::{Part, Program};
+pub use shown::{Making, Met, Shown};
 pub use state::{Kind, Position, Slots, State};
+pub use talks::{Answer, Speaker, Talk};
 pub use triggers::{Happened, Place};
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 16] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 19] = [
     agents::OPERATIONS,
     agents::FACTORS.as_flattened(),
     containers::OPERATIONS,
     floats::OPERATIONS,
+    menus::OPERATIONS,
     numbers::OPERATIONS,
     outside::OPERATIONS,
     parties::OPERATIONS,
     places::OPERATIONS,
     realms::OPERATIONS,
     screens::OPERATIONS,
+    shown::OPERATIONS,
     slots::OPERATIONS,
     strings::OPERATIONS,
+    talks::OPERATIONS,
     teams::OPERATIONS,
     triggers::OPERATIONS,
     troops::OPERATIONS,
     words::OPERATIONS,
 ];
+
+/// Whether an operation belongs to menus, talks and what else the player has in front of him.
+pub fn is_of_menus(name: &str) -> bool {
+    let all = [menus::OPERATIONS, shown::OPERATIONS, talks::OPERATIONS];
+    all.into_iter().flatten().any(|(own, _)| *own == name)
+}
 
 /// Whether an operation belongs to a battle or a visit, so that it does something only while one goes on.
 pub fn is_of_missions(name: &str) -> bool {

@@ -64,6 +64,57 @@ fn shown(machine: &Machine, name: &str) -> Result<Value, Failure> {
     })
 }
 
+/// What the player has in front of him.
+fn shown_now(machine: &Machine) -> Map<String, Value> {
+    let shown = &machine.state.campaign.shown;
+    let name = |list: &[String], number: i64| {
+        usize::try_from(number).ok().and_then(|at| list.get(at).cloned())
+    };
+    let names = &machine.data().names;
+    if let Some(talk) = &shown.talk {
+        let answers: Vec<_> = talk.answers.iter().map(|answer| &answer.text).collect();
+        return object(json!({ "talk": {
+            "with": name(&names.troops, talk.with.troop),
+            "speaker": name(&names.troops, talk.speaker.troop),
+            "text": talk.text,
+            "answers": answers,
+        }}));
+    }
+    let Some(menu) = &shown.menu else { return Map::new() };
+    let choices: Vec<_> = menu.choices.iter().map(|choice| &choice.text).collect();
+    let id = usize::try_from(menu.number).ok().and_then(|at| names.menus.get(at));
+    object(json!({ "menu": { "id": id, "text": menu.text, "choices": choices } }))
+}
+
+/// Takes a choice of the menu, or answers in the talk. Without answers, any number goes on.
+fn choose(machine: &mut Machine, choice: f64) -> Result<(), Failure> {
+    let choice = choice as usize;
+    let count = {
+        let shown = &machine.state.campaign.shown;
+        let answers = shown.talk.as_ref().map(|talk| talk.answers.len());
+        answers.or(shown.menu.as_ref().map(|menu| menu.choices.len()))
+    };
+    let done = match &machine.state.campaign.shown.talk {
+        Some(talk) if talk.answers.is_empty() => machine.proceed(),
+        Some(_) => choice > 0 && machine.answer(choice - 1),
+        None => choice > 0 && machine.choose(choice - 1),
+    };
+    if done {
+        return Ok(());
+    }
+    Err(match count {
+        Some(count) => bad(
+            say!("there is no choice {choice}", "没有第 {choice} 个选项"),
+            say!("they are counted from 1 to {count}", "选项从 1 数到 {count}"),
+        ),
+        None => Failure::new(
+            "nothing_to_choose",
+            say!("no menu and no talk is open", "现在没有打开的菜单和对话"),
+            say!("let hours pass, or call an operation", "让时间过去，或者调用操作"),
+        ),
+    })
+}
+
 /// Operations and scripts with this in their name.
 fn find(machine: &Machine, part: &str) -> Map<String, Value> {
     let wanted = part.strip_prefix("script_").unwrap_or(part);
@@ -125,9 +176,16 @@ pub fn ask(play: &mut Play, arguments: &Map<String, Value>, language: Language) 
             told.insert("stored".into(), json!(called.values));
         }
     }
-    if let Some(hours) = number(arguments, "hours") {
-        module.machine.travel(hours.min(MOST_HOURS));
+    if let Some(choice) = number(arguments, "choose") {
+        choose(&mut module.machine, choice)?;
+        module.settle();
     }
+    if let Some(hours) = number(arguments, "hours") {
+        let hours = module.machine.travel(hours.min(MOST_HOURS));
+        told.insert("hours".into(), json!(hours));
+    }
+    module.settle();
+    told.extend(shown_now(&module.machine));
     let mistakes = module.machine.new_mistakes();
     let said = module.told();
     if !said.is_empty() {

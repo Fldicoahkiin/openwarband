@@ -8,6 +8,11 @@ use crate::{
 fn set(machine: &mut Machine, given: Given, kind: Kind) -> bool {
     let (thing, slot, value) =
         (machine.get(given, 0), machine.get(given, 1), machine.get(given, 2));
+    // Slots are made up to the one that is written.
+    let more = machine.state.slots(kind).lacks(thing, slot, value);
+    if machine.claim(&[more], size_of::<i64>()).is_none() {
+        return false;
+    }
     machine.state.slots_mut(kind).set(thing, slot, value);
     true
 }

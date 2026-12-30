@@ -1,7 +1,7 @@
 //! What a campaign consists of: troops, parties, factions and quests, and the parts of a module that never
 //! change.
 
-use crate::map::Map;
+use crate::{map::Map, shown::Shown};
 use openwarband_module::{Problem, Row, Settings, Table, Value, read};
 use openwarband_screens::Opened;
 use openwarband_words::say;
@@ -157,6 +157,8 @@ pub struct Quest {
     pub concluded: bool,
     /// It has been completed.
     pub finished: bool,
+    /// The player can read about it.
+    pub known: bool,
 }
 
 /// What a note is about.
@@ -166,6 +168,8 @@ pub enum About {
     Faction,
     Party,
     Quest,
+    /// A page of the module about something else.
+    Info,
 }
 
 /// Where the player goes when the next battle or visit begins.
@@ -175,6 +179,8 @@ pub struct Next {
     pub scene: i64,
     pub mission: i64,
     pub entry: i64,
+    /// The menu whose options the passages of the scene lead to, by their numbers.
+    pub passages: Option<i64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,6 +263,9 @@ pub(crate) mod pairs {
         Ok(Vec::<(K, V)>::deserialize(from)?.into_iter().collect())
     }
 }
+
+/// Pages about something else than people, places and so on.
+const MOST_PAGES: usize = 1 << 10;
 
 /// Notes that there may be of one thing.
 const NOTES: i64 = 16;
@@ -386,6 +395,8 @@ pub struct Campaign {
     pub visitors: BTreeMap<(i64, i64), Visitor>,
     /// What the player can read again later.
     pub log: Log,
+    /// What the player has in front of him.
+    pub shown: Shown,
 }
 
 /// A kind of item.
@@ -443,6 +454,9 @@ pub struct Names {
     pub items: Vec<String>,
     pub quests: Vec<String>,
     pub scenes: Vec<String>,
+    /// No saved game depends on the order of these.
+    #[serde(skip)]
+    pub menus: Vec<String>,
     pub globals: Vec<String>,
 }
 
@@ -465,12 +479,12 @@ pub struct Data {
 }
 
 /// Texts are written without spaces.
-fn words(row: &Row, field: &str) -> String {
+pub(crate) fn words(row: &Row, field: &str) -> String {
     row.text(field).map(|text| text.show().replace('_', " ")).unwrap_or_default()
 }
 
 /// Flags may use all 64 bits.
-fn whole(row: &Row, field: &str) -> i64 {
+pub(crate) fn whole(row: &Row, field: &str) -> i64 {
     match row.get(field) {
         Some(Value::Whole(number)) => *number,
         Some(Value::Large(number)) => *number as i64,
@@ -656,6 +670,10 @@ impl Campaign {
                 factions: names("factions.txt", "factions", "id")?,
                 items: names("item_kinds1.txt", "items", "id")?,
                 quests: names("quests.txt", "quests", "id")?,
+                menus: match folder.join("menus.txt").is_file() {
+                    true => names("menus.txt", "menus", "id")?,
+                    false => vec![],
+                },
                 scenes: names("scenes.txt", "scenes", "id")?,
                 globals: names("variables.txt", "variables", "name")?,
             },
@@ -697,6 +715,7 @@ impl Campaign {
             About::Troop => self.troops.len(),
             About::Faction => self.factions.len(),
             About::Quest => self.quests.len(),
+            About::Info => MOST_PAGES,
         };
         usize::try_from(which).is_ok_and(|which| which < count)
     }

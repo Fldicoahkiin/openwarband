@@ -2,7 +2,7 @@
 
 mod compare;
 
-use openwarband_script::Machine;
+use openwarband_script::{Machine, Making};
 use std::path::Path;
 
 /// `OPENWARBAND_MEASURED` names the folder of the module and `OPENWARBAND_START` the record, see `compare.rs`.
@@ -60,5 +60,52 @@ fn every_module_can_be_opened() {
         let counts = [campaign.troops.len(), campaign.parties.len(), machine.data().items.len()];
         println!("{}: troops, parties, items {counts:?}", module.file_name().unwrap().display());
         assert!(!counts.contains(&0) && campaign.troops[0].is_hero());
+    }
+}
+
+/// Takes the first choice in every menu and talk until the player stands on the map, and lets a day pass there.
+/// It shows what comes up on the way, for each module in `OPENWARBAND_MODULES`.
+#[test]
+#[ignore = "needs OPENWARBAND_MODULES, a folder with a folder for each module"]
+fn a_campaign_can_be_begun_through_its_menus() {
+    let folder = std::env::var_os("OPENWARBAND_MODULES").expect("OPENWARBAND_MODULES");
+    let folders = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
+    for module in folders.filter(|path| path.join("menus.txt").is_file()) {
+        let Ok(mut machine) = Machine::open(&module) else { continue };
+        println!("== {}", module.file_name().unwrap().to_string_lossy());
+        machine.begin();
+        let (mut hours, mut said) = (0.0, vec![]);
+        for _ in 0..200 {
+            let shown = &machine.state.campaign.shown;
+            if shown.making == Making::Character {
+                machine.character_is_made();
+            } else if let Some(talk) = &shown.talk {
+                said.push(format!("talk: {}", talk.text));
+                assert!(machine.answer(0) || machine.proceed());
+            } else if let Some(menu) = &shown.menu {
+                let id = &machine.data().names.menus[menu.number as usize];
+                said.push(format!("{id}: {} / {}", menu.text, menu.choices.len()));
+                if !machine.choose(0) {
+                    break;
+                }
+            } else if machine.take_mission() {
+                said.push(format!("scene {}", machine.state.campaign.next.scene));
+                machine.back();
+            } else if hours < 24.0 {
+                hours += machine.travel(24.0 - hours);
+            } else {
+                break;
+            }
+            // What is told to whoever shows the game is of no use here.
+            machine.take_events();
+        }
+        for line in said.iter().take(40) {
+            println!("{}", line.chars().take(150).collect::<String>());
+        }
+        println!("{} screens, {hours} hours", said.len());
+        machine.mistakes().take(20).for_each(|mistake| println!("wrong: {}", mistake.said().en));
+        let mut missing: Vec<_> = machine.missing().map(|m| (m.times, m.name())).collect();
+        missing.sort_unstable_by(|a, b| b.cmp(a));
+        println!("missing: {:?}", missing.iter().take(40).collect::<Vec<_>>());
     }
 }

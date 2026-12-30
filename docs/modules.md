@@ -26,7 +26,8 @@ The engine reads the folder in `Modules`, runs `game_start` in the first step, a
 - An AI does the same with [`module`](ai-tools.md#module). It can also let hours pass on the map and see what the module does.
 - `player_wounded_treshold` and `hero_wounded_treshold` of `module.ini` count, like all [parameters](parameters.md) that come from that file.
 - `dict_save` and `array_save_file` write into `openwarband/files/MyModule`, beside the [file for agents](ai.md). `dict_load_file`, `array_load_file` and the operations that delete files look there too. Files with the ending `.wsedict` and `.wsearray` are the same as in WSE.
-- [ ] Menus, dialogs, the map and battles.
+- Menus and dialogs run: conditions, texts, choices and what follows from them. An AI takes choices with `module`.
+- [ ] The game draws menus and dialogs, and has the map and battles.
 
 <a id="scripts"></a>
 ## How scripts run
@@ -115,6 +116,10 @@ std::fs::write("game.sav", machine.save())?;
 | | |
 |---|---|
 | `call` | Carries out one operation, or a script with `call_script`. If it makes no sense, the error says why |
+| `begin`, `travel`, `step` | Begin a campaign, let hours pass on the map, and let milliseconds pass for presentations. While a menu or a dialog is open, no time passes on the map |
+| `state.campaign.shown` | What the player has in front of him: the open `menu` with its text and `choices`, the `talk` with the last line and the `answers`, and the party that he has `met` |
+| `choose`, `answer`, `proceed` | Take a choice of the menu, say something in the dialog, or go on where there is nothing to say |
+| `take_mission`, `back` | Whether a script has sent the player into a scene, and that he is back from there. Then the menu opens again |
 | `event`, `happen`, `pass` | Tell the triggers of a place that something has happened, or that time goes by. What a trigger sets with `set_trigger_result` comes back |
 | `hook_operation`, `hook_script` | Ask a function before an operation or a script. It can change the values, do something else instead, or make it fail. If several hook the same one, they are asked in the order in which they came, and the first that says no decides |
 | `add_trigger` | Adds a trigger |

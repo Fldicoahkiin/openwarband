@@ -10,23 +10,23 @@ const RUN: i64 = -61;
 const LOOK: f64 = 1.0 / 16.0;
 
 impl Machine {
-    /// Begins a new campaign with the script `game_start`, if the module has it.
-    pub fn begin(&mut self) {
-        if let Some(script) = self.program().named("game_start") {
-            self.run(script, &[]);
-        }
-    }
-
-    /// Lets hours pass on the map, with everything that the triggers of the module do in them.
-    pub fn travel(&mut self, hours: f64) {
+    /// Lets hours pass on the map, with everything that the triggers of the module do in them. As soon as the
+    /// player has to decide something, time stands still. The answer is how many hours have passed.
+    pub fn travel(&mut self, hours: f64) -> f64 {
         let looks = (hours / LOOK).ceil();
-        for _ in 0..looks as u64 {
+        for look in 0..looks as u64 {
+            self.settle();
+            if self.waits_for_player() {
+                return hours / looks * look as f64;
+            }
             self.state.campaign.hours += hours / looks;
             self.pass(Place::Map, hours / looks);
         }
+        self.settle();
+        hours
     }
 
-    /// Opens the presentations that scripts have asked for, and lets some milliseconds pass for those that are
+    /// Opens what scripts have asked for: menus, talks and presentations. Lets some milliseconds pass for those that are
     /// open.
     pub fn step(&mut self, milliseconds: f64) {
         for number in self.screens.take_asked() {
@@ -51,6 +51,7 @@ impl Machine {
                 self.event(Place::Presentation(presentation as u32), RUN, &[time]);
             }
         }
+        self.settle();
         self.keys.clicked.clear();
         self.keys.released.clear();
     }

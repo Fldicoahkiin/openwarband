@@ -515,10 +515,16 @@ pub const TOOLS: &[Function] = &[
                 "它的参数，次序和 module system 里一样。操作存结果的位置写 0。数要是整数。",
             ),
             maybe(
+                "choose",
+                Kind::Size,
+                "Takes this choice of the open menu, or this answer in the talk, counted from 1. In a talk without answers, any number goes on.",
+                "选打开的菜单里第几个选项，或者对话里第几句回答，从 1 数起。对话里没有回答可选时，写任何数都是继续。",
+            ),
+            maybe(
                 "hours",
                 Kind::Size,
-                "Lets so many hours pass on the map behind that, with the triggers of the module. 72 at most.",
-                "在那以后让地图上过几个小时，触发器照常运行。最多 72。",
+                "Lets so many hours pass on the map behind that, with the triggers of the module. 72 at most. Time stands still while a menu or a talk is open.",
+                "在那以后让地图上过几个小时，触发器照常运行。最多 72。菜单或对话打开时，时间不走。",
             ),
             maybe(
                 "show",
@@ -560,6 +566,19 @@ pub const TOOLS: &[Function] = &[
                     "What `show` asked for, by name.",
                     "`show` 要看的内容，按名称。",
                 ),
+                maybe("hours", Kind::Number, "How many hours have passed.", "过了几个小时。"),
+                maybe(
+                    "menu",
+                    Kind::Table,
+                    "The open menu: its `id`, `text` and `choices`.",
+                    "打开的菜单：`id`、`text` 和 `choices`。",
+                ),
+                maybe(
+                    "talk",
+                    Kind::Table,
+                    "The talk that goes on: `with` whom, the `speaker` of the last line, its `text`, and the `answers`.",
+                    "正在进行的对话：`with` 是和谁说话，`speaker` 是谁说的这一句，`text` 是内容，`answers` 是可选的回答。",
+                ),
                 maybe(
                     "said",
                     Kind::Texts,
@@ -576,8 +595,8 @@ pub const TOOLS: &[Function] = &[
             text("", ""),
         ),
         text: text(
-            "Runs operations and scripts of the module that is played, and shows its registers and variables. The game has to be started with `--campaign`.",
-            "运行正在玩的模组里的操作和脚本，查看寄存器和变量。游戏要用 `--campaign` 启动。",
+            "Runs operations and scripts of the module that is played, takes choices in its menus and talks, and shows its registers and variables. The game has to be started with `--campaign`.",
+            "运行正在玩的模组里的操作和脚本，在菜单和对话里做选择，查看寄存器和变量。游戏要用 `--campaign` 启动。",
         ),
         changes: true,
     },

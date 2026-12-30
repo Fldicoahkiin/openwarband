@@ -97,6 +97,14 @@ impl Slots {
         slot.copied().unwrap_or(0)
     }
 
+    /// How many slots have to be made to write this one, if there is room for them.
+    pub(crate) fn lacks(&self, thing: i64, slot: i64, value: i64) -> usize {
+        let slots = usize::try_from(thing).ok().and_then(|thing| self.things.get(thing));
+        let (Some(slots), Ok(slot)) = (slots, usize::try_from(slot)) else { return 0 };
+        let more = slot.saturating_add(1).saturating_sub(slots.len());
+        if value == 0 || more > MOST_SLOTS - self.count { 0 } else { more }
+    }
+
     pub fn set(&mut self, thing: i64, slot: i64, value: i64) {
         let slots = usize::try_from(thing).ok().and_then(|thing| self.things.get_mut(thing));
         let (Some(slots), Ok(slot)) = (slots, usize::try_from(slot)) else { return };

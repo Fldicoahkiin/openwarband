@@ -155,6 +155,21 @@ fn around(m: &mut Machine, v: Given) -> bool {
     m.put_position(v, 0, position)
 }
 
+impl Machine {
+    /// How many more members or prisoners a party can take. A script of the module knows the limit.
+    pub(crate) fn room(&mut self, number: i64, of_prisoners: bool) -> i64 {
+        let script = match of_prisoners {
+            true => "game_get_party_prisoner_limit",
+            false => "game_get_party_companion_limit",
+        };
+        let limit = self.consult(script, &[number]).unwrap_or(0);
+        let party = self.state.campaign.party(number);
+        let stacks =
+            party.map(|party| if of_prisoners { &party.prisoners } else { &party.members });
+        (limit - stacks.map_or(0, |stacks| Party::size(stacks))).max(0)
+    }
+}
+
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("party_is_in_any_town", |m, v| party(m, v, 0).is_some_and(|party| party.inside.is_some())),
     ("party_is_in_town", |m, v| {
@@ -241,14 +256,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("party_get_free_companions_capacity", |m, v| {
-        let limit = m.consult("game_get_party_companion_limit", &[m.get(v, 1)]).unwrap_or(0);
-        let size = party(m, v, 1).map_or(0, |party| Party::size(&party.members));
-        store(m, v, Some((limit - size).max(0)))
+        let room = m.room(m.get(v, 1), false);
+        store(m, v, Some(room))
     }),
     ("party_get_free_prisoners_capacity", |m, v| {
-        let limit = m.consult("game_get_party_prisoner_limit", &[m.get(v, 1)]).unwrap_or(0);
-        let size = party(m, v, 1).map_or(0, |party| Party::size(&party.prisoners));
-        store(m, v, Some((limit - size).max(0)))
+        let room = m.room(m.get(v, 1), true);
+        store(m, v, Some(room))
     }),
     ("party_count_prisoners_of_type", |m, v| count_of(m, v, true)),
     ("party_remove_members", |m, v| take(m, v, false)),

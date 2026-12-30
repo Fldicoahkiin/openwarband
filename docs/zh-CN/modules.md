@@ -26,7 +26,8 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule --camp
 - AI 用 [`module`](ai-tools.md#module) 做同样的事，还能让地图上过几个小时，看模组做了什么。
 - `module.ini` 里的 `player_wounded_treshold` 和 `hero_wounded_treshold` 有效，来自这个文件的[参数](parameters.md)都是这样。
 - `dict_save` 和 `array_save_file` 把文件写进 `openwarband/files/MyModule`，和 [AI 用的文件](ai.md)放在同一处。`dict_load_file`、`array_load_file` 和删除文件的操作也在这里找。扩展名是 `.wsedict` 和 `.wsearray` 的文件和 WSE 通用。
-- [ ] 菜单、对话、大地图和战斗。
+- 菜单和对话会执行：条件、文字、选项和选择以后的事。AI 用 `module` 做选择。
+- [ ] 画出菜单和对话，以及大地图和战斗。
 
 <a id="scripts"></a>
 ## 脚本怎样执行
@@ -115,6 +116,10 @@ std::fs::write("game.sav", machine.save())?;
 | | |
 |---|---|
 | `call` | 执行一个操作，用 `call_script` 执行脚本。写得不对时，错误说明原因 |
+| `begin`、`travel`、`step` | 开始战役、让大地图上过几个小时、让 presentation 过几毫秒。菜单或对话打开时，大地图上的时间不走 |
+| `state.campaign.shown` | 玩家面前有什么：打开的 `menu`，带着文字和 `choices`；正在进行的 `talk`，带着上一句话和 `answers`；遇到的队伍 `met` |
+| `choose`、`answer`、`proceed` | 在菜单里做选择、在对话里回答、没有话可说时继续 |
+| `take_mission`、`back` | 脚本是否让玩家进了场景；从场景回来，菜单会重新打开 |
 | `event`、`happen`、`pass` | 告诉一处的触发器发生了什么，或者过了多少时间。触发器用 `set_trigger_result` 设的结果会返回 |
 | `hook_operation`、`hook_script` | 在操作或脚本执行前先问一个函数。它可以改数值、换成别的做法，或者让它失败。几个函数挂在同一处时，按加入的先后问，第一个说“不”的算数 |
 | `add_trigger` | 加一个触发器 |

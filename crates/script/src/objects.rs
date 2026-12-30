@@ -1,6 +1,6 @@
 //! Dictionaries and arrays that scripts make, and their numbers.
 
-use crate::{machine::Machine, state::Position, text::within};
+use crate::{machine::Machine, room, state::Position, text::within};
 use openwarband_words::say;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -41,22 +41,21 @@ pub struct Array<T> {
     pub elements: Vec<T>,
 }
 
-fn product(sizes: &[usize]) -> Option<usize> {
-    sizes.iter().try_fold(1usize, |all, size| all.checked_mul(*size))
+/// Whether an array can have these sizes.
+fn are_sizes(sizes: &[usize]) -> bool {
+    (1..=MOST_SIZES).contains(&sizes.len()) && !sizes[1..].contains(&0)
 }
 
 impl<T: Element> Array<T> {
     /// An array of empty elements, unless the sizes make no sense or it is too large.
     pub(crate) fn new(sizes: Vec<usize>) -> Option<Self> {
-        let count = product(&sizes).filter(|count| count * size_of::<T>() <= MOST_BYTES)?;
-        let is_fine = (1..=MOST_SIZES).contains(&sizes.len()) && !sizes[1..].contains(&0);
-        is_fine.then(|| Self { sizes, elements: vec![T::default(); count] })
+        let count = room::count(&sizes, size_of::<T>()).filter(|_| are_sizes(&sizes))?;
+        Some(Self { sizes, elements: vec![T::default(); count] })
     }
 
     fn is_whole(&self) -> bool {
-        (1..=MOST_SIZES).contains(&self.sizes.len())
-            && !self.sizes[1..].contains(&0)
-            && product(&self.sizes) == Some(self.elements.len())
+        are_sizes(&self.sizes)
+            && room::count(&self.sizes, size_of::<T>()) == Some(self.elements.len())
     }
 
     fn bytes(&self) -> usize {
@@ -83,8 +82,8 @@ impl<T: Element> Array<T> {
         let inner: usize = self.sizes[which + 1..].iter().product();
         let (old, new) = (self.sizes[which] * inner, size * inner);
         let before = std::mem::take(&mut self.elements);
-        // An array without anything in it has nothing to keep.
-        let blocks = if old == 0 { product(&self.sizes[..which]).unwrap_or(0) } else { 0 };
+        // Only the first dimension can be empty, and then there is nothing to keep.
+        let blocks = usize::from(old == 0 && which == 0);
         let mut elements = Vec::with_capacity(before.len() / old.max(1) * new);
         let mut before = before.into_iter().peekable();
         while before.peek().is_some() {
@@ -123,7 +122,7 @@ macro_rules! with_array {
 pub(crate) use with_array;
 
 impl Object {
-    fn bytes(&self) -> usize {
+    pub(crate) fn bytes(&self) -> usize {
         match self {
             Self::Dictionary(entries) => entries.iter().map(entry).sum(),
             other => with_array!(other, array => array.bytes(), _ => 0),
@@ -137,6 +136,16 @@ impl Object {
             Self::Texts(_) => 1,
             Self::Places(_) => 2,
             Self::Dictionary(_) => -1,
+        }
+    }
+
+    /// The size of one element, without what a text has beside that.
+    pub(crate) fn each(&self) -> usize {
+        match self {
+            Self::Numbers(_) => size_of::<i64>(),
+            Self::Texts(_) => size_of::<String>(),
+            Self::Places(_) => size_of::<Position>(),
+            Self::Dictionary(_) => ENTRY,
         }
     }
 
@@ -306,23 +315,13 @@ impl Objects {
         Some(value)
     }
 
-    /// Changes how many there are in one dimension. False if there is no such dimension.
-    pub(crate) fn resize(&mut self, number: i64, which: i64, size: i64) -> Result<bool, Full> {
-        let sizes = self.get(number).map_or(&[][..], Object::sizes);
-        let which = usize::try_from(which).ok().filter(|which| *which < sizes.len());
-        let (Some(which), Ok(size @ 1..)) = (which, usize::try_from(size)) else {
-            return Ok(false);
-        };
-        let mut wanted = sizes.to_vec();
-        wanted[which] = size;
-        let wide = size_of::<Position>().max(size_of::<String>());
-        let bytes = product(&wanted).and_then(|count| count.checked_mul(wide)).ok_or(Full)?;
-        self.check(bytes)?;
+    /// Changes how many there are in one dimension. Whoever calls this has claimed the room for all of it.
+    pub(crate) fn resize(&mut self, number: i64, which: usize, size: usize) -> Result<(), Full> {
         let resized = self.change(
             number,
             |object| with_array!(object, array => array.resize(which, size), _ => ()),
         );
-        resized.transpose().map(|done| done.is_some())
+        resized.transpose().map(|_| ())
     }
 
     /// Puts right what a file has wrong, so that nothing leads nowhere.

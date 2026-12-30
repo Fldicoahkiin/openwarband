@@ -1,7 +1,7 @@
 //! The module that a game is played with: its scripts, and what belongs to a campaign.
 
 use crate::{Error, Event, Result, World, input::Change};
-use openwarband_script::{Event as Told, Machine, Rules};
+use openwarband_script::{Event as Told, Machine, Making, Rules};
 use openwarband_table::{By, Origin};
 use std::path::Path;
 
@@ -105,7 +105,20 @@ impl Module {
             self.machine.begin();
         }
         self.machine.step(milliseconds);
+        self.settle();
         self.told()
+    }
+
+    /// Does what scripts have asked for. Nothing shows a scene or lets the player choose a face yet, so the
+    /// campaign goes on without them.
+    pub fn settle(&mut self) {
+        self.machine.settle();
+        if self.machine.take_mission() {
+            self.machine.back();
+        }
+        if self.machine.state.campaign.shown.making == Making::Character {
+            self.machine.character_is_made();
+        }
     }
 
     /// What scripts have said to the player, and what is wrong with them, since the last time.

@@ -1,0 +1,262 @@
+//! What the player has in front of him: a menu, a talk, or a party that he has met. Scripts only ask for these.
+//! They come once the present script is through.
+
+use crate::{
+    machine::{Does, Event, Given, Handed, Machine},
+    menus::{MadeMenu, Menu, MenuKind},
+    talks::{Asked, LineKind, Talk},
+};
+use openwarband_words::say;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Menus, talks and encounters that may lead straight to each other.
+const MOST_IN_A_ROW: usize = 256;
+
+/// Menus that the engine opens itself, by their places in the table.
+const FIRST_MENU: i64 = 0;
+const MENU_BEHIND_CHARACTER: i64 = 1;
+
+/// How far the player has come in making a character.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Making {
+    /// The campaign goes on, or has not begun yet.
+    #[default]
+    Done,
+    /// The first menus ask who the player was.
+    Menus,
+    /// Whoever shows the game lets the player choose a name, a face and skills, and then calls
+    /// [`Machine::character_is_made`].
+    Character,
+}
+
+/// Parties that the player has met on the map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Met {
+    /// -1 if there is none.
+    pub party: i64,
+    /// Whoever that one fights with, or -1.
+    pub other: i64,
+    /// The party has come after the player.
+    pub attacks: bool,
+    /// 0 if the player fights those who defend themselves, and 1 for those who attack.
+    pub enemy: i64,
+}
+
+impl Default for Met {
+    fn default() -> Self {
+        Self { party: -1, other: -1, attacks: false, enemy: 0 }
+    }
+}
+
+/// What scripts have asked for.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Coming {
+    /// Another menu, or none at all. The last one that asks counts.
+    menu: Option<Option<i64>>,
+    talk: Option<Asked>,
+    /// The number of a party to meet.
+    party: Option<i64>,
+    mission: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shown {
+    pub menu: Option<Menu>,
+    /// It lies over the menu.
+    pub talk: Option<Talk>,
+    pub met: Met,
+    pub making: Making,
+    pub(crate) coming: Coming,
+    /// Menus that scripts have made, and what they have added to those of the module.
+    pub(crate) made: BTreeMap<i64, MadeMenu>,
+    /// Losses in the present mission are real ones.
+    pub battle_counts: bool,
+    /// The party in which soldiers are for hire.
+    pub mercenaries_from: i64,
+}
+
+/// Menus and lines of talks as the module has them.
+#[derive(Default)]
+pub(crate) struct Tables {
+    pub menus: Vec<MenuKind>,
+    pub lines: Vec<LineKind>,
+}
+
+impl Machine {
+    /// Begins a new campaign: with the script `game_start`, and then the first menu, if the module has them.
+    pub fn begin(&mut self) {
+        if let Some(script) = self.program().named("game_start") {
+            self.run(script, &[]);
+        }
+        if !self.tables.menus.is_empty() {
+            self.state.campaign.shown.making = Making::Menus;
+            self.jump(Some(FIRST_MENU));
+        }
+        self.settle();
+    }
+
+    /// The player has made a character, so the campaign begins.
+    pub fn character_is_made(&mut self) {
+        self.state.campaign.shown.making = Making::Done;
+        if self.tables.menus.len() > 1 {
+            self.jump(Some(MENU_BEHIND_CHARACTER));
+        }
+        self.settle();
+    }
+
+    /// Whether the player has to decide something before time goes on.
+    pub fn waits_for_player(&self) -> bool {
+        let shown = &self.state.campaign.shown;
+        shown.menu.is_some()
+            || shown.talk.is_some()
+            || shown.coming.mission
+            || shown.making != Making::Done
+    }
+
+    /// Whether a script has sent the player into a scene, see [`crate::Next`]. Whoever runs scenes calls
+    /// [`Self::back`] when it is over.
+    pub fn take_mission(&mut self) -> bool {
+        std::mem::take(&mut self.state.campaign.shown.coming.mission)
+    }
+
+    /// A scene, or a screen that lay over the menu, is over. The menu that was asked for meanwhile opens, or
+    /// the present one opens anew.
+    pub fn back(&mut self) {
+        let shown = &mut self.state.campaign.shown;
+        if shown.coming.menu.is_none()
+            && let Some(menu) = &shown.menu
+        {
+            shown.coming.menu = Some(Some(menu.number));
+        }
+        self.settle();
+    }
+
+    /// Asks for another menu, or for none.
+    pub(crate) fn jump(&mut self, menu: Option<i64>) {
+        self.state.campaign.shown.coming.menu = Some(menu);
+    }
+
+    /// Whether a script has asked for something that takes the place of the present menu.
+    pub(crate) fn leads_on(&self) -> bool {
+        self.state.campaign.shown.coming != Coming::default()
+    }
+
+    /// Does what scripts have asked for.
+    pub fn settle(&mut self) {
+        for _ in 0..MOST_IN_A_ROW {
+            let shown = &mut self.state.campaign.shown;
+            if shown.coming.mission {
+                return;
+            }
+            if let Some(asked) = shown.coming.talk.take() {
+                self.talk(asked);
+            } else if shown.talk.is_some() {
+                // Everything else has time until the talk is over.
+                return;
+            } else if let Some(party) = shown.coming.party.take() {
+                shown.met = Met { party, ..Met::default() };
+                let other = shown.met.other;
+                if let Some(script) = self.program().named("game_event_party_encounter") {
+                    self.run(script, &[party, other]);
+                }
+            } else if let Some(menu) = shown.coming.menu.take() {
+                shown.menu = None;
+                match menu {
+                    Some(menu) => self.open_menu(menu),
+                    None if shown.making == Making::Menus => {
+                        shown.making = Making::Character;
+                        return;
+                    }
+                    None => {}
+                }
+            } else {
+                return;
+            }
+        }
+        self.state.campaign.shown.coming = Coming::default();
+        self.complain(say!(
+            "menus and talks lead to each other without an end",
+            "菜单和对话一直互相跳转，停不下来"
+        ));
+    }
+}
+
+fn asked(m: &mut Machine, operation: &'static str, values: Vec<Handed>) -> bool {
+    m.tell(Event::Asked { operation, values }, 0)
+}
+
+pub(crate) const OPERATIONS: &[(&str, Does)] = &[
+    ("jump_to_menu", |m, v| {
+        m.jump(Some(m.get(v, 0)));
+        true
+    }),
+    ("change_screen_return", |m, _| {
+        m.jump(None);
+        asked(m, "change_screen_return", vec![])
+    }),
+    ("change_screen_map", |m, _| {
+        m.jump(None);
+        asked(m, "change_screen_map", vec![])
+    }),
+    ("change_screen_mission", |m, _| {
+        m.state.campaign.shown.coming.mission = true;
+        true
+    }),
+    ("start_encounter", |m, v| {
+        m.state.campaign.shown.coming.party = Some(m.get(v, 0));
+        true
+    }),
+    ("leave_encounter", |m, _| {
+        m.state.campaign.shown.met = Met::default();
+        true
+    }),
+    ("set_encountered_party", |m, v| {
+        m.state.campaign.shown.met.party = m.get(v, 0);
+        true
+    }),
+    ("store_encountered_party", |m, v| {
+        m.put(v, 0, m.state.campaign.shown.met.party);
+        true
+    }),
+    ("store_encountered_party2", |m, v| {
+        m.put(v, 0, m.state.campaign.shown.met.other);
+        true
+    }),
+    ("encountered_party_is_attacker", |m, _| m.state.campaign.shown.met.attacks),
+    ("entering_town", |m, v| m.state.campaign.shown.met.party == m.get(v, 0)),
+    ("select_enemy", |m, v| {
+        m.state.campaign.shown.met.enemy = m.get(v, 0);
+        true
+    }),
+    ("set_passage_menu", |m, v| {
+        m.state.campaign.next.passages = Some(m.get(v, 0));
+        true
+    }),
+    ("set_party_battle_mode", |m, _| {
+        m.state.campaign.shown.battle_counts = true;
+        true
+    }),
+    ("finish_party_battle_mode", |m, _| {
+        m.state.campaign.shown.battle_counts = false;
+        true
+    }),
+    ("set_mercenary_source_party", |m, v| {
+        m.state.campaign.shown.mercenaries_from = m.get(v, 0);
+        true
+    }),
+];
+
+impl Shown {
+    pub(crate) fn ask_talk(&mut self, asked: Asked) {
+        self.coming.talk = Some(asked);
+    }
+}
+
+/// The value of an operation that may be left out.
+pub(crate) fn or(m: &Machine, v: Given, at: usize, otherwise: i64) -> i64 {
+    if at < v.count { m.get(v, at) } else { otherwise }
+}

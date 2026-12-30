@@ -30,21 +30,28 @@ fn quest(m: &Machine, v: Given, holds: fn(&Quest) -> bool) -> bool {
     quest.is_some_and(holds)
 }
 
-fn put_quest(m: &mut Machine, v: Given, how: fn(&mut Quest)) -> bool {
+fn put_quest(m: &mut Machine, v: Given, how: impl FnOnce(&mut Quest)) -> bool {
     let at = usize::try_from(m.get(v, 0)).unwrap_or(usize::MAX);
-    m.state.campaign.quests.get_mut(at).into_iter().for_each(how);
+    if let Some(quest) = m.state.campaign.quests.get_mut(at) {
+        how(quest);
+    }
     true
 }
 
 fn note(m: &mut Machine, v: Given, about: About) -> bool {
-    let (which, number) = (m.get(v, 0), m.get(v, 1));
     let hours = (m.get(v, 3) != 0).then_some(m.state.campaign.hours);
     let note = Note { text: m.text(v, 2), hours };
-    if !m.state.campaign.has(about, which) || m.state.campaign.notes.set(about, which, number, note)
-    {
-        return true;
+    m.keep_note(about, m.get(v, 0), m.get(v, 1), note)
+}
+
+impl Machine {
+    pub(crate) fn keep_note(&mut self, about: About, which: i64, number: i64, note: Note) -> bool {
+        let campaign = &mut self.state.campaign;
+        if !campaign.has(about, which) || campaign.notes.set(about, which, number, note) {
+            return true;
+        }
+        self.stop_for(say!("the notes have no room for more", "笔记放不下更多"))
     }
-    m.stop_for(say!("the notes have no room for more", "笔记放不下更多"))
 }
 
 /// Fills in what the player reads about a quest.
@@ -98,6 +105,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         faction.into_iter().for_each(|faction| faction.known = known);
         true
     }),
+    ("quest_set_note_available", |m, v| {
+        let known = m.get(v, 1) != 0;
+        put_quest(m, v, |quest| quest.known = known)
+    }),
+    ("add_info_page_note_tableau_mesh", |m, v| picture(m, v, About::Info)),
+    ("add_info_page_note_from_sreg", |m, v| note(m, v, About::Info)),
     ("add_quest_note_tableau_mesh", |m, v| picture(m, v, About::Quest)),
     ("add_troop_note_tableau_mesh", |m, v| picture(m, v, About::Troop)),
     ("add_faction_note_tableau_mesh", |m, v| picture(m, v, About::Faction)),
@@ -134,7 +147,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let at = usize::try_from(m.get(v, 0)).unwrap_or(usize::MAX);
         if let Some(quest) = m.state.campaign.quests.get_mut(at) {
             let (title, text) = (take(&mut quest.title), take(&mut quest.text));
-            *quest = Quest { title, text, giver, active: true, ..Quest::default() };
+            let known = quest.known;
+            *quest = Quest { title, text, giver, active: true, known, ..Quest::default() };
         }
         true
     }),

@@ -7,4 +7,5 @@ mod events;
 mod rules;
 mod running;
 mod screens;
+mod shown;
 mod support;

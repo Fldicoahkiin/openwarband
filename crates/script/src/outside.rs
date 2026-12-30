@@ -49,6 +49,9 @@ pub struct Keys {
     pub released: BTreeSet<i64>,
 }
 
+/// The version of the game that WSE2 is made of, 1.174. Viking Conquest does not begin with less than 1.170.
+const VERSION: i64 = 1174;
+
 type Choice = fn(&mut Options) -> &mut i64;
 
 fn choice(m: &mut Machine, v: Given, which: Choice) -> bool {
@@ -112,6 +115,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("options_get_realistic_headshots", |m, v| choice(m, v, |o| &mut o.realistic_headshots)),
     ("options_set_realistic_headshots", |m, v| choose(m, v, |o| &mut o.realistic_headshots, 1)),
     ("game_in_multiplayer_mode", |_, _| false),
+    ("get_operation_set_version", |m, v| {
+        m.put(v, 0, VERSION);
+        true
+    }),
     ("set_show_messages", |m, v| {
         m.state.show_messages = m.get(v, 0) != 0;
         true
@@ -128,17 +135,17 @@ pub(crate) const ASKED: &[&str] = &[
     "change_screen_exchange_with_party",
     "change_screen_give_members",
     "change_screen_loot",
-    "change_screen_map",
-    "change_screen_map_conversation",
-    "change_screen_mission",
     "change_screen_notes",
     "change_screen_options",
     "change_screen_quit",
-    "change_screen_return",
     "change_screen_trade",
     "change_screen_trade_prisoners",
     "change_screen_training",
     "change_screen_view_character",
+    "close_item_details",
+    "conversation_screen_auto_update_choice",
+    "encounter_attack",
+    "end_current_battle",
     "music_set_culture",
     "music_set_situation",
     "play_cue_track",
@@ -148,6 +155,9 @@ pub(crate) const ASKED: &[&str] = &[
     "set_shader_param_float",
     "set_shader_param_float4",
     "set_shader_param_int",
+    "show_item_details",
+    "show_item_details_with_modifier",
+    "show_troop_details",
     "stop_all_sounds",
     "stop_sound_channel",
     "talk_info_set_line",
