@@ -1,0 +1,155 @@
+//! Faces, as numbers and as the text that scripts and the console know: 64 hexadecimal digits.
+
+use crate::{
+    machine::{Does, Given, Machine},
+    shown::or,
+};
+use openwarband_words::say;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Face(pub [u64; 4]);
+
+/// Part of the first number of a face: where it begins, six bits each.
+#[derive(Clone, Copy)]
+pub(crate) enum Part {
+    Hair = 0,
+    Beard = 6,
+    Skin = 12,
+    HairTexture = 18,
+    HairColor = 24,
+    Age = 30,
+    SkinColor = 36,
+}
+
+const SIX_BITS: u64 = 0x3f;
+
+/// Every number behind the first one has room for so many keys of the shape, three bits each.
+const KEYS: usize = 21;
+
+impl Face {
+    /// Reads the text, with or without `0x` before it. One that is no face is none.
+    pub fn read(text: &str) -> Option<Self> {
+        let digits = text.trim().trim_start_matches("0x");
+        if digits.len() != 64 || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+            return None;
+        }
+        let number = |at: usize| u64::from_str_radix(&digits[at * 16..at * 16 + 16], 16).ok();
+        Some(Self([number(0)?, number(1)?, number(2)?, number(3)?]))
+    }
+
+    pub fn text(&self) -> String {
+        self.0.iter().map(|number| format!("{number:016x}")).collect()
+    }
+
+    fn part(&self, part: Part) -> i64 {
+        ((self.0[0] >> part as u32) & SIX_BITS) as i64
+    }
+
+    fn set_part(&mut self, part: Part, value: i64) {
+        let at = part as u32;
+        self.0[0] = (self.0[0] & !(SIX_BITS << at)) | ((value as u64 & SIX_BITS) << at);
+    }
+
+    /// Where a key of the shape stands: which number, and how far up.
+    fn key(at: i64) -> Option<(usize, u32)> {
+        let at = usize::try_from(at).ok().filter(|at| *at < KEYS * 3)?;
+        Some((at / KEYS + 1, (at % KEYS * 3) as u32))
+    }
+}
+
+/// The face in the text register that a value names.
+fn face(m: &mut Machine, v: Given, at: usize) -> Option<Face> {
+    let text = m.text(v, at);
+    let face = Face::read(&text);
+    if face.is_none() {
+        let start: String = text.chars().take(20).collect();
+        m.wrong(say!(
+            "{start:?} is no face; one has 64 hexadecimal digits",
+            "{start:?} 不是脸部代码；要有 64 个十六进制数字"
+        ));
+    }
+    face
+}
+
+fn get(m: &mut Machine, v: Given, part: Part) -> bool {
+    if let Some(face) = face(m, v, 1) {
+        m.put(v, 0, face.part(part));
+    }
+    true
+}
+
+/// Changes the face in a register.
+fn change(m: &mut Machine, v: Given, how: impl FnOnce(&mut Face)) -> bool {
+    if let Some(mut face) = face(m, v, 0) {
+        how(&mut face);
+        m.put_text(v, 0, face.text());
+    }
+    true
+}
+
+fn set(m: &mut Machine, v: Given, part: Part) -> bool {
+    let value = m.get(v, 1);
+    change(m, v, |face| face.set_part(part, value))
+}
+
+pub(crate) const OPERATIONS: &[(&str, Does)] = &[
+    ("str_store_troop_face_keys", |m, v| {
+        let other = usize::from(or(m, v, 2, 0) != 0);
+        let face = m.state.campaign.troop(m.get(v, 1)).map(|troop| troop.faces[other]);
+        m.put_text(v, 0, face.unwrap_or_default().text());
+        true
+    }),
+    ("troop_set_face_keys", |m, v| {
+        let (troop, other) = (m.get(v, 0), usize::from(or(m, v, 2, 0) != 0));
+        if let Some(face) = face(m, v, 1)
+            && let Some(troop) = m.state.campaign.troop_mut(troop)
+        {
+            troop.faces[other] = face;
+        }
+        true
+    }),
+    // The player has only one face so far, whatever he plays.
+    ("troop_set_face_key_from_current_profile", |m, v| {
+        let face = m.state.campaign.troop(0).map(|player| player.faces[0]);
+        let troop = m.get(v, 0);
+        if let (Some(face), Some(troop)) = (face, m.state.campaign.troop_mut(troop)) {
+            troop.faces[0] = face;
+        }
+        true
+    }),
+    ("str_store_multiplayer_profile_face_keys", |m, v| {
+        let face = m.state.campaign.troop(0).map(|player| player.faces[0]);
+        m.put_text(v, 0, face.unwrap_or_default().text());
+        true
+    }),
+    ("face_keys_get_hair", |m, v| get(m, v, Part::Hair)),
+    ("face_keys_set_hair", |m, v| set(m, v, Part::Hair)),
+    ("face_keys_get_beard", |m, v| get(m, v, Part::Beard)),
+    ("face_keys_set_beard", |m, v| set(m, v, Part::Beard)),
+    ("face_keys_get_face_texture", |m, v| get(m, v, Part::Skin)),
+    ("face_keys_set_face_texture", |m, v| set(m, v, Part::Skin)),
+    ("face_keys_get_hair_texture", |m, v| get(m, v, Part::HairTexture)),
+    ("face_keys_set_hair_texture", |m, v| set(m, v, Part::HairTexture)),
+    ("face_keys_get_hair_color", |m, v| get(m, v, Part::HairColor)),
+    ("face_keys_set_hair_color", |m, v| set(m, v, Part::HairColor)),
+    ("face_keys_get_age", |m, v| get(m, v, Part::Age)),
+    ("face_keys_set_age", |m, v| set(m, v, Part::Age)),
+    ("face_keys_get_skin_color", |m, v| get(m, v, Part::SkinColor)),
+    ("face_keys_set_skin_color", |m, v| set(m, v, Part::SkinColor)),
+    ("face_keys_get_morph_key", |m, v| {
+        let place = Face::key(m.get(v, 2));
+        if let (Some(face), Some((number, at))) = (face(m, v, 1), place) {
+            m.put(v, 0, ((face.0[number] >> at) & 7) as i64);
+        }
+        true
+    }),
+    ("face_keys_set_morph_key", |m, v| {
+        let (place, value) = (Face::key(m.get(v, 1)), m.get(v, 2) as u64 & 7);
+        change(m, v, |face| {
+            if let Some((number, at)) = place {
+                face.0[number] = (face.0[number] & !(7 << at)) | (value << at);
+            }
+        })
+    }),
+];

@@ -1,0 +1,191 @@
+//! Operations with kinds of items. What scripts change about them counts for this game only.
+
+use crate::{
+    campaign::Item,
+    machine::{Does, Given, Machine},
+};
+use openwarband_words::say;
+use serde::{Deserialize, Serialize};
+
+/// The damage, and above it how it hurts.
+const DAMAGE: i64 = 0xff;
+
+/// A number of an item that scripts can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum ItemPart {
+    Thrust,
+    Swing,
+    HeadArmor,
+    BodyArmor,
+    LegArmor,
+    Speed,
+    MissileSpeed,
+    /// Red, green and blue of a horse's blood, and the two kinds of particles that it is made of.
+    BloodColor,
+    Blood,
+    MoreBlood,
+}
+
+impl Item {
+    fn part(&self, part: ItemPart) -> i64 {
+        match part {
+            ItemPart::Thrust => self.thrust,
+            ItemPart::Swing => self.swing,
+            ItemPart::HeadArmor => self.head_armor,
+            ItemPart::BodyArmor => self.body_armor,
+            ItemPart::LegArmor => self.leg_armor,
+            ItemPart::Speed => self.speed,
+            ItemPart::MissileSpeed => self.missile_speed,
+            ItemPart::BloodColor | ItemPart::Blood | ItemPart::MoreBlood => -1,
+        }
+    }
+}
+
+impl Machine {
+    /// A number of an item as it is now. One that is not there has 0.
+    pub fn item_part(&self, item: i64, part: ItemPart) -> i64 {
+        if let Some(changed) = self.state.campaign.changed_items.get(&(item, part)) {
+            return *changed;
+        }
+        let item = usize::try_from(item).ok().and_then(|item| self.data().items.get(item));
+        item.map_or(0, |item| item.part(part))
+    }
+
+    fn change_item(&mut self, given: Given, part: ItemPart, value: i64) -> bool {
+        let item = self.get(given, 0);
+        if usize::try_from(item).is_ok_and(|item| item < self.data().items.len()) {
+            self.state.campaign.changed_items.insert((item, part), value);
+        } else {
+            self.wrong(say!("there is no item {item}", "没有编号是 {item} 的物品"));
+        }
+        true
+    }
+}
+
+fn item(m: &Machine, v: Given, at: usize) -> Option<&Item> {
+    usize::try_from(m.get(v, at)).ok().and_then(|at| m.data().items.get(at))
+}
+
+/// Stores something that the table says.
+fn get(m: &mut Machine, v: Given, of: fn(&Item) -> i64) -> bool {
+    let value = item(m, v, 1).map_or(0, of);
+    m.put(v, 0, value);
+    true
+}
+
+/// The same for what is given in hundredths there.
+fn get_real(m: &mut Machine, v: Given, of: fn(&Item) -> f64) -> bool {
+    let value = item(m, v, 1).map_or(0.0, of);
+    m.put_real(v, 0, value)
+}
+
+fn now(m: &mut Machine, v: Given, part: ItemPart, of: fn(i64) -> i64) -> bool {
+    let value = m.item_part(m.get(v, 1), part);
+    m.put(v, 0, of(value));
+    true
+}
+
+fn set(m: &mut Machine, v: Given, part: ItemPart) -> bool {
+    let value = m.get(v, 1);
+    m.change_item(v, part, value)
+}
+
+/// Changes the damage, or how it hurts.
+fn set_damage(m: &mut Machine, v: Given, part: ItemPart, kind: bool) -> bool {
+    let (old, value) = (m.item_part(m.get(v, 0), part), m.get(v, 1));
+    let new =
+        if kind { (old & DAMAGE) | (value << 8) } else { (old & !DAMAGE) | value.clamp(0, DAMAGE) };
+    m.change_item(v, part, new)
+}
+
+pub(crate) const OPERATIONS: &[(&str, Does)] = &[
+    ("item_get_weight", |m, v| get_real(m, v, |item| item.weight)),
+    ("item_get_value", |m, v| get(m, v, |item| item.value)),
+    ("store_item_value", |m, v| get(m, v, |item| item.value)),
+    ("item_get_difficulty", |m, v| get(m, v, |item| item.difficulty)),
+    ("item_get_head_armor", |m, v| now(m, v, ItemPart::HeadArmor, |armor| armor)),
+    ("item_get_body_armor", |m, v| now(m, v, ItemPart::BodyArmor, |armor| armor)),
+    ("item_get_leg_armor", |m, v| now(m, v, ItemPart::LegArmor, |armor| armor)),
+    ("item_get_hit_points", |m, v| get(m, v, |item| item.hit_points)),
+    ("item_get_weapon_length", |m, v| get(m, v, |item| item.length)),
+    ("item_get_speed_rating", |m, v| now(m, v, ItemPart::Speed, |speed| speed)),
+    ("item_get_missile_speed", |m, v| now(m, v, ItemPart::MissileSpeed, |speed| speed)),
+    ("item_get_max_ammo", |m, v| get(m, v, |item| item.ammo)),
+    // Some places of the table mean something else for shields, horses, food and what shoots.
+    ("item_get_accuracy", |m, v| now(m, v, ItemPart::LegArmor, |accuracy| accuracy)),
+    ("item_get_shield_height", |m, v| get_real(m, v, |item| item.missile_speed as f64 / 100.0)),
+    ("item_get_horse_scale", |m, v| get_real(m, v, |item| item.length as f64 / 100.0)),
+    ("item_get_horse_speed", |m, v| now(m, v, ItemPart::MissileSpeed, |speed| speed)),
+    ("item_get_horse_maneuver", |m, v| now(m, v, ItemPart::Speed, |maneuver| maneuver)),
+    ("item_get_food_quality", |m, v| now(m, v, ItemPart::HeadArmor, |quality| quality)),
+    ("item_get_abundance", |m, v| get(m, v, |item| item.abundance)),
+    ("item_get_thrust_damage", |m, v| now(m, v, ItemPart::Thrust, |thrust| thrust & DAMAGE)),
+    ("item_get_thrust_damage_type", |m, v| now(m, v, ItemPart::Thrust, |thrust| thrust >> 8)),
+    ("item_get_swing_damage", |m, v| now(m, v, ItemPart::Swing, |swing| swing & DAMAGE)),
+    ("item_get_swing_damage_type", |m, v| now(m, v, ItemPart::Swing, |swing| swing >> 8)),
+    ("item_get_horse_charge_damage", |m, v| now(m, v, ItemPart::Thrust, |thrust| thrust & DAMAGE)),
+    ("item_has_property", |m, v| {
+        let property = m.get(v, 1);
+        item(m, v, 0).is_some_and(|item| item.flags & property == property)
+    }),
+    ("item_has_capability", |m, v| {
+        let capability = m.get(v, 1);
+        item(m, v, 0).is_some_and(|item| item.capabilities & capability == capability)
+    }),
+    ("item_has_faction", |m, v| {
+        let faction = m.get(v, 1);
+        item(m, v, 0)
+            .is_some_and(|item| item.factions.is_empty() || item.factions.contains(&faction))
+    }),
+    ("item_has_modifier", |m, v| {
+        let modifier = u32::try_from(m.get(v, 1)).ok().and_then(|at| 1i64.checked_shl(at));
+        item(m, v, 0).is_some_and(|item| item.modifiers & modifier.unwrap_or(0) != 0)
+    }),
+    ("item_set_thrust_damage", |m, v| set_damage(m, v, ItemPart::Thrust, false)),
+    ("item_set_thrust_damage_type", |m, v| set_damage(m, v, ItemPart::Thrust, true)),
+    ("item_set_swing_damage", |m, v| set_damage(m, v, ItemPart::Swing, false)),
+    ("item_set_swing_damage_type", |m, v| set_damage(m, v, ItemPart::Swing, true)),
+    ("item_set_head_armor", |m, v| set(m, v, ItemPart::HeadArmor)),
+    ("item_set_body_armor", |m, v| set(m, v, ItemPart::BodyArmor)),
+    ("item_set_leg_armor", |m, v| set(m, v, ItemPart::LegArmor)),
+    ("item_set_speed_rating", |m, v| set(m, v, ItemPart::Speed)),
+    ("item_set_missile_speed", |m, v| set(m, v, ItemPart::MissileSpeed)),
+    ("item_set_horse_blood_color", |m, v| set(m, v, ItemPart::BloodColor)),
+    ("item_set_horse_blood_particles", |m, v| {
+        let (one, other) = (m.get(v, 1), m.get(v, 2));
+        m.change_item(v, ItemPart::Blood, one) && m.change_item(v, ItemPart::MoreBlood, other)
+    }),
+    ("reset_price_rates", |m, _| {
+        m.state.campaign.price_rates.clear();
+        true
+    }),
+    ("set_price_rate_for_item", |m, v| rate(m, v, 0)),
+    // Whole kinds stand below 0.
+    ("set_price_rate_for_item_type", |m, v| rate(m, v, 1)),
+    ("set_merchandise_modifier_quality", |m, v| {
+        m.state.campaign.goods_quality = m.get(v, 0);
+        true
+    }),
+    ("set_merchandise_max_value", |m, v| {
+        m.state.campaign.dearest_goods = m.get(v, 0);
+        true
+    }),
+    ("str_store_item_name", |m, v| name(m, v, |item| item.name.clone())),
+    ("str_store_item_name_plural", |m, v| name(m, v, |item| item.plural.clone())),
+    ("str_store_item_name_by_count", |m, v| {
+        let count = m.get(v, 2);
+        name(m, v, |item| crate::troops::counted(count, &item.name, &item.plural))
+    }),
+];
+
+fn rate(m: &mut Machine, v: Given, of_kinds: i64) -> bool {
+    let (which, rate) = (m.get(v, 0).clamp(0, 1 << 20), m.get(v, 1));
+    m.state.campaign.price_rates.insert((of_kinds, which), rate);
+    true
+}
+
+fn name(m: &mut Machine, v: Given, which: impl Fn(&Item) -> String) -> bool {
+    let name = item(m, v, 1).map(which).unwrap_or_default();
+    m.put_text(v, 0, name);
+    true
+}

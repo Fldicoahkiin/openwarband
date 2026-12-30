@@ -103,6 +103,16 @@ fn a_campaign_can_be_begun_through_its_menus() {
             println!("{}", line.chars().take(150).collect::<String>());
         }
         println!("{} screens, {hours} hours", said.len());
+        let campaign = &machine.state.campaign;
+        let new = campaign.parties.iter().skip(campaign.own_parties).filter(|party| party.active);
+        let sizes: Vec<_> = new.map(|party| party.members.iter().map(|s| s.count).sum()).collect();
+        let empty = sizes.iter().filter(|size: &&i64| **size == 0).count();
+        let people: i64 = sizes.iter().sum();
+        println!("{} new parties with {people} people, {empty} of them empty", sizes.len());
+        let merchants = campaign.troops.iter().filter(|troop| troop.flags & 0x1000 != 0);
+        let goods: Vec<_> = merchants.map(|troop| troop.things.iter().flatten().count()).collect();
+        let (most, none) = (goods.iter().max(), goods.iter().filter(|goods| **goods == 0).count());
+        println!("{} merchants, {none} without goods, the most have {most:?}", goods.len());
         machine.mistakes().take(20).for_each(|mistake| println!("wrong: {}", mistake.said().en));
         let mut missing: Vec<_> = machine.missing().map(|m| (m.times, m.name())).collect();
         missing.sort_unstable_by(|a, b| b.cmp(a));

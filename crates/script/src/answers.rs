@@ -75,10 +75,10 @@ impl Answers {
         while let Some((kind, numbers)) = self.0.front() {
             match (kind, &numbers[..]) {
                 (&MEMBER, &[of, _, troop, count]) if of == party => {
-                    found.members.push(Stack { troop, count, wounded: 0 });
+                    found.members.push(Stack { troop, count, ..Stack::default() });
                 }
                 (&PRISONER, &[of, _, troop, count]) if of == party => {
-                    found.prisoners.push(Stack { troop, count, wounded: 0 });
+                    found.prisoners.push(Stack { troop, count, ..Stack::default() });
                 }
                 (&WOUNDED, &[of, _, wounded]) if of == party => {
                     if let Some(last) = found.members.last_mut() {

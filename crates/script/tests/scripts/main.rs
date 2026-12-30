@@ -3,6 +3,7 @@
 mod added;
 mod agents;
 mod campaign;
+mod data;
 mod events;
 mod rules;
 mod running;

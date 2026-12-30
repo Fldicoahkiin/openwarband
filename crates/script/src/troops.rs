@@ -1,9 +1,11 @@
 //! Operations with troops and what they have.
 
 use crate::{
-    campaign::{AT_HAND, Item, Thing, Troop},
+    campaign::{AT_HAND, Thing, Troop},
+    chance::Wanted,
     machine::{Does, Given, Machine},
     parameters::Rules,
+    shown::or,
 };
 use openwarband_mission::Able;
 
@@ -25,8 +27,8 @@ const INVENTORY_MANAGEMENT: usize = 12;
 const WEAPON_MASTER: usize = 27;
 const IRONFLESH: usize = 36;
 
-/// The part of a weapon's damage that says how much it is. Above it stands how it hurts.
-const DAMAGE: i64 = 0xff;
+/// Divisions that an army can have.
+const CLASSES: i64 = 9;
 
 /// A skill has four bits in the files.
 const HIGHEST_SKILL: i64 = 15;
@@ -149,10 +151,6 @@ fn put_place(m: &mut Machine, v: Given, how: impl FnOnce(&mut Option<Thing>)) ->
     true
 }
 
-fn item(m: &Machine, v: Given, at: usize) -> Option<&Item> {
-    usize::try_from(m.get(v, at)).ok().and_then(|at| m.data.items.get(at))
-}
-
 fn add(m: &mut Machine, v: Given, modifier: i64, count: i64) -> bool {
     let (thing, rules) = (Thing { item: m.get(v, 1), modifier, amount: 0 }, m.rules);
     if thing.item >= 0
@@ -160,11 +158,49 @@ fn add(m: &mut Machine, v: Given, modifier: i64, count: i64) -> bool {
     {
         // Nobody has more places than this.
         (0..count.min(4096)).all(|_| troop.pack(thing, &rules));
+        if troop.equips_itself {
+            m.equip(m.get(v, 0));
+        }
     }
     true
 }
 
+/// Changes something about the troop that the first value names.
+fn change(m: &mut Machine, v: Given, how: impl FnOnce(&mut Troop)) -> bool {
+    if let Some(troop) = troop_mut(m, v, 0) {
+        how(troop);
+    }
+    true
+}
+
+fn set_points(m: &mut Machine, v: Given, which: usize) -> bool {
+    // A number below 0 changes nothing.
+    let points = m.get(v, 1);
+    change(m, v, |troop| {
+        if points >= 0 {
+            troop.points[which] = points;
+        }
+    })
+}
+
+fn set(values: &mut [i64], at: i64, new: i64) {
+    if let Some(value) = usize::try_from(at).ok().and_then(|at| values.get_mut(at)) {
+        *value = new;
+    }
+}
+
+/// So many of something, by name.
+pub(crate) fn counted(count: i64, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
 impl Machine {
+    /// How much of a thing there can be, such as arrows in a quiver or bites of bread.
+    fn whole(&self, thing: Thing) -> i64 {
+        let item = usize::try_from(thing.item).ok().and_then(|item| self.data.items.get(item));
+        item.map_or(0, |item| item.ammo)
+    }
+
     fn kind_of_item(&self, item: i64) -> i64 {
         let item = usize::try_from(item).ok().and_then(|item| self.data.items.get(item));
         item.map_or(0, |item| item.kind())
@@ -255,22 +291,110 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         };
         store(m, v, troop(m, v, 1).map(health))
     }),
-    ("item_has_modifier", |m, v| {
-        let modifier = u32::try_from(m.get(v, 1)).ok().and_then(|at| 1i64.checked_shl(at));
-        item(m, v, 0).is_some_and(|item| item.modifiers & modifier.unwrap_or(0) != 0)
-    }),
-    ("item_get_thrust_damage", |m, v| store(m, v, item(m, v, 1).map(|item| item.thrust & DAMAGE))),
-    ("item_get_swing_damage", |m, v| store(m, v, item(m, v, 1).map(|item| item.swing & DAMAGE))),
     ("troop_is_mounted", |m, v| {
         let horse = |troop: &Troop| troop.flags & (GUARANTEED_HORSE | MOUNTED) != 0;
         troop(m, v, 0).is_some_and(horse)
     }),
     ("add_xp_as_reward", |m, v| {
-        let more = m.get(v, 0);
-        if let Some(player) = m.state.campaign.troop_mut(0) {
-            player.experience = player.experience.saturating_add(more);
-        }
+        m.teach(0, m.get(v, 0));
         true
+    }),
+    ("add_xp_to_troop", |m, v| {
+        m.teach(or(m, v, 1, 0), m.get(v, 0));
+        true
+    }),
+    // The original makes something between three quarters and a little more than all of it.
+    ("add_gold_as_xp", |m, v| {
+        let hundredths = m.state.random_between(75, 115);
+        let experience = m.get(v, 0).saturating_mul(hundredths) / 100;
+        m.teach(or(m, v, 1, 0), experience);
+        true
+    }),
+    ("get_level_boundary", |m, v| {
+        let boundary = m.rules.boundary(m.get(v, 1));
+        m.put(v, 0, boundary);
+        true
+    }),
+    ("troop_get_attribute_points", |m, v| store(m, v, troop(m, v, 1).map(|t| t.points[0]))),
+    ("troop_get_skill_points", |m, v| store(m, v, troop(m, v, 1).map(|t| t.points[1]))),
+    ("troop_get_proficiency_points", |m, v| store(m, v, troop(m, v, 1).map(|t| t.points[2]))),
+    ("troop_set_attribute_points", |m, v| set_points(m, v, 0)),
+    ("troop_set_skill_points", |m, v| set_points(m, v, 1)),
+    ("troop_set_proficiency_points", |m, v| set_points(m, v, 2)),
+    ("troop_add_proficiency_points", |m, v| {
+        let more = m.get(v, 1);
+        change(m, v, |troop| troop.points[2] = troop.points[2].saturating_add(more).max(0))
+    }),
+    ("troop_set_attribute", |m, v| {
+        let (which, value) = (m.get(v, 1), m.get(v, 2).max(0));
+        change(m, v, |troop| set(&mut troop.attributes, which, value))
+    }),
+    ("troop_set_skill", |m, v| {
+        let (which, value) = (m.get(v, 1), m.get(v, 2).clamp(0, HIGHEST_SKILL));
+        change(m, v, |troop| set(&mut troop.skills, which, value))
+    }),
+    ("troop_set_proficiency", |m, v| {
+        let (which, value) = (m.get(v, 1), m.get(v, 2).clamp(0, 1000));
+        change(m, v, |troop| set(&mut troop.proficiencies, which, value))
+    }),
+    ("troop_has_flag", |m, v| {
+        let flag = m.get(v, 1);
+        troop(m, v, 0).is_some_and(|troop| troop.flags & flag == flag)
+    }),
+    ("troop_set_type", |m, v| {
+        let kind = m.get(v, 1) & TYPE;
+        change(m, v, |troop| troop.flags = (troop.flags & !TYPE) | kind)
+    }),
+    ("troop_set_auto_equip", |m, v| {
+        let does = m.get(v, 1) != 0;
+        change(m, v, |troop| troop.equips_itself = does)
+    }),
+    // The dearest things come first.
+    ("troop_sort_inventory", |m, v| {
+        let data = m.data.clone();
+        let value = |thing: &Thing| {
+            let item = usize::try_from(thing.item).ok().and_then(|item| data.items.get(item));
+            std::cmp::Reverse(item.map_or(0, |item| item.value))
+        };
+        change(m, v, |troop| {
+            let baggage = troop.things.get_mut(AT_HAND..).unwrap_or_default();
+            baggage.sort_by_key(|thing| (thing.is_none(), thing.as_ref().map(value)));
+        })
+    }),
+    ("troop_remove_item", |m, v| {
+        let item = m.get(v, 1);
+        change(m, v, |troop| {
+            let is_it = |place: &&mut Option<Thing>| place.is_some_and(|thing| thing.item == item);
+            troop.things.iter_mut().find(is_it).into_iter().for_each(|place| *place = None);
+        })
+    }),
+    ("troop_inventory_slot_get_item_amount", |m, v| {
+        let left = |thing: Thing| if thing.amount > 0 { thing.amount } else { m.whole(thing) };
+        let amount = place(m, v).map_or(0, left);
+        m.put(v, 0, amount);
+        true
+    }),
+    ("troop_inventory_slot_get_item_max_amount", |m, v| {
+        let most = place(m, v).map_or(0, |thing| m.whole(thing));
+        m.put(v, 0, most);
+        true
+    }),
+    ("troop_loot_troop", |m, v| {
+        m.loot(m.get(v, 0), m.get(v, 1), m.get(v, 2));
+        true
+    }),
+    ("store_free_inventory_capacity", |m, v| {
+        let free = troop_or_player(m, v, 1).map(|troop| {
+            let full = troop.things.iter().skip(AT_HAND).flatten().count();
+            (troop.places(&m.rules) - AT_HAND - full) as i64
+        });
+        store(m, v, free)
+    }),
+    // How much a soldier is worth in a fight. The player has no number.
+    ("store_troop_value", |m, v| {
+        let number = m.get(v, 1);
+        let value = |level: i64| (level * level + 10 * level + 64 + 2) / 5;
+        store(m, v, troop(m, v, 1).filter(|_| number != 0).map(|troop| value(troop.level)))
     }),
     ("troop_set_note_available", |m, v| {
         let known = m.get(v, 1) != 0;
@@ -298,13 +422,23 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("troop_add_merchandise", |m, v| {
         let number = m.get(v, 0);
         let bought = m.answers.as_mut().map(|answers| answers.baggage(number));
-        if let (Some(bought), Some(troop)) = (bought, troop_mut(m, v, 0)) {
+        let Some(bought) = bought else {
+            let wanted = Wanted { kind: m.get(v, 1), faction: None, count: m.get(v, 2) };
+            m.stock(number, wanted);
+            return true;
+        };
+        if let Some(troop) = troop_mut(m, v, 0) {
             troop.things.fill(None);
             for (place, thing) in bought {
                 troop.things.resize(troop.things.len().max(place + 1), None);
                 troop.things[place] = Some(thing);
             }
         }
+        true
+    }),
+    ("troop_add_merchandise_with_faction", |m, v| {
+        let (faction, kind, count) = (Some(m.get(v, 1)), m.get(v, 2), m.get(v, 3));
+        m.stock(m.get(v, 0), Wanted { kind, faction, count });
         true
     }),
     ("troop_get_xp", |m, v| store(m, v, troop(m, v, 1).map(|troop| troop.experience))),
@@ -466,6 +600,38 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("str_store_troop_name", |m, v| name(m, v, |troop| &troop.name)),
     ("str_store_troop_name_plural", |m, v| name(m, v, |troop| &troop.plural)),
     ("str_store_troop_name_link", |m, v| name(m, v, |troop| &troop.name)),
+    ("str_store_troop_name_by_count", |m, v| {
+        let count = m.get(v, 2);
+        let name = troop(m, v, 1).map(|troop| counted(count, &troop.name, &troop.plural));
+        m.put_text(v, 0, name.unwrap_or_default());
+        true
+    }),
+    ("str_store_agent_name", |m, v| {
+        let troop = m.troop_of(m.get(v, 1)).and_then(|troop| m.state.campaign.troop(troop));
+        let name = troop.map(|troop| troop.name.clone()).unwrap_or_default();
+        m.put_text(v, 0, name);
+        true
+    }),
+    ("class_set_name", |m, v| {
+        let (class, name) = (m.get(v, 0), m.short_text(v, 1));
+        if (0..CLASSES).contains(&class) {
+            m.state.campaign.class_names.insert(class, name);
+        }
+        true
+    }),
+    ("str_store_class_name", |m, v| {
+        let class = m.get(v, 1);
+        let own = m.state.campaign.class_names.get(&class).cloned();
+        let usual = || match class {
+            0 => "Infantry".to_owned(),
+            1 => "Archers".to_owned(),
+            2 => "Cavalry".to_owned(),
+            // The player gives the others a name, and until then they have a number.
+            _ => format!("Group {}", class + 1),
+        };
+        m.put_text(v, 0, own.unwrap_or_else(usual));
+        true
+    }),
 ];
 
 fn name(m: &mut Machine, v: Given, which: fn(&Troop) -> &String) -> bool {

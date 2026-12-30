@@ -21,11 +21,15 @@ mod agents;
 mod answers;
 mod battle;
 mod campaign;
+mod chance;
 mod containers;
 mod expression;
+mod faces;
 mod files;
 mod floats;
 mod hooks;
+mod items;
+mod levels;
 mod machine;
 mod map;
 mod md5;
@@ -60,13 +64,15 @@ pub use campaign::{
     AT_HAND, About, Campaign, Data, Faction, Item, Names, Next, Party, Quest, Skill, Stack,
     Template, Thing, Troop,
 };
+pub use faces::Face;
 pub use hooks::{Enter, HookId, Operate, OperationHook, ScriptHook, TriggerHook};
+pub use items::ItemPart;
 pub use machine::{Called, Event, Handed, Machine, Missing, Mistake, Stopped, Texts};
 pub use map::{Ground, Map};
 pub use menus::{Choice, Menu, Tableau};
 pub use operation::{Operation, Parameter, named, operation, operations};
 pub use outside::{Keys, Options};
-pub use parameters::{PARAMETERS, Rules};
+pub use parameters::{LEVELS, PARAMETERS, Rules};
 pub use program::{Part, Program};
 pub use shown::{Making, Met, Shown};
 pub use state::{Kind, Position, Slots, State};
@@ -74,11 +80,13 @@ pub use talks::{Answer, Speaker, Talk};
 pub use triggers::{Happened, Place};
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 19] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 21] = [
     agents::OPERATIONS,
     agents::FACTORS.as_flattened(),
     containers::OPERATIONS,
+    faces::OPERATIONS,
     floats::OPERATIONS,
+    items::OPERATIONS,
     menus::OPERATIONS,
     numbers::OPERATIONS,
     outside::OPERATIONS,

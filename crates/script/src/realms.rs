@@ -1,7 +1,7 @@
 //! Operations with factions, quests and notes, and with where the player goes next.
 
 use crate::{
-    campaign::{About, Faction, Note, Quest, Visitor},
+    campaign::{About, Data, Faction, Note, Quest, Visitor},
     machine::{Does, Event, Given, Machine},
 };
 use openwarband_mission::MOST_AGENTS;
@@ -92,6 +92,46 @@ fn picture(m: &mut Machine, v: Given, about: About) -> bool {
     true
 }
 
+/// Numbers that may be kept for achievements.
+const MOST_STATS: usize = 1 << 12;
+
+fn between(m: &mut Machine, v: Given) -> bool {
+    let (low, high) = (m.get(v, 1), m.get(v, 2));
+    let drawn = m.state.random_between(low, high);
+    m.put(v, 0, drawn);
+    true
+}
+
+/// Any item of these kinds, or -1.
+fn any_item(m: &mut Machine, v: Given, kinds: &[i64]) -> bool {
+    let items = m.data().items.iter().zip(0i64..);
+    let fitting: Vec<_> =
+        items.filter(|(item, _)| kinds.contains(&item.kind())).map(|(_, number)| number).collect();
+    let drawn = m.state.random_between(0, fitting.len() as i64);
+    m.put(v, 0, fitting.get(drawn as usize).copied().unwrap_or(-1));
+    true
+}
+
+fn nothing(m: &mut Machine, v: Given) -> bool {
+    m.put(v, 0, 0);
+    true
+}
+
+fn text_of(m: &mut Machine, v: Given, of: fn(&Data, usize) -> Option<&String>) -> bool {
+    let at = usize::try_from(m.get(v, 1)).unwrap_or(usize::MAX);
+    let name = of(m.data(), at).cloned().unwrap_or_default();
+    m.put_text(v, 0, name);
+    true
+}
+
+fn quest_name(m: &mut Machine, v: Given) -> bool {
+    text_of(m, v, |data, at| data.quests.get(at).map(|[title, _]| title))
+}
+
+fn page_name(m: &mut Machine, v: Given) -> bool {
+    text_of(m, v, |data, at| data.pages.get(at))
+}
+
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("check_quest_active", |m, v| quest(m, v, |quest| quest.active)),
     ("check_quest_succeeded", |m, v| quest(m, v, |quest| quest.succeeded)),
@@ -105,6 +145,49 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         faction.into_iter().for_each(|faction| faction.known = known);
         true
     }),
+    ("get_achievement_stat", |m, v| {
+        let stat = m.state.campaign.achievements.get(&(m.get(v, 1), m.get(v, 2))).copied();
+        m.put(v, 0, stat.unwrap_or(0));
+        true
+    }),
+    ("set_achievement_stat", |m, v| {
+        let (stat, value) = ((m.get(v, 0), m.get(v, 1)), m.get(v, 2));
+        let stats = &mut m.state.campaign.achievements;
+        if stats.len() < MOST_STATS || stats.contains_key(&stat) {
+            stats.insert(stat, value);
+        }
+        true
+    }),
+    // Nobody can see how far a quest is, and who gives it is said when it begins.
+    ("set_quest_progression", |_, _| true),
+    ("setup_quest_giver", |_, _| true),
+    ("store_partner_quest", |m, v| {
+        let campaign = &m.state.campaign;
+        let giver = campaign.shown.talk.as_ref().map(|talk| talk.with.troop);
+        let quest = giver.and_then(|giver| {
+            campaign.quests.iter().position(|quest| quest.active && quest.giver == giver)
+        });
+        m.put(v, 0, quest.map_or(-1, |quest| quest as i64));
+        true
+    }),
+    ("store_random_quest_in_range", between),
+    ("store_random_troop_to_raise", between),
+    ("store_random_troop_to_capture", between),
+    ("store_random_horse", |m, v| any_item(m, v, &[1])),
+    ("store_random_equipment", |m, v| any_item(m, v, &[2, 3, 4, 5, 6, 7, 8, 9, 10])),
+    ("store_random_armor", |m, v| any_item(m, v, &[12, 13, 14, 15])),
+    // Quests have kept these in slots since Warband.
+    ("store_quest_number", nothing),
+    ("store_quest_item", nothing),
+    ("store_quest_troop", nothing),
+    ("store_last_sound_channel", |m, v| {
+        m.put(v, 0, -1);
+        true
+    }),
+    ("str_store_quest_name", quest_name),
+    ("str_store_quest_name_link", quest_name),
+    ("str_store_info_page_name", page_name),
+    ("str_store_info_page_name_link", page_name),
     ("quest_set_note_available", |m, v| {
         let known = m.get(v, 1) != 0;
         put_quest(m, v, |quest| quest.known = known)

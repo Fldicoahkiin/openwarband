@@ -102,6 +102,10 @@ pub(crate) struct Tables {
 impl Machine {
     /// Begins a new campaign: with the script `game_start`, and then the first menu, if the module has them.
     pub fn begin(&mut self) {
+        // Another engine that has kept a record has done this in its own way.
+        if self.answers.is_none() {
+            self.prepare_troops();
+        }
         if let Some(script) = self.program().named("game_start") {
             self.run(script, &[]);
         }

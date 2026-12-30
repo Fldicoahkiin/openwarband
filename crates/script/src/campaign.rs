@@ -1,7 +1,7 @@
 //! What a campaign consists of: troops, parties, factions and quests, and the parts of a module that never
 //! change.
 
-use crate::{map::Map, shown::Shown};
+use crate::{faces::Face, items::ItemPart, map::Map, shown::Shown};
 use openwarband_module::{Problem, Row, Settings, Table, Value, read};
 use openwarband_screens::Opened;
 use openwarband_words::say;
@@ -47,6 +47,12 @@ pub struct Troop {
     pub class: i64,
     /// Whether the player can read about them.
     pub known: bool,
+    /// For attributes, skills and proficiencies, still to be given out.
+    pub points: [i64; 3],
+    /// Two of them: ordinary soldiers have something in between.
+    pub faces: [Face; 2],
+    /// It puts on whatever it gets.
+    pub equips_itself: bool,
 }
 
 const HERO: i64 = 0x10;
@@ -63,6 +69,8 @@ pub struct Stack {
     pub troop: i64,
     pub count: i64,
     pub wounded: i64,
+    /// What all of them together have beyond their level.
+    pub experience: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,6 +102,8 @@ pub struct Party {
     /// to a town is not in it yet.
     pub inside: Option<i64>,
     pub banner: i64,
+    /// What can be taken from it when it is beaten.
+    pub gold: i64,
     pub remark: String,
     pub marshal: bool,
     pub known: bool,
@@ -124,6 +134,7 @@ impl Default for Party {
             attached_to: None,
             inside: None,
             banner: 0,
+            gold: 0,
             remark: String::new(),
             marshal: false,
             known: false,
@@ -378,6 +389,20 @@ pub struct Campaign {
     pub notes: Notes,
     /// How likely merchants have an item, in hundredths.
     pub offered: Vec<i64>,
+    /// The best price of anything that merchants get, or 0, and how good their things are: 100 is as usual.
+    pub dearest_goods: i64,
+    pub goods_quality: i64,
+    /// Hundredths of the usual price. The first number is 0 for an item, and 1 for a kind of items.
+    #[serde(with = "pairs")]
+    pub price_rates: BTreeMap<(i64, i64), i64>,
+    /// What scripts have changed about items.
+    #[serde(with = "pairs")]
+    pub changed_items: BTreeMap<(i64, ItemPart), i64>,
+    /// Numbers that are kept for achievements.
+    #[serde(with = "pairs")]
+    pub achievements: BTreeMap<(i64, i64), i64>,
+    /// What the divisions of the player's army are called, if they have other names than usual.
+    pub class_names: BTreeMap<i64, String>,
     /// Hours since the campaign has begun.
     pub hours: f64,
     /// How far from another party a new one may be.
@@ -415,6 +440,19 @@ pub struct Item {
     /// The damage, and above it how it hurts.
     pub thrust: i64,
     pub swing: i64,
+    /// By `itcf_` in `header_items.py`.
+    pub capabilities: i64,
+    pub weight: f64,
+    pub head_armor: i64,
+    pub body_armor: i64,
+    pub leg_armor: i64,
+    pub hit_points: i64,
+    pub speed: i64,
+    pub missile_speed: i64,
+    pub length: i64,
+    pub ammo: i64,
+    /// Who has it. Nobody means everybody.
+    pub factions: Vec<i64>,
 }
 
 impl Item {
@@ -439,8 +477,8 @@ pub struct Template {
     pub name: String,
     pub flags: i64,
     pub faction: i64,
-    /// Troop, least and most of it.
-    pub members: Vec<[i64; 3]>,
+    /// Troop, least and most of it, and flags.
+    pub members: Vec<[i64; 4]>,
 }
 
 /// What things are called in the tables, in their order.
@@ -474,7 +512,12 @@ pub struct Data {
     pub missions: Vec<crate::battle::Template>,
     /// What `module.ini` says, by its names.
     pub settings: BTreeMap<String, String>,
-    /// The same for `game_variables.txt`.
+    /// Price and frequency of each modifier of items, compared with a plain one. The game has them beside its
+    /// modules.
+    pub modifiers: Vec<[f64; 2]>,
+    /// Titles of the pages about other things.
+    pub pages: Vec<String>,
+    /// The same as in `settings` for `game_variables.txt`.
     pub game_variables: BTreeMap<String, String>,
 }
 
@@ -509,6 +552,27 @@ fn skills(row: &Row) -> Vec<i64> {
     packed.flat_map(|word| (0..8).map(move |at| word >> (at * 4) & 15)).collect()
 }
 
+/// Two faces of four numbers each.
+fn faces(row: &Row) -> [Face; 2] {
+    let keys: Vec<_> = row.rows("faces").iter().map(|row| whole(row, "key") as u64).collect();
+    let key = |at: usize| keys.get(at).copied().unwrap_or(0);
+    [0, 4].map(|first| Face([first, first + 1, first + 2, first + 3].map(key)))
+}
+
+/// Reads `Data/item_modifiers.txt` of the game that the module is in: a name, a text, the price and the
+/// frequency on each line. Without it, all modifiers are alike.
+fn modifiers(folder: &Path) -> Vec<[f64; 2]> {
+    let file = folder.join("../../Data/item_modifiers.txt");
+    let text = std::fs::read(file).unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let numbers = text.lines().filter_map(|line| {
+        let mut words = line.split_whitespace().rev().map_while(|word| word.parse::<f64>().ok());
+        let (frequency, price) = (words.next()?, words.next()?);
+        Some([price, frequency].map(|n| if n.is_finite() { n.clamp(0.0, 1e6) } else { 1.0 }))
+    });
+    numbers.take(64).collect()
+}
+
 fn troop(row: &Row) -> Troop {
     let things = row.rows("items").iter().map(|thing| {
         let item = whole(thing, "item");
@@ -530,6 +594,7 @@ fn troop(row: &Row) -> Troop {
         proficiencies: row.rows("proficiencies").iter().map(|row| whole(row, "points")).collect(),
         things,
         upgrades: [whole(row, "upgrade"), whole(row, "other_upgrade")],
+        faces: faces(row),
         ..Troop::default()
     }
 }
@@ -547,6 +612,7 @@ fn party(row: &Row, map: &Map) -> Party {
         troop: whole(member, "troop"),
         count: whole(member, "count"),
         wounded: whole(member, "wounded"),
+        experience: 0,
     };
     let members = |prisoner: bool| {
         let is_it = move |row: &&Row| (whole(row, "flags") & PRISONER != 0) == prisoner;
@@ -600,6 +666,17 @@ impl Campaign {
             modifiers: whole(row, "modifiers"),
             thrust: whole(row, "thrust"),
             swing: whole(row, "swing"),
+            capabilities: whole(row, "capabilities"),
+            weight: row.real("weight").unwrap_or(0.0),
+            head_armor: whole(row, "head_armor"),
+            body_armor: whole(row, "body_armor"),
+            leg_armor: whole(row, "leg_armor"),
+            hit_points: whole(row, "hit_points"),
+            speed: whole(row, "speed"),
+            missile_speed: whole(row, "missile_speed"),
+            length: whole(row, "length"),
+            ammo: whole(row, "ammo"),
+            factions: row.rows("factions").iter().map(|row| whole(row, "faction")).collect(),
         };
         let template = |row: &Row| Template {
             name: words(row, "name"),
@@ -607,7 +684,7 @@ impl Campaign {
             faction: whole(row, "faction"),
             members: (row.rows("members").iter())
                 .filter(|row| whole(row, "troop") >= 0)
-                .map(|row| ["troop", "least", "most"].map(|name| whole(row, name)))
+                .map(|row| ["troop", "least", "most", "flags"].map(|name| whole(row, name)))
                 .collect(),
         };
         // A module without a map has none to move on.
@@ -626,6 +703,7 @@ impl Campaign {
             quests: vec![Quest::default(); rows("quests.txt", "quests")?.len()],
             offered: vec![100; items.len()],
             spawn_size: [0, 100],
+            goods_quality: 100,
             ..Self::default()
         };
         let settings = |file: &str| -> BTreeMap<String, String> {
@@ -662,6 +740,13 @@ impl Campaign {
                 false => vec![],
             },
             settings: settings("module.ini"),
+            modifiers: modifiers(folder),
+            pages: match folder.join("info_pages.txt").is_file() {
+                true => {
+                    rows("info_pages.txt", "pages")?.iter().map(|r| words(r, "title")).collect()
+                }
+                false => vec![],
+            },
             game_variables: settings("game_variables.txt"),
             names: Names {
                 troops: names("troops.txt", "troops", "id")?,
@@ -766,7 +851,7 @@ impl Party {
         }
         match stacks.iter_mut().find(|stack| stack.troop == troop) {
             Some(stack) => stack.count = stack.count.saturating_add(count),
-            None => Self::insert(stacks, stacks.len(), Stack { troop, count, wounded: 0 }),
+            None => Self::insert(stacks, stacks.len(), Stack { troop, count, ..Stack::default() }),
         }
     }
 

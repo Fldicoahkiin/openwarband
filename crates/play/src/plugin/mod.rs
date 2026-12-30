@@ -317,6 +317,7 @@ impl Host {
         shared.images = options.images.take();
         shared.world.parameters.add(&openwarband_motion::PARAMETERS);
         shared.world.parameters.add(&openwarband_script::PARAMETERS);
+        shared.world.parameters.add(&openwarband_script::LEVELS);
         fill(&mut shared.world);
         let shared = Rc::new(RefCell::new(shared));
         let state = lua.exec_raw_lua(|raw| raw.state());
