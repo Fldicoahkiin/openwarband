@@ -511,5 +511,7 @@ fn only_an_editor_can_change_the_scene() {
         let seen = agent.call("look", json!({ "what": ["entries"] }));
         assert_eq!(seen["access"], "editor");
         assert_eq!(seen["entries"]["0"], json!([0.0, 0.0, 0.0]));
+        let picture = json!({ "from": [0, 0, 5], "toward": [0, 9, 0] });
+        assert_eq!(agent.result("picture", picture)["content"][1]["type"], "image");
     });
 }

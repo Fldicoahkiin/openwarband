@@ -646,7 +646,7 @@ impl Desk {
     ) -> Result<(Map<String, Value>, Vec<u8>), Failure> {
         let from = match (place(arguments, "from"), place(arguments, "toward")) {
             (None, None) => None,
-            _ if self.access != Access::Test => {
+            _ if !self.access.sees_all() => {
                 return Err(needs_test(say!("a picture from elsewhere", "从别处取的画面")));
             }
             (Some(from), Some(toward)) if from.distance(toward) > 1e-3 => {
