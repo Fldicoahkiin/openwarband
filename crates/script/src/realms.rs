@@ -144,10 +144,6 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.put_text(v, 0, text);
         true
     }),
-    ("set_trigger_result", |m, v| {
-        m.result = Some(m.get(v, 0));
-        true
-    }),
     ("set_result_string", |m, v| {
         m.result_text = Some(m.text(v, 0));
         true

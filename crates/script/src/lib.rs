@@ -19,6 +19,7 @@
 
 mod answers;
 mod campaign;
+mod hooks;
 mod machine;
 mod map;
 mod numbers;
@@ -33,6 +34,7 @@ mod screens;
 mod slots;
 mod state;
 mod text;
+mod triggers;
 mod troops;
 mod words;
 
@@ -41,15 +43,17 @@ pub use campaign::{
     AT_HAND, About, Campaign, Data, Faction, Item, Names, Party, Quest, Stack, Template, Thing,
     Troop,
 };
+pub use hooks::{Enter, HookId, Operate, OperationHook, ScriptHook, TriggerHook};
 pub use machine::{Event, Handed, Machine, Missing, Stopped, Texts};
 pub use map::{Ground, Map};
 pub use operation::{Operation, Parameter, named, operation, operations};
 pub use outside::{Keys, Options};
 pub use program::{Part, Program};
 pub use state::{Kind, Position, Slots, State};
+pub use triggers::Place;
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 9] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 10] = [
     numbers::OPERATIONS,
     outside::OPERATIONS,
     parties::OPERATIONS,
@@ -57,6 +61,7 @@ const OPERATIONS: [&[(&str, machine::Does)]; 9] = [
     realms::OPERATIONS,
     screens::OPERATIONS,
     slots::OPERATIONS,
+    triggers::OPERATIONS,
     troops::OPERATIONS,
     words::OPERATIONS,
 ];

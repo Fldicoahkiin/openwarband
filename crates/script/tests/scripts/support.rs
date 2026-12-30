@@ -11,6 +11,7 @@ pub struct Module {
     globals: Vec<String>,
     quick: Vec<String>,
     strings: Vec<String>,
+    files: Vec<(&'static str, String)>,
 }
 
 /// How things of a module are named here, with their number behind it, and what kind they are.
@@ -98,15 +99,36 @@ impl Module {
     /// The scripts as they stand in a file.
     pub fn table(&self) -> String {
         let mut text = format!("scriptsfile version 1\n{}\n", self.names.len());
-        for (name, block) in self.names.iter().zip(&self.blocks) {
-            text += &format!("{name} -1\n {} ", block.len());
-            for (code, values) in block.iter() {
-                text += &format!("{code} {} ", values.len());
-                values.iter().for_each(|value| text += &format!("{value} "));
-            }
-            text += "\n";
+        for name in &self.names {
+            text += &format!("{name} -1\n {}\n", self.operations(name));
         }
         text
+    }
+
+    /// The operations of a script as they stand in a file. Nothing stands for no operations.
+    pub fn operations(&self, name: &str) -> String {
+        let at = self.names.iter().position(|known| known == name);
+        let Some(block) = at.map(|at| &self.blocks[at]) else {
+            assert!(name.is_empty(), "there is no script {name}");
+            return "0 ".into();
+        };
+        let mut text = format!("{} ", block.len());
+        for (code, values) in block.iter() {
+            text += &format!("{code} {} ", values.len());
+            values.iter().for_each(|value| text += &format!("{value} "));
+        }
+        text
+    }
+
+    /// Adds another table, made from the scripts that are there already.
+    pub fn file(mut self, name: &'static str, text: impl Fn(&Self) -> String) -> Self {
+        let text = text(&self);
+        self.files.push((name, text));
+        self
+    }
+
+    pub fn files(&self) -> &[(&'static str, String)] {
+        &self.files
     }
 
     /// The quick strings that were used.

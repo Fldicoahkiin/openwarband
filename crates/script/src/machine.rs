@@ -13,6 +13,7 @@
 use crate::{
     answers::Answers,
     campaign::{Campaign, Data, open},
+    hooks::{Enter, Hooks},
     operation::{operation, operations},
     outside::{ASKED, Keys, Options},
     program::{
@@ -21,6 +22,7 @@ use crate::{
     },
     state::{Kind, State},
     text::{MOST_TEXT, fill, within},
+    triggers::{Happening, Triggers},
 };
 use openwarband_module::{Problem, Row};
 use openwarband_screens::Screens;
@@ -47,6 +49,8 @@ enum How {
     Do(Does),
     /// By whoever shows the game.
     Ask,
+    /// The engine does not have it, but a plugin wants to know about it.
+    Miss,
 }
 
 /// Values that may wait for a function of Lua.
@@ -61,8 +65,9 @@ const MOST_PAGE: usize = 1 << 14;
 /// Bytes of text that may wait in events and values together.
 const MOST_WAITING: usize = 1 << 26;
 
-/// A script that an operation has run may contain the same operation.
-const DEEPEST_CONSULTED: usize = 8;
+/// Runs within runs: a script that an operation or a plugin has run may contain the same operation. The next
+/// one fails.
+const MOST_RUNS: usize = 16;
 
 /// Carries an operation out. False if it has failed.
 pub(crate) type Does = fn(&mut Machine, Given) -> bool;
@@ -151,8 +156,11 @@ pub struct Machine {
     pub keys: Keys,
     /// What scripts show over the picture.
     pub screens: Screens,
-    /// What the engine can do, in the order of the list of all operations.
-    does: Vec<Option<How>>,
+    /// What the engine can do, in the order of the list of all operations, and whether plugins are asked before.
+    does: Vec<(Option<How>, bool)>,
+    pub(crate) hooks: Hooks,
+    pub(crate) triggers: Triggers,
+    pub(crate) happening: Happening,
     missing: BTreeMap<u32, Missing>,
     events: Vec<Event>,
     handed: Vec<Handed>,
@@ -176,8 +184,8 @@ pub struct Machine {
     /// What a script or a trigger has given back to the engine.
     pub(crate) result: Option<i64>,
     pub(crate) result_text: Option<String>,
-    /// Scripts that operations have run, within each other.
-    consulted: usize,
+    /// Scripts that operations and plugins have run, within each other.
+    runs: usize,
     /// An operation has asked for more than there may be.
     too_much: Option<Words>,
     stopped: Option<Stopped>,
@@ -185,15 +193,15 @@ pub struct Machine {
 
 impl Machine {
     pub fn new(program: Program, texts: Texts, state: State) -> Self {
-        let mut does = vec![None; operations().len()];
+        let mut does = vec![(None, false); operations().len()];
         let places: HashMap<_, _> =
             operations().iter().enumerate().map(|(at, operation)| (operation.name, at)).collect();
         for (name, how) in crate::OPERATIONS.iter().copied().flatten() {
             let place = places.get(name);
-            does[*place.unwrap_or_else(|| panic!("{name} is in no list"))] = Some(How::Do(*how));
+            does[*place.unwrap_or_else(|| panic!("{name} is in no list"))].0 = Some(How::Do(*how));
         }
         for name in ASKED {
-            does[places[name]] = Some(How::Ask);
+            does[places[name]].0 = Some(How::Ask);
         }
         Self {
             program: Arc::new(program),
@@ -205,6 +213,9 @@ impl Machine {
             options: Options::default(),
             keys: Keys::default(),
             screens: Screens::default(),
+            hooks: Hooks::default(),
+            triggers: Triggers::default(),
+            happening: Happening::default(),
             does,
             missing: BTreeMap::new(),
             events: vec![],
@@ -222,7 +233,7 @@ impl Machine {
             end: 0,
             result: None,
             result_text: None,
-            consulted: 0,
+            runs: 0,
             too_much: None,
             stopped: None,
         }
@@ -251,7 +262,14 @@ impl Machine {
             state.slots_mut(kind).room(count);
         }
         state.campaign = campaign;
-        let mut machine = Self::new(Program::new(&open(folder, "scripts.txt")?), texts, state);
+        let mut program = Program::new(&open(folder, "scripts.txt")?);
+        let triggers =
+            Triggers::read(&mut program, &mut |file| match folder.join(file).is_file() {
+                true => open(folder, file).map(Some),
+                false => Ok(None),
+            })?;
+        let mut machine = Self::new(program, texts, state);
+        machine.triggers = triggers;
         machine.data = Arc::new(data);
         Ok(machine)
     }
@@ -267,7 +285,7 @@ impl Machine {
     /// Whether the engine has an operation. Those that whoever shows the game carries out count as well.
     pub fn can(&self, code: u32) -> bool {
         let place = crate::operation::place(code);
-        crate::program::is_order(code) || place.is_some_and(|place| self.does[place].is_some())
+        crate::program::is_order(code) || place.is_some_and(|place| self.does[place].0.is_some())
     }
 
     /// What was passed over so far.
@@ -340,13 +358,8 @@ impl Machine {
     /// no such script.
     pub(crate) fn consult(&mut self, script: &str, parameters: &[i64]) -> Option<i64> {
         let part = self.program.named(script)?;
-        if self.consulted >= DEEPEST_CONSULTED {
-            return None;
-        }
-        self.consulted += 1;
         self.result = None;
         self.run(part, parameters);
-        self.consulted -= 1;
         // Old modules leave it in the first register only.
         Some(self.result.take().unwrap_or(self.state.registers[0]))
     }
@@ -481,6 +494,10 @@ impl Machine {
 
     /// Runs a script or another part. False if it has failed.
     pub fn run(&mut self, part: Part, parameters: &[i64]) -> bool {
+        if self.runs >= MOST_RUNS {
+            return false;
+        }
+        self.runs += 1;
         // An operation can have a script run while another one does.
         let outside = (std::mem::take(&mut self.frames), self.base, self.pass_over);
         if outside.0.is_empty() {
@@ -490,8 +507,14 @@ impl Machine {
         let (locals, given, loops) = (self.locals.len(), self.given.len(), self.loops.len());
         self.pass_over = false;
         self.given.extend(parameters);
-        self.enter(part, given as u32, GIVE_UP, GIVE_UP);
-        let done = self.go(self.program.parts[part.0 as usize].start);
+        let done = match self.may_enter(part, given) {
+            Some(failed) => !failed,
+            None => {
+                self.enter(part, given as u32, GIVE_UP, GIVE_UP);
+                self.go(self.program.parts[part.0 as usize].start)
+            }
+        };
+        self.runs -= 1;
         (self.frames, self.base, self.pass_over) = outside;
         self.locals.truncate(locals);
         self.given.truncate(given);
@@ -501,6 +524,24 @@ impl Machine {
             self.waiting -= self.handed.drain(..).map(|value| value.bytes()).sum::<usize>();
         }
         done
+    }
+
+    /// Asks the plugins about a script whose parameters are in place from this one on. Gives whether the call has
+    /// failed if they do not let it run.
+    fn may_enter(&mut self, part: Part, parameters: usize) -> Option<bool> {
+        if !self.hooks.has_script(part) {
+            return None;
+        }
+        let given = self.given[parameters..].to_vec();
+        match self.ask_script(part, &given) {
+            Enter::Run => None,
+            Enter::With(given) => {
+                self.given.truncate(parameters);
+                self.given.extend(given);
+                None
+            }
+            Enter::Skip { failed } => Some(failed),
+        }
     }
 
     fn enter(&mut self, part: Part, given: u32, back: u32, fail: u32) {
@@ -546,14 +587,17 @@ impl Machine {
                         at += 1;
                         continue;
                     }
-                    let Some(does) = self.does[usize::from(which)] else {
+                    let (does, watched) = self.does[usize::from(which)];
+                    let does = if watched { does.or(Some(How::Miss)) } else { does };
+                    let Some(does) = does else {
                         self.miss(operations()[usize::from(which)].code, at);
                         at += 1;
                         continue;
                     };
-                    let done = match does {
-                        How::Do(does) => does(self, given),
-                        How::Ask => self.ask(usize::from(which), given),
+                    let done = if watched {
+                        self.operate(usize::from(which), does, given, at)
+                    } else {
+                        self.carry_out(usize::from(which), does, given, at)
                     };
                     if !done && let Some(why) = self.too_much.take() {
                         return self.stop(at, why);
@@ -588,6 +632,13 @@ impl Machine {
                     for value in 1..given.count {
                         let value = self.get(given, value);
                         self.given.push(value);
+                    }
+                    if self.hooks.any_script()
+                        && let Some(failed) = self.may_enter(part, parameters)
+                    {
+                        self.given.truncate(parameters);
+                        at = if failed { fail } else { at + 1 };
+                        continue;
                     }
                     self.enter(part, parameters as u32, at + 1, fail);
                     at = program.parts[part.0 as usize].start;
@@ -671,6 +722,34 @@ impl Machine {
                 },
             }
         }
+    }
+
+    fn carry_out(&mut self, which: usize, how: How, given: Given, at: u32) -> bool {
+        match how {
+            How::Do(does) => does(self, given),
+            How::Ask => self.ask(which, given),
+            How::Miss => {
+                self.miss(operations()[which].code, at);
+                true
+            }
+        }
+    }
+
+    /// Carries an operation out as far as the plugins let it.
+    fn operate(&mut self, which: usize, how: How, given: Given, at: u32) -> bool {
+        let values: Vec<_> = (0..given.count).map(|at| self.get(given, at)).collect();
+        let answer = self.ask_operation(which, &values);
+        // Nobody misses what a plugin does instead.
+        let done = !answer.run || self.carry_out(which, how, given, at);
+        if let Some(value) = answer.value {
+            self.put(given, 0, value);
+        }
+        answer.holds.unwrap_or(done)
+    }
+
+    /// Whether plugins are asked before an operation runs.
+    pub(crate) fn watch(&mut self, place: usize, watched: bool) {
+        self.does[place].1 = watched;
     }
 
     fn miss(&mut self, code: u32, at: u32) {

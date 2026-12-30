@@ -3,8 +3,10 @@
 use crate::{
     campaign::Campaign,
     text::{Fill, REGISTERS},
+    triggers::Place,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// A place and a direction. Numbers are as wide as in the original.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -126,6 +128,8 @@ pub struct State {
     pub player_is_female: bool,
     /// Whether messages are shown at present.
     pub show_messages: bool,
+    /// Triggers that run only once and have done so.
+    pub spent: BTreeSet<(Place, u32)>,
     pub campaign: Campaign,
 }
 
@@ -142,6 +146,7 @@ impl Default for State {
             player_name: String::new(),
             player_is_female: false,
             show_messages: true,
+            spent: BTreeSet::new(),
             campaign: Campaign::default(),
         }
     }

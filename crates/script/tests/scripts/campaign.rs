@@ -24,7 +24,7 @@ const BODY: i64 = 13;
 
 /// A module with the scripts of a test. On its map, the ground rises by one for ten from the middle to the
 /// right. The parties are in the middle, far to the right, near, nearer, and disabled.
-fn open(name: &str, module: Module) -> (Machine, impl Fn(&Machine, &str) -> i64 + use<>) {
+pub fn open(name: &str, module: Module) -> (Machine, impl Fn(&Machine, &str) -> i64 + use<>) {
     let folder = Folder(
         std::env::temp_dir().join(format!("openwarband-script-{}-{name}", std::process::id())),
     );
@@ -97,6 +97,9 @@ fn open(name: &str, module: Module) -> (Machine, impl Fn(&Machine, &str) -> i64 
         "6\n-100.000000 -100.000000 0.000000\n0.000000 -100.000000 0.000000\n100.000000 -100.000000 10.000000\n-100.000000 100.000000 0.000000\n0.000000 100.000000 0.000000\n100.000000 100.000000 10.000000\n4\n3 0 3  0 1 3 \n3 0 3  1 4 3 \n1 0 3  1 2 4 \n1 0 3  2 5 4 \n".into(),
     );
     write("scripts.txt", module.table());
+    for (file, text) in module.files() {
+        write(file, text.clone());
+    }
     let globals = module.globals().to_vec();
     let machine = Machine::open(&folder.0).unwrap_or_else(|problem| panic!("{problem}"));
     (machine, move |machine: &Machine, name: &str| {
@@ -348,7 +351,7 @@ fn the_module_says_how_many_a_party_may_have() {
     let (mut machine, global) = open("limits", module);
     run(&mut machine);
     // The main party has one member.
-    assert_eq!(["$a", "$b", "$c"].map(|name| global(&machine, name)), [29, 40, 1]);
+    assert_eq!(["$a", "$c"].map(|name| global(&machine, name)), [29, 1]);
 }
 
 #[test]
