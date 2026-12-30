@@ -2,12 +2,57 @@
 
 [README](../README.md) · [Roadmap](roadmap.md#operations) · **Modules** · [Editing scenes](editing.md) · [Provenance](provenance.md) · [中文](zh-CN/modules.md)
 
-A module for Mount & Blade: Warband is a folder. Some forty text files in it hold its troops, items, menus and scripts, as the module system compiles them. This page says how the engine reads those files, and how it runs what is in them.
+A module for Mount & Blade: Warband is a folder. Some forty text files in it hold its troops, items, menus and scripts, as the module system compiles them. This page says how to run a module, which rules its scripts follow, and how a program of your own reads and runs one.
 
+- [Run a module](#run)
+- [How scripts run](#scripts)
+- [Limits](#limits)
 - [The tables](#tables)
 - [How a table is described](#layouts)
-- [Running the scripts](#scripts)
-- [Why it is made this way](#decisions)
+- [In a program of your own](#rust)
+
+<a id="run"></a>
+## Run a module
+
+```sh
+openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule --campaign
+```
+
+The engine reads the folder in `Modules`, runs `game_start` in the first step, and then the triggers and presentations of the module. [How far your module gets](compatibility.md) depends on the operations it uses: one that the engine does not have yet is skipped, and the script goes on with the next.
+
+- What `display_message` says goes into the log.
+- A mistake in a script goes there too, with the script and the number of the operation in it: `game_start, operation 12 (str_store_string): there is no register s300 for texts`.
+- [Plugins in Lua](script.md#module) call operations and scripts with `game.name(…)`, and read and write registers and global variables.
+- An AI does the same with [`module`](ai-tools.md#module). It can also let hours pass on the map and see what the module does.
+- `player_wounded_treshold` and `hero_wounded_treshold` of `module.ini` count, like all [parameters](parameters.md) that come from that file.
+- [ ] Menus, dialogs, the map and battles.
+
+<a id="scripts"></a>
+## How scripts run
+
+Scripts follow WSE2 1.1.5.9. Some of its rules are easy to miss:
+
+- When a condition with `this_or_next` holds, the next operation is skipped even if it is no condition. If that one begins a loop, the first operation in the loop is skipped. At the end of a script, this goes on in the script that called it.
+- `neg` in front of `call_script` does nothing. In front of an operation that cannot fail, it makes the operation fail.
+- A loop looks up its end again in every round. Changing its variable does not change how many rounds there are.
+- `break_loop` and `continue_loop` mean the innermost loop, however many `try_begin` are in between.
+- Dividing by 0 gives 40000000.
+- `start_presentation` opens the presentation once the script that asked for it is through.
+
+A trigger looks at its condition when its check interval is over. If the condition holds, the consequence follows after the delay, and the trigger rests for the re-arm interval. On the map these are hours, in battles and presentations seconds.
+
+<a id="limits"></a>
+## Limits
+
+| | |
+|---|---|
+| Operations of one script with all that it calls | 2,000 million, then the script is stopped |
+| Scripts within each other | 256 deep, with 1,048,576 local variables in all |
+| A text | 1 MiB, with `{…}` in `{…}` 32 deep |
+| A name | 1 KiB |
+| Parties on the map | 16,384, with 512 stacks each |
+| Notes about one troop, party, faction or quest | 16 |
+| Lines in the message log of the campaign | 16,384 or 8 MiB, the oldest go first |
 
 <a id="tables"></a>
 ## The tables
@@ -47,42 +92,31 @@ partytemplatesfile version 1
 
 The same text serves for reading and for writing. The signs are explained at the top of `crates/module/src/layout.rs`, and all layouts are in `crates/module/src/tables.rs`. Names follow the public module system.
 
-<a id="scripts"></a>
-## Running the scripts
+<a id="rust"></a>
+## In a program of your own
 
-`openwarband-script` makes scripts ready to run, and runs them. It follows WSE2 1.1.5.9: what was measured there is a test in `crates/script/tests/scripts/rules.rs`. Some of it is surprising:
+`openwarband-script` runs a module without a window:
 
-- When a condition with `this_or_next` holds, the next operation is passed over even if it is no condition. If that one begins a loop, the first operation in the loop is meant. This goes on behind the end of a script.
-- `neg` in front of `call_script` does nothing. In front of an operation that cannot fail, it makes the operation fail.
-- A loop looks up its end again in every round. Changing its variable does not change how many rounds there are.
-- Dividing by 0 gives 40000000.
+```rust
+use openwarband_script::{Handed, Machine, Place};
 
-So far there are operations for numbers, texts, places, slots, troops, parties, factions, quests and notes. With them `game_start` of Native runs, which begins a new game: 131 million operations in one second. Everything a module can see afterwards is as in WSE2: global variables, slots, troops and their things, parties and their members, relations. This was compared at 22 points on the way, with no operation passed over. [How far modules run](compatibility.md) says the same of other modules.
+let mut machine = Machine::open("Modules/MyModule".as_ref())?;
+machine.begin();                                 // game_start
+machine.travel(24.0);                            // a day on the map, with its triggers
+let gold = machine.call("store_troop_gold", &[Handed::Number(0), Handed::Number(0)])?.values[0];
+machine.event(Place::Mission(3), -28, &[0, 1, 25]);
+std::fs::write("game.sav", machine.save())?;
+```
 
-What the engine itself decides at random, such as how many bandits a new band has, was taken from the record of WSE2. The random numbers of the scripts came from the module copy that made the record. To repeat this with your own copy of Native, follow `crates/module/examples/measured.rs` and `crates/script/tests/start/`.
+| | |
+|---|---|
+| `call` | Carries out one operation, or a script with `call_script`. If it makes no sense, the error says why |
+| `event`, `happen`, `pass` | Tell the triggers of a place that something has happened, or that time goes by. What a trigger sets with `set_trigger_result` comes back |
+| `hook_operation`, `hook_script` | Ask a function before an operation or a script. It can change the values, do something else instead, or make it fail. If several hook the same one, they are asked in the order in which they came, and the first that says no decides |
+| `add_trigger` | Adds a trigger |
+| `take_events` | What is meant for the player, such as a line of text or a sound, with its values and finished texts |
+| `options`, `keys` | What the player has chosen and pressed |
+| `save`, `load` | A saved game, with the random numbers. It still loads when the module has got more troops, items and so on behind the others. If their order has changed, it is refused, and the error names the first that differs |
+| `mistakes`, `missing` | Mistakes in scripts, and operations that were skipped, each with its place |
 
-- [ ] **What the engine does before the first script**: heroes get points for their level, and everybody puts on what they have. The comparison takes this from the record as well.
-- [ ] **What the engine decides at random**, without a record: members of new parties, places near others, what merchants offer, who rises when a party gets experience.
-- [ ] **The other operations**: menus, dialogs, presentations, battles.
-- **What only the player sees or hears**, such as a sound, a line of text or another screen, comes out of `Machine::take_events` with the values and the finished texts of that moment. `Machine::options` and `Machine::keys` hold what the player has chosen and pressed.
-- **Saving.** `Machine::save` gives the state of a game for a file, and `Machine::load` goes on from it, with the same random numbers. After `game_start` of Native that is 1.6 MB. The file names the version of its format, and the troops, items and so on by which the numbers in it were given. If the module has got more of them behind the others, the game goes on. If the order has changed, the file is refused, and the first name that differs is told.
-- **Triggers.** `Machine::event` says that something has happened: what it belongs to, such as a presentation or a battle, what kind it is by the numbers of `header_triggers.py`, and its values. The triggers for it run in the order of their table, and what one of them sets as the result comes back.
-- [ ] **Triggers by time**: those that are looked at every so many hours or seconds.
-- **Plugins can take part.** `Machine::hook_operation` and `Machine::hook_script` ask a function before an operation or a script runs. It can change the values, do something else instead, or make it fail. `Machine::add_trigger` adds a trigger. If several hook the same thing, they are asked in the order in which they came, and the first one that says no decides. What nobody hooks takes no longer for it.
-- [ ] **The same from Lua**, under the names of WSE2: `game.hookOperation`, `game.hookScript`, `game.addTrigger`.
-- **An operation that is missing** is passed over as if it were not there. The engine keeps which one it was, where it was asked for first, and how often.
-- **A script that does not end** is stopped. So is one that says more than there is room for before somebody takes it. The engine keeps the script, the operation in it and the reason.
-- **A text** has at most 1 MiB, and `{...}` within `{...}` is filled in up to 32 levels deep. What is beyond is cut off, or stays as it is written.
-- [ ] **Everything is plain data**, so a game can be saved at any time, and goes on in the same way.
-- [ ] **Plugins can hook** any operation and any script while the game runs.
-
-`cargo run -p openwarband-module --example measured -- Native changed` makes a copy of a module that writes down its own state while a new game starts. Two engines that run it can be compared line by line, because all random numbers come from a script in the copy.
-
-<a id="decisions"></a>
-## Why it is made this way
-
-| Question | Taken | Not taken |
-|---|---|---|
-| What a table is in memory | Rows with named fields, by a layout | A type in Rust for every table: forty readers and forty writers, which drift apart |
-| How files stay the same | Rows that were not changed are copied from the file | Writing everything anew: spaces of other tools would change |
-| What proves that a file is understood | Writing it from the values alone, and comparing | Comparing the written file: it would also be the same if nothing were understood |
+- [ ] Hooks and triggers from Lua, under the names of WSE2: `game.hookOperation`, `game.hookScript`, `game.addTrigger`.

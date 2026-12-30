@@ -119,6 +119,7 @@ fn run(rate: f64) {
         only: vec![],
         language: Default::default(),
         settings: None,
+        campaign: None,
         visit: None,
         keep: None,
         by_hand: false,
@@ -351,6 +352,7 @@ fn a_scene_is_changed_with_the_mouse_and_the_keyboard() {
         only: vec!["blockman".into()],
         language: Default::default(),
         settings: Some(folder.join("settings.json")),
+        campaign: None,
         visit: Some(Visit {
             game: named("OPENWARBAND_GAME"),
             module: "Native".into(),

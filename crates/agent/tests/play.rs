@@ -3,12 +3,18 @@
 use glam::{DVec3, Vec3};
 use openwarband_agent::{Access, Agent, Engine, Next, Opening, Thing};
 use openwarband_mcp::{client, key::Key};
-use openwarband_play::{Host, Language, Options, Play, STACK, Settings, Ticks, View, World};
+use openwarband_play::{
+    Host, Language, Module, Options, Play, STACK, Settings, Ticks, View, World,
+};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+
+#[path = "../../script/tests/scripts/support.rs"]
+#[allow(dead_code)]
+mod small;
 
 /// A box from corner to corner.
 fn block(low: [f32; 3], high: [f32; 3]) -> Vec<Vec3> {
@@ -62,7 +68,12 @@ impl Bare {
     fn start(plugins: &[PathBuf], values: Option<Settings>) -> Play {
         let only = ["blockman", "other"].map(str::to_owned).to_vec();
         let options = Options { folders: plugins.to_vec(), only, values, ..Options::default() };
-        let mut play = Play::new(Host::with_world(options, yard).unwrap());
+        let module = Module::open(&plugins[1].with_file_name("Small")).unwrap();
+        let fill = |world: &mut World| {
+            yard(world);
+            world.enter(module);
+        };
+        let mut play = Play::new(Host::with_world(options, fill).unwrap());
         play.record();
         play
     }
@@ -182,6 +193,15 @@ fn played_slowly(
             std::fs::write(own.join("other/dust.lua"), DUST).unwrap();
         }
         let plugins = vec![examples, own];
+        // Every new hour, the module greets.
+        small::Module::default()
+            .script("game_start", "assign $begun 1")
+            .script("greet", "store_current_hours reg0\ndisplay_message \"hour {reg0}\"\nstr_store_string 300 \"lost\"")
+            .file("triggers.txt", |module| {
+                let (never, greet) = (module.operations(""), module.operations("greet"));
+                format!("triggersfile version 1\n1\n1.000000 0.000000 0.000000  {never} {greet} \n")
+            })
+            .write(&folder.join("Small"));
         let mut engine = Bare { play: Bare::start(&plugins, None), plugins };
         let opening = Opening {
             access,
@@ -563,6 +583,43 @@ fn functions_of_plugins_can_be_called_for_tests_only() {
         assert!(agent.result("call", json!({})).is_null());
         let picture = json!({ "from": [0, 0, 5], "toward": [0, 9, 0] });
         assert_eq!(agent.fails("picture", picture)["failed"], "not_allowed");
+    });
+}
+
+#[test]
+fn it_runs_operations_of_the_module_and_lets_time_pass_on_its_map() {
+    played("module", Access::Test, None, |agent| {
+        let sum = agent.call("module", json!({ "call": "store_add", "values": [0, 2, 3] }));
+        assert_eq!((&sum["module"], &sum["stored"]), (&json!("Small"), &json!([5])));
+        let text =
+            json!({ "call": "str_store_string", "values": [4, "five"], "show": ["s4", "$begun"] });
+        assert_eq!(agent.call("module", text)["shown"], json!({ "s4": "five", "$begun": 1 }));
+        // Each hour the module says something, and has a mistake in the same place.
+        let later = agent.call("module", json!({ "hours": 2.5 }));
+        assert_eq!(later["said"], json!(["hour 1", "hour 2"]));
+        assert_eq!(
+            later["mistakes"],
+            json!([
+                "triggers.txt, trigger 0, operation 2 (str_store_string): there is no register s300 for texts"
+            ])
+        );
+        let script = json!({ "call": "script_greet" });
+        assert_eq!(agent.call("module", script)["holds"], true);
+
+        let found = agent.call("module", json!({ "find": "troop_get_slot" }));
+        assert_eq!(found["operations"]["troop_get_slot"], "=destination, troop_id, slot_no");
+        assert_eq!(
+            agent.call("module", json!({ "find": "greet" }))["scripts"],
+            json!(["script_greet"])
+        );
+
+        let why = |arguments: Value| agent.fails("module", arguments)["why"].take().to_string();
+        assert!(why(json!({ "call": "store_ad" })).contains("Did you mean `store_add`?"));
+        assert!(
+            why(json!({ "call": "store_add", "values": [0, 1.5, 2] }))
+                .contains("whole numbers, not 1.5")
+        );
+        assert!(why(json!({ "show": ["$begin"] })).contains("Did you mean `begun`?"));
     });
 }
 

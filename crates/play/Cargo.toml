@@ -20,8 +20,12 @@ openwarband-effects = { path = "../effects" }
 openwarband-luajit.workspace = true
 openwarband-motion = { path = "../motion" }
 openwarband-surface = { path = "../surface" }
+openwarband-script = { path = "../script" }
 openwarband-table = { path = "../table" }
 openwarband-words.workspace = true
+
+[dev-dependencies]
+openwarband-module = { path = "../module" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Threading"] }

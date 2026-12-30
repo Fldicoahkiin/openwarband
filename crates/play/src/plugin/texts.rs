@@ -32,7 +32,11 @@ fn too_long(what: &str, bytes: usize, longest: usize) -> String {
 
 /// The start of a text, for messages and for the log.
 pub fn start(value: &LuaString, longest: usize) -> String {
-    let bytes = value.as_bytes();
+    start_of(&value.as_bytes(), longest)
+}
+
+/// The same for a text that does not come from Lua.
+pub fn start_of(bytes: &[u8], longest: usize) -> String {
     let mut text = String::from_utf8_lossy(&bytes[..bytes.len().min(longest)]).into_owned();
     if bytes.len() > longest {
         text.push('…');

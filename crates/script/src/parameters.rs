@@ -3,7 +3,7 @@
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
 pub static PARAMETERS: [Parameter; 8] = [
-    Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Engine, || {
+    Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Unknown, || {
         say!(
             "Health of somebody without any strength or skill. Each point of strength adds one.",
             "没有任何力量和技能时的生命值。每点力量加一。"
@@ -16,7 +16,7 @@ pub static PARAMETERS: [Parameter; 8] = [
         Origin::File("skills.txt", "skl_ironflesh"),
         || say!("What each level of ironflesh adds to it.", "铁骨每一级加多少生命值。"),
     ),
-    Parameter::whole("troop.baggage", 30.0, [0.0, 1000.0], Origin::Engine, || {
+    Parameter::whole("troop.baggage", 30.0, [0.0, 1000.0], Origin::Measured, || {
         say!("Places for baggage without any skill.", "没有技能时随身能放多少格物品。")
     }),
     Parameter::whole(

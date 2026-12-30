@@ -15,93 +15,12 @@ impl Drop for Folder {
     }
 }
 
-const HERO: i64 = 0x10;
-const DISABLED: i64 = 0x100;
-
-/// Kinds of items.
-const HEAD: i64 = 12;
-const BODY: i64 = 13;
-
-/// A module with the scripts of a test. On its map, the ground rises by one for ten from the middle to the
-/// right. The parties are in the middle, far to the right, near, nearer, and disabled.
+/// Opens a module with the scripts of a test, see [`Module::write`].
 pub fn open(name: &str, module: Module) -> (Machine, impl Fn(&Machine, &str) -> i64 + use<>) {
     let folder = Folder(
         std::env::temp_dir().join(format!("openwarband-script-{}-{name}", std::process::id())),
     );
-    fs::create_dir_all(&folder.0).unwrap();
-    let write = |file: &str, text: String| fs::write(folder.0.join(file), text).unwrap();
-    let troop = |name: &str, flags: i64, things: [i64; 4]| {
-        let things = things.iter().chain([-1; 60].iter()).map(|item| format!("{item} 0 "));
-        format!(
-            "trp_{name} {name}_Man {name}_Men 0 {flags} 0 0 1 2 0\n  {}\n  7 6 5 4 3\n 10 20 30 40 50 60 70\n1 65536 0 0 0 0 \n  0 0 0 0 0 0 0 0 \n\n",
-            things.collect::<String>()
-        )
-    };
-    write(
-        "troops.txt",
-        format!(
-            "troopsfile version 2\n4 \n{}{}{}{}",
-            troop("player", HERO, [-1; 4]),
-            troop("lady", HERO, [1, 2, 3, 4]),
-            troop("recruit", 0, [-1; 4]),
-            troop("veteran", 0, [-1; 4])
-        ),
-    );
-    let item = |name: &str, kind: i64, value: i64| {
-        format!(
-            " itm_{name} {name} {name}s 1  {name} 0  {kind} 0 {value} 0 1.000000 100 0 0 0 0 0 0 0 0 0 0 0\n 0\n0\n\n"
-        )
-    };
-    write(
-        "item_kinds1.txt",
-        format!(
-            "itemsfile version 3\n8\n{}{}{}{}{}{}{}{}",
-            item("none", 0, 0),
-            item("plain_dress", BODY, 10),
-            item("cap", HEAD, 5),
-            item("dear_dress", BODY, 500),
-            item("other_dress", BODY, 500),
-            item("grain", 11, 30),
-            item("club", 2, 3),
-            item("sword", 3, 90)
-        ),
-    );
-    let party = |number: usize, name: &str, flags: i64, x: f32, y: f32| {
-        format!(
-            " 1 {number} {number} p_{name} {name}_Party {flags} 0 0 1 0 0 0 0 0 {x:.6} {y:.6} {x:.6} {y:.6} {x:.6} {y:.6} 0.0 1 {number} 1 0 0 \n0.000000\n"
-        )
-    };
-    write(
-        "parties.txt",
-        format!(
-            "partiesfile version 1\n5 5\n{}{}{}{}{}",
-            party(0, "main", 0, 0.0, 0.0),
-            party(1, "far", 0, 50.0, 0.0),
-            party(2, "near", 0, 0.0, 7.6),
-            party(3, "nearer", 0, 0.0, -7.4),
-            party(4, "disabled", DISABLED, 5.0, 5.0)
-        ),
-    );
-    write("party_templates.txt", "partytemplatesfile version 1\n2\npt_none none 0 0 0 0 -1 -1 -1 -1 -1 -1 \npt_band Merry_Band 3 0 1 0 2 5 9 0 -1 -1 -1 -1 -1 \n".into());
-    write("skills.txt", format!("42\n{}", "skl_some Some 2 10 About_it.\n".repeat(42)));
-    write("factions.txt", "factionsfile version 1\n2\nfac_none None 0 255 \n 0.000000  0.250000 \n0 fac_town Town 0 16711680 \n 0.250000  1.000000 \n0 ".into());
-    write("quests.txt", "questsfile version 1\n1\nqst_first First 0 Go_to_{s1}. \n".into());
-    write("scenes.txt", "scenesfile version 1\n 0\n".into());
-    write("strings.txt", "stringsfile version 1\n1\nstr_welcome Welcome_to_{s1}!\n".into());
-    let quick = module.quick().iter().map(|text| format!("qstr_{0} {0}\n", text.replace(' ', "_")));
-    write("quick_strings.txt", format!("{}\n{}", quick.len(), quick.collect::<String>()));
-    write(
-        "variables.txt",
-        module.globals().iter().map(|name| format!("{}\n", &name[1..])).collect(),
-    );
-    write(
-        "map.txt",
-        "6\n-100.000000 -100.000000 0.000000\n0.000000 -100.000000 0.000000\n100.000000 -100.000000 10.000000\n-100.000000 100.000000 0.000000\n0.000000 100.000000 0.000000\n100.000000 100.000000 10.000000\n4\n3 0 3  0 1 3 \n3 0 3  1 4 3 \n1 0 3  1 2 4 \n1 0 3  2 5 4 \n".into(),
-    );
-    write("scripts.txt", module.table());
-    for (file, text) in module.files() {
-        write(file, text.clone());
-    }
+    module.write(&folder.0);
     let globals = module.globals().to_vec();
     let machine = Machine::open(&folder.0).unwrap_or_else(|problem| panic!("{problem}"));
     (machine, move |machine: &Machine, name: &str| {

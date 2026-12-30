@@ -35,6 +35,7 @@ mod save;
 mod screens;
 mod slots;
 mod state;
+mod steps;
 mod teams;
 mod text;
 mod triggers;

@@ -267,6 +267,17 @@ impl Program {
         self.scripts.get(number).copied()
     }
 
+    /// The names of all scripts, by their numbers.
+    pub fn scripts(&self) -> impl Iterator<Item = &str> {
+        self.scripts.iter().map(|part| self.name(*part))
+    }
+
+    /// The number of a script by its name, without `script_` in front of it.
+    pub fn number(&self, name: &str) -> Option<usize> {
+        let part = self.named(name)?;
+        self.scripts.iter().position(|known| *known == part)
+    }
+
     /// A script by its name, without `script_` in front of it.
     pub fn named(&self, name: &str) -> Option<Part> {
         self.names.get(name).copied()

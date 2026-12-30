@@ -3,6 +3,7 @@
 
 use crate::map::Map;
 use openwarband_module::{Problem, Row, Settings, Table, Value, read};
+use openwarband_screens::Opened;
 use openwarband_words::say;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -442,6 +443,8 @@ pub struct Data {
     pub templates: Vec<Template>,
     /// Title and text of each quest, with places to fill in.
     pub quests: Vec<[String; 2]>,
+    pub presentations: Vec<Opened>,
+    /// What `module.ini` says, by its names.
     pub settings: BTreeMap<String, String>,
 }
 
@@ -602,6 +605,16 @@ impl Campaign {
             quests: (rows("quests.txt", "quests")?.iter())
                 .map(|row| ["title", "text"].map(|field| words(row, field)))
                 .collect(),
+            presentations: match folder.join("presentations.txt").is_file() {
+                true => (rows("presentations.txt", "presentations")?.iter().zip(0..))
+                    .map(|(row, presentation)| Opened {
+                        presentation,
+                        flags: whole(row, "flags") as u32,
+                        background: whole(row, "mesh"),
+                    })
+                    .collect(),
+                false => vec![],
+            },
             settings: settings
                 .map(|(name, value)| (name.show().into_owned(), value.show().into_owned()))
                 .collect(),

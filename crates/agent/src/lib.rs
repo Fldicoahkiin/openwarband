@@ -7,6 +7,7 @@
 mod files;
 mod log;
 mod look;
+mod module;
 mod runs;
 mod steer;
 mod tools;
@@ -433,6 +434,7 @@ impl Agent {
             "events" => Err(Ok(desk.events(arguments))),
             "values" => Err(desk.change_values(engine.play(), arguments)),
             "call" => Err(call_function(engine.play(), arguments, desk.language)),
+            "module" => Err(module::ask(engine.play(), arguments, desk.language)),
             "recording" => desk.recording(engine, arguments),
             "go" => steer::Go::begin(desk, engine.play(), arguments).map_err(Err),
             "turn" => steer::Turn::begin(desk, engine.play(), arguments).map_err(Err),

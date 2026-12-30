@@ -14,7 +14,7 @@ use crate::{
 use anyhow::{Context, Result};
 use openwarband_agent::{Agent, Edited, Engine, Failure, Opening, Thing};
 use openwarband_assets::Library;
-use openwarband_play::{Host, Options, Play, Recording, Settings, ShapeId, Status, Ticks};
+use openwarband_play::{Host, Module, Options, Play, Recording, Settings, ShapeId, Status, Ticks};
 use openwarband_render::DeviceOptions;
 use openwarband_stage::{Looks, day, scene::View, solid::Solid};
 use openwarband_version::VERSION;
@@ -34,6 +34,8 @@ pub struct Setup {
     pub only: Vec<String>,
     pub language: openwarband_play::Language,
     pub settings: Option<PathBuf>,
+    /// The folder of the module whose scripts run.
+    pub campaign: Option<PathBuf>,
     /// A place of the game to put up.
     pub visit: Option<Visit>,
     /// Lets that place be changed, and says where the changes are kept.
@@ -72,6 +74,7 @@ struct Start {
     only: Vec<String>,
     language: openwarband_play::Language,
     settings: Option<PathBuf>,
+    campaign: Option<PathBuf>,
     solid: Option<Solid>,
     /// What stops people in the place. It is the first shape of every game, and so has the same number.
     ground: Cell<Option<ShapeId>>,
@@ -107,8 +110,12 @@ impl Start {
             images: Some(Box::new(move |path: &Path| pictures.load(path))),
             ..Options::default()
         };
+        let module = self.campaign.as_deref().map(Module::open).transpose()?;
         // Plugins ask for the scene from the start.
         let host = Host::with_world(options, |world| {
+            if let Some(module) = module {
+                world.enter(module);
+            }
             if let (Some(solid), Some(placed)) = (&self.solid, drawer.placed()) {
                 self.ground.set(Some(place::fill(world, placed, solid)));
             }
@@ -176,6 +183,7 @@ impl<'a> Session<'a> {
             only: setup.only,
             language: setup.language,
             settings: setup.settings,
+            campaign: setup.campaign,
             solid,
             ground: Cell::new(None),
             looks: Rc::new(drawer.looks().unwrap_or_default()),

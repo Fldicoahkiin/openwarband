@@ -322,3 +322,18 @@ fn an_event_can_have_its_consequence_later_and_brings_its_registers() {
     machine.pass(Place::Map, 1.0);
     assert_eq!(seen(&machine)[2], 2);
 }
+
+#[test]
+fn a_campaign_begins_and_hours_pass_on_its_map() {
+    let module = Module::default()
+        .script("game_start", "assign $a 100")
+        .script("hourly", "val_add $a 1\nstore_current_hours $hour")
+        .script("daily", "val_add $day 1");
+    let triggers = [([1.0, 0.0, 0.0], "", "hourly"), ([24.0, 0.0, 0.0], "", "daily")];
+    let (mut machine, global) = open("travel", timed(module, &triggers));
+    machine.begin();
+    machine.travel(12.0);
+    machine.travel(36.5);
+    let found = ["$a", "$hour", "$day"].map(|name| global(&machine, name));
+    assert_eq!(found, [148, 48, 2]);
+}

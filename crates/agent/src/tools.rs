@@ -494,6 +494,94 @@ pub const TOOLS: &[Function] = &[
         changes: false,
     },
     Function {
+        path: "module",
+        takes: &[
+            maybe(
+                "find",
+                Kind::Text,
+                "Lists operations and scripts with this in their name, and what each operation takes.",
+                "列出名称里有这段文字的操作和脚本，和每个操作的参数。",
+            ),
+            maybe(
+                "call",
+                Kind::Text,
+                "An operation such as `troop_get_slot`, or a script such as `script_game_start`.",
+                "一个操作，例如 `troop_get_slot`；或者一个脚本，例如 `script_game_start`。",
+            ),
+            maybe(
+                "values",
+                Kind::Values,
+                "What it takes, in the order of the module system. Put 0 where the operation stores a result. Numbers have to be whole.",
+                "它的参数，次序和 module system 里一样。操作存结果的位置写 0。数要是整数。",
+            ),
+            maybe(
+                "hours",
+                Kind::Size,
+                "Lets so many hours pass on the map behind that, with the triggers of the module. 72 at most.",
+                "在那以后让地图上过几个小时，触发器照常运行。最多 72。",
+            ),
+            maybe(
+                "show",
+                Kind::Texts,
+                "Registers and global variables to look at in the end, such as `reg0`, `s1` and `$g_talk_troop`.",
+                "最后要看的寄存器和全局变量，例如 `reg0`、`s1`、`$g_talk_troop`。",
+            ),
+        ],
+        gives: Gives::Fields(
+            &[
+                given("module", Kind::Text, "The folder of the module.", "模组的文件夹名。"),
+                maybe(
+                    "operations",
+                    Kind::Table,
+                    "What `find` has found, with their values. `=` marks those that are stored, `?` those that may be left out.",
+                    "`find` 找到的操作和参数。`=` 是存结果的，`?` 是可以不写的。",
+                ),
+                maybe(
+                    "scripts",
+                    Kind::Texts,
+                    "Scripts that `find` has found.",
+                    "`find` 找到的脚本。",
+                ),
+                maybe(
+                    "holds",
+                    Kind::Flag,
+                    "Whether the condition holds, or the script has not failed.",
+                    "条件是否成立，或者脚本是否没有失败。",
+                ),
+                maybe(
+                    "stored",
+                    Kind::Values,
+                    "What the operation has stored, in its order.",
+                    "操作存下的结果，按次序。",
+                ),
+                maybe(
+                    "shown",
+                    Kind::Table,
+                    "What `show` asked for, by name.",
+                    "`show` 要看的内容，按名称。",
+                ),
+                maybe(
+                    "said",
+                    Kind::Texts,
+                    "What the module has said to the player meanwhile.",
+                    "这段时间模组对玩家说的话。",
+                ),
+                maybe(
+                    "mistakes",
+                    Kind::Texts,
+                    "New mistakes in its scripts, with the script and the number of the operation in it, counted from 0.",
+                    "脚本里新出现的错误，写明哪个脚本、第几个操作，从 0 数起。",
+                ),
+            ],
+            text("", ""),
+        ),
+        text: text(
+            "Runs operations and scripts of the module that is played, and shows its registers and variables. The game has to be started with `--campaign`.",
+            "运行正在玩的模组里的操作和脚本，查看寄存器和变量。游戏要用 `--campaign` 启动。",
+        ),
+        changes: true,
+    },
+    Function {
         path: "find",
         takes: &[
             maybe(
@@ -713,7 +801,7 @@ pub const EDITING: [&str; 3] = ["find", "edit", "view"];
 /// Whether somebody with this access has a tool.
 pub fn allows(access: Access, tool: &Function) -> bool {
     match tool.path {
-        "call" => access.sees_all(),
+        "call" | "module" => access.sees_all(),
         name if EDITING.contains(&name) => access == Access::Editor,
         _ => true,
     }
@@ -722,7 +810,7 @@ pub fn allows(access: Access, tool: &Function) -> bool {
 /// Who has a tool, if not everybody.
 fn only_for(tool: &Function) -> Option<Text> {
     match tool.path {
-        "call" => Some(text("tests", "测试")),
+        "call" | "module" => Some(text("tests", "测试")),
         name if EDITING.contains(&name) => Some(text("editing", "编辑")),
         _ => None,
     }

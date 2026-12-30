@@ -56,7 +56,7 @@ enum Allowed {
 #[command(name = "openwarband-window", version = VERSION)]
 struct Arguments {
     /// A folder that holds plugins, each in a folder of its own, or the folder of one plugin.
-    #[arg(required_unless_present = "scene")]
+    #[arg(required_unless_present_any = ["scene", "campaign"])]
     plugins: Vec<PathBuf>,
     /// What draws.
     #[arg(long, default_value = "vulkan")]
@@ -79,9 +79,12 @@ struct Arguments {
     /// The folder of the game, with `CommonRes`, `Textures` and `Modules`.
     #[arg(long, env = "OPENWARBAND_GAME")]
     game: Option<PathBuf>,
-    /// The module that the scene is from.
+    /// The module that the scene and the campaign are from.
     #[arg(long, default_value = "Native")]
     module: String,
+    /// Runs the scripts of the module, and begins a new campaign.
+    #[arg(long, requires = "game")]
+    campaign: bool,
     /// Lets you change the scene in the window, with Tab. With the name of a module of yours, the scene is
     /// that of this module, and what is changed is written into it. Otherwise it is kept beside the key
     /// for agents. See `docs/editing.md`.
@@ -170,7 +173,8 @@ const CHINESE: &[(&str, &str)] = &[
         "game",
         "游戏的文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。也可以写在环境变量 OPENWARBAND_GAME 里",
     ),
-    ("module", "场景属于哪个模组"),
+    ("module", "场景和战役属于哪个模组"),
+    ("campaign", "运行模组的脚本，开始一场新战役"),
     (
         "edit",
         "可以在窗口里改场景，按 Tab 开始。写上你自己模组的名称，就用那个模组的场景，改动也写进它里面；不写名称，改动存在 AI 口令文件旁边。见 `docs/zh-CN/editing.md`",
@@ -299,6 +303,8 @@ fn main() -> Result<()> {
         only,
         language: arguments.language.map_or(language, Language::from),
         settings: arguments.settings,
+        campaign: (arguments.game.as_ref().filter(|_| arguments.campaign))
+            .map(|game| game.join("Modules").join(&arguments.module)),
         visit: arguments.scene.zip(arguments.game).map(|(scene, game)| Visit {
             game,
             module: arguments.edit.flatten().unwrap_or(arguments.module),

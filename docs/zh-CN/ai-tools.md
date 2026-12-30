@@ -18,6 +18,7 @@
 | [`values([set][, reset][, save][, load][, name][, write])`](#values) | 列出插件允许玩家改的值，也能改 | 是 |  |
 | [`recording(action[, name][, other])`](#recording) | 存下做过的事，再做一遍 | 是 |  |
 | [`call([function][, arguments])`](#call) | 调用插件能用的函数 |  | 测试 |
+| [`module([find][, call][, values][, hours][, show])`](#module) | 运行正在玩的模组里的操作和脚本，查看寄存器和变量 | 是 | 测试 |
 | [`find([of][, name][, kind][, least][, most][, near][, within][, page][, picture])`](#find) | 找场景里的物件，或者能放进场景的东西 |  | 编辑 |
 | [`edit([do][, script][, page])`](#edit) | 改场景，说明带来了哪些问题，也能撤销 | 是 | 编辑 |
 | [`view(at[, from][, above][, numbers][, before][, width])`](#view) | 从任何位置或者从正上方看场景的一处，也能对比最后一步的前后 |  | 编辑 |
@@ -219,6 +220,32 @@
 | | | |
 |---|---|---|
 | `answer` | 不一定有 | 函数返回的内容。 |
+
+<a id="module"></a>
+## `module([find][, call][, values][, hours][, show])`
+
+运行正在玩的模组里的操作和脚本，查看寄存器和变量。游戏要用 `--campaign` 启动。
+
+| | | |
+|---|---|---|
+| `find` | 文字，可以不写 | 列出名称里有这段文字的操作和脚本，和每个操作的参数。 |
+| `call` | 文字，可以不写 | 一个操作，例如 `troop_get_slot`；或者一个脚本，例如 `script_game_start`。 |
+| `values` | 一串数字和文字，可以不写 | 它的参数，次序和 module system 里一样。操作存结果的位置写 0。数要是整数。 |
+| `hours` | 大于 0 的数字，可以不写 | 在那以后让地图上过几个小时，触发器照常运行。最多 72。 |
+| `show` | 一串文字，可以不写 | 最后要看的寄存器和全局变量，例如 `reg0`、`s1`、`$g_talk_troop`。 |
+
+返回一张表。
+
+| | | |
+|---|---|---|
+| `module` | 文字 | 模组的文件夹名。 |
+| `operations` | 表，不一定有 | `find` 找到的操作和参数。`=` 是存结果的，`?` 是可以不写的。 |
+| `scripts` | 一串文字，不一定有 | `find` 找到的脚本。 |
+| `holds` | true 或 false，不一定有 | 条件是否成立，或者脚本是否没有失败。 |
+| `stored` | 一串数字和文字，不一定有 | 操作存下的结果，按次序。 |
+| `shown` | 表，不一定有 | `show` 要看的内容，按名称。 |
+| `said` | 一串文字，不一定有 | 这段时间模组对玩家说的话。 |
+| `mistakes` | 一串文字，不一定有 | 脚本里新出现的错误，写明哪个脚本、第几个操作，从 0 数起。 |
 
 <a id="find"></a>
 ## `find([of][, name][, kind][, least][, most][, near][, within][, page][, picture])`

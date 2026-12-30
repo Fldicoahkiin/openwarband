@@ -68,6 +68,14 @@ pub struct Shared {
 }
 
 impl Shared {
+    /// Adds a line to the log, unless nobody has read it for a long time.
+    pub fn log_line(&mut self, plugin: &str, text: &str) {
+        if self.log.len() < MOST_LINES {
+            let text = texts::start_of(text.as_bytes(), LONGEST_LINE);
+            self.log.push(Line { plugin: plugin.to_owned(), text });
+        }
+    }
+
     /// Reads the files of effects again that have changed. The answers are the mistakes in them, with
     /// whose they are.
     pub fn refresh_effects(&mut self) -> Vec<(Owner, openwarband_effects::Problem)> {
@@ -415,6 +423,8 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
         }};
     }
 
+    super::game::add(lua, &raw, shared)?;
+
     // Files and errors.
     function!("read", |lua, s, owner: u32, path: LuaString| {
         let Some(source) = s.sources.get_mut(&Owner(owner)) else {
@@ -434,9 +444,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     });
     function!("log", |_lua, s, owner: u32, text: LuaString| {
         let plugin = s.sources.get(&Owner(owner)).map_or_else(String::new, |s| s.id.clone());
-        if s.log.len() < MOST_LINES {
-            s.log.push(Line { plugin, text: texts::start(&text, LONGEST_LINE) });
-        }
+        s.log_line(&plugin, &text.to_string_lossy());
         Ok(())
     });
     function!("problem", |_lua, s, owner: u32, problem: Table| {

@@ -37,6 +37,7 @@ fn schema(kind: Kind) -> Option<Value> {
             json!({ "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 })
         }
         Kind::Texts => json!({ "type": "array", "items": { "type": "string" } }),
+        Kind::Values => json!({ "type": "array", "items": { "type": ["number", "string"] } }),
         Kind::OneOf(words) => json!({ "type": "string", "enum": words }),
         Kind::SomeOf(words) => {
             json!({ "type": "array", "items": { "type": "string", "enum": words } })
@@ -66,6 +67,10 @@ fn wrong(kind: Kind, value: &Value) -> Option<Words> {
             )
         }
         Kind::Texts => (all(&Value::is_string), say!("a list of texts", "一串文字")),
+        Kind::Values => (
+            all(&|value| value.is_number() || value.is_string()),
+            say!("a list of numbers and texts", "一串数字和文字"),
+        ),
         Kind::OneOf(list) => {
             let known = words(list);
             (one_of(list, value), say!("one of {known}", "这些里的一个：{known}"))

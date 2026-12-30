@@ -18,6 +18,7 @@ A plugin is a folder with Lua files. The engine calls it 60 times a second to de
 - [What Lua has](#lua)
 - [Code that runs fast](#fast)
 - [Settings, other plugins, saved games](#others)
+- [The module](#module)
 - [Mistakes](#mistakes)
 - [Run it](#run)
 - [The same result every time](#same)
@@ -467,6 +468,42 @@ settings = {
 
 `plugin.data()` is a table that goes into saved games. After loading one, `plugin.on_load` is called, and `plugin.data()` gives another table.
 
+<a id="module"></a>
+## The module
+
+With `--campaign`, the game runs the scripts of a module: `game_start` in the first step, then its triggers and presentations. Plugins reach the module through `game`, with the names that scripts in Lua have in WSE2. In each step, plugins come first and the module behind them.
+
+```lua
+plugin.on_step(function(step)
+	if step.number ~= 2 then return end
+	local gold = game.op.store_troop_gold(0)          -- a result comes back
+	game.troop_add_gold(0, 500)
+	game.reg0 = gold
+	game.s1 = "{reg0} coins"                          -- texts are filled in as in scripts
+	if game.troop_is_wounded(0) then game.display_message("You are hurt.") end
+	game.call_script(game.script.game_get_troop_wage, 5, 0)
+	print(game.reg0, game.gvar.g_talk_troop)
+end)
+```
+
+| | |
+|---|---|
+| `game.name(…)` | Carries out an operation. It takes what the operation takes in the module system, in the same order, with a 0 in the place of a result |
+| `game.op.name(…)` | The same without the place for the result. `val_add` and its like still take the value that they change. After `game.op.make_default()`, `game.name(…)` does this as well |
+| `game.reg0`, `game.s0`, `game.reg[n]`, `game.sreg[n]` | Registers |
+| `game.gvar.name` | A global variable, without the `$` |
+| `game.script.name` | The number of a script |
+
+An operation gives back whether it holds if it is one that can fail, then its result if it has one, then 0. Numbers are whole, as in scripts. An operation that the engine does not have, a name with a mistake in it or a missing value is an [error with a line](#mistakes). `on_frame` can read registers and variables, and carries out no operations.
+
+What a module says with `display_message`, and mistakes in its scripts, go into the log. A mistake names the script and the number of the operation in it, counted from 0:
+
+```text
+game_get_troop_wage, operation 12 (str_store_string): there is no register s300 for texts
+```
+
+- [ ] `game.pos0`, `game.preg`, `game.const`, `game.addTrigger`, `game.hookOperation` and `game.addScript`
+
 <a id="mistakes"></a>
 ## Mistakes
 
@@ -498,6 +535,7 @@ A pattern for `string.find` that tries very many ways, or another single call in
 ```sh
 openwarband-window plugins                    # all plugins in a folder
 openwarband-window plugins/pillar             # one of them
+openwarband-window plugins --game C:\Warband --campaign --module Native
 openwarband-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 ```
 

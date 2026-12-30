@@ -2,6 +2,7 @@
 
 pub(crate) mod files;
 mod functions;
+mod game;
 mod manifest;
 mod problem;
 mod processor;
@@ -315,6 +316,7 @@ impl Host {
         shared.sounds = options.sounds.take();
         shared.images = options.images.take();
         shared.world.parameters.add(&openwarband_motion::PARAMETERS);
+        shared.world.parameters.add(&openwarband_script::PARAMETERS);
         fill(&mut shared.world);
         let shared = Rc::new(RefCell::new(shared));
         let state = lua.exec_raw_lua(|raw| raw.state());
@@ -1032,9 +1034,23 @@ impl Host {
             step.raw_set("events", list)?;
             Ok(Value::Table(step))
         });
+        self.step_module(events);
         let mut world = self.world_mut();
         world.phase = Phase::Other;
         world.end_step();
+    }
+
+    /// Lets the scripts of the module do what they do in a step, behind all plugins. What they say to the
+    /// player goes into the log.
+    fn step_module(&mut self, events: &[Event]) {
+        // Scripts may call functions of plugins, which look at the world.
+        let Some(mut module) = self.world_mut().module.take() else { return };
+        let lines = module.step(events, Ticks::STEP.seconds() * 1000.0);
+        let mut shared = self.shared.borrow_mut();
+        for text in lines {
+            shared.log_line(&module.name, &text);
+        }
+        shared.world.module = Some(module);
     }
 
     /// Runs what comes before a picture. `time` is the moment that it shows, and `mouse` how far

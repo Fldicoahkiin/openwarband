@@ -6,7 +6,7 @@ Written by the engine from the lists in its code. Each value here can be changed
 
 | Who | How |
 |---|---|
-| A module | [ ] Its own files, for those that come from a file of the original |
+| A module | In its `module.ini`, for those that come from there |
 | A plugin | [`plugin.set_parameter("crowd.around", true)`](script-api.md#plugin-set-parameter), for as long as the plugin runs |
 | The player | In the file with the settings, under `engine`: `{ "engine": { "crowd.around": true } }` |
 | An AI | [`values`](ai-tools.md#values) with `{ "set": { "engine.crowd.around": true } }` |
@@ -30,6 +30,20 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `crowd.press` | 4 | 0, 20 | set after measurements of the original | How hard they press: metres a second for each metre that they are too close. |
 | `crowd.soft` | 0.12 | 0, 2 | set after measurements of the original | How many metres somebody gets into another one before he comes no farther. |
 | `crowd.width` | 0.47 | 0, 1 | set after measurements of the original | How wide somebody is for others, as a share of his height. Two who are closer than that press each other apart. |
+
+<a id="troop"></a>
+## `troop`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `troop.baggage` | 30 | 0, 1000 | set after measurements of the original | Places for baggage without any skill. |
+| `troop.baggage_by_skill` | 6 | 0, 100 | `skl_inventory_management` in `skills.txt` of the original | What each level of inventory management adds to it. |
+| `troop.health` | 35 | 1, 10000 | chosen for this engine | Health of somebody without any strength or skill. Each point of strength adds one. |
+| `troop.health_by_ironflesh` | 2 | 0, 1000 | `skl_ironflesh` in `skills.txt` of the original | What each level of ironflesh adds to it. |
+| `troop.proficiency` | 60 | 0, 1000 | `skl_weapon_master` in `skills.txt` of the original | How far a proficiency can rise without weapon master. |
+| `troop.proficiency_by_skill` | 40 | 0, 1000 | `skl_weapon_master` in `skills.txt` of the original | What each level of weapon master adds to it. |
+| `troop.wounded_hero` | 15 | 0, 100 | `hero_wounded_treshold` in `module.ini` of the original | Hundredths of health below which a companion or a lord counts as wounded. |
+| `troop.wounded_player` | 5 | 0, 100 | `player_wounded_treshold` in `module.ini` of the original | The same for the player. |
 
 <a id="walk"></a>
 ## `walk`

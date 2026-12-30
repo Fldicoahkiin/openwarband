@@ -101,6 +101,7 @@ fn setup(scene: &str, folder: &std::path::Path) -> Setup {
         only: vec![],
         language: Default::default(),
         settings: None,
+        campaign: None,
         visit: Some(Visit {
             game: named("OPENWARBAND_GAME"),
             module: "Native".into(),

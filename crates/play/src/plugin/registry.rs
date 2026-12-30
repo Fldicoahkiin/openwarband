@@ -44,6 +44,8 @@ pub enum Kind {
     Place,
     /// A list of texts.
     Texts,
+    /// A list of numbers and texts.
+    Values,
     /// One of these words.
     OneOf(&'static [&'static str]),
     /// A list of some of these words.
@@ -1736,7 +1738,7 @@ impl Function {
                 Kind::Material | Kind::Out | Kind::Object(_) | Kind::Who => {
                     unreachable!("{path}: {name} is of a kind that is only given")
                 }
-                Kind::Place | Kind::Texts | Kind::OneOf(_) | Kind::SomeOf(_) => {
+                Kind::Place | Kind::Texts | Kind::Values | Kind::OneOf(_) | Kind::SomeOf(_) => {
                     unreachable!("{path}: {name} is of a kind that only tools take")
                 }
                 Kind::Anything | Kind::More => {}

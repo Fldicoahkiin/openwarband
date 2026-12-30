@@ -1,0 +1,122 @@
+//! The module that a game is played with: its scripts, and what belongs to a campaign.
+
+use crate::{Error, Event, Result, World, input::Change};
+use openwarband_script::{Event as Told, Machine, Rules};
+use openwarband_table::{By, Origin};
+use std::path::Path;
+
+/// The numbers that scripts have for keys, by our names for them. They are those of `header_triggers.py`.
+#[rustfmt::skip]
+const KEYS: &[(&str, i64)] = &[
+    ("escape", 0x01), ("1", 0x02), ("2", 0x03), ("3", 0x04), ("4", 0x05), ("5", 0x06), ("6", 0x07),
+    ("7", 0x08), ("8", 0x09), ("9", 0x0a), ("0", 0x0b), ("minus", 0x0c), ("equals", 0x0d),
+    ("backspace", 0x0e), ("tab", 0x0f), ("q", 0x10), ("w", 0x11), ("e", 0x12), ("r", 0x13),
+    ("t", 0x14), ("y", 0x15), ("u", 0x16), ("i", 0x17), ("o", 0x18), ("p", 0x19),
+    ("left_bracket", 0x1a), ("right_bracket", 0x1b), ("enter", 0x1c), ("left_ctrl", 0x1d),
+    ("a", 0x1e), ("s", 0x1f), ("d", 0x20), ("f", 0x21), ("g", 0x22), ("h", 0x23), ("j", 0x24),
+    ("k", 0x25), ("l", 0x26), ("semicolon", 0x27), ("quote", 0x28), ("backquote", 0x29),
+    ("left_shift", 0x2a), ("backslash", 0x2b), ("z", 0x2c), ("x", 0x2d), ("c", 0x2e), ("v", 0x2f),
+    ("b", 0x30), ("n", 0x31), ("m", 0x32), ("comma", 0x33), ("period", 0x34), ("slash", 0x35),
+    ("right_shift", 0x36), ("num_multiply", 0x37), ("left_alt", 0x38), ("space", 0x39),
+    ("caps_lock", 0x3a), ("f1", 0x3b), ("f2", 0x3c), ("f3", 0x3d), ("f4", 0x3e), ("f5", 0x3f),
+    ("f6", 0x40), ("f7", 0x41), ("f8", 0x42), ("f9", 0x43), ("f10", 0x44), ("num_7", 0x47),
+    ("num_8", 0x48), ("num_9", 0x49), ("num_subtract", 0x4a), ("num_4", 0x4b), ("num_5", 0x4c),
+    ("num_6", 0x4d), ("num_add", 0x4e), ("num_1", 0x4f), ("num_2", 0x50), ("num_3", 0x51),
+    ("num_0", 0x52), ("num_decimal", 0x53), ("f11", 0x57), ("f12", 0x58), ("num_enter", 0x9c),
+    ("right_ctrl", 0x9d), ("num_divide", 0xb5), ("right_alt", 0xb8), ("home", 0xc7), ("up", 0xc8),
+    ("page_up", 0xc9), ("left", 0xcb), ("right", 0xcd), ("end", 0xcf), ("down", 0xd0),
+    ("page_down", 0xd1), ("insert", 0xd2), ("delete", 0xd3), ("mouse_left", 0xe0),
+    ("mouse_right", 0xe1), ("mouse_middle", 0xe2), ("mouse_4", 0xe3), ("mouse_5", 0xe4),
+    ("pad_a", 0xf0), ("pad_b", 0xf1), ("pad_x", 0xf2), ("pad_y", 0xf3), ("pad_up", 0xf4),
+    ("pad_down", 0xf5), ("pad_right", 0xf6), ("pad_left", 0xf7), ("pad_start", 0xf8),
+    ("pad_back", 0xf9), ("pad_right_shoulder", 0xfa), ("pad_left_shoulder", 0xfb),
+    ("pad_left_trigger", 0xfc), ("pad_right_trigger", 0xfd), ("pad_right_thumb", 0xfe),
+    ("pad_left_thumb", 0xff),
+];
+
+/// The module of a world.
+#[derive(Debug)]
+pub struct Module {
+    /// The name of its folder.
+    pub name: String,
+    pub machine: Box<Machine>,
+    begun: bool,
+}
+
+impl World {
+    /// Plays with a module from here on. What its `module.ini` says about the engine counts more than what
+    /// the engine begins with.
+    pub fn enter(&mut self, module: Module) {
+        self.parameters.take_back(|by| matches!(by, By::Module(_)));
+        let settings = &module.machine.data().settings;
+        let values: Vec<_> = (self.parameters.iter())
+            .filter_map(|present| match present.parameter.origin {
+                Origin::File("module.ini", key) => {
+                    let value = settings.get(key)?.trim().parse::<f64>().ok()?;
+                    Some((present.parameter.name, value))
+                }
+                _ => None,
+            })
+            .collect();
+        for (parameter, value) in values {
+            let set = self.parameters.set(By::Module(module.name.clone()), parameter, value);
+            debug_assert!(set.is_ok(), "{parameter} is in the list: {set:?}");
+        }
+        self.module = Some(module);
+        self.rule();
+    }
+
+    /// Hands the present rules to the scripts.
+    pub(crate) fn rule(&mut self) {
+        if let Some(module) = &mut self.module {
+            module.machine.rules = Rules::of(&self.parameters);
+        }
+    }
+}
+
+impl Module {
+    /// Reads the tables of a module. Its campaign begins with the first step.
+    pub fn open(folder: &Path) -> Result<Self> {
+        let machine = Machine::open(folder).map_err(|problem| Error::Input(problem.to_string()))?;
+        let name = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        Ok(Self { name, machine: Box::new(machine), begun: false })
+    }
+
+    /// Lets a step pass. The answer is what the module has to say to the player, line by line.
+    pub(crate) fn step(&mut self, events: &[Event], milliseconds: f64) -> Vec<String> {
+        let keys = &mut self.machine.keys;
+        for event in events {
+            let Some((_, number)) = KEYS.iter().find(|(name, _)| *name == event.key.name()) else {
+                continue;
+            };
+            match event.change {
+                Change::Down => {
+                    keys.down.insert(*number);
+                    keys.clicked.insert(*number);
+                }
+                Change::Up | Change::Lost => {
+                    keys.down.remove(number);
+                    keys.released.insert(*number);
+                }
+                Change::Move(_) => {}
+            }
+        }
+        if !std::mem::replace(&mut self.begun, true) {
+            self.machine.begin();
+        }
+        self.machine.step(milliseconds);
+        self.told()
+    }
+
+    /// What scripts have said to the player, and what is wrong with them, since the last time.
+    pub fn told(&mut self) -> Vec<String> {
+        let events = self.machine.take_events().into_iter();
+        let said = events.filter_map(|event| match event {
+            Told::Message { text, .. } => Some(text),
+            _ => None,
+        });
+        let mut lines: Vec<_> = said.collect();
+        lines.extend(self.machine.new_mistakes().iter().map(|mistake| mistake.said().to_string()));
+        lines
+    }
+}

@@ -30,6 +30,7 @@ fn kind(kind: Kind, language: Language) -> &'static str {
         Kind::Object(name) => return name,
         Kind::Place => ("x, y and z", "x、y、z"),
         Kind::Texts => ("list of texts", "一串文字"),
+        Kind::Values => ("list of numbers and texts", "一串数字和文字"),
         Kind::OneOf(_) => ("one word", "一个词"),
         Kind::SomeOf(_) => ("list of words", "一串词"),
     };
@@ -232,7 +233,7 @@ Written by the engine from the lists in its code. Each value here can be changed
 
 | Who | How |
 |---|---|
-| A module | [ ] Its own files, for those that come from a file of the original |
+| A module | In its `module.ini`, for those that come from there |
 | A plugin | [`plugin.set_parameter("crowd.around", true)`](script-api.md#plugin-set-parameter), for as long as the plugin runs |
 | The player | In the file with the settings, under `engine`: `{ "engine": { "crowd.around": true } }` |
 | An AI | [`values`](ai-tools.md#values) with `{ "set": { "engine.crowd.around": true } }` |
@@ -247,7 +248,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 
 | 谁 | 怎样改 |
 |---|---|
-| 模组 | [ ] 用它自己的文件，限于来自原版文件的那些 |
+| 模组 | 写在它的 `module.ini` 里，限于从那里来的 |
 | 插件 | [`plugin.set_parameter("crowd.around", true)`](script-api.md#plugin-set-parameter)，插件运行期间有效 |
 | 玩家 | 在设置文件的 `engine` 下面写：`{ "engine": { "crowd.around": true } }` |
 | AI | 用 [`values`](ai-tools.md#values)，写 `{ "set": { "engine.crowd.around": true } }` |

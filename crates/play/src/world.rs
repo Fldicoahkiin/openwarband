@@ -5,6 +5,7 @@ use crate::{
     View, VoiceId, Whence,
     camera::Camera,
     effects::{Effects, Ground, Voice},
+    module::Module,
     people::{Bump, People},
     sound::Sounds,
     surfaces::{Surfaces, Wearer, Worn},
@@ -69,8 +70,10 @@ pub struct World {
     pub(crate) effects: Effects,
     pub(crate) surfaces: Surfaces,
     pub(crate) people: People,
-    /// Values of the engine that plugins and players change.
+    /// Values of the engine that modules, plugins and players change.
     pub parameters: Parameters,
+    /// The module that is played, if the game runs its scripts.
+    pub module: Option<Module>,
     /// [`Parameters::changes`] when the people have looked at them.
     followed: u64,
     camera: Camera,
@@ -197,8 +200,13 @@ impl World {
         if self.followed != self.parameters.changes() {
             self.followed = self.parameters.changes();
             self.people.follow(&self.parameters);
+            self.rule();
         }
         self.people.step(&self.scene);
+        if let Some(module) = &self.module {
+            let (count, random) = (module.machine.count(), module.machine.state.random);
+            self.mixed = [count, random].into_iter().fold(self.mixed, mix);
+        }
         let (bodies, mixed, step) = (&mut self.bodies, &mut self.mixed, self.step);
         self.people.show(|id, bones, cut| {
             let Some((_, body)) = bodies.get_mut(&id) else { return };

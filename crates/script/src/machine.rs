@@ -32,6 +32,7 @@ use openwarband_table::meant;
 use openwarband_words::{Words, say};
 use std::{
     collections::{BTreeMap, HashMap},
+    fmt,
     path::Path,
     sync::Arc,
 };
@@ -111,6 +112,17 @@ pub struct Stopped {
     pub script: String,
     pub place: u32,
     pub why: Words,
+}
+
+impl Mistake {
+    /// All of it in one line.
+    pub fn said(&self) -> Words {
+        let Self { script, place, operation, why, .. } = self;
+        say!(
+            "{script}, operation {place} ({operation}): {why}",
+            "{script} 第 {place} 个操作（{operation}）：{why}"
+        )
+    }
 }
 
 /// Something in a script that cannot be right, such as a register that is not there. The script goes on.
@@ -204,6 +216,7 @@ pub struct Machine {
     pub(crate) happening: Happening,
     missing: BTreeMap<u32, Missing>,
     mistakes: BTreeMap<(u32, u32), Mistake>,
+    fresh: Vec<(u32, u32)>,
     /// The instruction that runs, for whoever wants to say where something is wrong.
     here: u32,
     events: Vec<Event>,
@@ -239,6 +252,16 @@ pub struct Machine {
     stopped: Option<Stopped>,
 }
 
+impl fmt::Debug for Machine {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let scripts = self.program.scripts.len();
+        f.debug_struct("Machine")
+            .field("scripts", &scripts)
+            .field("run", &self.run)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Machine {
     pub fn new(program: Program, texts: Texts, state: State) -> Self {
         let mut does = vec![(None, false); operations().len()];
@@ -272,6 +295,7 @@ impl Machine {
             does,
             missing: BTreeMap::new(),
             mistakes: BTreeMap::new(),
+            fresh: vec![],
             here: 0,
             events: vec![],
             handed: vec![],
@@ -377,9 +401,19 @@ impl Machine {
                 _ => "",
             };
             let script = self.program.name(part).to_owned();
-            let new = || Mistake { script, place, operation, why, times: 0 };
+            let fresh = &mut self.fresh;
+            let new = || {
+                fresh.push(key);
+                Mistake { script, place, operation, why, times: 0 }
+            };
             self.mistakes.entry(key).or_insert_with(new).times += 1;
         }
+    }
+
+    /// Those of [`Self::mistakes`] that nobody has asked for yet.
+    pub fn new_mistakes(&mut self) -> Vec<Mistake> {
+        let fresh = std::mem::take(&mut self.fresh);
+        fresh.iter().filter_map(|key| self.mistakes.get(key).cloned()).collect()
     }
 
     /// Carries out one operation for somebody outside, such as a plugin. There is a value for each one that
@@ -387,7 +421,7 @@ impl Machine {
     ///
     /// A number in the place of a text is that of a register.
     pub fn call(&mut self, name: &str, values: &[Handed]) -> Result<Called, Words> {
-        let Some(place) = operations().iter().position(|operation| operation.name == name) else {
+        let Some(place) = crate::operation::place_of(name) else {
             let hint = meant(name, operations().iter().map(|operation| operation.name));
             return Err(say!(
                 "there is no operation `{name}`. {hint}",
@@ -483,8 +517,7 @@ impl Machine {
                 say!("there is no script {number}", "没有编号是 {number} 的脚本")
             }
             Handed::Text(name) => {
-                let known = self.program.scripts.iter().map(|part| self.program.name(*part));
-                let hint = meant(name, known);
+                let hint = meant(name, self.program.scripts());
                 say!("there is no script `{name}`. {hint}", "没有叫 `{name}` 的脚本。{hint}")
             }
         })?;
@@ -1017,6 +1050,8 @@ impl Machine {
     fn stop(&mut self, at: u32, why: Words) -> bool {
         let script = self.frames.last().map(|frame| self.program.name(frame.part).to_owned());
         let place = self.program.places[at as usize];
+        self.here = at;
+        self.wrong(why.clone());
         self.stopped = Some(Stopped { script: script.unwrap_or_default(), place, why });
         self.frames.clear();
         false

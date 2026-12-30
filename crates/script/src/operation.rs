@@ -62,8 +62,17 @@ pub fn operation(code: u32) -> Option<&'static Operation> {
     place(code).map(|at| &OPERATIONS[at])
 }
 
+static BY_NAME: LazyLock<HashMap<&str, usize>> = LazyLock::new(|| {
+    OPERATIONS.iter().zip(0..).map(|(operation, at)| (operation.name, at)).collect()
+});
+
+/// The same by its name.
+pub(crate) fn place_of(name: &str) -> Option<usize> {
+    BY_NAME.get(name).copied()
+}
+
 pub fn named(name: &str) -> Option<&'static Operation> {
-    OPERATIONS.iter().find(|operation| operation.name == name)
+    place_of(name).map(|at| &OPERATIONS[at])
 }
 
 /// The numbers of those that have to do with the order in which others run.

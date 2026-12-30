@@ -18,6 +18,7 @@
 - [Lua 里有什么](#lua)
 - [写得快](#fast)
 - [设置、别的插件和存档](#others)
+- [模组](#module)
 - [写错的时候](#mistakes)
 - [运行](#run)
 - [每次都得到同样的结果](#same)
@@ -468,6 +469,42 @@ settings = {
 
 `plugin.data()` 是跟着存档走的一张表。读档之后会调用 `plugin.on_load`，`plugin.data()` 也换成另一张表。
 
+<a id="module"></a>
+## 模组
+
+加上 `--campaign`，游戏会运行模组的脚本：第一步执行 `game_start`，以后照常运行触发器和 presentation。插件用 `game` 访问模组，名称和 WSE2 的 Lua 一样。每一步先跑插件，再跑模组。
+
+```lua
+plugin.on_step(function(step)
+	if step.number ~= 2 then return end
+	local gold = game.op.store_troop_gold(0)          -- 直接拿到结果
+	game.troop_add_gold(0, 500)
+	game.reg0 = gold
+	game.s1 = "{reg0} 第纳尔"                          -- 文字照脚本里的规则填
+	if game.troop_is_wounded(0) then game.display_message("你受伤了。") end
+	game.call_script(game.script.game_get_troop_wage, 5, 0)
+	print(game.reg0, game.gvar.g_talk_troop)
+end)
+```
+
+| | |
+|---|---|
+| `game.名称(…)` | 执行一个操作。参数和次序同 module system，存结果的位置写 0 |
+| `game.op.名称(…)` | 同上，省去存结果的位置。`val_add` 这一类仍然要给被改的数。调用 `game.op.make_default()` 以后，`game.名称(…)` 也这样 |
+| `game.reg0`、`game.s0`、`game.reg[n]`、`game.sreg[n]` | 寄存器 |
+| `game.gvar.名称` | 全局变量，不写 `$` |
+| `game.script.名称` | 脚本的编号 |
+
+返回值依次是：能失败的操作，先给是否成立；有结果的，再给结果；最后是 0。数和脚本里一样，都是整数。引擎还没有的操作、写错的名称、少给的参数，都会[报错并给出行号](#mistakes)。`on_frame` 里能读寄存器和变量，不能执行操作。
+
+模组用 `display_message` 说的话，和脚本里的错误，都进日志。错误写明哪个脚本、第几个操作，从 0 数起：
+
+```text
+game_get_troop_wage 第 12 个操作（str_store_string）：没有 s300 这个文字寄存器
+```
+
+- [ ] `game.pos0`、`game.preg`、`game.const`、`game.addTrigger`、`game.hookOperation` 和 `game.addScript`
+
 <a id="mistakes"></a>
 ## 写错的时候
 
@@ -499,6 +536,7 @@ hero/main.lua:42: body:pose: number 17 of values is NaN (bone 2 "head", turn w)
 ```sh
 openwarband-window plugins                    # 一个文件夹里的全部插件
 openwarband-window plugins/pillar             # 只运行其中一个
+openwarband-window plugins --game C:\Warband --campaign --module Native
 openwarband-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 ```
 

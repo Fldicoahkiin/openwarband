@@ -6,7 +6,7 @@
 
 | 谁 | 怎样改 |
 |---|---|
-| 模组 | [ ] 用它自己的文件，限于来自原版文件的那些 |
+| 模组 | 写在它的 `module.ini` 里，限于从那里来的 |
 | 插件 | [`plugin.set_parameter("crowd.around", true)`](script-api.md#plugin-set-parameter)，插件运行期间有效 |
 | 玩家 | 在设置文件的 `engine` 下面写：`{ "engine": { "crowd.around": true } }` |
 | AI | 用 [`values`](ai-tools.md#values)，写 `{ "set": { "engine.crowd.around": true } }` |
@@ -30,6 +30,20 @@
 | `crowd.press` | 4 | 0, 20 | 照原版量出来的结果定的 | 挤得多用力：每近一米，每秒推开多少米。 |
 | `crowd.soft` | 0.12 | 0, 2 | 照原版量出来的结果定的 | 一个人往另一个人身上挤，挤进多少米以后就再也挤不动。 |
 | `crowd.width` | 0.47 | 0, 1 | 照原版量出来的结果定的 | 一个人对别人来说有多宽，按身高算。两个人比这更近时互相挤开。 |
+
+<a id="troop"></a>
+## `troop`
+
+| 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
+|---|---|---|---|---|
+| `troop.baggage` | 30 | 0, 1000 | 照原版量出来的结果定的 | 没有技能时随身能放多少格物品。 |
+| `troop.baggage_by_skill` | 6 | 0, 100 | 原版 `skills.txt` 里的 `skl_inventory_management` | 物品管理每一级加多少格。 |
+| `troop.health` | 35 | 1, 10000 | 引擎自己定的 | 没有任何力量和技能时的生命值。每点力量加一。 |
+| `troop.health_by_ironflesh` | 2 | 0, 1000 | 原版 `skills.txt` 里的 `skl_ironflesh` | 铁骨每一级加多少生命值。 |
+| `troop.proficiency` | 60 | 0, 1000 | 原版 `skills.txt` 里的 `skl_weapon_master` | 没有武器掌握时，熟练度最高能升到多少。 |
+| `troop.proficiency_by_skill` | 40 | 0, 1000 | 原版 `skills.txt` 里的 `skl_weapon_master` | 武器掌握每一级加多少。 |
+| `troop.wounded_hero` | 15 | 0, 100 | 原版 `module.ini` 里的 `hero_wounded_treshold` | 同伴和领主的生命低于百分之多少算受伤。 |
+| `troop.wounded_player` | 5 | 0, 100 | 原版 `module.ini` 里的 `player_wounded_treshold` | 玩家低于百分之多少算受伤。 |
 
 <a id="walk"></a>
 ## `walk`

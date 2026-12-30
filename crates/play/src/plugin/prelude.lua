@@ -524,8 +524,57 @@ local function date(text, time)
 	return os.date(text, time)
 end
 
+-- The module that is played. `game.name(...)` carries out an operation as a script does, with a value in
+-- the place of each result, and `game.op.name(...)` leaves the first of those out.
+local function game_table()
+	local op = { is_default = false }
+	-- `level` says who has made the mistake: 2 for functions that end with this call, and 3 for others.
+	local function given(level, ok, ...)
+		if ok == nil then error((...), level) end
+		return ...
+	end
+	local function caller(name, omits)
+		if type(name) ~= "string" then error(say("game has names, not %s", "game 里只有名称，没有%s", shown(name)), 3) end
+		return function(...) return given(2, raw["game.operate"](name, omits, ...)) end
+	end
+	local function list(what)
+		return setmetatable({}, {
+			__index = function(_, which) return given(2, raw["game.get"](what, which)) end,
+			__newindex = function(_, which, value) given(3, raw["game.set"](what, which, value)) end,
+			__metatable = false,
+		})
+	end
+	function op.make_default() op.is_default = true end
+	setmetatable(op, { __index = function(_, name) return caller(name, true) end, __metatable = false })
+	local game = { op = op, reg = list("reg"), sreg = list("s"), gvar = list("gvar") }
+	game.script = setmetatable({}, {
+		__index = function(_, name) return given(2, raw["game.get"]("script", name)) end,
+		__newindex = function() error(say("scripts of a module cannot be replaced here", "模组的脚本不能在这里换掉"), 2) end,
+		__metatable = false,
+	})
+	game.getScriptNo = function(name) return given(2, raw["game.get"]("script", name)) end
+	game.execOperation = function(name, ...) return given(2, raw["game.operate"](name, false, ...)) end
+	local function register(name)
+		local kind, number = string.match(name, "^(%a+)(%d+)$")
+		if kind == "reg" or kind == "s" then return kind, tonumber(number) end
+	end
+	return setmetatable(game, {
+		__index = function(_, name)
+			local kind, number = register(tostring(name))
+			if kind then return given(2, raw["game.get"](kind, number)) end
+			return caller(name, op.is_default)
+		end,
+		__newindex = function(self, name, value)
+			local kind, number = register(tostring(name))
+			if kind then given(3, raw["game.set"](kind, number, value)) else rawset(self, name, value) end
+		end,
+		__metatable = false,
+	})
+end
+
 local function globals(instance)
 	local env = copy(basic)
+	env.game = game_table()
 	local id, folder, owner = instance.id, instance.folder, instance.owner
 	local loaded, loading = {}, {}
 	env._G = env
