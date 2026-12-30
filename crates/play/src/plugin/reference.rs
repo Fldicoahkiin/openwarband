@@ -265,7 +265,7 @@ pub fn parameter_page(parameters: &Parameters, language: Language) -> String {
         zh: "| 参数 | 开始时 | 范围 | 从哪里来 | 作用 |",
     };
     let [on, off] = [Text { en: "on", zh: "开" }, Text { en: "off", zh: "关" }];
-    let mut last = "";
+    let mut last = String::new();
     for one in parameters.iter() {
         let known = one.parameter;
         let part = known.name.split('.').next().unwrap_or_default();
@@ -273,7 +273,7 @@ pub fn parameter_page(parameters: &Parameters, language: Language) -> String {
             let head = head.pick(language);
             write!(out, "\n<a id=\"{part}\"></a>\n## `{part}`\n\n{head}\n|---|---|---|---|---|\n")
                 .expect("into memory");
-            last = part;
+            last = part.to_owned();
         }
         let (start, limits) = match known.form {
             Form::Switch => {

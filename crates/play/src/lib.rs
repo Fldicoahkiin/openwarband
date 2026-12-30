@@ -31,7 +31,9 @@ pub use input::{Change, Changed, Event, Input, KEYS, Key, MOVING, Recording, Set
 pub use looks::{Look, Looks};
 pub use module::Module;
 pub use openwarband_script::Translation;
-pub use openwarband_table::{By, Form, Given, Origin, Parameter, Parameters, Present};
+pub use openwarband_table::{
+    By, Form, Given, MOMENTS, Origin, Parameter, Parameters, Present, Weights,
+};
 pub use openwarband_words::Language;
 pub use play::Play;
 pub use plugin::{

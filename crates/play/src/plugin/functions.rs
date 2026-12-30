@@ -1060,7 +1060,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
                 Given::Flag(on) => Value::Boolean(on),
                 Given::Number(number) => Value::Number(number),
             };
-            table.raw_set("name", known.name)?;
+            table.raw_set("name", one.name())?;
             table.raw_set("value", shown(one.value))?;
             table.raw_set("start", shown(known.start))?;
             if known.form != Form::Switch {

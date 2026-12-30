@@ -79,7 +79,9 @@ impl Settings {
     pub fn tune(&self, file: &str, module: &str, parameters: &mut Parameters) -> Vec<Problem> {
         let known: Vec<_> = (parameters.iter())
             .filter_map(|present| match present.parameter.origin {
-                Origin::File(own, name) if own == file => Some((present.parameter.name, name)),
+                Origin::File(own, name) if own == file => {
+                    Some((present.parameter.name.clone(), name))
+                }
                 _ => None,
             })
             .collect();
@@ -91,7 +93,7 @@ impl Settings {
                 say!("{name} is {text:?}, which is no number", "{name} 是 {text:?}，不是数字")
             });
             let by = By::Module(module.into());
-            if let Err(what) = given.and_then(|number| parameters.set(by, parameter, number)) {
+            if let Err(what) = given.and_then(|number| parameters.set(by, &parameter, number)) {
                 let hint = say!("Write a number, such as 1.0.", "写一个数字，例如 1.0。");
                 problems.push(Problem {
                     file: file.into(),

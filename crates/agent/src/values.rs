@@ -2,7 +2,7 @@
 
 use crate::{Desk, Done, Failure, list, needs_test, object, words};
 use openwarband_play::{
-    By, Choice, ENGINE, Form, Given, Host, Parameter, Play, Setting, Settings, Tunable,
+    By, Choice, ENGINE, Form, Given, Host, MOMENTS, Parameter, Play, Setting, Settings, Tunable,
 };
 use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
@@ -15,8 +15,8 @@ enum Known {
     Setting(Setting),
     /// A number in a file.
     Number(Tunable),
-    /// A parameter of the engine, and who has changed it.
-    Parameter(&'static Parameter, f64, Option<Words>),
+    /// A parameter of the engine by its name with the time that the value is for, and who has changed it.
+    Parameter(String, Box<Parameter>, f64, Option<Words>),
 }
 
 fn choice(given: Given) -> Choice {
@@ -32,7 +32,7 @@ impl Known {
         match self {
             Self::Setting(setting) => &setting.key,
             Self::Number(number) => &number.name,
-            Self::Parameter(parameter, ..) => parameter.name,
+            Self::Parameter(name, ..) => name,
         }
     }
 
@@ -40,7 +40,7 @@ impl Known {
         match self {
             Self::Setting(setting) => host.value(id, setting),
             Self::Number(number) => Choice::Number(number.value),
-            Self::Parameter(parameter, value, _) => choice(parameter.given(*value)),
+            Self::Parameter(_, parameter, value, _) => choice(parameter.given(*value)),
         }
     }
 
@@ -48,7 +48,7 @@ impl Known {
         match self {
             Self::Setting(setting) => setting.default.clone(),
             Self::Number(number) => Choice::Number(number.written),
-            Self::Parameter(parameter, ..) => choice(parameter.given(parameter.start)),
+            Self::Parameter(_, parameter, ..) => choice(parameter.given(parameter.start)),
         }
     }
 
@@ -57,12 +57,12 @@ impl Known {
         match (self, value) {
             (Self::Setting(setting), _) => setting.fit(value.clone()).map(drop),
             (Self::Number(_), Choice::Number(_)) => Ok(()),
-            (Self::Parameter(parameter, ..), Choice::Flag(on)) => fits(parameter, (*on).into()),
-            (Self::Parameter(parameter, ..), Choice::Number(number)) => {
+            (Self::Parameter(_, parameter, ..), Choice::Flag(on)) => fits(parameter, (*on).into()),
+            (Self::Parameter(_, parameter, ..), Choice::Number(number)) => {
                 fits(parameter, (*number).into())
             }
-            (Self::Parameter(parameter, ..), Choice::Text(_)) => {
-                let name = parameter.name;
+            (Self::Parameter(_, parameter, ..), Choice::Text(_)) => {
+                let name = &parameter.name;
                 Err(say!("{name} is a number, true or false", "{name} 是数字、true 或 false")
                     .to_string())
             }
@@ -77,7 +77,7 @@ impl Known {
         let number = match self {
             Self::Setting(setting) => return told(host, id, setting, language),
             Self::Number(number) => number,
-            Self::Parameter(parameter, value, by) => {
+            Self::Parameter(_, parameter, value, by) => {
                 let mut told = object(json!({
                     "value": choice(parameter.given(*value)), "default": choice(parameter.given(parameter.start)),
                     "means": parameter.text().pick(language), "origin": parameter.origin.text().pick(language),
@@ -121,11 +121,21 @@ fn all(host: &Host, numbers: bool) -> BTreeMap<String, (String, Known)> {
     }
     if numbers {
         for one in host.world().parameters.iter() {
-            let known = Known::Parameter(one.parameter, one.value, one.by.map(By::text));
+            let parameter = Box::new(one.parameter.clone());
+            let known = Known::Parameter(one.name(), parameter, one.value, one.by.map(By::text));
             found.insert(format!("{ENGINE}.{}", known.key()), (ENGINE.to_owned(), known));
         }
     }
     found
+}
+
+/// A parameter at a certain time, such as `engine.visuals.fog.density@night`, if it can have a value for that.
+fn at_a_time(known: &BTreeMap<String, (String, Known)>, name: &str) -> Option<(String, Known)> {
+    let (usual, moment) = name.split_once('@')?;
+    let (id, Known::Parameter(key, parameter, value, _)) = known.get(usual)? else { return None };
+    let fits = parameter.varies && MOMENTS.contains(&moment);
+    let one = || Known::Parameter(format!("{key}@{moment}"), parameter.clone(), *value, None);
+    fits.then(|| (id.clone(), one()))
 }
 
 fn told(host: &Host, id: &str, setting: &Setting, language: Language) -> Value {
@@ -149,7 +159,26 @@ fn told(host: &Host, id: &str, setting: &Setting, language: Language) -> Value {
 
 impl Desk {
     pub fn change_values(&mut self, play: &mut Play, arguments: &Map<String, Value>) -> Done {
-        let known = all(&play.plugins, self.access.sees_all());
+        let mut known = all(&play.plugins, self.access.sees_all());
+        let mut kept = Settings::new();
+        if let Some(name) = words(arguments, "load") {
+            let text = self.values.load(name)?;
+            kept = serde_json::from_str(&text).map_err(|error| {
+                let why = say!("{name}: {error}", "{name}：{error}");
+                Failure::new("damaged_file", why, say!("take another one", "换一份"))
+            })?;
+        }
+        let set = arguments.get("set").and_then(Value::as_object);
+        // The value for a certain time is only listed once somebody has set it.
+        let own = kept
+            .iter()
+            .flat_map(|(id, values)| values.keys().map(move |key| format!("{id}.{key}")));
+        for name in own.chain(set.into_iter().flat_map(|set| set.keys().cloned())) {
+            if let Some(one) = at_a_time(&known, &name) {
+                known.entry(name).or_insert(one);
+            }
+        }
+        let known = known;
         let unknown = |name: &str| {
             // Numbers in files are too many to list. Those that look alike will do.
             let near = |(key, (_, value)): &(&String, &(String, Known))| match value {
@@ -176,25 +205,16 @@ impl Desk {
                 return Err(unknown(name));
             }
             // The engine has hundreds. Those that nobody has changed stay as they are.
-            let of = of.filter(|(_, (_, one))| !matches!(one, Known::Parameter(_, _, None)));
+            let of = of.filter(|(_, (_, one))| !matches!(one, Known::Parameter(.., None)));
             wanted.extend(of.map(|(key, (_, known))| (key.as_str(), known.start())));
         }
-        let kept: Settings;
-        if let Some(name) = words(arguments, "load") {
-            let text = self.values.load(name)?;
-            kept = serde_json::from_str(&text).map_err(|error| {
-                let why = say!("{name}: {error}", "{name}：{error}");
-                Failure::new("damaged_file", why, say!("take another one", "换一份"))
-            })?;
-            for (id, values) in &kept {
-                for (key, value) in values {
-                    // Plugins may have lost a setting since then.
-                    let name = known.get_key_value(&format!("{id}.{key}"));
-                    wanted.extend(name.map(|(name, _)| (name.as_str(), value.clone())));
-                }
+        for (id, values) in &kept {
+            for (key, value) in values {
+                // Plugins may have lost a setting since then.
+                let name = known.get_key_value(&format!("{id}.{key}"));
+                wanted.extend(name.map(|(name, _)| (name.as_str(), value.clone())));
             }
         }
-        let set = arguments.get("set").and_then(Value::as_object);
         for (name, value) in set.into_iter().flatten() {
             let (name, _) = known.get_key_value(name).ok_or_else(|| unknown(name))?;
             let value = serde_json::from_value(value.clone()).map_err(|_| {
@@ -256,7 +276,7 @@ impl Desk {
                 let own = match one {
                     Known::Setting(_) => true,
                     Known::Number(_) => value != one.start(),
-                    Known::Parameter(_, _, by) => by.as_ref() == Some(&By::Player.text()),
+                    Known::Parameter(.., by) => by.as_ref() == Some(&By::Player.text()),
                 };
                 if own {
                     values.entry(id.clone()).or_default().insert(one.key().to_owned(), value);

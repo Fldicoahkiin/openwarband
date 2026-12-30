@@ -100,13 +100,13 @@ impl World {
             .filter_map(|present| match present.parameter.origin {
                 Origin::File("module.ini", key) => {
                     let value = settings.get(key)?.trim().parse::<f64>().ok()?;
-                    Some((present.parameter.name, value))
+                    Some((present.parameter.name.clone(), value))
                 }
                 _ => None,
             })
             .collect();
         for (parameter, value) in values {
-            let set = self.parameters.set(By::Module(module.name.clone()), parameter, value);
+            let set = self.parameters.set(By::Module(module.name.clone()), &parameter, value);
             debug_assert!(set.is_ok(), "{parameter} is in the list: {set:?}");
         }
         self.module = Some(module);
