@@ -19,8 +19,9 @@ A module for Mount & Blade: Warband is a folder. Some forty text files in it hol
 openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 ```
 
-The engine reads the folder in `Modules` and opens the main menu. A new game runs `game_start`, and then the triggers and presentations of the module. With `--campaign` it begins at once, without the main menu. `--language zh` takes the Chinese font and the Chinese words of the engine. [How far your module gets](compatibility.md) depends on the operations it uses: one that the engine does not have yet is skipped, and the script goes on with the next.
+The engine reads the folder in `Modules` and opens the main menu. A new game runs `game_start`, and then the triggers and presentations of the module. With `--campaign` it begins at once, without the main menu. [How far your module gets](compatibility.md) depends on the operations it uses: one that the engine does not have yet is skipped, and the script goes on with the next.
 
+- Texts come from the tables, or from the files in `languages` of the module, such as `languages/cns/troops.csv` with lines of `trp_player|…`. What has no translation stays as it is in the tables. `--texts de` names the folder. Without it, it is `cns` with `--language zh`, and otherwise `en`. The font and the words of the engine follow it.
 - What `display_message` says goes into the log.
 - A mistake in a script goes there too, with the script and the number of the operation in it: `game_start, operation 12 (str_store_string): there is no register s300 for texts`.
 - [Plugins in Lua](script.md#module) call operations and scripts with `game.name(…)`, and read and write registers and global variables.

@@ -116,12 +116,12 @@ impl Machine {
             let troop = state.campaign.troops.get(usize::try_from(talk.speaker.troop).ok()?)?;
             Some(format!("{}:", troop.name))
         });
-        let hint = self.words.get("ui_press_left_mouse_button_to_continue");
+        let hint = self.words.text("ui_press_left_mouse_button_to_continue");
         screens.show_talk(talk.map(|talk| TalkPage {
             name: speaker.as_deref().unwrap_or_default(),
             text: &talk.text,
             answers: &answers,
-            hint: hint.map_or("Press left mouse button to continue...", String::as_str),
+            hint: hint.unwrap_or("Press left mouse button to continue..."),
         }));
     }
 

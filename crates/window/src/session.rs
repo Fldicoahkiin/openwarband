@@ -15,7 +15,9 @@ use anyhow::{Context, Result};
 use openwarband_agent::{Agent, Edited, Engine, Failure, Opening, Thing};
 use openwarband_assets::Library;
 use openwarband_mission::{Paths, Rulebook};
-use openwarband_play::{Host, Module, Options, Play, Recording, Settings, ShapeId, Status, Ticks};
+use openwarband_play::{
+    Host, Module, Options, Play, Recording, Settings, ShapeId, Status, Ticks, Translation,
+};
 use openwarband_render::DeviceOptions;
 use openwarband_screens::Shelf;
 use openwarband_stage::{
@@ -42,6 +44,8 @@ pub struct Campaign {
     pub module: PathBuf,
     /// Where its scripts keep files.
     pub files: PathBuf,
+    /// The language of its texts, by the name of the folder in `languages`.
+    pub language: String,
     /// Begins with the main menu, and not with a new campaign.
     pub first_menu: bool,
 }
@@ -95,9 +99,8 @@ struct Start {
     language: openwarband_play::Language,
     settings: Option<PathBuf>,
     campaign: Option<Campaign>,
-    /// What its screens are made of, and the words of the engine for them.
+    /// What its screens are made of.
     shelf: Option<Rc<GameShelf>>,
-    words: BTreeMap<String, String>,
     solid: Option<Solid>,
     /// What stops people in the place. It is the first shape of every game, and so has the same number.
     ground: Cell<Option<ShapeId>>,
@@ -134,9 +137,9 @@ impl Start {
             ..Options::default()
         };
         let open = |campaign: &Campaign| -> Result<Module> {
-            let mut module = Module::open(&campaign.module)?;
+            let words = Translation::open(&campaign.module, &campaign.language);
+            let mut module = Module::open_translated(&campaign.module, words)?;
             module.machine.storage = Some(campaign.files.clone());
-            module.machine.words = self.words.clone();
             module.first_menu = campaign.first_menu;
             module.shows_scenes = self.shelf.is_some();
             module.shelf = self.shelf.clone().map(|shelf| shelf as Rc<dyn Shelf>);
@@ -186,15 +189,6 @@ pub struct Session<'a> {
     reach: Reach,
 }
 
-/// The words of the engine in a language, by their names. Without the file there are none.
-fn own_words(path: &Path) -> BTreeMap<String, String> {
-    let bytes = std::fs::read(path).unwrap_or_default();
-    let text = String::from_utf8_lossy(&bytes);
-    let lines = text.trim_start_matches('\u{feff}').lines();
-    let lines = lines.filter_map(|line| line.split_once('|'));
-    lines.map(|(name, text)| (name.to_owned(), text.trim_end().to_owned())).collect()
-}
-
 impl<'a> Session<'a> {
     /// `game` and `work` are what [`Setup::game`] gives.
     pub fn new(setup: Setup, game: Option<&'a Library>, work: Option<Work>) -> Result<Self> {
@@ -222,21 +216,17 @@ impl<'a> Session<'a> {
             }
             _ => None,
         };
-        let (mut shelf, mut words) = (None, BTreeMap::new());
-        if let (Some(_), Some(visit), Some(game)) = (&setup.campaign, &setup.visit, game) {
-            let language = match setup.language {
-                openwarband_play::Language::English => "en",
-                openwarband_play::Language::Chinese => "cns",
-            };
-            let opened = GameShelf::open(game, &visit.game, &visit.module, language)?;
-            let opened = Rc::new(opened);
-            drawer.show_screens(opened.clone());
-            shelf = Some(opened);
-            words = own_words(&visit.game.join("languages").join(language).join("ui.csv"));
-        }
+        let shelf = match (&setup.campaign, &setup.visit, game) {
+            (Some(campaign), Some(visit), Some(game)) => {
+                let shelf = GameShelf::open(game, &visit.game, &visit.module, &campaign.language)?;
+                let shelf = Rc::new(shelf);
+                drawer.show_screens(shelf.clone());
+                Some(shelf)
+            }
+            _ => None,
+        };
         let start = Start {
             shelf,
-            words,
             plugins: setup.plugins,
             only: setup.only,
             language: setup.language,

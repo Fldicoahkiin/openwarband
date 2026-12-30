@@ -71,7 +71,8 @@ fn game(folder: &Folder) -> Play {
     module.shelf = Some(Rc::new(Squares(font())));
     // The main menu is touched where its letters are.
     let words = ["ui_start_a_new_game", "ui_custom_battle", "ui_exit_to_windows"];
-    module.machine.words = words.map(|name| (name.to_owned(), "A".to_owned())).into();
+    let words = words.map(|name| (name.to_owned(), "A".to_owned()));
+    module.machine.words = words.into_iter().collect();
     let host = Host::with_world(folder.options(), |world: &mut World| world.enter(module));
     let mut play = Play::new(host.unwrap());
     play.record();

@@ -83,6 +83,10 @@ struct Arguments {
     /// The module that the scene and the campaign are from.
     #[arg(long, default_value = "Native")]
     module: String,
+    /// The language of the texts of the module, by the name of a folder in its `languages`, such as `de`.
+    /// Without it `cns` if --language is Chinese, and otherwise `en`.
+    #[arg(long, value_name = "FOLDER")]
+    texts: Option<String>,
     /// Runs the scripts of the module, and begins a new campaign.
     #[arg(long, requires = "game")]
     campaign: bool,
@@ -171,6 +175,10 @@ const CHINESE: &[(&str, &str)] = &[
         "游戏的文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。没有写场景、战役和插件时，打开主菜单。也可以写在环境变量 OPENWARBAND_GAME 里",
     ),
     ("module", "场景和战役属于哪个模组"),
+    (
+        "texts",
+        "模组的文字用哪种语言，写模组 `languages` 里的文件夹名，例如 `de`。不写时，--language 是中文就用 `cns`，否则用 `en`",
+    ),
     ("campaign", "运行模组的脚本，开始一场新战役"),
     (
         "edit",
@@ -292,10 +300,17 @@ fn main() -> Result<()> {
     };
     let first_menu = plugins.is_empty() && arguments.scene.is_none() && !arguments.campaign;
     let game = arguments.game.as_ref().filter(|_| arguments.campaign || first_menu);
+    let speech = arguments.language.map_or(language, Language::from);
+    let usual = match speech {
+        Language::English => "en",
+        Language::Chinese => "cns",
+    };
+    let texts = arguments.texts.unwrap_or_else(|| usual.to_owned());
     let campaign = game.map(|game| -> Result<Campaign> {
         let files = openwarband_mcp::key::usual_place()?.with_file_name("files");
         let module = game.join("Modules").join(&arguments.module);
-        Ok(Campaign { module, files: files.join(&arguments.module), first_menu })
+        let files = files.join(&arguments.module);
+        Ok(Campaign { module, files, language: texts, first_menu })
     });
     let campaign = campaign.transpose()?;
     let plays = campaign.is_some();
@@ -303,7 +318,7 @@ fn main() -> Result<()> {
     let setup = Setup {
         plugins,
         only,
-        language: arguments.language.map_or(language, Language::from),
+        language: speech,
         settings: arguments.settings,
         campaign,
         // Plugins alone need no files of the game.

@@ -12,7 +12,7 @@
 
 use crate::{
     answers::Answers,
-    campaign::{Campaign, Data, open},
+    campaign::{Campaign, Data, open, translated},
     hooks::{Enter, Hooks},
     menus,
     online::Online,
@@ -31,7 +31,7 @@ use crate::{
     triggers::{Happening, Triggers},
 };
 use openwarband_mission::Mission;
-use openwarband_module::{Problem, Row, Table};
+use openwarband_module::{Problem, Row, Table, Translation};
 use openwarband_screens::Screens;
 use openwarband_table::meant;
 use openwarband_words::{Words, say};
@@ -218,8 +218,9 @@ pub struct Machine {
     pub keys: Keys,
     /// What scripts show over the picture.
     pub screens: Screens,
-    /// The words of the engine in the language of the player, by their names in `ui.csv`.
-    pub words: BTreeMap<String, String>,
+    /// The texts of the module and of the game in the language of the player. The words of the engine are among
+    /// them, by names such as `ui_custom_battle`.
+    pub words: Translation,
     /// The battle or the visit that goes on, if there is one.
     pub mission: Option<Box<Mission>>,
     /// What the engine can do, in the order of the list of all operations, and whether plugins are asked before.
@@ -319,7 +320,7 @@ impl Machine {
             storage: None,
             keys: Keys::default(),
             screens: Screens::default(),
-            words: BTreeMap::new(),
+            words: Translation::default(),
             mission: None,
             hooks: Hooks::default(),
             tables: Arc::default(),
@@ -363,14 +364,20 @@ impl Machine {
 
     /// Opens the module in this folder. The state is that before the first script of a new game runs.
     pub fn open(folder: &Path) -> Result<Self, Problem> {
+        Self::open_translated(folder, Translation::default())
+    }
+
+    /// The same with its texts in another language, see [`Translation::open`]. Which one it is does not matter to
+    /// scripts, but names that they have stored go into saved games as they are.
+    pub fn open_translated(folder: &Path, translation: Translation) -> Result<Self, Problem> {
         let strings = |file: &str| -> Result<Vec<String>, Problem> {
-            let table = open(folder, file)?;
+            let table = translated(folder, file, &translation)?;
             let text = |row: &Row| row.text("text").map(|text| text.show().replace('_', " "));
             Ok(table.rows("strings").iter().map(|row| text(row).unwrap_or_default()).collect())
         };
         let texts =
             Texts { strings: strings("strings.txt")?, quick: strings("quick_strings.txt")? };
-        let (campaign, data) = Campaign::open(folder)?;
+        let (campaign, data) = Campaign::open(folder, &translation)?;
         let mut state = State { globals: vec![0; data.names.globals.len()], ..State::default() };
         for (kind, count) in [
             (Kind::Troop, campaign.troops.len()),
@@ -391,7 +398,8 @@ impl Machine {
                 false => Ok(None),
             })?;
         let table = |file: &str| -> Result<Option<Table>, Problem> {
-            folder.join(file).is_file().then(|| open(folder, file)).transpose()
+            let there = folder.join(file).is_file();
+            there.then(|| translated(folder, file, &translation)).transpose()
         };
         let menus = table("menus.txt")?.map_or(vec![], |table| menus::read(&mut program, &table));
         let lines =
@@ -400,6 +408,7 @@ impl Machine {
         machine.tables = Arc::new(Tables { menus, lines });
         machine.triggers = triggers;
         machine.data = Arc::new(data);
+        machine.words = translation;
         Ok(machine)
     }
 

@@ -21,10 +21,12 @@ mod layout;
 mod settings;
 mod table;
 mod tables;
+mod translation;
 mod value;
 
 pub use openwarband_table::Problem;
 pub use settings::Settings;
 pub use table::{Differences, Result, Table};
 pub use tables::{layout, names, read};
+pub use translation::Translation;
 pub use value::{Block, Operation, Real, Row, Text, Value};

@@ -8,7 +8,7 @@ use crate::{
     shown::Shown,
     travel::{Aim, Battle, Rest},
 };
-use openwarband_module::{Problem, Row, Settings, Table, Value, read};
+use openwarband_module::{Problem, Row, Settings, Table, Translation, Value, read};
 use openwarband_screens::Opened;
 use openwarband_words::say;
 use serde::{Deserialize, Serialize};
@@ -593,6 +593,17 @@ pub(crate) fn open(folder: &Path, file: &str) -> Result<Table, Problem> {
     read(file, bytes)
 }
 
+/// The same, with its texts in another language.
+pub(crate) fn translated(
+    folder: &Path,
+    file: &str,
+    translation: &Translation,
+) -> Result<Table, Problem> {
+    let mut table = open(folder, file)?;
+    translation.apply(file, &mut table);
+    Ok(table)
+}
+
 /// Skills are packed four bits each, eight in a number.
 fn skills(row: &Row) -> Vec<i64> {
     let packed = row.rows("skills").iter().map(|word| whole(word, "points"));
@@ -686,9 +697,9 @@ fn party(row: &Row, map: &Map) -> Party {
 
 impl Campaign {
     /// As it is before the first script of a new game runs.
-    pub(crate) fn open(folder: &Path) -> Result<(Self, Data), Problem> {
+    pub(crate) fn open(folder: &Path, translation: &Translation) -> Result<(Self, Data), Problem> {
         let rows = |file: &str, list: &str| -> Result<Vec<Row>, Problem> {
-            Ok(open(folder, file)?.rows(list).to_vec())
+            Ok(translated(folder, file, translation)?.rows(list).to_vec())
         };
         let names = |file: &str, list: &str, field: &str| -> Result<Vec<String>, Problem> {
             let name = |row: &Row| row.text(field).map(|text| text.show().into_owned());

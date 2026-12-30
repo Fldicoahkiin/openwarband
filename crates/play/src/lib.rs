@@ -30,6 +30,7 @@ pub use drawing::{Batch, Blend, Drawing, MOST_POINTS, Point};
 pub use input::{Change, Changed, Event, Input, KEYS, Key, MOVING, Recording, Settings};
 pub use looks::{Look, Looks};
 pub use module::Module;
+pub use openwarband_script::Translation;
 pub use openwarband_table::{By, Form, Given, Origin, Parameter, Parameters, Present};
 pub use openwarband_words::Language;
 pub use play::Play;

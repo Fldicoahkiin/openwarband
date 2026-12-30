@@ -445,6 +445,14 @@ impl Table {
         self.all.rows(list)
     }
 
+    /// The rows of a list, to change what is read from them and not what is written.
+    pub(crate) fn rows_mut(&mut self, list: &str) -> &mut [Row] {
+        match self.all.get_mut(list) {
+            Some(Value::Rows(rows)) => rows,
+            _ => &mut [],
+        }
+    }
+
     /// A row that will be written anew.
     pub fn row_mut(&mut self, list: &str, number: usize) -> Option<&mut Row> {
         let is_it = |piece: &Piece| matches!(piece.what, What::Row(name, at) if name == list && at == number);

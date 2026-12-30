@@ -19,8 +19,9 @@
 openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 ```
 
-引擎读取 `Modules` 里的这个文件夹，打开主菜单。开始新游戏时执行 `game_start`，以后照常运行触发器和 presentation。加上 `--campaign` 就跳过主菜单，直接开始。`--language zh` 用中文字体和引擎自己的中文词。[能跑到哪一步](compatibility.md)看模组用了哪些操作：引擎还没有的会跳过，脚本接着执行下一条。
+引擎读取 `Modules` 里的这个文件夹，打开主菜单。开始新游戏时执行 `game_start`，以后照常运行触发器和 presentation。加上 `--campaign` 就跳过主菜单，直接开始。[能跑到哪一步](compatibility.md)看模组用了哪些操作：引擎还没有的会跳过，脚本接着执行下一条。
 
+- 文字取自各张表，或者模组 `languages` 里的译文，例如 `languages/cns/troops.csv`，一行一条：`trp_player|…`。没有译文的保留表里的原文。`--texts de` 指定用哪个文件夹；不写时，`--language zh` 用 `cns`，否则用 `en`。字体和引擎自己的词也跟着它。
 - `display_message` 说的话进日志。
 - 脚本里的错误也进日志，写明哪个脚本、第几个操作：`game_start 第 12 个操作（str_store_string）：没有 s300 这个文字寄存器`。
 - [Lua 插件](script.md#module)用 `game.名称(…)` 调用操作和脚本，也能读写寄存器和全局变量。

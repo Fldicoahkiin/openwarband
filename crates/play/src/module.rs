@@ -2,7 +2,7 @@
 
 use crate::{Error, Event, Result, World, input::Change};
 use openwarband_screens::{Act, Shelf, draw};
-use openwarband_script::{Event as Told, Machine, Making, Rules, State};
+use openwarband_script::{Event as Told, Machine, Making, Rules, State, Translation};
 use openwarband_table::{By, Origin};
 use std::{path::Path, rc::Rc};
 
@@ -132,7 +132,13 @@ impl World {
 impl Module {
     /// Reads the tables of a module. Its campaign begins with the first step.
     pub fn open(folder: &Path) -> Result<Self> {
-        let machine = Machine::open(folder).map_err(|problem| Error::Input(problem.to_string()))?;
+        Self::open_translated(folder, Translation::default())
+    }
+
+    /// The same with its texts in another language.
+    pub fn open_translated(folder: &Path, translation: Translation) -> Result<Self> {
+        let machine = Machine::open_translated(folder, translation)
+            .map_err(|problem| Error::Input(problem.to_string()))?;
         let name = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
         Ok(Self {
             name,
@@ -244,7 +250,7 @@ impl Module {
             || machine.mission.is_some()
             || machine.screens.has_presentations();
         let lines = FIRST_MENU.map(|(name, text, does)| {
-            let text = machine.words.get(name).map_or(text, String::as_str);
+            let text = machine.words.text(name).unwrap_or(text);
             (text, does != First::Nothing)
         });
         machine.screens.show_first((!busy).then_some(&lines[..]));
