@@ -1,0 +1,12 @@
+[package]
+name = "openwarband-module"
+description = "The text tables of a module: reads every field, and writes files back to the last byte"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+openwarband-table = { path = "../table" }
+openwarband-words.workspace = true

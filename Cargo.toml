@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/agent", "crates/assets", "crates/capi", "crates/cli", "crates/edit", "crates/effects", "crates/luajit", "crates/mcp", "crates/model", "crates/motion", "crates/play", "crates/render", "crates/sound", "crates/stage", "crates/surface", "crates/table", "crates/version", "crates/window", "crates/words"]
+members = ["crates/agent", "crates/assets", "crates/capi", "crates/cli", "crates/edit", "crates/effects", "crates/luajit", "crates/mcp", "crates/model", "crates/module", "crates/motion", "crates/play", "crates/render", "crates/sound", "crates/stage", "crates/surface", "crates/table", "crates/version", "crates/window", "crates/words"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,7 @@ openwarband-agent = { path = "crates/agent" }
 openwarband-assets = { path = "crates/assets" }
 openwarband-luajit = { path = "crates/luajit" }
 openwarband-mcp = { path = "crates/mcp" }
+openwarband-module = { path = "crates/module" }
 openwarband-play = { path = "crates/play" }
 openwarband-render = { path = "crates/render" }
 openwarband-stage = { path = "crates/stage" }

@@ -122,6 +122,7 @@ cargo run --release --bin openwarband-window -- examples/plugins/blockman --game
 | 让 AI 来玩或测试 | [AI 接口](docs/zh-CN/ai.md)，再看[它的工具](docs/zh-CN/ai-tools.md) |
 | 了解游戏的场景怎样画出来 | [场景](docs/zh-CN/places.md) |
 | 改场景、比较两份场景，或者检查场景里的问题 | [改场景](docs/zh-CN/editing.md) |
+| 读或改模组的数据表 | [模组](docs/zh-CN/modules.md) |
 | 查原版里人走多快、跳多高、能上多陡的坡 | [量出来的数值](docs/zh-CN/measurements.md) |
 | 使用或扩展渲染器 | [设计](docs/zh-CN/design.md) |
 | 知道接下来做什么 | [路线图](docs/zh-CN/roadmap.md)、[模型、动画和特效](docs/zh-CN/content.md)、[画面](docs/zh-CN/rendering.md)、[裂开的地面和墙](docs/zh-CN/breaking.md) |

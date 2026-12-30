@@ -1,0 +1,125 @@
+//! Files with a setting on each line, such as `module.ini`.
+
+use crate::value::Text;
+use std::ops::Range;
+
+/// What stands on a line.
+#[derive(Clone, Debug, PartialEq)]
+enum Line {
+    /// Nothing, or something for people.
+    Silent,
+    /// `[name]`
+    Section(Range<usize>),
+    /// `name = value`, with a remark behind it or without.
+    Setting { name: Range<usize>, value: Range<usize> },
+    /// Nothing that is known. The game passes over it.
+    Odd,
+}
+
+/// A file with a setting on each line. Whatever was not changed is written as it was.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    /// Each line with what ends it.
+    lines: Vec<(Vec<u8>, Line)>,
+}
+
+fn trim(text: &[u8], within: Range<usize>) -> Range<usize> {
+    let inside = &text[within.clone()];
+    let start = within.start + inside.len() - inside.trim_ascii_start().len();
+    start..(start + inside.trim_ascii().len())
+}
+
+fn understand(text: &[u8]) -> Line {
+    // A remark begins with one of these. They do not occur in values.
+    let end = text.iter().position(|b| matches!(b, b'#' | b';')).unwrap_or(text.len());
+    let end = text.windows(2).position(|two| two == b"//").map_or(end, |remark| end.min(remark));
+    let all = trim(text, 0..end);
+    let inside = &text[all.clone()];
+    if inside.is_empty() {
+        return Line::Silent;
+    }
+    if inside.starts_with(b"[") && inside.ends_with(b"]") {
+        return Line::Section(trim(text, all.start + 1..all.end - 1));
+    }
+    match inside.iter().position(|b| *b == b'=') {
+        Some(at) if at > 0 => Line::Setting {
+            name: trim(text, all.start..all.start + at),
+            value: trim(text, all.start + at + 1..all.end),
+        },
+        _ => Line::Odd,
+    }
+}
+
+impl Settings {
+    pub fn read(bytes: &[u8]) -> Self {
+        let lines = bytes.split_inclusive(|b| *b == b'\n');
+        Self { lines: lines.map(|line| (line.to_vec(), understand(line))).collect() }
+    }
+
+    /// The name and the value of every setting, in the order of the file. Some names, such as
+    /// `load_resource`, occur many times.
+    pub fn iter(&self) -> impl Iterator<Item = (Text, Text)> {
+        self.lines.iter().filter_map(|(text, line)| match line {
+            Line::Setting { name, value } => {
+                Some((Text(text[name.clone()].into()), Text(text[value.clone()].into())))
+            }
+            _ => None,
+        })
+    }
+
+    /// The value of a setting. If it is there more than once, the last one counts.
+    pub fn get(&self, name: &str) -> Option<Text> {
+        self.iter().filter(|(known, _)| known.is(name)).last().map(|(_, value)| value)
+    }
+
+    /// Changes the value of a setting where it stands, or adds a line for it at the end.
+    pub fn set(&mut self, name: &str, value: &str) {
+        let is_it = |(text, line): &&mut (Vec<u8>, Line)| matches!(line, Line::Setting { name: known, .. } if text[known.clone()] == *name.as_bytes());
+        if let Some((text, line)) = self.lines.iter_mut().rev().find(is_it) {
+            if let Line::Setting { value: place, .. } = line {
+                text.splice(place.clone(), value.bytes());
+            }
+            *line = understand(text);
+            return;
+        }
+        let windows = self.lines.first().is_some_and(|(text, _)| text.ends_with(b"\r\n"));
+        let end = if windows { "\r\n" } else { "\n" };
+        if let Some((text, _)) = self.lines.last_mut()
+            && !text.ends_with(b"\n")
+        {
+            text.extend(end.bytes());
+        }
+        let text = format!("{name} = {value}{end}").into_bytes();
+        let line = understand(&text);
+        self.lines.push((text, line));
+    }
+
+    /// Lines, counted from 1, that are neither a setting nor a remark nor the name of a section.
+    pub fn odd(&self) -> impl Iterator<Item = usize> {
+        let odd = |(at, (_, line)): (usize, &(_, Line))| (*line == Line::Odd).then_some(at + 1);
+        self.lines.iter().enumerate().filter_map(odd)
+    }
+
+    pub fn write(&self) -> Vec<u8> {
+        self.lines.iter().flat_map(|(text, _)| text).copied().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_value_changes_and_all_around_it_stays() {
+        let text = "# hills\r\nmap_min_x   = -180\r\nmap_sea_direction = -40 #foam\r\n\r\n[EDIT]\r\nload_resource = a\r\nload_resource = b\r\nwhat is this\r\n";
+        let mut settings = Settings::read(text.as_bytes());
+        assert_eq!(settings.write(), text.as_bytes());
+        assert_eq!(settings.get("map_sea_direction"), Some("-40".into()));
+        assert_eq!(settings.iter().filter(|(name, _)| name.is("load_resource")).count(), 2);
+        assert_eq!(settings.odd().collect::<Vec<_>>(), [8]);
+        settings.set("map_sea_direction", "25");
+        settings.set("num_hints", "12");
+        let changed = text.replace("-40 #foam", "25 #foam") + "num_hints = 12\r\n";
+        assert_eq!(String::from_utf8(settings.write()).unwrap(), changed);
+    }
+}

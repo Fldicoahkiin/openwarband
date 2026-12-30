@@ -2626,6 +2626,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "openwarband-module"
+version = "0.1.0"
+dependencies = [
+ "openwarband-table",
+ "openwarband-words",
+]
+
+[[package]]
 name = "openwarband-motion"
 version = "0.1.0"
 dependencies = [

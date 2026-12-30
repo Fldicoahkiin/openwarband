@@ -1,0 +1,83 @@
+# Modules
+
+[README](../README.md) · [Roadmap](roadmap.md#operations) · **Modules** · [Editing scenes](editing.md) · [Provenance](provenance.md) · [中文](zh-CN/modules.md)
+
+A module for Mount & Blade: Warband is a folder. Some forty text files in it hold its troops, items, menus and scripts, as the module system compiles them. This page says how the engine reads those files, and how it runs what is in them.
+
+- [The tables](#tables)
+- [How a table is described](#layouts)
+- [What was tried](#tried)
+- [Running the scripts](#scripts)
+- [Why it is made this way](#decisions)
+
+<a id="tables"></a>
+## The tables
+
+`openwarband-module` reads every table into rows with named fields. A field can be changed and rows can be added at the end of a list. What was not changed is written as it was, to the last byte.
+
+```rust
+use openwarband_module::{Value, read};
+
+let mut table = read("troops.txt", std::fs::read("troops.txt")?)?;
+let farmer = table.row_mut("troops", 12).unwrap();
+*farmer.get_mut("strength").unwrap() = Value::Whole(9);
+std::fs::write("troops.txt", table.write()?)?;
+```
+
+- **A row keeps its number.** Other tables and all scripts refer to a troop or an item by its place in the list. So rows are added at the end, and there is no way to put one between others.
+- **The numbers in front of lists follow** when a row is added.
+- **Mistakes are told with their place**, such as `scripts.txt:4: scripts 0 (game_start): …`.
+- **Texts are kept as bytes.** Some modules hold texts in more than one encoding.
+- **Older files are read as well**: dialogs, items, sounds and troops as games before Warband wrote them.
+
+`module.ini` and `game_variables.txt` have a setting on each line. Changing one leaves remarks and spaces around it alone.
+
+[ ] An editor for all tables, and tools for AI that change them.
+
+<a id="layouts"></a>
+## How a table is described
+
+Each table has a layout, which looks like the file with names in the place of values. This is the one of `party_templates.txt`:
+
+```text
+partytemplatesfile version 1
+{#templates}
+[templates:{id$} {name$} {flags} {menu} {faction} {personality} [members=6:{troop} (troop>=0?{least} {most} {flags} )]
+]
+```
+
+The same text serves for reading and for writing. The signs are explained at the top of `crates/module/src/layout.rs`, and all layouts are in `crates/module/src/tables.rs`. Names follow the public module system.
+
+<a id="tried"></a>
+## What was tried
+
+Nine modules with 276 tables: Native, Pendor in two forms, Viking Conquest, 1866, Gekokujo, Persistent Kingdoms, Star Wars Conquest and Undead Calradia.
+
+- Every file is written as it was, to the last byte.
+- Every word has a field with a name. Written anew from nothing but the values, no word comes out differently. In 13 files single spaces do, since other tools have written them.
+
+To try it with other modules, put their folders into one folder and run
+
+```sh
+OPENWARBAND_MODULES=folder cargo test -p openwarband-module -- --ignored --nocapture
+```
+
+<a id="scripts"></a>
+## Running the scripts
+
+[ ] The engine runs scripts, triggers, and the conditions of menus and dialogs by the rules of the original. Everything a module can see comes out as in WSE2 1.1.5.9, and what was measured there is a test.
+
+- [ ] **An operation that is missing** is named once, with its script and its place in it, and then passed over as if it were not there. At the end the engine says how many were passed over.
+- [ ] **Everything is plain data**, so a game can be saved at any time, and goes on in the same way.
+- [ ] **Plugins can hook** any operation and any script while the game runs.
+
+`cargo run -p openwarband-module --example measured -- Native changed` makes a copy of a module that writes down its own state while a new game starts. Two engines that run it can be compared line by line, because all random numbers come from a script in the copy.
+
+<a id="decisions"></a>
+## Why it is made this way
+
+| Question | Taken | Not taken |
+|---|---|---|
+| What a table is in memory | Rows with named fields, by a layout | A type in Rust for every table: forty readers and forty writers, which drift apart |
+| How files stay the same | Rows that were not changed are copied from the file | Writing everything anew: spaces of other tools would change |
+| What proves that a file is understood | Writing it from the values alone, and comparing | Comparing the written file: it would also be the same if nothing were understood |
