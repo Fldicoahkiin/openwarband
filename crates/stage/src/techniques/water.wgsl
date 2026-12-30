@@ -47,9 +47,6 @@ fn technique(v: Varying) -> Lit {
     }
 
     let room = room_behind(v.clip);
-    if room < 0.0 {
-        discard;
-    }
     var alpha = select((1.0 - 0.3 * eye.z) * v.color.a, 1.0, MUD);
     // Shallow water is clear at its edge, and deep water hides everything.
     alpha *= saturate(room / FAR * 2048.0);
@@ -60,5 +57,6 @@ fn technique(v: Varying) -> Lit {
         alpha *= 1.75;
     }
     alpha *= select(1.0, 1.25, MUD);
-    return Lit(vec3f(0.0), color, saturate(alpha));
+    // Nothing with an alpha below 0 is drawn.
+    return Lit(vec3f(0.0), color, select(saturate(alpha), -1.0, room < 0.0));
 }
