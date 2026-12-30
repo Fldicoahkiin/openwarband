@@ -42,14 +42,17 @@ pub static THINKING: [Parameter; 8] = [
             "奉命守在一处时，敌人进到多少米以内他会上去打。"
         )
     }),
-    Parameter::number("ai.holds", 0.4, [0.0, 60.0], Origin::Unknown, || {
+    Parameter::number("ai.holds", 0.18, [0.0, 60.0], Origin::Measured, || {
         say!(
-            "Seconds at most that he holds a strike before he releases it.",
-            "举着武器最多等多少秒再挥出去。"
+            "Seconds at most that he holds a strike that is ready before he releases it.",
+            "武器举好以后，最多再等多少秒挥出去。"
         )
     }),
-    Parameter::number("ai.rests", 0.8, [0.0, 60.0], Origin::Unknown, || {
-        say!("Seconds at most between two of his strikes.", "两次出手之间最多隔多少秒。")
+    Parameter::number("ai.rests", 1.36, [0.0, 60.0], Origin::Measured, || {
+        say!(
+            "Seconds at most from the end of a strike until he readies the next one.",
+            "一次出手收完以后，最多隔多少秒再举起武器。"
+        )
     }),
     Parameter::number("ai.parries", 0.5, [0.0, 1.0], Origin::Unknown, || {
         say!(
@@ -111,9 +114,12 @@ pub struct Thought {
     moves_at: f64,
     /// The place that he goes to, if he does not go for somebody.
     place: Option<Frame>,
-    /// When he releases his strike, and when he may begin another one.
-    releases_at: f64,
+    /// Whether he has been in the middle of a strike, and when he may begin another one.
+    strikes: bool,
     strikes_at: f64,
+    /// Seconds that he holds the present one when it is ready, and since when it has been.
+    holds: f32,
+    ready_since: Option<f64>,
     /// The strike of somebody that he has made up his mind about, and whether he parries it.
     seen: Option<(AgentId, u32)>,
     parries: bool,
@@ -404,15 +410,22 @@ impl Mission {
             }
         }
         self.agents.controls[id].parry = None;
-        match self.agents.doing[id].attack {
+        let doing = &self.agents.doing[id];
+        let (attack, is_ready) = (doing.attack, doing.channels[1].progress >= 1.0);
+        let thought = &mut self.agents.thoughts[id];
+        match attack {
             Attack::Readying => {
-                if now >= self.agents.thoughts[id].releases_at {
-                    let rest = self.thinking.rests * self.draw(id);
+                thought.strikes = true;
+                let since = is_ready.then(|| *thought.ready_since.get_or_insert(now));
+                if since.is_some_and(|since| now - since >= f64::from(thought.holds)) {
                     self.agents.controls[id].attack = None;
-                    self.agents.thoughts[id].strikes_at = now + f64::from(rest);
                 }
             }
-            Attack::None | Attack::AfterRelease => {
+            Attack::None => {
+                if std::mem::take(&mut thought.strikes) {
+                    let rest = self.thinking.rests * self.draw(id);
+                    self.agents.thoughts[id].strikes_at = now + f64::from(rest);
+                }
                 let off = yaw_to(theirs.at - own.at) - own.yaw();
                 let ready = now >= self.agents.thoughts[id].strikes_at && off.cos() > 0.85;
                 if !ready || far > self.reach(id) * 1.1 {
@@ -420,12 +433,16 @@ impl Mission {
                 } else if self.agents.controls[id].attack.is_none() {
                     let ways = fight::ways(self, id);
                     let which = (self.draw(id) * ways.len() as f32) as usize;
-                    let hold = self.thinking.holds * self.draw(id);
+                    let holds = self.thinking.holds * self.draw(id);
                     self.agents.controls[id].attack = ways.get(which).copied();
-                    self.agents.thoughts[id].releases_at = now + f64::from(hold);
+                    let thought = &mut self.agents.thoughts[id];
+                    (thought.holds, thought.ready_since) = (holds, None);
                 }
             }
-            _ => self.agents.controls[id].attack = None,
+            _ => {
+                thought.strikes = true;
+                self.agents.controls[id].attack = None;
+            }
         }
     }
 

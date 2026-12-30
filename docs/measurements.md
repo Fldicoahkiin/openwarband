@@ -58,20 +58,22 @@ After the key is let go, the player loses about 0.7 every 0.1 seconds and stands
 <a id="speed"></a>
 ## Running speed
 
-An infantryman who carries nothing and runs straight ahead on level ground has a speed of
+How fast an infantryman runs straight ahead on level ground follows from his agility, athletics and the weight of his things, in metres a second:
 
 ```text
-0.0291 × (118 + 0.7 × agility + 3 × athletics)    metres a second
+0.0291 × (90 + (28 + 0.7 × agility + 3 × athletics) ÷ (1 + weight ÷ 80))
 ```
 
-With an agility of 10 and no athletics that is 3.6 metres a second. A point of athletics is worth a little more than four points of agility. At agility 30 and athletics 10, people are 1.6% slower than this says.
+A point of athletics is worth a little more than four points of agility. Weight costs more speed the more athletics people have. At agility 30 and athletics 10, they are about 1% slower than this says.
 
-Body armour slows people down, and costs more speed the more athletics they have:
-
-| Weight of the armour | 11 | 15 | 17 | 21 | 24 |
-|---|---|---|---|---|---|
-| Slower with athletics 0 | 3.3% | 4.3% | 4.9% | 5.8% | 6.5% |
-| Slower with athletics 5 | 4.3% | 5.5% | 6.2% | 7.4% | 8.2% |
+| Agility | Athletics | Weight | Original | By the formula |
+|---|---|---|---|---|
+| 24 | 5 | 0 | 4.36 | 4.36 |
+| 10 | 9 | 0 | 4.41 | 4.42 |
+| 10 | 0 | 11 | 3.52 | 3.51 |
+| 10 | 0 | 24 | 3.40 | 3.40 |
+| 10 | 5 | 11 | 3.90 | 3.90 |
+| 10 | 5 | 24 | 3.74 | 3.74 |
 
 <a id="jumping"></a>
 ## Jumping
@@ -92,22 +94,6 @@ These are 80 foot soldiers in a fight, all moved by the AI. They move in eight d
 | Forwards without running | 0.67 |
 
 A diagonal is exactly 45 degrees. Turning on the spot uses `turn_left` and `turn_right` and reaches about 260 degrees a second, and so does turning while walking.
-
-How fast people run follows from their agility, athletics and the weight of their things, in metres a second:
-
-```
-speed = 0.0291 × (90 + (28 + 0.7 × agility + 3 × athletics) ÷ (1 + weight ÷ 80))
-```
-
-| Agility | Athletics | Weight | Original | By the formula |
-|---|---|---|---|---|
-| 15 | 5 | 0 | 4.18 | 4.18 |
-| 24 | 5 | 0 | 4.36 | 4.36 |
-| 10 | 9 | 0 | 4.41 | 4.42 |
-| 10 | 0 | 11 | 3.52 | 3.51 |
-| 10 | 0 | 24 | 3.40 | 3.40 |
-| 10 | 5 | 11 | 3.90 | 3.90 |
-| 10 | 5 | 24 | 3.74 | 3.74 |
 
 <a id="crowd"></a>
 ## A crowd against one man
@@ -135,6 +121,19 @@ Swadian infantry with nothing but melee weapons are ordered to charge a player w
 ## Being hit, falling and dying
 
 Forty foot soldiers on two sides fight each other for 45 seconds, recorded 77 times a second, without horses, kicks or arrows. There were 133 hits and 32 deaths, and no strike hit two people.
+
+<a id="striking"></a>
+### The time between strikes
+
+All 40 are moved by the AI and have weapons for one hand or both. The numbers are seconds:
+
+| | First quarter | Median | Third quarter |
+|---|---|---|---|
+| From raising the weapon to the strike, for which the movement itself takes 0.35 | 0.40 | 0.44 | 0.47 |
+| From the end of a strike to raising the weapon again | 0.40 | 0.68 | 1.12 |
+| From one strike to the next | 1.78 | 1.89 | 2.04 |
+
+- [ ] Of 497 times that a weapon was raised, 247 did not end in a strike. Mostly it was raised again in another direction.
 
 <a id="struck"></a>
 ### Being hit
