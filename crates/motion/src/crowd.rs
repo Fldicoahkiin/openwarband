@@ -1,14 +1,12 @@
 //! People who make room for each other.
 
-use crate::{Person, PersonId, STEP, Target, TargetId, Whom, World, parameters::Crowding};
+use crate::{Person, PersonId, STEP, Target, TargetId, Whom, World, parameters::Rules};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
-/// How wide the trunk of somebody is for walls, as a share of the height: half of what he needs to pass.
-pub(crate) const TRUNK: f32 = 0.17;
 /// Metres per second and second at which people slow down before others, and at which they turn aside.
 const SLOWS: f32 = 3.0;
 const TURNS_ASIDE: f32 = 20.0;
@@ -46,7 +44,7 @@ pub(crate) struct Crowd {
     /// From left to right.
     all: Vec<Stander>,
     widest: f32,
-    rules: Crowding,
+    rules: Rules,
     /// Nanoseconds for which people have looked for room, if that is to be known.
     took: Option<AtomicU64>,
 }
@@ -71,7 +69,7 @@ impl Target {
 impl World {
     pub(crate) fn crowd(&self) -> Crowd {
         let people = self.people.iter().filter(|(_, one)| !one.person.loose);
-        let people = people.map(|(id, one)| one.person.stander(*id, self.crowding.width));
+        let people = people.map(|(id, one)| one.person.stander(*id, self.rules.width));
         let targets = self.targets.iter().map(|(id, mark)| Stander {
             whom: Whom::Target(*id),
             at: mark.target.at,
@@ -83,7 +81,7 @@ impl World {
             people.chain(targets).filter(|one| one.at.is_finite() && one.radius >= 0.0).collect();
         all.sort_by(|a, b| a.at.x.total_cmp(&b.at.x).then(a.whom.cmp(&b.whom)));
         let widest = all.iter().map(|one| one.radius).fold(0.0, f32::max);
-        Crowd { all, widest, rules: self.crowding, took: self.watched.then(AtomicU64::default) }
+        Crowd { all, widest, rules: self.rules, took: self.watched.then(AtomicU64::default) }
     }
 }
 
@@ -102,8 +100,8 @@ impl Person {
 }
 
 impl Crowd {
-    pub fn width(&self) -> f32 {
-        self.rules.width
+    pub fn rules(&self) -> &Rules {
+        &self.rules
     }
 
     pub fn took(&self) -> Duration {

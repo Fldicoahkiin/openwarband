@@ -14,7 +14,7 @@ use std::{
     path::Path,
     sync::Arc,
 };
-use support::{MAN, man_moves};
+use support::{MAN, at_once, man_moves};
 
 struct Random(u64);
 
@@ -476,6 +476,7 @@ fn bodies_that_lack_something_walk_and_fall_like_others() {
         let figure = Arc::new(Figure::new(model, about.clone()).unwrap());
         let graph = man_moves(&figure);
         let mut world = World::new();
+        at_once(&mut world);
         world.add_solid(&ground).unwrap();
         let id = world.add(Person::new(figure.clone(), graph, Vec3::ZERO, 0.0));
         world.person_mut(id).unwrap().set("speed", 1.4);

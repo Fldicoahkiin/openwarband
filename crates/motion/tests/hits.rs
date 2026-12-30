@@ -317,10 +317,10 @@ fn he_turns_as_fast_as_his_graph_says() {
         let mut fight = Fight::new(&(figure.clone(), graph));
         let person = fight.world.person_mut(fight.striker).unwrap();
         person.facing = Some(3.0);
-        (0..36).for_each(|_| fight.world.step());
+        (0..45).for_each(|_| fight.world.step());
         fight.world.person(fight.striker).unwrap().root.yaw()
     };
     let (slow, usual) = (turned("turns = 1,"), turned(""));
-    assert!((0.5..0.62).contains(&slow), "{slow}");
+    assert!((0.7..0.78).contains(&slow), "{slow}");
     assert!((usual - 3.0).abs() < 0.05, "{usual}");
 }

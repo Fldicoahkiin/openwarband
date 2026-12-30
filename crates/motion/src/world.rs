@@ -4,7 +4,7 @@ use crate::{
     Floor, Graph, Ground, Obstacle, Person, Rigid, STEP, Trunk,
     bump::{Bump, MOST_BUMPS, Meets, Posts, Touching},
     crowd::Marks,
-    parameters::Crowding,
+    parameters::Rules,
     person::Loosen,
     physique::Physique,
     rigid::{between, spin_of},
@@ -271,7 +271,7 @@ pub struct World {
     pub(crate) physics: r::PhysicsWorld,
     groups: [u32; GROUPS as usize],
     next: u32,
-    pub(crate) crowding: Crowding,
+    pub(crate) rules: Rules,
     pub(crate) watched: bool,
     times: Times,
     threads: Option<usize>,
@@ -321,7 +321,7 @@ impl World {
             physics,
             groups: [0; GROUPS as usize],
             next: 0,
-            crowding: Crowding::default(),
+            rules: Rules::default(),
             watched: false,
             times: Times::default(),
             threads: None,
@@ -559,7 +559,7 @@ impl World {
             );
             // Hands, feet and what is held go through other bodies. There would be hundreds of touches
             // where some lie on each other, and nobody misses these.
-            let light = part.sticks_out || part.mass < whole * LIGHT || !self.crowding.knocks;
+            let light = part.sticks_out || part.mass < whole * LIGHT || !self.rules.knocks;
             let own = if light { alone(group) } else { groups(group) };
             let shape = shape.mass(part.mass).friction(0.8).collision_groups(own);
             let shape = if part.sticks_out {

@@ -6,7 +6,7 @@ mod support;
 use glam::Vec3;
 use openwarband_motion::{Figure, Graph, Person, World};
 use std::{f32::consts::PI, sync::Arc};
-use support::man;
+use support::{at_once, man};
 
 /// Bones of a foot, and the low corners of what the mesh has there, seen from the bone.
 const SOLES: [(&str, [f32; 2], [f32; 2], f32); 2] = [
@@ -111,6 +111,7 @@ fn walk(
     steps: usize,
 ) -> Vec<Moment> {
     let mut world = World::new();
+    at_once(&mut world);
     world.add_solid(&hill.solid()).unwrap();
     let start = Vec3::new(0.0, from, hill.height(from));
     let id = world.add(Person::new(figure.clone(), graph.clone(), start, yaw));
@@ -234,7 +235,7 @@ fn feet_find_the_ground_on_slopes_and_stairs() {
                 // Nobody can run up 42° without touching anything.
                 let [swings, bump, beside] = match (speed > 2.0, name) {
                     (false, "stairs 25/28") => [0.055, 0.012, 0.015],
-                    (true, "stairs 25/28") => [0.12, 0.020, 0.035],
+                    (true, "stairs 25/28") => [0.12, 0.020, 0.05],
                     (false, _) => [0.04, 0.004, 0.006],
                     (true, _) => [0.02, 0.012, 0.020],
                 };

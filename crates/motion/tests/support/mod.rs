@@ -3,7 +3,8 @@
 
 use glam::{Quat, Vec3};
 use openwarband_model::{Clip, Curve, CurveShape, Model, Node, Track, Transform, Turn, Vector};
-use openwarband_motion::{Figure, Graph, abouts};
+use openwarband_motion::{Figure, Graph, PARAMETERS, World, abouts};
+use openwarband_table::{By, Parameters};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -271,3 +272,12 @@ pub const MISTAKES: &[(&str, &str, &str)] = &[
     ("start = 0 },", "start = 9 },", "test.lua:3: `speed` goes from 0 to 3 and starts at 9"),
     ("\tlayers = {", "\tlayers = { {", ""),
 ];
+
+/// Lets people have all of their speed from the first step on, and uphill as well.
+pub fn at_once(world: &mut World) {
+    let mut parameters = Parameters::of(&PARAMETERS);
+    for name in ["walk.first", "walk.climbs"] {
+        parameters.set(By::Player, name, 1.0).unwrap();
+    }
+    world.follow(&parameters);
+}

@@ -13,6 +13,13 @@ Written by the engine from the lists in its code. Each value here can be changed
 
 If several change the same one, the one farther down in this table counts. Of two plugins it is the one who did it last, and an AI counts as the player. [`plugin.parameters()`](script-api.md#plugin-parameters) lists them with their present values and tells who has changed them.
 
+<a id="blow"></a>
+## `blow`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `blow.bends` | off |  | chosen for this engine | The trunk of somebody who is pushed gives way at once, before the movement that answers it gets going. |
+
 <a id="crowd"></a>
 ## `crowd`
 
@@ -23,3 +30,21 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `crowd.press` | 4 | 0, 20 | set after measurements of the original | How hard they press: metres a second for each metre that they are too close. |
 | `crowd.soft` | 0.12 | 0, 2 | set after measurements of the original | How many metres somebody gets into another one before he comes no farther. |
 | `crowd.width` | 0.47 | 0, 1 | set after measurements of the original | How wide somebody is for others, as a share of his height. Two who are closer than that press each other apart. |
+
+<a id="walk"></a>
+## `walk`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `walk.ahead` | 0.355 | 0, 10 | set after measurements of the original | How many metres from his middle a wall stops him that he walks into, for somebody who is 1.8 m high. Taller people have more, as with the next three. |
+| `walk.brakes` | off |  | chosen for this engine | He slows down before a wall. Without it, he goes on until it stops him. |
+| `walk.climbs` | 0.7 | 0.1, 1 | set after measurements of the original | The share of his speed that he has on the way up a step or a slope, and for a while after that. With 1 it makes no difference. |
+| `walk.first` | 0.83 | 0.1, 1 | set after measurements of the original | The share of his speed that he has for the first two seconds on his way. It takes another second to all of it. With 1 he has it from the start. |
+| `walk.gains` | 7.3 | 0.1, 1000 | set after measurements of the original | How quickly somebody gets faster, in metres a second for each second. A graph that says `change` for its speed has its own. |
+| `walk.head` | 1.635 | 0.1, 10 | set after measurements of the original | How many metres above the ground there has to be room for him. |
+| `walk.loses` | 7 | 0.1, 1000 | set after measurements of the original | How quickly he gets slower, in the same way. |
+| `walk.side` | 0.3025 | 0.01, 10 | set after measurements of the original | How many metres of room he needs to each side of his middle. |
+| `walk.steepest` | 62.5 | 0, 89 | set after measurements of the original | How many degrees steep a slope may be that he gets up. |
+| `walk.step` | 0.565 | 0, 10 | set after measurements of the original | How many metres a step may rise. |
+| `walk.turn_gains` | 0 | 0, 1000 | chosen for this engine | How quickly his turning gets faster and slower, in radians a second for each second. With 0 it does at once. |
+| `walk.turns` | 4.5 | 0, 1000 | set after measurements of the original | How fast he turns at most, in radians a second. A graph that says `turns` has its own. |

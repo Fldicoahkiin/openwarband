@@ -245,7 +245,7 @@ impl World {
     /// touches whom in this step.
     pub(crate) fn meet(&mut self, people: &mut BTreeMap<PersonId, Someone>) -> Touching {
         let (mut touching, mut near) = (Touching::new(), BTreeSet::new());
-        let knocks = self.crowding.knocks;
+        let knocks = self.rules.knocks;
         let flying: Vec<Flies> =
             people.iter().filter_map(|(id, one)| self.flies(*id, one)).collect();
         let standing = self.standing(people, &flying);

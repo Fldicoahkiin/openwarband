@@ -25,8 +25,6 @@ const MOST_LAYERS: usize = 16;
 const MOST_POINTS: usize = 100;
 /// Bones that one state strikes with.
 const MOST_WITH: usize = 32;
-/// Radians a second at which a figure turns whose graph does not say it.
-const TURNS: f32 = 9.0;
 
 /// A value that the game sets.
 #[derive(Clone, Debug, PartialEq)]
@@ -195,8 +193,8 @@ pub struct Graph {
     pub start: usize,
     /// The value that says how fast the figure goes, if a state walks.
     pub speed: Option<usize>,
-    /// Radians a second at which it turns at most.
-    pub turns: Amount,
+    /// Radians a second at which it turns at most. Without it, the parameter `walk.turns` says so.
+    pub turns: Option<Amount>,
     by_name: HashMap<String, usize>,
 }
 
@@ -470,10 +468,8 @@ impl Checker<'_> {
                 }
             }
         }
-        let turns = match table.get("turns") {
-            Some(value) => self.amount(value, "turns", 0.0, 1000.0).unwrap_or(Amount::Fixed(TURNS)),
-            None => Amount::Fixed(TURNS),
-        };
+        let turns =
+            table.get("turns").and_then(|value| self.amount(value, "turns", 0.0, 1000.0).ok());
         let layers = match table.get("layers") {
             Some(value) => self.layers(value)?,
             None => vec![],

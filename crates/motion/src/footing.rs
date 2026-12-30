@@ -14,7 +14,9 @@ const ROW: usize = 2 * SIDE as usize + 1;
 const ASKEW: Vec2 = Vec2::new(0.939_692_6, 0.342_020_1);
 /// Up to this much above or below the slope that is there already, ground belongs to it. From the second
 /// on it does not at all.
-const FITS: [f32; 2] = [0.3, 0.5];
+const FITS: [f32; 2] = [0.566, 0.6];
+/// How far up it is looked for ground: what is higher than a step may still be too low for a wall.
+const UP: f32 = 0.9;
 /// The share of the ground around that has to be there to stand on.
 const LEAST: f32 = 0.12;
 
@@ -36,6 +38,7 @@ struct Spot {
 pub(crate) struct Around {
     spots: Vec<Option<Spot>>,
     slope: Vec2,
+    highest: f32,
     last: Option<Vec3>,
     /// Which spot is looked at again next.
     again: usize,
@@ -45,6 +48,11 @@ impl Around {
     /// How the ground rises that was last looked at.
     pub fn slope(&self) -> Vec2 {
         self.slope
+    }
+
+    /// How high the ground around is where it is highest.
+    pub fn highest(&self) -> f32 {
+        self.highest
     }
 
     /// The ground below and around a place. None if there is none within reach of a step.
@@ -67,6 +75,10 @@ impl Around {
             }
         }
         self.slope = found.map_or(Vec2::ZERO, |found| found.slope);
+        if found.is_none() {
+            // In the air, what was out of reach a step ago may be within it now.
+            self.last = None;
+        }
         found
     }
 
@@ -77,6 +89,7 @@ impl Around {
         let middle = [own.x.round() as i64, own.y.round() as i64];
         let (mut whole, mut there) = (0.0, 0.0);
         let (mut away, mut high) = (Vec2::ZERO, 0.0);
+        self.highest = f32::MIN;
         let (mut xx, mut xy, mut yy, mut rise) = (0.0, 0.0, 0.0, Vec2::ZERO);
         for i in -SIDE..=SIDE {
             for j in -SIDE..=SIDE {
@@ -94,11 +107,12 @@ impl Around {
                 let spot = &mut self.spots[row(place[0]) * ROW + row(place[1])];
                 let known = spot.filter(|spot| spot.place == place).unwrap_or_else(|| {
                     let from = at + off.extend(expected);
-                    let floor = ground.under(from, FITS[1] * size, FITS[1] * size);
+                    let floor = ground.under(from, UP * size, FITS[1] * size);
                     Spot { place, height: floor.map(|floor| floor.height) }
                 });
                 *spot = Some(known);
                 let Some(height) = known.height.map(|height| height - at.z) else { continue };
+                self.highest = self.highest.max(at.z + height);
                 let beyond = ((height - expected).abs() / size - FITS[0]) / (FITS[1] - FITS[0]);
                 let share = share * (1.0 - smooth(beyond));
                 there += share;

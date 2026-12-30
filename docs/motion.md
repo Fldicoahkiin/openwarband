@@ -51,7 +51,7 @@ return {
 | `takes` | [Values](#takes) that the game sets | None |
 | `start` | The state that everybody begins in | It is needed |
 | `states` | What the figure can be doing | It is needed |
-| `turns` | How many radians a second he turns at most | 9 |
+| `turns` | How many radians a second he turns at most | the parameter [`walk.turns`](parameters.md#walk) |
 | `go` | [Rules](#rules): what leads from one state to another. The first one that applies is followed | The figure stays in its first state |
 | `layers` | [Parts of the body](#layers) that move by themselves | The whole body moves as one |
 | `adds` | [Small movements](#adds) on top of what goes on: a jolt, a recoil, breath | Nothing is added |
@@ -228,6 +228,8 @@ A thrown body collides with the ground and with walls, comes to rest, and gets u
 **Into somebody else.** When a body flies into somebody who stands there, the engine sends him the event `bumped`, with the direction, the height, and a push of 0.3 m at most. A graph may let him sway: `{ from = "any", add = "jolt", on = "bumped" }`. The body flies on, and people walk over whoever lies still.
 
 With `crowd.knocks`, the body loses speed to him, more if it hits him with the trunk than with a hand, and the push is as many metres as somebody flies who is thrown so fast. The rules say what he does, as after a blow: `{ from = "any", to = "thrown", on = "bumped", when = "push > 0.8" }`. Without a rule for `bumped` he stands there like a post.
+
+**On his way,** somebody has 83% of `speed` for the first two seconds, and all of it a second later. Up steps and slopes he has 70% of it. A wall stops him at once, and he does not slow down before it. How narrow a gap, how high a step and how steep a slope he gets through and up is as [measured in the original](measurements.md#walking), for his height. Each of these numbers is a [parameter](parameters.md#walk).
 
 **In a crowd,** people walk straight on. Those who get too close to each other are softly pressed apart, so many can press in on one. A [target](script.md#people) gives way to nobody. How wide they are and how hard they press is set after [measurements of the original](measurements.md#crowd).
 

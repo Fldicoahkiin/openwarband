@@ -3,12 +3,13 @@
 use crate::{
     Figure, Ground, Leftover, PersonId, Rigid, Trunk,
     adding::Adding,
-    crowd::{Crowd, Stander, TRUNK, Yielding},
+    crowd::{Crowd, Stander, Yielding},
     feet::{Feet, Walk, Wish},
     footing::{Around, Footing, smooth},
     graph::{Fact, Facts, Graph, Rule, Take},
     leftover::{Fade, PLACE, SPEED},
     movement::Curve,
+    parameters::{Gait, Rules},
     playing::{Cause, Part, Playing, Told, pose, way},
     rigid::{between, spin_of, wrap},
 };
@@ -27,16 +28,25 @@ const SHORTEST: f32 = 0.15;
 const LONGEST: f32 = 2.0;
 /// Metres per second and second at which a figure is brought to the speed of its next movement.
 const BRAKE: f32 = 18.0;
-/// How fast the turning of a figure may change that faces another way, in radians for each second.
-const TURN_HASTE: f32 = 40.0;
 /// Metres a second from which on the height goes with the slope and not with the feet, for a figure of
 /// 1.8 m, and how closely the root follows it.
 const GOES: f32 = 0.7;
 const FOLLOWS: f32 = 16.0;
 pub(crate) const GRAVITY: f32 = 9.81;
 const FASTEST_FALL: f32 = 25.0;
-/// Metres per second and second at which `speed` changes when the graph does not say.
-const HASTE: f32 = 9.0;
+/// Seconds on his way for which somebody has only the first share of his speed, and in which he gets
+/// the rest.
+const FIRST: f32 = 2.0;
+const THEN: f32 = 1.0;
+/// Metres that the ground rises for each metre from which on that is climbing, how much it falls when
+/// it has come to its end, and the seconds that it lasts on level ground.
+const CLIMBS: f32 = 0.2;
+const DESCENDS: f32 = -0.1;
+const CLIMBS_ON: f32 = 1.5;
+/// Metres a second below which somebody is not on his way.
+const STANDS: f32 = 0.1;
+/// Half the thickness, in metres, of what looks for obstacles that are only a little too high to step on.
+const FEELER: f32 = 0.008;
 /// How high the hips are, as a share of the length of the legs, when feet take hold of the ground and
 /// when they let go of it. Someone who lies does not stand.
 const UPRIGHT: [f32; 2] = [0.55, 0.45];
@@ -166,6 +176,9 @@ pub struct Person {
     sunk: Fade,
     /// How far it is lifted so that it does not sink deeper, and how fast that changes.
     lift: [f32; 2],
+    /// Seconds that he has been on his way, and that he still climbs.
+    walks: f32,
+    climbs: f32,
     /// Seconds for which a loose body has hardly moved.
     at_rest: f32,
     /// Whether physics moves the bones, and why.
@@ -274,6 +287,8 @@ impl Person {
             deep: 0.0,
             sunk: Fade::default(),
             lift: [0.0; 2],
+            walks: 0.0,
+            climbs: 0.0,
             at_rest: 0.0,
             loose: false,
             cause: Cause::default(),
@@ -685,7 +700,8 @@ impl Person {
 
     /// One step, up to where physics takes over.
     pub(crate) fn step(&mut self, id: PersonId, ground: &dyn Ground, crowd: &Crowd) {
-        self.follow();
+        let rules = *crowd.rules();
+        self.follow(&rules.walk);
         let was_loose = self.loose;
         let mut begun = self.decide();
         self.end_layers(&mut begun);
@@ -733,7 +749,7 @@ impl Person {
         if !on_ground {
             self.feet.release();
         }
-        let around = (ground, crowd, self.stander(id, crowd.width()));
+        let around = (ground, crowd, self.stander(id, rules.width));
         let speed = self.advance(&begun, switches || renewed, on_ground, around);
         // The feet want to know where the new movement, with steps as long as they are now, would have
         // had them a step ago.
@@ -742,7 +758,7 @@ impl Person {
         begun.base |= switches || renewed;
         let joined = (joins || switches).then(|| self.join(&begun, &start));
         if begun.base {
-            self.flinch();
+            self.flinch(&rules);
         }
         self.local.clear();
         self.local.extend_from_slice(&self.target);
@@ -750,7 +766,7 @@ impl Person {
             left.pass(STEP);
             left.apply(bone);
         }
-        self.turn_to_face();
+        self.turn_to_face(&rules.walk);
         let settled = self.local.clone();
         if on_ground {
             self.lies = false;
@@ -861,12 +877,38 @@ impl Person {
     }
 
     /// Lets the values go where the game wants them.
-    fn follow(&mut self) {
+    fn follow(&mut self, walk: &Gait) {
+        let share = self.share_of_speed(walk);
         for (n, take) in self.graph.takes.iter().enumerate() {
-            let most = take.change.or((Some(n) == self.graph.speed).then_some(HASTE));
-            let most = most.map_or(f32::MAX, |most| most * STEP);
-            self.takes[n] += (self.goals[n] - self.takes[n]).clamp(-most, most);
+            let goes = Some(n) == self.graph.speed;
+            let goal = if goes { self.goals[n] * share } else { self.goals[n] };
+            let change = goal - self.takes[n];
+            let own = if goal.abs() > self.takes[n].abs() { walk.gains } else { walk.loses };
+            let most = take.change.or(goes.then_some(own)).map_or(f32::MAX, |most| most * STEP);
+            self.takes[n] += change.clamp(-most, most);
         }
+    }
+
+    /// How much of the speed that he is told somebody goes with: less at first, and less uphill.
+    fn share_of_speed(&mut self, walk: &Gait) -> f32 {
+        let goes = (self.before[0].root.at - self.before[1].root.at).xy() / STEP;
+        let Some(way) = goes.try_normalize().filter(|_| goes.length() > STANDS) else {
+            (self.walks, self.climbs) = (0.0, 0.0);
+            return walk.first;
+        };
+        self.walks += STEP;
+        let rises = self.around.slope().dot(way);
+        self.climbs = match rises {
+            _ if rises > CLIMBS => CLIMBS_ON,
+            _ if rises < DESCENDS => 0.0,
+            _ => (self.climbs - STEP).max(0.0),
+        };
+        let first = walk.first + (1.0 - walk.first) * ((self.walks - FIRST) / THEN).clamp(0.0, 1.0);
+        if self.climbs <= 0.0 || walk.climbs >= 1.0 {
+            return first;
+        }
+        // He has that speed along the slope, and what he goes with counts over the ground.
+        first.min(walk.climbs / (1.0 + rises.max(0.0).powi(2)).sqrt())
     }
 
     /// Takes away the states of layers that have come to their end.
@@ -946,7 +988,7 @@ impl Person {
         self.advance_time();
         if let (Some(round), Some(wanted)) = (round, wanted) {
             let speed = crowd.make_room(&own, wanted + slide, &mut self.yielding);
-            let speed = self.keep_clear(speed, ground);
+            let speed = self.keep_clear(speed, ground, &crowd.rules().walk);
             let ahead = facing * round.way.normalize_or_zero();
             // Someone who still goes much faster than this walk is meant for does not take faster steps
             // than legs can.
@@ -970,36 +1012,67 @@ impl Person {
             self.root = self.root * self.carried(&from, &to);
             let speed = (self.root.at - before) / STEP + slide;
             let speed = crowd.make_room(&own, speed, &mut self.yielding);
-            self.root.at = before + self.keep_clear(speed, ground) * STEP;
+            self.root.at = before + self.keep_clear(speed, ground, &crowd.rules().walk) * STEP;
         }
         (self.root.at - before) / STEP
     }
 
-    /// The speed with which a figure does not run into a wall: it slows down before one, and goes on
-    /// along it.
-    fn keep_clear(&self, mut speed: Vec3, ground: &dyn Ground) -> Vec3 {
-        let height = self.figure.height;
-        let at = |share: f32| self.root.at + Vec3::Z * (height * share);
-        let trunk = Trunk { low: at(0.37), high: at(0.8), radius: height * TRUNK };
-        for _ in 0..3 {
-            // It goes up and down with the ground.
-            let goes = speed + Vec3::Z * self.around.slope().dot(speed.xy());
-            let fast = goes.length();
-            let Some(way) = goes.try_normalize().filter(|_| fast > 0.01) else { break };
-            let look = fast * fast / (2.0 * BRAKE) + fast * STEP;
-            let Some(obstacle) = ground.ahead(trunk, way, look) else { break };
-            let normal = Vec3::new(obstacle.normal.x, obstacle.normal.y, 0.0);
-            // A slope that can be walked is none.
-            let Some(away) = normal.try_normalize().filter(|_| normal.length() > 0.7) else {
-                break;
-            };
-            let into = -speed.dot(away);
-            let left = obstacle.far * -way.dot(away);
-            let most = (2.0 * BRAKE * (left - fast * STEP).max(0.0)).sqrt();
-            if into <= most {
-                break;
+    /// The speed with which a figure does not run into a wall: it goes on along it.
+    fn keep_clear(&self, mut speed: Vec3, ground: &dyn Ground, walk: &Gait) -> Vec3 {
+        let size = self.figure.height / 1.8;
+        // The hips go up a slope or a step earlier than his middle is over it.
+        let floor = ground.under(self.root.at, walk.step * size, walk.step * size);
+        let floor = floor.map_or(self.root.at.z, |floor| floor.height.min(self.root.at.z));
+        let at = |metres: f32| self.root.at.with_z(floor + metres * size);
+        let low = walk.step + walk.side;
+        // What is lower than a step stands in nobody's way.
+        let high = at((walk.head - walk.side).max(low));
+        let trunk = Trunk { low: at(low), high, radius: walk.side * size };
+        let feeler = at(walk.step + FEELER);
+        let feeler = Trunk { low: feeler, high: feeler, radius: FEELER * size };
+        let feels = self.around.highest() > floor + walk.step * size;
+        let slope = self.around.slope();
+        // On its way up with the ground, a trunk does not meet a slope that is too steep. That rises
+        // by more than a step where the steepest one rises by just a step.
+        let level = speed.with_z(0.0).normalize_or_zero();
+        let flat = walk.step * size * (1.0 - walk.steepest * walk.steepest).sqrt() / walk.steepest;
+        if feels && level != Vec3::ZERO {
+            let ahead = at(0.0) + level * flat;
+            let next = ground.under(ahead, 2.0 * walk.step * size, 0.0);
+            if next.is_some_and(|next| next.height - floor > walk.step * size + 1e-3) {
+                speed -= level * speed.dot(level);
             }
-            speed += away * (into - most);
+        }
+        for round in 0..=3 {
+            // It goes up and down with the ground.
+            let goes = speed + Vec3::Z * slope.dot(speed.xy());
+            // A wall that he walks into stops him earlier than one that is beside him.
+            let look = |(trunk, goes): (Trunk, Vec3)| {
+                let fast = goes.length();
+                let way = goes.try_normalize().filter(|_| fast > 0.01)?;
+                let brakes = if walk.brakes { fast * fast / (2.0 * BRAKE) } else { 0.0 };
+                let more = (walk.ahead * size - trunk.radius).max(0.0);
+                let obstacle = ground.ahead(trunk, way, brakes + fast * STEP + more)?;
+                let normal = Vec3::new(obstacle.normal.x, obstacle.normal.y, 0.0);
+                let away = match obstacle.normal.z < 0.0 {
+                    // Something above that is too low, and that he only touches from below.
+                    true => normal.normalize_or(-Vec3::new(way.x, way.y, 0.0).normalize_or_zero()),
+                    // A slope that can be walked is none.
+                    false => normal.try_normalize().filter(|_| normal.length() > walk.steepest)?,
+                };
+                let left = obstacle.far * -way.dot(away) - more;
+                let most = match walk.brakes {
+                    true => (2.0 * BRAKE * (left - fast * STEP).max(0.0)).sqrt(),
+                    false => left.max(0.0) / STEP,
+                };
+                let into = -speed.dot(away);
+                (into > most + 1e-4).then_some(away * (into - most))
+            };
+            let looks = [Some((trunk, goes)), feels.then_some((feeler, goes))];
+            let found = looks.into_iter().flatten().filter_map(look);
+            let Some(back) = found.max_by(|a, b| a.length().total_cmp(&b.length())) else { break };
+            // Between walls that give him no way on, he stands.
+            speed = if round < 3 { speed + back } else { Vec3::ZERO };
         }
         speed
     }
@@ -1018,15 +1091,18 @@ impl Person {
         Rigid::new(own.turn, push * share)
     }
 
-    fn turn_to_face(&mut self) {
+    fn turn_to_face(&mut self, walk: &Gait) {
         let off = self.facing.map_or(0.0, |facing| wrap(facing - self.root.yaw()));
-        // As fast as it can still be stopped in time.
-        let most = (2.0 * TURN_HASTE * 0.8 * off.abs())
-            .sqrt()
-            .min(self.graph.turns.at(&self.takes))
-            .min(off.abs() / STEP);
-        let change = most.copysign(off) - self.turning;
-        self.turning += change.clamp(-TURN_HASTE * STEP, TURN_HASTE * STEP);
+        let turns = self.graph.turns.as_ref().map_or(walk.turns, |turns| turns.at(&self.takes));
+        let most = turns.min(off.abs() / STEP);
+        if walk.turn_gains <= 0.0 {
+            self.turning = most.copysign(off);
+        } else {
+            // As fast as it can still be stopped in time.
+            let most = (2.0 * walk.turn_gains * 0.8 * off.abs()).sqrt().min(most);
+            let change = most.copysign(off) - self.turning;
+            self.turning += change.clamp(-walk.turn_gains * STEP, walk.turn_gains * STEP);
+        }
         self.root.turn = (Quat::from_rotation_z(self.turning * STEP) * self.root.turn).normalize();
     }
 
@@ -1087,10 +1163,10 @@ impl Person {
     }
 
     /// Lets the trunk bend away from a push at once, before the movement that answers it gets going.
-    fn flinch(&mut self) {
+    fn flinch(&mut self, rules: &Rules) {
         let state = &self.graph.states[self.base.state];
-        let Some(way) = self.base.told.way().filter(|_| state.push && self.base.time < 1.5 * STEP)
-        else {
+        let now = rules.bends && state.push && self.base.time < 1.5 * STEP;
+        let Some(way) = self.base.told.way().filter(|_| now) else {
             return;
         };
         let figure = &self.figure;
