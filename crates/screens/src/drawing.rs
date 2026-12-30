@@ -517,10 +517,13 @@ impl Drawing<'_> {
         let long = h * h / (h + reach);
         let lower = y + (h - long) * (1.0 - scrolled / reach);
         let controls = self.controls;
+        // A wider one begins at the same distance from its box.
+        let from_box = controls.bars().map(|bar| bar.at[0]).fold(f32::INFINITY, f32::min);
         for bar in controls.bars() {
             let (from, long) = if bar.handle { (lower, long) } else { (y, h) };
-            let at = [x + w + bar.at[0] * wider, from + bar.at[1]];
-            let ends = bar.ends.min(long / 2.0);
+            let left = from_box + (bar.at[0] - from_box) * wider;
+            let at = [x + w + left, from + bar.at[1]];
+            let ends = (bar.ends * wider).min(long / 2.0);
             let [low, middle, high] = &bar.meshes;
             for (mesh, up, long) in
                 [(low, 0.0, ends), (middle, ends, long - 2.0 * ends), (high, long - ends, ends)]
@@ -560,6 +563,9 @@ fn tops(screen: &Screen, shelf: &dyn Shelf) -> Vec<f32> {
         if let Some(top) = part.inside.and_then(|n| tops.get_mut(n as usize)) {
             *top = top.max(part.at[1] + high * part.scale[1]);
         }
+    }
+    for (top, part) in tops.iter_mut().zip(screen.parts()) {
+        *top = part.rows.unwrap_or(*top);
     }
     tops
 }
@@ -630,7 +636,7 @@ pub fn draw(screens: &Screens, shelf: &dyn Shelf, [width, height]: [f32; 2]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Aim, Data, Datum, Opened, Pages, Speech};
+    use crate::{Aim, Data, Datum, Opened, Page, Pages, Speech};
 
     #[derive(Debug)]
     struct Few {
@@ -770,6 +776,24 @@ mod tests {
         let moved = feet(24)[0];
         assert!((76.0..234.0).contains(&moved), "{moved}");
         assert_eq!(feet(100), [75.0, 35.0]);
+    }
+
+    #[test]
+    fn rows_that_fit_into_a_box_need_no_bar() {
+        // The label of each row stands 25 above the foot of its row, and reaches out of it.
+        let text = "return { { \"box\", name = \"lines\", at = { 0, 0 }, size = { 100, 80 }, flow = \"down\",
+            step = 40, scroll = true, each = { \"text\", at = { 0, 25 }, text = \"A\" } } }";
+        let page = Page::read(text).unwrap();
+        let speech = Speech { words: &|_| None, language: "en", taken: &|_| true };
+        let scrolls = |rows: usize| {
+            let lines = Datum::Lines(vec![Data::new(); rows]);
+            let data = Data::from([("lines".to_owned(), lines)]);
+            let mut screens = Screens::default();
+            screens.open.push(page.make(-1, &[&data], &speech).unwrap());
+            let drawn = draw(&screens, &few(), [1000.0, 750.0]);
+            drawn.spots.iter().any(|spot| spot.zone == Zone::Room)
+        };
+        assert_eq!([1, 2, 3].map(scrolls), [false, false, true]);
     }
 
     #[test]

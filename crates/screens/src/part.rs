@@ -169,6 +169,8 @@ pub struct Part {
     pub below: Option<Below>,
     /// A mesh is stretched to this width and height, whatever its own are.
     pub fit: Option<Place>,
+    /// How high the rows in it reach. Without rows its parts say so.
+    pub rows: Option<f32>,
     /// How much wider than usual the bar beside it is if it scrolls.
     pub bar: f32,
     /// Whom it shows, and how.
@@ -206,6 +208,7 @@ impl Part {
             changes: vec![],
             below: None,
             fit: None,
+            rows: None,
             bar: 1.0,
             view: None,
         }

@@ -652,7 +652,8 @@ impl Making<'_> {
         inside: i64,
     ) -> Answer<()> {
         let (mut from, mut inside) = (at, inside);
-        if truth(table, "scroll")? {
+        let scrolls = truth(table, "scroll")?;
+        if scrolls {
             let text = Kind::Text(Flags::SCROLLS);
             let made = self.screen.create(text, "").map_err(|why| Problem::new(line, why))?;
             self.screen.put_into(made, inside);
@@ -680,7 +681,14 @@ impl Making<'_> {
             }
             // As with lines, the last one stays in the box if there are too many.
             let rows = parts.len().div_ceil(flow.columns);
-            let top = from[1] + size[1].max(flow.step[1] * rows as f32);
+            let high = flow.step[1] * rows as f32;
+            let top = from[1] + size[1].max(high);
+            if scrolls
+                && high > 0.0
+                && let Some(part) = self.screen.part_mut(inside)
+            {
+                part.rows = Some(high);
+            }
             for (number, value) in parts.into_iter().enumerate() {
                 let place = flow.place([from[0], top], number);
                 self.part(value, given, place, inside)?;
@@ -702,7 +710,14 @@ impl Making<'_> {
         };
         // They hang from the upper edge. Those that have no room begin higher.
         let rows = lines.len().div_ceil(flow.columns);
-        let top = from[1] + size[1].max(flow.step[1] * rows as f32);
+        let high = flow.step[1] * rows as f32;
+        let top = from[1] + size[1].max(high);
+        if scrolls
+            && high > 0.0
+            && let Some(part) = self.screen.part_mut(inside)
+        {
+            part.rows = Some(high);
+        }
         if let Some(value) = table.get("below") {
             let Is::Text(name) = &value.kind else {
                 return Err(wrong(value, "below", "the name of a text", "文字部件的名称"));
