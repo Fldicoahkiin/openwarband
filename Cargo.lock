@@ -2762,6 +2762,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "openwarband-layers"
+version = "0.1.0"
+dependencies = [
+ "openwarband-module",
+ "openwarband-script",
+ "openwarband-table",
+ "openwarband-words",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "openwarband-luajit"
 version = "0.1.0"
 dependencies = [

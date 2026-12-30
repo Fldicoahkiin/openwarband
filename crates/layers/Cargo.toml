@@ -1,0 +1,16 @@
+[package]
+name = "openwarband-layers"
+description = "Lays small modules over a large one, and says who has changed what"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+openwarband-module.workspace = true
+openwarband-script = { path = "../script" }
+openwarband-table = { path = "../table" }
+openwarband-words.workspace = true

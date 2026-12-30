@@ -1,0 +1,785 @@
+//! What the player has in front of him to choose plugins: which ones there are, in which order, what they
+//! change, and the setups. The command line, plugins and agents all use the same commands, which are lines of
+//! text.
+
+use crate::{
+    Change, Effect, Found, Laid, Order, Setup, Version, compare, conflicts,
+    export::export,
+    lay::lay,
+    log::within,
+    look::{self, Root},
+    setup::check_name,
+    tables::Tables,
+    things,
+};
+use openwarband_module::{Folder, Layers};
+use openwarband_table::{Problem, meant};
+use openwarband_words::{Words, say};
+use serde_json::{Map, Value, json};
+use std::{fmt, path::PathBuf, sync::Arc};
+
+/// Letters of a value that an answer shows, unless it was asked for that value alone.
+const MOST_SHOWN: usize = 300;
+const MOST_FOUND: usize = 60;
+/// Changes that an answer lists.
+const MOST_LISTED: usize = 200;
+
+/// What a command is called, what comes behind it, and what it does.
+pub struct Command {
+    pub name: &'static str,
+    pub takes: &'static str,
+    /// What it does, in English and in Chinese.
+    pub does: [&'static str; 2],
+    pub needs: Needs,
+}
+
+/// What somebody has to be allowed for a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Needs {
+    Look,
+    /// Switches plugins, and makes setups.
+    Choose,
+    /// Writes a module into the folder of the game.
+    Export,
+    /// Says yes to what a plugin has asked for.
+    Agree,
+}
+
+/// Who gives a command. What it changes is written down with this.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Who {
+    Player,
+    /// An agent, which the player has let in for more than playing.
+    Agent {
+        exports: bool,
+    },
+    /// The code of a plugin. It can look, and ask the player for more.
+    Plugin(String),
+}
+
+impl Who {
+    fn may(&self, needs: Needs) -> bool {
+        match self {
+            Self::Player => true,
+            Self::Agent { exports: true } => needs <= Needs::Export,
+            Self::Agent { exports: false } => needs <= Needs::Choose,
+            Self::Plugin(_) => needs == Needs::Look,
+        }
+    }
+}
+
+impl fmt::Display for Who {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Player => f.write_str("player"),
+            Self::Agent { .. } => f.write_str("agent"),
+            Self::Plugin(id) => write!(f, "plugin {id}"),
+        }
+    }
+}
+
+const fn command(
+    name: &'static str,
+    takes: &'static str,
+    needs: Needs,
+    en: &'static str,
+    zh: &'static str,
+) -> Command {
+    Command { name, takes, does: [en, zh], needs }
+}
+
+pub const COMMANDS: &[Command] = &[
+    command(
+        "list",
+        "",
+        Needs::Look,
+        "The plugins in their order, whether each is on, what it changes, and why one is left out.",
+        "按先后列出插件：开没开，改了多少处，没有用上的写明原因。",
+    ),
+    command(
+        "conflicts",
+        "",
+        Needs::Look,
+        "Where plugins want different things: who they are, what each one says, and whose word counts.",
+        "哪些插件改了同一处：是哪几个，各改成什么，现在用的是谁的。",
+    ),
+    command(
+        "who",
+        "PATH",
+        Needs::Look,
+        "Who has changed a value such as `itm_sword.value`, from the original to the last plugin.",
+        "一个值是谁改的，例如 `itm_sword.value`，从原版到最后一个插件。",
+    ),
+    command(
+        "show",
+        "PATH",
+        Needs::Look,
+        "A thing or a value as it is now, written in the way in which `changes.lua` takes it.",
+        "一样东西或一个值现在的内容，写法和 `changes.lua` 一样。",
+    ),
+    command(
+        "find",
+        "TEXT",
+        Needs::Look,
+        "Things with this text in their name, or in what the player calls them.",
+        "名称里有这段文字的东西，也找玩家看到的叫法。",
+    ),
+    command("on", "PLUGIN", Needs::Choose, "Switches a plugin on.", "打开一个插件。"),
+    command("off", "PLUGIN", Needs::Choose, "Switches a plugin off.", "关掉一个插件。"),
+    command(
+        "before",
+        "PLUGIN OTHER",
+        Needs::Choose,
+        "Puts a plugin right before another one. The later one counts where both change the same.",
+        "把一个插件排到另一个前面。两个改了同一处时，用后面那个的。",
+    ),
+    command(
+        "after",
+        "PLUGIN OTHER",
+        Needs::Choose,
+        "Puts a plugin right behind another one.",
+        "把一个插件排到另一个后面。",
+    ),
+    command(
+        "setups",
+        "",
+        Needs::Look,
+        "The setups of this module. Each has its own plugins, order, settings and saved games.",
+        "这个模组的几套配置。每套有自己的插件、次序、设置和存档。",
+    ),
+    command(
+        "new",
+        "SETUP",
+        Needs::Choose,
+        "Makes another setup with the plugins and settings of the present one.",
+        "照现在这套配置的插件和设置再做一套。",
+    ),
+    command(
+        "use",
+        "SETUP",
+        Needs::Choose,
+        "Goes on with this setup from the next start.",
+        "下次启动用这套配置。",
+    ),
+    command(
+        "changed",
+        "",
+        Needs::Look,
+        "Who has switched plugins or changed their order in this setup, the last one first.",
+        "这套配置里是谁开关过插件、改过次序，最近的在前。",
+    ),
+    command(
+        "asked",
+        "",
+        Needs::Look,
+        "What plugins would like to change. Nothing of it happens before the player agrees.",
+        "插件想改什么。玩家同意以前都不会改。",
+    ),
+    command(
+        "agree",
+        "NUMBER",
+        Needs::Agree,
+        "Does what a plugin has asked for, by its number in `asked`. Only the player can.",
+        "同意插件的一个请求，写它在 `asked` 里的编号。只有玩家能用。",
+    ),
+    command(
+        "refuse",
+        "NUMBER",
+        Needs::Agree,
+        "Takes a request away. Only the player can.",
+        "去掉一个请求。只有玩家能用。",
+    ),
+    command(
+        "saves",
+        "",
+        Needs::Look,
+        "The saved games of the setup, which plugins each one had, and what is different now.",
+        "这套配置的存档，各自带着哪些插件，和现在有什么不同。",
+    ),
+    command(
+        "export",
+        "MODULE",
+        Needs::Export,
+        "Writes a module of its own with everything in it, which also runs in WSE2.",
+        "全部合在一起，写成一个普通的模组，WSE2 也能用。",
+    ),
+];
+
+/// Where everything is.
+#[derive(Clone, Debug, Default)]
+pub struct Places {
+    /// The folder of the game, with `Modules` in it.
+    pub game: PathBuf,
+    /// The name of the module.
+    pub module: String,
+    /// Folders that hold plugins, each in a folder of its own. A later one wins.
+    pub plugins: Vec<PathBuf>,
+    /// If there are any, only these plugins are looked at.
+    pub only: Vec<String>,
+    /// The folder of all setups. Without it, nobody can switch anything.
+    pub setups: Option<PathBuf>,
+    /// The setup, or the one that was used last.
+    pub setup: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Desk {
+    places: Places,
+    setup: Option<Setup>,
+    /// What the saved game says that goes on.
+    saved: Option<Layers>,
+    found: Found,
+    laid: Option<Arc<Laid>>,
+    /// The order and what came of it when the module was laid first, which is what a game runs with.
+    running: Option<(Order, Arc<Laid>)>,
+    /// The tables of that which somebody has looked at. Reading a large one takes a while.
+    tables: Option<Tables>,
+}
+
+fn sentence(words: Words) -> Value {
+    words.to_string().into()
+}
+
+/// The start of a long text.
+fn short(text: &str) -> String {
+    match text.char_indices().nth(MOST_SHOWN) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
+/// What a change does, for an answer.
+fn told(change: &Change) -> Map<String, Value> {
+    let does = match &change.effect {
+        Effect::Set(value) => {
+            let value = short(value);
+            return map(json!({
+                "plugin": change.plugin, "value": value, "file": change.file, "line": change.line,
+            }));
+        }
+        Effect::New(None) => say!("new", "新加的"),
+        Effect::New(Some(like)) => say!("new, like {like}", "新加的，照着 {like}"),
+        Effect::Removed => say!("takes it away", "删掉"),
+        Effect::Added(row) => say!("adds {row}", "加上 {row}"),
+        Effect::Dropped(row) => say!("takes out {row}", "拿掉 {row}"),
+        Effect::Before(count) => {
+            say!("puts {count} operations in front", "在前面插了 {count} 个操作")
+        }
+        Effect::After(count) => {
+            say!("puts {count} operations behind", "在后面加了 {count} 个操作")
+        }
+    };
+    map(json!({
+        "plugin": change.plugin, "does": sentence(does), "file": change.file, "line": change.line,
+    }))
+}
+
+fn map(value: Value) -> Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    }
+}
+
+impl Desk {
+    pub fn open(places: Places) -> Result<Self, Problem> {
+        let setup = (places.setups.as_ref())
+            .map(|root| Setup::of(root, &places.module, places.setup.as_deref()))
+            .transpose()?;
+        let folder = places.game.join("Modules").join(&places.module);
+        if !folder.join("module.ini").is_file() {
+            let shown = folder.display();
+            let what = say!(
+                "{shown} is no module: it has no module.ini",
+                "{shown} 不是模组：里面没有 module.ini"
+            );
+            return Err(Problem::new(0, what));
+        }
+        let found = Found::within(&places.plugins, &places.only);
+        Ok(Self { places, setup, saved: None, found, laid: None, running: None, tables: None })
+    }
+
+    pub fn setup(&self) -> Option<&Setup> {
+        self.setup.as_ref()
+    }
+
+    pub fn module(&self) -> &str {
+        &self.places.module
+    }
+
+    /// The names of all things of a kind, by what they begin with, such as `trp_`.
+    pub fn names(&mut self, kind: &str) -> Result<Vec<String>, Problem> {
+        let mut tables = self.tables()?;
+        let known = things::KINDS.iter().find(|own| own.prefix == kind);
+        let names = known.filter(|own| tables.has(own.file)).map(|own| tables.names(own));
+        self.tables = Some(tables);
+        names.unwrap_or(Ok(vec![]))
+    }
+
+    /// The tables with what lies over them. Whoever has looked at them puts them back.
+    fn tables(&mut self) -> Result<Tables, Problem> {
+        let folder = self.laid()?.folder.clone();
+        Ok(self.tables.take().unwrap_or_else(|| Tables::of(folder)))
+    }
+
+    /// The module as it lies on the disk.
+    fn base(&self) -> Folder {
+        Folder::new(self.places.game.join("Modules").join(&self.places.module))
+    }
+
+    /// What the player has listed: in the setup, or else beside the plugins.
+    pub fn order(&self) -> Order {
+        if let Some(order) = self.setup.as_ref().and_then(Setup::order) {
+            return order;
+        }
+        let texts = self.places.plugins.iter();
+        let texts =
+            texts.filter_map(|folder| std::fs::read_to_string(folder.join("plugins.txt")).ok());
+        Order { listed: texts.flat_map(|text| Order::parse(&text).listed).collect() }
+    }
+
+    /// The module with all plugins that are on.
+    pub fn laid(&mut self) -> Result<Arc<Laid>, Problem> {
+        if let Some(laid) = &self.laid {
+            return Ok(laid.clone());
+        }
+        let order = self.order();
+        let (sorted, refused) = self.found.sorted(&order, &self.places.module);
+        let mut laid = lay(&self.base(), &self.found, &sorted, self.saved.as_ref())?;
+        laid.refused.extend(refused);
+        let laid = Arc::new(laid);
+        self.running.get_or_insert_with(|| (order, laid.clone()));
+        Ok(self.laid.insert(laid).clone())
+    }
+
+    /// The order of the plugins that a game runs with, and what lies over its module. Whatever is switched
+    /// meanwhile is for the next start.
+    pub fn running(&mut self) -> Result<(Order, Arc<Laid>), Problem> {
+        if self.running.is_none() {
+            self.laid()?;
+        }
+        Ok(self.running.clone().expect("it was just laid"))
+    }
+
+    /// Reads a saved game. From now on, the module is laid as this game needs it, so that every number in it
+    /// means what it did. With the bytes come sentences about what is different from then.
+    pub fn go_on(&mut self, name: &str) -> Result<(Vec<u8>, Vec<Words>), Problem> {
+        let Some(setup) = &self.setup else { return Err(no_setups()) };
+        let bytes = setup.read_save(name)?;
+        let saved =
+            openwarband_script::layers_of(&bytes).map_err(|problem| problem.in_file(name))?;
+        self.saved = Some(saved.clone());
+        self.running = None;
+        (self.laid, self.tables) = (None, None);
+        let now = self.laid()?;
+        let mut told = compare(&saved, &now.folder.layers);
+        told.extend(
+            now.refused.iter().filter(|(id, _)| saved.list.iter().all(|l| l.id != **id)).map(
+                |(id, problem)| {
+                    let problem = problem.to_string();
+                    say!("`{id}` is left out: {problem}", "没有用上 `{id}`：{problem}")
+                },
+            ),
+        );
+        Ok((bytes, told))
+    }
+
+    /// Does what a line says, if whoever gives it may do that. What a plugin wants to change waits until the
+    /// player agrees.
+    pub fn ask(&mut self, line: &str, who: &Who) -> Result<Map<String, Value>, Problem> {
+        let line = line.trim();
+        // It is written down as one line.
+        if line.contains(char::is_control) {
+            let what = say!("a command is one line of text", "一条命令就是一行文字");
+            return Err(Problem::new(0, what));
+        }
+        let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let rest = rest.trim();
+        let known = COMMANDS.iter().map(|command| command.name);
+        let command = COMMANDS.iter().find(|command| command.name == name).ok_or_else(|| {
+            let what = say!("there is no command `{name}`", "没有 `{name}` 这个命令");
+            Problem::new(0, what).hint(meant(name, known))
+        })?;
+        let asks = matches!(who, Who::Plugin(_)) && command.needs == Needs::Choose;
+        if !who.may(command.needs) && !asks {
+            let what = say!("`{name}` is not allowed from here", "这里不能用 `{name}`");
+            return Err(Problem::new(0, what).hint(say!(
+                "The player can do it in a terminal: `openwarband layers {line}`.",
+                "玩家可以在终端里做：`openwarband layers {line}`。"
+            )));
+        }
+        let wanted = command.takes.split_whitespace().count();
+        let there = rest.split_whitespace().count();
+        // One name may have spaces in it.
+        if there < wanted || (wanted == 0 && there > 0) || (wanted == 2 && there > 2) {
+            let takes = command.takes;
+            let what = say!("`{name}` is written differently", "`{name}` 不是这样写");
+            return Err(Problem::new(0, what)
+                .hint(say!("Write `{name} {takes}`.", "写成 `{name} {takes}`。")));
+        }
+        if let (true, Who::Plugin(plugin)) = (asks, who) {
+            let number = self.need_setup()?.add_wish(plugin, line)?;
+            let next = say!(
+                "the player has to agree: `openwarband layers agree {number}`",
+                "要玩家同意：`openwarband layers agree {number}`"
+            );
+            return Ok(map(json!({ "asked": line, "next": sentence(next) })));
+        }
+        let answer = self.carry_out(name, rest)?;
+        if matches!(command.needs, Needs::Choose | Needs::Export) {
+            self.need_setup()?.write_down(&who.to_string(), line)?;
+        }
+        Ok(answer)
+    }
+
+    /// Does what a plugin has asked for, or nothing if the player does not agree.
+    fn decide(&mut self, number: &str, agrees: bool) -> Result<Map<String, Value>, Problem> {
+        let setup = self.need_setup()?.clone();
+        let wish = number.parse().ok().and_then(|number: usize| {
+            setup.wishes().into_iter().nth(number.checked_sub(1)?).map(|wish| (number, wish))
+        });
+        let Some((number, wish)) = wish else {
+            let what = say!("there is no request {number}", "没有第 {number} 个请求");
+            let hint = say!("`asked` lists them.", "用 `asked` 列出来。");
+            return Err(Problem::new(0, what).hint(hint));
+        };
+        let line = wish.line;
+        let mut answer = map(json!({ "refused": line }));
+        if agrees {
+            let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
+            answer = self.carry_out(name, rest.trim())?;
+            // Another setup may be the present one now, but this one was meant.
+            setup
+                .write_down(&format!("plugin {}, with the player's consent", wish.plugin), &line)?;
+        }
+        setup.drop_wish(number)?;
+        Ok(answer)
+    }
+
+    fn carry_out(&mut self, name: &str, rest: &str) -> Result<Map<String, Value>, Problem> {
+        let two =
+            || rest.split_once(char::is_whitespace).map_or((rest, ""), |(a, b)| (a, b.trim()));
+        match name {
+            "list" => self.list(),
+            "conflicts" => self.conflicts(),
+            "who" => self.who(rest),
+            "show" => self.show(rest),
+            "find" => self.find(rest),
+            "on" | "off" => self.switch(rest, name == "on"),
+            "before" | "after" => self.put(two().0, two().1, name == "before"),
+            "setups" => {
+                let setup = self.need_setup()?;
+                Ok(map(json!({ "setup": setup.name, "setups": setup.names() })))
+            }
+            "new" => {
+                let made = self.need_setup()?.copy(rest, &self.whole_order()?)?;
+                let name = made.name;
+                let next = say!("`use {name}` goes on with it", "用 `use {name}` 换过去");
+                Ok(map(json!({ "made": name, "next": sentence(next) })))
+            }
+            "use" => {
+                let setup = self.need_setup()?.switch(rest)?;
+                let when = say!("it counts from the next start", "下次启动生效");
+                Ok(map(json!({ "setup": setup.name, "when": sentence(when) })))
+            }
+            "changed" => {
+                let setup = self.need_setup()?;
+                Ok(map(json!({ "setup": setup.name, "changed": setup.written_down() })))
+            }
+            "asked" => {
+                let wishes = self.need_setup()?.wishes();
+                let wishes = wishes.iter().zip(1..).map(|(wish, number)| {
+                    json!({ "number": number, "plugin": wish.plugin, "wants": wish.line })
+                });
+                Ok(map(json!({ "asked": wishes.collect::<Vec<_>>() })))
+            }
+            "agree" | "refuse" => self.decide(rest, name == "agree"),
+            "saves" => self.saves(),
+            _ => {
+                check_name(rest)?;
+                let laid = self.laid()?;
+                if self.saved.is_some() {
+                    let what = say!("a game goes on at present", "现在正接着玩一局");
+                    return Err(Problem::new(0, what));
+                }
+                export(&self.places.game, &laid, &self.found, rest)
+            }
+        }
+    }
+
+    fn need_setup(&self) -> Result<&Setup, Problem> {
+        self.setup.as_ref().ok_or_else(no_setups)
+    }
+
+    /// All plugins that are there, in the order in which they are used, with whether each is on.
+    fn whole_order(&self) -> Result<Order, Problem> {
+        let order = self.order();
+        let (sorted, _) = self.found.sorted(&order, &self.places.module);
+        let known =
+            |id: &String| self.found.plugins.contains_key(id) || self.found.broken.contains_key(id);
+        let mut listed: Vec<(String, bool)> = sorted.into_iter().map(|id| (id, true)).collect();
+        // Those that are off, or cannot be used, stay near where the player has put them.
+        for (at, (id, on)) in order.listed.iter().enumerate() {
+            if listed.iter().any(|(own, _)| own == id) || !known(id) {
+                continue;
+            }
+            let before = order.listed[..at].iter().rev();
+            let place = before
+                .filter_map(|(other, _)| listed.iter().position(|(own, _)| own == other))
+                .next();
+            listed.insert(place.map_or(0, |place| place + 1), (id.clone(), *on));
+        }
+        for id in self.found.plugins.keys().chain(self.found.broken.keys()) {
+            if !listed.iter().any(|(own, _)| own == id) {
+                listed.push((id.clone(), order.wants(id)));
+            }
+        }
+        Ok(Order { listed })
+    }
+
+    fn list(&mut self) -> Result<Map<String, Value>, Problem> {
+        let laid = self.laid()?;
+        let order = self.whole_order()?;
+        let mut plugins = vec![];
+        for (id, on) in &order.listed {
+            let mut about = Map::new();
+            about.insert("id".into(), id.clone().into());
+            if let Some(plugin) = self.found.plugins.get(id) {
+                let manifest = &plugin.manifest;
+                about.insert("name".into(), manifest.name.to_string().into());
+                if let Some(version) = &manifest.version {
+                    about.insert("version".into(), Version::to_string(version).into());
+                }
+            }
+            about.insert("on".into(), (*on).into());
+            let own = laid.changes.iter().filter(|change| change.plugin == *id).count();
+            if own > 0 {
+                about.insert("changes".into(), own.into());
+            }
+            let layer = laid.folder.layers.list.iter().find(|layer| layer.id == *id);
+            if let Some(layer) = layer.filter(|layer| !layer.adds.is_empty()) {
+                let adds: Vec<_> = layer.adds.iter().take(MOST_LISTED).collect();
+                about.insert("adds".into(), json!(adds));
+            }
+            if let Some(problem) = laid.refused.get(id).filter(|_| *on) {
+                about.insert("left_out".into(), problem.to_string().into());
+            }
+            let notes: Vec<_> =
+                laid.notes.iter().filter(|(own, _)| own == id).map(|(_, note)| note).collect();
+            if !notes.is_empty() {
+                about.insert("notes".into(), json!(notes));
+            }
+            plugins.push(Value::Object(about));
+        }
+        let mut answer = map(json!({ "module": self.places.module, "plugins": plugins }));
+        if let Some(setup) = &self.setup {
+            answer.insert("setup".into(), setup.name.clone().into());
+        }
+        let conflicts = conflicts(&laid.changes).len();
+        if conflicts > 0 {
+            answer.insert("conflicts".into(), conflicts.into());
+        }
+        Ok(answer)
+    }
+
+    fn conflicts(&mut self) -> Result<Map<String, Value>, Problem> {
+        let laid = self.laid()?;
+        let all = conflicts(&laid.changes);
+        let some = all.iter().take(MOST_LISTED).map(|conflict| {
+            let changes: Vec<_> = conflict.changes.iter().map(told).collect();
+            json!({ "path": conflict.path, "changes": changes, "counts": conflict.counts })
+        });
+        let some: Vec<_> = some.collect();
+        let mut answer = map(json!({ "conflicts": some }));
+        if all.len() > MOST_LISTED {
+            answer.insert("more".into(), (all.len() - MOST_LISTED).into());
+        }
+        Ok(answer)
+    }
+
+    /// Where a path leads in the module as it is now.
+    fn root<'a>(&mut self, path: &'a str) -> Result<(Tables, Root, &'a str), Problem> {
+        let mut tables = self.tables()?;
+        match look::root(&mut tables, path)? {
+            Some((root, rest)) => Ok((tables, root, rest)),
+            None => {
+                let hint = look::meant(&mut tables, path);
+                let what = say!("nothing is called `{path}`", "没有叫 `{path}` 的东西");
+                Err(Problem::new(0, what).hint(hint))
+            }
+        }
+    }
+
+    fn missing(tables: &mut Tables, root: &Root, path: &str, rest: &str) -> Problem {
+        let fields = look::fields(tables, root);
+        let field = rest.split('.').next().unwrap_or_default();
+        let what = say!("there is no `{path}`", "没有 `{path}`");
+        Problem::new(0, what).hint(meant(field, fields.iter().map(String::as_str)))
+    }
+
+    fn show(&mut self, path: &str) -> Result<Map<String, Value>, Problem> {
+        let (mut tables, root, rest) = self.root(path)?;
+        match look::at(&mut tables, &root, rest)? {
+            Some(value) => {
+                self.tables = Some(tables);
+                Ok(map(json!({ "path": path, "is": value })))
+            }
+            None => Err(Self::missing(&mut tables, &root, path, rest)),
+        }
+    }
+
+    fn who(&mut self, path: &str) -> Result<Map<String, Value>, Problem> {
+        let (mut tables, root, rest) = self.root(path)?;
+        let now = look::at(&mut tables, &root, rest)?;
+        let laid = self.laid()?;
+        // Under the name that the changes have it.
+        let start = match &root {
+            Root::Thing(kind, own) => kind.name(own),
+            Root::List(name, ..) => (*name).to_owned(),
+            Root::Table(file) | Root::Settings(file) => (*file).to_owned(),
+            Root::File(name) => {
+                let is_it = |change: &&Change| change.path.eq_ignore_ascii_case(name);
+                laid.changes.iter().find(is_it).map_or(name.clone(), |change| change.path.clone())
+            }
+        };
+        let full = if rest.is_empty() { start } else { format!("{start}.{rest}") };
+        let changes = laid.changes.iter();
+        // What was done to the whole of something was done to all that is in it.
+        let touches = |change: &&Change| within(&change.path, &full) || within(&full, &change.path);
+        let changes: Vec<_> = changes.filter(touches).collect();
+        if now.is_none() && changes.is_empty() {
+            return Err(Self::missing(&mut tables, &root, path, rest));
+        }
+        self.tables = Some(tables);
+        let mut steps = vec![];
+        // A module that was made out of the original has most of its things under the same names.
+        let modules = self.places.game.join("Modules");
+        let original =
+            (self.places.module != "Native").then(|| Folder::new(modules.join("Native")));
+        let original = original.filter(|folder| folder.has("module.ini"));
+        for folder in original.into_iter().chain([self.base()]) {
+            let by = folder.name();
+            if let Some(value) = look::at(&mut Tables::of(folder), &root, rest)? {
+                let last = steps.last().and_then(|step: &Value| step.get("value"));
+                if last != Some(&Value::from(short(&value))) || by == self.places.module {
+                    steps.push(json!({ "module": by, "value": short(&value) }));
+                }
+            }
+        }
+        for change in changes.iter().take(MOST_LISTED) {
+            let mut step = told(change);
+            if change.path != full {
+                step.insert("path".into(), change.path.clone().into());
+            }
+            steps.push(Value::Object(step));
+        }
+        let mut answer = map(json!({ "path": full, "steps": steps }));
+        if changes.len() > MOST_LISTED {
+            answer.insert("more".into(), (changes.len() - MOST_LISTED).into());
+        }
+        match now {
+            Some(now) => answer.insert("now".into(), short(&now).into()),
+            None => answer.insert("now".into(), Value::Null),
+        };
+        Ok(answer)
+    }
+
+    fn find(&mut self, text: &str) -> Result<Map<String, Value>, Problem> {
+        let mut tables = self.tables()?;
+        let (found, more) = look::find(&mut tables, text, MOST_FOUND);
+        self.tables = Some(tables);
+        let found: Vec<_> =
+            found.iter().map(|(name, text)| json!({ "name": name, "text": short(text) })).collect();
+        let mut answer = map(json!({ "found": found }));
+        if more > 0 {
+            answer.insert("more".into(), more.into());
+        }
+        Ok(answer)
+    }
+
+    fn known(&self, id: &str) -> Result<(), Problem> {
+        let known = self.found.plugins.keys().chain(self.found.broken.keys());
+        if known.clone().any(|own| own == id) {
+            return Ok(());
+        }
+        let what = say!("there is no plugin `{id}`", "没有叫 `{id}` 的插件");
+        Err(Problem::new(0, what).hint(meant(id, known.map(String::as_str))))
+    }
+
+    fn reorder(&mut self, order: &Order) -> Result<Map<String, Value>, Problem> {
+        self.need_setup()?.write_order(order)?;
+        (self.laid, self.tables) = (None, None);
+        let mut answer = self.list()?;
+        let when =
+            say!("a game that runs has it from the next start", "正在运行的游戏下次启动生效");
+        answer.insert("when".into(), sentence(when));
+        Ok(answer)
+    }
+
+    fn switch(&mut self, id: &str, on: bool) -> Result<Map<String, Value>, Problem> {
+        self.known(id)?;
+        let mut order = self.whole_order()?;
+        for (own, is_on) in &mut order.listed {
+            if own == id {
+                *is_on = on;
+            }
+        }
+        self.reorder(&order)
+    }
+
+    fn put(&mut self, id: &str, other: &str, before: bool) -> Result<Map<String, Value>, Problem> {
+        self.known(id)?;
+        self.known(other)?;
+        if id == other {
+            let what = say!("these are the same", "这是同一个");
+            return Err(Problem::new(0, what));
+        }
+        let mut order = self.whole_order()?;
+        let place = |order: &Order, id: &str| {
+            order.listed.iter().position(|(own, _)| own == id).expect("all of them are listed")
+        };
+        let own = order.listed.remove(place(&order, id));
+        let at = place(&order, other) + usize::from(!before);
+        order.listed.insert(at, own);
+        let mut answer = self.reorder(&order)?;
+        // What one of them needs counts more than the wish.
+        let now = self.whole_order()?;
+        if (place(&now, id) < place(&now, other)) != before {
+            let why = say!(
+                "what these plugins say about each other keeps them in this order",
+                "这两个插件的清单写明了先后，只能是现在这个次序"
+            );
+            answer.insert("but".into(), sentence(why));
+        }
+        Ok(answer)
+    }
+
+    fn saves(&mut self) -> Result<Map<String, Value>, Problem> {
+        let setup = self.need_setup()?.clone();
+        let now = self.laid()?.folder.layers.clone();
+        let saves = setup.saves().into_iter().map(|name| {
+            let layers =
+                setup.read_save(&name).and_then(|bytes| openwarband_script::layers_of(&bytes));
+            match layers {
+                Ok(saved) => {
+                    let plugins: Vec<_> = saved
+                        .list
+                        .iter()
+                        .map(|layer| json!({ "id": layer.id, "version": layer.version }))
+                        .collect();
+                    let different: Vec<_> =
+                        compare(&saved, &now).iter().map(Words::to_string).collect();
+                    json!({ "name": name, "plugins": plugins, "different": different })
+                }
+                Err(problem) => json!({ "name": name, "wrong": problem.to_string() }),
+            }
+        });
+        let saves: Vec<_> = saves.collect();
+        Ok(map(json!({ "setup": setup.name, "saves": saves })))
+    }
+}
+
+fn no_setups() -> Problem {
+    let what = say!("there is no folder for setups", "没有存放配置的文件夹");
+    Problem::new(0, what)
+}
