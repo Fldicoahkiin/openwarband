@@ -313,7 +313,9 @@ impl Mission {
         weapon: Item,
         item: Item,
     ) -> Result<(), Words> {
-        if self.missiles.iter().filter(|missile| !missile.lies).count() >= MOST_FLYING {
+        let flying = self.missiles.iter().filter(|missile| !missile.lies).count();
+        // Those that a script has taken away again are still told to the others.
+        if flying.max(self.shots.len()) >= MOST_FLYING {
             return Err(say!(
                 "{MOST_FLYING} missiles are flying, and there is no room for more",
                 "已有 {MOST_FLYING} 支箭在飞，放不下更多"

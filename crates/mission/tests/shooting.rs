@@ -332,3 +332,17 @@ fn an_arrow_is_gone_where_it_falls_into_the_water() {
     assert!((arrow.at.z - 0.5).abs() < 1e-3 && (18.0..27.0).contains(&arrow.at.y), "{}", arrow.at);
     assert!(mission.missiles.is_empty() && mission.take_dives().is_empty());
 }
+
+#[test]
+fn as_many_are_shot_in_a_step_as_may_fly_even_if_they_are_taken_away_at_once() {
+    let mut mission = field(500.0, &[BOW, ARROWS], &[]);
+    let [bow, arrow] = [BOW, ARROWS].map(|kind| Item::new(&mission.rules.items, kind, 0));
+    let mut count = 0;
+    while mission.add_missile(0, Vec3::Z, Vec3::Y, bow, arrow).is_ok() {
+        mission.missiles.clear();
+        count += 1;
+        assert!(count < 100_000);
+    }
+    assert_eq!(mission.take_shots().len(), count);
+    assert!(mission.add_missile(0, Vec3::Z, Vec3::Y, bow, arrow).is_ok());
+}
