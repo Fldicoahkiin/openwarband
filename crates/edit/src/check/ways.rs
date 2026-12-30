@@ -1,6 +1,6 @@
 //! Whether people can walk away from where they start, and what keeps them from it.
 
-use super::{Check, Fault, MARGIN};
+use super::{Check, Fault};
 use glam::{DVec3, Vec2, Vec3};
 use openwarband_assets::ObjectKind;
 use openwarband_play::{Scene, ShapeId, Walker};
@@ -113,7 +113,7 @@ impl Check<'_> {
             let corners: Vec<Vec3> =
                 squares.flat_map(|(column, row)| heights.square(column, row)).flatten().collect();
             scene.add_shape(&corners, "ground");
-            let (low, high) = (Vec2::splat(MARGIN), heights.size() - MARGIN);
+            let [low, high] = heights.limits;
             let bottom = heights.lowest() - 100.0;
             let around = [low, Vec2::new(high.x, low.y), high, Vec2::new(low.x, high.y)];
             let edge: Vec<Vec3> = (0..4)

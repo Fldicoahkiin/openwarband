@@ -1,8 +1,7 @@
 //! What other limits for steps, slopes and the size of the body open up and close in the scenes of the
 //! game. It is for whoever changes them.
 //!
-//! `OPENWARBAND_GAME` names the folder of the game. `OPENWARBAND_REFERENCE` has the heights of the grounds in
-//! `ground`. `OPENWARBAND_LIMITS` has radius, height, step and degrees to compare with those of the engine.
+//! `OPENWARBAND_GAME` names the folder of the game. `OPENWARBAND_LIMITS` has radius, height, step and degrees to compare with those of the engine.
 //! `OPENWARBAND_ONLY` can name some scenes, with commas between them.
 
 use glam::{DVec2, DVec3};
@@ -89,7 +88,7 @@ fn largest(places: &HashMap<Key, DVec3>) -> Option<(usize, DVec3)> {
 }
 
 #[test]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and OPENWARBAND_LIMITS"]
+#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_LIMITS"]
 fn what_other_limits_open_and_close() {
     let folder = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
     let numbers = std::env::var("OPENWARBAND_LIMITS").expect("OPENWARBAND_LIMITS");
@@ -97,7 +96,6 @@ fn what_other_limits_open_and_close() {
     let [radius, height, step, degrees] = numbers[..] else { panic!("four numbers") };
     let other = Walker { radius, height, step, steepest: degrees.to_radians() };
     let library = Library::open(&folder("OPENWARBAND_GAME"), "Native").unwrap();
-    let grounds = folder("OPENWARBAND_REFERENCE").join("ground");
     let only = std::env::var("OPENWARBAND_ONLY").unwrap_or_default();
     let (next, lines) = (AtomicUsize::new(0), Mutex::new(BTreeMap::new()));
     let sums = Mutex::new([0usize; 4]);
@@ -110,7 +108,6 @@ fn what_other_limits_open_and_close() {
                     }
                     let place = scene::Place {
                         scene: about.name.clone(),
-                        grounds: Some(grounds.clone()),
                         ..Default::default()
                     };
                     let scene = day::visit(&library, place, [64, 64]).unwrap();

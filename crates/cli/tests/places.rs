@@ -1,6 +1,5 @@
 //! Places of the game on the graphics card.
 //!
-//! `OPENWARBAND_REFERENCE` names the folder that `scenes.rs` describes, for the heights of the ground.
 
 mod support;
 
@@ -18,13 +17,7 @@ use openwarband_render::{
     Api, Camera, Culled, DeviceOptions, Fog, Frame, Light, LightKind, Output, Renderer, TargetDesc,
     TargetFormat,
 };
-use std::{collections::BTreeMap, path::PathBuf};
-
-fn grounds() -> Option<PathBuf> {
-    let folder =
-        std::env::var_os("OPENWARBAND_REFERENCE").expect("OPENWARBAND_REFERENCE names a folder");
-    Some(PathBuf::from(folder).join("ground"))
-}
+use std::collections::BTreeMap;
 
 /// Drivers choose the samples of anisotropic filtering, and choose differently for each API. So it is
 /// off here.
@@ -42,11 +35,7 @@ fn crowd(api: Api, occlusion_culling: bool) -> (Picture, Option<Culled>) {
     let library = support::library();
     let mut scene = Scene {
         size: [960, 540],
-        place: Some(Place {
-            scene: "scn_village_1".into(),
-            grounds: grounds(),
-            ..Default::default()
-        }),
+        place: Some(Place { scene: "scn_village_1".into(), ..Default::default() }),
         army: Some(Army { soldiers: 1000, position: Some([195.0, 252.0]), ..Default::default() }),
         camera: View { fov: 60.0, far: 3000.0, near: 0.1, ..Default::default() },
         occlusion_culling,
@@ -70,7 +59,7 @@ fn crowd(api: Api, occlusion_culling: bool) -> (Picture, Option<Culled>) {
 }
 
 #[test]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 fn a_thousand_soldiers_look_the_same_on_both_backends() {
     let [vulkan, d3d11] = [Api::Vulkan, Api::Direct3d11].map(|api| crowd(api, true).0);
     let (difference, _) = vulkan.compare(&d3d11, [0; 4]).unwrap();
@@ -92,13 +81,13 @@ fn check_culling(api: Api) {
 }
 
 #[test]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 fn leaving_out_hidden_soldiers_changes_no_pixel_on_vulkan() {
     check_culling(Api::Vulkan);
 }
 
 #[test]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 fn leaving_out_hidden_soldiers_changes_no_pixel_on_direct3d() {
     check_culling(Api::Direct3d11);
 }
@@ -154,7 +143,7 @@ fn meets(from: Vec3, way: Vec3, [a, b, c]: [Vec3; 3]) -> bool {
 /// Floors, roofs and slopes from close by, in light that comes evenly from everywhere. So the picture
 /// has the colours of the surfaces and nothing else, and comes from the textures on the card.
 #[test]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 fn surfaces_have_the_colour_that_scripts_are_told() {
     let library = support::library();
     let mut renderer = renderer(Api::Direct3d11);
@@ -172,8 +161,7 @@ fn surfaces_have_the_colour_that_scripts_are_told() {
         ("scn_castle_1_interior", 7.0),
     ];
     for (name, vault) in places {
-        let place =
-            Place { scene: name.into(), grounds: grounds(), grass: 0.0, ..Default::default() };
+        let place = Place { scene: name.into(), grass: 0.0, ..Default::default() };
         let scene = day::visit(&library, place, [64; 2]).unwrap();
         let stage = Stage::new(&mut renderer, &library, &scene).unwrap();
         let looks = stage.looks();
@@ -300,7 +288,7 @@ fn check_tour(api: Api) {
     let mut visit = |only: &str| {
         let size = [320, 180];
         let only = only.into();
-        let plan = Plan { grounds: grounds(), only, rounds: 1, size, pictures: None };
+        let plan = Plan { only, rounds: 1, size, pictures: None };
         tour::tour(&mut renderer, &library, &plan, |_| ())
     };
     let tours = [visit("_arena"), visit("_tavern")];
@@ -312,13 +300,13 @@ fn check_tour(api: Api) {
 }
 
 #[test]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 fn places_follow_each_other_on_vulkan() {
     check_tour(Api::Vulkan);
 }
 
 #[test]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 fn places_follow_each_other_on_direct3d() {
     check_tour(Api::Direct3d11);
 }

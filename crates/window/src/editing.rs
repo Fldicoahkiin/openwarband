@@ -6,7 +6,7 @@
 
 use crate::{font, place::Visit};
 use anyhow::{Context, Result};
-use glam::{Vec2, Vec3};
+use glam::Vec3;
 use openwarband_agent::{Edited, Failure};
 use openwarband_assets::{Library, ObjectKind, SceneDocument};
 use openwarband_edit::{
@@ -14,7 +14,7 @@ use openwarband_edit::{
     check::{Checker, Finding, Found, Mark, Module, Query, Report},
     check_own, diff, save, write,
 };
-use openwarband_stage::{ground::Heights, scene::View};
+use openwarband_stage::{ground, scene::View};
 use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
 use std::{
@@ -40,8 +40,6 @@ pub struct Work {
     target: PathBuf,
     first: Vec<u8>,
     site: Site,
-    /// Measured heights, and what the index says about this scene.
-    grounds: Option<(PathBuf, Value)>,
 }
 
 impl Drop for Work {
@@ -74,44 +72,24 @@ impl Work {
                 folder.join("scenes").join(module).join(format!("{}.sco", about.name))
             }
         };
-        let grounds = place.grounds.clone().filter(|_| about.generated());
-        let measured = grounds.as_deref().map(|folder| Heights::read(folder, &about.name));
-        let heights = measured.transpose()?.flatten();
-        let mut site = Site { names: Names::new(library), grid: about.grid(), heights };
         let untouched = untouched(&original);
         let from_before = target == original && untouched.exists();
         let mut first = read(if from_before { &untouched } else { &original })?;
-        let now = if target.exists() { read(&target)? } else { first.clone() };
-        if now != first {
-            // Somebody goes on with what they have saved. The heights were measured without that.
-            let mut draft = Draft::open(&first, site.clone())?;
-            let scene = SceneDocument::parse(&now)?;
-            let commands = diff(draft.document(), &scene, &site.names).commands;
-            draft.run("as it was kept", &commands)?;
-            site.heights = draft.heights().cloned();
-            first = now;
+        if target.exists() {
+            // Somebody goes on with what they have saved.
+            first = read(&target)?;
         }
-        let index = grounds.as_deref().map(|folder| -> Result<Option<(PathBuf, Value)>> {
-            let index: Vec<Value> = serde_json::from_slice(&read(&folder.join("index.json"))?)?;
-            let is_it = |entry: &Value| {
-                entry["scene"].as_str().is_some_and(|name| name.eq_ignore_ascii_case(&about.name))
-            };
-            Ok(index.into_iter().find(is_it).map(|entry| (folder.to_owned(), entry)))
-        });
+        let heights = ground::heights(library, &about, &first)?;
+        let site = Site { names: Names::new(library), grid: about.grid(), heights };
         /// Several scenes can be open in one process.
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("openwarband-edit-{}-{number}", std::process::id());
         let folder = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(folder.join("grounds"))
-            .with_context(|| folder.display().to_string())?;
-        let work =
-            Self { folder, original, target, first, site, grounds: index.transpose()?.flatten() };
+        std::fs::create_dir_all(&folder).with_context(|| folder.display().to_string())?;
+        let work = Self { folder, original, target, first, site };
         work.put(&Draft::open(&work.first, work.site.clone())?)?;
         library.take_scene_from(&about.name, work.folder.join("scene.sco"));
-        if work.grounds.is_some() {
-            place.grounds = Some(work.folder.join("grounds"));
-        }
         Ok(work)
     }
 
@@ -119,29 +97,6 @@ impl Work {
     fn put(&self, draft: &Draft) -> Result<()> {
         let path = self.folder.join("scene.sco");
         std::fs::write(&path, draft.bytes()?).with_context(|| path.display().to_string())?;
-        let (Some((from, entry)), Some(heights)) = (&self.grounds, draft.heights()) else {
-            return Ok(());
-        };
-        let name = entry["scene"].as_str().unwrap_or_default();
-        let to = self.folder.join("grounds");
-        let mut entry = entry.clone();
-        let (columns, rows, cell) = (heights.columns, heights.rows, heights.cell);
-        if entry["flat"].is_number() {
-            // One that was flat may not be so any more.
-            entry = json!({ "scene": name, "cell": cell, "columns": columns, "rows": rows });
-            std::fs::write(to.join(format!("{name}.u8")), vec![0; (columns - 1) * (rows - 1)])?;
-        }
-        for end in ["u8", "kinds"] {
-            let file = format!("{name}.{end}");
-            if from.join(&file).exists() && !to.join(&file).exists() {
-                std::fs::copy(from.join(&file), to.join(&file)).context(file)?;
-            }
-        }
-        let corners = (0..rows).flat_map(|y| (0..columns).map(move |x| (x, y)));
-        let corners = corners.map(|(x, y)| heights.at(Vec2::new(x as f32, y as f32) * cell));
-        let bytes: Vec<u8> = corners.flat_map(f32::to_le_bytes).collect();
-        std::fs::write(to.join(format!("{name}.f32")), bytes)?;
-        std::fs::write(to.join("index.json"), json!([entry]).to_string())?;
         Ok(())
     }
 }

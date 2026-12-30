@@ -31,16 +31,16 @@ gets meshes, textures, lights and draws, and never learns that there is a game.
 ```sh
 openwarband place scn_village_1 --out village.png                       # from the first entry point, at noon
 openwarband place scn_town_1_tavern --entry 1 --hour 22 --out tavern.png
-openwarband place scn_village_1 --eye=164.7,244.8,11.8 --toward=0.88,0.47,0 --grounds heights --out village.png
-openwarband place scn_village_1 --soldiers 1000 --soldiers-at 195,252 --grounds heights --out army.png
-openwarband tour --grounds heights > places.json                        # every place of the module, one by one
+openwarband place scn_village_1 --eye=164.7,244.8,11.8 --toward=0.88,0.47,0 --out village.png
+openwarband place scn_village_1 --soldiers 1000 --soldiers-at 195,252 --out army.png
+openwarband tour > places.json                        # every place of the module, one by one
 ```
 
 The answer is JSON:
 
 | Field | Contents |
 |---|---|
-| `place` | Props, plants, tufts of grass, lights, particle systems and how many of them are drawn, where the ground comes from, and notes on what else was left out |
+| `place` | Props, plants, tufts of grass, lights, particle systems and how many of them are drawn, the terrain code, and notes on what was left out |
 | `missing` | What the scene asks for and the game does not have, with how often |
 | `loaded` | Meshes, triangles, textures, megabytes, milliseconds, frames that the uploads took |
 | `passes`, `milliseconds` | Calls and triangles of each pass, time on the processor and on the graphics card |
@@ -54,7 +54,7 @@ fields of `effects` or `place`.
 
 | File | What is read |
 |---|---|
-| `scenes.txt` | Name, whether it is a room, mesh of the room, code of the ground, height of the water, mesh of the hills around it |
+| `scenes.txt` | Name, whether it is a room, mesh of the room, terrain code, height of the water, mesh of the hills around it |
 | `SceneObj/*.sco`, versions 1 to 4 | Objects with place, axes, scale and variation; what was painted on the ground. The mesh for soldiers' paths is skipped |
 | `scene_props.txt` | Mesh, collision body, flags, start-up script |
 | `flora_kinds.txt` | Meshes of each plant, where it grows, how densely |
@@ -79,38 +79,58 @@ fields of `effects` or `place`.
 <a id="ground"></a>
 ## Ground
 
-The game generates grounds from a code, by rules that no file contains. So the shape is an input:
-`--grounds` names a folder that a player makes with their own game, and without it the ground is flat.
-`notes` and `ground` in the answer say which one it is.
+The ground of a scene comes from its terrain code in `scenes.txt`, by the steps and with the random numbers of the original. What was painted in the scene file is laid over it, corner on corner from the first one, whatever size the paint has. `ground` in the answer has the code.
 
-`index.json` in the folder has a line for each scene with `scene`, `cell` in metres, `columns` and
-`rows`. `<scene>.f32` holds the height of every corner, X first, as little-endian floats. `<scene>.u8`
-holds a byte for every square: 1 if its fold runs from (x, y) to (x + 1, y + 1), 0 for the other one.
+The code is six numbers of eight digits each, with the last one first:
 
-What lies where is generated as well. `<scene>.kinds` holds it, if the line in `index.json` names the
-`kinds` that it is about: for every corner three bytes of an sRGB colour that everything is multiplied
-with, and then one byte for the share of each of these kinds. Whoever makes such a file takes pictures
-of the running game from straight above, with every texture of the ground exchanged for one plain colour.
+| Number | Contents |
+|---|---|
+| 1 | Random numbers of hills and kinds of ground |
+| 2 | Random numbers of the river; the highest bit makes it 2.3 m deep and not 1.3 |
+| 3 | Random numbers of plants |
+| 4 | Metres along X (10 bits) and Y (10 bits); the highest bit makes a river |
+| 5 | Level ground in per cent (7 bits), height of hills in per cent (7), how rugged (7), plants in per cent (7), the region by `header_terrain_types.py` (4) |
+| 6 | Metres along the side of a square, less 2 (2 bits), no grass (2) |
+
+A ground has 40 to 250 squares along each side. `openwarband-terrain` makes it in these steps:
+
+| Step | What it does |
+|---|---|
+| `kinds` | Chooses stone, earth, green ground and river bed by the region |
+| `valleys` | Chooses where hills hardly rise |
+| `edge` | Raises the 13 outer rows |
+| `hills`, `lower` | Adds round hills, from wide to narrow, and puts the lowest corner at 0 |
+| `river` | Lets a river flow from one edge to another, and lowers its banks |
+| `smooth` | Moves each corner towards its neighbours |
+| `normals`, `shares` | Lays earth where it is not too steep, green ground on earth in patches, pebbles below 0 |
+| `folds` | Folds each square so that a corner with another kind of ground stands alone |
+| `rough rock` | Moves corners of bare rock up or down |
+| `squares` | Works out how much is seen of each kind on each square |
+| `paint` | Adds the heights and colours of the scene file |
+| `planes`, `last normals` | Unfolds squares that are almost level |
+
+A program that uses the packages can leave out steps, replace them, or add some:
+
+```rust
+library.recipe.add(Some("river"), "crater", Arc::new(|ground, dice| {
+    let deep = dice.between(2.0, 5.0);
+    ground.corner_mut(60, 60).height -= deep;
+}));
+```
 
 | Part | Source |
 |---|---|
-| Kinds of ground, with their share at every corner | `<scene>.kinds`. A kind that the scene file has much more of has been painted since, and lies over that |
-| The same without that file | What is painted in the scene file. Elsewhere a **guess**: turf, steppe, snow or desert, by the climate of the ground's code, over a mean share of 0.42 of bare ground that rises and falls within some ten metres |
 | Texture and normal map of each kind | `ground_specs.txt` and the material |
-| Size of a texture | 40 metres divided by the number in `ground_specs.txt`, with its top towards +Y. Steppe comes again after 13.35 m, and turf after 12.15 |
-| Where kinds meet | Shares of the colours as sRGB has them, and not of their light |
+| Earth and grass | Both textures of a material such as `ground_earth_under_grass`, mixed by the share of grass |
+| Size of a texture | 40 metres divided by the number in `ground_specs.txt`, with its top towards +Y |
+| Where kinds meet | Mixed as numbers of the picture, not as light |
 | Brightness | By the angle of view, as below |
 
-The ground is split into pieces of 24 squares, and squares with the same kinds share a mesh. A
-material shows one surface and up to three over it, with their shares in a mask. Where a square has
-more kinds, those that are seen least are left out.
+A material shows one texture and up to three over it. Where a square has more, those that are seen least are left out.
 
-Whoever plays makes both files with their own game. None of them is in the repository or in a package.
-The 13 scenes whose names have `random` in them get other ground each time that somebody enters, so no such
-file can fit them.
-
-- [ ] A tool that makes `<scene>.kinds` from such pictures.
-- [ ] The shape of the ground and what lies on it are worked out from the code of the scene, and the folder is not needed any more.
+- [ ] Steps in Lua.
+- [ ] Scenes with `random` in their names get another code each time that somebody enters.
+- [ ] Corners of green ground are tinted a little, by about 3 %.
 
 **The angle of view.** The ground of the original is brightest for who looks along it, and prop and tree
 in the same light are not. This was measured in eight pictures of three places at noon. Each pixel of the
@@ -140,11 +160,11 @@ The game has two shapes for most things: the mesh that is seen, and a simpler on
 | The room | One for each of the 214 rooms of Native | `scenes.txt` |
 | Props | 717 of 1,046 kinds have one | `scene_props.txt` |
 | Plants | Every tree, and rocks and larger bushes: 114 of 204 variations | `flora_kinds.txt` |
-| Ground | The ground itself | `--grounds` |
+| Ground | The ground itself | Its terrain code |
 
 - **No body, no obstacle.** What has none in the table is carpets, food, flags, smoke, houses in the distance, and grass. The visible mesh is never used instead.
 - **Barriers** that only the editor shows have bodies and stop people. The four `spr_ai_limiter` do not: they are for soldiers whom the game leads.
-- **The edge.** The player is stopped 24 metres before the edge of a generated ground. `get_scene_boundaries` answers that in the running game for each of the 333 grounds that were measured, whatever `scenes.txt` says. In rooms the limits of `scenes.txt` hold.
+- **The edge.** The player is stopped 24 metres before the edge of a generated ground, counted from the size in its code, whatever `scenes.txt` says. In rooms the limits of `scenes.txt` hold.
 - **Stairs are slopes.** The bodies of stairs have no steps: most rise by 30 to 45 degrees, some by 55.
 - Balls and capsules in bodies become triangles with twelve sides, which are off by 1.7 % of the radius: five millimetres for a tree trunk 60 cm thick.
 - Faces, balls and capsules carry two numbers each that nobody has explained. They are the same on everything that Native uses, or are only set on furniture, so nothing here depends on them.
@@ -291,8 +311,8 @@ same texture from one run to the next.
 ## What the game itself does not have
 
 `openwarband tour` loads all 554 places of Native one after the other on one device and draws each of them,
-on both backends, without an error or a message of the validation layers. 333 have measured heights,
-213 are rooms, 5 are open and have none, and 3 have neither ground nor room.
+on both backends, without an error or a message of the validation layers. 338 have a ground
+from a code, 213 are rooms, and 3 have neither.
 
 Nothing stays behind: after `scn_town_1_arena` was loaded and freed 400 times on one device, memory on
 the card and the number of handles are what they were after the first time, and the memory of the
@@ -306,9 +326,6 @@ What Native asks for and does not have:
 | Items | 19 names of older versions, such as `itm_arming_sword` and `itm_battle_shield`, in 23 places |
 | Plants | 12 names, among them `tree_2` in 25 places and `oak` in 7 |
 | Others | The mesh `outer_terrain_plain_1` in 2 places and the texture `waterbump` in 7 |
-
-In 23 places the painted layers belong to a ground of another size than the measured one. They are left
-out, and `notes` says so.
 
 <a id="compared-with-the-original"></a>
 ## Compared with the original
@@ -341,7 +358,7 @@ What differs in the picture:
 | 503 props and 110 entry points of five scenes against the running game | 0.1 mm in place, 0.00001 in direction |
 | Sizes of all props of four more scenes against the running game | 0.0005 |
 | Height of the ground at 67 entry points that the game puts on it, in two scenes | 1 mm |
-| The same at 46 points of the village, where the two measurements disagree with each other | 7 cm |
+| The ground of 320 scenes of Native against heights read in the running game, a metre apart | 1 mm at every corner, and the same folds |
 | Every scene file of Native | Read to its last byte |
 | A thousand soldiers in the village, on both backends | Without anisotropic filtering: mean difference 0.02 of 255, and no pixel by more than 8 |
 | The same with and without occlusion culling, on each backend | No pixel differs, and fewer than half of the tested instances are drawn |
@@ -354,7 +371,7 @@ What differs in the picture:
 <a id="limits-today"></a>
 ## What is still being built
 
-- [ ] Rivers and the sea. Neither the height of a river nor its shape is in a file.
+- [ ] The water of rivers and of the sea.
 - [ ] Particles that burst now and then, and those that are whole things, such as the pieces of a gourd.
 - [ ] Smoke takes the light around it, and is dark at night.
 - [ ] Props move, and their scripts do more than add lights and flames.

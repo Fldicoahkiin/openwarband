@@ -340,7 +340,7 @@ fn change_by_hand(key_file: &Path, saved: &Path) -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "needs a desktop, OPENWARBAND_GAME and OPENWARBAND_REFERENCE, and takes the keyboard and the mouse"]
+#[ignore = "needs a desktop and OPENWARBAND_GAME, and takes the keyboard and the mouse"]
 fn a_scene_is_changed_with_the_mouse_and_the_keyboard() {
     const SCENE: &str = "scn_quick_battle_3";
     let folder = std::env::temp_dir().join(format!("openwarband-by-hand-{}", std::process::id()));
@@ -356,11 +356,7 @@ fn a_scene_is_changed_with_the_mouse_and_the_keyboard() {
         visit: Some(Visit {
             game: named("OPENWARBAND_GAME"),
             module: "Native".into(),
-            place: Place {
-                scene: SCENE.into(),
-                grounds: Some(named("OPENWARBAND_REFERENCE").join("ground")),
-                ..Default::default()
-            },
+            place: Place { scene: SCENE.into(), ..Default::default() },
         }),
         keep: Some(Keep::Own(folder.clone())),
         by_hand: true,

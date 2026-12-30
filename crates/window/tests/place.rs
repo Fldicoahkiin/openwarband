@@ -1,7 +1,6 @@
 //! What stops people in places of the game, and whether they can get about there.
 //!
-//! `OPENWARBAND_GAME` names the folder of the game. `OPENWARBAND_REFERENCE` has the heights of the grounds in
-//! `ground`.
+//! `OPENWARBAND_GAME` names the folder of the game.
 
 use glam::{DVec3, Vec3Swizzles};
 use openwarband_assets::Library;
@@ -29,8 +28,7 @@ fn library() -> Library {
 
 /// A place with everything that stops people in it, without a picture.
 fn enter(library: &Library, name: &str) -> (World, Placed) {
-    let grounds = Some(folder("OPENWARBAND_REFERENCE").join("ground"));
-    let place = scene::Place { scene: name.into(), grounds, ..Default::default() };
+    let place = scene::Place { scene: name.into(), ..Default::default() };
     let scene = day::visit(library, place, [64, 64]).unwrap();
     let placed = Content::new(library, &scene).unwrap().place.unwrap();
     let mut world = World::default();
@@ -89,7 +87,7 @@ impl<'w> Runner<'w> {
 }
 
 #[test]
-#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME"]
 fn every_entry_point_is_over_a_floor_and_out_of_the_walls() {
     let library = library();
     for name in PLACES {
@@ -120,7 +118,7 @@ fn every_entry_point_is_over_a_floor_and_out_of_the_walls() {
 }
 
 #[test]
-#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME"]
 fn every_place_of_the_module_can_be_entered() {
     let library = library();
     let (mut triangles, mut most, mut slowest) = (0, (0, ""), (0.0f64, ""));
@@ -142,7 +140,7 @@ fn every_place_of_the_module_can_be_entered() {
 }
 
 #[test]
-#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME"]
 fn people_who_run_for_ten_seconds_get_through_nothing_and_stay_on_the_ground() {
     let library = library();
     for name in PLACES {
@@ -249,7 +247,7 @@ fn follow(world: &World, points: &[DVec3]) -> DVec3 {
 }
 
 #[test]
-#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME"]
 fn there_is_a_way_up_the_stairs_and_through_the_doors() {
     let library = library();
     let walker = Walker::default();

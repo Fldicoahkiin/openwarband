@@ -3,7 +3,6 @@
 use glam::Vec3;
 use openwarband_render::{self as render, Camera, Fog, LightKind, Output, TransparentOrder};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -69,8 +68,6 @@ pub struct Army {
 pub struct Place {
     /// Name in scenes.txt.
     pub scene: String,
-    /// Folder with the heights of generated grounds. Without it they are flat.
-    pub grounds: Option<PathBuf>,
     /// From 0 to 23. Some lights burn only at night.
     pub hour: u32,
     /// How much grass grows, compared with the game. 0 for none.
@@ -244,7 +241,7 @@ impl Default for Scene {
 
 impl Default for Place {
     fn default() -> Self {
-        Self { scene: String::new(), grounds: None, hour: 12, grass: 1.0, lamps: 1.0 }
+        Self { scene: String::new(), hour: 12, grass: 1.0, lamps: 1.0 }
     }
 }
 

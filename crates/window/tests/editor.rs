@@ -1,6 +1,6 @@
 //! An agent with the official SDK changes scenes of the game, with nothing but its tools.
 //!
-//! Needs `OPENWARBAND_GAME`, the heights of the grounds in `OPENWARBAND_REFERENCE/ground`, a graphics card, and
+//! Needs `OPENWARBAND_GAME`, a graphics card, and
 //! `cargo build -p openwarband-mcp`. `OPENWARBAND_OUT` names a folder for the pictures.
 
 mod support;
@@ -13,7 +13,7 @@ fn list(value: &Value) -> &Vec<Value> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 async fn it_puts_tents_around_a_place_and_leaves_a_way_open() {
     let game = Game::start("scn_village_1", "editor", |_| ()).await;
     let sheet = json!({ "of": "module", "name": "tent", "picture": true });
@@ -45,7 +45,7 @@ async fn it_puts_tents_around_a_place_and_leaves_a_way_open() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 async fn it_puts_a_fence_on_both_sides_of_a_road() {
     let game = Game::start("scn_village_1", "editor", |_| ()).await;
     let look = json!({ "of": "module", "name": "fence", "least": 1, "most": 8, "picture": true });
@@ -84,18 +84,15 @@ place spr_barrel at 120 110 ground turned 20
 place entry:60 at 6 100 ground";
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 async fn it_finds_and_mends_what_somebody_has_done_wrong() {
     use openwarband_edit::{Draft, Names, Site};
     const SCENE: &str = "scn_quick_battle_3";
     let library = openwarband_assets::Library::open(&named("OPENWARBAND_GAME"), "Native").unwrap();
-    let grounds = named("OPENWARBAND_REFERENCE").join("ground");
-    let site = Site {
-        names: Names::new(&library),
-        grid: library.scene(SCENE).unwrap().grid(),
-        heights: openwarband_stage::ground::Heights::read(&grounds, SCENE).unwrap(),
-    };
     let bytes = std::fs::read(library.scene_path(SCENE).unwrap()).unwrap();
+    let scene = library.scene(SCENE).unwrap();
+    let heights = openwarband_stage::ground::heights(&library, scene, &bytes).unwrap();
+    let site = Site { names: Names::new(&library), grid: scene.grid(), heights };
     let mut draft = Draft::open(&bytes, site).unwrap();
     draft.run_script(SPOILED).unwrap();
     let game = Game::start(SCENE, "editor", |folder| {
@@ -144,7 +141,7 @@ fn game_beside(name: &str) -> std::path::PathBuf {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 async fn it_writes_into_a_module_of_ones_own_and_keeps_what_was_there() {
     const SCENE: &str = "scn_quick_battle_3";
     let folder = game_beside("own");

@@ -16,10 +16,6 @@ use std::{
     f32::consts::{FRAC_PI_4, PI, TAU},
 };
 
-/// Metres from the edge of a generated ground at which the player is stopped. The running game
-/// answers this for every one of the 333 grounds that were measured.
-const MARGIN: f32 = 24.0;
-
 /// Kind of a prop, the last byte of its flags, that only stops soldiers who are led by the game. In
 /// the table of Native it has the four props that are called `spr_ai_limiter`.
 const FOR_SOLDIERS: u64 = 8;
@@ -124,8 +120,8 @@ impl Solid {
             let owner = self.thing(if painted { &names[usize::from(kind)] } else { "ground" });
             self.add(owner, heights.square(i % columns, i / columns).into_iter().flatten());
         }
-        let size = heights.size();
-        self.limits(Vec2::splat(MARGIN), size - MARGIN, heights.lowest());
+        let [low, high] = heights.limits;
+        self.limits(low, high, heights.lowest());
     }
 
     /// Collects everything that stops people in a place that has been put up. What the module names

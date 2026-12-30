@@ -1,0 +1,15 @@
+[package]
+name = "openwarband-terrain"
+description = "Makes the ground of a scene from its terrain code, as the original does"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The same results on every system. A server and its players each make the ground themselves.
+libm = "0.2.16"
+
+[dev-dependencies]
+openwarband-assets.workspace = true

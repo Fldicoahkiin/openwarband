@@ -19,8 +19,6 @@ use openwarband_words::{Words, say};
 use shape::{Bounds, Shape, placed};
 use std::{collections::HashMap, rc::Rc};
 
-/// Metres from the edge of a generated ground at which the player is stopped.
-const MARGIN: f32 = 24.0;
 /// Metres between two things that still hold each other.
 const GAP: f32 = 0.1;
 /// Metres that something may stick in something else. Scenes are full of things that do so by less.
@@ -374,7 +372,7 @@ impl<S: Source> Checker<S> {
     fn limits(&self, draft: &Draft) -> [Vec2; 2] {
         let scene = self.source.scene();
         match draft.heights().filter(|_| scene.mesh.is_none()) {
-            Some(heights) => [Vec2::splat(MARGIN), heights.size() - MARGIN],
+            Some(heights) => heights.limits,
             None => scene.limits.map(Vec2::from),
         }
     }

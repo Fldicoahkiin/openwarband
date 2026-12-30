@@ -1,6 +1,6 @@
 //! Somebody changes a scene of the game with the mouse and the keyboard, and an agent meanwhile.
 //!
-//! Needs `OPENWARBAND_GAME`, the heights of the grounds in `OPENWARBAND_REFERENCE/ground` and a graphics card.
+//! Needs `OPENWARBAND_GAME` and a graphics card.
 //! `OPENWARBAND_OUT` names a folder for the pictures.
 
 use glam::Vec3;
@@ -105,11 +105,7 @@ fn setup(scene: &str, folder: &std::path::Path) -> Setup {
         visit: Some(Visit {
             game: named("OPENWARBAND_GAME"),
             module: "Native".into(),
-            place: Place {
-                scene: scene.into(),
-                grounds: Some(named("OPENWARBAND_REFERENCE").join("ground")),
-                ..Default::default()
-            },
+            place: Place { scene: scene.into(), ..Default::default() },
         }),
         keep: Some(Keep::Own(folder.to_owned())),
         by_hand: false,
@@ -125,7 +121,7 @@ fn setup(scene: &str, folder: &std::path::Path) -> Setup {
 }
 
 #[test]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 fn a_hand_and_an_agent_change_the_same_scene() {
     let folder = std::env::temp_dir().join(format!("openwarband-bench-{}", std::process::id()));
     let mut setup = setup(SCENE, &folder);
@@ -205,7 +201,7 @@ fn a_hand_and_an_agent_change_the_same_scene() {
 
 /// Prints how long everything takes that a hand waits for.
 #[test]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 fn how_long_a_hand_waits() {
     for scene in ["scn_village_1", "scn_town_1_tavern", "scn_town_8_center"] {
         let folder =

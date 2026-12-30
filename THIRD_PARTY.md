@@ -48,6 +48,13 @@ The Khronos Group Inc., [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/
 `crates/assets/src/sco.rs` follows the layout in the templates `mab_sco_file.bt` and
 `mab_sco_file_old.bt`. They are in the public domain.
 
+## warband-terraingen
+
+<https://github.com/Swyter/warband-terraingen>
+
+`crates/terrain` follows the rules of this generator by cmpxchg8b, from 2012, which Swyter recovered. The
+two tables of numbers in `crates/terrain/src/noise.rs` are from it. It names no licence.
+
 ## mmd-anim
 
 <https://github.com/yohawing/mmd-anim>

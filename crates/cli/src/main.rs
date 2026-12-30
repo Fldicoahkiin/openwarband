@@ -65,9 +65,6 @@ enum Command {
         name: String,
         #[arg(long, default_value = "Native")]
         module: String,
-        /// Folder with the heights of generated grounds. Without it they are flat
-        #[arg(long, env = "OPENWARBAND_GROUNDS")]
-        grounds: Option<PathBuf>,
         #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u32).range(0..24))]
         hour: u32,
         /// How much grass grows, compared with the game
@@ -110,9 +107,6 @@ enum Command {
     Tour {
         #[arg(long, default_value = "Native")]
         module: String,
-        /// Folder with the heights of generated grounds. Without it they are flat
-        #[arg(long, env = "OPENWARBAND_GROUNDS")]
-        grounds: Option<PathBuf>,
         /// Only places whose name contains this
         #[arg(long, default_value = "")]
         only: String,
@@ -372,7 +366,6 @@ fn run(command: Command) -> Result<Value> {
         Command::Place {
             name,
             module,
-            grounds,
             hour,
             grass,
             soldiers,
@@ -390,7 +383,7 @@ fn run(command: Command) -> Result<Value> {
             let start = Instant::now();
             let library = Library::open(&drawing.device.game, &module)?;
             let loading = milliseconds(start);
-            let place = Place { scene: name, grounds, hour, grass, ..Default::default() };
+            let place = Place { scene: name, hour, grass, ..Default::default() };
             let mut scene = day::visit(&library, place, size)?;
             scene.module = module;
             scene.camera.fov = fov;
@@ -415,13 +408,13 @@ fn run(command: Command) -> Result<Value> {
             }
             draw(&scene, &library, loading, drawing)
         }
-        Command::Tour { module, grounds, only, rounds, size, pictures, device } => {
+        Command::Tour { module, only, rounds, size, pictures, device } => {
             let library = Library::open(&device.game, &module)?;
             let mut renderer = device.open()?;
             if let Some(folder) = &pictures {
                 std::fs::create_dir_all(folder).with_context(|| folder.display().to_string())?;
             }
-            let plan = Plan { grounds, only, rounds, size, pictures };
+            let plan = Plan { only, rounds, size, pictures };
             let tour = tour::tour(&mut renderer, &library, &plan, |stop| {
                 eprintln!("{} {}", stop.scene, stop.error.as_deref().unwrap_or("ok"));
             });

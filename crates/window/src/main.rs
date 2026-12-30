@@ -90,9 +90,6 @@ struct Arguments {
     /// for agents. See `docs/editing.md`.
     #[arg(long, value_name = "MODULE", requires = "scene", num_args = 0..=1, value_parser = module_name)]
     edit: Option<Option<String>>,
-    /// A folder with the heights of the grounds, see `docs/places.md`. They are flat without it.
-    #[arg(long, env = "OPENWARBAND_GROUNDS")]
-    grounds: Option<PathBuf>,
     /// The hour of the day in the scene.
     #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u32).range(0..24))]
     hour: u32,
@@ -178,10 +175,6 @@ const CHINESE: &[(&str, &str)] = &[
     (
         "edit",
         "可以在窗口里改场景，按 Tab 开始。写上你自己模组的名称，就用那个模组的场景，改动也写进它里面；不写名称，改动存在 AI 口令文件旁边。见 `docs/zh-CN/editing.md`",
-    ),
-    (
-        "grounds",
-        "放着地面高度的文件夹，见 `docs/zh-CN/places.md`。没有它，地面是平的。也可以写在环境变量 OPENWARBAND_GROUNDS 里",
     ),
     ("hour", "场景里是几点"),
     ("grass", "场景里长多少草，和游戏里相比"),
@@ -310,7 +303,6 @@ fn main() -> Result<()> {
             module: arguments.edit.flatten().unwrap_or(arguments.module),
             place: Place {
                 scene,
-                grounds: arguments.grounds,
                 hour: arguments.hour,
                 grass: arguments.grass,
                 ..Place::default()

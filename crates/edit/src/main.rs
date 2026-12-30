@@ -8,7 +8,7 @@ use openwarband_edit::{
     check::{Checker, Finding, Found, Module, Query, Report},
     diff, save, write,
 };
-use openwarband_stage::ground::Heights;
+use openwarband_stage::ground;
 use openwarband_version::VERSION;
 use openwarband_words::{Language, Words, arguments, say};
 use std::path::{Path, PathBuf};
@@ -44,9 +44,6 @@ struct From {
     /// A scene file to take instead of the one in the module.
     #[arg(long)]
     file: Option<PathBuf>,
-    /// A folder with the heights of the grounds, see `docs/places.md`.
-    #[arg(long, env = "OPENWARBAND_GROUNDS")]
-    grounds: Option<PathBuf>,
 }
 
 /// What is looked for.
@@ -153,7 +150,7 @@ enum Order {
 }
 
 const ABOUT: &str = "修改、比较、检查一个模组的场景";
-const FROM: [(&str, &str); 5] = [
+const FROM: [(&str, &str); 4] = [
     ("scene", "场景的名称，例如 `scn_village_1`"),
     (
         "game",
@@ -161,10 +158,6 @@ const FROM: [(&str, &str); 5] = [
     ),
     ("module", "场景在哪个模组里"),
     ("file", "不用模组里的场景文件，改用这一份"),
-    (
-        "grounds",
-        "放着地面高度的文件夹，见 `docs/zh-CN/places.md`。也可以写在环境变量 OPENWARBAND_GROUNDS 里",
-    ),
 ];
 /// Names of arguments, and what they are for.
 type Texts = &'static [(&'static str, &'static str)];
@@ -243,15 +236,12 @@ impl Open {
     fn new(from: &From) -> Result<Self> {
         let library = Library::open(&from.game, &from.module)?;
         let about = library.scene(&from.scene)?;
-        let heights = match &from.grounds {
-            Some(folder) if about.generated() => Heights::read(folder, &about.name)?,
-            _ => None,
-        };
-        let site = Site { names: Names::new(&library), grid: about.grid(), heights };
         let bytes = match &from.file {
             Some(file) => read(file)?,
             None => read(library.scene_path(&about.name)?)?,
         };
+        let heights = ground::heights(&library, about, &bytes)?;
+        let site = Site { names: Names::new(&library), grid: about.grid(), heights };
         let draft = Draft::open(&bytes, site.clone())?;
         Ok(Self { scene: about.name.clone(), library, site, bytes, draft })
     }

@@ -6,6 +6,7 @@ use crate::{
     tables::{self, Action, Item, Skin, Troop},
     world,
 };
+use openwarband_terrain::Recipe;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -42,6 +43,8 @@ pub struct Library {
     pub plants: Vec<PlantKind>,
     /// In the order of their numbers.
     pub grounds: Vec<GroundKind>,
+    /// How grounds are made from their codes. A plugin can change it.
+    pub recipe: Recipe,
     pub skies: Vec<Sky>,
     /// In the order of their numbers.
     pub particle_systems: Vec<ParticleSystem>,
@@ -126,6 +129,7 @@ impl Library {
             props: vec![],
             plants: vec![],
             grounds: vec![],
+            recipe: Recipe::original(),
             skies: vec![],
             particle_systems: vec![],
             scene_files: HashMap::new(),

@@ -19,13 +19,14 @@ pub use body::BodyShape;
 pub use brf::{Archive, Geometry, Material, Mesh, Vertex, Weights};
 pub use document::{GroundLayer, GroundPaint, LayerId, Record, SceneDocument, Values};
 pub use library::{Library, Located};
+pub use openwarband_terrain::Grid;
 pub use particles::{Billboard, Keys, ParticleSystem};
 pub use rig::{Bone, Clip, Skeleton};
 pub use sco::{Layer, Object, ObjectKind, Paint, SceneFile};
 pub use script::{PropLight, Started};
 pub use tables::{Action, Attachment, Item, ItemKind, Sequence, Skin, Troop};
 pub use wardrobe::{Outfit, Part, Piece};
-pub use world::{Climate, DayTime, Grid, GroundKind, PlantKind, PropKind, Scene, Sky};
+pub use world::{Climate, DayTime, GroundKind, PlantKind, PropKind, Scene, Sky};
 
 use std::path::{Path, PathBuf};
 

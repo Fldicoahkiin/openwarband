@@ -12,8 +12,6 @@ use std::{
 };
 
 pub struct Plan {
-    /// Folder with the heights of generated grounds.
-    pub grounds: Option<PathBuf>,
     /// Only places whose name contains this.
     pub only: String,
     /// How often to go through them all.
@@ -57,8 +55,7 @@ fn milliseconds(start: Instant) -> f64 {
 }
 
 fn stop(renderer: &mut Renderer, library: &Library, plan: &Plan, name: &str) -> Result<Stop> {
-    let grounds = plan.grounds.clone();
-    let place = Place { scene: name.into(), grounds, ..Default::default() };
+    let place = Place { scene: name.into(), ..Default::default() };
     let mut scene = day::visit(library, place, plan.size)?;
     // Some places have no entry point, and some no file at all.
     let first = library.scene_file(name).ok().and_then(|file| {

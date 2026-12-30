@@ -1,7 +1,7 @@
 //! An agent with the official SDK plays in scenes of the game: it starts `openwarband-mcp`, as a client
 //! does, which finds the running program.
 //!
-//! Needs `OPENWARBAND_GAME`, the heights of the grounds in `OPENWARBAND_REFERENCE/ground`, a graphics card, and
+//! Needs `OPENWARBAND_GAME`, a graphics card, and
 //! `cargo build -p openwarband-mcp`. `OPENWARBAND_OUT` names a folder for the pictures.
 
 mod support;
@@ -49,7 +49,7 @@ fn place(answer: &Value) -> [f64; 3] {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE, a graphics card and openwarband-mcp"]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and openwarband-mcp"]
 async fn it_goes_upstairs_in_the_tavern() {
     let game = Game::start("scn_town_1_tavern", "player", |_| ()).await;
     // Everything downstairs is at a height of 0.
@@ -68,7 +68,7 @@ async fn it_goes_upstairs_in_the_tavern() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE, a graphics card and openwarband-mcp"]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and openwarband-mcp"]
 async fn it_enters_a_shed_in_the_village_and_stands_before_a_house() {
     let game = Game::start("scn_village_1", "player", |_| ()).await;
     // What a player does who does not see any shed from the start: go on a little and look again.

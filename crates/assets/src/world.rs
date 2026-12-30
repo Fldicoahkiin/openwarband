@@ -9,6 +9,7 @@ use crate::{
     script::{self, Started, Trigger},
     tables::Words,
 };
+use openwarband_terrain::{Code, Grid};
 
 /// A scene as the module declares it. What stands in it is in its own file.
 #[derive(Clone, Debug, PartialEq)]
@@ -50,13 +51,8 @@ impl Scene {
     }
 
     /// Climate, and whether the region is a forest.
-    ///
-    /// The number of the region is the first of the last 40 digits. That is read off the module's own
-    /// scenes, whose names say what they are.
     pub fn region(&self) -> Option<(Climate, bool)> {
-        let digits = self.terrain.as_bytes();
-        let at = digits.len().checked_sub(40)?;
-        let region = char::from(digits[at]).to_digit(16)?;
+        let region = self.terrain.parse::<Code>().ok()?.region();
         let climate = match region {
             2 | 10 => Climate::Steppe,
             1 | 3 | 9 | 11 => Climate::Plain,
@@ -67,39 +63,16 @@ impl Scene {
         Some((climate, region > 8))
     }
 
-    /// How large the ground is and how it is divided, for scenes that have a generated one.
-    ///
-    /// Read off the code in the same way: 333 grounds of the game were measured, and these bits of
-    /// their codes say the same for every one of them.
-    pub fn grid(&self) -> Option<Grid> {
-        let digits = self.terrain.as_bytes();
-        // Some digits, counted from the end. Leading zeros are left out in the table.
-        let number = |from: usize, count: usize| {
-            let digit = |i: usize| match digits.len().checked_sub(i) {
-                Some(at) => char::from(digits[at]).to_digit(16),
-                None => Some(0),
-            };
-            (0..count).try_fold(0, |sum, i| Some(sum * 16 + digit(from - i)?))
-        };
-        if !self.generated() {
-            return None;
-        }
-        let cell = number(41, 1)? % 4 + 2;
-        let size = number(29, 5)?;
-        let corners = |metres: u32| (metres / cell + 1) as usize;
-        let (columns, rows) = (corners(size % 1024), corners(size / 1024));
-        (columns > 1 && rows > 1).then_some(Grid { cell: cell as f32, columns, rows })
+    /// What the ground is made from, for scenes that have a generated one.
+    pub fn code(&self) -> Option<Code> {
+        self.terrain.parse().ok().filter(|_| self.generated())
     }
-}
 
-/// Squares of a generated ground.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Grid {
-    /// Side of a square in metres.
-    pub cell: f32,
-    /// Corners along X and Y.
-    pub columns: usize,
-    pub rows: usize,
+    /// How the ground is divided. Scenes that a module keeps for later have no size.
+    pub fn grid(&self) -> Option<Grid> {
+        let code = self.code().filter(|code| code.width() > 0 && code.length() > 0);
+        code.map(|code| code.grid())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

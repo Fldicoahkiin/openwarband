@@ -1,6 +1,6 @@
 //! What the checks say about the scenes of a whole module, which people have made with care.
 //!
-//! `OPENWARBAND_GAME` is the folder of the game and `OPENWARBAND_GROUNDS` that of the measured heights.
+//! `OPENWARBAND_GAME` is the folder of the game.
 //! `OPENWARBAND_CHECK` names a scene of which every finding is printed.
 
 use openwarband_assets::{Library, Scene};
@@ -8,7 +8,7 @@ use openwarband_edit::{
     Draft, Names, Site,
     check::{Checker, Fault, Module},
 };
-use openwarband_stage::ground::Heights;
+use openwarband_stage::ground;
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -29,11 +29,10 @@ struct Sum {
 }
 
 #[test]
-#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_GROUNDS"]
+#[ignore = "needs OPENWARBAND_GAME"]
 fn scenes_that_people_have_made_are_mostly_quiet() {
     let folder = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
     let library = Library::open(&folder("OPENWARBAND_GAME"), "Native").unwrap();
-    let grounds = folder("OPENWARBAND_GROUNDS");
     let wanted = std::env::var("OPENWARBAND_CHECK").ok();
     let scenes: Vec<&Scene> = library
         .scenes
@@ -47,11 +46,10 @@ fn scenes_that_people_have_made_are_mostly_quiet() {
         for _ in 0..6 {
             threads.spawn(|| {
                 while let Some(scene) = scenes.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let heights = scene.generated().then(|| Heights::read(&grounds, &scene.name));
-                    let heights = heights.and_then(Result::unwrap);
                     let names = Names::new(&library);
-                    let site = Site { names, grid: scene.grid(), heights };
                     let bytes = std::fs::read(library.scene_path(&scene.name).unwrap()).unwrap();
+                    let heights = ground::heights(&library, scene, &bytes).unwrap();
+                    let site = Site { names, grid: scene.grid(), heights };
                     let draft = Draft::open(&bytes, site).unwrap();
                     let begin = Instant::now();
                     let module = Module::new(&library, &scene.name).unwrap();

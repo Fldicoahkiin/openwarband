@@ -1,7 +1,7 @@
 //! The same with the scenes of whole modules.
 //!
 //! `OPENWARBAND_SCENES` names folders with scene files, with `;` between them. They are only read.
-//! `OPENWARBAND_GAME` is the folder of the game and `OPENWARBAND_GROUNDS` that of the measured heights.
+//! `OPENWARBAND_GAME` is the folder of the game.
 
 use openwarband_assets::{Grid, LayerId, ObjectKind, SceneDocument, SceneFile};
 use openwarband_edit::{Command, Draft, Line, Names, Site, diff, write};
@@ -254,35 +254,4 @@ fn five_hundred_objects_are_fast() {
         .collect();
     timed("moved", &mut || _ = draft.run("all of them", &ids).unwrap());
     timed("one more is placed", &mut || _ = draft.run_script(&line(1)).unwrap());
-}
-
-/// The squares of a ground follow from its code. They have to be those that were measured.
-#[test]
-#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_GROUNDS"]
-fn the_squares_of_every_ground_are_those_that_were_measured() {
-    let folder = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
-    let library = openwarband_assets::Library::open(&folder("OPENWARBAND_GAME"), "Native").unwrap();
-    let grounds = folder("OPENWARBAND_GROUNDS");
-    let (mut measured, mut fits, mut others) = (0, 0, vec![]);
-    for scene in library.scenes.iter().filter(|scene| scene.generated()) {
-        let heights = Heights::read(&grounds, &scene.name).unwrap();
-        let Some(grid) = scene.grid() else {
-            // Places that the module keeps for later have no code of a ground.
-            println!("{} has the code {} and no squares", scene.name, scene.terrain);
-            continue;
-        };
-        if let Some(heights) = heights {
-            let found = (heights.cell, heights.columns, heights.rows);
-            assert_eq!((grid.cell, grid.columns, grid.rows), found, "{}", scene.name);
-            measured += 1;
-        }
-        let paint = library.scene_file(&scene.name).ok().and_then(|scene| scene.paint);
-        match paint {
-            Some(paint) if (paint.columns, paint.rows) == (grid.columns, grid.rows) => fits += 1,
-            Some(_) => others.push(scene.name.clone()),
-            None => {}
-        }
-    }
-    println!("{measured} measured; paint fits in {fits} and not in {}: {others:?}", others.len());
-    assert!(measured > 300);
 }

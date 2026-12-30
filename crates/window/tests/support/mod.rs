@@ -48,7 +48,6 @@ impl Game {
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/blockman");
         let mut command = std::process::Command::new(program);
         command.arg(plugin).args(["--headless", "60"]).args(options);
-        command.arg("--grounds").arg(named("OPENWARBAND_REFERENCE").join("ground"));
         command.arg("--game").arg(game).arg("--agent-key").arg(&key_file);
         let program = command.stdout(Stdio::null()).spawn().unwrap();
         let until = Instant::now() + Duration::from_secs(120);

@@ -537,10 +537,10 @@ hero/main.lua:42: body:pose: number 17 of values is NaN (bone 2 "head", turn w)
 openwarband-window plugins                    # 一个文件夹里的全部插件
 openwarband-window plugins/pillar             # 只运行其中一个
 openwarband-window plugins --game C:\Warband --campaign --module Native
-openwarband-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
+openwarband-window plugins --game C:\Warband --scene scn_village_1
 ```
 
-点一下窗口，鼠标归游戏；按 Esc 还回来；再按一次关窗。没有插件带来地面时，会有一个带台阶、斜坡和墙的院子。`--scene` 改为搭出游戏文件里的一个场景，样子和游戏里一样，镜头从第一个入口点开始。`--grounds` 是什么，见[游戏里的场景](places.md#ground)。
+点一下窗口，鼠标归游戏；按 Esc 还回来；再按一次关窗。没有插件带来地面时，会有一个带台阶、斜坡和墙的院子。`--scene` 改为搭出游戏文件里的一个场景，样子和游戏里一样，镜头从第一个入口点开始。
 
 | | |
 |---|---|

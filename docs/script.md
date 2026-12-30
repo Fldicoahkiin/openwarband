@@ -536,10 +536,10 @@ A pattern for `string.find` that tries very many ways, or another single call in
 openwarband-window plugins                    # all plugins in a folder
 openwarband-window plugins/pillar             # one of them
 openwarband-window plugins --game C:\Warband --campaign --module Native
-openwarband-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
+openwarband-window plugins --game C:\Warband --scene scn_village_1
 ```
 
-A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. If no plugin brings ground, there is a yard with stairs, a ramp and walls. `--scene` puts up a scene from the files of the game instead, as the game shows it, and the camera starts at the first entry point. [Places of the game](places.md#ground) says what `--grounds` is.
+A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. If no plugin brings ground, there is a yard with stairs, a ramp and walls. `--scene` puts up a scene from the files of the game instead, as the game shows it, and the camera starts at the first entry point.
 
 | | |
 |---|---|

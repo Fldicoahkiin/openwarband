@@ -3,7 +3,7 @@
 use crate::{
     flames::Source,
     grass,
-    ground::{self, Heights, Seen, Soils, Surface},
+    ground::{self, Heights, Soils, Surface},
     resources::{Catalog, vertex},
     scene::Place,
 };
@@ -52,7 +52,7 @@ pub struct PlaceReport {
     /// Flames, smoke and the like, and how many of them are drawn.
     pub particles: u32,
     pub particles_drawn: u32,
-    /// Where the heights of the ground come from.
+    /// The code that the ground is made from.
     pub ground: String,
     /// Things that had to be guessed or left out.
     pub notes: Vec<String>,
@@ -219,42 +219,21 @@ impl Site<'_, '_> {
     fn ground(&mut self, scene: &openwarband_assets::Scene, place: &Place) -> Result<()> {
         let file = self.catalog.found(self.catalog.library.scene_file(&scene.name))?;
         let paint = file.and_then(|file| file.paint);
-        let given = match &place.grounds {
-            Some(folder) => Heights::read(folder, &scene.name)?,
-            None => None,
+        let library = self.catalog.library;
+        let Some(ground) = ground::make(library, scene, paint.as_ref())? else {
+            let text = format!("{} is no terrain code", scene.terrain);
+            self.out.report.notes.push(text);
+            return Ok(());
         };
-        let report = &mut self.out.report;
-        report.ground = match (&given, &place.grounds) {
-            (Some(_), Some(folder)) => format!("heights from {}", folder.display()),
-            (_, Some(folder)) => format!("flat: {} does not have it", folder.display()),
-            _ => "flat: the game generates it, and no folder with heights was given".into(),
-        };
-        let known = given.is_some();
-        let heights = given.unwrap_or_else(|| {
-            let corners = paint.as_ref().map_or([101, 101], |paint| [paint.columns, paint.rows]);
-            Heights::flat(2.0, corners[0], corners[1], 0.0)
-        });
-        let mut paint = paint;
-        if let Some(found) = &paint
-            && [found.columns, found.rows] != [heights.columns, heights.rows]
-        {
-            report.notes.push(format!(
-                "what is painted on {} by {} corners does not fit the ground's {} by {}",
-                found.columns, found.rows, heights.columns, heights.rows
-            ));
-            paint = None;
-        }
+        self.out.report.ground = format!("made from {}", ground.code);
+        let heights = Heights::of(&ground);
         if heights.lowest() < scene.water {
             let text = format!("water at a height of {} m is not drawn", scene.water);
             self.out.report.notes.push(text);
         }
-        let kinds = &self.catalog.library.grounds;
-        let seen = match place.grounds.as_ref().filter(|_| known) {
-            Some(folder) => Seen::read(folder, &scene.name, &heights)?,
-            None => None,
-        };
-        let surface = Surface::new(scene, paint.as_ref(), kinds, &heights, seen.as_ref())?;
-        for part in ground::build(self.catalog, &heights, &surface)? {
+        let kinds = &library.grounds;
+        let surface = Surface::new(&ground, kinds)?;
+        for part in ground::build(self.catalog, &ground, &surface)? {
             self.out.statics.push(Static::plain(Affine3A::IDENTITY, vec![part]));
         }
         if let Some(name) = &scene.surroundings {
