@@ -8,7 +8,7 @@ use crate::{
     tables::{Tables, id},
     things::{self, KINDS, Kind},
 };
-use openwarband_module::{Row, Value};
+use openwarband_module::{Row, Translation, Value, text_name};
 use openwarband_table::Problem;
 
 /// The first part of a path.
@@ -162,9 +162,20 @@ fn keyed(tables: &mut Tables, file: &str, list: &str, rows: &[Row], key: &str) -
     }
 }
 
-/// Things that have this text in their name, or in what the player calls them.
-pub fn find(tables: &mut Tables, text: &str, most: usize) -> (Vec<(String, String)>, usize) {
+/// Things that have this text in their name, or in what the player calls them in his language or in that of the
+/// module.
+pub fn find(
+    tables: &mut Tables,
+    words: &Translation,
+    text: &str,
+    most: usize,
+) -> (Vec<(String, String)>, usize) {
     let wanted = text.to_lowercase();
+    // The original divides Chinese lines at spaces, so its texts have one between any two letters.
+    let has = |text: &str| {
+        let text = text.to_lowercase();
+        text.contains(&wanted) || !text.is_ascii() && text.replace(' ', "").contains(&wanted)
+    };
     let (mut found, mut more) = (vec![], 0);
     for kind in KINDS.iter().filter(|kind| *kind != things::QUICK_STRINGS) {
         let Ok(table) = tables.table(kind.file) else { continue };
@@ -172,13 +183,16 @@ pub fn find(tables: &mut Tables, text: &str, most: usize) -> (Vec<(String, Strin
         for row in table.rows(kind.list) {
             let Some(id) = id(kind, row) else { continue };
             let name = kind.name(&id);
-            let words = ["name", "title", "text"].iter().find_map(|field| row.text(field));
-            let words = words.map(|text| crate::change::spoken(&text.show())).unwrap_or_default();
-            if !name.to_lowercase().contains(&wanted) && !words.to_lowercase().contains(&wanted) {
+            let field = ["name", "title", "text"].into_iter().find(|f| row.text(f).is_some());
+            let own = field.and_then(|field| row.text(field));
+            let own = own.map(|text| crate::change::spoken(&text.show())).unwrap_or_default();
+            let key = field.and_then(|field| text_name(kind.file, [kind.list, ""], field, &id));
+            let told = key.and_then(|key| words.text(&key)).unwrap_or(&own);
+            if !has(&name) && !has(&own) && !has(told) {
                 continue;
             }
             match found.len() < most {
-                true => found.push((name, words)),
+                true => found.push((name, told.to_owned())),
                 false => more += 1,
             }
         }

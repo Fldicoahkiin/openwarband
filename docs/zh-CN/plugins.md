@@ -40,7 +40,7 @@ openwarband layers --game C:\Warband --module "Prophesy of Pendor" who itm_long_
   "now": "900",
   "steps": [
     { "module": "Native", "value": "145" },
-    { "module": "Prophesy of Pendor", "value": "145" },
+    { "module": "Prophesy of Pendor", "value": "183" },
     { "plugin": "dear_bow", "value": "900", "file": "dear_bow/changes.lua", "line": 2 }
   ]
 }
@@ -305,7 +305,7 @@ openwarband-window --game C:\Warband --load autumn
 openwarband layers --game C:\Warband --module "Prophesy of Pendor" export "Pendor Moon"
 ```
 
-它在 `Modules` 里写出一个新的模组，插件的改动都已经合进去，不需要 OpenWarband，给 WSE2 用。已有的文件夹不会覆盖。插件的 Lua 代码不在里面，回答里会写明是哪几个。
+它在 `Modules` 里写出一个新的模组，插件的改动都已经合进去，不需要 OpenWarband，给 WSE2 用。已有的文件夹不会覆盖。插件的 Lua 代码不在里面，回答里会写明是哪几个。原版只在空格处换行，要在 WSE2 里显示的中文长句，字和字之间加上空格。
 
 - [ ] 在 WSE2 里实际跑一遍导出的模组。
 

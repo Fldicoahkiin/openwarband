@@ -12,9 +12,9 @@ use crate::{
     tables::Tables,
     things,
 };
-use openwarband_module::{Folder, Layers};
+use openwarband_module::{Folder, Layers, Translation};
 use openwarband_table::{Problem, meant};
-use openwarband_words::{Words, say};
+use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
 use std::{fmt, path::PathBuf, sync::Arc};
 
@@ -688,7 +688,13 @@ impl Desk {
 
     fn find(&mut self, text: &str) -> Result<Map<String, Value>, Problem> {
         let mut tables = self.tables()?;
-        let (found, more) = look::find(&mut tables, text, MOST_FOUND);
+        // The language of the player, by the name of its folder in the game.
+        let language = match Language::spoken() {
+            Language::English => "en",
+            Language::Chinese => "cns",
+        };
+        let words = Translation::open(&tables.folder, language);
+        let (found, more) = look::find(&mut tables, &words, text, MOST_FOUND);
         self.tables = Some(tables);
         let found: Vec<_> =
             found.iter().map(|(name, text)| json!({ "name": name, "text": short(text) })).collect();

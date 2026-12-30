@@ -280,3 +280,23 @@ fn only_the_player_saves_over_a_game() {
     let files = std::fs::read_dir(setup.folder().join("saves")).unwrap().count();
     assert_eq!((files, setup.saves()), (1, vec!["first".to_owned()]));
 }
+
+#[test]
+fn things_are_found_by_what_the_player_calls_them() {
+    let small = Small::new("found");
+    small.write(
+        "Modules/Small/languages/en/troops.csv",
+        "trp_knight|Man at Arms\r\ntrp_recruit|\u{65b0} \u{5175}\r\n",
+    );
+    let mut desk = desk(&small);
+    let found = |desk: &mut Desk, text: &str| ask(desk, &format!("find {text}"))["found"].clone();
+    assert_eq!(
+        found(&mut desk, "at arms"),
+        json!([{ "name": "trp_knight", "text": "Man at Arms" }])
+    );
+    assert_eq!(
+        found(&mut desk, "knight"),
+        json!([{ "name": "trp_knight", "text": "Man at Arms" }])
+    );
+    assert_eq!(found(&mut desk, "\u{65b0}\u{5175}")[0]["name"], "trp_recruit");
+}

@@ -40,7 +40,7 @@ openwarband layers --game C:\Warband --module "Prophesy of Pendor" who itm_long_
   "now": "900",
   "steps": [
     { "module": "Native", "value": "145" },
-    { "module": "Prophesy of Pendor", "value": "145" },
+    { "module": "Prophesy of Pendor", "value": "183" },
     { "plugin": "dear_bow", "value": "900", "file": "dear_bow/changes.lua", "line": 2 }
   ]
 }
@@ -305,7 +305,7 @@ The Lua code of a plugin can only look. `plugin.layers("off other")` changes not
 openwarband layers --game C:\Warband --module "Prophesy of Pendor" export "Pendor Moon"
 ```
 
-This writes a new module into `Modules` with all changes of the plugins in it. It does not need OpenWarband, and is meant for WSE2. A folder that is there is never written over. The Lua code of plugins is not in it, and the answer says which ones have some.
+This writes a new module into `Modules` with all changes of the plugins in it. It does not need OpenWarband, and is meant for WSE2. A folder that is there is never written over. The Lua code of plugins is not in it, and the answer says which ones have some. The original only divides a line at a space, so a long Chinese text for WSE2 needs one between any two letters.
 
 - [ ] An exported module has been played in WSE2.
 
