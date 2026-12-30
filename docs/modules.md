@@ -32,6 +32,8 @@ The engine reads the folder in `Modules` and opens the main menu. A new game run
 - Menus, dialogs and [presentations](screens.md) look as in the original. The pointer is free while one of them is open, and Escape goes to the scripts. An AI takes choices with `module`.
 - Custom Battle in the main menu runs `game_quick_start` and opens the third presentation of the module, as in the original. What it changes is gone when a campaign begins.
 - When a script sends the player into a mission, the scene opens and he walks and fights in it.
+- Scripts can move the camera of a mission, change how wide it sees and cover the picture with a colour, with `mission_cam_…`. They add particles and lamps, and choose the hour, fog, rain, snow, sky and light. A torch lights what is around whoever holds it. The camera cannot tilt to a side, and a sky counts only if it is chosen before the mission starts.
+- The player changes between first and third person with R.
 - The map runs: parties travel, chase, flee and fight, and the player meets them. An AI rides from town to town with `module`.
 - [ ] The game draws the map.
 - [ ] Tutorial, Load Game, Multiplayer and Options in the main menu are grey and do nothing.

@@ -12,7 +12,7 @@ OpenWarband（简称 OWB，中文叫 Open 战团）是《骑马与砍杀：战�
 ## 现在能做什么
 
 - 打一场 Native 的自定义战斗，步行或骑马，对手有步兵、弓箭手和骑兵，从主菜单一直到分出胜负。
-- 走进 Native 的 554 个[场景](docs/zh-CN/places.md)，光照照原版自己的着色器来算。[还差的](docs/zh-CN/places.md#limits-today)：会动的物件不动，灯光会穿墙，没有天气。
+- 走进 Native 的 554 个[场景](docs/zh-CN/places.md)，光照照原版自己的着色器来算。[还差的](docs/zh-CN/places.md#limits-today)：会动的物件不动；不打开[灯的影子](docs/zh-CN/visuals.md#lamps)时，灯光会穿墙。
 - 放进自己的[模型和动作](docs/zh-CN/model.md)，GLB、FBX、PMX 等格式直接读。角色怎样走、出手、被打飞再爬起来，写在[一个文本文件](docs/zh-CN/motion.md)里。
 - 做[特效](docs/zh-CN/effects.md)，用几行着色器让模型的[表面](docs/zh-CN/surfaces.md)发光、溶解。
 - 用 [Lua 插件](docs/zh-CN/script.md)把这些放进场景、接上按键，存盘就生效。

@@ -8,6 +8,7 @@ use crate::{
     font, looks, memory,
     place::{self, Visit},
     reach::Reach,
+    sight,
     sound::{Clips, Ears, Listening},
     visuals::{Wanted, Wearing},
     yard::Yard,
@@ -507,15 +508,34 @@ impl<'a> Session<'a> {
             self.play.plugins.world_mut().battle.rules = Some(Arc::new(rules));
         }
         let place = Place { scene: name.to_owned(), ..visit.place.clone() };
-        let scene = day::visit(game, place.clone(), self.drawer.size())?;
+        let weather = {
+            let mut world = self.play.plugins.world_mut();
+            let machine = world.module.as_mut().map(|module| &mut module.machine);
+            let machine = machine.context("no module is there")?;
+            machine.sight.skies = Some(sight::skies(game, &place)?);
+            machine.weather()
+        };
+        let place = sight::place(&place, &weather);
+        let mut scene = day::visit(game, place.clone(), self.drawer.size())?;
         let mut content = Content::new(game, &scene)?;
         self.fill(&content)?;
         self.visit.iter_mut().for_each(|visit| visit.place = place.clone());
         if !self.play.plugins.begin_mission() {
             return self.show(content, &scene);
         }
+        // Scripts may have chosen another hour or another sky before anybody saw the scene.
+        let chosen =
+            self.play.plugins.world().sight().map(|own| sight::place(&place, &own.weather));
+        if let Some(chosen) = chosen.filter(|chosen| *chosen != place) {
+            scene = day::visit(game, chosen, self.drawer.size())?;
+            content = Content::new(game, &scene)?;
+        }
+        content.bring_particles()?;
         let mut dressed = vec![];
-        for soldier in self.play.plugins.world().soldiers() {
+        let soldiers = self.play.plugins.world().soldiers();
+        let (coats, paintings) = self.play.plugins.coats(&soldiers);
+        let mut painted = HashMap::new();
+        for (soldier, coats) in soldiers.into_iter().zip(coats) {
             let skin = game.skins.get(soldier.skin).or(game.skins.first());
             let person = Person {
                 skin: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
@@ -527,6 +547,23 @@ impl<'a> Session<'a> {
             // Somebody whom nobody can dress fights all the same.
             match content.bring(&person, bones) {
                 Ok(()) => {
+                    for (item, key) in coats.iter().enumerate() {
+                        let Some(key) = key.filter(|key| paintings.contains_key(key)) else { continue };
+                        let drawer = &mut self.drawer;
+                        let material = match painted.entry(key) {
+                            Entry::Occupied(known) => *known.get(),
+                            Entry::Vacant(new) => *new.insert(
+                                match drawer.tableau(&paintings, key)? {
+                                    Some((size, pixels)) => {
+                                        let name = &paintings[&key].material;
+                                        Some(content.painted(name, size, pixels)?)
+                                    }
+                                    None => None,
+                                },
+                            ),
+                        };
+                        material.into_iter().for_each(|material| content.wear(item, material));
+                    }
                     let places = soldier.items.iter().map(|(place, _)| *place).collect();
                     dressed.push((soldier.agent, places));
                 }

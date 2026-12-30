@@ -4,6 +4,7 @@ use crate::{
     editing::Portrait,
     models::{Library, Loaded},
     pictures::{Hung, Levels, Pictures},
+    sight,
     surfaces::Surfaces,
     yard::Yard,
 };
@@ -80,6 +81,8 @@ pub struct Drawer<'a> {
     worn: Visuals,
     /// The parameters as the visuals of the place have them.
     followed: Option<u64>,
+    /// What scripts have added to the picture.
+    sight: sight::Shown,
     /// The agents of the mission who are dressed there, in their order, each with the places of what he has
     /// among his things.
     pub soldiers: Vec<(usize, Vec<usize>)>,
@@ -193,6 +196,7 @@ impl<'a> Drawer<'a> {
             stage: None,
             worn: Visuals::default(),
             followed: None,
+            sight: sight::Shown::default(),
             soldiers: vec![],
             missiles: HashMap::new(),
             still,
@@ -563,11 +567,19 @@ impl<'a> Drawer<'a> {
                 let things = places.iter().enumerate();
                 let hidden = things.filter(|(_, place)| !world.shows(*agent, **place));
                 let hidden = hidden.map(|(item, _)| item).collect();
-                Some(Stand { place: stand.place, bones: stand.bones, hidden })
+                let headless = self.still.is_none() && world.sees_through(*agent);
+                Some(Stand { place: stand.place, bones: stand.bones, hidden, headless })
             };
             stage.stand(self.soldiers.iter().map(stand));
             let missiles = world.missiles(part);
             stage.fly(missiles.filter_map(|own| Some((*self.missiles.get(own.item)?, own.place))));
+            if let Some(sight) = world.sight()
+                && let Some(place) = &stage.scene.place
+                && stage.change_weather(&sight::place(place, &sight.weather))?
+            {
+                self.followed = None;
+            }
+            self.sight.follow(stage, world, &self.soldiers, (&camera, time));
         }
         let mut moment = match &self.stage {
             Some(stage) => stage.moment(&camera, time, before),
@@ -641,7 +653,9 @@ impl<'a> Drawer<'a> {
             None => plain_frame(camera, &moment, self.index, time, before),
         };
         let frame = Frame { values: &values, ..frame };
-        let sheets: Vec<_> = self.screens.iter().map(|screens| screens.sheet).collect();
+        let veil = self.sight.veil(&mut self.renderer, world, self.size)?;
+        let screens = self.screens.iter().map(|screens| screens.sheet);
+        let sheets: Vec<_> = veil.into_iter().chain(screens).collect();
         let over = Over { strokes: &strokes, sheets: &sheets };
         self.renderer.render_over(self.target, &frame, over)?;
         drop(values);

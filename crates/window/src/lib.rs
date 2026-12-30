@@ -14,6 +14,7 @@ pub mod pictures;
 pub mod place;
 mod reach;
 pub mod session;
+mod sight;
 pub mod sound;
 mod surfaces;
 pub mod visuals;
