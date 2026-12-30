@@ -78,7 +78,7 @@ pub use items::ItemPart;
 pub use machine::{Called, Event, Handed, Machine, Missing, Mistake, Stopped, Texts};
 pub use map::{Ground, Map};
 pub use menus::{Choice, Menu, Tableau};
-pub use online::{Ban, Hosting, Mail, Newcomer, Online, Player, Role, Setting, Tally, To};
+pub use online::{Ban, Hosting, Mail, Newcomer, Online, Player, Role, Seat, Setting, Tally, To};
 pub use openwarband_module::Translation;
 pub use operation::{Operation, Parameter, named, operation, operations};
 pub use outside::{Keys, Options};

@@ -11,7 +11,8 @@ use openwarband_mission::{Entry, Frame, Mission};
 use openwarband_script::{Handed, Machine, Mail, Newcomer, Role, To};
 
 fn named(name: &str) -> Newcomer {
-    Newcomer { name: name.into(), gender: 1, banner: 7, ..Newcomer::default() }
+    let identity = format!("account of {name}");
+    Newcomer { name: name.into(), identity, gender: 1, banner: 7, ..Newcomer::default() }
 }
 
 /// What a script asks about the game that several people play, and what it hears.
@@ -47,7 +48,8 @@ fn whoever_plays_alone_has_no_server_and_no_players() {
 fn a_host_hears_himself_in_the_next_step_and_others_get_mail() {
     let (mut machine, global) = open("host", asks());
     machine.host(Some(named("Ada")));
-    assert_eq!(machine.join(named("Bo")), Some(1));
+    let bo = machine.join(named("Bo")).unwrap();
+    assert_eq!(bo.number, 1);
     call(&mut machine, "asks");
     assert_eq!(answers(&machine, &global, WHO), [1, 0, 0, 250, 2, 21, 1]);
     call(&mut machine, "sends");
@@ -70,7 +72,7 @@ fn a_host_hears_himself_in_the_next_step_and_others_get_mail() {
 
     // What a guest has sent comes with his number, and a text is in the first register.
     let text = Mail { to: To::Server, kind: 3, values: vec![], text: Some("Praven".into()) };
-    assert!(machine.online.arrive(1, text));
+    assert!(machine.online.arrive(bo, text));
     machine.step(16.0);
     assert_eq!(answers(&machine, &global, ["$heard", "$from", "$kind"]), [2, 1, 3]);
     assert_eq!(machine.state.strings[0], "Praven");
@@ -92,7 +94,8 @@ fn people_come_and_go_and_the_mission_hears_of_it() {
     call(&mut machine, "asks");
     assert_eq!(answers(&machine, &global, WHO), [1, 1, -1, 250, 0, 0, 0]);
     // Number 0 is the server, and stays free.
-    assert_eq!([named("Ada"), named("Bo")].map(|who| machine.join(who)), [Some(1), Some(2)]);
+    let numbers = [named("Ada"), named("Bo")].map(|who| machine.join(who).unwrap().number);
+    assert_eq!(numbers, [1, 2]);
     assert_eq!(global(&machine, "$came"), 2);
     call(&mut machine, "slot");
     assert_eq!(answers(&machine, &global, ["$slot", "$team", "$gender", "$banner"]), [55, 0, 1, 7]);
@@ -100,7 +103,7 @@ fn people_come_and_go_and_the_mission_hears_of_it() {
     assert_eq!((global(&machine, "$went"), machine.state.strings[5].as_str()), (1, "Ada"));
     // The next one gets the free number, and nothing of whoever had it.
     machine.mission = None;
-    assert_eq!(machine.join(named("Cy")), Some(1));
+    assert_eq!(machine.join(named("Cy")).unwrap().number, 1);
     call(&mut machine, "slot");
     assert_eq!(answers(&machine, &global, ["$slot", "$team"]), [0, 3]);
     call(&mut machine, "bans");
@@ -227,4 +230,76 @@ fn the_server_goes_on_to_another_mission() {
     let next = &machine.state.campaign.next;
     assert_eq!((next.mission, next.scene, global(&machine, "$over")), (0, 6, 1));
     assert!(machine.mission.as_ref().unwrap().ends.is_some());
+}
+
+#[test]
+fn whoever_gets_the_number_of_another_one_gets_nothing_of_his() {
+    let module = asks().script(
+        "writes",
+        "multiplayer_send_int_to_player 1 5 6\nmultiplayer_send_int_to_player 2 5 7",
+    );
+    let (mut machine, global) = open("seats", module);
+    machine.host(None);
+    let [ada, _] = [named("Ada"), named("Bo")].map(|who| machine.join(who).unwrap());
+    let mail = || Mail { to: To::Server, kind: 3, values: vec![], text: None };
+    assert!(machine.online.arrive(ada, mail()));
+    call(&mut machine, "writes");
+    machine.drop_player(1);
+    // Nobody is there, so nobody sends anything.
+    assert!(!machine.online.arrive(ada, mail()));
+    let cy = machine.join(named("Cy")).unwrap();
+    assert_eq!(cy.number, ada.number);
+    // Something of the first one may still be on its way.
+    assert!(!machine.online.arrive(ada, mail()));
+    machine.step(16.0);
+    assert_eq!(global(&machine, "$heard"), 0);
+    let to: Vec<_> = machine.online.take_mail().into_iter().map(|mail| mail.to).collect();
+    assert_eq!(to, [To::Player(2)]);
+    assert!(machine.online.arrive(cy, mail()));
+    machine.step(16.0);
+    assert_eq!(global(&machine, "$heard"), 1);
+}
+
+#[test]
+fn bans_go_by_identity_and_some_last_longer_than_the_game() {
+    let module = Module::default().script("bans", "ban_player 1 0\nban_player 2 1");
+    let (mut machine, _) = open("bans", module);
+    machine.host(None);
+    machine.join(named("Ada")).unwrap();
+    machine.join(named("Bo")).unwrap();
+    call(&mut machine, "bans");
+    let renamed = |identity: &str| Newcomer { name: "Somebody".into(), ..named(identity) };
+    assert_eq!(["Ada", "Bo"].map(|who| machine.join(renamed(who))), [None, None]);
+    // Whoever only has the same name may come.
+    let same_name = Newcomer { identity: "another account".into(), ..named("Ada") };
+    assert!(machine.join(same_name).is_some());
+    machine.close();
+    machine.host(None);
+    assert!(machine.join(renamed("Ada")).is_none() && machine.join(renamed("Bo")).is_some());
+}
+
+#[test]
+fn what_others_send_is_cut_to_size() {
+    let module = Module::default().script("game_receive_network_message", "assign $heard 1");
+    let (mut machine, global) = open("sizes", module);
+    machine.host(None);
+    let who = Newcomer { name: "n".repeat(100_000), ..named("Ada") };
+    let ada = machine.join(who).unwrap();
+    assert_eq!(machine.online.player(1).unwrap().about.name.len(), 256);
+    let mail = Mail {
+        to: To::Server,
+        kind: 1,
+        values: vec![7; 100_000],
+        text: Some("王".repeat(1 << 20)),
+    };
+    assert!(machine.online.arrive(ada, mail));
+    machine.step(16.0);
+    assert_eq!(global(&machine, "$heard"), 1);
+    assert!(
+        machine.state.strings[0].len() <= 1 << 20 && machine.state.strings[0].len() > (1 << 20) - 3
+    );
+    // A guest only hears the server.
+    machine.online.role = Role::Guest;
+    let mail = || Mail { to: To::Player(1), kind: 1, values: vec![], text: None };
+    assert!(!machine.online.arrive(ada, mail()) && machine.online.arrive_from_server(mail()));
 }

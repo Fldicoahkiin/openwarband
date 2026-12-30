@@ -10,6 +10,7 @@ use crate::{
     machine::{Does, Given, Machine},
     shown::or,
     state::Kind,
+    text::{MOST_TEXT, within},
     triggers::Place,
 };
 use openwarband_mission::{Gear, Item, ItemKind, Kind as Being, TEAMS};
@@ -31,6 +32,10 @@ const MOST_MAIL: usize = 1 << 14;
 const MOST_MAIL_BYTES: usize = 1 << 24;
 
 const MOST_BANS: usize = 1 << 14;
+
+/// Numbers in one message from somewhere else, and bytes of a name or an identity.
+const MOST_VALUES: usize = 64;
+const LONGEST_NAME: usize = 256;
 
 /// Entry points of each of the two teams.
 const ENTRIES: i64 = 32;
@@ -59,6 +64,9 @@ pub enum Role {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Newcomer {
     pub name: String,
+    /// What stays the same whatever he calls himself, such as the number of his account or his address. Bans go
+    /// by it, and without one he cannot be banned.
+    pub identity: String,
     /// The number of his skin: 0 for a man and 1 for a woman in Native.
     pub gender: i64,
     pub banner: i64,
@@ -66,9 +74,17 @@ pub struct Newcomer {
     pub is_admin: bool,
 }
 
+/// A player and the time that he has come in. Somebody else may have his number later, but never this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Seat {
+    pub number: i64,
+    ticket: u64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Player {
     pub about: Newcomer,
+    ticket: u64,
     pub team: i64,
     pub troop: i64,
     pub agent: Option<i64>,
@@ -86,10 +102,14 @@ pub struct Player {
     pub picked_up: [bool; PLACES],
 }
 
-impl From<Newcomer> for Player {
-    fn from(about: Newcomer) -> Self {
+impl Player {
+    fn new(mut about: Newcomer, ticket: u64) -> Self {
+        for text in [&mut about.name, &mut about.identity] {
+            text.truncate(within(text, LONGEST_NAME).len());
+        }
         Self {
             about,
+            ticket,
             team: NO_TEAM,
             troop: -1,
             agent: None,
@@ -205,6 +225,16 @@ pub struct Mail {
 }
 
 impl Mail {
+    /// What somebody else has sent can be of any size.
+    fn cut(mut self) -> Self {
+        self.values.truncate(MOST_VALUES);
+        if let Some(text) = &mut self.text {
+            text.truncate(within(text, MOST_TEXT).len());
+            text.shrink_to_fit();
+        }
+        self
+    }
+
     fn bytes(&self) -> usize {
         let text = self.text.as_ref().map_or(0, String::len);
         size_of::<Self>() + self.values.len() * size_of::<i64>() + text
@@ -214,6 +244,7 @@ impl Mail {
 /// Somebody who may not come back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ban {
+    pub identity: String,
     pub name: String,
     /// Only until the server ends.
     pub is_short: bool,
@@ -229,9 +260,11 @@ pub struct Online {
     pub hosting: Hosting,
     pub tallies: [Tally; TEAMS],
     pub banned: Vec<Ban>,
-    /// Somebody about whom a script has kept what a ban needs.
-    remembered: Option<String>,
+    /// Somebody about whom a script has kept what a ban needs: identity and name.
+    remembered: Option<[String; 2]>,
     players: Vec<Option<Player>>,
+    /// The ticket of whoever came last.
+    last_ticket: u64,
     /// Who has sent what to this machine, and what goes to others.
     arrived: VecDeque<(i64, Mail)>,
     leaving: VecDeque<Mail>,
@@ -279,14 +312,45 @@ impl Online {
         fits
     }
 
-    /// A message from another machine. `from` is the player who has sent it, and 0 for the server. False if too
+    /// A message that a player has sent from another machine. It is refused if he is not there any more, or if too
     /// many wait already.
-    pub fn arrive(&mut self, from: i64, mail: Mail) -> bool {
+    pub fn arrive(&mut self, from: Seat, mail: Mail) -> bool {
+        let is_there = self.player(from.number).is_some_and(|player| player.ticket == from.ticket);
+        is_there && self.is_server() && self.keep(from.number, mail.cut())
+    }
+
+    /// A message from the server, for a guest.
+    pub fn arrive_from_server(&mut self, mail: Mail) -> bool {
+        self.role == Role::Guest && self.keep(0, mail.cut())
+    }
+
+    fn keep(&mut self, from: i64, mail: Mail) -> bool {
         let fits = self.has_room(&mail);
         if fits {
             self.arrived.push_back((from, mail));
         }
         fits
+    }
+
+    /// Forgets what somebody has sent and what was meant for him, so that the next one with his number does not
+    /// get it.
+    fn forget(&mut self, player: i64) {
+        self.arrived.retain(|(from, _)| *from != player);
+        self.leaving.retain(|mail| mail.to != To::Player(player));
+        let arrived = self.arrived.iter().map(|(_, mail)| mail);
+        self.bytes = arrived.chain(&self.leaving).map(Mail::bytes).sum();
+    }
+
+    fn is_banned(&self, identity: &str) -> bool {
+        !identity.is_empty() && self.banned.iter().any(|ban| ban.identity == identity)
+    }
+
+    /// What stays when a game ends: what the server is set to, and the bans that are for ever.
+    fn lasting(&mut self) -> Self {
+        let mut banned = std::mem::take(&mut self.banned);
+        banned.retain(|ban| !ban.is_short);
+        let (hosting, last_ticket) = (std::mem::take(&mut self.hosting), self.last_ticket);
+        Self { hosting, banned, last_ticket, ..Self::default() }
     }
 
     fn ban(&mut self, ban: Ban) {
@@ -300,30 +364,33 @@ impl Machine {
     /// Opens a game for several people on this machine. Whoever plays at it is player 0. Without anybody, that
     /// number stays free, because modules mean the server by it.
     pub fn host(&mut self, player: Option<Newcomer>) {
-        let hosting = std::mem::take(&mut self.online.hosting);
         let role = if player.is_some() { Role::Host } else { Role::Dedicated };
         let me = player.as_ref().map(|_| 0);
-        self.online = Online { role, me, hosting, ..Online::default() };
-        self.online.players.push(player.map(Player::from));
+        self.online = Online { role, me, ..self.online.lasting() };
+        self.online.players.push(player.map(|player| Player::new(player, 0)));
         self.state.slots_mut(Kind::Player).begin(0, 1);
     }
 
-    /// Somebody comes in. The answer is his number, or nothing if there is no place for him.
-    pub fn join(&mut self, who: Newcomer) -> Option<i64> {
+    /// Somebody comes in. The answer is his seat, or nothing if there is no place for him or he is banned.
+    pub fn join(&mut self, who: Newcomer) -> Option<Seat> {
         let online = &mut self.online;
         let free = (1..online.players.len()).find(|at| online.players[*at].is_none());
         let at = free.unwrap_or(online.players.len());
-        if !online.is_server() || at as i64 >= online.hosting.most_players {
+        let identity = within(&who.identity, LONGEST_NAME);
+        let is_full = at as i64 >= online.hosting.most_players;
+        if !online.is_server() || is_full || online.is_banned(identity) {
             return None;
         }
         if at == online.players.len() {
             online.players.push(None);
         }
-        online.players[at] = Some(who.into());
+        online.last_ticket += 1;
+        let seat = Seat { number: at as i64, ticket: online.last_ticket };
+        online.players[at] = Some(Player::new(who, seat.ticket));
         let count = online.players.len();
         self.state.slots_mut(Kind::Player).begin(at, count);
-        self.tell_of_player(PLAYER_JOINED, at as i64);
-        Some(at as i64)
+        self.tell_of_player(PLAYER_JOINED, seat.number);
+        Some(seat)
     }
 
     /// Somebody leaves. The module hears of it while he is still there.
@@ -336,12 +403,12 @@ impl Machine {
         if let Some(place) = at.and_then(|at| self.online.players.get_mut(at)) {
             *place = None;
         }
+        self.online.forget(player);
     }
 
-    /// Ends the game among several people. What the server has set stays.
+    /// Ends the game among several people. What the server has set stays, and so do the bans that are for ever.
     pub fn close(&mut self) {
-        let hosting = std::mem::take(&mut self.online.hosting);
-        self.online = Online { hosting, ..Online::default() };
+        self.online = self.online.lasting();
     }
 
     fn tell_of_player(&mut self, event: i64, player: i64) {
@@ -718,22 +785,23 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("ban_player", |m, v| {
         let (number, is_short) = (m.get(v, 0), m.get(v, 1) != 0);
-        let name = |number: i64| m.online.player(number).map(|player| player.about.name.clone());
-        let by = if v.count > 2 { name(m.get(v, 2)) } else { None };
-        if let Some(name) = name(number).filter(|_| m.online.me != Some(number)) {
-            m.online.ban(Ban { name, is_short, by });
+        let about = |number: i64| m.online.player(number).map(|player| player.about.clone());
+        let by = if v.count > 2 { about(m.get(v, 2)) } else { None };
+        let by = by.map(|about| about.name);
+        if let Some(about) = about(number).filter(|_| m.online.me != Some(number)) {
+            m.online.ban(Ban { identity: about.identity, name: about.name, is_short, by });
             m.drop_player(number);
         }
         true
     }),
     ("save_ban_info_of_player", |m, v| {
-        let name = m.online.player(m.get(v, 0)).map(|player| player.about.name.clone());
-        m.online.remembered = name;
+        let about = m.online.player(m.get(v, 0)).map(|player| player.about.clone());
+        m.online.remembered = about.map(|about| [about.identity, about.name]);
         true
     }),
     ("ban_player_using_saved_ban_info", |m, _| {
-        if let Some(name) = m.online.remembered.take() {
-            m.online.ban(Ban { name, is_short: false, by: None });
+        if let Some([identity, name]) = m.online.remembered.take() {
+            m.online.ban(Ban { identity, name, is_short: false, by: None });
         }
         true
     }),
