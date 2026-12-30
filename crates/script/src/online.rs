@@ -22,10 +22,8 @@ const PLAYER_JOINED: i64 = -15;
 const MISSION_ENDS: i64 = -16;
 const PLAYER_LEAVES: i64 = -29;
 
-/// So many players there can be. `get_max_players` gives [`Hosting::most_players`], and never less than the
-/// original does.
-const MOST_PLAYERS: i64 = 4096;
-const USUAL_PLAYERS: i64 = 250;
+/// So many players there can be, as in WSE2. `get_max_players` always gives this number.
+const MOST_PLAYERS: i64 = 250;
 
 /// Messages that wait, and the bytes of their texts.
 const MOST_MAIL: usize = 1 << 14;
@@ -179,8 +177,8 @@ impl Default for Hosting {
             name: String::new(),
             password: String::new(),
             welcome: String::new(),
-            most_players: USUAL_PLAYERS,
-            most_private: USUAL_PLAYERS,
+            most_players: MOST_PLAYERS,
+            most_private: MOST_PLAYERS,
             settings: SETTINGS.map(|(first, _)| first),
         }
     }
@@ -622,7 +620,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("multiplayer_is_server", |m, _| m.online.is_server()),
     ("multiplayer_is_dedicated_server", |m, _| m.online.role == Role::Dedicated),
     ("get_max_players", |m, v| {
-        m.put(v, 0, m.online.hosting.most_players.max(USUAL_PLAYERS));
+        m.put(v, 0, MOST_PLAYERS);
         true
     }),
     ("multiplayer_get_my_player", |m, v| {

@@ -219,3 +219,29 @@ fn the_answer_to_a_request_goes_into_registers() {
     assert_eq!((global(&machine, "$numbers"), global(&machine, "$texts")), (128, 128));
     assert!(machine.call("call_script", &[Handed::Text("asks".into())]).is_ok());
 }
+
+/// The scripts that say what something costs may do anything meanwhile.
+#[test]
+fn nobody_pays_for_what_a_price_script_has_taken_away() {
+    let swaps = "troop_clear_inventory trp_1\ntroop_add_item trp_1 itm_6 0\nassign reg0 100";
+    let begins = "troop_clear_inventory trp_1\ntroop_add_item trp_1 itm_7 0\ntroop_add_gold trp_0 500\nparty_clear p_1\nparty_add_members p_1 trp_2 9";
+    let module = Module::default()
+        .script("begins", begins)
+        .script("game_get_item_buy_price_factor", swaps)
+        .script("game_event_buy_item", "assign $told 1")
+        .script("game_get_join_cost", "party_remove_members p_1 trp_2 7\nassign reg0 10")
+        .script(
+            "game_get_party_companion_limit",
+            "party_remove_members p_1 trp_2 1\nassign reg0 30",
+        );
+    let (mut machine, global) = open("swaps", module);
+    call(&mut machine, "begins");
+    assert!(machine.buy(1, AT_HAND, false).is_err());
+    assert_eq!((gold(&machine)[0], global(&machine, "$told")), (500, 0));
+    // One of nine is left once both scripts are through.
+    assert_eq!(machine.hire(1, 2, 5).unwrap_err().en, "there are 1 of them");
+    let parties = &machine.state.campaign.parties;
+    let people =
+        |party: usize| -> i64 { parties[party].members.iter().map(|stack| stack.count).sum() };
+    assert_eq!((people(0), people(1), gold(&machine)[0]), (1, 1, 500));
+}

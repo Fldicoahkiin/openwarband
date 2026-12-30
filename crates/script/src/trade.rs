@@ -66,9 +66,17 @@ impl Machine {
         things.and_then(|things| *things.get(place)?).ok_or_else(|| nothing_there(place))
     }
 
-    /// Moves a thing from one to the other for a price. Nothing changes if that cannot be.
-    fn hand_over(&mut self, from: i64, to: i64, place: usize, price: i64) -> Result<(), Words> {
-        let thing = self.thing(from, place)?;
+    /// Moves a thing from one to the other for a price. Nothing changes if that cannot be, or if the script that
+    /// has said the price has put something else in this place.
+    fn hand_over(
+        &mut self,
+        [from, to]: [i64; 2],
+        (place, thing): (usize, Thing),
+        price: i64,
+    ) -> Result<(), Words> {
+        if self.thing(from, place)? != thing {
+            return Err(nothing_there(place));
+        }
         let gold = self.gold(to);
         if gold < price {
             return Err(too_dear(price, gold));
@@ -93,7 +101,7 @@ impl Machine {
     pub fn buy(&mut self, merchant: i64, place: usize, back: bool) -> Result<i64, Words> {
         let thing = self.thing(merchant, place)?;
         let price = if back { self.selling_price(thing) } else { self.buying_price(thing) };
-        self.hand_over(merchant, PLAYER, place, price)?;
+        self.hand_over([merchant, PLAYER], (place, thing), price)?;
         self.tell_module("game_event_buy_item", &[thing.item, back.into()]);
         Ok(price)
     }
@@ -102,7 +110,7 @@ impl Machine {
     pub fn sell(&mut self, merchant: i64, place: usize, back: bool) -> Result<i64, Words> {
         let thing = self.thing(PLAYER, place)?;
         let price = if back { self.buying_price(thing) } else { self.selling_price(thing) };
-        self.hand_over(PLAYER, merchant, place, price)?;
+        self.hand_over([PLAYER, merchant], (place, thing), price)?;
         self.tell_module("game_event_sell_item", &[thing.item, back.into()]);
         Ok(price)
     }
@@ -148,19 +156,20 @@ impl Machine {
 
     /// The player hires people of another party.
     pub fn hire(&mut self, from: i64, troop: i64, count: i64) -> Result<i64, Words> {
-        let price = self.join_cost(troop).saturating_mul(count.max(0));
-        let there = |stacks: &Party| {
-            stacks.members.iter().find(|stack| stack.troop == troop).map_or(0, |stack| stack.count)
+        // Both of these run scripts, so the party is looked at only behind them.
+        let (each, room) = (self.join_cost(troop), self.room(PLAYER, false));
+        let people = |party: &Party| {
+            party.members.iter().find(|stack| stack.troop == troop).map_or(0, |stack| stack.count)
         };
-        let there = self.state.campaign.party(from).map_or(0, there);
+        let there = self.state.campaign.party(from).map_or(0, people);
         if count <= 0 || there < count {
             return Err(say!("there are {there} of them", "那里只有 {there} 个"));
         }
-        let gold = self.gold(PLAYER);
+        let (price, gold) = (each.saturating_mul(count), self.gold(PLAYER));
         if gold < price {
             return Err(too_dear(price, gold));
         }
-        if self.room(PLAYER, false) < count {
+        if room < count {
             return Err(no_room());
         }
         if let Some(from) = self.state.campaign.party_mut(from) {
@@ -191,18 +200,20 @@ impl Machine {
     pub fn promote(&mut self, stack: usize, way: usize, count: i64) -> Result<i64, Words> {
         let own = |machine: &Self| {
             let party = machine.state.campaign.party(PLAYER)?;
-            party.members.get(stack).map(|stack| stack.troop)
+            party.members.get(stack).map(|stack| (stack.troop, stack.count))
         };
-        let Some(troop) = own(self) else { return Err(nothing_there(stack)) };
+        let Some((troop, _)) = own(self) else { return Err(nothing_there(stack)) };
         let ways = self.state.campaign.troop(troop).map_or([0; 2], |troop| troop.upgrades);
         let better = ways.get(way).copied().filter(|better| *better > 0);
         let ready = self.upgradeable(PLAYER, stack);
         let needed = self.consult("game_get_upgrade_xp", &[troop]).unwrap_or(0).max(0);
         let price = self.upgrade_cost(troop).saturating_mul(count.max(0));
-        // The scripts may have changed the party.
-        let Some(better) = better.filter(|_| own(self) == Some(troop)) else {
+        // The scripts may have changed the party, so it is looked at once more.
+        let there = own(self).filter(|(now, _)| *now == troop).map_or(0, |(_, there)| there);
+        let Some(better) = better else {
             return Err(say!("they cannot become anything better", "没有更高一级的兵种"));
         };
+        let ready = ready.min(there);
         if count <= 0 || ready < count {
             return Err(say!("{ready} of them are ready for that", "能升级的有 {ready} 个"));
         }

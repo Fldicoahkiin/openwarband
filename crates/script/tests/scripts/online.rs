@@ -176,14 +176,14 @@ fn somebody_comes_in_as_far_from_enemies_as_he_can() {
 
 #[test]
 fn a_server_keeps_what_it_is_told_within_limits() {
-    let module = Module::default().script("sets", "server_set_name \"Calradia\"\nserver_set_password \"secret\"\nserver_set_welcome_message \"Hello\"\nstr_store_server_name s1\nstr_store_server_password s2\nstr_store_welcome_message s3\nserver_set_combat_speed 9\nserver_get_combat_speed $speed\nserver_set_ghost_mode 2\nserver_get_ghost_mode $ghosts\nserver_set_friendly_fire_damage_self_ratio -5\nserver_get_friendly_fire_damage_self_ratio $ratio\nserver_set_max_num_players 1000\nserver_get_max_num_players $most\nget_max_players $all\nserver_set_max_num_players 1\nserver_get_max_num_players $least\nteam_set_score 1 12\nteam_get_score $score 1\nteam_set_faction 0 3\nteam_get_faction $faction 0\nteam_set_bot_kill_count 9 1\nteam_get_bot_kill_count $nobody 9\nprofile_set_banner_id 5\nprofile_get_banner_id $banner");
+    let module = Module::default().script("sets", "server_set_name \"Calradia\"\nserver_set_password \"secret\"\nserver_set_welcome_message \"Hello\"\nstr_store_server_name s1\nstr_store_server_password s2\nstr_store_welcome_message s3\nserver_set_combat_speed 9\nserver_get_combat_speed $speed\nserver_set_ghost_mode 2\nserver_get_ghost_mode $ghosts\nserver_set_friendly_fire_damage_self_ratio -5\nserver_get_friendly_fire_damage_self_ratio $ratio\nserver_set_max_num_players 1000\nserver_get_max_num_players $capped\nserver_set_max_num_players 64\nserver_get_max_num_players $most\nget_max_players $all\nserver_set_max_num_players 1\nserver_get_max_num_players $least\nteam_set_score 1 12\nteam_get_score $score 1\nteam_set_faction 0 3\nteam_get_faction $faction 0\nteam_set_bot_kill_count 9 1\nteam_get_bot_kill_count $nobody 9\nprofile_set_banner_id 5\nprofile_get_banner_id $banner");
     let (mut machine, global) = open("settings", module);
     call(&mut machine, "sets");
     let names = [
-        "$speed", "$ghosts", "$ratio", "$most", "$all", "$least", "$score", "$faction", "$nobody",
-        "$banner",
+        "$speed", "$ghosts", "$ratio", "$capped", "$most", "$all", "$least", "$score", "$faction",
+        "$nobody", "$banner",
     ];
-    assert_eq!(answers(&machine, &global, names), [4, 2, 0, 1000, 1000, 2, 12, 3, 0, 5]);
+    assert_eq!(answers(&machine, &global, names), [4, 2, 0, 250, 64, 250, 2, 12, 3, 0, 5]);
     assert_eq!(machine.state.strings[1..4], ["Calradia", "secret", "Hello"]);
 }
 
