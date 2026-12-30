@@ -515,6 +515,56 @@ pub const TOOLS: &[Function] = &[
         changes: false,
     },
     Function {
+        path: "layers",
+        takes: &[maybe(
+            "line",
+            Kind::Text,
+            "`list`, `conflicts`, `who itm_sword.value`, `show trp_knight`, `find sword`, `on PLUGIN`, `off PLUGIN`, `before PLUGIN OTHER`, `after PLUGIN OTHER`, `setups`, `new SETUP`, `use SETUP`, `saves` or, for editing, `export MODULE`. `list` if left out.",
+            "`list`、`conflicts`、`who itm_sword.value`、`show trp_knight`、`find sword`、`on 插件`、`off 插件`、`before 插件 另一个`、`after 插件 另一个`、`setups`、`new 配置`、`use 配置`、`saves`，编辑权限还有 `export 模组`。不写是 `list`。",
+        )],
+        gives: Gives::Fields(
+            &[
+                maybe(
+                    "plugins",
+                    Kind::Table,
+                    "In their order: whether each is `on`, how many `changes` it makes, what it `adds`, and why it is `left_out`.",
+                    "按先后：是否 `on`，有几处 `changes`，`adds` 加了什么，没有用上时 `left_out` 写原因。",
+                ),
+                maybe(
+                    "conflicts",
+                    Kind::Anything,
+                    "How many there are, or what each is about.",
+                    "有几处冲突，或者每一处的内容。",
+                ),
+                maybe(
+                    "steps",
+                    Kind::Table,
+                    "Who has changed the value, from the original to the last plugin.",
+                    "这个值是谁改的，从原版到最后一个插件。",
+                ),
+                maybe("now", Kind::Anything, "What it is now.", "现在是多少。"),
+                maybe(
+                    "is",
+                    Kind::Text,
+                    "The thing as `changes.lua` would have it.",
+                    "这样东西的内容，写法和 `changes.lua` 一样。",
+                ),
+                maybe(
+                    "found",
+                    Kind::Table,
+                    "Things by their `name`, with the `text` that the player sees.",
+                    "找到的东西：`name` 和玩家看到的 `text`。",
+                ),
+            ],
+            text("It depends on the command.", "每个命令回答的不一样。"),
+        ),
+        text: text(
+            "Tells which plugins lie over the module, who has changed what, and where they contradict each other, and switches them for the next start. [Plugins that change a module](plugins.md) has all commands and how to write a plugin.",
+            "说明哪些插件叠在模组上面、谁改了什么、哪里冲突，也能换掉下次启动要用的插件。全部命令和插件的写法见[改动模组的插件](plugins.md)。",
+        ),
+        changes: true,
+    },
+    Function {
         path: "module",
         takes: &[
             maybe(
@@ -565,6 +615,12 @@ pub const TOOLS: &[Function] = &[
                 "Registers and global variables to look at in the end, such as `reg0`, `s1` and `$g_talk_troop`.",
                 "最后要看的寄存器和全局变量，例如 `reg0`、`s1`、`$g_talk_troop`。",
             ),
+            maybe(
+                "save",
+                Kind::Text,
+                "Keeps the campaign under this name in the [setup](plugins.md#setups), after all else. A name that is taken is refused. `--load` goes on with it.",
+                "最后把战役存进[配置](plugins.md#setups)，写存档的名称，已经有的名称不能用。用 `--load` 接着玩。",
+            ),
         ],
         gives: Gives::Fields(
             &[
@@ -599,6 +655,7 @@ pub const TOOLS: &[Function] = &[
                     "What `show` asked for, by name.",
                     "`show` 要看的内容，按名称。",
                 ),
+                maybe("saved", Kind::Text, "The name of the saved game.", "存档的名称。"),
                 maybe("hours", Kind::Number, "How many hours have passed.", "过了几个小时。"),
                 maybe(
                     "map",
@@ -859,7 +916,7 @@ pub const EDITING: [&str; 3] = ["find", "edit", "view"];
 /// Whether somebody with this access has a tool.
 pub fn allows(access: Access, tool: &Function) -> bool {
     match tool.path {
-        "call" | "module" | "rules" => access.sees_all(),
+        "call" | "layers" | "module" | "rules" => access.sees_all(),
         name if EDITING.contains(&name) => access == Access::Editor,
         _ => true,
     }
@@ -868,7 +925,7 @@ pub fn allows(access: Access, tool: &Function) -> bool {
 /// Who has a tool, if not everybody.
 fn only_for(tool: &Function) -> Option<Text> {
     match tool.path {
-        "call" | "module" | "rules" => Some(text("tests", "测试")),
+        "call" | "layers" | "module" | "rules" => Some(text("tests", "测试")),
         name if EDITING.contains(&name) => Some(text("editing", "编辑")),
         _ => None,
     }

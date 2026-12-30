@@ -3,7 +3,6 @@
 //! What a script has made lies in memory that Lua counts, and there is an end to that. A copy does not.
 //! So everything here looks at how many there are and how long they are before it copies any of them.
 
-use super::files;
 use mlua::{LuaString, Table, Value};
 use openwarband_words::say;
 use std::cell::Cell;
@@ -19,7 +18,7 @@ pub fn text(value: &LuaString, what: &str, longest: usize) -> Result<String, Str
 
 /// The path of a file.
 pub fn path(value: &LuaString) -> Result<String, String> {
-    text(value, &say!("the path", "路径").to_string(), files::LONGEST_PATH)
+    text(value, &say!("the path", "路径").to_string(), openwarband_layers::LONGEST_PATH)
 }
 
 fn too_long(what: &str, bytes: usize, longest: usize) -> String {
@@ -103,17 +102,5 @@ impl Allowance {
         self.entries.set(entries);
         self.bytes.set(bytes);
         Ok(())
-    }
-
-    pub fn text(&self, value: &LuaString, what: &str, longest: usize) -> Result<String, String> {
-        self.take(what, 0, value.as_bytes().len().min(longest))?;
-        text(value, what, longest)
-    }
-
-    /// The entries of a list, without what they hold.
-    pub fn values(&self, list: &Table, what: &str, most: usize) -> Result<Vec<Value>, String> {
-        let count = count(list, what, most)?;
-        self.take(what, count, 0)?;
-        Ok((1..=count).filter_map(|i| list.raw_get(i).ok()).collect())
     }
 }

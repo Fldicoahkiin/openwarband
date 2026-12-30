@@ -116,7 +116,9 @@ std::fs::write("troops.txt", table.write()?)?;
 
 `module.ini` and `game_variables.txt` have a setting on each line. Changing one leaves remarks and spaces around it alone.
 
-[ ] An editor for all tables, and tools for AI that change them.
+To change the tables of a module without a copy of it, write a [plugin that changes it](plugins.md).
+
+[ ] An editor for all tables.
 
 <a id="layouts"></a>
 ## How a table is described
@@ -147,6 +149,8 @@ let gold = machine.call("store_troop_gold", &[Handed::Number(0), Handed::Number(
 machine.event(Place::Mission(3), -28, &[0, 1, 25]);
 std::fs::write("game.sav", machine.save())?;
 ```
+
+`lay` of `openwarband-layers` lays plugins over a module and gives a `Folder`, which `Machine::open_translated` opens. Before a saved game is loaded, `layers_of` says which plugins it had. The module has to be laid as it says, so that all numbers mean the same.
 
 | | |
 |---|---|

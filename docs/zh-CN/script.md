@@ -63,6 +63,7 @@ plugins/
   pillar/
     plugin.lua         清单，可以没有
     main.lua           载入时运行一次
+    changes.lua        改动模组的数据，可以没有
 ```
 
 格式和 [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader) 相同。`plugin.lua` 返回一张表，每一项都可以不写：
@@ -83,7 +84,9 @@ plugins/
 | `vital` | 写 `true` 时，出多少次错都不停用 |
 | `native` | 自带动态库的插件在这里不载入 |
 
-插件总在它需要的插件之后载入，其余按 `plugins.txt` 的先后：`+ 名称` 是开，`- 名称` 是关，没列出的按名称排在最后。
+插件总在它需要的插件之后载入，其余按 `plugins.txt` 的先后：`+ 名称` 是开，`- 名称` 是关，没列出的按名称排在最后。玩一个模组时，用的是[配置](plugins.md#setups)里的那一份。
+
+有 `changes.lua` 的插件不写代码也能改模组的物品、兵种、脚本和其他的表，见[改动模组的插件](plugins.md)。它和带代码的插件用同一份清单、同一个次序，也能互相依赖。
 
 <a id="steps"></a>
 ## 步和帧

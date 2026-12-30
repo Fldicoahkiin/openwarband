@@ -68,10 +68,9 @@ A native library has to be built for each system and can do anything the player'
 <a id="editor"></a>
 ## Editor
 
+- A small module contains only the lines it changes and [lies over a large one](plugins.md). Every value shows who changed it, two that change the same are named, and each setup is kept separate.
+- [ ] A screen for choosing plugins, their order and setups. For now there are [commands](plugins.md#commands).
 - [ ] Every kind of data, scenes, screens and shaders can be edited in the running game, with undo and a search for where something is used. AI uses the same commands.
-- [ ] A small module contains only the lines it changes and is layered on top of a large one, with nothing to merge.
-- [ ] Every value shows who changed it, and where two modules change the same thing you are told.
-- [ ] Modules and plugins are never written into the game's folder. Dependencies and load order are worked out for you, and each setup is kept separate.
 - [ ] An error names the module, the script and the operation it happened at.
 
 <a id="index"></a>

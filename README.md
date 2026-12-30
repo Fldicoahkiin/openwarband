@@ -56,6 +56,7 @@ If something goes wrong, [open an issue](https://github.com/Fldicoahkiin/openwar
 | Change the whole picture: shadows, light and colours | [Visual packs](docs/visuals.md) |
 | Edit a scene | [Editing scenes](docs/editing.md) |
 | See where scenes differ from the original | [Places](docs/places.md) |
+| Change prices, troops and scripts of a module without a copy of it | [Plugins that change a module](docs/plugins.md) |
 | Read or write tables such as `troops.txt` | [Modules](docs/modules.md) |
 | Have an AI play, test or edit scenes | [AI interface](docs/ai.md) and [its tools](docs/ai-tools.md) |
 | Look up how fast people walk and how high they jump in the original | [Measured numbers](docs/measurements.md) |

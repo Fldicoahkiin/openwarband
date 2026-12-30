@@ -116,7 +116,9 @@ std::fs::write("troops.txt", table.write()?)?;
 
 `module.ini` 和 `game_variables.txt` 每行一个设置。改一个值时，旁边的注释和空格不动。
 
-[ ] 能改所有表的编辑器，和给 AI 改表的工具。
+不想复制整个模组就改它的表，写一个[改动模组的插件](plugins.md)。
+
+[ ] 能改所有表的编辑器。
 
 <a id="layouts"></a>
 ## 怎样描述一张表
@@ -147,6 +149,8 @@ let gold = machine.call("store_troop_gold", &[Handed::Number(0), Handed::Number(
 machine.event(Place::Mission(3), -28, &[0, 1, 25]);
 std::fs::write("game.sav", machine.save())?;
 ```
+
+`openwarband-layers` 的 `lay` 把插件叠在模组上，得到一个 `Folder`，用 `Machine::open_translated` 打开。读档前先用 `layers_of` 看存档带着哪些插件，照它来叠，编号才对得上。
 
 | | |
 |---|---|

@@ -19,7 +19,8 @@
 | [`recording(action[, name][, other])`](#recording) | 存下做过的事，再做一遍 | 是 |  |
 | [`call([function][, arguments])`](#call) | 调用插件能用的函数 |  | 测试 |
 | [`rules()`](#rules) | 列出任务里由引擎决定的事，和现在是谁在决定 |  | 测试 |
-| [`module([find][, call][, values][, choose][, go][, near][, hours][, show])`](#module) | 运行正在玩的模组里的操作和脚本，在菜单和对话里做选择，查看寄存器和变量 | 是 | 测试 |
+| [`layers([line])`](#layers) | 说明哪些插件叠在模组上面、谁改了什么、哪里冲突，也能换掉下次启动要用的插件 | 是 | 测试 |
+| [`module([find][, call][, values][, choose][, go][, near][, hours][, show][, save])`](#module) | 运行正在玩的模组里的操作和脚本，在菜单和对话里做选择，查看寄存器和变量 | 是 | 测试 |
 | [`find([of][, name][, kind][, least][, most][, near][, within][, page][, picture])`](#find) | 找场景里的物件，或者能放进场景的东西 |  | 编辑 |
 | [`edit([do][, script][, page])`](#edit) | 改场景，说明带来了哪些问题，也能撤销 | 是 | 编辑 |
 | [`view(at[, from][, above][, numbers][, before][, width])`](#view) | 从任何位置或者从正上方看场景的一处，也能对比最后一步的前后 |  | 编辑 |
@@ -234,8 +235,28 @@
 | `module` | 文字 | 模组的文件夹名。 |
 | `rules` | 表 | 每条规则的名称、决定什么、函数收到什么和返回什么；`by` 是依次问谁：插件的 id、模组的脚本，最后总是 `engine`。 |
 
+<a id="layers"></a>
+## `layers([line])`
+
+说明哪些插件叠在模组上面、谁改了什么、哪里冲突，也能换掉下次启动要用的插件。全部命令和插件的写法见[改动模组的插件](plugins.md)。
+
+| | | |
+|---|---|---|
+| `line` | 文字，可以不写 | `list`、`conflicts`、`who itm_sword.value`、`show trp_knight`、`find sword`、`on 插件`、`off 插件`、`before 插件 另一个`、`after 插件 另一个`、`setups`、`new 配置`、`use 配置`、`saves`，编辑权限还有 `export 模组`。不写是 `list`。 |
+
+返回一张表。每个命令回答的不一样。
+
+| | | |
+|---|---|---|
+| `plugins` | 表，不一定有 | 按先后：是否 `on`，有几处 `changes`，`adds` 加了什么，没有用上时 `left_out` 写原因。 |
+| `conflicts` | 不一定有 | 有几处冲突，或者每一处的内容。 |
+| `steps` | 表，不一定有 | 这个值是谁改的，从原版到最后一个插件。 |
+| `now` | 不一定有 | 现在是多少。 |
+| `is` | 文字，不一定有 | 这样东西的内容，写法和 `changes.lua` 一样。 |
+| `found` | 表，不一定有 | 找到的东西：`name` 和玩家看到的 `text`。 |
+
 <a id="module"></a>
-## `module([find][, call][, values][, choose][, go][, near][, hours][, show])`
+## `module([find][, call][, values][, choose][, go][, near][, hours][, show][, save])`
 
 运行正在玩的模组里的操作和脚本，在菜单和对话里做选择，查看寄存器和变量。游戏要用 `--campaign` 启动。
 
@@ -249,6 +270,7 @@
 | `near` | 数字，可以不写 | 列出玩家看得到的队伍，只列离自己这么远以内的，近的在前，最多 40 支。 |
 | `hours` | 大于 0 的数字，可以不写 | 在那以后让地图上过几个小时，触发器照常运行。最多 72；写了 `go` 又不写这个，也是 72。菜单或对话打开时，时间不走。 |
 | `show` | 一串文字，可以不写 | 最后要看的寄存器和全局变量，例如 `reg0`、`s1`、`$g_talk_troop`。 |
+| `save` | 文字，可以不写 | 最后把战役存进[配置](plugins.md#setups)，写存档的名称，已经有的名称不能用。用 `--load` 接着玩。 |
 
 返回一张表。
 
@@ -260,6 +282,7 @@
 | `holds` | true 或 false，不一定有 | 条件是否成立，或者脚本是否没有失败。 |
 | `stored` | 一串数字和文字，不一定有 | 操作存下的结果，按次序。 |
 | `shown` | 表，不一定有 | `show` 要看的内容，按名称。 |
+| `saved` | 文字，不一定有 | 存档的名称。 |
 | `hours` | 数字，不一定有 | 过了几个小时。 |
 | `map` | 表，不一定有 | 写了 `go` 或 `near` 时有：玩家队伍的位置 `place`、一天里的几点 `hour`、是不是夜里 `night`、每小时走多远 `speed`；写了 `near` 时还有 `parties`，每支队伍有 `party`、`name`、距离 `far`、人数 `people` 和与玩家的关系 `relation`。 |
 | `menu` | 表，不一定有 | 打开的菜单：`id`、`text` 和 `choices`。 |

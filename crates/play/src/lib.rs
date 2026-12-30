@@ -32,7 +32,8 @@ pub use drawing::{Batch, Blend, Drawing, MOST_POINTS, Point};
 pub use input::{Change, Changed, Event, Input, KEYS, Key, MOVING, Recording, Settings};
 pub use looks::{Look, Looks};
 pub use module::Module;
-pub use openwarband_script::{Flow, Holder, Hung, Position, Skies, Translation, Weather};
+pub use openwarband_layers::{Desk, Places};
+pub use openwarband_script::{Flow, Folder, Holder, Hung, Position, Skies, Translation, Weather};
 pub use openwarband_table::{
     By, Form, Given, MOMENTS, Origin, Parameter, Parameters, Present, Saved, Watched, Weights,
 };

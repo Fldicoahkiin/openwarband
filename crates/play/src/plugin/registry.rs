@@ -1332,6 +1332,27 @@ pub const FUNCTIONS: &[Function] = &[
         changes: false,
     },
     Function {
+        path: "plugin.layers",
+        takes: &[field(
+            "line",
+            Kind::Text,
+            "A command with what belongs to it, such as `who itm_sword.value`. [Plugins that change a module](plugins.md#commands) has all of them. What it changes happens only after the player has agreed on the command line, and `export` is not for plugins.",
+            "一条命令和它的内容，例如 `who itm_sword.value`。全部命令见[改动模组的插件](plugins.md#commands)。要改什么，得玩家在命令行里同意才生效；插件不能用 `export`。",
+        )],
+        gives: Gives::One(
+            Kind::Table,
+            text(
+                "The answer, as the command line and agents get it.",
+                "回答，和命令行、AI 得到的一样。",
+            ),
+        ),
+        text: text(
+            "Asks which plugins lie over the module and who has changed what. A plugin can also ask to switch others or to change their order; the player decides. The first question about a large module takes some tenths of a second.",
+            "问哪些插件叠在模组上面、谁改了什么。插件也可以请求开关别的插件或改次序，由玩家决定。大模组第一次问要零点几秒。",
+        ),
+        changes: true,
+    },
+    Function {
         path: "plugin.log",
         takes: &[
             field("text", Kind::Anything, "", ""),

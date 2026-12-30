@@ -19,7 +19,8 @@ Every answer also has `access`, which is `player`, `test` or `editor`, `step`, t
 | [`recording(action[, name][, other])`](#recording) | Keeps and repeats what was done | yes |  |
 | [`call([function][, arguments])`](#call) | Calls a function that plugins have |  | tests |
 | [`rules()`](#rules) | Lists what the engine decides in a mission and who decides it now |  | tests |
-| [`module([find][, call][, values][, choose][, go][, near][, hours][, show])`](#module) | Runs operations and scripts of the module that is played, takes choices in its menus and talks, and shows its registers and variables | yes | tests |
+| [`layers([line])`](#layers) | Tells which plugins lie over the module, who has changed what, and where they contradict each other, and switches them for the next start | yes | tests |
+| [`module([find][, call][, values][, choose][, go][, near][, hours][, show][, save])`](#module) | Runs operations and scripts of the module that is played, takes choices in its menus and talks, and shows its registers and variables | yes | tests |
 | [`find([of][, name][, kind][, least][, most][, near][, within][, page][, picture])`](#find) | Finds objects of the scene, or things that can be put into it |  | editing |
 | [`edit([do][, script][, page])`](#edit) | Changes the scene, tells what went wrong with that, and takes it back | yes | editing |
 | [`view(at[, from][, above][, numbers][, before][, width])`](#view) | Shows a part of the scene from any place or as a plan, also before and after the last step |  | editing |
@@ -234,8 +235,28 @@ Gives a table.
 | `module` | text | The folder of the module. |
 | `rules` | table | For each rule its name, what it decides, what a function for it takes and gives, and in `by` who is asked: plugins by their ids, a script of the module, and `engine` at the end. |
 
+<a id="layers"></a>
+## `layers([line])`
+
+Tells which plugins lie over the module, who has changed what, and where they contradict each other, and switches them for the next start. [Plugins that change a module](plugins.md) has all commands and how to write a plugin.
+
+| | | |
+|---|---|---|
+| `line` | text, may be left out | `list`, `conflicts`, `who itm_sword.value`, `show trp_knight`, `find sword`, `on PLUGIN`, `off PLUGIN`, `before PLUGIN OTHER`, `after PLUGIN OTHER`, `setups`, `new SETUP`, `use SETUP`, `saves` or, for editing, `export MODULE`. `list` if left out. |
+
+Gives a table. It depends on the command.
+
+| | | |
+|---|---|---|
+| `plugins` | table, not always there | In their order: whether each is `on`, how many `changes` it makes, what it `adds`, and why it is `left_out`. |
+| `conflicts` | not always there | How many there are, or what each is about. |
+| `steps` | table, not always there | Who has changed the value, from the original to the last plugin. |
+| `now` | not always there | What it is now. |
+| `is` | text, not always there | The thing as `changes.lua` would have it. |
+| `found` | table, not always there | Things by their `name`, with the `text` that the player sees. |
+
 <a id="module"></a>
-## `module([find][, call][, values][, choose][, go][, near][, hours][, show])`
+## `module([find][, call][, values][, choose][, go][, near][, hours][, show][, save])`
 
 Runs operations and scripts of the module that is played, takes choices in its menus and talks, and shows its registers and variables. The game has to be started with `--campaign`.
 
@@ -249,6 +270,7 @@ Runs operations and scripts of the module that is played, takes choices in its m
 | `near` | number, may be left out | Lists the parties that the player sees within so many units of the map, 40 at most, and the nearest first. |
 | `hours` | number above 0, may be left out | Lets so many hours pass on the map behind that, with the triggers of the module. 72 at most, and as many with `go` if nothing is given. Time stands still while a menu or a talk is open. |
 | `show` | list of texts, may be left out | Registers and global variables to look at in the end, such as `reg0`, `s1` and `$g_talk_troop`. |
+| `save` | text, may be left out | Keeps the campaign under this name in the [setup](plugins.md#setups), after all else. A name that is taken is refused. `--load` goes on with it. |
 
 Gives a table. 
 
@@ -260,6 +282,7 @@ Gives a table.
 | `holds` | true or false, not always there | Whether the condition holds, or the script has not failed. |
 | `stored` | list of numbers and texts, not always there | What the operation has stored, in its order. |
 | `shown` | table, not always there | What `show` asked for, by name. |
+| `saved` | text, not always there | The name of the saved game. |
 | `hours` | number, not always there | How many hours have passed. |
 | `map` | table, not always there | With `go` or `near`: the `place` of the player's party, the `hour` of the day, whether it is `night`, the `speed` in units an hour, and with `near` the `parties`, each with `party`, `name`, how `far` it is, its `people` and its `relation` to the player. |
 | `menu` | table, not always there | The open menu: its `id`, `text` and `choices`. |

@@ -68,6 +68,7 @@
 | [`plugin.provide(interface)`](#plugin-provide) | 提供给别的插件用的东西，通常是一张装着函数的表 | 是 |  |
 | [`plugin.use(id)`](#plugin-use) | 取得别的插件提供的东西 |  |  |
 | [`plugin.callback(f)`](#plugin-callback) | 存下函数以前先包一层 |  |  |
+| [`plugin.layers(line)`](#plugin-layers) | 问哪些插件叠在模组上面、谁改了什么 | 是 |  |
 | [`plugin.log(text[, ...])`](#plugin-log) | 往日志里写一行 |  |  |
 | [`plugin.stopwatch()`](#plugin-stopwatch) | 读一个精细的时钟，用来量一段代码要多久 |  | 是 |
 | [`plugin.say(zh[, en][, ...])`](#plugin-say) | 按游戏的语言取一种文字 |  | 是 |
@@ -717,6 +718,17 @@
 | `f` | 函数 | 别的插件交来的函数。 |
 
 返回函数。
+
+<a id="plugin-layers"></a>
+## `plugin.layers(line)`
+
+问哪些插件叠在模组上面、谁改了什么。插件也可以请求开关别的插件或改次序，由玩家决定。大模组第一次问要零点几秒。
+
+| | | |
+|---|---|---|
+| `line` | 文字 | 一条命令和它的内容，例如 `who itm_sword.value`。全部命令见[改动模组的插件](plugins.md#commands)。要改什么，得玩家在命令行里同意才生效；插件不能用 `export`。 |
+
+返回表。回答，和命令行、AI 得到的一样。
 
 <a id="plugin-log"></a>
 ## `plugin.log(text[, ...])`

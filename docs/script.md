@@ -63,6 +63,7 @@ plugins/
   pillar/
     plugin.lua         the manifest, may be missing
     main.lua           runs once when the plugin is loaded
+    changes.lua        changes the data of the module, may be missing
 ```
 
 The format is the one of [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader). `plugin.lua` returns a table, and every field may be left out:
@@ -83,7 +84,9 @@ The format is the one of [warband-plugin-loader](https://github.com/Fldicoahkiin
 | `vital` | `true` keeps it running however often it fails |
 | `native` | Plugins with a library of their own are not loaded here |
 
-Plugins load after what they need, and otherwise in the order of `plugins.txt`: `+ name` is on, `- name` is off, and what is not listed comes last by name.
+Plugins load after what they need, and otherwise in the order of `plugins.txt`: `+ name` is on, `- name` is off, and what is not listed comes last by name. While a module is played, the file of the [setup](plugins.md#setups) counts.
+
+A plugin with a `changes.lua` changes items, troops, scripts and the other tables of a module without any code, see [Plugins that change a module](plugins.md). It has the same manifest and the same order as those with code, and either kind can need the other.
 
 <a id="steps"></a>
 ## Steps and pictures

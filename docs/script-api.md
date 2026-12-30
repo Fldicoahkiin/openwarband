@@ -68,6 +68,7 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`plugin.provide(interface)`](#plugin-provide) | Offers something to other plugins, usually a table with functions | yes |  |
 | [`plugin.use(id)`](#plugin-use) | Asks for what another plugin offers |  |  |
 | [`plugin.callback(f)`](#plugin-callback) | Wraps a function before it is kept |  |  |
+| [`plugin.layers(line)`](#plugin-layers) | Asks which plugins lie over the module and who has changed what | yes |  |
 | [`plugin.log(text[, ...])`](#plugin-log) | Writes a line to the log |  |  |
 | [`plugin.stopwatch()`](#plugin-stopwatch) | Reads a fine clock, to measure how long code takes |  | yes |
 | [`plugin.say(zh[, en][, ...])`](#plugin-say) | Picks the text in the language of the game |  | yes |
@@ -717,6 +718,17 @@ Wraps a function before it is kept. An error in it is then reported with the plu
 | `f` | function | A function that another plugin passed. |
 
 Gives function.
+
+<a id="plugin-layers"></a>
+## `plugin.layers(line)`
+
+Asks which plugins lie over the module and who has changed what. A plugin can also ask to switch others or to change their order; the player decides. The first question about a large module takes some tenths of a second.
+
+| | | |
+|---|---|---|
+| `line` | text | A command with what belongs to it, such as `who itm_sword.value`. [Plugins that change a module](plugins.md#commands) has all of them. What it changes happens only after the player has agreed on the command line, and `export` is not for plugins. |
+
+Gives table. The answer, as the command line and agents get it.
 
 <a id="plugin-log"></a>
 ## `plugin.log(text[, ...])`

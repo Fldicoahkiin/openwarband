@@ -177,15 +177,18 @@ impl Module {
     }
 
     /// The same with its texts in another language.
-    pub fn open_translated(folder: &Path, translation: Translation) -> Result<Self> {
-        let machine = Machine::open_translated(folder, translation)
+    pub fn open_translated(
+        folder: impl Into<openwarband_script::Folder>,
+        translation: Translation,
+    ) -> Result<Self> {
+        let folder = folder.into();
+        let machine = Machine::open_translated(&folder, translation)
             .map_err(|problem| Error::Input(problem.to_string()))?;
-        let name = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let mut machine = Box::new(machine);
         machine.takes.extend(PRESSES.map(str::to_owned));
         Ok(Self {
-            name,
-            folder: folder.to_owned(),
+            name: folder.name(),
+            folder: folder.path().to_owned(),
             machine,
             begun: false,
             shows_scenes: false,
@@ -205,6 +208,13 @@ impl Module {
             given: Data::new(),
             chosen: vec![],
         })
+    }
+
+    /// Goes on with a saved game instead of a new campaign.
+    pub fn go_on(&mut self, file: &[u8]) -> Result<()> {
+        self.machine.load(file).map_err(|problem| Error::Input(problem.to_string()))?;
+        (self.begun, self.first_menu) = (true, false);
+        Ok(())
     }
 
     /// Takes in what the player has done in this step.

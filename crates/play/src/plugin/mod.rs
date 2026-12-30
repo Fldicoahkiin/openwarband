@@ -432,7 +432,7 @@ impl Host {
                 if !self.options.only.is_empty() && !self.options.only.contains(&id) {
                     continue;
                 }
-                if path.join("plugin.lua").is_file() || path.join("main.lua").is_file() {
+                if openwarband_layers::is_plugin(&path) {
                     found.insert(id, path);
                 }
             }
@@ -441,6 +441,11 @@ impl Host {
     }
 
     fn wishes(&self) -> Order {
+        if let Some(desk) = &mut self.shared.borrow_mut().world.desk
+            && let Ok((order, _)) = desk.running()
+        {
+            return order;
+        }
         let mut order = Order::default();
         for folder in &self.options.folders {
             if let Ok(text) = std::fs::read_to_string(folder.join("plugins.txt")) {
@@ -624,7 +629,18 @@ impl Host {
         let wishes = self.wishes();
         let engine = Version::parse(env!("CARGO_PKG_VERSION")).expect("the version of the engine");
         let place = Place { engine, module: self.options.module.clone() };
-        let (order, refused) = manifest::sort(&manifests, &wishes, &place);
+        let (mut order, mut refused) = manifest::sort(&manifests, &wishes, &place);
+        // Those whose changes do not fit the module.
+        if let Some(desk) = &mut self.shared.borrow_mut().world.desk
+            && let Ok((_, laid)) = desk.running()
+        {
+            for (id, problem) in &laid.refused {
+                if order.contains(id) {
+                    order.retain(|own| own != id);
+                    refused.insert(id.clone(), problem.to_string());
+                }
+            }
+        }
         for id in manifests.keys().filter(|id| !order.contains(id)) {
             let slot = self.slots.get_mut(id).expect("it has a manifest");
             let status = match refused.get(id) {
@@ -780,6 +796,17 @@ impl Host {
         if !folder.join("plugin.lua").is_file() {
             return Ok(Manifest::bare(id));
         }
+        let wrong = |problem: openwarband_table::Problem| {
+            let file = Some(format!("{id}/plugin.lua"));
+            let line = (problem.line > 0).then_some(problem.line);
+            Problem { file, line, ..Problem::of(id, problem.what) }.into()
+        };
+        // Most of them are plain data. Lua has to look only at the others.
+        if let Ok((_, bytes)) = files::read(folder, "plugin.lua")
+            && let Ok(table) = openwarband_table::parse(&String::from_utf8_lossy(&bytes))
+        {
+            return Manifest::read(id, &table).map_err(wrong);
+        }
         let owner = self.source(id, folder);
         let limit = self.options.load_limit;
         let (answer, _) = self.watchdog.watch(limit, || {
@@ -791,10 +818,12 @@ impl Host {
         });
         self.shared.borrow_mut().sources.remove(&owner);
         match answer {
-            Ok((Value::Table(table), _)) => Manifest::read(id, &table).map_err(|what| {
-                let file = Some(format!("{id}/plugin.lua"));
-                Problem { file, ..Problem::of(id, what) }.into()
-            }),
+            Ok((Value::Table(table), _)) => {
+                let table = manifest::plain(&table);
+                let table =
+                    table.map_err(|what| wrong(openwarband_table::Problem::new(0, what)))?;
+                Manifest::read(id, &table).map_err(wrong)
+            }
             Ok((_, Value::Table(problem))) => Err(Problem::read(id, &problem, limit).into()),
             Ok(_) => Err(Problem::of(id, say!("plugin.lua failed", "plugin.lua 出错了")).into()),
             Err(error) => Err(Problem::outside(id, &error, limit).into()),
@@ -815,6 +844,10 @@ impl Host {
             }
             let create = self.prelude.get::<mlua::Function>("create")?;
             let table: Table = create.call((id, Self::shown(id), owner.0, &settings))?;
+            // One that only changes the module has nothing to run.
+            if !openwarband_layers::runs(&folder, &manifest) {
+                return Ok((table, settings, None));
+            }
             let main = self.prelude.get::<mlua::Function>("main")?;
             let (problem, _) = self
                 .watchdog

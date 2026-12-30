@@ -434,6 +434,7 @@ impl Agent {
             "events" => Err(Ok(desk.events(arguments))),
             "values" => Err(desk.change_values(engine.play(), arguments)),
             "call" => Err(call_function(engine.play(), arguments, desk.language)),
+            "layers" => Err(module::layers(engine.play(), arguments, desk.access)),
             "module" => Err(module::ask(engine.play(), arguments, desk.language)),
             "rules" => Err(module::rules(engine.play(), desk.language)),
             "recording" => desk.recording(engine, arguments),

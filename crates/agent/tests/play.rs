@@ -4,7 +4,7 @@ use glam::{DVec3, Vec3};
 use openwarband_agent::{Access, Agent, Engine, Next, Opening, Thing};
 use openwarband_mcp::{client, key::Key};
 use openwarband_play::{
-    Host, Language, Module, Options, Play, STACK, Settings, Ticks, View, World,
+    Desk, Host, Language, Module, Options, Places, Play, STACK, Settings, Ticks, View, World,
 };
 use serde_json::{Value, json};
 use std::{
@@ -68,9 +68,19 @@ impl Bare {
     fn start(plugins: &[PathBuf], values: Option<Settings>) -> Play {
         let only = ["blockman", "other"].map(str::to_owned).to_vec();
         let options = Options { folders: plugins.to_vec(), only, values, ..Options::default() };
-        let module = Module::open(&plugins[1].with_file_name("Small")).unwrap();
+        let game = plugins[1].parent().unwrap();
+        let places = Places {
+            game: game.to_owned(),
+            module: "Small".into(),
+            plugins: vec![plugins[1].clone()],
+            setups: Some(game.join("setups")),
+            ..Places::default()
+        };
+        let desk = Desk::open(places).unwrap();
+        let module = Module::open(&game.join("Modules/Small")).unwrap();
         let fill = |world: &mut World| {
             yard(world);
+            world.desk = Some(desk);
             world.enter(module);
         };
         let mut play = Play::new(Host::with_world(options, fill).unwrap());
@@ -210,7 +220,8 @@ fn played_slowly(
                 let (never, greet) = (module.operations(""), module.operations("greet"));
                 format!("triggersfile version 1\n1\n1.000000 0.000000 0.000000  {never} {greet} \n")
             })
-            .write(&folder.join("Small"));
+            .write(&folder.join("Modules/Small"));
+        std::fs::write(folder.join("Modules/Small/module.ini"), "").unwrap();
         let mut engine = Bare { play: Bare::start(&plugins, None), plugins };
         let opening = Opening {
             access,
@@ -592,6 +603,34 @@ fn functions_of_plugins_can_be_called_for_tests_only() {
         assert!(agent.result("call", json!({})).is_null());
         let picture = json!({ "from": [0, 0, 5], "toward": [0, 9, 0] });
         assert_eq!(agent.fails("picture", picture)["failed"], "not_allowed");
+    });
+}
+
+#[test]
+fn it_looks_at_plugins_switches_them_and_keeps_the_game() {
+    played("layers", Access::Test, Some(""), |agent| {
+        let plugins = agent.call("layers", json!({}));
+        assert_eq!(plugins["plugins"][0]["id"], "other");
+        let off = agent.call("layers", json!({ "line": "off other" }));
+        assert_eq!(off["plugins"][0]["on"], false);
+        let changed = agent.call("layers", json!({ "line": "changed" }));
+        assert_eq!(changed["changed"], json!(["agent: off other"]));
+        let wrong = agent.fails("layers", json!({ "line": "who itm_swrd.value" }));
+        assert!(wrong["try"].as_str().unwrap().contains("Did you mean `itm_sword`?"), "{wrong}");
+        let export = agent.fails("layers", json!({ "line": "export Mine" }));
+        assert!(export["why"].as_str().unwrap().contains("not allowed"), "{export}");
+        assert_eq!(agent.call("module", json!({ "save": "first" }))["saved"], "first");
+        let saves = agent.call("layers", json!({ "line": "saves" }));
+        assert_eq!(saves["saves"][0]["name"], "first");
+        let first = agent.folder.join("setups/Small/default/saves/first.save");
+        let first = std::fs::read_to_string(first).unwrap();
+        assert_eq!(first.lines().next().unwrap(), r#"{"hours":0.0,"title":"player Man"}"#);
+        // A game of the player is not saved over.
+        let own = agent.folder.join("setups/Small/default/saves/mine.save");
+        std::fs::write(&own, "the player's").unwrap();
+        let taken = agent.fails("module", json!({ "save": "mine" }));
+        assert!(taken["why"].as_str().unwrap().contains("`mine` already"), "{taken}");
+        assert_eq!(std::fs::read(own).unwrap(), b"the player's");
     });
 }
 

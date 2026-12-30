@@ -2,7 +2,8 @@
 
 use super::{functions::Shared, watchdog::Watchdog};
 use crate::{Owner, world::Phase};
-use mlua::{Function, Lua, LuaString, MultiValue, Result, Table, Value};
+use mlua::{Function, IntoLuaMulti, Lua, LuaString, MultiValue, Result, Table, Value};
+use openwarband_layers::Who;
 use openwarband_mission::{RULES, Rule};
 use openwarband_script::{Handed, Machine, RuleHook, named};
 use openwarband_table::meant;
@@ -209,6 +210,12 @@ pub(super) fn add(
     raw.raw_set("game.operate", lua.create_function(f)?)?;
 
     let game = shared.clone();
+    let f = move |lua: &Lua, (owner, line): (u32, LuaString)| {
+        layers(lua, &game, owner, &line.to_string_lossy())
+    };
+    raw.raw_set("plugin.layers", lua.create_function(f)?)?;
+
+    let game = shared.clone();
     let f = move |lua: &Lua, (what, which): (LuaString, Value)| {
         let what = what.to_string_lossy();
         let found = with(&game, false, |machine| match &*what {
@@ -269,6 +276,54 @@ pub(super) fn add(
         answer(lua, done)
     };
     raw.raw_set("game.set", lua.create_function(f)?)
+}
+
+/// Data from the engine as Lua has it.
+fn told(lua: &Lua, value: &serde_json::Value) -> Result<Value> {
+    use serde_json::Value as Json;
+    Ok(match value {
+        Json::Null => Value::Nil,
+        Json::Bool(truth) => Value::Boolean(*truth),
+        Json::Number(number) => Value::Number(number.as_f64().unwrap_or(0.0)),
+        Json::String(text) => Value::String(lua.create_string(text)?),
+        Json::Array(list) => {
+            let list: Vec<_> = list.iter().map(|own| told(lua, own)).collect::<Result<_>>()?;
+            Value::Table(lua.create_sequence_from(list)?)
+        }
+        Json::Object(map) => {
+            let table = lua.create_table()?;
+            for (name, own) in map {
+                table.raw_set(name.as_str(), told(lua, own)?)?;
+            }
+            Value::Table(table)
+        }
+    })
+}
+
+/// `plugin.layers`: what lies over the module, and who has changed what.
+fn layers(lua: &Lua, shared: &RefCell<Shared>, owner: u32, line: &str) -> Result<MultiValue> {
+    let mut shared = shared.borrow_mut();
+    let plugin = shared.sources.get(&Owner(owner)).map(|source| source.id.clone());
+    let who = Who::Plugin(plugin.clone().unwrap_or_default());
+    let answer = match &mut shared.world.desk {
+        Some(desk) => desk.ask(line, &who).map_err(|problem| problem.to_string()),
+        None => Err(say!(
+            "no module is being played; start the game with --campaign",
+            "现在没有载入模组；启动时加上 --campaign"
+        )
+        .to_string()),
+    };
+    // The player should know what a plugin wants.
+    if let (Ok(answer), Some(plugin)) = (&answer, plugin)
+        && let (Some(wish), Some(next)) = (answer.get("asked"), answer.get("next"))
+        && let (Some(wish), Some(next)) = (wish.as_str(), next.as_str())
+    {
+        shared.log_line(&plugin, &format!("{wish}: {next}"));
+    }
+    match answer {
+        Ok(answer) => told(lua, &serde_json::Value::Object(answer))?.into_lua_multi(lua),
+        Err(why) => (false, why).into_lua_multi(lua),
+    }
 }
 
 fn name_of(value: &Value) -> Answer<String> {

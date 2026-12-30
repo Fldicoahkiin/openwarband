@@ -2704,6 +2704,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "glam 0.34.4",
+ "openwarband-layers",
  "openwarband-mcp",
  "openwarband-mission",
  "openwarband-module",
@@ -2882,6 +2883,7 @@ dependencies = [
  "mlua",
  "mlua-sys",
  "openwarband-effects",
+ "openwarband-layers",
  "openwarband-luajit",
  "openwarband-mission",
  "openwarband-module",

@@ -1,6 +1,7 @@
 //! The module that is played: its operations, scripts, registers and variables.
 
-use crate::{Done, Failure, list, number, object, words};
+use crate::{Access, Done, Failure, list, number, object, words};
+use openwarband_layers::{Desk, Who};
 use openwarband_mission::{About, RULES};
 use openwarband_play::Play;
 use openwarband_script::{Aim, Decider, Handed, Machine, Seen, operations};
@@ -242,8 +243,25 @@ fn find(machine: &Machine, part: &str) -> Map<String, Value> {
     object(json!({ "operations": found, "scripts": scripts }))
 }
 
+/// What lies over the module, by the same commands as on the command line.
+pub fn layers(play: &mut Play, arguments: &Map<String, Value>, access: Access) -> Done {
+    let mut world = play.plugins.world_mut();
+    let Some(desk) = &mut world.desk else { return Err(no_module()) };
+    let who = Who::Agent { exports: access == Access::Editor };
+    let line = words(arguments, "line").unwrap_or("list");
+    desk.ask(line, &who).map_err(|problem| {
+        let help = match problem.hint.is_empty() {
+            true => say!("`list` is a good start", "先用 `list` 看看"),
+            false => Words::same(&problem.hint),
+        };
+        let what = openwarband_table::Problem { hint: String::new(), ..problem };
+        bad(Words::same(what), help)
+    })
+}
+
 pub fn ask(play: &mut Play, arguments: &Map<String, Value>, language: Language) -> Done {
     let mut world = play.plugins.world_mut();
+    let world = &mut *world;
     let Some(module) = &mut world.module else {
         return Err(no_module());
     };
@@ -307,6 +325,27 @@ pub fn ask(play: &mut Play, arguments: &Map<String, Value>, language: Language) 
         let shown =
             names.iter().map(|name| Ok(((*name).to_owned(), shown(&module.machine, name)?)));
         told.insert("shown".into(), Value::Object(shown.collect::<Result<_, Failure>>()?));
+    }
+    if let Some(name) = words(arguments, "save") {
+        let setup = world.desk.as_ref().and_then(Desk::setup).ok_or_else(|| {
+            bad(
+                say!("there is no setup to keep it in", "没有可以存放的配置"),
+                say!("start the game with --module", "启动时加上 --module"),
+            )
+        })?;
+        // The player's own games are not for an agent to save over.
+        let campaign = &module.machine.state.campaign;
+        let title = campaign.troops.first().map(|player| player.name.clone());
+        // What the player reads in the list of his games.
+        let first = json!({ "title": title.unwrap_or_default(), "hours": campaign.hours });
+        let mut file = format!("{first}\n").into_bytes();
+        file.append(&mut module.machine.save());
+        let kept = setup.write_new_save(name, &file);
+        kept.map_err(|problem| {
+            let what = openwarband_table::Problem { hint: String::new(), ..problem };
+            bad(Words::same(what), say!("take another name", "换一个名称"))
+        })?;
+        told.insert("saved".into(), name.into());
     }
     Ok(told)
 }

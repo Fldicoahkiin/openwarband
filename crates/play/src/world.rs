@@ -13,6 +13,7 @@ use crate::{
 };
 use glam::{Affine3A, DVec3, Vec3};
 use openwarband_effects::{EffectId, Eye, Start};
+use openwarband_layers::Desk;
 use openwarband_script::Machine;
 use openwarband_table::{By, Parameters};
 use openwarband_words::{Words, say};
@@ -78,6 +79,8 @@ pub struct World {
     pub module: Option<Module>,
     /// The machine of the module while a function of a plugin decides something for it.
     pub(crate) lent: Option<Box<Machine>>,
+    /// The plugins that lie over it and the setups, for whoever wants to know or to change them.
+    pub desk: Option<Desk>,
     /// The mission that goes on in it, as it is seen and played.
     pub battle: Battle,
     /// [`Parameters::changes`] when the people have looked at them.
