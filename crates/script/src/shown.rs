@@ -6,12 +6,22 @@ use crate::{
     menus::{MadeMenu, Menu, MenuKind},
     talks::{Asked, LineKind, Talk},
 };
-use openwarband_words::say;
+use openwarband_words::{Words, say};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Menus, talks and encounters that may lead straight to each other.
 const MOST_IN_A_ROW: usize = 256;
+
+/// Bytes that all choices of a menu, or all answers in a talk, have together.
+pub(crate) const MOST_CHOICES: usize = 1 << 22;
+
+pub(crate) fn too_many() -> Words {
+    say!(
+        "there are more choices than the player could ever read, and the last ones are left out",
+        "选项多得玩家看不完，后面的没有列出"
+    )
+}
 
 /// Menus that the engine opens itself, by their places in the table.
 const FIRST_MENU: i64 = 0;
@@ -73,6 +83,9 @@ pub struct Shown {
     pub(crate) coming: Coming,
     /// Menus that scripts have made, and what they have added to those of the module.
     pub(crate) made: BTreeMap<i64, MadeMenu>,
+    /// What they take of the memory.
+    #[serde(skip)]
+    pub(crate) made_bytes: usize,
     /// Losses in the present mission are real ones.
     pub battle_counts: bool,
     /// The party in which soldiers are for hire.
@@ -126,13 +139,18 @@ impl Machine {
     /// A scene, or a screen that lay over the menu, is over. The menu that was asked for meanwhile opens, or
     /// the present one opens anew.
     pub fn back(&mut self) {
+        self.open_anew();
+        self.settle();
+    }
+
+    /// Asks for the present menu once more, unless a script has asked for another one.
+    pub(crate) fn open_anew(&mut self) {
         let shown = &mut self.state.campaign.shown;
         if shown.coming.menu.is_none()
             && let Some(menu) = &shown.menu
         {
             shown.coming.menu = Some(Some(menu.number));
         }
-        self.settle();
     }
 
     /// Asks for another menu, or for none.

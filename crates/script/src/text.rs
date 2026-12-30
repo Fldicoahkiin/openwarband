@@ -1,5 +1,7 @@
 //! Texts with places in them that are filled in, such as `{reg3}`.
 
+use crate::room::Growing;
+
 /// What a text can ask for.
 pub(crate) trait Fill {
     fn register(&self, number: usize) -> i64;
@@ -21,11 +23,6 @@ const DEEPEST: usize = 32;
 /// So much of a text as there is room for, without cutting a letter in two.
 pub(crate) fn within(text: &str, room: usize) -> &str {
     &text[..text.floor_char_boundary(room)]
-}
-
-/// Adds to a text for as long as there is room.
-fn push(out: &mut String, text: &str) {
-    out.push_str(within(text, MOST_TEXT.saturating_sub(out.len())));
 }
 
 /// Where the brackets are that are closed again: the outermost ones only.
@@ -59,26 +56,26 @@ fn split(text: &str, sign: u8) -> Option<(&str, &str)> {
 }
 
 /// Fills in a text. What comes out of a register is not looked at again.
-pub(crate) fn fill(text: &str, with: &impl Fill, out: &mut String) {
+pub(crate) fn fill(text: &str, with: &impl Fill, out: &mut Growing) {
     fill_within(within(text, MOST_TEXT), with, out, 0);
 }
 
-fn fill_within(text: &str, with: &impl Fill, out: &mut String, depth: usize) {
+fn fill_within(text: &str, with: &impl Fill, out: &mut Growing, depth: usize) {
     if depth > DEEPEST {
-        return push(out, text);
+        return out.add(text);
     }
     let mut at = 0;
     for (start, end) in places(text) {
-        push(out, &text[at..start]);
+        out.add(&text[at..start]);
         token(&text[start + 1..end], with, out, depth + 1);
         at = end + 1;
     }
-    push(out, &text[at..]);
+    out.add(&text[at..]);
 }
 
-fn token(token: &str, with: &impl Fill, out: &mut String, depth: usize) {
+fn token(token: &str, with: &impl Fill, out: &mut Growing, depth: usize) {
     let number = |start: &str| -> Option<usize> { token.strip_prefix(start)?.parse().ok() };
-    let literally = |out: &mut String| ["{", token, "}"].iter().for_each(|text| push(out, text));
+    let literally = |out: &mut Growing| ["{", token, "}"].iter().for_each(|text| out.add(text));
     if token == "!" {
     } else if let Some((condition, choices)) = split(token, b'?') {
         let number = condition.strip_prefix("reg").and_then(|number| number.parse().ok());
@@ -90,16 +87,16 @@ fn token(token: &str, with: &impl Fill, out: &mut String, depth: usize) {
         }
     } else if let Some(register) = number("reg") {
         match register < REGISTERS {
-            true => push(out, &with.register(register).to_string()),
+            true => out.add(&with.register(register).to_string()),
             false => beyond(token, out),
         }
     } else if let Some(string) = number("s") {
         match string < REGISTERS {
-            true => push(out, with.string(string)),
+            true => out.add(with.string(string)),
             false => beyond(token, out),
         }
     } else if token == "playername" {
-        push(out, with.player());
+        out.add(with.player());
     } else if let Some((man, woman)) = split(token, b'/') {
         fill_within(if with.female() { woman } else { man }, with, out, depth);
     } else {
@@ -108,8 +105,8 @@ fn token(token: &str, with: &impl Fill, out: &mut String, depth: usize) {
 }
 
 /// As WSE2 1.1.5.9 says it.
-fn beyond(token: &str, out: &mut String) {
-    ["TOKEN EXCEEDS MAX REGISTERS: <", token, ">"].iter().for_each(|text| push(out, text));
+fn beyond(token: &str, out: &mut Growing) {
+    ["TOKEN EXCEEDS MAX REGISTERS: <", token, ">"].iter().for_each(|text| out.add(text));
 }
 
 #[cfg(test)]
@@ -138,9 +135,9 @@ mod tests {
 
     #[track_caller]
     fn filled(text: &str, wanted: &str) {
-        let mut out = String::new();
+        let mut out = Growing::default();
         fill(text, &Registers, &mut out);
-        assert_eq!(out, wanted, "{text}");
+        assert_eq!(out.text(), wanted, "{text}");
     }
 
     /// The first three groups were measured in WSE2 1.1.5.9.
@@ -158,8 +155,10 @@ mod tests {
 
     #[test]
     fn a_text_is_cut_off_between_two_letters() {
-        let mut out = "王".repeat(MOST_TEXT / 3 - 1);
+        let mut out = Growing::default();
+        out.add(&"王".repeat(MOST_TEXT / 3 - 1));
         fill("{s2}王王", &Registers, &mut out);
+        let out = out.text();
         assert!(out.ends_with("王Prav") && out.len() == MOST_TEXT, "{}", out.len());
     }
 
@@ -169,9 +168,9 @@ mod tests {
         let many = "{".repeat(MOST_TEXT);
         filled(&many, &many);
         let deep = "{reg1?".repeat(5000) + &":}".repeat(5000);
-        let mut out = String::new();
+        let mut out = Growing::default();
         fill(&deep, &Registers, &mut out);
-        assert!(out.starts_with("{reg1?"), "what is too deep stays");
+        assert!(out.text().starts_with("{reg1?"), "what is too deep stays");
     }
 
     #[test]

@@ -22,6 +22,7 @@ use crate::{
         Act, EITHER, GIVE_UP, GIVEN_TEXT, GLOBAL, Instruction, LOCAL, NEGATED, Part, Program,
         QUICK_STRING, REGISTER, STRING, kind, number, tagged,
     },
+    room::Growing,
     shown::Tables,
     state::{Kind, State},
     talks,
@@ -752,20 +753,20 @@ impl Machine {
         let out = if kind(value) == 0 {
             text.to_owned()
         } else {
-            let mut out = String::with_capacity(length + 16);
+            let mut out = Growing::default();
             fill(text, &self.state, &mut out);
-            out
+            out.finish()
         };
         self.spend(length + out.len());
         out
     }
 
-    /// Fills in a text that does not come from a script.
+    /// Fills in a text that does not come from a script. It never becomes longer than a page.
     pub(crate) fn fill(&mut self, text: &str) -> String {
-        let mut out = String::with_capacity(text.len() + 16);
+        let mut out = Growing::up_to(MOST_PAGE);
         fill(text, &self.state, &mut out);
+        let out = out.finish();
         self.spend(text.len() + out.len());
-        out.truncate(within(&out, MOST_PAGE).len());
         out
     }
 

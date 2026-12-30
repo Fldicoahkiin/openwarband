@@ -4,7 +4,7 @@ use crate::{
     campaign::{whole, words},
     machine::{Does, Given, Machine},
     program::{Part, Program},
-    shown::or,
+    shown::{MOST_CHOICES, Shown, or, too_many},
     state::Position,
     text::within,
 };
@@ -12,10 +12,11 @@ use openwarband_module::{Row, Table};
 use openwarband_words::say;
 use serde::{Deserialize, Serialize};
 
-/// Menus that scripts may make, options of one menu, and bytes of a text in it.
+/// Menus that scripts may make, options of one menu, bytes of a text in it, and of all of these together.
 const MOST_MADE: usize = 1 << 12;
 const MOST_OPTIONS: usize = 1 << 10;
 const MOST_TEXT: usize = 1 << 14;
+const MOST_BYTES: usize = 1 << 24;
 
 /// The menu that is open.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -138,7 +139,35 @@ struct MadeOption {
     value: i64,
 }
 
+impl Shown {
+    /// Counts anew what the menus of scripts take.
+    pub(crate) fn count_made(&mut self) {
+        self.made_bytes = self.made.values().map(MadeMenu::bytes).sum();
+    }
+}
+
+impl MadeMenu {
+    pub(crate) fn bytes(&self) -> usize {
+        let options = self.options.iter().map(|option| size_of::<MadeOption>() + option.text.len());
+        size_of::<Self>() + self.text.len() + self.picture.len() + options.sum::<usize>()
+    }
+}
+
 impl Machine {
+    /// Whether menus that scripts make have room for so much more. If not, the script is stopped.
+    fn has_room_in_menus(&mut self, bytes: usize) -> bool {
+        let used = &mut self.state.campaign.shown.made_bytes;
+        if *used + bytes <= MOST_BYTES {
+            *used += bytes;
+            return true;
+        }
+        let mb = MOST_BYTES >> 20;
+        self.stop_for(say!(
+            "the menus that scripts have made take more than {mb} MB",
+            "脚本建的菜单一共占了超过 {mb} MB"
+        ))
+    }
+
     /// Runs a script by its number for a menu that was made. None is as good as one that does not fail.
     fn run_made(&mut self, script: i64, menu: i64, value: i64) -> bool {
         if script < 0 {
@@ -180,19 +209,29 @@ impl Machine {
             return;
         }
         let text = self.fill(kind.map_or(&made.text, |kind| &kind.text));
-        let mut choices = vec![];
+        let (mut choices, mut bytes) = (vec![], 0);
         let own = kind.filter(|_| !made.cleared).map_or(&[][..], |kind| &kind.options);
         for (number, option) in own.iter().enumerate() {
+            if bytes > MOST_CHOICES {
+                self.complain(too_many());
+                break;
+            }
             if self.run_part(option.condition) {
                 let text = self.fill(&option.text);
                 let door = if option.door == "." { String::new() } else { self.fill(&option.door) };
+                bytes += text.len() + door.len();
                 choices.push(Choice { number, text, door });
             }
         }
         for (at, option) in made.options.iter().enumerate() {
+            if bytes > MOST_CHOICES {
+                self.complain(too_many());
+                break;
+            }
             if self.run_made(option.condition, number, option.value) {
                 let text = self.fill(&option.text);
                 let number = own.len() + at;
+                bytes += text.len();
                 choices.push(Choice { number, text, door: String::new() });
             }
         }
@@ -271,13 +310,20 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             ));
         }
         let menu = MadeMenu { text, picture, flags, script, value, ..MadeMenu::default() };
-        made.insert(number, menu);
+        if !m.has_room_in_menus(menu.bytes()) {
+            return false;
+        }
+        m.state.campaign.shown.made.insert(number, menu);
         m.put(v, 0, number);
         true
     }),
     ("menu_add_item", |m, v| {
         let (text, value) = (line(m, v, 1), m.get(v, 4));
         let (condition, consequence) = (or(m, v, 2, -1), or(m, v, 3, -1));
+        // A menu of the module that nothing was added to yet takes room for itself.
+        let is_new = !m.state.campaign.shown.made.contains_key(&m.get(v, 0));
+        let bytes =
+            size_of::<MadeOption>() + text.len() + if is_new { size_of::<MadeMenu>() } else { 0 };
         let Some(menu) = made(m, v, 0) else { return true };
         if menu.options.len() >= MOST_OPTIONS {
             return m.stop_for(say!(
@@ -285,18 +331,25 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
                 "一个菜单有超过 {MOST_OPTIONS} 个选项"
             ));
         }
-        menu.options.push(MadeOption { text, condition, consequence, value });
+        if !m.has_room_in_menus(bytes) {
+            return false;
+        }
+        if let Some(menu) = made(m, v, 0) {
+            menu.options.push(MadeOption { text, condition, consequence, value });
+        }
         true
     }),
     ("menu_clear_items", |m, v| {
         if let Some(menu) = made(m, v, 0) {
             (menu.cleared, menu.options) = (true, vec![]);
         }
+        m.state.campaign.shown.count_made();
         true
     }),
     ("menu_clear_generated", |m, _| {
         let own = m.tables.menus.len() as i64;
         m.state.campaign.shown.made.retain(|number, _| *number < own);
+        m.state.campaign.shown.count_made();
         true
     }),
 ];

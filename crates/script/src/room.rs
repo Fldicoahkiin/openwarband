@@ -36,19 +36,41 @@ impl Machine {
     }
 }
 
-/// A text that is put together from parts. What goes beyond the length of a text is left out.
-#[derive(Default)]
-pub(crate) struct Growing(String);
+/// A text that is put together from parts. What goes beyond its limit is left out.
+pub(crate) struct Growing {
+    text: String,
+    most: usize,
+}
+
+impl Default for Growing {
+    fn default() -> Self {
+        Self::up_to(MOST_TEXT)
+    }
+}
 
 impl Growing {
+    /// A text with so many bytes at most.
+    pub(crate) fn up_to(most: usize) -> Self {
+        Self { text: String::new(), most }
+    }
+
+    pub(crate) fn add(&mut self, part: &str) {
+        self.text.push_str(within(part, self.most - self.text.len()));
+    }
+
     /// Adds a part. False once there is no more room, so that nobody goes on for nothing.
     pub(crate) fn push(&mut self, part: &str) -> bool {
-        let room = MOST_TEXT - self.0.len();
-        self.0.push_str(within(part, room));
-        part.len() < room
+        self.add(part);
+        self.text.len() < self.most
     }
 
     pub(crate) fn text(&self) -> &str {
-        &self.0
+        &self.text
+    }
+
+    /// The text, without any memory that it does not use.
+    pub(crate) fn finish(mut self) -> String {
+        self.text.shrink_to_fit();
+        self.text
     }
 }

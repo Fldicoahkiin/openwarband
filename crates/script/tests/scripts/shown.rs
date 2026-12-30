@@ -385,3 +385,63 @@ fn a_party_has_room_for_so_many() {
     // One is there already.
     assert_eq!(global(&machine, "$a"), 1011);
 }
+
+/// A menu that begins a talk whenever it opens, and a talk that is over at once.
+#[test]
+fn menus_and_talks_that_open_each_other_come_to_an_end() {
+    let module = Module::default().script("asks", "start_map_conversation trp_1");
+    let module = menus(module, &[("a", "a", "asks", &[])]);
+    let module = lines(module, &[(ANYONE | 0x4_0000, TRIGGERED, "", "", CLOSE, "")]);
+    let (mut machine, _) = open("circle", module);
+    machine.begin();
+    let mistakes: Vec<_> = machine.mistakes().map(|mistake| mistake.why.en.as_str()).collect();
+    assert_eq!(mistakes, ["menus and talks lead to each other without an end"]);
+}
+
+#[test]
+fn answers_and_choices_take_only_so_much_memory() {
+    let module = Module::default()
+        .script("ask", "start_map_conversation trp_1")
+        .script("long", "str_store_string s1 \"0123456789abcdef\"\ntry_for_range :i 0 16\nstr_store_string s1 \"{s1}{s1}\"\ntry_end")
+        .script("make", "try_for_range :i 0 600\nmenu_add_item 0 \"{!}{s1}\"\ntry_end\njump_to_menu 0");
+    let module = menus(module, &[("a", "a", "", &[])]);
+    let module = lines(
+        module,
+        &[
+            (ANYONE, TRIGGERED, "long", "{s1}", 20, ""),
+            (PLAYER | 0x5000, 20, "", "{s1}{s1}", CLOSE, ""),
+        ],
+    );
+    let (mut machine, _) = open("many", module);
+    call(&mut machine, "ask");
+    // Each has one page, and all of them have 4 MB.
+    let answers = &talk(&machine).answers;
+    assert_eq!((answers.len(), answers[0].text.len()), (256, 1 << 14));
+    assert!(answers.iter().all(|answer| answer.text.capacity() == 1 << 14));
+    machine.answer(0);
+    call(&mut machine, "make");
+    let choices = &machine.state.campaign.shown.menu.as_ref().unwrap().choices;
+    assert_eq!(choices.len(), 257);
+    assert_eq!(machine.mistakes().count(), 1);
+}
+
+#[test]
+fn menus_of_scripts_have_a_limit_together_and_give_room_back() {
+    let long = "str_store_string s1 \"0123456789abcdef\"\ntry_for_range :i 0 10\nstr_store_string s1 \"{s1}{s1}\"\ntry_end\n";
+    let add = "try_for_range :i 0 500\nmenu_add_item 0 s1\ntry_end\n";
+    let module = Module::default()
+        .script("fits", &format!("{long}try_for_range :j 0 10\n{add}menu_clear_items 0\nmenu_create_new :new s1\nmenu_clear_generated\ntry_end\n{add}"))
+        .script("new", "menu_create_new $new s1\ntry_for_range :i 0 1000\nmenu_add_item $new s1\ntry_end");
+    let module = menus(module, &[("a", "a", "", &[])]);
+    let (mut machine, _) = open("limit", module);
+    call(&mut machine, "fits");
+    // What is loaded is counted as well.
+    let file = machine.save();
+    machine.load(&file).unwrap();
+    let new = machine.program().named("new").unwrap();
+    assert!(!machine.run(new, &[]));
+    assert_eq!(
+        machine.stopped().unwrap().why.en,
+        "the menus that scripts have made take more than 16 MB"
+    );
+}

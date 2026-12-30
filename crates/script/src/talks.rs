@@ -5,7 +5,7 @@ use crate::{
     machine::{Does, Given, Machine},
     menus::part,
     program::{Part, Program},
-    shown::or,
+    shown::{MOST_CHOICES, or, too_many},
 };
 use openwarband_module::Table;
 use openwarband_words::say;
@@ -217,7 +217,7 @@ impl Machine {
             return;
         }
         let tables = self.tables.clone();
-        let mut answers = vec![];
+        let (mut answers, mut bytes) = (vec![], 0);
         for (number, line) in tables.lines.iter().enumerate() {
             if !line.is_of_player() || !self.fits(line, talk) {
                 continue;
@@ -237,21 +237,32 @@ impl Machine {
                     continue;
                 }
                 self.repeated = about;
-                if self.holds(line.condition) && answers.len() < MOST_ANSWERS {
-                    let text = self.fill(&line.text);
-                    answers.push(Answer { line: number, text, about });
+                if !self.holds(line.condition) {
+                    continue;
                 }
+                let text = self.fill(&line.text);
+                bytes += text.len();
+                if answers.len() >= MOST_ANSWERS || bytes > MOST_CHOICES {
+                    self.complain(too_many());
+                    return self.put_answers(answers);
+                }
+                answers.push(Answer { line: number, text, about });
             }
         }
+        self.put_answers(answers);
+    }
+
+    fn put_answers(&mut self, answers: Vec<Answer>) {
         if let Some(talk) = &mut self.state.campaign.shown.talk {
             talk.answers = answers;
         }
     }
 
+    /// Ends the talk. Whatever lay below looks again at what has become of things, but only once the caller
+    /// settles that: a menu that opens here could begin the next talk within this one, and so on without end.
     fn end_talk(&mut self) {
         self.state.campaign.shown.talk = None;
-        // Whatever lay below looks again at what has become of things.
-        self.back();
+        self.open_anew();
     }
 
     /// Goes on with a talk in which the player has nothing to say. False if there is none.

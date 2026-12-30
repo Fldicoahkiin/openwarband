@@ -100,6 +100,7 @@ impl State {
         self.floats.resize(REGISTERS, 0.0);
         self.returned.truncate(16);
         self.objects.repair();
+        self.campaign.shown.count_made();
         self.multiplier = if self.multiplier == 0 { 100 } else { self.multiplier };
         // Without a number to begin with there would be no others.
         self.random = self.random.max(1);
