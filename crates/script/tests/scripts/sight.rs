@@ -125,10 +125,9 @@ fn points_of_the_world_are_on_the_screen_where_the_player_sees_them() {
 }
 
 #[test]
-fn an_aperture_is_the_width_of_a_picture_of_four_to_three() {
+fn an_aperture_is_the_height_of_a_picture_in_degrees() {
     let eye = Eye::default();
-    assert!((eye.height().to_degrees() - 59.84).abs() < 0.01);
-    assert!((Eye::aperture_of(eye.height()) - 75.0).abs() < 1e-3);
+    assert!((eye.height().to_degrees() - 75.0).abs() < 1e-3);
 }
 
 const FIRE: &str = "set_position_delta 0 60 -10

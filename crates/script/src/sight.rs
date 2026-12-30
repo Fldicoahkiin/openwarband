@@ -20,7 +20,11 @@ pub(crate) const ON_INIT_PROP: i64 = -40;
 /// `gk_cam_toggle` in `header_triggers.py`.
 const CHANGE_VIEW: i64 = 21;
 
-/// Degrees that the camera of the original sees from the left to the right edge of a picture that is 4 wide and 3 high.
+/// Degrees that the camera of the original sees from the lower to the upper edge of the picture.
+///
+/// That an aperture is measured from bottom to top was found with pictures of WSE2 1.1.5.9, 2160 by 1369, that were
+/// taken after `mission_cam_set_aperture` with 60: ours lie over them with 60 degrees from bottom to top, and neither
+/// with the 46.8 that 60 from left to right would be on a picture of 4 to 3, nor with the 40.2 on one of this shape.
 const APERTURE: f32 = 75.0;
 /// Particles and lamps that scripts have hung onto things, at most.
 const MOST_HUNG: usize = 4096;
@@ -38,7 +42,7 @@ const SCREEN: [f32; 2] = [1.0, 0.75];
 pub struct Eye {
     /// Its axes point to the right, to the front and up.
     pub at: Position,
-    /// Degrees from the left to the right edge of a picture that is 4 wide and 3 high. A wider one shows more.
+    /// Degrees from the lower to the upper edge of the picture. A wider one shows more to the sides.
     pub aperture: f32,
 }
 
@@ -51,13 +55,7 @@ impl Default for Eye {
 impl Eye {
     /// Radians from the lower to the upper edge of the picture.
     pub fn height(&self) -> f32 {
-        let half = (self.aperture.clamp(0.1, 179.0) / 2.0).to_radians().tan();
-        2.0 * (half * SCREEN[1]).atan()
-    }
-
-    /// The aperture of a picture that shows so many radians from its lower to its upper edge.
-    pub fn aperture_of(height: f32) -> f32 {
-        2.0 * ((height / 2.0).tan() / SCREEN[1]).atan().to_degrees()
+        self.aperture.clamp(0.1, 179.0).to_radians()
     }
 
     fn axes(&self) -> [Vec3; 3] {

@@ -18,7 +18,7 @@ impl View {
         let right = Vec3::new(cos, sin, 0.0);
         let axes = [right, front, right.cross(front)].map(|axis| axis.to_array());
         let at = Position { place: self.place.as_vec3().to_array(), axes };
-        Eye { at, aperture: Eye::aperture_of(self.fov as f32) }
+        Eye { at, aperture: self.fov.to_degrees() as f32 }
     }
 
     /// Where a script looks from. It cannot tilt the picture to a side.
