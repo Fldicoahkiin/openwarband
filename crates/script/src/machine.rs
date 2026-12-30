@@ -238,6 +238,10 @@ pub struct Machine {
     /// Where scripts keep files, such as dictionaries. Without a folder they cannot.
     pub storage: Option<PathBuf>,
     pub keys: Keys,
+    /// The player lets time pass on the map without going anywhere, and how many times faster it passes than usual.
+    /// Whoever hears the keys says so before each step.
+    pub waits: bool,
+    pub hurry: f64,
     /// What scripts show over the picture.
     pub screens: Screens,
     /// The files that menus and talks are made from.
@@ -377,6 +381,8 @@ impl Machine {
             rules: Rules::default(),
             storage: None,
             keys: Keys::default(),
+            waits: false,
+            hurry: 1.0,
             screens: Screens::default(),
             pages: Pages::default(),
             takes: BTreeSet::new(),

@@ -13,6 +13,9 @@ const MOST_LINES: i64 = 64;
 const ITEM_TEXTS: i64 = 8;
 const MOST_OPTIONS: i64 = 64;
 
+/// The player meets this party when he wants to camp, and a script turns that into a menu.
+pub const CAMP: i64 = 2;
+
 /// The party of the player gets its name from his, so it has a limit as well.
 const LONGEST_NAME: usize = 256;
 
@@ -55,7 +58,7 @@ impl Machine {
 
     /// The present day as the module writes it. Scripts that write into the log do not expect their registers to
     /// change, so they get them back.
-    pub(crate) fn date_text(&mut self) -> String {
+    pub fn date_text(&mut self) -> String {
         if self.program().named("game_get_date_text").is_none() {
             return String::new();
         }
@@ -123,6 +126,15 @@ impl Machine {
     /// The player has asked for the menu of cheats.
     pub fn show_cheats(&mut self) {
         self.tell_module("game_enable_cheat_menu", &[]);
+        self.settle();
+    }
+
+    /// The player wants to camp. The module can do that by itself, and says so with a result that is not 0.
+    pub fn camp(&mut self) {
+        let (_, result) = self.result_of("wse_camp_button_clicked", &[0]);
+        if result.unwrap_or(0) == 0 {
+            self.state.campaign.shown.encounter(CAMP, false);
+        }
         self.settle();
     }
 

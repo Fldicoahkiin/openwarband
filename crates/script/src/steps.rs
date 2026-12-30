@@ -60,12 +60,13 @@ impl Machine {
         let speed = match (campaign.rest, campaign.aim) {
             (Some(rest), _) => rest.speed.clamp(1, FASTEST_REST),
             (None, Some(_)) => 1,
-            (None, None) => 0,
+            (None, None) => i64::from(self.waits),
         };
         if speed > 0 && self.mission.is_none() {
             let hours = milliseconds / 1000.0 * f64::from(self.rules.map.hours_by_second);
             let left = campaign.rest.map_or(f64::MAX, |rest| rest.until - campaign.hours);
-            self.travel((hours * speed as f64).min(left).clamp(0.0, MOST_HOURS));
+            let hours = hours * speed as f64 * self.hurry;
+            self.travel(hours.min(left).clamp(0.0, MOST_HOURS));
         }
         // The windows of the engine have numbers below zero, and no triggers.
         let open: Vec<_> = (self.screens.screens().iter())

@@ -200,6 +200,21 @@ fn a_server_asks_what_can_be_played_and_set() {
 }
 
 #[test]
+fn a_camp_is_a_meeting_with_its_party_unless_the_module_makes_it() {
+    let meets =
+        |module: Module| module.script("game_event_party_encounter", "store_script_param $met 1");
+    let (mut machine, global) =
+        open("camp", meets(Module::default().script("start", "assign $met -1")));
+    machine.camp();
+    assert_eq!(global(&machine, "$met"), 2);
+    let own = "store_script_param $camps 1\nassign $met -1\nset_trigger_result 1";
+    let (mut machine, global) =
+        open("own-camp", meets(Module::default().script("wse_camp_button_clicked", own)));
+    machine.camp();
+    assert_eq!((global(&machine, "$camps"), global(&machine, "$met")), (0, -1));
+}
+
+#[test]
 fn the_answer_to_a_request_goes_into_registers() {
     let module = Module::default()
         .script(

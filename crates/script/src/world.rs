@@ -237,7 +237,8 @@ fn count(m: &mut Machine, v: Given, which: usize) -> bool {
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("map_free", |m, _| {
-        !m.waits_for_player() && m.mission.is_none() && m.screens.screens().is_empty()
+        // The bar of the map itself is a screen as well.
+        !m.waits_for_player() && m.mission.is_none() && !m.screens.has_presentations()
     }),
     ("get_global_cloud_amount", |m, v| store(m, v, m.state.campaign.clouds)),
     ("set_global_cloud_amount", |m, v| {

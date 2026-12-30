@@ -258,6 +258,28 @@ fn rest_makes_time_go_by_faster_and_ends_by_itself() {
 }
 
 #[test]
+fn a_hurry_makes_time_go_by_faster_but_never_more_than_a_step_may_have() {
+    let module = || plain(Module::default()).script("rests", "rest_for_hours 1000000 100 0");
+    let (mut machine, _) = ready("hurries", module());
+    machine.rules.map.hours_by_second = 0.25;
+    machine.hurry = 4.0;
+    // Nobody waits, so time stands still.
+    machine.step(1000.0);
+    assert_eq!(machine.state.campaign.hours, 0.0);
+    machine.waits = true;
+    machine.step(1000.0);
+    assert_eq!(machine.state.campaign.hours, 1.0);
+    // With the fastest of everything, a step still has a day at most.
+    machine.rules.map.hours_by_second = 100.0;
+    machine.hurry = 100.0;
+    machine.step(1000.0);
+    assert_eq!(machine.state.campaign.hours, 25.0);
+    call(&mut machine, "rests");
+    machine.step(1000.0);
+    assert_eq!(machine.state.campaign.hours, 49.0);
+}
+
+#[test]
 fn a_party_on_the_map_has_a_menu_of_its_own() {
     let module = plain(Module::default())
         .script("game_context_menu_get_buttons", "store_script_param :party 1\ntry_begin\nneq :party 0\ncontext_menu_add_item \"Move here\" 7\ntry_end")
