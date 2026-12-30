@@ -33,6 +33,7 @@
 //! | 31 | An active quest |
 //! | 50 | What the engine has decided: a place on the map, x, y |
 //! | 51 to 56 | The same as 10 to 14 and 24, for what the engine has decided |
+//! | 57 | A hero in such a party: which, level, experience |
 //!
 //! Values that are 0, and places in the baggage that are empty, are left out.
 
@@ -49,6 +50,7 @@ const PARAMETER: u32 = 23;
 const EQ: u32 = 31;
 const GT: u32 = 32;
 const ACTIVE_QUEST: u32 = 200;
+const EXPERIENCE: u32 = 1515;
 const GET_X: u32 = 726;
 const GET_Y: u32 = 727;
 const IS_HERO: u32 = 1507;
@@ -180,8 +182,9 @@ impl Copy {
         self.script("measured_random", write)
     }
 
-    /// A party with its members, as records from this number on.
-    fn party(&mut self, name: &str, first: i64) -> i64 {
+    /// A party with its members, as records from this number on. What the engine has decided about a party
+    /// also changes the heroes in it.
+    fn party(&mut self, name: &str, first: i64, heroes: Option<i64>) -> i64 {
         let [party, a, b, stacks, stack, troop, size] = [0, 1, 2, 3, 4, 5, 6].map(local);
         let dump = self.dump;
         let mut write = Write::default();
@@ -193,6 +196,11 @@ impl Copy {
         write.op(STACKS, &[stacks, party]).op(FOR, &[stack, 0, stacks]);
         write.op(STACK_TROOP, &[troop, party, stack]).op(STACK_SIZE, &[size, party, stack]);
         write.record(dump, &[first + 2, party, stack, troop, size]);
+        if let Some(record) = heroes {
+            write.op(TRY, &[]).op(IS_HERO, &[troop]);
+            write.op(LEVEL, &[a, troop]).op(EXPERIENCE, &[b, troop]);
+            write.record(dump, &[record, troop, a, b]).op(END, &[]);
+        }
         write.op(STACK_WOUNDED, &[size, party, stack]);
         write.unless_nothing(dump, &[first + 4, party, stack, size]).op(END, &[]);
         write.op(PRISONER_STACKS, &[stacks, party]).op(FOR, &[stack, 0, stacks]);
@@ -314,7 +322,8 @@ fn main() -> Result<(), String> {
         ],
     };
     let random = copy.random();
-    let (party, decided) = (copy.party("measured_party", 10), copy.party("measured_decided", 51));
+    let (party, decided) =
+        (copy.party("measured_party", 10, None), copy.party("measured_decided", 51, Some(57)));
     let (baggage, bought) =
         (copy.baggage("measured_baggage", 24), copy.baggage("measured_bought", 56));
     let place = copy.place();
