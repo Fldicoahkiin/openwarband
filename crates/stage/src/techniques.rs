@@ -28,6 +28,8 @@ const HAIR: &str = include_str!("techniques/hair.wgsl");
 const PLANTS: &str = include_str!("techniques/plants.wgsl");
 const MIRROR: &str = include_str!("techniques/mirror.wgsl");
 const WATER: &str = include_str!("techniques/water.wgsl");
+const MAP: &str = include_str!("techniques/map.wgsl");
+const MAP_WATER: &str = include_str!("techniques/map_water.wgsl");
 
 const YES: &str = "true";
 const NO: &str = "false";
@@ -265,6 +267,12 @@ static RULES: &[Rule] = &[
         text: WATER,
         constants: &[("LEVEL", NO), ("MUD", NO)],
     },
+    Rule { names: &["diffuse_map"], text: MAP, constants: &[("BUMPS", NO), ("SNOWS", NO)] },
+    Rule { names: &["diffuse_map_bump"], text: MAP, constants: &[("BUMPS", YES), ("SNOWS", NO)] },
+    Rule { names: &["map_mountain"], text: MAP, constants: &[("BUMPS", NO), ("SNOWS", YES)] },
+    Rule { names: &["map_mountain_bump"], text: MAP, constants: &[("BUMPS", YES), ("SNOWS", YES)] },
+    Rule { names: &["map_water"], text: MAP_WATER, constants: &[("WAVES", NO)] },
+    Rule { names: &["map_water_high"], text: MAP_WATER, constants: &[("WAVES", YES)] },
 ];
 
 /// The rule of a technique, by its name in the shader file. `None` for one that nobody has written yet.

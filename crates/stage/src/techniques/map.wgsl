@@ -1,0 +1,36 @@
+// `diffuse_map`, `diffuse_map_bump`, `map_mountain`, `map_mountain_bump`: the ground of the map of a campaign, and
+// icons on it. They are darker for who looks down on them.
+//
+// `SNOWS` ground turns white where it is high, first where alpha of its texture is large.
+
+// The normal map lies so many times as dense as the texture.
+const FINER: f32 = 1.4;
+
+fn technique(v: Varying) -> Lit {
+    let texel = picture(v.uv);
+    var color = decoded(texel.rgb);
+    var alpha = texel.a * material.color.a * v.color.a;
+    if SNOWS {
+        let height = 0.7 * (v.world.z - 1.5);
+        color = saturate(color + saturate(height * texel.a - 1.5));
+        alpha = v.color.a;
+    }
+    let normal = normalize(v.normal);
+    let sun = sun();
+    let tint = material.color.rgb * v.color.rgb;
+    var facing = saturate(dot(normal, sun.at));
+    var direct = sun.color * open_to_sun(v);
+    if BUMPS {
+        let texel = textureSample(normal_map, surface_sampler, v.uv * FINER).rgb;
+        facing = saturate(dot(surface_normal(v, texel), sun.at));
+    } else if !SNOWS {
+        direct *= v.color.rgb;
+    }
+    if !SNOWS {
+        direct *= material.color.rgb;
+    }
+    let aside = 1.0 - saturate(dot(eye_from(v), normal));
+    let seen = color * max(0.6, select(aside * aside, aside, SNOWS) + 0.1);
+    let around = (ambient_flat() + from_sky(normal)) * tint;
+    return Lit(direct * facing * seen, around * seen, alpha);
+}

@@ -36,7 +36,7 @@ const BEFORE: f32 = 6.0;
 const SOFT: f32 = 1250.0 / 4096.0;
 /// Particles take the current colour of a script, which `set_current_color` counts in hundredths. No script sets it
 /// before it makes a fire, and it begins at 255.
-const FIRST_COLOR: f32 = 2.55;
+pub(crate) const FIRST_COLOR: f32 = 2.55;
 
 /// Something in a scene that gives off particles.
 #[derive(Clone, Debug)]

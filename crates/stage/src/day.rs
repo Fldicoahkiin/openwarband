@@ -17,7 +17,7 @@ const THICK: f32 = 180.0;
 /// Share of the colour of the fog that ambient light gets when it is that thick.
 const GLOW: f32 = 0.2;
 /// The colour of the ground where the table names none, by `module_ground_specs.py`.
-const USUAL_GROUND: [f32; 3] = [0.61, 0.72, 0.15];
+pub(crate) const USUAL_GROUND: [f32; 3] = [0.61, 0.72, 0.15];
 /// Share of the sun that comes back from the ground, by `get_startup_ground_ambient_light`.
 const BACK: f32 = 0.33;
 /// Ambient light in rooms, from above and from below.
@@ -121,11 +121,11 @@ impl Daylight {
 
 /// Haze and fog between the sky and the ground. The rules are those by which `get_startup_sun_light` and its
 /// like answer in the original.
-struct Air {
+pub(crate) struct Air {
     /// From 0 for none to 1 for fog that lets no sun through.
     thickness: f32,
     /// As numbers of a picture.
-    color: [f32; 3],
+    pub(crate) color: [f32; 3],
 }
 
 impl Air {
@@ -134,7 +134,7 @@ impl Air {
         Self::new(place.haze, place.fog_distance, place.fog_color.unwrap_or(fog))
     }
 
-    fn new(haze: u32, distance: Option<f32>, color: [f32; 3]) -> Self {
+    pub(crate) fn new(haze: u32, distance: Option<f32>, color: [f32; 3]) -> Self {
         let thickness = match distance {
             Some(metres) => (THICK / metres.max(1.0)).min(1.0),
             None if haze >= 100 => 1.0,
@@ -144,7 +144,12 @@ impl Air {
     }
 
     /// Light of the sun, from the sky, and from the ground, for the colours that the tables have for them.
-    fn light(&self, sun: [f32; 3], ambient: [f32; 3], ground: [f32; 3]) -> [[f32; 3]; 3] {
+    pub(crate) fn light(
+        &self,
+        sun: [f32; 3],
+        ambient: [f32; 3],
+        ground: [f32; 3],
+    ) -> [[f32; 3]; 3] {
         let sun = sun.map(|light| light * (1.0 - self.thickness).powf(1.5));
         let ambient = [0, 1, 2].map(|n| ambient[n] + self.color[n] * GLOW * self.thickness);
         [sun, ambient, [0, 1, 2].map(|n| ground[n] * (ambient[n] + BACK * sun[n]))]
@@ -154,7 +159,7 @@ impl Air {
     ///
     /// The shaders of the original take a density too. How it comes from the distance is not published. Here
     /// half of the light is left at that distance.
-    fn density(&self) -> f32 {
+    pub(crate) fn density(&self) -> f32 {
         std::f32::consts::LN_2 * self.thickness / THICK
     }
 }

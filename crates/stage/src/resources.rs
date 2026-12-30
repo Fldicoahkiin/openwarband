@@ -23,7 +23,7 @@ use std::{
 };
 
 /// Flag of materials whose surfaces are as bright on every side. Leaves and grass have it.
-const EVEN_LIGHT: u32 = 0x40;
+pub(crate) const EVEN_LIGHT: u32 = 0x40;
 /// The technique of large pieces such as walls. Of all lamps, only the one that shines brightest on the place
 /// of a piece reaches it.
 const ONE_LAMP: &str = "bumpmap";
@@ -259,7 +259,12 @@ impl<'a> Catalog<'a> {
         Ok(self.add_material(name, Material { base_color, ..material }))
     }
 
-    fn made_of(&mut self, source: &openwarband_assets::Material, worn: bool) -> Result<Material> {
+    /// What a material of the files says, `worn` if people wear it.
+    pub fn made_of(
+        &mut self,
+        source: &openwarband_assets::Material,
+        worn: bool,
+    ) -> Result<Material> {
         // Alpha test references of the three margins that a material can ask for.
         let cutoff = [None, Some(8.0), Some(136.0), Some(251.0)][(source.flags >> 12 & 3) as usize];
         let technique = self.library.technique(&source.shader).unwrap_or_default();
@@ -306,6 +311,15 @@ impl<'a> Catalog<'a> {
         material: MaterialId,
     ) -> Result<Vec<MaterialId>> {
         let normal = self.library.material(near, name).ok().and_then(|found| found.normal.as_ref());
+        self.moved_by(normal, material)
+    }
+
+    /// The same for the normal map of this name.
+    pub fn moved_by(
+        &mut self,
+        normal: Option<&String>,
+        material: MaterialId,
+    ) -> Result<Vec<MaterialId>> {
         let frames = normal.map_or(vec![], |name| self.library.texture_frames(name));
         let mut all = vec![material];
         for frame in frames.iter().skip(1) {
