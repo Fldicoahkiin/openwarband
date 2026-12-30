@@ -378,6 +378,6 @@ let material = Material { technique: Some(technique), ..Material::default() };
 - [ ] 半透明的表面留下运动，移动时也清楚。
 - [ ] 半透明的绘制项和阴影图也不画被挡住的部分。
 - [ ] 没有切线的网格自动得到切线，显示法线贴图。
-- [ ] 人物有头发和胡子，各有各的脸。
+- [ ] 胡子跟着脸形变。脸和头发已经会变。
 - [ ] C 接口里也有 `normal_scale`、`margin`、`occlusion`、`emission`、`finish`、`surface` 和 `technique`，以及 `Frame` 的 `only_light`、`values`、`encoded` 和 `develop`。
 - [ ] 在 Linux 和 macOS 的真机上，以及各家的显卡上运行。到目前为止，画面都来自 Windows 上的一块显卡，64 位和 32 位的程序都有。

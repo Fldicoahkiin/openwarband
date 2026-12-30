@@ -378,6 +378,6 @@ A new test needs a minimum share of covered pixels, so that two empty pictures d
 - [ ] Transparent surfaces leave their motion, and stay sharp when they move.
 - [ ] Transparent draws and shadow maps leave out what is hidden behind something else.
 - [ ] Meshes without tangents get them, and show their normal map.
-- [ ] People have hair and beards, and faces of their own.
+- [ ] Beards follow the shape of a face. Faces and hair do already.
 - [ ] The C interface has `normal_scale`, `margin`, `occlusion`, `emission`, `finish`, `surface` and `technique` too, and `only_light`, `values`, `encoded` and `develop` of a `Frame`.
 - [ ] Run on real machines with Linux and macOS, and with graphics cards of all makers. So far the pictures come from one card on Windows, in programs of 64 and of 32 bits.
