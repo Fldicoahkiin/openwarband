@@ -41,6 +41,8 @@ pub struct Visuals {
     loaded: Option<Loaded>,
     effects: Vec<EffectValues>,
     lamps: Option<LampShadows>,
+    /// How bright fires without a lamp are, and lamps without a fire.
+    shine: Option<[f32; 2]>,
     /// The lights of the scene, and fires.
     lights: Vec<Light>,
     /// Some fire has got light that the scene has none for.
@@ -183,21 +185,18 @@ impl Visuals {
         let effects = self.loaded.iter().flat_map(|loaded| &loaded.pack.effects);
         self.effects = effects.map(effect).collect();
         self.lamps = lamp_shadows(parameters);
+        let shine = ["lamps.fires", "lamps.hidden"];
+        self.shine = Some(shine.map(|name| parameters.value_at(name, weights) as f32));
     }
 
     /// Works out how bright the lamps of a scene and its fires are, and which of them cast shadows.
-    pub fn light(
-        &mut self,
-        parameters: &Parameters,
-        weights: &Weights,
-        lights: &[Light],
-        fires: &[Fire],
-    ) {
-        let [bright, hidden] =
-            ["lamps.fires", "lamps.hidden"].map(|name| parameters.value_at(name, weights) as f32);
+    /// So many of the lights belong to the scene, and people carry the others.
+    pub fn light(&mut self, lights: &[Light], own: usize, fires: &[Fire]) {
+        let [bright, hidden] = self.shine.unwrap_or([0.0, 1.0]);
         self.lights = lights.to_vec();
         let lamps = || lights.iter().filter(|light| light.kind == LightKind::Point);
-        for light in self.lights.iter_mut().filter(|light| light.kind == LightKind::Point) {
+        let theirs = self.lights.iter_mut().take(own);
+        for light in theirs.filter(|light| light.kind == LightKind::Point) {
             light.casts_shadow = burns(fires, light.place.into());
             if !light.casts_shadow {
                 light.color = light.color.map(|color| color * hidden);

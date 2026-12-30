@@ -71,7 +71,7 @@ pub struct Army {
     pub spacing: f32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Place {
     /// Name in scenes.txt.
@@ -86,6 +86,12 @@ pub struct Place {
     pub fog_distance: Option<f32>,
     /// Colour of the fog as red, green and blue of a picture. Without it, that of the sky.
     pub fog_color: Option<[f32; 3]>,
+    /// Row of `skyboxes.txt`, as `set_skybox` has it. It takes the place of the hour and the clouds.
+    pub sky: Option<usize>,
+    /// Light of the sun, from the sky and from the ground, as `set_startup_sun_light` and its like have them.
+    pub sun_light: Option<[f32; 3]>,
+    pub ambient_light: Option<[f32; 3]>,
+    pub ground_light: Option<[f32; 3]>,
     /// How much grass grows, compared with the game. 0 for none.
     pub grass: f32,
     /// How bright the lights of props are, compared with the game. 0 puts them out.
@@ -285,6 +291,10 @@ impl Default for Place {
             haze: 0,
             fog_distance: None,
             fog_color: None,
+            sky: None,
+            sun_light: None,
+            ambient_light: None,
+            ground_light: None,
             grass: 1.0,
             lamps: 1.0,
         }

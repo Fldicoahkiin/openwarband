@@ -185,7 +185,9 @@ The factors of `postfx.txt` for ambient light, sun and highlights come on top.
 
 `clouds` and `haze` go from 0 to 100, as `set_global_cloud_amount` and `set_global_haze_amount` have them. `fog_distance` is that of `set_fog_distance`, and half of the light is left at that distance. Fog, glass, smoke and flames are mixed as numbers of the picture and not as light, as in the original.
 
-- [ ] Rain, snow, and the third degree of clouds.
+`sky` is a row of `skyboxes.txt`, as `set_skybox` has it, and takes the place of the sky of the hour. `sun_light`, `ambient_light` and `ground_light` are the lights of `set_startup_sun_light` and its like, each as three numbers.
+
+- [ ] The third degree of clouds.
 
 <a id="materials"></a>
 ## Materials
@@ -272,8 +274,8 @@ Native itself declares 19 scenes without a file, and scenes ask for 19 items and
 <a id="limits-today"></a>
 ## What is still being built
 
-- [ ] Particles that burst now and then, and those that are whole things, such as the pieces of a gourd.
+- [ ] Particles that are whole things, such as the pieces of a gourd.
 - [ ] Props move, and their scripts do more than add lights and flames.
-- [ ] Lamps cast shadows, and do not shine through walls.
+- [ ] Lamps do not shine through walls without [shadows of lamps](visuals.md#lamps), which are off at first.
 - [ ] Grass bends in the wind.
 - [ ] Soldiers stand under arches and in yards.

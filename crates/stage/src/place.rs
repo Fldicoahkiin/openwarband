@@ -116,7 +116,7 @@ const WAVES: f32 = 20.0;
 const REACH: f32 = 10.0;
 
 /// A lamp of a prop. A white surface that faces a light of 1 from a metre away shows 1.
-fn lamp(place: &Affine3A, light: &PropLight, bright: f32) -> Light {
+pub fn lamp(place: &Affine3A, light: &PropLight, bright: f32) -> Light {
     // The offset is in metres, whatever the scale of the prop.
     let axes = [place.matrix3.x_axis, place.matrix3.y_axis, place.matrix3.z_axis];
     let [x, y, z] = axes.map(|axis| Vec3::from(axis).normalize_or_zero());

@@ -185,7 +185,9 @@ library.recipe.add(Some("river"), "crater", Arc::new(|ground, dice| {
 
 `clouds` 和 `haze` 从 0 到 100，和 `set_global_cloud_amount`、`set_global_haze_amount` 相同。`fog_distance` 是 `set_fog_distance` 的距离，在那个距离上光剩一半。雾、玻璃、烟和火焰和原版一样，按画面上的数值混合，不按光混合。
 
-- [ ] 雨、雪，和云的第三级。
+`sky` 是 `skyboxes.txt` 里的第几行，和 `set_skybox` 相同，写了就不按时刻选天空。`sun_light`、`ambient_light` 和 `ground_light` 是 `set_startup_sun_light` 那几个操作的光，各写三个数。
+
+- [ ] 云的第三级。
 
 <a id="materials"></a>
 ## 材质
@@ -272,8 +274,8 @@ renderer.create_technique(TechniqueCode::new("dot3", &[techniques::COMMON, text]
 <a id="limits-today"></a>
 ## 还在做的
 
-- [ ] 不时喷一下的粒子，和本身是一件东西的粒子，例如葫芦的碎片。
+- [ ] 本身是一件东西的粒子，例如葫芦的碎片。
 - [ ] 物件会动，它们的脚本不只加灯和火焰。
-- [ ] 灯投下影子，不穿墙。
+- [ ] 不打开[灯的影子](visuals.md#lamps)时，灯光也不穿墙。灯的影子开始时是关着的。
 - [ ] 草随风摆动。
 - [ ] 士兵站到拱门下和院子里。

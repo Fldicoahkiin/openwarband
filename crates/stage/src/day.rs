@@ -6,7 +6,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use glam::Vec3;
-use openwarband_assets::{Library, ObjectKind};
+use openwarband_assets::{Library, ObjectKind, Scene as Site, Sky};
 use openwarband_terrain::Country;
 use std::f32::consts::PI;
 
@@ -56,17 +56,12 @@ pub fn light(scene: &mut Scene, library: &Library) -> Result<()> {
         scene.develop = effect.map(Develop::of);
         return Ok(());
     }
-    let sky = sky(&library.skies, place.hour, place.clouds)
-        .context("the table has no sky for this hour")?;
+    let day = Daylight::new(library, site);
+    let sky = day.sky(place).context("the table has no sky for this hour")?;
     let effect = library.picture_effect(&sky.effect);
     let factors = effect.map_or([1.0; 3], |effect| effect.light);
-    let fog = [16, 8, 0].map(|shift| (sky.fog_color >> shift & 0xff) as f32 / 255.0);
-    let air = Air::new(place.haze, place.fog_distance, place.fog_color.unwrap_or(fog));
-    let kind = site
-        .code()
-        .and_then(|code| library.grounds.get(usize::from(Country::of(code).usual()))?.color);
-    let kind = kind.unwrap_or(USUAL_GROUND);
-    let [sun, ambient, ground] = air.light(sky.sun, sky.ambient, kind);
+    let air = Air::over(sky, place);
+    let [sun, ambient, ground] = day.light(place);
     let mut lights = vec![LightSource::Directional {
         towards: towards_sun(sky).into(),
         color: sun.map(|color| color * factors[1] * PI),
@@ -94,6 +89,36 @@ pub fn light(scene: &mut Scene, library: &Library) -> Result<()> {
     Ok(())
 }
 
+/// The light of the sky over a scene, for whatever hour and weather it has.
+#[derive(Clone, Debug)]
+pub struct Daylight {
+    skies: Vec<Sky>,
+    ground: [f32; 3],
+}
+
+impl Daylight {
+    pub fn new(library: &Library, site: &Site) -> Self {
+        let kind = site
+            .code()
+            .and_then(|code| library.grounds.get(usize::from(Country::of(code).usual()))?.color);
+        Self { skies: library.skies.clone(), ground: kind.unwrap_or(USUAL_GROUND) }
+    }
+
+    fn sky(&self, place: &Place) -> Option<&Sky> {
+        let chosen = place.sky.and_then(|row| self.skies.get(row));
+        chosen.or_else(|| sky(&self.skies, place.hour, place.clouds))
+    }
+
+    /// Light of the sun, from the sky and from the ground, as `get_startup_sun_light` and its like answer.
+    pub fn light(&self, place: &Place) -> [[f32; 3]; 3] {
+        let own = self.sky(place).map_or([[0.0; 3]; 3], |sky| {
+            Air::over(sky, place).light(sky.sun, sky.ambient, self.ground)
+        });
+        let chosen = [place.sun_light, place.ambient_light, place.ground_light];
+        std::array::from_fn(|n| chosen[n].unwrap_or(own[n]))
+    }
+}
+
 /// Haze and fog between the sky and the ground. The rules are those by which `get_startup_sun_light` and its
 /// like answer in the original.
 struct Air {
@@ -104,6 +129,11 @@ struct Air {
 }
 
 impl Air {
+    fn over(sky: &Sky, place: &Place) -> Self {
+        let fog = [16, 8, 0].map(|shift| (sky.fog_color >> shift & 0xff) as f32 / 255.0);
+        Self::new(place.haze, place.fog_distance, place.fog_color.unwrap_or(fog))
+    }
+
     fn new(haze: u32, distance: Option<f32>, color: [f32; 3]) -> Self {
         let thickness = match distance {
             Some(metres) => (THICK / metres.max(1.0)).min(1.0),

@@ -1,12 +1,12 @@
 //! Turns a scene into resources and draws for the renderer.
 
 use crate::{
-    army,
-    flames::{Fire, Flames, Sprites},
+    army, day,
+    flames::{Added, Fire, Flames, Sprites},
     looks::Looks,
     place::{self, Placed, Static},
     resources::{self, Catalog, LoadReport, Loaded, Pace, Sphere},
-    scene::{Person, Prop, Scene},
+    scene::{Person, Place, Prop, Scene},
     sky, techniques,
     visuals::{self, Visuals},
 };
@@ -144,6 +144,8 @@ struct Piece {
     levels: Vec<(usize, Vec<(Anchor, Draw)>)>,
     /// The place of its item in [`Person::items`].
     item: Option<usize>,
+    /// It sits on his head, or is his head.
+    head: bool,
 }
 
 /// Where somebody is whom others move, and his bones as seen from there.
@@ -153,6 +155,8 @@ pub struct Stand {
     pub bones: Vec<Affine3A>,
     /// Items that are not to be seen now, by their places in [`Person::items`].
     pub hidden: Vec<usize>,
+    /// His head is not to be seen, with what he wears on it. The picture shows what he sees.
+    pub headless: bool,
 }
 
 /// The place of a person and his pose.
@@ -192,7 +196,7 @@ impl Dressed<'_> {
     /// Whether something that he has is not to be seen now, such as a sword that he does not hold.
     fn hides(&self, piece: &Piece) -> bool {
         let Some(Given { now: Some(now), .. }) = &self.given else { return false };
-        piece.item.is_some_and(|item| now.hidden.contains(&item))
+        now.headless && piece.head || piece.item.is_some_and(|item| now.hidden.contains(&item))
     }
 
     /// Where he is, and how, in the picture and in the one before. Nothing if he is not to be seen.
@@ -392,7 +396,8 @@ impl<'a> Content<'a> {
         Ok(())
     }
 
-    fn person(&mut self, person: &Person) -> Result<()> {
+    /// Dresses somebody who stands as his action says.
+    pub fn person(&mut self, person: &Person) -> Result<()> {
         let figure = Figure::new(self.catalog.library, &mut self.clips, person)?;
         let bones = |dressed: &Dressed| dressed.figure.skeleton.bones.len() as u32;
         let first = self.people.iter().map(bones).sum();
@@ -422,7 +427,7 @@ impl<'a> Content<'a> {
                 }
                 levels.push((*level, drawn));
             }
-            pieces.push(Piece { levels, item: piece.item });
+            pieces.push(Piece { levels, item: piece.item, head: piece.head });
         }
         self.people.push(Dressed { figure, pieces, given: None });
         Ok(())
@@ -474,6 +479,26 @@ impl<'a> Content<'a> {
             }
         }
         moment
+    }
+
+    /// Makes all particles of the module ready, for scripts that may ask for any of them.
+    pub fn bring_particles(&mut self) -> Result<()> {
+        self.flames.learn_all(&mut self.catalog)
+    }
+
+    /// A material like that of this name with another picture on it, red, green, blue and alpha from the upper left
+    /// corner.
+    pub fn painted(&mut self, name: &str, size: [u32; 2], pixels: Vec<u8>) -> Result<MaterialId> {
+        self.catalog.painted(name, size, pixels)
+    }
+
+    /// Gives an item of whoever came last this material. `item` is its place in the list of those that he has.
+    pub fn wear(&mut self, item: usize, material: MaterialId) {
+        let pieces = self.people.last_mut().into_iter().flat_map(|person| &mut person.pieces);
+        for piece in pieces.filter(|piece| piece.item == Some(item)) {
+            let parts = piece.levels.iter_mut().flat_map(|(_, parts)| parts);
+            parts.for_each(|(_, draw)| draw.material = material);
+        }
     }
 
     /// Makes ready how an item looks when it flies. The answer is its number for [`Stage::fly`].
@@ -555,8 +580,11 @@ pub struct Stage<'a> {
     content: Content<'a>,
     loaded: Loaded,
     sky_map: Option<SkyMap>,
-    /// Those of the scene and of the things in it.
+    /// Those of the scene and of the things in it, and behind them those that scripts have added.
     lights: Vec<Light>,
+    /// How many of them are the sun and the sky, and how many no script has added.
+    of_sky: usize,
+    own: usize,
     fires: Vec<Fire>,
     /// What its pictures have beyond its own light. Nothing, unless somebody puts something here.
     pub visuals: Visuals,
@@ -610,11 +638,14 @@ impl<'a> Stage<'a> {
             }
         };
         let mut lights = scene.lights();
-        content.choose_lamps(lights.len() as u32);
+        let of_sky = lights.len();
+        content.choose_lamps(of_sky as u32);
         lights.extend(&content.lights);
+        let own = lights.len();
         let fires = content.flames.fires();
         let visuals = Visuals::default();
-        Ok(Self { scene: scene.clone(), content, loaded, sky_map, lights, fires, visuals })
+        let scene = scene.clone();
+        Ok(Self { scene, content, loaded, sky_map, lights, of_sky, own, fires, visuals })
     }
 
     pub fn content(&self) -> &Content<'a> {
@@ -636,6 +667,50 @@ impl<'a> Stage<'a> {
     pub fn fly(&mut self, missiles: impl IntoIterator<Item = (usize, Affine3A)>) {
         self.content.flying.clear();
         self.content.flying.extend(missiles);
+    }
+
+    /// Changes the light and the air of a place, but not its sky, which is loaded with the scene. False if they are
+    /// as they were.
+    pub fn change_weather(&mut self, place: &Place) -> Result<bool> {
+        if self.scene.place.as_ref() == Some(place) {
+            return Ok(false);
+        }
+        self.scene.place = Some(place.clone());
+        day::light(&mut self.scene, self.content.catalog.library)?;
+        let sky = self.scene.lights();
+        self.own = self.own - self.of_sky + sky.len();
+        self.lights.splice(..self.of_sky, sky);
+        self.of_sky = self.scene.lights.len();
+        Ok(true)
+    }
+
+    /// Shows the particles and lamps that scripts have added until now, in place of those from before.
+    pub fn decorate(&mut self, added: &[Added], lamps: &[Light]) {
+        self.content.flames.follow(added);
+        let is_new = self.lights.len() > self.own || !(lamps.is_empty() && added.is_empty());
+        self.lights.truncate(self.own);
+        self.lights.extend(lamps);
+        if is_new {
+            self.fires = self.content.flames.fires();
+            self.visuals.light(&self.lights, self.own, &self.fires);
+        }
+    }
+
+    /// Lets the particles of a system come all at once: a share of those that it gives off in one second.
+    pub fn burst(&mut self, system: u32, place: &Affine3A, strength: f32) {
+        self.content.flames.burst(system, place, strength);
+    }
+
+    /// Where an item is that somebody has: his place among those whom somebody else has brought, and its place
+    /// among his items. Nothing for one that is not to be seen.
+    pub fn item(&self, person: usize, item: usize) -> Option<Affine3A> {
+        let person =
+            self.content.people.iter().filter(|person| person.given.is_some()).nth(person)?;
+        let piece = person.pieces.iter().find(|piece| piece.item == Some(item))?;
+        let (anchor, _) = piece.levels.first()?.1.first()?;
+        let (now, _) = person.stands(0.0, None).filter(|_| !person.hides(piece))?;
+        let (_, turn, place) = Dressed::at(*anchor, &now).to_scale_rotation_translation();
+        Some(Affine3A::from_rotation_translation(turn, place))
     }
 
     /// What the surfaces look like that can be touched.
@@ -746,7 +821,7 @@ impl<'a> Stage<'a> {
         let place = self.scene.place.clone().unwrap_or_default();
         let weights = visuals::weights_of(&place, self.indoors());
         self.visuals.follow(parameters, &weights);
-        self.visuals.light(parameters, &weights, &self.lights, &self.fires);
+        self.visuals.light(&self.lights, self.own, &self.fires);
     }
 
     /// The scene is a room.
@@ -781,6 +856,7 @@ mod tests {
             place: Affine3A::IDENTITY,
             bones: vec![Affine3A::IDENTITY; bones],
             hidden: vec![],
+            headless: false,
         })
     }
 

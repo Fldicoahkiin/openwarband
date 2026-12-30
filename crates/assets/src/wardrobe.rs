@@ -36,6 +36,8 @@ pub struct Piece<'a> {
     pub levels: Vec<(usize, Vec<Part<'a>>)>,
     /// The place of the item that it belongs to in the list of those that somebody wears.
     pub item: Option<usize>,
+    /// It sits on the head, or is the head.
+    pub head: bool,
 }
 
 pub struct Outfit<'a> {
@@ -79,7 +81,7 @@ impl<'a> Tailor<'a> {
         for (level, meshes) in self.library.levels(name)? {
             levels.push((level, meshes.into_iter().map(part).collect()));
         }
-        self.pieces.push(Piece { levels, item: self.item });
+        self.pieces.push(Piece { levels, item: self.item, head: style.bone == Some("head") });
         Ok(())
     }
 

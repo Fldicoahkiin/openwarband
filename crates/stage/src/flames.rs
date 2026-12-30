@@ -14,7 +14,7 @@ use openwarband_effects::{
     Sprite, Throw,
 };
 use openwarband_render::{Camera, Stroke, StrokeCorner, StrokeKind, TextureId, TextureUse};
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 /// Sources in a scene, and particles of all of them.
 const MOST_SOURCES: usize = 2_000;
@@ -23,6 +23,8 @@ const MOST_PARTICLES: usize = 20_000;
 const MOST_CORNERS: usize = 400_000;
 /// Particles of one source.
 const MOST_OF_ONE: f32 = 1_500.0;
+/// Particle systems that are made ready for scripts.
+const MOST_KINDS: usize = 1_000;
 /// Triangles of a mesh that a particle may have.
 const MOST_TRIANGLES: usize = 64;
 /// Metres beyond which nobody sees a flame.
@@ -63,6 +65,12 @@ struct Kind {
     motion: Motion,
     look: Look,
     rate: f32,
+    /// What it gives off in a second, however long that lives.
+    amount: f32,
+    /// Goes on for as long as it is there. The others only burst, or pour when they are told to.
+    always: bool,
+    /// The velocity is one of the world.
+    upright: bool,
     /// Of the catalog.
     picture: Option<TextureId>,
 }
@@ -96,15 +104,60 @@ struct Burning {
     cloud: Cloud,
 }
 
+/// Something that a script has added to the scene.
+struct Guest {
+    /// None for one that bursts once.
+    number: Option<u64>,
+    burning: Burning,
+    pours: Pours,
+    /// Its look, if the script has named a colour of its own.
+    look: Option<Look>,
+}
+
+/// What a guest gives off from now on: so many particles a second, and how many are left if that has an end.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pours {
+    rate: f32,
+    left: Option<f32>,
+}
+
+/// Particles that a script has hung onto something, or that fall from the sky.
+#[derive(Clone, Copy, Debug)]
+pub struct Added {
+    /// No other one has this number.
+    pub number: u64,
+    /// Number of the particle system.
+    pub system: u32,
+    /// Where they come from now. It has no scale.
+    pub place: Affine3A,
+    /// As scripts name it: 1 is a hundred.
+    pub color: [f32; 3],
+    pub flow: Flow,
+}
+
+/// How many particles come.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Flow {
+    /// As the system says, and so many times as many. One that does not always emit gives off none.
+    Usual(f32),
+    /// So many in so many seconds. In no time they come as fast as the system says.
+    Some { count: f32, seconds: f32 },
+}
+
 /// All sources of a scene.
 ///
 /// Each has dice of its own, so no two of them burn alike.
 #[derive(Default)]
 pub(crate) struct Flames {
     kinds: Vec<Kind>,
+    /// For each particle system that somebody has asked for its place among the kinds, if it can be drawn.
+    known: HashMap<u32, Option<usize>>,
     sources: Vec<Burning>,
+    guests: Vec<Guest>,
     /// Steps that they have taken since the scene began.
     steps: Option<u64>,
+    /// Counts the guests, so that no two of them have the same dice.
+    count: u64,
 }
 
 /// Particles that are drawn together.
@@ -117,6 +170,28 @@ pub struct Sprites {
 impl Sprites {
     pub fn stroke(&self) -> Stroke<'_> {
         Stroke { picture: self.picture, ..Stroke::new(self.kind, &self.corners) }
+    }
+}
+
+/// Where a kind of particles comes from at a place.
+fn pose(kind: &Kind, place: &Affine3A) -> Pose {
+    let turn = if kind.upright { Mat3::IDENTITY } else { Mat3::from(place.matrix3) };
+    Pose { place: Vec3::from(place.translation).as_dvec3(), turn }
+}
+
+impl Pours {
+    fn new(kind: &Kind, flow: Flow) -> Self {
+        let most = MOST_OF_ONE / kind.birth.life[1];
+        match flow {
+            Flow::Usual(share) => {
+                let rate = if kind.always { (kind.amount * share.max(0.0)).min(most) } else { 0.0 };
+                Self { rate, left: None }
+            }
+            Flow::Some { count, seconds } => {
+                let rate = if seconds > 0.0 { count / seconds } else { kind.amount };
+                Self { rate: rate.clamp(0.0, most), left: Some(count) }
+            }
+        }
     }
 }
 
@@ -152,13 +227,9 @@ fn colors(keys: [Keys; 3], power: f32) -> Curve<[f32; 3]> {
 }
 
 impl Kind {
-    /// Nothing for systems that burst now and then, and for meshes that are more than a few
-    /// triangles.
+    /// Nothing for meshes that are more than a few triangles.
     fn new(catalog: &mut Catalog, system: &ParticleSystem) -> Result<Option<Self>> {
         let library = catalog.library;
-        if !system.always_emits() {
-            return Ok(None);
-        }
         let Some(meshes) = catalog.found(library.meshes(&system.mesh))? else { return Ok(None) };
         let Some(&mesh) = meshes.first() else { return Ok(None) };
         let geometry = mesh.archive.geometry(mesh.mesh, None)?;
@@ -232,8 +303,29 @@ impl Kind {
                 shaded: false,
             },
             rate,
+            amount: system.rate.clamp(0.0, MOST_OF_ONE),
+            always: system.always_emits(),
+            upright: system.global_direction(),
             picture,
         }))
+    }
+
+    /// Its look in a colour that a script has named.
+    fn look_in(&self, color: [f32; 3]) -> Option<Look> {
+        if color == [FIRST_COLOR; 3] {
+            return None;
+        }
+        // What adds light adds numbers of the picture, as `bright` does, and what covers cannot be brighter than white.
+        let share = color.map(|v| match self.look.blend {
+            Blend::Add => (v.max(0.0) / FIRST_COLOR).powf(2.4),
+            _ => v.clamp(0.0, 1.0),
+        });
+        let mut look = self.look.clone();
+        let own = look.color.get_or_insert_with(|| Curve(vec![(0.0, [1.0; 3])]));
+        for (_, color) in &mut own.0 {
+            *color = [0, 1, 2].map(|n| color[n] * share[n]);
+        }
+        Some(look)
     }
 
     /// The colour of its light, as much as its flames cover in square metres next to each other. Smoke has none, and
@@ -268,26 +360,12 @@ impl Kind {
 impl Flames {
     /// Beyond [`MOST_SOURCES`] they are left out. The answer also says how many burn.
     pub fn new(catalog: &mut Catalog, sources: &[Source]) -> Result<(Self, usize)> {
-        let systems = &catalog.library.particle_systems;
-        let mut known: Vec<(u32, Option<usize>)> = vec![];
         let mut out = Self::default();
         for (n, source) in sources.iter().take(MOST_SOURCES).enumerate() {
-            let kind = match known.iter().find(|(system, _)| *system == source.system) {
-                Some((_, kind)) => *kind,
-                None => {
-                    let system = systems.get(source.system as usize);
-                    let kind = system.map(|system| Kind::new(catalog, system)).transpose()?;
-                    let place = kind.flatten().map(|kind| {
-                        out.kinds.push(kind);
-                        out.kinds.len() - 1
-                    });
-                    known.push((source.system, place));
-                    place
-                }
-            };
-            let Some(kind) = kind else { continue };
+            let kind = out.learn(catalog, source.system)?;
+            let Some(kind) = kind.filter(|kind| out.kinds[*kind].always) else { continue };
             let mut pose = source.pose;
-            if systems[source.system as usize].global_direction() {
+            if out.kinds[kind].upright {
                 pose.turn = Mat3::IDENTITY;
             }
             let cloud = Cloud::new(pose.place, Dice::new(n as u64));
@@ -298,11 +376,89 @@ impl Flames {
         Ok((out, burn))
     }
 
+    /// Makes a particle system ready to be drawn, unless it is already.
+    fn learn(&mut self, catalog: &mut Catalog, system: u32) -> Result<Option<usize>> {
+        if let Some(kind) = self.known.get(&system) {
+            return Ok(*kind);
+        }
+        let library = catalog.library;
+        let found = library.particle_systems.get(system as usize);
+        let kind = found.map(|system| Kind::new(catalog, system)).transpose()?.flatten();
+        let place = kind.map(|kind| {
+            self.kinds.push(kind);
+            self.kinds.len() - 1
+        });
+        self.known.insert(system, place);
+        Ok(place)
+    }
+
+    /// Makes all particle systems of the module ready, for scripts that may ask for any of them.
+    pub fn learn_all(&mut self, catalog: &mut Catalog) -> Result<()> {
+        let count = catalog.library.particle_systems.len().min(MOST_KINDS) as u32;
+        (0..count).try_for_each(|system| self.learn(catalog, system).map(drop))
+    }
+
+    fn guest(&mut self, system: u32, place: &Affine3A, color: [f32; 3]) -> Option<Guest> {
+        let kind = self.known.get(&system).copied().flatten()?;
+        let pose = pose(&self.kinds[kind], place);
+        self.count += 1;
+        let cloud = Cloud::new(pose.place, Dice::new(u64::MAX - self.count));
+        let burning = Burning { prop: "".into(), kind, pose, before: pose.place, cloud };
+        let look = self.kinds[kind].look_in(color);
+        Some(Guest { number: None, burning, pours: Pours { rate: 0.0, left: Some(0.0) }, look })
+    }
+
+    /// What scripts have added until now. Those that are not among it any more go out.
+    pub fn follow(&mut self, added: &[Added]) {
+        for guest in &mut self.guests {
+            if let Some(number) = guest.number
+                && !added.iter().any(|own| own.number == number)
+            {
+                (guest.number, guest.pours) = (None, Pours { rate: 0.0, left: Some(0.0) });
+            }
+        }
+        for own in added {
+            let known = self.guests.iter().position(|guest| guest.number == Some(own.number));
+            let place = match known {
+                Some(place) => place,
+                None if self.guests.len() >= MOST_SOURCES => continue,
+                None => {
+                    let Some(guest) = self.guest(own.system, &own.place, own.color) else {
+                        continue;
+                    };
+                    let kind = &self.kinds[guest.burning.kind];
+                    let pours = Pours::new(kind, own.flow);
+                    self.guests.push(Guest { number: Some(own.number), pours, ..guest });
+                    self.guests.len() - 1
+                }
+            };
+            let guest = &mut self.guests[place];
+            let kind = &self.kinds[guest.burning.kind];
+            guest.burning.pose = pose(kind, &own.place);
+            if let Flow::Usual(_) = own.flow {
+                guest.pours = Pours::new(kind, own.flow);
+            }
+        }
+    }
+
+    /// Lets particles come all at once: a share of those that the system gives off in one second.
+    pub fn burst(&mut self, system: u32, place: &Affine3A, strength: f32) {
+        if self.guests.len() >= MOST_SOURCES {
+            return;
+        }
+        let Some(mut guest) = self.guest(system, place, [FIRST_COLOR; 3]) else { return };
+        let kind = &self.kinds[guest.burning.kind];
+        let count = (kind.amount * strength).round().clamp(0.0, MOST_OF_ONE) as usize;
+        guest.burning.cloud.burst(count, &kind.birth, &guest.burning.pose);
+        self.guests.push(guest);
+    }
+
     /// Everything that burns. Flames that rise from the same place are one fire.
     pub fn fires(&self) -> Vec<Fire> {
         // Where the flames come from, how bright the brightest of them are, and the light of all of them.
         let mut found: Vec<(Vec3, f32, Fire)> = vec![];
-        for source in &self.sources {
+        let guests = self.guests.iter().filter(|guest| guest.number.is_some());
+        for source in self.sources.iter().chain(guests.map(|guest| &guest.burning)) {
             let kind = &self.kinds[source.kind];
             let Some(glow) = kind.glow() else { continue };
             let (place, bright) = (source.pose.place.as_vec3(), glow.element_sum());
@@ -332,7 +488,7 @@ impl Flames {
     /// Goes on to a moment, in seconds, and gives what there is to draw then. The pictures are those
     /// of the catalog.
     pub fn draw(&mut self, camera: &Camera, time: f32) -> Vec<Sprites> {
-        if self.sources.is_empty() {
+        if self.sources.is_empty() && self.guests.is_empty() {
             return vec![];
         }
         let eye = eye(camera);
@@ -352,7 +508,8 @@ impl Flames {
         };
         self.steps = Some(due);
         let near = |source: &&mut Burning| source.pose.place.distance(eye.place) < FAR;
-        let mut all: usize = self.sources.iter().map(|source| source.cloud.len()).sum();
+        let every = self.sources.iter().chain(self.guests.iter().map(|guest| &guest.burning));
+        let mut all: usize = every.map(|source| source.cloud.len()).sum();
         for source in self.sources.iter_mut().filter(near) {
             let kind = &self.kinds[source.kind];
             // A flame that burns for half a second does not have to burn for six before it is seen.
@@ -366,25 +523,57 @@ impl Flames {
                 all += source.cloud.len();
             }
         }
-        let mut order: Vec<(f32, usize)> = (self.sources.iter().enumerate())
+        for guest in &mut self.guests {
+            let kind = &self.kinds[guest.burning.kind];
+            let source = &mut guest.burning;
+            // One that is carried pours along the way that it has come.
+            let whole = (kind.birth.life[1] * 1.2 / STEP) as u64 + 1;
+            for _ in 0..passed.min(whole) {
+                all -= source.cloud.len();
+                source.cloud.step(&kind.motion, &Nothing);
+                let Pours { rate, left } = &mut guest.pours;
+                let room = MOST_PARTICLES.saturating_sub(all + source.cloud.len());
+                if *rate > 0.0 && left.is_none_or(|left| left > 0.0) {
+                    let from = (source.before, &source.pose);
+                    source.cloud.pour(*rate, &kind.birth, from, &kind.motion, room);
+                    if let Some(left) = left {
+                        *left -= *rate * STEP;
+                    }
+                }
+                source.before = source.pose.place;
+                all += source.cloud.len();
+            }
+        }
+        self.guests.retain(|guest| guest.number.is_some() || !guest.burning.cloud.is_empty());
+        let own = self.sources.len();
+        let burning = |n: usize| match n.checked_sub(own) {
+            None => (&self.sources[n], &self.kinds[self.sources[n].kind].look),
+            Some(n) => {
+                let guest = &self.guests[n];
+                let look = guest.look.as_ref();
+                (&guest.burning, look.unwrap_or(&self.kinds[guest.burning.kind].look))
+            }
+        };
+        let every = 0..own + self.guests.len();
+        let mut order: Vec<(f32, usize)> = (every.map(|n| (n, burning(n).0)))
             .map(|(n, source)| ((source.pose.place - eye.place).as_vec3().dot(eye.forward), n))
             .filter(|(away, _)| *away > -5.0 && f64::from(*away) < FAR)
             .collect();
         order.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut held = 0;
         let near = order.iter().rev().take_while(|(_, n)| {
-            let source = &self.sources[*n];
-            held += source.cloud.len() * self.kinds[source.kind].look.shape.len();
+            let (source, look) = burning(*n);
+            held += source.cloud.len() * look.shape.len();
             held <= MOST_CORNERS
         });
         let hidden = order.len() - near.count();
         let mut out: Vec<Sprites> = vec![];
         let mut corners = vec![];
         for &(_, n) in &order[hidden..] {
-            let source = &self.sources[n];
+            let (source, look) = burning(n);
             let kind = &self.kinds[source.kind];
             corners.clear();
-            source.cloud.draw(&kind.look, part, &eye, source.pose.turn.z_axis, &mut corners);
+            source.cloud.draw(look, part, &eye, source.pose.turn.z_axis, &mut corners);
             let blend = match kind.look.blend {
                 Blend::Mix => StrokeKind::Mix { soft: SOFT },
                 Blend::Add => StrokeKind::Add { soft: SOFT },
@@ -433,13 +622,20 @@ mod tests {
             turning: 1.0,
             any_turn: true,
         };
-        let kind = Kind { birth, motion: Motion::default(), look, rate: 40.0, picture: None };
+        let motion = Motion::default();
+        let (rate, amount, always, upright) = (40.0, 40.0, true, false);
+        let kind = Kind { birth, motion, look, rate, amount, always, upright, picture: None };
         let burning = |x: f64| {
             let pose = Pose { place: DVec3::new(x, 5.0, 0.0), turn: Mat3::IDENTITY };
             let cloud = Cloud::new(pose.place, Dice::new(0));
             Burning { prop: "bowl".into(), kind: 0, pose, before: pose.place, cloud }
         };
-        Flames { kinds: vec![kind], sources: vec![burning(-1.0), burning(1.0)], steps: None }
+        Flames {
+            kinds: vec![kind],
+            known: [(7, Some(0))].into(),
+            sources: vec![burning(-1.0), burning(1.0)],
+            ..Flames::default()
+        }
     }
 
     fn camera() -> Camera {
@@ -449,6 +645,59 @@ mod tests {
     /// Where the particles of each bowl are, from its middle.
     fn burn(flames: &Flames) -> [Vec<Vec3>; 2] {
         [0, 1].map(|n: usize| flames.sources[n].cloud.places().collect())
+    }
+
+    fn play(flames: &mut Flames, moments: std::ops::Range<u32>) {
+        moments.for_each(|n| drop(flames.draw(&camera(), n as f32 / 60.0)));
+    }
+
+    fn added(number: u64, x: f32, flow: Flow) -> Added {
+        let place = Affine3A::from_translation(Vec3::new(x, 5.0, 0.0));
+        Added { number, system: 7, place, color: [FIRST_COLOR; 3], flow }
+    }
+
+    #[test]
+    fn what_a_script_adds_burns_until_it_is_taken_away() {
+        let mut flames = bowls();
+        play(&mut flames, 0..1);
+        for n in 1..60 {
+            // Somebody carries it to the right.
+            flames.follow(&[added(3, n as f32 * 0.05, Flow::Usual(1.0))]);
+            play(&mut flames, n..n + 1);
+        }
+        let guest = &flames.guests[0].burning;
+        assert!((18..=22).contains(&guest.cloud.len()), "{}", guest.cloud.len());
+        let right = guest.cloud.places().map(|place| place.x).fold(f32::MIN, f32::max);
+        assert!(right > 2.0, "{right}");
+        assert_eq!(flames.guests.len(), 1);
+        flames.follow(&[]);
+        play(&mut flames, 60..75);
+        assert!(flames.guests[0].burning.cloud.len() < 12);
+        play(&mut flames, 75..95);
+        assert!(flames.guests.is_empty());
+    }
+
+    #[test]
+    fn a_burst_comes_once_and_a_flow_ends() {
+        let mut flames = bowls();
+        play(&mut flames, 0..1);
+        flames.burst(7, &Affine3A::from_translation(Vec3::Y * 4.0), 0.5);
+        flames.burst(9, &Affine3A::IDENTITY, 0.5);
+        let flow = Flow::Some { count: 5.0, seconds: 0.25 };
+        flames.follow(&[added(3, 0.0, flow)]);
+        assert_eq!(
+            flames.guests.iter().map(|g| g.burning.cloud.len()).collect::<Vec<_>>(),
+            [20, 0]
+        );
+        play(&mut flames, 1..20);
+        let few = flames.guests[1].burning.cloud.len();
+        assert!((4..=6).contains(&few), "{few}");
+        for n in 20..80 {
+            flames.follow(&[added(3, 0.0, flow)]);
+            play(&mut flames, n..n + 1);
+        }
+        assert_eq!(flames.guests.len(), 1);
+        assert_eq!(flames.guests[0].burning.cloud.len(), 0);
     }
 
     #[test]

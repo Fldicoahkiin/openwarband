@@ -17,5 +17,5 @@ pub mod stage;
 pub mod techniques;
 pub mod visuals;
 
-pub use flames::{Fire, Source, Sprites, corner, eye};
+pub use flames::{Added, Fire, Flow, Source, Sprites, corner, eye};
 pub use looks::{Look, Looks, seen_at};
