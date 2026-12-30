@@ -253,6 +253,8 @@ The noise is Perlin's *Improving Noise* (2002), written anew here with a hash of
 | Two bodies with one surface and different values, on both backends | Each has its own colour, to 1/500 |
 | A square that is moved into the picture from outside, on both backends | It is drawn, its shadow falls where it has gone, and its motion is right to 1/1000 of the picture |
 | A loop without an end, on both backends | The rest of the picture is there |
+| Code behind signs that only the compiler takes for the end of a comment or for a space | Refused, with its line. If it gets past that, its loops are limited all the same, because it lies in the author's part |
+| The longest statement and the deepest blocks that are allowed | Fit the 2 MB stack of an ordinary thread, up to the finished shaders |
 | Every surface on this page | Compiles, in both languages |
 | A file that is saved with a mistake | The surface from before stays, and the message has the right line |
 | Validation layers of both backends | No message |
@@ -272,7 +274,7 @@ Radeon RX 6500 XT with a Ryzen 5 5600, 1920 x 1080, milliseconds of the graphics
 - Materials without a surface cost what they did.
 - Making the shaders of this file: 7 ms, and up to a second in the driver, for Vulkan. Direct3D 11 has eight parts of 0.2 to 2 s each, which are made side by side on half of the processor.
 
-A file has at most 64 KB, 32 values and 64 numbers. All functions together have at most 20,000 steps without loops, and a plugin at most 200 files.
+A file has at most 64 KB, 32 values and 64 numbers. All functions together have at most 20,000 steps without loops, and a plugin at most 200 files. A statement has at most 2,000 words and signs, and blocks lie at most 100 deep within each other, where each `else if` counts as one more. Quotation marks, and signs at which a line ends without showing it, are only refused so that nothing hides from these checks.
 
 <a id="limits"></a>
 ## What is still being built

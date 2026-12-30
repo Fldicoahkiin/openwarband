@@ -15,7 +15,9 @@ const VALUES: &str = include_str!("shaders/values.wgsl");
 fn shader(file: &SurfaceFile, name: &str, [mesh, engine]: [&str; 2]) -> Result<Shader> {
     let name = format!("{name} with {}", file.name);
     let parts = [mesh, &file.source(), VALUES, &engine.replace("//@ ", "")];
-    Shader::with_foreign(&name, &parts, wse3_surface::bound)
+    let own = file.own();
+    let own = mesh.len() + own.start..mesh.len() + own.end;
+    Shader::with_foreign(&name, &parts, |module| wse3_surface::bound(module, &own))
 }
 
 /// The shaders of a surface for one graphics interface. They are made without a renderer, on any thread,
@@ -107,6 +109,30 @@ mod tests {
                 shadow.hlsl(stage, entry).unwrap();
                 shadow.spirv(stage, entry).unwrap();
             }
+        }
+    }
+
+    #[test]
+    fn the_deepest_text_that_may_be_fits_an_ordinary_thread() {
+        let chain = |link: &str, count: usize| link.repeat(count);
+        let sum = format!("s.roughness = 1.0{};", chain("+p.uv.x", 330));
+        let members = format!("s.roughness = p.position{}.x;", chain(".xyz", 990));
+        let signs = format!("s.alpha = select(0.0, 1.0, {}true);", chain("!", 150));
+        let conditions = "if p.uv.x>1.0{s.alpha=0.5;}".to_owned()
+            + &chain("else if p.uv.x>1.0{s.alpha=0.5;}", 97);
+        let blocks = chain("if p.uv.x>1.0{", 97) + "s.alpha=0.5;" + &chain("}", 97);
+        for inner in [sum, members, signs, conditions, blocks] {
+            let text = format!(
+                "fn surface(p: Point) -> Surface {{ var s = p.material; {inner} return s; }}"
+            );
+            let make = move || {
+                let file = SurfaceFile::parse("deep", &text).unwrap();
+                let code = SurfaceCode::new(&file, Api::Vulkan, one_by_one).unwrap();
+                code.scene.hlsl(Fragment, "plain").unwrap();
+                code.scene.spirv(Fragment, "plain").unwrap();
+            };
+            // What a thread has if nobody asks for more.
+            std::thread::Builder::new().stack_size(2 << 20).spawn(make).unwrap().join().unwrap();
         }
     }
 

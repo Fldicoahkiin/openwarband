@@ -5,6 +5,10 @@
 //! on anything else of the engine, and a mistake is named with the author's own line. Everything that an
 //! author declares gets a prefix then, so that it never meets a name of the engine.
 //!
+//! The text is split into words twice, here and by naga. Whatever only one of the two takes for a comment or
+//! for a space would get past every check, so signs on which they could differ are refused. What naga has
+//! found in the author's part is looked at once more, by its place in the text and not by its name.
+//!
 //! WGSL allows loops that never end, and a graphics card that is busy for two seconds is reset with
 //! everything on it. So each loop counts what it costs, and all of them stop once the allowance of a
 //! point is used up. How much code there is without loops has a limit of its own, since every call
@@ -27,6 +31,10 @@ pub const MOST_PARAMETERS: usize = 32;
 const MOST_NUMBERS: usize = 64;
 /// Letters of a name.
 const LONGEST: usize = 40;
+/// Words and signs of a statement.
+const MOST_WORDS: usize = 2000;
+/// Blocks within blocks.
+const MOST_DEEP: usize = 100;
 /// Steps of a shader for a point, without what loops repeat.
 const MOST_CODE: u64 = 20_000;
 /// Steps that all loops of a point take together. At this price a surface that fills a picture of
@@ -101,11 +109,57 @@ enum Token {
     Sign(u8),
 }
 
-/// Pieces of a text with their places, without spaces and comments. `None` if a comment does not end.
-fn tokens(text: &str) -> Option<Vec<(Token, Range<usize>)>> {
+/// A piece with its place.
+type Piece = (Token, Range<usize>);
+/// A place, and what is wrong there.
+type Wrong = (usize, Words);
+
+/// The first sign that WGSL and an editor may read differently, and what to say about it.
+///
+/// WGSL ends a line, and a comment with it, at seven signs. Only a line feed is one for everybody.
+fn doubtful(text: &str) -> Option<Wrong> {
+    let mut signs = text.char_indices().peekable();
+    while let Some((place, sign)) = signs.next() {
+        let windows = sign == '\r' && signs.peek().is_some_and(|(_, next)| *next == '\n');
+        let ends = matches!(sign, '\u{b}'..='\r' | '\u{85}' | '\u{2028}' | '\u{2029}');
+        if ends && !windows {
+            let code = sign as u32;
+            return Some((
+                place,
+                say!(
+                    "U+{code:04X} ends a line where most editors show none",
+                    "U+{code:04X} 会让一行在这里结束，而多数编辑器里看不出来"
+                ),
+            ));
+        }
+    }
+    None
+}
+
+/// Pieces of a text with their places, without spaces and comments. If there is something that is neither,
+/// its place and what to say about it.
+fn tokens(text: &str) -> Result<Vec<Piece>, Wrong> {
+    if let Some(found) = doubtful(text) {
+        return Err(found);
+    }
     let bytes = text.as_bytes();
     let at = |i: usize| bytes.get(i).copied().unwrap_or(0);
     let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
+    // Some signs beyond ASCII are spaces for WGSL and have no width. One word would be two.
+    let letters = |range: Range<usize>| {
+        let strange = |(_, c): &(usize, char)| !c.is_ascii() && !c.is_alphanumeric();
+        let found = text[range.clone()].char_indices().find(strange);
+        found.map_or(Ok(()), |(n, c)| {
+            let code = c as u32;
+            Err((
+                range.start + n,
+                say!(
+                    "U+{code:04X} is no letter and can only be in a comment",
+                    "U+{code:04X} 不是文字，只能写在注释里"
+                ),
+            ))
+        })
+    };
     let (mut out, mut i) = (vec![], 0);
     while i < bytes.len() {
         let start = i;
@@ -120,7 +174,12 @@ fn tokens(text: &str) -> Option<Vec<(Token, Range<usize>)>> {
                 let mut depth = 0u32;
                 loop {
                     match (at(i), at(i + 1)) {
-                        _ if i >= bytes.len() => return None,
+                        _ if i >= bytes.len() => {
+                            return Err((
+                                start,
+                                say!("a comment has no end", "有一处注释没有结束"),
+                            ));
+                        }
                         (b'/', b'*') => (depth, i) = (depth + 1, i + 2),
                         (b'*', b'/') => (depth, i) = (depth - 1, i + 2),
                         _ => i += 1,
@@ -141,13 +200,19 @@ fn tokens(text: &str) -> Option<Vec<(Token, Range<usize>)>> {
                 {
                     i += 1;
                 }
+                letters(start..i)?;
                 out.push((Token::Number, start..i));
             }
             (b, _) if word(b) => {
                 while word(at(i)) {
                     i += 1;
                 }
+                letters(start..i)?;
                 out.push((Token::Name, start..i));
+            }
+            (b'"', _) => {
+                let what = say!("a surface has no text in quotation marks", "表面函数里不能写引号");
+                return Err((start, what));
             }
             (b, _) => {
                 i += 1;
@@ -155,7 +220,53 @@ fn tokens(text: &str) -> Option<Vec<(Token, Range<usize>)>> {
             }
         }
     }
-    Some(out)
+    Ok(out)
+}
+
+/// The first place where a text goes deeper than a thread with an ordinary stack can follow.
+///
+/// Compilers go down one call for each link of `a + b + c`, `a.x.x` and `else if`, and a stack that is used
+/// up ends the program. They count brackets by themselves.
+fn too_deep(text: &str, tokens: &[Piece]) -> Option<Wrong> {
+    let (mut words, mut within) = (0, vec![]);
+    // How many blocks this one lies in, and how many `else` this `if` has had.
+    let (mut deep, mut chain) = (0, 0);
+    for (n, (token, range)) in tokens.iter().enumerate() {
+        words += 1;
+        let other =
+            |n: usize| tokens.get(n).is_some_and(|(_, range)| &text[range.clone()] == "else");
+        match token {
+            Token::Sign(b';') => words = 0,
+            Token::Sign(b'{') => {
+                within.push((deep, chain));
+                (words, deep, chain) = (0, deep + chain + 1, 0);
+            }
+            Token::Sign(b'}') => {
+                (deep, chain) = within.pop().unwrap_or_default();
+                words = 0;
+                if !other(n + 1) {
+                    chain = 0;
+                }
+            }
+            Token::Name if other(n) => chain += 1,
+            _ => {}
+        }
+        if words > MOST_WORDS {
+            let what = say!(
+                "a statement has more than {MOST_WORDS} words and signs",
+                "一条语句超过了 {MOST_WORDS} 个词和符号"
+            );
+            return Some((range.start, what));
+        }
+        if deep + chain > MOST_DEEP {
+            let what = say!(
+                "more than {MOST_DEEP} blocks lie within each other, and each `else if` counts as one",
+                "超过 {MOST_DEEP} 层语句块套在一起，每个 `else if` 也算一层"
+            );
+            return Some((range.start, what));
+        }
+    }
+    None
 }
 
 fn line_of(text: &str, place: usize) -> u32 {
@@ -309,8 +420,11 @@ impl SurfaceFile {
             }
         }
 
-        let unclosed = || whole(say!("a comment has no end", "有一处注释没有结束"));
-        let tokens = tokens(text).ok_or_else(unclosed)?;
+        let tokens =
+            tokens(text).map_err(|(at, what)| SurfaceProblem::new(line_of(text, at), what))?;
+        if let Some((at, what)) = too_deep(text, &tokens) {
+            return Err(SurfaceProblem::new(line_of(text, at), what));
+        }
         let declared = declared(text, &tokens)?;
         for parameter in &parameters {
             if let Some((name, line)) = declared.iter().find(|(name, _)| *name == parameter.name) {
@@ -381,6 +495,16 @@ impl SurfaceFile {
                 [error.message().to_owned()].into_iter().chain(labels.filter(known).take(1));
             told(line.unwrap_or(0), parts.collect())
         })?;
+        let own = before.len()..before.len() + self.text.len();
+        if let Some(span) = not_renamed(&module, &own) {
+            return Err(SurfaceProblem::new(
+                place(Some(span)),
+                say!(
+                    "something is declared here that the engine cannot tell from its own",
+                    "这里声明的东西，引擎分不清是不是自己的"
+                ),
+            ));
+        }
         self.takes_what_it_should(&module)?;
         validate(&module).map_err(|error| {
             let spans: Vec<Span> = error.spans().map(|(span, _)| *span).collect();
@@ -402,10 +526,9 @@ impl SurfaceFile {
             )));
         }
         let costs = Costs::of(&module);
-        for (_, function) in module.functions.iter() {
+        for ((handle, function), cost) in module.functions.iter().zip(&costs.functions) {
             let name = function.name.as_deref().unwrap_or_default();
-            let cost = costs.of_function(name);
-            if name.starts_with(PREFIX) && cost > MOST_CODE {
+            if within(module.functions.get_span(handle), &own) && *cost > MOST_CODE {
                 let name = plain(name);
                 return Err(SurfaceProblem::new(
                     0,
@@ -548,10 +671,16 @@ impl SurfaceFile {
     pub fn source(&self) -> String {
         [AUTHOR, &self.declarations(), &self.text, &self.calls(), &self.load()].concat()
     }
+
+    /// Where the author's text lies in [`source`](Self::source), in bytes.
+    pub fn own(&self) -> Range<usize> {
+        let start = AUTHOR.len() + self.declarations().len();
+        start..start + self.text.len()
+    }
 }
 
 /// Names of everything that a text declares outside of functions, with their lines.
-fn declared<'t>(text: &'t str, tokens: &[(Token, Range<usize>)]) -> Answer<Vec<(&'t str, u32)>> {
+fn declared<'t>(text: &'t str, tokens: &[Piece]) -> Answer<Vec<(&'t str, u32)>> {
     let word = |n: usize| tokens.get(n).map_or("", |(_, range)| &text[range.clone()]);
     let line = |n: usize| tokens.get(n).map_or(0, |(_, range)| line_of(text, range.start));
     let (mut out, mut depth) = (vec![], 0u32);
@@ -604,7 +733,7 @@ fn declared<'t>(text: &'t str, tokens: &[(Token, Range<usize>)]) -> Answer<Vec<(
 
 /// The text with a prefix in front of names. Members of structures keep theirs, where they are declared
 /// and after a dot.
-fn renamed(text: &str, tokens: &[(Token, Range<usize>)], mine: impl Fn(&str) -> bool) -> String {
+fn renamed(text: &str, tokens: &[Piece], mine: impl Fn(&str) -> bool) -> String {
     let mut out = String::with_capacity(text.len() + tokens.len());
     let (mut copied, mut before, mut inside) = (0, None, false);
     for (n, (token, range)) in tokens.iter().enumerate() {
@@ -625,6 +754,35 @@ fn renamed(text: &str, tokens: &[(Token, Range<usize>)], mine: impl Fn(&str) -> 
         before = Some(*token);
     }
     out + &text[copied..]
+}
+
+/// Whether something was written in a part of the text. What has no known place counts as well.
+fn within(span: Span, part: &Range<usize>) -> bool {
+    span.to_range().is_none_or(|at| at.start < part.end && part.start < at.end)
+}
+
+/// Something that naga has found in the author's part, and that has no prefix or that no author may declare.
+fn not_renamed(module: &Module, own: &Range<usize>) -> Option<Span> {
+    let named = |name: &Option<String>| name.as_deref().is_some_and(|n| n.starts_with(PREFIX));
+    let functions = module
+        .functions
+        .iter()
+        .map(|(handle, function)| (module.functions.get_span(handle), named(&function.name)));
+    let constants = module
+        .constants
+        .iter()
+        .map(|(handle, constant)| (module.constants.get_span(handle), named(&constant.name)));
+    let variables = module.global_variables.iter().map(|(handle, variable)| {
+        let private = variable.space == AddressSpace::Private && variable.binding.is_none();
+        (module.global_variables.get_span(handle), named(&variable.name) && private)
+    });
+    // Neither the author nor what stands around him here has any of these.
+    let overrides = module.overrides.iter().map(|(handle, _)| module.overrides.get_span(handle));
+    let entries = module.entry_points.iter().map(|_| Span::UNDEFINED);
+    let never = overrides.chain(entries);
+    let mut all = functions.chain(constants).chain(variables);
+    let first = all.find(|(span, fine)| !fine && within(*span, own)).map(|(span, _)| span);
+    first.or_else(|| never.into_iter().next())
 }
 
 /// A message with the names as the author wrote them.
@@ -715,25 +873,19 @@ fn slope_where_none_is(module: &Module) -> Option<(Span, Words)> {
 }
 
 /// How many steps functions take, with everything that they call, and with each loop once.
-struct Costs<'m> {
-    module: &'m Module,
+struct Costs {
     functions: Vec<u64>,
 }
 
-impl<'m> Costs<'m> {
-    fn of(module: &'m Module) -> Self {
-        let mut costs = Self { module, functions: vec![] };
+impl Costs {
+    fn of(module: &Module) -> Self {
+        let mut costs = Self { functions: vec![] };
         // A function comes after those that it calls.
         for (_, function) in module.functions.iter() {
             let cost = costs.of_block(&function.body);
             costs.functions.push(cost);
         }
         costs
-    }
-
-    fn of_function(&self, name: &str) -> u64 {
-        let mut named = self.module.functions.iter().zip(&self.functions);
-        named.find(|((_, f), _)| f.name.as_deref() == Some(name)).map_or(0, |(_, cost)| *cost)
     }
 
     fn of_block(&self, block: &Block) -> u64 {
@@ -758,8 +910,9 @@ impl<'m> Costs<'m> {
     }
 }
 
-/// Makes every loop of the author count its steps, and all of them stop after [`MOST_STEPS`].
-pub fn bound(module: &mut Module) {
+/// Makes every loop of the author count its steps, and all of them stop after [`MOST_STEPS`]. `own` is where
+/// his text lies in the text of the module, see [`SurfaceFile::own`].
+pub fn bound(module: &mut Module, own: &Range<usize>) {
     let costs = Costs::of(module).functions;
     let number = Type { name: None, inner: TypeInner::Scalar(Scalar::U32) };
     let ty = module.types.insert(number, Span::UNDEFINED);
@@ -773,11 +926,11 @@ pub fn bound(module: &mut Module) {
     };
     let steps = module.global_variables.append(steps, Span::UNDEFINED);
     let mut functions = std::mem::take(&mut module.functions);
-    for (_, function) in functions.iter_mut() {
-        if function.name.as_deref().is_some_and(|name| name.starts_with(PREFIX)) {
-            let Function { body, expressions, .. } = function;
-            bound_block(body, expressions, steps, &costs);
-        }
+    let handles = functions.iter().map(|(handle, _)| handle);
+    let foreign: Vec<_> = handles.filter(|h| within(functions.get_span(*h), own)).collect();
+    for handle in foreign {
+        let Function { body, expressions, .. } = functions.get_mut(handle);
+        bound_block(body, expressions, steps, &costs);
     }
     module.functions = functions;
 }
@@ -939,6 +1092,79 @@ mod tests {
         SurfaceFile::parse("same", same).unwrap();
     }
 
+    /// A function that never ends, which `surface` calls. `hidden` puts it where nobody should look.
+    fn endless(hidden: impl Fn(&str) -> String) -> String {
+        let endless =
+            "evil(x: f32) -> f32 { var y = x; loop { y += 0.1; if y < 0.0 { break; } } return y; }";
+        let surface = "fn surface(p: Point) -> Surface { var s = p.material; s.roughness = evil(1.0); return s; }";
+        format!("{}\n{surface}\n", hidden(endless))
+    }
+
+    #[test]
+    fn no_line_ends_where_only_the_compiler_sees_it() {
+        // Everything that ends a line for WGSL, and none of it does in an editor that shows one line.
+        for end in ['\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'] {
+            let text = endless(|evil| format!("\n// a comment{end}fn {evil}"));
+            assert_eq!(problem(&text).line, 2, "{end:?}");
+        }
+        // Lines as Windows ends them are fine.
+        SurfaceFile::parse("windows", &EMBER.replace('\n', "\r\n")).unwrap();
+    }
+
+    #[test]
+    fn no_word_is_two_for_the_compiler() {
+        for space in ['\u{85}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}'] {
+            let text = endless(|evil| format!("\nfn{space}{evil}"));
+            assert_eq!(problem(&text).line, 2, "{space:?}");
+        }
+    }
+
+    #[test]
+    fn no_text_in_quotes_hides_the_end_of_a_line() {
+        let text = endless(|evil| format!("\nfn quoted() {{ debugPrintf(\"//\"); }} fn {evil}"));
+        assert!(problem(&text).what.en.contains("quotation"), "{:?}", problem(&text));
+    }
+
+    /// What naga makes of a text that nobody has looked at, and where the text lies.
+    fn unseen(text: &str) -> (Module, Range<usize>) {
+        let module = naga::front::wgsl::parse_str(&[AUTHOR, text].concat()).unwrap();
+        (module, AUTHOR.len()..AUTHOR.len() + text.len())
+    }
+
+    #[test]
+    fn what_has_no_prefix_is_found_by_its_place() {
+        for text in [
+            "fn evil() -> f32 { return 1.0; }",
+            "const evil: f32 = 1.0;",
+            "var<private> evil: f32;",
+            "var<private> my_evil: f32; @group(0) @binding(0) var<uniform> frame: vec4f;",
+            "@group(0) @binding(0) var<uniform> my_evil: vec4f;",
+            "override my_evil: f32 = 1.0;",
+            "@fragment fn my_evil() {}",
+        ] {
+            let (module, own) = unseen(text);
+            assert!(not_renamed(&module, &own).is_some(), "{text}");
+        }
+        let (module, own) =
+            unseen("fn my_own() -> f32 { return my_value; }\nvar<private> my_value: f32;");
+        assert_eq!(not_renamed(&module, &own), None);
+    }
+
+    #[test]
+    fn every_loop_in_the_authors_part_is_limited_whatever_its_name_is() {
+        let text = "fn evil() -> f32 { var y = 1.0; loop { y += 0.1; if y < 0.0 { break; } } return y; }\n";
+        let limited = |own: fn(Range<usize>) -> Range<usize>| {
+            let (mut module, place) = unseen(text);
+            bound(&mut module, &own(place));
+            let evil = module.functions.iter().find(|(_, f)| f.name.as_deref() == Some("evil"));
+            let counts = |e: &Expression| *e == Expression::Literal(Literal::U32(MOST_STEPS));
+            evil.unwrap().1.expressions.iter().any(|(_, e)| counts(e))
+        };
+        assert!(limited(|place| place));
+        // The engine's own loops all end, and counting would only cost time.
+        assert!(!limited(|place| place.end..place.end));
+    }
+
     #[test]
     fn a_slope_is_only_there_between_pixels() {
         let surface = "fn surface(p: Point) -> Surface { var s = p.material; s.roughness = steep(p.uv.x); return s; }\n";
@@ -956,6 +1182,28 @@ mod tests {
                 + "fn displace(v: Vertex) -> vec3f { return v.normal * steep(v.uv.x); }"),
         );
         assert!(corner.what.en.contains("moves corners"), "{corner:?}");
+    }
+
+    #[test]
+    fn what_goes_deep_has_a_limit() {
+        let within = |inner: String| {
+            format!(
+                "fn surface(p: Point) -> Surface {{\n var s = p.material;\n {inner}\n return s;\n}}"
+            )
+        };
+        let sum = problem(&within(format!("s.roughness = 1.0{};", " + p.uv.x".repeat(1000))));
+        assert_eq!((sum.line, sum.what.en.contains("statement")), (3, true), "{sum:?}");
+        let chain = "if p.uv.x > 1.0 {} ".to_owned() + &"else if p.uv.x > 1.0 {} ".repeat(200);
+        let chain = problem(&within(chain));
+        assert_eq!(
+            (chain.line, chain.what.en.contains("within each other")),
+            (3, true),
+            "{chain:?}"
+        );
+        // One after the other is no deeper than one.
+        let many =
+            "if p.uv.x > 1.0 {} else if p.uv.x > 2.0 {} else { s.alpha = 1.0; }\n".repeat(200);
+        SurfaceFile::parse("many", &within(many)).unwrap();
     }
 
     #[test]
