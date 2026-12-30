@@ -55,20 +55,20 @@ A jump from standing, the same three times: 1.008 metres high and 0.90 seconds i
 <a id="crowd"></a>
 ## How a crowd fights one man
 
-Nord footmen are ordered to charge a player who stands still. Measured every 0.05 seconds, from 4 seconds after they reach the player to second 30, once for each arrangement.
+Swadian infantry, who carry nothing to throw, are ordered to charge a player who stands still. Measured every 0.05 seconds, from 4 seconds after they reach the player to second 30, once for each arrangement.
 
 | Arrangement | Within 1.5 m | Within 3 m | Between neighbours, median | Striking at the same time, median and most | Side with nobody on it |
 |---|---|---|---|---|---|
-| 15 from the front | 5 | 9 | 0.74 m | 4, 9 | 198 degrees |
-| 15 from all sides | 7 | 10 | 0.74 m | 5, 11 | 100 degrees |
-| 30 from the front | 3 | 11 | 0.73 m | 7, 13 | 276 degrees |
+| 15 from the front | 4 | 12 | 0.73 m | 7, 11 | 255 degrees |
+| 15 from all sides | 13 | 15 | 0.71 m | 6, 9 | 49 degrees |
+| 30 from the front | 3 | 12 | 0.69 m | 10, 20 | 274 degrees |
 
-- They do not form a ring. They press on the side that they come from, one close behind the other.
-- They do not take turns. Half of the time at least 4 to 7 of them are striking.
+- They do not go around him. They press on the side that they come from, one close behind the other.
+- They do not take turns. Half of the time at least 6 to 10 of them are striking.
 - Each one faces the target, with a median error of 1 degree at most.
 - Two people are rarely closer than 0.6 m: 1% to 3% of the pairs within 3 m of the player.
-- The player does not walk, and is still pushed 4 to 7 m away.
-- A few always stay 14 to 20 m away. Some Nord footmen carry javelins or throwing axes, and throw them from there.
+- The player does not walk, and is still pushed away: 3 to 6 m when they come from the front, less than 1 m when they come from all sides.
+- Whoever has javelins or throwing axes does not come, and throws them from 14 to 20 m away: 3 of 15, when Nord footmen are used.
 
 The people of OpenWarband in the same places, with `cargo run --release -p openwarband-motion --example mob -- examples/figure/man.lua front 15`. All of them come here:
 
