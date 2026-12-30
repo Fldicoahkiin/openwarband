@@ -382,7 +382,8 @@ mod tests {
         let begin = Instant::now();
         speaker.send(Command::Start(Start::new(VoiceId(1), clip.clone())));
         // The speaker lets go of the clip when the voice has ended.
-        let report = wait_for(&speaker, |report| report.voices == 0 && Arc::strong_count(&clip) == 1);
+        let report =
+            wait_for(&speaker, |report| report.voices == 0 && Arc::strong_count(&clip) == 1);
         assert!(begin.elapsed() > Duration::from_millis(250), "{:?}", begin.elapsed());
         assert_eq!((report.device, report.opened, report.voices), (None, 0, 0));
         assert!(report.trouble.unwrap().contains("nothing is plugged in"));
