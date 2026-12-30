@@ -4,7 +4,7 @@
 use glam::{Vec2, Vec3};
 use openwarband_assets::{Library, Object, ObjectKind};
 use openwarband_mission::{Frame, Level, Mission, Rulebook, STEP};
-use openwarband_script::{Machine, Making, Stage};
+use openwarband_script::{Event, Handed, Machine, Making, Party, Stage};
 use std::{collections::BTreeMap, f32::consts::PI, path::PathBuf, sync::Arc};
 
 /// `sizes` are the values of the two sliders: up to 25, as many people.
@@ -100,38 +100,104 @@ fn the_custom_battle_of_the_original_is_fought_to_its_end() {
     }
 }
 
-/// Goes through the beginning of a campaign: always the first choice, everybody fights by himself, and the player
-/// does not fall, or at the first blow. The answer is what has come one after the other.
-fn begin_campaign(module: &str, screens: usize, wins: bool) -> Vec<String> {
+/// Puts the player beside the smallest party that can take him on and is his enemy. If he is to win, he gets four
+/// times as many of its people.
+fn go_near_an_enemy(machine: &mut Machine, wins: bool) {
+    let own = machine.state.campaign.parties[0].faction;
+    let size = |own: &Party| own.members.iter().map(|stack| stack.count).sum::<i64>();
+    let parties = machine.state.campaign.parties.iter().enumerate().skip(1);
+    let good = parties.filter(|(_, party)| party.active && (5..=60).contains(&size(party)));
+    let good: Vec<_> = good
+        .map(|(at, party)| (size(party), at as i64, party.faction, party.members[0].troop))
+        .collect();
+    let mut call = |name: &str, values: &[i64]| {
+        let values: Vec<_> = values.iter().map(|value| Handed::Number(*value)).collect();
+        machine.call(name, &values).unwrap().values
+    };
+    let enemies =
+        good.into_iter().filter(|other| call("store_relation", &[0, own, other.2])[0] < 0);
+    if let Some((size, party, _, troop)) = enemies.collect::<Vec<_>>().into_iter().min() {
+        call("party_relocate_near_party", &[0, party, 0]);
+        if wins {
+            call("party_add_members", &[0, troop, size * 4]);
+            // They would flee from so many.
+            call("start_encounter", &[party]);
+        }
+    }
+}
+
+/// Goes through a campaign from its beginning: always the first choice, and the next one when the same menu comes
+/// back. Everybody fights by himself, and the player does not fall, or falls at the first blow. On the map he
+/// goes where enemies are and waits for them, for some days at most. The answer is what has come one after the other,
+/// until there was a mission with this template.
+fn play_campaign(module: &str, until: &str, days: f64, wins: bool) -> Vec<String> {
     let game: PathBuf = std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME").into();
     let library = Library::open(&game, module).unwrap();
-    let rules = Arc::new(Rulebook::open(&game, module, &library).unwrap());
+    let mut rules = Rulebook::open(&game, module, &library).unwrap();
+    if !game.join("Modules").join(module).join("Resource").is_dir() {
+        // Only its tables are there, and none of its own movements.
+        let usual = Library::open(&game, "Native").unwrap();
+        let usual = Rulebook::open(&game, "Native", &usual).unwrap();
+        rules = Rulebook { items: rules.items, props: rules.props, ..usual };
+    }
+    let rules = Arc::new(rules);
     let mut machine = Machine::open(&game.join("Modules").join(module)).unwrap();
     machine.begin();
     let mut said: Vec<String> = vec![];
-    for _ in 0..screens {
+    let (mut hours, mut visits) = (0.0, BTreeMap::new());
+    // What comes behind the last mission is worth a look as well.
+    const MORE: i32 = 12;
+    let mut left = None;
+    for _ in 0..400 {
+        if left == Some(0) {
+            break;
+        }
+        left = left.map(|left: i32| left - 1);
         machine.settle();
         let shown = machine.state.campaign.shown.clone();
         if machine.take_mission() {
-            said.push(fight(&mut machine, &library, &rules, wins));
+            let fought = fight(&mut machine, &library, &rules, wins);
             machine.back();
+            left = left.or(fought.starts_with(until).then_some(MORE));
+            said.push(fought);
         } else if shown.making == Making::Character {
             machine.character_is_made();
         } else if let Some(talk) = &shown.talk {
-            said.push(format!("talk: {}", talk.text));
+            said.push(format!("talk: {}", talk.text.chars().take(80).collect::<String>()));
             assert!(machine.answer(0) || machine.proceed());
         } else if let Some(menu) = &shown.menu {
+            // The next choice each time that a menu comes back.
+            let seen = visits.entry(menu.number).or_insert(0);
+            let choice = *seen % menu.choices.len().max(1);
+            *seen += 1;
             let id = &machine.data().names.menus[menu.number as usize];
-            said.push(format!("menu {id} with {} choices", menu.choices.len()));
-            if !machine.choose(0) {
+            let text = menu.choices.get(choice).map(|own| own.text.as_str());
+            said.push(format!("menu {id}, {} choices: {text:?}", menu.choices.len()));
+            if !machine.choose(choice) {
                 break;
             }
+        } else if hours < days * 24.0 {
+            go_near_an_enemy(&mut machine, wins);
+            let passed = machine.travel(days * 24.0 - hours);
+            hours += passed;
+            said.push(format!("{passed:.1} hours on the map"));
+            assert!(passed > 0.0 || machine.state.campaign.shown != shown, "{said:#?}");
         } else {
-            said.push("map".into());
             break;
         }
-        machine.take_events();
+        // The screens for parties and loot are closed as soon as they are open.
+        let opens = |event: &Event| match event {
+            Event::Asked { operation, .. } => ["exchange", "loot", "trade", "party", "equip"]
+                .iter()
+                .any(|own| operation.contains(own)),
+            _ => false,
+        };
+        if machine.take_events().iter().any(opens) {
+            machine.back();
+        }
     }
+    let mistakes = machine.mistakes();
+    said.extend(mistakes.map(|own| format!("  {} {}: {}", own.script, own.place, own.why.en)));
     said
 }
 
@@ -147,7 +213,15 @@ fn fight(machine: &mut Machine, library: &Library, rules: &Arc<Rulebook>, wins: 
         let ahead = Vec3::from(own.axes[1]);
         (i64::from(own.entry), Frame::upright(Vec3::new(x, y, 0.0), (-ahead.x).atan2(ahead.y)))
     };
-    let stage = Stage { entries: entries.map(entry).collect(), ..Stage::default() };
+    let bounds = [Vec2::ZERO, Vec2::splat(300.0)];
+    let mut entries: BTreeMap<i64, Frame> = entries.map(entry).collect();
+    if entries.is_empty() {
+        // The scene is not there. Defenders come in at the entry points up to 3, and the others 60 m away.
+        let at = |n: i64| Vec3::new(150.0, if n < 4 { 120.0 } else { 180.0 }, 0.0);
+        entries =
+            (0..8).map(|n| (n, Frame::upright(at(n), if n < 4 { 0.0 } else { PI }))).collect();
+    }
+    let stage = Stage { entries, bounds, ..Stage::default() };
     let lacking = machine.begin_mission(rules.clone(), &stage).unwrap();
     let mission = machine.mission.as_mut().unwrap();
     let count = |mission: &Mission| {
@@ -182,6 +256,14 @@ fn fight(machine: &mut Machine, library: &Library, rules: &Arc<Rulebook>, wins: 
             let mission = machine.mission.as_ref().unwrap();
             let others = mission.agents.iter().filter(|id| Some(*id) != mission.player);
             let others: Vec<usize> = others.collect();
+            let own = mission.player.filter(|own| mission.agents.is_alive(*own));
+            let fights = own.is_some_and(|own| {
+                let alive = others.iter().filter(|id| mission.agents.is_alive(**id));
+                alive.into_iter().any(|id| mission.relation(own, *id) < 0)
+            });
+            if fights {
+                continue;
+            }
             if talks > 0 || !others.into_iter().any(|id| machine.talk_to(id)) {
                 machine.leave_mission();
             }
@@ -203,10 +285,24 @@ fn fight(machine: &mut Machine, library: &Library, rules: &Arc<Rulebook>, wins: 
 #[ignore = "needs OPENWARBAND_GAME"]
 fn the_campaign_of_the_original_goes_on_behind_its_first_fight() {
     for wins in [true, false] {
-        let said = begin_campaign("Native", 60, wins);
+        let said = play_campaign("Native", "mst_meeting_merchant", 0.0, wins);
         said.iter().for_each(|line| println!("{line}"));
         let has = |wanted: &str| said.iter().any(|line| line.contains(wanted));
         assert!(has("mst_alley_fight") && has("start_phase_4"), "it stops there");
-        assert_eq!(said.last().map(String::as_str), Some("map"));
+        assert!(has("mst_meeting_merchant") && !has("0 lines"), "nobody talks to him");
+    }
+}
+
+#[test]
+#[ignore = "needs OPENWARBAND_GAME, and other modules in it"]
+fn whoever_is_caught_on_the_map_fights_his_battle_to_its_end() {
+    for module in ["swconquest", "undead-calradia"] {
+        for wins in [true, false] {
+            println!("== {module}, {}", if wins { "won" } else { "lost" });
+            let said = play_campaign(module, "mst_lead_charge", 30.0, wins);
+            said.iter().for_each(|line| println!("{line}"));
+            let battle = said.iter().find(|line| line.starts_with("mst_lead_charge"));
+            assert!(battle.is_some_and(|line| line.contains("left None")), "{module}: {battle:?}");
+        }
     }
 }

@@ -195,6 +195,8 @@ pub struct Action {
 pub struct Actions {
     all: Vec<Action>,
     names: HashMap<String, u16>,
+    /// The table does not say how the actions behave: it is older than Warband.
+    pub(crate) are_old: bool,
 }
 
 fn missing(row: &Row, name: &str) -> Problem {
@@ -230,16 +232,24 @@ impl Actions {
             let action = Action {
                 name: id.show().into_owned(),
                 flags: Flags(row.whole("flags").ok_or_else(|| missing(row, "flags"))? as u32),
-                // Tables that are older than Warband have none.
                 master: Master(row.whole("master_flags").unwrap_or(0) as u32),
                 parts: parts.collect::<Result<_, _>>()?,
             };
+            out.are_old |= row.whole("master_flags").is_none();
             let Ok(number) = u16::try_from(out.all.len()) else { break };
             // Of two with one name, the first is meant.
             out.names.entry(action.name.clone()).or_insert(number);
             out.all.push(action);
         }
         Ok(out)
+    }
+
+    /// Lets those of an old table behave as the ones with the same names in another one.
+    pub(crate) fn behave_like(&mut self, others: &Self) {
+        for action in &mut self.all {
+            let same = others.find(&action.name).and_then(|number| others.get(number));
+            action.master = same.map_or(action.master, |same| same.master);
+        }
     }
 
     pub fn get(&self, number: u16) -> Option<&Action> {
@@ -253,5 +263,24 @@ impl Actions {
 
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &Action> {
         self.all.iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_table_from_before_warband_takes_the_behaviour_of_the_same_actions() {
+        let read = |text: &str| {
+            Actions::new(&openwarband_module::read("actions.txt", text.into()).unwrap()).unwrap()
+        };
+        let mut old = read("2\n ready 7 1\n  1.0 clip 0 30 0 0 0.0 0.0 0.0 0.0 \n own 0 0\n");
+        let new = read("1\n ready 0 606089226 1\n  1.0 clip 0 30 0 0 0.0 0.0 0.0 0.0 \n");
+        assert!(old.are_old && !new.are_old);
+        old.behave_like(&new);
+        let master = |name: &str| old.get(old.find(name).unwrap()).unwrap().master.0;
+        assert_eq!((master("ready"), master("own")), (606_089_226, 0));
+        assert_eq!(old.get(0).unwrap().flags.0, 7);
     }
 }

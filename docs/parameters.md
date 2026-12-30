@@ -68,6 +68,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
+| `battle.apart` | 100 | 1, 2000 | chosen for this engine | Metres between both sides at the beginning, in scenes that make their entry points themselves. |
 | `battle.least` | 30 | 2, 60000 | chosen for this engine | People and riders on both sides of a battlefield at once, with the smallest battle size. |
 | `battle.most` | 150 | 2, 60000 | chosen for this engine | The same with the largest one. |
 

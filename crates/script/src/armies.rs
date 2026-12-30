@@ -5,14 +5,15 @@
 //! fight, each party of a side gives as large a part as it has, and the first stacks of a party come first.
 
 use crate::{
-    battle::{Comes, Record},
+    battle::{Comes, Record, Stage},
     campaign::Stack,
     machine::{Does, Machine},
     scenes::in_group,
 };
+use glam::Vec2;
 use openwarband_mission::{AgentId, Frame, Kind, MOST_AGENTS, Status};
 use openwarband_words::say;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, f32::consts::PI};
 
 /// `mtef_`.
 const ENEMY_PARTY: i64 = 0x1;
@@ -28,6 +29,11 @@ const NO_REGULARS: i64 = 0x400;
 const INFANTRY_FIRST: i64 = 0x1_0000;
 const REVERSE_ORDER: i64 = 0x100_0000;
 const USE_EXACT_NUMBER: i64 = 0x200_0000;
+
+/// `sf_auto_entry_points` in `header_scenes.py`.
+const AUTO_ENTRY_POINTS: i64 = 0x400;
+/// `sf_no_horses`.
+const NO_HORSES: i64 = 0x800;
 
 /// The party of the player.
 const OWN: i64 = 0;
@@ -107,6 +113,26 @@ pub(crate) struct Armies {
 }
 
 impl Machine {
+    /// Where people of a record come in if the scene has no such entry point. Where the original puts those that
+    /// it makes itself is not known: here both sides look at each other across the middle.
+    pub(crate) fn made_entry(&self, stage: &Stage, record: &Record, scene: i64) -> Frame {
+        let [low, high] = stage.bounds;
+        let flags = usize::try_from(scene).ok().and_then(|scene| self.data.scene_flags.get(scene));
+        let far = self.rules.apart.min((high.y - low.y) * 0.8) / 2.0;
+        let (off, yaw) = match record.flags {
+            _ if flags.is_none_or(|flags| flags & AUTO_ENTRY_POINTS == 0) => (0.0, 0.0),
+            flags if flags & DEFENDERS != 0 => (-far, 0.0),
+            flags if flags & ATTACKERS != 0 => (far, PI),
+            _ => (0.0, 0.0),
+        };
+        let at = (low + high) / 2.0 + Vec2::Y * off;
+        let ground = self.ground.as_ref().and_then(|ground| {
+            // From high above, where nothing is in the way yet.
+            ground.terrain(at)
+        });
+        Frame::upright(at.extend(ground.unwrap_or(0.0)), yaw)
+    }
+
     /// Those of a stack who can fight.
     fn fit(&self, stack: &Stack) -> Option<Fit> {
         let own = self.state.campaign.troop(stack.troop)?;
@@ -422,5 +448,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
     // Everybody whom the records name is there as soon as a mission has begun.
+    ("scene_allows_mounted_units", |m, _| {
+        let scene = m.mission.as_ref().and_then(|own| usize::try_from(own.scene).ok());
+        let flags = scene.and_then(|scene| m.data.scene_flags.get(scene));
+        flags.is_some_and(|flags| flags & NO_HORSES == 0)
+    }),
     ("mission_tpl_are_all_agents_spawned", |m, _| m.mission.is_some()),
 ];

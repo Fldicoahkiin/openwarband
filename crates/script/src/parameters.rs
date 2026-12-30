@@ -3,7 +3,7 @@
 use crate::levels::HIGHEST;
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
-pub static PARAMETERS: [Parameter; 17] = [
+pub static PARAMETERS: [Parameter; 18] = [
     Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Measured, || {
         say!(
             "Health of somebody without any strength or skill. Each point of strength adds one.",
@@ -117,6 +117,12 @@ pub static PARAMETERS: [Parameter; 17] = [
     }),
     Parameter::whole("battle.most", 150.0, [2.0, 60000.0], Origin::Unknown, || {
         say!("The same with the largest one.", "调到最大时多少人。")
+    }),
+    Parameter::number("battle.apart", 100.0, [1.0, 2000.0], Origin::Unknown, || {
+        say!(
+            "Metres between both sides at the beginning, in scenes that make their entry points themselves.",
+            "场景自己生成出生点时，双方开始时相距多少米。"
+        )
     }),
 ];
 
@@ -343,6 +349,8 @@ pub struct Rules {
     pub map: MapRules,
     /// People on a battlefield at once with the smallest and the largest battle size.
     pub battle: [i64; 2],
+    /// Metres between both sides where the scene has no entry points of its own.
+    pub apart: f32,
 }
 
 /// How parties move and see on the map.
@@ -395,6 +403,7 @@ impl Rules {
             ]
             .map(whole),
             battle: ["battle.least", "battle.most"].map(whole),
+            apart: real("battle.apart"),
             map: MapRules {
                 speed: real("map.speed"),
                 riders: real("map.speed_riders"),

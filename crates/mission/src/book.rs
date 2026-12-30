@@ -14,7 +14,14 @@ impl Rulebook {
 
     /// The same for a module that has something over it.
     pub fn open_module(game: &Path, module: &Folder, library: &Library) -> Result<Self, Problem> {
-        let actions = Actions::new(&module.table("actions.txt")?)?;
+        const ACTIONS: &str = "actions.txt";
+        let mut actions = Actions::new(&module.table(ACTIONS)?)?;
+        // What a module from before Warband leaves out stands in that of the game.
+        if actions.are_old
+            && let Ok(usual) = Folder::new(game.join("Modules/Native")).table(ACTIONS)
+        {
+            actions.behave_like(&Actions::new(&usual)?);
+        }
         let items = ItemKind::all(&module.table("item_kinds1.txt")?);
         let (clips, _) = Clips::new(&actions, |name| library.clip(name).ok());
         let mut rules = Self::new(actions, items);

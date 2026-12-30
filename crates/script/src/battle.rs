@@ -172,10 +172,9 @@ impl Machine {
         for (number, frame) in &stage.entries {
             mission.set_entry(*number, Entry { frame: *frame, generated: false });
         }
-        let middle = (stage.bounds[0] + stage.bounds[1]) / 2.0;
         for record in &template.records {
             if mission.entry(record.entry).is_none() {
-                let frame = Frame::upright(middle.extend(0.0), 0.0);
+                let frame = self.made_entry(stage, record, next.scene);
                 mission.set_entry(record.entry, Entry { frame, generated: true });
             }
             if let Ok(team) = usize::try_from(record.team()) {

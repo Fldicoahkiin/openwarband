@@ -577,6 +577,8 @@ pub struct Data {
     pub sites: Vec<i64>,
     /// What `module.ini` says, by its names.
     pub settings: BTreeMap<String, String>,
+    /// The `sf_` flags of each scene.
+    pub scene_flags: Vec<i64>,
     /// How high the water stands in each scene.
     pub water: Vec<f64>,
     /// Price and frequency of each modifier of items, compared with a plain one. The game has them beside its
@@ -859,6 +861,8 @@ impl Campaign {
                 false => vec![],
             },
             settings: settings("module.ini"),
+            scene_flags: (rows("scenes.txt", "scenes")?.iter().map(|row| whole(row, "flags")))
+                .collect(),
             water: (rows("scenes.txt", "scenes")?.iter())
                 .map(|row| row.real("water").unwrap_or(0.0))
                 .collect(),

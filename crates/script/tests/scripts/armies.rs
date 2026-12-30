@@ -275,3 +275,21 @@ fn others_come_while_the_battle_goes_on_and_it_is_known_how_many_teams_are_left(
     // Nobody talks to his enemies.
     assert!(!machine.talk_to(1) && !machine.talk_to(77));
 }
+
+#[test]
+fn both_sides_face_each_other_in_a_scene_that_makes_its_entry_points_itself() {
+    for (flags, wanted) in [(0x400, [-50.0, 50.0]), (0, [0.0, 0.0])] {
+        let module = Module::default().file("scenes.txt", move |_| {
+            format!("scenesfile version 1\n 1\nscn_field field {flags} none none -100.0 -100.0 100.0 100.0 -0.5 0x0 \n  0 \n  0 \n outer_terrain_plain \n")
+        });
+        let (mut machine, _) = war(&format!("field-{flags}"), module, &[DEFENDERS, ATTACKERS]);
+        let stage = Stage { bounds: stage().bounds, ..Stage::default() };
+        machine.begin_mission(rules(), &stage).unwrap();
+        let mission = machine.mission.as_ref().unwrap();
+        let entries = [1, 4].map(|entry| mission.entry(entry).unwrap());
+        assert!(entries.iter().all(|entry| entry.generated));
+        assert_eq!(entries.map(|entry| entry.frame.at.y), wanted);
+        let ahead = entries.map(|entry| (entry.frame.axes * Vec3::Y).y.round());
+        assert_eq!(ahead, if flags == 0 { [1.0, 1.0] } else { [1.0, -1.0] });
+    }
+}
