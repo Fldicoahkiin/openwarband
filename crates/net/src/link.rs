@@ -178,9 +178,11 @@ impl Link {
         transport: Arc<TransportConfig>,
         server: Option<Arc<ServerConfig>>,
     ) -> Self {
-        let config = Arc::new(EndpointConfig::default());
+        let mut config = EndpointConfig::default();
+        // Every packet of a connection can be told from a question for servers by its first byte.
+        config.grease_quic_bit(false);
         Self {
-            endpoint: Endpoint::new(config, server, false, None),
+            endpoint: Endpoint::new(Arc::new(config), server, false, None),
             limits,
             transport,
             key: key.clone(),

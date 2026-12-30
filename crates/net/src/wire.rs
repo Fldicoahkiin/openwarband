@@ -214,7 +214,7 @@ macro_rules! parts {
                 $(self.$part.put(to);)*
             }
 
-            fn take(from: &mut Reader) -> Option<Self> {
+            fn take(from: &mut $crate::wire::Reader) -> Option<Self> {
                 Some(Self { $($part: Wire::take(from)?),* })
             }
         }
@@ -235,7 +235,7 @@ macro_rules! cases {
                 }
             }
 
-            fn take(from: &mut Reader) -> Option<Self> {
+            fn take(from: &mut $crate::wire::Reader) -> Option<Self> {
                 match u8::take(from)? {
                     $($number => Some(Self::$case { $($part: Wire::take(from)?),* }),)*
                     _ => None,

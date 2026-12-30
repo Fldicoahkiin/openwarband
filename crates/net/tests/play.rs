@@ -9,7 +9,7 @@ use glam::{Vec2, Vec3};
 use openwarband_mission::{
     Actions, Blow, Control, Frame, Hurts, ItemKind, Level, Rulebook, Status, Way,
 };
-use openwarband_net::{About, Client, Going, Key, Note, Server, Visitor};
+use openwarband_net::{About, Client, Console, Going, Key, Note, Server, Visitor};
 use openwarband_script::{Machine, Stage, Struck, Thing, Troop};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use support::Module;
@@ -45,8 +45,14 @@ fn module(name: &str) -> (PathBuf, Vec<String>) {
         .script("chooses", "multiplayer_send_int_to_server 1 0")
         .script("floods", "try_for_range :n 0 5000\nmultiplayer_send_int_to_server 1 0\ntry_end")
         .script("next", "start_multiplayer_mission 0 7 1")
+        .script("goes_on", "start_multiplayer_mission 0 0 0")
+        .script("game_get_console_command", "store_script_param $command 1\nstore_script_param $value 2\nstr_store_string s0 \"noted\"")
         .script("counts", "multiplayer_get_my_player $me\nplayer_get_kill_count $kills 1\nget_player_agent_no $agent")
         .file("item_kinds1.txt", |_| ITEMS.into())
+        .file("scenes.txt", |_| {
+            let scene = |name: &str| format!("scn_{name} {name} 0 none none -100.0 -100.0 100.0 100.0 -100.0 0x0 \n  0 \n  0 \n outer \n");
+            format!("scenesfile version 1\n 3\n{}{}{}", scene("field"), scene("ruins"), scene("town"))
+        })
         .file("mission_templates.txt", |module| {
             let events = [(-25, "comes"), (-26, "falls"), (-15, "joins"), (-29, "leaves"), (-16, "ends"), (0, "spawns")];
             let line = |(kind, script): (i64, &str)| {
@@ -94,8 +100,8 @@ impl Game {
             rules: Arc::new(Rulebook::new(actions, items)),
             folder,
             globals,
+            server: Server::new(net.now, &Key::new().unwrap(), SUM).unwrap(),
             net,
-            server: Server::new(&Key::new().unwrap(), SUM).unwrap(),
             guests: vec![],
             notes: vec![],
         };
@@ -107,7 +113,7 @@ impl Game {
 
     fn visitor(name: &str) -> Visitor {
         let about = About { name: name.into(), is_admin: true, ..About::default() };
-        Visitor { about, password: String::new(), sum: SUM }
+        Visitor { about, password: String::new(), sum: SUM, trusts: None }
     }
 
     fn enter(&mut self, key: &Key, visitor: Visitor) -> usize {
@@ -317,7 +323,7 @@ fn whoever_loses_his_connection_finds_his_place_again() {
 fn a_server_says_no_to_those_who_do_not_fit_and_leaders_are_those_it_knows() {
     let mut game = Game::new("refuses", way());
     let leader = Key::new().unwrap();
-    game.server.leaders.insert(leader.identity());
+    game.server.lead(leader.identity(), true, &mut game.house).unwrap();
     game.house.online.hosting.password = "open".into();
     let with = |password: &str, sum: [u8; 32]| Visitor {
         password: password.into(),
@@ -377,4 +383,71 @@ fn guests_go_on_to_the_next_mission() {
         |machine: &Machine| machine.mission.as_ref().unwrap().agents.iter().collect::<Vec<_>>();
     assert_eq!(ids(&game.guests[0].machine), ids(&game.house));
     assert_eq!(ids(&game.house).len(), 2);
+}
+
+/// Runs a line of the console.
+fn tell(game: &mut Game, console: &mut Console, line: &str) -> Result<String, String> {
+    let said = console.run(game.net.now, line, &mut game.server, &mut game.house);
+    said.map(|words| words.en).map_err(|words| words.en)
+}
+
+#[test]
+fn the_console_begins_a_game_and_scenes_follow_each_other() {
+    let mut game = Game::new("console", way());
+    let mut console = Console::default();
+    let mut tell = |game: &mut Game, line: &str| tell(game, &mut console, line);
+    assert!(tell(&mut game, "start").unwrap_err().contains("set_mission"));
+    for line in [
+        "set_server_name The Yard",
+        "set_mission one",
+        "set_map ruins",
+        "add_map scn_town",
+        "set_factions none town",
+        "set_max_players 32",
+    ] {
+        assert_eq!(tell(&mut game, line).unwrap(), "done", "{line}");
+    }
+    assert!(tell(&mut game, "add_map moon").unwrap_err().contains("moon"));
+    assert!(tell(&mut game, "set_nothing 1").unwrap_err().contains("help"));
+    assert_eq!(tell(&mut game, "set_friendly_fire 1").unwrap(), "friendly_fire is 1");
+    // The module answers for what is its own.
+    assert_eq!(tell(&mut game, "set_respawn_period 7").unwrap(), "noted");
+    assert_eq!(["$command", "$value"].map(|name| game.global(&game.house, name)), [6, 7]);
+    tell(&mut game, "start").unwrap();
+    game.run(0.5);
+    let scene = |game: &Game| game.house.mission.as_ref().unwrap().scene;
+    assert_eq!((scene(&game), game.house.online.tallies[1].faction), (1, 1));
+    for wanted in [2, 1, 2] {
+        game.call_house("goes_on");
+        game.run(0.5);
+        assert_eq!(scene(&game), wanted);
+    }
+    let sign = game.server.sign("Yard", &game.house);
+    assert_eq!(
+        (&*sign.name, &*sign.mission, &*sign.scene, sign.most),
+        ("The Yard", "mst_one", "scn_town", 33)
+    );
+}
+
+#[test]
+fn a_server_knows_its_guests_again_after_it_has_ended() {
+    let folder = std::env::temp_dir().join(format!("openwarband-server-{}", std::process::id()));
+    let (ada, bo) = (Key::new().unwrap(), Key::new().unwrap());
+    let mut console = Console::default();
+    let mut run = |guests: &[&Key], line: &str| {
+        let mut game = Game::new("again", way());
+        game.server = Server::open(game.net.now, &folder, SUM, &mut game.house).unwrap();
+        for key in guests {
+            game.enter(key, Game::visitor("somebody"));
+            game.run(2.0);
+        }
+        _ = tell(&mut game, &mut console, line);
+        game.run(1.0);
+        let about = |number| game.house.online.player(number).map(|player| player.about.clone());
+        [1, 2].map(|number| about(number).map(|about| (about.unique.unwrap(), about.is_admin)))
+    };
+    assert_eq!(run(&[&ada, &bo], "add_admin 2"), [Some((1, false)), Some((2, true))]);
+    assert_eq!(run(&[&bo, &ada], "ban_player 2"), [Some((2, true)), None]);
+    assert_eq!(run(&[&ada, &bo], ""), [Some((2, true)), None]);
+    _ = std::fs::remove_dir_all(&folder);
 }

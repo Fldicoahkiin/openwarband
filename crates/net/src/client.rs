@@ -6,7 +6,7 @@
 //! a second ago, between two moments that the server has told.
 
 use crate::{
-    key::Key,
+    key::{Identity, Key},
     link::{Channel, Happening, Limits, Link, PeerId},
     message::{About, Asks, Head, House, MOST_STEPS, Standing, Steers, Sum, Tells},
     row::{Keys, Row, between},
@@ -49,6 +49,9 @@ pub struct Visitor {
     pub password: String,
     /// The sum of the tables of his module.
     pub sum: Sum,
+    /// The key that this server had the last time. If it has another one now, it is not the same server, and does
+    /// not get the password.
+    pub trusts: Option<Identity>,
 }
 
 pub struct Client {
@@ -242,6 +245,11 @@ impl Client {
         self.ask(now, &Asks::Say { text: text.to_owned(), is_for_team });
     }
 
+    /// The key of the server, once it has shown that it has it.
+    pub fn server(&self) -> Option<Identity> {
+        self.visitor.trusts
+    }
+
     /// How long a message takes there and back.
     pub fn delay(&self) -> Option<Duration> {
         self.link.delay(self.peer?)
@@ -285,8 +293,18 @@ impl Client {
         let happened: Vec<_> = self.link.take().collect();
         for happening in happened {
             match happening {
-                Happening::Arrived { peer, .. } if self.peer == Some(peer) => {
-                    let Visitor { about, password, sum } = self.visitor.clone();
+                Happening::Arrived { peer, identity, .. } if self.peer == Some(peer) => {
+                    let Visitor { about, password, sum, trusts } = self.visitor.clone();
+                    if trusts.is_some_and(|trusts| trusts != identity) {
+                        let why = say!(
+                            "at this address is another server than the last time",
+                            "这个地址现在是另一台服务器，和上次的不是同一台"
+                        );
+                        self.link.close(now, peer, why.clone());
+                        return self.end(machine, why);
+                    }
+                    // Whoever comes back wants the same one.
+                    self.visitor.trusts = Some(identity);
                     self.ask(now, &Asks::Hello { sum, about, password });
                 }
                 Happening::Message { peer, bytes, .. } if self.peer == Some(peer) => {

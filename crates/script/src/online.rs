@@ -71,6 +71,9 @@ pub struct Newcomer {
     /// What stays the same whatever he calls himself, such as the number of his account or his address. Bans go
     /// by it, and without one he cannot be banned.
     pub identity: String,
+    /// The number that stands for his identity in scripts, if whoever connects people keeps a list of them. Otherwise
+    /// it is worked out from the identity, and somebody else may happen to have the same one.
+    pub unique: Option<i64>,
     /// Where he plays, such as an IP address.
     pub address: String,
     /// The number of his skin: 0 for a man and 1 for a woman in Native.
@@ -617,7 +620,9 @@ impl Machine {
     }
 
     /// Bans a player and lets him go.
-    fn ban(&mut self, number: i64, is_short: bool, ends: Option<f64>, by: Option<String>) {
+    /// Throws somebody out, and does not let him in again: for ever, until the server ends, or until a moment of the
+    /// clock of the game.
+    pub fn ban(&mut self, number: i64, is_short: bool, ends: Option<f64>, by: Option<String>) {
         let about = self.online.player(number).map(|player| player.about.clone());
         if let Some(about) = about.filter(|_| self.online.me != Some(number)) {
             let (identity, name) = (about.identity, about.name);
@@ -690,18 +695,19 @@ enum Holds {
 }
 
 /// A number for an identity, the same one whenever somebody asks. An identity that is a number gives itself.
-fn number_of(identity: &str) -> i64 {
+fn number_of(about: &Newcomer) -> i64 {
+    let identity = &about.identity;
     let own = identity.parse::<i64>().ok().filter(|number| (1..1 << 31).contains(number));
     let mixed = identity.bytes().fold(0xcbf2_9ce4_8422_2325u64, |all, byte| {
         (all ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     });
-    own.unwrap_or(((mixed >> 33) as i64).max(1))
+    about.unique.or(own).unwrap_or(((mixed >> 33) as i64).max(1))
 }
 
 /// The name that others see.
 fn username(m: &Machine, player: i64, is_real: bool) -> String {
     let Some(player) = m.online.player(player) else { return String::new() };
-    let other = m.online.pseudonyms.get(&number_of(&player.about.identity));
+    let other = m.online.pseudonyms.get(&number_of(&player.about));
     other.filter(|_| !is_real).unwrap_or(&player.about.name).clone()
 }
 
@@ -841,7 +847,14 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         if let Some(mission) = &mut m.mission {
             mission.ends = Some(mission.time);
         }
-        let (mission, scene) = (m.get(v, 0), m.get(v, 1));
+        let (mission, mut scene) = (m.get(v, 0), m.get(v, 1));
+        let is_chosen = v.count < 3 || m.get(v, 2) != 0;
+        // Unless somebody has chosen the scene, the next one of the list follows. Which value says so is a guess.
+        let hosting = &mut m.online.hosting;
+        if !is_chosen && !hosting.rotation.is_empty() {
+            hosting.rotation_at = (hosting.rotation_at + 1) % hosting.rotation.len();
+            scene = hosting.rotation[hosting.rotation_at];
+        }
         let campaign = &mut m.state.campaign;
         (campaign.next.mission, campaign.next.scene) = (mission, scene);
         campaign.shown.ask_mission();
@@ -1070,7 +1083,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     // Nobody shares a campaign yet.
     ("multiplayer_is_campaign", |_, _| false),
     ("player_set_is_admin", |m, v| set(m, v, |player, is| player.about.is_admin = is != 0)),
-    ("player_get_unique_id", |m, v| get(m, v, 0, |player| number_of(&player.about.identity))),
+    ("player_get_unique_id", |m, v| get(m, v, 0, |player| number_of(&player.about))),
     ("player_set_skin", |m, v| set(m, v, |player, skin| player.about.gender = skin)),
     ("player_set_banner_id", |m, v| set(m, v, |player, banner| player.about.banner = banner)),
     ("player_set_username", |m, v| {

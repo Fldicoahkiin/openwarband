@@ -1,12 +1,14 @@
 //! The server: works everything out, and tells each guest what he has to know.
 
 use crate::{
+    book::Book,
     key::{Identity, Key},
     link::{Channel, Happening, Limits, Link, PeerId},
     message::{
         About, Asks, Head, House, MOST_STEPS, Shot, Standing, Steers, Sum, Tells, Ways, Whole,
     },
     row::{Keys, Row},
+    socket::Sign,
     wire::{Wire, read, written},
 };
 use openwarband_mission::{AgentId, Control, Gear, Mission, Status, TEAMS};
@@ -14,7 +16,9 @@ use openwarband_script::{Chat, Machine, Newcomer, Seat, Tally, To};
 use openwarband_words::{Words, say};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
+    io,
     net::SocketAddr,
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -63,14 +67,19 @@ pub enum Note {
         text: String,
         is_for_team: bool,
     },
+    /// Something could not be written into the files of the server.
+    NotKept(String),
 }
 
 pub struct Server {
     link: Link,
     sum: Sum,
     pub rules: Rules,
-    /// Those who may lead the server. Nothing that a guest says about himself makes him one of them.
-    pub leaders: BTreeSet<Identity>,
+    /// Who has been here before, and who leads the server. Nothing that a guest says about himself makes him a leader.
+    book: Option<Book>,
+    leaders: BTreeSet<Identity>,
+    /// How many people may still come who have never been here.
+    strangers: Purse,
     guests: Vec<Guest>,
     /// Steps that have passed.
     tick: u32,
@@ -112,17 +121,20 @@ struct Guest {
 #[derive(Clone, Copy, Debug)]
 struct Purse {
     left: f64,
+    /// What it gets in a second, and what it holds.
+    second: f64,
+    most: f64,
     at: Instant,
 }
 
 impl Purse {
     fn new(now: Instant, second: f64) -> Self {
-        Self { left: second * 4.0, at: now }
+        Self { left: second * 4.0, second, most: second * 4.0, at: now }
     }
 
-    fn spend(&mut self, now: Instant, second: f64, costs: f64) -> bool {
+    fn spend(&mut self, now: Instant, costs: f64) -> bool {
         let passed = now.saturating_duration_since(self.at).as_secs_f64();
-        self.left = (self.left + passed * second).min(second * 4.0) - costs;
+        self.left = (self.left + passed * self.second).min(self.most) - costs;
         self.at = now;
         self.left >= 0.0
     }
@@ -260,6 +272,10 @@ impl Known {
     }
 }
 
+/// People whom the server has never seen, and who may come at once. After that it is one in a second, so that
+/// nobody can fill its files with keys.
+const MOST_STRANGERS: f64 = 120.0;
+
 /// Time for the first message.
 const GREETS: Duration = Duration::from_secs(10);
 
@@ -269,6 +285,10 @@ const TOGETHER: usize = 200;
 /// Letters in what somebody says, and in a name.
 const MOST_SAID: usize = 200;
 const LONGEST_NAME: usize = 28;
+
+/// Letters in each line of what the server says about itself. All of them together fit into the answer to a
+/// question for servers.
+const MOST_ON_SIGN: usize = 28;
 
 fn ways(mission: &Mission, id: AgentId) -> Ways {
     let agents = &mission.agents;
@@ -317,16 +337,34 @@ fn clean(text: &str, most: usize) -> String {
 }
 
 impl Server {
-    /// Waits for guests who play the module with this sum. The machine has to be a server already, see
-    /// [`Machine::host`].
-    pub fn new(key: &Key, sum: Sum) -> Result<Self, Words> {
+    /// Waits for guests who play the module with this sum, and remembers them in this folder. The machine has to be
+    /// a server already, see [`Machine::host`].
+    pub fn open(
+        now: Instant,
+        folder: &Path,
+        sum: Sum,
+        machine: &mut Machine,
+    ) -> Result<Self, Words> {
+        let (book, key) = Book::open(folder).map_err(|error| {
+            let folder = folder.display();
+            say!("{folder} cannot be used: {error}", "{folder} 不能用：{error}")
+        })?;
+        machine.online.banned = book.banned.clone();
+        let leaders = book.leaders.clone();
+        Ok(Self { book: Some(book), leaders, ..Self::new(now, &key, sum)? })
+    }
+
+    /// The same without remembering anybody.
+    pub fn new(now: Instant, key: &Key, sum: Sum) -> Result<Self, Words> {
         // Only the greeting and what scripts send come from guests.
         let limits = Limits { message: 1 << 16, ..Limits::default() };
         Ok(Self {
             link: Link::server(key, limits)?,
             sum,
             rules: Rules::default(),
+            book: None,
             leaders: BTreeSet::new(),
+            strangers: Purse { left: MOST_STRANGERS, second: 1.0, most: MOST_STRANGERS, at: now },
             guests: vec![],
             tick: 0,
             known: Known::default(),
@@ -459,9 +497,8 @@ impl Server {
 
     fn hear(&mut self, now: Instant, machine: &mut Machine, peer: PeerId, bytes: &[u8]) {
         let Some(at) = self.find(peer) else { return };
-        let (rules, guest) = (&self.rules, &mut self.guests[at]);
-        let fits = guest.messages.spend(now, rules.messages, 1.0)
-            & guest.bytes.spend(now, rules.bytes, bytes.len() as f64);
+        let guest = &mut self.guests[at];
+        let fits = guest.messages.spend(now, 1.0) & guest.bytes.spend(now, bytes.len() as f64);
         if !fits {
             let why = say!("you have sent too much", "你发来的东西太多");
             return self.dismiss(now, machine, at, why);
@@ -539,22 +576,92 @@ impl Server {
             return;
         }
         let name = Some(clean(&about.name, LONGEST_NAME)).filter(|name| !name.is_empty());
+        let name = name.unwrap_or_else(|| "Player".into());
+        let is_stranger = self.book.as_ref().is_some_and(|book| !book.knows(identity));
+        if is_stranger && !self.strangers.spend(now, 1.0) {
+            let why =
+                say!("too many come at once, try again soon", "一下子来的人太多，请过会儿再试");
+            return self.refuse(now, at, why);
+        }
         let who = Newcomer {
-            name: name.unwrap_or_else(|| "Player".into()),
+            name: name.clone(),
             identity: identity.to_string(),
             address: address.ip().to_canonical().to_string(),
             is_admin: self.leaders.contains(&identity),
             ..about.newcomer()
         };
-        let name = who.name.clone();
         let Some(seat) = machine.seat(who) else {
             let why = say!("there is no place for you", "没有你的位置：人满了，或者你被禁止进入");
             return self.refuse(now, at, why);
         };
+        if let Some(number) = self.book.as_mut().map(|book| book.number(identity, &name)) {
+            let number = self.keep(number);
+            if let Some(player) = machine.online.player_mut(seat.number) {
+                player.about.unique = number;
+            }
+        }
         self.guests[at].seat = Some(seat);
         self.guests[at].stage = Stage::Loads;
         self.notes.push(Note::Came { number: seat.number, name, identity, address });
         self.welcome(now, machine, at);
+    }
+
+    /// What came of writing something down.
+    fn keep<T>(&mut self, kept: io::Result<T>) -> Option<T> {
+        match kept {
+            Ok(value) => Some(value),
+            Err(error) => {
+                self.notes.push(Note::NotKept(error.to_string()));
+                None
+            }
+        }
+    }
+
+    /// The key of a player.
+    pub fn identity_of(&self, number: i64) -> Option<Identity> {
+        let is_it = |guest: &&Guest| guest.seat.is_some_and(|seat| seat.number == number);
+        self.guests.iter().find(is_it).map(|guest| guest.identity)
+    }
+
+    /// Lets somebody lead the server from now on, or not any more.
+    pub fn lead(&mut self, who: Identity, leads: bool, machine: &mut Machine) -> io::Result<()> {
+        match leads {
+            true => _ = self.leaders.insert(who),
+            false => _ = self.leaders.remove(&who),
+        }
+        for guest in self.guests.iter().filter(|guest| guest.identity == who) {
+            let player = guest.seat.and_then(|seat| machine.online.player_mut(seat.number));
+            player.into_iter().for_each(|player| player.about.is_admin = leads);
+        }
+        let Some(book) = &mut self.book else { return Ok(()) };
+        book.leaders = self.leaders.clone();
+        book.keep_leaders()
+    }
+
+    /// Says something to all in the name of the server.
+    pub fn announce(&mut self, now: Instant, text: &str) {
+        let text = clean(text, MOST_SAID);
+        self.send_all(now, &written(&Tells::Said { from: -1, text, is_for_team: false }), |_| true);
+    }
+
+    /// What it tells those who look for servers.
+    pub fn sign(&self, module: &str, machine: &Machine) -> Sign {
+        let cut = |text: &str| clean(text, MOST_ON_SIGN);
+        let mission = machine.mission.as_ref();
+        let template = mission.and_then(|own| machine.data().missions.get(own.template as usize));
+        let scene = mission.and_then(|own| usize::try_from(own.scene).ok());
+        let scene = scene.and_then(|scene| machine.data().names.scenes.get(scene));
+        let hosting = &machine.online.hosting;
+        Sign {
+            name: cut(&hosting.name),
+            module: cut(module),
+            sum: self.sum,
+            mission: template.map(|template| cut(&template.id)).unwrap_or_default(),
+            scene: scene.map(|scene| cut(scene)).unwrap_or_default(),
+            players: self.guests() as u32,
+            most: hosting.most_players.clamp(0, 250) as u32,
+            has_password: !hosting.password.is_empty(),
+        }
     }
 
     /// Tells a guest who he is, who else is there, and what is played.
@@ -603,10 +710,10 @@ impl Server {
 
     fn hear_steps(&mut self, now: Instant, peer: PeerId, bytes: &[u8]) {
         let Some(at) = self.find(peer) else { return };
-        let (rules, count) = (&self.rules, self.known.count);
+        let count = self.known.count;
         let guest = &mut self.guests[at];
         // Packets that are too many are lost, as they may be.
-        let fits = guest.bytes.spend(now, rules.bytes, bytes.len() as f64);
+        let fits = guest.bytes.spend(now, bytes.len() as f64);
         let steers = read::<Steers>(bytes).filter(|steers| steers.count == count && fits);
         if let Some(steers) = steers.filter(|_| guest.stage == Stage::Plays) {
             debug_assert!(steers.steps.len() <= MOST_STEPS);
@@ -655,8 +762,9 @@ impl Server {
             let tells = written(&Tells::Said { from, text, is_for_team });
             self.send_all(now, &tells, |guest| guest.seat.is_some_and(|s| s.number == to));
         }
-        if self.tick.is_multiple_of(2) {
-            self.show(machine);
+        self.show(machine);
+        if let Some(kept) = self.book.as_mut().map(|book| book.keep_bans(&machine.online.banned)) {
+            self.keep(kept);
         }
         self.link.step(now);
     }
@@ -843,8 +951,12 @@ impl Server {
         let Some(mission) = &machine.mission else { return };
         let agents = &mission.agents;
         let rows: Vec<_> = (0..agents.len()).map(|id| Row::of(agents, id)).collect();
-        for guest in self.guests.iter_mut().filter(|guest| guest.stage == Stage::Plays) {
-            let Some(peer) = guest.peer else { continue };
+        for (at, guest) in self.guests.iter_mut().enumerate() {
+            // In each step it is the turn of every other one.
+            let is_next = (self.tick as usize + at).is_multiple_of(2);
+            let Some(peer) = guest.peer.filter(|_| is_next && guest.stage == Stage::Plays) else {
+                continue;
+            };
             // What has not left yet would only come later if there were more of it.
             if !self.link.is_clear(peer) {
                 continue;
