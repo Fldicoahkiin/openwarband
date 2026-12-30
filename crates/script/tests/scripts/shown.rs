@@ -4,10 +4,10 @@ use crate::{campaign::open, support::Module};
 use openwarband_script::{About, Machine, Making, Talk};
 
 /// A menu: its name, text, what runs when it opens, and its options: text, condition, consequence.
-type MenuRow<'a> = (&'a str, &'a str, &'a str, &'a [(&'a str, &'a str, &'a str)]);
+pub type MenuRow<'a> = (&'a str, &'a str, &'a str, &'a [(&'a str, &'a str, &'a str)]);
 
 /// Adds menus whose operations are those of scripts.
-fn menus(module: Module, menus: &[MenuRow]) -> Module {
+pub fn menus(module: Module, menus: &[MenuRow]) -> Module {
     module.file("menus.txt", |module| {
         let mut text = format!("menusfile version 1\n {}\n", menus.len());
         for (id, says, opens, options) in menus {
@@ -68,7 +68,7 @@ fn said(machine: &Machine) -> (&str, Vec<&str>) {
     (&talk.text, talk.answers.iter().map(|answer| answer.text.as_str()).collect())
 }
 
-fn call(machine: &mut Machine, script: &str) {
+pub fn call(machine: &mut Machine, script: &str) {
     let part = machine.program().named(script).unwrap();
     assert!(machine.run(part, &[]), "{:?}", machine.stopped());
     machine.settle();
@@ -444,4 +444,19 @@ fn menus_of_scripts_have_a_limit_together_and_give_room_back() {
         machine.stopped().unwrap().why.en,
         "the menus that scripts have made take more than 16 MB"
     );
+}
+
+#[test]
+fn clearing_menus_costs_what_is_cleared() {
+    let module = Module::default()
+        .script("fill", "try_for_range :i 0 1000\nmenu_create_new :new \"x\"\nmenu_add_item :new \"y\"\ntry_end\nmenu_create_new $new \"x\"")
+        // As much is added as is taken away, so it can go on for ever.
+        .script("again", "try_for_range :i 0 200000\nmenu_add_item $new \"y\"\nmenu_clear_items $new\ntry_end");
+    let module = menus(module, &[("a", "a", "", &[])]);
+    let (mut machine, _) = open("clears", module);
+    call(&mut machine, "fill");
+    let begun = std::time::Instant::now();
+    call(&mut machine, "again");
+    // Looking at all thousand menus each time would take minutes.
+    assert!(begun.elapsed().as_secs() < 10, "{:?}", begun.elapsed());
 }

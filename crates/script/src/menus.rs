@@ -340,16 +340,25 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("menu_clear_items", |m, v| {
-        if let Some(menu) = made(m, v, 0) {
-            (menu.cleared, menu.options) = (true, vec![]);
-        }
-        m.state.campaign.shown.count_made();
+        // One that nothing was done to yet takes room from now on.
+        let is_new = !m.state.campaign.shown.made.contains_key(&m.get(v, 0));
+        let Some(menu) = made(m, v, 0) else { return true };
+        let before = if is_new { 0 } else { menu.bytes() };
+        let options = std::mem::take(&mut menu.options);
+        menu.cleared = true;
+        let after = menu.bytes();
+        m.spend(size_of_val(&*options));
+        let used = &mut m.state.campaign.shown.made_bytes;
+        *used = (*used + after).saturating_sub(before);
         true
     }),
     ("menu_clear_generated", |m, _| {
         let own = m.tables.menus.len() as i64;
-        m.state.campaign.shown.made.retain(|number, _| *number < own);
-        m.state.campaign.shown.count_made();
+        let gone = m.state.campaign.shown.made.split_off(&own);
+        let bytes: usize = gone.values().map(MadeMenu::bytes).sum();
+        m.spend(bytes);
+        let used = &mut m.state.campaign.shown.made_bytes;
+        *used = used.saturating_sub(bytes);
         true
     }),
 ];
