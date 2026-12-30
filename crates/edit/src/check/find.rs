@@ -5,6 +5,9 @@ use crate::{Draft, Names, ObjectId, Result};
 use glam::{Vec2, Vec3};
 use wse3_assets::{Object, ObjectKind};
 
+/// Metres that somebody can point at things from.
+const FAR: f32 = 600.0;
+
 /// What somebody looks for. Everything that is said has to be so.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Query {
@@ -97,6 +100,63 @@ impl<S: Source> Checker<S> {
             seen.then_some(Mark { id, name, kind, low, high })
         });
         Ok(marks.collect())
+    }
+
+    /// The object that a ray meets first, and how far away. `way` has the length 1.
+    pub fn pick(
+        &mut self,
+        draft: &Draft,
+        eye: [f32; 3],
+        way: [f32; 3],
+    ) -> Result<Option<(ObjectId, f32)>> {
+        let (eye, way) = (Vec3::from(eye), Vec3::from(way));
+        let most = self.surface(draft, eye.into(), way.into())?.map_or(FAR, |at| {
+            // What lies flat on the ground is still to be had.
+            Vec3::from(at).distance(eye) + 0.3
+        });
+        let things = self.things(draft)?;
+        let hits = things.iter().filter_map(|thing| {
+            // What cannot be seen, such as an entry point, is a ball of half a metre.
+            let at = Vec3::from(thing.object.position) + Vec3::Z * 0.5;
+            let far = match thing.shape.is_empty() {
+                true => {
+                    let along = (at - eye).dot(way);
+                    (along > 0.0 && (eye + way * along).distance(at) < 0.5).then_some(along)
+                }
+                false => thing.shape.ray(eye, way, most),
+            };
+            far.filter(|far| *far <= most).map(|far| (thing.id, far))
+        });
+        Ok(hits.min_by(|a, b| a.1.total_cmp(&b.1)))
+    }
+
+    /// Where a ray meets the ground, or in a room its floor and walls.
+    pub fn surface(
+        &mut self,
+        draft: &Draft,
+        eye: [f32; 3],
+        way: [f32; 3],
+    ) -> Result<Option<[f32; 3]>> {
+        const STEP: f32 = 0.5;
+        let (eye, way) = (Vec3::from(eye), Vec3::from(way));
+        let room = Shape::new(self.source.room()?.seen.to_vec());
+        if !room.is_empty() {
+            return Ok(room.ray(eye, way, FAR).map(|far| (eye + way * far).into()));
+        }
+        let Some(heights) = draft.heights() else { return Ok(None) };
+        let below = |far: f32| {
+            let at = eye + way * far;
+            heights.has(at.truncate()) && at.z < heights.at(at.truncate())
+        };
+        let first = (1..(FAR / STEP) as usize).map(|i| i as f32 * STEP).find(|far| below(*far));
+        Ok(first.map(|far| {
+            let (mut above, mut under) = (far - STEP, far);
+            for _ in 0..12 {
+                let middle = (above + under) / 2.0;
+                if below(middle) { under = middle } else { above = middle }
+            }
+            (eye + way * under).into()
+        }))
     }
 
     /// How large something is as it lies there, without what it is turned by.

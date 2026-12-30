@@ -15,7 +15,7 @@ use wse3_window::{
     sound::Listening,
     window,
 };
-use wse3_words::arguments;
+use wse3_words::{arguments, say};
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Graphics {
@@ -82,10 +82,11 @@ struct Arguments {
     /// The module that the scene is from.
     #[arg(long, default_value = "Native")]
     module: String,
-    /// The scene of this module of yours, and what is changed is written into it. Otherwise that is kept
-    /// beside the key for agents. See `docs/editing.md`.
-    #[arg(long, value_name = "MODULE", requires = "scene", requires = "agent")]
-    edit: Option<String>,
+    /// Lets you change the scene in the window, with Tab. With the name of a module of yours, the scene is
+    /// that of this module, and what is changed is written into it. Otherwise it is kept beside the key
+    /// for agents. See `docs/editing.md`.
+    #[arg(long, value_name = "MODULE", requires = "scene", num_args = 0..=1, value_parser = module_name)]
+    edit: Option<Option<String>>,
     /// A folder with the heights of the grounds, see `docs/places.md`. They are flat without it.
     #[arg(long, env = "WSE3_GROUNDS")]
     grounds: Option<PathBuf>,
@@ -172,7 +173,7 @@ const CHINESE: &[(&str, &str)] = &[
     ("module", "场景属于哪个模组"),
     (
         "edit",
-        "用你自己这个模组的场景，改动也写进它里面。不写时，改动存在 AI 口令文件旁边。见 `docs/zh-CN/editing.md`",
+        "可以在窗口里改场景，按 Tab 开始。写上你自己模组的名称，就用那个模组的场景，改动也写进它里面；不写名称，改动存在 AI 口令文件旁边。见 `docs/zh-CN/editing.md`",
     ),
     (
         "grounds",
@@ -233,6 +234,15 @@ fn folders(paths: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<String>)> {
     Ok((folders, only))
 }
 
+/// A folder of plugins that comes right behind `--edit` is not meant to be a module.
+fn module_name(text: &str) -> Result<String, String> {
+    let wrong = say!(
+        "this is a folder and not the name of a module; write the plugins before --edit",
+        "这是文件夹，不是模组的名称；把插件写在 --edit 前面"
+    );
+    if text.contains(['/', '\\']) { Err(wrong.to_string()) } else { Ok(text.to_owned()) }
+}
+
 /// Where the agent gets in, if it does.
 fn opening(arguments: &Arguments) -> Result<Option<Opening>> {
     let Some(allowed) = arguments.agent else { return Ok(None) };
@@ -274,13 +284,14 @@ fn main() -> Result<()> {
         ..DeviceOptions::default()
     };
     let keep = match (arguments.agent, &arguments.edit) {
-        (Some(Allowed::Editor), Some(_)) => Some(Keep::Module),
-        (Some(Allowed::Editor), None) => {
+        (_, Some(Some(_))) => Some(Keep::Module),
+        (Some(Allowed::Editor), None) | (_, Some(None)) => {
             let key = arguments.agent_key.clone().map_or_else(wse3_mcp::key::usual_place, Ok)?;
             Some(Keep::Own(key.with_file_name("edits")))
         }
         _ => None,
     };
+    let by_hand = arguments.edit.is_some();
     let setup = Setup {
         plugins,
         only,
@@ -288,7 +299,7 @@ fn main() -> Result<()> {
         settings: arguments.settings,
         visit: arguments.scene.zip(arguments.game).map(|(scene, game)| Visit {
             game,
-            module: arguments.edit.unwrap_or(arguments.module),
+            module: arguments.edit.flatten().unwrap_or(arguments.module),
             place: Place {
                 scene,
                 grounds: arguments.grounds,
@@ -298,6 +309,7 @@ fn main() -> Result<()> {
             },
         }),
         keep,
+        by_hand,
         solid: arguments.solid,
         still: arguments.eye.zip(arguments.toward).map(|(eye, toward)| {
             let mut view = View { fov: arguments.fov, near: 0.1, far: 3000.0, ..View::default() };

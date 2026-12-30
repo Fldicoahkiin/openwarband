@@ -73,6 +73,10 @@ pub struct Drawer<'a> {
     /// Figures that a script described. The key is the address of what is kept beside it.
     figures: HashMap<usize, (Arc<Figure>, Pieces)>,
     yard: Option<Pieces>,
+    /// Where the last picture was taken from, and which way.
+    eye: [Vec3; 2],
+    /// What goes over the next picture, such as the marks of somebody who changes the scene.
+    pub over: Vec<Sprites>,
     seen: HashMap<BodyId, Seen>,
     transforms: HashMap<u64, Affine>,
     joints: Vec<Affine>,
@@ -147,6 +151,7 @@ impl<'a> Drawer<'a> {
         }
         out.extend(drawings(world));
         out.extend(effects);
+        out.append(&mut self.over);
         Ok(out)
     }
 
@@ -169,6 +174,8 @@ impl<'a> Drawer<'a> {
             files: HashMap::new(),
             figures: HashMap::new(),
             yard: None,
+            over: vec![],
+            eye: [Vec3::ZERO, Vec3::Y],
             seen: HashMap::new(),
             transforms: HashMap::new(),
             joints: vec![],
@@ -197,6 +204,11 @@ impl<'a> Drawer<'a> {
     /// Takes pictures from here instead of from where the plugins want to.
     pub fn look_from(&mut self, still: Option<View>) -> Option<View> {
         std::mem::replace(&mut self.still, still)
+    }
+
+    /// Where the last picture was taken from, and which way.
+    pub fn eye(&self) -> [Vec3; 2] {
+        self.eye
     }
 
     pub fn leave(&mut self) -> Result<()> {
@@ -449,6 +461,7 @@ impl<'a> Drawer<'a> {
                 Camera::look_at(eye, eye + forward, view.fov as f32, aspect, near, far)
             }
         };
+        self.eye = [camera.position, camera.forward].map(Vec3::from);
         let mut moment = match &self.stage {
             Some(stage) => stage.moment(&camera, time, before),
             None => Moment::default(),

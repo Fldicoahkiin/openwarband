@@ -8,7 +8,10 @@ use crate::{font, place::Visit};
 use anyhow::{Context, Result};
 use glam::{Vec2, Vec3};
 use serde_json::{Map, Value, json};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU32, Ordering},
+};
 use wse3_agent::{Edited, Failure};
 use wse3_assets::{Library, ObjectKind, SceneDocument};
 use wse3_edit::{
@@ -95,7 +98,11 @@ impl Work {
             };
             Ok(index.into_iter().find(is_it).map(|entry| (folder.to_owned(), entry)))
         });
-        let folder = std::env::temp_dir().join(format!("wse3-edit-{}", std::process::id()));
+        /// Several scenes can be open in one process.
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("wse3-edit-{}-{number}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
         std::fs::create_dir_all(folder.join("grounds"))
             .with_context(|| folder.display().to_string())?;
         let work =
@@ -153,6 +160,8 @@ pub struct Editing<'a> {
     now: Option<Report>,
     /// The scene has to be loaded again.
     pub changed: bool,
+    /// The box of the object that was asked for last. It is asked for with every picture.
+    asked: Option<(ObjectId, Option<Mark>)>,
     pub language: Language,
 }
 
@@ -206,7 +215,7 @@ impl<'a> Editing<'a> {
     pub fn new(work: Work, library: &'a Library, scene: &str, language: Language) -> Result<Self> {
         let draft = Draft::open(&work.first, work.site.clone())?;
         let checker = Checker::new(Module::new(library, scene)?);
-        Ok(Self { work, library, draft, checker, now: None, changed: false, language })
+        Ok(Self { work, library, draft, checker, now: None, changed: false, asked: None, language })
     }
 
     pub fn draft(&self) -> &Draft {
@@ -231,19 +240,43 @@ impl<'a> Editing<'a> {
     /// Does what a person did in the window.
     pub fn run(&mut self, title: &str, commands: &[Command]) -> wse3_edit::Result<()> {
         self.draft.run(title, commands)?;
-        (self.now, self.changed) = (None, true);
+        self.touch();
         Ok(())
+    }
+
+    /// Whatever was known of the draft before has to be found out again.
+    fn touch(&mut self) {
+        (self.now, self.changed, self.asked) = (None, true, None);
+    }
+
+    /// The object that a ray meets first.
+    pub fn pick(&mut self, eye: [f32; 3], way: [f32; 3]) -> Option<ObjectId> {
+        self.checker.pick(&self.draft, eye, way).ok().flatten().map(|(id, _)| id)
+    }
+
+    /// Where a ray meets the ground or the floor.
+    pub fn surface(&mut self, eye: [f32; 3], way: [f32; 3]) -> Option<[f32; 3]> {
+        self.checker.surface(&self.draft, eye, way).ok().flatten()
+    }
+
+    /// The box around an object.
+    pub fn mark(&mut self, id: ObjectId) -> Option<Mark> {
+        if self.asked.as_ref().is_none_or(|(asked, _)| *asked != id) {
+            let marks = self.checker.marks(&self.draft, None).unwrap_or_default();
+            self.asked = Some((id, marks.into_iter().find(|mark| mark.id == id)));
+        }
+        self.asked.as_ref()?.1.clone()
     }
 
     pub fn undo(&mut self) -> Option<String> {
         let title = self.draft.undo().map(|step| step.title.clone())?;
-        (self.now, self.changed) = (None, true);
+        self.touch();
         Some(title)
     }
 
     pub fn redo(&mut self) -> Option<String> {
         let title = self.draft.redo().map(|step| step.title.clone())?;
-        (self.now, self.changed) = (None, true);
+        self.touch();
         Some(title)
     }
 
@@ -326,7 +359,9 @@ impl<'a> Editing<'a> {
                 told.insert("new_faults".into(), found.collect());
                 told.insert("new_faults_in_all".into(), new.len().into());
                 if what == "run" {
-                    (self.draft, self.now, self.changed) = (draft, Some(after), true);
+                    self.draft = draft;
+                    self.touch();
+                    self.now = Some(after);
                 }
             }
             "undo" | "redo" => {

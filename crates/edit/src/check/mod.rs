@@ -936,6 +936,30 @@ place spr_wall at 100 103 ground\nplace spr_wall at 100 97 ground\nplace spr_wal
     }
 
     #[test]
+    fn a_ray_finds_what_it_meets_first() {
+        let (draft, _) = found(
+            "raise at 100 100 radius 20 soft 1 by 4\nplace spr_crate at 100 60 ground\nplace entry:3 at 104 60 ground\nplace spr_crate at 100 150 ground",
+        );
+        let mut checker = Checker::new(meadow());
+        let mut pick = |eye: [f32; 3], to: [f32; 3]| {
+            // Heights are those above the meadow.
+            let [eye, to] = [eye, to].map(|at| Vec3::from(at) + Vec3::Z * LEVEL);
+            let (eye, way) = (eye.into(), (to - eye).normalize().into());
+            let hit = checker.pick(&draft, eye, way).unwrap().map(|(id, _)| id);
+            (hit, checker.surface(&draft, eye, way).unwrap())
+        };
+        let (hit, ground) = pick([100.0, 50.0, 6.0], [100.0, 60.0, 0.5]);
+        assert_eq!(hit, Some(ObjectId(0)));
+        assert!((ground.unwrap()[2] - LEVEL).abs() < 0.01, "{ground:?}");
+        // An entry point cannot be seen and still be taken.
+        assert_eq!(pick([104.0, 50.0, 6.0], [104.0, 60.0, 0.5]).0, Some(ObjectId(1)));
+        // The hill hides what lies behind it.
+        let (hit, ground) = pick([100.0, 70.0, 1.0], [100.0, 150.0, 0.5]);
+        assert!(hit.is_none() && ground.unwrap()[1] < 100.0, "{ground:?}");
+        assert_eq!(pick([100.0, 50.0, 6.0], [100.0, 60.0, 20.0]), (None, None));
+    }
+
+    #[test]
     fn a_name_that_the_module_does_not_have_is_found() {
         let (_, report) = found("place prop:spr_gone at 50 50 ground");
         assert_eq!(told(&report), ["unknown #0 prop:spr_gone"]);

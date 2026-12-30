@@ -1,6 +1,7 @@
 //! One run of the program: plugins, what they draw, and what they report.
 
 use crate::{
+    bench::Bench,
     costs::Costs,
     draw::Drawer,
     editing::{Editing, Keep, Label, Portrait, Sight, Work},
@@ -37,6 +38,8 @@ pub struct Setup {
     pub visit: Option<Visit>,
     /// Lets that place be changed, and says where the changes are kept.
     pub keep: Option<Keep>,
+    /// Lets whoever sits at the window change it as well, and not only agents.
+    pub by_hand: bool,
     /// Shows what stops people in that place instead of the place itself, each thing in a plain
     /// colour.
     pub solid: bool,
@@ -282,7 +285,7 @@ impl<'a> Session<'a> {
         // Before the first call is answered it knows what the plugins said when they were loaded.
         self.report(Some(&mut agent));
         let (access, file) = (opening.access.name(), agent.key_file().display());
-        println!("an agent can play with the access of a {access}; the key is in {file}");
+        println!("an agent can play with {access} access; the key is in {file}");
         Ok(agent)
     }
 
@@ -387,6 +390,21 @@ impl<'a> Session<'a> {
         };
         editing.put()?;
         self.load()
+    }
+
+    /// Lets somebody at the window change the scene, and marks on the next picture what they do.
+    pub fn edit_by_hand(&mut self, bench: &mut Bench, seconds: f64) {
+        let Some(editing) = &mut self.editing else { return };
+        if bench.on {
+            bench.tick(seconds as f32, editing);
+        }
+        if let Err(error) = self.renew() {
+            bench.note = Some(say!("{error:#}", "{error:#}"));
+        }
+        let Some(editing) = self.editing.as_mut().filter(|_| bench.on) else { return };
+        bench.look(editing);
+        self.drawer.over = bench.overlay(editing, self.drawer.size());
+        self.drawer.look_from(Some(bench.view()));
     }
 
     /// Pictures of the scene for whoever changes it.

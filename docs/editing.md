@@ -9,6 +9,7 @@ People and AI change the scenes of a module with the same commands. A command is
 - [Steps, undoing and scripts](#steps)
 - [What two scenes differ in](#diff)
 - [Mistakes that are found](#check)
+- [In the window](#window)
 - [With an AI](#ai)
 - [In a module of your own](#module)
 - [Files](#files)
@@ -136,9 +137,7 @@ Through the [AI interface](#ai), small pictures of what was found come with it.
 
 `step` begins commands that belong together. A step is taken back as a whole and can be done again, and then the file is the same to the last byte.
 
-Through the [AI interface](#ai), the last steps can be taken back and done again while the scene is up.
-
-- [ ] Undo and redo in the window.
+In the [window](#window) and through the [AI interface](#ai), the last steps can be taken back and done again while the scene is up.
 
 <a id="diff"></a>
 ## What two scenes differ in
@@ -174,6 +173,33 @@ wse3-edit check scn_village_1 --file changed.sco --since before.sco --game C:\Wa
 | `unknown` | The module does not have it | The nearest names |
 
 Every finding names the object and the place, and has the command that mends it where there is an obvious one. Scenes of the game have many things in them that look like mistakes and are meant so: a wall is built out of pieces that are in each other. `--since` tells only what is new.
+
+<a id="window"></a>
+## In the window
+
+```sh
+wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --edit
+```
+
+Tab stops the game and frees the pointer. Tab again, and the game goes on in the changed scene.
+
+| | |
+|---|---|
+| Right button, with W A S D, Q and E | Looks around and flies, faster with Shift |
+| Left button | Takes what the pointer is on. Held down, it moves that along the ground, as high above it as before |
+| Wheel | Turns it by 5 degrees, with Shift by 1 |
+| Page Up, Page Down | Lifts and lowers it by 10 cm, with Shift by 2 |
+| +, - | Makes it 5 % larger or smaller |
+| F | Finds things of the module: type parts of the name, choose with the arrows or the wheel. Enter or the left button puts it where the pointer is |
+| Ctrl D, Delete | Copies it, deletes it |
+| Ctrl Z, Ctrl Y | Takes the last step back, does it again |
+| Ctrl S | Saves |
+
+A box shows where something goes, and the scene follows when the hand rests. It is loaded again for that: in a tavern nobody notices, in a large village it takes half a second. The title of the window has the last step and what came of it.
+
+Without a name behind `--edit`, the module stays as it was, and the scene is saved into the folder `edits` beside the [key file](ai.md#connect). With `--edit MyModule` it is saved into [a module of your own](#module).
+
+An AI with `--agent editor` can work on the scene at the same time. Both change the same one and share the list of steps, so Ctrl Z also takes back what the AI did last.
 
 <a id="ai"></a>
 ## With an AI

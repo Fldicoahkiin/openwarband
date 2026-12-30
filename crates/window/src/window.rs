@@ -2,6 +2,7 @@
 //! moments do not depend on how long a picture takes. Another thread plays and draws.
 
 use crate::{
+    bench::Bench,
     costs::Spread,
     keys,
     session::{Session, Setup},
@@ -18,7 +19,7 @@ use std::{
 };
 use winit::{
     application::ApplicationHandler,
-    dpi::PhysicalSize,
+    dpi::{PhysicalPosition, PhysicalSize},
     event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     raw_window_handle::{
@@ -36,6 +37,10 @@ pub enum What {
     Down(Key),
     Up(Key),
     Move(Key, [f64; 2]),
+    /// Where the pointer is while it is free, in pixels.
+    Pointer([f64; 2]),
+    /// A letter was written, or taken back with `\u{8}`.
+    Letter(char),
     /// The keyboard belongs to somebody else now, or the player has let go of the mouse.
     Lost,
     Size([u32; 2]),
@@ -96,6 +101,11 @@ struct App {
     caught: bool,
     /// An agent plays.
     held: Arc<AtomicBool>,
+    /// The player changes the scene, and whether this side has heard of it.
+    bench: Arc<AtomicBool>,
+    benched: bool,
+    /// Where the pointer was while it was free.
+    pointer: PhysicalPosition<f64>,
     player: Option<JoinHandle<Result<()>>>,
     result: Result<()>,
 }
@@ -125,6 +135,12 @@ impl App {
         } else if let Err(error) = window.set_cursor_grab(CursorGrabMode::None) {
             eprintln!("{error}");
         }
+        if !caught && self.bench.load(Ordering::Relaxed) {
+            // Whoever has looked around goes on where they pointed before.
+            if let Err(error) = window.set_cursor_position(self.pointer) {
+                eprintln!("the pointer is somewhere else: {error}");
+            }
+        }
         window.set_cursor_visible(!caught);
         self.caught = caught;
         if !caught {
@@ -147,9 +163,9 @@ impl App {
         };
         let receiver = self.receiver.take().ok_or_else(|| anyhow!("started twice"))?;
         crate::pad::watch(self.signals.clone());
-        let (shown, held) = (window.clone(), self.held.clone());
+        let (shown, held, bench) = (window.clone(), self.held.clone(), self.bench.clone());
         let play = move || {
-            let result = play(setup, handles, &receiver, rate, seconds, &shown, &held);
+            let result = play(setup, handles, &receiver, rate, seconds, &shown, [&held, &bench]);
             // Wakes the other thread, which then sees that this one is over.
             shown.request_redraw();
             result
@@ -185,6 +201,12 @@ impl ApplicationHandler for App {
                 if self.player.as_ref().is_some_and(JoinHandle::is_finished) {
                     self.end(events);
                 }
+                let bench = self.bench.load(Ordering::Relaxed);
+                if bench && !self.benched {
+                    self.catch(false);
+                    self.send(What::Pointer(self.pointer.into()));
+                }
+                self.benched = bench;
             }
             WindowEvent::Resized(size) => self.send(What::Size([size.width, size.height])),
             WindowEvent::Focused(true) => {}
@@ -192,13 +214,28 @@ impl ApplicationHandler for App {
                 self.catch(false);
                 self.send(What::Lost);
             }
-            WindowEvent::KeyboardInput { event, .. } if !event.repeat => {
+            WindowEvent::CursorMoved { position, .. } if !self.caught => {
+                self.pointer = position;
+                self.send(What::Pointer(position.into()));
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                let bench = self.bench.load(Ordering::Relaxed);
+                let down = event.state == ElementState::Pressed;
+                if bench && down {
+                    let text = event.text.iter().flat_map(|text| text.chars());
+                    text.for_each(|letter| self.send(What::Letter(letter)));
+                }
+                if event.repeat {
+                    return;
+                }
                 let Some(key) = keys::key(event.physical_key) else { return };
                 match event.state {
                     // Gives the game back to the player, then the pointer, then ends the game.
                     ElementState::Pressed if key.name() == "escape" => {
                         if self.held.swap(false, Ordering::Relaxed) {
                             self.send(What::TakeBack);
+                        } else if bench {
+                            self.send(What::Down(key));
                         } else if self.caught {
                             self.catch(false)
                         } else {
@@ -211,6 +248,15 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let Some(key) = keys::button(button) else { return };
+                if self.bench.load(Ordering::Relaxed) {
+                    // The pointer points at things, unless the right button turns the view.
+                    if key.name() == "mouse_right" {
+                        self.catch(state == ElementState::Pressed);
+                    }
+                    let down = state == ElementState::Pressed;
+                    self.send(if down { What::Down(key) } else { What::Up(key) });
+                    return;
+                }
                 match state {
                     // The click that catches the pointer is not one for the game.
                     ElementState::Pressed if !self.caught => self.catch(true),
@@ -326,10 +372,10 @@ fn play(
     rate: Option<f64>,
     seconds: Option<f64>,
     window: &Window,
-    held: &AtomicBool,
+    [held, bench_on]: [&AtomicBool; 2],
 ) -> Result<()> {
     let mut size = setup.size;
-    let opening = setup.agent.clone();
+    let (opening, by_hand) = (setup.agent.clone(), setup.by_hand);
     let (game, work) = setup.game()?;
     let mut session = Session::new(setup, game.as_ref(), work)?;
     session.drawer.surfaces.patient = false;
@@ -343,6 +389,7 @@ fn play(
     let mut agent = opening.map(|opening| session.open(&opening)).transpose()?;
     // Time that has gone by and belongs to the steps of an agent.
     let mut owed = Ticks::default();
+    let mut bench = Bench::default();
     // Simulated time is this much behind the clock. It is ahead after an agent has played a
     // recording.
     let mut lost = 0i64;
@@ -351,6 +398,7 @@ fn play(
     let mut next = start;
     let mut looked = start;
     let mut trouble = None;
+    let mut told = String::new();
     let mut times = Times::default();
     let mut before = start;
     let (mut pictures, mut counted) = (0u32, start);
@@ -362,6 +410,8 @@ fn play(
         let free = agent.as_mut().map(|agent| follow(&mut session, agent, &mut owed));
         let free = free.transpose()?.unwrap_or(true);
         held.store(!free, Ordering::Relaxed);
+        // The game waits for whoever changes the scene as well.
+        let free = free && !bench.on;
         let due = match free {
             true => session.play.advance(length),
             false => Due { steps: 0, part: session.part, lost: Ticks::default() },
@@ -373,6 +423,31 @@ fn play(
         let (mut quit, mut back) = (false, false);
         while let Ok((at, what)) = signals.try_recv() {
             let time = Ticks(ticks(at).0.saturating_add_signed(-lost));
+            if by_hand
+                && let Some(editing) = &mut session.editing
+                && (bench.on || what.is_down("tab"))
+                && !matches!(what, What::Size(_) | What::Quit | What::TakeBack)
+            {
+                if what.is_down("tab") {
+                    let drawer = &mut session.drawer;
+                    if bench.on {
+                        bench.on = false;
+                        drawer.look_from(bench.before.take());
+                    } else {
+                        let [eye, forward] = drawer.eye();
+                        bench.begin(eye, forward);
+                        bench.before = drawer.look_from(None);
+                    }
+                    drawer.begin_again();
+                    bench_on.store(bench.on, Ordering::Relaxed);
+                    // Wakes the other thread, which has the pointer.
+                    window.request_redraw();
+                    session.play.input.let_go(time);
+                } else {
+                    bench.hear(what, editing, size);
+                }
+                continue;
+            }
             let again = what.is_down("f5") && free && session.stopped().is_some();
             let input = &mut session.play.input;
             match what {
@@ -388,6 +463,7 @@ fn play(
                 What::Up(key) => input.release(key, time),
                 What::Move(key, by) => input.moved(key, by, time),
                 What::Lost => input.let_go(time),
+                What::Pointer(_) | What::Letter(_) => {}
             }
         }
         if back && let Some(agent) = agent.take() {
@@ -406,6 +482,7 @@ fn play(
         }
         session.report(agent.as_mut());
         session.drawer.resize(size)?;
+        session.edit_by_hand(&mut bench, length.seconds());
         let played = Instant::now();
         let drawn = session.draw(due.part);
         let drew = Instant::now();
@@ -432,14 +509,20 @@ fn play(
             looked = now;
             session.play.plugins.refresh();
         }
+        let said = bench.said(session.editing.as_ref());
+        if said != told {
+            window.set_title(&format!("WSE3{said}"));
+            told.clone_from(&said);
+        }
         pictures += 1;
         let passed = now.duration_since(counted).as_secs_f64();
         if passed > 1.0 {
             let rate = f64::from(pictures) / passed;
             let trouble = session.stopped().or_else(|| session.trouble.clone());
             let trouble = trouble.map(|trouble| format!(" · {trouble}")).unwrap_or_default();
-            let who = if free { "" } else { " · an agent plays, Escape takes over" };
-            window.set_title(&format!("WSE3 · {rate:.0} pictures a second{who}{trouble}"));
+            let agent = held.load(Ordering::Relaxed);
+            let who = if agent { " · an agent plays, Escape takes over" } else { "" };
+            window.set_title(&format!("WSE3 · {rate:.0} pictures a second{who}{said}{trouble}"));
             (pictures, counted) = (0, now);
         }
         match period {
@@ -496,6 +579,9 @@ pub fn run(
         window: None,
         caught: false,
         held: Arc::default(),
+        bench: Arc::default(),
+        benched: false,
+        pointer: PhysicalPosition::default(),
         player: None,
         result: Ok(()),
     };

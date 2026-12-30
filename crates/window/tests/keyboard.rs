@@ -4,8 +4,9 @@
 //! its own window does not have them.
 #![cfg(windows)]
 
+use serde_json::json;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc::channel,
     time::{Duration, Instant},
 };
@@ -18,13 +19,20 @@ use windows::Win32::{
             MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
         },
         WindowsAndMessaging::{
-            GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowTextW,
-            GetWindowThreadProcessId, PostMessageW, SetCursorPos, WM_CLOSE, WindowFromPoint,
+            CURSOR_SHOWING, CURSORINFO, GetCursorInfo, GetCursorPos, GetForegroundWindow,
+            GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, PostMessageW, SetCursorPos,
+            WM_CLOSE, WindowFromPoint,
         },
     },
 };
+use wse3_agent::{Access, Opening};
+use wse3_assets::SceneDocument;
+use wse3_mcp::{client, key::Key};
 use wse3_play::{Change, Recording};
+use wse3_stage::scene::Place;
 use wse3_window::{
+    editing::Keep,
+    place::Visit,
     session::Setup,
     window::{self, What},
 };
@@ -34,6 +42,13 @@ fn ours(window: HWND) -> bool {
     // SAFETY: asks about a window that may be gone, which gives 0.
     unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
     process == std::process::id()
+}
+
+fn title(window: HWND) -> String {
+    let mut title = [0; 512];
+    // SAFETY: only asks.
+    let length = unsafe { GetWindowTextW(window, &mut title) } as usize;
+    String::from_utf16_lossy(&title[..length])
 }
 
 /// The window, as soon as it has the keyboard and the game in it runs. Then its title tells how many
@@ -46,10 +61,7 @@ fn window() -> HWND {
         let window = unsafe { GetForegroundWindow() };
         if ours(window) {
             found = true;
-            let mut title = [0; 64];
-            // SAFETY: as above.
-            let length = unsafe { GetWindowTextW(window, &mut title) } as usize;
-            if String::from_utf16_lossy(&title[..length]).contains("pictures a second") {
+            if title(window).contains("pictures a second") {
                 return window;
             }
         }
@@ -83,8 +95,17 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32) -> Sent {
     send(INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } })
 }
 
-/// The scan code of W.
+/// Scan codes of keys.
 const W: u16 = 0x11;
+const ESCAPE: u16 = 0x01;
+const TAB: u16 = 0x0f;
+const ENTER: u16 = 0x1c;
+const CONTROL: u16 = 0x1d;
+const S: u16 = 0x1f;
+const F: u16 = 0x21;
+const Z: u16 = 0x2c;
+/// The letters of "barrel".
+const BARREL: [u16; 6] = [0x30, 0x1e, 0x13, 0x13, 0x12, 0x26];
 
 fn run(rate: f64) {
     let folder = std::env::temp_dir().join(format!("wse3-keyboard-{}-{rate}", std::process::id()));
@@ -99,6 +120,7 @@ fn run(rate: f64) {
         settings: None,
         visit: None,
         keep: None,
+        by_hand: false,
         solid: false,
         still: None,
         replay: None,
@@ -219,4 +241,150 @@ fn events_keep_their_moments_at_any_number_of_pictures() {
     // Only one event loop can be made in a process.
     let rate = std::env::var("WSE3_RATE").ok().and_then(|r| r.parse().ok()).unwrap_or(60.0);
     run(rate);
+}
+
+/// Whatever is on its way needs a moment. Fails after a while.
+#[track_caller]
+fn until(what: &str, mut is: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !is() {
+        assert!(start.elapsed() < Duration::from_secs(20), "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn tap(scan: u16) {
+    press(scan, true);
+    std::thread::sleep(Duration::from_millis(20));
+    press(scan, false);
+    std::thread::sleep(Duration::from_millis(20));
+}
+
+fn with_control(scan: u16) {
+    press(CONTROL, true);
+    tap(scan);
+    press(CONTROL, false);
+}
+
+fn pointer_shows() -> bool {
+    let mut about = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
+    // SAFETY: only asks.
+    unsafe { GetCursorInfo(&mut about).unwrap() };
+    about.flags == CURSOR_SHOWING
+}
+
+/// Changes a scene with nothing but keys and the mouse, and gives what was saved.
+fn change_by_hand(key_file: &Path, saved: &Path) -> Vec<u8> {
+    let window = window();
+    let (mut area, mut before) = Default::default();
+    // SAFETY: the window is ours and alive.
+    unsafe {
+        GetWindowRect(window, &mut area).unwrap();
+        GetCursorPos(&mut before).unwrap();
+    }
+    // Below the middle, where there is ground and not the sky or the back of the player.
+    let [x, y] = [(area.left + area.right) / 2 + 160, (area.top + area.bottom) / 2 + 190];
+    let point = |x: i32, y: i32| {
+        // SAFETY: as above.
+        unsafe {
+            SetCursorPos(x, y).unwrap();
+            assert!(ours(WindowFromPoint(POINT { x, y })), "something lies over the window");
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    };
+    let button = |down: bool| {
+        mouse(if down { MOUSEEVENTF_LEFTDOWN } else { MOUSEEVENTF_LEFTUP }, 0, 0);
+        std::thread::sleep(Duration::from_millis(60));
+    };
+    let says = |text: &str| until(text, || title(window).contains(text));
+    // The game has the mouse, and Tab gives it back.
+    point(x, y);
+    button(true);
+    button(false);
+    until("the game takes the pointer", || !pointer_shows());
+    tap(TAB);
+    until("Tab frees the pointer", pointer_shows);
+    // The pointer is where it was, without having been moved since.
+    tap(F);
+    BARREL.into_iter().for_each(tap);
+    tap(ENTER);
+    says("put spr_barrel");
+    button(true);
+    (1..=12).for_each(|i| point(x + i * 10, y));
+    button(false);
+    says("by hand");
+    with_control(Z);
+    says("put spr_barrel");
+    // An agent works on the same scene, until Escape sends it away.
+    let key = Key::read(key_file).unwrap();
+    let script = json!({ "script": "step what an agent does\nplace spr_cart at 340 200 ground" });
+    let params = json!({ "name": "edit", "arguments": script });
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params });
+    let (status, answer) = client::send(&key, &call, None).unwrap().answer().unwrap();
+    assert_eq!((status, &answer.unwrap()["result"]["isError"]), (200, &json!(false)));
+    says("what an agent does");
+    says("an agent plays");
+    tap(ESCAPE);
+    until("the agent is gone", || Key::read(key_file).is_err());
+    with_control(S);
+    until("it is saved", || saved.is_file());
+    tap(TAB);
+    // SAFETY: as above.
+    unsafe {
+        PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
+        let _ = SetCursorPos(before.x, before.y);
+    }
+    std::fs::read(saved).unwrap()
+}
+
+#[test]
+#[ignore = "needs a desktop, WSE3_GAME and WSE3_REFERENCE, and takes the keyboard and the mouse"]
+fn a_scene_is_changed_with_the_mouse_and_the_keyboard() {
+    const SCENE: &str = "scn_quick_battle_3";
+    let folder = std::env::temp_dir().join(format!("wse3-by-hand-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let named = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
+    let key_file = folder.join("agent.json");
+    let setup = Setup {
+        plugins: vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins")],
+        only: vec!["blockman".into()],
+        language: Default::default(),
+        settings: Some(folder.join("settings.json")),
+        visit: Some(Visit {
+            game: named("WSE3_GAME"),
+            module: "Native".into(),
+            place: Place {
+                scene: SCENE.into(),
+                grounds: Some(named("WSE3_REFERENCE").join("ground")),
+                ..Default::default()
+            },
+        }),
+        keep: Some(Keep::Own(folder.clone())),
+        by_hand: true,
+        solid: false,
+        still: None,
+        replay: None,
+        record: None,
+        device: Default::default(),
+        size: [1280, 720],
+        listening: Default::default(),
+        agent: Some(Opening {
+            access: Access::Editor,
+            key_file: key_file.clone(),
+            files: folder.join("files"),
+            language: Default::default(),
+        }),
+    };
+    let saved = folder.join(format!("scenes/Native/{SCENE}.sco"));
+    let (listener, heard) = channel();
+    let hand = std::thread::spawn(move || change_by_hand(&key_file, &saved));
+    // The window closes by itself if the hand gives up.
+    window::run(setup, Some(60.0), Some(90.0), Some(listener)).unwrap();
+    let saved = hand.join().unwrap();
+    assert!(heard.iter().any(|(_, what)| what == What::TakeBack));
+    // The barrel is where it was put first, and the cart of the agent comes after it.
+    let scene = SceneDocument::parse(&saved).unwrap().scene();
+    let names: Vec<&str> = scene.objects.iter().rev().take(2).map(|o| o.name.as_str()).collect();
+    assert_eq!(names, ["spr_cart", "spr_barrel"]);
+    std::fs::remove_dir_all(&folder).unwrap();
 }
