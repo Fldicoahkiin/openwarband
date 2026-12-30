@@ -32,7 +32,7 @@ pub use fight::{Blow, Blows, Effect, FIGHTING, Fighting, Figure, Swing, Way, soa
 pub use items::{Damage, Hurts, Item, ItemKind, ItemType, itp};
 pub use law::Law;
 pub use mind::{THINKING, Thinking, Thought, behavior};
-pub use mission::{DIVISIONS, Entry, Mission, Orders, Rulebook, TEAMS, Team};
+pub use mission::{DIVISIONS, Entry, MOST_AGENTS, Mission, Orders, Rulebook, TEAMS, Team};
 pub use moves::{Going, Moves};
 pub use shape::{Capsule, capsules};
 pub use skeleton::{Clips, Pose, Section, Sections, Skeleton};

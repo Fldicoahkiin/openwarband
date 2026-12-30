@@ -371,7 +371,7 @@ fn a_mission_begins_with_those_whom_its_template_names_and_ends_when_a_script_sa
         [(0, Vec3::ZERO), (5, Vec3::Y * 50.0)].map(|(n, at)| (n, Frame::upright(at, 0.0)));
     let stage =
         Stage { entries: entries.into(), bounds: [Vec2::splat(-100.0), Vec2::splat(100.0)] };
-    machine.begin_mission(rules(), &stage).unwrap();
+    assert!(machine.begin_mission(rules(), &stage).unwrap().is_empty());
     // Before, then the three people, and then after.
     assert_eq!(global(&machine, "$order"), 12223);
     let mission = machine.mission.as_mut().unwrap();
@@ -394,6 +394,29 @@ fn a_mission_begins_with_those_whom_its_template_names_and_ends_when_a_script_sa
     assert!((59..=62).contains(&more), "{more}");
     assert!(machine.mission.is_none() && machine.state.campaign.mission_result == 1);
     assert!(!machine.go_on(&Level));
+}
+
+#[test]
+fn visitors_of_no_troop_are_passed_over_and_no_more_come_than_there_is_room_for() {
+    let module = Module::default()
+        .script("nobody", "modify_visitors_at_site 0\nset_visitors 0 trp_99 1000000000000\nset_visitors 1 trp_1 2")
+        .script("many", "modify_visitors_at_site 0\nset_visitors 0 trp_1 1000000000000");
+    let (mut machine, _) = open("visitors", battle(module, &[]));
+    machine.state.campaign.troops = troops();
+    let mut run = |name: &str| -> (Result<Vec<String>, String>, Option<usize>) {
+        let part = machine.program().named(name).unwrap();
+        assert!(machine.run(part, &[]));
+        let begun = machine.begin_mission(rules(), &Stage::default());
+        let count = machine.mission.as_ref().map(|mission| mission.agents.len());
+        (begun.map(|all| all.into_iter().map(|own| own.en).collect()).map_err(|why| why.en), count)
+    };
+    let (lacking, count) = run("nobody");
+    let lacking = lacking.unwrap();
+    assert!(lacking.len() == 1 && lacking[0].contains("troop 99"), "{lacking:?}");
+    assert_eq!(count, Some(2));
+    let (begun, count) = run("many");
+    assert!(begun.unwrap_err().contains("room for 60000"));
+    assert_eq!(count, None);
 }
 
 #[test]

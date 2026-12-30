@@ -9,7 +9,7 @@ use openwarband_table::{Words, say};
 use std::{collections::BTreeMap, sync::Arc};
 
 /// People and horses in one mission, over all of its time.
-const MOST_AGENTS: usize = 60_000;
+pub const MOST_AGENTS: usize = 60_000;
 /// Places to come in, and what single people are to each other, in one mission.
 const MOST_ENTRIES: i64 = 1024;
 const MOST_RELATIONS: usize = 1 << 16;

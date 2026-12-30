@@ -559,6 +559,11 @@ impl Machine {
         false
     }
 
+    /// Why something has been stopped while no script runs, for whoever tells it on.
+    pub(crate) fn take_reason(&mut self) -> Words {
+        self.too_much.take().unwrap_or_default()
+    }
+
     /// Counts work that takes longer than an operation does, so that a run also ends if it has only little to
     /// do very often.
     pub(crate) fn spend(&mut self, bytes: usize) {

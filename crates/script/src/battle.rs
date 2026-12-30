@@ -9,8 +9,8 @@ use crate::{
 };
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_mission::{
-    AgentId, Arrival, Blow, Entry, Frame, Gear, Ground, Item, Kind, Mission, Origin, Rulebook,
-    STEP, Side,
+    AgentId, Arrival, Blow, Entry, Frame, Gear, Ground, Item, Kind, MOST_AGENTS, Mission, Origin,
+    Rulebook, STEP, Side,
 };
 use openwarband_module::{Problem, Row};
 use openwarband_words::{Words, say};
@@ -129,8 +129,13 @@ fn on_four_legs(mission: &Mission, item: Item, at: Frame) -> Arrival {
 
 impl Machine {
     /// Begins the mission that scripts have named with `set_jump_mission` and `jump_to_scene`: runs its
-    /// triggers and lets those come whom its template and `set_visitors` name.
-    pub fn begin_mission(&mut self, rules: Arc<Rulebook>, stage: &Stage) -> Result<(), Words> {
+    /// triggers and lets those come whom its template and `set_visitors` name. The answer is who could not
+    /// come, and why.
+    pub fn begin_mission(
+        &mut self,
+        rules: Arc<Rulebook>,
+        stage: &Stage,
+    ) -> Result<Vec<Words>, Words> {
         let next = self.state.campaign.next;
         let data = self.data.clone();
         let template = usize::try_from(next.mission).ok().and_then(|n| data.missions.get(n));
@@ -161,15 +166,26 @@ impl Machine {
         let place = Place::Mission(next.mission as u32);
         self.rearm(place);
         self.event(place, BEFORE_MISSION_START, &[]);
-        for (number, record) in template.records.iter().enumerate() {
+        let mut lacking = vec![];
+        for (line, record) in template.records.iter().enumerate() {
             if record.flags & VISITOR_SOURCE == 0 {
                 continue;
             }
             let visitors = &self.state.campaign.visitors;
-            let Some(visitor) = visitors.get(&(next.scene, number as i64)).copied() else {
+            let Some(visitor) = visitors.get(&(next.scene, line as i64)).copied() else {
                 continue;
             };
-            for n in 0..visitor.count.max(0) {
+            let troop = usize::try_from(visitor.troop).ok();
+            if troop.is_none_or(|troop| troop >= self.state.campaign.troops.len()) {
+                let number = visitor.troop;
+                let own = &template.id;
+                lacking.push(say!(
+                    "record {line} of the mission template `{own}` brings visitors of troop {number}, which does not exist",
+                    "mission template `{own}` 的第 {line} 条要带进来的兵种 {number} 不存在"
+                ));
+                continue;
+            }
+            for n in 0..visitor.count.clamp(0, MOST_AGENTS as i64) {
                 let Some(entry) = self.mission.as_ref().and_then(|m| m.entry(record.entry)) else {
                     break;
                 };
@@ -182,19 +198,18 @@ impl Machine {
                     troop: visitor.troop,
                     at,
                     team: record.team(),
-                    entry: number as i64,
+                    entry: line as i64,
                     dna: visitor.dna,
                     record: Some(record),
                 };
                 if !self.bring(&who) {
-                    let why = self.stopped().map(|stopped| stopped.why.clone());
                     self.mission = None;
-                    return Err(why.unwrap_or_default());
+                    return Err(self.take_reason());
                 }
             }
         }
         self.event(place, AFTER_MISSION_START, &[]);
-        Ok(())
+        Ok(lacking)
     }
 
     /// Lets the mission go on by [`STEP`], and its triggers hear of what happened. False once it is over.

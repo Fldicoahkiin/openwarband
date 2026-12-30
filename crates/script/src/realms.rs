@@ -4,6 +4,7 @@ use crate::{
     campaign::{About, Faction, Note, Quest, Visitor},
     machine::{Does, Event, Given, Machine},
 };
+use openwarband_mission::MOST_AGENTS;
 use openwarband_words::say;
 use std::mem::take;
 
@@ -119,7 +120,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         visit(m, m.get(v, 0), Visitor { troop: m.get(v, 1), count: 1, dna })
     }),
     ("set_visitors", |m, v| {
-        let (troop, count) = (m.get(v, 1), m.get(v, 2).max(0));
+        let (troop, count) = (m.get(v, 1), m.get(v, 2).clamp(0, MOST_AGENTS as i64));
         visit(m, m.get(v, 0), Visitor { troop, count, dna: None })
     }),
     ("set_relation", |m, v| {
