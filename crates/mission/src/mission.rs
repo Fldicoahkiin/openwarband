@@ -412,7 +412,7 @@ impl Mission {
         if life.status != Status::Alive {
             return false;
         }
-        life.health = (life.health - points).clamp(0.0, life.most);
+        life.health = (life.health - points).min(life.most).max(0.0);
         if life.health > 0.0 {
             return false;
         }

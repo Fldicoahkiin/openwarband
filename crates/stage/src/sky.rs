@@ -129,7 +129,8 @@ pub fn panorama(library: &Library, mesh: &str, high_range: bool) -> Result<Vec<u
             let heading = TAU * ((x as f32 + 0.5) / SIZE[0] as f32 - 0.5);
             let u = (first - heading / TAU).rem_euclid(1.0) * width as f32 - 0.5;
             let v = (rows.at(elevation.max(0.0)) * height as f32 - 0.5)
-                .clamp(0.0, height as f32 - 1.001);
+                .min(height as f32 - 1.001)
+                .max(0.0);
             let (left, top) = (u.floor(), v.floor());
             let (fx, fy) = (u - left, v - top);
             let columns = [left, left + 1.0].map(|x| x.rem_euclid(width as f32) as u32 % width);

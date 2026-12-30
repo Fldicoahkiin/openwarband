@@ -166,7 +166,7 @@ impl Screens {
                     && let Some(part) = self.find(spot.part())
                 {
                     let scrolled = part.scrolled[1] - notches * NOTCH;
-                    part.scrolled[1] = scrolled.clamp(0.0, spot.reach);
+                    part.scrolled[1] = scrolled.min(spot.reach).max(0.0);
                 }
             }
             Act::Write(text) => self.write_into(&mut out, |old| old.push_str(text)),
@@ -290,7 +290,7 @@ impl Screens {
             let Ok(written) = (if text.is_empty() { "0" } else { &text }).parse::<f64>() else {
                 return;
             };
-            value = written.clamp(least, most);
+            value = written.min(most).max(least);
             if let Some(part) = screen.part_mut(part) {
                 part.value = value;
             }
@@ -440,6 +440,21 @@ mod tests {
         let mut typed = click(510.0, 310.0).to_vec();
         typed.extend([Act::Erase, Act::Erase, Act::Write("x".into()), Act::Write("7".into())]);
         assert_eq!(values(&mut screens, &typed), [10.0, 1.0, 17.0]);
+    }
+
+    #[test]
+    fn limits_that_are_turned_around_count_as_they_are_meant() {
+        let mut screens = with(Kind::NumberBox, |screen| {
+            screen.part_mut(0).unwrap().set_limits(9.0, 2.0);
+        });
+        let mut typed = click(510.0, 310.0).to_vec();
+        typed.push(Act::Write("7".into()));
+        assert_eq!(values(&mut screens, &typed), [7.0]);
+        assert_eq!(values(&mut screens, &[Act::Write("7".into()), Act::Erase]), [9.0, 2.0]);
+        // Those that are no numbers leave the limits as they were.
+        let part = screens.active().unwrap().part_mut(0).unwrap();
+        part.set_limits(f64::NAN, 5.0);
+        assert_eq!([part.least, part.most], [2.0, 9.0]);
     }
 
     #[test]

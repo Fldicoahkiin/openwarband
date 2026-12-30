@@ -177,6 +177,13 @@ impl Part {
         }
     }
 
+    /// The least and the most that its value can be, in either order. Nothing happens if one is no number.
+    pub fn set_limits(&mut self, a: f64, b: f64) {
+        if a.is_finite() && b.is_finite() {
+            (self.least, self.most) = (a.min(b), a.max(b));
+        }
+    }
+
     /// The same thing as `aim`, as it is now.
     fn now(&self, aim: Aim) -> Aim {
         let rgb = |color: Option<Color>| color.map_or([0.0; 3], |[r, g, b, _]| [r, g, b]);

@@ -950,7 +950,7 @@ impl Party {
     pub(crate) fn take(stacks: &mut Vec<Stack>, troop: i64, count: i64) -> i64 {
         let Some(at) = stacks.iter().position(|stack| stack.troop == troop) else { return 0 };
         let stack = &mut stacks[at];
-        let taken = count.clamp(0, stack.count);
+        let taken = count.min(stack.count).max(0);
         stack.count -= taken;
         stack.wounded = stack.wounded.min(stack.count);
         if stack.count == 0 {

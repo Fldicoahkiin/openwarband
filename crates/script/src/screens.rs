@@ -99,7 +99,7 @@ impl Machine {
             screen.part_mut(last)
         });
         if let Some(part) = last.filter(|_| made) {
-            [part.least, part.most] = ends;
+            part.set_limits(ends[0], ends[1]);
             part.value = part.least;
         }
         made
@@ -314,7 +314,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("overlay_set_boundaries", |m, v| {
         // Unlike the values themselves, they are fixed-point numbers.
         let ends = [1, 2].map(|at| m.real(v, at));
-        m.part(v, |part| [part.least, part.most] = ends)
+        m.part(v, |part| part.set_limits(ends[0], ends[1]))
     }),
     ("overlay_set_area_size", |m, v| {
         let size = m.units(v, 1);
