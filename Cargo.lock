@@ -2788,6 +2788,7 @@ dependencies = [
  "openwarband-assets",
  "openwarband-effects",
  "openwarband-render",
+ "openwarband-screens",
  "openwarband-terrain",
  "serde",
 ]

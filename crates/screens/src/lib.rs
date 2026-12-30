@@ -6,7 +6,7 @@ mod part;
 mod screens;
 mod text;
 
-pub use drawing::{Drawn, Paint, Quad, Shape, ShapeCorner, Shelf, draw};
+pub use drawing::{Blending, Drawn, Paint, Quad, Shape, ShapeCorner, Shelf, draw};
 pub use font::{Font, Letter};
 pub use part::{Aim, Change, Color, Flags, Kind, Part, Place};
 pub use screens::{MOST_ITEMS, MOST_PARTS, MOST_SCREENS, MOST_TEXT, Opened, Screen, Screens};

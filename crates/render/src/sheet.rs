@@ -45,6 +45,10 @@ pub enum SheetKind {
     Light,
     /// Letters from a font of the game: alpha has the letter, and the colour is darker around it for the rim.
     Letters,
+    /// A picture whose own alpha does not count.
+    Solid,
+    /// What is behind it is multiplied with it.
+    Shade,
 }
 
 /// Pieces that follow each other and have a picture in common.
@@ -140,7 +144,7 @@ impl Sheet {
 /// What draws sheets.
 pub(crate) struct Sheets {
     /// For each kind, on targets that begin with red and on those that begin with blue.
-    pipelines: [[Pipeline; 3]; 2],
+    pipelines: [[Pipeline; 5]; 2],
     settings: Buffer,
     white: Texture,
     pub groups: Groups,
@@ -166,6 +170,8 @@ impl Sheets {
                 pipeline(format, "picture_fragment", Blend::Over)?,
                 pipeline(format, "picture_fragment", Blend::Add)?,
                 pipeline(format, "letters_fragment", Blend::Over)?,
+                pipeline(format, "solid_fragment", Blend::Over)?,
+                pipeline(format, "shade_fragment", Blend::Multiply)?,
             ])
         };
         let pipelines = [all(Format::Rgba8)?, all(Format::Bgra8)?];

@@ -61,6 +61,15 @@ struct Varying {
     return textureSample(picture, picture_sampler, v.uv) * v.color;
 }
 
+@fragment fn solid_fragment(v: Varying) -> @location(0) vec4f {
+    return vec4f(textureSample(picture, picture_sampler, v.uv).rgb * v.color.rgb, v.color.a);
+}
+
+@fragment fn shade_fragment(v: Varying) -> @location(0) vec4f {
+    let color = textureSample(picture, picture_sampler, v.uv) * v.color;
+    return vec4f(mix(vec3f(1.0), color.rgb, color.a), 1.0);
+}
+
 // Fonts of the game keep the letter in alpha. Their colour is white, and darker in a band around the
 // letter, which is the rim.
 @fragment fn letters_fragment(v: Varying) -> @location(0) vec4f {

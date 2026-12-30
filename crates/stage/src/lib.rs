@@ -10,6 +10,7 @@ mod looks;
 pub mod place;
 pub mod resources;
 pub mod scene;
+pub mod shelf;
 mod sky;
 pub mod solid;
 pub mod stage;

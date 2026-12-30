@@ -176,6 +176,7 @@ on_each_backend! {
     a_loop_without_end_does_not_stop_the_graphics_card
     a_surface_that_was_changed_is_drawn_anew
     pieces_of_a_sheet_lie_where_they_were_put_and_mix_as_numbers
+    a_picture_covers_by_its_alpha_or_as_a_whole_or_shades
     a_sheet_stays_until_it_is_replaced
     letters_of_the_game_have_a_rim
     the_graphics_card_reports_its_time
@@ -1074,6 +1075,34 @@ fn pieces_of_a_sheet_lie_where_they_were_put_and_mix_as_numbers(api: Api) {
         assert_eq!([seen(8, 28), seen(23, 39)].map(|p| [p[red], p[1]]), [[100, 50]; 2]);
         assert_eq!([seen(31, 39), seen(32, 39)].map(|p| [p[red], p[1]]), [[0, 50], [0, 0]]);
     }
+}
+
+fn a_picture_covers_by_its_alpha_or_as_a_whole_or_shades(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let texel = TextureSource::Pixels {
+        size: [1, 1],
+        format: PixelFormat::Rgba8,
+        levels: &[&[128, 255, 0, 128]],
+    };
+    let picture = bench.renderer.create_texture(texel, TextureUse::Data).unwrap();
+    let sheet = bench.renderer.create_sheet();
+    let fill = |color| Piece::upright([0.0, 0.0, 64.0, 64.0], [0.0, 0.0, 1.0, 1.0], color);
+    let grey = Run { kind: SheetKind::Picture, picture: None, count: 1 };
+    let mut seen = |kind| {
+        let run = Run { kind, picture: Some(picture), count: 1 };
+        let pieces = [fill([100, 100, 100, 255]), fill([255; 4])];
+        bench.renderer.update_sheet(sheet, &pieces, &[grey, run]).unwrap();
+        let pixels = over(&mut bench, &[sheet]);
+        pixels[at(0.25, 0.25)].map(i32::from)
+    };
+    let mut near = |kind, wanted: [i32; 3]| {
+        let seen = seen(kind);
+        assert!(seen.iter().zip(wanted).all(|(a, b)| (a - b).abs() <= 1), "{kind:?}: {seen:?}");
+    };
+    near(SheetKind::Picture, [114, 178, 50]);
+    near(SheetKind::Solid, [128, 255, 0]);
+    // By half, since its alpha is a half.
+    near(SheetKind::Shade, [75, 100, 50]);
 }
 
 fn a_sheet_stays_until_it_is_replaced(api: Api) {

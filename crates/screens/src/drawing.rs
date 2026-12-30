@@ -13,15 +13,28 @@ pub struct ShapeCorner {
     pub color: [u8; 4],
 }
 
-/// A flat mesh.
+/// How a picture goes over what is behind it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Blending {
+    /// By its alpha.
+    #[default]
+    Over,
+    /// By the alpha of its colour alone.
+    Solid,
+    /// It is added.
+    Light,
+    /// What is behind it is multiplied with it.
+    Shade,
+}
+
+/// A flat mesh, or a part of one with a material of its own.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shape {
     /// Three for each triangle.
     pub corners: Vec<ShapeCorner>,
     /// A number by which whoever gave the shape knows its picture.
     pub picture: u32,
-    /// It is added to what is behind it.
-    pub adds: bool,
+    pub blending: Blending,
     /// The order of its material, from -8 to 7. Lower ones are drawn first.
     pub order: i8,
 }
@@ -29,8 +42,10 @@ pub struct Shape {
 /// What screens need from the files of the game.
 pub trait Shelf {
     fn font(&self) -> &Font;
-    /// A mesh by its number in the module.
-    fn mesh(&self, number: i64) -> Option<&Shape>;
+    /// The parts of a mesh by its number in the module. None if there is no such mesh.
+    fn mesh(&self, number: i64) -> &[Shape];
+    /// The same by the name that it has in the files.
+    fn named(&self, name: &str) -> &[Shape];
 }
 
 /// Four corners, one after the other around the piece. Two of them fall together in a triangle.
@@ -48,9 +63,8 @@ pub enum Paint {
     /// The picture of the font, plain or with a rim around the letters.
     Letters,
     RimmedLetters,
-    /// The picture of a shape, over what is behind it or added to it.
-    Picture(u32),
-    Light(u32),
+    /// The picture of a shape.
+    Picture(u32, Blending),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -220,17 +234,16 @@ impl Drawing<'_> {
             });
             self.quad([a, b_, c, c], edges);
         }
-        let paint =
-            if shape.adds { Paint::Light(shape.picture) } else { Paint::Picture(shape.picture) };
-        self.piece(i32::from(shape.order), paint, first);
+        self.piece(i32::from(shape.order), Paint::Picture(shape.picture, shape.blending), first);
     }
 
     fn screen(&mut self, screen: &Screen) {
         let shelf = self.shelf;
-        if screen.background > 0
-            && let Some(shape) = shelf.mesh(screen.background)
-        {
-            self.shape(shape, &Part::new(Kind::Mesh(screen.background)), [0.0; 2], 1.0, EVERYWHERE);
+        if screen.background > 0 {
+            let part = Part::new(Kind::Mesh(screen.background));
+            for shape in shelf.mesh(screen.background) {
+                self.shape(shape, &part, [0.0; 2], 1.0, EVERYWHERE);
+            }
         }
         // Where each part lies, and what it is seen within. A part comes after the one that it lies in.
         let mut rooms: Vec<Option<(Place, Edges)>> = Vec::with_capacity(screen.parts().len());
@@ -262,7 +275,7 @@ impl Drawing<'_> {
                     self.text(&label, color, alpha, edges);
                 }
                 Kind::Mesh(mesh) => {
-                    if let Some(shape) = shelf.mesh(mesh) {
+                    for shape in shelf.mesh(mesh) {
                         self.shape(shape, part, at, alpha, edges);
                     }
                 }
@@ -277,9 +290,7 @@ fn scrolled(screen: &Screen, shelf: &dyn Shelf) -> Vec<f32> {
     let mut tops = vec![0.0f32; screen.parts().len()];
     for part in screen.parts().iter().filter(|part| part.shown) {
         let high = match part.kind {
-            Kind::Mesh(mesh) => shelf.mesh(mesh).map_or(0.0, |shape| {
-                shape.corners.iter().fold(0.0, |high, corner| corner.place[1].max(high)) * 1000.0
-            }),
+            Kind::Mesh(mesh) => top(shelf.mesh(mesh)),
             Kind::Text(_) | Kind::Button(_) => 20.0,
             _ => 40.0,
         };
@@ -292,6 +303,12 @@ fn scrolled(screen: &Screen, shelf: &dyn Shelf) -> Vec<f32> {
         if top > high { high - top + part.scrolled[1] } else { 0.0 }
     };
     screen.parts().iter().zip(tops).map(moved).collect()
+}
+
+/// How high a mesh is above its place, in units.
+fn top(shapes: &[Shape]) -> f32 {
+    let corners = shapes.iter().flat_map(|shape| &shape.corners);
+    corners.fold(0.0, |high, corner| corner.place[1].max(high)) * 1000.0
 }
 
 /// Everything that is open, for a window of this size in points.
@@ -329,8 +346,13 @@ mod tests {
             &self.font
         }
 
-        fn mesh(&self, number: i64) -> Option<&Shape> {
-            self.shapes.get(usize::try_from(number).ok()?)
+        fn mesh(&self, number: i64) -> &[Shape] {
+            let number = usize::try_from(number).ok();
+            number.and_then(|n| self.shapes.get(n)).map_or(&[], std::slice::from_ref)
+        }
+
+        fn named(&self, _: &str) -> &[Shape] {
+            &[]
         }
     }
 
@@ -343,7 +365,12 @@ mod tests {
                 color: [255; 4],
             };
             let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-            Shape { corners: corners.map(corner).to_vec(), picture, adds: false, order }
+            Shape {
+                corners: corners.map(corner).to_vec(),
+                picture,
+                blending: Blending::Over,
+                order,
+            }
         };
         let font = "<FontData width=\"100\" height=\"100\" font_size=\"20\">\
             <character code=\"65\" u=\"10\" v=\"20\" w=\"20\" h=\"30\" yadjust=\"10\" postshift=\"10\" />";
@@ -377,7 +404,7 @@ mod tests {
             }
         });
         let paints: Vec<_> = made.runs.iter().map(|(paint, count)| (*paint, *count)).collect();
-        let picture = Paint::Picture;
+        let picture = |number| Paint::Picture(number, Blending::Over);
         assert_eq!(
             paints,
             [(picture(1), 2), (picture(0), 4), (picture(2), 2), (Paint::Letters, 1)]
