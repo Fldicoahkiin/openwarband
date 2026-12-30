@@ -288,6 +288,18 @@ impl<'a> Drawer<'a> {
         visuals.put(&mut self.renderer, folder, read)
     }
 
+    /// Takes the visual pack off.
+    pub(crate) fn take_off(&mut self) -> Result<()> {
+        self.followed = None;
+        let visuals = self.stage.as_mut().map_or(&mut self.worn, |stage| &mut stage.visuals);
+        visuals.remove(&mut self.renderer)
+    }
+
+    /// Milliseconds that each pass of the last picture has taken, as far as the card tells.
+    pub(crate) fn pass_times(&self) -> &[(&'static str, f32)] {
+        self.renderer.gpu_times()
+    }
+
     /// The name of the scene that is there.
     pub(crate) fn scene(&self) -> Option<&str> {
         self.stage.as_ref()?.scene.place.as_ref().map(|place| &*place.scene)

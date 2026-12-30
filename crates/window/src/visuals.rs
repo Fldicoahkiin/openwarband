@@ -26,6 +26,8 @@ pub struct Wanted {
 const OFTEN: u32 = 20;
 /// Files of a pack that are looked at. A pack has far fewer.
 const MOST_FILES: usize = 200;
+/// Milliseconds that all steps of a pack may take for one picture. After two seconds, Windows takes the card away.
+const MOST_TIME: f32 = 250.0;
 
 /// What is known of the files of a folder: their names, times and sizes.
 type Stamp = Vec<(PathBuf, Option<SystemTime>, u64)>;
@@ -55,6 +57,15 @@ fn stamp(folder: &Path) -> Stamp {
     stamp
 }
 
+/// The time of all steps of a pack, and the one that has taken the longest, if they take too long. A pass of the engine
+/// has no dot in its name.
+fn too_long<'t>(times: &[(&'t str, f32)]) -> Option<(f32, &'t str)> {
+    let steps = || times.iter().filter(|(name, _)| name.contains('.'));
+    let all = steps().map(|(_, time)| time).sum();
+    let longest = steps().max_by(|a, b| a.1.total_cmp(&b.1))?.0;
+    (all > MOST_TIME).then_some((all, longest))
+}
+
 impl Wearing {
     pub fn new(wanted: Wanted, api: Api) -> Self {
         let mut new =
@@ -79,6 +90,19 @@ impl Wearing {
     pub fn renew(&mut self, drawer: &mut Drawer, world: &mut World, patient: bool) -> Vec<Words> {
         let mut told = vec![];
         self.pictures += 1;
+        if self.pack.is_some()
+            && let Some((time, step)) = too_long(drawer.pass_times())
+        {
+            let shown = self.wanted.folder.display();
+            told.push(say!(
+                "{shown}: its steps take {time:.0} ms for one picture, and `{step}` takes the longest. The pack is off until one of its files is saved.",
+                "{shown}：它的步骤画一张要 {time:.0} 毫秒，其中 `{step}` 最慢。画面包已关掉，保存其中的文件后再试。"
+            ));
+            if let Err(why) = drawer.take_off() {
+                told.push(say!("{why:#}", "{why:#}"));
+            }
+            self.pack = None;
+        }
         if self.making.is_none()
             && self.pictures.is_multiple_of(OFTEN)
             && stamp(&self.wanted.folder) != self.stamp
@@ -148,5 +172,18 @@ impl Wearing {
                 vec![say!("there is no preset `{id}`, but {ids}", "没有叫 `{id}` 的预设，有 {ids}")]
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steps_that_take_too_long_are_found() {
+        let times = [("scene", 900.0), ("fog.march", 200.0), ("fog.blur", 40.0)];
+        assert_eq!(too_long(&times), None);
+        let times = [("scene", 1.0), ("fog.march", 200.0), ("fog.blur", 60.0)];
+        assert_eq!(too_long(&times), Some((260.0, "fog.march")));
     }
 }
