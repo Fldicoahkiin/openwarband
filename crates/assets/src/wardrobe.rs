@@ -8,7 +8,8 @@ use crate::{
 };
 
 // Item flags of the module system that decide which parts of the body stay visible.
-const COVERS_LEGS: u64 = 1 << 24;
+/// The boots belong to the armor.
+const REPLACES_SHOES: u64 = 1 << 23;
 const COVERS_HEAD: u64 = 1 << 31;
 const SHOWS_BODY: u64 = 1 << 40;
 
@@ -132,7 +133,7 @@ impl Library {
         if worn(ItemKind::Body).is_none() || body & SHOWS_BODY != 0 {
             tailor.add(&skin.body, Style { frame: fit, color, ..PLAIN })?;
         }
-        if worn(ItemKind::Foot).is_none() && body & COVERS_LEGS == 0 {
+        if worn(ItemKind::Foot).is_none() && body & REPLACES_SHOES == 0 {
             tailor.pair(&skin.calf, ["calf.L", "calf.R"], [fit; 2], color)?;
         }
         if worn(ItemKind::Hand).is_none() {

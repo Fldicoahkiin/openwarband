@@ -33,3 +33,18 @@ fn every_body_that_a_table_names_is_there() {
     // A room without a body would let people fall.
     assert!(library.scenes.iter().all(|scene| scene.mesh.is_none() == scene.body.is_none()));
 }
+
+#[test]
+#[ignore = "needs OPENWARBAND_GAME"]
+fn whoever_wears_armor_without_boots_has_bare_feet() {
+    let game = std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME names a folder");
+    let library = Library::open(&PathBuf::from(game), "Native").unwrap();
+    let feet = |items: &[&str]| {
+        let outfit = library.dress("man", items).unwrap();
+        let parts = outfit.pieces.iter().flat_map(|piece| &piece.levels).flat_map(|level| &level.1);
+        parts.filter(|part| part.mesh.mesh.name.starts_with(&outfit.skin.calf)).count()
+    };
+    assert!(feet(&[]) > 0);
+    assert_eq!(feet(&["itm_leather_jerkin"]), feet(&[]));
+    assert_eq!(feet(&["itm_leather_jerkin", "itm_nomad_boots"]), 0);
+}
