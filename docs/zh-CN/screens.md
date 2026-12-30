@@ -5,13 +5,13 @@
 模组的 presentation、菜单和对话不用改就能用，样子和原版一样。背包、角色、战场血条这些原版写死的屏，也能改一处或者整屏换掉。
 
 - [ ] 屏上的头像、人像、旗帜和物品还没有画，见[最后的表](#operations)。
-- [ ] 用 Lua 写界面、修改别人的界面和边玩边改还没有做，这里写的是做好以后的样子。
+- [ ] 插件自己打开的屏和边玩边改还没有做，这里写的是做好以后的样子。
 
 目录：
 
 - [部件](#parts)
-- [写一屏](#ways)
 - [原版写死的屏](#original)
+- [写一屏](#ways)
 - [改别人的一屏](#changing)
 - [文字](#text)
 - [边玩边改](#editing)
@@ -31,45 +31,72 @@
 | `picture` | 游戏的网格、贴图、一块纯色，或作者写的[表面](surfaces.md) | 背景、按钮、血条 |
 | `view` | 一个小场景：人物、物品、旗帜，有自己的镜头和灯 | 头像、背包里的人、纹章 |
 
-任何部件都能按下、拖动、放下、输入和选择。按钮、滑块、勾选框和下拉框由这四种拼成，拼法写在文件里，作者能换。
+任何部件都能按下、拖动、放下、输入和选择。按钮、滑块、勾选框和下拉框由这四种拼成，拼法写在 [controls.lua](../../crates/screens/original/controls.lua) 里。模组或插件的 `screens/controls.lua` 写了哪几种就换掉哪几种，每一屏和 presentation 里都换。
 
 坐标和原版一样：屏幕宽 1000、高 750，原点在左下角。大小有两项，`scale` 是原来大小的几倍，`size` 是占多宽多高。自己写的屏可以改用左上角作原点，也可以选怎样适应别的宽高比：和原版一样拉满、保持比例，或贴着某一边。
 
 键盘和手柄在能按的部件之间走，默认去那个方向上最近的一个，也可以写明去哪一个。
 
-<a id="ways"></a>
-## 写一屏
-
-样子写在插件的 `screens/` 文件夹里，是一张表，写法和[特效](effects.md)的文件一样，存盘以后马上看到。做什么写在 `main.lua` 里。对话是这样：
-
-```lua
--- screens/dialog.lua
-return {
-	{ "view", name = "speaker", at = { 0, 0 }, size = { 1000, 750 } },
-	{ "picture", mesh = "conversation_window", at = { 190, 30 } },
-	{ "text", name = "said", at = { 215, 240 }, size = { 560, 0 }, align = "top left" },
-	{ "box", name = "answers", at = { 215, 40 }, size = { 560, 110 }, scroll = true, flow = "down",
-		each = { "button", text = "{text}", press = "answer" } },
-}
-```
-
-```lua
--- main.lua
-local dialog = plugin.screen("screens/dialog")
-dialog:set("said", "你来得正好。")
-dialog:set("answers", { { text = "什么事？" }, { text = "告辞。" } })
-dialog:on("answer", function(row) … end)
-dialog:open()
-```
-
-代码按 `name` 找部件，给它内容。`each` 是一行的样子，给几行就排出几个，`{text}` 换成那一行里的 `text`。`press` 是按下时发出的事件，用 `on` 接住。
-
-一屏打开时哪些键归它、哪些仍然归游戏，要不要暂停，能不能用 Esc 关掉，都写在这个文件的开头。
-
 <a id="original"></a>
 ## 原版写死的屏
 
-背包、角色、部队、笔记、交易、选项、存档、大地图上的按钮、战场上的血条和消息，在这里都是引擎自带插件里的文件，用同样的写法。数据从模组脚本的操作来，例如 `game.troop_get_inventory_slot`，所以你自己的屏也拿得到。
+主菜单、菜单和对话都是引擎自带的文件：[main_menu.lua](../../crates/screens/original/main_menu.lua)、[menu.lua](../../crates/screens/original/menu.lua) 和 [talk.lua](../../crates/screens/original/talk.lua)。在模组或插件的 `screens/` 文件夹里放一个同名的文件，就换成你的，存盘以后马上看到。写错了，日志说明是哪一行，改好以前用回自带的。
+
+菜单的全部内容就是这些：
+
+```lua
+-- screens/menu.lua
+return {
+	dark = true,
+
+	{ "picture", name = "background", mesh = "load_window" },
+	{ "text", name = "said", at = { 334.4, 688.6 }, size = { 650, 0 }, align = "top center", scale = 1.2,
+		colour = "{colour}" },
+	{ "box", name = "choices", at = { 332.3, 35 }, size = { 0, 240 }, flow = "down", step = 40,
+		each = { "button", text = "{text}", press = "choose", align = "center", scale = 1.2,
+			colour = "{colour}", over = 0x59FF52 } },
+}
+```
+
+要显示什么由引擎按名称给。同名的部件显示给的内容，不用文件里写的；`{名称}` 把它填进文字或数字里。框里的行也是给的，`each` 是一行的样子，里面的 `{text}` 是那一行的 `text`。
+
+| 屏 | 给它什么 | 按下的名称 |
+|---|---|---|
+| `main_menu` | 没有 | `new_game`、`custom_battle`、`credits`、`quit` |
+| `menu` | `said`、每行有 `text` 的 `choices`；模组设过的话，还有 `colour` 和 `background` | `choose` |
+| `talk` | `speaker`、`said`、每行有 `text` 的 `answers`；有回答时给一个空的 `hint` | `answer`、`go_on` |
+
+按下的名称在每一屏都管用，所以菜单里也能放一个 `quit` 按钮。没有人接的名称，按钮是关着的。
+
+- [ ] `tutorial`、`load_game`、`multiplayer` 和 `options` 还关着。
+
+文件开头可以写：
+
+| | |
+|---|---|
+| `dark = true` | 后面看不到游戏的画面 |
+| `shape = 16 / 9` | 保持这个比例，放在窗口中间。不写就和原版一样拉满 |
+| `press = "go_on"` | 按在不是按钮的地方 |
+
+部件可以写：
+
+| 部件 | | |
+|---|---|---|
+| 全部 | `name`、`at`、`scale`、`alpha`、`tooltip` | `scale` 写一个数，或者横竖各一个 |
+| | `colour` | `0xRRGGBB`，或者红、绿、蓝各 0 到 1。网格把它当作光 |
+| `picture` | `mesh` | 文件里网格的名称，或 `meshes.txt` 里的编号 |
+| `text`、`button` | `text` | 文字，或者 `{ name = "ui_options", en = "Options", zh = "选项" }`：先找语言文件里这个名称的文字，没有就用这种语言的 |
+| | `size`、`align` | 一行多宽，和 `left`、`center`、`right`。加上 `top` 从放的位置往下排，不加就往上长 |
+| | `rim`、`single` | 描边。只排一行，多长都不换 |
+| `button` | `press` | 按下时的名称 |
+| | `style` | 带边框的样式：`game`、`in_game`、`answer` |
+| | `over`、`off` | 被指着时和关着时的颜色 |
+| `box` | `each`、`lines`、`step` | 一行的样子，没有人给时用的行，隔多远一行。从上边往下排，放不下就从更高处开始，最后一行不出框 |
+| | `size`、`scroll` | 多大。写了 `scroll` 就裁掉超出的部分，可以滚动 |
+
+背包、角色、部队、笔记、交易、选项、存档、大地图上的按钮、战场上的血条和消息，都用同样的写法。数据从模组脚本的操作来，例如 `game.troop_get_inventory_slot`，所以你自己的屏也拿得到。
+
+- [ ] 这些屏还没有做。
 
 战场上的血条和消息，消息最多留八条：
 
@@ -106,21 +133,55 @@ end)
 
 选项这一屏列出每个插件的设置，从它登记的参数自动生成：数字给滑块，几选一给左右翻的框。插件不用为设置写界面。
 
-<a id="changing"></a>
-## 改别人的一屏
+<a id="ways"></a>
+## 写一屏
 
-插件里放一个 `changes/<哪一屏>.lua`，只写改动。部件用名称指，presentation 里的部件没有名称，用创建的次序指：
+插件自己的屏也放在 `screens/` 里，做什么写在 `main.lua` 里。对话是这样：
 
 ```lua
--- changes/dialog.lua
+-- screens/dialog.lua
 return {
-	{ "said", scale = 1.2 },
-	{ remove = "hint" },
-	{ after = "answers", { "button", text = { zh = "稍后再说", en = "Later" }, press = "later" } },
+	{ "view", name = "speaker", at = { 0, 0 }, size = { 1000, 750 } },
+	{ "picture", mesh = "conversation_window", at = { 190, 30 } },
+	{ "text", name = "said", at = { 215, 240 }, size = { 560, 0 }, align = "top left" },
+	{ "box", name = "answers", at = { 215, 40 }, size = { 560, 110 }, scroll = true, flow = "down",
+		each = { "button", text = "{text}", press = "answer" } },
 }
 ```
 
-几个插件改同一屏时，按插件的次序一层层加。两个都改了同一项，用后一个的，日志里写明是谁改了谁。要整屏换掉，写一个同名的 `screens/dialog.lua`。
+```lua
+-- main.lua
+local dialog = plugin.screen("screens/dialog")
+dialog:set("said", "你来得正好。")
+dialog:set("answers", { { text = "什么事？" }, { text = "告辞。" } })
+dialog:on("answer", function(row) … end)
+dialog:open()
+```
+
+代码按 `name` 找部件，给它内容。`each` 是一行的样子，给几行就排出几个，`{text}` 换成那一行里的 `text`。`press` 是按下时发出的事件，用 `on` 接住。
+
+一屏打开时哪些键归它、哪些仍然归游戏，要不要暂停，能不能用 Esc 关掉，都写在这个文件的开头。
+
+<a id="changing"></a>
+## 改别人的一屏
+
+模组或插件里放一个 `changes/<哪一屏>.lua`，只写改动。部件用名称指，presentation 里的部件没有名称，用创建的次序指：
+
+```lua
+-- changes/talk.lua
+return {
+	{ "said", scale = 1.2 },
+	{ remove = "hint" },
+	{ after = "answers", { "button", text = { zh = "稍后再说", en = "Later" }, press = "go_on" } },
+}
+```
+
+`before` 把部件加在某一个的下面，`after` 加在它上面。
+
+先算模组的，再按次序算各个插件的。两个都改了同一项，用后一个的。在 `screens/` 里放了整屏的，前面各家的改动也一起换掉。
+
+- [ ] 日志里写明是谁改了谁。
+- [ ] presentation 里的部件也能改。
 
 <a id="text"></a>
 ## 文字

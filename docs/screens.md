@@ -5,13 +5,13 @@
 Presentations, menus and dialogs of a module work as they are, and look as in the original. Screens that the original has built in, such as the inventory, the character and the bar of health, can be changed in one spot or replaced as a whole.
 
 - [ ] Portraits, figures, banners and items on a screen are not drawn yet, see the [tables at the end](#operations).
-- [ ] Writing screens in Lua, changing those of others and editing while you play are still to be made, and are described here as they will be.
+- [ ] Screens that a plugin opens by itself, and editing while you play, are still to be made, and are described here as they will be.
 
 Contents:
 
 - [Parts](#parts)
-- [Writing a screen](#ways)
 - [Screens that the original has built in](#original)
+- [Writing a screen](#ways)
 - [Changing somebody else's screen](#changing)
 - [Texts](#text)
 - [Changing a screen while you play](#editing)
@@ -31,45 +31,72 @@ A screen is made of parts, and parts can hold other parts. There are four basic 
 | `picture` | A mesh or texture of the game, a plain colour, or a [surface](surfaces.md) by an author | Backgrounds, buttons, the bar of health |
 | `view` | A small scene with a camera and lights of its own: people, items, banners | Portraits, the figure in the inventory, coats of arms |
 
-Any part can be pressed, dragged, dropped, typed into and chosen. Buttons, sliders, check boxes and lists that open are put together from these four in files that authors can replace.
+Any part can be pressed, dragged, dropped, typed into and chosen. Buttons, sliders, check boxes and lists that open are put together from these four in [controls.lua](../crates/screens/original/controls.lua). `screens/controls.lua` of a module or a plugin replaces those that it has, on every screen and in presentations.
 
 Coordinates are those of the original: the screen is 1000 wide and 750 high, from its lower left corner. There are two sizes: `scale` is times the natural size, and `size` is a width and a height. A screen of your own can count from the upper left instead, and says how it fits other shapes of windows: stretched as in the original, with its proportions kept, or held to one side.
 
 Keyboard and gamepad move between parts that can be pressed, to the nearest one in that direction, or to the one that the screen names.
 
-<a id="ways"></a>
-## Writing a screen
-
-What a screen looks like is a table in the folder `screens/` of a plugin, written like the files of [effects](effects.md), and a saved change is seen at once. What it does is in `main.lua`. A dialog:
-
-```lua
--- screens/dialog.lua
-return {
-	{ "view", name = "speaker", at = { 0, 0 }, size = { 1000, 750 } },
-	{ "picture", mesh = "conversation_window", at = { 190, 30 } },
-	{ "text", name = "said", at = { 215, 240 }, size = { 560, 0 }, align = "top left" },
-	{ "box", name = "answers", at = { 215, 40 }, size = { 560, 110 }, scroll = true, flow = "down",
-		each = { "button", text = "{text}", press = "answer" } },
-}
-```
-
-```lua
--- main.lua
-local dialog = plugin.screen("screens/dialog")
-dialog:set("said", "You come at the right time.")
-dialog:set("answers", { { text = "What is it?" }, { text = "Farewell." } })
-dialog:on("answer", function(row) … end)
-dialog:open()
-```
-
-The code finds parts by their `name` and gives them something to show. `each` is what one line looks like. There are as many of them as lines are given, and `{text}` stands for `text` in that line. `press` is the event that is sent when it is pressed, and `on` receives it.
-
-At its beginning, the file says which keys belong to the screen while it is open and which stay with the game, whether the game pauses, and whether Escape closes it.
-
 <a id="original"></a>
 ## Screens that the original has built in
 
-The inventory, the character, the party, the notes, trade, options, saved games, the buttons on the map, and the bars and messages of a battle are files in a plugin that comes with the engine, written in the same way. Their data come from operations of module scripts, such as `game.troop_get_inventory_slot`, so your own screens get the same.
+The main menu, game menus and dialogs are files that come with the engine: [main_menu.lua](../crates/screens/original/main_menu.lua), [menu.lua](../crates/screens/original/menu.lua) and [talk.lua](../crates/screens/original/talk.lua). Put a file of the same name into the folder `screens/` of your module or of a plugin, and it takes the place of the original one. A saved change is seen at once. With a mistake in it, the log names the line, and the original one is back until it is put right.
+
+This is all of a game menu:
+
+```lua
+-- screens/menu.lua
+return {
+	dark = true,
+
+	{ "picture", name = "background", mesh = "load_window" },
+	{ "text", name = "said", at = { 334.4, 688.6 }, size = { 650, 0 }, align = "top center", scale = 1.2,
+		colour = "{colour}" },
+	{ "box", name = "choices", at = { 332.3, 35 }, size = { 0, 240 }, flow = "down", step = 40,
+		each = { "button", text = "{text}", press = "choose", align = "center", scale = 1.2,
+			colour = "{colour}", over = 0x59FF52 } },
+}
+```
+
+The engine gives a screen what it shows, by name. A part of that name shows it instead of what the file has, and `{name}` puts it into a text or a number. The lines of a box are given as well. `each` is what one of them looks like, and there `{text}` is the `text` of that line.
+
+| Screen | Is given | Presses |
+|---|---|---|
+| `main_menu` | Nothing | `new_game`, `custom_battle`, `credits`, `quit` |
+| `menu` | `said`, `choices` with `text`, and `colour` and `background` if the module has chosen them | `choose` |
+| `talk` | `speaker`, `said`, `answers` with `text`, and an empty `hint` where there are answers | `answer`, `go_on` |
+
+A press does the same on every screen, so a game menu can have a button for `quit`. A button with a press that nobody takes is off.
+
+- [ ] `tutorial`, `load_game`, `multiplayer` and `options` are off.
+
+What stands at the beginning of a file:
+
+| | |
+|---|---|
+| `dark = true` | Nothing of the game is seen behind it |
+| `shape = 16 / 9` | Keeps these proportions, in the middle of the window. Without it, it is stretched as in the original |
+| `press = "go_on"` | A press on anything that is no button |
+
+What a part can have:
+
+| Part | | |
+|---|---|---|
+| All | `name`, `at`, `scale`, `alpha`, `tooltip` | `scale` is one number, or one across and one up |
+| | `colour` | `0xRRGGBB`, or red, green and blue from 0 to 1. A mesh takes it as light |
+| `picture` | `mesh` | A name in the files, or a number in `meshes.txt` |
+| `text`, `button` | `text` | Words, or `{ name = "ui_options", en = "Options", zh = "选项" }`: the text of that name in the language files, or else that of the language |
+| | `size`, `align` | How wide its lines are, and `left`, `center` or `right`. With `top` it hangs from its place, and otherwise it grows upwards |
+| | `rim`, `single` | With a rim. On one line, however long it is |
+| `button` | `press` | What it is called when it is pressed |
+| | `style` | `game`, `in_game` or `answer` for one with a frame |
+| | `over`, `off` | Its colour under the pointer, and while it is off |
+| `box` | `each`, `lines`, `step` | One line, the lines if nobody gives any, and how far it is from one to the next. They go down from the upper edge. If there are too many they begin higher, so that the last one stays in the box |
+| | `size`, `scroll` | How large it is. With `scroll` it cuts off what is beyond it, and scrolls |
+
+The inventory, the character, the party, the notes, trade, options, saved games, the buttons on the map, and the bars and messages of a battle are written in the same way. Their data come from operations of module scripts, such as `game.troop_get_inventory_slot`, so your own screens get the same.
+
+- [ ] These are still to be made.
 
 The bar of health and the messages of a battle, of which it keeps eight:
 
@@ -106,21 +133,55 @@ end)
 
 The options list the settings of every plugin, made from the parameters that it has registered: a slider for a number, and a box to turn over for a choice. Plugins need no screen for them.
 
-<a id="changing"></a>
-## Changing somebody else's screen
+<a id="ways"></a>
+## Writing a screen
 
-A plugin has a file `changes/<screen>.lua` with nothing but the changes. Parts are meant by their names. Those of presentations have none, and are meant by the order in which they were made:
+A plugin has its own screens in `screens/` too. What they do is in `main.lua`. A dialog:
 
 ```lua
--- changes/dialog.lua
+-- screens/dialog.lua
 return {
-	{ "said", scale = 1.2 },
-	{ remove = "hint" },
-	{ after = "answers", { "button", text = { zh = "稍后再说", en = "Later" }, press = "later" } },
+	{ "view", name = "speaker", at = { 0, 0 }, size = { 1000, 750 } },
+	{ "picture", mesh = "conversation_window", at = { 190, 30 } },
+	{ "text", name = "said", at = { 215, 240 }, size = { 560, 0 }, align = "top left" },
+	{ "box", name = "answers", at = { 215, 40 }, size = { 560, 110 }, scroll = true, flow = "down",
+		each = { "button", text = "{text}", press = "answer" } },
 }
 ```
 
-If several plugins change a screen, they do so in the order of the plugins. Where two change the same thing the later one counts, and the log says who changed what of whom. To replace a whole screen, write a file of the same name, `screens/dialog.lua`.
+```lua
+-- main.lua
+local dialog = plugin.screen("screens/dialog")
+dialog:set("said", "You come at the right time.")
+dialog:set("answers", { { text = "What is it?" }, { text = "Farewell." } })
+dialog:on("answer", function(row) … end)
+dialog:open()
+```
+
+The code finds parts by their `name` and gives them something to show. `each` is what one line looks like. There are as many of them as lines are given, and `{text}` stands for `text` in that line. `press` is the event that is sent when it is pressed, and `on` receives it.
+
+At its beginning, the file says which keys belong to the screen while it is open and which stay with the game, whether the game pauses, and whether Escape closes it.
+
+<a id="changing"></a>
+## Changing somebody else's screen
+
+A module or a plugin has a file `changes/<screen>.lua` with nothing but the changes. Parts are meant by their names. Those of presentations have none, and are meant by the order in which they were made:
+
+```lua
+-- changes/talk.lua
+return {
+	{ "said", scale = 1.2 },
+	{ remove = "hint" },
+	{ after = "answers", { "button", text = { zh = "稍后再说", en = "Later" }, press = "go_on" } },
+}
+```
+
+`before` puts parts under another one, and `after` over it.
+
+The module comes first, and then the plugins in their order. Where two change the same thing the later one counts. Whoever has the whole screen in `screens/` also replaces the changes of those before.
+
+- [ ] The log says who changed what of whom.
+- [ ] Parts of presentations are changed as well.
 
 <a id="text"></a>
 ## Texts

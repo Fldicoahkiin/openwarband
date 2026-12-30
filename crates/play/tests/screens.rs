@@ -95,7 +95,7 @@ fn click(play: &mut Play, place: [f64; 2]) {
 
 /// Where a line of the main menu is, from 0. The window has the proportions of its picture.
 fn line(number: usize) -> [f64; 2] {
-    [142.0, 470.2 - 40.0 * number as f64 + 10.0]
+    [145.0, 470.9 - 40.0 * number as f64 + 10.0]
 }
 
 fn global(play: &Play, name: &str) -> i64 {
@@ -155,6 +155,66 @@ fn what_is_typed_comes_to_the_script_and_plays_again_from_a_recording() {
     again.replay(&recording);
     steps(&mut again, 12);
     assert_eq!(typed(&again), "战A");
+}
+
+/// The texts on the main menu, and what has gone wrong with its files.
+fn first_menu(play: &mut Play) -> (Vec<String>, Vec<String>) {
+    play.plugins.refresh();
+    steps(play, 1);
+    let problems = play.plugins.problems();
+    let world = play.plugins.world();
+    let screens = world.module.as_ref().unwrap().machine.screens.screens();
+    let texts = screens[0].parts().iter().map(|part| part.text.clone()).collect();
+    (texts, problems.iter().map(ToString::to_string).collect())
+}
+
+#[test]
+fn a_module_has_a_screen_of_its_own_until_its_file_is_gone_or_wrong() {
+    let folder = Folder::new("screens-own");
+    let mut play = game(&folder);
+    let original = first_menu(&mut play);
+    let file = "modules/Small/screens/main_menu.lua";
+    folder.write(file, "return { { \"text\", text = \"Mine\" } }");
+    assert_eq!(first_menu(&mut play), (vec!["Mine".to_owned()], vec![]));
+    folder.write(file, "return {\n{ \"text\", txt = \"Not mine\" } }");
+    let (texts, problems) = first_menu(&mut play);
+    assert_eq!(texts, original.0);
+    assert!(problems[0].contains("Small/screens/main_menu.lua:2"), "{problems:?}");
+    std::fs::remove_file(folder.0.join(file)).unwrap();
+    assert_eq!(first_menu(&mut play), original);
+}
+
+#[test]
+fn a_module_has_controls_of_its_own() {
+    let folder = Folder::new("screens-controls");
+    let mut play = game(&folder);
+    let controls = |play: &Play| {
+        let world = play.plugins.world();
+        world.module.as_ref().unwrap().machine.screens.controls.clone()
+    };
+    let original = controls(&play);
+    let file = "modules/Small/screens/controls.lua";
+    folder
+        .write(file, "return { slider = { { \"picture\", mesh = \"mine\", touch = \"track\" } } }");
+    assert_eq!(first_menu(&mut play).1, Vec::<String>::new());
+    assert_ne!(controls(&play), original);
+    folder.write(file, "return { slidr = {} }");
+    assert!(first_menu(&mut play).1[0].contains("Small/screens/controls.lua:1"));
+    assert_eq!(controls(&play), original);
+}
+
+#[test]
+fn a_plugin_changes_one_part_and_leaves_the_others() {
+    let folder = Folder::new("screens-change");
+    folder.write("a/main.lua", "");
+    folder.write(
+        "a/changes/main_menu.lua",
+        "return { { before = \"lines\", { \"text\", text = \"New\" } } }",
+    );
+    let mut play = game(&folder);
+    let (texts, problems) = first_menu(&mut play);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!((&*texts[0], &*texts[1], texts.len()), ("main_menu_nord", "New", 10));
 }
 
 #[test]

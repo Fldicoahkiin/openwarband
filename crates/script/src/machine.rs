@@ -34,11 +34,11 @@ use crate::{
 };
 use openwarband_mission::Mission;
 use openwarband_module::{Problem, Row, Table, Translation};
-use openwarband_screens::Screens;
+use openwarband_screens::{Pages, Screens};
 use openwarband_table::meant;
 use openwarband_words::{Words, say};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt,
     path::{Path, PathBuf},
     sync::Arc,
@@ -220,6 +220,10 @@ pub struct Machine {
     pub keys: Keys,
     /// What scripts show over the picture.
     pub screens: Screens,
+    /// The files that menus and talks are made from.
+    pub pages: Pages,
+    /// Presses on screens of the engine that somebody else takes, see [`Self::touch`].
+    pub takes: BTreeSet<String>,
     /// The texts of the module and of the game in the language of the player. The words of the engine are among
     /// them, by names such as `ui_custom_battle`.
     pub words: Translation,
@@ -324,6 +328,8 @@ impl Machine {
             storage: None,
             keys: Keys::default(),
             screens: Screens::default(),
+            pages: Pages::default(),
+            takes: BTreeSet::new(),
             words: Translation::default(),
             mission: None,
             sight: Sight::default(),

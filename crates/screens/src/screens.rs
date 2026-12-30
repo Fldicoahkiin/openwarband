@@ -1,7 +1,8 @@
 //! The screens that are open, one over the other.
 
-use crate::{Aim, Kind, Part, Place, spots::Touched};
+use crate::{Aim, Controls, Kind, Part, Place, page::Press, spots::Touched};
 use openwarband_table::{Words, say};
+use std::{collections::BTreeMap, sync::Arc};
 
 /// Parts of a screen, things to choose from in a part, and bytes of a text.
 pub const MOST_PARTS: usize = 20_000;
@@ -31,6 +32,9 @@ pub struct Screen {
     /// window, as presentations are.
     pub shape: Option<f32>,
     parts: Vec<Part>,
+    /// What its file calls the buttons that are pressed, by their numbers, and a press on anything else.
+    pub(crate) presses: BTreeMap<i64, Press>,
+    pub(crate) press: Option<String>,
     /// New parts go into this one.
     container: Option<u32>,
     /// Milliseconds since it was opened.
@@ -51,6 +55,8 @@ impl Screen {
             dark: false,
             shape: None,
             parts: vec![],
+            presses: BTreeMap::new(),
+            press: None,
             container: None,
             time: 0.0,
             ends: None,
@@ -58,10 +64,20 @@ impl Screen {
         }
     }
 
-    /// Whether both were made in the same way, however long they have been open.
-    pub(crate) fn is_like(&self, other: &Self) -> bool {
-        (self.presentation, self.background, &self.parts)
-            == (other.presentation, other.background, &other.parts)
+    pub(crate) fn empty(presentation: i64) -> Self {
+        Self::new(Opened { presentation, flags: 2, background: 0 })
+    }
+
+    /// Whether a screen that was just made is the same as one that is open, but for what the player has done to
+    /// that.
+    pub(crate) fn is_like(&self, open: &Self) -> bool {
+        let same = |(new, old): (&Part, &Part)| {
+            new == old || *new == Part { scrolled: new.scrolled, ..old.clone() }
+        };
+        self.parts.len() == open.parts.len()
+            && self.parts.iter().zip(&open.parts).all(same)
+            && (self.dark, self.shape, &self.presses, &self.press)
+                == (open.dark, open.shape, &open.presses, &open.press)
     }
 
     pub fn parts(&self) -> &[Part] {
@@ -198,6 +214,16 @@ pub struct Opened {
     pub background: i64,
 }
 
+/// What controls look like, on every screen. It is that of the original until somebody sets another one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Look(pub Arc<Controls>);
+
+impl Default for Look {
+    fn default() -> Self {
+        Self(Controls::original())
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Screens {
     /// The last one lies over the others.
@@ -216,6 +242,8 @@ pub struct Screens {
     pub names_things: bool,
     /// What the player is touching.
     pub(crate) touched: Touched,
+    /// What controls look like.
+    pub controls: Look,
 }
 
 impl Screens {

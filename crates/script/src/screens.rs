@@ -9,7 +9,7 @@ use crate::{
     triggers::Place as Trigger,
 };
 use openwarband_screens::{
-    Act, Aim, Decided, Flags, Happened, Kind, MenuPage, Part, Place, Screen, Spot, TalkPage, What,
+    Act, Aim, Data, Datum, Flags, Happened, Kind, Part, Place, Press, Screen, Speech, Spot, What,
 };
 
 /// Kinds of events of presentations, by the numbers of `header_triggers.py`.
@@ -27,6 +27,21 @@ fn color(number: i64) -> [f32; 3] {
 fn alpha(number: i64) -> f32 {
     (number & 0xff) as f32 / 255.0
 }
+
+/// What a screen of the engine is given, by names.
+fn data<const N: usize>(all: [(&str, Option<Datum>); N]) -> Data {
+    let given = all.into_iter().filter_map(|(name, datum)| Some((name.to_owned(), datum?)));
+    given.collect()
+}
+
+/// Lines of a box that have nothing but a text.
+fn lines<'t>(texts: impl Iterator<Item = &'t String>) -> Datum {
+    let line = |text: &String| data([("text", Some(Datum::Text(text.clone())))]);
+    Datum::Lines(texts.map(line).collect())
+}
+
+/// Presses on screens of the engine that a machine takes by itself.
+const OWN_PRESSES: [&str; 3] = ["choose", "answer", "go_on"];
 
 impl Machine {
     fn plane(&self, given: Given, at: usize) -> Place {
@@ -97,56 +112,66 @@ impl Machine {
 
     /// Shows the present menu and talk as screens under those of the module. A mission hides the menu.
     pub fn show(&mut self) {
-        let Self { screens, state, mission, .. } = self;
-        let shown = &state.campaign.shown;
-        let menu = shown.menu.as_ref().filter(|_| mission.is_none());
-        let choices: Vec<&str> =
-            menu.iter().flat_map(|menu| &menu.choices).map(|choice| &*choice.text).collect();
-        screens.show_menu(menu.map(|menu| MenuPage {
-            text: &menu.text,
-            color: menu.color,
-            background: menu.background,
-            picture: menu.picture.as_deref(),
-            choices: &choices,
-        }));
-        let talk = shown.talk.as_ref();
-        let answers: Vec<&str> =
-            talk.iter().flat_map(|talk| &talk.answers).map(|answer| &*answer.text).collect();
-        let speaker = talk.and_then(|talk| {
-            let troop = state.campaign.troops.get(usize::try_from(talk.speaker.troop).ok()?)?;
-            Some(format!("{}:", troop.name))
+        let shown = &self.state.campaign.shown;
+        let menu = shown.menu.as_ref().filter(|_| self.mission.is_none()).map(|menu| {
+            let background = menu.background.map(|mesh| Datum::Number(mesh as f64));
+            let picture = menu.picture.clone().map(Datum::Text);
+            let choices = menu.choices.iter().map(|choice| &choice.text);
+            data([
+                ("said", Some(Datum::Text(menu.text.clone()))),
+                ("colour", menu.color.map(|color| Datum::Number(color.into()))),
+                ("background", background.or(picture)),
+                ("choices", Some(lines(choices))),
+            ])
         });
-        let hint = self.words.text("ui_press_left_mouse_button_to_continue");
-        screens.show_talk(talk.map(|talk| TalkPage {
-            name: speaker.as_deref().unwrap_or_default(),
-            text: &talk.text,
-            answers: &answers,
-            hint: hint.unwrap_or("Press left mouse button to continue..."),
-        }));
+        let talk = shown.talk.as_ref().map(|talk| {
+            let troop = usize::try_from(talk.speaker.troop).ok();
+            let troop = troop.and_then(|troop| self.state.campaign.troops.get(troop));
+            data([
+                ("speaker", troop.map(|troop| Datum::Text(format!("{}:", troop.name)))),
+                ("said", Some(Datum::Text(talk.text.clone()))),
+                ("answers", Some(lines(talk.answers.iter().map(|answer| &answer.text)))),
+                ("hint", (!talk.answers.is_empty()).then(|| Datum::Text(String::new()))),
+            ])
+        });
+        self.show_screen("menu", menu.as_ref());
+        self.show_screen("talk", talk.as_ref());
+    }
+
+    /// Shows a screen of the engine with this in it, or takes it away.
+    pub fn show_screen(&mut self, name: &str, data: Option<&Data>) {
+        let Self { screens, pages, words, takes, .. } = self;
+        let speech = Speech {
+            words: &|name| words.text(name).map(str::to_owned),
+            language: &words.language,
+            taken: &|press| OWN_PRESSES.contains(&press) || takes.contains(press),
+        };
+        screens.show(pages, name, data.map(|data| (data, &speech)));
     }
 
     /// Does what the player does on the open screens. What concerns a presentation is told to its triggers, and
-    /// what is decided in a menu or a talk is done. `spots` says where everything is, see
-    /// [`openwarband_screens::draw`]. The answer is a line of the main menu, if one was chosen.
-    pub fn touch(&mut self, act: &Act, spots: &[Spot]) -> Option<usize> {
-        let mut first = None;
+    /// what is chosen in a menu or a talk is done. `spots` says where everything is, see
+    /// [`openwarband_screens::draw`]. The answer is another press on a screen of the engine, for whoever has put
+    /// its name into [`Self::takes`].
+    pub fn touch(&mut self, act: &Act, spots: &[Spot]) -> Option<Press> {
+        let mut other = None;
         for happened in self.screens.act(act, spots) {
             if happened.presentation >= 0 {
                 self.trigger(happened);
                 continue;
             }
-            match self.screens.decided(&happened) {
-                Some(Decided::First(line)) => first = Some(line),
-                Some(Decided::Choice(choice)) => _ = self.choose(choice),
-                Some(Decided::Answer(answer)) => _ = self.answer(answer),
-                Some(Decided::GoOn) => _ = self.proceed(),
-                None => continue,
+            let Some(press) = self.screens.pressed(&happened) else { continue };
+            match (press.name.as_str(), press.line) {
+                ("choose", Some(line)) => _ = self.choose(line),
+                ("answer", Some(line)) => _ = self.answer(line),
+                ("go_on", _) => _ = self.proceed(),
+                _ => other = Some(press),
             }
-            // What comes after belongs to a window that is gone.
+            // What comes after belongs to a screen that is gone.
             break;
         }
         self.show();
-        first
+        other
     }
 
     /// Runs the triggers of a presentation for something that has happened to one of its parts.

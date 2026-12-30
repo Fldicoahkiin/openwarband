@@ -3,17 +3,19 @@
 mod controls;
 mod drawing;
 mod font;
+mod page;
 mod part;
 mod screens;
 mod spots;
 mod text;
 mod windows;
 
-pub use controls::MESHES;
+pub use controls::{Controls, ORIGINAL_CONTROLS};
 pub use drawing::{Blending, Drawn, Paint, Quad, Shape, ShapeCorner, Shelf, draw};
 pub use font::{Font, Letter};
+pub use page::{Data, Datum, ORIGINAL, Page, Press, Speech};
 pub use part::{Aim, Change, Color, Flags, Kind, Part, Place};
-pub use screens::{MOST_ITEMS, MOST_PARTS, MOST_SCREENS, MOST_TEXT, Opened, Screen, Screens};
+pub use screens::{Look, MOST_ITEMS, MOST_PARTS, MOST_SCREENS, MOST_TEXT, Opened, Screen, Screens};
 pub use spots::{Act, Happened, Spot, What, Zone};
 pub use text::{Across, Breaks, Label, Laid, Placed, Setting, set};
-pub use windows::{Decided, MenuPage, TalkPage};
+pub use windows::Pages;

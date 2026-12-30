@@ -58,8 +58,9 @@ struct Seen {
 }
 
 /// Draws menus, talks and presentations.
-struct Screens {
+struct Screens<'a> {
     shelf: Rc<GameShelf>,
+    game: &'a openwarband_assets::Library,
     pictures: shelf::Pictures,
     sheet: SheetId,
 }
@@ -94,7 +95,7 @@ pub struct Drawer<'a> {
     figures: HashMap<usize, (Arc<Figure>, Pieces)>,
     yard: Option<Pieces>,
     /// What the screens of a module are made of.
-    screens: Option<Screens>,
+    screens: Option<Screens<'a>>,
     /// Where the last picture was taken from, and which way.
     eye: [Vec3; 2],
     /// What goes over the next picture, such as the marks of somebody who changes the scene.
@@ -211,9 +212,9 @@ impl<'a> Drawer<'a> {
     }
 
     /// Draws the screens of a module from here on.
-    pub fn show_screens(&mut self, shelf: Rc<GameShelf>) {
-        let sheet = self.renderer.create_sheet();
-        self.screens = Some(Screens { shelf, pictures: shelf::Pictures::default(), sheet });
+    pub fn show_screens(&mut self, shelf: Rc<GameShelf>, game: &'a openwarband_assets::Library) {
+        let (sheet, pictures) = (self.renderer.create_sheet(), shelf::Pictures::default());
+        self.screens = Some(Screens { shelf, game, pictures, sheet });
     }
 
     /// Puts what the module shows at this moment onto its sheet.
@@ -221,9 +222,14 @@ impl<'a> Drawer<'a> {
         let (Some(screens), Some(module)) = (&mut self.screens, &world.module) else {
             return Ok(());
         };
-        let Screens { shelf, pictures, sheet } = screens;
+        let Screens { shelf, game, pictures, sheet } = screens;
         let size = self.size.map(|edge| edge as f32);
-        let drawn = openwarband_screens::draw(&module.machine.screens, &**shelf, size);
+        let draw = || openwarband_screens::draw(&module.machine.screens, &**shelf, size);
+        let mut drawn = draw();
+        // Meshes that are seen for the first time are looked up in between.
+        if shelf.supply(game) {
+            drawn = draw();
+        }
         let (pieces, runs) = pictures.sheet(&mut self.renderer, shelf, &drawn);
         Ok(self.renderer.update_sheet(*sheet, &pieces, &runs)?)
     }

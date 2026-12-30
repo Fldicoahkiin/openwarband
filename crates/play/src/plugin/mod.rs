@@ -9,6 +9,7 @@ mod processor;
 mod reference;
 mod registry;
 mod schema;
+mod screens;
 mod texts;
 mod watchdog;
 
@@ -215,6 +216,8 @@ pub struct Host {
     next: u32,
     problems: Vec<Problem>,
     spent: Vec<Spent>,
+    /// The files that the screens of the engine were last made from.
+    screens: screens::Looked,
     /// A plugin has run out of memory, and what it had is still there.
     crowded: bool,
     /// Bytes that were left after garbage was last cleared away.
@@ -364,6 +367,7 @@ impl Host {
             next: 0,
             problems: vec![],
             spent: vec![],
+            screens: vec![],
             crowded: false,
             kept: 0,
         };
@@ -461,6 +465,7 @@ impl Host {
         self.refresh_effects();
         self.refresh_surfaces();
         self.refresh_graphs();
+        self.refresh_screens();
     }
 
     /// Reads graphs of movements again that were saved, and lets everybody follow them.

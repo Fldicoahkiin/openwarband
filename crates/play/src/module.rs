@@ -1,10 +1,13 @@
 //! The module that a game is played with: its scripts, and what belongs to a campaign.
 
 use crate::{Error, Event, Result, World, input::Change};
-use openwarband_screens::{Act, Shelf, draw};
+use openwarband_screens::{Act, Data, Shelf, draw};
 use openwarband_script::{Event as Told, Machine, Making, Rules, State, Translation};
 use openwarband_table::{By, Origin};
-use std::{path::Path, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 /// The numbers that scripts have for keys, by our names for them. They are those of `header_triggers.py`.
 #[rustfmt::skip]
@@ -38,8 +41,9 @@ const KEYS: &[(&str, i64)] = &[
 /// The module of a world.
 #[derive(Debug)]
 pub struct Module {
-    /// The name of its folder.
+    /// The name of its folder, and where that is.
     pub name: String,
+    pub folder: PathBuf,
     pub machine: Box<Machine>,
     begun: bool,
     /// Whether somebody loads the scenes that scripts send the player into, see [`World::mission_wanted`].
@@ -63,27 +67,8 @@ pub struct Module {
     pub quits: bool,
 }
 
-/// The lines of the main menu: their names in `ui.csv`, what they say without it, and what they do. Those that do
-/// nothing yet are grey.
-const FIRST_MENU: [(&str, &str, First); 8] = [
-    ("ui_start_tutorial", "Play Tutorial", First::Nothing),
-    ("ui_start_a_new_game", "Start a New Game", First::Campaign),
-    ("ui_restore_a_saved_game", "Load Game", First::Nothing),
-    ("ui_multiplayer", "Multiplayer", First::Nothing),
-    ("ui_custom_battle", "Custom Battle", First::Battle),
-    ("ui_options", "Options", First::Nothing),
-    ("ui_credits", "Credits", First::Credits),
-    ("ui_exit_to_windows", "Exit", First::Quit),
-];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum First {
-    Campaign,
-    Battle,
-    Credits,
-    Quit,
-    Nothing,
-}
+/// What the main menu can have the engine do. Its other lines are off until somebody takes them.
+const PRESSES: [&str; 4] = ["new_game", "custom_battle", "credits", "quit"];
 
 /// The numbers of two presentations that the original opens by itself: `game_credits` and
 /// `game_custom_battle_designer`.
@@ -140,9 +125,12 @@ impl Module {
         let machine = Machine::open_translated(folder, translation)
             .map_err(|problem| Error::Input(problem.to_string()))?;
         let name = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let mut machine = Box::new(machine);
+        machine.takes.extend(PRESSES.map(str::to_owned));
         Ok(Self {
             name,
-            machine: Box::new(machine),
+            folder: folder.to_owned(),
+            machine,
             begun: false,
             shows_scenes: false,
             wants_mission: false,
@@ -218,10 +206,10 @@ impl Module {
         let Some(shelf) = self.shelf.clone() else { return };
         for act in acts {
             let spots = draw(&self.machine.screens, &*shelf, self.window).spots;
-            let line = self.machine.touch(&act, &spots);
-            match line.and_then(|line| FIRST_MENU.get(line)).map(|line| line.2) {
-                Some(First::Campaign) => self.begin(),
-                Some(First::Battle) => {
+            let press = self.machine.touch(&act, &spots);
+            match press.as_ref().map(|press| press.name.as_str()) {
+                Some("new_game") => self.begin(),
+                Some("custom_battle") => {
                     // What it does to the campaign does not last.
                     self.before.get_or_insert_with(|| Box::new(self.machine.state.clone()));
                     if let Some(script) = self.machine.program().named("game_quick_start") {
@@ -229,9 +217,9 @@ impl Module {
                     }
                     self.open_presentation(CUSTOM_BATTLE);
                 }
-                Some(First::Credits) => self.open_presentation(CREDITS),
-                Some(First::Quit) => self.quits = true,
-                Some(First::Nothing) | None => {}
+                Some("credits") => self.open_presentation(CREDITS),
+                Some("quit") => self.quits = true,
+                _ => {}
             }
         }
     }
@@ -249,11 +237,7 @@ impl Module {
             || self.wants_mission
             || machine.mission.is_some()
             || machine.screens.has_presentations();
-        let lines = FIRST_MENU.map(|(name, text, does)| {
-            let text = machine.words.text(name).unwrap_or(text);
-            (text, does != First::Nothing)
-        });
-        machine.screens.show_first((!busy).then_some(&lines[..]));
+        machine.show_screen("main_menu", (!busy).then(Data::new).as_ref());
     }
 
     /// Does what scripts have asked for. Nothing lets the player choose a face yet, so the campaign goes on

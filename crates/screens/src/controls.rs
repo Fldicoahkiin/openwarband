@@ -1,79 +1,287 @@
-//! What controls are put together from: meshes of the game, texts, and where they lie.
-//!
-//! No file of the game says so. The numbers were read from a picture of the running original that has one of each.
+//! What controls are put together from: meshes of the game, texts, and where they lie. A file says it, see
+//! `original/controls.lua`.
 
-use crate::{Color, Flags, Kind, Part, Place, spots::Zone};
+use crate::{
+    Color, Flags, Kind, Part, Place,
+    page::{self, Given, wrong},
+    spots::Zone,
+};
+use openwarband_table::{Kind as Is, Problem, Table, Value, meant, parse, say, short};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
+};
 
-/// The meshes that controls need, by their names in the files.
-pub const MESHES: &[&str] = &[
-    "main_menu_nord",
-    "load_window",
-    "conversation_window",
-    "dlg_button",
-    "dlg_button_down",
-    "medium_button",
-    "medium_button_down",
-    "mp_inventory_button",
-    "slider_hor",
-    "handle_hor",
-    "progressbar",
-    "progressbar_handle",
-    "text_box_border_l",
-    "text_box_border_m",
-    "text_box_border_r",
-    "text_box_cursor",
-    "small_arrow_up",
-    "small_arrow_up_hl",
-    "small_arrow_up_clicked",
-    "small_arrow_down",
-    "small_arrow_down_hl",
-    "small_arrow_down_clicked",
-    "button_drop",
-    "button_drop_hl",
-    "button_drop_clicked",
-    "button_drop_child",
-    "button_drop_child_hl",
-    "button_drop_child_clicked",
-    "cb_ui_title_panel",
-    "cb_ui_comp_arrow_l_d",
-    "cb_ui_comp_arrow_l_hl",
-    "cb_ui_comp_arrow_l_p",
-    "cb_ui_comp_arrow_r_d",
-    "cb_ui_comp_arrow_r_hl",
-    "cb_ui_comp_arrow_r_p",
-    "party_button",
-    "scrollbar_new_dark",
-    "scrollbar_new_mid",
-    "scrollbar_new_light",
-    "slidebar_new_dark",
-    "slidebar_new_mid",
-    "slidebar_new_light",
+/// What the controls of the original look like. An author can take this file as a start.
+pub const ORIGINAL_CONTROLS: &str = include_str!("../original/controls.lua");
+
+const BLACK: Color = [0.0, 0.0, 0.0, 1.0];
+
+/// Names of the controls that a file can have.
+const CONTROLS: [&str; 14] = [
+    "button",
+    "answer",
+    "game_button",
+    "in_game_button",
+    "image_button",
+    "check_box",
+    "slider",
+    "progress",
+    "number_box",
+    "simple_text_box",
+    "text_box",
+    "combo",
+    "list_box",
+    "combo_label",
+];
+const SCROLL_BAR: &str = "scroll_bar";
+
+/// The parts of a control, and what each can have besides `at` and `scale`.
+const PARTS: [(&str, &[&str]); 4] = [
+    ("picture", &["mesh", "over", "held", "on", "touch", "slides", "fills", "lies", "hidden"]),
+    ("text", &["text", "align", "colour", "over", "most"]),
+    ("box", &["step", "open"]),
+    ("bar", &["mesh", "wide", "ends", "handle"]),
 ];
 
-/// Letters on a button while the pointer is over it.
-const GREEN: Color = [0.02, 0.47, 0.02, 1.0];
-const BLACK: Color = [0.0, 0.0, 0.0, 1.0];
-const WHITE: Color = [1.0; 4];
-/// How far the handle of a slider goes to either side of its place.
-const TRACK: f32 = 116.0;
-/// The room of a text box, and its height.
-const BOX: Place = [200.0, 26.0];
-const NUMBER: f32 = 50.0;
-/// From one line of a list to the next.
-pub(crate) const LINE: f32 = 29.15;
-const CENTERED: Flags = Flags::CENTER;
+/// A part of a control, as its file has it.
+#[derive(Clone, Debug, PartialEq)]
+struct Element {
+    at: Place,
+    scale: Place,
+    shows: Shows,
+}
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Mesh<'n> {
+#[derive(Clone, Debug, PartialEq)]
+enum Shows {
+    Picture {
+        /// The usual mesh, and those under the pointer, while it is pressed, and while it is on.
+        meshes: [Option<String>; 4],
+        touch: Option<Zone>,
+        slides: Option<f32>,
+        fills: bool,
+        lies: bool,
+        hidden: bool,
+    },
+    Text {
+        text: String,
+        flags: Flags,
+        color: Option<Color>,
+        over: Option<Color>,
+        most: f32,
+    },
+    /// Its parts once for each thing to choose from.
+    Items {
+        step: f32,
+        open: bool,
+        each: Vec<Element>,
+    },
+    Bar(Bar),
+}
+
+/// An upright bar beside what scrolls: a lower end, a middle and an upper end.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Bar {
+    pub meshes: [String; 3],
+    /// From the lower right corner of what scrolls.
+    pub at: Place,
+    pub wide: f32,
+    pub ends: f32,
+    /// It is as long as the share that is seen, and otherwise as high as what scrolls.
+    pub handle: bool,
+}
+
+/// What all controls look like.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Controls {
+    all: BTreeMap<String, Vec<Element>>,
+}
+
+impl Default for Controls {
+    fn default() -> Self {
+        Self::original().as_ref().clone()
+    }
+}
+
+type Answer<T> = Result<T, Problem>;
+
+fn flag(table: &Table, name: &str) -> Answer<bool> {
+    page::truth(table, name)
+}
+
+fn text(table: &Table, name: &str) -> Answer<Option<String>> {
+    match table.get(name) {
+        None => Ok(None),
+        Some(Value { kind: Is::Text(text), .. }) => Ok(Some(text.clone())),
+        Some(value) => Err(wrong(value, name, "a text", "文字")),
+    }
+}
+
+/// One of some words.
+fn word<T: Copy>(table: &Table, name: &str, words: &[(&'static str, T)]) -> Answer<Option<T>> {
+    let (Some(value), Some(text)) = (table.get(name), text(table, name)?) else { return Ok(None) };
+    let found = words.iter().find(|(known, _)| *known == text);
+    found.map(|(_, meaning)| Some(*meaning)).ok_or_else(|| {
+        let text = short(&text);
+        let what = say!("`{name}` cannot be `{text}`", "`{name}` 不能写 `{text}`");
+        Problem::new(value.line, what).hint(meant(&text, words.iter().map(|(known, _)| *known)))
+    })
+}
+
+fn element(value: &Value) -> Answer<Element> {
+    let (table, kind) = page::kind_of(value, &["at", "scale"], &PARTS)?;
+    let nothing = BTreeMap::new();
+    let given = Given::nothing(&nothing);
+    let pair = |name: &str| -> Answer<Option<Place>> {
+        table.get(name).map_or(Ok(None), |value| page::pair(value, name, &given))
+    };
+    let number = |name: &str| -> Answer<Option<f32>> {
+        let number = table.get(name).map_or(Ok(None), |value| page::number(value, name, &given));
+        Ok(number?.map(|number| number as f32))
+    };
+    let color = |name: &str| -> Answer<Option<Color>> {
+        table.get(name).map_or(Ok(None), |value| page::colour(value, name, &given))
+    };
+    let need = |name: &str| {
+        Problem::new(value.line, say!("`{kind}` needs `{name}`", "`{kind}` 要写 `{name}`"))
+    };
+    let shows = match kind {
+        "picture" => Shows::Picture {
+            meshes: [
+                Some(text(table, "mesh")?.ok_or_else(|| need("mesh"))?),
+                text(table, "over")?,
+                text(table, "held")?,
+                text(table, "on")?,
+            ],
+            touch: word(
+                table,
+                "touch",
+                &[
+                    ("whole", Zone::Whole),
+                    ("less", Zone::Less),
+                    ("more", Zone::More),
+                    ("item", Zone::Item(0)),
+                    ("track", Zone::Track),
+                    ("typing", Zone::Typing),
+                ],
+            )?,
+            slides: number("slides")?,
+            fills: flag(table, "fills")?,
+            lies: flag(table, "lies")?,
+            hidden: flag(table, "hidden")?,
+        },
+        "text" => Shows::Text {
+            text: text(table, "text")?.ok_or_else(|| need("text"))?,
+            flags: word(
+                table,
+                "align",
+                &[("left", Flags::LEFT), ("center", Flags::CENTER), ("right", Flags::RIGHT)],
+            )?
+            .unwrap_or(Flags::CENTER),
+            color: color("colour")?,
+            over: color("over")?,
+            most: number("most")?.unwrap_or(f32::INFINITY),
+        },
+        "box" => Shows::Items {
+            step: number("step")?.unwrap_or(0.0),
+            open: flag(table, "open")?,
+            each: table.listed[1..].iter().map(element).collect::<Answer<_>>()?,
+        },
+        _ => {
+            let three = || need("mesh = { \"…\", \"…\", \"…\" }");
+            let Some(Value { kind: Is::Table(meshes), .. }) = table.get("mesh") else {
+                return Err(three());
+            };
+            let names = meshes.listed.iter().map(|value| match &value.kind {
+                Is::Text(name) => Ok(name.clone()),
+                _ => Err(three()),
+            });
+            Shows::Bar(Bar {
+                meshes: names.collect::<Answer<Vec<_>>>()?.try_into().map_err(|_| three())?,
+                at: pair("at")?.unwrap_or_default(),
+                wide: number("wide")?.ok_or_else(|| need("wide"))?,
+                ends: number("ends")?.unwrap_or(0.0),
+                handle: flag(table, "handle")?,
+            })
+        }
+    };
+    let (at, scale) = (pair("at")?.unwrap_or_default(), pair("scale")?.unwrap_or([1.0; 2]));
+    Ok(Element { at, scale, shows })
+}
+
+impl Controls {
+    pub fn original() -> Arc<Self> {
+        static ORIGINAL: OnceLock<Arc<Controls>> = OnceLock::new();
+        let read = || {
+            let mut controls = Controls { all: BTreeMap::new() };
+            controls.change(ORIGINAL_CONTROLS).expect("the tests read it");
+            Arc::new(controls)
+        };
+        ORIGINAL.get_or_init(read).clone()
+    }
+
+    /// Takes the controls that a file has in place of those that are there.
+    pub fn change(&mut self, text: &str) -> Answer<()> {
+        let table = parse(text)?;
+        let mut all = self.all.clone();
+        for (name, value) in &table.named {
+            let known = || CONTROLS.iter().copied().chain([SCROLL_BAR]);
+            if !known().any(|known| known == name) {
+                let name = short(name);
+                let what = say!("there is no control `{name}`", "没有 `{name}` 这种控件");
+                return Err(Problem::new(value.line, what).hint(meant(&name, known())));
+            }
+            let Is::Table(parts) = &value.kind else {
+                return Err(wrong(value, name, "a table", "表"));
+            };
+            all.insert(name.clone(), parts.listed.iter().map(element).collect::<Answer<_>>()?);
+        }
+        self.all = all;
+        Ok(())
+    }
+
+    fn get(&self, name: &str) -> &[Element] {
+        self.all.get(name).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn bars(&self) -> impl Iterator<Item = &Bar> {
+        self.get(SCROLL_BAR).iter().filter_map(|element| match &element.shows {
+            Shows::Bar(bar) => Some(bar),
+            _ => None,
+        })
+    }
+
+    /// The letters of a button without a frame while the pointer is over it.
+    pub(crate) fn over(&self) -> Option<Color> {
+        self.get("button").iter().find_map(|element| match &element.shows {
+            Shows::Text { over, .. } => *over,
+            _ => None,
+        })
+    }
+
+    /// The value of a slider when its handle is so far right of its place, in units of its size.
+    pub(crate) fn slid(&self, part: &Part, right: f32) -> f64 {
+        let slides = self.get("slider").iter().find_map(|element| match &element.shows {
+            Shows::Picture { slides, .. } => *slides,
+            _ => None,
+        });
+        let track = slides.unwrap_or(0.0).max(1e-3);
+        let share = f64::from((right + track) / (2.0 * track)).clamp(0.0, 1.0);
+        (part.least + (part.most - part.least) * share).round()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Mesh {
     /// By its number in the module, and by its name in the files.
     Number(i64),
-    Named(&'n str),
+    Named(String),
 }
 
 /// A mesh of a control. Its place counts from that of the control, and both are stretched with it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Bit {
-    pub mesh: Mesh<'static>,
+    pub mesh: Mesh,
     pub at: Place,
     pub scale: Place,
     /// What touching it does.
@@ -84,35 +292,13 @@ pub(crate) struct Bit {
     pub lies: bool,
 }
 
-/// The black trough of a bar, or the handle in it: two ends, and a middle that is as long as it takes. Meshes
-/// have them upright.
-pub(crate) fn bar(trough: bool, [x, y]: Place, [wide, long]: Place, lies: bool) -> [Bit; 3] {
-    let (names, own, natural) = match trough {
-        true => (["slidebar_new_dark", "slidebar_new_mid", "slidebar_new_light"], 121.5, 25.0),
-        false => (["scrollbar_new_dark", "scrollbar_new_mid", "scrollbar_new_light"], 50.0, 15.0),
-    };
-    let scale = wide / own;
-    let end = (0.12 * wide).min(long / 2.0);
-    let middle = (long - 2.0 * end) / 1000.0;
-    let mut from = 0.0;
-    let ends = end / natural;
-    [(names[0], ends, end), (names[1], middle, long - 2.0 * end), (names[2], ends, end)].map(
-        |(name, along, length)| {
-            let at = if lies { [x + from, y + wide] } else { [x, y + from] };
-            from += length;
-            let scale = if lies { [along, scale] } else { [scale, along] };
-            Bit { mesh: Mesh::Named(name), at, scale, zone: None, seen: true, lies }
-        },
-    )
-}
-
 /// A text of a control.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Line {
     pub text: String,
     pub flags: Flags,
     pub at: Place,
-    pub scale: f32,
+    pub scale: Place,
     pub color: Color,
     /// It is made smaller until it is no wider than this, around the same middle.
     pub most: f32,
@@ -143,190 +329,139 @@ fn share(part: &Part) -> f32 {
     if room > 0.0 { ((part.value - part.least) / room).clamp(0.0, 1.0) as f32 } else { 0.0 }
 }
 
-/// The value at a place that is so far right of a slider, in units of its size.
-pub(crate) fn slid(part: &Part, right: f32) -> f64 {
-    let share = f64::from((right + TRACK) / (2.0 * TRACK)).clamp(0.0, 1.0);
-    (part.least + (part.most - part.least) * share).round()
-}
-
 /// What a list shows as chosen.
 fn chosen(part: &Part) -> &str {
     let number = if part.value >= 0.0 { part.value as usize } else { usize::MAX };
     part.items.get(number).map_or("", String::as_str)
 }
 
-impl Look {
-    fn bit(&mut self, name: &'static str, at: Place, scale: Place, zone: Option<Zone>) {
-        let mesh = Mesh::Named(name);
-        self.bits.push(Bit { mesh, at, scale, zone, seen: true, lies: false });
-    }
-
-    fn line(&mut self, text: &str, flags: Flags, at: Place, scale: f32, color: Color) {
-        let most = f32::INFINITY;
-        self.lines.push(Line { text: text.to_owned(), flags, at, scale, color, most });
-    }
-
-    /// A black box for something to be typed into.
-    fn typed(&mut self, part: &Part, wide: f32) {
-        let zone = Some(Zone::Typing);
-        let (end, high) = (0.25, BOX[1] / 100.0);
-        let edge = 25.0 * end;
-        self.bit("text_box_border_l", [0.0; 2], [end, high], zone);
-        let middle = (wide - 2.0 * edge) / 200.0;
-        self.bit("text_box_border_m", [edge, 0.0], [middle, high], zone);
-        self.bit("text_box_border_r", [wide - edge, 0.0], [end, high], zone);
-        let text = match part.kind {
-            Kind::NumberBox => format!("{}", part.value),
-            _ => part.text.clone(),
-        };
-        self.line(&text, Flags::LEFT, [-2.0, 2.6], 1.0, WHITE);
-    }
-}
-
-/// What a control looks like. Texts and meshes that are parts by themselves are none.
-pub(crate) fn look(part: &Part, touch: Touch) -> Look {
-    let mut look = Look::default();
-    // One of three meshes, by what the player does with this zone.
-    let of = |zone: Zone, [calm, over, held]: [&'static str; 3]| match touch {
-        _ if touch.held == Some(zone) && touch.over == Some(zone) => held,
-        _ if touch.over == Some(zone) => over,
-        _ => calm,
-    };
-    let whole = Some(Zone::Whole);
-    match part.kind {
-        Kind::GameButton => {
-            let mesh = of(Zone::Whole, ["medium_button", "medium_button", "medium_button_down"]);
-            look.bit(mesh, [-74.0, -1.0], [0.56; 2], whole);
-            let color = letters(part, touch);
-            look.line(&part.text, CENTERED, [0.0, 4.1], 1.3, color);
-            look.lines[0].most = 101.0;
-        }
-        Kind::Answer => {
-            let mesh = of(Zone::Whole, ["dlg_button", "dlg_button", "dlg_button_down"]);
-            look.bit(mesh, [0.0; 2], [1.0; 2], whole);
-            look.line(&part.text, CENTERED, [467.6, 4.0], 1.3, letters(part, touch));
-        }
-        Kind::InGameButton => {
-            look.bit("mp_inventory_button", [-106.15, 0.0], [1.0; 2], whole);
-            let color = letters(part, touch);
-            look.line(&part.text, CENTERED, [0.0, 4.2], 1.3, color);
-        }
-        Kind::ImageButton { up, down } => {
-            let stays = part.stays_down && part.value != 0.0;
-            let held = touch.held == whole && touch.over == whole;
-            let mesh = Mesh::Number(if stays || held { down } else { up });
-            look.bits.push(Bit {
-                mesh,
-                at: [0.0; 2],
-                scale: [1.0; 2],
-                zone: whole,
-                seen: true,
-                lies: false,
-            });
-        }
-        Kind::CheckBox { off, on } => {
-            let mesh = Mesh::Number(if part.value != 0.0 { on } else { off });
-            look.bits.push(Bit {
-                mesh,
-                at: [0.0; 2],
-                scale: [1.0; 2],
-                zone: whole,
-                seen: true,
-                lies: false,
-            });
-        }
-        Kind::Slider | Kind::Progress => {
-            let handle = TRACK * (2.0 * share(part) - 1.0);
-            let zone = (part.kind == Kind::Slider).then_some(Zone::Track);
-            if part.kind == Kind::Slider {
-                look.bit("slider_hor", [-122.2, 0.5], [0.985; 2], zone);
-            } else {
-                look.bits.extend(bar(true, [-128.0, 1.5], [24.5, 256.0], true));
-                let filled = handle - 11.0 + 124.6;
-                if filled > 0.0 {
-                    let scale = filled / 650.0;
-                    let at = [-124.6 + 6.3 * scale, 5.6];
-                    look.bit("progressbar_handle", at, [scale, 0.67], zone);
-                }
-            }
-            look.bit("handle_hor", [handle - 1.1, 1.2], [1.0; 2], zone);
-        }
-        Kind::NumberBox => {
-            look.typed(part, NUMBER);
-            for (zone, up, names) in [
-                (
-                    Zone::More,
-                    13.8,
-                    ["small_arrow_up", "small_arrow_up_hl", "small_arrow_up_clicked"],
-                ),
-                (
-                    Zone::Less,
-                    0.0,
-                    ["small_arrow_down", "small_arrow_down_hl", "small_arrow_down_clicked"],
-                ),
-            ] {
-                look.bit(of(zone, names), [NUMBER + 2.0, up], [0.133; 2], Some(zone));
-            }
-        }
-        Kind::SimpleTextBox => look.typed(part, BOX[0]),
-        Kind::TextBox => {
-            look.bit("party_button", [-143.5, 0.0], [0.5; 2], Some(Zone::Typing));
-            look.line(&part.text, CENTERED, [0.0, 2.6], 1.0, BLACK);
-        }
-        Kind::Combo => {
-            let names = ["button_drop", "button_drop_hl", "button_drop_clicked"];
-            look.bit(of(Zone::Whole, names), [-108.5, 0.0], [1.0, 0.5], whole);
-            look.line(chosen(part), CENTERED, [0.0, 6.6], 1.0, BLACK);
-            if touch.open {
-                look.items(part, touch, |n| [-108.5, -LINE * (n + 1) as f32], true);
-            }
-        }
-        Kind::ListBox => look.items(part, touch, |n| [0.0, LINE * n as f32], false),
-        Kind::ComboLabel => {
-            look.bit("cb_ui_title_panel", [-120.0, 0.0], [0.4; 2], None);
-            for (zone, at, names) in [
-                (
-                    Zone::Less,
-                    -164.0,
-                    ["cb_ui_comp_arrow_l_d", "cb_ui_comp_arrow_l_hl", "cb_ui_comp_arrow_l_p"],
-                ),
-                (
-                    Zone::More,
-                    120.0,
-                    ["cb_ui_comp_arrow_r_d", "cb_ui_comp_arrow_r_hl", "cb_ui_comp_arrow_r_p"],
-                ),
-            ] {
-                look.bit(of(zone, names), [at, 0.0], [0.4; 2], Some(zone));
-            }
-            look.line(chosen(part), CENTERED, [0.0, 7.5], 1.0, BLACK);
-        }
-        _ => {}
-    }
-    look
-}
-
 /// The colour of the letters of a text or of a button.
-pub(crate) fn letters(part: &Part, touch: Touch) -> Color {
+pub(crate) fn letters(part: &Part, touch: Touch, over: Option<Color>) -> Color {
     if touch.over.is_some() && part.enabled {
-        part.hover.unwrap_or(GREEN)
+        part.hover.or(over).or(part.color).unwrap_or(BLACK)
     } else {
         part.color.unwrap_or(BLACK)
     }
 }
 
-impl Look {
-    /// The lines of a list. `seen` says whether those that the pointer is not over have a mesh.
-    fn items(&mut self, part: &Part, touch: Touch, at: impl Fn(usize) -> Place, seen: bool) {
-        for (n, item) in part.items.iter().enumerate() {
-            let zone = Zone::Item(n as u32);
-            let over = touch.over == Some(zone);
-            let name = if over { "button_drop_child_hl" } else { "button_drop_child" };
-            let [x, y] = at(n);
-            let mesh = Mesh::Named(name);
-            let seen = seen || over;
-            let (at, scale) = ([x, y], [1.0, 0.5]);
-            self.bits.push(Bit { mesh, at, scale, zone: Some(zone), seen, lies: false });
-            self.line(item, CENTERED, [x + 107.5, y + 3.7], 0.9, BLACK);
+/// The name that a control has in the file, and the meshes that its maker gives it.
+fn control(kind: Kind) -> Option<(&'static str, [i64; 2])> {
+    Some(match kind {
+        Kind::Answer => ("answer", [0; 2]),
+        Kind::GameButton => ("game_button", [0; 2]),
+        Kind::InGameButton => ("in_game_button", [0; 2]),
+        Kind::ImageButton { up, down } => ("image_button", [up, down]),
+        Kind::CheckBox { off, on } => ("check_box", [off, on]),
+        Kind::Slider => ("slider", [0; 2]),
+        Kind::Progress => ("progress", [0; 2]),
+        Kind::NumberBox => ("number_box", [0; 2]),
+        Kind::SimpleTextBox => ("simple_text_box", [0; 2]),
+        Kind::TextBox => ("text_box", [0; 2]),
+        Kind::Combo => ("combo", [0; 2]),
+        Kind::ListBox => ("list_box", [0; 2]),
+        Kind::ComboLabel => ("combo_label", [0; 2]),
+        _ => return None,
+    })
+}
+
+struct Looking<'a> {
+    part: &'a Part,
+    touch: Touch,
+    meshes: [i64; 2],
+    look: Look,
+}
+
+impl Looking<'_> {
+    fn mesh(&self, name: &str) -> Mesh {
+        match name {
+            "{first}" => Mesh::Number(self.meshes[0]),
+            "{second}" => Mesh::Number(self.meshes[1]),
+            name => Mesh::Named(name.to_owned()),
         }
+    }
+
+    /// Adds a part. `item` is the thing to choose from that it is for, and lies at `from`.
+    fn add(&mut self, element: &Element, from: Place, item: Option<(usize, &String)>) {
+        let (part, touch) = (self.part, self.touch);
+        let mut at = [from[0] + element.at[0], from[1] + element.at[1]];
+        let mut scale = element.scale;
+        match &element.shows {
+            Shows::Picture { meshes, touch: zone, slides, fills, lies, hidden } => {
+                let zone = zone.map(|zone| match (zone, item) {
+                    (Zone::Item(_), Some((number, _))) => Zone::Item(number as u32),
+                    _ => zone,
+                });
+                let over = zone.is_some() && touch.over == zone;
+                let on = part.value != 0.0;
+                let [usual, under, held, switched] = meshes.each_ref().map(Option::as_ref);
+                let mesh = (switched.filter(|_| on))
+                    .or(held.filter(|_| over && touch.held == zone))
+                    .or(under.filter(|_| over))
+                    .or(usual);
+                let Some(mesh) = mesh.map(|name| self.mesh(name)) else { return };
+                at[0] += slides.map_or(0.0, |slides| slides * (2.0 * share(part) - 1.0));
+                if *fills {
+                    scale[0] *= share(part);
+                }
+                let seen = !hidden || over;
+                self.look.bits.push(Bit { mesh, at, scale, zone, seen, lies: *lies });
+            }
+            Shows::Text { text, flags, color, over, most } => {
+                let text = match text.as_str() {
+                    "{text}" => part.text.clone(),
+                    "{value}" => format!("{}", part.value),
+                    "{chosen}" => chosen(part).to_owned(),
+                    "{item}" => item.map(|(_, text)| text.clone()).unwrap_or_default(),
+                    text => text.to_owned(),
+                };
+                let color = color.unwrap_or_else(|| letters(part, touch, *over));
+                let (flags, most) = (*flags, *most);
+                self.look.lines.push(Line { text, flags, at, scale, color, most });
+            }
+            Shows::Items { step, open, each } => {
+                if *open && !touch.open {
+                    return;
+                }
+                for (number, item) in part.items.iter().enumerate() {
+                    let from = [at[0], at[1] + step * number as f32];
+                    each.iter().for_each(|element| self.add(element, from, Some((number, item))));
+                }
+            }
+            Shows::Bar(_) => {}
+        }
+    }
+}
+
+/// What a control looks like. Texts and meshes that are parts by themselves are none.
+pub(crate) fn look(controls: &Controls, part: &Part, touch: Touch) -> Look {
+    let Some((name, meshes)) = control(part.kind) else { return Look::default() };
+    let mut looking = Looking { part, touch, meshes, look: Look::default() };
+    controls.get(name).iter().for_each(|element| looking.add(element, [0.0; 2], None));
+    looking.look
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_replaces_the_controls_that_it_has_and_no_others() {
+        let original = Controls::original();
+        let mut controls = Controls::default();
+        let file = "return { game_button = { { \"text\", text = \"<{text}>\" } } }";
+        controls.change(file).unwrap();
+        assert_eq!(controls.get("game_button").len(), 1);
+        assert_eq!(controls.get("slider"), original.get("slider"));
+        let why = controls.change("return { slidr = {} }").unwrap_err().to_string();
+        assert_eq!(why, "line 1: there is no control `slidr`\n    Did you mean `slider`?");
+        let why = controls.change("return {\nslider = { { \"picture\", touch = \"track\" } } }");
+        assert_eq!(why.unwrap_err().to_string(), "line 2: `picture` needs `mesh`");
+    }
+
+    #[test]
+    fn every_control_has_a_look_in_the_original() {
+        let original = Controls::original();
+        assert!(CONTROLS.iter().all(|name| !original.get(name).is_empty()));
+        assert_eq!(original.bars().count(), 2);
     }
 }

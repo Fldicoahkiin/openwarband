@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use glam::{EulerRot, Mat3, Vec3};
 use openwarband_assets::Library;
 use openwarband_render::{Piece, Renderer, Run, SheetKind, TextureId, TextureSource, TextureUse};
-use openwarband_screens::{Blending, Drawn, Font, MESHES, Paint, Shape, ShapeCorner, Shelf};
+use openwarband_screens::{Blending, Drawn, Font, Paint, Shape, ShapeCorner, Shelf};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -114,7 +114,7 @@ impl GameShelf {
             font,
             meshes: vec![],
             named: RefCell::default(),
-            wanted: RefCell::new(MESHES.iter().map(|&name| name.to_owned()).collect()),
+            wanted: RefCell::default(),
             files: RefCell::new(files),
         };
         let path = root.join("meshes.txt");
@@ -123,18 +123,20 @@ impl GameShelf {
             let shapes = shelf.shapes(library, name, &lies);
             shelf.meshes.push(shapes.into());
         }
-        shelf.supply(library);
         Ok(shelf)
     }
 
     /// Looks up the meshes that somebody has asked for by names that were not known. They are there from then
-    /// on.
-    pub fn supply(&self, library: &Library) {
-        for name in self.wanted.take() {
+    /// on. Says whether there were any.
+    pub fn supply(&self, library: &Library) -> bool {
+        let wanted = self.wanted.take();
+        let any = !wanted.is_empty();
+        for name in wanted {
             let lies = Lies { offset: Vec3::ZERO, turn: Mat3::IDENTITY, scale: Vec3::ONE };
             let shapes = self.shapes(library, &name, &lies).into();
             self.named.borrow_mut().insert(name, shapes);
         }
+        any
     }
 
     /// The parts of a mesh. What the files do not have, or cannot be read, is left out.

@@ -211,12 +211,12 @@ impl Screens {
         let Some(spot) = spots.iter().find(|spot| spot.part() == of && spot.zone == zone) else {
             return;
         };
-        let pointer = self.pointer;
+        let (pointer, controls) = (self.pointer, self.controls.0.clone());
         let Some(part) = self.find(of) else { return };
         match zone {
             Zone::Track => {
                 let right = (pointer[0] - spot.at[0]) / spot.unit[0] / part.scale[0];
-                let value = controls::slid(part, right);
+                let value = controls.slid(part, right);
                 if value != part.value {
                     part.value = value;
                     let [presentation, part] = of;
@@ -307,7 +307,8 @@ impl Screens {
 mod tests {
     use super::*;
     use crate::{
-        Aim, Blending, Decided, Font, MenuPage, Opened, Screen, Shape, ShapeCorner, Shelf, draw,
+        Aim, Blending, Datum, Font, Opened, Pages, Press, Screen, Shape, ShapeCorner, Shelf,
+        Speech, draw,
     };
     use std::rc::Rc;
 
@@ -490,24 +491,38 @@ mod tests {
         assert_eq!(scrolled(&screens), 0.0);
     }
 
+    /// What the engine hears of clicks on one of its screens.
+    fn pressed(name: &str, lines: Datum, size: [f32; 2], acts: &[Act]) -> Vec<Press> {
+        let (mut screens, pages) = (Screens::default(), Pages::default());
+        let speech = Speech { words: &|_| None, language: "en", taken: &|_| true };
+        let list = if name == "menu" { "choices" } else { "lines" };
+        let data = [(list.to_owned(), lines)].into();
+        screens.show(&pages, name, Some((&data, &speech)));
+        let happened = act_in(&mut screens, size, acts);
+        happened.iter().filter_map(|happened| screens.pressed(happened)).collect()
+    }
+
+    /// Lines that say `A`, with this name for a press.
+    fn lines(press: &str, count: usize) -> Datum {
+        let line = [("text", "A"), ("press", press)]
+            .map(|(name, text)| (name.to_owned(), Datum::Text(text.to_owned())));
+        Datum::Lines(vec![line.into(); count])
+    }
+
     #[test]
     fn a_choice_of_a_menu_is_told_by_its_place() {
-        let mut screens = Screens::default();
-        screens.show_menu(Some(MenuPage { choices: &["A", "A", "A"], ..MenuPage::default() }));
-        let happened = act_in(&mut screens, [1000.0, 750.0], &click(332.0, 235.0 - 40.0 + 10.0));
-        let decided: Vec<_> = happened.iter().filter_map(|h| screens.decided(h)).collect();
-        assert_eq!(decided, [Decided::Choice(1)]);
+        let second = click(332.0, 235.0 - 40.0 + 10.0);
+        let pressed = pressed("menu", lines("", 3), [1000.0, 750.0], &second);
+        assert_eq!(pressed, [Press { name: "choose".into(), line: Some(1) }]);
     }
 
     #[test]
     fn a_screen_that_keeps_its_shape_is_touched_where_it_is_seen() {
         // In a window as high as wide, a picture of 16 to 9 takes the middle 9/16 of the height.
-        let mut screens = Screens::default();
-        screens.show_first(Some(&[("A", true), ("A", true)]));
-        let line = 470.2 - 40.0 + 10.0;
+        let line = 470.9 - 40.0 + 10.0;
         let seen = 750.0 * (0.5 - 9.0 / 32.0) + line * 9.0 / 16.0;
-        let happened = act_in(&mut screens, [900.0, 900.0], &click(142.0, seen));
-        let decided: Vec<_> = happened.iter().filter_map(|h| screens.decided(h)).collect();
-        assert_eq!(decided, [Decided::First(1)]);
+        let pressed =
+            pressed("main_menu", lines("new_game", 2), [900.0, 900.0], &click(145.0, seen));
+        assert_eq!(pressed, [Press { name: "new_game".into(), line: Some(1) }]);
     }
 }

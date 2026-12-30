@@ -224,7 +224,7 @@ impl<'a> Session<'a> {
             (Some(campaign), Some(visit), Some(game)) => {
                 let shelf = GameShelf::open(game, &visit.game, &visit.module, &campaign.language)?;
                 let shelf = Rc::new(shelf);
-                drawer.show_screens(shelf.clone());
+                drawer.show_screens(shelf.clone(), game);
                 Some(shelf)
             }
             _ => None,
@@ -372,9 +372,6 @@ impl<'a> Session<'a> {
     }
 
     pub fn draw(&mut self, part: f64) -> Result<()> {
-        if let (Some(shelf), Some(game)) = (&self.start.shelf, self.game) {
-            shelf.supply(game);
-        }
         if let Some(wearing) = &mut self.wearing {
             let mut world = self.play.plugins.world_mut();
             let patient = self.drawer.surfaces.patient;

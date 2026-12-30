@@ -4,7 +4,8 @@
 //! last of all. Only among the same order do parts lie as they were made.
 
 use crate::{
-    Breaks, Color, Flags, Font, Kind, Label, Letter, Part, Place, Screen, Screens, Spot, Zone,
+    Breaks, Color, Controls, Flags, Font, Kind, Label, Letter, Part, Place, Screen, Screens, Spot,
+    Zone,
     controls::{self, Mesh},
     text::MARGIN,
 };
@@ -89,10 +90,6 @@ const TEXTS: i32 = 100;
 /// 252 of 255.
 const WHITE: f32 = 0.97;
 const GAMMA: f32 = 2.2;
-/// How wide the bar of what scrolls is.
-const BAR: f32 = 10.5;
-/// From the right edge of what scrolls to its bar.
-const BESIDE: f32 = 10.0;
 /// How far the middle of letters is above the place of their text, for each part of the size.
 const SMALLER: f32 = 12.5;
 /// The axes of a mesh that lies on its left side.
@@ -119,6 +116,7 @@ struct Piece {
 
 struct Drawing<'s> {
     shelf: &'s dyn Shelf,
+    controls: &'s Controls,
     /// Points of the window for a unit, and where the lower left corner of the screen is, counted from the upper
     /// left one of the window.
     points: Place,
@@ -295,7 +293,7 @@ impl Drawing<'_> {
         let shelf = self.shelf;
         let shapes = match mesh {
             Mesh::Number(number) => shelf.mesh(number),
-            Mesh::Named(name) => shelf.named(name),
+            Mesh::Named(name) => shelf.named(&name),
         };
         let first = self.quads.len();
         for shape in shapes.iter() {
@@ -371,14 +369,14 @@ impl Drawing<'_> {
                         size: part.size,
                         breaks: Breaks::Spaces,
                     };
-                    let [r, g, b, _] = controls::letters(part, touch);
+                    let [r, g, b, _] = controls::letters(part, touch, self.controls.over());
                     let area = self.text(&label, up, [r, g, b, part.alpha], edges);
                     self.spot(TEXTS, spot(Zone::Whole, area), edges);
                 }
                 Kind::Mesh(_) | Kind::Named => {
                     let mesh = match part.kind {
                         Kind::Mesh(number) => Mesh::Number(number),
-                        _ => Mesh::Named(&part.text),
+                        _ => Mesh::Named(part.text.clone()),
                     };
                     let first = self.pieces.len();
                     let area = self.mesh(mesh, part, [at, part.scale], edges);
@@ -398,7 +396,7 @@ impl Drawing<'_> {
         spot: &dyn Fn(Zone, Edges) -> Spot,
         edges: Edges,
     ) {
-        let look = controls::look(part, touch);
+        let look = controls::look(self.controls, part, touch);
         let place = |[x, y]: Place| [at[0] + x * part.scale[0], at[1] + y * part.scale[1]];
         for bit in look.bits {
             let scale = [bit.scale[0] * part.scale[0], bit.scale[1] * part.scale[1]];
@@ -419,7 +417,7 @@ impl Drawing<'_> {
                 text: &line.text,
                 flags: line.flags,
                 at: place(line.at),
-                scale: part.scale.map(|scale| scale * line.scale),
+                scale: [0, 1].map(|n| part.scale[n] * line.scale[n]),
                 size: None,
                 breaks: Breaks::Spaces,
             };
@@ -450,13 +448,21 @@ impl Drawing<'_> {
         let order = self.pieces.len();
         let long = h * h / (h + reach);
         let lower = y + (h - long) * (1.0 - scrolled / reach);
-        let left = x + w + BESIDE;
-        let trough = controls::bar(true, [left, y], [BAR, h], false);
-        let aside = BAR * 0.295;
-        let handle = [BAR - 2.0 * aside, long];
-        let handle = controls::bar(false, [left + aside, lower], handle, false);
-        for bit in trough.into_iter().chain(handle) {
-            self.mesh(bit.mesh, &plain, [bit.at, bit.scale], edges);
+        let controls = self.controls;
+        for bar in controls.bars() {
+            let (from, long) = if bar.handle { (lower, long) } else { (y, h) };
+            let at = [x + w + bar.at[0], from + bar.at[1]];
+            let ends = bar.ends.min(long / 2.0);
+            let [low, middle, high] = &bar.meshes;
+            for (mesh, up, long) in
+                [(low, 0.0, ends), (middle, ends, long - 2.0 * ends), (high, long - ends, ends)]
+            {
+                // As wide and as long as it has to be, whatever size the mesh has.
+                let Some([wide, high]) = extent(&self.shelf.named(mesh)) else { continue };
+                let scale = [bar.wide / wide, long / high];
+                let place = [[at[0], at[1] + up], scale];
+                self.mesh(Mesh::Named(mesh.clone()), &plain, place, edges);
+            }
         }
         let area = self.covered(first);
         let order = self.pieces.get(order).map_or(0, |piece| piece.order);
@@ -496,6 +502,15 @@ fn top(shapes: &[Shape]) -> f32 {
     corners.fold(0.0, |high, corner| corner.place[1].max(high)) * 1000.0
 }
 
+/// How wide and how high a mesh is, if there is any of it.
+fn extent(shapes: &[Shape]) -> Option<Place> {
+    let corners = shapes.iter().flat_map(|shape| &shape.corners);
+    let reach = corners.fold([0.0f32; 2], |[x, y], corner| {
+        [x.max(corner.place[0] * 1000.0), y.max(corner.place[1] * 1000.0)]
+    });
+    reach.iter().all(|length| *length > 0.0).then_some(reach)
+}
+
 /// Everything that is open, for a window of this size in points.
 pub fn draw(screens: &Screens, shelf: &dyn Shelf, [width, height]: [f32; 2]) -> Drawn {
     let mut out = Drawn::default();
@@ -509,7 +524,9 @@ pub fn draw(screens: &Screens, shelf: &dyn Shelf, [width, height]: [f32; 2]) -> 
         let points = [wide / 1000.0, high / 750.0];
         let corner = [(width - wide) / 2.0, (height + high) / 2.0];
         let (quads, pieces, spots) = (vec![], vec![], vec![]);
-        let mut drawing = Drawing { shelf, points, corner, quads, pieces, spots, over: false };
+        let controls = &*screens.controls.0;
+        let mut drawing =
+            Drawing { shelf, controls, points, corner, quads, pieces, spots, over: false };
         if screen.dark {
             let places = [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]];
             out.quads.push(Quad { places, uvs: [[0.0; 2]; 4], colors: [[0, 0, 0, 255]; 4] });

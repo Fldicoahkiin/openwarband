@@ -32,6 +32,8 @@ const TEXTS: &[(&str, [&str; 2], &str, &str)] = &[
 /// Texts by the names of what they belong to, such as `trp_player` and `trp_player_pl`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Translation {
+    /// The name of its folder.
+    pub language: String,
     texts: HashMap<String, String>,
 }
 
@@ -58,7 +60,7 @@ impl Translation {
             files.sort();
             files.iter().flat_map(std::fs::read).for_each(|bytes| add(&mut texts, &bytes));
         }
-        Self { texts }
+        Self { language: language.to_owned(), texts }
     }
 
     pub fn text(&self, name: &str) -> Option<&str> {
@@ -90,7 +92,7 @@ impl Translation {
 
 impl FromIterator<(String, String)> for Translation {
     fn from_iter<T: IntoIterator<Item = (String, String)>>(texts: T) -> Self {
-        Self { texts: texts.into_iter().collect() }
+        Self { language: String::new(), texts: texts.into_iter().collect() }
     }
 }
 
@@ -103,7 +105,7 @@ mod tests {
         let mut table = read(file, table.as_bytes().to_vec()).unwrap();
         let mut texts = HashMap::new();
         add(&mut texts, lines.as_bytes());
-        Translation { texts }.apply(file, &mut table);
+        Translation { texts, ..Translation::default() }.apply(file, &mut table);
         table
     }
 
