@@ -20,7 +20,7 @@ use openwarband_mission::{
 };
 use openwarband_module::{Folder, Problem, Row};
 use openwarband_words::{Words, say};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
 /// `ti_` in `header_triggers.py`.
 const BEFORE_MISSION_START: i64 = -19;
@@ -155,6 +155,7 @@ impl Machine {
         let next = self.state.campaign.next;
         let data = self.data.clone();
         let template = usize::try_from(next.mission).ok().and_then(|n| data.missions.get(n));
+        let records = self.records(next.mission);
         let Some(template) = template else {
             let number = next.mission;
             return Err(say!(
@@ -172,7 +173,7 @@ impl Machine {
         for (number, frame) in &stage.entries {
             mission.set_entry(*number, Entry { frame: *frame, generated: false });
         }
-        for record in &template.records {
+        for record in records.iter() {
             if mission.entry(record.entry).is_none() {
                 let frame = self.made_entry(stage, record, next.scene);
                 mission.set_entry(record.entry, Entry { frame, generated: true });
@@ -187,6 +188,7 @@ impl Machine {
         // Those of the mission before are gone.
         self.online.players().for_each(|player| player.agent = None);
         self.scene = SceneState::default();
+        self.offers.clear();
         // What the mission before has kept with its people and its teams is gone.
         self.state.slots_mut(Kinds::Agent).room(0);
         self.state.slots_mut(Kinds::Team).room(0);
@@ -202,8 +204,12 @@ impl Machine {
         // Scripts may have put other props in the places of some.
         self.init_props();
         // On a server somewhere else, that one says who comes.
-        let records = if self.online.role == Role::Guest { &[] } else { &template.records[..] };
-        self.muster(records);
+        let records = match self.online.role {
+            Role::Guest => Rc::default(),
+            // The first triggers may have changed them.
+            _ => self.records(next.mission),
+        };
+        self.muster(records.clone());
         for (line, record) in records.iter().enumerate() {
             let line = line as i64;
             let came = match record {
@@ -253,7 +259,7 @@ impl Machine {
                 }
             }
         }
-        if !self.bring_residents(next.scene, records) {
+        if !self.bring_residents(next.scene, &records) {
             self.mission = None;
             return Err(self.take_reason());
         }
@@ -342,7 +348,7 @@ impl Machine {
     }
 
     /// Asks the triggers what a blow does, lets it do that, and tells them if somebody has fallen.
-    fn tell_blow(&mut self, place: Place, blow: &Blow) {
+    pub(crate) fn tell_blow(&mut self, place: Place, blow: &Blow) {
         let (to, by) = (blow.to as i64, blow.by as i64);
         let (item, modifier) = match blow.weapon {
             Some(item) => (i64::from(item.kind), i64::from(item.modifier)),

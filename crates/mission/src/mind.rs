@@ -5,8 +5,8 @@
 //! which rules he strikes and parries, is not known. All of that is a parameter.
 
 use crate::{
-    AgentId, Attack, Frame, ItemType, Kind, Mission, Orders, Rule, Status, TEAMS, WEAPON_SLOTS,
-    Way, ride, rules, shoot::flat, step::Squares,
+    Act, AgentId, Attack, Frame, ItemType, Kind, Mission, Orders, Rule, Status, TEAMS,
+    WEAPON_SLOTS, Way, ride, rules, shoot::flat, step::Squares,
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
@@ -324,6 +324,64 @@ impl Mission {
             self.turn_to_target(id);
             self.use_hands(id);
         }
+        self.act_as_told();
+    }
+
+    /// Whoever got something to do with his hands from a script does that.
+    fn act_as_told(&mut self) {
+        let now = self.time;
+        for id in 0..self.agents.len() {
+            let Some(act) = self.agents.minds[id].acts else { continue };
+            let doing = &self.agents.doing[id];
+            let is_ready = doing.channels[1].progress >= 1.0;
+            let mut goes_on = self.agents.there[id] && self.agents.is_alive(id);
+            let (attack, parry) = match act {
+                Act::Parry { way, until } => {
+                    goes_on &= now < until;
+                    (None, goes_on.then_some(way))
+                }
+                Act::Strike { way, holds, until } => match doing.attack {
+                    Attack::Readying => {
+                        // Once he lets go, it is on its way.
+                        goes_on &= holds || !is_ready;
+                        (goes_on.then_some(way), None)
+                    }
+                    _ => {
+                        goes_on &= now < until;
+                        (goes_on.then_some(way), None)
+                    }
+                },
+            };
+            let control = &mut self.agents.controls[id];
+            (control.attack, control.parry) = (attack, parry);
+            if !goes_on {
+                self.agents.minds[id].acts = None;
+            }
+        }
+    }
+
+    /// Those who fight against somebody, the nearest one first. Scripts know up to 16 of them, and which ones
+    /// is found out anew every two seconds.
+    pub fn enemies_near(&mut self, id: AgentId) -> &[AgentId] {
+        const KNOWN: usize = 16;
+        const ANEW: f64 = 2.0;
+        let known = self.agents.enemies.entry(id).or_insert((f64::NEG_INFINITY, vec![]));
+        if self.time - known.0 >= ANEW {
+            let at = self.agents.frame(id).at;
+            let fights = |other: &AgentId| {
+                self.agents.kinds[*other] == Kind::Human
+                    && self.agents.is_alive(*other)
+                    && self.relation(id, *other) < 0
+            };
+            let enemies = self.agents.iter().filter(fights);
+            let far = |other: AgentId| self.agents.frame(other).at.distance_squared(at);
+            let mut enemies: Vec<_> = enemies.map(|other| (far(other), other)).collect();
+            enemies.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            enemies.truncate(KNOWN);
+            let enemies = enemies.into_iter().map(|(_, other)| other).collect();
+            self.agents.enemies.insert(id, (self.time, enemies));
+        }
+        &self.agents.enemies[&id].1
     }
 
     fn orders(&self, id: AgentId) -> Option<&Orders> {

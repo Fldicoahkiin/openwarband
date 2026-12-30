@@ -7,6 +7,7 @@ mod asks;
 mod bridges;
 mod campaign;
 mod data;
+mod deeds;
 mod events;
 mod online;
 mod props;
@@ -19,3 +20,8 @@ mod sight;
 mod support;
 mod tableaus;
 mod travel;
+
+/// A number for a call of an operation.
+fn handed(number: i64) -> openwarband_script::Handed {
+    openwarband_script::Handed::Number(number)
+}

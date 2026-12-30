@@ -6,6 +6,7 @@
 
 use crate::{Channel, Control, Item, ItemKind, Paces, Thought, Using, Way, rules::Told};
 use glam::{Mat3, Vec2, Vec3};
+use std::collections::BTreeMap;
 
 /// The number of an agent.
 pub type AgentId = usize;
@@ -192,6 +193,16 @@ pub struct Doing {
     pub parries_for: f32,
 }
 
+/// What a script makes somebody do with his hands, whatever he wants himself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Act {
+    /// He strikes or shoots. With `holds` he stays ready until he is told something else. If he cannot begin,
+    /// he gives up after `until`.
+    Strike { way: Way, holds: bool, until: f64 },
+    /// He parries strikes from this side, until then.
+    Parry { way: Way, until: f64 },
+}
+
 /// What a script has told somebody, and what he wants himself.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mind {
@@ -221,6 +232,7 @@ pub struct Mind {
     pub steered: bool,
     /// He thinks anew in the next step.
     pub rethinks: bool,
+    pub acts: Option<Act>,
 }
 
 impl Default for Mind {
@@ -246,6 +258,7 @@ impl Default for Mind {
             can_kick: true,
             steered: false,
             rethinks: false,
+            acts: None,
         }
     }
 }
@@ -322,6 +335,8 @@ pub struct Agents {
     pub ways: Vec<Vec<Vec3>>,
     pub factors: Vec<Factors>,
     pub carried: Vec<Option<Carried>>,
+    /// When it was found out who the enemies near somebody are, for those whom a script has asked about.
+    pub(crate) enemies: BTreeMap<AgentId, (f64, Vec<AgentId>)>,
 }
 
 /// Somebody who comes into a mission.

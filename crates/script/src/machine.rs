@@ -266,6 +266,10 @@ pub struct Machine {
     pub ground: Option<Rc<dyn Ground>>,
     /// The triggers of a prop run that has been struck.
     pub(crate) striking: bool,
+    /// A script hurts somebody right now.
+    pub(crate) delivers: bool,
+    /// Until when offers between two agents count: whom they are made to, and by whom.
+    pub(crate) offers: BTreeMap<(i64, i64), f64>,
     /// What the engine can do, in the order of the list of all operations, and whether plugins are asked before.
     does: Vec<(Option<How>, bool)>,
     pub(crate) hooks: Hooks,
@@ -395,6 +399,8 @@ impl Machine {
             sight: Sight::default(),
             ground: None,
             striking: false,
+            delivers: false,
+            offers: BTreeMap::new(),
             hooks: Hooks::default(),
             rule_scripts,
             tables: Arc::default(),

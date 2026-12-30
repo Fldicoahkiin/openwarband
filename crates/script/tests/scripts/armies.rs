@@ -24,7 +24,7 @@ fn template(module: Module, records: &[&str]) -> Module {
     })
 }
 
-fn stage() -> Stage {
+pub fn stage() -> Stage {
     let entry = |n: i64| (n, Frame::upright(Vec3::new(0.0, n as f32 * 20.0, 0.0), 0.0));
     let bounds = [Vec2::splat(-200.0), Vec2::splat(200.0)];
     Stage { entries: (0..5).map(entry).collect(), bounds, ..Stage::default() }
@@ -34,7 +34,11 @@ const HERO: i64 = 0x10;
 
 /// The player with a companion and soldiers of two troops, and against him party 1 with another one attached to
 /// it, which is party 2. Troop 0 is the player, 1 his companion, 2 and 3 are soldiers.
-fn war(name: &str, module: Module, records: &[&str]) -> (Machine, impl Fn(&Machine, &str) -> i64) {
+pub fn war(
+    name: &str,
+    module: Module,
+    records: &[&str],
+) -> (Machine, impl Fn(&Machine, &str) -> i64) {
     let (mut machine, global) = open(name, template(module, records));
     let troop = |flags: i64, class: i64| Troop { flags, class, ..Troop::default() };
     let campaign = &mut machine.state.campaign;

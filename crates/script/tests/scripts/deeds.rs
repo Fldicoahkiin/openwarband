@@ -1,0 +1,157 @@
+//! What scripts make people in a mission do.
+
+use crate::{
+    agents::{battle, field, rules},
+    armies::{stage, war},
+    campaign::open,
+    support::{Module, Ready},
+};
+use openwarband_mission::{Level, Way};
+use openwarband_script::Machine;
+
+fn ready(script: &str) -> Ready {
+    let mut ready = Module::default().script("go", script).machine();
+    ready.machine.mission = Some(Box::new(field(rules())));
+    ready
+}
+
+fn registers<const N: usize>(machine: &Machine) -> [i64; N] {
+    std::array::from_fn(|n| machine.state.registers[n + 1])
+}
+
+#[test]
+fn damage_of_a_script_goes_through_the_triggers_and_costs_health() {
+    let module = Module::default()
+        .script(
+            "go",
+            "agent_set_hit_points 2 50 1
+             agent_deliver_damage_to_agent 0 2 10
+             store_agent_hit_points reg1 2 1
+             agent_deliver_damage_to_agent_advanced reg2 0 3 12 itm_0
+             agent_deliver_damage_to_agent_advanced reg3 0 1 12
+             agent_deliver_damage_to_agent 0 2 500
+             agent_deliver_damage_to_agent 0 2 500
+             agent_deliver_damage_to_agent 77 2 500",
+        )
+        // Whoever is hit hurts the one behind him: that comes in the next step.
+        .script(
+            "hit",
+            "val_add $hits 1\nstore_trigger_param_1 $to\neq $to 3\nagent_deliver_damage_to_agent 0 2 5",
+        )
+        .script("falls", "store_trigger_param_1 $fallen");
+    let (mut machine, global) = open("deeds", battle(module, &[(-28, "hit"), (-26, "falls")]));
+    let mut mission = field(rules());
+    mission.template = 0;
+    machine.mission = Some(Box::new(mission));
+    let go = machine.program().named("go").unwrap();
+    machine.run(go, &[]);
+    // Nobody hurts his own people with the advanced one.
+    assert_eq!(registers(&machine), [40, 12, 0]);
+    assert_eq!((global(&machine, "$fallen"), global(&machine, "$hits")), (2, 3));
+    let mission = machine.mission.as_mut().unwrap();
+    assert!(!mission.agents.is_alive(2));
+    assert_eq!(mission.take_blows().len(), 1);
+}
+
+#[test]
+fn somebody_strikes_and_parries_as_a_script_says() {
+    let mut ready = ready(
+        "agent_set_attack_action 2 2 1
+         agent_set_attack_action 3 1 0
+         agent_set_defend_action 0 3 500",
+    );
+    assert!(ready.run("go"));
+    let machine = &mut ready.machine;
+    let wants = |machine: &Machine| {
+        let mission = machine.mission.as_ref().unwrap();
+        let controls = &mission.agents.controls;
+        (controls[2].attack, controls[3].attack, controls[0].parry)
+    };
+    (0..6).for_each(|_| assert!(machine.go_on(&Level)));
+    assert_eq!(wants(machine), (Some(Way::Left), Some(Way::Right), Some(Way::Over)));
+    // Nobody can strike without the movements for it, and he does not try for ever.
+    (0..150).for_each(|_| assert!(machine.go_on(&Level)));
+    let mission = machine.mission.as_ref().unwrap();
+    assert!([0, 2, 3].iter().all(|id| mission.agents.minds[*id].acts.is_none()));
+    assert_eq!(wants(machine).2, None);
+}
+
+#[test]
+fn whoever_is_removed_leaves_his_horse_and_his_place() {
+    let mut ready = ready(
+        "remove_agent 0
+         store_agent_hit_points reg9 4
+         assign reg1 0
+         try_begin
+         agent_is_active 0
+         assign reg1 1
+         try_end
+         get_player_agent_no reg2
+         remove_agent 0",
+    );
+    ready.run("go");
+    assert_eq!(registers(&ready.machine), [0, -1]);
+    let mission = ready.machine.mission.as_ref().unwrap();
+    assert!(mission.agents.riding[4].rider.is_none() && mission.agents.there[4]);
+    assert_eq!(mission.agents.iter().count(), 4);
+}
+
+#[test]
+fn enemies_nearby_are_known_for_two_seconds() {
+    let mut ready = ready(
+        "agent_ai_get_num_cached_enemies reg1 1
+         agent_ai_get_cached_enemy reg2 1 0
+         agent_ai_get_cached_enemy reg3 1 1
+         agent_ai_get_cached_enemy reg4 1 2
+         remove_agent 2
+         agent_ai_get_num_cached_enemies reg5 1
+         agent_ai_get_cached_enemy reg6 1 0",
+    );
+    assert!(ready.run("go"));
+    assert_eq!(registers(&ready.machine), [2, 2, 3, -1, 2, -1]);
+    ready.machine.mission.as_mut().unwrap().time += 2.5;
+    assert_eq!(ready.machine.mission.as_mut().unwrap().enemies_near(1), [3]);
+}
+
+#[test]
+fn an_offer_counts_until_its_time_is_over() {
+    let mut ready = ready(
+        "agent_add_offer_with_timeout 0 2 1000
+         agent_add_offer_with_timeout 1 2 0
+         agent_check_offer_from_agent 0 2
+         agent_check_offer_from_agent 1 2
+         neg|agent_check_offer_from_agent 2 0",
+    );
+    assert!(ready.run("go"));
+    ready.machine.mission.as_mut().unwrap().time += 1.5;
+    let late = ready.machine.call("agent_check_offer_from_agent", &[0, 2].map(crate::handed));
+    let lasts = ready.machine.call("agent_check_offer_from_agent", &[1, 2].map(crate::handed));
+    assert_eq!((late.unwrap().holds, lasts.unwrap().holds), (false, true));
+}
+
+#[test]
+fn a_script_dresses_those_who_come_by_a_record_until_the_mission_is_chosen_again() {
+    let module = Module::default()
+        .script(
+            "dress",
+            "mission_tpl_entry_set_override_flags 0 0 1
+             mission_tpl_entry_add_override_item 0 0 itm_5
+             mission_tpl_entry_add_override_item 0 0 itm_7
+             mission_tpl_entry_add_override_item 0 9 itm_7",
+        )
+        .script("bare", "mission_tpl_entry_clear_override_items 0 0")
+        .script("again", "set_jump_mission 0");
+    let (mut machine, _) = war("dress", module, &["0 33558528 0 16 1"]);
+    machine.state.campaign.shown.met.party = -1;
+    let mut items = |script: &str| -> Vec<u32> {
+        let part = machine.program().named(script).unwrap();
+        machine.run(part, &[]);
+        machine.begin_mission(rules(), &stage()).unwrap();
+        let mission = machine.mission.as_ref().unwrap();
+        mission.agents.gear[0].items.iter().flatten().map(|item| item.kind).collect()
+    };
+    assert_eq!(items("dress"), [7, 5]);
+    assert!(items("bare").is_empty());
+    items("dress");
+    assert!(items("again").is_empty());
+}

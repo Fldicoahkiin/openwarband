@@ -27,6 +27,7 @@ mod chance;
 mod clock;
 mod containers;
 mod decide;
+mod deeds;
 mod editing;
 mod expression;
 mod faces;
@@ -118,12 +119,13 @@ pub use triggers::{Happened, Place};
 pub use visit::Question;
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 36] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 37] = [
     agents::FACTORS.as_flattened(),
     agents::OPERATIONS,
     armies::OPERATIONS,
     clock::OPERATIONS,
     containers::OPERATIONS,
+    deeds::OPERATIONS,
     editing::OPERATIONS,
     faces::OPERATIONS,
     floats::OPERATIONS,

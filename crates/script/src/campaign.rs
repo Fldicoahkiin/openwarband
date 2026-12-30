@@ -2,6 +2,7 @@
 //! change.
 
 use crate::{
+    armies::Override,
     faces::Face,
     items::ItemPart,
     map::Map,
@@ -467,6 +468,9 @@ pub struct Campaign {
     /// Between which hundredths new parties have their members.
     pub spawn_size: [i64; 2],
     pub next: Next,
+    /// What scripts have changed in the records of mission templates, by the template and the record.
+    #[serde(with = "pairs")]
+    pub overrides: BTreeMap<(i64, i64), Override>,
     /// The advantage that the player has in the next battle.
     pub advantage: i64,
     /// The troop that the player plays, and what the last mission has come to.

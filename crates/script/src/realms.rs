@@ -294,7 +294,11 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("set_jump_mission", |m, v| {
-        m.state.campaign.next.mission = m.get(v, 0);
+        let mission = m.get(v, 0);
+        m.state.campaign.next.mission = mission;
+        // What scripts have changed in a template counts until it is chosen the next time.
+        m.look(m.state.campaign.overrides.len());
+        m.state.campaign.overrides.retain(|(template, _), _| *template != mission);
         true
     }),
     ("set_jump_entry", |m, v| {

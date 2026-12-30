@@ -28,8 +28,8 @@ mod things;
 
 pub use actions::{Action, Actions, Flags, Master, Part, PartFlags, RiderTurn};
 pub use agents::{
-    Able, AgentId, Agents, Arrival, Attack, Body, Carried, Defence, Doing, Factors, Frame, Gear,
-    ITEM_SLOTS, Kind, Life, Mind, Origin, Riding, Side, Status, WEAPON_SLOTS,
+    Able, Act, AgentId, Agents, Arrival, Attack, Body, Carried, Defence, Doing, Factors, Frame,
+    Gear, ITEM_SLOTS, Kind, Life, Mind, Origin, Riding, Side, Status, WEAPON_SLOTS,
 };
 pub use channel::{Channel, Happens, Held, PARAMETERS, Paces, Start};
 pub use dress::Random;
@@ -37,7 +37,7 @@ pub use fight::{Blow, Blows, Effect, FIGHTING, Fighting, Figure, Swing, Way, soa
 pub use items::{Damage, Hurts, Item, ItemKind, ItemType, itp};
 pub use law::Law;
 pub use mind::{THINKING, Thinking, Thought, behavior};
-pub use mission::{DIVISIONS, Entry, MOST_AGENTS, Mission, Orders, Rulebook, TEAMS, Team};
+pub use mission::{DIVISIONS, Draw, Entry, MOST_AGENTS, Mission, Orders, Rulebook, TEAMS, Team};
 pub use moves::{Going, Moves};
 pub use paths::Paths;
 pub use ride::{Horses, RIDING};

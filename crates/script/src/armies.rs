@@ -7,13 +7,14 @@
 use crate::{
     battle::{Comes, Record, Stage},
     campaign::Stack,
-    machine::{Does, Machine},
+    machine::{Does, Given, Machine},
     scenes::in_group,
 };
 use glam::Vec2;
 use openwarband_mission::{AgentId, Frame, Kind, MOST_AGENTS, Status};
 use openwarband_words::say;
-use std::{collections::BTreeSet, f32::consts::PI};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, f32::consts::PI, rc::Rc};
 
 /// `mtef_`.
 const ENEMY_PARTY: i64 = 0x1;
@@ -110,9 +111,56 @@ pub(crate) struct Armies {
     defends: bool,
     /// The player has come in.
     has_player: bool,
+    /// The records of the mission, as scripts have changed them.
+    records: Rc<[Record]>,
 }
 
+/// What a script has set for a record of a template until the template is chosen anew.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Override {
+    /// `af_`
+    pub leaves: Option<i64>,
+    pub items: Option<Vec<i64>>,
+}
+
+/// Items that a script may add to a record. The original has room for as many.
+const MOST_ITEMS: usize = 10;
+
 impl Machine {
+    /// The records of a template, with what scripts have changed.
+    pub(crate) fn records(&self, template: i64) -> Rc<[Record]> {
+        let own = usize::try_from(template).ok().and_then(|n| self.data.missions.get(n));
+        let changed = |(line, record): (i64, &Record)| {
+            let mut record = record.clone();
+            if let Some(own) = self.state.campaign.overrides.get(&(template, line)) {
+                record.leaves = own.leaves.unwrap_or(record.leaves);
+                record.items = own.items.clone().unwrap_or(record.items);
+            }
+            record
+        };
+        own.map(|own| (0..).zip(&own.records).map(changed).collect()).unwrap_or_default()
+    }
+
+    /// Changes what a record of a template says. The mission that goes on now takes it as well.
+    fn change_record(&mut self, v: Given, change: impl FnOnce(&Record, &mut Override)) -> bool {
+        let (template, line) = (self.get(v, 0), self.get(v, 1));
+        let own = usize::try_from(template).ok().and_then(|n| self.data.missions.get(n));
+        let record = own.zip(usize::try_from(line).ok()).and_then(|(own, n)| own.records.get(n));
+        let Some(record) = record.cloned() else {
+            self.wrong(say!(
+                "there is no record {line} in mission template {template}",
+                "{template} 号 mission template 没有第 {line} 条记录"
+            ));
+            return true;
+        };
+        change(&record, self.state.campaign.overrides.entry((template, line)).or_default());
+        if self.mission.as_ref().is_some_and(|own| i64::from(own.template) == template) {
+            self.armies.records = self.records(template);
+        }
+        true
+    }
+
     /// Where people of a record come in if the scene has no such entry point. Where the original puts those that
     /// it makes itself is not known: here both sides look at each other across the middle.
     pub(crate) fn made_entry(&self, stage: &Stage, record: &Record, scene: i64) -> Frame {
@@ -168,7 +216,7 @@ impl Machine {
     }
 
     /// Finds out who fights whom, before anybody comes.
-    pub(crate) fn muster(&mut self, records: &[Record]) {
+    pub(crate) fn muster(&mut self, records: Rc<[Record]>) {
         let met = self.state.campaign.shown.met;
         let battle = self.battle_of(met.party).filter(|_| met.party > OWN);
         let battle = battle.and_then(|at| self.state.campaign.battles.get(at)).copied();
@@ -199,7 +247,7 @@ impl Machine {
             let parts = records.filter(|own| own.flags & flag != 0).map(|own| own.count());
             Army { parties, most, parts: parts.sum(), came: 0 }
         });
-        self.armies = Armies { sides, defends, has_player: false };
+        self.armies = Armies { sides, defends, has_player: false, records };
     }
 
     /// Which side a record brings.
@@ -376,10 +424,8 @@ impl Machine {
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("add_reinforcements_to_entry", |m, v| {
         let (line, wave) = (m.get(v, 0), m.get(v, 1).clamp(0, 1000));
-        let template = m.mission.as_ref().map(|mission| mission.template as usize);
-        let data = m.data.clone();
-        let records = template.and_then(|template| Some(&data.missions.get(template)?.records));
-        let record = records.zip(usize::try_from(line).ok()).and_then(|(all, line)| all.get(line));
+        let records = m.armies.records.clone();
+        let record = usize::try_from(line).ok().and_then(|line| records.get(line));
         let Some(record) = record.filter(|record| record.is_of_parties()) else {
             m.wrong(say!(
                 "the mission has no record {line} that brings people from parties",
@@ -410,10 +456,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("add_visitors_to_current_scene", |m, v| {
         let [line, troop, count] = [0, 1, 2].map(|n| m.get(v, n));
-        let template = m.mission.as_ref().map(|mission| mission.template as usize);
-        let data = m.data.clone();
-        let records = template.and_then(|template| Some(&data.missions.get(template)?.records));
-        let record = records.zip(usize::try_from(line).ok()).and_then(|(all, line)| all.get(line));
+        let records = m.armies.records.clone();
+        let record = usize::try_from(line).ok().and_then(|line| records.get(line));
         let Some(record) = record else {
             m.wrong(say!("the mission has no record {line}", "这场任务没有第 {line} 条记录"));
             return true;
@@ -448,6 +492,22 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
     // Everybody whom the records name is there as soon as a mission has begun.
+    ("mission_tpl_entry_set_override_flags", |m, v| {
+        let leaves = m.get(v, 2);
+        m.change_record(v, |_, own| own.leaves = Some(leaves))
+    }),
+    ("mission_tpl_entry_clear_override_items", |m, v| {
+        m.change_record(v, |_, own| own.items = Some(vec![]))
+    }),
+    ("mission_tpl_entry_add_override_item", |m, v| {
+        let item = m.get(v, 2);
+        m.change_record(v, |record, own| {
+            let items = own.items.get_or_insert_with(|| record.items.clone());
+            if items.len() < MOST_ITEMS {
+                items.push(item);
+            }
+        })
+    }),
     ("scene_allows_mounted_units", |m, _| {
         let scene = m.mission.as_ref().and_then(|own| usize::try_from(own.scene).ok());
         let flags = scene.and_then(|scene| m.data.scene_flags.get(scene));

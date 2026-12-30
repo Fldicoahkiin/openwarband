@@ -2,11 +2,11 @@
 
 use crate::{
     Actions, Blow, Blows, Fighting, Figure, Horses, Item, ItemKind, Laws, Missile, Moves, Paths,
-    PropKind, Shooting, Things, Thinking, Walking,
+    PropKind, Shooting, Sort, ThingId, Things, Thinking, Walking,
     agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
     rules::Asks,
 };
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use openwarband_table::{Parameters, Words, say};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -88,6 +88,15 @@ pub struct Entry {
     pub generated: bool,
 }
 
+/// A prop beside which the players of a team come in, if it is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Draw {
+    /// All props of this kind.
+    Kind(i64),
+    /// One of them, by its place in the scene.
+    One(ThingId),
+}
+
 /// What a mission needs to know about its module. All of them share it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rulebook {
@@ -167,6 +176,8 @@ pub struct Mission {
     pub duels: bool,
     /// Those that have touched somebody in the last step and have had no effect yet.
     pub(crate) blows: Vec<Blow>,
+    /// Where players of each team come in rather than elsewhere.
+    pub draws: [Option<Draw>; TEAMS],
     /// What others decide.
     pub(crate) asks: Asks,
     /// What stands in the scene.
@@ -218,6 +229,7 @@ impl Mission {
             cheers: true,
             duels: false,
             blows: vec![],
+            draws: [None; TEAMS],
             asks: Asks::default(),
             things: Things::default(),
             missiles: vec![],
@@ -413,6 +425,41 @@ impl Mission {
             |n: &usize| kind(gear.items[*n]).is_some_and(|k| k.what == ItemType::Shield);
         let shield = (0..WEAPON_SLOTS).find(is_shield).filter(|_| !both);
         gear.held[1] = shield.map(|n| n as u8);
+    }
+
+    /// Takes somebody away, whatever he does. His number stays his. Whoever rides stands there without his horse,
+    /// and a horse without its rider.
+    pub fn remove(&mut self, id: AgentId) {
+        if !self.agents.there.get(id).copied().unwrap_or(false) {
+            return;
+        }
+        let riding = std::mem::take(&mut self.agents.riding[id]);
+        if let Some(horse) = riding.horse {
+            self.agents.riding[horse].rider = None;
+        }
+        if let Some(rider) = riding.rider {
+            self.agents.riding[rider].horse = None;
+        }
+        self.agents.there[id] = false;
+        if self.agents.is_alive(id) {
+            self.agents.lives[id].status = Status::Routed;
+            self.agents.lives[id].until = Some(self.time);
+        }
+        self.player = self.player.filter(|player| *player != id);
+        for team in &mut self.teams {
+            team.leader = team.leader.filter(|leader| *leader != id);
+        }
+    }
+
+    /// Where the props stand that draw the players of a team.
+    pub fn draws_of(&self, team: i64) -> Vec<Vec3> {
+        let draw = usize::try_from(team).ok().and_then(|team| *self.draws.get(team)?);
+        let ids = match &draw {
+            Some(Draw::Kind(kind)) => self.things.of(Sort::Prop, *kind),
+            Some(Draw::One(id)) => std::slice::from_ref(id),
+            None => &[],
+        };
+        ids.iter().filter_map(|id| Some(self.things.get(*id)?.frame().at)).collect()
     }
 
     /// Adds a blow to those of this step.

@@ -11,10 +11,11 @@ use crate::{
     machine::{Does, Given, Machine},
     shown::or,
     state::Kind,
+    teams::look_at_all,
     text::{MOST_TEXT, within},
     triggers::Place,
 };
-use openwarband_mission::{Gear, Item, ItemKind, Kind as Being, TEAMS};
+use openwarband_mission::{Draw, Gear, Item, ItemKind, Kind as Being, Mission, TEAMS};
 use openwarband_words::say;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -643,6 +644,17 @@ impl Machine {
             Some((number, entry.frame.at))
         };
         let entries: Vec<_> = range.filter_map(real).collect();
+        // The props of a team draw its players to them.
+        let draws = mission.draws_of(team);
+        if !draws.is_empty() {
+            let far = |at: glam::Vec3| {
+                draws.iter().map(|draw| draw.distance(at)).min_by(f32::total_cmp).unwrap_or(0.0)
+            };
+            let nearest = entries.iter().min_by(|(_, a), (_, b)| far(*a).total_cmp(&far(*b)));
+            let nearest = nearest.map_or(first, |(number, _)| *number);
+            self.look(entries.len() * draws.len());
+            return nearest;
+        }
         let is_enemy = |id: &usize| {
             let agents = &mission.agents;
             let fights = agents.kinds[*id] == Being::Human && agents.is_alive(*id);
@@ -723,6 +735,17 @@ fn set(m: &mut Machine, v: Given, how: impl FnOnce(&mut Player, i64)) -> bool {
     let (player, value) = (m.get(v, 0), m.get(v, 1));
     if let Some(player) = m.online.player_mut(player) {
         how(player, value);
+    }
+    true
+}
+
+/// Lets a prop draw the players of a team, or none.
+fn draw(m: &mut Machine, v: Given, which: impl FnOnce(&Mission, i64) -> Option<Draw>) -> bool {
+    let (team, number) = (usize::try_from(m.get(v, 0)), m.get(v, 1));
+    if let (Ok(team), Some(mission)) = (team, &mut m.mission)
+        && team < TEAMS
+    {
+        mission.draws[team] = which(mission, number);
     }
     true
 }
@@ -826,10 +849,16 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         }
         true
     }),
+    ("set_spawn_effector_scene_prop_kind", |m, v| {
+        draw(m, v, |_, kind| (kind >= 0).then_some(Draw::Kind(kind)))
+    }),
+    ("set_spawn_effector_scene_prop_id", |m, v| {
+        draw(m, v, |mission, id| mission.things.find(id).map(Draw::One))
+    }),
     ("multiplayer_clear_scene", |m, _| {
+        look_at_all(m);
         if let Some(mission) = &mut m.mission {
-            mission.agents.there.fill(false);
-            mission.player = None;
+            (0..mission.agents.len()).for_each(|id| mission.remove(id));
         }
         for player in m.online.players.iter_mut().flatten() {
             player.agent = None;

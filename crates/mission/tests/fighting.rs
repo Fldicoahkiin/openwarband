@@ -3,9 +3,9 @@
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_assets as assets;
 use openwarband_mission::{
-    Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Clips, Defence, Effect, Figure, Frame,
-    Gear, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side, Skeleton,
-    Status, Way, behavior,
+    Able, Act, Actions, AgentId, Arrival, Attack, Blow, Capsule, Clips, Defence, Effect, Figure,
+    Frame, Gear, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side,
+    Skeleton, Status, Way, behavior,
 };
 use std::sync::Arc;
 
@@ -494,4 +494,23 @@ fn orders_say_how_a_division_stands() {
     near(wide(&[23]), 5.0);
     // Told to spread out twice.
     near(wide(&[8, 8]), 13.5);
+}
+
+#[test]
+fn a_script_lets_somebody_strike_and_hold_his_weapon_ready() {
+    let mut mission = duel(1.0, &[SWORD], &[SWORD]);
+    let act = |holds| Some(Act::Strike { way: Way::Right, holds, until: 60.0 });
+    mission.agents.minds[0].acts = act(true);
+    assert!(go(&mut mission, 2.0).is_empty());
+    assert_eq!(mission.agents.doing[0].attack, Attack::Readying);
+    mission.agents.minds[0].acts = act(false);
+    let blows = go(&mut mission, 0.5);
+    assert_eq!((blows.len(), mission.agents.minds[0].acts), (1, None));
+    // He does it once.
+    assert!(go(&mut mission, 2.0).is_empty());
+    mission.agents.minds[1].acts = Some(Act::Parry { way: Way::Right, until: mission.time + 1.0 });
+    let blocked = strike(&mut mission, 0);
+    assert!(blocked[0].0.blocked, "{:?}", blocked[0].0);
+    go(&mut mission, 1.0);
+    assert!(!strike(&mut mission, 0)[0].0.blocked);
 }
