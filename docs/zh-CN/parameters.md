@@ -28,8 +28,10 @@
 | `agent.aside` | 0.83 | 0, 1 | 照原版量出来的结果定的 | 向左右跑是多少。 |
 | `agent.aslant` | 0.85 | 0, 1 | 照原版量出来的结果定的 | 斜着向前跑是多少。 |
 | `agent.backwards` | 0.75 | 0, 1 | 照原版量出来的结果定的 | 倒着走是多少。 |
+| `agent.dropped` | 180 | 1, 86400 | 原版 `module.ini` 里的 `mission_object_prune_time` | 丢下的武器在地上留多少秒。 |
 | `agent.first` | 0.83 | 0, 1 | 照原版量出来的结果定的 | 上路头两秒是多少。 |
 | `agent.gains` | 7.3 | 0.1, 1000 | 照原版量出来的结果定的 | 加速：每秒快多少米每秒。 |
+| `agent.jumps` | 4 | 0, 100 | 引擎自己定的 | 起跳时每秒向上多少米。 |
 | `agent.loses` | 7 | 0.1, 1000 | 照原版量出来的结果定的 | 减速：每秒慢多少米每秒。 |
 | `agent.radius` | 0.355 | 0, 10 | 照原版量出来的结果定的 | 身体中间往外多少米是他占的地方，墙和别人都进不来。 |
 | `agent.run_rounds` | 0.5 | 0, 10 | 照原版量出来的结果定的 | 跑步时不管多慢，腿每秒至少转几轮。 |
@@ -87,6 +89,7 @@
 | `fight.fist` | 5 | 0, 1000 | 引擎自己定的 | 拳头的伤害是多少点。 |
 | `fight.from` | 0.2 | 0, 1 | 引擎自己定的 | 一次挥击过了多少以后才能打中。 |
 | `fight.interrupts` | 3 | 0, 1000 | 原版 `module.ini` 里的 `damage_interrupt_attack_threshold` | 受到多少伤害起，正在出的手会停。 |
+| `fight.kick` | 5 | 0, 1000 | 引擎自己定的 | 踢一脚打多少，不算护甲。 |
 | `fight.parries` | 0.75 | 0, 60 | 原版 `actions.txt` 里的 `defend` | 不用盾时，一次格挡能保持多少秒。 |
 | `fight.power_strike` | 0.08 | 0, 10 | 原版 `skills.txt` 里的 `skl_power_strike` | 强击每一级让近战伤害多几成。 |
 | `fight.proficiency` | 0.0015 | 0, 100 | 引擎自己定的 | 熟练度每一点再加几成。 |

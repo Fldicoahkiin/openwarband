@@ -6,7 +6,7 @@ use crate::{
     teams::look_at_all,
     triggers::Place,
 };
-use openwarband_mission::{Act, AgentId, Blow, Hurts, Item, Swing, Way};
+use openwarband_mission::{Act, AgentId, Blow, Hurts, Item, MOST_BLOWS, Swing, Way};
 use openwarband_words::say;
 
 /// Offers that may be open at once.
@@ -62,7 +62,13 @@ impl Machine {
         if self.delivers {
             // The trigger of a blow gives another one. It counts in the next step.
             self.spend(std::mem::size_of::<Blow>());
-            self.mission.iter_mut().for_each(|mission| mission.add_blow(blow));
+            let has_room = self.mission.as_mut().is_some_and(|mission| mission.add_blow(blow));
+            if !has_room {
+                self.stop_for(say!(
+                    "{MOST_BLOWS} blows are waiting for the next step, and there is no room for more",
+                    "已有 {MOST_BLOWS} 次伤害等着下一步结算，放不下更多"
+                ));
+            }
             return 0;
         }
         self.delivers = true;

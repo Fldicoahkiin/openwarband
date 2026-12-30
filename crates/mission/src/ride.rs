@@ -262,8 +262,8 @@ impl Mission {
     }
 
     /// Lets riders turn their upper body to where they look, as long as their hands do something.
-    pub(crate) fn twist(&mut self, seconds: f32) {
-        for id in 0..self.agents.len() {
+    pub(crate) fn twist(&mut self, who: &[AgentId], seconds: f32) {
+        for &id in who {
             let Some(horse) = self.agents.riding[id].horse else {
                 self.agents.doing[id].twist = 0.0;
                 continue;

@@ -38,7 +38,8 @@ impl Rulebook {
         if let Ok(horse) = library.skeleton("skel_horse") {
             let (skeleton, clips) = (Skeleton::new(horse), clips.clone());
             let capsules = capsules(&text, "skel_horse");
-            rules.mount = Some(Figure { skeleton, clips, capsules, item: 0, hands: [0; 2] });
+            rules.mount =
+                Some(Figure { skeleton, clips, capsules, item: 0, hands: [0; 2], foot: None });
         }
         let capsules = capsules(&text, "skel_human");
         let find = |name: &str| skeleton.bones.iter().position(|bone| bone.name == name);
@@ -47,8 +48,9 @@ impl Rulebook {
             let what = say!("the skeleton `skel_human` has no hands", "骨架 `skel_human` 里没有手");
             return Err(Problem::new(0, what).in_file("skeletons.brf"));
         };
+        let foot = find("foot.R");
         let skeleton = Skeleton::new(skeleton);
-        rules.figure = Some(Figure { skeleton, clips, capsules, item, hands: [left, right] });
+        rules.figure = Some(Figure { skeleton, clips, capsules, item, hands: [left, right], foot });
         Ok(rules)
     }
 }

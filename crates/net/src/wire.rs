@@ -253,7 +253,7 @@ cases!(Hurts { 0 => Cut {}, 1 => Pierce {}, 2 => Blunt {} });
 
 parts! {
     Vec3 { x, y, z }
-    Item { kind, modifier, ammo, hit_points }
+    Item { kind, modifier, ammo, hit_points, is_empty }
     Origin { troop, party, entry, dna }
     Able {
         strength, agility, power_strike, power_throw, power_draw, athletics, shield, riding, horse_archery,

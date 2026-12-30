@@ -208,12 +208,14 @@ pub struct Item {
     pub ammo: i32,
     /// What a shield can still take.
     pub hit_points: i32,
+    /// A crossbow or a gun that has to be loaded before the next shot.
+    pub is_empty: bool,
 }
 
 impl Item {
     /// A new one, with all of its shots and points.
     pub fn new(kinds: &[ItemKind], kind: u32, modifier: i32) -> Self {
-        let mut out = Self { kind, modifier, ammo: 0, hit_points: 0 };
+        let mut out = Self { kind, modifier, ..Self::default() };
         out.refill(kinds);
         out
     }

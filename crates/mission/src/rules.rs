@@ -193,13 +193,15 @@ pub(crate) struct Told {
 pub(crate) struct Asks {
     others: u16,
     questions: Vec<Question>,
+    /// Nobody is asked anything for now.
+    pub quiet: bool,
     /// How many of a division stand side by side, and how far from each other.
     pub rows: [[Option<(usize, f32)>; DIVISIONS]; TEAMS],
 }
 
 impl Asks {
     pub fn has(&self, rule: Rule) -> bool {
-        self.others & rule.bit() != 0
+        self.others & rule.bit() != 0 && !self.quiet
     }
 
     /// Forgets what nobody has taken.

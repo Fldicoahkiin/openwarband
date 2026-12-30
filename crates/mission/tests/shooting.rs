@@ -82,6 +82,7 @@ fn rules() -> Rulebook {
         capsules: vec![Capsule { bone: 8, ends: [Vec3::ZERO, Vec3::Z * 1.8], radius: 0.25 }],
         item: 19,
         hands: [13, 18],
+        foot: None,
     });
     rules
 }
@@ -201,7 +202,7 @@ fn a_crossbow_is_loaded_after_each_shot_and_nobody_shoots_without_bolts() {
     shoot(&mut mission, 0, 0.3, 1.6);
     go(&mut mission, 0.4);
     assert_eq!(mission.agents.doing[0].attack, Attack::Reloading);
-    assert!(mission.agents.doing[0].is_empty);
+    assert!(mission.held(0).unwrap().is_empty);
     // He cannot shoot before it is loaded.
     mission.agents.controls[0].attack = Some(Way::Thrust);
     go(&mut mission, 0.5);
@@ -345,4 +346,25 @@ fn as_many_are_shot_in_a_step_as_may_fly_even_if_they_are_taken_away_at_once() {
     }
     assert_eq!(mission.take_shots().len(), count);
     assert!(mission.add_missile(0, Vec3::Z, Vec3::Y, bow, arrow).is_ok());
+}
+
+#[test]
+fn a_crossbow_that_was_put_away_is_as_empty_as_it_was() {
+    let mut mission = field(500.0, &[CROSSBOW, BOLTS, CROSSBOW], &[]);
+    shoot(&mut mission, 0, 0.3, 1.6);
+    go(&mut mission, 0.4);
+    let empty = |mission: &Mission| {
+        [0, 2].map(|place| mission.agents.gear[0].items[place].unwrap().is_empty)
+    };
+    assert_eq!(empty(&mission), [true, false]);
+    mission.wield(0, Some(2));
+    go(&mut mission, 2.0);
+    assert_eq!(empty(&mission), [true, false]);
+    mission.wield(0, Some(0));
+    assert_eq!(empty(&mission), [true, false]);
+    // It is loaded once he has done all of it.
+    go(&mut mission, 0.5);
+    assert_eq!((mission.agents.doing[0].attack, empty(&mission)[0]), (Attack::Reloading, true));
+    go(&mut mission, 1.0);
+    assert_eq!(empty(&mission), [false, false]);
 }

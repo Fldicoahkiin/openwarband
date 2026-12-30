@@ -46,6 +46,10 @@ const KEYS: &[(&str, i64)] = &[
     ("pad_left_thumb", 0xff),
 ];
 
+/// The wheel of the mouse is two keys for scripts, one for each way.
+const WHEEL_UP: i64 = 0xee;
+const WHEEL_DOWN: i64 = 0xef;
+
 /// The module of a world.
 #[derive(Debug)]
 pub struct Module {
@@ -338,6 +342,11 @@ impl Module {
             }
             if let ("mouse", Change::Move([right, down])) = (event.key.name(), event.change) {
                 self.mouse = [self.mouse[0] + right, self.mouse[1] + down];
+            }
+            if let ("wheel", Change::Move([_, up])) = (event.key.name(), event.change)
+                && up != 0.0
+            {
+                keys.clicked.insert(if up > 0.0 { WHEEL_UP } else { WHEEL_DOWN });
             }
             let Some((_, number)) = KEYS.iter().find(|(name, _)| *name == event.key.name()) else {
                 continue;

@@ -28,8 +28,10 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `agent.aside` | 0.83 | 0, 1 | set after measurements of the original | The share for running to the side. |
 | `agent.aslant` | 0.85 | 0, 1 | set after measurements of the original | The share for running ahead and aside. |
 | `agent.backwards` | 0.75 | 0, 1 | set after measurements of the original | The share for going backwards. |
+| `agent.dropped` | 180 | 1, 86400 | `mission_object_prune_time` in `module.ini` of the original | Seconds for which a weapon stays on the ground that somebody has dropped. |
 | `agent.first` | 0.83 | 0, 1 | set after measurements of the original | The share for the first two seconds on the way. |
 | `agent.gains` | 7.3 | 0.1, 1000 | set after measurements of the original | Metres a second that he gets faster in a second. |
+| `agent.jumps` | 4 | 0, 100 | chosen for this engine | Metres a second upwards with which a jump begins. |
 | `agent.loses` | 7 | 0.1, 1000 | set after measurements of the original | The same for getting slower. |
 | `agent.radius` | 0.355 | 0, 10 | set after measurements of the original | Metres around his middle that belong to him. Walls and other people stay outside. |
 | `agent.run_rounds` | 0.5 | 0, 10 | set after measurements of the original | Rounds a second of the legs of somebody who runs, however slowly. |
@@ -87,6 +89,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `fight.fist` | 5 | 0, 1000 | chosen for this engine | Points of damage of a fist. |
 | `fight.from` | 0.2 | 0, 1 | chosen for this engine | The share of a strike after which it can hit. |
 | `fight.interrupts` | 3 | 0, 1000 | `damage_interrupt_attack_threshold` in `module.ini` of the original | Damage from which on somebody stops his own strike when he is hit. |
+| `fight.kick` | 5 | 0, 1000 | chosen for this engine | What a kick does without armor. |
 | `fight.parries` | 0.75 | 0, 60 | `defend` in `actions.txt` of the original | Seconds that a parry without a shield holds. |
 | `fight.power_strike` | 0.08 | 0, 10 | `skl_power_strike` in `skills.txt` of the original | The share by which each level of power strike adds to the damage of a strike. |
 | `fight.proficiency` | 0.0015 | 0, 100 | chosen for this engine | What each point of proficiency adds to that share. |

@@ -6,7 +6,7 @@
 use crate::{
     Actions, AgentId, Attack, Blow, Ground, Hurts, Item, ItemKind, ItemType, Mission, Start,
     Struck, Way,
-    fight::soaked,
+    fight::{self, soaked},
     itp, shape,
     step::{STEP, Squares},
 };
@@ -197,6 +197,9 @@ pub(crate) fn shot(kind: &ItemKind, rides: bool) -> Option<usize> {
     })
 }
 
+/// Seconds for which something that flies meets others where the one who shot it has seen them.
+const FRESH: f64 = 0.4;
+
 /// Something that flies, or that has hit the ground and lies there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Missile {
@@ -300,7 +303,10 @@ impl Mission {
         let off = [self.draw(id), self.draw(id)].map(|share| (share * 2.0 - 1.0) * spread);
         let way = Quat::from_rotation_z(look.x + off[0]) * Quat::from_rotation_x(look.y + off[1]);
         let flies = way * Vec3::Y * self.shot_speed(id);
-        // A missile without room is a missile that is not there.
+        // It flies only once, however often he goes through it. One without room is not there.
+        if self.replays {
+            return;
+        }
         let _ = self.add_missile(id, self.muzzle(id), flies, weapon, missile);
     }
 
@@ -368,7 +374,8 @@ impl Mission {
         let alive = |id: &AgentId| self.agents.there[*id] && self.agents.is_alive(*id);
         let people = (0..self.agents.len()).filter(alive);
         let places = people.map(|id| (id, self.agents.frame(id).at));
-        let squares = Squares::new(places, (fastest * seconds + 2.0).min(200.0));
+        let late = if self.has_late() { fight::LATE } else { 0.0 };
+        let squares = Squares::new(places, (fastest * seconds + 2.0 + late).min(200.0));
         let (mut blows, mut struck, mut dives) = (vec![], vec![], vec![]);
         let (now, water) = (self.time, self.water);
         missiles.retain_mut(|missile| {
@@ -434,14 +441,22 @@ impl Mission {
         let rules = &self.rules;
         let (from, by) = (missile.at, missile.by);
         let (middle, half) = ((from + to) / 2.0, from.distance(to) / 2.0);
+        // What has just been shot meets the others where the one who shot has seen them.
+        let is_new = self.time - missile.born <= FRESH;
+        let where_is = |id: AgentId| {
+            if is_new { self.seen(by, id) } else { self.agents.frame(id) }
+        };
         let good = |id: &AgentId| {
             *id != by
                 && self.relation(by, *id) < 0
-                && (self.agents.frame(*id).at + Vec3::Z).distance(middle) < half + 2.0
+                && (where_is(*id).at + Vec3::Z).distance(middle) < half + 2.0
         };
         let hits = squares.near(from).filter(good).filter_map(|id| {
             let figure = rules.body(self.agents.kinds[id])?;
-            let bones = self.bones(figure, id);
+            let bones = match is_new {
+                true => self.bones_seen(figure, by, id),
+                false => self.bones(figure, id),
+            };
             let thick = self.fighting.thick;
             let (capsule, at) = shape::touches([from, to], thick, &figure.capsules, &bones)?;
             let hit = figure.capsules[capsule];
@@ -527,6 +542,8 @@ impl Mission {
         let rules = self.rules.clone();
         let shot = rules.blows.shots[which];
         let has = self.ammo_for(id).is_some();
+        let is_empty = self.held(id).is_some_and(|item| item.is_empty);
+        let mut now_empty = None;
         let factors = self.agents.factors[id];
         let wants = self.agents.controls[id].attack.is_some();
         let start = |speed: f32| Start {
@@ -548,19 +565,19 @@ impl Mission {
                         .release
                         .is_some_and(|release| upper.start(&rules.actions, release, &draws));
                     doing.attack = if released { Attack::Releasing } else { Attack::None };
-                    doing.is_empty = shot.reload.is_some();
                     self.launch(id);
+                    now_empty = Some(shot.reload.is_some());
                 }
             }
             Attack::Releasing if upper.action() != shot.release => doing.attack = Attack::None,
             Attack::Reloading if upper.action() != shot.reload => {
                 // It is loaded once the movement is over, and not if something else has ended it.
-                doing.is_empty = upper.action().is_some();
+                now_empty = Some(upper.action().is_some());
                 doing.attack = Attack::None;
             }
             Attack::Releasing | Attack::Reloading => (),
             _ if !has => doing.attack = Attack::None,
-            _ if doing.is_empty => {
+            _ if is_empty => {
                 let loads =
                     shot.reload.is_some_and(|reload| upper.start(&rules.actions, reload, &loads));
                 if loads {
@@ -577,6 +594,12 @@ impl Mission {
                 }
             }
             _ => doing.attack = Attack::None,
+        }
+        // Each weapon keeps that for itself, also while another one is in his hands.
+        let gear = &mut self.agents.gear[id];
+        let held = gear.held[0].and_then(|place| gear.items.get_mut(usize::from(place))?.as_mut());
+        if let Some((item, now)) = held.zip(now_empty) {
+            item.is_empty = now;
         }
     }
 }

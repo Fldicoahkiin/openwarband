@@ -2,7 +2,7 @@
 
 use crate::wire::{Reader, Wire};
 use glam::{Vec2, Vec3};
-use openwarband_mission::{AgentId, Agents, Body, Control, Status, WEAPON_SLOTS, Way};
+use openwarband_mission::{AgentId, Agents, Body, Carry, Control, Status, WEAPON_SLOTS, Way};
 use std::f32::consts::{PI, TAU};
 
 /// Parts of a metre, and of a metre a second.
@@ -42,7 +42,10 @@ impl Keys {
                 | way(control.parry) << 3
                 | u16::from(control.walks) << 6
                 | u16::from(control.uses) << 7
-                | u16::from(control.heading.is_some()) << 8,
+                | u16::from(control.heading.is_some()) << 8
+                | u16::from(control.jumps) << 9
+                | u16::from(control.kicks) << 10
+                | carry(control.carries) << 11,
             heading: control.heading.map_or(0, angle),
         }
     }
@@ -59,8 +62,29 @@ impl Keys {
             parry: way(self.does >> 3),
             uses: self.does & 1 << 7 != 0,
             heading: (self.does & 1 << 8 != 0).then(|| radians(self.heading)),
+            jumps: self.does & 1 << 9 != 0,
+            kicks: self.does & 1 << 10 != 0,
+            carries: CARRIES.get(usize::from(self.does >> 11).wrapping_sub(1)).copied(),
         }
     }
+}
+
+/// What somebody can want to do with his things. The number of one is its place here, from 1.
+const CARRIES: [Carry; 10] = [
+    Carry::Take(0),
+    Carry::Take(1),
+    Carry::Take(2),
+    Carry::Take(3),
+    Carry::Next,
+    Carry::Shield,
+    Carry::Sheathe,
+    Carry::Turn,
+    Carry::Drop,
+    Carry::PickUp,
+];
+
+fn carry(what: Option<Carry>) -> u16 {
+    CARRIES.iter().position(|own| Some(*own) == what).map_or(0, |place| place as u16 + 1)
 }
 
 crate::wire::parts! {
@@ -81,12 +105,15 @@ pub struct Row {
     progress: u8,
     status: u8,
     health: u16,
-    /// The places of what he holds, and which weapons are used in their other way.
+    /// The places of what he holds, which weapons are used in their other way, and [`IN_AIR`].
     held: [u8; 2],
     other_way: u8,
     /// The number of the horse behind 0 for none.
     horse: u32,
 }
+
+/// Beside the ways to use his weapons: he has jumped, and has not landed yet.
+const IN_AIR: u8 = 1 << 7;
 
 /// Hit points are told to a quarter.
 const PARTS_OF_HEALTH: f32 = 4.0;
@@ -102,6 +129,7 @@ impl Row {
         let fine = |part: f32| (part * FINE).round();
         let held = |place: Option<u8>| place.unwrap_or(u8::MAX);
         let other_way = gear.other_way.iter().rev().fold(0, |all, own| all << 1 | u8::from(*own));
+        let other_way = other_way | if body.lifts.is_some() { IN_AIR } else { 0 };
         Self {
             // As far as 24 bits go, which is more than 30 km.
             place: match is_own {
@@ -139,6 +167,7 @@ impl Row {
             speed: Vec3::from(self.speed.map(|part| f32::from(part) / FINE)),
             fixed,
             scale,
+            lifts: (self.other_way & IN_AIR != 0).then_some(f32::from(self.speed[2]) / FINE),
         }
     }
 
@@ -310,10 +339,14 @@ mod tests {
             uses: true,
             heading: Some(2.0),
             walks: false,
+            jumps: true,
+            kicks: false,
+            carries: Some(Carry::Drop),
         };
         let back = read::<Keys>(&written(&Keys::of(&control))).unwrap().control();
         assert!(back.go.distance(control.go) < 0.01 && back.look.distance(control.look) < 0.001);
         assert_eq!((back.attack, back.parry, back.uses), (Some(Way::Over), None, true));
+        assert_eq!((back.jumps, back.kicks, back.carries), (true, false, Some(Carry::Drop)));
         assert!((back.heading.unwrap() - 2.0).abs() < 0.001);
         for byte in 0..=255 {
             let control = read::<Keys>(&[byte; 10]).unwrap().control();

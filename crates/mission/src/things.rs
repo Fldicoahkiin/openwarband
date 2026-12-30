@@ -9,7 +9,7 @@ use crate::{
 use glam::{Mat3, Quat, Vec3};
 use openwarband_module::{Row, Table};
 use openwarband_table::{Words, say};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The place of something in the list.
 pub type ThingId = usize;
@@ -25,7 +25,7 @@ const SCALES: [f32; 2] = [1e-3, 1e3];
 /// Metres from the middle of the largest things to their ends.
 const LARGEST: f32 = 30.0;
 /// Metres from the feet to the eyes.
-const EYES: f32 = 1.6;
+pub(crate) const EYES: f32 = 1.6;
 /// Metres from the middle of a thing within which it takes along whoever stands on it.
 const CARRIES: f32 = 60.0;
 
@@ -167,6 +167,8 @@ pub struct Thing {
     pub kind: i64,
     /// Whether an item is balanced, rusty and so on.
     pub modifier: i32,
+    /// The very item that somebody has dropped, with its shots and what it can still take.
+    pub item: Option<Item>,
     /// Where it was at the beginning.
     pub start: Frame,
     pub at: Frame,
@@ -274,6 +276,12 @@ pub struct Things {
     /// Those that something comes of if they are struck, and if they are used.
     noticing: BTreeSet<ThingId>,
     usable: BTreeSet<ThingId>,
+    /// Items that were put there while the mission goes on.
+    pub(crate) items: BTreeSet<ThingId>,
+    /// Those that people have dropped, the oldest one first, and by whom.
+    pub(crate) dropped: VecDeque<(AgentId, ThingId)>,
+    /// Numbers of items that lay there and are gone. The next ones get them.
+    free: Vec<ThingId>,
     occurs: Vec<(ThingId, Occurs)>,
 }
 
@@ -305,10 +313,26 @@ impl Things {
         self.kinds.get(&(sort.class(), kind)).map_or(&[], Vec::as_slice)
     }
 
-    fn add(&mut self, thing: Thing) -> ThingId {
-        let id = self.all.len();
+    /// Whether there is no room for another one of this sort.
+    fn is_full(&self, sort: Sort) -> bool {
+        self.all.len() >= MOST_THINGS && (sort != Sort::SpawnedItem || self.free.is_empty())
+    }
+
+    fn add(&mut self, mut thing: Thing) -> ThingId {
+        let free = self.free.pop_if(|_| thing.sort == Sort::SpawnedItem);
+        let id = free.unwrap_or(self.all.len());
         self.kinds.entry((thing.sort.class(), thing.kind)).or_default().push(id);
-        self.all.push(thing);
+        if thing.sort == Sort::SpawnedItem {
+            self.items.insert(id);
+        }
+        match self.all.get_mut(id) {
+            Some(place) => {
+                // Whoever has seen the one before sees that this is another one.
+                thing.changes = place.changes.wrapping_add(1).max(1);
+                *place = thing;
+            }
+            None => self.all.push(thing),
+        }
         id
     }
 
@@ -339,11 +363,15 @@ impl Things {
         let Some(thing) = self.all.get_mut(id).filter(|thing| thing.there) else { return };
         thing.there = false;
         thing.changed();
-        for set in [&mut self.busy, &mut self.noticing, &mut self.usable] {
+        for set in [&mut self.busy, &mut self.noticing, &mut self.usable, &mut self.items] {
             set.remove(&id);
         }
         if let Some(all) = self.kinds.get_mut(&(thing.sort.class(), thing.kind)) {
             all.retain(|other| *other != id);
+        }
+        if thing.sort == Sort::SpawnedItem {
+            self.dropped.retain(|(_, own)| *own != id);
+            self.free.push(id);
         }
     }
 
@@ -412,7 +440,7 @@ impl Mission {
 
     /// Puts something into the scene. The error says why there is no room for it.
     pub fn put_thing(&mut self, sort: Sort, kind: i64, at: Frame) -> Result<ThingId, Words> {
-        if self.things.len() >= MOST_THINGS {
+        if self.things.is_full(sort) {
             return Err(say!(
                 "a mission has room for {MOST_THINGS} props, items and plants",
                 "一场任务最多 {MOST_THINGS} 个物件、物品和植物"
@@ -423,6 +451,7 @@ impl Mission {
             sort,
             kind,
             modifier: 0,
+            item: None,
             start: at,
             at,
             rolled: 0.0,
@@ -498,6 +527,7 @@ impl Mission {
         let ends = (seconds > 0.0).then(|| self.time + f64::from(seconds));
         self.things.change(id, |thing| {
             (thing.modifier, thing.prunes_at, thing.solid) = (item.modifier, ends, false);
+            thing.item = Some(item);
         });
         Ok(id)
     }

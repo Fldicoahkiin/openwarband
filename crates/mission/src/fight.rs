@@ -4,8 +4,9 @@
 //! touches on its way. Whoever is hit does what `actions.txt` has for the place and the side.
 
 use crate::{
-    Actions, AgentId, Attack, Capsule, Channel, Clips, Defence, Ground, Hurts, Item, ItemKind,
-    ItemType, Kind, Mission, Pose, Skeleton, Start, Status, Struck, Touch, itp, ride, shape,
+    Actions, AgentId, Attack, Capsule, Channel, Clips, Defence, Frame, Ground, Hurts, Item,
+    ItemKind, ItemType, Kind, Mission, Pose, Skeleton, Start, Status, Struck, Touch, itp, ride,
+    shape,
     shoot::{self, Shot},
     step::{STEP, Squares},
 };
@@ -48,7 +49,7 @@ macro_rules! from_ini {
     };
 }
 
-pub static FIGHTING: [Parameter; 17] = [
+pub static FIGHTING: [Parameter; 18] = [
     from_ini!(
         "fight.soak_cut",
         0.8,
@@ -145,6 +146,9 @@ pub static FIGHTING: [Parameter; 17] = [
     Parameter::number("fight.proficiency", 0.0015, [0.0, 100.0], Origin::Unknown, || {
         say!("What each point of proficiency adds to that share.", "熟练度每一点再加几成。")
     }),
+    Parameter::number("fight.kick", 5.0, [0.0, 1000.0], Origin::Unknown, || {
+        say!("What a kick does without armor.", "踢一脚打多少，不算护甲。")
+    }),
     Parameter::number("fight.fist", 5.0, [0.0, 1000.0], Origin::Unknown, || {
         say!("Points of damage of a fist.", "拳头的伤害是多少点。")
     }),
@@ -167,6 +171,7 @@ pub struct Fighting {
     pub unskilled: f32,
     pub by_proficiency: f32,
     pub fist: f32,
+    pub kick: f32,
 }
 
 impl Fighting {
@@ -187,6 +192,7 @@ impl Fighting {
             unskilled: number("fight.unskilled"),
             by_proficiency: number("fight.proficiency"),
             fist: number("fight.fist"),
+            kick: number("fight.kick"),
         }
     }
 }
@@ -235,6 +241,9 @@ struct Parry {
     keeps: Option<u16>,
     parries: [Option<u16>; 3],
 }
+
+/// Metres that somebody may have gone since the one saw him who strikes.
+pub(crate) const LATE: f32 = 4.0;
 
 /// All movements of a fight, found once by their names.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -348,6 +357,8 @@ pub struct Figure {
     pub item: usize,
     /// The left and the right hand, for whoever strikes without a weapon.
     pub hands: [usize; 2],
+    /// The foot that kicks.
+    pub foot: Option<usize>,
 }
 
 impl PartialEq for Figure {
@@ -488,7 +499,7 @@ impl Mission {
     /// What somebody has in his right hand.
     pub fn held(&self, id: AgentId) -> Option<Item> {
         let gear = &self.agents.gear[id];
-        gear.held[0].and_then(|place| *gear.items.get(usize::from(place))?)
+        gear.used(&self.rules.items, gear.held[0]?.into())
     }
 
     pub fn shield(&self, id: AgentId) -> Option<Item> {
@@ -515,9 +526,9 @@ impl Mission {
     }
 
     /// Lets everybody begin, hold, release and end strikes and parries as he wants to.
-    pub(crate) fn fight(&mut self, seconds: f32) {
+    pub(crate) fn fight(&mut self, who: &[AgentId], seconds: f32) {
         let rules = self.rules.clone();
-        for id in 0..self.agents.len() {
+        for &id in who {
             let alive = self.agents.there[id] && self.agents.is_alive(id);
             if !alive || self.agents.kinds[id] == Kind::Horse {
                 continue;
@@ -665,7 +676,9 @@ impl Mission {
         let Some(longest) = all.iter().map(|(_, length)| *length).reduce(f32::max) else { return };
         let alive = self.agents.iter().filter(|id| self.agents.is_alive(*id));
         let places = alive.map(|id| (id, self.agents.frame(id).at));
-        let squares = Squares::new(places, longest + ARMS);
+        // Whoever is seen late may have gone some metres since.
+        let late = if self.has_late() { LATE } else { 0.0 };
+        let squares = Squares::new(places, longest + ARMS + late);
         for (by, length) in all {
             let Some((way, _)) = self.agents.doing[by].strikes else { continue };
             let weapon = self.held(by);
@@ -687,17 +700,17 @@ impl Mission {
             let good = |to: &AgentId| {
                 *to != by
                     && self.relation(by, *to) < 0
-                    && self.agents.frame(*to).at.distance(at) < reach
+                    && self.seen(by, *to).at.distance(at) < reach
             };
             // Of several, the one who is nearest.
             let mut near: Vec<AgentId> = squares.near(at).filter(good).collect();
             near.sort_by(|a, b| {
-                let far = |id: &AgentId| self.agents.frame(*id).at.distance_squared(at);
+                let far = |id: &AgentId| self.seen(by, *id).at.distance_squared(at);
                 far(a).total_cmp(&far(b)).then(a.cmp(b))
             });
             let touched = near.into_iter().find_map(|to| {
                 let figure = rules.body(self.agents.kinds[to])?;
-                let bones = self.bones(figure, to);
+                let bones = self.bones_seen(figure, by, to);
                 let found = blades.iter().enumerate().find_map(|(hand, blade)| {
                     let thick = self.fighting.thick;
                     Some((hand, shape::touches(*blade, thick, &figure.capsules, &bones)?))
@@ -709,7 +722,7 @@ impl Mission {
                 continue;
             };
             self.agents.doing[by].has_hit = true;
-            let from = (at - self.agents.frame(to).at).with_z(0.0).normalize_or(Vec3::Y);
+            let from = (at - self.seen(by, to).at).with_z(0.0).normalize_or(Vec3::Y);
             let own = rules.body(self.agents.kinds[to]).unwrap_or(figure);
             let bone = own.capsules[capsule].bone;
             let along = (place - blades[hand][0]).length() / length.max(1e-3);
@@ -784,13 +797,25 @@ impl Mission {
 
     /// Where the bones of somebody are in the scene.
     pub fn bones(&self, figure: &Figure, id: AgentId) -> Vec<Affine3A> {
+        let doing = &self.agents.doing[id];
+        let up = self.agents.bodies[id].look.y;
+        self.bones_of(figure, &doing.channels, doing.twist, up, &self.agents.frame(id))
+    }
+
+    /// The same for somebody who does this there.
+    pub(crate) fn bones_of(
+        &self,
+        figure: &Figure,
+        channels: &[Channel; 2],
+        twist: f32,
+        up: f32,
+        frame: &Frame,
+    ) -> Vec<Affine3A> {
         // Weapons go by the action alone, and not by how far it has come in for the eye.
         let mut pose = Pose::default();
-        let channels = self.agents.doing[id].channels.map(Channel::settled);
-        let look = ride::look(self.agents.doing[id].twist, self.agents.bodies[id].look.y);
+        let channels = channels.map(Channel::settled);
         let actions = &self.rules.actions;
-        figure.skeleton.pose(actions, &figure.clips, &channels, look, &mut pose);
-        let frame = self.agents.frame(id);
+        figure.skeleton.pose(actions, &figure.clips, &channels, ride::look(twist, up), &mut pose);
         let place = Affine3A::from_mat3_translation(frame.axes, frame.at);
         figure.skeleton.places(&pose).into_iter().map(|bone| place * bone).collect()
     }
@@ -866,6 +891,17 @@ impl Mission {
             return Effect::default();
         }
         if damage >= self.fighting.interrupts {
+            self.stagger(blow);
+        }
+        Effect::default()
+    }
+
+    /// Whoever is hit stumbles, and whatever he was doing with his hands ends.
+    pub(crate) fn stagger(&mut self, blow: &Blow) {
+        let rules = self.rules.clone();
+        let choice = self.agents.origins[blow.to].dna;
+        let start = Start { choice, blend: self.walking.blend, ..Start::default() };
+        if self.agents.is_alive(blow.to) && self.agents.kinds[blow.to] == Kind::Human {
             let place = match blow.bone {
                 9 => 0,
                 0 => 2,
@@ -875,11 +911,10 @@ impl Mission {
             let side = self.side(blow);
             let doing = &mut self.agents.doing[blow.to];
             (doing.attack, doing.defence, doing.direction) = (Attack::None, Defence::None, -1);
-            if let Some(struck) = blows.struck[place][side] {
+            if let Some(struck) = rules.blows.struck[place][side] {
                 doing.channels[1].start(&rules.actions, struck, &start);
             }
         }
-        Effect::default()
     }
 
     /// The one who parries does what belongs to it, and the strike of the other one ends.

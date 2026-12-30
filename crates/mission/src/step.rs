@@ -5,7 +5,7 @@
 //! plays no part who comes first.
 
 use crate::{
-    AgentId, Flags, Hurts, Item, Kind, Mission, Paces, Rule, Rulebook, Start, Status, Swing,
+    AgentId, Carry, Flags, Hurts, Item, Kind, Mission, Paces, Rule, Rulebook, Start, Status, Swing,
     ThingId, Way, fight,
     law::Law,
     moves::{self, Going},
@@ -35,6 +35,10 @@ pub struct Control {
     pub uses: bool,
     /// Where he wants his horse to go: radians to the left of Y. Without it, it turns to the side of `go`.
     pub heading: Option<f32>,
+    pub jumps: bool,
+    pub kicks: bool,
+    /// What he wants to do with his things. It is done once.
+    pub carries: Option<Carry>,
 }
 
 /// The ground and the walls of a scene.
@@ -83,7 +87,7 @@ impl Ground for Level {
     }
 }
 
-pub static WALKING: [Parameter; 18] = [
+pub static WALKING: [Parameter; 20] = [
     Parameter::number("agent.speed", 2.62, [0.0, 100.0], Origin::Measured, || {
         say!(
             "Metres a second that everybody runs, whatever he can and carries.",
@@ -110,6 +114,21 @@ pub static WALKING: [Parameter; 18] = [
             "Metres from which somebody can use a door, a ladder or a winch.",
             "门、梯子、绞盘这些东西，离多少米以内能用。"
         )
+    }),
+    Parameter::number(
+        "agent.dropped",
+        180.0,
+        [1.0, 86400.0],
+        Origin::File("module.ini", "mission_object_prune_time"),
+        || {
+            say!(
+                "Seconds for which a weapon stays on the ground that somebody has dropped.",
+                "丢下的武器在地上留多少秒。"
+            )
+        },
+    ),
+    Parameter::number("agent.jumps", 4.0, [0.0, 100.0], Origin::Unknown, || {
+        say!("Metres a second upwards with which a jump begins.", "起跳时每秒向上多少米。")
     }),
     Parameter::number("agent.walks", 0.67, [0.0, 1.0], Origin::Measured, || {
         say!("The share of it for whoever walks.", "走路是跑步的多少。")
@@ -159,6 +178,8 @@ pub static WALKING: [Parameter; 18] = [
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Walking {
     pub uses: f32,
+    pub jumps: f32,
+    pub dropped: f32,
     pub speed: f32,
     pub speed_light: f32,
     pub speed_by_agility: f32,
@@ -184,6 +205,8 @@ impl Walking {
         let number = |name| parameters.value(name) as f32;
         Self {
             uses: number("agent.uses"),
+            jumps: number("agent.jumps"),
+            dropped: number("agent.dropped"),
             speed: number("agent.speed"),
             speed_light: number("agent.speed_light"),
             speed_by_agility: number("agent.speed_by_agility"),
@@ -297,17 +320,40 @@ impl Mission {
         // Whoever wanted to answer has done so.
         self.asks.forget();
         self.think();
-        self.go(ground, seconds);
-        self.make_room(ground);
-        self.fight(seconds);
-        self.act(seconds);
-        self.twist(seconds);
+        let all: Vec<AgentId> = (0..self.agents.len()).collect();
+        self.move_people(&all, ground, seconds);
         self.find_blows(ground);
+        self.find_kicks();
         self.use_things(ground);
         self.ride_down();
         self.fly(ground, seconds);
         self.move_things(ground);
         self.let_go();
+        self.remember();
+    }
+
+    /// Lets somebody, with his horse, do once more what his controls say, while time stands still for all others.
+    /// Nobody is hit by it, and nothing flies or falls to the ground. So a guest on a server gets from where the
+    /// server had him to where he is.
+    pub fn replay(&mut self, id: AgentId, ground: &dyn Ground) {
+        if !self.agents.there.get(id).copied().unwrap_or(false) {
+            return;
+        }
+        let riding = self.agents.riding[id];
+        let who: Vec<AgentId> =
+            [Some(id), riding.horse, riding.rider].into_iter().flatten().collect();
+        (self.replays, self.asks.quiet) = (true, true);
+        self.move_people(&who, ground, STEP * self.time_speed);
+        (self.replays, self.asks.quiet) = (false, false);
+    }
+
+    fn move_people(&mut self, who: &[AgentId], ground: &dyn Ground, seconds: f32) {
+        self.go(who, ground, seconds);
+        self.make_room(who, ground);
+        self.handle(who, ground);
+        self.fight(who, seconds);
+        self.act(who, seconds);
+        self.twist(who, seconds);
     }
 
     /// Everybody who walks by himself: people on foot, and horses with a rider or without.
@@ -319,9 +365,14 @@ impl Mission {
             && !agents.bodies[id].fixed
     }
 
-    fn go(&mut self, ground: &dyn Ground, seconds: f32) {
+    fn go(&mut self, who: &[AgentId], ground: &dyn Ground, seconds: f32) {
         let speed = self.rules.laws.speed.run.clone();
-        for id in 0..self.agents.len() {
+        for &id in who {
+            // A dead man falls to the ground as well.
+            if self.agents.bodies[id].lifts.is_some() && self.agents.there[id] {
+                self.float(id, ground, seconds);
+                continue;
+            }
             if !self.goes_by_himself(id) {
                 self.agents.bodies[id].speed = Vec3::ZERO;
                 continue;
@@ -330,6 +381,14 @@ impl Mission {
             let rider = self.agents.riding[id].rider;
             let mut control = self.agents.controls[rider.unwrap_or(id)];
             let is_horse = self.agents.kinds[id] == Kind::Horse;
+            self.leap(id);
+            if self.agents.bodies[id].lifts.is_some() {
+                self.float(id, ground, seconds);
+                continue;
+            }
+            if self.is_kicking(id) {
+                control.go = Vec2::ZERO;
+            }
             if rider.is_none() && is_horse {
                 control =
                     Control { heading: Some(self.agents.bodies[id].yaw), ..Control::default() };
@@ -371,7 +430,7 @@ impl Mission {
     }
 
     /// Nobody is in the place of somebody else. Both of two who are too close make room, each by half.
-    fn make_room(&mut self, ground: &dyn Ground) {
+    fn make_room(&mut self, who: &[AgentId], ground: &dyn Ground) {
         let wide = 2.0 * self.walking.radius.max(self.horses.radius);
         if wide <= 0.0 {
             return;
@@ -384,9 +443,8 @@ impl Mission {
         let there: Vec<AgentId> = (0..self.agents.len()).filter(counts).collect();
         let bodies = &self.agents.bodies;
         let squares = Squares::new(there.iter().map(|id| (*id, bodies[*id].at)), wide);
-        let moved: Vec<(AgentId, Vec2)> = there
-            .iter()
-            .filter(|id| !bodies[**id].fixed)
+        let moved: Vec<(AgentId, Vec2)> = (who.iter())
+            .filter(|id| counts(id) && !bodies[**id].fixed && bodies[**id].lifts.is_none())
             .filter_map(|&id| {
                 let at = bodies[id].at;
                 let mut away = Vec2::ZERO;
@@ -415,7 +473,7 @@ impl Mission {
             body.at = ground.walk(body.at, self.walking.radius, away.extend(0.0));
         }
         // Whoever rides is where his horse is.
-        for id in 0..self.agents.len() {
+        for &id in who {
             if let Some(horse) = self.agents.riding[id].horse {
                 let carries = self.agents.bodies[horse];
                 let body = &mut self.agents.bodies[id];
@@ -426,10 +484,13 @@ impl Mission {
     }
 
     /// Chooses what the legs do, and lets both channels go on.
-    fn act(&mut self, seconds: f32) {
+    fn act(&mut self, who: &[AgentId], seconds: f32) {
         let (rules, walking) = (self.rules.clone(), self.walking);
         let Rulebook { actions, items, moves, .. } = &*rules;
-        for id in (0..self.agents.len()).filter(|id| self.agents.there[*id]) {
+        for &id in who {
+            if !self.agents.there[id] {
+                continue;
+            }
             let body = self.agents.bodies[id];
             let control = self.agents.controls[id];
             let riding = self.agents.riding[id];
@@ -465,7 +526,7 @@ impl Mission {
                     (Kind::Horse, _) => moves.horse(ride::pace(&body.speed)),
                 };
                 let start = Start { choice, blend: walking.blend, ..Start::default() };
-                if let Some(own) = own {
+                if let Some(own) = own.filter(|_| body.lifts.is_none()) {
                     doing.channels[0].start(actions, own, &start);
                 }
             }
@@ -477,7 +538,7 @@ impl Mission {
             }
         }
         // Riders move in step with their horses.
-        for id in 0..self.agents.len() {
+        for &id in who {
             let Some(horse) = self.agents.riding[id].horse else { continue };
             let round = self.agents.doing[horse].channels[0].progress;
             let legs = &mut self.agents.doing[id].channels[0];

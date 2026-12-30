@@ -7,10 +7,10 @@ use crate::{
 };
 use glam::{Affine3A, DVec3, Mat3, Vec2, Vec3};
 use openwarband_mission::{
-    AgentId, Attack, Control, Frame, Kind, Look, Mission, Paths, Pose, Rulebook, STEP, Standing,
-    ThingId, Touch, WEAPON_SLOTS, Way,
+    AgentId, Attack, Carry, Control, Frame, Kind, Look, Mission, Paths, Pose, Rulebook, STEP,
+    Standing, ThingId, Touch, WEAPON_SLOTS, Way,
 };
-use openwarband_script::{Machine, Stage};
+use openwarband_script::{Keys, Machine, Stage};
 use openwarband_words::{Words, say};
 use std::{
     cell::RefCell,
@@ -20,19 +20,29 @@ use std::{
     sync::Arc,
 };
 
-/// The keys of the original, by the numbers of `header_triggers.py`.
-mod key {
-    pub const AHEAD: i64 = 0x11;
-    pub const BACK: i64 = 0x1f;
-    pub const LEFT: i64 = 0x1e;
-    pub const RIGHT: i64 = 0x20;
-    pub const ATTACK: i64 = 0xe0;
-    pub const DEFEND: i64 = 0xe1;
-    pub const USE: i64 = 0x21;
-    pub const LEAVE: i64 = 0x0f;
-    pub const YES: i64 = 0x1c;
-    pub const NO: i64 = 0x01;
+/// What the keys do, by `gk_` in `header_triggers.py`. Which keys these are is up to the player.
+mod does {
+    pub const AHEAD: i64 = 0;
+    pub const BACK: i64 = 1;
+    pub const LEFT: i64 = 2;
+    pub const RIGHT: i64 = 3;
+    pub const USE: i64 = 4;
+    pub const JUMP: i64 = 5;
+    pub const ATTACK: i64 = 6;
+    pub const DEFEND: i64 = 7;
+    pub const KICK: i64 = 8;
+    pub const TURN_WEAPON: i64 = 9;
+    pub const FIRST_WEAPON: i64 = 10;
+    pub const NEXT_WEAPON: i64 = 14;
+    pub const SHIELD: i64 = 15;
+    pub const DROP: i64 = 16;
+    pub const SHEATHE: i64 = 17;
+    pub const LEAVE: i64 = 18;
 }
+
+/// Keys that answer a question: Enter and Escape.
+const YES: i64 = 0x1c;
+const NO: i64 = 0x01;
 
 /// Counts of the mouse within which it does not say from where to strike.
 const STILL: f32 = 4.0;
@@ -224,31 +234,44 @@ impl Battle {
     }
 
     /// What the player wants to do, from the keys that are down and from where he looks.
-    pub(crate) fn steer(
-        &mut self,
-        mission: &mut Mission,
-        down: &BTreeSet<i64>,
-        mouse: Vec2,
-        look: Vec2,
-    ) {
+    pub(crate) fn steer(&mut self, mission: &mut Mission, keys: &Keys, mouse: Vec2, look: Vec2) {
         self.swipe = self.swipe * 0.8 + mouse;
         let Some(player) = mission.player.filter(|id| mission.agents.is_alive(*id)) else { return };
         if !mission.agents.minds[player].steered {
             return;
         }
         let both = |more: i64, less: i64| {
-            f32::from(u8::from(down.contains(&more))) - f32::from(u8::from(down.contains(&less)))
+            f32::from(u8::from(keys.acts(more))) - f32::from(u8::from(keys.acts(less)))
         };
-        let go = Vec2::new(both(key::RIGHT, key::LEFT), both(key::AHEAD, key::BACK));
-        self.way = match down.contains(&key::ATTACK) {
+        let go = Vec2::new(both(does::RIGHT, does::LEFT), both(does::AHEAD, does::BACK));
+        self.way = match keys.acts(does::ATTACK) {
             // The way is chosen when the button goes down, and stays until it is let go.
             true => self.way.or_else(|| Some(self.strikes(mission, player))),
             false => None,
         };
-        let parry = down.contains(&key::DEFEND).then(|| threat(mission, player));
+        let parry = keys.acts(does::DEFEND).then(|| threat(mission, player));
         // On a horse the keys pull it to a side, and he looks wherever he wants to.
-        let uses = down.contains(&key::USE);
-        let control = Control { go, look, attack: self.way, parry, uses, ..Control::default() };
+        let uses = keys.acts(does::USE);
+        let place = (0..4).find(|place| keys.clicks(does::FIRST_WEAPON + place));
+        let others = [
+            (does::NEXT_WEAPON, Carry::Next),
+            (does::SHIELD, Carry::Shield),
+            (does::SHEATHE, Carry::Sheathe),
+            (does::TURN_WEAPON, Carry::Turn),
+            (does::DROP, Carry::Drop),
+        ];
+        let other = others.into_iter().find(|(key, _)| keys.clicks(*key)).map(|(_, carry)| carry);
+        let control = Control {
+            go,
+            look,
+            attack: self.way,
+            parry,
+            uses,
+            jumps: keys.clicks(does::JUMP),
+            kicks: keys.clicks(does::KICK),
+            carries: place.map(|place| Carry::Take(place as u8)).or(other),
+            ..Control::default()
+        };
         mission.agents.controls[player] = control;
     }
 
@@ -442,10 +465,12 @@ impl World {
 
     /// Whether somebody of the mission wears or holds what is at this place among his things.
     pub fn shows(&self, agent: AgentId, place: usize) -> bool {
-        let gear = self.mission().and_then(|mission| mission.agents.gear.get(agent));
-        gear.is_some_and(|gear| {
-            let held = gear.held.iter().flatten().any(|held| usize::from(*held) == place);
-            gear.items.get(place).is_some_and(Option::is_some) && (place >= WEAPON_SLOTS || held)
+        let mission = self.mission().filter(|mission| agent < mission.agents.len());
+        mission.is_some_and(|mission| {
+            let hands = mission.seen_in_hands(agent);
+            let held = hands.iter().flatten().any(|held| usize::from(*held) == place);
+            let items = &mission.agents.gear[agent].items;
+            items.get(place).is_some_and(Option::is_some) && (place >= WEAPON_SLOTS || held)
         })
     }
 
@@ -528,8 +553,8 @@ pub(crate) fn too_many() -> Words {
 
 /// What the player does with keys that he has just pressed: he answers a question, leaves, or talks to somebody.
 pub(crate) fn act(machine: &mut Machine, ground: &dyn openwarband_mission::Ground) {
-    let pressed = |key: i64| machine.keys.clicked.contains(&key);
-    let [uses, leaves, yes, no] = [key::USE, key::LEAVE, key::YES, key::NO].map(pressed);
+    let [yes, no] = [YES, NO].map(|key| machine.keys.clicked.contains(&key));
+    let [uses, leaves] = [does::USE, does::LEAVE].map(|own| machine.keys.clicks(own));
     if machine.question().is_some() {
         if yes || no {
             machine.answer_question(yes);
@@ -542,15 +567,15 @@ pub(crate) fn act(machine: &mut Machine, ground: &dyn openwarband_mission::Groun
     if leaves {
         machine.leave_mission();
     }
-    let mission = machine.mission.as_ref().filter(|_| uses);
-    let agent = mission.and_then(|mission| {
-        let player = mission.player.filter(|own| mission.agents.is_alive(*own))?;
-        // A door that he looks at comes first.
-        let door = mission.usable_for(ground, player);
-        mission.person_ahead(player).filter(|_| door.is_none())
-    });
-    if let Some(agent) = agent {
-        machine.talk_to(agent);
+    let Some(mission) = machine.mission.as_mut().filter(|_| uses) else { return };
+    let alive = mission.player.filter(|own| mission.agents.is_alive(*own));
+    // A door that he looks at comes first, then somebody to talk to, and then what lies there.
+    let Some(player) = alive.filter(|own| mission.usable_for(ground, *own).is_none()) else {
+        return;
+    };
+    let talks = mission.person_ahead(player).is_some_and(|agent| machine.talk_to(agent));
+    if !talks && let Some(mission) = &mut machine.mission {
+        mission.agents.controls[player].carries = Some(Carry::PickUp);
     }
 }
 

@@ -5,7 +5,7 @@
 //! fight, each party of a side gives as large a part as it has, and the first stacks of a party come first.
 
 use crate::{
-    battle::{Comes, Record, Stage},
+    battle::{Comes, MOST_ITEMS_OF_RECORD, Record, Stage},
     campaign::Stack,
     machine::{Does, Given, Machine},
     scenes::in_group,
@@ -124,20 +124,23 @@ pub struct Override {
     pub items: Option<Vec<i64>>,
 }
 
-/// Items that a script may add to a record. The original has room for as many.
-const MOST_ITEMS: usize = 10;
+impl Override {
+    fn over(&self, record: &Record) -> Record {
+        let mut record = record.clone();
+        record.leaves = self.leaves.unwrap_or(record.leaves);
+        record.items = self.items.clone().unwrap_or(record.items);
+        record
+    }
+}
 
 impl Machine {
     /// The records of a template, with what scripts have changed.
     pub(crate) fn records(&self, template: i64) -> Rc<[Record]> {
         let own = usize::try_from(template).ok().and_then(|n| self.data.missions.get(n));
-        let changed = |(line, record): (i64, &Record)| {
-            let mut record = record.clone();
-            if let Some(own) = self.state.campaign.overrides.get(&(template, line)) {
-                record.leaves = own.leaves.unwrap_or(record.leaves);
-                record.items = own.items.clone().unwrap_or(record.items);
-            }
-            record
+        let overrides = &self.state.campaign.overrides;
+        let changed = |(line, record): (i64, &Record)| match overrides.get(&(template, line)) {
+            Some(own) => own.over(record),
+            None => record.clone(),
         };
         own.map(|own| (0..).zip(&own.records).map(changed).collect()).unwrap_or_default()
     }
@@ -154,9 +157,12 @@ impl Machine {
             ));
             return true;
         };
-        change(&record, self.state.campaign.overrides.entry((template, line)).or_default());
-        if self.mission.as_ref().is_some_and(|own| i64::from(own.template) == template) {
-            self.armies.records = self.records(template);
+        let own = self.state.campaign.overrides.entry((template, line)).or_default();
+        change(&record, own);
+        let is_now = self.mission.as_ref().is_some_and(|own| i64::from(own.template) == template);
+        let records = Rc::make_mut(&mut self.armies.records);
+        if let Some(place) = records.get_mut(line as usize).filter(|_| is_now) {
+            *place = own.over(&record);
         }
         true
     }
@@ -503,7 +509,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let item = m.get(v, 2);
         m.change_record(v, |record, own| {
             let items = own.items.get_or_insert_with(|| record.items.clone());
-            if items.len() < MOST_ITEMS {
+            if items.len() < MOST_ITEMS_OF_RECORD {
                 items.push(item);
             }
         })

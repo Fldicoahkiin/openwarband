@@ -1132,7 +1132,7 @@ impl Host {
                 let mission = module.machine.mission.as_mut().expect("it goes on");
                 let mouse = Vec2::from(module.mouse.map(|v| v as f32));
                 let look = Vec2::from(look.map(|v| v as f32));
-                battle.steer(mission, &module.machine.keys.down, mouse, look);
+                battle.steer(mission, &module.machine.keys, mouse, look);
                 match &mut others {
                     Some(others) => others.step_mission(&mut module.machine, &Walkable(scene)),
                     None => _ = module.machine.step_mission(&Walkable(scene)),

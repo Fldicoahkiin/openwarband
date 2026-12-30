@@ -140,7 +140,7 @@ impl Keys {
     }
 
     /// Whether the player has just asked the game itself for this.
-    pub(crate) fn clicks(&self, game_key: i64) -> bool {
+    pub fn clicks(&self, game_key: i64) -> bool {
         !self.disabled.contains(&game_key)
             && !self.omitted.contains(&game_key)
             && self.has(game_key, &self.clicked)

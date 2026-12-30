@@ -640,7 +640,7 @@ impl Mission {
         };
         let held = self.agents.gear[id].held[0].map(usize::from);
         if let Some(wanted) = wanted.filter(|wanted| held != Some(*wanted)) {
-            self.hold(id, Some(wanted));
+            if far == f32::MAX { self.hold(id, Some(wanted)) } else { self.wield(id, Some(wanted)) }
         }
     }
 

@@ -15,8 +15,8 @@ use crate::{
 };
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_mission::{
-    AgentId, Arrival, Blow, Entry, Frame, Gear, Ground, Item, Kind, MOST_AGENTS, Mission, Origin,
-    Paths, Rulebook, STEP, Side, Standing, TEAMS,
+    AgentId, Arrival, Blow, Entry, Frame, Gear, Ground, Handled, Item, Kind, MOST_AGENTS, Mission,
+    Origin, Paths, Rulebook, STEP, Side, Standing, TEAMS,
 };
 use openwarband_module::{Folder, Problem, Row};
 use openwarband_words::{Words, say};
@@ -32,6 +32,10 @@ const ON_AGENT_HIT: i64 = -28;
 const ON_SHIELD_HIT: i64 = -80;
 pub(crate) const ON_WEAPON_ATTACK: i64 = -51;
 const ON_MISSILE_HIT: i64 = -52;
+const ON_ITEM_PICKED_UP: i64 = -53;
+const ON_ITEM_DROPPED: i64 = -54;
+const ON_ITEM_WIELDED: i64 = -57;
+const ON_ITEM_UNWIELDED: i64 = -58;
 
 /// `mtef_` and `aif_` in `header_mission_templates.py`.
 const DEFENDERS: i64 = 0x40;
@@ -78,6 +82,11 @@ impl Record {
     }
 }
 
+/// Items that a record may give to those who come by it. The original has room for as many.
+pub(crate) const MOST_ITEMS_OF_RECORD: usize = 10;
+/// Records of one template.
+const MOST_RECORDS: usize = 4096;
+
 /// Reads the templates of a module. One that has no such file has none.
 pub(crate) fn templates(folder: &Folder) -> Result<Vec<Template>, Problem> {
     const FILE: &str = "mission_templates.txt";
@@ -90,12 +99,14 @@ pub(crate) fn templates(folder: &Folder) -> Result<Vec<Template>, Problem> {
         leaves: row.whole("override").unwrap_or(0),
         mind: row.whole("ai").unwrap_or(0),
         most: row.whole("count").unwrap_or(0),
-        items: row.rows("items").iter().filter_map(|item| item.whole("item")).collect(),
+        items: (row.rows("items").iter().filter_map(|item| item.whole("item")))
+            .take(MOST_ITEMS_OF_RECORD)
+            .collect(),
     };
     let template = |row: &Row| Template {
         id: row.text("id").map(|id| id.show().into_owned()).unwrap_or_default(),
         flags: row.whole("flags").unwrap_or(0),
-        records: row.rows("entries").iter().map(record).collect(),
+        records: row.rows("entries").iter().take(MOST_RECORDS).map(record).collect(),
     };
     Ok(open(folder, FILE)?.rows("templates").iter().map(template).collect())
 }
@@ -336,6 +347,7 @@ impl Machine {
         }
         let (shots, dives) = (mission.take_shots(), mission.take_dives());
         let place = Place::Mission(mission.template);
+        self.tell_handled(place);
         shots.iter().for_each(|missile| self.tell_shot(missile));
         dives.iter().for_each(|missile| self.tell_dive(missile));
         for mut blow in blows {
@@ -345,6 +357,23 @@ impl Machine {
         self.tell_props();
         self.pass(place, f64::from(STEP * speed));
         self.mission.is_some()
+    }
+
+    /// Tells the triggers what people have done with their things.
+    fn tell_handled(&mut self, place: Place) {
+        let handled = self.mission.as_mut().map(|mission| mission.take_handled());
+        for (id, what) in handled.unwrap_or_default() {
+            let (kind, values) = match what {
+                Handled::PickedUp(item, thing) => {
+                    (ON_ITEM_PICKED_UP, vec![item.into(), thing as i64])
+                }
+                Handled::Dropped(item, thing) => (ON_ITEM_DROPPED, vec![item.into(), thing as i64]),
+                Handled::Wielded(item) => (ON_ITEM_WIELDED, vec![item.into()]),
+                Handled::PutAway(item) => (ON_ITEM_UNWIELDED, vec![item.into()]),
+            };
+            let values: Vec<i64> = [id as i64].into_iter().chain(values).collect();
+            self.event(place, kind, &values);
+        }
     }
 
     /// Asks the triggers what a blow does, lets it do that, and tells them if somebody has fallen.

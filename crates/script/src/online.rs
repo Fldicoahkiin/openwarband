@@ -644,6 +644,9 @@ impl Machine {
             Some((number, entry.frame.at))
         };
         let entries: Vec<_> = range.filter_map(real).collect();
+        if entries.is_empty() {
+            return first;
+        }
         // The props of a team draw its players to them.
         let draws = mission.draws_of(team);
         if !draws.is_empty() {
@@ -836,6 +839,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.send_mail(v, To::Player(m.get(v, 0)), 1, Holds::Text)
     }),
     ("multiplayer_find_spawn_point", |m, v| {
+        look_at_all(m);
         let entry = m.spawn_point(m.get(v, 1), m.get(v, 2) != 0);
         m.put(v, 0, entry);
         true

@@ -3,9 +3,9 @@
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_assets as assets;
 use openwarband_mission::{
-    Able, Act, Actions, AgentId, Arrival, Attack, Blow, Capsule, Clips, Defence, Effect, Figure,
-    Frame, Gear, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side,
-    Skeleton, Status, Way, behavior,
+    Able, Act, Actions, AgentId, Arrival, Attack, Blow, Capsule, Carry, Clips, Control, Defence,
+    Effect, Figure, Frame, Gear, Ground, Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission,
+    Origin, Rulebook, STEP, Side, Skeleton, Sort, Status, Touch, Way, behavior,
 };
 use std::sync::Arc;
 
@@ -14,7 +14,7 @@ use std::sync::Arc;
 const KEEPS: u32 = 0x0420_000a;
 const RELEASES: u32 = 0x8220_000a;
 const ONCE: u32 = 0x0200_000f;
-const LIST: [(&str, u32, f32); 24] = [
+const LIST: [(&str, u32, f32); 34] = [
     ("stand_single", 0, 1.0),
     ("ready_slashright_onehanded", KEEPS, 0.35),
     ("release_slashright_onehanded", RELEASES, 0.6),
@@ -39,18 +39,28 @@ const LIST: [(&str, u32, f32); 24] = [
     ("fall_abdomen_hold_front", 0x0400_005f, 2.0),
     ("fall_right_front", 0x0400_005f, 1.0),
     ("fall_body_back", 0x0400_005f, 2.0),
+    ("equip_sword", 0x0b00_0046, 0.8),
+    ("unequip_sword", 0x0b00_0046, 0.3),
+    ("equip_shield", 0x0b00_0046, 0.8),
+    ("unequip_shield", 0x0b00_0046, 0.4),
+    ("jump", 0x8300_0002, 1.0),
+    ("jump_loop", 0x0300_0002, 0.5),
+    ("jump_end", 0x0300_0021, 0.3),
+    ("jump_end_hard", 0x0300_0021, 0.6),
+    ("prepare_kick_0", 0x8300_0021, 0.05),
+    ("kick_right_leg", 0x0300_0021, 0.7),
 ];
 
 /// A sword for one hand, one for both, a shield, and a shirt of mail.
 const ITEMS: &str = "itemsfile version 3
 4
- itm_sword Sword Swords 1 sword 0 2 14 100 0 1.5 100 0 0 0 0 0 100 0 100 0 280 28 
+ itm_sword Sword Swords 1 sword 0 2 268435470 100 0 1.5 100 0 0 0 0 0 100 0 100 0 280 28 
  0
 0
  itm_long Sword Swords 1 sword 0 2097155 64 100 0 2.5 100 0 0 0 0 0 100 0 120 0 280 40 
  0
 0
- itm_shield Shield Shields 1 shield 0 7 0 100 0 2.0 100 0 0 0 0 50 100 0 50 0 0 0 
+ itm_shield Shield Shields 1 shield 0 7 4831838208 100 0 2.0 100 0 0 0 0 50 100 0 50 0 0 0 
  0
 0
  itm_mail Mail Mails 1 mail 0 13 0 100 0 9.0 100 0 20 5 0 0 0 0 0 0 0 0 
@@ -62,13 +72,20 @@ const LONG: u32 = 1;
 const SHIELD: u32 = 2;
 const MAIL: u32 = 3;
 
+/// The bone that kicks. It is always out in front.
+const FOOT: usize = 3;
+
 /// One metre above the ground, everybody has a ball for a chest. He holds his weapon straight ahead of it.
 fn figure() -> Figure {
     let bone = |n: usize| assets::Bone {
         name: format!("bone {n}"),
         parent: if n == 0 { None } else { Some(0) },
         axes: Mat3::IDENTITY.to_cols_array(),
-        position: if n == 0 { [0.0, 0.0, 1.0] } else { [0.0; 3] },
+        position: match n {
+            0 => [0.0, 0.0, 1.0],
+            FOOT => [0.0, 0.7, 0.0],
+            _ => [0.0; 3],
+        },
     };
     let skeleton = assets::Skeleton::new("skel_human".into(), (0..20).map(bone).collect()).unwrap();
     Figure {
@@ -77,6 +94,7 @@ fn figure() -> Figure {
         capsules: vec![Capsule { bone: 8, ends: [Vec3::ZERO; 2], radius: 0.25 }],
         item: 19,
         hands: [13, 18],
+        foot: Some(FOOT),
     }
 }
 
@@ -513,4 +531,206 @@ fn a_script_lets_somebody_strike_and_hold_his_weapon_ready() {
     assert!(blocked[0].0.blocked, "{:?}", blocked[0].0);
     go(&mut mission, 1.0);
     assert!(!strike(&mut mission, 0)[0].0.blocked);
+}
+
+#[test]
+fn a_weapon_is_put_away_before_the_next_one_is_drawn_and_strikes_only_then() {
+    let mut mission = duel(9.0, &[SWORD, SHIELD, SWORD, LONG], &[]);
+    let wants = |mission: &mut Mission, what: Carry| {
+        mission.agents.controls[0].carries = Some(what);
+        go(mission, STEP);
+        mission.agents.gear[0].held
+    };
+    assert_eq!(wants(&mut mission, Carry::Next), [Some(2), Some(1)]);
+    assert_eq!(
+        (does(&mission, 0), mission.seen_in_hands(0)),
+        ("unequip_sword", [Some(0), Some(1)])
+    );
+    assert_eq!(
+        mission.take_handled(),
+        [(0, Handled::PutAway(SWORD)), (0, Handled::Wielded(SWORD))]
+    );
+    mission.agents.controls[0].attack = Some(Way::Right);
+    go(&mut mission, 0.4);
+    assert_eq!((does(&mission, 0), mission.seen_in_hands(0)), ("equip_sword", [Some(2), Some(1)]));
+    assert_eq!(mission.agents.doing[0].attack, Attack::None);
+    go(&mut mission, 0.8);
+    assert_eq!(does(&mission, 0), "ready_slashright_onehanded");
+    mission.agents.controls[0].attack = None;
+    go(&mut mission, 2.0);
+    // What is long needs both hands, and there is none left for the shield.
+    assert_eq!(wants(&mut mission, Carry::Next), [Some(3), None]);
+    go(&mut mission, 2.0);
+    assert_eq!(wants(&mut mission, Carry::Shield), [Some(3), None]);
+    assert_eq!(wants(&mut mission, Carry::Take(0)), [Some(0), Some(1)]);
+    go(&mut mission, 2.0);
+    assert_eq!(wants(&mut mission, Carry::Shield), [Some(0), None]);
+    assert_eq!(does(&mission, 0), "unequip_shield");
+    go(&mut mission, 2.0);
+    assert_eq!(wants(&mut mission, Carry::Shield), [Some(0), Some(1)]);
+    go(&mut mission, 2.0);
+    assert_eq!(wants(&mut mission, Carry::Sheathe), [None, None]);
+}
+
+#[test]
+fn what_somebody_drops_is_picked_up_as_it_was() {
+    let mut mission = duel(9.0, &[SWORD, SHIELD], &[]);
+    let wants = |mission: &mut Mission, what: Carry| {
+        mission.agents.controls[0].carries = Some(what);
+        go(mission, 1.5);
+    };
+    mission.agents.gear[0].items[1].as_mut().unwrap().hit_points = 7;
+    wants(&mut mission, Carry::Drop);
+    assert_eq!((mission.agents.gear[0].held, mission.held(0)), ([None, Some(1)], None));
+    wants(&mut mission, Carry::Drop);
+    assert!(mission.agents.gear[0].items.iter().all(Option::is_none));
+    assert_eq!(mission.things.of(Sort::SpawnedItem, SHIELD.into()).len(), 1);
+    let lies = mission.item_ahead(&Level, 0).map(|thing| mission.things.get(thing).unwrap().kind);
+    assert_eq!(lies, Some(SWORD.into()));
+    wants(&mut mission, Carry::PickUp);
+    wants(&mut mission, Carry::PickUp);
+    wants(&mut mission, Carry::PickUp);
+    let gear = mission.agents.gear[0];
+    assert_eq!(gear.held, [Some(0), Some(1)]);
+    assert_eq!(gear.items[1].map(|item| (item.kind, item.hit_points)), Some((SHIELD, 7)));
+    assert!(mission.item_ahead(&Level, 0).is_none());
+    let handled = mission.take_handled();
+    let picked = handled.iter().filter(|(_, what)| matches!(what, Handled::PickedUp(..)));
+    assert_eq!((picked.count(), handled.len()), (2, 6));
+}
+
+#[test]
+fn somebody_jumps_as_high_as_he_can_and_lands() {
+    let mut mission = duel(9.0, &[SWORD], &[]);
+    mission.agents.controls[0].go = Vec2::Y;
+    go(&mut mission, 1.0);
+    let fast = mission.agents.bodies[0].speed.y;
+    mission.agents.controls[0].jumps = true;
+    let (mut highest, mut lands) = (0.0f32, None);
+    for step in 0..120 {
+        go(&mut mission, STEP);
+        let body = mission.agents.bodies[0];
+        highest = highest.max(body.at.z);
+        // He keeps his way, and does not jump again while he lands.
+        mission.agents.controls[0].jumps = step < 60;
+        if lands.is_none() && body.lifts.is_none() {
+            lands = Some(step as f32 * STEP);
+        }
+        if lands.is_none() {
+            assert_eq!(body.speed.y, fast);
+        }
+    }
+    // As a stone does that is thrown up with 4 m/s.
+    assert!((highest - 0.815).abs() < 0.04, "{highest}");
+    assert!((lands.unwrap() - 0.815).abs() < 0.04, "{lands:?}");
+    assert_eq!(mission.agents.bodies[0].at.z, 0.0);
+}
+
+#[test]
+fn a_kick_meets_somebody_once_and_makes_him_stumble() {
+    let mut mission = duel(0.8, &[SWORD], &[SWORD]);
+    mission.agents.controls[1].attack = Some(Way::Right);
+    go(&mut mission, 0.5);
+    mission.agents.controls[0].kicks = true;
+    let blows = go(&mut mission, 0.4);
+    mission.agents.controls[0].kicks = false;
+    let [(blow, _)] = blows[..] else { panic!("{blows:?}") };
+    assert_eq!((blow.by, blow.to, blow.raw, blow.hurts), (0, 1, 5.0, Hurts::Blunt));
+    assert_eq!(does(&mission, 1), "strike2_chest_front");
+    assert!(go(&mut mission, 1.0).is_empty());
+    let mut far = duel(1.6, &[SWORD], &[SWORD]);
+    far.agents.controls[0].kicks = true;
+    assert!(go(&mut far, 0.6).is_empty());
+}
+
+#[test]
+fn a_strike_meets_those_whom_somebody_sees_late_where_he_sees_them() {
+    let blows = |late: f32| {
+        let mut mission = duel(1.1, &[SWORD], &[SWORD]);
+        mission.keep_past(0.4);
+        mission.sees_late(0, late);
+        mission.agents.controls[0].attack = Some(Way::Right);
+        go(&mut mission, 0.5);
+        // The other one goes back, and is out of reach by now.
+        mission.agents.bodies[1].at.y += 2.0;
+        mission.agents.controls[0].attack = None;
+        go(&mut mission, 0.25).len()
+    };
+    assert_eq!([0.0, 0.3, 60.0].map(blows), [0, 1, 1]);
+}
+
+#[test]
+fn whoever_goes_through_his_steps_once_more_gets_to_the_same_place() {
+    let mut mission = duel(3.0, &[SWORD, SWORD], &[SWORD]);
+    let mut again = mission.clone();
+    let wants = |step: usize| Control {
+        go: Vec2::new(0.3, 1.0),
+        look: Vec2::new(step as f32 * 0.02, 0.0),
+        jumps: step == 40,
+        attack: (step > 60).then_some(Way::Right),
+        carries: (step == 5).then_some(Carry::Next),
+        ..Control::default()
+    };
+    for step in 0..100 {
+        mission.agents.controls[0] = wants(step);
+        mission.step(&Level);
+        again.agents.controls[0] = wants(step);
+        again.replay(0, &Level);
+    }
+    assert_eq!(mission.agents.bodies[0], again.agents.bodies[0]);
+    assert_eq!(mission.agents.gear[0], again.agents.gear[0]);
+    assert_eq!(mission.agents.doing[0].attack, again.agents.doing[0].attack);
+    assert_eq!((again.time, again.take_handled().len()), (0.0, 0));
+}
+
+/// Level ground with a wall across the way of somebody who looks along Y.
+struct Wall(f32);
+
+impl Ground for Wall {
+    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
+        Level.walk(foot, radius, way)
+    }
+
+    fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
+        let crosses = (from.y < self.0) != (to.y < self.0);
+        let wall = Touch { at: to.with_y(self.0), normal: Vec3::NEG_Y, thing: None };
+        crosses.then_some(wall).or_else(|| Level.touches(from, to))
+    }
+
+    fn terrain(&self, at: Vec2) -> Option<f32> {
+        Level.terrain(at)
+    }
+}
+
+#[test]
+fn nobody_reaches_through_a_wall_for_what_lies_behind_it() {
+    let mut mission = duel(9.0, &[SWORD], &[]);
+    mission.agents.controls[0].carries = Some(Carry::Drop);
+    go(&mut mission, 1.0);
+    assert!(mission.item_ahead(&Wall(0.3), 0).is_none());
+    assert!(mission.item_ahead(&Wall(2.0), 0).is_some());
+}
+
+#[test]
+fn whoever_drops_and_picks_up_without_an_end_leaves_room_for_the_others() {
+    let mut mission = duel(9.0, &[SWORD], &[]);
+    let before = mission.things.len();
+    for _ in 0..100 {
+        for what in [Carry::Drop, Carry::PickUp] {
+            mission.agents.controls[0].carries = Some(what);
+            go(&mut mission, 1.0);
+        }
+    }
+    assert!(mission.things.len() <= before + 2, "{}", mission.things.len());
+    // A new weapon each time, and all of them stay on the ground.
+    for _ in 0..30 {
+        mission.agents.gear[0].items[0] = Some(Item::new(&mission.rules.items, SWORD, 0));
+        mission.hold(0, Some(0));
+        mission.agents.controls[0].carries = Some(Carry::Drop);
+        go(&mut mission, 0.1);
+    }
+    let lie = |mission: &Mission| mission.things.of(Sort::SpawnedItem, SWORD.into()).len();
+    assert_eq!(lie(&mission), 8);
+    go(&mut mission, 181.0);
+    assert_eq!(lie(&mission), 0);
 }

@@ -1,9 +1,11 @@
 //! A scene in which something goes on: a battle, a visit to a town, a talk.
 
 use crate::{
-    Actions, Blow, Blows, Fighting, Figure, Horses, Item, ItemKind, Laws, Missile, Moves, Paths,
-    PropKind, Shooting, Sort, ThingId, Things, Thinking, Walking,
+    Actions, Attack, Blow, Blows, Draws, Fighting, Figure, Handled, Horses, ItemKind, ItemType,
+    Laws, Leaps, Missile, Moves, Paths, PropKind, Shooting, Sort, ThingId, Things, Thinking,
+    Walking,
     agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
+    past::Past,
     rules::Asks,
 };
 use glam::{Vec2, Vec3};
@@ -97,6 +99,9 @@ pub enum Draw {
     One(ThingId),
 }
 
+/// Blows that may wait for their effect at once, when scripts add some.
+pub const MOST_BLOWS: usize = 1 << 13;
+
 /// What a mission needs to know about its module. All of them share it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Rulebook {
@@ -105,6 +110,8 @@ pub struct Rulebook {
     pub props: Vec<PropKind>,
     pub moves: Moves,
     pub blows: Blows,
+    pub draws: Draws,
+    pub leaps: Leaps,
     pub laws: Laws,
     /// The body of people. Without it, no weapon touches anybody.
     pub figure: Option<Figure>,
@@ -126,6 +133,8 @@ impl Rulebook {
         Self {
             moves: Moves::new(&actions),
             blows: Blows::new(&actions),
+            draws: Draws::new(&actions),
+            leaps: Leaps::new(&actions),
             actions,
             items,
             props: vec![],
@@ -191,6 +200,11 @@ pub struct Mission {
     /// Those that were shot, and those that fell into the water, since somebody asked.
     pub(crate) shots: Vec<Missile>,
     pub(crate) dives: Vec<Missile>,
+    /// What people have done with their things since somebody asked.
+    pub(crate) handled: Vec<(AgentId, Handled)>,
+    /// Somebody goes through what he has done already: nothing comes of it for the others.
+    pub(crate) replays: bool,
+    pub(crate) past: Past,
 }
 
 impl Mission {
@@ -237,6 +251,9 @@ impl Mission {
             shot_count: 0,
             shots: vec![],
             dives: vec![],
+            handled: vec![],
+            replays: false,
+            past: Past::default(),
         }
     }
 
@@ -397,33 +414,30 @@ impl Mission {
     /// Lets somebody hold what is in one of his places, or nothing. What needs both hands leaves the left
     /// one empty, and a shield goes into it.
     pub fn hold(&mut self, id: AgentId, place: Option<usize>) {
-        use crate::{Attack, ItemType, itp};
         // Whatever he was doing with the other one ends.
         if self.agents.gear[id].held[0].map(usize::from) != place {
             let doing = &mut self.agents.doing[id];
             if doing.attack != Attack::None {
                 doing.channels[1].stop();
             }
-            (doing.attack, doing.strikes, doing.is_empty) = (Attack::None, None, false);
+            (doing.attack, doing.strikes) = (Attack::None, None);
         }
         let items = &self.rules.items;
         let gear = &mut self.agents.gear[id];
-        let kind = |item: Option<Item>| item.and_then(|item| items.get(item.kind as usize));
+        let own = *gear;
+        let kind = |place: usize| own.kind_at(items, place);
         let Some(place) = place.filter(|place| *place < WEAPON_SLOTS) else {
             gear.held = [None; 2];
             return;
         };
-        let Some(wanted) = kind(gear.items[place]) else { return };
+        let Some(wanted) = kind(place) else { return };
         if wanted.what == ItemType::Shield {
             gear.held[1] = Some(place as u8);
             return;
         }
         gear.held[0] = Some(place as u8);
-        let both = wanted.has(itp::TWO_HANDED)
-            || matches!(wanted.what, ItemType::Bow | ItemType::Crossbow | ItemType::Musket);
-        let is_shield =
-            |n: &usize| kind(gear.items[*n]).is_some_and(|k| k.what == ItemType::Shield);
-        let shield = (0..WEAPON_SLOTS).find(is_shield).filter(|_| !both);
+        let is_shield = |n: &usize| kind(*n).is_some_and(|kind| kind.what == ItemType::Shield);
+        let shield = (0..WEAPON_SLOTS).find(is_shield).filter(|_| !wanted.takes_both());
         gear.held[1] = shield.map(|n| n as u8);
     }
 
@@ -462,9 +476,13 @@ impl Mission {
         ids.iter().filter_map(|id| Some(self.things.get(*id)?.frame().at)).collect()
     }
 
-    /// Adds a blow to those of this step.
-    pub fn add_blow(&mut self, blow: Blow) {
-        self.blows.push(blow);
+    /// Adds a blow to those of this step. False if there are too many already.
+    pub fn add_blow(&mut self, blow: Blow) -> bool {
+        let has_room = self.blows.len() < MOST_BLOWS;
+        if has_room {
+            self.blows.push(blow);
+        }
+        has_room
     }
 
     /// The blows of the last step. Whoever takes them asks the scripts, and then lets each one

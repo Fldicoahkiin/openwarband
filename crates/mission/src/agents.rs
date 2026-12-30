@@ -4,7 +4,9 @@
 //! What belongs together is kept together for all of them, one behind the other, so that a step that only
 //! needs places does not touch anything else.
 
-use crate::{Channel, Control, Item, ItemKind, Paces, Thought, Using, Way, rules::Told};
+use crate::{
+    Carry, Channel, Control, Item, ItemKind, Paces, PutsAway, Thought, Using, Way, rules::Told,
+};
 use glam::{Mat3, Vec2, Vec3};
 use std::collections::BTreeMap;
 
@@ -73,6 +75,8 @@ pub struct Body {
     /// Whether he keeps to the place where he has been put: `agent_set_no_dynamics`.
     pub fixed: bool,
     pub scale: f32,
+    /// Metres a second upwards while he is in the air.
+    pub lifts: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -185,12 +189,15 @@ pub struct Doing {
     pub twist: f32,
     /// When this horse last ran into somebody.
     pub charged_at: f64,
-    /// His crossbow or his gun has to be loaded before the next shot.
-    pub is_empty: bool,
     /// Where the weapon was in the step before, or both hands, seen from himself.
     pub blades: [Option<[Vec3; 2]>; 2],
     /// Seconds that he has been parrying.
     pub parries_for: f32,
+    /// What he is putting away, and what he wants to do with his things as soon as he can, until when.
+    pub puts_away: Option<PutsAway>,
+    pub wants: Option<(Carry, f64)>,
+    /// Whether his kick has met somebody.
+    pub has_kicked: bool,
 }
 
 /// What a script makes somebody do with his hands, whatever he wants himself.

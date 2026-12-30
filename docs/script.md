@@ -510,14 +510,14 @@ What a module says with `display_message`, and mistakes in its scripts, go into 
 game_get_troop_wage, operation 12 (str_store_string): there is no register s300 for texts
 ```
 
-When a script begins a mission with `set_jump_mission`, `jump_to_scene` and `change_screen_mission`, the game loads the scene, brings both sides in by the mission template and runs its triggers. After `finish_mission` the menu comes back. Walk with W A S D and look with the mouse. The left button strikes from the side to which the mouse moves when it goes down, and the right button blocks the strike that comes. Hold the left button to draw a bow or a crossbow, and let go to shoot. On horseback, A and D turn the horse. Hold F to use the door, the ladder or the winch in front of you, and press it to talk to the person there. Tab leaves. When a script asks something with `question_box`, Enter is yes and Esc is no. [`examples/plugins/battle`](../examples/plugins/battle/main.lua) begins a custom battle with the scripts of Native:
+When a script begins a mission with `set_jump_mission`, `jump_to_scene` and `change_screen_mission`, the game loads the scene, brings both sides in by the mission template and runs its triggers. After `finish_mission` the menu comes back. Walk with W A S D and look with the mouse. The left button strikes from the side to which the mouse moves when it goes down, and the right button blocks the strike that comes. Hold the left button to draw a bow or a crossbow, and let go to shoot. On horseback, A and D turn the horse. Hold F to use the door, the ladder or the winch in front of you, and press it to talk to the person there or to pick up a weapon from the ground. Space jumps, and E kicks. The wheel takes the next weapon when it goes up, and takes or puts away the shield when it goes down. X uses a weapon the other way, and G drops what you hold. Tab leaves. When a script asks something with `question_box`, Enter is yes and Esc is no. [`examples/plugins/battle`](../examples/plugins/battle/main.lua) begins a custom battle with the scripts of Native:
 
 ```sh
 openwarband-window examples/plugins/battle --game <folder of the game> --campaign --scene scn_quick_battle_scene_1
 ```
 
 - [ ] Mounting, dismounting, and horses that jump or rear
-- [ ] Changing weapons as the player, jumping, kicking and crouching
+- [ ] Crouching
 - [ ] Quivers, scabbards and weapons on the back
 - [ ] Another terrain for each battle in the field
 - [ ] `scene_prop_fade_out` and `scene_prop_fade_in` fade: for now things are gone or there when the time is over

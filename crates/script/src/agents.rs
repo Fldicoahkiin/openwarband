@@ -233,7 +233,11 @@ fn equip(mission: &mut Mission, id: AgentId, values: &Values) -> Option<usize> {
     gear.items[place] = Some(item);
     if place < WEAPON_SLOTS {
         gear.other_way[place] = false;
-        mission.hold(id, Some(place));
+        // What was in his hand is gone, and the new one is taken like any other.
+        for hand in &mut gear.held {
+            hand.take_if(|held| usize::from(*held) == place);
+        }
+        mission.wield(id, Some(place));
     }
     Some(place)
 }
@@ -246,17 +250,14 @@ fn unequip(mission: &mut Mission, id: AgentId, values: &Values) {
             && wanted.is_none_or(|wanted| wanted == *place as i64 + 1)
     };
     let Some(place) = (0..ITEM_SLOTS).find(is_it) else { return };
-    gear.items[place] = None;
-    for hand in &mut gear.held {
-        hand.take_if(|held| usize::from(*held) == place);
-    }
+    gear.give_up(place);
 }
 
 /// Takes one of his things into his hands. The kind may be that of the other way to use it.
 fn wield(mission: &mut Mission, id: AgentId, values: &Values) {
     let wanted = values.get(1);
     if wanted < 0 {
-        mission.hold(id, None);
+        mission.wield(id, None);
         return;
     }
     let (kinds, gear) = (&mission.rules.items, &mission.agents.gear[id]);
@@ -271,7 +272,7 @@ fn wield(mission: &mut Mission, id: AgentId, values: &Values) {
     };
     if let Some((place, other)) = (0..WEAPON_SLOTS).find_map(way) {
         mission.agents.gear[id].other_way[place] = other;
-        mission.hold(id, Some(place));
+        mission.wield(id, Some(place));
     }
 }
 

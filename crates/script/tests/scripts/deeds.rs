@@ -6,7 +6,7 @@ use crate::{
     campaign::open,
     support::{Module, Ready},
 };
-use openwarband_mission::{Level, Way};
+use openwarband_mission::{Carry, Level, Way};
 use openwarband_script::Machine;
 
 fn ready(script: &str) -> Ready {
@@ -154,4 +154,37 @@ fn a_script_dresses_those_who_come_by_a_record_until_the_mission_is_chosen_again
     assert!(items("bare").is_empty());
     items("dress");
     assert!(items("again").is_empty());
+}
+
+#[test]
+fn the_triggers_hear_what_people_do_with_their_things() {
+    let module = Module::default()
+        .script("go", "agent_set_wielded_item 1 itm_7\nagent_set_wielded_item 1 -1")
+        .script("takes", "val_add $takes 1\nstore_trigger_param_2 $taken")
+        .script("puts", "val_add $puts 1")
+        .script("drops", "store_trigger_param_2 $dropped\nstore_trigger_param_3 $lies")
+        .script(
+            "picks",
+            "store_trigger_param_3 $thing\nscene_prop_get_num_instances $count 0\nassign $same 0\ntry_begin\neq $thing $lies\nassign $same 1\ntry_end",
+        );
+    let triggers = [(-57, "takes"), (-58, "puts"), (-54, "drops"), (-53, "picks")];
+    let (mut machine, global) = open("things", battle(module, &triggers));
+    let mut mission = field(rules());
+    mission.template = 0;
+    // Nobody does anything by himself.
+    mission.agents.minds.iter_mut().for_each(|mind| mind.steered = true);
+    machine.mission = Some(Box::new(mission));
+    let go = machine.program().named("go").unwrap();
+    machine.run(go, &[]);
+    assert!(machine.go_on(&Level));
+    assert_eq!(["$takes", "$puts", "$taken"].map(|name| global(&machine, name)), [1, 2, 7]);
+    let mut wants = |what: Carry| {
+        machine.mission.as_mut().unwrap().agents.controls[1].carries = Some(what);
+        (0..3).for_each(|_| assert!(machine.go_on(&Level)));
+        ["$dropped", "$same"].map(|name| global(&machine, name))
+    };
+    wants(Carry::Take(0));
+    assert_eq!(wants(Carry::Drop), [3, 0]);
+    // He picks up the very thing that he has dropped.
+    assert_eq!(wants(Carry::PickUp), [3, 1]);
 }
