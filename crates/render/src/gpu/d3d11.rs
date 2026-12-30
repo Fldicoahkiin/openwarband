@@ -1120,7 +1120,7 @@ impl Device for Direct3d11 {
         let depth = D3D11_DEPTH_STENCIL_DESC {
             DepthEnable: (desc.depth != Depth::Off).into(),
             DepthWriteMask: match desc.depth {
-                Depth::Write | Depth::Again => D3D11_DEPTH_WRITE_MASK_ALL,
+                Depth::Write => D3D11_DEPTH_WRITE_MASK_ALL,
                 _ => D3D11_DEPTH_WRITE_MASK_ZERO,
             },
             DepthFunc: match desc.depth {

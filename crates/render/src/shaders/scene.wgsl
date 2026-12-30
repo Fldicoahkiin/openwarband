@@ -114,6 +114,24 @@ struct Light {
 //&         lamps_opened_0 = textureLoad(lamps_image_0, at, 0);
 //&         lamps_opened_1 = textureLoad(lamps_image_1, at, 0);
 //&     }
+//&     // All lamps at once, and not one by one where they are added up: some compilers let every pixel pay for a look at
+//&     // the maps that stands in there, even if hardly any takes it.
+//&     if material.limits.z != 0.0 && (!covers_pixel || masks.made.w == 0.0) {
+//&         for (var n = 0u; n < lamps.count; n++) {
+//&             let way = v.world - lamps.list[n].place;
+//&             if dot(way, way) < lamps.list[n].reach * lamps.list[n].reach {
+//&                 var open = 0.0;
+//&                 if covers_pixel {
+//&                     open = lamp_open(n, v.world, faces);
+//&                 } else {
+//&                     open = lamp_glance(n, v.world, faces);
+//&                 }
+//&                 let own = vec4u(0u, 1u, 2u, 3u) == vec4u(n % 4u);
+//&                 lamps_opened_0 *= select(vec4f(1.0), vec4f(open), own & vec4<bool>(n < 4u));
+//&                 lamps_opened_1 *= select(vec4f(1.0), vec4f(open), own & vec4<bool>(n >= 4u));
+//&             }
+//&         }
+//&     }
 //& }
 //&
 //& // Share of the light of a lamp that counts right beside it. A flame is no point, and no surface gets more light
@@ -136,10 +154,7 @@ struct Light {
 //&     if n >= lamps.count || material.limits.z == 0.0 {
 //&         return arrives;
 //&     }
-//&     var open = select(lamps_opened_0, lamps_opened_1, n >= 4u)[n % 4u];
-//&     if !covers_pixel || masks.made.w == 0.0 {
-//&         open *= lamp_open(n, world, faces);
-//&     }
+//&     let open = select(lamps_opened_0, lamps_opened_1, n >= 4u)[n % 4u];
 //&     return arrives * mix(1.0, open, lamps.list[n].shadow);
 //& }
 

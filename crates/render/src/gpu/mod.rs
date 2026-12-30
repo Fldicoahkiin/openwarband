@@ -245,7 +245,8 @@ pub(crate) enum Depth {
     Off,
     /// Nearer pixels are drawn and stored.
     Write,
-    /// The same, and those as near as what is there: what has been drawn before for its depth alone.
+    /// What has been drawn before for its depth alone. Nothing is stored: a graphics card can only leave out what is
+    /// hidden before it works out its light if a pixel that is cut away changes no depth.
     Again,
     /// Nearer pixels are drawn.
     Test,

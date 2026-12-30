@@ -1694,7 +1694,7 @@ impl Device for Vulkan {
             .rasterization_samples(vk::SampleCountFlags::TYPE_1);
         let depth = vk::PipelineDepthStencilStateCreateInfo::default()
             .depth_test_enable(desc.depth != Depth::Off)
-            .depth_write_enable(matches!(desc.depth, Depth::Write | Depth::Again))
+            .depth_write_enable(desc.depth == Depth::Write)
             .depth_compare_op(match desc.depth {
                 Depth::Behind | Depth::Again => vk::CompareOp::GREATER_OR_EQUAL,
                 _ => vk::CompareOp::GREATER,

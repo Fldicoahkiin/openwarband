@@ -98,13 +98,25 @@ fn on_plane(face: Face, way: vec3f, flat: vec3f, place: vec2f) -> f32 {
 
 const LAMP_TAPS: u32 = 8u;
 
+// From a lamp to a point of a surface that faces `flat`, and off the surface by the width of a texel.
+fn lamp_way(n: u32, world: vec3f, flat: vec3f) -> vec3f {
+    let ray = world - lamps.list[n].place;
+    let texel = 2.0 * lamps.spread / lamps.edge;
+    return ray + flat * texel * max(abs(ray.x), max(abs(ray.y), abs(ray.z))) * 1.5;
+}
+
+// The same as `lamp_open` with a single look at the map, for smoke, hair and other things that are thin.
+fn lamp_glance(n: u32, world: vec3f, flat: vec3f) -> f32 {
+    let way = lamp_way(n, world, flat);
+    let face = lamp_face(n, way);
+    let here = on_face(face, way);
+    return lamp_passes(face, here.xy, here.z);
+}
+
 // Share of the light of a lamp that gets to a point of a surface, which faces `flat`. The edge of a shadow is as soft
 // as a texel of the map is wide.
 fn lamp_open(n: u32, world: vec3f, flat: vec3f) -> f32 {
-    let ray = world - lamps.list[n].place;
-    let texel = 2.0 * lamps.spread / lamps.edge;
-    // Off the surface by the width of a texel.
-    let way = ray + flat * texel * max(abs(ray.x), max(abs(ray.y), abs(ray.z))) * 1.5;
+    let way = lamp_way(n, world, flat);
     let face = lamp_face(n, way);
     let here = on_face(face, way);
     var sum = 0.0;

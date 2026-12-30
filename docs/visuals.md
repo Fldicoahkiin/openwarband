@@ -233,4 +233,4 @@ With a pack the engine draws the depth first, which takes 0.3 ms in the tavern a
 |---|---:|---:|
 | Drawing all maps, only when something that stands still has changed | 2.6 | 2.8 |
 | Each picture, with 40 people moving near the lamps | 0.7 | 0.7 |
-| The engine's own look at the maps, as a part of `scene` | 1.0 | 1.0 |
+| The engine's own look at the maps, as a part of `scene` | 1.3 | 1.2 |
