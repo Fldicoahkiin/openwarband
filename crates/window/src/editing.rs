@@ -4,8 +4,8 @@
 //! what is drawn, what stops people and what plugins are told come from the same file that is saved in
 //! the end.
 
-use crate::font;
-use anyhow::{Context, Result, ensure};
+use crate::{font, place::Visit};
+use anyhow::{Context, Result};
 use glam::{Vec2, Vec3};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -14,12 +14,9 @@ use wse3_assets::{Library, ObjectKind, SceneDocument};
 use wse3_edit::{
     Command, Draft, Line, Names, ObjectId, Site, Step,
     check::{Checker, Finding, Found, Mark, Module, Query, Report},
-    diff, is_original, save, write,
+    check_own, diff, save, write,
 };
-use wse3_stage::{
-    ground::Heights,
-    scene::{Place, View},
-};
+use wse3_stage::{ground::Heights, scene::View};
 use wse3_words::{Language, Words, say};
 
 /// Where changes are kept.
@@ -61,23 +58,13 @@ fn untouched(scene: &Path) -> PathBuf {
 
 impl Work {
     /// Makes the folder, and lets the library and the place take the scene from there.
-    pub fn begin(
-        library: &mut Library,
-        module: &str,
-        place: &mut Place,
-        keep: &Keep,
-    ) -> Result<Self> {
+    pub fn begin(library: &mut Library, visit: &mut Visit, keep: &Keep) -> Result<Self> {
+        let Visit { game, module, place } = visit;
         let about = library.scene(&place.scene)?.clone();
         let original = library.scene_path(&about.name)?.to_owned();
         let target = match keep {
             Keep::Module => {
-                ensure!(
-                    !is_original(module),
-                    say!(
-                        "{module} comes with the game, and nothing is written into it. Make a module of your own with `wse3-edit copy {module} MyModule` and take that one",
-                        "{module} 是游戏自带的模组，不会往里面写。先用 `wse3-edit copy {module} 我的模组` 复制一份，再用那一份"
-                    )
-                );
+                check_own(game, module)?;
                 original.clone()
             }
             Keep::Own(folder) => {

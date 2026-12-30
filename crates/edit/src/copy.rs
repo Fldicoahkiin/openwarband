@@ -13,9 +13,38 @@ const ORIGINALS: [&str; 4] = ["Native", "Napoleonic Wars", "Viking Conquest", "O
 /// Folders that the engine reads. The game also wants the others.
 const READ: [&str; 4] = ["Data", "Resource", "SceneObj", "Textures"];
 
-/// Whether a module comes with the game.
-pub fn is_original(module: &str) -> bool {
-    ORIGINALS.iter().any(|name| name.eq_ignore_ascii_case(module))
+/// Whether scenes may be written into a module: it is no module that comes with the game, and none by
+/// another name either.
+pub fn check_own(game: &Path, module: &str) -> Result<()> {
+    if !is_plain(module) {
+        return Err(bad_name(module));
+    }
+    let folder = game.join("Modules").join(module);
+    let real = fs::canonicalize(&folder).unwrap_or(folder);
+    let leads_to = real.file_name().unwrap_or_default().to_string_lossy();
+    let original = |name: &str| ORIGINALS.iter().any(|known| known.eq_ignore_ascii_case(name));
+    if original(module) || original(&leads_to) {
+        return Err(Problem::new(
+            "original",
+            say!(
+                "{module} comes with the game, and nothing is written into it",
+                "{module} 是游戏自带的模组，不会往里面写"
+            ),
+            say!(
+                "make a module of your own with `wse3-edit copy {module} MyModule` and take that one",
+                "先用 `wse3-edit copy {module} 我的模组` 复制一份，再用那一份"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn bad_name(name: &str) -> Problem {
+    Problem::new(
+        "bad_name",
+        say!("\"{name}\" cannot be the name of a module", "“{name}”不能当模组的名称"),
+        say!("take letters, digits, spaces and _", "用字母、数字、空格和 _"),
+    )
 }
 
 /// What a copy will take.
@@ -100,11 +129,7 @@ impl Copy {
         let modules = self.from.parent().unwrap_or(&self.from);
         let to = modules.join(name);
         if !is_plain(name) {
-            return Err(Problem::new(
-                "bad_name",
-                say!("{name} cannot be the name of a module", "{name} 不能当模组的名称"),
-                say!("take letters, digits, spaces and _", "用字母、数字、空格和 _"),
-            ));
+            return Err(bad_name(name));
         }
         if to.exists() {
             let folder = to.display();
@@ -115,6 +140,17 @@ impl Copy {
             ));
         }
         let part = modules.join(format!("{name}.part"));
+        if part.exists() {
+            let folder = part.display();
+            return Err(Problem::new(
+                "cut_short",
+                say!(
+                    "{folder} is left from a copy that was cut short",
+                    "{folder} 是上次没有复制完留下的"
+                ),
+                say!("delete it and try again", "删掉它，再试一次"),
+            ));
+        }
         // Only a folder that was made here is taken away again.
         fs::create_dir(&part).map_err(|error| failed(&part, &error))?;
         let made = self
@@ -217,12 +253,36 @@ mod tests {
             assert_eq!(copy.make(name, |_| ()).unwrap_err().code, "bad_name", "{name}");
         }
         assert_eq!(Copy::of(&game, "Gone", false).unwrap_err().code, "no_module");
+        // One that was cut short by the power is named, and not taken for a full disk.
+        let part = game.join("Modules/Other.part");
+        fs::create_dir(&part).unwrap();
+        assert_eq!(copy.make("Other", |_| ()).unwrap_err().code, "cut_short");
+        fs::remove_dir(&part).unwrap();
         // One file goes away while the copy is made.
         let gone = game.join("Modules/Mine/scenes.txt");
         let failed = copy.make("Other", |_| _ = fs::remove_file(&gone)).unwrap_err();
         assert_eq!(failed.code, "not_copied");
         let left: Vec<_> = fs::read_dir(game.join("Modules")).unwrap().flatten().collect();
         assert_eq!(left.len(), 1, "{left:?}");
+        fs::remove_dir_all(&game).unwrap();
+    }
+    #[test]
+    fn the_modules_of_the_game_are_not_written_into_by_any_name() {
+        let game = game("own");
+        fs::create_dir(game.join("Modules/Native")).unwrap();
+        assert!(check_own(&game, "Mine").is_ok());
+        for name in ["Native", "native", "VIKING CONQUEST"] {
+            assert_eq!(check_own(&game, name).unwrap_err().code, "original", "{name}");
+        }
+        // Windows takes these for the same folder.
+        for name in ["Native.", "Native ", "Mine/../Native", "."] {
+            assert_eq!(check_own(&game, name).unwrap_err().code, "bad_name", "{name}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("Native", game.join("Modules/Linked")).unwrap();
+            assert_eq!(check_own(&game, "Linked").unwrap_err().code, "original");
+        }
         fs::remove_dir_all(&game).unwrap();
     }
 }

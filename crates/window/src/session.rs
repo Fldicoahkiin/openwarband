@@ -58,8 +58,7 @@ impl Setup {
         let Some(visit) = &mut self.visit else { return Ok((None, None)) };
         let mut library = Library::open(&visit.game, &visit.module)?;
         let keep = self.keep.as_ref();
-        let work =
-            keep.map(|keep| Work::begin(&mut library, &visit.module, &mut visit.place, keep));
+        let work = keep.map(|keep| Work::begin(&mut library, visit, keep));
         Ok((Some(library), work.transpose()?))
     }
 }

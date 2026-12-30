@@ -18,7 +18,7 @@ mod text;
 pub use arrange::{Arrange, Count, Facing, How, Vary};
 pub use brush::{Area, Shape};
 pub use command::{Angles, Command, Ground, Height, ObjectId, Spot, Turn, What};
-pub use copy::{Copy, is_original};
+pub use copy::{Copy, check_own};
 pub use diff::{Diff, diff};
 pub use draft::{Draft, LeftOut, Ran, Site, Step};
 pub use names::{Known, Names};

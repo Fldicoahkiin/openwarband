@@ -210,7 +210,7 @@ Native: 704 files, 76 MB
 made C:\Warband\Modules\MyModule
 ```
 
-Without a new name, only the size is told. `--light` copies only what this engine reads, without languages and sounds; the game itself does not start such a module.
+WSE2 1.1.5.9 starts such a module and plays in its changed scenes. Without a new name, only the size is told. `--light` copies only what this engine reads, without languages and sounds; the game itself does not start such a module.
 
 `--edit MyModule` takes the scene from that module and writes it back there:
 
