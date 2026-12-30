@@ -3,8 +3,8 @@
 use glam::Vec3;
 use openwarband_assets::Library;
 use openwarband_mission::{
-    Actions, Arrival, Clips, FIGHTING, Fighting, Figure, Frame, Gear, Item, ItemKind, Kind, Level,
-    Mission, Origin, Rulebook, STEP, Side, Skeleton, Way, capsules,
+    Arrival, FIGHTING, Fighting, Frame, Gear, Item, Kind, Level, Mission, Origin, Rulebook, STEP,
+    Side, Way,
 };
 use openwarband_module::Settings;
 use openwarband_table::Parameters;
@@ -18,20 +18,7 @@ fn weapons_of_the_original_hit_where_they_should() {
     let game: PathBuf = std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME").into();
     let module = game.join("Modules/Native");
     let library = Library::open(&game, "Native").unwrap();
-    let table = |name: &str| {
-        openwarband_module::read(name, std::fs::read(module.join(name)).unwrap()).unwrap()
-    };
-    let actions = Actions::new(&table("actions.txt")).unwrap();
-    let (clips, _) = Clips::new(&actions, |name| library.clip(name).ok());
-    let mut rules = Rulebook::new(actions, ItemKind::all(&table("item_kinds1.txt")));
-    let bodies = std::fs::read_to_string(game.join("Data/skeleton_bodies.xml")).unwrap();
-    rules.figure = Some(Figure {
-        skeleton: Skeleton::new(library.skeleton("skel_human").unwrap()),
-        clips,
-        capsules: capsules(&bodies, "skel_human"),
-        item: 19,
-        hands: [13, 18],
-    });
+    let rules = Rulebook::open(&game, "Native", &library).unwrap();
     let rules = Arc::new(rules);
 
     let mut parameters = Parameters::of(&FIGHTING);
@@ -59,7 +46,8 @@ fn weapons_of_the_original_hit_where_they_should() {
                 gear,
                 scale: 1.0,
             };
-            mission.arrive(who).unwrap();
+            let id = mission.arrive(who).unwrap();
+            mission.agents.minds[id].steered = true;
         }
         if weapon.is_some() {
             mission.hold(0, Some(0));

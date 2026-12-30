@@ -5,13 +5,17 @@
 
 use crate::{
     Actions, AgentId, Attack, Capsule, Channel, Clips, Defence, Hurts, Item, ItemKind, ItemType,
-    Kind, Mission, Pose, Skeleton, Start, Status, itp, shape, step::Squares,
+    Kind, Mission, Pose, Skeleton, Start, Status, itp, shape,
+    step::{STEP, Squares},
 };
 use glam::{Affine3A, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
 /// Metres that the arm of one and the body of the other one add to the length of a weapon, at most.
 const ARMS: f32 = 2.5;
+
+/// However fast two meet, the damage does not go by more than so many times the speed of the strike.
+const FASTEST: f32 = 2.0;
 
 /// The ways to strike and to parry, by the numbers of `agent_get_action_dir`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +38,7 @@ macro_rules! from_ini {
     };
 }
 
-pub static FIGHTING: [Parameter; 12] = [
+pub static FIGHTING: [Parameter; 17] = [
     from_ini!(
         "fight.soak_cut",
         0.8,
@@ -112,6 +116,28 @@ pub static FIGHTING: [Parameter; 12] = [
             )
         },
     ),
+    from_ini!(
+        "fight.speed_power",
+        2.0,
+        "melee_damage_speed_power",
+        "The power by which the damage of a strike goes with the speed at which both meet.",
+        "近战伤害按两边相遇速度的几次方变。"
+    ),
+    Parameter::number("fight.strength", 0.2, [0.0, 100.0], Origin::Unknown, || {
+        say!("Points of damage that each point of strength adds.", "每点力量加多少点伤害。")
+    }),
+    Parameter::number("fight.unskilled", 0.85, [0.0, 100.0], Origin::Unknown, || {
+        say!(
+            "The share of the damage for somebody whose proficiency is 0.",
+            "熟练度是 0 时，伤害还剩几成。"
+        )
+    }),
+    Parameter::number("fight.proficiency", 0.0015, [0.0, 100.0], Origin::Unknown, || {
+        say!("What each point of proficiency adds to that share.", "熟练度每一点再加几成。")
+    }),
+    Parameter::number("fight.fist", 5.0, [0.0, 1000.0], Origin::Unknown, || {
+        say!("Points of damage of a fist.", "拳头的伤害是多少点。")
+    }),
 ];
 
 /// [`FIGHTING`] at present.
@@ -126,6 +152,11 @@ pub struct Fighting {
     pub until: f32,
     pub parries: f32,
     pub power_strike: f32,
+    pub speed_power: f32,
+    pub by_strength: f32,
+    pub unskilled: f32,
+    pub by_proficiency: f32,
+    pub fist: f32,
 }
 
 impl Fighting {
@@ -141,6 +172,11 @@ impl Fighting {
             until: number("fight.until"),
             parries: number("fight.parries"),
             power_strike: number("fight.power_strike"),
+            speed_power: number("fight.speed_power"),
+            by_strength: number("fight.strength"),
+            unskilled: number("fight.unskilled"),
+            by_proficiency: number("fight.proficiency"),
+            fist: number("fight.fist"),
         }
     }
 }
@@ -331,6 +367,18 @@ fn grip(kind: Option<&ItemKind>, way: Way, shield: bool) -> Option<Grip> {
     if shield { single.or(two).or(long) } else { two.or(long).or(single) }
 }
 
+/// The ways in which somebody can strike with what he holds.
+pub(crate) fn ways(mission: &Mission, id: AgentId) -> Vec<Way> {
+    let kind = mission.held(id).and_then(|item| item.of(&mission.rules.items));
+    let shield = mission.shield(id).is_some();
+    let blows = &mission.rules.blows;
+    let can = |way: &Way| {
+        let grip = grip(kind, *way, shield);
+        grip.is_some_and(|grip| blows.strikes[grip as usize][*way as usize].ready.is_some())
+    };
+    Way::ALL.into_iter().filter(can).collect()
+}
+
 /// Damage behind armor: a share of it is taken off, and what is left gets less by hundredths. The comments in
 /// `module.ini` say so. That the original draws a part of it by chance is known, and how is not.
 pub fn soaked(rules: &Fighting, raw: f32, hurts: Hurts, armor: f32) -> f32 {
@@ -339,19 +387,43 @@ pub fn soaked(rules: &Fighting, raw: f32, hurts: Hurts, armor: f32) -> f32 {
     left * (1.0 - armor * rules.reduces[which] / 100.0).clamp(0.0, 1.0)
 }
 
-/// What a strike does to somebody without armor: the usual rule for [`crate::Laws`]. Strength, proficiency and
-/// speed do not count yet.
-pub(crate) fn damage(mission: &Mission, by: AgentId, way: Way) -> (f32, Hurts) {
-    let agents = &mission.agents;
-    let held = mission.held(by);
-    let damage = match held.and_then(|item| item.of(&mission.rules.items)) {
-        Some(kind) if way == Way::Thrust => kind.thrust,
-        Some(kind) => kind.swing,
-        // Fists.
-        None => crate::Damage { points: 5, hurts: Hurts::Blunt },
+/// A strike at the moment that it touches somebody.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Swing {
+    pub by: AgentId,
+    pub to: AgentId,
+    pub way: Way,
+    /// How fast the weapon and the other one meet, as a share of how fast the strike is by itself. It is 1 if
+    /// both of them stand still.
+    pub pace: f32,
+}
+
+/// What a strike does to somebody without armor: the usual rule for [`crate::Laws`].
+///
+/// `module.ini` has the power of the speed, and the description of the skill what power strike adds. What
+/// strength and proficiency do is what modders tell each other, and has not been checked.
+pub(crate) fn damage(mission: &Mission, swing: &Swing) -> (f32, Hurts) {
+    let (rules, able) = (&mission.fighting, &mission.agents.able[swing.by]);
+    let kind = mission.held(swing.by).and_then(|item| item.of(&mission.rules.items));
+    let (points, hurts) = match kind {
+        Some(kind) if swing.way == Way::Thrust => (kind.thrust.points as f32, kind.thrust.hurts),
+        Some(kind) => (kind.swing.points as f32, kind.swing.hurts),
+        None => (rules.fist, Hurts::Blunt),
     };
-    let power = 1.0 + agents.able[by].power_strike.max(0) as f32 * mission.fighting.power_strike;
-    (damage.points as f32 * power * agents.factors[by].damage, damage.hurts)
+    let which = kind.and_then(|kind| match kind.what {
+        ItemType::OneHanded => Some(0),
+        ItemType::TwoHanded => Some(1),
+        ItemType::Polearm => Some(2),
+        _ => None,
+    });
+    let practised = which.map_or(1.0, |which| {
+        rules.unskilled + able.proficiencies[which].max(0) as f32 * rules.by_proficiency
+    });
+    let points = points + able.strength.max(0) as f32 * rules.by_strength;
+    let power = 1.0 + able.power_strike.max(0) as f32 * rules.power_strike;
+    let speed = swing.pace.max(0.0).powf(rules.speed_power);
+    let factor = mission.agents.factors[swing.by].damage;
+    (points * practised * power * speed * factor, hurts)
 }
 
 impl Mission {
@@ -450,6 +522,8 @@ impl Mission {
                         {
                             (doing.attack, doing.direction) = (Attack::Readying, way as i32);
                             (doing.strikes, doing.has_hit) = (Some((way, grip as u8)), false);
+                            doing.blades = [None; 2];
+                            doing.begun = doing.begun.wrapping_add(1);
                         }
                         _ if doing.channels[1].action().is_none() => {
                             (doing.attack, doing.direction) = (Attack::None, -1);
@@ -519,7 +593,14 @@ impl Mission {
                 .filter_map(|hand| bones.get(*hand))
                 .map(|hand| [Vec3::ZERO, Vec3::Y * length].map(|end| hand.transform_point3(end)))
                 .collect();
-            let (at, reach) = (self.agents.frame(by).at, length + ARMS);
+            let frame = self.agents.frame(by);
+            let (at, reach) = (frame.at, length + ARMS);
+            // How the weapon moves by itself, seen from the one who strikes.
+            let back = frame.axes.transpose();
+            let now = std::array::from_fn(|n| {
+                blades.get(n).map(|blade| blade.map(|end| back * (end - frame.at)))
+            });
+            let was = std::mem::replace(&mut self.agents.doing[by].blades, now);
             let good = |to: &AgentId| {
                 *to != by
                     && self.relation(by, *to) < 0
@@ -533,16 +614,25 @@ impl Mission {
             });
             let touched = near.into_iter().find_map(|to| {
                 let bones = self.bones(figure, to);
-                let found = blades.iter().find_map(|blade| {
-                    shape::touches(*blade, self.fighting.thick, &figure.capsules, &bones)
+                let found = blades.iter().enumerate().find_map(|(hand, blade)| {
+                    let thick = self.fighting.thick;
+                    Some((hand, shape::touches(*blade, thick, &figure.capsules, &bones)?))
                 })?;
                 Some((to, found))
             });
-            let Some((to, (capsule, place))) = touched else { continue };
+            let Some((to, (hand, (capsule, place)))) = touched else { continue };
             self.agents.doing[by].has_hit = true;
             let from = (at - self.agents.frame(to).at).with_z(0.0).normalize_or(Vec3::Y);
             let bone = figure.capsules[capsule].bone;
-            let (raw, hurts) = (rules.laws.damage.run)(self, by, way);
+            let along = (place - blades[hand][0]).length() / length.max(1e-3);
+            let ends =
+                now[hand].zip(was[hand]).map(|(now, was)| [now[0] - was[0], now[1] - was[1]]);
+            let own = ends.map(|[from, to]| frame.axes * from.lerp(to, along.min(1.0)) / STEP);
+            let meets = self.over_ground(by) - self.over_ground(to);
+            let pace = own.filter(|own| own.length() > 0.5).map_or(1.0, |own| {
+                (1.0 + meets.dot(own) / own.length_squared()).clamp(0.0, FASTEST)
+            });
+            let (raw, hurts) = (rules.laws.damage.run)(self, &Swing { by, to, way, pace });
             let damage = soaked(&self.fighting, raw, hurts, self.armor(to, bone));
             let blocked = self.holds_off(to, way, from, weapon);
             let damage = if blocked { 0.0 } else { damage };
@@ -550,6 +640,12 @@ impl Mission {
                 Blow { by, to, weapon, way, hurts, raw, damage, at: place, from, bone, blocked };
             self.blows.push(blow);
         }
+    }
+
+    /// Metres a second in the scene.
+    fn over_ground(&self, id: AgentId) -> Vec3 {
+        let carrier = self.agents.carrier(id);
+        self.agents.frame(carrier).axes * self.agents.bodies[carrier].speed
     }
 
     /// Whether somebody holds a blow off. A shield does it for all that come from the front, and a weapon for

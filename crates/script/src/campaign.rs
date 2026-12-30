@@ -376,6 +376,9 @@ pub struct Campaign {
     /// Between which hundredths new parties have their members.
     pub spawn_size: [i64; 2],
     pub next: Next,
+    /// The troop that the player plays, and what the last mission has come to.
+    pub player_troop: i64,
+    pub mission_result: i64,
     /// The scene whose visitors are being changed.
     pub visited: i64,
     /// Who will be in scenes: by the scene, and the record of the mission template that brings them in.
@@ -454,6 +457,7 @@ pub struct Data {
     /// Title and text of each quest, with places to fill in.
     pub quests: Vec<[String; 2]>,
     pub presentations: Vec<Opened>,
+    pub missions: Vec<crate::battle::Template>,
     /// What `module.ini` says, by its names.
     pub settings: BTreeMap<String, String>,
     /// The same for `game_variables.txt`.
@@ -632,6 +636,7 @@ impl Campaign {
             quests: (rows("quests.txt", "quests")?.iter())
                 .map(|row| ["title", "text"].map(|field| words(row, field)))
                 .collect(),
+            missions: crate::battle::templates(folder)?,
             presentations: match folder.join("presentations.txt").is_file() {
                 true => (rows("presentations.txt", "presentations")?.iter().zip(0..))
                     .map(|(row, presentation)| Opened {

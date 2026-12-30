@@ -1,0 +1,357 @@
+//! A mission from its beginning to its end: who comes in by the records of `mission_templates.txt`, and what
+//! the triggers are told of what happens.
+
+use crate::{
+    Position,
+    campaign::open,
+    machine::Machine,
+    triggers::{Happened, Place},
+};
+use glam::{Mat3, Vec2, Vec3};
+use openwarband_mission::{
+    AgentId, Arrival, Blow, Entry, Frame, Gear, Ground, Item, Kind, Mission, Origin, Rulebook,
+    STEP, Side,
+};
+use openwarband_module::{Problem, Row};
+use openwarband_words::{Words, say};
+use std::{collections::BTreeMap, path::Path, sync::Arc};
+
+/// `ti_` in `header_triggers.py`.
+const BEFORE_MISSION_START: i64 = -19;
+const AFTER_MISSION_START: i64 = -20;
+const ON_AGENT_SPAWN: i64 = -25;
+const ON_AGENT_KILLED_OR_WOUNDED: i64 = -26;
+const ON_AGENT_HIT: i64 = -28;
+const ON_SHIELD_HIT: i64 = -80;
+
+/// `mtef_` and `aif_` in `header_mission_templates.py`.
+const VISITOR_SOURCE: i64 = 0x10;
+const DEFENDERS: i64 = 0x40;
+const ATTACKERS: i64 = 0x80;
+const START_ALARMED: i64 = 0x10;
+
+/// Metres between people who come in at the same entry point, and how many of them stand side by side. How the
+/// original spreads them is not known.
+const APART: f32 = 1.0;
+const ROW: i64 = 10;
+
+/// A mission template.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Template {
+    pub id: String,
+    /// `mtf_`.
+    pub flags: i64,
+    pub records: Vec<Record>,
+}
+
+/// Who comes in at one entry point.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Record {
+    pub entry: i64,
+    /// `mtef_`.
+    pub flags: i64,
+    /// `af_`: which of their own things they do not bring.
+    pub leaves: i64,
+    /// `aif_`.
+    pub mind: i64,
+    pub most: i64,
+    /// What they get instead.
+    pub items: Vec<i64>,
+}
+
+impl Record {
+    /// The team that it says, or -1.
+    fn team(&self) -> i32 {
+        match (self.flags >> 12 & 7) as i32 - 1 {
+            -1 if self.flags & DEFENDERS != 0 => 0,
+            -1 if self.flags & ATTACKERS != 0 => 1,
+            team => team,
+        }
+    }
+}
+
+/// Reads the templates of a module. One that has no such file has none.
+pub(crate) fn templates(folder: &Path) -> Result<Vec<Template>, Problem> {
+    const FILE: &str = "mission_templates.txt";
+    if !folder.join(FILE).is_file() {
+        return Ok(vec![]);
+    }
+    let record = |row: &Row| Record {
+        entry: row.whole("entry").unwrap_or(0),
+        flags: row.whole("flags").unwrap_or(0),
+        leaves: row.whole("override").unwrap_or(0),
+        mind: row.whole("ai").unwrap_or(0),
+        most: row.whole("count").unwrap_or(0),
+        items: row.rows("items").iter().filter_map(|item| item.whole("item")).collect(),
+    };
+    let template = |row: &Row| Template {
+        id: row.text("id").map(|id| id.show().into_owned()).unwrap_or_default(),
+        flags: row.whole("flags").unwrap_or(0),
+        records: row.rows("entries").iter().map(record).collect(),
+    };
+    Ok(open(folder, FILE)?.rows("templates").iter().map(template).collect())
+}
+
+/// What a mission needs to know about its scene.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stage {
+    /// The entry points by their numbers.
+    pub entries: BTreeMap<i64, Frame>,
+    /// Its corners.
+    pub bounds: [Vec2; 2],
+}
+
+/// Somebody who is to come.
+#[derive(Clone, Debug)]
+pub(crate) struct Comes<'a> {
+    pub troop: i64,
+    pub at: Frame,
+    pub team: i32,
+    pub entry: i64,
+    pub dna: Option<i64>,
+    pub record: Option<&'a Record>,
+}
+
+fn on_four_legs(mission: &Mission, item: Item, at: Frame) -> Arrival {
+    let mut gear = Gear::default();
+    gear.items[8] = Some(item);
+    Arrival {
+        kind: Kind::Horse,
+        origin: Origin { troop: -1, party: -1, entry: -1, dna: 0 },
+        able: Default::default(),
+        at,
+        health: item.most_hit_points(&mission.rules.items) as f32,
+        side: Side { team: -1, group: -1, ..Side::default() },
+        gear,
+        scale: 1.0,
+    }
+}
+
+impl Machine {
+    /// Begins the mission that scripts have named with `set_jump_mission` and `jump_to_scene`: runs its
+    /// triggers and lets those come whom its template and `set_visitors` name.
+    pub fn begin_mission(&mut self, rules: Arc<Rulebook>, stage: &Stage) -> Result<(), Words> {
+        let next = self.state.campaign.next;
+        let data = self.data.clone();
+        let template = usize::try_from(next.mission).ok().and_then(|n| data.missions.get(n));
+        let Some(template) = template else {
+            let number = next.mission;
+            return Err(say!(
+                "there is no mission template {number}",
+                "没有编号是 {number} 的 mission template"
+            ));
+        };
+        let mut mission = Mission::new(rules, next.mission as u32, next.scene);
+        mission.seed = self.state.random_between(0, i64::MAX) as u64;
+        mission.bounds = stage.bounds;
+        for (number, frame) in &stage.entries {
+            mission.set_entry(*number, Entry { frame: *frame, generated: false });
+        }
+        let middle = (stage.bounds[0] + stage.bounds[1]) / 2.0;
+        for record in &template.records {
+            if mission.entry(record.entry).is_none() {
+                let frame = Frame::upright(middle.extend(0.0), 0.0);
+                mission.set_entry(record.entry, Entry { frame, generated: true });
+            }
+            if let Ok(team) = usize::try_from(record.team()) {
+                mission.defenders[team] |= record.flags & DEFENDERS != 0;
+            }
+        }
+        self.mission = Some(Box::new(mission));
+        let place = Place::Mission(next.mission as u32);
+        self.rearm(place);
+        self.event(place, BEFORE_MISSION_START, &[]);
+        for (number, record) in template.records.iter().enumerate() {
+            if record.flags & VISITOR_SOURCE == 0 {
+                continue;
+            }
+            let visitors = &self.state.campaign.visitors;
+            let Some(visitor) = visitors.get(&(next.scene, number as i64)).copied() else {
+                continue;
+            };
+            for n in 0..visitor.count.max(0) {
+                let Some(entry) = self.mission.as_ref().and_then(|m| m.entry(record.entry)) else {
+                    break;
+                };
+                let (column, back) = (n % ROW, n / ROW);
+                // The first one stands on the entry point, and the others beside and behind him.
+                let side = (column + 1) / 2 * if column % 2 == 0 { 1 } else { -1 };
+                let offset = Vec3::new(side as f32, -(back as f32), 0.0) * APART;
+                let at = Frame { at: entry.frame.at + entry.frame.axes * offset, ..entry.frame };
+                let who = Comes {
+                    troop: visitor.troop,
+                    at,
+                    team: record.team(),
+                    entry: number as i64,
+                    dna: visitor.dna,
+                    record: Some(record),
+                };
+                if !self.bring(&who) {
+                    let why = self.stopped().map(|stopped| stopped.why.clone());
+                    self.mission = None;
+                    return Err(why.unwrap_or_default());
+                }
+            }
+        }
+        self.event(place, AFTER_MISSION_START, &[]);
+        Ok(())
+    }
+
+    /// Lets the mission go on by [`STEP`], and its triggers hear of what happened. False once it is over.
+    pub fn go_on(&mut self, ground: &dyn Ground) -> bool {
+        let Some(mission) = &mut self.mission else { return false };
+        if mission.ends.is_some_and(|ends| mission.time >= ends) {
+            self.mission = None;
+            return false;
+        }
+        mission.step(ground);
+        let (blows, speed) = (mission.take_blows(), mission.time_speed);
+        let place = Place::Mission(mission.template);
+        for blow in &blows {
+            self.tell_blow(place, blow);
+        }
+        self.pass(place, f64::from(STEP * speed));
+        self.mission.is_some()
+    }
+
+    /// Asks the triggers what a blow does, lets it do that, and tells them if somebody has fallen.
+    fn tell_blow(&mut self, place: Place, blow: &Blow) {
+        let (to, by) = (blow.to as i64, blow.by as i64);
+        let (item, modifier) = match blow.weapon {
+            Some(item) => (i64::from(item.kind), i64::from(item.modifier)),
+            None => (-1, 0),
+        };
+        let raw = blow.raw.round() as i64;
+        let damage = if blow.blocked {
+            let shield = self.mission.as_ref().and_then(|mission| mission.shield(blow.to));
+            let Some(shield) = shield else { return self.strike(place, blow, 0.0) };
+            let values = vec![to, by, raw, item, -1, raw, modifier, -1];
+            let told = Happened { kind: ON_SHIELD_HIT, values, ..Happened::default() };
+            self.happen(Place::Item(shield.kind), &told).filter(|result| *result >= 0)
+        } else {
+            let way = -blow.from;
+            let axes = Mat3::from_cols(way.cross(Vec3::Z), way, Vec3::Z);
+            let bone = blow.bone as i64;
+            let damage = blow.damage.round() as i64;
+            let hurts = blow.hurts as i64;
+            let told = Happened {
+                kind: ON_AGENT_HIT,
+                values: vec![to, by, damage, bone, -1, raw, modifier, -1, hurts],
+                registers: vec![(0, item)],
+                positions: vec![(0, Position::from(Frame { at: blow.at, axes }))],
+            };
+            self.happen(place, &told).filter(|result| *result >= 0)
+        };
+        let usual = if blow.blocked { blow.raw } else { blow.damage };
+        self.strike(place, blow, damage.map_or(usual, |damage| damage as f32));
+    }
+
+    fn strike(&mut self, place: Place, blow: &Blow, damage: f32) {
+        let Some(mission) = &mut self.mission else { return };
+        let effect = mission.strike(blow, damage);
+        if effect.falls {
+            let wounded = i64::from(!effect.dies);
+            let values = [blow.to as i64, blow.by as i64, wounded];
+            self.event(place, ON_AGENT_KILLED_OR_WOUNDED, &values);
+        }
+    }
+
+    /// Lets somebody of a troop come with his things and his horse. False if there is no room for more.
+    pub(crate) fn bring(&mut self, who: &Comes) -> bool {
+        let number = who.troop;
+        let troops = &self.state.campaign.troops;
+        let troop = usize::try_from(number).ok().and_then(|number| troops.get(number)).cloned();
+        let Some(troop) = troop else {
+            self.wrong(say!("there is no troop {number}", "没有编号是 {number} 的兵种"));
+            return true;
+        };
+        let Some(rules) = self.mission.as_ref().map(|mission| mission.rules.clone()) else {
+            return true;
+        };
+        let thing = |thing: &Option<crate::Thing>| {
+            thing.and_then(|t| Some((u32::try_from(t.item).ok()?, t.modifier as i32)))
+        };
+        let things: Vec<_> = troop.things.iter().map(thing).collect();
+        let state = &mut self.state;
+        let mut gear = match troop.is_hero() {
+            true => Gear::worn(&rules.items, &things),
+            false => {
+                let random = &mut |low, high| state.random_between(low, high);
+                Gear::picked(&rules.items, &things, troop.flags, random)
+            }
+        };
+        if let Some(record) = who.record {
+            gear.leave(record.leaves);
+            for kind in record.items.iter().filter_map(|item| u32::try_from(*item).ok()) {
+                gear.put_on(&rules.items, Item::new(&rules.items, kind, 0));
+            }
+        }
+        let dna = who.dna.unwrap_or_else(|| self.state.random_between(0, 1 << 31)) as u32;
+        let class = gear.class(&rules.items);
+        let health = troop.most_health(&self.rules) as f32;
+        let horse = gear.items[8].take();
+        let division = troop.class as i32;
+        let team = who.team;
+        let arrival = Arrival {
+            kind: Kind::Human,
+            origin: Origin { troop: number, party: -1, entry: who.entry, dna },
+            able: troop.able(),
+            at: who.at,
+            health: health * 100i64.saturating_sub(troop.hurt).clamp(1, 100) as f32 / 100.0,
+            side: Side { team, group: team, class, division, own_division: division },
+            gear,
+            scale: 1.0,
+        };
+        let alarmed = who.record.is_some_and(|record| record.mind & START_ALARMED != 0);
+        let is_player = number == self.state.campaign.player_troop;
+        self.let_come(arrival, horse, |mission, id| {
+            mission.agents.minds[id].alarmed = alarmed;
+            if is_player && mission.player.is_none() {
+                mission.player = Some(id);
+                if let Some(team) = mission.team_mut(team.into()) {
+                    team.leader = Some(id);
+                }
+            }
+        })
+    }
+
+    /// Lets a horse without a rider come.
+    pub(crate) fn bring_horse(&mut self, item: Item, at: Frame) -> bool {
+        match &self.mission {
+            Some(mission) => self.let_come(on_four_legs(mission, item, at), None, |_, _| ()),
+            None => true,
+        }
+    }
+
+    /// Lets somebody come, says more about him, and then tells the triggers. The number of the agent goes into
+    /// the first register.
+    fn let_come(
+        &mut self,
+        who: Arrival,
+        horse: Option<Item>,
+        says: impl FnOnce(&mut Mission, AgentId),
+    ) -> bool {
+        let Some(mission) = &mut self.mission else { return true };
+        let template = mission.template;
+        let at = who.at;
+        let arrived = mission.arrive(who).and_then(|id| {
+            says(mission, id);
+            let Some(item) = horse else { return Ok((id, None)) };
+            let ridden = mission.arrive(on_four_legs(mission, item, at))?;
+            mission.agents.mount(id, Some(ridden));
+            Ok((id, Some(ridden)))
+        });
+        let (id, horse) = match arrived {
+            Ok(arrived) => arrived,
+            Err(why) => return self.stop_for(why),
+        };
+        for id in [Some(id), horse].into_iter().flatten() {
+            self.event(Place::Mission(template), ON_AGENT_SPAWN, &[id as i64]);
+        }
+        // Triggers use the register, too.
+        if let Some(register) = self.state.registers.first_mut() {
+            *register = id as i64;
+        }
+        true
+    }
+}

@@ -1,7 +1,7 @@
 //! A scene in which something goes on: a battle, a visit to a town, a talk.
 
 use crate::{
-    Actions, Blow, Blows, Fighting, Figure, Item, ItemKind, Laws, Moves, Walking,
+    Actions, Blow, Blows, Fighting, Figure, Item, ItemKind, Laws, Moves, Thinking, Walking,
     agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
 };
 use glam::Vec2;
@@ -17,7 +17,7 @@ pub const TEAMS: usize = 8;
 pub const DIVISIONS: usize = 9;
 
 /// The orders that a division follows. All numbers are those of `header_mission_templates.py`.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Orders {
     /// `mordr_`.
     pub movement: i32,
@@ -27,12 +27,29 @@ pub struct Orders {
     pub weapons: i32,
     /// `aordr_`.
     pub hold_fire: i32,
-    pub at: Frame,
+    /// The place to hold, once somebody has said one.
+    pub at: Option<Frame>,
     /// How often it has been told to spread out, less how often to stand closer.
     pub apart: i32,
     pub rows: i32,
     /// Whether it does what the player says.
     pub listens: bool,
+}
+
+impl Default for Orders {
+    /// Scripts of the original give the custom battle no orders, and everybody charges.
+    fn default() -> Self {
+        Self {
+            movement: crate::mind::mordr::CHARGE,
+            riding: 0,
+            weapons: 0,
+            hold_fire: 0,
+            at: None,
+            apart: 0,
+            rows: 0,
+            listens: false,
+        }
+    }
 }
 
 /// `mordr_` that change something else than where to go.
@@ -101,11 +118,14 @@ pub struct Mission {
     pub rules: Arc<Rulebook>,
     pub walking: Walking,
     pub fighting: Fighting,
+    pub thinking: Thinking,
     pub template: u32,
     pub scene: i64,
     pub agents: Agents,
     pub teams: [Team; TEAMS],
     pub player: Option<AgentId>,
+    /// What the numbers for the decisions of everybody are drawn from.
+    pub seed: u64,
     /// Teams that defend. The others attack.
     pub defenders: [bool; TEAMS],
     /// Seconds since it began.
@@ -132,8 +152,9 @@ pub struct Mission {
 
 impl Mission {
     pub fn new(rules: Arc<Rulebook>, template: u32, scene: i64) -> Self {
+        // Scripts of the original say which teams are friends, or that they do nothing to each other.
         let friends_of = |team: usize| {
-            let mut relations = [0; TEAMS];
+            let mut relations = [-1; TEAMS];
             relations[team] = 1;
             Team { relations, ..Team::default() }
         };
@@ -141,11 +162,13 @@ impl Mission {
             rules,
             walking: Walking::default(),
             fighting: Fighting::default(),
+            thinking: Thinking::default(),
             template,
             scene,
             agents: Agents::default(),
             teams: std::array::from_fn(friends_of),
             player: None,
+            seed: 0,
             defenders: [false; TEAMS],
             time: 0.0,
             clocks: [0.0; 3],

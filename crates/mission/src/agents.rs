@@ -4,7 +4,7 @@
 //! What belongs together is kept together for all of them, one behind the other, so that a step that only
 //! needs places does not touch anything else.
 
-use crate::{Channel, Control, Item, ItemKind, Paces, Way};
+use crate::{Channel, Control, Item, ItemKind, Paces, Thought, Way};
 use glam::{Mat3, Vec2, Vec3};
 
 /// The number of an agent.
@@ -176,6 +176,10 @@ pub struct Doing {
     pub strikes: Option<(Way, u8)>,
     /// Whether that has touched somebody.
     pub has_hit: bool,
+    /// How many strikes he has begun so far.
+    pub begun: u32,
+    /// Where the weapon was in the step before, or both hands, seen from himself.
+    pub blades: [Option<[Vec3; 2]>; 2],
     /// Seconds that he has been parrying.
     pub parries_for: f32,
 }
@@ -204,6 +208,9 @@ pub struct Mind {
     pub with_player: bool,
     pub can_crouch: bool,
     pub can_kick: bool,
+    /// Somebody else sets his controls: a player, or a program that plays for him. Otherwise he decides by
+    /// himself.
+    pub steered: bool,
     /// He thinks anew in the next step.
     pub rethinks: bool,
 }
@@ -229,6 +236,7 @@ impl Default for Mind {
             with_player: true,
             can_crouch: true,
             can_kick: true,
+            steered: false,
             rethinks: false,
         }
     }
@@ -300,6 +308,7 @@ pub struct Agents {
     pub able: Vec<Able>,
     /// What everybody wants to do in the next step.
     pub controls: Vec<Control>,
+    pub thoughts: Vec<Thought>,
     pub factors: Vec<Factors>,
     pub carried: Vec<Option<Carried>>,
 }
@@ -385,6 +394,7 @@ impl Agents {
         self.doing.push(Doing { direction: -1, ..Doing::default() });
         self.minds.push(Mind::default());
         self.able.push(who.able);
+        self.thoughts.push(Thought::default());
         self.controls.push(Control { look: Vec2::new(yaw, 0.0), ..Control::default() });
         self.factors.push(Factors::default());
         self.carried.push(None);

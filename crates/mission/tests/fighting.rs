@@ -1,11 +1,11 @@
 //! Strikes, parries, and what comes of a blow.
 
-use glam::{Mat3, Vec3};
+use glam::{Mat3, Vec2, Vec3};
 use openwarband_assets as assets;
 use openwarband_mission::{
-    Actions, AgentId, Arrival, Attack, Blow, Capsule, Clips, Defence, Effect, Figure, Frame, Gear,
-    Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side, Skeleton,
-    Status, Way,
+    Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Clips, Defence, Effect, Figure, Frame,
+    Gear, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side, Skeleton,
+    Status, Way, behavior,
 };
 use std::sync::Arc;
 
@@ -106,7 +106,7 @@ fn duel(far: f32, one: &[u32], other: &[u32]) -> Mission {
         let who = Arrival {
             kind: Kind::Human,
             origin: Origin { troop: 1, party: -1, entry: 0, dna: 0 },
-            able: Default::default(),
+            able: Able { proficiencies: [100; 7], ..Able::default() },
             at: Frame::upright(Vec3::Y * far * team as f32, yaw),
             health: 50.0,
             side: Side { team, group: team, ..Side::default() },
@@ -114,6 +114,7 @@ fn duel(far: f32, one: &[u32], other: &[u32]) -> Mission {
             scale: 1.0,
         };
         let id = mission.arrive(who).unwrap();
+        mission.agents.minds[id].steered = true;
         mission.hold(id, Some(0));
     }
     mission.set_relation(0, 1, -1);
@@ -305,7 +306,7 @@ fn whoever_falls_does_so_as_the_list_says_and_is_counted() {
 fn a_game_may_have_its_own_damage() {
     let mut mission = duel(1.0, &[SWORD], &[]);
     let mut rules = rules();
-    rules.laws.damage = Law::new("clubs", Arc::new(|_, _, _| (100.0, Hurts::Blunt)));
+    rules.laws.damage = Law::new("clubs", Arc::new(|_, _| (100.0, Hurts::Blunt)));
     mission.rules = Arc::new(rules);
     let blows = strike(&mut mission, 0);
     assert_eq!(blows[0].1, Effect { falls: true, dies: false });
@@ -325,7 +326,7 @@ fn in_a_crowd_each_strike_finds_its_own_enemy() {
             let who = Arrival {
                 kind: Kind::Human,
                 origin: Origin { troop: 1, party: -1, entry: 0, dna: 0 },
-                able: Default::default(),
+                able: Able { proficiencies: [100; 7], ..Able::default() },
                 at: Frame::upright(at, if team == 0 { 0.0 } else { std::f32::consts::PI }),
                 health: 50.0,
                 side: Side { team, group: team, ..Side::default() },
@@ -333,6 +334,7 @@ fn in_a_crowd_each_strike_finds_its_own_enemy() {
                 scale: 1.0,
             };
             let id = mission.arrive(who).unwrap();
+            mission.agents.minds[id].steered = true;
             mission.hold(id, Some(0));
         }
     }
@@ -343,4 +345,87 @@ fn in_a_crowd_each_strike_finds_its_own_enemy() {
     let mut blows: Vec<_> = go(&mut mission, 1.0).iter().map(|(b, _)| (b.by, b.to)).collect();
     blows.sort_unstable();
     assert_eq!(blows, all.iter().map(|id| (*id, id + 1)).collect::<Vec<_>>());
+}
+
+#[test]
+fn what_he_can_and_how_fast_they_meet_change_the_damage() {
+    let raw = |change: fn(&mut Mission)| {
+        let mut mission = duel(1.0, &[SWORD], &[]);
+        change(&mut mission);
+        strike(&mut mission, 0)[0].0.raw
+    };
+    let near = |own: f32, wanted: f32| assert!((own - wanted).abs() < 1e-3, "{own}, not {wanted}");
+    near(raw(|_| ()), 28.0);
+    near(raw(|mission| mission.agents.able[0].strength = 15), 31.0);
+    near(raw(|mission| mission.agents.able[0].proficiencies = [0; 7]), 28.0 * 0.85);
+    near(raw(|mission| mission.agents.able[0].proficiencies[0] = 200), 28.0 * 1.15);
+    // The clips of this test do not move, so a strike has no speed of its own that could be compared.
+    near(raw(|mission| mission.agents.controls[1].go.y = 1.0), 28.0);
+}
+
+/// Lets people fight by themselves until one side has fallen, and gives how many are left of each.
+fn fought(mission: &mut Mission) -> [usize; 2] {
+    let left = |mission: &Mission| {
+        let alive = |team: i32| {
+            let all = mission.agents.iter().filter(|id| mission.agents.is_alive(*id));
+            all.filter(|id| mission.agents.sides[*id].team == team).count()
+        };
+        [alive(0), alive(1)]
+    };
+    for _ in 0..(120.0 / STEP) as usize {
+        go(mission, STEP);
+        if left(mission).contains(&0) {
+            break;
+        }
+    }
+    left(mission)
+}
+
+#[test]
+fn enemies_go_for_each_other_and_fight_until_one_side_has_fallen() {
+    let run = |seed: u64| {
+        let mut mission = duel(12.0, &[SWORD], &[SWORD, SHIELD]);
+        mission.seed = seed;
+        mission.agents.minds.iter_mut().for_each(|mind| mind.steered = false);
+        let left = fought(&mut mission);
+        assert!(left == [0, 1] || left == [1, 0], "{left:?}");
+        mission
+    };
+    // The same seed gives the same fight.
+    assert!(run(1) == run(1) && run(1) != run(2));
+}
+
+#[test]
+fn whoever_holds_a_place_goes_back_to_it_and_fights_only_nearby() {
+    let mut mission = duel(40.0, &[SWORD], &[SWORD]);
+    mission.agents.minds[1].steered = false;
+    mission.order(1, 9, 0);
+    let place = Frame::upright(Vec3::new(5.0, 45.0, 0.0), 1.0);
+    mission.orders_mut(1, 9).into_iter().flatten().for_each(|orders| orders.at = Some(place));
+    go(&mut mission, 6.0);
+    let body = mission.agents.bodies[1];
+    // He stands on the left end of the first row, and looks as the place does.
+    let left = place.at + place.axes * (Vec3::NEG_X * 4.5);
+    assert!(body.at.distance(left) < 0.6, "{}", body.at);
+    assert!(
+        (body.yaw - 1.0).abs() < 0.01 && mission.agents.minds[1].behavior == behavior::GO_TO_POS
+    );
+    // Somebody comes near.
+    mission.agents.put(0, Frame::upright(left + Vec3::Y * 4.0, 0.0));
+    go(&mut mission, 1.0);
+    assert_eq!(mission.agents.minds[1].behavior, behavior::MELEE);
+    assert_eq!(mission.agents.minds[1].behavior_target, Some(0));
+}
+
+#[test]
+fn whoever_flees_runs_from_the_enemy_and_is_gone_at_the_edge() {
+    let mut mission = duel(10.0, &[SWORD], &[SWORD]);
+    mission.bounds = [Vec2::splat(-30.0), Vec2::splat(30.0)];
+    mission.agents.minds[1].steered = false;
+    mission.agents.minds[1].flees = true;
+    go(&mut mission, 3.0);
+    assert!(mission.agents.bodies[1].at.y > 14.0);
+    go(&mut mission, 8.0);
+    assert!(!mission.agents.there[1]);
+    assert_eq!(mission.agents.lives[1].status, Status::Routed);
 }

@@ -1,0 +1,450 @@
+//! What people do by themselves: whom they go for, where they stand, when they strike and parry.
+//!
+//! As in the original, everybody has clocks for what he does at all, for where he goes, and for his hands.
+//! What he does at all is one of the `aisb_` in `header_mission_templates.py`. How long the clocks take, and by
+//! which rules he strikes and parries, is not known. All of that is a parameter.
+
+use crate::{AgentId, Attack, Frame, ItemType, Kind, Mission, Orders, Status, WEAPON_SLOTS, fight};
+use glam::{Vec2, Vec3, Vec3Swizzles};
+use openwarband_table::{Origin, Parameter, Parameters, say};
+use std::collections::HashMap;
+
+/// `aisb_`: what somebody does at all.
+pub mod behavior {
+    pub const HOLD: i32 = 0;
+    pub const GO_TO_POS: i32 = 1;
+    pub const MELEE: i32 = 4;
+    pub const CHARGE_HORSEBACK: i32 = 7;
+    pub const NO_ENEMIES: i32 = 12;
+}
+
+/// `mordr_` that say where to go.
+pub(crate) mod mordr {
+    pub const HOLD: i32 = 0;
+    pub const FOLLOW: i32 = 1;
+    pub const CHARGE: i32 = 2;
+    pub const RETREAT: i32 = 14;
+}
+
+pub static THINKING: [Parameter; 8] = [
+    Parameter::number("ai.thinks", 0.5, [0.02, 60.0], Origin::Unknown, || {
+        say!(
+            "Seconds until somebody looks again for whom to fight and what to do.",
+            "隔多少秒重新想一次打谁、做什么。"
+        )
+    }),
+    Parameter::number("ai.moves", 0.2, [0.0, 60.0], Origin::Unknown, || {
+        say!("Seconds until he decides again where to go.", "隔多少秒重新决定往哪里走。")
+    }),
+    Parameter::number("ai.guards", 6.0, [0.0, 1000.0], Origin::Unknown, || {
+        say!(
+            "Metres within which he goes for an enemy though he is told to hold a place.",
+            "奉命守在一处时，敌人进到多少米以内他会上去打。"
+        )
+    }),
+    Parameter::number("ai.holds", 0.4, [0.0, 60.0], Origin::Unknown, || {
+        say!(
+            "Seconds at most that he holds a strike before he releases it.",
+            "举着武器最多等多少秒再挥出去。"
+        )
+    }),
+    Parameter::number("ai.rests", 0.8, [0.0, 60.0], Origin::Unknown, || {
+        say!("Seconds at most between two of his strikes.", "两次出手之间最多隔多少秒。")
+    }),
+    Parameter::number("ai.parries", 0.5, [0.0, 1.0], Origin::Unknown, || {
+        say!(
+            "How likely he is to parry a strike that he sees coming.",
+            "看见对方出手时，有几成机会去挡。"
+        )
+    }),
+    Parameter::number("ai.apart", 1.0, [0.1, 100.0], Origin::Unknown, || {
+        say!(
+            "Metres between two people of a division that holds a place.",
+            "列队时两个人相隔多少米。"
+        )
+    }),
+    Parameter::whole("ai.row", 10.0, [1.0, 1000.0], Origin::Unknown, || {
+        say!("How many of them stand side by side.", "列队时一排站几个人。")
+    }),
+];
+
+/// [`THINKING`] at present.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thinking {
+    pub thinks: f32,
+    pub moves: f32,
+    pub guards: f32,
+    pub holds: f32,
+    pub rests: f32,
+    pub parries: f32,
+    pub apart: f32,
+    pub row: usize,
+}
+
+impl Thinking {
+    pub fn of(parameters: &Parameters) -> Self {
+        let number = |name| parameters.value(name) as f32;
+        Self {
+            thinks: number("ai.thinks"),
+            moves: number("ai.moves"),
+            guards: number("ai.guards"),
+            holds: number("ai.holds"),
+            rests: number("ai.rests"),
+            parries: number("ai.parries"),
+            apart: number("ai.apart"),
+            row: parameters.value("ai.row") as usize,
+        }
+    }
+}
+
+impl Default for Thinking {
+    fn default() -> Self {
+        Self::of(&Parameters::of(&THINKING))
+    }
+}
+
+/// Where somebody has got to with thinking.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Thought {
+    /// When he thinks again of what he does at all, and of where he goes.
+    thinks_at: f64,
+    moves_at: f64,
+    /// The place that he goes to, if he does not go for somebody.
+    place: Option<Frame>,
+    /// When he releases his strike, and when he may begin another one.
+    releases_at: f64,
+    strikes_at: f64,
+    /// The strike of somebody that he has made up his mind about, and whether he parries it.
+    seen: Option<(AgentId, u32)>,
+    parries: bool,
+    /// How many numbers he has drawn.
+    drawn: u32,
+}
+
+/// Everybody by large squares of the ground, to find who is nearest.
+struct Field {
+    squares: Vec<([i32; 2], Vec<AgentId>)>,
+}
+
+/// Metres on each side of one of these.
+const WIDE: f32 = 16.0;
+
+impl Field {
+    fn new(people: impl Iterator<Item = (AgentId, Vec3)>) -> Self {
+        let mut found: HashMap<[i32; 2], usize> = HashMap::new();
+        let mut squares: Vec<([i32; 2], Vec<AgentId>)> = vec![];
+        for (id, at) in people {
+            let square = [at.x, at.y].map(|v| (v / WIDE).floor() as i32);
+            let place = *found.entry(square).or_insert_with(|| {
+                squares.push((square, vec![]));
+                squares.len() - 1
+            });
+            squares[place].1.push(id);
+        }
+        Self { squares }
+    }
+
+    /// The nearest one who will do. Of two who are as near, the one who came first.
+    fn nearest(
+        &self,
+        mission: &Mission,
+        at: Vec3,
+        good: impl Fn(AgentId) -> bool,
+    ) -> Option<AgentId> {
+        let mut order: Vec<(f32, usize)> = (self.squares.iter().enumerate())
+            .map(|(n, (square, _))| {
+                let low = Vec2::from(square.map(|v| v as f32 * WIDE));
+                let inside = at.xy().clamp(low, low + WIDE);
+                (inside.distance_squared(at.xy()), n)
+            })
+            .collect();
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut best: Option<(f32, AgentId)> = None;
+        for (least, n) in order {
+            if best.is_some_and(|(far, _)| least > far) {
+                break;
+            }
+            for &id in &self.squares[n].1 {
+                let far = mission.agents.frame(id).at.distance_squared(at);
+                if best.is_none_or(|own| (far, id) < own) && good(id) {
+                    best = Some((far, id));
+                }
+            }
+        }
+        best.map(|(_, id)| id)
+    }
+}
+
+/// The yaw of a direction along the ground: 0 is Y, and more is to the left.
+fn yaw_to(way: Vec3) -> f32 {
+    (-way.x).atan2(way.y)
+}
+
+/// Metres from the middle of somebody to his hand.
+const ARM: f32 = 0.6;
+
+impl Mission {
+    /// A number from 0 to 1 that only depends on the mission, on whom it is for, and on how many he has had. So
+    /// it plays no part who thinks first.
+    fn draw(&mut self, id: AgentId) -> f32 {
+        let thought = &mut self.agents.thoughts[id];
+        thought.drawn = thought.drawn.wrapping_add(1);
+        let mut v = self.seed ^ ((id as u64) << 32) ^ u64::from(thought.drawn);
+        for factor in [0xbf58_476d_1ce4_e5b9, 0x94d0_49bb_1331_11eb] {
+            v = (v ^ (v >> 30)).wrapping_add(0x9e37_79b9_7f4a_7c15).wrapping_mul(factor);
+        }
+        ((v ^ (v >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// Whether what somebody does is thought out here.
+    fn thinks(&self, id: AgentId) -> bool {
+        self.agents.there[id]
+            && self.agents.is_alive(id)
+            && self.agents.kinds[id] == Kind::Human
+            && !self.agents.minds[id].steered
+    }
+
+    /// Decides for everybody what he does in this step.
+    pub(crate) fn think(&mut self) {
+        let now = self.time;
+        let all: Vec<AgentId> = (0..self.agents.len()).filter(|id| self.thinks(*id)).collect();
+        let due = |id: &AgentId| {
+            self.agents.thoughts[*id].thinks_at <= now || self.agents.minds[*id].rethinks
+        };
+        let due: Vec<AgentId> = all.iter().copied().filter(due).collect();
+        if !due.is_empty() {
+            let people = self
+                .agents
+                .iter()
+                .filter(|id| self.agents.is_alive(*id) && self.agents.kinds[*id] == Kind::Human);
+            let field = Field::new(people.map(|id| (id, self.agents.frame(id).at)));
+            let places = self.places();
+            for id in due {
+                self.decide(id, &field, places.get(&id).copied());
+            }
+        }
+        for id in all {
+            if self.agents.thoughts[id].moves_at <= now {
+                self.agents.thoughts[id].moves_at = now + f64::from(self.thinking.moves);
+                self.move_on(id);
+            }
+            self.turn_to_target(id);
+            self.use_hands(id);
+        }
+    }
+
+    fn orders(&self, id: AgentId) -> Option<&Orders> {
+        let side = &self.agents.sides[id];
+        let team = self.team(side.team.into())?;
+        team.divisions.get(usize::try_from(side.division).ok()?)
+    }
+
+    /// Where everybody stands whose division holds a place or follows its leader.
+    fn places(&self) -> HashMap<AgentId, Frame> {
+        let mut ranks: HashMap<(i32, i32), usize> = HashMap::new();
+        let mut out = HashMap::new();
+        for id in (0..self.agents.len()).filter(|id| self.thinks(*id)) {
+            let Some(orders) = self.orders(id) else { continue };
+            let side = &self.agents.sides[id];
+            let leader = self.team(side.team.into()).and_then(|team| team.leader);
+            let follows = orders.movement == mordr::FOLLOW;
+            let from = match orders.movement {
+                mordr::HOLD => orders.at,
+                mordr::FOLLOW => leader.filter(|own| *own != id).map(|own| self.agents.frame(own)),
+                _ => None,
+            };
+            let Some(from) = from else { continue };
+            let rank = ranks.entry((side.team, side.division)).or_default();
+            let row = self.thinking.row.max(1);
+            let apart = self.thinking.apart * (1.0 + 0.25 * orders.apart.clamp(-2, 20) as f32);
+            let (column, back) = (*rank % row, *rank / row);
+            *rank += 1;
+            // Whoever follows stands behind his leader.
+            let behind = back as f32 + if follows { 2.0 } else { 0.0 };
+            let offset = Vec3::new(column as f32 - (row - 1) as f32 / 2.0, -behind, 0.0) * apart;
+            out.insert(id, Frame { at: from.at + from.axes * offset, ..from });
+        }
+        out
+    }
+
+    /// What he does at all, and whom he goes for.
+    fn decide(&mut self, id: AgentId, field: &Field, place: Option<Frame>) {
+        let at = self.agents.frame(id).at;
+        // Not everybody thinks in the same step.
+        let wait = self.thinking.thinks * (0.75 + 0.5 * self.draw(id));
+        let mind = self.agents.minds[id];
+        let movement = self.orders(id).map_or(mordr::CHARGE, |orders| orders.movement);
+        let enemy = field.nearest(self, at, |other| other != id && self.relation(id, other) < 0);
+        let far = enemy.map_or(f32::MAX, |enemy| self.agents.frame(enemy).at.distance(at));
+        let near = enemy.filter(|_| far <= self.thinking.guards);
+        let riding = self.agents.riding[id].horse.is_some();
+        let fights = if riding { behavior::CHARGE_HORSEBACK } else { behavior::MELEE };
+        let charges = movement == mordr::CHARGE || mind.always_attacks;
+        let (behavior, target, place) = if mind.flees || movement == mordr::RETREAT {
+            let away = enemy.map_or(Vec3::NEG_Y, |enemy| at - self.agents.frame(enemy).at);
+            let away = away.with_z(0.0).normalize_or(Vec3::Y) * 100.0;
+            let to = mind.flees_to.unwrap_or(at + away);
+            (behavior::GO_TO_POS, None, Some(Frame::upright(to, yaw_to(to - at))))
+        } else if let Some(to) = mind.goes {
+            match near.filter(|_| mind.fights) {
+                Some(enemy) => (fights, Some(enemy), None),
+                None => (behavior::GO_TO_POS, None, Some(to)),
+            }
+        } else if let Some(enemy) = if charges { enemy } else { near } {
+            (fights, Some(enemy), None)
+        } else if place.is_some() {
+            (behavior::GO_TO_POS, None, place)
+        } else if charges {
+            (behavior::NO_ENEMIES, None, None)
+        } else {
+            (behavior::HOLD, None, None)
+        };
+        let mind = &mut self.agents.minds[id];
+        (mind.behavior, mind.rethinks) = (behavior, false);
+        (mind.behavior_target, mind.move_target) = (target, target);
+        let thought = &mut self.agents.thoughts[id];
+        if thought.place != place || target.is_some() {
+            thought.moves_at = self.time;
+        }
+        (thought.thinks_at, thought.place) = (self.time + f64::from(wait), place);
+        self.draw_weapon(id);
+    }
+
+    /// Takes a weapon into his hand if he has none there: the one that hurts most nearby.
+    fn draw_weapon(&mut self, id: AgentId) {
+        if self.held(id).is_some() {
+            return;
+        }
+        let items = &self.agents.gear[id].items[..WEAPON_SLOTS];
+        let points = |place: usize| {
+            let kind = items[place].and_then(|item| item.of(&self.rules.items))?;
+            use ItemType::{OneHanded, Polearm, TwoHanded};
+            let near = matches!(kind.what, OneHanded | TwoHanded | Polearm);
+            near.then(|| kind.swing.points.max(kind.thrust.points))
+        };
+        let best = (0..items.len()).filter_map(|place| Some((points(place)?, place)));
+        // Of two as good, the one that he carries in front.
+        let best = best.max_by_key(|(points, place)| (*points, WEAPON_SLOTS - place));
+        if let Some((_, place)) = best {
+            self.hold(id, Some(place));
+        }
+    }
+
+    /// Metres from the middle of somebody to the end of his weapon, when he holds it out.
+    fn reach(&self, id: AgentId) -> f32 {
+        let kind = self.held(id).and_then(|item| item.of(&self.rules.items));
+        ARM + kind.map_or(0.1, |kind| kind.length.clamp(0, 1000) as f32 / 100.0)
+    }
+
+    fn move_on(&mut self, id: AgentId) {
+        let at = self.agents.frame(id).at;
+        let target = self.agents.minds[id].behavior_target;
+        let (go, yaw) = if let Some(other) = target.filter(|other| self.agents.is_alive(*other)) {
+            let far = self.agents.frame(other).at.distance(at);
+            let reach = self.reach(id);
+            let ahead = match () {
+                () if far > reach * 0.85 => 1.0,
+                // Too close for what he holds.
+                () if far < reach * 0.4 => -1.0,
+                () => 0.0,
+            };
+            (Vec2::Y * ahead, None)
+        } else if let Some(place) = self.agents.thoughts[id].place {
+            let way = (place.at - at).with_z(0.0);
+            let far = way.length();
+            match far > 0.5 {
+                true => (Vec2::Y * (far / 2.0).min(1.0), Some(yaw_to(way))),
+                false => (Vec2::ZERO, Some(place.yaw())),
+            }
+        } else {
+            (Vec2::ZERO, None)
+        };
+        let control = &mut self.agents.controls[id];
+        control.go = go;
+        if let Some(yaw) = yaw {
+            control.look = Vec2::new(yaw, 0.0);
+        }
+    }
+
+    fn turn_to_target(&mut self, id: AgentId) {
+        let target = self.agents.minds[id].behavior_target;
+        let Some(other) = target.filter(|other| self.agents.is_alive(*other)) else { return };
+        let way = self.agents.frame(other).at - self.agents.frame(id).at;
+        let up = way.z.atan2(way.xy().length().max(0.5));
+        self.agents.controls[id].look = Vec2::new(yaw_to(way), up);
+    }
+
+    /// Strikes, parries, or neither.
+    fn use_hands(&mut self, id: AgentId) {
+        let now = self.time;
+        let target = self.agents.minds[id].behavior_target;
+        let Some(other) = target.filter(|other| self.agents.is_alive(*other)) else {
+            let control = &mut self.agents.controls[id];
+            (control.attack, control.parry) = (None, None);
+            return;
+        };
+        let (own, theirs) = (self.agents.frame(id), self.agents.frame(other));
+        let far = own.at.distance(theirs.at);
+        let doing = &self.agents.doing[other];
+        let comes = matches!(doing.attack, Attack::Readying | Attack::Releasing);
+        let strike = doing.strikes.map(|(way, _)| way).filter(|_| comes);
+        let begun = doing.begun;
+        // The one who plays has no target that could be known.
+        let at_me = self.agents.minds[other].behavior_target == Some(id) || !self.thinks(other);
+        if let Some(way) = strike.filter(|_| at_me && far < self.reach(other) + 0.5) {
+            if self.agents.thoughts[id].seen != Some((other, begun)) {
+                let parries = self.draw(id) < self.thinking.parries;
+                let thought = &mut self.agents.thoughts[id];
+                (thought.seen, thought.parries) = (Some((other, begun)), parries);
+            }
+            if self.agents.thoughts[id].parries {
+                let control = &mut self.agents.controls[id];
+                (control.attack, control.parry) = (None, Some(way));
+                return;
+            }
+        }
+        self.agents.controls[id].parry = None;
+        match self.agents.doing[id].attack {
+            Attack::Readying => {
+                if now >= self.agents.thoughts[id].releases_at {
+                    let rest = self.thinking.rests * self.draw(id);
+                    self.agents.controls[id].attack = None;
+                    self.agents.thoughts[id].strikes_at = now + f64::from(rest);
+                }
+            }
+            Attack::None | Attack::AfterRelease => {
+                let off = yaw_to(theirs.at - own.at) - own.yaw();
+                let ready = now >= self.agents.thoughts[id].strikes_at && off.cos() > 0.85;
+                if !ready || far > self.reach(id) * 1.1 {
+                    self.agents.controls[id].attack = None;
+                } else if self.agents.controls[id].attack.is_none() {
+                    let ways = fight::ways(self, id);
+                    let which = (self.draw(id) * ways.len() as f32) as usize;
+                    let hold = self.thinking.holds * self.draw(id);
+                    self.agents.controls[id].attack = ways.get(which).copied();
+                    self.agents.thoughts[id].releases_at = now + f64::from(hold);
+                }
+            }
+            _ => self.agents.controls[id].attack = None,
+        }
+    }
+
+    /// Takes away whoever flees and has got to the edge of the scene.
+    pub(crate) fn let_go(&mut self) {
+        let [low, high] = self.bounds;
+        if low.cmpge(high).any() {
+            return;
+        }
+        for id in 0..self.agents.len() {
+            let at = self.agents.frame(id).at.xy();
+            let out = at.cmplt(low + 1.0).any() || at.cmpgt(high - 1.0).any();
+            if out && self.thinks(id) && self.agents.minds[id].flees {
+                self.agents.lives[id].status = Status::Routed;
+                self.agents.there[id] = false;
+                if let Some(horse) = self.agents.riding[id].horse {
+                    self.agents.there[horse] = false;
+                }
+            }
+        }
+    }
+}

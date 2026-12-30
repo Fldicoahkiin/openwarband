@@ -105,6 +105,32 @@ impl Gear {
         gear
     }
 
+    /// Takes away what `af_override_` in `header_mission_templates.py` names: a bit for each place.
+    pub fn leave(&mut self, bits: i64) {
+        for (place, item) in self.items.iter_mut().enumerate().take(9) {
+            if bits >> place & 1 != 0 {
+                *item = None;
+            }
+        }
+    }
+
+    /// Puts something where it belongs. A weapon goes into the first empty place, if there is one.
+    pub fn put_on(&mut self, kinds: &[ItemKind], item: Item) {
+        use ItemType::*;
+        let place = match item.of(kinds).map_or(None, |kind| kind.what) {
+            Head => Some(4),
+            Body => Some(5),
+            Foot => Some(6),
+            Hand => Some(7),
+            Horse => Some(8),
+            None => Option::None,
+            _ => self.items[..WEAPON_SLOTS].iter().position(Option::is_none),
+        };
+        if let Some(place) = place {
+            self.items[place] = Some(item);
+        }
+    }
+
     /// `grc_`: what somebody is by his things.
     pub fn class(&self, kinds: &[ItemKind]) -> i32 {
         let weapons = self.items[..WEAPON_SLOTS].iter().flatten();

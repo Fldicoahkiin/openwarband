@@ -5,7 +5,7 @@
 //! plays no part who comes first.
 
 use crate::{
-    AgentId, Hurts, Kind, Mission, Paces, Rulebook, Start, Status, Way, fight,
+    AgentId, Hurts, Kind, Mission, Paces, Rulebook, Start, Status, Swing, Way, fight,
     law::Law,
     moves::{self, Going},
 };
@@ -260,11 +260,13 @@ impl Mission {
     pub fn step(&mut self, ground: &dyn Ground) {
         let seconds = STEP * self.time_speed;
         self.time += f64::from(seconds);
+        self.think();
         self.go(ground, seconds);
         self.make_room(ground);
         self.fight(seconds);
         self.act(seconds);
         self.find_blows();
+        self.let_go();
     }
 
     /// Everybody who walks by himself: people on foot, and horses with a rider or without.
@@ -289,8 +291,13 @@ impl Mission {
             if rider.is_none() && self.agents.kinds[id] == Kind::Horse {
                 control.go = Vec2::ZERO;
             }
+            // Kilometres an hour.
+            let limit = self.agents.minds[rider.unwrap_or(id)].speed_limit;
+            let limit = limit.map_or(f32::MAX, |limit| limit / 3.6);
             let wanted = match control.go.try_normalize() {
-                Some(way) => way * speed(self, id).max(0.0) * control.go.length().min(1.0),
+                Some(way) => {
+                    way * (speed(self, id) * control.go.length().min(1.0)).min(limit).max(0.0)
+                }
                 None => Vec2::ZERO,
             };
             let walking = self.walking;
@@ -431,7 +438,7 @@ fn pace(speed: &Vec3) -> i32 {
 pub type SpeedLaw = dyn Fn(&Mission, AgentId) -> f32 + Send + Sync;
 
 /// Tells what a strike of somebody does without armor, and how it hurts.
-pub type DamageLaw = dyn Fn(&Mission, AgentId, Way) -> (f32, Hurts) + Send + Sync;
+pub type DamageLaw = dyn Fn(&Mission, &Swing) -> (f32, Hurts) + Send + Sync;
 
 /// Rules that a game may put its own in the place of.
 #[derive(Clone, Debug, PartialEq)]

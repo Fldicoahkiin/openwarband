@@ -98,7 +98,9 @@ impl Field {
             gear,
             scale: 1.0,
         };
-        self.0.arrive(who).unwrap()
+        let id = self.0.arrive(who).unwrap();
+        self.0.agents.minds[id].steered = true;
+        id
     }
 
     fn go(&mut self, id: AgentId, right: f32, ahead: f32) {

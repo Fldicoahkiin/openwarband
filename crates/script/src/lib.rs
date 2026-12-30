@@ -19,6 +19,7 @@
 
 mod agents;
 mod answers;
+mod battle;
 mod campaign;
 mod containers;
 mod expression;
@@ -50,6 +51,7 @@ mod troops;
 mod words;
 
 pub use answers::Answers;
+pub use battle::{Record, Stage, Template as MissionTemplate};
 pub use campaign::{
     AT_HAND, About, Campaign, Data, Faction, Item, Names, Party, Quest, Skill, Stack, Template,
     Thing, Troop,

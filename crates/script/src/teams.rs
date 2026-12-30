@@ -3,17 +3,12 @@
 use crate::{
     Position,
     agents::whole,
+    battle::Comes,
     machine::{Does, Given, Machine, Next},
-    triggers::Place,
 };
 use glam::Vec3;
-use openwarband_mission::{
-    AgentId, Arrival, Entry, Frame, Gear, Item, Kind, Mission, Orders, Origin, Side, Status, TEAMS,
-};
+use openwarband_mission::{AgentId, Entry, Item, Kind, Mission, Orders, Status, TEAMS};
 use openwarband_words::say;
-
-/// `ti_on_agent_spawn` in `header_triggers.py`.
-const ON_AGENT_SPAWN: i64 = -25;
 
 impl Machine {
     /// Lets something be done with the mission. Without one, that is written down.
@@ -33,91 +28,6 @@ impl Machine {
         }
         self.put(given, 0, found.unwrap_or(0));
         true
-    }
-
-    /// Lets somebody of a troop come where the last `set_spawn_position` was, and tells the triggers. The
-    /// number of the agent goes into the first register.
-    fn let_come(&mut self, who: Arrival, horse: Option<Item>) -> bool {
-        let Some(mission) = &mut self.mission else { return true };
-        let template = mission.template;
-        let at = who.at;
-        let arrived = mission.arrive(who).and_then(|id| {
-            let Some(item) = horse else { return Ok((id, None)) };
-            let ridden = mission.arrive(on_four_legs(mission, item, at))?;
-            mission.agents.mount(id, Some(ridden));
-            Ok((id, Some(ridden)))
-        });
-        let (id, horse) = match arrived {
-            Ok(arrived) => arrived,
-            Err(why) => return self.stop_for(why),
-        };
-        for id in [Some(id), horse].into_iter().flatten() {
-            self.event(Place::Mission(template), ON_AGENT_SPAWN, &[id as i64]);
-        }
-        // Triggers use the register, too.
-        if let Some(register) = self.state.registers.first_mut() {
-            *register = id as i64;
-        }
-        true
-    }
-
-    fn spawn_troop(&mut self, number: i64) -> bool {
-        let troops = &self.state.campaign.troops;
-        let troop = usize::try_from(number).ok().and_then(|number| troops.get(number)).cloned();
-        let Some(troop) = troop else {
-            self.wrong(say!("there is no troop {number}", "没有编号是 {number} 的兵种"));
-            return true;
-        };
-        let Some(rules) = self.mission.as_ref().map(|mission| mission.rules.clone()) else {
-            return self.with_mission(|_| ());
-        };
-        let thing = |thing: &Option<crate::Thing>| {
-            thing.and_then(|t| Some((u32::try_from(t.item).ok()?, t.modifier as i32)))
-        };
-        let things: Vec<_> = troop.things.iter().map(thing).collect();
-        let state = &mut self.state;
-        let mut gear = match troop.is_hero() {
-            true => Gear::worn(&rules.items, &things),
-            false => {
-                let random = &mut |low, high| state.random_between(low, high);
-                Gear::picked(&rules.items, &things, troop.flags, random)
-            }
-        };
-        let dna = self.state.random_between(0, 1 << 31) as u32;
-        let class = gear.class(&rules.items);
-        let health = troop.most_health(&self.rules) as f32;
-        let horse = gear.items[8].take();
-        let at = self.mission.as_ref().map(|mission| mission.spawns_at).unwrap_or_default();
-        let division = troop.class as i32;
-        let team = if number == 0 { 0 } else { -1 };
-        self.let_come(
-            Arrival {
-                kind: Kind::Human,
-                origin: Origin { troop: number, party: -1, entry: -1, dna },
-                able: troop.able(),
-                at,
-                health: health * 100i64.saturating_sub(troop.hurt).clamp(1, 100) as f32 / 100.0,
-                side: Side { team, group: team, class, division, own_division: division },
-                gear,
-                scale: 1.0,
-            },
-            horse,
-        )
-    }
-}
-
-fn on_four_legs(mission: &Mission, item: Item, at: Frame) -> Arrival {
-    let mut gear = Gear::default();
-    gear.items[8] = Some(item);
-    Arrival {
-        kind: Kind::Horse,
-        origin: Origin { troop: -1, party: -1, entry: -1, dna: 0 },
-        able: Default::default(),
-        at,
-        health: item.most_hit_points(&mission.rules.items) as f32,
-        side: Side { team: -1, group: -1, ..Side::default() },
-        gear,
-        scale: 1.0,
     }
 }
 
@@ -220,14 +130,14 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("team_set_order_position", |m, v| {
         let (team, division, at) = (m.get(v, 0), m.get(v, 1), m.position(v, 2).into());
         m.with_mission(|mission| {
-            mission.orders_mut(team, division).into_iter().flatten().for_each(|o| o.at = at);
+            mission.orders_mut(team, division).into_iter().flatten().for_each(|o| o.at = Some(at));
         })
     }),
     ("team_get_order_position", |m, v| {
         let (team, division) = (m.get(v, 1), usize::try_from(m.get(v, 2)));
         let team = m.mission.as_ref().and_then(|mission| mission.team(team));
         let orders = team.zip(division.ok()).and_then(|(team, n)| team.divisions.get(n));
-        match orders.map(|orders| orders.at) {
+        match orders.and_then(|orders| orders.at) {
             Some(at) => m.put_position(v, 0, at.into()),
             None => true,
         }
@@ -284,7 +194,11 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("reset_mission_timer_c", |m, _| begin_clock(m, 2)),
     ("finish_mission", |m, v| {
         let delay = if v.count > 0 { m.get(v, 0).max(0) } else { 0 };
-        m.with_mission(|mission| mission.ends = Some(mission.time + delay as f64))
+        m.with_mission(|mission| {
+            // Somebody may say so again and again. The first word counts, unless it is over sooner now.
+            let ends = mission.time + delay as f64;
+            mission.ends = Some(mission.ends.map_or(ends, |known| known.min(ends)));
+        })
     }),
     ("get_battle_advantage", |m, v| m.of_mission(v, |mission| mission.advantage)),
     ("set_battle_advantage", |m, v| {
@@ -354,15 +268,38 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("spawn_agent", |m, v| {
         let troop = m.get(v, 0);
-        m.spawn_troop(troop)
+        let Some(at) = m.mission.as_ref().map(|mission| mission.spawns_at) else {
+            return m.with_mission(|_| ());
+        };
+        let team = if troop == m.state.campaign.player_troop { 0 } else { -1 };
+        m.bring(&Comes { troop, at, team, entry: -1, dna: None, record: None })
     }),
     ("spawn_horse", |m, v| {
         let modifier = if v.count > 1 { m.get(v, 1) as i32 } else { 0 };
         let Ok(kind) = u32::try_from(m.get(v, 0)) else { return true };
         let Some(mission) = &m.mission else { return m.with_mission(|_| ()) };
         let item = Item::new(&mission.rules.items, kind, modifier);
-        let arrival = on_four_legs(mission, item, mission.spawns_at);
-        m.let_come(arrival, None)
+        let at = mission.spawns_at;
+        m.bring_horse(item, at)
+    }),
+    // Modules give it a number, which nobody explains and which changes nothing here.
+    ("all_enemies_defeated", |m, _| {
+        look_at_all(m);
+        m.mission.as_ref().is_some_and(|mission| {
+            let Some(player) = mission.player else { return false };
+            let mut all = mission.agents.iter().filter(|id| {
+                mission.agents.is_alive(*id) && mission.agents.kinds[*id] == Kind::Human
+            });
+            !all.any(|id| mission.relation(player, id) < 0)
+        })
+    }),
+    ("set_mission_result", |m, v| {
+        m.state.campaign.mission_result = m.get(v, 0);
+        true
+    }),
+    ("set_player_troop", |m, v| {
+        m.state.campaign.player_troop = m.get(v, 0);
+        true
     }),
     ("main_hero_fallen", |m, _| {
         m.mission.as_ref().is_some_and(|mission| {

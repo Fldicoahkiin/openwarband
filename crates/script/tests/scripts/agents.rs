@@ -1,12 +1,15 @@
 //! What scripts do with agents and teams.
 
-use crate::support::{Module, Ready};
-use glam::Vec3;
-use openwarband_mission::{
-    Actions, Arrival, Entry, Frame, Gear, Item, ItemKind, Kind, Mission, Origin, Rulebook, Side,
-    Status,
+use crate::{
+    campaign::open,
+    support::{Module, Ready},
 };
-use openwarband_script::{Thing, Troop};
+use glam::{Vec2, Vec3};
+use openwarband_mission::{
+    Actions, Arrival, Entry, Frame, Gear, Item, ItemKind, Kind, Level, Mission, Origin, Rulebook,
+    Side, Status,
+};
+use openwarband_script::{Stage, Thing, Troop};
 use std::sync::Arc;
 
 /// A sword that can also be held the other way, a shield, a bow with arrows, a helmet, a horse, and a
@@ -243,7 +246,7 @@ fn shots_and_weapons_are_given_and_taken() {
 #[test]
 fn orders_reach_the_divisions_that_they_are_for() {
     let found = told::<8>(
-        "team_give_order 0 1 2
+        "team_give_order 0 1 0
          team_give_order 0 1 12
          team_give_order 0 1 4
          team_give_order 0 1 15
@@ -266,7 +269,8 @@ fn orders_reach_the_divisions_that_they_are_for() {
          class_is_listening_order 0 1",
     );
     // With an order for all, he goes back to the division that he came in.
-    assert_eq!(found, [2, 0, 1, 2, 2, 1, 1, 1]);
+    // Those that have got no order charge.
+    assert_eq!(found, [0, 2, 1, 2, 2, 1, 1, 1]);
 }
 
 #[test]
@@ -297,31 +301,47 @@ fn a_script_sends_somebody_somewhere_and_lets_him_do_something() {
     assert!(mission.agents.minds[1].fights && mission.agents.minds[1].rethinks);
 }
 
-#[test]
-fn somebody_comes_with_his_horse_and_the_triggers_are_told() {
-    let mut ready = Module::default()
-        .script("nothing", "")
-        .script("told", "store_trigger_param_1 :who\nval_add $came 1\nassign $last :who")
-        .file("mission_templates.txt", |module| {
-            let told = module.operations("told");
-            format!("missionsfile version 1\n 1\nmst_one one 0  0\nOne \n\n0 \n1\n-25.000000 0.000000 0.000000 0 {told}\n\n")
-        })
-        .script("go", "set_spawn_position pos1\nspawn_agent trp_1\nassign $agent reg0")
-        .machine();
+/// A module with one mission template: a record for the player, and one for visitors of the other team, who leave
+/// their horses at home. Each of the scripts is a trigger of it.
+fn battle(module: Module, triggers: &[(i64, &str)]) -> Module {
+    module.file("mission_templates.txt", |module| {
+        let line = |(kind, script): &(i64, &str)| {
+            let does = module.operations(script);
+            format!("{kind}.000000 0.000000 0.000000 0 {does}\n")
+        };
+        let count = triggers.len();
+        let triggers: String = triggers.iter().map(line).collect();
+        format!(
+            "missionsfile version 1\n 1\nmst_one one 2  -1\nOne \n\n2 0 4112 0 16 1 0  \n5 8208 256 0 9 1 5 \n{count}\n{triggers}\n\n"
+        )
+    })
+}
+
+/// The one who plays, and a troop with a helmet, a sword and a horse for everybody.
+fn troops() -> Vec<Troop> {
     let thing = |item: u32| Some(Thing { item: item.into(), modifier: 0, amount: 0 });
-    // Everybody of the troop has a helmet and a horse.
-    let troop = Troop {
+    let rider = Troop {
         flags: 0x0140_0000,
         attributes: vec![10],
         things: vec![thing(SWORD), thing(HELMET), thing(HORSE)],
         class: 2,
         ..Troop::default()
     };
-    ready.machine.state.campaign.troops = vec![Troop::default(), troop];
-    ready.machine.mission = Some(Box::new(Mission::new(rules(), 0, 0)));
-    assert!(ready.run("go"));
-    let mission = ready.machine.mission.as_ref().unwrap();
-    let agent = ready.global("$agent") as usize;
+    vec![Troop { things: vec![thing(SWORD)], flags: 0x10, ..Troop::default() }, rider]
+}
+
+#[test]
+fn somebody_comes_with_his_horse_and_the_triggers_are_told() {
+    let module = Module::default()
+        .script("told", "store_trigger_param_1 :who\nval_add $came 1\nassign $last :who")
+        .script("go", "set_spawn_position pos1\nspawn_agent trp_1\nassign $agent reg0");
+    let (mut machine, global) = open("spawns", battle(module, &[(-25, "told")]));
+    machine.state.campaign.troops = troops();
+    machine.mission = Some(Box::new(Mission::new(rules(), 0, 0)));
+    let go = machine.program().named("go").unwrap();
+    assert!(machine.run(go, &[]));
+    let mission = machine.mission.as_ref().unwrap();
+    let agent = global(&machine, "$agent") as usize;
     let gear = &mission.agents.gear[agent];
     assert_eq!(mission.agents.len(), 2);
     assert_eq!(gear.items[4].unwrap().kind, HELMET);
@@ -330,6 +350,59 @@ fn somebody_comes_with_his_horse_and_the_triggers_are_told() {
     assert_eq!(mission.agents.lives[horse].health, 120.0);
     assert_eq!((mission.agents.sides[agent].class, mission.agents.sides[agent].division), (2, 2));
     assert_eq!(mission.agents.lives[agent].health, 45.0);
+    // The horse is told after its rider.
+    assert_eq!((global(&machine, "$came"), global(&machine, "$last")), (2, horse as i64));
+}
+
+#[test]
+fn a_mission_begins_with_those_whom_its_template_names_and_ends_when_a_script_says_so() {
+    let module = Module::default()
+        .script("before", "store_mission_timer_a $time\nval_mul $order 10\nval_add $order 1\nteam_set_relation 0 3 1")
+        .script("comes", "val_mul $order 10\nval_add $order 2")
+        .script("after", "val_mul $order 10\nval_add $order 3")
+        .script("ends", "val_add $steps 1\nall_enemies_defeated 2\nneg|main_hero_fallen\nset_mission_result 1\nfinish_mission 1")
+        .script("go", "modify_visitors_at_site 4\nset_visitor 0 trp_0\nset_visitors 1 trp_1 2\nset_jump_mission 0\njump_to_scene 4");
+    let triggers = [(-20, "after"), (-25, "comes"), (-19, "before"), (0, "ends")];
+    let (mut machine, global) = open("begins", battle(module, &triggers));
+    machine.state.campaign.troops = troops();
+    let go = machine.program().named("go").unwrap();
+    assert!(machine.run(go, &[]));
+    let entries =
+        [(0, Vec3::ZERO), (5, Vec3::Y * 50.0)].map(|(n, at)| (n, Frame::upright(at, 0.0)));
+    let stage =
+        Stage { entries: entries.into(), bounds: [Vec2::splat(-100.0), Vec2::splat(100.0)] };
+    machine.begin_mission(rules(), &stage).unwrap();
+    // Before, then the three people, and then after.
+    assert_eq!(global(&machine, "$order"), 12223);
+    let mission = machine.mission.as_mut().unwrap();
+    let agents = &mission.agents;
+    assert_eq!((mission.player, agents.len(), mission.teams[0].leader), (Some(0), 3, Some(0)));
+    assert_eq!(agents.sides.iter().map(|side| side.team).collect::<Vec<_>>(), [0, 1, 1]);
+    // The record takes their horses away, and gives them a helmet that they have anyway.
+    assert!(agents.riding.iter().all(|riding| riding.horse.is_none()));
+    assert_eq!(agents.gear[1].items[4].unwrap().kind, HELMET);
+    assert_eq!(agents.bodies[1].at, Vec3::Y * 50.0);
+    assert!((agents.bodies[1].at.distance(agents.bodies[2].at) - 1.0).abs() < 1e-5);
+    assert_eq!((mission.relation(0, 1) < 0, mission.team(0).unwrap().relations[3]), (true, 1));
+
+    assert!(machine.go_on(&Level) && machine.go_on(&Level));
+    assert_eq!((global(&machine, "$steps"), machine.state.campaign.mission_result), (2, 0));
+    let mission = machine.mission.as_mut().unwrap();
+    assert!(mission.hurt(1, 1000.0, false) && mission.hurt(2, 1000.0, false));
+    // It goes on for a second after the word.
+    let more = (0..1000).take_while(|_| machine.go_on(&Level)).count();
+    assert!((59..=62).contains(&more), "{more}");
+    assert!(machine.mission.is_none() && machine.state.campaign.mission_result == 1);
+    assert!(!machine.go_on(&Level));
+}
+
+#[test]
+fn a_mission_that_nobody_has_named_is_told() {
+    let (mut machine, _) = open("unnamed", battle(Module::default(), &[]));
+    machine.state.campaign.next.mission = 7;
+    let why = machine.begin_mission(rules(), &Stage::default()).unwrap_err();
+    assert_eq!(why.en, "there is no mission template 7");
+    assert!(machine.mission.is_none());
 }
 
 #[test]

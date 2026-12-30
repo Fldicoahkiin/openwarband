@@ -1,0 +1,39 @@
+//! Reads what missions need to know about a module from the files of the game.
+
+use crate::{Actions, Clips, Figure, ItemKind, Rulebook, Skeleton, capsules};
+use openwarband_assets::Library;
+use openwarband_module::{Problem, read};
+use openwarband_table::say;
+use std::path::Path;
+
+impl Rulebook {
+    /// Opens the actions, the items and the body of people. The library is that of the same module.
+    pub fn open(game: &Path, module: &str, library: &Library) -> Result<Self, Problem> {
+        let folder = game.join("Modules").join(module);
+        let bytes = |path: &Path, name: &str| {
+            std::fs::read(path.join(name)).map_err(|error| {
+                Problem::new(0, say!("it cannot be read: {error}", "读不了：{error}")).in_file(name)
+            })
+        };
+        let table = |name: &str| read(name, bytes(&folder, name)?);
+        let actions = Actions::new(&table("actions.txt")?)?;
+        let items = ItemKind::all(&table("item_kinds1.txt")?);
+        let (clips, _) = Clips::new(&actions, |name| library.clip(name).ok());
+        let mut rules = Self::new(actions, items);
+        let skeleton = library
+            .skeleton("skel_human")
+            .map_err(|error| Problem::new(0, error.to_string()).in_file("skeletons.brf"))?;
+        const BODIES: &str = "skeleton_bodies.xml";
+        let text = bytes(&game.join("Data"), BODIES)?;
+        let capsules = capsules(&String::from_utf8_lossy(&text), "skel_human");
+        let find = |name: &str| skeleton.bones.iter().position(|bone| bone.name == name);
+        let hands = [find("hand.L"), find("hand.R"), find("item.R")];
+        let [Some(left), Some(right), Some(item)] = hands else {
+            let what = say!("the skeleton `skel_human` has no hands", "骨架 `skel_human` 里没有手");
+            return Err(Problem::new(0, what).in_file("skeletons.brf"));
+        };
+        let skeleton = Skeleton::new(skeleton);
+        rules.figure = Some(Figure { skeleton, clips, capsules, item, hands: [left, right] });
+        Ok(rules)
+    }
+}

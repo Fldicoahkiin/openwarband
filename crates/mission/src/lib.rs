@@ -8,11 +8,13 @@
 
 mod actions;
 mod agents;
+mod book;
 mod channel;
 mod dress;
 mod fight;
 mod items;
 mod law;
+mod mind;
 mod mission;
 mod moves;
 mod shape;
@@ -26,9 +28,10 @@ pub use agents::{
 };
 pub use channel::{Channel, Happens, Held, PARAMETERS, Paces, Start};
 pub use dress::Random;
-pub use fight::{Blow, Blows, Effect, FIGHTING, Fighting, Figure, Way, soaked};
+pub use fight::{Blow, Blows, Effect, FIGHTING, Fighting, Figure, Swing, Way, soaked};
 pub use items::{Damage, Hurts, Item, ItemKind, ItemType, itp};
 pub use law::Law;
+pub use mind::{THINKING, Thinking, Thought, behavior};
 pub use mission::{DIVISIONS, Entry, Mission, Orders, Rulebook, TEAMS, Team};
 pub use moves::{Going, Moves};
 pub use shape::{Capsule, capsules};
