@@ -11,5 +11,6 @@ mod rules;
 mod running;
 mod screens;
 mod shown;
+mod sight;
 mod support;
 mod travel;

@@ -26,6 +26,7 @@ use crate::{
     },
     room::Growing,
     shown::Tables,
+    sight::Sight,
     state::{Kind, State},
     talks,
     text::{MOST_TEXT, fill, within},
@@ -224,6 +225,8 @@ pub struct Machine {
     pub words: Translation,
     /// The battle or the visit that goes on, if there is one.
     pub mission: Option<Box<Mission>>,
+    /// What scripts do to its picture.
+    pub sight: Sight,
     /// What the engine can do, in the order of the list of all operations, and whether plugins are asked before.
     does: Vec<(Option<How>, bool)>,
     pub(crate) hooks: Hooks,
@@ -323,6 +326,7 @@ impl Machine {
             screens: Screens::default(),
             words: Translation::default(),
             mission: None,
+            sight: Sight::default(),
             hooks: Hooks::default(),
             tables: Arc::default(),
             context_lines: vec![],

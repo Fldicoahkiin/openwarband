@@ -76,10 +76,22 @@ pub struct Happened {
 }
 
 /// What has happened, for the operations that ask.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub(crate) struct Happening {
-    kind: i64,
-    values: Vec<i64>,
+    pub kind: i64,
+    pub values: Vec<i64>,
+    /// What the triggers belong to that run now.
+    pub place: Option<Place>,
+    /// Where the next particles and lamps come, in metres along the axes of that thing, and their colour.
+    pub offset: [f32; 3],
+    pub color: [f32; 3],
+}
+
+impl Default for Happening {
+    fn default() -> Self {
+        // Scripts count colours in hundredths, and they begin at 255.
+        Self { kind: 0, values: vec![], place: None, offset: [0.0; 3], color: [2.55; 3] }
+    }
 }
 
 /// Triggers of plugins have numbers from here on.
@@ -205,7 +217,9 @@ impl Machine {
         if found.is_empty() {
             return None;
         }
-        self.during(Happening { kind, values: values.to_vec() }, |machine| {
+        let values = values.to_vec();
+        let happening = Happening { kind, values, place: Some(place), ..Happening::default() };
+        self.during(happening, |machine| {
             for trigger in found {
                 machine.pull(place, &trigger);
             }
@@ -220,7 +234,7 @@ impl Machine {
         let timed =
             |t: &&Trigger| t.check >= 0.0 || self.state.watches.contains_key(&(place, t.id));
         let found: Vec<_> = triggers.iter().filter(timed).cloned().collect();
-        self.during(Happening::default(), |machine| {
+        self.during(Happening { place: Some(place), ..Happening::default() }, |machine| {
             for trigger in found {
                 machine.pass_for(place, &trigger, time);
             }

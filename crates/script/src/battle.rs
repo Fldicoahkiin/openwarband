@@ -5,6 +5,7 @@ use crate::{
     Position,
     campaign::{AT_HAND, open},
     machine::Machine,
+    sight::ON_INIT_ITEM,
     triggers::{Happened, Place},
 };
 use glam::{Mat3, Vec2, Vec3};
@@ -171,9 +172,11 @@ impl Machine {
             }
         }
         self.mission = Some(Box::new(mission));
+        self.sight.begin(self.weather());
         let place = Place::Mission(next.mission as u32);
         self.rearm(place);
         self.event(place, BEFORE_MISSION_START, &[]);
+        self.sight.light_up();
         let mut lacking = vec![];
         for (line, record) in template.records.iter().enumerate() {
             if record.flags & VISITOR_SOURCE == 0 {
@@ -387,6 +390,17 @@ impl Machine {
         })
     }
 
+    /// Tells the triggers of an item that somebody has it now, by its place among his things.
+    pub(crate) fn tell_item(&mut self, id: AgentId, place: usize) {
+        let Some(mission) = &self.mission else { return };
+        let item = mission.agents.gear.get(id).and_then(|gear| gear.items.get(place)?.as_ref());
+        let (Some(item), troop) = (item, mission.agents.origins[id].troop) else { return };
+        let item = Place::Item(item.kind);
+        if self.listens(item, ON_INIT_ITEM) {
+            self.event(item, ON_INIT_ITEM, &[id as i64, troop]);
+        }
+    }
+
     /// Lets a horse without a rider come.
     pub(crate) fn bring_horse(&mut self, item: Item, at: Frame) -> bool {
         match &self.mission {
@@ -420,6 +434,9 @@ impl Machine {
         };
         if let Some(player) = player {
             self.lead(player, id as i64);
+        }
+        for place in 0..self.mission.as_ref().map_or(0, |m| m.agents.gear[id].items.len()) {
+            self.tell_item(id, place);
         }
         for id in [Some(id), horse].into_iter().flatten() {
             self.event(Place::Mission(template), ON_AGENT_SPAWN, &[id as i64]);

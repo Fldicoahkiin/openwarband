@@ -217,16 +217,17 @@ fn worn_at(what: ItemType) -> Option<usize> {
     }
 }
 
-fn equip(mission: &mut Mission, id: AgentId, values: &Values) {
-    let Ok(kind) = u32::try_from(values.get(1)) else { return };
-    let Some(what) = mission.rules.items.get(kind as usize).map(|kind| kind.what) else { return };
+/// The answer is the place of the new item among his things.
+fn equip(mission: &mut Mission, id: AgentId, values: &Values) -> Option<usize> {
+    let kind = u32::try_from(values.get(1)).ok()?;
+    let what = mission.rules.items.get(kind as usize)?.what;
     let gear = &mission.agents.gear[id];
     let wanted = values.given(2).filter(|place| (1..=WEAPON_SLOTS as i64).contains(place));
     let place = worn_at(what).or_else(|| {
         let empty = || (0..WEAPON_SLOTS).find(|place| gear.items[*place].is_none());
         wanted.map(|place| place as usize - 1).or_else(empty)
     });
-    let Some(place) = place else { return };
+    let place = place?;
     let item = Item::new(&mission.rules.items, kind, values.get(3) as i32);
     let gear = &mut mission.agents.gear[id];
     gear.items[place] = Some(item);
@@ -234,6 +235,7 @@ fn equip(mission: &mut Mission, id: AgentId, values: &Values) {
         gear.other_way[place] = false;
         mission.hold(id, Some(place));
     }
+    Some(place)
 }
 
 fn unequip(mission: &mut Mission, id: AgentId, values: &Values) {
@@ -421,7 +423,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             let life = &mut mission.agents.lives[id];
             let value = v.get(1) as f32;
             let health = if v.is_on(2) { value } else { value / 100.0 * life.most };
-            life.health = health.clamp(0.0, life.most);
+            life.health = health.min(life.most).max(0.0);
         })
     }),
     ("agent_set_max_hit_points", |m, v| {
@@ -497,7 +499,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         change(m, v, |mission, id, v| {
             let most = slot(mission, id, v.get(1)).map(|item| item.most_ammo(&mission.rules.items));
             if let (Some(most), Some(item)) = (most, slot_mut(mission, id, v.get(1))) {
-                item.ammo = v.get(2).clamp(0, most.into()) as i32;
+                item.ammo = v.get(2).min(most.into()).max(0) as i32;
             }
         })
     }),
@@ -511,7 +513,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             let kinds = &mission.rules.items;
             let most = slot(mission, id, v.get(1)).map(|item| item.most_hit_points(kinds));
             if let (Some(most), Some(item)) = (most, slot_mut(mission, id, v.get(1))) {
-                item.hit_points = v.get(2).clamp(0, most.into()) as i32;
+                item.hit_points = v.get(2).min(most.into()).max(0) as i32;
             }
         })
     }),
@@ -543,7 +545,15 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
     ("agent_set_wielded_item", |m, v| change(m, v, wield)),
-    ("agent_equip_item", |m, v| change(m, v, equip)),
+    ("agent_equip_item", |m, v| {
+        let (id, values) = (m.whom(v, 0), m.values(v));
+        if let (Some(mission), Some(id)) = (&mut m.mission, id)
+            && let Some(place) = equip(mission, id, &values)
+        {
+            m.tell_item(id, place);
+        }
+        true
+    }),
     ("agent_unequip_item", |m, v| change(m, v, unequip)),
     // What he does.
     ("agent_get_animation", |m, v| {

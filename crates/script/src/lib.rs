@@ -50,6 +50,7 @@ mod room;
 mod save;
 mod screens;
 mod shown;
+mod sight;
 mod slots;
 mod state;
 mod steps;
@@ -84,13 +85,14 @@ pub use outside::{Keys, Options};
 pub use parameters::{LEVELS, MAP, MapRules, PARAMETERS, Rules};
 pub use program::{Part, Program};
 pub use shown::{Making, Met, Shown};
+pub use sight::{Burst, Eye, Flow, Hanging, Holder, Hung, Sight, Skies, Weather};
 pub use state::{Kind, Position, Slots, State};
 pub use talks::{Answer, Speaker, Talk};
 pub use travel::{Aim, Battle, Rest, Seen};
 pub use triggers::{Happened, Place};
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 24] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 25] = [
     agents::OPERATIONS,
     agents::FACTORS.as_flattened(),
     clock::OPERATIONS,
@@ -107,6 +109,7 @@ const OPERATIONS: [&[(&str, machine::Does)]; 24] = [
     realms::OPERATIONS,
     screens::OPERATIONS,
     shown::OPERATIONS,
+    sight::OPERATIONS,
     slots::OPERATIONS,
     strings::OPERATIONS,
     talks::OPERATIONS,
@@ -125,7 +128,12 @@ pub fn is_of_menus(name: &str) -> bool {
 
 /// Whether an operation belongs to a battle or a visit, so that it does something only while one goes on.
 pub fn is_of_missions(name: &str) -> bool {
-    let all = [agents::OPERATIONS, agents::FACTORS.as_flattened(), teams::OPERATIONS];
+    let all = [
+        agents::OPERATIONS,
+        agents::FACTORS.as_flattened(),
+        sight::OPERATIONS,
+        teams::OPERATIONS,
+    ];
     name == "try_for_agents" || all.into_iter().flatten().any(|(own, _)| *own == name)
 }
 

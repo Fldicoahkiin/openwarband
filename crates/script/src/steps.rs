@@ -80,6 +80,7 @@ impl Machine {
         }
         self.settle();
         self.show();
+        self.look_on(milliseconds / 1000.0);
         self.keys.clicked.clear();
         self.keys.released.clear();
     }

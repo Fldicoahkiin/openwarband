@@ -101,6 +101,13 @@ impl Keys {
             && self.has(game_key, &self.down)
     }
 
+    /// Whether the player has just asked the game itself for this.
+    pub(crate) fn clicks(&self, game_key: i64) -> bool {
+        !self.disabled.contains(&game_key)
+            && !self.omitted.contains(&game_key)
+            && self.has(game_key, &self.clicked)
+    }
+
     fn key(&self, game_key: i64, other: bool) -> i64 {
         let mapped = usize::try_from(game_key).ok().and_then(|at| self.mapped.get(at));
         mapped.map_or(0, |two| two[usize::from(other)])
