@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文**
 
-OpenWarband 是开发中的开源引擎，用来运行《骑马与砍杀：战团》的模组，用 Rust 写成。它和战团的关系，就像 [OpenMW](https://openmw.org/) 和《上古卷轴 3：晨风》：它是一个独立的程序，读取你自己的游戏文件，代替游戏原来的程序。它用 Vulkan 1.3 或 Direct3D 11 画出画面，运行 Lua 插件。同一台电脑上的 AI 可以通过 [MCP](docs/zh-CN/ai.md) 使用它。
+OpenWarband（简称 OWB，中文叫 Open 战团）是开发中的开源引擎，用来运行《骑马与砍杀：战团》的模组，用 Rust 写成。它和战团的关系，就像 [OpenMW](https://openmw.org/) 和《上古卷轴 3：晨风》：它是一个独立的程序，读取你自己的游戏文件，代替游戏原来的程序。它用 Vulkan 1.3 或 Direct3D 11 画出画面，运行 Lua 插件。同一台电脑上的 AI 可以通过 [MCP](docs/zh-CN/ai.md) 使用它。
 
 **它现在还不能玩模组。** 场景、动作、特效和插件已经能用。模组脚本、菜单、战斗和战役正在做，次序见[路线图](docs/zh-CN/roadmap.md#order)。
 
@@ -186,9 +186,10 @@ python3 tools/docs.py                           # 每一页的两种语言，和
 
 没有前人的努力，就没有今天的 OpenWarband。
 
-- **Warband Script Enhancer（WSE）** 由 cmpxchg8b 创始，[K700](https://github.com/Ruslan-700/WSE) 接着维护。它给模组加上了游戏原本没有的操作、脚本和触发器，还修好了引擎的一些错误。
+- **Warband Script Enhancer（WSE）** 由 cmpxchg8b 创始，[K700](https://github.com/Ruslan-700/WSE) 接着维护。它给模组加上了游戏原本没有的操作、脚本和触发器，还修好了引擎的一些错误。它公开的源码也让人看懂了原版引擎的结构。cmpxchg8b 还写出了原版的地形生成（[TerrainGen](https://github.com/Swyter/warband-terraingen)，由 Swyter 找回）和更快的模块系统编译器。
 - **[Warband Script Enhancer 2（WSE2）](https://github.com/Ruslan-700/WSE2-Releases)** 由 K700 开发。它重新实现了游戏的主程序，带来几百个新操作、Lua 脚本和 64 位版本。它仍在更新。
 - **[OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)** 由 zhangzhao-gg 开发，用来读取和展示游戏的资源，OpenWarband 有一部分代码改编自它。
+- **Lav** 等人写的 `header_operations expanded`，把每个操作的含义和坑都讲清楚了。
 - **战团的模组开发者们** 出主意、给样本、提建议，说出了他们需要什么。
 - **TaleWorlds Entertainment** 做出了这款游戏，并公开了模块系统，才有了后来的一切。
 

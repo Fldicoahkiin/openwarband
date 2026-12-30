@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-OpenWarband is an open-source engine in development that runs modules of Mount & Blade: Warband, written in Rust. It is to Warband what [OpenMW](https://openmw.org/) is to Morrowind: a program of its own that reads the files of the game that you own, and takes the place of the program of the game. It draws with Vulkan 1.3 or Direct3D 11 and runs plugins in Lua. An AI on the same computer can use it through [MCP](docs/ai.md).
+OpenWarband (OWB for short) is an open-source engine in development that runs modules of Mount & Blade: Warband, written in Rust. It is to Warband what [OpenMW](https://openmw.org/) is to Morrowind: a program of its own that reads the files of the game that you own, and takes the place of the program of the game. It draws with Vulkan 1.3 or Direct3D 11 and runs plugins in Lua. An AI on the same computer can use it through [MCP](docs/ai.md).
 
 **It cannot play a module yet.** Scenes, movement, effects and plugins work. Module scripts, menus, battles and the campaign are being built, in the order of the [roadmap](docs/roadmap.md#order).
 
@@ -186,9 +186,10 @@ The second command also needs Windows, Visual C++, Python with numpy and Pillow,
 
 Without the work of those who came before, there would be no OpenWarband.
 
-- **Warband Script Enhancer (WSE)**, begun by cmpxchg8b and carried on by [K700](https://github.com/Ruslan-700/WSE), gave modules operations, scripts and triggers that the game did not have, and repaired faults of its engine.
+- **Warband Script Enhancer (WSE)**, begun by cmpxchg8b and carried on by [K700](https://github.com/Ruslan-700/WSE), gave modules operations, scripts and triggers that the game did not have, and repaired faults of its engine. Its public source also shows how the original engine is built. cmpxchg8b wrote down how the original makes terrain ([TerrainGen](https://github.com/Swyter/warband-terraingen), recovered by Swyter), and a faster compiler for the module system, too.
 - **[Warband Script Enhancer 2 (WSE2)](https://github.com/Ruslan-700/WSE2-Releases)** by K700 rebuilt the program of the game, and brought it hundreds of operations, scripts in Lua and a 64-bit version. It is still being developed.
 - **[OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)** by zhangzhao-gg reads and shows the resources of the game, and parts of OpenWarband are adapted from it.
+- **Lav** and others explained every operation and its traps in `header_operations expanded`.
 - **The developers of Warband modules** who gave ideas, samples and advice, and said what they need.
 - **TaleWorlds Entertainment** made the game and published its module system, and so made all of this possible.
 

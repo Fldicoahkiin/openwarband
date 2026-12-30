@@ -2,33 +2,30 @@
 
 [README](../README.md) · [Design](design.md) · [Places](places.md) · **Provenance** · [简体中文](zh-CN/provenance.md)
 
-OpenWarband is based on the sources below. Whoever contributes code has to be able to say where each piece
-of knowledge came from.
+OpenWarband is written again after the rules of the original. It is not adjusted until it looks similar. Whoever contributes code has to be able to say where each rule comes from.
 
-**Do not use in contributions:**
+**Rules come from here, in this order:**
 
-- Disassembled or decompiled code of Warband, WSE or WSE2, their `.pdb` files, and memory layouts or
-  addresses taken from them.
-- The shader files that ship with Warband or WSE2, compiled or as source.
-- Repositories and posts that pass on any of the above.
+1. The files of the game that the player owns: resources, pictures, text tables, scenes, `module.ini`, `postfx.txt`, and the source of shaders that comes with the game and with modules (`postFX.fx`, `mbsrc.fx`).
+2. The module system that TaleWorlds has published, and what the community has written about it, such as `header_operations expanded` by Lav.
+3. Source code that circulates in public:
+   - Warband Script Enhancer 4.8.5 by cmpxchg8b, carried on by K700. It describes the data of the original engine and more than four hundred operations.
+   - [TerrainGen](https://github.com/Swyter/warband-terraingen) by cmpxchg8b, recovered by Swyter. It makes the terrain of the original from a terrain code.
+   - [ModuleSystem++](https://github.com/Swyter/modulesystem-plus-plus) by cmpxchg8b.
+4. Only what none of these say is read out of the running game with operations of scripts. Such numbers check a rule. They are not used to guess one.
 
-**Fine to use:**
+**How they are used:** first the rule is understood, then code of our own is written for it. The code names its source, and [THIRD_PARTY.md](../THIRD_PARTY.md) lists it.
 
-- Game files that a player owns: archives, textures, text tables, scenes.
-- The module system that TaleWorlds published.
-- Public descriptions of file formats, and open source tools whose licence allows it. Name them in the
-  code, and list adapted code in [THIRD_PARTY.md](../THIRD_PARTY.md).
-- What the game shows on screen, and what can be measured from it.
+**What is not done:**
 
-**What goes into the repository:** no game files, shaders or texts, and no pictures made from them.
-Tests read the game from a folder named by `OPENWARBAND_GAME`. A shader's name in a material is data; its
-contents are not to be opened.
+- WSE2 is not decompiled, and its `.pdb` is not used. It is closed, and its author has said that the source stays private. What it publishes, such as headers, explanations and the list of changes, may be used.
+- No code of others is copied wholesale.
+- No files, shaders or texts of the game go into the repository, and no pictures made with them. Tests read the game from the folder that `OPENWARBAND_GAME` names.
 
-**Numbers that were measured.** The light of places comes from pictures of the running game that were
-taken for it. The curve for the brightness of the ground by the angle of view is a fit to eight of
-them. [Places](places.md#ground) has the numbers of each picture next to the curve. Shaders of that
-kind are common, and none was looked at for it. The distances of letters and
-lines, the line ends and the order of parts of [screens](screens.md#rules) were read from pictures of the
-running original too, with a presentation that was written for it.
+**What does not follow this page yet:**
+
+- [ ] Players have to take height and kind of the ground from their own game. It is not made from the terrain code yet.
+- [ ] The light of scenes, ground that gets brighter at a flat angle, bloom and exposure were adjusted to pictures. They are not the formulas from the source of the shaders yet.
+- [ ] The figures of the examples have movements and rules for crowds of their own. People who follow the table of actions and the AI of the original are not there yet.
 
 Say in the pull request what a file format rule, constant or formula is based on.

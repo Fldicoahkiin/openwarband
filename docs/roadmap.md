@@ -11,6 +11,8 @@ First it behaves like the original, then every part of it is opened for authors 
 - [Graphics](#graphics)
 - [Plugins](#plugins)
 - [Operations of module scripts](#operations)
+- [The compiler, and other languages](#languages)
+- [Multiplayer](#multiplayer)
 - [Rules that the original has built in](#fixed)
 - [A place to publish plugins](#index)
 - [What people need to make and share modules](#ecosystem)
@@ -109,7 +111,24 @@ Module scripts are written in operations, such as spawning somebody or playing a
 - [ ] When a module uses an operation that is missing, the engine names the operation and the script it is in, and does not quit.
 - [ ] When a new version of WSE2 adds operations, the list follows.
 
-What modules really use comes first: the `scripts.txt` of ten modules together use 781 operations, all of them from the original. Those of WSE2 are ordered by how much the modules that depend on it use them. What an operation means comes from public descriptions, is checked in the running game and is kept by an automatic test. For an operation that only makes sense inside WSE2, the list says what to use here.
+What each operation means comes from public descriptions and source code, see [Provenance](provenance.md), and is checked with the scripts of real modules. What modules really use comes first. [How far modules run](compatibility.md) says how much is there.
+
+<a id="languages"></a>
+## The compiler, and other languages
+
+- [ ] The compiler of the module system is part of the engine. It reads the `module_*.py` of the author without Python being installed, and writes the same files as the official one, byte for byte. A mistake is reported with its file and line. Only what has changed is compiled, and the running game uses it as soon as it is saved.
+- [ ] A compiled module can be turned back into source.
+- [ ] Native libraries in C++ and Rust and plugins in Lua can add operations, which are written in the module system like those of the original. They can call scripts of the module, and read and write the same data. One module can use several of these together.
+- [ ] AI can look up and call every operation, script, table and trigger through the same interface.
+- [ ] Scripts are compiled to machine code, for battles of thousands.
+
+<a id="multiplayer"></a>
+## Multiplayer
+
+- [ ] The operations for multiplayer of the original and of WSE2 are there, and modules such as Persistent Kingdoms run.
+- [ ] A server without a picture runs on Windows and Linux.
+- [ ] Authors define messages of their own and say which data is shared and how often. The engine does the rest.
+- [ ] Whoever loses the connection can come back into the game.
 
 <a id="fixed"></a>
 ## Rules that the original has built in
@@ -193,9 +212,10 @@ Every step ends at something that can be checked, and the next one starts after 
 | [ ] 8 | Other modules | The folder of Prophesy of Pendor is put in place, no file is changed, and it gets through the same game. Viking Conquest follows |
 | [ ] 9 | Ten thousand people | A battle of ten thousand runs at 100 pictures a second on a machine that is named |
 | [ ] 10 | Editor and index of plugins | [Everything that people need to make and share modules](#ecosystem) is there |
-| [ ] 11 | Vehicle physics | The plugin passes all of its own verification scenes with the same numbers as in WSE2 |
+| [ ] 11 | Multiplayer | A module for multiplayer runs with a server of its own, and people on two computers play it to the end |
+| [ ] 12 | Vehicle physics | The plugin passes all of its own verification scenes with the same numbers as in WSE2 |
 
-Step 3 is made together with an action module, which says what it needs and shows whether it is good to use. From step 4 on, an AI plays through every step over [MCP](ai.md) to check it. Multiplayer is not in this table.
+Step 3 is made together with an action module, which says what it needs and shows whether it is good to use. From step 4 on, an AI plays through every step over [MCP](ai.md) to check it.
 
 <a id="release"></a>
 ## What is done before OpenWarband is announced
@@ -236,4 +256,6 @@ Vehicle physics does all of its computing in a dynamic library that exchanges da
 <a id="rules"></a>
 ## Where rules and numbers come from
 
-What is in the files is read from the files. What is not, such as damage, movement speeds and the generation of terrain, is measured in the running original. The method and the data go into the repository, followed by a rule that fits them and a note of its error. [Provenance](provenance.md) says what may be used.
+From the files of the game first, then from the published module system and from source code that circulates in public. Only what none of these say is read out of the running game, and used to check. Nothing is adjusted until it looks similar. [Provenance](provenance.md) lists the sources.
+
+Every such rule is the default and can be replaced: how terrain is made from its code, how a material is lit, how damage is worked out, what the AI decides. Authors and AI do so through the same public interface.
