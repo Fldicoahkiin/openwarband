@@ -1,7 +1,10 @@
 //! `openwarband`: draws scenes without a window. Every command answers with JSON on standard output.
 
+mod layers;
+
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use layers::Layers;
 use openwarband::{
     Fire, day,
     picture::Picture,
@@ -138,6 +141,8 @@ enum Command {
         #[arg(long, env = "OPENWARBAND_GAME")]
         game: PathBuf,
     },
+    /// List the plugins that lie over a module, say who has changed what, and choose others
+    Layers(Layers),
     /// Compare two PNGs of the same size
     Compare {
         first: PathBuf,
@@ -514,6 +519,7 @@ fn run(command: Command) -> Result<Value> {
             }
             Ok(json!({ "people": people }))
         }
+        Command::Layers(layers) => layers.run(),
         Command::Compare { first, second, diff } => {
             let (a, b) = (Picture::load(&first)?, Picture::load(&second)?);
             // The top left corner of a scene shows its background.
