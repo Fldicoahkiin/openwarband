@@ -368,8 +368,8 @@ pub const TOOLS: &[Function] = &[
             maybe(
                 "name",
                 Kind::Text,
-                "Tells only values with this in their name. For the numbers in the files of effects and surfaces, name a plugin or a file, such as `landing.effects`.",
-                "只列名称里有这段文字的值。要列特效和表面文件里的数字，写插件或文件的名称，例如 `landing.effects`。",
+                "Tells only values with this in their name. For the numbers in the files of effects and surfaces, name a plugin or a file, such as `landing.effects`, and for the parameters of the engine `engine.` or a part of it, such as `engine.crowd`.",
+                "只列名称里有这段文字的值。要列特效和表面文件里的数字，写插件或文件的名称，例如 `landing.effects`；要列引擎的参数，写 `engine.` 或其中一部分，例如 `engine.crowd`。",
             ),
             maybe(
                 "write",
@@ -383,14 +383,20 @@ pub const TOOLS: &[Function] = &[
                 given(
                     "values",
                     Kind::Table,
-                    "By name: the value, its default, and its lowest and highest value or the choices. A number in a file also has the file and the line. After a change, only what has changed.",
-                    "按名称：现在的值、默认值、最小和最大值或者可选的几个。文件里的数字还有文件名和行号。改过之后只列改了的。",
+                    "By name: the value, its default, and its lowest and highest value or the choices. A number in a file also has the file and the line, and a parameter of the engine where its default comes from and who has changed it. After a change, only what has changed.",
+                    "按名称：现在的值、默认值、最小和最大值或者可选的几个。文件里的数字还有文件名和行号，引擎的参数还有默认值从哪里来、是谁改的。改过之后只列改了的。",
                 ),
                 maybe(
                     "numbers_in_files",
                     Kind::Number,
                     "How many numbers there are in files that `name` can list.",
                     "文件里有多少个数字，用 `name` 可以列出。",
+                ),
+                maybe(
+                    "parameters",
+                    Kind::Number,
+                    "How many parameters the engine has that `name` can list.",
+                    "引擎有多少个参数，用 `name` 可以列出。",
                 ),
                 maybe(
                     "left_out",
@@ -408,8 +414,8 @@ pub const TOOLS: &[Function] = &[
             text("", ""),
         ),
         text: text(
-            "Lists the values that plugins let the player change, and changes them. The settings file of the player stays as it is. With the access `test`, so are the numbers in the files of effects and surfaces: how fast dust flies, how far something swells. What was tried counts from the next effect on, and at once on surfaces.",
-            "列出插件允许玩家改的值，也能改。玩家自己的设置文件不变。有 `test` 权限时，特效和表面文件里的数字也能这样改：尘土飞多快，表面鼓起多少。特效从下一次起用新的数，表面马上就用。",
+            "Lists the values that plugins let the player change, and changes them. The settings file of the player stays as it is. With the access `test`, so are the numbers in the files of effects and surfaces, how fast dust flies, how far something swells, and the [parameters](parameters.md) of the engine. What was tried counts from the next effect on, and at once for everything else.",
+            "列出插件允许玩家改的值，也能改。玩家自己的设置文件不变。有 `test` 权限时，特效和表面文件里的数字（尘土飞多快，表面鼓起多少）和引擎的[参数](parameters.md)也能这样改。特效从下一次起用新的数，其他的马上就用。",
         ),
         changes: true,
     },

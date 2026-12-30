@@ -35,7 +35,7 @@ pub use graph::{
 pub use leftover::{Fade, Leftover};
 pub use movement::{About, Movement, Stand, abouts};
 pub use openwarband_table::{Language, Problem, Words};
-pub use parameters::{PARAMETERS, Parameter};
+pub use parameters::PARAMETERS;
 pub use person::{Blow, Doing, Person, STEP};
 pub use physique::{Joint, Part, Physique};
 pub use playing::{Cause, Told};

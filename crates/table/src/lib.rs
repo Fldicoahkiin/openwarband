@@ -1,4 +1,5 @@
-//! Reads text files that hold a Lua table with nothing but data.
+//! Reads text files that hold a Lua table with nothing but data, and keeps the [`Parameters`] of the
+//! engine.
 //!
 //! `return { … }` with names, texts, numbers, sums of numbers, and tables within tables. Nothing in
 //! it can be called, so reading a file takes no longer than its length allows, and every value knows
@@ -22,11 +23,13 @@
 //! );
 //! ```
 
+mod parameter;
 mod problem;
 mod table;
 mod tune;
 
 pub use openwarband_words::{Language, Words, say};
+pub use parameter::{By, Form, Given, Origin, Parameter, Parameters, Present};
 pub use problem::{Problem, Said, meant, short};
 pub use table::{Kind, MOST_BYTES, MOST_DEPTH, Table, Value, parse};
 pub use tune::{Number, changed, numbers};

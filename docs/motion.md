@@ -229,19 +229,11 @@ A thrown body collides with the ground and with walls, comes to rest, and gets u
 
 With `crowd.knocks`, the body loses speed to him, more if it hits him with the trunk than with a hand, and the push is as many metres as somebody flies who is thrown so fast. The rules say what he does, as after a blow: `{ from = "any", to = "thrown", on = "bumped", when = "push > 0.8" }`. Without a rule for `bumped` he stands there like a post.
 
-**In a crowd,** people walk straight on. Those who get too close to each other are softly pressed apart, so many can press in on one. A [target](script.md#people) gives way to nobody. These parameters change that for everybody, while the game runs:
+**In a crowd,** people walk straight on. Those who get too close to each other are softly pressed apart, so many can press in on one. A [target](script.md#people) gives way to nobody. How wide they are and how hard they press is set after [measurements of the original](measurements.md#crowd).
 
 <a id="crowds"></a>
 
-| Parameter | At first | What it does |
-|---|---|---|
-| `crowd.around` | off | People go around each other and slow down before whoever is in the way. They look 1.2 s ahead, and pass on the right if both sides are free |
-| `crowd.knocks` | off | Whoever is thrown knocks over people who stand in his way, is stopped by them, and lies on top of others. It holds for those who are thrown from then on |
-| `crowd.width` | 0.47 | How wide somebody is for others, as a share of his height |
-| `crowd.press` | 4 | How hard those who are closer than that press each other apart: metres a second for each metre |
-| `crowd.soft` | 0.12 | How many metres somebody gets into another one before he comes no farther |
-
-A plugin sets them with [`plugin.set_parameter`](script-api.md#plugin-set-parameter), and a program with `World::set_parameter`.
+[Parameters](parameters.md#crowd) change that for everybody while the game runs. With `crowd.around`, people go around each other and slow down before whoever is in the way: they look 1.2 s ahead, and pass on the right if both sides are free. A plugin sets it with [`plugin.set_parameter`](script-api.md#plugin-set-parameter), and a program with `World::follow`.
 
 - [ ] Limbs that come off, bones that are hidden, and joints that change while the game runs
 - [ ] Steps of your own between the movement, the feet and the physics

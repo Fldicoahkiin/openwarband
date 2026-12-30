@@ -114,7 +114,7 @@ cargo run --release --bin openwarband-window -- examples/plugins/blockman --game
 
 | 你想 | 读 |
 |---|---|
-| 写插件 | [Lua 插件](docs/zh-CN/script.md)，再看[全部函数](docs/zh-CN/script-api.md) |
+| 写插件 | [Lua 插件](docs/zh-CN/script.md)，再看[全部函数](docs/zh-CN/script-api.md)和引擎的[参数](docs/zh-CN/parameters.md) |
 | 放进模型或动作 | [模型的读取](docs/zh-CN/model.md)，和[支持的格式](docs/zh-CN/content.md#formats) |
 | 让角色走路、打斗、倒下 | [教程：一个会打的角色](docs/zh-CN/motion-tutorial.md)，再看[动作](docs/zh-CN/motion.md) |
 | 做特效和声音 | [特效](docs/zh-CN/effects.md) |

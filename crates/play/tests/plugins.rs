@@ -429,6 +429,29 @@ fn settings_reach_the_plugin_and_stay() {
 }
 
 #[test]
+fn the_player_changes_parameters_of_the_engine_in_the_same_file() {
+    let folder = Folder::new("parameters");
+    folder.write("engine/main.lua", "plugin.log('here')").write("a/main.lua", "");
+    let file = folder.0.join("settings.json");
+    std::fs::write(&file, r#"{ "engine": { "crowd.press": 6, "crowd.pres": 7 } }"#).unwrap();
+    let options = || Options { settings: Some(file.clone()), ..folder.options() };
+    let mut host = Host::new(options()).unwrap();
+    let press = |host: &Host| host.world().parameters.value("crowd.press");
+    assert_eq!(press(&host), 6.0);
+    let problems: Vec<_> = host.problems().into_iter().map(|p| (p.plugin, p.what)).collect();
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(problems.iter().all(|(plugin, _)| plugin == "engine"), "{problems:?}");
+    assert!(problems[0].1.contains("Did you mean `crowd.press`?"), "{problems:?}");
+    assert!(problems[1].1.contains("the settings of the engine have this name"), "{problems:?}");
+    // Nearest to what is asked for, and still there the next time.
+    assert_eq!(
+        host.set("engine", "crowd.press", Choice::Number(99.0)).unwrap(),
+        Choice::Number(20.0)
+    );
+    assert_eq!(press(&Host::new(options()).unwrap()), 20.0);
+}
+
+#[test]
 fn a_changed_plugin_is_loaded_again_with_those_that_use_it() {
     let folder = Folder::new("reload");
     let base = |n: u32| {

@@ -42,8 +42,8 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`plugin.target(x, y, z, radius, height)`](#plugin-target) | Puts up something that people can hit, and that is not drawn | yes |  |
 | [`target:move(x, y, z[, height])`](#target-move) | Moves it to a place | yes |  |
 | [`target:remove()`](#target-remove) | Takes it away | yes |  |
-| [`plugin.set_parameter(name, value)`](#plugin-set-parameter) | Changes a number of the engine for everybody, from the next step on, such as how [people in a crowd](motion | yes |  |
-| [`plugin.parameters()`](#plugin-parameters) | Lists the numbers of the engine that can be changed while the game runs |  | yes |
+| [`plugin.set_parameter(name, value)`](#plugin-set-parameter) | Changes one of the [parameters](parameters | yes |  |
+| [`plugin.parameters()`](#plugin-parameters) | Lists the [parameters](parameters |  | yes |
 | [`plugin.scene.people(x, y, z, radius, dx, dy, dz[, options])`](#plugin-scene-people) | Finds everybody whom a ball touches |  | yes |
 | [`plugin.shapes()`](#plugin-shapes) | A place for triangles that are written anew all the time | yes |  |
 | [`shapes:triangles(vertices[, options])`](#shapes-triangles) | Adds triangles to the next picture, drawn in this order | yes |  |
@@ -471,7 +471,7 @@ Takes it away.
 <a id="plugin-set-parameter"></a>
 ## `plugin.set_parameter(name, value)`
 
-Changes a number of the engine for everybody, from the next step on, such as how [people in a crowd](motion.md#crowds) behave towards each other. If several plugins set the same one, the last counts. When a plugin ends, what it has set ends with it.
+Changes one of the [parameters](parameters.md) of the engine for everybody, from the next step on, such as how [people in a crowd](motion.md#crowds) behave towards each other. If several plugins set the same one, the last counts, and the player counts before all of them. When a plugin ends, what it has set ends with it.
 
 | | | |
 |---|---|---|
@@ -481,7 +481,7 @@ Changes a number of the engine for everybody, from the next step on, such as how
 <a id="plugin-parameters"></a>
 ## `plugin.parameters()`
 
-Lists the numbers of the engine that can be changed while the game runs.
+Lists the [parameters](parameters.md) of the engine as they are at present.
 
 Gives a list of tables. 
 
@@ -492,6 +492,8 @@ Gives a list of tables.
 | `start` |  | What it is if nobody changes it. |
 | `from` `to` | number, not always there | The limits of a number. |
 | `text` | text | What it does, in the language of the player. |
+| `origin` | text | Where `start` comes from: the original, a file of it, or this engine. |
+| `by` | text, not always there | Who has changed it: a module, a plugin or the player. |
 
 <a id="plugin-scene-people"></a>
 ## `plugin.scene.people(x, y, z, radius, dx, dy, dz[, options])`

@@ -6,6 +6,7 @@ use glam::Vec3;
 use openwarband_motion::{
     Cause, Figure, Graph, PARAMETERS, Person, PersonId, STEP, Target, Told, Whom, World,
 };
+use openwarband_table::{By, Parameters};
 use std::{f32::consts::PI, sync::Arc};
 use support::{MAN_MOVES, man};
 
@@ -22,9 +23,14 @@ impl Game {
     /// People who go around each other, and bodies that knock over whoever stands in their way.
     fn careful() -> Self {
         let mut game = Self::new();
-        for (name, value) in [("around", 1.0), ("knocks", 1.0), ("width", 0.34), ("press", 5.0)] {
-            assert!(game.world.set_parameter(&format!("crowd.{name}"), value));
+        let mut parameters = Parameters::of(&PARAMETERS);
+        for name in ["crowd.around", "crowd.knocks"] {
+            parameters.set(By::Player, name, true).unwrap();
         }
+        for (name, value) in [("crowd.width", 0.34), ("crowd.press", 5.0)] {
+            parameters.set(By::Player, name, value).unwrap();
+        }
+        game.world.follow(&parameters);
         game
     }
 
@@ -437,29 +443,4 @@ fn a_body_flies_through_people_who_are_only_told_a_light_push() {
     let bumps = game.world.take_bumps();
     let hit = bumps.iter().find(|bump| bump.whom == Some(Whom::Person(stands))).unwrap();
     assert!(hit.push > 0.0 && hit.push < 0.31, "{hit:?}");
-}
-
-#[test]
-fn parameters_have_limits_and_are_on_the_pages() {
-    let mut world = World::new();
-    let pages =
-        [include_str!("../../../docs/motion.md"), include_str!("../../../docs/zh-CN/motion.md")];
-    for parameter in &PARAMETERS {
-        let name = parameter.name;
-        assert_eq!(world.parameter(name), Some(parameter.start), "{name}");
-        assert!(world.set_parameter(name, 1e9) && world.parameter(name) == Some(parameter.to));
-        assert!(
-            !world.set_parameter(name, f32::NAN) && world.parameter(name) == Some(parameter.to)
-        );
-        assert!(world.set_parameter(name, parameter.start));
-        let start = match (parameter.switch, parameter.start > 0.5) {
-            (true, on) => ["off", "on"][usize::from(on)].to_owned(),
-            (false, _) => parameter.start.to_string(),
-        };
-        let row = format!("| `{name}` | {start} |");
-        assert!(pages[0].contains(&row), "docs/motion.md has no line that begins with {row}");
-        let row = row.replace("| off |", "| 关 |").replace("| on |", "| 开 |");
-        assert!(pages[1].contains(&row), "docs/zh-CN/motion.md has no line with {row}");
-    }
-    assert!(!world.set_parameter("crowd.arround", 1.0) && world.parameter("crowd").is_none());
 }

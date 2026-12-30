@@ -1,7 +1,9 @@
 //! Values that plugins let the player change, and for those who test, the numbers in their files.
 
 use crate::{Desk, Done, Failure, list, needs_test, object, words};
-use openwarband_play::{Choice, Host, Play, Setting, Settings, Tunable};
+use openwarband_play::{
+    By, Choice, ENGINE, Form, Given, Host, Parameter, Play, Setting, Settings, Tunable,
+};
 use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,6 +15,15 @@ enum Known {
     Setting(Setting),
     /// A number in a file.
     Number(Tunable),
+    /// A parameter of the engine, and who has changed it.
+    Parameter(&'static Parameter, f64, Option<Words>),
+}
+
+fn choice(given: Given) -> Choice {
+    match given {
+        Given::Flag(on) => Choice::Flag(on),
+        Given::Number(number) => Choice::Number(number),
+    }
 }
 
 impl Known {
@@ -21,6 +32,7 @@ impl Known {
         match self {
             Self::Setting(setting) => &setting.key,
             Self::Number(number) => &number.name,
+            Self::Parameter(parameter, ..) => parameter.name,
         }
     }
 
@@ -28,6 +40,7 @@ impl Known {
         match self {
             Self::Setting(setting) => host.value(id, setting),
             Self::Number(number) => Choice::Number(number.value),
+            Self::Parameter(parameter, value, _) => choice(parameter.given(*value)),
         }
     }
 
@@ -35,6 +48,7 @@ impl Known {
         match self {
             Self::Setting(setting) => setting.default.clone(),
             Self::Number(number) => Choice::Number(number.written),
+            Self::Parameter(parameter, ..) => choice(parameter.given(parameter.start)),
         }
     }
 
@@ -43,6 +57,15 @@ impl Known {
         match (self, value) {
             (Self::Setting(setting), _) => setting.fit(value.clone()).map(drop),
             (Self::Number(_), Choice::Number(_)) => Ok(()),
+            (Self::Parameter(parameter, ..), Choice::Flag(on)) => fits(parameter, (*on).into()),
+            (Self::Parameter(parameter, ..), Choice::Number(number)) => {
+                fits(parameter, (*number).into())
+            }
+            (Self::Parameter(parameter, ..), Choice::Text(_)) => {
+                let name = parameter.name;
+                Err(say!("{name} is a number, true or false", "{name} 是数字、true 或 false")
+                    .to_string())
+            }
             (Self::Number(number), _) => {
                 let name = &number.name;
                 Err(say!("{name} is a number", "{name} 是数字").to_string())
@@ -54,6 +77,18 @@ impl Known {
         let number = match self {
             Self::Setting(setting) => return told(host, id, setting, language),
             Self::Number(number) => number,
+            Self::Parameter(parameter, value, by) => {
+                let mut told = object(json!({
+                    "value": choice(parameter.given(*value)), "default": choice(parameter.given(parameter.start)),
+                    "means": parameter.text().pick(language), "origin": parameter.origin.text().pick(language),
+                }));
+                if parameter.form != Form::Switch {
+                    let [least, most] = parameter.limits;
+                    told.extend([("min".into(), least.into()), ("max".into(), most.into())]);
+                }
+                told.extend(by.as_ref().map(|by| ("by".to_owned(), by.pick(language).into())));
+                return Value::Object(told);
+            }
         };
         let [least, most] = number.limits;
         let place = format!("{}:{}", number.file, number.line);
@@ -68,8 +103,12 @@ impl Known {
     }
 }
 
+fn fits(parameter: &Parameter, given: Given) -> Result<(), String> {
+    parameter.fit(given).map(drop).map_err(|why| why.to_string())
+}
+
 /// Every value by its name, such as `blockman.speed`, or `landing.effects/landing.dust.life` for a number
-/// in a file.
+/// in a file, and `engine.crowd.width` for a parameter of the engine.
 fn all(host: &Host, numbers: bool) -> BTreeMap<String, (String, Known)> {
     let mut found = BTreeMap::new();
     for plugin in host.plugins() {
@@ -78,6 +117,12 @@ fn all(host: &Host, numbers: bool) -> BTreeMap<String, (String, Known)> {
         let numbers = if numbers { host.numbers(plugin.id) } else { vec![] };
         for known in settings.chain(numbers.into_iter().map(Known::Number)) {
             found.insert(format!("{}.{}", plugin.id, known.key()), (plugin.id.to_owned(), known));
+        }
+    }
+    if numbers {
+        for one in host.world().parameters.iter() {
+            let known = Known::Parameter(one.parameter, one.value, one.by.map(By::text));
+            found.insert(format!("{ENGINE}.{}", known.key()), (ENGINE.to_owned(), known));
         }
     }
     found
@@ -109,7 +154,9 @@ impl Desk {
             // Numbers in files are too many to list. Those that look alike will do.
             let near = |(key, (_, value)): &(&String, &(String, Known))| match value {
                 Known::Setting(_) => true,
-                Known::Number(_) => name.rsplit(['.', '/']).next().is_some_and(|n| key.contains(n)),
+                Known::Number(_) | Known::Parameter(..) => {
+                    name.rsplit(['.', '/']).next().is_some_and(|n| key.contains(n))
+                }
             };
             let names = known.iter().filter(near).take(40).map(|(key, _)| key.as_str());
             let names = names.collect::<Vec<_>>().join(", ");
@@ -123,12 +170,14 @@ impl Desk {
         // Everything is looked at first, so that a mistake changes nothing.
         let mut wanted: Vec<(&str, Choice)> = vec![];
         for name in list(arguments, "reset").unwrap_or_default() {
-            let before = wanted.len();
-            let of = known.iter().filter(|(key, (id, _))| *key == name || id == name);
-            wanted.extend(of.map(|(key, (_, known))| (key.as_str(), known.start())));
-            if wanted.len() == before {
+            let mut of =
+                known.iter().filter(|(key, (id, _))| *key == name || id == name).peekable();
+            if of.peek().is_none() {
                 return Err(unknown(name));
             }
+            // The engine has hundreds. Those that nobody has changed stay as they are.
+            let of = of.filter(|(_, (_, one))| !matches!(one, Known::Parameter(_, _, None)));
+            wanted.extend(of.map(|(key, (_, known))| (key.as_str(), known.start())));
         }
         let kept: Settings;
         if let Some(name) = words(arguments, "load") {
@@ -202,8 +251,14 @@ impl Desk {
             let mut values = Settings::new();
             for (id, one) in known.values() {
                 let value = one.value(&play.plugins, id);
-                // Of the numbers in files, those that are not as written.
-                if matches!(one, Known::Setting(_)) || value != one.start() {
+                // Of the numbers in files, those that are not as written, and of the parameters, those
+                // that no plugin or module has set.
+                let own = match one {
+                    Known::Setting(_) => true,
+                    Known::Number(_) => value != one.start(),
+                    Known::Parameter(_, _, by) => by.as_ref() == Some(&By::Player.text()),
+                };
+                if own {
                     values.entry(id.clone()).or_default().insert(one.key().to_owned(), value);
                 }
             }
@@ -230,7 +285,9 @@ impl Desk {
         let shown = known.iter().filter(|(name, (_, one))| match (changed.is_empty(), one) {
             (false, _) => changed.contains(name.as_str()),
             (true, Known::Setting(_)) => name.contains(only),
-            (true, Known::Number(_)) => !only.is_empty() && name.contains(only),
+            (true, Known::Number(_) | Known::Parameter(..)) => {
+                !only.is_empty() && name.contains(only)
+            }
         });
         let (settings, mut numbers): (Vec<_>, Vec<_>) =
             shown.partition(|(_, (_, one))| matches!(one, Known::Setting(_)));
@@ -251,6 +308,10 @@ impl Desk {
         let count = known.values().filter(|(_, one)| matches!(one, Known::Number(_))).count();
         if only.is_empty() && changed.is_empty() && count > 0 {
             out.insert("numbers_in_files".into(), count.into());
+        }
+        let count = known.values().filter(|(_, one)| matches!(one, Known::Parameter(..))).count();
+        if only.is_empty() && changed.is_empty() && count > 0 {
+            out.insert("parameters".into(), count.into());
         }
         Ok(out)
     }

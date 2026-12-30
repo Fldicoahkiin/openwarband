@@ -153,8 +153,8 @@ Settings of plugins and every number in the files of [effects](effects.md#number
 - What is tried works as if it stood in the file, and a recording knows about it.
 - Good values go back into the file they came from. Only the numbers that changed are written, and comments stay where they are.
 - [ ] A panel in the game has sliders for them, and the result shows at once.
-- [ ] Numbers of movements and of the engine are listed too.
-- [ ] For each value it can be seen who set it. The order is fixed: engine, module, plugins, player.
+- The [parameters](parameters.md) of the engine are listed too, with where their first value comes from and who has changed them. The order is fixed: engine, module, plugins, player.
+- [ ] Numbers of movements are listed too.
 
 A preview program works without the game. It opens a model, an action or an effect, loops it, steps through it, or writes a series of pictures.
 

@@ -114,7 +114,7 @@ cargo run --release --bin openwarband-window -- examples/plugins/blockman --game
 
 | You want to | Read |
 |---|---|
-| Write a plugin | [Plugins in Lua](docs/script.md), then [all functions](docs/script-api.md) |
+| Write a plugin | [Plugins in Lua](docs/script.md), then [all functions](docs/script-api.md) and the [parameters](docs/parameters.md) of the engine |
 | Bring in a model or a motion | [Reading models](docs/model.md), and [the formats](docs/content.md#formats) |
 | Let a figure walk, fight and fall | [Tutorial: a fighter](docs/motion-tutorial.md), then [Movement](docs/motion.md) |
 | Make effects and sounds | [Effects](docs/effects.md) |

@@ -4,7 +4,7 @@
 mod support;
 
 use glam::Vec3;
-use openwarband_play::{FUNCTIONS, Host, Language, Options, Play};
+use openwarband_play::{Choice, ENGINE, FUNCTIONS, Host, Language, Options, Play};
 use serde_json::{Value, json};
 use std::{cell::RefCell, path::Path};
 use support::{FIGURE, WRONG_NAMES, deep, log, no_problems, steps, texts, with_man as folder};
@@ -388,7 +388,7 @@ fn a_plugin_changes_how_people_behave_for_as_long_as_it_runs() {
             plugin.set_parameter("crowd.width", 7)
             for _, one in ipairs(plugin.parameters()) do
                 if one.name:find("^crowd") then
-                    plugin.log("%s %s %s %s", one.name, tostring(one.value), tostring(one.start), tostring(#one.text > 20))
+                    plugin.log("%s %s %s %s", one.name, tostring(one.value), tostring(one.start), tostring(one.by))
                 end
             end
             for _, try in ipairs({ { "crowd.arround", true }, { "crowd.around", 1 }, { "crowd.width", true } }) do
@@ -407,16 +407,15 @@ fn a_plugin_changes_how_people_behave_for_as_long_as_it_runs() {
         assert_eq!(
             log[..5],
             [
-                "crowd.around true false true",
-                "crowd.knocks false false true",
-                "crowd.width 1 0.47 true",
-                "crowd.press 4 4 true",
-                "crowd.soft 0.12 0.12 true",
+                "crowd.around true false plugin test",
+                "crowd.knocks false false nil",
+                "crowd.press 4 4 nil",
+                "crowd.soft 0.12 0.12 nil",
+                "crowd.width 1 0.47 plugin test",
             ]
         );
-        assert!(
-            log[5].contains("there is no parameter \"crowd.arround\"; there are crowd.around, ")
-        );
+        let missing = "there is no parameter \"crowd.arround\". Did you mean `crowd.around`?";
+        assert!(log[5].contains(missing), "{}", log[5]);
         assert!(log[6].contains("crowd.around is true or false"), "{}", log[6]);
         assert!(log[7].contains("crowd.width takes a number"), "{}", log[7]);
         // An agent sees them too. Of two plugins the last one counts, and what it says goes with it.
@@ -432,6 +431,12 @@ fn a_plugin_changes_how_people_behave_for_as_long_as_it_runs() {
         folder.write("test/main.lua", "plugin.log('nothing')");
         play.plugins.refresh();
         assert_eq!(width(&mut play), 0.47);
+        // The player counts before all plugins, whatever they do afterwards.
+        play.set(ENGINE, "crowd.width", Choice::Number(0.3)).unwrap();
+        folder.write("other/main.lua", "plugin.set_parameter('crowd.width', 0.6)");
+        play.plugins.refresh();
+        assert_eq!(width(&mut play), 0.3);
+        assert!(play.set(ENGINE, "crowd.wide", Choice::Number(0.3)).is_err());
         no_problems(&mut play);
     });
 }

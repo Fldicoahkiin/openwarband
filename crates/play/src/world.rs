@@ -11,6 +11,7 @@ use crate::{
 };
 use glam::{Affine3A, DVec3, Vec3};
 use openwarband_effects::{EffectId, Eye, Start};
+use openwarband_table::{By, Parameters};
 use openwarband_words::{Words, say};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
@@ -68,6 +69,10 @@ pub struct World {
     pub(crate) effects: Effects,
     pub(crate) surfaces: Surfaces,
     pub(crate) people: People,
+    /// Values of the engine that plugins and players change.
+    pub parameters: Parameters,
+    /// [`Parameters::changes`] when the people have looked at them.
+    followed: u64,
     camera: Camera,
     /// Whoever gave the camera its last view.
     director: Option<Owner>,
@@ -189,6 +194,10 @@ impl World {
 
     /// After plugins were called for a step: everybody who follows a graph goes on.
     pub(crate) fn end_step(&mut self) {
+        if self.followed != self.parameters.changes() {
+            self.followed = self.parameters.changes();
+            self.people.follow(&self.parameters);
+        }
         self.people.step(&self.scene);
         let (bodies, mixed, step) = (&mut self.bodies, &mut self.mixed, self.step);
         self.people.show(|id, bones, cut| {
@@ -459,6 +468,7 @@ impl World {
         self.sounds.drop_owner(owner);
         self.effects.drop_owner(owner);
         self.people.drop_owner(owner);
+        self.parameters.take_back(|by| matches!(by, By::Plugin(_, loading) if *loading == owner.0));
         let (bodies, models) = (&self.bodies, &self.models);
         self.surfaces.drop_owner(owner, |wearer| match wearer {
             Wearer::Body(id) => bodies.contains_key(&id),

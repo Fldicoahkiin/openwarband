@@ -229,19 +229,11 @@ glTF 或 GLB 文件里的动作可以带 `extras`：
 
 打开 `crowd.knocks` 以后，身体会把一部分速度给他，用躯干撞比用手碰给得多；推多少米，就是以这个速度被扔出去的人能飞多远。他怎样反应写在规则里，和挨打一样：`{ from = "any", to = "thrown", on = "bumped", when = "push > 0.8" }`。没有写 `bumped` 的规则时，他像柱子一样站着。
 
-**人多的时候，** 每个人照直走。离得太近的互相轻轻挤开，所以很多人能一起压到一个人面前。[target](script.md#people) 不让任何人。下面的参数对所有人起作用，游戏运行时可以改：
+**人多的时候，** 每个人照直走。离得太近的互相轻轻挤开，所以很多人能一起压到一个人面前。[target](script.md#people) 不让任何人。多宽、挤得多用力，是照[原版的实测](measurements.md#crowd)定的。
 
 <a id="crowds"></a>
 
-| 参数 | 开始时 | 作用 |
-|---|---|---|
-| `crowd.around` | 关 | 人会绕开别人，前面有人挡着就慢下来。往前看 1.2 秒，两边都空着时从右边过 |
-| `crowd.knocks` | 关 | 被打飞的人会撞倒挡在路上的人，自己也被挡住，还会压在别人身上。对之后被打飞的人起作用 |
-| `crowd.width` | 0.47 | 一个人对别人来说有多宽，按身高算 |
-| `crowd.press` | 4 | 比这更近时挤得多用力：每近一米，每秒推开多少米 |
-| `crowd.soft` | 0.12 | 一个人往另一个人身上挤，挤进多少米以后就再也挤不动 |
-
-插件用 [`plugin.set_parameter`](script-api.md#plugin-set-parameter) 改，程序用 `World::set_parameter`。
+[参数](parameters.md#crowd)可以在游戏运行时改变所有人的做法。打开 `crowd.around`，人会绕开别人，前面有人挡着就慢下来：往前看 1.2 秒，两边都空着时从右边过。插件用 [`plugin.set_parameter`](script-api.md#plugin-set-parameter) 改，程序用 `World::follow`。
 
 - [ ] 断肢、隐藏骨头，以及运行中改关节
 - [ ] 在动作、脚和物理之间插入自己的计算

@@ -14,7 +14,7 @@ mod watchdog;
 pub use functions::{ImageFiles, Line, Materials, Models, Skeleton, SoundFiles};
 pub use manifest::{Choice, Manifest, Place, Said, Setting, Version, Wanted};
 pub use problem::Problem;
-pub use reference::{reference, signature, tool_reference};
+pub use reference::{parameter_page, reference, signature, tool_reference};
 pub use registry::{FUNCTIONS, Field, Function, Gives, HANDED, Handed, Kind, Text, VALUES};
 
 use crate::{
@@ -28,6 +28,7 @@ use files::changed;
 use functions::{Shared, Source};
 use manifest::Order;
 use mlua::{Lua, LuaOptions, StdLib, Table, Value};
+use openwarband_table::{By, Given};
 use openwarband_words::{Language, Words, say};
 use processor::ThreadClock;
 use std::{
@@ -41,6 +42,9 @@ use watchdog::Watchdog;
 
 // Links LuaJIT.
 extern crate openwarband_luajit as _;
+
+/// In the settings, the parameters of the engine stand under this name, where plugins have theirs.
+pub const ENGINE: &str = "engine";
 
 pub struct Options {
     /// Folders that hold plugins, each in a folder of its own. A later one wins.
@@ -310,6 +314,7 @@ impl Host {
         shared.materials = options.materials.take();
         shared.sounds = options.sounds.take();
         shared.images = options.images.take();
+        shared.world.parameters.add(&openwarband_motion::PARAMETERS);
         fill(&mut shared.world);
         let shared = Rc::new(RefCell::new(shared));
         let state = lua.exec_raw_lua(|raw| raw.state());
@@ -352,6 +357,11 @@ impl Host {
             crowded: false,
             kept: 0,
         };
+        for (key, value) in host.settings.get(ENGINE).cloned().unwrap_or_default() {
+            if let Err(why) = host.set_parameter(&key, value) {
+                host.problems.push(Problem::of(ENGINE, why));
+            }
+        }
         host.refresh();
         Ok(host)
     }
@@ -748,6 +758,13 @@ impl Host {
             );
             return Err(Problem::of(id, why).into());
         }
+        if id == ENGINE {
+            let why = say!(
+                "is not loaded: the settings of the engine have this name. Give its folder another one",
+                "没有加载：引擎自己的设置用了这个名称。给它的文件夹换一个名称"
+            );
+            return Err(Problem::of(id, why).into());
+        }
         if !folder.join("plugin.lua").is_file() {
             return Ok(Manifest::bare(id));
         }
@@ -1072,6 +1089,11 @@ impl Host {
 
     /// The same, but only for as long as the game runs.
     pub fn change(&mut self, id: &str, key: &str, value: Choice) -> Result<Choice> {
+        if id == ENGINE {
+            let value = self.set_parameter(key, value)?;
+            self.settings.entry(id.to_owned()).or_default().insert(key.to_owned(), value.clone());
+            return Ok(value);
+        }
         let known = self.slots.get(id).and_then(|slot| slot.manifest.as_ref());
         let setting =
             known.and_then(|manifest| manifest.settings.iter().find(|s| s.key == key)).cloned();
@@ -1085,6 +1107,23 @@ impl Host {
             self.notify(id, &table, "on_setting", (key, now));
         }
         Ok(value)
+    }
+
+    /// Changes a parameter of the engine for the player.
+    fn set_parameter(&mut self, name: &str, value: Choice) -> Result<Choice> {
+        let given: Given = match value {
+            Choice::Flag(on) => on.into(),
+            Choice::Number(number) => number.into(),
+            Choice::Text(_) => {
+                let why = say!("{name} is a number, true or false", "{name} 是数字、true 或 false");
+                return Err(Error::Input(why.to_string()));
+            }
+        };
+        let set = self.world_mut().parameters.set(By::Player, name, given);
+        match set.map_err(|why| Error::Input(why.to_string()))? {
+            Given::Flag(on) => Ok(Choice::Flag(on)),
+            Given::Number(number) => Ok(Choice::Number(number)),
+        }
     }
 
     /// The owner of what a plugin has made since it was loaded last.

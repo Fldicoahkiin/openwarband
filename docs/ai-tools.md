@@ -162,7 +162,7 @@ Gives a table.
 <a id="values"></a>
 ## `values([set][, reset][, save][, load][, name][, write])`
 
-Lists the values that plugins let the player change, and changes them. The settings file of the player stays as it is. With the access `test`, so are the numbers in the files of effects and surfaces: how fast dust flies, how far something swells. What was tried counts from the next effect on, and at once on surfaces.
+Lists the values that plugins let the player change, and changes them. The settings file of the player stays as it is. With the access `test`, so are the numbers in the files of effects and surfaces, how fast dust flies, how far something swells, and the [parameters](parameters.md) of the engine. What was tried counts from the next effect on, and at once for everything else.
 
 | | | |
 |---|---|---|
@@ -170,15 +170,16 @@ Lists the values that plugins let the player change, and changes them. The setti
 | `reset` | list of texts, may be left out | Names of values that get their default back, or of whole plugins. |
 | `save` | text, may be left out | Keeps all values under this name. |
 | `load` | text, may be left out | Takes the values that were kept under this name. |
-| `name` | text, may be left out | Tells only values with this in their name. For the numbers in the files of effects and surfaces, name a plugin or a file, such as `landing.effects`. |
+| `name` | text, may be left out | Tells only values with this in their name. For the numbers in the files of effects and surfaces, name a plugin or a file, such as `landing.effects`, and for the parameters of the engine `engine.` or a part of it, such as `engine.crowd`. |
 | `write` | list of texts, may be left out | Names of plugins whose changed numbers go into their files, where the old ones stand. Needs the access `test`. |
 
 Gives a table. 
 
 | | | |
 |---|---|---|
-| `values` | table | By name: the value, its default, and its lowest and highest value or the choices. A number in a file also has the file and the line. After a change, only what has changed. |
+| `values` | table | By name: the value, its default, and its lowest and highest value or the choices. A number in a file also has the file and the line, and a parameter of the engine where its default comes from and who has changed it. After a change, only what has changed. |
 | `numbers_in_files` | number, not always there | How many numbers there are in files that `name` can list. |
+| `parameters` | number, not always there | How many parameters the engine has that `name` can list. |
 | `left_out` | number, not always there | How many more numbers fit `name`. At most 100 are listed. |
 | `written` | table, not always there | How many numbers went into which files. |
 

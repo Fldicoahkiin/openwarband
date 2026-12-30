@@ -2669,6 +2669,7 @@ dependencies = [
  "openwarband-luajit",
  "openwarband-motion",
  "openwarband-surface",
+ "openwarband-table",
  "openwarband-words",
  "serde",
  "serde_json",

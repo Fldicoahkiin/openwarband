@@ -1,6 +1,7 @@
-//! Writes the list of functions as a page of the documentation.
+//! Writes the lists of functions and of parameters as pages of the documentation.
 
 use super::registry::{FUNCTIONS, Field, Function, Gives, HANDED, Kind, Text, VALUES};
+use openwarband_table::{Form, Parameters};
 use openwarband_words::Language;
 use std::fmt::Write;
 
@@ -220,4 +221,73 @@ pub fn tool_reference(
     let each = Text { en: "Tool", zh: "工具" }.pick(language);
     describe(&mut out, tools, each, (mark, &only_for), language);
     format!("{}\n", out.trim_end())
+}
+
+const PARAMETERS: Text = Text {
+    en: r#"# Parameters of the engine
+
+[README](../README.md) · [Plugins in Lua](script.md) · **Parameters** · [All functions](script-api.md) · [中文](zh-CN/parameters.md)
+
+Written by the engine from the lists in its code. Each value here can be changed while a game runs. At first it is as in the original, wherever the original has it.
+
+| Who | How |
+|---|---|
+| A module | [ ] Its own files, for those that come from a file of the original |
+| A plugin | [`plugin.set_parameter("crowd.around", true)`](script-api.md#plugin-set-parameter), for as long as the plugin runs |
+| The player | In the file with the settings, under `engine`: `{ "engine": { "crowd.around": true } }` |
+| An AI | [`values`](ai-tools.md#values) with `{ "set": { "engine.crowd.around": true } }` |
+
+If several change the same one, the one farther down in this table counts. Of two plugins it is the one who did it last, and an AI counts as the player. [`plugin.parameters()`](script-api.md#plugin-parameters) lists them with their present values and tells who has changed them.
+"#,
+    zh: r#"# 引擎的参数
+
+[README](../../README.zh-CN.md) · [Lua 插件](script.md) · **参数** · [全部函数](script-api.md) · [English](../parameters.md)
+
+这一页由引擎按代码里的清单写出来。这里的每个值都可以在游戏运行时改。原版有的，开始时都和原版一样。
+
+| 谁 | 怎样改 |
+|---|---|
+| 模组 | [ ] 用它自己的文件，限于来自原版文件的那些 |
+| 插件 | [`plugin.set_parameter("crowd.around", true)`](script-api.md#plugin-set-parameter)，插件运行期间有效 |
+| 玩家 | 在设置文件的 `engine` 下面写：`{ "engine": { "crowd.around": true } }` |
+| AI | 用 [`values`](ai-tools.md#values)，写 `{ "set": { "engine.crowd.around": true } }` |
+
+几方都改了同一个时，表里靠下的算。两个插件都改了时，后改的算；AI 算作玩家。[`plugin.parameters()`](script-api.md#plugin-parameters) 列出现在的值，也说明是谁改的。
+"#,
+};
+
+/// The page with all of these parameters: each part of the engine has a table.
+pub fn parameter_page(parameters: &Parameters, language: Language) -> String {
+    let mut out = PARAMETERS.pick(language).to_owned();
+    let head = Text {
+        en: "| Parameter | At first | From, to | Where that comes from | What it does |",
+        zh: "| 参数 | 开始时 | 范围 | 从哪里来 | 作用 |",
+    };
+    let [on, off] = [Text { en: "on", zh: "开" }, Text { en: "off", zh: "关" }];
+    let mut last = "";
+    for one in parameters.iter() {
+        let known = one.parameter;
+        let part = known.name.split('.').next().unwrap_or_default();
+        if part != last {
+            let head = head.pick(language);
+            write!(out, "\n<a id=\"{part}\"></a>\n## `{part}`\n\n{head}\n|---|---|---|---|---|\n")
+                .expect("into memory");
+            last = part;
+        }
+        let (start, limits) = match known.form {
+            Form::Switch => {
+                let start = if known.start > 0.5 { on } else { off };
+                (start.pick(language).to_owned(), String::new())
+            }
+            Form::Whole | Form::Number => {
+                let [least, most] = known.limits;
+                (known.start.to_string(), format!("{least}, {most}"))
+            }
+        };
+        let (origin, text) = (known.origin.text(), known.text());
+        let (origin, text) = (origin.pick(language), text.pick(language));
+        writeln!(out, "| `{}` | {start} | {limits} | {origin} | {text} |", known.name)
+            .expect("into memory");
+    }
+    out
 }

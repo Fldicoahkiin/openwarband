@@ -20,6 +20,7 @@ openwarband-effects = { path = "../effects" }
 openwarband-luajit.workspace = true
 openwarband-motion = { path = "../motion" }
 openwarband-surface = { path = "../surface" }
+openwarband-table = { path = "../table" }
 openwarband-words.workspace = true
 
 [target.'cfg(windows)'.dependencies]

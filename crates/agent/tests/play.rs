@@ -413,6 +413,40 @@ fn it_tries_numbers_in_files_and_writes_them_back() {
 }
 
 #[test]
+fn it_changes_parameters_of_the_engine() {
+    let main = "plugin.set_parameter('crowd.press', 6) plugin.set_parameter('crowd.soft', 0.5)";
+    played("parameters", Access::Test, Some(main), |agent| {
+        let all = agent.call("values", json!({}));
+        assert!(all["parameters"].as_f64().unwrap() >= 5.0, "{all}");
+        assert!(all["values"].get("engine.crowd.press").is_none(), "{all}");
+        let press = |agent: &Client| {
+            let found = agent.call("values", json!({ "name": "engine.crowd.press" }));
+            let one = &found["values"]["engine.crowd.press"];
+            (one["value"].clone(), one["default"].clone(), one["by"].clone())
+        };
+        assert_eq!(press(agent), (json!(6.0), json!(4.0), json!("plugin other")));
+        let set = json!({ "engine.crowd.press": 99, "engine.crowd.around": true });
+        let set = agent.call("values", json!({ "set": set, "save": "crowd" }));
+        let now = json!({ "engine.crowd.press": 20.0, "engine.crowd.around": true });
+        assert_eq!(set["values"], now);
+        assert_eq!(press(agent), (json!(20.0), json!(4.0), json!("player")));
+        // What the plugin has set is not kept with it.
+        let kept = std::fs::read_to_string(agent.folder.join("files/values/crowd.json")).unwrap();
+        assert!(kept.contains("crowd.press") && !kept.contains("crowd.soft"), "{kept}");
+        let wrong = agent.fails("values", json!({ "set": { "engine.crowd.around": 1 } }));
+        assert!(wrong["why"].as_str().unwrap().contains("true or false"), "{wrong}");
+        agent.call("values", json!({ "reset": ["engine"] }));
+        assert_eq!(press(agent).0, 4.0);
+        let loaded = agent.call("values", json!({ "load": "crowd" }));
+        assert_eq!(loaded["values"]["engine.crowd.press"], 20.0, "{loaded}");
+    });
+    played("parameters-player", Access::Player, None, |agent| {
+        let named = agent.call("values", json!({ "name": "engine" }));
+        assert_eq!(named["values"], json!({}));
+    });
+}
+
+#[test]
 fn it_changes_values_and_keeps_them_in_its_own_folder() {
     played("values", Access::Player, None, |agent| {
         let all = agent.call("values", json!({}));
