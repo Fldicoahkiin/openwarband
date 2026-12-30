@@ -1,6 +1,7 @@
 //! Writes the lists of functions and of parameters as pages of the documentation.
 
 use super::registry::{FUNCTIONS, Field, Function, Gives, HANDED, Kind, Text, VALUES};
+use openwarband_mission::{RULES, Value};
 use openwarband_table::{Form, Origin, Parameters};
 use openwarband_words::Language;
 use std::fmt::Write;
@@ -182,6 +183,26 @@ fn describe(
     }
 }
 
+/// The rules that a function in `game.rules` can decide.
+fn rules(language: Language) -> String {
+    let say = |en, zh| Text { en, zh }.pick(language);
+    let list = |values: &[Value]| {
+        let value = |own: &Value| format!("`{}`: {}", own.name, (own.says)().pick(language));
+        let sign = say("; ", "；");
+        values.iter().map(value).collect::<Vec<_>>().join(sign)
+    };
+    let mut out = String::from("<a id=\"rules\"></a>\n## `game.rules`\n\n");
+    out += say(
+        "What the engine decides in a mission unless a plugin does, see [Rules](script.md#rules). A function gets what stands under \"Takes\" and behind that the usual answer.\n\n| Rule | Decides | Takes | Gives |\n|---|---|---|---|\n",
+        "任务里由引擎决定的事，插件可以换掉，见[规则](script.md#rules)。函数先收到“收到”一栏里的数，后面是引擎原来的答案。\n\n| 规则 | 决定什么 | 收到 | 返回 |\n|---|---|---|---|\n",
+    );
+    for about in &RULES {
+        let (says, takes, gives) = ((about.says)(), list(about.takes), list(about.gives));
+        out += &format!("| `{}` | {} | {takes} | {gives} |\n", about.name, says.pick(language));
+    }
+    out.trim_end().to_owned()
+}
+
 /// All functions, in the order of the list, as a page of Markdown.
 pub fn reference(language: Language) -> String {
     let mut out = TITLE.pick(language).to_owned();
@@ -204,6 +225,8 @@ pub fn reference(language: Language) -> String {
         .expect("into memory");
     table(&mut after, VALUES, false, language);
     out.push_str(after.trim_end());
+    out.push_str("\n\n");
+    out.push_str(&rules(language));
     out.push('\n');
     out
 }

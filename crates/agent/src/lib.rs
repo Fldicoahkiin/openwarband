@@ -435,6 +435,7 @@ impl Agent {
             "values" => Err(desk.change_values(engine.play(), arguments)),
             "call" => Err(call_function(engine.play(), arguments, desk.language)),
             "module" => Err(module::ask(engine.play(), arguments, desk.language)),
+            "rules" => Err(module::rules(engine.play(), desk.language)),
             "recording" => desk.recording(engine, arguments),
             "go" => steer::Go::begin(desk, engine.play(), arguments).map_err(Err),
             "turn" => steer::Turn::begin(desk, engine.play(), arguments).map_err(Err),

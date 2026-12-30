@@ -92,6 +92,17 @@ pub enum Hurts {
     Blunt,
 }
 
+impl Hurts {
+    /// By its number. Every other number is a cut.
+    pub fn of(number: i64) -> Self {
+        match number {
+            1 => Self::Pierce,
+            2 => Self::Blunt,
+            _ => Self::Cut,
+        }
+    }
+}
+
 /// What a thrust or a swing does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Damage {

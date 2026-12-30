@@ -33,6 +33,11 @@ pub enum Way {
 
 impl Way {
     pub const ALL: [Way; 4] = [Way::Thrust, Way::Right, Way::Left, Way::Over];
+
+    /// By its number. Every other number is no way at all.
+    pub fn of(number: i64) -> Option<Self> {
+        usize::try_from(number).ok().and_then(|number| Self::ALL.get(number)).copied()
+    }
 }
 
 const INI: &str = "module.ini";

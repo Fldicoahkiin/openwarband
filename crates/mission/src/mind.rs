@@ -5,8 +5,8 @@
 //! which rules he strikes and parries, is not known. All of that is a parameter.
 
 use crate::{
-    AgentId, Attack, Frame, ItemType, Kind, Mission, Orders, Status, TEAMS, WEAPON_SLOTS, Way,
-    ride, shoot::flat, step::Squares,
+    AgentId, Attack, Frame, ItemType, Kind, Mission, Orders, Rule, Status, TEAMS, WEAPON_SLOTS,
+    Way, ride, rules, shoot::flat, step::Squares,
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
@@ -167,7 +167,7 @@ pub struct Thought {
     ready_since: Option<f64>,
     /// The strike of somebody that he has made up his mind about, and whether he parries it.
     seen: Option<(AgentId, u32)>,
-    parries: bool,
+    pub(crate) parries: Option<Way>,
     /// The place behind his enemy that he gallops on to.
     beyond: Option<Vec3>,
     /// How many numbers he has drawn.
@@ -295,6 +295,7 @@ impl Mission {
                 .iter()
                 .filter(|id| self.agents.is_alive(*id) && self.agents.kinds[*id] == Kind::Human);
             let field = Field::new(people.map(|id| (id, self.agents.frame(id).at)));
+            self.ask_rows();
             let (places, lanes) = (self.places(), self.lanes());
             // How many go for whom.
             let mut taken: HashMap<AgentId, u32> = HashMap::new();
@@ -353,7 +354,7 @@ impl Mission {
             let Some(from) = from else { continue };
             let rank = ranks.entry((side.team, side.division)).or_default();
             let count = counts.get(&(side.team, side.division)).copied().unwrap_or(1);
-            let (row, apart) = (self.abreast(orders, count), self.apart(orders));
+            let (row, apart) = self.rows(side.team, side.division, orders, count);
             let (column, back) = (*rank % row, *rank / row);
             *rank += 1;
             // Whoever follows stands behind his leader.
@@ -364,17 +365,41 @@ impl Mission {
         out
     }
 
-    /// How many of a division stand side by side.
-    fn abreast(&self, orders: &Orders, count: usize) -> usize {
-        match usize::try_from(orders.rows) {
-            Ok(rows @ 1..) => count.div_ceil(rows).max(1),
-            _ => self.thinking.row.max(1),
-        }
+    /// How many of a division stand side by side, and how many metres from one to the next.
+    fn rows(&self, team: i32, division: i32, orders: &Orders, count: usize) -> (usize, f32) {
+        let place = usize::try_from(team).ok().zip(usize::try_from(division).ok());
+        let told = place.and_then(|(team, division)| *self.asks.rows.get(team)?.get(division)?);
+        told.unwrap_or_else(|| self.usual_rows(orders, count))
     }
 
-    /// Metres between two of a division, as it has been told.
-    fn apart(&self, orders: &Orders) -> f32 {
-        self.thinking.apart * (1.0 + 0.25 * orders.apart.clamp(-2, 20) as f32)
+    fn usual_rows(&self, orders: &Orders, count: usize) -> (usize, f32) {
+        let row = match usize::try_from(orders.rows) {
+            Ok(rows @ 1..) => count.div_ceil(rows).max(1),
+            _ => self.thinking.row.max(1),
+        };
+        (row, self.thinking.apart * (1.0 + 0.25 * orders.apart.clamp(-2, 20) as f32))
+    }
+
+    /// Asks how the divisions stand whose people think now.
+    fn ask_rows(&mut self) {
+        if !self.asks.has(Rule::Rows) {
+            return;
+        }
+        let mut counts: BTreeMap<(i32, i32), usize> = BTreeMap::new();
+        for id in (0..self.agents.len()).filter(|id| self.thinks(*id)) {
+            let side = &self.agents.sides[id];
+            *counts.entry((side.team, side.division)).or_default() += 1;
+        }
+        for ((team, division), count) in counts {
+            let place = usize::try_from(team).ok().zip(usize::try_from(division).ok());
+            let orders = place.and_then(|(team, n)| self.teams.get(team)?.divisions.get(n));
+            let Some((row, apart)) = orders.map(|orders| self.usual_rows(orders, count)) else {
+                continue;
+            };
+            let about = [f64::from(team), f64::from(division), count as f64];
+            let values = || about.into_iter().chain([row as f64, apart.into()]).collect();
+            self.asks.ask(Rule::Rows, values);
+        }
     }
 
     /// How everybody goes who charges, so that a division comes side by side. Those who are nearest to the enemy are the first row, and nobody crosses the way of another one.
@@ -395,7 +420,7 @@ impl Mission {
             }
         }
         let mut out = HashMap::new();
-        for ((team, _), mut all) in divisions {
+        for ((team, division), mut all) in divisions {
             let Some(own) = usize::try_from(team).ok().and_then(|team| self.teams.get(team)) else {
                 continue;
             };
@@ -410,7 +435,7 @@ impl Mission {
             let middle = all.iter().map(at).sum::<Vec3>() / all.len() as f32;
             let ahead = (sum / count - middle).with_z(0.0).normalize_or(Vec3::Y);
             let right = Vec3::new(ahead.y, -ahead.x, 0.0);
-            let (row, apart) = (self.abreast(orders, all.len()), self.apart(orders));
+            let (row, apart) = self.rows(team, division, orders, all.len());
             let along = |way: Vec3| {
                 move |a: &AgentId, b: &AgentId| {
                     way.dot(at(a)).total_cmp(&way.dot(at(b))).then(a.cmp(b))
@@ -449,7 +474,11 @@ impl Mission {
         let crowded = |other: AgentId| {
             taken.get(&other).map_or(0.0, |count| *count as f32 * self.thinking.shares)
         };
-        let enemy = field.nearest(self, at, is_enemy, crowded);
+        let usual = field.nearest(self, at, is_enemy, crowded);
+        let asks = self.asks.ask(Rule::Target, || vec![id as f64, rules::number(usual)]);
+        let told = self.agents.told[id].target.filter(|_| asks);
+        let enemy = told.map_or(usual, |told| told.filter(|other| self.agents.is_alive(*other)));
+        self.asks.ask(Rule::Flee, || vec![id as f64, u8::from(mind.flees).into()]);
         let far = enemy.map_or(f32::MAX, |enemy| self.agents.frame(enemy).at.distance(at));
         let near = enemy.filter(|_| far <= self.thinking.guards);
         let riding = self.agents.riding[id].horse.is_some();
@@ -687,6 +716,42 @@ impl Mission {
         self.agents.controls[id].look = Vec2::new(yaw_to(way), up);
     }
 
+    /// From which side he strikes who has no reason for another one.
+    fn usual_way(&mut self, id: AgentId, other: AgentId) -> Option<Way> {
+        if self.can_shoot(id) {
+            return Some(Way::Thrust);
+        }
+        let ways = self.ways(id);
+        if self.agents.riding[id].horse.is_some() {
+            // To the side where his enemy will be.
+            let side = if self.aside(id, other) > 0.0 { Way::Left } else { Way::Right };
+            if ways.contains(&side) {
+                return Some(side);
+            }
+        }
+        ways.get((self.draw(id) * ways.len() as f32) as usize).copied()
+    }
+
+    fn begin_strike(&mut self, id: AgentId, way: Option<Way>) {
+        let holds = self.thinking.holds * self.draw(id);
+        self.agents.controls[id].attack = way;
+        let thought = &mut self.agents.thoughts[id];
+        (thought.holds, thought.ready_since) = (holds, None);
+    }
+
+    /// Strikes as somebody else has said, and asks him again. `begins` is whether he would begin now by himself.
+    fn strike_as_told(&mut self, id: AgentId, other: AgentId, begins: bool) {
+        if self.agents.controls[id].attack.is_some() {
+            return;
+        }
+        if let Some(way) = self.agents.told[id].strike.take().flatten() {
+            return self.begin_strike(id, Some(way));
+        }
+        let usual = if begins { self.usual_way(id, other) } else { None };
+        let values = || vec![id as f64, other as f64, rules::way(usual)];
+        self.asks.ask(Rule::Strike, values);
+    }
+
     /// Strikes, parries, or neither.
     fn use_hands(&mut self, id: AgentId) {
         let now = self.time;
@@ -710,13 +775,17 @@ impl Mission {
         let closing = (self.over_ground(id) - self.over_ground(other)).dot(toward).max(0.0);
         if let Some(way) = strike.filter(|_| !shoots && at_me && far < self.reach(other) + 0.5) {
             if self.agents.thoughts[id].seen != Some((other, begun)) {
-                let parries = self.draw(id) < self.thinking.parries;
+                let usual = (self.draw(id) < self.thinking.parries).then_some(way);
+                let values = || vec![id as f64, other as f64, way as u8 as f64, rules::way(usual)];
+                let asks = self.asks.ask(Rule::Parry, values);
                 let thought = &mut self.agents.thoughts[id];
-                (thought.seen, thought.parries) = (Some((other, begun)), parries);
+                thought.seen = Some((other, begun));
+                // Whoever else decides that says so before the next step.
+                thought.parries = usual.filter(|_| !asks);
             }
-            if self.agents.thoughts[id].parries {
+            if let Some(parries) = self.agents.thoughts[id].parries {
                 let control = &mut self.agents.controls[id];
-                (control.attack, control.parry) = (None, Some(way));
+                (control.attack, control.parry) = (None, Some(parries));
                 return;
             }
         }
@@ -749,21 +818,14 @@ impl Mission {
                 let ready = now >= self.agents.thoughts[id].strikes_at && faces;
                 let reach = if shoots { self.thinking.shoots } else { self.reach(id) };
                 let comes = if rides && !shoots { closing * 0.8 } else { 0.0 };
-                if !ready || far > reach * 1.1 + comes {
+                let begins = ready && far <= reach * 1.1 + comes;
+                if self.asks.has(Rule::Strike) {
+                    self.strike_as_told(id, other, begins);
+                } else if !begins {
                     self.agents.controls[id].attack = None;
                 } else if self.agents.controls[id].attack.is_none() {
-                    let ways = if shoots { vec![Way::Thrust] } else { self.ways(id) };
-                    // To the side where his enemy will be.
-                    let side = if self.aside(id, other) > 0.0 { Way::Left } else { Way::Right };
-                    let ways = match ways.contains(&side) {
-                        true if rides && !shoots => vec![side],
-                        _ => ways,
-                    };
-                    let which = (self.draw(id) * ways.len() as f32) as usize;
-                    let holds = self.thinking.holds * self.draw(id);
-                    self.agents.controls[id].attack = ways.get(which).copied();
-                    let thought = &mut self.agents.thoughts[id];
-                    (thought.holds, thought.ready_since) = (holds, None);
+                    let way = self.usual_way(id, other);
+                    self.begin_strike(id, way);
                 }
             }
             _ => {

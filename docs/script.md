@@ -19,6 +19,7 @@ A plugin is a folder with Lua files. The engine calls it 60 times a second to de
 - [Code that runs fast](#fast)
 - [Settings, other plugins, saved games](#others)
 - [The module](#module)
+- [Rules](#rules)
 - [Mistakes](#mistakes)
 - [Run it](#run)
 - [The same result every time](#same)
@@ -514,6 +515,24 @@ openwarband-window examples/plugins/battle --game <folder of the game> --campaig
 - [ ] Quivers, scabbards and weapons on the back
 - [ ] `scene_prop_fade_out` and `scene_prop_fade_in` fade: for now things are gone or there when the time is over
 - [ ] `game.pos0`, `game.preg`, `game.const`, `game.addTrigger`, `game.hookOperation` and `game.addScript`
+
+<a id="rules"></a>
+## Rules
+
+How fast somebody runs, what a strike does, whom he goes for and how he parries is decided by the engine, as in the original. A plugin that puts a function into `game.rules` decides it instead:
+
+```lua
+-- Everybody is slower at night, and as usual by day.
+game.rules.speed = function(agent, usual)
+	if game.is_currently_night() then return usual * 0.8 end
+end
+```
+
+The last thing that the function gets is the usual answer. If it returns `nil` or nothing, that one counts. It can use all operations of `game`. `game.rules.speed = nil` gives the rule back to the engine. All rules and what they take stand under [`game.rules`](script-api.md#rules).
+
+When a function has a mistake, the log says in which line, and the engine has the rule back. All rules of a plugin together may take as long in one step as a single function may, and behind that they go back to the engine as well.
+
+A module decides a rule with a script that is called `cf_rule_` and the name of the rule. It gets the same values in the same order, and leaves its answer in `reg0` and `reg1`. Numbers with digits behind the point are multiplied by 100. If the script fails, the usual answer counts. Plugins are asked before the script of the module, and those that were loaded later before the others.
 
 <a id="mistakes"></a>
 ## Mistakes

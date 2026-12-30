@@ -849,3 +849,20 @@
 | `id` | 文字 | 插件的名称。 |
 | `on_setting` | 函数，可以不写 | 写成 `function(key, value)`：玩家改了设置之后调用。 |
 | `on_load` | 函数，可以不写 | 写成 `function()`：读档之后调用。 |
+
+<a id="rules"></a>
+## `game.rules`
+
+任务里由引擎决定的事，插件可以换掉，见[规则](script.md#rules)。函数先收到“收到”一栏里的数，后面是引擎原来的答案。
+
+| 规则 | 决定什么 | 收到 | 返回 |
+|---|---|---|---|
+| `speed` | 一个人现在能走多快。 | `agent`: agent 的编号 | `speed`: 每秒多少米 |
+| `damage` | 一下近战的伤害。 | `by`: 谁打的；`to`: 打中谁；`weapon`: 手里的物品，没有是 -1；`way`: 0 是刺，1 从右，2 从左，3 从上 | `points`: 扣护甲以前的伤害；`hurts`: 0 是砍，1 是刺，2 是钝 |
+| `shot` | 箭、弩矢和投掷物的伤害。 | `by`: 谁打的；`to`: 打中谁；`weapon`: 手里的物品，没有是 -1；`missile`: 飞过来的物品 | `points`: 扣护甲以前的伤害；`hurts`: 0 是砍，1 是刺，2 是钝 |
+| `charge` | 马撞人的伤害。 | `by`: 谁骑着；`to`: 打中谁；`horse`: 马的 agent 编号 | `points`: 扣护甲以前的伤害 |
+| `target` | 一个人去打谁。 | `agent`: agent 的编号 | `target`: agent 编号，-1 是谁也不打 |
+| `strike` | 一个人现在要不要出手或拉弓，从哪边。 | `agent`: agent 的编号；`target`: 他要打的人 | `way`: 和 `damage` 里一样，-1 是先不出手 |
+| `parry` | 有人朝他出手时，他怎样挡。 | `agent`: agent 的编号；`by`: 谁打的；`way`: 0 是刺，1 从右，2 从左，3 从上 | `way`: 往哪边挡，-1 是不挡 |
+| `rows` | 一个分队怎样排。 | `team`: 队伍的编号；`division`: 分队的编号；`count`: 一共多少人 | `abreast`: 一排站几个；`apart`: 相邻两人隔多少米 |
+| `flee` | 一个人逃不逃。 | `agent`: agent 的编号 | `flees`: 逃是 1 |

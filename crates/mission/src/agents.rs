@@ -4,7 +4,7 @@
 //! What belongs together is kept together for all of them, one behind the other, so that a step that only
 //! needs places does not touch anything else.
 
-use crate::{Channel, Control, Item, ItemKind, Paces, Thought, Using, Way};
+use crate::{Channel, Control, Item, ItemKind, Paces, Thought, Using, Way, rules::Told};
 use glam::{Mat3, Vec2, Vec3};
 
 /// The number of an agent.
@@ -317,6 +317,7 @@ pub struct Agents {
     /// What everybody wants to do in the next step.
     pub controls: Vec<Control>,
     pub thoughts: Vec<Thought>,
+    pub(crate) told: Vec<Told>,
     /// The points that he goes to one after the other, the next one last. Nothing if he goes straight.
     pub ways: Vec<Vec<Vec3>>,
     pub factors: Vec<Factors>,
@@ -405,6 +406,7 @@ impl Agents {
         self.minds.push(Mind::default());
         self.able.push(who.able);
         self.thoughts.push(Thought::default());
+        self.told.push(Told::default());
         self.ways.push(vec![]);
         self.controls.push(Control { look: Vec2::new(yaw, 0.0), ..Control::default() });
         self.factors.push(Factors::default());

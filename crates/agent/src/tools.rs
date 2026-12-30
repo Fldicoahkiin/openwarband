@@ -494,6 +494,27 @@ pub const TOOLS: &[Function] = &[
         changes: false,
     },
     Function {
+        path: "rules",
+        takes: &[],
+        gives: Gives::Fields(
+            &[
+                given("module", Kind::Text, "The folder of the module.", "模组的文件夹名。"),
+                given(
+                    "rules",
+                    Kind::Table,
+                    "For each rule its name, what it decides, what a function for it takes and gives, and in `by` who is asked: plugins by their ids, a script of the module, and `engine` at the end.",
+                    "每条规则的名称、决定什么、函数收到什么和返回什么；`by` 是依次问谁：插件的 id、模组的脚本，最后总是 `engine`。",
+                ),
+            ],
+            text("", ""),
+        ),
+        text: text(
+            "Lists what the engine decides in a mission and who decides it now. A plugin takes a rule over with `game.rules`, and a module with a script whose name begins with `cf_rule_`, see [Rules](script.md#rules).",
+            "列出任务里由引擎决定的事，和现在是谁在决定。插件用 `game.rules` 换掉一条，模组用名称以 `cf_rule_` 开头的脚本，见[规则](script.md#rules)。",
+        ),
+        changes: false,
+    },
+    Function {
         path: "module",
         takes: &[
             maybe(
@@ -838,7 +859,7 @@ pub const EDITING: [&str; 3] = ["find", "edit", "view"];
 /// Whether somebody with this access has a tool.
 pub fn allows(access: Access, tool: &Function) -> bool {
     match tool.path {
-        "call" | "module" => access.sees_all(),
+        "call" | "module" | "rules" => access.sees_all(),
         name if EDITING.contains(&name) => access == Access::Editor,
         _ => true,
     }
@@ -847,7 +868,7 @@ pub fn allows(access: Access, tool: &Function) -> bool {
 /// Who has a tool, if not everybody.
 fn only_for(tool: &Function) -> Option<Text> {
     match tool.path {
-        "call" | "module" => Some(text("tests", "测试")),
+        "call" | "module" | "rules" => Some(text("tests", "测试")),
         name if EDITING.contains(&name) => Some(text("editing", "编辑")),
         _ => None,
     }

@@ -526,7 +526,7 @@ end
 
 -- The module that is played. `game.name(...)` carries out an operation as a script does, with a value in
 -- the place of each result, and `game.op.name(...)` leaves the first of those out.
-local function game_table()
+local function game_table(instance)
 	local op = { is_default = false }
 	-- `level` says who has made the mistake: 2 for functions that end with this call, and 3 for others.
 	local function given(level, ok, ...)
@@ -554,6 +554,31 @@ local function game_table()
 	})
 	game.getScriptNo = function(name) return given(2, raw["game.get"]("script", name)) end
 	game.execOperation = function(name, ...) return given(2, raw["game.operate"](name, false, ...)) end
+	-- Whoever puts a function here decides that rule from then on. With nothing, it is as usual again.
+	local rules = {}
+	game.rules = setmetatable({}, {
+		__index = function(_, name) return rules[name] end,
+		__newindex = function(_, name, f)
+			if type(name) ~= "string" then error(say("rules have names, not %s", "规则只有名称，没有%s", shown(name)), 2) end
+			if f ~= nil and type(f) ~= "function" then error(say("a rule is a function, not %s", "规则要写成函数，不能是%s", shown(f)), 2) end
+			local owner = instance.owner
+			local function finish(ok, ...)
+				if ok then return ... end
+				rules[name] = nil
+				raw["game.decide"](owner, name, nil)
+				raw.problem(owner, ...)
+			end
+			given(3, raw["game.decide"](owner, name, f and function(late, ...)
+				if instance.life.stopped or rules[name] ~= f then return end
+				if late then
+					return finish(false, { text = say("the rules of this plugin took longer in one step than a step may take; the engine decides `%s` from here on", "这个插件的规则在一步里用的时间超过了上限，以后由引擎决定 `%s`", name), trace = "" })
+				end
+				return finish(xpcall(f, report, ...))
+			end))
+			rules[name] = f
+		end,
+		__metatable = false,
+	})
 	local function register(name)
 		local kind, number = string.match(name, "^(%a+)(%d+)$")
 		if kind == "reg" or kind == "s" then return kind, tonumber(number) end
@@ -574,7 +599,7 @@ end
 
 local function globals(instance)
 	local env = copy(basic)
-	env.game = game_table()
+	env.game = game_table(instance)
 	local id, folder, owner = instance.id, instance.folder, instance.owner
 	local loaded, loading = {}, {}
 	env._G = env

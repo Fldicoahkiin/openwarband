@@ -27,6 +27,7 @@ use std::{
     fmt::Display,
     path::{Path, PathBuf},
     rc::Rc,
+    time::Duration,
 };
 
 /// The bones in a model file: their names, and where they start at rest.
@@ -54,6 +55,10 @@ pub struct Line {
 /// What the functions share with the host.
 #[derive(Default)]
 pub struct Shared {
+    /// How long a function of a plugin may take.
+    pub step_limit: Duration,
+    /// How long the rules that each plugin decides have taken in this step.
+    pub rule_time: BTreeMap<Owner, Duration>,
     pub world: World,
     pub log: Vec<Line>,
     /// Errors in functions that one plugin passed to another.
@@ -421,7 +426,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
         }};
     }
 
-    super::game::add(lua, &raw, shared)?;
+    super::game::add(lua, &raw, shared, watchdog)?;
 
     // Files and errors.
     function!("read", |lua, s, owner: u32, path: LuaString| {

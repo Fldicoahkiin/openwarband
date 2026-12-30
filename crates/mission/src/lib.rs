@@ -19,6 +19,7 @@ mod mission;
 mod moves;
 mod paths;
 mod ride;
+mod rules;
 mod shape;
 mod shoot;
 mod skeleton;
@@ -40,6 +41,7 @@ pub use mission::{DIVISIONS, Entry, MOST_AGENTS, Mission, Orders, Rulebook, TEAM
 pub use moves::{Going, Moves};
 pub use paths::Paths;
 pub use ride::{Horses, RIDING};
+pub use rules::{About, Question, RULES, Rule, Value};
 pub use shape::{Capsule, capsules};
 pub use shoot::{Missile, SHOOTING, Shooting};
 pub use skeleton::{Clips, Pose, Section, Sections, Skeleton};

@@ -13,6 +13,7 @@ use crate::{
 };
 use glam::{Affine3A, DVec3, Vec3};
 use openwarband_effects::{EffectId, Eye, Start};
+use openwarband_script::Machine;
 use openwarband_table::{By, Parameters};
 use openwarband_words::{Words, say};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
@@ -75,6 +76,8 @@ pub struct World {
     pub parameters: Parameters,
     /// The module that is played, if the game runs its scripts.
     pub module: Option<Module>,
+    /// The machine of the module while a function of a plugin decides something for it.
+    pub(crate) lent: Option<Box<Machine>>,
     /// The mission that goes on in it, as it is seen and played.
     pub battle: Battle,
     /// [`Parameters::changes`] when the people have looked at them.
@@ -504,6 +507,10 @@ impl World {
         self.sounds.drop_owner(owner);
         self.effects.drop_owner(owner);
         self.people.drop_owner(owner);
+        let playing = self.module.as_mut().map(|module| &mut *module.machine);
+        for machine in playing.into_iter().chain(self.lent.as_deref_mut()) {
+            machine.unhook_rules(owner.0);
+        }
         self.parameters.take_back(|by| matches!(by, By::Plugin(_, loading) if *loading == owner.0));
         let (bodies, models) = (&self.bodies, &self.models);
         self.surfaces.drop_owner(owner, |wearer| match wearer {

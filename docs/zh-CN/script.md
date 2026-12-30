@@ -19,6 +19,7 @@
 - [写得快](#fast)
 - [设置、别的插件和存档](#others)
 - [模组](#module)
+- [规则](#rules)
 - [写错的时候](#mistakes)
 - [运行](#run)
 - [每次都得到同样的结果](#same)
@@ -515,6 +516,24 @@ openwarband-window examples/plugins/battle --game <游戏文件夹> --campaign -
 - [ ] 箭袋、刀鞘和背着的武器
 - [ ] `scene_prop_fade_out` 和 `scene_prop_fade_in` 慢慢变淡：现在到时间才消失或出现
 - [ ] `game.pos0`、`game.preg`、`game.const`、`game.addTrigger`、`game.hookOperation` 和 `game.addScript`
+
+<a id="rules"></a>
+## 规则
+
+一个人跑多快、一下打多少、打谁、怎样挡，这些由引擎照原版决定。插件往 `game.rules` 里放一个函数，这条就由它决定：
+
+```lua
+-- 夜里跑得慢，白天照旧。
+game.rules.speed = function(agent, usual)
+	if game.is_currently_night() then return usual * 0.8 end
+end
+```
+
+函数最后收到的是引擎原来的答案。返回 `nil` 或者什么都不返回，就用原来的。函数里能用 `game` 的全部操作。写 `game.rules.speed = nil` 交还给引擎。全部规则和它们的参数见 [`game.rules`](script-api.md#rules)。
+
+函数出错，日志写明哪一行，这条规则交还给引擎。一个插件的全部规则在一步里一共只能用一个函数那么长的时间，超过也一样交还。
+
+模组用脚本决定规则：脚本名是 `cf_rule_` 加规则的名称，参数的次序和函数一样，答案放在 `reg0` 和 `reg1`。带小数的数都乘 100。脚本失败时用原来的答案。插件排在模组的脚本前面，后加载的插件排在先加载的前面。
 
 <a id="mistakes"></a>
 ## 写错的时候

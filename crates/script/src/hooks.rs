@@ -4,11 +4,13 @@
 //! first one that says no decides. What nobody hooks takes no longer for it.
 
 use crate::{
+    decide::RuleHook,
     machine::Machine,
     operation,
     program::Part,
     triggers::{Body, Place},
 };
+use openwarband_mission::Rule;
 use std::{collections::HashMap, rc::Rc};
 
 /// What a plugin says about an operation that is about to run.
@@ -57,11 +59,22 @@ struct Hooked<F> {
     hook: F,
 }
 
+/// Tells the loadings of plugins apart: the same plugin has another one after each change.
+pub type Loading = u32;
+
+struct HookedRule {
+    by: Loading,
+    owner: String,
+    rule: Rule,
+    hook: RuleHook,
+}
+
 #[derive(Default)]
 pub(crate) struct Hooks {
     /// By the place of the operation in the list of all.
     operations: HashMap<usize, Vec<HookedOperation>>,
     scripts: HashMap<Part, Vec<HookedScript>>,
+    rules: Vec<HookedRule>,
     next: u32,
 }
 
@@ -76,6 +89,33 @@ impl Hooks {
 
     pub(crate) fn has_script(&self, script: Part) -> bool {
         self.scripts.contains_key(&script)
+    }
+
+    /// What the same loading of a plugin had for this rule goes away, and nothing takes its place without `hook`.
+    pub(crate) fn set_rule(
+        &mut self,
+        by: Loading,
+        owner: &str,
+        rule: Rule,
+        hook: Option<RuleHook>,
+    ) {
+        let known = self.rules.iter().position(|own| (own.by, own.rule) == (by, rule));
+        let hooked = hook.map(|hook| HookedRule { by, owner: owner.to_owned(), rule, hook });
+        match (known, hooked) {
+            (Some(known), Some(hooked)) => self.rules[known] = hooked,
+            (Some(known), None) => _ = self.rules.remove(known),
+            (None, hooked) => self.rules.extend(hooked),
+        }
+    }
+
+    pub(crate) fn drop_rules(&mut self, by: Loading) {
+        self.rules.retain(|own| own.by != by);
+    }
+
+    /// Who decides a rule, in the order in which they came.
+    pub(crate) fn rule(&self, rule: Rule) -> impl DoubleEndedIterator<Item = (&str, &RuleHook)> {
+        let own = self.rules.iter().filter(move |own| own.rule == rule);
+        own.map(|hooked| (&*hooked.owner, &hooked.hook))
     }
 
     fn id(&mut self) -> HookId {

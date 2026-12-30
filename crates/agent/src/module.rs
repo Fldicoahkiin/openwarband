@@ -1,8 +1,9 @@
 //! The module that is played: its operations, scripts, registers and variables.
 
 use crate::{Done, Failure, list, number, object, words};
+use openwarband_mission::{About, RULES};
 use openwarband_play::Play;
-use openwarband_script::{Aim, Handed, Machine, Seen, operations};
+use openwarband_script::{Aim, Decider, Handed, Machine, Seen, operations};
 use openwarband_table::meant;
 use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
@@ -17,6 +18,14 @@ const MOST_NEAR: usize = 40;
 
 fn bad(why: Words, help: Words) -> Failure {
     Failure::new("bad_argument", why, help)
+}
+
+fn no_module() -> Failure {
+    Failure::new(
+        "no_module",
+        say!("no module is being played", "现在没有载入模组"),
+        say!("start the game with --campaign and --game", "启动时加上 --campaign 和 --game"),
+    )
 }
 
 /// The numbers and texts of a list.
@@ -35,6 +44,33 @@ fn values(arguments: &Map<String, Value>) -> Result<Vec<Handed>, Failure> {
         }),
     });
     handed.collect()
+}
+
+/// What the engine decides in a mission, and who decides it now.
+pub fn rules(play: &Play, language: Language) -> Done {
+    let world = play.plugins.world();
+    let Some(module) = &world.module else { return Err(no_module()) };
+    let told = |values: &[openwarband_mission::Value]| -> Vec<Value> {
+        let value = |own: &openwarband_mission::Value| json!({ "name": own.name, "says": (own.says)().pick(language) });
+        values.iter().map(value).collect()
+    };
+    let by = |decider: Decider| match decider {
+        Decider::Engine => "engine".to_owned(),
+        Decider::Script(name) => format!("script_{name}"),
+        Decider::Plugin(id) => id,
+    };
+    let rule = |about: &About| {
+        let deciders = module.machine.deciders(about.rule);
+        json!({
+            "name": about.name,
+            "says": (about.says)().pick(language),
+            "takes": told(about.takes),
+            "gives": told(about.gives),
+            "by": deciders.into_iter().map(by).collect::<Vec<_>>(),
+        })
+    };
+    let rules: Vec<Value> = RULES.iter().map(rule).collect();
+    Ok(object(json!({ "module": module.name, "rules": rules })))
 }
 
 /// A register or a global variable by its name.
@@ -209,11 +245,7 @@ fn find(machine: &Machine, part: &str) -> Map<String, Value> {
 pub fn ask(play: &mut Play, arguments: &Map<String, Value>, language: Language) -> Done {
     let mut world = play.plugins.world_mut();
     let Some(module) = &mut world.module else {
-        return Err(Failure::new(
-            "no_module",
-            say!("no module is being played", "现在没有载入模组"),
-            say!("start the game with --campaign and --game", "启动时加上 --campaign 和 --game"),
-        ));
+        return Err(no_module());
     };
     let mut told = object(json!({ "module": module.name }));
     if let Some(part) = words(arguments, "find") {

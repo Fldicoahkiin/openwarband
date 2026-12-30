@@ -18,6 +18,7 @@ Every answer also has `access`, which is `player`, `test` or `editor`, `step`, t
 | [`values([set][, reset][, save][, load][, name][, write])`](#values) | Lists the values that plugins let the player change, and changes them | yes |  |
 | [`recording(action[, name][, other])`](#recording) | Keeps and repeats what was done | yes |  |
 | [`call([function][, arguments])`](#call) | Calls a function that plugins have |  | tests |
+| [`rules()`](#rules) | Lists what the engine decides in a mission and who decides it now |  | tests |
 | [`module([find][, call][, values][, choose][, go][, near][, hours][, show])`](#module) | Runs operations and scripts of the module that is played, takes choices in its menus and talks, and shows its registers and variables | yes | tests |
 | [`find([of][, name][, kind][, least][, most][, near][, within][, page][, picture])`](#find) | Finds objects of the scene, or things that can be put into it |  | editing |
 | [`edit([do][, script][, page])`](#edit) | Changes the scene, tells what went wrong with that, and takes it back | yes | editing |
@@ -220,6 +221,18 @@ Gives a table.
 | | | |
 |---|---|---|
 | `answer` | not always there | What the function gives. |
+
+<a id="rules"></a>
+## `rules()`
+
+Lists what the engine decides in a mission and who decides it now. A plugin takes a rule over with `game.rules`, and a module with a script whose name begins with `cf_rule_`, see [Rules](script.md#rules).
+
+Gives a table. 
+
+| | | |
+|---|---|---|
+| `module` | text | The folder of the module. |
+| `rules` | table | For each rule its name, what it decides, what a function for it takes and gives, and in `by` who is asked: plugins by their ids, a script of the module, and `engine` at the end. |
 
 <a id="module"></a>
 ## `module([find][, call][, values][, choose][, go][, near][, hours][, show])`

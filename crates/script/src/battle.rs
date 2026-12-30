@@ -5,6 +5,7 @@ use crate::{
     Position,
     armies::{SCENE_SOURCE, VISITOR_SOURCE},
     campaign::{AT_HAND, open},
+    decide::rule_scripts,
     machine::Machine,
     online::Role,
     scenes::SceneState,
@@ -190,6 +191,8 @@ impl Machine {
         self.state.slots_mut(Kinds::Team).room(0);
         self.state.slots_mut(Kinds::Team).room(TEAMS);
         let mut lacking: Vec<_> = self.furnish(&stage.things).into_iter().collect();
+        // One that was stopped in the mission before gets another try.
+        self.rule_scripts = rule_scripts(self.program());
         self.sight.begin(self.weather());
         let place = Place::Mission(next.mission as u32);
         self.rearm(place);
@@ -299,6 +302,7 @@ impl Machine {
 
     /// The first half of [`Self::go_on`]: everybody does what he does. No script runs meanwhile.
     pub fn step_mission(&mut self, ground: &dyn Ground) -> bool {
+        self.say_who_decides();
         let Some(mission) = &mut self.mission else { return false };
         if mission.ends.is_some_and(|ends| mission.time >= ends) {
             self.come_home();
@@ -313,6 +317,7 @@ impl Machine {
 
     /// The second half: the triggers hear of it, and blows have their effect. A trigger may end the mission.
     pub fn tell_mission(&mut self) -> bool {
+        self.answer_questions();
         let Some(mission) = &mut self.mission else { return false };
         if self.scene.stands_still {
             return true;
@@ -334,8 +339,9 @@ impl Machine {
             };
             self.happen(Place::Item(weapon.kind), &told);
         }
-        for blow in &blows {
-            self.tell_blow(place, blow);
+        for mut blow in blows {
+            self.weigh(&mut blow);
+            self.tell_blow(place, &blow);
         }
         self.tell_props();
         self.pass(place, f64::from(STEP * speed));

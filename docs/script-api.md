@@ -849,3 +849,20 @@ One of `step.events`.
 | `id` | text | The name of the plugin. |
 | `on_setting` | function, may be left out | Set it to `function(key, value)`: called after the player changed a setting. |
 | `on_load` | function, may be left out | Set it to `function()`: called after a saved game was loaded. |
+
+<a id="rules"></a>
+## `game.rules`
+
+What the engine decides in a mission unless a plugin does, see [Rules](script.md#rules). A function gets what stands under "Takes" and behind that the usual answer.
+
+| Rule | Decides | Takes | Gives |
+|---|---|---|---|
+| `speed` | How fast somebody can go now. | `agent`: the number of the agent | `speed`: metres a second |
+| `damage` | What a strike does. | `by`: who does it; `to`: whom it hits; `weapon`: the item in the hand, or -1; `way`: 0 for a thrust, 1 from the right, 2 from the left, 3 from above | `points`: points of damage before armor; `hurts`: 0 for cut, 1 for pierce, 2 for blunt |
+| `shot` | What an arrow, a bolt or something thrown does. | `by`: who does it; `to`: whom it hits; `weapon`: the item in the hand, or -1; `missile`: the item that has flown | `points`: points of damage before armor; `hurts`: 0 for cut, 1 for pierce, 2 for blunt |
+| `charge` | What a horse does to whom it runs into. | `by`: who rides it; `to`: whom it hits; `horse`: the agent that is the horse | `points`: points of damage before armor |
+| `target` | Whom somebody goes for. | `agent`: the number of the agent | `target`: an agent, or -1 for nobody |
+| `strike` | Whether somebody begins a strike or draws his bow now, and which way. | `agent`: the number of the agent; `target`: whom he goes for | `way`: as for `damage`, or -1 for not now |
+| `parry` | How somebody meets a strike that comes at him. | `agent`: the number of the agent; `by`: who does it; `way`: 0 for a thrust, 1 from the right, 2 from the left, 3 from above | `way`: the way that he parries, or -1 for not at all |
+| `rows` | How a division stands. | `team`: the number of the team; `division`: the number of the division; `count`: how many they are | `abreast`: how many stand side by side; `apart`: metres from one to the next |
+| `flee` | Whether somebody runs away. | `agent`: the number of the agent | `flees`: 1 if he does |

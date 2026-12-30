@@ -5,8 +5,8 @@
 //! plays no part who comes first.
 
 use crate::{
-    AgentId, Flags, Hurts, Item, Kind, Mission, Paces, Rulebook, Start, Status, Swing, ThingId,
-    Way, fight,
+    AgentId, Flags, Hurts, Item, Kind, Mission, Paces, Rule, Rulebook, Start, Status, Swing,
+    ThingId, Way, fight,
     law::Law,
     moves::{self, Going},
     ride, shoot,
@@ -294,6 +294,8 @@ impl Mission {
     pub fn step(&mut self, ground: &dyn Ground) {
         let seconds = STEP * self.time_speed;
         self.time += f64::from(seconds);
+        // Whoever wanted to answer has done so.
+        self.asks.forget();
         self.think();
         self.go(ground, seconds);
         self.make_room(ground);
@@ -335,12 +337,13 @@ impl Mission {
             // Kilometres an hour.
             let limit = self.agents.minds[rider.unwrap_or(id)].speed_limit;
             let limit = limit.map_or(f32::MAX, |limit| limit / 3.6);
-            let reins = is_horse.then(|| self.rein(id, &control, seconds));
+            let usual = if is_horse { self.gallop(id) } else { speed(self, id) };
+            let asks = self.asks.ask(Rule::Speed, || vec![id as f64, usual.into()]);
+            let full = self.agents.told[id].speed.filter(|_| asks).unwrap_or(usual);
+            let reins = is_horse.then(|| self.rein(id, &control, full, seconds));
             let wanted = match control.go.try_normalize() {
                 _ if let Some((ahead, ..)) = reins => Vec2::Y * ahead.min(limit),
-                Some(way) => {
-                    way * (speed(self, id) * control.go.length().min(1.0)).min(limit).max(0.0)
-                }
+                Some(way) => way * (full * control.go.length().min(1.0)).min(limit).max(0.0),
                 None => Vec2::ZERO,
             };
             let walking = self.walking;

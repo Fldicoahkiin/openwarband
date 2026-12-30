@@ -4,6 +4,7 @@ use crate::{
     Actions, Blow, Blows, Fighting, Figure, Horses, Item, ItemKind, Laws, Missile, Moves, Paths,
     PropKind, Shooting, Things, Thinking, Walking,
     agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
+    rules::Asks,
 };
 use glam::Vec2;
 use openwarband_table::{Parameters, Words, say};
@@ -166,6 +167,8 @@ pub struct Mission {
     pub duels: bool,
     /// Those that have touched somebody in the last step and have had no effect yet.
     pub(crate) blows: Vec<Blow>,
+    /// What others decide.
+    pub(crate) asks: Asks,
     /// What stands in the scene.
     pub things: Things,
     /// What flies, and what lies around.
@@ -210,6 +213,7 @@ impl Mission {
             cheers: true,
             duels: false,
             blows: vec![],
+            asks: Asks::default(),
             things: Things::default(),
             missiles: vec![],
             shots: vec![],
@@ -401,6 +405,11 @@ impl Mission {
             |n: &usize| kind(gear.items[*n]).is_some_and(|k| k.what == ItemType::Shield);
         let shield = (0..WEAPON_SLOTS).find(is_shield).filter(|_| !both);
         gear.held[1] = shield.map(|n| n as u8);
+    }
+
+    /// Adds a blow to those of this step.
+    pub fn add_blow(&mut self, blow: Blow) {
+        self.blows.push(blow);
     }
 
     /// The blows of the last step. Whoever takes them asks the scripts, and then lets each one

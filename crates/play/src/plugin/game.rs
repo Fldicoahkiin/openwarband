@@ -1,12 +1,13 @@
 //! What `game` does in plugins: operations and scripts of the module, its registers and variables.
 
-use super::functions::Shared;
-use crate::world::Phase;
-use mlua::{Lua, LuaString, MultiValue, Result, Table, Value};
-use openwarband_script::{Handed, Machine, named};
+use super::{functions::Shared, watchdog::Watchdog};
+use crate::{Owner, world::Phase};
+use mlua::{Function, Lua, LuaString, MultiValue, Result, Table, Value};
+use openwarband_mission::{RULES, Rule};
+use openwarband_script::{Handed, Machine, RuleHook, named};
 use openwarband_table::meant;
 use openwarband_words::{Words, say};
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Instant};
 
 type Answer<T> = std::result::Result<T, Words>;
 
@@ -23,6 +24,12 @@ fn with<T>(
             "a picture only shows what is there; change the game in plugin.on_step",
             "画面只负责显示；要改游戏，请写在 plugin.on_step 里"
         ));
+    }
+    if let Some(mut machine) = world.world.lent.take() {
+        drop(world);
+        let answer = what(&mut machine);
+        shared.borrow_mut().world.lent = Some(machine);
+        return answer;
     }
     let Some(mut module) = world.world.module.take() else {
         return Err(say!(
@@ -111,7 +118,88 @@ fn variable(machine: &Machine, name: &str) -> Answer<usize> {
     })
 }
 
-pub(super) fn add(lua: &Lua, raw: &Table, shared: &Rc<RefCell<Shared>>) -> Result<()> {
+/// Lets a function of a plugin decide a rule. While it does, `game` works on the same machine.
+fn hook(
+    shared: &Rc<RefCell<Shared>>,
+    watchdog: &Rc<Watchdog>,
+    owner: Owner,
+    count: usize,
+    f: Function,
+) -> RuleHook {
+    let (shared, watchdog) = (Rc::downgrade(shared), Rc::downgrade(watchdog));
+    let spare = RefCell::new(Some(Box::new(Machine::new(
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    ))));
+    Rc::new(move |machine, values| {
+        let (shared, watchdog) = shared.upgrade().zip(watchdog.upgrade())?;
+        let mut lent = spare.borrow_mut().take()?;
+        std::mem::swap(machine, &mut lent);
+        shared.borrow_mut().world.lent = Some(lent);
+        // All rules of a plugin together may take as long in a step as one of its functions.
+        let (limit, used) = {
+            let shared = shared.borrow();
+            (shared.step_limit, shared.rule_time.get(&owner).copied().unwrap_or_default())
+        };
+        let left = limit.saturating_sub(used);
+        // The function around that of the plugin takes the rule back when there is no time left.
+        let is_late = Value::Boolean(left.is_zero());
+        let values = values.iter().map(|value| Value::Number(*value));
+        let given: MultiValue = [is_late].into_iter().chain(values).collect();
+        let begun = Instant::now();
+        let left = if left.is_zero() { limit } else { left };
+        let (answer, _) = watchdog.watch(left, || f.call::<MultiValue>(given));
+        *shared.borrow_mut().rule_time.entry(owner).or_default() += begun.elapsed();
+        let mut lent = shared.borrow_mut().world.lent.take()?;
+        std::mem::swap(machine, &mut lent);
+        *spare.borrow_mut() = Some(lent);
+        // The function around that of the plugin catches its mistakes.
+        let numbers = answer.ok()?.into_iter().map_while(|value| match value {
+            Value::Integer(number) => Some(number as f64),
+            Value::Number(number) => Some(number),
+            Value::Boolean(on) => Some(f64::from(u8::from(on))),
+            _ => None,
+        });
+        Some(numbers.collect()).filter(|own: &Vec<f64>| own.len() >= count)
+    })
+}
+
+/// A rule by its name.
+fn rule(name: &str) -> Answer<Rule> {
+    Rule::named(name).ok_or_else(|| {
+        let hint = meant(name, RULES.iter().map(|about| about.name));
+        say!("there is no rule `{name}`. {hint}", "没有叫 `{name}` 的规则。{hint}")
+    })
+}
+
+pub(super) fn add(
+    lua: &Lua,
+    raw: &Table,
+    shared: &Rc<RefCell<Shared>>,
+    watchdog: &Rc<Watchdog>,
+) -> Result<()> {
+    let (game, dog) = (shared.clone(), watchdog.clone());
+    let f = move |lua: &Lua, (owner, name, f): (u32, LuaString, Option<Function>)| {
+        let decide = || {
+            let rule = rule(&name.to_string_lossy())?;
+            let owner = Owner(owner);
+            let plugin = game.borrow().sources.get(&owner).map(|own| own.id.clone());
+            let Some(plugin) = plugin else {
+                return Err(say!("this plugin is not running any more", "这个插件已经停用了"));
+            };
+            let count = rule.about().gives.len();
+            let hook = f.map(|f| hook(&game, &dog, owner, count, f));
+            with(&game, true, |machine| {
+                machine.hook_rule(owner.0, &plugin, rule, hook);
+                Ok(())
+            })?;
+            Ok(vec![])
+        };
+        answer(lua, decide())
+    };
+    raw.raw_set("game.decide", lua.create_function(f)?)?;
+
     let game = shared.clone();
     let f = move |lua: &Lua, (name, omits, values): (LuaString, bool, MultiValue)| {
         let values: Vec<_> = values.into_iter().collect();

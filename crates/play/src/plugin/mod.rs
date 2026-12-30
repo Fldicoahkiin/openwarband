@@ -317,6 +317,7 @@ impl Host {
         let lua = unsafe { Lua::unsafe_new_with(StdLib::ALL, LuaOptions::default()) };
         lua.set_memory_limit(options.memory).map_err(lua_error)?;
         let mut shared = Shared::default();
+        shared.step_limit = options.step_limit;
         shared.models = options.models.take();
         shared.materials = options.materials.take();
         shared.sounds = options.sounds.take();
@@ -1055,6 +1056,7 @@ impl Host {
         let Some(mut module) = self.world_mut().module.take() else { return };
         module.hear(events);
         self.world().tell_sight(&mut module, events);
+        self.shared.borrow_mut().rule_time.clear();
         let goes_on = module.machine.mission.is_some();
         let mut fits = true;
         if goes_on {

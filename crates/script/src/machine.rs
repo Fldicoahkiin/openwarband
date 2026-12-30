@@ -15,6 +15,7 @@ use crate::{
     answers::Answers,
     armies::Armies,
     campaign::{Campaign, Data, open, translated},
+    decide::{RuleScripts, rule_scripts},
     editing::Editing,
     guest::Struck,
     hooks::{Enter, Hooks},
@@ -264,6 +265,7 @@ pub struct Machine {
     /// What the engine can do, in the order of the list of all operations, and whether plugins are asked before.
     does: Vec<(Option<How>, bool)>,
     pub(crate) hooks: Hooks,
+    pub(crate) rule_scripts: RuleScripts,
     pub(crate) tables: Arc<Tables>,
     /// Lines of the menu that opens at a party on the map, while a script puts it together.
     pub(crate) context_lines: Vec<(String, i64)>,
@@ -361,6 +363,7 @@ impl Machine {
             does[places[name]].0 = Some(How::Ask);
         }
         let mut program = program;
+        let rule_scripts = rule_scripts(&program);
         Self {
             values: std::mem::take(&mut program.values),
             given_texts: vec![],
@@ -387,6 +390,7 @@ impl Machine {
             ground: None,
             striking: false,
             hooks: Hooks::default(),
+            rule_scripts,
             tables: Arc::default(),
             context_lines: vec![],
             pointer_on_map: [0.0; 2],

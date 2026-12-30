@@ -26,6 +26,7 @@ mod campaign;
 mod chance;
 mod clock;
 mod containers;
+mod decide;
 mod editing;
 mod expression;
 mod faces;
@@ -84,10 +85,11 @@ pub use campaign::{
     AT_HAND, About, Campaign, Data, Faction, Item, Names, Next, Party, Quest, Skill, Stack,
     Template, Thing, Troop,
 };
+pub use decide::{Decider, RuleHook};
 pub use editing::Editing;
 pub use faces::Face;
 pub use guest::{Received, Struck};
-pub use hooks::{Enter, HookId, Operate, OperationHook, ScriptHook, TriggerHook};
+pub use hooks::{Enter, HookId, Loading, Operate, OperationHook, ScriptHook, TriggerHook};
 pub use items::ItemPart;
 pub use laws::{CampaignLaws, DnaLaw, ShareLaw, TeachLaw};
 pub use letters::MailPart;

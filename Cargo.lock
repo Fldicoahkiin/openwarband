@@ -2705,6 +2705,7 @@ dependencies = [
  "anyhow",
  "glam 0.34.4",
  "openwarband-mcp",
+ "openwarband-mission",
  "openwarband-module",
  "openwarband-play",
  "openwarband-script",

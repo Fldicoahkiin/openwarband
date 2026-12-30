@@ -171,9 +171,15 @@ impl Mission {
         points * self.horses.speed * self.ridden(horse) * self.agents.factors[horse].horse_speed
     }
 
-    /// What a horse does with what its rider wants: how fast it goes ahead, how far it turns in this time, and by
+    /// What a horse whose full speed is this does with what its rider wants: how fast it goes ahead, how far it turns in this time, and by
     /// how much its speed changes at most.
-    pub(crate) fn rein(&self, horse: AgentId, control: &Control, seconds: f32) -> (f32, f32, f32) {
+    pub(crate) fn rein(
+        &self,
+        horse: AgentId,
+        control: &Control,
+        full: f32,
+        seconds: f32,
+    ) -> (f32, f32, f32) {
         let body = &self.agents.bodies[horse];
         let kind = self.agents.gear[horse].items[8].and_then(|item| item.of(&self.rules.items));
         let maneuver = kind.map_or(40, |kind| kind.speed.max(1)) as f32;
@@ -187,7 +193,7 @@ impl Mission {
         let around = wanted.map_or(1.0, |off| (1.2 - off.abs() * 0.6).clamp(0.25, 1.0));
         let speed = match control.go.y {
             ahead if ahead < -0.1 => -BACKWARDS,
-            ahead => self.gallop(horse) * ahead.clamp(0.0, 1.0) * around,
+            ahead => full * ahead.clamp(0.0, 1.0) * around,
         };
         let gains = speed.abs() > body.speed.y.abs();
         let change = if gains { self.horses.gains } else { self.horses.loses } * seconds;
