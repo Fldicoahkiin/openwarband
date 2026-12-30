@@ -272,7 +272,7 @@ Radeon RX 6500 XT with a Ryzen 5 5600, 1920 x 1080, milliseconds of the graphics
 
 - The hundred are dear because of their corners. For each, `displace` asks for noise four times, now and in the picture before, and again for each shadow map. Many bodies at a time want a simpler `displace`, or none.
 - Materials without a surface cost what they did.
-- Making the shaders of this file: 7 ms, and up to a second in the driver, for Vulkan. Direct3D 11 has eight parts of 0.2 to 2 s each, which are made side by side on half of the processor.
+- Making the shaders of this file: 7 ms, and up to a second in the driver, for Vulkan. Direct3D 11 has eight parts of up to 0.3 s each, which are made side by side on half of the processor. Its compiler is told not to optimize: the driver does that anyway, the picture takes as long, and the compiler would need seven times as long.
 
 A file has at most 64 KB, 32 values and 64 numbers. All functions together have at most 20,000 steps without loops, and a plugin at most 200 files. A statement has at most 2,000 words and signs, and blocks lie at most 100 deep within each other, where each `else if` counts as one more. Quotation marks, and signs at which a line ends without showing it, are only refused so that nothing hides from these checks.
 
@@ -280,7 +280,6 @@ A file has at most 64 KB, 32 values and 64 numbers. All functions together have 
 ## What is still being built
 
 - [ ] With Vulkan the game goes on while the driver makes its part. So far it waits for it.
-- [ ] Direct3D 11 shows a saved file within a second.
 - [ ] A surface can have pictures of its own beside those of the material.
 - [ ] A surface knows the lights and what is behind it, for glass and for heat.
 - [ ] The values can be changed in a panel while the game runs, and go back into the file.

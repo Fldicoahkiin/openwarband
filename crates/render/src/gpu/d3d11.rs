@@ -25,7 +25,10 @@ use windows::{
                 D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1, D3D_SRV_DIMENSION_BUFFEREX,
                 D3D_SRV_DIMENSION_TEXTURE2D, D3D_SRV_DIMENSION_TEXTURE2DARRAY,
                 D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
-                Fxc::{D3DCOMPILE_ENABLE_STRICTNESS, D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile},
+                Fxc::{
+                    D3DCOMPILE_ENABLE_STRICTNESS, D3DCOMPILE_OPTIMIZATION_LEVEL3,
+                    D3DCOMPILE_SKIP_OPTIMIZATION, D3DCompile,
+                },
                 ID3DBlob,
             },
             Direct3D11::*,
@@ -244,6 +247,12 @@ pub(crate) fn compile(shader: &Shader, stage: ShaderStage, entry: &str) -> Resul
         ShaderStage::Compute => s!("cs_5_0"),
         _ => s!("ps_5_0"),
     };
+    // The driver compiles once more and leaves out as much by itself. For somebody who waits to see what he
+    // has just written, seven times as long for the same picture is too much.
+    let effort = match shader.foreign {
+        true => D3DCOMPILE_SKIP_OPTIMIZATION,
+        false => D3DCOMPILE_OPTIMIZATION_LEVEL3,
+    };
     let (text, entry) = shader.hlsl(stage, entry)?;
     let entry = std::ffi::CString::new(entry)
         .map_err(|_| Error::Invalid("entry point name contains a null".into()))?;
@@ -258,7 +267,7 @@ pub(crate) fn compile(shader: &Shader, stage: ShaderStage, entry: &str) -> Resul
             None,
             PCSTR(entry.as_ptr().cast()),
             profile,
-            D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3,
+            D3DCOMPILE_ENABLE_STRICTNESS | effort,
             0,
             &mut code,
             Some(&mut errors),
