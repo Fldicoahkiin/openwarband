@@ -244,7 +244,7 @@ impl Gait {
                 mirror: false,
                 even: false,
                 turned: false,
-                bumps: false,
+                fresh: None,
                 shape: None,
             };
             let content = source.content()?;

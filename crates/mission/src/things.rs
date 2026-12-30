@@ -319,12 +319,14 @@ impl Things {
     }
 
     fn add(&mut self, mut thing: Thing) -> ThingId {
-        let free = self.free.pop_if(|_| thing.sort == Sort::SpawnedItem);
+        // Only a place where nothing is any more.
+        let free = match thing.sort {
+            Sort::SpawnedItem => self.free.pop().filter(|id| !self.all[*id].there),
+            _ => None,
+        };
         let id = free.unwrap_or(self.all.len());
-        self.kinds.entry((thing.sort.class(), thing.kind)).or_default().push(id);
-        if thing.sort == Sort::SpawnedItem {
-            self.items.insert(id);
-        }
+        let of = self.kinds.entry((thing.sort.class(), thing.kind)).or_default();
+        of.insert(of.partition_point(|other| *other < id), id);
         match self.all.get_mut(id) {
             Some(place) => {
                 // Whoever has seen the one before sees that this is another one.
@@ -358,21 +360,29 @@ impl Things {
         };
     }
 
-    /// Takes something away. Its number stays its own.
+    /// Takes something away. Its number stays its own, unless it was an item that somebody has put there: the
+    /// next one of those gets it.
     pub fn remove(&mut self, id: ThingId) {
         let Some(thing) = self.all.get_mut(id).filter(|thing| thing.there) else { return };
         thing.there = false;
         thing.changed();
+        let is_item = thing.sort == Sort::SpawnedItem;
+        self.detach(id);
+        if is_item {
+            self.free.push(id);
+        }
+    }
+
+    /// Takes something off all lists. It keeps its number and its place.
+    fn detach(&mut self, id: ThingId) {
+        let Some(thing) = self.all.get(id) else { return };
         for set in [&mut self.busy, &mut self.noticing, &mut self.usable, &mut self.items] {
             set.remove(&id);
         }
         if let Some(all) = self.kinds.get_mut(&(thing.sort.class(), thing.kind)) {
             all.retain(|other| *other != id);
         }
-        if thing.sort == Sort::SpawnedItem {
-            self.dropped.retain(|(_, own)| *own != id);
-            self.free.push(id);
-        }
+        self.dropped.retain(|(_, own)| *own != id);
     }
 
     /// Lets time pass. Gives those that have moved, each with where it was.
@@ -478,6 +488,7 @@ impl Mission {
 
     /// Gives a thing what its kind says.
     fn become_kind(&self, thing: &mut Thing) {
+        thing.item = None;
         let Some(kind) = self.prop_kind(thing) else { return };
         thing.visible = kind.flags & sokf::INVISIBLE == 0;
         thing.hit_points = kind.hit_points as f32;
@@ -545,8 +556,6 @@ impl Mission {
             self.become_kind(&mut thing);
             thing.changed();
             self.things.all[id] = thing;
-            self.things.noticing.remove(&id);
-            self.things.usable.remove(&id);
             self.follow_kind(id);
         }
         let others = self.things.kinds.entry(new).or_default();
@@ -560,7 +569,7 @@ impl Mission {
         let Some(mut thing) = self.things.get(id).filter(|thing| thing.there).cloned() else {
             return;
         };
-        self.things.remove(id);
+        self.things.detach(id);
         (thing.sort, thing.kind) = (sort, kind);
         self.become_kind(&mut thing);
         thing.changed();
@@ -570,15 +579,27 @@ impl Mission {
         self.follow_kind(id);
     }
 
-    /// Remembers what may happen to something of its kind.
+    /// Puts something on the lists for what may happen to it.
     fn follow_kind(&mut self, id: ThingId) {
-        let kind = self.things.get(id).and_then(|thing| self.prop_kind(thing));
+        let Some(thing) = self.things.get(id) else { return };
+        let kind = self.prop_kind(thing);
         let (notices, usable) = kind.map_or((false, false), |kind| (kind.notices, kind.usable));
-        if notices {
-            self.things.noticing.insert(id);
+        let (is_busy, is_item) = (thing.is_busy(), thing.sort == Sort::SpawnedItem);
+        let things = &mut self.things;
+        for (set, is_on) in [
+            (&mut things.noticing, notices),
+            (&mut things.usable, usable),
+            (&mut things.busy, is_busy),
+            (&mut things.items, is_item),
+        ] {
+            if is_on {
+                set.insert(id);
+            } else {
+                set.remove(&id);
+            }
         }
-        if usable {
-            self.things.usable.insert(id);
+        if !is_item {
+            things.dropped.retain(|(_, own)| *own != id);
         }
     }
 
