@@ -231,6 +231,42 @@ pub const MISTAKES: &[(&str, &str, &str)] = &[
         "",
         "test.lua:17: a rule that never waits for anything",
     ),
+    (
+        "\tgo = {",
+        "\tadds = { jolt = { bend = { hed = 0.2 } } },\n\tgo = { { from = \"any\", add = \"jolt\", on = \"x\" },",
+        "test.lua:13: the model has no bone `hed`\n    Did you mean `head`?",
+    ),
+    (
+        "\tgo = {",
+        "\tadds = { jolt = { bend = { [\"thigh.L\"] = 0.2 } } },\n\tgo = { { from = \"any\", add = \"jolt\", on = \"x\" },",
+        "test.lua:13: `thigh.L` cannot be moved by an addition",
+    ),
+    (
+        "\tgo = {",
+        "\tadds = { jolt = { over = 0.2 } },\n\tgo = { { from = \"any\", add = \"jolt\", on = \"x\" },",
+        "test.lua:13: `jolt` needs either `bend` or `play`",
+    ),
+    (
+        "\tgo = {",
+        "\tadds = { jolt = { bend = { head = 0.2 } } },\n\tgo = { { from = \"any\", add = \"jot\", on = \"x\" },",
+        "test.lua:14: `adds` has no `jot`\n    Did you mean `jolt`?",
+    ),
+    (
+        "\tgo = {",
+        "\tadds = { jolt = { bend = { head = 0.2 } } },\n\tgo = {",
+        "test.lua:13: no rule begins `jolt`",
+    ),
+    (
+        "\tgo = {",
+        "\tadds = { jolt = { bend = { head = 0.2 } } },\n\tgo = { { from = \"any\", add = \"jolt\", on = \"x\", keep = 1 },",
+        "test.lua:14: `keep` does nothing without `to`",
+    ),
+    (
+        "{ from = \"walk\", to = \"stand\",",
+        "{ from = \"walk\", to = \"stand\", layers = \"stay\",",
+        "test.lua:15: this rule stops no layers",
+    ),
+    ("over = 0.06 },", "layers = \"go\" },", "test.lua:17: `layers` can only be \"stay\" here"),
     ("start = 0 },", "start = 9 },", "test.lua:3: `speed` goes from 0 to 3 and starts at 9"),
     ("\tlayers = {", "\tlayers = { {", ""),
 ];

@@ -54,7 +54,7 @@ One text file describes how a character moves. [Movement](motion.md) lists what 
 | States | Play an action, or mix several by speed and direction |
 | Transitions | From where to where, when they are allowed, how long they take |
 | Layers | Parts of the body, such as the arms, play apart from the rest |
-| [ ] Additions | Movements that are added to others, for the face and for breath |
+| Additions | [Small movements](motion.md#adds) on top of others: breath, a recoil, a jolt after a blow |
 | [ ] Events | Sent at a moment of an action: a step, the start and end of damage, an effect, a sound |
 | Movement | Driven by the action, or by code with the action keeping up |
 | Feet | Stay on the ground where they come down |

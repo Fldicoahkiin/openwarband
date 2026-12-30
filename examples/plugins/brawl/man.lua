@@ -27,12 +27,18 @@ return {
 		get_up = { play = { front = "get_up_front", back = "get_up_back" } },
 	},
 
-	-- The first rule that applies is followed.
+	-- On top of whatever he does: a light blow shakes him, and he goes on.
+	adds = {
+		jolt = { bend = { spine1 = 0.10, chest = 0.12, head = 0.25 }, over = 0.35 },
+	},
+
+	-- The first rule that applies is followed. One that only adds something leaves the event to the others.
 	go = {
+		{ from = "any", add = "jolt", on = "struck" },
 		{ from = "any", to = "thrown", on = "struck", when = "push > 5" },
 		{ from = "thrown", to = "thrown", on = "struck" },
 		{ from = "any", to = "pushed", on = "struck", when = "push > 1", over = 0.06 },
-		{ from = "any", to = "stagger", on = "struck", over = 0.06 },
+		{ from = "any", to = "stagger", on = "struck", when = "push > 0.5", over = 0.06 },
 		-- Somebody who flies has hit him.
 		{ from = "any", to = "thrown", on = "bumped", when = "push > 0.8" },
 		{ from = "any", to = "stagger", on = "bumped", over = 0.06 },

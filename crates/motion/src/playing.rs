@@ -143,16 +143,43 @@ impl Playing {
     /// The movements with a share, at the moment that lies `ahead` seconds from now.
     pub fn parts(&self, graph: &Graph, figure: &Figure, takes: &[f32], ahead: f32) -> Vec<Part> {
         let state = &graph.states[self.state];
-        let weights = self.weights(&state.play, takes);
-        let used = weights.iter().filter(|(_, weight)| *weight > 1e-4);
-        let used: Vec<(usize, f32)> = used.copied().collect();
+        let used = self.used(&state.play, takes);
+        let walks = self.walks(state, &used, figure);
+        self.timed(&used, walks, state.rate.at(takes), figure, ahead)
+    }
+
+    /// The same for something that is no state, at its own pace.
+    pub fn parts_of(&self, play: &Play, figure: &Figure, takes: &[f32]) -> Vec<Part> {
+        self.timed(&self.used(play, takes), false, 1.0, figure, 0.0)
+    }
+
+    /// How many seconds that lasts.
+    pub fn length_of(&self, play: &Play, figure: &Figure, takes: &[f32]) -> f32 {
+        let used = self.used(play, takes);
+        let total: f32 = used.iter().map(|(_, weight)| weight).sum();
+        let sum: f32 = used.iter().map(|(n, weight)| figure.movements[*n].length * weight).sum();
+        if total > 0.0 { sum / total } else { 0.0 }
+    }
+
+    fn used(&self, play: &Play, takes: &[f32]) -> Vec<(usize, f32)> {
+        let weights = self.weights(play, takes);
+        weights.into_iter().filter(|(_, weight)| *weight > 1e-4).collect()
+    }
+
+    fn timed(
+        &self,
+        used: &[(usize, f32)],
+        walks: bool,
+        rate: f32,
+        figure: &Figure,
+        ahead: f32,
+    ) -> Vec<Part> {
         let total: f32 = used.iter().map(|(_, weight)| weight).sum();
         let of = |n: usize| &figure.movements[n];
-        let walks = self.walks(state, &used, figure);
         let once = used.iter().all(|(n, _)| !of(*n).loops);
         let length: f32 = used.iter().map(|(n, w)| of(*n).length * w / total).sum();
-        let time = self.time + ahead * state.rate.at(takes);
-        let part = |(movement, weight): (usize, f32)| Part {
+        let time = self.time + ahead * rate;
+        let part = |&(movement, weight): &(usize, f32)| Part {
             movement,
             weight: weight / total,
             time: if walks {
@@ -164,7 +191,7 @@ impl Playing {
                 time
             },
         };
-        used.into_iter().map(part).collect()
+        used.iter().map(part).collect()
     }
 
     fn walks(&self, state: &State, used: &[(usize, f32)], figure: &Figure) -> bool {

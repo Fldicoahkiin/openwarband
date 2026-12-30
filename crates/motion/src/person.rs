@@ -2,6 +2,7 @@
 
 use crate::{
     Figure, Ground, Leftover, PersonId, Rigid, Trunk,
+    adding::Adding,
     crowd::{Crowd, Stander, TRUNK, Yielding},
     feet::{Feet, Walk, Wish},
     footing::{Around, Footing, smooth},
@@ -101,6 +102,8 @@ pub(crate) struct Shown {
     pub local: Vec<Rigid>,
     /// In the world, as they are drawn.
     pub world: Vec<Rigid>,
+    /// The same without what was added at the end, if there was something.
+    pub bare: Option<Vec<Rigid>>,
 }
 
 /// What a person asks of the physics.
@@ -125,6 +128,9 @@ pub struct Person {
     base: Playing,
     layers: Vec<Option<Playing>>,
     waiting: Vec<Waiting>,
+    /// What is put on top of all that, and which conditions of rules that only add something hold.
+    adding: Adding,
+    held_rules: Vec<bool>,
     blows: Vec<u64>,
     begun: u64,
     left: Vec<Leftover>,
@@ -245,6 +251,8 @@ impl Person {
             takes,
             base: Playing::new(graph.start, Told::default(), false, 1),
             waiting: vec![],
+            adding: Adding::default(),
+            held_rules: vec![],
             blows: vec![],
             begun: 1,
             slide: Fade::default(),
@@ -327,6 +335,8 @@ impl Person {
                 self.base = Playing::new(graph.start, Told::default(), false, self.begun);
             }
         }
+        self.adding.follow(&old, &graph);
+        self.held_rules.clear();
         self.renewed = true;
     }
 
@@ -489,7 +499,8 @@ impl Person {
         // Whatever comes from any state breaks into what is going on. All others wait for it.
         let Some(from) = &rule.from else { return Some(self.top()) };
         let from = self.playing().find(|playing| from.contains(&playing.state))?;
-        let busy = match self.graph.states[rule.to].layer {
+        let layer = rule.to.and_then(|to| self.graph.states[to].layer);
+        let busy = match layer {
             Some(layer) => self.layers[layer].as_ref(),
             None => Some(&self.base),
         };
@@ -507,8 +518,13 @@ impl Person {
         let mut used = vec![false; self.waiting.len()];
         let mut moved = vec![false; self.layers.len() + 1];
         let graph = self.graph.clone();
-        for rule in &graph.rules {
-            let layer = graph.states[rule.to].layer;
+        self.held_rules.resize(graph.rules.len(), false);
+        for (n, rule) in graph.rules.iter().enumerate() {
+            let Some(to) = rule.to else {
+                self.add(n, rule, &used);
+                continue;
+            };
+            let layer = graph.states[to].layer;
             let slot = layer.map_or(0, |layer| layer + 1);
             if moved[slot] {
                 continue;
@@ -518,7 +534,7 @@ impl Person {
                 None => {
                     // Going on in the same state is not beginning it anew.
                     let now = layer.map_or(Some(&self.base), |layer| self.layers[layer].as_ref());
-                    let same = now.is_some_and(|now| now.state == rule.to);
+                    let same = now.is_some_and(|now| now.state == to);
                     if same || !self.holds(rule, playing, Told::default()) {
                         continue;
                     }
@@ -539,7 +555,11 @@ impl Person {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
-            self.begin(rule.to, told, rule.from.is_none(), &mut begun);
+            let stops = rule.from.is_none() || graph.states[to].push;
+            self.begin(to, told, stops && !rule.stays, &mut begun);
+            if let Some(add) = rule.add {
+                self.adding.begin(add, told);
+            }
         }
         // An event is kept as long as the most patient rule for it says.
         let mut used = used.into_iter();
@@ -552,7 +572,35 @@ impl Person {
         begun
     }
 
-    fn begin(&mut self, state: usize, told: Told, from_any: bool, begun: &mut Begun) {
+    /// Follows a rule that leads nowhere, but adds something. It takes no event away from the others. An
+    /// event begins it in the step in which it is told, and a condition when it comes to hold.
+    fn add(&mut self, n: usize, rule: &Rule, used: &[bool]) {
+        let Some(add) = rule.add else { return };
+        let playing = match &rule.from {
+            None => Some(self.top()),
+            Some(from) => self.playing().find(|playing| from.contains(&playing.state)),
+        };
+        let told: Vec<Told> = match (&rule.on, playing) {
+            (_, None) => vec![],
+            (Some(on), Some(playing)) => {
+                let new = self.waiting.iter().zip(used).filter(|(waiting, used)| {
+                    !*used && waiting.since == 0.0 && waiting.event == *on
+                });
+                let told = new.map(|(waiting, _)| waiting.told);
+                told.filter(|told| self.holds(rule, playing, *told)).collect()
+            }
+            (None, Some(playing)) => {
+                let holds = self.holds(rule, playing, Told::default());
+                if holds && !self.held_rules[n] { vec![Told::default()] } else { vec![] }
+            }
+        };
+        if rule.on.is_none() {
+            self.held_rules[n] = playing.is_some_and(|p| self.holds(rule, p, Told::default()));
+        }
+        told.into_iter().for_each(|told| self.adding.begin(add, told));
+    }
+
+    fn begin(&mut self, state: usize, told: Told, stops: bool, begun: &mut Begun) {
         self.begun += 1;
         if let (Some(way), Some(take)) = (told.way(), self.graph.take("given")) {
             // The direction of a push, seen from the figure, for states that mix by it.
@@ -566,7 +614,7 @@ impl Person {
             begun.layers |= 1 << layer;
             return;
         }
-        if from_any || of.loose.is_some() {
+        if stops || of.loose.is_some() {
             for (n, layer) in self.layers.iter_mut().enumerate() {
                 if layer.take().is_some() {
                     begun.layers |= 1 << n;
@@ -644,6 +692,7 @@ impl Person {
         self.loose = self.graph.states[self.base.state].loose.is_some();
         if self.loose {
             self.lies = false;
+            self.adding.clear();
             self.feet.release();
             self.advance_time();
             self.target = self.poses();
@@ -677,7 +726,8 @@ impl Person {
         if switches {
             let figure = self.figure.clone();
             for shown in &mut self.before {
-                figure.locals(shown.root, &shown.world, &mut shown.local);
+                let world = shown.bare.as_ref().unwrap_or(&shown.world);
+                figure.locals(shown.root, world, &mut shown.local);
             }
         }
         if !on_ground {
@@ -714,7 +764,11 @@ impl Person {
             Some(footing) => self.stand(ground, footing, speed, cut.as_deref(), was_loose),
             None => self.lie(ground, joined),
         }
+        let graph = self.graph.clone();
+        let (figure, world) = (&self.figure, &mut self.world);
+        let bare = self.adding.apply(&graph, figure, &self.takes, self.root, world);
         self.remember(settled);
+        self.before[0].bare = bare;
     }
 
     /// Takes the root up and down with the ground. Where there is none, someone falls.
@@ -798,7 +852,7 @@ impl Person {
     }
 
     fn shown(&self, local: Vec<Rigid>) -> Shown {
-        Shown { root: self.root, local, world: self.world.clone() }
+        Shown { root: self.root, local, world: self.world.clone(), bare: None }
     }
 
     fn remember(&mut self, local: Vec<Rigid>) {

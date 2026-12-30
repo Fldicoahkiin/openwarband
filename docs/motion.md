@@ -13,6 +13,7 @@ If this is new to you, begin with the [tutorial](motion-tutorial.md). This page 
 - [States](#states)
 - [Rules](#rules)
 - [Layers](#layers)
+- [Additions](#adds)
 - [What the model says](#model)
 - [Blows](#blows)
 - [From a program](#code)
@@ -53,6 +54,7 @@ return {
 | `turns` | How many radians a second he turns at most | 9 |
 | `go` | [Rules](#rules): what leads from one state to another. The first one that applies is followed | The figure stays in its first state |
 | `layers` | [Parts of the body](#layers) that move by themselves | The whole body moves as one |
+| `adds` | [Small movements](#adds) on top of what goes on: a jolt, a recoil, breath | Nothing is added |
 
 The file is a Lua table and nothing else. Comments and sums such as `40 / 60` work, and there is nothing to call. A mistake is told with the file and the line, with what is wrong, and with the name that was probably meant, in English or in Chinese.
 
@@ -113,11 +115,13 @@ Wherever a number may depend on a value, a curve can stand in its place: `over =
 | Field | Means | If left out |
 |---|---|---|
 | `from` | One state, several, or `"any"`. A rule from any state also breaks into states whose `next_from` has not passed | It is needed |
-| `to` | The state to go to | It is needed |
+| `to` | The state to go to | Either `to` or `add` is needed |
+| `add` | One of [`adds`](#adds), which is put on top of what goes on | Nothing is added |
 | `on` | An event that the game sends, or [`bumped`](#blows) | Only `when` decides |
 | `when` | A condition | Only `on` decides |
 | `keep` | Seconds for which an event waits that comes too early | It is lost |
 | `over` | Seconds in which what is left of the last movement goes away. It takes longer where the body would be thrown around otherwise | As long as is gentle |
+| `layers` | `"stay"` lets [layers](#layers) go on that the rule would stop | They stop |
 
 Conditions compare numbers with `<`, `<=`, `>`, `>=`, `==` and `~=`, join with `and`, `or`, `not` and brackets, and calculate with `+ - * /`. They know the values of `takes` and these:
 
@@ -129,7 +133,7 @@ Conditions compare numbers with `<`, `<=`, `>`, `>=`, `==` and `~=`, join with `
 | `alive` | What the game says about it |
 | `push`, `lift`, `height`, `dx`, `dy` | What the event of `on` told: metres over the ground, metres up, height above the feet, direction |
 
-In one step, a figure and each of its layers follow one rule at most. States that lead to each other in a circle take one step each, and nothing hangs.
+In one step, a figure and each of its layers follow one rule with `to` at most, and that rule uses up its event. Rules that only `add` something use up nothing: all of them that apply are followed, and the rules after them get the same event. States that lead to each other in a circle take one step each, and nothing hangs.
 
 <a id="layers"></a>
 ## Layers
@@ -137,6 +141,47 @@ In one step, a figure and each of its layers follow one rule at most. States tha
 `layers = { upper = { from = "spine1", share = { ["upperarm.L"] = 0.5 }, over = 0.12 } }`
 
 A state with `layer = "upper"` moves the bone in `from` and everything that hangs on it, and the rest goes on. `share` gives single bones, with everything on them, another share between 0 and 1. `over` is how long the layer takes to go away when its state ends.
+
+A rule that leads to a state with `push` stops all layers, and so do every rule from `"any"` and every one that leads to `bones = "physics"`. Somebody who strikes while he walks and is made to stagger strikes no further, and from that step on he hits nobody. With `layers = "stay"` in the rule, his arms go on and still hit. Physics moves the whole body, so nothing can stay there. Between other states, such as standing and walking, layers go on.
+
+<a id="adds"></a>
+## Additions
+
+An addition is a small movement on top of what somebody does. It changes no state: he goes on walking or striking, and his body jolts, recoils or breathes as well.
+
+```lua
+adds = {
+	-- The engine bends these bones, and lets them come back.
+	jolt = { bend = { chest = 0.10, head = 0.20 }, over = 0.35, most = 0.6 },
+	-- A movement of the model.
+	recoil = { play = "shot", bones = "chest", over = 0.25 },
+	-- This one goes on all the time, as strong as a value says.
+	breath = { play = "breathe", share = { by = "tired", { 0, 0.3 }, { 1, 1 } } },
+},
+go = {
+	{ from = "any", add = "jolt", on = "struck" },
+	{ from = "any", add = "recoil", on = "shoots" },
+	{ from = "any", to = "thrown", on = "struck", when = "push > 5" },
+	-- …
+},
+```
+
+Every blow jolts him here, and a heavy one throws him too, because a rule that only adds something leaves the event to the others.
+
+| Field | Means | If left out |
+|---|---|---|
+| `bend` | Bones, and how many radians each one bends for a push of one metre, in the direction of the event. An event without a push counts as one metre, and one without a direction bends him back | Either `bend` or `play` is needed |
+| `play` | A movement, or a mix of several as in a state. What is added is how it differs from its own first moment | |
+| `bones` | The bone from which on `play` moves him, with everything that hangs on it | The spine, the head and the arms |
+| `share` | How much of it is added, from 0 to 1. It may follow a value | 1 |
+| `over` | Seconds until nothing is left of it | 0.35 for `bend`, and as long as the movement for `play` |
+| `most` | How many radians `bend` moves a bone at most, however many come at once. The closer it gets, the less another one adds | 0.6 |
+
+- **All the time** goes a movement that loops and that no rule begins.
+- **With `when` and without `on`**, a rule adds something once, when its condition comes to hold.
+- **Hips and legs do not move**, so feet, the way over the ground and the room for others are the same as without it. A graph that names one of these bones has a mistake.
+- **Several at once** add up: those of `bend` up to `most`, and those of one `play` up to one whole movement.
+- Whom a blow hits goes by where the weapon is with everything that is added.
 
 <a id="model"></a>
 ## What the model says

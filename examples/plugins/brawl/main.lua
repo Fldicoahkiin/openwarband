@@ -45,7 +45,9 @@ local pushes, blows = { 0.8, 1, 0.4, 1.3 }, 0
 
 plugin.on_hit(function(who, other, hit)
 	if who ~= hero and other ~= hero then return end
-	local push, caught = 0.6, hit.bone == "staff"
+	-- What lands on a staff only shakes him.
+	local caught = hit.bone == "staff"
+	local push = caught and 0.4 or 0.6
 	if who == hero and not caught then
 		blows = blows + 1
 		push = pushes[blows % #pushes + 1] * settings.push

@@ -3,8 +3,10 @@
 //! `docs/motion.md` describes the file. Everything in it is checked against the figure once, so what
 //! runs has no names to look up and nothing left to go wrong.
 
+mod adds;
 mod condition;
 
+pub use adds::{Add, Added};
 pub use condition::{Condition, FACTS, Fact, Facts};
 
 use crate::Figure;
@@ -149,7 +151,13 @@ pub struct State {
 pub struct Rule {
     /// Any state if there is none.
     pub from: Option<Vec<usize>>,
-    pub to: usize,
+    /// The state that it leads to. Without one, it only adds something, and the event is there for the
+    /// rules after it as well.
+    pub to: Option<usize>,
+    /// Which of the additions it begins.
+    pub add: Option<usize>,
+    /// Whether layers go on that it would stop.
+    pub stays: bool,
     pub when: Option<Condition>,
     /// The event it waits for.
     pub on: Option<String>,
@@ -183,6 +191,7 @@ pub struct Graph {
     pub states: Vec<State>,
     pub rules: Vec<Rule>,
     pub layers: Vec<Layer>,
+    pub adds: Vec<Add>,
     pub start: usize,
     /// The value that says how fast the figure goes, if a state walks.
     pub speed: Option<usize>,
@@ -445,7 +454,7 @@ impl Checker<'_> {
     }
 
     fn graph(&mut self, table: &Table) -> Checked<Graph> {
-        let known = ["model", "takes", "turns", "start", "states", "go", "layers"];
+        let known = ["model", "takes", "turns", "start", "states", "go", "layers", "adds"];
         self.names(table, &say!("a graph", "动画图"), &known);
         if let Some(value) = table.listed.first() {
             let hint = say!("Every part of a graph has a name.", "动画图的每一部分都有名字。");
@@ -468,6 +477,14 @@ impl Checker<'_> {
         let layers = match table.get("layers") {
             Some(value) => self.layers(value)?,
             None => vec![],
+        };
+        let mut adds = match table.get("adds") {
+            Some(value) => self.adds(value)?,
+            None => vec![],
+        };
+        let lines: Vec<u32> = match table.get("adds").map(|value| &value.kind) {
+            Some(Kind::Table(table)) => table.named.iter().map(|(_, value)| value.line).collect(),
+            _ => vec![],
         };
         let Some(states) = table.get("states") else {
             let hint = say!("A graph has at least one state.", "动画图至少有一个状态。");
@@ -501,12 +518,15 @@ impl Checker<'_> {
             let what = say!("`start` is a state of a layer", "`start` 是某一层的状态");
             self.note(Problem::new(line, what).hint(hint));
         }
+        // One that could not be read leaves a gap, and the numbers of the others are wrong.
+        let known = if states.len() == self.states.len() { &states[..] } else { &[] };
+        let named = adds.iter().enumerate().map(|(n, add)| (add.name.clone(), n)).collect();
         let mut rules = vec![];
         if let Some(value) = table.get("go") {
             let list = self.table(value, "go")?;
             self.few(value.line, say!("rules", "规则"), list.listed.len(), MOST_RULES)?;
             for value in &list.listed {
-                if let Ok(rule) = self.rule(value) {
+                if let Ok(rule) = self.rule(value, known, &named) {
                     rules.push(rule);
                 }
             }
@@ -525,11 +545,16 @@ impl Checker<'_> {
         if !self.problems.is_empty() || states.len() != self.states.len() {
             return Err(());
         }
+        adds::begin(self, &mut adds, &rules, &lines);
+        if !self.problems.is_empty() {
+            return Err(());
+        }
         Ok(Graph {
             takes: std::mem::take(&mut self.takes),
             states,
             rules,
             layers,
+            adds,
             start,
             speed,
             turns,
@@ -833,15 +858,43 @@ impl Checker<'_> {
         Ok(if around { Play::Around { take, points } } else { Play::Along { take, points } })
     }
 
-    fn rule(&mut self, value: &Value) -> Checked<Rule> {
+    fn rule(
+        &mut self,
+        value: &Value,
+        states: &[State],
+        adds: &HashMap<String, usize>,
+    ) -> Checked<Rule> {
         let table = self.table(value, "go")?;
-        self.names(table, &say!("a rule", "规则"), &["from", "to", "when", "on", "keep", "over"]);
+        let known = ["from", "to", "add", "layers", "when", "on", "keep", "over"];
+        self.names(table, &say!("a rule", "规则"), &known);
         let line = value.line;
-        let Some(to) = table.get("to") else {
-            let hint = say!("It names the state to go to.", "它写的是要去的状态。");
-            return self.refuse(line, say!("a rule without `to`", "规则缺少 `to`"), hint);
+        let add = match table.get("add") {
+            Some(value) => Some(self.add_named(value, adds)?),
+            None => None,
         };
-        let to = self.state_named(to, "to");
+        let to = match table.get("to") {
+            Some(to) => self.state_named(to, "to").map(Some),
+            None if add.is_some() => {
+                for name in ["over", "keep", "layers"] {
+                    if let Some(value) = table.get(name) {
+                        let what = say!(
+                            "`{name}` does nothing without `to`",
+                            "没有 `to`，`{name}` 不起作用"
+                        );
+                        self.note(Problem::new(value.line, what));
+                    }
+                }
+                Ok(None)
+            }
+            None => {
+                let hint = say!(
+                    "`to` names the state to go to, `add` one of `adds`.",
+                    "`to` 写要去的状态，`add` 写 `adds` 里的一个。"
+                );
+                let what = say!("a rule without `to` or `add`", "规则缺少 `to` 或 `add`");
+                return self.refuse(line, what, hint);
+            }
+        };
         let from = match table.get("from") {
             None => {
                 let hint = say!(
@@ -894,7 +947,16 @@ impl Checker<'_> {
             Some(value) => Some(self.amount(value, "over", 0.0, 5.0)?),
             None => None,
         };
-        Ok(Rule { from: from?, to: to?, when, on, keep, over })
+        let (from, to) = (from?, to?);
+        let stays = match to.and_then(|to| states.get(to)) {
+            Some(state) if state.loose.is_some() => self.stays(table, None)?,
+            Some(state) => {
+                let stops = state.layer.is_none() && (state.push || from.is_none());
+                self.stays(table, Some(stops))?
+            }
+            None => false,
+        };
+        Ok(Rule { from, to, add, stays, when, on, keep, over })
     }
 
     fn layers(&mut self, value: &Value) -> Checked<Vec<Layer>> {
