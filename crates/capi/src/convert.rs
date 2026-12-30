@@ -589,6 +589,7 @@ pub(crate) unsafe fn frame<'a>(
         encoded: false,
         gloss: 1.0,
         mirror: None,
+        visuals: None,
         output: Output {
             exposure: frame.exposure,
             tone_curve: match frame.tone_curve {

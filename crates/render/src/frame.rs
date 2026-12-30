@@ -23,6 +23,8 @@ handles! {
     MaterialId
     /// An image that frames are drawn into.
     TargetId
+    /// Steps of a pack that change the picture.
+    VisualsId
 }
 
 /// Three rows of a transform for column vectors. The fourth number of a row is the translation.
@@ -413,7 +415,8 @@ pub struct Light {
     pub color: [f32; 3],
     /// Distance in metres at which a point light has faded out.
     pub range: f32,
-    /// Used for the first directional light that asks for it.
+    /// Used for the first directional light that asks for it. Of the point lights that do, those that matter most
+    /// cast some in frames with [`Visuals::lamps`].
     pub casts_shadow: bool,
 }
 
@@ -634,6 +637,36 @@ impl Default for Effects {
     }
 }
 
+/// Shadows of point lights, for those that matter most in the picture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LampShadows {
+    /// Lamps that have some, up to [`MOST_LAMPS`](crate::MOST_LAMPS).
+    pub count: u32,
+    /// Texels along the edge of each of the six maps that a lamp has, from 64 to 2048.
+    pub resolution: u32,
+}
+
+/// An effect of a pack: whether it runs, and the numbers of its values, one value after the other.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EffectValues {
+    pub on: bool,
+    pub numbers: Vec<f32>,
+}
+
+/// What a frame has beyond what the caller asks of the engine itself: steps of a pack that change the picture, and
+/// shadows of lamps.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Visuals<'a> {
+    pub steps: Option<VisualsId>,
+    /// One for each effect of the pack, in its order.
+    pub effects: &'a [EffectValues],
+    pub lamps: Option<LampShadows>,
+    /// So many of `Frame::draws`, from the first one on, never move. Shadows of lamps draw them once.
+    pub still: usize,
+    /// The scene is a room, for steps that want to know.
+    pub room: bool,
+}
+
 /// Order of transparent draws. Opaque ones are always reordered to share state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TransparentOrder {
@@ -729,6 +762,9 @@ pub struct Frame<'a> {
     pub values: &'a [BodyValues<'a>],
     pub order: TransparentOrder,
     pub previous: Option<Previous<'a>>,
+    /// Without them, the picture is what it was before there were any, to the last bit. With them,
+    /// [`Effects::ambient_occlusion`] is left out, since steps have better ones.
+    pub visuals: Option<Visuals<'a>>,
     /// Leave out opaque draws that others hide. The graphics card finds them with the depth of the
     /// picture, which stays the same. This pays where walls or crowds hide much that is costly.
     pub occlusion_culling: bool,
@@ -758,6 +794,7 @@ impl Frame<'_> {
             values: &[],
             order: TransparentOrder::default(),
             previous: None,
+            visuals: None,
             occlusion_culling: false,
         }
     }

@@ -166,6 +166,9 @@ fn technique(v: Varying) -> Lit {
         if f32(i) == frame.counts.y && material.limits.z != 0.0 {
             strength *= shadow_light(v.world, flat);
         }
+        //& if light.place.w != 0.0 {
+        //&     strength *= lamp_light(i, v.world);
+        //& }
         if shiny {
             let gloss = highlight(normal, eye, towards, reflectance, roughness);
             direct += (color.rgb / PI * gloss.a + gloss.rgb) * light.color.rgb * strength;
@@ -173,5 +176,6 @@ fn technique(v: Varying) -> Lit {
             direct += color.rgb / PI * light.color.rgb * strength;
         }
     }
+    //& open *= opened.g;
     return Lit(direct + emission, ambient * open, color.a);
 }

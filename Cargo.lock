@@ -2741,6 +2741,7 @@ dependencies = [
  "gpu-allocator",
  "naga",
  "openwarband-surface",
+ "openwarband-visuals",
  "raw-window-handle",
  "thiserror 2.0.27",
  "windows 0.101.0",

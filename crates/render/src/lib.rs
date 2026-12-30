@@ -9,6 +9,7 @@ mod cull;
 mod dds;
 mod frame;
 mod gpu;
+mod lamps;
 mod picture;
 mod renderer;
 mod shader;
@@ -16,24 +17,29 @@ mod sheet;
 mod strokes;
 mod surface;
 mod technique;
+mod versions;
+mod visuals;
 
 pub use cascades::Cascade;
 pub use cull::Culled;
 pub use dds::{Image, PixelFormat};
 pub use frame::{
     Adaptation, Affine, Alpha, AmbientOcclusion, Bloom, BodyValues, Camera, Cover, CoverSurface,
-    Develop, Draw, EVERY_LIGHT, Effects, Finish, Fog, Frame, Indices, JointRange, Layer, Light,
-    LightKind, Material, MaterialId, MeshData, MeshId, Metal, Output, Previous, Shadows, SkyMap,
-    SurfaceId, TargetDesc, TargetFormat, TargetId, Technique, TechniqueId, TextureId,
-    TextureSource, TextureUse, ToneCurve, TransparentOrder, Vertex, from_highlight,
+    Develop, Draw, EVERY_LIGHT, EffectValues, Effects, Finish, Fog, Frame, Indices, JointRange,
+    LampShadows, Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId, Metal, Output,
+    Previous, Shadows, SkyMap, SurfaceId, TargetDesc, TargetFormat, TargetId, Technique,
+    TechniqueId, TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder, Vertex,
+    Visuals, VisualsId, from_highlight,
 };
 pub use gpu::{Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, adapters};
 pub use openwarband_surface::{Parameter, SurfaceFile, SurfaceProblem};
+pub use openwarband_visuals::{Effect as PackEffect, MOST_LAMPS, Pack, Preset, Problem};
 pub use renderer::{Over, PassReport, Renderer, Report, ScreenId};
 pub use sheet::{Piece, Run, SheetId, SheetKind};
 pub use strokes::{Stroke, StrokeCorner, StrokeKind};
 pub use surface::{Job, SurfaceCode, one_by_one};
 pub use technique::TechniqueCode;
+pub use visuals::VisualsCode;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

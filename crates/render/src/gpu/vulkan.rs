@@ -2,9 +2,9 @@
 
 use super::{
     Adapter, AdapterChoice, Api, Bindings, Blend, Buffer, BufferKind, Capabilities, Depth, Device,
-    DeviceOptions, Dispatch, DrawCall, Format, MAX_PASSES, Pass, Pipeline, PipelineDesc, REPORT,
+    DeviceOptions, Dispatch, DrawCall, Format, MAX_SPANS, Pass, Pipeline, PipelineDesc, REPORT,
     Resource, Sampler, Slots, Targets, Texture, TextureDesc, VertexFormat, Work, check_dispatches,
-    check_pass,
+    check_pass, spans,
 };
 use crate::{
     Error, Result,
@@ -119,6 +119,11 @@ const SAMPLED: Access = Access {
     ),
     access: vk::AccessFlags2::SHADER_SAMPLED_READ,
 };
+const STORED: Access = Access {
+    layout: vk::ImageLayout::GENERAL,
+    stage: vk::PipelineStageFlags2::COMPUTE_SHADER,
+    access: vk::AccessFlags2::SHADER_STORAGE_WRITE,
+};
 const COLOR: Access = Access {
     layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
     stage: vk::PipelineStageFlags2::COLOR_ATTACHMENT_OUTPUT,
@@ -145,6 +150,8 @@ struct TextureEntry {
     view: vk::ImageView,
     /// Each layer of a target, to draw into.
     layers: Vec<vk::ImageView>,
+    /// Each mip level of a target that compute shaders write to.
+    stores: Vec<vk::ImageView>,
     memory: Allocation,
     size: [u32; 2],
     format: Format,
@@ -171,6 +178,7 @@ struct BindingsEntry {
     /// One set, or one per frame in flight when a dynamic buffer is bound.
     sets: Vec<vk::DescriptorSet>,
     targets: Vec<Texture>,
+    written: Vec<Texture>,
 }
 
 enum Garbage {
@@ -493,7 +501,8 @@ fn open(instance: &ash::Instance, options: &DeviceOptions) -> Result<Opened> {
         let features = vk::PhysicalDeviceFeatures::default()
             .sampler_anisotropy(true)
             .texture_compression_bc(true)
-            .draw_indirect_first_instance(true);
+            .draw_indirect_first_instance(true)
+            .shader_storage_image_extended_formats(true);
         let mut thirteen = vk::PhysicalDeviceVulkan13Features::default()
             .dynamic_rendering(true)
             .synchronization2(true);
@@ -524,12 +533,17 @@ fn open(instance: &ash::Instance, options: &DeviceOptions) -> Result<Opened> {
 
 fn format(format: Format) -> vk::Format {
     match format {
+        Format::R8 => vk::Format::R8_UNORM,
+        Format::Rg8 => vk::Format::R8G8_UNORM,
         Format::Rgba8 => vk::Format::R8G8B8A8_UNORM,
         Format::Rgba8Srgb => vk::Format::R8G8B8A8_SRGB,
         Format::Bgra8 => vk::Format::B8G8R8A8_UNORM,
         Format::Rgb10a2 => vk::Format::A2B10G10R10_UNORM_PACK32,
+        Format::Rg11b10Float => vk::Format::B10G11R11_UFLOAT_PACK32,
+        Format::R16Float => vk::Format::R16_SFLOAT,
         Format::Rg16Float => vk::Format::R16G16_SFLOAT,
         Format::Rgba16Float => vk::Format::R16G16B16A16_SFLOAT,
+        Format::R32Float => vk::Format::R32_SFLOAT,
         Format::Depth32Float => vk::Format::D32_SFLOAT,
         Format::Bc1 => vk::Format::BC1_RGBA_UNORM_BLOCK,
         Format::Bc1Srgb => vk::Format::BC1_RGBA_SRGB_BLOCK,
@@ -564,6 +578,7 @@ fn descriptor_type(kind: SlotKind) -> vk::DescriptorType {
         SlotKind::Uniform => vk::DescriptorType::UNIFORM_BUFFER,
         SlotKind::Storage | SlotKind::Work => vk::DescriptorType::STORAGE_BUFFER,
         SlotKind::Texture => vk::DescriptorType::SAMPLED_IMAGE,
+        SlotKind::Image => vk::DescriptorType::STORAGE_IMAGE,
         SlotKind::Sampler => vk::DescriptorType::SAMPLER,
     }
 }
@@ -665,7 +680,7 @@ impl Vulkan {
                 if self.tick > 0.0 {
                     let info = vk::QueryPoolCreateInfo::default()
                         .query_type(vk::QueryType::TIMESTAMP)
-                        .query_count(2 * MAX_PASSES as u32);
+                        .query_count(2 * MAX_SPANS as u32);
                     frame.queries = self.device.create_query_pool(&info, None)?;
                 }
             }
@@ -684,6 +699,10 @@ impl Vulkan {
                         .max_anisotropy(anisotropy)
                         .max_lod(vk::LOD_CLAMP_NONE),
                     Sampler::Image => bilinear.address_mode_u(held),
+                    Sampler::Level => bilinear
+                        .address_mode_u(held)
+                        .mipmap_mode(vk::SamplerMipmapMode::LINEAR)
+                        .max_lod(vk::LOD_CLAMP_NONE),
                     Sampler::Panorama => bilinear,
                     Sampler::Shadow => bilinear
                         .address_mode_u(held)
@@ -731,7 +750,7 @@ impl Vulkan {
                     self.device.destroy_pipeline_layout(entry.layout, None);
                 }
                 Garbage::Texture(t) => {
-                    for view in t.layers.into_iter().chain([t.view]) {
+                    for view in t.layers.into_iter().chain(t.stores).chain([t.view]) {
                         self.device.destroy_image_view(view, None);
                     }
                     self.device.destroy_image(t.image, None);
@@ -798,20 +817,20 @@ impl Vulkan {
         Ok((raw, size as u64))
     }
 
-    /// A view of one layer, or of everything as an array or a single image.
+    /// A view of a mip level of one layer, or of everything as an array or a single image.
     fn create_view(
         &self,
         image: vk::Image,
         desc: &TextureDesc,
-        layer: Option<u32>,
+        part: Option<(u32, u32)>,
     ) -> Result<vk::ImageView> {
         let mut range = whole(aspect(desc.format));
-        if let Some(layer) = layer {
-            range = range.base_array_layer(layer).layer_count(1);
+        if let Some((layer, mip)) = part {
+            range = range.base_array_layer(layer).layer_count(1).base_mip_level(mip).level_count(1);
         }
         let info = vk::ImageViewCreateInfo::default()
             .image(image)
-            .view_type(if layer.is_none() && desc.layers.is_some() {
+            .view_type(if part.is_none() && desc.layers.is_some() {
                 vk::ImageViewType::TYPE_2D_ARRAY
             } else {
                 vk::ImageViewType::TYPE_2D
@@ -892,14 +911,18 @@ impl Vulkan {
                 }
             }
             const SETS: u32 = 256;
-            let sizes =
-                [SlotKind::Uniform, SlotKind::Storage, SlotKind::Texture, SlotKind::Sampler].map(
-                    |kind| {
-                        vk::DescriptorPoolSize::default()
-                            .ty(descriptor_type(kind))
-                            .descriptor_count(SETS * 4)
-                    },
-                );
+            let sizes = [
+                SlotKind::Uniform,
+                SlotKind::Storage,
+                SlotKind::Texture,
+                SlotKind::Image,
+                SlotKind::Sampler,
+            ]
+            .map(|kind| {
+                vk::DescriptorPoolSize::default()
+                    .ty(descriptor_type(kind))
+                    .descriptor_count(SETS * 4)
+            });
             let pool = self.device.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
                     .flags(vk::DescriptorPoolCreateFlags::FREE_DESCRIPTOR_SET)
@@ -998,7 +1021,8 @@ impl Vulkan {
         }
     }
 
-    fn record_pass(&mut self, pass: &Pass) -> Result<()> {
+    /// `span` says whether the time of a span starts with the pass, and whether it ends.
+    fn record_pass(&mut self, pass: &Pass, span: [bool; 2]) -> Result<()> {
         check_pass(pass, self)?;
         let slot = self.slot();
         let commands = self.frames[slot].commands;
@@ -1071,7 +1095,9 @@ impl Vulkan {
             min_depth: 0.0,
             max_depth: 1.0,
         };
-        self.stamp(pass.name);
+        if span[0] {
+            self.stamp(pass.name);
+        }
         // SAFETY: attachments are in the layouts named above, and `draw` checks its handles.
         let result = unsafe {
             self.device.cmd_begin_rendering(commands, &info);
@@ -1089,7 +1115,9 @@ impl Vulkan {
             self.device.cmd_end_rendering(commands);
             result
         };
-        self.stamp("");
+        if span[1] {
+            self.stamp("");
+        }
         for texture in
             pass.colors.iter().map(|c| c.texture).chain(pass.depth.iter().map(|d| d.texture))
         {
@@ -1100,7 +1128,12 @@ impl Vulkan {
         result
     }
 
-    fn record_compute(&mut self, name: &'static str, dispatches: &[Dispatch]) -> Result<()> {
+    fn record_compute(
+        &mut self,
+        name: &'static str,
+        dispatches: &[Dispatch],
+        span: [bool; 2],
+    ) -> Result<()> {
         use vk::{AccessFlags2 as Access, PipelineStageFlags2 as Stage};
         check_dispatches(name, dispatches, self)?;
         let slot = self.slot();
@@ -1109,8 +1142,16 @@ impl Vulkan {
             for texture in self.bound(dispatch.bindings).to_vec() {
                 self.transition(texture, SAMPLED, true)?;
             }
+            for texture in self.written(dispatch.bindings).to_vec() {
+                self.transition(texture, STORED, true)?;
+                if let Some(entry) = self.textures.get_mut(texture.0) {
+                    entry.drawn = true;
+                }
+            }
         }
-        self.stamp(name);
+        if span[0] {
+            self.stamp(name);
+        }
         let used = Access::SHADER_STORAGE_READ | Access::SHADER_STORAGE_WRITE;
         // The frame before may still draw with what is written here.
         let mut from = Stage::VERTEX_INPUT | Stage::DRAW_INDIRECT | Stage::COPY;
@@ -1149,7 +1190,9 @@ impl Vulkan {
                     | Access::TRANSFER_READ,
             ],
         );
-        self.stamp("");
+        if span[1] {
+            self.stamp("");
+        }
         Ok(())
     }
 
@@ -1182,7 +1225,7 @@ impl Vulkan {
         Ok(())
     }
 
-    /// Records the time before a pass, or after it without a name.
+    /// Records the time before a span, or after it without a name.
     fn stamp(&mut self, name: &'static str) {
         let slot = self.slot();
         let frame = &mut self.frames[slot];
@@ -1194,11 +1237,11 @@ impl Vulkan {
             frame.passes.push(name);
         }
         let pass = frame.passes.len() - 1;
-        if pass >= MAX_PASSES {
+        if pass >= MAX_SPANS {
             return;
         }
         let query = 2 * pass as u32 + u32::from(end);
-        // SAFETY: the pool has two queries for each of `MAX_PASSES`, reset at the start.
+        // SAFETY: the pool has two queries for each of `MAX_SPANS`, reset at the start.
         unsafe {
             self.device.cmd_write_timestamp2(
                 frame.commands,
@@ -1223,7 +1266,7 @@ impl Vulkan {
         if frame.passes.is_empty() {
             return Ok(());
         }
-        let mut ticks = vec![0u64; 2 * frame.passes.len().min(MAX_PASSES)];
+        let mut ticks = vec![0u64; 2 * frame.passes.len().min(MAX_SPANS)];
         // SAFETY: every query was written by a submission that has finished.
         unsafe {
             let flags = vk::QueryResultFlags::TYPE_64;
@@ -1322,7 +1365,7 @@ impl Vulkan {
             )?;
             if self.tick > 0.0 {
                 let queries = self.frames[slot].queries;
-                self.device.cmd_reset_query_pool(commands, queries, 0, 2 * MAX_PASSES as u32);
+                self.device.cmd_reset_query_pool(commands, queries, 0, 2 * MAX_SPANS as u32);
             }
             self.frames[slot].passes.clear();
             self.frames[slot].reports = false;
@@ -1384,6 +1427,10 @@ fn entry_name(entry: &str) -> Result<CString> {
 impl Targets for Vulkan {
     fn bound(&self, bindings: Bindings) -> &[Texture] {
         self.bindings.get(bindings.0).map_or(&[], |entry| &entry.targets)
+    }
+
+    fn written(&self, bindings: Bindings) -> &[Texture] {
+        self.bindings.get(bindings.0).map_or(&[], |entry| &entry.written)
     }
 
     fn drawn(&self, texture: Texture) -> bool {
@@ -1465,7 +1512,7 @@ impl Device for Vulkan {
             return Err(Error::Unsupported("shared targets on Vulkan".into()));
         }
         let target = desc.levels.is_empty();
-        let usage = match (target, desc.format) {
+        let mut usage = match (target, desc.format) {
             (false, _) => vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED,
             (true, Format::Depth32Float) => {
                 vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT
@@ -1478,12 +1525,15 @@ impl Device for Vulkan {
                     | vk::ImageUsageFlags::TRANSFER_SRC
             }
         };
+        if desc.stored {
+            usage |= vk::ImageUsageFlags::STORAGE;
+        }
         let [width, height] = desc.size;
         let info = vk::ImageCreateInfo::default()
             .image_type(vk::ImageType::TYPE_2D)
             .format(format(desc.format))
             .extent(vk::Extent3D { width, height, depth: 1 })
-            .mip_levels(desc.levels.len().max(1) as u32)
+            .mip_levels(if target { desc.mips } else { desc.levels.len() as u32 })
             .array_layers(desc.layers.unwrap_or(1))
             .samples(vk::SampleCountFlags::TYPE_1)
             .usage(usage);
@@ -1508,10 +1558,13 @@ impl Device for Vulkan {
             (image, memory)
         };
         let view = self.create_view(image, desc, None)?;
-        let mut layers = vec![];
+        let (mut layers, mut stores) = (vec![], vec![]);
         if target {
             for layer in 0..desc.layers.unwrap_or(1) {
-                layers.push(self.create_view(image, desc, Some(layer))?);
+                layers.push(self.create_view(image, desc, Some((layer, 0)))?);
+            }
+            for mip in 0..if desc.stored { desc.mips } else { 0 } {
+                stores.push(self.create_view(image, desc, Some((0, mip)))?);
             }
         } else {
             let mut regions = vec![];
@@ -1541,6 +1594,7 @@ impl Device for Vulkan {
             image,
             view,
             layers,
+            stores,
             memory,
             size: desc.size,
             format: desc.format,
@@ -1612,9 +1666,9 @@ impl Device for Vulkan {
             .rasterization_samples(vk::SampleCountFlags::TYPE_1);
         let depth = vk::PipelineDepthStencilStateCreateInfo::default()
             .depth_test_enable(desc.depth != Depth::Off)
-            .depth_write_enable(desc.depth == Depth::Write)
+            .depth_write_enable(matches!(desc.depth, Depth::Write | Depth::Again))
             .depth_compare_op(match desc.depth {
-                Depth::Behind => vk::CompareOp::GREATER_OR_EQUAL,
+                Depth::Behind | Depth::Again => vk::CompareOp::GREATER_OR_EQUAL,
                 _ => vk::CompareOp::GREATER,
             });
         use vk::BlendFactor as Factor;
@@ -1755,7 +1809,7 @@ impl Device for Vulkan {
             )));
         }
         let mut dynamic = false;
-        let mut targets = vec![];
+        let (mut targets, mut written) = (vec![], vec![]);
         for resource in resources {
             match resource {
                 Resource::Buffer(b) => {
@@ -1766,6 +1820,15 @@ impl Device for Vulkan {
                     let texture = self.textures.get(t.0).ok_or_else(|| missing("texture"))?;
                     if texture.target() {
                         targets.push(*t);
+                    }
+                }
+                Resource::Level(t, mip) => {
+                    let texture = self.textures.get(t.0).ok_or_else(|| missing("texture"))?;
+                    if texture.stores.len() <= *mip as usize {
+                        return Err(missing("mip level to write to"));
+                    }
+                    if !written.contains(t) {
+                        written.push(*t);
                     }
                 }
                 Resource::Sampler(_) => {}
@@ -1792,6 +1855,12 @@ impl Device for Vulkan {
                             self.textures.get(t.0).ok_or_else(|| missing("texture"))?.view;
                         write = write.image_info(&images);
                     }
+                    Resource::Level(t, mip) => {
+                        let texture = self.textures.get(t.0).ok_or_else(|| missing("texture"))?;
+                        images[0].image_view = texture.stores[*mip as usize];
+                        images[0].image_layout = STORED.layout;
+                        write = write.image_info(&images);
+                    }
                     Resource::Sampler(sampler) => {
                         images[0].sampler = self.samplers[*sampler as usize];
                         write = write.image_info(&images);
@@ -1801,7 +1870,7 @@ impl Device for Vulkan {
                 unsafe { self.device.update_descriptor_sets(&[write], &[]) };
             }
         }
-        Ok(Bindings(self.bindings.insert(BindingsEntry { pool, sets, targets })))
+        Ok(Bindings(self.bindings.insert(BindingsEntry { pool, sets, targets, written })))
     }
 
     fn destroy_buffer(&mut self, buffer: Buffer) {
@@ -1851,9 +1920,9 @@ impl Device for Vulkan {
 
     fn submit(&mut self, work: &[Work], report: Option<Buffer>) -> Result<()> {
         self.run(|vulkan| {
-            work.iter().try_for_each(|work| match work {
-                Work::Draw(pass) => vulkan.record_pass(pass),
-                Work::Compute { name, dispatches } => vulkan.record_compute(name, dispatches),
+            work.iter().zip(spans(work)).try_for_each(|(work, span)| match work {
+                Work::Draw(pass) => vulkan.record_pass(pass, span),
+                Work::Compute { name, dispatches } => vulkan.record_compute(name, dispatches, span),
             })?;
             report.map_or(Ok(()), |report| vulkan.record_report(report))
         })

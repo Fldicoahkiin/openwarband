@@ -9,8 +9,10 @@ use crate::{
     },
     shader::Shader,
     strokes::Strokes,
+    visuals::{OwnImages, Runner},
 };
 use glam::{Mat4, Vec3};
+use openwarband_visuals::Place;
 use std::ops::Range;
 
 const SCREEN: &str = include_str!("shaders/screen.wgsl");
@@ -21,6 +23,8 @@ const FRESH: f32 = 0.1;
 /// How many times smaller each edge of the picture is that glow is made from. `postFX.fx` does not say it. This
 /// size gives the width that glow has in pictures of the original.
 const SMALL: u32 = 8;
+/// Metres to the sky, as `steps.wgsl` has it.
+const SKY: f32 = 1e6;
 /// How many times slower an eye gets used to the dark than to the light.
 const TO_DARK: f32 = 3.0;
 
@@ -116,6 +120,27 @@ impl Steps {
         self.steps.push(Step::Draw { name, colors: vec![color], depth: None, draws });
     }
 
+    /// The same for several attachments.
+    pub fn screens(
+        &mut self,
+        name: &'static str,
+        pipeline: Pipeline,
+        bindings: Bindings,
+        colors: Vec<Attachment<[f32; 4]>>,
+    ) {
+        let first = self.calls.len();
+        self.calls.push(whole_screen(pipeline, Some(bindings)));
+        let draws = first..self.calls.len();
+        self.steps.push(Step::Draw { name, colors, depth: None, draws });
+    }
+
+    /// Adds a pass that gives every pixel of an image the same value.
+    pub fn fill(&mut self, name: &'static str, texture: Texture, value: f32) {
+        let colors = vec![Attachment::new(texture, Some([value; 4]))];
+        let draws = self.calls.len()..self.calls.len();
+        self.steps.push(Step::Draw { name, colors, depth: None, draws });
+    }
+
     /// Adds a pass of compute shaders.
     pub fn compute(&mut self, name: &'static str, dispatches: impl IntoIterator<Item = Dispatch>) {
         let first = self.dispatches.len();
@@ -143,7 +168,7 @@ impl Steps {
 pub(crate) fn whole_screen(pipeline: Pipeline, bindings: Option<Bindings>) -> DrawCall {
     DrawCall {
         pipeline,
-        bindings: [bindings, None, None],
+        bindings: [bindings, None, None, None],
         streams: [None; 2],
         indices: None,
         count: 3,
@@ -230,15 +255,7 @@ impl ScreenPipelines {
             adapt: step("adapt", hdr)?,
             show: [step("show", Format::Rgba8)?, step("show", Format::Bgra8)?],
         };
-        let mut texel = |value: u8| {
-            device.create_texture(&TextureDesc {
-                size: [1, 1],
-                layers: None,
-                format: Format::Rgba8,
-                levels: vec![&[value; 4]],
-                shared: false,
-            })
-        };
+        let mut texel = |value: u8| device.create_texture(&TextureDesc::texel(&[value; 4]));
         let (dark, one) = (texel(0)?, texel(255)?);
         Ok(Self {
             bloom: [
@@ -272,7 +289,10 @@ impl ScreenPipelines {
 }
 
 /// Colours and depth of the scene pass.
-type SceneImages = (Vec<Attachment<[f32; 4]>>, Attachment<f32>);
+pub(crate) type SceneImages = (Vec<Attachment<[f32; 4]>>, Attachment<f32>);
+
+/// Draws that come after the scene pass, strokes that go over them, and steps in between.
+pub(crate) type Rest<'r, 'e> = ([Range<usize>; 2], &'r mut Strokes, Option<&'r mut Runner<'e>>);
 
 /// Images between the scene and the target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -294,10 +314,20 @@ pub(crate) enum Image {
     /// What a mirror shows, at half the size.
     Mirror,
     MirrorDepth,
+    /// Metres to what covers each pixel, for frames with visuals.
+    Metres,
+    /// Share of light that arrives: from the sun, from all around, and from all lamps. Steps write it, and the next
+    /// two for each lamp with shadows.
+    Open,
+    LampsFirst,
+    LampsSecond,
+    /// The picture after a step has changed it, taking turns.
+    Stepped0,
+    Stepped1,
 }
 
 impl Image {
-    const COUNT: usize = 13;
+    const COUNT: usize = 19;
 
     fn size(self, whole: [u32; 2]) -> [u32; 2] {
         match self {
@@ -311,7 +341,10 @@ impl Image {
             Self::Depth | Self::MirrorDepth => Format::Depth32Float,
             Self::Normal => Format::Rgb10a2,
             Self::Motion => Format::Rg16Float,
-            Self::Occlusion | Self::Shade => Format::Rgba8,
+            Self::Metres => Format::R32Float,
+            Self::Occlusion | Self::Shade | Self::Open | Self::LampsFirst | Self::LampsSecond => {
+                Format::Rgba8
+            }
             _ => Format::Rgba16Float,
         }
     }
@@ -335,7 +368,13 @@ pub(crate) struct Target {
     images: [Option<Texture>; Image::COUNT],
     /// Images that the latest frame drew.
     drawn: Vec<Image>,
-    groups: Groups,
+    pub groups: Groups,
+    /// Images of the pack whose steps run.
+    pub own: Option<OwnImages>,
+    /// This frame goes on from the latest.
+    pub follows: bool,
+    /// Seconds of the latest frame.
+    pub time: f32,
     /// Settings of the occlusion, temporal, output, bloom, adaptation and developing passes.
     settings: [Buffer; 6],
     /// Images for bloom, each half as large as the one before. The second list has the light of the
@@ -362,12 +401,16 @@ pub(crate) struct Route {
     pub encoded: bool,
     /// Something is drawn after the rest, and reads the picture so far.
     pub after: bool,
+    /// The frame has visuals, so that depth, normals and motion are drawn before the scene.
+    pub facts: bool,
 }
 
 impl Route {
     pub fn new(frame: &Frame) -> Self {
+        let facts = frame.visuals.is_some();
         Self {
-            occlusion: frame.effects.ambient_occlusion.is_some(),
+            facts,
+            occlusion: frame.effects.ambient_occlusion.is_some() && !facts,
             temporal: frame.effects.temporal_antialiasing && frame.previous.is_some(),
             bloom: frame.output.develop.is_none()
                 && !frame.encoded
@@ -379,13 +422,13 @@ impl Route {
 
     /// Whether the scene pass draws right into a target that takes light as it is.
     fn direct(self, format: TargetFormat) -> bool {
-        let steps = self.layered() || self.bloom || self.encoded || self.after;
+        let steps = self.layered() || self.bloom || self.encoded || self.after || self.facts;
         format == TargetFormat::Rgba16Float && !steps
     }
 
     /// Whether the scene pass writes images for later passes next to the colour.
     pub fn layered(self) -> bool {
-        self.occlusion || self.temporal
+        (self.occlusion || self.temporal) && !self.facts
     }
 
     /// Part of a pixel by which this frame is moved, right and down.
@@ -422,6 +465,9 @@ impl Target {
             images: [None; Image::COUNT],
             drawn: vec![],
             groups: Groups::default(),
+            own: None,
+            follows: false,
+            time: 0.0,
             settings: [
                 settings(80)?,
                 settings(32)?,
@@ -439,7 +485,23 @@ impl Target {
         })
     }
 
+    /// Lets go of the images of a pack.
+    pub fn drop_own(&mut self, device: &mut dyn Device) {
+        if let Some(own) = self.own.take() {
+            self.groups.clear(device);
+            own.textures().for_each(|texture| device.destroy_texture(texture));
+        }
+    }
+
+    /// An image for a step that reads the picture so far and writes the next.
+    pub fn other(&mut self, device: &mut dyn Device, color: Texture) -> Result<Texture> {
+        let first = self.images[Image::Stepped0 as usize];
+        let next = if first == Some(color) { Image::Stepped1 } else { Image::Stepped0 };
+        self.image(device, next)
+    }
+
     pub fn destroy(mut self, device: &mut dyn Device) {
+        self.drop_own(device);
         self.groups.clear(device);
         for buffer in self.settings {
             device.destroy_buffer(buffer);
@@ -461,8 +523,9 @@ impl Target {
         if let Some(texture) = self.images[image as usize] {
             return Ok(texture);
         }
-        let texture =
-            device.create_texture(&TextureDesc::target(image.size(self.size), image.format()))?;
+        let stored = matches!(image, Image::Open | Image::LampsFirst | Image::LampsSecond);
+        let desc = TextureDesc::target(image.size(self.size), image.format());
+        let texture = device.create_texture(&TextureDesc { stored, ..desc })?;
         self.images[image as usize] = Some(texture);
         Ok(texture)
     }
@@ -477,6 +540,20 @@ impl Target {
         self.groups.forget(device, texture);
     }
 
+    /// Attachments of the pass that draws depth, normals and motion, cleared.
+    pub fn facts_attachments(&mut self, device: &mut dyn Device) -> Result<SceneImages> {
+        self.drawn.clear();
+        let mut colors = vec![];
+        for (image, clear) in [
+            (Image::Normal, [0.5, 0.5, 0.5, 1.0]),
+            (Image::Motion, [0.0; 4]),
+            (Image::Metres, [SKY; 4]),
+        ] {
+            colors.push(Attachment::new(self.image(device, image)?, Some(clear)));
+        }
+        Ok((colors, Attachment::new(self.image(device, Image::Depth)?, Some(0.0))))
+    }
+
     /// Attachments of the scene pass, cleared.
     pub fn scene_attachments(
         &mut self,
@@ -484,7 +561,9 @@ impl Target {
         route: Route,
         background: [f32; 4],
     ) -> Result<SceneImages> {
-        self.drawn.clear();
+        if !route.facts {
+            self.drawn.clear();
+        }
         let color = if route.direct(self.format) {
             self.texture
         } else {
@@ -502,18 +581,21 @@ impl Target {
                 colors.push(Attachment::new(self.image(device, image)?, Some(clear)));
             }
         }
-        Ok((colors, Attachment::new(self.image(device, Image::Depth)?, Some(0.0))))
+        // The depth is there already, and only what lies on it is drawn.
+        let clear = (!route.facts).then_some(0.0);
+        Ok((colors, Attachment::new(self.image(device, Image::Depth)?, clear)))
     }
 
     /// Adds the passes that follow the scene. `transparent` are draws for a pass of their own,
     /// if the scene pass has not taken them, and `after` those that read the picture before. Strokes go over them.
+    /// `runner` has the steps that run in between.
     pub fn finish(
         &mut self,
         device: &mut dyn Device,
         pipelines: &ScreenPipelines,
         frame: &Frame,
         route: Route,
-        ([after, transparent], strokes): ([Range<usize>; 2], &mut Strokes),
+        ([after, transparent], strokes, mut runner): Rest,
         steps: &mut Steps,
     ) -> Result<()> {
         if route.direct(self.format) {
@@ -523,6 +605,17 @@ impl Target {
         if route.occlusion {
             color = self.occlusion(device, pipelines, frame, color, steps)?;
         }
+        let mut until = |target: &mut Self,
+                         place: Place,
+                         device: &mut dyn Device,
+                         color: &mut Texture,
+                         steps: &mut Steps| {
+            let Some(runner) = &mut runner else { return Ok(true) };
+            runner.until(place, device, target, color, steps)?;
+            Ok::<_, Error>(!runner.entry.pack.off.contains(&place))
+        };
+        let wanted = until(self, Place::Water, device, &mut color, steps)?;
+        let after = if wanted { after } else { 0..0 };
         if !after.is_empty() {
             let behind = self.image(device, Image::Behind)?;
             let resources = [Resource::Texture(color)];
@@ -536,7 +629,8 @@ impl Target {
                 draws: after,
             });
         }
-        if !transparent.is_empty() {
+        let wanted = until(self, Place::Glass, device, &mut color, steps)?;
+        if !transparent.is_empty() && wanted {
             let depth = self.image(device, Image::Depth)?;
             steps.steps.push(Step::Draw {
                 name: "transparent",
@@ -545,12 +639,15 @@ impl Target {
                 draws: transparent,
             });
         }
-        self.strokes(device, frame, route, color, strokes, steps)?;
-        if route.temporal {
+        if until(self, Place::Flames, device, &mut color, steps)? {
+            self.strokes(device, frame, route, color, strokes, steps)?;
+        }
+        if until(self, Place::Smoothing, device, &mut color, steps)? && route.temporal {
             color = self.temporal(device, pipelines, frame, route, color, steps)?;
         } else {
             self.history = None;
         }
+        until(self, Place::Picture, device, &mut color, steps)?;
         // Numbers go through these steps in any case, which change nothing by themselves.
         let develop = frame.output.develop.or(frame.encoded.then(Develop::default));
         if let Some(develop) = develop
@@ -968,8 +1065,14 @@ mod tests {
     use super::*;
 
     fn shifts() -> Vec<[f32; 2]> {
-        let route =
-            Route { occlusion: false, temporal: true, bloom: false, encoded: false, after: false };
+        let route = Route {
+            occlusion: false,
+            temporal: true,
+            bloom: false,
+            encoded: false,
+            after: false,
+            facts: false,
+        };
         (0..SHIFTS).map(|i| route.shift(i)).collect()
     }
 
@@ -1005,8 +1108,15 @@ mod tests {
     #[test]
     fn pictures_without_history_are_not_shifted() {
         assert_eq!(
-            Route { occlusion: true, temporal: false, bloom: false, encoded: false, after: false }
-                .shift(3),
+            Route {
+                occlusion: true,
+                temporal: false,
+                bloom: false,
+                encoded: false,
+                after: false,
+                facts: false
+            }
+            .shift(3),
             [0.0; 2]
         );
     }

@@ -5,9 +5,9 @@
 
 use super::{
     Adapter, AdapterChoice, Api, Bindings, Blend, Buffer, BufferKind, Capabilities, Depth, Device,
-    DeviceOptions, Dispatch, DrawCall, Format, MAX_PASSES, Pass, Pipeline, PipelineDesc, REPORT,
+    DeviceOptions, Dispatch, DrawCall, Format, MAX_SPANS, Pass, Pipeline, PipelineDesc, REPORT,
     Resource, Sampler, Slots, Targets, Texture, TextureDesc, VertexFormat, Work, check_dispatches,
-    check_pass,
+    check_pass, spans,
 };
 use crate::{
     Error, Result,
@@ -42,7 +42,7 @@ mod screen;
 
 const FRAMES: usize = 2;
 /// Registers t0 up to this one are cleared between passes.
-const VIEWS: usize = 32;
+const VIEWS: usize = 64;
 
 impl From<windows::core::Error> for Error {
     fn from(error: windows::core::Error) -> Self {
@@ -73,6 +73,8 @@ struct TextureEntry {
     view: Option<ID3D11ShaderResourceView>,
     /// Each layer of a target, to draw into.
     layers: Vec<LayerView>,
+    /// Each mip level of a target that compute shaders write to.
+    stores: Vec<ID3D11UnorderedAccessView>,
     size: [u32; 2],
     format: Format,
     drawn: bool,
@@ -107,6 +109,7 @@ struct BindingsEntry {
     /// In the order of the group's bindings. A pipeline decides on the registers.
     resources: Vec<Bound>,
     targets: Vec<Texture>,
+    written: Vec<Texture>,
 }
 
 struct Frame {
@@ -115,7 +118,7 @@ struct Frame {
     submitted: bool,
     /// Tells how fast the clock ran, and whether it was steady.
     clock: ID3D11Query,
-    /// Two for each pass.
+    /// Two for each span of passes.
     stamps: Vec<ID3D11Query>,
     passes: Vec<&'static str>,
     /// Where the words of a report go.
@@ -203,12 +206,17 @@ fn choose(choice: &AdapterChoice) -> Result<Option<IDXGIAdapter1>> {
 
 fn format(format: Format) -> DXGI_FORMAT {
     match format {
+        Format::R8 => DXGI_FORMAT_R8_UNORM,
+        Format::Rg8 => DXGI_FORMAT_R8G8_UNORM,
         Format::Rgba8 => DXGI_FORMAT_R8G8B8A8_UNORM,
         Format::Rgba8Srgb => DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
         Format::Bgra8 => DXGI_FORMAT_B8G8R8A8_UNORM,
         Format::Rgb10a2 => DXGI_FORMAT_R10G10B10A2_UNORM,
+        Format::Rg11b10Float => DXGI_FORMAT_R11G11B10_FLOAT,
+        Format::R16Float => DXGI_FORMAT_R16_FLOAT,
         Format::Rg16Float => DXGI_FORMAT_R16G16_FLOAT,
         Format::Rgba16Float => DXGI_FORMAT_R16G16B16A16_FLOAT,
+        Format::R32Float => DXGI_FORMAT_R32_FLOAT,
         // Views read it as a float and draw into it as depth.
         Format::Depth32Float => DXGI_FORMAT_R32_TYPELESS,
         Format::Bc1 => DXGI_FORMAT_BC1_UNORM,
@@ -348,6 +356,7 @@ impl Direct3d11 {
                         desc.AddressV = D3D11_TEXTURE_ADDRESS_WRAP;
                     }
                     Sampler::Image => {}
+                    Sampler::Level => desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR,
                     Sampler::Panorama => desc.AddressU = D3D11_TEXTURE_ADDRESS_WRAP,
                     Sampler::Shadow => {
                         desc.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
@@ -367,7 +376,7 @@ impl Direct3d11 {
             let mut frames = vec![];
             for _ in 0..FRAMES {
                 let mut stamps = vec![];
-                for _ in 0..2 * MAX_PASSES {
+                for _ in 0..2 * MAX_SPANS {
                     stamps.push(query(D3D11_QUERY_TIMESTAMP)?);
                 }
                 let desc = D3D11_BUFFER_DESC {
@@ -594,12 +603,22 @@ impl Direct3d11 {
         Ok(())
     }
 
-    fn pass(&mut self, pass: &Pass) -> Result<()> {
-        check_pass(pass, self)?;
+    /// The queries at both ends of a span of passes, those that `span` asks for.
+    fn stamps(&mut self, name: &'static str, span: [bool; 2]) -> [Option<ID3D11Query>; 2] {
         let slot = self.slot();
-        let index = self.frames[slot].passes.len();
-        let stamps = self.frames[slot].stamps.as_chunks::<2>().0.get(index).cloned();
-        self.frames[slot].passes.push(pass.name);
+        let frame = &mut self.frames[slot];
+        if span[0] {
+            frame.passes.push(name);
+        }
+        let index = frame.passes.len() - 1;
+        let both = frame.stamps.as_chunks::<2>().0.get(index);
+        [0, 1].map(|end| both.filter(|_| span[end]).map(|both| both[end].clone()))
+    }
+
+    /// `span` says whether the time of a span starts with the pass, and whether it ends.
+    fn pass(&mut self, pass: &Pass, span: [bool; 2]) -> Result<()> {
+        check_pass(pass, self)?;
+        let [start, end] = self.stamps(pass.name, span);
 
         let mut size = None;
         let mut view = |texture: Texture, layer: u32| {
@@ -628,7 +647,7 @@ impl Direct3d11 {
         // the views of the pass before go first.
         unsafe {
             let context = &self.context;
-            if let Some([start, _]) = &stamps {
+            if let Some(start) = &start {
                 context.End(start);
             }
             context.VSSetShaderResources(0, Some(&[const { None }; VIEWS]));
@@ -657,7 +676,7 @@ impl Direct3d11 {
         // SAFETY: as above.
         unsafe {
             self.context.OMSetRenderTargets(None, None);
-            if let Some([_, end]) = &stamps {
+            if let Some(end) = &end {
                 self.context.End(end);
             }
         }
@@ -671,19 +690,30 @@ impl Direct3d11 {
         Ok(())
     }
 
-    fn compute(&mut self, name: &'static str, dispatches: &[Dispatch]) -> Result<()> {
+    fn compute(
+        &mut self,
+        name: &'static str,
+        dispatches: &[Dispatch],
+        span: [bool; 2],
+    ) -> Result<()> {
         check_dispatches(name, dispatches, self)?;
-        let slot = self.slot();
-        let index = self.frames[slot].passes.len();
-        let stamps = self.frames[slot].stamps.as_chunks::<2>().0.get(index).cloned();
-        self.frames[slot].passes.push(name);
+        let [start, end] = self.stamps(name, span);
+        for dispatch in dispatches {
+            for texture in self.written(dispatch.bindings).to_vec() {
+                if let Some(entry) = self.textures.get_mut(texture.0) {
+                    entry.drawn = true;
+                }
+            }
+        }
         let context = &self.context;
         // SAFETY: every handle is looked up. What a shader writes may not be bound for reading, so
         // the streams of the passes before go first, and so does what each shader has bound.
         unsafe {
-            if let Some([start, _]) = &stamps {
+            if let Some(start) = &start {
                 context.End(start);
             }
+            context.VSSetShaderResources(0, Some(&[const { None }; VIEWS]));
+            context.PSSetShaderResources(0, Some(&[const { None }; VIEWS]));
             let (buffers, zeros) = ([const { None }; 2], [0; 2]);
             let numbers = Some(zeros.as_ptr());
             context.IASetVertexBuffers(0, 2, Some(buffers.as_ptr()), numbers, numbers);
@@ -701,7 +731,7 @@ impl Direct3d11 {
                 context.CSSetUnorderedAccessViews(0, 8, Some(nothing.as_ptr()), None);
                 context.CSSetShaderResources(0, Some(&[const { None }; VIEWS]));
             }
-            if let Some([_, end]) = &stamps {
+            if let Some(end) = &end {
                 context.End(end);
             }
         }
@@ -771,6 +801,10 @@ impl Direct3d11 {
 impl Targets for Direct3d11 {
     fn bound(&self, bindings: Bindings) -> &[Texture] {
         self.bindings.get(bindings.0).map_or(&[], |entry| &entry.targets)
+    }
+
+    fn written(&self, bindings: Bindings) -> &[Texture] {
+        self.bindings.get(bindings.0).map_or(&[], |entry| &entry.written)
     }
 
     fn drawn(&self, texture: Texture) -> bool {
@@ -888,12 +922,15 @@ impl Device for Direct3d11 {
         if target {
             bind |= if is_depth { D3D11_BIND_DEPTH_STENCIL } else { D3D11_BIND_RENDER_TARGET };
         }
+        if desc.stored {
+            bind |= D3D11_BIND_UNORDERED_ACCESS;
+        }
         let [width, height] = desc.size;
         let layers = desc.layers.unwrap_or(1);
         let info = D3D11_TEXTURE2D_DESC {
             Width: width,
             Height: height,
-            MipLevels: desc.levels.len().max(1) as u32,
+            MipLevels: if target { desc.mips } else { desc.levels.len() as u32 },
             ArraySize: layers,
             Format: format(desc.format),
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
@@ -938,6 +975,7 @@ impl Device for Direct3d11 {
             },
             view: None,
             layers: vec![],
+            stores: vec![],
             size: desc.size,
             format: desc.format,
             drawn: false,
@@ -948,6 +986,19 @@ impl Device for Direct3d11 {
             entry.view = view;
             for layer in 0..if target { layers } else { 0 } {
                 entry.layers.push(self.layer_view(&entry.texture, desc, layer)?);
+            }
+            for mip in 0..if desc.stored { info.MipLevels } else { 0 } {
+                let store = D3D11_UNORDERED_ACCESS_VIEW_DESC {
+                    Format: format(desc.format),
+                    ViewDimension: D3D11_UAV_DIMENSION_TEXTURE2D,
+                    Anonymous: D3D11_UNORDERED_ACCESS_VIEW_DESC_0 {
+                        Texture2D: D3D11_TEX2D_UAV { MipSlice: mip },
+                    },
+                };
+                let mut view = None;
+                let texture = &entry.texture;
+                self.device.CreateUnorderedAccessView(texture, Some(&store), Some(&mut view))?;
+                entry.stores.push(made(view)?);
             }
         }
         Ok(Texture(self.textures.insert(entry)))
@@ -979,7 +1030,9 @@ impl Device for Direct3d11 {
         // SAFETY: the texture is alive and is a render target.
         unsafe { self.device.CreateRenderTargetView(&texture, None, Some(&mut color))? };
         let layers = vec![LayerView::Color(made(color)?)];
-        let entry = TextureEntry { texture, view: None, layers, size, format, drawn: false };
+        let stores = vec![];
+        let entry =
+            TextureEntry { texture, view: None, layers, stores, size, format, drawn: false };
         Ok((Texture(self.textures.insert(entry)), size, format))
     }
 
@@ -1064,11 +1117,11 @@ impl Device for Direct3d11 {
         let depth = D3D11_DEPTH_STENCIL_DESC {
             DepthEnable: (desc.depth != Depth::Off).into(),
             DepthWriteMask: match desc.depth {
-                Depth::Write => D3D11_DEPTH_WRITE_MASK_ALL,
+                Depth::Write | Depth::Again => D3D11_DEPTH_WRITE_MASK_ALL,
                 _ => D3D11_DEPTH_WRITE_MASK_ZERO,
             },
             DepthFunc: match desc.depth {
-                Depth::Behind => D3D11_COMPARISON_GREATER_EQUAL,
+                Depth::Behind | Depth::Again => D3D11_COMPARISON_GREATER_EQUAL,
                 _ => D3D11_COMPARISON_GREATER,
             },
             ..Default::default()
@@ -1130,7 +1183,7 @@ impl Device for Direct3d11 {
                 resources.len()
             )));
         }
-        let mut entry = BindingsEntry { resources: vec![], targets: vec![] };
+        let mut entry = BindingsEntry { resources: vec![], targets: vec![], written: vec![] };
         for (slot, resource) in slots.iter().zip(resources) {
             entry.resources.push(match (resource, slot.kind) {
                 (Resource::Buffer(b), SlotKind::Uniform) => {
@@ -1151,6 +1204,14 @@ impl Device for Direct3d11 {
                         entry.targets.push(*t);
                     }
                     Bound::View(texture.view.clone().ok_or_else(|| missing("texture view"))?)
+                }
+                (Resource::Level(t, mip), SlotKind::Image) => {
+                    let texture = self.textures.get(t.0).ok_or_else(|| missing("texture"))?;
+                    if !entry.written.contains(t) {
+                        entry.written.push(*t);
+                    }
+                    let store = texture.stores.get(*mip as usize).cloned();
+                    Bound::Work(store.ok_or_else(|| missing("mip level to write to"))?)
                 }
                 (Resource::Sampler(sampler), SlotKind::Sampler) => {
                     Bound::Sampler(self.samplers[*sampler as usize].clone())
@@ -1187,9 +1248,9 @@ impl Device for Direct3d11 {
         self.frames[slot].reports = false;
         // SAFETY: the query is alive.
         unsafe { self.context.Begin(&self.frames[slot].clock) };
-        let mut result = work.iter().try_for_each(|work| match work {
-            Work::Draw(pass) => self.pass(pass),
-            Work::Compute { name, dispatches } => self.compute(name, dispatches),
+        let mut result = work.iter().zip(spans(work)).try_for_each(|(work, span)| match work {
+            Work::Draw(pass) => self.pass(pass, span),
+            Work::Compute { name, dispatches } => self.compute(name, dispatches, span),
         });
         if let (Ok(()), Some(report)) = (&result, report) {
             result = self.report(report);

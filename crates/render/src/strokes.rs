@@ -136,13 +136,7 @@ impl Strokes {
         ];
         let size = size_of::<Settings>() as u64;
         let settings = device.create_buffer(BufferKind::Uniform, size, &[], true)?;
-        let blank = device.create_texture(&TextureDesc {
-            size: [1, 1],
-            layers: None,
-            format: Format::Rgba8,
-            levels: vec![&[255; 4]],
-            shared: false,
-        })?;
+        let blank = device.create_texture(&TextureDesc::texel(&[255; 4]))?;
         Ok(Self { pipelines, settings, blank, triangles: None, list: vec![], calls: vec![] })
     }
 
@@ -228,7 +222,7 @@ impl Strokes {
             let bindings = groups.get(device, pipeline, &resources)?;
             calls.push(DrawCall {
                 pipeline,
-                bindings: [Some(bindings), None, None],
+                bindings: [Some(bindings), None, None, None],
                 streams: [Some(buffer), None],
                 indices: None,
                 count: if call.pipeline == 2 { VOLUME } else { 3 },

@@ -6,7 +6,7 @@
 //! (group, binding) order.
 
 use crate::{Error, Result};
-use naga::{AddressSpace, ShaderStage, TypeInner, valid::ModuleInfo};
+use naga::{AddressSpace, ImageClass, ShaderStage, TypeInner, valid::ModuleInfo};
 use openwarband_surface::validate;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -20,6 +20,8 @@ pub(crate) enum SlotKind {
     /// Storage that the shader writes to.
     Work,
     Texture,
+    /// A mip level of a texture that the shader writes to.
+    Image,
     Sampler,
 }
 
@@ -265,6 +267,9 @@ fn layout(module: &naga::Module) -> std::result::Result<Layout, String> {
                 SlotKind::Storage
             }
             (AddressSpace::Storage { .. }, _) => SlotKind::Work,
+            (AddressSpace::Handle, TypeInner::Image { class: ImageClass::Storage { .. }, .. }) => {
+                SlotKind::Image
+            }
             (AddressSpace::Handle, TypeInner::Image { .. }) => SlotKind::Texture,
             (AddressSpace::Handle, TypeInner::Sampler { .. }) => SlotKind::Sampler,
             _ => return Err(format!("binding {binding:?} has an unsupported kind")),
@@ -280,7 +285,7 @@ fn layout(module: &naga::Module) -> std::result::Result<Layout, String> {
             SlotKind::Uniform => 0,
             SlotKind::Storage | SlotKind::Texture => 1,
             SlotKind::Sampler => 2,
-            SlotKind::Work => 3,
+            SlotKind::Work | SlotKind::Image => 3,
         };
         layout[group as usize].push(Slot { binding, kind, register: next[class] });
         next[class] += 1;
@@ -334,7 +339,7 @@ mod tests {
     use super::*;
 
     fn scene() -> Shader {
-        Shader::parse("scene", &crate::renderer::SCENE).unwrap()
+        Shader::parse("scene", &[crate::renderer::MESH, crate::renderer::SCENE]).unwrap()
     }
 
     #[test]

@@ -5,26 +5,32 @@ use crate::{
     Error, Finish, Frame, Indices, Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId,
     Metal, PixelFormat, Previous, Result, Shadows, SurfaceCode, SurfaceId, TargetDesc,
     TargetFormat, TargetId, Technique, TechniqueCode, TechniqueId, TextureId, TextureSource,
-    TextureUse, TransparentOrder, Vertex,
+    TextureUse, TransparentOrder, Vertex, Visuals, VisualsCode, VisualsId,
     bounds::{Bounds, MeshBounds, Planes},
     cascades,
     cull::{self, Culled, Culling, Round, Tiles},
     dds::{self, Image as Pixels},
     gpu::{
         self, Attachment, Bindings, Blend, Buffer, BufferKind, Depth, Device, DrawCall, Format,
-        Pipeline, PipelineDesc, Resource, Sampler, Screen, ScreenDesc, Slots, Stream, Texture,
-        TextureDesc, VertexFormat, Work,
+        GROUPS, Pipeline, PipelineDesc, Resource, Sampler, Screen, ScreenDesc, Slots, Stream,
+        Texture, TextureDesc, VertexFormat, Work,
     },
+    lamps::{self, Lamps},
     picture::{
-        self, Groups, Image, Route, ScreenPipelines, Step, Steps, Target, screen_pipeline,
-        whole_screen,
+        self, Groups, Image, Route, SceneImages, ScreenPipelines, Step, Steps, Target,
+        screen_pipeline, whole_screen,
     },
     shader::Shader,
     sheet::{Piece, Run, Sheet, SheetId, Sheets},
     strokes::{Stroke, Strokes},
+    surface::Job,
+    versions::{Version, Versions, compile},
+    visuals::{self, Made, Runner, ViewConstants, VisualsEntry},
 };
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
+use naga::ShaderStage;
+use openwarband_visuals::Place;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::{
     ops::Range,
@@ -43,14 +49,15 @@ const CASCADES: usize = 4;
 const SKY_ROUGHNESS: [f32; 6] = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0];
 const SKY_SIZE: [u32; 2] = [256, 128];
 
-const MESH: &str = include_str!("shaders/mesh.wgsl");
-/// Source of the scene pass, in parts.
-pub(crate) const SCENE: [&str; 2] =
-    [MESH, concat!(include_str!("shaders/scene.wgsl"), include_str!("shaders/physical.wgsl"))];
+/// What the shaders of the scene and of shadow maps begin with.
+pub(crate) const MESH: &str = include_str!("shaders/mesh.wgsl");
+/// Source of the scene pass, behind the part about meshes.
+pub(crate) const SCENE: &str =
+    concat!(include_str!("shaders/scene.wgsl"), include_str!("shaders/physical.wgsl"));
 /// The same without a technique.
-pub(crate) const BARE_SCENE: [&str; 2] = [MESH, include_str!("shaders/scene.wgsl")];
+pub(crate) const BARE_SCENE: &str = include_str!("shaders/scene.wgsl");
 /// The same of the passes for shadow maps.
-pub(crate) const SHADOW: [&str; 2] = [MESH, include_str!("shaders/shadow.wgsl")];
+pub(crate) const SHADOW: &str = include_str!("shaders/shadow.wgsl");
 
 /// `Vertex` with weights in 16 bits.
 /// Joints that a vertex can name with 16 bits.
@@ -172,6 +179,10 @@ struct MaterialEntry {
     bindings: Bindings,
     textures: [Option<TextureId>; 12],
     pipelines: MaterialPipelines,
+    /// Those of frames with visuals, once there has been one.
+    lit: Option<LitPipelines>,
+    /// How it is drawn then.
+    lit_ways: LitWays,
     surface: Option<SurfaceId>,
     technique: Option<TechniqueId>,
     /// Drawn after the rest.
@@ -191,14 +202,50 @@ struct MaterialPipelines {
     shadow: Pipeline,
 }
 
+/// What draws the surfaces of a material in frames with visuals.
+#[derive(Clone, Copy)]
+struct LitPipelines {
+    /// Depth, normals and motion, for what covers what is behind it.
+    facts: Option<Pipeline>,
+    main: Pipeline,
+    edges: Option<Pipeline>,
+}
+
+/// The same before anybody has made them.
+#[derive(Clone, Copy)]
+struct LitWays {
+    facts: Option<Way>,
+    main: Way,
+    edges: Option<Way>,
+}
+
+/// Images that a pipeline draws into, next to depth.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fills {
+    /// None, for shadow maps.
+    Nothing,
+    Color,
+    Layers,
+    Facts,
+}
+
 /// What a pipeline does with the surfaces that it draws. The rest is the same for all.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Way {
+    version: Version,
     fragment: Option<&'static str>,
-    layered: bool,
+    fills: Fills,
     depth: Depth,
     blend: Blend,
     two_sided: bool,
+}
+
+/// Whose shaders a material has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Source {
+    Engine,
+    Surface(SurfaceId),
+    Technique(TechniqueId),
 }
 
 /// A function that an author wrote, with the pipelines of the materials that have it.
@@ -222,9 +269,13 @@ struct TechniqueEntry {
 
 /// Pipelines that draw meshes and the sky.
 struct ScenePipelines {
+    /// The scene shader of materials without a function of an author.
+    versions: Versions,
     /// Those of materials without a function of an author.
     ways: Vec<(Way, Pipeline)>,
     backdrop: [Pipeline; 2],
+    /// The sky among depth, normals and motion, once there has been a frame with visuals.
+    backdrop_facts: Option<Pipeline>,
     sky_shrink: Pipeline,
     sky_blur: Pipeline,
     sky_irradiance: Pipeline,
@@ -272,15 +323,20 @@ struct Sky {
 }
 
 /// The bit of what the mirror shows.
-const IN_MIRROR: u8 = 1 << (CASCADES + 1);
+const IN_MIRROR: u64 = 1 << (CASCADES + 1);
+/// The first bit of the maps of lamps.
+const LAMP_BITS: usize = CASCADES + 2;
+const _: () = assert!(LAMP_BITS + lamps::LAYERS <= 64);
 
 /// An instance and the passes that see it.
 #[derive(Clone, Copy)]
 struct Placed {
     mesh: MeshId,
     material: MaterialId,
-    /// Bit 0 for the camera, bit 1 and up for the cascades, and [`IN_MIRROR`].
-    seen: u8,
+    /// Bit 0 for the camera, bit 1 and up for the cascades, [`IN_MIRROR`], and one for each map of a lamp.
+    seen: u64,
+    /// It never moves.
+    still: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -330,6 +386,13 @@ pub struct Renderer {
     strokes: Strokes,
     sheet: Sheets,
     sheets: Slots<Sheet>,
+    lamps: Lamps,
+    visuals: Slots<VisualsEntry>,
+    /// What steps and lit surfaces want to know about a frame.
+    view: Buffer,
+    masks: Buffer,
+    /// Some material has no pipelines for frames with visuals.
+    unlit: bool,
     // Kept between frames for their memory.
     sorted: Vec<(SortKey, u32)>,
     instances: Vec<Instance>,
@@ -339,6 +402,13 @@ pub struct Renderer {
     placed: Vec<Placed>,
     order: Vec<u32>,
     steps: Steps,
+}
+
+impl Placed {
+    /// Maps of lamps that show it.
+    fn by_lamps(&self) -> usize {
+        (self.seen >> LAMP_BITS).count_ones() as usize
+    }
 }
 
 /// Opaque draws group by state, material and mesh. Transparent ones come last, and the far ones first.
@@ -411,23 +481,32 @@ fn pack_all(vertices: &[Vertex]) -> Result<(Vec<PackedVertex>, u32)> {
 
 const LAYERS: [Format; 4] =
     [Format::Rgba16Float, Format::Rgba16Float, Image::Normal.format(), Image::Motion.format()];
+const FACTS: [Format; 3] = [Image::Normal.format(), Image::Motion.format(), Image::Metres.format()];
 
 impl Way {
     /// Every way that a material without a function of an author can ask for.
     fn all() -> impl Iterator<Item = Self> {
+        let (color, version) = (Fills::Color, Version::Plain);
         let kinds = [
-            (Some("plain"), false, Depth::Write, Blend::Replace),
-            (Some("layered"), true, Depth::Write, Blend::Replace),
-            (Some("plain"), false, Depth::Test, Blend::Over),
-            (Some("thick"), false, Depth::Write, Blend::Over),
-            (Some("thin"), false, Depth::Test, Blend::Over),
-            (Some("mixed"), false, Depth::Test, Blend::Add),
-            (Some("mixed"), false, Depth::Write, Blend::Add),
-            (Some("mixed"), false, Depth::Test, Blend::Multiply),
-            (Some("mixed"), false, Depth::Write, Blend::Multiply),
+            (Some("plain"), color, Depth::Write, Blend::Replace),
+            (Some("layered"), Fills::Layers, Depth::Write, Blend::Replace),
+            (Some("plain"), color, Depth::Test, Blend::Over),
+            (Some("thick"), color, Depth::Write, Blend::Over),
+            (Some("thin"), color, Depth::Test, Blend::Over),
+            (Some("mixed"), color, Depth::Test, Blend::Add),
+            (Some("mixed"), color, Depth::Write, Blend::Add),
+            (Some("mixed"), color, Depth::Test, Blend::Multiply),
+            (Some("mixed"), color, Depth::Write, Blend::Multiply),
         ];
-        let kinds = kinds.into_iter().flat_map(|(fragment, layered, depth, blend)| {
-            [false, true].map(|two_sided| Self { fragment, layered, depth, blend, two_sided })
+        let kinds = kinds.into_iter().flat_map(move |(fragment, fills, depth, blend)| {
+            [false, true].map(|two_sided| Self {
+                version,
+                fragment,
+                fills,
+                depth,
+                blend,
+                two_sided,
+            })
         });
         kinds.chain([Self::shadow(false), Self::shadow(true)])
     }
@@ -436,21 +515,24 @@ impl Way {
     fn shadow(masked: bool) -> Self {
         let fragment = masked.then_some("masked");
         let (depth, blend) = (Depth::Write, Blend::Replace);
-        Self { fragment, layered: false, depth, blend, two_sided: true }
+        let version = Version::Plain;
+        Self { version, fragment, fills: Fills::Nothing, depth, blend, two_sided: true }
     }
 
     fn is_shadow(&self) -> bool {
-        matches!(self.fragment, None | Some("masked"))
+        self.fills == Fills::Nothing
     }
 
-    fn pipeline(&self, device: &mut dyn Device, shaders: [&Shader; 2]) -> Result<Pipeline> {
-        let colors: &[Format] = match self {
-            _ if self.is_shadow() => &[],
-            Self { layered: true, .. } => &LAYERS,
-            _ => &LAYERS[..1],
+    /// `shader` is of the version that it wants, or for shadow maps.
+    fn pipeline(&self, device: &mut dyn Device, shader: &Shader) -> Result<Pipeline> {
+        let colors: &[Format] = match self.fills {
+            Fills::Nothing => &[],
+            Fills::Color => &LAYERS[..1],
+            Fills::Layers => &LAYERS,
+            Fills::Facts => &FACTS,
         };
         device.create_pipeline(&PipelineDesc {
-            shader: shaders[usize::from(self.is_shadow())],
+            shader,
             vertex: "vertex",
             fragment: self.fragment,
             streams: &STREAMS,
@@ -464,16 +546,20 @@ impl Way {
 
 impl ScenePipelines {
     fn new(device: &mut dyn Device) -> Result<Self> {
-        let scene = Shader::parse("scene", &SCENE)?;
-        let shadow = Shader::parse("shadow", &SHADOW)?;
+        let mut versions = Versions::new("scene", SCENE.into(), None)?;
+        let shadow = Shader::parse("shadow", &[MESH, SHADOW])?;
+        let scene = versions.get(Version::Plain)?;
         let sky = [include_str!("shaders/screen.wgsl"), include_str!("shaders/sky.wgsl")];
         let sky = Shader::parse("sky", &sky)?;
         let hdr = Format::Rgba16Float;
-        let ways = Way::all().map(|way| Ok((way, way.pipeline(device, [&scene, &shadow])?)));
+        let ways = Way::all().map(|way| {
+            let shader = if way.is_shadow() { &shadow } else { &*scene };
+            Ok((way, way.pipeline(device, shader)?))
+        });
         let ways = ways.collect::<Result<_>>()?;
         let mut backdrop = |fragment, colors: &[Format]| {
             device.create_pipeline(&PipelineDesc {
-                shader: &scene,
+                shader: scene,
                 vertex: "backdrop",
                 fragment: Some(fragment),
                 streams: &[],
@@ -486,8 +572,10 @@ impl ScenePipelines {
         let backdrop =
             [backdrop("backdrop_plain", &[hdr])?, backdrop("backdrop_layered", &LAYERS)?];
         Ok(Self {
+            versions,
             ways,
             backdrop,
+            backdrop_facts: None,
             sky_shrink: screen_pipeline(device, &sky, "shrink", hdr)?,
             sky_blur: screen_pipeline(device, &sky, "blur", hdr)?,
             sky_irradiance: screen_pipeline(device, &sky, "irradiance", hdr)?,
@@ -499,9 +587,10 @@ impl ScenePipelines {
         self.ways[0].1
     }
 
-    /// Any pipeline of the shader for shadow maps. They come last.
+    /// Any pipeline of the shader for shadow maps.
     fn any_shadow(&self) -> Pipeline {
-        self.ways[self.ways.len() - 1].1
+        let shadow = self.ways.iter().rfind(|(way, _)| way.is_shadow());
+        shadow.map_or(self.ways[0].1, |(_, pipeline)| *pipeline)
     }
 }
 
@@ -515,8 +604,10 @@ fn pipelines_for(
     let two_sided = material.two_sided;
     let (writes, both) = (material.writes_depth, material.alpha == Alpha::Blend);
     let depth = if writes { Depth::Write } else { Depth::Test };
-    let mut way = |fragment, layered, depth, blend| {
-        find(Way { fragment: Some(fragment), layered, depth, blend, two_sided })
+    let version = Version::Plain;
+    let mut way = |fragment, layered: bool, depth, blend| {
+        let fills = if layered { Fills::Layers } else { Fills::Color };
+        find(Way { version, fragment: Some(fragment), fills, depth, blend, two_sided })
     };
     let one = |pipeline| [pipeline; 2];
     let main = match material.alpha {
@@ -536,6 +627,41 @@ fn pipelines_for(
     let edges = split.then(|| way("thin", false, Depth::Test, Blend::Over)).transpose()?;
     let shadow = find(Way::shadow(holes || material.alpha != Alpha::Opaque))?;
     Ok(MaterialPipelines { main, edges, shadow })
+}
+
+/// How a material is drawn in frames with visuals. `solid` and `holes` are those of [`pipelines_for`].
+fn lit_ways(material: &Material, solid: bool, holes: bool) -> LitWays {
+    let two_sided = material.two_sided;
+    let way = |fragment, depth, blend| Way {
+        version: Version::Lit,
+        fragment: Some(fragment),
+        fills: Fills::Color,
+        depth,
+        blend,
+        two_sided,
+    };
+    let depth = if material.writes_depth { Depth::Write } else { Depth::Test };
+    let after = material.technique.is_some_and(|technique| technique.after);
+    let covers = matches!(material.alpha, Alpha::Opaque | Alpha::Mask(_)) && !after;
+    let main = match material.alpha {
+        _ if after => way("plain", Depth::Off, Blend::Over),
+        Alpha::Opaque | Alpha::Mask(_) => way("plain", Depth::Again, Blend::Replace),
+        Alpha::Blend if material.writes_depth => way("thick", depth, Blend::Over),
+        Alpha::Blend => way("plain", depth, Blend::Over),
+        Alpha::Add => way("mixed", depth, Blend::Add),
+        Alpha::Multiply => way("mixed", depth, Blend::Multiply),
+    };
+    let split = material.alpha == Alpha::Blend && material.writes_depth && !solid;
+    let whole = material.alpha == Alpha::Opaque && !holes;
+    let facts = covers.then_some(Way {
+        version: Version::Facts,
+        fragment: Some(if whole { "facts" } else { "facts_masked" }),
+        fills: Fills::Facts,
+        depth: Depth::Write,
+        blend: Blend::Replace,
+        two_sided,
+    });
+    LitWays { facts, main, edges: split.then(|| way("thin", Depth::Test, Blend::Over)) }
 }
 
 impl FrameBuffers {
@@ -581,6 +707,29 @@ impl FrameBuffers {
     }
 }
 
+impl MaterialEntry {
+    /// Everything that frames with visuals draw it by.
+    fn ways(&self) -> impl Iterator<Item = Way> + use<> {
+        let LitWays { facts, main, edges } = self.lit_ways;
+        [facts, Some(main), edges].into_iter().flatten()
+    }
+
+    /// The camera sees it, and it hides what is behind it.
+    fn covers(&self, placed: &Placed) -> bool {
+        placed.seen & 1 != 0 && !self.alpha.transparent() && !self.after
+    }
+
+    /// Whose shader is wanted for that.
+    fn source(&self, way: Way) -> Source {
+        match (self.surface, self.technique) {
+            (Some(id), _) => Source::Surface(id),
+            // Without holes, where a surface lies is up to nobody.
+            (None, Some(id)) if way.fragment != Some("facts") => Source::Technique(id),
+            _ => Source::Engine,
+        }
+    }
+}
+
 impl Capacity {
     /// At least as long as needed. Growing by doubling keeps new buffers rare.
     fn grown(self, needed: Self) -> Self {
@@ -608,13 +757,11 @@ impl Renderer {
         let culling = Culling::new(device.as_mut())?;
         let strokes = Strokes::new(device.as_mut())?;
         let sheet = Sheets::new(device.as_mut())?;
-        let white = device.create_texture(&TextureDesc {
-            size: [1, 1],
-            layers: None,
-            format: Format::Rgba8,
-            levels: vec![&[255; 4]],
-            shared: false,
-        })?;
+        let lamps = Lamps::new(device.as_mut())?;
+        let mut uniform =
+            |size: usize| device.create_buffer(BufferKind::Uniform, size as u64, &[], true);
+        let (view, masks) = (uniform(size_of::<ViewConstants>())?, uniform(16)?);
+        let white = device.create_texture(&TextureDesc::texel(&[255; 4]))?;
         let blank = |format| TextureDesc { layers: Some(1), ..TextureDesc::target([1, 1], format) };
         let blank_shadow = device.create_texture(&blank(Format::Depth32Float))?;
         let blank_sky = device.create_texture(&blank(Format::Rgba16Float))?;
@@ -643,6 +790,11 @@ impl Renderer {
             strokes,
             sheet,
             sheets: Slots::default(),
+            lamps,
+            visuals: Slots::default(),
+            view,
+            masks,
+            unlit: true,
             sorted: vec![],
             instances: vec![],
             places_before: vec![],
@@ -802,7 +954,7 @@ impl Renderer {
             (PixelFormat::Bc3, TextureUse::Color) => Format::Bc3Srgb,
             (PixelFormat::Bc3, TextureUse::Data) => Format::Bc3,
         };
-        let desc = TextureDesc { size, layers: None, format, levels, shared: false };
+        let desc = TextureDesc { levels, ..TextureDesc::target(size, format) };
         let texture = self.device.create_texture(&desc)?;
         let entry = TextureEntry { texture, materials: 0, released: false };
         Ok(TextureId(self.textures.insert(entry)))
@@ -885,7 +1037,7 @@ impl Renderer {
     /// The last one that was made with a name.
     pub fn technique(&self, name: &str) -> Option<TechniqueId> {
         let mut all = self.techniques.entries().filter(|(_, entry)| !entry.released);
-        let found = all.rfind(|(_, entry)| entry.code.name == name);
+        let found = all.rfind(|(_, entry)| entry.code.scene.name == name);
         found.map(|(id, _)| TechniqueId(id))
     }
 
@@ -1018,7 +1170,10 @@ impl Renderer {
                     if let Some((_, pipeline)) = known.iter().find(|(known, _)| *known == way) {
                         return Ok(*pipeline);
                     }
-                    let pipeline = way.pipeline(device, [&code.scene, &code.shadow])?;
+                    let pipeline = match way.is_shadow() {
+                        true => way.pipeline(device, &code.shadow)?,
+                        false => way.pipeline(device, code.scene.get(way.version)?)?,
+                    };
                     known.push((way, pipeline));
                     Ok(pipeline)
                 })?
@@ -1033,7 +1188,7 @@ impl Renderer {
                     if let Some((_, pipeline)) = known.iter().find(|(known, _)| *known == way) {
                         return Ok(*pipeline);
                     }
-                    let pipeline = way.pipeline(device, [&entry.code.scene; 2])?;
+                    let pipeline = way.pipeline(device, entry.code.scene.get(way.version)?)?;
                     entry.pipelines.push((way, pipeline));
                     Ok(pipeline)
                 })?
@@ -1075,6 +1230,7 @@ impl Renderer {
         if let Some(entry) = material.surface.and_then(|id| self.surfaces.get_mut(id.0)) {
             entry.materials += 1;
         }
+        self.unlit = true;
         let technique = material.technique.map(|technique| technique.id);
         if let Some(entry) = technique.and_then(|id| self.techniques.get_mut(id.0)) {
             entry.materials += 1;
@@ -1088,6 +1244,8 @@ impl Renderer {
             bindings,
             textures,
             pipelines,
+            lit: None,
+            lit_ways: lit_ways(material, solid, holes),
             surface: material.surface,
             technique,
             after: material.technique.is_some_and(|technique| technique.after),
@@ -1118,6 +1276,156 @@ impl Renderer {
             self.collect_technique(id);
         }
         Ok(())
+    }
+
+    /// Makes the steps of a pack ready for frames.
+    pub fn create_visuals(&mut self, code: &VisualsCode) -> Result<VisualsId> {
+        Ok(VisualsId(self.visuals.insert(VisualsEntry::new(self.device.as_mut(), code)?)))
+    }
+
+    pub fn destroy_visuals(&mut self, id: VisualsId) -> Result<()> {
+        let entry = self.visuals.remove(id.0).ok_or_else(|| missing("visuals", id.0))?;
+        for target in self.targets.iter_mut() {
+            target.drop_own(self.device.as_mut());
+            target.groups.clear(self.device.as_mut());
+        }
+        entry.destroy(self.device.as_mut());
+        Ok(())
+    }
+
+    /// Makes what the materials that are there need in frames with visuals. The first such frame does it by itself,
+    /// which takes a while with Direct3D 11. `run` is that of [`SurfaceCode::new`].
+    pub fn prepare_visuals(&mut self, run: impl FnOnce(usize, Job)) -> Result<()> {
+        if !self.unlit {
+            return Ok(());
+        }
+        let api = self.device.adapter().api;
+        // Whose shader in which version, and what of it is wanted.
+        type Wanted = (Source, Version, Vec<(ShaderStage, &'static str)>);
+        let mut wanted: Vec<Wanted> = vec![];
+        let mut want = |source: Source, way: Way| {
+            let Some(fragment) = way.fragment else { return };
+            let known = wanted.iter_mut().find(|(s, v, _)| (*s, *v) == (source, way.version));
+            let stages = match known {
+                Some((.., stages)) => stages,
+                None => {
+                    wanted.push((source, way.version, vec![(ShaderStage::Vertex, "vertex")]));
+                    let last = wanted.len() - 1;
+                    &mut wanted[last].2
+                }
+            };
+            if !stages.contains(&(ShaderStage::Fragment, fragment)) {
+                stages.push((ShaderStage::Fragment, fragment));
+            }
+        };
+        let missing: Vec<u32> = {
+            let bare = self.materials.entries().filter(|(_, material)| material.lit.is_none());
+            bare.map(|(id, _)| id).collect()
+        };
+        for id in &missing {
+            let Some(material) = self.materials.get(*id) else { continue };
+            for way in material.ways() {
+                want(material.source(way), way);
+            }
+        }
+        wanted.retain(|(source, version, _)| {
+            self.versions(*source).is_some_and(|v| !v.has(*version))
+        });
+        let made: Vec<std::sync::OnceLock<Result<Shader>>> =
+            wanted.iter().map(|_| std::sync::OnceLock::new()).collect();
+        let gone = || Error::Invalid("a shader is gone".into());
+        let texts = wanted.iter().map(|(source, ..)| self.versions(*source).ok_or_else(gone));
+        let texts = texts.collect::<Result<Vec<&Versions>>>()?;
+        let make = |n: usize| {
+            let (_, version, stages) = &wanted[n];
+            let mut shader = texts[n].make(*version)?;
+            compile(&mut shader, api, stages)?;
+            Ok(shader)
+        };
+        run(wanted.len(), &|n| _ = made[n].get_or_init(|| make(n)));
+        // Whoever ran it may have left some out.
+        let made: Vec<_> = made
+            .into_iter()
+            .enumerate()
+            .map(|(n, cell)| cell.into_inner().unwrap_or_else(|| make(n)))
+            .collect();
+        for ((source, version, _), shader) in wanted.into_iter().zip(made) {
+            let shader = shader?;
+            if let Some(versions) = self.versions_mut(source) {
+                versions.keep(version, shader);
+            }
+        }
+
+        for id in missing {
+            let Some(material) = self.materials.get(id) else { continue };
+            let LitWays { facts, main, edges } = material.lit_ways;
+            let source = |way| material.source(way);
+            let sources = [facts.map(source), Some(source(main)), edges.map(source)];
+            let mut find = |source: Option<Source>, way: Option<Way>| match (source, way) {
+                (Some(source), Some(way)) => self.lit_pipeline(source, way).map(Some),
+                _ => Ok(None),
+            };
+            let facts = find(sources[0], facts)?;
+            let main = find(sources[1], Some(main))?;
+            let edges = find(sources[2], edges)?;
+            let (Some(main), Some(material)) = (main, self.materials.get_mut(id)) else { continue };
+            material.lit = Some(LitPipelines { facts, main, edges });
+        }
+        if self.scene.backdrop_facts.is_none() {
+            let pipeline = self.device.create_pipeline(&PipelineDesc {
+                shader: self.scene.versions.get(Version::Facts)?,
+                vertex: "backdrop",
+                fragment: Some("backdrop_facts"),
+                streams: &[],
+                colors: &FACTS,
+                depth: Depth::Behind,
+                blend: Blend::Replace,
+                two_sided: true,
+            })?;
+            self.scene.backdrop_facts = Some(pipeline);
+        }
+        self.unlit = false;
+        Ok(())
+    }
+
+    fn versions(&self, source: Source) -> Option<&Versions> {
+        match source {
+            Source::Engine => Some(&self.scene.versions),
+            Source::Surface(id) => self.surfaces.get(id.0).map(|entry| &entry.code.scene),
+            Source::Technique(id) => self.techniques.get(id.0).map(|entry| &entry.code.scene),
+        }
+    }
+
+    fn versions_mut(&mut self, source: Source) -> Option<&mut Versions> {
+        match source {
+            Source::Engine => Some(&mut self.scene.versions),
+            Source::Surface(id) => self.surfaces.get_mut(id.0).map(|entry| &mut entry.code.scene),
+            Source::Technique(id) => {
+                self.techniques.get_mut(id.0).map(|entry| &mut entry.code.scene)
+            }
+        }
+    }
+
+    /// A pipeline of a shader, made the first time.
+    fn lit_pipeline(&mut self, source: Source, way: Way) -> Result<Pipeline> {
+        let gone = || Error::Invalid("a shader is gone".into());
+        let (versions, known) = match source {
+            Source::Engine => (&mut self.scene.versions, &mut self.scene.ways),
+            Source::Surface(id) => {
+                let entry = self.surfaces.get_mut(id.0).ok_or_else(gone)?;
+                (&mut entry.code.scene, &mut entry.pipelines)
+            }
+            Source::Technique(id) => {
+                let entry = self.techniques.get_mut(id.0).ok_or_else(gone)?;
+                (&mut entry.code.scene, &mut entry.pipelines)
+            }
+        };
+        if let Some((_, pipeline)) = known.iter().find(|(known, _)| *known == way) {
+            return Ok(*pipeline);
+        }
+        let pipeline = way.pipeline(self.device.as_mut(), versions.get(way.version)?)?;
+        known.push((way, pipeline));
+        Ok(pipeline)
     }
 
     /// An image for `render` to draw into.
@@ -1205,6 +1513,20 @@ impl Renderer {
 
     /// The same, with strokes over the scene and sheets over the finished picture.
     pub fn render_over(&mut self, id: TargetId, frame: &Frame, over: Over) -> Result<Report> {
+        // The steps of a pack are read while the frame changes everything else.
+        let packs = std::mem::take(&mut self.visuals);
+        let report = self.render_with(&packs, id, frame, over);
+        self.visuals = packs;
+        report
+    }
+
+    fn render_with(
+        &mut self,
+        packs: &Slots<VisualsEntry>,
+        id: TargetId,
+        frame: &Frame,
+        over: Over,
+    ) -> Result<Report> {
         let start = Instant::now();
         let textures = &self.textures;
         self.strokes.collect(over.strokes, |id| usable(textures, id))?;
@@ -1220,10 +1542,23 @@ impl Renderer {
             }
         }
         let (size, view_before) = (target.size, target.view);
+        let passed = (frame.time - target.time).clamp(0.0, 1.0);
         let mut route = Route::new(frame);
         self.check(frame)?;
+        let pack = frame.visuals.and_then(|visuals| Some((visuals, visuals.steps?)));
+        let pack = pack.map(|(given, id)| {
+            let entry = packs.get(id.0).ok_or_else(|| missing("visuals", id.0))?;
+            Ok::<_, Error>((given, id, entry))
+        });
+        let pack = pack.transpose()?;
+        let off: &[Place] = pack.map_or(&[], |(.., entry)| &entry.pack.off);
+        route.temporal &= !off.contains(&Place::Smoothing);
+        if route.facts {
+            self.prepare_visuals(crate::one_by_one)?;
+        }
         let steady = frame.camera.view_projection()?;
-        let shaded = frame.effects.shadows.and_then(|shadows| {
+        let shadows = frame.effects.shadows.filter(|_| !off.contains(&Place::SunMaps));
+        let shaded = shadows.and_then(|shadows| {
             let casts = |l: &Light| l.casts_shadow && l.kind == LightKind::Directional;
             let index = frame.lights.iter().position(casts)?;
             Some((index, shadows))
@@ -1232,12 +1567,16 @@ impl Renderer {
             cascades::fit(&frame.camera, &shadows, frame.lights[index].place.into())
         });
         // Without anything that uses it, the frame before costs nothing.
-        let previous = frame.previous.filter(|_| route.temporal);
+        let previous = frame.previous.filter(|_| route.temporal || route.facts);
         let mirror = frame.mirror.map(|height| {
             let camera = frame.camera.mirrored(height);
             Ok::<_, Error>((camera, camera.above(height)?))
         });
         let mirror = mirror.transpose()?;
+        let shades = !off.contains(&Place::LampMaps);
+        self.lamps.choose(frame, shades, &Planes::new(&steady));
+        // New maps are empty, so they have to be there before anybody asks what has to be drawn.
+        self.lamps.make_room(self.device.as_mut())?;
         self.arrange(frame, previous, &steady, &cascades, mirror.as_ref().map(|m| &m.1))?;
         route.after = self.placed.iter().any(|placed| {
             placed.seen & 1 != 0 && self.materials.get(placed.material.0).is_some_and(|m| m.after)
@@ -1254,7 +1593,9 @@ impl Renderer {
             instances: self.instances.len(),
             joints: frame.joints.len(),
             lights: frame.lights.len(),
-            order: self.placed.len() * (2 + cascades.len()),
+            // With visuals the camera draws twice what covers. Lamps draw what they see.
+            order: self.placed.len() * (2 + cascades.len() + usize::from(route.facts))
+                + self.placed.iter().map(Placed::by_lamps).sum::<usize>(),
             values: self.values.len(),
         };
         let capacity = self.buffers.capacity.grown(needed);
@@ -1264,6 +1605,7 @@ impl Renderer {
             std::mem::replace(&mut self.buffers, new).destroy(self.device.as_mut());
         }
         let shadow_map = self.draw_shadows(shaded.map(|(_, shadows)| shadows), &cascades)?;
+        self.draw_lamp_maps()?;
         let sky = frame.sky_map.map(|map| self.prepare_sky(map.texture)).transpose()?;
         let [right, down] = route.shift(frame.index);
         let [width, height] = size.map(|edge| edge as f32);
@@ -1278,16 +1620,43 @@ impl Renderer {
             let constants = constants(&frame, route, [view; 4], shaded, sky.is_some());
             self.device.write_buffer(self.buffers.mirror, bytemuck::bytes_of(&constants))?;
         }
-        let late = self.draw_scene(id, frame, route, &moved, (shadow_map, shown), sky)?;
         let before = view_before.unwrap_or(steady);
+        let ([lamps, lamp_numbers], lamp_maps) = self.lamps.write(self.device.as_mut(), frame)?;
+        let made = Made {
+            view: self.view,
+            lamps,
+            lamp_maps: lamp_maps.map(|map| map.unwrap_or(self.blank_shadow)),
+            sun_maps: shadow_map,
+        };
+        if route.facts {
+            let view = visuals::view(frame, size, [moved, before], [right, down], passed, shaded);
+            self.device.write_buffer(self.view, bytemuck::bytes_of(&view))?;
+        }
+        let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
+        (target.follows, target.time) = (frame.previous.is_some(), frame.time);
+        let mut runner = None;
+        if let Some((given, pack, entry)) = pack {
+            let device = self.device.as_mut();
+            entry.write(device, &given)?;
+            runner = Some(Runner::new(pack, entry, given, made, device, target));
+        }
+        let images = (shadow_map, shown, sky);
+        let late = self.draw_scene(
+            id,
+            frame,
+            route,
+            &moved,
+            images,
+            (&made, lamp_numbers, runner.as_mut()),
+        )?;
         let views = [moved, steady, before, mirror.map_or(Mat4::IDENTITY, |mirror| mirror.1)];
         let constants = constants(frame, route, views, shaded, sky.is_some());
         self.upload(frame, previous, &constants)?;
 
         let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
         let device = self.device.as_mut();
-        let strokes = (late, &mut self.strokes);
-        target.finish(device, &self.screen, frame, route, strokes, &mut self.steps)?;
+        let rest = (late, &mut self.strokes, runner.as_mut());
+        target.finish(device, &self.screen, frame, route, rest, &mut self.steps)?;
         if !over.sheets.is_empty() {
             let to = (target.texture, target.size, target.format == TargetFormat::Bgra8);
             let sheets = over.sheets.iter().filter_map(|id| self.sheets.get(id.0));
@@ -1348,6 +1717,11 @@ impl Renderer {
                 frame.joints.len()
             )));
         }
+        if let Some(Visuals { lamps: Some(lamps), .. }) = frame.visuals
+            && !(64..=2048).contains(&lamps.resolution)
+        {
+            return Err(Error::Invalid(format!("{lamps:?}")));
+        }
         picture::check(frame)
     }
 
@@ -1389,6 +1763,7 @@ impl Renderer {
         self.values.clear();
         self.placed.clear();
         self.culling.clear();
+        let still_draws = frame.visuals.map_or(0, |visuals| visuals.still);
         let mut last = None;
         for &(_, index) in &self.sorted {
             let draw = &frame.draws[index as usize];
@@ -1402,11 +1777,16 @@ impl Renderer {
             let joints = &frame.joints[first..first + draw.joints.count as usize];
             let mut bounds: Bounds = mesh.bounds.at(&draw.transform, joints);
             bounds.extent += material.reach;
-            let mut seen = u8::from(camera.see(&bounds));
+            let mut seen = u64::from(camera.see(&bounds));
+            // What an author moves is never still.
+            let still =
+                (index as usize) < still_draws && joints.is_empty() && material.reach == 0.0;
             if material.casts_shadow {
                 for (cascade, light) in lights.iter().enumerate() {
-                    seen |= u8::from(light.see(&bounds)) << (cascade + 1);
+                    seen |= u64::from(light.see(&bounds)) << (cascade + 1);
                 }
+                let mark = lamps::marked(draw.mesh.0, draw.material.0, &draw.transform);
+                seen |= self.lamps.see(&bounds, still.then_some(mark)) << LAMP_BITS;
             }
             let covers = !material.alpha.transparent() && !material.after;
             if covers && mirror.as_ref().is_some_and(|mirror| mirror.see(&bounds)) {
@@ -1421,7 +1801,7 @@ impl Renderer {
                 self.culling.add(self.placed.len() as u32, &bounds, next);
                 last = this;
             }
-            self.placed.push(Placed { mesh: draw.mesh, material: draw.material, seen });
+            self.placed.push(Placed { mesh: draw.mesh, material: draw.material, seen, still });
             self.instances.push(Instance {
                 place: draw.transform,
                 color: draw.color,
@@ -1462,6 +1842,7 @@ impl Renderer {
             }
         }
         self.order.clear();
+        self.lamps.settle(frame.previous.is_none());
         Ok(())
     }
 
@@ -1533,6 +1914,16 @@ impl Renderer {
         groups: [Option<Bindings>; 2],
         choose: impl Fn(&Placed, &MaterialEntry) -> Option<(Pipeline, Option<Pipeline>)>,
     ) -> Range<usize> {
+        self.add_masked_calls(groups, None, choose)
+    }
+
+    /// The same with the images that say how open each point is to the light.
+    fn add_masked_calls(
+        &mut self,
+        groups: [Option<Bindings>; 2],
+        masks: Option<Bindings>,
+        choose: impl Fn(&Placed, &MaterialEntry) -> Option<(Pipeline, Option<Pipeline>)>,
+    ) -> Range<usize> {
         let first = self.steps.calls.len();
         let mut last = None;
         // Where the calls of the last instance begin.
@@ -1555,7 +1946,7 @@ impl Renderer {
             latest = self.steps.calls.len();
             let call = DrawCall {
                 pipeline,
-                bindings: bindings_of(groups, material),
+                bindings: bindings_of(groups, masks, material),
                 streams: [Some(mesh.vertices), Some(self.buffers.order)],
                 indices: Some((mesh.indices, mesh.wide)),
                 count: mesh.index_count,
@@ -1608,6 +1999,37 @@ impl Renderer {
             });
         }
         Ok(map)
+    }
+
+    /// Adds the passes that draw what lamps see, as far as anything about it has changed.
+    fn draw_lamp_maps(&mut self) -> Result<()> {
+        let Some([still_map, moving_map]) = self.lamps.images() else { return Ok(()) };
+        for (layer, still) in self.lamps.passes() {
+            let view = self.lamps.view(self.device.as_mut(), layer)?;
+            let resources = [view, self.buffers.instances, self.buffers.joints];
+            let resources = resources.map(Resource::Buffer);
+            let pipeline = self.scene.any_shadow();
+            let group = self.groups.get(self.device.as_mut(), pipeline, &resources)?;
+            let groups = [Some(group), self.values_group(true)?];
+            let first = self.steps.calls.len();
+            if !still {
+                let copied = self.lamps.copied(self.device.as_mut(), view, still_map)?;
+                self.steps.calls.push(copied);
+            }
+            let bit = LAMP_BITS + layer;
+            let draws = self.add_calls(groups, |placed, material| {
+                let seen = placed.seen >> bit & 1 != 0 && placed.still == still;
+                seen.then_some((material.pipelines.shadow, None))
+            });
+            let texture = if still { still_map } else { moving_map };
+            self.steps.steps.push(Step::Draw {
+                name: "lamp maps",
+                colors: vec![],
+                depth: Some(Attachment { texture, layer: layer as u32, clear: Some(0.0) }),
+                draws: first..draws.end,
+            });
+        }
+        Ok(())
     }
 
     /// The light of a sky map and the map itself. Adds passes that make the light the first time.
@@ -1671,7 +2093,8 @@ impl Renderer {
     fn add_culled_calls(
         &mut self,
         groups: [Option<Bindings>; 2],
-        layered: bool,
+        masks: Option<Bindings>,
+        choose: impl Fn(&MaterialEntry) -> Option<Pipeline>,
         round: Round,
     ) -> Range<usize> {
         let first = self.steps.calls.len();
@@ -1681,10 +2104,11 @@ impl Renderer {
             // `arrange` found both.
             if let (Some(mesh), Some(material)) =
                 (self.meshes.get(placed.mesh.0), self.materials.get(placed.material.0))
+                && let Some(pipeline) = choose(material)
             {
                 self.steps.calls.push(DrawCall {
-                    pipeline: material.pipelines.main[usize::from(layered)],
-                    bindings: bindings_of(groups, material),
+                    pipeline,
+                    bindings: bindings_of(groups, masks, material),
                     streams: [Some(mesh.vertices), Some(order)],
                     indices: Some((mesh.indices, mesh.wide)),
                     count: batch.indices,
@@ -1760,69 +2184,127 @@ impl Renderer {
         Ok(color)
     }
 
+    /// The images that say how open each point is to the light, and the maps of lamps.
+    fn masks_group(
+        &mut self,
+        id: TargetId,
+        made: &Made,
+        numbers: Buffer,
+        runner: Option<&Runner>,
+    ) -> Result<Bindings> {
+        let target = self.targets.get(id.0).ok_or_else(|| missing("target", id.0))?;
+        let [first, second] =
+            [Image::LampsFirst, Image::LampsSecond].map(|image| target.latest(image));
+        let replaces =
+            |place| runner.is_some_and(|runner| runner.entry.replaces(&runner.given, place));
+        let flag = |on: bool| if on { 1.0 } else { 0.0 };
+        let open = target.latest(Image::Open);
+        let values: [f32; 4] = [
+            flag(open.is_some()),
+            flag(first.is_some() || second.is_some()),
+            flag(replaces(Place::SunLight)),
+            flag(replaces(Place::LampLight)),
+        ];
+        let metres = target.latest(Image::Metres).unwrap_or(self.white);
+        self.device.write_buffer(self.masks, bytemuck::bytes_of(&values))?;
+        // Any pipeline for frames with visuals has this group.
+        let lit = self.materials.iter().find_map(|material| material.lit);
+        let lit = lit.ok_or_else(|| Error::Invalid("nothing to draw with visuals".into()))?;
+        let resources = [
+            Resource::Buffer(self.masks),
+            Resource::Buffer(made.lamps),
+            Resource::Buffer(numbers),
+            Resource::Texture(made.lamp_maps[0]),
+            Resource::Texture(made.lamp_maps[1]),
+            Resource::Texture(metres),
+            Resource::Texture(open.unwrap_or(self.white)),
+            Resource::Texture(first.unwrap_or(self.white)),
+            Resource::Texture(second.unwrap_or(self.white)),
+        ];
+        self.groups.of(self.device.as_mut(), lit.main, 3, &resources)
+    }
+
     /// Adds the scene pass. Returns the draws that come after it, and the transparent ones that need a pass of
     /// their own.
+    ///
+    /// With visuals, depth comes first. Then steps find out how open everything is to the light, and the scene is
+    /// drawn where the depth has it.
     fn draw_scene(
         &mut self,
         id: TargetId,
         frame: &Frame,
         route: Route,
         view: &Mat4,
-        (shadow_map, mirror): (Texture, Option<Texture>),
-        sky: Option<[Texture; 2]>,
+        (shadow_map, mirror, sky): (Texture, Option<Texture>, Option<[Texture; 2]>),
+        (made, numbers, mut runner): (&Made, Buffer, Option<&mut Runner>),
     ) -> Result<[Range<usize>; 2]> {
         let group = self.scene_group(self.buffers.constants, shadow_map, sky, None)?;
         let groups = [Some(group), self.values_group(false)?];
-        let layered = route.layered();
+        let layered = usize::from(route.layered());
+        let shown = frame.sky_map.is_some_and(|map| map.visible);
+        let mut masks = None;
+        let opaque = if route.facts {
+            let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
+            let to = target.facts_attachments(self.device.as_mut())?;
+            let facts = |material: &MaterialEntry| material.lit.and_then(|lit| lit.facts);
+            let ((colors, depth), mut draws) =
+                self.draw_covers(id, view, groups, to, "surfaces", facts)?;
+            if let Some(pipeline) = self.scene.backdrop_facts.filter(|_| shown) {
+                self.steps.calls.push(whole_screen(pipeline, Some(group)));
+                draws.end = self.steps.calls.len();
+            }
+            let depth = Some(depth);
+            self.steps.steps.push(Step::Draw { name: "surfaces", colors, depth, draws });
+
+            let device = self.device.as_mut();
+            let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
+            if let Some(runner) = runner.as_deref_mut() {
+                let mut color = self.white;
+                runner.until(Place::Scene, device, target, &mut color, &mut self.steps)?;
+            }
+            masks = Some(self.masks_group(id, made, numbers, runner.as_deref())?);
+            let lit = |material: &MaterialEntry| material.lit.map(|lit| lit.main);
+            if self.culling.is_empty() {
+                self.add_masked_calls(groups, masks, |placed, material| {
+                    lit(material).filter(|_| material.covers(placed)).map(|main| (main, None))
+                })
+            } else {
+                let first = self.add_culled_calls(groups, masks, lit, Round::First);
+                let second = self.add_culled_calls(groups, masks, lit, Round::Second);
+                first.start..second.end
+            }
+        } else {
+            0..0
+        };
         let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
         let device = self.device.as_mut();
-        let (mut colors, mut depth) = target.scene_attachments(device, route, frame.background)?;
-        let opaque = if self.culling.is_empty() {
-            self.add_calls(groups, |placed, material| {
-                let covers = !material.alpha.transparent() && !material.after;
-                let wanted = placed.seen & 1 != 0 && covers;
-                wanted.then(|| (material.pipelines.main[usize::from(layered)], None))
-            })
-        } else {
-            self.culling.upload(device)?;
-            let tiles = match &mut target.tiles {
-                Some(tiles) => tiles,
-                none => none.insert(Tiles::new(device, target.size)?),
-            };
-            self.culling.round(device, tiles, Round::First, None, &mut self.steps)?;
-            let draws = self.add_culled_calls(groups, layered, Round::First);
-            self.steps.steps.push(Step::Draw {
-                name: "scene",
-                colors: colors.clone(),
-                depth: Some(depth),
-                draws,
-            });
-            // The second round adds to what the first one drew.
-            colors.iter_mut().for_each(|color| color.clear = None);
-            depth.clear = None;
-            let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
-            if let Some(tiles) = &mut target.tiles {
-                let drawn = Some((depth.texture, *view));
-                let device = self.device.as_mut();
-                self.culling.round(device, tiles, Round::Second, drawn, &mut self.steps)?;
+        let to = target.scene_attachments(device, route, frame.background)?;
+        let ((colors, depth), opaque) = match route.facts {
+            true => (to, opaque),
+            false => {
+                let main = |material: &MaterialEntry| Some(material.pipelines.main[layered]);
+                self.draw_covers(id, view, groups, to, "scene", main)?
             }
-            self.add_culled_calls(groups, layered, Round::Second)
         };
-        if frame.sky_map.is_some_and(|map| map.visible) {
-            let pipeline = self.scene.backdrop[usize::from(layered)];
-            self.steps.calls.push(whole_screen(pipeline, Some(group)));
+        if shown {
+            self.steps.calls.push(whole_screen(self.scene.backdrop[layered], Some(group)));
         }
         let end = self.steps.calls.len();
-        let transparent = self.add_calls(groups, |placed, material| {
+        let apart = layered != 0 || route.after || route.facts;
+        let transparent = self.add_masked_calls(groups, masks, |placed, material| {
             let clear = material.alpha.transparent() && !material.after;
             let wanted = placed.seen & 1 != 0 && clear;
-            wanted.then_some((material.pipelines.main[0], material.pipelines.edges))
+            wanted.then(|| match material.lit.filter(|_| route.facts) {
+                Some(lit) => (lit.main, lit.edges),
+                None => (material.pipelines.main[0], material.pipelines.edges),
+            })
         });
-        let (draws, rest) = match layered || route.after {
+        let (draws, rest) = match apart {
             true => (opaque.start..end, transparent),
             false => (opaque.start..transparent.end, 0..0),
         };
-        let name = if self.culling.is_empty() { "scene" } else { "scene again" };
+        let whole = self.culling.is_empty() || route.facts;
+        let name = if whole { "scene" } else { "scene again" };
         let seen_depth = depth.texture;
         self.steps.steps.push(Step::Draw { name, colors, depth: Some(depth), draws });
         if !route.after {
@@ -1832,11 +2314,61 @@ impl Renderer {
         let behind = target.image(self.device.as_mut(), Image::Behind)?;
         let last = Some([behind, seen_depth, mirror.unwrap_or(self.white)]);
         let group = self.scene_group(self.buffers.constants, shadow_map, sky, last)?;
-        let after = self.add_calls([Some(group), groups[1]], |placed, material| {
+        let after = self.add_masked_calls([Some(group), groups[1]], masks, |placed, material| {
             let wanted = placed.seen & 1 != 0 && material.after;
-            wanted.then_some((material.pipelines.main[0], None))
+            wanted.then(|| match material.lit.filter(|_| route.facts) {
+                Some(lit) => (lit.main, None),
+                None => (material.pipelines.main[0], None),
+            })
         });
         Ok([after, rest])
+    }
+
+    /// Adds the calls for what covers what is behind it. If some of it is hidden, what the first look finds gets a pass
+    /// of its own. Gives the attachments and the calls for the pass that is left to add.
+    fn draw_covers(
+        &mut self,
+        id: TargetId,
+        view: &Mat4,
+        groups: [Option<Bindings>; 2],
+        (mut colors, mut depth): SceneImages,
+        name: &'static str,
+        choose: impl Fn(&MaterialEntry) -> Option<Pipeline> + Copy,
+    ) -> Result<(SceneImages, Range<usize>)> {
+        if self.culling.is_empty() {
+            let draws = self.add_calls(groups, |placed, material| {
+                choose(material)
+                    .filter(|_| material.covers(placed))
+                    .map(|pipeline| (pipeline, None))
+            });
+            return Ok(((colors, depth), draws));
+        }
+        let device = self.device.as_mut();
+        self.culling.upload(device)?;
+        let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
+        let tiles = match &mut target.tiles {
+            Some(tiles) => tiles,
+            none => none.insert(Tiles::new(device, target.size)?),
+        };
+        self.culling.round(device, tiles, Round::First, None, &mut self.steps)?;
+        let draws = self.add_culled_calls(groups, None, choose, Round::First);
+        self.steps.steps.push(Step::Draw {
+            name,
+            colors: colors.clone(),
+            depth: Some(depth),
+            draws,
+        });
+        // The second round adds to what the first one drew.
+        colors.iter_mut().for_each(|color| color.clear = None);
+        depth.clear = None;
+        let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
+        if let Some(tiles) = &mut target.tiles {
+            let drawn = Some((depth.texture, *view));
+            let device = self.device.as_mut();
+            self.culling.round(device, tiles, Round::Second, drawn, &mut self.steps)?;
+        }
+        let draws = self.add_culled_calls(groups, None, choose, Round::Second);
+        Ok(((colors, depth), draws))
     }
 
     fn upload(
@@ -1906,9 +2438,10 @@ impl Renderer {
 /// The groups of a call: those of the pass, with the material's between them.
 fn bindings_of(
     [pass, values]: [Option<Bindings>; 2],
+    masks: Option<Bindings>,
     material: &MaterialEntry,
-) -> [Option<Bindings>; 3] {
-    [pass, Some(material.bindings), material.surface.and(values)]
+) -> [Option<Bindings>; GROUPS] {
+    [pass, Some(material.bindings), material.surface.and(values), masks]
 }
 
 /// `views` are the world to clip space matrices of this frame with its shift, without it, of the frame before, and
@@ -1952,7 +2485,7 @@ fn constants(
             flag(normal_maps),
             flag(specular),
             flag(sky),
-            flag(frame.previous.is_some() && route.layered()),
+            flag(frame.previous.is_some() && (route.layered() || route.facts)),
         ],
         numbers: [frame.time, flag(route.occlusion), 1.0, frame.gloss],
         mirror,

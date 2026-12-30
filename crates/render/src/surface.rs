@@ -5,18 +5,19 @@
 
 use crate::{
     Api, Result,
-    renderer::{SCENE, SHADOW},
+    renderer::{MESH, SCENE, SHADOW},
     shader::Shader,
+    versions::{Version, Versions},
 };
 use openwarband_surface::SurfaceFile;
 
 const VALUES: &str = include_str!("shaders/values.wgsl");
 
-fn shader(file: &SurfaceFile, name: &str, [mesh, engine]: [&str; 2]) -> Result<Shader> {
-    let name = format!("{name} with {}", file.name);
-    let parts = [mesh, &file.source(), VALUES, &engine.replace("//@ ", "")];
+fn shadow(file: &SurfaceFile) -> Result<Shader> {
+    let name = format!("shadow with {}", file.name);
+    let parts = [MESH, &file.source(), VALUES, &SHADOW.replace("//@ ", "")];
     let own = file.own();
-    let own = mesh.len() + own.start..mesh.len() + own.end;
+    let own = MESH.len() + own.start..MESH.len() + own.end;
     Shader::with_foreign(&name, &parts, |module| openwarband_surface::bound(module, &own))
 }
 
@@ -24,7 +25,7 @@ fn shader(file: &SurfaceFile, name: &str, [mesh, engine]: [&str; 2]) -> Result<S
 /// and [`Renderer::create_surface`](crate::Renderer::create_surface) is quick then.
 pub struct SurfaceCode {
     pub(crate) file: SurfaceFile,
-    pub(crate) scene: Shader,
+    pub(crate) scene: Versions,
     pub(crate) shadow: Shader,
 }
 
@@ -36,15 +37,17 @@ impl SurfaceCode {
     /// number and what does one of them. It may use as many threads as it likes, and
     /// [`one_by_one`] uses none.
     pub fn new(file: &SurfaceFile, api: Api, run: impl FnOnce(usize, Job)) -> Result<Self> {
-        let mut scene = shader(file, "scene", SCENE)?;
-        let mut shadow = shader(file, "shadow", SHADOW)?;
+        let name = format!("scene with {}", file.name);
+        let mut scene = Versions::new(&name, SCENE.into(), Some(file))?;
+        let mut shadow = shadow(file)?;
         if api == Api::Direct3d11 {
             use naga::ShaderStage::{Fragment, Vertex};
             let of_scene = ["plain", "layered", "thick", "thin", "mixed"];
             let of_scene = of_scene.map(|entry| (Fragment, entry)).into_iter();
             let of_scene = of_scene.chain([(Vertex, "vertex")]).collect();
             let of_shadow = vec![(Vertex, "vertex"), (Fragment, "masked")];
-            prepare(&mut [(&mut scene, of_scene), (&mut shadow, of_shadow)], run)?;
+            let plain = scene.get(Version::Plain)?;
+            prepare(&mut [(plain, of_scene), (&mut shadow, of_shadow)], run)?;
         }
         Ok(Self { file: file.clone(), scene, shadow })
     }
@@ -107,8 +110,9 @@ mod tests {
             let l = Light(0.5);\n    s.roughness = linear(l.linear);\n    return s;\n}";
         for text in [ember, holes, moves, same] {
             let file = SurfaceFile::parse("test", text).unwrap();
-            let SurfaceCode { scene, shadow, .. } =
+            let SurfaceCode { mut scene, shadow, .. } =
                 SurfaceCode::new(&file, Api::Vulkan, one_by_one).unwrap();
+            let scene = scene.get(Version::Plain).unwrap();
             let of_scene = ["plain", "layered", "thick", "thin", "mixed"].map(|e| (Fragment, e));
             for (stage, entry) in of_scene.into_iter().chain([(Vertex, "vertex")]) {
                 scene.hlsl(stage, entry).unwrap();
@@ -136,9 +140,10 @@ mod tests {
             );
             let make = move || {
                 let file = SurfaceFile::parse("deep", &text).unwrap();
-                let code = SurfaceCode::new(&file, Api::Vulkan, one_by_one).unwrap();
-                code.scene.hlsl(Fragment, "plain").unwrap();
-                code.scene.spirv(Fragment, "plain").unwrap();
+                let mut code = SurfaceCode::new(&file, Api::Vulkan, one_by_one).unwrap();
+                let scene = code.scene.get(Version::Plain).unwrap();
+                scene.hlsl(Fragment, "plain").unwrap();
+                scene.spirv(Fragment, "plain").unwrap();
             };
             // What a thread has if nobody asks for more.
             std::thread::Builder::new().stack_size(2 << 20).spawn(make).unwrap().join().unwrap();
@@ -150,8 +155,8 @@ mod tests {
         let endless = "fn surface(p: Point) -> Surface {\n    var s = p.material;\n\
             loop { s.roughness += 0.1; if s.roughness < 0.0 { break; } }\n    return s;\n}";
         let file = SurfaceFile::parse("endless", endless).unwrap();
-        let code = SurfaceCode::new(&file, Api::Vulkan, one_by_one).unwrap();
-        let (text, _) = code.scene.hlsl(Fragment, "plain").unwrap();
+        let mut code = SurfaceCode::new(&file, Api::Vulkan, one_by_one).unwrap();
+        let (text, _) = code.scene.get(Version::Plain).unwrap().hlsl(Fragment, "plain").unwrap();
         assert!(text.contains("steps_of_loops"), "{text}");
     }
 }

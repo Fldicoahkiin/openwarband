@@ -176,13 +176,7 @@ impl Sheets {
         };
         let pipelines = [all(Format::Rgba8)?, all(Format::Bgra8)?];
         let settings = device.create_buffer(BufferKind::Uniform, 16, &[], true)?;
-        let white = device.create_texture(&TextureDesc {
-            size: [1, 1],
-            layers: None,
-            format: Format::Rgba8,
-            levels: vec![&[255; 4]],
-            shared: false,
-        })?;
+        let white = device.create_texture(&TextureDesc::texel(&[255; 4]))?;
         Ok(Self { pipelines, settings, white, groups: Groups::default() })
     }
 
@@ -217,7 +211,7 @@ impl Sheets {
                 let bindings = self.groups.get(device, pipeline, &resources)?;
                 steps.calls.push(DrawCall {
                     pipeline,
-                    bindings: [Some(bindings), None, None],
+                    bindings: [Some(bindings), None, None, None],
                     streams: [Some(buffer), None],
                     indices: None,
                     count: 6,

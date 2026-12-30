@@ -1,7 +1,9 @@
 // Surfaces under light. Everything is computed in linear space; colours are HDR radiance.
 //
 // Lines that begin with a slash, a slash and an at sign are for surfaces that have a function of an
-// author. They are taken into a second version of this shader, see surface.rs.
+// author. They are taken into a second version of this shader, see surface.rs. Those that begin with a slash, a slash
+// and an ampersand are for frames with visuals: other passes have found out before how open each point is to the light,
+// and lamps have shadows. See visuals.rs.
 
 struct Frame {
     // World to clip space, moved by a part of a pixel for temporal antialiasing.
@@ -68,6 +70,70 @@ struct Light {
 @group(0) @binding(11) var behind: texture_2d<f32>;
 @group(0) @binding(12) var behind_depth: texture_2d<f32>;
 @group(0) @binding(13) var mirrored: texture_2d<f32>;
+
+//& struct Masks {
+//&     // x 1 if a step has written `open_image`, y 1 if steps have written the images for lamps, z 1 if steps have looked
+//&     // at the maps of the sun themselves, w 1 if they have looked at those of the lamps
+//&     made: vec4f,
+//& }
+//& @group(3) @binding(0) var<uniform> masks: Masks;
+//& @group(3) @binding(1) var<uniform> lamps: Lamps;
+//& // For each light its place among the lamps with maps, or more than there are
+//& @group(3) @binding(2) var<storage, read> lamp_numbers: array<u32>;
+//& @group(3) @binding(3) var lamp_maps: texture_depth_2d_array;
+//& @group(3) @binding(4) var lamp_maps_moving: texture_depth_2d_array;
+//& // Metres to what covers each pixel
+//& @group(3) @binding(5) var depth_image: texture_2d<f32>;
+//& // Share of light that arrives there: red from the sun, green from all around, blue from every lamp
+//& @group(3) @binding(6) var open_image: texture_2d<f32>;
+//& // The same for each lamp with maps
+//& @group(3) @binding(7) var lamps_image_0: texture_2d<f32>;
+//& @group(3) @binding(8) var lamps_image_1: texture_2d<f32>;
+//&
+//& // What the images have for this pixel, if the surface is the one that they were made for
+//& var<private> covers_pixel: bool;
+//& var<private> opened: vec4f;
+//& var<private> lamps_opened_0: vec4f;
+//& var<private> lamps_opened_1: vec4f;
+//& // The direction that the triangle faces
+//& var<private> faces: vec3f;
+//&
+//& fn look_up(v: Varying) {
+//&     let at = vec2i(v.clip.xy);
+//&     let metres = away(v.clip.z);
+//&     covers_pixel = abs(textureLoad(depth_image, at, 0).r - metres) < metres * 0.0002 + 0.0005;
+//&     opened = vec4f(1.0);
+//&     lamps_opened_0 = vec4f(1.0);
+//&     lamps_opened_1 = vec4f(1.0);
+//&     let plane = normalize(cross(dpdx(v.world), dpdy(v.world)));
+//&     faces = select(plane, -plane, dot(plane, v.normal) < 0.0);
+//&     if covers_pixel && masks.made.x != 0.0 {
+//&         opened = textureLoad(open_image, at, 0);
+//&     }
+//&     if covers_pixel && masks.made.y != 0.0 {
+//&         lamps_opened_0 = textureLoad(lamps_image_0, at, 0);
+//&         lamps_opened_1 = textureLoad(lamps_image_1, at, 0);
+//&     }
+//& }
+//&
+//& // Share of the light of a lamp that arrives, by its place among all lights.
+//& fn lamp_light(light: u32, world: vec3f) -> f32 {
+//&     let n = lamp_numbers[light];
+//&     if n >= lamps.count || material.limits.z == 0.0 {
+//&         return opened.b;
+//&     }
+//&     var open = select(lamps_opened_0, lamps_opened_1, n >= 4u)[n % 4u];
+//&     if !covers_pixel || masks.made.w == 0.0 {
+//&         open *= lamp_open(n, world, faces);
+//&     }
+//&     // A flame is no point. Without this what lies next to it would be as bright as the sun.
+//&     let way = lamps.list[n].place - world;
+//&     let far = dot(way, way);
+//&     return opened.b * mix(1.0, open, lamps.list[n].shadow) * far / (far + FLAME * FLAME);
+//& }
+//&
+//& // Half the width of what burns in a lamp, in metres
+//& const FLAME: f32 = 0.3;
 
 const SKY_LAYERS: i32 = 6;
 
@@ -283,6 +349,13 @@ fn cascade_light(cascade: u32, world: vec3f, flat: vec3f) -> f32 {
 
 // `flat` is the direction that the triangle itself faces.
 fn shadow_light(world: vec3f, flat: vec3f) -> f32 {
+    //& if covers_pixel && masks.made.z != 0.0 {
+    //&     return opened.r;
+    //& }
+    //& return opened.r * sun_light(world, flat);
+//& }
+//&
+//& fn sun_light(world: vec3f, flat: vec3f) -> f32 {
     let depth = dot(world - frame.eye.xyz, frame.forward.xyz);
     let count = u32(frame.counts.z);
     var cascade = 0u;
@@ -331,6 +404,7 @@ struct Lit {
 // Leaves out what has less alpha than the material asks for, and anything not from `low` to `high`. What a
 // point looks like in the light is up to the technique, which comes behind this file.
 fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
+    //& look_up(v);
     let lit = technique(v);
     if lit.alpha < max(material.options.x, low) || lit.alpha >= high {
         discard;
@@ -441,6 +515,28 @@ fn through_fog(v: Varying, lit: Lit) -> vec4f {
     return vec4f(mix(vec3f(1.0), color.rgb, color.a * clear), 1.0);
 }
 
+// What later passes want to know about a surface: where it faces, how it moves, and how far away it is.
+struct Facts {
+    @location(0) normal: vec4f,
+    @location(1) motion: vec2f,
+    @location(2) depth: f32,
+}
+
+fn facts_of(v: Varying) -> Facts {
+    let normal = vec4f(normalize(v.normal) * 0.5 + 0.5, v.still);
+    return Facts(normal, motion(v.now, v.before), away(v.clip.z));
+}
+
+@fragment fn facts(v: Varying) -> Facts {
+    return facts_of(v);
+}
+
+// For surfaces with holes, which only their technique knows.
+@fragment fn facts_masked(v: Varying) -> Facts {
+    _ = shade(v).alpha;
+    return facts_of(v);
+}
+
 struct Backdrop {
     // At the far plane, so that everything is in front of it.
     @builtin(position) clip: vec4f,
@@ -475,4 +571,11 @@ fn backdrop_direction(uv: vec2f) -> vec3f {
         vec4f(0.5, 0.5, 0.5, 1.0),
         motion(now, before),
     );
+}
+
+@fragment fn backdrop_facts(v: Backdrop) -> Facts {
+    let direction = backdrop_direction(v.uv);
+    let now = (frame.steady * vec4f(direction, 0.0)).xyw;
+    let before = (frame.steady_before * vec4f(direction, 0.0)).xyw;
+    return Facts(vec4f(0.5, 0.5, 0.5, 1.0), motion(now, before), 1e6);
 }

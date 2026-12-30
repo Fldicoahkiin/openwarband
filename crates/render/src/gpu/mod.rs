@@ -105,12 +105,17 @@ pub(crate) enum BufferKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Format {
+    R8,
+    Rg8,
     Rgba8,
     Rgba8Srgb,
     Bgra8,
     Rgb10a2,
+    Rg11b10Float,
+    R16Float,
     Rg16Float,
     Rgba16Float,
+    R32Float,
     Depth32Float,
     Bc1,
     Bc1Srgb,
@@ -124,11 +129,15 @@ impl Format {
     /// Edge of a block in pixels, and its size in bytes.
     pub fn block(self) -> (u32, u32) {
         match self {
+            Self::R8 => (1, 1),
+            Self::Rg8 | Self::R16Float => (1, 2),
             Self::Rgba8
             | Self::Rgba8Srgb
             | Self::Bgra8
             | Self::Rgb10a2
+            | Self::Rg11b10Float
             | Self::Rg16Float
+            | Self::R32Float
             | Self::Depth32Float => (1, 4),
             Self::Rgba16Float => (1, 8),
             Self::Bc1 | Self::Bc1Srgb => (4, 8),
@@ -150,14 +159,23 @@ pub(crate) struct TextureDesc<'a> {
     pub format: Format,
     /// Contents per mip level, largest first. Empty for a target.
     pub levels: Vec<&'a [u8]>,
+    /// Mip levels of a target. Passes draw into the first, and compute shaders write to any.
+    pub mips: u32,
+    /// Compute shaders may write to it.
+    pub stored: bool,
     /// Usable from other devices through a handle.
     pub shared: bool,
 }
 
-impl TextureDesc<'_> {
+impl<'a> TextureDesc<'a> {
     /// An image that passes draw into.
     pub fn target(size: [u32; 2], format: Format) -> Self {
-        Self { size, layers: None, format, levels: vec![], shared: false }
+        Self { size, layers: None, format, levels: vec![], mips: 1, stored: false, shared: false }
+    }
+
+    /// One pixel that never changes.
+    pub fn texel(texel: &'a [u8; 4]) -> Self {
+        Self { levels: vec![texel], ..Self::target([1, 1], Format::Rgba8) }
     }
 }
 
@@ -167,6 +185,8 @@ pub(crate) enum Sampler {
     Surface,
     /// Bilinear, held at the edges.
     Image,
+    /// Trilinear, held at the edges.
+    Level,
     /// Bilinear, repeating sideways and held at the top and bottom.
     Panorama,
     /// Bilinear share of texels that are not nearer than the reference.
@@ -174,13 +194,16 @@ pub(crate) enum Sampler {
 }
 
 impl Sampler {
-    pub const ALL: [Self; 4] = [Self::Surface, Self::Image, Self::Panorama, Self::Shadow];
+    pub const ALL: [Self; 5] =
+        [Self::Surface, Self::Image, Self::Level, Self::Panorama, Self::Shadow];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Resource {
     Buffer(Buffer),
     Texture(Texture),
+    /// A mip level for a compute shader to write to.
+    Level(Texture, u32),
     Sampler(Sampler),
 }
 
@@ -218,6 +241,8 @@ pub(crate) enum Depth {
     Off,
     /// Nearer pixels are drawn and stored.
     Write,
+    /// The same, and those as near as what is there: what has been drawn before for its depth alone.
+    Again,
     /// Nearer pixels are drawn.
     Test,
     /// Pixels are drawn where nothing has been stored.
@@ -236,10 +261,13 @@ pub(crate) struct PipelineDesc<'a> {
     pub two_sided: bool,
 }
 
+/// Groups of bindings that a pipeline can have. Every Vulkan device has at least as many.
+pub(crate) const GROUPS: usize = 4;
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DrawCall {
     pub pipeline: Pipeline,
-    pub bindings: [Option<Bindings>; 3],
+    pub bindings: [Option<Bindings>; GROUPS],
     pub streams: [Option<Buffer>; 2],
     /// Buffer and whether its indices are 32-bit.
     pub indices: Option<(Buffer, bool)>,
@@ -292,15 +320,34 @@ pub(crate) enum Work<'a> {
 /// Words that a frame can report from the graphics card.
 pub(crate) const REPORT: usize = 8;
 
-/// Passes in one submission that are timed. A frame with everything has 48: 8 for a new sky, 4 for
-/// shadows, 5 for the scene and what hides in it, 3 for occlusion, 1 each for transparent draws,
-/// strokes, history and output, 5 for the eye, and 19 for the bloom of the largest target.
-pub(crate) const MAX_PASSES: usize = 64;
+impl Work<'_> {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Draw(pass) => pass.name,
+            Self::Compute { name, .. } => name,
+        }
+    }
+}
+
+/// Spans in one submission that are timed. Passes of the same name that follow each other are one. A frame of
+/// the engine's own has no more than 25, and each step of a chain adds one.
+pub(crate) const MAX_SPANS: usize = 128;
+
+/// For each piece of work whether a span begins with it, and whether one ends.
+pub(crate) fn spans<'w>(work: &'w [Work]) -> impl Iterator<Item = [bool; 2]> + 'w {
+    let differs = |a: usize, b: usize| match (work.get(a), work.get(b)) {
+        (Some(a), Some(b)) => a.name() != b.name(),
+        _ => true,
+    };
+    (0..work.len()).map(move |n| [n == 0 || differs(n - 1, n), differs(n, n + 1)])
+}
 
 /// What the checks of a pass need to know about a target.
 pub(crate) trait Targets {
-    /// Targets among the resources of a group of bindings.
+    /// Targets that shaders read through a group of bindings.
     fn bound(&self, bindings: Bindings) -> &[Texture];
+    /// Targets that compute shaders write to through it.
+    fn written(&self, bindings: Bindings) -> &[Texture];
     fn drawn(&self, texture: Texture) -> bool;
 }
 
@@ -332,15 +379,20 @@ pub(crate) fn check_pass(pass: &Pass, targets: &impl Targets) -> Result<()> {
     Ok(())
 }
 
-/// Rejects compute shaders that would read what nothing has been drawn into yet.
+/// Rejects compute shaders that would read what nothing has been drawn into yet, or what is written to in the
+/// same pass.
 pub(crate) fn check_dispatches(
     name: &str,
     dispatches: &[Dispatch],
     targets: &impl Targets,
 ) -> Result<()> {
-    let bound = dispatches.iter().flat_map(|d| targets.bound(d.bindings));
-    match bound.into_iter().any(|&texture| !targets.drawn(texture)) {
-        true => Err(Error::Invalid(format!("pass {name} reads a target that is empty"))),
+    let bound = || dispatches.iter().flat_map(|d| targets.bound(d.bindings));
+    if bound().any(|&texture| !targets.drawn(texture)) {
+        return Err(Error::Invalid(format!("pass {name} reads a target that is empty")));
+    }
+    let mut written = dispatches.iter().flat_map(|d| targets.written(d.bindings));
+    match written.any(|texture| bound().any(|read| read == texture)) {
+        true => Err(Error::Invalid(format!("pass {name} reads a target that it writes to"))),
         false => Ok(()),
     }
 }
@@ -388,7 +440,7 @@ pub(crate) trait Device {
     fn destroy_screen(&mut self, screen: Screen);
     /// Tightly packed rows of the first mip level and layer.
     fn read_texture(&mut self, texture: Texture) -> Result<Vec<u8>>;
-    /// Milliseconds that the graphics card spent on each pass of the latest submission known to
+    /// Milliseconds that the graphics card spent on each span of passes of the latest submission known to
     /// have finished. Empty if the card cannot tell.
     fn timings(&self) -> &[(&'static str, f32)];
     /// What the latest submission known to have finished has reported.
@@ -419,6 +471,24 @@ pub fn adapters(api: Api) -> Result<Vec<String>> {
         #[cfg(not(windows))]
         Api::Direct3d11 => Err(Error::Unsupported("Direct3D 11 needs Windows".into())),
     }
+}
+
+/// A name that stays, for passes that somebody else has named. There are never more of them than people think of, and
+/// a program that makes them up gets one name for all from some number on.
+pub(crate) fn lasting(name: &str) -> &'static str {
+    use std::{collections::BTreeSet, sync::Mutex};
+    const MOST: usize = 4096;
+    static NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    let mut names = NAMES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(known) = names.get(name) {
+        return known;
+    }
+    if names.len() >= MOST {
+        return "step";
+    }
+    let name: &'static str = Box::leak(name.into());
+    names.insert(name);
+    name
 }
 
 /// Values addressed by handles. A handle is an index and the generation of its place, so one that
