@@ -68,6 +68,15 @@ arrays, which both can read. It names no licence.
 Lav has described every operation of the module system. `crates/script` follows these descriptions where the
 original has none.
 
+## Module system of Warband and headers of WSE2
+
+<https://github.com/Ruslan-700/WSE2-Releases>
+
+The names of flags, slots, skills, keys and so on in `crates/layers/src/constants.txt`, with their numbers, are
+those of `header_*.py` in the module system 1.171 that TaleWorlds published, and of the headers that WSE2 adds to
+it. How `crates/layers` begins the names of things, and what it puts where an author leaves a field out, follows
+`process_*.py` of the same module system. Neither names a licence.
+
 ## mmd-anim
 
 <https://github.com/yohawing/mmd-anim>

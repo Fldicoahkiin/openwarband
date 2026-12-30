@@ -5,6 +5,7 @@
 mod small;
 
 use openwarband_agent::{Access, Opening};
+use openwarband_layers::Who;
 use openwarband_play::{Module, Places, Recording, Translation};
 use openwarband_window::{
     over::{Left, Over},
@@ -156,4 +157,44 @@ fn the_next_session_keeps_what_the_player_has_changed_in_this_one() {
     assert!(next.over.unwrap().left.unwrap().pack_off);
     // The player has taken the game back, and has to let agents in himself.
     assert!(setup.next(Over { left: left(false), ..over }).agent.is_none());
+}
+
+#[test]
+fn numbers_that_only_plugins_have_are_kept_as_well() {
+    let game = Game(std::env::temp_dir().join(format!("openwarband-turn-{}", std::process::id())));
+    Small::default().write(&game.0.join("Modules/Small"));
+    std::fs::write(game.0.join("Modules/Small/module.ini"), "").unwrap();
+    // No troop and no item comes with these, only texts, whose numbers no saved game has by itself.
+    for id in ["moon", "sun"] {
+        let folder = game.0.join("plugins").join(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        let changes = format!("return {{ str_{id} = {{ new = true, text = \"{id}\" }} }}");
+        std::fs::write(folder.join("changes.lua"), changes).unwrap();
+    }
+    let places = Places {
+        game: game.0.clone(),
+        module: "Small".into(),
+        plugins: vec![game.0.join("plugins")],
+        setups: Some(game.0.join("setups")),
+        ..Places::default()
+    };
+    let open = |over: &Over| Module::open_translated(&over.folder, Translation::default()).unwrap();
+    let mut over = Over::open(places.clone(), None).unwrap();
+    let saves = over.desk.setup().unwrap().saves_folder();
+    let mut module = open(&over);
+    module.saves = Some(saves.clone());
+    module.machine.begin();
+    module.save_game("first", "First").unwrap();
+    over.desk.ask("before sun moon", &Who::Player).unwrap();
+    let turned = Over::open(places, None).unwrap();
+    let mut module = open(&turned);
+    (module.saves, module.reopens) = (Some(saves), true);
+    module.load_game("first").unwrap();
+    assert_eq!(module.reopen.take().as_deref(), Some("first"));
+    let anew = open(&turned.goes_on("first").unwrap());
+    assert_eq!(anew.machine.layers().added["strings.txt"], ["str_moon", "str_sun"]);
+    // Whoever cannot open it anew refuses it, and reads nothing wrong.
+    module.reopens = false;
+    let told = module.load_game("first").unwrap_err().to_string();
+    assert!(told.contains("--load"), "{told}");
 }

@@ -47,6 +47,8 @@ pub struct Found {
     pub plugins: BTreeMap<String, Plugin>,
     /// Those that cannot be read.
     pub broken: BTreeMap<String, Problem>,
+    /// Those that change nothing and whose `plugin.lua` is code. Only the game that runs them knows what they need.
+    pub coded: BTreeSet<String>,
 }
 
 /// What came of laying plugins over a module.
@@ -74,7 +76,8 @@ pub fn runs(folder: &Path, manifest: &Manifest) -> bool {
     folder.join(&manifest.main).is_file() || !changes_something(folder)
 }
 
-fn changes_something(folder: &Path) -> bool {
+/// Whether a plugin changes the module, and not only runs code.
+pub fn changes_something(folder: &Path) -> bool {
     let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
     entries.take(MOST_FILES).any(|entry| {
         let name = entry.file_name();
@@ -102,17 +105,21 @@ fn text_of(path: &Path) -> Result<String, Words> {
     String::from_utf8(bytes).map_err(|_| say!("it is not written in UTF-8", "它不是 UTF-8 编码"))
 }
 
-/// What a plugin says about itself.
-pub fn manifest(id: &str, folder: &Path) -> Result<Manifest, Problem> {
+/// What a plugin says about itself. Nothing if that is code and no plain data.
+pub fn manifest(id: &str, folder: &Path) -> Result<Option<Manifest>, Problem> {
     Manifest::check_id(id).map_err(|why| Problem::new(0, why).in_file(id))?;
     let path = folder.join("plugin.lua");
     if std::fs::symlink_metadata(&path).is_err() {
-        return Ok(Manifest::bare(id));
+        return Ok(Some(Manifest::bare(id)));
     }
     let file = format!("{id}/plugin.lua");
     let text = text_of(&path).map_err(|why| Problem::new(0, why).in_file(&*file))?;
-    let read = parse(&text).and_then(|table| Manifest::read(id, &table));
-    read.map_err(|problem| problem.in_file(file))
+    match parse(&text) {
+        Ok(table) => Manifest::read(id, &table).map(Some).map_err(|problem| problem.in_file(file)),
+        // Changes are laid before anything runs.
+        Err(problem) if changes_something(folder) => Err(problem.in_file(file)),
+        Err(_) => Ok(None),
+    }
 }
 
 impl Found {
@@ -132,20 +139,50 @@ impl Found {
         let mut found = Self::default();
         for (id, folder) in places {
             match manifest(&id, &folder) {
-                Ok(manifest) => _ = found.plugins.insert(id, Plugin { folder, manifest }),
+                Ok(Some(manifest)) => _ = found.plugins.insert(id, Plugin { folder, manifest }),
+                Ok(None) => _ = found.coded.insert(id),
                 Err(problem) => _ = found.broken.insert(id, problem),
             }
         }
         found
     }
 
-    /// Those that can be used together, in order, and why the others cannot.
+    /// The names of all that are there.
+    pub fn ids(&self) -> impl Iterator<Item = &String> + Clone {
+        self.plugins.keys().chain(&self.coded).chain(self.broken.keys())
+    }
+
+    /// Those that can be used together, in order, and why the others cannot. What is wrong with one that changes
+    /// nothing and needs one of the coded ones is for the game to say.
     pub fn sorted(&self, order: &Order, module: &str) -> (Vec<String>, BTreeMap<String, Problem>) {
         let manifests =
             self.plugins.iter().map(|(id, plugin)| (id.clone(), plugin.manifest.clone())).collect();
         let place = Place { engine: engine(), module: Some(module.to_owned()) };
         let (sorted, refused) = sort(&manifests, order, &place);
-        let refused = refused.into_iter().map(|(id, why)| (id, Problem::new(0, why)));
+        // Whoever changes nothing and needs a coded one is open as well, and so on.
+        let mut open: BTreeSet<&String> = self.coded.iter().filter(|id| order.wants(id)).collect();
+        let needs = |id: &String, open: &BTreeSet<&String>| {
+            let needs = &self.plugins[id].manifest.requires;
+            needs.iter().map(|(other, _)| other).find(|other| open.contains(other)).cloned()
+        };
+        loop {
+            let more = refused.keys().find(|id| {
+                let changes = changes_something(&self.plugins[*id].folder);
+                !open.contains(id) && !changes && needs(id, &open).is_some()
+            });
+            let Some(id) = more else { break };
+            open.insert(id);
+        }
+        let refused = refused.iter().filter(|(id, _)| !open.contains(id)).map(|(id, why)| {
+            let why = match needs(id, &open) {
+                None => Words::same(why),
+                Some(other) => say!(
+                    "it changes the module and needs the plugin {other}, whose plugin.lua or what that needs is code. Changes are laid before any code runs, so {other}/plugin.lua has to be plain data",
+                    "它改动模组，又要插件 {other}，而 {other} 或它要的插件的 plugin.lua 是代码。改动在运行代码以前就叠好，所以 {other}/plugin.lua 要写成纯数据"
+                ),
+            };
+            (id.clone(), Problem::new(0, why))
+        });
         let broken = self.broken.iter().filter(|(id, _)| order.wants(id));
         (sorted, refused.chain(broken.map(|(id, p)| (id.clone(), p.clone()))).collect())
     }

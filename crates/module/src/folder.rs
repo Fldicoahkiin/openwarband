@@ -58,6 +58,14 @@ impl Layers {
         let there = |layer: &&Layer| !others.list.iter().any(|own| own.id == layer.id);
         self.list.iter().filter(there).map(|layer| &*layer.id).collect()
     }
+
+    /// Whether all that was added with the others has the same number here.
+    pub fn numbers_as(&self, others: &Self) -> bool {
+        others.added.iter().all(|(file, names)| {
+            let own = self.added.get(file).map_or(&[][..], |own| own);
+            own.starts_with(names)
+        })
+    }
 }
 
 /// The folder of a module, with files over it that somebody has made or that lie elsewhere. Nothing is

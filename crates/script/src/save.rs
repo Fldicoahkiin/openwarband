@@ -66,8 +66,8 @@ fn other_plugins(saved: &Layers, now: &Layers) -> Option<Problem> {
     let what = match (gone.is_empty(), new.is_empty()) {
         (true, true) if saved.added == now.added => return None,
         (true, true) => say!(
-            "This game was saved with the same plugins in another order",
-            "存这个档时插件是一样的，但次序不同"
+            "This game was saved with the same plugins, but their order or what they bring has changed since then",
+            "存这个档时插件是一样的，但它们的次序或内容后来变了"
         ),
         (false, true) => say!(
             "This game was saved with plugins that are missing now: {gone}",
@@ -214,10 +214,15 @@ impl Machine {
             )));
         }
         let mut found: Found = serde_json::from_slice(file).map_err(broken)?;
-        self.data().names.go_on_from(&found.names).map_err(|problem| {
-            let saved = layers_of(file).unwrap_or_default();
-            other_plugins(&saved, &self.layers()).unwrap_or(problem)
-        })?;
+        let (saved, now) = (layers_of(file)?, self.layers());
+        let same = self.data().names.go_on_from(&found.names);
+        same.map_err(|problem| other_plugins(&saved, &now).unwrap_or(problem))?;
+        // Texts, scripts, menus and so on are not among those names.
+        if !now.numbers_as(&saved)
+            && let Some(problem) = other_plugins(&saved, &now)
+        {
+            return Err(problem);
+        }
         found.state.repair(&self.begun);
         self.state = found.state;
         Ok(())

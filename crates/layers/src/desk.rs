@@ -12,7 +12,7 @@ use crate::{
     tables::Tables,
     things,
 };
-use openwarband_module::{Folder, Layers, Translation};
+use openwarband_module::{Folder, Layer, Layers, Translation};
 use openwarband_table::{Problem, meant};
 use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
@@ -347,6 +347,10 @@ impl Desk {
         let (sorted, refused) = self.found.sorted(&order, &self.places.module);
         let mut laid = lay(&self.base(), &self.found, &sorted, self.saved.as_ref())?;
         laid.refused.extend(refused);
+        // A saved game says that these were on as well.
+        let coded = self.found.coded.iter().filter(|id| order.wants(id));
+        let coded = coded.map(|id| Layer { id: id.clone(), ..Layer::default() });
+        Arc::make_mut(&mut laid.folder.layers).list.extend(coded);
         let laid = Arc::new(laid);
         self.running.get_or_insert_with(|| (order, laid.clone()));
         Ok(self.laid.insert(laid).clone())
@@ -517,8 +521,7 @@ impl Desk {
     fn whole_order(&self) -> Result<Order, Problem> {
         let order = self.order();
         let (sorted, _) = self.found.sorted(&order, &self.places.module);
-        let known =
-            |id: &String| self.found.plugins.contains_key(id) || self.found.broken.contains_key(id);
+        let known = |id: &String| self.found.ids().any(|own| own == id);
         let mut listed: Vec<(String, bool)> = sorted.into_iter().map(|id| (id, true)).collect();
         // Those that are off, or cannot be used, stay near where the player has put them.
         for (at, (id, on)) in order.listed.iter().enumerate() {
@@ -531,7 +534,7 @@ impl Desk {
                 .next();
             listed.insert(place.map_or(0, |place| place + 1), (id.clone(), *on));
         }
-        for id in self.found.plugins.keys().chain(self.found.broken.keys()) {
+        for id in self.found.ids() {
             if !listed.iter().any(|(own, _)| own == id) {
                 listed.push((id.clone(), order.wants(id)));
             }
@@ -566,8 +569,16 @@ impl Desk {
             if let Some(problem) = laid.refused.get(id).filter(|_| *on) {
                 about.insert("left_out".into(), problem.to_string().into());
             }
-            let notes: Vec<_> =
-                laid.notes.iter().filter(|(own, _)| own == id).map(|(_, note)| note).collect();
+            let notes =
+                laid.notes.iter().filter(|(own, _)| own == id).map(|(_, note)| note.clone());
+            let coded = self.found.coded.contains(id).then(|| {
+                let note = say!(
+                    "its plugin.lua is code, so what it needs shows when the game runs",
+                    "它的 plugin.lua 是代码，需要什么要等游戏运行时才知道"
+                );
+                note.to_string()
+            });
+            let notes: Vec<_> = notes.chain(coded).collect();
             if !notes.is_empty() {
                 about.insert("notes".into(), json!(notes));
             }
@@ -706,7 +717,7 @@ impl Desk {
     }
 
     fn known(&self, id: &str) -> Result<(), Problem> {
-        let known = self.found.plugins.keys().chain(self.found.broken.keys());
+        let known = self.found.ids();
         if known.clone().any(|own| own == id) {
             return Ok(());
         }

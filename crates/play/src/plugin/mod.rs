@@ -635,10 +635,23 @@ impl Host {
         if let Some(desk) = &mut self.shared.borrow_mut().world.desk
             && let Ok((_, laid)) = desk.running()
         {
+            // What is wrong with one that only runs code may have been put right since the start.
             for (id, problem) in &laid.refused {
-                if order.contains(id) {
+                if order.contains(id) && openwarband_layers::changes_something(&folders[id]) {
                     order.retain(|own| own != id);
                     refused.insert(id.clone(), problem.to_string());
+                }
+            }
+            // Whoever needs one of them goes too, and so on. They stand behind it.
+            for id in order.clone() {
+                let needs = manifests[&id].requires.iter().map(|(other, _)| other);
+                if let Some(other) = needs.into_iter().find(|other| !order.contains(other)) {
+                    let why = say!(
+                        "it needs the plugin {other}, which cannot be used",
+                        "它要插件 {other}，但那个插件用不了"
+                    );
+                    order.retain(|own| *own != id);
+                    refused.insert(id, why.to_string());
                 }
             }
         }

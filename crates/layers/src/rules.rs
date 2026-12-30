@@ -22,6 +22,7 @@ const USUAL: &[(&str, &[&str], &str, &str)] = &[
     ("conversation.txt", &["lines"], "voice", "NO_VOICEOVER"),
     ("scenes.txt", &["scenes"], "terrain", "0"),
     ("scenes.txt", &["scenes"], "surroundings", "0"),
+    // The module system has none for these. Most scenes of Native are made so.
     ("scenes.txt", &["scenes"], "high_x", "100"),
     ("scenes.txt", &["scenes"], "high_y", "100"),
     ("scenes.txt", &["scenes"], "water", "-100"),

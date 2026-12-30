@@ -101,3 +101,44 @@ fn the_code_of_a_plugin_cannot_switch_others_without_the_player() {
     let answer = desk.ask("agree 1", &Who::Player).unwrap();
     assert_eq!(answer["plugins"][0]["on"], false);
 }
+
+#[test]
+fn a_plugin_that_works_its_manifest_out_with_lua_runs_with_a_module_too() {
+    let folder = Folder::new("layers-computed");
+    let computed = "local major = 1 return { version = major .. '.5' }";
+    folder.write("plugins/computed/plugin.lua", computed);
+    folder.write("plugins/computed/main.lua", "print('runs')");
+    folder.write("plugins/friend/plugin.lua", "return { requires = { computed = '>=1.2' } }");
+    folder.write("plugins/friend/main.lua", "print('runs')");
+    // Changes are laid before there is any Lua, so whoever has some, and whoever he needs, has to say plainly
+    // what he is.
+    folder.write("plugins/moon/plugin.lua", "return { requires = { computed = '>=1.2' } }");
+    folder.write("plugins/moon/changes.lua", CHANGES);
+    folder.write("plugins/both/plugin.lua", computed);
+    folder.write("plugins/both/changes.lua", CHANGES);
+    let play = game(&folder);
+    assert_eq!(*status(&play.plugins, "computed"), Status::Running);
+    assert_eq!(*status(&play.plugins, "friend"), Status::Running);
+    let Status::Refused(problem) = status(&play.plugins, "moon") else { panic!("it is loaded") };
+    assert!(problem.to_string().contains("computed/plugin.lua has to be plain data"), "{problem}");
+    let Status::Refused(problem) = status(&play.plugins, "both") else { panic!("it is loaded") };
+    assert!(problem.to_string().contains("both/plugin.lua:1"), "{problem}");
+}
+
+#[test]
+fn a_manifest_that_is_put_right_while_the_game_runs_counts() {
+    let folder = Folder::new("layers-right");
+    folder.write("plugins/late/plugin.lua", "return { requires = { 'nobody' } }");
+    folder.write("plugins/late/main.lua", "print('runs')");
+    folder.write("plugins/wrong/changes.lua", "return { trp_nobody = { level = 1 } }");
+    folder.write("plugins/friend/plugin.lua", "return { requires = { 'wrong' } }");
+    folder.write("plugins/friend/main.lua", "print('runs')");
+    let mut play = game(&folder);
+    assert!(matches!(status(&play.plugins, "late"), Status::Refused(_)));
+    // Whoever needs one whose changes do not fit is not loaded either.
+    let Status::Refused(problem) = status(&play.plugins, "friend") else { panic!("it is loaded") };
+    assert!(problem.to_string().contains("wrong"), "{problem}");
+    folder.write("plugins/late/plugin.lua", "return { version = '1.0' }");
+    play.plugins.refresh();
+    assert_eq!(*status(&play.plugins, "late"), Status::Running);
+}
