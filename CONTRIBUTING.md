@@ -100,6 +100,8 @@ Do not add files of the game, of WSE2 or of other modules. Models, sounds and pi
 <a id="docs"></a>
 ## Documentation
 
+A page is for the people who use it: what they can do, how to write it, what they get and where the limits are. The reasons go into the commit message, or into [Design](docs/design.md) if they concern the whole engine.
+
 Every page exists in English and Chinese with the same sections, tables and examples. A change goes into both in one commit.
 
 Pages describe the finished engine. Anything a reader might try that does not work yet gets a `[ ]` in front, and whoever finishes it removes the mark in the same commit. If you add something for authors, also explain how to use it, with an example that runs.
