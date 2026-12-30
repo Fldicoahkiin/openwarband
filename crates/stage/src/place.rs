@@ -158,8 +158,15 @@ pub(crate) fn levels(catalog: &mut Catalog, name: &str, turned: bool) -> Result<
     for (level, parts) in found {
         let mut drawn = vec![];
         for mesh in parts {
-            let part =
-                Part { mesh, bone: None, frame: None, mirror: false, material: None, color: !0 };
+            let part = Part {
+                mesh,
+                bone: None,
+                frame: None,
+                shape: None,
+                mirror: false,
+                material: None,
+                color: !0,
+            };
             let id = catalog.placed_mesh(&part, turned);
             let material = catalog.material(mesh, &mesh.mesh.material, false)?;
             drawn.push((id, material));

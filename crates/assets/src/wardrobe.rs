@@ -3,14 +3,17 @@
 //! The rules are adapted from OpenBRF Studio (MIT), see THIRD_PARTY.md.
 
 use crate::{
-    Library, Located, Result,
+    FaceCode, Library, Located, Result, Shape,
     tables::{Attachment, Item, ItemKind, Skin},
 };
 
 // Item flags of the module system that decide which parts of the body stay visible.
 /// The boots belong to the armor.
 const REPLACES_SHOES: u64 = 1 << 23;
+/// On something for the head.
+const LEAVES_HAIR: u64 = 1 << 24;
 const COVERS_HEAD: u64 = 1 << 31;
+const COVERS_BEARD: u64 = 1 << 36;
 const SHOWS_BODY: u64 = 1 << 40;
 
 /// Vertex animation time at which a hand is closed around a grip.
@@ -23,6 +26,8 @@ pub struct Part<'a> {
     pub bone: Option<&'static str>,
     /// Frame of the mesh's vertex animation.
     pub frame: Option<i32>,
+    /// How far it goes towards other frames.
+    pub shape: Option<Shape>,
     /// Half a mesh, to be completed by its mirror image.
     pub mirror: bool,
     /// Material to use in place of the mesh's own.
@@ -59,11 +64,13 @@ struct Tailor<'a> {
 struct Style {
     bone: Option<&'static str>,
     frame: Option<i32>,
+    shape: Option<Shape>,
     material: Option<String>,
     color: u32,
 }
 
-const PLAIN: Style = Style { bone: None, frame: None, material: None, color: u32::MAX };
+const PLAIN: Style =
+    Style { bone: None, frame: None, shape: None, material: None, color: u32::MAX };
 
 impl<'a> Tailor<'a> {
     fn add(&mut self, name: &str, style: Style) -> Result<()> {
@@ -74,6 +81,7 @@ impl<'a> Tailor<'a> {
             mesh,
             bone: style.bone.filter(|_| !mesh.mesh.skinned),
             frame: style.frame,
+            shape: style.shape.clone().filter(|_| !mesh.mesh.frames.is_empty()),
             mirror: style.material.is_some() && mesh.mesh.half,
             material: style.material.clone(),
             color: style.color,
@@ -106,9 +114,9 @@ impl<'a> Tailor<'a> {
 }
 
 impl Library {
-    /// A person of this skin with these items, held or worn. The face is the first that the skin
-    /// offers. Hair and beard are left out.
-    pub fn dress(&self, skin: &str, items: &[&str]) -> Result<Outfit<'_>> {
+    /// A person of this skin with these items, held or worn, and with this face. Without one it is the first that
+    /// the skin offers, with neither hair nor beard.
+    pub fn dress(&self, skin: &str, items: &[&str], code: Option<FaceCode>) -> Result<Outfit<'_>> {
         let skin = self.skin(skin)?;
         let items: Vec<&Item> = items.iter().map(|id| self.item(id)).collect::<Result<_>>()?;
         let worn = |kind| items.iter().copied().find(|item| item.kind == kind);
@@ -121,7 +129,7 @@ impl Library {
             pieces: vec![],
             item: None,
         };
-        let face = skin.faces.first();
+        let face = code.map_or(skin.faces.first(), |code| code.face(skin));
         let color = face.map_or(u32::MAX, |face| face.color);
         let held = |kind| items.iter().any(|item| hold(item) == Some(kind));
         // The left hand also holds the strap of a shield.
@@ -142,8 +150,24 @@ impl Library {
         if flags(ItemKind::Head) & COVERS_HEAD == 0
             && let Some(face) = face
         {
-            let material = Some(face.material.clone());
-            tailor.add(&skin.head, Style { bone: Some("head"), material, ..PLAIN })?;
+            let bone = Some("head");
+            // The transparency of a face says how old it is.
+            let age = code.map_or(0.0, FaceCode::age);
+            let color = ((age * 255.0).round() as u32) << 24 | 0xff_ffff;
+            let (shape, material) =
+                (code.map(|code| code.shape(skin)), Some(face.material.clone()));
+            tailor.add(&skin.head, Style { bone, shape, material, color, ..PLAIN })?;
+            let helmet = worn(ItemKind::Head).map_or(LEAVES_HAIR, |item| item.flags);
+            if let Some(code) = code
+                && let Some((material, color)) = code.hair_look(skin)
+            {
+                let hair = code.hair(skin).filter(|_| helmet & LEAVES_HAIR != 0);
+                let beard = code.beard(skin).filter(|_| helmet & COVERS_BEARD == 0);
+                for (mesh, material) in hair.map(|mesh| (mesh, material)).into_iter().chain(beard) {
+                    let material = Some(material.to_owned());
+                    tailor.add(mesh, Style { bone, material, color, ..PLAIN })?;
+                }
+            }
         }
 
         for (n, item) in items.iter().enumerate() {

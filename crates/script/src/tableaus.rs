@@ -260,7 +260,8 @@ impl Machine {
             }
         }
         worn[HORSE] = None;
-        let (skin, face) = ((troop.flags & 15) as usize, troop.faces[0].0);
+        let skin = (troop.flags & 15) as usize;
+        let face = self.face_of(number_of, instance as u32).0;
         let items = worn.into_iter().flatten().filter_map(|number| {
             let place = Place::Item(u32::try_from(number).ok()?);
             // No agent has it, so the trigger is told of the troop alone.

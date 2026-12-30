@@ -1,6 +1,6 @@
 //! The collision bodies of the game itself. `OPENWARBAND_GAME` names its folder.
 
-use openwarband_assets::{BodyShape, Library};
+use openwarband_assets::{BodyShape, FaceCode, Library};
 use std::path::PathBuf;
 
 #[test]
@@ -40,11 +40,42 @@ fn whoever_wears_armor_without_boots_has_bare_feet() {
     let game = std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME names a folder");
     let library = Library::open(&PathBuf::from(game), "Native").unwrap();
     let feet = |items: &[&str]| {
-        let outfit = library.dress("man", items).unwrap();
+        let outfit = library.dress("man", items, None).unwrap();
         let parts = outfit.pieces.iter().flat_map(|piece| &piece.levels).flat_map(|level| &level.1);
         parts.filter(|part| part.mesh.mesh.name.starts_with(&outfit.skin.calf)).count()
     };
     assert!(feet(&[]) > 0);
     assert_eq!(feet(&["itm_leather_jerkin"]), feet(&[]));
     assert_eq!(feet(&["itm_leather_jerkin", "itm_nomad_boots"]), 0);
+}
+
+#[test]
+#[ignore = "needs OPENWARBAND_GAME"]
+fn a_face_has_the_hair_and_the_shape_of_its_numbers() {
+    let game = std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME names a folder");
+    let library = Library::open(&PathBuf::from(game), "Native").unwrap();
+    // The first hair and the second beard, and all keys in the middle or at their ends.
+    let face = |keys: u64| FaceCode([1 | 2 << 6 | 32 << 24, keys, keys, keys]);
+    let dress = |items: &[&str], keys| library.dress("man", items, Some(face(keys))).unwrap();
+    let named = |items: &[&str]| -> Vec<String> {
+        let pieces = dress(items, 0).pieces;
+        let head = pieces.iter().filter(|piece| piece.head && piece.item.is_none());
+        head.map(|piece| piece.levels[0].1[0].mesh.mesh.name.clone()).collect()
+    };
+    assert_eq!(named(&[]), ["male_head", "man_hair_s", "beard_d"]);
+    // A helmet covers the hair, and leaves the beard.
+    assert_eq!(named(&["itm_leather_cap"]), ["male_head", "beard_d"]);
+    let points = |keys| -> Vec<[f32; 3]> {
+        let outfit = dress(&[], keys);
+        let head = outfit.pieces.iter().find(|piece| piece.head).unwrap();
+        let part = &head.levels[0].1[0];
+        let shape = part.shape.clone().unwrap();
+        let geometry = part.mesh.archive.shaped(part.mesh.mesh, None, &shape).unwrap();
+        geometry.vertices.iter().map(|vertex| vertex.position).collect()
+    };
+    let moved = points(0).into_iter().zip(points(u64::MAX));
+    let moved = moved.map(|(a, b)| (0..3).map(|n| (a[n] - b[n]).abs()).fold(0.0, f32::max));
+    // Some of the face goes centimetres, and the neck stays where the body is.
+    let farthest = moved.fold(0.0, f32::max);
+    assert!((0.01..0.1).contains(&farthest), "{farthest}");
 }

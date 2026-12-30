@@ -10,7 +10,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use glam::Vec3;
-use openwarband_assets::{Error, Geometry, Library, Located, Part};
+use openwarband_assets::{Error, Geometry, Library, Located, Part, Shape};
 use openwarband_render::{
     Alpha, Cover, CoverSurface, Image, Indices, Material, MaterialId, MeshData, MeshId,
     PixelFormat, Renderer, Technique, TechniqueId, TextureId, TextureSource, TextureUse, Vertex,
@@ -72,6 +72,7 @@ pub enum MeshSource<'a> {
     Game {
         mesh: Located<'a>,
         frame: Option<i32>,
+        shape: Option<Shape>,
         mirror: bool,
         /// Lit from above on every side, as the game does with leaves.
         even: bool,
@@ -103,8 +104,9 @@ impl MeshSource<'_> {
     pub fn content(self) -> Result<MeshContent> {
         match self {
             Self::Made(content) => Ok(content),
-            Self::Game { mesh, frame, mirror, even, turned } => {
-                let mut geometry = mesh.archive.geometry(mesh.mesh, frame)?;
+            Self::Game { mesh, frame, shape, mirror, even, turned } => {
+                let shape = shape.as_deref().unwrap_or_default();
+                let mut geometry = mesh.archive.shaped(mesh.mesh, frame, shape)?;
                 if mirror {
                     geometry.mirror();
                 }
@@ -124,7 +126,7 @@ impl MeshSource<'_> {
     }
 }
 
-type MeshKey = (*const openwarband_assets::Mesh, Option<i32>, bool, bool);
+type MeshKey = (*const openwarband_assets::Mesh, Option<i32>, bool, bool, Vec<u32>);
 
 #[derive(Clone)]
 pub enum TextureEntry {
@@ -197,8 +199,12 @@ impl<'a> Catalog<'a> {
         let (mesh, frame, mirror) = (part.mesh, part.frame, part.mirror);
         let material = self.library.material(mesh, &mesh.mesh.material);
         let even = material.is_ok_and(|material| material.flags & EVEN_LIGHT != 0);
-        *self.mesh_ids.entry((mesh.mesh, frame, mirror, turned)).or_insert_with(|| {
-            let source = MeshSource::Game { mesh, frame, mirror, even, turned };
+        // Shapes are compared by the bits of their numbers.
+        let bits = part.shape.iter().flat_map(|shape| shape.iter());
+        let bits = bits.flat_map(|(time, share)| [*time as u32, share.to_bits()]).collect();
+        *self.mesh_ids.entry((mesh.mesh, frame, mirror, turned, bits)).or_insert_with(|| {
+            let shape = part.shape.clone();
+            let source = MeshSource::Game { mesh, frame, shape, mirror, even, turned };
             self.meshes.push(MeshEntry { name: mesh.mesh.name.clone(), source });
             MeshId(self.meshes.len() as u32 - 1)
         })

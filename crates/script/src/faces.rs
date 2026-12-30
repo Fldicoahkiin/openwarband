@@ -23,6 +23,8 @@ pub(crate) enum Part {
 }
 
 const SIX_BITS: u64 = 0x3f;
+/// How many parts the first number has.
+const PARTS: u32 = 7;
 
 /// Every number behind the first one has room for so many keys of the shape, three bits each.
 const KEYS: usize = 21;
@@ -51,12 +53,57 @@ impl Face {
         self.0[0] = (self.0[0] & !(SIX_BITS << at)) | ((value as u64 & SIX_BITS) << at);
     }
 
+    /// One of the faces that lie between two, each part and each key of it for itself. The same number gives the same
+    /// face.
+    pub fn between(self, other: Self, choice: u32) -> Self {
+        let mut mixed = u64::from(choice).wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut pick = |a: u64, b: u64| {
+            mixed = (mixed ^ (mixed >> 29)).wrapping_mul(0xbf58_476d_1ce4_e5b9).rotate_left(31);
+            a.min(b) + (mixed >> 33) % (a.abs_diff(b) + 1)
+        };
+        let mut face = [0; 4];
+        for (at, number) in face.iter_mut().enumerate() {
+            // The first number has parts of six bits, and the others keys of three.
+            let (bits, count) = if at == 0 { (6, PARTS) } else { (3, KEYS as u32) };
+            for n in 0..count {
+                let [a, b] =
+                    [self.0[at], other.0[at]].map(|all| all >> (n * bits) & ((1 << bits) - 1));
+                *number |= pick(a, b) << (n * bits);
+            }
+        }
+        Self(face)
+    }
+
     /// Where a key of the shape stands: which number, and how far up.
     fn key(at: i64) -> Option<(usize, u32)> {
         let at = usize::try_from(at).ok().filter(|at| *at < KEYS * 3)?;
         Some((at / KEYS + 1, (at % KEYS * 3) as u32))
     }
 }
+
+impl Machine {
+    /// The face of somebody of a troop. Heroes have their own, and all others one between the two of their troop.
+    pub fn face_of(&self, troop: i64, dna: u32) -> Face {
+        let Some(troop) = self.state.campaign.troop(troop) else { return Face::default() };
+        let [first, second] = troop.faces;
+        if troop.is_hero() { first } else { first.between(second, dna) }
+    }
+
+    /// Gives heroes who are to have any face one of those between their two.
+    pub(crate) fn choose_faces(&mut self) {
+        for troop in 0..self.state.campaign.troops.len() {
+            let known = &self.state.campaign.troops[troop];
+            if known.is_hero() && known.flags & ANY_FACE != 0 {
+                let choice = self.state.random_between(0, 1 << 31) as u32;
+                let faces = &mut self.state.campaign.troops[troop].faces;
+                faces[0] = faces[0].between(faces[1], choice);
+            }
+        }
+    }
+}
+
+/// `tf_randomize_face` in `header_troops.py`.
+const ANY_FACE: i64 = 0x8000;
 
 /// The face in the text register that a value names.
 fn face(m: &mut Machine, v: Given, at: usize) -> Option<Face> {
@@ -153,3 +200,23 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn a_face_between_two_has_each_part_from_one_to_the_other() {
+        // Hair from 2 to 5 and age from 10 to 40, and the first key from 7 down to 3.
+        let ends = [Face([2 | 10 << 30, 7, 0, 0]), Face([5 | 40 << 30, 3, 0, 0])];
+        let faces: Vec<_> = (0..200).map(|choice| ends[0].between(ends[1], choice)).collect();
+        let hair: BTreeSet<_> = faces.iter().map(|face| face.part(Part::Hair)).collect();
+        assert_eq!(hair.into_iter().collect::<Vec<_>>(), [2, 3, 4, 5]);
+        assert!(faces.iter().all(|face| (10..=40).contains(&face.part(Part::Age))));
+        assert!(
+            faces.iter().all(|face| (3..=7).contains(&face.0[1]) && face.part(Part::Beard) == 0)
+        );
+        assert_eq!(faces[7], ends[0].between(ends[1], 7));
+    }
+}

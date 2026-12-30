@@ -79,6 +79,7 @@ fn sorts<'a>(catalog: &mut Catalog<'a>, scene: &Scene) -> Result<Vec<Sort<'a>>> 
                 let source = MeshSource::Game {
                     mesh,
                     frame: None,
+                    shape: None,
                     mirror: false,
                     even: true,
                     turned: false,

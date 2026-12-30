@@ -131,6 +131,7 @@ fn soldier(library: &Library, kinds: &[Kind], number: i32, position: Vec3) -> Op
     Some(Person {
         skin: library.skins.get(kind.troop.skin())?.name.clone(),
         horse: false,
+        face: None,
         items: items.into_iter().chain([weapon.id.clone()]).collect(),
         action: (**action).to_string(),
         variant: (dice.throw() * variants as f32) as usize,

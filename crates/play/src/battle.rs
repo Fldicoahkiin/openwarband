@@ -50,6 +50,8 @@ pub struct Soldier {
     /// The number of his skin in `skins.txt`.
     pub skin: usize,
     pub is_horse: bool,
+    /// The numbers of his face.
+    pub face: [u64; 4],
     /// What he wears, his weapons and his shield, by the names in `item_kinds1.txt`, each with its place among
     /// his things.
     pub items: Vec<(usize, String)>,
@@ -403,7 +405,9 @@ impl World {
             let skin =
                 troop.and_then(|troop| troops.get(troop)).map_or(0, |troop| troop.flags & 15);
             let items = seen.map(|(place, kind)| (place, kind.id.clone())).collect();
-            Soldier { agent, skin: skin as usize, is_horse, items }
+            let origin = &agents.origins[agent];
+            let face = module.machine.face_of(origin.troop, origin.dna).0;
+            Soldier { agent, skin: skin as usize, face, is_horse, items }
         };
         agents.iter().map(soldier).collect()
     }

@@ -210,6 +210,8 @@ pub struct AmbientOcclusion {
 pub struct Person {
     /// Name in skins.txt. Empty for the first.
     pub skin: String,
+    /// The numbers of the face. Without them it is the first of the skin, with neither hair nor beard.
+    pub face: Option<[u64; 4]>,
     /// Item ids from item_kinds1.txt, worn or held.
     pub items: Vec<String>,
     /// This is a horse, and the only item says which one.

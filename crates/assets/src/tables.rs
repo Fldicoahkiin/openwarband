@@ -226,7 +226,7 @@ pub(crate) fn troops(text: &str) -> Result<Vec<Troop>> {
 }
 
 /// A kind of person: man, woman, or what a mod adds.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Default, Clone, Debug, PartialEq)]
 pub struct Skin {
     pub name: String,
     pub flags: u32,
@@ -235,6 +235,8 @@ pub struct Skin {
     pub calf: String,
     pub hand: String,
     pub head: String,
+    /// What can be changed about the shape of a face.
+    pub keys: Vec<FaceKey>,
     pub hair: Vec<String>,
     pub beards: Vec<String>,
     pub hair_materials: Vec<String>,
@@ -249,6 +251,18 @@ pub struct Face {
     pub material: String,
     /// Skin colour as 0xAARRGGBB.
     pub color: u32,
+    /// The materials that hair can have with it, and the colours that it goes through.
+    pub hair: Vec<String>,
+    pub hair_colors: Vec<u32>,
+}
+
+/// Something about the shape of a face.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceKey {
+    /// The frame of the head that shows it.
+    pub time: i32,
+    /// How far the head goes there with the least and with the most.
+    pub ends: [f32; 2],
 }
 
 /// Colours are written as signed or unsigned.
@@ -261,19 +275,30 @@ fn skin(words: &mut Words) -> Result<Skin> {
     let flags = words.number()?;
     let [body, calf, hand, head] =
         [words.text()?, words.text()?, words.text()?, words.text()?].map(str::to_owned);
-    // Face sliders: name, time, unused, minimum, maximum, label.
-    let sliders: usize = words.number()?;
-    words.skip(sliders * 6)?;
+    let mut keys = vec![];
+    for _ in 0..words.number::<usize>()? {
+        // Its name stands before the time, a number without a use behind it, and at the end what players read.
+        words.skip(1)?;
+        let time = words.number()?;
+        words.skip(1)?;
+        keys.push(FaceKey { time, ends: [words.number()?, words.number()?] });
+        words.skip(1)?;
+    }
     let (hair, beards) = (words.names()?, words.names()?);
     let (hair_materials, beard_materials) = (words.names()?, words.names()?);
     let mut faces = vec![];
     for _ in 0..words.number::<usize>()? {
         let material = words.text()?.to_owned();
         let tint = color(words.text()?)?;
-        let hair: usize = words.number()?;
-        let colors: usize = words.number()?;
-        words.skip(hair + colors)?;
-        faces.push(Face { material, color: tint });
+        let (hairs, colors): (usize, usize) = (words.number()?, words.number()?);
+        let (mut hair, mut hair_colors) = (vec![], vec![]);
+        for _ in 0..hairs {
+            hair.push(words.text()?.to_owned());
+        }
+        for _ in 0..colors {
+            hair_colors.push(color(words.text()?)?);
+        }
+        faces.push(Face { material, color: tint, hair, hair_colors });
     }
     let voices: usize = words.number()?;
     words.skip(voices * 2)?;
@@ -293,6 +318,7 @@ fn skin(words: &mut Words) -> Result<Skin> {
         calf,
         hand,
         head,
+        keys,
         hair,
         beards,
         hair_materials,

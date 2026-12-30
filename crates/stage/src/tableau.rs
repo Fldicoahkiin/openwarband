@@ -276,7 +276,7 @@ impl Studio<'_, '_> {
             let (position, heading) = (stand.at, heading(stand));
             let person = Person { position, heading, progress: Some(0.0), ..Person::default() };
             match thing {
-                Painted::Person { skin, items, action: does, .. } => {
+                Painted::Person { skin, face, items, action: does, .. } => {
                     let skins = &self.library.skins;
                     let skin = skins.get(*skin).or(skins.first());
                     // Weapons hang from the belt and the back here, and are not drawn yet.
@@ -290,6 +290,7 @@ impl Studio<'_, '_> {
                         skin: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
                         items: items.iter().map(|worn| worn.item.clone()).collect(),
                         action: action(does),
+                        face: Some(*face),
                         ..person
                     };
                     people.push((person, items));

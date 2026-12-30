@@ -6,6 +6,7 @@
 mod body;
 mod brf;
 mod document;
+mod face;
 mod library;
 mod particles;
 mod rig;
@@ -19,6 +20,7 @@ mod world;
 pub use body::BodyShape;
 pub use brf::{Archive, Geometry, Material, Mesh, ShaderName, Vertex, Weights};
 pub use document::{GroundLayer, GroundPaint, LayerId, MOST_RAISED, Record, SceneDocument, Values};
+pub use face::{FaceCode, Shape};
 pub use library::{Library, Located};
 pub use openwarband_terrain::Grid;
 pub use particles::{Billboard, Keys, ParticleSystem};

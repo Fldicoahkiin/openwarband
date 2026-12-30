@@ -100,12 +100,13 @@ impl Machine {
         }
     }
 
-    /// Gives heroes what they have learned up to their level, and has everybody put on what he has.
+    /// Gives heroes what they have learned up to their level and their faces, and has everybody put on what he has.
     pub(crate) fn prepare_troops(&mut self) {
         for number in 0..self.state.campaign.troops.len() as i64 {
             self.learn(number);
             self.equip(number);
         }
+        self.choose_faces();
     }
 
     fn learn(&mut self, number: i64) {

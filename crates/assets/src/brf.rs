@@ -382,16 +382,27 @@ impl Archive {
     /// Triangles of a mesh in this archive, in the shape of its vertex animation frame at `time`,
     /// or in its own shape if it has no such frame.
     pub fn geometry(&self, mesh: &Mesh, time: Option<i32>) -> Result<Geometry> {
+        self.shaped(mesh, time, &[])
+    }
+
+    /// The same, gone towards other frames as far as `shape` says.
+    pub fn shaped(&self, mesh: &Mesh, time: Option<i32>, shape: &[(i32, f32)]) -> Result<Geometry> {
         let mut reader = Reader(&self.bytes[mesh.body.clone()]);
         let mut points = reader.table::<12>()?;
         let weights = reader.weights(points.len())?;
         let chosen = time.and_then(|time| mesh.frames.iter().position(|&t| t == time));
         let mut normals = &[][..];
+        let mut towards = vec![];
         for index in 0..reader.word()? as usize {
             reader.take(4)?;
             let frame = (reader.table::<12>()?, reader.table::<12>()?);
             if Some(index) == chosen && frame.0.len() == points.len() {
                 (points, normals) = frame;
+            } else if frame.0.len() == points.len()
+                && let Some(time) = mesh.frames.get(index)
+                && let Some((_, share)) = shape.iter().find(|(known, _)| known == time)
+            {
+                towards.push((*share, frame));
             }
         }
         let table = reader.vertices(mesh.stride)?;
@@ -411,9 +422,19 @@ impl Archive {
                 tangent = [x, y, z, if raw[32] == 0 { 1.0 } else { -1.0 }];
             }
             let [u, v] = floats(&raw[uv..uv + 8])?;
+            let (usual, usual_normal): ([f32; 3], [f32; 3]) = (floats(position)?, floats(normal)?);
+            let (mut position, mut normal) = (usual, usual_normal);
+            for (share, (points, normals)) in &towards {
+                let point: [f32; 3] = floats(&points[point])?;
+                let turned = normals.get(i).map_or(Ok(usual_normal), |normal| floats(normal))?;
+                for n in 0..3 {
+                    position[n] += share * (point[n] - usual[n]);
+                    normal[n] += share * (turned[n] - usual_normal[n]);
+                }
+            }
             geometry.vertices.push(Vertex {
-                position: floats(position)?,
-                normal: floats(normal)?,
+                position,
+                normal,
                 tangent,
                 uv: [u, 1.0 - v],
                 // Stored blue first.

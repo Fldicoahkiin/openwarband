@@ -13,7 +13,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Quat, Vec3};
-use openwarband_assets::{Clip, Library, Outfit, Part, Skeleton};
+use openwarband_assets::{Clip, FaceCode, Library, Outfit, Part, Skeleton};
 use openwarband_render::{
     Affine, Camera, Draw, EVERY_LIGHT, Frame, JointRange, Light, MaterialId, MeshId, Over,
     PixelFormat, Previous, Renderer, Report, SkyMap, TargetId, TextureSource, TextureUse,
@@ -63,7 +63,7 @@ impl<'a> Figure<'a> {
             let pieces = library.saddle(items.first().context("a horse without an item")?)?;
             (Outfit { skin: library.skin(skin)?, pieces }, library.skeleton("skel_horse")?, 1.0)
         } else {
-            let outfit = library.dress(skin, &items)?;
+            let outfit = library.dress(skin, &items, person.face.map(FaceCode))?;
             let (skeleton, scale) = (library.skeleton(&outfit.skin.skeleton)?, outfit.skin.scale);
             (outfit, skeleton, scale)
         };
@@ -373,8 +373,15 @@ impl<'a> Content<'a> {
         let place = Affine3A::from_rotation_translation(turn, prop.position.into());
         let mut parts = vec![];
         for mesh in self.catalog.library.meshes(&prop.mesh)? {
-            let part =
-                Part { mesh, bone: None, frame: None, mirror: false, material: None, color: !0 };
+            let part = Part {
+                mesh,
+                bone: None,
+                frame: None,
+                shape: None,
+                mirror: false,
+                material: None,
+                color: !0,
+            };
             let material = self.catalog.material(mesh, &mesh.mesh.material, false)?;
             parts.push((self.catalog.mesh(&part), material));
         }
@@ -519,8 +526,15 @@ impl<'a> Content<'a> {
     pub fn bring_missile(&mut self, item: &str) -> Result<usize> {
         let mut parts = vec![];
         for mesh in self.catalog.library.meshes(&self.catalog.library.item(item)?.flying)? {
-            let part =
-                Part { mesh, bone: None, frame: None, mirror: false, material: None, color: !0 };
+            let part = Part {
+                mesh,
+                bone: None,
+                frame: None,
+                shape: None,
+                mirror: false,
+                material: None,
+                color: !0,
+            };
             let material = self.catalog.material(mesh, &mesh.mesh.material, false)?;
             parts.push((self.catalog.mesh(&part), material));
         }
