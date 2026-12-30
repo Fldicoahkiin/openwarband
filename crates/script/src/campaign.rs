@@ -4,6 +4,7 @@
 use crate::map::Map;
 use openwarband_module::{Problem, Row, Settings, Table, Value, read};
 use openwarband_words::say;
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::Path};
 
 /// Places that a troop wears or carries at hand: four weapons, head, body, feet, hands, horse and food.
@@ -11,7 +12,7 @@ use std::{collections::BTreeMap, path::Path};
 pub const AT_HAND: usize = 10;
 
 /// An item that somebody has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Thing {
     pub item: i64,
     pub modifier: i64,
@@ -19,7 +20,8 @@ pub struct Thing {
     pub amount: i64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Troop {
     pub name: String,
     pub plural: String,
@@ -47,14 +49,16 @@ impl Troop {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Stack {
     pub troop: i64,
     pub count: i64,
     pub wounded: i64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Party {
     pub active: bool,
     pub name: String,
@@ -114,7 +118,8 @@ impl Default for Party {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Faction {
     pub name: String,
     pub color: i64,
@@ -123,7 +128,8 @@ pub struct Faction {
     pub known: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Quest {
     pub active: bool,
     pub succeeded: bool,
@@ -131,7 +137,7 @@ pub struct Quest {
 }
 
 /// What a note is about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum About {
     Troop,
     Faction,
@@ -146,13 +152,47 @@ const NOTES: i64 = 8;
 const MOST_NOTES: usize = 1 << 26;
 
 /// What the player can read about people, places and so on.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "SavedNotes", into = "SavedNotes")]
 pub struct Notes {
     /// By what they are about, the number of it, and their own number.
     texts: BTreeMap<(About, i64, i64), String>,
     bytes: usize,
     /// The tableau material that draws the picture of a page.
     pictures: BTreeMap<(About, i64), i64>,
+}
+
+/// Notes as they stand in a saved game.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SavedNotes {
+    texts: Vec<(About, i64, i64, String)>,
+    pictures: Vec<(About, i64, i64)>,
+}
+
+impl From<Notes> for SavedNotes {
+    fn from(notes: Notes) -> Self {
+        let text = |((about, which, number), text)| (about, which, number, text);
+        let picture = |((about, which), tableau)| (about, which, tableau);
+        Self {
+            texts: notes.texts.into_iter().map(text).collect(),
+            pictures: notes.pictures.into_iter().map(picture).collect(),
+        }
+    }
+}
+
+impl From<SavedNotes> for Notes {
+    fn from(saved: SavedNotes) -> Self {
+        let mut notes = Self::default();
+        for (about, which, number, text) in saved.texts {
+            // There are no more than fit, unless somebody has made the file longer.
+            notes.set(about, which, number, text);
+        }
+        for (about, which, tableau) in saved.pictures {
+            notes.set_picture(about, which, tableau);
+        }
+        notes
+    }
 }
 
 impl Notes {
@@ -194,7 +234,8 @@ pub(crate) const MOST_PARTIES: usize = 1 << 14;
 const MOST_STACKS: usize = 1 << 9;
 
 /// The state of a campaign.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Campaign {
     pub troops: Vec<Troop>,
     /// By their numbers. A party that is gone leaves its place empty.
@@ -249,16 +290,30 @@ pub struct Template {
     pub members: Vec<[i64; 3]>,
 }
 
+/// What things are called in the tables, in their order.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Names {
+    pub troops: Vec<String>,
+    pub parties: Vec<String>,
+    pub templates: Vec<String>,
+    pub factions: Vec<String>,
+    pub items: Vec<String>,
+    pub quests: Vec<String>,
+    pub scenes: Vec<String>,
+    pub globals: Vec<String>,
+}
+
 /// What a module says once and for all.
 #[derive(Clone, Debug, Default)]
 pub struct Data {
+    pub names: Names,
     pub map: Map,
     pub items: Vec<Item>,
     /// The highest level of each skill.
     pub skills: Vec<i64>,
     pub templates: Vec<Template>,
     pub settings: BTreeMap<String, String>,
-    pub scenes: usize,
 }
 
 /// Texts are written without spaces.
@@ -355,6 +410,10 @@ impl Campaign {
         let rows = |file: &str, list: &str| -> Result<Vec<Row>, Problem> {
             Ok(open(folder, file)?.rows(list).to_vec())
         };
+        let names = |file: &str, list: &str, field: &str| -> Result<Vec<String>, Problem> {
+            let name = |row: &Row| row.text(field).map(|text| text.show().into_owned());
+            Ok(rows(file, list)?.iter().map(|row| name(row).unwrap_or_default()).collect())
+        };
         let faction = |row: &Row| Faction {
             name: words(row, "name"),
             color: whole(row, "color"),
@@ -408,7 +467,16 @@ impl Campaign {
             settings: settings
                 .map(|(name, value)| (name.show().into_owned(), value.show().into_owned()))
                 .collect(),
-            scenes: rows("scenes.txt", "scenes")?.len(),
+            names: Names {
+                troops: names("troops.txt", "troops", "id")?,
+                parties: names("parties.txt", "parties", "id")?,
+                templates: names("party_templates.txt", "templates", "id")?,
+                factions: names("factions.txt", "factions", "id")?,
+                items: names("item_kinds1.txt", "items", "id")?,
+                quests: names("quests.txt", "quests", "id")?,
+                scenes: names("scenes.txt", "scenes", "id")?,
+                globals: names("variables.txt", "variables", "name")?,
+            },
         };
         Ok((campaign, data))
     }

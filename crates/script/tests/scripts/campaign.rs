@@ -104,6 +104,91 @@ fn open(name: &str, module: Module) -> (Machine, impl Fn(&Machine, &str) -> i64 
     })
 }
 
+/// Changes a state in many ways, among them numbers with digits behind the point, texts and random numbers.
+const CHANGES: &str = "val_add $a 1\nassign reg7 -9000000000\nset_fixed_point_multiplier 1000\nstr_store_string s3 \"王 \\ and {reg7}\"\ninit_position pos4\nposition_rotate_z pos4 33\nposition_move_x pos4 7\nstore_random_in_range $r 0 1000000\nspawn_around_party p_1 pt_1\nassign :new reg0\nparty_set_slot :new 9 77\nparty_set_position :new pos4\nparty_add_members :new trp_2 5\nremove_party p_2\ntroop_set_slot trp_1 500 -1\ntroop_equip_items trp_1\ntroop_add_gold trp_0 100\nset_relation fac_0 fac_1 -40\nadd_troop_note_from_sreg trp_1 2 \"note\" 0\nadd_troop_note_tableau_mesh trp_1 7\nset_visitor 3 trp_2\nsucceed_quest 0";
+
+#[test]
+fn a_saved_game_goes_on_as_if_nothing_had_been() {
+    let module = || Module::default().script("test", CHANGES);
+    let (mut machine, _) = open("saved", module());
+    run(&mut machine);
+    let file = machine.save();
+    let (mut other, _) = open("loaded", module());
+    other.load(&file).unwrap();
+    assert_eq!(other.state, machine.state);
+    for machine in [&mut machine, &mut other] {
+        run(machine);
+        run(machine);
+    }
+    assert_eq!(other.state, machine.state);
+    assert_eq!(other.save(), machine.save());
+}
+
+#[test]
+fn a_saved_game_goes_on_when_the_module_has_got_more() {
+    let (mut machine, global) = open("before", Module::default().script("test", CHANGES));
+    run(&mut machine);
+    let saved = String::from_utf8(machine.save()).unwrap();
+    // As if the last troop had not been there yet.
+    let mut older: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    for list in ["/names/troops", "/state/campaign/troops", "/state/slots/0"] {
+        older.pointer_mut(list).unwrap().as_array_mut().unwrap().pop();
+    }
+    machine.load(older.to_string().as_bytes()).unwrap();
+    let campaign = &machine.state.campaign;
+    assert_eq!((campaign.troops.len(), &*campaign.troops[3].name), (4, "veteran Man"));
+    run(&mut machine);
+    assert_eq!(global(&machine, "$a"), 2);
+}
+
+#[test]
+fn a_file_that_does_not_fit_is_refused_and_nothing_changes() {
+    let (mut machine, _) = open("refused", Module::default().script("test", CHANGES));
+    run(&mut machine);
+    let saved = String::from_utf8(machine.save()).unwrap();
+    let before = machine.state.clone();
+    let mut refused = |file: &str, wanted: &str| {
+        let problem = machine.load(file.as_bytes()).unwrap_err().to_string();
+        assert!(problem.contains(wanted), "{problem}");
+        assert!(machine.state == before);
+    };
+    refused(&saved.replace("trp_lady", "trp_other"), "number 1 of the troops was `trp_other`");
+    refused(
+        &saved.replace("\"p_disabled\"", "\"p_disabled\",\"p_more\""),
+        "number 5 of the parties",
+    );
+    refused(&saved.replace("\"version\":1", "\"version\":2"), "a newer engine");
+    refused(&saved[..saved.len() / 2], "damaged");
+    refused("", "damaged");
+}
+
+#[test]
+fn a_file_that_somebody_has_changed_does_no_harm() {
+    let (mut machine, _) = open("changed", Module::default().script("test", CHANGES));
+    run(&mut machine);
+    let saved: serde_json::Value = serde_json::from_slice(&machine.save()).unwrap();
+    let fields = saved["state"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .chain(saved["state"]["campaign"].as_object().unwrap().keys());
+    for field in fields {
+        let mut less = saved.clone();
+        less["state"].as_object_mut().unwrap().remove(field);
+        if let Some(campaign) = less["state"].get_mut("campaign") {
+            campaign.as_object_mut().unwrap().remove(field);
+        }
+        machine
+            .load(less.to_string().as_bytes())
+            .unwrap_or_else(|problem| panic!("{field}: {problem}"));
+        run(&mut machine);
+        assert_eq!(machine.state.registers.len(), 128, "{field}");
+        assert!(
+            machine.state.campaign.troops.len() == 4 && machine.state.campaign.parties.len() >= 5
+        );
+    }
+}
+
 /// Opens the module with one script and runs it. The globals that it uses have to have these values.
 #[track_caller]
 fn gives<const N: usize>(name: &str, script: &str, wanted: [(&str, i64); N]) -> Machine {

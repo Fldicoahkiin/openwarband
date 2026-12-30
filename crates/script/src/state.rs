@@ -4,9 +4,10 @@ use crate::{
     campaign::Campaign,
     text::{Fill, REGISTERS},
 };
+use serde::{Deserialize, Serialize};
 
 /// A place and a direction. Numbers are as wide as in the original.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Position {
     /// Metres.
     pub place: [f32; 3],
@@ -20,7 +21,7 @@ impl Default for Position {
     }
 }
 
-/// What has slots.
+/// What has slots. The order is that of saved games, so new kinds come last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(usize)]
 pub enum Kind {
@@ -42,7 +43,8 @@ impl Kind {
 }
 
 /// The slots of all things of one kind. One that nobody has written is 0.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Vec<Vec<i64>>", into = "Vec<Vec<i64>>")]
 pub struct Slots {
     things: Vec<Vec<i64>>,
     /// How many there are of all things together.
@@ -53,10 +55,28 @@ pub struct Slots {
 /// is, and Native has some 100,000 for its troops.
 const MOST_SLOTS: usize = 1 << 23;
 
+impl From<Vec<Vec<i64>>> for Slots {
+    fn from(things: Vec<Vec<i64>>) -> Self {
+        Self { count: things.iter().map(Vec::len).sum(), things }
+    }
+}
+
+impl From<Slots> for Vec<Vec<i64>> {
+    fn from(slots: Slots) -> Self {
+        slots.things
+    }
+}
+
 impl Slots {
+    /// How many things there are.
+    pub(crate) fn things(&self) -> usize {
+        self.things.len()
+    }
+
     /// Says how many things there are. Nobody can write slots of one that is not there.
     pub fn room(&mut self, count: usize) {
         self.things.resize(count, vec![]);
+        self.count = self.things.iter().map(Vec::len).sum();
     }
 
     /// Something new begins with empty slots.
@@ -90,7 +110,8 @@ impl Slots {
 }
 
 /// The state of a game.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct State {
     pub registers: Vec<i64>,
     pub strings: Vec<String>,

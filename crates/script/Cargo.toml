@@ -10,3 +10,5 @@ publish.workspace = true
 [dependencies]
 openwarband-module.workspace = true
 openwarband-words.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

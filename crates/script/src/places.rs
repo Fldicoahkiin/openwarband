@@ -49,7 +49,10 @@ impl Machine {
 
     pub(crate) fn put_position(&mut self, given: Given, at: usize, position: Position) -> bool {
         let register = usize::try_from(self.get(given, at)).unwrap_or(usize::MAX);
-        if let Some(place) = self.state.positions.get_mut(register) {
+        let numbers = position.axes.iter().flatten().chain(&position.place);
+        // Moving further and further ends where there are no numbers any more. It stays there.
+        let is_somewhere = numbers.copied().all(f32::is_finite);
+        if let Some(place) = self.state.positions.get_mut(register).filter(|_| is_somewhere) {
             *place = position;
         }
         true

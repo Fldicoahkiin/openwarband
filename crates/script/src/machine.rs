@@ -125,6 +125,8 @@ pub struct Machine {
     texts: Arc<Texts>,
     pub(crate) data: Arc<Data>,
     pub state: State,
+    /// As it was at the very beginning.
+    pub(crate) begun: Arc<State>,
     /// What another engine has decided at random, to be done in the same way here.
     pub answers: Option<Answers>,
     /// What the engine can do, in the order of the list of all operations.
@@ -167,6 +169,7 @@ impl Machine {
             program: Arc::new(program),
             texts: Arc::new(texts),
             data: Arc::default(),
+            begun: Arc::new(state.clone()),
             state,
             answers: None,
             does,
@@ -199,15 +202,12 @@ impl Machine {
         let texts =
             Texts { strings: strings("strings.txt")?, quick: strings("quick_strings.txt")? };
         let (campaign, data) = Campaign::open(folder)?;
-        let mut state = State {
-            globals: vec![0; open(folder, "variables.txt")?.rows("variables").len()],
-            ..State::default()
-        };
+        let mut state = State { globals: vec![0; data.names.globals.len()], ..State::default() };
         for (kind, count) in [
             (Kind::Troop, campaign.troops.len()),
             (Kind::Party, campaign.parties.len()),
             (Kind::Faction, campaign.factions.len()),
-            (Kind::Scene, data.scenes),
+            (Kind::Scene, data.names.scenes.len()),
             (Kind::Template, data.templates.len()),
             (Kind::Quest, campaign.quests.len()),
             (Kind::Item, data.items.len()),

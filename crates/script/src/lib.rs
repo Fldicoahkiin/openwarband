@@ -27,6 +27,7 @@ mod parties;
 mod places;
 mod program;
 mod realms;
+mod save;
 mod slots;
 mod state;
 mod text;
@@ -35,7 +36,8 @@ mod words;
 
 pub use answers::Answers;
 pub use campaign::{
-    AT_HAND, About, Campaign, Data, Faction, Item, Party, Quest, Stack, Template, Thing, Troop,
+    AT_HAND, About, Campaign, Data, Faction, Item, Names, Party, Quest, Stack, Template, Thing,
+    Troop,
 };
 pub use machine::{Event, Handed, Machine, Missing, Stopped, Texts};
 pub use map::{Ground, Map};

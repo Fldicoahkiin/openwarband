@@ -2698,6 +2698,8 @@ version = "0.1.0"
 dependencies = [
  "openwarband-module",
  "openwarband-words",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

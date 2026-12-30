@@ -138,8 +138,32 @@ fn a_new_game_begins_as_in_wse2() {
             println!("state {number}\n{}", told.join("\n"));
         }
     }
-    println!("{different} differences, answers left: {}", !machine.answers.unwrap().is_empty());
+    let left = machine.answers.as_ref().is_some_and(|answers| !answers.is_empty());
+    goes_on(&mut machine, Path::new(&folder));
+    println!("{different} differences, answers left: {}", left);
     assert_eq!(different, 0);
+}
+
+/// Saves the game that has just begun, reads it, and lets both go on.
+fn goes_on(machine: &mut Machine, folder: &Path) {
+    machine.answers = None;
+    let begun = std::time::Instant::now();
+    let file = machine.save();
+    let written = begun.elapsed();
+    let mut other = Machine::open(folder).unwrap_or_else(|problem| panic!("{problem}"));
+    let begun = std::time::Instant::now();
+    other.load(&file).unwrap_or_else(|problem| panic!("{problem}"));
+    let read = begun.elapsed();
+    println!("saved {} bytes in {written:.1?}, read them in {read:.1?}", file.len());
+    assert!(other.state == machine.state, "the state is another one");
+    for machine in [&mut *machine, &mut other] {
+        machine.most_events = usize::MAX;
+        for script in ["update_trade_good_prices", "spawn_bandits", "cf_random_political_event"] {
+            // The last one may fail. What counts is that both do the same.
+            _ = machine.run(machine.program().named(script).unwrap(), &[]);
+        }
+    }
+    assert!(other.state == machine.state, "they do not go on in the same way");
 }
 
 /// Modules are written by different tools and of different age.
