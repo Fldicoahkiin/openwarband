@@ -47,11 +47,13 @@ struct Follower {
     pitch: f64,
     /// What it looks at.
     middle: DVec3,
+    fov: f64,
 }
 
 impl Follower {
     fn view(&self, scene: &Scene) -> View {
-        let mut view = View { place: self.middle, yaw: self.yaw, pitch: self.pitch, fov: FOV };
+        let Self { yaw, pitch, middle, fov } = *self;
+        let mut view = View { place: middle, yaw, pitch, fov };
         let back = view.forward() * -FAR;
         let free =
             scene.sweep(self.middle - DVec3::Z * 0.2, 0.2, 0.4, back).map_or(1.0, |h| h.share);
@@ -87,10 +89,12 @@ impl Stepped {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Camera {
     follower: Follower,
     own: Stepped,
+    /// Where the scripts of the module want it, which plugins can change.
+    led: Option<Stepped>,
     /// What a script gave during steps, and what it gave last otherwise.
     stepped: Option<Stepped>,
     given: Option<View>,
@@ -98,9 +102,10 @@ pub struct Camera {
 
 impl Default for Camera {
     fn default() -> Self {
-        let follower = Follower { yaw: 0.0, pitch: -0.15, middle: DVec3::new(0.0, 0.0, 1.2) };
+        let middle = DVec3::new(0.0, 0.0, 1.2);
+        let follower = Follower { yaw: 0.0, pitch: -0.15, middle, fov: FOV };
         let own = Stepped::new(follower.view(&Scene::default()), 0);
-        Self { follower, own, stepped: None, given: None }
+        Self { follower, own, led: None, stepped: None, given: None }
     }
 }
 
@@ -121,6 +126,32 @@ impl Camera {
         }
         let view = own.view(scene);
         self.own.next(view, step);
+    }
+
+    /// Looks from here in this step, instead of from behind somebody.
+    pub fn see_from(&mut self, step: u64, eyes: DVec3) {
+        let Follower { yaw, pitch, fov, .. } = self.follower;
+        self.own.next(View { place: eyes, yaw, pitch, fov }, step);
+    }
+
+    /// How much the engine's own camera sees from the lower to the upper edge of the picture. Without a number it is
+    /// as usual.
+    pub fn open(&mut self, fov: Option<f64>) {
+        self.follower.fov = fov.unwrap_or(FOV);
+    }
+
+    /// What the module wants to have in this step. Nothing gives the camera back to the engine.
+    pub fn lead(&mut self, step: u64, view: Option<View>) {
+        match (&mut self.led, view) {
+            (_, None) => self.led = None,
+            (Some(led), Some(view)) => led.next(view, step),
+            (None, Some(view)) => self.led = Some(Stepped::new(view, step)),
+        }
+    }
+
+    /// What a step would see if the module wanted nothing.
+    pub fn unled(&self, step: u64) -> View {
+        Self { led: None, ..*self }.in_step(step)
     }
 
     /// Where the engine's own camera looks: to the left of +Y, and upwards.
@@ -158,7 +189,7 @@ impl Camera {
             (Some(stepped), _) if stepped.step + 1 >= step => stepped.now,
             (_, Some(given)) => given,
             (Some(stepped), None) => stepped.now,
-            (None, None) => self.own.now,
+            (None, None) => self.led.as_ref().unwrap_or(&self.own).now,
         }
     }
 
@@ -167,7 +198,7 @@ impl Camera {
         match (self.given, &self.stepped) {
             (Some(given), _) => given,
             (None, Some(stepped)) => stepped.at(step, part),
-            (None, None) => self.own.at(step, part),
+            (None, None) => self.led.as_ref().unwrap_or(&self.own).at(step, part),
         }
     }
 }
@@ -208,6 +239,21 @@ mod tests {
         assert_eq!(camera.in_step(5), view(1.1));
         camera.release();
         assert!(camera.in_step(5) != view(1.1) && camera.in_frame(5, 0.0) != view(1.1));
+    }
+
+    #[test]
+    fn plugins_change_what_a_module_wants() {
+        let mut camera = Camera::default();
+        let own = camera.in_step(1);
+        camera.lead(1, Some(view(1.0)));
+        camera.lead(2, Some(view(2.0)));
+        assert_eq!((camera.in_frame(2, 0.5).yaw, camera.in_step(2)), (1.5, view(2.0)));
+        assert_eq!(camera.unled(2), own);
+        camera.set_in_step(2, view(3.0));
+        assert_eq!(camera.in_step(2), view(3.0));
+        camera.release();
+        camera.lead(3, None);
+        assert_eq!(camera.in_step(3), own);
     }
 
     #[test]

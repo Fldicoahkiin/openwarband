@@ -1060,6 +1060,7 @@ impl Host {
         let look = self.world().camera_looks();
         let Some(mut module) = self.world_mut().module.take() else { return };
         module.hear(events);
+        self.world().tell_sight(&mut module, events);
         let goes_on = module.machine.mission.is_some();
         if goes_on {
             {
@@ -1084,6 +1085,7 @@ impl Host {
         }
         let lines = module.step(Ticks::STEP.seconds() * 1000.0);
         let mut shared = self.shared.borrow_mut();
+        shared.world.follow_sight(&module);
         for text in lines {
             shared.log_line(&module.name, &text);
         }

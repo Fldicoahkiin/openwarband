@@ -167,6 +167,16 @@ impl World {
         self.camera.in_step(self.step)
     }
 
+    /// What a step sees if the scripts of the module do nothing with the camera.
+    pub(crate) fn view_of_engine(&self) -> View {
+        self.camera.unled(self.step)
+    }
+
+    /// Where the scripts of the module want the camera.
+    pub(crate) fn lead(&mut self, view: Option<View>) {
+        self.camera.lead(self.step, view);
+    }
+
     pub(crate) fn set_view(&mut self, owner: Owner, view: Option<View>) {
         self.director = view.map(|_| owner);
         match (view, self.phase) {
@@ -201,7 +211,13 @@ impl World {
         };
         let body = || first(false).or_else(|| first(true)).map(|bone| bone.place.as_dvec3());
         let place = self.player().or_else(body);
+        // A mission is seen as the original shows it.
+        let height = self.sight().map(|_| f64::from(openwarband_script::Eye::default().height()));
+        self.camera.open(height);
         self.camera.step(step, events, place, &self.scene);
+        if let Some(eyes) = self.eyes() {
+            self.camera.see_from(step, eyes);
+        }
     }
 
     /// After plugins were called for a step: everybody who follows a graph goes on.

@@ -230,7 +230,8 @@ pub type Skies = Box<dyn Fn(&Weather) -> [[f32; 3]; 3]>;
 
 /// What scripts do to the picture of a mission, and what they want to know of it.
 pub struct Sight {
-    /// What the player sees now, and how wide the picture is for its height. Whoever shows the game says it.
+    /// What the player sees now if no script leads the camera, and how wide the picture is for its height. Whoever
+    /// shows the game says it.
     pub seen: Eye,
     pub aspect: f32,
     /// Whoever knows the tables of the sky answers here. Without it, there is no light.
@@ -348,13 +349,14 @@ impl Sight {
 
     /// Where a point of the world is on the screen, as scripts count it. What lies behind the eye is far outside.
     fn projected(&self, point: Vec3) -> [f32; 2] {
-        let [right, front, up] = self.seen.axes();
-        let way = point - Vec3::from(self.seen.at.place);
+        let eye = self.eye(self.seen);
+        let [right, front, up] = eye.axes();
+        let way = point - Vec3::from(eye.at.place);
         let away = way.dot(front);
         if away <= 0.0 {
             return SCREEN.map(|size| size * -10.0);
         }
-        let high = (self.seen.height() / 2.0).tan();
+        let high = (eye.height() / 2.0).tan();
         let x = way.dot(right) / (away * high * self.aspect);
         let y = way.dot(up) / (away * high);
         [(x + 1.0) / 2.0 * SCREEN[0], (y + 1.0) / 2.0 * SCREEN[1]]
@@ -362,11 +364,12 @@ impl Sight {
 
     /// The point of the world that is so far away behind a point of the screen.
     fn behind(&self, [x, y]: [f32; 2], far: f32) -> Vec3 {
-        let [right, front, up] = self.seen.axes();
-        let high = (self.seen.height() / 2.0).tan();
+        let eye = self.eye(self.seen);
+        let [right, front, up] = eye.axes();
+        let high = (eye.height() / 2.0).tan();
         let [x, y] = [x / SCREEN[0] * 2.0 - 1.0, y / SCREEN[1] * 2.0 - 1.0];
         let way = front + right * (x * high * self.aspect) + up * (y * high);
-        Vec3::from(self.seen.at.place) + way * far
+        Vec3::from(eye.at.place) + way * far
     }
 }
 
@@ -490,7 +493,7 @@ fn get_light(m: &mut Machine, v: Given, which: usize) -> bool {
 
 impl Machine {
     /// The weather in which a mission begins.
-    pub(crate) fn weather(&self) -> Weather {
+    pub fn weather(&self) -> Weather {
         let campaign = &self.state.campaign;
         let hour = self.hour_of_day() as u32;
         Weather { hour, clouds: campaign.clouds, haze: campaign.haze, ..Weather::default() }
@@ -564,7 +567,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let far = settings.get("far_plane_distance").and_then(|text| text.trim().parse().ok());
         let far = far.filter(|far| (1.0..=100_000.0).contains(far)).unwrap_or(FAR);
         let pointer = m.screens.pointer.map(|length| length / 1000.0);
-        let (eye, place) = (m.sight.seen.at, m.sight.behind(pointer, far).to_array());
+        let (eye, place) = (m.sight.eye(m.sight.seen).at, m.sight.behind(pointer, far).to_array());
         m.put_position(v, 0, eye);
         m.put_position(v, 1, Position { place, ..eye })
     }),
