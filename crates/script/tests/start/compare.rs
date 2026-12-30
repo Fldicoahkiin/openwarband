@@ -105,7 +105,7 @@ pub fn start(folder: &Path, record: &Path, campaign_ai: i64) -> Outcome {
     let mut machine = Machine::open(folder).unwrap_or_else(|problem| panic!("{problem}"));
     begin_like(&mut machine, &theirs[0]);
     machine.answers = Some(Answers::read(&text));
-    machine.most_events = usize::MAX;
+    (machine.most_events, machine.most_waiting) = (usize::MAX, usize::MAX);
     machine.options.campaign_ai = campaign_ai;
     let start = machine.program().named("game_start").unwrap();
     let begun = Instant::now();

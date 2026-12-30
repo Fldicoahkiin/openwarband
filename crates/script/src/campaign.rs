@@ -234,7 +234,7 @@ impl From<Log> for Vec<Line> {
 }
 
 /// A map whose keys are pairs, as a list of keys and values.
-mod pairs {
+pub(crate) mod pairs {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
     use std::collections::BTreeMap;
 

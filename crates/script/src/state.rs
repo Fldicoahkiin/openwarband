@@ -3,10 +3,10 @@
 use crate::{
     campaign::Campaign,
     text::{Fill, REGISTERS},
-    triggers::Place,
+    triggers::{Place, Watch},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A place and a direction. Numbers are as wide as in the original.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -130,6 +130,9 @@ pub struct State {
     pub show_messages: bool,
     /// Triggers that run only once and have done so.
     pub spent: BTreeSet<(Place, u32)>,
+    /// Triggers that wait for some time to pass. All others are ready.
+    #[serde(with = "crate::campaign::pairs")]
+    pub watches: BTreeMap<(Place, u32), Watch>,
     pub campaign: Campaign,
 }
 
@@ -147,6 +150,7 @@ impl Default for State {
             player_is_female: false,
             show_messages: true,
             spent: BTreeSet::new(),
+            watches: BTreeMap::new(),
             campaign: Campaign::default(),
         }
     }

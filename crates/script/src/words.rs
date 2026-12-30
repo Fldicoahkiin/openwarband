@@ -7,17 +7,26 @@ use crate::{
 
 fn tell(machine: &mut Machine, given: Given, logged: bool) -> bool {
     let color = (given.count > 1).then(|| machine.get(given, 1) as u32);
+    if !logged && !machine.state.show_messages {
+        return true;
+    }
     // Without a text, it is the one in the first register.
     let text = match given.count {
-        0 => machine.state.strings[0].clone(),
+        0 => {
+            let text = machine.state.strings[0].clone();
+            machine.spend(text.len());
+            text
+        }
         _ => machine.text(given, 0),
     };
     if logged {
         let hours = machine.state.campaign.hours;
+        if !machine.state.show_messages {
+            machine.state.campaign.log.add(Line { hours, text, color });
+            return true;
+        }
+        machine.spend(text.len());
         machine.state.campaign.log.add(Line { hours, text: text.clone(), color });
-    }
-    if !machine.state.show_messages {
-        return true;
     }
     let bytes = text.len();
     machine.tell(Event::Message { text, color, logged }, bytes)

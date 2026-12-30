@@ -74,6 +74,8 @@ pub(crate) mod code {
     pub const ELSE: u32 = 5;
     pub const FOR_RANGE: u32 = 6;
     pub const FOR_RANGE_BACK: u32 = 7;
+    pub const BREAK: u32 = 8;
+    pub const CONTINUE: u32 = 9;
     pub const FOR_PARTIES: u32 = 11;
     pub const FOR_AGENTS: u32 = 12;
     pub const FOR_PROPS: u32 = 16;

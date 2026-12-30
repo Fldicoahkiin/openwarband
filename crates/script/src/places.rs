@@ -4,6 +4,7 @@ use crate::{
     machine::{Does, Given, Machine},
     state::Position,
 };
+use openwarband_words::say;
 
 type Vector = [f32; 3];
 
@@ -48,7 +49,11 @@ impl Machine {
     }
 
     pub(crate) fn put_position(&mut self, given: Given, at: usize, position: Position) -> bool {
-        let register = usize::try_from(self.get(given, at)).unwrap_or(usize::MAX);
+        let number = self.get(given, at);
+        let register = usize::try_from(number).unwrap_or(usize::MAX);
+        if register >= self.state.positions.len() {
+            self.wrong(say!("there is no register pos{number}", "没有 pos{number} 这个位置寄存器"));
+        }
         let numbers = position.axes.iter().flatten().chain(&position.place);
         // Moving further and further ends where there are no numbers any more. It stays there.
         let is_somewhere = numbers.copied().all(f32::is_finite);

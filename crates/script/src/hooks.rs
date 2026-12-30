@@ -143,17 +143,17 @@ impl Machine {
         hooks.into_iter().flatten().map(|hook| &*hook.owner).collect()
     }
 
-    /// Adds a trigger behind the others of a place. The times are those of the tables of a module.
+    /// Adds a trigger behind the others of a place. The times are those of the tables of a
+    /// module: until it is looked at, until something follows, and until it is looked at again.
     pub fn add_trigger(
         &mut self,
         place: Place,
-        check: f64,
-        rearm: f64,
+        times: [f64; 3],
         condition: TriggerHook,
         consequence: Option<TriggerHook>,
     ) -> u32 {
         let consequence = consequence.map_or(Body::Nothing, Body::Hook);
-        self.triggers.add(place, check, rearm, Body::Hook(condition), consequence)
+        self.triggers.add(place, times, Body::Hook(condition), consequence)
     }
 
     pub fn remove_trigger(&mut self, id: u32) -> bool {

@@ -8,6 +8,7 @@ use crate::{
     hooks::TriggerHook,
     machine::{Does, Given, Machine},
     program::{Part, Program},
+    state::Position,
 };
 use openwarband_module::{Problem, Row, Table};
 use serde::{Deserialize, Serialize};
@@ -45,9 +46,33 @@ pub(crate) struct Trigger {
     spent: bool,
     /// Below 0 it is the kind of an event. Otherwise it is the time after which it is looked at again.
     check: f64,
+    /// Time between the condition and what follows from it.
+    delay: f64,
+    /// Time until it is looked at again after that.
     rearm: f64,
     condition: Body,
     consequence: Body,
+}
+
+/// Where a trigger that has to do with time has got to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Watch {
+    /// Time until it is looked at again.
+    pub left: f64,
+    /// Its condition has held, and this is the time until something follows from that.
+    pub follows: Option<f64>,
+}
+
+/// Something that has happened, with everything that a trigger can ask about it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Happened {
+    /// By the numbers of `header_triggers.py`.
+    pub kind: i64,
+    pub values: Vec<i64>,
+    /// What stands in registers when its triggers run, by their numbers.
+    pub registers: Vec<(usize, i64)>,
+    pub positions: Vec<(usize, Position)>,
 }
 
 /// What has happened, for the operations that ask.
@@ -111,23 +136,30 @@ impl Triggers {
             // Some tables have only one time.
             let time = |field: &str| row.real(field);
             let check = time("check").or(time("interval")).unwrap_or(0.0);
-            let rearm = time("rearm").unwrap_or(0.0);
+            let (delay, rearm) = (time("delay").unwrap_or(0.0), time("rearm").unwrap_or(0.0));
             let id = triggers.len() as u32;
-            triggers.push(Trigger { id, spent: false, check, rearm, condition, consequence });
+            triggers.push(Trigger {
+                id,
+                spent: false,
+                check,
+                delay,
+                rearm,
+                condition,
+                consequence,
+            });
         }
     }
 
     pub(crate) fn add(
         &mut self,
         place: Place,
-        check: f64,
-        rearm: f64,
+        [check, delay, rearm]: [f64; 3],
         condition: Body,
         consequence: Body,
     ) -> u32 {
         let id = self.next;
         self.next += 1;
-        let trigger = Trigger { id, spent: false, check, rearm, condition, consequence };
+        let trigger = Trigger { id, spent: false, check, delay, rearm, condition, consequence };
         self.places.entry(place).or_default().push(trigger);
         id
     }
@@ -147,30 +179,118 @@ impl Machine {
         triggers.is_some_and(|triggers| triggers.iter().any(|t| t.check == kind as f64))
     }
 
+    /// Says that something has happened, with everything that belongs to it.
+    pub fn happen(&mut self, place: Place, happened: &Happened) -> Option<i64> {
+        for (register, value) in &happened.registers {
+            if let Some(place) = self.state.registers.get_mut(*register) {
+                *place = *value;
+            }
+        }
+        for (register, position) in &happened.positions {
+            if let Some(place) = self.state.positions.get_mut(*register) {
+                *place = *position;
+            }
+        }
+        self.event(place, happened.kind, &happened.values)
+    }
+
     /// Says that something has happened. Gives what a trigger has set as the result, such as another damage.
     pub fn event(&mut self, place: Place, kind: i64, values: &[i64]) -> Option<i64> {
         let triggers = self.triggers.places.get(&place)?;
         // One of them may add or take away others.
         let found: Vec<_> = (triggers.iter())
-            .filter(|t| t.check == kind as f64 && !t.spent)
-            .filter(|t| !self.state.spent.contains(&(place, t.id)))
+            .filter(|t| t.check == kind as f64 && self.is_ready(place, t))
             .cloned()
             .collect();
         if found.is_empty() {
             return None;
         }
-        // Something may happen while another trigger runs.
-        let happening = Happening { kind, values: values.to_vec() };
+        self.during(Happening { kind, values: values.to_vec() }, |machine| {
+            for trigger in found {
+                machine.pull(place, &trigger);
+            }
+        })
+    }
+
+    /// Lets time pass for the triggers of a place: hours on the map, and seconds elsewhere. Those that are due
+    /// run in the order of their table, each of them once at most.
+    pub fn pass(&mut self, place: Place, time: f64) {
+        let Some(triggers) = self.triggers.places.get(&place) else { return };
+        // Events have nothing to do with time, unless one of them is still to have its consequence.
+        let timed =
+            |t: &&Trigger| t.check >= 0.0 || self.state.watches.contains_key(&(place, t.id));
+        let found: Vec<_> = triggers.iter().filter(timed).cloned().collect();
+        self.during(Happening::default(), |machine| {
+            for trigger in found {
+                machine.pass_for(place, &trigger, time);
+            }
+        });
+    }
+
+    fn pass_for(&mut self, place: Place, trigger: &Trigger, time: f64) {
+        let key = (place, trigger.id);
+        if trigger.spent || self.state.spent.contains(&key) {
+            return;
+        }
+        let mut watch = self.state.watches.get(&key).copied();
+        let watch = watch.get_or_insert(Watch { left: trigger.check, follows: None });
+        if let Some(left) = &mut watch.follows {
+            *left -= time;
+            if *left > 0.0 {
+                self.state.watches.insert(key, *watch);
+            } else {
+                self.follow(place, trigger);
+            }
+            return;
+        }
+        watch.left -= time;
+        if watch.left > 0.0 {
+            self.state.watches.insert(key, *watch);
+        } else if trigger.check < 0.0 {
+            // An event that is ready again.
+            self.state.watches.remove(&key);
+        } else {
+            self.state.watches.insert(key, Watch { left: trigger.check, follows: None });
+            self.pull(place, trigger);
+        }
+    }
+
+    fn is_ready(&self, place: Place, trigger: &Trigger) -> bool {
+        let key = (place, trigger.id);
+        !(trigger.spent || self.state.spent.contains(&key) || self.state.watches.contains_key(&key))
+    }
+
+    /// Looks at the condition of a trigger, and does what follows from it now or later.
+    fn pull(&mut self, place: Place, trigger: &Trigger) {
+        if !self.act(&trigger.condition) {
+            return;
+        }
+        if trigger.delay > 0.0 {
+            let watch = Watch { left: 0.0, follows: Some(trigger.delay) };
+            self.state.watches.insert((place, trigger.id), watch);
+        } else {
+            self.follow(place, trigger);
+        }
+    }
+
+    fn follow(&mut self, place: Place, trigger: &Trigger) {
+        let key = (place, trigger.id);
+        self.state.watches.remove(&key);
+        // It is spent before it runs, since it may be asked for again meanwhile.
+        if trigger.rearm >= ONCE {
+            self.spend_trigger(place, trigger.id);
+        } else if trigger.rearm > 0.0 || trigger.check >= 0.0 {
+            let left = trigger.rearm.max(0.0) + trigger.check.max(0.0);
+            self.state.watches.insert(key, Watch { left, follows: None });
+        }
+        self.act(&trigger.consequence);
+    }
+
+    /// Does something while this is what has happened. Something may happen while another trigger runs.
+    fn during(&mut self, happening: Happening, what: impl FnOnce(&mut Self)) -> Option<i64> {
         let outside = std::mem::replace(&mut self.happening, happening);
         let result = self.result.take();
-        for trigger in found {
-            if self.act(&trigger.condition) {
-                self.act(&trigger.consequence);
-                if trigger.rearm >= ONCE {
-                    self.spend_trigger(place, trigger.id);
-                }
-            }
-        }
+        what(self);
         self.happening = outside;
         std::mem::replace(&mut self.result, result)
     }
@@ -189,6 +309,7 @@ impl Machine {
     /// A battle or a presentation begins anew, so triggers that run only once can do so again.
     pub fn rearm(&mut self, place: Place) {
         self.state.spent.retain(|(of, _)| *of != place);
+        self.state.watches.retain(|(of, _), _| *of != place);
         let triggers = self.triggers.places.get_mut(&place).into_iter().flatten();
         triggers.for_each(|trigger| trigger.spent = false);
     }

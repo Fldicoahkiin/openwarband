@@ -6,7 +6,7 @@
 
 use crate::operation::{self, code};
 use openwarband_module::{Block, Table};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::LazyLock};
 
 pub(crate) const NOT: u32 = 0x8000_0000;
 pub(crate) const OR: u32 = 0x4000_0000;
@@ -22,7 +22,8 @@ pub(crate) const GIVE_UP: u32 = u32::MAX;
 /// Whether an operation has only to do with the order in which others run, and is carried out as such.
 pub(crate) fn is_order(code: u32) -> bool {
     use code::*;
-    [CALL, END, TRY, ELSE, FOR_RANGE, FOR_RANGE_BACK, FOR_PARTIES].contains(&code)
+    [CALL, END, TRY, ELSE, FOR_RANGE, FOR_RANGE_BACK, BREAK, CONTINUE].contains(&code)
+        || LOOPS.contains_key(&code)
 }
 
 /// What an instruction does.
@@ -39,8 +40,11 @@ pub(crate) enum Act {
     RangeNext,
     RangeBack,
     RangeBackNext,
-    Parties,
-    PartiesNext,
+    /// A loop over things, by its place in [`crate::LOOPS`].
+    Each(u8),
+    EachNext(u8),
+    /// Leaves the innermost loop.
+    Break,
     /// A loop over something that is not there. It runs no round.
     NoRound,
     Return,
@@ -94,10 +98,17 @@ pub(crate) const GLOBAL: u8 = 2;
 pub(crate) const STRING: u8 = 3;
 pub(crate) const LOCAL: u8 = 17;
 pub(crate) const QUICK_STRING: u8 = 22;
+/// A text that somebody outside has given. No file has these.
+pub(crate) const GIVEN_TEXT: u8 = 100;
 
 /// The lower seven bytes.
 pub(crate) const fn number(value: i64) -> i64 {
     value & 0x00ff_ffff_ffff_ffff
+}
+
+/// The value that stands for the thing with this number of a kind.
+pub(crate) const fn tagged(kind: u8, number: usize) -> i64 {
+    ((kind as i64) << 56) | number as i64
 }
 
 /// Something that has begun and not ended yet.
@@ -107,9 +118,17 @@ struct Open {
     start: usize,
     /// Instructions that go on behind the present branch if they fail.
     failing: Vec<usize>,
-    /// Jumps from the end of a branch to the end of all.
+    /// Jumps from the end of a branch, or out of a loop, to the end of all.
     leaving: Vec<usize>,
+    /// Jumps to the next round of a loop.
+    skipping: Vec<usize>,
 }
+
+/// Loops that the engine has, by the numbers of their operations.
+static LOOPS: LazyLock<HashMap<u32, u8>> = LazyLock::new(|| {
+    let code = |name| operation::named(name).expect("every loop is in the list").code;
+    crate::LOOPS.iter().enumerate().map(|(at, (name, _))| (code(name), at as u8)).collect()
+});
 
 impl Program {
     /// All scripts of a module, in the order of its table.
@@ -164,7 +183,10 @@ impl Program {
     fn push(&mut self, place: u32, word: u32, values: &[i64], open: &mut Vec<Open>) {
         let flag = |bit, flag| if word & bit == 0 { 0 } else { flag };
         let flags = flag(NOT, NEGATED) | flag(OR, EITHER);
-        let begin = |is_loop, start| Open { is_loop, start, failing: vec![], leaving: vec![] };
+        let begin = |is_loop, start| {
+            let (failing, leaving, skipping) = (vec![], vec![], vec![]);
+            Open { is_loop, start, failing, leaving, skipping }
+        };
         let code = word & !(NOT | OR);
         let act = match code {
             code::TRY => return open.push(begin(false, 0)),
@@ -178,7 +200,17 @@ impl Program {
             code::END => return open.pop().map_or((), |last| self.close(last)),
             code::FOR_RANGE if values.len() >= 3 => Act::Range,
             code::FOR_RANGE_BACK if values.len() >= 3 => Act::RangeBack,
-            code::FOR_PARTIES if !values.is_empty() => Act::Parties,
+            code::BREAK | code::CONTINUE => {
+                // Outside of loops there is nothing to leave.
+                let Some(around) = open.iter().rposition(|open| open.is_loop) else { return };
+                let act = if code == code::BREAK { Act::Break } else { Act::Jump };
+                let at = self.emit(act, flags, &[], place);
+                let around = &mut open[around];
+                let list =
+                    if code == code::BREAK { &mut around.leaving } else { &mut around.skipping };
+                return list.push(at);
+            }
+            _ if !values.is_empty() && LOOPS.contains_key(&code) => Act::Each(LOOPS[&code]),
             code::FOR_RANGE
             | code::FOR_RANGE_BACK
             | code::FOR_PARTIES
@@ -196,7 +228,7 @@ impl Program {
         if let Some(last) = open.last_mut() {
             last.failing.push(at);
         }
-        if matches!(act, Act::Range | Act::RangeBack | Act::Parties | Act::NoRound) {
+        if matches!(act, Act::Range | Act::RangeBack | Act::Each(_) | Act::NoRound) {
             open.push(begin(true, at));
         }
     }
@@ -210,12 +242,14 @@ impl Program {
     fn close(&mut self, last: Open) {
         // Whatever fails within a loop ends only the round, so it goes on with the next one.
         self.lead(last.failing);
+        let round = self.code.len() as u32;
+        last.skipping.into_iter().for_each(|at| self.code[at].to = round);
         if last.is_loop {
             let Instruction { act, first, count, .. } = self.code[last.start];
             let next = match act {
                 Act::Range => Act::RangeNext,
                 Act::RangeBack => Act::RangeBackNext,
-                Act::Parties => Act::PartiesNext,
+                Act::Each(which) => Act::EachNext(which),
                 _ => Act::Jump,
             };
             let at = self.emit(next, 0, &[], self.places[last.start]);

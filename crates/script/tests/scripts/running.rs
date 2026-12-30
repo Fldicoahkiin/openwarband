@@ -218,7 +218,7 @@ fn long_messages_are_stopped_earlier() {
     // What was thrown away with a script that was stopped takes no room later.
     for _ in 0..3 {
         assert!(!ready.run("keeps"));
-        assert!(stopped(&ready).2.starts_with("1024 values"));
+        assert!(stopped(&ready).2.starts_with("1023 values"));
     }
     assert!(ready.machine.take_events().is_empty());
 }
@@ -290,4 +290,158 @@ fn options_and_keys_belong_to_the_player() {
     ready.machine.keys.down.insert(17);
     assert!(ready.run("test"));
     assert_eq!(["$a", "$b", "$c"].map(|name| ready.global(name)), [2, 350, 1]);
+}
+
+fn numbers(values: &[i64]) -> Vec<Handed> {
+    values.iter().map(|value| Handed::Number(*value)).collect()
+}
+
+#[test]
+fn somebody_outside_can_carry_out_an_operation() {
+    let mut machine = Module::default()
+        .script("adds", "store_script_param :x 1\nval_add reg0 :x\ngt reg0 5")
+        .machine()
+        .machine;
+    let sum = machine.call("store_add", &numbers(&[0, 2, 3])).unwrap();
+    assert_eq!((sum.holds, sum.values), (true, vec![5]));
+    // Those that change a value begin with it, also with a large one.
+    let large = i64::MAX - 5;
+    assert_eq!(machine.call("val_add", &numbers(&[large, 1])).unwrap().values, [large + 1]);
+    assert!(!machine.call("eq", &numbers(&[1, 0])).unwrap().holds);
+    machine.state.registers[3] = 7;
+    let text = [Handed::Number(4), Handed::Text("{reg3} men".into())];
+    machine.call("str_store_string", &text).unwrap();
+    assert_eq!(machine.state.strings[4], "7 men");
+    machine.call("str_store_string", &numbers(&[5, 4])).unwrap();
+    assert_eq!(machine.state.strings[5], "7 men");
+    // Scripts by number and by name.
+    let script = |machine: &mut openwarband_script::Machine, which: Handed| {
+        machine.call("call_script", &[which, Handed::Number(4)]).unwrap().holds
+    };
+    assert!(!script(&mut machine, Handed::Number(0)));
+    assert!(script(&mut machine, Handed::Text("script_adds".into())));
+    assert_eq!(machine.state.registers[0], 8);
+}
+
+#[test]
+fn a_call_from_outside_that_makes_no_sense_says_why() {
+    let mut machine = Module::default().script("adds", "").machine().machine;
+    let mut why = |name: &str, values: &[Handed]| machine.call(name, values).unwrap_err().en;
+    assert!(why("store_ad", &[]).ends_with("Did you mean `store_add`?"));
+    assert_eq!(
+        why("store_add", &numbers(&[1])),
+        "`store_add` takes 3 values and has got 1: destination, value, value"
+    );
+    assert_eq!(why("try_begin", &[]), "`try_begin` only makes sense between others");
+    assert_eq!(
+        why("player_is_admin", &numbers(&[1])),
+        "the engine does not have `player_is_admin` yet"
+    );
+    assert_eq!(why("call_script", &numbers(&[9])), "there is no script 9");
+    assert!(why("call_script", &[Handed::Text("add".into())]).ends_with("Did you mean `adds`?"));
+    let register = [Handed::Number(500), Handed::Text("lost".into())];
+    assert_eq!(why("str_store_string", &register), "there is no register s500 for texts");
+}
+
+#[test]
+fn mistakes_in_scripts_are_kept_with_their_place_and_the_script_goes_on() {
+    let mut ready = Module::default()
+        .script("test", "assign $a 1\ntry_for_range :i 0 3\nstr_store_string 200 \"lost\"\nval_add $a 1\ntry_end\ninit_position 999")
+        .machine();
+    assert!(ready.run("test"));
+    assert_eq!(ready.global("$a"), 4);
+    let mistakes: Vec<_> = (ready.machine.mistakes())
+        .map(|m| (m.script.as_str(), m.place, m.operation, m.why.en.as_str(), m.times))
+        .collect();
+    let wanted = [
+        ("test", 2, "str_store_string", "there is no register s200 for texts", 3),
+        ("test", 5, "init_position", "there is no register pos999", 1),
+    ];
+    assert_eq!(mistakes, wanted);
+}
+
+#[test]
+fn copying_the_first_register_into_messages_takes_time_as_well() {
+    let text = "x".repeat(1 << 20);
+    for (name, body) in [
+        ("shown", "display_message"),
+        ("hidden", "set_show_messages 0\ndisplay_message"),
+        ("logged", "set_show_messages 0\ndisplay_log_message"),
+    ] {
+        let script = format!("try_for_range :i 0 100000000\n{body}\ntry_end");
+        let mut ready = Module::default().script("test", &script).machine();
+        ready.machine.most = 1_000_000;
+        (ready.machine.most_events, ready.machine.most_waiting) = (usize::MAX, usize::MAX);
+        ready.machine.state.strings[0].clone_from(&text);
+        assert!(!ready.run("test"), "{name}");
+        // Each copy takes as long as 16,384 operations.
+        let copies = ready.machine.take_events().len();
+        assert!(copies <= 100, "{name}: {copies} messages");
+        assert!(ready.machine.count() < 1_100_000, "{name}: {}", ready.machine.count());
+    }
+}
+
+#[test]
+fn scripts_within_scripts_share_the_room_for_local_variables() {
+    let many = 17i64 << 56 | 65_000;
+    let mut block = openwarband_module::Block::default();
+    block.push(2133, [many, 1]);
+    block.push(1, [13 << 56]);
+    let mut program = openwarband_script::Program::default();
+    let script = program.add_script("deep", &block);
+    let (texts, state) = Default::default();
+    let mut machine = openwarband_script::Machine::new(program, texts, state);
+    assert!(!machine.run(script, &[]));
+    let stopped = machine.stopped().unwrap();
+    assert_eq!((&*stopped.script, stopped.place), ("deep", 1));
+    assert!(stopped.why.en.contains("local variables"), "{}", stopped.why.en);
+}
+
+#[test]
+fn a_plugin_that_calls_what_it_has_hooked_comes_to_an_end() {
+    let mut machine = Module::default().machine().machine;
+    let code = openwarband_script::named("val_add").unwrap().code;
+    let hook = |machine: &mut openwarband_script::Machine, _: &[i64]| {
+        // The innermost one is refused.
+        _ = machine.call("val_add", &numbers(&[0, 1]));
+        machine.state.registers[0] += 1;
+        openwarband_script::Operate::RUN
+    };
+    machine.hook_operation("again", code, std::rc::Rc::new(hook));
+    machine.call("val_add", &numbers(&[0, 1])).unwrap();
+    assert_eq!(machine.state.registers[0], 16);
+}
+
+#[test]
+fn values_nobody_asked_for_are_not_kept_and_the_others_take_room() {
+    let many = " 7".repeat(200);
+    let mut ready = Module::default()
+        .script("test", &format!("play_sound{many}"))
+        .script("asks", "try_for_range :i 0 100000000\nplay_sound 1 2\ntry_end")
+        .script(
+            "hands",
+            &format!(
+                "try_for_range :i 0 100000000\n{}lua_call \"f\" 50\ntry_end",
+                "lua_push_int 1\n".repeat(50)
+            ),
+        )
+        .machine();
+    assert!(ready.run("test"));
+    let values = vec![Handed::Number(7); 2];
+    assert_eq!(ready.machine.take_events(), [Event::Asked { operation: "play_sound", values }]);
+    ready.machine.most_events = usize::MAX;
+    for script in ["asks", "hands"] {
+        // What was taken makes room again.
+        for _ in 0..2 {
+            assert!(!ready.run(script), "{script}");
+            let held: usize = (ready.machine.take_events().iter())
+                .map(|event| match event {
+                    Event::Asked { values, .. } | Event::Lua { values, .. } => values.len(),
+                    _ => 0,
+                })
+                .sum();
+            let bytes = held * size_of::<Handed>();
+            assert!((60 << 20..=64 << 20).contains(&bytes), "{script}: {bytes} bytes");
+        }
+    }
 }

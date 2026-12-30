@@ -34,7 +34,7 @@ fn goes_on(machine: &mut Machine, folder: &Path) {
     println!("saved {} bytes in {written:.1?}, read them in {read:.1?}", file.len());
     assert!(other.state == machine.state, "the state is another one");
     for machine in [&mut *machine, &mut other] {
-        machine.most_events = usize::MAX;
+        (machine.most_events, machine.most_waiting) = (usize::MAX, usize::MAX);
         for script in ["update_trade_good_prices", "spawn_bandits", "cf_random_political_event"] {
             // The last one may fail. What counts is that both do the same.
             _ = machine.run(machine.program().named(script).unwrap(), &[]);

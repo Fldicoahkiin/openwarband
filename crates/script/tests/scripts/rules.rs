@@ -467,3 +467,21 @@ fn colours_are_numbers_below_nothing() {
         [("$a", -1), ("$b", -7_387_855), ("$c", 4_278_190_079), ("$d", 4_278_190_080)],
     );
 }
+
+/// By the description of WSE 1: they leave the loop, or its round, however many `try_begin` there are.
+#[test]
+fn loops_can_be_left_and_rounds_skipped() {
+    let body = |what: &str| {
+        format!(
+            "assign $a 0\nassign $b 0\ntry_for_range :i 0 5\nval_add $a 1\ntry_begin\ntry_begin\neq :i 2\n{what}\ntry_end\ntry_end\nval_add $b 1\ntry_end\nassign $c :i\ntry_for_range_backwards :j 0 3\nval_add $a 100\ntry_end"
+        )
+    };
+    gives(none(), &body("break_loop"), [("$a", 303), ("$b", 2), ("$c", 2)]);
+    gives(none(), &body("continue_loop"), [("$a", 305), ("$b", 4), ("$c", 4)]);
+    // Only the innermost loop is meant, and outside of loops nothing.
+    gives(
+        none(),
+        "assign $a 0\nbreak_loop\ncontinue_loop\ntry_for_range :i 0 3\ntry_for_range :j 0 10\nval_add $a 1\neq :j 1\nbreak_loop\ntry_end\ntry_end",
+        [("$a", 6)],
+    );
+}

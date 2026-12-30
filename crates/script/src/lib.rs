@@ -45,14 +45,14 @@ pub use campaign::{
     Troop,
 };
 pub use hooks::{Enter, HookId, Operate, OperationHook, ScriptHook, TriggerHook};
-pub use machine::{Event, Handed, Machine, Missing, Stopped, Texts};
+pub use machine::{Called, Event, Handed, Machine, Missing, Mistake, Stopped, Texts};
 pub use map::{Ground, Map};
 pub use operation::{Operation, Parameter, named, operation, operations};
 pub use outside::{Keys, Options};
 pub use parameters::{PARAMETERS, Rules};
 pub use program::{Part, Program};
 pub use state::{Kind, Position, Slots, State};
-pub use triggers::Place;
+pub use triggers::{Happened, Place};
 
 /// What the engine can do.
 const OPERATIONS: [&[(&str, machine::Does)]; 10] = [
@@ -67,3 +67,8 @@ const OPERATIONS: [&[(&str, machine::Does)]; 10] = [
     troops::OPERATIONS,
     words::OPERATIONS,
 ];
+
+/// Loops over things that the engine has. The functions give the thing behind the last one, or the first one.
+/// Whatever they pick from, such as people near a place, they read from the values of the loop.
+const LOOPS: &[(&str, machine::Next)] =
+    &[("try_for_parties", |m, _, last| m.state.campaign.party_after(last))];

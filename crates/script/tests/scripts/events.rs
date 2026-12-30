@@ -1,7 +1,7 @@
 //! Triggers, and plugins that take part in what a module does.
 
 use crate::{campaign::open, support::Module};
-use openwarband_script::{Enter, Machine, Operate, Place, named};
+use openwarband_script::{Enter, Happened, Machine, Operate, Place, Position, named};
 use std::{cell::RefCell, rc::Rc};
 
 /// A module with these scripts as triggers of its only presentation, each with its kind of event.
@@ -219,8 +219,7 @@ fn a_plugin_adds_triggers_and_takes_them_away() {
     let (one, two) = (seen.clone(), seen.clone());
     let id = machine.add_trigger(
         FIRST,
-        -62.0,
-        100_000_000.0,
+        [-62.0, 0.0, 100_000_000.0],
         Rc::new(move |_, values| {
             one.borrow_mut().push(format!("asked {values:?}"));
             values[0] > 5
@@ -236,4 +235,90 @@ fn a_plugin_adds_triggers_and_takes_them_away() {
     assert_eq!(**seen.borrow(), ["asked [1]", "asked [6]", "own ran 2 times"]);
     assert_eq!(global(&machine, "$own"), 3);
     assert!(machine.remove_trigger(id) && !machine.remove_trigger(id));
+}
+
+/// A module whose map has these triggers: check, delay, rearm, condition and what follows.
+fn timed(module: Module, triggers: &[([f64; 3], &str, &str)]) -> Module {
+    module.file("triggers.txt", |module| {
+        let lines = triggers.iter().map(|([check, delay, rearm], condition, follows)| {
+            let (condition, follows) = (module.operations(condition), module.operations(follows));
+            format!("{check:.6} {delay:.6} {rearm:.6}  {condition} {follows} \n")
+        });
+        let count = triggers.len();
+        format!("triggersfile version 1\n{count}\n{}", lines.collect::<String>())
+    })
+}
+
+#[test]
+fn time_passes_for_triggers_and_they_wait_as_their_table_says() {
+    let module = Module::default()
+        .script("a", "val_add $a 1")
+        .script("b", "val_add $b 1")
+        .script("c", "val_add $c 1")
+        .script("d", "val_add $d 1")
+        .script("e", "val_add $e 1")
+        .script("ready", "eq $ready 1");
+    let once = 100_000_000.0;
+    let module = timed(
+        module,
+        &[
+            // Every hour, and at each look.
+            ([1.0, 0.0, 0.0], "", "a"),
+            ([0.0, 0.0, 0.0], "", "b"),
+            // Two hours after its condition holds, and then three hours of rest.
+            ([1.0, 2.0, 3.0], "ready", "c"),
+            ([0.0, 0.0, once], "", "d"),
+            ([0.0, 1.5, once], "", "e"),
+        ],
+    );
+    let (mut machine, global) = open("timed", module);
+    let ready = machine.data().names.globals.iter().position(|name| name == "ready").unwrap();
+    let after = |machine: &mut Machine, steps: usize| {
+        (0..steps).for_each(|_| machine.pass(Place::Map, 0.5));
+        ["$a", "$b", "$c", "$d", "$e"].map(|name| global(machine, name))
+    };
+    assert_eq!(after(&mut machine, 1), [0, 1, 0, 1, 0]);
+    assert_eq!(after(&mut machine, 3), [2, 4, 0, 1, 1]);
+    machine.state.globals[ready] = 1;
+    // The condition holds at hour 3, and something follows at hour 5.
+    assert_eq!(after(&mut machine, 5), [4, 9, 0, 1, 1]);
+    assert_eq!(after(&mut machine, 1), [5, 10, 1, 1, 1]);
+    // Where they have got to is part of a saved game.
+    let file = machine.save();
+    machine.pass(Place::Map, 100.0);
+    machine.load(&file).unwrap();
+    // It is looked at again at hour 9, and follows at hour 11.
+    assert_eq!(after(&mut machine, 11), [10, 21, 1, 1, 1]);
+    assert_eq!(after(&mut machine, 1), [11, 22, 2, 1, 1]);
+}
+
+#[test]
+fn an_event_can_have_its_consequence_later_and_brings_its_registers() {
+    let module = Module::default()
+        .script("sees", "position_get_x $x pos1\nassign $weapon reg0")
+        .script("later", "val_add $later 1");
+    let module =
+        timed(module, &[([-28.0, 0.0, 0.0], "", "sees"), ([-28.0, 1.0, 5.0], "", "later")]);
+    let (mut machine, global) = open("later", module);
+    let place = Position { place: [2.5, 0.0, 0.0], ..Position::default() };
+    let hit = Happened {
+        kind: -28,
+        values: vec![1, 2, 30],
+        registers: vec![(0, 77)],
+        positions: vec![(1, place)],
+    };
+    machine.happen(Place::Map, &hit);
+    let seen = |machine: &Machine| ["$x", "$weapon", "$later"].map(|name| global(machine, name));
+    assert_eq!(seen(&machine), [250, 77, 0]);
+    // It does not begin anew while it waits, nor in the five seconds behind that.
+    machine.happen(Place::Map, &hit);
+    machine.pass(Place::Map, 1.0);
+    assert_eq!(seen(&machine), [250, 77, 1]);
+    machine.happen(Place::Map, &hit);
+    machine.pass(Place::Map, 1.0);
+    assert_eq!(seen(&machine)[2], 1);
+    machine.pass(Place::Map, 4.0);
+    machine.happen(Place::Map, &hit);
+    machine.pass(Place::Map, 1.0);
+    assert_eq!(seen(&machine)[2], 2);
 }

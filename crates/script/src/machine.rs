@@ -18,8 +18,8 @@ use crate::{
     outside::{ASKED, Keys, Options},
     parameters::Rules,
     program::{
-        Act, EITHER, GIVE_UP, GLOBAL, Instruction, LOCAL, NEGATED, Part, Program, QUICK_STRING,
-        REGISTER, STRING, kind, number,
+        Act, EITHER, GIVE_UP, GIVEN_TEXT, GLOBAL, Instruction, LOCAL, NEGATED, Part, Program,
+        QUICK_STRING, REGISTER, STRING, kind, number, tagged,
     },
     state::{Kind, State},
     text::{MOST_TEXT, fill, within},
@@ -27,6 +27,7 @@ use crate::{
 };
 use openwarband_module::{Problem, Row};
 use openwarband_screens::Screens;
+use openwarband_table::meant;
 use openwarband_words::{Words, say};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -43,6 +44,9 @@ pub(crate) struct Given {
     first: u32,
     pub count: usize,
 }
+
+/// Gives the thing behind the last one in a loop, or the first one.
+pub(crate) type Next = fn(&mut Machine, Given, Option<i64>) -> Option<i64>;
 
 /// How an operation is carried out.
 #[derive(Clone, Copy)]
@@ -65,6 +69,9 @@ const MOST_PAGE: usize = 1 << 14;
 
 /// Bytes of text that may wait in events and values together.
 const MOST_WAITING: usize = 1 << 26;
+
+/// Local variables of all scripts that run within each other. Those of large modules have some hundred each.
+const MOST_LOCALS: usize = 1 << 20;
 
 /// Runs within runs: a script that an operation or a plugin has run may contain the same operation. The next
 /// one fails.
@@ -105,6 +112,29 @@ pub struct Stopped {
     pub why: Words,
 }
 
+/// Something in a script that cannot be right, such as a register that is not there. The script goes on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mistake {
+    /// The script, and the operation in it, counted from 0.
+    pub script: String,
+    pub place: u32,
+    pub operation: &'static str,
+    pub why: Words,
+    pub times: u64,
+}
+
+/// Mistakes that are kept, each with its place.
+const MOST_MISTAKES: usize = 1000;
+
+/// What has come of a call from outside.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Called {
+    /// Whether a condition holds, or a script has not failed.
+    pub holds: bool,
+    /// What the operation has stored in the values that it writes, in their order.
+    pub values: Vec<i64>,
+}
+
 /// Something for whoever looks at the game.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -125,11 +155,13 @@ pub enum Handed {
 }
 
 impl Handed {
+    /// What it takes of the memory.
     fn bytes(&self) -> usize {
-        match self {
+        let text = match self {
             Self::Number(_) => 0,
             Self::Text(text) => text.len(),
-        }
+        };
+        size_of::<Self>() + text
     }
 }
 
@@ -146,6 +178,10 @@ struct Frame {
 
 pub struct Machine {
     program: Arc<Program>,
+    /// The values of all instructions, and behind them those of calls from outside.
+    values: Vec<i64>,
+    /// Texts of calls from outside.
+    given_texts: Vec<String>,
     texts: Arc<Texts>,
     pub(crate) data: Arc<Data>,
     pub state: State,
@@ -164,14 +200,19 @@ pub struct Machine {
     pub(crate) triggers: Triggers,
     pub(crate) happening: Happening,
     missing: BTreeMap<u32, Missing>,
+    mistakes: BTreeMap<(u32, u32), Mistake>,
+    /// The instruction that runs, for whoever wants to say where something is wrong.
+    here: u32,
     events: Vec<Event>,
     handed: Vec<Handed>,
     /// Bytes of text in the two.
     waiting: usize,
     /// Operations that one run may take. A script that never ends is stopped.
     pub most: u64,
-    /// Events that may wait until somebody takes them. A script that makes more is stopped.
+    /// Events that may wait until somebody takes them, and the bytes that they and values for Lua may take. A
+    /// script that makes more is stopped.
     pub most_events: usize,
+    pub most_waiting: usize,
     // What a run needs.
     frames: Vec<Frame>,
     locals: Vec<i64>,
@@ -190,6 +231,8 @@ pub struct Machine {
     runs: usize,
     /// An operation has asked for more than there may be.
     too_much: Option<Words>,
+    /// What was wrong with a call from outside.
+    complaint: Option<Words>,
     stopped: Option<Stopped>,
 }
 
@@ -205,7 +248,10 @@ impl Machine {
         for name in ASKED {
             does[places[name]].0 = Some(How::Ask);
         }
+        let mut program = program;
         Self {
+            values: std::mem::take(&mut program.values),
+            given_texts: vec![],
             program: Arc::new(program),
             texts: Arc::new(texts),
             data: Arc::default(),
@@ -221,11 +267,14 @@ impl Machine {
             happening: Happening::default(),
             does,
             missing: BTreeMap::new(),
+            mistakes: BTreeMap::new(),
+            here: 0,
             events: vec![],
             handed: vec![],
             waiting: 0,
             most: 2_000_000_000,
             most_events: 100_000,
+            most_waiting: MOST_WAITING,
             frames: vec![],
             locals: vec![],
             given: vec![],
@@ -238,6 +287,7 @@ impl Machine {
             result_text: None,
             runs: 0,
             too_much: None,
+            complaint: None,
             stopped: None,
         }
     }
@@ -291,9 +341,162 @@ impl Machine {
         crate::program::is_order(code) || place.is_some_and(|place| self.does[place].0.is_some())
     }
 
+    /// Whether an operation is only told to whoever shows the game, see [`Event::Asked`].
+    pub fn tells(&self, code: u32) -> bool {
+        let place = crate::operation::place(code);
+        place.is_some_and(|place| matches!(self.does[place].0, Some(How::Ask)))
+    }
+
     /// What was passed over so far.
     pub fn missing(&self) -> impl Iterator<Item = &Missing> {
         self.missing.values()
+    }
+
+    /// What scripts have done that cannot be right.
+    pub fn mistakes(&self) -> impl Iterator<Item = &Mistake> {
+        self.mistakes.values()
+    }
+
+    /// Says that the present operation has been asked for something that cannot be right.
+    pub(crate) fn wrong(&mut self, why: Words) {
+        // One that was called from outside is told to whoever has called it.
+        let Some(frame) = self.frames.last() else {
+            self.complaint = Some(why);
+            return;
+        };
+        let at = self.here as usize;
+        let (part, place) = (frame.part, self.program.places[at]);
+        let key = (part.0, place);
+        if self.mistakes.len() < MOST_MISTAKES || self.mistakes.contains_key(&key) {
+            let operation = match self.program.code[at].act {
+                Act::Do(which) => operations()[usize::from(which)].name,
+                _ => "",
+            };
+            let script = self.program.name(part).to_owned();
+            let new = || Mistake { script, place, operation, why, times: 0 };
+            self.mistakes.entry(key).or_insert_with(new).times += 1;
+        }
+    }
+
+    /// Carries out one operation for somebody outside, such as a plugin. There is a value for each one that
+    /// it takes. Those that it writes begin with what is given.
+    ///
+    /// A number in the place of a text is that of a register.
+    pub fn call(&mut self, name: &str, values: &[Handed]) -> Result<Called, Words> {
+        let Some(place) = operations().iter().position(|operation| operation.name == name) else {
+            let hint = meant(name, operations().iter().map(|operation| operation.name));
+            return Err(say!(
+                "there is no operation `{name}`. {hint}",
+                "没有叫 `{name}` 的操作。{hint}"
+            ));
+        };
+        let operation = &operations()[place];
+        if operation.code == crate::operation::code::CALL {
+            return self.call_script(values);
+        }
+        if crate::program::is_order(operation.code) {
+            return Err(say!(
+                "`{name}` only makes sense between others",
+                "`{name}` 只能和别的操作放在一起用"
+            ));
+        }
+        let (how, watched) = self.does[place];
+        let Some(how) = how.or(watched.then_some(How::Miss)) else {
+            return Err(say!("the engine does not have `{name}` yet", "引擎还没有 `{name}`"));
+        };
+        let needed = operation.takes.iter().filter(|taken| !taken.optional).count();
+        let (given, most) = (values.len(), operation.takes.len().max(needed));
+        if given < needed || given > most.max(16) {
+            let takes: Vec<_> = operation.takes.iter().map(|taken| taken.name).collect();
+            let takes = takes.join(", ");
+            return Err(say!(
+                "`{name}` takes {needed} values and has got {given}: {takes}",
+                "`{name}` 要 {needed} 个值，给了 {given} 个：{takes}"
+            ));
+        }
+        if self.runs >= MOST_RUNS {
+            return Err(say!(
+                "`{name}` was called from within itself {MOST_RUNS} times",
+                "`{name}` 在自己里面又调用自己，已有 {MOST_RUNS} 层"
+            ));
+        }
+        self.runs += 1;
+        let first = self.values.len();
+        let (base, texts) = (self.base, self.given_texts.len());
+        self.base = self.locals.len();
+        for (at, value) in values.iter().enumerate() {
+            let written = operation.takes.get(at).is_some_and(|taken| taken.written);
+            let value = match value {
+                Handed::Text(text) => {
+                    self.given_texts.push(within(text, MOST_TEXT).to_owned());
+                    tagged(GIVEN_TEXT, self.given_texts.len() - 1)
+                }
+                // A large number would be taken for something else.
+                Handed::Number(number) if !written && matches!(kind(*number), 0 | 128..) => *number,
+                Handed::Number(number) => {
+                    self.locals.push(*number);
+                    tagged(LOCAL, self.locals.len() - self.base - 1)
+                }
+            };
+            self.values.push(value);
+        }
+        let given = Given { first: first as u32, count: values.len() };
+        let (pass_over, frames) =
+            (std::mem::take(&mut self.pass_over), std::mem::take(&mut self.frames));
+        self.complaint = None;
+        let holds = if watched {
+            self.operate(place, how, given, 0)
+        } else {
+            self.carry_out(place, how, given, 0)
+        };
+        self.runs -= 1;
+        let written = operation.takes.iter().enumerate().take(values.len());
+        let written = written.filter(|(_, taken)| taken.written).map(|(at, _)| self.get(given, at));
+        let written = written.collect();
+        self.values.truncate(first);
+        self.given_texts.truncate(texts);
+        self.locals.truncate(self.base);
+        (self.base, self.pass_over, self.frames) = (base, pass_over, frames);
+        match self.too_much.take().or(self.complaint.take()) {
+            Some(why) => Err(why),
+            None => Ok(Called { holds, values: written }),
+        }
+    }
+
+    /// The first value says which script, by its number or name, and the others are its parameters.
+    fn call_script(&mut self, values: &[Handed]) -> Result<Called, Words> {
+        let (script, parameters) = values.split_first().ok_or_else(|| {
+            say!("`call_script` has to be told which script", "`call_script` 要写明是哪个脚本")
+        })?;
+        let part = match script {
+            Handed::Number(number) => {
+                usize::try_from(*number).ok().and_then(|at| self.program.script(at))
+            }
+            Handed::Text(name) => self.program.named(name.strip_prefix("script_").unwrap_or(name)),
+        };
+        let part = part.ok_or_else(|| match script {
+            Handed::Number(number) => {
+                say!("there is no script {number}", "没有编号是 {number} 的脚本")
+            }
+            Handed::Text(name) => {
+                let known = self.program.scripts.iter().map(|part| self.program.name(*part));
+                let hint = meant(name, known);
+                say!("there is no script `{name}`. {hint}", "没有叫 `{name}` 的脚本。{hint}")
+            }
+        })?;
+        let numbers = parameters.iter().map(|value| match value {
+            Handed::Number(number) => Ok(*number),
+            Handed::Text(text) => Err(say!(
+                "scripts take numbers and not the text {text:?}; put it into a register",
+                "脚本的参数只能是数，不能是文字 {text:?}；请放进文字寄存器"
+            )),
+        });
+        let numbers: Vec<_> = numbers.collect::<Result<_, _>>()?;
+        let holds = self.run(part, &numbers);
+        match self.stopped() {
+            Some(stopped) => Err(stopped.why.clone()),
+            None => Ok(Called { holds, values: vec![] }),
+        }
     }
 
     /// What has happened since the last time somebody asked.
@@ -321,7 +524,7 @@ impl Machine {
 
     /// Whether so many more bytes of text may wait.
     fn wait_for(&mut self, bytes: usize) -> bool {
-        let fits = self.waiting + bytes <= MOST_WAITING;
+        let fits = self.waiting + bytes <= self.most_waiting;
         self.waiting += if fits { bytes } else { 0 };
         fits
     }
@@ -353,7 +556,9 @@ impl Machine {
                 _ => Handed::Number(self.get(given, at)),
             }
         };
-        let values: Vec<_> = (0..given.count).map(value).collect();
+        // Whatever else stands behind them in a file means nothing.
+        let count = given.count.min(operation.takes.len());
+        let values: Vec<_> = (0..count).map(value).collect();
         let bytes = values.iter().map(Handed::bytes).sum();
         self.tell(Event::Asked { operation: operation.name, values }, bytes)
     }
@@ -404,7 +609,7 @@ impl Machine {
 
     /// A value as it stands in the file.
     pub(crate) fn raw(&self, given: Given, at: usize) -> i64 {
-        self.program.values[given.first as usize + at]
+        self.values[given.first as usize + at]
     }
 
     /// The number that a value stands for. One that was left out is 0.
@@ -443,6 +648,7 @@ impl Machine {
             0 => (&self.state.strings, value),
             QUICK_STRING => (&self.texts.quick, number(value)),
             STRING => (&self.texts.strings, number(value)),
+            GIVEN_TEXT => (&self.given_texts, number(value)),
             _ => (&self.texts.strings, self.number_at(value)),
         };
         usize::try_from(at).ok().and_then(|at| texts.get(at)).map_or("", String::as_str)
@@ -483,9 +689,13 @@ impl Machine {
     }
 
     pub(crate) fn put_text(&mut self, given: Given, at: usize, text: String) {
-        let register = usize::try_from(self.get(given, at)).unwrap_or(usize::MAX);
-        if let Some(place) = self.state.strings.get_mut(register) {
-            *place = text;
+        let register = self.get(given, at);
+        match usize::try_from(register).ok().and_then(|at| self.state.strings.get_mut(at)) {
+            Some(place) => *place = text,
+            None => self.wrong(say!(
+                "there is no register s{register} for texts",
+                "没有 s{register} 这个文字寄存器"
+            )),
         }
     }
 
@@ -513,6 +723,11 @@ impl Machine {
         self.given.extend(parameters);
         let done = match self.may_enter(part, given) {
             Some(failed) => !failed,
+            None if !self.has_room(part) => {
+                let script = self.program.name(part).to_owned();
+                self.stopped = Some(Stopped { script, place: 0, why: crowded() });
+                false
+            }
             None => {
                 self.enter(part, given as u32, GIVE_UP, GIVE_UP);
                 self.go(self.program.parts[part.0 as usize].start)
@@ -546,6 +761,10 @@ impl Machine {
             }
             Enter::Skip { failed } => Some(failed),
         }
+    }
+
+    fn has_room(&self, part: Part) -> bool {
+        self.locals.len() + self.program.parts[part.0 as usize].locals as usize <= MOST_LOCALS
     }
 
     fn enter(&mut self, part: Part, given: u32, back: u32, fail: u32) {
@@ -598,6 +817,7 @@ impl Machine {
                         at += 1;
                         continue;
                     };
+                    self.here = at;
                     let done = if watched {
                         self.operate(usize::from(which), does, given, at)
                     } else {
@@ -643,6 +863,9 @@ impl Machine {
                         self.given.truncate(parameters);
                         at = if failed { fail } else { at + 1 };
                         continue;
+                    }
+                    if !self.has_room(part) {
+                        return self.stop(at, crowded());
                     }
                     self.enter(part, parameters as u32, at + 1, fail);
                     at = program.parts[part.0 as usize].start;
@@ -697,10 +920,13 @@ impl Machine {
                         at + 1
                     };
                 }
-                Act::Parties | Act::PartiesNext => {
-                    let first = act == Act::Parties;
+                Act::Each(which) | Act::EachNext(which) => {
+                    if self.run > self.end {
+                        return self.stop(at, endless());
+                    }
+                    let first = matches!(act, Act::Each(_));
                     let last = if first { None } else { self.loops.pop() };
-                    let next = self.state.campaign.party_after(last);
+                    let next = crate::LOOPS[usize::from(which)].1(self, given, last);
                     at = match next {
                         Some(next) => {
                             self.put(given, 0, next);
@@ -709,6 +935,15 @@ impl Machine {
                         }
                         None if first => to,
                         None => at + 1,
+                    };
+                }
+                Act::Break => {
+                    at = if std::mem::replace(&mut self.pass_over, flags & EITHER != 0) {
+                        at + 1
+                    } else {
+                        self.pass_over = false;
+                        self.loops.pop();
+                        to
                     };
                 }
                 Act::NoRound => {
@@ -782,6 +1017,13 @@ impl Machine {
     pub fn stopped(&self) -> Option<&Stopped> {
         self.stopped.as_ref()
     }
+}
+
+fn crowded() -> Words {
+    say!(
+        "scripts that run within each other have more than {MOST_LOCALS} local variables",
+        "一层层调用的脚本，局部变量加起来超过 {MOST_LOCALS} 个"
+    )
 }
 
 fn endless() -> Words {
