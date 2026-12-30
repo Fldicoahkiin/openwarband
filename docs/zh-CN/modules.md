@@ -23,6 +23,7 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 
 - 文字取自各张表，或者模组 `languages` 里的译文，例如 `languages/cns/troops.csv`，一行一条：`trp_player|…`。没有译文的保留表里的原文。`--texts de` 指定用哪个文件夹；不写时，`--language zh` 用 `cns`，否则用 `en`。字体和引擎自己的词也跟着它。
 - `display_message` 说的话进日志。
+- `display_log_message` 还会把这一行写进战役的消息记录，日期取自 `game_get_date_text`。
 - 脚本里的错误也进日志，写明哪个脚本、第几个操作：`game_start 第 12 个操作（str_store_string）：没有 s300 这个文字寄存器`。
 - [Lua 插件](script.md#module)用 `game.名称(…)` 调用操作和脚本，也能读写寄存器和全局变量。
 - AI 用 [`module`](ai-tools.md#module) 做同样的事，还能让地图上过几个小时，看模组做了什么。
@@ -70,7 +71,7 @@ initiative 大于 0 的队伍每过一刻钟看一次周围：敌人比自己弱
 
 两支敌对的队伍碰上，玩家不在场也会打起来。每过一小时，`game_event_simulate_battle` 收到防守方和进攻方，用 `inflict_casualties_to_party_group` 决定伤亡。脚本返回 1，或者一方没有能打的人了，战斗结束，然后执行 `game_event_battle_end`。
 
-队伍按 `map.txt` 里的地形绕开水和山，船只在水上走。速度取决于地形、人数、马匹、昼夜和向导技能，这些数都是[参数](parameters.md#map)。原版自己的数没有公开，所以同一段路花的时间可能和原版不一样。
+队伍按 `map.txt` 里的地形绕开水和山，船只在水上走。让船去陆地时，它停在岸边，然后执行 `game_on_disembark`。速度取决于地形、人数、马匹、昼夜和向导技能，这些数都是[参数](parameters.md#map)。原版自己的数没有公开，所以同一段路花的时间可能和原版不一样。
 
 - [ ] `party_set_bandit_attraction` 引来强盗，`party_set_ignore_with_player_party` 起作用。现在两者只存下数值。
 
@@ -159,6 +160,9 @@ std::fs::write("game.sav", machine.save())?;
 | `add_trigger` | 加一个触发器 |
 | `take_events` | 给玩家看和听的，例如一行文字、一个声音，带着数值和填好的文字 |
 | `host`、`join`、`drop_player`、`close` | 开一个可以几个人玩的游戏，服务器这边有没有人玩都行；让人进来、离开；结束。关于服务器和玩家的操作都对它起作用。发给别人的消息从 `online.take_mail` 取，别人发来的交给 `online.arrive`，中间的连接由你来做 |
+| `buy`、`sell`、`offers`、`hire`、`promote`、`sell_prisoners` | 像原版的窗口那样交易，价格由模组定：`game_get_item_buy_price_factor`、`game_get_join_cost`、`game_get_upgrade_cost` 等。买卖以后执行 `game_event_buy_item` 和 `game_event_sell_item` |
+| `money_text`、`item_texts`、`note`、`statistics`、`scene_name`、`mission_options` | 窗口里由模组写的文字，来自 `game_get_…` 这些脚本 |
+| `name_player`、`show_cheats`、`command`、`url_response` | 告诉模组：玩家取了名字、要打开作弊菜单、输入了命令，以及服务器回了什么 |
 | `without` | 去掉一个操作，用来试模组在别的引擎里会怎样 |
 | `options`、`keys` | 玩家的设置和按键 |
 | `save`、`load` | 存档，随机数也在里面。模组在后面加了新的兵种、物品等，旧存档照常能读；次序变了就不读，错误里写明第一个对不上的名称 |

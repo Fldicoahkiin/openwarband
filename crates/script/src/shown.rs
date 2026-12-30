@@ -119,6 +119,7 @@ impl Machine {
     /// The player has made a character, so the campaign begins.
     pub fn character_is_made(&mut self) {
         self.state.campaign.shown.making = Making::Done;
+        self.tell_module("game_reset_player_party_name", &[]);
         if self.tables.menus.len() > 1 {
             self.jump(Some(MENU_BEHIND_CHARACTER));
         }

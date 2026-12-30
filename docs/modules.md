@@ -23,6 +23,7 @@ The engine reads the folder in `Modules` and opens the main menu. A new game run
 
 - Texts come from the tables, or from the files in `languages` of the module, such as `languages/cns/troops.csv` with lines of `trp_player|…`. What has no translation stays as it is in the tables. `--texts de` names the folder. Without it, it is `cns` with `--language zh`, and otherwise `en`. The font and the words of the engine follow it.
 - What `display_message` says goes into the log.
+- `display_log_message` also writes the line into the log of the campaign, with the day as `game_get_date_text` gives it.
 - A mistake in a script goes there too, with the script and the number of the operation in it: `game_start, operation 12 (str_store_string): there is no register s300 for texts`.
 - [Plugins in Lua](script.md#module) call operations and scripts with `game.name(…)`, and read and write registers and global variables.
 - An AI does the same with [`module`](ai-tools.md#module). It can also let hours pass on the map and see what the module does.
@@ -70,7 +71,7 @@ A party with an initiative above 0 looks around every quarter of an hour. It goe
 
 Two parties that meet as enemies fight without the player. Each hour, `game_event_simulate_battle` gets the defender and the attacker and decides with `inflict_casualties_to_party_group` who falls. The battle is over when the script returns 1 or a side has nobody left who can fight, and then `game_event_battle_end` runs.
 
-Parties go around water and mountains, by the kinds of ground in `map.txt`, and ships stay on the water. The speed depends on the ground, the number of people, horses, the night and path-finding. All of these numbers are [parameters](parameters.md#map). The original does not say what its own are, so a journey can take longer or shorter than there.
+Parties go around water and mountains, by the kinds of ground in `map.txt`, and ships stay on the water. A ship that is sent on land stops at the shore, and `game_on_disembark` runs. The speed depends on the ground, the number of people, horses, the night and path-finding. All of these numbers are [parameters](parameters.md#map). The original does not say what its own are, so a journey can take longer or shorter than there.
 
 - [ ] `party_set_bandit_attraction` draws bandits, and `party_set_ignore_with_player_party` does something. Both only keep their number.
 
@@ -159,6 +160,9 @@ std::fs::write("game.sav", machine.save())?;
 | `add_trigger` | Adds a trigger |
 | `take_events` | What is meant for the player, such as a line of text or a sound, with its values and finished texts |
 | `host`, `join`, `drop_player`, `close` | Open a game for several people, with or without somebody at the server, let people in and out, and end it. The operations for servers and players work with it. What goes to others comes out of `online.take_mail`, and what they send goes into `online.arrive`: the connection between them is yours |
+| `buy`, `sell`, `offers`, `hire`, `promote`, `sell_prisoners` | Trade as the windows of the original do, at the prices of the module: `game_get_item_buy_price_factor`, `game_get_join_cost`, `game_get_upgrade_cost` and so on. The module hears of it with `game_event_buy_item` and `game_event_sell_item` |
+| `money_text`, `item_texts`, `note`, `statistics`, `scene_name`, `mission_options` | Texts that the module writes for windows, by its scripts `game_get_…` |
+| `name_player`, `show_cheats`, `command`, `url_response` | Tell the module that the player has a name, wants the menu of cheats or has typed a command, and what a server has answered |
 | `without` | Takes an operation away, to try a module as another engine would run it |
 | `options`, `keys` | What the player has chosen and pressed |
 | `save`, `load` | A saved game, with the random numbers. It still loads when the module has got more troops, items and so on behind the others. If their order has changed, it is refused, and the error names the first that differs |

@@ -41,6 +41,9 @@ const BEHIND: f32 = 1.5;
 /// A goal that has moved so far needs another way.
 const MOVED: f32 = 2.0;
 
+/// Units between two looks for the shore.
+const SHORE: f32 = 0.1;
+
 /// Ways that are looked for at once. The other parties wait for the next look.
 const WAYS: usize = 24;
 
@@ -134,15 +137,39 @@ impl Party {
 }
 
 impl Machine {
-    /// Sends the player's party somewhere, or lets it stop. It goes while time passes, see [`Self::travel`].
+    /// Sends the player's party somewhere, or lets it stop. It goes while time passes, see [`Self::travel`]. A
+    /// ship that is to go on land sails to the shore, and then `game_on_disembark` runs.
     pub fn send(&mut self, aim: Option<Aim>) {
+        let ship = self.state.campaign.party(0).filter(|party| party.is_ship());
+        let from = ship.map(|ship| flat(ship.place));
+        let shore = match (aim, from) {
+            (Some(Aim::Place(to)), Some(from)) => self.shore(from, to),
+            _ => None,
+        };
         let campaign = &mut self.state.campaign;
-        campaign.aim = aim;
+        campaign.aim = shore.map(|(water, _)| Aim::Place(water)).or(aim);
+        campaign.landing = shore.map(|(_, land)| land);
         campaign.rest = None;
         if let Some(party) = campaign.party_mut(0) {
             party.route.clear();
             party.inside = None;
         }
+    }
+
+    /// The last water before a place on land, and the first land behind it, on the straight way there. Nothing
+    /// if a ship can go to the place itself.
+    fn shore(&self, from: [f32; 2], to: [f32; 2]) -> Option<([f32; 2], [f32; 2])> {
+        let sails = |place: [f32; 2]| {
+            let ground = self.data().map.ground(place);
+            ground.is_some_and(|ground| self.pace(true, ground.terrain) > 0.0)
+        };
+        if sails(to) {
+            return None;
+        }
+        let looks = (apart(from, to) / SHORE).ceil().clamp(1.0, 1e5);
+        let at = |look: f32| [0, 1].map(|i| to[i] + (from[i] - to[i]) * look / looks);
+        let water = (1..=looks as u32).find(|look| sails(at(*look as f32)))?;
+        Some((at(water as f32), at(water as f32 - 1.0)))
     }
 
     /// Everybody whom the player sees on the map, in the order of their numbers.
@@ -428,6 +455,9 @@ impl Machine {
         }
         if number == 0 {
             self.state.campaign.aim = None;
+            if let Some(land) = self.state.campaign.landing.take() {
+                self.disembark(land);
+            }
             if let Some(party) = with {
                 self.meet(party, false);
             }

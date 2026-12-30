@@ -19,6 +19,7 @@
 
 mod agents;
 mod answers;
+mod asks;
 mod battle;
 mod campaign;
 mod chance;
@@ -56,6 +57,7 @@ mod strings;
 mod talks;
 mod teams;
 mod text;
+mod trade;
 mod travel;
 mod triggers;
 mod troops;
@@ -63,6 +65,7 @@ mod words;
 mod world;
 
 pub use answers::Answers;
+pub use asks::MissionOption;
 pub use battle::{Record, Stage, Template as MissionTemplate};
 pub use campaign::{
     AT_HAND, About, Campaign, Data, Faction, Item, Names, Next, Party, Quest, Skill, Stack,

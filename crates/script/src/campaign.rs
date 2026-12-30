@@ -243,6 +243,14 @@ pub struct Line {
     pub text: String,
     /// Red, green and blue.
     pub color: Option<u32>,
+    /// The day as the module writes it.
+    pub date: String,
+}
+
+impl Line {
+    fn bytes(&self) -> usize {
+        self.text.len() + self.date.len()
+    }
 }
 
 /// Lines and bytes that the log keeps. The oldest ones go first.
@@ -261,10 +269,10 @@ impl Log {
     }
 
     pub(crate) fn add(&mut self, line: Line) {
-        self.bytes += line.text.len();
+        self.bytes += line.bytes();
         self.lines.push_back(line);
         while self.lines.len() > LOG.0 || self.bytes > LOG.1 {
-            self.bytes -= self.lines.pop_front().map_or(0, |line| line.text.len());
+            self.bytes -= self.lines.pop_front().map_or(0, |line| line.bytes());
         }
     }
 }
@@ -430,6 +438,8 @@ pub struct Campaign {
     /// What scripts have changed about items.
     #[serde(with = "pairs")]
     pub changed_items: BTreeMap<(i64, ItemPart), i64>,
+    /// The place on land next to where the player's ship is going.
+    pub landing: Option<[f32; 2]>,
     /// Where the player is on his way to, and whether he waits.
     pub aim: Option<Aim>,
     pub rest: Option<Rest>,

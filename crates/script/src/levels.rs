@@ -90,13 +90,9 @@ impl Machine {
             let needed = self.consult("game_get_upgrade_xp", &[stack.troop]).unwrap_or(0).max(0);
             let Some(party) = self.state.campaign.party_mut(party) else { return };
             // The script may have changed the party.
-            let now = party.members.get_mut(at).filter(|now| now.troop == stack.troop);
-            let Some(stack) = now else { continue };
-            let count = count.min(stack.count);
-            stack.count -= count;
-            stack.wounded = stack.wounded.min(stack.count);
-            stack.experience = stack.experience.saturating_sub(needed.saturating_mul(count));
-            Party::add(&mut party.members, better, count);
+            if party.members.get(at).is_some_and(|now| now.troop == stack.troop) {
+                party.rise(at, better, count, needed);
+            }
         }
         if let Some(party) = self.state.campaign.party_mut(party) {
             party.members.retain(|stack| stack.count > 0);

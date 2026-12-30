@@ -20,13 +20,13 @@ fn tell(machine: &mut Machine, given: Given, logged: bool) -> bool {
         _ => machine.text(given, 0),
     };
     if logged {
-        let hours = machine.state.campaign.hours;
+        let (hours, date) = (machine.state.campaign.hours, machine.date_text());
         if !machine.state.show_messages {
-            machine.state.campaign.log.add(Line { hours, text, color });
+            machine.state.campaign.log.add(Line { hours, text, color, date });
             return true;
         }
         machine.spend(text.len());
-        machine.state.campaign.log.add(Line { hours, text: text.clone(), color });
+        machine.state.campaign.log.add(Line { hours, text: text.clone(), color, date });
     }
     let bytes = text.len();
     machine.tell(Event::Message { text, color, logged }, bytes)

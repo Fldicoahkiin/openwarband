@@ -276,6 +276,7 @@ pub(crate) const ASKED: &[&str] = &[
     "play_sound",
     "play_track",
     "question_box",
+    "send_message_to_url",
     "server_add_message_to_log",
     "set_camera_follow_party",
     "set_forced_lod",
