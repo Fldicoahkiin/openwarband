@@ -111,6 +111,11 @@ impl Channel {
         if self.time < self.blend { self.time / self.blend } else { 1.0 }
     }
 
+    /// The same, as if it had come in completely.
+    pub(crate) fn settled(self) -> Self {
+        Self { blend: 0.0, ..self }
+    }
+
     /// Whether somebody who wants to do this may begin with it now.
     fn gives_way(&self, actions: &Actions, number: u16, to: &Action, forced: bool) -> bool {
         let Some((from, _)) = self.running(actions) else { return true };

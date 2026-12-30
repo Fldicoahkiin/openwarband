@@ -4,7 +4,7 @@
 //! What belongs together is kept together for all of them, one behind the other, so that a step that only
 //! needs places does not touch anything else.
 
-use crate::{Channel, Control, Item, Paces};
+use crate::{Channel, Control, Item, ItemKind, Paces, Way};
 use glam::{Mat3, Vec2, Vec3};
 
 /// The number of an agent.
@@ -172,6 +172,12 @@ pub struct Doing {
     /// Seconds that he has been on his way, and radians a second that he turns to the left.
     pub goes_for: f32,
     pub turns: f32,
+    /// The strike that he readies or releases, and how he holds the weapon for it.
+    pub strikes: Option<(Way, u8)>,
+    /// Whether that has touched somebody.
+    pub has_hit: bool,
+    /// Seconds that he has been parrying.
+    pub parries_for: f32,
 }
 
 /// What a script has told somebody, and what he wants himself.
@@ -228,6 +234,22 @@ impl Default for Mind {
     }
 }
 
+/// What somebody can do: the attributes, skills and proficiencies of his troop that count in a mission.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Able {
+    pub strength: i32,
+    pub agility: i32,
+    pub power_strike: i32,
+    pub power_throw: i32,
+    pub power_draw: i32,
+    pub athletics: i32,
+    pub shield: i32,
+    pub riding: i32,
+    pub horse_archery: i32,
+    /// `wpt_` in `header_troops.py`: one-handed, two-handed, polearms, archery, crossbows, throwing, firearms.
+    pub proficiencies: [i32; 7],
+}
+
 /// Factors that scripts have set, in the order of the original.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Factors {
@@ -275,6 +297,7 @@ pub struct Agents {
     pub gear: Vec<Gear>,
     pub doing: Vec<Doing>,
     pub minds: Vec<Mind>,
+    pub able: Vec<Able>,
     /// What everybody wants to do in the next step.
     pub controls: Vec<Control>,
     pub factors: Vec<Factors>,
@@ -286,11 +309,20 @@ pub struct Agents {
 pub struct Arrival {
     pub kind: Kind,
     pub origin: Origin,
+    pub able: Able,
     pub at: Frame,
     pub health: f32,
     pub side: Side,
     pub gear: Gear,
     pub scale: f32,
+}
+
+impl Gear {
+    /// What he carries, without a horse.
+    pub fn weight(&self, kinds: &[ItemKind]) -> f32 {
+        let own = self.items.iter().take(8).flatten().filter_map(|item| item.of(kinds));
+        own.map(|kind| kind.weight).filter(|weight| weight.is_finite()).sum::<f32>().max(0.0)
+    }
 }
 
 impl Agents {
@@ -352,6 +384,7 @@ impl Agents {
         self.gear.push(who.gear);
         self.doing.push(Doing { direction: -1, ..Doing::default() });
         self.minds.push(Mind::default());
+        self.able.push(who.able);
         self.controls.push(Control { look: Vec2::new(yaw, 0.0), ..Control::default() });
         self.factors.push(Factors::default());
         self.carried.push(None);

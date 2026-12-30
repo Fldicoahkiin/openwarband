@@ -68,6 +68,7 @@ fn soldier(troop: i64, team: i32, at: Vec3, things: &[u32]) -> Arrival {
     Arrival {
         kind: Kind::Human,
         origin: Origin { troop, party: 7, entry: team.into(), dna: 1234 },
+        able: Default::default(),
         at: Frame::upright(at, 0.0),
         health: 60.0,
         side: Side { team, group: team, class: 0, division: 1, own_division: 1 },
@@ -500,4 +501,16 @@ fn a_quiver_may_say_that_it_holds_less_than_nothing() {
     ready.machine.mission.as_mut().unwrap().rules = Arc::new(rules);
     assert!(ready.run("go"));
     assert_eq!(registers(&ready), [0]);
+}
+
+#[test]
+fn strength_adds_health_up_to_fifty_points() {
+    let health = |strength: i64, ironflesh: i64| {
+        let mut troop =
+            Troop { attributes: vec![strength], skills: vec![0; 42], ..Troop::default() };
+        troop.skills[36] = ironflesh;
+        troop.most_health(&Default::default())
+    };
+    // As `store_troop_health` tells it in the original.
+    assert_eq!([health(0, 0), health(7, 5), health(30, 10), health(63, 10)], [35, 52, 85, 105]);
 }

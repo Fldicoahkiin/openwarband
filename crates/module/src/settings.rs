@@ -1,6 +1,8 @@
 //! Files with a setting on each line, such as `module.ini`.
 
 use crate::value::Text;
+use openwarband_table::{By, Origin, Parameters, Problem};
+use openwarband_words::say;
 use std::ops::Range;
 
 /// What stands on a line.
@@ -72,6 +74,46 @@ impl Settings {
         self.iter().filter(|(known, _)| known.is(name)).last().map(|(_, value)| value)
     }
 
+    /// Gives the parameters that come from this file the values that a module has written there. What is no
+    /// number is told and changes nothing.
+    pub fn tune(&self, file: &str, module: &str, parameters: &mut Parameters) -> Vec<Problem> {
+        let known: Vec<_> = (parameters.iter())
+            .filter_map(|present| match present.parameter.origin {
+                Origin::File(own, name) if own == file => Some((present.parameter.name, name)),
+                _ => None,
+            })
+            .collect();
+        let mut problems = vec![];
+        for (parameter, name) in known {
+            let Some((line, text)) = self.last(name) else { continue };
+            let number = text.show().parse::<f64>().ok().filter(|number| number.is_finite());
+            let given = number.ok_or_else(|| {
+                say!("{name} is {text:?}, which is no number", "{name} 是 {text:?}，不是数字")
+            });
+            let by = By::Module(module.into());
+            if let Err(what) = given.and_then(|number| parameters.set(by, parameter, number)) {
+                let hint = say!("Write a number, such as 1.0.", "写一个数字，例如 1.0。");
+                problems.push(Problem {
+                    file: file.into(),
+                    line: line as u32,
+                    what: what.to_string(),
+                    hint: hint.to_string(),
+                });
+            }
+        }
+        problems
+    }
+
+    /// The value that counts for a setting, and the line that it is on, counted from 1.
+    fn last(&self, name: &str) -> Option<(usize, Text)> {
+        self.lines.iter().enumerate().rev().find_map(|(n, (text, line))| match line {
+            Line::Setting { name: own, value } if text[own.clone()] == *name.as_bytes() => {
+                Some((n + 1, Text(text[value.clone()].into())))
+            }
+            _ => None,
+        })
+    }
+
     /// Changes the value of a setting where it stands, or adds a line for it at the end.
     pub fn set(&mut self, name: &str, value: &str) {
         let is_it = |(text, line): &&mut (Vec<u8>, Line)| matches!(line, Line::Setting { name: known, .. } if text[known.clone()] == *name.as_bytes());
@@ -121,5 +163,44 @@ mod tests {
         settings.set("num_hints", "12");
         let changed = text.replace("-40 #foam", "25 #foam") + "num_hints = 12\r\n";
         assert_eq!(String::from_utf8(settings.write()).unwrap(), changed);
+    }
+    #[test]
+    fn a_module_gives_the_parameters_that_come_from_its_file() {
+        use openwarband_table::Parameter;
+        static LIST: [Parameter; 4] = [
+            Parameter::number(
+                "a.soak",
+                0.8,
+                [0.0, 10.0],
+                Origin::File("module.ini", "soak"),
+                || say!("Soaks.", "吸收。"),
+            ),
+            Parameter::number(
+                "a.power",
+                2.0,
+                [0.0, 10.0],
+                Origin::File("module.ini", "power"),
+                || say!("Power.", "次方。"),
+            ),
+            Parameter::number(
+                "a.other",
+                1.0,
+                [0.0, 10.0],
+                Origin::File("other.ini", "soak"),
+                || say!("Other.", "别的。"),
+            ),
+            Parameter::number("a.own", 1.0, [0.0, 10.0], Origin::Engine, || {
+                say!("Own.", "自己的。")
+            }),
+        ];
+        let mut parameters = Parameters::of(&LIST);
+        let settings =
+            Settings::read(b"soak = 0.3\r\nsoak = 0.5 # the last one counts\r\npower = much\r\n");
+        let problems = settings.tune("module.ini", "Mine", &mut parameters);
+        let values = ["a.soak", "a.power", "a.other", "a.own"].map(|name| parameters.value(name));
+        assert_eq!(values, [0.5, 2.0, 1.0, 1.0]);
+        assert_eq!(problems.len(), 1);
+        assert_eq!((problems[0].file.as_str(), problems[0].line), ("module.ini", 3));
+        assert!(problems[0].what.contains("power"), "{}", problems[0].what);
     }
 }

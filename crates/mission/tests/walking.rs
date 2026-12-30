@@ -11,7 +11,7 @@ use std::{
 };
 
 /// The names that a man with a sword needs, and a horse.
-const NAMES: [&str; 32] = [
+const NAMES: [&str; 34] = [
     "stand",
     "stand_unarmed",
     "stand_single",
@@ -44,6 +44,8 @@ const NAMES: [&str; 32] = [
     "ride_0",
     "ride_1",
     "ride_2",
+    "ride_3",
+    "ride_4",
 ];
 
 const ITEMS: &str = "itemsfile version 3
@@ -66,6 +68,9 @@ fn rules() -> Rulebook {
     Rulebook::new(actions, ItemKind::all(&table("item_kinds1.txt", ITEMS)))
 }
 
+/// Metres a second of somebody without any attributes who carries only that.
+const WITH_A_SWORD: f32 = 3.42;
+
 struct Field(Mission);
 
 impl Field {
@@ -80,11 +85,13 @@ impl Field {
 
     fn add(&mut self, kind: Kind, item: u32, at: Vec3) -> AgentId {
         let mut gear = Gear::default();
-        gear.items[0] = Some(Item::new(&self.0.rules.items, item, 0));
-        gear.held[0] = Some(0);
+        let place = if kind == Kind::Horse { 8 } else { 0 };
+        gear.items[place] = Some(Item::new(&self.0.rules.items, item, 0));
+        gear.held[0] = (kind == Kind::Human).then_some(0);
         let who = Arrival {
             kind,
             origin: Origin { troop: 1, party: -1, entry: 0, dna: 7 },
+            able: Default::default(),
             at: Frame::upright(at, 0.0),
             health: 50.0,
             side: Side::default(),
@@ -136,7 +143,7 @@ fn each_way_has_its_own_movement_and_speed() {
         let before = field.at(id);
         field.step(1.0);
         let gone = field.at(id) - before;
-        assert!((gone.length() - 3.5 * share).abs() < 0.03, "{name}: {gone}");
+        assert!((gone.length() - WITH_A_SWORD * share).abs() < 0.03, "{name}: {gone}");
         let way = Vec2::new(right, ahead).normalize();
         assert!(gone.xy().normalize().distance(way) < 0.01, "{name}: {gone}");
     }
@@ -239,11 +246,11 @@ fn a_horse_goes_where_its_rider_wants() {
     field.go(man, 0.0, 1.0);
     field.step(4.0);
     assert_eq!(field.at(man), field.at(horse));
-    assert!(field.at(horse).y > 10.0);
-    assert_eq!((field.legs(man), field.legs(horse)), ("ride_2", "horse_pace_2"));
+    assert!(field.at(horse).y > 10.0, "{}", field.at(horse));
+    assert_eq!((field.legs(man), field.legs(horse)), ("ride_4", "horse_pace_4"));
     // Without a rider it stands still.
     field.0.agents.mount(man, None);
-    field.step(1.0);
+    field.step(2.0);
     assert_eq!(field.legs(horse), "horse_stand");
 }
 
@@ -277,4 +284,36 @@ fn the_same_beginning_has_the_same_end() {
         field.0
     };
     assert!(run() == run());
+}
+
+#[test]
+fn what_he_can_and_carries_makes_him_faster_or_slower_as_in_the_original() {
+    // Agility, athletics, the weight of his armor, and the metres a second that people had there.
+    const SEEN: [(i32, i32, f32, f32); 11] = [
+        (15, 5, 0.0, 4.183),
+        (24, 5, 0.0, 4.360),
+        (10, 6, 0.0, 4.167),
+        (10, 9, 0.0, 4.407),
+        (10, 0, 11.0, 3.518),
+        (10, 0, 15.0, 3.480),
+        (10, 0, 24.0, 3.403),
+        (10, 5, 11.0, 3.899),
+        (10, 5, 15.0, 3.848),
+        (10, 5, 21.0, 3.772),
+        (10, 5, 24.0, 3.739),
+    ];
+    for (agility, athletics, weight, speed) in SEEN {
+        let mut rules = rules();
+        rules.items[0].weight = weight;
+        let mut field = Field(Mission::new(Arc::new(rules), 0, 0));
+        let id = field.man(0.0, 0.0);
+        let able = &mut field.0.agents.able[id];
+        (able.agility, able.athletics) = (agility, athletics);
+        field.go(id, 0.0, 1.0);
+        field.step(4.0);
+        let before = field.at(id);
+        field.step(1.0);
+        let own = field.at(id).distance(before);
+        assert!((own / speed - 1.0).abs() < 0.006, "{agility} {athletics} {weight}: {own}");
+    }
 }

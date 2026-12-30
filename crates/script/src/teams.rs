@@ -94,6 +94,7 @@ impl Machine {
             Arrival {
                 kind: Kind::Human,
                 origin: Origin { troop: number, party: -1, entry: -1, dna },
+                able: troop.able(),
                 at,
                 health: health * 100i64.saturating_sub(troop.hurt).clamp(1, 100) as f32 / 100.0,
                 side: Side { team, group: team, class, division, own_division: division },
@@ -111,6 +112,7 @@ fn on_four_legs(mission: &Mission, item: Item, at: Frame) -> Arrival {
     Arrival {
         kind: Kind::Horse,
         origin: Origin { troop: -1, party: -1, entry: -1, dna: 0 },
+        able: Default::default(),
         at,
         health: item.most_hit_points(&mission.rules.items) as f32,
         side: Side { team: -1, group: -1, ..Side::default() },

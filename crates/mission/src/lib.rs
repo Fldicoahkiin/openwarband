@@ -10,23 +10,27 @@ mod actions;
 mod agents;
 mod channel;
 mod dress;
+mod fight;
 mod items;
 mod law;
 mod mission;
 mod moves;
+mod shape;
 mod skeleton;
 mod step;
 
 pub use actions::{Action, Actions, Flags, Master, Part, PartFlags, RiderTurn};
 pub use agents::{
-    AgentId, Agents, Arrival, Attack, Body, Carried, Defence, Doing, Factors, Frame, Gear,
+    Able, AgentId, Agents, Arrival, Attack, Body, Carried, Defence, Doing, Factors, Frame, Gear,
     ITEM_SLOTS, Kind, Life, Mind, Origin, Riding, Side, Status, WEAPON_SLOTS,
 };
 pub use channel::{Channel, Happens, Held, PARAMETERS, Paces, Start};
 pub use dress::Random;
+pub use fight::{Blow, Blows, Effect, FIGHTING, Fighting, Figure, Way, soaked};
 pub use items::{Damage, Hurts, Item, ItemKind, ItemType, itp};
 pub use law::Law;
 pub use mission::{DIVISIONS, Entry, Mission, Orders, Rulebook, TEAMS, Team};
 pub use moves::{Going, Moves};
+pub use shape::{Capsule, capsules};
 pub use skeleton::{Clips, Pose, Section, Sections, Skeleton};
-pub use step::{Control, Ground, Laws, Level, STEP, SpeedLaw, WALKING, Walking};
+pub use step::{Control, DamageLaw, Ground, Laws, Level, STEP, SpeedLaw, WALKING, Walking};

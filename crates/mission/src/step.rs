@@ -5,7 +5,7 @@
 //! plays no part who comes first.
 
 use crate::{
-    AgentId, Kind, Mission, Paces, Rulebook, Start, Status,
+    AgentId, Hurts, Kind, Mission, Paces, Rulebook, Start, Status, Way, fight,
     law::Law,
     moves::{self, Going},
 };
@@ -25,6 +25,10 @@ pub struct Control {
     pub walks: bool,
     /// Where he looks: radians to the left of Y, and upwards. He turns there.
     pub look: Vec2,
+    /// The strike that he readies. Once it is none any more, he releases it.
+    pub attack: Option<Way>,
+    /// The way that he parries, for as long as he does.
+    pub parry: Option<Way>,
 }
 
 /// The ground and the walls of a scene.
@@ -43,11 +47,32 @@ impl Ground for Level {
     }
 }
 
-pub static WALKING: [Parameter; 13] = [
-    Parameter::number("agent.speed", 3.5, [0.0, 100.0], Origin::Measured, || {
+pub static WALKING: [Parameter; 18] = [
+    Parameter::number("agent.speed", 2.62, [0.0, 100.0], Origin::Measured, || {
         say!(
-            "Metres a second that somebody runs. Attributes, skills and weight do not count yet.",
-            "跑步每秒多少米。属性、技能和负重还没有算进去。"
+            "Metres a second that everybody runs, whatever he can and carries.",
+            "跑步的底数，每秒多少米，和属性、负重都无关。"
+        )
+    }),
+    Parameter::number("agent.speed_light", 0.815, [0.0, 100.0], Origin::Measured, || {
+        say!("What comes to that for somebody who carries nothing.", "什么都不带时再加多少。")
+    }),
+    Parameter::number("agent.speed_by_agility", 0.0204, [0.0, 10.0], Origin::Measured, || {
+        say!("What each point of agility adds to it.", "敏捷每一点再加多少。")
+    }),
+    Parameter::number("agent.speed_by_athletics", 0.0873, [0.0, 10.0], Origin::Measured, || {
+        say!("What each level of athletics adds to it.", "跑动每一级再加多少。")
+    }),
+    Parameter::number("agent.weight", 80.0, [0.1, 10000.0], Origin::Measured, || {
+        say!(
+            "The weight of his things that takes half of the last three away.",
+            "身上的东西多重时，上面三项减半。"
+        )
+    }),
+    Parameter::number("agent.horse_speed", 0.25, [0.0, 10.0], Origin::Unknown, || {
+        say!(
+            "Metres a second of a horse for each point of speed that it has.",
+            "马的速度每一点是每秒多少米。"
         )
     }),
     Parameter::number("agent.walks", 0.67, [0.0, 1.0], Origin::Measured, || {
@@ -98,6 +123,11 @@ pub static WALKING: [Parameter; 13] = [
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Walking {
     pub speed: f32,
+    pub speed_light: f32,
+    pub speed_by_agility: f32,
+    pub speed_by_athletics: f32,
+    pub weight: f32,
+    pub horse_speed: f32,
     pub walks: f32,
     pub aslant: f32,
     pub aside: f32,
@@ -118,6 +148,11 @@ impl Walking {
         let number = |name| parameters.value(name) as f32;
         Self {
             speed: number("agent.speed"),
+            speed_light: number("agent.speed_light"),
+            speed_by_agility: number("agent.speed_by_agility"),
+            speed_by_athletics: number("agent.speed_by_athletics"),
+            weight: number("agent.weight"),
+            horse_speed: number("agent.horse_speed"),
             walks: number("agent.walks"),
             aslant: number("agent.aslant"),
             aside: number("agent.aside"),
@@ -148,10 +183,26 @@ impl Default for Walking {
 const FIRST: f32 = 2.0;
 const THEN: f32 = 1.0;
 
+/// Metres a second that somebody runs straight ahead. What he can adds to it, and what he carries takes from
+/// what that adds.
+pub(crate) fn run(mission: &Mission, id: AgentId) -> f32 {
+    let (walking, agents) = (&mission.walking, &mission.agents);
+    let (kinds, gear, able) = (&mission.rules.items, &agents.gear[id], &agents.able[id]);
+    if agents.kinds[id] == Kind::Horse {
+        let horse = gear.items[8].and_then(|item| item.of(kinds));
+        let points = horse.map_or(0, |kind| kind.speed.max(0)) as f32;
+        return points * walking.horse_speed * agents.factors[id].horse_speed;
+    }
+    let light = walking.speed_light
+        + able.agility.max(0) as f32 * walking.speed_by_agility
+        + able.athletics.max(0) as f32 * walking.speed_by_athletics;
+    walking.speed + light / (1.0 + gear.weight(kinds) / walking.weight.max(0.1))
+}
+
 /// Metres a second that somebody can go this way: the usual rule for [`crate::Laws`].
 pub(crate) fn speed(mission: &Mission, id: AgentId) -> f32 {
     let (walking, agents) = (&mission.walking, &mission.agents);
-    let control = &agents.controls[id];
+    let control = &agents.controls[agents.riding[id].rider.unwrap_or(id)];
     let (right, ahead) = (control.go.x.abs() > 0.5, control.go.y);
     let way = match () {
         () if ahead < -0.5 => walking.backwards,
@@ -162,7 +213,7 @@ pub(crate) fn speed(mission: &Mission, id: AgentId) -> f32 {
     };
     let on_way = agents.doing[id].goes_for;
     let begun = walking.first + (1.0 - walking.first) * ((on_way - FIRST) / THEN).clamp(0.0, 1.0);
-    walking.speed * way * begun * agents.factors[id].speed
+    run(mission, id) * way * begun * agents.factors[id].speed
 }
 
 fn wrap(angle: f32) -> f32 {
@@ -175,13 +226,13 @@ fn towards(from: Vec2, to: Vec2, most: f32) -> Vec2 {
 }
 
 /// Everybody by the square of the ground that he is in.
-struct Squares {
+pub(crate) struct Squares {
     wide: f32,
     all: HashMap<[i32; 2], Vec<AgentId>>,
 }
 
 impl Squares {
-    fn new(places: impl Iterator<Item = (AgentId, Vec3)>, wide: f32) -> Self {
+    pub fn new(places: impl Iterator<Item = (AgentId, Vec3)>, wide: f32) -> Self {
         let mut out = Self { wide: wide.max(0.1), all: HashMap::new() };
         for (id, at) in places {
             out.all.entry(out.square(at)).or_default().push(id);
@@ -193,8 +244,8 @@ impl Squares {
         [at.x, at.y].map(|v| (v / self.wide).floor() as i32)
     }
 
-    /// Those in the squares around, always in the same order.
-    fn near(&self, at: Vec3) -> impl Iterator<Item = AgentId> {
+    /// Those in the squares around, always in the same order. Nobody within `wide` is left out.
+    pub fn near(&self, at: Vec3) -> impl Iterator<Item = AgentId> {
         let [x, y] = self.square(at);
         let around = (-1..=1).flat_map(move |i| (-1..=1).map(move |j| [i, j]));
         around.flat_map(move |[i, j]| {
@@ -211,7 +262,9 @@ impl Mission {
         self.time += f64::from(seconds);
         self.go(ground, seconds);
         self.make_room(ground);
+        self.fight(seconds);
         self.act(seconds);
+        self.find_blows();
     }
 
     /// Everybody who walks by himself: people on foot, and horses with a rider or without.
@@ -377,14 +430,22 @@ fn pace(speed: &Vec3) -> i32 {
 /// Tells how many metres a second somebody can go the way that he wants to go.
 pub type SpeedLaw = dyn Fn(&Mission, AgentId) -> f32 + Send + Sync;
 
+/// Tells what a strike of somebody does without armor, and how it hurts.
+pub type DamageLaw = dyn Fn(&Mission, AgentId, Way) -> (f32, Hurts) + Send + Sync;
+
 /// Rules that a game may put its own in the place of.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Laws {
     pub speed: Law<SpeedLaw>,
+    pub damage: Law<DamageLaw>,
 }
 
 impl Default for Laws {
     fn default() -> Self {
-        Self { speed: Law::new("native", std::sync::Arc::new(speed)) }
+        let usual = "native";
+        Self {
+            speed: Law::new(usual, std::sync::Arc::new(speed)),
+            damage: Law::new(usual, std::sync::Arc::new(fight::damage)),
+        }
     }
 }

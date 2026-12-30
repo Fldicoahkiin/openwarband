@@ -1,7 +1,7 @@
 //! A scene in which something goes on: a battle, a visit to a town, a talk.
 
 use crate::{
-    Actions, Item, ItemKind, Laws, Moves, Walking,
+    Actions, Blow, Blows, Fighting, Figure, Item, ItemKind, Laws, Moves, Walking,
     agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
 };
 use glam::Vec2;
@@ -75,13 +75,23 @@ pub struct Rulebook {
     pub actions: Actions,
     pub items: Vec<ItemKind>,
     pub moves: Moves,
+    pub blows: Blows,
     pub laws: Laws,
+    /// The body of people. Without it, no weapon touches anybody.
+    pub figure: Option<Figure>,
 }
 
 impl Rulebook {
     /// The rules of the original with the actions and items of a module.
     pub fn new(actions: Actions, items: Vec<ItemKind>) -> Self {
-        Self { moves: Moves::new(&actions), actions, items, laws: Laws::default() }
+        Self {
+            moves: Moves::new(&actions),
+            blows: Blows::new(&actions),
+            actions,
+            items,
+            laws: Laws::default(),
+            figure: None,
+        }
     }
 }
 
@@ -90,6 +100,7 @@ impl Rulebook {
 pub struct Mission {
     pub rules: Arc<Rulebook>,
     pub walking: Walking,
+    pub fighting: Fighting,
     pub template: u32,
     pub scene: i64,
     pub agents: Agents,
@@ -115,6 +126,8 @@ pub struct Mission {
     pub can_talk: bool,
     pub cheers: bool,
     pub duels: bool,
+    /// Those that have touched somebody in the last step and have had no effect yet.
+    pub(crate) blows: Vec<Blow>,
 }
 
 impl Mission {
@@ -127,6 +140,7 @@ impl Mission {
         Self {
             rules,
             walking: Walking::default(),
+            fighting: Fighting::default(),
             template,
             scene,
             agents: Agents::default(),
@@ -145,6 +159,7 @@ impl Mission {
             can_talk: true,
             cheers: true,
             duels: false,
+            blows: vec![],
         }
     }
 
@@ -316,6 +331,12 @@ impl Mission {
             |n: &usize| kind(gear.items[*n]).is_some_and(|k| k.what == ItemType::Shield);
         let shield = (0..WEAPON_SLOTS).find(is_shield).filter(|_| !both);
         gear.held[1] = shield.map(|n| n as u8);
+    }
+
+    /// The blows of the last step. Whoever takes them asks the scripts, and then lets each one
+    /// [`Self::strike`].
+    pub fn take_blows(&mut self) -> Vec<Blow> {
+        std::mem::take(&mut self.blows)
     }
 
     /// Takes health away, or gives it. True if he has fallen from it. He dies or is only wounded, as is

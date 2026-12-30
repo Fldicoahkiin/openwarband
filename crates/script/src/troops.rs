@@ -5,6 +5,7 @@ use crate::{
     machine::{Does, Given, Machine},
     parameters::Rules,
 };
+use openwarband_mission::Able;
 
 /// Kinds of items that are worn or carried in one place only: head, body, feet, hands and horse.
 const WORN: [(i64, usize); 5] = [(12, 4), (13, 5), (14, 6), (15, 7), (1, 8)];
@@ -24,6 +25,9 @@ const INVENTORY_MANAGEMENT: usize = 12;
 const WEAPON_MASTER: usize = 27;
 const IRONFLESH: usize = 36;
 
+/// Strength adds no more health than this, however much of it there is.
+const MOST_BY_STRENGTH: i64 = 50;
+
 /// The part of a weapon's damage that says how much it is. Above it stands how it hurts.
 const DAMAGE: i64 = 0xff;
 
@@ -42,8 +46,28 @@ impl Troop {
         self.skills.get(number).copied().unwrap_or(0).clamp(0, HIGHEST_SKILL)
     }
 
+    /// What counts of it in a mission.
+    pub fn able(&self) -> Able {
+        let attribute =
+            |n: usize| self.attributes.get(n).copied().unwrap_or(0).clamp(0, 1000) as i32;
+        let skill = |n: usize| self.skill(n) as i32;
+        let proficiency = |n: usize| self.proficiencies.get(n).copied().unwrap_or(0);
+        Able {
+            strength: attribute(0),
+            agility: attribute(1),
+            horse_archery: skill(23),
+            riding: skill(24),
+            athletics: skill(25),
+            shield: skill(26),
+            power_draw: skill(33),
+            power_throw: skill(34),
+            power_strike: skill(35),
+            proficiencies: std::array::from_fn(|n| proficiency(n).clamp(0, 10_000) as i32),
+        }
+    }
+
     pub fn most_health(&self, rules: &Rules) -> i64 {
-        let strength = self.attributes.first().copied().unwrap_or(0);
+        let strength = self.attributes.first().copied().unwrap_or(0).min(MOST_BY_STRENGTH);
         rules.health + strength + rules.health_by_ironflesh * self.skill(IRONFLESH)
     }
 

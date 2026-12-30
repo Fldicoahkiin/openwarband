@@ -93,6 +93,22 @@ These are 80 foot soldiers in a fight, all moved by the AI. They move in eight d
 
 A diagonal is exactly 45 degrees. Turning on the spot uses `turn_left` and `turn_right` and reaches about 260 degrees a second, and so does turning while walking.
 
+How fast people run follows from their agility, athletics and the weight of their things, in metres a second:
+
+```
+speed = 0.0291 × (90 + (28 + 0.7 × agility + 3 × athletics) ÷ (1 + weight ÷ 80))
+```
+
+| Agility | Athletics | Weight | Original | By the formula |
+|---|---|---|---|---|
+| 15 | 5 | 0 | 4.18 | 4.18 |
+| 24 | 5 | 0 | 4.36 | 4.36 |
+| 10 | 9 | 0 | 4.41 | 4.42 |
+| 10 | 0 | 11 | 3.52 | 3.51 |
+| 10 | 0 | 24 | 3.40 | 3.40 |
+| 10 | 5 | 11 | 3.90 | 3.90 |
+| 10 | 5 | 24 | 3.74 | 3.74 |
+
 <a id="crowd"></a>
 ## A crowd against one man
 
