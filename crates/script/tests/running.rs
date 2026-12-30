@@ -35,7 +35,8 @@ fn a_script_that_does_not_end_is_stopped() {
     let mut ready = Module::default().script("endless", endless).machine();
     ready.machine.most = 100_000;
     assert!(!ready.run("endless"));
-    assert_eq!(ready.machine.endless(), Some("endless"));
+    let stopped = ready.machine.stopped().unwrap();
+    assert_eq!((&*stopped.script, stopped.place), ("endless", 1));
     // The next one runs as if nothing had been.
     let calls =
         Module::default().script("calls", "call_script script_calls\ncall_script script_calls");
@@ -111,4 +112,102 @@ fn a_million_operations() {
         let each = time.as_secs_f64() / count as f64;
         println!("{name}: {count} operations in {time:.1?}, {:.1} ms for a million", each * 1e9);
     }
+}
+
+#[test]
+fn a_text_that_doubles_itself_stays_within_bounds() {
+    let mut ready = Module::default()
+        .script(
+            "test",
+            "str_store_string s1 \"ab\"\ntry_for_range :i 0 20\nstr_store_string s1 \"{s1}{s1}\"\ntry_end",
+        )
+        .machine();
+    assert!(ready.run("test"));
+    let length = ready.machine.state.strings[1].len();
+    assert!(length <= 1 << 16, "{length} bytes");
+}
+
+#[test]
+fn brackets_within_brackets_do_not_use_up_the_stack() {
+    let deep = |count: usize| "{reg0?a:".repeat(count) + "b" + &"}".repeat(count);
+    let mut ready = Module::default()
+        .script("few", &format!("str_store_string s1 \"{}\"", deep(20)))
+        .script("many", &format!("str_store_string s2 \"{}\"", deep(100_000)))
+        .machine();
+    assert!(ready.run("few") && ready.run("many"));
+    assert_eq!(ready.machine.state.strings[1], "b");
+}
+
+/// The script that was stopped, the operation in it, and why.
+fn stopped(ready: &support::Ready) -> (String, u32, String) {
+    let stopped = ready.machine.stopped().expect("it was not stopped");
+    (stopped.script.clone(), stopped.place, stopped.why.en.clone())
+}
+
+#[test]
+fn a_script_that_floods_whoever_listens_is_stopped() {
+    let mut ready = Module::default()
+        .script("speaks", "try_for_range :i 0 100000000\ndisplay_message \"again\"\ntry_end")
+        .script("keeps", "try_for_range :i 0 100000000\nassign :a 1\nlua_push_int :i\ntry_end")
+        .script("counts", "lua_push_int 7\nlua_call \"count\" 5")
+        .machine();
+    assert!(!ready.run("speaks"));
+    let (script, place, why) = stopped(&ready);
+    assert_eq!((&*script, place), ("speaks", 1));
+    assert!(why.starts_with("100000 messages"), "{why}");
+    assert_eq!(ready.machine.take_events().len(), 100_000);
+    assert!(!ready.run("keeps"));
+    let (script, place, why) = stopped(&ready);
+    assert_eq!((&*script, place), ("keeps", 2));
+    assert!(why.starts_with("4096 values"), "{why}");
+    // Nothing of it is left for the next one.
+    assert!(ready.run("counts") && ready.machine.stopped().is_none());
+    let values = vec![Handed::Number(7)];
+    assert_eq!(ready.machine.take_events(), [Event::Lua { function: "count".into(), values }]);
+}
+
+#[test]
+fn time_spent_on_long_texts_counts_as_well() {
+    // Each round copies as much as a text may have, which takes as long as some thousand operations.
+    let text = "x".repeat(1 << 16);
+    let script = format!("try_for_range :i 0 100000000\nstr_store_string s1 \"{text}\"\ntry_end");
+    let mut ready = Module::default().script("test", &script).machine();
+    ready.machine.most = 10_000_000;
+    let begun = Instant::now();
+    assert!(!ready.run("test"));
+    println!("stopped after {:.1?}", begun.elapsed());
+    assert!(ready.machine.count() < 10_100_000);
+}
+
+#[test]
+fn slots_do_not_use_up_the_memory() {
+    let mut ready = Module::default()
+        .script(
+            "test",
+            "try_for_range :i 0 1000\ntroop_set_slot :i 8000000 1\ntry_end\ntroop_set_slot 5 3 9\ntroop_get_slot $a 0 8000000\ntroop_get_slot $b 1 8000000\ntroop_get_slot $c 5 3",
+        )
+        .machine();
+    ready.machine.state.slots_mut(Kind::Troop).room(1000);
+    assert!(ready.run("test"));
+    assert_eq!(["$a", "$b", "$c"].map(|name| ready.global(name)), [1, 0, 9]);
+}
+
+#[test]
+fn long_messages_are_stopped_earlier() {
+    let text = "x".repeat(1 << 16);
+    let mut ready = Module::default()
+        .script(
+            "speaks",
+            &format!("try_for_range :i 0 100000\ndisplay_message \"{text}\"\ntry_end"),
+        )
+        .script("keeps", &format!("try_for_range :i 0 4000\nlua_push_str \"{text}\"\ntry_end"))
+        .machine();
+    assert!(!ready.run("speaks"));
+    assert_eq!(ready.machine.take_events().len(), 1024);
+    // What was thrown away with a script that was stopped takes no room later.
+    for _ in 0..3 {
+        assert!(!ready.run("keeps"));
+        assert!(stopped(&ready).2.starts_with("1024 values"));
+    }
+    assert!(ready.machine.take_events().is_empty());
 }

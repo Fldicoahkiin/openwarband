@@ -5,8 +5,8 @@ use crate::machine::{Does, Event, Given, Handed, Machine};
 fn tell(machine: &mut Machine, given: Given, logged: bool) -> bool {
     let color = (given.count > 1).then(|| machine.get(given, 1) as u32);
     let text = machine.text(given, 0);
-    machine.events.push(Event::Message { text, color, logged });
-    true
+    let bytes = text.len();
+    machine.tell(Event::Message { text, color, logged }, bytes)
 }
 
 pub(crate) const OPERATIONS: &[(u32, Does)] = &[
@@ -29,24 +29,22 @@ pub(crate) const OPERATIONS: &[(u32, Does)] = &[
         // From the register whose number is given.
         let register = usize::try_from(m.get(v, 1)).unwrap_or(usize::MAX);
         let text = m.state.strings.get(register).cloned().unwrap_or_default();
+        m.spend(text.len());
         m.put_text(v, 0, text);
         true
     }),
     (5108, |m, v| {
         let number = m.get(v, 0);
-        m.handed.push(Handed::Number(number));
-        true
+        m.hand(Handed::Number(number))
     }),
     (5109, |m, v| {
         let text = m.text(v, 0);
-        m.handed.push(Handed::Text(text));
-        true
+        m.hand(Handed::Text(text))
     }),
     (5112, |m, v| {
-        let count = usize::try_from(m.get(v, 1)).unwrap_or(0).min(m.handed.len());
-        let values = m.handed.split_off(m.handed.len() - count);
+        let values = m.take_handed(m.get(v, 1));
         let function = m.text(v, 0);
-        m.events.push(Event::Lua { function, values });
-        true
+        let bytes = function.len();
+        m.tell(Event::Lua { function, values }, bytes)
     }),
 ];

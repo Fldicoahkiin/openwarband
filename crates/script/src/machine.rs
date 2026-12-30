@@ -17,8 +17,9 @@ use crate::{
         REGISTER, STRING, kind, number,
     },
     state::State,
-    text::fill,
+    text::{MOST_TEXT, fill},
 };
+use openwarband_words::{Words, say};
 use std::{collections::BTreeMap, sync::Arc};
 
 /// Scripts that run within each other: the first one, and 256 calls. The next call is passed over.
@@ -30,6 +31,12 @@ pub(crate) struct Given {
     first: u32,
     pub count: usize,
 }
+
+/// Values that may wait for a function of Lua.
+const MOST_HANDED: usize = 1 << 12;
+
+/// Bytes of text that may wait in events and values together.
+const MOST_WAITING: usize = 1 << 26;
 
 /// Carries an operation out. False if it has failed.
 pub(crate) type Does = fn(&mut Machine, Given) -> bool;
@@ -57,6 +64,15 @@ impl Missing {
     }
 }
 
+/// Why a run was ended from outside.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stopped {
+    /// The script, and the operation in it, counted from 0.
+    pub script: String,
+    pub place: u32,
+    pub why: Words,
+}
+
 /// Something for whoever looks at the game.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -70,6 +86,15 @@ pub enum Event {
 pub enum Handed {
     Number(i64),
     Text(String),
+}
+
+impl Handed {
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Number(_) => 0,
+            Self::Text(text) => text.len(),
+        }
+    }
 }
 
 struct Frame {
@@ -90,10 +115,14 @@ pub struct Machine {
     /// What the engine can do, in the order of the list of all operations.
     does: Vec<Option<Does>>,
     missing: BTreeMap<u32, Missing>,
-    pub(crate) events: Vec<Event>,
-    pub(crate) handed: Vec<Handed>,
+    events: Vec<Event>,
+    handed: Vec<Handed>,
+    /// Bytes of text in the two.
+    waiting: usize,
     /// Operations that one run may take. A script that never ends is stopped.
     pub most: u64,
+    /// Events that may wait until somebody takes them. A script that makes more is stopped.
+    pub most_events: usize,
     // What a run needs.
     frames: Vec<Frame>,
     locals: Vec<i64>,
@@ -105,8 +134,9 @@ pub struct Machine {
     run: u64,
     /// The run may go on to this number of operations.
     end: u64,
-    /// The script that was stopped because it did not end.
-    endless: Option<String>,
+    /// An operation has asked for more than there may be.
+    too_much: Option<Words>,
+    stopped: Option<Stopped>,
 }
 
 impl Machine {
@@ -124,7 +154,9 @@ impl Machine {
             missing: BTreeMap::new(),
             events: vec![],
             handed: vec![],
+            waiting: 0,
             most: 2_000_000_000,
+            most_events: 100_000,
             frames: vec![],
             locals: vec![],
             given: vec![],
@@ -133,7 +165,8 @@ impl Machine {
             pass_over: false,
             run: 0,
             end: 0,
-            endless: None,
+            too_much: None,
+            stopped: None,
         }
     }
 
@@ -153,12 +186,65 @@ impl Machine {
 
     /// What has happened since the last time somebody asked.
     pub fn take_events(&mut self) -> Vec<Event> {
+        self.waiting = self.handed.iter().map(Handed::bytes).sum();
         std::mem::take(&mut self.events)
     }
 
     /// How many operations have run.
     pub fn count(&self) -> u64 {
         self.run
+    }
+
+    /// Ends the run, since there would be too much of something. An operation returns what this does.
+    fn stop_for(&mut self, why: Words) -> bool {
+        self.too_much = Some(why);
+        false
+    }
+
+    /// Counts work that takes longer than an operation does, so that a run also ends if it has only little to
+    /// do very often.
+    pub(crate) fn spend(&mut self, bytes: usize) {
+        self.run = self.run.saturating_add(bytes as u64 / 64);
+    }
+
+    /// Whether so many more bytes of text may wait.
+    fn wait_for(&mut self, bytes: usize) -> bool {
+        let fits = self.waiting + bytes <= MOST_WAITING;
+        self.waiting += if fits { bytes } else { 0 };
+        fits
+    }
+
+    /// Adds an event. The bytes are those of texts that were not waiting before.
+    pub(crate) fn tell(&mut self, event: Event, bytes: usize) -> bool {
+        if self.events.len() >= self.most_events || !self.wait_for(bytes) {
+            let count = self.events.len();
+            return self.stop_for(say!(
+                "{count} messages and calls to Lua are waiting, and there is no room for more",
+                "有 {count} 条消息和对 Lua 的调用还没有取走，放不下更多"
+            ));
+        }
+        self.events.push(event);
+        true
+    }
+
+    /// Keeps a value for the next call of a function of Lua.
+    pub(crate) fn hand(&mut self, value: Handed) -> bool {
+        let bytes = value.bytes();
+        if self.handed.len() >= MOST_HANDED || !self.wait_for(bytes) {
+            let count = self.handed.len();
+            return self.stop_for(say!(
+                "{count} values are waiting for a call to Lua, and there is no room for more",
+                "给 Lua 准备的 {count} 个值还没有用掉，放不下更多"
+            ));
+        }
+        self.handed.push(value);
+        true
+    }
+
+    /// Takes the last of the values that were kept.
+    pub(crate) fn take_handed(&mut self, count: i64) -> Vec<Handed> {
+        let count = usize::try_from(count).unwrap_or(0).min(self.handed.len());
+        self.handed.split_off(self.handed.len() - count)
     }
 
     fn number_at(&self, value: i64) -> i64 {
@@ -220,18 +306,22 @@ impl Machine {
     }
 
     /// The text that a value stands for, with everything in it filled in.
-    pub(crate) fn text(&self, given: Given, at: usize) -> String {
+    pub(crate) fn text(&mut self, given: Given, at: usize) -> String {
         if at >= given.count {
             return String::new();
         }
         let value = self.raw(given, at);
         let text = self.text_at(value);
+        let length = text.len().min(MOST_TEXT);
         // What is in a register was filled in when it got there.
-        if kind(value) == 0 {
-            return text.to_owned();
-        }
-        let mut out = String::with_capacity(text.len() + 16);
-        fill(text, &self.state, &mut out);
+        let out = if kind(value) == 0 {
+            text.to_owned()
+        } else {
+            let mut out = String::with_capacity(length + 16);
+            fill(text, &self.state, &mut out);
+            out
+        };
+        self.spend(length + out.len());
         out
     }
 
@@ -253,6 +343,10 @@ impl Machine {
     pub fn run(&mut self, part: Part, parameters: &[i64]) -> bool {
         // An operation can have a script run while another one does.
         let outside = (std::mem::take(&mut self.frames), self.base, self.pass_over);
+        if outside.0.is_empty() {
+            self.end = self.run.saturating_add(self.most);
+            self.stopped = None;
+        }
         let (locals, given, loops) = (self.locals.len(), self.given.len(), self.loops.len());
         self.pass_over = false;
         self.given.extend(parameters);
@@ -262,12 +356,17 @@ impl Machine {
         self.locals.truncate(locals);
         self.given.truncate(given);
         self.loops.truncate(loops);
+        if self.frames.is_empty() {
+            // Nobody calls Lua with them any more.
+            self.waiting -= self.handed.drain(..).map(|value| value.bytes()).sum::<usize>();
+        }
         done
     }
 
     fn enter(&mut self, part: Part, given: u32, back: u32, fail: u32) {
         let locals = self.locals.len();
         self.base = locals;
+        self.spend(self.program.parts[part.0 as usize].locals as usize * 8);
         self.locals.resize(locals + self.program.parts[part.0 as usize].locals as usize, 0);
         let loops = self.loops.len() as u32;
         self.frames.push(Frame { back, fail, locals: locals as u32, given, loops, part });
@@ -286,9 +385,6 @@ impl Machine {
     fn go(&mut self, start: u32) -> bool {
         let program = self.program.clone();
         let mut at = start;
-        if self.frames.len() == 1 {
-            self.end = self.run.saturating_add(self.most);
-        }
         loop {
             if at == GIVE_UP {
                 // The present script has failed outside of everything.
@@ -316,6 +412,9 @@ impl Machine {
                         continue;
                     };
                     let done = does(self, given);
+                    if !done && let Some(why) = self.too_much.take() {
+                        return self.stop(at, why);
+                    }
                     at = if flags == 0 {
                         if done { at + 1 } else { fail }
                     } else {
@@ -336,7 +435,7 @@ impl Machine {
                     let part =
                         usize::try_from(script).ok().and_then(|script| program.script(script));
                     if self.run > self.end {
-                        return self.stop();
+                        return self.stop(at, endless());
                     }
                     let Some(part) = part.filter(|_| self.frames.len() < DEEPEST) else {
                         at += 1;
@@ -363,7 +462,7 @@ impl Machine {
                 }
                 Act::RangeNext => {
                     if self.run > self.end {
-                        return self.stop();
+                        return self.stop(at, endless());
                     }
                     // Where the loop is does not depend on what has become of its variable. Where it ends is
                     // looked up in every round.
@@ -389,7 +488,7 @@ impl Machine {
                 }
                 Act::RangeBackNext => {
                     if self.run > self.end {
-                        return self.stop();
+                        return self.stop(at, endless());
                     }
                     let next = self.loops.pop().map_or(i64::MIN, |last| last.saturating_sub(1));
                     at = if next >= self.get(given, 1) {
@@ -444,16 +543,21 @@ impl Machine {
         self.missing.entry(code).or_insert_with(new).times += 1;
     }
 
-    /// Ends a run that takes too long.
-    fn stop(&mut self) -> bool {
-        let part = self.frames.last().map(|frame| self.program.name(frame.part).to_owned());
-        self.endless = part.or(self.endless.take());
+    /// Ends a run from outside.
+    fn stop(&mut self, at: u32, why: Words) -> bool {
+        let script = self.frames.last().map(|frame| self.program.name(frame.part).to_owned());
+        let place = self.program.places[at as usize];
+        self.stopped = Some(Stopped { script: script.unwrap_or_default(), place, why });
         self.frames.clear();
         false
     }
 
-    /// The script that was stopped because it did not end, if there was one.
-    pub fn endless(&self) -> Option<&str> {
-        self.endless.as_deref()
+    /// Why the last run was ended from outside, if it was.
+    pub fn stopped(&self) -> Option<&Stopped> {
+        self.stopped.as_ref()
     }
+}
+
+fn endless() -> Words {
+    say!("it does not come to an end", "它一直没有结束")
 }

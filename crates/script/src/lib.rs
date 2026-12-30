@@ -27,7 +27,7 @@ mod state;
 mod text;
 mod words;
 
-pub use machine::{Event, Handed, Machine, Missing, Texts};
+pub use machine::{Event, Handed, Machine, Missing, Stopped, Texts};
 pub use operation::{Operation, Parameter, named, operation, operations};
 pub use program::{Part, Program};
 pub use state::{Kind, Position, Slots, State};

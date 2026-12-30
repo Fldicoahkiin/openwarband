@@ -12,75 +12,104 @@ pub(crate) trait Fill {
 /// How many registers for numbers, texts and places there are.
 pub(crate) const REGISTERS: usize = 128;
 
-/// The end of what has begun behind this opening bracket.
-fn end(text: &str) -> Option<usize> {
-    let mut depth = 1;
-    text.char_indices().find_map(|(at, letter)| {
-        depth += i32::from(letter == '{') - i32::from(letter == '}');
-        (depth == 0).then_some(at)
-    })
+/// Bytes that a text may have. What goes beyond is cut off.
+pub const MOST_TEXT: usize = 1 << 16;
+
+/// Places within places. What is deeper stays as it is written.
+const DEEPEST: usize = 32;
+
+/// So much of a text as there is room for, without cutting a letter in two.
+pub(crate) fn within(text: &str, room: usize) -> &str {
+    &text[..text.floor_char_boundary(room)]
+}
+
+/// Adds to a text for as long as there is room.
+fn push(out: &mut String, text: &str) {
+    out.push_str(within(text, MOST_TEXT.saturating_sub(out.len())));
+}
+
+/// Where the brackets are that are closed again: the outermost ones only.
+fn places(text: &str) -> Vec<(usize, usize)> {
+    let (mut open, mut found) = (vec![], vec![]);
+    for (at, letter) in text.bytes().enumerate() {
+        match letter {
+            b'{' => open.push(at),
+            b'}' => {
+                let Some(start) = open.pop() else { continue };
+                // Those within this one are looked at when it is their turn.
+                while found.last().is_some_and(|(inner, _)| *inner > start) {
+                    found.pop();
+                }
+                found.push((start, at));
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 /// Splits at the first of these signs that is not within brackets.
-fn split(text: &str, sign: char) -> Option<(&str, &str)> {
+fn split(text: &str, sign: u8) -> Option<(&str, &str)> {
     let mut depth = 0;
-    let at = text.char_indices().find(|(_, letter)| {
-        depth += i32::from(*letter == '{') - i32::from(*letter == '}');
-        depth == 0 && *letter == sign
+    let at = text.bytes().position(|letter| {
+        depth += i32::from(letter == b'{') - i32::from(letter == b'}');
+        depth == 0 && letter == sign
     })?;
-    Some((&text[..at.0], &text[at.0 + sign.len_utf8()..]))
+    Some((&text[..at], &text[at + 1..]))
 }
 
 /// Fills in a text. What comes out of a register is not looked at again.
 pub(crate) fn fill(text: &str, with: &impl Fill, out: &mut String) {
-    let mut rest = text;
-    while let Some(at) = rest.find('{') {
-        out.push_str(&rest[..at]);
-        rest = &rest[at + 1..];
-        let Some(close) = end(rest) else {
-            // Something that nobody has closed stays as it is.
-            out.push('{');
-            continue;
-        };
-        token(&rest[..close], with, out);
-        rest = &rest[close + 1..];
-    }
-    out.push_str(rest);
+    fill_within(within(text, MOST_TEXT), with, out, 0);
 }
 
-fn token(token: &str, with: &impl Fill, out: &mut String) {
+fn fill_within(text: &str, with: &impl Fill, out: &mut String, depth: usize) {
+    if depth > DEEPEST {
+        return push(out, text);
+    }
+    let mut at = 0;
+    for (start, end) in places(text) {
+        push(out, &text[at..start]);
+        token(&text[start + 1..end], with, out, depth + 1);
+        at = end + 1;
+    }
+    push(out, &text[at..]);
+}
+
+fn token(token: &str, with: &impl Fill, out: &mut String, depth: usize) {
     let number = |start: &str| -> Option<usize> { token.strip_prefix(start)?.parse().ok() };
+    let literally = |out: &mut String| ["{", token, "}"].iter().for_each(|text| push(out, text));
     if token == "!" {
-    } else if let Some((condition, choices)) = split(token, '?') {
+    } else if let Some((condition, choices)) = split(token, b'?') {
         let number = condition.strip_prefix("reg").and_then(|number| number.parse().ok());
-        let (yes, no) = split(choices, ':').unwrap_or((choices, ""));
+        let (yes, no) = split(choices, b':').unwrap_or((choices, ""));
         match number {
-            Some(number) if with.register(number) != 0 => fill(yes, with, out),
-            Some(_) => fill(no, with, out),
-            None => out.extend(["{", token, "}"]),
+            Some(number) if with.register(number) != 0 => fill_within(yes, with, out, depth),
+            Some(_) => fill_within(no, with, out, depth),
+            None => literally(out),
         }
     } else if let Some(register) = number("reg") {
         match register < REGISTERS {
-            true => out.push_str(&with.register(register).to_string()),
+            true => push(out, &with.register(register).to_string()),
             false => beyond(token, out),
         }
     } else if let Some(string) = number("s") {
         match string < REGISTERS {
-            true => out.push_str(with.string(string)),
+            true => push(out, with.string(string)),
             false => beyond(token, out),
         }
     } else if token == "playername" {
-        out.push_str(with.player());
-    } else if let Some((man, woman)) = split(token, '/') {
-        fill(if with.female() { woman } else { man }, with, out);
+        push(out, with.player());
+    } else if let Some((man, woman)) = split(token, b'/') {
+        fill_within(if with.female() { woman } else { man }, with, out, depth);
     } else {
-        out.extend(["{", token, "}"]);
+        literally(out);
     }
 }
 
 /// As WSE2 1.1.5.9 says it.
 fn beyond(token: &str, out: &mut String) {
-    out.extend(["TOKEN EXCEEDS MAX REGISTERS: <", token, ">"]);
+    ["TOKEN EXCEEDS MAX REGISTERS: <", token, ">"].iter().for_each(|text| push(out, text));
 }
 
 #[cfg(test)]
@@ -125,6 +154,24 @@ mod tests {
         filled("{reg1?you estimate:{s3} estimates}", "you estimate");
         filled("{reg0?you:{s2}} {reg1?{reg3}:}{reg0?s:}.", "Praven 5.");
         filled("{reg1?{sir/madam}:}", "madam");
+    }
+
+    #[test]
+    fn a_text_is_cut_off_between_two_letters() {
+        let mut out = "王".repeat(MOST_TEXT / 3 - 1);
+        fill("{s2}王王", &Registers, &mut out);
+        assert!(out.ends_with("王Prav") && out.len() == MOST_TEXT, "{}", out.len());
+    }
+
+    /// Every bracket would look for its end once more if they were not found all at once.
+    #[test]
+    fn brackets_without_an_end_take_no_time() {
+        let many = "{".repeat(MOST_TEXT);
+        filled(&many, &many);
+        let deep = "{reg1?".repeat(5000) + &":}".repeat(5000);
+        let mut out = String::new();
+        fill(&deep, &Registers, &mut out);
+        assert!(out.starts_with("{reg1?"), "what is too deep stays");
     }
 
     #[test]

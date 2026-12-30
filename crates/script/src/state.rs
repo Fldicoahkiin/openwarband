@@ -40,30 +40,37 @@ impl Kind {
 
 /// The slots of all things of one kind. One that nobody has written is 0.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Slots(Vec<Vec<i64>>);
+pub struct Slots {
+    things: Vec<Vec<i64>>,
+    /// How many there are of all things together.
+    count: usize,
+}
 
-/// Slots that a thing may have. A broken script must not ask for all the memory there is.
-const MOST_SLOTS: usize = 1 << 20;
+/// Slots that all things of a kind may have together. A broken script must not ask for all the memory there
+/// is, and Native has some 100,000 for its troops.
+const MOST_SLOTS: usize = 1 << 23;
 
 impl Slots {
     /// Says how many things there are. Nobody can write slots of one that is not there.
     pub fn room(&mut self, count: usize) {
-        self.0.resize(count, vec![]);
+        self.things.resize(count, vec![]);
     }
 
     pub fn get(&self, thing: i64, slot: i64) -> i64 {
-        let slots = usize::try_from(thing).ok().and_then(|thing| self.0.get(thing));
+        let slots = usize::try_from(thing).ok().and_then(|thing| self.things.get(thing));
         let slot = usize::try_from(slot).ok().and_then(|slot| slots?.get(slot));
         slot.copied().unwrap_or(0)
     }
 
     pub fn set(&mut self, thing: i64, slot: i64, value: i64) {
-        let slots = usize::try_from(thing).ok().and_then(|thing| self.0.get_mut(thing));
+        let slots = usize::try_from(thing).ok().and_then(|thing| self.things.get_mut(thing));
         let (Some(slots), Ok(slot)) = (slots, usize::try_from(slot)) else { return };
         if slot >= slots.len() {
-            if value == 0 || slot >= MOST_SLOTS {
+            let more = slot - slots.len() + 1;
+            if value == 0 || more > MOST_SLOTS - self.count {
                 return;
             }
+            self.count += more;
             slots.resize(slot + 1, 0);
         }
         slots[slot] = value;

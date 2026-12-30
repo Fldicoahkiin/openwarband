@@ -76,7 +76,8 @@ So far there are operations for numbers, texts, places and slots.
 
 - [ ] **The others**: troops, parties, factions, quests, menus, battles.
 - **An operation that is missing** is passed over as if it were not there. The engine keeps which one it was, where it was asked for first, and how often.
-- **A script that does not end** is stopped, and named.
+- **A script that does not end** is stopped. So is one that says more than there is room for before somebody takes it. The engine keeps the script, the operation in it and the reason.
+- **A text** has at most 64 KiB, and `{...}` within `{...}` is filled in up to 32 levels deep. What is beyond is cut off, or stays as it is written.
 - [ ] **Everything is plain data**, so a game can be saved at any time, and goes on in the same way.
 - [ ] **Plugins can hook** any operation and any script while the game runs.
 
