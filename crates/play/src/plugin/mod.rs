@@ -4,6 +4,7 @@ pub(crate) mod files;
 mod functions;
 mod game;
 mod manifest;
+mod options;
 mod problem;
 mod processor;
 mod reference;
@@ -378,6 +379,7 @@ impl Host {
                 host.problems.push(Problem::of(ENGINE, why));
             }
         }
+        host.begin_options();
         host.refresh();
         Ok(host)
     }
@@ -1051,6 +1053,7 @@ impl Host {
     /// Lets the scripts of the module do what they do in a step, behind all plugins. What they say to the
     /// player goes into the log.
     fn step_module(&mut self, events: &[Event]) {
+        self.show_options();
         // Scripts may call functions of plugins, which look at the world.
         let look = self.world().camera_looks();
         let Some(mut module) = self.world_mut().module.take() else { return };
@@ -1096,6 +1099,8 @@ impl Host {
             shared.log_line(&module.name, &text);
         }
         shared.world.module = Some(module);
+        drop(shared);
+        self.take_options();
     }
 
     /// Begins the mission that scripts want, in the scene that is there now. What is wrong with it goes into
@@ -1197,11 +1202,15 @@ impl Host {
     /// answer is the value that the setting has now.
     pub fn set(&mut self, id: &str, key: &str, value: Choice) -> Result<Choice> {
         let value = self.change(id, key, value)?;
-        if let Some(path) = &self.options.settings {
-            let text = serde_json::to_string_pretty(&self.settings).expect("texts and numbers");
-            std::fs::write(path, text + "\n").map_err(|e| Error::file(path, e))?;
-        }
+        self.keep_settings()?;
         Ok(value)
+    }
+
+    /// Writes everything that somebody has set into its file.
+    fn keep_settings(&self) -> Result<()> {
+        let Some(path) = &self.options.settings else { return Ok(()) };
+        let text = serde_json::to_string_pretty(&self.settings).expect("texts and numbers");
+        std::fs::write(path, text + "\n").map_err(|e| Error::file(path, e))
     }
 
     /// The same, but only for as long as the game runs.

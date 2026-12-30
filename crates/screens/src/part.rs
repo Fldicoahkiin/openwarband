@@ -59,6 +59,12 @@ pub enum Kind {
     Item(i64),
     /// Somebody, see [`Part::view`].
     View,
+    /// On screens of the engine: a button that turns a page, the frame of a saved game, and something that is on or off.
+    Tab,
+    SavedGame,
+    Check,
+    /// The same as [`Self::NumberBox`], wider.
+    WideNumber,
     /// A text that can be pressed.
     Button(Flags),
     /// What the player can say in a talk.
@@ -148,6 +154,8 @@ pub struct Part {
     /// It lies nearer than what was made after it by so much.
     pub lift: f32,
     pub changes: Vec<Change>,
+    /// How much wider than usual the bar beside it is if it scrolls.
+    pub bar: f32,
     /// Whom it shows, and how.
     pub view: Option<Arc<View>>,
 }
@@ -181,6 +189,7 @@ impl Part {
             scrolled: [0.0; 2],
             lift: 0.0,
             changes: vec![],
+            bar: 1.0,
             view: None,
         }
     }

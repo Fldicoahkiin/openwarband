@@ -254,9 +254,15 @@ impl Screens {
             (Kind::ComboLabel, Zone::More) => {
                 part.value = if before >= last { 0.0 } else { before + 1.0 };
             }
-            (Kind::NumberBox, Zone::Less) => part.value = (before - 1.0).max(part.least),
-            (Kind::NumberBox, Zone::More) => part.value = (before + 1.0).min(part.most),
-            (Kind::CheckBox { .. }, Zone::Whole) => part.value = f64::from(before == 0.0),
+            (Kind::NumberBox | Kind::WideNumber, Zone::Less) => {
+                part.value = (before - 1.0).max(part.least)
+            }
+            (Kind::NumberBox | Kind::WideNumber, Zone::More) => {
+                part.value = (before + 1.0).min(part.most)
+            }
+            (Kind::CheckBox { .. } | Kind::Check, Zone::Whole) => {
+                part.value = f64::from(before == 0.0);
+            }
             (_, Zone::Whole) if part.stays_down => {
                 part.value = f64::from(before == 0.0 || !part.comes_up);
             }
@@ -268,7 +274,7 @@ impl Screens {
         let tells = match kind {
             Kind::Combo => matches!(zone, Zone::Item(_)),
             Kind::Slider | Kind::TextBox | Kind::SimpleTextBox => false,
-            Kind::NumberBox | Kind::ComboLabel => value != before,
+            Kind::NumberBox | Kind::WideNumber | Kind::ComboLabel => value != before,
             _ => true,
         };
         if tells {
@@ -284,13 +290,13 @@ impl Screens {
         let Some(old) = screen.part(part) else { return };
         let (kind, least, most, value) = (old.kind, old.least, old.most, old.value);
         let mut text = match kind {
-            Kind::NumberBox => format!("{value}"),
+            Kind::NumberBox | Kind::WideNumber => format!("{value}"),
             _ => old.text.clone(),
         };
         let before = text.clone();
         change(&mut text);
         let mut value = 0.0;
-        if kind == Kind::NumberBox {
+        if matches!(kind, Kind::NumberBox | Kind::WideNumber) {
             // What is no number leaves it as it was.
             let Ok(written) = (if text.is_empty() { "0" } else { &text }).parse::<f64>() else {
                 return;
@@ -537,7 +543,7 @@ mod tests {
     fn a_choice_of_a_menu_is_told_by_its_place() {
         let second = click(332.0, 235.0 - 40.0 + 10.0);
         let pressed = pressed("menu", lines("", 3), [1000.0, 750.0], &second);
-        assert_eq!(pressed, [Press { name: "choose".into(), line: Some(1) }]);
+        assert_eq!(pressed, [Press { name: "choose".into(), line: Some(1), value: 0.0 }]);
     }
 
     #[test]
@@ -547,6 +553,6 @@ mod tests {
         let seen = 750.0 * (0.5 - 9.0 / 32.0) + line * 9.0 / 16.0;
         let pressed =
             pressed("main_menu", lines("new_game", 2), [900.0, 900.0], &click(145.0, seen));
-        assert_eq!(pressed, [Press { name: "new_game".into(), line: Some(1) }]);
+        assert_eq!(pressed, [Press { name: "new_game".into(), line: Some(1), value: 0.0 }]);
     }
 }

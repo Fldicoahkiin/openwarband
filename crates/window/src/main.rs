@@ -323,7 +323,12 @@ fn main() -> Result<()> {
         let files = openwarband_mcp::key::usual_place()?.with_file_name("files");
         let module = game.join("Modules").join(&arguments.module);
         let files = files.join(&arguments.module);
-        Ok(Campaign { module, files, language: texts, first_menu })
+        // Pictures and replays leave the games of the player alone.
+        let player =
+            arguments.headless.is_none() && arguments.picture.is_none() && replay.is_none();
+        let saves = openwarband_mcp::key::usual_place()?.with_file_name("saves");
+        let saves = player.then(|| saves.join(&arguments.module));
+        Ok(Campaign { module, files, saves, language: texts, first_menu })
     });
     let campaign = campaign.transpose()?;
     let plays = campaign.is_some();

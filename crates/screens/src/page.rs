@@ -19,17 +19,20 @@ pub enum Datum {
 pub type Data = BTreeMap<String, Datum>;
 
 /// What the screens of the engine look like in the original. An author can take these files as a start.
-pub const ORIGINAL: [(&str, &str); 3] = [
+pub const ORIGINAL: [(&str, &str); 5] = [
+    ("load_game", include_str!("../original/load_game.lua")),
     ("main_menu", include_str!("../original/main_menu.lua")),
     ("menu", include_str!("../original/menu.lua")),
+    ("options", include_str!("../original/options.lua")),
     ("talk", include_str!("../original/talk.lua")),
 ];
 
-/// Something pressed: what the file calls it, and in which line of a box.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Something pressed or changed: what the file calls it, in which line of a box, and the value that it has now.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Press {
     pub name: String,
     pub line: Option<usize>,
+    pub value: f64,
 }
 
 /// What the texts of a file depend on.
@@ -38,21 +41,29 @@ pub struct Speech<'a> {
     pub words: &'a dyn Fn(&str) -> Option<String>,
     /// The language, by the name of its folder.
     pub language: &'a str,
-    /// The presses that somebody takes. Buttons with others are off.
+    /// The presses that somebody takes. Buttons with others are off, and so is what changes a value that nobody gives.
     pub taken: &'a dyn Fn(&str) -> bool,
 }
 
 /// Names that every part can have.
-const COMMON: [&str; 6] = ["name", "at", "scale", "colour", "alpha", "tooltip"];
+const COMMON: [&str; 7] = ["name", "at", "scale", "colour", "alpha", "tooltip", "when"];
 /// Names of the file itself.
-const WHOLE: [&str; 3] = ["shape", "dark", "press"];
+const WHOLE: [&str; 4] = ["shape", "dark", "press", "start"];
 
 /// The parts, and what each can have besides.
-const PARTS: [(&str, &[&str]); 5] = [
+const PARTS: [(&str, &[&str]); 10] = [
     ("picture", &["mesh"]),
     ("text", &["text", "size", "align", "rim", "single"]),
-    ("button", &["text", "size", "align", "rim", "single", "style", "press", "over", "off"]),
-    ("box", &["size", "scroll", "flow", "step", "each", "lines"]),
+    (
+        "button",
+        &["text", "size", "align", "rim", "single", "style", "press", "turn", "on", "over", "off"],
+    ),
+    ("slider", &["change", "least", "most"]),
+    ("number", &["change", "least", "most"]),
+    ("check", &["change"]),
+    ("choice", &["change", "items"]),
+    ("list", &["change", "items"]),
+    ("box", &["size", "scroll", "bar", "flow", "columns", "step", "each", "lines"]),
     (
         "view",
         &[
@@ -176,7 +187,7 @@ pub(crate) fn truth(table: &Table, name: &str) -> Answer<bool> {
 /// A text: as it stands, or as a table with a name in the language files, and what it is in some languages.
 fn text(value: &Value, name: &str, given: &Given, speech: &Speech) -> Answer<String> {
     match &value.kind {
-        Is::Text(text) => Ok(filled(text, given)),
+        Is::Text(text) => Ok(spaced(&filled(text, given))),
         Is::Number(number) => Ok(number.to_string()),
         Is::Table(table) => {
             let get = |name: &str| match table.get(name).map(|value| &value.kind) {
@@ -192,7 +203,7 @@ fn text(value: &Value, name: &str, given: &Given, speech: &Speech) -> Answer<Str
                 table.named.iter().find_map(|(name, _)| get(name).filter(|_| name != "name"))
             });
             let any = any.or_else(|| get("name"));
-            any.map(|text| filled(text, given)).ok_or_else(|| {
+            any.map(|text| spaced(&filled(text, given))).ok_or_else(|| {
                 wrong(
                     value,
                     name,
@@ -203,6 +214,24 @@ fn text(value: &Value, name: &str, given: &Given, speech: &Speech) -> Answer<Str
         }
         _ => Err(wrong(value, name, "a text", "文字")),
     }
+}
+
+/// A text with a space behind every Chinese letter, as those of the game have it. Without them, the letters of its
+/// font lie over each other.
+fn spaced(text: &str) -> String {
+    let is_wide = |letter: char| {
+        matches!(letter, '\u{2e80}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}')
+            || matches!(letter, '—' | '…' | '“' | '”' | '‘' | '’')
+    };
+    let mut all = String::with_capacity(text.len());
+    let mut letters = text.chars().peekable();
+    while let Some(letter) = letters.next() {
+        all.push(letter);
+        if is_wide(letter) && letters.peek().is_some_and(|next| *next != ' ') {
+            all.push(' ');
+        }
+    }
+    all
 }
 
 /// How a text lies, from words such as `top center`.
@@ -268,9 +297,66 @@ pub(crate) fn kind_of<'v>(
     Ok((table, kind))
 }
 
+/// How the parts of a box follow each other: down, or in rows of so many.
+struct Flow {
+    columns: usize,
+    step: Place,
+}
+
+impl Flow {
+    fn read(table: &Table, given: &Given) -> Answer<Self> {
+        let grid = match table.get("flow") {
+            None => false,
+            Some(value) => match &value.kind {
+                Is::Text(flow) if flow == "down" => false,
+                Is::Text(flow) if flow == "grid" => true,
+                _ => {
+                    return Err(wrong(
+                        value,
+                        "flow",
+                        "\"down\" or \"grid\"",
+                        " \"down\" 或 \"grid\"",
+                    ));
+                }
+            },
+        };
+        let step = table.get("step").map(|v| pair(v, "step", given)).transpose()?.flatten();
+        let columns = table.get("columns").map(|v| number(v, "columns", given)).transpose()?;
+        let columns = columns.flatten().map_or(1, |columns| columns.clamp(1.0, 1000.0) as usize);
+        Ok(Self { columns: if grid { columns } else { 1 }, step: step.unwrap_or_default() })
+    }
+
+    /// Where one of them is, from the upper left corner.
+    fn place(&self, [left, top]: Place, number: usize) -> Place {
+        let (row, column) = (number / self.columns, number % self.columns);
+        [left + self.step[0] * column as f32, top - self.step[1] * (row + 1) as f32]
+    }
+}
+
 struct Making<'a> {
     screen: Screen,
     speech: &'a Speech<'a>,
+    /// Parts are made whatever their `when` says.
+    all: bool,
+}
+
+/// Some names with what they are to have, such as `{ page = "battle" }`.
+fn state(table: &Table, name: &str, given: &Given) -> Answer<Option<Data>> {
+    let Some(value) = table.get(name) else { return Ok(None) };
+    let Is::Table(names) = &value.kind else {
+        return Err(wrong(value, name, "a table", "表"));
+    };
+    let datum = |(name, value): &(String, Value)| match &value.kind {
+        Is::Number(number) => Ok((name.clone(), Datum::Number(*number))),
+        Is::Text(text) => Ok((name.clone(), Datum::Text(filled(text, given)))),
+        _ => Err(wrong(value, name, "a number or a text", "数或文字")),
+    };
+    names.named.iter().map(datum).collect::<Answer<_>>().map(Some)
+}
+
+/// Whether what is given is as a state says.
+fn fits(state: &Data, given: &Given) -> bool {
+    state.iter().all(|(name, wanted)| given.get(name) == Some(wanted))
 }
 
 impl Making<'_> {
@@ -278,6 +364,12 @@ impl Making<'_> {
     fn part(&mut self, value: &Value, given: &Given, from: Place, inside: i64) -> Answer<()> {
         let (table, kind) = kind_of(value, &COMMON, &PARTS)?;
         let get = |name: &str| table.get(name);
+        if let Some(when) = state(table, "when", given)?
+            && !self.all
+            && !fits(&when, given)
+        {
+            return Ok(());
+        }
         let own = match get("name") {
             None => None,
             Some(Value { kind: Is::Text(name), .. }) => given.get(name),
@@ -326,8 +418,24 @@ impl Making<'_> {
                 None => return Ok(()),
             },
             "text" => (Kind::Text(flags(table)?), written),
+            "slider" => (Kind::Slider, String::new()),
+            "number" => (Kind::WideNumber, String::new()),
+            "check" => (Kind::Check, String::new()),
+            "choice" => (Kind::ComboLabel, String::new()),
+            "list" => (Kind::Combo, String::new()),
             _ => (style(table)?.map_or_else(|| flags(table).map(Kind::Button), Ok)?, written),
         };
+        let change = get("change").map(|value| match &value.kind {
+            Is::Text(name) => Ok(filled(name, given)),
+            _ => Err(wrong(value, "change", "a name", "名称")),
+        });
+        let change = change.transpose()?;
+        let value_now = change.as_deref().map(|name| match given.get(name) {
+            Some(Datum::Number(number)) => Some(*number),
+            _ => None,
+        });
+        let turn = state(table, "turn", given)?;
+        let on = state(table, "on", given)?.is_some_and(|on| fits(&on, given));
         let color = |name: &str| -> Answer<Option<Color>> {
             get(name).map_or(Ok(None), |value| colour(value, name, given))
         };
@@ -335,9 +443,16 @@ impl Making<'_> {
             Some(value) => text(value, "press", given, self.speech)?,
             None => String::new(),
         };
-        let off = matches!(kind, Kind::Button(_)) && !(self.speech.taken)(&press);
+        let is_button = get("press").is_some() || get("turn").is_some() || get("style").is_some();
+        let is_button = is_button || matches!(kind, Kind::Button(_));
+        let off = value_now == Some(None)
+            || is_button && (turn.is_none() || !press.is_empty()) && !(self.speech.taken)(&press);
         let (usual, off_color) = (color("colour")?, color("off")?);
         let over = color("over")?;
+        let end = |name: &str| -> Answer<Option<f64>> {
+            get(name).map_or(Ok(None), |value| number(value, name, given))
+        };
+        let (least, most) = (end("least")?, end("most")?);
         let alpha = get("alpha").map(|v| number(v, "alpha", given)).transpose()?.flatten();
         let scale = get("scale").map(|v| pair(v, "scale", given)).transpose()?.flatten();
         let tooltip = get("tooltip").map(|v| text(v, "tooltip", given, self.speech)).transpose()?;
@@ -345,6 +460,9 @@ impl Making<'_> {
         let made = self.screen.create(kind, &written);
         let made = made.map_err(|why| Problem::new(value.line, why))?;
         self.screen.put_into(made, inside);
+        for item in self.items(get("items"), given)? {
+            self.screen.add_item(made, &item).map_err(|why| Problem::new(value.line, why))?;
+        }
         if let Some(tooltip) = tooltip {
             self.screen.set_tooltip(made, &tooltip).map_err(|why| Problem::new(value.line, why))?;
         }
@@ -361,12 +479,29 @@ impl Making<'_> {
             part.color = if off { off_color.or(usual) } else { usual };
             part.hover = over;
             part.enabled = !off;
+            if let (Some(least), Some(most)) = (least, most) {
+                part.set_limits(least, most);
+            }
+            part.value = value_now.flatten().unwrap_or(if on { 1.0 } else { 0.0 });
         }
-        if !press.is_empty() {
+        if let Some(turn) = turn {
+            self.screen.turns.insert(made, turn);
+        }
+        let name = change.unwrap_or(press);
+        if !name.is_empty() {
             let line = given.line.map(|(line, _)| line);
-            self.screen.presses.insert(made, Press { name: press, line });
+            self.screen.presses.insert(made, Press { name, line, value: 0.0 });
         }
         Ok(())
+    }
+
+    /// The texts of what can be chosen.
+    fn items(&self, value: Option<&Value>, given: &Given) -> Answer<Vec<String>> {
+        let Some(value) = value else { return Ok(vec![]) };
+        let Is::Table(items) = &value.kind else {
+            return Err(wrong(value, "items", "a table", "表"));
+        };
+        items.listed.iter().map(|item| text(item, "items", given, self.speech)).collect()
     }
 
     /// Makes what lies in a box: its own parts, and one for each line that it is given or has.
@@ -384,23 +519,41 @@ impl Making<'_> {
             let text = Kind::Text(Flags::SCROLLS);
             let made = self.screen.create(text, "").map_err(|why| Problem::new(line, why))?;
             self.screen.put_into(made, inside);
+            let bar = table.get("bar").map(|v| number(v, "bar", given)).transpose()?.flatten();
             if let Some(part) = self.screen.part_mut(made) {
                 part.set(Aim::At(at));
                 part.size = Some(size);
+                part.bar = bar.unwrap_or(1.0) as f32;
             }
             (from, inside) = ([0.0; 2], made);
         }
-        for value in &table.listed[1..] {
-            self.part(value, given, from, inside)?;
+        let flow = Flow::read(table, given)?;
+        let each = table.get("each");
+        if each.is_none() && flow.step[1] > 0.0 {
+            // They hang from the upper edge, one after the other. Those that are not there leave no room.
+            let shown = |value: &&Value| {
+                let Is::Table(part) = &value.kind else { return Ok(true) };
+                Ok(self.all || state(part, "when", given)?.is_none_or(|when| fits(&when, given)))
+            };
+            let mut parts = vec![];
+            for value in &table.listed[1..] {
+                if shown(&value)? {
+                    parts.push(value);
+                }
+            }
+            // As with lines, the last one stays in the box if there are too many.
+            let rows = parts.len().div_ceil(flow.columns);
+            let top = from[1] + size[1].max(flow.step[1] * rows as f32);
+            for (number, value) in parts.into_iter().enumerate() {
+                let place = flow.place([from[0], top], number);
+                self.part(value, given, place, inside)?;
+            }
+        } else {
+            for value in &table.listed[1..] {
+                self.part(value, given, from, inside)?;
+            }
         }
-        if let Some(value) = table.get("flow")
-            && !matches!(&value.kind, Is::Text(flow) if flow == "down")
-        {
-            return Err(wrong(value, "flow", "\"down\"", " \"down\""));
-        }
-        let Some(each) = table.get("each") else { return Ok(()) };
-        let step = table.get("step").map(|v| number(v, "step", given)).transpose()?.flatten();
-        let step = step.unwrap_or(0.0) as f32;
+        let Some(each) = each else { return Ok(()) };
         let written;
         let lines = match (own, table.get("lines")) {
             (Some(Datum::Lines(lines)), _) => lines,
@@ -411,10 +564,11 @@ impl Making<'_> {
             _ => return Ok(()),
         };
         // They hang from the upper edge. Those that have no room begin higher.
-        let top = from[1] + size[1].max(step * lines.len() as f32);
+        let rows = lines.len().div_ceil(flow.columns);
+        let top = from[1] + size[1].max(flow.step[1] * rows as f32);
         for (number, line) in lines.iter().enumerate() {
             let given = Given { line: Some((number, line)), screen: given.screen };
-            let place = [from[0], top - step * (number + 1) as f32];
+            let place = flow.place([from[0], top], number);
             self.part(each, &given, place, inside)?;
         }
         Ok(())
@@ -578,8 +732,13 @@ fn mesh(
 
 /// The frame of a button, if it has one.
 fn style(table: &Table) -> Answer<Option<Kind>> {
-    const STYLES: [(&str, Kind); 3] =
-        [("game", Kind::GameButton), ("in_game", Kind::InGameButton), ("answer", Kind::Answer)];
+    const STYLES: [(&str, Kind); 5] = [
+        ("game", Kind::GameButton),
+        ("in_game", Kind::InGameButton),
+        ("answer", Kind::Answer),
+        ("tab", Kind::Tab),
+        ("saved_game", Kind::SavedGame),
+    ];
     let Some(value) = table.get("style") else { return Ok(None) };
     let Is::Text(name) = &value.kind else {
         return Err(wrong(value, "style", "a text", "文字"));
@@ -614,12 +773,26 @@ impl Page {
         let mut data = Data::new();
         self.table.listed.iter().for_each(|value| names(value, &mut data));
         let speech = Speech { words: &|_| None, language: "en", taken: &|_| true };
-        self.make(-1, &data, &speech).map(|_| ())
+        self.made(-1, &data, &speech, true).map(|_| ())
+    }
+
+    /// The state that it begins with.
+    pub(crate) fn start(&self) -> Data {
+        // It has been read before.
+        state(&self.table, "start", &Given::nothing(&Data::new()))
+            .ok()
+            .flatten()
+            .unwrap_or_default()
     }
 
     /// The screen with this to show.
     pub fn make(&self, number: i64, data: &Data, speech: &Speech) -> Answer<Screen> {
+        self.made(number, data, speech, false)
+    }
+
+    fn made(&self, number: i64, data: &Data, speech: &Speech, all: bool) -> Answer<Screen> {
         let table = &self.table;
+        state(table, "start", &Given::nothing(data))?;
         if let Some((name, value)) = table.named.iter().find(|(n, _)| !WHOLE.contains(&n.as_str()))
         {
             let name = short(name);
@@ -640,7 +813,7 @@ impl Page {
         if let Some(value) = table.get("press") {
             screen.press = Some(text(value, "press", &given, speech)?);
         }
-        let mut making = Making { screen, speech };
+        let mut making = Making { screen, speech, all };
         for value in &table.listed {
             making.part(value, &given, [0.0; 2], -1)?;
         }
@@ -800,7 +973,7 @@ mod tests {
              { \"button\", press = \"nobody\", colour = 1, off = { 1, 0, 0 } } }",
         );
         let screen = made(&page.unwrap(), [("all".to_owned(), lines(2))].into());
-        assert_eq!(screen.presses[&1], Press { name: "choose".into(), line: Some(1) });
+        assert_eq!(screen.presses[&1], Press { name: "choose".into(), line: Some(1), value: 0.0 });
         let off = screen.part(2).unwrap();
         assert_eq!((off.enabled, off.color), (false, Some([1.0, 0.0, 0.0, 1.0])));
     }
@@ -816,6 +989,45 @@ mod tests {
             texts(&screen).iter().map(|text| text.0).collect::<Vec<_>>(),
             ["Yes, in the files", "否"]
         );
+    }
+
+    #[test]
+    fn chinese_letters_get_the_room_that_those_of_the_game_have() {
+        assert_eq!(spaced("第 3 天（1:05）"), "第 3 天 （ 1:05） ".trim_end());
+        assert_eq!(spaced("战 斗 AI"), "战 斗 AI");
+    }
+
+    #[test]
+    fn pages_turn_and_what_nobody_gives_is_off() {
+        let page = Page::read(
+            "return { start = { page = \"a\" },\n\
+             { \"button\", style = \"tab\", turn = { page = \"b\" }, on = { page = \"b\" } },\n\
+             { \"slider\", change = \"size\", least = 10, most = 20 }, { \"check\", change = \"nobody\" },\n\
+             { \"box\", when = { page = \"b\" }, { \"text\", text = \"{size}\" } } }",
+        );
+        let page = page.unwrap();
+        let shown = |on: &str| {
+            let state = [("page", Datum::Text(on.into())), ("size", Datum::Number(12.0))];
+            made(&page, state.map(|(name, datum)| (name.to_owned(), datum)).into())
+        };
+        let (first, second) = (shown("a"), shown("b"));
+        assert_eq!((first.parts().len(), second.parts().len()), (3, 4));
+        assert_eq!((first.parts()[0].value, second.parts()[0].value), (0.0, 1.0));
+        let slider = &first.parts()[1];
+        assert_eq!((slider.value, slider.least, slider.most), (12.0, 10.0, 20.0));
+        assert_eq!([slider.enabled, first.parts()[2].enabled], [true, false]);
+        assert_eq!(second.parts()[3].text, "12");
+    }
+
+    #[test]
+    fn a_grid_goes_across_and_then_down() {
+        let page = Page::read(
+            "return { { \"box\", name = \"all\", size = { 0, 50 }, flow = \"grid\", columns = 2, step = { 30, 20 },\n\
+             each = { \"text\" } } }",
+        );
+        let screen = made(&page.unwrap(), [("all".to_owned(), lines(3))].into());
+        let places: Vec<_> = screen.parts().iter().map(|part| part.at).collect();
+        assert_eq!(places, [[0.0, 30.0], [30.0, 30.0], [0.0, 10.0]]);
     }
 
     #[test]

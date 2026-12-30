@@ -46,6 +46,8 @@ pub struct Campaign {
     pub module: PathBuf,
     /// Where its scripts keep files.
     pub files: PathBuf,
+    /// Where its saved games are. Without it nothing is saved.
+    pub saves: Option<PathBuf>,
     /// The language of its texts, by the name of the folder in `languages`.
     pub language: String,
     /// Begins with the main menu, and not with a new campaign.
@@ -145,6 +147,7 @@ impl Start {
             let mut module = Module::open_translated(&campaign.module, words)?;
             module.machine.storage = Some(campaign.files.clone());
             module.first_menu = campaign.first_menu;
+            module.saves = campaign.saves.clone();
             module.shows_scenes = self.shelf.is_some();
             module.shelf = self.shelf.clone().map(|shelf| shelf as Rc<dyn Shelf>);
             Ok(module)
@@ -190,6 +193,8 @@ pub struct Session<'a> {
     record: Option<PathBuf>,
     /// Where the last frame was between two steps.
     pub part: f64,
+    /// A picture has been drawn since the game went on.
+    drawn: bool,
     /// The last line that a plugin's mistake was worth.
     pub trouble: Option<String>,
     costs: Costs,
@@ -279,6 +284,7 @@ impl<'a> Session<'a> {
             clips,
             record: setup.record,
             part: 0.0,
+            drawn: false,
             trouble: None,
             costs: Costs::default(),
             reach: Reach::default(),
@@ -384,6 +390,7 @@ impl<'a> Session<'a> {
                 self.trouble = Some(told.to_string());
             }
         }
+        self.drawn = true;
         let step = self.play.clock().steps();
         self.drawer.draw(&self.play.plugins.world(), step, part)
     }
@@ -493,12 +500,34 @@ impl<'a> Session<'a> {
     /// Goes into the scene of a mission if scripts want one. Whoever lets the game go on calls this behind it.
     /// If that goes wrong, the menu opens again, and the log says why.
     pub fn follow_mission(&mut self) {
+        self.look_up_screens();
         let Some(wanted) = self.play.plugins.world().mission_wanted() else { return };
         let went = wanted
             .map_err(|why| why.to_string())
             .and_then(|scene| self.go_into(&scene).map_err(|error| format!("{scene}: {error:#}")));
         if let Err(why) = went {
             self.play.plugins.refuse_mission(&why);
+        }
+    }
+
+    /// Looks up the meshes of screens that nobody has drawn yet. Buttons can only be touched where these are.
+    fn look_up_screens(&mut self) {
+        if std::mem::take(&mut self.drawn) {
+            return;
+        }
+        let world = self.play.plugins.world();
+        let (Some(shelf), Some(game), Some(module)) = (&self.start.shelf, self.game, &world.module)
+        else {
+            return;
+        };
+        let size = self.drawer.size().map(|edge| edge as f32);
+        if world.wants_pointer() {
+            loop {
+                openwarband_screens::draw(&module.machine.screens, &**shelf, size);
+                if !shelf.supply(game) {
+                    break;
+                }
+            }
         }
     }
 

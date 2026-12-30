@@ -6,10 +6,10 @@ mod small;
 #[allow(dead_code)]
 mod support;
 
-use openwarband_play::{Host, Module, Play, Recording, World};
+use openwarband_play::{Host, Module, Options, Play, Recording, World};
 use openwarband_screens::{Blending, Font, Shape, ShapeCorner, Shelf};
 use small::Module as Small;
-use std::rc::Rc;
+use std::{path::PathBuf, rc::Rc};
 use support::{Folder, key, steps};
 
 /// Every mesh is 100 units wide and high, and only `A` is in the font.
@@ -69,15 +69,29 @@ fn font() -> Font {
 
 /// A game that begins with the main menu, after its first two steps.
 fn game(folder: &Folder) -> Play {
+    game_with(folder, None)
+}
+
+fn game_with(folder: &Folder, settings: Option<PathBuf>) -> Play {
     module().write(&folder.0.join("modules/Small"));
     let mut module = Module::open(&folder.0.join("modules/Small")).unwrap();
     module.first_menu = true;
     module.shelf = Some(Rc::new(Squares(font())));
+    module.saves = Some(folder.0.join("saves"));
     // The main menu is touched where its letters are.
-    let words = ["ui_start_a_new_game", "ui_custom_battle", "ui_exit_to_windows"];
+    let words = [
+        "ui_start_a_new_game",
+        "ui_restore_a_saved_game",
+        "ui_custom_battle",
+        "ui_options",
+        "ui_exit_to_windows",
+    ];
     let words = words.map(|name| (name.to_owned(), "A".to_owned()));
     module.machine.words = words.into_iter().collect();
-    let host = Host::with_world(folder.options(), |world: &mut World| world.enter(module));
+    let host = {
+        let options = Options { settings, ..folder.options() };
+        Host::with_world(options, |world: &mut World| world.enter(module))
+    };
     let mut play = Play::new(host.unwrap());
     play.record();
     let now = play.clock().now();
@@ -218,7 +232,9 @@ fn a_plugin_changes_one_part_and_leaves_the_others() {
     let mut play = game(&folder);
     let (texts, problems) = first_menu(&mut play);
     assert!(problems.is_empty(), "{problems:?}");
-    assert_eq!((&*texts[0], &*texts[1], texts.len()), ("main_menu_nord", "New", 10));
+    let new = texts.iter().position(|text| text == "New").unwrap();
+    // Behind it are the eight lines, and before it the picture is still there.
+    assert_eq!((&*texts[0], texts.len() - new), ("main_menu_nord", 9));
 }
 
 #[test]
@@ -227,4 +243,77 @@ fn the_player_can_leave_the_game() {
     let mut play = game(&folder);
     click(&mut play, line(7));
     assert!(play.plugins.world().module.as_ref().unwrap().quits);
+}
+
+#[test]
+fn what_the_player_chooses_on_the_options_goes_to_the_engine_and_is_kept() {
+    let folder = Folder::new("screens-options");
+    folder.write(
+        "modules/Small/screens/options.lua",
+        "return { start = { page = \"one\" },\n\
+         { \"check\", change = \"cheat_mode\", at = { 100, 300 } },\n\
+         { \"check\", change = \"nobody\", at = { 300, 300 } },\n\
+         { \"check\", change = \"walk.brakes\", at = { 500, 300 }, when = { page = \"two\" } },\n\
+         { \"button\", style = \"tab\", at = { 750, 300 }, turn = { page = \"two\" } } }",
+    );
+    let settings = folder.0.join("settings.json");
+    let game = || {
+        module().write(&folder.0.join("modules/Small"));
+        game_with(&folder, Some(settings.clone()))
+    };
+    let chosen = |play: &Play| {
+        let world = play.plugins.world();
+        let cheats = world.module.as_ref().unwrap().machine.options.cheat_mode;
+        (cheats, world.parameters.value("walk.brakes"))
+    };
+    let mut play = game();
+    play.plugins.refresh();
+    let before = chosen(&play);
+    click(&mut play, line(5));
+    // The third one belongs to another page, and nobody has the second.
+    for right in [150.0, 350.0, 550.0] {
+        click(&mut play, [right, 350.0]);
+    }
+    assert_eq!(chosen(&play), (1, before.1));
+    click(&mut play, [730.0, 320.0]);
+    click(&mut play, [550.0, 350.0]);
+    assert_eq!(chosen(&play), (1, 1.0 - before.1));
+    assert_eq!(chosen(&game()), (1, 1.0 - before.1));
+}
+
+#[test]
+fn a_saved_game_goes_on_and_a_damaged_one_says_why_not() {
+    let folder = Folder::new("screens-saves");
+    folder.write(
+        "modules/Small/screens/load_game.lua",
+        "return { start = { chosen = \"\" }, { \"text\", name = \"trouble\", at = { 0, 700 } },\n\
+         { \"box\", name = \"saves\", at = { 100, 300 }, size = { 0, 300 }, step = 150, each = \"line\" },\n\
+         { \"button\", style = \"tab\", at = { 750, 300 }, press = \"restore\" } }"
+            .replace("\"line\"", "{ \"button\", style = \"tab\", turn = { chosen = \"{slot}\" } }")
+            .as_str(),
+    );
+    let mut play = game(&folder);
+    play.plugins.refresh();
+    {
+        let mut world = play.plugins.world_mut();
+        let module = world.module.as_mut().unwrap();
+        module.machine.state.campaign.hours = 30.5;
+        module.save_game("first", "The First").unwrap();
+        module.machine.state.campaign.hours = 0.0;
+        let games = module.saved_games();
+        assert_eq!((games.len(), games[0].title.as_str(), games[0].hours), (1, "The First", 30.5));
+    }
+    folder.write("saves/second.save", "{\"title\":\"The Second\",\"hours\":1}\nnothing");
+    let hours =
+        |play: &Play| play.plugins.world().module.as_ref().unwrap().machine.state.campaign.hours;
+    click(&mut play, line(2));
+    // The newest one is the first line, from 450 up.
+    click(&mut play, [80.0, 470.0]);
+    click(&mut play, [730.0, 320.0]);
+    let (texts, _) = first_menu(&mut play);
+    assert!(texts[0].contains("damaged") || texts[0].contains("损坏"), "{texts:?}");
+    assert_eq!(hours(&play), 0.0);
+    click(&mut play, [80.0, 320.0]);
+    click(&mut play, [730.0, 320.0]);
+    assert!(hours(&play) >= 30.5);
 }

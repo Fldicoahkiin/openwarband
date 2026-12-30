@@ -1,8 +1,10 @@
--- The main menu. Its picture keeps its proportions, with black beside it.
+-- The main menu. Its picture keeps its proportions, with black beside it. The engine gives its `version`.
 return {
 	shape = 16 / 9, dark = true,
 
 	{ "picture", mesh = "main_menu_nord", scale = { 1, 0.75 } },
+	{ "picture", mesh = "warrider_logo", at = { 47, 540 }, scale = { 0.493, 0.68 } },
+	{ "text", name = "version", at = { 239, 524 }, align = "right", scale = { 0.8, 1.07 }, colour = 0x1F0F0A },
 
 	-- `off` is the colour of lines whose event nobody takes.
 	{ "box", name = "lines", at = { 142.4, 190.9 }, size = { 0, 320 }, flow = "down", step = 40,

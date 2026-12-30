@@ -30,6 +30,41 @@ pub struct Options {
     pub skin: i64,
 }
 
+/// An option by its name, with its least and its most value.
+type Named = (&'static str, fn(&mut Options) -> &mut i64, [i64; 2]);
+
+/// What the player can choose on the screen of the options.
+const NAMED: [Named; 10] = [
+    ("damage_to_player", |o| &mut o.damage_to_player, [0, 100]),
+    ("damage_to_friends", |o| &mut o.damage_to_friends, [0, 100]),
+    ("combat_ai", |o| &mut o.combat_ai, [0, 2]),
+    ("campaign_ai", |o| &mut o.campaign_ai, [0, 2]),
+    ("combat_speed", |o| &mut o.combat_speed, [0, 4]),
+    ("battle_size", |o| &mut o.battle_size, [0, 1000]),
+    ("verbose_casualties", |o| &mut o.verbose_casualties, [0, 1]),
+    ("cheat_mode", |o| &mut o.cheat_mode, [0, 1]),
+    ("realistic_headshots", |o| &mut o.realistic_headshots, [0, 1]),
+    ("edit_mode", |o| &mut o.edit_mode, [0, 1]),
+];
+
+impl Options {
+    /// All that the player can choose, by name.
+    pub fn all(&mut self) -> Vec<(&'static str, i64)> {
+        NAMED.iter().map(|(name, which, _)| (*name, *which(self))).collect()
+    }
+
+    /// Chooses something by its name. False if there is nothing of this name.
+    pub fn choose(&mut self, name: &str, value: f64) -> bool {
+        let Some((_, which, [least, most])) = NAMED.iter().find(|(known, ..)| *known == name)
+        else {
+            return false;
+        };
+        // What is no number counts as the least.
+        *which(self) = (value.round() as i64).clamp(*least, *most);
+        true
+    }
+}
+
 impl Default for Options {
     fn default() -> Self {
         Self {
@@ -114,6 +149,14 @@ impl Keys {
     fn key(&self, game_key: i64, other: bool) -> i64 {
         let mapped = usize::try_from(game_key).ok().and_then(|at| self.mapped.get(at));
         mapped.map_or(0, |two| two[usize::from(other)])
+    }
+}
+
+impl Keys {
+    /// What the first or the other key for something is called, or nothing if there is none.
+    pub fn name(&self, game_key: i64, other: bool) -> String {
+        let key = self.key(game_key, other);
+        if key == 0 { String::new() } else { name_of(key) }
     }
 }
 

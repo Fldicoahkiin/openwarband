@@ -40,7 +40,7 @@
 <a id="original"></a>
 ## 原版写死的屏
 
-主菜单、菜单和对话都是引擎自带的文件：[main_menu.lua](../../crates/screens/original/main_menu.lua)、[menu.lua](../../crates/screens/original/menu.lua) 和 [talk.lua](../../crates/screens/original/talk.lua)。在模组或插件的 `screens/` 文件夹里放一个同名的文件，就换成你的，存盘以后马上看到。写错了，日志说明是哪一行，改好以前用回自带的。
+主菜单、存档、选项、菜单和对话都是引擎自带的文件：[main_menu.lua](../../crates/screens/original/main_menu.lua)、[load_game.lua](../../crates/screens/original/load_game.lua)、[options.lua](../../crates/screens/original/options.lua)、[menu.lua](../../crates/screens/original/menu.lua) 和 [talk.lua](../../crates/screens/original/talk.lua)。在模组或插件的 `screens/` 文件夹里放一个同名的文件，就换成你的，存盘以后马上看到。写错了，日志说明是哪一行，改好以前用回自带的。
 
 菜单的全部内容就是这些：
 
@@ -63,13 +63,19 @@ return {
 
 | 屏 | 给它什么 | 按下的名称 |
 |---|---|---|
-| `main_menu` | 没有 | `new_game`、`custom_battle`、`credits`、`quit` |
+| `main_menu` | 引擎的版本 `version` | `new_game`、`load_game`、`custom_battle`、`options`、`credits`、`quit` |
+| `load_game` | `saves`，每行有 `title`、`day`、`time` 和文件名 `slot`；读不了时有原因 `trouble` | `choose_save`、`restore`、`delete_save`、`back` |
+| `options` | 每个选项和每个[参数](parameters.md)现在的值，用它自己的名称；`keys`，每行有 `text`、`first`、`second` | `done` |
 | `menu` | `said`、每行有 `text` 的 `choices`；模组设过的话，还有 `colour` 和 `background`；脚本放了 tableau 的话，还有 `tableau`、`value`、`x`、`y`、`size` | `choose` |
 | `talk` | `speaker`、说话的兵种编号 `face`、`said`、每行有 `text` 的 `answers`；有回答时给一个空的 `hint` | `answer`、`go_on` |
 
 按下的名称在每一屏都管用，所以菜单里也能放一个 `quit` 按钮。没有人接的名称，按钮是关着的。
 
-- [ ] `tutorial`、`load_game`、`multiplayer` 和 `options` 还关着。
+`load_game` 用页面状态里的 `chosen` 知道选了哪一个存档。存档照模组分开放，每个是一个文件，脚本的 `auto_save` 也存在那里。
+
+- [ ] `tutorial` 和 `multiplayer` 还关着。
+- [ ] 选项里灰着的几行还没有接到引擎。按键只能看，还不能改。
+- [ ] 载入游戏那一屏还没有和原版对照过。
 
 文件开头可以写：
 
@@ -78,6 +84,7 @@ return {
 | `dark = true` | 后面看不到游戏的画面 |
 | `shape = 16 / 9` | 保持这个比例，放在窗口中间。不写就和原版一样拉满 |
 | `press = "go_on"` | 按在不是按钮的地方 |
+| `start = { page = "battle" }` | 打开时的页面状态，名称自己取 |
 
 部件可以写：
 
@@ -85,22 +92,28 @@ return {
 |---|---|---|
 | 全部 | `name`、`at`、`scale`、`alpha`、`tooltip` | `scale` 写一个数，或者横竖各一个 |
 | | `colour` | `0xRRGGBB`，或者红、绿、蓝各 0 到 1。网格把它当作光 |
+| | `when` | 页面状态是这样时才有，例如 `when = { page = "sound" }` |
 | `picture` | `mesh` | 文件里网格的名称，或 `meshes.txt` 里的编号 |
 | `text`、`button` | `text` | 文字，或者 `{ name = "ui_options", en = "Options", zh = "选项" }`：先找语言文件里这个名称的文字，没有就用这种语言的 |
 | | `size`、`align` | 一行多宽，和 `left`、`center`、`right`。加上 `top` 从放的位置往下排，不加就往上长 |
 | | `rim`、`single` | 描边。只排一行，多长都不换 |
 | `button` | `press` | 按下时的名称 |
-| | `style` | 带边框的样式：`game`、`in_game`、`answer` |
+| | `style` | 带边框的样式：`game`、`in_game`、`answer`、`tab`、`saved_game` |
+| | `turn`、`on` | 按下后页面状态变成这样，是这样时按钮显得按住了。翻页不用写代码 |
 | | `over`、`off` | 被指着时和关着时的颜色 |
+| `slider`、`number` | `change`、`least`、`most` | 改的是哪个选项或参数，最小和最大。没有这个名称就是灰的 |
+| `check` | `change` | 开或关 |
+| `choice`、`list` | `change`、`items` | 从几项里选一项，用箭头翻或者打开来选。值是第几项，从 0 数 |
 | `view` | `size`、`person` | 多大，兵种编号。没有人就不出现 |
 | | `from`、`toward`、`fov` | 镜头在哪里，朝哪边看，上下能看到多少度。人站在 `{ 0, 0, 0 }`，面朝 +Y，Z 向上，单位是米 |
 | | `ambient`、`sun`、`shines` | 环境光和太阳的颜色，太阳往哪边照 |
 | | `action`、`without` | 做什么动作（`actions.txt` 里的名称），不穿戴什么：`weapons`、`head`、`body`、`feet`、`hands`、`full_helmet` |
 | | `tableau`、`value` | 不放人，改放一个 tableau：`tableau_materials.txt` 里的编号，和告诉它脚本的数 |
-| `box` | `each`、`lines`、`step` | 一行的样子，没有人给时用的行，隔多远一行。从上边往下排，放不下就从更高处开始，最后一行不出框 |
-| | `size`、`scroll` | 多大。写了 `scroll` 就裁掉超出的部分，可以滚动 |
+| `box` | `each`、`lines`、`step` | 一行的样子，没有人给时用的行，隔多远一行。从上边往下排，放不下就从更高处开始，最后一行不出框。不写 `each` 时，框里的部件自己这样排 |
+| | `flow`、`columns` | `"down"`，或者 `"grid"` 和一排几个，这时 `step` 写横竖两个数 |
+| | `size`、`scroll`、`bar` | 多大。写了 `scroll` 就裁掉超出的部分，可以滚动；`bar` 是滚动条宽几倍 |
 
-背包、角色、部队、笔记、交易、选项、存档、大地图上的按钮、战场上的血条和消息，都用同样的写法。数据从模组脚本的操作来，例如 `game.troop_get_inventory_slot`，所以你自己的屏也拿得到。
+背包、角色、部队、笔记、交易、大地图上的按钮、战场上的血条和消息，都用同样的写法。数据从模组脚本的操作来，例如 `game.troop_get_inventory_slot`，所以你自己的屏也拿得到。
 
 - [ ] 这些屏还没有做。
 
@@ -137,7 +150,7 @@ inventory:on("drop", function(from, to)
 end)
 ```
 
-选项这一屏列出每个插件的设置，从它登记的参数自动生成：数字给滑块，几选一给左右翻的框。插件不用为设置写界面。
+- [ ] 选项这一屏列出每个插件的设置和画面包的参数，从它们登记的自动生成：数字给滑块，几选一给左右翻的框。插件不用为设置写界面。
 
 <a id="ways"></a>
 ## 写一屏
@@ -193,6 +206,7 @@ return {
 ## 文字
 
 - 文字写成 `{ zh = …, en = … }`，或者模组语言文件里的名称。
+- 游戏的中文译文在每个汉字后面留一个空格，字距靠它。文件里的中文不用写，引擎会加。
 - 原版的字体照 `font_data.xml` 和 `font.dds` 来。中文字体有 6,763 个汉字，每个 36 点，没有描边。
 - 矢量字体从模组、插件或系统里取，任何大小都清楚，描边和阴影多粗都行。原版字体里没有的字也从这里补。
 - 选项“清晰的文字”换成矢量字体来画，每个字占的位置照原版，所以排版不变。默认关。
@@ -355,7 +369,7 @@ AI 用同样的命令，还能读到屏上每个部件的名称、文字、位�
 | `presentation_set_duration`，带第二个参数 | 关掉指定的一屏 |
 | `start_conversation_presentation` | 叠在对话窗口上的一屏 |
 | 标志 `tf_scrollable_horizontal`、`tf_scrollable_horizontal_style_2` | `box` 能横向滚动 |
-| [ ] `menu_create_new`、`menu_add_item`、`menu_clear_items`、`menu_clear_generated` | 运行时造出来的菜单 |
+| `menu_create_new`、`menu_add_item`、`menu_clear_items`、`menu_clear_generated` | 运行时造出来的菜单 |
 | [ ] `conversation_screen_auto_update_choice` | 对话只有一个选项时自动往下走 |
 | [ ] `set_show_use_tooltip` | 指着能用的东西时的提示 |
 | [ ] `show_hud` | 战场上那一屏显示不显示 |

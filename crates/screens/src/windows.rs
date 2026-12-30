@@ -3,7 +3,7 @@
 
 use crate::{
     Happened, Screen, Screens, What,
-    page::{Data, ORIGINAL, Page, Press, Speech},
+    page::{Data, Datum, ORIGINAL, Page, Press, Speech},
 };
 use std::collections::BTreeMap;
 
@@ -55,13 +55,26 @@ impl Screens {
     /// has left it. The later ones of `pages` lie over the others.
     pub fn show(&mut self, pages: &Pages, name: &str, data: Option<(&Data, &Speech)>) {
         let Some(number) = pages.number(name) else { return };
+        let turned = self.turned.get(&number);
         let made = data.zip(pages.get(name)).map(|((data, speech), page)| {
+            let mut all = page.start();
+            all.extend(
+                data.iter()
+                    .chain(turned.into_iter().flatten())
+                    .map(|(n, d)| (n.clone(), d.clone())),
+            );
             // It has been made once when it was read, so only what it is given can be too much.
-            page.make(number, data, speech).unwrap_or_else(|_| Screen::empty(number))
+            page.make(number, &all, speech).unwrap_or_else(|_| Screen::empty(number))
         });
+        if made.is_none() {
+            self.turned.remove(&number);
+        }
         let at = self.open.iter().position(|screen| screen.presentation == number);
         match (at, made) {
-            (Some(at), Some(made)) if !made.is_like(&self.open[at]) => self.open[at] = made,
+            (Some(at), Some(mut made)) if !made.is_like(&self.open[at]) => {
+                made.scroll_as(&self.open[at]);
+                self.open[at] = made;
+            }
             (Some(at), None) => drop(self.open.remove(at)),
             (None, Some(made)) => {
                 let below = self.open.iter().filter(|s| (number..0).contains(&s.presentation));
@@ -72,13 +85,25 @@ impl Screens {
         self.active = None;
     }
 
-    /// What a screen of the engine calls something that has happened to it, if it has a name for that.
-    pub fn pressed(&self, happened: &Happened) -> Option<Press> {
+    /// Something of the state that the player has turned a screen of the engine to.
+    pub fn state(&self, pages: &Pages, name: &str, of: &str) -> Option<&Datum> {
+        self.turned.get(&pages.number(name)?)?.get(of)
+    }
+
+    /// What a screen of the engine calls something that has happened to it, if it has a name for that. If it changes
+    /// the state of the screen, that is seen the next time that it is shown.
+    pub fn pressed(&mut self, happened: &Happened) -> Option<Press> {
         let screen = self.open.iter().find(|s| s.presentation == happened.presentation)?;
         match happened.what {
-            What::Change(_) => screen.presses.get(&happened.part).cloned(),
+            What::Change(value) => {
+                if let Some(turn) = screen.turns.get(&happened.part) {
+                    let turned = self.turned.entry(happened.presentation).or_default();
+                    turned.extend(turn.clone());
+                }
+                screen.presses.get(&happened.part).map(|press| Press { value, ..press.clone() })
+            }
             What::Press(0) if !screen.part(happened.part)?.kind.is_control() => {
-                screen.press.clone().map(|name| Press { name, line: None })
+                screen.press.clone().map(|name| Press { name, line: None, value: 0.0 })
             }
             _ => None,
         }

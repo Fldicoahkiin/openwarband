@@ -1,7 +1,7 @@
 //! The module that a game is played with: its scripts, and what belongs to a campaign.
 
-use crate::{Error, Event, Result, World, input::Change};
-use openwarband_screens::{Act, Data, Shelf, draw};
+use crate::{Error, Event, Result, SavedGame, World, input::Change};
+use openwarband_screens::{Act, Data, Datum, Shelf, draw};
 use openwarband_script::{Event as Told, Machine, Making, Rules, State, Translation};
 use openwarband_table::{By, Origin};
 use std::{
@@ -65,10 +65,66 @@ pub struct Module {
     before: Option<Box<State>>,
     /// The player wants to leave the game.
     pub quits: bool,
+    /// The folder with the saved games of this module. Without one nothing is saved.
+    pub saves: Option<PathBuf>,
+    pub(crate) front: Front,
+    /// Those that the player can choose from.
+    saved: Vec<SavedGame>,
+    /// Why the one that he has chosen last could not be loaded or deleted.
+    trouble: String,
+    /// What the engine itself has to say to the player.
+    said: Vec<String>,
+    /// What the screen of the options is given.
+    pub(crate) given: Data,
+    /// Options that the player has set in this step.
+    pub(crate) chosen: Vec<(String, f64)>,
 }
 
-/// What the main menu can have the engine do. Its other lines are off until somebody takes them.
-const PRESSES: [&str; 4] = ["new_game", "custom_battle", "credits", "quit"];
+/// Things that the player can do, by `gk_` in `header_triggers.py`, with their names in the language files.
+#[rustfmt::skip]
+const GAME_KEYS: &[(i64, &str, &str)] = &[
+    (0, "ui_move_forward", "Move Forward"), (1, "ui_move_backward", "Move Backward"),
+    (2, "ui_move_left", "Move Left"), (3, "ui_move_right", "Move Right"),
+    (4, "ui_action", "Action"), (5, "ui_jump", "Jump"), (6, "ui_attack", "Attack"),
+    (7, "ui_defend", "Defend"), (8, "ui_kick", "Kick"),
+    (9, "ui_use_ranged_weapon_as_melee", "Toggle Weapon Mode"),
+    (10, "ui_equip_weapon_1", "Equip Item 1"), (11, "ui_equip_weapon_2", "Equip Item 2"),
+    (12, "ui_equip_weapon_3", "Equip Item 3"), (13, "ui_equip_weapon_4", "Equip Item 4"),
+    (14, "ui_equip_next_weapon", "Equip Next Weapon"),
+    (15, "ui_equip_next_shield", "Equip Next Shield"), (16, "ui_drop_weapon", "Drop Weapon"),
+    (17, "ui_sheath_weapon", "Sheath Weapon"),
+    (18, "ui_leave_location_retreat", "Leave Location/Retreat"), (19, "ui_zoom", "Zoom"),
+    (20, "ui_view_outfit", "View Outfit"),
+    (21, "ui_toggle_first_person_view", "Toggle First Person View"),
+    (22, "ui_view_orders", "View Orders"), (43, "ui_character_window", "Character Window"),
+    (44, "ui_inventory_window", "Inventory Window"), (45, "ui_party_window", "Party Window"),
+    (46, "ui_quests_window", "Quests Window"), (47, "ui_game_log_window", "Game Log Window"),
+    (48, "ui_quick_save", "Quick Save"),
+];
+
+/// What screens can have the engine do. Buttons for something else are off until somebody takes it.
+const PRESSES: [&str; 11] = [
+    "new_game",
+    "load_game",
+    "custom_battle",
+    "options",
+    "credits",
+    "quit",
+    "choose_save",
+    "restore",
+    "delete_save",
+    "back",
+    "done",
+];
+
+/// What is seen while nothing else goes on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Front {
+    #[default]
+    Menu,
+    Saves,
+    Options,
+}
 
 /// The numbers of two presentations that the original opens by itself: `game_credits` and
 /// `game_custom_battle_designer`.
@@ -141,6 +197,13 @@ impl Module {
             first_menu: false,
             before: None,
             quits: false,
+            saves: None,
+            front: Front::Menu,
+            saved: vec![],
+            trouble: String::new(),
+            said: vec![],
+            given: Data::new(),
+            chosen: vec![],
         })
     }
 
@@ -206,20 +269,68 @@ impl Module {
         let Some(shelf) = self.shelf.clone() else { return };
         for act in acts {
             let spots = draw(&self.machine.screens, &*shelf, self.window).spots;
-            let press = self.machine.touch(&act, &spots);
-            match press.as_ref().map(|press| press.name.as_str()) {
-                Some("new_game") => self.begin(),
-                Some("custom_battle") => {
+            let Some(press) = self.machine.touch(&act, &spots) else { continue };
+            match press.name.as_str() {
+                "new_game" => self.begin(),
+                "load_game" => {
+                    self.trouble.clear();
+                    self.saved = self.saved_games();
+                    self.front = Front::Saves;
+                }
+                "options" => self.front = Front::Options,
+                "back" | "done" => self.front = Front::Menu,
+                "restore" => self.with_save(Self::load_game),
+                "delete_save" => self.with_save(Self::delete_game),
+                "choose_save" => self.trouble.clear(),
+                "custom_battle" => {
                     // What it does to the campaign does not last.
                     self.before.get_or_insert_with(|| Box::new(self.machine.state.clone()));
                     self.machine.quick_start();
                     self.open_presentation(CUSTOM_BATTLE);
                 }
-                Some("credits") => self.open_presentation(CREDITS),
-                Some("quit") => self.quits = true,
-                _ => {}
+                "credits" => self.open_presentation(CREDITS),
+                "quit" => self.quits = true,
+                // Everything else on the options is one of them.
+                _ => self.chosen.push((press.name, press.value)),
             }
+            self.show_first();
         }
+    }
+
+    /// Does something with the saved game that the player has chosen. What goes wrong is told there.
+    fn with_save(&mut self, does: fn(&mut Self, &str) -> Result<()>) {
+        let machine = &self.machine;
+        let Some(Datum::Text(slot)) = machine.screens.state(&machine.pages, "load_game", "chosen")
+        else {
+            return;
+        };
+        let slot = slot.clone();
+        if slot.is_empty() {
+            return;
+        }
+        self.trouble = does(self, &slot).err().map(|error| error.to_string()).unwrap_or_default();
+        self.saved = self.saved_games();
+    }
+
+    /// The campaign of a saved game goes on.
+    pub(crate) fn goes_on(&mut self) {
+        (self.begun, self.before, self.front) = (true, None, Front::Menu);
+        self.settle();
+    }
+
+    /// The two keys for each thing that the player can do, as they are shown.
+    pub(crate) fn keys_shown(&self) -> Vec<Data> {
+        let keys = &self.machine.keys;
+        let line = |(key, name, usual): (i64, &str, &str)| {
+            let [first, second] = [false, true].map(|other| keys.name(key, other));
+            let text = self.machine.words.text(name).unwrap_or(usual).to_owned();
+            // As the original shows that there is none.
+            let [first, second] =
+                [first, second].map(|key| if key.is_empty() { "/".into() } else { key });
+            let texts = [("text", text), ("first", first), ("second", second)];
+            texts.map(|(name, text)| (name.to_owned(), Datum::Text(text))).into()
+        };
+        GAME_KEYS.iter().copied().map(line).collect()
     }
 
     fn open_presentation(&mut self, number: i64) {
@@ -235,7 +346,29 @@ impl Module {
             || self.wants_mission
             || machine.mission.is_some()
             || machine.screens.has_presentations();
-        machine.show_screen("main_menu", (!busy).then(Data::new).as_ref());
+        let shown = |front| !busy && self.front == front;
+        let games = shown(Front::Saves).then(|| {
+            let line = |saved: SavedGame| {
+                let hours = saved.hours.max(0.0);
+                let minutes = (hours.fract() * 60.0) as u32;
+                Data::from([
+                    ("slot".to_owned(), Datum::Text(saved.slot)),
+                    ("title".to_owned(), Datum::Text(saved.title)),
+                    ("day".to_owned(), Datum::Number((hours / 24.0).floor() + 1.0)),
+                    ("time".to_owned(), Datum::Text(format!("{}:{minutes:02}", hours as u64 % 24))),
+                ])
+            };
+            let lines = self.saved.iter().cloned().map(line).collect();
+            let trouble = Datum::Text(self.trouble.clone());
+            Data::from([("saves".to_owned(), Datum::Lines(lines)), ("trouble".to_owned(), trouble)])
+        });
+        let menu = shown(Front::Menu).then(|| {
+            let version = Datum::Text(concat!("v", env!("CARGO_PKG_VERSION")).to_owned());
+            Data::from([("version".to_owned(), version)])
+        });
+        machine.show_screen("main_menu", menu.as_ref());
+        machine.show_screen("load_game", games.as_ref());
+        machine.show_screen("options", shown(Front::Options).then_some(&self.given));
     }
 
     /// Does what scripts have asked for. Nothing lets the player choose a face yet, so the campaign goes on
@@ -255,12 +388,23 @@ impl Module {
 
     /// What scripts have said to the player, and what is wrong with them, since the last time.
     pub fn told(&mut self) -> Vec<String> {
-        let events = self.machine.take_events().into_iter();
+        let events = self.machine.take_events();
+        if events.iter().any(|event| matches!(event, Told::Asked { operation: "auto_save", .. })) {
+            let name = |troop: &openwarband_script::Troop| troop.name.clone();
+            let title = self.machine.state.campaign.troops.first().map(name).unwrap_or_default();
+            if self.saves.is_some()
+                && let Err(error) = self.save_game("auto", &title)
+            {
+                self.said.push(error.to_string());
+            }
+        }
+        let events = events.into_iter();
         let said = events.filter_map(|event| match event {
             Told::Message { text, .. } => Some(text),
             _ => None,
         });
         let mut lines: Vec<_> = said.collect();
+        lines.append(&mut self.said);
         lines.extend(self.machine.new_mistakes().iter().map(|mistake| mistake.said().to_string()));
         lines
     }

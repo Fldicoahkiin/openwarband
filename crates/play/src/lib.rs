@@ -16,6 +16,7 @@ mod module;
 mod people;
 mod play;
 mod plugin;
+mod saves;
 mod scene;
 mod sight;
 mod sound;
@@ -43,6 +44,7 @@ pub use plugin::{
     Spent, Status, Text, VALUES, Version, Wanted, parameter_page, reference, signature,
     tool_reference,
 };
+pub use saves::SavedGame;
 pub use scene::{Ground, Hit, MaterialId, NoRoute, Route, Scene, ShapeId, Walk, Walker};
 pub use sound::{MOST_VOICES, Playing, SoundEvent, SoundId, VoiceId, Whence};
 pub use surfaces::{Wearer, Worn};

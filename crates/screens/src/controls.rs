@@ -18,8 +18,12 @@ pub const ORIGINAL_CONTROLS: &str = include_str!("../original/controls.lua");
 const BLACK: Color = [0.0, 0.0, 0.0, 1.0];
 
 /// Names of the controls that a file can have.
-const CONTROLS: [&str; 14] = [
+const CONTROLS: [&str; 18] = [
     "button",
+    "tab",
+    "saved_game",
+    "check",
+    "wide_number",
     "answer",
     "game_button",
     "in_game_button",
@@ -39,7 +43,7 @@ const SCROLL_BAR: &str = "scroll_bar";
 /// The parts of a control, and what each can have besides `at` and `scale`.
 const PARTS: [(&str, &[&str]); 4] = [
     ("picture", &["mesh", "over", "held", "on", "touch", "slides", "fills", "lies", "hidden"]),
-    ("text", &["text", "align", "colour", "over", "most"]),
+    ("text", &["text", "align", "colour", "over", "off", "most"]),
     ("box", &["step", "open"]),
     ("bar", &["mesh", "wide", "ends", "handle"]),
 ];
@@ -68,6 +72,7 @@ enum Shows {
         flags: Flags,
         color: Option<Color>,
         over: Option<Color>,
+        off: Option<Color>,
         most: f32,
     },
     /// Its parts once for each thing to choose from.
@@ -180,6 +185,7 @@ fn element(value: &Value) -> Answer<Element> {
             .unwrap_or(Flags::CENTER),
             color: color("colour")?,
             over: color("over")?,
+            off: color("off")?,
             most: number("most")?.unwrap_or(f32::INFINITY),
         },
         "box" => Shows::Items {
@@ -350,6 +356,10 @@ fn control(kind: Kind) -> Option<(&'static str, [i64; 2])> {
         Kind::Answer => ("answer", [0; 2]),
         Kind::GameButton => ("game_button", [0; 2]),
         Kind::InGameButton => ("in_game_button", [0; 2]),
+        Kind::Tab => ("tab", [0; 2]),
+        Kind::SavedGame => ("saved_game", [0; 2]),
+        Kind::Check => ("check", [0; 2]),
+        Kind::WideNumber => ("wide_number", [0; 2]),
         Kind::ImageButton { up, down } => ("image_button", [up, down]),
         Kind::CheckBox { off, on } => ("check_box", [off, on]),
         Kind::Slider => ("slider", [0; 2]),
@@ -406,7 +416,7 @@ impl Looking<'_> {
                 let seen = !hidden || over;
                 self.look.bits.push(Bit { mesh, at, scale, zone, seen, lies: *lies });
             }
-            Shows::Text { text, flags, color, over, most } => {
+            Shows::Text { text, flags, color, over, off, most } => {
                 let text = match text.as_str() {
                     "{text}" => part.text.clone(),
                     "{value}" => format!("{}", part.value),
@@ -414,7 +424,8 @@ impl Looking<'_> {
                     "{item}" => item.map(|(_, text)| text.clone()).unwrap_or_default(),
                     text => text.to_owned(),
                 };
-                let color = color.unwrap_or_else(|| letters(part, touch, *over));
+                let off = off.filter(|_| !part.enabled);
+                let color = off.or(*color).unwrap_or_else(|| letters(part, touch, *over));
                 let (flags, most) = (*flags, *most);
                 self.look.lines.push(Line { text, flags, at, scale, color, most });
             }

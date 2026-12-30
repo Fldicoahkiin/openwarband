@@ -40,7 +40,7 @@ Keyboard and gamepad move between parts that can be pressed, to the nearest one 
 <a id="original"></a>
 ## Screens that the original has built in
 
-The main menu, game menus and dialogs are files that come with the engine: [main_menu.lua](../crates/screens/original/main_menu.lua), [menu.lua](../crates/screens/original/menu.lua) and [talk.lua](../crates/screens/original/talk.lua). Put a file of the same name into the folder `screens/` of your module or of a plugin, and it takes the place of the original one. A saved change is seen at once. With a mistake in it, the log names the line, and the original one is back until it is put right.
+The main menu, saved games, options, game menus and dialogs are files that come with the engine: [main_menu.lua](../crates/screens/original/main_menu.lua), [load_game.lua](../crates/screens/original/load_game.lua), [options.lua](../crates/screens/original/options.lua), [menu.lua](../crates/screens/original/menu.lua) and [talk.lua](../crates/screens/original/talk.lua). Put a file of the same name into the folder `screens/` of your module or of a plugin, and it takes the place of the original one. A saved change is seen at once. With a mistake in it, the log names the line, and the original one is back until it is put right.
 
 This is all of a game menu:
 
@@ -63,13 +63,19 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 
 | Screen | Is given | Presses |
 |---|---|---|
-| `main_menu` | Nothing | `new_game`, `custom_battle`, `credits`, `quit` |
+| `main_menu` | `version` of the engine | `new_game`, `load_game`, `custom_battle`, `options`, `credits`, `quit` |
+| `load_game` | `saves` with `title`, `day`, `time` and `slot`, the name of the file, and `trouble`: why one could not be loaded | `choose_save`, `restore`, `delete_save`, `back` |
+| `options` | The present value of each option and of each [parameter](parameters.md), by its own name, and `keys` with `text`, `first` and `second` | `done` |
 | `menu` | `said`, `choices` with `text`, `colour` and `background` if the module has chosen them, and `tableau` with `value`, `x`, `y` and `size` where a script has put one | `choose` |
 | `talk` | `speaker`, `face`: the number of the troop that speaks, `said`, `answers` with `text`, and an empty `hint` where there are answers | `answer`, `go_on` |
 
 A press does the same on every screen, so a game menu can have a button for `quit`. A button with a press that nobody takes is off.
 
-- [ ] `tutorial`, `load_game`, `multiplayer` and `options` are off.
+`load_game` knows from `chosen` in the state of the page which game is meant. Saved games are kept for each module by itself, each in a file, and `auto_save` of scripts goes there too.
+
+- [ ] `tutorial` and `multiplayer` are off.
+- [ ] The grey lines of the options do nothing yet. Keys can be seen, and not changed.
+- [ ] The screen of saved games has not been compared with the original.
 
 What stands at the beginning of a file:
 
@@ -78,6 +84,7 @@ What stands at the beginning of a file:
 | `dark = true` | Nothing of the game is seen behind it |
 | `shape = 16 / 9` | Keeps these proportions, in the middle of the window. Without it, it is stretched as in the original |
 | `press = "go_on"` | A press on anything that is no button |
+| `start = { page = "battle" }` | The state of the page when it opens. The names are yours |
 
 What a part can have:
 
@@ -85,22 +92,28 @@ What a part can have:
 |---|---|---|
 | All | `name`, `at`, `scale`, `alpha`, `tooltip` | `scale` is one number, or one across and one up |
 | | `colour` | `0xRRGGBB`, or red, green and blue from 0 to 1. A mesh takes it as light |
+| | `when` | It is there only while the state of the page is like this, such as `when = { page = "sound" }` |
 | `picture` | `mesh` | A name in the files, or a number in `meshes.txt` |
 | `text`, `button` | `text` | Words, or `{ name = "ui_options", en = "Options", zh = "选项" }`: the text of that name in the language files, or else that of the language |
 | | `size`, `align` | How wide its lines are, and `left`, `center` or `right`. With `top` it hangs from its place, and otherwise it grows upwards |
 | | `rim`, `single` | With a rim. On one line, however long it is |
 | `button` | `press` | What it is called when it is pressed |
-| | `style` | `game`, `in_game` or `answer` for one with a frame |
+| | `style` | `game`, `in_game`, `answer`, `tab` or `saved_game` for one with a frame |
+| | `turn`, `on` | The state that the page has after it is pressed, and the one in which it looks pressed. Turning pages needs no code |
 | | `over`, `off` | Its colour under the pointer, and while it is off |
+| `slider`, `number` | `change`, `least`, `most` | Which option or parameter it changes, and the least and the most. With a name that is not there it is grey |
+| `check` | `change` | On or off |
+| `choice`, `list` | `change`, `items` | One of several, turned over with arrows or chosen from a list that opens. The value is its place, from 0 |
 | `view` | `size`, `person` | How large it is, and the number of a troop. Without anybody it is not there |
 | | `from`, `toward`, `fov` | Where the camera is, where it looks, and how many degrees it sees from below to above. He stands at `{ 0, 0, 0 }`, looks along +Y, and Z is up. In metres |
 | | `ambient`, `sun`, `shines` | The colour of the light from all sides and of the sun, and the way that it shines |
 | | `action`, `without` | What he does, by its name in `actions.txt`, and what he leaves out: `weapons`, `head`, `body`, `feet`, `hands`, `full_helmet` |
 | | `tableau`, `value` | In place of a person: a number in `tableau_materials.txt`, and what its script is told |
-| `box` | `each`, `lines`, `step` | One line, the lines if nobody gives any, and how far it is from one to the next. They go down from the upper edge. If there are too many they begin higher, so that the last one stays in the box |
-| | `size`, `scroll` | How large it is. With `scroll` it cuts off what is beyond it, and scrolls |
+| `box` | `each`, `lines`, `step` | One line, the lines if nobody gives any, and how far it is from one to the next. They go down from the upper edge. If there are too many they begin higher, so that the last one stays in the box. Without `each`, the parts of the box itself lie like this |
+| | `flow`, `columns` | `"down"`, or `"grid"` with so many in a row. Then `step` has two numbers, across and down |
+| | `size`, `scroll`, `bar` | How large it is. With `scroll` it cuts off what is beyond it, and scrolls. `bar` is how many times as wide the bar is |
 
-The inventory, the character, the party, the notes, trade, options, saved games, the buttons on the map, and the bars and messages of a battle are written in the same way. Their data come from operations of module scripts, such as `game.troop_get_inventory_slot`, so your own screens get the same.
+The inventory, the character, the party, the notes, trade, the buttons on the map, and the bars and messages of a battle are written in the same way. Their data come from operations of module scripts, such as `game.troop_get_inventory_slot`, so your own screens get the same.
 
 - [ ] These are still to be made.
 
@@ -137,7 +150,7 @@ inventory:on("drop", function(from, to)
 end)
 ```
 
-The options list the settings of every plugin, made from the parameters that it has registered: a slider for a number, and a box to turn over for a choice. Plugins need no screen for them.
+- [ ] The options list the settings of every plugin and the parameters of visual packs, made from what they have registered: a slider for a number, and a box to turn over for a choice. Plugins need no screen for them.
 
 <a id="ways"></a>
 ## Writing a screen
@@ -193,6 +206,7 @@ The module comes first, and then the plugins in their order. Where two change th
 ## Texts
 
 - A text is written as `{ zh = …, en = … }`, or as a name in the language files of the module.
+- The Chinese texts of the game have a space behind each letter, which sets them apart. In your files you need none, the engine adds them.
 - Fonts of the original are used as `font_data.xml` and `font.dds` say. The Chinese one has 6,763 Chinese letters of 36 points and no rim.
 - Vector fonts come from the module, a plugin or the system. They are sharp at any size, with rims and shadows as thick as you like, and fill in for letters that a font of the original does not have.
 - The option "Sharp texts" draws with a vector font but leaves every letter the room it has in the original, so nothing moves. It is off by default.
@@ -355,7 +369,7 @@ On the left is an operation of the module system, and on the right the part that
 | `presentation_set_duration` with a second parameter | Closes the screen that it names |
 | `start_conversation_presentation` | A screen over the window of a dialog |
 | The flags `tf_scrollable_horizontal` and `tf_scrollable_horizontal_style_2` | A `box` that scrolls across |
-| [ ] `menu_create_new`, `menu_add_item`, `menu_clear_items`, `menu_clear_generated` | Menus that are made while the game runs |
+| `menu_create_new`, `menu_add_item`, `menu_clear_items`, `menu_clear_generated` | Menus that are made while the game runs |
 | [ ] `conversation_screen_auto_update_choice` | A dialog with a single choice goes on by itself |
 | [ ] `set_show_use_tooltip` | The words at something that can be used |
 | [ ] `show_hud` | Whether the screen of a battle is shown |

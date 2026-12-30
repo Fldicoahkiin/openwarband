@@ -392,7 +392,7 @@ impl Drawing<'_> {
                 (raised, up) = (scrolled - reach, scrolled);
                 if reach > 0.0 {
                     self.spot(i32::MIN, Spot { reach, ..spot(Zone::Room, inside) }, edges);
-                    self.bar(&spot, [at, [w, h]], [scrolled, reach], edges);
+                    self.bar(&spot, [at, [w, h]], [scrolled, reach], part.bar, edges);
                 }
             }
             rooms.push(Some(([at[0], at[1] + raised], inside)));
@@ -491,6 +491,7 @@ impl Drawing<'_> {
         spot: &dyn Fn(Zone, Edges) -> Spot,
         [[x, y], [w, h]]: [Place; 2],
         [scrolled, reach]: [f32; 2],
+        wider: f32,
         edges: Edges,
     ) {
         let plain = Part::new(Kind::Mesh(0));
@@ -501,7 +502,7 @@ impl Drawing<'_> {
         let controls = self.controls;
         for bar in controls.bars() {
             let (from, long) = if bar.handle { (lower, long) } else { (y, h) };
-            let at = [x + w + bar.at[0], from + bar.at[1]];
+            let at = [x + w + bar.at[0] * wider, from + bar.at[1]];
             let ends = bar.ends.min(long / 2.0);
             let [low, middle, high] = &bar.meshes;
             for (mesh, up, long) in
@@ -509,7 +510,7 @@ impl Drawing<'_> {
             {
                 // As wide and as long as it has to be, whatever size the mesh has.
                 let Some([wide, high]) = extent(&self.shelf.named(mesh)) else { continue };
-                let scale = [bar.wide / wide, long / high];
+                let scale = [bar.wide * wider / wide, long / high];
                 let place = [[at[0], at[1] + up], scale];
                 self.mesh(Mesh::Named(mesh.clone()), &plain, place, edges);
             }

@@ -14,12 +14,33 @@ return {
 		{ "picture", mesh = "medium_button", held = "medium_button_down", at = { -74, -1 }, scale = 0.56,
 			touch = "whole" },
 		-- Smaller if it is wider than `most`.
-		{ "text", text = "{text}", at = { 0, 4.1 }, scale = 1.3, most = 101, over = 0x057805 },
+		{ "text", text = "{text}", at = { 0, 4.1 }, scale = 1.3, most = 101, over = 0x057805, off = 0x8C7E60 },
 	},
 	in_game_button = {
 		{ "picture", mesh = "mp_inventory_button", at = { -106.15, 0 }, touch = "whole" },
 		{ "text", text = "{text}", at = { 0, 4.2 }, scale = 1.3, over = 0x057805 },
 	},
+	-- Those of the options and of saved games.
+	tab = {
+		{ "picture", mesh = "button2_up", over = "button2_hl", held = "button2_down", on = "button2_down",
+			at = { -42, 0 }, scale = { 0.629, 0.505 }, touch = "whole" },
+		{ "text", text = "{text}", at = { 0, 9 }, scale = 0.95, most = 78 },
+	},
+	saved_game = {
+		{ "picture", mesh = "restore_game_panel", over = "restore_game_panel_down", on = "restore_game_panel_down",
+			scale = 0.45, touch = "whole" },
+	},
+	wide_number = {
+		{ "picture", mesh = "text_box_border_l", scale = { 0.25, 0.23 }, touch = "typing" },
+		{ "picture", mesh = "text_box_border_m", at = { 6.25, 0 }, scale = { 0.333, 0.23 }, touch = "typing" },
+		{ "picture", mesh = "text_box_border_r", at = { 72.85, 0 }, scale = { 0.25, 0.23 }, touch = "typing" },
+		{ "text", text = "{value}", at = { -2, 1.6 }, align = "left", colour = 0xFFFFFF, off = 0x606060 },
+		{ "picture", mesh = "small_arrow_up", over = "small_arrow_up_hl", held = "small_arrow_up_clicked",
+			at = { 81, 12.6 }, scale = 0.14, touch = "more" },
+		{ "picture", mesh = "small_arrow_down", over = "small_arrow_down_hl", held = "small_arrow_down_clicked",
+			at = { 81, -1 }, scale = 0.14, touch = "less" },
+	},
+	check = { { "picture", mesh = "checkbox_off", on = "checkbox_on", touch = "whole" } },
 	-- Their meshes come from whoever makes them.
 	image_button = { { "picture", mesh = "{first}", held = "{second}", on = "{second}", touch = "whole" } },
 	check_box = { { "picture", mesh = "{first}", on = "{second}", touch = "whole" } },
@@ -42,7 +63,7 @@ return {
 		{ "picture", mesh = "text_box_border_l", scale = { 0.25, 0.26 }, touch = "typing" },
 		{ "picture", mesh = "text_box_border_m", at = { 6.25, 0 }, scale = { 0.1875, 0.26 }, touch = "typing" },
 		{ "picture", mesh = "text_box_border_r", at = { 43.75, 0 }, scale = { 0.25, 0.26 }, touch = "typing" },
-		{ "text", text = "{value}", at = { -2, 2.6 }, align = "left", colour = 0xFFFFFF },
+		{ "text", text = "{value}", at = { -2, 2.6 }, align = "left", colour = 0xFFFFFF, off = 0x606060 },
 		{ "picture", mesh = "small_arrow_up", over = "small_arrow_up_hl", held = "small_arrow_up_clicked",
 			at = { 52, 13.8 }, scale = 0.133, touch = "more" },
 		{ "picture", mesh = "small_arrow_down", over = "small_arrow_down_hl", held = "small_arrow_down_clicked",
@@ -62,7 +83,7 @@ return {
 	combo = {
 		{ "picture", mesh = "button_drop", over = "button_drop_hl", held = "button_drop_clicked",
 			at = { -108.5, 0 }, scale = { 1, 0.5 }, touch = "whole" },
-		{ "text", text = "{chosen}", at = { 0, 6.6 }, colour = 0x000000 },
+		{ "text", text = "{chosen}", at = { 0, 6.6 }, colour = 0x000000, off = 0x8C7E60 },
 		-- One for each thing to choose from, while the list is open.
 		{ "box", open = true, at = { -108.5, -29.15 }, step = -29.15,
 			{ "picture", mesh = "button_drop_child", over = "button_drop_child_hl", scale = { 1, 0.5 },
@@ -82,7 +103,7 @@ return {
 			at = { -164, 0 }, scale = 0.4, touch = "less" },
 		{ "picture", mesh = "cb_ui_comp_arrow_r_d", over = "cb_ui_comp_arrow_r_hl", held = "cb_ui_comp_arrow_r_p",
 			at = { 120, 0 }, scale = 0.4, touch = "more" },
-		{ "text", text = "{chosen}", at = { 0, 7.5 }, colour = 0x000000 },
+		{ "text", text = "{chosen}", at = { 0, 7.5 }, colour = 0x000000, off = 0x8C8A75 },
 	},
 
 	-- Beside what scrolls: the trough and the handle, each with a lower end, a middle and an upper end.

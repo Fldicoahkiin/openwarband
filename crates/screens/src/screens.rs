@@ -1,6 +1,10 @@
 //! The screens that are open, one over the other.
 
-use crate::{Aim, Controls, Kind, Paintings, Part, Place, View, page::Press, spots::Touched};
+use crate::{
+    Aim, Controls, Kind, Paintings, Part, Place, View,
+    page::{Data, Press},
+    spots::Touched,
+};
 use openwarband_table::{Words, say};
 use std::{
     collections::BTreeMap,
@@ -38,6 +42,8 @@ pub struct Screen {
     parts: Vec<Part>,
     /// What its file calls the buttons that are pressed, by their numbers, and a press on anything else.
     pub(crate) presses: BTreeMap<i64, Press>,
+    /// What buttons change about the state of the screen itself.
+    pub(crate) turns: BTreeMap<i64, Data>,
     pub(crate) press: Option<String>,
     /// New parts go into this one.
     container: Option<u32>,
@@ -60,6 +66,7 @@ impl Screen {
             shape: None,
             parts: vec![],
             presses: BTreeMap::new(),
+            turns: BTreeMap::new(),
             press: None,
             container: None,
             time: 0.0,
@@ -80,8 +87,19 @@ impl Screen {
         };
         self.parts.len() == open.parts.len()
             && self.parts.iter().zip(&open.parts).all(same)
-            && (self.dark, self.shape, &self.presses, &self.press)
-                == (open.dark, open.shape, &open.presses, &open.press)
+            && (self.dark, self.shape, &self.presses, &self.turns, &self.press)
+                == (open.dark, open.shape, &open.presses, &open.turns, &open.press)
+    }
+
+    /// Takes over from the one before how far things are scrolled, if it has the same parts.
+    pub(crate) fn scroll_as(&mut self, before: &Self) {
+        if self.parts.len() == before.parts.len() {
+            for (new, old) in self.parts.iter_mut().zip(&before.parts) {
+                if new.kind == old.kind && new.size == old.size {
+                    new.scrolled = old.scrolled;
+                }
+            }
+        }
     }
 
     pub fn parts(&self) -> &[Part] {
@@ -246,6 +264,8 @@ pub struct Screens {
     pub names_things: bool,
     /// What the player is touching.
     pub(crate) touched: Touched,
+    /// The state that the player has turned screens of the engine to, by their numbers.
+    pub(crate) turned: BTreeMap<i64, Data>,
     /// What controls look like.
     pub controls: Look,
     /// What the tableaus show that are on open screens. Whoever runs scripts puts them here.
