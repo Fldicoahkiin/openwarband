@@ -1,0 +1,123 @@
+//! What scripts have to do with the world outside: the options and keys of the player, and what is asked of
+//! whoever shows the game.
+
+use crate::machine::{Does, Given, Machine};
+use std::collections::BTreeSet;
+
+/// What the player has chosen. It belongs to the player, so it is not part of a saved game.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Options {
+    /// 0 is a quarter, 1 a half, and 2 all of it.
+    pub damage_to_player: i64,
+    /// 0 is a half, 1 three quarters, and 2 all of it.
+    pub damage_to_friends: i64,
+    /// 0 is good, 1 is average, and 2 is poor.
+    pub combat_ai: i64,
+    pub campaign_ai: i64,
+    /// From 0, the slowest, to 4.
+    pub combat_speed: i64,
+    /// From 0 to 1000.
+    pub battle_size: i64,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            damage_to_player: 1,
+            damage_to_friends: 1,
+            combat_ai: 1,
+            campaign_ai: 1,
+            combat_speed: 2,
+            battle_size: 500,
+        }
+    }
+}
+
+/// The keys of the player, by the numbers of `header_triggers.py`. Whoever reads the keyboard fills this in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Keys {
+    pub down: BTreeSet<i64>,
+    /// Those that have gone down since the last time triggers ran.
+    pub clicked: BTreeSet<i64>,
+    pub released: BTreeSet<i64>,
+}
+
+type Choice = fn(&mut Options) -> &mut i64;
+
+fn choice(m: &mut Machine, v: Given, which: Choice) -> bool {
+    let value = *which(&mut m.options);
+    m.put(v, 0, value);
+    true
+}
+
+fn choose(m: &mut Machine, v: Given, which: Choice, most: i64) -> bool {
+    *which(&mut m.options) = m.get(v, 0).clamp(0, most);
+    true
+}
+
+pub(crate) const OPERATIONS: &[(&str, Does)] = &[
+    ("key_is_down", |m, v| m.keys.down.contains(&m.get(v, 0))),
+    ("key_clicked", |m, v| m.keys.clicked.contains(&m.get(v, 0))),
+    ("key_released", |m, v| m.keys.released.contains(&m.get(v, 0))),
+    ("options_get_damage_to_player", |m, v| choice(m, v, |o| &mut o.damage_to_player)),
+    ("options_set_damage_to_player", |m, v| choose(m, v, |o| &mut o.damage_to_player, 2)),
+    ("options_get_damage_to_friends", |m, v| choice(m, v, |o| &mut o.damage_to_friends)),
+    ("options_set_damage_to_friends", |m, v| choose(m, v, |o| &mut o.damage_to_friends, 2)),
+    ("options_get_combat_ai", |m, v| choice(m, v, |o| &mut o.combat_ai)),
+    ("options_set_combat_ai", |m, v| choose(m, v, |o| &mut o.combat_ai, 2)),
+    ("options_get_campaign_ai", |m, v| choice(m, v, |o| &mut o.campaign_ai)),
+    ("options_set_campaign_ai", |m, v| choose(m, v, |o| &mut o.campaign_ai, 2)),
+    ("game_get_reduce_campaign_ai", |m, v| choice(m, v, |o| &mut o.campaign_ai)),
+    ("options_get_combat_speed", |m, v| choice(m, v, |o| &mut o.combat_speed)),
+    ("options_set_combat_speed", |m, v| choose(m, v, |o| &mut o.combat_speed, 4)),
+    ("options_get_battle_size", |m, v| choice(m, v, |o| &mut o.battle_size)),
+    ("options_set_battle_size", |m, v| choose(m, v, |o| &mut o.battle_size, 1000)),
+    ("game_in_multiplayer_mode", |_, _| false),
+    ("set_show_messages", |m, v| {
+        m.state.show_messages = m.get(v, 0) != 0;
+        true
+    }),
+];
+
+/// These change nothing that a script can see. They are told to whoever shows the game, with their values.
+pub(crate) const ASKED: &[&str] = &[
+    "auto_save",
+    "change_screen_buy_mercenaries",
+    "change_screen_controls",
+    "change_screen_equip_other",
+    "change_screen_exchange_members",
+    "change_screen_exchange_with_party",
+    "change_screen_give_members",
+    "change_screen_loot",
+    "change_screen_map",
+    "change_screen_map_conversation",
+    "change_screen_mission",
+    "change_screen_notes",
+    "change_screen_options",
+    "change_screen_quit",
+    "change_screen_return",
+    "change_screen_trade",
+    "change_screen_trade_prisoners",
+    "change_screen_training",
+    "change_screen_view_character",
+    "music_set_culture",
+    "music_set_situation",
+    "play_cue_track",
+    "play_sound",
+    "play_track",
+    "question_box",
+    "set_shader_param_float",
+    "set_shader_param_float4",
+    "set_shader_param_int",
+    "stop_all_sounds",
+    "stop_sound_channel",
+    "talk_info_set_line",
+    "talk_info_set_relation_bar",
+    "talk_info_show",
+    "tutorial_box",
+    "tutorial_message",
+    "tutorial_message_set_background",
+    "tutorial_message_set_center_justify",
+    "tutorial_message_set_position",
+    "tutorial_message_set_size",
+];

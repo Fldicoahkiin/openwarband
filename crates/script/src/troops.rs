@@ -1,7 +1,7 @@
 //! Operations with troops and what they have.
 
 use crate::{
-    campaign::{AT_HAND, Thing, Troop},
+    campaign::{AT_HAND, Item, Thing, Troop},
     machine::{Does, Given, Machine},
 };
 
@@ -10,6 +10,7 @@ const WORN: [(i64, usize); 5] = [(12, 4), (13, 5), (14, 6), (15, 7), (1, 8)];
 
 /// Horses that a troop always has.
 const GUARANTEED_HORSE: i64 = 0x0100_0000;
+const GUARANTEED_RANGED: i64 = 0x0400_0000;
 const MOUNTED: i64 = 0x400;
 /// What a troop is, such as a man or a woman.
 const TYPE: i64 = 0xf;
@@ -17,6 +18,14 @@ const TYPE: i64 = 0xf;
 /// Places for baggage without any skill, and those that each level of the skill adds.
 const BAGGAGE: usize = 30;
 const BAGGAGE_BY_SKILL: usize = 6;
+
+/// The part of a weapon's damage that says how much it is. Above it stands how it hurts.
+const DAMAGE: i64 = 0xff;
+
+/// Health without any strength or skill, and what each level of ironflesh adds.
+const HEALTH: i64 = 35;
+const HEALTH_BY_IRONFLESH: i64 = 2;
+const IRONFLESH: usize = 36;
 
 /// A skill has four bits in the files.
 const HIGHEST_SKILL: i64 = 15;
@@ -28,6 +37,11 @@ impl Troop {
         let skill = self.skills.get(INVENTORY_MANAGEMENT).copied().unwrap_or(0);
         let own = AT_HAND + BAGGAGE + BAGGAGE_BY_SKILL * skill.clamp(0, HIGHEST_SKILL) as usize;
         own.max(self.things.iter().rposition(Option::is_some).map_or(0, |last| last + 1))
+    }
+
+    pub fn most_health(&self) -> i64 {
+        let of = |values: &[i64], at: usize| values.get(at).copied().unwrap_or(0);
+        HEALTH + of(&self.attributes, 0) + HEALTH_BY_IRONFLESH * of(&self.skills, IRONFLESH)
     }
 
     /// Takes things out of the baggage, the last ones first, until so many places are empty.
@@ -91,6 +105,22 @@ fn cap(values: &mut [i64], at: i64, highest: i64) {
 fn place(m: &Machine, v: Given) -> Option<Thing> {
     let at = usize::try_from(m.get(v, 2)).ok()?;
     *troop(m, v, 1)?.things.get(at)?
+}
+
+/// Changes a place that the troop has.
+fn put_place(m: &mut Machine, v: Given, how: impl FnOnce(&mut Option<Thing>)) -> bool {
+    let at = usize::try_from(m.get(v, 1)).unwrap_or(usize::MAX);
+    if let Some(troop) = troop_mut(m, v, 0)
+        && at < troop.places()
+    {
+        troop.things.resize(troop.things.len().max(at + 1), None);
+        how(&mut troop.things[at]);
+    }
+    true
+}
+
+fn item(m: &Machine, v: Given, at: usize) -> Option<&Item> {
+    usize::try_from(m.get(v, at)).ok().and_then(|at| m.data.items.get(at))
 }
 
 fn add(m: &mut Machine, v: Given, modifier: i64, count: i64) -> bool {
@@ -160,6 +190,41 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let at_hand = troop(m, v, 0).map(|troop| troop.things.iter().take(AT_HAND).flatten());
         at_hand.is_some_and(|mut things| things.any(|thing| thing.item == item))
     }),
+    ("troop_is_guarantee_ranged", |m, v| {
+        troop(m, v, 0).is_some_and(|troop| troop.flags & GUARANTEED_RANGED != 0)
+    }),
+    ("troop_is_guarantee_horse", |m, v| {
+        troop(m, v, 0).is_some_and(|troop| troop.flags & GUARANTEED_HORSE != 0)
+    }),
+    ("troop_get_class", |m, v| store(m, v, troop(m, v, 1).map(|troop| troop.class))),
+    ("troop_set_class", |m, v| {
+        let class = m.get(v, 1);
+        if let Some(troop) = troop_mut(m, v, 0) {
+            troop.class = class;
+        }
+        true
+    }),
+    ("troop_set_health", |m, v| {
+        let hurt = 100 - m.get(v, 1).clamp(0, 100);
+        if let Some(troop) = troop_mut(m, v, 0) {
+            troop.hurt = hurt;
+        }
+        true
+    }),
+    ("store_troop_health", |m, v| {
+        let absolute = m.get(v, 2) != 0;
+        let health = |troop: &Troop| {
+            let hundredths = 100 - troop.hurt;
+            if absolute { troop.most_health() * hundredths / 100 } else { hundredths }
+        };
+        store(m, v, troop(m, v, 1).map(health))
+    }),
+    ("item_has_modifier", |m, v| {
+        let modifier = u32::try_from(m.get(v, 1)).ok().and_then(|at| 1i64.checked_shl(at));
+        item(m, v, 0).is_some_and(|item| item.modifiers & modifier.unwrap_or(0) != 0)
+    }),
+    ("item_get_thrust_damage", |m, v| store(m, v, item(m, v, 1).map(|item| item.thrust & DAMAGE))),
+    ("item_get_swing_damage", |m, v| store(m, v, item(m, v, 1).map(|item| item.swing & DAMAGE))),
     ("troop_is_mounted", |m, v| {
         let horse = |troop: &Troop| troop.flags & (GUARANTEED_HORSE | MOUNTED) != 0;
         troop(m, v, 0).is_some_and(horse)
@@ -280,6 +345,21 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("troop_get_inventory_slot", |m, v| {
         m.put(v, 0, place(m, v).map_or(-1, |thing| thing.item));
         true
+    }),
+    ("troop_set_inventory_slot", |m, v| {
+        let item = m.get(v, 2);
+        let thing = Thing { item, modifier: 0, amount: 0 };
+        put_place(m, v, |place| *place = (item >= 0).then_some(thing))
+    }),
+    ("troop_set_inventory_slot_modifier", |m, v| {
+        let modifier = m.get(v, 2);
+        put_place(m, v, |place| {
+            place.iter_mut().for_each(|thing| thing.modifier = modifier);
+        })
+    }),
+    ("troop_inventory_slot_set_item_amount", |m, v| {
+        let amount = m.get(v, 2);
+        put_place(m, v, |place| place.iter_mut().for_each(|thing| thing.amount = amount))
     }),
     ("troop_get_inventory_slot_modifier", |m, v| {
         m.put(v, 0, place(m, v).map_or(0, |thing| thing.modifier));

@@ -23,6 +23,7 @@ mod machine;
 mod map;
 mod numbers;
 mod operation;
+mod outside;
 mod parties;
 mod places;
 mod program;
@@ -42,12 +43,14 @@ pub use campaign::{
 pub use machine::{Event, Handed, Machine, Missing, Stopped, Texts};
 pub use map::{Ground, Map};
 pub use operation::{Operation, Parameter, named, operation, operations};
+pub use outside::{Keys, Options};
 pub use program::{Part, Program};
 pub use state::{Kind, Position, Slots, State};
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 7] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 8] = [
     numbers::OPERATIONS,
+    outside::OPERATIONS,
     parties::OPERATIONS,
     places::OPERATIONS,
     realms::OPERATIONS,

@@ -222,3 +222,39 @@ fn long_messages_are_stopped_earlier() {
     }
     assert!(ready.machine.take_events().is_empty());
 }
+
+#[test]
+fn whoever_shows_the_game_is_asked_with_the_texts_of_that_moment() {
+    let mut ready = Module::default()
+        .script(
+            "test",
+            "assign reg1 3\nplay_sound 12\ntutorial_box \"{reg1} men\" \"Title\"\nassign reg1 4\nchange_screen_quit\nset_show_messages 0\ndisplay_message \"unseen\"\nset_show_messages 1\ndisplay_message \"seen\"",
+        )
+        .machine();
+    assert!(ready.run("test"));
+    let events = ready.machine.take_events();
+    let text = |text: &str| Handed::Text(text.into());
+    let asked = |operation, values| Event::Asked { operation, values };
+    let message = Event::Message { text: "seen".into(), color: None, logged: false };
+    let wanted = [
+        asked("play_sound", vec![Handed::Number(12)]),
+        asked("tutorial_box", vec![text("3 men"), text("Title")]),
+        asked("change_screen_quit", vec![]),
+        message,
+    ];
+    assert_eq!(events, wanted);
+}
+
+#[test]
+fn options_and_keys_belong_to_the_player() {
+    let mut ready = Module::default()
+        .script(
+            "test",
+            "options_set_campaign_ai 7\noptions_get_campaign_ai $a\noptions_get_battle_size $b\nassign $c 0\ntry_begin\nkey_is_down 17\nval_add $c 1\ntry_end\ntry_begin\nkey_clicked 17\nval_add $c 10\ntry_end",
+        )
+        .machine();
+    ready.machine.options.battle_size = 350;
+    ready.machine.keys.down.insert(17);
+    assert!(ready.run("test"));
+    assert_eq!(["$a", "$b", "$c"].map(|name| ready.global(name)), [2, 350, 1]);
+}

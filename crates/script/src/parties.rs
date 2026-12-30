@@ -2,7 +2,7 @@
 
 use crate::{
     answers::Decided,
-    campaign::{MOST_PARTIES, Party, Stack},
+    campaign::{DISABLED, ICON, MOST_PARTIES, Party, Stack},
     machine::{Does, Given, Machine},
     state::{Kind, Position},
 };
@@ -43,6 +43,15 @@ fn stack(m: &Machine, v: Given, prisoners: bool) -> Option<Stack> {
 fn stack_troop(m: &mut Machine, v: Given, prisoners: bool) -> bool {
     m.put(v, 0, stack(m, v, prisoners).map_or(-1, |stack| stack.troop));
     true
+}
+
+fn count_of(m: &mut Machine, v: Given, prisoners: bool) -> bool {
+    let troop = m.get(v, 2);
+    let count = |party: &Party| {
+        let stacks = if prisoners { &party.prisoners } else { &party.members };
+        stacks.iter().filter(|stack| stack.troop == troop).map(|stack| stack.count).sum()
+    };
+    store(m, v, party(m, v, 1).map(count))
 }
 
 fn take(m: &mut Machine, v: Given, prisoners: bool) -> bool {
@@ -94,6 +103,7 @@ impl Machine {
         let new = Party {
             name: kind.name.clone(),
             flags: kind.flags,
+            icon: kind.flags & ICON,
             template,
             faction: kind.faction,
             place,
@@ -209,6 +219,38 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         }
         true
     }),
+    ("party_add_prisoners", |m, v| {
+        let (troop, count) = (m.get(v, 1), m.get(v, 2).max(0));
+        let there = party_mut(m, v, 0).map(|party| Party::add(&mut party.prisoners, troop, count));
+        m.state.registers[0] = there.map_or(0, |()| count);
+        true
+    }),
+    ("party_clear", |m, v| {
+        if let Some(party) = party_mut(m, v, 0) {
+            party.members.clear();
+            party.prisoners.clear();
+        }
+        true
+    }),
+    ("party_wound_members", |m, v| {
+        let (troop, count) = (m.get(v, 1), m.get(v, 2).max(0));
+        let stacks = party_mut(m, v, 0).map(|party| &mut party.members).into_iter().flatten();
+        for stack in stacks.filter(|stack| stack.troop == troop).take(1) {
+            stack.wounded = stack.wounded.saturating_add(count).min(stack.count);
+        }
+        true
+    }),
+    ("party_get_free_companions_capacity", |m, v| {
+        let limit = m.consult("game_get_party_companion_limit", &[m.get(v, 1)]).unwrap_or(0);
+        let size = party(m, v, 1).map_or(0, |party| Party::size(&party.members));
+        store(m, v, Some((limit - size).max(0)))
+    }),
+    ("party_get_free_prisoners_capacity", |m, v| {
+        let limit = m.consult("game_get_party_prisoner_limit", &[m.get(v, 1)]).unwrap_or(0);
+        let size = party(m, v, 1).map_or(0, |party| Party::size(&party.prisoners));
+        store(m, v, Some((limit - size).max(0)))
+    }),
+    ("party_count_prisoners_of_type", |m, v| count_of(m, v, true)),
     ("party_remove_members", |m, v| take(m, v, false)),
     ("party_remove_prisoners", |m, v| take(m, v, true)),
     ("party_set_faction", |m, v| change(m, v, |party, faction| party.faction = faction)),
@@ -235,13 +277,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("map_get_random_position_around_position", around),
     ("map_get_land_position_around_position", around),
     ("map_get_water_position_around_position", around),
-    ("party_count_companions_of_type", |m, v| {
-        let troop = m.get(v, 2);
-        let count = |party: &Party| {
-            party.members.iter().filter(|stack| stack.troop == troop).map(|stack| stack.count).sum()
-        };
-        store(m, v, party(m, v, 1).map(count))
-    }),
+    ("party_count_companions_of_type", |m, v| count_of(m, v, false)),
     ("party_get_ai_initiative", |m, v| store(m, v, party(m, v, 1).map(|party| party.initiative))),
     ("party_set_ai_initiative", |m, v| change(m, v, |party, value| party.initiative = value)),
     ("party_set_ai_behavior", |m, v| change(m, v, |party, value| party.behaviour = value)),
@@ -292,6 +328,23 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("party_add_template", |m, v| {
         m.answered(m.get(v, 0));
         true
+    }),
+    ("party_set_icon", |m, v| change(m, v, |party, icon| party.icon = icon)),
+    ("party_get_icon", |m, v| store(m, v, party(m, v, 1).map(|party| party.icon))),
+    ("party_set_extra_icon", |m, v| {
+        let icon = [1, 2, 3, 4, 5].map(|at| m.get(v, at));
+        if let Some(party) = party_mut(m, v, 0) {
+            // A number below 0 takes it away.
+            party.extra_icon = (icon[0] >= 0).then_some(icon);
+        }
+        true
+    }),
+    ("enable_party", |m, v| change(m, v, |party, _| party.flags &= !DISABLED)),
+    ("disable_party", |m, v| change(m, v, |party, _| party.flags |= DISABLED)),
+    ("party_get_ai_target_position", |m, v| {
+        let target = party(m, v, 1).map(|party| party.target).unwrap_or_default();
+        let place = m.data.map.stand(target);
+        m.put_position(v, 0, Position { place, ..Position::default() })
     }),
     ("party_set_banner_icon", |m, v| change(m, v, |party, icon| party.banner = icon)),
     ("party_get_battle_opponent", |m, v| {

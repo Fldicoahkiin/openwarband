@@ -5,6 +5,9 @@ use crate::machine::{Does, Event, Given, Handed, Machine};
 fn tell(machine: &mut Machine, given: Given, logged: bool) -> bool {
     let color = (given.count > 1).then(|| machine.get(given, 1) as u32);
     let text = machine.text(given, 0);
+    if !machine.state.show_messages {
+        return true;
+    }
     let bytes = text.len();
     machine.tell(Event::Message { text, color, logged }, bytes)
 }

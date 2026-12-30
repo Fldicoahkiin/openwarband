@@ -10,6 +10,9 @@ use std::{collections::BTreeMap, path::Path};
 /// Names depend on the language that WSE2 was played in.
 const NAMES: [u32; 2] = [16, 25];
 
+/// How far the random numbers of the scripts have got. Older copies do not write it down.
+const SEED: u32 = 58;
+
 /// The records of one state, by what they are.
 type State = BTreeMap<u32, Vec<String>>;
 
@@ -76,7 +79,7 @@ fn a_new_game_begins_as_in_wse2() {
     let begun = std::time::Instant::now();
     machine.most_events = usize::MAX;
     // As the options were when the record was made.
-    machine.state.campaign.ease = 2;
+    machine.options.campaign_ai = 2;
     let done = machine.run(start, &[]);
     assert!(done, "game_start has failed: {:?}", machine.stopped());
     println!("{} operations in {:.1?}", machine.count(), begun.elapsed());
@@ -101,13 +104,17 @@ fn a_new_game_begins_as_in_wse2() {
                 lines.push(words.collect::<Vec<_>>().join(" "));
             }
             Event::Message { text, .. } => println!("said: {text}"),
+            Event::Asked { operation, values } => println!("asked: {operation} {values:?}"),
             Event::Achievement(number) => println!("achieved: {number}"),
         }
     }
     if let Some(file) = std::env::var_os("OPENWARBAND_WRITE") {
         std::fs::write(file, lines.join("\n")).unwrap();
     }
-    let ours = states(lines.iter().map(String::as_str));
+    let mut ours = states(lines.iter().map(String::as_str));
+    if !theirs[0].contains_key(&SEED) {
+        ours.iter_mut().for_each(|state| _ = state.remove(&SEED));
+    }
     assert_eq!(ours.len(), theirs.len(), "states");
     let mut different = 0;
     for (number, (ours, theirs)) in ours.iter().zip(&theirs).enumerate() {

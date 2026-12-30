@@ -79,6 +79,7 @@ What the engine itself decides at random, such as how many bandits a new band ha
 - [ ] **What the engine does before the first script**: heroes get points for their level, and everybody puts on what they have. The comparison takes this from the record as well.
 - [ ] **What the engine decides at random**, without a record: members of new parties, places near others, what merchants offer, who rises when a party gets experience.
 - [ ] **The other operations**: menus, dialogs, presentations, battles.
+- **What only the player sees or hears**, such as a sound, a line of text or another screen, comes out of `Machine::take_events` with the values and the finished texts of that moment. `Machine::options` and `Machine::keys` hold what the player has chosen and pressed.
 - **Saving.** `Machine::save` gives the state of a game for a file, and `Machine::load` goes on from it, with the same random numbers. After `game_start` of Native that is 1.6 MB. The file names the version of its format, and the troops, items and so on by which the numbers in it were given. If the module has got more of them behind the others, the game goes on. If the order has changed, the file is refused, and the first name that differs is told.
 - **An operation that is missing** is passed over as if it were not there. The engine keeps which one it was, where it was asked for first, and how often.
 - **A script that does not end** is stopped. So is one that says more than there is room for before somebody takes it. The engine keeps the script, the operation in it and the reason.

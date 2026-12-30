@@ -37,6 +37,10 @@ pub struct Troop {
     pub things: Vec<Option<Thing>>,
     pub upgrades: [i64; 2],
     pub age: i64,
+    /// Hundredths of its health that it has lost.
+    pub hurt: i64,
+    /// The division that it fights in.
+    pub class: i64,
     /// Whether the player can read about them.
     pub known: bool,
 }
@@ -78,6 +82,9 @@ pub struct Party {
     pub courage: i64,
     pub aggressiveness: i64,
     pub morale: i64,
+    pub icon: i64,
+    /// An icon above it, how far it goes up and down, and how fast it does that, turns and fades.
+    pub extra_icon: Option<[i64; 5]>,
     pub attached_to: Option<i64>,
     /// The town it has gone into. That happens while time passes on the map: one that a script has attached
     /// to a town is not in it yet.
@@ -108,6 +115,8 @@ impl Default for Party {
             courage: 0,
             aggressiveness: 0,
             morale: 0,
+            icon: 0,
+            extra_icon: None,
             attached_to: None,
             inside: None,
             banner: 0,
@@ -128,9 +137,14 @@ pub struct Faction {
     pub known: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Quest {
+    /// The two texts for the player, as they were when a script has filled them in.
+    pub title: String,
+    pub text: String,
+    /// Who has given it.
+    pub giver: i64,
     pub active: bool,
     pub succeeded: bool,
     pub failed: bool,
@@ -247,8 +261,6 @@ pub struct Campaign {
     pub notes: Notes,
     /// How likely merchants have an item, in hundredths.
     pub offered: Vec<i64>,
-    /// How much easier than usual the player wants the realms to be: 0, 1 or 2.
-    pub ease: i64,
     /// Hours since the campaign has begun.
     pub hours: f64,
     /// How far from another party a new one may be.
@@ -271,6 +283,11 @@ pub struct Item {
     pub value: i64,
     pub abundance: i64,
     pub difficulty: i64,
+    /// A bit for each modifier that it may have.
+    pub modifiers: i64,
+    /// The damage, and above it how it hurts.
+    pub thrust: i64,
+    pub swing: i64,
 }
 
 impl Item {
@@ -313,6 +330,8 @@ pub struct Data {
     /// The highest level of each skill.
     pub skills: Vec<i64>,
     pub templates: Vec<Template>,
+    /// Title and text of each quest, with places to fill in.
+    pub quests: Vec<[String; 2]>,
     pub settings: BTreeMap<String, String>,
 }
 
@@ -373,7 +392,9 @@ fn troop(row: &Row) -> Troop {
 }
 
 /// The flag of a party that is not on the map.
-const DISABLED: i64 = 0x100;
+pub(crate) const DISABLED: i64 = 0x100;
+/// Its icon is part of the flags.
+pub(crate) const ICON: i64 = 0xff;
 
 /// Behind each member of a party in the table stands whether it is a prisoner.
 const PRISONER: i64 = 1;
@@ -392,6 +413,7 @@ fn party(row: &Row, map: &Map) -> Party {
     Party {
         name: words(row, "name"),
         flags: whole(row, "flags"),
+        icon: whole(row, "flags") & ICON,
         template: whole(row, "template"),
         faction: whole(row, "faction"),
         place: map.stand(place("x", "y")),
@@ -429,6 +451,9 @@ impl Campaign {
             value: whole(row, "value"),
             abundance: whole(row, "abundance"),
             difficulty: whole(row, "difficulty"),
+            modifiers: whole(row, "modifiers"),
+            thrust: whole(row, "thrust"),
+            swing: whole(row, "swing"),
         };
         let template = |row: &Row| Template {
             name: words(row, "name"),
@@ -464,6 +489,9 @@ impl Campaign {
             skills: rows("skills.txt", "skills")?.iter().map(|row| whole(row, "most")).collect(),
             items,
             templates: rows("party_templates.txt", "templates")?.iter().map(template).collect(),
+            quests: (rows("quests.txt", "quests")?.iter())
+                .map(|row| ["title", "text"].map(|field| words(row, field)))
+                .collect(),
             settings: settings
                 .map(|(name, value)| (name.show().into_owned(), value.show().into_owned()))
                 .collect(),

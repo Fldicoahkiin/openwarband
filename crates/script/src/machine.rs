@@ -14,6 +14,7 @@ use crate::{
     answers::Answers,
     campaign::{Campaign, Data, open},
     operation::{operation, operations},
+    outside::{ASKED, Keys, Options},
     program::{
         Act, EITHER, GIVE_UP, GLOBAL, Instruction, LOCAL, NEGATED, Part, Program, QUICK_STRING,
         REGISTER, STRING, kind, number,
@@ -39,14 +40,28 @@ pub(crate) struct Given {
     pub count: usize,
 }
 
+/// How an operation is carried out.
+#[derive(Clone, Copy)]
+enum How {
+    Do(Does),
+    /// By whoever shows the game.
+    Ask,
+}
+
 /// Values that may wait for a function of Lua.
 const MOST_HANDED: usize = 1 << 12;
 
 /// Bytes that a name may have. There can be many thousand of them.
 const MOST_NAME: usize = 1 << 10;
 
+/// Bytes that a text of a quest may have.
+const MOST_PAGE: usize = 1 << 14;
+
 /// Bytes of text that may wait in events and values together.
 const MOST_WAITING: usize = 1 << 26;
+
+/// A script that an operation has run may contain the same operation.
+const DEEPEST_CONSULTED: usize = 8;
 
 /// Carries an operation out. False if it has failed.
 pub(crate) type Does = fn(&mut Machine, Given) -> bool;
@@ -90,6 +105,8 @@ pub enum Event {
     Message { text: String, color: Option<u32>, logged: bool },
     /// What a script has handed to a function of Lua.
     Lua { function: String, values: Vec<Handed> },
+    /// An operation that only whoever shows the game can carry out, such as `play_sound`.
+    Asked { operation: &'static str, values: Vec<Handed> },
     /// The player has achieved something, by the numbers of `header_common.py`.
     Achievement(i64),
 }
@@ -129,8 +146,10 @@ pub struct Machine {
     pub(crate) begun: Arc<State>,
     /// What another engine has decided at random, to be done in the same way here.
     pub answers: Option<Answers>,
+    pub options: Options,
+    pub keys: Keys,
     /// What the engine can do, in the order of the list of all operations.
-    does: Vec<Option<Does>>,
+    does: Vec<Option<How>>,
     missing: BTreeMap<u32, Missing>,
     events: Vec<Event>,
     handed: Vec<Handed>,
@@ -151,6 +170,11 @@ pub struct Machine {
     run: u64,
     /// The run may go on to this number of operations.
     end: u64,
+    /// What a script or a trigger has given back to the engine.
+    pub(crate) result: Option<i64>,
+    pub(crate) result_text: Option<String>,
+    /// Scripts that operations have run, within each other.
+    consulted: usize,
     /// An operation has asked for more than there may be.
     too_much: Option<Words>,
     stopped: Option<Stopped>,
@@ -163,7 +187,10 @@ impl Machine {
             operations().iter().enumerate().map(|(at, operation)| (operation.name, at)).collect();
         for (name, how) in crate::OPERATIONS.iter().copied().flatten() {
             let place = places.get(name);
-            does[*place.unwrap_or_else(|| panic!("{name} is in no list"))] = Some(*how);
+            does[*place.unwrap_or_else(|| panic!("{name} is in no list"))] = Some(How::Do(*how));
+        }
+        for name in ASKED {
+            does[places[name]] = Some(How::Ask);
         }
         Self {
             program: Arc::new(program),
@@ -172,6 +199,8 @@ impl Machine {
             begun: Arc::new(state.clone()),
             state,
             answers: None,
+            options: Options::default(),
+            keys: Keys::default(),
             does,
             missing: BTreeMap::new(),
             events: vec![],
@@ -187,6 +216,9 @@ impl Machine {
             pass_over: false,
             run: 0,
             end: 0,
+            result: None,
+            result_text: None,
+            consulted: 0,
             too_much: None,
             stopped: None,
         }
@@ -279,6 +311,39 @@ impl Machine {
         }
         self.events.push(event);
         true
+    }
+
+    /// Asks whoever shows the game for something. Texts are filled in now, since registers change.
+    fn ask(&mut self, which: usize, given: Given) -> bool {
+        let operation = &operations()[which];
+        let value = |at: usize| {
+            let name = operation.takes.get(at).map_or("", |taken| taken.name);
+            match name.starts_with("string_")
+                || name.ends_with("string_id")
+                || name.ends_with("_name")
+            {
+                true => Handed::Text(self.text(given, at)),
+                false => Handed::Number(self.get(given, at)),
+            }
+        };
+        let values: Vec<_> = (0..given.count).map(value).collect();
+        let bytes = values.iter().map(Handed::bytes).sum();
+        self.tell(Event::Asked { operation: operation.name, values }, bytes)
+    }
+
+    /// Runs a script that the engine itself looks for, and gives its result. There is none if the module has
+    /// no such script.
+    pub(crate) fn consult(&mut self, script: &str, parameters: &[i64]) -> Option<i64> {
+        let part = self.program.named(script)?;
+        if self.consulted >= DEEPEST_CONSULTED {
+            return None;
+        }
+        self.consulted += 1;
+        self.result = None;
+        self.run(part, parameters);
+        self.consulted -= 1;
+        // Old modules leave it in the first register only.
+        Some(self.result.take().unwrap_or(self.state.registers[0]))
     }
 
     /// Keeps a value for the next call of a function of Lua.
@@ -381,6 +446,15 @@ impl Machine {
         out
     }
 
+    /// Fills in a text that does not come from a script.
+    pub(crate) fn fill(&mut self, text: &str) -> String {
+        let mut out = String::with_capacity(text.len() + 16);
+        fill(text, &self.state, &mut out);
+        self.spend(text.len() + out.len());
+        out.truncate(within(&out, MOST_PAGE).len());
+        out
+    }
+
     /// A name, or another text that many things have one of.
     pub(crate) fn short_text(&mut self, given: Given, at: usize) -> String {
         within(&self.text(given, at), MOST_NAME).to_owned()
@@ -472,7 +546,10 @@ impl Machine {
                         at += 1;
                         continue;
                     };
-                    let done = does(self, given);
+                    let done = match does {
+                        How::Do(does) => does(self, given),
+                        How::Ask => self.ask(usize::from(which), given),
+                    };
                     if !done && let Some(why) = self.too_much.take() {
                         return self.stop(at, why);
                     }

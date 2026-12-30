@@ -6,6 +6,7 @@
 
 use crate::operation::{self, code};
 use openwarband_module::{Block, Table};
+use std::collections::HashMap;
 
 pub(crate) const NOT: u32 = 0x8000_0000;
 pub(crate) const OR: u32 = 0x4000_0000;
@@ -74,6 +75,7 @@ pub struct Program {
     pub(crate) parts: Vec<About>,
     /// Parts that are scripts, by their number.
     pub(crate) scripts: Vec<Part>,
+    names: HashMap<Box<str>, Part>,
 }
 
 /// The upper byte of a value says what it stands for.
@@ -118,6 +120,8 @@ impl Program {
     pub fn add_script(&mut self, name: &str, block: &Block) -> Part {
         let part = self.add(name, block);
         self.scripts.push(part);
+        // If two have the same name, the first one counts.
+        self.names.entry(name.into()).or_insert(part);
         part
     }
 
@@ -225,7 +229,7 @@ impl Program {
 
     /// A script by its name, without `script_` in front of it.
     pub fn named(&self, name: &str) -> Option<Part> {
-        self.scripts.iter().copied().find(|part| *self.name(*part) == *name)
+        self.names.get(name).copied()
     }
 
     pub fn name(&self, part: Part) -> &str {

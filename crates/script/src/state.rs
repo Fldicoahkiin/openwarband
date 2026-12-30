@@ -124,6 +124,8 @@ pub struct State {
     pub random: u64,
     pub player_name: String,
     pub player_is_female: bool,
+    /// Whether messages are shown at present.
+    pub show_messages: bool,
     pub campaign: Campaign,
 }
 
@@ -139,6 +141,7 @@ impl Default for State {
             random: 0x2545_f491_4f6c_dd1d,
             player_name: String::new(),
             player_is_female: false,
+            show_messages: true,
             campaign: Campaign::default(),
         }
     }

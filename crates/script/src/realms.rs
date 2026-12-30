@@ -1,7 +1,7 @@
 //! Operations with factions, quests and notes, and with where the player goes next.
 
 use crate::{
-    campaign::{About, Quest},
+    campaign::{About, Faction, Quest},
     machine::{Does, Event, Given, Machine},
 };
 use openwarband_words::say;
@@ -9,9 +9,10 @@ use openwarband_words::say;
 /// Numbers that places have in a scene where people come in. They have one byte in the files.
 const ENTRIES: std::ops::Range<i64> = 0..256;
 
-fn quest(m: &Machine, v: Given) -> Quest {
+/// Whether something holds for a quest. For one that is not there nothing does.
+fn quest(m: &Machine, v: Given, holds: fn(&Quest) -> bool) -> bool {
     let quest = usize::try_from(m.get(v, 0)).ok().and_then(|at| m.state.campaign.quests.get(at));
-    quest.copied().unwrap_or_default()
+    quest.is_some_and(holds)
 }
 
 fn put_quest(m: &mut Machine, v: Given, how: fn(&mut Quest)) -> bool {
@@ -28,6 +29,28 @@ fn note(m: &mut Machine, v: Given, about: About) -> bool {
         return true;
     }
     m.stop_for(say!("the notes have no room for more", "笔记放不下更多"))
+}
+
+/// Fills in what the player reads about a quest.
+fn write_quest(m: &mut Machine, number: i64) {
+    let Ok(at) = usize::try_from(number) else { return };
+    let data = m.data.clone();
+    let Some([title, text]) =
+        data.quests.get(at).map(|texts| texts.each_ref().map(|text| m.fill(text)))
+    else {
+        return;
+    };
+    if let Some(quest) = m.state.campaign.quests.get_mut(at) {
+        (quest.title, quest.text) = (title, text);
+    }
+}
+
+fn change_faction(m: &mut Machine, v: Given, how: impl FnOnce(&mut Faction)) -> bool {
+    let at = usize::try_from(m.get(v, 0)).unwrap_or(usize::MAX);
+    if let Some(faction) = m.state.campaign.factions.get_mut(at) {
+        how(faction);
+    }
+    true
 }
 
 fn faction_name(m: &mut Machine, v: Given) -> bool {
@@ -47,10 +70,10 @@ fn picture(m: &mut Machine, v: Given, about: About) -> bool {
 }
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
-    ("check_quest_active", |m, v| quest(m, v).active),
-    ("check_quest_succeeded", |m, v| quest(m, v).succeeded),
-    ("check_quest_failed", |m, v| quest(m, v).failed),
-    ("check_quest_concluded", |m, v| quest(m, v).succeeded || quest(m, v).failed),
+    ("check_quest_active", |m, v| quest(m, v, |quest| quest.active)),
+    ("check_quest_succeeded", |m, v| quest(m, v, |quest| quest.succeeded)),
+    ("check_quest_failed", |m, v| quest(m, v, |quest| quest.failed)),
+    ("check_quest_concluded", |m, v| quest(m, v, |quest| quest.succeeded || quest.failed)),
     ("unlock_achievement", |m, v| m.tell(Event::Achievement(m.get(v, 0)), 0)),
     ("faction_set_note_available", |m, v| {
         let (at, known) = (usize::try_from(m.get(v, 0)).unwrap_or(usize::MAX), m.get(v, 1) != 0);
@@ -66,10 +89,6 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("add_faction_note_from_sreg", |m, v| note(m, v, About::Faction)),
     ("add_party_note_from_sreg", |m, v| note(m, v, About::Party)),
     ("add_troop_note_from_sreg", |m, v| note(m, v, About::Troop)),
-    ("game_get_reduce_campaign_ai", |m, v| {
-        m.put(v, 0, m.state.campaign.ease);
-        true
-    }),
     ("modify_visitors_at_site", |m, v| {
         m.state.campaign.scene[0] = m.get(v, 0);
         true
@@ -88,6 +107,49 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("set_relation", |m, v| {
         let (one, other, value) = (m.get(v, 0), m.get(v, 1), m.get(v, 2));
         m.state.campaign.relate(one, other, value);
+        true
+    }),
+    ("start_quest", |m, v| {
+        let giver = m.get(v, 1);
+        write_quest(m, m.get(v, 0));
+        let at = usize::try_from(m.get(v, 0)).unwrap_or(usize::MAX);
+        if let Some(quest) = m.state.campaign.quests.get_mut(at) {
+            (quest.active, quest.succeeded, quest.failed, quest.giver) =
+                (true, false, false, giver);
+        }
+        true
+    }),
+    ("setup_quest_text", |m, v| {
+        write_quest(m, m.get(v, 0));
+        true
+    }),
+    ("faction_set_name", |m, v| {
+        let name = m.short_text(v, 1);
+        change_faction(m, v, |faction| faction.name = name)
+    }),
+    ("faction_set_color", |m, v| {
+        let color = m.get(v, 1);
+        change_faction(m, v, |faction| faction.color = color)
+    }),
+    ("store_current_day", |m, v| {
+        m.put(v, 0, (m.state.campaign.hours / 24.0) as i64);
+        true
+    }),
+    ("str_store_date", |m, v| {
+        // The module says how a day is written.
+        let hours = m.state.campaign.hours as i64 + m.get(v, 1);
+        m.result_text = None;
+        m.consult("game_get_date_text", &[hours / 24, hours]);
+        let text = m.result_text.take().unwrap_or_default();
+        m.put_text(v, 0, text);
+        true
+    }),
+    ("set_trigger_result", |m, v| {
+        m.result = Some(m.get(v, 0));
+        true
+    }),
+    ("set_result_string", |m, v| {
+        m.result_text = Some(m.text(v, 0));
         true
     }),
     ("complete_quest", |m, v| put_quest(m, v, |quest| *quest = Quest::default())),

@@ -83,7 +83,7 @@ fn open(name: &str, module: Module) -> (Machine, impl Fn(&Machine, &str) -> i64 
     write("party_templates.txt", "partytemplatesfile version 1\n2\npt_none none 0 0 0 0 -1 -1 -1 -1 -1 -1 \npt_band Merry_Band 3 0 1 0 2 5 9 0 -1 -1 -1 -1 -1 \n".into());
     write("skills.txt", format!("42\n{}", "skl_some Some 2 10 About_it.\n".repeat(42)));
     write("factions.txt", "factionsfile version 1\n2\nfac_none None 0 255 \n 0.000000  0.250000 \n0 fac_town Town 0 16711680 \n 0.250000  1.000000 \n0 ".into());
-    write("quests.txt", "questsfile version 1\n1\nqst_first First 0 Go. \n".into());
+    write("quests.txt", "questsfile version 1\n1\nqst_first First 0 Go_to_{s1}. \n".into());
     write("scenes.txt", "scenesfile version 1\n 0\n".into());
     write("strings.txt", "stringsfile version 1\n1\nstr_welcome Welcome_to_{s1}!\n".into());
     let quick = module.quick().iter().map(|text| format!("qstr_{0} {0}\n", text.replace(' ', "_")));
@@ -322,6 +322,77 @@ fn baggage_is_full_at_some_time_and_can_be_emptied() {
         "baggage",
         "troop_clear_inventory trp_1\ntroop_add_items trp_1 itm_5 1000\nstore_item_kind_count $a itm_5 trp_1\ntroop_get_inventory_capacity $b trp_1\ntroop_ensure_inventory_space trp_1 10\nstore_item_kind_count $c itm_5 trp_1\ntroop_ensure_inventory_space trp_1 5\nstore_item_kind_count $d itm_5 trp_1\ntroop_remove_items trp_1 itm_5 4\nassign $e reg0\nstore_item_kind_count $f itm_5 trp_1",
         [("$a", 36), ("$b", 46), ("$c", 26), ("$d", 26), ("$e", 120), ("$f", 22)],
+    );
+}
+
+#[test]
+fn prisoners_and_wounded_are_counted_by_stacks() {
+    gives(
+        "prisoners",
+        "party_add_prisoners p_0 trp_2 4\nassign $a reg0\nparty_add_prisoners p_0 trp_2 3\nparty_get_num_prisoners $b p_0\nparty_count_prisoners_of_type $c p_0 trp_2\nparty_count_prisoners_of_type $d p_0 trp_3\nparty_add_members p_0 trp_3 5\nparty_wound_members p_0 trp_3 2\nparty_stack_get_num_wounded $e p_0 1\nparty_wound_members p_0 trp_3 20\nparty_stack_get_num_wounded $f p_0 1\nparty_clear p_0\nparty_get_num_companions $g p_0\nparty_get_num_prisoners $h p_0",
+        [("$a", 4), ("$b", 7), ("$c", 7), ("$d", 0), ("$e", 2), ("$f", 5), ("$g", 0), ("$h", 0)],
+    );
+}
+
+#[test]
+fn the_module_says_how_many_a_party_may_have() {
+    let test = "party_get_free_companions_capacity $a p_0\nparty_get_free_prisoners_capacity $b p_0\nassign $c 1";
+    let module = Module::default()
+        .script("game_get_party_companion_limit", "assign reg0 7\nset_trigger_result 30")
+        // One that asks for itself has no end, but here it gets one.
+        .script(
+            "game_get_party_prisoner_limit",
+            "party_get_free_prisoners_capacity :x p_0\nstore_add reg0 :x 5",
+        )
+        .script("test", test);
+    let (mut machine, global) = open("limits", module);
+    run(&mut machine);
+    // The main party has one member.
+    assert_eq!(["$a", "$b", "$c"].map(|name| global(&machine, name)), [29, 40, 1]);
+}
+
+#[test]
+fn places_of_the_baggage_can_be_set_one_by_one() {
+    gives(
+        "places",
+        "troop_set_inventory_slot trp_1 20 itm_5\ntroop_set_inventory_slot_modifier trp_1 20 3\ntroop_get_inventory_slot $a trp_1 20\ntroop_get_inventory_slot_modifier $b trp_1 20\ntroop_set_inventory_slot trp_1 20 -1\ntroop_get_inventory_slot $c trp_1 20\ntroop_set_inventory_slot trp_1 100000 itm_5\ntroop_get_inventory_slot $d trp_1 100000\ntroop_set_inventory_slot_modifier trp_1 21 3\ntroop_get_inventory_slot_modifier $e trp_1 21",
+        [("$a", 5), ("$b", 3), ("$c", -1), ("$d", -1), ("$e", 0)],
+    );
+}
+
+#[test]
+fn health_and_classes_of_troops() {
+    // 35, 7 for strength, and 2 for each level of ironflesh.
+    gives(
+        "health",
+        "store_troop_health $a trp_1\ntroop_set_health trp_1 50\nstore_troop_health $b trp_1\ntroop_raise_skill trp_1 36 4\nstore_troop_health $c trp_1 1\ntroop_set_health trp_1 500\nstore_troop_health $d trp_1 1\ntroop_set_class trp_2 2\ntroop_get_class $e trp_2\nstore_current_day $f",
+        [("$a", 100), ("$b", 50), ("$c", 25), ("$d", 50), ("$e", 2), ("$f", 0)],
+    );
+}
+
+#[test]
+fn a_quest_keeps_its_texts_as_they_were_when_it_began() {
+    let module = Module::default()
+        .script("game_get_date_text", "store_script_param reg1 1\nstore_script_param reg2 2\nset_result_string \"day {reg1}, hour {reg2}\"")
+        .script(
+            "test",
+            "str_store_string s1 \"Praven\"\nstart_quest 0 trp_2\nstr_store_string s1 \"Suno\"\ntry_begin\ncheck_quest_active 0\nassign $a 1\ntry_end\nstr_store_date s2 50\nfaction_set_name fac_1 \"Realm of {s1}\"\nfaction_set_color fac_1 255",
+        );
+    let (mut machine, global) = open("quest", module);
+    run(&mut machine);
+    let campaign = &machine.state.campaign;
+    let quest = &campaign.quests[0];
+    assert_eq!((global(&machine, "$a"), quest.giver, &*quest.text), (1, 2, "Go to Praven."));
+    assert_eq!(machine.state.strings[2], "day 2, hour 50");
+    assert_eq!((&*campaign.factions[1].name, campaign.factions[1].color), ("Realm of Suno", 255));
+}
+
+#[test]
+fn parties_have_icons_and_targets() {
+    gives(
+        "icons",
+        "spawn_around_party p_1 pt_1\nassign $new reg0\nparty_get_icon $a $new\nparty_set_icon $new 40\nparty_get_icon $b $new\nenable_party p_4\ntry_begin\nparty_is_active p_4\nassign $c 1\ntry_end\ninit_position pos1\nposition_set_x pos1 5000\nparty_set_ai_target_position $new pos1\nparty_get_ai_target_position pos2 $new\nposition_get_x $d pos2\nposition_get_z $e pos2",
+        [("$a", 3), ("$b", 40), ("$c", 1), ("$d", 5000), ("$e", 500)],
     );
 }
 
