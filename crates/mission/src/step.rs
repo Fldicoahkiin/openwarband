@@ -5,7 +5,8 @@
 //! plays no part who comes first.
 
 use crate::{
-    AgentId, Flags, Hurts, Item, Kind, Mission, Paces, Rulebook, Start, Status, Swing, Way, fight,
+    AgentId, Flags, Hurts, Item, Kind, Mission, Paces, Rulebook, Start, Status, Swing, ThingId,
+    Way, fight,
     law::Law,
     moves::{self, Going},
     ride, shoot,
@@ -30,18 +31,38 @@ pub struct Control {
     pub attack: Option<Way>,
     /// The way that he parries, for as long as he does.
     pub parry: Option<Way>,
+    /// Whether he wants to use what is in front of him: a door, a ladder, a winch.
+    pub uses: bool,
     /// Where he wants his horse to go: radians to the left of Y. Without it, it turns to the side of `go`.
     pub heading: Option<f32>,
 }
 
 /// The ground and the walls of a scene.
-pub trait Ground: Sync {
+pub trait Ground {
     /// Moves something upright with this radius along a way, up steps and along walls. The answer is where
     /// its foot is then.
     fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3;
 
-    /// The first place between two others where something small stops.
-    fn meets(&self, from: Vec3, to: Vec3) -> Option<Vec3>;
+    /// The first surface between two places.
+    fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch>;
+
+    /// The height of the bare ground, whatever stands on it. Rooms have none.
+    fn terrain(&self, at: Vec2) -> Option<f32>;
+
+    /// How much all questions together have looked at so far, so that scripts can be told what one costs.
+    fn looked(&self) -> u64 {
+        0
+    }
+}
+
+/// Where something touches the scene.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Touch {
+    pub at: Vec3,
+    /// Away from the surface.
+    pub normal: Vec3,
+    /// What the surface belongs to, if it is a thing of the mission.
+    pub thing: Option<ThingId>,
 }
 
 /// Level ground without an end.
@@ -52,12 +73,17 @@ impl Ground for Level {
         (foot + way).with_z(0.0)
     }
 
-    fn meets(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
-        (to.z < 0.0 && from.z >= 0.0).then(|| from.lerp(to, from.z / (from.z - to.z)))
+    fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
+        let at = from.lerp(to, from.z / (from.z - to.z));
+        (to.z < 0.0 && from.z >= 0.0).then_some(Touch { at, normal: Vec3::Z, thing: None })
+    }
+
+    fn terrain(&self, _: Vec2) -> Option<f32> {
+        Some(0.0)
     }
 }
 
-pub static WALKING: [Parameter; 17] = [
+pub static WALKING: [Parameter; 18] = [
     Parameter::number("agent.speed", 2.62, [0.0, 100.0], Origin::Measured, || {
         say!(
             "Metres a second that everybody runs, whatever he can and carries.",
@@ -77,6 +103,12 @@ pub static WALKING: [Parameter; 17] = [
         say!(
             "The weight of his things that takes half of the last three away.",
             "身上的东西多重时，上面三项减半。"
+        )
+    }),
+    Parameter::number("agent.uses", 2.5, [0.0, 100.0], Origin::Unknown, || {
+        say!(
+            "Metres from which somebody can use a door, a ladder or a winch.",
+            "门、梯子、绞盘这些东西，离多少米以内能用。"
         )
     }),
     Parameter::number("agent.walks", 0.67, [0.0, 1.0], Origin::Measured, || {
@@ -126,6 +158,7 @@ pub static WALKING: [Parameter; 17] = [
 /// [`WALKING`] at present.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Walking {
+    pub uses: f32,
     pub speed: f32,
     pub speed_light: f32,
     pub speed_by_agility: f32,
@@ -150,6 +183,7 @@ impl Walking {
     pub fn of(parameters: &Parameters) -> Self {
         let number = |name| parameters.value(name) as f32;
         Self {
+            uses: number("agent.uses"),
             speed: number("agent.speed"),
             speed_light: number("agent.speed_light"),
             speed_by_agility: number("agent.speed_by_agility"),
@@ -266,9 +300,11 @@ impl Mission {
         self.fight(seconds);
         self.act(seconds);
         self.twist(seconds);
-        self.find_blows();
+        self.find_blows(ground);
+        self.use_things(ground);
         self.ride_down();
         self.fly(ground, seconds);
+        self.move_things(ground);
         self.let_go();
     }
 

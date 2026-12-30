@@ -308,6 +308,7 @@ fn an_event_can_have_its_consequence_later_and_brings_its_registers() {
         values: vec![1, 2, 30],
         registers: vec![(0, 77)],
         positions: vec![(1, place)],
+        ..Happened::default()
     };
     machine.happen(Place::Map, &hit);
     let seen = |machine: &Machine| ["$x", "$weapon", "$later"].map(|name| global(machine, name));

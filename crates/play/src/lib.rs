@@ -23,7 +23,7 @@ mod surfaces;
 mod tuned;
 mod world;
 
-pub use battle::{Battle, Flying, Soldier, Stand};
+pub use battle::{Battle, Flying, Moved, Soldier, Stand};
 pub use body::{Body, Bone, Corner, Figure, NUMBERS, Part};
 pub use camera::View;
 pub use clock::{Clock, Due, MOST_STEPS, Ticks};

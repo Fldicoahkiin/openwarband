@@ -40,6 +40,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `agent.speed_light` | 0.815 | 0, 100 | set after measurements of the original | What comes to that for somebody who carries nothing. |
 | `agent.stride` | 1.48 | 0.1, 10 | set after measurements of the original | Metres for each round of the legs of somebody who walks. |
 | `agent.turns` | 4.5 | 0, 1000 | set after measurements of the original | Radians a second that he turns at most. |
+| `agent.uses` | 2.5 | 0, 100 | chosen for this engine | Metres from which somebody can use a door, a ladder or a winch. |
 | `agent.walks` | 0.67 | 0, 1 | set after measurements of the original | The share of it for whoever walks. |
 | `agent.weight` | 80 | 0.1, 10000 | set after measurements of the original | The weight of his things that takes half of the last three away. |
 

@@ -141,7 +141,14 @@ impl Walker {
                     // Nobody can climb this, or there is no room above it.
                     let point = next.with_z(ground.height);
                     let (normal, material) = (ground.normal, ground.material);
-                    let slope = Hit { share: 0.0, point, normal, material, out: None };
+                    let slope = Hit {
+                        share: 0.0,
+                        point,
+                        normal,
+                        material,
+                        part: super::NO_PART,
+                        out: None,
+                    };
                     hit = Some(above.filter(|_| !steep).unwrap_or(slope));
                     next = if steep { foot } else { self.under(scene, foot, next) };
                 } else {

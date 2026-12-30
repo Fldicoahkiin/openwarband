@@ -36,6 +36,10 @@ pub struct Solid {
     pub owners: Vec<u32>,
     /// Kinds of ground, and names of props, plants and rooms. `edge` is where the player's way ends.
     pub things: Vec<String>,
+    /// What of the scene each triangle belongs to: nothing in particular, the bare ground, or a thing of its
+    /// file, counted from 2 on.
+    pub parts: Vec<u32>,
+    part: u32,
     /// Props and plants, in the order of the file.
     pub objects: Vec<Object>,
     /// What was put up and what was left out, with how often.
@@ -96,6 +100,7 @@ impl Solid {
     fn add(&mut self, owner: u32, corners: impl IntoIterator<Item = Vec3>) {
         self.corners.extend(corners);
         self.owners.resize(self.corners.len() / 3, owner);
+        self.parts.resize(self.corners.len() / 3, self.part);
     }
 
     /// Walls without a thickness between which the player stays.
@@ -116,10 +121,12 @@ impl Solid {
         let Some(heights) = &placed.heights else { return };
         let Soils { names, squares, .. } = &placed.soils;
         let columns = heights.columns - 1;
+        self.part = 1;
         for (i, &(kind, painted)) in squares.iter().enumerate() {
             let owner = self.thing(if painted { &names[usize::from(kind)] } else { "ground" });
             self.add(owner, heights.square(i % columns, i / columns).into_iter().flatten());
         }
+        self.part = 0;
         let [low, high] = heights.limits;
         self.limits(low, high, heights.lowest());
     }
@@ -169,7 +176,8 @@ impl Solid {
         }
         // Some scenes have no file: nothing was put into them.
         let objects = library.scene_file(&scene.name).map(|file| file.objects).unwrap_or_default();
-        for object in &objects {
+        for (n, object) in objects.iter().enumerate() {
+            solid.part = n as u32 + 2;
             let (name, kind) = match object.kind {
                 ObjectKind::Prop => {
                     // What has no kind in the module is on the list of what is missing already.
@@ -202,6 +210,14 @@ impl Solid {
         }
         Ok(solid)
     }
+}
+
+/// The triangles that stop people at each prop of the module, by its number. Three corners make one.
+pub fn bodies(library: &Library) -> Vec<Vec<Vec3>> {
+    let body = |name: &String| library.body(name).ok();
+    let corners = |shapes: Vec<BodyShape>| shapes.iter().flat_map(triangles).collect();
+    let props = library.props.iter().map(|prop| prop.body.as_ref().and_then(body));
+    props.map(|shapes| shapes.map(corners).unwrap_or_default()).collect()
 }
 
 #[cfg(test)]

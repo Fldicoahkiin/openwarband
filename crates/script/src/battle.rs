@@ -6,12 +6,13 @@ use crate::{
     campaign::{AT_HAND, open},
     machine::Machine,
     sight::ON_INIT_ITEM,
+    state::Kind as Kinds,
     triggers::{Happened, Place},
 };
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_mission::{
     AgentId, Arrival, Blow, Entry, Frame, Gear, Ground, Item, Kind, MOST_AGENTS, Mission, Origin,
-    Paths, Rulebook, STEP, Side,
+    Paths, Rulebook, STEP, Side, Standing, TEAMS,
 };
 use openwarband_module::{Problem, Row};
 use openwarband_words::{Words, say};
@@ -105,6 +106,8 @@ pub struct Stage {
     pub bounds: [Vec2; 2],
     /// Where soldiers can walk.
     pub paths: Arc<Paths>,
+    /// What stands in it, in the order of its file.
+    pub things: Vec<Standing>,
 }
 
 /// Somebody who is to come.
@@ -172,12 +175,18 @@ impl Machine {
             }
         }
         self.mission = Some(Box::new(mission));
+        // What the mission before has kept with its people and its teams is gone.
+        self.state.slots_mut(Kinds::Agent).room(0);
+        self.state.slots_mut(Kinds::Team).room(0);
+        self.state.slots_mut(Kinds::Team).room(TEAMS);
+        let mut lacking: Vec<_> = self.furnish(&stage.things).into_iter().collect();
         self.sight.begin(self.weather());
         let place = Place::Mission(next.mission as u32);
         self.rearm(place);
         self.event(place, BEFORE_MISSION_START, &[]);
         self.sight.light_up();
-        let mut lacking = vec![];
+        // Scripts may have put other props in the places of some.
+        self.init_props();
         for (line, record) in template.records.iter().enumerate() {
             if record.flags & VISITOR_SOURCE == 0 {
                 continue;
@@ -259,6 +268,7 @@ impl Machine {
         for blow in &blows {
             self.tell_blow(place, blow);
         }
+        self.tell_props();
         self.pass(place, f64::from(STEP * speed));
         self.mission.is_some()
     }
@@ -302,6 +312,7 @@ impl Machine {
                 values: vec![to, by, damage, bone, missile, raw, modifier, own, hurts],
                 registers: vec![(0, item)],
                 positions: vec![(0, Position::from(Frame { at: blow.at, axes }))],
+                ..Happened::default()
             };
             self.happen(place, &told).filter(|result| *result >= 0)
         };
@@ -438,7 +449,9 @@ impl Machine {
         for place in 0..self.mission.as_ref().map_or(0, |m| m.agents.gear[id].items.len()) {
             self.tell_item(id, place);
         }
+        let count = horse.unwrap_or(id).max(id) + 1;
         for id in [Some(id), horse].into_iter().flatten() {
+            self.state.slots_mut(Kinds::Agent).begin(id, count);
             self.event(Place::Mission(template), ON_AGENT_SPAWN, &[id as i64]);
         }
         // Triggers use the register, too.

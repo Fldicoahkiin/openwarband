@@ -4,8 +4,8 @@ use glam::{Mat3, Vec2, Vec3};
 use openwarband_assets as assets;
 use openwarband_mission::{
     Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Clips, Figure, Frame, Gear, Ground,
-    Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side, Skeleton, Way,
-    behavior,
+    Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side, Skeleton,
+    Touch, Way, behavior,
 };
 use std::sync::Arc;
 
@@ -248,9 +248,14 @@ impl Ground for Wall {
         foot
     }
 
-    fn meets(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
+    fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
         let share = (7.0 - from.y) / (to.y - from.y);
-        (0.0..=1.0).contains(&share).then(|| from.lerp(to, share))
+        let at = from.lerp(to, share);
+        (0.0..=1.0).contains(&share).then_some(Touch { at, normal: Vec3::NEG_Y, thing: None })
+    }
+
+    fn terrain(&self, _: Vec2) -> Option<f32> {
+        None
     }
 }
 

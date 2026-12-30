@@ -412,7 +412,8 @@ fn set_mode(m: &mut Machine, v: Given) -> bool {
 /// Hangs something onto the thing whose trigger runs, or puts it at a place.
 fn hang(m: &mut Machine, what: Hung, at: Option<Position>) -> bool {
     let happening = &m.happening;
-    let first = happening.values.first().copied();
+    let prop = happening.thing.map(|prop| prop as i64);
+    let first = prop.or(happening.values.first().copied());
     let holder = match (at, happening.place, first) {
         (Some(at), ..) => Some(Holder::Place(at)),
         (None, Some(Place::Prop(_)), Some(prop)) => Some(Holder::Prop(prop)),

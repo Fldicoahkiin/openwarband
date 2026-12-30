@@ -29,6 +29,7 @@ mod expression;
 mod faces;
 mod files;
 mod floats;
+mod ground;
 mod hooks;
 mod items;
 mod laws;
@@ -46,6 +47,7 @@ mod parameters;
 mod parties;
 mod places;
 mod program;
+mod props;
 mod realms;
 mod room;
 mod save;
@@ -77,7 +79,7 @@ pub use faces::Face;
 pub use hooks::{Enter, HookId, Operate, OperationHook, ScriptHook, TriggerHook};
 pub use items::ItemPart;
 pub use laws::{CampaignLaws, DnaLaw, ShareLaw, TeachLaw};
-pub use machine::{Called, Event, Handed, Machine, Missing, Mistake, Stopped, Texts};
+pub use machine::{Called, Event, Handed, Machine, Missing, Mistake, Source, Stopped, Texts};
 pub use map::{Ground, Map};
 pub use menus::{Choice, Menu, Tableau};
 pub use online::{Ban, Hosting, Mail, Newcomer, Online, Player, Role, Seat, Setting, Tally, To};
@@ -94,13 +96,14 @@ pub use travel::{Aim, Battle, Rest, Seen};
 pub use triggers::{Happened, Place};
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 25] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 27] = [
     agents::OPERATIONS,
     agents::FACTORS.as_flattened(),
     clock::OPERATIONS,
     containers::OPERATIONS,
     faces::OPERATIONS,
     floats::OPERATIONS,
+    ground::OPERATIONS,
     items::OPERATIONS,
     menus::OPERATIONS,
     numbers::OPERATIONS,
@@ -108,6 +111,7 @@ const OPERATIONS: [&[(&str, machine::Does)]; 25] = [
     outside::OPERATIONS,
     parties::OPERATIONS,
     places::OPERATIONS,
+    props::OPERATIONS,
     realms::OPERATIONS,
     screens::OPERATIONS,
     shown::OPERATIONS,
@@ -130,9 +134,16 @@ pub fn is_of_menus(name: &str) -> bool {
 
 /// Whether an operation belongs to a battle or a visit, so that it does something only while one goes on.
 pub fn is_of_missions(name: &str) -> bool {
-    let all =
-        [agents::OPERATIONS, agents::FACTORS.as_flattened(), sight::OPERATIONS, teams::OPERATIONS];
-    name == "try_for_agents" || all.into_iter().flatten().any(|(own, _)| *own == name)
+    let all = [
+        agents::OPERATIONS,
+        agents::FACTORS.as_flattened(),
+        props::OPERATIONS,
+        ground::OPERATIONS,
+        sight::OPERATIONS,
+        teams::OPERATIONS,
+    ];
+    matches!(name, "try_for_agents" | "try_for_prop_instances")
+        || all.into_iter().flatten().any(|(own, _)| *own == name)
 }
 
 /// Loops over things that the engine has. The functions give the thing behind the last one, or the first one.
@@ -142,5 +153,6 @@ const LOOPS: &[(&str, bool, machine::Next)] = &[
     ("try_for_parties", true, |m, _, last| m.state.campaign.party_after(last)),
     ("try_for_agents", true, teams::EACH_AGENT),
     ("try_for_players", true, online::next_player),
+    ("try_for_prop_instances", true, props::EACH_THING),
     ("try_for_dict_keys", false, containers::next_key),
 ];

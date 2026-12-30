@@ -7,6 +7,7 @@ mod campaign;
 mod data;
 mod events;
 mod online;
+mod props;
 mod rules;
 mod running;
 mod screens;

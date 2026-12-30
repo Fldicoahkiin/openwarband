@@ -21,14 +21,15 @@ pub use registry::{FUNCTIONS, Field, Function, Gives, HANDED, Handed, Kind, Text
 
 use crate::{
     Change, Error, Event, Result, Settings, Ticks, World,
-    battle::{self, Walkable},
+    battle::{self, Around, Walkable},
     people::{Blow, Bump, Who},
     surfaces::sentence,
     tuned::{Tunable, among},
     world::{Owner, Phase},
 };
 use files::changed;
-use functions::{Shared, Source};
+pub(crate) use functions::Shared;
+use functions::Source;
 use glam::Vec2;
 use manifest::Order;
 use mlua::{Lua, LuaOptions, StdLib, Table, Value};
@@ -1062,6 +1063,7 @@ impl Host {
         module.hear(events);
         self.world().tell_sight(&mut module, events);
         let goes_on = module.machine.mission.is_some();
+        let mut fits = true;
         if goes_on {
             {
                 let mut shared = self.shared.borrow_mut();
@@ -1071,19 +1073,27 @@ impl Host {
                 let look = Vec2::from(look.map(|v| v as f32));
                 battle.steer(mission, &module.machine.keys.down, mouse, look);
                 module.machine.step_mission(&Walkable(scene));
+                // Whoever stands on something that has moved has gone with it.
+                if let Some(mission) = &module.machine.mission {
+                    fits &= battle.settle(scene, mission);
+                }
             }
             module.machine.tell_mission();
-            let battle = &mut self.shared.borrow_mut().world.battle;
+            let World { scene, battle, .. } = &mut self.shared.borrow_mut().world;
             match &module.machine.mission {
-                Some(mission) => battle.show(mission),
-                None => battle.end(),
+                Some(mission) => {
+                    fits &= battle.settle(scene, mission);
+                    battle.show(mission);
+                }
+                None => battle.end(scene),
             }
         }
         if goes_on && module.machine.mission.is_none() {
             // The menu that scripts have named for this opens.
             module.machine.back();
         }
-        let lines = module.step(Ticks::STEP.seconds() * 1000.0);
+        let mut lines = module.step(Ticks::STEP.seconds() * 1000.0);
+        lines.extend((!fits).then(|| battle::too_many().to_string()));
         let mut shared = self.shared.borrow_mut();
         shared.world.follow_sight(&module);
         for text in lines {
@@ -1102,10 +1112,11 @@ impl Host {
         // Triggers may call functions of plugins, which look at the world.
         let Some(mut module) = self.world_mut().module.take() else { return false };
         module.wants_mission = false;
+        module.machine.ground = Some(Rc::new(Around(self.shared.clone())));
         let begun = rules
             .ok_or_else(battle::no_rules)
             .and_then(|rules| module.machine.begin_mission(rules, &stage));
-        let (begins, lines) = match begun {
+        let (begins, mut lines) = match begun {
             Ok(lacking) => (true, lacking),
             Err(why) => {
                 module.machine.back();
@@ -1118,9 +1129,12 @@ impl Host {
             mission.agents.minds[player].steered = true;
         }
         let mut shared = self.shared.borrow_mut();
-        shared.world.battle.end();
+        let World { scene, battle, .. } = &mut shared.world;
+        battle.end(scene);
         if let Some(mission) = &module.machine.mission {
-            shared.world.battle.show(mission);
+            let fits = battle.settle(scene, mission);
+            battle.show(mission);
+            lines.extend((!fits).then(battle::too_many));
         }
         for line in lines {
             shared.log_line(&module.name, &line.to_string());
@@ -1138,7 +1152,8 @@ impl Host {
         module.machine.mission = None;
         module.machine.back();
         let mut shared = self.shared.borrow_mut();
-        shared.world.battle.end();
+        let World { scene, battle, .. } = &mut shared.world;
+        battle.end(scene);
         shared.log_line(&module.name, why);
         shared.world.module = Some(module);
     }

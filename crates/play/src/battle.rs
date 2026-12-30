@@ -1,13 +1,23 @@
 //! The mission of the module that is played: the keys of the player, and where everybody is in a picture.
 
-use crate::{Scene, Walker, World};
-use glam::{Affine3A, DVec3, Vec2, Vec3};
+use crate::{
+    Scene, ShapeId, Walker, World,
+    plugin::Shared,
+    scene::{Body, GROUND_PART},
+};
+use glam::{Affine3A, DVec3, Mat3, Vec2, Vec3};
 use openwarband_mission::{
-    AgentId, Attack, Control, Frame, Kind, Mission, Paths, Pose, Rulebook, STEP, WEAPON_SLOTS, Way,
+    AgentId, Attack, Control, Frame, Kind, Look, Mission, Paths, Pose, Rulebook, STEP, Standing,
+    ThingId, Touch, WEAPON_SLOTS, Way,
 };
 use openwarband_script::Stage;
 use openwarband_words::{Words, say};
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, HashMap},
+    rc::Rc,
+    sync::Arc,
+};
 
 /// The keys of the original, by the numbers of `header_triggers.py`.
 mod key {
@@ -17,6 +27,7 @@ mod key {
     pub const RIGHT: i64 = 0x20;
     pub const ATTACK: i64 = 0xe0;
     pub const DEFEND: i64 = 0xe1;
+    pub const USE: i64 = 0x21;
 }
 
 /// Counts of the mouse within which it does not say from where to strike.
@@ -41,6 +52,16 @@ pub struct Soldier {
     pub items: Vec<(usize, String)>,
 }
 
+/// A thing that is not as in the file of its scene any more.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Moved<'a> {
+    /// Its place in the file, or behind that.
+    pub thing: ThingId,
+    /// Nothing if it is not seen.
+    pub look: Option<Look<'a>>,
+    pub place: Affine3A,
+}
+
 /// Something that flies or lies around in a mission.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Flying<'a> {
@@ -58,12 +79,103 @@ pub struct Battle {
     pub bounds: [Vec2; 2],
     /// Where soldiers can walk in it.
     pub paths: Arc<Paths>,
+    furniture: Furniture,
     /// Everybody in the step before, and now. Whoever is not there has none.
     stands: Vec<Option<[Stand; 2]>>,
     poses: Vec<Pose>,
     /// How the mouse has moved lately, to the right and down.
     swipe: Vec2,
     way: Option<Way>,
+}
+
+/// What stops people at the things of a scene.
+#[derive(Debug, Default)]
+struct Furniture {
+    /// The shape of the scene with everything that its file lists.
+    shape: Option<ShapeId>,
+    things: Vec<Standing>,
+    /// The corners of the triangles of each prop, by its number in the module.
+    bodies: Arc<Vec<Vec<Vec3>>>,
+    /// Those of them that somebody has needed, ready to stand anywhere.
+    ready: HashMap<usize, Body>,
+    /// Those that are not as in the file any more, with how often they had changed and their own shapes.
+    changed: BTreeMap<ThingId, (u32, Option<Own>)>,
+    /// Triangles of all of these shapes.
+    triangles: usize,
+    /// Some did not fit in any more.
+    pub too_many: bool,
+}
+
+/// A thing that has its own shape.
+#[derive(Clone, Copy, Debug)]
+struct Own {
+    shape: ShapeId,
+    triangles: usize,
+}
+
+/// Triangles of things that are not where the file has them, which may stop somebody at once.
+const MOST_TRIANGLES: usize = 1 << 22;
+
+impl Furniture {
+    /// Takes the shapes of the mission before away.
+    fn clear(&mut self, scene: &mut Scene) {
+        for (thing, (_, own)) in std::mem::take(&mut self.changed) {
+            self.take_away(scene, own);
+            if let Some(shape) = self.shape {
+                scene.hide_part(shape, part(thing), false);
+            }
+        }
+        self.too_many = false;
+    }
+
+    fn take_away(&mut self, scene: &mut Scene, own: Option<Own>) {
+        if let Some(Own { shape, triangles }) = own {
+            scene.remove_shape(shape);
+            self.triangles -= triangles;
+        }
+    }
+
+    /// Brings what stops people up to where the things of a mission are.
+    fn settle(&mut self, scene: &mut Scene, mission: &Mission) {
+        for (id, thing) in mission.things.iter().filter(|(_, thing)| thing.changes > 0) {
+            let known = self.changed.get(&id).copied();
+            if known.is_some_and(|(changes, _)| changes == thing.changes) {
+                continue;
+            }
+            match known {
+                Some((_, own)) => self.take_away(scene, own),
+                None => self.shape.into_iter().for_each(|s| scene.hide_part(s, part(id), true)),
+            }
+            let own =
+                if thing.there && thing.solid { self.stand(scene, mission, id) } else { None };
+            self.changed.insert(id, (thing.changes, own));
+        }
+    }
+
+    /// Gives a prop its own shape, if anybody is stopped by it.
+    fn stand(&mut self, scene: &mut Scene, mission: &Mission, id: ThingId) -> Option<Own> {
+        let thing = mission.things.get(id).filter(|thing| thing.sort.is_prop())?;
+        let kind = usize::try_from(thing.kind).ok()?;
+        let corners = self.bodies.get(kind).filter(|corners| !corners.is_empty())?;
+        let body = self.ready.entry(kind).or_insert_with(|| {
+            let name = mission.rules.props.get(kind).map_or("", |kind| &kind.id);
+            Body::new(corners, scene.material_id(name))
+        });
+        let triangles = body.triangles();
+        if self.triangles + triangles > MOST_TRIANGLES {
+            self.too_many = true;
+            return None;
+        }
+        self.triangles += triangles;
+        let Frame { at, axes } = thing.frame();
+        let at = Affine3A::from_mat3_translation(axes * Mat3::from_diagonal(thing.scale), at);
+        Some(Own { shape: scene.place(body, at, part(id)), triangles })
+    }
+}
+
+/// The part of a shape that belongs to a thing.
+fn part(thing: ThingId) -> u32 {
+    GROUND_PART + 1 + thing as u32
 }
 
 /// People of a mission walk in the scene as everybody else does.
@@ -78,13 +190,33 @@ impl openwarband_mission::Ground for Walkable<'_> {
         self.0.walk(foot.as_dvec3(), &walker, way).foot.as_vec3()
     }
 
-    fn meets(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
+    fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
         let hit = self.0.ray(from.as_dvec3(), (to - from).as_dvec3())?;
-        Some(hit.point.as_vec3())
+        let thing = hit.part.checked_sub(GROUND_PART + 1).map(|thing| thing as ThingId);
+        Some(Touch { at: hit.point.as_vec3(), normal: hit.normal.as_vec3(), thing })
+    }
+
+    fn looked(&self) -> u64 {
+        self.0.looked()
+    }
+
+    fn terrain(&self, at: Vec2) -> Option<f32> {
+        const HIGH: f64 = 10_000.0;
+        let from = at.extend(0.0).as_dvec3() + DVec3::Z * HIGH;
+        let hit = self.0.ray_at(GROUND_PART, from, DVec3::NEG_Z * HIGH * 2.0)?;
+        Some(hit.point.z as f32)
     }
 }
 
 impl Battle {
+    /// Lets people be stopped by the things of the mission where these are now.
+    /// The answer is false when some do not fit in any more, once.
+    pub(crate) fn settle(&mut self, scene: &mut Scene, mission: &Mission) -> bool {
+        let before = self.furniture.too_many;
+        self.furniture.settle(scene, mission);
+        before || !self.furniture.too_many
+    }
+
     /// What the player wants to do, from the keys that are down and from where he looks.
     pub(crate) fn steer(
         &mut self,
@@ -109,7 +241,8 @@ impl Battle {
         };
         let parry = down.contains(&key::DEFEND).then(|| threat(mission, player));
         // On a horse the keys pull it to a side, and he looks wherever he wants to.
-        let control = Control { go, look, attack: self.way, parry, ..Control::default() };
+        let uses = down.contains(&key::USE);
+        let control = Control { go, look, attack: self.way, parry, uses, ..Control::default() };
         mission.agents.controls[player] = control;
     }
 
@@ -162,7 +295,8 @@ impl Battle {
         }
     }
 
-    pub(crate) fn end(&mut self) {
+    pub(crate) fn end(&mut self, scene: &mut Scene) {
+        self.furniture.clear(scene);
         self.stands.clear();
         self.poses.clear();
         self.way = None;
@@ -200,6 +334,14 @@ fn between(from: &Affine3A, to: &Affine3A, part: f32) -> Affine3A {
 }
 
 impl World {
+    /// Takes in what the file of the scene lists, whose shape is this one, and what stops people at each prop of
+    /// the module.
+    pub fn furnish(&mut self, shape: ShapeId, things: Vec<Standing>, bodies: Arc<Vec<Vec<Vec3>>>) {
+        let furniture = &mut self.battle.furniture;
+        furniture.clear(&mut self.scene);
+        (furniture.shape, furniture.things, furniture.bodies) = (Some(shape), things, bodies);
+    }
+
     pub fn mission(&self) -> Option<&Mission> {
         self.module.as_ref()?.machine.mission.as_deref()
     }
@@ -228,6 +370,7 @@ impl World {
             entries: self.entries.iter().map(entry).collect(),
             bounds: self.battle.bounds,
             paths: self.battle.paths.clone(),
+            things: self.battle.furniture.things.clone(),
         }
     }
 
@@ -307,6 +450,41 @@ impl World {
         })
     }
 
+    /// The things of the mission that are not as in the file of its scene, `part` of the way from the step
+    /// before to this one.
+    pub fn things(&self, part: f64) -> impl Iterator<Item = Moved<'_>> {
+        let mission = self.mission();
+        let things = mission.into_iter().flat_map(|m| m.things.iter().map(move |own| (m, own)));
+        things.filter(|(_, (_, thing))| thing.is_apart()).map(move |(mission, (id, thing))| {
+            let back = (1.0 - part) * f64::from(STEP * mission.time_speed);
+            let Frame { at, axes } = thing.frame_at(mission.time - back);
+            let axes = axes * Mat3::from_diagonal(thing.scale);
+            let seen = thing.there && thing.visible && thing.opacity > 0.0;
+            let look = if seen { mission.look(thing) } else { None };
+            Moved { thing: id, look, place: Affine3A::from_mat3_translation(axes, at) }
+        })
+    }
+
+    /// What things of the mission may look like: all that are there, and those that scripts name to put up.
+    pub fn things_looks(&self) -> BTreeSet<Look<'_>> {
+        let Some(module) = &self.module else { return BTreeSet::new() };
+        let Some(mission) = &module.machine.mission else { return BTreeSet::new() };
+        let machine = &module.machine;
+        let props = [
+            ("spawn_scene_prop", 0),
+            ("replace_scene_props", 1),
+            ("replace_scene_items_with_scene_props", 1),
+            ("replace_prop_instance", 1),
+        ];
+        let props = props.iter().flat_map(|(name, at)| machine.given(name, *at));
+        let props = props.filter_map(|kind| mission.rules.props.get(usize::try_from(kind).ok()?));
+        let items = machine.given("spawn_item", 0).into_iter();
+        let items = items.filter_map(|kind| mission.rules.items.get(usize::try_from(kind).ok()?));
+        let there = mission.things.iter().filter_map(|(_, thing)| mission.look(thing));
+        let named = props.map(|kind| Look::Prop(&kind.id));
+        there.chain(named).chain(items.map(|kind| Look::Item(&kind.id))).collect()
+    }
+
     /// The head of the player of the mission.
     pub(crate) fn player(&self) -> Option<DVec3> {
         let mission = self.mission()?;
@@ -316,10 +494,111 @@ impl World {
     }
 }
 
+/// More props stand around than anybody can be stopped by.
+pub(crate) fn too_many() -> Words {
+    say!(
+        "props that scripts have put up or moved have more than {MOST_TRIANGLES} triangles together; people walk through the rest",
+        "脚本放的和动过的物件，三角形加起来超过 {MOST_TRIANGLES} 个；多出来的不挡人"
+    )
+}
+
 /// Why no mission can begin.
 pub(crate) fn no_rules() -> Words {
     say!(
         "the mission cannot begin, because the files of the game are not open",
         "任务开不了：没有打开游戏的文件"
     )
+}
+
+/// The scene that plugins and players share, for operations of scripts that ask it. While somebody changes it,
+/// nothing is there.
+pub(crate) struct Around(pub Rc<RefCell<Shared>>);
+
+impl openwarband_mission::Ground for Around {
+    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
+        self.0.try_borrow().map_or(foot, |own| Walkable(&own.world.scene).walk(foot, radius, way))
+    }
+
+    fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
+        Walkable(&self.0.try_borrow().ok()?.world.scene).touches(from, to)
+    }
+
+    fn looked(&self) -> u64 {
+        self.0.try_borrow().map_or(0, |own| own.world.scene.looked())
+    }
+
+    fn terrain(&self, at: Vec2) -> Option<f32> {
+        Walkable(&self.0.try_borrow().ok()?.world.scene).terrain(at)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openwarband_mission::{Actions, Ground, PropKind, Sort};
+
+    /// A wall that stands across the way at Y 5, and the ground.
+    fn scene() -> (Scene, Mission, Furniture) {
+        let square = |a: Vec3, b: Vec3, c: Vec3, d: Vec3| vec![a, b, c, a, c, d];
+        let flat = |x: f32, y: f32| Vec3::new(x, y, 0.0);
+        let ground =
+            square(flat(-20.0, -20.0), flat(20.0, -20.0), flat(20.0, 20.0), flat(-20.0, 20.0));
+        let high = |x: f32, z: f32| Vec3::new(x, 0.0, z);
+        let wall = square(high(-3.0, 0.0), high(3.0, 0.0), high(3.0, 3.0), high(-3.0, 3.0));
+        let mut scene = Scene::default();
+        let stone = scene.material_id("stone");
+        let all: Vec<Vec3> =
+            ground.into_iter().chain(wall.iter().map(|corner| *corner + Vec3::Y * 5.0)).collect();
+        let parts = [GROUND_PART, GROUND_PART, part(0), part(0)];
+        let shape = scene.add_parted_shape(&all, &[stone; 4], &parts);
+        let actions = openwarband_module::read("actions.txt", "0\n".into()).unwrap();
+        let kind = PropKind { id: "spr_wall".into(), ..PropKind::default() };
+        let mut rules = Rulebook::new(Actions::new(&actions).unwrap(), vec![]);
+        rules.props = vec![kind];
+        let mut mission = Mission::new(Arc::new(rules), 0, 0);
+        mission.put_thing(Sort::Prop, 0, Frame::upright(Vec3::Y * 5.0, 0.0)).unwrap();
+        let bodies = Arc::new(vec![wall]);
+        (scene, mission, Furniture { shape: Some(shape), bodies, ..Furniture::default() })
+    }
+
+    #[test]
+    fn whoever_walks_is_stopped_where_a_prop_is_now() {
+        let (mut scene, mut mission, mut furniture) = scene();
+        let mut meets = |mission: &Mission, scene: &mut Scene| {
+            furniture.settle(scene, mission);
+            let touch = Walkable(scene).touches(Vec3::Z, Vec3::new(0.0, 15.0, 1.0));
+            touch.map(|touch| (touch.at.y, touch.thing))
+        };
+        assert_eq!(meets(&mission, &mut scene), Some((5.0, Some(0))));
+        mission.place_thing(0, Frame::upright(Vec3::Y * 9.0, 0.0));
+        assert_eq!(meets(&mission, &mut scene), Some((9.0, Some(0))));
+        // One that does not stop anybody, and another one that a script has put up.
+        mission.things.change(0, |wall| wall.solid = false);
+        assert_eq!(meets(&mission, &mut scene), None);
+        let at = Frame::upright(Vec3::Y * 2.0, 0.0);
+        let other = mission.spawn(Sort::SpawnedProp, 0, at).unwrap();
+        assert_eq!(meets(&mission, &mut scene), Some((2.0, Some(other))));
+        assert_eq!(Walkable(&scene).terrain(Vec2::new(0.0, 2.0)), Some(0.0));
+        // A thousand more have the same triangles.
+        for n in 0..1000 {
+            let at = Frame::upright(Vec3::new(0.0, 100.0 + n as f32, 0.0), 0.0);
+            mission.spawn(Sort::SpawnedProp, 0, at).unwrap();
+        }
+        assert_eq!(meets(&mission, &mut scene), Some((2.0, Some(other))));
+        assert_eq!((furniture.ready.len(), furniture.triangles), (1, 2002));
+        // There may not be endlessly many triangles, however often they are the same.
+        furniture.triangles = MOST_TRIANGLES - 2;
+        for y in [3.0, 4.0] {
+            let at = Frame::upright(Vec3::new(0.0, y, 0.0), 0.0);
+            mission.spawn(Sort::SpawnedProp, 0, at).unwrap();
+        }
+        furniture.settle(&mut scene, &mission);
+        assert!(furniture.too_many && furniture.triangles == MOST_TRIANGLES);
+        furniture.triangles = furniture.changed.values().filter_map(|own| own.1).count() * 2;
+        // The next mission finds the scene as it is in its file, and nothing of this one is left.
+        furniture.clear(&mut scene);
+        assert_eq!((scene.shapes().count(), furniture.triangles), (1, 0));
+        let touch = Walkable(&scene).touches(Vec3::Z, Vec3::new(0.0, 15.0, 1.0)).unwrap();
+        assert_eq!((touch.at.y, touch.thing), (5.0, Some(0)));
+    }
 }

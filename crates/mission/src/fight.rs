@@ -4,8 +4,8 @@
 //! touches on its way. Whoever is hit does what `actions.txt` has for the place and the side.
 
 use crate::{
-    Actions, AgentId, Attack, Capsule, Channel, Clips, Defence, Hurts, Item, ItemKind, ItemType,
-    Kind, Mission, Pose, Skeleton, Start, Status, itp, ride, shape,
+    Actions, AgentId, Attack, Capsule, Channel, Clips, Defence, Ground, Hurts, Item, ItemKind,
+    ItemType, Kind, Mission, Pose, Skeleton, Start, Status, Struck, Touch, itp, ride, shape,
     shoot::{self, Shot},
     step::{STEP, Squares},
 };
@@ -622,9 +622,26 @@ impl Mission {
         }
     }
 
+    /// A weapon on its way that meets nobody may meet a prop that notices it.
+    fn strike_prop(&mut self, ground: &dyn Ground, by: AgentId, way: Way, blades: &[[Vec3; 2]]) {
+        let at = self.agents.frame(by).at;
+        if !self.may_strike(at) {
+            return;
+        }
+        let chest = at + Vec3::Z * 1.2;
+        let met = blades.iter().find_map(|[_, end]| ground.touches(chest, *end));
+        let Some(Touch { at, thing, .. }) = met else { return };
+        let law = self.rules.laws.damage.run.clone();
+        let (damage, _) = law(self, &Swing { by, to: by, way, pace: 1.0 });
+        let struck = Struck { by, weapon: self.held(by), missile: None, damage, at };
+        if self.meet_prop(thing, struck) {
+            self.agents.doing[by].has_hit = true;
+        }
+    }
+
     /// Finds whom the weapons touch that are on their way. Nobody is touched twice by one strike, and a
     /// strike touches only one. The blows have no effect before [`Self::strike`].
-    pub fn find_blows(&mut self) {
+    pub fn find_blows(&mut self, ground: &dyn Ground) {
         let rules = self.rules.clone();
         let Some(figure) = &rules.figure else { return };
         let strikes = |id: &AgentId| {
@@ -682,7 +699,10 @@ impl Mission {
                 })?;
                 Some((to, found))
             });
-            let Some((to, (hand, (capsule, place)))) = touched else { continue };
+            let Some((to, (hand, (capsule, place)))) = touched else {
+                self.strike_prop(ground, by, way, &blades);
+                continue;
+            };
             self.agents.doing[by].has_hit = true;
             let from = (at - self.agents.frame(to).at).with_z(0.0).normalize_or(Vec3::Y);
             let own = rules.body(self.agents.kinds[to]).unwrap_or(figure);

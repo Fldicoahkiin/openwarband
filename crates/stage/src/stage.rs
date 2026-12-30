@@ -8,6 +8,7 @@ use crate::{
     resources::{self, Catalog, LoadReport, Loaded, Pace, Sphere},
     scene::{Person, Place, Prop, Scene},
     sky, techniques,
+    things::Things,
     visuals::{self, Visuals},
 };
 use anyhow::{Context, Result, ensure};
@@ -233,6 +234,7 @@ pub struct Content<'a> {
     /// What can fly, and each of those that do.
     missiles: Vec<Vec<(MeshId, MaterialId)>>,
     flying: Vec<(usize, Affine3A)>,
+    pub(crate) things: Things,
     clips: Clips,
     statics: Vec<Static>,
     /// Lights that belong to things in the scene.
@@ -315,6 +317,7 @@ impl<'a> Content<'a> {
             people: vec![],
             missiles: vec![],
             flying: vec![],
+            things: Things::default(),
             clips: Clips::new(),
             statics: vec![],
             lights: vec![],
@@ -441,6 +444,9 @@ impl<'a> Content<'a> {
         let wave = waves.get(wave).copied().unwrap_or(MaterialId(0));
         let all = std::iter::repeat(&EVERY_LIGHT);
         for (object, &lamp) in self.statics.iter().zip(self.lamps.iter().chain(all)) {
+            if object.thing.is_some_and(|thing| self.things.hidden.contains(&thing)) {
+                continue;
+            }
             let sphere = |&(mesh, _): &(MeshId, MaterialId)| (object.place, mesh);
             let Some(parts) = level(&object.levels, view, sphere) else { continue };
             let transform = object.place.into();
@@ -452,6 +458,14 @@ impl<'a> Content<'a> {
             }
         }
         moment.still = moment.draws.len();
+        for (model, place) in &self.things.shown {
+            let sphere = |&(mesh, _): &(MeshId, MaterialId)| (*place, mesh);
+            let Some(parts) = level(&self.things.levels[*model], view, sphere) else { continue };
+            for &(mesh, material) in parts {
+                moment.draws.push(Draw { transform: (*place).into(), ..plain(mesh, material) });
+                moment.only_light.push(EVERY_LIGHT);
+            }
+        }
         if before.is_some() {
             moment.transforms_before = moment.draws.iter().map(|draw| draw.transform).collect();
         }
@@ -630,6 +644,10 @@ impl<'a> Stage<'a> {
         let visuals = Visuals::default();
         let scene = scene.clone();
         Ok(Self { scene, content, loaded, sky_map, lights, of_sky, own, fires, visuals })
+    }
+
+    pub(crate) fn content_mut(&mut self) -> &mut Content<'a> {
+        &mut self.content
     }
 
     pub fn content(&self) -> &Content<'a> {

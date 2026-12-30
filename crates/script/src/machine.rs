@@ -33,7 +33,7 @@ use crate::{
     text::{MOST_TEXT, fill, within},
     triggers::{Happening, Triggers},
 };
-use openwarband_mission::Mission;
+use openwarband_mission::{Ground, Mission};
 use openwarband_module::{Problem, Row, Table, Translation};
 use openwarband_screens::{Pages, Screens};
 use openwarband_table::meant;
@@ -42,6 +42,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -169,8 +170,20 @@ pub enum Event {
     Lua { function: String, values: Vec<Handed> },
     /// An operation that only whoever shows the game can carry out, such as `play_sound`.
     Asked { operation: &'static str, values: Vec<Handed> },
+    /// A sound of `sounds.txt` that begins at a place in the scene, or with nothing the one from there that
+    /// ends. The flags are `sf_`.
+    Sound { sound: Option<i64>, from: Source, flags: i64 },
     /// The player has achieved something, by the numbers of `header_common.py`.
     Achievement(i64),
+}
+
+/// Where a sound comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    At([f32; 3]),
+    Agent(usize),
+    /// The number of the prop instance.
+    Prop(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -232,6 +245,10 @@ pub struct Machine {
     pub mission: Option<Box<Mission>>,
     /// What scripts do to its picture.
     pub sight: Sight,
+    /// The ground and the walls of the scene that is there, for operations that ask for them.
+    pub ground: Option<Rc<dyn Ground>>,
+    /// The triggers of a prop run that has been struck.
+    pub(crate) striking: bool,
     /// What the engine can do, in the order of the list of all operations, and whether plugins are asked before.
     does: Vec<(Option<How>, bool)>,
     pub(crate) hooks: Hooks,
@@ -336,6 +353,8 @@ impl Machine {
             words: Translation::default(),
             mission: None,
             sight: Sight::default(),
+            ground: None,
+            striking: false,
             hooks: Hooks::default(),
             tables: Arc::default(),
             context_lines: vec![],
@@ -641,6 +660,12 @@ impl Machine {
         self.run
     }
 
+    /// The numbers that scripts themselves give an operation as one of its values, such as the props that they
+    /// put up.
+    pub fn given(&self, operation: &str, at: usize) -> BTreeSet<i64> {
+        self.program.given(&self.values, operation, at)
+    }
+
     /// Ends the run, since there would be too much of something. An operation returns what this does.
     pub(crate) fn stop_for(&mut self, why: Words) -> bool {
         self.too_much = Some(why);
@@ -860,7 +885,9 @@ impl Machine {
 
     /// Runs a script or another part. False if it has failed.
     pub fn run(&mut self, part: Part, parameters: &[i64]) -> bool {
-        if self.runs >= MOST_RUNS {
+        // What runs within something else has no more time than that.
+        let is_late = !self.frames.is_empty() && self.run > self.end;
+        if self.runs >= MOST_RUNS || is_late {
             return false;
         }
         self.runs += 1;

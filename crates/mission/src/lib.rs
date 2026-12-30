@@ -23,6 +23,7 @@ mod shape;
 mod shoot;
 mod skeleton;
 mod step;
+mod things;
 
 pub use actions::{Action, Actions, Flags, Master, Part, PartFlags, RiderTurn};
 pub use agents::{
@@ -43,7 +44,12 @@ pub use shape::{Capsule, capsules};
 pub use shoot::{Missile, SHOOTING, Shooting};
 pub use skeleton::{Clips, Pose, Section, Sections, Skeleton};
 pub use step::{
-    ChargeLaw, Control, DamageLaw, Ground, Laws, Level, STEP, ShotLaw, SpeedLaw, WALKING, Walking,
+    ChargeLaw, Control, DamageLaw, Ground, Laws, Level, STEP, ShotLaw, SpeedLaw, Touch, WALKING,
+    Walking,
+};
+pub use things::{
+    Fade, Look, MOST_THINGS, Moving, Occurs, PropKind, Sort, Standing, Struck, Thing, ThingId,
+    Things, Using, on_what,
 };
 
 /// What modules, plugins and players can change about missions.

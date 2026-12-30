@@ -10,6 +10,7 @@ use crate::{
     program::{Part, Program},
     state::Position,
 };
+use openwarband_mission::ThingId;
 use openwarband_module::{Problem, Row, Table};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -73,6 +74,14 @@ pub struct Happened {
     /// What stands in registers when its triggers run, by their numbers.
     pub registers: Vec<(usize, i64)>,
     pub positions: Vec<(usize, Position)>,
+    /// The prop that it has to do with.
+    pub thing: Option<ThingId>,
+}
+
+impl Happened {
+    pub(crate) fn new(kind: i64, values: Vec<i64>) -> Self {
+        Self { kind, values, ..Self::default() }
+    }
 }
 
 /// What has happened, for the operations that ask.
@@ -82,6 +91,8 @@ pub(crate) struct Happening {
     pub values: Vec<i64>,
     /// What the triggers belong to that run now.
     pub place: Option<Place>,
+    /// The prop that they have to do with.
+    pub thing: Option<ThingId>,
     /// Where the next particles and lamps come, in metres along the axes of that thing, and their colour.
     pub offset: [f32; 3],
     pub color: [f32; 3],
@@ -90,7 +101,14 @@ pub(crate) struct Happening {
 impl Default for Happening {
     fn default() -> Self {
         // Scripts count colours in hundredths, and they begin at 255.
-        Self { kind: 0, values: vec![], place: None, offset: [0.0; 3], color: [2.55; 3] }
+        Self {
+            kind: 0,
+            values: vec![],
+            place: None,
+            thing: None,
+            offset: [0.0; 3],
+            color: [2.55; 3],
+        }
     }
 }
 
@@ -203,11 +221,26 @@ impl Machine {
                 *place = *position;
             }
         }
-        self.event(place, happened.kind, &happened.values)
+        self.about(place, happened.kind, &happened.values, happened.thing)
+    }
+
+    /// The prop that the triggers which run now have to do with.
+    pub(crate) fn happening_thing(&self) -> Option<ThingId> {
+        self.happening.thing
     }
 
     /// Says that something has happened. Gives what a trigger has set as the result, such as another damage.
     pub fn event(&mut self, place: Place, kind: i64, values: &[i64]) -> Option<i64> {
+        self.about(place, kind, values, None)
+    }
+
+    fn about(
+        &mut self,
+        place: Place,
+        kind: i64,
+        values: &[i64],
+        thing: Option<ThingId>,
+    ) -> Option<i64> {
         let triggers = self.triggers.places.get(&place)?;
         // One of them may add or take away others.
         let found: Vec<_> = (triggers.iter())
@@ -218,7 +251,8 @@ impl Machine {
             return None;
         }
         let values = values.to_vec();
-        let happening = Happening { kind, values, place: Some(place), ..Happening::default() };
+        let happening =
+            Happening { kind, values, place: Some(place), thing, ..Happening::default() };
         self.during(happening, |machine| {
             for trigger in found {
                 machine.pull(place, &trigger);

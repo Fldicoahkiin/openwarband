@@ -6,7 +6,10 @@
 
 use crate::operation::{self, code};
 use openwarband_module::{Block, Table};
-use std::{collections::HashMap, sync::LazyLock};
+use std::{
+    collections::{BTreeSet, HashMap},
+    sync::LazyLock,
+};
 
 pub(crate) const NOT: u32 = 0x8000_0000;
 pub(crate) const OR: u32 = 0x4000_0000;
@@ -261,6 +264,18 @@ impl Program {
         }
         let end = self.code.len() as u32;
         last.leaving.into_iter().for_each(|at| self.code[at].to = end);
+    }
+
+    /// The numbers that scripts themselves give an operation as one of its values. The machine has all values.
+    pub(crate) fn given(&self, values: &[i64], operation: &str, at: usize) -> BTreeSet<i64> {
+        let place = operation::named(operation).and_then(|own| operation::place(own.code));
+        let same = |one: &&Instruction| {
+            matches!(one.act, Act::Do(own) if Some(usize::from(own)) == place)
+                && at < usize::from(one.count)
+        };
+        let value = |one: &Instruction| values[one.first as usize + at];
+        let own = |value: &i64| !matches!(kind(*value), REGISTER | GLOBAL | LOCAL);
+        self.code.iter().filter(same).map(value).filter(own).map(number).collect()
     }
 
     /// A script by its number.

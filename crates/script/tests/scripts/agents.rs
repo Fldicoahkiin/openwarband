@@ -353,7 +353,7 @@ pub fn troops() -> Vec<Troop> {
 fn somebody_comes_with_his_horse_and_the_triggers_are_told() {
     let module = Module::default()
         .script("told", "store_trigger_param_1 :who\nval_add $came 1\nassign $last :who")
-        .script("go", "set_spawn_position pos1\nspawn_agent trp_1\nassign $agent reg0");
+        .script("go", "set_spawn_position pos1\nspawn_agent trp_1\nassign $agent reg0\nagent_set_slot $agent 3 8\nagent_get_slot $slot $agent 3");
     let (mut machine, global) = open("spawns", battle(module, &[(-25, "told")]));
     machine.state.campaign.troops = troops();
     machine.mission = Some(Box::new(Mission::new(rules(), 0, 0)));
@@ -371,6 +371,7 @@ fn somebody_comes_with_his_horse_and_the_triggers_are_told() {
     assert_eq!(mission.agents.lives[agent].health, 45.0);
     // The horse is told after its rider.
     assert_eq!((global(&machine, "$came"), global(&machine, "$last")), (2, horse as i64));
+    assert_eq!(global(&machine, "$slot"), 8);
 }
 
 #[test]

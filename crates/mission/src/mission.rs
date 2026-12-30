@@ -2,7 +2,7 @@
 
 use crate::{
     Actions, Blow, Blows, Fighting, Figure, Horses, Item, ItemKind, Laws, Missile, Moves, Paths,
-    Shooting, Thinking, Walking,
+    PropKind, Shooting, Things, Thinking, Walking,
     agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
 };
 use glam::Vec2;
@@ -92,6 +92,7 @@ pub struct Entry {
 pub struct Rulebook {
     pub actions: Actions,
     pub items: Vec<ItemKind>,
+    pub props: Vec<PropKind>,
     pub moves: Moves,
     pub blows: Blows,
     pub laws: Laws,
@@ -117,6 +118,7 @@ impl Rulebook {
             blows: Blows::new(&actions),
             actions,
             items,
+            props: vec![],
             laws: Laws::default(),
             figure: None,
             mount: None,
@@ -164,6 +166,8 @@ pub struct Mission {
     pub duels: bool,
     /// Those that have touched somebody in the last step and have had no effect yet.
     pub(crate) blows: Vec<Blow>,
+    /// What stands in the scene.
+    pub things: Things,
     /// What flies, and what lies around.
     pub missiles: Vec<Missile>,
     /// Who has shot since somebody asked, and with what.
@@ -206,6 +210,7 @@ impl Mission {
             cheers: true,
             duels: false,
             blows: vec![],
+            things: Things::default(),
             missiles: vec![],
             shots: vec![],
         }

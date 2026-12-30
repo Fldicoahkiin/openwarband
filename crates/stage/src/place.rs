@@ -18,15 +18,20 @@ use std::{f32::consts::PI, sync::Arc};
 pub struct Static {
     pub place: Affine3A,
     /// Levels of detail by number, from 0 for the finest to 4. Some are missing.
-    pub levels: Vec<(usize, Vec<(MeshId, MaterialId)>)>,
+    pub levels: Levels,
     /// Not for grass, which nobody can touch.
     pub solid: bool,
+    /// Its place in the file of the scene, if it is from there.
+    pub thing: Option<usize>,
 }
+
+/// Meshes and materials for each level of detail that something has.
+pub type Levels = Vec<(usize, Vec<(MeshId, MaterialId)>)>;
 
 impl Static {
     /// Something that looks the same from everywhere.
     pub fn plain(place: Affine3A, parts: Vec<(MeshId, MaterialId)>) -> Self {
-        Self { place, levels: vec![(0, parts)], solid: true }
+        Self { place, levels: vec![(0, parts)], solid: true, thing: None }
     }
 }
 
@@ -140,33 +145,36 @@ struct Site<'c, 'a> {
     out: Placed,
     /// Operations that scripts may still run.
     operations: usize,
+    /// The place in the file of what is put up now.
+    thing: Option<usize>,
+}
+
+/// A mesh of the game with its levels of detail, or nothing if there is no such mesh. `turned` is for places
+/// that mirror.
+pub(crate) fn levels(catalog: &mut Catalog, name: &str, turned: bool) -> Result<Option<Levels>> {
+    let library = catalog.library;
+    let Some(found) = catalog.found(library.levels(name))? else { return Ok(None) };
+    let mut levels = vec![];
+    for (level, parts) in found {
+        let mut drawn = vec![];
+        for mesh in parts {
+            let part =
+                Part { mesh, bone: None, frame: None, mirror: false, material: None, color: !0 };
+            let id = catalog.placed_mesh(&part, turned);
+            let material = catalog.material(mesh, &mesh.mesh.material, false)?;
+            drawn.push((id, material));
+        }
+        levels.push((level, drawn));
+    }
+    Ok(Some(levels))
 }
 
 impl Site<'_, '_> {
     /// Adds a mesh of the game with its levels of detail. `false` if there is no such mesh.
     fn mesh(&mut self, name: &str, place: Affine3A) -> Result<bool> {
-        let library = self.catalog.library;
-        let Some(found) = self.catalog.found(library.levels(name))? else { return Ok(false) };
         let turned = place.matrix3.determinant() < 0.0;
-        let mut levels = vec![];
-        for (level, parts) in found {
-            let mut drawn = vec![];
-            for mesh in parts {
-                let part = Part {
-                    mesh,
-                    bone: None,
-                    frame: None,
-                    mirror: false,
-                    material: None,
-                    color: !0,
-                };
-                let id = self.catalog.placed_mesh(&part, turned);
-                let material = self.catalog.material(mesh, &mesh.mesh.material, false)?;
-                drawn.push((id, material));
-            }
-            levels.push((level, drawn));
-        }
-        self.out.statics.push(Static { place, levels, solid: true });
+        let Some(levels) = levels(self.catalog, name, turned)? else { return Ok(false) };
+        self.out.statics.push(Static { place, levels, solid: true, thing: self.thing });
         Ok(true)
     }
 
@@ -253,7 +261,12 @@ impl Site<'_, '_> {
         let mesh = self.catalog.made(WATER_PLANE, content);
         // Nobody stands on it.
         let levels = vec![(0, vec![(mesh, material)])];
-        self.out.statics.push(Static { place: Affine3A::IDENTITY, levels, solid: false });
+        self.out.statics.push(Static {
+            place: Affine3A::IDENTITY,
+            levels,
+            solid: false,
+            thing: None,
+        });
         self.out.water = Some(level);
         Ok(())
     }
@@ -313,7 +326,7 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
             ..Default::default()
         },
     };
-    let mut site = Site { catalog, out, operations: MOST_OPERATIONS };
+    let mut site = Site { catalog, out, operations: MOST_OPERATIONS, thing: None };
     if let Some(mesh) = &scene.mesh {
         site.mesh(mesh, Affine3A::IDENTITY)?;
         site.out.report.ground = "the room's own".into();
@@ -324,6 +337,7 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
     let mut unknown = vec![];
     if let Some(file) = site.catalog.found(library.scene_file(&scene.name))? {
         for (i, object) in file.objects.iter().enumerate() {
+            site.thing = Some(i);
             let done = site.object(object, place, &mut unknown);
             done.with_context(|| format!("object {i} of {}", scene.name))?;
         }

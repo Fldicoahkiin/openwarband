@@ -4,7 +4,7 @@
 //! What belongs together is kept together for all of them, one behind the other, so that a step that only
 //! needs places does not touch anything else.
 
-use crate::{Channel, Control, Item, ItemKind, Paces, Thought, Way};
+use crate::{Channel, Control, Item, ItemKind, Paces, Thought, Using, Way};
 use glam::{Mat3, Vec2, Vec3};
 
 /// The number of an agent.
@@ -178,6 +178,8 @@ pub struct Doing {
     pub has_hit: bool,
     /// How many strikes he has begun so far.
     pub begun: u32,
+    /// The thing that he uses.
+    pub uses: Option<Using>,
     /// How far a rider has turned his upper body to the left.
     pub twist: f32,
     /// When this horse last ran into somebody.

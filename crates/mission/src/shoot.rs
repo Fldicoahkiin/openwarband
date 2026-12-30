@@ -4,7 +4,8 @@
 //! the air slows it with the square of its speed, and how far shots go astray, is not known from any source.
 
 use crate::{
-    Actions, AgentId, Attack, Blow, Ground, Hurts, Item, ItemKind, ItemType, Mission, Start, Way,
+    Actions, AgentId, Attack, Blow, Ground, Hurts, Item, ItemKind, ItemType, Mission, Start,
+    Struck, Way,
     fight::soaked,
     itp, shape,
     step::{STEP, Squares},
@@ -351,7 +352,7 @@ impl Mission {
         let people = (0..self.agents.len()).filter(alive);
         let places = people.map(|id| (id, self.agents.frame(id).at));
         let squares = Squares::new(places, (fastest * seconds + 2.0).min(200.0));
-        let mut blows = vec![];
+        let (mut blows, mut struck) = (vec![], vec![]);
         let now = self.time;
         missiles.retain_mut(|missile| {
             if missile.lies {
@@ -366,11 +367,18 @@ impl Mission {
             if !to.is_finite() || now - missile.born > LONGEST {
                 return false;
             }
-            let wall = ground.meets(missile.at, to);
-            let end = wall.unwrap_or(to);
+            let wall = ground.touches(missile.at, to);
+            let end = wall.map_or(to, |wall| wall.at);
             if let Some(blow) = self.touches(missile, end, &squares) {
                 blows.push(blow);
                 return false;
+            }
+            if let Some(wall) = wall {
+                let left = missile.flies.length() / missile.launched.max(1.0);
+                let damage = missile.damage * left.min(2.0).powf(self.shooting.speed_power);
+                let (by, weapon) = (missile.by, Some(missile.weapon));
+                let own = Struck { by, weapon, missile: Some(missile.item), damage, at: end };
+                struck.push((wall.thing, own));
             }
             (missile.at, missile.lies) = (end, wall.is_some());
             true
@@ -384,6 +392,9 @@ impl Mission {
         });
         self.missiles = missiles;
         self.blows.append(&mut blows);
+        for (thing, own) in struck {
+            self.meet_prop(thing, own);
+        }
     }
 
     /// The first enemy whom a missile hits on its way to a place.

@@ -1,0 +1,732 @@
+//! What stands in a scene besides people: props, items, plants and entry points, in one list. A script knows
+//! each of them by its place there, which it keeps for the whole mission. What comes later stands behind.
+
+use crate::{
+    Item, Mission,
+    agents::{AgentId, Frame},
+    step::Ground,
+};
+use glam::{Mat3, Quat, Vec3};
+use openwarband_module::{Row, Table};
+use openwarband_table::{Words, say};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The place of something in the list.
+pub type ThingId = usize;
+
+/// Things in one mission, over all of its time.
+pub const MOST_THINGS: usize = 1 << 16;
+/// Seconds that a movement or a change takes at most.
+const LONGEST: f32 = 86_400.0;
+/// Metres from the middle of the world to its ends. Nothing stands farther away.
+const WORLD: f32 = 100_000.0;
+/// The largest and the smallest factor of the size of something.
+const SCALES: [f32; 2] = [1e-3, 1e3];
+/// Metres from the middle of the largest things to their ends.
+const LARGEST: f32 = 30.0;
+/// Metres from the feet to the eyes.
+const EYES: f32 = 1.6;
+/// Metres from the middle of a thing within which it takes along whoever stands on it.
+const CARRIES: f32 = 60.0;
+
+/// `mt_` in the source of the Warband Script Enhancer. Loops of scripts ask for it by the number plus 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Sort {
+    Prop,
+    Entry,
+    Item,
+    Baggage,
+    Plant,
+    Passage,
+    SpawnedItem,
+    Missile,
+    DeathItem,
+    BrokenShield,
+    SpawnedProp,
+}
+
+impl Sort {
+    pub fn is_prop(self) -> bool {
+        matches!(self, Self::Prop | Self::SpawnedProp)
+    }
+
+    /// A script counts props of the scene and those that it has made together.
+    fn class(self) -> Self {
+        if self.is_prop() { Self::Prop } else { self }
+    }
+}
+
+/// A row of `scene_props.txt`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PropKind {
+    pub id: String,
+    /// `sokf_`.
+    pub flags: u64,
+    pub hit_points: i32,
+    /// Whether anything comes of striking it, and of using it.
+    pub notices: bool,
+    pub usable: bool,
+}
+
+/// `ti_on_scene_prop_hit` and `ti_on_scene_prop_use`.
+const ON_HIT: f64 = -42.0;
+const ON_USE: f64 = -44.0;
+
+/// `sokf_` that say what a thing does in a mission.
+mod sokf {
+    pub const INVISIBLE: u64 = 0x4000;
+    pub const DESTRUCTIBLE: u64 = 0x8000;
+    pub const DONT_MOVE_AGENT_OVER: u64 = 0x20_0000;
+}
+
+impl PropKind {
+    /// All kinds of a table that `openwarband_module` has read. Scripts know them by their place.
+    pub fn all(table: &Table) -> Vec<Self> {
+        let kind = |row: &Row| {
+            let flags = row.whole("flags").unwrap_or(0) as u64;
+            let triggers = row.rows("triggers");
+            let has = |kind: f64| triggers.iter().any(|t| t.real("interval") == Some(kind));
+            Self {
+                id: row.text("id").map(|id| id.show().into_owned()).unwrap_or_default(),
+                flags,
+                hit_points: row.whole("hit_points").unwrap_or(0).clamp(0, i32::MAX.into()) as i32,
+                notices: has(ON_HIT) || flags & sokf::DESTRUCTIBLE != 0,
+                usable: has(ON_USE),
+            }
+        };
+        table.rows("props").iter().map(kind).collect()
+    }
+
+    pub fn is_destructible(&self) -> bool {
+        self.flags & sokf::DESTRUCTIBLE != 0
+    }
+
+    /// Seconds that somebody has to use it until something happens.
+    pub fn use_time(&self) -> f32 {
+        (self.flags >> 28 & 0xff) as f32
+    }
+}
+
+/// Something as the file of a scene lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Standing {
+    pub sort: Sort,
+    /// By this name its table knows it.
+    pub name: String,
+    pub at: Frame,
+    pub scale: Vec3,
+    pub variations: [i32; 2],
+}
+
+/// On its way to another place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Moving {
+    pub from: Frame,
+    pub to: Frame,
+    /// By the clock of the mission.
+    pub begins: f64,
+    pub lasts: f32,
+    /// How far it rolls meanwhile, in radians around its X, and how far it had before.
+    pub rolls: f32,
+    pub rolled: f32,
+}
+
+impl Moving {
+    fn share(&self, time: f64) -> f32 {
+        match self.lasts {
+            lasts if lasts > 0.0 => ((time - self.begins) as f32 / lasts).clamp(0.0, 1.0),
+            _ => 1.0,
+        }
+    }
+
+    fn at(&self, share: f32) -> Frame {
+        if share >= 1.0 {
+            return self.to;
+        }
+        // The turn from one to the other. A thing that is mirrored stays so.
+        let turn = Quat::from_mat3(&(self.to.axes * self.from.axes.inverse())).normalize();
+        let axes = Mat3::from_quat(Quat::IDENTITY.slerp(turn, share)) * self.from.axes;
+        let axes = if axes.is_finite() { axes } else { self.from.axes };
+        Frame { at: self.from.at.lerp(self.to.at, share), axes }
+    }
+}
+
+/// Becoming visible or invisible.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fade {
+    pub begins: f64,
+    pub lasts: f32,
+    pub from: f32,
+    pub to: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thing {
+    pub sort: Sort,
+    /// Its number in the table of props or of items, or -1 if that does not have it.
+    pub kind: i64,
+    /// Whether an item is balanced, rusty and so on.
+    pub modifier: i32,
+    /// Where it was at the beginning.
+    pub start: Frame,
+    pub at: Frame,
+    /// How far it has rolled around its X, in radians.
+    pub rolled: f32,
+    pub scale: Vec3,
+    pub variations: [i32; 2],
+    /// Something that has been taken away keeps its number.
+    pub there: bool,
+    pub visible: bool,
+    /// From 0 for what cannot be seen to 1.
+    pub opacity: f32,
+    /// Whether it stops anybody.
+    pub solid: bool,
+    pub team: i32,
+    pub hit_points: f32,
+    pub most_hit_points: f32,
+    /// When it can be used again.
+    pub usable_at: f64,
+    pub moves: Option<Moving>,
+    pub fade: Option<Fade>,
+    /// When it is taken away.
+    pub prunes_at: Option<f64>,
+    /// Another number each time that its place, its size, its kind or whether it stops anybody has changed. It
+    /// is 0 as long as it is as in the file of the scene.
+    pub changes: u32,
+}
+
+impl Thing {
+    /// Where it is, with what it has rolled.
+    pub fn frame(&self) -> Frame {
+        match self.rolled {
+            0.0 => self.at,
+            rolled => Frame { axes: self.at.axes * Mat3::from_rotation_x(rolled), ..self.at },
+        }
+    }
+
+    /// The same at a time that has just been.
+    pub fn frame_at(&self, time: f64) -> Frame {
+        let Some(moves) = self.moves else { return self.frame() };
+        let share = moves.share(time);
+        let Frame { at, axes } = moves.at(share);
+        let rolled = moves.rolled + moves.rolls * share;
+        Frame { at, axes: axes * Mat3::from_rotation_x(rolled) }
+    }
+
+    /// Whether it is not as in the file of the scene.
+    pub fn is_apart(&self) -> bool {
+        self.changes > 0 || !self.visible || self.opacity < 1.0
+    }
+
+    fn changed(&mut self) {
+        self.changes = self.changes.wrapping_add(1).max(1);
+    }
+
+    /// Whether time changes anything about it.
+    fn is_busy(&self) -> bool {
+        self.there && (self.moves.is_some() || self.fade.is_some() || self.prunes_at.is_some())
+    }
+}
+
+/// What has happened to a thing, for its triggers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Occurs {
+    /// It is on its way for so many seconds more.
+    Goes(f32),
+    Arrived,
+    /// Somebody begins to use it, has used it, or has given that up.
+    Begins(AgentId),
+    Used(AgentId),
+    Stops(AgentId),
+    Struck(Struck),
+    /// It has been destroyed by this agent, or by nobody, which is -1.
+    Broken(i64),
+}
+
+/// A blow or a shot that has met a prop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Struck {
+    pub by: AgentId,
+    pub weapon: Option<Item>,
+    pub missile: Option<Item>,
+    pub damage: f32,
+    pub at: Vec3,
+}
+
+/// What somebody uses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Using {
+    pub thing: ThingId,
+    /// Since when, by the clock of the mission.
+    pub since: f64,
+    /// It is done, and he has not let go yet.
+    pub done: bool,
+}
+
+/// All of them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Things {
+    all: Vec<Thing>,
+    /// Those that are there, by what they are.
+    kinds: BTreeMap<(Sort, i64), Vec<ThingId>>,
+    /// Those that time changes.
+    busy: BTreeSet<ThingId>,
+    /// Those that something comes of if they are struck, and if they are used.
+    noticing: BTreeSet<ThingId>,
+    usable: BTreeSet<ThingId>,
+    occurs: Vec<(ThingId, Occurs)>,
+}
+
+impl Things {
+    pub fn len(&self) -> usize {
+        self.all.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
+    /// By its number in a script. What has been taken away is not found.
+    pub fn find(&self, number: i64) -> Option<ThingId> {
+        let id = usize::try_from(number).ok()?;
+        self.all.get(id).is_some_and(|thing| thing.there).then_some(id)
+    }
+
+    pub fn get(&self, id: ThingId) -> Option<&Thing> {
+        self.all.get(id)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (ThingId, &Thing)> {
+        self.all.iter().enumerate()
+    }
+
+    /// Those of one kind that are there, in their order.
+    pub fn of(&self, sort: Sort, kind: i64) -> &[ThingId] {
+        self.kinds.get(&(sort.class(), kind)).map_or(&[], Vec::as_slice)
+    }
+
+    fn add(&mut self, thing: Thing) -> ThingId {
+        let id = self.all.len();
+        self.kinds.entry((thing.sort.class(), thing.kind)).or_default().push(id);
+        self.all.push(thing);
+        id
+    }
+
+    /// Notes that something has happened. What nobody asks for is not kept without an end.
+    pub fn note(&mut self, thing: ThingId, what: Occurs) {
+        if self.occurs.len() < MOST_THINGS {
+            self.occurs.push((thing, what));
+        }
+    }
+
+    /// Changes something, and remembers whether time has to do with it from here on.
+    pub fn change(&mut self, id: ThingId, does: impl FnOnce(&mut Thing)) {
+        let Some(thing) = self.all.get_mut(id).filter(|thing| thing.there) else { return };
+        let looks = |thing: &Thing| (thing.at, thing.rolled, thing.scale, thing.solid);
+        let before = looks(thing);
+        does(thing);
+        if looks(thing) != before {
+            thing.changed();
+        }
+        match thing.is_busy() {
+            true => self.busy.insert(id),
+            false => self.busy.remove(&id),
+        };
+    }
+
+    /// Takes something away. Its number stays its own.
+    pub fn remove(&mut self, id: ThingId) {
+        let Some(thing) = self.all.get_mut(id).filter(|thing| thing.there) else { return };
+        thing.there = false;
+        thing.changed();
+        for set in [&mut self.busy, &mut self.noticing, &mut self.usable] {
+            set.remove(&id);
+        }
+        if let Some(all) = self.kinds.get_mut(&(thing.sort.class(), thing.kind)) {
+            all.retain(|other| *other != id);
+        }
+    }
+
+    /// Lets time pass. Gives those that have moved, each with where it was.
+    fn pass(&mut self, time: f64) -> Vec<(ThingId, Frame)> {
+        let mut moved = vec![];
+        for id in self.busy.clone() {
+            let Some(thing) = self.all.get_mut(id) else { continue };
+            if thing.prunes_at.is_some_and(|prunes| time >= prunes) {
+                self.remove(id);
+                continue;
+            }
+            if let Some(fade) = thing.fade {
+                let share = match fade.lasts {
+                    lasts if lasts > 0.0 => ((time - fade.begins) as f32 / lasts).clamp(0.0, 1.0),
+                    _ => 1.0,
+                };
+                thing.opacity = fade.from + (fade.to - fade.from) * share;
+                if share >= 1.0 {
+                    thing.fade = None;
+                }
+            }
+            let mut occurs = None;
+            if let Some(moves) = thing.moves {
+                let (share, before) = (moves.share(time), thing.frame());
+                thing.at = moves.at(share);
+                thing.rolled = moves.rolled + moves.rolls * share;
+                if thing.frame() != before {
+                    thing.changed();
+                    moved.push((id, before));
+                }
+                if share >= 1.0 {
+                    thing.moves = None;
+                    occurs = Some(Occurs::Arrived);
+                } else {
+                    let left = (moves.begins + f64::from(moves.lasts) - time) as f32;
+                    occurs = Some(Occurs::Goes(left));
+                }
+            }
+            if !thing.is_busy() {
+                self.busy.remove(&id);
+            }
+            occurs.into_iter().for_each(|what| self.note(id, what));
+        }
+        moved
+    }
+}
+
+/// What a thing looks like, by the names of its table.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Look<'a> {
+    Prop(&'a str),
+    Item(&'a str),
+}
+
+impl Mission {
+    /// What a prop or an item looks like.
+    pub fn look(&self, thing: &Thing) -> Option<Look<'_>> {
+        if let Some(kind) = self.prop_kind(thing) {
+            return Some(Look::Prop(&kind.id));
+        }
+        let is_item = matches!(thing.sort, Sort::Item | Sort::SpawnedItem);
+        let kind = usize::try_from(thing.kind).ok().filter(|_| is_item)?;
+        self.rules.items.get(kind).map(|kind| Look::Item(&kind.id))
+    }
+
+    /// Puts something into the scene. The error says why there is no room for it.
+    pub fn put_thing(&mut self, sort: Sort, kind: i64, at: Frame) -> Result<ThingId, Words> {
+        if self.things.len() >= MOST_THINGS {
+            return Err(say!(
+                "a mission has room for {MOST_THINGS} props, items and plants",
+                "一场任务最多 {MOST_THINGS} 个物件、物品和植物"
+            ));
+        }
+        let at = in_world(at);
+        let mut thing = Thing {
+            sort,
+            kind,
+            modifier: 0,
+            start: at,
+            at,
+            rolled: 0.0,
+            scale: Vec3::ONE,
+            variations: [0; 2],
+            there: true,
+            visible: true,
+            opacity: 1.0,
+            solid: true,
+            team: -1,
+            hit_points: 0.0,
+            most_hit_points: 0.0,
+            usable_at: 0.0,
+            moves: None,
+            fade: None,
+            prunes_at: None,
+            changes: 0,
+        };
+        self.become_kind(&mut thing);
+        let id = self.things.add(thing);
+        self.follow_kind(id);
+        Ok(id)
+    }
+
+    /// Gives a thing what its kind says.
+    fn become_kind(&self, thing: &mut Thing) {
+        let Some(kind) = self.prop_kind(thing) else { return };
+        thing.visible = kind.flags & sokf::INVISIBLE == 0;
+        thing.hit_points = kind.hit_points as f32;
+        thing.most_hit_points = thing.hit_points;
+    }
+
+    /// The row of a prop in its table.
+    pub fn prop_kind(&self, thing: &Thing) -> Option<&PropKind> {
+        let kind = usize::try_from(thing.kind).ok().filter(|_| thing.sort.is_prop())?;
+        self.rules.props.get(kind)
+    }
+
+    /// Puts up what the file of a scene lists, in its order. The answer is how many of them there is no room
+    /// for.
+    pub fn furnish(&mut self, all: &[Standing]) -> usize {
+        let numbers = |names: &mut dyn Iterator<Item = &str>| -> BTreeMap<String, i64> {
+            names.enumerate().map(|(number, name)| (name.to_owned(), number as i64)).collect()
+        };
+        let props = numbers(&mut self.rules.props.iter().map(|kind| kind.id.as_str()));
+        let items = numbers(&mut self.rules.items.iter().map(|kind| kind.id.as_str()));
+        for (n, standing) in all.iter().enumerate() {
+            let kind = match standing.sort {
+                Sort::Prop => props.get(&standing.name),
+                Sort::Item => items.get(&standing.name),
+                _ => None,
+            };
+            let kind = kind.copied().unwrap_or(-1);
+            let Ok(id) = self.put_thing(standing.sort, kind, standing.at) else {
+                return all.len() - n;
+            };
+            let thing = &mut self.things.all[id];
+            (thing.scale, thing.variations) = (within(standing.scale), standing.variations);
+        }
+        0
+    }
+
+    /// Puts something into the scene that was not in its file.
+    pub fn spawn(&mut self, sort: Sort, kind: i64, at: Frame) -> Result<ThingId, Words> {
+        let id = self.put_thing(sort, kind, at)?;
+        self.things.all[id].changed();
+        Ok(id)
+    }
+
+    /// Puts an item on the ground, for so many seconds if there are any.
+    pub fn drop_item(&mut self, item: Item, at: Frame, seconds: f32) -> Result<ThingId, Words> {
+        let id = self.spawn(Sort::SpawnedItem, item.kind.into(), at)?;
+        let ends = (seconds > 0.0).then(|| self.time + f64::from(seconds));
+        self.things.change(id, |thing| {
+            (thing.modifier, thing.prunes_at, thing.solid) = (item.modifier, ends, false);
+        });
+        Ok(id)
+    }
+
+    /// Makes something else out of all things of a kind. Each of them is looked at once.
+    pub fn replace_things(&mut self, sort: Sort, kind: i64, new_sort: Sort, new_kind: i64) {
+        let (old, new) = ((sort.class(), kind), (new_sort.class(), new_kind));
+        if old == new {
+            return;
+        }
+        let all = self.things.kinds.remove(&old).unwrap_or_default();
+        for &id in &all {
+            let mut thing = self.things.all[id].clone();
+            (thing.sort, thing.kind) = (new_sort, new_kind);
+            self.become_kind(&mut thing);
+            thing.changed();
+            self.things.all[id] = thing;
+            self.things.noticing.remove(&id);
+            self.things.usable.remove(&id);
+            self.follow_kind(id);
+        }
+        let others = self.things.kinds.entry(new).or_default();
+        others.extend(all);
+        // Both parts are in order already, which costs only one look at each.
+        others.sort();
+    }
+
+    /// Makes something else out of a thing, which stays where it is.
+    pub fn replace_thing(&mut self, id: ThingId, sort: Sort, kind: i64) {
+        let Some(mut thing) = self.things.get(id).filter(|thing| thing.there).cloned() else {
+            return;
+        };
+        self.things.remove(id);
+        (thing.sort, thing.kind) = (sort, kind);
+        self.become_kind(&mut thing);
+        thing.changed();
+        let of = self.things.kinds.entry((sort.class(), kind)).or_default();
+        of.insert(of.partition_point(|other| *other < id), id);
+        self.things.all[id] = thing;
+        self.follow_kind(id);
+    }
+
+    /// Remembers what may happen to something of its kind.
+    fn follow_kind(&mut self, id: ThingId) {
+        let kind = self.things.get(id).and_then(|thing| self.prop_kind(thing));
+        let (notices, usable) = kind.map_or((false, false), |kind| (kind.notices, kind.usable));
+        if notices {
+            self.things.noticing.insert(id);
+        }
+        if usable {
+            self.things.usable.insert(id);
+        }
+    }
+
+    /// Lets something go to a place in so many seconds, and roll meanwhile.
+    pub fn send_thing(&mut self, id: ThingId, to: Frame, seconds: f32, rolls: f32) {
+        let begins = self.time;
+        let lasts = if seconds.is_finite() { seconds.clamp(0.0, LONGEST) } else { 0.0 };
+        let to = in_world(to);
+        self.things.change(id, |thing| {
+            let (from, rolled) = (thing.at, thing.rolled);
+            thing.moves = Some(Moving { from, to, begins, lasts, rolls, rolled });
+        });
+    }
+
+    /// Puts something elsewhere at once. It does not go on to where it was going.
+    pub fn place_thing(&mut self, id: ThingId, at: Frame) {
+        self.things.change(id, |thing| (thing.at, thing.moves) = (in_world(at), None));
+    }
+
+    pub fn scale_thing(&mut self, id: ThingId, scale: Vec3) {
+        self.things.change(id, |thing| thing.scale = within(scale));
+    }
+
+    pub fn fade_thing(&mut self, id: ThingId, to: f32, seconds: f32) {
+        let begins = self.time;
+        let lasts = if seconds.is_finite() { seconds.clamp(0.0, LONGEST) } else { 0.0 };
+        self.things.change(id, |thing| {
+            thing.fade = Some(Fade { begins, lasts, from: thing.opacity, to });
+        });
+    }
+
+    /// Moves what is on its way, together with whoever stands on it.
+    pub(crate) fn move_things(&mut self, ground: &dyn Ground) {
+        if self.things.busy.is_empty() {
+            return;
+        }
+        let standing = self.stands_on(ground);
+        for (thing, before) in self.things.pass(self.time) {
+            let now = self.things.all[thing].frame();
+            let turn = now.axes * before.axes.inverse();
+            for (id, _) in standing.iter().filter(|(_, on)| *on == thing) {
+                let at = self.agents.bodies[*id].at;
+                let to = now.at + turn * (at - before.at);
+                if to.is_finite() {
+                    self.agents.bodies[*id].at = to;
+                }
+            }
+        }
+    }
+
+    /// Who stands on something that moves.
+    fn stands_on(&self, ground: &dyn Ground) -> Vec<(AgentId, ThingId)> {
+        let carries = |id: &ThingId| {
+            let thing = &self.things.all[*id];
+            let stays = |kind: &PropKind| kind.flags & sokf::DONT_MOVE_AGENT_OVER != 0;
+            thing.moves.is_some() && thing.solid && !self.prop_kind(thing).is_some_and(stays)
+        };
+        let moving: Vec<ThingId> = self.things.busy.iter().copied().filter(carries).collect();
+        if moving.is_empty() {
+            return vec![];
+        }
+        let near =
+            |at: Vec3| moving.iter().any(|id| self.things.all[*id].at.at.distance(at) < CARRIES);
+        let on = |id: AgentId| {
+            let at = self.agents.bodies[id].at;
+            let goes = self.agents.riding[id].horse.is_none() && near(at);
+            let thing = goes.then(|| on_what(ground, at)).flatten()?;
+            moving.contains(&thing).then_some((id, thing))
+        };
+        self.agents.iter().filter_map(on).collect()
+    }
+
+    /// What has happened to things since somebody asked.
+    pub fn take_occurs(&mut self) -> Vec<(ThingId, Occurs)> {
+        std::mem::take(&mut self.things.occurs)
+    }
+
+    /// Whether a strike from here may meet something that notices it.
+    pub(crate) fn may_strike(&self, at: Vec3) -> bool {
+        let near = |id: &ThingId| {
+            let thing = &self.things.all[*id];
+            thing.solid && thing.at.at.distance(at) < LARGEST
+        };
+        self.things.noticing.iter().any(near)
+    }
+
+    /// Notes a blow at a prop, if it notices blows. The answer is whether it does.
+    pub(crate) fn meet_prop(&mut self, thing: Option<ThingId>, struck: Struck) -> bool {
+        let Some(thing) = thing.filter(|id| self.things.noticing.contains(id)) else {
+            return false;
+        };
+        self.things.note(thing, Occurs::Struck(struck));
+        true
+    }
+
+    /// Takes points from a prop. One that has none left does not stop anybody any more. The answer is whether
+    /// it has been destroyed by this.
+    pub fn damage_thing(&mut self, id: ThingId, damage: f32) -> bool {
+        let Some(thing) = self.things.get(id).filter(|thing| thing.hit_points > 0.0) else {
+            return false;
+        };
+        let breaks = self.prop_kind(thing).is_some_and(PropKind::is_destructible);
+        let left = thing.hit_points - damage.max(0.0);
+        self.things.change(id, |thing| {
+            thing.hit_points = left;
+            thing.solid &= left > 0.0;
+        });
+        breaks && left <= 0.0
+    }
+
+    /// Lets those use things who want to.
+    pub(crate) fn use_things(&mut self, ground: &dyn Ground) {
+        for id in 0..self.agents.len() {
+            let wants = self.agents.controls[id].uses && self.agents.is_alive(id);
+            let using = self.agents.doing[id].uses;
+            if !wants && using.is_none() {
+                continue;
+            }
+            let near = |thing: ThingId| {
+                let thing = &self.things.all[thing];
+                thing.there && thing.at.at.distance(self.agents.frame(id).at) < LARGEST
+            };
+            self.agents.doing[id].uses = match using {
+                None => self.usable_for(ground, id).map(|thing| {
+                    self.things.note(thing, Occurs::Begins(id));
+                    Using { thing, since: self.time, done: false }
+                }),
+                Some(using) if !wants || !near(using.thing) => {
+                    if !using.done {
+                        self.things.note(using.thing, Occurs::Stops(id));
+                    }
+                    None
+                }
+                Some(using) if !using.done => {
+                    let kind = self.prop_kind(&self.things.all[using.thing]);
+                    let lasts = kind.map_or(0.0, PropKind::use_time);
+                    let done = self.time - using.since >= f64::from(lasts);
+                    if done {
+                        self.things.note(using.thing, Occurs::Used(id));
+                    }
+                    Some(Using { done, ..using })
+                }
+                using => using,
+            };
+        }
+    }
+
+    /// What somebody looks at who is near enough to use it.
+    pub fn usable_for(&self, ground: &dyn Ground, id: AgentId) -> Option<ThingId> {
+        if self.things.usable.is_empty() {
+            return None;
+        }
+        let look = self.agents.bodies[id].look;
+        let ahead = Quat::from_rotation_z(look.x) * Quat::from_rotation_x(look.y) * Vec3::Y;
+        let eye = self.agents.frame(id).at + Vec3::Z * EYES;
+        let seen = ground.touches(eye, eye + ahead * self.walking.uses)?.thing?;
+        // The scene may have more than there was room for in the list.
+        let thing = self.things.get(seen).filter(|_| self.things.usable.contains(&seen))?;
+        (thing.usable_at <= self.time).then_some(seen)
+    }
+}
+
+/// The thing whose surface is right below somebody's feet.
+pub fn on_what(ground: &dyn Ground, at: Vec3) -> Option<ThingId> {
+    ground.touches(at + Vec3::Z * 0.5, at - Vec3::Z * 0.5)?.thing
+}
+
+fn in_world(frame: Frame) -> Frame {
+    let at = if frame.at.is_finite() { frame.at } else { Vec3::ZERO };
+    Frame { at: at.clamp(Vec3::splat(-WORLD), Vec3::splat(WORLD)), ..frame }
+}
+
+fn within(scale: Vec3) -> Vec3 {
+    let [low, high] = SCALES;
+    let part = |v: f32| match v {
+        v if !v.is_finite() => 1.0,
+        // Below 0 it is mirrored.
+        v => v.abs().clamp(low, high).copysign(v),
+    };
+    Vec3::from_array(scale.to_array().map(part))
+}

@@ -9,10 +9,18 @@ mod solid;
 mod walk;
 
 use contact::Capsule;
-use glam::{DVec3, Vec3};
+use glam::{Affine3A, DVec3, Vec3};
 pub use route::{NoRoute, Route};
-use solid::{Found, Solid};
-use std::collections::BTreeMap;
+use solid::{Found, Shape, Solid, Tree};
+use std::{
+    borrow::Cow,
+    cell::Cell,
+    collections::BTreeMap,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 pub use walk::{Walk, Walker};
 
 /// A shape that has been added, until it is removed.
@@ -41,9 +49,16 @@ pub struct Hit {
     /// Away from the surface.
     pub normal: DVec3,
     pub material: MaterialId,
+    /// What of the scene it belongs to, by the numbers of [`Scene::add_parted_shape`].
+    pub part: u32,
     /// The way out, for a capsule that is inside something from the start.
     pub out: Option<DVec3>,
 }
+
+/// The part of what belongs to nothing in particular.
+pub const NO_PART: u32 = 0;
+/// The part of the bare ground. The things of a scene have the numbers behind it, in the order of its file.
+pub const GROUND_PART: u32 = 1;
 
 /// The ground may be this far above the place that is asked about. Heights that went through
 /// smaller numbers and back do not lose the ground they came from.
@@ -52,9 +67,29 @@ const GROUND_SLACK: f64 = 1e-3;
 /// Surfaces that a capsule is moved off, one after the other, to get it out of a corner.
 const MOST_PUSHES: usize = 16;
 
+/// Triangles of one material that can stand in many places.
+#[derive(Clone, Debug)]
+pub struct Body(Arc<Solid>);
+
+impl Body {
+    /// Three corners make a triangle.
+    pub fn new(corners: &[Vec3], material: MaterialId) -> Self {
+        let count = corners.len() / 3;
+        Self(Arc::new(Solid::new(corners, &vec![material.0; count], &vec![NO_PART; count])))
+    }
+
+    pub fn triangles(&self) -> usize {
+        self.0.triangles()
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Scene {
-    shapes: BTreeMap<ShapeId, Solid>,
+    shapes: BTreeMap<ShapeId, Shape>,
+    /// Where they are, made as soon as somebody looks after a change.
+    tree: OnceLock<Tree>,
+    /// Boxes and triangles that all queries together have looked at.
+    looked: AtomicU64,
     next: u32,
     materials: Vec<String>,
     changes: u64,
@@ -66,37 +101,79 @@ impl Scene {
         self.changes
     }
 
+    /// Boxes and triangles that all queries have looked at so far. The difference says what one has cost.
+    pub fn looked(&self) -> u64 {
+        self.looked.load(Ordering::Relaxed)
+    }
+
     pub fn has_shape(&self, id: ShapeId) -> bool {
         self.shapes.contains_key(&id)
     }
 
-    /// The corners of all triangles of every shape.
-    pub fn shapes(&self) -> impl Iterator<Item = (ShapeId, &[[Vec3; 3]])> {
-        self.shapes.iter().map(|(id, solid)| (*id, solid.corners()))
+    pub fn shapes(&self) -> impl Iterator<Item = ShapeId> {
+        self.shapes.keys().copied()
+    }
+
+    /// The corners of all triangles of a shape. Those of a body that stands in many places are made for this.
+    pub fn corners(&self, id: ShapeId) -> Cow<'_, [[Vec3; 3]]> {
+        self.shapes.get(&id).map_or(Cow::Borrowed(&[]), Shape::corners)
     }
 
     /// Three corners make a triangle. Both of its sides count.
     pub fn add_shape(&mut self, corners: &[Vec3], material: &str) -> ShapeId {
         let material = self.material_id(material);
-        self.add(corners, &vec![material.0; corners.len() / 3])
+        let triangles = corners.len() / 3;
+        self.add(corners, &vec![material.0; triangles], &vec![NO_PART; triangles])
     }
 
     /// With a material for each triangle.
     pub fn add_mixed_shape(&mut self, corners: &[Vec3], materials: &[MaterialId]) -> ShapeId {
-        let materials: Vec<u32> = materials.iter().map(|m| m.0).collect();
-        self.add(corners, &materials)
+        self.add_parted_shape(corners, materials, &vec![NO_PART; materials.len()])
     }
 
-    fn add(&mut self, corners: &[Vec3], materials: &[u32]) -> ShapeId {
+    /// With a material for each triangle, and a number for what of the scene it belongs to.
+    pub fn add_parted_shape(
+        &mut self,
+        corners: &[Vec3],
+        materials: &[MaterialId],
+        parts: &[u32],
+    ) -> ShapeId {
+        let materials: Vec<u32> = materials.iter().map(|m| m.0).collect();
+        self.add(corners, &materials, parts)
+    }
+
+    /// Lets everything pass through a part of a shape, or not any more.
+    pub fn hide_part(&mut self, id: ShapeId, part: u32, hidden: bool) {
+        self.changes += 1;
+        if let Some(shape) = self.shapes.get_mut(&id) {
+            shape.hide(part, hidden);
+        }
+    }
+
+    /// Puts a body somewhere, all of which belongs to one part. Many places can have the same body.
+    pub fn place(&mut self, body: &Body, at: Affine3A, part: u32) -> ShapeId {
+        self.insert(Shape::placed(body.0.clone(), at, part))
+    }
+
+    fn add(&mut self, corners: &[Vec3], materials: &[u32], parts: &[u32]) -> ShapeId {
+        self.insert(Shape::new(Solid::new(corners, materials, parts)))
+    }
+
+    fn insert(&mut self, shape: Shape) -> ShapeId {
         let id = ShapeId(self.next);
         self.next += 1;
-        self.changes += 1;
-        self.shapes.insert(id, Solid::new(corners, materials));
+        self.changed();
+        self.shapes.insert(id, shape);
         id
     }
 
-    pub fn remove_shape(&mut self, id: ShapeId) -> bool {
+    fn changed(&mut self) {
         self.changes += 1;
+        self.tree = OnceLock::new();
+    }
+
+    pub fn remove_shape(&mut self, id: ShapeId) -> bool {
+        self.changed();
         self.shapes.remove(&id).is_some()
     }
 
@@ -117,24 +194,36 @@ impl Scene {
     }
 
     pub fn triangles(&self) -> usize {
-        self.shapes.values().map(Solid::triangles).sum()
+        self.shapes.values().map(|shape| shape.solid().triangles()).sum()
     }
 
     /// The height of the lowest floor or slope, if there is any. Walls may reach deeper.
     pub fn lowest_floor(&self) -> Option<f64> {
-        self.shapes.values().filter_map(Solid::lowest_floor).reduce(f32::min).map(f64::from)
+        self.shapes
+            .values()
+            .filter_map(|shape| shape.solid().lowest_floor())
+            .reduce(f32::min)
+            .map(f64::from)
     }
 
-    fn first(&self, look: impl Fn(&Solid, Option<Found>, &Names) -> Option<Found>) -> Option<Hit> {
-        let names = |a: u32, b: u32| self.materials[a as usize].cmp(&self.materials[b as usize]);
-        let found = self.shapes.values().fold(None, |best, solid| look(solid, best, &names))?;
-        Some(Hit {
+    fn tree(&self) -> &Tree {
+        self.tree.get_or_init(|| Tree::new(self.shapes.iter().map(|(id, shape)| (id.0, shape))))
+    }
+
+    /// Two materials in the order of their names.
+    fn order(&self, a: u32, b: u32) -> std::cmp::Ordering {
+        self.materials[a as usize].cmp(&self.materials[b as usize])
+    }
+
+    fn hit(found: Found) -> Hit {
+        Hit {
             share: found.share,
             point: found.contact.point,
             normal: found.contact.normal,
             material: MaterialId(found.material),
+            part: found.part,
             out: (found.depth > 0.0).then_some(found.contact.normal * found.depth),
-        })
+        }
     }
 
     /// The highest surface below a place, at most `reach` down.
@@ -146,10 +235,25 @@ impl Scene {
 
     /// The first surface on the way from `start` to `start + way`.
     pub fn ray(&self, start: DVec3, way: DVec3) -> Option<Hit> {
+        self.ray_among(None, start, way)
+    }
+
+    /// The first surface of one part.
+    pub fn ray_at(&self, part: u32, start: DVec3, way: DVec3) -> Option<Hit> {
+        self.ray_among(Some(part), start, way)
+    }
+
+    fn ray_among(&self, only: Option<u32>, start: DVec3, way: DVec3) -> Option<Hit> {
         if way == DVec3::ZERO {
             return None;
         }
-        self.first(|solid, best, names| solid.ray(start, way, best, names))
+        let (names, seen) = (|a: u32, b: u32| self.order(a, b), Cell::new(0));
+        let look = |id: u32, best: Option<Found>| {
+            self.shapes[&ShapeId(id)].ray(start, way, only, best, &seen, &names)
+        };
+        let found = self.tree().ray(start, way, &seen, look);
+        self.looked.fetch_add(seen.get(), Ordering::Relaxed);
+        found.map(Self::hit)
     }
 
     /// What stops an upright capsule on a straight way. `foot` is its lowest point and `height` its
@@ -160,10 +264,16 @@ impl Scene {
     /// been moved `out`.
     pub fn sweep(&self, foot: DVec3, radius: f64, height: f64, way: DVec3) -> Option<Hit> {
         let capsule = Capsule::new(foot, radius, height);
+        let (names, seen) = (|a: u32, b: u32| self.order(a, b), Cell::new(0));
         let find = |capsule: &Capsule, way: DVec3| {
-            self.first(|solid, best, names| solid.sweep(capsule, way, best, names))
+            let look = |id: u32, best: Option<Found>| {
+                self.shapes[&ShapeId(id)].sweep(capsule, way, best, &seen, &names)
+            };
+            self.tree().sweep(capsule, way, &seen, look).map(Self::hit)
         };
-        let mut hit = find(&capsule, way)?;
+        let hit = find(&capsule, way);
+        self.looked.fetch_add(seen.take(), Ordering::Relaxed);
+        let mut hit = hit?;
         // Off the surface that it is in the deepest, and again if that has put it into another.
         if let Some(mut out) = hit.out {
             for _ in 1..MOST_PUSHES {
@@ -172,12 +282,11 @@ impl Scene {
                 out += more;
             }
             hit.out = Some(out);
+            self.looked.fetch_add(seen.take(), Ordering::Relaxed);
         }
         Some(hit)
     }
 }
-
-type Names<'a> = dyn Fn(u32, u32) -> std::cmp::Ordering + 'a;
 
 #[cfg(test)]
 mod tests {
@@ -331,6 +440,101 @@ mod tests {
         // Into a corner, all three walls at once.
         let hit = scene.sweep(DVec3::Z * -radius, radius, height, DVec3::splat(3.0)).unwrap();
         close(hit.share, 0.6);
+    }
+
+    #[test]
+    fn a_hidden_part_stops_nothing_and_the_others_do() {
+        let mut scene = Scene::default();
+        let corners: Vec<Vec3> = [wall(3.0), wall(5.0)].concat();
+        let wood = scene.material_id("wood");
+        let id = scene.add_parted_shape(&corners, &[wood; 4], &[7, 7, 8, 8]);
+        let first = |scene: &Scene| {
+            let ray = scene.ray(DVec3::ZERO, DVec3::X * 10.0).map(|hit| (hit.part, hit.point.x));
+            let walks = scene.sweep(DVec3::ZERO, 0.35, 1.8, DVec3::X * 10.0).map(|hit| hit.part);
+            (ray, walks)
+        };
+        assert_eq!(first(&scene), (Some((7, 3.0)), Some(7)));
+        assert_eq!(scene.ray_at(8, DVec3::ZERO, DVec3::X * 10.0).unwrap().part, 8);
+        scene.hide_part(id, 7, true);
+        assert_eq!(first(&scene), (Some((8, 5.0)), Some(8)));
+        scene.hide_part(id, 7, false);
+        assert_eq!(first(&scene), (Some((7, 3.0)), Some(7)));
+    }
+
+    #[test]
+    fn a_body_in_a_place_is_as_good_as_a_shape_of_its_own() {
+        // A bent roof, turned, stretched and mirrored in many places, and between them rays and capsules.
+        let roof: Vec<Vec3> = [square(-1.0, -1.0, 1.0, 0.0, 0.0), square(-1.0, 0.0, 1.0, 1.0, 0.0)]
+            .concat()
+            .into_iter()
+            .map(|c| c.with_z(1.0 - c.y.abs()))
+            .collect();
+        let (mut one, mut other) = (Scene::default(), Scene::default());
+        let materials = [&mut one, &mut other].map(|scene| scene.material_id("straw"));
+        let body = Body::new(&roof, materials[0]);
+        let count = 60;
+        let place = |n: usize| {
+            let n = n as f32;
+            let scale = Vec3::new(1.0 + n * 0.02, if n % 2.0 == 0.0 { 1.0 } else { -1.5 }, 0.7);
+            let turn = glam::Quat::from_euler(glam::EulerRot::ZXY, n, n * 0.3, 0.2);
+            let at = Vec3::new((n * 7.3) % 20.0, (n * 3.1) % 17.0, (n * 1.7) % 4.0);
+            Affine3A::from_scale_rotation_translation(scale, turn, at)
+        };
+        for n in 0..count {
+            let at = place(n);
+            one.place(&body, at, n as u32);
+            let turned = at.matrix3.determinant() < 0.0;
+            let corners: Vec<Vec3> = roof.iter().map(|c| at.transform_point3(*c)).collect();
+            let corners: Vec<Vec3> = (corners.as_chunks::<3>().0.iter())
+                .flat_map(|&[a, b, c]| if turned { [a, c, b] } else { [a, b, c] })
+                .collect();
+            other.add_parted_shape(&corners, &[materials[1]; 4], &[n as u32; 4]);
+        }
+        let mut found = 0;
+        for n in 0..400 {
+            let n = f64::from(n);
+            let start = DVec3::new((n * 1.37) % 20.0, (n * 2.71) % 17.0, (n * 0.77) % 5.0);
+            let way = DVec3::new((n * 0.9).sin(), (n * 1.3).cos(), (n * 0.4).sin()) * 9.0;
+            let ray = [&one, &other].map(|scene| scene.ray(start, way));
+            let sweep = [&one, &other].map(|scene| scene.sweep(start, 0.35, 1.8, way));
+            for [a, b] in [ray, sweep] {
+                assert_eq!(a.map(|hit| hit.part), b.map(|hit| hit.part), "{n}");
+                if let Some((a, b)) = a.zip(b) {
+                    assert!((a.share - b.share).abs() < 1e-5, "{n}: {a:?} {b:?}");
+                    found += 1;
+                }
+            }
+        }
+        assert!(found > 300, "{found}");
+        // What is taken away is not in the tree any more.
+        let all: Vec<ShapeId> = one.shapes().collect();
+        all.into_iter().for_each(|id| assert!(one.remove_shape(id)));
+        assert_eq!(one.ray(DVec3::new(10.0, 8.0, 50.0), DVec3::Z * -100.0), None);
+    }
+
+    #[test]
+    fn a_tree_is_never_too_deep_however_shapes_stand() {
+        let mut scene = Scene::default();
+        let body = Body::new(&square(-0.5, -0.5, 0.5, 0.5, 0.0), MaterialId(0));
+        scene.material_id("wood");
+        // Each is twice as far away as the one before, so that by costs every split takes off only one.
+        for n in 0..3000 {
+            let far = 1e-4 * 1.01f32.powi(n);
+            scene.place(&body, Affine3A::from_translation(Vec3::new(far, 0.0, 0.0)), n as u32);
+        }
+        let before = scene.looked();
+        let hit = scene.ray(DVec3::new(1e6, 0.0, 1.0), DVec3::Z * -2.0);
+        let near = scene.ray(DVec3::new(0.3, 0.0, 1.0), DVec3::Z * -2.0);
+        assert!(near.is_some() && scene.looked() > before, "{hit:?}");
+        // All of them in one place cost as many looks as there are.
+        let mut heap = Scene::default();
+        heap.material_id("wood");
+        for n in 0..3000 {
+            heap.place(&body, Affine3A::IDENTITY, n);
+        }
+        let before = heap.looked();
+        assert!(heap.ray(DVec3::Z, DVec3::Z * -2.0).is_some());
+        assert!(heap.looked() - before > 3000);
     }
 
     #[test]

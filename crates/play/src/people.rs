@@ -395,8 +395,9 @@ impl People {
             for (_, solid) in self.solid.extract_if(.., |id, _| !scene.has_shape(*id)) {
                 solid.map(|solid| world.remove_solid(solid));
             }
-            for (id, corners) in scene.shapes() {
-                self.solid.entry(id).or_insert_with(|| world.add_solid(corners.as_flattened()));
+            for id in scene.shapes() {
+                let add = || world.add_solid(scene.corners(id).as_flattened());
+                self.solid.entry(id).or_insert_with(add);
             }
         }
         self.world.step();

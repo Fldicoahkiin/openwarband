@@ -3,7 +3,7 @@
 use crate::{
     bench::Bench,
     costs::Costs,
-    draw::Drawer,
+    draw::{Drawer, model},
     editing::{Editing, Keep, Label, Portrait, Sight, Work},
     font, looks, memory,
     place::{self, Visit},
@@ -26,7 +26,7 @@ use openwarband_stage::{
     Looks, day,
     scene::{Person, Place, Scene, View},
     shelf::GameShelf,
-    solid::Solid,
+    solid::{Solid, bodies},
     stage::Content,
 };
 use openwarband_version::VERSION;
@@ -180,6 +180,8 @@ pub struct Session<'a> {
     pub drawer: Drawer<'a>,
     start: Start,
     game: Option<&'a Library>,
+    /// What stops people at each prop of the module, once a scene has asked for it.
+    bodies: Option<Arc<Vec<Vec<glam::Vec3>>>>,
     visit: Option<Visit>,
     pub editing: Option<Editing<'a>>,
     wearing: Option<Wearing>,
@@ -269,6 +271,7 @@ impl<'a> Session<'a> {
             drawer,
             start,
             game,
+            bodies: None,
             visit: setup.visit,
             editing,
             wearing: setup.visuals.map(|wanted| Wearing::new(wanted, setup.device.api)),
@@ -459,7 +462,12 @@ impl<'a> Session<'a> {
             world.scene.remove_shape(ground);
         }
         world.entries.clear();
-        self.start.ground.set(Some(place::fill(&mut world, placed, &solid)));
+        let shape = place::fill(&mut world, placed, &solid);
+        self.start.ground.set(Some(shape));
+        let library = content.catalog.library;
+        let things = place::furniture(library, &placed.report.scene);
+        let bodies = self.bodies.get_or_insert_with(|| Arc::new(bodies(library))).clone();
+        world.furnish(shape, things, bodies);
         // Without it, everybody goes straight for the others.
         let scene = &placed.report.scene;
         let mesh = content.catalog.library.walkable(scene).map_err(|error| error.to_string());
@@ -556,6 +564,11 @@ impl<'a> Session<'a> {
             match content.bring_missile(&item) {
                 Ok(number) => _ = self.drawer.missiles.insert(item, number),
                 Err(error) => println!("{name}: {error:#}"),
+            }
+        }
+        for look in self.play.plugins.world().things_looks() {
+            if let Err(error) = content.bring_thing(&model(look)) {
+                println!("{name}: {error:#}");
             }
         }
         self.show(content, &scene)

@@ -11,6 +11,7 @@ use crate::{
 use anyhow::Result;
 use glam::{Affine3A, Vec3};
 use openwarband_effects::BatchKind;
+use openwarband_mission::Look;
 use openwarband_model::Room;
 use openwarband_play::{Batch, Blend, BodyId, Figure, Point, Wearer, World};
 use openwarband_render::{
@@ -26,6 +27,7 @@ use openwarband_stage::{
     scene::{LightSource, Prop, Scene, View},
     shelf::{self, GameShelf},
     stage::{Content, Moment, Stage, Stand},
+    things::{Model, Moved},
     visuals::{self, Visuals},
 };
 use std::{
@@ -585,6 +587,11 @@ impl<'a> Drawer<'a> {
             stage.stand(self.soldiers.iter().map(stand));
             let missiles = world.missiles(part);
             stage.fly(missiles.filter_map(|own| Some((*self.missiles.get(own.item)?, own.place))));
+            let moved = world.things(part).map(|own| Moved {
+                thing: own.thing,
+                seen: own.look.map(|look| (model(look), own.place)),
+            });
+            stage.arrange(moved);
             if let Some(sight) = world.sight()
                 && let Some(place) = &stage.scene.place
                 && stage.change_weather(&sight::place(place, &sight.weather))?
@@ -744,6 +751,14 @@ impl<'a> Drawer<'a> {
 }
 
 /// The light where there is no place of the game: a clear day.
+/// What a thing of a mission looks like, for the stage.
+pub(crate) fn model(look: Look) -> Model {
+    match look {
+        Look::Prop(name) => Model::Prop(name.into()),
+        Look::Item(name) => Model::Item(name.into()),
+    }
+}
+
 fn plain_frame(
     camera: Camera,
     moment: &Moment,

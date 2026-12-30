@@ -1,6 +1,6 @@
 //! Reads what missions need to know about a module from the files of the game.
 
-use crate::{Actions, Clips, Figure, ItemKind, Rulebook, Skeleton, capsules};
+use crate::{Actions, Clips, Figure, ItemKind, PropKind, Rulebook, Skeleton, capsules};
 use openwarband_assets::Library;
 use openwarband_module::{Problem, read};
 use openwarband_table::say;
@@ -20,6 +20,7 @@ impl Rulebook {
         let items = ItemKind::all(&table("item_kinds1.txt")?);
         let (clips, _) = Clips::new(&actions, |name| library.clip(name).ok());
         let mut rules = Self::new(actions, items);
+        rules.props = PropKind::all(&table("scene_props.txt")?);
         let skeleton = library
             .skeleton("skel_human")
             .map_err(|error| Problem::new(0, error.to_string()).in_file("skeletons.brf"))?;

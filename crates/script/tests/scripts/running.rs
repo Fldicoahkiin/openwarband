@@ -9,7 +9,7 @@ fn an_operation_that_is_missing_is_as_if_it_were_not_there() {
     let mut ready = Module::default()
         .script(
             "test",
-            "assign $a 0\nplayer_is_admin trp_3\nneg|player_is_admin trp_3\nthis_or_next|player_is_admin trp_3\neq 1 1\nval_add $a 1\ntry_for_prop_instances :i\nval_add $a 100\ntry_end\ntry_for_range :i 0 5\nplayer_is_busy_with_menus :i\nval_add $a 1\ntry_end",
+            "assign $a 0\nplayer_is_admin trp_3\nneg|player_is_admin trp_3\nthis_or_next|player_is_admin trp_3\neq 1 1\nval_add $a 1\ntry_for_range :i 0 5\nplayer_is_busy_with_menus :i\nval_add $a 1\ntry_end",
         )
         .machine();
     assert!(
@@ -25,11 +25,7 @@ fn an_operation_that_is_missing_is_as_if_it_were_not_there() {
         .collect();
     assert_eq!(
         missing,
-        [
-            ("try_for_prop_instances", "test", 6, 1),
-            ("player_is_admin", "test", 1, 3),
-            ("player_is_busy_with_menus", "test", 10, 5)
-        ]
+        [("player_is_admin", "test", 1, 3), ("player_is_busy_with_menus", "test", 7, 5)]
     );
 }
 
