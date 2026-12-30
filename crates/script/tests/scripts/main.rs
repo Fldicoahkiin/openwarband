@@ -13,6 +13,7 @@ mod props;
 mod rules;
 mod running;
 mod screens;
+mod shots;
 mod shown;
 mod sight;
 mod support;

@@ -30,7 +30,7 @@ pub(crate) const ON_AGENT_KILLED_OR_WOUNDED: i64 = -26;
 const ON_AGENT_KNOCKED_DOWN: i64 = -27;
 const ON_AGENT_HIT: i64 = -28;
 const ON_SHIELD_HIT: i64 = -80;
-const ON_WEAPON_ATTACK: i64 = -51;
+pub(crate) const ON_WEAPON_ATTACK: i64 = -51;
 const ON_MISSILE_HIT: i64 = -52;
 
 /// `mtef_` and `aif_` in `header_mission_templates.py`.
@@ -166,6 +166,8 @@ impl Machine {
         mission.advantage = std::mem::take(&mut self.state.campaign.advantage);
         mission.seed = self.state.random_between(0, i64::MAX) as u64;
         mission.bounds = stage.bounds;
+        let water = usize::try_from(next.scene).ok().and_then(|scene| data.water.get(scene));
+        mission.water = water.map_or(f32::NEG_INFINITY, |level| *level as f32);
         mission.paths = stage.paths.clone();
         for (number, frame) in &stage.entries {
             mission.set_entry(*number, Entry { frame: *frame, generated: false });
@@ -327,18 +329,10 @@ impl Machine {
         if self.online.role == Role::Guest {
             blows.clear();
         }
-        let shots = mission.take_shots();
+        let (shots, dives) = (mission.take_shots(), mission.take_dives());
         let place = Place::Mission(mission.template);
-        for (by, weapon) in shots {
-            let at = self.mission.as_ref().map(|mission| mission.agents.frame(by));
-            let told = Happened {
-                kind: ON_WEAPON_ATTACK,
-                values: vec![by as i64],
-                positions: at.map(|at| (1, Position::from(at))).into_iter().collect(),
-                ..Happened::default()
-            };
-            self.happen(Place::Item(weapon.kind), &told);
-        }
+        shots.iter().for_each(|missile| self.tell_shot(missile));
+        dives.iter().for_each(|missile| self.tell_dive(missile));
         for mut blow in blows {
             self.weigh(&mut blow);
             self.tell_blow(place, &blow);

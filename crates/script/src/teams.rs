@@ -12,7 +12,7 @@ use openwarband_words::say;
 
 impl Machine {
     /// Lets something be done with the mission. Without one, that is written down.
-    fn with_mission(&mut self, does: impl FnOnce(&mut Mission)) -> bool {
+    pub(crate) fn with_mission(&mut self, does: impl FnOnce(&mut Mission)) -> bool {
         match &mut self.mission {
             Some(mission) => does(mission),
             None => self.wrong(say!("there is no mission going on", "现在没有任务在进行")),

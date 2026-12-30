@@ -83,7 +83,13 @@ fn soldier(troop: i64, team: i32, at: Vec3, things: &[u32]) -> Arrival {
 /// The player with a sword and a shield on a horse, one of his own men with a bow, and two enemies.
 fn ready(script: &str) -> Ready {
     let mut ready = Module::default().script("go", script).machine();
-    let mut mission = Mission::new(rules(), 3, 12);
+    ready.machine.mission = Some(Box::new(field(rules())));
+    ready
+}
+
+/// Two with a horse and a bow, against two others.
+pub fn field(rules: Arc<Rulebook>) -> Mission {
+    let mut mission = Mission::new(rules, 3, 12);
     let all = [
         soldier(0, 0, Vec3::new(1.0, 2.0, 0.5), &[SWORD, SHIELD]),
         soldier(5, 0, Vec3::new(1.0, 4.0, 0.0), &[BOW, ARROWS, ARROWS, AXE]),
@@ -104,8 +110,7 @@ fn ready(script: &str) -> Ready {
     mission.defenders[1] = true;
     mission.hold(0, Some(0));
     mission.hold(1, Some(0));
-    ready.machine.mission = Some(Box::new(mission));
-    ready
+    mission
 }
 
 fn registers<const N: usize>(ready: &Ready) -> [i64; N] {

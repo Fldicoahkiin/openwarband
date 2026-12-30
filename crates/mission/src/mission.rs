@@ -173,8 +173,13 @@ pub struct Mission {
     pub things: Things,
     /// What flies, and what lies around.
     pub missiles: Vec<Missile>,
-    /// Who has shot since somebody asked, and with what.
-    pub(crate) shots: Vec<(AgentId, Item)>,
+    /// How high the water stands.
+    pub water: f32,
+    /// How many there have been.
+    pub(crate) shot_count: u32,
+    /// Those that were shot, and those that fell into the water, since somebody asked.
+    pub(crate) shots: Vec<Missile>,
+    pub(crate) dives: Vec<Missile>,
 }
 
 impl Mission {
@@ -216,7 +221,10 @@ impl Mission {
             asks: Asks::default(),
             things: Things::default(),
             missiles: vec![],
+            water: f32::NEG_INFINITY,
+            shot_count: 0,
             shots: vec![],
+            dives: vec![],
         }
     }
 

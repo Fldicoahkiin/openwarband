@@ -200,6 +200,8 @@ pub(crate) fn shot(kind: &ItemKind, rides: bool) -> Option<usize> {
 /// Something that flies, or that has hit the ground and lies there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Missile {
+    /// Counted from the beginning of the mission.
+    pub number: u32,
     pub by: AgentId,
     pub weapon: Item,
     /// The arrow, the bolt, or the thrown weapon itself.
@@ -319,7 +321,8 @@ impl Mission {
         }
         let rules = self.rules.clone();
         let (damage, hurts) = (rules.laws.shot.run)(self, by, weapon, item);
-        self.missiles.push(Missile {
+        let missile = Missile {
+            number: self.shot_count,
             by,
             weapon,
             item,
@@ -330,14 +333,26 @@ impl Mission {
             hurts,
             born: self.time,
             lies: false,
-        });
-        self.shots.push((by, weapon));
+        };
+        self.shot_count = self.shot_count.wrapping_add(1);
+        self.missiles.push(missile);
+        self.shots.push(missile);
         Ok(())
     }
 
-    /// Those who have shot since the last call, and with what.
-    pub fn take_shots(&mut self) -> Vec<(AgentId, Item)> {
+    /// What was shot since the last call, as it left the weapon.
+    pub fn take_shots(&mut self) -> Vec<Missile> {
         std::mem::take(&mut self.shots)
+    }
+
+    /// What has gone under water since the last call, where it did. It is gone from there on.
+    pub fn take_dives(&mut self) -> Vec<Missile> {
+        std::mem::take(&mut self.dives)
+    }
+
+    /// Something that flies, by its number.
+    pub fn missile(&self, number: i64) -> Option<&Missile> {
+        self.missiles.iter().find(|own| i64::from(own.number) == number && !own.lies)
     }
 
     /// Lets all missiles fly on, and finds what they hit.
@@ -352,8 +367,8 @@ impl Mission {
         let people = (0..self.agents.len()).filter(alive);
         let places = people.map(|id| (id, self.agents.frame(id).at));
         let squares = Squares::new(places, (fastest * seconds + 2.0).min(200.0));
-        let (mut blows, mut struck) = (vec![], vec![]);
-        let now = self.time;
+        let (mut blows, mut struck, mut dives) = (vec![], vec![], vec![]);
+        let (now, water) = (self.time, self.water);
         missiles.retain_mut(|missile| {
             if missile.lies {
                 return true;
@@ -369,8 +384,22 @@ impl Mission {
             }
             let wall = ground.touches(missile.at, to);
             let end = wall.map_or(to, |wall| wall.at);
+            // Whatever lies above the water is met first.
+            let dives_in = missile.at.z > water && end.z <= water;
+            let wall = wall.filter(|_| !dives_in);
+            let end = match dives_in {
+                true => {
+                    let part = (missile.at.z - water) / (missile.at.z - end.z);
+                    missile.at.lerp(end, part).with_z(water)
+                }
+                false => end,
+            };
             if let Some(blow) = self.touches(missile, end, &squares) {
                 blows.push(blow);
+                return false;
+            }
+            if dives_in {
+                dives.push(Missile { at: end, ..*missile });
                 return false;
             }
             if let Some(wall) = wall {
@@ -392,6 +421,7 @@ impl Mission {
         });
         self.missiles = missiles;
         self.blows.append(&mut blows);
+        self.dives.append(&mut dives);
         for (thing, own) in struck {
             self.meet_prop(thing, own);
         }

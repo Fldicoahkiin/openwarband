@@ -144,7 +144,7 @@ fn an_arrow_flies_when_the_string_is_let_go_and_not_before_it_is_drawn() {
     assert!((mission.missiles[0].flies.length() - 52.0).abs() < 1.5);
     assert_eq!(mission.agents.gear[0].items[1].unwrap().ammo, 2);
     let shots = mission.take_shots();
-    assert_eq!((shots.len(), shots[0].0, shots[0].1.kind), (1, 0, BOW));
+    assert_eq!((shots.len(), shots[0].by, shots[0].weapon.kind), (1, 0, BOW));
 }
 
 #[test]
@@ -319,4 +319,16 @@ fn a_game_may_have_its_own_rule_for_shots_and_there_is_an_end_to_missiles() {
     // Those that lie around do not grow without end either.
     go(&mut mission, 3.0);
     assert!(mission.missiles.len() <= 512, "{}", mission.missiles.len());
+}
+
+#[test]
+fn an_arrow_is_gone_where_it_falls_into_the_water() {
+    let mut mission = field(500.0, &[BOW, ARROWS], &[]);
+    mission.water = 0.5;
+    shoot(&mut mission, 0, 0.0, 1.6);
+    go(&mut mission, 5.0);
+    let dives = mission.take_dives();
+    let [arrow] = dives[..] else { panic!("{dives:?}") };
+    assert!((arrow.at.z - 0.5).abs() < 1e-3 && (18.0..27.0).contains(&arrow.at.y), "{}", arrow.at);
+    assert!(mission.missiles.is_empty() && mission.take_dives().is_empty());
 }
