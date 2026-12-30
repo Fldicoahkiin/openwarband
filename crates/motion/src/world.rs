@@ -34,6 +34,10 @@ const RUSH: f32 = 12.0;
 const RUSH_FARTHEST: f32 = 0.08;
 const RUSH_PARTS: usize = 7;
 const RUSH_ROUNDS: usize = 10;
+/// Metres that one end of a part swings in a step, from which on it is looked whether it is in something,
+/// and how deep it may be then.
+const SWINGS: f32 = 0.04;
+const DEEP: f32 = 0.01;
 /// The share of the weight below which a part of a body does not touch other bodies.
 const LIGHT: f32 = 0.04;
 /// Threads that are used at most, and from how many people on they are worth it.
@@ -732,8 +736,19 @@ impl World {
                 if part.sticks_out || way.length_squared() < 1e-12 {
                     continue;
                 }
-                let Some(normal) = self.solids.first(*start, way) else { continue };
+                let through = self.solids.first(*start, way);
+                // The physics looks ahead as far as the middle goes. An end that swings into a wall
+                // goes farther, and may be in it before it is seen.
+                let spin = from(self.physics.bodies[*handle].angvel()).length();
+                let swings = spin * part.ends[0].distance(part.ends[1]) * STEP;
+                if through.is_none() && swings < SWINGS {
+                    continue;
+                }
                 let back = self.solids.back(*start, part, now);
+                if through.is_none() && back.length() < DEEP {
+                    continue;
+                }
+                let normal = through.unwrap_or_else(|| back.normalize_or_zero());
                 let part = &mut self.physics.bodies[*handle];
                 part.set_translation(to(now.at + back), true);
                 let speed = from(part.linvel());

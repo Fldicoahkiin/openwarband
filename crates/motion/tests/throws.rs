@@ -101,6 +101,13 @@ struct Thrown {
     lies: Option<(bool, f32, f32)>,
 }
 
+/// When a body that lies at this height has touched the ground that it lies on, and not what it was
+/// thrown from. Of each touch, there is the time and the height.
+fn first_touch(touches: &[(f32, f32)], low: f32) -> f32 {
+    let flown = |(at, high): &&(f32, f32)| *at > 0.3 && (high - low).abs() < 1.2;
+    touches.iter().find(flown).map_or(0.0, |(at, _)| *at)
+}
+
 fn throw(
     figure: &Arc<Figure>,
     graph: &Arc<Graph>,
@@ -143,7 +150,12 @@ fn throw(
     for step in 1..=(9.0 / STEP) as usize {
         world.step();
         if world.person(id).unwrap().state() != "thrown" {
-            // Up again, so the body has been at rest for a while.
+            // Up again, so for 0.8 s the middle of every part has been slower than 0.2 m/s. One that
+            // slides down a wall may turn a little faster than that until then.
+            if out.rested.is_none() {
+                out.rested = Some(step as f32 * STEP - 0.8);
+                out.touched = first_touch(&touches, before[0].z);
+            }
             break;
         }
         let parts: Vec<(Part, Rigid)> = world.parts(id);
@@ -171,10 +183,7 @@ fn throw(
         still = if !before.is_empty() && moved < 0.2 { still + 1 } else { 0 };
         if still == 10 && out.rested.is_none() {
             out.rested = Some(time - 10.0 * STEP);
-            // The first touch of the ground that it lies on, and not of what it was thrown from.
-            let low = parts[0].1.at.z;
-            let flown = |(at, high): &&(f32, f32)| *at > 0.3 && (high - low).abs() < 1.2;
-            out.touched = touches.iter().find(flown).map_or(0.0, |(at, _)| *at);
+            out.touched = first_touch(&touches, parts[0].1.at.z);
         }
         let middle = parts.iter().map(|(part, at)| at.at * part.mass).sum::<Vec3>()
             / parts.iter().map(|(part, _)| part.mass).sum::<f32>();
