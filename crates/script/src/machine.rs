@@ -223,6 +223,14 @@ pub struct Machine {
     does: Vec<(Option<How>, bool)>,
     pub(crate) hooks: Hooks,
     pub(crate) tables: Arc<Tables>,
+    /// Lines of the menu that opens at a party on the map, while a script puts it together.
+    pub(crate) context_lines: Vec<(String, i64)>,
+    /// Where the player points at on the map.
+    pub pointer_on_map: [f32; 2],
+    /// Seconds since 1970: universal time, and that of the place where the player is.
+    pub now: [i64; 2],
+    /// A script wants to know what takes so long.
+    pub profiles: bool,
     /// What the present line of a talk is about, if there is one for every troop, party and so on.
     pub(crate) repeated: i64,
     pub(crate) triggers: Triggers,
@@ -307,6 +315,10 @@ impl Machine {
             mission: None,
             hooks: Hooks::default(),
             tables: Arc::default(),
+            context_lines: vec![],
+            pointer_on_map: [0.0; 2],
+            now: [0; 2],
+            profiles: false,
             repeated: 0,
             triggers: Triggers::default(),
             happening: Happening::default(),

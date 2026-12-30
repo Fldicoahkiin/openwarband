@@ -6,6 +6,7 @@
 
 - [运行模组](#run)
 - [脚本怎样执行](#scripts)
+- [大地图上的队伍](#map)
 - [上限](#limits)
 - [数据表](#tables)
 - [怎样描述一张表](#layouts)
@@ -27,7 +28,9 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule --camp
 - `module.ini` 里的 `player_wounded_treshold` 和 `hero_wounded_treshold` 有效，来自这个文件的[参数](parameters.md)都是这样。
 - `dict_save` 和 `array_save_file` 把文件写进 `openwarband/files/MyModule`，和 [AI 用的文件](ai.md)放在同一处。`dict_load_file`、`array_load_file` 和删除文件的操作也在这里找。扩展名是 `.wsedict` 和 `.wsearray` 的文件和 WSE 通用。
 - 菜单和对话会执行：条件、文字、选项和选择以后的事。AI 用 `module` 做选择。
-- [ ] 画出菜单和对话，以及大地图和战斗。
+- 脚本让玩家进场景时，场景会打开，玩家在里面走动和战斗。
+- 大地图会运转：队伍赶路、追击、逃跑、交战，玩家会遇到它们。AI 用 `module` 从一座城走到另一座城。
+- [ ] 画出大地图、菜单和对话。
 
 <a id="scripts"></a>
 ## 脚本怎样执行
@@ -43,6 +46,29 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule --camp
 
 触发器每隔一个检查间隔看一次条件。条件成立，过了延迟执行后果，然后停一个 re-arm 间隔。单位在大地图上是小时，在战斗和 presentation 里是秒。
 
+<a id="map"></a>
+## 大地图上的队伍
+
+玩家的队伍在赶路，或者用 `rest_for_hours` 休息时，大地图上的时间才走。这时每支队伍做 `party_set_ai_behavior` 交代的事：
+
+| | |
+|---|---|
+| `ai_bhvr_travel_to_party` | 去 `party_set_ai_object` 指定的队伍那里。到了城镇就进城，`party_get_cur_town` 给出是哪座城。带 `pf_auto_remove_in_town` 的队伍进城后消失 |
+| `ai_bhvr_travel_to_point` | 去 `party_set_ai_target_position` 指定的位置 |
+| `ai_bhvr_attack_party` | 追上去打。目标是玩家时执行 `game_event_party_encounter`，`encountered_party_is_attacker` 成立 |
+| `ai_bhvr_patrol_location`、`ai_bhvr_patrol_party` | 在 `party_set_ai_patrol_radius` 的范围里四处走 |
+| `ai_bhvr_escort_party` | 紧跟在一支队伍后面 |
+| `ai_bhvr_avoid_party`、`ai_bhvr_driven_by_party` | 躲开一支队伍，前者一直躲，后者在对方靠近时才躲 |
+| 其他 | 留在原地 |
+
+initiative 大于 0 的队伍每过一刻钟看一次周围：敌人比自己弱就去追，比自己强就逃，courage 和 aggressiveness 会移动这条界线。`get_party_ai_current_behavior` 给出它此刻在做什么。用 `party_ignore_player` 可以让它不理玩家，不可被攻击的休息也一样。
+
+两支敌对的队伍碰上，玩家不在场也会打起来。每过一小时，`game_event_simulate_battle` 收到防守方和进攻方，用 `inflict_casualties_to_party_group` 决定伤亡。脚本返回 1，或者一方没有能打的人了，战斗结束，然后执行 `game_event_battle_end`。
+
+队伍按 `map.txt` 里的地形绕开水和山，船只在水上走。速度取决于地形、人数、马匹、昼夜和向导技能，这些数都是[参数](parameters.md#map)。原版自己的数没有公开，所以同一段路花的时间可能和原版不一样。
+
+- [ ] `party_set_bandit_attraction` 引来强盗，`party_set_ignore_with_player_party` 起作用。现在两者只存下数值。
+
 <a id="limits"></a>
 ## 上限
 
@@ -56,6 +82,7 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule --camp
 | 一个模组写的文件 | 每个 64 MiB，一共 1 GiB |
 | 名称 | 1 KiB |
 | 地图上的队伍 | 16,384 支，每支 512 组兵 |
+| 一次 `inflict_casualties_to_party_group` 的打击 | 10,000 次 |
 | 一个兵种、队伍、势力或任务的笔记 | 16 条 |
 | 战役消息日志 | 16,384 行或 8 MiB，先删最早的 |
 
@@ -116,9 +143,11 @@ std::fs::write("game.sav", machine.save())?;
 | | |
 |---|---|
 | `call` | 执行一个操作，用 `call_script` 执行脚本。写得不对时，错误说明原因 |
-| `begin`、`travel`、`step` | 开始战役、让大地图上过几个小时、让 presentation 过几毫秒。菜单或对话打开时，大地图上的时间不走 |
+| `begin`、`travel`、`step` | 开始战役、让大地图上过几个小时、让整个游戏过几毫秒。菜单或对话打开时，大地图上的时间不走 |
 | `state.campaign.shown` | 玩家面前有什么：打开的 `menu`，带着文字和 `choices`；正在进行的 `talk`，带着上一句话和 `answers`；遇到的队伍 `met` |
 | `choose`、`answer`、`proceed` | 在菜单里做选择、在对话里回答、没有话可说时继续 |
+| `send`、`seen` | 让玩家的队伍去一个位置或一支队伍；列出玩家在大地图上看得到的队伍，每支有位置、朝向、名称、图标、颜色、旗帜和特效 |
+| `context_menu`、`context_choice` | 大地图上点队伍时菜单里有什么；选其中一项 |
 | `take_mission`、`back` | 脚本是否让玩家进了场景；从场景回来，菜单会重新打开 |
 | `event`、`happen`、`pass` | 告诉一处的触发器发生了什么，或者过了多少时间。触发器用 `set_trigger_result` 设的结果会返回 |
 | `hook_operation`、`hook_script` | 在操作或脚本执行前先问一个函数。它可以改数值、换成别的做法，或者让它失败。几个函数挂在同一处时，按加入的先后问，第一个说“不”的算数 |

@@ -2,6 +2,7 @@
 
 use crate::{
     campaign::Campaign,
+    clock::Twister,
     objects::Objects,
     text::{Fill, REGISTERS},
     triggers::{Place, Watch},
@@ -145,6 +146,11 @@ pub struct State {
     /// Triggers that wait for some time to pass. All others are ready.
     #[serde(with = "crate::campaign::pairs")]
     pub watches: BTreeMap<(Place, u32), Watch>,
+    /// What the clock of the game stands at, and where it stood when each timer began.
+    pub milliseconds: f64,
+    pub timers: Vec<f64>,
+    /// The second kind of random numbers, once a script has asked for it.
+    pub twister: Option<Twister>,
     /// What the last script that did so has returned with `return_values`.
     pub returned: Vec<i64>,
     /// Dictionaries and arrays.
@@ -181,6 +187,9 @@ impl Default for State {
             show_messages: true,
             spent: BTreeSet::new(),
             watches: BTreeMap::new(),
+            milliseconds: 0.0,
+            timers: vec![0.0; REGISTERS],
+            twister: None,
             returned: vec![],
             objects: Objects::default(),
             campaign: Campaign::default(),

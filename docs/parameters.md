@@ -169,6 +169,36 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `level.8` | 8179 | 0, 1000000000000000 | set after measurements of the original | The experience that this level needs. |
 | `level.9` | 10297 | 0, 1000000000000000 | set after measurements of the original | The experience that this level needs. |
 
+<a id="map"></a>
+## `map`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `map.battle_falls` | 0.8 | 0, 1 | chosen for this engine | The chance that a blow in such a round fells a beginner. |
+| `map.battle_round` | 1 | 0.01, 1000 | chosen for this engine | Hours between two rounds of a battle among others. |
+| `map.begins` | 8 | 0, 24 | chosen for this engine | The hour of the day at which a campaign begins. |
+| `map.dares` | 1.2 | 1, 100 | chosen for this engine | How many times stronger a party has to be to attack another one. Whoever is weaker by as much flees. |
+| `map.dawn` | 5 | 0, 24 | chosen for this engine | The hour at which the night ends. |
+| `map.dusk` | 21 | 0, 24 | chosen for this engine | The hour at which it begins. |
+| `map.ground.bridge` | 1 | 0.01, 10 | chosen for this engine | The share of the speed in bridges. |
+| `map.ground.desert` | 0.8 | 0.01, 10 | chosen for this engine | The share of the speed in desert. |
+| `map.ground.desert_forest` | 0.6 | 0.01, 10 | chosen for this engine | The share of the speed in woods in the desert. |
+| `map.ground.forest` | 0.6 | 0.01, 10 | chosen for this engine | The share of the speed in woods. |
+| `map.ground.mountain_forest` | 0.5 | 0.01, 10 | chosen for this engine | The share of the speed in woods in the mountains. |
+| `map.ground.plain` | 1 | 0.01, 10 | chosen for this engine | The share of the speed in plains. |
+| `map.ground.snow` | 0.8 | 0.01, 10 | chosen for this engine | The share of the speed in snow. |
+| `map.ground.snow_forest` | 0.5 | 0.01, 10 | chosen for this engine | The share of the speed in woods in the snow. |
+| `map.ground.steppe` | 1 | 0.01, 10 | chosen for this engine | The share of the speed in steppe. |
+| `map.ground.steppe_forest` | 0.6 | 0.01, 10 | chosen for this engine | The share of the speed in woods in the steppe. |
+| `map.hours_by_second` | 0.25 | 0.001, 100 | `time_multiplier` in `module.ini` of the original | Hours that pass on the map in a second. |
+| `map.sight` | 6.5 | 0.1, 1000 | `seeing_range` in `module.ini` of the original | How far a party sees, in units of the map. |
+| `map.sight_spotting` | 0.1 | 0, 1 | `skl_spotting` in `skills.txt` of the original | What each level of spotting adds. |
+| `map.speed` | 5 | 0.1, 100 | chosen for this engine | Units that a party on foot goes in an hour on good ground. |
+| `map.speed_crowd` | 0.003 | 0, 1 | chosen for this engine | How much slower each person makes it, prisoners as well. |
+| `map.speed_night` | 0.7 | 0.01, 10 | chosen for this engine | The share of the speed that is left at night. |
+| `map.speed_pathfinding` | 0.03 | 0, 1 | `skl_pathfinding` in `skills.txt` of the original | What each level of path-finding adds. |
+| `map.speed_riders` | 0.3 | 0, 10 | chosen for this engine | How much faster it is if everybody rides. |
+
 <a id="shot"></a>
 ## `shot`
 
@@ -193,6 +223,8 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `troop.baggage` | 30 | 0, 1000 | set after measurements of the original | Places for baggage without any skill. |
 | `troop.baggage_by_skill` | 6 | 0, 100 | `skl_inventory_management` in `skills.txt` of the original | What each level of inventory management adds to it. |
 | `troop.experience` | 100 | 1, 1000000 | chosen for this engine | Hundredths of the experience that levels need, for all of them at once. |
+| `troop.gold_teaches_least` | 75 | 0, 10000 | chosen for this engine | Hundredths of the gold that `add_gold_as_xp` makes into experience, at least. |
+| `troop.gold_teaches_most` | 114 | 0, 10000 | chosen for this engine | The same at most. |
 | `troop.health` | 35 | 1, 10000 | set after measurements of the original | Health of somebody without any strength or skill. Each point of strength adds one. |
 | `troop.health_by_ironflesh` | 2 | 0, 1000 | `skl_ironflesh` in `skills.txt` of the original | What each level of ironflesh adds to it. |
 | `troop.health_strength` | 50 | 0, 10000 | set after measurements of the original | Strength beyond this adds no more health. |

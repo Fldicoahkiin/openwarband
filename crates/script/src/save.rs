@@ -10,6 +10,7 @@
 
 use crate::{
     campaign::{MOST_PARTIES, Names},
+    clock::Twister,
     machine::Machine,
     state::{Kind, State},
     text::{MOST_TEXT, REGISTERS, within},
@@ -99,6 +100,8 @@ impl State {
         self.positions.resize_with(REGISTERS, Default::default);
         self.floats.resize(REGISTERS, 0.0);
         self.returned.truncate(16);
+        self.timers.resize(REGISTERS, 0.0);
+        self.twister = self.twister.take().filter(Twister::is_whole);
         self.objects.repair();
         self.campaign.shown.count_made();
         self.multiplier = if self.multiplier == 0 { 100 } else { self.multiplier };

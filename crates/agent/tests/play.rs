@@ -199,9 +199,12 @@ fn played_slowly(
             .script("greet", "store_current_hours reg0\ndisplay_message \"hour {reg0}\"\nstr_store_string 300 \"lost\"")
             .script("stays", "eq 1 0")
             .script("rides", "assign $rides 1\nchange_screen_return")
+            .script("leaves", "change_screen_return")
+            .script("game_event_party_encounter", "jump_to_menu 2")
             .file("menus.txt", |module| {
-                let [none, rides, stays] = ["", "rides", "stays"].map(|name| module.operations(name));
-                format!("menusfile version 1\n 1\nmenu_home 0 Where_to? none {none} 2\n mno_stay {stays} Stay {none} .  mno_ride {none} Ride_out {rides} . \n\n")
+                let [none, rides, stays, leaves] =
+                    ["", "rides", "stays", "leaves"].map(|name| module.operations(name));
+                format!("menusfile version 1\n 3\nmenu_home 0 Where_to? none {none} 2\n mno_stay {stays} Stay {none} .  mno_ride {none} Ride_out {rides} . \n\nmenu_start 0 On_we_go. none {leaves} 0\n\nmenu_gate 0 The_gate. none {none} 1\n mno_leave {none} Leave {leaves} . \n\n")
             })
             .file("triggers.txt", |module| {
                 let (never, greet) = (module.operations(""), module.operations("greet"));
@@ -620,6 +623,17 @@ fn it_runs_operations_of_the_module_and_lets_time_pass_on_its_map() {
         let script = json!({ "call": "script_greet" });
         assert_eq!(agent.call("module", script)["holds"], true);
 
+        // Over the map to a party, which is 7.6 units away.
+        let there = agent.call("module", json!({ "go": "p_near", "near": 1 }));
+        assert_eq!(there["menu"]["choices"], json!(["Leave"]));
+        assert!(there["hours"].as_f64().unwrap() < 3.0, "{there}");
+        let seen = &there["map"]["parties"][0];
+        assert_eq!((&seen["party"], &seen["name"]), (&json!("p_near"), &json!("near Party")));
+        assert!(there["map"]["place"][1].as_f64().unwrap() > 6.5, "{there}");
+        assert_eq!(agent.call("module", json!({ "choose": 1 })).get("menu"), None);
+        let back = agent.call("module", json!({ "go": "0 0", "hours": 0.5 }));
+        assert_eq!(back["hours"], 0.5);
+
         let found = agent.call("module", json!({ "find": "troop_get_slot" }));
         assert_eq!(found["operations"]["troop_get_slot"], "=destination, troop_id, slot_no");
         assert_eq!(
@@ -634,6 +648,7 @@ fn it_runs_operations_of_the_module_and_lets_time_pass_on_its_map() {
                 .contains("whole numbers, not 1.5")
         );
         assert!(why(json!({ "show": ["$begin"] })).contains("Did you mean `begun`?"));
+        assert!(why(json!({ "go": "p_neat" })).contains("Did you mean `p_near`?"));
     });
 }
 

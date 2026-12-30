@@ -67,8 +67,8 @@ pub struct Coming {
     /// Another menu, or none at all. The last one that asks counts.
     menu: Option<Option<i64>>,
     talk: Option<Asked>,
-    /// The number of a party to meet.
-    party: Option<i64>,
+    /// The number of a party to meet, and whether it attacks.
+    party: Option<(i64, bool)>,
     mission: bool,
 }
 
@@ -179,9 +179,10 @@ impl Machine {
             } else if shown.talk.is_some() {
                 // Everything else has time until the talk is over.
                 return;
-            } else if let Some(party) = shown.coming.party.take() {
-                shown.met = Met { party, ..Met::default() };
-                let other = shown.met.other;
+            } else if let Some((party, attacks)) = shown.coming.party.take() {
+                let other = self.opponent(party);
+                let shown = &mut self.state.campaign.shown;
+                shown.met = Met { party, other, attacks, ..Met::default() };
                 if let Some(script) = self.program().named("game_event_party_encounter") {
                     self.run(script, &[party, other]);
                 }
@@ -229,7 +230,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("start_encounter", |m, v| {
-        m.state.campaign.shown.coming.party = Some(m.get(v, 0));
+        m.state.campaign.shown.encounter(m.get(v, 0), false);
         true
     }),
     ("leave_encounter", |m, _| {
@@ -273,6 +274,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
 ];
 
 impl Shown {
+    pub(crate) fn encounter(&mut self, party: i64, attacks: bool) {
+        self.coming.party = Some((party, attacks));
+    }
+
     pub(crate) fn ask_talk(&mut self, asked: Asked) {
         self.coming.talk = Some(asked);
     }

@@ -6,6 +6,7 @@ A module for Mount & Blade: Warband is a folder. Some forty text files in it hol
 
 - [Run a module](#run)
 - [How scripts run](#scripts)
+- [Parties on the map](#map)
 - [Limits](#limits)
 - [The tables](#tables)
 - [How a table is described](#layouts)
@@ -27,7 +28,9 @@ The engine reads the folder in `Modules`, runs `game_start` in the first step, a
 - `player_wounded_treshold` and `hero_wounded_treshold` of `module.ini` count, like all [parameters](parameters.md) that come from that file.
 - `dict_save` and `array_save_file` write into `openwarband/files/MyModule`, beside the [file for agents](ai.md). `dict_load_file`, `array_load_file` and the operations that delete files look there too. Files with the ending `.wsedict` and `.wsearray` are the same as in WSE.
 - Menus and dialogs run: conditions, texts, choices and what follows from them. An AI takes choices with `module`.
-- [ ] The game draws menus and dialogs, and has the map and battles.
+- When a script sends the player into a mission, the scene opens and he walks and fights in it.
+- The map runs: parties travel, chase, flee and fight, and the player meets them. An AI rides from town to town with `module`.
+- [ ] The game draws the map, menus and dialogs.
 
 <a id="scripts"></a>
 ## How scripts run
@@ -43,6 +46,29 @@ Scripts follow WSE2 1.1.5.9. Some of its rules are easy to miss:
 
 A trigger looks at its condition when its check interval is over. If the condition holds, the consequence follows after the delay, and the trigger rests for the re-arm interval. On the map these are hours, in battles and presentations seconds.
 
+<a id="map"></a>
+## Parties on the map
+
+Time passes on the map while the player's party is on its way, or rests after `rest_for_hours`. Meanwhile every party does what `party_set_ai_behavior` has told it:
+
+| | |
+|---|---|
+| `ai_bhvr_travel_to_party` | Goes to the party in `party_set_ai_object`. In a town it is inside, and `party_get_cur_town` gives the town. With `pf_auto_remove_in_town` it is gone |
+| `ai_bhvr_travel_to_point` | Goes to `party_set_ai_target_position` |
+| `ai_bhvr_attack_party` | Goes after a party and fights it. The player gets `game_event_party_encounter`, and `encountered_party_is_attacker` holds |
+| `ai_bhvr_patrol_location`, `ai_bhvr_patrol_party` | Goes from place to place within `party_set_ai_patrol_radius` |
+| `ai_bhvr_escort_party` | Stays close behind a party |
+| `ai_bhvr_avoid_party`, `ai_bhvr_driven_by_party` | Goes away from a party, always or when it comes close |
+| the others | Stays where it is |
+
+A party with an initiative above 0 looks around every quarter of an hour. It goes after an enemy that is weaker and flees from one that is stronger, and courage and aggressiveness move the limit. `get_party_ai_current_behavior` says what it does at the moment. `party_ignore_player` keeps it away from the player, and so does a rest that cannot be attacked.
+
+Two parties that meet as enemies fight without the player. Each hour, `game_event_simulate_battle` gets the defender and the attacker and decides with `inflict_casualties_to_party_group` who falls. The battle is over when the script returns 1 or a side has nobody left who can fight, and then `game_event_battle_end` runs.
+
+Parties go around water and mountains, by the kinds of ground in `map.txt`, and ships stay on the water. The speed depends on the ground, the number of people, horses, the night and path-finding. All of these numbers are [parameters](parameters.md#map). The original does not say what its own are, so a journey can take longer or shorter than there.
+
+- [ ] `party_set_bandit_attraction` draws bandits, and `party_set_ignore_with_player_party` does something. Both only keep their number.
+
 <a id="limits"></a>
 ## Limits
 
@@ -56,6 +82,7 @@ A trigger looks at its condition when its check interval is over. If the conditi
 | Files of a module | 64 MiB each, 1 GiB together |
 | A name | 1 KiB |
 | Parties on the map | 16,384, with 512 stacks each |
+| Blows of one `inflict_casualties_to_party_group` | 10,000 |
 | Notes about one troop, party, faction or quest | 16 |
 | Lines in the message log of the campaign | 16,384 or 8 MiB, the oldest go first |
 
@@ -116,9 +143,11 @@ std::fs::write("game.sav", machine.save())?;
 | | |
 |---|---|
 | `call` | Carries out one operation, or a script with `call_script`. If it makes no sense, the error says why |
-| `begin`, `travel`, `step` | Begin a campaign, let hours pass on the map, and let milliseconds pass for presentations. While a menu or a dialog is open, no time passes on the map |
+| `begin`, `travel`, `step` | Begin a campaign, let hours pass on the map, and let milliseconds pass for the whole game. While a menu or a dialog is open, no time passes on the map |
 | `state.campaign.shown` | What the player has in front of him: the open `menu` with its text and `choices`, the `talk` with the last line and the `answers`, and the party that he has `met` |
 | `choose`, `answer`, `proceed` | Take a choice of the menu, say something in the dialog, or go on where there is nothing to say |
+| `send`, `seen` | Send the player's party to a place or a party, and list what he sees on the map: place, direction, name, icon, colour, banner and effects of each party |
+| `context_menu`, `context_choice` | What the menu at a party on the map offers, and take one of it |
 | `take_mission`, `back` | Whether a script has sent the player into a scene, and that he is back from there. Then the menu opens again |
 | `event`, `happen`, `pass` | Tell the triggers of a place that something has happened, or that time goes by. What a trigger sets with `set_trigger_result` comes back |
 | `hook_operation`, `hook_script` | Ask a function before an operation or a script. It can change the values, do something else instead, or make it fail. If several hook the same one, they are asked in the order in which they came, and the first that says no decides |

@@ -2,7 +2,7 @@
 
 mod compare;
 
-use openwarband_script::{Machine, Making};
+use openwarband_script::{Aim, Machine, Making};
 use std::path::Path;
 
 /// `OPENWARBAND_MEASURED` names the folder of the module and `OPENWARBAND_START` the record, see `compare.rs`.
@@ -92,12 +92,18 @@ fn a_campaign_can_be_begun_through_its_menus() {
                 said.push(format!("scene {}", machine.state.campaign.next.scene));
                 machine.back();
             } else if hours < 24.0 {
-                hours += machine.travel(24.0 - hours);
+                let begun = std::time::Instant::now();
+                let passed = machine.travel(24.0 - hours);
+                println!("{passed:.1} hours took {:?}", begun.elapsed());
+                hours += passed;
             } else {
                 break;
             }
             // What is told to whoever shows the game is of no use here.
             machine.take_events();
+        }
+        if hours >= 24.0 {
+            visit_a_town(&mut machine);
         }
         for line in said.iter().take(40) {
             println!("{}", line.chars().take(150).collect::<String>());
@@ -118,4 +124,42 @@ fn a_campaign_can_be_begun_through_its_menus() {
         missing.sort_unstable_by(|a, b| b.cmp(a));
         println!("missing: {:?}", missing.iter().take(40).collect::<Vec<_>>());
     }
+}
+
+/// Rides to the nearest town, says what opens there, and leaves by the last choice that does so.
+fn visit_a_town(machine: &mut Machine) {
+    let campaign = &machine.state.campaign;
+    let place = campaign.parties[0].place;
+    let far = |at: usize| {
+        let there = campaign.parties[at].place;
+        (there[0] - place[0]).hypot(there[1] - place[1])
+    };
+    let names = &machine.data().names.parties;
+    let towns = (0..names.len()).filter(|at| names[*at].starts_with("p_town_"));
+    let town = towns.filter(|at| campaign.parties[*at].is_enabled());
+    let Some(town) = town.min_by(|a, b| far(*a).total_cmp(&far(*b))) else { return };
+    println!("to {}, {:.1} units away", names[town], far(town));
+    machine.send(Some(Aim::Party(town as i64)));
+    let mut hours = 0.0;
+    for _ in 0..50 {
+        if machine.state.campaign.aim.is_some() {
+            hours += machine.travel(24.0);
+        }
+        machine.take_events();
+        let Some(menu) = &machine.state.campaign.shown.menu else {
+            // Somebody else was in the way.
+            machine.send(Some(Aim::Party(town as i64)));
+            continue;
+        };
+        let id = machine.data().names.menus[menu.number as usize].clone();
+        let choices: Vec<_> = menu.choices.iter().map(|choice| choice.text.clone()).collect();
+        println!("{hours:.1} hours: {id} {choices:?}");
+        let leaves = choices.iter().rposition(|text| text.to_lowercase().contains("leave"));
+        machine.choose(leaves.unwrap_or(0));
+        if machine.state.campaign.shown.menu.is_none() && id.contains("town") {
+            break;
+        }
+    }
+    let hours = machine.travel(1.0);
+    println!("out again, and {hours} hours pass");
 }

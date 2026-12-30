@@ -521,10 +521,22 @@ pub const TOOLS: &[Function] = &[
                 "选打开的菜单里第几个选项，或者对话里第几句回答，从 1 数起。对话里没有回答可选时，写任何数都是继续。",
             ),
             maybe(
+                "go",
+                Kind::Text,
+                "Sends the player's party over the map: to a party, by its name such as `p_town_6` or its number, or to a place such as `12.5 -40`. It goes on until it is there, a menu opens, or `hours` are over.",
+                "让玩家的队伍在大地图上走：去某支队伍，写 `p_town_6` 这样的名称或编号；或者去一个位置，例如 `12.5 -40`。走到、有菜单打开，或者 `hours` 过完时停下。",
+            ),
+            maybe(
+                "near",
+                Kind::Number,
+                "Lists the parties that the player sees within so many units of the map, 40 at most, and the nearest first.",
+                "列出玩家看得到的队伍，只列离自己这么远以内的，近的在前，最多 40 支。",
+            ),
+            maybe(
                 "hours",
                 Kind::Size,
-                "Lets so many hours pass on the map behind that, with the triggers of the module. 72 at most. Time stands still while a menu or a talk is open.",
-                "在那以后让地图上过几个小时，触发器照常运行。最多 72。菜单或对话打开时，时间不走。",
+                "Lets so many hours pass on the map behind that, with the triggers of the module. 72 at most, and as many with `go` if nothing is given. Time stands still while a menu or a talk is open.",
+                "在那以后让地图上过几个小时，触发器照常运行。最多 72；写了 `go` 又不写这个，也是 72。菜单或对话打开时，时间不走。",
             ),
             maybe(
                 "show",
@@ -567,6 +579,12 @@ pub const TOOLS: &[Function] = &[
                     "`show` 要看的内容，按名称。",
                 ),
                 maybe("hours", Kind::Number, "How many hours have passed.", "过了几个小时。"),
+                maybe(
+                    "map",
+                    Kind::Table,
+                    "With `go` or `near`: the `place` of the player's party, the `hour` of the day, whether it is `night`, the `speed` in units an hour, and with `near` the `parties`, each with `party`, `name`, how `far` it is, its `people` and its `relation` to the player.",
+                    "写了 `go` 或 `near` 时有：玩家队伍的位置 `place`、一天里的几点 `hour`、是不是夜里 `night`、每小时走多远 `speed`；写了 `near` 时还有 `parties`，每支队伍有 `party`、`name`、距离 `far`、人数 `people` 和与玩家的关系 `relation`。",
+                ),
                 maybe(
                     "menu",
                     Kind::Table,

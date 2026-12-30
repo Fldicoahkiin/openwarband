@@ -70,6 +70,11 @@ impl Troop {
         rules.health + strength + rules.health_by_ironflesh * self.skill(IRONFLESH)
     }
 
+    /// Whether it always has a horse.
+    pub fn rides(&self) -> bool {
+        self.flags & (GUARANTEED_HORSE | MOUNTED) != 0
+    }
+
     /// Whether it is too weak to fight.
     pub fn is_wounded(&self, number: i64, rules: &Rules) -> bool {
         let least = if number == 0 { rules.wounded_player } else { rules.wounded_hero };
@@ -291,10 +296,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         };
         store(m, v, troop(m, v, 1).map(health))
     }),
-    ("troop_is_mounted", |m, v| {
-        let horse = |troop: &Troop| troop.flags & (GUARANTEED_HORSE | MOUNTED) != 0;
-        troop(m, v, 0).is_some_and(horse)
-    }),
+    ("troop_is_mounted", |m, v| troop(m, v, 0).is_some_and(Troop::rides)),
     ("add_xp_as_reward", |m, v| {
         m.teach(0, m.get(v, 0));
         true
@@ -303,9 +305,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.teach(or(m, v, 1, 0), m.get(v, 0));
         true
     }),
-    // The original makes something between three quarters and a little more than all of it.
+    // Three tries in the original gave 1091, 804 and 799 for 1000.
     ("add_gold_as_xp", |m, v| {
-        let hundredths = m.state.random_between(75, 115);
+        let [least, most] = m.rules.gold_as_experience;
+        let hundredths = m.state.random_between(least, most.max(least) + 1);
         let experience = m.get(v, 0).saturating_mul(hundredths) / 100;
         m.teach(or(m, v, 1, 0), experience);
         true

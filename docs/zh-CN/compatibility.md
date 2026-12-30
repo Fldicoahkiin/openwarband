@@ -8,11 +8,11 @@
 
 | 模组 | 用到的操作 | 能跑 | 只记下，还没有画面或声音 | 还没有 |
 |---|---|---|---|---|
-| Native | 750 | 322 | 203 | 225 |
-| Prophesy of Pendor | 769 | 338 | 209 | 222 |
-| Viking Conquest | 867 | 379 | 226 | 262 |
+| Native | 750 | 359 | 204 | 187 |
+| Prophesy of Pendor | 769 | 376 | 210 | 183 |
+| Viking Conquest | 867 | 420 | 227 | 220 |
 
-还没有的里面，模组用得最多的：`game_key_is_down`、`prop_instance_get_position`、`multiplayer_is_server`、`scene_prop_get_instance`、`player_is_active`、`game_key_clicked`、`get_max_players`、`prop_instance_animate_to_position`、`omit_key_once`、`multiplayer_send_int_to_player`、`scene_prop_get_num_instances`、`prop_instance_set_position`、`mission_cam_animate_to_screen_color`、`particle_system_burst`、`player_get_team_no`、`multiplayer_get_my_player`、`play_sound_at_position`、`multiplayer_send_2_int_to_player`、`agent_deliver_damage_to_agent`、`mission_cam_set_mode`、`store_time_of_day`、`player_get_agent_id`、`add_visitors_to_current_scene`、`multiplayer_is_dedicated_server`、`multiplayer_send_int_to_server`、`mission_cam_animate_to_position`、`spawn_scene_prop`、`agent_get_player_id`、`cur_tableau_add_override_item`、`agent_play_sound`、`player_is_admin`、`mission_cam_set_screen_color`、`particle_system_add_new`、`team_get_faction`、`team_get_score`、`cur_tableau_add_mesh`、`clear_omitted_keys`、`cur_tableau_set_camera_parameters`、`mission_tpl_entry_add_override_item`、`rest_for_hours`。
+还没有的里面，模组用得最多的：`prop_instance_get_position`、`multiplayer_is_server`、`scene_prop_get_instance`、`player_is_active`、`get_max_players`、`prop_instance_animate_to_position`、`multiplayer_send_int_to_player`、`scene_prop_get_num_instances`、`prop_instance_set_position`、`mission_cam_animate_to_screen_color`、`particle_system_burst`、`player_get_team_no`、`multiplayer_get_my_player`、`play_sound_at_position`、`multiplayer_send_2_int_to_player`、`agent_deliver_damage_to_agent`、`mission_cam_set_mode`、`player_get_agent_id`、`add_visitors_to_current_scene`、`multiplayer_is_dedicated_server`、`multiplayer_send_int_to_server`、`mission_cam_animate_to_position`、`spawn_scene_prop`、`agent_get_player_id`、`cur_tableau_add_override_item`、`agent_play_sound`、`player_is_admin`、`mission_cam_set_screen_color`、`particle_system_add_new`、`team_get_faction`、`team_get_score`、`cur_tableau_add_mesh`、`cur_tableau_set_camera_parameters`、`mission_tpl_entry_add_override_item`、`prop_instance_stop_animating`、`replace_scene_props`、`scene_prop_set_hit_points`、`prop_instance_get_starting_position`、`mission_tpl_entry_set_override_flags`、`set_position_delta`。
 
 <!-- end -->
 

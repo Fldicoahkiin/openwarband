@@ -109,9 +109,12 @@ impl Machine {
             faction: kind.faction,
             place,
             behaviour: PATROL_LOCATION,
+            courage: kind.personality & 15,
+            aggressiveness: (kind.personality >> 4) & 15,
             target: [place[0], place[1]],
             ..Party::default()
         };
+        self.state.campaign.template_counts.entry(template).or_default()[0] += 1;
         let number = decided.as_ref().map(|decided| decided.party.max(0) as usize);
         let Some(number) = self.add_party(number, new) else { return false };
         match decided {
@@ -289,10 +292,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("remove_party", |m, v| {
-        let number = m.get(v, 0);
-        if let Some(party) = m.state.campaign.party_mut(number) {
-            *party = Party { active: false, ..Party::default() };
-        }
+        m.remove_party(m.get(v, 0));
         true
     }),
     ("party_get_num_companions", |m, v| {
@@ -395,7 +395,13 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("party_count_companions_of_type", |m, v| count_of(m, v, false)),
     ("party_get_ai_initiative", |m, v| store(m, v, party(m, v, 1).map(|party| party.initiative))),
     ("party_set_ai_initiative", |m, v| change(m, v, |party, value| party.initiative = value)),
-    ("party_set_ai_behavior", |m, v| change(m, v, |party, value| party.behaviour = value)),
+    ("party_set_ai_behavior", |m, v| {
+        change(m, v, |party, value| {
+            if party.behaviour != value {
+                (party.behaviour, party.turned_to, party.wanders_to) = (value, None, None);
+            }
+        })
+    }),
     ("party_set_ai_object", |m, v| change(m, v, |party, value| party.object = value)),
     ("party_set_ai_target_position", |m, v| {
         let [x, y, _] = m.position(v, 1).place;
@@ -553,20 +559,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("party_prisoner_stack_get_troop_dna", |m, v| dna(m, v, true)),
     // The best hero counts. A script of the module may change the level of each.
     ("party_get_skill_level", |m, v| {
-        let skill = m.get(v, 2);
-        let heroes: Vec<_> = (party(m, v, 1).into_iter().flat_map(|party| &party.members))
-            .map(|stack| stack.troop)
-            .filter(|troop| m.state.campaign.troop(*troop).is_some_and(|troop| troop.is_hero()))
-            .collect();
-        let mut best = 0;
-        for hero in heroes {
-            let own = usize::try_from(skill)
-                .ok()
-                .and_then(|skill| m.state.campaign.troop(hero)?.skills.get(skill).copied());
-            let more = m.consult("game_get_skill_modifier_for_troop", &[hero, skill]);
-            best = best.max(own.unwrap_or(0) + more.unwrap_or(0));
-        }
-        store(m, v, Some(best))
+        let level = m.party_skill(m.get(v, 1), m.get(v, 2));
+        store(m, v, level)
     }),
     ("distribute_party_among_party_group", |m, v| {
         m.share_out(m.get(v, 0), m.get(v, 1));
@@ -608,10 +602,6 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.put_position(v, 0, Position { place, ..Position::default() })
     }),
     ("party_set_banner_icon", |m, v| change(m, v, |party, icon| party.banner = icon)),
-    ("party_get_battle_opponent", |m, v| {
-        m.put(v, 0, -1);
-        true
-    }),
     ("party_get_attached_to", |m, v| {
         m.put(v, 0, party(m, v, 1).and_then(|party| party.attached_to).unwrap_or(-1));
         true

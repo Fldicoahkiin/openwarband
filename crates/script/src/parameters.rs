@@ -3,7 +3,7 @@
 use crate::levels::HIGHEST;
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
-pub static PARAMETERS: [Parameter; 13] = [
+pub static PARAMETERS: [Parameter; 15] = [
     Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Measured, || {
         say!(
             "Health of somebody without any strength or skill. Each point of strength adds one.",
@@ -54,6 +54,15 @@ pub static PARAMETERS: [Parameter; 13] = [
             "Hundredths of the experience that levels need, for all of them at once.",
             "所有等级要的经验一起按百分之多少算。"
         )
+    }),
+    Parameter::whole("troop.gold_teaches_least", 75.0, [0.0, 10000.0], Origin::Unknown, || {
+        say!(
+            "Hundredths of the gold that `add_gold_as_xp` makes into experience, at least.",
+            "`add_gold_as_xp` 至少把百分之多少的钱换成经验。"
+        )
+    }),
+    Parameter::whole("troop.gold_teaches_most", 114.0, [0.0, 10000.0], Origin::Unknown, || {
+        say!("The same at most.", "最多换百分之多少。")
     }),
     Parameter::whole(
         "troop.attributes_by_level",
@@ -184,8 +193,126 @@ levels! {
     63 2_050_460_032,
 }
 
+/// What counts on the map.
+pub static MAP: [Parameter; 24] = [
+    Parameter::number("map.speed", 5.0, [0.1, 100.0], Origin::Unknown, || {
+        say!(
+            "Units that a party on foot goes in an hour on good ground.",
+            "步行的队伍在好走的地上一小时走多远。"
+        )
+    }),
+    Parameter::number("map.speed_riders", 0.3, [0.0, 10.0], Origin::Unknown, || {
+        say!("How much faster it is if everybody rides.", "全部骑马时快多少。")
+    }),
+    Parameter::number("map.speed_crowd", 0.003, [0.0, 1.0], Origin::Unknown, || {
+        say!(
+            "How much slower each person makes it, prisoners as well.",
+            "每多一个人慢多少，俘虏也算。"
+        )
+    }),
+    Parameter::number("map.speed_night", 0.7, [0.01, 10.0], Origin::Unknown, || {
+        say!("The share of the speed that is left at night.", "夜里的速度是白天的几成。")
+    }),
+    Parameter::number(
+        "map.speed_pathfinding",
+        0.03,
+        [0.0, 1.0],
+        Origin::File("skills.txt", "skl_pathfinding"),
+        || say!("What each level of path-finding adds.", "向导每一级快多少。"),
+    ),
+    Parameter::number(
+        "map.sight",
+        6.5,
+        [0.1, 1000.0],
+        Origin::File("module.ini", "seeing_range"),
+        || say!("How far a party sees, in units of the map.", "队伍能看多远，按地图的单位。"),
+    ),
+    Parameter::number(
+        "map.sight_spotting",
+        0.1,
+        [0.0, 1.0],
+        Origin::File("skills.txt", "skl_spotting"),
+        || say!("What each level of spotting adds.", "侦察每一级多看多少。"),
+    ),
+    Parameter::number("map.dares", 1.2, [1.0, 100.0], Origin::Unknown, || {
+        say!(
+            "How many times stronger a party has to be to attack another one. Whoever is weaker by as much flees.",
+            "强几倍才会去攻击别的队伍。弱这么多的会逃。"
+        )
+    }),
+    Parameter::number("map.battle_round", 1.0, [0.01, 1000.0], Origin::Unknown, || {
+        say!("Hours between two rounds of a battle among others.", "别人之间的战斗隔几小时算一轮。")
+    }),
+    Parameter::number("map.battle_falls", 0.8, [0.0, 1.0], Origin::Unknown, || {
+        say!(
+            "The chance that a blow in such a round fells a beginner.",
+            "这样一轮里，一次打击打倒新手的机会。"
+        )
+    }),
+    Parameter::number("map.begins", 8.0, [0.0, 24.0], Origin::Unknown, || {
+        say!("The hour of the day at which a campaign begins.", "战役从一天的几点开始。")
+    }),
+    Parameter::number("map.dawn", 5.0, [0.0, 24.0], Origin::Unknown, || {
+        say!("The hour at which the night ends.", "夜晚几点结束。")
+    }),
+    Parameter::number("map.dusk", 21.0, [0.0, 24.0], Origin::Unknown, || {
+        say!("The hour at which it begins.", "夜晚几点开始。")
+    }),
+    Parameter::number(
+        "map.hours_by_second",
+        0.25,
+        [0.001, 100.0],
+        Origin::File("module.ini", "time_multiplier"),
+        || say!("Hours that pass on the map in a second.", "大地图上一秒过几个小时。"),
+    ),
+    Parameter::number("map.ground.steppe", 1.0, [0.01, 10.0], Origin::Unknown, || {
+        say!("The share of the speed in steppe.", "在草原上是几成速度。")
+    }),
+    Parameter::number("map.ground.plain", 1.0, [0.01, 10.0], Origin::Unknown, || {
+        say!("The share of the speed in plains.", "在平原上是几成速度。")
+    }),
+    Parameter::number("map.ground.snow", 0.8, [0.01, 10.0], Origin::Unknown, || {
+        say!("The share of the speed in snow.", "在雪地上是几成速度。")
+    }),
+    Parameter::number("map.ground.desert", 0.8, [0.01, 10.0], Origin::Unknown, || {
+        say!("The share of the speed in desert.", "在沙漠上是几成速度。")
+    }),
+    Parameter::number("map.ground.bridge", 1.0, [0.01, 10.0], Origin::Unknown, || {
+        say!("The share of the speed in bridges.", "在桥上是几成速度。")
+    }),
+    Parameter::number("map.ground.mountain_forest", 0.5, [0.01, 10.0], Origin::Unknown, || {
+        say!("The share of the speed in woods in the mountains.", "在山林上是几成速度。")
+    }),
+    Parameter::number("map.ground.steppe_forest", 0.6, [0.01, 10.0], Origin::Unknown, || {
+        say!("The share of the speed in woods in the steppe.", "在草原上的树林上是几成速度。")
+    }),
+    Parameter::number("map.ground.forest", 0.6, [0.01, 10.0], Origin::Unknown, || {
+        say!("The share of the speed in woods.", "在树林上是几成速度。")
+    }),
+    Parameter::number("map.ground.snow_forest", 0.5, [0.01, 10.0], Origin::Unknown, || {
+        say!("The share of the speed in woods in the snow.", "在雪地里的树林上是几成速度。")
+    }),
+    Parameter::number("map.ground.desert_forest", 0.6, [0.01, 10.0], Origin::Unknown, || {
+        say!("The share of the speed in woods in the desert.", "在沙漠里的树林上是几成速度。")
+    }),
+];
+
+/// The kinds of ground that somebody can walk on, by `header_terrain_types.py`.
+const GROUND: [(usize, &str); 10] = [
+    (2, "map.ground.steppe"),
+    (3, "map.ground.plain"),
+    (4, "map.ground.snow"),
+    (5, "map.ground.desert"),
+    (7, "map.ground.bridge"),
+    (9, "map.ground.mountain_forest"),
+    (10, "map.ground.steppe_forest"),
+    (11, "map.ground.forest"),
+    (12, "map.ground.snow_forest"),
+    (13, "map.ground.desert_forest"),
+];
+
 /// The present values, as scripts use them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rules {
     pub health: i64,
     pub health_strength: i64,
@@ -198,16 +325,46 @@ pub struct Rules {
     pub wounded_player: i64,
     /// Hundredths of [`Self::boundaries`].
     pub experience: i64,
+    /// The least and the most.
+    pub gold_as_experience: [i64; 2],
     /// Attributes, skills and proficiencies.
     pub points_by_level: [i64; 3],
     /// The experience that each level needs, from the first one on.
     pub boundaries: [i64; HIGHEST as usize],
+    pub map: MapRules,
+}
+
+/// How parties move and see on the map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MapRules {
+    /// Units an hour, and what makes it more or less.
+    pub speed: f32,
+    pub riders: f32,
+    pub crowd: f32,
+    pub night: f32,
+    pub pathfinding: f32,
+    /// Share of the speed on each kind of ground, by its number.
+    pub ground: [f32; 14],
+    pub sight: f32,
+    pub spotting: f32,
+    /// How much stronger somebody has to be to attack.
+    pub dares: f32,
+    /// Hours between rounds of a battle, and the chance that a blow there fells somebody.
+    pub round: f32,
+    pub falls: f32,
+    /// Hours of the day.
+    pub begins: f32,
+    pub dawn: f32,
+    pub dusk: f32,
+    /// Hours that pass on the map in a second.
+    pub hours_by_second: f32,
 }
 
 impl Rules {
-    /// Takes them from a list that has [`PARAMETERS`] and [`LEVELS`].
+    /// Takes them from a list that has [`PARAMETERS`], [`LEVELS`] and [`MAP`].
     pub fn of(parameters: &Parameters) -> Self {
         let whole = |name| parameters.value(name) as i64;
+        let real = |name| parameters.value(name) as f32;
         Self {
             health: whole("troop.health"),
             health_strength: whole("troop.health_strength"),
@@ -219,12 +376,33 @@ impl Rules {
             wounded_hero: whole("troop.wounded_hero"),
             wounded_player: whole("troop.wounded_player"),
             experience: whole("troop.experience"),
+            gold_as_experience: ["troop.gold_teaches_least", "troop.gold_teaches_most"].map(whole),
             points_by_level: [
                 "troop.attributes_by_level",
                 "troop.skills_by_level",
                 "troop.proficiencies_by_level",
             ]
             .map(whole),
+            map: MapRules {
+                speed: real("map.speed"),
+                riders: real("map.speed_riders"),
+                crowd: real("map.speed_crowd"),
+                night: real("map.speed_night"),
+                pathfinding: real("map.speed_pathfinding"),
+                ground: std::array::from_fn(|at| {
+                    let name = GROUND.iter().find(|(number, _)| *number == at);
+                    name.map_or(1.0, |(_, name)| real(name))
+                }),
+                sight: real("map.sight"),
+                spotting: real("map.sight_spotting"),
+                dares: real("map.dares"),
+                round: real("map.battle_round"),
+                falls: real("map.battle_falls"),
+                begins: real("map.begins"),
+                dawn: real("map.dawn"),
+                dusk: real("map.dusk"),
+                hours_by_second: real("map.hours_by_second"),
+            },
             boundaries: std::array::from_fn(|at| {
                 at.checked_sub(1).map_or(0, |at| whole(LEVEL_NAMES[at]))
             }),
@@ -236,6 +414,7 @@ impl Default for Rules {
     fn default() -> Self {
         let mut parameters = Parameters::of(&PARAMETERS);
         parameters.add(&LEVELS);
+        parameters.add(&MAP);
         Self::of(&parameters)
     }
 }

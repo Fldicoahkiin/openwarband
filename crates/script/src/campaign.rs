@@ -1,7 +1,13 @@
 //! What a campaign consists of: troops, parties, factions and quests, and the parts of a module that never
 //! change.
 
-use crate::{faces::Face, items::ItemPart, map::Map, shown::Shown};
+use crate::{
+    faces::Face,
+    items::ItemPart,
+    map::Map,
+    shown::Shown,
+    travel::{Aim, Battle, Rest},
+};
 use openwarband_module::{Problem, Row, Settings, Table, Value, read};
 use openwarband_screens::Opened;
 use openwarband_words::say;
@@ -102,6 +108,23 @@ pub struct Party {
     /// to a town is not in it yet.
     pub inside: Option<i64>,
     pub banner: i64,
+    /// The places that it still goes to, the next one last, and the way that it faces: radians to the left of
+    /// north.
+    pub route: Vec<[f32; 2]>,
+    pub facing: f32,
+    /// What has made it forget for a while what it was told to do: a behaviour, and whom it is about.
+    pub turned_to: Option<(i64, i64)>,
+    /// Where it goes next while it patrols.
+    pub wanders_to: Option<[f32; 2]>,
+    /// The player sees it.
+    pub seen: bool,
+    /// The hour until which it lets the player be.
+    pub ignores_player_until: f64,
+    pub ignored_with_player: i64,
+    /// How much bandits like it, in hundredths.
+    pub attraction: i64,
+    /// Smoke, fire and so on above it.
+    pub particles: Vec<i64>,
     /// What can be taken from it when it is beaten.
     pub gold: i64,
     pub remark: String,
@@ -134,6 +157,15 @@ impl Default for Party {
             attached_to: None,
             inside: None,
             banner: 0,
+            route: vec![],
+            facing: 0.0,
+            turned_to: None,
+            wanders_to: None,
+            seen: false,
+            ignores_player_until: 0.0,
+            ignored_with_player: 0,
+            attraction: 0,
+            particles: vec![],
             gold: 0,
             remark: String::new(),
             marshal: false,
@@ -398,6 +430,19 @@ pub struct Campaign {
     /// What scripts have changed about items.
     #[serde(with = "pairs")]
     pub changed_items: BTreeMap<(i64, ItemPart), i64>,
+    /// Where the player is on his way to, and whether he waits.
+    pub aim: Option<Aim>,
+    pub rest: Option<Rest>,
+    pub battles: Vec<Battle>,
+    /// The skills of the player's party that count on the map, as they were a quarter of an hour ago at most.
+    pub spotting: i64,
+    pub pathfinding: i64,
+    /// How many parties of each template there have been, how many were beaten, and how many by the player.
+    pub template_counts: BTreeMap<i64, [i64; 3]>,
+    /// From 0 to 100.
+    pub clouds: i64,
+    pub haze: i64,
+    pub allows_ironman: bool,
     /// Numbers that are kept for achievements.
     #[serde(with = "pairs")]
     pub achievements: BTreeMap<(i64, i64), i64>,
@@ -477,6 +522,8 @@ pub struct Template {
     pub name: String,
     pub flags: i64,
     pub faction: i64,
+    /// Courage in the first four bits, and aggressiveness in the next four.
+    pub personality: i64,
     /// Troop, least and most of it, and flags.
     pub members: Vec<[i64; 4]>,
 }
@@ -623,6 +670,8 @@ fn party(row: &Row, map: &Map) -> Party {
         name: words(row, "name"),
         flags: whole(row, "flags"),
         icon: whole(row, "flags") & ICON,
+        courage: whole(row, "personality") & 15,
+        aggressiveness: whole(row, "personality") >> 4 & 15,
         template: whole(row, "template"),
         faction: whole(row, "faction"),
         place: map.stand(place("x", "y")),
@@ -681,6 +730,7 @@ impl Campaign {
         let template = |row: &Row| Template {
             name: words(row, "name"),
             flags: whole(row, "flags"),
+            personality: whole(row, "personality"),
             faction: whole(row, "faction"),
             members: (row.rows("members").iter())
                 .filter(|row| whole(row, "troop") >= 0)

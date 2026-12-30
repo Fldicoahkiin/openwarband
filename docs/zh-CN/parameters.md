@@ -169,6 +169,36 @@
 | `level.8` | 8179 | 0, 1000000000000000 | 照原版量出来的结果定的 | 升到这一级要多少经验。 |
 | `level.9` | 10297 | 0, 1000000000000000 | 照原版量出来的结果定的 | 升到这一级要多少经验。 |
 
+<a id="map"></a>
+## `map`
+
+| 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
+|---|---|---|---|---|
+| `map.battle_falls` | 0.8 | 0, 1 | 引擎自己定的 | 这样一轮里，一次打击打倒新手的机会。 |
+| `map.battle_round` | 1 | 0.01, 1000 | 引擎自己定的 | 别人之间的战斗隔几小时算一轮。 |
+| `map.begins` | 8 | 0, 24 | 引擎自己定的 | 战役从一天的几点开始。 |
+| `map.dares` | 1.2 | 1, 100 | 引擎自己定的 | 强几倍才会去攻击别的队伍。弱这么多的会逃。 |
+| `map.dawn` | 5 | 0, 24 | 引擎自己定的 | 夜晚几点结束。 |
+| `map.dusk` | 21 | 0, 24 | 引擎自己定的 | 夜晚几点开始。 |
+| `map.ground.bridge` | 1 | 0.01, 10 | 引擎自己定的 | 在桥上是几成速度。 |
+| `map.ground.desert` | 0.8 | 0.01, 10 | 引擎自己定的 | 在沙漠上是几成速度。 |
+| `map.ground.desert_forest` | 0.6 | 0.01, 10 | 引擎自己定的 | 在沙漠里的树林上是几成速度。 |
+| `map.ground.forest` | 0.6 | 0.01, 10 | 引擎自己定的 | 在树林上是几成速度。 |
+| `map.ground.mountain_forest` | 0.5 | 0.01, 10 | 引擎自己定的 | 在山林上是几成速度。 |
+| `map.ground.plain` | 1 | 0.01, 10 | 引擎自己定的 | 在平原上是几成速度。 |
+| `map.ground.snow` | 0.8 | 0.01, 10 | 引擎自己定的 | 在雪地上是几成速度。 |
+| `map.ground.snow_forest` | 0.5 | 0.01, 10 | 引擎自己定的 | 在雪地里的树林上是几成速度。 |
+| `map.ground.steppe` | 1 | 0.01, 10 | 引擎自己定的 | 在草原上是几成速度。 |
+| `map.ground.steppe_forest` | 0.6 | 0.01, 10 | 引擎自己定的 | 在草原上的树林上是几成速度。 |
+| `map.hours_by_second` | 0.25 | 0.001, 100 | 原版 `module.ini` 里的 `time_multiplier` | 大地图上一秒过几个小时。 |
+| `map.sight` | 6.5 | 0.1, 1000 | 原版 `module.ini` 里的 `seeing_range` | 队伍能看多远，按地图的单位。 |
+| `map.sight_spotting` | 0.1 | 0, 1 | 原版 `skills.txt` 里的 `skl_spotting` | 侦察每一级多看多少。 |
+| `map.speed` | 5 | 0.1, 100 | 引擎自己定的 | 步行的队伍在好走的地上一小时走多远。 |
+| `map.speed_crowd` | 0.003 | 0, 1 | 引擎自己定的 | 每多一个人慢多少，俘虏也算。 |
+| `map.speed_night` | 0.7 | 0.01, 10 | 引擎自己定的 | 夜里的速度是白天的几成。 |
+| `map.speed_pathfinding` | 0.03 | 0, 1 | 原版 `skills.txt` 里的 `skl_pathfinding` | 向导每一级快多少。 |
+| `map.speed_riders` | 0.3 | 0, 10 | 引擎自己定的 | 全部骑马时快多少。 |
+
 <a id="shot"></a>
 ## `shot`
 
@@ -193,6 +223,8 @@
 | `troop.baggage` | 30 | 0, 1000 | 照原版量出来的结果定的 | 没有技能时随身能放多少格物品。 |
 | `troop.baggage_by_skill` | 6 | 0, 100 | 原版 `skills.txt` 里的 `skl_inventory_management` | 物品管理每一级加多少格。 |
 | `troop.experience` | 100 | 1, 1000000 | 引擎自己定的 | 所有等级要的经验一起按百分之多少算。 |
+| `troop.gold_teaches_least` | 75 | 0, 10000 | 引擎自己定的 | `add_gold_as_xp` 至少把百分之多少的钱换成经验。 |
+| `troop.gold_teaches_most` | 114 | 0, 10000 | 引擎自己定的 | 最多换百分之多少。 |
 | `troop.health` | 35 | 1, 10000 | 照原版量出来的结果定的 | 没有任何力量和技能时的生命值。每点力量加一。 |
 | `troop.health_by_ironflesh` | 2 | 0, 1000 | 原版 `skills.txt` 里的 `skl_ironflesh` | 铁骨每一级加多少生命值。 |
 | `troop.health_strength` | 50 | 0, 10000 | 照原版量出来的结果定的 | 力量超过这个数，生命值不再增加。 |

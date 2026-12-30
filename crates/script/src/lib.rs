@@ -22,6 +22,7 @@ mod answers;
 mod battle;
 mod campaign;
 mod chance;
+mod clock;
 mod containers;
 mod expression;
 mod faces;
@@ -54,9 +55,11 @@ mod strings;
 mod talks;
 mod teams;
 mod text;
+mod travel;
 mod triggers;
 mod troops;
 mod words;
+mod world;
 
 pub use answers::Answers;
 pub use battle::{Record, Stage, Template as MissionTemplate};
@@ -72,17 +75,19 @@ pub use map::{Ground, Map};
 pub use menus::{Choice, Menu, Tableau};
 pub use operation::{Operation, Parameter, named, operation, operations};
 pub use outside::{Keys, Options};
-pub use parameters::{LEVELS, PARAMETERS, Rules};
+pub use parameters::{LEVELS, MAP, MapRules, PARAMETERS, Rules};
 pub use program::{Part, Program};
 pub use shown::{Making, Met, Shown};
 pub use state::{Kind, Position, Slots, State};
 pub use talks::{Answer, Speaker, Talk};
+pub use travel::{Aim, Battle, Rest, Seen};
 pub use triggers::{Happened, Place};
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 21] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 23] = [
     agents::OPERATIONS,
     agents::FACTORS.as_flattened(),
+    clock::OPERATIONS,
     containers::OPERATIONS,
     faces::OPERATIONS,
     floats::OPERATIONS,
@@ -102,6 +107,7 @@ const OPERATIONS: [&[(&str, machine::Does)]; 21] = [
     triggers::OPERATIONS,
     troops::OPERATIONS,
     words::OPERATIONS,
+    world::OPERATIONS,
 ];
 
 /// Whether an operation belongs to menus, talks and what else the player has in front of him.

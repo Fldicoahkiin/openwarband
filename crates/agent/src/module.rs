@@ -2,7 +2,7 @@
 
 use crate::{Done, Failure, list, number, object, words};
 use openwarband_play::Play;
-use openwarband_script::{Handed, Machine, operations};
+use openwarband_script::{Aim, Handed, Machine, Seen, operations};
 use openwarband_table::meant;
 use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
@@ -11,6 +11,9 @@ use serde_json::{Map, Value, json};
 const MOST_FOUND: usize = 60;
 
 const MOST_HOURS: f64 = 72.0;
+
+/// Parties that are listed at once.
+const MOST_NEAR: usize = 40;
 
 fn bad(why: Words, help: Words) -> Failure {
     Failure::new("bad_argument", why, help)
@@ -84,6 +87,69 @@ fn shown_now(machine: &Machine) -> Map<String, Value> {
     let choices: Vec<_> = menu.choices.iter().map(|choice| &choice.text).collect();
     let id = usize::try_from(menu.number).ok().and_then(|at| names.menus.get(at));
     object(json!({ "menu": { "id": id, "text": menu.text, "choices": choices } }))
+}
+
+/// Where the player is to go: a party by its name or number, or a place.
+fn aim(machine: &Machine, text: &str) -> Result<Aim, Failure> {
+    let numbers: Option<Vec<f32>> = (text.split([',', ' ']).filter(|word| !word.is_empty()))
+        .map(|word| word.parse().ok().filter(|number: &f32| number.is_finite()))
+        .collect();
+    if let Some([x, y]) = numbers.as_deref() {
+        return Ok(Aim::Place([*x, *y]));
+    }
+    let names = &machine.data().names.parties;
+    let named = names.iter().position(|name| name == text).map(|at| at as i64);
+    let party = named.or_else(|| text.parse().ok());
+    // The player cannot go to himself.
+    let is_there = |party: &i64| {
+        *party != 0 && machine.state.campaign.party(*party).is_some_and(|party| party.is_enabled())
+    };
+    party.filter(is_there).map(Aim::Party).ok_or_else(|| {
+        let hint = meant(text, names.iter().map(String::as_str));
+        bad(
+            say!("there is no party {text} on the map. {hint}", "大地图上没有 {text} 这支队伍。{hint}"),
+            say!(
+                "write a name such as `p_town_6`, a number, or a place such as `12.5 -40`; `near` lists parties",
+                "写 `p_town_6` 这样的名称、编号，或者 `12.5 -40` 这样的位置；用 `near` 可以列出队伍"
+            ),
+        )
+    })
+}
+
+/// The map as the player sees it, with the parties that are not further away than that.
+fn map(machine: &Machine, near: Option<f64>) -> Value {
+    let campaign = &machine.state.campaign;
+    let round = |number: f32| (f64::from(number) * 100.0).round() / 100.0;
+    let Some(player) = campaign.party(0) else { return Value::Null };
+    let [x, y, _] = player.place;
+    let mut told = object(json!({
+        "place": [round(x), round(y)],
+        "hour": (machine.hour_of_day() * 100.0).floor() / 100.0,
+        "night": machine.is_night(),
+        "speed": round(machine.speed_of(0)),
+    }));
+    if let Some(near) = near {
+        let far = |seen: &Seen| (seen.place.place[0] - x).hypot(seen.place.place[1] - y);
+        let mut seen: Vec<_> = (machine.seen().filter(|seen| seen.number != 0))
+            .map(|seen| (far(&seen), seen))
+            .filter(|(far, _)| f64::from(*far) <= near)
+            .collect();
+        seen.sort_by(|(a, _), (b, _)| a.total_cmp(b));
+        let names = &machine.data().names.parties;
+        let about = |(far, seen): &(f32, Seen)| {
+            let id = usize::try_from(seen.number).ok().and_then(|at| names.get(at));
+            let faction = campaign.party(seen.number).map_or(0, |party| party.faction);
+            json!({
+                "party": id.map_or_else(|| json!(seen.number), |id| json!(id)),
+                "name": seen.name,
+                "far": round(*far),
+                "people": seen.people,
+                "relation": campaign.relation(player.faction, faction),
+            })
+        };
+        told.insert("parties".into(), seen.iter().take(MOST_NEAR).map(about).collect());
+    }
+    Value::Object(told)
 }
 
 /// Takes a choice of the menu, or answers in the talk. Without answers, any number goes on.
@@ -180,11 +246,19 @@ pub fn ask(play: &mut Play, arguments: &Map<String, Value>, language: Language) 
         choose(&mut module.machine, choice)?;
         module.settle();
     }
-    if let Some(hours) = number(arguments, "hours") {
+    let aim = words(arguments, "go").map(|text| aim(&module.machine, text)).transpose()?;
+    if aim.is_some() {
+        module.machine.send(aim);
+    }
+    if let Some(hours) = number(arguments, "hours").or(aim.map(|_| MOST_HOURS)) {
         let hours = module.machine.travel(hours.min(MOST_HOURS));
         told.insert("hours".into(), json!(hours));
     }
     module.settle();
+    let near = number(arguments, "near");
+    if aim.is_some() || near.is_some() {
+        told.insert("map".into(), map(&module.machine, near));
+    }
     told.extend(shown_now(&module.machine));
     let mistakes = module.machine.new_mistakes();
     let said = module.told();

@@ -22,6 +22,8 @@ pub struct Options {
     pub cheat_mode: i64,
     /// A hit on the head counts as in life.
     pub realistic_headshots: i64,
+    /// The player changes scenes, and sees messages for that.
+    pub edit_mode: i64,
 }
 
 impl Default for Options {
@@ -36,17 +38,105 @@ impl Default for Options {
             verbose_casualties: 0,
             cheat_mode: 0,
             realistic_headshots: 0,
+            edit_mode: 0,
         }
     }
 }
 
 /// The keys of the player, by the numbers of `header_triggers.py`. Whoever reads the keyboard fills this in.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Keys {
     pub down: BTreeSet<i64>,
     /// Those that have gone down since the last time triggers ran.
     pub clicked: BTreeSet<i64>,
     pub released: BTreeSet<i64>,
+    /// The two keys for each thing that the player can do, by `gk_` in `header_triggers.py`. 0 is none.
+    pub mapped: [[i64; 2]; GAME_KEYS],
+    /// Things to do that scripts have taken over, and those that they let pass once.
+    pub disabled: BTreeSet<i64>,
+    pub omitted: BTreeSet<i64>,
+}
+
+/// How many `gk_` there are.
+const GAME_KEYS: usize = 52;
+
+impl Default for Keys {
+    fn default() -> Self {
+        let none = BTreeSet::new;
+        let mut mapped = [[0; 2]; GAME_KEYS];
+        for (at, key) in USUAL {
+            mapped[at][0] = key;
+        }
+        let (down, clicked, released) = (none(), none(), none());
+        Self { down, clicked, released, mapped, disabled: none(), omitted: none() }
+    }
+}
+
+/// The keys that a player has who has changed nothing: moving, acting, weapons, looking, orders, groups, talk
+/// and windows.
+#[rustfmt::skip]
+const USUAL: [(usize, i64); 44] = [
+    (0, 0x11), (1, 0x1f), (2, 0x1e), (3, 0x20), (4, 0x21), (5, 0x39), (6, 0xe0), (7, 0xe1), (8, 0x12),
+    (9, 0x2d), (14, 0xee), (15, 0xef), (16, 0x22), (18, 0x0f), (19, 0x2a), (20, 0x29), (21, 0x13),
+    (22, 0x0e), (23, 0x3b), (24, 0x3c), (25, 0x3d), (26, 0x3e), (27, 0x3f), (28, 0x40), (29, 0x0b),
+    (30, 0x02), (31, 0x03), (32, 0x04), (33, 0x05), (34, 0x06), (35, 0x07), (36, 0x08), (37, 0x09),
+    (38, 0x0a), (41, 0x14), (42, 0x15), (43, 0x2e), (44, 0x17), (45, 0x19), (46, 0x10), (47, 0x26),
+    (49, 0x2c), (50, 0x41), (51, 0x42),
+];
+
+impl Keys {
+    /// Whether one of the keys for something to do is among these.
+    fn has(&self, game_key: i64, keys: &BTreeSet<i64>) -> bool {
+        let mapped = usize::try_from(game_key).ok().and_then(|at| self.mapped.get(at));
+        mapped.is_some_and(|two| two.iter().any(|key| *key != 0 && keys.contains(key)))
+    }
+
+    /// Whether the game itself does this now. Scripts can take that over.
+    pub fn acts(&self, game_key: i64) -> bool {
+        !self.disabled.contains(&game_key)
+            && !self.omitted.contains(&game_key)
+            && self.has(game_key, &self.down)
+    }
+
+    fn key(&self, game_key: i64, other: bool) -> i64 {
+        let mapped = usize::try_from(game_key).ok().and_then(|at| self.mapped.get(at));
+        mapped.map_or(0, |two| two[usize::from(other)])
+    }
+}
+
+/// What a key is called, for the player.
+fn name_of(key: i64) -> String {
+    const LETTERS: [(i64, &str); 4] =
+        [(0x02, "1234567890"), (0x10, "QWERTYUIOP"), (0x1e, "ASDFGHJKL"), (0x2c, "ZXCVBNM")];
+    let letter = LETTERS.iter().find_map(|(first, row)| {
+        row.chars().nth(usize::try_from(key - first).ok()?).map(String::from)
+    });
+    letter.unwrap_or_else(|| {
+        match key {
+            0 => "",
+            0x0e => "Backspace",
+            0x0f => "Tab",
+            0x1c => "Enter",
+            0x1d | 0x9d => "Ctrl",
+            0x29 => "`",
+            0x2a | 0x36 => "Shift",
+            0x38 | 0xb8 => "Alt",
+            0x39 => "Space",
+            0x3b..=0x44 => return format!("F{}", key - 0x3a),
+            0x57 | 0x58 => return format!("F{}", key - 0x4c),
+            0xc8 => "Up",
+            0xcb => "Left",
+            0xcd => "Right",
+            0xd0 => "Down",
+            0xe0 => "Left Mouse Button",
+            0xe1 => "Right Mouse Button",
+            0xe2 => "Middle Mouse Button",
+            0xee => "Mouse Scroll Up",
+            0xef => "Mouse Scroll Down",
+            _ => return format!("Key {key}"),
+        }
+        .into()
+    })
 }
 
 /// The version of the game that WSE2 is made of, 1.174. Viking Conquest does not begin with less than 1.170.
@@ -89,6 +179,34 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("key_is_down", |m, v| m.keys.down.contains(&m.get(v, 0))),
     ("key_clicked", |m, v| m.keys.clicked.contains(&m.get(v, 0))),
     ("key_released", |m, v| m.keys.released.contains(&m.get(v, 0))),
+    ("game_key_is_down", |m, v| m.keys.has(m.get(v, 0), &m.keys.down)),
+    ("game_key_clicked", |m, v| m.keys.has(m.get(v, 0), &m.keys.clicked)),
+    ("game_key_released", |m, v| m.keys.has(m.get(v, 0), &m.keys.released)),
+    ("game_key_get_key", |m, v| {
+        let key = m.keys.key(m.get(v, 1), m.get(v, 2) != 0);
+        m.put(v, 0, key);
+        true
+    }),
+    ("game_key_get_mapped_key_name", |m, v| {
+        let key = m.keys.key(m.get(v, 1), m.get(v, 2) != 0);
+        m.put_text(v, 0, name_of(key));
+        true
+    }),
+    ("game_key_set_disabled", |m, v| {
+        let (key, off) = (m.get(v, 0).clamp(0, GAME_KEYS as i64), m.get(v, 1) != 0);
+        _ = if off { m.keys.disabled.insert(key) } else { m.keys.disabled.remove(&key) };
+        true
+    }),
+    ("game_key_is_disabled", |m, v| m.keys.disabled.contains(&m.get(v, 0))),
+    ("omit_key_once", |m, v| {
+        let key = m.get(v, 0).clamp(0, GAME_KEYS as i64);
+        m.keys.omitted.insert(key);
+        true
+    }),
+    ("clear_omitted_keys", |m, _| {
+        m.keys.omitted.clear();
+        true
+    }),
     ("options_get_damage_to_player", |m, v| damage(m, v, |o| &mut o.damage_to_player, TO_PLAYER)),
     ("options_set_damage_to_player", |m, v| {
         choose_damage(m, v, |o| &mut o.damage_to_player, TO_PLAYER)
@@ -127,6 +245,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
 
 /// These change nothing that a script can see. They are told to whoever shows the game, with their values.
 pub(crate) const ASKED: &[&str] = &[
+    "ai_mesh_face_group_show_hide",
     "auto_save",
     "change_screen_buy_mercenaries",
     "change_screen_controls",
@@ -146,18 +265,27 @@ pub(crate) const ASKED: &[&str] = &[
     "conversation_screen_auto_update_choice",
     "encounter_attack",
     "end_current_battle",
+    "item_set_horse_skeleton_model",
+    "make_screenshot",
     "music_set_culture",
     "music_set_situation",
     "play_cue_track",
     "play_sound",
     "play_track",
     "question_box",
+    "set_camera_follow_party",
+    "set_forced_lod",
     "set_shader_param_float",
     "set_shader_param_float4",
     "set_shader_param_int",
+    "shell_open_url",
+    "show_hud",
     "show_item_details",
     "show_item_details_with_modifier",
     "show_troop_details",
+    "skeleton_model_clean_body_sections",
+    "skeleton_model_set_bone_body_section",
+    "skin_set_blood_color",
     "stop_all_sounds",
     "stop_sound_channel",
     "talk_info_set_line",

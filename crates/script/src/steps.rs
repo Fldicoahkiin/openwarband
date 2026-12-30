@@ -11,15 +11,20 @@ const LOOK: f64 = 1.0 / 16.0;
 
 impl Machine {
     /// Lets hours pass on the map, with everything that the triggers of the module do in them. As soon as the
-    /// player has to decide something, time stands still. The answer is how many hours have passed.
+    /// player has to decide something, or is where he wanted to go, time stands still. The answer is how many
+    /// hours have passed.
     pub fn travel(&mut self, hours: f64) -> f64 {
+        let goes = self.state.campaign.aim.is_some();
         let looks = (hours / LOOK).ceil();
         for look in 0..looks as u64 {
             self.settle();
-            if self.waits_for_player() {
+            if self.waits_for_player() || goes && self.state.campaign.aim.is_none() {
                 return hours / looks * look as f64;
             }
-            self.state.campaign.hours += hours / looks;
+            let now = self.state.campaign.hours + hours / looks;
+            self.state.campaign.hours = now;
+            self.state.campaign.rest = self.state.campaign.rest.filter(|rest| rest.until > now);
+            self.move_parties(hours / looks);
             self.pass(Place::Map, hours / looks);
         }
         self.settle();
@@ -42,6 +47,19 @@ impl Machine {
             self.event(place, LOAD, &[]);
         }
         self.screens.advance(milliseconds);
+        self.state.milliseconds += milliseconds;
+        // Time only goes on while the player is on his way somewhere, or waits.
+        let campaign = &self.state.campaign;
+        let speed = match (campaign.rest, campaign.aim) {
+            (Some(rest), _) => rest.speed.max(1),
+            (None, Some(_)) => 1,
+            (None, None) => 0,
+        };
+        if speed > 0 && self.mission.is_none() {
+            let hours = milliseconds / 1000.0 * f64::from(self.rules.map.hours_by_second);
+            let left = campaign.rest.map_or(f64::MAX, |rest| rest.until - campaign.hours);
+            self.travel((hours * speed as f64).min(left));
+        }
         let open: Vec<_> = (self.screens.screens().iter())
             .map(|screen| (screen.presentation, screen.time as i64))
             .collect();
