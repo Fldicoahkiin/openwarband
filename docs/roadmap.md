@@ -120,7 +120,6 @@ What each operation means comes from public descriptions and source code, see [P
 - [ ] A compiled module can be turned back into source.
 - [ ] Native libraries in C++ and Rust and plugins in Lua can add operations, which are written in the module system like those of the original. They can call scripts of the module, and read and write the same data. One module can use several of these together.
 - [ ] AI can look up and call every operation, script, table and trigger through the same interface.
-- [ ] Scripts are compiled to machine code, for battles of thousands.
 
 <a id="multiplayer"></a>
 ## Multiplayer
