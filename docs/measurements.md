@@ -68,7 +68,7 @@ Nord footmen are ordered to charge a player who stands still. Measured every 0.0
 - Each one faces the target, with a median error of 1 degree at most.
 - Two people are rarely closer than 0.6 m: 1% to 3% of the pairs within 3 m of the player.
 - The player does not walk, and is still pushed 4 to 7 m away.
-- A few always stay 14 to 20 m away and do not come. The reason is not known yet.
+- A few always stay 14 to 20 m away. Some Nord footmen carry javelins or throwing axes, and throw them from there.
 
 The people of OpenWarband in the same places, with `cargo run --release -p openwarband-motion --example mob -- examples/figure/man.lua front 15`. All of them come here:
 
