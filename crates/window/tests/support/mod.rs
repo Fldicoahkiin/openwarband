@@ -35,6 +35,17 @@ impl Game {
 
     /// The same with another folder of the game.
     pub async fn start_in(game: &Path, options: &[&str], before: impl FnOnce(&Path)) -> Self {
+        let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/blockman");
+        Self::run(game, Some(&plugin), options, before).await
+    }
+
+    /// The same without a plugin, or with another one.
+    pub async fn run(
+        game: &Path,
+        plugin: Option<&Path>,
+        options: &[&str],
+        before: impl FnOnce(&Path),
+    ) -> Self {
         // One for each game, since tests of one program run side by side.
         static GAMES: AtomicU32 = AtomicU32::new(0);
         let number = GAMES.fetch_add(1, Ordering::Relaxed);
@@ -45,9 +56,8 @@ impl Game {
         before(&folder);
         let key_file = folder.join("agent.json");
         let program = env!("CARGO_BIN_EXE_openwarband-window");
-        let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/blockman");
         let mut command = std::process::Command::new(program);
-        command.arg(plugin).args(["--headless", "60"]).args(options);
+        command.args(plugin).args(["--headless", "60"]).args(options);
         command.arg("--game").arg(game).arg("--agent-key").arg(&key_file);
         let program = command.stdout(Stdio::null()).spawn().unwrap();
         let until = Instant::now() + Duration::from_secs(120);

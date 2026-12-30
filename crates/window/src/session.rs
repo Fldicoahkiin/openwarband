@@ -227,6 +227,8 @@ pub struct Session<'a> {
     pub trouble: Option<String>,
     costs: Costs,
     reach: Reach,
+    /// The module has no map that can be shown.
+    no_map: bool,
 }
 
 impl<'a> Session<'a> {
@@ -323,6 +325,7 @@ impl<'a> Session<'a> {
             trouble: None,
             costs: Costs::default(),
             reach: Reach::default(),
+            no_map: false,
         };
         session.report(None);
         for plugin in session.play.plugins.plugins() {
@@ -444,8 +447,27 @@ impl<'a> Session<'a> {
             }
         }
         self.drawn = true;
+        self.follow_map();
         let step = self.play.clock().steps();
         self.drawer.draw(&self.play.plugins.world(), step, part)
+    }
+
+    /// Shows the map of the campaign while the player is on it. Without one that can be read, only the names on it
+    /// are left, and the reason is written down once.
+    fn follow_map(&mut self) {
+        let world = self.play.plugins.world();
+        let shown = world.module.as_ref().is_some_and(Module::on_map);
+        self.drawer.show_map(shown);
+        let (Some(campaign), Some(game)) = (&self.start.campaign, self.game) else { return };
+        if !shown || self.start.shelf.is_none() || self.no_map {
+            return;
+        }
+        let own = || Folder::new(&campaign.module);
+        let folder = self.start.over.as_ref().map_or_else(own, |over| over.folder.clone());
+        if let Err(error) = self.drawer.load_map(game, &folder, &world.parameters) {
+            eprintln!("no map: {error:#}");
+            self.no_map = true;
+        }
     }
 
     /// Draws until edges are smooth. Shaders that are still being made are waited for.

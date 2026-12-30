@@ -227,7 +227,6 @@ renderer.create_technique(TechniqueCode::new("dot3", &[techniques::COMMON, text]
 `common.wgsl` in `crates/stage/src/techniques` has sun, sky, lamps, shadows and normal maps as functions, and the files beside it are the rules of the table.
 
 - [ ] Techniques from files of a module, and its own shader file.
-- [ ] The world map.
 
 <a id="exposure"></a>
 ## Exposure and glow

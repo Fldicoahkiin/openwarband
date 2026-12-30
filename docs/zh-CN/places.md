@@ -227,7 +227,6 @@ renderer.create_technique(TechniqueCode::new("dot3", &[techniques::COMMON, text]
 `crates/stage/src/techniques` 里的 `common.wgsl` 有太阳、天空、灯、影子和法线贴图的函数，旁边的文件就是表里的那些规则。
 
 - [ ] 用模组里的文件写 technique，以及模组自己的着色器文件。
-- [ ] 大地图。
 
 <a id="exposure"></a>
 ## 曝光和泛光

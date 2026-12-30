@@ -35,7 +35,7 @@ The engine reads the folder in `Modules` and opens the main menu. A new game run
 - Scripts can move the camera of a mission, change how wide it sees and cover the picture with a colour, with `mission_cam_…`. They add particles and lamps, and choose the hour, fog, rain, snow, sky and light. A torch lights what is around whoever holds it. The camera cannot tilt to a side, and a sky counts only if it is chosen before the mission starts.
 - The player changes between first and third person with R.
 - The map runs: parties travel, chase, flee and fight, and the player meets them. An AI rides from town to town with `module`.
-- [ ] The game draws the map.
+- The game [draws the map](map.md).
 - [ ] Tutorial, Load Game, Multiplayer and Options in the main menu are grey and do nothing.
 - [ ] The player makes a character. Until then the campaign goes on with the one of the module.
 - [ ] Several people play over a network. Until then `multiplayer_is_server` fails and there are no players, as for somebody who plays alone.

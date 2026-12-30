@@ -4,7 +4,7 @@
 
 OpenWarband (OWB) is an open-source engine for Mount & Blade: Warband. It runs Warband modules from your own game files. It is written in Rust.
 
-**It is still in development, and no module can be played from beginning to end yet.** Native opens with its main menu, and you can fight a custom battle until one side wins. A new campaign goes through its first menus and onto the map, but the map has no picture yet. [Some operations](docs/compatibility.md) of module scripts are still missing. The [roadmap](docs/roadmap.md#order) shows what comes next.
+**It is still in development, and no module can be played from beginning to end yet.** Native opens with its main menu, and you can fight a custom battle until one side wins. A new campaign of Native or Prophesy of Pendor goes through its beginning and onto [the map](docs/map.md), where you ride from town to town. [Some operations](docs/compatibility.md) of module scripts are still missing. The [roadmap](docs/roadmap.md#order) shows what comes next.
 
 **The documentation describes the finished engine. Whatever is not done yet has `[ ]` in front of it.**
 
@@ -12,6 +12,7 @@ OpenWarband (OWB) is an open-source engine for Mount & Blade: Warband. It runs W
 ## What it does today
 
 - Play a custom battle of Native, on foot or on horseback, against infantry, archers and cavalry, from the main menu to the result.
+- Ride over [the map](docs/map.md) of a campaign by mouse, by day and by night, into towns and out again.
 - Walk through the 554 [scenes](docs/places.md) of Native, lit by the rules of the original's own shaders. [Still missing](docs/places.md#limits-today): moving props stand still, and lamps shine through walls unless [their shadows](docs/visuals.md#lamps) are on.
 - Load your own [models and motions](docs/model.md) straight from GLB, FBX, PMX and other formats. [A text file](docs/motion.md) says how a character walks, strikes, and gets back up after being thrown.
 - Make [effects](docs/effects.md), and let the [surface](docs/surfaces.md) of a model glow or dissolve with a few lines of shader.
@@ -56,6 +57,7 @@ If something goes wrong, [open an issue](https://github.com/Fldicoahkiin/openwar
 | Change the whole picture: shadows, light and colours | [Visual packs](docs/visuals.md) |
 | Edit a scene | [Editing scenes](docs/editing.md) |
 | See where scenes differ from the original | [Places](docs/places.md) |
+| Ride over the map, and change how it looks | [The map](docs/map.md) |
 | Change prices, troops and scripts of a module without a copy of it | [Plugins that change a module](docs/plugins.md) |
 | Read or write tables such as `troops.txt` | [Modules](docs/modules.md) |
 | Have an AI play, test or edit scenes | [AI interface](docs/ai.md) and [its tools](docs/ai-tools.md) |

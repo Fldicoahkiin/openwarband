@@ -27,6 +27,7 @@ openwarband-model = { path = "../model" }
 openwarband-play.workspace = true
 openwarband-render.workspace = true
 openwarband-screens = { path = "../screens" }
+openwarband-script = { path = "../script" }
 openwarband-sound = { path = "../sound" }
 openwarband-stage.workspace = true
 openwarband-version.workspace = true
@@ -35,7 +36,6 @@ openwarband-words = { workspace = true, features = ["clap"] }
 [dev-dependencies]
 base64 = "0.22"
 openwarband-module.workspace = true
-openwarband-script = { path = "../script" }
 # The official SDK, as an agent.
 rmcp = { version = "3.17", default-features = false, features = [
     "client",

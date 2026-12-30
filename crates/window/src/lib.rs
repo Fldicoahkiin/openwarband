@@ -7,6 +7,7 @@ pub mod editing;
 mod font;
 pub mod keys;
 mod looks;
+mod map;
 mod memory;
 pub mod models;
 pub mod over;

@@ -2,6 +2,7 @@
 
 use crate::{
     editing::Portrait,
+    map::{Atlas, Labels, making},
     models::{Library, Loaded},
     pictures::{Hung, Levels, Pictures},
     sight,
@@ -13,7 +14,7 @@ use glam::{Affine3A, Vec3};
 use openwarband_effects::BatchKind;
 use openwarband_mission::Look;
 use openwarband_model::Room;
-use openwarband_play::{Batch, Blend, BodyId, Figure, Point, Wearer, World};
+use openwarband_play::{Batch, Blend, BodyId, Figure, Parameters, Point, Wearer, World};
 use openwarband_render::{
     Affine, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
     LightKind, Material, MaterialId, MeshData, MeshId, Over, Previous, Renderer, ScreenId, Shadows,
@@ -21,8 +22,10 @@ use openwarband_render::{
     TextureSource, TextureUse, TransparentOrder, Vertex,
 };
 use openwarband_screens::Paintings;
+use openwarband_script::Folder;
 use openwarband_stage::{
     Looks, Sprites,
+    map::Chart,
     place::Placed,
     resources::Pace,
     scene::{LightSource, Prop, Scene, View},
@@ -87,6 +90,10 @@ pub struct Drawer<'a> {
     followed: Option<u64>,
     /// What scripts have added to the picture.
     sight: sight::Shown,
+    /// The map of the campaign, the sheet with what is written on it, and whether the player sees it now.
+    map: Option<Atlas<'a>>,
+    names: Option<SheetId>,
+    on_map: bool,
     /// The agents of the mission who are dressed there, in their order, each with the places of what he has
     /// among his things.
     pub soldiers: Vec<(usize, Vec<usize>)>,
@@ -176,8 +183,11 @@ impl<'a> Drawer<'a> {
             let corners = batch.corners.iter().map(openwarband_stage::corner).collect();
             list.push(Sprites { kind, picture, corners });
         }
-        if let Some(stage) = &mut self.stage {
+        if let Some(stage) = self.stage.as_mut().filter(|_| !self.on_map) {
             out.extend(stage.flames(camera, time));
+        }
+        if let Some(map) = self.map.as_mut().filter(|_| self.on_map) {
+            out.extend(map.chart.flames(camera, time));
         }
         out.extend(drawings(world));
         out.extend(effects);
@@ -201,6 +211,9 @@ impl<'a> Drawer<'a> {
             worn: Visuals::default(),
             followed: None,
             sight: sight::Shown::default(),
+            map: None,
+            names: None,
+            on_map: false,
             soldiers: vec![],
             missiles: HashMap::new(),
             still,
@@ -255,6 +268,54 @@ impl<'a> Drawer<'a> {
         };
         let studio = Studio { library: game, shelf, paintings };
         studio.pixels(&mut self.renderer, pictures, key)
+    }
+
+    /// Shows the map of the campaign, or the place again.
+    pub fn show_map(&mut self, shown: bool) {
+        if self.on_map != shown {
+            (self.on_map, self.index) = (shown, 0);
+        }
+    }
+
+    /// Loads the map of the module in this folder, unless it is there and made in the way that the parameters
+    /// say.
+    pub fn load_map(
+        &mut self,
+        game: &'a openwarband_assets::Library,
+        module: &Folder,
+        parameters: &Parameters,
+    ) -> Result<()> {
+        let making = making(parameters);
+        if self.map.as_ref().is_some_and(|map| map.chart.making == making) {
+            return Ok(());
+        }
+        if let Some(map) = self.map.take() {
+            map.chart.destroy(&mut self.renderer)?;
+        }
+        let chart = Chart::load(&mut self.renderer, game, module, making)?;
+        println!("the map: {:?}", chart.load_report());
+        self.map = Some(Atlas::new(chart));
+        self.index = 0;
+        Ok(())
+    }
+
+    /// Writes what belongs to the map onto its sheet.
+    fn lay_names(&mut self, world: &World, camera: &Camera, part: f64) -> Result<()> {
+        let map = self.map.as_ref().filter(|_| self.on_map);
+        let (Some(screens), Some(map)) = (&mut self.screens, map) else { return Ok(()) };
+        let Some(module) = &world.module else { return Ok(()) };
+        let Screens { shelf, game, pictures, .. } = screens;
+        let paintings = &module.machine.screens.paintings;
+        let studio = Studio { library: game, shelf, paintings };
+        let labels = Labels { shelf: &**shelf, size: self.size.map(|edge| edge as f32) };
+        let (mut pieces, mut runs) = (vec![], vec![]);
+        for drawn in map.letters(world, camera, part, &labels) {
+            let (more, their) = pictures.sheet(&mut self.renderer, &studio, &drawn);
+            pieces.extend(more);
+            runs.extend(their);
+        }
+        let sheet = *self.names.get_or_insert_with(|| self.renderer.create_sheet());
+        Ok(self.renderer.update_sheet(sheet, &pieces, &runs)?)
     }
 
     /// Puts up a place of the game, in its own light.
@@ -587,7 +648,11 @@ impl<'a> Drawer<'a> {
                 let (eye, forward) = (view.place.as_vec3(), view.forward().as_vec3());
                 let aspect = self.size[0] as f32 / self.size[1] as f32;
                 let depth = stage.as_ref().map(|stage| &stage.scene.camera);
-                let (near, far) = depth.map_or((0.08, 900.0), |view| (view.near, view.far));
+                let (near, far) = match depth {
+                    _ if self.on_map => (0.1, world.parameters.value("map.far") as f32),
+                    Some(view) => (view.near, view.far),
+                    None => (0.08, 900.0),
+                };
                 Camera::look_at(eye, eye + forward, view.fov as f32, aspect, near, far)
             }
         };
@@ -617,9 +682,14 @@ impl<'a> Drawer<'a> {
             }
             self.sight.follow(stage, world, &self.soldiers, (&camera, time));
         }
-        let mut moment = match &self.stage {
-            Some(stage) => stage.moment(&camera, time, before),
-            None => Moment::default(),
+        if let Some(map) = self.map.as_mut().filter(|_| self.on_map) {
+            map.follow(&mut self.renderer, world, (step, part), time)?;
+        }
+        let map = self.map.as_ref().filter(|_| self.on_map);
+        let mut moment = match (map, &self.stage) {
+            (Some(map), _) => map.chart.moment(time, before),
+            (None, Some(stage)) if !self.on_map => stage.moment(&camera, time, before),
+            _ => Moment::default(),
         };
         // The people of the place have the first joints.
         let taken = moment.joints.len() as u32;
@@ -671,6 +741,7 @@ impl<'a> Drawer<'a> {
             seen.insert(id, Seen { cuts, first, count });
         }
         self.lay_screens(world)?;
+        self.lay_names(world, &camera, part)?;
         let sprites = self.sprites(world, &camera, time)?;
         let strokes: Vec<_> = sprites.iter().map(Sprites::stroke).collect();
 
@@ -684,14 +755,20 @@ impl<'a> Drawer<'a> {
         moment.joints_before.extend(&list.before);
         moment.draws.extend(&list.draws);
         moment.joints.extend(&list.joints);
-        let frame = match &self.stage {
-            Some(stage) => stage.frame(camera, &moment, self.index, time, before),
-            None => plain_frame(camera, &moment, self.index, time, before),
+        let map = self.map.as_ref().filter(|_| self.on_map);
+        let frame = match (map, &self.stage) {
+            (Some(map), _) => map.chart.frame(camera, &moment, self.index, time, before),
+            (None, Some(stage)) if !self.on_map => {
+                stage.frame(camera, &moment, self.index, time, before)
+            }
+            _ => plain_frame(camera, &moment, self.index, time, before),
         };
         let frame = Frame { values: &values, ..frame };
         let veil = self.sight.veil(&mut self.renderer, world, self.size)?;
+        // Menus lie over the names on the map.
+        let names = self.names.filter(|_| self.on_map);
         let screens = self.screens.iter().map(|screens| screens.sheet);
-        let sheets: Vec<_> = veil.into_iter().chain(screens).collect();
+        let sheets: Vec<_> = veil.into_iter().chain(names).chain(screens).collect();
         let over = Over { strokes: &strokes, sheets: &sheets };
         self.renderer.render_over(self.target, &frame, over)?;
         drop(values);

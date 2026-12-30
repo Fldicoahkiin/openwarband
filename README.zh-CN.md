@@ -4,7 +4,7 @@
 
 OpenWarband（简称 OWB，中文叫 Open 战团）是《骑马与砍杀：战团》的开源引擎，用你自己的游戏文件运行战团的模组。它用 Rust 写成。
 
-**它还在开发，还没有一个模组能从头玩到尾。** Native 能打开主菜单，打一场自定义战斗，直到分出胜负。新战役能走过开局的菜单，来到大地图，但大地图还没有画面。模组脚本里还有[一些操作](docs/zh-CN/compatibility.md)没有做。接下来做什么见[路线图](docs/zh-CN/roadmap.md#order)。
+**它还在开发，还没有一个模组能从头玩到尾。** Native 能打开主菜单，打一场自定义战斗，直到分出胜负。Native 和《潘德的预言》的新战役能走过开局，来到[大地图](docs/zh-CN/map.md)，从一座城走到另一座城。模组脚本里还有[一些操作](docs/zh-CN/compatibility.md)没有做。接下来做什么见[路线图](docs/zh-CN/roadmap.md#order)。
 
 **文档写的是引擎完成后的样子，没做到的前面有 `[ ]`。**
 
@@ -12,6 +12,7 @@ OpenWarband（简称 OWB，中文叫 Open 战团）是《骑马与砍杀：战�
 ## 现在能做什么
 
 - 打一场 Native 的自定义战斗，步行或骑马，对手有步兵、弓箭手和骑兵，从主菜单一直到分出胜负。
+- 用鼠标在战役的[大地图](docs/zh-CN/map.md)上走，有白天和黑夜，能进城再出来。
 - 走进 Native 的 554 个[场景](docs/zh-CN/places.md)，光照照原版自己的着色器来算。[还差的](docs/zh-CN/places.md#limits-today)：会动的物件不动；不打开[灯的影子](docs/zh-CN/visuals.md#lamps)时，灯光会穿墙。
 - 放进自己的[模型和动作](docs/zh-CN/model.md)，GLB、FBX、PMX 等格式直接读。角色怎样走、出手、被打飞再爬起来，写在[一个文本文件](docs/zh-CN/motion.md)里。
 - 做[特效](docs/zh-CN/effects.md)，用几行着色器让模型的[表面](docs/zh-CN/surfaces.md)发光、溶解。
@@ -56,6 +57,7 @@ cargo run --release --bin openwarband-window -- examples/plugins/brawl
 | 改变整个画面：影子、光和颜色 | [画面包](docs/zh-CN/visuals.md) |
 | 改场景 | [改场景](docs/zh-CN/editing.md) |
 | 看场景和原版差在哪里 | [场景](docs/zh-CN/places.md) |
+| 在大地图上走，改它的样子 | [大地图](docs/zh-CN/map.md) |
 | 不复制整个模组就改它的价格、兵种和脚本 | [改动模组的插件](docs/zh-CN/plugins.md) |
 | 读写 `troops.txt` 这类数据表 | [模组](docs/zh-CN/modules.md) |
 | 让 AI 玩、测试或改场景 | [AI 接口](docs/zh-CN/ai.md)和[它的工具](docs/zh-CN/ai-tools.md) |
