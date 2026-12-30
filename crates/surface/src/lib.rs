@@ -16,7 +16,7 @@
 
 use naga::{
     AddressSpace, Arena, BinaryOperator, Block, Expression, Function, GlobalVariable, Handle,
-    Literal, Module, Scalar, Span, Statement, Type, TypeInner, WithSpan,
+    Literal, Module, SampleLevel, Scalar, Span, Statement, Type, TypeInner, WithSpan,
     valid::{Capabilities, ModuleInfo, ValidationError, ValidationFlags, Validator},
 };
 use openwarband_words::{Words, say};
@@ -30,13 +30,13 @@ pub const MOST_BYTES: usize = 64 << 10;
 pub const MOST_PARAMETERS: usize = 32;
 const MOST_NUMBERS: usize = 64;
 /// Letters of a name.
-const LONGEST: usize = 40;
+pub const LONGEST: usize = 40;
 /// Words and signs of a statement.
 const MOST_WORDS: usize = 2000;
 /// Blocks within blocks.
 const MOST_DEEP: usize = 100;
 /// Steps of a shader for a point, without what loops repeat.
-const MOST_CODE: u64 = 20_000;
+pub const MOST_CODE: u64 = 20_000;
 /// Steps that all loops of a point take together. At this price a surface that fills a picture of
 /// 1920 x 1080 keeps a small graphics card busy for a tenth of a second, and not for ever.
 const MOST_STEPS: u32 = 60_000;
@@ -44,7 +44,7 @@ const MOST_STEPS: u32 = 60_000;
 const REACH: f32 = 0.1;
 const MOST_REACH: f32 = 10.0;
 /// In front of every name that an author declares.
-const PREFIX: &str = "my_";
+pub const PREFIX: &str = "my_";
 
 /// A mistake in the file of a surface.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,16 +56,16 @@ pub struct SurfaceProblem {
 }
 
 impl SurfaceProblem {
-    fn new(line: u32, what: Words) -> Self {
+    pub fn new(line: u32, what: Words) -> Self {
         Self { line, what, hint: Words::default() }
     }
 
-    fn hint(self, hint: Words) -> Self {
+    pub fn hint(self, hint: Words) -> Self {
         Self { hint, ..self }
     }
 }
 
-type Answer<T> = Result<T, SurfaceProblem>;
+pub type Answer<T> = Result<T, SurfaceProblem>;
 
 /// Checks a module as every interface of the engine wants it.
 pub fn validate(module: &Module) -> Result<ModuleInfo, Box<WithSpan<ValidationError>>> {
@@ -80,10 +80,32 @@ pub struct Parameter {
     pub start: Vec<f32>,
     /// The least and the most that each number should be.
     pub range: [f32; 2],
+    /// It is `yes` or `no`, which are 1 and 0.
+    pub switch: bool,
     pub text: Words,
     pub line: u32,
     /// Where each number of `start` is written in the file, in bytes.
     pub at: Vec<Range<usize>>,
+}
+
+impl Parameter {
+    /// The type that it has for the author.
+    pub fn kind(&self) -> &'static str {
+        match self.switch {
+            true => "bool",
+            false => ["f32", "vec2f", "vec3f", "vec4f"][self.start.len() - 1],
+        }
+    }
+
+    /// What reads it from vectors of four numbers, where its own begin at a place among all of them.
+    pub fn read(&self, place: usize, vector: impl Fn(usize) -> String) -> String {
+        let one = |n: usize| format!("{}.{}", vector(n / 4), ["x", "y", "z", "w"][n % 4]);
+        let parts: Vec<String> = (place..place + self.start.len()).map(one).collect();
+        match self.switch {
+            true => format!("{} > 0.5", parts[0]),
+            false => format!("{}({})", self.kind(), parts.join(", ")),
+        }
+    }
 }
 
 /// The file of a surface, read and checked.
@@ -104,7 +126,7 @@ pub struct SurfaceFile {
 
 /// A piece of WGSL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Token {
+pub enum Token {
     Name,
     Number,
     /// One character that is none of the others.
@@ -112,9 +134,9 @@ enum Token {
 }
 
 /// A piece with its place.
-type Piece = (Token, Range<usize>);
+pub type Piece = (Token, Range<usize>);
 /// A place, and what is wrong there.
-type Wrong = (usize, Words);
+pub type Wrong = (usize, Words);
 
 /// The first sign that WGSL and an editor may read differently, and what to say about it.
 ///
@@ -140,7 +162,7 @@ fn doubtful(text: &str) -> Option<Wrong> {
 
 /// Pieces of a text with their places, without spaces and comments. If there is something that is neither,
 /// its place and what to say about it.
-fn tokens(text: &str) -> Result<Vec<Piece>, Wrong> {
+pub fn tokens(text: &str) -> Result<Vec<Piece>, Wrong> {
     if let Some(found) = doubtful(text) {
         return Err(found);
     }
@@ -213,7 +235,7 @@ fn tokens(text: &str) -> Result<Vec<Piece>, Wrong> {
                 out.push((Token::Name, start..i));
             }
             (b'"', _) => {
-                let what = say!("a surface has no text in quotation marks", "表面函数里不能写引号");
+                let what = say!("text in quotation marks has no place here", "这里不能写引号");
                 return Err((start, what));
             }
             (b, _) => {
@@ -229,7 +251,7 @@ fn tokens(text: &str) -> Result<Vec<Piece>, Wrong> {
 ///
 /// Compilers go down one call for each link of `a + b + c`, `a.x.x` and `else if`, and a stack that is used
 /// up ends the program. They count brackets by themselves.
-fn too_deep(text: &str, tokens: &[Piece]) -> Option<Wrong> {
+pub fn too_deep(text: &str, tokens: &[Piece]) -> Option<Wrong> {
     let (mut words, mut within) = (0, vec![]);
     // How many blocks this one lies in, and how many `else` this `if` has had.
     let (mut deep, mut chain) = (0, 0);
@@ -271,7 +293,7 @@ fn too_deep(text: &str, tokens: &[Piece]) -> Option<Wrong> {
     None
 }
 
-fn line_of(text: &str, place: usize) -> u32 {
+pub fn line_of(text: &str, place: usize) -> u32 {
     text.as_bytes()[..place].iter().filter(|b| **b == b'\n').count() as u32 + 1
 }
 
@@ -300,7 +322,7 @@ fn number(text: &str) -> Option<(f32, &str)> {
 
 /// `name = 0.0, 0.0 .. 1.0   what it does | 它的作用`
 /// `place` is where the text begins in the file.
-fn parameter(line: u32, text: &str, place: usize) -> Answer<Option<Parameter>> {
+pub fn parameter(line: u32, text: &str, place: usize) -> Answer<Option<Parameter>> {
     let whole = text;
     let Some((name, rest)) = text.split_once('=') else { return Ok(None) };
     let name = name.trim();
@@ -314,8 +336,8 @@ fn parameter(line: u32, text: &str, place: usize) -> Answer<Option<Parameter>> {
         return Err(no(say!("a name has at most {LONGEST} letters", "名称最多 {LONGEST} 个字母")));
     }
     let example = say!(
-        "Write `name = start, least .. most   what it does`, such as `charge = 0, 0 .. 1   how far it is wound up`.",
-        "写成 `名称 = 开始的值, 最小 .. 最大   作用`，例如 `charge = 0, 0 .. 1   蓄力到什么程度`。"
+        "Write `name = start, least .. most   what it does`, such as `charge = 0, 0 .. 1   how far it is wound up`. For something that is on or off, `yes` or `no` is enough.",
+        "写成 `名称 = 开始的值, 最小 .. 最大   作用`，例如 `charge = 0, 0 .. 1   蓄力到什么程度`。只有开和关的，写 `yes` 或 `no` 就行。"
     );
     let read = |text| {
         number(text).ok_or_else(|| {
@@ -326,21 +348,31 @@ fn parameter(line: u32, text: &str, place: usize) -> Answer<Option<Parameter>> {
     };
     let (mut start, mut at, mut range) = (vec![], vec![], None);
     let mut rest = rest.trim_start();
-    loop {
+    let word = rest.split(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or_default();
+    let switch = matches!(word, "yes" | "no");
+    if switch {
         let begins = place + whole.len() - rest.len();
-        let (value, after) = read(rest)?;
-        let length = rest[..rest.len() - after.len()].trim_end().len();
-        rest = after;
-        if let Some(after) = rest.strip_prefix("..") {
-            let (most, after) = read(after.trim_start())?;
-            (range, rest) = (Some([value, most]), after);
-            break;
-        }
-        start.push(value);
-        at.push(begins..begins + length);
-        match rest.strip_prefix(',') {
-            Some(after) => rest = after.trim_start(),
-            None => break,
+        start.push(if word == "yes" { 1.0 } else { 0.0 });
+        at.push(begins..begins + word.len());
+        rest = rest[word.len()..].trim_start();
+    }
+    if !switch {
+        loop {
+            let begins = place + whole.len() - rest.len();
+            let (value, after) = read(rest)?;
+            let length = rest[..rest.len() - after.len()].trim_end().len();
+            rest = after;
+            if let Some(after) = rest.strip_prefix("..") {
+                let (most, after) = read(after.trim_start())?;
+                (range, rest) = (Some([value, most]), after);
+                break;
+            }
+            start.push(value);
+            at.push(begins..begins + length);
+            match rest.strip_prefix(',') {
+                Some(after) => rest = after.trim_start(),
+                None => break,
+            }
         }
     }
     if !(1..=4).contains(&start.len()) {
@@ -367,7 +399,7 @@ fn parameter(line: u32, text: &str, place: usize) -> Answer<Option<Parameter>> {
         Some((en, zh)) => Words { en: short(en), zh: short(zh) },
         None => Words::same(short(rest)),
     };
-    Ok(Some(Parameter { name: name.to_owned(), start, range, text, line, at }))
+    Ok(Some(Parameter { name: name.to_owned(), start, range, switch, text, line, at }))
 }
 
 /// Words with which a declaration begins that nobody but the engine may make.
@@ -596,10 +628,7 @@ impl SurfaceFile {
 
     /// Variables with the values of a body, which the author's functions find under their names.
     fn declarations(&self) -> String {
-        let one = |p: &Parameter| {
-            let kind = ["f32", "vec2f", "vec3f", "vec4f"][p.start.len() - 1];
-            format!("var<private> {PREFIX}{}: {kind};\n", p.name)
-        };
+        let one = |p: &Parameter| format!("var<private> {PREFIX}{}: {};\n", p.name, p.kind());
         self.parameters.iter().map(one).collect()
     }
 
@@ -632,12 +661,8 @@ impl SurfaceFile {
         let mut text = String::from("fn load_values(first: u32) {\n");
         let mut place = 0;
         for parameter in &self.parameters {
-            let parts: Vec<String> = (place..place + parameter.start.len())
-                .map(|n| format!("values[first + {}u].{}", n / 4, ["x", "y", "z", "w"][n % 4]))
-                .collect();
-            let (name, parts) = (&parameter.name, parts.join(", "));
-            let kind = ["f32", "vec2f", "vec3f", "vec4f"][parameter.start.len() - 1];
-            text += &format!("    {PREFIX}{name} = {kind}({parts});\n");
+            let value = parameter.read(place, |n| format!("values[first + {n}u]"));
+            text += &format!("    {PREFIX}{} = {value};\n", parameter.name);
             place += parameter.start.len();
         }
         text + "}\n"
@@ -691,7 +716,7 @@ impl SurfaceFile {
 }
 
 /// Names of everything that a text declares outside of functions, with their lines.
-fn declared<'t>(text: &'t str, tokens: &[Piece]) -> Answer<Vec<(&'t str, u32)>> {
+pub fn declared<'t>(text: &'t str, tokens: &[Piece]) -> Answer<Vec<(&'t str, u32)>> {
     let word = |n: usize| tokens.get(n).map_or("", |(_, range)| &text[range.clone()]);
     let line = |n: usize| tokens.get(n).map_or(0, |(_, range)| line_of(text, range.start));
     let (mut out, mut depth) = (vec![], 0u32);
@@ -703,13 +728,13 @@ fn declared<'t>(text: &'t str, tokens: &[Piece]) -> Answer<Vec<(&'t str, u32)>> 
                 return Err(SurfaceProblem::new(
                     line(n),
                     say!(
-                        "a surface has no attributes such as @group or @vertex",
-                        "表面函数里不能写 @group、@vertex 这样的标记"
+                        "attributes such as @group or @vertex are for the engine alone",
+                        "@group、@vertex 这样的标记只能由引擎写"
                     ),
                 )
                 .hint(say!(
-                    "The engine binds textures and buffers, and calls `displace` and `surface`.",
-                    "贴图和缓冲区由引擎绑定，`displace` 和 `surface` 由引擎调用。"
+                    "The engine binds textures and buffers, and calls the functions of the file.",
+                    "贴图和缓冲区由引擎绑定，文件里的函数由引擎调用。"
                 )));
             }
             Token::Name if depth == 0 => match word(n) {
@@ -730,7 +755,7 @@ fn declared<'t>(text: &'t str, tokens: &[Piece]) -> Answer<Vec<(&'t str, u32)>> 
                 name if ENGINES.contains(&name) => {
                     return Err(SurfaceProblem::new(
                         line(n),
-                        say!("a surface cannot use `{name}`", "表面函数里不能用 `{name}`"),
+                        say!("`{name}` cannot be used here", "这里不能用 `{name}`"),
                     ));
                 }
                 _ => {}
@@ -744,7 +769,7 @@ fn declared<'t>(text: &'t str, tokens: &[Piece]) -> Answer<Vec<(&'t str, u32)>> 
 
 /// The text with a prefix in front of names. Members of structures keep theirs, where they are declared
 /// and after a dot.
-fn renamed(text: &str, tokens: &[Piece], mine: impl Fn(&str) -> bool) -> String {
+pub fn renamed(text: &str, tokens: &[Piece], mine: impl Fn(&str) -> bool) -> String {
     let mut out = String::with_capacity(text.len() + tokens.len());
     let (mut copied, mut before, mut inside) = (0, None, false);
     for (n, (token, range)) in tokens.iter().enumerate() {
@@ -768,12 +793,12 @@ fn renamed(text: &str, tokens: &[Piece], mine: impl Fn(&str) -> bool) -> String 
 }
 
 /// Whether something was written in a part of the text. What has no known place counts as well.
-fn within(span: Span, part: &Range<usize>) -> bool {
+pub fn within(span: Span, part: &Range<usize>) -> bool {
     span.to_range().is_none_or(|at| at.start < part.end && part.start < at.end)
 }
 
 /// Something that naga has found in the author's part, and that has no prefix or that no author may declare.
-fn not_renamed(module: &Module, own: &Range<usize>) -> Option<Span> {
+pub fn not_renamed(module: &Module, own: &Range<usize>) -> Option<Span> {
     let named = |name: &Option<String>| name.as_deref().is_some_and(|n| n.starts_with(PREFIX));
     let functions = module
         .functions
@@ -797,7 +822,7 @@ fn not_renamed(module: &Module, own: &Range<usize>) -> Option<Span> {
 }
 
 /// A message with the names as the author wrote them.
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     let part = |c: char| c.is_alphanumeric() || c == '_';
     let (mut out, mut within) = (String::with_capacity(text.len()), false);
     let mut rest = text;
@@ -816,10 +841,18 @@ fn plain(text: &str) -> String {
 
 /// Where an author asks how something changes from pixel to pixel and there is no answer: for corners,
 /// which have no neighbours, and in loops, which neighbours may leave at different times.
-fn slope_where_none_is(module: &Module) -> Option<(Span, Words)> {
+pub fn slope_where_none_is(module: &Module) -> Option<(Span, Words)> {
+    // A picture that is read without a level takes the one that fits how fast the place changes.
+    let asks = |expression: &Expression| match expression {
+        Expression::Derivative { .. } => true,
+        Expression::ImageSample { level, .. } => {
+            matches!(level, SampleLevel::Auto | SampleLevel::Bias(_))
+        }
+        _ => false,
+    };
     let slope = |function: &Function, statement: &Statement| match statement {
         Statement::Emit(range) => range.clone().find_map(|handle| {
-            let found = matches!(function.expressions[handle], Expression::Derivative { .. });
+            let found = asks(&function.expressions[handle]);
             found.then(|| function.expressions.get_span(handle))
         }),
         _ => None,
@@ -884,12 +917,12 @@ fn slope_where_none_is(module: &Module) -> Option<(Span, Words)> {
 }
 
 /// How many steps functions take, with everything that they call, and with each loop once.
-struct Costs {
-    functions: Vec<u64>,
+pub struct Costs {
+    pub functions: Vec<u64>,
 }
 
 impl Costs {
-    fn of(module: &Module) -> Self {
+    pub fn of(module: &Module) -> Self {
         let mut costs = Self { functions: vec![] };
         // A function comes after those that it calls.
         for (_, function) in module.functions.iter() {
@@ -924,6 +957,11 @@ impl Costs {
 /// Makes every loop of the author count its steps, and all of them stop after [`MOST_STEPS`]. `own` is where
 /// his text lies in the text of the module, see [`SurfaceFile::own`].
 pub fn bound(module: &mut Module, own: &Range<usize>) {
+    bound_to(MOST_STEPS, module, own);
+}
+
+/// The same with another number of steps.
+pub fn bound_to(most: u32, module: &mut Module, own: &Range<usize>) {
     let costs = Costs::of(module).functions;
     let number = Type { name: None, inner: TypeInner::Scalar(Scalar::U32) };
     let ty = module.types.insert(number, Span::UNDEFINED);
@@ -941,7 +979,7 @@ pub fn bound(module: &mut Module, own: &Range<usize>) {
     let foreign: Vec<_> = handles.filter(|h| within(functions.get_span(*h), own)).collect();
     for handle in foreign {
         let Function { body, expressions, .. } = functions.get_mut(handle);
-        bound_block(body, expressions, steps, &costs);
+        bound_block(body, expressions, (steps, most), &costs);
     }
     module.functions = functions;
 }
@@ -949,30 +987,31 @@ pub fn bound(module: &mut Module, own: &Range<usize>) {
 fn bound_block(
     block: &mut Block,
     expressions: &mut Arena<Expression>,
-    steps: Handle<GlobalVariable>,
+    limit: (Handle<GlobalVariable>, u32),
     costs: &[u64],
 ) {
+    let (steps, most) = limit;
     for statement in block.iter_mut() {
         match statement {
-            Statement::Block(block) => bound_block(block, expressions, steps, costs),
+            Statement::Block(block) => bound_block(block, expressions, limit, costs),
             Statement::If { accept, reject, .. } => {
-                bound_block(accept, expressions, steps, costs);
-                bound_block(reject, expressions, steps, costs);
+                bound_block(accept, expressions, limit, costs);
+                bound_block(reject, expressions, limit, costs);
             }
             Statement::Switch { cases, .. } => {
                 for case in cases {
-                    bound_block(&mut case.body, expressions, steps, costs);
+                    bound_block(&mut case.body, expressions, limit, costs);
                 }
             }
             Statement::Loop { body, continuing, .. } => {
-                bound_block(body, expressions, steps, costs);
-                bound_block(continuing, expressions, steps, costs);
+                bound_block(body, expressions, limit, costs);
+                bound_block(continuing, expressions, limit, costs);
                 let cost = 1 + cost_of(body, costs) + cost_of(continuing, costs);
-                let cost = u32::try_from(cost).unwrap_or(MOST_STEPS).min(MOST_STEPS);
+                let cost = u32::try_from(cost).unwrap_or(most).min(most);
                 let mut add = |expression| expressions.append(expression, Span::UNDEFINED);
                 let pointer = add(Expression::GlobalVariable(steps));
                 let cost = add(Expression::Literal(Literal::U32(cost)));
-                let most = add(Expression::Literal(Literal::U32(MOST_STEPS)));
+                let most = add(Expression::Literal(Literal::U32(most)));
                 let old = add(Expression::Load { pointer });
                 let op = BinaryOperator::Add;
                 let new = add(Expression::Binary { op, left: old, right: cost });
