@@ -10,6 +10,7 @@ mod reference;
 mod registry;
 mod schema;
 mod screens;
+mod tableaus;
 mod texts;
 mod watchdog;
 

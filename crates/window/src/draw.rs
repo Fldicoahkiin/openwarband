@@ -20,6 +20,7 @@ use openwarband_render::{
     SheetId, StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId,
     TextureSource, TextureUse, TransparentOrder, Vertex,
 };
+use openwarband_screens::Paintings;
 use openwarband_stage::{
     Looks, Sprites,
     place::Placed,
@@ -27,6 +28,7 @@ use openwarband_stage::{
     scene::{LightSource, Prop, Scene, View},
     shelf::{self, GameShelf},
     stage::{Content, Moment, Stage, Stand},
+    tableau::Studio,
     things::{Model, Moved},
     visuals::{self, Visuals},
 };
@@ -236,8 +238,23 @@ impl<'a> Drawer<'a> {
         if shelf.supply(game) {
             drawn = draw();
         }
-        let (pieces, runs) = pictures.sheet(&mut self.renderer, shelf, &drawn);
+        let paintings = &module.machine.screens.paintings;
+        let studio = Studio { library: game, shelf, paintings };
+        let (pieces, runs) = pictures.sheet(&mut self.renderer, &studio, &drawn);
         Ok(self.renderer.update_sheet(*sheet, &pieces, &runs)?)
+    }
+
+    /// Draws a tableau: width and height, and its points from the upper left corner. None without screens.
+    pub fn tableau(
+        &mut self,
+        paintings: &Paintings,
+        key: (i64, i64),
+    ) -> Result<Option<([u32; 2], Vec<u8>)>> {
+        let Some(Screens { shelf, game, pictures, .. }) = &mut self.screens else {
+            return Ok(None);
+        };
+        let studio = Studio { library: game, shelf, paintings };
+        studio.pixels(&mut self.renderer, pictures, key)
     }
 
     /// Puts up a place of the game, in its own light.

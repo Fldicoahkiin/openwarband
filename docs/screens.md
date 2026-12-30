@@ -4,7 +4,7 @@
 
 Presentations, menus and dialogs of a module work as they are, and look as in the original. Screens that the original has built in, such as the inventory, the character and the bar of health, can be changed in one spot or replaced as a whole.
 
-- [ ] Portraits, figures, banners and items on a screen are not drawn yet, see the [tables at the end](#operations).
+- [ ] Items on a screen, and the weapons that people in a small scene have at the belt and on the back, are not drawn yet.
 - [ ] Screens that a plugin opens by itself, and editing while you play, are still to be made, and are described here as they will be.
 
 Contents:
@@ -64,8 +64,8 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 | Screen | Is given | Presses |
 |---|---|---|
 | `main_menu` | Nothing | `new_game`, `custom_battle`, `credits`, `quit` |
-| `menu` | `said`, `choices` with `text`, and `colour` and `background` if the module has chosen them | `choose` |
-| `talk` | `speaker`, `said`, `answers` with `text`, and an empty `hint` where there are answers | `answer`, `go_on` |
+| `menu` | `said`, `choices` with `text`, `colour` and `background` if the module has chosen them, and `tableau` with `value`, `x`, `y` and `size` where a script has put one | `choose` |
+| `talk` | `speaker`, `face`: the number of the troop that speaks, `said`, `answers` with `text`, and an empty `hint` where there are answers | `answer`, `go_on` |
 
 A press does the same on every screen, so a game menu can have a button for `quit`. A button with a press that nobody takes is off.
 
@@ -92,6 +92,11 @@ What a part can have:
 | `button` | `press` | What it is called when it is pressed |
 | | `style` | `game`, `in_game` or `answer` for one with a frame |
 | | `over`, `off` | Its colour under the pointer, and while it is off |
+| `view` | `size`, `person` | How large it is, and the number of a troop. Without anybody it is not there |
+| | `from`, `toward`, `fov` | Where the camera is, where it looks, and how many degrees it sees from below to above. He stands at `{ 0, 0, 0 }`, looks along +Y, and Z is up. In metres |
+| | `ambient`, `sun`, `shines` | The colour of the light from all sides and of the sun, and the way that it shines |
+| | `action`, `without` | What he does, by its name in `actions.txt`, and what he leaves out: `weapons`, `head`, `body`, `feet`, `hands`, `full_helmet` |
+| | `tableau`, `value` | In place of a person: a number in `tableau_materials.txt`, and what its script is told |
 | `box` | `each`, `lines`, `step` | One line, the lines if nobody gives any, and how far it is from one to the next. They go down from the upper edge. If there are too many they begin higher, so that the last one stays in the box |
 | | `size`, `scroll` | How large it is. With `scroll` it cuts off what is beyond it, and scrolls |
 
@@ -272,7 +277,7 @@ On the left is an operation of the module system, and on the right the part that
 |---|---|
 | `create_text_overlay` | `text` |
 | `create_mesh_overlay` | `picture` |
-| `create_mesh_overlay_with_item_id` | `view` of an item |
+| [ ] `create_mesh_overlay_with_item_id` | `view` of an item |
 | `create_mesh_overlay_with_tableau_material` | `view` |
 | `create_button_overlay` | `text` that can be pressed |
 | `create_game_button_overlay` | Button in the style of the menus |
@@ -328,10 +333,12 @@ On the left is an operation of the module system, and on the right the part that
 
 | Operation | Becomes |
 |---|---|
-| [ ] `jump_to_menu` | Another menu |
-| [ ] `set_background_mesh` | What is behind a menu |
-| [ ] `set_game_menu_tableau_mesh` | `view` in a menu |
-| [ ] `cur_tableau_…`, 17 of them | Put a camera, lights, meshes and people into a `view` |
+| `jump_to_menu` | Another menu |
+| `set_background_mesh` | What is behind a menu |
+| `set_game_menu_tableau_mesh` | `view` in a menu |
+| `cur_tableau_…`, 17 of them | Put a camera, lights, meshes and people into a `view` |
+| `cur_item_set_tableau_material` | What a coat of arms on a shield or on armour looks like |
+| [ ] `cur_scene_prop_set_tableau_material`, `cur_map_icon_set_tableau_material`, `cur_agent_set_banner_tableau_material` | The same for things in a scene, on the map, and over the heads of people |
 
 <a id="operations-wse2"></a>
 ### Those that WSE2 adds

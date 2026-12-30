@@ -34,6 +34,7 @@ use crate::{
     shown::Tables,
     sight::Sight,
     state::{Kind, State},
+    tableaus::{self, Easel},
     talks,
     text::{MOST_TEXT, fill, within},
     triggers::{Happening, Triggers},
@@ -237,6 +238,10 @@ pub struct Machine {
     pub screens: Screens,
     /// The files that menus and talks are made from.
     pub pages: Pages,
+    /// The tableau that a script puts things on.
+    pub(crate) easel: Option<Easel>,
+    /// The tableau and its value that the thing wears which is just being made.
+    pub(crate) worn_tableau: Option<(i64, i64)>,
     /// Presses on screens of the engine that somebody else takes, see [`Self::touch`].
     pub takes: BTreeSet<String>,
     /// The texts of the module and of the game in the language of the player. The words of the engine are among
@@ -362,6 +367,8 @@ impl Machine {
             screens: Screens::default(),
             pages: Pages::default(),
             takes: BTreeSet::new(),
+            easel: None,
+            worn_tableau: None,
             words: Translation::default(),
             mission: None,
             sight: Sight::default(),
@@ -458,8 +465,10 @@ impl Machine {
         let menus = table("menus.txt")?.map_or(vec![], |table| menus::read(&mut program, &table));
         let lines =
             table("conversation.txt")?.map_or(vec![], |table| talks::read(&mut program, &table));
+        let tableaus = table("tableau_materials.txt")?;
+        let tableaus = tableaus.map_or(vec![], |table| tableaus::read(&mut program, &table));
         let mut machine = Self::new(program, texts, state);
-        machine.tables = Arc::new(Tables { menus, lines });
+        machine.tables = Arc::new(Tables { menus, lines, tableaus });
         machine.triggers = triggers;
         machine.data = Arc::new(data);
         machine.words = translation;

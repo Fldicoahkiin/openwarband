@@ -3,9 +3,9 @@
 //! A file only says what a screen looks like. Whoever opens it gives the texts, the lines of its lists and so on by
 //! name, and hears of what is pressed by the names that the file has for it.
 
-use crate::{Aim, Color, Flags, Kind, Opened, Place, Screen};
+use crate::{Aim, Color, Flags, Kind, Lamp, Lens, Opened, Place, Screen, Stand, View};
 use openwarband_table::{Kind as Is, Problem, Table, Value, meant, parse, say, short};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 /// Something that a screen is given.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,11 +48,18 @@ const COMMON: [&str; 6] = ["name", "at", "scale", "colour", "alpha", "tooltip"];
 const WHOLE: [&str; 3] = ["shape", "dark", "press"];
 
 /// The parts, and what each can have besides.
-const PARTS: [(&str, &[&str]); 4] = [
+const PARTS: [(&str, &[&str]); 5] = [
     ("picture", &["mesh"]),
     ("text", &["text", "size", "align", "rim", "single"]),
     ("button", &["text", "size", "align", "rim", "single", "style", "press", "over", "off"]),
     ("box", &["size", "scroll", "flow", "step", "each", "lines"]),
+    (
+        "view",
+        &[
+            "size", "person", "from", "toward", "fov", "sun", "shines", "ambient", "action",
+            "without", "tableau", "value",
+        ],
+    ),
 ];
 
 /// A file of a screen.
@@ -295,7 +302,25 @@ impl Making<'_> {
             (_, Some(value)) => text(value, "text", given, self.speech)?,
             _ => String::new(),
         };
+        let tableau = get("tableau").map(|v| number(v, "tableau", given)).transpose()?;
+        let view = match kind {
+            "view" if tableau.is_none() => {
+                let Some(view) = view(table, given, own, size)? else { return Ok(()) };
+                Some(Arc::new(view))
+            }
+            _ => None,
+        };
         let (kind, written) = match kind {
+            "view" => match tableau {
+                Some(Some(tableau)) => {
+                    let value = get("value").map(|v| number(v, "value", given)).transpose()?;
+                    let value = value.flatten().unwrap_or(0.0) as i64;
+                    (Kind::Tableau { mesh: -1, tableau: tableau as i64, value }, String::new())
+                }
+                // Nobody has given one.
+                Some(None) => return Ok(()),
+                None => (Kind::View, String::new()),
+            },
             "picture" => match mesh(value, table, given, own)? {
                 Some(made) => made,
                 None => return Ok(()),
@@ -328,6 +353,11 @@ impl Making<'_> {
             part.set(Aim::Scale(scale.unwrap_or([1.0; 2])));
             part.set(Aim::Alpha(alpha.unwrap_or(1.0) as f32));
             part.size = size;
+            if view.is_some() {
+                // The picture of a view is 100 units wide and high.
+                part.set(Aim::Scale(size.unwrap_or([100.0; 2]).map(|length| length / 100.0)));
+                (part.size, part.view) = (None, view);
+            }
             part.color = if off { off_color.or(usual) } else { usual };
             part.hover = over;
             part.enabled = !off;
@@ -409,6 +439,109 @@ impl Making<'_> {
             table.named.iter().map(datum).collect()
         };
         table.listed.iter().map(line).collect()
+    }
+}
+
+/// Three numbers.
+fn three(table: &Table, name: &str, given: &Given, usual: [f32; 3]) -> Answer<[f32; 3]> {
+    let Some(value) = table.get(name) else { return Ok(usual) };
+    let Is::Table(numbers) = &value.kind else {
+        return Err(wrong(value, name, "three numbers", "三个数"));
+    };
+    if numbers.listed.len() != 3 {
+        return Err(wrong(value, name, "three numbers", "三个数"));
+    }
+    let mut three = usual;
+    for (place, value) in three.iter_mut().zip(&numbers.listed) {
+        *place = number(value, name, given)?.map_or(*place, |number| number as f32);
+    }
+    Ok(three)
+}
+
+/// Somebody seen by a camera. None if nobody has been given.
+fn view(
+    table: &Table,
+    given: &Given,
+    own: Option<&Datum>,
+    size: Option<Place>,
+) -> Answer<Option<View>> {
+    let one = |name: &str, usual: f32| -> Answer<f32> {
+        let number = table.get(name).map(|value| number(value, name, given)).transpose()?;
+        Ok(number.flatten().map_or(usual, |number| number as f32))
+    };
+    let person = match own {
+        Some(Datum::Number(person)) => Some(*person),
+        _ => table.get("person").map(|v| number(v, "person", given)).transpose()?.flatten(),
+    };
+    let from = three(table, "from", given, [0.0, 2.0, 1.6])?;
+    let toward = three(table, "toward", given, [0.0, -1.0, 0.0])?;
+    let fov = one("fov", 30.0)?.clamp(1.0, 170.0).to_radians();
+    let [wide, high] = size.unwrap_or([100.0; 2]).map(|length| length.abs().max(1.0));
+    const NEAR: f32 = 0.1;
+    let sees = 2.0 * NEAR * (fov / 2.0).tan();
+    let stand = |at, axes| Stand { at, axes };
+    // It looks down its own Z, and Y is up in the picture.
+    let back = unit(toward.map(|part| -part));
+    let right = unit(cross([0.0, 0.0, 1.0], back));
+    let lens = Lens {
+        stand: stand(from, [right, cross(back, right), back]),
+        perspective: true,
+        sees: [sees * wide / high, sees],
+        near: NEAR,
+        far: 100.0,
+    };
+    let shines = unit(three(table, "shines", given, [0.4, -0.5, -0.75])?);
+    let sun = Lamp {
+        stand: stand([0.0; 3], [[1.0, 0.0, 0.0], shines, [0.0, 0.0, 1.0]]),
+        color: three(table, "sun", given, [1.75, 1.5, 1.25])?,
+        sun: true,
+    };
+    let ambient = three(table, "ambient", given, [0.1, 0.11, 0.15])?;
+    const PLACES: [(&str, i64); 8] = [
+        ("weapons", 0xf),
+        ("head", 0x10),
+        ("body", 0x20),
+        ("feet", 0x40),
+        ("hands", 0x80),
+        ("horse", 0x100),
+        ("full_helmet", 0x200),
+        ("nothing", 0),
+    ];
+    let mut left_out = 0;
+    if let Some(value) = table.get("without") {
+        let Is::Text(text) = &value.kind else {
+            return Err(wrong(value, "without", "a text", "文字"));
+        };
+        for word in text.split_whitespace() {
+            let Some((_, flags)) = PLACES.iter().find(|(known, _)| *known == word) else {
+                let word = short(word);
+                let what = say!("`without` knows no `{word}`", "`without` 里不能写 `{word}`");
+                let hint = meant(&word, PLACES.map(|(known, _)| known));
+                return Err(Problem::new(value.line, what).hint(hint));
+            };
+            left_out |= flags;
+        }
+    }
+    let action = match table.get("action") {
+        None => "stand_man".to_owned(),
+        Some(Value { kind: Is::Text(name), .. }) => filled(name, given),
+        Some(value) => return Err(wrong(value, "action", "a text", "文字")),
+    };
+    let view = |person| View { person: person as i64, lens, ambient, sun, action, left_out };
+    Ok(person.map(view))
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+/// The same way, one long. One without a length points up.
+fn unit(way: [f32; 3]) -> [f32; 3] {
+    let length = way.iter().map(|part| part * part).sum::<f32>().sqrt();
+    if length > 1e-6 && length.is_finite() {
+        way.map(|part| part / length)
+    } else {
+        [0.0, 0.0, 1.0]
     }
 }
 
@@ -701,6 +834,26 @@ mod tests {
         assert_eq!(screen.parts()[0].kind, Kind::Mesh(7));
         assert_eq!(screen.parts()[1].text, "Hello");
         assert_eq!(screen.parts()[1].color, Some([1.0, 0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn a_view_shows_a_tableau_or_somebody_and_is_not_there_without_one() {
+        let page = Page::read(
+            "return { { \"view\", tableau = \"{tableau}\", value = 9 },\n\
+             { \"view\", name = \"face\", size = { 200, 100 }, from = { 0, 2, 1 }, toward = { 0, -1, 0 }, fov = 90,\n\
+             without = \"head horse\" } }",
+        );
+        let page = page.unwrap();
+        assert_eq!(made(&page, Data::new()).parts().len(), 0);
+        let data = [("tableau", 4.0), ("face", 3.0)]
+            .map(|(name, number)| (name.to_owned(), Datum::Number(number)));
+        let screen = made(&page, data.into());
+        assert_eq!(screen.parts()[0].kind, Kind::Tableau { mesh: -1, tableau: 4, value: 9 });
+        let view = screen.parts()[1].view.clone().unwrap();
+        assert_eq!((view.person, view.left_out), (3, 0x110));
+        // At 0.1 it sees 0.2 up with 90 degrees, and twice as much across.
+        assert!((view.lens.sees[0] - 0.4).abs() + (view.lens.sees[1] - 0.2).abs() < 1e-6);
+        assert_eq!(view.lens.stand.axes, [[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]);
     }
 
     #[test]

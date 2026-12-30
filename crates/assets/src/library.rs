@@ -235,6 +235,12 @@ impl Library {
         named("material", name, own.chain(all), |m| &m.name)
     }
 
+    /// The material of this name that was loaded last.
+    pub fn any_material(&self, name: &str) -> Option<&Material> {
+        let all = self.archives.iter().rev().flat_map(|archive| archive.materials.iter().rev());
+        all.into_iter().find(|material| material.name.eq_ignore_ascii_case(name))
+    }
+
     /// What is done to a finished picture, by its name.
     pub fn picture_effect(&self, name: &str) -> Option<&PictureEffect> {
         self.picture_effects.iter().find(|effect| effect.name.eq_ignore_ascii_case(name))

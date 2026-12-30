@@ -34,7 +34,7 @@ use openwarband_words::{Words, say};
 use serde_json::{Map, Value};
 use std::{
     cell::Cell,
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, hash_map::Entry},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -540,7 +540,10 @@ impl<'a> Session<'a> {
         }
         content.bring_particles()?;
         let mut dressed = vec![];
-        for soldier in self.play.plugins.world().soldiers() {
+        let soldiers = self.play.plugins.world().soldiers();
+        let (coats, paintings) = self.play.plugins.coats(&soldiers);
+        let mut painted = HashMap::new();
+        for (soldier, coats) in soldiers.into_iter().zip(coats) {
             let skin = game.skins.get(soldier.skin).or(game.skins.first());
             let person = Person {
                 skin: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
@@ -552,6 +555,25 @@ impl<'a> Session<'a> {
             // Somebody whom nobody can dress fights all the same.
             match content.bring(&person, bones) {
                 Ok(()) => {
+                    for (item, key) in coats.iter().enumerate() {
+                        let Some(key) = key.filter(|key| paintings.contains_key(key)) else {
+                            continue;
+                        };
+                        let drawer = &mut self.drawer;
+                        let material = match painted.entry(key) {
+                            Entry::Occupied(known) => *known.get(),
+                            Entry::Vacant(new) => {
+                                *new.insert(match drawer.tableau(&paintings, key)? {
+                                    Some((size, pixels)) => {
+                                        let name = &paintings[&key].material;
+                                        Some(content.painted(name, size, pixels)?)
+                                    }
+                                    None => None,
+                                })
+                            }
+                        };
+                        material.into_iter().for_each(|material| content.wear(item, material));
+                    }
                     let places = soldier.items.iter().map(|(place, _)| *place).collect();
                     dressed.push((soldier.agent, places));
                 }

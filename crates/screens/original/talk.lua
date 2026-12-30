@@ -1,8 +1,12 @@
--- A talk. The engine gives `speaker`, `said` and the lines of `answers`, and an empty `hint` where there are some.
+-- A talk. The engine gives `speaker`, `said` and the lines of `answers`, an empty `hint` where there are some, and
+-- `face`: the number of the troop that speaks.
 return {
 	press = "go_on",
 
 	{ "picture", mesh = "conversation_window", scale = { 1, 750 / 700 } },
+	-- He stands at the origin and looks along +Y.
+	{ "view", name = "face", at = { 7.8, 290 }, size = { 290, 450 }, from = { 0.86, 1.55, 1.52 },
+		toward = { -0.48, -0.87, -0.05 }, fov = 29, action = "stand_man", without = "weapons" },
 	{ "text", name = "speaker", at = { 350, 695.8 }, size = { 600, 0 }, align = "top left", scale = 1.3,
 		colour = 0x0A1A47 },
 	{ "text", name = "said", at = { 647.4, 640.1 }, size = { 605, 0 }, align = "top center", scale = 1.2,

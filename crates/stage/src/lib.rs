@@ -14,6 +14,7 @@ pub mod shelf;
 mod sky;
 pub mod solid;
 pub mod stage;
+pub mod tableau;
 pub mod techniques;
 pub mod things;
 pub mod visuals;

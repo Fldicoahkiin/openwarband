@@ -1,10 +1,12 @@
--- A game menu. The engine gives `background`, `said`, `colour` and the lines of `choices`.
+-- A game menu. The engine gives `background`, `said`, `colour`, the lines of `choices`, and `tableau` with `value`,
+-- `x`, `y` and `size` where a script has put one there.
 return {
 	dark = true,
 
 	-- The module's picture is multiplied onto the parchment.
 	{ "picture", mesh = "load_window" },
 	{ "picture", name = "background", mesh = "{background}" },
+	{ "view", name = "drawing", tableau = "{tableau}", value = "{value}", at = { "{x}", "{y}" }, scale = "{size}" },
 	{ "text", name = "said", at = { 334.4, 688.6 }, size = { 650, 0 }, align = "top center", scale = 1.2,
 		colour = "{colour}" },
 

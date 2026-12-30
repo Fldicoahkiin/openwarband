@@ -63,6 +63,7 @@ mod slots;
 mod state;
 mod steps;
 mod strings;
+mod tableaus;
 mod talks;
 mod teams;
 mod text;
@@ -108,7 +109,7 @@ pub use travel::{Aim, Battle, Rest, Seen};
 pub use triggers::{Happened, Place};
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 32] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 33] = [
     agents::FACTORS.as_flattened(),
     agents::OPERATIONS,
     clock::OPERATIONS,
@@ -135,6 +136,7 @@ const OPERATIONS: [&[(&str, machine::Does)]; 32] = [
     sight::OPERATIONS,
     slots::OPERATIONS,
     strings::OPERATIONS,
+    tableaus::OPERATIONS,
     talks::OPERATIONS,
     teams::OPERATIONS,
     triggers::OPERATIONS,

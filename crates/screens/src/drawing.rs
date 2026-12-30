@@ -52,6 +52,8 @@ pub trait Shelf: std::fmt::Debug {
     fn mesh(&self, number: i64) -> Rc<[Shape]>;
     /// The same by the name that it has in the files.
     fn named(&self, name: &str) -> Rc<[Shape]>;
+    /// How a material goes over what is behind it, and its order.
+    fn material(&self, name: &str) -> (Blending, i8);
 }
 
 /// Four corners, one after the other around the piece. Two of them fall together in a triangle.
@@ -71,6 +73,8 @@ pub enum Paint {
     RimmedLetters,
     /// The picture of a shape.
     Picture(u32, Blending),
+    /// A tableau with its value.
+    Tableau((i64, i64), Blending),
     /// Nothing but the colour.
     Plain,
 }
@@ -252,6 +256,7 @@ impl Drawing<'_> {
         [at, scale]: [Place; 2],
         turn: Option<[[f32; 3]; 3]>,
         edges: Edges,
+        paint: Paint,
     ) {
         let color = part.hover.filter(|_| self.over).or(part.color);
         let ([r, g, b, _], alpha) = (color.unwrap_or([1.0; 4]), part.alpha);
@@ -274,7 +279,7 @@ impl Drawing<'_> {
             });
             self.quad([a, b_, c, c], edges);
         }
-        self.piece(i32::from(shape.order), Paint::Picture(shape.picture, shape.blending), first);
+        self.piece(i32::from(shape.order), paint, first);
     }
 
     /// Draws a mesh, and gives the room that it takes.
@@ -297,7 +302,39 @@ impl Drawing<'_> {
         };
         let first = self.quads.len();
         for shape in shapes.iter() {
-            self.shape(shape, part, place, turn, edges);
+            let paint = Paint::Picture(shape.picture, shape.blending);
+            self.shape(shape, part, place, turn, edges, paint);
+        }
+        self.covered(first)
+    }
+
+    /// Draws a tableau on a mesh, or on the one that belongs to it if there is none.
+    fn tableau(
+        &mut self,
+        screens: &Screens,
+        (mesh, key): (i64, (i64, i64)),
+        part: &Part,
+        at: Place,
+        edges: Edges,
+    ) -> Edges {
+        let Some(painting) = screens.paintings.get(&key) else { return [0.0; 4] };
+        let (blending, order) = self.shelf.material(&painting.material);
+        let first = self.quads.len();
+        let mut shapes = self.shelf.mesh(mesh);
+        if mesh < 0 {
+            let [low, high] = painting.corners.map(|corner| corner.map(|n| n / 1000.0));
+            let corner =
+                |x: f32, y: f32, uv| ShapeCorner { place: [x, y, 0.0], uv, color: [255; 4] };
+            let a = corner(low[0], low[1], [0.0, 1.0]);
+            let b = corner(high[0], low[1], [1.0, 1.0]);
+            let c = corner(high[0], high[1], [1.0, 0.0]);
+            let d = corner(low[0], high[1], [0.0, 0.0]);
+            shapes =
+                [Shape { corners: vec![a, b, c, a, c, d], picture: 0, blending, order }].into();
+        }
+        for shape in shapes.iter() {
+            let paint = Paint::Tableau(key, blending);
+            self.shape(shape, part, [at, part.scale], part.turn, edges, paint);
         }
         self.covered(first)
     }
@@ -380,6 +417,19 @@ impl Drawing<'_> {
                     };
                     let first = self.pieces.len();
                     let area = self.mesh(mesh, part, [at, part.scale], edges);
+                    let order = self.pieces.get(first).map_or(0, |piece| piece.order);
+                    self.spot(order, spot(Zone::Whole, area), edges);
+                }
+                Kind::View => {
+                    let Some(view) = &part.view else { continue };
+                    let key = Screens::key(view);
+                    let area = self.tableau(screens, (-1, key), part, at, edges);
+                    self.spot(0, spot(Zone::Whole, area), edges);
+                }
+                Kind::Tableau { mesh, tableau, value }
+                | Kind::TableauButton { mesh, tableau, value } => {
+                    let first = self.pieces.len();
+                    let area = self.tableau(screens, (mesh, (tableau, value)), part, at, edges);
                     let order = self.pieces.get(first).map_or(0, |piece| piece.order);
                     self.spot(order, spot(Zone::Whole, area), edges);
                 }
@@ -579,6 +629,10 @@ mod tests {
 
         fn named(&self, _: &str) -> Rc<[Shape]> {
             [].into()
+        }
+
+        fn material(&self, _: &str) -> (Blending, i8) {
+            (Blending::Over, 0)
         }
     }
 

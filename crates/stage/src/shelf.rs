@@ -1,10 +1,11 @@
 //! Meshes, pictures and the font of a module, for screens.
 
+use crate::tableau::Studio;
 use anyhow::{Context, Result, ensure};
 use glam::{EulerRot, Mat3, Vec3};
 use openwarband_assets::Library;
 use openwarband_render::{Piece, Renderer, Run, SheetKind, TextureId, TextureSource, TextureUse};
-use openwarband_screens::{Blending, Drawn, Font, Paint, Shape, ShapeCorner, Shelf};
+use openwarband_screens::{Blending, Drawn, Font, Paint, Paintings, Shape, ShapeCorner, Shelf};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -31,14 +32,31 @@ pub struct GameShelf {
     /// By the numbers of `meshes.txt`.
     meshes: Vec<Rc<[Shape]>>,
     named: RefCell<HashMap<String, Rc<[Shape]>>>,
-    /// Names that somebody has asked for, and that nobody has looked up yet.
+    materials: RefCell<HashMap<String, (Blending, i8)>>,
+    /// Names of meshes that somebody has asked for, and that nobody has looked up yet. Those of materials.
     wanted: RefCell<Vec<String>>,
+    wanted_materials: RefCell<Vec<String>>,
     files: RefCell<Files>,
 }
 
 /// Its pictures on the graphics card. They are brought there the first time that they are seen.
 #[derive(Default)]
-pub struct Pictures(Vec<Option<Option<TextureId>>>);
+pub struct Pictures {
+    ready: Vec<Option<Option<TextureId>>>,
+    tableaus: HashMap<(i64, i64), Hung>,
+}
+
+/// A tableau as it was drawn, from all that was on it then.
+struct Hung {
+    from: Paintings,
+    /// None if it could not be drawn.
+    texture: Option<TextureId>,
+    /// It was on the last sheet.
+    used: bool,
+}
+
+/// Tableaus that stay on the graphics card although nobody sees them.
+const MOST_UNUSED: usize = 32;
 
 /// How a mesh of the table lies: metres, degrees around X, Y and Z, and times its size.
 struct Lies {
@@ -57,6 +75,14 @@ impl Shelf for GameShelf {
         shapes.cloned().unwrap_or_else(|| [].into())
     }
 
+    fn material(&self, name: &str) -> (Blending, i8) {
+        let known = self.materials.borrow().get(name).copied();
+        known.unwrap_or_else(|| {
+            self.wanted_materials.borrow_mut().push(name.to_owned());
+            (Blending::Over, 0)
+        })
+    }
+
     fn named(&self, name: &str) -> Rc<[Shape]> {
         let key = name.to_ascii_lowercase();
         let shapes = self.named.borrow().get(&key).cloned();
@@ -65,6 +91,19 @@ impl Shelf for GameShelf {
             [].into()
         })
     }
+}
+
+/// How a material goes over what is behind it by its flags, and its order.
+fn mixed(flags: u32) -> (Blending, i8) {
+    let blending = match flags >> 8 & 7 {
+        // With an alpha that is tested, it still tells what is there.
+        0 if flags & 0x3000 == 0 => Blending::Solid,
+        2 | 4 => Blending::Light,
+        3 => Blending::Shade,
+        _ => Blending::Over,
+    };
+    // Four bits, of which the first is the sign.
+    (blending, ((flags >> 24 & 0xf) as i8) << 4 >> 4)
 }
 
 /// A line of `meshes.txt`: a name, flags, the mesh in the files, and nine numbers.
@@ -114,7 +153,9 @@ impl GameShelf {
             font,
             meshes: vec![],
             named: RefCell::default(),
+            materials: RefCell::default(),
             wanted: RefCell::default(),
+            wanted_materials: RefCell::default(),
             files: RefCell::new(files),
         };
         let path = root.join("meshes.txt");
@@ -129,8 +170,12 @@ impl GameShelf {
     /// Looks up the meshes that somebody has asked for by names that were not known. They are there from then
     /// on. Says whether there were any.
     pub fn supply(&self, library: &Library) -> bool {
-        let wanted = self.wanted.take();
-        let any = !wanted.is_empty();
+        let (wanted, materials) = (self.wanted.take(), self.wanted_materials.take());
+        let any = !wanted.is_empty() || !materials.is_empty();
+        for name in materials {
+            let flags = library.any_material(&name).map_or(0x100, |material| material.flags);
+            self.materials.borrow_mut().insert(name, mixed(flags));
+        }
         for name in wanted {
             let lies = Lies { offset: Vec3::ZERO, turn: Mat3::IDENTITY, scale: Vec3::ONE };
             let shapes = self.shapes(library, &name, &lies).into();
@@ -146,13 +191,7 @@ impl GameShelf {
             let Ok(geometry) = part.archive.geometry(part.mesh, None) else { continue };
             let material = library.material(part, &part.mesh.material).ok();
             let flags = material.map_or(0, |material| material.flags);
-            let blending = match flags >> 8 & 7 {
-                // With an alpha that is tested, it still tells what is there.
-                0 if flags & 0x3000 == 0 => Blending::Solid,
-                2 | 4 => Blending::Light,
-                3 => Blending::Shade,
-                _ => Blending::Over,
-            };
+            let (blending, order) = mixed(flags);
             let corner = |&n: &u32| {
                 let vertex = &geometry.vertices[n as usize];
                 let place = lies.turn * (Vec3::from(vertex.position) * lies.scale) + lies.offset;
@@ -162,8 +201,7 @@ impl GameShelf {
                 corners: geometry.indices.iter().map(corner).collect(),
                 picture: self.picture(library, material.and_then(|m| m.diffuse.as_deref())),
                 blending,
-                // Four bits, of which the first is the sign.
-                order: ((flags >> 24 & 0xf) as i8) << 4 >> 4,
+                order,
             });
         }
         shapes
@@ -185,17 +223,17 @@ impl GameShelf {
 
 impl Pictures {
     /// None for one that is not there or cannot be read, which is white then.
-    fn ready(
+    pub(crate) fn ready(
         &mut self,
         renderer: &mut Renderer,
         shelf: &GameShelf,
         picture: u32,
     ) -> Option<TextureId> {
         let place = picture as usize;
-        if self.0.len() <= place {
-            self.0.resize(place + 1, None);
+        if self.ready.len() <= place {
+            self.ready.resize(place + 1, None);
         }
-        *self.0[place].get_or_insert_with(|| {
+        *self.ready[place].get_or_insert_with(|| {
             let file = shelf.file(picture)?;
             let bytes = std::fs::read(&file).map_err(anyhow::Error::from);
             let made = bytes.and_then(|bytes| {
@@ -205,32 +243,77 @@ impl Pictures {
         })
     }
 
+    /// A tableau, drawn anew if something on it is not as it was.
+    fn tableau(
+        &mut self,
+        renderer: &mut Renderer,
+        studio: &Studio,
+        key: (i64, i64),
+    ) -> Option<TextureId> {
+        let mut from = Paintings::new();
+        let mut wanted = vec![key];
+        while let Some(key) = wanted.pop() {
+            if let Some(painting) = studio.paintings.get(&key).filter(|_| !from.contains_key(&key))
+            {
+                wanted.extend(painting.others());
+                from.insert(key, painting.clone());
+            }
+        }
+        if let Some(hung) = self.tableaus.get_mut(&key).filter(|hung| hung.from == from) {
+            hung.used = true;
+            return hung.texture;
+        }
+        let drawn = studio.texture(renderer, self, key);
+        let texture = drawn.unwrap_or_else(|error| {
+            eprintln!("tableau {} is left out: {error:#}", key.0);
+            None
+        });
+        let before = self.tableaus.insert(key, Hung { from, texture, used: true });
+        if let Some(old) = before.and_then(|hung| hung.texture) {
+            // It is there, so this cannot fail.
+            let _ = renderer.destroy_texture(old);
+        }
+        texture
+    }
+
+    /// Lets go of tableaus that nobody has seen for a while.
+    fn tidy(&mut self, renderer: &mut Renderer) {
+        if self.tableaus.values().filter(|hung| !hung.used).count() > MOST_UNUSED {
+            let gone = self.tableaus.extract_if(|_, hung| !hung.used);
+            for texture in gone.filter_map(|(_, hung)| hung.texture) {
+                let _ = renderer.destroy_texture(texture);
+            }
+        }
+        self.tableaus.values_mut().for_each(|hung| hung.used = false);
+    }
+
     /// What a sheet of the renderer needs to show screens.
     pub fn sheet(
         &mut self,
         renderer: &mut Renderer,
-        shelf: &GameShelf,
+        studio: &Studio,
         drawn: &Drawn,
     ) -> (Vec<Piece>, Vec<Run>) {
+        let kind = |blending| match blending {
+            Blending::Over => SheetKind::Picture,
+            Blending::Solid => SheetKind::Solid,
+            Blending::Light => SheetKind::Light,
+            Blending::Shade => SheetKind::Shade,
+        };
         let mut pieces = Vec::with_capacity(drawn.quads.len());
         let mut runs = Vec::with_capacity(drawn.runs.len());
         let mut quads = drawn.quads.iter();
         for &(paint, count) in &drawn.runs {
+            let mut own = |picture| self.ready(renderer, studio.shelf, picture);
             let (kind, picture, rim) = match paint {
-                Paint::Letters => (SheetKind::Letters, Some(0), [0; 4]),
-                Paint::RimmedLetters => (SheetKind::Letters, Some(0), RIM),
                 Paint::Plain => (SheetKind::Picture, None, [0; 4]),
-                Paint::Picture(picture, blending) => {
-                    let kind = match blending {
-                        Blending::Over => SheetKind::Picture,
-                        Blending::Solid => SheetKind::Solid,
-                        Blending::Light => SheetKind::Light,
-                        Blending::Shade => SheetKind::Shade,
-                    };
-                    (kind, Some(picture), [0; 4])
+                Paint::Letters => (SheetKind::Letters, own(0), [0; 4]),
+                Paint::RimmedLetters => (SheetKind::Letters, own(0), RIM),
+                Paint::Picture(picture, blending) => (kind(blending), own(picture), [0; 4]),
+                Paint::Tableau(key, blending) => {
+                    (kind(blending), self.tableau(renderer, studio, key), [0; 4])
                 }
             };
-            let picture = picture.and_then(|picture| self.ready(renderer, shelf, picture));
             runs.push(Run { kind, picture, count });
             pieces.extend(quads.by_ref().take(count as usize).map(|quad| Piece {
                 places: quad.places,
@@ -239,12 +322,14 @@ impl Pictures {
                 rim,
             }));
         }
+        self.tidy(renderer);
         (pieces, runs)
     }
 
     /// Frees all of them.
     pub fn destroy(self, renderer: &mut Renderer) -> Result<()> {
-        let ready = self.0.into_iter().flatten().flatten();
+        let hung = self.tableaus.into_values().filter_map(|hung| hung.texture);
+        let ready = self.ready.into_iter().flatten().flatten().chain(hung);
         ready.into_iter().try_for_each(|id| Ok(renderer.destroy_texture(id)?))
     }
 }

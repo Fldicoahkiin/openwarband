@@ -7,7 +7,7 @@ mod small;
 mod support;
 
 use openwarband_play::{Host, Module, Play, Recording, World};
-use openwarband_screens::{Font, Shape, ShapeCorner, Shelf};
+use openwarband_screens::{Blending, Font, Shape, ShapeCorner, Shelf};
 use small::Module as Small;
 use std::rc::Rc;
 use support::{Folder, key, steps};
@@ -29,6 +29,10 @@ impl Shelf for Squares {
 
     fn named(&self, _: &str) -> Rc<[Shape]> {
         self.mesh(0)
+    }
+
+    fn material(&self, _: &str) -> (Blending, i8) {
+        (Blending::Over, 0)
     }
 }
 

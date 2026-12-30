@@ -100,7 +100,12 @@ impl Kind {
     pub fn is_control(self) -> bool {
         !matches!(
             self,
-            Self::Text(_) | Self::Mesh(_) | Self::Named | Self::Tableau { .. } | Self::Item(_)
+            Self::Text(_)
+                | Self::Mesh(_)
+                | Self::Named
+                | Self::Tableau { .. }
+                | Self::Item(_)
+                | Self::View
         )
     }
 
@@ -327,6 +332,10 @@ mod tests {
 
         fn named(&self, _: &str) -> Rc<[Shape]> {
             self.1.clone()
+        }
+
+        fn material(&self, _: &str) -> (Blending, i8) {
+            (Blending::Over, 0)
         }
     }
 

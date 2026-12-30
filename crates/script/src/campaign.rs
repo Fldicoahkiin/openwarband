@@ -571,6 +571,8 @@ pub struct Data {
     /// Title and text of each quest, with places to fill in.
     pub quests: Vec<[String; 2]>,
     pub presentations: Vec<Opened>,
+    /// The mesh of each icon of the map.
+    pub icons: Vec<String>,
     pub missions: Vec<crate::battle::Template>,
     /// What `module.ini` says, by its names.
     pub settings: BTreeMap<String, String>,
@@ -843,6 +845,10 @@ impl Campaign {
                         background: whole(row, "mesh"),
                     })
                     .collect(),
+                false => vec![],
+            },
+            icons: match folder.join("map_icons.txt").is_file() {
+                true => names("map_icons.txt", "icons", "mesh")?,
                 false => vec![],
             },
             settings: settings("module.ini"),

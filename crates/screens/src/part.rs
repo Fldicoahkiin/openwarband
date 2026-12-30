@@ -1,5 +1,8 @@
 //! What a screen is made of.
 
+use crate::View;
+use std::sync::Arc;
+
 /// Places and lengths on a screen are thousandths of its width, from the lower left corner. It is 750 high,
 /// whatever shape the window has.
 pub type Place = [f32; 2];
@@ -54,6 +57,8 @@ pub enum Kind {
         value: i64,
     },
     Item(i64),
+    /// Somebody, see [`Part::view`].
+    View,
     /// A text that can be pressed.
     Button(Flags),
     /// What the player can say in a talk.
@@ -143,6 +148,8 @@ pub struct Part {
     /// It lies nearer than what was made after it by so much.
     pub lift: f32,
     pub changes: Vec<Change>,
+    /// Whom it shows, and how.
+    pub view: Option<Arc<View>>,
 }
 
 impl Part {
@@ -174,6 +181,7 @@ impl Part {
             scrolled: [0.0; 2],
             lift: 0.0,
             changes: vec![],
+            view: None,
         }
     }
 

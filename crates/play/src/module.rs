@@ -212,9 +212,7 @@ impl Module {
                 Some("custom_battle") => {
                     // What it does to the campaign does not last.
                     self.before.get_or_insert_with(|| Box::new(self.machine.state.clone()));
-                    if let Some(script) = self.machine.program().named("game_quick_start") {
-                        self.machine.run(script, &[]);
-                    }
+                    self.machine.quick_start();
                     self.open_presentation(CUSTOM_BATTLE);
                 }
                 Some("credits") => self.open_presentation(CREDITS),

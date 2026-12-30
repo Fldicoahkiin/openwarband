@@ -6,6 +6,7 @@
 use crate::{
     Position,
     machine::{Does, Given, Machine},
+    menus::Tableau,
     triggers::Place as Trigger,
 };
 use openwarband_screens::{
@@ -113,11 +114,21 @@ impl Machine {
     /// Shows the present menu and talk as screens under those of the module. A mission hides the menu.
     pub fn show(&mut self) {
         let shown = &self.state.campaign.shown;
-        let menu = shown.menu.as_ref().filter(|_| self.mission.is_none()).map(|menu| {
+        let alone = self.mission.is_none() && shown.talk.is_none();
+        let menu = shown.menu.as_ref().filter(|_| alone).map(|menu| {
             let background = menu.background.map(|mesh| Datum::Number(mesh as f64));
             let picture = menu.picture.clone().map(Datum::Text);
             let choices = menu.choices.iter().map(|choice| &choice.text);
+            let tableau = |number: fn(&Tableau) -> f64| {
+                menu.tableau.as_ref().map(|tableau| Datum::Number(number(tableau)))
+            };
             data([
+                ("tableau", tableau(|tableau| tableau.material as f64)),
+                ("value", tableau(|tableau| tableau.value as f64)),
+                // The width of the screen is 1 there.
+                ("x", tableau(|tableau| f64::from(tableau.place.place[0]) * 1000.0)),
+                ("y", tableau(|tableau| f64::from(tableau.place.place[1]) * 1000.0)),
+                ("size", tableau(|tableau| f64::from(tableau.place.place[2]))),
                 ("said", Some(Datum::Text(menu.text.clone()))),
                 ("colour", menu.color.map(|color| Datum::Number(color.into()))),
                 ("background", background.or(picture)),
@@ -128,6 +139,7 @@ impl Machine {
             let troop = usize::try_from(talk.speaker.troop).ok();
             let troop = troop.and_then(|troop| self.state.campaign.troops.get(troop));
             data([
+                ("face", troop.map(|_| Datum::Number(talk.speaker.troop as f64))),
                 ("speaker", troop.map(|troop| Datum::Text(format!("{}:", troop.name)))),
                 ("said", Some(Datum::Text(talk.text.clone()))),
                 ("answers", Some(lines(talk.answers.iter().map(|answer| &answer.text)))),
@@ -136,6 +148,7 @@ impl Machine {
         });
         self.show_screen("menu", menu.as_ref());
         self.show_screen("talk", talk.as_ref());
+        self.paint_screens();
     }
 
     /// Shows a screen of the engine with this in it, or takes it away.

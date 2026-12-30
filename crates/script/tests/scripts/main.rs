@@ -15,4 +15,5 @@ mod screens;
 mod shown;
 mod sight;
 mod support;
+mod tableaus;
 mod travel;

@@ -4,7 +4,7 @@
 
 模组的 presentation、菜单和对话不用改就能用，样子和原版一样。背包、角色、战场血条这些原版写死的屏，也能改一处或者整屏换掉。
 
-- [ ] 屏上的头像、人像、旗帜和物品还没有画，见[最后的表](#operations)。
+- [ ] 屏上的物品，以及小场景里的人挂在腰上和背上的武器，还没有画。
 - [ ] 插件自己打开的屏和边玩边改还没有做，这里写的是做好以后的样子。
 
 目录：
@@ -64,8 +64,8 @@ return {
 | 屏 | 给它什么 | 按下的名称 |
 |---|---|---|
 | `main_menu` | 没有 | `new_game`、`custom_battle`、`credits`、`quit` |
-| `menu` | `said`、每行有 `text` 的 `choices`；模组设过的话，还有 `colour` 和 `background` | `choose` |
-| `talk` | `speaker`、`said`、每行有 `text` 的 `answers`；有回答时给一个空的 `hint` | `answer`、`go_on` |
+| `menu` | `said`、每行有 `text` 的 `choices`；模组设过的话，还有 `colour` 和 `background`；脚本放了 tableau 的话，还有 `tableau`、`value`、`x`、`y`、`size` | `choose` |
+| `talk` | `speaker`、说话的兵种编号 `face`、`said`、每行有 `text` 的 `answers`；有回答时给一个空的 `hint` | `answer`、`go_on` |
 
 按下的名称在每一屏都管用，所以菜单里也能放一个 `quit` 按钮。没有人接的名称，按钮是关着的。
 
@@ -92,6 +92,11 @@ return {
 | `button` | `press` | 按下时的名称 |
 | | `style` | 带边框的样式：`game`、`in_game`、`answer` |
 | | `over`、`off` | 被指着时和关着时的颜色 |
+| `view` | `size`、`person` | 多大，兵种编号。没有人就不出现 |
+| | `from`、`toward`、`fov` | 镜头在哪里，朝哪边看，上下能看到多少度。人站在 `{ 0, 0, 0 }`，面朝 +Y，Z 向上，单位是米 |
+| | `ambient`、`sun`、`shines` | 环境光和太阳的颜色，太阳往哪边照 |
+| | `action`、`without` | 做什么动作（`actions.txt` 里的名称），不穿戴什么：`weapons`、`head`、`body`、`feet`、`hands`、`full_helmet` |
+| | `tableau`、`value` | 不放人，改放一个 tableau：`tableau_materials.txt` 里的编号，和告诉它脚本的数 |
 | `box` | `each`、`lines`、`step` | 一行的样子，没有人给时用的行，隔多远一行。从上边往下排，放不下就从更高处开始，最后一行不出框 |
 | | `size`、`scroll` | 多大。写了 `scroll` 就裁掉超出的部分，可以滚动 |
 
@@ -272,7 +277,7 @@ AI 用同样的命令，还能读到屏上每个部件的名称、文字、位�
 |---|---|
 | `create_text_overlay` | `text` |
 | `create_mesh_overlay` | `picture` |
-| `create_mesh_overlay_with_item_id` | `view`，放一件物品 |
+| [ ] `create_mesh_overlay_with_item_id` | `view`，放一件物品 |
 | `create_mesh_overlay_with_tableau_material` | `view` |
 | `create_button_overlay` | `text`，能按 |
 | `create_game_button_overlay` | 按钮，用游戏菜单的样式 |
@@ -328,10 +333,12 @@ AI 用同样的命令，还能读到屏上每个部件的名称、文字、位�
 
 | 操作 | 落成什么 |
 |---|---|
-| [ ] `jump_to_menu` | 换一个菜单 |
-| [ ] `set_background_mesh` | 菜单的背景 |
-| [ ] `set_game_menu_tableau_mesh` | 菜单里的 `view` |
-| [ ] `cur_tableau_…`，17 种 | 把镜头、灯、网格和人放进 `view` |
+| `jump_to_menu` | 换一个菜单 |
+| `set_background_mesh` | 菜单的背景 |
+| `set_game_menu_tableau_mesh` | 菜单里的 `view` |
+| `cur_tableau_…`，17 种 | 把镜头、灯、网格和人放进 `view` |
+| `cur_item_set_tableau_material` | 盾和盔甲上的纹章是什么样 |
+| [ ] `cur_scene_prop_set_tableau_material`、`cur_map_icon_set_tableau_material`、`cur_agent_set_banner_tableau_material` | 场景里的东西、大地图上的图标和人头顶上的旗，同样处理 |
 
 <a id="operations-wse2"></a>
 ### WSE2 加的

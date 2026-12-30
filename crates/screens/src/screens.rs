@@ -1,8 +1,12 @@
 //! The screens that are open, one over the other.
 
-use crate::{Aim, Controls, Kind, Part, Place, page::Press, spots::Touched};
+use crate::{Aim, Controls, Kind, Paintings, Part, Place, View, page::Press, spots::Touched};
 use openwarband_table::{Words, say};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::Arc,
+};
 
 /// Parts of a screen, things to choose from in a part, and bytes of a text.
 pub const MOST_PARTS: usize = 20_000;
@@ -244,6 +248,8 @@ pub struct Screens {
     pub(crate) touched: Touched,
     /// What controls look like.
     pub controls: Look,
+    /// What the tableaus show that are on open screens. Whoever runs scripts puts them here.
+    pub paintings: Paintings,
 }
 
 impl Screens {
@@ -296,6 +302,32 @@ impl Screens {
     pub fn activate(&mut self, presentation: i64) -> bool {
         self.active = self.open.iter().position(|screen| screen.presentation == presentation);
         self.active.is_some()
+    }
+
+    /// What a view is called among tableaus: a number below zero for the person, and one that depends on how he is
+    /// seen.
+    pub(crate) fn key(view: &View) -> (i64, i64) {
+        let mut hasher = DefaultHasher::new();
+        format!("{view:?}").hash(&mut hasher);
+        (-1 - view.person.max(0), hasher.finish() as i64)
+    }
+
+    /// The views on open screens, by the same names.
+    pub fn views(&self) -> impl Iterator<Item = ((i64, i64), Arc<View>)> {
+        let parts = self.open.iter().flat_map(Screen::parts);
+        parts.filter_map(|part| part.view.clone()).map(|view| (Self::key(&view), view))
+    }
+
+    /// The tableaus that are on open screens, with their values.
+    pub fn tableaus(&self) -> impl Iterator<Item = (i64, i64)> {
+        let parts = self.open.iter().flat_map(Screen::parts);
+        parts.filter_map(|part| match part.kind {
+            Kind::View => part.view.as_deref().map(Self::key),
+            Kind::Tableau { tableau, value, .. } | Kind::TableauButton { tableau, value, .. } => {
+                Some((tableau, value))
+            }
+            _ => None,
+        })
     }
 
     /// Whether a presentation of the module is open, or a script wants one.

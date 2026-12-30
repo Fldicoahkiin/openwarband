@@ -4,6 +4,7 @@
 use crate::{
     machine::{Does, Event, Given, Handed, Machine},
     menus::{MadeMenu, Menu, MenuKind},
+    tableaus::TableauKind,
     talks::{Asked, LineKind, Talk},
 };
 use openwarband_words::{Words, say};
@@ -97,6 +98,7 @@ pub struct Shown {
 pub(crate) struct Tables {
     pub menus: Vec<MenuKind>,
     pub lines: Vec<LineKind>,
+    pub tableaus: Vec<TableauKind>,
 }
 
 impl Machine {
@@ -114,6 +116,17 @@ impl Machine {
             self.jump(Some(FIRST_MENU));
         }
         self.settle();
+    }
+
+    /// Makes ready for a battle that the player puts together: everybody puts on what he has, and the script
+    /// `game_quick_start` runs if the module has it.
+    pub fn quick_start(&mut self) {
+        if self.answers.is_none() {
+            self.prepare_troops();
+        }
+        if let Some(script) = self.program().named("game_quick_start") {
+            self.run(script, &[]);
+        }
     }
 
     /// The player has made a character, so the campaign begins.

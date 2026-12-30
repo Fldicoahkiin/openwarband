@@ -233,6 +233,27 @@ impl<'a> Catalog<'a> {
         if let Some(&id) = self.material_ids.get(&key) {
             return Ok(id);
         }
+        let material = self.made_of(source, worn)?;
+        let id = self.add_material(name, material);
+        self.material_ids.insert(key, id);
+        if self.library.technique(&source.shader).unwrap_or_default() == ONE_LAMP {
+            self.one_lamp.insert(id);
+        }
+        Ok(id)
+    }
+
+    /// A material like that of this name, with another picture on it.
+    pub fn painted(&mut self, name: &str, size: [u32; 2], pixels: Vec<u8>) -> Result<MaterialId> {
+        let material = match self.library.any_material(name) {
+            Some(source) => self.made_of(source, true)?,
+            None => Material::default(),
+        };
+        self.textures.push((TextureEntry::Pixels { size, pixels }, TextureUse::Data));
+        let base_color = Some(TextureId(self.textures.len() as u32 - 1));
+        Ok(self.add_material(name, Material { base_color, ..material }))
+    }
+
+    fn made_of(&mut self, source: &openwarband_assets::Material, worn: bool) -> Result<Material> {
         // Alpha test references of the three margins that a material can ask for.
         let cutoff = [None, Some(8.0), Some(136.0), Some(251.0)][(source.flags >> 12 & 3) as usize];
         let technique = self.library.technique(&source.shader).unwrap_or_default();
@@ -240,7 +261,7 @@ impl<'a> Catalog<'a> {
             *self.missing.entry(format!("technique {technique}")).or_default() += 1;
             techniques::usual()
         });
-        let material = Material {
+        Ok(Material {
             // The rules work with the numbers of textures.
             base_color: self.named(source.diffuse.as_ref(), TextureUse::Data)?,
             normal: self.named(source.normal.as_ref(), TextureUse::Data)?,
@@ -268,13 +289,7 @@ impl<'a> Catalog<'a> {
                 after: techniques::after(rule),
             }),
             ..Material::default()
-        };
-        let id = self.add_material(name, material);
-        self.material_ids.insert(key, id);
-        if technique == ONE_LAMP {
-            self.one_lamp.insert(id);
-        }
-        Ok(id)
+        })
     }
 
     /// The material of a mesh once for each picture of its normal map, if that moves. The first is `material`.
