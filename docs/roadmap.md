@@ -13,14 +13,15 @@ Each part first has to behave like the original. After that, authors can replace
 |---|---|---|
 | [ ] 1 | [Operations of module scripts](#operations) | All 1,054 operations of the original and the 448 that WSE2 adds run, and the [compatibility table](compatibility.md) shows none missing for Native, Prophesy of Pendor and Viking Conquest |
 | [ ] 2 | [A picture that matches the original](rendering.md#original) | Every scene of the original has been compared with the original's picture from the same spot at the same hour, and terrain, materials, fog, water, grass and trees match |
-| [ ] 3 | [Screens](screens.md) | Native's menus, dialogs and presentations, and the screens that are hard-coded in the original, such as inventory and character, can be seen and used and have been compared with the original. A plugin can replace any of them |
-| [ ] 4 | Battle | A custom battle in Native plays from start to finish, with the damage, speeds and reach [measured](measurements.md) in the original |
-| [ ] 5 | Campaign | An AI plays through a game of Native by itself: new character, quests, trade, recruiting, sieges, becoming a lord, with a save and a load along the way |
-| [ ] 6 | Other modules | The folder of Prophesy of Pendor is put in place, no file is changed, and the same kind of game plays through. Then Viking Conquest |
-| [ ] 7 | [Compiler and other languages](#languages) | Compiling Native's source gives the same files as the official compiler, byte for byte. One operation each is added in C++, Rust and Lua, and a single module uses all three |
-| [ ] 8 | [Multiplayer](#multiplayer) | A multiplayer module runs on its own server, and people on two computers play it to the end |
-| [ ] 9 | [Enhanced picture](rendering.md#enhanced) and battles of ten thousand | Each enhancement can be switched on by itself, and with all of them off the picture is that of step 2. Ten thousand people fight at 100 frames a second, with the processor, graphics card and resolution stated |
-| [ ] 10 | [Editor](#editor) and [plugin index](#index) | Someone changes the data, a scene and a screen of a module in the running game, saves, and plays it. Installing a plugin from the index also installs the plugins it needs |
+| [ ] 3 | [Enhanced picture](rendering.md#enhanced) | Each effect can be switched on by itself, and with all of them off the picture is that of step 2. Players tune it in the game and save presets, and authors can replace any step of the picture or add their own |
+| [ ] 4 | [Screens](screens.md) | Native's menus, dialogs and presentations, and the screens that are hard-coded in the original, such as inventory and character, can be seen and used and have been compared with the original. A plugin can replace any of them |
+| [ ] 5 | Battle | A custom battle in Native plays from start to finish, with the damage, speeds and reach [measured](measurements.md) in the original |
+| [ ] 6 | Campaign | An AI plays through a game of Native by itself: new character, quests, trade, recruiting, sieges, becoming a lord, with a save and a load along the way |
+| [ ] 7 | Other modules | The folder of Prophesy of Pendor is put in place, no file is changed, and the same kind of game plays through. Then Viking Conquest |
+| [ ] 8 | [Compiler and other languages](#languages) | Compiling Native's source gives the same files as the official compiler, byte for byte. One operation each is added in C++, Rust and Lua, and a single module uses all three |
+| [ ] 9 | [Multiplayer](#multiplayer) | A multiplayer module runs on its own server, and people on two computers play it to the end |
+| [ ] 10 | Battles of ten thousand | Ten thousand people fight at 100 frames a second, with the processor, graphics card and resolution stated |
+| [ ] 11 | [Editor](#editor) and [plugin index](#index) | Someone changes the data, a scene and a screen of a module in the running game, saves, and plays it. Installing a plugin from the index also installs the plugins it needs |
 
 <a id="operations"></a>
 ## Operations of module scripts
