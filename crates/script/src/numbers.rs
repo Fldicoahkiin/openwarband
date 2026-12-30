@@ -1,9 +1,13 @@
 //! Operations with numbers.
 
 use crate::machine::{Does, Given, Machine};
+use openwarband_words::say;
 
 /// What the original gives for a division by 0, whatever is divided.
 const DIVIDED_BY_NOTHING: i64 = 40_000_000;
+
+/// The version of WSE2 whose operations there are: `store_wse_version` asks for its parts.
+const WSE: [i64; 3] = [1, 1, 5];
 
 fn divided(a: i64, b: i64) -> i64 {
     if b == 0 { DIVIDED_BY_NOTHING } else { a.wrapping_div(b) }
@@ -47,6 +51,32 @@ impl Machine {
     }
 }
 
+/// By how many bits a number is moved. Beyond all of them, nothing is left.
+fn moved(a: i64, by: i64, to: fn(i64, u32) -> Option<i64>, beyond: i64) -> i64 {
+    u32::try_from(by).ok().and_then(|by| to(a, by)).unwrap_or(beyond)
+}
+
+fn shr(a: i64, by: i64) -> i64 {
+    moved(a, by, i64::checked_shr, if a < 0 { -1 } else { 0 })
+}
+
+fn lshr(a: i64, by: i64) -> i64 {
+    moved(a, by, |a, by| (a as u64).checked_shr(by).map(|a| a as i64), 0)
+}
+
+fn shl(a: i64, by: i64) -> i64 {
+    moved(a, by, i64::checked_shl, 0)
+}
+
+/// A register for whole numbers by its own number.
+fn register(m: &mut Machine, number: i64) -> Option<&mut i64> {
+    let at = usize::try_from(number).ok().filter(|at| *at < m.state.registers.len());
+    if at.is_none() {
+        m.wrong(say!("there is no register reg{number}", "没有 reg{number} 这个寄存器"));
+    }
+    m.state.registers.get_mut(at?)
+}
+
 fn of_real(machine: &mut Machine, given: Given, function: fn(f64) -> f64) -> bool {
     let value = function(machine.real(given, 1));
     machine.put_real(given, 0, value)
@@ -77,6 +107,72 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("val_abs", |m, v| change(m, v, |a, _| a.wrapping_abs())),
     ("val_or", |m, v| change(m, v, |a, b| a | b)),
     ("val_and", |m, v| change(m, v, |a, b| a & b)),
+    ("val_shr", |m, v| change(m, v, shr)),
+    ("store_shr", |m, v| store(m, v, shr)),
+    ("val_lshr", |m, v| change(m, v, lshr)),
+    ("store_lshr", |m, v| store(m, v, lshr)),
+    ("val_shl", |m, v| change(m, v, shl)),
+    ("store_shl", |m, v| store(m, v, shl)),
+    ("val_xor", |m, v| change(m, v, |a, b| a ^ b)),
+    ("store_xor", |m, v| store(m, v, |a, b| a ^ b)),
+    ("val_not", |m, v| change(m, v, |a, _| !a)),
+    ("store_not", |m, v| {
+        m.put(v, 0, !m.get(v, 1));
+        true
+    }),
+    ("register_get", |m, v| {
+        if let Some(value) = register(m, m.get(v, 1)).copied() {
+            m.put(v, 0, value);
+        }
+        true
+    }),
+    ("register_set", |m, v| {
+        let value = m.get(v, 1);
+        if let Some(register) = register(m, m.get(v, 0)) {
+            *register = value;
+        }
+        true
+    }),
+    ("shuffle_range", |m, v| {
+        let (first, end) = (m.get(v, 0), m.get(v, 1));
+        // The last one is not among them.
+        for at in first..end.min(m.state.registers.len() as i64) {
+            let other = m.state.random_between(first, end);
+            let (Ok(at), Ok(other)) = (usize::try_from(at), usize::try_from(other)) else { break };
+            if other < m.state.registers.len() {
+                m.state.registers.swap(at, other);
+            }
+        }
+        true
+    }),
+    ("store_wse_version", |m, v| {
+        let part = usize::try_from(m.get(v, 1)).ok().and_then(|part| WSE.get(part));
+        m.put(v, 0, part.copied().unwrap_or(-1));
+        true
+    }),
+    ("return_values", |m, v| {
+        m.state.returned = (0..v.count).map(|at| m.get(v, at)).collect();
+        true
+    }),
+    ("store_num_return_values", |m, v| {
+        m.put(v, 0, m.state.returned.len() as i64);
+        true
+    }),
+    ("store_return_value", |m, v| {
+        let number = if v.count > 1 { m.get(v, 1) } else { 1 };
+        let at = usize::try_from(number).ok().and_then(|number| number.checked_sub(1));
+        match at.and_then(|at| m.state.returned.get(at).copied()) {
+            Some(value) => m.put(v, 0, value),
+            None => {
+                let count = m.state.returned.len();
+                m.wrong(say!(
+                    "the last script has returned {count} values, and no number {number}",
+                    "上一个脚本返回了 {count} 个值，没有第 {number} 个"
+                ));
+            }
+        }
+        true
+    }),
     ("store_or", |m, v| store(m, v, |a, b| a | b)),
     ("store_and", |m, v| store(m, v, |a, b| a & b)),
     ("store_mod", |m, v| {

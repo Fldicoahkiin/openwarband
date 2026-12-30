@@ -390,6 +390,8 @@ pub struct Campaign {
 pub struct Item {
     pub name: String,
     pub plural: String,
+    /// The first one of its shapes.
+    pub mesh: String,
     pub flags: i64,
     pub value: i64,
     pub abundance: i64,
@@ -406,6 +408,15 @@ impl Item {
     pub fn kind(&self) -> i64 {
         self.flags & 0xff
     }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Skill {
+    pub name: String,
+    pub text: String,
+    pub flags: i64,
+    /// The highest level.
+    pub most: i64,
 }
 
 /// Parties that can be made.
@@ -438,14 +449,15 @@ pub struct Data {
     pub names: Names,
     pub map: Map,
     pub items: Vec<Item>,
-    /// The highest level of each skill.
-    pub skills: Vec<i64>,
+    pub skills: Vec<Skill>,
     pub templates: Vec<Template>,
     /// Title and text of each quest, with places to fill in.
     pub quests: Vec<[String; 2]>,
     pub presentations: Vec<Opened>,
     /// What `module.ini` says, by its names.
     pub settings: BTreeMap<String, String>,
+    /// The same for `game_variables.txt`.
+    pub game_variables: BTreeMap<String, String>,
 }
 
 /// Texts are written without spaces.
@@ -560,6 +572,9 @@ impl Campaign {
         let item = |row: &Row| Item {
             name: words(row, "name"),
             plural: words(row, "plural"),
+            mesh: (row.rows("meshes").first())
+                .and_then(|mesh| Some(mesh.text("mesh")?.show().into_owned()))
+                .unwrap_or_default(),
             flags: whole(row, "flags"),
             value: whole(row, "value"),
             abundance: whole(row, "abundance"),
@@ -595,11 +610,23 @@ impl Campaign {
             spawn_size: [0, 100],
             ..Self::default()
         };
-        let settings = std::fs::read(folder.join("module.ini")).map(|bytes| Settings::read(&bytes));
-        let settings = settings.iter().flat_map(Settings::iter);
+        let settings = |file: &str| -> BTreeMap<String, String> {
+            let settings = std::fs::read(folder.join(file)).map(|bytes| Settings::read(&bytes));
+            let settings = settings.iter().flat_map(Settings::iter);
+            settings
+                .map(|(name, value)| (name.show().into_owned(), value.show().into_owned()))
+                .collect()
+        };
         let data = Data {
             map,
-            skills: rows("skills.txt", "skills")?.iter().map(|row| whole(row, "most")).collect(),
+            skills: (rows("skills.txt", "skills")?.iter())
+                .map(|row| Skill {
+                    name: words(row, "name"),
+                    text: words(row, "text"),
+                    flags: whole(row, "flags"),
+                    most: whole(row, "most"),
+                })
+                .collect(),
             items,
             templates: rows("party_templates.txt", "templates")?.iter().map(template).collect(),
             quests: (rows("quests.txt", "quests")?.iter())
@@ -615,9 +642,8 @@ impl Campaign {
                     .collect(),
                 false => vec![],
             },
-            settings: settings
-                .map(|(name, value)| (name.show().into_owned(), value.show().into_owned()))
-                .collect(),
+            settings: settings("module.ini"),
+            game_variables: settings("game_variables.txt"),
             names: Names {
                 troops: names("troops.txt", "troops", "id")?,
                 parties: names("parties.txt", "parties", "id")?,

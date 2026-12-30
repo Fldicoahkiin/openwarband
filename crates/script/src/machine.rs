@@ -33,7 +33,7 @@ use openwarband_words::{Words, say};
 use std::{
     collections::{BTreeMap, HashMap},
     fmt,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -204,6 +204,8 @@ pub struct Machine {
     pub answers: Option<Answers>,
     pub options: Options,
     pub rules: Rules,
+    /// Where scripts keep files, such as dictionaries. Without a folder they cannot.
+    pub storage: Option<PathBuf>,
     pub keys: Keys,
     /// What scripts show over the picture.
     pub screens: Screens,
@@ -233,7 +235,9 @@ pub struct Machine {
     frames: Vec<Frame>,
     locals: Vec<i64>,
     given: Vec<i64>,
-    loops: Vec<i64>,
+    pub(crate) loops: Vec<i64>,
+    /// The present keys of loops over dictionaries, and how many loops are around each.
+    pub(crate) keys_before: Vec<(usize, String)>,
     /// Where the local variables of the present script begin.
     base: usize,
     pass_over: bool,
@@ -286,6 +290,7 @@ impl Machine {
             answers: None,
             options: Options::default(),
             rules: Rules::default(),
+            storage: None,
             keys: Keys::default(),
             screens: Screens::default(),
             mission: None,
@@ -307,6 +312,7 @@ impl Machine {
             locals: vec![],
             given: vec![],
             loops: vec![],
+            keys_before: vec![],
             base: 0,
             pass_over: false,
             run: 0,
@@ -968,10 +974,13 @@ impl Machine {
                     }
                     let first = matches!(act, Act::Each(_));
                     let last = if first { None } else { self.loops.pop() };
-                    let next = crate::LOOPS[usize::from(which)].1(self, given, last);
+                    let (_, stores, next) = crate::LOOPS[usize::from(which)];
+                    let next = next(self, given, last);
                     at = match next {
                         Some(next) => {
-                            self.put(given, 0, next);
+                            if stores {
+                                self.put(given, 0, next);
+                            }
                             self.loops.push(next);
                             if first { at + 1 } else { to }
                         }

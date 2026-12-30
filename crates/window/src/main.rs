@@ -10,7 +10,7 @@ use openwarband_version::VERSION;
 use openwarband_window::{
     editing::Keep,
     place::Visit,
-    session::{Session, Setup},
+    session::{Campaign, Session, Setup},
     sound::Listening,
     window,
 };
@@ -290,14 +290,20 @@ fn main() -> Result<()> {
         }
         _ => None,
     };
+    let game = arguments.game.as_ref().filter(|_| arguments.campaign);
+    let campaign = game.map(|game| -> Result<Campaign> {
+        let files = openwarband_mcp::key::usual_place()?.with_file_name("files");
+        let module = game.join("Modules").join(&arguments.module);
+        Ok(Campaign { module, files: files.join(&arguments.module) })
+    });
+    let campaign = campaign.transpose()?;
     let by_hand = arguments.edit.is_some();
     let setup = Setup {
         plugins,
         only,
         language: arguments.language.map_or(language, Language::from),
         settings: arguments.settings,
-        campaign: (arguments.game.as_ref().filter(|_| arguments.campaign))
-            .map(|game| game.join("Modules").join(&arguments.module)),
+        campaign,
         visit: arguments.scene.zip(arguments.game).map(|(scene, game)| Visit {
             game,
             module: arguments.edit.flatten().unwrap_or(arguments.module),

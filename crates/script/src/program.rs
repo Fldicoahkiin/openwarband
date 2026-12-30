@@ -127,7 +127,7 @@ struct Open {
 /// Loops that the engine has, by the numbers of their operations.
 static LOOPS: LazyLock<HashMap<u32, u8>> = LazyLock::new(|| {
     let code = |name| operation::named(name).expect("every loop is in the list").code;
-    crate::LOOPS.iter().enumerate().map(|(at, (name, _))| (code(name), at as u8)).collect()
+    crate::LOOPS.iter().enumerate().map(|(at, (name, ..))| (code(name), at as u8)).collect()
 });
 
 impl Program {

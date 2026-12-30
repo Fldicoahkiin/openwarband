@@ -2,12 +2,15 @@
 
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
-pub static PARAMETERS: [Parameter; 8] = [
-    Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Unknown, || {
+pub static PARAMETERS: [Parameter; 9] = [
+    Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Measured, || {
         say!(
             "Health of somebody without any strength or skill. Each point of strength adds one.",
             "没有任何力量和技能时的生命值。每点力量加一。"
         )
+    }),
+    Parameter::whole("troop.health_strength", 50.0, [0.0, 10000.0], Origin::Measured, || {
+        say!("Strength beyond this adds no more health.", "力量超过这个数，生命值不再增加。")
     }),
     Parameter::whole(
         "troop.health_by_ironflesh",
@@ -70,6 +73,7 @@ pub static PARAMETERS: [Parameter; 8] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rules {
     pub health: i64,
+    pub health_strength: i64,
     pub health_by_ironflesh: i64,
     pub baggage: i64,
     pub baggage_by_skill: i64,
@@ -85,6 +89,7 @@ impl Rules {
         let whole = |name| parameters.value(name) as i64;
         Self {
             health: whole("troop.health"),
+            health_strength: whole("troop.health_strength"),
             health_by_ironflesh: whole("troop.health_by_ironflesh"),
             baggage: whole("troop.baggage"),
             baggage_by_skill: whole("troop.baggage_by_skill"),

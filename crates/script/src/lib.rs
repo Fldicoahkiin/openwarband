@@ -20,10 +20,16 @@
 mod agents;
 mod answers;
 mod campaign;
+mod containers;
+mod expression;
+mod files;
+mod floats;
 mod hooks;
 mod machine;
 mod map;
+mod md5;
 mod numbers;
+mod objects;
 mod operation;
 mod outside;
 mod parameters;
@@ -36,6 +42,7 @@ mod screens;
 mod slots;
 mod state;
 mod steps;
+mod strings;
 mod teams;
 mod text;
 mod triggers;
@@ -44,8 +51,8 @@ mod words;
 
 pub use answers::Answers;
 pub use campaign::{
-    AT_HAND, About, Campaign, Data, Faction, Item, Names, Party, Quest, Stack, Template, Thing,
-    Troop,
+    AT_HAND, About, Campaign, Data, Faction, Item, Names, Party, Quest, Skill, Stack, Template,
+    Thing, Troop,
 };
 pub use hooks::{Enter, HookId, Operate, OperationHook, ScriptHook, TriggerHook};
 pub use machine::{Called, Event, Handed, Machine, Missing, Mistake, Stopped, Texts};
@@ -58,9 +65,11 @@ pub use state::{Kind, Position, Slots, State};
 pub use triggers::{Happened, Place};
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 13] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 16] = [
     agents::OPERATIONS,
     agents::FACTORS.as_flattened(),
+    containers::OPERATIONS,
+    floats::OPERATIONS,
     numbers::OPERATIONS,
     outside::OPERATIONS,
     parties::OPERATIONS,
@@ -68,6 +77,7 @@ const OPERATIONS: [&[(&str, machine::Does)]; 13] = [
     realms::OPERATIONS,
     screens::OPERATIONS,
     slots::OPERATIONS,
+    strings::OPERATIONS,
     teams::OPERATIONS,
     triggers::OPERATIONS,
     troops::OPERATIONS,
@@ -81,8 +91,10 @@ pub fn is_of_missions(name: &str) -> bool {
 }
 
 /// Loops over things that the engine has. The functions give the thing behind the last one, or the first one.
-/// Whatever they pick from, such as people near a place, they read from the values of the loop.
-const LOOPS: &[(&str, machine::Next)] = &[
-    ("try_for_parties", |m, _, last| m.state.campaign.party_after(last)),
-    ("try_for_agents", teams::EACH_AGENT),
+/// Whatever they pick from, such as people near a place, they read from the values of the loop. The flag says
+/// whether the first of these values is the variable for the number of the thing.
+const LOOPS: &[(&str, bool, machine::Next)] = &[
+    ("try_for_parties", true, |m, _, last| m.state.campaign.party_after(last)),
+    ("try_for_agents", true, teams::EACH_AGENT),
+    ("try_for_dict_keys", false, containers::next_key),
 ];

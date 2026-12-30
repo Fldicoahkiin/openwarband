@@ -31,6 +31,7 @@ macro_rules! slots {
             (concat!($name, "_get_slot"), |m, v| get(m, v, Kind::$kind)),
             (concat!($name, "_slot_eq"), |m, v| compare(m, v, Kind::$kind).is_eq()),
             (concat!($name, "_slot_ge"), |m, v| compare(m, v, Kind::$kind).is_ge()),
+            (concat!($name, "_slot_gt"), |m, v| compare(m, v, Kind::$kind).is_gt()),
         )*]
     };
 }

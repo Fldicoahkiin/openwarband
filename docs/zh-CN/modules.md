@@ -25,6 +25,7 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule --camp
 - [Lua 插件](script.md#module)用 `game.名称(…)` 调用操作和脚本，也能读写寄存器和全局变量。
 - AI 用 [`module`](ai-tools.md#module) 做同样的事，还能让地图上过几个小时，看模组做了什么。
 - `module.ini` 里的 `player_wounded_treshold` 和 `hero_wounded_treshold` 有效，来自这个文件的[参数](parameters.md)都是这样。
+- `dict_save` 和 `array_save_file` 把文件写进 `openwarband/files/MyModule`，和 [AI 用的文件](ai.md)放在同一处。`dict_load_file`、`array_load_file` 和删除文件的操作也在这里找。扩展名是 `.wsedict` 和 `.wsearray` 的文件和 WSE 通用。
 - [ ] 菜单、对话、大地图和战斗。
 
 <a id="scripts"></a>
@@ -49,6 +50,9 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule --camp
 | 一个脚本连同它调用的，执行的操作 | 20 亿个，超过就中止 |
 | 一层层调用的脚本 | 256 层，局部变量一共 1,048,576 个 |
 | 一段文字 | 1 MiB，`{…}` 套 `{…}` 最多 32 层 |
+| 正则表达式查找的文字 | 64 KiB |
+| 字典和数组 | 一共 256 MiB，数组最多 14 维 |
+| 一个模组写的文件 | 每个 64 MiB，一共 1 GiB |
 | 名称 | 1 KiB |
 | 地图上的队伍 | 16,384 支，每支 512 组兵 |
 | 一个兵种、队伍、势力或任务的笔记 | 16 条 |

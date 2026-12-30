@@ -8,9 +8,9 @@
 
 | 模组 | 用到的操作 | 能跑 | 只记下，还没有画面或声音 | 还没有 |
 |---|---|---|---|---|
-| Native | 750 | 273 | 173 | 304 |
-| Prophesy of Pendor | 769 | 286 | 177 | 306 |
-| Viking Conquest | 867 | 304 | 195 | 368 |
+| Native | 750 | 277 | 173 | 300 |
+| Prophesy of Pendor | 769 | 290 | 177 | 302 |
+| Viking Conquest | 867 | 313 | 195 | 359 |
 
 还没有的里面，模组用得最多的：`jump_to_menu`、`game_key_is_down`、`prop_instance_get_position`、`multiplayer_is_server`、`scene_prop_get_instance`、`set_background_mesh`、`player_is_active`、`game_key_clicked`、`get_max_players`、`prop_instance_animate_to_position`、`omit_key_once`、`multiplayer_send_int_to_player`、`scene_prop_get_num_instances`、`prop_instance_set_position`、`mission_cam_animate_to_screen_color`、`particle_system_burst`、`player_get_team_no`、`multiplayer_get_my_player`、`play_sound_at_position`、`multiplayer_send_2_int_to_player`、`agent_deliver_damage_to_agent`、`str_store_item_name`、`store_repeat_object`、`mission_cam_set_mode`、`store_time_of_day`、`player_get_agent_id`、`add_visitors_to_current_scene`、`multiplayer_is_dedicated_server`、`leave_encounter`、`multiplayer_send_int_to_server`、`mission_cam_animate_to_position`、`spawn_scene_prop`、`agent_get_player_id`、`troop_remove_item`、`cur_tableau_add_override_item`、`agent_play_sound`、`store_conversation_troop`、`store_partner_quest`、`troop_set_type`、`player_is_admin`。
 

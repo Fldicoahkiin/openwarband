@@ -17,6 +17,11 @@ pub struct Options {
     pub combat_speed: i64,
     /// From 0 to 1000.
     pub battle_size: i64,
+    /// Every loss in a battle is told.
+    pub verbose_casualties: i64,
+    pub cheat_mode: i64,
+    /// A hit on the head counts as in life.
+    pub realistic_headshots: i64,
 }
 
 impl Default for Options {
@@ -28,6 +33,9 @@ impl Default for Options {
             campaign_ai: 1,
             combat_speed: 2,
             battle_size: 500,
+            verbose_casualties: 0,
+            cheat_mode: 0,
+            realistic_headshots: 0,
         }
     }
 }
@@ -97,6 +105,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("options_set_combat_speed", |m, v| choose(m, v, |o| &mut o.combat_speed, 4)),
     ("options_get_battle_size", |m, v| choice(m, v, |o| &mut o.battle_size)),
     ("options_set_battle_size", |m, v| choose(m, v, |o| &mut o.battle_size, 1000)),
+    ("options_get_verbose_casualties", |m, v| choice(m, v, |o| &mut o.verbose_casualties)),
+    ("options_set_verbose_casualties", |m, v| choose(m, v, |o| &mut o.verbose_casualties, 1)),
+    ("options_get_cheat_mode", |m, v| choice(m, v, |o| &mut o.cheat_mode)),
+    ("options_set_cheat_mode", |m, v| choose(m, v, |o| &mut o.cheat_mode, 1)),
+    ("options_get_realistic_headshots", |m, v| choice(m, v, |o| &mut o.realistic_headshots)),
+    ("options_set_realistic_headshots", |m, v| choose(m, v, |o| &mut o.realistic_headshots, 1)),
     ("game_in_multiplayer_mode", |_, _| false),
     ("set_show_messages", |m, v| {
         m.state.show_messages = m.get(v, 0) != 0;

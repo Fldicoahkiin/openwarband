@@ -97,6 +97,9 @@ impl State {
             text.truncate(within(text, MOST_TEXT).len());
         }
         self.positions.resize_with(REGISTERS, Default::default);
+        self.floats.resize(REGISTERS, 0.0);
+        self.returned.truncate(16);
+        self.objects.repair();
         self.multiplier = if self.multiplier == 0 { 100 } else { self.multiplier };
         // Without a number to begin with there would be no others.
         self.random = self.random.max(1);

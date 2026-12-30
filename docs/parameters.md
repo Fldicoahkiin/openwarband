@@ -38,8 +38,9 @@ If several change the same one, the one farther down in this table counts. Of tw
 |---|---|---|---|---|
 | `troop.baggage` | 30 | 0, 1000 | set after measurements of the original | Places for baggage without any skill. |
 | `troop.baggage_by_skill` | 6 | 0, 100 | `skl_inventory_management` in `skills.txt` of the original | What each level of inventory management adds to it. |
-| `troop.health` | 35 | 1, 10000 | chosen for this engine | Health of somebody without any strength or skill. Each point of strength adds one. |
+| `troop.health` | 35 | 1, 10000 | set after measurements of the original | Health of somebody without any strength or skill. Each point of strength adds one. |
 | `troop.health_by_ironflesh` | 2 | 0, 1000 | `skl_ironflesh` in `skills.txt` of the original | What each level of ironflesh adds to it. |
+| `troop.health_strength` | 50 | 0, 10000 | set after measurements of the original | Strength beyond this adds no more health. |
 | `troop.proficiency` | 60 | 0, 1000 | `skl_weapon_master` in `skills.txt` of the original | How far a proficiency can rise without weapon master. |
 | `troop.proficiency_by_skill` | 40 | 0, 1000 | `skl_weapon_master` in `skills.txt` of the original | What each level of weapon master adds to it. |
 | `troop.wounded_hero` | 15 | 0, 100 | `hero_wounded_treshold` in `module.ini` of the original | Hundredths of health below which a companion or a lord counts as wounded. |

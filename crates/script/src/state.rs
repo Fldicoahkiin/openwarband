@@ -2,6 +2,7 @@
 
 use crate::{
     campaign::Campaign,
+    objects::Objects,
     text::{Fill, REGISTERS},
     triggers::{Place, Watch},
 };
@@ -118,6 +119,9 @@ pub struct State {
     pub registers: Vec<i64>,
     pub strings: Vec<String>,
     pub positions: Vec<Position>,
+    /// Registers for numbers with digits behind the point.
+    #[serde(with = "bits")]
+    pub floats: Vec<f32>,
     pub globals: Vec<i64>,
     /// How many units make one when numbers with digits behind the point are given as whole ones.
     pub multiplier: i64,
@@ -133,7 +137,24 @@ pub struct State {
     /// Triggers that wait for some time to pass. All others are ready.
     #[serde(with = "crate::campaign::pairs")]
     pub watches: BTreeMap<(Place, u32), Watch>,
+    /// What the last script that did so has returned with `return_values`.
+    pub returned: Vec<i64>,
+    /// Dictionaries and arrays.
+    pub objects: Objects,
     pub campaign: Campaign,
+}
+
+/// Numbers bit by bit. JSON has no word for what comes of a division by 0.
+mod bits {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(list: &[f32], to: S) -> Result<S::Ok, S::Error> {
+        to.collect_seq(list.iter().map(|number| number.to_bits()))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<f32>, D::Error> {
+        Ok(Vec::deserialize(from)?.into_iter().map(f32::from_bits).collect())
+    }
 }
 
 impl Default for State {
@@ -142,6 +163,7 @@ impl Default for State {
             registers: vec![0; REGISTERS],
             strings: vec![String::new(); REGISTERS],
             positions: vec![Position::default(); REGISTERS],
+            floats: vec![0.0; REGISTERS],
             globals: vec![],
             multiplier: 100,
             slots: vec![Slots::default(); Kind::COUNT],
@@ -151,6 +173,8 @@ impl Default for State {
             show_messages: true,
             spent: BTreeSet::new(),
             watches: BTreeMap::new(),
+            returned: vec![],
+            objects: Objects::default(),
             campaign: Campaign::default(),
         }
     }

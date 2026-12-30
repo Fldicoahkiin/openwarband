@@ -25,6 +25,7 @@ The engine reads the folder in `Modules`, runs `game_start` in the first step, a
 - [Plugins in Lua](script.md#module) call operations and scripts with `game.name(…)`, and read and write registers and global variables.
 - An AI does the same with [`module`](ai-tools.md#module). It can also let hours pass on the map and see what the module does.
 - `player_wounded_treshold` and `hero_wounded_treshold` of `module.ini` count, like all [parameters](parameters.md) that come from that file.
+- `dict_save` and `array_save_file` write into `openwarband/files/MyModule`, beside the [file for agents](ai.md). `dict_load_file`, `array_load_file` and the operations that delete files look there too. Files with the ending `.wsedict` and `.wsearray` are the same as in WSE.
 - [ ] Menus, dialogs, the map and battles.
 
 <a id="scripts"></a>
@@ -49,6 +50,9 @@ A trigger looks at its condition when its check interval is over. If the conditi
 | Operations of one script with all that it calls | 2,000 million, then the script is stopped |
 | Scripts within each other | 256 deep, with 1,048,576 local variables in all |
 | A text | 1 MiB, with `{…}` in `{…}` 32 deep |
+| A text that a regular expression searches | 64 KiB |
+| Dictionaries and arrays | 256 MiB together, with up to 14 dimensions |
+| Files of a module | 64 MiB each, 1 GiB together |
 | A name | 1 KiB |
 | Parties on the map | 16,384, with 512 stacks each |
 | Notes about one troop, party, faction or quest | 16 |

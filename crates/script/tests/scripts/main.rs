@@ -1,5 +1,6 @@
 //! What scripts do, by the rules of WSE2 1.1.5.9.
 
+mod added;
 mod agents;
 mod campaign;
 mod events;

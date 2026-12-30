@@ -55,6 +55,19 @@ The Khronos Group Inc., [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/
 `crates/terrain` follows the rules of this generator by cmpxchg8b, from 2012, which Swyter recovered. The
 two tables of numbers in `crates/terrain/src/noise.rs` are from it. It names no licence.
 
+## Warband Script Enhancer
+
+<https://github.com/Ruslan-700/WSE>
+
+What the operations with numbers from 2800 on do in `crates/script` follows version 4.8.5, by cmpxchg8b and K700:
+texts, dictionaries, arrays, registers for numbers with digits behind the point, and the files of dictionaries and
+arrays, which both can read. It names no licence.
+
+## header_operations expanded
+
+Lav has described every operation of the module system. `crates/script` follows these descriptions where the
+original has none.
+
 ## mmd-anim
 
 <https://github.com/yohawing/mmd-anim>

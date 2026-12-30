@@ -8,6 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Regular expressions with everything that those of WSE have, and with an end for those that never come to one.
+fancy-regex = "0.20"
 glam.workspace = true
 openwarband-mission = { path = "../mission" }
 openwarband-module.workspace = true

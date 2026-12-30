@@ -27,6 +27,14 @@ use std::{
     rc::Rc,
 };
 
+/// A module that is played.
+pub struct Campaign {
+    /// Its folder.
+    pub module: PathBuf,
+    /// Where its scripts keep files.
+    pub files: PathBuf,
+}
+
 pub struct Setup {
     /// Folders that hold plugins.
     pub plugins: Vec<PathBuf>,
@@ -34,8 +42,8 @@ pub struct Setup {
     pub only: Vec<String>,
     pub language: openwarband_play::Language,
     pub settings: Option<PathBuf>,
-    /// The folder of the module whose scripts run.
-    pub campaign: Option<PathBuf>,
+    /// The module whose scripts run.
+    pub campaign: Option<Campaign>,
     /// A place of the game to put up.
     pub visit: Option<Visit>,
     /// Lets that place be changed, and says where the changes are kept.
@@ -74,7 +82,7 @@ struct Start {
     only: Vec<String>,
     language: openwarband_play::Language,
     settings: Option<PathBuf>,
-    campaign: Option<PathBuf>,
+    campaign: Option<Campaign>,
     solid: Option<Solid>,
     /// What stops people in the place. It is the first shape of every game, and so has the same number.
     ground: Cell<Option<ShapeId>>,
@@ -110,7 +118,12 @@ impl Start {
             images: Some(Box::new(move |path: &Path| pictures.load(path))),
             ..Options::default()
         };
-        let module = self.campaign.as_deref().map(Module::open).transpose()?;
+        let open = |campaign: &Campaign| -> Result<Module> {
+            let mut module = Module::open(&campaign.module)?;
+            module.machine.storage = Some(campaign.files.clone());
+            Ok(module)
+        };
+        let module = self.campaign.as_ref().map(open).transpose()?;
         // Plugins ask for the scene from the start.
         let host = Host::with_world(options, |world| {
             if let Some(module) = module {

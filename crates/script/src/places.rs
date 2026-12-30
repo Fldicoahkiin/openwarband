@@ -17,7 +17,54 @@ fn with(a: Vector, b: Vector, much: f32) -> Vector {
     [0, 1, 2].map(|i| a[i] + b[i] * much)
 }
 
+fn cross(a: Vector, b: Vector) -> Vector {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn length(a: Vector) -> f32 {
+    dot(a, a).sqrt()
+}
+
+/// The same way, one metre long. Nothing has no way.
+fn unit(a: Vector) -> Vector {
+    let length = length(a);
+    if length > 0.0 { a.map(|part| part / length) } else { a }
+}
+
 impl Position {
+    /// The place, and the ways to the front and up: all that files and dictionaries keep.
+    pub(crate) fn nine(&self) -> [f32; 9] {
+        let [_, front, up] = self.axes;
+        let mut nine = [0.0; 9];
+        nine.iter_mut().zip([self.place, front, up].as_flattened()).for_each(|(to, from)| {
+            *to = *from;
+        });
+        nine
+    }
+
+    /// The same from nine numbers. The axes become one metre long, and stand upright on each other.
+    pub(crate) fn of_nine(nine: [f32; 9]) -> Self {
+        let three = |at: usize| [nine[at], nine[at + 1], nine[at + 2]];
+        let front = unit(three(3));
+        let right = unit(cross(front, three(6)));
+        Self { place: three(0), axes: [right, front, cross(right, front)] }
+    }
+
+    /// As it stands in a dictionary: the nine numbers bit by bit, as whole ones.
+    pub(crate) fn written(&self) -> String {
+        let numbers = self.nine().map(|number| (number.to_bits() as i32).to_string());
+        numbers.join(",")
+    }
+
+    pub(crate) fn read(text: &str) -> Option<Self> {
+        let mut numbers = text.split(',').map(|word| word.trim().parse::<i32>().ok());
+        let mut nine = [0.0; 9];
+        for number in &mut nine {
+            *number = f32::from_bits(numbers.next()?? as u32);
+        }
+        Some(Self::of_nine(nine))
+    }
+
     /// A direction or a way of this place as the world sees it.
     fn outward(&self, way: Vector) -> Vector {
         let [right, front, up] = self.axes;
@@ -31,9 +78,6 @@ impl Position {
     /// Turns by radians around an axis, counter-clockwise when it points at the eye.
     fn turn(&mut self, axis: Vector, angle: f32) {
         let (sin, cos) = angle.sin_cos();
-        let cross = |a: Vector, b: Vector| {
-            [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-        };
         self.axes = self.axes.map(|way| {
             let along = dot(axis, way) * (1.0 - cos);
             with(with(way.map(|v| v * cos), cross(axis, way), sin), axis, along)
@@ -110,6 +154,23 @@ fn turned(m: &mut Machine, v: Given, across: f32, along: f32) -> bool {
     true
 }
 
+/// How long an axis is.
+fn scale(m: &mut Machine, v: Given, axis: usize) -> bool {
+    let value = length(m.position(v, 1).axes[axis]);
+    m.put_real(v, 0, value.into())
+}
+
+fn put_scale(m: &mut Machine, v: Given, axis: usize) -> bool {
+    let (mut position, size) = (m.position(v, 0), m.real(v, 1) as f32);
+    // One that has become nothing has lost its way.
+    let way = match unit(position.axes[axis]) {
+        [0.0, 0.0, 0.0] => Position::default().axes[axis],
+        way => way,
+    };
+    position.axes[axis] = way.map(|part| part * size);
+    m.put_position(v, 0, position)
+}
+
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("copy_position", |m, v| m.put_position(v, 0, m.position(v, 1))),
     ("init_position", |m, v| m.put_position(v, 0, Position::default())),
@@ -167,5 +228,63 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("position_get_rotation_around_z", |m, v| {
         let [right, ..] = m.position(v, 1).axes;
         turned(m, v, right[1], right[0])
+    }),
+    ("position_get_rotation_around_x", |m, v| {
+        let [_, front, up] = m.position(v, 1).axes;
+        turned(m, v, unit(front)[2], unit(up)[2])
+    }),
+    ("position_get_rotation_around_y", |m, v| {
+        let [right, _, up] = m.position(v, 1).axes;
+        turned(m, v, -unit(right)[2], unit(up)[2])
+    }),
+    // From the first one to the second one, to the left, from -180 to 180.
+    ("get_angle_between_positions", |m, v| {
+        let [one, other] = [1, 2].map(|at| {
+            let [right, ..] = m.position(v, at).axes;
+            f64::from(right[1]).atan2(right[0].into()).to_degrees()
+        });
+        let angle = (other - one).rem_euclid(360.0);
+        m.put_real(v, 0, if angle > 180.0 { angle - 360.0 } else { angle })
+    }),
+    ("get_sq_distance_between_position_heights", |m, v| {
+        let [.., height] = between(m, v);
+        m.put(v, 0, (height * height * 100.0) as i64);
+        true
+    }),
+    ("position_get_scale_x", |m, v| scale(m, v, 0)),
+    ("position_get_scale_y", |m, v| scale(m, v, 1)),
+    ("position_get_scale_z", |m, v| scale(m, v, 2)),
+    ("position_set_scale_x", |m, v| put_scale(m, v, 0)),
+    ("position_set_scale_y", |m, v| put_scale(m, v, 1)),
+    ("position_set_scale_z", |m, v| put_scale(m, v, 2)),
+    // It gives how far the place is away, and brings it to one metre in the same direction.
+    ("position_normalize_origin", |m, v| {
+        let mut position = m.position(v, 1);
+        let far = length(position.place);
+        position.place = unit(position.place);
+        m.put_position(v, 1, position);
+        m.put_real(v, 0, far.into())
+    }),
+    ("position_get_length", |m, v| {
+        let far = length(m.position(v, 1).place);
+        m.put_real(v, 0, far.into())
+    }),
+    // It looks from the first one to the second one.
+    ("position_get_vector_to_position", |m, v| {
+        let (from, to) = (m.position(v, 2).place, m.position(v, 3).place);
+        let way = with(to, from, -1.0);
+        let mut position = Position { place: from, ..Position::default() };
+        position.turn(position.axes[2], -way[0].atan2(way[1]));
+        position.turn(position.axes[0], way[2].atan2(way[0].hypot(way[1])));
+        m.put_position(v, 1, position);
+        m.put_real(v, 0, length(way).into())
+    }),
+    ("get_dot_product_of_positions", |m, v| {
+        let value = dot(m.position(v, 1).place, m.position(v, 2).place);
+        m.put_real(v, 0, value.into())
+    }),
+    ("get_cross_product_of_positions", |m, v| {
+        let place = cross(m.position(v, 1).place, m.position(v, 2).place);
+        m.put_position(v, 0, Position { place, ..m.position(v, 0) })
     }),
 ];

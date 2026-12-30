@@ -25,9 +25,6 @@ const INVENTORY_MANAGEMENT: usize = 12;
 const WEAPON_MASTER: usize = 27;
 const IRONFLESH: usize = 36;
 
-/// Strength adds no more health than this, however much of it there is.
-const MOST_BY_STRENGTH: i64 = 50;
-
 /// The part of a weapon's damage that says how much it is. Above it stands how it hurts.
 const DAMAGE: i64 = 0xff;
 
@@ -67,7 +64,7 @@ impl Troop {
     }
 
     pub fn most_health(&self, rules: &Rules) -> i64 {
-        let strength = self.attributes.first().copied().unwrap_or(0).min(MOST_BY_STRENGTH);
+        let strength = self.attributes.first().copied().unwrap_or(0).min(rules.health_strength);
         rules.health + strength + rules.health_by_ironflesh * self.skill(IRONFLESH)
     }
 
@@ -324,7 +321,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("troop_raise_skill", |m, v| {
         let (which, by, data) = (m.get(v, 1), m.get(v, 2), m.data.clone());
-        let highest = list(&data.skills, which);
+        let skill = usize::try_from(which).ok().and_then(|which| data.skills.get(which));
+        let highest = skill.map_or(0, |skill| skill.most);
         if let Some(troop) = troop_mut(m, v, 0) {
             raise(&mut troop.skills, which, by);
             cap(&mut troop.skills, which, highest);
