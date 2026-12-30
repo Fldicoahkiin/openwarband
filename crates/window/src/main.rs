@@ -192,7 +192,7 @@ const CHINESE: &[(&str, &str)] = &[
     ("headless", "不开窗口，尽快跑完这么多秒。和 --agent 一起用时，跑到这么久没有 AI 调用为止"),
     (
         "agent",
-        "让这台机器上的 AI 通过 MCP 来玩：player 只有玩家看得到、做得到的，test 是全部，给测试用。见 `docs/zh-CN/ai.md`",
+        "让这台机器上的 AI 通过 MCP 来玩：player 只有玩家看得到、做得到的，test 是除了改场景以外的全部，editor 还能改场景。见 `docs/zh-CN/ai.md`",
     ),
     ("agent_key", "告诉 AI 地址和口令的文件，只有你能读"),
     ("agent_files", "AI 可以把录制和数值写进这个文件夹。不写就放在口令旁边"),
