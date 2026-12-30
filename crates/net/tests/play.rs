@@ -7,15 +7,13 @@ mod web;
 
 use glam::{Vec2, Vec3};
 use openwarband_mission::{
-    Actions, Blow, Control, Frame, Hurts, ItemKind, Level, Rulebook, Status, Way,
+    Actions, Blow, Control, Frame, Hurts, ItemKind, Level, Rulebook, Sort, Status, Way,
 };
-use openwarband_net::{About, Client, Console, Going, Key, Note, Server, Visitor};
+use openwarband_net::{About, Client, Console, Edition, Going, Key, Note, Server, Visitor};
 use openwarband_script::{Machine, Stage, Struck, Thing, Troop};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use support::Module;
 use web::{Net, Way as Road};
-
-const SUM: [u8; 32] = [7; 32];
 
 const ITEMS: &str = "itemsfile version 3
 2
@@ -100,7 +98,7 @@ impl Game {
             rules: Arc::new(Rulebook::new(actions, items)),
             folder,
             globals,
-            server: Server::new(net.now, &Key::new().unwrap(), SUM).unwrap(),
+            server: Server::new(net.now, &Key::new().unwrap(), Edition::default()).unwrap(),
             net,
             guests: vec![],
             notes: vec![],
@@ -113,7 +111,7 @@ impl Game {
 
     fn visitor(name: &str) -> Visitor {
         let about = About { name: name.into(), is_admin: true, ..About::default() };
-        Visitor { about, password: String::new(), sum: SUM, trusts: None }
+        Visitor { about, password: String::new(), edition: Edition::default(), trusts: None }
     }
 
     fn enter(&mut self, key: &Key, visitor: Visitor) -> usize {
@@ -294,6 +292,35 @@ fn a_blow_on_the_server_has_the_same_effect_for_all() {
 }
 
 #[test]
+fn things_that_scripts_put_up_and_move_are_the_same_for_all() {
+    let mut game = Game::with_two("things", way());
+    let frame = |x: f32| Frame::upright(Vec3::new(x, 0.0, 1.0), 0.5);
+    let mission = |machine: &mut Machine| machine.mission.take().unwrap();
+    let mut own = mission(&mut game.house);
+    let [gate, chest] = [0.0, 5.0].map(|x| own.spawn(Sort::SpawnedProp, 3, frame(x)).unwrap());
+    own.send_thing(gate, frame(4.0), 2.0, 0.0);
+    own.things.remove(chest);
+    game.house.mission = Some(own);
+    game.run(1.2);
+    let at = |machine: &Machine, id: usize| {
+        let things = &machine.mission.as_ref().unwrap().things;
+        things.get(id).map(|thing| (thing.there, thing.at.at.x))
+    };
+    // It is on its way, a moment behind the server.
+    let (_, there) = at(&game.house, gate).unwrap();
+    let (_, here) = at(&game.guests[0].machine, gate).unwrap();
+    assert!(there > here && there - here < 0.6 && here > 1.0, "{here} and {there}");
+    game.run(2.0);
+    // Somebody who comes later finds everything as it is now.
+    game.enter(&Key::new().unwrap(), Game::visitor("Cy"));
+    game.run(3.0);
+    for guest in &game.guests {
+        assert_eq!(at(&guest.machine, gate), Some((true, 4.0)));
+        assert!(!at(&guest.machine, chest).is_some_and(|(there, _)| there));
+    }
+}
+
+#[test]
 fn whoever_loses_his_connection_finds_his_place_again() {
     let mut game = Game::with_two("returns", way());
     game.guests[0].wants = Control { go: Vec2::Y, ..Control::default() };
@@ -325,22 +352,23 @@ fn a_server_says_no_to_those_who_do_not_fit_and_leaders_are_those_it_knows() {
     let leader = Key::new().unwrap();
     game.server.lead(leader.identity(), true, &mut game.house).unwrap();
     game.house.online.hosting.password = "open".into();
-    let with = |password: &str, sum: [u8; 32]| Visitor {
+    let with = |password: &str, edition: Edition| Visitor {
         password: password.into(),
-        sum,
+        edition,
         ..Game::visitor("Ada")
     };
-    game.enter(&Key::new().unwrap(), with("shut", SUM));
-    game.enter(&Key::new().unwrap(), with("open", [8; 32]));
-    game.enter(&Key::new().unwrap(), with("open", SUM));
-    game.enter(&leader, with("open", SUM));
+    let other = Edition::of(&openwarband_module::Folder::new(&game.folder)).unwrap();
+    game.enter(&Key::new().unwrap(), with("shut", Edition::default()));
+    game.enter(&Key::new().unwrap(), with("open", other));
+    game.enter(&Key::new().unwrap(), with("open", Edition::default()));
+    game.enter(&leader, with("open", Edition::default()));
     game.run(4.0);
     let over = |guest: usize| match &game.guests[guest].client.going {
         Going::Over(why) => why.en.clone(),
         going => format!("{going:?}"),
     };
     assert_eq!(over(0), "the password is wrong");
-    assert!(over(1).contains("not the same"), "{}", over(1));
+    assert!(over(1).contains("another version"), "{}", over(1));
     assert_eq!((over(2), over(3)), ("Plays".into(), "Plays".into()));
     // Both have said that they lead the server.
     let leads = |number| game.house.online.player(number).unwrap().about.is_admin;
@@ -422,7 +450,7 @@ fn the_console_begins_a_game_and_scenes_follow_each_other() {
         game.run(0.5);
         assert_eq!(scene(&game), wanted);
     }
-    let sign = game.server.sign("Yard", &game.house);
+    let sign = game.server.sign(&game.house);
     assert_eq!(
         (&*sign.name, &*sign.mission, &*sign.scene, sign.most),
         ("The Yard", "mst_one", "scn_town", 33)
@@ -436,7 +464,8 @@ fn a_server_knows_its_guests_again_after_it_has_ended() {
     let mut console = Console::default();
     let mut run = |guests: &[&Key], line: &str| {
         let mut game = Game::new("again", way());
-        game.server = Server::open(game.net.now, &folder, SUM, &mut game.house).unwrap();
+        game.server =
+            Server::open(game.net.now, &folder, Edition::default(), &mut game.house).unwrap();
         for key in guests {
             game.enter(key, Game::visitor("somebody"));
             game.run(2.0);

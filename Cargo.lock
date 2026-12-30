@@ -2971,11 +2971,16 @@ dependencies = [
  "anyhow",
  "clap",
  "openwarband-assets",
+ "openwarband-mcp",
  "openwarband-mission",
  "openwarband-play",
+ "openwarband-render",
+ "openwarband-screens",
+ "openwarband-script",
  "openwarband-site",
  "openwarband-stage",
  "openwarband-version",
+ "openwarband-window",
  "openwarband-words",
 ]
 

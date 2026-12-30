@@ -861,13 +861,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         draw(m, v, |mission, id| mission.things.find(id).map(Draw::One))
     }),
     ("multiplayer_clear_scene", |m, _| {
-        look_at_all(m);
+        let count = m.mission.as_ref().map_or(0, |mission| mission.agents.len());
+        m.look(count);
         if let Some(mission) = &mut m.mission {
-            (0..mission.agents.len()).for_each(|id| mission.remove(id));
+            (0..count).for_each(|id| mission.remove(id));
         }
-        for player in m.online.players.iter_mut().flatten() {
-            player.agent = None;
-        }
+        m.online.players().for_each(|player| player.agent = None);
         true
     }),
     ("start_multiplayer_mission", |m, v| {

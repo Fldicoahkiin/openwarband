@@ -1,18 +1,16 @@
 //! What a server and its guests tell each other.
 
 use crate::{
+    edition::Edition,
     row::{Keys, Row},
     wire::{Reader, Wire, cases, parts},
 };
 use glam::Vec3;
 use openwarband_mission::{
-    Able, AgentId, Arrival, Factors, Frame, Gear, Item, Kind, Life, MOST_AGENTS, Origin, Side,
-    Status, TEAMS,
+    Able, AgentId, Arrival, Deform, Factors, Fade, Frame, Gear, Item, Kind, Life, MOST_AGENTS,
+    Moving, Origin, Side, Sort, Status, TEAMS, Thing, ThingId, Tumbles,
 };
 use openwarband_script::{Face, Mail, MailPart, Newcomer, Received, Struck, Tally, To};
-
-/// A sum of the tables of a module. Both sides need the same ones, because numbers mean their lines.
-pub type Sum = [u8; 32];
 
 /// What others may know of a player.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -128,12 +126,117 @@ pub struct Shot {
     pub flies: Vec3,
 }
 
+/// Something in the scene that is not as in its file. Moments are told as seconds before and behind the present one,
+/// because every machine has a clock of its own.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Object {
+    pub sort: Sort,
+    pub kind: i64,
+    pub modifier: i32,
+    pub item: Option<Item>,
+    pub start: Frame,
+    pub at: Frame,
+    pub rolled: f32,
+    pub scale: Vec3,
+    pub variations: [i32; 2],
+    pub is: [bool; 3],
+    pub opacity: f32,
+    pub team: i32,
+    pub hit_points: [f32; 2],
+    pub usable_in: f32,
+    pub moves: Option<Moving>,
+    pub fade: Option<Fade>,
+    pub deform: Option<Deform>,
+    pub paints: Vec<(i64, String)>,
+    pub tumbles: Option<Tumbles>,
+}
+
+impl Object {
+    pub fn of(thing: &Thing, now: f64) -> Self {
+        let since = |begins: f64| begins - now;
+        Self {
+            sort: thing.sort,
+            kind: thing.kind,
+            modifier: thing.modifier,
+            item: thing.item,
+            start: thing.start,
+            at: thing.at,
+            rolled: thing.rolled,
+            scale: thing.scale,
+            variations: thing.variations,
+            is: [thing.there, thing.visible, thing.solid],
+            opacity: thing.opacity,
+            team: thing.team,
+            hit_points: [thing.hit_points, thing.most_hit_points],
+            usable_in: since(thing.usable_at).max(0.0) as f32,
+            moves: thing.moves.map(|own| Moving { begins: since(own.begins), ..own }),
+            fade: thing.fade.map(|own| Fade { begins: since(own.begins), ..own }),
+            deform: thing.deform.map(|own| Deform { begins: since(own.begins), ..own }),
+            paints: thing.paints.clone(),
+            tumbles: thing.tumbles,
+        }
+    }
+
+    /// What there is to tell about a thing, the same as long as nothing new happens to it: what is on its way
+    /// anywhere counts as being there.
+    pub fn news(thing: &Thing) -> Self {
+        let mut own = Self::of(thing, 0.0);
+        if let Some(moves) = thing.moves {
+            (own.at, own.rolled) = (moves.to, 0.0);
+        }
+        if let Some(fade) = thing.fade {
+            own.opacity = fade.to;
+        }
+        if flies(thing) {
+            // Everybody lets it fly by the same rules.
+            (own.at, own.rolled, own.tumbles) = (thing.start, 0.0, None);
+        }
+        own
+    }
+
+    pub fn thing(self, now: f64) -> Thing {
+        let [there, visible, solid] = self.is;
+        Thing {
+            sort: self.sort,
+            kind: self.kind,
+            modifier: self.modifier,
+            item: self.item,
+            start: self.start,
+            at: self.at,
+            rolled: self.rolled,
+            scale: self.scale,
+            variations: self.variations,
+            there,
+            visible,
+            opacity: self.opacity.clamp(0.0, 1.0),
+            solid,
+            team: self.team,
+            hit_points: self.hit_points[0],
+            most_hit_points: self.hit_points[1],
+            usable_at: now + f64::from(self.usable_in),
+            moves: self.moves.map(|own| Moving { begins: now + own.begins, ..own }),
+            fade: self.fade.map(|own| Fade { begins: now + own.begins, ..own }),
+            deform: self.deform.map(|own| Deform { begins: now + own.begins, ..own }),
+            paints: self.paints,
+            tumbles: self.tumbles,
+            // The server takes it away.
+            prunes_at: None,
+            changes: 0,
+        }
+    }
+}
+
+/// Whether something is thrown about at present.
+pub fn flies(thing: &Thing) -> bool {
+    thing.tumbles.is_some_and(|own| own.flies.length() > 0.05 || own.spins.length() > 0.05)
+}
+
 /// What a guest sends that has to arrive.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Asks {
     /// The first message of all.
     Hello {
-        sum: Sum,
+        edition: Edition,
         about: About,
         password: String,
     },
@@ -229,6 +332,11 @@ pub enum Tells {
         text: String,
         is_for_team: bool,
     },
+    /// Something in the scene has changed.
+    Thing {
+        id: ThingId,
+        thing: Object,
+    },
 }
 
 /// A message between scripts, without whom it is for.
@@ -261,6 +369,10 @@ parts! {
     Shot { by, weapon, item, at, flies }
     Struck { blow, damage, health, falls }
     Letter { kind, values, text, parts }
+    Object {
+        sort, kind, modifier, item, start, at, rolled, scale, variations, is, opacity, team, hit_points, usable_in,
+        moves, fade, deform, paints, tumbles,
+    }
 }
 
 impl Wire for Whole {
@@ -303,7 +415,7 @@ impl Wire for Whole {
 }
 
 cases!(Asks {
-    1 => Hello { sum, about, password },
+    1 => Hello { edition, about, password },
     2 => Ready { count },
     3 => Letter { letter },
     4 => Say { text, is_for_team },
@@ -329,6 +441,7 @@ cases!(Tells {
     16 => Letter { letter },
     17 => Said { from, text, is_for_team },
     18 => Now { tick },
+    19 => Thing { id, thing },
 });
 
 /// What a guest wants to do, step by step, in a packet that may get lost. Each one has the last few again.

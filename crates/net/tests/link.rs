@@ -79,7 +79,7 @@ fn somebody_who_leaves_says_why_and_one_who_falls_silent_is_missed() {
 
     let (mut web, ..) = pair(quiet());
     web.net.cut = true;
-    web.run(Duration::from_secs(30));
+    web.run(Duration::from_secs(90));
     assert_eq!(
         (web.gone(0), web.gone(1)),
         (

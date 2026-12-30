@@ -5,6 +5,7 @@
 use crate::{
     Position,
     machine::{Does, Event, Given, Machine, Next, Source},
+    online::Role,
     state::Kind,
     triggers::{Happened, Place},
 };
@@ -117,6 +118,11 @@ impl Machine {
         for (thing, what) in occurs.unwrap_or_default() {
             if self.takes_too_long(begun) {
                 break;
+            }
+            // Who strikes and uses things is told on the server, and what comes of it is told here.
+            let is_told = matches!(what, Occurs::Goes(_) | Occurs::Arrived);
+            if !is_told && self.online.role == Role::Guest {
+                continue;
             }
             let number = thing as i64;
             let used = |kind: i64, by: usize| Happened::new(kind, vec![by as i64, number]);

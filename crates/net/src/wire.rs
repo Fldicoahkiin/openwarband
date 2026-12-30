@@ -1,9 +1,10 @@
 //! How values are written into messages and read again. Whoever has sent a message may have written anything, so
 //! reading gives nothing as soon as something cannot be.
 
-use glam::Vec3;
+use glam::{Mat3, Vec3};
 use openwarband_mission::{
-    Able, Blow, Factors, Gear, Hurts, Item, Kind, Origin, Side, Status, TEAMS, WEAPON_SLOTS, Way,
+    Able, Blow, Deform, Factors, Fade, Frame, Gear, Hurts, Item, Kind, Moving, Origin, Side, Sort,
+    Status, TEAMS, Tumbles, WEAPON_SLOTS, Way,
 };
 use openwarband_script::{Face, MailPart, Position, Tally};
 
@@ -250,6 +251,10 @@ cases!(Kind { 0 => Human {}, 1 => Horse {} });
 cases!(Status { 1 => Alive {}, 3 => Routed {}, 4 => Wounded {}, 5 => Dead {} });
 cases!(Way { 0 => Thrust {}, 1 => Right {}, 2 => Left {}, 3 => Over {} });
 cases!(Hurts { 0 => Cut {}, 1 => Pierce {}, 2 => Blunt {} });
+cases!(Sort {
+    0 => Prop {}, 1 => Entry {}, 2 => Item {}, 3 => Baggage {}, 4 => Plant {}, 5 => Passage {}, 6 => SpawnedItem {},
+    7 => Missile {}, 8 => DeathItem {}, 9 => BrokenShield {}, 10 => SpawnedProp {},
+});
 
 parts! {
     Vec3 { x, y, z }
@@ -264,7 +269,33 @@ parts! {
         by, to, weapon, missile, horse, way, hurts, raw, damage, at, from, bone, blocked,
     }
     Position { place, axes }
+    Frame { at, axes }
+    Moving { from, to, begins, lasts, rolls, rolled }
+    Fade { begins, lasts, from, to }
+    Deform { from, to, begins, lasts, cycles }
+    Tumbles { mass, friction, flies, spins }
     Tally { score, faction, bot_kills, bot_deaths }
+}
+
+/// Infinities and what is no number do not get in.
+impl Wire for f64 {
+    fn put(&self, to: &mut Vec<u8>) {
+        to.extend(self.to_le_bytes());
+    }
+
+    fn take(from: &mut Reader) -> Option<Self> {
+        from.array().map(f64::from_le_bytes).filter(|value| value.is_finite())
+    }
+}
+
+impl Wire for Mat3 {
+    fn put(&self, to: &mut Vec<u8>) {
+        self.to_cols_array().put(to);
+    }
+
+    fn take(from: &mut Reader) -> Option<Self> {
+        Wire::take(from).map(|own| Self::from_cols_array(&own))
+    }
 }
 
 impl Wire for Side {

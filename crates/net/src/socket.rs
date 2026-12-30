@@ -5,7 +5,6 @@
 
 use crate::{
     link::Link,
-    message::Sum,
     wire::{Wire, parts, read, written},
 };
 use std::{
@@ -36,7 +35,8 @@ const MOST_ANSWERS: u32 = 50;
 pub struct Sign {
     pub name: String,
     pub module: String,
-    pub sum: Sum,
+    /// The sum of the module with its plugins.
+    pub sum: [u8; 32],
     pub mission: String,
     pub scene: String,
     pub players: u32,

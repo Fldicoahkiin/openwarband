@@ -1,7 +1,10 @@
 //! The way to a server: which ones there are, who the player is there, and what has come of it.
 
-use crate::{Module, others::Others};
-use openwarband_net::{About, Found, Going, Identity, Key, PORT, Search, Visitor, key_in};
+use crate::{
+    Module,
+    others::{Others, edition},
+};
+use openwarband_net::{About, Edition, Found, Going, Identity, Key, PORT, Search, Visitor, key_in};
 use openwarband_screens::{Data, Datum};
 use openwarband_words::{Words, say};
 use std::{
@@ -27,6 +30,8 @@ pub struct Online {
     pub(crate) at: Option<String>,
     /// Why he is not where he wanted to go.
     pub trouble: Words,
+    /// What is played here, to tell which servers fit.
+    own: Option<Edition>,
 }
 
 /// A server where the player has been.
@@ -92,6 +97,7 @@ impl Online {
             wish: None,
             at: None,
             trouble: Words::default(),
+            own: None,
         })
     }
 
@@ -139,6 +145,9 @@ impl Online {
     /// Takes the next steps on the way.
     pub(crate) fn step(&mut self, now: Instant, module: &mut Module) {
         self.search.iter_mut().for_each(|search| search.step(now));
+        if self.search.is_some() && self.own.is_none() {
+            self.own = edition(&module.machine).ok();
+        }
         if let Some((wish, coming)) = self.wish.take() {
             match coming.try_recv() {
                 Err(TryRecvError::Empty) => self.wish = Some((wish, coming)),
@@ -180,7 +189,8 @@ impl Online {
         let who = Visitor {
             about: About { name: self.name.clone(), ..About::default() },
             password: wish.password,
-            sum: Default::default(),
+            // It is read when he sets out.
+            edition: Default::default(),
             trusts: trusts.map(|known| known.identity),
         };
         match module.go_to(address, &self.key, who) {
@@ -212,7 +222,12 @@ impl Online {
                 ("delay".to_owned(), number(own.delay.as_millis() as f64)),
                 ("locked".to_owned(), number(u8::from(sign.has_password).into())),
                 ("answers".to_owned(), number(1.0)),
-                ("fits".to_owned(), number(u8::from(sign.module == module.name).into())),
+                (
+                    "fits".to_owned(),
+                    number(
+                        u8::from(self.own.as_ref().is_some_and(|own| own.sum() == sign.sum)).into(),
+                    ),
+                ),
             ])
         };
         let silent = self.known.iter().filter(|known| !has(&known.address)).map(|known| {

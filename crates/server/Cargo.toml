@@ -11,9 +11,16 @@ publish.workspace = true
 anyhow = "1"
 clap = { version = "4.5", features = ["derive", "env"] }
 openwarband-assets.workspace = true
+openwarband-mcp.workspace = true
 openwarband-mission = { path = "../mission" }
 openwarband-play.workspace = true
+openwarband-screens = { path = "../screens" }
+openwarband-script = { path = "../script" }
 openwarband-site = { path = "../site" }
 openwarband-stage.workspace = true
 openwarband-version.workspace = true
 openwarband-words = { workspace = true, features = ["clap"] }
+
+[dev-dependencies]
+openwarband-render.workspace = true
+openwarband-window = { path = "../window" }

@@ -2,16 +2,19 @@
 
 use crate::{
     book::Book,
+    client::LATER,
+    edition::Edition,
     key::{Identity, Key},
-    link::{Channel, Happening, Limits, Link, PeerId},
+    link::{Channel, Happening, Limits, Link, PeerId, Silence},
     message::{
-        About, Asks, Head, House, MOST_STEPS, Shot, Standing, Steers, Sum, Tells, Ways, Whole,
+        About, Asks, Head, House, MOST_STEPS, Object, Shot, Standing, Steers, Tells, Ways, Whole,
+        flies,
     },
     row::{Keys, Row},
     socket::Sign,
     wire::{Wire, read, written},
 };
-use openwarband_mission::{AgentId, Control, Gear, Mission, Status, TEAMS};
+use openwarband_mission::{AgentId, Control, Gear, Mission, STEP, Status, TEAMS};
 use openwarband_script::{Chat, Machine, Newcomer, Seat, Tally, To};
 use openwarband_words::{Words, say};
 use std::{
@@ -21,6 +24,10 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+
+/// Seconds that strikes and shots of a guest look back at most, however slow his connection is. Whoever was hit must
+/// not have been behind a wall for long.
+const MOST_LATE: f32 = 0.3;
 
 /// How the server treats its guests.
 #[derive(Clone, Debug)]
@@ -73,7 +80,7 @@ pub enum Note {
 
 pub struct Server {
     link: Link,
-    sum: Sum,
+    edition: Edition,
     pub rules: Rules,
     /// Who has been here before, and who leads the server. Nothing that a guest says about himself makes him a leader.
     book: Option<Book>,
@@ -110,6 +117,7 @@ struct Guest {
     stage: Stage,
     /// The module has heard of him.
     is_known: bool,
+    silence: Silence,
     messages: Purse,
     bytes: Purse,
     steps: Steps,
@@ -186,9 +194,11 @@ impl Steps {
             None => self.idle += 1,
         }
         let control = self.last.control();
-        match self.idle > GOES_ON {
-            true => Control { look: control.look, ..Control::default() },
-            false => control,
+        match self.idle {
+            0 => control,
+            // What is done once is not done again.
+            1..=GOES_ON => Control { jumps: false, kicks: false, carries: None, ..control },
+            _ => Control { look: control.look, ..Control::default() },
         }
     }
 }
@@ -257,6 +267,8 @@ struct Known {
     status: Vec<Status>,
     gear: Vec<Gear>,
     ways: Vec<Ways>,
+    /// By the number of the thing.
+    things: Vec<Object>,
     /// Until when shots have been told.
     shots: f64,
     players: BTreeMap<i64, (About, Standing)>,
@@ -278,6 +290,9 @@ const MOST_STRANGERS: f64 = 120.0;
 
 /// Time for the first message.
 const GREETS: Duration = Duration::from_secs(10);
+
+/// Time to load a scene. Meanwhile somebody takes a place without playing.
+const LOADS: Duration = Duration::from_secs(300);
 
 /// People in one message.
 const TOGETHER: usize = 200;
@@ -330,6 +345,12 @@ fn house(machine: &Machine) -> House {
     }
 }
 
+/// All things of the mission, as guests who have loaded it have them.
+fn objects(machine: &Machine) -> Vec<Object> {
+    let things = machine.mission.iter().flat_map(|mission| mission.things.iter());
+    things.map(|(_, thing)| Object::news(thing)).collect()
+}
+
 /// One line without anything that is not seen.
 fn clean(text: &str, most: usize) -> String {
     let seen = text.trim().chars().filter(|letter| !letter.is_control());
@@ -337,12 +358,12 @@ fn clean(text: &str, most: usize) -> String {
 }
 
 impl Server {
-    /// Waits for guests who play the module with this sum, and remembers them in this folder. The machine has to be
+    /// Waits for guests who play the same, and remembers them in this folder. The machine has to be
     /// a server already, see [`Machine::host`].
     pub fn open(
         now: Instant,
         folder: &Path,
-        sum: Sum,
+        edition: Edition,
         machine: &mut Machine,
     ) -> Result<Self, Words> {
         let (book, key) = Book::open(folder).map_err(|error| {
@@ -351,16 +372,16 @@ impl Server {
         })?;
         machine.online.banned = book.banned.clone();
         let leaders = book.leaders.clone();
-        Ok(Self { book: Some(book), leaders, ..Self::new(now, &key, sum)? })
+        Ok(Self { book: Some(book), leaders, ..Self::new(now, &key, edition)? })
     }
 
     /// The same without remembering anybody.
-    pub fn new(now: Instant, key: &Key, sum: Sum) -> Result<Self, Words> {
+    pub fn new(now: Instant, key: &Key, edition: Edition) -> Result<Self, Words> {
         // Only the greeting and what scripts send come from guests.
         let limits = Limits { message: 1 << 16, ..Limits::default() };
         Ok(Self {
             link: Link::server(key, limits)?,
-            sum,
+            edition,
             rules: Rules::default(),
             book: None,
             leaders: BTreeSet::new(),
@@ -395,6 +416,7 @@ impl Server {
                     seat: None,
                     stage: Stage::Greets,
                     is_known: false,
+                    silence: Silence::default(),
                     messages: Purse::new(now, self.rules.messages),
                     bytes: Purse::new(now, self.rules.bytes),
                     steps: Steps::default(),
@@ -410,8 +432,10 @@ impl Server {
         }
         self.look_after(now, machine);
         let Some(mission) = &mut machine.mission else { return };
+        mission.keep_past(MOST_LATE);
         for guest in &mut self.guests {
             let control = guest.steps.next();
+            let delay = guest.peer.and_then(|peer| self.link.delay(peer)).unwrap_or_default();
             let player = guest.seat.and_then(|seat| machine.online.player(seat.number));
             let agent = player.and_then(|player| mission.agents.find(player.agent?));
             if let Some(agent) = agent {
@@ -422,18 +446,36 @@ impl Server {
                     _ => Control { look, ..Control::default() },
                 };
                 mission.agents.minds[agent].steered = true;
+                // What he sees has been on its way to him, is shown a moment later, and what he does about it has
+                // been on its way here.
+                let late = match guest.stage {
+                    Stage::Plays => delay.as_secs_f32() + LATER as f32 * STEP,
+                    _ => 0.0,
+                };
+                mission.sees_late(agent, late.min(MOST_LATE));
             }
         }
     }
 
     /// Those who wait too long, and those whom a script has thrown out.
     fn look_after(&mut self, now: Instant, machine: &mut Machine) {
+        for guest in self.guests.iter_mut().filter(|guest| guest.stage == Stage::Plays) {
+            if let Some(peer) = guest.peer
+                && guest.silence.step(self.link.heard(peer))
+            {
+                guest.silence = Silence::default();
+                self.link.miss(now, peer);
+            }
+        }
         for at in (0..self.guests.len()).rev() {
             let guest = &self.guests[at];
             let since = now.saturating_duration_since(guest.since);
             let is_out = guest.seat.is_some_and(|seat| !machine.online.has(seat));
             let why = match (guest.peer, guest.stage) {
                 _ if is_out => say!("the server has thrown you out", "服务器请你离开了"),
+                (Some(_), Stage::Loads) if since > LOADS => {
+                    say!("you have not loaded the scene in time", "载入场景用了太久")
+                }
                 (Some(_), Stage::Greets) if since > GREETS => {
                     say!("nobody has said who comes", "没有说是谁要进来")
                 }
@@ -504,8 +546,8 @@ impl Server {
             return self.dismiss(now, machine, at, why);
         }
         match (read::<Asks>(bytes), guest.stage) {
-            (Some(Asks::Hello { sum, about, password }), Stage::Greets) => {
-                self.greet(now, machine, at, sum, about, &password);
+            (Some(Asks::Hello { edition, about, password }), Stage::Greets) => {
+                self.greet(now, machine, at, &edition, about, &password);
             }
             (None, _) | (_, Stage::Greets) | (Some(Asks::Hello { .. }), _) => {
                 let why = say!("your game says something odd", "你的游戏发来了看不懂的内容");
@@ -542,17 +584,13 @@ impl Server {
         now: Instant,
         machine: &mut Machine,
         at: usize,
-        sum: Sum,
+        edition: &Edition,
         about: About,
         password: &str,
     ) {
         let (identity, address) = (self.guests[at].identity, self.guests[at].address);
         let hosting = &machine.online.hosting;
-        if sum != self.sum {
-            let why = say!(
-                "your copy of the module is not the same as that of the server",
-                "你的模组和服务器上的不一样"
-            );
+        if let Some(why) = self.edition.asks_of(edition) {
             return self.refuse(now, at, why);
         }
         if !hosting.password.is_empty() && hosting.password != password {
@@ -570,7 +608,7 @@ impl Server {
                 self.link.close(now, peer, why);
             }
             (self.guests[at].seat, self.guests[at].is_known) = (seat, is_known);
-            self.guests[at].stage = Stage::Loads;
+            (self.guests[at].stage, self.guests[at].since) = (Stage::Loads, now);
             self.welcome(now, machine, at);
             self.guests.swap_remove(old);
             return;
@@ -601,7 +639,7 @@ impl Server {
             }
         }
         self.guests[at].seat = Some(seat);
-        self.guests[at].stage = Stage::Loads;
+        (self.guests[at].stage, self.guests[at].since) = (Stage::Loads, now);
         self.notes.push(Note::Came { number: seat.number, name, identity, address });
         self.welcome(now, machine, at);
     }
@@ -645,7 +683,7 @@ impl Server {
     }
 
     /// What it tells those who look for servers.
-    pub fn sign(&self, module: &str, machine: &Machine) -> Sign {
+    pub fn sign(&self, machine: &Machine) -> Sign {
         let cut = |text: &str| clean(text, MOST_ON_SIGN);
         let mission = machine.mission.as_ref();
         let template = mission.and_then(|own| machine.data().missions.get(own.template as usize));
@@ -654,8 +692,8 @@ impl Server {
         let hosting = &machine.online.hosting;
         Sign {
             name: cut(&hosting.name),
-            module: cut(module),
-            sum: self.sum,
+            module: cut(&self.edition.module),
+            sum: self.edition.sum(),
             mission: template.map(|template| cut(&template.id)).unwrap_or_default(),
             scene: scene.map(|scene| cut(scene)).unwrap_or_default(),
             players: self.guests() as u32,
@@ -747,6 +785,7 @@ impl Server {
             let mut tells = self.news(machine, mission);
             tells.extend(struck.into_iter().map(|struck| Tells::Struck { struck }));
             tells.extend(self.changes(mission));
+            tells.extend(self.changed_things(mission));
             let clock = (!tells.is_empty()).then_some(Tells::Now { tick: self.tick });
             for tells in clock.into_iter().chain(tells) {
                 self.send_all(now, &written(&tells), |guest| guest.stage == Stage::Plays);
@@ -779,9 +818,10 @@ impl Server {
         known.begun = begun;
         known.count += 1;
         (known.there, known.status, known.gear, known.ways) = Default::default();
+        known.things = objects(machine);
         known.shots = 0.0;
         for guest in self.guests.iter_mut().filter(|guest| guest.seat.is_some()) {
-            guest.stage = Stage::Loads;
+            (guest.stage, guest.since) = (Stage::Loads, now);
         }
         if let Some(mission) = self.known.mission(machine) {
             self.send_all(now, &written(&mission), |_| true);
@@ -849,6 +889,25 @@ impl Server {
                 self.tell(now, at, &Tells::Gold { gold });
             }
         }
+    }
+
+    /// What has become of the things in the scene.
+    fn changed_things(&mut self, mission: &Mission) -> Vec<Tells> {
+        let (known, mut tells) = (&mut self.known.things, vec![]);
+        for (id, thing) in mission.things.iter() {
+            let news = Object::news(thing);
+            // One that flies is put right again and again, in case it has bounced off somebody.
+            let is_due = flies(thing) && self.tick.is_multiple_of(10);
+            if known.get(id) == Some(&news) && !is_due {
+                continue;
+            }
+            tells.push(Tells::Thing { id, thing: Object::of(thing, mission.time) });
+            match known.get_mut(id) {
+                Some(known) => *known = news,
+                None => known.push(news),
+            }
+        }
+        tells
     }
 
     /// Those who have come since the last step.
@@ -932,7 +991,11 @@ impl Server {
                 all: ids.iter().map(|id| whole(machine, mission, *id)).collect(),
             });
             let come: Vec<_> = come.collect();
-            for tells in [Tells::Now { tick: self.tick }].into_iter().chain(come) {
+            let apart = mission.things.iter().filter(|(_, thing)| thing.is_apart());
+            let things: Vec<_> = apart
+                .map(|(id, thing)| Tells::Thing { id, thing: Object::of(thing, mission.time) })
+                .collect();
+            for tells in [Tells::Now { tick: self.tick }].into_iter().chain(come).chain(things) {
                 self.tell(now, at, &tells);
             }
             let guest = &mut self.guests[at];

@@ -2,8 +2,8 @@
 
 use anyhow::{Context, Result};
 use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
-use openwarband_play::{Language, Ticks};
-use openwarband_server::{House, Setup};
+use openwarband_play::{Language, Places, Ticks};
+use openwarband_server::{Game, Part, Setup};
 use openwarband_version::VERSION;
 use openwarband_words::arguments;
 use std::{
@@ -41,7 +41,11 @@ const CHINESE: &[(&str, &str)] = &[
     ("folder", "服务器保存密钥、玩家名册和禁止名单的文件夹"),
     ("address", "玩家连接的地址"),
     ("port", "端口。这里和文件里的 set_port 都没写时是 7340"),
-    ("plugins", "插件所在的文件夹"),
+    ("plugins", "插件所在的文件夹，可以写几个。不写时用这台电脑上玩家的"),
+    (
+        "setup",
+        "用哪份配置，配置说明哪些插件打开、按什么顺序，见 openwarband layers。不写时用上次的",
+    ),
     ("language", "消息的语言，不写时跟随系统"),
 ];
 
@@ -69,9 +73,13 @@ struct Arguments {
     /// The port, which is 7340 if neither this nor `set_port` in the file says anything else.
     #[arg(long)]
     port: Option<u16>,
-    /// Folders with plugins.
+    /// A folder with plugins, or several of them. Those of the player on this machine if left out.
     #[arg(long)]
     plugins: Vec<PathBuf>,
+    /// The setup that says which plugins are on and in which order, see `openwarband layers`. The one that was used
+    /// last if left out.
+    #[arg(long, value_name = "NAME")]
+    setup: Option<String>,
     /// The language of messages. That of the system if left out.
     #[arg(long)]
     language: Option<Speech>,
@@ -115,18 +123,28 @@ fn main() -> Result<()> {
         None => vec![],
     };
     let port = arguments.port.or_else(|| port_in(&lines)).unwrap_or(openwarband_play::net::PORT);
-    let mut house = House::open(Setup {
-        game: arguments.game,
-        module: arguments.module,
+    let own = openwarband_mcp::key::usual_place()?;
+    let mut plugins = arguments.plugins;
+    if plugins.is_empty() && own.with_file_name("plugins").is_dir() {
+        plugins.push(own.with_file_name("plugins"));
+    }
+    let setup = Setup {
+        places: Places {
+            game: arguments.game,
+            module: arguments.module,
+            plugins,
+            only: vec![],
+            setups: Some(own.with_file_name("setups")),
+            setup: arguments.setup,
+        },
         keeps: arguments.folder,
-        address: Some((arguments.address, port).into()),
-        plugins: arguments.plugins,
         language,
-    })?;
+    };
+    let mut house = Game::open(setup, Part::Server((arguments.address, port).into()))?;
     if let Some(address) = house.address() {
         println!("{address}");
     }
-    let run = |house: &mut House, line: &str| match house.command(line, language) {
+    let run = |house: &mut Game, line: &str| match house.command(line, language) {
         Ok(said) if said.is_empty() => {}
         Ok(said) => println!("{said}"),
         Err(why) => eprintln!("{line}: {why}"),

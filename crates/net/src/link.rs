@@ -72,7 +72,8 @@ pub struct Limits {
     pub message: usize,
     /// Bytes on one channel that wait until they are sent. Whoever does not take them is let go.
     pub waiting: usize,
-    /// Without a sign of life for so long, a connection is over.
+    /// Without a sign of life for so long, a connection is over. It is longer than anybody needs to load a scene,
+    /// because his game says nothing meanwhile. Whoever has loaded his is missed sooner, see [`Silence`].
     pub silence: Duration,
 }
 
@@ -83,8 +84,28 @@ impl Default for Limits {
             connections_by_address: 16,
             message: 1 << 20,
             waiting: 1 << 24,
-            silence: Duration::from_secs(10),
+            silence: Duration::from_secs(60),
         }
+    }
+}
+
+/// Notices when nothing comes from somebody any more who should be playing. It counts steps and not time, so that a
+/// game that has stood still itself does not take others for gone.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Silence {
+    heard: u64,
+    steps: u32,
+}
+
+/// Ten seconds.
+const MOST_SILENT: u32 = 600;
+
+impl Silence {
+    /// A step has passed. True once it has been silent for too long.
+    pub fn step(&mut self, heard: u64) -> bool {
+        self.steps = if heard == self.heard { self.steps + 1 } else { 0 };
+        self.heard = heard;
+        self.steps > MOST_SILENT
     }
 }
 
@@ -97,6 +118,7 @@ const PACKETS_WAITING: usize = 1 << 16;
 /// Why a connection was closed from this side, by numbers of our own.
 const LEAVES: u32 = 0;
 const MISBEHAVES: u32 = 1;
+const MISSED: u32 = 2;
 
 struct Outgoing {
     stream: Option<StreamId>,
@@ -110,6 +132,8 @@ struct Peer {
     outgoing: [Outgoing; 2],
     /// What has come of messages that are not whole yet.
     incoming: BTreeMap<StreamId, Vec<u8>>,
+    /// Packets that have come from him.
+    heard: u64,
     /// Said once it is over, with whether it was lost.
     why: Option<(Words, bool)>,
 }
@@ -221,7 +245,8 @@ impl Link {
         let id = PeerId(self.count);
         let outgoing = CHANNELS.map(|_| Outgoing { stream: None, queue: VecDeque::new() });
         let incoming = BTreeMap::new();
-        let peer = Peer { id, connection, is_there: false, outgoing, incoming, why: None };
+        let peer =
+            Peer { id, connection, is_there: false, outgoing, incoming, heard: 0, why: None };
         self.peers.insert(handle, peer);
         self.handles.insert(id, handle);
         id
@@ -234,6 +259,7 @@ impl Link {
         match event {
             Some(DatagramEvent::ConnectionEvent(handle, event)) => {
                 if let Some(peer) = self.peers.get_mut(&handle) {
+                    peer.heard += 1;
                     peer.connection.handle_event(event);
                 }
             }
@@ -342,6 +368,11 @@ impl Link {
         peer.connection.datagrams().send(bytes.into(), true).is_ok()
     }
 
+    /// How many packets have come from him. Whoever is there sends some all the time.
+    pub fn heard(&self, from: PeerId) -> u64 {
+        self.handles.get(&from).and_then(|handle| self.peers.get(handle)).map_or(0, |own| own.heard)
+    }
+
     /// Whether all packets for him have left.
     pub fn is_clear(&mut self, to: PeerId) -> bool {
         let room = self.peer(to).map(|peer| peer.connection.datagrams().send_buffer_space());
@@ -358,6 +389,15 @@ impl Link {
     pub fn delay(&self, to: PeerId) -> Option<Duration> {
         let peer = self.peers.get(self.handles.get(&to)?)?;
         Some(peer.connection.rtt())
+    }
+
+    /// Takes a connection for lost. If the other side is still there, it is told, and may come back.
+    pub(crate) fn miss(&mut self, now: Instant, peer: PeerId) {
+        if let Some(peer) = self.peer(peer) {
+            let why = say!("the other side does not answer", "对方没有回应");
+            peer.end(now, MISSED, why.clone());
+            peer.why = Some((why, true));
+        }
     }
 
     /// Ends a connection. The other side is told why.
@@ -430,7 +470,12 @@ impl Peer {
                 if self.is_there
                     || self.why.is_none() && !matches!(reason, ConnectionError::LocallyClosed)
                 {
-                    let is_lost = !matches!(reason, ConnectionError::ApplicationClosed(_));
+                    let is_lost = match &reason {
+                        ConnectionError::ApplicationClosed(closed) => {
+                            closed.error_code == VarInt::from_u32(MISSED)
+                        }
+                        _ => true,
+                    };
                     self.why = Some((reason_of(&reason), is_lost));
                 }
                 self.is_there = false;

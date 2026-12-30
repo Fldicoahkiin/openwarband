@@ -325,6 +325,7 @@ impl Mission {
         self.time += f64::from(seconds);
         // Whoever wanted to answer has done so.
         self.asks.forget();
+        (self.replays, self.asks.quiet) = (self.follows, self.follows);
         self.think();
         let all: Vec<AgentId> = (0..self.agents.len()).collect();
         self.move_people(&all, ground, seconds);
@@ -335,6 +336,7 @@ impl Mission {
         self.fly(ground, seconds);
         self.move_things(ground);
         self.let_go();
+        (self.replays, self.asks.quiet) = (false, false);
         self.remember();
     }
 

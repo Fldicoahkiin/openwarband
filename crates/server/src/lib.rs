@@ -1,5 +1,5 @@
 //! A server without a window for games that several people play.
 
-mod house;
+mod game;
 
-pub use house::{House, Setup};
+pub use game::{Game, Part, Setup};

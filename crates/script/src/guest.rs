@@ -159,17 +159,8 @@ impl Machine {
 
     /// Somebody is not in the mission any more.
     pub fn take_away(&mut self, id: AgentId) {
-        let Some(mission) = &mut self.mission else { return };
-        if mission.agents.there.get(id) != Some(&true) {
-            return;
-        }
-        mission.agents.mount(id, None);
-        if let Some(rider) = mission.agents.riding[id].rider {
-            mission.agents.mount(rider, None);
-        }
-        mission.agents.there[id] = false;
-        if mission.player == Some(id) {
-            mission.player = None;
+        if let Some(mission) = &mut self.mission {
+            mission.remove(id);
         }
         self.online.players().filter(|p| p.agent == Some(id as i64)).for_each(|p| p.agent = None);
     }

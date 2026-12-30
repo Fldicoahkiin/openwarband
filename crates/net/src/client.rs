@@ -6,9 +6,10 @@
 //! a second ago, between two moments that the server has told.
 
 use crate::{
+    edition::Edition,
     key::{Identity, Key},
-    link::{Channel, Happening, Limits, Link, PeerId},
-    message::{About, Asks, Head, House, MOST_STEPS, Standing, Steers, Sum, Tells},
+    link::{Channel, Happening, Limits, Link, PeerId, Silence},
+    message::{About, Asks, Head, House, MOST_STEPS, Standing, Steers, Tells},
     row::{Keys, Row, between},
     wire::{Reader, Wire, read, written},
 };
@@ -47,8 +48,7 @@ pub struct Line {
 pub struct Visitor {
     pub about: About,
     pub password: String,
-    /// The sum of the tables of his module.
-    pub sum: Sum,
+    pub edition: Edition,
     /// The key that this server had the last time. If it has another one now, it is not the same server, and does
     /// not get the password.
     pub trusts: Option<Identity>,
@@ -74,6 +74,7 @@ pub struct Client {
     tallies: [Tally; TEAMS],
     is_busy: bool,
     said: Vec<Line>,
+    silence: Silence,
 }
 
 /// What is known of the present mission.
@@ -117,11 +118,11 @@ struct Clock {
 }
 
 /// Steps between what the server does and what is shown: a tenth of a second.
-const LATER: f64 = 6.0;
+pub(crate) const LATER: f64 = 6.0;
 
 /// How long a connection is tried again, and how often.
 const GOES_BACK: Duration = Duration::from_secs(60);
-const TRIES: Duration = Duration::from_secs(3);
+const TRIES: Duration = Duration::from_secs(4);
 
 /// Moments that are kept: more than are ever shown.
 const MOST_MOMENTS: usize = 32;
@@ -133,8 +134,9 @@ const FAR: f32 = 2.0;
 /// The share of the difference that is made up for with each packet.
 const MENDS: f32 = 0.2;
 
-/// Steps for which somebody may do something else here than on the server.
-const ODD: u8 = 15;
+/// Steps for which the legs and the upper body of somebody may do something else here than on the server. What follows
+/// from his keys begins here at the same time, so the upper body only differs if there is more to it.
+const ODD: [u8; 2] = [15, 4];
 
 impl Clock {
     /// A packet has come with this clock.
@@ -227,6 +229,7 @@ impl Client {
             tallies: Default::default(),
             is_busy: false,
             said: vec![],
+            silence: Silence::default(),
         })
     }
 
@@ -286,15 +289,30 @@ impl Client {
             return;
         }
         if self.again.is_some_and(|again| again <= now) {
-            self.again = None;
+            // One that has had no answer yet asks less and less often, so a new one is begun.
+            if let Some(peer) = self.peer.take() {
+                self.link.close(now, peer, say!("he tries again", "重新连接"));
+            }
+            if self.until.is_some_and(|until| until <= now) {
+                let why = say!("the server does not answer", "服务器没有回应");
+                return self.end(machine, why);
+            }
+            self.again = Some(now + TRIES);
             self.peer = self.link.connect(now, self.address).ok();
+        }
+        if self.going == Going::Plays
+            && let Some(peer) = self.peer
+            && self.silence.step(self.link.heard(peer))
+        {
+            self.silence = Silence::default();
+            self.link.miss(now, peer);
         }
         self.link.step(now);
         let happened: Vec<_> = self.link.take().collect();
         for happening in happened {
             match happening {
                 Happening::Arrived { peer, identity, .. } if self.peer == Some(peer) => {
-                    let Visitor { about, password, sum, trusts } = self.visitor.clone();
+                    let Visitor { about, password, edition, trusts } = self.visitor.clone();
                     if trusts.is_some_and(|trusts| trusts != identity) {
                         let why = say!(
                             "at this address is another server than the last time",
@@ -303,9 +321,10 @@ impl Client {
                         self.link.close(now, peer, why.clone());
                         return self.end(machine, why);
                     }
+                    self.again = None;
                     // Whoever comes back wants the same one.
                     self.visitor.trusts = Some(identity);
-                    self.ask(now, &Asks::Hello { sum, about, password });
+                    self.ask(now, &Asks::Hello { edition, about, password });
                 }
                 Happening::Message { peer, bytes, .. } if self.peer == Some(peer) => {
                     let Some(tells) = read::<Tells>(&bytes) else {
@@ -338,10 +357,10 @@ impl Client {
 
     /// The connection is gone. If it was lost, he tries to come back for a while.
     fn lose(&mut self, now: Instant, machine: &mut Machine, why: Words, is_lost: bool) {
-        let until = *self.until.get_or_insert(now + GOES_BACK);
-        if !is_lost || !self.was_in || now >= until {
+        if !is_lost || !self.was_in {
             return self.end(machine, why);
         }
+        self.until.get_or_insert(now + GOES_BACK);
         (self.peer, self.again) = (None, Some(now + TRIES));
         self.going = Going::Connects;
     }
@@ -515,13 +534,12 @@ impl Client {
         if let Some(me) = me {
             mission.agents.controls[me] = keys.control();
         }
-        let time = mission.time;
+        // What is shot and what falls to the ground comes from the server.
+        mission.follows = true;
         if !machine.step_mission(ground) {
             return;
         }
         let Some(mission) = &mut machine.mission else { return };
-        // Shots come from the server, because it knows where they go.
-        mission.missiles.retain(|missile| missile.born <= time);
         self.show.place(mission, me, mine);
         let show = &mut self.show;
         show.number += 1;
@@ -572,11 +590,16 @@ impl Client {
                     (agents.able[id], agents.lives[id].most) = (ways.able, ways.most);
                     agents.bodies[id].fixed = ways.fixed;
                 }
+                Tells::Thing { id, thing } => {
+                    if let Some(mission) = &mut machine.mission {
+                        let thing = thing.thing(mission.time);
+                        _ = mission.receive_thing(id, thing);
+                    }
+                }
                 Tells::Shot { shot } if there(shot.by) => {
                     let Some(mission) = &mut machine.mission else { continue };
-                    // Whoever has no room for it does not see it. That it was shot is told where he does it.
+                    // Whoever has no room for it does not see it.
                     _ = mission.add_missile(shot.by, shot.at, shot.flies, shot.weapon, shot.item);
-                    mission.take_shots();
                 }
                 _ => {}
             }
@@ -688,7 +711,7 @@ impl Show {
                 let does_here = mission.agents.doing[id].channels[part].action();
                 let odd = &mut track.odd[part];
                 *odd = if does_here == told.map(|told| told.0) { 0 } else { *odd + 1 };
-                if *odd > ODD {
+                if *odd > ODD[part] {
                     *odd = 0;
                     does(
                         mission,

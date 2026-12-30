@@ -6,21 +6,21 @@
 mod book;
 mod client;
 mod console;
+mod edition;
 mod key;
 mod link;
 mod message;
 mod row;
 mod server;
 mod socket;
-mod sum;
 mod wire;
 
 pub use book::key_in;
 pub use client::{Client, Going, Line, Visitor};
 pub use console::Console;
+pub use edition::Edition;
 pub use key::{Identity, Key};
 pub use link::{Channel, Happening, Limits, Link, PeerId};
-pub use message::{About, Sum};
+pub use message::About;
 pub use server::{Note, Rules, Server};
 pub use socket::{Found, PORT, Search, Sign, Socket};
-pub use sum::sum_of;

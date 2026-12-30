@@ -617,6 +617,28 @@ impl Mission {
         others.sort();
     }
 
+    /// Puts something at this number as somebody else has it, whatever was there. Numbers before it that nobody has
+    /// had yet stand for things that are gone.
+    pub fn receive_thing(&mut self, id: ThingId, thing: Thing) -> Result<(), Words> {
+        if id >= MOST_THINGS {
+            return Err(say!("there is no thing {id}", "没有编号是 {id} 的物件"));
+        }
+        while self.things.len() <= id {
+            self.things.all.push(Thing { there: false, changes: 1, ..thing.clone() });
+        }
+        self.things.detach(id);
+        let changes = self.things.all[id].changes;
+        let (class, kind, there) = (thing.sort.class(), thing.kind, thing.there);
+        self.things.all[id] = Thing { changes, ..thing };
+        self.things.all[id].changed();
+        if there {
+            let of = self.things.kinds.entry((class, kind)).or_default();
+            of.insert(of.partition_point(|other| *other < id), id);
+            self.follow_kind(id);
+        }
+        Ok(())
+    }
+
     /// Makes something else out of a thing, which stays where it is.
     pub fn replace_thing(&mut self, id: ThingId, sort: Sort, kind: i64) {
         let Some(mut thing) = self.things.get(id).filter(|thing| thing.there).cloned() else {

@@ -1,8 +1,8 @@
 //! Other people in the game: a server that lets them in, or the way to one.
 
 use openwarband_mission::Ground;
-use openwarband_net::{Client, Console, Going, Key, PORT, Server, Sign, Socket, Visitor, sum_of};
-use openwarband_script::{Folder, Machine, Newcomer};
+use openwarband_net::{Client, Console, Edition, Going, Key, PORT, Server, Sign, Socket, Visitor};
+use openwarband_script::{Machine, Newcomer};
 use openwarband_words::{Words, say};
 use std::{
     fmt,
@@ -33,8 +33,6 @@ pub struct House {
     pub server: Server,
     pub console: Console,
     socket: Socket,
-    /// The name of the module.
-    module: String,
     sign: Sign,
     steps: u64,
 }
@@ -57,16 +55,15 @@ impl House {
         address: Option<SocketAddr>,
         player: Option<Newcomer>,
     ) -> Result<Self, Words> {
-        let sum = sum(machine)?;
+        let edition = edition(machine)?;
         let address = address.unwrap_or((Ipv4Addr::UNSPECIFIED, PORT).into());
         let socket = Socket::open(address).map_err(|error| closed(address, &error))?;
         machine.host(player);
         machine.quick_start();
         Ok(Self {
-            server: Server::open(Instant::now(), keeps, sum, machine)?,
+            server: Server::open(Instant::now(), keeps, edition, machine)?,
             console: Console::default(),
             socket,
-            module: machine.folder().map(Folder::name).unwrap_or_default(),
             sign: Sign::default(),
             steps: 0,
         })
@@ -78,9 +75,10 @@ impl House {
     }
 }
 
-fn sum(machine: &Machine) -> Result<openwarband_net::Sum, Words> {
+/// The module that is open here, with its plugins.
+pub(crate) fn edition(machine: &Machine) -> Result<Edition, Words> {
     let folder = machine.folder().ok_or_else(|| say!("no module is open", "没有打开模组"))?;
-    sum_of(folder)
+    Edition::of(folder)
         .map_err(|error| say!("the module cannot be read: {error}", "模组读不了：{error}"))
 }
 
@@ -91,7 +89,7 @@ impl Away {
         key: &Key,
         mut who: Visitor,
     ) -> Result<Self, Words> {
-        who.sum = sum(machine)?;
+        who.edition = edition(machine)?;
         let socket = Socket::towards(address).map_err(|error| closed(address, &error))?;
         Ok(Self { client: Client::new(Instant::now(), key, address, who)?, socket })
     }
@@ -112,7 +110,7 @@ impl Others {
         match self {
             Self::Server(house) => {
                 if house.steps.is_multiple_of(60) {
-                    house.sign = house.server.sign(&house.module, machine);
+                    house.sign = house.server.sign(machine);
                 }
                 house.steps += 1;
                 house.socket.read(now, house.server.link(), Some(&house.sign));
