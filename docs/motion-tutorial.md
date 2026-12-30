@@ -190,7 +190,7 @@ Any GLB, glTF or FBX file with a skeleton works, as long as the movements are in
 | You see | What to do |
 |---|---|
 | No legs found | Feet are found by names: `foot` or `ankle`, and a side, such as `foot.L`, `RightFoot` or `mixamorig:LeftFoot` |
-| A walk without a speed, or with a wrong one | Let the bone `root` carry him forward. If he walks on the spot, [leave out](motion.md#model) `speed` and `feet`, and the engine takes the speed from how fast his feet pass over the ground |
+| A walk without a speed, or with a wrong one | Let the bone `root` carry him forward. If he walks on the spot, the engine takes the speed from how fast his feet pass over the ground, or from [`speed`](motion.md#model) in the file |
 | A strike without a time in which it counts | Write the time into the graph: `at = { 0.28, 0.46 }` |
 | No movements for getting up | Use any that begins on the ground. Without `get_up` he stays where he lies |
 

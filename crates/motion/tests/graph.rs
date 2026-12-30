@@ -198,3 +198,26 @@ fn nonsense_about_movements_is_left_out() {
         assert!(abouts(bytes).is_empty());
     }
 }
+
+#[test]
+fn a_walk_on_the_spot_goes_as_fast_as_the_file_says_or_as_its_feet_do() {
+    let speed = |root: f32, extras: &str| support::walks(root, extras).movements[0].speed;
+    const FEET: &str = r#""feet": {"right": [[0, 0.6]], "left": [[0, 0.1], [0.5, 1]]}"#;
+    let by_feet = speed(0.0, "{}");
+    assert!((by_feet - 1.07).abs() < 0.05, "{by_feet}");
+    assert_eq!(speed(0.0, &format!("{{{FEET}}}")), by_feet);
+    for extras in [r#"{"speed": 1.4}"#.to_owned(), format!(r#"{{"speed": 1.4, {FEET}}}"#)] {
+        assert!((speed(0.0, &extras) - 1.4).abs() < 1e-4, "{extras}");
+    }
+    assert_eq!(speed(0.0, r#"{"speed": 0}"#), 0.0);
+    // Where the root goes, that counts.
+    assert!((speed(2.0, r#"{"speed": 1.4}"#) - 2.0).abs() < 1e-4);
+}
+
+#[test]
+fn a_walk_goes_against_the_way_of_its_feet_whatever_else_the_file_says() {
+    let whole = |extras: &str| support::walks(0.0, extras).movements[0].whole.at;
+    let ahead = whole(r#"{"speed": 1.4}"#);
+    assert!((ahead - glam::Vec3::Y * 1.4).length() < 0.01, "{ahead}");
+    assert_eq!(whole(r#"{"speed": 1.4, "toward": 1.57}"#), ahead);
+}

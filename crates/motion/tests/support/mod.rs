@@ -135,6 +135,45 @@ pub fn sticks() -> Arc<Figure> {
     Arc::new(Figure::new(model, abouts(about.as_bytes())).unwrap())
 }
 
+/// The same figure with one walk, that goes so many metres ahead with its root in a second. Its feet pass
+/// over the ground at 1.07 m/s. `extras` is what the file says about it.
+pub fn walks(root: f32, extras: &str) -> Arc<Figure> {
+    let node = |name: &str| BONES.iter().position(|bone| bone.0 == name).unwrap();
+    let nodes = BONES.map(|(name, parent, at)| Node {
+        name: name.into(),
+        parent: (!parent.is_empty()).then(|| node(parent)),
+        rest: Transform { translation: at.into(), ..Transform::IDENTITY },
+        ..Node::default()
+    });
+    let turn = |bone: &str, late: f32, angle: fn(f32) -> f32| {
+        let times: Vec<f32> = (0..=20).map(|n| n as f32 / 20.0).collect();
+        let values = times.iter().map(|t| Quat::from_rotation_x(angle((t + late).fract())));
+        let values = values.collect();
+        let curve = Curve { times, values, shape: CurveShape::Linear };
+        Track { node: node(bone), rotation: Some(Turn::Whole(curve)), ..Track::default() }
+    };
+    // It stands for six tenths of the round, and comes back with a bent knee.
+    let thigh = |t: f32| if t < 0.6 { 0.35 - 0.7 * t / 0.6 } else { 1.75 * (t - 0.6) - 0.35 };
+    let shin = |t: f32| if t < 0.6 { 0.0 } else { -4.0 * (t - 0.6).min(1.0 - t) };
+    let way = Track {
+        node: node("root"),
+        translation: Some(Vector::Whole(Curve {
+            times: vec![0.0, 1.0],
+            values: vec![Vec3::ZERO, Vec3::Y * root],
+            shape: CurveShape::Linear,
+        })),
+        ..Track::default()
+    };
+    let legs = [("thigh.R", 0.0, thigh as fn(f32) -> f32), ("thigh.L", 0.5, thigh)];
+    let shins = [("shin.R", 0.0, shin as fn(f32) -> f32), ("shin.L", 0.5, shin)];
+    let turns = legs.into_iter().chain(shins).map(|(bone, late, angle)| turn(bone, late, angle));
+    let tracks = std::iter::once(way).chain(turns).collect();
+    let clip = Clip { name: "walk".into(), end: 1.0, tracks, ..Clip::default() };
+    let model = Model { nodes: nodes.into(), clips: vec![clip], ..Model::default() };
+    let about = format!("{{\"animations\": [{{\"extras\": {extras}}}]}}");
+    Arc::new(Figure::new(model, abouts(about.as_bytes())).unwrap())
+}
+
 /// A graph for the figure of sticks.
 pub const GOOD: &str = r#"return {
 	takes = {

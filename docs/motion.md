@@ -205,9 +205,9 @@ A movement in a glTF or GLB file can carry `extras`:
 | `loops` | It goes on from the start | It does if the last pose is the first one |
 | `feet` | From which second to which each foot stands | When it is near the ground and moves as the ground does |
 | `at` | From which second to which a blow counts, for states with `at = "file"` | Never |
-| [ ] `speed` | Metres a second, for a walk on the spot. This number is not read yet | How far `root` goes, or how fast the ground passes under the feet |
+| `speed` | Metres a second, for a walk on the spot | How fast the ground passes under the feet |
 
-What is left out is worked out from the movement itself, so other formats work too. **Write neither `feet` nor `speed` for a walk on the spot:** with either of them, the engine takes it for a movement that goes nowhere. Where a bone called `root` carries the figure along, neither changes the speed. A wrong entry in `extras` is no error and counts as left out. [`look`](#tools) shows what was read.
+What is left out is worked out from the movement itself, so other formats work too. Where a bone called `root` carries the figure along, it goes as far as that does, and `speed` changes nothing. A wrong entry in `extras` is no error and counts as left out. [`look`](#tools) shows what was read.
 
 The engine finds bones by their names. Capitals do not matter, nor does a prefix such as `mixamorig:`.
 

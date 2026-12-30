@@ -40,9 +40,8 @@ pub struct About {
     pub loops: Option<bool>,
     /// For the right leg and the left one, from when to when it stands.
     pub feet: Option<[Vec<[f32; 2]>; 2]>,
-    /// Metres a second, and the direction: 0 is ahead, a quarter turn is to the left.
+    /// Metres a second, for a movement on the spot that is meant to go.
     pub speed: Option<f32>,
-    pub toward: Option<f32>,
     /// From when to when a blow counts.
     pub at: Vec<[f32; 2]>,
 }
@@ -94,7 +93,6 @@ impl About {
             loops: extras["loops"].as_bool(),
             feet: feet.is_object().then(|| [times(&feet["right"]), times(&feet["left"])]),
             speed: number(&extras["speed"]),
-            toward: number(&extras["toward"]),
             at: times(&extras["at"]),
         }
     }
@@ -226,7 +224,6 @@ pub struct Movement {
     pub stands: Vec<Vec<Stand>>,
     /// Metres a second over the ground, on average.
     pub speed: f32,
-    pub toward: f32,
     pub at: Vec<[f32; 2]>,
     /// The way from start to end.
     pub whole: Rigid,
@@ -295,7 +292,6 @@ impl Movement {
             loops: false,
             stands: vec![vec![]; figure.legs.len()],
             speed: 0.0,
-            toward: 0.0,
             at: about.at.iter().copied().filter(|[a, b]| *a <= *b && *a >= 0.0).collect(),
             whole: Rigid::IDENTITY,
             goes: false,
@@ -311,12 +307,15 @@ impl Movement {
         out.whole = out.way_within(figure, length);
         out.loops = about.loops.unwrap_or_else(|| out.closes(figure));
         let seen = Feet::watch(figure, &out);
-        if about.speed.is_none() && about.feet.is_none() && out.loops && length > 0.0 {
-            // A walk on the spot: the ground goes by under the feet that stand.
-            if out.whole.at.length() < 0.05 {
-                out.drift = -seen.speed();
-                out.whole.at = out.drift * length;
-            }
+        if length > 0.0 && out.whole.at.length() < 0.05 {
+            // On the spot. The ground goes by under the feet that stand, which also tells the direction.
+            let seen = -seen.speed();
+            out.drift = match about.speed {
+                Some(speed) => seen.normalize_or(Vec3::Y) * speed,
+                None if out.loops => seen,
+                None => Vec3::ZERO,
+            };
+            out.whole.at += out.drift * length;
         }
         let far = |n: u8| out.way_within(figure, length * f32::from(n) / 32.0).at.length();
         let far = (1..=32).map(far).fold(0.0, f32::max);
@@ -324,7 +323,6 @@ impl Movement {
         if length > 0.0 {
             let way = out.whole.at;
             out.speed = way.length() / length;
-            out.toward = if way.length() > 1e-3 { (-way.x).atan2(way.y) } else { 0.0 };
             if !within(out.speed, MOST_SPEED) {
                 return refuse(say!(
                     "goes more than {MOST_SPEED} m in a second. {unit}",
