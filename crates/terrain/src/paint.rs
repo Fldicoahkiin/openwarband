@@ -15,6 +15,18 @@ pub struct Paint {
     pub kinds: Vec<(u16, Vec<u8>)>,
 }
 
+impl Paint {
+    /// How much of a corner no painted kind covers.
+    pub fn leaves(&self, x: usize, y: usize) -> f32 {
+        if x >= self.columns {
+            return 1.0;
+        }
+        let share = |(_, shares): &(u16, Vec<u8>)| shares.get(y * self.columns + x).copied();
+        let shares = self.kinds.iter().map(|kind| f32::from(share(kind).unwrap_or(0)) / 255.0);
+        shares.fold(1.0, |left, share| left * (1.0 - share))
+    }
+}
+
 /// Lays the paint on the ground, corner on corner from the first one. What reaches beyond the ground is left
 /// out, and what the paint does not reach stays as it is.
 pub fn paint(ground: &mut Terrain, _: &mut Dice) {

@@ -95,6 +95,7 @@ A ground has 40 to 250 squares along each side. `openwarband-terrain` makes it i
 | `rough rock` | Moves corners of bare rock up or down |
 | `squares` | Works out how much is seen of each kind on each square |
 | `paint` | Adds the heights and colours of the scene file |
+| `tint` | Makes some places of green country greener, others a little yellow or violet |
 | `planes`, `last normals` | Unfolds squares that are almost level |
 
 A program that uses the packages can leave out steps, replace them, or add some:
@@ -143,7 +144,7 @@ People need as much room as in the original: a gap of 60.5 cm between two walls 
 <a id="grass"></a>
 ## Grass
 
-Trees and bushes are in the scene file. Kinds that `flora_kinds.txt` calls grass are not: they are sown on the ground where the table lets them grow, as densely as it says. The same place always has the same grass, and `place.grass` in a scene changes how much there is.
+Trees and bushes are in the scene file. Kinds that `flora_kinds.txt` calls grass are not: they grow by themselves on the green ground of the region, and not on paths, earth or painted steppe. The kinds that the table guarantees are always there, with three others that the terrain code chooses, as densely as the table says. `bare` in the code leaves them out, and `place.grass` in a scene changes how much there is.
 
 - [ ] Tufts stand where they do in the original.
 
@@ -262,8 +263,7 @@ Shapes, places of props and trees, shadows, sky and light agree. These differ:
 
 | Place | Difference |
 |---|---|
-| Under the open sky | Grass and low bushes stand elsewhere |
-| | Green ground has patches of a stronger green in the original |
+| Under the open sky | Grass and low bushes, and the patches of a stronger green, lie elsewhere |
 | `scn_town_1_arena` | Five trees outside the wall are missing, because their names are not in `flora_kinds.txt` |
 | Rooms | Flames have other shapes |
 

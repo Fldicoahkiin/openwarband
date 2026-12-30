@@ -95,6 +95,7 @@ openwarband tour > places.json                        # 把模组的场景逐个
 | `rough rock` | 光石头的角上下挪一点 |
 | `squares` | 算出每一格上每种地面能看到多少 |
 | `paint` | 加上场景文件里刷的高度和颜色 |
+| `tint` | 让绿地有的地方更绿，有的地方稍微偏黄或偏紫 |
 | `planes`、`last normals` | 几乎平的格子不折 |
 
 用这些包写程序时，可以去掉一步、换掉一步或者加一步：
@@ -143,7 +144,7 @@ library.recipe.add(Some("river"), "crater", Arc::new(|ground, dice| {
 <a id="grass"></a>
 ## 草
 
-树和灌木写在场景文件里。`flora_kinds.txt` 里标成草的不在，它们按表里写的地面和密度撒上去。同一个场景每次长出来的草都一样，场景里的 `place.grass` 改变草有多少。
+树和灌木写在场景文件里。`flora_kinds.txt` 里标成草的不在，它们自己长在这个地区的绿地上，路、泥土和刷上去的草原上不长。表里标了一定会有的几种总是在，再由地形代码选三种，密度按表里写的。代码里写了不长草的场景没有，场景里的 `place.grass` 改变草有多少。
 
 - [ ] 草丛长在和原版相同的位置。
 
@@ -262,8 +263,7 @@ renderer.create_technique(TechniqueCode::new("dot3", &[techniques::COMMON, text]
 
 | 场景 | 差别 |
 |---|---|
-| 室外 | 草和矮灌木的位置不同 |
-| | 原版的绿地有一片片更浓的绿色 |
+| 室外 | 草和矮灌木、一片片更浓的绿色，位置不同 |
 | `scn_town_1_arena` | 墙外少五棵树，它们的名字不在 `flora_kinds.txt` 里 |
 | 室内 | 火焰的形状不同 |
 

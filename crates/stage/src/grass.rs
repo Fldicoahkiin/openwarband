@@ -1,8 +1,9 @@
 //! Grass and small plants that grow by themselves.
 //!
-//! Scene files hold every tree and bush. Kinds of plants that the table calls grass are in none of
-//! them: the game sows them where the player is. Which kinds grow where follows the flags of the
-//! table. How many there are, and how they stand together, follows pictures of the game.
+//! Scene files hold every tree and bush. Kinds of plants that the table calls grass are in none of them: the
+//! game sows them on the green ground of the region. How many there are, on how much green ground they begin, and
+//! how they stand together was read from 2,600 plants of three scenes in the running original. Its random numbers
+//! are not known, so each plant stands elsewhere.
 
 use crate::{
     ground::{Heights, Surface, chance, waves},
@@ -18,14 +19,21 @@ use openwarband_render::{Material, MaterialId};
 const PATCH: f32 = 12.0;
 /// Metres between places where a tuft may stand.
 const STEP: f32 = 0.6;
-/// Share of these places that a kind takes for each unit of its density, where it grows best.
-const SHARE: f32 = 0.0004;
-/// Metres within which plants stand together.
-const STAND: f32 = 7.0;
+/// Plants on a square metre of green ground for each unit of the density in the table: of kinds that the table
+/// guarantees, and of others.
+const PLENTY: [f32; 2] = [0.0001, 0.00024];
+/// Share of the pattern of each kind that stays bare. Those that are guaranteed stand more evenly.
+const BARE: [f32; 2] = [0.25, 0.5];
+/// What makes the mean of both patterns 1.
+const EVEN: [f32; 2] = [2.9, 5.6];
+/// Metres within which plants of a kind stand together.
+const STAND: f32 = 12.0;
+/// The share of green ground at which the first plants grow, and that at which there are as many as can be.
+const GREEN: [f32; 2] = [0.25, 0.7];
+/// Kinds that grow in a scene besides those that the table guarantees.
+const OTHERS: usize = 3;
 /// Degrees beyond which nothing holds on.
 const STEEPEST: f32 = 50.0;
-/// The first that gives three scenes what grows there in pictures of the game.
-const SEED: u32 = 0;
 
 pub struct Grass {
     pub patches: Vec<Static>,
@@ -42,26 +50,20 @@ struct Sort<'a> {
     tufts: Vec<Tuft>,
     /// Sets the pattern apart from that of other kinds.
     seed: u32,
-    /// Share of the ground without any of it.
-    bare: f32,
 }
 
-/// Kinds that grow in a scene: those that the table guarantees, and in every other scene one more.
-///
-/// Pictures show one more kind in one of three scenes. Which scenes have one, and which it is, is a
-/// guess that only fits those three.
+/// Kinds that grow in a scene: those that the table guarantees, and some others by the code of the terrain.
 fn chosen<'a>(plants: &'a [PlantKind], scene: &Scene) -> Vec<&'a PlantKind> {
     let (climate, forest) = scene.region().unwrap_or((Climate::Plain, false));
     let grows =
         |kind: &&PlantKind| kind.is_grass() && kind.grows_in(climate, forest) && kind.density() > 0;
-    let (mut always, others): (Vec<_>, Vec<_>) =
+    let (mut always, mut others): (Vec<_>, Vec<_>) =
         plants.iter().filter(grows).partition(|kind| kind.is_guaranteed());
-    let code = scene
-        .terrain
-        .bytes()
-        .fold(0i32, |hash, b| hash.wrapping_mul(31).wrapping_add(i32::from(b)));
-    let pick = (chance(code, 0, SEED) * others.len() as f32 * 2.0) as usize;
-    always.extend(others.get(pick));
+    let seed = scene.code().map_or(0, |code| code.plant_seed());
+    for n in 0..OTHERS.min(others.len()) {
+        let pick = chance(n as i32, 0, seed) * others.len() as f32;
+        always.push(others.swap_remove(pick as usize));
+    }
     always
 }
 
@@ -100,8 +102,7 @@ fn sorts<'a>(catalog: &mut Catalog<'a>, scene: &Scene) -> Result<Vec<Sort<'a>>> 
             tufts.push(Tuft { parts });
         }
         if !tufts.is_empty() {
-            let bare = if kind.is_guaranteed() { 0.6 } else { 0.35 };
-            sorts.push(Sort { kind, tufts, seed, bare });
+            sorts.push(Sort { kind, tufts, seed });
         }
     }
     Ok(sorts)
@@ -115,9 +116,11 @@ pub fn grow(
     surface: &Surface,
     amount: f32,
 ) -> Result<Grass> {
-    let kinds = &catalog.library.grounds;
-    let sorts = sorts(catalog, scene)?;
     let mut grass = Grass { patches: vec![], tufts: 0 };
+    if scene.code().is_some_and(|code| code.bare() != 0) {
+        return Ok(grass);
+    }
+    let sorts = sorts(catalog, scene)?;
     let size = heights.size();
     let patches = (size / PATCH).ceil();
     let across = (PATCH / STEP) as i32;
@@ -131,20 +134,16 @@ pub fn grow(
                 if place.x >= size.x || place.y >= size.y {
                     continue;
                 }
-                let corner = (place / heights.cell).round();
-                let green = surface.green(corner.x as usize, corner.y as usize, kinds);
+                let green = green(surface, place / heights.cell);
                 let mut pick = chance(x, y, 13);
                 for sort in &sorts {
-                    // Kinds stand together, and leave the ground to others in between.
-                    let stand = waves(place, STAND, sort.seed);
-                    let stand = ((stand - sort.bare) / 0.25).clamp(0.0, 1.0);
-                    let ground = if sort.kind.needs_green_ground() {
-                        ((green - 0.55) / 0.3).clamp(0.0, 1.0)
-                    } else {
-                        (green / 0.4).clamp(0.0, 1.0)
-                    };
-                    let share = SHARE * sort.kind.density() as f32 * amount;
-                    pick -= share * stand * ground;
+                    let which = usize::from(!sort.kind.is_guaranteed());
+                    let wave = waves(place, STAND, sort.seed) - BARE[which];
+                    let stand = (wave / (1.0 - BARE[which])).max(0.0) * EVEN[which];
+                    let plenty = PLENTY[which] * sort.kind.density() as f32 * STEP * STEP * amount;
+                    pick -= plenty
+                        * stand
+                        * ((green - GREEN[0]) / (GREEN[1] - GREEN[0])).clamp(0.0, 1.0);
                     if pick < 0.0 {
                         let normal = heights.normal(place);
                         if normal.z < STEEPEST.to_radians().cos() {
@@ -165,6 +164,15 @@ pub fn grow(
         }
     }
     Ok(grass)
+}
+
+/// The share of green ground at a place, counted in squares.
+fn green(surface: &Surface, place: Vec2) -> f32 {
+    let low = place.floor();
+    let t = place - low;
+    let corner = |dx: f32, dy: f32| surface.green((low.x + dx) as usize, (low.y + dy) as usize);
+    let along = |dy: f32| corner(0.0, dy) + (corner(1.0, dy) - corner(0.0, dy)) * t.x;
+    along(0.0) + (along(1.0) - along(0.0)) * t.y
 }
 
 fn tuft(

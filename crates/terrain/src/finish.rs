@@ -224,3 +224,38 @@ pub fn squares(ground: &mut Terrain, _: &mut Dice) {
         ground.squares[n].shares = sum;
     }
 }
+
+/// Metres that the tint of the ground is wide.
+const TINT: f32 = 15.0;
+/// How far its noise mostly goes to either side.
+const TINT_SPREAD: f32 = 0.04;
+
+/// Tints green country a little: some places greener, some yellow or violet. Painted ground stays as it is.
+///
+/// The original has such a noise too, and keeps its random numbers apart from those of the code. How wide it is, and
+/// how strong, was read from pictures of 2,800 corners on white ground.
+pub fn tint(ground: &mut Terrain, _: &mut Dice) {
+    if ground.layers[GREEN].is_none() {
+        return;
+    }
+    let mut dice = Dice::new(ground.code.seed() ^ ground.code.plant_seed());
+    let from = [0; 3].map(|_| dice.share() * 10_000.0);
+    for n in 0..ground.corners.len() {
+        let (x, y) = (n % ground.columns, n / ground.columns);
+        let place = ground.place(x, y);
+        let [warm, green, _] =
+            layered(TINT, 0.6, 2, [0, 1, 2].map(|n| place[n] + from[n])).map(|n| n / TINT_SPREAD);
+        let blue = 0.76 * green + 0.65 * warm;
+        let tint = [
+            0.991 - 0.0265 * green - 0.0065 * green * green,
+            1.0,
+            0.998 - 0.0285 * blue - 0.006 * blue * blue,
+        ];
+        let bare = ground.paint.as_ref().map_or(1.0, |paint| paint.leaves(x, y));
+        let color = &mut ground.corners[n].color;
+        for (number, tint) in color.iter_mut().zip(tint) {
+            let tint = 1.0 + (tint.clamp(0.8, 1.0) - 1.0) * bare;
+            *number = (f32::from(*number) * tint).round() as u8;
+        }
+    }
+}

@@ -188,6 +188,8 @@ struct Coat {
     kind: usize,
     material: String,
     second: bool,
+    /// It is the green ground of the region.
+    green: bool,
     /// How much of it there is at every corner. It covers the coats before it.
     shares: Vec<u8>,
 }
@@ -278,7 +280,7 @@ impl Surface {
                 _ => (kind, kinds[kind].material.clone()),
             };
             let second = both.is_some() && layer == GREEN;
-            coats.push(Coat { kind, material, second, shares });
+            coats.push(Coat { kind, material, second, green: layer == GREEN, shares });
         }
         let generated = coats.len();
         for (kind, values) in ground.paint.iter().flat_map(|paint| &paint.kinds) {
@@ -292,7 +294,8 @@ impl Surface {
             }
             let kind = known(*kind)?;
             let material = kinds[kind].material.clone();
-            coats.push(Coat { kind, material, second: false, shares });
+            let green = ground.layers[GREEN].is_some_and(|green| usize::from(green) == kind);
+            coats.push(Coat { kind, material, second: false, green, shares });
         }
         Ok(Self { coats, generated, columns: ground.columns })
     }
@@ -343,13 +346,9 @@ impl Surface {
         }
     }
 
-    /// How much of a corner is covered by a kind of ground that is as green as grass.
-    pub fn green(&self, x: usize, y: usize, kinds: &[GroundKind]) -> f32 {
-        let green = |coat: &Coat| {
-            let whole = kinds[coat.kind].under.as_ref() != Some(&coat.material);
-            (whole || coat.second) && matches!(&*kinds[coat.kind].name, "turf" | "steppe")
-        };
-        self.seen(x, y).filter(|(n, _)| green(&self.coats[*n])).map(|(_, seen)| seen).sum()
+    /// How much of a corner is covered by the green ground of the region, which plants need.
+    pub fn green(&self, x: usize, y: usize) -> f32 {
+        self.seen(x, y).filter(|(n, _)| self.coats[*n].green).map(|(_, seen)| seen).sum()
     }
 }
 
@@ -574,7 +573,7 @@ mod tests {
         );
         assert_eq!([at(-0.1), at(80.1)], [None, None]);
         assert!(!soils.squares[2].1 && soils.squares[4].1);
-        let green = [0, 2, 4].map(|x| (surface.green(x, 0, &kinds) * 100.0).round());
+        let green = [0, 2, 4].map(|x| (surface.green(x, 0) * 100.0).round());
         assert_eq!(green, [100.0, 20.0, 0.0]);
     }
 

@@ -20,7 +20,7 @@ impl Recipe {
     /// The steps of the original.
     pub fn original() -> Self {
         type Own = fn(&mut Terrain, &mut Dice);
-        let steps: [(&str, Own); 15] = [
+        let steps: [(&str, Own); 16] = [
             ("kinds", finish::kinds),
             ("valleys", hills::valleys),
             ("edge", hills::edge),
@@ -34,6 +34,7 @@ impl Recipe {
             ("rough rock", finish::rough_rock),
             ("squares", finish::squares),
             ("paint", paint::paint),
+            ("tint", finish::tint),
             ("planes", finish::planes),
             ("last normals", finish::normals),
         ];
