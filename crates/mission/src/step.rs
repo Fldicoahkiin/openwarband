@@ -5,9 +5,10 @@
 //! plays no part who comes first.
 
 use crate::{
-    AgentId, Hurts, Kind, Mission, Paces, Rulebook, Start, Status, Swing, Way, fight,
+    AgentId, Hurts, Item, Kind, Mission, Paces, Rulebook, Start, Status, Swing, Way, fight,
     law::Law,
     moves::{self, Going},
+    shoot,
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
@@ -36,6 +37,9 @@ pub trait Ground: Sync {
     /// Moves something upright with this radius along a way, up steps and along walls. The answer is where
     /// its foot is then.
     fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3;
+
+    /// The first place between two others where something small stops.
+    fn meets(&self, from: Vec3, to: Vec3) -> Option<Vec3>;
 }
 
 /// Level ground without an end.
@@ -44,6 +48,10 @@ pub struct Level;
 impl Ground for Level {
     fn walk(&self, foot: Vec3, _: f32, way: Vec3) -> Vec3 {
         (foot + way).with_z(0.0)
+    }
+
+    fn meets(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
+        (to.z < 0.0 && from.z >= 0.0).then(|| from.lerp(to, from.z / (from.z - to.z)))
     }
 }
 
@@ -266,6 +274,7 @@ impl Mission {
         self.fight(seconds);
         self.act(seconds);
         self.find_blows();
+        self.fly(ground, seconds);
         self.let_go();
     }
 
@@ -440,11 +449,16 @@ pub type SpeedLaw = dyn Fn(&Mission, AgentId) -> f32 + Send + Sync;
 /// Tells what a strike of somebody does without armor, and how it hurts.
 pub type DamageLaw = dyn Fn(&Mission, &Swing) -> (f32, Hurts) + Send + Sync;
 
+/// Tells what a shot of somebody does at its full speed without armor, and how it hurts: with this weapon, and
+/// this arrow or whatever else flies.
+pub type ShotLaw = dyn Fn(&Mission, AgentId, Item, Item) -> (f32, Hurts) + Send + Sync;
+
 /// Rules that a game may put its own in the place of.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Laws {
     pub speed: Law<SpeedLaw>,
     pub damage: Law<DamageLaw>,
+    pub shot: Law<ShotLaw>,
 }
 
 impl Default for Laws {
@@ -453,6 +467,7 @@ impl Default for Laws {
         Self {
             speed: Law::new(usual, std::sync::Arc::new(speed)),
             damage: Law::new(usual, std::sync::Arc::new(fight::damage)),
+            shot: Law::new(usual, std::sync::Arc::new(shoot::damage)),
         }
     }
 }

@@ -1,0 +1,317 @@
+//! Bows, crossbows and thrown weapons: how they are drawn, how missiles fly, and what they do.
+
+use glam::{Mat3, Vec2, Vec3};
+use openwarband_assets as assets;
+use openwarband_mission::{
+    Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Clips, Figure, Frame, Gear, Ground,
+    Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side, Skeleton, Way,
+    behavior,
+};
+use std::sync::Arc;
+
+/// Movements as in `actions.txt`: `ready_` stays at its end, and the others run once.
+const KEEPS: u32 = 0x0420_000a;
+const ONCE: u32 = 0x0220_000a;
+const LIST: [(&str, u32, f32); 12] = [
+    ("stand_unarmed", 0, 1.0),
+    ("run_forward", 0, 1.0),
+    ("ready_bow", KEEPS, 1.5),
+    ("release_bow", ONCE, 0.3),
+    ("ready_crossbow", KEEPS, 1.5),
+    ("release_crossbow", ONCE, 0.2),
+    ("reload_crossbow", ONCE, 1.0),
+    ("ready_javelin", KEEPS, 0.6),
+    ("release_javelin", ONCE, 0.9),
+    ("ready_slashright_onehanded", KEEPS, 0.35),
+    ("release_slashright_onehanded", ONCE, 0.6),
+    ("defend_shield", 0x0400_000e, 0.75),
+];
+
+/// A bow with 52 m/s and arrows, a crossbow and bolts, javelins, a sword and a shield.
+const ITEMS: &str = "itemsfile version 3
+7
+ itm_bow Bow Bows 1 bow 0 8 4096 100 0 1.0 100 0 0 0 0 0 100 52 0 0 271 0 
+ 0
+0
+ itm_arrows Arrows Arrows 1 arrow 0 5 0 100 0 3.0 100 0 0 0 0 0 0 0 95 3 257 0 
+ 0
+0
+ itm_crossbow Crossbow Crossbows 1 crossbow 0 9 16384 100 0 3.0 100 0 0 0 0 0 100 66 0 1 305 0 
+ 0
+0
+ itm_bolts Bolts Bolts 1 bolt 0 6 0 100 0 2.0 100 0 0 0 0 0 0 0 63 5 257 0 
+ 0
+0
+ itm_javelin Javelins Javelins 1 javelin 0 10 262144 100 0 4.0 100 0 0 0 0 0 100 25 75 2 290 0 
+ 0
+0
+ itm_sword Sword Swords 1 sword 0 2 4 100 0 1.5 100 0 0 0 0 0 100 0 100 0 0 28 
+ 0
+0
+ itm_shield Shield Shields 1 shield 0 7 0 100 0 2.0 100 0 0 0 0 50 100 0 50 0 0 0 
+ 0
+0
+";
+const BOW: u32 = 0;
+const ARROWS: u32 = 1;
+const CROSSBOW: u32 = 2;
+const BOLTS: u32 = 3;
+const JAVELINS: u32 = 4;
+const SWORD: u32 = 5;
+const SHIELD: u32 = 6;
+
+fn rules() -> Rulebook {
+    let mut text = format!("{}\n", LIST.len());
+    for (name, flags, seconds) in LIST {
+        text += &format!(" {name} 0 {flags}  1\n  {seconds} clip 0 30 0 0 0.0 0.0 0.0 0.0 \n");
+    }
+    let table = |file: &str, text: &str| openwarband_module::read(file, text.into()).unwrap();
+    let actions = Actions::new(&table("actions.txt", &text)).unwrap();
+    let mut rules = Rulebook::new(actions, ItemKind::all(&table("item_kinds1.txt", ITEMS)));
+    // Everybody is a pole from his feet to his head.
+    let bone = |n: usize| assets::Bone {
+        name: format!("bone {n}"),
+        parent: if n == 0 { None } else { Some(0) },
+        axes: Mat3::IDENTITY.to_cols_array(),
+        position: [0.0; 3],
+    };
+    let skeleton = assets::Skeleton::new("skel_human".into(), (0..20).map(bone).collect()).unwrap();
+    rules.figure = Some(Figure {
+        skeleton: Skeleton::new(&skeleton),
+        clips: Clips::default(),
+        capsules: vec![Capsule { bone: 8, ends: [Vec3::ZERO, Vec3::Z * 1.8], radius: 0.25 }],
+        item: 19,
+        hands: [13, 18],
+    });
+    rules
+}
+
+/// One with these things who looks along Y, and an enemy with others so far away.
+fn field(far: f32, own: &[u32], theirs: &[u32]) -> Mission {
+    let mut mission = Mission::new(Arc::new(rules()), 0, 0);
+    // Shots go where they are aimed.
+    mission.shooting.spread = 0.0;
+    for (team, things) in [own, theirs].into_iter().enumerate() {
+        let mut gear = Gear::default();
+        for (place, kind) in gear.items.iter_mut().zip(things) {
+            *place = Some(Item::new(&mission.rules.items, *kind, 0));
+        }
+        let yaw = if team == 0 { 0.0 } else { std::f32::consts::PI };
+        let team = team as i32;
+        let who = Arrival {
+            kind: Kind::Human,
+            origin: Origin { troop: 1, party: -1, entry: 0, dna: 0 },
+            able: Able { proficiencies: [100; 7], ..Able::default() },
+            at: Frame::upright(Vec3::Y * far * team as f32, yaw),
+            health: 1000.0,
+            side: Side { team, group: team, ..Side::default() },
+            gear,
+            scale: 1.0,
+        };
+        let id = mission.arrive(who).unwrap();
+        mission.agents.minds[id].steered = true;
+        mission.hold(id, Some(0));
+    }
+    mission
+}
+
+fn go(mission: &mut Mission, seconds: f32) -> Vec<Blow> {
+    let mut out = vec![];
+    for _ in 0..(seconds / STEP).round() as usize {
+        mission.step(&Level);
+        out.extend(mission.take_blows());
+    }
+    out
+}
+
+/// Draws, aims upwards by so much, and lets go.
+fn shoot(mission: &mut Mission, id: AgentId, up: f32, draws: f32) {
+    mission.agents.controls[id].look.y = up;
+    mission.agents.controls[id].attack = Some(Way::Thrust);
+    go(mission, draws);
+    mission.agents.controls[id].attack = None;
+}
+
+#[test]
+fn an_arrow_flies_when_the_string_is_let_go_and_not_before_it_is_drawn() {
+    let mut mission = field(500.0, &[BOW, ARROWS], &[]);
+    shoot(&mut mission, 0, 0.0, 0.5);
+    // Drawing takes a second and a half, however early he lets go.
+    go(&mut mission, 0.9);
+    assert_eq!((mission.agents.doing[0].attack, mission.missiles.len()), (Attack::Readying, 0));
+    go(&mut mission, 0.2);
+    assert_eq!(mission.missiles.len(), 1);
+    assert!((mission.missiles[0].flies.length() - 52.0).abs() < 1.5);
+    assert_eq!(mission.agents.gear[0].items[1].unwrap().ammo, 2);
+    let shots = mission.take_shots();
+    assert_eq!((shots.len(), shots[0].0, shots[0].1.kind), (1, 0, BOW));
+}
+
+#[test]
+fn an_arrow_falls_is_slowed_by_the_air_and_lies_where_it_lands() {
+    let mut mission = field(500.0, &[BOW, ARROWS], &[]);
+    shoot(&mut mission, 0, 0.0, 1.6);
+    go(&mut mission, 5.0);
+    let landed = mission.missiles[0];
+    assert!(landed.lies && landed.at.z.abs() < 1e-3);
+    // Without air it falls 1.5 m in 0.553 s, and goes 28.8 m in that time and half a metre before.
+    assert!((27.5..29.2).contains(&landed.at.y), "{}", landed.at.y);
+    let mut airless = field(500.0, &[BOW, ARROWS], &[]);
+    airless.shooting.friction = 0.0;
+    shoot(&mut airless, 0, 0.0, 1.6);
+    go(&mut airless, 5.0);
+    assert!((airless.missiles[0].at.y - 29.3).abs() < 0.9, "{}", airless.missiles[0].at.y);
+    assert!(airless.missiles[0].at.y > landed.at.y + 0.3);
+}
+
+#[test]
+fn it_hits_the_first_enemy_on_its_way_with_bow_and_arrow_together() {
+    let mut mission = field(15.0, &[BOW, ARROWS], &[]);
+    shoot(&mut mission, 0, 0.0, 1.6);
+    let blows = go(&mut mission, 1.0);
+    let [blow] = blows[..] else { panic!("{} blows", blows.len()) };
+    assert_eq!((blow.by, blow.to, blow.hurts), (0, 1, Hurts::Pierce));
+    assert_eq!((blow.weapon.unwrap().kind, blow.missile.unwrap().kind), (BOW, ARROWS));
+    // 15 of the bow and 1 of the arrow, and a little less for what the air has taken.
+    assert!((15.0..16.0).contains(&blow.raw), "{}", blow.raw);
+    assert!((blow.at.y - 14.7).abs() < 0.1, "{}", blow.at);
+    assert!(mission.missiles.is_empty());
+    // Friends are not hit.
+    let mut mission = field(15.0, &[BOW, ARROWS], &[]);
+    mission.set_relation(0, 1, 1);
+    shoot(&mut mission, 0, 0.0, 1.6);
+    assert!(go(&mut mission, 1.0).is_empty());
+}
+
+#[test]
+fn power_draw_counts_up_to_four_levels_above_what_the_bow_asks_for() {
+    let raw = |level: i32| {
+        let mut mission = field(10.0, &[BOW, ARROWS], &[]);
+        mission.agents.able[0].power_draw = level;
+        shoot(&mut mission, 0, 0.0, 1.6);
+        go(&mut mission, 1.0)[0].raw
+    };
+    assert!((raw(2) / raw(0) - 1.28).abs() < 1e-3);
+    assert!((raw(4) / raw(0) - 1.56).abs() < 1e-3 && raw(9) == raw(4));
+}
+
+#[test]
+fn a_crossbow_is_loaded_after_each_shot_and_nobody_shoots_without_bolts() {
+    let mut mission = field(500.0, &[CROSSBOW, BOLTS], &[]);
+    shoot(&mut mission, 0, 0.3, 1.6);
+    go(&mut mission, 0.4);
+    assert_eq!(mission.agents.doing[0].attack, Attack::Reloading);
+    assert!(mission.agents.doing[0].is_empty);
+    // He cannot shoot before it is loaded.
+    mission.agents.controls[0].attack = Some(Way::Thrust);
+    go(&mut mission, 0.5);
+    assert_eq!((mission.agents.doing[0].attack, mission.missiles.len()), (Attack::Reloading, 1));
+    go(&mut mission, 0.5);
+    assert_eq!(mission.agents.doing[0].attack, Attack::Readying);
+    mission.agents.controls[0].attack = None;
+    go(&mut mission, 1.6);
+    assert_eq!(mission.missiles.len(), 2);
+
+    let mut mission = field(500.0, &[CROSSBOW, ARROWS], &[]);
+    shoot(&mut mission, 0, 0.0, 2.0);
+    go(&mut mission, 1.0);
+    assert!(mission.missiles.is_empty() && mission.agents.doing[0].attack == Attack::None);
+}
+
+#[test]
+fn javelins_are_gone_when_the_last_one_is_thrown() {
+    let mut mission = field(500.0, &[JAVELINS, SWORD], &[]);
+    for left in [1, 0] {
+        shoot(&mut mission, 0, 0.2, 0.7);
+        go(&mut mission, 1.2);
+        let item = mission.agents.gear[0].items[0];
+        assert_eq!(item.map_or(0, |item| item.ammo), left);
+    }
+    assert_eq!((mission.agents.gear[0].items[0], mission.held(0)), (None, None));
+    assert_eq!(mission.missiles.len(), 2);
+}
+
+#[test]
+fn a_shield_stops_arrows_from_the_front_while_it_is_held_up() {
+    let mut mission = field(15.0, &[BOW, ARROWS], &[SWORD, SHIELD]);
+    mission.agents.controls[1].parry = Some(Way::Thrust);
+    shoot(&mut mission, 0, 0.0, 1.6);
+    let blows = go(&mut mission, 1.0);
+    assert!(blows.len() == 1 && blows[0].blocked && blows[0].damage == 0.0);
+}
+
+/// A wall between both.
+struct Wall;
+
+impl Ground for Wall {
+    fn walk(&self, foot: Vec3, _: f32, _: Vec3) -> Vec3 {
+        foot
+    }
+
+    fn meets(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
+        let share = (7.0 - from.y) / (to.y - from.y);
+        (0.0..=1.0).contains(&share).then(|| from.lerp(to, share))
+    }
+}
+
+#[test]
+fn a_wall_stops_an_arrow() {
+    let mut mission = field(15.0, &[BOW, ARROWS], &[]);
+    shoot(&mut mission, 0, 0.0, 1.6);
+    for _ in 0..60 {
+        mission.step(&Wall);
+    }
+    assert!(mission.take_blows().is_empty());
+    assert!(mission.missiles[0].lies && (mission.missiles[0].at.y - 7.0).abs() < 1e-3);
+}
+
+#[test]
+fn an_archer_hits_somebody_who_runs_and_takes_his_sword_when_he_comes_close() {
+    let mut mission = field(45.0, &[SWORD, BOW, ARROWS], &[]);
+    mission.agents.gear[0].items[2].as_mut().unwrap().ammo = 100;
+    mission.agents.minds[0].steered = false;
+    // The other one runs to the side.
+    mission.agents.controls[1].go = Vec2::new(1.0, 0.0);
+    let blows = go(&mut mission, 9.0);
+    assert_eq!(mission.held(0).unwrap().kind, BOW);
+    assert_eq!(mission.agents.minds[0].behavior, behavior::RANGED);
+    assert!(blows.len() >= 2, "{} blows", blows.len());
+    let beside = mission.agents.bodies[0].at + Vec3::Y * 2.0;
+    mission.agents.controls[1].go = Vec2::ZERO;
+    mission.agents.put(1, Frame::upright(beside, 0.0));
+    go(&mut mission, 1.0);
+    assert_eq!(mission.held(0).unwrap().kind, SWORD);
+    assert_eq!(mission.agents.minds[0].behavior, behavior::MELEE);
+}
+
+#[test]
+fn orders_decide_which_weapon_somebody_takes() {
+    let mut mission = field(30.0, &[SWORD, BOW, ARROWS], &[]);
+    mission.agents.minds[0].steered = false;
+    mission.order(0, 9, 15);
+    go(&mut mission, 0.5);
+    assert_eq!(mission.held(0).unwrap().kind, SWORD);
+    mission.order(0, 9, 10);
+    go(&mut mission, 1.0);
+    assert_eq!(mission.held(0).unwrap().kind, BOW);
+}
+
+#[test]
+fn a_game_may_have_its_own_rule_for_shots_and_there_is_an_end_to_missiles() {
+    let mut mission = field(15.0, &[BOW, ARROWS], &[]);
+    let mut rules = rules();
+    rules.laws.shot = Law::new("magic", Arc::new(|_, _, _, _| (300.0, Hurts::Blunt)));
+    mission.rules = Arc::new(rules);
+    let bow = mission.held(0).unwrap();
+    mission.add_missile(0, Vec3::new(0.0, 1.0, 1.0), Vec3::Y * 40.0, bow, bow).unwrap();
+    let blows = go(&mut mission, 1.0);
+    assert!(blows[0].raw > 280.0 && blows[0].hurts == Hurts::Blunt);
+    let mut last = Ok(());
+    for _ in 0..20_000 {
+        last = mission.add_missile(0, Vec3::Z * 5.0, Vec3::Z, bow, bow);
+    }
+    assert!(last.unwrap_err().en.contains("no room for more"));
+    // Those that lie around do not grow without end either.
+    go(&mut mission, 3.0);
+    assert!(mission.missiles.len() <= 512, "{}", mission.missiles.len());
+}

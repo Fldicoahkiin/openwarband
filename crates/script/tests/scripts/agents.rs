@@ -244,6 +244,25 @@ fn shots_and_weapons_are_given_and_taken() {
 }
 
 #[test]
+fn a_script_lets_an_arrow_fly() {
+    let mut ready = ready(
+        "set_fixed_point_multiplier 100
+         init_position pos1
+         position_set_x pos1 5000
+         position_set_z pos1 200
+         add_missile 1 pos1 3000 itm_3 0 itm_4 0
+         add_missile 1 pos1 3000 itm_99 0 itm_4 0",
+    );
+    assert!(ready.run("go"));
+    let mission = ready.machine.mission.as_ref().unwrap();
+    let [arrow] = mission.missiles[..] else { panic!("{} missiles", mission.missiles.len()) };
+    assert_eq!((arrow.by, arrow.weapon.kind, arrow.item.kind), (1, BOW, ARROWS));
+    assert_eq!((arrow.at, arrow.flies), (Vec3::new(50.0, 0.0, 2.0), Vec3::Y * 30.0));
+    let mistakes: Vec<_> = ready.machine.mistakes().map(|own| own.why.en.clone()).collect();
+    assert_eq!(mistakes, ["there is no item for the missile"]);
+}
+
+#[test]
 fn orders_reach_the_divisions_that_they_are_for() {
     let found = told::<8>(
         "team_give_order 0 1 0

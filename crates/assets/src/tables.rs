@@ -131,7 +131,12 @@ pub struct Item {
     pub attachment: Attachment,
     /// The mesh without an item modifier.
     pub mesh: String,
+    /// What it looks like when it flies.
+    pub flying: String,
 }
+
+/// `ixmesh_flying_ammo` in `header_items.py`, which is in the top bits.
+const FLYING_AMMO: u64 = 2;
 
 pub(crate) fn items(text: &str) -> Result<Vec<Item>> {
     let mut items = vec![];
@@ -147,6 +152,8 @@ pub(crate) fn items(text: &str) -> Result<Vec<Item>> {
         // The top bits tell inventory, carried and projectile meshes from the item itself.
         let plain = meshes.iter().find(|m| m.1 == 0);
         let mesh = plain.or(meshes.first()).map(|m| m.0.clone()).unwrap_or_default();
+        let flying = meshes.iter().find(|m| m.1 >> 60 == FLYING_AMMO);
+        let flying = flying.map_or_else(|| mesh.clone(), |m| m.0.clone());
         items.push(Item {
             id,
             kind: match flags & 0xff {
@@ -171,6 +178,7 @@ pub(crate) fn items(text: &str) -> Result<Vec<Item>> {
                 _ => Attachment::Default,
             },
             mesh,
+            flying,
         });
     }
     Ok(items)

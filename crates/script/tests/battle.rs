@@ -51,10 +51,10 @@ fn the_custom_battle_of_the_original_is_fought_to_its_end() {
     let entries: BTreeMap<i64, Frame> = (0..32).map(entry).collect();
     let stage =
         Stage { entries, bounds: [Vec2::splat(-150.0), Vec2::splat(200.0)], ..Stage::default() };
-    // If the player runs ahead of all and falls, it is lost. If he stays behind an army twice as large as the
-    // other one, it is won.
+    // With one man against 25 the player falls, and it is lost. If he stays behind an army twice as large as
+    // the other one, it is won.
     for (name, shares, sizes, ahead) in [
-        ("lost", [100, 0, 0], [25, 25], true),
+        ("lost", [100, 0, 0], [1, 25], true),
         ("infantry", [100, 0, 0], [37, 25], false),
         ("all kinds", [50, 25, 25], [37, 25], false),
         ("many", [50, 25, 25], [100, 60], false),

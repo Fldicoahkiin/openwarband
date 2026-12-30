@@ -34,6 +34,8 @@ pub struct Part<'a> {
 pub struct Piece<'a> {
     /// Levels of detail by number, from 0 for the finest to 4. Some are missing. One of them is drawn.
     pub levels: Vec<(usize, Vec<Part<'a>>)>,
+    /// The place of the item that it belongs to in the list of those that somebody wears.
+    pub item: Option<usize>,
 }
 
 pub struct Outfit<'a> {
@@ -46,6 +48,8 @@ struct Tailor<'a> {
     /// Vertex animation frame of clothes for this body.
     fit: Option<i32>,
     pieces: Vec<Piece<'a>>,
+    /// The place of the item that is put on now.
+    item: Option<usize>,
 }
 
 #[derive(Clone)]
@@ -75,7 +79,7 @@ impl<'a> Tailor<'a> {
         for (level, meshes) in self.library.levels(name)? {
             levels.push((level, meshes.into_iter().map(part).collect()));
         }
-        self.pieces.push(Piece { levels });
+        self.pieces.push(Piece { levels, item: self.item });
         Ok(())
     }
 
@@ -112,6 +116,7 @@ impl Library {
             library: self,
             fit: (body_type > 0).then_some(body_type * 10),
             pieces: vec![],
+            item: None,
         };
         let face = skin.faces.first();
         let color = face.map_or(u32::MAX, |face| face.color);
@@ -138,7 +143,8 @@ impl Library {
             tailor.add(&skin.head, Style { bone: Some("head"), material, ..PLAIN })?;
         }
 
-        for item in &items {
+        for (n, item) in items.iter().enumerate() {
+            tailor.item = Some(n);
             let bone = match item.kind {
                 ItemKind::Foot if item.attachment != Attachment::Armature => {
                     tailor.pair(&item.mesh, ["calf.L", "calf.R"], [fit; 2], u32::MAX)?;

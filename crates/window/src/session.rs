@@ -474,17 +474,27 @@ impl<'a> Session<'a> {
             let skin = game.skins.get(soldier.skin).or(game.skins.first());
             let person = Person {
                 skin: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
-                items: soldier.items,
+                items: soldier.items.iter().map(|(_, item)| item.clone()).collect(),
                 ..Person::default()
             };
             let bones = self.play.plugins.world().bones_of_people();
             // Somebody whom nobody can dress fights all the same.
             match content.bring(&person, bones) {
-                Ok(()) => dressed.push(soldier.agent),
+                Ok(()) => {
+                    let places = soldier.items.iter().map(|(place, _)| *place).collect();
+                    dressed.push((soldier.agent, places));
+                }
                 Err(error) => println!("{name}: {error:#}"),
             }
         }
         self.drawer.soldiers = dressed;
+        self.drawer.missiles.clear();
+        for item in self.play.plugins.world().missile_items() {
+            match content.bring_missile(&item) {
+                Ok(number) => _ = self.drawer.missiles.insert(item, number),
+                Err(error) => println!("{name}: {error:#}"),
+            }
+        }
         self.show(content, &scene)
     }
 

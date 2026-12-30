@@ -3,7 +3,7 @@
 use crate::{Scene, Walker, World};
 use glam::{Affine3A, DVec3, Vec2, Vec3};
 use openwarband_mission::{
-    AgentId, Attack, Control, Frame, Kind, Mission, Paths, Pose, Rulebook, WEAPON_SLOTS, Way,
+    AgentId, Attack, Control, Frame, Kind, Mission, Paths, Pose, Rulebook, STEP, WEAPON_SLOTS, Way,
 };
 use openwarband_script::Stage;
 use openwarband_words::{Words, say};
@@ -35,8 +35,18 @@ pub struct Soldier {
     pub agent: AgentId,
     /// The number of his skin in `skins.txt`.
     pub skin: usize,
-    /// What he wears and holds, by the names in `item_kinds1.txt`.
-    pub items: Vec<String>,
+    /// What he wears, his weapons and his shield, by the names in `item_kinds1.txt`, each with its place among
+    /// his things.
+    pub items: Vec<(usize, String)>,
+}
+
+/// Something that flies or lies around in a mission.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Flying<'a> {
+    /// What it is, by the names in `item_kinds1.txt`.
+    pub item: &'a str,
+    /// It points along Y.
+    pub place: Affine3A,
 }
 
 #[derive(Debug, Default)]
@@ -65,6 +75,11 @@ impl openwarband_mission::Ground for Walkable<'_> {
         let walker = Walker { radius: f64::from(radius), ..Walker::default() };
         let way = way.as_dvec3().with_z(-FALLS);
         self.0.walk(foot.as_dvec3(), &walker, way).foot.as_vec3()
+    }
+
+    fn meets(&self, from: Vec3, to: Vec3) -> Option<Vec3> {
+        let hit = self.0.ray(from.as_dvec3(), (to - from).as_dvec3())?;
+        Some(hit.point.as_vec3())
     }
 }
 
@@ -223,14 +238,15 @@ impl World {
         let troops = &module.machine.state.campaign.troops;
         let soldier = |agent: AgentId| {
             let gear = &agents.gear[agent];
-            let held = gear.held.iter().flatten().map(|place| usize::from(*place));
-            let worn = WEAPON_SLOTS..WEAPON_SLOTS + 4;
-            let items = worn.chain(held).filter_map(|place| gear.items[place]?.of(kinds));
+            let things = gear.items.iter().take(WEAPON_SLOTS + 4).enumerate();
+            let items = things.filter_map(|(place, item)| Some((place, item.as_ref()?.of(kinds)?)));
+            // Arrows are in no hand, and their quivers are not shown yet.
+            let seen = items.filter(|(_, kind)| !kind.what.is_ammo() || kind.what.is_ranged());
             let troop = usize::try_from(agents.origins[agent].troop).ok();
             // The first bits of its flags are the number of its skin.
             let skin =
                 troop.and_then(|troop| troops.get(troop)).map_or(0, |troop| troop.flags & 15);
-            let items = items.map(|kind| kind.id.clone()).collect();
+            let items = seen.map(|(place, kind)| (place, kind.id.clone())).collect();
             Soldier { agent, skin: skin as usize, items }
         };
         agents.iter().filter(|id| agents.kinds[*id] == Kind::Human).map(soldier).collect()
@@ -244,6 +260,40 @@ impl World {
         Some(Stand {
             place: between(&before.place, &now.place, part),
             bones: bones.map(|(a, b)| between(a, b, part)).collect(),
+        })
+    }
+
+    /// Whether somebody of the mission wears or holds what is at this place among his things.
+    pub fn shows(&self, agent: AgentId, place: usize) -> bool {
+        let gear = self.mission().and_then(|mission| mission.agents.gear.get(agent));
+        gear.is_some_and(|gear| {
+            let held = gear.held.iter().flatten().any(|held| usize::from(*held) == place);
+            gear.items.get(place).is_some_and(Option::is_some) && (place >= WEAPON_SLOTS || held)
+        })
+    }
+
+    /// What can fly in the mission: all that anybody has to shoot or to throw, each of them once.
+    pub fn missile_items(&self) -> Vec<String> {
+        let Some(mission) = self.mission() else { return vec![] };
+        let kinds = &mission.rules.items;
+        let items = mission.agents.gear.iter().flat_map(|gear| gear.items.iter().flatten());
+        let ammo = items.filter_map(|item| item.of(kinds)).filter(|kind| kind.what.is_ammo());
+        let names: BTreeSet<String> = ammo.map(|kind| kind.id.clone()).collect();
+        names.into_iter().collect()
+    }
+
+    /// What flies and lies around in the mission, `part` of the way from the step before to this one.
+    pub fn missiles(&self, part: f64) -> impl Iterator<Item = Flying<'_>> {
+        let mission = self.mission();
+        let missiles = mission.into_iter().flat_map(|m| m.missiles.iter().map(move |own| (m, own)));
+        missiles.filter_map(move |(mission, missile)| {
+            let item = &missile.item.of(&mission.rules.items)?.id;
+            let ahead = missile.flies.try_normalize()?;
+            let right = ahead.cross(Vec3::Z).try_normalize().unwrap_or(Vec3::X);
+            let axes = glam::Mat3::from_cols(right, ahead, right.cross(ahead));
+            let back = if missile.lies { 0.0 } else { (1.0 - part as f32) * STEP };
+            let place = Affine3A::from_mat3_translation(axes, missile.at - missile.flies * back);
+            Some(Flying { item, place })
         })
     }
 

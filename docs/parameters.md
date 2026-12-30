@@ -50,12 +50,14 @@ If several change the same one, the one farther down in this table counts. Of tw
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
 | `ai.apart` | 1 | 0.1, 100 | chosen for this engine | Metres between two people of a division that holds a place. |
+| `ai.close` | 4 | 0, 1000 | chosen for this engine | Metres within which he takes a weapon for fighting nearby instead. |
 | `ai.guards` | 6 | 0, 1000 | chosen for this engine | Metres within which he goes for an enemy though he is told to hold a place. |
 | `ai.holds` | 0.18 | 0, 60 | set after measurements of the original | Seconds at most that he holds a strike that is ready before he releases it. |
 | `ai.moves` | 0.2 | 0, 60 | chosen for this engine | Seconds until he decides again where to go. |
 | `ai.parries` | 0.5 | 0, 1 | chosen for this engine | How likely he is to parry a strike that he sees coming. |
 | `ai.rests` | 1.36 | 0, 60 | set after measurements of the original | Seconds at most from the end of a strike until he readies the next one. |
 | `ai.row` | 10 | 1, 1000 | chosen for this engine | How many of them stand side by side. |
+| `ai.shoots` | 60 | 0, 1000 | chosen for this engine | Metres from which on somebody shoots at an enemy instead of coming closer. |
 | `ai.thinks` | 0.5 | 0.02, 60 | chosen for this engine | Seconds until somebody looks again for whom to fight and what to do. |
 
 <a id="blow"></a>
@@ -166,6 +168,21 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `level.7` | 6345 | 0, 1000000000000000 | set after measurements of the original | The experience that this level needs. |
 | `level.8` | 8179 | 0, 1000000000000000 | set after measurements of the original | The experience that this level needs. |
 | `level.9` | 10297 | 0, 1000000000000000 | set after measurements of the original | The experience that this level needs. |
+
+<a id="shot"></a>
+## `shot`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `shot.friction` | 0.002 | 0, 1 | `air_friction_arrow` in `module.ini` of the original | How much the air slows an arrow, by the square of its speed. |
+| `shot.friction_bullet` | 0.002 | 0, 1 | `air_friction_bullet` in `module.ini` of the original | The same for a bullet. |
+| `shot.penetrates` | 30 | 0, 10000 | `shield_penetration_offset` in `module.ini` of the original | Points of damage that a missile needs to go through a shield that resists nothing. |
+| `shot.penetrates_by_shield` | 3 | 0, 10000 | `shield_penetration_factor` in `module.ini` of the original | What each point of the shield adds to that. |
+| `shot.power_draw` | 0.14 | 0, 10 | `skl_power_draw` in `skills.txt` of the original | The share by which each level of power draw adds to the damage of a bow. |
+| `shot.power_throw` | 0.1 | 0, 10 | `skl_power_throw` in `skills.txt` of the original | The share by which each level of power throw adds to the damage of what is thrown. |
+| `shot.speed_power` | 1.9 | 0, 10 | `missile_damage_speed_power` in `module.ini` of the original | The power by which the damage of a missile goes with what is left of its speed. |
+| `shot.spread` | 0.03 | 0, 1 | chosen for this engine | Radians by which the shots of somebody without any proficiency go astray, at most. |
+| `shot.spread_by_proficiency` | 0.01 | 0, 1 | chosen for this engine | How much each point of proficiency divides that by: 0.01 halves it at 100. |
 
 <a id="troop"></a>
 ## `troop`

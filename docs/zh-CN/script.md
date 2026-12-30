@@ -503,15 +503,15 @@ end)
 game_get_troop_wage 第 12 个操作（str_store_string）：没有 s300 这个文字寄存器
 ```
 
-脚本用 `set_jump_mission`、`jump_to_scene` 和 `change_screen_mission` 开战时，游戏载入那个场景，照 mission template 让双方进场，触发器照常运行，`finish_mission` 以后回到菜单。W A S D 走，鼠标转视角；左键出手，按下时鼠标往哪边移，就从哪边打；右键格挡，方向自动对上来的那一击。[`examples/plugins/battle`](../../examples/plugins/battle/main.lua) 用 Native 的脚本开一场自定义战斗：
+脚本用 `set_jump_mission`、`jump_to_scene` 和 `change_screen_mission` 开战时，游戏载入那个场景，照 mission template 让双方进场，触发器照常运行，`finish_mission` 以后回到菜单。W A S D 走，鼠标转视角；左键出手，按下时鼠标往哪边移，就从哪边打；右键格挡，方向自动对上来的那一击。弓弩按住左键拉开，松开射出。[`examples/plugins/battle`](../../examples/plugins/battle/main.lua) 用 Native 的脚本开一场自定义战斗：
 
 ```sh
 openwarband-window examples/plugins/battle --game <游戏文件夹> --campaign --scene scn_quick_battle_scene_1
 ```
 
-- [ ] 弓、弩和投掷武器。带弓的人现在用近战武器打
 - [ ] 骑马的人和马的样子，马上的战斗
-- [ ] 换武器、跳、踢、蹲
+- [ ] 玩家自己换武器、跳、踢、蹲
+- [ ] 箭袋、刀鞘和背着的武器
 - [ ] 从队伍里来的人，例如大地图上的会战
 - [ ] `game.pos0`、`game.preg`、`game.const`、`game.addTrigger`、`game.hookOperation` 和 `game.addScript`
 

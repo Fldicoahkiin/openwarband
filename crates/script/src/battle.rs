@@ -23,6 +23,8 @@ const ON_AGENT_SPAWN: i64 = -25;
 const ON_AGENT_KILLED_OR_WOUNDED: i64 = -26;
 const ON_AGENT_HIT: i64 = -28;
 const ON_SHIELD_HIT: i64 = -80;
+const ON_WEAPON_ATTACK: i64 = -51;
+const ON_MISSILE_HIT: i64 = -52;
 
 /// `mtef_` and `aif_` in `header_mission_templates.py`.
 const VISITOR_SOURCE: i64 = 0x10;
@@ -235,7 +237,18 @@ impl Machine {
     pub fn tell_mission(&mut self) -> bool {
         let Some(mission) = &mut self.mission else { return false };
         let (blows, speed) = (mission.take_blows(), mission.time_speed);
+        let shots = mission.take_shots();
         let place = Place::Mission(mission.template);
+        for (by, weapon) in shots {
+            let at = self.mission.as_ref().map(|mission| mission.agents.frame(by));
+            let told = Happened {
+                kind: ON_WEAPON_ATTACK,
+                values: vec![by as i64],
+                positions: at.map(|at| (1, Position::from(at))).into_iter().collect(),
+                ..Happened::default()
+            };
+            self.happen(Place::Item(weapon.kind), &told);
+        }
         for blow in &blows {
             self.tell_blow(place, blow);
         }
@@ -250,11 +263,25 @@ impl Machine {
             Some(item) => (i64::from(item.kind), i64::from(item.modifier)),
             None => (-1, 0),
         };
+        let (missile, own) = match blow.missile {
+            Some(item) => (i64::from(item.kind), i64::from(item.modifier)),
+            None => (-1, -1),
+        };
+        if let Some(item) = blow.missile {
+            let at = Frame { at: blow.at, axes: Mat3::IDENTITY };
+            let told = Happened {
+                kind: ON_MISSILE_HIT,
+                values: vec![by],
+                positions: vec![(1, Position::from(at))],
+                ..Happened::default()
+            };
+            self.happen(Place::Item(item.kind), &told);
+        }
         let raw = blow.raw.round() as i64;
         let damage = if blow.blocked {
             let shield = self.mission.as_ref().and_then(|mission| mission.shield(blow.to));
             let Some(shield) = shield else { return self.strike(place, blow, 0.0) };
-            let values = vec![to, by, raw, item, -1, raw, modifier, -1];
+            let values = vec![to, by, raw, item, missile, raw, modifier, own];
             let told = Happened { kind: ON_SHIELD_HIT, values, ..Happened::default() };
             self.happen(Place::Item(shield.kind), &told).filter(|result| *result >= 0)
         } else {
@@ -265,7 +292,7 @@ impl Machine {
             let hurts = blow.hurts as i64;
             let told = Happened {
                 kind: ON_AGENT_HIT,
-                values: vec![to, by, damage, bone, -1, raw, modifier, -1, hurts],
+                values: vec![to, by, damage, bone, missile, raw, modifier, own, hurts],
                 registers: vec![(0, item)],
                 positions: vec![(0, Position::from(Frame { at: blow.at, axes }))],
             };

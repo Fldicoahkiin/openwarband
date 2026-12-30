@@ -132,6 +132,8 @@ enum Anchor {
 struct Piece {
     /// Levels of detail by number, with parts that are complete but for the transforms.
     levels: Vec<(usize, Vec<(Anchor, Draw)>)>,
+    /// The place of its item in [`Person::items`].
+    item: Option<usize>,
 }
 
 /// Where somebody is whom others move, and his bones as seen from there.
@@ -139,17 +141,12 @@ struct Piece {
 pub struct Stand {
     pub place: Affine3A,
     pub bones: Vec<Affine3A>,
+    /// Items that are not to be seen now, by their places in [`Person::items`].
+    pub hidden: Vec<usize>,
 }
 
 /// The place of a person and his pose.
 type Posed = (Affine3A, Pose);
-
-/// Who moves a person.
-enum Mover {
-    /// The action of the scene.
-    Action,
-    Given(Given),
-}
 
 /// Where somebody else has put a person in the last picture and the one before. He is not seen without a place.
 #[derive(Default)]
@@ -170,7 +167,8 @@ impl Given {
 struct Dressed<'a> {
     figure: Figure<'a>,
     pieces: Vec<Piece>,
-    mover: Mover,
+    /// Who is moved by somebody else, and not by the action of the scene.
+    given: Option<Given>,
 }
 
 impl Dressed<'_> {
@@ -181,6 +179,12 @@ impl Dressed<'_> {
         }
     }
 
+    /// Whether something that he has is not to be seen now, such as a sword that he does not hold.
+    fn hides(&self, piece: &Piece) -> bool {
+        let Some(Given { now: Some(now), .. }) = &self.given else { return false };
+        piece.item.is_some_and(|item| now.hidden.contains(&item))
+    }
+
     /// Where he is, and how, in the picture and in the one before. Nothing if he is not to be seen.
     fn stands(&self, time: f32, before: Option<f32>) -> Option<(Posed, Option<Posed>)> {
         let given = |stand: &Stand| {
@@ -189,12 +193,12 @@ impl Dressed<'_> {
             let scale = Affine3A::from_scale(Vec3::splat(self.figure.outfit.skin.scale));
             (stand.place * scale, Pose { world, joints })
         };
-        match &self.mover {
-            Mover::Action => {
+        match &self.given {
+            None => {
                 let at = |time: f32| (self.figure.transform, self.figure.pose(time));
                 Some((at(time), before.map(at)))
             }
-            Mover::Given(Given { now, before: was }) => {
+            Some(Given { now, before: was }) => {
                 let now = now.as_ref()?;
                 let was = before.map(|_| given(was.as_ref().unwrap_or(now)));
                 Some((given(now), was))
@@ -212,6 +216,9 @@ const WAVES_A_SECOND: f32 = 15.0;
 pub struct Content<'a> {
     pub catalog: Catalog<'a>,
     people: Vec<Dressed<'a>>,
+    /// What can fly, and each of those that do.
+    missiles: Vec<Vec<(MeshId, MaterialId)>>,
+    flying: Vec<(usize, Affine3A)>,
     clips: Clips,
     statics: Vec<Static>,
     /// Lights that belong to things in the scene.
@@ -290,6 +297,8 @@ impl<'a> Content<'a> {
         let mut content = Self {
             catalog: Catalog::new(library),
             people: vec![],
+            missiles: vec![],
+            flying: vec![],
             clips: Clips::new(),
             statics: vec![],
             lights: vec![],
@@ -367,7 +376,7 @@ impl<'a> Content<'a> {
             self.people.pop();
             return Err(error);
         }
-        dressed.mover = Mover::Given(Given::default());
+        dressed.given = Some(Given::default());
         Ok(())
     }
 
@@ -401,9 +410,9 @@ impl<'a> Content<'a> {
                 }
                 levels.push((*level, drawn));
             }
-            pieces.push(Piece { levels });
+            pieces.push(Piece { levels, item: piece.item });
         }
-        self.people.push(Dressed { figure, pieces, mover: Mover::Action });
+        self.people.push(Dressed { figure, pieces, given: None });
         Ok(())
     }
 
@@ -444,7 +453,27 @@ impl<'a> Content<'a> {
                 }
             }
         });
+        for (kind, place) in &self.flying {
+            for &(mesh, material) in self.missiles.get(*kind).into_iter().flatten() {
+                moment.draws.push(Draw { transform: (*place).into(), ..plain(mesh, material) });
+                // They are too thin and too fast for anybody to see where they were before.
+                moment.transforms_before.extend(before.map(|_| Affine::from(*place)));
+            }
+        }
         moment
+    }
+
+    /// Makes ready how an item looks when it flies. The answer is its number for [`Stage::fly`].
+    pub fn bring_missile(&mut self, item: &str) -> Result<usize> {
+        let mut parts = vec![];
+        for mesh in self.catalog.library.meshes(&self.catalog.library.item(item)?.flying)? {
+            let part =
+                Part { mesh, bone: None, frame: None, mirror: false, material: None, color: !0 };
+            let material = self.catalog.material(mesh, &mesh.mesh.material, false)?;
+            parts.push((self.catalog.mesh(&part), material));
+        }
+        self.missiles.push(parts);
+        Ok(self.missiles.len() - 1)
     }
 }
 
@@ -465,7 +494,7 @@ fn crowd(
             moment.joints_before.extend(std::iter::repeat_n(Affine::IDENTITY, count));
             continue;
         };
-        for piece in &person.pieces {
+        for piece in person.pieces.iter().filter(|piece| !person.hides(piece)) {
             let sphere = |&(anchor, draw): &(Anchor, Draw)| (Dressed::at(anchor, &now), draw.mesh);
             let Some(parts) = level(&piece.levels, view, sphere) else { continue };
             for &(anchor, draw) in parts {
@@ -577,13 +606,18 @@ impl<'a> Stage<'a> {
     /// Moves the people whom somebody else has brought, in the order in which they came. Whoever has no stand
     /// is not seen.
     pub fn stand(&mut self, stands: impl IntoIterator<Item = Option<Stand>>) {
-        let brought = self.content.people.iter_mut().filter_map(|person| match &mut person.mover {
-            Mover::Given(given) => Some((given, person.figure.skeleton.bones.len())),
-            Mover::Action => None,
+        let brought = self.content.people.iter_mut().filter_map(|person| {
+            Some((person.given.as_mut()?, person.figure.skeleton.bones.len()))
         });
         for ((given, bones), stand) in brought.zip(stands) {
             given.take(stand, bones);
         }
+    }
+
+    /// Shows these missiles, by the numbers of [`Content::bring_missile`]. They point along their Y.
+    pub fn fly(&mut self, missiles: impl IntoIterator<Item = (usize, Affine3A)>) {
+        self.content.flying.clear();
+        self.content.flying.extend(missiles);
     }
 
     /// What the surfaces look like that can be touched.
@@ -699,7 +733,11 @@ mod tests {
     use super::*;
 
     fn stand(bones: usize) -> Option<Stand> {
-        Some(Stand { place: Affine3A::IDENTITY, bones: vec![Affine3A::IDENTITY; bones] })
+        Some(Stand {
+            place: Affine3A::IDENTITY,
+            bones: vec![Affine3A::IDENTITY; bones],
+            hidden: vec![],
+        })
     }
 
     #[test]

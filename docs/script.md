@@ -502,15 +502,15 @@ What a module says with `display_message`, and mistakes in its scripts, go into 
 game_get_troop_wage, operation 12 (str_store_string): there is no register s300 for texts
 ```
 
-When a script begins a mission with `set_jump_mission`, `jump_to_scene` and `change_screen_mission`, the game loads the scene, brings both sides in by the mission template and runs its triggers. After `finish_mission` the menu comes back. Walk with W A S D and look with the mouse. The left button strikes from the side to which the mouse moves when it goes down, and the right button blocks the strike that comes. [`examples/plugins/battle`](../examples/plugins/battle/main.lua) begins a custom battle with the scripts of Native:
+When a script begins a mission with `set_jump_mission`, `jump_to_scene` and `change_screen_mission`, the game loads the scene, brings both sides in by the mission template and runs its triggers. After `finish_mission` the menu comes back. Walk with W A S D and look with the mouse. The left button strikes from the side to which the mouse moves when it goes down, and the right button blocks the strike that comes. Hold the left button to draw a bow or a crossbow, and let go to shoot. [`examples/plugins/battle`](../examples/plugins/battle/main.lua) begins a custom battle with the scripts of Native:
 
 ```sh
 openwarband-window examples/plugins/battle --game <folder of the game> --campaign --scene scn_quick_battle_scene_1
 ```
 
-- [ ] Bows, crossbows and thrown weapons. Archers fight with what else they have
 - [ ] What riders and horses look like, and fighting on horseback
-- [ ] Changing weapons, jumping, kicking and crouching
+- [ ] Changing weapons as the player, jumping, kicking and crouching
+- [ ] Quivers, scabbards and weapons on the back
 - [ ] People who come from parties, such as in a battle on the map
 - [ ] `game.pos0`, `game.preg`, `game.const`, `game.addTrigger`, `game.hookOperation` and `game.addScript`
 

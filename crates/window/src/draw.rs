@@ -66,8 +66,11 @@ pub struct Drawer<'a> {
     hung: Hung,
     /// The place of the game that is there.
     stage: Option<Stage<'a>>,
-    /// The agents of the mission who are dressed there, in their order.
-    pub soldiers: Vec<usize>,
+    /// The agents of the mission who are dressed there, in their order, each with the places of what he has
+    /// among his things.
+    pub soldiers: Vec<(usize, Vec<usize>)>,
+    /// What can fly there, by the names of the items.
+    pub missiles: HashMap<String, usize>,
     still: Option<View>,
     /// The moment that the last picture showed.
     shown: Option<f32>,
@@ -173,6 +176,7 @@ impl<'a> Drawer<'a> {
             hung: Hung::default(),
             stage: None,
             soldiers: vec![],
+            missiles: HashMap::new(),
             still,
             shown: None,
             beat: 0.0,
@@ -481,11 +485,16 @@ impl<'a> Drawer<'a> {
         };
         self.eye = [camera.position, camera.forward].map(Vec3::from);
         if let Some(stage) = &mut self.stage {
-            let stand = |agent: &usize| {
+            let stand = |(agent, places): &(usize, Vec<usize>)| {
                 let stand = world.stand(*agent, part)?;
-                Some(Stand { place: stand.place, bones: stand.bones })
+                let things = places.iter().enumerate();
+                let hidden = things.filter(|(_, place)| !world.shows(*agent, **place));
+                let hidden = hidden.map(|(item, _)| item).collect();
+                Some(Stand { place: stand.place, bones: stand.bones, hidden })
             };
             stage.stand(self.soldiers.iter().map(stand));
+            let missiles = world.missiles(part);
+            stage.fly(missiles.filter_map(|own| Some((*self.missiles.get(own.item)?, own.place))));
         }
         let mut moment = match &self.stage {
             Some(stage) => stage.moment(&camera, time, before),

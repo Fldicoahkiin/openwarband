@@ -7,7 +7,7 @@ use crate::{
     machine::{Does, Given, Machine, Next},
 };
 use glam::Vec3;
-use openwarband_mission::{AgentId, Entry, Item, Kind, Mission, Orders, Status, TEAMS};
+use openwarband_mission::{AgentId, Entry, Frame, Item, Kind, Mission, Orders, Status, TEAMS};
 use openwarband_words::say;
 
 impl Machine {
@@ -261,6 +261,26 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let number = m.get(v, 0);
         let entry = m.mission.as_ref().and_then(|mission| mission.entry(number));
         entry.is_none_or(|entry| entry.generated)
+    }),
+    ("add_missile", |m, v| {
+        let (at, speed) = (Frame::from(m.position(v, 1)), m.values(v).real(2));
+        let [weapon, weapon_modifier, item, modifier] = [3, 4, 5, 6].map(|n| m.get(v, n));
+        let Some(by) = m.whom(v, 0) else { return true };
+        let Some(mission) = &mut m.mission else { return true };
+        let thing = |kind: i64, modifier: i64| {
+            let kind = u32::try_from(kind).ok()?;
+            let kinds = &mission.rules.items;
+            kinds.get(kind as usize).map(|_| Item::new(kinds, kind, modifier as i32))
+        };
+        let things = thing(weapon, weapon_modifier).zip(thing(item, modifier));
+        let Some((weapon, item)) = things.filter(|_| speed.is_finite()) else {
+            m.wrong(say!("there is no item for the missile", "没有这支箭要的物品"));
+            return true;
+        };
+        match mission.add_missile(by, at.at, at.axes * Vec3::Y * speed, weapon, item) {
+            Ok(()) => true,
+            Err(why) => m.stop_for(why),
+        }
     }),
     ("set_spawn_position", |m, v| {
         let frame = m.position(v, 0).into();

@@ -6,6 +6,7 @@
 use crate::{
     Actions, AgentId, Attack, Capsule, Channel, Clips, Defence, Hurts, Item, ItemKind, ItemType,
     Kind, Mission, Pose, Skeleton, Start, Status, itp, shape,
+    shoot::{self, Shot},
     step::{STEP, Squares},
 };
 use glam::{Affine3A, Vec3, Vec3Swizzles};
@@ -221,6 +222,7 @@ pub struct Blows {
     strikes: [[Strike; 4]; GRIPS.len()],
     parries: [[Parry; 4]; GRIPS.len()],
     shield: Parry,
+    pub(crate) shots: [Shot; 9],
     /// By place, from the head to the legs, and by side: from the left, the right, the front and behind.
     struck: [[Option<u16>; 4]; 4],
     falls: [Option<u16>; 6],
@@ -286,6 +288,7 @@ impl Blows {
             strikes: GRIPS.map(|grip| Way::ALL.map(|way| strike(grip, way))),
             parries: GRIPS.map(|grip| Way::ALL.map(|way| parry_with(grip, way))),
             shield: parry("defend_shield".into()),
+            shots: shoot::shots(actions),
             struck: PLACES
                 .map(|place| SIDES.map(|side| actions.find(&format!("strike2_{place}_{side}")))),
             falls: falls.map(|name| actions.find(name)),
@@ -326,6 +329,8 @@ pub struct Blow {
     pub by: AgentId,
     pub to: AgentId,
     pub weapon: Option<Item>,
+    /// What has flown at him, if he was not struck.
+    pub missile: Option<Item>,
     pub way: Way,
     pub hurts: Hurts,
     /// What it would do without any armor, and what is left of it.
@@ -479,7 +484,10 @@ impl Mission {
             // Parrying ends whatever he was readying, but not a strike that is on its way.
             let can_parry =
                 matches!(doing.attack, Attack::None | Attack::Readying | Attack::AfterRelease);
-            if let Some(way) = control.parry.filter(|_| can_parry) {
+            let rides = self.agents.riding[id].horse.is_some();
+            let shoots = kind.and_then(|kind| shoot::shot(kind, rides));
+            let parry = control.parry.filter(|_| can_parry && (shield || shoots.is_none()));
+            if let Some(way) = parry {
                 let own = grip(kind, way, shield).unwrap_or(Grip::Fist);
                 let parry =
                     if shield { &blows.shield } else { &blows.parries[own as usize][way as usize] };
@@ -512,6 +520,10 @@ impl Mission {
                 if blows.holds(doing.channels[1].action()) {
                     doing.channels[1].stop();
                 }
+            }
+            if let Some(which) = shoots {
+                self.draw_and_shoot(id, which, quick);
+                continue;
             }
             match doing.attack {
                 Attack::None | Attack::AfterRelease if !busy => {
@@ -640,21 +652,39 @@ impl Mission {
             let damage = soaked(&self.fighting, raw, hurts, self.armor(to, bone));
             let blocked = self.holds_off(to, way, from, weapon);
             let damage = if blocked { 0.0 } else { damage };
-            let blow =
-                Blow { by, to, weapon, way, hurts, raw, damage, at: place, from, bone, blocked };
+            let blow = Blow {
+                by,
+                to,
+                weapon,
+                missile: None,
+                way,
+                hurts,
+                raw,
+                damage,
+                at: place,
+                from,
+                bone,
+                blocked,
+            };
             self.blows.push(blow);
         }
     }
 
     /// Metres a second in the scene.
-    fn over_ground(&self, id: AgentId) -> Vec3 {
+    pub(crate) fn over_ground(&self, id: AgentId) -> Vec3 {
         let carrier = self.agents.carrier(id);
         self.agents.frame(carrier).axes * self.agents.bodies[carrier].speed
     }
 
     /// Whether somebody holds a blow off. A shield does it for all that come from the front, and a weapon for
     /// the way that he parries: what comes from the right of the one is on the left of the other.
-    fn holds_off(&self, id: AgentId, way: Way, from: Vec3, weapon: Option<Item>) -> bool {
+    pub(crate) fn holds_off(
+        &self,
+        id: AgentId,
+        way: Way,
+        from: Vec3,
+        weapon: Option<Item>,
+    ) -> bool {
         let doing = &self.agents.doing[id];
         let yaw = self.agents.frame(id).yaw();
         let ahead = Vec3::new(-yaw.sin(), yaw.cos(), 0.0);

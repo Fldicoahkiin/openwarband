@@ -69,7 +69,7 @@ impl Machine {
     }
 
     /// The agent whom a value names. If there is none, that is written down.
-    fn whom(&mut self, given: Given, at: usize) -> Option<AgentId> {
+    pub(crate) fn whom(&mut self, given: Given, at: usize) -> Option<AgentId> {
         let number = self.get(given, at);
         let found = self.mission.as_ref().map(|mission| mission.agents.find(number));
         match found {

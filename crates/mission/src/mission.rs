@@ -1,7 +1,8 @@
 //! A scene in which something goes on: a battle, a visit to a town, a talk.
 
 use crate::{
-    Actions, Blow, Blows, Fighting, Figure, Item, ItemKind, Laws, Moves, Paths, Thinking, Walking,
+    Actions, Blow, Blows, Fighting, Figure, Item, ItemKind, Laws, Missile, Moves, Paths, Shooting,
+    Thinking, Walking,
     agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
 };
 use glam::Vec2;
@@ -119,6 +120,7 @@ pub struct Mission {
     pub walking: Walking,
     pub fighting: Fighting,
     pub thinking: Thinking,
+    pub shooting: Shooting,
     pub template: u32,
     pub scene: i64,
     pub agents: Agents,
@@ -150,6 +152,10 @@ pub struct Mission {
     pub duels: bool,
     /// Those that have touched somebody in the last step and have had no effect yet.
     pub(crate) blows: Vec<Blow>,
+    /// What flies, and what lies around.
+    pub missiles: Vec<Missile>,
+    /// Who has shot since somebody asked, and with what.
+    pub(crate) shots: Vec<(AgentId, Item)>,
 }
 
 impl Mission {
@@ -165,6 +171,7 @@ impl Mission {
             walking: Walking::default(),
             fighting: Fighting::default(),
             thinking: Thinking::default(),
+            shooting: Shooting::default(),
             template,
             scene,
             agents: Agents::default(),
@@ -186,6 +193,8 @@ impl Mission {
             cheers: true,
             duels: false,
             blows: vec![],
+            missiles: vec![],
+            shots: vec![],
         }
     }
 
@@ -194,6 +203,7 @@ impl Mission {
         self.walking = Walking::of(parameters);
         self.fighting = Fighting::of(parameters);
         self.thinking = Thinking::of(parameters);
+        self.shooting = Shooting::of(parameters);
     }
 
     /// Lets somebody come. The error says why there is no room for him.
@@ -344,7 +354,15 @@ impl Mission {
     /// Lets somebody hold what is in one of his places, or nothing. What needs both hands leaves the left
     /// one empty, and a shield goes into it.
     pub fn hold(&mut self, id: AgentId, place: Option<usize>) {
-        use crate::{ItemType, itp};
+        use crate::{Attack, ItemType, itp};
+        // Whatever he was doing with the other one ends.
+        if self.agents.gear[id].held[0].map(usize::from) != place {
+            let doing = &mut self.agents.doing[id];
+            if doing.attack != Attack::None {
+                doing.channels[1].stop();
+            }
+            (doing.attack, doing.strikes, doing.is_empty) = (Attack::None, None, false);
+        }
         let items = &self.rules.items;
         let gear = &mut self.agents.gear[id];
         let kind = |item: Option<Item>| item.and_then(|item| items.get(item.kind as usize));
