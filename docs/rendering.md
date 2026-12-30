@@ -1,67 +1,55 @@
-# Where the picture goes
+# Picture
 
 [README](../README.md) · [Design](design.md) · [Roadmap](roadmap.md) · **Picture** · [Models, animation and effects](content.md) · [Effects](effects.md) · [中文](zh-CN/rendering.md)
 
-What the picture still gets, in which order, and when each part counts as done. The effects that exist, and what they cost, are in [Design](design.md).
+The picture first has to match the original. Enhancements come after that and are off by default. [Design](design.md#effects) lists the effects that work today and what they cost, and [Places](places.md#compared-with-the-original) lists where the picture still differs from the original.
 
-- [Principles](#principles)
-- [Order](#order)
-- [What authors control](#authors)
-- [Why in this order](#choices)
+<a id="original"></a>
+## Matching the original
 
-<a id="principles"></a>
-## Principles
+Most of how the original computes its picture is written down in shader source, data tables and the published terrain algorithm. The shader source, `mbsrc.fx` and `postFX.fx`, comes with Viking Conquest; [Provenance](provenance.md#sources) lists the rest. Each part is written from those, then checked against the original's picture of the same scene, from the same camera, at the same hour.
 
-- **Modules of the original look better without a change.** New effects work with the materials and lights of the original, and better with new materials.
-- **Everything can be turned off** on its own, and a level is chosen for the graphics card. The picture stays complete without it.
-- **Vulkan leads.** Whatever Direct3D 11 can do exists on both. For the rest, the tables say what it does instead.
-- **The cost of every addition is measured** with the same views: the village with a thousand soldiers, the tavern and the town.
-
-<a id="order"></a>
-## Order
-
-### First: on both graphics interfaces
-
-| Effect | What is seen | Done when |
+| | Written from | When it is done |
 |---|---|---|
-| Bloom, exposure, tone | Bright spots spread softly, and the eye adapts between indoors and outdoors | Compared with pictures of the original that have bloom. Dark parts do not turn grey |
-| [ ] Many lights | The windows and torches of a street really light it | 200 lights in less than 3 ms on an RX 6500 XT |
-| [ ] Shadows of point lights | A person beside a fire bowl casts a moving shadow on the wall | The nearest lights have shadows, and changing between them does not jump |
-| [ ] Skin, hair, cloth, coated metal | Ears glow red, hair has two highlights, silk and velvet differ | The standard material extensions of GLB are read and compared with public pictures |
-| [ ] Toon style | Shade ramps, outlines and sphere maps of MMD models | Compared with MMD, same model and pose |
-| [ ] Water | Depth, reflections, waves at the shore, and people can wade in | Every scene of the original with water can be drawn |
-| [ ] Fog and shafts of light | Morning fog lies on the ground, light falls through a window | No stripes and no flicker while walking |
-| [ ] Wet ground, snow and blood | Stone shines after rain, snow lies on what faces up | Textures of the models stay as they are |
-
-### Second: light that bounces
-
-| Effect | What is seen | On Direct3D 11 |
-|---|---|---|
-| [ ] Indirect light | Sunlight on the floor lights the wall. Rooms need no false ambient light | Points worked out in advance, which do not follow doors and windows |
-| [ ] Reflections | Armour and water mirror what is around them | Only what is visible in the picture |
-| [ ] Upscaling and added frames | A smaller picture is drawn and enlarged, close to the full size | Upscaling, no added frames |
-
-### Third: for new graphics cards, on Vulkan only
-
-| Effect | What is seen | On Direct3D 11 |
-|---|---|---|
-| [ ] Ray traced shadows, reflections and indirect light | Distant shadows get soft edges, mirrors show what is outside of the picture | The methods above |
-| [ ] Mesh shaders and automatic detail | Models with millions of triangles go straight into a scene without visible steps | Prepared levels of detail |
-| [ ] Path tracing | The best quality for screenshots and films, and the reference that other methods are checked against | None |
+| [ ] Outdoor terrain | The terrain code of the scene, and the algorithm in TerrainGen | Height, kinds and colours of the [ground](places.md#ground) are those of the original, and scenes with `random` in their name get new ground on every visit |
+| [ ] Materials | `mbsrc.fx` | Walls, armour, skin, hair and grass have the brightness and colour of the original in the same light. Materials of modules need no change |
+| [ ] Post-processing | `postFX.fx` | The module's `postfx.txt` sets exposure, bloom and tone, and the picture follows a change to the file |
+| [ ] Fog | `mbsrc.fx`, `skyboxes.txt` | Its colour and density are those of the original, and `set_fog_distance` works |
+| [ ] Water | `mbsrc.fx`, the terrain code, the water level in `scenes.txt` | Every scene that has a river or the sea in the original has water, and people can wade in |
+| [ ] Grass and trees | `flora_kinds.txt`, the terrain code | Every tuft and every tree stands where the original has it, and grass bends in the wind |
 
 <a id="authors"></a>
-## What authors control
+## Using your own picture
 
-- **Material parameters, surface functions and passes of their own** are described under [Shaders](content.md#shaders). What each step above adds, such as indirect light, reflections and the density of fog, becomes available to all three.
-- **One set of picture settings for a scene**: hour, weather, exposure, tone and fog, which can change with time and events. The values are registered in one place, and people and AI can tune them while playing.
-- **Replacing what the engine does**: every step, such as shadows, fog and output colour, has a name. A plugin can turn it off and put in its own.
-- **Seeing each step**: depth, normals, lights, shadows and the time of each step can be shown on their own, so that a fault can be traced to its step.
+You can already change the colour, glow and shape of a material with a few lines of WGSL, see [Surfaces](surfaces.md). There are three ways to go about it, from filling in parameters to writing whole shaders, and [Shaders](content.md#shaders) says what each is good for.
 
-<a id="choices"></a>
-## Why in this order
+- [ ] Every step of the picture has a name, such as shadows, fog, water and post-processing. A plugin can switch a step off, put its own shader in its place, or add a step between two others.
+- [ ] Each scene has one set of picture settings: hour, weather, exposure, tone and fog. They can change with time and events, and people and AI can tune them while playing.
+- [ ] Depth, normals, lights, shadows and the time each step takes can be shown on their own, so you can tell which step is wrong.
 
-| Way | Result |
-|---|---|
-| **First what everybody sees, then what only new cards can do** | Modules of the original look better at once, for most players. The data for indirect light and reflections is used again by ray tracing |
-| Start with ray tracing | Screenshots improve fastest. Entry-level cards cannot run it, and the ordinary methods have to be written anyway |
-| Take the renderer of an existing engine | Many effects at once. The files of the original, the way of writing plugins and the exact comparisons would have to give way to it |
+<a id="enhanced"></a>
+## Enhanced picture
+
+These go beyond the picture of the original and are off by default. Each can be switched on by itself, or you pick a level for your graphics card. They work with the original's materials and lights as they are, and look better with materials written for them.
+
+| Effect | What you see | On Direct3D 11 |
+|---|---|---|
+| [ ] Many lights | Every window and torch in a street gives light. The goal is 200 lights in under 3 ms on an RX 6500 XT | The same |
+| [ ] Shadows from lamps | Someone beside a fire bowl casts a moving shadow on the wall | The same |
+| [ ] Skin, hair, cloth and coated metal | Ears glow red, hair has two highlights, and silk looks different from velvet | The same |
+| [ ] Faces | Faces can be shaped and show expressions, and lips match the speech. A plugin supplies the lip shapes, using the 40 in [ACWR-LipSync](https://github.com/SuWanyi1861/English-mouth-shapes-) by SuWanyi1861 (夜幕) | The same |
+| [ ] Toon style | Shade ramps, outlines and sphere maps of MMD models look as they do in MMD | The same |
+| [ ] Ground fog and shafts of light | Morning fog lies on the ground, and light slants in through a window | The same |
+| [ ] Wet ground, snow and blood | Stone shines after rain and snow settles on whatever faces up, with no change to the textures | The same |
+| [ ] Distant scenery | The engine generates what is far away | The same |
+| [ ] Indirect light | Sunlight on the floor lights up the wall | Precomputed light probes, which do not follow doors and windows |
+| [ ] Reflections | Armour and water mirror their surroundings | Only what is visible in the picture |
+| [ ] Upscaling and frame generation | The picture is drawn at a lower resolution and scaled up to nearly full sharpness | Upscaling only |
+| [ ] Ray tracing | Distant shadows have soft edges, and mirrors show things outside the picture | None; shadows from lamps, indirect light and reflections as above |
+| [ ] Mesh shaders | Models with millions of triangles go straight into a scene, with no visible switching as you move | None; prepared levels of detail |
+| [ ] Path tracing | The best quality, for screenshots and recorded video, and a reference for checking the other effects | None |
+
+<a id="apis"></a>
+## Vulkan and Direct3D 11
+
+Both are here to stay and share one set of shaders. Every effect that Direct3D 11 can do is in both, and [tests compare their pictures](design.md#checking-the-pictures). For the others, it uses what the table above says. Direct3D 11 is there for Windows computers whose drivers do not reach Vulkan 1.3.

@@ -2,24 +2,32 @@
 
 [README](../README.md) · [Design](design.md) · [Places](places.md) · **Provenance** · [简体中文](zh-CN/provenance.md)
 
-OpenWarband is written again after the rules of the original. Whoever contributes code has to be able to say where each rule comes from.
+OpenWarband is written anew from the rules of the original, and whoever contributes code has to be able to say where each rule comes from.
 
-**Rules come from here, in this order:**
+**Where the original and WSE2 behave differently, WSE2 1.1.5.9 decides.**
 
-1. The files of the game that the player owns: resources, pictures, text tables, scenes, `module.ini`, `postfx.txt`, and the source of shaders that comes with the game and with modules (`postFX.fx`, `mbsrc.fx`).
-2. The module system that TaleWorlds has published, and what the community has written about it, such as `header_operations expanded` by Lav.
-3. Source code that circulates in public:
-   - Warband Script Enhancer 4.8.5 by cmpxchg8b, carried on by K700. It describes the data of the original engine and more than four hundred operations.
-   - [TerrainGen](https://github.com/Swyter/warband-terraingen) by cmpxchg8b, recovered by Swyter. It makes the terrain of the original from a terrain code.
-   - [ModuleSystem++](https://github.com/Swyter/modulesystem-plus-plus) by cmpxchg8b.
-4. Only what none of these say is read out of the running game with operations of scripts.
+<a id="sources"></a>
+## Where rules come from
 
-**How they are used:** first the rule is understood, then code of our own is written for it. The code names its source, and [THIRD_PARTY.md](../THIRD_PARTY.md) lists it.
+Look in this order:
 
-**What is not done:**
+1. Your own game files: resources, textures, text tables, scenes, `module.ini`, `postfx.txt`, and the shader source. `mbsrc.fx` covers materials, water and fog and is in the folder of Viking Conquest. `postFX.fx` covers exposure, bloom and tone and comes with both Viking Conquest and Napoleonic Wars.
+2. The module system that TaleWorlds published, and what the community has written about it. For what each operation does and where it can trip you up, read `header_operations expanded` by Lav.
+3. Source code that its authors have published:
+   - [Warband Script Enhancer](https://github.com/Ruslan-700/WSE) 4.8.5 by cmpxchg8b, carried on by K700, for the data structures of the original engine and more than four hundred operations.
+   - [TerrainGen](https://github.com/Swyter/warband-terraingen) by cmpxchg8b, recovered by Swyter. It generates the same terrain as the original from a terrain code.
+   - [ModuleSystem++](https://github.com/Swyter/modulesystem-plus-plus) by cmpxchg8b, a compiler for the module system.
+4. The running game. If none of the above has it, read the value out with script operations. [Measured numbers](measurements.md) has what has been measured so far.
 
-- WSE2 is not decompiled, and its `.pdb` is not used. What it publishes, such as headers, explanations and the list of changes, may be used.
-- No code of others is copied wholesale.
-- No files, shaders or texts of the game go into the repository, and no pictures made with them. Tests read the game from the folder that `OPENWARBAND_GAME` names.
+For the operations that WSE2 adds, read the documentation and headers that [WSE2](https://github.com/Ruslan-700/WSE2-Releases) publishes. What they leave out is measured in the running WSE2.
 
-Say in the pull request what a file format rule, constant or formula is based on.
+<a id="use"></a>
+## How to use them
+
+Understand the rule first, then write your own code for it. Do not copy whole passages. Say in the code which source the rule comes from, and add it to [THIRD_PARTY.md](../THIRD_PARTY.md).
+
+<a id="limits"></a>
+## What cannot be used
+
+- Decompiled or leaked code of the game, WSE or WSE2, or the `.pdb` of WSE2. What WSE2 publishes, such as its documentation, headers and changelog, is fine.
+- Files, shaders and texts of the game do not go into the repository, and neither do pictures made with them. Tests read the game from the folder that `OPENWARBAND_GAME` names.
