@@ -4,7 +4,7 @@
 //! What he does at all is one of the `aisb_` in `header_mission_templates.py`. How long the clocks take, and by
 //! which rules he strikes and parries, is not known. All of that is a parameter.
 
-use crate::{AgentId, Attack, Frame, ItemType, Kind, Mission, Orders, Status, WEAPON_SLOTS, fight};
+use crate::{AgentId, Attack, Frame, ItemType, Kind, Mission, Orders, Status, WEAPON_SLOTS};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
 use std::collections::HashMap;
@@ -186,6 +186,9 @@ fn yaw_to(way: Vec3) -> f32 {
     (-way.x).atan2(way.y)
 }
 
+/// Metres from a point of his way at which somebody goes on to the next one.
+const CLOSE: f32 = 0.8;
+
 /// Metres from the middle of somebody to his hand.
 const ARM: f32 = 0.6;
 
@@ -313,11 +316,14 @@ impl Mission {
             thought.moves_at = self.time;
         }
         (thought.thinks_at, thought.place) = (self.time + f64::from(wait), place);
+        let goal = target.map(|other| self.agents.frame(other).at).or(place.map(|place| place.at));
+        let way = goal.map_or(vec![], |goal| self.paths.way(at, goal));
+        self.agents.ways[id] = way.into_iter().rev().collect();
         self.draw_weapon(id);
     }
 
     /// Takes a weapon into his hand if he has none there: the one that hurts most nearby.
-    fn draw_weapon(&mut self, id: AgentId) {
+    pub fn draw_weapon(&mut self, id: AgentId) {
         if self.held(id).is_some() {
             return;
         }
@@ -345,7 +351,13 @@ impl Mission {
     fn move_on(&mut self, id: AgentId) {
         let at = self.agents.frame(id).at;
         let target = self.agents.minds[id].behavior_target;
-        let (go, yaw) = if let Some(other) = target.filter(|other| self.agents.is_alive(*other)) {
+        while self.agents.ways[id].last().is_some_and(|next| next.xy().distance(at.xy()) < CLOSE) {
+            self.agents.ways[id].pop();
+        }
+        let next = self.agents.ways[id].last().copied();
+        let (go, yaw) = if let Some(next) = next {
+            (Vec2::Y, Some(yaw_to(next - at)))
+        } else if let Some(other) = target.filter(|other| self.agents.is_alive(*other)) {
             let far = self.agents.frame(other).at.distance(at);
             let reach = self.reach(id);
             let ahead = match () {
@@ -375,6 +387,10 @@ impl Mission {
     fn turn_to_target(&mut self, id: AgentId) {
         let target = self.agents.minds[id].behavior_target;
         let Some(other) = target.filter(|other| self.agents.is_alive(*other)) else { return };
+        // On his way around something he looks where he goes.
+        if !self.agents.ways[id].is_empty() {
+            return;
+        }
         let way = self.agents.frame(other).at - self.agents.frame(id).at;
         let up = way.z.atan2(way.xy().length().max(0.5));
         self.agents.controls[id].look = Vec2::new(yaw_to(way), up);
@@ -431,7 +447,7 @@ impl Mission {
                 if !ready || far > self.reach(id) * 1.1 {
                     self.agents.controls[id].attack = None;
                 } else if self.agents.controls[id].attack.is_none() {
-                    let ways = fight::ways(self, id);
+                    let ways = self.ways(id);
                     let which = (self.draw(id) * ways.len() as f32) as usize;
                     let holds = self.thinking.holds * self.draw(id);
                     self.agents.controls[id].attack = ways.get(which).copied();

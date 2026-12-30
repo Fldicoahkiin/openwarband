@@ -477,6 +477,7 @@ fn play(
         }
         if free {
             session.play.run(due, length);
+            session.follow_mission();
             session.part = due.part;
             session.hear(due.played(length).seconds())?;
         }

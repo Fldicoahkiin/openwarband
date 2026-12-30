@@ -14,9 +14,15 @@ use crate::{
 use anyhow::{Context, Result};
 use openwarband_agent::{Agent, Edited, Engine, Failure, Opening, Thing};
 use openwarband_assets::Library;
+use openwarband_mission::{Paths, Rulebook};
 use openwarband_play::{Host, Module, Options, Play, Recording, Settings, ShapeId, Status, Ticks};
 use openwarband_render::DeviceOptions;
-use openwarband_stage::{Looks, day, scene::View, solid::Solid};
+use openwarband_stage::{
+    Looks, day,
+    scene::{Person, Place, Scene, View},
+    solid::Solid,
+    stage::Content,
+};
 use openwarband_version::VERSION;
 use openwarband_words::{Words, say};
 use serde_json::{Map, Value};
@@ -25,6 +31,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     rc::Rc,
+    sync::Arc,
 };
 
 /// A module that is played.
@@ -126,7 +133,8 @@ impl Start {
         let module = self.campaign.as_ref().map(open).transpose()?;
         // Plugins ask for the scene from the start.
         let host = Host::with_world(options, |world| {
-            if let Some(module) = module {
+            if let Some(mut module) = module {
+                module.shows_scenes = self.solid.is_some();
                 world.enter(module);
             }
             if let (Some(solid), Some(placed)) = (&self.solid, drawer.placed()) {
@@ -314,6 +322,7 @@ impl<'a> Session<'a> {
     /// One step of the game for an agent.
     pub fn step(&mut self, agent: &mut Agent) -> Result<()> {
         self.part = self.play.frame(Ticks::STEP).part;
+        self.follow_mission();
         self.hear(Ticks::STEP.seconds())?;
         self.report(Some(agent));
         Ok(())
@@ -390,19 +399,93 @@ impl<'a> Session<'a> {
     fn load(&mut self) -> Result<()> {
         let (Some(visit), Some(game)) = (&self.visit, self.game) else { return Ok(()) };
         let scene = day::visit(game, visit.place.clone(), self.drawer.size())?;
-        self.drawer.enter(game, &scene)?;
-        let placed = self.drawer.placed().context("the scene is not there")?;
-        let solid = Solid::new(game, placed, &mut BTreeMap::new())?;
+        let content = Content::new(game, &scene)?;
+        self.fill(&content)?;
+        self.show(content, &scene)
+    }
+
+    /// Puts what stops people into the world.
+    fn fill(&mut self, content: &Content) -> Result<()> {
+        let placed = content.place.as_ref().context("the scene is not there")?;
+        let solid = Solid::new(content.catalog.library, placed, &mut BTreeMap::new())?;
         let mut world = self.play.plugins.world_mut();
         if let Some(ground) = self.start.ground.take() {
             world.scene.remove_shape(ground);
         }
         world.entries.clear();
         self.start.ground.set(Some(place::fill(&mut world, placed, &solid)));
-        self.start.looks = Rc::new(self.drawer.looks().unwrap_or_default());
-        looks::show(&mut world, &self.start.looks, &self.drawer.library);
+        // Without it, everybody goes straight for the others.
+        let scene = &placed.report.scene;
+        let mesh = content.catalog.library.walkable(scene).map_err(|error| error.to_string());
+        let paths = mesh.and_then(|mesh| {
+            Paths::new(&mesh.corners, &mesh.faces).map_err(|why| format!("{scene}: {why}"))
+        });
+        world.battle.paths = Arc::new(paths.unwrap_or_else(|why| {
+            println!("{why}");
+            Paths::default()
+        }));
         self.start.solid = Some(solid);
         Ok(())
+    }
+
+    fn show(&mut self, content: Content<'a>, scene: &Scene) -> Result<()> {
+        self.drawer.enter_with(content, scene)?;
+        self.start.looks = Rc::new(self.drawer.looks().unwrap_or_default());
+        let mut world = self.play.plugins.world_mut();
+        looks::show(&mut world, &self.start.looks, &self.drawer.library);
+        Ok(())
+    }
+
+    /// Goes into the scene of a mission if scripts want one. Whoever lets the game go on calls this behind it.
+    /// If that goes wrong, the menu opens again, and the log says why.
+    pub fn follow_mission(&mut self) {
+        let Some(wanted) = self.play.plugins.world().mission_wanted() else { return };
+        let went = wanted
+            .map_err(|why| why.to_string())
+            .and_then(|scene| self.go_into(&scene).map_err(|error| format!("{scene}: {error:#}")));
+        if let Err(why) = went {
+            self.play.plugins.refuse_mission(&why);
+        }
+    }
+
+    /// Loads a scene, lets the mission begin there, and dresses everybody who comes. Nothing changes before the
+    /// scene is read.
+    fn go_into(&mut self, name: &str) -> Result<()> {
+        let (Some(visit), Some(game)) = (&self.visit, self.game) else {
+            // This writes down why it cannot begin.
+            self.play.plugins.begin_mission();
+            return Ok(());
+        };
+        if self.play.plugins.world().battle.rules.is_none() {
+            let rules = Rulebook::open(&visit.game, &visit.module, game);
+            let rules = rules.map_err(|problem| anyhow::anyhow!("{problem}"))?;
+            self.play.plugins.world_mut().battle.rules = Some(Arc::new(rules));
+        }
+        let place = Place { scene: name.to_owned(), ..visit.place.clone() };
+        let scene = day::visit(game, place.clone(), self.drawer.size())?;
+        let mut content = Content::new(game, &scene)?;
+        self.fill(&content)?;
+        self.visit.iter_mut().for_each(|visit| visit.place = place.clone());
+        if !self.play.plugins.begin_mission() {
+            return self.show(content, &scene);
+        }
+        let mut dressed = vec![];
+        for soldier in self.play.plugins.world().soldiers() {
+            let skin = game.skins.get(soldier.skin).or(game.skins.first());
+            let person = Person {
+                skin: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
+                items: soldier.items,
+                ..Person::default()
+            };
+            let bones = self.play.plugins.world().bones_of_people();
+            // Somebody whom nobody can dress fights all the same.
+            match content.bring(&person, bones) {
+                Ok(()) => dressed.push(soldier.agent),
+                Err(error) => println!("{name}: {error:#}"),
+            }
+        }
+        self.drawer.soldiers = dressed;
+        self.show(content, &scene)
     }
 
     /// Brings what is seen and what stops people up to the draft, if that has changed.

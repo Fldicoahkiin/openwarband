@@ -4,6 +4,7 @@
 //! It opens no window, draws nothing and reads no clock. The same input gives the same result, bit
 //! for bit, whatever the number of pictures. See `docs/script.md`.
 
+mod battle;
 mod body;
 mod camera;
 mod clock;
@@ -21,6 +22,7 @@ mod surfaces;
 mod tuned;
 mod world;
 
+pub use battle::{Battle, Soldier, Stand};
 pub use body::{Body, Bone, Corner, Figure, NUMBERS, Part};
 pub use camera::View;
 pub use clock::{Clock, Due, MOST_STEPS, Ticks};

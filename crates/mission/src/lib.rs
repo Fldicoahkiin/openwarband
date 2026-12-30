@@ -17,6 +17,7 @@ mod law;
 mod mind;
 mod mission;
 mod moves;
+mod paths;
 mod shape;
 mod skeleton;
 mod step;
@@ -34,6 +35,12 @@ pub use law::Law;
 pub use mind::{THINKING, Thinking, Thought, behavior};
 pub use mission::{DIVISIONS, Entry, MOST_AGENTS, Mission, Orders, Rulebook, TEAMS, Team};
 pub use moves::{Going, Moves};
+pub use paths::Paths;
 pub use shape::{Capsule, capsules};
 pub use skeleton::{Clips, Pose, Section, Sections, Skeleton};
 pub use step::{Control, DamageLaw, Ground, Laws, Level, STEP, SpeedLaw, WALKING, Walking};
+
+/// What modules, plugins and players can change about missions.
+pub fn parameters() -> [&'static [openwarband_table::Parameter]; 4] {
+    [&PARAMETERS, &WALKING, &FIGHTING, &THINKING]
+}

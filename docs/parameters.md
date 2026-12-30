@@ -13,6 +13,51 @@ Written by the engine from the lists in its code. Each value here can be changed
 
 If several change the same one, the one farther down in this table counts. Of two plugins it is the one who did it last, and an AI counts as the player. [`plugin.parameters()`](script-api.md#plugin-parameters) lists them with their present values and tells who has changed them.
 
+<a id="action"></a>
+## `action`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `action.blend` | 0.0333 | 0, 1 | chosen for this engine | The seconds that each step of `arf_blend_in_` takes. A new action is mixed with the pose before it for that long. |
+
+<a id="agent"></a>
+## `agent`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `agent.aside` | 0.83 | 0, 1 | set after measurements of the original | The share for running to the side. |
+| `agent.aslant` | 0.85 | 0, 1 | set after measurements of the original | The share for running ahead and aside. |
+| `agent.backwards` | 0.75 | 0, 1 | set after measurements of the original | The share for going backwards. |
+| `agent.first` | 0.83 | 0, 1 | set after measurements of the original | The share for the first two seconds on the way. |
+| `agent.gains` | 7.3 | 0.1, 1000 | set after measurements of the original | Metres a second that he gets faster in a second. |
+| `agent.horse_speed` | 0.25 | 0, 10 | chosen for this engine | Metres a second of a horse for each point of speed that it has. |
+| `agent.loses` | 7 | 0.1, 1000 | set after measurements of the original | The same for getting slower. |
+| `agent.radius` | 0.355 | 0, 10 | set after measurements of the original | Metres around his middle that belong to him. Walls and other people stay outside. |
+| `agent.run_rounds` | 0.5 | 0, 10 | set after measurements of the original | Rounds a second of the legs of somebody who runs, however slowly. |
+| `agent.run_rounds_by_speed` | 0.25 | 0, 10 | set after measurements of the original | More of them for each metre a second. |
+| `agent.speed` | 2.62 | 0, 100 | set after measurements of the original | Metres a second that everybody runs, whatever he can and carries. |
+| `agent.speed_by_agility` | 0.0204 | 0, 10 | set after measurements of the original | What each point of agility adds to it. |
+| `agent.speed_by_athletics` | 0.0873 | 0, 10 | set after measurements of the original | What each level of athletics adds to it. |
+| `agent.speed_light` | 0.815 | 0, 100 | set after measurements of the original | What comes to that for somebody who carries nothing. |
+| `agent.stride` | 1.48 | 0.1, 10 | set after measurements of the original | Metres for each round of the legs of somebody who walks. |
+| `agent.turns` | 4.5 | 0, 1000 | set after measurements of the original | Radians a second that he turns at most. |
+| `agent.walks` | 0.67 | 0, 1 | set after measurements of the original | The share of it for whoever walks. |
+| `agent.weight` | 80 | 0.1, 10000 | set after measurements of the original | The weight of his things that takes half of the last three away. |
+
+<a id="ai"></a>
+## `ai`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `ai.apart` | 1 | 0.1, 100 | chosen for this engine | Metres between two people of a division that holds a place. |
+| `ai.guards` | 6 | 0, 1000 | chosen for this engine | Metres within which he goes for an enemy though he is told to hold a place. |
+| `ai.holds` | 0.18 | 0, 60 | set after measurements of the original | Seconds at most that he holds a strike that is ready before he releases it. |
+| `ai.moves` | 0.2 | 0, 60 | chosen for this engine | Seconds until he decides again where to go. |
+| `ai.parries` | 0.5 | 0, 1 | chosen for this engine | How likely he is to parry a strike that he sees coming. |
+| `ai.rests` | 1.36 | 0, 60 | set after measurements of the original | Seconds at most from the end of a strike until he readies the next one. |
+| `ai.row` | 10 | 1, 1000 | chosen for this engine | How many of them stand side by side. |
+| `ai.thinks` | 0.5 | 0.02, 60 | chosen for this engine | Seconds until somebody looks again for whom to fight and what to do. |
+
 <a id="blow"></a>
 ## `blow`
 
@@ -30,6 +75,29 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `crowd.press` | 4 | 0, 20 | set after measurements of the original | How hard they press: metres a second for each metre that they are too close. |
 | `crowd.soft` | 0.12 | 0, 2 | set after measurements of the original | How many metres somebody gets into another one before he comes no farther. |
 | `crowd.width` | 0.47 | 0, 1 | set after measurements of the original | How wide somebody is for others, as a share of his height. Two who are closer than that press each other apart. |
+
+<a id="fight"></a>
+## `fight`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `fight.fist` | 5 | 0, 1000 | chosen for this engine | Points of damage of a fist. |
+| `fight.from` | 0.2 | 0, 1 | chosen for this engine | The share of a strike after which it can hit. |
+| `fight.interrupts` | 3 | 0, 1000 | `damage_interrupt_attack_threshold` in `module.ini` of the original | Damage from which on somebody stops his own strike when he is hit. |
+| `fight.parries` | 0.75 | 0, 60 | `defend` in `actions.txt` of the original | Seconds that a parry without a shield holds. |
+| `fight.power_strike` | 0.08 | 0, 10 | `skl_power_strike` in `skills.txt` of the original | The share by which each level of power strike adds to the damage of a strike. |
+| `fight.proficiency` | 0.0015 | 0, 100 | chosen for this engine | What each point of proficiency adds to that share. |
+| `fight.reduces_blunt` | 0.75 | 0, 1000 | `armor_reduction_factor_against_blunt` in `module.ini` of the original | The same for something blunt. |
+| `fight.reduces_cut` | 1 | 0, 1000 | `armor_reduction_factor_against_cut` in `module.ini` of the original | For each point of armor, the hundredths by which what is left of a cut gets less. |
+| `fight.reduces_pierce` | 0.5 | 0, 1000 | `armor_reduction_factor_against_pierce` in `module.ini` of the original | The same for a thrust with a point. |
+| `fight.soak_blunt` | 0.5 | 0, 1000 | `armor_soak_factor_against_blunt` in `module.ini` of the original | The same for something blunt. |
+| `fight.soak_cut` | 0.8 | 0, 1000 | `armor_soak_factor_against_cut` in `module.ini` of the original | The share of the armor that is taken off the damage of a cut. |
+| `fight.soak_pierce` | 0.65 | 0, 1000 | `armor_soak_factor_against_pierce` in `module.ini` of the original | The same for a thrust with a point. |
+| `fight.speed_power` | 2 | 0, 1000 | `melee_damage_speed_power` in `module.ini` of the original | The power by which the damage of a strike goes with the speed at which both meet. |
+| `fight.strength` | 0.2 | 0, 100 | chosen for this engine | Points of damage that each point of strength adds. |
+| `fight.thick` | 0.03 | 0, 1 | chosen for this engine | Metres around the line of a weapon that hit. |
+| `fight.unskilled` | 0.85 | 0, 100 | chosen for this engine | The share of the damage for somebody whose proficiency is 0. |
+| `fight.until` | 0.8 | 0, 1 | chosen for this engine | The share after which it cannot hit any more. |
 
 <a id="level"></a>
 ## `level`

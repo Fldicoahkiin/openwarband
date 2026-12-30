@@ -309,6 +309,8 @@ pub struct Agents {
     /// What everybody wants to do in the next step.
     pub controls: Vec<Control>,
     pub thoughts: Vec<Thought>,
+    /// The points that he goes to one after the other, the next one last. Nothing if he goes straight.
+    pub ways: Vec<Vec<Vec3>>,
     pub factors: Vec<Factors>,
     pub carried: Vec<Option<Carried>>,
 }
@@ -395,6 +397,7 @@ impl Agents {
         self.minds.push(Mind::default());
         self.able.push(who.able);
         self.thoughts.push(Thought::default());
+        self.ways.push(vec![]);
         self.controls.push(Control { look: Vec2::new(yaw, 0.0), ..Control::default() });
         self.factors.push(Factors::default());
         self.carried.push(None);

@@ -3,14 +3,14 @@
 
 use crate::{
     Position,
-    campaign::open,
+    campaign::{AT_HAND, open},
     machine::Machine,
     triggers::{Happened, Place},
 };
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_mission::{
     AgentId, Arrival, Blow, Entry, Frame, Gear, Ground, Item, Kind, MOST_AGENTS, Mission, Origin,
-    Rulebook, STEP, Side,
+    Paths, Rulebook, STEP, Side,
 };
 use openwarband_module::{Problem, Row};
 use openwarband_words::{Words, say};
@@ -99,6 +99,8 @@ pub struct Stage {
     pub entries: BTreeMap<i64, Frame>,
     /// Its corners.
     pub bounds: [Vec2; 2],
+    /// Where soldiers can walk.
+    pub paths: Arc<Paths>,
 }
 
 /// Somebody who is to come.
@@ -149,6 +151,7 @@ impl Machine {
         let mut mission = Mission::new(rules, next.mission as u32, next.scene);
         mission.seed = self.state.random_between(0, i64::MAX) as u64;
         mission.bounds = stage.bounds;
+        mission.paths = stage.paths.clone();
         for (number, frame) in &stage.entries {
             mission.set_entry(*number, Entry { frame: *frame, generated: false });
         }
@@ -214,12 +217,23 @@ impl Machine {
 
     /// Lets the mission go on by [`STEP`], and its triggers hear of what happened. False once it is over.
     pub fn go_on(&mut self, ground: &dyn Ground) -> bool {
+        self.step_mission(ground) && self.tell_mission()
+    }
+
+    /// The first half of [`Self::go_on`]: everybody does what he does. No script runs meanwhile.
+    pub fn step_mission(&mut self, ground: &dyn Ground) -> bool {
         let Some(mission) = &mut self.mission else { return false };
         if mission.ends.is_some_and(|ends| mission.time >= ends) {
             self.mission = None;
             return false;
         }
         mission.step(ground);
+        true
+    }
+
+    /// The second half: the triggers hear of it, and blows have their effect. A trigger may end the mission.
+    pub fn tell_mission(&mut self) -> bool {
+        let Some(mission) = &mut self.mission else { return false };
         let (blows, speed) = (mission.take_blows(), mission.time_speed);
         let place = Place::Mission(mission.template);
         for blow in &blows {
@@ -274,6 +288,11 @@ impl Machine {
     /// Lets somebody of a troop come with his things and his horse. False if there is no room for more.
     pub(crate) fn bring(&mut self, who: &Comes) -> bool {
         let number = who.troop;
+        // A hero whom no script has dressed yet has all of his things in his baggage.
+        let hero = self.state.campaign.troop(number).filter(|troop| troop.is_hero());
+        if hero.is_some_and(|troop| troop.things.iter().take(AT_HAND).all(Option::is_none)) {
+            self.equip(number);
+        }
         let troops = &self.state.campaign.troops;
         let troop = usize::try_from(number).ok().and_then(|number| troops.get(number)).cloned();
         let Some(troop) = troop else {
@@ -321,6 +340,7 @@ impl Machine {
         let is_player = number == self.state.campaign.player_troop;
         self.let_come(arrival, horse, |mission, id| {
             mission.agents.minds[id].alarmed = alarmed;
+            mission.draw_weapon(id);
             if is_player && mission.player.is_none() {
                 mission.player = Some(id);
                 if let Some(team) = mission.team_mut(team.into()) {

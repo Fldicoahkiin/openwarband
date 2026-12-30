@@ -41,6 +41,12 @@ pub struct Module {
     pub name: String,
     pub machine: Box<Machine>,
     begun: bool,
+    /// Whether somebody loads the scenes that scripts send the player into, see [`World::mission_wanted`].
+    pub shows_scenes: bool,
+    /// Scripts have asked for the mission that they have named.
+    pub(crate) wants_mission: bool,
+    /// How far the mouse has moved in this step, to the right and down.
+    pub(crate) mouse: [f64; 2],
 }
 
 impl World {
@@ -70,6 +76,9 @@ impl World {
     pub(crate) fn rule(&mut self) {
         if let Some(module) = &mut self.module {
             module.machine.rules = Rules::of(&self.parameters);
+            if let Some(mission) = &mut module.machine.mission {
+                mission.follow(&self.parameters);
+            }
         }
     }
 }
@@ -79,13 +88,24 @@ impl Module {
     pub fn open(folder: &Path) -> Result<Self> {
         let machine = Machine::open(folder).map_err(|problem| Error::Input(problem.to_string()))?;
         let name = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        Ok(Self { name, machine: Box::new(machine), begun: false })
+        Ok(Self {
+            name,
+            machine: Box::new(machine),
+            begun: false,
+            shows_scenes: false,
+            wants_mission: false,
+            mouse: [0.0; 2],
+        })
     }
 
-    /// Lets a step pass. The answer is what the module has to say to the player, line by line.
-    pub(crate) fn step(&mut self, events: &[Event], milliseconds: f64) -> Vec<String> {
+    /// Takes in what the player has done in this step.
+    pub(crate) fn hear(&mut self, events: &[Event]) {
         let keys = &mut self.machine.keys;
+        self.mouse = [0.0; 2];
         for event in events {
+            if let ("mouse", Change::Move([right, down])) = (event.key.name(), event.change) {
+                self.mouse = [self.mouse[0] + right, self.mouse[1] + down];
+            }
             let Some((_, number)) = KEYS.iter().find(|(name, _)| *name == event.key.name()) else {
                 continue;
             };
@@ -101,6 +121,10 @@ impl Module {
                 Change::Move(_) => {}
             }
         }
+    }
+
+    /// Lets a step pass. The answer is what the module has to say to the player, line by line.
+    pub(crate) fn step(&mut self, milliseconds: f64) -> Vec<String> {
         if !std::mem::replace(&mut self.begun, true) {
             self.machine.begin();
         }
@@ -109,12 +133,15 @@ impl Module {
         self.told()
     }
 
-    /// Does what scripts have asked for. Nothing shows a scene or lets the player choose a face yet, so the
-    /// campaign goes on without them.
+    /// Does what scripts have asked for. Nothing lets the player choose a face yet, so the campaign goes on
+    /// without that, and without scenes if nobody shows them.
     pub fn settle(&mut self) {
         self.machine.settle();
         if self.machine.take_mission() {
-            self.machine.back();
+            match self.shows_scenes {
+                true => self.wants_mission = true,
+                false => self.machine.back(),
+            }
         }
         if self.machine.state.campaign.shown.making == Making::Character {
             self.machine.character_is_made();

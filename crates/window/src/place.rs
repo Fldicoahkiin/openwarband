@@ -1,6 +1,6 @@
 //! A place of the game for a session: which one, and what of it plugins can ask for.
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use openwarband_play::{MaterialId, ShapeId, World};
 use openwarband_stage::{place::Placed, scene::Place, solid::Solid};
 use std::path::PathBuf;
@@ -20,6 +20,9 @@ pub fn fill(world: &mut World, placed: &Placed, solid: &Solid) -> ShapeId {
         solid.things.iter().map(|name| world.scene.material_id(name)).collect();
     let owners: Vec<MaterialId> = solid.owners.iter().map(|&owner| ids[owner as usize]).collect();
     let shape = world.scene.add_mixed_shape(&solid.corners, &owners);
+    if let Some(heights) = &placed.heights {
+        world.battle.bounds = [Vec2::ZERO, heights.size()];
+    }
     for entry in &placed.entries {
         let Vec3 { x, y, .. } = entry.front;
         let place = (entry.position.as_dvec3(), f64::from((-x).atan2(y)));

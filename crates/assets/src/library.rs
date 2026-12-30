@@ -2,7 +2,8 @@
 
 use crate::{
     Archive, BodyShape, Clip, Error, GroundKind, Material, Mesh, ParticleSystem, PictureEffect,
-    PlantKind, PropKind, Result, Scene, SceneFile, Skeleton, Sky, particles, read, read_text,
+    PlantKind, PropKind, Result, Scene, SceneDocument, SceneFile, Skeleton, Sky, WalkMesh,
+    particles, read, read_text,
     tables::{self, Action, Item, Skin, Troop},
     world,
 };
@@ -283,6 +284,15 @@ impl Library {
     pub fn scene_file(&self, name: &str) -> Result<SceneFile> {
         let path = self.scene_path(name)?;
         SceneFile::parse(&read(path)?).map_err(|e| e.at(path))
+    }
+
+    /// Where soldiers can walk in a scene. Nothing if its file does not say so.
+    pub fn walkable(&self, name: &str) -> Result<WalkMesh> {
+        let Some(path) = self.scene_files.get(&name.to_ascii_lowercase()) else {
+            return Ok(WalkMesh::default());
+        };
+        let scene = SceneDocument::parse(&read(path)?);
+        scene.and_then(|scene| scene.walkable()).map_err(|error| error.at(path))
     }
 
     /// Takes a scene from another file from now on, such as one that somebody is changing. The answer is

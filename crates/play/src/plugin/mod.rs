@@ -20,6 +20,7 @@ pub use registry::{FUNCTIONS, Field, Function, Gives, HANDED, Handed, Kind, Text
 
 use crate::{
     Change, Error, Event, Result, Settings, Ticks, World,
+    battle::{self, Walkable},
     people::{Blow, Bump, Who},
     surfaces::sentence,
     tuned::{Tunable, among},
@@ -27,6 +28,7 @@ use crate::{
 };
 use files::changed;
 use functions::{Shared, Source};
+use glam::Vec2;
 use manifest::Order;
 use mlua::{Lua, LuaOptions, StdLib, Table, Value};
 use openwarband_table::{By, Given};
@@ -318,6 +320,9 @@ impl Host {
         shared.world.parameters.add(&openwarband_motion::PARAMETERS);
         shared.world.parameters.add(&openwarband_script::PARAMETERS);
         shared.world.parameters.add(&openwarband_script::LEVELS);
+        for list in openwarband_mission::parameters() {
+            shared.world.parameters.add(list);
+        }
         fill(&mut shared.world);
         let shared = Rc::new(RefCell::new(shared));
         let state = lua.exec_raw_lua(|raw| raw.state());
@@ -1045,12 +1050,87 @@ impl Host {
     /// player goes into the log.
     fn step_module(&mut self, events: &[Event]) {
         // Scripts may call functions of plugins, which look at the world.
+        let look = self.world().camera_looks();
         let Some(mut module) = self.world_mut().module.take() else { return };
-        let lines = module.step(events, Ticks::STEP.seconds() * 1000.0);
+        module.hear(events);
+        let goes_on = module.machine.mission.is_some();
+        if goes_on {
+            {
+                let mut shared = self.shared.borrow_mut();
+                let World { scene, battle, .. } = &mut shared.world;
+                let mission = module.machine.mission.as_mut().expect("it goes on");
+                let mouse = Vec2::from(module.mouse.map(|v| v as f32));
+                let look = Vec2::from(look.map(|v| v as f32));
+                battle.steer(mission, &module.machine.keys.down, mouse, look);
+                module.machine.step_mission(&Walkable(scene));
+            }
+            module.machine.tell_mission();
+            let battle = &mut self.shared.borrow_mut().world.battle;
+            match &module.machine.mission {
+                Some(mission) => battle.show(mission),
+                None => battle.end(),
+            }
+        }
+        if goes_on && module.machine.mission.is_none() {
+            // The menu that scripts have named for this opens.
+            module.machine.back();
+        }
+        let lines = module.step(Ticks::STEP.seconds() * 1000.0);
         let mut shared = self.shared.borrow_mut();
         for text in lines {
             shared.log_line(&module.name, &text);
         }
+        shared.world.module = Some(module);
+    }
+
+    /// Begins the mission that scripts want, in the scene that is there now. What is wrong with it goes into
+    /// the log. False if it cannot begin.
+    pub fn begin_mission(&mut self) -> bool {
+        let (rules, stage) = {
+            let world = self.world();
+            (world.battle.rules.clone(), world.stage())
+        };
+        // Triggers may call functions of plugins, which look at the world.
+        let Some(mut module) = self.world_mut().module.take() else { return false };
+        module.wants_mission = false;
+        let begun = rules
+            .ok_or_else(battle::no_rules)
+            .and_then(|rules| module.machine.begin_mission(rules, &stage));
+        let (begins, lines) = match begun {
+            Ok(lacking) => (true, lacking),
+            Err(why) => {
+                module.machine.back();
+                (false, vec![why])
+            }
+        };
+        if let Some(mission) = &mut module.machine.mission
+            && let Some(player) = mission.player
+        {
+            mission.agents.minds[player].steered = true;
+        }
+        let mut shared = self.shared.borrow_mut();
+        shared.world.battle.end();
+        if let Some(mission) = &module.machine.mission {
+            shared.world.battle.show(mission);
+        }
+        for line in lines {
+            shared.log_line(&module.name, &line.to_string());
+        }
+        shared.world.module = Some(module);
+        shared.world.rule();
+        begins
+    }
+
+    /// Does not begin the mission that scripts want, or ends the one that has begun, and opens the menu again.
+    /// The reason goes into the log.
+    pub fn refuse_mission(&mut self, why: &str) {
+        let Some(mut module) = self.world_mut().module.take() else { return };
+        module.wants_mission = false;
+        module.machine.mission = None;
+        module.machine.back();
+        let mut shared = self.shared.borrow_mut();
+        shared.world.battle.end();
+        shared.log_line(&module.name, why);
         shared.world.module = Some(module);
     }
 

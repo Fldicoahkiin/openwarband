@@ -1,11 +1,11 @@
 //! A scene in which something goes on: a battle, a visit to a town, a talk.
 
 use crate::{
-    Actions, Blow, Blows, Fighting, Figure, Item, ItemKind, Laws, Moves, Thinking, Walking,
+    Actions, Blow, Blows, Fighting, Figure, Item, ItemKind, Laws, Moves, Paths, Thinking, Walking,
     agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
 };
 use glam::Vec2;
-use openwarband_table::{Words, say};
+use openwarband_table::{Parameters, Words, say};
 use std::{collections::BTreeMap, sync::Arc};
 
 /// People and horses in one mission, over all of its time.
@@ -140,6 +140,8 @@ pub struct Mission {
     pub spawns_at: Frame,
     /// The corners of the scene.
     pub bounds: [Vec2; 2],
+    /// Where soldiers can walk in it.
+    pub paths: Arc<Paths>,
     pub advantage: i64,
     /// When it ends, once somebody has said so.
     pub ends: Option<f64>,
@@ -177,6 +179,7 @@ impl Mission {
             relations: BTreeMap::new(),
             spawns_at: Frame::default(),
             bounds: [Vec2::ZERO; 2],
+            paths: Arc::default(),
             advantage: 0,
             ends: None,
             can_talk: true,
@@ -184,6 +187,13 @@ impl Mission {
             duels: false,
             blows: vec![],
         }
+    }
+
+    /// Goes by the present values of a list that has all of [`crate::parameters`].
+    pub fn follow(&mut self, parameters: &Parameters) {
+        self.walking = Walking::of(parameters);
+        self.fighting = Fighting::of(parameters);
+        self.thinking = Thinking::of(parameters);
     }
 
     /// Lets somebody come. The error says why there is no room for him.

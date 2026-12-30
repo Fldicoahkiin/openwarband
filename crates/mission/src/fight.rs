@@ -367,8 +367,7 @@ fn grip(kind: Option<&ItemKind>, way: Way, shield: bool) -> Option<Grip> {
     if shield { single.or(two).or(long) } else { two.or(long).or(single) }
 }
 
-/// The ways in which somebody can strike with what he holds.
-pub(crate) fn ways(mission: &Mission, id: AgentId) -> Vec<Way> {
+fn ways(mission: &Mission, id: AgentId) -> Vec<Way> {
     let kind = mission.held(id).and_then(|item| item.of(&mission.rules.items));
     let shield = mission.shield(id).is_some();
     let blows = &mission.rules.blows;
@@ -427,6 +426,11 @@ pub(crate) fn damage(mission: &Mission, swing: &Swing) -> (f32, Hurts) {
 }
 
 impl Mission {
+    /// The ways in which somebody can strike with what he holds.
+    pub fn ways(&self, id: AgentId) -> Vec<Way> {
+        ways(self, id)
+    }
+
     /// What somebody has in his right hand.
     pub fn held(&self, id: AgentId) -> Option<Item> {
         let gear = &self.agents.gear[id];

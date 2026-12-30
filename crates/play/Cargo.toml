@@ -18,6 +18,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror.workspace = true
 openwarband-effects = { path = "../effects" }
 openwarband-luajit.workspace = true
+openwarband-mission = { path = "../mission" }
 openwarband-motion = { path = "../motion" }
 openwarband-surface = { path = "../surface" }
 openwarband-script = { path = "../script" }

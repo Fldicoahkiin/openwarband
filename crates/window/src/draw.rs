@@ -21,8 +21,9 @@ use openwarband_render::{
 use openwarband_stage::{
     Looks, Sprites,
     place::Placed,
+    resources::Pace,
     scene::{LightSource, Prop, Scene, View},
-    stage::{Moment, Stage},
+    stage::{Content, Moment, Stage, Stand},
 };
 use std::{
     collections::HashMap,
@@ -65,6 +66,8 @@ pub struct Drawer<'a> {
     hung: Hung,
     /// The place of the game that is there.
     stage: Option<Stage<'a>>,
+    /// The agents of the mission who are dressed there, in their order.
+    pub soldiers: Vec<usize>,
     still: Option<View>,
     /// The moment that the last picture showed.
     shown: Option<f32>,
@@ -169,6 +172,7 @@ impl<'a> Drawer<'a> {
             surfaces: Surfaces::new(options.api),
             hung: Hung::default(),
             stage: None,
+            soldiers: vec![],
             still,
             shown: None,
             beat: 0.0,
@@ -186,8 +190,14 @@ impl<'a> Drawer<'a> {
 
     /// Puts up a place of the game, in its own light.
     pub fn enter(&mut self, game: &'a openwarband_assets::Library, scene: &Scene) -> Result<()> {
+        self.enter_with(Content::new(game, scene)?, scene)
+    }
+
+    /// The same with more in it.
+    pub fn enter_with(&mut self, content: Content<'a>, scene: &Scene) -> Result<()> {
         self.leave()?;
-        let stage = Stage::new(&mut self.renderer, game, scene)?;
+        let pace = Pace { per_frame: Duration::MAX };
+        let stage = Stage::load(&mut self.renderer, content, scene, pace, |_| Ok(()))?;
         let missing = &stage.content().catalog.missing;
         if !missing.is_empty() {
             println!("not in the game: {missing:?}");
@@ -470,6 +480,13 @@ impl<'a> Drawer<'a> {
             }
         };
         self.eye = [camera.position, camera.forward].map(Vec3::from);
+        if let Some(stage) = &mut self.stage {
+            let stand = |agent: &usize| {
+                let stand = world.stand(*agent, part)?;
+                Some(Stand { place: stand.place, bones: stand.bones })
+            };
+            stage.stand(self.soldiers.iter().map(stand));
+        }
         let mut moment = match &self.stage {
             Some(stage) => stage.moment(&camera, time, before),
             None => Moment::default(),

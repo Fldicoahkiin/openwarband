@@ -21,6 +21,7 @@ openwarband-assets.workspace = true
 openwarband-edit = { path = "../edit" }
 openwarband-mcp.workspace = true
 openwarband-effects = { path = "../effects" }
+openwarband-mission = { path = "../mission" }
 openwarband-model = { path = "../model" }
 openwarband-play.workspace = true
 openwarband-render.workspace = true

@@ -13,6 +13,51 @@
 
 几方都改了同一个时，表里靠下的算。两个插件都改了时，后改的算；AI 算作玩家。[`plugin.parameters()`](script-api.md#plugin-parameters) 列出现在的值，也说明是谁改的。
 
+<a id="action"></a>
+## `action`
+
+| 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
+|---|---|---|---|---|
+| `action.blend` | 0.0333 | 0, 1 | 引擎自己定的 | `arf_blend_in_` 每一级是多少秒。新动作和换之前的姿势混合这么久。 |
+
+<a id="agent"></a>
+## `agent`
+
+| 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
+|---|---|---|---|---|
+| `agent.aside` | 0.83 | 0, 1 | 照原版量出来的结果定的 | 向左右跑是多少。 |
+| `agent.aslant` | 0.85 | 0, 1 | 照原版量出来的结果定的 | 斜着向前跑是多少。 |
+| `agent.backwards` | 0.75 | 0, 1 | 照原版量出来的结果定的 | 倒着走是多少。 |
+| `agent.first` | 0.83 | 0, 1 | 照原版量出来的结果定的 | 上路头两秒是多少。 |
+| `agent.gains` | 7.3 | 0.1, 1000 | 照原版量出来的结果定的 | 加速：每秒快多少米每秒。 |
+| `agent.horse_speed` | 0.25 | 0, 10 | 引擎自己定的 | 马的速度每一点是每秒多少米。 |
+| `agent.loses` | 7 | 0.1, 1000 | 照原版量出来的结果定的 | 减速：每秒慢多少米每秒。 |
+| `agent.radius` | 0.355 | 0, 10 | 照原版量出来的结果定的 | 身体中间往外多少米是他占的地方，墙和别人都进不来。 |
+| `agent.run_rounds` | 0.5 | 0, 10 | 照原版量出来的结果定的 | 跑步时不管多慢，腿每秒至少转几轮。 |
+| `agent.run_rounds_by_speed` | 0.25 | 0, 10 | 照原版量出来的结果定的 | 速度每多一米每秒，每秒多转几轮。 |
+| `agent.speed` | 2.62 | 0, 100 | 照原版量出来的结果定的 | 跑步的底数，每秒多少米，和属性、负重都无关。 |
+| `agent.speed_by_agility` | 0.0204 | 0, 10 | 照原版量出来的结果定的 | 敏捷每一点再加多少。 |
+| `agent.speed_by_athletics` | 0.0873 | 0, 10 | 照原版量出来的结果定的 | 跑动每一级再加多少。 |
+| `agent.speed_light` | 0.815 | 0, 100 | 照原版量出来的结果定的 | 什么都不带时再加多少。 |
+| `agent.stride` | 1.48 | 0.1, 10 | 照原版量出来的结果定的 | 走路时腿每一轮走多少米。 |
+| `agent.turns` | 4.5 | 0, 1000 | 照原版量出来的结果定的 | 转身最快每秒多少弧度。 |
+| `agent.walks` | 0.67 | 0, 1 | 照原版量出来的结果定的 | 走路是跑步的多少。 |
+| `agent.weight` | 80 | 0.1, 10000 | 照原版量出来的结果定的 | 身上的东西多重时，上面三项减半。 |
+
+<a id="ai"></a>
+## `ai`
+
+| 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
+|---|---|---|---|---|
+| `ai.apart` | 1 | 0.1, 100 | 引擎自己定的 | 列队时两个人相隔多少米。 |
+| `ai.guards` | 6 | 0, 1000 | 引擎自己定的 | 奉命守在一处时，敌人进到多少米以内他会上去打。 |
+| `ai.holds` | 0.18 | 0, 60 | 照原版量出来的结果定的 | 武器举好以后，最多再等多少秒挥出去。 |
+| `ai.moves` | 0.2 | 0, 60 | 引擎自己定的 | 隔多少秒重新决定往哪里走。 |
+| `ai.parries` | 0.5 | 0, 1 | 引擎自己定的 | 看见对方出手时，有几成机会去挡。 |
+| `ai.rests` | 1.36 | 0, 60 | 照原版量出来的结果定的 | 一次出手收完以后，最多隔多少秒再举起武器。 |
+| `ai.row` | 10 | 1, 1000 | 引擎自己定的 | 列队时一排站几个人。 |
+| `ai.thinks` | 0.5 | 0.02, 60 | 引擎自己定的 | 隔多少秒重新想一次打谁、做什么。 |
+
 <a id="blow"></a>
 ## `blow`
 
@@ -30,6 +75,29 @@
 | `crowd.press` | 4 | 0, 20 | 照原版量出来的结果定的 | 挤得多用力：每近一米，每秒推开多少米。 |
 | `crowd.soft` | 0.12 | 0, 2 | 照原版量出来的结果定的 | 一个人往另一个人身上挤，挤进多少米以后就再也挤不动。 |
 | `crowd.width` | 0.47 | 0, 1 | 照原版量出来的结果定的 | 一个人对别人来说有多宽，按身高算。两个人比这更近时互相挤开。 |
+
+<a id="fight"></a>
+## `fight`
+
+| 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
+|---|---|---|---|---|
+| `fight.fist` | 5 | 0, 1000 | 引擎自己定的 | 拳头的伤害是多少点。 |
+| `fight.from` | 0.2 | 0, 1 | 引擎自己定的 | 一次挥击过了多少以后才能打中。 |
+| `fight.interrupts` | 3 | 0, 1000 | 原版 `module.ini` 里的 `damage_interrupt_attack_threshold` | 受到多少伤害起，正在出的手会停。 |
+| `fight.parries` | 0.75 | 0, 60 | 原版 `actions.txt` 里的 `defend` | 不用盾时，一次格挡能保持多少秒。 |
+| `fight.power_strike` | 0.08 | 0, 10 | 原版 `skills.txt` 里的 `skl_power_strike` | 强击每一级让近战伤害多几成。 |
+| `fight.proficiency` | 0.0015 | 0, 100 | 引擎自己定的 | 熟练度每一点再加几成。 |
+| `fight.reduces_blunt` | 0.75 | 0, 1000 | 原版 `module.ini` 里的 `armor_reduction_factor_against_blunt` | 钝伤减去百分之几。 |
+| `fight.reduces_cut` | 1 | 0, 1000 | 原版 `module.ini` 里的 `armor_reduction_factor_against_cut` | 每点护甲再把剩下的砍伤减去百分之几。 |
+| `fight.reduces_pierce` | 0.5 | 0, 1000 | 原版 `module.ini` 里的 `armor_reduction_factor_against_pierce` | 刺伤减去百分之几。 |
+| `fight.soak_blunt` | 0.5 | 0, 1000 | 原版 `module.ini` 里的 `armor_soak_factor_against_blunt` | 钝伤扣掉护甲的多少。 |
+| `fight.soak_cut` | 0.8 | 0, 1000 | 原版 `module.ini` 里的 `armor_soak_factor_against_cut` | 护甲的多少直接从砍伤里扣掉。 |
+| `fight.soak_pierce` | 0.65 | 0, 1000 | 原版 `module.ini` 里的 `armor_soak_factor_against_pierce` | 刺伤扣掉护甲的多少。 |
+| `fight.speed_power` | 2 | 0, 1000 | 原版 `module.ini` 里的 `melee_damage_speed_power` | 近战伤害按两边相遇速度的几次方变。 |
+| `fight.strength` | 0.2 | 0, 100 | 引擎自己定的 | 每点力量加多少点伤害。 |
+| `fight.thick` | 0.03 | 0, 1 | 引擎自己定的 | 武器中线往外多少米也算碰到。 |
+| `fight.unskilled` | 0.85 | 0, 100 | 引擎自己定的 | 熟练度是 0 时，伤害还剩几成。 |
+| `fight.until` | 0.8 | 0, 1 | 引擎自己定的 | 过了多少以后不再打中。 |
 
 <a id="level"></a>
 ## `level`

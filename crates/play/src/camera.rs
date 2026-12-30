@@ -123,6 +123,11 @@ impl Camera {
         self.own.next(view, step);
     }
 
+    /// Where the engine's own camera looks: to the left of +Y, and upwards.
+    pub fn looks(&self) -> [f64; 2] {
+        [self.follower.yaw, self.follower.pitch]
+    }
+
     /// Where the engine's own camera is before there is a body to follow.
     pub fn start(&mut self, middle: DVec3, yaw: f64, scene: &Scene) {
         (self.follower.middle, self.follower.yaw) = (middle, yaw);

@@ -3,6 +3,7 @@
 use crate::{
     Body, Bone, Drawing, Event, Figure, Look, Looks, Playing, Scene, ShapeId, SoundEvent, SoundId,
     View, VoiceId, Whence,
+    battle::Battle,
     camera::Camera,
     effects::{Effects, Ground, Voice},
     module::Module,
@@ -74,6 +75,8 @@ pub struct World {
     pub parameters: Parameters,
     /// The module that is played, if the game runs its scripts.
     pub module: Option<Module>,
+    /// The mission that goes on in it, as it is seen and played.
+    pub battle: Battle,
     /// [`Parameters::changes`] when the people have looked at them.
     followed: u64,
     camera: Camera,
@@ -178,6 +181,11 @@ impl World {
         self.camera.start(foot + DVec3::Z * 1.4, yaw, &self.scene);
     }
 
+    /// Where the engine's own camera looks: to the left of +Y, and upwards.
+    pub(crate) fn camera_looks(&self) -> [f64; 2] {
+        self.camera.looks()
+    }
+
     /// Before plugins are called for a step.
     pub(crate) fn begin_step(&mut self, step: u64, events: &[Event]) {
         (self.step, self.phase) = (step, Phase::Step);
@@ -191,7 +199,8 @@ impl World {
             let mut bodies = self.bodies.iter().filter(|(id, _)| self.people.has(**id) == person);
             bodies.find_map(|(_, (_, body))| body.bones().first())
         };
-        let place = first(false).or_else(|| first(true)).map(|bone| bone.place.as_dvec3());
+        let body = || first(false).or_else(|| first(true)).map(|bone| bone.place.as_dvec3());
+        let place = self.player().or_else(body);
         self.camera.step(step, events, place, &self.scene);
     }
 
@@ -206,6 +215,9 @@ impl World {
         if let Some(module) = &self.module {
             let (count, random) = (module.machine.count(), module.machine.state.random);
             self.mixed = [count, random].into_iter().fold(self.mixed, mix);
+            let bodies = module.machine.mission.iter().flat_map(|mission| &mission.agents.bodies);
+            let bits = bodies.flat_map(|body| body.at.to_array()).map(|v| u64::from(v.to_bits()));
+            self.mixed = bits.fold(self.mixed, mix);
         }
         let (bodies, mixed, step) = (&mut self.bodies, &mut self.mixed, self.step);
         self.people.show(|id, bones, cut| {

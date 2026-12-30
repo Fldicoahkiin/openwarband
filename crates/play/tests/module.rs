@@ -188,3 +188,27 @@ fn the_same_input_gives_the_same_game() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn a_mission_that_cannot_be_shown_leads_back_and_the_log_says_why() {
+    let folder = Folder::new("module-refused");
+    let module = Small::default()
+        .script("game_start", "")
+        .script("go", "set_jump_mission 0\njump_to_scene 12345 0\nchange_screen_mission");
+    let plugin = "plugin.on_step(function(step)\nif step.number ~= 2 then return end\ngame.call_script(game.script.go)\nend)";
+    let mut play = game(&folder, module, plugin);
+    play.plugins.world_mut().module.as_mut().unwrap().shows_scenes = true;
+    steps(&mut play, 1);
+    assert!(play.plugins.world().mission_wanted().is_none());
+    steps(&mut play, 1);
+    let why = play.plugins.world().mission_wanted().unwrap().unwrap_err();
+    assert!(why.en.contains("scene 12345, which does not exist"), "{}", why.en);
+    log(&mut play);
+    play.plugins.refuse_mission(&why.en);
+    assert!(play.plugins.world().mission_wanted().is_none());
+    assert_eq!(log(&mut play), [why.en]);
+    // The game goes on, and does not ask for it again.
+    steps(&mut play, 5);
+    assert!(play.plugins.world().mission_wanted().is_none());
+    assert!(play.plugins.world().mission().is_none());
+}

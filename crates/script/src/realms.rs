@@ -4,12 +4,14 @@ use crate::{
     campaign::{About, Data, Faction, Note, Quest, Visitor},
     machine::{Does, Event, Given, Machine},
 };
-use openwarband_mission::MOST_AGENTS;
 use openwarband_words::say;
 use std::mem::take;
 
 /// Records that a mission template may have for people who come in.
 const RECORDS: std::ops::Range<i64> = 0..256;
+
+/// Bytes that one person of a mission takes, more or less.
+const AGENT: usize = 1 << 12;
 
 /// Troops that may wait in all scenes together.
 const MOST_VISITORS: usize = 1 << 14;
@@ -216,7 +218,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         visit(m, m.get(v, 0), Visitor { troop: m.get(v, 1), count: 1, dna })
     }),
     ("set_visitors", |m, v| {
-        let (troop, count) = (m.get(v, 1), m.get(v, 2).clamp(0, MOST_AGENTS as i64));
+        let (troop, count) = (m.get(v, 1), m.get(v, 2).max(0));
+        if m.claim(&[usize::try_from(count).unwrap_or(usize::MAX)], AGENT).is_none() {
+            return false;
+        }
         visit(m, m.get(v, 0), Visitor { troop, count, dna: None })
     }),
     ("set_relation", |m, v| {

@@ -12,6 +12,7 @@ mod rig;
 mod sco;
 mod script;
 mod tables;
+mod walk;
 mod wardrobe;
 mod world;
 
@@ -25,6 +26,7 @@ pub use rig::{Bone, Clip, Skeleton};
 pub use sco::{Layer, Object, ObjectKind, Paint, SceneFile};
 pub use script::{PropLight, Started};
 pub use tables::{Action, Attachment, Item, ItemKind, Sequence, Skin, Troop};
+pub use walk::WalkMesh;
 pub use wardrobe::{Outfit, Part, Piece};
 pub use world::{Climate, DayTime, GroundKind, PictureEffect, PlantKind, PropKind, Scene, Sky};
 

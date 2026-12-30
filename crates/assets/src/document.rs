@@ -12,6 +12,7 @@ use crate::{
         COLORS, GROUND_MAGIC, HEIGHTS, LONGEST_EDGE, MAGIC, MOST_LAYERS, SHORTEST_OBJECT, object,
         runs,
     },
+    walk::WalkMesh,
 };
 use std::sync::Arc;
 
@@ -471,6 +472,14 @@ impl SceneDocument {
     /// Whether soldiers of the game have been told where they can walk.
     pub fn has_walk_mesh(&self) -> bool {
         self.walk_mesh.as_ref().is_some_and(|mesh| mesh.len() > 12)
+    }
+
+    /// Where soldiers can walk. Nothing if nobody has said so.
+    pub fn walkable(&self) -> Result<WalkMesh> {
+        self.walk_mesh
+            .as_deref()
+            .filter(|mesh| !mesh.is_empty())
+            .map_or(Ok(WalkMesh::default()), WalkMesh::parse)
     }
 
     pub fn same_walk_mesh(&self, other: &Self) -> bool {

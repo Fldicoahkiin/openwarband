@@ -1,0 +1,264 @@
+//! The mission of the module that is played: the keys of the player, and where everybody is in a picture.
+
+use crate::{Scene, Walker, World};
+use glam::{Affine3A, DVec3, Vec2, Vec3};
+use openwarband_mission::{
+    AgentId, Attack, Control, Frame, Kind, Mission, Paths, Pose, Rulebook, WEAPON_SLOTS, Way,
+};
+use openwarband_script::Stage;
+use openwarband_words::{Words, say};
+use std::{collections::BTreeSet, sync::Arc};
+
+/// The keys of the original, by the numbers of `header_triggers.py`.
+mod key {
+    pub const AHEAD: i64 = 0x11;
+    pub const BACK: i64 = 0x1f;
+    pub const LEFT: i64 = 0x1e;
+    pub const RIGHT: i64 = 0x20;
+    pub const ATTACK: i64 = 0xe0;
+    pub const DEFEND: i64 = 0xe1;
+}
+
+/// Counts of the mouse within which it does not say from where to strike.
+const STILL: f32 = 4.0;
+
+/// Somebody at one moment: his place in the scene, and each of his bones as seen from there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stand {
+    pub place: Affine3A,
+    pub bones: Vec<Affine3A>,
+}
+
+/// What somebody looks like.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Soldier {
+    pub agent: AgentId,
+    /// The number of his skin in `skins.txt`.
+    pub skin: usize,
+    /// What he wears and holds, by the names in `item_kinds1.txt`.
+    pub items: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct Battle {
+    /// What missions need to know about the module. Without it, none can begin.
+    pub rules: Option<Arc<Rulebook>>,
+    /// The corners of the scene.
+    pub bounds: [Vec2; 2],
+    /// Where soldiers can walk in it.
+    pub paths: Arc<Paths>,
+    /// Everybody in the step before, and now. Whoever is not there has none.
+    stands: Vec<Option<[Stand; 2]>>,
+    poses: Vec<Pose>,
+    /// How the mouse has moved lately, to the right and down.
+    swipe: Vec2,
+    way: Option<Way>,
+}
+
+/// People of a mission walk in the scene as everybody else does.
+pub(crate) struct Walkable<'a>(pub &'a Scene);
+
+impl openwarband_mission::Ground for Walkable<'_> {
+    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
+        // Nobody jumps yet, so somebody in the air falls.
+        const FALLS: f64 = 0.15;
+        let walker = Walker { radius: f64::from(radius), ..Walker::default() };
+        let way = way.as_dvec3().with_z(-FALLS);
+        self.0.walk(foot.as_dvec3(), &walker, way).foot.as_vec3()
+    }
+}
+
+impl Battle {
+    /// What the player wants to do, from the keys that are down and from where he looks.
+    pub(crate) fn steer(
+        &mut self,
+        mission: &mut Mission,
+        down: &BTreeSet<i64>,
+        mouse: Vec2,
+        look: Vec2,
+    ) {
+        self.swipe = self.swipe * 0.8 + mouse;
+        let Some(player) = mission.player.filter(|id| mission.agents.is_alive(*id)) else { return };
+        if !mission.agents.minds[player].steered {
+            return;
+        }
+        let both = |more: i64, less: i64| {
+            f32::from(u8::from(down.contains(&more))) - f32::from(u8::from(down.contains(&less)))
+        };
+        let go = Vec2::new(both(key::RIGHT, key::LEFT), both(key::AHEAD, key::BACK));
+        self.way = match down.contains(&key::ATTACK) {
+            // The way is chosen when the button goes down, and stays until it is let go.
+            true => self.way.or_else(|| Some(self.strikes(mission, player))),
+            false => None,
+        };
+        let parry = down.contains(&key::DEFEND).then(|| threat(mission, player));
+        mission.agents.controls[player] =
+            Control { go, look, walks: false, attack: self.way, parry };
+    }
+
+    /// The way that the mouse has gone, if he can strike that way with what he holds.
+    fn strikes(&self, mission: &Mission, player: AgentId) -> Way {
+        let Vec2 { x, y } = self.swipe;
+        let wanted = match () {
+            () if x.abs().max(y.abs()) < STILL => Way::Over,
+            () if x.abs() > y.abs() && x > 0.0 => Way::Right,
+            () if x.abs() > y.abs() => Way::Left,
+            () if y < 0.0 => Way::Over,
+            () => Way::Thrust,
+        };
+        let can = mission.ways(player);
+        if can.contains(&wanted) { wanted } else { can.first().copied().unwrap_or(wanted) }
+    }
+
+    /// Notes where everybody is after a step.
+    pub(crate) fn show(&mut self, mission: &Mission) {
+        let Some(figure) = &mission.rules.figure else { return };
+        let agents = &mission.agents;
+        self.poses.resize_with(agents.len(), Pose::default);
+        self.stands.resize_with(agents.len(), || None);
+        for (id, pose) in self.poses.iter_mut().enumerate() {
+            if !agents.there[id] || agents.kinds[id] != Kind::Human {
+                self.stands[id] = None;
+                continue;
+            }
+            let (doing, up) = (&agents.doing[id], agents.bodies[id].look.y);
+            let actions = &mission.rules.actions;
+            figure.skeleton.pose(actions, &figure.clips, &doing.channels, up, pose);
+            let Frame { at, axes } = agents.frame(id);
+            let now = Stand {
+                place: Affine3A::from_mat3_translation(axes, at),
+                bones: figure.skeleton.places(pose),
+            };
+            let before = match self.stands[id].take() {
+                // Whoever is put elsewhere does not fly there.
+                Some([_, was]) if was.place.translation.distance(now.place.translation) < 1.0 => {
+                    was
+                }
+                _ => now.clone(),
+            };
+            self.stands[id] = Some([before, now]);
+        }
+    }
+
+    pub(crate) fn end(&mut self) {
+        self.stands.clear();
+        self.poses.clear();
+        self.way = None;
+    }
+}
+
+/// The way of the strike that comes at somebody from nearest, or a thrust.
+fn threat(mission: &Mission, id: AgentId) -> Way {
+    let agents = &mission.agents;
+    let at = agents.frame(id).at;
+    let strikes = |other: &AgentId| {
+        let doing = &agents.doing[*other];
+        matches!(doing.attack, Attack::Readying | Attack::Releasing)
+            && agents.is_alive(*other)
+            && mission.relation(*other, id) < 0
+    };
+    let far = |other: &AgentId| agents.frame(*other).at.distance_squared(at);
+    let nearest = agents.iter().filter(strikes).min_by(|a, b| far(a).total_cmp(&far(b)));
+    let way = nearest.and_then(|other| agents.doing[other].strikes);
+    way.map_or(Way::Thrust, |(way, _)| way)
+}
+
+/// Between two affine transforms that are close to each other.
+fn between(from: &Affine3A, to: &Affine3A, part: f32) -> Affine3A {
+    let mix = |a: glam::Vec3A, b: glam::Vec3A| a.lerp(b, part);
+    let (a, b) = (&from.matrix3, &to.matrix3);
+    Affine3A {
+        matrix3: glam::Mat3A::from_cols(
+            mix(a.x_axis, b.x_axis),
+            mix(a.y_axis, b.y_axis),
+            mix(a.z_axis, b.z_axis),
+        ),
+        translation: mix(from.translation, to.translation),
+    }
+}
+
+impl World {
+    pub fn mission(&self) -> Option<&Mission> {
+        self.module.as_ref()?.machine.mission.as_deref()
+    }
+
+    /// The scene of the mission that scripts want to begin, by its name in `scenes.txt`, or what is wrong with
+    /// it.
+    pub fn mission_wanted(&self) -> Option<Result<String, Words>> {
+        let module = self.module.as_ref().filter(|module| module.wants_mission)?;
+        let number = module.machine.state.campaign.next.scene;
+        let names = &module.machine.data().names.scenes;
+        let name = usize::try_from(number).ok().and_then(|number| names.get(number)).cloned();
+        Some(name.ok_or_else(|| {
+            say!(
+                "a script sends the player into scene {number}, which does not exist",
+                "脚本让玩家进入 {number} 号场景，没有这个场景"
+            )
+        }))
+    }
+
+    /// What a mission needs to know about the scene that is there.
+    pub(crate) fn stage(&self) -> Stage {
+        let entry = |(number, (at, yaw)): (&u32, &(DVec3, f64))| {
+            (i64::from(*number), Frame::upright(at.as_vec3(), *yaw as f32))
+        };
+        Stage {
+            entries: self.entries.iter().map(entry).collect(),
+            bounds: self.battle.bounds,
+            paths: self.battle.paths.clone(),
+        }
+    }
+
+    /// How many bones [`Self::stand`] gives for everybody.
+    pub fn bones_of_people(&self) -> usize {
+        let figure = self.mission().and_then(|mission| mission.rules.figure.as_ref());
+        figure.map_or(0, |figure| figure.skeleton.bones())
+    }
+
+    /// What everybody in the mission looks like.
+    pub fn soldiers(&self) -> Vec<Soldier> {
+        let Some(module) = &self.module else { return vec![] };
+        let Some(mission) = &module.machine.mission else { return vec![] };
+        let (agents, kinds) = (&mission.agents, &mission.rules.items);
+        let troops = &module.machine.state.campaign.troops;
+        let soldier = |agent: AgentId| {
+            let gear = &agents.gear[agent];
+            let held = gear.held.iter().flatten().map(|place| usize::from(*place));
+            let worn = WEAPON_SLOTS..WEAPON_SLOTS + 4;
+            let items = worn.chain(held).filter_map(|place| gear.items[place]?.of(kinds));
+            let troop = usize::try_from(agents.origins[agent].troop).ok();
+            // The first bits of its flags are the number of its skin.
+            let skin =
+                troop.and_then(|troop| troops.get(troop)).map_or(0, |troop| troop.flags & 15);
+            let items = items.map(|kind| kind.id.clone()).collect();
+            Soldier { agent, skin: skin as usize, items }
+        };
+        agents.iter().filter(|id| agents.kinds[*id] == Kind::Human).map(soldier).collect()
+    }
+
+    /// Where somebody of the mission is, `part` of the way from the step before to this one.
+    pub fn stand(&self, agent: AgentId, part: f64) -> Option<Stand> {
+        let [before, now] = self.battle.stands.get(agent)?.as_ref()?;
+        let part = part as f32;
+        let bones = before.bones.iter().zip(&now.bones);
+        Some(Stand {
+            place: between(&before.place, &now.place, part),
+            bones: bones.map(|(a, b)| between(a, b, part)).collect(),
+        })
+    }
+
+    /// The head of the player of the mission.
+    pub(crate) fn player(&self) -> Option<DVec3> {
+        let mission = self.mission()?;
+        let body = &mission.agents.bodies[mission.player?];
+        Some(body.at.as_dvec3() + DVec3::Z * 1.2)
+    }
+}
+
+/// Why no mission can begin.
+pub(crate) fn no_rules() -> Words {
+    say!(
+        "the mission cannot begin, because the files of the game are not open",
+        "任务开不了：没有打开游戏的文件"
+    )
+}

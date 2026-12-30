@@ -134,17 +134,71 @@ struct Piece {
     levels: Vec<(usize, Vec<(Anchor, Draw)>)>,
 }
 
+/// Where somebody is whom others move, and his bones as seen from there.
+#[derive(Clone, Debug)]
+pub struct Stand {
+    pub place: Affine3A,
+    pub bones: Vec<Affine3A>,
+}
+
+/// The place of a person and his pose.
+type Posed = (Affine3A, Pose);
+
+/// Who moves a person.
+enum Mover {
+    /// The action of the scene.
+    Action,
+    Given(Given),
+}
+
+/// Where somebody else has put a person in the last picture and the one before. He is not seen without a place.
+#[derive(Default)]
+struct Given {
+    now: Option<Stand>,
+    before: Option<Stand>,
+}
+
+impl Given {
+    /// Takes the next place, for somebody with so many bones. One with another number of them does not fit him.
+    fn take(&mut self, stand: Option<Stand>, bones: usize) {
+        let stand = stand.filter(|stand| stand.bones.len() == bones);
+        self.before = std::mem::replace(&mut self.now, stand);
+    }
+}
+
 /// A person with everything on.
 struct Dressed<'a> {
     figure: Figure<'a>,
     pieces: Vec<Piece>,
+    mover: Mover,
 }
 
 impl Dressed<'_> {
-    fn at(&self, anchor: Anchor, pose: &Pose) -> Affine3A {
+    fn at(anchor: Anchor, (place, pose): &Posed) -> Affine3A {
         match anchor {
-            Anchor::Skeleton => self.figure.transform,
-            Anchor::Bone(bone) => self.figure.transform * pose.world[bone],
+            Anchor::Skeleton => *place,
+            Anchor::Bone(bone) => *place * pose.world[bone],
+        }
+    }
+
+    /// Where he is, and how, in the picture and in the one before. Nothing if he is not to be seen.
+    fn stands(&self, time: f32, before: Option<f32>) -> Option<(Posed, Option<Posed>)> {
+        let given = |stand: &Stand| {
+            let world = stand.bones.clone();
+            let joints = self.figure.skeleton.joints(&world);
+            let scale = Affine3A::from_scale(Vec3::splat(self.figure.outfit.skin.scale));
+            (stand.place * scale, Pose { world, joints })
+        };
+        match &self.mover {
+            Mover::Action => {
+                let at = |time: f32| (self.figure.transform, self.figure.pose(time));
+                Some((at(time), before.map(at)))
+            }
+            Mover::Given(Given { now, before: was }) => {
+                let now = now.as_ref()?;
+                let was = before.map(|_| given(was.as_ref().unwrap_or(now)));
+                Some((given(now), was))
+            }
         }
     }
 }
@@ -300,6 +354,23 @@ impl<'a> Content<'a> {
         Ok(())
     }
 
+    /// Dresses somebody whom others move, see [`Stage::stand`]. They have to know as many bones as he has.
+    pub fn bring(&mut self, person: &Person, bones: usize) -> Result<()> {
+        self.person(person)?;
+        let Some(dressed) = self.people.last_mut() else { return Ok(()) };
+        let Skeleton { name, bones: own, .. } = dressed.figure.skeleton;
+        if own.len() != bones {
+            let (skin, own) = (&dressed.figure.outfit.skin.name, own.len());
+            let error = anyhow::anyhow!(
+                "the skeleton {name} of the skin {skin} has {own} bones, and movements are for {bones}"
+            );
+            self.people.pop();
+            return Err(error);
+        }
+        dressed.mover = Mover::Given(Given::default());
+        Ok(())
+    }
+
     fn person(&mut self, person: &Person) -> Result<()> {
         let figure = Figure::new(self.catalog.library, &mut self.clips, person)?;
         let bones = |dressed: &Dressed| dressed.figure.skeleton.bones.len() as u32;
@@ -332,7 +403,7 @@ impl<'a> Content<'a> {
             }
             pieces.push(Piece { levels });
         }
-        self.people.push(Dressed { figure, pieces });
+        self.people.push(Dressed { figure, pieces, mover: Mover::Action });
         Ok(())
     }
 
@@ -386,20 +457,26 @@ fn crowd(
 ) -> Moment {
     let mut moment = Moment::default();
     for person in people {
-        let pose = person.figure.pose(time);
-        let earlier = before.map(|before| person.figure.pose(before));
+        let Some((now, earlier)) = person.stands(time, before) else {
+            // The joints of those behind him keep their places.
+            let count = person.figure.skeleton.bones.len();
+            moment.joints.extend(std::iter::repeat_n(Affine::IDENTITY, count));
+            let count = if before.is_some() { count } else { 0 };
+            moment.joints_before.extend(std::iter::repeat_n(Affine::IDENTITY, count));
+            continue;
+        };
         for piece in &person.pieces {
-            let sphere = |&(anchor, draw): &(Anchor, Draw)| (person.at(anchor, &pose), draw.mesh);
+            let sphere = |&(anchor, draw): &(Anchor, Draw)| (Dressed::at(anchor, &now), draw.mesh);
             let Some(parts) = level(&piece.levels, view, sphere) else { continue };
             for &(anchor, draw) in parts {
-                let transform = person.at(anchor, &pose).into();
+                let transform = Dressed::at(anchor, &now).into();
                 moment.draws.push(Draw { transform, ..draw });
-                let earlier = earlier.as_ref().map(|pose| Affine::from(person.at(anchor, pose)));
+                let earlier = earlier.as_ref().map(|was| Affine::from(Dressed::at(anchor, was)));
                 moment.transforms_before.extend(earlier);
             }
         }
-        moment.joints.extend(pose.joints.into_iter().map(Affine::from));
-        let earlier = earlier.into_iter().flat_map(|pose| pose.joints);
+        moment.joints.extend(now.1.joints.into_iter().map(Affine::from));
+        let earlier = earlier.into_iter().flat_map(|(_, pose)| pose.joints);
         moment.joints_before.extend(earlier.map(Affine::from));
     }
     moment
@@ -453,7 +530,18 @@ impl<'a> Stage<'a> {
         pace: Pace,
         frame: impl FnMut(&mut Renderer) -> Result<()>,
     ) -> Result<Self> {
-        let mut content = Content::new(library, scene)?;
+        Self::load(renderer, Content::new(library, scene)?, scene, pace, frame)
+    }
+
+    /// Loads what a scene holds. Whoever makes the content himself can put more into it before.
+    pub fn load(
+        renderer: &mut Renderer,
+        mut content: Content<'a>,
+        scene: &Scene,
+        pace: Pace,
+        frame: impl FnMut(&mut Renderer) -> Result<()>,
+    ) -> Result<Self> {
+        let library = content.catalog.library;
         let touched = content.statics.iter().filter(|object| object.solid);
         let finest = touched.filter_map(|object| object.levels.first());
         let wanted = finest.flat_map(|(_, parts)| parts.iter().map(|part| part.0)).collect();
@@ -484,6 +572,18 @@ impl<'a> Stage<'a> {
 
     pub fn content(&self) -> &Content<'a> {
         &self.content
+    }
+
+    /// Moves the people whom somebody else has brought, in the order in which they came. Whoever has no stand
+    /// is not seen.
+    pub fn stand(&mut self, stands: impl IntoIterator<Item = Option<Stand>>) {
+        let brought = self.content.people.iter_mut().filter_map(|person| match &mut person.mover {
+            Mover::Given(given) => Some((given, person.figure.skeleton.bones.len())),
+            Mover::Action => None,
+        });
+        for ((given, bones), stand) in brought.zip(stands) {
+            given.take(stand, bones);
+        }
     }
 
     /// What the surfaces look like that can be touched.
@@ -591,5 +691,26 @@ impl<'a> Stage<'a> {
         let moment = self.moment(&camera, time, before);
         let frame = self.frame(camera, &moment, index, time, before);
         Ok(renderer.render_over(target, &frame, Over { strokes: &strokes, ..Over::default() })?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stand(bones: usize) -> Option<Stand> {
+        Some(Stand { place: Affine3A::IDENTITY, bones: vec![Affine3A::IDENTITY; bones] })
+    }
+
+    #[test]
+    fn a_stand_for_another_skeleton_is_not_taken() {
+        let mut given = Given::default();
+        given.take(stand(20), 20);
+        assert!(given.now.is_some() && given.before.is_none());
+        for wrong in [stand(19), stand(21), stand(0), None] {
+            given.take(stand(20), 20);
+            given.take(wrong, 20);
+            assert!(given.now.is_none() && given.before.is_some());
+        }
     }
 }

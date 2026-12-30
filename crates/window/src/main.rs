@@ -402,6 +402,7 @@ fn headless(
     while session.play.clock().now() < Ticks::from_seconds(seconds) {
         let length = frames.next().unwrap_or_else(|| Ticks::from_seconds(1.0 / rate));
         let due = session.play.frame(length);
+        session.follow_mission();
         session.hear(due.played(length).seconds())?;
         session.report(None);
         let now = session.play.clock().now().seconds();

@@ -9,7 +9,7 @@ use openwarband_mission::{
     Actions, Arrival, Entry, Frame, Gear, Item, ItemKind, Kind, Level, Mission, Origin, Rulebook,
     Side, Status,
 };
-use openwarband_script::{Stage, Thing, Troop};
+use openwarband_script::{Machine, Stage, Thing, Troop};
 use std::sync::Arc;
 
 /// A sword that can also be held the other way, a shield, a bow with arrows, a helmet, a horse, and a
@@ -369,8 +369,11 @@ fn a_mission_begins_with_those_whom_its_template_names_and_ends_when_a_script_sa
     assert!(machine.run(go, &[]));
     let entries =
         [(0, Vec3::ZERO), (5, Vec3::Y * 50.0)].map(|(n, at)| (n, Frame::upright(at, 0.0)));
-    let stage =
-        Stage { entries: entries.into(), bounds: [Vec2::splat(-100.0), Vec2::splat(100.0)] };
+    let stage = Stage {
+        entries: entries.into(),
+        bounds: [Vec2::splat(-100.0), Vec2::splat(100.0)],
+        ..Stage::default()
+    };
     assert!(machine.begin_mission(rules(), &stage).unwrap().is_empty());
     // Before, then the three people, and then after.
     assert_eq!(global(&machine, "$order"), 12223);
@@ -399,24 +402,27 @@ fn a_mission_begins_with_those_whom_its_template_names_and_ends_when_a_script_sa
 #[test]
 fn visitors_of_no_troop_are_passed_over_and_no_more_come_than_there_is_room_for() {
     let module = Module::default()
-        .script("nobody", "modify_visitors_at_site 0\nset_visitors 0 trp_99 1000000000000\nset_visitors 1 trp_1 2")
-        .script("many", "modify_visitors_at_site 0\nset_visitors 0 trp_1 1000000000000");
+        .script(
+            "nobody",
+            "modify_visitors_at_site 0\nset_visitors 0 trp_99 50000\nset_visitors 1 trp_1 2",
+        )
+        .script("many", "modify_visitors_at_site 0\nset_visitors 0 trp_1 50000")
+        .script("endless", "set_visitors 0 trp_1 1000000000000");
     let (mut machine, _) = open("visitors", battle(module, &[]));
     machine.state.campaign.troops = troops();
-    let mut run = |name: &str| -> (Result<Vec<String>, String>, Option<usize>) {
+    let run = |machine: &mut Machine, name: &str| {
         let part = machine.program().named(name).unwrap();
-        assert!(machine.run(part, &[]));
-        let begun = machine.begin_mission(rules(), &Stage::default());
-        let count = machine.mission.as_ref().map(|mission| mission.agents.len());
-        (begun.map(|all| all.into_iter().map(|own| own.en).collect()).map_err(|why| why.en), count)
+        machine.run(part, &[])
     };
-    let (lacking, count) = run("nobody");
-    let lacking = lacking.unwrap();
-    assert!(lacking.len() == 1 && lacking[0].contains("troop 99"), "{lacking:?}");
-    assert_eq!(count, Some(2));
-    let (begun, count) = run("many");
-    assert!(begun.unwrap_err().contains("room for 60000"));
-    assert_eq!(count, None);
+    assert!(run(&mut machine, "nobody"));
+    let lacking = machine.begin_mission(rules(), &Stage::default()).unwrap();
+    assert!(lacking.len() == 1 && lacking[0].en.contains("troop 99"), "{lacking:?}");
+    assert_eq!(machine.mission.take().unwrap().agents.len(), 2);
+    // Each of them has a horse, so that they are twice as many agents.
+    assert!(run(&mut machine, "many"));
+    let why = machine.begin_mission(rules(), &Stage::default()).unwrap_err();
+    assert!(why.en.contains("room for 60000") && machine.mission.is_none(), "{why:?}");
+    assert!(!run(&mut machine, "endless"));
 }
 
 #[test]
