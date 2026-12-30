@@ -55,6 +55,7 @@ If something goes wrong, [open an issue](https://github.com/Fldicoahkiin/openwar
 | Make a character walk, fight and fall | The [tutorial](docs/motion-tutorial.md), then [Movement](docs/motion.md) |
 | Make effects, sounds and materials | [Effects](docs/effects.md), [Sounds](docs/effects.md#sounds), [Surfaces](docs/surfaces.md) |
 | Change the whole picture: shadows, light and colours | [Visual packs](docs/visuals.md) |
+| Give things of the original new models and textures | [Remasters](docs/remaster.md) |
 | Edit a scene | [Editing scenes](docs/editing.md) |
 | See where scenes differ from the original | [Places](docs/places.md) |
 | Ride over the map, and change how it looks | [The map](docs/map.md) |

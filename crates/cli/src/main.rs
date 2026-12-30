@@ -6,15 +6,16 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use layers::Layers;
 use openwarband::{
-    Fire, day,
+    Fire, day, packing,
     picture::Picture,
     resources::Pace,
     scene::{Army, Place, Scene},
-    stage::{Clips, Figure, Stage},
+    stage::{Clips, Content, Figure, Stage},
     tour::{self, Plan},
     visuals,
 };
 use openwarband_assets::Library;
+use openwarband_remaster::{Pack, Packs};
 use openwarband_render::{
     AdapterChoice, Api, DeviceOptions, Light, LightKind, Renderer, TargetDesc, TargetFormat,
     adapters,
@@ -27,6 +28,7 @@ use std::{
     io::Read,
     path::PathBuf,
     process::ExitCode,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -143,6 +145,11 @@ enum Command {
     },
     /// List the plugins that lie over a module, say who has changed what, and choose others
     Layers(Layers),
+    /// Look over a remaster, or make it ready for players
+    Remaster {
+        #[command(subcommand)]
+        what: Remaster,
+    },
     /// Compare two PNGs of the same size
     Compare {
         first: PathBuf,
@@ -150,6 +157,30 @@ enum Command {
         /// Write the differences, 16 times as strong, to this PNG
         #[arg(long)]
         diff: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum Remaster {
+    /// Read every file of a remaster and say what is wrong with it
+    Check {
+        /// The folder with `remaster` in it
+        folder: PathBuf,
+        /// Folder with CommonRes, Textures and Modules, to compare names and sizes with the original
+        #[arg(long, env = "OPENWARBAND_GAME")]
+        game: Option<PathBuf>,
+        #[arg(long, default_value = "Native")]
+        module: String,
+    },
+    /// Write a remaster with compressed textures, which load at once and take a quarter of the memory
+    Pack {
+        /// The folder with `remaster` in it
+        folder: PathBuf,
+        /// A new folder for the result
+        out: PathBuf,
+        /// The longest side of a texture, in pixels
+        #[arg(long, default_value = "2048", value_parser = ["1024", "2048", "4096"])]
+        size: String,
     },
 }
 
@@ -214,6 +245,10 @@ struct Drawing {
     /// Folder of a pack of visuals
     #[arg(long)]
     visuals: Option<PathBuf>,
+    /// Folder of a remaster, whose models and textures take the place of those of the game. Of several, the last one
+    /// that has something counts
+    #[arg(long)]
+    remaster: Vec<PathBuf>,
     /// One of its presets, in place of the first
     #[arg(long, requires = "visuals")]
     preset: Option<String>,
@@ -231,6 +266,23 @@ fn given(text: &str) -> Result<(String, Given), String> {
         number => Given::Number(number.parse().map_err(|_| format!("{number} is no number"))?),
     };
     Ok((name.trim().to_owned(), value))
+}
+
+/// The packs with models and textures that somebody has asked for.
+fn packs(drawing: &Drawing) -> Result<Packs> {
+    let mut parameters = Parameters::of(&visuals::PARAMETERS);
+    for (name, value) in drawing.set.iter().filter(|(name, _)| name.starts_with("remaster.")) {
+        parameters.set(By::Player, name, *value).map_err(anyhow::Error::new)?;
+    }
+    let open = |folder: &PathBuf| {
+        let pack = Pack::open(folder);
+        pack.map(Arc::new).with_context(|| format!("{} is no remaster", folder.display()))
+    };
+    let packs = drawing.remaster.iter().map(open).collect::<Result<Vec<_>>>()?;
+    for problem in packs.iter().flat_map(|pack| &pack.problems) {
+        eprintln!("{problem}");
+    }
+    Ok(Packs::new(packs).chosen(&parameters))
 }
 
 /// Gives a stage the pack of visuals that somebody has asked for, with its values for the scene.
@@ -328,7 +380,8 @@ fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Res
     let blank = openwarband_render::Frame::new(scene.camera());
     let per_frame = Duration::try_from_secs_f64(drawing.upload / 1000.0).context("--upload")?;
     let pace = Pace { per_frame };
-    let mut stage = Stage::spread(&mut renderer, library, scene, pace, |renderer| {
+    let content = Content::with(library, packs(&drawing)?, scene)?;
+    let mut stage = Stage::load(&mut renderer, content, scene, pace, |renderer| {
         renderer.render(target, &blank)?;
         Ok(())
     })?;
@@ -520,6 +573,13 @@ fn run(command: Command) -> Result<Value> {
             Ok(json!({ "people": people }))
         }
         Command::Layers(layers) => layers.run(),
+        Command::Remaster { what: Remaster::Check { folder, game, module } } => {
+            let library = game.map(|game| Library::open(&game, &module)).transpose()?;
+            packing::check(&folder, library.as_ref())
+        }
+        Command::Remaster { what: Remaster::Pack { folder, out, size } } => {
+            packing::pack(&folder, &out, size.parse()?, |line| eprintln!("{line}"))
+        }
         Command::Compare { first, second, diff } => {
             let (a, b) = (Picture::load(&first)?, Picture::load(&second)?);
             // The top left corner of a scene shows its background.

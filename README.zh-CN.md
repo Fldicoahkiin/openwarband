@@ -55,6 +55,7 @@ cargo run --release --bin openwarband-window -- examples/plugins/brawl
 | 让角色走路、打斗、倒下 | [教程](docs/zh-CN/motion-tutorial.md)，再看[动作](docs/zh-CN/motion.md) |
 | 做特效、声音和材质 | [特效](docs/zh-CN/effects.md)、[声音](docs/zh-CN/effects.md#sounds)、[表面](docs/zh-CN/surfaces.md) |
 | 改变整个画面：影子、光和颜色 | [画面包](docs/zh-CN/visuals.md) |
+| 给原版的东西换上新的模型和贴图 | [重制包](docs/zh-CN/remaster.md) |
 | 改场景 | [改场景](docs/zh-CN/editing.md) |
 | 看场景和原版差在哪里 | [场景](docs/zh-CN/places.md) |
 | 在大地图上走，改它的样子 | [大地图](docs/zh-CN/map.md) |

@@ -44,6 +44,7 @@ fn setup(game: PathBuf) -> Setup {
         record: None,
         device: DeviceOptions::default(),
         visuals: None,
+        remaster: vec![],
         size: [320, 180],
         listening: Listening::default(),
         agent: None,

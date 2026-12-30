@@ -2697,6 +2697,7 @@ dependencies = [
  "openwarband-assets",
  "openwarband-layers",
  "openwarband-mcp",
+ "openwarband-remaster",
  "openwarband-render",
  "openwarband-stage",
  "openwarband-table",
@@ -2705,6 +2706,7 @@ dependencies = [
  "png",
  "serde",
  "serde_json",
+ "texture-compressor",
 ]
 
 [[package]]
@@ -2911,6 +2913,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "openwarband-remaster"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.4",
+ "openwarband-model",
+ "openwarband-render",
+ "openwarband-table",
+]
+
+[[package]]
 name = "openwarband-render"
 version = "0.1.0"
 dependencies = [
@@ -2999,6 +3011,7 @@ dependencies = [
  "openwarband-assets",
  "openwarband-effects",
  "openwarband-module",
+ "openwarband-remaster",
  "openwarband-render",
  "openwarband-screens",
  "openwarband-table",
@@ -3062,12 +3075,14 @@ dependencies = [
  "openwarband-model",
  "openwarband-module",
  "openwarband-play",
+ "openwarband-remaster",
  "openwarband-render",
  "openwarband-screens",
  "openwarband-script",
  "openwarband-site",
  "openwarband-sound",
  "openwarband-stage",
+ "openwarband-table",
  "openwarband-version",
  "openwarband-words",
  "png",
@@ -4258,6 +4273,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "texture-compressor"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f37e9e59180d94b92f4a8f5657b2e67be88271336e799b8b9dedf9adae9ea99"
+dependencies = [
+ "libm",
+ "rayon",
 ]
 
 [[package]]

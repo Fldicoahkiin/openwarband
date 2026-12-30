@@ -5,6 +5,7 @@ use crate::{
     flames::{Added, Fire, Flames, Sprites},
     looks::Looks,
     place::{self, Levels, Placed, Static},
+    remade::FromPacks,
     resources::{self, Catalog, LoadReport, Loaded, Pace, Sphere},
     scene::{Person, Place, Prop, Scene},
     sky, techniques,
@@ -14,6 +15,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Quat, Vec3};
 use openwarband_assets::{Clip, FaceCode, Library, Outfit, Part, Skeleton};
+use openwarband_remaster::Packs;
 use openwarband_render::{
     Affine, Camera, Draw, EVERY_LIGHT, Frame, JointRange, Light, MaterialId, MeshId, Over,
     PixelFormat, Previous, Renderer, Report, SkyMap, TargetId, TextureSource, TextureUse,
@@ -341,8 +343,13 @@ fn linear(color: u32) -> [f32; 4] {
 
 impl<'a> Content<'a> {
     pub fn new(library: &'a Library, scene: &Scene) -> Result<Self> {
+        Self::with(library, Packs::default(), scene)
+    }
+
+    /// One that takes what packs have before what the game has.
+    pub fn with(library: &'a Library, packs: Packs, scene: &Scene) -> Result<Self> {
         let mut content = Self {
-            catalog: Catalog::new(library),
+            catalog: Catalog::with(library, packs),
             people: vec![],
             missiles: vec![],
             flying: vec![],
@@ -379,6 +386,11 @@ impl<'a> Content<'a> {
             content.person(person).with_context(|| format!("person {i}"))?;
         }
         Ok(content)
+    }
+
+    /// What packs have in place of things of the game, as far as it is known before anything is loaded.
+    pub fn remade(&self) -> &FromPacks {
+        &self.catalog.remade.report
     }
 
     /// Finds the lamp for each static thing. In the lights of the stage they begin at `first`.
@@ -950,8 +962,14 @@ impl<'a> Stage<'a> {
         let (mut materials, textures) = (catalog.materials.clone(), kept.clone());
         for (_, material) in &mut materials {
             if let Some(technique) = material.technique {
+                let rule = catalog.rules[technique.id.0 as usize];
+                let share = techniques::straight(rule);
+                if techniques::takes_light(rule) {
+                    material.color[..3].iter_mut().for_each(|color| *color *= share);
+                    material.technique = None;
+                    continue;
+                }
                 // It counts on the numbers of the texture.
-                let share = techniques::straight(catalog.rules[technique.id.0 as usize]);
                 let darken = |color: &mut f32| *color *= share.powf(1.0 / 2.2);
                 material.color[..3].iter_mut().for_each(darken);
                 let covers = material.cover.iter_mut().flat_map(|cover| &mut cover.surfaces);

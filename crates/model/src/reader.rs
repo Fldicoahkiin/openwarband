@@ -6,8 +6,9 @@ use std::{
     path::Path,
 };
 
-/// Decoders of other authors do a part of the work. What they do wrong must not end the game.
-pub(crate) fn guarded<T>(name: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
+/// Decoders of other authors do a part of the work. What they do wrong must not end the game. Whoever works on with
+/// what a stranger's file holds can do it in here too.
+pub fn guarded<T>(name: &str, work: impl FnOnce() -> Result<T>) -> Result<T> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|panic| {
         let text = panic
             .downcast_ref::<String>()

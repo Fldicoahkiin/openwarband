@@ -9,10 +9,10 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use glam::{Affine3A, Mat3, Vec2, Vec3};
-use openwarband_assets::{DayTime, Object, ObjectKind, Part, PropLight, Sky};
+use openwarband_assets::{DayTime, Library, Object, ObjectKind, Part, PropLight, Sky};
 use openwarband_render::{Light, LightKind, Material, MaterialId, MeshId};
 use serde::Serialize;
-use std::{f32::consts::PI, sync::Arc};
+use std::{collections::BTreeSet, f32::consts::PI, sync::Arc};
 
 /// Something that does not move.
 pub struct Static {
@@ -152,6 +152,9 @@ struct Site<'c, 'a> {
 /// A mesh of the game with its levels of detail, or nothing if there is no such mesh. `turned` is for places
 /// that mirror.
 pub(crate) fn levels(catalog: &mut Catalog, name: &str, turned: bool) -> Result<Option<Levels>> {
+    if let Some(remade) = catalog.remade_levels(name, turned) {
+        return Ok(Some(remade));
+    }
     let library = catalog.library;
     let Some(found) = catalog.found(library.levels(name))? else { return Ok(None) };
     let mut levels = vec![];
@@ -174,6 +177,20 @@ pub(crate) fn levels(catalog: &mut Catalog, name: &str, turned: bool) -> Result<
         levels.push((level, drawn));
     }
     Ok(Some(levels))
+}
+
+/// The mesh of something that stands in a scene. Nothing for what is not seen, or not there.
+fn mesh_of<'a>(library: &'a Library, object: &Object) -> Option<&'a str> {
+    match object.kind {
+        ObjectKind::Prop => library.prop(&object.name).ok()?.mesh.as_deref(),
+        ObjectKind::Item => Some(&library.item(&object.name).ok()?.mesh),
+        ObjectKind::Plant => {
+            let kind = library.plant(&object.name).ok()?;
+            let last = kind.meshes.len().checked_sub(1)?;
+            Some(&kind.meshes[(object.entry as usize).min(last)])
+        }
+        ObjectKind::Entry | ObjectKind::Passage | ObjectKind::Unused => None,
+    }
 }
 
 impl Site<'_, '_> {
@@ -333,6 +350,13 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
             ..Default::default()
         },
     };
+    let file = catalog.found(library.scene_file(&scene.name))?;
+    let mut meshes: BTreeSet<&str> =
+        scene.mesh.iter().chain(&scene.surroundings).map(|name| &**name).collect();
+    for object in file.iter().flat_map(|file| &file.objects) {
+        meshes.extend(mesh_of(library, object));
+    }
+    catalog.look_ahead(&meshes);
     let mut site = Site { catalog, out, operations: MOST_OPERATIONS, thing: None };
     if let Some(mesh) = &scene.mesh {
         site.mesh(mesh, Affine3A::IDENTITY)?;
@@ -342,7 +366,7 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
         site.ground(scene, place)?;
     }
     let mut unknown = vec![];
-    if let Some(file) = site.catalog.found(library.scene_file(&scene.name))? {
+    if let Some(file) = file {
         for (i, object) in file.objects.iter().enumerate() {
             site.thing = Some(i);
             let done = site.object(object, place, &mut unknown);

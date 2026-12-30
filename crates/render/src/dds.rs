@@ -204,6 +204,11 @@ impl Image {
 }
 
 impl Image {
+    /// Bytes of all levels together.
+    pub fn bytes(&self) -> u64 {
+        self.levels.iter().map(|level| level.len() as u64).sum()
+    }
+
     /// The pixels of a level, with four bytes each. Colours brighter than white become white.
     pub fn plain(&self, index: usize) -> Vec<u8> {
         let Some(bytes) = self.levels.get(index) else { return vec![] };

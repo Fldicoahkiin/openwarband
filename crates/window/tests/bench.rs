@@ -116,6 +116,7 @@ fn setup(scene: &str, folder: &std::path::Path) -> Setup {
         record: None,
         device: Default::default(),
         visuals: None,
+        remaster: vec![],
         size: SIZE,
         listening: Default::default(),
         agent: None,

@@ -300,17 +300,17 @@ impl Mesh {
     /// Works out tangents from a set of texture coordinates with MikkTSpace, as glTF asks for. Programs that
     /// make normal maps use the same method, so the bumps come out as they were meant. A vertex is split where
     /// the image is mirrored or begins anew. If the vertices would take more than `room` bytes then, all stay
-    /// as they are, with one tangent each.
-    pub fn make_tangents(&mut self, set: usize, room: u64) {
-        let Some(uvs) = self.uvs.get(set).filter(|uvs| !uvs.is_empty()) else { return };
+    /// as they are, with one tangent each. Gives the bytes that vertices were set aside for.
+    pub fn make_tangents(&mut self, set: usize, room: u64) -> u64 {
+        let Some(uvs) = self.uvs.get(set).filter(|uvs| !uvs.is_empty()) else { return 0 };
         if self.normals.is_empty() {
-            return;
+            return 0;
         }
         // Along any way if a triangle has no size in the image, which has no bumps there either.
         let nowhere = [1.0, 0.0, 0.0, 1.0];
         let tangents = vec![nowhere; self.indices.len()];
         let mut corners = Corners { mesh: self, uvs, tangents };
-        let Ok(()) = generate_tangents(&mut corners) else { return };
+        let Ok(()) = generate_tangents(&mut corners) else { return 0 };
         let corners = corners.tangents;
 
         // A vertex that corners want different tangents of gets a copy for each.
@@ -329,15 +329,19 @@ impl Mesh {
                 });
             }
         }
+        let mut taken = 0;
         if picked.len() > self.positions.len() {
-            if self.picked_size(&picked) > room {
+            let size = self.picked_size(&picked);
+            if size > room {
                 self.indices = whole;
                 tangents.truncate(self.positions.len());
             } else {
                 self.pick(&picked);
+                taken = size;
             }
         }
         self.tangents = tangents.into_iter().map(|t| t.unwrap_or(nowhere)).collect();
+        taken
     }
 }
 

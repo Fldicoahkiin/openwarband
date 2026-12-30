@@ -130,6 +130,7 @@ fn run(rate: f64) {
         record: Some(record.clone()),
         device: Default::default(),
         visuals: None,
+        remaster: vec![],
         size: [800, 450],
         listening: Default::default(),
         agent: None,
@@ -369,6 +370,7 @@ fn a_scene_is_changed_with_the_mouse_and_the_keyboard() {
         record: None,
         device: Default::default(),
         visuals: None,
+        remaster: vec![],
         size: [1280, 720],
         listening: Default::default(),
         agent: Some(Opening {

@@ -9,6 +9,7 @@ use crate::{
     over::{Left, Over},
     people::People,
     reach::Reach,
+    remaster::Remaster,
     sight,
     sound::{Clips, Ears, Listening},
     visuals::{Wanted, Wearing},
@@ -99,6 +100,8 @@ pub struct Setup {
     pub device: DeviceOptions,
     /// The pack that changes the picture.
     pub visuals: Option<Wanted>,
+    /// Folders with models and textures in place of those of the game, besides those of the plugins.
+    pub remaster: Vec<PathBuf>,
     pub size: [u32; 2],
     pub listening: Listening,
     /// Lets agents play.
@@ -239,6 +242,7 @@ pub struct Session<'a> {
     visit: Option<Visit>,
     pub editing: Option<Editing<'a>>,
     wearing: Option<Wearing>,
+    remaster: Remaster,
     ears: Ears,
     clips: Clips,
     record: Option<PathBuf>,
@@ -341,6 +345,7 @@ impl<'a> Session<'a> {
             visit: setup.visit,
             editing,
             wearing: setup.visuals.map(|wanted| Wearing::new(wanted, setup.device.api, pack_off)),
+            remaster: Remaster::new(setup.remaster),
             ears,
             clips,
             record: setup.record,
@@ -352,6 +357,10 @@ impl<'a> Session<'a> {
             no_map: false,
             people: People::default(),
         };
+        // The plugins have only just said what they are.
+        if session.remaster.any(&session.play.plugins) {
+            session.show_again()?;
+        }
         session.report(None);
         for plugin in session.play.plugins.plugins() {
             let state = match plugin.status {
@@ -471,6 +480,16 @@ impl<'a> Session<'a> {
                 self.trouble = Some(told.to_string());
             }
         }
+        if self.remaster.changed(&self.play.plugins)
+            && let Err(error) = self.show_again()
+        {
+            println!("{error:#}");
+        }
+        if let Some(made) = self.drawer.remade().filter(|made| self.remaster.has_grown(made))
+            && let Some(trouble) = self.remaster.follow(made)
+        {
+            self.trouble = Some(trouble);
+        }
         self.follow_people(self.drawer.surfaces.patient)?;
         self.drawn = true;
         self.follow_map();
@@ -556,8 +575,24 @@ impl<'a> Session<'a> {
     fn load(&mut self) -> Result<()> {
         let (Some(visit), Some(game)) = (&self.visit, self.game) else { return Ok(()) };
         let scene = day::visit(game, visit.place.clone(), self.drawer.size())?;
-        let content = Content::new(game, &scene)?;
+        let content = self.content(game, &scene)?;
         self.fill(&content)?;
+        self.show(content, &scene)
+    }
+
+    /// What a scene holds, with what packs have in place of it.
+    fn content(&mut self, game: &'a Library, scene: &Scene) -> Result<Content<'a>> {
+        Content::with(game, self.remaster.open(&self.play.plugins), scene)
+    }
+
+    /// Loads what is seen once more, and nothing else. The game goes on in it.
+    fn show_again(&mut self) -> Result<()> {
+        let (Some(place), Some(game)) = (self.drawer.place(), self.game) else { return Ok(()) };
+        let scene = day::visit(game, place, self.drawer.size())?;
+        let content = self.content(game, &scene)?;
+        if self.play.plugins.world().sight().is_some() {
+            return self.show_mission(content, &scene);
+        }
         self.show(content, &scene)
     }
 
@@ -575,6 +610,9 @@ impl<'a> Session<'a> {
     fn show(&mut self, content: Content<'a>, scene: &Scene) -> Result<()> {
         self.drawer.enter_with(content, scene)?;
         self.start.looks = Rc::new(self.drawer.looks().unwrap_or_default());
+        if let Some(trouble) = self.drawer.remade().and_then(|made| self.remaster.follow(made)) {
+            self.trouble = Some(trouble);
+        }
         let mut world = self.play.plugins.world_mut();
         looks::show(&mut world, &self.start.looks, &self.drawer.library);
         Ok(())
@@ -639,7 +677,7 @@ impl<'a> Session<'a> {
         };
         let place = sight::place(&place, &weather);
         let mut scene = day::visit(game, place.clone(), self.drawer.size())?;
-        let mut content = Content::new(game, &scene)?;
+        let mut content = self.content(game, &scene)?;
         self.fill(&content)?;
         self.visit.iter_mut().for_each(|visit| visit.place = place.clone());
         if !self.play.plugins.begin_mission() {
@@ -650,10 +688,15 @@ impl<'a> Session<'a> {
             self.play.plugins.world().sight().map(|own| sight::place(&place, &own.weather));
         if let Some(chosen) = chosen.filter(|chosen| *chosen != place) {
             scene = day::visit(game, chosen, self.drawer.size())?;
-            content = Content::new(game, &scene)?;
+            content = self.content(game, &scene)?;
         }
+        self.show_mission(content, &scene)
+    }
+
+    /// Shows the scene of a mission, with everybody who is in it.
+    fn show_mission(&mut self, mut content: Content<'a>, scene: &Scene) -> Result<()> {
         content.bring_particles()?;
-        self.show(content, &scene)?;
+        self.show(content, scene)?;
         self.people = People::default();
         self.follow_people(true)
     }

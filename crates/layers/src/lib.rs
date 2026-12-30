@@ -34,7 +34,8 @@ mod things;
 
 pub use desk::{COMMANDS, Command, Desk, Needs, Places, Who};
 pub use lay::{
-    Found, Laid, Plugin, changes_something, compare, engine, is_plugin, lay, manifest, runs,
+    Found, Laid, Plugin, REMASTER, changes_something, compare, engine, is_plugin, lay, manifest,
+    runs,
 };
 pub use log::{Change, Conflict, Effect, conflicts};
 pub use manifest::{Choice, Manifest, Order, Place, Said, Setting, Version, Wanted, sort};

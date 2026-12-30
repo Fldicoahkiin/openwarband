@@ -64,7 +64,10 @@ plugins/
     plugin.lua         the manifest, may be missing
     main.lua           runs once when the plugin is loaded
     changes.lua        changes the data of the module, may be missing
+    remaster/          models and textures in place of the original's, may be missing
 ```
+
+A plugin with a folder [`remaster`](remaster.md) needs neither of the two files.
 
 The format is the one of [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader). `plugin.lua` returns a table, and every field may be left out:
 

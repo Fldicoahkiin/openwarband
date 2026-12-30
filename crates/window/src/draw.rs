@@ -27,8 +27,9 @@ use openwarband_stage::{
     Looks, Sprites,
     map::Chart,
     place::Placed,
+    remade::FromPacks,
     resources::Pace,
-    scene::{LightSource, Prop, Scene, View},
+    scene::{LightSource, Place, Prop, Scene, View},
     shelf::{self, GameShelf},
     stage::{Content, Moment, Stage, Stand},
     tableau::Studio,
@@ -435,6 +436,16 @@ impl<'a> Drawer<'a> {
     /// What the surfaces of the place of the game look like.
     pub fn looks(&self) -> Option<Looks> {
         self.stage.as_ref().map(Stage::looks)
+    }
+
+    /// The place of the game that is there, in the light that it has now.
+    pub fn place(&self) -> Option<Place> {
+        self.stage.as_ref()?.scene.place.clone()
+    }
+
+    /// What packs have in place of what it had.
+    pub fn remade(&self) -> Option<&FromPacks> {
+        self.stage.as_ref().map(|stage| stage.content().remade())
     }
 
     /// What is in the place of the game.

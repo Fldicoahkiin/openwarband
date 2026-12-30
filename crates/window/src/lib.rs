@@ -15,6 +15,7 @@ mod pad;
 pub mod people;
 pub mod pictures;
 mod reach;
+mod remaster;
 pub mod session;
 mod sight;
 pub mod sound;

@@ -6,15 +6,22 @@
 
 use crate::{
     looks::{Kept, Small},
+    remade::{FromPacks, Remade},
     techniques,
 };
 use anyhow::{Context, Result};
 use glam::Vec3;
 use openwarband_assets::{Error, Geometry, Library, Located, Part, Shape};
+use openwarband_remaster::{
+    Packs,
+    picture::{self, About, Reads},
+    shape::Shape as Model,
+};
 use openwarband_render::{
     Alpha, Cover, CoverSurface, Image, Indices, Material, MaterialId, MeshData, MeshId,
     PixelFormat, Renderer, Technique, TechniqueId, TextureId, TextureSource, TextureUse, Vertex,
 };
+use openwarband_table::Words;
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
@@ -24,9 +31,6 @@ use std::{
 
 /// Flag of materials whose surfaces are as bright on every side. Leaves and grass have it.
 pub(crate) const EVEN_LIGHT: u32 = 0x40;
-/// The technique of large pieces such as walls. Of all lamps, only the one that shines brightest on the place
-/// of a piece reaches it.
-const ONE_LAMP: &str = "bumpmap";
 /// Flag of materials for coarse levels of detail.
 const COARSE: u32 = 0x8_0000;
 
@@ -64,6 +68,43 @@ impl MeshContent {
         let center = (low + high) * 0.5;
         Sphere { center, radius: points().map(|p| p.distance(center)).fold(0.0, f32::max) }
     }
+
+    /// Turns the front of every triangle to the other side.
+    fn turn(&mut self) {
+        self.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
+        self.vertices.iter_mut().for_each(|vertex| vertex.tangent[3] *= -1.0);
+    }
+
+    /// Works out which way the texture runs, unless the file says it.
+    ///
+    /// Lengyel, "Foundations of Game Engine Development, Volume 2: Rendering", 2019, section 7.5.
+    fn make_tangents(&mut self) {
+        if self.vertices.iter().any(|vertex| vertex.tangent != [0.0; 4]) {
+            return;
+        }
+        let mut sums = vec![[Vec3::ZERO; 2]; self.vertices.len()];
+        for corners in self.indices.as_chunks::<3>().0 {
+            let [a, b, c] = corners.map(|corner| &self.vertices[corner as usize]);
+            let edges = [b, c].map(|v| Vec3::from(v.position) - Vec3::from(a.position));
+            let [s, t] = [b, c].map(|v| [v.uv[0] - a.uv[0], v.uv[1] - a.uv[1]]);
+            let area = s[0] * t[1] - s[1] * t[0];
+            if area == 0.0 {
+                continue;
+            }
+            let along = (edges[0] * t[1] - edges[1] * s[1]) / area;
+            let down = (edges[1] * s[0] - edges[0] * t[0]) / area;
+            for corner in corners {
+                let [x, y] = &mut sums[*corner as usize];
+                (*x, *y) = (*x + along, *y + down);
+            }
+        }
+        for (vertex, [along, down]) in self.vertices.iter_mut().zip(sums) {
+            let normal = Vec3::from(vertex.normal);
+            let tangent = (along - normal * normal.dot(along)).normalize_or_zero();
+            let side = if normal.cross(tangent).dot(down) < 0.0 { -1.0 } else { 1.0 };
+            vertex.tangent = tangent.extend(side).to_array();
+        }
+    }
 }
 
 /// Where a mesh comes from.
@@ -77,6 +118,15 @@ pub enum MeshSource<'a> {
         /// Lit from above on every side, as the game does with leaves.
         even: bool,
         /// For places that mirror, which turn the front of a triangle to its back.
+        turned: bool,
+        /// Its material has a normal map, and the original one may have had none.
+        bumps: bool,
+    },
+    /// A part of a level of a model that a pack has.
+    Remade {
+        model: Arc<Model>,
+        at: usize,
+        part: usize,
         turned: bool,
     },
     Made(MeshContent),
@@ -104,7 +154,16 @@ impl MeshSource<'_> {
     pub fn content(self) -> Result<MeshContent> {
         match self {
             Self::Made(content) => Ok(content),
-            Self::Game { mesh, frame, shape, mirror, even, turned } => {
+            Self::Remade { model, at, part, turned } => {
+                let part = &model.levels[at].1[part];
+                let (vertices, indices) = (part.vertices.clone(), part.indices.clone());
+                let mut content = MeshContent { vertices, indices };
+                if turned {
+                    content.turn();
+                }
+                Ok(content)
+            }
+            Self::Game { mesh, frame, shape, mirror, even, turned, bumps } => {
                 let shape = shape.as_deref().unwrap_or_default();
                 let mut geometry = mesh.archive.shaped(mesh.mesh, frame, shape)?;
                 if mirror {
@@ -116,11 +175,14 @@ impl MeshSource<'_> {
                         (vertex.normal, vertex.tangent) = ([0.0, 0.0, 1.0], [0.0; 4]);
                     }
                 }
-                if turned {
-                    geometry.indices.as_chunks_mut::<3>().0.iter_mut().for_each(|t| t.swap(1, 2));
-                    vertices.iter_mut().for_each(|vertex| vertex.tangent[3] *= -1.0);
+                let mut content = MeshContent { vertices, indices: geometry.indices };
+                if bumps {
+                    content.make_tangents();
                 }
-                Ok(MeshContent { vertices, indices: geometry.indices })
+                if turned {
+                    content.turn();
+                }
+                Ok(content)
             }
         }
     }
@@ -135,6 +197,20 @@ pub enum TextureEntry {
     Pixels {
         size: [u32; 2],
         pixels: Vec<u8>,
+    },
+    /// Of a pack, and ready.
+    Remade {
+        image: Arc<Image>,
+        reads: Reads,
+        /// Its longest side at most.
+        side: u32,
+    },
+    /// Of a pack, in place of a file of the game.
+    Instead {
+        path: PathBuf,
+        reads: Reads,
+        original: PathBuf,
+        side: u32,
     },
 }
 
@@ -161,11 +237,17 @@ pub struct Catalog<'a> {
     bent: HashMap<MeshId, MeshKey>,
     mesh_ids: HashMap<MeshKey, MeshId>,
     material_ids: HashMap<(*const openwarband_assets::Material, bool), MaterialId>,
-    texture_ids: HashMap<(PathBuf, bool), TextureId>,
+    texture_ids: HashMap<(PathBuf, bool, bool), TextureId>,
+    pub(crate) remade: Remade,
 }
 
 impl<'a> Catalog<'a> {
     pub fn new(library: &'a Library) -> Self {
+        Self::with(library, Packs::default())
+    }
+
+    /// One that takes what packs have before what the game has.
+    pub fn with(library: &'a Library, packs: Packs) -> Self {
         Self {
             library,
             meshes: vec![],
@@ -181,6 +263,7 @@ impl<'a> Catalog<'a> {
             mesh_ids: HashMap::new(),
             material_ids: HashMap::new(),
             texture_ids: HashMap::new(),
+            remade: Remade::new(packs),
         }
     }
 
@@ -213,6 +296,7 @@ impl<'a> Catalog<'a> {
         let (mesh, frame, mirror) = (part.mesh, part.frame, part.mirror);
         let material = self.library.material(mesh, &mesh.mesh.material);
         let even = material.is_ok_and(|material| material.flags & EVEN_LIGHT != 0);
+        let bumps = self.remade.packs.instead(&mesh.mesh.material).is_some();
         // Shapes are compared by the bits of their numbers.
         let bits = part.shape.iter().flat_map(|shape| shape.iter());
         let bits = bits.flat_map(|(time, share)| [*time as u32, share.to_bits()]).collect();
@@ -222,7 +306,7 @@ impl<'a> Catalog<'a> {
         }
         let shape = part.shape.clone();
         let is_bent = shape.is_some();
-        let source = MeshSource::Game { mesh, frame, shape, mirror, even, turned };
+        let source = MeshSource::Game { mesh, frame, shape, mirror, even, turned, bumps };
         let id = self.add_mesh(MeshEntry { name: mesh.mesh.name.clone(), source });
         if is_bent {
             self.bent.insert(id, key.clone());
@@ -231,7 +315,7 @@ impl<'a> Catalog<'a> {
         id
     }
 
-    fn add_mesh(&mut self, entry: MeshEntry<'a>) -> MeshId {
+    pub(crate) fn add_mesh(&mut self, entry: MeshEntry<'a>) -> MeshId {
         let Some(places) = &mut self.places else {
             self.meshes.push(entry);
             return MeshId(self.meshes.len() as u32 - 1);
@@ -258,14 +342,34 @@ impl<'a> Catalog<'a> {
     }
 
     pub fn texture(&mut self, name: &str, usage: TextureUse) -> Result<Option<TextureId>> {
+        self.read_as(name, usage, false)
+    }
+
+    /// The same for a texture that is a normal map.
+    pub fn normal_map(&mut self, name: &str) -> Result<Option<TextureId>> {
+        self.read_as(name, TextureUse::Data, true)
+    }
+
+    fn read_as(
+        &mut self,
+        name: &str,
+        usage: TextureUse,
+        slopes: bool,
+    ) -> Result<Option<TextureId>> {
         let Some(path) = self.found(self.library.texture(name).map(Path::to_owned))? else {
             return Ok(None);
         };
-        let key = (path, usage == TextureUse::Color);
-        Ok(Some(*self.texture_ids.entry(key).or_insert_with_key(|(path, _)| {
-            self.textures.push((TextureEntry::File(path.clone()), usage));
-            TextureId(self.textures.len() as u32 - 1)
-        })))
+        // Only packs tell the two apart.
+        let slopes = slopes && self.remade.packs.texture(name).is_some();
+        let key = (path, usage == TextureUse::Color, slopes);
+        if let Some(id) = self.texture_ids.get(&key) {
+            return Ok(Some(*id));
+        }
+        let entry = self.picture_instead(name, &key.0, slopes);
+        self.textures.push((entry, usage));
+        let id = TextureId(self.textures.len() as u32 - 1);
+        self.texture_ids.insert(key, id);
+        Ok(Some(id))
     }
 
     pub fn pixels(&mut self, size: [u32; 2], pixels: Vec<u8>, usage: TextureUse) -> TextureId {
@@ -286,10 +390,18 @@ impl<'a> Catalog<'a> {
         if let Some(&id) = self.material_ids.get(&key) {
             return Ok(id);
         }
+        let instead = match worn {
+            true => None,
+            false => self.made_instead(source, &surface_of(source, worn)),
+        };
+        if let Some(id) = instead {
+            self.material_ids.insert(key, id);
+            return Ok(id);
+        }
         let material = self.made_of(source, worn)?;
         let id = self.add_material(name, material);
         self.material_ids.insert(key, id);
-        if self.library.technique(&source.shader).unwrap_or_default() == ONE_LAMP {
+        if self.library.technique(&source.shader).unwrap_or_default() == techniques::ONE_LAMP {
             self.one_lamp.insert(id);
         }
         Ok(id)
@@ -312,8 +424,6 @@ impl<'a> Catalog<'a> {
         source: &openwarband_assets::Material,
         worn: bool,
     ) -> Result<Material> {
-        // Alpha test references of the three margins that a material can ask for.
-        let cutoff = [None, Some(8.0), Some(136.0), Some(251.0)][(source.flags >> 12 & 3) as usize];
         let technique = self.library.technique(&source.shader).unwrap_or_default();
         let rule = techniques::known(technique).unwrap_or_else(|| {
             *self.missing.entry(format!("technique {technique}")).or_default() += 1;
@@ -322,22 +432,11 @@ impl<'a> Catalog<'a> {
         Ok(Material {
             // The rules work with the numbers of textures.
             base_color: self.named(source.diffuse.as_ref(), TextureUse::Data)?,
-            normal: self.named(source.normal.as_ref(), TextureUse::Data)?,
-            specular: self.named(source.specular.as_ref(), TextureUse::Data)?,
-            alpha: match (source.flags >> 8 & 7, cutoff) {
-                // Clothes blend at their hems. As masks they still hide what is behind them, and
-                // temporal antialiasing smooths the hem.
-                (1, _) if worn => Alpha::Mask(0.5),
-                // Coarse levels of weapons and shields, whose alpha has nothing to do with it.
-                (1, None) if source.flags & COARSE != 0 => Alpha::Opaque,
-                (1, _) => Alpha::Blend,
-                (2 | 4, _) => Alpha::Add,
-                (3, _) => Alpha::Multiply,
-                (_, Some(cutoff)) => Alpha::Mask(cutoff / 256.0),
-                _ => Alpha::Opaque,
+            normal: match &source.normal {
+                Some(name) => self.normal_map(name)?,
+                None => None,
             },
-            margin: cutoff.map_or(0.0, |cutoff| cutoff / 256.0),
-            writes_depth: source.flags & 8 == 0,
+            specular: self.named(source.specular.as_ref(), TextureUse::Data)?,
             technique: Some(Technique {
                 id: self.rule(rule),
                 second: self.named(source.second.as_ref(), TextureUse::Data)?,
@@ -346,7 +445,7 @@ impl<'a> Catalog<'a> {
                 power: source.gloss,
                 after: techniques::after(rule),
             }),
-            ..Material::default()
+            ..surface_of(source, worn)
         })
     }
 
@@ -370,11 +469,45 @@ impl<'a> Catalog<'a> {
         let frames = normal.map_or(vec![], |name| self.library.texture_frames(name));
         let mut all = vec![material];
         for frame in frames.iter().skip(1) {
-            let normal = self.texture(frame, TextureUse::Data)?;
+            let normal = self.normal_map(frame)?;
             let (name, plain) = self.materials[material.0 as usize].clone();
             all.push(self.add_material(&name, Material { normal, ..plain }));
         }
         Ok(all)
+    }
+
+    /// Settles how large the textures of packs may be, from this one on, so that all of them find room.
+    fn make_room(&mut self, from: usize) {
+        let about = |entry: &TextureEntry| match entry {
+            TextureEntry::Remade { image, .. } => Some(About::of(image)),
+            TextureEntry::Instead { path, reads, .. } => picture::about(path, *reads).ok(),
+            TextureEntry::File(_) | TextureEntry::Pixels { .. } => None,
+        };
+        let new = self.textures.iter().enumerate().skip(from);
+        let new: Vec<_> = new.filter_map(|(at, (entry, _))| Some((at, about(entry)?))).collect();
+        let known: Vec<_> = new.iter().map(|(_, about)| *about).collect();
+        let packs = &self.remade.packs;
+        let room = packs.room.saturating_sub(self.remade.taken);
+        for ((at, about), most) in new.into_iter().zip(picture::fit(&known, packs.side, room)) {
+            self.remade.report.smaller += usize::from(about.longest() > most);
+            self.remade.taken += about.bytes(most);
+            if let TextureEntry::Remade { side, .. } | TextureEntry::Instead { side, .. } =
+                &mut self.textures[at].0
+            {
+                *side = most;
+            }
+        }
+    }
+
+    /// A texture for whoever reads it. One that a pack has is unpacked in memory, and nobody needs it there after that.
+    fn hand_out(&mut self, at: usize) -> (TextureEntry, TextureUse) {
+        let (entry, usage) = &mut self.textures[at];
+        let nothing = TextureEntry::Pixels { size: [0; 2], pixels: vec![] };
+        let entry = match entry {
+            TextureEntry::Remade { .. } => std::mem::replace(entry, nothing),
+            _ => entry.clone(),
+        };
+        (entry, *usage)
     }
 
     /// The place of a rule in the list of this catalog.
@@ -389,6 +522,29 @@ impl<'a> Catalog<'a> {
     pub fn add_material(&mut self, name: &str, material: Material) -> MaterialId {
         self.materials.push((name.to_owned(), material));
         MaterialId(self.materials.len() as u32 - 1)
+    }
+}
+
+/// What can be seen through a material, and nothing else about it.
+fn surface_of(source: &openwarband_assets::Material, worn: bool) -> Material {
+    // Alpha test references of the three margins that a material can ask for.
+    let cutoff = [None, Some(8.0), Some(136.0), Some(251.0)][(source.flags >> 12 & 3) as usize];
+    Material {
+        alpha: match (source.flags >> 8 & 7, cutoff) {
+            // Clothes blend at their hems. As masks they still hide what is behind them, and
+            // temporal antialiasing smooths the hem.
+            (1, _) if worn => Alpha::Mask(0.5),
+            // Coarse levels of weapons and shields, whose alpha has nothing to do with it.
+            (1, None) if source.flags & COARSE != 0 => Alpha::Opaque,
+            (1, _) => Alpha::Blend,
+            (2 | 4, _) => Alpha::Add,
+            (3, _) => Alpha::Multiply,
+            (_, Some(cutoff)) => Alpha::Mask(cutoff / 256.0),
+            _ => Alpha::Opaque,
+        },
+        margin: cutoff.map_or(0.0, |cutoff| cutoff / 256.0),
+        writes_depth: source.flags & 8 == 0,
+        ..Material::default()
     }
 }
 
@@ -407,6 +563,9 @@ pub struct LoadReport {
     /// The longest that the calling thread worked on uploads in one frame.
     pub longest_frame: f64,
     pub threads: usize,
+    /// What packs have in place of things of the game.
+    #[serde(skip_serializing_if = "FromPacks::is_empty")]
+    pub remaster: FromPacks,
 }
 
 /// A scene's resources on a renderer, in the order of its catalog.
@@ -486,15 +645,21 @@ impl Loaded {
         let white = self.white.context("nothing has been loaded")?;
         if until.is_none() {
             // Whoever comes later may need any of the rules, and a picture has no time to make them.
-            self.ready.extend(techniques::ready(renderer, &techniques::all())?);
+            let rules = techniques::all(!catalog.remade.packs.is_empty());
+            self.ready.extend(techniques::ready(renderer, &rules)?);
         }
-        for (at, (texture, usage)) in catalog.textures.iter().enumerate().skip(self.textures.len())
-        {
+        let new = self.textures.len()..catalog.textures.len();
+        if !new.is_empty() {
+            catalog.make_room(new.start);
+            catalog.remade.forget();
+        }
+        for at in new {
+            let (texture, usage) = catalog.hand_out(at);
             self.textures.push(white);
             self.kept.push(None);
             self.reading.insert(at);
             let readers = self.readers.get_or_insert_with(Readers::new);
-            _ = readers.asked.send((at, texture.clone(), *usage));
+            _ = readers.asked.send((at, texture, usage));
         }
         let is_time = || until.is_none_or(|until| Instant::now() < until);
         while !self.reading.is_empty() && is_time() {
@@ -505,7 +670,8 @@ impl Loaded {
             };
             let Some((at, done)) = done else { break };
             self.reading.remove(&at);
-            match done.and_then(|done| self.texture(renderer, done)) {
+            let told = &mut catalog.remade.report;
+            match done.and_then(|done| self.texture(renderer, done, told)) {
                 Ok((texture, kept)) => (self.textures[at], self.kept[at]) = (texture, Some(kept)),
                 Err(error) => catalog.damaged(&error),
             }
@@ -564,8 +730,18 @@ impl Loaded {
         Ok(nothing)
     }
 
-    fn texture(&mut self, renderer: &mut Renderer, done: Done) -> Result<(TextureId, Kept)> {
+    fn texture(
+        &mut self,
+        renderer: &mut Renderer,
+        done: Done,
+        told: &mut FromPacks,
+    ) -> Result<(TextureId, Kept)> {
         match done {
+            Done::Remade(image, small, usage, why) => {
+                let texture = remade(renderer, &image, usage, why, told)?;
+                self.report.megabytes += image.bytes() as f64 / 1e6;
+                Ok((texture, Kept::Small(small)))
+            }
             Done::Texture(bytes, small, usage) => {
                 let texture = renderer.create_texture(TextureSource::Dds(&bytes), usage)?;
                 self.report.megabytes += bytes.len() as f64 / 1e6;
@@ -613,9 +789,26 @@ fn create(renderer: &mut Renderer, content: &MeshContent) -> Result<MeshId> {
     Ok(renderer.create_mesh(&data)?)
 }
 
+/// Puts a texture of a pack on the graphics card, and says why if the original is there in place of it.
+fn remade(
+    renderer: &mut Renderer,
+    image: &Image,
+    usage: TextureUse,
+    why: Option<Words>,
+    told: &mut FromPacks,
+) -> Result<TextureId> {
+    let levels: Vec<&[u8]> = image.levels.iter().map(Vec::as_slice).collect();
+    let (size, format) = (image.size, image.format);
+    let texture = TextureSource::Pixels { size, format, levels: &levels };
+    let texture = renderer.create_texture(texture, usage)?;
+    told.megabytes += image.bytes() as f64 / 1e6;
+    why.into_iter().for_each(|why| told.tell(why));
+    Ok(texture)
+}
+
 /// The textures that a material names.
 fn textures_of(material: &Material) -> impl Iterator<Item = TextureId> {
-    let own = [material.base_color, material.normal, material.specular];
+    let own = [material.base_color, material.normal, material.specular, material.emission_map];
     let technique = material.technique.map(|own| [own.second, own.around]);
     let cover = material.cover.map(|cover| {
         let surfaces = cover.surfaces.into_iter().flatten();
@@ -650,6 +843,7 @@ fn finished(
         base_color: made(material.base_color),
         normal: made(material.normal),
         specular: made(material.specular),
+        emission_map: made(material.emission_map),
         cover,
         technique: material.technique.map(|technique| Technique {
             id: ready[&rules[technique.id.0 as usize]],
@@ -669,6 +863,8 @@ enum Job<'a> {
 enum Done {
     Mesh(MeshContent, Sphere),
     Texture(Vec<u8>, Small, TextureUse),
+    /// From a pack, and why the original is there in place of it.
+    Remade(Image, Small, TextureUse, Option<Words>),
     Pixels([u32; 2], Vec<u8>, TextureUse),
 }
 
@@ -688,6 +884,19 @@ impl Job<'_> {
 fn read(texture: TextureEntry, usage: TextureUse) -> Result<Done> {
     match texture {
         TextureEntry::Pixels { size, pixels } => Ok(Done::Pixels(size, pixels, usage)),
+        TextureEntry::Remade { image, reads, side } => {
+            let image = picture::smaller(&image, reads, side);
+            let small = Small::new(&image, usage);
+            Ok(Done::Remade(image, small, usage, None))
+        }
+        TextureEntry::Instead { path, reads, original, side } => {
+            let (image, why) = match picture::read(&path, reads, side) {
+                Ok(image) => (image, None),
+                Err(why) => (Image::dds(&std::fs::read(&original)?)?, Some(why)),
+            };
+            let small = Small::new(&image, usage);
+            Ok(Done::Remade(image, small, usage, why))
+        }
         TextureEntry::File(path) => {
             let bytes = std::fs::read(&path);
             let bytes = bytes.with_context(|| format!("texture {}", path.display()))?;
@@ -721,15 +930,20 @@ pub fn load(
         TextureSource::Pixels { size: [1, 1], format: PixelFormat::Rgba8, levels: &[&[255; 4]] },
         TextureUse::Color,
     )?;
-    let textures = catalog.textures.iter();
-    let mut jobs: Vec<_> =
-        textures.map(|(texture, usage)| Job::Texture(texture.clone(), *usage)).collect();
+    catalog.make_room(0);
+    catalog.remade.forget();
+    let textures = catalog.textures.len();
+    let hand_out = |at| {
+        let (texture, usage) = catalog.hand_out(at);
+        Job::Texture(texture, usage)
+    };
+    let mut jobs: Vec<_> = (0..textures).map(hand_out).collect();
     jobs.extend(catalog.meshes.drain(..).map(Job::Mesh));
     let threads = std::thread::available_parallelism().map_or(4, usize::from);
     let mut report = LoadReport {
-        meshes: jobs.len() - catalog.textures.len(),
+        meshes: jobs.len() - textures,
         materials: catalog.materials.len(),
-        textures: catalog.textures.len(),
+        textures,
         threads,
         ..Default::default()
     };
@@ -738,7 +952,7 @@ pub fn load(
     let mut meshes = vec![];
     // Few enough that finished work does not pile up in memory while the calling thread is behind.
     let (sender, receiver) = mpsc::sync_channel(threads * 4);
-    let missing = &mut catalog.missing;
+    let (missing, told) = (&mut catalog.missing, &mut catalog.remade.report);
     std::thread::scope(|scope| -> Result<()> {
         for _ in 0..threads {
             let (sender, jobs) = (sender.clone(), &jobs);
@@ -791,6 +1005,11 @@ pub fn load(
                         out.textures.push(renderer.create_texture(texture, usage)?);
                         report.megabytes += bytes.len() as f64 / 1e6;
                     }
+                    Ok(Done::Remade(image, small, usage, why)) => {
+                        out.kept.push(Some(Kept::Small(small)));
+                        out.textures.push(remade(renderer, &image, usage, why, told)?);
+                        report.megabytes += image.bytes() as f64 / 1e6;
+                    }
                     Ok(Done::Pixels(size, pixels, usage)) => {
                         let format = PixelFormat::Rgba8;
                         let texture = TextureSource::Pixels { size, format, levels: &[&pixels] };
@@ -834,6 +1053,7 @@ pub fn load(
     }
     out.white = Some(white);
     report.milliseconds = start.elapsed().as_secs_f64() * 1000.0;
+    report.remaster = catalog.remade.report.clone();
     out.report = report;
     Ok(out)
 }

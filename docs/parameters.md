@@ -261,6 +261,15 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `map.wheel` | 0.04 | 0, 1 | chosen for this engine | How much lower the view is for a notch of the wheel. |
 | `map.zoom` | 0.4 | 0, 10 | chosen for this engine | How much lower it gets in a second while a key for that is down. |
 
+<a id="remaster"></a>
+## `remaster`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `remaster.memory` | 1024 | 64, 16384 | chosen for this engine | Megabytes that textures from `remaster` folders may take on the graphics card in one scene. If there are more, the largest are made smaller until they fit. |
+| `remaster.on` | on |  | chosen for this engine | Models and textures from the `remaster` folders of plugins, in place of those of the game. |
+| `remaster.texture_size` | 2048 | 256, 4096 | chosen for this engine | The longest side of a texture from a `remaster` folder, in pixels. Larger ones are made smaller while a scene loads. |
+
 <a id="shot"></a>
 ## `shot`
 

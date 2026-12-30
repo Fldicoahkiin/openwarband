@@ -22,7 +22,7 @@ pub use source::{Binding, ENGINES, LOOPS, Shape, Source};
 /// Lamps that can have maps for their shadows.
 pub const MOST_LAMPS: usize = 8;
 /// What the engine itself can do beyond the original picture. All of it is off at first.
-pub static PARAMETERS: [EngineParameter; 5] = [
+pub static PARAMETERS: [EngineParameter; 8] = [
     EngineParameter::number("lamps.fires", 0.0, [0.0, 4.0], Origin::Engine, || {
         say!(
             "How bright fires are that the scene has no lamp for. With 0 they light nothing, as in the original. With 1 they are as bright as their flames are large.",
@@ -54,6 +54,24 @@ pub static PARAMETERS: [EngineParameter; 5] = [
         say!(
             "How fine the shadows of lamps are, in texels along the edge of each of the six maps of a lamp.",
             "灯的影子有多细：每盏灯有六张影子图，这是每张的边长。"
+        )
+    }),
+    EngineParameter::switch("remaster.on", true, Origin::Engine, || {
+        say!(
+            "Models and textures from the `remaster` folders of plugins, in place of those of the game.",
+            "用插件的 `remaster` 文件夹里的模型和贴图代替游戏的。"
+        )
+    }),
+    EngineParameter::whole("remaster.texture_size", 2048.0, [256.0, 4096.0], Origin::Engine, || {
+        say!(
+            "The longest side of a texture from a `remaster` folder, in pixels. Larger ones are made smaller while a scene loads.",
+            "`remaster` 文件夹里的贴图最长的一边，单位是像素。更大的在载入场景时缩小。"
+        )
+    }),
+    EngineParameter::whole("remaster.memory", 1024.0, [64.0, 16384.0], Origin::Engine, || {
+        say!(
+            "Megabytes that textures from `remaster` folders may take on the graphics card in one scene. If there are more, the largest are made smaller until they fit.",
+            "一个场景里，`remaster` 文件夹的贴图最多占多少显存，单位是 MB。超出时先缩小最大的，直到放得下。"
         )
     }),
 ];

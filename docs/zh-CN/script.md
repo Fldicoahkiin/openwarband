@@ -64,7 +64,10 @@ plugins/
     plugin.lua         清单，可以没有
     main.lua           载入时运行一次
     changes.lua        改动模组的数据，可以没有
+    remaster/          代替原版的模型和贴图，可以没有
 ```
+
+有 [`remaster`](remaster.md) 文件夹的插件，这两个文件都可以没有。
 
 格式和 [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader) 相同。`plugin.lua` 返回一张表，每一项都可以不写：
 

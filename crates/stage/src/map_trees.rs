@@ -136,8 +136,15 @@ fn parts(catalog: &mut Catalog, name: &str) -> Result<Vec<(MeshContent, Material
     for mesh in meshes {
         let material = catalog.library.material(mesh, &mesh.mesh.material);
         let even = material.is_ok_and(|material| material.flags & EVEN_LIGHT != 0);
-        let source =
-            MeshSource::Game { mesh, frame: None, mirror: false, even, turned: false, shape: None };
+        let source = MeshSource::Game {
+            mesh,
+            frame: None,
+            mirror: false,
+            even,
+            turned: false,
+            shape: None,
+            bumps: false,
+        };
         out.push((source.content()?, catalog.material(mesh, &mesh.mesh.material, false)?));
     }
     Ok(out)

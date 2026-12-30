@@ -441,6 +441,13 @@ impl Host {
         found
     }
 
+    /// The folders of the plugins that run, in the order in which they are called. What a later one has takes the
+    /// place of what an earlier one has.
+    pub fn folders(&self) -> impl Iterator<Item = &Path> {
+        let slots = self.order.iter().filter_map(|id| self.slots.get(id));
+        slots.filter(|slot| slot.status == Status::Running).map(|slot| &*slot.folder)
+    }
+
     fn wishes(&self) -> Order {
         if let Some(desk) = &mut self.shared.borrow_mut().world.desk
             && let Ok((order, _)) = desk.running()
@@ -858,7 +865,7 @@ impl Host {
             }
             let create = self.prelude.get::<mlua::Function>("create")?;
             let table: Table = create.call((id, Self::shown(id), owner.0, &settings))?;
-            // One that only changes the module has nothing to run.
+            // One that only changes the module or the picture has nothing to run.
             if !openwarband_layers::runs(&folder, &manifest) {
                 return Ok((table, settings, None));
             }

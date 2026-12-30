@@ -67,6 +67,10 @@ struct Arguments {
     /// saved. See `docs/visuals.md`.
     #[arg(long, value_name = "FOLDER")]
     visuals: Option<PathBuf>,
+    /// A folder with models and textures in place of those of the game, besides those of the plugins. Several can be
+    /// given, and the last one that has something counts. See `docs/remaster.md`.
+    #[arg(long, value_name = "FOLDER")]
+    remaster: Vec<PathBuf>,
     /// One of the presets of that pack. The first if left out.
     #[arg(long, requires = "visuals")]
     preset: Option<String>,
@@ -196,6 +200,10 @@ const CHINESE: &[(&str, &str)] = &[
     (
         "visuals",
         "改变画面的画面包，写它的文件夹。保存其中的文件后会重新读。见 `docs/zh-CN/visuals.md`",
+    ),
+    (
+        "remaster",
+        "放着重制模型和贴图的文件夹，用来代替游戏的，插件里的另外算。可以写几个，同一样东西以最后一个为准。见 `docs/zh-CN/remaster.md`",
     ),
     ("preset", "用这个画面包的哪套预设，不写就用第一套"),
     ("language", "插件和全部消息用的语言，不写就跟随系统"),
@@ -426,6 +434,7 @@ fn main() -> Result<()> {
         replay,
         record: arguments.record,
         device,
+        remaster: arguments.remaster,
         visuals: arguments.visuals.map(|folder| Wanted { folder, preset: arguments.preset }),
         size: arguments.size,
         listening: match (arguments.tape, arguments.mute || arguments.picture.is_some()) {

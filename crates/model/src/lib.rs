@@ -37,7 +37,7 @@ pub use model::{
     Skin, SphereMap, SphereMode, Texture, TextureRef, Toon, UvTransform, Wrap,
 };
 pub use pose::{Pose, Transform};
-pub use reader::{Certainty, Reader, Readers};
+pub use reader::{Certainty, Reader, Readers, guarded};
 pub use rig::{Rig, Solved};
 pub use source::{Assume, Beside, Files, Folder, Limits, NoFiles, Source};
 

@@ -145,6 +145,7 @@ fn the_next_session_keeps_what_the_player_has_changed_in_this_one() {
         record: Some(game.0.join("record.json")),
         device: Default::default(),
         visuals: None,
+        remaster: vec![],
         size: [320, 180],
         listening: Default::default(),
         agent: Some(opening),

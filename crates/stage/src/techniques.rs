@@ -30,6 +30,7 @@ const MIRROR: &str = include_str!("techniques/mirror.wgsl");
 const WATER: &str = include_str!("techniques/water.wgsl");
 const MAP: &str = include_str!("techniques/map.wgsl");
 const MAP_WATER: &str = include_str!("techniques/map_water.wgsl");
+const REMADE: &str = include_str!("techniques/remade.wgsl");
 
 const YES: &str = "true";
 const NO: &str = "false";
@@ -273,7 +274,50 @@ static RULES: &[Rule] = &[
     Rule { names: &["map_mountain_bump"], text: MAP, constants: &[("BUMPS", YES), ("SNOWS", YES)] },
     Rule { names: &["map_water"], text: MAP_WATER, constants: &[("WAVES", NO)] },
     Rule { names: &["map_water_high"], text: MAP_WATER, constants: &[("WAVES", YES)] },
+    // Materials of a remaster, one for each way in which the original lights what they stand next to.
+    made(&["remade_as_props"], &[("ROUND", YES), ("SKY", YES), ("ROUGH", NO), ("LEAST", "0.05")]),
+    made(
+        &["remade_as_props_of_rooms"],
+        &[("ROUND", NO), ("SKY", YES), ("ROUGH", NO), ("LEAST", "0.05")],
+    ),
+    made(&["remade_as_plain"], &[("ROUND", NO), ("SKY", YES), ("ROUGH", NO), ("LEAST", "0.0")]),
+    made(&["remade_as_walls"], &[("ROUND", NO), ("SKY", YES), ("ROUGH", NO), ("LEAST", "0.03")]),
+    made(&["remade_as_houses"], &[("ROUND", NO), ("SKY", YES), ("ROUGH", YES), ("LEAST", "0.15")]),
+    made(&["remade_as_rooms"], &[("ROUND", NO), ("SKY", NO), ("ROUGH", NO), ("LEAST", "0.0")]),
 ];
+
+const fn made(
+    names: &'static [&'static str],
+    constants: &'static [(&'static str, &'static str)],
+) -> Rule {
+    Rule { names, text: REMADE, constants }
+}
+
+/// The technique of large pieces such as walls. Of all lamps, only the one that shines brightest on the place
+/// of a piece reaches it.
+pub const ONE_LAMP: &str = "bumpmap";
+
+/// The rule for a material of a remaster that takes the place of one with this technique, so that both are as bright
+/// next to each other. Also whether a single lamp shines on it.
+pub fn remade(technique: &str) -> (usize, bool) {
+    let old = known(technique).map(|rule| &RULES[rule]);
+    let is = |text: &str| old.is_some_and(|old| old.text == text);
+    let has = |constant| old.is_some_and(|old| old.constants.contains(&constant));
+    let name = match () {
+        () if is(BUMP) && has(("ROUGH", YES)) => "remade_as_houses",
+        () if is(BUMP) => "remade_as_walls",
+        () if is(INTERIOR) => "remade_as_rooms",
+        () if is(DIFFUSE) => "remade_as_plain",
+        () if has(("ROUND", NO)) => "remade_as_props_of_rooms",
+        () => "remade_as_props",
+    };
+    (known(name).unwrap_or_default(), technique == ONE_LAMP)
+}
+
+/// Whether it takes colours as light, and not as the numbers of a texture.
+pub fn takes_light(rule: usize) -> bool {
+    RULES[rule].text == REMADE
+}
 
 /// The rule of a technique, by its name in the shader file. `None` for one that nobody has written yet.
 pub fn known(name: &str) -> Option<usize> {
@@ -301,8 +345,8 @@ fn constants(rule: &Rule) -> String {
 }
 
 /// All rules, by their numbers.
-pub fn all() -> BTreeSet<usize> {
-    (0..RULES.len()).collect()
+pub fn all(with_remade: bool) -> BTreeSet<usize> {
+    (0..RULES.len()).filter(|rule| with_remade || !takes_light(*rule)).collect()
 }
 
 /// Makes these rules ready on a renderer that does not have them yet, on as many threads as there are, and

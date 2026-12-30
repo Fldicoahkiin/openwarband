@@ -25,12 +25,14 @@ openwarband-effects = { path = "../effects" }
 openwarband-mission = { path = "../mission" }
 openwarband-model = { path = "../model" }
 openwarband-play.workspace = true
+openwarband-remaster = { path = "../remaster" }
 openwarband-render.workspace = true
 openwarband-screens = { path = "../screens" }
 openwarband-script = { path = "../script" }
 openwarband-site = { path = "../site" }
 openwarband-sound = { path = "../sound" }
 openwarband-stage.workspace = true
+openwarband-table = { path = "../table" }
 openwarband-version.workspace = true
 openwarband-words = { workspace = true, features = ["clap"] }
 

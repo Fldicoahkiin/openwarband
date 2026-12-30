@@ -12,6 +12,7 @@ mod map_ground;
 pub mod map_light;
 mod map_trees;
 pub mod place;
+pub mod remade;
 pub mod resources;
 pub mod scene;
 pub mod shelf;

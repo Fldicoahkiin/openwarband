@@ -285,15 +285,10 @@ mod tests {
         let pack = evening();
         let mut all = Parameters::of(&PARAMETERS);
         all.renew(PREFIX, parameters(&pack));
-        let names: Vec<_> = all.iter().map(|one| one.name()).collect();
+        let names = all.iter().map(|one| one.name()).filter(|name| name.starts_with(PREFIX));
         assert_eq!(
-            names,
+            names.collect::<Vec<_>>(),
             [
-                "lamps.brightest",
-                "lamps.fires",
-                "lamps.hidden",
-                "lamps.shadow_size",
-                "lamps.shadows",
                 "visuals.evening.corners",
                 "visuals.evening.haze",
                 "visuals.evening.on",

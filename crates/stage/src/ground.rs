@@ -368,7 +368,7 @@ fn textures(catalog: &mut Catalog, coat: &Coat) -> Result<(Option<TextureId>, Op
     };
     let color = if coat.second { &found.second } else { &found.diffuse };
     let color = color.as_ref().map(|name| catalog.texture(name, TextureUse::Data));
-    let normal = found.normal.as_ref().map(|name| catalog.texture(name, TextureUse::Data));
+    let normal = found.normal.as_ref().map(|name| catalog.normal_map(name));
     Ok((color.transpose()?.flatten(), normal.transpose()?.flatten()))
 }
 

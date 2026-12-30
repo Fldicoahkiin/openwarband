@@ -65,15 +65,25 @@ pub struct Laid {
     pub refused: BTreeMap<String, Problem>,
 }
 
+/// The folder of a plugin with models and textures that pictures have in place of those of the game. It changes no
+/// module.
+pub const REMASTER: &str = "remaster";
+
 /// Whether a folder has a plugin in it.
 pub fn is_plugin(folder: &Path) -> bool {
     ["plugin.lua", "main.lua", "changes.lua"].iter().any(|name| folder.join(name).is_file())
         || folder.join("changes").is_dir()
+        || has_pictures(folder)
 }
 
-/// Whether a plugin has something to run, and not only changes.
+/// Whether a plugin has models and textures in place of those of the game.
+fn has_pictures(folder: &Path) -> bool {
+    std::fs::symlink_metadata(folder.join(REMASTER)).is_ok_and(|about| about.is_dir())
+}
+
+/// Whether a plugin has something to run, and not only changes and pictures.
 pub fn runs(folder: &Path, manifest: &Manifest) -> bool {
-    folder.join(&manifest.main).is_file() || !changes_something(folder)
+    folder.join(&manifest.main).is_file() || !(changes_something(folder) || has_pictures(folder))
 }
 
 /// Whether a plugin changes the module, and not only runs code.
