@@ -108,12 +108,25 @@ impl Shader {
     }
 
     pub fn spirv(&self, stage: ShaderStage, entry: &str) -> Result<Vec<u32>> {
-        use naga::back::spv;
+        use naga::{
+            back::spv,
+            proc::{BoundsCheckPolicies, BoundsCheckPolicy},
+        };
+        // Direct3D 11 reads 0 outside of a texture, and skips what is written there. So does Vulkan with this, and
+        // it skips by itself what is written.
+        let checked = BoundsCheckPolicies {
+            index: BoundsCheckPolicy::Restrict,
+            buffer: BoundsCheckPolicy::Restrict,
+            image_load: BoundsCheckPolicy::ReadZeroSkipWrite,
+            binding_array: BoundsCheckPolicy::Restrict,
+        };
         // The Vulkan viewport is flipped instead of the shader output.
         let mut options = spv::Options {
             lang_version: (1, 6),
             // Every loop of our own ends. Counting its steps would only cost time.
             force_loop_bounding: self.foreign,
+            // Our own stay within what they read.
+            bounds_check_policies: if self.foreign { checked } else { Default::default() },
             ..Default::default()
         };
         options.flags.remove(spv::WriterFlags::ADJUST_COORDINATE_SPACE);
@@ -136,14 +149,19 @@ impl Shader {
             for slot in slots {
                 binding_map.insert(
                     naga::ResourceBinding { group, binding: slot.binding },
-                    hlsl::BindTarget { register: slot.register, ..Default::default() },
+                    hlsl::BindTarget {
+                        register: slot.register,
+                        // Direct3D checks buffers and textures itself, but for uniform ones and variables.
+                        restrict_indexing: self.foreign,
+                        ..Default::default()
+                    },
                 );
             }
         }
         let options = hlsl::Options {
             shader_model: hlsl::ShaderModel::V5_0,
             binding_map,
-            restrict_indexing: false,
+            restrict_indexing: self.foreign,
             force_loop_bounding: self.foreign,
             ..Default::default()
         };
@@ -381,6 +399,45 @@ mod tests {
             Shader::parse("layout", &["struct A { x: f32 } fn f() -> A { return A(1.0); }"])
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn what_somebody_else_wrote_reads_only_what_is_there() {
+        let source = "@group(0) @binding(0) var<uniform> numbers: array<vec4f, 8>;
+            @group(0) @binding(1) var<storage, read> list: array<f32>;
+            @group(0) @binding(2) var picture: texture_2d<f32>;
+            @fragment fn look(@builtin(position) at: vec4f) -> @location(0) vec4f {
+                let far = i32(at.x) * 100000;
+                var few = array(1.0, 2.0, 3.0);
+                let read = numbers[far] + list[far] + few[far];
+                return read + textureLoad(picture, vec2i(far), 0);
+            }";
+        let mut own = Shader::with_foreign("own", &[source], |_| ()).unwrap();
+        own.foreign = false;
+        let foreign = Shader::with_foreign("foreign", &[source], |_| ()).unwrap();
+        let hlsl = |shader: &Shader| shader.hlsl(ShaderStage::Fragment, "look").unwrap().0;
+        // One for the numbers, and one for the variable.
+        let checks = |text: &str| text.matches("min(uint(").count();
+        assert_eq!((checks(&hlsl(&own)), checks(&hlsl(&foreign))), (0, 2), "{}", hlsl(&foreign));
+
+        // ArrayLength of the list, and how large the picture is.
+        let asks = |shader: &Shader| {
+            let words = shader.spirv(ShaderStage::Fragment, "look").unwrap();
+            let mut rest = &words[5..];
+            let mut asks = [0; 2];
+            while let Some(first) = rest.first() {
+                match first & 0xffff {
+                    68 => asks[0] += 1,
+                    103 => asks[1] += 1,
+                    _ => {}
+                }
+                rest = &rest[(first >> 16) as usize..];
+            }
+            asks
+        };
+        assert_eq!(asks(&own), [0, 0]);
+        let [lengths, sizes] = asks(&foreign);
+        assert!(lengths > 0 && sizes > 0, "{lengths} and {sizes}");
     }
 
     #[test]

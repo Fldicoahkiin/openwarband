@@ -228,6 +228,8 @@ pub(super) struct Vulkan {
     bindings: Slots<BindingsEntry>,
     /// By the kind of pipeline, and binding number and kind.
     set_layouts: HashMap<(vk::PipelineBindPoint, Vec<(u32, SlotKind)>), vk::DescriptorSetLayout>,
+    /// Whether pipelines with shaders of others can be told to stay within their buffers and images.
+    guards: bool,
     /// SPIR-V by shader and entry point.
     code: HashMap<(u64, &'static str), Vec<u32>>,
     descriptor_pools: Vec<vk::DescriptorPool>,
@@ -354,6 +356,8 @@ struct Candidate {
     limits: vk::PhysicalDeviceLimits,
     extensions: Vec<vk::ExtensionProperties>,
     adapter: Adapter,
+    /// Single pipelines can be told to stay within their buffers and images.
+    guards: bool,
 }
 
 impl Candidate {
@@ -398,9 +402,13 @@ fn candidates(instance: &ash::Instance) -> Result<Vec<Candidate>> {
             let extensions = settled("vkEnumerateDeviceExtensionProperties", || {
                 instance.enumerate_device_extension_properties(device)
             })?;
+            let mut guards = vk::PhysicalDevicePipelineRobustnessFeaturesEXT::default();
+            let mut asked = vk::PhysicalDeviceFeatures2::default().push_next(&mut guards);
+            instance.get_physical_device_features2(device, &mut asked);
             let text = |t: Result<&CStr, _>| t.unwrap_or_default().to_string_lossy().into_owned();
             let mut candidate = Candidate {
                 device,
+                guards: guards.pipeline_robustness == vk::TRUE,
                 discrete: properties.device_type == vk::PhysicalDeviceType::DISCRETE_GPU,
                 limits: properties.limits,
                 extensions,
@@ -427,6 +435,7 @@ fn candidates(instance: &ash::Instance) -> Result<Vec<Candidate>> {
                     },
                 },
             };
+            candidate.guards &= candidate.has(ext::pipeline_robustness::NAME);
             candidate.adapter.capabilities.ray_query = candidate.has(khr::ray_query::NAME);
             candidate.adapter.capabilities.mesh_shader = candidate.has(ext::mesh_shader::NAME);
             found.push(candidate);
@@ -498,6 +507,11 @@ fn open(instance: &ash::Instance, options: &DeviceOptions) -> Result<Opened> {
         if chosen.has(khr::swapchain::NAME) {
             extensions.push(khr::swapchain::NAME.as_ptr());
         }
+        if chosen.guards {
+            extensions.push(ext::pipeline_robustness::NAME.as_ptr());
+        }
+        let mut guards = vk::PhysicalDevicePipelineRobustnessFeaturesEXT::default()
+            .pipeline_robustness(chosen.guards);
         let features = vk::PhysicalDeviceFeatures::default()
             .sampler_anisotropy(true)
             .texture_compression_bc(true)
@@ -511,6 +525,7 @@ fn open(instance: &ash::Instance, options: &DeviceOptions) -> Result<Opened> {
             .enabled_extension_names(&extensions)
             .enabled_features(&features)
             .push_next(&mut thirteen);
+        let info = if chosen.guards { info.push_next(&mut guards) } else { info };
         let device =
             instance.create_device(chosen.device, &info, None).map_err(failed("vkCreateDevice"))?;
         let allocator = Allocator::new(&AllocatorCreateDesc {
@@ -573,6 +588,15 @@ fn aspect(format: Format) -> vk::ImageAspectFlags {
     }
 }
 
+/// Has the card check what shaders read and write, for those that others wrote.
+fn guard() -> vk::PipelineRobustnessCreateInfoEXT<'static> {
+    let buffers = vk::PipelineRobustnessBufferBehaviorEXT::ROBUST_BUFFER_ACCESS;
+    vk::PipelineRobustnessCreateInfoEXT::default()
+        .storage_buffers(buffers)
+        .uniform_buffers(buffers)
+        .images(vk::PipelineRobustnessImageBehaviorEXT::ROBUST_IMAGE_ACCESS)
+}
+
 fn descriptor_type(kind: SlotKind) -> vk::DescriptorType {
     match kind {
         SlotKind::Uniform => vk::DescriptorType::UNIFORM_BUFFER,
@@ -611,6 +635,7 @@ impl Vulkan {
         });
         let mut vulkan = Self {
             adapter: Adapter { validation, ..chosen.adapter },
+            guards: chosen.guards,
             buffers: Slots::default(),
             textures: Slots::default(),
             pipelines: Slots::default(),
@@ -1736,6 +1761,9 @@ impl Device for Vulkan {
                 .dynamic_state(&dynamic)
                 .layout(layout)
                 .push_next(&mut targets);
+            let mut guard = guard();
+            let guarded = self.guards && desc.shader.foreign;
+            let info = if guarded { info.push_next(&mut guard) } else { info };
             let made =
                 self.device.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None);
             for module in modules {
@@ -1776,6 +1804,9 @@ impl Device for Vulkan {
                 .module(module)
                 .name(&name);
             let info = vk::ComputePipelineCreateInfo::default().stage(stage).layout(layout);
+            let mut guard = guard();
+            let guarded = self.guards && shader.foreign;
+            let info = if guarded { info.push_next(&mut guard) } else { info };
             let made =
                 self.device.create_compute_pipelines(vk::PipelineCache::null(), &[info], None);
             self.device.destroy_shader_module(module, None);
