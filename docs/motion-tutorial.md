@@ -2,24 +2,16 @@
 
 [README](../README.md) · [Models, animation and effects](content.md) · [Movement](motion.md) · **Tutorial: a fighter** · [中文](zh-CN/motion-tutorial.md)
 
-You have a model with movements in it. By the end of this page it walks as fast as you say, strikes on the way, staggers, slides and flies when it is struck, and gets up again. You write one text file and no code.
+Start with a model that has movements in it, and make it walk as fast as you say, strike on the way, stagger, slide and fly when it is struck, and get up again. All of this goes into one text file, without programming.
 
 ![A man of blocks walks up, strikes, is shoved back, is thrown against a wall, and gets up.](pictures/motion-tutorial.png)
 
-You need [Rust](https://rustup.rs), a graphics card with Vulkan 1.3 or Windows for Direct3D 11, and this repository. Add `--direct3d` to `film` for Direct3D 11.
-
-- [1. Look at the model](#look)
-- [2. Stand and walk](#walk)
-- [3. Strike on the way](#strike)
-- [4. Take blows](#blows)
-- [5. A crowd](#crowd)
-- [6. When something is wrong](#wrong)
-- [7. A model of your own](#own)
+First install Rust and download the repository as the [README](../README.md#try) says. All commands below run in the folder of the repository. On Windows, add `--direct3d` to `film` if your graphics card has no Vulkan 1.3.
 
 <a id="look"></a>
 ## 1. Look at the model
 
-The example is a man of blocks with a staff, [`examples/figure/man.glb`](../examples/figure/man.glb). See what the engine finds in it:
+The example is a man of blocks with a staff, [`examples/figure/man.glb`](../examples/figure/man.glb). This command lists what the engine finds in it:
 
 ```sh
 cargo run --release -p openwarband-motion --example act -- look examples/figure/man.glb
@@ -39,7 +31,7 @@ strike            1.00 s  ends               a blow counts at 0.28–0.46 s
 stagger_ahead     0.80 s  ends     0.88 m/s
 ```
 
-The rest of the list are more directions to stagger in, `pushed_…`, `thrown`, `get_up_front` and `get_up_back`. These are the names that you use below.
+The list goes on with more directions to stagger in, `pushed_…`, `thrown`, `get_up_front` and `get_up_back`. Below, you call the movements by these names.
 
 <a id="walk"></a>
 ## 2. Stand and walk
@@ -62,7 +54,7 @@ return {
 }
 ```
 
-`takes` is what the game may set: here a speed. There are two states. `walk` mixes two movements: at 1.4 m/s only `walk` plays, at 4.2 m/s only `run`, and both between. `in_step` makes the figure go exactly as fast as `speed` says, with steps to match. `go` says what leads from one state to the other.
+`takes` has the values that the game may set, here only a speed. There are two `states`. `walk` mixes two movements: at 1.4 m/s only `walk` plays, at 4.2 m/s only `run`, and some of both in between. `in_step` makes the figure go exactly as fast as `speed` says, with steps to match. `go` says what leads from one state to the other.
 
 Check the file, and film it:
 
@@ -71,7 +63,7 @@ cargo run --release -p openwarband-motion --example act -- check examples/figure
 cargo run --release -p openwarband-motion --example act -- film examples/figure/fighter.lua walk.png --do "0.5 speed 1.4, 3 speed 4.2, 5 speed 0"
 ```
 
-`--do` is what the game would do: after half a second it sets the speed to 1.4, after three to 4.2, and after five to 0. Open `walk.png`. The lines on the ground are a metre apart, and show that feet stay where they come down.
+`--do` sets the speed in place of a game: to 1.4 after half a second, to 4.2 after three seconds, and to 0 after five. Open `walk.png`. The lines on the ground are a metre apart, and show that feet stay where they come down.
 
 <a id="strike"></a>
 ## 3. Strike on the way
@@ -97,20 +89,20 @@ return {
 }
 ```
 
-- `on = "attack"` waits for an event that the game sends. You choose the name. If the player presses too early, `keep` holds the event for a quarter of a second
-- `layer = "upper"` lets the strike move `spine1` and everything above it. The legs go on walking
-- `at = "file"` takes the time in which the blow counts from the model. `next_from` is when the next strike may follow
+- `on = "attack"` waits for an event that the game sends. You choose the name. If the player presses too early, `keep` holds the event for a quarter of a second.
+- `layer = "upper"` lets the strike move `spine1` and everything above it. The legs go on walking.
+- `at = "file"` takes the time in which the blow counts from the model. `next_from` is the second from which the next strike may follow.
 
 ```sh
 cargo run --release -p openwarband-motion --example act -- film examples/figure/fighter.lua strike.png --do "0.5 speed 1.4, 2 attack, 2.9 attack, 5 speed 0"
 ```
 
-The second strike follows the first one without going back to the guard.
+The second strike follows the first one without going back to the standing pose.
 
 <a id="blows"></a>
 ## 4. Take blows
 
-Now somebody strikes him. Add these to the file. `given` goes into `takes`, the four states into `states`, `adds` before `go`, and the rules to the start of `go`, because the first rule that applies is followed:
+Now somebody strikes him. Four pieces go into the file. The first replaces `takes`, the four states go into `states`, and `adds` before `go`. The rules go to the start of `go`, because rules are read from the top and the first one that applies is followed.
 
 ```lua
 takes = {
@@ -151,13 +143,15 @@ adds = {
 { from = "get_up", to = "stand", when = "done" },
 ```
 
-A blow comes with a push in metres. Up to 1 he takes steps, up to 5 he slides on both feet, and beyond that he flies. `push = true` makes him end exactly that far away. `given` is the direction, and picks the movement. `thrown` hands his body over to physics; when it has lain still for 0.8 s, he gets up from the side he lies on. The engine sends `bumped` itself, to whoever stands where somebody else flies. That is a light push at first, which only jolts him: [`adds`](motion.md#adds) puts it on top of whatever he does. With the parameter [`crowd.knocks`](motion.md#crowds) it is as hard as the body that hits him, and the two rules after it make him stagger or fall.
+A blow comes with a push in metres. Up to 1 he takes steps, up to 5 he slides on both feet, and beyond that he flies. `push = true` makes him end exactly that far away, and `given` is the direction, which picks the movement. `thrown` hands his body over to physics. When it has lain still for 0.8 s, he gets up from the side he lies on.
+
+The engine sends `bumped` to whoever stands where somebody else flies. Usually that is a light push that jolts him, and [`adds`](motion.md#adds) puts the jolt on top of whatever he does. With the parameter [`crowd.knocks`](motion.md#bumped), a hard hit makes him stagger or fall. The other two rules for `bumped` are there for that.
 
 ```sh
 cargo run --release -p openwarband-motion --example act -- film examples/figure/fighter.lua blows.png --do "0.5 attack, 2 struck back 0.7, 4 struck left 3, 6 struck ahead 9"
 ```
 
-[`examples/figure/man.lua`](../examples/figure/man.lua) is the finished file.
+The finished file does the same as [`examples/figure/man.lua`](../examples/figure/man.lua).
 
 <a id="crowd"></a>
 ## 5. A crowd
@@ -168,13 +162,13 @@ Without `--do`, `film` lets six men walk up to one:
 cargo run --release -p openwarband-motion --example act -- film examples/figure/man.lua crowd
 ```
 
-`crowd` has no ending, so it becomes a folder with 30 pictures for every second. With [ffmpeg](https://ffmpeg.org) they become a video:
+The name does not end with `.png`, so it becomes a folder with 30 pictures for every second. [ffmpeg](https://ffmpeg.org) makes a video of them:
 
 ```sh
 ffmpeg -framerate 30 -i crowd/%04d.png -pix_fmt yuv420p crowd.mp4
 ```
 
-[`story.rs`](../crates/motion/examples/act/story.rs) is what a game would do here: it sets speeds and directions, sends `attack`, asks which blow counts, sends `struck` to whoever is within reach, and stops both for a moment.
+In the game, a plugin does all this: it sets speeds and directions, sends `attack`, hears who has hit whom, sends `struck` to whoever was hit, and stops both for a moment. [People](script.md#people) says how, and [`examples/plugins/brawl`](../examples/plugins/brawl/main.lua) is a fight that you can play.
 
 <a id="wrong"></a>
 ## 6. When something is wrong
@@ -191,11 +185,13 @@ Every message names the file and the line, says what is wrong, and how to put it
 <a id="own"></a>
 ## 7. A model of your own
 
-Any GLB, glTF or FBX file with a skeleton and movements works. `look` says what the engine finds in it.
+Any GLB, glTF or FBX file with a skeleton works, as long as the movements are in the same file as the model. Look at it with `look` first. If the engine does not find what you expect:
 
-- **No legs found?** Feet are found by names: `foot` or `ankle`, and a side, such as `foot.L`, `RightFoot` or `mixamorig:LeftFoot`
-- **He slides although he should walk, or the other way round?** Movements that go say so by moving the bone `root`, or by feet that pass over the ground while he stays on the spot. If neither is clear, write the speed and the times of the feet [into the file](motion.md#model)
-- **No blow counts?** Write the time into the graph: `at = { 0.28, 0.46 }`
-- **Movements for getting up are missing?** Use any that begins on the ground, or leave `get_up` out, and he stays where he lies
+| You see | What to do |
+|---|---|
+| No legs found | Feet are found by names: `foot` or `ankle`, and a side, such as `foot.L`, `RightFoot` or `mixamorig:LeftFoot` |
+| A walk without a speed, or with a wrong one | Let the bone `root` carry him forward. If he walks on the spot, [leave out](motion.md#model) `speed` and `feet`, and the engine takes the speed from how fast his feet pass over the ground |
+| A strike without a time in which it counts | Write the time into the graph: `at = { 0.28, 0.46 }` |
+| No movements for getting up | Use any that begins on the ground. Without `get_up` he stays where he lies |
 
-[`examples/figure/man.py`](../examples/figure/man.py) wrote the man of blocks, with every movement as a few lines of numbers. Change them and run `python3 examples/figure/man.py` for another man. [Movement](motion.md) lists everything that a graph can say.
+[`examples/figure/man.py`](../examples/figure/man.py) writes every movement of the man of blocks as a few lines of numbers. Change them and run `python3 examples/figure/man.py` for another man. [Movement](motion.md) lists everything that a graph can say.

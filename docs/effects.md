@@ -1,8 +1,14 @@
 # Effects
 
-[README](../README.md) · [Design](design.md) · [Models, animation and effects](content.md) · [Plugins in Lua](script.md) · **Effects** · [Places of the game](places.md) · [中文](zh-CN/effects.md)
+[README](../README.md) · [Models, animation and effects](content.md) · [Plugins in Lua](script.md) · **Effects** · [Surfaces](surfaces.md) · [中文](zh-CN/effects.md)
 
-An effect is a text file. It lists what happens when something hits the ground, burns or hums: marks, particles, sounds and a shaking camera, each with the moment at which it begins. A plugin starts it with one call and passes the numbers that it depends on.
+An effect is a text file that says what happens when something hits the ground, burns or hums: cracks in the ground, particles, sounds and a shaking camera, each with the moment at which it begins. A plugin starts it with one call and passes a few numbers along, such as the height of a fall. Look at one first:
+
+```sh
+cargo run --release --bin openwarband-window -- examples/plugins/landing
+```
+
+A stone falls from 40 m, and E drops it again. Leave it running and change numbers in [`effects/landing.lua`](../examples/plugins/landing/effects/landing.lua). Once you save, the next landing uses them.
 
 - [A file](#file)
 - [Numbers that follow a value](#curves)
@@ -13,16 +19,12 @@ An effect is a text file. It lists what happens when something hits the ground, 
 - [Starting one](#start)
 - [Changing a file while the game runs](#saving)
 - [Trying numbers](#numbers)
-- [How it works](#how)
-- [Why it is built this way](#decisions)
-- [How it is checked](#checks)
-- [What it costs](#cost)
-- [What is still being built](#limits)
+- [Limits](#limits)
 
 <a id="file"></a>
 ## A file
 
-[`examples/plugins/landing/effects/landing.lua`](../examples/plugins/landing/effects/landing.lua) is somebody who comes down from a height:
+This is `landing.lua` in a simpler form:
 
 ```lua
 return {
@@ -39,44 +41,65 @@ return {
 }
 ```
 
-The file is a Lua table and nothing else: comments and sums such as `40 / 60` work, and there is nothing to call. `takes` lists the values that whoever starts the effect passes, each with its limits and the value it has if nobody says.
+The file is a Lua table. It can have comments and sums such as `40 / 60`, but no function calls. `takes` lists the values that can be passed when the effect starts. Each has these fields:
 
-Every other entry is one thing that happens. Its first word says what: `mark`, `particles`, `shake` or `sound`. Two names work in all of them:
+| Field | Meaning | If left out |
+|---|---|---|
+| `from`, `to` | The least and the most. A number beyond them counts as the nearest one within | They are needed |
+| `start` | What it is if nobody passes it | The same as `from` |
+| `unit` | A unit for people | |
+
+You choose the names of the values, except for `by`, `age`, `at`, `up`, `way` and `seed`.
+
+Every other entry is one thing that happens. One of `mark`, `particles`, `shake` and `sound` says what it is, and an entry has only one of them. These two fields work in all of them:
 
 | Name | Meaning | If left out |
 |---|---|---|
-| `at` | Seconds after the start | 0 |
+| `at` | Seconds after the start, 0 to 60 | 0 |
 | `when` | Limits for values of `takes`, such as `{ drop = { 8, 250 } }`. The line only happens within them | Always |
 
-A name that nobody knows, a number beyond its limits or a missing file is a mistake. It is told with the file and the line, and with the name that was probably meant.
+Paths of sounds and pictures begin at the folder of the plugin, wherever the file of the effect lies. A name that nobody knows, a number beyond its limits or a missing file is a mistake. The message has the file and the line, and the name that you probably meant.
+
+- [ ] Trails, lights, changes to the whole picture and slow motion are part of an effect. A trail hangs on a bone, and its shape, its width and how torn it is can be set
 
 <a id="curves"></a>
 ## Numbers that follow a value
 
-| Written as | Means |
-|---|---|
-| `0.9` | This number |
-| `{ 0.31, 0.50 }` | Each particle, or each time a sound plays, gets one between the two |
-| `{ by = "drop", { 8, 0.74 }, { 40, 1.43 } }` | A curve: 0.74 at a drop of 8, 1.43 at 40, a straight line between, and the same beyond both ends |
-| `{ by = "drop", { 1, { 2, 3 } }, { 40, { 5, 9 } } }` | A curve between pairs |
-| `{ by = "age", { 0, 1 }, { 1, 0 } }` | Over the life of a particle, from 0 at its start to 1 at its end. For `grows`, `fading` and `colour` |
+| Written as | Means | For |
+|---|---|---|
+| `0.9` | This number | Everything |
+| `{ 0.31, 0.50 }` | Each particle, or each time a sound plays, gets one between the two. The smaller one comes first | `starts`, `speed`, `life`, `size`, `alpha`, `rise`, `rays`, `pitch` |
+| `{ by = "drop", { 8, 0.74 }, { 40, 1.43 } }` | A curve: 0.74 at a drop of 8, 1.43 at 40, a straight line between, and the same beyond both ends | `count`, `rate`, `starts`, `speed`, `life`, `size`, `alpha`, `colour`, `radius`, `shake`, `volume`, `pitch` |
+| `{ by = "drop", { 1, { 2, 3 } }, { 40, { 5, 9 } } }` | A curve between pairs | `starts`, `speed`, `life`, `size`, `alpha`, `pitch` |
+| `{ by = "age", { 0, 1 }, { 1, 0 } }` | Over the life of a particle, from 0 at its start to 1 at its end | `grows`, `fading`, `colour` |
+
+For `alpha` and `colour`, this goes for particles. Those of a mark are plain numbers, and so are all fields that the table does not name. The points of a curve go from small to large, and there are at most 32.
 
 <a id="marks"></a>
 ## Marks
 
-`mark = "crack"`: rays that run out from the middle, fork, and are bridged here and there by broken arcs. No two are alike, and the same seed gives the same one.
+`mark = "crack"` makes rays that run out from the middle, fork, and are bridged here and there by broken arcs. No two are alike, and the same seed gives the same one.
 
-| Name | Meaning | If left out |
-|---|---|---|
-| `radius` | Metres to the end of the longest ray | Has to be there |
-| `opens` | Seconds from the middle to the edge | 0.07 |
-| `stays_within` | It stays while the camera is within so many metres. Once nobody looks from near enough, it fades and does not come back | 22 |
-| `fades` | Seconds that it takes to go after that | 2.2 |
-| `at_once` | With one more of this line, the oldest one fades | 4 |
-| `rays`, `forks`, `arcs`, `rough` | How many rays, how often each forks, the share of gaps that are bridged, how much lines wander in radians | `{ 7, 11 }`, 1.4, 0.55, 0.5 |
-| `width`, `widens` | Metres across at the middle, and how much more for each metre of the radius | 0.022, 0.017 |
-| `colour`, `alpha`, `rim`, `rim_alpha` | The gash, and the light broken edge beside it | Black, 0.93, light grey, 0.35 |
-| `reach` | How many metres the ground may lie above or below the plane of the mark | 0.6 |
+The engine takes the plane that fits the ground around the place best, and paints the mark onto every surface within `reach` of it. So a mark follows stairs and slopes, and ends where the ground ends.
+
+| Name | Meaning | Limits | If left out |
+|---|---|---|---|
+| `radius` | Metres to the end of the longest ray | 0 to 20 | It is needed |
+| `opens` | Seconds from the middle to the edge | 0 to 10 | 0.07 |
+| `stays_within` | It stays while the camera is within so many metres. Once nobody looks from near enough, it fades and does not come back | 0 to 1000 | 22 |
+| `fades` | Seconds that it takes to go after that | 0 to 60 | 2.2 |
+| `at_once` | How many of this line stay at a time. With one more, the oldest fades | 1 to 16 | 4 |
+| `rays` | How many rays | 1 to 24 | `{ 7, 11 }` |
+| `forks` | How often each ray forks, on average | 0 to 4 | 1.4 |
+| `arcs` | The share of gaps between rays that are bridged | 0 to 1 | 0.55 |
+| `rough` | How much lines wander, in radians | 0 to 1.5 | 0.5 |
+| `width` | Metres across at the middle | 0 to 1 | 0.022 |
+| `widens` | How many metres wider it is for each metre of the radius | 0 to 0.2 | 0.017 |
+| `colour`, `alpha` | Colour and density of the gash | 0 to 1 | Nearly black, 0.93 |
+| `rim`, `rim_alpha` | The light broken edge beside it | 0 to 1 | Light grey, 0.35 |
+| `reach` | How many metres the ground may lie above or below the plane of the mark | 0.05 to 5 | 0.6 |
+
+- [ ] Pictures are painted onto the ground and onto walls, such as blood and scorch marks
 
 <a id="particles"></a>
 ## Particles
@@ -86,40 +109,65 @@ A name that nobody knows, a number beyond its limits or a missing file is a mist
 | Word | Looks like |
 |---|---|
 | `"dust"` | Ragged tufts in four shapes, turned at random |
-| `"grit"` | Small broken stones that tumble. They fall if nothing else is said |
+| `"grit"` | Small broken stones that tumble and fall |
 | `"glow"` | Round lights that add to what is behind them |
-| `"leaf.png"` | A picture in the folder of the plugin |
+| `"leaf.png"` | A PNG picture in the folder of the plugin |
 
-| Name | Meaning | If left out |
-|---|---|---|
-| `count` or `rate` | This many at once, or this many a second. One of them has to be there | |
-| `for` | Seconds that `rate` goes on | Until the effect is stopped |
-| `life`, `size` | Seconds, and metres across | Have to be there |
-| `throw` | `"ring"` along the ground to all sides, `"up"`, `"ahead"` along `way`, `"ball"` to all sides | `"up"` |
-| `uneven`, `rise` | For a ring: how ragged its edge is, and the share of the speed that lifts it | 0.25, `{ 0.04, 0.32 }` |
-| `aside` | For `"up"` and `"ahead"`: degrees to the side, at most | 40 and 12 |
-| `starts`, `speed` | Metres from the middle, metres a second | 0 |
-| `drag` | How fast air takes their speed. After 1/drag seconds a third is left | 0, grit 0.2 |
-| `gravity` | Metres a second squared. Negative numbers rise | 0, grit 9.8 |
-| `bounce` | The share of the speed that is kept when they hit something. Without it they fly through everything | |
-| `swirl` | `{ size, strength }` of eddies in the air, in metres and metres a second squared | None |
-| `grows` | How many times as large they are at the end, or a curve by `age` | 1 |
-| `colour`, `alpha`, `fading` | Red, green and blue; how dense they are; how that changes with `age` | |
-| `bright` | How many times as bright as `colour`. From 1 on brighter than white | 1 |
-| `adds` | Adds light instead of covering | Only `"glow"` |
-| `soft` | Metres over which they fade in front of a surface | 0.1, grit 0 |
-| `streaks` | Stand along their way | false |
-| `turning` | Turns, in radians a second | 0.6, grit 14 |
+| Name | Meaning | Limits | If left out |
+|---|---|---|---|
+| `count` | How many at once. Either this or `rate` is needed, and not both | 0 to 2000 | |
+| `rate` | How many a second | 0 to 5000 | |
+| `for` | Seconds that `rate` goes on | 0 to 600 | Until the effect is stopped |
+| `life` | Seconds that each one lives | 0.02 to 60 | It is needed |
+| `size` | Metres across | 0 to 50 | It is needed |
+| `throw` | `"ring"` along the ground to all sides, `"up"`, `"ahead"` along `way`, `"ball"` to all sides | | `"up"` |
+| `uneven` | Only for `"ring"`: how ragged its edge is | 0 to 1 | 0.25 |
+| `rise` | Only for `"ring"`: the share of the speed that lifts them | 0 to 4 | `{ 0.04, 0.32 }` |
+| `aside` | Only for `"up"` and `"ahead"`: degrees to the side, at most | 0 to 180 | 40 and 12 |
+| `starts` | Metres from the middle | 0 to 100 | 0 |
+| `speed` | Metres a second | 0 to 200 | 0 |
+| `drag` | How fast air takes their speed. After 1/drag seconds a third is left | 0 to 60 | 0, grit 0.2 |
+| `gravity` | Metres a second squared. With negative numbers they rise | -100 to 100 | 0, grit 9.8 |
+| `bounce` | The share of the speed that is kept when they hit the scene | 0 to 0.95 | They fly through everything |
+| `swirl` | `{ size, strength }` of eddies in the air, in metres and metres a second squared | 0.01 to 100, 0 to 200 | None |
+| `grows` | How many times as large they are at the end, or a curve by `age` | 0 to 100 | 1 |
+| `colour` | Red, green and blue, as in a paint program | 0 to 1 | White, grit a brownish grey |
+| `alpha` | How dense they are | 0 to 1 | 1 |
+| `fading` | How the density changes with `age`. It is multiplied with `alpha` | 0 to 1 | They fade slowly, grit only in the last fifth of its life |
+| `bright` | How many times as bright as `colour`. Above 1 they are brighter than white | 0 to 100 | 1 |
+| `adds` | `true` adds light, `false` covers what is behind | | `true` for `"glow"`, `false` for the others |
+| `soft` | Metres over which they fade in front of a surface, so that no hard edge shows on the ground | 0 to 20 | 0.1, grit 0 |
+| `streaks` | With `true` they stand along their way | | `false` |
+| `turning` | Turns, in radians a second | 0 to 100 | 0.6, grit 14 |
+
+Particles take 60 steps a second, whatever the number of pictures. They bounce off the scene and not off people. Marks are drawn first, then flames of the scene, then triangles that plugins draw, and then particles from far to near.
+
+- [ ] Particles take the light around them: dust is dark at night, and casts a shadow
 
 <a id="shake"></a>
 ## Shaking
 
-`shake` is how far the camera is moved at first, in metres. `falls` says how fast it calms down: after 1/falls seconds a third is left. From the place to `reach` metres away it gets weaker, down to nothing. The view that a plugin sets and asks for stays as it is, and only the picture is moved.
+| Name | Meaning | Limits | If left out |
+|---|---|---|---|
+| `shake` | Metres that the camera moves at first | 0 to 2 | It is needed |
+| `falls` | How fast it calms down. After 1/falls seconds a third is left | 0.1 to 100 | 9 |
+| `reach` | It gets weaker with the distance, and at so many metres nothing is left | 0.1 to 1000 | 30 |
+
+Only the picture moves. The view that a plugin sets and asks for stays as it is.
 
 <a id="sounds"></a>
 ## Sounds
 
-`sound` is a file of the plugin or a list from which one is picked. `volume`, `pitch`, `near` and `far` are those of [`sound:play`](script-api.md). `loop = true` goes on until the effect is stopped, and then `volume` and `pitch` follow the values of the effect. With `when`, a loop begins and ends as the value goes in and out of its limits.
+| Name | Meaning | Limits | If left out |
+|---|---|---|---|
+| `sound` | A file, or a list from which one is picked each time. WAV, OGG Vorbis, MP3 and FLAC are read | At most 32 | It is needed |
+| `volume` | 1 is as loud as in the file | 0 to 4 | 1 |
+| `pitch` | 1 is as in the file, 2 an octave higher and twice as fast | 0.1 to 8 | 1 |
+| `loop` | With `true` it goes on until the effect is stopped | | `false` |
+| `near` | Metres up to which it has its full volume. Twice as far away it has half of it | 0.01 to 1000 | 2 |
+| `far` | Metres from which on it cannot be heard | 0.02 to 10000 | 120 |
+
+`volume` and `pitch` of a loop follow the values of the effect. With `when`, a loop begins and ends as the value goes in and out of its limits. For a sound on its own, there is [`plugin.sound`](script.md#effects).
 
 <a id="start"></a>
 ## Starting one
@@ -134,7 +182,9 @@ coil:move(x, y, z)
 coil:stop()
 ```
 
-`up` is where the ground faces, straight up if left out, and `way` is for `throw = "ahead"`. The same `seed` gives the same effect. Without one, each is different, and a recording still plays again as it was.
+`up` is where the ground faces, straight up if left out, and `way` is for `throw = "ahead"`. The same `seed` gives the same effect, on every system. Without one, each is different, and a recording still plays again as it was. The [reference](script-api.md#plugin-effect) has the functions one by one.
+
+- [ ] An effect hangs on a bone and goes where it goes
 
 <a id="saving"></a>
 ## Changing a file while the game runs
@@ -144,7 +194,7 @@ Half a second after it was saved, the next effect that starts uses the new file.
 <a id="numbers"></a>
 ## Trying numbers
 
-Every number in a file has a name, and can be changed while the game runs without touching the file:
+Every number in a file has a name, and can be changed while the game runs without touching the file. An AI does so with the tool [`values`](ai-tools.md#values):
 
 | Name | Is |
 |---|---|
@@ -155,71 +205,15 @@ Every number in a file has a name, and can be changed while the game runs withou
 | `….shake`, `….sound.volume` | Lines that begin with `shake` and `sound` |
 | `….takes.drop.start` | A value that whoever starts the effect may leave out |
 
-`Host::change` in Rust and the tool [`values`](ai-tools.md) for AI take these names. A number beyond the limits of its field counts as the nearest that is allowed. The next effect that starts uses it. Two numbers that belong together, such as the least and the most, have to fit, or neither is taken.
+A number beyond the limits of its field counts as the nearest that is allowed. The next effect that starts uses it. Two numbers that belong together, such as the least and the most, have to fit, or neither is taken. A recording knows what was tried and when, and plays again in the same way.
 
-A recording knows what was tried and when, and plays again in the same way. Good numbers are written back into the file, exactly where the old ones stood: comments, spaces and everything else stay. Sums such as `40 / 60` are replaced as a whole.
-
-<a id="how"></a>
-## How it works
-
-**Steps.** Particles, marks and shaking go on 60 times a second with the rest of the game, whatever the number of pictures. Between two steps a picture shows particles between their two places. What starts in a step is seen and heard with the first picture after it.
-
-**The same every time.** All chance comes from one row of numbers that begins with the seed, and sines and powers come from [libm](https://github.com/rust-lang/compiler-builtins), not from the system. So every particle is in the same place in every step, to the last bit, on macOS with ARM and on Windows with x86.
-
-**Bouncing.** Particles with `bounce` ask the scene for the first surface on their way, with the same question that plugins ask. What goes into the surface is turned around and shortened, what goes along it loses less, and slow ones come to rest.
-
-**Marks.** The ground around the place is felt with 13 rays, and the plane that fits best carries the mark. The renderer then paints it onto every surface that lies within `reach` of the plane. So it follows steps and bumps without a triangle for each of them, and ends where the ground ends.
-
-**Drawing.** Marks come first, then flames of the place, then triangles of plugins, then particles from far to near. All of them are [strokes](design.md) of the renderer: they read the depth of the scene, so dust fades where it meets the ground instead of ending in a line.
-
-<a id="decisions"></a>
-## Why it is built this way
-
-| Decision | Instead of | Because |
-|---|---|---|
-| Particles are computed on the processor | On the graphics card | They ask the scene for what they hit, and they are the same to the last bit on every card. 2,000 of them take 0.07 ms in a step. Hundreds of thousands would need the card |
-| Lines whose first word says what they do | A graph of nodes | A file reads from top to bottom, can be compared line by line, and an AI or a person can write it without a tool |
-| A mark is painted from one plane | A mesh that is cut to the ground | Works on steps, slopes and props alike and costs no work when it starts. A mark cannot go around a corner of more than `reach` |
-| Names that nobody knows are mistakes | Leaving them out | A misspelled name would look like a number that does nothing |
-| The file from before goes on after a mistake | Stopping the effect | Whoever tunes saves often, sometimes with a line half written |
-| Four shapes of tufts made by the engine | Pictures in the repository | Nothing to download and no licence to keep, and a plugin can bring its own |
-
-Libraries: `libm` (MIT or Apache-2.0). The random numbers are SplitMix64 by Steele, Lea and Flood (2014), written anew here.
-
-<a id="checks"></a>
-## How it is checked
-
-| Check | Limit |
-|---|---|
-| The example from 40 m, every particle in each of 60 steps, at 0, 1 and 3 pictures a step, on macOS and Windows | The same bits |
-| What a plugin's effect draws at 15, 60 and 144 pictures a second | The same bits |
-| Dust of the example | Gone after 0.51 s, and nothing new comes |
-| 200 stones on a floor | Bounce, come to rest, and none is ever below it |
-| A crack of 3.34 m | Open after 0.07 s, there after ten minutes, gone 2.2 s after somebody goes 22 m away |
-| The example from 8, 40 and 250 m on flat ground, stairs, a slope and the edge of a platform, on both backends | Mean difference below 0.02 of 255 |
-| Files of 1 MB with 80,000 lines, 160,000 points, 250,000 sounds or 40,000 values | Refused within 0.05 s, with a message of less than 400 letters |
-| Validation layers of both backends | No message |
-
-<a id="cost"></a>
-## What it costs
-
-Radeon RX 6500 XT with a Ryzen 5 5600, 1920 x 1080, release build.
-
-| | Processor | Graphics card |
-|---|---:|---:|
-| 2,000 particles, half of them bouncing, and four cracks of 3.34 m: a step | 0.11 ms | |
-| The same: a picture | 0.65 ms for the triangles | 0.96 ms Vulkan, 0.94 ms Direct3D 11 |
-| 60,000 corners of cracks, trails and dust that are new in every picture, 1280 x 720 | 0.6 ms | 2.7 ms Vulkan, 2.5 ms Direct3D 11 |
-
-At most 256 effects run at a time, with 10,000 particles and 64 marks between them. One file has at most 64 lines, 32 values and 32 points in a curve.
+When good numbers are written back into the file, they go exactly where the old ones stood. Comments, spaces and everything else stay. Sums such as `40 / 60` are replaced as a whole.
 
 <a id="limits"></a>
-## What is still being built
+## Limits
 
-- [ ] Particles take the light around them: dust is dark at night, and casts a shadow.
-- [ ] Pictures are painted onto the ground and onto walls, such as blood and scorch marks.
-- [ ] An effect hangs on a bone and goes where it goes.
-- [ ] Trails and lights are part of an effect, and so is slow motion.
+At most 256 effects run at a time, with 10,000 particles and 64 marks between them. Beyond that, a new effect does not start, further particles do not appear, and the oldest mark goes. It is a mistake if the largest `rate` times the longest `life` is more than 10,000.
 
-Particles bounce off the scene and not off people. Dust and splinters are gone within a second or two, and
-looking for people around each of ten thousand of them would cost more than drawing them.
+A file has at most 1 MB, 64 lines and 32 values, and a plugin uses at most 200 files of effects. A picture for particles has at most 32 MB and 4096 points along a side.
+
+2,000 particles, half of them bouncing, and four cracks of 3.34 m take 0.11 ms of a Ryzen 5 5600 in each step. A picture of 1920 × 1080 with them takes 0.65 ms of the processor and less than 1 ms of a Radeon RX 6500 XT.

@@ -12,7 +12,7 @@ OpenWarband (OWB) is an open-source engine for Mount & Blade: Warband. It runs W
 ## What it does today
 
 - Walk through the 554 [scenes](docs/places.md) of Native, with their collision, lights and fires. [Still missing](docs/places.md#limits-today) compared with the original: lighting and materials differ, lamps shine through walls, moving props stand still, there is no weather, and rivers and the sea have no water.
-- Load your own [models and motions](docs/model.md) straight from GLB, FBX, PMX, BRF and other formats. [A text file](docs/motion.md) says how a character walks, strikes, and gets back up after being thrown.
+- Load your own [models and motions](docs/model.md) straight from GLB, FBX, PMX and other formats. [A text file](docs/motion.md) says how a character walks, strikes, and gets back up after being thrown.
 - Make [effects](docs/effects.md), and let the [surface](docs/surfaces.md) of a model glow or dissolve with a few lines of shader.
 - Put all of this into a scene and bind it to keys with [Lua plugins](docs/script.md), which reload when you save a file.
 - [Edit scenes](docs/editing.md) in the window or with text commands, and find props that float, are sunk in the ground or block the way. The files you save open in WSE2.
