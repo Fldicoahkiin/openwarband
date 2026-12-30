@@ -249,6 +249,7 @@ fn yaw_to(way: Vec3) -> f32 {
 
 /// Metres from a point of his way at which somebody goes on to the next one.
 const CLOSE: f32 = 0.8;
+const CLOSE_RIDING: f32 = 3.0;
 
 /// Metres that somebody is higher in the saddle, by the movements of the original.
 const SADDLE: f32 = 0.77;
@@ -487,7 +488,9 @@ impl Mission {
             thought.moves_at = self.time;
         }
         (thought.thinks_at, thought.place) = (self.time + f64::from(wait), place);
-        let keeps_row = target.is_some() && far > self.thinking.breaks && !self.can_shoot(id);
+        // Horses are too fast for places a few metres ahead.
+        let keeps_row =
+            target.is_some() && !riding && far > self.thinking.breaks && !self.can_shoot(id);
         let lane = lane.filter(|_| keeps_row);
         let goal = target.map(|other| self.agents.frame(other).at).or(place.map(|place| place.at));
         let mut way = goal.map_or(vec![], |goal| self.paths.way(at, goal));
@@ -563,10 +566,12 @@ impl Mission {
     fn move_on(&mut self, id: AgentId) {
         let at = self.agents.frame(id).at;
         let target = self.agents.minds[id].behavior_target;
-        while self.agents.ways[id].last().is_some_and(|next| next.xy().distance(at.xy()) < CLOSE) {
+        let rides = self.agents.riding[id].horse.is_some();
+        let close = if rides { CLOSE_RIDING } else { CLOSE };
+        while self.agents.ways[id].last().is_some_and(|next| next.xy().distance(at.xy()) < close) {
             self.agents.ways[id].pop();
         }
-        if self.agents.riding[id].horse.is_some() {
+        if rides {
             return self.ride_on(id, target);
         }
         let next = self.agents.ways[id].last().copied();

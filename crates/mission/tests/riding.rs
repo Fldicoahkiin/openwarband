@@ -301,7 +301,7 @@ fn a_rider_charges_past_his_enemy_and_comes_again() {
     field.0.agents.lives[enemy].most = 1e6;
     field.0.agents.minds[man].steered = false;
     let (mut near, mut passes, mut hits) = (false, 0, 0);
-    for _ in 0..120 {
+    for _ in 0..240 {
         hits += field.step(0.25).len();
         let far = field.0.agents.frame(man).at.distance(field.0.agents.bodies[enemy].at);
         if !near && far < 4.0 {
@@ -312,5 +312,5 @@ fn a_rider_charges_past_his_enemy_and_comes_again() {
     }
     assert_eq!(field.0.agents.minds[man].behavior, behavior::CHARGE_HORSEBACK);
     // Nothing moves the sword in this test, so that not every strike gets to him.
-    assert!(passes >= 3 && hits >= 1, "{passes} passes and {hits} hits");
+    assert!(passes >= 8 && hits >= 1, "{passes} passes and {hits} hits");
 }
