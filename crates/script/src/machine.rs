@@ -13,6 +13,7 @@
 
 use crate::{
     answers::Answers,
+    armies::Armies,
     campaign::{Campaign, Data, open, translated},
     editing::Editing,
     hooks::{Enter, Hooks},
@@ -38,6 +39,7 @@ use crate::{
     talks,
     text::{MOST_TEXT, fill, within},
     triggers::{Happening, Triggers},
+    visit::Question,
 };
 use openwarband_mission::{Ground, Mission};
 use openwarband_module::{Problem, Row, Table, Translation};
@@ -249,6 +251,9 @@ pub struct Machine {
     pub words: Translation,
     /// The battle or the visit that goes on, if there is one.
     pub mission: Option<Box<Mission>>,
+    /// Those who fight in it, and who have not come yet.
+    pub(crate) armies: Armies,
+    pub(crate) question: Option<Question>,
     /// What scripts do to its picture.
     pub sight: Sight,
     /// The ground and the walls of the scene that is there, for operations that ask for them.
@@ -371,6 +376,8 @@ impl Machine {
             worn_tableau: None,
             words: Translation::default(),
             mission: None,
+            armies: Armies::default(),
+            question: None,
             sight: Sight::default(),
             ground: None,
             striking: false,

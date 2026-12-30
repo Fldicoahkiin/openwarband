@@ -618,7 +618,16 @@ impl Machine {
         let (troop, team) = (player.troop, i32::try_from(player.team).unwrap_or(-1));
         let Some(mission) = &self.mission else { return true };
         let at = mission.entry(entry).map_or(mission.spawns_at, |entry| entry.frame);
-        self.bring(&Comes { troop, at, team, entry, dna: None, record: None, player: Some(number) })
+        self.bring(&Comes {
+            troop,
+            at,
+            team,
+            entry,
+            dna: None,
+            record: None,
+            player: Some(number),
+            party: -1,
+        })
     }
 
     /// The things that the agent of a player has.

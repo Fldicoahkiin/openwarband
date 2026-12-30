@@ -504,7 +504,7 @@ end)
 game_get_troop_wage 第 12 个操作（str_store_string）：没有 s300 这个文字寄存器
 ```
 
-脚本用 `set_jump_mission`、`jump_to_scene` 和 `change_screen_mission` 开战时，游戏载入那个场景，照 mission template 让双方进场，触发器照常运行，`finish_mission` 以后回到菜单。W A S D 走，鼠标转视角；左键出手，按下时鼠标往哪边移，就从哪边打；右键格挡，方向自动对上来的那一击。弓弩按住左键拉开，松开射出。骑马时 A 和 D 让马转弯。按住 F 用眼前的门、梯子和绞盘。[`examples/plugins/battle`](../../examples/plugins/battle/main.lua) 用 Native 的脚本开一场自定义战斗：
+脚本用 `set_jump_mission`、`jump_to_scene` 和 `change_screen_mission` 开战时，游戏载入那个场景，照 mission template 让双方进场，触发器照常运行，`finish_mission` 以后回到菜单。W A S D 走，鼠标转视角；左键出手，按下时鼠标往哪边移，就从哪边打；右键格挡，方向自动对上来的那一击。弓弩按住左键拉开，松开射出。骑马时 A 和 D 让马转弯。按住 F 用眼前的门、梯子和绞盘，按一下和眼前的人说话。按 Tab 离开，脚本用 `question_box` 问话时，回车是“是”，Esc 是“否”。[`examples/plugins/battle`](../../examples/plugins/battle/main.lua) 用 Native 的脚本开一场自定义战斗：
 
 ```sh
 openwarband-window examples/plugins/battle --game <游戏文件夹> --campaign --scene scn_quick_battle_scene_1
@@ -514,7 +514,6 @@ openwarband-window examples/plugins/battle --game <游戏文件夹> --campaign -
 - [ ] 玩家自己换武器、跳、踢、蹲
 - [ ] 箭袋、刀鞘和背着的武器
 - [ ] `scene_prop_fade_out` 和 `scene_prop_fade_in` 慢慢变淡：现在到时间才消失或出现
-- [ ] 从队伍里来的人，例如大地图上的会战
 - [ ] `game.pos0`、`game.preg`、`game.const`、`game.addTrigger`、`game.hookOperation` 和 `game.addScript`
 
 <a id="mistakes"></a>

@@ -10,7 +10,7 @@ use openwarband_mission::{
     AgentId, Attack, Control, Frame, Kind, Look, Mission, Paths, Pose, Rulebook, STEP, Standing,
     ThingId, Touch, WEAPON_SLOTS, Way,
 };
-use openwarband_script::Stage;
+use openwarband_script::{Machine, Stage};
 use openwarband_words::{Words, say};
 use std::{
     cell::RefCell,
@@ -28,6 +28,9 @@ mod key {
     pub const ATTACK: i64 = 0xe0;
     pub const DEFEND: i64 = 0xe1;
     pub const USE: i64 = 0x21;
+    pub const LEAVE: i64 = 0x0f;
+    pub const YES: i64 = 0x1c;
+    pub const NO: i64 = 0x01;
 }
 
 /// Counts of the mouse within which it does not say from where to strike.
@@ -500,6 +503,34 @@ pub(crate) fn too_many() -> Words {
         "props that scripts have put up or moved have more than {MOST_TRIANGLES} triangles together; people walk through the rest",
         "脚本放的和动过的物件，三角形加起来超过 {MOST_TRIANGLES} 个；多出来的不挡人"
     )
+}
+
+/// What the player does with keys that he has just pressed: he answers a question, leaves, or talks to somebody.
+pub(crate) fn act(machine: &mut Machine, ground: &dyn openwarband_mission::Ground) {
+    let pressed = |key: i64| machine.keys.clicked.contains(&key);
+    let [uses, leaves, yes, no] = [key::USE, key::LEAVE, key::YES, key::NO].map(pressed);
+    if machine.question().is_some() {
+        if yes || no {
+            machine.answer_question(yes);
+        }
+        return;
+    }
+    if machine.state.campaign.shown.talk.is_some() {
+        return;
+    }
+    if leaves {
+        machine.leave_mission();
+    }
+    let mission = machine.mission.as_ref().filter(|_| uses);
+    let agent = mission.and_then(|mission| {
+        let player = mission.player.filter(|own| mission.agents.is_alive(*own))?;
+        // A door that he looks at comes first.
+        let door = mission.usable_for(ground, player);
+        mission.person_ahead(player).filter(|_| door.is_none())
+    });
+    if let Some(agent) = agent {
+        machine.talk_to(agent);
+    }
 }
 
 /// Why no mission can begin.

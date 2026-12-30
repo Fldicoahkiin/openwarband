@@ -19,6 +19,7 @@
 
 mod agents;
 mod answers;
+mod armies;
 mod asks;
 mod battle;
 mod campaign;
@@ -71,6 +72,7 @@ mod trade;
 mod travel;
 mod triggers;
 mod troops;
+mod visit;
 mod words;
 mod world;
 
@@ -107,11 +109,13 @@ pub use state::{Kind, Position, Slots, State};
 pub use talks::{Answer, Speaker, Talk};
 pub use travel::{Aim, Battle, Rest, Seen};
 pub use triggers::{Happened, Place};
+pub use visit::Question;
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 33] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 35] = [
     agents::FACTORS.as_flattened(),
     agents::OPERATIONS,
+    armies::OPERATIONS,
     clock::OPERATIONS,
     containers::OPERATIONS,
     editing::OPERATIONS,
@@ -141,6 +145,7 @@ const OPERATIONS: [&[(&str, machine::Does)]; 33] = [
     teams::OPERATIONS,
     triggers::OPERATIONS,
     troops::OPERATIONS,
+    visit::OPERATIONS,
     words::OPERATIONS,
     world::OPERATIONS,
 ];
@@ -156,6 +161,7 @@ pub fn is_of_missions(name: &str) -> bool {
     let all = [
         agents::OPERATIONS,
         agents::FACTORS.as_flattened(),
+        armies::OPERATIONS,
         props::OPERATIONS,
         ground::OPERATIONS,
         sight::OPERATIONS,

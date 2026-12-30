@@ -232,7 +232,11 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("change_screen_return", |m, _| {
-        m.jump(None);
+        // From a mission it leads back to the menu that is behind it, and from a menu to the map.
+        match &mut m.mission {
+            Some(mission) => mission.ends = Some(mission.time),
+            None => m.jump(None),
+        }
         asked(m, "change_screen_return", vec![])
     }),
     ("change_screen_map", |m, _| {

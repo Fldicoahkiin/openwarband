@@ -2,6 +2,7 @@
 
 mod added;
 mod agents;
+mod armies;
 mod asks;
 mod bridges;
 mod campaign;

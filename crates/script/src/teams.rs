@@ -202,8 +202,13 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("get_battle_advantage", |m, v| m.of_mission(v, |mission| mission.advantage)),
     ("set_battle_advantage", |m, v| {
+        // Menus say it before the battle begins.
         let advantage = m.get(v, 0);
-        m.with_mission(|mission| mission.advantage = advantage)
+        match &mut m.mission {
+            Some(mission) => mission.advantage = advantage,
+            None => m.state.campaign.advantage = advantage,
+        }
+        true
     }),
     ("get_scene_boundaries", |m, v| {
         let Some(bounds) = m.mission.as_ref().map(|mission| mission.bounds) else {
@@ -292,7 +297,16 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             return m.with_mission(|_| ());
         };
         let team = if troop == m.state.campaign.player_troop { 0 } else { -1 };
-        m.bring(&Comes { troop, at, team, entry: -1, dna: None, record: None, player: None })
+        m.bring(&Comes {
+            troop,
+            at,
+            team,
+            entry: -1,
+            dna: None,
+            record: None,
+            player: None,
+            party: -1,
+        })
     }),
     ("spawn_horse", |m, v| {
         let modifier = if v.count > 1 { m.get(v, 1) as i32 } else { 0 };

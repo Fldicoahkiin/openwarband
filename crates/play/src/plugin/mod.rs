@@ -1079,6 +1079,7 @@ impl Host {
                     fits &= battle.settle(scene, mission);
                 }
             }
+            battle::act(&mut module.machine, &Around(self.shared.clone()));
             module.machine.tell_mission();
             let World { scene, battle, .. } = &mut self.shared.borrow_mut().world;
             match &module.machine.mission {

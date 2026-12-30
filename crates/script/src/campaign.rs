@@ -470,6 +470,8 @@ pub struct Campaign {
     /// Between which hundredths new parties have their members.
     pub spawn_size: [i64; 2],
     pub next: Next,
+    /// The advantage that the player has in the next battle.
+    pub advantage: i64,
     /// The troop that the player plays, and what the last mission has come to.
     pub player_troop: i64,
     pub mission_result: i64,
@@ -574,6 +576,8 @@ pub struct Data {
     /// The mesh of each icon of the map.
     pub icons: Vec<String>,
     pub missions: Vec<crate::battle::Template>,
+    /// Where each troop lives: a scene, and from the 17th bit on an entry point there.
+    pub sites: Vec<i64>,
     /// What `module.ini` says, by its names.
     pub settings: BTreeMap<String, String>,
     /// How high the water stands in each scene.
@@ -837,6 +841,7 @@ impl Campaign {
                 .map(|row| ["title", "text"].map(|field| words(row, field)))
                 .collect(),
             missions: crate::battle::templates(folder)?,
+            sites: rows("troops.txt", "troops")?.iter().map(|row| whole(row, "scene")).collect(),
             presentations: match folder.join("presentations.txt").is_file() {
                 true => (rows("presentations.txt", "presentations")?.iter().zip(0..))
                     .map(|(row, presentation)| Opened {

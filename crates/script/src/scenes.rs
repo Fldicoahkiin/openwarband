@@ -1,6 +1,7 @@
 //! What scripts can do with the present scene, apart from the people and things in it.
 
 use crate::{
+    armies::SCENE_SOURCE,
     battle::{APART, Comes, ROW, Record},
     machine::{Does, Given, Machine},
 };
@@ -8,9 +9,6 @@ use glam::Vec3;
 use openwarband_mission::{Entry, Frame};
 use openwarband_words::say;
 use std::collections::BTreeMap;
-
-/// `mtef_scene_source` in `header_mission_templates.py`: troops that a script has put into the scene.
-const SCENE_SOURCE: i64 = 4;
 
 /// Troops that may live in all scenes together.
 const MOST_RESIDENTS: usize = 1 << 14;
@@ -62,7 +60,16 @@ impl Machine {
                 let Some(entry) = entry else { break };
                 let at = in_group(entry.frame, number);
                 let (team, record) = (record.team(), Some(record));
-                let who = Comes { troop, at, team, entry: line, dna: None, record, player: None };
+                let who = Comes {
+                    troop,
+                    at,
+                    team,
+                    entry: line,
+                    dna: None,
+                    record,
+                    player: None,
+                    party: -1,
+                };
                 if !self.bring(&who) {
                     return false;
                 }

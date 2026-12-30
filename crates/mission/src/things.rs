@@ -3,7 +3,7 @@
 
 use crate::{
     Item, Mission,
-    agents::{AgentId, Frame},
+    agents::{AgentId, Frame, Kind},
     step::Ground,
 };
 use glam::{Mat3, Quat, Vec3};
@@ -694,6 +694,23 @@ impl Mission {
                 using => using,
             };
         }
+    }
+
+    /// Whom somebody could talk to: the nearest one right before him.
+    pub fn person_ahead(&self, id: AgentId) -> Option<AgentId> {
+        let agents = &self.agents;
+        let (at, yaw) = (agents.frame(id).at, agents.bodies[id].look.x);
+        let ahead = Quat::from_rotation_z(yaw) * Vec3::Y;
+        let way = |other: AgentId| agents.frame(other).at - at;
+        let good = |other: &AgentId| {
+            let way = way(*other);
+            *other != id
+                && agents.kinds[*other] == Kind::Human
+                && agents.is_alive(*other)
+                && way.length() < self.walking.uses
+                && way.normalize_or(ahead).dot(ahead) > 0.7
+        };
+        agents.iter().filter(good).min_by(|a, b| way(*a).length().total_cmp(&way(*b).length()))
     }
 
     /// What somebody looks at who is near enough to use it.

@@ -1,0 +1,413 @@
+//! Who comes into a battle from the parties that fight it, and what the battle does to these parties.
+//!
+//! What the flags of a record mean is known from `header_mission_templates.py`. How the original shares the
+//! places on a battlefield out is not: here both sides have as large a part of them as they have people who can
+//! fight, each party of a side gives as large a part as it has, and the first stacks of a party come first.
+
+use crate::{
+    battle::{Comes, Record},
+    machine::{Does, Machine},
+    scenes::in_group,
+};
+use openwarband_mission::{AgentId, Frame, Kind, MOST_AGENTS, Status};
+use openwarband_words::say;
+use std::collections::BTreeSet;
+
+/// `mtef_`.
+const ENEMY_PARTY: i64 = 0x1;
+const ALLY_PARTY: i64 = 0x2;
+pub(crate) const SCENE_SOURCE: i64 = 0x4;
+const CONVERSATION_SOURCE: i64 = 0x8;
+pub(crate) const VISITOR_SOURCE: i64 = 0x10;
+const DEFENDERS: i64 = 0x40;
+const ATTACKERS: i64 = 0x80;
+const NO_LEADER: i64 = 0x100;
+const NO_COMPANIONS: i64 = 0x200;
+const NO_REGULARS: i64 = 0x400;
+const INFANTRY_FIRST: i64 = 0x1_0000;
+const REVERSE_ORDER: i64 = 0x100_0000;
+const USE_EXACT_NUMBER: i64 = 0x200_0000;
+
+/// The party of the player.
+const OWN: i64 = 0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    /// The party of the player and those attached to it, wherever they stand in the battle.
+    Own,
+    Defenders,
+    Attackers,
+}
+
+impl Record {
+    /// Whether its people come from parties.
+    pub(crate) fn is_of_parties(&self) -> bool {
+        self.flags & (SCENE_SOURCE | CONVERSATION_SOURCE | VISITOR_SOURCE) == 0
+    }
+
+    /// Whether its number counts as it is. Otherwise it only says how large a part of its side comes here.
+    fn is_exact(&self) -> bool {
+        self.flags & (DEFENDERS | ATTACKERS) == 0 || self.flags & USE_EXACT_NUMBER != 0
+    }
+}
+
+/// Those of a party who can fight and have not come yet, stack by stack.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Waiting {
+    party: i64,
+    stacks: Vec<(i64, i64)>,
+    /// How many they were at the beginning.
+    all: i64,
+}
+
+impl Waiting {
+    fn left(&self) -> i64 {
+        self.stacks.iter().map(|(_, count)| count).sum()
+    }
+}
+
+/// One side of a battle.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Army {
+    parties: Vec<Waiting>,
+    /// How many of it may be on the field at once.
+    most: i64,
+    /// What the numbers of its records are together.
+    parts: i64,
+    /// How many came at the beginning.
+    came: i64,
+}
+
+/// Those who fight, while the battle goes on: the defenders and the attackers.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Armies {
+    sides: [Army; 2],
+    /// Whether the player is among the defenders.
+    defends: bool,
+    /// The player has come in.
+    has_player: bool,
+}
+
+impl Machine {
+    /// How many of a stack can fight.
+    fn fit(&self, troop: i64, count: i64, wounded: i64) -> i64 {
+        match self.state.campaign.troop(troop) {
+            Some(own) if own.is_hero() => count * i64::from(!own.is_wounded(troop, &self.rules)),
+            Some(_) => (count - wounded).max(0),
+            None => 0,
+        }
+    }
+
+    /// A party with those that are attached to it.
+    fn waiting(&mut self, root: i64) -> Vec<Waiting> {
+        self.look(self.state.campaign.parties.len());
+        let campaign = &self.state.campaign;
+        let parties = campaign.parties.iter().zip(0i64..);
+        let attached = parties
+            .filter(|(party, at)| party.active && *at != root && party.attached_to == Some(root));
+        let group: Vec<i64> = [root].into_iter().chain(attached.map(|(_, at)| at)).collect();
+        let waiting = |party: i64| {
+            let stacks = campaign.party(party)?.members.iter();
+            let fit = stacks.map(|own| (own.troop, self.fit(own.troop, own.count, own.wounded)));
+            let stacks: Vec<_> = fit.filter(|(_, count)| *count > 0).collect();
+            let all = stacks.iter().map(|(_, count)| count).sum();
+            Some(Waiting { party, stacks, all })
+        };
+        group.into_iter().filter_map(waiting).filter(|own| own.all > 0).collect()
+    }
+
+    /// Finds out who fights whom, before anybody comes.
+    pub(crate) fn muster(&mut self, records: &[Record]) {
+        let met = self.state.campaign.shown.met;
+        let battle = self.battle_of(met.party).filter(|_| met.party > OWN);
+        let battle = battle.and_then(|at| self.state.campaign.battles.get(at)).copied();
+        let (defends, enemy, friend) = match battle {
+            // The player joins others who fight already. He has said whom he is against.
+            Some(battle) if met.enemy == 0 => (false, battle.defender, Some(battle.attacker)),
+            Some(battle) => (true, battle.attacker, Some(battle.defender)),
+            None => (met.attacks, met.party, None),
+        };
+        let mut own = self.waiting(OWN);
+        if let Some(friend) = friend.filter(|friend| *friend != OWN) {
+            own.extend(self.waiting(friend));
+        }
+        let theirs = if enemy > OWN { self.waiting(enemy) } else { vec![] };
+        let parties = if defends { [own, theirs] } else { [theirs, own] };
+        let [least, most] = self.rules.battle;
+        let field = least + (most - least).max(0) * self.options.battle_size.clamp(0, 1000) / 1000;
+        let count = |army: &[Waiting]| army.iter().map(|own| own.all).sum::<i64>();
+        let counts = [count(&parties[0]), count(&parties[1])];
+        let all = counts[0] + counts[1];
+        let mut parties = parties.into_iter();
+        let sides = [DEFENDERS, ATTACKERS].map(|flag| {
+            let parties = parties.next().unwrap_or_default();
+            let own = count(&parties);
+            // Nobody has to wait if there is room for all.
+            let most = if all <= field { own } else { (field * own / all).max(own.min(1)) };
+            let records = records.iter().filter(|own| own.is_of_parties() && !own.is_exact());
+            let parts = records.filter(|own| own.flags & flag != 0).map(|own| own.most.max(0));
+            Army { parties, most, parts: parts.sum(), came: 0 }
+        });
+        self.armies = Armies { sides, defends, has_player: false };
+    }
+
+    /// Which side a record brings.
+    fn side_of(&self, record: &Record) -> Side {
+        let [own, other] = match self.armies.defends {
+            true => [Side::Defenders, Side::Attackers],
+            false => [Side::Attackers, Side::Defenders],
+        };
+        match record.flags {
+            flags if flags & DEFENDERS != 0 => Side::Defenders,
+            flags if flags & ATTACKERS != 0 => Side::Attackers,
+            flags if flags & ENEMY_PARTY != 0 => other,
+            flags if flags & ALLY_PARTY != 0 => own,
+            _ => Side::Own,
+        }
+    }
+
+    fn army(&mut self, side: Side) -> &mut Army {
+        let defends = match side {
+            Side::Own => self.armies.defends,
+            side => side == Side::Defenders,
+        };
+        &mut self.armies.sides[usize::from(!defends)]
+    }
+
+    /// The next one of a side who fits a record, taken from his party.
+    fn next_of(&mut self, record: &Record) -> Option<(i64, i64)> {
+        let side = self.side_of(record);
+        let flags = record.flags;
+        let campaign = &self.state.campaign;
+        let player = campaign.player_troop;
+        let kind = |troop: i64| campaign.troop(troop).map(|own| (own.is_hero(), own.class));
+        let classes: Vec<(i64, (bool, i64))> = {
+            let defends = match side {
+                Side::Own => self.armies.defends,
+                side => side == Side::Defenders,
+            };
+            let army = &self.armies.sides[usize::from(!defends)];
+            let troops = army.parties.iter().flat_map(|own| &own.stacks);
+            troops.filter_map(|(troop, _)| Some((*troop, kind(*troop)?))).collect()
+        };
+        let about = |troop: i64| classes.iter().find(|(own, _)| *own == troop).map(|(_, own)| *own);
+        let first = (0..3).find(|class| flags & (INFANTRY_FIRST << class) != 0);
+        let army = self.army(side);
+        let parties = army.parties.iter_mut().filter(|own| side != Side::Own || own.party == OWN);
+        let mut best: Option<(bool, f32, &mut Waiting, usize)> = None;
+        for party in parties {
+            let good = |at: &usize| {
+                let (troop, count) = party.stacks[*at];
+                let Some((is_hero, _)) = about(troop) else { return false };
+                let leads = troop == player || (*at == 0 && is_hero);
+                let left_out = match (leads, is_hero) {
+                    (true, _) => NO_LEADER,
+                    (_, true) => NO_COMPANIONS,
+                    _ => NO_REGULARS,
+                };
+                count > 0 && flags & left_out == 0
+            };
+            let wanted = |at: &usize| {
+                first.is_none_or(|first| {
+                    about(party.stacks[*at].0).is_some_and(|own| own.1 == first)
+                })
+            };
+            let mut places: Vec<usize> = (0..party.stacks.len()).filter(good).collect();
+            if flags & REVERSE_ORDER != 0 {
+                places.reverse();
+            }
+            let place = places.iter().copied().find(wanted).or(places.first().copied());
+            let Some(place) = place else { continue };
+            let left = party.left() as f32 / party.all.max(1) as f32;
+            let is_wanted = wanted(&place);
+            if best.as_ref().is_none_or(|own| (is_wanted, left) > (own.0, own.1)) {
+                best = Some((is_wanted, left, party, place));
+            }
+        }
+        let (_, _, party, place) = best?;
+        party.stacks[place].1 -= 1;
+        Some((party.party, party.stacks[place].0))
+    }
+
+    /// How many a record brings when the battle begins.
+    pub(crate) fn first_of(&mut self, record: &Record) -> i64 {
+        if record.is_exact() {
+            return record.most.max(0);
+        }
+        let army = self.army(self.side_of(record));
+        let count = army.most * record.most.max(0);
+        let count = (count + army.parts / 2).checked_div(army.parts).unwrap_or(0);
+        count.min(army.most - army.came)
+    }
+
+    /// Lets so many come by a record of the template. False if there is no room for them in the mission.
+    pub(crate) fn march(&mut self, line: i64, record: &Record, count: i64) -> bool {
+        let side = self.side_of(record);
+        for n in 0..count.max(0) {
+            let Some(at) = self.entry_place(record.entry, n) else { return true };
+            let Some((party, troop)) = self.next_of(record) else { return true };
+            let team = record.team();
+            let who = Comes {
+                troop,
+                at,
+                team,
+                entry: line,
+                dna: None,
+                record: Some(record),
+                player: None,
+                party,
+            };
+            if !self.bring(&who) {
+                return false;
+            }
+            self.army(side).came += i64::from(!record.is_exact());
+        }
+        true
+    }
+
+    /// The people of a side who are on the field and can still fight.
+    fn standing(&self, team: i64) -> i64 {
+        let Some(mission) = &self.mission else { return 0 };
+        let agents = &mission.agents;
+        let stands = |id: &AgentId| {
+            i64::from(agents.sides[*id].team) == team
+                && agents.kinds[*id] == Kind::Human
+                && agents.is_alive(*id)
+        };
+        agents.iter().filter(stands).count() as i64
+    }
+
+    /// Whoever has fallen is missing in his party from here on, or is wounded there.
+    pub fn count_fallen(&mut self, agent: AgentId) {
+        let Some(mission) = &self.mission else { return };
+        let (origin, status) = (mission.agents.origins[agent], mission.agents.lives[agent].status);
+        let campaign = &mut self.state.campaign;
+        let is_hero = campaign.troop(origin.troop).is_some_and(|troop| troop.is_hero());
+        if is_hero {
+            campaign.troop_mut(origin.troop).into_iter().for_each(|troop| troop.hurt = 100);
+        }
+        let Some(party) = campaign.party_mut(origin.party) else { return };
+        let mut stacks = party.members.iter_mut();
+        let Some(stack) = stacks.find(|own| own.troop == origin.troop && own.count > 0) else {
+            return;
+        };
+        if status == Status::Dead && !is_hero {
+            stack.count -= 1;
+            stack.wounded = stack.wounded.min(stack.count);
+            party.members.retain(|own| own.count > 0);
+        } else if !is_hero {
+            stack.wounded = (stack.wounded + 1).min(stack.count);
+        }
+    }
+
+    /// Heroes who still stand keep the health that they have when a mission is over.
+    pub(crate) fn come_home(&mut self) {
+        let Some(mission) = &self.mission else { return };
+        let agents = &mission.agents;
+        let alive = agents.iter().filter(|id| agents.is_alive(*id));
+        let people = alive.filter(|id| agents.kinds[*id] == Kind::Human);
+        let health = people.map(|id| {
+            let life = &agents.lives[id];
+            (agents.origins[id].troop, 100.0 - life.health / life.most.max(1.0) * 100.0)
+        });
+        for (troop, hurt) in health.collect::<Vec<_>>() {
+            if let Some(troop) = self.state.campaign.troop_mut(troop).filter(|own| own.is_hero()) {
+                troop.hurt = (hurt.round() as i64).clamp(0, 100);
+            }
+        }
+        self.armies = Armies::default();
+    }
+
+    /// Notes that the player is there, and says whether he was before.
+    pub(crate) fn player_comes(&mut self) -> bool {
+        std::mem::replace(&mut self.armies.has_player, true)
+    }
+
+    pub(crate) fn player_is_there(&self) -> bool {
+        self.armies.has_player
+    }
+
+    /// Where the one with this number stands who comes in at an entry point: the first one on it, and the others
+    /// beside and behind him.
+    pub(crate) fn entry_place(&self, entry: i64, n: i64) -> Option<Frame> {
+        let entry = self.mission.as_ref()?.entry(entry)?;
+        Some(in_group(entry.frame, n))
+    }
+}
+
+pub(crate) const OPERATIONS: &[(&str, Does)] = &[
+    ("add_reinforcements_to_entry", |m, v| {
+        let (line, wave) = (m.get(v, 0), m.get(v, 1).clamp(0, 1000));
+        let template = m.mission.as_ref().map(|mission| mission.template as usize);
+        let data = m.data.clone();
+        let records = template.and_then(|template| Some(&data.missions.get(template)?.records));
+        let record = records.zip(usize::try_from(line).ok()).and_then(|(all, line)| all.get(line));
+        let Some(record) = record.filter(|record| record.is_of_parties()) else {
+            m.wrong(say!(
+                "the mission has no record {line} that brings people from parties",
+                "这场任务没有第 {line} 条从队伍里带人的记录"
+            ));
+            return true;
+        };
+        let stands = m.standing(record.team().into());
+        let army = m.army(m.side_of(record));
+        // The numbers of a wave count as those of the records do.
+        let count = (army.most * wave + army.parts / 2).checked_div(army.parts).unwrap_or(wave);
+        let count = count.min(army.most - stands);
+        m.march(line, record, count)
+    }),
+    ("store_normalized_team_count", |m, v| {
+        let team = m.get(v, 1);
+        let stands = m.standing(team);
+        m.look(m.mission.as_ref().map_or(0, |mission| mission.agents.len()));
+        let defends = m.mission.as_ref().is_some_and(|mission| {
+            usize::try_from(team).is_ok_and(|n| mission.defenders.get(n).copied().unwrap_or(false))
+        });
+        let army = &m.armies.sides[usize::from(!defends)];
+        // As many as the records say stand for all who came at the beginning.
+        let count = (stands * army.parts).checked_div(army.came).unwrap_or(stands);
+        m.put(v, 0, count);
+        true
+    }),
+    ("add_visitors_to_current_scene", |m, v| {
+        let [line, troop, count] = [0, 1, 2].map(|n| m.get(v, n));
+        let template = m.mission.as_ref().map(|mission| mission.template as usize);
+        let data = m.data.clone();
+        let records = template.and_then(|template| Some(&data.missions.get(template)?.records));
+        let record = records.zip(usize::try_from(line).ok()).and_then(|(all, line)| all.get(line));
+        let Some(record) = record else {
+            m.wrong(say!("the mission has no record {line}", "这场任务没有第 {line} 条记录"));
+            return true;
+        };
+        for n in 0..count.clamp(0, MOST_AGENTS as i64) {
+            let Some(at) = m.entry_place(record.entry, n) else { return true };
+            let who = Comes {
+                troop,
+                at,
+                team: record.team(),
+                entry: line,
+                dna: None,
+                record: Some(record),
+                player: None,
+                party: -1,
+            };
+            if !m.bring(&who) {
+                return false;
+            }
+        }
+        true
+    }),
+    ("num_active_teams_le", |m, v| {
+        m.look(m.mission.as_ref().map_or(0, |mission| mission.agents.len()));
+        let most = m.get(v, 0);
+        m.mission.as_ref().is_some_and(|mission| {
+            let agents = &mission.agents;
+            let alive = agents.iter().filter(|id| agents.is_alive(*id));
+            let people = alive.filter(|id| agents.kinds[*id] == Kind::Human);
+            let teams: BTreeSet<i32> = people.map(|id| agents.sides[id].team).collect();
+            teams.into_iter().filter(|team| *team >= 0).count() as i64 <= most
+        })
+    }),
+    // Everybody whom the records name is there as soon as a mission has begun.
+    ("mission_tpl_are_all_agents_spawned", |m, _| m.mission.is_some()),
+];

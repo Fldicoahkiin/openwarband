@@ -3,7 +3,7 @@
 use crate::levels::HIGHEST;
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
-pub static PARAMETERS: [Parameter; 15] = [
+pub static PARAMETERS: [Parameter; 17] = [
     Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Measured, || {
         say!(
             "Health of somebody without any strength or skill. Each point of strength adds one.",
@@ -109,6 +109,15 @@ pub static PARAMETERS: [Parameter; 15] = [
         Origin::File("module.ini", "player_wounded_treshold"),
         || say!("The same for the player.", "玩家低于百分之多少算受伤。"),
     ),
+    Parameter::whole("battle.least", 30.0, [2.0, 60000.0], Origin::Unknown, || {
+        say!(
+            "People and riders on both sides of a battlefield at once, with the smallest battle size.",
+            "战场大小调到最小时，双方同时在场多少人。"
+        )
+    }),
+    Parameter::whole("battle.most", 150.0, [2.0, 60000.0], Origin::Unknown, || {
+        say!("The same with the largest one.", "调到最大时多少人。")
+    }),
 ];
 
 /// Makes a parameter for each level behind the first one, and the list of their names.
@@ -332,6 +341,8 @@ pub struct Rules {
     /// The experience that each level needs, from the first one on.
     pub boundaries: [i64; HIGHEST as usize],
     pub map: MapRules,
+    /// People on a battlefield at once with the smallest and the largest battle size.
+    pub battle: [i64; 2],
 }
 
 /// How parties move and see on the map.
@@ -383,6 +394,7 @@ impl Rules {
                 "troop.proficiencies_by_level",
             ]
             .map(whole),
+            battle: ["battle.least", "battle.most"].map(whole),
             map: MapRules {
                 speed: real("map.speed"),
                 riders: real("map.speed_riders"),

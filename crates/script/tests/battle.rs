@@ -2,9 +2,9 @@
 //! ground. `OPENWARBAND_GAME` names the folder of the game.
 
 use glam::{Vec2, Vec3};
-use openwarband_assets::Library;
-use openwarband_mission::{Frame, Level, Rulebook, STEP};
-use openwarband_script::{Machine, Stage};
+use openwarband_assets::{Library, Object, ObjectKind};
+use openwarband_mission::{Frame, Level, Mission, Rulebook, STEP};
+use openwarband_script::{Machine, Making, Stage};
 use std::{collections::BTreeMap, f32::consts::PI, path::PathBuf, sync::Arc};
 
 /// `sizes` are the values of the two sliders: up to 25, as many people.
@@ -98,4 +98,110 @@ fn the_custom_battle_of_the_original_is_fought_to_its_end() {
         println!("  not there yet: {missing:?}\n  mistakes: {mistakes:?}");
         assert!(machine.stopped().is_none(), "{:?}", machine.stopped());
     }
+}
+
+/// Goes through the beginning of a campaign: always the first choice, everybody fights by himself, and the player
+/// does not fall. The answer is what has come one after the other.
+fn begin_campaign(module: &str, screens: usize) -> Vec<String> {
+    let game: PathBuf = std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME").into();
+    let library = Library::open(&game, module).unwrap();
+    let rules = Arc::new(Rulebook::open(&game, module, &library).unwrap());
+    let mut machine = Machine::open(&game.join("Modules").join(module)).unwrap();
+    machine.begin();
+    let mut said: Vec<String> = vec![];
+    for _ in 0..screens {
+        machine.settle();
+        let shown = machine.state.campaign.shown.clone();
+        if machine.take_mission() {
+            said.push(fight(&mut machine, &library, &rules));
+            machine.back();
+        } else if shown.making == Making::Character {
+            machine.character_is_made();
+        } else if let Some(talk) = &shown.talk {
+            said.push(format!("talk: {}", talk.text));
+            assert!(machine.answer(0) || machine.proceed());
+        } else if let Some(menu) = &shown.menu {
+            let id = &machine.data().names.menus[menu.number as usize];
+            said.push(format!("menu {id} with {} choices", menu.choices.len()));
+            if !machine.choose(0) {
+                break;
+            }
+        } else {
+            said.push("map".into());
+            break;
+        }
+        machine.take_events();
+    }
+    said
+}
+
+/// Lets the mission that is next go on until it is over.
+fn fight(machine: &mut Machine, library: &Library, rules: &Arc<Rulebook>) -> String {
+    let next = machine.state.campaign.next;
+    let scene = machine.data().names.scenes[next.scene as usize].clone();
+    let template = machine.data().missions[next.mission as usize].id.clone();
+    let objects = library.scene_file(&scene).map(|file| file.objects).unwrap_or_default();
+    let entries = objects.iter().filter(|own| own.kind == ObjectKind::Entry);
+    let entry = |own: &Object| {
+        let [x, y, _] = own.position;
+        let ahead = Vec3::from(own.axes[1]);
+        (i64::from(own.entry), Frame::upright(Vec3::new(x, y, 0.0), (-ahead.x).atan2(ahead.y)))
+    };
+    let stage = Stage { entries: entries.map(entry).collect(), ..Stage::default() };
+    let lacking = machine.begin_mission(rules.clone(), &stage).unwrap();
+    let mission = machine.mission.as_mut().unwrap();
+    let count = |mission: &Mission| {
+        let mut teams = [0; 3];
+        for id in mission.agents.iter().filter(|id| mission.agents.is_alive(*id)) {
+            teams[(mission.agents.sides[id].team.clamp(-1, 1) + 1) as usize] += 1;
+        }
+        teams
+    };
+    let came = count(mission);
+    if let Some(player) = mission.player {
+        mission.agents.lives[player].cannot_die = true;
+    }
+    let (mut steps, mut talks) = (0, 0);
+    let mut heard: Vec<String> = vec![];
+    while machine.go_on(&Level) {
+        steps += 1;
+        machine.settle();
+        let shown = &machine.state.campaign.shown;
+        if let Some(talk) = shown.talk.as_ref().filter(|_| talks < 100) {
+            if heard.last() != Some(&talk.text) {
+                heard.push(talk.text.clone());
+            }
+            talks += 1;
+            assert!(machine.answer(0) || machine.proceed());
+        } else if machine.question().is_some() {
+            machine.answer_question(true);
+        } else if steps % 600 == 300 {
+            // Nothing happens by itself: he talks to whoever is there, and then wants to leave.
+            let mission = machine.mission.as_ref().unwrap();
+            let others = mission.agents.iter().filter(|id| Some(*id) != mission.player);
+            let others: Vec<usize> = others.collect();
+            if talks > 0 || !others.into_iter().any(|id| machine.talk_to(id)) {
+                machine.leave_mission();
+            }
+        }
+        if steps as f32 * STEP > 300.0 {
+            break;
+        }
+    }
+    let left = machine.mission.take().map(|mission| count(&mission));
+    format!(
+        "{template} in {scene}: {came:?} came, {talks} lines {:?}, over after {:.0} s, left {left:?}, player {:?}, {lacking:?}",
+        heard.iter().map(|line| line.chars().take(50).collect::<String>()).collect::<Vec<_>>(),
+        steps as f32 * STEP,
+        machine.state.campaign.troops[0].hurt
+    )
+}
+
+#[test]
+#[ignore = "needs OPENWARBAND_GAME"]
+fn the_campaign_of_the_original_goes_on_behind_its_first_fight() {
+    let said = begin_campaign("Native", 60);
+    said.iter().for_each(|line| println!("{line}"));
+    let has = |wanted: &str| said.iter().any(|line| line.contains(wanted));
+    assert!(has("mst_alley_fight") && has("start_phase_4"), "it stops there");
 }

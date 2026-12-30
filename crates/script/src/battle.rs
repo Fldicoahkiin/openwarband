@@ -3,9 +3,10 @@
 
 use crate::{
     Position,
+    armies::{SCENE_SOURCE, VISITOR_SOURCE},
     campaign::{AT_HAND, open},
     machine::Machine,
-    scenes::{SceneState, in_group},
+    scenes::SceneState,
     sight::ON_INIT_ITEM,
     state::Kind as Kinds,
     triggers::{Happened, Place},
@@ -31,7 +32,6 @@ const ON_WEAPON_ATTACK: i64 = -51;
 const ON_MISSILE_HIT: i64 = -52;
 
 /// `mtef_` and `aif_` in `header_mission_templates.py`.
-const VISITOR_SOURCE: i64 = 0x10;
 const DEFENDERS: i64 = 0x40;
 const ATTACKERS: i64 = 0x80;
 const START_ALARMED: i64 = 0x10;
@@ -122,6 +122,8 @@ pub(crate) struct Comes<'a> {
     pub record: Option<&'a Record>,
     /// Whoever leads him, in a game that several people play.
     pub player: Option<i64>,
+    /// The party that he belongs to, or -1.
+    pub party: i64,
 }
 
 fn on_four_legs(mission: &Mission, item: Item, at: Frame) -> Arrival {
@@ -159,6 +161,7 @@ impl Machine {
             ));
         };
         let mut mission = Mission::new(rules, next.mission as u32, next.scene);
+        mission.advantage = std::mem::take(&mut self.state.campaign.advantage);
         mission.seed = self.state.random_between(0, i64::MAX) as u64;
         mission.bounds = stage.bounds;
         mission.paths = stage.paths.clone();
@@ -189,12 +192,26 @@ impl Machine {
         self.sight.light_up();
         // Scripts may have put other props in the places of some.
         self.init_props();
+        self.muster(&template.records);
         for (line, record) in template.records.iter().enumerate() {
+            let line = line as i64;
+            let came = match record {
+                own if own.is_of_parties() => {
+                    let count = self.first_of(record);
+                    self.march(line, record, count)
+                }
+                own if own.flags & SCENE_SOURCE != 0 => self.bring_locals(line, record),
+                _ => true,
+            };
+            if !came {
+                self.mission = None;
+                return Err(self.take_reason());
+            }
             if record.flags & VISITOR_SOURCE == 0 {
                 continue;
             }
             let visitors = &self.state.campaign.visitors;
-            let Some(visitor) = visitors.get(&(next.scene, line as i64)).copied() else {
+            let Some(visitor) = visitors.get(&(next.scene, line)).copied() else {
                 continue;
             };
             let troop = usize::try_from(visitor.troop).ok();
@@ -208,19 +225,16 @@ impl Machine {
                 continue;
             }
             for n in 0..visitor.count.clamp(0, MOST_AGENTS as i64) {
-                let Some(entry) = self.mission.as_ref().and_then(|m| m.entry(record.entry)) else {
-                    break;
-                };
-                // The first one stands on the entry point, and the others beside and behind him.
-                let at = in_group(entry.frame, n);
+                let Some(at) = self.entry_place(record.entry, n) else { break };
                 let who = Comes {
                     troop: visitor.troop,
                     at,
                     team: record.team(),
-                    entry: line as i64,
+                    entry: line,
                     dna: visitor.dna,
                     record: Some(record),
                     player: None,
+                    party: -1,
                 };
                 if !self.bring(&who) {
                     self.mission = None;
@@ -236,6 +250,36 @@ impl Machine {
         Ok(lacking)
     }
 
+    /// Lets those come whom `troops.txt` has where a record stands. The player comes in at the entry point that a script has
+    /// named with `set_jump_entry`, if no other record brings him.
+    fn bring_locals(&mut self, line: i64, record: &Record) -> bool {
+        let next = self.state.campaign.next;
+        let player = self.state.campaign.player_troop;
+        let enters = next.entry == record.entry && !self.player_is_there();
+        let lives = |site: &i64| site & 0xffff == next.scene && site >> 16 == record.entry;
+        let sites = self.data.sites.iter().zip(0i64..);
+        // Whoever has no home has the scene 0.
+        let residents =
+            sites.filter(|(site, _)| **site != 0 && lives(site)).map(|(_, troop)| troop);
+        let all: Vec<i64> = enters.then_some(player).into_iter().chain(residents).collect();
+        self.look(self.data.sites.len());
+        let mut left = record.most.max(1);
+        for (troop, n) in all.into_iter().zip(0..) {
+            let Some(at) = self.entry_place(record.entry, n) else { return true };
+            left -= 1;
+            if left < 0 {
+                return true;
+            }
+            let (team, record) = (record.team(), Some(record));
+            let who =
+                Comes { troop, at, team, entry: line, dna: None, record, player: None, party: -1 };
+            if !self.bring(&who) {
+                return false;
+            }
+        }
+        true
+    }
+
     /// Lets the mission go on by [`STEP`], and its triggers hear of what happened. False once it is over.
     pub fn go_on(&mut self, ground: &dyn Ground) -> bool {
         self.step_mission(ground) && self.tell_mission()
@@ -245,6 +289,7 @@ impl Machine {
     pub fn step_mission(&mut self, ground: &dyn Ground) -> bool {
         let Some(mission) = &mut self.mission else { return false };
         if mission.ends.is_some_and(|ends| mission.time >= ends) {
+            self.come_home();
             self.mission = None;
             return false;
         }
@@ -335,6 +380,7 @@ impl Machine {
             self.event(place, ON_AGENT_KNOCKED_DOWN, &[blow.to as i64, blow.by as i64]);
         }
         if effect.falls {
+            self.count_fallen(blow.to);
             let wounded = i64::from(!effect.dies);
             let values = [blow.to as i64, blow.by as i64, wounded];
             self.event(place, ON_AGENT_KILLED_OR_WOUNDED, &values);
@@ -344,6 +390,9 @@ impl Machine {
     /// Lets somebody of a troop come with his things and his horse. False if there is no room for more.
     pub(crate) fn bring(&mut self, who: &Comes) -> bool {
         let number = who.troop;
+        if number == self.state.campaign.player_troop {
+            self.player_comes();
+        }
         // A hero whom no script has dressed yet has all of his things in his baggage.
         let hero = self.state.campaign.troop(number).filter(|troop| troop.is_hero());
         if hero.is_some_and(|troop| troop.things.iter().take(AT_HAND).all(Option::is_none)) {
@@ -387,7 +436,7 @@ impl Machine {
         let team = who.team;
         let arrival = Arrival {
             kind: Kind::Human,
-            origin: Origin { troop: number, party: -1, entry: who.entry, dna },
+            origin: Origin { troop: number, party: who.party, entry: who.entry, dna },
             able: troop.able(),
             at: who.at,
             health: health * 100i64.saturating_sub(troop.hurt).clamp(1, 100) as f32 / 100.0,
