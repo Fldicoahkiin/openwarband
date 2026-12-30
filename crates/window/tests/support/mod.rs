@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     process::{Child, Stdio},
+    sync::atomic::{AtomicU32, Ordering},
     time::{Duration, Instant},
 };
 use tokio::process::Command;
@@ -34,7 +35,11 @@ impl Game {
 
     /// The same with another folder of the game.
     pub async fn start_in(game: &Path, options: &[&str], before: impl FnOnce(&Path)) -> Self {
-        let folder = std::env::temp_dir().join(format!("openwarband-plays-{}", std::process::id()));
+        // One for each game, since tests of one program run side by side.
+        static GAMES: AtomicU32 = AtomicU32::new(0);
+        let number = GAMES.fetch_add(1, Ordering::Relaxed);
+        let folder = format!("openwarband-plays-{}-{number}", std::process::id());
+        let folder = std::env::temp_dir().join(folder);
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         before(&folder);
