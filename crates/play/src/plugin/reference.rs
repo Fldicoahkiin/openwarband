@@ -257,9 +257,9 @@ Written by the engine from the lists in its code. Each value here can be changed
 | Who | How |
 |---|---|
 | A module | In its `module.ini`, for those that come from there |
-| A plugin | [`plugin.set_parameter("crowd.around", true)`](script-api.md#plugin-set-parameter), for as long as the plugin runs |
-| The player | In the file with the settings, under `engine`: `{ "engine": { "crowd.around": true } }` |
-| An AI | [`values`](ai-tools.md#values) with `{ "set": { "engine.crowd.around": true } }` |
+| A plugin | [`plugin.set_parameter("walk.brakes", true)`](script-api.md#plugin-set-parameter), for as long as the plugin runs |
+| The player | In the file with the settings, under `engine`: `{ "engine": { "walk.brakes": true } }` |
+| An AI | [`values`](ai-tools.md#values) with `{ "set": { "engine.walk.brakes": true } }` |
 
 If several change the same one, the one farther down in this table counts. Of two plugins it is the one who did it last, and an AI counts as the player. [`plugin.parameters()`](script-api.md#plugin-parameters) lists them with their present values and tells who has changed them.
 "#,
@@ -272,9 +272,9 @@ If several change the same one, the one farther down in this table counts. Of tw
 | 谁 | 怎样改 |
 |---|---|
 | 模组 | 写在它的 `module.ini` 里，限于从那里来的 |
-| 插件 | [`plugin.set_parameter("crowd.around", true)`](script-api.md#plugin-set-parameter)，插件运行期间有效 |
-| 玩家 | 在设置文件的 `engine` 下面写：`{ "engine": { "crowd.around": true } }` |
-| AI | 用 [`values`](ai-tools.md#values)，写 `{ "set": { "engine.crowd.around": true } }` |
+| 插件 | [`plugin.set_parameter("walk.brakes", true)`](script-api.md#plugin-set-parameter)，插件运行期间有效 |
+| 玩家 | 在设置文件的 `engine` 下面写：`{ "engine": { "walk.brakes": true } }` |
+| AI | 用 [`values`](ai-tools.md#values)，写 `{ "set": { "engine.walk.brakes": true } }` |
 
 几方都改了同一个时，表里靠下的算。两个插件都改了时，后改的算；AI 算作玩家。[`plugin.parameters()`](script-api.md#plugin-parameters) 列出现在的值，也说明是谁改的。
 "#,

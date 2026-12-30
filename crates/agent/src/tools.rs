@@ -368,8 +368,8 @@ pub const TOOLS: &[Function] = &[
             maybe(
                 "name",
                 Kind::Text,
-                "Tells only values with this in their name. For the numbers in the files of effects and surfaces, name a plugin or a file, such as `landing.effects`, and for the parameters of the engine `engine.` or a part of it, such as `engine.crowd`.",
-                "只列名称里有这段文字的值。要列特效和表面文件里的数字，写插件或文件的名称，例如 `landing.effects`；要列引擎的参数，写 `engine.` 或其中一部分，例如 `engine.crowd`。",
+                "Tells only values with this in their name. For the numbers in the files of effects and surfaces, name a plugin or a file, such as `landing.effects`, and for the parameters of the engine `engine.` or a part of it, such as `engine.walk`.",
+                "只列名称里有这段文字的值。要列特效和表面文件里的数字，写插件或文件的名称，例如 `landing.effects`；要列引擎的参数，写 `engine.` 或其中一部分，例如 `engine.walk`。",
             ),
             maybe(
                 "write",

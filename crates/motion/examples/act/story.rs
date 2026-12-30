@@ -1,18 +1,10 @@
-//! What happens in a film: what somebody writes down, or a crowd that walks up to one man.
+//! What happens in a film: one man does what somebody has written down.
 
 use crate::{Result, block, blow, usage};
-use glam::{Quat, Vec3};
-use openwarband_motion::{Figure, Graph, Person, PersonId, STEP, Told, Whom, World};
+use glam::Vec3;
+use openwarband_motion::{Figure, Graph, Person, PersonId, STEP, Told, World};
 use openwarband_words::say;
 use std::{f32::consts::PI, sync::Arc};
-
-/// Metres from the middle of one man to that of another at which he strikes.
-const REACH: f32 = 2.0;
-/// How many metres the blows of the one man push, one after the other. Up to 1 the other one takes a
-/// step, up to 5 he slides, and beyond that he flies.
-const PUSHES: [f32; 6] = [0.7, 8.0, 3.0, 0.8, 9.0, 7.0];
-/// Seconds for which both stand still when a blow arrives.
-const STOPS: [f32; 2] = [0.05, 0.10];
 
 /// Something that happens to the only man, and when.
 struct Entry {
@@ -37,15 +29,6 @@ pub enum Ground {
     Slope,
 }
 
-enum Plot {
-    Script(Vec<Entry>),
-    /// The first man stands, and the others come.
-    Crowd {
-        strikes: usize,
-        last: f32,
-    },
-}
-
 pub struct Story {
     pub world: World,
     pub people: Vec<PersonId>,
@@ -55,12 +38,12 @@ pub struct Story {
     pub lasts: f32,
     time: f32,
     look: Vec3,
-    plot: Plot,
+    entries: Vec<Entry>,
 }
 
 impl Story {
     /// `solid` stands on the ground, each piece with its colour.
-    fn new(plot: Plot, solid: Vec<(Vec<Vec3>, [f32; 3])>, lasts: f32) -> Self {
+    fn new(entries: Vec<Entry>, solid: Vec<(Vec<Vec3>, [f32; 3])>, lasts: f32) -> Self {
         let ground = block(Vec3::new(-30.0, -30.0, -0.5), Vec3::new(30.0, 30.0, 0.0));
         let mut world = World::new();
         let mut still = vec![(ground, [0.33, 0.33, 0.31])];
@@ -74,7 +57,7 @@ impl Story {
             let line = block(Vec3::new(-6.0, y - 0.01, 0.0), Vec3::new(6.0, y + 0.01, 0.002));
             still.push((line, [0.48, 0.47, 0.42]));
         }
-        Self { world, people: vec![], still, lasts, time: 0.0, look: Vec3::Z * 0.9, plot }
+        Self { world, people: vec![], still, lasts, time: 0.0, look: Vec3::Z * 0.9, entries }
     }
 
     /// One man to whom happens what a text says: `0.5 speed 1.4, 3 attack, 5 struck back 0.8`.
@@ -114,62 +97,29 @@ impl Story {
             Ground::Stairs => (stairs(), Vec3::ZERO, 0.0),
             Ground::Slope => (stairs(), Vec3::Y * 12.4, PI),
         };
-        let mut story = Self::new(Plot::Script(entries), solid, last + 5.0);
+        let mut story = Self::new(entries, solid, last + 5.0);
         let person = Person::new(figure.clone(), graph.clone(), at, yaw);
         story.look = at + Vec3::Z * 0.9;
         story.people.push(story.world.add(person));
         Ok(story)
     }
 
-    pub fn crowd(figure: &Arc<Figure>, graph: &Arc<Graph>, count: usize) -> Self {
-        let plot = Plot::Crowd { strikes: 0, last: 0.0 };
-        let mut story = Self::new(plot, wall(8.0), 14.0);
-        let mut add = |at: Vec3, yaw: f32| {
-            let person = Person::new(figure.clone(), graph.clone(), at, yaw);
-            story.people.push(story.world.add(person));
-        };
-        add(Vec3::ZERO, 0.0);
-        for n in 0..count {
-            let (row, place) = (n / 3, n % 3);
-            let aside = (place as f32 - 1.0) * 1.4 + if row % 2 == 0 { 0.0 } else { 0.4 };
-            add(Vec3::new(aside, 4.4 + 1.6 * row as f32 + 0.3 * place as f32, 0.0), PI);
-        }
-        story
-    }
-
-    pub fn color(n: usize) -> [f32; 3] {
-        const CROWD: [[f32; 3]; 4] =
-            [[1.0, 0.86, 0.72], [0.80, 0.95, 0.78], [0.95, 0.80, 0.80], [0.84, 0.84, 1.0]];
-        if n == 0 { [1.0; 3] } else { CROWD[n % CROWD.len()] }
-    }
-
     /// Where the camera is and what it looks at. `aside` is from the side, close to the legs.
     pub fn camera(&self, aside: bool) -> (Vec3, Vec3) {
-        match self.plot {
-            Plot::Script(_) if aside => {
-                let look = self.look - Vec3::Z * 0.35;
-                (look + Vec3::new(3.6, 0.0, 0.25), look)
-            }
-            Plot::Script(_) => (self.look + Vec3::new(5.2, -1.4, 1.1), self.look),
-            Plot::Crowd { .. } => (Vec3::new(6.6, -2.4, 2.5), Vec3::new(0.0, 3.0, 0.8)),
+        if aside {
+            let look = self.look - Vec3::Z * 0.35;
+            return (look + Vec3::new(3.6, 0.0, 0.25), look);
         }
+        (self.look + Vec3::new(5.2, -1.4, 1.1), self.look)
     }
 
     pub fn step(&mut self) {
-        match &mut self.plot {
-            Plot::Script(entries) => {
-                let now = |entry: &&Entry| (self.time - entry.at).abs() < STEP * 0.5;
-                for entry in entries.iter().filter(now) {
-                    let Some(person) = self.world.person_mut(self.people[0]) else { continue };
-                    match &entry.what {
-                        What::Set(name, value) => _ = person.set(name, *value),
-                        What::Send(event, told) => _ = person.send(event, *told),
-                    }
-                }
-            }
-            Plot::Crowd { strikes, last } => {
-                come(&mut self.world, &self.people);
-                fight(&mut self.world, &self.people, self.time, strikes, last);
+        let now = |entry: &&Entry| (self.time - entry.at).abs() < STEP * 0.5;
+        for entry in self.entries.iter().filter(now) {
+            let Some(person) = self.world.person_mut(self.people[0]) else { continue };
+            match &entry.what {
+                What::Set(name, value) => _ = person.set(name, *value),
+                What::Send(event, told) => _ = person.send(event, *told),
             }
         }
         self.world.step();
@@ -208,71 +158,4 @@ fn stairs() -> Vec<(Vec<Vec3>, [f32; 3])> {
     let (left, right) = (Vec3::new(-wide, top, 0.0), Vec3::new(wide, top, 0.0));
     out.push((vec![a, b, c, a, c, d, a, d, left, b, right, c], [0.40, 0.42, 0.36]));
     out
-}
-
-/// Everybody but the first walks up to him in rows of three, whoever is closest in the first one, and
-/// looks at him.
-fn come(world: &mut World, people: &[PersonId]) {
-    let middle = Vec3::ZERO;
-    let mut order: Vec<(f32, usize)> = people
-        .iter()
-        .enumerate()
-        .skip(1)
-        .filter_map(|(n, id)| Some((n, world.person(*id)?)))
-        // Whoever lies on the ground has no place, and small differences change nothing.
-        .filter(|(_, person)| person.base_state() != "thrown")
-        .map(|(n, person)| ((person.root.at.length() * 1.5).round() + n as f32 * 0.01, n))
-        .collect();
-    order.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // In each row, whoever is farther to one side stays there.
-    for (row, places) in order.chunks_mut(3).enumerate() {
-        let x = |n: usize| world.person(people[n]).map_or(0.0, |person| person.root.at.x);
-        places.sort_by(|a, b| x(a.1).total_cmp(&x(b.1)));
-        let far = 1.65 + 1.5 * row as f32;
-        for (place, (_, n)) in places.iter().enumerate() {
-            let aside = (place as f32 - 1.0) * 1.35 / far;
-            let goal = middle + Quat::from_rotation_z(-aside) * Vec3::Y * far;
-            let Some(person) = world.person_mut(people[*n]) else { continue };
-            let (way, look) = (goal - person.root.at, middle - person.root.at);
-            let away = Vec3::new(way.x, way.y, 0.0).length();
-            // Close to it he looks at the man, on the way he looks where he goes.
-            let toward = if away > 0.6 { way } else { look };
-            person.facing = Some((-toward.x).atan2(toward.y));
-            let turned =
-                person.facing.map_or(0.0, |f| openwarband_motion::wrap(f - person.root.yaw()));
-            let goes = away > 0.25 && turned.abs() < 1.2;
-            person.set("speed", if goes { away.clamp(0.7, 1.6) } else { 0.0 });
-        }
-    }
-}
-
-/// The first man turns to whoever is closest and strikes. Whom his blows hit, the engine says.
-fn fight(world: &mut World, people: &[PersonId], time: f32, strikes: &mut usize, last: &mut f32) {
-    let up = |person: &Person| matches!(person.base_state(), "stand" | "walk");
-    for hit in world.take_hits() {
-        let (Whom::Person(id), Some(man)) = (hit.whom, world.person(hit.who)) else { continue };
-        let at = man.root.at;
-        let push = PUSHES[strikes.saturating_sub(1) % PUSHES.len()];
-        let stop = STOPS[usize::from(push > 5.0)];
-        if let Some(other) = world.person_mut(id).filter(|person| up(person)) {
-            other.send("struck", blow(other.root.at - at, push, hit.blow));
-            other.hold(stop);
-        }
-        if let Some(man) = world.person_mut(hit.who) {
-            man.hold(stop);
-        }
-    }
-    let Some(man) = world.person(people[0]) else { return };
-    let at = man.root.at;
-    let ways = people[1..].iter().filter_map(|id| world.person(*id).filter(|person| up(person)));
-    let ways = ways.map(|person| person.root.at - at);
-    let near = ways.min_by(|a, b| a.length().total_cmp(&b.length()));
-    let (Some(way), Some(man)) = (near, world.person_mut(people[0])) else { return };
-    let angle = (-way.x).atan2(way.y);
-    man.facing = Some(angle);
-    let aside = openwarband_motion::wrap(angle - man.root.yaw()).abs();
-    if man.can("attack") && way.length() < REACH && aside < 0.3 && time - *last > 1.15 {
-        man.send("attack", Told::default());
-        (*strikes, *last) = (*strikes + 1, time);
-    }
 }

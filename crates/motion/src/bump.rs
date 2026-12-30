@@ -6,9 +6,9 @@
 
 use crate::{
     Cause, Part, Person, PersonId, Rigid, STEP, TargetId, Told, Whom, World,
-    crowd::Mark,
     person::GRAVITY,
     physique::{MASS, Physique},
+    touch::Mark,
     world::{Body, GROUPS, MOST_SPIN, Someone, from, groups, place, pose, to},
 };
 use glam::{Quat, Vec3, Vec3Swizzles};
@@ -245,7 +245,6 @@ impl World {
     /// touches whom in this step.
     pub(crate) fn meet(&mut self, people: &mut BTreeMap<PersonId, Someone>) -> Touching {
         let (mut touching, mut near) = (Touching::new(), BTreeSet::new());
-        let knocks = self.rules.knocks;
         let flying: Vec<Flies> =
             people.iter().filter_map(|(id, one)| self.flies(*id, one)).collect();
         let standing = self.standing(people, &flying);
@@ -306,7 +305,7 @@ impl World {
                     continue;
                 }
                 // A target stops it. Whoever is no obstacle is flown through.
-                let stops = knocks || matches!(stands.whom, Whom::Target(_));
+                let stops = matches!(stands.whom, Whom::Target(_));
                 if stops {
                     near.insert(stands.whom);
                 }
@@ -332,11 +331,8 @@ impl World {
                 if hard > blow.hardest {
                     (blow.hardest, blow.at) = (hard, at);
                 }
-                // Two people go on together, as far as each one is hit in the middle. A target stands.
-                let gives = matches!(stands.whom, Whom::Person(_));
-                let hard = if gives { hard } else { into * own };
                 if stops {
-                    self.recoil(body, middle, at, way * -hard / mass, size);
+                    self.recoil(body, middle, at, way * -(into * own) / mass, size);
                 }
                 own_speed = self.whole(body).1;
             }
@@ -347,7 +343,7 @@ impl World {
             }));
             let cause = someone.person.cause;
             for (whom, mut blow) in told {
-                if !knocks && matches!(whom, Whom::Person(_)) {
+                if matches!(whom, Whom::Person(_)) {
                     let most = (LIGHT * GRAVITY).sqrt();
                     blow.gets = blow.gets.clamp_length_max(most);
                 }

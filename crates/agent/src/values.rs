@@ -108,7 +108,7 @@ fn fits(parameter: &Parameter, given: Given) -> Result<(), String> {
 }
 
 /// Every value by its name, such as `blockman.speed`, or `landing.effects/landing.dust.life` for a number
-/// in a file, and `engine.crowd.width` for a parameter of the engine.
+/// in a file, and `engine.walk.first` for a parameter of the engine.
 fn all(host: &Host, numbers: bool) -> BTreeMap<String, (String, Known)> {
     let mut found = BTreeMap::new();
     for plugin in host.plugins() {

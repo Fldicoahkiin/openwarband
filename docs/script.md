@@ -261,7 +261,7 @@ Every throw ends on the ground, and that is told as well if it is faster than 3 
 - People of all plugins are in the same world and can hit each other. Those of a plugin go when it is loaded again.
 - `man:place()` gives four numbers, and `state`, `bone`, `get_pose` and `scene.people` fill a table that they are given. With hundreds of people that leaves no garbage behind.
 - Saving the graph while the game runs changes everybody who follows it, and the plugin goes on. Saving the model loads the plugin again.
-- In a [crowd](motion.md#crowds), people walk straight on and press each other apart, and targets give way to nobody. With `plugin.set_parameter("crowd.around", true)` they go around each other, and with `crowd.knocks` whoever is thrown knocks over others.
+- People walk through each other and through targets, so a plugin gives each one a place of his own. Nobody walks through a wall.
 
 <a id="between"></a>
 ## Between two steps

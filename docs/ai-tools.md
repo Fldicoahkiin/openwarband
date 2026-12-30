@@ -173,7 +173,7 @@ Lists the values that plugins let the player change, and changes them. The setti
 | `reset` | list of texts, may be left out | Names of values that get their default back, or of whole plugins. |
 | `save` | text, may be left out | Keeps all values under this name. |
 | `load` | text, may be left out | Takes the values that were kept under this name. |
-| `name` | text, may be left out | Tells only values with this in their name. For the numbers in the files of effects and surfaces, name a plugin or a file, such as `landing.effects`, and for the parameters of the engine `engine.` or a part of it, such as `engine.crowd`. |
+| `name` | text, may be left out | Tells only values with this in their name. For the numbers in the files of effects and surfaces, name a plugin or a file, such as `landing.effects`, and for the parameters of the engine `engine.` or a part of it, such as `engine.walk`. |
 | `write` | list of texts, may be left out | Names of plugins whose changed numbers go into their files, where the old ones stand. Needs the access `test`. |
 
 Gives a table. 

@@ -145,7 +145,7 @@ adds = {
 
 A blow comes with a push in metres. Up to 1 he takes steps, up to 5 he slides on both feet, and beyond that he flies. `push = true` makes him end exactly that far away, and `given` is the direction, which picks the movement. `thrown` hands his body over to physics. When it has lain still for 0.8 s, he gets up from the side he lies on.
 
-The engine sends `bumped` to whoever stands where somebody else flies. Usually that is a light push that jolts him, and [`adds`](motion.md#adds) puts the jolt on top of whatever he does. With the parameter [`crowd.knocks`](motion.md#bumped), a hard hit makes him stagger or fall. The other two rules for `bumped` are there for that.
+The engine sends `bumped` to whoever stands where somebody else flies. Usually that is a light push that jolts him, and [`adds`](motion.md#adds) puts the jolt on top of whatever he does.
 
 ```sh
 cargo run --release -p openwarband-motion --example act -- film examples/figure/fighter.lua blows.png --do "0.5 attack, 2 struck back 0.7, 4 struck left 3, 6 struck ahead 9"
@@ -153,19 +153,14 @@ cargo run --release -p openwarband-motion --example act -- film examples/figure/
 
 The finished file does the same as [`examples/figure/man.lua`](../examples/figure/man.lua).
 
-<a id="crowd"></a>
-## 5. A crowd
+<a id="video"></a>
+## 5. A video
 
-Without `--do`, `film` lets six men walk up to one:
-
-```sh
-cargo run --release -p openwarband-motion --example act -- film examples/figure/man.lua crowd
-```
-
-The name does not end with `.png`, so it becomes a folder with 30 pictures for every second. [ffmpeg](https://ffmpeg.org) makes a video of them:
+If the name does not end with `.png`, it becomes a folder with 30 pictures for every second. [ffmpeg](https://ffmpeg.org) makes a video of them:
 
 ```sh
-ffmpeg -framerate 30 -i crowd/%04d.png -pix_fmt yuv420p crowd.mp4
+cargo run --release -p openwarband-motion --example act -- film examples/figure/man.lua man
+ffmpeg -framerate 30 -i man/%04d.png -pix_fmt yuv420p man.mp4
 ```
 
 In the game, a plugin does all this: it sets speeds and directions, sends `attack`, hears who has hit whom, sends `struck` to whoever was hit, and stops both for a moment. [People](script.md#people) says how, and [`examples/plugins/brawl`](../examples/plugins/brawl/main.lua) is a fight that you can play.

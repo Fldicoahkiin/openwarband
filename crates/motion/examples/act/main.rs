@@ -3,7 +3,7 @@
 //! ```text
 //! act look <model>
 //! act check <graph.lua>
-//! act film <graph.lua> <folder, or picture.png> [--do "<second> <what>, …"] [--crowd <how many>]
+//! act film <graph.lua> <folder, or picture.png> [--do "<second> <what>, …"]
 //!          [--from <second>] [--to <second>] [--every <steps>] [--columns <pictures>]
 //!          [--size <width>x<height>] [--stairs] [--slope] [--side] [--direct3d]
 //! ```
@@ -27,8 +27,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 struct Options {
     out: PathBuf,
-    crowd: usize,
-    script: Option<String>,
+    script: String,
     from: f32,
     to: Option<f32>,
     every: Option<usize>,
@@ -42,10 +41,10 @@ struct Options {
 fn usage() -> Words {
     say!(
         "act look <model>\nact check <graph.lua>\nact film <graph.lua> <folder, or picture.png> \
-         [--do \"0.5 speed 1.4, 3 attack, 5 struck back 0.8\"] [--crowd 6] [--from 0] [--to 10] \
+         [--do \"0.5 speed 1.4, 3 attack, 5 struck back 0.8\"] [--from 0] [--to 10] \
          [--every 2] [--columns 6] [--size 960x540] [--stairs] [--slope] [--side] [--direct3d]\nall: [--language en|zh]",
         "act look <模型>\nact check <动画图.lua>\nact film <动画图.lua> <文件夹，或 图片.png> \
-         [--do \"0.5 speed 1.4, 3 attack, 5 struck back 0.8\"] [--crowd 6] [--from 0] [--to 10] \
+         [--do \"0.5 speed 1.4, 3 attack, 5 struck back 0.8\"] [--from 0] [--to 10] \
          [--every 2] [--columns 6] [--size 960x540] [--stairs] [--slope] [--side] [--direct3d]\n都可以加：[--language en|zh]"
     )
 }
@@ -88,8 +87,7 @@ fn run(words: &[String]) -> Result<()> {
 fn options(out: &str, words: &[String]) -> Result<Options> {
     let mut found = Options {
         out: out.into(),
-        crowd: 0,
-        script: None,
+        script: "0.5 speed 1.4, 3 speed 0, 4 attack, 6 struck back 0.8".into(),
         from: 0.0,
         to: None,
         every: None,
@@ -116,8 +114,7 @@ fn options(out: &str, words: &[String]) -> Result<Options> {
 fn valued(found: &mut Options, word: &str, value: &str) -> Result<()> {
     let wrong = || say!("{word} cannot be {value}", "{word} 不能是 {value}");
     match word {
-        "--do" => found.script = Some(value.to_owned()),
-        "--crowd" => found.crowd = value.parse::<usize>().map_err(|_| wrong())?.min(60),
+        "--do" => found.script = value.to_owned(),
         "--from" => found.from = value.parse::<f32>().map_err(|_| wrong())?,
         "--to" => found.to = Some(value.parse::<f32>().map_err(|_| wrong())?),
         "--every" => found.every = Some(value.parse::<usize>().map_err(|_| wrong())?.max(1)),
@@ -212,10 +209,7 @@ fn wide(text: &str, width: usize) -> String {
 
 fn film(path: &Path, options: &Options) -> Result<()> {
     let (figure, graph) = open(path)?;
-    let mut story = match &options.script {
-        Some(script) => Story::told(&figure, &graph, script, options.ground)?,
-        None => Story::crowd(&figure, &graph, if options.crowd > 0 { options.crowd } else { 6 }),
-    };
+    let mut story = Story::told(&figure, &graph, &options.script, options.ground)?;
     let sheet = options.out.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("png"));
     let every = options.every.unwrap_or(if sheet { 15 } else { 2 });
     let to = options.to.unwrap_or(story.lasts);
@@ -237,9 +231,9 @@ fn film(path: &Path, options: &Options) -> Result<()> {
             continue;
         }
         painter.start();
-        for (n, id) in story.people.iter().enumerate() {
+        for id in &story.people {
             let Some(person) = story.world.person(*id) else { continue };
-            painter.person(&figure, person.bones(), Story::color(n))?;
+            painter.person(&figure, person.bones(), [1.0; 3])?;
         }
         let (eye, at) = story.camera(options.side);
         let picture = painter.picture(eye, at, 40.0)?;

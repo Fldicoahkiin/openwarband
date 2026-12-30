@@ -145,7 +145,7 @@ adds = {
 
 每次挨打都带着推多少米。1 米以内他退几步，5 米以内两脚滑着退，再大就飞出去。`push = true` 让他正好停在那么远的地方，`given` 是方向，用来选动作。`thrown` 把身体交给物理，躺着不动 0.8 秒后，他按趴着还是躺着的样子爬起来。
 
-`bumped` 由引擎发给被飞来的人撞到的人。平时它只是轻轻一推，让他晃一下，[`adds`](motion.md#adds) 把这一晃叠在他正在做的事上面。打开参数 [`crowd.knocks`](motion.md#bumped) 以后，撞得重的会让他踉跄或倒下，靠的是另外两条 `bumped` 的规则。
+`bumped` 由引擎发给被飞来的人撞到的人。平时它只是轻轻一推，让他晃一下，[`adds`](motion.md#adds) 把这一晃叠在他正在做的事上面。
 
 ```sh
 cargo run --release -p openwarband-motion --example act -- film examples/figure/fighter.lua blows.png --do "0.5 attack, 2 struck back 0.7, 4 struck left 3, 6 struck ahead 9"
@@ -153,19 +153,14 @@ cargo run --release -p openwarband-motion --example act -- film examples/figure/
 
 写完的文件和 [`examples/figure/man.lua`](../../examples/figure/man.lua) 一样。
 
-<a id="crowd"></a>
-## 5. 一群人
+<a id="video"></a>
+## 5. 做成视频
 
-不写 `--do` 时，`film` 让六个人走向一个人：
-
-```sh
-cargo run --release -p openwarband-motion --example act -- film examples/figure/man.lua crowd
-```
-
-名字没有 `.png` 后缀，所以写成一个文件夹，每秒 30 张图。用 [ffmpeg](https://ffmpeg.org) 把它们变成视频：
+名字没有 `.png` 后缀时，写成一个文件夹，每秒 30 张图。用 [ffmpeg](https://ffmpeg.org) 把它们变成视频：
 
 ```sh
-ffmpeg -framerate 30 -i crowd/%04d.png -pix_fmt yuv420p crowd.mp4
+cargo run --release -p openwarband-motion --example act -- film examples/figure/man.lua man
+ffmpeg -framerate 30 -i man/%04d.png -pix_fmt yuv420p man.mp4
 ```
 
 在游戏里，这些由插件来做：设置速度和方向，发 `attack`，得知谁打中了谁，给挨打的人发 `struck`，再让双方停一下。写法见[人](script.md#people)，[`examples/plugins/brawl`](../../examples/plugins/brawl/main.lua) 是一场能玩的打斗。

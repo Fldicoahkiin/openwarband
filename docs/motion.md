@@ -16,7 +16,7 @@ If you have never written one, begin with the [tutorial](motion-tutorial.md). Th
 - [Additions](#adds)
 - [What the model says](#model)
 - [Blows](#blows)
-- [Walking, alone and in a crowd](#crowds)
+- [Walking](#walking)
 - [Looking, checking and filming](#tools)
 - [Limits](#limits)
 
@@ -243,18 +243,14 @@ A thrown body collides with the ground and with walls, comes to rest, and gets u
 
 When a body flies into somebody who stands there, the engine sends him the event `bumped`, with the direction, the height, and a push of 0.3 m at most. A graph may let him sway: `{ from = "any", add = "jolt", on = "bumped" }`. The body flies on. Without a rule for `bumped` he stands there like a post. People walk over whoever lies still.
 
-With the parameter [`crowd.knocks`](parameters.md#crowd), the body loses speed to him, more if it hits him with the trunk than with a hand. The push is then as many metres as somebody flies who is thrown so fast, and the rules are written as for a blow: `{ from = "any", to = "thrown", on = "bumped", when = "push > 0.8" }`.
-
 Limbs that come off, bones that are hidden and joints that change while the game runs are not there yet. What is planned is under [Changing a skeleton](content.md#skeleton).
 
-<a id="crowds"></a>
-## Walking, alone and in a crowd
+<a id="walking"></a>
+## Walking
 
 Somebody who sets off has 83% of `speed` for two seconds, and all of it a second later. Up steps and slopes he has 70%. A wall stops him at once, and he does not slow down before it. How narrow a gap, how high a step and how steep a slope he can take is as [measured in the original](measurements.md#walking), scaled to his height.
 
-In a crowd, everybody walks straight on. Those who get too close to each other are softly pressed apart, so many can press in on one. A [target](script.md#people) gives way to nobody. How wide people are and how hard they press also follows [measurements of the original](measurements.md#crowd).
-
-All of these numbers are [parameters](parameters.md#walk). A plugin changes them for everybody while the game runs, with [`plugin.set_parameter`](script-api.md#plugin-set-parameter). With [`crowd.around`](parameters.md#crowd), people go around each other and slow down before whoever is in the way: they look 1.2 s ahead, and pass on the right if both sides are free.
+People walk through each other: whoever leads them gives each one a place of his own, as [`examples/plugins/brawl`](../examples/plugins/brawl/main.lua) does. All of these numbers are [parameters](parameters.md#walk). A plugin changes them for everybody while the game runs, with [`plugin.set_parameter`](script-api.md#plugin-set-parameter).
 
 <a id="tools"></a>
 ## Looking, checking and filming
@@ -262,17 +258,16 @@ All of these numbers are [parameters](parameters.md#walk). A plugin changes them
 ```sh
 cargo run --release -p openwarband-motion --example act -- look examples/figure/man.glb
 cargo run --release -p openwarband-motion --example act -- check examples/figure/man.lua
-cargo run --release -p openwarband-motion --example act -- film examples/figure/man.lua crowd.png
+cargo run --release -p openwarband-motion --example act -- film examples/figure/man.lua man.png
 ```
 
-`look` lists the bones that were found, all movements, and what could not be taken from the model as it is. `check` says what is wrong with a graph. `film` draws pictures without a window. If the name ends with `.png`, all of them go into one file, and otherwise into a folder. Without options, it shows six men who walk up to one.
+`look` lists the bones that were found, all movements, and what could not be taken from the model as it is. `check` says what is wrong with a graph. `film` draws pictures without a window. If the name ends with `.png`, all of them go into one file, and otherwise into a folder. Without `--do`, he walks, strikes, and is struck.
 
 | Option of `film` | Does |
 |---|---|
 | `--do "0.5 speed 1.4, 3 attack, 5 struck back 3"` | Shows one man who does what is written. Each entry is a second and then a value with its number, or an event. After an event there may be a direction (`ahead`, `back`, `left`, `right`) and a push in metres |
-| `--crowd 6` | How many walk up to him, 60 at most and 6 if left out |
-| `--stairs`, `--slope` | With `--do`: up ten stairs and down a slope, or the other way round |
-| `--side` | With `--do`: from the side, close to his legs |
+| `--stairs`, `--slope` | Up ten stairs and down a slope, or the other way round |
+| `--side` | From the side, close to his legs |
 | `--from 0`, `--to 10` | The seconds between which it films |
 | `--every 15` | Steps from one picture to the next. If left out, 15 for one file and 2 for a folder |
 | `--columns 6`, `--size 960x540` | Pictures in a row, and the size of each. These are also the values if left out |

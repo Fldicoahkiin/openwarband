@@ -6,7 +6,6 @@
 
 mod adding;
 mod bump;
-mod crowd;
 mod feet;
 mod figure;
 mod file;

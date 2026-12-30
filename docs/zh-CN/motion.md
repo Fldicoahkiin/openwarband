@@ -16,7 +16,7 @@
 - [叠加的动作](#adds)
 - [模型里写的](#model)
 - [挨打](#blows)
-- [走路和人多的时候](#crowds)
+- [走路](#walking)
 - [查看、检查和拍成画面](#tools)
 - [上限](#limits)
 
@@ -243,18 +243,14 @@ glTF 或 GLB 文件里的动作可以带 `extras`：
 
 飞出去的身体碰到站着的人时，引擎给他发一个 `bumped` 事件，带上方向、高度和推多少米，最多 0.3 米。可以让他晃一下：`{ from = "any", add = "jolt", on = "bumped" }`。身体接着飞。没有写 `bumped` 的规则时，他像柱子一样站着。躺着不动的人，别人会从身上走过去。
 
-打开参数 [`crowd.knocks`](parameters.md#crowd) 以后，身体会把一部分速度给他，用躯干撞比用手碰给得多。这时推多少米，是以这个速度被扔出去的人能飞多远，规则和挨打一样写：`{ from = "any", to = "thrown", on = "bumped", when = "push > 0.8" }`。
-
 断肢、隐藏骨头和运行中改关节还没有做，打算怎样做见[运行时改骨架](content.md#skeleton)。
 
-<a id="crowds"></a>
-## 走路和人多的时候
+<a id="walking"></a>
+## 走路
 
 上路头两秒是 `speed` 的 83%，再过一秒到全部。上台阶和上坡时是 70%。墙把他当场挡住，不提前减速。能过多窄的缝、上多高的台阶和多陡的坡，照[原版的实测](measurements.md#walking)，按身高缩放。
 
-人多的时候，每个人照直走，离得太近的互相轻轻挤开，所以很多人能一起压到一个人面前。[target](script.md#people) 不让任何人。多宽、挤得多用力，也是照[原版的实测](measurements.md#crowd)定的。
-
-这些数都是[参数](parameters.md#walk)，插件用 [`plugin.set_parameter`](script-api.md#plugin-set-parameter) 在游戏运行时改，对所有人起作用。打开 [`crowd.around`](parameters.md#crowd)，人会绕开别人，前面有人挡着就慢下来：往前看 1.2 秒，两边都空着时从右边过。
+人能互相穿过去，所以由指挥他们的一方给每个人一个位置，[`examples/plugins/brawl`](../../examples/plugins/brawl/main.lua) 就是这样做的。这些数都是[参数](parameters.md#walk)，插件用 [`plugin.set_parameter`](script-api.md#plugin-set-parameter) 在游戏运行时改，对所有人起作用。
 
 <a id="tools"></a>
 ## 查看、检查和拍成画面
@@ -262,17 +258,16 @@ glTF 或 GLB 文件里的动作可以带 `extras`：
 ```sh
 cargo run --release -p openwarband-motion --example act -- look examples/figure/man.glb
 cargo run --release -p openwarband-motion --example act -- check examples/figure/man.lua
-cargo run --release -p openwarband-motion --example act -- film examples/figure/man.lua crowd.png
+cargo run --release -p openwarband-motion --example act -- film examples/figure/man.lua man.png
 ```
 
-`look` 列出认出的骨头、全部动作，以及模型里没能照原样采用的地方。`check` 指出动画图哪里不对。`film` 不开窗口画出图片，名字以 `.png` 结尾时全部拼成一张，否则写进一个文件夹。不写选项时，它让六个人走向一个人。
+`look` 列出认出的骨头、全部动作，以及模型里没能照原样采用的地方。`check` 指出动画图哪里不对。`film` 不开窗口画出图片，名字以 `.png` 结尾时全部拼成一张，否则写进一个文件夹。不写 `--do` 时，他走几步，打一下，再挨一下。
 
 | `film` 的选项 | 作用 |
 |---|---|
 | `--do "0.5 speed 1.4, 3 attack, 5 struck back 3"` | 只有一个人，照写的来演。每一项先写第几秒，再写参数和数值，或者写事件。事件后面可以加方向（`ahead`、`back`、`left`、`right`）和推多少米 |
-| `--crowd 6` | 几个人走过来，最多 60，不写时是 6 |
-| `--stairs`、`--slope` | 和 `--do` 一起用：走上十级台阶，再走下一段斜坡；或者反过来走 |
-| `--side` | 和 `--do` 一起用：从侧面贴近腿拍 |
+| `--stairs`、`--slope` | 走上十级台阶，再走下一段斜坡；或者反过来走 |
+| `--side` | 从侧面贴近腿拍 |
 | `--from 0`、`--to 10` | 从第几秒拍到第几秒 |
 | `--every 15` | 每几步一张。不写时，拼成一张图是 15，写进文件夹是 2 |
 | `--columns 6`、`--size 960x540` | 一行几张，每张多大，不写时就是这两个值 |

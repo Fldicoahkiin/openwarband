@@ -928,8 +928,8 @@ pub const FUNCTIONS: &[Function] = &[
             field(
                 "name",
                 Kind::Text,
-                "One of [`plugin.parameters()`](#plugin-parameters), such as `crowd.around`.",
-                "[`plugin.parameters()`](#plugin-parameters) 里的一个，例如 `crowd.around`。",
+                "One of [`plugin.parameters()`](#plugin-parameters), such as `walk.brakes`.",
+                "[`plugin.parameters()`](#plugin-parameters) 里的一个，例如 `walk.brakes`。",
             ),
             field(
                 "value",
@@ -940,8 +940,8 @@ pub const FUNCTIONS: &[Function] = &[
         ],
         gives: Gives::Nothing,
         text: text(
-            "Changes one of the [parameters](parameters.md) of the engine for everybody, from the next step on, such as how [people in a crowd](motion.md#crowds) behave towards each other. If several plugins set the same one, the last counts, and the player counts before all of them. When a plugin ends, what it has set ends with it.",
-            "改变引擎的一个[参数](parameters.md)，下一步起对所有人起作用，例如[人多时](motion.md#crowds)怎样相处。几个插件都设了同一个时，最后设的算；玩家设的排在所有插件前面。插件停止时，它设的也一起失效。",
+            "Changes one of the [parameters](parameters.md) of the engine for everybody, from the next step on, such as how fast [people turn while they walk](motion.md#walking). If several plugins set the same one, the last counts, and the player counts before all of them. When a plugin ends, what it has set ends with it.",
+            "改变引擎的一个[参数](parameters.md)，下一步起对所有人起作用，例如人[边走边转](motion.md#walking)有多快。几个插件都设了同一个时，最后设的算；玩家设的排在所有插件前面。插件停止时，它设的也一起失效。",
         ),
         changes: true,
     },

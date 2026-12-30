@@ -3,12 +3,11 @@
 use crate::{
     Floor, Graph, Ground, Obstacle, Person, Rigid, STEP, Trunk,
     bump::{Bump, MOST_BUMPS, Meets, Posts, Touching},
-    crowd::Marks,
     parameters::Rules,
     person::Loosen,
     physique::Physique,
     rigid::{between, spin_of},
-    touch::{Hit, Whom},
+    touch::{Hit, Marks, Whom},
 };
 use glam::{Quat, Vec3};
 use rapier3d::{
@@ -272,7 +271,6 @@ pub struct World {
     groups: [u32; GROUPS as usize],
     next: u32,
     pub(crate) rules: Rules,
-    pub(crate) watched: bool,
     times: Times,
     threads: Option<usize>,
 }
@@ -280,11 +278,8 @@ pub struct World {
 /// How long the parts of a step have taken.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Times {
-    /// Graphs, movements and feet, and making room.
+    /// Graphs, movements and feet.
     pub people: Duration,
-    /// Of that, people who go around each other. It is the sum of what all threads have worked for it, and
-    /// only known if times are watched.
-    pub room: Duration,
     /// Bodies that hit people who stand.
     pub bumps: Duration,
     pub physics: Duration,
@@ -322,7 +317,6 @@ impl World {
             groups: [0; GROUPS as usize],
             next: 0,
             rules: Rules::default(),
-            watched: false,
             times: Times::default(),
             threads: None,
         }
@@ -419,11 +413,6 @@ impl World {
         self.threads.unwrap_or_else(more)
     }
 
-    /// Whether [`Self::times`] are wanted. To look at the clock takes a little time as well.
-    pub fn watch_times(&mut self, watched: bool) {
-        self.watched = watched;
-    }
-
     /// How long the parts of the last step have taken.
     pub fn times(&self) -> Times {
         self.times
@@ -432,8 +421,7 @@ impl World {
     /// Goes on by [`STEP`].
     pub fn step(&mut self) {
         let start = Instant::now();
-        let crowd = self.crowd();
-        let sorted = start.elapsed();
+        let rules = self.rules;
         let mut people = std::mem::take(&mut self.people);
         for someone in people.values_mut() {
             someone.goes = !someone.person.wait();
@@ -441,15 +429,13 @@ impl World {
         }
         // Nobody sees what the others do in this step, so they can all go on at the same time.
         let threads = self.threads_for(people.len());
-        let going = people.iter_mut().filter(|(_, someone)| someone.goes);
+        let going = people.values_mut().filter(|someone| someone.goes);
         if threads > 1 {
             let mut going: Vec<_> = going.collect();
-            let step = |(id, someone): &mut (&PersonId, &mut Someone)| {
-                someone.person.step(**id, &self.solids, &crowd);
-            };
+            let step = |someone: &mut &mut Someone| someone.person.step(&self.solids, &rules);
             pool(threads).install(|| going.par_iter_mut().for_each(step));
         } else {
-            going.for_each(|(id, someone)| someone.person.step(*id, &self.solids, &crowd));
+            going.for_each(|someone| someone.person.step(&self.solids, &rules));
         }
         for (id, someone) in people.iter_mut().filter(|(_, someone)| someone.goes) {
             match someone.person.ask.take() {
@@ -466,8 +452,7 @@ impl World {
                 self.settle(someone);
             }
         }
-        self.times =
-            Times { people: start.elapsed(), room: sorted + crowd.took(), ..Times::default() };
+        self.times = Times { people: start.elapsed(), ..Times::default() };
         if people.values().any(|someone| someone.body.as_ref().is_some_and(Body::goes)) {
             let start = Instant::now();
             let touching = self.meet(&mut people);
@@ -559,7 +544,7 @@ impl World {
             );
             // Hands, feet and what is held go through other bodies. There would be hundreds of touches
             // where some lie on each other, and nobody misses these.
-            let light = part.sticks_out || part.mass < whole * LIGHT || !self.rules.knocks;
+            let light = part.sticks_out || part.mass < whole * LIGHT;
             let own = if light { alone(group) } else { groups(group) };
             let shape = shape.mass(part.mass).friction(0.8).collision_groups(own);
             let shape = if part.sticks_out {

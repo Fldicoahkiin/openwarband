@@ -472,11 +472,11 @@
 <a id="plugin-set-parameter"></a>
 ## `plugin.set_parameter(name, value)`
 
-改变引擎的一个[参数](parameters.md)，下一步起对所有人起作用，例如[人多时](motion.md#crowds)怎样相处。几个插件都设了同一个时，最后设的算；玩家设的排在所有插件前面。插件停止时，它设的也一起失效。
+改变引擎的一个[参数](parameters.md)，下一步起对所有人起作用，例如人[边走边转](motion.md#walking)有多快。几个插件都设了同一个时，最后设的算；玩家设的排在所有插件前面。插件停止时，它设的也一起失效。
 
 | | | |
 |---|---|---|
-| `name` | 文字 | [`plugin.parameters()`](#plugin-parameters) 里的一个，例如 `crowd.around`。 |
+| `name` | 文字 | [`plugin.parameters()`](#plugin-parameters) 里的一个，例如 `walk.brakes`。 |
 | `value` |  | 数字；只有开和关的是 true 或 false。超出范围时取最近的。 |
 
 <a id="plugin-parameters"></a>

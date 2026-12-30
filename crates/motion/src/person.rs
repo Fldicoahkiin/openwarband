@@ -1,9 +1,8 @@
 //! Someone who moves as an animation graph says.
 
 use crate::{
-    Figure, Ground, Leftover, PersonId, Rigid, Trunk,
+    Figure, Ground, Leftover, Rigid, Trunk,
     adding::Adding,
-    crowd::{Crowd, Stander, Yielding},
     feet::{Feet, Walk, Wish},
     footing::{Around, Footing, smooth},
     graph::{Fact, Facts, Graph, Rule, Take},
@@ -150,7 +149,6 @@ pub struct Person {
     /// up as far away as the push says.
     sway: Fade,
     /// How he gets out of the way of others.
-    yielding: Yielding,
     /// Steps for which nothing moves.
     held: u32,
     /// Whether the graph has changed since the last step.
@@ -270,7 +268,6 @@ impl Person {
             begun: 1,
             slide: Fade::default(),
             sway: Fade::default(),
-            yielding: Yielding::default(),
             held: 0,
             renewed: false,
             jumped: false,
@@ -699,8 +696,7 @@ impl Person {
     }
 
     /// One step, up to where physics takes over.
-    pub(crate) fn step(&mut self, id: PersonId, ground: &dyn Ground, crowd: &Crowd) {
-        let rules = *crowd.rules();
+    pub(crate) fn step(&mut self, ground: &dyn Ground, rules: &Rules) {
         self.follow(&rules.walk);
         let was_loose = self.loose;
         let mut begun = self.decide();
@@ -749,7 +745,7 @@ impl Person {
         if !on_ground {
             self.feet.release();
         }
-        let around = (ground, crowd, self.stander(id, rules.width));
+        let around = (ground, &rules.walk);
         let speed = self.advance(&begun, switches || renewed, on_ground, around);
         // The feet want to know where the new movement, with steps as long as they are now, would have
         // had them a step ago.
@@ -758,7 +754,7 @@ impl Person {
         begun.base |= switches || renewed;
         let joined = (joins || switches).then(|| self.join(&begun, &start));
         if begun.base {
-            self.flinch(&rules);
+            self.flinch(rules);
         }
         self.local.clear();
         self.local.extend_from_slice(&self.target);
@@ -936,7 +932,7 @@ impl Person {
         begun: &Begun,
         changes: bool,
         on_ground: bool,
-        (ground, crowd, own): (&dyn Ground, &Crowd, Stander),
+        (ground, walk): (&dyn Ground, &Gait),
     ) -> Vec3 {
         let (figure, graph) = (self.figure.clone(), self.graph.clone());
         let round = self.base.round(&graph, &figure, &self.takes);
@@ -987,8 +983,7 @@ impl Person {
         let before = self.root.at;
         self.advance_time();
         if let (Some(round), Some(wanted)) = (round, wanted) {
-            let speed = crowd.make_room(&own, wanted + slide, &mut self.yielding);
-            let speed = self.keep_clear(speed, ground, &crowd.rules().walk);
+            let speed = self.keep_clear(wanted + slide, ground, walk);
             let ahead = facing * round.way.normalize_or_zero();
             // Someone who still goes much faster than this walk is meant for does not take faster steps
             // than legs can.
@@ -1011,8 +1006,7 @@ impl Person {
             let to = self.base.parts(&graph, &figure, &self.takes, 0.0);
             self.root = self.root * self.carried(&from, &to);
             let speed = (self.root.at - before) / STEP + slide;
-            let speed = crowd.make_room(&own, speed, &mut self.yielding);
-            self.root.at = before + self.keep_clear(speed, ground, &crowd.rules().walk) * STEP;
+            self.root.at = before + self.keep_clear(speed, ground, walk) * STEP;
         }
         (self.root.at - before) / STEP
     }

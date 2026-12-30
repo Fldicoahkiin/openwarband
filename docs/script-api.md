@@ -472,11 +472,11 @@ Takes it away.
 <a id="plugin-set-parameter"></a>
 ## `plugin.set_parameter(name, value)`
 
-Changes one of the [parameters](parameters.md) of the engine for everybody, from the next step on, such as how [people in a crowd](motion.md#crowds) behave towards each other. If several plugins set the same one, the last counts, and the player counts before all of them. When a plugin ends, what it has set ends with it.
+Changes one of the [parameters](parameters.md) of the engine for everybody, from the next step on, such as how fast [people turn while they walk](motion.md#walking). If several plugins set the same one, the last counts, and the player counts before all of them. When a plugin ends, what it has set ends with it.
 
 | | | |
 |---|---|---|
-| `name` | text | One of [`plugin.parameters()`](#plugin-parameters), such as `crowd.around`. |
+| `name` | text | One of [`plugin.parameters()`](#plugin-parameters), such as `walk.brakes`. |
 | `value` |  | A number, or true or false for what is on or off. The nearest number that is allowed is taken. |
 
 <a id="plugin-parameters"></a>

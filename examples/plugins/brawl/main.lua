@@ -1,16 +1,10 @@
--- Men who follow graphs of movements press in on one of them, strike, and are thrown.
+-- Men who follow graphs of movements come at one of them, strike, and are thrown.
 --
 -- The graph in man.lua says how they move. This file only says who goes where, who strikes when, and
 -- what a blow does.
 
 local scene, settings = plugin.scene, plugin.settings
 local sin, cos, min, max, abs, atan2, pi = math.sin, math.cos, math.min, math.max, math.abs, math.atan2, math.pi
-
--- How people behave towards each other is up to the engine. These are off, unless somebody wants them.
-for _, name in ipairs({ "around", "knocks" }) do plugin.set_parameter("crowd." .. name, settings[name]) end
-plugin.on_setting = function(name, value)
-	if name == "around" or name == "knocks" then plugin.set_parameter("crowd." .. name, value) end
-end
 
 local start = scene.entry(0) or { x = 0, y = 0, z = 0, yaw = 0 }
 local hero = plugin.person("man.lua", start.x, start.y, start.z, start.yaw)
@@ -95,25 +89,22 @@ local function on_their_feet(now, x, y)
 	return up
 end
 
--- All of them run straight at the hero, and whoever is close enough strikes. The rest push from behind.
-local function press(up, now, x, y)
-	for _, one in ipairs(up) do
-		one.man:set("speed", max(0, min(3.4, (one.far - 0.7) * 3)))
-		strike(one.man, x, y, one.far < 1.7 and not hero:state().flies and now or -1, 1 + 2 * math.random())
-	end
-end
+-- Each one has a place of his own on a ring around the hero: the two who are nearest strike, and the others
+-- wait. How many the rings hold, how far away they are, and how many radians are between two places.
+local rings = { { 2, 1.65, 1.2 }, { 8, 3.3, 0.75 }, { 1000, 4.8, 0.55 } }
 
--- Or each one has a place of his own around the hero: the two who are nearest strike, and the others wait.
 local function surround(up, now, x, y)
+	local ring, first = 1, 1
 	for rank, one in ipairs(up) do
-		local man, ring, apart = one.man, rank <= 2 and 1.65 or 3.3, rank <= 2 and 1.2 or 0.7
+		if rank - first >= rings[ring][1] then ring, first = ring + 1, rank end
+		local man, away, apart = one.man, rings[ring][2], rings[ring][3]
 		-- Nobody stands where somebody else does who is nearer.
-		for k = 1, rank - 1 do
+		for k = first, rank - 1 do
 			local off = wrap(one.angle - up[k].angle)
 			if abs(off) < apart then one.angle = up[k].angle + (off < 0 and -apart or apart) end
 		end
-		local gx, gy = x - sin(one.angle) * ring - one.x, y + cos(one.angle) * ring - one.y
-		local away = math.sqrt(gx * gx + gy * gy)
+		local gx, gy = x - sin(one.angle) * away - one.x, y + cos(one.angle) * away - one.y
+		away = math.sqrt(gx * gx + gy * gy)
 		man:set("speed", away > 0.25 and max(0.7, min(1.8, away)) or 0)
 		if away > 0.8 then
 			man:face(atan2(-gx, gy))
@@ -127,8 +118,8 @@ end
 local function command(now)
 	if #men < settings.men then come(#men + 1) end
 	local x, y = hero:place()
-	local up = on_their_feet(now, x, y);
-	(settings.places and surround or press)(up, now, x, y)
+	local up = on_their_feet(now, x, y)
+	surround(up, now, x, y)
 	return up[1]
 end
 

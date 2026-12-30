@@ -62,7 +62,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let graph = Arc::new(graph.map_err(|problems| problems[0].to_string())?);
 
     let mut world = World::new();
-    world.watch_times(true);
     let c = |x: f32, y: f32| Vec3::new(x, y, 0.0) * 200.0;
     let ground = [c(-1., -1.), c(1., -1.), c(1., 1.), c(-1., -1.), c(1., 1.), c(-1., 1.)];
     world.add_solid(&ground).ok_or("there is no ground")?;
@@ -110,8 +109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     row("people whom physics moves", &|step| step.loose as f32, 0);
     row("  of those, lying still for half a second", &|step| step.lie as f32, 0);
     row("a whole step, ms", &|step| step.whole, 2);
-    row("  graphs, movements, feet and room, ms", &|step| ms(step.times.people), 2);
-    row("    room alone, on all threads, ms", &|step| ms(step.times.room), 2);
+    row("  graphs, movements and feet, ms", &|step| ms(step.times.people), 2);
     row("  bodies that hit people, ms", &|step| ms(step.times.bumps), 2);
     row("  physics, ms", &|step| ms(step.times.physics), 2);
     row("  who hits whom, ms", &|step| ms(step.times.hits), 2);

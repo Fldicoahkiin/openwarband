@@ -2,7 +2,6 @@
 
 use crate::{
     Figure, PersonId, Rigid, STEP, World,
-    crowd::Mark,
     physique::{longest, points},
     rigid::between,
     world::{Someone, from, pool, pose, to},
@@ -231,6 +230,26 @@ fn ball(start: Vec3, way: Vec3, radius: f32, other: &Placed) -> Option<(f32, Vec
     let hit = cast_shapes(&at, to(way), &ball, &place, to(Vec3::ZERO), other.shape, options);
     let share = hit.ok()??.time_of_impact;
     Some((share, touch(share).map_or(start + way * share, |(_, at)| at)))
+}
+
+/// A target, and where it was a step ago.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Mark {
+    pub target: Target,
+    pub was: Vec3,
+}
+
+pub(crate) type Marks = std::collections::BTreeMap<TargetId, Mark>;
+
+/// Metres a second above which a target has not gone somewhere, but has been put there.
+const PUT: f32 = 15.0;
+
+impl Target {
+    /// How fast it goes, if it was somewhere else a step ago.
+    pub(crate) fn speed(&self, was: Vec3) -> Vec3 {
+        let speed = (self.at - was) / STEP;
+        if speed.length() <= PUT { speed } else { Vec3::ZERO }
+    }
 }
 
 impl World {
