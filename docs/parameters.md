@@ -50,13 +50,16 @@ If several change the same one, the one farther down in this table counts. Of tw
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
 | `ai.apart` | 1 | 0.1, 100 | chosen for this engine | Metres between two people of a division that holds a place. |
+| `ai.breaks` | 15 | 0, 1000 | chosen for this engine | Metres from the enemy at which a division that charges breaks its rows, and each goes for his own. |
 | `ai.close` | 4 | 0, 1000 | chosen for this engine | Metres within which he takes a weapon for fighting nearby instead. |
 | `ai.guards` | 6 | 0, 1000 | chosen for this engine | Metres within which he goes for an enemy though he is told to hold a place. |
 | `ai.holds` | 0.18 | 0, 60 | set after measurements of the original | Seconds at most that he holds a strike that is ready before he releases it. |
 | `ai.moves` | 0.2 | 0, 60 | chosen for this engine | Seconds until he decides again where to go. |
 | `ai.parries` | 0.5 | 0, 1 | chosen for this engine | How likely he is to parry a strike that he sees coming. |
 | `ai.rests` | 1.36 | 0, 60 | set after measurements of the original | Seconds at most from the end of a strike until he readies the next one. |
+| `ai.room` | 0.85 | 0, 100 | chosen for this engine | Metres within which somebody of his own who stands right in front of him makes him wait. |
 | `ai.row` | 10 | 1, 1000 | chosen for this engine | How many of them stand side by side. |
+| `ai.shares` | 1.5 | 0, 1000 | chosen for this engine | Metres farther that he goes for an enemy whom nobody else fights, for each one who fights a nearer one. |
 | `ai.shoots` | 60 | 0, 1000 | chosen for this engine | Metres from which on somebody shoots at an enemy instead of coming closer. |
 | `ai.thinks` | 0.5 | 0.02, 60 | chosen for this engine | Seconds until somebody looks again for whom to fight and what to do. |
 

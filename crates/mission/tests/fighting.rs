@@ -429,3 +429,69 @@ fn whoever_flees_runs_from_the_enemy_and_is_gone_at_the_edge() {
     assert!(!mission.agents.there[1]);
     assert_eq!(mission.agents.lives[1].status, Status::Routed);
 }
+
+/// So many of each side in one heap, so far apart, who do what they want to.
+fn armies(own: usize, theirs: usize, far: f32) -> Mission {
+    let mut mission = duel(far, &[SWORD], &[SWORD]);
+    for (team, count) in [(0, own), (1, theirs)] {
+        for n in 1..count {
+            let mut gear = Gear::default();
+            gear.items[0] = Some(Item::new(&mission.rules.items, SWORD, 0));
+            let at = Vec3::new((n % 5) as f32 * 0.8, team as f32 * far + (n / 5) as f32 * 0.8, 0.0);
+            let who = Arrival {
+                kind: Kind::Human,
+                origin: Origin { troop: 1, party: -1, entry: 0, dna: n as u32 },
+                able: Able::default(),
+                at: Frame::upright(at, if team == 0 { 0.0 } else { std::f32::consts::PI }),
+                health: 50.0,
+                side: Side { team, group: team, ..Side::default() },
+                gear,
+                scale: 1.0,
+            };
+            mission.arrive(who).unwrap();
+        }
+    }
+    mission.agents.minds.iter_mut().for_each(|mind| mind.steered = false);
+    mission
+}
+
+#[test]
+fn a_division_charges_side_by_side_and_shares_the_enemies() {
+    let mut mission = armies(10, 10, 60.0);
+    go(&mut mission, 5.0);
+    let mut across: Vec<f32> = (mission.agents.iter())
+        .filter(|id| mission.agents.sides[*id].team == 0)
+        .map(|id| mission.agents.bodies[id].at.x)
+        .collect();
+    across.sort_by(f32::total_cmp);
+    // Ten in a row, a metre from one to the next.
+    let gaps: Vec<f32> = across.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    assert!(gaps.iter().all(|gap| (0.8..1.3).contains(gap)), "{gaps:?}");
+    // When they meet, nobody has more than two against him.
+    while mission.agents.bodies[0].at.distance(mission.agents.bodies[1].at) > 6.0 {
+        go(&mut mission, 0.25);
+    }
+    let targets: Vec<AgentId> =
+        mission.agents.minds.iter().filter_map(|mind| mind.behavior_target).collect();
+    let most = targets.iter().map(|id| targets.iter().filter(|other| *other == id).count()).max();
+    assert!(most.unwrap() <= 2, "{targets:?}");
+}
+
+#[test]
+fn orders_say_how_a_division_stands() {
+    let wide = |orders: &[i64]| {
+        let mut mission = armies(12, 1, 200.0);
+        orders.iter().for_each(|order| mission.order(0, 9, *order));
+        go(&mut mission, 8.0);
+        let own = mission.agents.iter().filter(|id| mission.agents.sides[*id].team == 0);
+        let x: Vec<f32> = own.map(|id| mission.agents.bodies[id].at.x).collect();
+        x.iter().fold(f32::MIN, |a, b| a.max(*b)) - x.iter().fold(f32::MAX, |a, b| a.min(*b))
+    };
+    // Ten side by side if nobody says anything, twelve in one row, and six in two.
+    let near = |own: f32, wanted: f32| assert!((own - wanted).abs() < 1.0, "{own}, not {wanted}");
+    near(wide(&[]), 9.0);
+    near(wide(&[22]), 11.0);
+    near(wide(&[23]), 5.0);
+    // Told to spread out twice.
+    near(wide(&[8, 8]), 13.5);
+}

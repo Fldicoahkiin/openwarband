@@ -159,6 +159,18 @@ impl Paths {
         false
     }
 
+    /// A point so far beside another one, or as far as the mesh goes.
+    pub fn beside(&self, at: Vec3, by: Vec3) -> Vec3 {
+        if by == Vec3::ZERO || self.is_empty() {
+            return at + by;
+        }
+        let Some(begin) = self.at(at) else { return at };
+        let shares = [1.0, 0.75, 0.5, 0.25].map(|share| at + by * share);
+        let good =
+            |to: &Vec3| self.at(*to).is_some_and(|end| self.is_straight(at, begin, *to, end));
+        shares.into_iter().find(good).unwrap_or(at)
+    }
+
     /// The points to go to one after the other, the last of which is the goal. None if he can go straight there,
     /// or if the mesh does not say how to get there.
     pub fn way(&self, from: Vec3, to: Vec3) -> Vec<Vec3> {
@@ -299,6 +311,17 @@ mod tests {
         let (from, to) = (Vec3::new(28.0, 4.0, 0.0), Vec3::new(28.0, 20.0, 0.0));
         let way = walled.way(from, to);
         assert!(way.iter().rev().skip(1).all(|at| at.x >= 32.0 && at.x < 33.0), "{way:?}");
+    }
+
+    #[test]
+    fn a_point_beside_another_stays_on_the_mesh() {
+        let walled = field(&["......", ".###..", "......"]);
+        let at = Vec3::new(4.0, 12.0, 0.0);
+        assert_eq!(walled.beside(at, Vec3::NEG_X * 3.0), at - Vec3::X * 3.0);
+        // The wall begins 4 m to the right.
+        assert_eq!(walled.beside(at, Vec3::X * 6.0), at + Vec3::X * 3.0);
+        assert_eq!(walled.beside(at, Vec3::ZERO), at);
+        assert_eq!(Paths::default().beside(at, Vec3::X), at + Vec3::X);
     }
 
     #[test]
