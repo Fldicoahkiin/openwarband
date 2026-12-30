@@ -296,7 +296,10 @@ impl Making<'_> {
             _ => String::new(),
         };
         let (kind, written) = match kind {
-            "picture" => mesh(value, table, given, own)?,
+            "picture" => match mesh(value, table, given, own)? {
+                Some(made) => made,
+                None => return Ok(()),
+            },
             "text" => (Kind::Text(flags(table)?), written),
             _ => (style(table)?.map_or_else(|| flags(table).map(Kind::Button), Ok)?, written),
         };
@@ -409,20 +412,20 @@ impl Making<'_> {
     }
 }
 
-/// The mesh of a picture: a name in the files, or a number of the module.
+/// The mesh of a picture: a name in the files, or a number of the module. None if it is to be given and is not.
 fn mesh(
     value: &Value,
     table: &Table,
     given: &Given,
     own: Option<&Datum>,
-) -> Answer<(Kind, String)> {
+) -> Answer<Option<(Kind, String)>> {
     let of = |datum: &Datum| match datum {
         Datum::Number(number) => Some((Kind::Mesh(*number as i64), String::new())),
         Datum::Text(name) => Some((Kind::Named, name.clone())),
         Datum::Lines(_) => None,
     };
     if let Some(made) = own.and_then(of) {
-        return Ok(made);
+        return Ok(Some(made));
     }
     let Some(mesh) = table.get("mesh") else {
         return Err(Problem::new(
@@ -432,10 +435,10 @@ fn mesh(
     };
     match &mesh.kind {
         Is::Text(name) => match alone(name) {
-            Some(name) => Ok(given.get(name).and_then(of).unwrap_or((Kind::Named, String::new()))),
-            None => Ok((Kind::Named, filled(name, given))),
+            Some(name) => Ok(given.get(name).and_then(of)),
+            None => Ok(Some((Kind::Named, filled(name, given)))),
         },
-        Is::Number(number) => Ok((Kind::Mesh(*number as i64), String::new())),
+        Is::Number(number) => Ok(Some((Kind::Mesh(*number as i64), String::new()))),
         _ => Err(wrong(mesh, "mesh", "the name of a mesh", "网格的名称")),
     }
 }
@@ -698,6 +701,20 @@ mod tests {
         assert_eq!(screen.parts()[0].kind, Kind::Mesh(7));
         assert_eq!(screen.parts()[1].text, "Hello");
         assert_eq!(screen.parts()[1].color, Some([1.0, 0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn the_picture_of_a_menu_lies_over_the_parchment() {
+        let (_, menu) = ORIGINAL.iter().find(|(name, _)| *name == "menu").unwrap();
+        let page = Page::read(menu).unwrap();
+        let meshes = |data: Data| -> Vec<_> {
+            let screen = made(&page, data);
+            let pictures = screen.parts().iter().filter(|part| part.kind == Kind::Named);
+            pictures.map(|part| part.text.clone()).collect()
+        };
+        assert_eq!(meshes(Data::new()), ["load_window"]);
+        let picture = Datum::Text("pic_town".into());
+        assert_eq!(meshes([("background".into(), picture)].into()), ["load_window", "pic_town"]);
     }
 
     #[test]

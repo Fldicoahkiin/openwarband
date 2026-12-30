@@ -2,7 +2,9 @@
 return {
 	dark = true,
 
-	{ "picture", name = "background", mesh = "load_window" },
+	-- The module's picture is multiplied onto the parchment.
+	{ "picture", mesh = "load_window" },
+	{ "picture", name = "background", mesh = "{background}" },
 	{ "text", name = "said", at = { 334.4, 688.6 }, size = { 650, 0 }, align = "top center", scale = 1.2,
 		colour = "{colour}" },
 

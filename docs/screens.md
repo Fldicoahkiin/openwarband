@@ -49,7 +49,8 @@ This is all of a game menu:
 return {
 	dark = true,
 
-	{ "picture", name = "background", mesh = "load_window" },
+	{ "picture", mesh = "load_window" },
+	{ "picture", name = "background", mesh = "{background}" },
 	{ "text", name = "said", at = { 334.4, 688.6 }, size = { 650, 0 }, align = "top center", scale = 1.2,
 		colour = "{colour}" },
 	{ "box", name = "choices", at = { 332.3, 35 }, size = { 0, 240 }, flow = "down", step = 40,
