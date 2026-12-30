@@ -107,6 +107,19 @@ Forty foot soldiers on two sides fight each other for 45 seconds, recorded 77 ti
 
 - The body lies still 1.2 to 2.5 s after death, less than 1.3 m from where the man died, with a median of 0.7 m.
 
+**Being knocked down**
+
+Two more fights: one side with maces and hammers, 113 hits, and one side with horsemen, 116 hits.
+
+- Falling is `strike_fall_back_rise`, and takes 1.71 s until the man stands again. `actions.txt` says 1.7. He stays where he is.
+- No sword, axe or spear knocked anybody down. Weapons with `itp_can_knock_down` in the table of items do, and not every time: `itm_maul` 3 of 5, `itm_knockdown_mace` 3 of 10, and `itm_mace_4`, `itm_warhammer` and `itm_military_hammer` none of 17 together.
+- [ ] How the chance is worked out. There are not enough hits yet to tell.
+
+**Being ridden down**
+
+- 6 of 24 fell, as above. The others stumbled, with the movement `jump_end` and no damage.
+- Nobody is pushed away: they moved less than 0.1 m in the half second after it.
+
 **How many one strike hits**
 
 - In 133 hits, no strike hit two people.
