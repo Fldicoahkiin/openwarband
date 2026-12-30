@@ -119,6 +119,7 @@ cargo run --release --bin openwarband-window -- examples/plugins/blockman --game
 | 让角色走路、打斗、倒下 | [教程：一个会打的角色](docs/zh-CN/motion-tutorial.md)，再看[动作](docs/zh-CN/motion.md) |
 | 做特效和声音 | [特效](docs/zh-CN/effects.md) |
 | 做会蠕动、发光、溶解的表面 | [表面](docs/zh-CN/surfaces.md) |
+| 做界面，或者改模组的界面 | [界面](docs/zh-CN/screens.md) |
 | 让 AI 来玩或测试 | [AI 接口](docs/zh-CN/ai.md)，再看[它的工具](docs/zh-CN/ai-tools.md) |
 | 了解游戏的场景怎样画出来 | [场景](docs/zh-CN/places.md) |
 | 改场景、比较两份场景，或者检查场景里的问题 | [改场景](docs/zh-CN/editing.md) |

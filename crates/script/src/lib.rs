@@ -29,6 +29,7 @@ mod places;
 mod program;
 mod realms;
 mod save;
+mod screens;
 mod slots;
 mod state;
 mod text;
@@ -48,12 +49,13 @@ pub use program::{Part, Program};
 pub use state::{Kind, Position, Slots, State};
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 8] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 9] = [
     numbers::OPERATIONS,
     outside::OPERATIONS,
     parties::OPERATIONS,
     places::OPERATIONS,
     realms::OPERATIONS,
+    screens::OPERATIONS,
     slots::OPERATIONS,
     troops::OPERATIONS,
     words::OPERATIONS,

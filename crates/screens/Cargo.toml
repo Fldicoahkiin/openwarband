@@ -1,0 +1,12 @@
+[package]
+name = "openwarband-screens"
+description = "Menus, dialogs and signs: parts in a tree, texts in the fonts of the game, and what is pressed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+openwarband-table = { path = "../table" }
+unicode-linebreak = "0.1.5"

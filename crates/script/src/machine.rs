@@ -23,6 +23,7 @@ use crate::{
     text::{MOST_TEXT, fill, within},
 };
 use openwarband_module::{Problem, Row};
+use openwarband_screens::Screens;
 use openwarband_words::{Words, say};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -148,6 +149,8 @@ pub struct Machine {
     pub answers: Option<Answers>,
     pub options: Options,
     pub keys: Keys,
+    /// What scripts show over the picture.
+    pub screens: Screens,
     /// What the engine can do, in the order of the list of all operations.
     does: Vec<Option<How>>,
     missing: BTreeMap<u32, Missing>,
@@ -201,6 +204,7 @@ impl Machine {
             answers: None,
             options: Options::default(),
             keys: Keys::default(),
+            screens: Screens::default(),
             does,
             missing: BTreeMap::new(),
             events: vec![],

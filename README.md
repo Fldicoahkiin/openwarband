@@ -119,6 +119,7 @@ cargo run --release --bin openwarband-window -- examples/plugins/blockman --game
 | Let a figure walk, fight and fall | [Tutorial: a fighter](docs/motion-tutorial.md), then [Movement](docs/motion.md) |
 | Make effects and sounds | [Effects](docs/effects.md) |
 | Make surfaces that creep, glow or dissolve | [Surfaces](docs/surfaces.md) |
+| Make menus, or change those of a module | [Screens](docs/screens.md) |
 | Let an AI play or test | [AI interface](docs/ai.md), then [its tools](docs/ai-tools.md) |
 | Know how the places of the game are drawn | [Places](docs/places.md) |
 | Change a scene, compare two of them, or find mistakes in one | [Editing scenes](docs/editing.md) |

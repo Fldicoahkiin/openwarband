@@ -27,6 +27,8 @@ contents are not to be opened.
 **Numbers that were measured.** The light of places comes from pictures of the running game that were
 taken for it. The curve for the brightness of the ground by the angle of view is a fit to eight of
 them. [Places](places.md#ground) has the numbers of each picture next to the curve. Shaders of that
-kind are common, and none was looked at for it.
+kind are common, and none was looked at for it. The distances of letters and
+lines, the line ends and the order of parts of [screens](screens.md#rules) were read from pictures of the
+running original too, with a presentation that was written for it.
 
 Say in the pull request what a file format rule, constant or formula is based on.
