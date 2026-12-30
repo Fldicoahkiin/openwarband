@@ -1,0 +1,112 @@
+//! Scripts for tests, written as authors of modules write them, one operation on a line:
+//! `this_or_next|eq :x 3`. A name with `:` is a local variable, one with `$` a global one.
+
+use openwarband_module::Block;
+use openwarband_script::{Machine, Program, State, Texts, named};
+
+#[derive(Default)]
+pub struct Module {
+    names: Vec<String>,
+    blocks: Vec<Block>,
+    globals: Vec<String>,
+    quick: Vec<String>,
+}
+
+fn place(names: &mut Vec<String>, name: &str) -> i64 {
+    let known = names.iter().position(|known| known == name);
+    known.unwrap_or_else(|| {
+        names.push(name.to_owned());
+        names.len() - 1
+    }) as i64
+}
+
+impl Module {
+    /// Adds a script. Those that it calls have to be there already, but for itself.
+    pub fn script(mut self, name: &str, text: &str) -> Self {
+        let mut locals = vec![];
+        let mut block = Block::default();
+        self.names.push(name.to_owned());
+        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            let (word, values) = line.split_once(' ').unwrap_or((line, ""));
+            let mut code = 0;
+            let mut name = word;
+            while let Some((flag, rest)) = name.split_once('|') {
+                code ^= if flag == "neg" { 0x8000_0000 } else { 0x4000_0000 };
+                name = rest;
+            }
+            // Some names stand for the reverse of others.
+            let (name, reverse) = match name {
+                "lt" => ("ge", true),
+                "neq" => ("eq", true),
+                "le" => ("gt", true),
+                name => (name, false),
+            };
+            code ^= if reverse { 0x8000_0000 } else { 0 };
+            code |= named(name).unwrap_or_else(|| panic!("no operation {name}")).code;
+            let mut taken = vec![];
+            let mut rest = values.trim();
+            while !rest.is_empty() {
+                let (value, after) = match rest.strip_prefix('"') {
+                    Some(text) => text.split_once('"').unwrap(),
+                    None => rest.split_once(' ').unwrap_or((rest, "")),
+                };
+                taken.push(if rest.starts_with('"') {
+                    22 << 56 | place(&mut self.quick, value)
+                } else {
+                    self.value(value, &mut locals)
+                });
+                rest = after.trim();
+            }
+            block.push(code, taken);
+        }
+        self.blocks.push(block);
+        self
+    }
+
+    fn value(&mut self, value: &str, locals: &mut Vec<String>) -> i64 {
+        let number = |start: &str| value.strip_prefix(start)?.parse::<i64>().ok();
+        if let Ok(value) = value.parse() {
+            value
+        } else if value.starts_with(':') {
+            17 << 56 | place(locals, value)
+        } else if value.starts_with('$') {
+            2 << 56 | place(&mut self.globals, value)
+        } else if let Some(name) = value.strip_prefix("script_") {
+            13 << 56 | self.names.iter().position(|known| known == name).expect(name) as i64
+        } else if let Some(register) = number("reg") {
+            1 << 56 | register
+        } else if let Some(troop) = number("trp_") {
+            5 << 56 | troop
+        } else {
+            number("s").or(number("pos")).unwrap_or_else(|| panic!("what is {value}?"))
+        }
+    }
+
+    pub fn machine(self) -> Ready {
+        let mut program = Program::default();
+        for (name, block) in self.names.iter().zip(&self.blocks) {
+            program.add_script(name, block);
+        }
+        let texts = Texts { quick: self.quick, ..Texts::default() };
+        Ready { machine: Machine::new(program, texts, State::default()), globals: self.globals }
+    }
+}
+
+pub struct Ready {
+    pub machine: Machine,
+    pub globals: Vec<String>,
+}
+
+impl Ready {
+    /// Runs the script with this name.
+    pub fn run(&mut self, name: &str) -> bool {
+        let part = self.machine.program().named(name).expect(name);
+        self.machine.run(part, &[])
+    }
+
+    /// A global variable, by its name with `$`.
+    pub fn global(&self, name: &str) -> i64 {
+        let at = self.globals.iter().position(|known| known == name).expect(name);
+        self.machine.state.globals.get(at).copied().unwrap_or(0)
+    }
+}

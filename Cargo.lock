@@ -2686,6 +2686,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "openwarband-script"
+version = "0.1.0"
+dependencies = [
+ "openwarband-module",
+ "openwarband-words",
+]
+
+[[package]]
 name = "openwarband-sound"
 version = "0.1.0"
 dependencies = [

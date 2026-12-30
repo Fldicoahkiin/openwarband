@@ -1,0 +1,1504 @@
+# Number, name, marks and values of every operation. f: it can fail. w: WSE2 has added it.
+# =: the value is written. ?: it may be left out.
+1 call_script - script_id
+3 try_end -
+4 try_begin -
+5 else_try -
+6 try_for_range - =destination lower_bound upper_bound
+7 try_for_range_backwards - =destination lower_bound upper_bound
+8 break_loop w
+9 continue_loop w
+11 try_for_parties - =destination
+12 try_for_agents - =cur_agent_no position_no? radius_fixed_point? use_mission_grid?
+16 try_for_prop_instances - =destination scene_prop_id?
+17 try_for_players - =destination skip_server?
+18 try_for_dict_keys w cur_key_string_register dict
+21 store_script_param_1 - =destination
+22 store_script_param_2 - =destination
+23 store_script_param - =destination script_param_no
+30 ge f value value
+31 eq f value value
+32 gt f value value
+33 is_between f value lower_bound upper_bound
+36 entering_town f town_id
+37 map_free f
+39 encountered_party_is_attacker f
+42 conversation_screen_is_active f
+44 in_meta_mission f
+47 set_player_troop - troop_id
+50 store_repeat_object -
+55 get_operation_set_version - =destination
+58 set_physics_delta_time - fixed_value
+60 set_result_string - string_id
+61 is_camera_in_first_person -
+62 set_camera_in_first_person - value
+65 game_key_get_mapped_key_name - string_register game_key_no alternative?
+70 key_is_down f key bypass_console_check?
+71 key_clicked f key bypass_console_check?
+72 game_key_is_down f game_key_no bypass_console_check?
+73 game_key_clicked f game_key_no bypass_console_check?
+75 mouse_get_position - position_no
+77 omit_key_once - key_id
+78 clear_omitted_keys -
+90 get_global_cloud_amount - =destination
+91 set_global_cloud_amount - value
+92 get_global_haze_amount - =destination
+93 set_global_haze_amount - value
+101 hero_can_join f party_id?
+102 hero_can_join_as_prisoner f party_id?
+103 party_can_join f
+104 party_can_join_as_prisoner f
+105 troops_can_join f value
+106 troops_can_join_as_prisoner f value
+107 party_can_join_party f joiner_party_id host_party_id flip_prisoners?
+108 party_end_battle - party_no
+110 main_party_has_troop f troop_id
+130 party_is_in_town f party_id_1 party_id_2
+131 party_is_in_any_town f party_id
+132 party_is_active f party_id
+150 player_has_item f item_id
+151 troop_has_item_equipped f troop_id item_id
+152 troop_is_mounted f troop_id
+153 troop_is_guarantee_ranged f troop_id
+154 troop_is_guarantee_horse f troop_id
+200 check_quest_active f quest_id
+201 check_quest_finished f quest_id
+202 check_quest_succeeded f quest_id
+203 check_quest_failed f quest_id
+204 check_quest_concluded f quest_id
+250 is_trial_version f
+255 is_edit_mode_enabled f
+260 options_get_damage_to_player - =destination percentage?
+261 options_set_damage_to_player - value percentage?
+262 options_get_damage_to_friends - =destination percentage?
+263 options_set_damage_to_friends - value percentage?
+264 options_get_combat_ai - =destination
+265 options_set_combat_ai - value
+266 options_get_campaign_ai - =destination
+267 options_set_campaign_ai - value
+268 options_get_combat_speed - =destination
+269 options_set_combat_speed - value
+270 options_get_battle_size - =destination
+271 options_set_battle_size - value
+350 profile_get_banner_id - =destination
+351 profile_set_banner_id - value
+370 get_achievement_stat - =destination achievement_id stat_index
+371 set_achievement_stat - achievement_id stat_index value
+372 unlock_achievement - achievement_id
+380 send_message_to_url - string_id encode_url?
+388 multiplayer_send_message_to_server - message_type
+389 multiplayer_send_int_to_server - message_type value
+390 multiplayer_send_2_int_to_server - message_type value value
+391 multiplayer_send_3_int_to_server - message_type value value value
+392 multiplayer_send_4_int_to_server - message_type value value value value
+393 multiplayer_send_string_to_server - message_type string_id
+394 multiplayer_send_message_to_player - player_id message_type
+395 multiplayer_send_int_to_player - player_id message_type value
+396 multiplayer_send_2_int_to_player - player_id message_type value value
+397 multiplayer_send_3_int_to_player - player_id message_type value value value
+398 multiplayer_send_4_int_to_player - player_id message_type value value value value
+399 multiplayer_send_string_to_player - player_id message_type string_id
+400 get_max_players - =destination
+401 player_is_active f player_id
+402 player_get_team_no - =destination player_id
+403 player_set_team_no - destination player_id
+404 player_get_troop_id - =destination player_id
+405 player_set_troop_id - destination player_id
+406 player_get_agent_id - =destination player_id
+407 player_get_gold - =destination player_id
+408 player_set_gold - player_id value max_value
+409 player_spawn_new_agent - player_id entry_point
+410 player_add_spawn_item - player_id item_slot_no item_id
+411 multiplayer_get_my_team - =destination
+412 multiplayer_get_my_troop - =destination
+413 multiplayer_set_my_troop - destination
+414 multiplayer_get_my_gold - =destination
+415 multiplayer_get_my_player - =destination
+416 multiplayer_clear_scene -
+417 multiplayer_is_server f
+418 multiplayer_is_dedicated_server f
+419 game_in_multiplayer_mode f
+420 multiplayer_make_everyone_enemy -
+421 player_control_agent - player_id agent_id
+422 player_get_item_id - =destination player_id item_slot_no
+423 player_get_banner_id - =destination player_id
+424 game_get_reduce_campaign_ai - =destination
+425 multiplayer_find_spawn_point - =destination team_no examine_all_spawn_points is_horseman
+426 set_spawn_effector_scene_prop_kind -
+427 set_spawn_effector_scene_prop_id -
+429 player_set_is_admin - player_id value
+430 player_is_admin f player_id
+431 player_get_score - =destination player_id
+432 player_set_score - player_id value
+433 player_get_kill_count - =destination player_id
+434 player_set_kill_count - player_id value
+435 player_get_death_count - =destination player_id
+436 player_set_death_count - player_id value
+437 player_get_ping - =destination player_id
+438 player_is_busy_with_menus f player_id
+439 player_get_is_muted - =destination player_id
+440 player_set_is_muted - player_id value mute_for_everyone?
+441 player_get_unique_id - =destination player_id
+442 player_get_gender - =destination player_id
+450 team_get_bot_kill_count - =destination team_id
+451 team_set_bot_kill_count - destination team_id
+452 team_get_bot_death_count - =destination team_id
+453 team_set_bot_death_count - destination team_id
+454 team_get_kill_count - =destination team_id
+455 team_get_score - =destination team_id
+456 team_set_score - team_id value
+457 team_set_faction - team_id faction_id
+458 team_get_faction - =destination team_id
+459 player_save_picked_up_items_for_next_spawn - player_id
+460 player_get_value_of_original_items - =player_id
+461 player_item_slot_is_picked_up f player_id item_slot_no
+465 kick_player - player_id
+466 ban_player - player_id value player_id
+467 save_ban_info_of_player - player_id
+468 ban_player_using_saved_ban_info -
+470 start_multiplayer_mission - mission_template_id scene_id started_manually
+473 server_add_message_to_log - string_id
+475 server_get_renaming_server_allowed - =destination
+476 server_get_changing_game_type_allowed - =destination
+477 server_set_anti_cheat - value
+478 server_get_combat_speed - =destination
+479 server_set_combat_speed - value
+480 server_get_friendly_fire - =destination
+481 server_set_friendly_fire - value
+482 server_get_control_block_dir - =destination
+483 server_set_control_block_dir - value
+484 server_set_password - string_id
+485 server_get_add_to_game_servers_list - =destination
+486 server_set_add_to_game_servers_list - value
+487 server_get_ghost_mode - =destination
+488 server_set_ghost_mode - value
+489 server_set_name - string_id
+490 server_get_max_num_players - =destination
+491 server_set_max_num_players - max_players max_private_players?
+492 server_set_welcome_message - string_id
+493 server_get_melee_friendly_fire - =destination
+494 server_set_melee_friendly_fire - value
+495 server_get_friendly_fire_damage_self_ratio - =destination
+496 server_set_friendly_fire_damage_self_ratio - value
+497 server_get_friendly_fire_damage_friend_ratio - =destination
+498 server_set_friendly_fire_damage_friend_ratio - value
+499 server_get_anti_cheat - =destination
+500 troop_set_slot - troop_id slot_no value
+501 party_set_slot - party_id slot_no value
+502 faction_set_slot - faction_id slot_no value
+503 scene_set_slot - scene_id slot_no value
+504 party_template_set_slot - party_template_id slot_no value
+505 agent_set_slot - agent_id slot_no value
+506 quest_set_slot - quest_id slot_no value
+507 item_set_slot - item_id slot_no value
+508 player_set_slot - player_id slot_no value
+509 team_set_slot - team_id slot_no value
+510 scene_prop_set_slot - scene_prop_instance_id slot_no value
+520 troop_get_slot - =destination troop_id slot_no
+521 party_get_slot - =destination party_id slot_no
+522 faction_get_slot - =destination faction_id slot_no
+523 scene_get_slot - =destination scene_id slot_no
+524 party_template_get_slot - =destination party_template_id slot_no
+525 agent_get_slot - =destination agent_id slot_no
+526 quest_get_slot - =destination quest_id slot_no
+527 item_get_slot - =destination item_id slot_no
+528 player_get_slot - =destination player_id slot_no
+529 team_get_slot - =destination player_id slot_no
+530 scene_prop_get_slot - =destination scene_prop_instance_id slot_no
+540 troop_slot_eq f troop_id slot_no value
+541 party_slot_eq f party_id slot_no value
+542 faction_slot_eq f faction_id slot_no value
+543 scene_slot_eq f scene_id slot_no value
+544 party_template_slot_eq f party_template_id slot_no value
+545 agent_slot_eq f agent_id slot_no value
+546 quest_slot_eq f quest_id slot_no value
+547 item_slot_eq f item_id slot_no value
+548 player_slot_eq f player_id slot_no value
+549 team_slot_eq f team_id slot_no value
+550 scene_prop_slot_eq f scene_prop_instance_id slot_no value
+560 troop_slot_ge f troop_id slot_no value
+561 party_slot_ge f party_id slot_no value
+562 faction_slot_ge f faction_id slot_no value
+563 scene_slot_ge f scene_id slot_no value
+564 party_template_slot_ge f party_template_id slot_no value
+565 agent_slot_ge f agent_id slot_no value
+566 quest_slot_ge f quest_id slot_no value
+567 item_slot_ge f item_id slot_no value
+568 player_slot_ge f player_id slot_no value
+569 team_slot_ge f team_id slot_no value
+570 scene_prop_slot_ge f scene_prop_instance_id slot_no value
+599 play_sound_at_position - sound_id position_no options?
+600 play_sound - sound_id options?
+601 play_track - track_id options?
+602 play_cue_track - track_id
+603 music_set_situation - situation_type
+604 music_set_culture - culture_type
+609 stop_all_sounds - options?
+615 store_last_sound_channel - =destination
+616 stop_sound_channel - sound_channel_no
+700 copy_position - position_no_1 position_no_2
+701 init_position - position_no
+702 get_trigger_object_position - position_no
+705 get_angle_between_positions - =destination_fixed_point position_no_1 position_no_2
+707 position_has_line_of_sight_to_position f position_no_1 position_no_2
+710 get_distance_between_positions - =destination position_no_1 position_no_2
+711 get_distance_between_positions_in_meters - =destination position_no_1 position_no_2
+712 get_sq_distance_between_positions - =destination position_no_1 position_no_2
+713 get_sq_distance_between_positions_in_meters - =destination position_no_1 position_no_2
+714 position_is_behind_position f position_no_1 position_no_2
+715 get_sq_distance_between_position_heights - =destination position_no_1 position_no_2
+716 position_transform_position_to_parent - dest_position_no position_no position_no_to_be_transformed
+717 position_transform_position_to_local - dest_position_no position_no position_no_to_be_transformed
+718 position_copy_rotation - position_no_1 position_no_2
+719 position_copy_origin - position_no_1 position_no_2
+720 position_move_x - position_no movement value?
+721 position_move_y - position_no movement value?
+722 position_move_z - position_no movement value?
+723 position_rotate_x - position_register angle use_global_axis?
+724 position_rotate_y - position_register angle use_global_axis?
+725 position_rotate_z - position_register angle use_global_axis?
+726 position_get_x - =destination_fixed_point position_no
+727 position_get_y - =destination_fixed_point position_no
+728 position_get_z - =destination_fixed_point position_no
+729 position_set_x - position_no value_fixed_point
+730 position_set_y - position_no value_fixed_point
+731 position_set_z - position_no value_fixed_point
+734 position_rotate_z_floating - position_register angle_fixed_point use_global_axis?
+735 position_get_scale_x - =destination_fixed_point position_no
+736 position_get_scale_y - =destination_fixed_point position_no
+737 position_get_scale_z - =destination_fixed_point position_no
+738 position_rotate_x_floating - position_register angle_fixed_point use_global_axis?
+739 position_rotate_y_floating - position_register angle_fixed_point use_global_axis?
+740 position_get_rotation_around_z - =destination position_no
+741 position_normalize_origin - =destination_fixed_point position_no
+742 position_get_rotation_around_x - =destination position_no
+743 position_get_rotation_around_y - =destination position_no
+744 position_set_scale_x - position_no value_fixed_point
+745 position_set_scale_y - position_no value_fixed_point
+746 position_set_scale_z - position_no value_fixed_point
+750 position_get_screen_projection - position_no_1 position_no_2
+751 mouse_get_world_projection - position_no_1 position_no_2
+791 position_set_z_to_ground_level - position_no
+792 position_get_distance_to_terrain - =destination_fixed_point position_no
+793 position_get_distance_to_ground_level - =destination position_no
+900 start_presentation - presentation_id
+901 start_background_presentation - presentation_id
+902 presentation_set_duration - duration_in_1_100_seconds presentation_id?
+903 is_presentation_active f presentation_id
+910 create_text_overlay - =destination string_id
+911 create_mesh_overlay - =destination mesh_id
+912 create_button_overlay - =destination string_id
+913 create_image_button_overlay - =destination mesh_id mesh_id
+914 create_slider_overlay - =destination min_value max_value
+915 create_progress_overlay - =destination min_value max_value
+916 create_combo_button_overlay - =destination
+917 create_text_box_overlay - =destination
+918 create_check_box_overlay - =destination
+919 create_simple_text_box_overlay - =destination
+920 overlay_set_text - overlay_id string_id
+921 overlay_set_color - overlay_id color
+922 overlay_set_alpha - overlay_id alpha
+923 overlay_set_hilight_color - overlay_id color
+924 overlay_set_hilight_alpha - overlay_id alpha
+925 overlay_set_size - overlay_id position_no
+926 overlay_set_position - overlay_id position_no
+927 overlay_set_val - overlay_id value
+928 overlay_set_boundaries - overlay_id min_value max_value
+929 overlay_set_area_size - overlay_id position_no
+930 overlay_set_mesh_rotation - overlay_id position_no
+931 overlay_add_item - overlay_id string_id
+932 overlay_animate_to_color - overlay_id duration_in_1_1000_seconds color
+933 overlay_animate_to_alpha - overlay_id duration_in_1_1000_seconds color
+934 overlay_animate_to_highlight_color - overlay_id duration_in_1_1000_seconds color
+935 overlay_animate_to_highlight_alpha - overlay_id duration_in_1_1000_seconds color
+936 overlay_animate_to_size - overlay_id duration_in_1_1000_seconds position_no
+937 overlay_animate_to_position - overlay_id duration_in_1_1000_seconds position_no
+938 create_image_button_overlay_with_tableau_material - =destination mesh_id tableau_material_id value
+939 create_mesh_overlay_with_tableau_material - =destination mesh_id tableau_material_id value
+940 create_game_button_overlay - =destination string_id
+941 create_in_game_button_overlay - =destination string_id
+942 create_number_box_overlay - =destination min_value max_value
+943 create_listbox_overlay - =destination
+944 create_mesh_overlay_with_item_id - =destination item_id
+945 set_container_overlay - overlay_id
+946 overlay_get_position - =destination overlay_id
+947 overlay_set_display - overlay_id value
+948 create_combo_label_overlay - =destination
+949 overlay_obtain_focus - overlay_id
+950 overlay_set_tooltip - overlay_id string_id
+951 overlay_set_container_overlay - overlay_id container_overlay_id
+952 overlay_set_additional_render_height - overlay_id height_adder
+956 overlay_set_material - overlay_id string_no
+960 show_object_details_overlay - value
+970 show_item_details - item_id position_no price_multiplier
+971 close_item_details -
+972 show_item_details_with_modifier - item_id item_modifier position_no price_multiplier
+980 context_menu_add_item - string_id value
+985 auto_save -
+988 allow_ironman - value
+990 get_average_game_difficulty - =destination
+991 get_level_boundary - =destination level_no
+1003 all_enemies_defeated f
+1004 race_completed_by_player f
+1005 num_active_teams_le f value
+1006 main_hero_fallen f
+1019 finish_party_battle_mode -
+1020 set_party_battle_mode -
+1021 set_camera_follow_party - party_no instant?
+1025 start_map_conversation - troop_id troop_dna? set_dialog_state? dialog_state? from_presentation?
+1030 rest_for_hours - rest_period time_speed? remain_attackable?
+1031 rest_for_hours_interactive - rest_period time_speed? remain_attackable?
+1062 add_xp_to_troop - value troop_id?
+1063 add_gold_as_xp - value troop_id?
+1064 add_xp_as_reward - value
+1070 add_gold_to_party - value party_id
+1080 set_party_creation_random_limits - min_value max_value
+1090 add_info_page_note_tableau_mesh - info_page_id tableau_material_id
+1091 add_info_page_note_from_dialog - info_page_id note_slot_no value
+1092 add_info_page_note_from_sreg - info_page_id note_slot_no string_id value
+1095 troop_set_note_available - troop_id value
+1096 faction_set_note_available - faction_id value
+1097 party_set_note_available - party_id value
+1098 quest_set_note_available - quest_id value
+1100 spawn_around_party - party_id party_template_id
+1103 set_spawn_radius - value
+1104 display_debug_message - string_id hex_colour_code?
+1105 display_log_message - string_id hex_colour_code?
+1106 display_message - string_id hex_colour_code?
+1107 set_show_messages - value
+1108 add_troop_note_tableau_mesh - troop_id tableau_material_id
+1109 add_faction_note_tableau_mesh - faction_id tableau_material_id
+1110 add_party_note_tableau_mesh - party_id tableau_material_id
+1111 add_quest_note_tableau_mesh - quest_id tableau_material_id
+1112 add_quest_note_from_dialog - quest_id note_slot_no value
+1113 add_quest_note_from_sreg - quest_id note_slot_no string_id value
+1114 add_troop_note_from_dialog - troop_id note_slot_no value
+1115 add_faction_note_from_dialog - faction_id note_slot_no value
+1116 add_party_note_from_dialog - party_id note_slot_no value
+1117 add_troop_note_from_sreg - troop_id note_slot_no string_id value
+1118 add_faction_note_from_sreg - faction_id note_slot_no string_id value
+1119 add_party_note_from_sreg - party_id note_slot_no string_id value
+1120 tutorial_box - string_id string_id
+1121 question_box - string_id yes_string_id? no_string_id?
+1122 tutorial_message - string_id color auto_close_time
+1123 tutorial_message_set_position - position_x position_y
+1124 tutorial_message_set_size - size_x size_y
+1125 tutorial_message_set_center_justify - val
+1126 tutorial_message_set_background - value
+1130 set_tooltip_text - string_id
+1170 reset_price_rates -
+1171 set_price_rate_for_item - item_id value_percentage
+1172 set_price_rate_for_item_type - item_type_id value_percentage
+1201 party_join -
+1202 party_join_as_prisoner -
+1203 troop_join - troop_id
+1204 troop_join_as_prisoner - troop_id
+1210 remove_member_from_party - troop_id party_id?
+1211 remove_regular_prisoners - party_id
+1215 remove_troops_from_companions - troop_id value
+1216 remove_troops_from_prisoners - troop_id value
+1225 heal_party - party_id
+1230 disable_party - party_id
+1231 enable_party - party_id
+1232 remove_party - party_id
+1233 add_companion_party - troop_id_hero
+1250 add_troop_to_site - troop_id scene_id entry_no
+1251 remove_troop_from_site - troop_id scene_id
+1261 modify_visitors_at_site - scene_id
+1262 reset_visitors -
+1263 set_visitor - entry_no troop_id dna?
+1264 set_visitors - entry_no troop_id number_of_troops
+1265 add_visitors_to_current_scene - entry_no troop_id number_of_troops team_no group_no
+1266 scene_set_day_time - value
+1270 set_relation - faction_id faction_id value
+1275 faction_set_name - faction_id string_id
+1276 faction_set_color - faction_id value
+1277 faction_get_color - =color faction_id
+1280 start_quest - quest_id
+1281 complete_quest - quest_id
+1282 succeed_quest - quest_id
+1283 fail_quest - quest_id
+1284 cancel_quest - quest_id
+1285 set_quest_progression - quest_id value
+1286 conclude_quest - quest_id
+1290 setup_quest_text - quest_id
+1291 setup_quest_giver - quest_id string_id
+1300 start_encounter - encountered_party_no party_no?
+1301 leave_encounter -
+1302 encounter_attack -
+1303 select_enemy - value
+1304 set_passage_menu - value
+1305 auto_set_meta_mission_at_end_commited -
+1307 end_current_battle -
+1320 set_mercenary_source_party - party_id
+1490 set_merchandise_modifier_quality - value
+1491 set_merchandise_max_value - value
+1492 reset_item_probabilities -
+1493 set_item_probability_in_merchandise - itm_id value
+1501 troop_set_name - troop_id string_no
+1502 troop_set_plural_name - troop_id string_no
+1503 troop_set_face_key_from_current_profile - troop_id
+1505 troop_set_type - troop_id gender
+1506 troop_get_type - =destination troop_id
+1507 troop_is_hero f troop_id
+1508 troop_is_wounded f troop_id
+1509 troop_set_auto_equip - troop_id value
+1510 troop_ensure_inventory_space - troop_id value
+1511 troop_sort_inventory - troop_id
+1512 troop_add_merchandise - troop_id item_type_id value
+1513 troop_add_merchandise_with_faction - troop_id faction_id item_type_id value
+1515 troop_get_xp - =destination troop_id
+1516 troop_get_class - =destination troop_id
+1517 troop_set_class - troop_id value
+1520 troop_raise_attribute - troop_id attribute_id value
+1521 troop_raise_skill - troop_id skill_id value
+1522 troop_raise_proficiency - troop_id proficiency_no value
+1523 troop_raise_proficiency_linear - troop_id proficiency_no value
+1525 troop_add_proficiency_points - troop_id value
+1528 troop_add_gold - troop_id value
+1529 troop_remove_gold - troop_id value
+1530 troop_add_item - troop_id item_id modifier?
+1531 troop_remove_item - troop_id item_id
+1532 troop_clear_inventory - troop_id
+1533 troop_equip_items - troop_id
+1534 troop_inventory_slot_set_item_amount - troop_id inventory_slot_no value
+1535 troop_add_items - troop_id item_id number
+1536 troop_remove_items - troop_id item_id number
+1537 troop_inventory_slot_get_item_amount - =destination troop_id inventory_slot_no
+1538 troop_inventory_slot_get_item_max_amount - =destination troop_id inventory_slot_no
+1539 troop_loot_troop - target_troop source_troop_id probability
+1540 troop_get_inventory_capacity - =destination troop_id
+1541 troop_get_inventory_slot - =destination troop_id inventory_slot_no
+1542 troop_get_inventory_slot_modifier - =destination troop_id inventory_slot_no
+1543 troop_set_inventory_slot - troop_id inventory_slot_no value
+1544 troop_set_inventory_slot_modifier - troop_id inventory_slot_no value
+1550 troop_set_faction - troop_id faction_id
+1555 troop_set_age - troop_id age_slider_pos
+1560 troop_set_health -
+1561 troop_get_upgrade_troop - =destination troop_id upgrade_path
+1570 item_get_type - =destination item_id
+1601 party_get_num_companions - =destination party_id
+1602 party_get_num_prisoners - =destination party_id
+1603 party_set_flags - party_id flag clear_or_set
+1604 party_set_marshall - party_id value
+1605 party_set_extra_text - party_id string
+1606 party_set_aggressiveness - party_id number
+1607 party_set_courage - party_id number
+1608 party_get_current_terrain - =destination party_id
+1609 party_get_template_id - =destination party_id
+1610 party_add_members - party_id troop_id number
+1611 party_add_prisoners - party_id troop_id number
+1612 party_add_leader - party_id troop_id number?
+1613 party_force_add_members - party_id troop_id number
+1614 party_force_add_prisoners - party_id troop_id number
+1615 party_remove_members - party_id troop_id number
+1616 party_remove_prisoners - party_id troop_id number
+1617 party_clear - party_id
+1618 party_wound_members - party_id troop_id number
+1619 party_remove_members_wounded_first - party_id troop_id number
+1620 party_set_faction - party_id faction_id
+1623 party_relocate_near_party - party_id target_party_id value_spawn_radius
+1625 party_get_position - position_no party_id
+1626 party_set_position - party_id position_no
+1627 map_get_random_position_around_position - dest_position_no source_position_no radius
+1628 map_get_land_position_around_position f dest_position_no source_position_no radius
+1629 map_get_water_position_around_position f dest_position_no source_position_no radius
+1630 party_count_members_of_type - =destination party_id troop_id
+1631 party_count_companions_of_type - =destination party_id troop_id
+1632 party_count_prisoners_of_type - =destination party_id troop_id
+1633 party_get_free_companions_capacity - =destination party_id
+1634 party_get_free_prisoners_capacity - =destination party_id
+1638 party_get_ai_initiative - =destination party_id
+1639 party_set_ai_initiative - party_id value
+1640 party_set_ai_behavior - party_id ai_bhvr
+1641 party_set_ai_object - party_id party_id
+1642 party_set_ai_target_position - party_id position_no
+1643 party_set_ai_patrol_radius - party_id radius_in_km
+1644 party_ignore_player - party_id duration_in_hours
+1645 party_set_bandit_attraction - party_id attaraction
+1646 party_get_helpfulness - =destination party_id
+1647 party_set_helpfulness - party_id number
+1648 party_set_ignore_with_player_party - party_id value
+1649 party_get_ignore_with_player_party - =party_id
+1650 party_get_num_companion_stacks - =destination party_id
+1651 party_get_num_prisoner_stacks - =destination party_id
+1652 party_stack_get_troop_id - =destination party_id stack_no
+1653 party_stack_get_size - =destination party_id stack_no
+1654 party_stack_get_num_wounded - =destination party_id stack_no
+1655 party_stack_get_troop_dna - =destination party_id stack_no
+1656 party_prisoner_stack_get_troop_id - =destination party_id stack_no
+1657 party_prisoner_stack_get_size - =destination party_id stack_no
+1658 party_prisoner_stack_get_troop_dna - =destination party_id stack_no
+1660 party_attach_to_party - party_id party_id_to_attach_to
+1661 party_detach - party_id
+1662 party_collect_attachments_to_party - party_id destination_party_id
+1663 party_quick_attach_to_current_battle -
+1665 party_get_cur_town - =destination party_id
+1666 party_leave_cur_battle - party_id
+1667 party_set_next_battle_simulation_time - party_id next_simulation_time_in_hours
+1669 party_set_name - party_id string_no
+1670 party_add_xp_to_stack - party_id stack_no xp_amount
+1671 party_get_morale - =destination party_id
+1672 party_set_morale - party_id value
+1673 party_upgrade_with_xp - party_id xp_amount upgrade_path
+1674 party_add_xp - party_id xp_amount
+1675 party_add_template - party_id party_template_id reverse_prisoner_status?
+1676 party_set_icon - party_id map_icon_id
+1677 party_set_banner_icon - party_id map_icon_id
+1678 party_add_particle_system - party_id particle_system_id
+1679 party_clear_particle_systems - party_id
+1680 party_get_battle_opponent - =destination party_no
+1681 party_get_icon - =destination party_id
+1682 party_set_extra_icon - party_id map_icon_id up_down_distance_fixed_point up_down_frequency_fixed_point rotate_frequency_fixed_point fade_in_out_frequency_fixed_point
+1685 party_get_skill_level - =destination party_id skill_no
+1689 agent_get_speed - position_no agent_id
+1690 get_battle_advantage - =destination
+1691 set_battle_advantage - value
+1692 agent_refill_wielded_shield_hit_points - agent_id
+1693 agent_is_in_special_mode f agent_id
+1694 party_get_attached_to - =destination party_id
+1695 party_get_num_attached_parties - =destination party_id
+1696 party_get_attached_party_with_rank - =destination party_id attached_party_no
+1697 inflict_casualties_to_party_group - parent_party_id attack_rounds party_id_to_add_causalties_to
+1698 distribute_party_among_party_group - party_to_be_distributed group_root_party
+1699 agent_is_routed f agent_id
+1700 get_player_agent_no - =destination
+1701 get_player_agent_kill_count - =destination get_wounded?
+1702 agent_is_alive f agent_id
+1703 agent_is_wounded f agent_id
+1704 agent_is_human f agent_id
+1705 get_player_agent_own_troop_kill_count - =destination get_wounded?
+1706 agent_is_ally f agent_id
+1707 agent_is_non_player f agent_id
+1708 agent_is_defender f agent_id
+1709 agent_get_look_position - position_no agent_id
+1710 agent_get_position - position_no agent_id
+1711 agent_set_position - agent_id position_no
+1712 agent_is_active f agent_id
+1713 agent_set_look_target_agent - agent_id agent_id
+1714 agent_get_horse - =destination agent_id
+1715 agent_get_rider - =destination agent_id
+1716 agent_get_party_id - =destination agent_id
+1717 agent_get_entry_no - =destination agent_id
+1718 agent_get_troop_id - =destination agent_id
+1719 agent_get_item_id - =destination agent_id
+1720 store_agent_hit_points - =destination agent_id absolute?
+1721 agent_set_hit_points - agent_id value absolute?
+1722 agent_deliver_damage_to_agent - agent_id_deliverer agent_id value item_id?
+1723 agent_get_kill_count - =destination agent_id get_wounded?
+1724 agent_get_player_id - =destination agent_id
+1725 agent_set_invulnerable_shield - agent_id
+1726 agent_get_wielded_item - =destination agent_id hand_no
+1727 agent_get_ammo - =destination agent_id value
+1728 agent_refill_ammo - agent_id
+1729 agent_has_item_equipped f agent_id item_id
+1730 agent_set_scripted_destination - agent_id position_no auto_set_z_to_ground_level no_rethink
+1731 agent_get_scripted_destination - position_no agent_id
+1732 agent_force_rethink - agent_id
+1733 agent_set_no_death_knock_down_only - agent_id value
+1734 agent_set_horse_speed_factor - agent_id speed_multiplier_in_1_100
+1735 agent_clear_scripted_mode - agent_id
+1736 agent_set_speed_limit -
+1737 agent_ai_set_always_attack_in_melee - agent_id value
+1738 agent_get_simple_behavior - =destination agent_id
+1739 agent_get_combat_state - =destination agent_id
+1740 agent_set_animation - agent_id anim_id channel_no?
+1741 agent_set_stand_animation - agent_id anim_id
+1742 agent_set_walk_forward_animation - agent_id anim_id
+1743 agent_set_animation_progress - agent_no value_fixed_point channel_no?
+1744 agent_set_look_target_position - agent_id position_no
+1745 agent_set_attack_action - agent_id value value
+1746 agent_set_defend_action - agent_id value duration_in_1_1000_seconds
+1747 agent_set_wielded_item - agent_id item_id
+1748 agent_set_scripted_destination_no_attack - agent_no position_register_no auto_set_z_to_ground_level? no_rethink?
+1749 agent_fade_out - agent_id
+1750 agent_play_sound - agent_id sound_id
+1751 agent_start_running_away - agent_id position_no?
+1752 agent_stop_running_away - agent_id
+1753 agent_ai_set_aggressiveness - agent_id value
+1754 agent_set_kick_allowed - agent_id value
+1755 remove_agent - agent_id
+1756 agent_get_attached_scene_prop - =destination agent_no attached_prop_index?
+1757 agent_set_attached_scene_prop - agent_no prop_instance_no attached_prop_index? bone_no? use_bone_rotation?
+1758 agent_set_attached_scene_prop_x - agent_no value attached_prop_index?
+1759 agent_set_attached_scene_prop_z - agent_no value attached_prop_index?
+1760 agent_get_time_elapsed_since_removed - =destination agent_id
+1761 agent_get_number_of_enemies_following - =destination agent_id
+1762 agent_set_no_dynamics - agent_id value
+1763 agent_get_attack_action - =destination agent_id
+1764 agent_get_defend_action - =destination agent_id
+1765 agent_get_group - =destination agent_id
+1766 agent_set_group - agent_id value
+1767 agent_get_action_dir - =destination agent_id
+1768 agent_get_animation - =destination agent_id body_part
+1769 agent_is_in_parried_animation f agent_id
+1770 agent_get_team - =destination agent_id
+1771 agent_set_team - agent_id value
+1772 agent_get_class - =destination agent_id
+1773 agent_get_division - =destination agent_id
+1774 agent_unequip_item - agent_id item_id weapon_slot_no?
+1775 class_is_listening_order f team_no sub_class
+1776 agent_set_ammo - agent_id item_id value
+1777 agent_add_offer_with_timeout - agent_id agent_id duration_in_1_1000_seconds
+1778 agent_check_offer_from_agent f agent_id agent_id
+1779 agent_equip_item - agent_id item_id weapon_slot_no? modifier?
+1780 entry_point_get_position - position_register entry_no shifted?
+1781 entry_point_set_position - entry_no position_no
+1782 entry_point_is_auto_generated f entry_no
+1783 agent_set_division - agent_id value
+1784 team_get_hold_fire_order - =destination team_no sub_class
+1785 team_get_movement_order - =destination team_no sub_class
+1786 team_get_riding_order - =destination team_no sub_class
+1787 team_get_weapon_usage_order - =destination team_no sub_class
+1788 teams_are_enemies f team_no team_no_2
+1789 close_order_menu -
+1790 team_give_order - team_no sub_class order_id
+1791 team_set_order_position - team_no sub_class position_no
+1792 team_get_leader - =destination team_no
+1793 team_set_leader - team_no new_leader_agent_id
+1794 team_get_order_position - position_no team_no sub_class
+1795 team_set_order_listener - team_no sub_class value
+1796 team_set_relation - team_no team_no_2 value
+1797 set_rain - rain_type strength
+1798 set_fog_distance - distance_in_meters fog_color?
+1799 get_scene_boundaries - position_min position_max
+1800 scene_prop_enable_after_time - scene_prop_id value
+1801 scene_prop_has_agent_on_it f scene_prop_id agent_id
+1802 agent_clear_relations_with_agents - agent_id
+1803 agent_add_relation_with_agent - agent_id agent_id value
+1804 agent_get_item_slot - =destination agent_id value
+1805 ai_mesh_face_group_show_hide - group_no value
+1806 agent_is_alarmed f agent_id
+1807 agent_set_is_alarmed - agent_id value
+1808 agent_stop_sound - agent_id
+1809 agent_set_attached_scene_prop_y - agent_no value attached_prop_index?
+1810 scene_prop_get_num_instances - =destination scene_prop_id
+1811 scene_prop_get_instance f =destination scene_prop_id instance_no
+1812 scene_prop_get_visibility - =destination scene_prop_id
+1813 scene_prop_set_visibility - scene_prop_id value
+1814 scene_prop_set_hit_points - scene_prop_id value
+1815 scene_prop_get_hit_points - =destination scene_prop_id
+1816 scene_prop_get_max_hit_points - =destination scene_prop_id
+1817 scene_prop_get_team - =value scene_prop_id
+1818 scene_prop_set_team - scene_prop_id value
+1819 scene_prop_set_prune_time - scene_prop_id value
+1820 scene_prop_set_cur_hit_points - scene_prop_id value
+1822 scene_prop_fade_out - scene_prop_id fade_out_time
+1823 scene_prop_fade_in - scene_prop_id fade_in_time
+1825 agent_get_ammo_for_slot - =destination agent_id slot_no
+1826 agent_is_in_line_of_sight f agent_id position_no
+1827 agent_deliver_damage_to_agent_advanced - =destination agent_id_deliverer agent_id value item_id?
+1828 team_get_gap_distance - =destination team_no sub_class
+1829 add_missile - agent_id starting_position starting_speed_fixed_point weapon_item_id weapon_item_modifier missile_item_id missile_item_modifier
+1830 scene_item_get_num_instances - =destination item_id
+1831 scene_item_get_instance f =destination item_id instance_no
+1832 scene_spawned_item_get_num_instances - =destination item_id
+1833 scene_spawned_item_get_instance - =destination item_id instance_no
+1834 scene_allows_mounted_units f
+1837 class_set_name - sub_class string_id
+1838 prop_instance_is_valid f scene_prop_id
+1840 prop_instance_get_variation_id - =destination scene_prop_id
+1841 prop_instance_get_variation_id_2 - =destination scene_prop_id
+1850 prop_instance_get_position - =position_no scene_prop_id
+1851 prop_instance_get_starting_position - =position_no scene_prop_id
+1852 prop_instance_get_scale - =position_no scene_prop_id
+1853 prop_instance_get_scene_prop_kind - =destination scene_prop_id
+1854 prop_instance_set_scale - scene_prop_id value_x_fixed_point value_y_fixed_point value_z_fixed_point
+1855 prop_instance_set_position - scene_prop_id position_no dont_send_to_clients?
+1860 prop_instance_animate_to_position - scene_prop_id position duration_in_1_100_seconds
+1861 prop_instance_stop_animating - scene_prop_id
+1862 prop_instance_is_animating - =destination scene_prop_id
+1863 prop_instance_get_animation_target_position - =pos scene_prop_id
+1864 prop_instance_enable_physics - scene_prop_id value
+1865 prop_instance_rotate_to_position - scene_prop_id position duration_in_1_100_seconds total_rotate_angle
+1866 prop_instance_initialize_rotation_angles - scene_prop_id
+1870 prop_instance_refill_hit_points - scene_prop_id
+1871 prop_instance_dynamics_set_properties - scene_prop_id mass_friction
+1872 prop_instance_dynamics_set_velocity - scene_prop_id linear_velocity
+1873 prop_instance_dynamics_set_omega - scene_prop_id angular_velocity
+1874 prop_instance_dynamics_apply_impulse - scene_prop_id impulse_force
+1877 prop_instance_receive_damage - prop_instance_no agent_no damage advanced?
+1880 prop_instance_intersects_with_prop_instance f checked_scene_prop_no prop_instance_no check_polygon_to_polygon?
+1881 prop_instance_play_sound - scene_prop_id sound_id flags?
+1882 prop_instance_stop_sound - scene_prop_id
+1885 prop_instance_clear_attached_missiles - scene_prop_id
+1886 prop_instance_add_particle_system - scene_prop_id par_sys_id position_no
+1887 prop_instance_stop_all_particle_systems - scene_prop_id
+1889 replace_prop_instance - scene_prop_id new_scene_prop_id
+1890 replace_scene_props - old_scene_prop_id new_scene_prop_id
+1891 replace_scene_items_with_scene_props - old_item_id new_scene_prop_id
+1900 cast_ray f =destination hit_position_register ray_position_register ray_length_fixed_point?
+1906 set_mission_result - value
+1907 finish_mission - delay_in_seconds
+1910 jump_to_scene - scene_id entry_no
+1911 set_jump_mission - mission_template_id
+1912 set_jump_entry - entry_no
+1920 start_mission_conversation - troop_id
+1930 add_reinforcements_to_entry - mission_template_entry_no value
+1935 mission_enable_talk -
+1936 mission_disable_talk -
+1940 mission_tpl_entry_set_override_flags - mission_template_id entry_no value
+1941 mission_tpl_entry_clear_override_items - mission_template_id entry_no
+1942 mission_tpl_entry_add_override_item - mission_template_id entry_no item_kind_id
+1943 mission_tpl_are_all_agents_spawned f
+1950 set_current_color - value value value
+1955 set_position_delta - value value value
+1960 add_point_light - flicker_magnitude? flicker_interval? range?
+1961 add_point_light_to_entity - flicker_magnitude? flicker_interval? range?
+1964 cur_item_add_mesh - mesh_name_string_no lod_begin? lod_end?
+1965 particle_system_add_new - par_sys_id position_no?
+1968 particle_system_emit - par_sys_id value_num_particles value_period
+1969 particle_system_burst - par_sys_id position_no percentage_burst_strength?
+1970 set_spawn_position - position_no
+1971 spawn_item - item_kind_id item_modifier seconds_before_pruning?
+1972 spawn_agent - troop_id
+1973 spawn_horse - item_kind_id item_modifier
+1974 spawn_scene_prop - scene_prop_id
+1975 particle_system_burst_no_sync - par_sys_id position_no percentage_burst_strength?
+1976 spawn_item_without_refill - item_kind_id item_modifier seconds_before_pruning?
+1977 agent_get_item_cur_ammo - =destination agent_id slot_no
+1978 cur_item_set_material - string_no sub_mesh_no lod_begin? lod_end?
+1980 cur_tableau_add_tableau_mesh - tableau_material_id value position_register_no
+1981 cur_item_set_tableau_material - tableau_material_id instance_code
+1982 cur_scene_prop_set_tableau_material - tableau_material_id instance_code
+1983 cur_map_icon_set_tableau_material - tableau_material_id instance_code
+1984 cur_tableau_render_as_alpha_mask -
+1985 cur_tableau_set_background_color - value
+1986 cur_agent_set_banner_tableau_material - tableau_material_id
+1987 cur_tableau_set_ambient_light - red_fixed_point green_fixed_point blue_fixed_point
+1988 cur_tableau_set_camera_position - position_no
+1989 cur_tableau_set_camera_parameters - is_perspective camera_width_times_1000 camera_height_times_1000 camera_near_times_1000 camera_far_times_1000
+1990 cur_tableau_add_point_light - map_icon_id position_no red_fixed_point green_fixed_point blue_fixed_point
+1991 cur_tableau_add_sun_light - map_icon_id position_no red_fixed_point green_fixed_point blue_fixed_point
+1992 cur_tableau_add_mesh - mesh_id position_no value_fixed_point value_fixed_point
+1993 cur_tableau_add_mesh_with_vertex_color - mesh_id position_no value_fixed_point value_fixed_point value
+1994 cur_tableau_add_map_icon - map_icon_id position_no value_fixed_point
+1995 cur_tableau_add_troop - troop_id position_no animation_id instance_no
+1996 cur_tableau_add_horse - item_id position_no animation_id
+1997 cur_tableau_set_override_flags - value
+1998 cur_tableau_clear_override_items -
+1999 cur_tableau_add_override_item - item_kind_id
+2000 cur_tableau_add_mesh_with_scale_and_vertex_color - mesh_id position_no position_no value_fixed_point value
+2001 mission_cam_set_mode - mission_cam_mode duration_in_1_1000_seconds value
+2002 mission_get_time_speed - =destination_fixed_point
+2003 mission_set_time_speed - value_fixed_point
+2004 mission_time_speed_move_to_value - value_fixed_point duration_in_1_1000_seconds
+2006 mission_set_duel_mode - value
+2008 mission_cam_set_screen_color - value
+2009 mission_cam_animate_to_screen_color - value duration_in_1_1000_seconds
+2010 mission_cam_get_position - position_register_no
+2011 mission_cam_set_position - position_register_no
+2012 mission_cam_animate_to_position - position_register_no duration_in_1_1000_seconds value
+2013 mission_cam_get_aperture - =destination
+2014 mission_cam_set_aperture - value
+2015 mission_cam_animate_to_aperture - value duration_in_1_1000_seconds value
+2016 mission_cam_animate_to_position_and_aperture - position_register_no value duration_in_1_1000_seconds value
+2017 mission_cam_set_target_agent - agent_id value
+2018 mission_cam_clear_target_agent -
+2019 mission_cam_set_animation - anim_id
+2020 talk_info_show - hide_or_show
+2021 talk_info_set_relation_bar - value
+2022 talk_info_set_line - line_no string_no
+2031 set_background_mesh - mesh_id
+2032 set_game_menu_tableau_mesh - tableau_material_id value position_register_no
+2040 change_screen_return -
+2041 change_screen_loot - troop_id
+2042 change_screen_trade - troop_id
+2043 change_screen_exchange_members - 0_1_exchange_leader? party_id?
+2044 change_screen_trade_prisoners -
+2045 change_screen_buy_mercenaries -
+2046 change_screen_view_character -
+2047 change_screen_training -
+2048 change_screen_mission -
+2049 change_screen_map_conversation - troop_id
+2050 change_screen_exchange_with_party - party_id
+2051 change_screen_equip_other - troop_id
+2052 change_screen_map -
+2053 change_screen_notes - note_type object_id
+2055 change_screen_quit -
+2056 change_screen_give_members - party_id?
+2057 change_screen_controls -
+2058 change_screen_options -
+2060 jump_to_menu - menu_id
+2061 disable_menu_option -
+2065 agent_get_damage_modifier - =destination agent_id
+2066 agent_get_accuracy_modifier - =destination agent_id
+2067 agent_get_speed_modifier - =destination agent_id
+2068 agent_get_reload_speed_modifier - =destination agent_id
+2069 agent_get_use_speed_modifier - =destination agent_id
+2070 store_trigger_param - =destination trigger_param_no
+2071 store_trigger_param_1 - =destination
+2072 store_trigger_param_2 - =destination
+2073 store_trigger_param_3 - =destination
+2075 set_trigger_result - value
+2076 agent_get_bone_position - position_no agent_no bone_no local_or_global?
+2077 agent_ai_set_interact_with_player - agent_no value
+2080 agent_ai_get_look_target - =destination agent_id
+2081 agent_ai_get_move_target - =destination agent_id
+2082 agent_ai_get_behavior_target - =destination agent_id
+2083 agent_ai_set_can_crouch - agent_id value
+2090 agent_set_max_hit_points - agent_id value absolute?
+2091 agent_set_damage_modifier - agent_id value
+2092 agent_set_accuracy_modifier - agent_id value
+2093 agent_set_speed_modifier - agent_id value
+2094 agent_set_reload_speed_modifier - agent_id value
+2095 agent_set_use_speed_modifier - agent_id value
+2096 agent_set_visibility - agent_id value
+2097 agent_get_crouch_mode - =destination agent_id
+2098 agent_set_crouch_mode - agent_id value
+2099 agent_set_ranged_damage_modifier - agent_id value
+2100 val_lshift - =destination value
+2101 val_rshift - =destination value
+2105 val_add - =destination value
+2106 val_sub - =destination value
+2107 val_mul - =destination value
+2108 val_div - =destination value
+2109 val_mod - =destination value
+2110 val_min - =destination value
+2111 val_max - =destination value
+2112 val_clamp - destination lower_bound upper_bound
+2113 val_abs - destination
+2114 val_or - destination value
+2115 val_and - destination value
+2116 store_or - =destination value value
+2117 store_and - =destination value value
+2119 store_mod - =destination value value
+2120 store_add - =destination value value
+2121 store_sub - =destination value value
+2122 store_mul - =destination value value
+2123 store_div - =destination value value
+2124 set_fixed_point_multiplier - value
+2125 store_sqrt - =destination_fixed_point value_fixed_point
+2126 store_pow - =destination_fixed_point value_fixed_point value_fixed_point
+2127 store_sin - =destination_fixed_point value_fixed_point
+2128 store_cos - =destination_fixed_point value_fixed_point
+2129 store_tan - =destination_fixed_point value_fixed_point
+2130 convert_to_fixed_point - destination_fixed_point
+2131 convert_from_fixed_point - destination
+2133 assign - =destination value
+2134 shuffle_range - reg_no reg_no
+2135 store_random -
+2136 store_random_in_range - =destination range_low range_high
+2140 store_asin - =destination_fixed_point value_fixed_point
+2141 store_acos - =destination_fixed_point value_fixed_point
+2142 store_atan - =destination_fixed_point value_fixed_point
+2143 store_atan2 - =destination_fixed_point value_fixed_point value_fixed_point
+2149 store_troop_gold - =destination troop_id
+2154 store_num_free_stacks - =destination party_id
+2155 store_num_free_prisoner_stacks - =destination party_id
+2156 store_party_size - =destination party_id?
+2157 store_party_size_wo_prisoners - =destination party_id?
+2158 store_troop_kind_count -
+2159 store_num_regular_prisoners - =destination party_id
+2160 store_troop_count_companions - =destination troop_id party_id?
+2161 store_troop_count_prisoners - =destination troop_id party_id?
+2165 store_item_kind_count - =destination item_id troop_id?
+2167 store_free_inventory_capacity - =destination troop_id?
+2170 store_skill_level - =destination skill_id troop_id?
+2171 store_character_level - =destination troop_id?
+2172 store_attribute_level - =destination troop_id attribute_id
+2173 store_troop_faction - =destination troop_id
+2175 store_troop_health - =destination troop_id absolute?
+2176 store_proficiency_level - =destination troop_id attribute_id
+2190 store_relation - =destination faction_id_1 faction_id_2
+2197 set_conversation_speaker_troop - troop_id
+2198 set_conversation_speaker_agent - agent_id
+2199 store_conversation_agent - =destination
+2200 store_conversation_troop - =destination
+2201 store_partner_faction - =destination
+2202 store_encountered_party - =destination
+2203 store_encountered_party2 - =destination
+2204 store_faction_of_party - =destination party_id
+2205 set_encountered_party - destination
+2211 store_current_scene - =destination
+2220 store_zoom_amount - =destination_fixed_point
+2221 set_zoom_amount - value_fixed_point
+2222 is_zoom_disabled f
+2230 store_item_value - =destination item_id
+2231 store_troop_value - =destination troop_id
+2240 store_partner_quest - =destination
+2250 store_random_quest_in_range - =destination lower_bound upper_bound
+2251 store_random_troop_to_raise - =destination lower_bound upper_bound
+2252 store_random_troop_to_capture - =destination lower_bound upper_bound
+2254 store_random_party_in_range - =destination lower_bound upper_bound
+2255 store01_random_parties_in_range - lower_bound upper_bound
+2257 store_random_horse - =destination
+2258 store_random_equipment - =destination
+2259 store_random_armor - =destination
+2261 store_quest_number - =destination quest_id
+2262 store_quest_item - =destination item_id
+2263 store_quest_troop - =destination troop_id
+2270 store_current_hours - =destination
+2271 store_time_of_day - =destination
+2272 store_current_day - =destination
+2273 is_currently_night f
+2281 store_distance_to_party_from_party - =destination party_id party_id
+2290 get_party_ai_behavior - =destination party_id
+2291 get_party_ai_object - =destination party_id
+2292 party_get_ai_target_position - position_no party_id
+2293 get_party_ai_current_behavior - =destination party_id
+2294 get_party_ai_current_object - =destination party_id
+2300 store_num_parties_created - =destination party_template_id
+2301 store_num_parties_destroyed - =destination party_template_id
+2302 store_num_parties_destroyed_by_player - =destination party_template_id
+2310 store_num_parties_of_template - =destination party_template_id
+2311 store_random_party_of_template f =destination party_template_id
+2318 str_is_empty f string_register
+2319 str_clear - string_register
+2320 str_store_string - string_register string_id
+2321 str_store_string_reg - string_register string_no
+2322 str_store_troop_name - string_register troop_id
+2323 str_store_troop_name_plural - string_register troop_id
+2324 str_store_troop_name_by_count - string_register troop_id number
+2325 str_store_item_name - string_register item_id
+2326 str_store_item_name_plural - string_register item_id
+2327 str_store_item_name_by_count - string_register item_id
+2330 str_store_party_name - string_register party_id
+2332 str_store_agent_name - string_register agent_id
+2335 str_store_faction_name - string_register faction_id
+2336 str_store_quest_name - string_register quest_id
+2337 str_store_info_page_name - string_register info_page_id
+2340 str_store_date - string_register number_of_hours_to_add_to_the_current_date
+2341 str_store_troop_name_link - string_register troop_id
+2342 str_store_party_name_link - string_register party_id
+2343 str_store_faction_name_link - string_register faction_id
+2344 str_store_quest_name_link - string_register quest_id
+2345 str_store_info_page_name_link - string_register info_page_id
+2346 str_store_class_name - stribg_register class_id
+2350 str_store_player_username - string_register player_no force_real?
+2351 str_store_server_password - string_register
+2352 str_store_server_name - string_register
+2353 str_store_welcome_message - string_register
+2355 str_encode_url - string_register
+2360 store_remaining_team_no - =destination
+2365 store_mission_timer_a_msec - =destination
+2366 store_mission_timer_b_msec - =destination
+2367 store_mission_timer_c_msec - =destination
+2370 store_mission_timer_a - =destination
+2371 store_mission_timer_b - =destination
+2372 store_mission_timer_c - =destination
+2375 reset_mission_timer_a -
+2376 reset_mission_timer_b -
+2377 reset_mission_timer_c -
+2379 set_cheer_at_no_enemy - value
+2380 store_enemy_count - =destination
+2381 store_friend_count - =destination
+2382 store_ally_count - =destination
+2383 store_defender_count - =destination
+2384 store_attacker_count - =destination
+2385 store_normalized_team_count - =destination team_no
+2386 set_postfx -
+2387 set_river_shader_to_mud -
+2388 show_troop_details - troop_id position troop_price
+2389 set_skybox - non_hdr_skybox_index hdr_skybox_index
+2390 set_startup_sun_light - r g b
+2391 set_startup_ambient_light - r g b
+2392 set_startup_ground_ambient_light - r g b
+2393 rebuild_shadow_map -
+2394 get_startup_sun_light - =position_no
+2395 get_startup_ambient_light - =position_no
+2396 get_startup_ground_ambient_light - =position_no
+2400 set_shader_param_int - parameter_name value
+2401 set_shader_param_float - parameter_name value
+2402 set_shader_param_float4 - parameter_name valuex valuey valuez valuew
+2403 set_shader_param_float4x4 - parameter_name 0? 0? 0? 1? 0? 2? 1? 0? 1? 1? 1? 2? 2? 0? 2? 1? 2? 2? 3? 0? 3? 1? 3? 2?
+2610 prop_instance_deform_to_time - prop_instance_no value
+2611 prop_instance_deform_in_range - prop_instance_no start_frame end_frame duration_in_1_1000_seconds
+2612 prop_instance_deform_in_cycle_loop -
+2615 prop_instance_get_current_deform_progress - =destination prop_instance_no
+2616 prop_instance_get_current_deform_frame - =destination prop_instance_no
+2617 prop_instance_set_material - prop_instance_no sub_mesh_no string_register
+2670 agent_ai_get_num_cached_enemies - =destination agent_no
+2671 agent_ai_get_cached_enemy - =destination agent_no cache_index
+2700 item_get_weight - =destination_fixed_point item_kind_no
+2701 item_get_value - =destination item_kind_no
+2702 item_get_difficulty - =destination item_kind_no
+2703 item_get_head_armor - =destination item_kind_no
+2704 item_get_body_armor - =destination item_kind_no
+2705 item_get_leg_armor - =destination item_kind_no
+2706 item_get_hit_points - =destination item_kind_no
+2707 item_get_weapon_length - =destination item_kind_no
+2708 item_get_speed_rating - =destination item_kind_no
+2709 item_get_missile_speed - =destination item_kind_no
+2710 item_get_max_ammo - =destination item_kind_no
+2711 item_get_accuracy - =destination item_kind_no
+2712 item_get_shield_height - =destination_fixed_point item_kind_no
+2713 item_get_horse_scale - =destination_fixed_point item_kind_no
+2714 item_get_horse_speed - =destination item_kind_no
+2715 item_get_horse_maneuver - =destination item_kind_no
+2716 item_get_food_quality - =destination item_kind_no
+2717 item_get_abundance - =destination item_kind_no
+2718 item_get_thrust_damage - =destination item_kind_no
+2719 item_get_thrust_damage_type - =destination item_kind_no
+2720 item_get_swing_damage - =destination item_kind_no
+2721 item_get_swing_damage_type - =destination item_kind_no
+2722 item_get_horse_charge_damage - =destination item_kind_no
+2723 item_has_property f item_kind_no property
+2724 item_has_capability f item_kind_no capability
+2725 item_has_modifier f item_kind_no item_modifier_no
+2726 item_has_faction f item_kind_no faction_no
+2747 str_store_player_face_keys - string_no player_id
+2748 player_set_face_keys - player_id string_no
+2750 str_store_troop_face_keys - string_no troop_no alt?
+2751 troop_set_face_keys - troop_no string_no alt?
+2752 face_keys_get_hair - =destination string_no
+2753 face_keys_set_hair - string_no value
+2754 face_keys_get_beard - =destination string_no
+2755 face_keys_set_beard - string_no value
+2756 face_keys_get_face_texture - =destination string_no
+2757 face_keys_set_face_texture - string_no value
+2758 face_keys_get_hair_texture - =destination string_no
+2759 face_keys_set_hair_texture - string_no value
+2760 face_keys_get_hair_color - =destination string_no
+2761 face_keys_set_hair_color - string_no value
+2762 face_keys_get_age - =destination string_no
+2763 face_keys_set_age - string_no value
+2764 face_keys_get_skin_color - =destination string_no
+2765 face_keys_set_skin_color - string_no value
+2766 face_keys_get_morph_key - =destination string_no key_no
+2767 face_keys_set_morph_key - string_no key_no value
+2800 val_shr w =value shift
+2801 store_shr w =destination value shift
+2802 val_lshr w =value shift
+2803 store_lshr w =destination value shift
+2804 val_shl w =value shift
+2805 store_shl w =destination value shift
+2806 val_xor w =value1 value2
+2807 store_xor w =destination value1 value2
+2808 val_not w =value
+2809 store_not w =destination value
+2900 player_set_skin w player_no skin_no
+2901 player_stop_controlling_agent w player_no
+2902 player_set_banner_id w player_no banner_no
+2903 player_set_username w player_no string_no
+2904 player_temp_ban w player_no ban_time
+2905 player_get_wse2_version w =destination player_no
+2906 player_get_party_id w =destination player_no
+2907 player_set_party_id w player_no party_no
+2908 player_get_anticheat_stat w =destination player_no stat_no
+2909 player_anticheat_report w player_no value
+3000 register_get w =destination index
+3001 register_set w index value
+3002 store_wse_version w =destination component
+3003 item_slot_gt fw item_kind_no slot_no value
+3004 party_template_slot_gt fw party_template_no slot_no value
+3005 troop_slot_gt fw troop_no slot_no value
+3006 faction_slot_gt fw faction_no slot_no value
+3007 quest_slot_gt fw quest_no slot_no value
+3008 scene_slot_gt fw site_no slot_no value
+3009 party_slot_gt fw party_no slot_no value
+3010 player_slot_gt fw player_no slot_no value
+3011 team_slot_gt fw team_no slot_no value
+3012 agent_slot_gt fw agent_no slot_no value
+3013 scene_prop_slot_gt fw prop_instance_no slot_no value
+3014 store_current_trigger w =destination
+3015 return_values w value_1? value_2? value_3? value_4? value_5? value_6? value_7? value_8? value_9? value_10? value_11? value_12? value_13? value_14? value_15? value_16?
+3016 store_num_return_values w =destination
+3017 store_return_value w =destination value?
+3018 set_forced_lod w lod_level
+3019 send_message_to_url_advanced w url_string user_agent_string success_callback_script_no? failure_callback_script_no? skip_parsing? timeout?
+3020 mtsrand w value
+3021 mtrand w =destination min max
+3022 get_time w =destination local?
+3023 order_flag_is_active fw
+3024 play_bink_file w path_from_module_directory duration_in_ms?
+3025 process_advanced_url_messages w
+3026 sleep_ms w time
+3027 timer_reset w timer_register_no use_game_time?
+3028 timer_get_elapsed_time w =destination timer_register_no
+3029 shell_open_url w url
+3030 set_main_party w party_no
+3031 get_main_party w =destination
+3032 make_screenshot w format file
+3033 send_post_message_to_url_advanced w url_string user_agent_string post_data success_callback_script_no? failure_callback_script_no? skip_parsing? timeout?
+3034 set_random_seed w value
+3035 store_application_time w =destination
+3036 is_party_skill fw skill_no
+3037 get_campaign_time w =destination
+3038 set_campaign_time w value
+3039 get_mouse_map_coordinates w position_register
+3040 profiler_start w
+3041 profiler_stop w
+3042 profiler_is_recording fw
+3043 profiler_mark w string_1
+3044 conversation_screen_auto_update_choice w
+3045 show_hud w value
+3100 game_key_get_key w =destination game_key_no alternative? modifier?
+3101 key_released fw key bypass_console_check?
+3102 game_key_released fw game_key_no bypass_console_check?
+3103 game_key_set_disabled w game_key_no value
+3104 game_key_is_disabled fw game_key_no
+3200 dict_create w =destination
+3201 dict_free w dict
+3202 dict_load_file w dict file mode? ini?
+3203 dict_load_dict w dict_1 dict_2 mode?
+3204 dict_save w dict file ini?
+3205 dict_clear w dict
+3206 dict_is_empty fw dict
+3207 dict_has_key fw dict key
+3208 dict_get_size w =destination dict
+3209 dict_delete_file w file ini?
+3210 dict_get_str w string_register dict key default?
+3211 dict_get_int w =destination dict key default?
+3212 dict_set_str w dict key string_no
+3213 dict_set_int w dict key value
+3214 dict_get_key_by_iterator w string_register dict iterator
+3215 dict_get_pos w position_register dict key default_position_register?
+3216 dict_set_pos w dict key position_register
+3217 dict_load_file_json w dict file mode?
+3218 dict_save_json w dict file
+3219 dict_from_url_encoded_json w dict string mode?
+3220 dict_to_url_encoded_json w string_register dict
+3221 dict_erase w dict key
+3222 dict_delete_file_json w file
+3300 agent_get_item_modifier w =destination agent_no
+3301 agent_get_item_slot_modifier w =destination agent_no item_slot_no
+3302 agent_get_animation_progress w =destination agent_no channel_no?
+3303 agent_get_dna w =destination agent_no
+3304 agent_get_ground_scene_prop w =destination agent_no
+3305 agent_set_item_slot_ammo w agent_no item_slot_no value
+3306 agent_get_item_slot_hit_points w =destination agent_no item_slot_no
+3307 agent_set_item_slot_hit_points w agent_no item_slot_no value
+3308 agent_get_wielded_item_slot_no w =destination agent_no hand_no?
+3309 agent_get_scale w =destination_fixed_point agent_no
+3310 agent_set_forced_lod w agent_no lod_level
+3311 agent_get_item_slot_flags w =destination agent_no item_slot_no
+3312 agent_ai_get_move_target_position w position_register agent_no
+3313 agent_set_horse w agent_no horse_agent_no
+3314 agent_ai_set_simple_behavior w agent_no simple_behavior guaranteed_time?
+3315 agent_accelerate w agent_no position_register_no movement_timer_fixed_point?
+3316 agent_set_item_slot_modifier w agent_no item_slot_no item_modifier_no
+3317 agent_body_meta_mesh_set_vertex_keys_time_point w agent_no body_meta_mesh time_point
+3318 agent_body_meta_mesh_set_visibility w agent_no body_meta_mesh value
+3319 agent_set_personal_animation w agent_no anim_no anim_no
+3320 agent_get_personal_animation w =destination agent_no anim_no
+3321 agent_set_default_animations w agent_no
+3322 agent_cancel_current_animation w agent_no channel_no
+3323 agent_get_ranged_damage_modifier w =destination agent_no
+3324 agent_add_stun w agent_no duration
+3325 agent_body_meta_mesh_deform_in_range w agent_no body_meta_mesh start_frame end_frame time_period
+3326 agent_body_meta_mesh_deform_in_cycle_loop w agent_no body_meta_mesh start_frame end_frame time_period
+3327 agent_body_meta_mesh_get_current_deform_progress w =destination agent_no body_meta_mesh
+3328 agent_body_meta_mesh_get_current_deform_frame w =destination agent_no body_meta_mesh
+3329 agent_set_footstep_sound w agent_no type sound_no
+3330 agent_get_horse_rotation_velocity w =destination_fixed_point agent_no
+3331 agent_get_current_vertical_speed w =destination agent_no
+3332 agent_set_current_vertical_speed w agent_no value
+3333 agent_get_position_in_group w position_register agent_no
+3334 agent_get_current_ai_mesh_face_group w =destination agent_no
+3335 agent_set_time_speed_multiplier w agent_no value_fixed_point
+3336 agent_get_time_speed_multiplier w =destination_fixed_point agent_no
+3337 agent_kick w agent_no
+3338 agent_set_dropped_items_prune_time w agent_no value
+3339 agent_set_missile_items_prune_time w agent_no value
+3340 agent_set_action_speed_modifier w agent_no value
+3341 agent_get_action_speed_modifier w =destination agent_no
+3342 agent_set_left_hand_weapon_collision w agent_no value
+3343 agent_ai_set_can_weapon_switch w agent_no value
+3344 agent_ai_set_can_fight w agent_no value
+3345 agent_fade_out_advanced w agent_no value_fixed_point
+3346 agent_fade_in_advanced w agent_no value_fixed_point
+3347 agent_set_voice_sound w agent_no type sound_no
+3348 agent_set_enable_tilt w agent_no value
+3349 agent_set_rider_rotation_angles w agent_no rotation_type right_side_angle_fixed_point left_side_angle_fixed_point
+3350 agent_get_rider_rotation_angles w =destination_fixed_point agent_no rotation_type side
+3351 agent_set_default_rider_rotation_angles w agent_no
+3352 agent_ai_set_can_aim w agent_no value
+3353 agent_set_can_multihit w agent_no value max_targets?
+3354 agent_has_multihit fw agent_no
+3355 agent_set_crush_through w agent_no value
+3356 agent_get_crush_through w =destination agent_no
+3357 agent_set_trigger_disabled w agent_no trigger_id value
+3358 agent_is_trigger_disabled fw agent_no trigger_id
+3359 agent_set_can_piercing w agent_no value max_targets?
+3360 agent_has_piercing fw agent_no
+3361 agent_set_bone_rotation w agent_no bone_no position_register blend_time_ms?
+3362 agent_clear_bone_rotations w agent_no blend_time_ms?
+3363 agent_add_view_rotation w agent_no pitch_fixed_point yaw_fixed_point duration_ms?
+3400 multiplayer_send_chat_message_to_player w player_no sender_player_no text type?
+3401 multiplayer_send_composite_message_to_player w player_no message_type message_register
+3402 multiplayer_send_composite_message_to_server w message_type message_register
+3403 multiplayer_get_cur_profile w =destination
+3404 multiplayer_get_num_profiles w =destination
+3405 multiplayer_message_init w message_register
+3406 multiplayer_message_put_string w message_register string
+3407 multiplayer_message_put_int w message_register value num_bits?
+3408 multiplayer_message_put_position w message_register position_register local?
+3409 multiplayer_message_put_coordinate w message_register position_register local?
+3410 multiplayer_cur_message_get_string w string_register
+3411 multiplayer_cur_message_get_int w =destination num_bits?
+3412 multiplayer_cur_message_get_position w position_register local?
+3413 multiplayer_cur_message_get_coordinate w position_register local?
+3414 multiplayer_cur_profile_get_skin w =destination
+3415 multiplayer_connect_to_server w address password campaign?
+3416 multiplayer_is_campaign fw
+3500 server_set_password_admin w password
+3501 server_set_password_private w password
+3502 server_map_rotation_get_count w =destination
+3503 server_map_rotation_get_index w =destination
+3504 server_map_rotation_set_index w index
+3505 server_map_rotation_get_map w =destination index
+3506 server_map_rotation_add_map w site_no index?
+3507 server_map_rotation_remove_map w index?
+3508 server_get_horse_friendly_fire w =destination
+3509 server_set_horse_friendly_fire w value
+3510 server_get_show_crosshair w =destination
+3511 server_set_show_crosshair w value
+3512 get_server_option_at_connect w =destination index?
+3513 server_set_password_rcon w password
+3514 execute_server_console_command w string_register command
+3515 add_anonymous_player w unique_id name
+3516 remove_anonymous_player w unique_id
+3517 clear_anonymous_players w
+3518 server_set_ghost_mode_advanced w value can_t_be_free team lock_to_view only_players
+3519 server_set_anticheat_option w option_no value
+3520 server_get_anticheat_option w =destination option_no
+3600 store_cur_mission_template_no w =destination
+3601 set_show_use_tooltip w tooltip_type value?
+3602 set_ally_collision_threshold w low_boundary high_boundary
+3603 particle_system_remove w particle_system_no?
+3604 get_spectated_agent_no w =destination
+3605 prop_instance_set_forced_lod w prop_instance_no lod_level
+3606 prop_instance_set_variation_id w prop_instance_no value
+3607 prop_instance_set_variation_id_2 w prop_instance_no value
+3608 stop_time w value
+3609 missile_get_path_point_position w position_register path_point_no missile_no
+3610 get_water_level w =destination_fixed_point
+3611 missile_remove_on_hit w
+3612 missile_is_valid fw missile_no
+3613 missile_get_cur_position w position_register missile_no
+3614 set_prop_collision_threshold w attack_direction low_boundary high_boundary
+3615 get_camera_position w position_register
+3616 prop_instance_remove_particle_system w prop_instance_no particle_system_no?
+3617 prop_instance_remove_light w prop_instance_no
+3618 prop_instance_get_sound_progress w =destination prop_instance_no
+3619 set_horse_friendly_fire w value
+3620 cast_ray_agents fw =destination hit_position_register ray_position_register ray_length_fixed_point?
+3621 ai_mesh_face_group_translate w group_no position_register
+3622 set_show_crosshair w value
+3623 shift_entry_point w entry_no
+3624 missile_remove w missile_no
+3625 scene_prop_remove w prop_instance_no
+3700 troop_get_skill_points w =destination troop_no
+3701 troop_set_skill_points w troop_no value
+3702 troop_get_attribute_points w =destination troop_no
+3703 troop_set_attribute_points w troop_no value
+3704 troop_get_proficiency_points w =destination troop_no
+3705 troop_set_proficiency_points w troop_no value
+3706 troop_has_flag fw troop_no flag
+3707 troop_set_skill w troop_no skill_no value
+3708 troop_set_attribute w troop_no attribute value
+3709 troop_set_proficiency w troop_no proficiency value
+3800 item_set_thrust_damage w item_kind_no value
+3801 item_set_thrust_damage_type w item_kind_no value
+3802 item_set_swing_damage w item_kind_no value
+3803 item_set_swing_damage_type w item_kind_no value
+3804 item_set_head_armor w item_kind_no value
+3805 item_set_body_armor w item_kind_no value
+3806 item_set_leg_armor w item_kind_no value
+3807 item_set_speed_rating w item_kind_no value
+3808 item_set_missile_speed w item_kind_no value
+3809 item_set_horse_blood_particles w item_kind_no particle_1_no particle_2_no
+3810 item_set_horse_blood_color w item_kind_no color
+3811 cur_item_mesh_set_color w mesh_no color
+3812 cur_item_add_mesh_with_material w mesh_name_string_no material_name_string_no lod_begin? lod_end? color?
+3813 item_set_horse_skeleton_model w item_kind_no skeleton_model_name
+3900 party_stack_get_experience w =destination party_no party_stack_no
+3901 party_stack_get_num_upgradeable w =destination party_no party_stack_no
+3902 party_has_flag fw party_no flag
+3903 party_heal_members w party_no troop_no number
+3904 party_switch_stacks w party_no party_stack_no_1 party_stack_no_2
+3905 party_stack_upgrade w party_no party_stack_no amount upgrade_path
+3906 party_stack_set_num_upgradeable w party_no party_stack_no value
+3907 party_get_banner_icon w =destination party_no
+3908 party_get_extra_icon w =destination party_no
+3909 party_get_player_id w =destination party_no
+3910 party_is_non_player fw party_no
+3911 party_get_current_terrain_variant w =destination party_no
+4100 position_get_vector_to_position w =destination_fixed_point dest_position_register position_register_1 position_register_2
+4101 position_align_to_ground w position_register point_up? set_z_to_ground_level?
+4102 position_get_length w =destination_fixed_point position_register
+4103 get_dot_product_of_positions w =destination_fixed_point position_register_1 position_register_2
+4104 get_cross_product_of_positions w dest_position_register position_register_1 position_register_2
+4200 str_equals fw string_1 string_2 case_insensitive?
+4201 str_contains fw string_1 string_2 case_insensitive?
+4202 str_starts_with fw string_1 string_2 case_insensitive?
+4203 str_ends_with fw string_1 string_2 case_insensitive?
+4204 str_is_alpha fw string_1 index?
+4205 str_is_digit fw string_1 index?
+4206 str_is_whitespace fw string_1 index?
+4207 str_length w =destination string_1
+4208 str_index_of w =destination string_1 string_2 start? end?
+4209 str_last_index_of w =destination string_1 string_2 start? end?
+4210 str_get_char w =destination string_1 index?
+4211 str_to_num w =destination_fixed_point string_1 use_fixed_point_multiplier?
+4212 str_compare w =destination string_1 string_2 case_insensitive?
+4213 str_split w =destination string_register string_1 delimiter skip_empty? max?
+4214 str_sort w string_register count? case_insensitive? descending?
+4215 str_store_lower w string_register string_1
+4216 str_store_upper w string_register string_1
+4217 str_store_trim w string_register string_1 trim_mode?
+4218 str_store_replace w string_register string_1 string_2 string_3
+4219 str_store_md5 w string_register string_1
+4220 str_store_substring w string_register string_1 start? length?
+4221 str_store_reverse w string_register string_1
+4222 str_store_join w string_register start_string_register count delimiter?
+4223 str_store_replace_spaces_with_underscores w string_register string_1
+4224 str_store_replace_underscores_with_spaces w string_register string_1
+4225 str_store_multiplayer_profile_name w string_register profile_no
+4226 str_store_module_setting w string_register setting section
+4227 str_store_server_password_admin w string_register
+4228 str_store_server_password_private w string_register
+4229 str_store_overlay_text w string_register overlay_no
+4230 str_store_player_ip w string_register player_no
+4231 str_store_game_variable w string_register variable
+4232 str_store_skill_name w string_register skill_no
+4233 str_store_float w string_register fp_register precision?
+4234 str_sanitize w string_register
+4235 str_store_item_id w string_register item_no
+4236 str_is_integer fw string_1
+4237 str_store_multiplayer_profile_face_keys w string_register profile_no
+4238 str_store_server_password_rcon w string_register
+4239 str_store_item_mesh_name w string_register item_no
+4240 str_regex_match fw string_1 string_regex
+4241 str_regex_search fw string_1 string_regex
+4242 str_regex_get_matches w =destination string_register string_1 string_regex max?
+4243 str_store_regex_replace w string_register string_1 string_regex string_2
+4244 str_decode_url w string_register string_1
+4245 str_store_skill_desc w string_register skill_no
+4246 str_store_savegame_md5 w string_register save_slot_no
+4300 options_get_verbose_casualties w =destination
+4301 options_set_verbose_casualties w value
+4302 options_get_cheat_mode w =destination
+4303 options_set_cheat_mode w value
+4304 options_get_realistic_headshots w =destination
+4305 options_set_realistic_headshots w value
+4400 fld w fp_register value_fixed_point
+4401 fld_str w fp_register string
+4402 fld_pos_x w fp_register position_register_no
+4403 fld_pos_y w fp_register position_register_no
+4404 fld_pos_z w fp_register position_register_no
+4405 fst w =destination_fixed_point fp_register
+4406 fcpy w fp_register_1 fp_register_2
+4407 feq fw fp_register_1 fp_register_2
+4408 fgt fw fp_register_1 fp_register_2
+4409 flt fw fp_register_1 fp_register_2
+4410 fge fw fp_register_1 fp_register_2
+4411 fle fw fp_register_1 fp_register_2
+4412 fsub w destination_fp_register fp_register_1 fp_register_2
+4413 fmul w destination_fp_register fp_register_1 fp_register_2
+4414 fdiv w destination_fp_register fp_register_1 fp_register_2
+4415 fmin w destination_fp_register fp_register_1 fp_register_2
+4416 fmax w destination_fp_register fp_register_1 fp_register_2
+4417 fclamp w destination_fp_register fp_register_1 fp_register_2 fp_register_3
+4418 fsqrt w destination_fp_register fp_register
+4419 fabs w destination_fp_register fp_register
+4420 fceil w destination_fp_register fp_register
+4421 ffloor w destination_fp_register fp_register
+4422 fexp w destination_fp_register fp_register
+4423 fpow w destination_fp_register fp_register_1 fp_register_2
+4424 fln w destination_fp_register fp_register
+4425 flog w destination_fp_register fp_register base?
+4426 fmod w destination_fp_register fp_register_1 fp_register_2
+4427 fsin w destination_fp_register fp_register
+4428 fcos w destination_fp_register fp_register
+4429 ftan w destination_fp_register fp_register
+4430 fsinh w destination_fp_register fp_register
+4431 fcosh w destination_fp_register fp_register
+4432 ftanh w destination_fp_register fp_register
+4433 fasin w destination_fp_register fp_register
+4434 facos w destination_fp_register fp_register
+4435 fatan w destination_fp_register fp_register
+4436 fatan2 w destination_fp_register fp_register_1 fp_register_2
+4437 feval w expression_string
+4438 fadd w destination_fp_register fp_register_1 fp_register_2
+4500 scene_set_flags w scene_no flags
+4501 scene_set_water_level w scene_no water_level_fixed_point
+4502 scene_set_bounds w scene_no min_x_fixed_point min_y_fixed_point max_x_fixed_point max_y_fixed_point
+4503 scene_set_outer_terrain w scene_no outer_terrain_mesh_name
+4504 scene_set_terrain_seed w scene_no value
+4505 scene_set_river_seed w scene_no value
+4506 scene_set_flora_seed w scene_no value
+4507 scene_set_deep_water w scene_no value
+4508 scene_set_place_river w scene_no value
+4509 scene_set_disable_grass w scene_no value
+4510 scene_set_valley_size w scene_no value
+4511 scene_set_hill_height w scene_no value
+4512 scene_set_ruggedness w scene_no value
+4513 scene_set_vegetation w scene_no value
+4514 scene_set_size w scene_no x y
+4515 scene_set_region_type w scene_no value
+4516 scene_set_region_detail w scene_no value
+4517 scene_set_region_variant w scene_no value
+4518 scene_set_height_fog w base_height_fixed_point falloff_fixed_point strength_fixed_point
+4519 scene_set_water_waves w height_fixed_point length_fixed_point speed_fixed_point
+4520 scene_set_flora_wind w strength_fixed_point gust_size_fixed_point speed_fixed_point
+4521 scene_rebake_sky_cube w
+4522 scene_set_weather_direction w angle
+4600 edit_mode_get_num_selected_prop_instances w =destination
+4601 edit_mode_get_selected_prop_instance w =destination index
+4602 edit_mode_select_prop_instance w prop_instance_no
+4603 edit_mode_deselect_prop_instance w prop_instance_no
+4604 edit_mode_get_highlighted_prop_instance w =destination
+4605 edit_mode_set_highlighted_prop_instance w prop_instance_no?
+4606 edit_mode_set_enabled w value
+4607 edit_mode_in_edit_objects_mode fw
+4608 edit_mode_get_mode w =destination
+4609 edit_mode_window_open fw
+4700 update_material w material_name new_material_name
+4701 reload_item_kinds w change_file? file_name?
+4702 reload_troops w change_file? file_name?
+4703 reload_parties w change_file? file_name?
+4800 menu_create_new w =destination text mesh_name? flags? script_no? script_param?
+4801 menu_add_item w menu_no text conditions_script_no? consequences_script_no? script_param?
+4802 menu_clear_items w menu_no
+4803 menu_clear_generated w
+4900 overlay_get_val w =destination overlay_no
+4901 presentation_activate fw presentation_no
+4902 overlay_button_set_type w overlay_no toggle_or_not deselectable_or_not
+4903 overlay_get_scroll_pos w =destination_fixed_point overlay_no horizontal?
+4904 overlay_set_scroll_pos w overlay_no value_fixed_point horizontal?
+4905 overlay_enable w overlay_no enable_or_disable
+4906 overlay_item_set_text w overlay_no item_no text
+4907 start_conversation_presentation w presentation_no
+5000 array_create w =destination type_id dim_0 dim_1? dim_2? dim_3? dim_4? dim_5? dim_6? dim_7? dim_8? dim_9? dim_10? dim_11? dim_12? dim_13?
+5001 array_free w arrayid
+5002 array_copy w =destination source_arrayid
+5003 array_save_file w arrayid file
+5004 array_load_file w =destination file
+5005 array_delete_file w file
+5006 array_set_val w arrayid value index_0 index_1? index_2? index_3? index_4? index_5? index_6? index_7? index_8? index_9? index_10? index_11? index_12? index_13?
+5007 array_set_val_all w arrayid value
+5008 array_get_val w =destination arrayid index_0 index_1? index_2? index_3? index_4? index_5? index_6? index_7? index_8? index_9? index_10? index_11? index_12? index_13?
+5009 array_push w destination_arrayid source
+5010 array_pop w =destination arrayid
+5011 array_resize_dim w arrayid dimindex size
+5012 array_get_dim_size w =destination arrayid dimindex
+5013 array_get_dim_count w =destination arrayid
+5014 array_get_type_id w =destination arrayid
+5015 array_sort w arrayid sortmode index_1? index_2? index_3? index_4? index_5? index_6? index_7? index_8? index_9? index_10? index_11? index_12? index_13?
+5016 array_sort_custom w arrayid cmpscript index_1? index_2? index_3? index_4? index_5? index_6? index_7? index_8? index_9? index_10? index_11? index_12? index_13?
+5017 array_eq fw arrayid value_1 index_0 index_1? index_2? index_3? index_4? index_5? index_6? index_7? index_8? index_9? index_10? index_11? index_12? index_13?
+5018 array_neq fw arrayid value_1 index_0 index_1? index_2? index_3? index_4? index_5? index_6? index_7? index_8? index_9? index_10? index_11? index_12? index_13?
+5019 array_gt fw arrayid value_1 index_0 index_1? index_2? index_3? index_4? index_5? index_6? index_7? index_8? index_9? index_10? index_11? index_12? index_13?
+5020 array_ge fw arrayid value_1 index_0 index_1? index_2? index_3? index_4? index_5? index_6? index_7? index_8? index_9? index_10? index_11? index_12? index_13?
+5021 array_lt fw arrayid value_1 index_0 index_1? index_2? index_3? index_4? index_5? index_6? index_7? index_8? index_9? index_10? index_11? index_12? index_13?
+5022 array_le fw arrayid value_1 index_0 index_1? index_2? index_3? index_4? index_5? index_6? index_7? index_8? index_9? index_10? index_11? index_12? index_13?
+5100 lua_get_top w =destination
+5101 lua_set_top w index
+5102 lua_insert w index
+5103 lua_remove w index
+5104 lua_pop w value
+5105 lua_to_int w =destination index
+5106 lua_to_str w string_register index
+5107 lua_to_pos w pos_register index
+5108 lua_push_int w value
+5109 lua_push_str w string_1
+5110 lua_push_pos w pos_register
+5111 lua_get_type w =destination index
+5112 lua_call fw func_name num_args
+5113 lua_triggerCallback fw reference triggerpart context?
+5114 lua_test fw index
+5200 skin_set_blood_color w skin_no color
+5201 skeleton_model_set_bone_body_section w skeleton_model_name bone_no body_section
+5202 skeleton_model_clean_body_sections w skeleton_model_name

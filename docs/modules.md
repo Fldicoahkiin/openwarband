@@ -65,9 +65,18 @@ OPENWARBAND_MODULES=folder cargo test -p openwarband-module -- --ignored --nocap
 <a id="scripts"></a>
 ## Running the scripts
 
-[ ] The engine runs scripts, triggers, and the conditions of menus and dialogs by the rules of the original. Everything a module can see comes out as in WSE2 1.1.5.9, and what was measured there is a test.
+`openwarband-script` makes scripts ready to run, and runs them. It follows WSE2 1.1.5.9: what was measured there is a test in `crates/script/tests/rules.rs`. Some of it is surprising:
 
-- [ ] **An operation that is missing** is named once, with its script and its place in it, and then passed over as if it were not there. At the end the engine says how many were passed over.
+- When a condition with `this_or_next` holds, the next operation is passed over even if it is no condition. If that one begins a loop, the first operation in the loop is meant. This goes on behind the end of a script.
+- `neg` in front of `call_script` does nothing. In front of an operation that cannot fail, it makes the operation fail.
+- A loop looks up its end again in every round. Changing its variable does not change how many rounds there are.
+- Dividing by 0 gives 40000000.
+
+So far there are operations for numbers, texts, places and slots.
+
+- [ ] **The others**: troops, parties, factions, quests, menus, battles.
+- **An operation that is missing** is passed over as if it were not there. The engine keeps which one it was, where it was asked for first, and how often.
+- **A script that does not end** is stopped, and named.
 - [ ] **Everything is plain data**, so a game can be saved at any time, and goes on in the same way.
 - [ ] **Plugins can hook** any operation and any script while the game runs.
 

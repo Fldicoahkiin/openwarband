@@ -1,0 +1,155 @@
+//! Everything that scripts can see and change, as plain data.
+
+use crate::text::{Fill, REGISTERS};
+
+/// A place and a direction. Numbers are as wide as in the original.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Position {
+    /// Metres.
+    pub place: [f32; 3],
+    /// Right, front and up.
+    pub axes: [[f32; 3]; 3],
+}
+
+impl Default for Position {
+    fn default() -> Self {
+        Self { place: [0.0; 3], axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] }
+    }
+}
+
+/// What has slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(usize)]
+pub enum Kind {
+    Troop,
+    Party,
+    Faction,
+    Scene,
+    Template,
+    Agent,
+    Quest,
+    Item,
+    Player,
+    Team,
+    Prop,
+}
+
+impl Kind {
+    pub(crate) const COUNT: usize = 11;
+}
+
+/// The slots of all things of one kind. One that nobody has written is 0.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Slots(Vec<Vec<i64>>);
+
+/// Slots that a thing may have. A broken script must not ask for all the memory there is.
+const MOST_SLOTS: usize = 1 << 20;
+
+impl Slots {
+    /// Says how many things there are. Nobody can write slots of one that is not there.
+    pub fn room(&mut self, count: usize) {
+        self.0.resize(count, vec![]);
+    }
+
+    pub fn get(&self, thing: i64, slot: i64) -> i64 {
+        let slots = usize::try_from(thing).ok().and_then(|thing| self.0.get(thing));
+        let slot = usize::try_from(slot).ok().and_then(|slot| slots?.get(slot));
+        slot.copied().unwrap_or(0)
+    }
+
+    pub fn set(&mut self, thing: i64, slot: i64, value: i64) {
+        let slots = usize::try_from(thing).ok().and_then(|thing| self.0.get_mut(thing));
+        let (Some(slots), Ok(slot)) = (slots, usize::try_from(slot)) else { return };
+        if slot >= slots.len() {
+            if value == 0 || slot >= MOST_SLOTS {
+                return;
+            }
+            slots.resize(slot + 1, 0);
+        }
+        slots[slot] = value;
+    }
+}
+
+/// The state of a game.
+#[derive(Clone, Debug, PartialEq)]
+pub struct State {
+    pub registers: Vec<i64>,
+    pub strings: Vec<String>,
+    pub positions: Vec<Position>,
+    pub globals: Vec<i64>,
+    /// How many units make one when numbers with digits behind the point are given as whole ones.
+    pub multiplier: i64,
+    pub slots: Vec<Slots>,
+    /// Where the random numbers have got to.
+    pub random: u64,
+    pub player_name: String,
+    pub player_is_female: bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            registers: vec![0; REGISTERS],
+            strings: vec![String::new(); REGISTERS],
+            positions: vec![Position::default(); REGISTERS],
+            globals: vec![],
+            multiplier: 100,
+            slots: vec![Slots::default(); Kind::COUNT],
+            random: 0x2545_f491_4f6c_dd1d,
+            player_name: String::new(),
+            player_is_female: false,
+        }
+    }
+}
+
+impl State {
+    pub fn slots(&self, kind: Kind) -> &Slots {
+        &self.slots[kind as usize]
+    }
+
+    pub fn slots_mut(&mut self, kind: Kind) -> &mut Slots {
+        &mut self.slots[kind as usize]
+    }
+
+    /// The next party behind this one.
+    pub(crate) fn party_after(&self, _last: i64) -> Option<i64> {
+        None
+    }
+
+    /// The next random number, by xorshift with a multiplication at the end.
+    pub(crate) fn draw(&mut self) -> u64 {
+        self.random ^= self.random >> 12;
+        self.random ^= self.random << 25;
+        self.random ^= self.random >> 27;
+        self.random.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    /// One number from `low` up to below `high`. If there is none, it is `low`.
+    pub fn random_between(&mut self, low: i64, high: i64) -> i64 {
+        let wide = high.wrapping_sub(low);
+        if high <= low {
+            return low;
+        }
+        // Wide enough that nobody notices that some come up more often, by one in many millions.
+        let share = (u128::from(self.draw()) * wide as u128) >> 64;
+        low.wrapping_add(share as i64)
+    }
+}
+
+impl Fill for State {
+    fn register(&self, number: usize) -> i64 {
+        self.registers.get(number).copied().unwrap_or(0)
+    }
+
+    fn string(&self, number: usize) -> &str {
+        self.strings.get(number).map_or("", String::as_str)
+    }
+
+    fn player(&self) -> &str {
+        &self.player_name
+    }
+
+    fn female(&self) -> bool {
+        self.player_is_female
+    }
+}
