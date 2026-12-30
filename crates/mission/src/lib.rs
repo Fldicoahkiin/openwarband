@@ -57,8 +57,8 @@ pub use step::{
     Walking,
 };
 pub use things::{
-    Fade, Look, MOST_THINGS, Moving, Occurs, PropKind, Sort, Standing, Struck, Thing, ThingId,
-    Things, Using, on_what,
+    Deform, Fade, Look, MOST_THINGS, Moving, Occurs, PropKind, Sort, Standing, Struck, Thing,
+    ThingId, Things, Tumbles, Using, on_what,
 };
 
 /// What modules, plugins and players can change about missions.

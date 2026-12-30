@@ -160,6 +160,46 @@ pub struct Fade {
     pub to: f32,
 }
 
+/// The mesh of a thing goes from one of its frames to another one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Deform {
+    pub from: f32,
+    pub to: f32,
+    pub begins: f64,
+    pub lasts: f32,
+    /// It begins again at its end.
+    pub cycles: bool,
+}
+
+impl Deform {
+    /// The frame at a time, and how much of the way is done, from 0 to 1.
+    pub fn at(&self, time: f64) -> (f32, f32) {
+        let gone = match self.lasts {
+            lasts if lasts > 0.0 => ((time - self.begins) / f64::from(lasts)).max(0.0),
+            _ => 1.0,
+        };
+        let share = if self.cycles { gone.fract() } else { gone.min(1.0) } as f32;
+        (self.from + (self.to - self.from) * share, share)
+    }
+}
+
+/// A thing that is thrown about like a stone: `prop_instance_dynamics_`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tumbles {
+    /// Kilograms, and how much of its way over the ground it loses.
+    pub mass: f32,
+    pub friction: f32,
+    /// Metres and radians a second, along the axes of the scene.
+    pub flies: Vec3,
+    pub spins: Vec3,
+}
+
+impl Tumbles {
+    fn is_still(&self) -> bool {
+        self.flies.length() < 0.05 && self.spins.length() < 0.05
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Thing {
     pub sort: Sort,
@@ -190,6 +230,10 @@ pub struct Thing {
     pub usable_at: f64,
     pub moves: Option<Moving>,
     pub fade: Option<Fade>,
+    pub deform: Option<Deform>,
+    /// Other materials for the parts of its mesh, by their numbers, where -1 is all of them.
+    pub paints: Vec<(i64, String)>,
+    pub tumbles: Option<Tumbles>,
     /// When it is taken away.
     pub prunes_at: Option<f64>,
     /// Another number each time that its place, its size, its kind or whether it stops anybody has changed. It
@@ -217,7 +261,11 @@ impl Thing {
 
     /// Whether it is not as in the file of the scene.
     pub fn is_apart(&self) -> bool {
-        self.changes > 0 || !self.visible || self.opacity < 1.0
+        self.changes > 0
+            || !self.visible
+            || self.opacity < 1.0
+            || self.deform.is_some()
+            || !self.paints.is_empty()
     }
 
     fn changed(&mut self) {
@@ -226,7 +274,9 @@ impl Thing {
 
     /// Whether time changes anything about it.
     fn is_busy(&self) -> bool {
-        self.there && (self.moves.is_some() || self.fade.is_some() || self.prunes_at.is_some())
+        let tumbles = self.tumbles.is_some_and(|tumbles| !tumbles.is_still());
+        self.there
+            && (self.moves.is_some() || self.fade.is_some() || self.prunes_at.is_some() || tumbles)
     }
 }
 
@@ -477,6 +527,9 @@ impl Mission {
             usable_at: 0.0,
             moves: None,
             fade: None,
+            deform: None,
+            paints: vec![],
+            tumbles: None,
             prunes_at: None,
             changes: 0,
         };
@@ -636,6 +689,7 @@ impl Mission {
         if self.things.busy.is_empty() {
             return;
         }
+        self.tumble(ground);
         let standing = self.stands_on(ground);
         for (thing, before) in self.things.pass(self.time) {
             let now = self.things.all[thing].frame();
@@ -647,6 +701,46 @@ impl Mission {
                     self.agents.bodies[*id].at = to;
                 }
             }
+        }
+    }
+
+    /// Lets things fall, slide and spin that scripts have thrown. They meet the scene with their middle.
+    fn tumble(&mut self, ground: &dyn Ground) {
+        const GRAVITY: f32 = 9.81;
+        /// Metres a second that nothing goes beyond.
+        const FASTEST: f32 = 200.0;
+        let seconds = crate::STEP * self.time_speed;
+        for id in self.things.busy.clone() {
+            let Some(thing) = self.things.get(id).filter(|thing| thing.moves.is_none()) else {
+                continue;
+            };
+            let Some(mut tumbles) = thing.tumbles.filter(|tumbles| !tumbles.is_still()) else {
+                continue;
+            };
+            let mut at = thing.at;
+            tumbles.flies.z -= GRAVITY * seconds;
+            tumbles.flies = tumbles.flies.clamp_length_max(FASTEST);
+            let to = at.at + tumbles.flies * seconds;
+            // It does not meet itself, and lies on whatever is right below it.
+            let met = ground.touches(at.at, to - Vec3::Z * 0.015);
+            let met = met.filter(|touch| touch.thing != Some(id));
+            at.at = to;
+            if let Some(touch) = met {
+                // It goes on along the surface.
+                let above = (to - touch.at).dot(touch.normal);
+                at.at = to + touch.normal * (0.01 - above);
+                tumbles.flies -= touch.normal * tumbles.flies.dot(touch.normal);
+                let slows = (tumbles.friction * GRAVITY * seconds).max(0.0);
+                let fast = tumbles.flies.length();
+                tumbles.flies *= if fast > slows { 1.0 - slows / fast } else { 0.0 };
+                tumbles.spins *= (1.0 - 5.0 * seconds).max(0.0);
+            }
+            let turn = tumbles.spins * seconds;
+            let turned = Mat3::from_quat(Quat::from_scaled_axis(turn));
+            at.axes = turned * at.axes;
+            self.things.change(id, |thing| {
+                (thing.at, thing.tumbles) = (in_world(at), Some(tumbles));
+            });
         }
     }
 

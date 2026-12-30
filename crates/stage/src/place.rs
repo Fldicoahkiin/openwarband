@@ -152,7 +152,20 @@ struct Site<'c, 'a> {
 /// A mesh of the game with its levels of detail, or nothing if there is no such mesh. `turned` is for places
 /// that mirror.
 pub(crate) fn levels(catalog: &mut Catalog, name: &str, turned: bool) -> Result<Option<Levels>> {
-    if let Some(remade) = catalog.remade_levels(name, turned) {
+    levels_as(catalog, name, turned, (None, &[]))
+}
+
+/// The same at one of its frames, and with other materials for some of its parts.
+pub(crate) fn levels_as(
+    catalog: &mut Catalog,
+    name: &str,
+    turned: bool,
+    (frame, paints): (Option<i32>, &[(i64, String)]),
+) -> Result<Option<Levels>> {
+    if frame.is_none()
+        && paints.is_empty()
+        && let Some(remade) = catalog.remade_levels(name, turned)
+    {
         return Ok(Some(remade));
     }
     let library = catalog.library;
@@ -160,18 +173,20 @@ pub(crate) fn levels(catalog: &mut Catalog, name: &str, turned: bool) -> Result<
     let mut levels = vec![];
     for (level, parts) in found {
         let mut drawn = vec![];
-        for mesh in parts {
+        for (number, mesh) in (0i64..).zip(parts) {
             let part = Part {
                 mesh,
                 bone: None,
-                frame: None,
+                frame,
                 shape: None,
                 mirror: false,
                 material: None,
                 color: !0,
             };
             let id = catalog.placed_mesh(&part, turned);
-            let material = catalog.material(mesh, &mesh.mesh.material, false)?;
+            let paint = paints.iter().find(|(own, _)| *own == number || *own == -1);
+            let name = paint.map_or(&mesh.mesh.material, |(_, name)| name);
+            let material = catalog.material(mesh, name, false)?;
             drawn.push((id, material));
         }
         levels.push((level, drawn));

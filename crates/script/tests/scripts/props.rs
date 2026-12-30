@@ -10,14 +10,14 @@ use openwarband_mission::{Frame, Ground, Level, PropKind, Rulebook, STEP, Sort, 
 use openwarband_script::{Event, Machine, Source, Stage};
 use std::sync::Arc;
 
-/// A door with 50 points, a wall, its ruin, and something that only the editor shows. The door has these
+/// A door with 50 points that can be thrown about, a wall, its ruin, and something that only the editor shows. The door has these
 /// triggers.
 fn props(module: &Module, triggers: &[(i64, &str)]) -> String {
     let own: String = (triggers.iter())
         .map(|(kind, script)| format!("{kind}.000000  {}\n", module.operations(script)))
         .collect();
     format!(
-        "scene_propsfile version 1\n 4\nspr_door 98304 50 door bo_door {}\n{own}\nspr_wall 0 0 wall bo_wall 0\n\nspr_ruin 0 0 ruin 0 0\n\nspr_barrier 16384 0 barrier bo_barrier 0\n\n",
+        "scene_propsfile version 1\n 4\nspr_door 360448 50 door bo_door {}\n{own}\nspr_wall 0 0 wall bo_wall 0\n\nspr_ruin 0 0 ruin 0 0\n\nspr_barrier 16384 0 barrier bo_barrier 0\n\n",
         triggers.len()
     )
 }
@@ -602,4 +602,81 @@ fn what_runs_within_a_trigger_has_no_time_of_its_own() {
     machine.run(part, &[]);
     assert!(machine.count() - before < 200_000, "{}", machine.count() - before);
     assert!(global(&machine, "$began") > 1);
+}
+
+#[test]
+fn the_mesh_of_a_prop_goes_through_its_frames_and_gets_other_materials() {
+    let look = |name: &str| {
+        format!(
+            "prop_instance_get_current_deform_frame ${name} 1\nprop_instance_get_current_deform_progress ${name}_done 1"
+        )
+    };
+    let module = Module::default()
+        .script("go", "prop_instance_deform_in_range 1 10 30 1000")
+        .script("half", &look("half"))
+        .script("ends", &look("ends"))
+        .script("cycles", "prop_instance_deform_in_cycle_loop 1 0 40 1000")
+        .script("later", &look("later"))
+        .script(
+            "still",
+            &format!(
+                "prop_instance_deform_to_time 1 7\nprop_instance_set_material 1 0 \"@wood\"\nprop_instance_set_material 1 0 \"@stone\"\n{}",
+                look("still")
+            ),
+        )
+        .script("all", "prop_instance_set_material 1 -1 \"@gold\"");
+    let (mut machine, global) = begin("frames", module, &[], &[]);
+    let seconds = |machine: &mut Machine, seconds: f32| {
+        (0..(seconds / STEP).round() as usize).for_each(|_| assert!(machine.go_on(&Level)));
+    };
+    run(&mut machine, "go");
+    seconds(&mut machine, 0.5);
+    run(&mut machine, "half");
+    seconds(&mut machine, 1.0);
+    run(&mut machine, "ends");
+    run(&mut machine, "cycles");
+    seconds(&mut machine, 2.25);
+    run(&mut machine, "later");
+    run(&mut machine, "still");
+    let told = |name: &str| [global(&machine, name), global(&machine, &format!("{name}_done"))];
+    assert_eq!((told("$half"), told("$ends")), ([20, 50], [30, 100]));
+    assert_eq!((told("$later"), told("$still")), ([10, 25], [7, 100]));
+    let paints = |machine: &Machine| {
+        let things = &machine.mission.as_ref().unwrap().things;
+        things.get(1).unwrap().paints.iter().map(|(part, _)| *part).collect::<Vec<_>>()
+    };
+    assert_eq!(paints(&machine), [0]);
+    run(&mut machine, "all");
+    assert_eq!(paints(&machine), [-1]);
+}
+
+#[test]
+fn a_prop_that_is_thrown_falls_slides_and_comes_to_rest() {
+    let module = Module::default().script(
+        "go",
+        "set_fixed_point_multiplier 100
+         init_position pos1
+         position_set_x pos1 200
+         position_set_y pos1 50
+         prop_instance_dynamics_set_properties 1 pos1
+         init_position pos1
+         position_set_y pos1 800
+         prop_instance_dynamics_apply_impulse 1 pos1
+         prop_instance_dynamics_set_velocity 3 pos1",
+    );
+    let (mut machine, _) = begin("thrown", module, &[], &[]);
+    run(&mut machine, "go");
+    let place = |machine: &Machine| machine.mission.as_ref().unwrap().things.get(1).unwrap().at.at;
+    // Four metres a second, since it weighs two kilograms. It falls from one metre in 0.45 s.
+    (0..20).for_each(|_| assert!(machine.go_on(&Level)));
+    let flies = place(&machine);
+    assert!((flies.y - 4.0 / 3.0).abs() < 0.01 && (0.4..0.5).contains(&flies.z), "{flies}");
+    (0..300).for_each(|_| assert!(machine.go_on(&Level)));
+    let rests = place(&machine);
+    // v² / 2 µ g further than where it came down.
+    assert!((rests.y - 1.8 - 1.63).abs() < 0.15 && rests.z.abs() < 0.02, "{rests}");
+    (0..60).for_each(|_| assert!(machine.go_on(&Level)));
+    assert_eq!(place(&machine), rests);
+    let why = "only props with `sokf_dynamic_physics` can be thrown about";
+    assert_eq!(mistakes(&machine), [why]);
 }

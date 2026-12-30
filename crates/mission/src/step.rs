@@ -53,6 +53,12 @@ pub trait Ground {
     /// The height of the bare ground, whatever stands on it. Rooms have none.
     fn terrain(&self, at: Vec2) -> Option<f32>;
 
+    /// Whether the surfaces of two things of a mission cut each other. Without the second one, whether anything
+    /// near cuts the first one.
+    fn meets(&self, _: &Mission, _one: ThingId, _other: Option<ThingId>) -> bool {
+        false
+    }
+
     /// How much all questions together have looked at so far, so that scripts can be told what one costs.
     fn looked(&self) -> u64 {
         0

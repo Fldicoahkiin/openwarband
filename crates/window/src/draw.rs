@@ -714,7 +714,7 @@ impl<'a> Drawer<'a> {
             stage.fly(missiles.filter_map(|own| Some((*self.missiles.get(own.item)?, own.place))));
             let moved = world.things(part).map(|own| Moved {
                 thing: own.thing,
-                seen: own.look.map(|look| (model(look), own.place)),
+                seen: model_of(&own).map(|model| (model, own.place)),
             });
             stage.arrange(moved);
             if let Some(sight) = world.sight()
@@ -888,7 +888,17 @@ impl<'a> Drawer<'a> {
 }
 
 /// The light where there is no place of the game: a clear day.
-/// What a thing of a mission looks like, for the stage.
+/// What a thing of a mission looks like now.
+pub(crate) fn model_of(own: &openwarband_play::Moved) -> Option<Model> {
+    Some(match own.look? {
+        Look::Prop(name) if own.frame.is_some() || !own.paints.is_empty() => {
+            Model::Changed { prop: name.into(), frame: own.frame, paints: own.paints.to_vec() }
+        }
+        look => model(look),
+    })
+}
+
+/// What a thing of a mission looks like by its table, for the stage.
 pub(crate) fn model(look: Look) -> Model {
     match look {
         Look::Prop(name) => Model::Prop(name.into()),

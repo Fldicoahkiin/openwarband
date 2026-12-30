@@ -52,6 +52,7 @@ mod operation;
 mod outside;
 mod parameters;
 mod parties;
+mod pieces;
 mod places;
 mod program;
 mod props;
@@ -119,7 +120,7 @@ pub use triggers::{Happened, Place};
 pub use visit::Question;
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 37] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 38] = [
     agents::FACTORS.as_flattened(),
     agents::OPERATIONS,
     armies::OPERATIONS,
@@ -138,6 +139,7 @@ const OPERATIONS: [&[(&str, machine::Does)]; 37] = [
     online::OPERATIONS,
     outside::OPERATIONS,
     parties::OPERATIONS,
+    pieces::OPERATIONS,
     places::OPERATIONS,
     props::OPERATIONS,
     realms::OPERATIONS,

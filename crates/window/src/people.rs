@@ -1,7 +1,7 @@
 //! Everybody whom a mission shows: whoever comes is dressed, whether at the beginning or later, and whoever goes
 //! leaves the picture.
 
-use crate::draw::{Drawer, model};
+use crate::draw::{Drawer, model, model_of};
 use anyhow::Result;
 use openwarband_assets::Library;
 use openwarband_play::{Host, Soldier};
@@ -80,7 +80,11 @@ impl People {
         let world = host.world();
         let things: Vec<_> = match std::mem::replace(&mut self.has_begun, true) {
             false => world.things_looks().into_iter().map(model).collect(),
-            true => world.things(1.0).filter_map(|own| own.look).map(model).collect(),
+            // What looks otherwise needs its usual look as long as the other one is not ready.
+            true => {
+                let all = world.things(1.0);
+                all.flat_map(|own| [own.look.map(model), model_of(&own)]).flatten().collect()
+            }
         };
         drop(world);
         things.iter().for_each(|thing| drawer.bring_thing(thing));

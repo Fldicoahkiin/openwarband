@@ -75,6 +75,9 @@ pub struct Moved<'a> {
     pub thing: ThingId,
     /// Nothing if it is not seen.
     pub look: Option<Look<'a>>,
+    /// The frame of its mesh, and other materials for its parts.
+    pub frame: Option<i32>,
+    pub paints: &'a [(i64, String)],
     pub place: Affine3A,
 }
 
@@ -166,6 +169,52 @@ impl Furniture {
                 if thing.there && thing.solid { self.stand(scene, mission, id) } else { None };
             self.changed.insert(id, (thing.changes, own));
         }
+    }
+
+    /// The corners of the triangles of a prop where it is now.
+    fn corners<'a>(
+        &'a self,
+        mission: &Mission,
+        id: ThingId,
+    ) -> Option<impl Iterator<Item = Vec3> + use<'a>> {
+        let thing = mission.things.get(id).filter(|thing| thing.there && thing.solid)?;
+        let kind = usize::try_from(thing.kind).ok().filter(|_| thing.sort.is_prop())?;
+        let Frame { at, axes } = thing.frame();
+        let axes = axes * Mat3::from_diagonal(thing.scale);
+        Some(self.bodies.get(kind)?.iter().map(move |corner| at + axes * *corner))
+    }
+
+    /// Whether an edge of one prop goes through a surface of the other, or the other way round.
+    fn meets(
+        &self,
+        scene: &Scene,
+        mission: &Mission,
+        one: ThingId,
+        other: Option<ThingId>,
+    ) -> bool {
+        /// Triangles of each prop that are looked at, and props around one.
+        const MOST: usize = 20_000;
+        const NEAR: f32 = 60.0;
+        const MOST_NEAR: usize = 64;
+        let cuts = |edges: ThingId, surface: ThingId| {
+            let corners = self.corners(mission, edges).into_iter().flatten().take(MOST * 3);
+            let corners: Vec<Vec3> = corners.collect();
+            corners.as_chunks::<3>().0.iter().any(|&[a, b, c]| {
+                [(a, b), (b, c), (c, a)].iter().any(|(from, to)| {
+                    scene.ray_at(part(surface), from.as_dvec3(), (to - from).as_dvec3()).is_some()
+                })
+            })
+        };
+        let meets = |other: ThingId| other != one && (cuts(one, other) || cuts(other, one));
+        if let Some(other) = other {
+            return meets(other);
+        }
+        let Some(at) = mission.things.get(one).map(|thing| thing.at.at) else { return false };
+        let near = mission.things.iter().filter(|(_, thing)| thing.there && thing.sort.is_prop());
+        let near = near.map(|(id, thing)| (thing.at.at.distance(at), id));
+        let mut near: Vec<_> = near.filter(|(far, _)| *far < NEAR).collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.into_iter().take(MOST_NEAR).any(|(_, other)| meets(other))
     }
 
     /// Gives a prop its own shape, if anybody is stopped by it.
@@ -510,7 +559,9 @@ impl World {
             let axes = axes * Mat3::from_diagonal(thing.scale);
             let seen = thing.there && thing.visible && thing.opacity > 0.0;
             let look = if seen { mission.look(thing) } else { None };
-            Moved { thing: id, look, place: Affine3A::from_mat3_translation(axes, at) }
+            let frame = thing.deform.map(|deform| deform.at(mission.time - back).0.round() as i32);
+            let place = Affine3A::from_mat3_translation(axes, at);
+            Moved { thing: id, look, frame, paints: &thing.paints, place }
         })
     }
 
@@ -604,6 +655,12 @@ impl openwarband_mission::Ground for Around {
         self.0.try_borrow().map_or(0, |own| own.world.scene.looked())
     }
 
+    fn meets(&self, mission: &Mission, one: ThingId, other: Option<ThingId>) -> bool {
+        self.0.try_borrow().is_ok_and(|own| {
+            own.world.battle.furniture.meets(&own.world.scene, mission, one, other)
+        })
+    }
+
     fn terrain(&self, at: Vec2) -> Option<f32> {
         Walkable(&self.0.try_borrow().ok()?.world.scene).terrain(at)
     }
@@ -636,6 +693,19 @@ mod tests {
         mission.put_thing(Sort::Prop, 0, Frame::upright(Vec3::Y * 5.0, 0.0)).unwrap();
         let bodies = Arc::new(vec![wall]);
         (scene, mission, Furniture { shape: Some(shape), bodies, ..Furniture::default() })
+    }
+
+    #[test]
+    fn two_props_meet_if_the_surface_of_one_cuts_the_other() {
+        let (mut scene, mut mission, mut furniture) = scene();
+        // Another wall that stands across the first one, and one far away.
+        let across = Frame::upright(Vec3::new(0.0, 5.0, 0.5), std::f32::consts::FRAC_PI_2);
+        let other = mission.spawn(Sort::SpawnedProp, 0, across).unwrap();
+        let far = mission.spawn(Sort::SpawnedProp, 0, Frame::upright(Vec3::Y * 15.0, 0.0)).unwrap();
+        furniture.settle(&mut scene, &mission);
+        let meets = |one, two| furniture.meets(&scene, &mission, one, two);
+        assert!(meets(0, Some(other)) && meets(other, Some(0)) && meets(0, None));
+        assert!(!meets(0, Some(far)) && !meets(far, None) && !meets(0, Some(0)));
     }
 
     #[test]

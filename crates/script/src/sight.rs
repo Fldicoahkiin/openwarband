@@ -412,6 +412,32 @@ fn set_mode(m: &mut Machine, v: Given) -> bool {
     true
 }
 
+/// Lets particles come from something, at a place that it takes along.
+pub(crate) fn hang_from(m: &mut Machine, holder: Holder, system: i64, offset: [f32; 3]) -> bool {
+    m.look(m.sight.hanging.len());
+    if m.sight.hanging.len() >= MOST_HUNG {
+        m.wrong(say!(
+            "{MOST_HUNG} particles and lamps hang from things already, and there is no room for more",
+            "已经挂了 {MOST_HUNG} 个粒子和灯，放不下更多"
+        ));
+        return true;
+    }
+    let number = m.sight.number();
+    let what = Hung::Particles { system, flow: Flow::Usual };
+    let hanging = Hanging { number, holder, offset, color: [1.0; 3], what, of_scene: false };
+    m.sight.hanging.push(hanging);
+    true
+}
+
+/// Takes away the particles that hang from something: those of one system, or all.
+pub(crate) fn take_from(m: &mut Machine, from: Holder, which: Option<i64>) {
+    m.look(m.sight.hanging.len());
+    m.sight.hanging.retain(|own| {
+        let is_it = matches!(own.what, Hung::Particles { system, .. } if which.is_none_or(|which| which == system));
+        own.holder != from || !is_it
+    });
+}
+
 /// Hangs something onto the thing whose trigger runs, or puts it at a place.
 fn hang(m: &mut Machine, what: Hung, at: Option<Position>) -> bool {
     let happening = &m.happening;
