@@ -1,24 +1,10 @@
 # Renderer design
 
-[README](../README.md) · **Design** · [Places](places.md) · [Plugins in Lua](script.md) · [Provenance](provenance.md) · [简体中文](zh-CN/design.md)
+[README](../README.md) · **Design** · [Picture](rendering.md) · [Places](places.md) · [Surfaces](surfaces.md) · [Provenance](provenance.md) · [简体中文](zh-CN/design.md)
 
-`openwarband-render` is a renderer library. It draws what the caller describes each frame, on Vulkan or
-Direct3D 11, into an image the caller owns. It opens no window, runs no message loop and starts no
-thread, so it works the same inside a standalone program and inside another program's process.
+`openwarband-render` is a renderer library. You describe what each frame shows, and it draws that into an image of yours, on Vulkan or Direct3D 11. It opens no window, runs no message loop and starts no thread, so it works in a program of its own and inside another program's process. The smallest example in Rust is in [Contributing](../CONTRIBUTING.md#library), and one in C is [`frame.c`](../crates/capi/examples/frame.c).
 
-| Crate | Contents |
-|---|---|
-| `openwarband-render` | The library: device layer, resources, frame. Knows nothing about Warband |
-| `openwarband-capi` | The library for C: `openwarband_c.dll` and [`openwarband.h`](../crates/capi/include/openwarband.h) |
-| `openwarband-assets` | Warband files: BRF archives, skeletons, actions, scenes and the tables behind them |
-| `openwarband-stage` | [Places](places.md) and people of the game on the renderer: the ground, props, plants, lights, sky, and what stops people |
-| `openwarband` | A headless command line that takes JSON, writes PNG and answers in JSON |
-| `openwarband-play` | Steps, input, questions to the ground and walls, and [plugins in Lua](script.md). Draws nothing |
-| `openwarband-window` | A window that runs plugins and shows what they do |
-| `openwarband-agent` | What an [AI](ai.md) can see and do in the game, and the [list of its tools](ai-tools.md) |
-| `openwarband-edit` | [Changes, compares and checks](editing.md) the scenes of a module |
-| `openwarband-mcp` | The way in for it, over MCP on this machine, and a small program that forwards standard input and output |
-| `openwarband-luajit` | Builds LuaJIT so that a script without end can be stopped |
+The library knows nothing about Warband. `openwarband-stage` hands it the [places](places.md) and people of the game, `openwarband-surface` reads the [surfaces](surfaces.md) of authors, and `openwarband-capi` is the library for C. The other crates are listed in the [rules for code](../CONTRIBUTING.md#code).
 
 - [Choices](#choices)
 - [What the caller gives](#what-the-caller-gives)
@@ -36,87 +22,87 @@ thread, so it works the same inside a standalone program and inside another prog
 <a id="choices"></a>
 ## Choices
 
-### Graphics API: Vulkan 1.3 and Direct3D 11, behind our own thin layer
+<a id="choice-api"></a>
+### Graphics API: Vulkan 1.3 and Direct3D 11
 
-The layer has one trait, `gpu::Device`, with two implementations. Vulkan 1.3 supplies dynamic
-rendering and synchronization2, which remove render pass objects and most of the barrier code.
-Direct3D 11 needs feature level 11_0, the first with raw buffers in vertex shaders and compute as a
-[guaranteed feature](https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-devices-downlevel-intro);
-it covers Windows machines whose driver stops short of Vulkan 1.3.
+Both are behind a thin layer of our own, the trait `gpu::Device`, with one implementation each. Vulkan 1.3 supplies dynamic rendering and synchronization2, which remove render pass objects and most of the barrier code. Direct3D 11 is for Windows machines whose driver stops short of Vulkan 1.3. It needs feature level 11_0, the first with raw buffers in vertex shaders and with compute as a [guaranteed feature](https://learn.microsoft.com/en-us/windows/win32/direct3d11/overviews-direct3d-11-devices-downlevel-intro).
 
-| Candidate | Direct3D 11 | Vulkan | Why it was set aside |
-|---|---|---|---|
-| [wgpu 31](https://github.com/gfx-rs/wgpu#supported-platforms) | No. [Removed in 0.19](https://github.com/gfx-rs/wgpu/blob/trunk/CHANGELOG.md) | Yes | One of the two required backends is missing |
-| [NVRHI](https://github.com/NVIDIA-RTX/NVRHI) | No. Direct3D 12 and Vulkan | Yes | Same, and 64-bit only |
-| [SDL GPU](https://github.com/libsdl-org/SDL/blob/main/include/SDL3/SDL_gpu.h) | No. Direct3D 12, Vulkan, Metal | Yes | Same |
-| [bgfx](https://github.com/bkaradzic/bgfx) | Yes | Yes | Own shader dialect and compiler, no ray tracing interface, C++ |
-| [Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine) | Yes | Yes, with ray tracing and mesh shaders | The closest fit. A large C++ engine layer that also carries Direct3D 12, Metal, OpenGL and WebGPU; its object model would become our public surface |
+No library that is there already fits. [wgpu](https://github.com/gfx-rs/wgpu), [NVRHI](https://github.com/NVIDIA-RTX/NVRHI) and [SDL GPU](https://github.com/libsdl-org/SDL/blob/main/include/SDL3/SDL_gpu.h) have no Direct3D 11. [bgfx](https://github.com/bkaradzic/bgfx) has no ray tracing interface and wants shaders in a dialect of its own. [Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine) comes closest, but it is a large C++ engine layer whose object model would become our public surface. Our own layer costs a little over 4,000 lines to maintain, and its synchronisation bugs are ours. In return a frame is plain data that either backend executes, shared images and devices of a host need no detour, and Vulkan is not held to what Direct3D 11 can express.
 
-The cost of our own layer is about 4,000 lines to maintain, and we own the synchronisation bugs. In
-return the frame is plain data that either backend executes, shared images and host devices need no
-detour through a library, and Vulkan features are not held to what Direct3D 11 can express.
+macOS runs Vulkan through a translation driver: KosmicKrisp on Apple silicon with macOS 26, as Khronos [recommends](https://khronos.org/blog/from-portability-to-conformance-a-new-chapter-for-layered-vulkan-on-apple), and [MoltenVK](https://github.com/KhronosGroup/MoltenVK/blob/main/Docs/MoltenVK_Runtime_UserGuide.md) on older systems and Intel Macs.
 
-macOS runs Vulkan through a translation driver. Khronos
-[recommends KosmicKrisp](https://khronos.org/blog/from-portability-to-conformance-a-new-chapter-for-layered-vulkan-on-apple)
-on Apple silicon with macOS 26, and keeps MoltenVK for older systems and Intel Macs.
-[MoltenVK](https://github.com/KhronosGroup/MoltenVK/blob/main/Docs/MoltenVK_Runtime_UserGuide.md)
-lists dynamic rendering, synchronization2 and draw indirect count, which is what this renderer needs.
-
+<a id="choice-shaders"></a>
 ### Shaders: WGSL through naga
 
-One WGSL source becomes SPIR-V for Vulkan and HLSL 5.0 for Direct3D 11. The system compiler,
-`d3dcompiler_47.dll`, turns the HLSL into DXBC. Shaders compile when the renderer is created.
+naga turns one WGSL source into SPIR-V for Vulkan and HLSL 5.0 for Direct3D 11, and `d3dcompiler_47.dll`, which comes with the system, turns the HLSL into DXBC. So no compiler has to be shipped. [Slang](http://shader-slang.org/slang/user-guide/targets.html) has the better language, with modules, generics and interfaces, but its compiler would have to come along on every platform. HLSL would need a DXC build with SPIR-V output, which the one in the Windows SDK lacks. If shader code outgrows WGSL, Slang is the one to move to, and only `shader.rs` knows which language is in use.
 
-| Route | For Vulkan | For Direct3D 11 | Extra files |
-|---|---|---|---|
-| **WGSL, naga** | SPIR-V directly | HLSL 5.0, then FXC | None. A Rust crate |
-| [Slang](http://shader-slang.org/slang/user-guide/targets.html) | SPIR-V directly | HLSL, then FXC | The Slang compiler for every platform |
-| HLSL, DXC and FXC | DXC | FXC | A DXC build with SPIR-V output. The one in the Windows SDK reports `SPIR-V CodeGen not available` |
-| WGSL, naga, SPIRV-Cross | SPIR-V directly | SPIR-V to HLSL 5.0, then FXC | A C++ build step |
+`shader.rs` rewrites or refuses two things in naga's output, and the naga version is pinned for that reason. Keep the second one in mind when you write shaders:
 
-Slang has the better language: modules, generics, interfaces. It is the one to move to if shader
-code outgrows WGSL, and only `shader.rs` knows which language is in use.
+- naga reads samplers through a Direct3D 12 sampler heap, which FXC rejects for shader model 5.0 (error X3721). `shader.rs` rewrites those declarations to ordinary sampler registers and fails if it meets a form it does not know.
+- naga gives every structure and array the memory layout it has in buffers, which Vulkan forbids on variables ([wgpu issue 7696](https://github.com/gfx-rs/wgpu/issues/7696)). **Declare no variable that is a structure, and build it in the expression that returns it.** `shader.rs` rejects a source that declares one.
 
-Two things about naga's output need care, and `shader.rs` handles both. The naga version is pinned
-for that reason.
-
-- It reads samplers through a Direct3D 12 sampler heap, declared with register spaces that FXC
-  rejects for shader model 5.0 (error X3721). `shader.rs` rewrites those declarations to ordinary
-  sampler registers and fails if it meets a form it does not know.
-- It gives every structure and array the memory layout it has in buffers, which Vulkan forbids on
-  variables ([wgpu issue 7696](https://github.com/gfx-rs/wgpu/issues/7696)). The shaders build a
-  structure in the expression that returns it, and `shader.rs` rejects a source that declares such a
-  variable.
-
+<a id="choice-language"></a>
 ### Language: Rust
 
-- naga, `ash`, `gpu-allocator` and Microsoft's `windows` bindings are all crates; the build needs no
-  SDK beyond the linker.
-- Archive parsing takes untrusted files from mods. Bounds errors become `Err`, not memory errors.
-- A C interface serves callers in any language.
+Archives are untrusted files from mods, and in Rust a bounds error becomes an `Err` and not a memory error. naga, `ash`, `gpu-allocator` and Microsoft's `windows` bindings are all crates, so the build needs no SDK beyond the linker. C++ has more graphics libraries, but none that is needed here is missing in Rust, and other languages can use the C interface.
 
-C++ was the alternative. It has the most graphics libraries, and none of those needed here are
-missing in Rust.
-
+<a id="choice-files"></a>
 ### Warband files: our own reader
 
-[OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio) (MIT) reads the same files. Its
-library is built around an editor: it keeps the texture decoder private, returns textures as RGBA
-instead of the compressed blocks a GPU wants, and always brings its updater and transfer code. The
-decoders here are adapted from it, with its licence in [THIRD_PARTY.md](../THIRD_PARTY.md).
+[OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio) (MIT) reads the same files, but its library is built around an editor: it keeps the texture decoder private, returns textures as RGBA instead of the compressed blocks a GPU wants, and always brings its updater and transfer code. The decoders here are adapted from it, with its licence in [THIRD_PARTY.md](../THIRD_PARTY.md).
+
+<a id="choice-skinning"></a>
+### Skinning in the vertex shader
+
+Skinning once in a compute shader saves work when several passes draw the same character, but a thousand soldiers of ten thousand vertices would need several hundred megabytes for the result. Ray tracing needs the vertices in memory, and will take that route for the characters near the camera.
+
+<a id="choice-culling"></a>
+### The processor leaves out what is outside of the view, the graphics card what is hidden
+
+Only the processor can leave out a draw call altogether. Testing a box takes about 0.06 microseconds, and recording a call takes 0.2 with Vulkan and 0.5 with Direct3D 11. With culling on the graphics card alone, every mesh would need a call in every pass, most of them for nothing. Whether something is hidden depends on the depth, which never leaves the graphics card, so that test stays there.
+
+<a id="choice-edges"></a>
+### A blended surface that writes depth is drawn twice
+
+On a card with blades of grass, what covers at least half blends and writes depth, and the rest, its edges, only blends. So edges are soft, and the empty parts of a card hide neither the grass behind it nor dust and marks. Drawing it once is cheaper, but then pixels of an edge that can hardly be seen still write depth and leave a line around it in the dust behind, and drawing only what covers at least half gives blades of grass hard edges. The price is that such surfaces are drawn twice: 0.6 to 0.9 ms more for the grass of a village, on a Radeon RX 6500 XT at 2160 x 1369.
+
+<a id="choice-eye"></a>
+### The exposure stays within an ordinary range of brightness
+
+The eye only adapts when the picture is darker than `dark` or brighter than `bright`. So a place looks the same in every direction and pictures can be compared, but somebody has to say what is ordinary there. Always going towards middle grey would make a night as bright as a day, and looking up at the sky would darken the street. With a fixed exposure, either cellars are black or yards are white.
 
 <a id="what-the-caller-gives"></a>
 ## What the caller gives
 
-Resources are made ahead of time and named by handles. The library never looks for anything on its
-own.
+Resources are made ahead of time and named by handles. The library never looks for anything on its own.
 
 | Resource | Data |
 |---|---|
-| Mesh | Vertices in memory: position, normal, tangent, UV, colour, four joints with weights. 16 or 32-bit indices. Static, or dynamic with vertices that can be replaced every frame |
-| Texture | A DDS file path, DDS bytes, or raw pixels with mip levels. Marked as colour (sRGB) or data |
-| Material | Textures of base colour, normals, reflectance, occlusion and light of its own; colour, reflectance and roughness; how steep the normals are; metal and roughness for each point, as glTF has them; how it covers what is behind it; up to three surfaces that lie over it, with their shares in a mask; culling, whether it casts and receives shadows; how much it shows of direct light and lets through where it is in the shadow; how much the colours of corners count for ambient light; how bright it is by the angle that it is seen at |
-| Target | Size and format: `Rgba8`, `Bgra8`, or `Rgba16Float`. Optionally shareable with another device |
+| Mesh | Vertices in memory: position, normal, tangent, UV, colour, four joints with weights. 16 or 32-bit indices. The vertices of a dynamic mesh can be replaced every frame |
+| Texture | A DDS file path, DDS bytes, or raw pixels with mip levels. Marked as colour (sRGB) or data. Block compressed textures need edges that are multiples of 4, because Direct3D 11 does |
+| Material | See the table below |
+| Target | Size and format: `Rgba8`, `Bgra8`, or `Rgba16Float`. Optionally shareable with another device, on Direct3D 11 only |
+
+Fields of a material, with linear colours:
+
+| Field | Contents | Default |
+|---|---|---|
+| `base_color`, `color` | Texture and colour of the surface, multiplied | None, white |
+| `normal`, `normal_scale` | Normal map, and what its slope along u and v is multiplied with | None, 1 |
+| `reflectance`, `roughness`, `specular` | Reflectance, roughness, and a texture that the reflectance is multiplied with | 0.04, 0.8, none |
+| `reflectance_limit` | Most that this product may come to. Steel has about 0.6 and silver 0.95 | 1 |
+| `metal` | How much of it is metal, and which colour that reflects | None |
+| `finish` | How `specular` is read: `Plain` is as above; `Metallic` as glTF has it, with green for roughness and blue for the share of metal; `Glossy` with alpha for how smooth it is | `Plain` |
+| `occlusion`, `occlusion_strength` | Red is the share of ambient light that arrives, and how much that counts | None, 1 |
+| `emission`, `emission_map` | Light of its own, which may exceed 1, and a texture for it | 0, none |
+| `alpha` | `Opaque`, `Mask`, which leaves out what has less alpha than its number, `Blend`, `Add` or `Multiply` | `Opaque` |
+| `margin`, `writes_depth` | For transparent surfaces: below which alpha nothing is drawn, and whether they hide what is drawn behind them later | 0, no |
+| `cover` | Up to three surfaces that lie over it, with their shares in red, green and blue of a mask | None |
+| `two_sided`, `unlit` | Drawn from both sides; shown in its colour, without light or shadow | No, no |
+| `casts_shadow`, `receives_shadow`, `through` | Whether it does, and how much light comes through where it is in the shadow | Yes, yes, 0 |
+| `direct`, `ambient_power` | How much it shows of direct light, and the power of vertex colours in ambient light | 1, 1 |
+| `by_angle` | How bright it is by the angle that it is seen at | Always the same |
+| `surface` | A [surface function](surfaces.md) of an author. Not with `Multiply` | None |
 
 Then for each frame, one `Frame` value:
 
@@ -131,88 +117,66 @@ Then for each frame, one `Frame` value:
 | `output` | Exposure, contrast, saturation, an eye that [adapts](#bloom), and one of three tone curves: none, Khronos PBR Neutral, or that of film, which turns bright colours pale and shows a light of your choice as white |
 | `joints` | Joint matrices of every skeleton in the frame, one after another |
 | `draws` | Mesh, material, world transform, colour, texture offset, and a range of `joints` |
-| `order` | Whether transparent draws are sorted far to near, or drawn in the caller's order |
+| `values` | The values of each draw that has a surface function |
+| `order` | Whether transparent draws are sorted far to near, or drawn in your order |
 | `previous`, `index` | Transforms and joints of the frame before, and a number that goes up by one |
 | `occlusion_culling` | Whether to leave out [what others hide](#leaving-out-what-cannot-be-seen) |
 
-A draw names its joints as a first index and a count, so the parts of one character share one set of
-matrices. Vertices name joints with 16 bits: a skeleton has up to 65,536, and a draw with more is an
-error. The list needs no order: draws that share a mesh and a material become one instanced call. It
-costs least to arrange when it keeps its order from frame to frame.
+A draw names its joints as a first index and a count, so the parts of one character can share one set of matrices. A skeleton has up to 65,536 joints, and a draw with more is an error. The list needs no order: draws that share a mesh and a material become one instanced call. It costs least to arrange when it keeps its order from frame to frame.
 
-The size of the picture belongs to the target, not to the frame.
-
-An `Rgba16Float` target receives linear HDR with the light of bloom in it. Exposure, contrast and the
-tone curve are left to whoever takes it from there.
+The size of the picture belongs to the target, not to the frame. An `Rgba16Float` target receives linear HDR with the light of bloom in it. Exposure, contrast and the tone curve are left to whoever takes it from there.
 
 <a id="conventions"></a>
 ## Conventions
 
-- Right-handed world, Z up, metres. Characters face +Y with their right hand towards +X. These are
-  the axes in Warband's files, so assets need no conversion.
-- Matrices are three rows of four numbers, applied to column vectors. The fourth number of a row is
-  the translation.
+- Right-handed world, Z up, metres. Characters face +Y with their right hand towards +X. These are the axes in Warband's files, so assets need no conversion.
+- Matrices are three rows of four numbers, applied to column vectors. The fourth number of a row is the translation.
 - Counter-clockwise triangles face the viewer.
-- UV origin is the top left of the image. Normal map green points down the image. A normal map holds
-  red, green and blue, or alpha and green with nothing in blue, as DXT5 is often used.
-- `Vertex::tangent.w` is the sign that makes `cross(normal, tangent) * w` point down the image.
+- UV origin is the top left of the image. Normal map green points down the image. A normal map holds red, green and blue, or alpha and green with nothing in blue, as DXT5 is often used.
+- `Vertex::tangent.w` is the sign that makes `cross(normal, tangent) * w` point down the image. A tangent of zeros leaves the normal map out.
 - Colours in a `Frame` are linear. Vertex colours and colour textures are sRGB.
 - Depth is reversed: 1 at the near plane, 0 at the far plane.
 
-A left-handed host converts by negating one axis of its transforms, camera axes and joints, and
-reversing its triangle winding.
+A left-handed host converts by negating one axis of its transforms, camera axes and joints, and reversing its triangle winding.
 
 <a id="resources"></a>
 ## Resources
 
-Creating a resource copies its data to memory the GPU can read and records the upload. The uploads go
-out with the next frame, so loading can be spread over as many frames as the caller likes.
+Every call comes from one thread. `render` returns after submitting; `read` and `wait` block until the GPU is done.
 
-Up to two frames are in flight. Buffers that change every frame keep one copy per frame in flight,
-and a write replaces the whole contents. A destroyed resource stays alive until the frames that may
-use it have finished. Direct3D 11 does both inside the driver.
+Creating a resource copies its data to memory the GPU can read, and the uploads go out with the next frame, so loading can be spread over as many frames as you like. Up to two frames are in flight. Buffers that change every frame keep one copy per frame in flight, and a write replaces the whole contents. A destroyed resource stays alive until the frames that may use it have finished.
 
-Every call comes from one thread. `render` returns after submitting; `read` and `wait` block until
-the GPU is done.
+Creating the renderer compiles every shader: about 0.1 s with Vulkan once the driver has them in its cache and 0.5 s before, and 1 s with Direct3D 11. Do that on a loading screen.
 
-Creating the renderer compiles every shader: about 0.1 s with Vulkan once the driver has them in its
-cache and 0.5 s before, and 1 s with Direct3D 11. A plugin does that on a loading screen.
+A shared Direct3D 11 target is a `D3D11_RESOURCE_MISC_SHARED` texture. The renderer either creates it and returns the handle, or opens a handle that you made. The Vulkan backend has the same two calls and reports them as unsupported; `VK_KHR_external_memory_win32` can import the same handles.
 
-A shared Direct3D 11 target is a `D3D11_RESOURCE_MISC_SHARED` texture. The renderer either creates it
-and returns the handle, or opens a handle the caller made. The Vulkan backend has the same two calls
-and reports them as unsupported; `VK_KHR_external_memory_win32` can import the same handles.
-
-`create_screen` takes a window of the caller, and `show` copies a `Bgra8` target into it on the graphics
-card. The caller makes the window, runs its messages and keeps it alive.
+`create_screen` takes a window of yours, and `show` copies a `Bgra8` target into it on the graphics card. You make the window, run its messages and keep it alive.
 
 <a id="c-interface"></a>
 ## C interface
 
-`openwarband_c.dll` exports `openwarband_get_api(version)`. It returns a table of functions, so a
-program loads the library with `LoadLibrary` and links to nothing. `openwarband_build()` gives the version
-and the commit as text, for reports of problems.
-[`frame.c`](../crates/capi/examples/frame.c) is a whole program, with its own Direct3D 11 device.
+`openwarband_c.dll` exports `openwarband_get_api(version)`. It returns a table of functions, so a program loads the library with `LoadLibrary` and links to nothing. The declarations are in [`openwarband.h`](../crates/capi/include/openwarband.h). `openwarband_build()` gives the version and the commit as text, for reports of problems.
 
 | | |
 |---|---|
-| **Version** | The upper 16 bits change when programs have to be built again, the lower 16 when something is added. A library answers `NULL` to a version it cannot serve |
-| **Structures** | Those that may grow start with `struct_size`. What an older program does not know keeps its default. Version 1.1 added surfaces over a material, surfaces without shadows, half float textures, the third tone curve, a separate light of the sky map, and occlusion culling. Version 1.2 added bloom, contrast, saturation, the light that is shown as white, and an eye that adapts |
-| **Layout** | Fixed-width integers, floats and pointers. Choices and switches are `uint32_t`, checked on the way in. The header is generated from the Rust declarations, and a test fails when they differ |
-| **Errors** | A function returns 0 or a code. `last_error` has the text |
-| **Panics** | Caught at the boundary and returned as `OPENWARBAND_ERROR_INTERNAL`. The renderer can then only be destroyed |
-| **Threads** | Calls from another thread than the creator's return an error. The library starts none |
-| **Runtime** | The Visual C++ runtime is linked in. The library needs nothing but Windows |
+| Version | The upper 16 bits change when programs have to be built again, the lower 16 when something is added. A library answers `NULL` to a version it cannot serve |
+| Structures | Those that may grow start with `struct_size`. What an older program does not know keeps its default |
+| Added in 1.1 | Surfaces over a material, the part that is metal, surfaces without shadows, half float textures, the third tone curve, a separate light of the sky map, occlusion culling, and `steady` |
+| Added in 1.2 | Bloom, contrast, saturation, the light that is shown as white, and an eye that adapts |
+| Layout | Fixed-width integers, floats and pointers. Choices and switches are `uint32_t`, checked on the way in |
+| Errors | A function returns 0 or a code. `last_error` has the text |
+| Panics | Caught at the boundary and returned as `OPENWARBAND_ERROR_INTERNAL`. The renderer can then only be destroyed |
+| Threads | Calls from another thread than the creator's return an error. The library starts none |
+| Runtime | The Visual C++ runtime is linked in. The library needs nothing but Windows |
 
-What the Rust library does is in the table: static and dynamic meshes, textures from files or
-memory, every effect, both ways to share a Direct3D 11 target, images of a frame's layers, and
-timings. Only `create_screen`, `show`, sheets and `render_over` are not.
+C has static and dynamic meshes, textures from files or memory, every effect, both ways to share a Direct3D 11 target, images of a frame's layers, and timings. Only Rust has `create_screen`, `show`, sheets and `render_over`. Fields of materials that are still missing are in [what is still being built](#limits-today).
+
+The header is generated from the Rust declarations, and a test fails when they differ. How to add a field to a structure is written at the top of `crates/capi/src/versions.rs`.
 
 <a id="one-frame"></a>
 ## One frame
 
-First the frame is checked: every handle exists, every joint range is inside `joints` and long enough
-for its mesh, every setting makes sense. Then draws outside of the view and of every cascade are left
-out, and the rest is sorted by state, material and mesh.
+First the frame is checked: every handle exists, every joint range is inside `joints` and long enough for its mesh, every setting makes sense. Then draws outside of the view and of every cascade are left out, and the rest is sorted by state, material and mesh.
 
 | Pass | Writes | Runs |
 |---|---|---|
@@ -227,54 +191,26 @@ out, and the rest is sorted by state, material and mesh.
 | `temporal` | Colour blended with the frame before | With temporal antialiasing |
 | `adaptation` | How bright the picture is on the whole, and how far the eye has got used to it | With `adaptation` in the output |
 | `bloom` | What is brighter than white, in smaller and smaller images and back | With bloom |
-| `output` | Exposure, bloom, contrast, tone curve, sRGB, into the caller's target | For 8-bit targets |
+| `output` | Exposure, bloom, contrast, tone curve, sRGB, into the target | For 8-bit targets |
 | `sheets` | Flat pieces over the finished picture, for menus and texts. They are mixed as the numbers of the screen, like the menus of the game. A sheet stays on the card until it is replaced | With `Over::sheets` |
 
-Passes are data: a name, attachments and a list of draw calls, or a name and a list of compute
-shaders. A backend walks the list. The Vulkan one derives image layouts and barriers from the
-attachments and bindings it meets, and puts a barrier between any two compute shaders; the Direct3D 11
-one unbinds what would conflict.
+Passes are data: a name, attachments and a list of draw calls, or a name and a list of compute shaders. A backend walks the list. The Vulkan one derives image layouts and barriers from the attachments and bindings, and puts a barrier between any two compute shaders. The Direct3D 11 one unbinds what would conflict.
 
-Skinning runs in the vertex shader. Skinning once in a compute shader saves work when several passes
-draw the same character, but a thousand soldiers of ten thousand vertices would need several hundred
-megabytes for the result. Ray tracing needs the vertices in memory and will take that route for the
-characters near the camera.
-
-An instance finds its data through a vertex stream of indices. `SV_InstanceID` and `InstanceIndex`
-disagree about the first instance, and the culling shader writes that stream directly.
+An instance finds its data through a vertex stream of indices. Do not use `SV_InstanceID` or `InstanceIndex` for that: they disagree about the first instance, and the culling shader writes the stream directly.
 
 <a id="leaving-out-what-cannot-be-seen"></a>
 ## Leaving out what cannot be seen
 
-**Outside of the view: on the processor.** A box around each draw, which follows its joints, is tested
-against the planes of the camera and of each cascade. This takes about 0.06 microseconds for each draw.
-Recording a call takes 0.2 with Vulkan and 0.5 with Direct3D 11, and only the processor can leave a
-call out. With culling on the graphics card alone, every mesh would need a call in every pass, most of
-them for nothing.
+What is outside of the view is always left out. A box around each draw, which follows its joints, is tested against the planes of the camera and of each cascade.
 
-**Behind something else: on the graphics card**, since the depth that decides never leaves it. It has
-two rounds, so nothing that is seen can be missing:
+What others hide is left out only with `Frame::occlusion_culling`. That takes two rounds, so nothing that is seen can be missing:
 
-1. The boxes of all opaque draws in the view are tested against the depth of the frame before. What is
-   not hidden there is drawn.
-2. The depth so far is reduced to tiles of 8 pixels, each with its farthest depth, and to tiles of
-   twice the size five times over. What the first round left out is tested against these, and drawn if
-   it is not hidden after all.
+1. The boxes of all opaque draws in the view are tested against the depth of the frame before. What is not hidden there is drawn.
+2. The depth so far is reduced to tiles of 8 pixels, each with its farthest depth, and to tiles of twice the size five times over. What the first round left out is tested against these, and drawn if it is not hidden after all.
 
-A box is hidden if its nearest point lies behind the farthest depth of the up to four tiles that it
-touches. Compute shaders write the list of instances and the numbers of each draw call. They keep the
-instances in their order by summing up before they write, instead of handing out places to whoever is
-first. So a frame is the same picture every time, and the same picture as without culling.
+A box is hidden if its nearest point lies behind the farthest depth of the up to four tiles that it touches. The compute shaders that write the list of instances keep them in their order. So a frame is the same picture every time, and the same picture as without culling.
 
-There is one exception that no order of work can mend. Direct3D 11 drivers draw with a shader as soon as
-they can, go on improving it on threads of their own, and then swap it. The two may round the last bit
-another way: on a Radeon, one pixel of 518,400 differed by 1 of 255 in the first picture of a program
-that the driver had never seen. `steady` in the options of a device keeps the driver from having such
-threads. The calling thread then takes about 1.4 times as long, so it is for tests and for pictures that
-are compared, not for playing. Vulkan compiles everything before it draws.
-
-Whether it pays depends on what is hidden. A thousand soldiers in a village, 1920 x 1080, every effect,
-Radeon RX 6500 XT, milliseconds of the card for the whole frame, median of five runs:
+Whether it pays depends on what is hidden. A thousand soldiers in a village, 1920 x 1080, every effect, Radeon RX 6500 XT, milliseconds of the card for the whole frame, median of five runs:
 
 | Seen from | Opaque draws in the view | Drawn | Vulkan, off and on | Direct3D 11, off and on |
 |---|---:|---:|---:|---:|
@@ -285,128 +221,75 @@ Radeon RX 6500 XT, milliseconds of the card for the whole frame, median of five 
 | The hill, with levels of detail | 6,381 | 1,318 | 7.0 → 7.1 | 7.3 → 7.4 |
 | Behind the slope, with levels of detail | 7,227 | 1,176 | 5.7 → 5.8 | 5.7 → 5.8 |
 
-The two rounds cost 0.3 ms of the card, and 0.1 ms of the thread with Vulkan and 0.2 to 0.5 ms with
-Direct3D 11. So it pays for meshes with many
-triangles, and not for crowds whose far soldiers are coarse already. It is off unless a frame asks for
-it.
+The two rounds cost 0.3 ms of the card, and 0.1 ms of the thread with Vulkan and 0.2 to 0.5 ms with Direct3D 11. So it pays for meshes with many triangles, and not for crowds whose far soldiers are coarse already.
+
+<a id="steady"></a>
+**Turn on `DeviceOptions::steady` when pictures are compared.** Direct3D 11 drivers draw with a shader while they go on improving it, and then swap it. The two may round the last bit another way: in the first picture on a Radeon, one pixel of 518,400 differed by 1 of 255. With `steady` the driver does not do that, and the calling thread takes about 1.4 times as long, so leave it off for playing. Vulkan compiles everything before it draws and does not need it.
 
 <a id="light-and-material"></a>
 ## Light and material
 
-A surface has a base colour, a **reflectance** (the share of light it mirrors straight back, 0.04 for
-anything but metal) and a **roughness**. The highlight is Cook-Torrance with the GGX distribution,
-height-correlated Smith masking and Schlick's Fresnel term. What is not mirrored is diffuse.
+A surface has a base colour, a reflectance (the share of light it mirrors straight back, 0.04 for anything but metal) and a roughness. The highlight is Cook-Torrance with the GGX distribution, height-correlated Smith masking and Schlick's Fresnel term. What is not mirrored is diffuse.
 
-A material can say how much of its surface is **metal**, and which colour that reflects. Metal has no
-colour but that of its reflection, so the colours of vertices and draws are multiplied with it, as
-glTF asks. They never touch the reflectance of the rest. Materials of the game have no metal part: a
-colour there is paint, such as that of a team, and leaves the highlight as it is.
+A material can say how much of its surface is metal, and which colour that reflects. Metal has no colour but that of its reflection, so the colours of vertices and draws are multiplied with it, as glTF asks. They never touch the reflectance of the rest. Materials of the game have no metal part: a colour there is paint, such as that of a team, and leaves the highlight as it is.
 
-`Finish::Metallic` is for models that come from glTF. There a surface has one colour, for paint and for metal
-alike. Where it is metal, it reflects that colour and nothing else comes back from it. Green of the texture
-is multiplied with the roughness, and blue with the share of metal.
+`Finish::Metallic` is for models that come from glTF, where paint and metal share one colour. Where the surface is metal, it reflects that colour and nothing else comes back from it.
 
-Surfaces that lie over another one mix its colour and normal before any light is worked out, by the
-shares in a mask. The ground of the game's scenes is made that way.
+Surfaces that lie over another one mix its colour and normal before any light is worked out, by the shares in a mask. The ground of the game's scenes is made that way.
 
+<a id="from-highlight"></a>
 ### From the game's materials
 
-The game describes a highlight by a colour and an exponent, and a texture that scales the colour. The
-[OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio) reader names both fields. The
-conversion reads them as the classic highlight `color * cos^exponent`, with the cosine between the
-normal and the half vector. That reading is an assumption. Drawn with the direction of the sun that
-the shadows in pictures of the original show, highlights lie in the same places and look about as
-wide as they do there.
+The game describes a highlight by a colour and an exponent, and a texture that scales the colour. `from_highlight` reads them as the classic highlight `color * cos^exponent`, with the cosine between the normal and the half vector. That reading is an assumption. Highlights that are drawn with it lie in the same places as in the original and look about as wide.
 
-`from_highlight` keeps two things the same, with `p` for the exponent:
+The conversion keeps two things the same, with `p` for the exponent:
 
-- **The peak.** GGX and a normalised `cos^p` are equally high in the middle when `alpha^2 = 2 / (p + 2)`.
-  Roughness is the square root of `alpha`.
-- **The energy.** Seen from straight above, light from the whole hemisphere comes back as
-  `color * 8 / (p + 2) * (1 - 2^(-(p + 2) / 2))`. The reflectance is that, divided by what the masking
-  lets through: `1 - alpha^2 * (1.77 - 1.085 * alpha)`, a fit to the integral.
-
-Of 114 materials with such a texture, none is more than 1.1 % off in energy.
+- The peak. GGX and a normalised `cos^p` are equally high in the middle when `alpha^2 = 2 / (p + 2)`. Roughness is the square root of `alpha`.
+- The energy. Seen from straight above, light from the whole hemisphere comes back as `color * 8 / (p + 2) * (1 - 2^(-(p + 2) / 2))`. The reflectance is that, divided by what the masking lets through: `1 - alpha^2 * (1.77 - 1.085 * alpha)`, a fit to the integral. Of the 114 materials of the game with such a texture, none is more than 1.1 % off.
 
 Three rules belong to the game and live in `openwarband-stage`:
 
 - A material without the texture gets the 0.04 of ordinary surfaces, as the game shows no highlight.
-- Steel in the game's textures often comes out brighter than any metal. Reflectance is limited to 0.6,
-  about that of iron and steel, without a change of colour.
-- Skin materials keep an aged face and its normal map in the slots of the second texture and of the
-  highlight. They get 0.04 as well.
+- Steel in the game's textures often comes out brighter than any metal. Reflectance is limited to 0.6, about that of iron and steel, without a change of colour.
+- Skin materials keep an aged face and its normal map in the slots of the second texture and of the highlight. They get 0.04 as well.
 
+<a id="sky"></a>
 ### Sky
 
-A `SkyMap` is a panorama with rows of equal height: the middle of the image is towards +Y, the right
-half towards +X, the top row straight up. It adds diffuse light and, with highlights on, reflections.
+A `SkyMap` is a panorama with rows of equal height: the middle of the image is towards +Y, the right half towards +X, the top row straight up. It adds diffuse light and, with highlights on, reflections.
 
-The game's own skies cover the upper half only and run the other way around, with rows that are
-stretched towards the horizon. `openwarband-stage` unfolds them by the texture coordinates of the sky
-mesh, and can put their pairs of images together to a high range.
+The game's own skies cover the upper half only and run the other way around, with rows that are stretched towards the horizon. `openwarband-stage` unfolds them by the texture coordinates of the sky mesh, and can put their pairs of images together to a high range. Next to the ambient light, the sun of the original is about half as strong as `Data/skyboxes.txt` says. The table gives no units, so [Places](places.md#light) uses factors that were measured.
 
 <a id="effects"></a>
 ## Effects
 
-Each can be turned off for a caller that has its own.
+All are on by default. Each can be turned off for a caller that has its own.
 
-| Effect | How | Settings |
+| Effect | How | Default settings |
 |---|---|---|
 | Normal maps | Tangent space, from red, green and blue | |
-| Highlights | As above. Off, surfaces are Lambert | |
-| Shadows | Of the first directional light that asks for them. Up to four cascades, split between even steps and a constant ratio. Edges are filtered with 24 samples on a disc that follows the slope of the surface | Distance 80 m, 4 cascades, 2048 texels, softness 2 cm |
-| Ambient occlusion | Horizons in the depth image along two lines per pixel, after Jimenez et al., "Practical Realtime Strategies for Accurate Indirect Occlusion", 2016. Darkens ambient light only | Radius 0.6 m, strength |
+| Highlights | As [above](#light-and-material). Off, surfaces are Lambert | |
+| Shadows | Of the first directional light that asks for them. Up to four cascades, in even steps with a `split` of 0 and by a constant ratio with 1. Edges are filtered with 24 samples on a disc that follows the slope of the surface | Distance 80 m, 4 cascades, 2048 texels, `split` 0.8, softness 2 cm |
+| Ambient occlusion | Horizons in the depth image along two lines per pixel, after Jimenez et al., "Practical Realtime Strategies for Accurate Indirect Occlusion", 2016. Darkens ambient light only | Radius 0.6 m, strength 1 |
 | Temporal antialiasing | Eight shifts within a pixel, a history that follows the motion of every point, cut off at the colours around the pixel | |
 | [Bloom](#bloom) | Light above white spreads through images of half the size, a quarter and so on, after Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare", 2014 | Strength 0.25, spread 2 |
 
-**Shadows do not crawl** when the camera moves. A cascade covers a sphere, whose size depends on the
-frustum alone, and its centre moves by whole texels.
+A cascade covers a sphere, whose size depends on the frustum alone, and its centre moves by whole texels. So shadows do not crawl when the camera moves.
 
-**Temporal antialiasing needs `Previous`**: the transform of each draw and all joints of the frame
-before. Without it a frame is drawn as if the effect were off, and starts a new history. Leave it out
-after a cut.
+**Temporal antialiasing needs `Previous`**, the transform of each draw and all joints of the frame before. Without it a frame is drawn as if the effect were off, and starts a new history. Leave it out after a cut.
 
-**Transparent draws** blend, add or multiply. They are sorted by the distance of their origins, or
-drawn as given. Blended ones that write depth cast shadows where they cover by at least half.
-
-A blended surface that writes depth, such as a card with blades of grass on it, is drawn in two parts.
-What covers at least half blends and writes depth, and the rest, its edges, only blends. Pixels below
-`margin` are left out, and clear ones always are. So the empty parts of a card hide neither the grass
-behind it nor dust and marks, and its edges stay soft.
-
-| Way | What comes of it |
-|---|---|
-| **In two parts** | Soft edges that hide nothing. Such surfaces are drawn twice: the grass of the village takes 0.6 to 0.9 ms more at 2160 x 1369 |
-| In one, without what is below a margin | Cheap. Pixels of an edge that can hardly be seen still write depth, and leave a line around it in the dust behind |
-| In one, with only what covers at least half | Cheap, and blades of grass have hard edges |
+Transparent draws blend, add or multiply. They are sorted by the distance of their origins, or drawn as given. Blended ones that write depth cast shadows where they cover by at least half. Pixels below `margin` are left out, and clear ones always are.
 
 <a id="bloom"></a>
-**Bloom begins at white**, after the exposure. A picture with nothing brighter is the same with and
-without it, to the last bit, so dark parts do not turn grey. The brightest channel decides, and embers
-glow that are only brighter than white in red. No colour of a point counts for more than 2, or
-the disc of the sun, hundreds of times as bright as white, would fill the picture. The width of the halo
-was measured around trees and towers in pictures of the original, where its middle spread is 1.75 % of
-the height of the picture.
+Bloom begins at white, after the exposure. A picture with nothing brighter is the same with and without it, to the last bit, so dark parts do not turn grey. The brightest channel decides, and embers glow that are only brighter than white in red. No colour of a point counts for more than 2, or the disc of the sun, hundreds of times as bright as white, would fill the picture. The width of the halo was measured around trees and towers in pictures of the original, where its middle spread is 1.75 % of the height of the picture.
 
-**The eye gets used to a place** in `adaptation` seconds, and three times as slowly to a darker one. It
-measures the mean of the logarithm of brightness. As long as that lies between `dark` and `bright`, in
-steps of twice as much light with white at 0, nothing changes at all. So an ordinary view keeps the
-exposure that was chosen for the place, and only the way from a yard into a cellar is followed. After a
-cut it sees at once.
+`Output::adaptation` turns on the eye. It measures the mean of the logarithm of brightness, in steps of twice as much light with white at 0. As long as that lies between `dark`, which is -6.5 by default, and `bright`, which is -1, nothing changes, and an ordinary view keeps the exposure that was chosen for the place. Beyond that the eye adapts. After `seconds`, 0.4 by default, a third of the way is left, and going to a darker place takes three times as long. After a cut it sees at once.
 
-| Way | What comes of it |
-|---|---|
-| **A range in which nothing changes** | A place looks the same in every direction, and pictures can be compared. Somebody has to say what is ordinary there |
-| Always towards middle grey, as in photography | Needs no numbers. A night is as bright as a day, and looking up at the sky darkens the street |
-| A fixed exposure | Costs nothing. Cellars are black, or yards white |
+Contrast turns brightness around middle grey, which is 0.18, and leaves the hue.
 
-**Contrast** turns brightness around middle grey, which is 0.18, and leaves the hue.
+Time per frame on a Radeon RX 6500 XT with a Ryzen 5 5600, 1280 x 720, release build, median of three runs of 400 frames. *Thread* is the calling thread inside `render`, and *card* is the sum of the passes by timestamp queries, both in milliseconds.
 
-Time per frame on a Radeon RX 6500 XT with a Ryzen 5 5600, 1280 x 720, release build, median of three
-runs of 400 frames. *Thread* is the calling thread inside `render`, *card* is
-the sum of the passes by timestamp queries.
-
-| On, thread / card in ms | Vulkan, 451 draws | Direct3D 11, 451 draws | Vulkan, 4,496 draws | Direct3D 11, 4,496 draws |
+| On, thread / card | Vulkan, 451 draws | Direct3D 11, 451 draws | Vulkan, 4,496 draws | Direct3D 11, 4,496 draws |
 |---|---:|---:|---:|---:|
 | None | 0.07 / 0.3 | 0.13 / 0.3 | 0.54 / 1.5 | 0.61 / 1.6 |
 | Normal maps | 0.07 / 0.3 | 0.15 / 0.3 | 0.53 / 1.5 | 0.60 / 1.6 |
@@ -417,92 +300,56 @@ the sum of the passes by timestamp queries.
 | Temporal antialiasing | 0.11 / 0.5 | 0.17 / 0.6 | 0.71 / 1.8 | 0.76 / 2.0 |
 | All, with a sky map | 0.19 / 1.9 | 0.33 / 1.9 | 0.94 / 5.8 | 1.07 / 5.9 |
 
-Bloom takes another 0.24 ms and the eye 0.12 ms at 2160 x 1369, whatever is in the picture.
-
-Shadows cost the most. With 4,496 draws, the four depth maps take 2.3 ms and reading them another
-0.5 ms. Fewer cascades or a shorter distance help first. Of the thread's time with 4,496 draws and no
-effect, half goes into the boxes that follow the joints and into copying the draws, a third into writing
-the lists to memory that the card reads, and a tenth into recording the 24 calls that come of them.
+Bloom takes another 0.24 ms and the eye 0.12 ms at 2160 x 1369, whatever is in the picture. Shadows cost the most, and fewer cascades or a shorter distance help first.
 
 <a id="extending"></a>
 ## Extending
 
-**An effect.** Write a WGSL file, create its pipeline in `Renderer`, and add a pass between the scene
-and the output. Bindings are read from the shader. Give it a switch in `Effects`, so a caller that does
-its own version can turn it off.
+| To add | Do this |
+|---|---|
+| An effect | Write a WGSL file, create its pipeline in `Renderer`, and add a pass between the scene and the output. Bindings are read from the shader. Give it a switch in `Effects` |
+| A compute shader | Make its pipeline with `Device::create_compute` and add a pass with `Steps::compute`. Buffers of the kinds `Work` and `Arguments` can be written by a shader and then feed instances and draws. `cull.rs` uses all of it |
+| A feature only one backend has | Ask `Capabilities` for it, and never which backend it is. There are `ray_query`, `mesh_shader` and `draw_indirect_count` |
+| A backend | Implement `gpu::Device`: buffers, textures, pipelines, bindings, submit, read back. Add the shader format to `shader.rs` if it is neither SPIR-V nor HLSL |
 
-**Surfaces of authors.** `openwarband-surface` reads and checks a [file](surfaces.md) without a graphics card.
-`SurfaceCode::new` puts it into the shaders of the scene and of shadow maps, on any thread, and
-`Renderer::create_surface` takes them. A material names the surface, and `Frame::values` has the values of
-each draw. Lines of the engine's shaders that begin with `//@` are only there for such materials, so all
-others cost what they did.
-
-**A feature only one backend has.** `Capabilities` says what the device offers; `ray_query` and
-`mesh_shader` are reported today. Code asks for the capability, never for the backend. Direct3D 11
-runs without it, and Vulkan is not held back.
-
-**A compute shader.** `Device::create_compute` makes its pipeline, with bindings read from the shader,
-and `Steps::compute` adds a pass of them. Buffers of the kinds `Work` and `Arguments` can be written by
-a shader and then feed instances and draws. `cull.rs` uses all of it.
-
-**A backend.** Implement `gpu::Device`: buffers, textures, pipelines, bindings, submit, read back.
-Add the shader format to `shader.rs` if it is neither SPIR-V nor HLSL. The comparison test then runs
-against it.
+`openwarband-surface` reads and checks the surfaces of authors without a graphics card. `SurfaceCode::new` puts one into the shaders of the scene and of shadow maps, on any thread, and `Renderer::create_surface` takes it. Lines of the engine's shaders that begin with `//@` are only there for such materials, so all others cost what they did.
 
 <a id="checking-the-pictures"></a>
 ## Checking the pictures
 
-The tests draw soldiers from the game's own files, on one graphics card, through both backends.
+These still have to hold after a change of the renderer. The tests draw the game's own files on one graphics card through both backends, and [Tests](../CONTRIBUTING.md#checks) says how to set them up and run them. The pictures to compare with come from `tests/reference/reference.py`, which reads, poses, projects and rasterises on its own.
 
-| Check | Limit |
+| What is compared | Limit |
 |---|---|
-| Backends against each other, without anisotropic filtering and effects | No pixel differs |
-| The same with 16x anisotropic filtering, which each driver samples its own way. A few pixels at alpha-tested edges change sides | Mean difference below 0.25 of 255; at most 0.3 % of pixels differ by more than 8 |
-| Outline against `tests/reference/reference.py`, which reads, poses, projects and rasterises on its own | At most 0.05 % of the covered pixels |
-| Backends against each other with every effect, a sky, and all three kinds of transparency | Mean difference below 0.1; at most 0.1 % of pixels differ by more than 8 |
-| Joint matrices against the same script | 0.00002 per element |
-| 60 bones measured in the running game | 2 mm, 1 degree |
-| Shadow on the ground against the figure projected along the light by the script | At most 3 % of its pixels, none further than 4 pixels from the edge |
-| Motion of every pixel of a running soldier, with a moving camera, against the script | Mean error 0.02 pixels |
-| Highlights of 12 surfaces and lights against the published model in double precision | 0.5 % |
-| Converted materials against the integral of both models | 3 % of the energy |
-| Cascades against the published split and the corners of the view, over 24 camera positions | Corners inside with room for the filter; points stay in place between texels |
-| A picture from the C program against one from Rust, on Vulkan and by both ways to share with Direct3D 11 | No byte differs |
+| Both backends, without anisotropic filtering and effects | No pixel differs |
+| Both backends with 16x anisotropic filtering, which each driver samples its own way. A few pixels at alpha-tested edges change sides | Mean difference below 0.25 of 255; at most 0.3 % of pixels differ by more than 8 |
+| Both backends with every effect, a sky, and all three kinds of transparency | Mean difference below 0.1; at most 0.1 % of pixels differ by more than 8 |
 | Occlusion culling on and off, while a wall slides past a hundred squares, and with a thousand soldiers in a village | No pixel differs |
+| A picture from the C program and one from Rust, on Vulkan and by both ways to share with Direct3D 11 | No byte differs |
+| Outline of a soldier and the script | At most 0.05 % of the covered pixels |
+| Joint matrices and the script | 0.00002 per element |
 | The last of 65,536 joints moves its vertices | Exact |
-| Normals of a leaning square that is stretched and mirrored against their slope | 0.002 |
+| Shadow on the ground and the figure projected along the light by the script | At most 3 % of its pixels, none further than 4 pixels from the edge |
+| Cascades and the published split and the corners of the view, over 24 camera positions | Corners inside with room for the filter; points stay in place between texels |
+| Motion of every pixel of a running soldier, with a moving camera, and the script | Mean error 0.02 pixels |
+| Highlights of 12 surfaces and lights and the published model in double precision | 0.5 % |
+| Converted materials and the integral of both models | 3 % of the energy |
+| Normals of a leaning square that is stretched and mirrored, and their slope | 0.002 |
 | Bloom on and off, in a picture with 48 colours up to white | No byte differs |
 | Light that bloom adds around a square | Falls evenly to all sides within 3 %, and 85 to 105 % of it arrives |
 | A light of two pixels that moves in 16 steps | The light around it changes by at most 15 % |
-| Contrast, saturation, the light that is shown as white, and an eye in front of walls of -7 and 0, against values by hand | 1, 1, 1 and 3 of 255 |
-| Bind pose stored in the game's animations against the skeleton at rest | 1 mm |
-| Skin against the capsules that the game gives each bone | Mean distance at most 4 cm outside the capsule |
+| Contrast, saturation, the light that is shown as white, and an eye in front of walls of -7 and 0, and values by hand | 1, 1, 1 and 3 of 255 |
 
-[Places](places.md#checks) lists the checks of whole scenes.
-
-A comparison also requires a minimum share of covered pixels, so two empty pictures do not pass.
-Tests with temporal antialiasing draw a fixed number of frames from an empty history.
-
-Every test on Vulkan runs with the validation layer, its synchronisation checks included, and fails if
-the layer is not loaded or has anything to say. One test leaves out a barrier on purpose and expects
-the layer to notice.
-
-The game's files are not in the repository. These tests are marked `ignore`, and fail when they are
-run without `OPENWARBAND_GAME`.
+A new test needs a minimum share of covered pixels, so that two empty pictures do not pass. Tests with temporal antialiasing draw a fixed number of frames from an empty history. Tests on Vulkan run with the validation layer and its synchronisation checks, and fail if it has anything to say.
 
 <a id="limits-today"></a>
 ## What is still being built
 
 - [ ] More than one light casts shadows, point lights too.
-- [ ] The C interface has what a material says about direct light, corners, the angle of view, metal and roughness for each point, occlusion and light of its own, the one light of a draw, and surfaces of authors with their values.
 - [ ] Many lights cost little: each pixel only looks at those that reach it.
 - [ ] Transparent surfaces leave their motion, and stay sharp when they move.
 - [ ] Transparent draws and shadow maps leave out what is hidden behind something else.
 - [ ] Meshes without tangents get them, and show their normal map.
 - [ ] People have hair and beards, and faces of their own.
+- [ ] The C interface has `normal_scale`, `margin`, `occlusion`, `emission`, `finish`, `direct`, `through`, `by_angle`, `ambient_power` and `surface` too, and `only_light` and `values` of a `Frame`.
 - [ ] Run on real machines with Linux and macOS, and with graphics cards of all makers. So far the pictures come from one card on Windows, in programs of 64 and of 32 bits.
-
-Two things stay as they are:
-
-- Block compressed textures need edges that are multiples of 4, because Direct3D 11 does.
-- Next to the ambient light, the sun of the original is about half as strong as `Data/skyboxes.txt` says. The table gives no units, so [Places](places.md#light) uses factors that were measured.
