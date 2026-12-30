@@ -33,7 +33,7 @@ pub use looks::{Look, Looks};
 pub use module::Module;
 pub use openwarband_script::{Flow, Holder, Hung, Position, Skies, Translation, Weather};
 pub use openwarband_table::{
-    By, Form, Given, MOMENTS, Origin, Parameter, Parameters, Present, Weights,
+    By, Form, Given, MOMENTS, Origin, Parameter, Parameters, Present, Saved, Watched, Weights,
 };
 pub use openwarband_words::Language;
 pub use play::Play;

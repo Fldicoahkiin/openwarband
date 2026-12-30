@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use glam::{Affine3A, Vec3, Vec3A};
 use openwarband_model::{AlphaMode, Finish, Model, Readers, Rig, TextureRef};
-use openwarband_play::Skeleton;
+use openwarband_play::{Saved, Skeleton};
 use openwarband_render::{Alpha, Image, Material, PixelFormat, TextureId, TextureUse, Vertex};
 use openwarband_stage::{Looks, resources::MeshContent};
 use std::{
@@ -11,7 +11,6 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
-    time::SystemTime,
 };
 
 /// Triangles of one material. The vertices are where they are while the model is at rest, and their
@@ -83,7 +82,7 @@ pub struct Loaded {
 pub struct Library(Rc<RefCell<HashMap<PathBuf, Known>>>);
 
 struct Known {
-    changed: Option<SystemTime>,
+    saved: Saved,
     loaded: Rc<Loaded>,
 }
 
@@ -95,8 +94,11 @@ impl std::fmt::Debug for Library {
 
 impl Library {
     pub fn load(&self, path: &Path) -> Result<Rc<Loaded>> {
-        let time = std::fs::metadata(path).and_then(|about| about.modified()).ok();
-        if let Some(known) = self.0.borrow().get(path).filter(|known| known.changed == time) {
+        let known = self.0.borrow().get(path).map(|known| known.saved);
+        let mut saved = known.unwrap_or_default();
+        let changed = saved.changed(path);
+        if let Some(known) = self.0.borrow_mut().get_mut(path).filter(|_| !changed) {
+            known.saved = saved;
             return Ok(known.loaded.clone());
         }
         let model = Readers::default().open(path)?;
@@ -113,7 +115,7 @@ impl Library {
             }
         }
         let loaded = Rc::new(loaded);
-        let known = Known { changed: time, loaded: loaded.clone() };
+        let known = Known { saved, loaded: loaded.clone() };
         self.0.borrow_mut().insert(path.to_owned(), known);
         Ok(loaded)
     }

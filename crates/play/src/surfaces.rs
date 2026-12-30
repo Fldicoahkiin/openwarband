@@ -10,12 +10,12 @@ use crate::{
     world::{Owner, Phase},
 };
 use openwarband_surface::{Parameter, SurfaceFile, SurfaceProblem};
+use openwarband_table::Saved;
 use openwarband_words::{Words, say};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
-    time::SystemTime,
 };
 
 /// Files of surfaces that one loading of a plugin may use, and surfaces on one model.
@@ -89,7 +89,7 @@ impl Worn {
 struct Read {
     file: Arc<SurfaceFile>,
     place: PathBuf,
-    time: Option<SystemTime>,
+    saved: Saved,
     starts: Starts,
 }
 
@@ -135,7 +135,7 @@ fn read(folder: &Path, path: &str, tuned: &Tuned) -> Result<Read, Box<Refused>> 
         |why: String| SurfaceProblem { line: 0, what: Words::same(why), hint: Words::default() };
     let (place, text) =
         files::read(folder, path).map_err(|refusal| refused(whole(refusal.why), refusal.place))?;
-    let time = files::changed(&place);
+    let saved = Saved::look(&place);
     let file = match String::from_utf8(text) {
         Ok(text) => SurfaceFile::parse(path, &text),
         Err(_) => Err(whole(say!("it is no text in UTF-8", "不是 UTF-8 文字").to_string())),
@@ -143,7 +143,7 @@ fn read(folder: &Path, path: &str, tuned: &Tuned) -> Result<Read, Box<Refused>> 
     match file {
         Ok(file) => {
             let starts = starts(&file, path, tuned);
-            Ok(Read { file: Arc::new(file), place, time, starts })
+            Ok(Read { file: Arc::new(file), place, saved, starts })
         }
         Err(problem) => Err(refused(problem, Some(place))),
     }
@@ -216,11 +216,9 @@ impl Surfaces {
     ) -> Vec<(Owner, String, SurfaceProblem)> {
         let mut problems = vec![];
         for ((owner, path), known) in &mut self.files {
-            let time = files::changed(&known.place);
-            if time == known.time {
+            if !known.saved.changed(&known.place) {
                 continue;
             }
-            known.time = time;
             let Some((folder, tuned)) = source(*owner) else { continue };
             match read(folder, path, tuned) {
                 Ok(new) => {

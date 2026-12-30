@@ -1,9 +1,10 @@
 //! Whether a file has been saved since somebody looked at it.
 
 use std::{
+    collections::BTreeMap,
     fs,
     hash::{DefaultHasher, Hasher},
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
@@ -29,11 +30,17 @@ fn content(place: &Path) -> Option<u64> {
 impl Saved {
     pub fn look(place: &Path) -> Self {
         let Ok(about) = fs::metadata(place) else { return Self::default() };
-        let time = about.modified().ok();
+        let mut saved = Self { time: about.modified().ok(), size: about.len(), content: None };
+        if saved.age().is_some_and(|age| age < CLOSE) {
+            saved.content = content(place);
+        }
+        saved
+    }
+
+    /// How long ago it was saved. None if it is not there.
+    pub fn age(&self) -> Option<Duration> {
         // A time in the future counts as right now.
-        let close = time.is_some_and(|time| time.elapsed().map_or(true, |age| age < CLOSE));
-        let content = if close { content(place) } else { None };
-        Self { time, size: about.len(), content }
+        Some(self.time?.elapsed().unwrap_or_default())
     }
 
     /// Looks at the file again. Says whether it is another one now, because it has come, gone or been saved.
@@ -45,6 +52,61 @@ impl Saved {
         }
         // It may have been saved again since then, although its time does not say so.
         old.content.is_some_and(|old| now.content.or_else(|| content(place)) != Some(old))
+    }
+}
+
+/// Files that somebody looks at now and then.
+#[derive(Clone, Debug, Default)]
+pub struct Watched(BTreeMap<PathBuf, Saved>);
+
+impl Watched {
+    /// Looks at a file from now on, as it is now. It may still have to come.
+    pub fn watch(&mut self, place: PathBuf) {
+        let saved = Saved::look(&place);
+        self.0.insert(place, saved);
+    }
+
+    /// Takes over the files of another one, as they were when that one looked at them.
+    pub fn extend(&mut self, other: Self) {
+        self.0.extend(other.0);
+    }
+
+    pub fn places(&self) -> impl Iterator<Item = &Path> {
+        self.0.keys().map(PathBuf::as_path)
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn has(&self, place: &Path) -> bool {
+        self.0.contains_key(place)
+    }
+
+    /// Looks at all of them again. Says whether one of them is another one now.
+    pub fn changed(&mut self) -> bool {
+        // Every one is looked at, so that each change is told once.
+        self.0.iter_mut().filter_map(|(place, saved)| saved.changed(place).then_some(())).count()
+            > 0
+    }
+}
+
+impl IntoIterator for Watched {
+    type Item = PathBuf;
+    type IntoIter = std::collections::btree_map::IntoKeys<PathBuf, Saved>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_keys()
+    }
+}
+
+impl FromIterator<PathBuf> for Watched {
+    fn from_iter<I: IntoIterator<Item = PathBuf>>(places: I) -> Self {
+        Self(places.into_iter().map(|place| (place.clone(), Saved::look(&place))).collect())
     }
 }
 

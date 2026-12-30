@@ -3,13 +3,13 @@
 use anyhow::{Result, bail, ensure};
 use openwarband_effects::Sprite;
 use openwarband_model::{Image, ImageData, Pixels, PixelsFormat, Room};
+use openwarband_play::Saved;
 use openwarband_render::{PixelFormat, Renderer, TextureId, TextureSource, TextureUse};
 use std::{
     cell::RefCell,
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
-    time::SystemTime,
 };
 
 /// Bytes of a file, points along an edge, and bytes of all pictures together.
@@ -92,7 +92,7 @@ fn smaller([width, height]: [usize; 2], pixels: &[u8], usage: TextureUse) -> ([u
 
 #[derive(Default)]
 struct Shelf {
-    files: HashMap<PathBuf, (Option<SystemTime>, Rc<Levels>)>,
+    files: HashMap<PathBuf, (Saved, Rc<Levels>)>,
     held: usize,
 }
 
@@ -104,8 +104,11 @@ impl Pictures {
     pub fn load(&self, path: &Path) -> Result<(), String> {
         let shelf = &mut *self.0.borrow_mut();
         let about = std::fs::metadata(path).map_err(|error| error.to_string())?;
-        let changed = about.modified().ok();
-        if shelf.files.get(path).is_some_and(|(time, _)| *time == changed) {
+        let known = shelf.files.get_mut(path);
+        let mut saved = known.as_ref().map_or_else(Saved::default, |(saved, _)| *saved);
+        let changed = saved.changed(path);
+        if let Some((known, _)) = known.filter(|_| !changed) {
+            *known = saved;
             return Ok(());
         }
         if about.len() > LARGEST {
@@ -130,7 +133,7 @@ impl Pictures {
             return Err(format!("all pictures together take more than {} MB", ALL >> 20));
         }
         shelf.held = held;
-        shelf.files.insert(path.to_owned(), (changed, Rc::new(levels)));
+        shelf.files.insert(path.to_owned(), (saved, Rc::new(levels)));
         Ok(())
     }
 

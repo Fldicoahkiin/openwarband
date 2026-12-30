@@ -14,11 +14,11 @@ use glam::{DVec3, Vec3};
 use openwarband_effects::{
     Around, Effect, EffectId, Heard, Needs, Number, Problem, Show, Start, changed,
 };
+use openwarband_table::Watched;
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::Arc,
-    time::SystemTime,
 };
 
 /// Files of effects that one loading of a plugin may use.
@@ -41,7 +41,7 @@ struct Read {
     effect: Arc<Effect>,
     /// The numbers that stand in the file, whatever somebody tries instead of them.
     written: Vec<Number>,
-    looked: Vec<(PathBuf, Option<SystemTime>)>,
+    looked: Watched,
 }
 
 #[derive(Default)]
@@ -83,7 +83,7 @@ fn read(
     path: &str,
     (tuned, must): (&Tuned, bool),
     readers: Readers,
-    looked: &mut Vec<(PathBuf, Option<SystemTime>)>,
+    looked: &mut Watched,
     lengths: &mut HashMap<Arc<Path>, f64>,
 ) -> Result<(Effect, Vec<Number>), Problem> {
     let mut find = |path: &str, line: u32| {
@@ -92,10 +92,7 @@ fn read(
             Ok(place) => Some(place.clone()),
             Err(refusal) => refusal.place.clone(),
         };
-        looked.extend(place.map(|place| {
-            let time = files::changed(&place);
-            (place, time)
-        }));
+        place.into_iter().for_each(|place| looked.watch(place));
         found.map_err(|refusal| Problem::new(line, refusal.why))
     };
     let place = find(path, 0)?;
@@ -165,7 +162,7 @@ impl Effects {
             let why = format!("{path}: a plugin has at most {MOST_FILES} files of effects");
             return Err((why, vec![]));
         }
-        let mut looked = vec![];
+        let mut looked = Watched::default();
         match read(folder, &path, (tuned, false), readers, &mut looked, &mut self.lengths) {
             Ok((effect, written)) => {
                 let effect = Arc::new(effect);
@@ -173,7 +170,7 @@ impl Effects {
                 self.files.insert((owner, path), read);
                 Ok(effect)
             }
-            Err(problem) => Err((told(&problem), looked.into_iter().map(|(p, _)| p).collect())),
+            Err(problem) => Err((told(&problem), looked.into_iter().collect())),
         }
     }
 
@@ -199,7 +196,7 @@ impl Effects {
         tuned: &Tuned,
     ) -> Result<(), String> {
         let Some(known) = self.files.get_mut(&(owner, whole(path))) else { return Ok(()) };
-        let mut looked = vec![];
+        let mut looked = Watched::default();
         let read = read(folder, path, (tuned, true), readers, &mut looked, &mut self.lengths);
         let (effect, written) = read.map_err(|problem| told(&problem))?;
         *known = Read { effect: Arc::new(effect), written, looked };
@@ -215,11 +212,11 @@ impl Effects {
     ) -> Vec<(Owner, Problem)> {
         let mut problems = vec![];
         for ((owner, path), known) in &mut self.files {
-            if known.looked.iter().all(|(place, time)| files::changed(place) == *time) {
+            if !known.looked.changed() {
                 continue;
             }
             let Some((folder, tuned)) = source(*owner) else { continue };
-            let mut looked = vec![];
+            let mut looked = Watched::default();
             match read(folder, path, (tuned, false), readers, &mut looked, &mut self.lengths) {
                 Ok((effect, written)) => {
                     (known.effect, known.written) = (Arc::new(effect), written)
@@ -227,13 +224,7 @@ impl Effects {
                 Err(problem) => problems.push((*owner, problem)),
             }
             // What was looked at before may have been the cause, and may be put right.
-            for (place, _) in std::mem::take(&mut known.looked) {
-                if !looked.iter().any(|(known, _)| *known == place) {
-                    let time = files::changed(&place);
-                    looked.push((place, time));
-                }
-            }
-            known.looked = looked;
+            known.looked.extend(looked);
         }
         problems
     }

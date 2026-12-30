@@ -3,7 +3,7 @@
 
 use super::{Host, Problem, files};
 use openwarband_screens::{Controls, Look, Page};
-use openwarband_table::{Problem as Mistake, Saved};
+use openwarband_table::{Problem as Mistake, Watched};
 use openwarband_words::say;
 use std::{
     path::{Path, PathBuf},
@@ -12,9 +12,6 @@ use std::{
 
 /// What controls look like, on every screen. A file only has those that it replaces.
 const CONTROLS: &str = "screens/controls.lua";
-
-/// Files that decide what screens look like, and how each was when it was read.
-pub(super) type Looked = Vec<(PathBuf, Saved)>;
 
 /// Whoever may have screens, in the order in which they count: the module, and then the plugins.
 type Sources = Vec<(String, PathBuf)>;
@@ -40,23 +37,17 @@ impl Host {
             None => return,
         };
         let path = |kind: &str, name: &str| format!("{kind}/{name}.lua");
-        let places: Vec<_> = (sources.iter())
+        let looked: Watched = (sources.iter())
             .flat_map(|(_, folder)| {
                 let of = |kind| names.iter().map(move |name| folder.join(path(kind, name)));
                 of("screens").chain(of("changes")).chain([folder.join(CONTROLS)])
             })
             .collect();
-        let same = places.iter().eq(self.screens.iter().map(|(place, _)| place));
-        // Each of them is looked at, since more than one may have changed.
-        let changed =
-            self.screens.iter_mut().filter_map(|(at, saved)| saved.changed(at).then_some(()));
-        if changed.count() == 0 && same {
+        let changed = self.screens.changed();
+        if !changed && looked.places().eq(self.screens.places()) {
             return;
         }
-        if !same {
-            let look = |at: PathBuf| (at.clone(), Saved::look(&at));
-            self.screens = places.into_iter().map(look).collect();
-        }
+        self.screens = looked;
         let mut problems = vec![];
         let mut wrong = |id: &str, file: &str, mistake: Mistake| {
             let Mistake { line, what, hint, .. } = mistake;

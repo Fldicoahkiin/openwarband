@@ -5,13 +5,12 @@ use crate::{BodyId, Bone, Scene, ShapeId, plugin::files, world::Owner};
 use glam::{DVec3, Vec3, Vec3A};
 use openwarband_motion as motion;
 use openwarband_motion::{Graph, GraphFile, Person, PersonId, SolidId, Target, TargetId, Whom};
-use openwarband_table::Parameters;
+use openwarband_table::{Parameters, Saved};
 use openwarband_words::{Words, say};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
-    time::SystemTime,
 };
 
 /// People and targets that all plugins may have together.
@@ -91,9 +90,9 @@ struct Someone {
     bones: Vec<usize>,
 }
 
-/// A model that has been read, and when it was saved.
+/// A model that has been read, and how its file was then.
 struct Model {
-    saved: Option<SystemTime>,
+    saved: Saved,
     figure: Arc<motion::Figure>,
 }
 
@@ -170,11 +169,14 @@ impl People {
                 })?
             }
         };
-        let saved = files::changed(&model);
         let key = (from.owner, model.clone());
-        let known = self.models.get(&key).filter(|known| known.saved == saved);
-        let figure = match known {
-            Some(known) => known.figure.clone(),
+        let mut saved = self.models.get(&key).map_or_else(Saved::default, |known| known.saved);
+        let changed = saved.changed(&model);
+        let figure = match self.models.get_mut(&key).filter(|_| !changed) {
+            Some(known) => {
+                known.saved = saved;
+                known.figure.clone()
+            }
             None => {
                 let own = self.models.keys().filter(|(owner, _)| *owner == from.owner).count();
                 if own >= MOST_FILES {

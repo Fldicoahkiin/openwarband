@@ -19,7 +19,7 @@ use glam::{Affine3A, DVec2, DVec3, Quat, Vec3};
 use mlua::{IntoLuaMulti, Lua, LuaString, MultiValue, Result, Table, Value};
 use openwarband_effects::{EffectId, Number};
 use openwarband_motion::{Cause, Person, Target, Told};
-use openwarband_table::{By, Form, Given};
+use openwarband_table::{By, Form, Given, Watched};
 use openwarband_words::{Words, say};
 use std::{
     cell::RefCell,
@@ -27,7 +27,6 @@ use std::{
     fmt::Display,
     path::{Path, PathBuf},
     rc::Rc,
-    time::SystemTime,
 };
 
 /// The bones in a model file: their names, and where they start at rest.
@@ -298,7 +297,7 @@ fn no_event(person: &Person, name: &str) -> Option<Words> {
 pub struct Source {
     pub id: String,
     pub folder: PathBuf,
-    pub read: BTreeMap<PathBuf, Option<SystemTime>>,
+    pub read: Watched,
     /// Numbers that somebody tries instead of those in its files.
     pub tuned: Tuned,
 }
@@ -315,9 +314,8 @@ impl Source {
     /// Looks at a file now and then. If it changes, the plugin loads again. The place comes from
     /// [`files`], which has checked it.
     fn watch(&mut self, place: PathBuf) {
-        if self.read.len() < MOST_WATCHED || self.read.contains_key(&place) {
-            let time = files::changed(&place);
-            self.read.insert(place, time);
+        if self.read.len() < MOST_WATCHED || self.read.has(&place) {
+            self.read.watch(place);
         }
     }
 

@@ -28,13 +28,12 @@ use crate::{
     tuned::{Tunable, among},
     world::{Owner, Phase},
 };
-use files::changed;
 pub(crate) use functions::Shared;
 use functions::Source;
 use glam::Vec2;
 use manifest::Order;
 use mlua::{Lua, LuaOptions, StdLib, Table, Value};
-use openwarband_table::{By, Given};
+use openwarband_table::{By, Given, Watched};
 use openwarband_words::{Language, Words, say};
 use processor::ThreadClock;
 use std::{
@@ -201,7 +200,7 @@ struct Slot {
     status: Status,
     instance: Option<Instance>,
     /// Files whose change means loading it again.
-    files: BTreeMap<PathBuf, Option<std::time::SystemTime>>,
+    files: Watched,
 }
 
 pub struct Host {
@@ -219,7 +218,7 @@ pub struct Host {
     problems: Vec<Problem>,
     spent: Vec<Spent>,
     /// The files that the screens of the engine were last made from.
-    screens: screens::Looked,
+    screens: Watched,
     /// A plugin has run out of memory, and what it had is still there.
     crowded: bool,
     /// Bytes that were left after garbage was last cleared away.
@@ -369,7 +368,7 @@ impl Host {
             next: 0,
             problems: vec![],
             spent: vec![],
-            screens: vec![],
+            screens: Watched::default(),
             crowded: false,
             kept: 0,
         };
@@ -392,7 +391,7 @@ impl Host {
 
     /// Files whose change means that a plugin loads again. All of them lie in the folders of plugins.
     pub fn watched_files(&self) -> impl Iterator<Item = &Path> {
-        self.slots.values().flat_map(|slot| slot.files.keys()).map(PathBuf::as_path)
+        self.slots.values().flat_map(|slot| slot.files.places())
     }
 
     /// What went wrong since the last call.
@@ -453,10 +452,9 @@ impl Host {
     pub fn refresh(&mut self) {
         let mut targets = BTreeSet::new();
         for (id, folder) in self.plugin_folders() {
-            match self.slots.get(&id) {
+            match self.slots.get_mut(&id) {
                 Some(slot) if slot.folder == folder => {
-                    let old = |(path, time): (&PathBuf, &Option<_>)| changed(path) != *time;
-                    if slot.files.iter().any(old) {
+                    if slot.files.changed() {
                         targets.insert(id);
                     }
                 }
@@ -732,15 +730,9 @@ impl Host {
     }
 
     /// Watches the files that a loading has read, or at least those that every plugin has.
-    fn watched(
-        &self,
-        folder: &Path,
-        owner: Option<Owner>,
-    ) -> BTreeMap<PathBuf, Option<std::time::SystemTime>> {
-        let mut files: BTreeMap<_, _> = ["plugin.lua", "main.lua"]
-            .map(|name| folder.join(name))
-            .map(|path| (path.clone(), changed(&path)))
-            .into();
+    fn watched(&self, folder: &Path, owner: Option<Owner>) -> Watched {
+        let mut files: Watched =
+            ["plugin.lua", "main.lua"].into_iter().map(|name| folder.join(name)).collect();
         let shared = self.shared.borrow();
         if let Some(source) = owner.and_then(|owner| shared.sources.get(&owner)) {
             files.extend(source.read.clone());
@@ -754,7 +746,7 @@ impl Host {
         let source = Source {
             id: id.to_owned(),
             folder: folder.to_owned(),
-            read: BTreeMap::new(),
+            read: Watched::default(),
             tuned: among(&self.settings, id),
         };
         self.shared.borrow_mut().sources.insert(owner, source);

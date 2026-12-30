@@ -1,13 +1,13 @@
 //! A graph in a file that somebody edits while the game runs.
 
 use crate::{Error, Figure, Graph, Result};
-use openwarband_table::MOST_BYTES;
+use openwarband_table::{MOST_BYTES, Saved};
 use std::{
     fs::File,
     io::Read,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 /// How old a file has to be before it is read. Whoever saves it may still be writing.
@@ -19,15 +19,15 @@ pub struct GraphFile {
     name: String,
     figure: Arc<Figure>,
     graph: Arc<Graph>,
-    /// When it was saved, and how long it was, when it was read last.
-    seen: Option<(SystemTime, u64)>,
+    /// How it was when it was read last.
+    seen: Saved,
     text: Vec<u8>,
 }
 
 impl GraphFile {
     /// Reads the graph of a file for a figure. `name` is what people call the file.
     pub fn open(path: &Path, name: &str, figure: Arc<Figure>) -> Result<Self> {
-        let seen = stamp(path);
+        let seen = Saved::look(path);
         let text = read(path)?;
         let graph = Arc::new(graph(&text, name, &figure)?);
         Ok(Self { path: path.to_owned(), name: name.to_owned(), figure, graph, seen, text })
@@ -49,13 +49,16 @@ impl GraphFile {
     /// with it, once for each time that it is saved. A game asks a few times a second: it costs a look at
     /// the file's date. Hand a new version to [`World::change_graph`](crate::World::change_graph).
     pub fn refresh(&mut self) -> Option<Result<Arc<Graph>>> {
+        let mut now = self.seen;
+        let changed = now.changed(&self.path);
         // A file that is missing for a moment is being replaced.
-        let now = stamp(&self.path)?;
-        let age = now.0.elapsed().unwrap_or(SETTLED);
-        if self.seen == Some(now) || age < SETTLED {
+        if changed && now.age()? < SETTLED {
             return None;
         }
-        self.seen = Some(now);
+        self.seen = now;
+        if !changed {
+            return None;
+        }
         let text = match read(&self.path) {
             Ok(text) if text == self.text => return None,
             Ok(text) => text,
@@ -68,11 +71,6 @@ impl GraphFile {
         }
         Some(found)
     }
-}
-
-fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
-    let about = std::fs::metadata(path).ok()?;
-    Some((about.modified().ok()?, about.len()))
 }
 
 /// The bytes of a file, and one more than may be there of one that is too long.

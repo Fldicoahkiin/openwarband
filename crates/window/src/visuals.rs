@@ -1,7 +1,7 @@
 //! The visual pack of a session: read on a thread, and again whenever one of its files is saved.
 
 use crate::draw::Drawer;
-use openwarband_play::{Parameters, World};
+use openwarband_play::{Parameters, Watched, World};
 use openwarband_render::{Api, Pack};
 use openwarband_stage::visuals::{self, Read};
 use openwarband_words::{Words, say};
@@ -12,7 +12,6 @@ use std::{
         Arc,
         mpsc::{Receiver, TryRecvError, sync_channel},
     },
-    time::SystemTime,
 };
 
 /// Which pack, and which of its presets. Without one it is the first.
@@ -29,32 +28,27 @@ const MOST_FILES: usize = 200;
 /// Milliseconds that all steps of a pack may take for one picture. After two seconds, Windows takes the card away.
 const MOST_TIME: f32 = 250.0;
 
-/// What is known of the files of a folder: their names, times and sizes.
-type Stamp = Vec<(PathBuf, Option<SystemTime>, u64)>;
-
 pub(crate) struct Wearing {
     wanted: Wanted,
     api: Api,
     making: Option<Receiver<anyhow::Result<Read>>>,
-    /// How the files were when they were read.
-    stamp: Stamp,
+    /// The files that it was read from.
+    files: Watched,
     pictures: u32,
     pack: Option<Arc<Pack>>,
     /// The scene that the preset was chosen for.
     scene: Option<String>,
 }
 
-fn stamp(folder: &Path) -> Stamp {
+/// The files of a pack as they are now.
+fn files(folder: &Path) -> Watched {
     let folders = [folder.to_owned(), folder.join("steps"), folder.join("presets")];
     let files = folders.iter().filter_map(|folder| fs::read_dir(folder).ok()).flatten();
     let files = files.filter_map(|entry| {
         let entry = entry.ok()?;
-        let about = entry.metadata().ok()?;
-        about.is_file().then(|| (entry.path(), about.modified().ok(), about.len()))
+        entry.metadata().is_ok_and(|about| about.is_file()).then(|| entry.path())
     });
-    let mut stamp: Stamp = files.take(MOST_FILES).collect();
-    stamp.sort();
-    stamp
+    files.take(MOST_FILES).collect()
 }
 
 /// The time of all steps of a pack, and the one that has taken the longest, if they take too long. A pass of the engine
@@ -68,14 +62,21 @@ fn too_long<'t>(times: &[(&'t str, f32)]) -> Option<(f32, &'t str)> {
 
 impl Wearing {
     pub fn new(wanted: Wanted, api: Api) -> Self {
-        let mut new =
-            Self { wanted, api, making: None, stamp: vec![], pictures: 0, pack: None, scene: None };
+        let mut new = Self {
+            wanted,
+            api,
+            making: None,
+            files: Watched::default(),
+            pictures: 0,
+            pack: None,
+            scene: None,
+        };
         new.make();
         new
     }
 
     fn make(&mut self) {
-        self.stamp = stamp(&self.wanted.folder);
+        self.files = files(&self.wanted.folder);
         let (sender, receiver) = sync_channel(1);
         let (folder, api) = (self.wanted.folder.clone(), self.api);
         std::thread::spawn(move || {
@@ -103,11 +104,11 @@ impl Wearing {
             }
             self.pack = None;
         }
-        if self.making.is_none()
-            && self.pictures.is_multiple_of(OFTEN)
-            && stamp(&self.wanted.folder) != self.stamp
-        {
-            self.make();
+        if self.making.is_none() && self.pictures.is_multiple_of(OFTEN) {
+            let now = files(&self.wanted.folder);
+            if self.files.changed() || !now.places().eq(self.files.places()) {
+                self.make();
+            }
         }
         let read = match &self.making {
             None => None,

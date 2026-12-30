@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use glam::DVec3;
-use openwarband_play::{SoundEvent, World};
+use openwarband_play::{Saved, SoundEvent, World};
 use openwarband_sound::{
     Change, Clip, Command, Limits, Listener, Mixer, Place, Speaker, Start, VoiceId,
 };
@@ -14,7 +14,6 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::SystemTime,
 };
 
 /// Bytes that all sounds of all plugins may take together.
@@ -35,7 +34,7 @@ pub enum Listening {
 }
 
 struct Kept {
-    changed: Option<SystemTime>,
+    saved: Saved,
     clip: Arc<Clip>,
 }
 
@@ -77,11 +76,13 @@ fn read(path: &Path, name: &str, left: u64) -> Result<Clip, String> {
 impl Clips {
     pub fn load(&self, path: &Path) -> Result<Arc<Clip>, String> {
         let shelf = &mut *self.0.borrow_mut();
-        let changed = std::fs::metadata(path).and_then(|about| about.modified()).ok();
-        let old = shelf.clips.get_mut(path);
-        if let Some(kept) = old.as_ref().filter(|kept| kept.changed == changed) {
+        let mut old = shelf.clips.get_mut(path);
+        if let Some(kept) = &mut old
+            && !kept.saved.changed(path)
+        {
             return Ok(kept.clip.clone());
         }
+        let saved = Saved::look(path);
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         match (read(path, &name, ALL.saturating_sub(shelf.held)), old) {
             (Ok(clip), old) => {
@@ -91,11 +92,10 @@ impl Clips {
                 if let Some(damage) = &clip.damage {
                     shelf.complaints.push(format!("{name}: only a part can be read: {damage}"));
                 }
-                shelf.clips.insert(path.to_owned(), Kept { changed, clip: clip.clone() });
+                shelf.clips.insert(path.to_owned(), Kept { saved, clip: clip.clone() });
                 Ok(clip)
             }
             (Err(why), Some(kept)) => {
-                kept.changed = changed;
                 shelf.complaints.push(format!("{why}. The sound from before goes on."));
                 Ok(kept.clip.clone())
             }
@@ -289,7 +289,7 @@ mod tests {
             std::env::temp_dir().join(format!("openwarband-clip-{}.wav", std::process::id()));
         let write = |bytes: &[u8], seconds: u64| {
             std::fs::write(&path, bytes).unwrap();
-            let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+            let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
             File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
         };
         let clips = Clips::default();
