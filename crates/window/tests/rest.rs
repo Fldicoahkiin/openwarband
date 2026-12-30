@@ -51,6 +51,7 @@ fn picture(folder: &Path, name: &str, main: &str) -> Vec<u8> {
             settings: None,
             campaign: None,
             visit: None,
+            over: None,
             keep: None,
             by_hand: false,
             solid: false,

@@ -42,6 +42,7 @@ fn a_pack_follows_its_files_and_a_broken_one_changes_nothing() {
         settings: None,
         campaign: None,
         visit: Some(Visit { game, module: "Native".into(), place }),
+        over: None,
         keep: None,
         by_hand: false,
         solid: false,

@@ -4,6 +4,7 @@ use crate::tableau::Studio;
 use anyhow::{Context, Result, ensure};
 use glam::{EulerRot, Mat3, Vec3};
 use openwarband_assets::Library;
+use openwarband_module::Folder;
 use openwarband_render::{Piece, Renderer, Run, SheetKind, TextureId, TextureSource, TextureUse};
 use openwarband_screens::{Blending, Drawn, Font, Paint, Paintings, Shape, ShapeCorner, Shelf};
 use std::{
@@ -132,13 +133,13 @@ fn table(text: &str) -> Result<Vec<(&str, Lies)>> {
 impl GameShelf {
     /// Reads the table of meshes and the font of a module, or that of the game if it has none. A language
     /// has the name of its folder, such as `cns`; one without a font of its own has the common one.
-    pub fn open(library: &Library, game: &Path, module: &str, language: &str) -> Result<Self> {
-        let root = game.join("Modules").join(module);
+    pub fn open(library: &Library, game: &Path, module: &Folder, language: &str) -> Result<Self> {
+        let root = module.path();
         let read = |path: &Path| {
             let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
             Ok::<_, anyhow::Error>(String::from_utf8_lossy(&bytes).into_owned())
         };
-        let folders = [root.as_path(), game];
+        let folders = [root, game];
         let find = |kind: &str, file: &str| {
             let kinds = folders.map(|folder| folder.join(kind));
             let own = kinds.iter().map(|folder| folder.join("languages").join(language));
@@ -159,7 +160,8 @@ impl GameShelf {
             files: RefCell::new(files),
         };
         let path = root.join("meshes.txt");
-        let text = read(&path)?;
+        let text = module.read("meshes.txt").with_context(|| path.display().to_string())?;
+        let text = String::from_utf8_lossy(&text).into_owned();
         for (name, lies) in table(&text).with_context(|| path.display().to_string())? {
             let shapes = shelf.shapes(library, name, &lies);
             shelf.meshes.push(shapes.into());

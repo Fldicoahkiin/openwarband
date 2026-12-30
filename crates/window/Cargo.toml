@@ -19,6 +19,7 @@ winit = "0.30"
 openwarband-agent.workspace = true
 openwarband-assets.workspace = true
 openwarband-edit = { path = "../edit" }
+openwarband-layers.workspace = true
 openwarband-mcp.workspace = true
 openwarband-effects = { path = "../effects" }
 openwarband-mission = { path = "../mission" }
@@ -31,9 +32,11 @@ openwarband-stage.workspace = true
 openwarband-version.workspace = true
 openwarband-words = { workspace = true, features = ["clap"] }
 
-# The official SDK, as an agent.
 [dev-dependencies]
 base64 = "0.22"
+openwarband-module.workspace = true
+openwarband-script = { path = "../script" }
+# The official SDK, as an agent.
 rmcp = { version = "3.17", default-features = false, features = [
     "client",
     "transport-child-process",

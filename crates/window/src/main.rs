@@ -3,12 +3,13 @@
 use anyhow::{Context, Result, bail, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
 use openwarband_agent::{Access, Agent, Next, Opening};
-use openwarband_play::{Language, Recording, Ticks};
+use openwarband_play::{Language, Places, Recording, Ticks};
 use openwarband_render::{Api, DeviceOptions};
 use openwarband_stage::scene::{Place, View};
 use openwarband_version::VERSION;
 use openwarband_window::{
     editing::Keep,
+    over::Over,
     place::Visit,
     session::{Campaign, Session, Setup},
     sound::Listening,
@@ -95,6 +96,13 @@ struct Arguments {
     /// Without it `cns` if --language is Chinese, and otherwise `en`.
     #[arg(long, value_name = "FOLDER")]
     texts: Option<String>,
+    /// The setup of the module: which plugins lie over it, with settings and saved games of their own. The last
+    /// one if left out. See `docs/plugins.md`.
+    #[arg(long, value_name = "NAME", requires = "game")]
+    setup: Option<String>,
+    /// Goes on with a saved game of the setup.
+    #[arg(long, value_name = "NAME", requires = "game")]
+    load: Option<String>,
     /// Runs the scripts of the module, and begins a new campaign.
     #[arg(long, requires = "game")]
     campaign: bool,
@@ -192,6 +200,11 @@ const CHINESE: &[(&str, &str)] = &[
         "texts",
         "模组的文字用哪种语言，写模组 `languages` 里的文件夹名，例如 `de`。不写时，--language 是中文就用 `cns`，否则用 `en`",
     ),
+    (
+        "setup",
+        "模组的哪套配置：叠哪些插件，以及它自己的设置和存档。不写就用上次那套。见 `docs/zh-CN/plugins.md`",
+    ),
+    ("load", "接着玩这套配置里的一个存档"),
     ("campaign", "运行模组的脚本，开始一场新战役"),
     (
         "edit",
@@ -239,7 +252,7 @@ fn folders(paths: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<String>)> {
     for path in paths {
         let path = path.canonicalize().with_context(|| path.display().to_string())?;
         ensure!(path.is_dir(), "{} is not a folder", path.display());
-        if path.join("plugin.lua").is_file() || path.join("main.lua").is_file() {
+        if openwarband_layers::is_plugin(&path) {
             let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
                 bail!("{} has no name", path.display());
             };
@@ -286,7 +299,7 @@ fn main() -> Result<()> {
     };
     let arguments = Arguments::from_arg_matches(&command.get_matches())?;
     let agent = opening(&arguments)?;
-    let (plugins, only) = folders(&arguments.plugins)?;
+    let (mut plugins, only) = folders(&arguments.plugins)?;
     println!("OpenWarband {VERSION}");
     let replay = arguments.replay.as_deref().map(Recording::read).transpose()?;
     if let Some(Recording { engine, .. }) = replay.as_ref().filter(|r| !r.engine.is_empty()) {
@@ -332,12 +345,40 @@ fn main() -> Result<()> {
     });
     let campaign = campaign.transpose()?;
     let plays = campaign.is_some();
+    // A module of one's own that is being changed is shown as it is.
+    let as_it_is = matches!(keep, Some(Keep::Module));
+    let game =
+        arguments.game.as_ref().filter(|_| (arguments.scene.is_some() || plays) && !as_it_is);
+    let over = game.map(|game| -> Result<Over> {
+        let own = openwarband_mcp::key::usual_place()?;
+        // Those of the player, unless he names others.
+        if plugins.is_empty() && own.with_file_name("plugins").is_dir() {
+            plugins.push(own.with_file_name("plugins"));
+        }
+        let places = Places {
+            game: game.clone(),
+            module: arguments.module.clone(),
+            plugins: plugins.clone(),
+            only: only.clone(),
+            setups: Some(own.with_file_name("setups")),
+            setup: arguments.setup.clone(),
+        };
+        Over::open(places, arguments.load.as_deref())
+    });
+    let over = over.transpose()?;
+    let settings = over.as_ref().filter(|_| plays).and_then(|over| over.desk.setup());
+    let settings = settings.map(|setup| -> Result<PathBuf> {
+        std::fs::create_dir_all(setup.folder())?;
+        Ok(setup.settings_file())
+    });
+    let settings = settings.transpose()?;
     let by_hand = arguments.edit.is_some();
     let setup = Setup {
         plugins,
         only,
         language: speech,
-        settings: arguments.settings,
+        settings: arguments.settings.or(settings),
+        over,
         campaign,
         // Plugins alone need no files of the game.
         visit: arguments.game.filter(|_| arguments.scene.is_some() || plays).map(|game| Visit {

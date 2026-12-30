@@ -107,6 +107,7 @@ fn setup(scene: &str, folder: &std::path::Path) -> Setup {
             module: "Native".into(),
             place: Place { scene: scene.into(), ..Default::default() },
         }),
+        over: None,
         keep: Some(Keep::Own(folder.to_owned())),
         by_hand: false,
         solid: false,

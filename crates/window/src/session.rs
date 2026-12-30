@@ -6,6 +6,7 @@ use crate::{
     draw::{Drawer, model},
     editing::{Editing, Keep, Label, Portrait, Sight, Work},
     font, looks, memory,
+    over::Over,
     place::{self, Visit},
     reach::Reach,
     sight,
@@ -18,7 +19,7 @@ use openwarband_agent::{Agent, Edited, Engine, Failure, Opening, Thing};
 use openwarband_assets::Library;
 use openwarband_mission::{Paths, Rulebook};
 use openwarband_play::{
-    Host, Module, Options, Play, Recording, Settings, ShapeId, Status, Ticks, Translation,
+    Folder, Host, Module, Options, Play, Recording, Settings, ShapeId, Status, Ticks, Translation,
 };
 use openwarband_render::DeviceOptions;
 use openwarband_screens::Shelf;
@@ -66,6 +67,8 @@ pub struct Setup {
     /// The files of the game, and a place in it to put up. Without the name of a scene there is none until a
     /// module goes into one.
     pub visit: Option<Visit>,
+    /// The plugins that lie over the module, and a saved game.
+    pub over: Option<Over>,
     /// Lets that place be changed, and says where the changes are kept.
     pub keep: Option<Keep>,
     /// Lets whoever sits at the window change it as well, and not only agents.
@@ -91,7 +94,10 @@ impl Setup {
     /// be there for as long as the session.
     pub fn game(&mut self) -> Result<(Option<Library>, Option<Work>)> {
         let Some(visit) = &mut self.visit else { return Ok((None, None)) };
-        let mut library = Library::open(&visit.game, &visit.module)?;
+        let mut library = match &self.over {
+            Some(over) => Library::open_module(&visit.game, &over.folder)?,
+            None => Library::open(&visit.game, &visit.module)?,
+        };
         let keep = self.keep.as_ref();
         let work = keep.map(|keep| Work::begin(&mut library, visit, keep));
         Ok((Some(library), work.transpose()?))
@@ -105,6 +111,7 @@ struct Start {
     language: openwarband_play::Language,
     settings: Option<PathBuf>,
     campaign: Option<Campaign>,
+    over: Option<Over>,
     /// What its screens are made of.
     shelf: Option<Rc<GameShelf>>,
     solid: Option<Solid>,
@@ -131,6 +138,7 @@ impl Start {
             only: self.only.clone(),
             language: self.language,
             settings: self.settings.clone(),
+            module: self.over.as_ref().map(|over| over.desk.module().to_owned()),
             values,
             models: Some(Box::new(move |path: &Path| {
                 reader.load(path).map(|loaded| loaded.bones.clone()).map_err(|e| format!("{e:#}"))
@@ -143,18 +151,24 @@ impl Start {
             ..Options::default()
         };
         let open = |campaign: &Campaign| -> Result<Module> {
-            let words = Translation::open(&campaign.module, &campaign.language);
-            let mut module = Module::open_translated(&campaign.module, words)?;
+            let own = || Folder::new(&campaign.module);
+            let folder = self.over.as_ref().map_or_else(own, |over| over.folder.clone());
+            let words = Translation::open(&folder, &campaign.language);
+            let mut module = Module::open_translated(folder, words)?;
             module.machine.storage = Some(campaign.files.clone());
             module.first_menu = campaign.first_menu;
             module.saves = campaign.saves.clone();
             module.shows_scenes = self.shelf.is_some();
             module.shelf = self.shelf.clone().map(|shelf| shelf as Rc<dyn Shelf>);
+            if let Some(file) = self.over.as_ref().and_then(|over| over.saved.as_ref()) {
+                module.go_on(file)?;
+            }
             Ok(module)
         };
         let module = self.campaign.as_ref().map(open).transpose()?;
         // Plugins ask for the scene from the start.
         let host = Host::with_world(options, |world| {
+            world.desk = self.over.as_ref().map(|over| over.desk.clone());
             if let Some(module) = module {
                 world.enter(module);
             }
@@ -230,7 +244,9 @@ impl<'a> Session<'a> {
         };
         let shelf = match (&setup.campaign, &setup.visit, game) {
             (Some(campaign), Some(visit), Some(game)) => {
-                let shelf = GameShelf::open(game, &visit.game, &visit.module, &campaign.language)?;
+                let own = || Folder::new(&campaign.module);
+                let folder = setup.over.as_ref().map_or_else(own, |over| over.folder.clone());
+                let shelf = GameShelf::open(game, &visit.game, &folder, &campaign.language)?;
                 let shelf = Rc::new(shelf);
                 drawer.show_screens(shelf.clone(), game);
                 Some(shelf)
@@ -244,6 +260,7 @@ impl<'a> Session<'a> {
             language: setup.language,
             settings: setup.settings,
             campaign: setup.campaign,
+            over: setup.over,
             solid,
             ground: Cell::new(None),
             looks: Rc::new(drawer.looks().unwrap_or_default()),
@@ -540,7 +557,9 @@ impl<'a> Session<'a> {
             return Ok(());
         };
         if self.play.plugins.world().battle.rules.is_none() {
-            let rules = Rulebook::open(&visit.game, &visit.module, game);
+            let own = || Folder::new(visit.game.join("Modules").join(&visit.module));
+            let folder = self.start.over.as_ref().map_or_else(own, |over| over.folder.clone());
+            let rules = Rulebook::open_module(&visit.game, &folder, game);
             let rules = rules.map_err(|problem| anyhow::anyhow!("{problem}"))?;
             self.play.plugins.world_mut().battle.rules = Some(Arc::new(rules));
         }

@@ -13,6 +13,7 @@ glam.workspace = true
 serde = { version = "1", features = ["derive"] }
 openwarband-assets.workspace = true
 openwarband-effects = { path = "../effects" }
+openwarband-module.workspace = true
 openwarband-render.workspace = true
 openwarband-screens = { path = "../screens" }
 openwarband-table = { path = "../table" }
