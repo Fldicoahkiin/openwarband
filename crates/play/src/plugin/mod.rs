@@ -1094,6 +1094,15 @@ impl Host {
         module.hear(events);
         self.world().tell_sight(&mut module, events);
         self.shared.borrow_mut().rule_time.clear();
+        let mut others = module.others.take();
+        if let Some(others) = &mut others {
+            let went_on = module.machine.mission.is_some();
+            others.before(&mut module.machine);
+            if went_on && module.machine.mission.is_none() {
+                let World { scene, battle, .. } = &mut self.shared.borrow_mut().world;
+                battle.end(scene);
+            }
+        }
         let goes_on = module.machine.mission.is_some();
         let mut fits = true;
         if goes_on {
@@ -1104,7 +1113,10 @@ impl Host {
                 let mouse = Vec2::from(module.mouse.map(|v| v as f32));
                 let look = Vec2::from(look.map(|v| v as f32));
                 battle.steer(mission, &module.machine.keys.down, mouse, look);
-                module.machine.step_mission(&Walkable(scene));
+                match &mut others {
+                    Some(others) => others.step_mission(&mut module.machine, &Walkable(scene)),
+                    None => _ = module.machine.step_mission(&Walkable(scene)),
+                }
                 // Whoever stands on something that has moved has gone with it.
                 if let Some(mission) = &module.machine.mission {
                     fits &= battle.settle(scene, mission);
@@ -1128,6 +1140,10 @@ impl Host {
         let mut overlook = std::mem::take(&mut self.world_mut().overlook);
         overlook.step(&mut module, events, Ticks::STEP.seconds());
         let mut lines = module.step(Ticks::STEP.seconds() * 1000.0);
+        if let Some(others) = &mut others {
+            others.after(&mut module.machine);
+        }
+        module.others = others;
         lines.extend((!fits).then(|| battle::too_many().to_string()));
         let mut shared = self.shared.borrow_mut();
         shared.world.overlook = overlook;

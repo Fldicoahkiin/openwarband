@@ -1,12 +1,20 @@
 //! The module that a game is played with: its scripts, and what belongs to a campaign.
 
-use crate::{Error, Event, Result, SavedGame, World, input::Change, map};
+use crate::{
+    Error, Event, House, Others, Result, SavedGame, World, input::Change, map, others::Away,
+};
+use openwarband_net::{Key, Visitor};
 use openwarband_screens::{Act, Data, Datum, Shelf, draw};
-use openwarband_script::{CAMP, Event as Told, Handed, Machine, Making, Rules, State, Translation};
+use openwarband_script::{
+    CAMP, Event as Told, Handed, Machine, Making, Newcomer, Rules, State, Translation,
+};
 use openwarband_table::{By, Origin};
+use openwarband_words::{Words, say};
 use std::{
+    net::SocketAddr,
     path::{Path, PathBuf},
     rc::Rc,
+    time::Instant,
 };
 
 /// The numbers that scripts have for keys, by our names for them. They are those of `header_triggers.py`.
@@ -88,6 +96,8 @@ pub struct Module {
     followed: Option<i64>,
     /// The present day in the words of the module, and the hour for which it has been asked.
     date: (i64, String),
+    /// Other people who play along.
+    pub others: Option<Others>,
 }
 
 /// Things that the player can do, by `gk_` in `header_triggers.py`, with their names in the language files.
@@ -234,6 +244,7 @@ impl Module {
             chosen: vec![],
             followed: None,
             date: (-1, String::new()),
+            others: None,
         })
     }
 
@@ -356,6 +367,48 @@ impl Module {
         self.told()
     }
 
+    /// Lets others play along from now on. `keeps` is the folder with what the server remembers. Nobody has to play
+    /// at this machine.
+    pub fn open_house(
+        &mut self,
+        keeps: &Path,
+        address: Option<SocketAddr>,
+        player: Option<Newcomer>,
+    ) -> Result<(), Words> {
+        let house = House::open(&mut self.machine, keeps, address, player)?;
+        // There is no campaign as long as others are here.
+        self.begun = true;
+        self.others = Some(Others::Server(Box::new(house)));
+        Ok(())
+    }
+
+    /// Goes to a server.
+    pub fn go_to(&mut self, address: SocketAddr, key: &Key, who: Visitor) -> Result<(), Words> {
+        self.leave();
+        // What a server does to the campaign does not last.
+        self.before.get_or_insert_with(|| Box::new(self.machine.state.clone()));
+        self.others = Some(Others::Guest(Box::new(Away::go(&self.machine, address, key, who)?)));
+        Ok(())
+    }
+
+    /// Ends the game with others.
+    pub fn leave(&mut self) {
+        let Some(mut others) = self.others.take() else { return };
+        others.leave(&mut self.machine);
+        self.machine.close();
+        self.machine.mission = None;
+        self.wants_mission = false;
+    }
+
+    /// Runs a line of the console of the server, and gives the answer.
+    pub fn command(&mut self, line: &str) -> Result<Words, Words> {
+        let Some(Others::Server(house)) = &mut self.others else {
+            return Err(say!("this is not a server", "这里不是服务器"));
+        };
+        let House { console, server, .. } = &mut **house;
+        console.run(Instant::now(), line, server, &mut self.machine)
+    }
+
     fn begin(&mut self) {
         self.begun = true;
         if let Some(before) = self.before.take() {
@@ -458,6 +511,7 @@ impl Module {
     fn show_first(&mut self) {
         let machine = &mut self.machine;
         let busy = self.begun
+            || self.others.is_some()
             || self.wants_mission
             || machine.mission.is_some()
             || machine.screens.has_presentations();

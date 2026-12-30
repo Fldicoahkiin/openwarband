@@ -14,6 +14,7 @@ mod input;
 mod looks;
 mod map;
 mod module;
+mod others;
 mod people;
 mod play;
 mod plugin;
@@ -35,12 +36,14 @@ pub use looks::{Look, Looks};
 pub use map::Overlook;
 pub use module::Module;
 pub use openwarband_layers::{Desk, Places};
+pub use openwarband_net as net;
 pub use openwarband_script::{Flow, Folder, Holder, Hung, Position, Skies, Translation, Weather};
 pub use openwarband_table::{
     By, Form, Given, MOMENTS, Origin, Parameter, Parameters, Present, Saved, Watched, Weights,
     read_file,
 };
 pub use openwarband_words::Language;
+pub use others::{Away, House, Others};
 pub use play::Play;
 pub use plugin::{
     Choice, Compiler, ENGINE, FUNCTIONS, Field, Function, Gives, HANDED, Handed, Host, Kind, Line,

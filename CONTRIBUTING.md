@@ -16,8 +16,8 @@ The engine is split into crates, all of them in `crates/`. A crate uses only its
 
 | From top to bottom | Crates |
 |---|---|
-| Programs | `window`, `cli` for the command line, `capi` for the renderer in C |
-| Interface | `play` for steps, input and Lua plugins, `net` for playing online, `edit` for editing scenes, `agent` for the tools of AI, `mcp` for the protocol |
+| Programs | `window`, `server` for playing online without one, `cli` for the command line, `capi` for the renderer in C |
+| Interface | `play` for steps, input and Lua plugins, `net` for playing online, `site` for putting up the scene that is played, `edit` for editing scenes, `agent` for the tools of AI, `mcp` for the protocol |
 | Engine | `stage` for scenes, `mission` for the people, horses and teams in them, `motion`, `effects`, `screens`, `script` for module scripts, `layers` for plugins over a module and their manifests |
 | Base | `render`, `surface` for surfaces that authors write, `visuals` for visual packs, `assets` for game files, `module` for data tables, `terrain`, `model`, `sound`, `table` for text files and parameters, `luajit`, `words` for text in both languages, `version` |
 

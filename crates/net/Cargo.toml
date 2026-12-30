@@ -17,8 +17,6 @@ ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring"] }
 openwarband-mission = { path = "../mission" }
+openwarband-module.workspace = true
 openwarband-script = { path = "../script" }
 openwarband-words.workspace = true
-
-[dev-dependencies]
-openwarband-module.workspace = true

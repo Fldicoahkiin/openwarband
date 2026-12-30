@@ -21,6 +21,7 @@ openwarband-layers.workspace = true
 openwarband-luajit.workspace = true
 openwarband-mission = { path = "../mission" }
 openwarband-motion = { path = "../motion" }
+openwarband-net = { path = "../net" }
 openwarband-screens = { path = "../screens" }
 openwarband-surface = { path = "../surface" }
 openwarband-script = { path = "../script" }

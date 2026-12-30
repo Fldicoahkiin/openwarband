@@ -505,6 +505,11 @@ impl Machine {
         Ok(machine)
     }
 
+    /// The files of the module, if it was read from any.
+    pub fn folder(&self) -> Option<&Folder> {
+        self.folder.as_ref()
+    }
+
     pub fn data(&self) -> &Data {
         &self.data
     }
