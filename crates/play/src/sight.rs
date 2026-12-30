@@ -95,11 +95,12 @@ impl World {
         sight.seen = self.view_of_engine().eye();
     }
 
-    /// Takes the picture from where a script wants to have it.
+    /// Takes the picture from where a script wants to have it, or from above the map.
     pub(crate) fn follow_sight(&mut self, module: &Module) {
         let sight = &module.machine.sight;
         let leads = module.machine.mission.is_some() && sight.leads();
-        self.lead(leads.then(|| View::of(&sight.eye(sight.seen))));
+        let view = leads.then(|| View::of(&sight.eye(sight.seen)));
+        self.lead(view.or_else(|| self.overlook.seen(module)));
     }
 }
 

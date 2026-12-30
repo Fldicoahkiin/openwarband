@@ -68,12 +68,13 @@ return {
 | `options` | 每个选项和每个[参数](parameters.md)现在的值，用它自己的名称；`keys`，每行有 `text`、`first`、`second` | `done` |
 | `menu` | `said`、每行有 `text` 的 `choices`；模组设过的话，还有 `colour` 和 `background`；脚本放了 tableau 的话，还有 `tableau`、`value`、`x`、`y`、`size` | `choose` |
 | `talk` | `speaker`、说话的兵种编号 `face`、`said`、每行有 `text` 的 `answers`；有回答时给一个空的 `hint` | `answer`、`go_on` |
+| `map` | `doing`，玩家的队伍在做什么；还有 `date` 和 `time` | `camp`、`reports` |
 
 按下的名称在每一屏都管用，所以菜单里也能放一个 `quit` 按钮。没有人接的名称，按钮是关着的。
 
 `load_game` 用页面状态里的 `chosen` 知道选了哪一个存档。存档放在模组现在用的[配置](plugins.md#setups)里，每个是一个文件，脚本的 `auto_save` 也存在那里。
 
-- [ ] `tutorial` 和 `multiplayer` 还关着。
+- [ ] `tutorial` 和 `multiplayer` 还关着，大地图那一条上的 `notes`、`inventory`、`character` 和 `party` 也是。
 - [ ] 选项里灰着的几行还没有接到引擎。按键只能看，还不能改。
 - [ ] 载入游戏那一屏还没有和原版对照过。
 
@@ -113,7 +114,7 @@ return {
 | | `flow`、`columns` | `"down"`，或者 `"grid"` 和一排几个，这时 `step` 写横竖两个数 |
 | | `size`、`scroll`、`bar` | 多大。写了 `scroll` 就裁掉超出的部分，可以滚动；`bar` 是滚动条宽几倍 |
 
-背包、角色、部队、笔记、交易、大地图上的按钮、战场上的血条和消息，都用同样的写法。数据从模组脚本的操作来，例如 `game.troop_get_inventory_slot`，所以你自己的屏也拿得到。
+背包、角色、部队、笔记、交易、战场上的血条和消息，都用同样的写法。数据从模组脚本的操作来，例如 `game.troop_get_inventory_slot`，所以你自己的屏也拿得到。
 
 - [ ] 这些屏还没有做。
 

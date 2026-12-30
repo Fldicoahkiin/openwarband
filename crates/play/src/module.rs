@@ -1,8 +1,8 @@
 //! The module that a game is played with: its scripts, and what belongs to a campaign.
 
-use crate::{Error, Event, Result, SavedGame, World, input::Change};
+use crate::{Error, Event, Result, SavedGame, World, input::Change, map};
 use openwarband_screens::{Act, Data, Datum, Shelf, draw};
-use openwarband_script::{Event as Told, Machine, Making, Rules, State, Translation};
+use openwarband_script::{CAMP, Event as Told, Handed, Machine, Making, Rules, State, Translation};
 use openwarband_table::{By, Origin};
 use std::{
     path::{Path, PathBuf},
@@ -84,6 +84,10 @@ pub struct Module {
     pub(crate) given: Data,
     /// Options that the player has set in this step.
     pub(crate) chosen: Vec<(String, f64)>,
+    /// The party that scripts let the view of the map follow from now on.
+    followed: Option<i64>,
+    /// The present day in the words of the module, and the hour for which it has been asked.
+    date: (i64, String),
 }
 
 /// Things that the player can do, by `gk_` in `header_triggers.py`, with their names in the language files.
@@ -132,6 +136,8 @@ pub(crate) enum Front {
     Saves,
     Options,
 }
+/// The menu behind the button for reports on the bar of the map.
+const REPORTS: &str = "menu_reports";
 
 /// The numbers of two presentations that the original opens by itself: `game_credits` and
 /// `game_custom_battle_designer`.
@@ -161,13 +167,16 @@ impl World {
         self.rule();
     }
 
-    /// Whether a screen is open that the player can touch, so that the pointer has to be free.
+    /// Whether the player points at something: at the map, or at a screen that he can touch. The pointer has to be
+    /// free then.
     pub fn wants_pointer(&self) -> bool {
-        self.module.as_ref().is_some_and(|module| module.machine.screens.wants_pointer())
+        let wants = |module: &Module| module.on_map() || module.machine.screens.wants_pointer();
+        self.module.as_ref().is_some_and(wants)
     }
 
     /// Hands the present rules to the scripts.
     pub(crate) fn rule(&mut self) {
+        self.overlook.follow_parameters(&self.parameters);
         if let Some(module) = &mut self.module {
             module.machine.rules = Rules::of(&self.parameters);
             if let Some(mission) = &mut module.machine.mission {
@@ -193,6 +202,12 @@ impl Module {
             .map_err(|problem| Error::Input(problem.to_string()))?;
         let mut machine = Box::new(machine);
         machine.takes.extend(PRESSES.map(str::to_owned));
+        // Buttons for what the module does not have are off.
+        let names = &machine.data().names;
+        let has_camp = usize::try_from(CAMP).is_ok_and(|camp| camp < names.parties.len());
+        let has_reports = names.menus.iter().any(|menu| menu == REPORTS);
+        let bar = [("camp", has_camp), ("reports", has_reports)];
+        machine.takes.extend(bar.iter().filter(|(_, has)| *has).map(|(press, _)| (*press).into()));
         Ok(Self {
             name: folder.name(),
             folder: folder.path().to_owned(),
@@ -217,6 +232,8 @@ impl Module {
             said: vec![],
             given: Data::new(),
             chosen: vec![],
+            followed: None,
+            date: (-1, String::new()),
         })
     }
 
@@ -225,6 +242,69 @@ impl Module {
         self.machine.load(file).map_err(|problem| Error::Input(problem.to_string()))?;
         (self.begun, self.first_menu) = (true, false);
         Ok(())
+    }
+
+    /// Whether the player sees the map of the campaign, with or without a menu over it.
+    pub fn on_map(&self) -> bool {
+        let campaign = &self.machine.state.campaign;
+        self.begun
+            && !self.wants_mission
+            && self.machine.mission.is_none()
+            && campaign.shown.making == Making::Done
+            && campaign.party(0).is_some()
+    }
+
+    /// Whether nothing lies over the map that the player has to answer first.
+    pub(crate) fn is_free(&self) -> bool {
+        let screens = &self.machine.screens;
+        let touched = screens.screens().iter().any(|s| s.presentation >= 0 && !s.read_only);
+        !self.machine.waits_for_player() && !touched
+    }
+
+    /// Whether something of a screen lies over a place, such as the bar below the map.
+    pub(crate) fn covers(&self, place: [f32; 2]) -> bool {
+        let Some(shelf) = &self.shelf else { return false };
+        let drawn = draw(&self.machine.screens, &**shelf, self.window);
+        drawn.spots.iter().any(|spot| spot.has(place))
+    }
+
+    /// Shows the bar below the map as long as the player sees that.
+    fn show_bar(&mut self) {
+        if !self.on_map() {
+            return self.machine.show_screen("map", None);
+        }
+        let hour = self.machine.state.campaign.hours as i64;
+        if self.date.0 != hour {
+            self.date = (hour, self.machine.date_text());
+        }
+        let time = map::time_of_day(self.machine.hour_of_day());
+        let [time, doing] = [time, self.doing()].map(|(name, text)| {
+            let text = self.machine.words.text(name).unwrap_or(text);
+            Datum::Text(text.to_owned())
+        });
+        let data = [("date", Datum::Text(self.date.1.clone())), ("time", time), ("doing", doing)];
+        let data: Data = data.map(|(name, datum)| (name.to_owned(), datum)).into();
+        self.machine.show_screen("map", Some(&data));
+    }
+
+    /// What the player's party does: the name of the words in `ui.csv`, and what they say without it.
+    fn doing(&self) -> (&'static str, &'static str) {
+        let campaign = &self.machine.state.campaign;
+        match (campaign.rest, campaign.aim) {
+            (Some(_), _) => ("ui_waiting", "Waiting."),
+            (None, Some(_)) => ("ui_travelling", "Travelling"),
+            (None, None) if self.machine.waits => ("ui_waiting", "Waiting."),
+            (None, None) => ("ui_paused", "Paused"),
+        }
+    }
+
+    /// Width and height of the window, in points.
+    pub(crate) fn window(&self) -> [f32; 2] {
+        self.window
+    }
+
+    pub(crate) fn take_followed(&mut self) -> Option<i64> {
+        self.followed.take()
     }
 
     /// Takes in what the player has done in this step.
@@ -272,6 +352,7 @@ impl Module {
         if self.first_menu {
             self.show_first();
         }
+        self.show_bar();
         self.told()
     }
 
@@ -311,6 +392,9 @@ impl Module {
                 }
                 "credits" => self.open_presentation(CREDITS),
                 "quit" => self.quits = true,
+                "camp" if self.is_free() => self.machine.camp(),
+                "reports" if self.is_free() => self.show_reports(),
+                "camp" | "reports" => {}
                 // Everything else on the options is one of them.
                 _ => self.chosen.push((press.name, press.value)),
             }
@@ -353,6 +437,15 @@ impl Module {
             texts.map(|(name, text)| (name.to_owned(), Datum::Text(text))).into()
         };
         GAME_KEYS.iter().copied().map(line).collect()
+    }
+
+    fn show_reports(&mut self) {
+        let names = &self.machine.data().names.menus;
+        if let Some(number) = names.iter().position(|menu| menu == REPORTS) {
+            let opened = self.machine.call("jump_to_menu", &[Handed::Number(number as i64)]);
+            debug_assert!(opened.is_ok(), "{opened:?}");
+            self.machine.settle();
+        }
     }
 
     fn open_presentation(&mut self, number: i64) {
@@ -426,8 +519,15 @@ impl Module {
             }
         }
         let events = events.into_iter();
+        let followed = &mut self.followed;
         let said = events.filter_map(|event| match event {
             Told::Message { text, .. } => Some(text),
+            Told::Asked { operation: "set_camera_follow_party", values } => {
+                if let Some(Handed::Number(party)) = values.first() {
+                    *followed = Some(*party);
+                }
+                None
+            }
             _ => None,
         });
         let mut lines: Vec<_> = said.collect();

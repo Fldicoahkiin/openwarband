@@ -1,8 +1,8 @@
 //! What plugins look at and change. It knows nothing of Lua.
 
 use crate::{
-    Body, Bone, Drawing, Event, Figure, Look, Looks, Playing, Scene, ShapeId, SoundEvent, SoundId,
-    View, VoiceId, Whence,
+    Body, Bone, Drawing, Event, Figure, Look, Looks, Overlook, Playing, Scene, ShapeId, SoundEvent,
+    SoundId, View, VoiceId, Whence,
     battle::Battle,
     camera::Camera,
     effects::{Effects, Ground, Voice},
@@ -83,6 +83,8 @@ pub struct World {
     pub desk: Option<Desk>,
     /// The mission that goes on in it, as it is seen and played.
     pub battle: Battle,
+    /// How the player sees its map.
+    pub overlook: Overlook,
     /// [`Parameters::changes`] when the people have looked at them.
     followed: u64,
     camera: Camera,

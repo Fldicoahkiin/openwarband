@@ -218,7 +218,13 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `map.begins` | 8 | 0, 24 | chosen for this engine | The hour of the day at which a campaign begins. |
 | `map.dares` | 1.2 | 1, 100 | chosen for this engine | How many times stronger a party has to be to attack another one. Whoever is weaker by as much flees. |
 | `map.dawn` | 5 | 0, 24 | chosen for this engine | The hour at which the night ends. |
+| `map.distance` | 90 | 1, 10000 | chosen for this engine | Units from the eye to the middle of the picture at a height of 1. At another height it is as many times its third power. |
 | `map.dusk` | 21 | 0, 24 | chosen for this engine | The hour at which it begins. |
+| `map.east` | 180 | -100000, 100000 | `map_max_x` in `module.ini` of the original | How far to the east the view goes. |
+| `map.far` | 175 | 1, 10000 | `map_max_distance` in `module.ini` of the original | Units from the eye to the end of what is drawn. |
+| `map.farthest` | 1 | 0.01, 10 | `map_max_elevation` in `module.ini` of the original | The same when it is farthest away. |
+| `map.fov` | 60 | 5, 150 | chosen for this engine | Degrees that the picture shows from its lower to its upper edge. |
+| `map.gait` | 60 | 0, 10000 | chosen for this engine | How fast icons walk: so much of the time that their meshes count goes by in a second. |
 | `map.ground.bridge` | 1 | 0.01, 10 | chosen for this engine | The share of the speed in bridges. |
 | `map.ground.desert` | 0.8 | 0.01, 10 | chosen for this engine | The share of the speed in desert. |
 | `map.ground.desert_forest` | 0.6 | 0.01, 10 | chosen for this engine | The share of the speed in woods in the desert. |
@@ -229,14 +235,42 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `map.ground.snow_forest` | 0.5 | 0.01, 10 | chosen for this engine | The share of the speed in woods in the snow. |
 | `map.ground.steppe` | 1 | 0.01, 10 | chosen for this engine | The share of the speed in steppe. |
 | `map.ground.steppe_forest` | 0.6 | 0.01, 10 | chosen for this engine | The share of the speed in woods in the steppe. |
+| `map.ground_reach` | 10 | 0.1, 1000 | chosen for this engine | Units that a texture of the ground reaches. |
 | `map.hours_by_second` | 0.25 | 0.001, 100 | `time_multiplier` in `module.ini` of the original | Hours that pass on the map in a second. |
+| `map.hurry` | 4 | 1, 100 | chosen for this engine | How many times faster time goes while Ctrl is down. |
+| `map.nearest` | 0.5 | 0.01, 10 | `map_min_elevation` in `module.ini` of the original | How high the view is when it is nearest. `map.distance` says what that means. |
+| `map.north` | 145 | -100000, 100000 | `map_max_y` in `module.ini` of the original | How far to the north the view goes. |
+| `map.reach` | 0.5 | 0, 100 | chosen for this engine | Units from the middle of a party within which the pointer is on it. |
+| `map.reach_town` | 1 | 0, 100 | chosen for this engine | The same for towns and whatever else stays in its place. |
+| `map.river_direction` | 140 | -360, 360 | `map_river_direction` in `module.ini` of the original | Degrees by which the picture of rivers is turned. |
+| `map.river_speed_x` | 0.01 | -10, 10 | `map_river_speed_x` in `module.ini` of the original | How far it moves along its width in a second, in parts of itself. |
+| `map.river_speed_y` | -0.01 | -10, 10 | `map_river_speed_y` in `module.ini` of the original | The same along its height. |
+| `map.sea_direction` | -40 | -360, 360 | `map_sea_direction` in `module.ini` of the original | Degrees by which the picture of the sea is turned. |
+| `map.sea_speed_x` | 0.02 | -10, 10 | `map_sea_speed_x` in `module.ini` of the original | How far it moves along its width in a second, in parts of itself. |
+| `map.sea_speed_y` | -0.02 | -10, 10 | `map_sea_speed_y` in `module.ini` of the original | The same along its height. |
 | `map.sight` | 6.5 | 0.1, 1000 | `seeing_range` in `module.ini` of the original | How far a party sees, in units of the map. |
 | `map.sight_spotting` | 0.1 | 0, 1 | `skl_spotting` in `skills.txt` of the original | What each level of spotting adds. |
+| `map.slide` | 0.9 | 0, 100 | chosen for this engine | How fast the view moves over the map, in a second: so many times its distance. |
+| `map.slide_edge` | 4 | 0, 100 | chosen for this engine | How near the edge of the window the pointer moves the view, in thousandths of its width. 0 is never. |
+| `map.south` | -145 | -100000, 100000 | `map_min_y` in `module.ini` of the original | How far to the south the view goes. |
 | `map.speed` | 5 | 0.1, 100 | chosen for this engine | Units that a party on foot goes in an hour on good ground. |
 | `map.speed_crowd` | 0.003 | 0, 1 | chosen for this engine | How much slower each person makes it, prisoners as well. |
 | `map.speed_night` | 0.7 | 0.01, 10 | chosen for this engine | The share of the speed that is left at night. |
 | `map.speed_pathfinding` | 0.03 | 0, 1 | `skl_pathfinding` in `skills.txt` of the original | What each level of path-finding adds. |
 | `map.speed_riders` | 0.3 | 0, 10 | chosen for this engine | How much faster it is if everybody rides. |
+| `map.tilt` | 50 | 1, 89 | chosen for this engine | Degrees by which the view looks down at first. |
+| `map.tilt_least` | 25 | 1, 89 | chosen for this engine | The least that the player can look down. |
+| `map.tilt_most` | 85 | 1, 89 | chosen for this engine | The most. |
+| `map.tree_kinds` | 17 | 0, 26 | `map_tree_types` in `module.ini` of the original | How many of the meshes from `map_tree_a` on are used. |
+| `map.tree_kinds_desert` | 4 | 0, 26 | `map_desert_tree_types` in `module.ini` of the original | The same from `desert_tree_a` on. |
+| `map.tree_kinds_snow` | 3 | 0, 26 | `map_snow_tree_types` in `module.ini` of the original | The same from `snow_tree_a` on. |
+| `map.tree_kinds_steppe` | 5 | 0, 26 | `map_steppe_tree_types` in `module.ini` of the original | The same from `steppe_tree_a` on. |
+| `map.tree_size` | 0.5 | 0.01, 100 | chosen for this engine | How large a tree is, compared with its mesh. |
+| `map.trees` | 0.5 | 0, 20 | chosen for this engine | Trees on a square unit of forest. |
+| `map.turn` | 0.25 | 0, 10 | chosen for this engine | Degrees that the view turns when the pointer goes a thousandth of the width of the window with the right button down. |
+| `map.west` | -180 | -100000, 100000 | `map_min_x` in `module.ini` of the original | How far to the west the view goes. |
+| `map.wheel` | 0.04 | 0, 1 | chosen for this engine | How much lower the view is for a notch of the wheel. |
+| `map.zoom` | 0.4 | 0, 10 | chosen for this engine | How much lower it gets in a second while a key for that is down. |
 
 <a id="shot"></a>
 ## `shot`

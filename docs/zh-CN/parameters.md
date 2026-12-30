@@ -218,7 +218,13 @@
 | `map.begins` | 8 | 0, 24 | 引擎自己定的 | 战役从一天的几点开始。 |
 | `map.dares` | 1.2 | 1, 100 | 引擎自己定的 | 强几倍才会去攻击别的队伍。弱这么多的会逃。 |
 | `map.dawn` | 5 | 0, 24 | 引擎自己定的 | 夜晚几点结束。 |
+| `map.distance` | 90 | 1, 10000 | 引擎自己定的 | 高度是 1 时，眼睛离画面中间多少个单位。别的高度乘上它的三次方。 |
 | `map.dusk` | 21 | 0, 24 | 引擎自己定的 | 夜晚几点开始。 |
+| `map.east` | 180 | -100000, 100000 | 原版 `module.ini` 里的 `map_max_x` | 镜头最东能到哪里。 |
+| `map.far` | 175 | 1, 10000 | 原版 `module.ini` 里的 `map_max_distance` | 从眼睛起，画到多少个单位远。 |
+| `map.farthest` | 1 | 0.01, 10 | 原版 `module.ini` 里的 `map_max_elevation` | 镜头拉到最远时有多高。 |
+| `map.fov` | 60 | 5, 150 | 引擎自己定的 | 画面从下到上看到多少度。 |
+| `map.gait` | 60 | 0, 10000 | 引擎自己定的 | 图标走路的速度：每秒走过网格自己的多少时间。 |
 | `map.ground.bridge` | 1 | 0.01, 10 | 引擎自己定的 | 在桥上是几成速度。 |
 | `map.ground.desert` | 0.8 | 0.01, 10 | 引擎自己定的 | 在沙漠上是几成速度。 |
 | `map.ground.desert_forest` | 0.6 | 0.01, 10 | 引擎自己定的 | 在沙漠里的树林上是几成速度。 |
@@ -229,14 +235,42 @@
 | `map.ground.snow_forest` | 0.5 | 0.01, 10 | 引擎自己定的 | 在雪地里的树林上是几成速度。 |
 | `map.ground.steppe` | 1 | 0.01, 10 | 引擎自己定的 | 在草原上是几成速度。 |
 | `map.ground.steppe_forest` | 0.6 | 0.01, 10 | 引擎自己定的 | 在草原上的树林上是几成速度。 |
+| `map.ground_reach` | 10 | 0.1, 1000 | 引擎自己定的 | 地面的一张贴图铺多少个单位。 |
 | `map.hours_by_second` | 0.25 | 0.001, 100 | 原版 `module.ini` 里的 `time_multiplier` | 大地图上一秒过几个小时。 |
+| `map.hurry` | 4 | 1, 100 | 引擎自己定的 | 按住 Ctrl 时，时间快几倍。 |
+| `map.nearest` | 0.5 | 0.01, 10 | 原版 `module.ini` 里的 `map_min_elevation` | 镜头拉到最近时有多高，换算见 `map.distance`。 |
+| `map.north` | 145 | -100000, 100000 | 原版 `module.ini` 里的 `map_max_y` | 镜头最北能到哪里。 |
+| `map.reach` | 0.5 | 0, 100 | 引擎自己定的 | 指针离一支队伍的中间多少个单位以内，算是指着它。 |
+| `map.reach_town` | 1 | 0, 100 | 引擎自己定的 | 城镇这类不动的东西是多少。 |
+| `map.river_direction` | 140 | -360, 360 | 原版 `module.ini` 里的 `map_river_direction` | 河面的贴图转多少度。 |
+| `map.river_speed_x` | 0.01 | -10, 10 | 原版 `module.ini` 里的 `map_river_speed_x` | 它每秒沿自己的宽移动多少，按自己的大小算。 |
+| `map.river_speed_y` | -0.01 | -10, 10 | 原版 `module.ini` 里的 `map_river_speed_y` | 沿自己的高移动多少。 |
+| `map.sea_direction` | -40 | -360, 360 | 原版 `module.ini` 里的 `map_sea_direction` | 海面的贴图转多少度。 |
+| `map.sea_speed_x` | 0.02 | -10, 10 | 原版 `module.ini` 里的 `map_sea_speed_x` | 它每秒沿自己的宽移动多少，按自己的大小算。 |
+| `map.sea_speed_y` | -0.02 | -10, 10 | 原版 `module.ini` 里的 `map_sea_speed_y` | 沿自己的高移动多少。 |
 | `map.sight` | 6.5 | 0.1, 1000 | 原版 `module.ini` 里的 `seeing_range` | 队伍能看多远，按地图的单位。 |
 | `map.sight_spotting` | 0.1 | 0, 1 | 原版 `skills.txt` 里的 `skl_spotting` | 侦察每一级多看多少。 |
+| `map.slide` | 0.9 | 0, 100 | 引擎自己定的 | 镜头在地图上移动的速度：每秒走它到地面距离的几倍。 |
+| `map.slide_edge` | 4 | 0, 100 | 引擎自己定的 | 指针离窗口边缘多近时镜头跟着移动，单位是窗口宽度的千分之一。0 是不移动。 |
+| `map.south` | -145 | -100000, 100000 | 原版 `module.ini` 里的 `map_min_y` | 镜头最南能到哪里。 |
 | `map.speed` | 5 | 0.1, 100 | 引擎自己定的 | 步行的队伍在好走的地上一小时走多远。 |
 | `map.speed_crowd` | 0.003 | 0, 1 | 引擎自己定的 | 每多一个人慢多少，俘虏也算。 |
 | `map.speed_night` | 0.7 | 0.01, 10 | 引擎自己定的 | 夜里的速度是白天的几成。 |
 | `map.speed_pathfinding` | 0.03 | 0, 1 | 原版 `skills.txt` 里的 `skl_pathfinding` | 向导每一级快多少。 |
 | `map.speed_riders` | 0.3 | 0, 10 | 引擎自己定的 | 全部骑马时快多少。 |
+| `map.tilt` | 50 | 1, 89 | 引擎自己定的 | 一开始向下看多少度。 |
+| `map.tilt_least` | 25 | 1, 89 | 引擎自己定的 | 玩家最少向下看多少度。 |
+| `map.tilt_most` | 85 | 1, 89 | 引擎自己定的 | 最多向下看多少度。 |
+| `map.tree_kinds` | 17 | 0, 26 | 原版 `module.ini` 里的 `map_tree_types` | 从 `map_tree_a` 起用几种树。 |
+| `map.tree_kinds_desert` | 4 | 0, 26 | 原版 `module.ini` 里的 `map_desert_tree_types` | 从 `desert_tree_a` 起用几种。 |
+| `map.tree_kinds_snow` | 3 | 0, 26 | 原版 `module.ini` 里的 `map_snow_tree_types` | 从 `snow_tree_a` 起用几种。 |
+| `map.tree_kinds_steppe` | 5 | 0, 26 | 原版 `module.ini` 里的 `map_steppe_tree_types` | 从 `steppe_tree_a` 起用几种。 |
+| `map.tree_size` | 0.5 | 0.01, 100 | 引擎自己定的 | 一棵树有多大，和它的网格相比。 |
+| `map.trees` | 0.5 | 0, 20 | 引擎自己定的 | 树林里每平方单位有几棵树。 |
+| `map.turn` | 0.25 | 0, 10 | 引擎自己定的 | 按住右键时，指针每走窗口宽度的千分之一，镜头转多少度。 |
+| `map.west` | -180 | -100000, 100000 | 原版 `module.ini` 里的 `map_min_x` | 镜头最西能到哪里。 |
+| `map.wheel` | 0.04 | 0, 1 | 引擎自己定的 | 滚轮转一格，镜头低多少。 |
+| `map.zoom` | 0.4 | 0, 10 | 引擎自己定的 | 按住拉近的键时，每秒低多少。 |
 
 <a id="shot"></a>
 ## `shot`

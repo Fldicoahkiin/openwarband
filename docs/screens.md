@@ -68,12 +68,13 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 | `options` | The present value of each option and of each [parameter](parameters.md), by its own name, and `keys` with `text`, `first` and `second` | `done` |
 | `menu` | `said`, `choices` with `text`, `colour` and `background` if the module has chosen them, and `tableau` with `value`, `x`, `y` and `size` where a script has put one | `choose` |
 | `talk` | `speaker`, `face`: the number of the troop that speaks, `said`, `answers` with `text`, and an empty `hint` where there are answers | `answer`, `go_on` |
+| `map` | `doing`, what the party of the player does, and `date` and `time` | `camp`, `reports` |
 
 A press does the same on every screen, so a game menu can have a button for `quit`. A button with a press that nobody takes is off.
 
 `load_game` knows from `chosen` in the state of the page which game is meant. Saved games are kept in the present [setup](plugins.md#setups) of the module, each in a file, and `auto_save` of scripts goes there too.
 
-- [ ] `tutorial` and `multiplayer` are off.
+- [ ] `tutorial` and `multiplayer` are off, and on the bar of the map `notes`, `inventory`, `character` and `party`.
 - [ ] The grey lines of the options do nothing yet. Keys can be seen, and not changed.
 - [ ] The screen of saved games has not been compared with the original.
 
@@ -113,7 +114,7 @@ What a part can have:
 | | `flow`, `columns` | `"down"`, or `"grid"` with so many in a row. Then `step` has two numbers, across and down |
 | | `size`, `scroll`, `bar` | How large it is. With `scroll` it cuts off what is beyond it, and scrolls. `bar` is how many times as wide the bar is |
 
-The inventory, the character, the party, the notes, trade, the buttons on the map, and the bars and messages of a battle are written in the same way. Their data come from operations of module scripts, such as `game.troop_get_inventory_slot`, so your own screens get the same.
+The inventory, the character, the party, the notes, trade, and the bars and messages of a battle are written in the same way. Their data come from operations of module scripts, such as `game.troop_get_inventory_slot`, so your own screens get the same.
 
 - [ ] These are still to be made.
 

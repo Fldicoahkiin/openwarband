@@ -19,9 +19,10 @@ pub enum Datum {
 pub type Data = BTreeMap<String, Datum>;
 
 /// What the screens of the engine look like in the original. An author can take these files as a start.
-pub const ORIGINAL: [(&str, &str); 5] = [
+pub const ORIGINAL: [(&str, &str); 6] = [
     ("load_game", include_str!("../original/load_game.lua")),
     ("main_menu", include_str!("../original/main_menu.lua")),
+    ("map", include_str!("../original/map.lua")),
     ("menu", include_str!("../original/menu.lua")),
     ("options", include_str!("../original/options.lua")),
     ("talk", include_str!("../original/talk.lua")),

@@ -131,7 +131,9 @@ fn a_campaign_begins_when_the_player_wants_one() {
     assert!(play.plugins.world().wants_pointer());
     click(&mut play, line(1));
     assert_eq!(global(&play, "begun"), 1);
-    assert!(!play.plugins.world().wants_pointer());
+    // The player points at the map now.
+    assert!(play.plugins.world().module.as_ref().unwrap().on_map());
+    assert!(play.plugins.world().wants_pointer());
 }
 
 #[test]

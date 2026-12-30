@@ -328,6 +328,7 @@ impl Host {
         shared.world.parameters.add(&openwarband_script::LEVELS);
         shared.world.parameters.add(&openwarband_script::MAP);
         shared.world.parameters.add(&openwarband_visuals::PARAMETERS);
+        shared.world.parameters.add(&crate::map::PARAMETERS);
         for list in openwarband_mission::parameters() {
             shared.world.parameters.add(list);
         }
@@ -1124,9 +1125,12 @@ impl Host {
             // The menu that scripts have named for this opens.
             module.machine.back();
         }
+        let mut overlook = std::mem::take(&mut self.world_mut().overlook);
+        overlook.step(&mut module, events, Ticks::STEP.seconds());
         let mut lines = module.step(Ticks::STEP.seconds() * 1000.0);
         lines.extend((!fits).then(|| battle::too_many().to_string()));
         let mut shared = self.shared.borrow_mut();
+        shared.world.overlook = overlook;
         shared.world.follow_sight(&module);
         for text in lines {
             shared.log_line(&module.name, &text);

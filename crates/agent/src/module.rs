@@ -347,5 +347,8 @@ pub fn ask(play: &mut Play, arguments: &Map<String, Value>, language: Language) 
         })?;
         told.insert("saved".into(), name.into());
     }
+    if told.contains_key("hours") {
+        world.look_at_party();
+    }
     Ok(told)
 }
