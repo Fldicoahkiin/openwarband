@@ -8,7 +8,7 @@ use std::fmt;
 pub struct Problem {
     /// As the player knows it. Whoever read the file fills it in.
     pub file: String,
-    /// Counted from 1.
+    /// Counted from 1. It is 0 if the whole file is meant.
     pub line: u32,
     pub what: String,
     /// How it is usually put right.
@@ -57,10 +57,11 @@ impl Problem {
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let Self { file, line, what, hint } = self;
-        if file.is_empty() {
-            write!(f, "{}{what}", say!("line {line}: ", "第 {line} 行："))?;
-        } else {
-            write!(f, "{file}:{line}: {what}")?;
+        match (file.is_empty(), line) {
+            (true, 0) => write!(f, "{what}")?,
+            (true, _) => write!(f, "{}{what}", say!("line {line}: ", "第 {line} 行："))?,
+            (false, 0) => write!(f, "{file}: {what}")?,
+            (false, _) => write!(f, "{file}:{line}: {what}")?,
         }
         if hint.is_empty() { Ok(()) } else { write!(f, "\n    {hint}") }
     }
@@ -136,5 +137,12 @@ mod tests {
     #[test]
     fn a_problem_without_a_file_still_names_its_line() {
         assert_eq!(Problem::new(3, "wrong").to_string(), "line 3: wrong");
+    }
+
+    #[test]
+    fn a_problem_of_a_whole_file_names_no_line() {
+        let problem = Problem::new(0, "missing");
+        assert_eq!(problem.to_string(), "missing");
+        assert_eq!(problem.in_file("quests.txt").to_string(), "quests.txt: missing");
     }
 }
