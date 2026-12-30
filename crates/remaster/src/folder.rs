@@ -1,6 +1,8 @@
 //! What packs have, by name.
 
-use openwarband_table::{Kind, Parameters, Problem, Words, meant, parse, read_file, say, short};
+use openwarband_table::{
+    Kind, Parameters, Problem, Value, Words, meant, parse, read_file, say, short,
+};
 use std::{
     collections::BTreeMap,
     fs,
@@ -19,6 +21,8 @@ const MOST_PROBLEMS: usize = 200;
 /// Endings of pictures. The first that is there counts.
 const PICTURES: [&str; 3] = ["ktx2", "webp", "png"];
 const REPLACE: &str = "replace.lua";
+/// What one repeat of a picture may cover.
+const METRES: std::ops::RangeInclusive<f64> = 0.01..=100.0;
 
 /// The pictures of a material that models share. Only its colour has to be there.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +35,14 @@ pub struct Made {
     pub emission: Option<PathBuf>,
 }
 
+/// A material of a pack that takes the place of one of the game.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StandIn {
+    pub material: String,
+    /// How much one repeat of its pictures covers. Without it, they lie on things as the original ones did.
+    pub metres: Option<f32>,
+}
+
 /// One pack.
 #[derive(Clone, Debug, Default)]
 pub struct Pack {
@@ -41,8 +53,8 @@ pub struct Pack {
     pub meshes: BTreeMap<String, PathBuf>,
     pub materials: BTreeMap<String, Made>,
     pub textures: BTreeMap<String, PathBuf>,
-    /// Materials of the game, and which of its own takes their place.
-    pub replace: BTreeMap<String, String>,
+    /// Materials of the game, and what takes their place.
+    pub replace: BTreeMap<String, StandIn>,
     /// What is wrong with it. The rest counts.
     pub problems: Vec<Problem>,
 }
@@ -238,25 +250,69 @@ impl Pack {
             Err(problem) => return self.problems.push(problem.in_file(REPLACE)),
         };
         for (old, value) in table.named {
-            let Kind::Text(new) = &value.kind else {
-                let old = short(&old);
-                let what = say!(
-                    "`{old}` needs the name of a material in quotation marks",
-                    "`{old}` 后面要写引号里的材质名"
-                );
-                self.wrong(REPLACE, value.line, what, "");
-                continue;
+            let stand = match self.stand_in(&old, &value) {
+                Ok(stand) => stand,
+                Err(problem) => {
+                    if self.problems.len() < MOST_PROBLEMS {
+                        self.problems.push(problem.in_file(REPLACE));
+                    }
+                    continue;
+                }
             };
-            let new = new.strip_prefix("materials/").unwrap_or(new).to_ascii_lowercase();
-            if self.materials.contains_key(&new) {
-                self.replace.insert(old.to_ascii_lowercase(), new);
-                continue;
-            }
-            let hint = meant(&new, self.materials.keys().map(String::as_str));
-            let new = short(&new);
-            let what = say!("the pack has no material `{new}`", "这个包里没有材质 `{new}`");
-            self.wrong(REPLACE, value.line, what, hint);
+            self.replace.insert(old.to_ascii_lowercase(), stand);
         }
+    }
+
+    /// What one line of `replace.lua` says: the name of a material, or a table with that and more.
+    fn stand_in(&self, old: &str, value: &Value) -> Result<StandIn, Problem> {
+        let old = short(old);
+        let name = |value: Option<&Value>| match value.map(|value| &value.kind) {
+            Some(Kind::Text(name)) => Some(name.clone()),
+            _ => None,
+        };
+        let (new, metres) = match &value.kind {
+            Kind::Table(table) => {
+                let known = ["material", "metres"];
+                let other = table.named.iter().find(|(key, _)| !known.contains(&&**key));
+                if let Some((key, own)) = other {
+                    let hint = meant(key, known);
+                    let key = short(key);
+                    let what = say!("`{old}` has no field `{key}`", "`{old}` 没有 `{key}` 这一项");
+                    return Err(Problem::new(own.line, what).hint(hint));
+                }
+                let metres = match table.get("metres").map(|own| (&own.kind, own.line)) {
+                    None => None,
+                    Some((Kind::Number(metres), _)) if METRES.contains(metres) => {
+                        Some(*metres as f32)
+                    }
+                    Some((_, line)) => {
+                        let (least, most) = (METRES.start(), METRES.end());
+                        let what = say!(
+                            "`metres` of `{old}` has to be a number from {least} to {most}",
+                            "`{old}` 的 `metres` 要是 {least} 到 {most} 之间的数"
+                        );
+                        return Err(Problem::new(line, what));
+                    }
+                };
+                (name(table.get("material")), metres)
+            }
+            _ => (name(Some(value)), None),
+        };
+        let Some(new) = new else {
+            let what = say!(
+                "`{old}` needs the name of a material in quotation marks",
+                "`{old}` 后面要写引号里的材质名"
+            );
+            return Err(Problem::new(value.line, what));
+        };
+        let new = new.strip_prefix("materials/").unwrap_or(&new).to_ascii_lowercase();
+        if self.materials.contains_key(&new) {
+            return Ok(StandIn { material: new, metres });
+        }
+        let hint = meant(&new, self.materials.keys().map(String::as_str));
+        let new = short(&new);
+        let what = say!("the pack has no material `{new}`", "这个包里没有材质 `{new}`");
+        Err(Problem::new(value.line, what).hint(hint))
     }
 }
 
@@ -310,7 +366,7 @@ impl Packs {
     }
 
     /// The material that takes the place of one of the game.
-    pub fn instead(&self, name: &str) -> Option<Used<'_, String>> {
+    pub fn instead(&self, name: &str) -> Option<Used<'_, StandIn>> {
         let name = name.to_ascii_lowercase();
         self.last(|pack| pack.replace.get(&name))
     }
@@ -380,7 +436,7 @@ mod tests {
         assert!(packs.mesh("table").unwrap().pack.name.ends_with("one"));
         assert!(packs.mesh("chair").is_none());
         assert!(packs.material("materials/old_planks").unwrap().what.orm.is_some());
-        assert_eq!(packs.instead("planks_1").unwrap().what, "old_planks");
+        assert_eq!(packs.instead("planks_1").unwrap().what.material, "old_planks");
         assert!(from(packs.texture("stone.dds")).unwrap().ends_with("stone.ktx2"));
         assert!(Pack::open(&std::env::temp_dir().join("openwarband-nothing-here")).is_none());
     }
@@ -407,6 +463,28 @@ mod tests {
         assert!(said[3].starts_with("replace.lua:4"));
         assert_eq!(pack.replace.len(), 1);
         assert_eq!(pack.materials.len(), 1);
+    }
+
+    #[test]
+    fn a_material_can_say_how_much_its_pictures_cover() {
+        let text = "return {\n\
+            [\"a\"] = { material = \"materials/wood\", metres = 2.5 },\n\
+            [\"b\"] = { material = \"wood\" },\n\
+            [\"c\"] = { material = \"wood\", metres = 0 },\n\
+            [\"d\"] = { material = \"wood\", meters = 2 },\n\
+            [\"e\"] = { metres = 2 },\n}";
+        let folder =
+            Scratch::new("metres", &[("materials/wood/color.png", ""), ("replace.lua", text)]);
+        let pack = Pack::open(&folder.0).unwrap();
+        let stand = |metres| StandIn { material: "wood".into(), metres };
+        assert_eq!(pack.replace["a"], stand(Some(2.5)));
+        assert_eq!(pack.replace["b"], stand(None));
+        assert_eq!(pack.replace.len(), 2);
+        let said: Vec<_> = pack.problems.iter().map(ToString::to_string).collect();
+        assert_eq!(said.len(), 3, "{said:?}");
+        assert!(said[0].starts_with("replace.lua:4") && said[0].contains("0.01"), "{said:?}");
+        assert!(said[1].starts_with("replace.lua:5") && said[1].contains("`metres`"), "{said:?}");
+        assert!(said[2].starts_with("replace.lua:6"), "{said:?}");
     }
 
     #[cfg(unix)]

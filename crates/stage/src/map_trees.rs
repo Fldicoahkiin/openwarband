@@ -143,7 +143,7 @@ fn parts(catalog: &mut Catalog, name: &str) -> Result<Vec<(MeshContent, Material
             even,
             turned: false,
             shape: None,
-            bumps: false,
+            fresh: None,
         };
         out.push((source.content()?, catalog.material(mesh, &mesh.mesh.material, false)?));
     }
