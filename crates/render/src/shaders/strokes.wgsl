@@ -9,7 +9,7 @@ struct Settings {
     eye: vec4f,
     // View position of a pixel at distance 1: xy of the top left corner, zw of the step to the next
     rays: vec4f,
-    // Distance is y / (depth + x). z 1 with the image of normals
+    // Distance is y / (depth + x). z 1 with the image of normals, w 1 if the picture holds numbers
     depth: vec4f,
     right: vec4f,
     up: vec4f,
@@ -44,6 +44,26 @@ fn linear(c: vec3f) -> vec3f {
     let low = c / 12.92;
     let high = pow(abs(c + 0.055) / 1.055, vec3f(2.4));
     return select(high, low, c <= vec3f(0.04045));
+}
+
+fn number(c: vec3f) -> vec3f {
+    let low = c * 12.92;
+    let high = 1.055 * pow(abs(c), vec3f(1.0 / 2.4)) - 0.055;
+    return select(high, low, c <= vec3f(0.0031308));
+}
+
+// What the picture holds: light, or its numbers. A colour comes as numbers.
+fn held(color: vec3f) -> vec3f {
+    return select(linear(color), color, settings.depth.w != 0.0);
+}
+
+fn fog_held() -> vec3f {
+    return select(settings.fog.rgb, pow(settings.fog.rgb, vec3f(1.0 / 2.2)), settings.depth.w != 0.0);
+}
+
+fn picture_held(uv: vec2f) -> vec4f {
+    let texel = textureSample(picture, picture_sampler, uv);
+    return vec4f(select(texel.rgb, number(texel.rgb), settings.depth.w != 0.0), texel.a);
 }
 
 // One of three, by its number.
@@ -83,7 +103,7 @@ struct Flat {
     let color = chosen(index, v.color_a, v.color_b, v.color_c);
     return Flat(
         settings.view_projection * vec4f(place, 1.0),
-        vec4f(linear(color.rgb), color.a),
+        vec4f(held(color.rgb), color.a),
         place,
         v.a.w,
         select(select(v.uv_c, v.uv_ab.zw, index == 1u), v.uv_ab.xy, index == 0u),
@@ -103,13 +123,13 @@ fn in_front(at: vec4f, alpha: f32, soft: f32) -> f32 {
 }
 
 @fragment fn mix_fragment(v: Flat) -> @location(0) vec4f {
-    let color = v.color * textureSample(picture, picture_sampler, v.uv);
+    let color = v.color * picture_held(v.uv);
     let alpha = in_front(v.clip, color.a, v.soft);
-    return vec4f(mix(settings.fog.rgb, color.rgb, clearness(v.place)), alpha);
+    return vec4f(mix(fog_held(), color.rgb, clearness(v.place)), alpha);
 }
 
 @fragment fn add_fragment(v: Flat) -> @location(0) vec4f {
-    let color = v.color * textureSample(picture, picture_sampler, v.uv);
+    let color = v.color * picture_held(v.uv);
     let alpha = in_front(v.clip, color.a, v.soft);
     return vec4f(color.rgb * clearness(v.place), alpha);
 }
@@ -200,5 +220,5 @@ fn beside(pixel: vec2i, here: vec3f, step: vec2i) -> vec3f {
     left *= 1.0 - wall * smoothstep(0.18, 0.28, height);
     // From the first corner on, so that three equal colours stay what they are.
     let color = v.color_a + (v.color_b - v.color_a) * share_b + (v.color_c - v.color_a) * share_c;
-    return vec4f(mix(settings.fog.rgb, linear(color.rgb), clearness(here)), color.a * left);
+    return vec4f(mix(fog_held(), held(color.rgb), clearness(here)), color.a * left);
 }

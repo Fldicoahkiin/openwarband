@@ -1,6 +1,7 @@
 //! The JSON description of a picture.
 
 use glam::Vec3;
+use openwarband_assets::PictureEffect;
 use openwarband_render::{self as render, Camera, Fog, LightKind, Output, TransparentOrder};
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +21,10 @@ pub struct Scene {
     pub fog_color: [f32; 3],
     /// Per metre.
     pub fog_density: f32,
+    /// Mix the numbers of the picture and not light, as the game does. See `openwarband_render::Frame`.
+    pub encoded: bool,
+    /// Factor of the highlights of the game's materials.
+    pub gloss: f32,
     /// Linear colour and coverage.
     pub background: [f32; 4],
     pub exposure: f32,
@@ -32,6 +37,9 @@ pub struct Scene {
     pub saturation: f32,
     /// Without it, the exposure stays as it is.
     pub adaptation: Option<Adaptation>,
+    /// Glow, exposure and curve as the game has them. They take the place of the settings above and of
+    /// `effects.bloom`.
+    pub develop: Option<Develop>,
     pub effects: Effects,
     /// How small things look before their coarser levels of detail take over: with 2, half as large as
     /// with 1.
@@ -70,6 +78,14 @@ pub struct Place {
     pub scene: String,
     /// From 0 to 23. Some lights burn only at night.
     pub hour: u32,
+    /// From 0 for a clear sky to 100, as `set_global_cloud_amount` has them.
+    pub clouds: u32,
+    /// From 0 for clear air to 100, as `set_global_haze_amount` has it.
+    pub haze: u32,
+    /// Metres that fog lets one see, as `set_fog_distance` has them. It takes the place of haze.
+    pub fog_distance: Option<f32>,
+    /// Colour of the fog as red, green and blue of a picture. Without it, that of the sky.
+    pub fog_color: Option<[f32; 3]>,
     /// How much grass grows, compared with the game. 0 for none.
     pub grass: f32,
     /// How bright the lights of props are, compared with the game. 0 puts them out.
@@ -131,6 +147,22 @@ pub struct Effects {
     /// Takes more than one frame to show.
     pub temporal_antialiasing: bool,
     pub bloom: Option<Bloom>,
+}
+
+/// How the game turns light into a picture. See `openwarband_render::Develop`.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Develop {
+    pub curve: u32,
+    pub range: f32,
+    pub exposure: f32,
+    pub mean: f32,
+    pub most: f32,
+    pub threshold: f32,
+    pub power: f32,
+    pub strength: f32,
+    pub amount: f32,
+    pub adapts: bool,
 }
 
 /// An eye that gets used to dark and to bright places. See `openwarband_render::Adaptation`.
@@ -218,6 +250,8 @@ impl Default for Scene {
             sky_map: None,
             fog_color: [0.0; 3],
             fog_density: 0.0,
+            encoded: false,
+            gloss: 1.0,
             background: [0.32, 0.38, 0.46, 1.0],
             exposure: 1.0,
             tone_curve: ToneCurve::Neutral,
@@ -225,6 +259,7 @@ impl Default for Scene {
             contrast: 1.0,
             saturation: 1.0,
             adaptation: None,
+            develop: None,
             effects: Effects::default(),
             detail: 1.0,
             occlusion_culling: false,
@@ -241,7 +276,16 @@ impl Default for Scene {
 
 impl Default for Place {
     fn default() -> Self {
-        Self { scene: String::new(), hour: 12, grass: 1.0, lamps: 1.0 }
+        Self {
+            scene: String::new(),
+            hour: 12,
+            clouds: 0,
+            haze: 0,
+            fog_distance: None,
+            fog_color: None,
+            grass: 1.0,
+            lamps: 1.0,
+        }
     }
 }
 
@@ -272,7 +316,8 @@ impl Default for Effects {
             normal_maps,
             specular,
             shadows: Some(Shadows::default()),
-            ambient_occlusion: Some(AmbientOcclusion::default()),
+            // The original has none.
+            ambient_occlusion: None,
             temporal_antialiasing,
             bloom: Some(Bloom::default()),
         }
@@ -283,6 +328,62 @@ impl Default for Adaptation {
     fn default() -> Self {
         let render::Adaptation { dark, bright, seconds } = Default::default();
         Self { dark, bright, seconds }
+    }
+}
+
+impl Default for Develop {
+    fn default() -> Self {
+        let render::Develop {
+            curve,
+            range,
+            exposure,
+            mean,
+            most,
+            threshold,
+            power,
+            strength,
+            amount,
+            adapts,
+        } = Default::default();
+        Self { curve, range, exposure, mean, most, threshold, power, strength, amount, adapts }
+    }
+}
+
+impl Develop {
+    /// A line of `postfx.txt`.
+    pub fn of(effect: &PictureEffect) -> Self {
+        let [range, exposure, mean, most] = effect.exposure;
+        let [threshold, power, strength, amount] = effect.glow;
+        let curve = effect.curve;
+        Self {
+            curve,
+            range,
+            exposure,
+            mean,
+            most,
+            threshold,
+            power,
+            strength,
+            amount,
+            adapts: true,
+        }
+    }
+
+    fn numbers(self) -> render::Develop {
+        let Self { curve, range, exposure, mean, most, threshold, power, strength, amount, adapts } =
+            self;
+        render::Develop {
+            curve,
+            range,
+            exposure,
+            mean,
+            most,
+            threshold,
+            power,
+            strength,
+            amount,
+            adapts,
+        }
     }
 }
 
@@ -376,6 +477,7 @@ impl Scene {
             contrast: self.contrast,
             saturation: self.saturation,
             adaptation: self.adaptation.map(eye),
+            develop: self.develop.map(Develop::numbers),
         }
     }
 

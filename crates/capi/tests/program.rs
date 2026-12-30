@@ -2,9 +2,9 @@
 #![cfg(windows)]
 
 use openwarband::{
-    resources::TextureEntry,
-    scene::{Person, Scene},
-    stage::{Content, Stage},
+    resources::{self, Pace, TextureEntry},
+    scene::{AmbientOcclusion, Effects, Person, Scene},
+    stage::Content,
 };
 use openwarband_assets::Library;
 use openwarband_c::{
@@ -13,13 +13,15 @@ use openwarband_c::{
     openwarband_light, openwarband_material_data,
 };
 use openwarband_render::{
-    Alpha, Api, DeviceOptions, Draw, Material, MaterialId, MeshId, Renderer, TargetDesc,
-    TargetFormat, TextureId, TextureUse,
+    Alpha, Api, DeviceOptions, Draw, Frame, Material, MaterialId, MeshId, Previous, Renderer,
+    TargetDesc, TargetFormat, TextureId, TextureUse,
 };
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     process::Command,
     sync::OnceLock,
+    time::Duration,
 };
 
 /// As in `frame.c`.
@@ -38,8 +40,12 @@ fn soldier() -> Scene {
         // The C program draws the finest meshes.
         detail: 1000.0,
         size: [480, 640],
-        // As a new frame has it.
+        // As a new frame has them.
         background: [0.0, 0.0, 0.0, 1.0],
+        effects: Effects {
+            ambient_occlusion: Some(AmbientOcclusion::default()),
+            ..Effects::default()
+        },
         people: vec![Person {
             items: items.map(String::from).into(),
             action: "stand_single".into(),
@@ -56,18 +62,50 @@ fn library() -> Library {
     Library::open(game.as_ref(), "Native").unwrap()
 }
 
+/// The scene without the rules that game materials have for light, which the C interface does not know.
+fn content<'a>(library: &'a Library, scene: &Scene) -> Content<'a> {
+    let mut content = Content::new(library, scene).unwrap();
+    for (_, material) in &mut content.catalog.materials {
+        material.technique = None;
+    }
+    content
+}
+
 /// Picture of the last frame through the Rust interface.
 fn expected(api: Api) -> Vec<u8> {
-    let library = library();
-    let scene = soldier();
+    let (library, scene) = (library(), soldier());
+    let mut content = content(&library, &scene);
     let mut renderer =
         Renderer::new(&DeviceOptions { api, steady: true, ..Default::default() }).unwrap();
-    let mut stage = Stage::new(&mut renderer, &library, &scene).unwrap();
+    let pace = Pace { per_frame: Duration::MAX };
+    let nothing = HashSet::new();
+    let loaded =
+        resources::load(&mut renderer, &mut content.catalog, &nothing, pace, |_| Ok(())).unwrap();
+    let mut moment = content.moment(0.0, None, None);
+    for draw in &mut moment.draws {
+        draw.mesh = loaded.meshes[draw.mesh.0 as usize];
+        draw.material = loaded.materials[draw.material.0 as usize];
+    }
     let desc = TargetDesc { size: scene.size, format: TargetFormat::Bgra8, shared: false };
     let target = renderer.create_target(&desc).unwrap();
+    let transforms: Vec<_> = moment.draws.iter().map(|draw| draw.transform).collect();
+    let previous = Previous { transforms: &transforms, joints: &moment.joints };
     for index in 0..FRAMES {
-        let before = index.checked_sub(1).map(|_| 0.0);
-        stage.render(&mut renderer, target, index, 0.0, before).unwrap();
+        let frame = Frame {
+            lights: &scene.lights(),
+            sky: scene.sky,
+            ground: scene.ground,
+            background: scene.background,
+            index,
+            effects: scene.effects(),
+            output: scene.output(),
+            joints: &moment.joints,
+            draws: &moment.draws,
+            order: scene.order(),
+            previous: (index > 0).then_some(previous),
+            ..Frame::new(scene.camera())
+        };
+        renderer.render(target, &frame).unwrap();
     }
     renderer.read(target).unwrap()
 }
@@ -116,7 +154,7 @@ const NO_COVER: openwarband_cover = openwarband_cover {
 /// The scene in the order that `read_scene` of `frame.c` reads it.
 fn write_scene(scene: &Scene, path: &Path) {
     let library = library();
-    let content = Content::new(&library, scene).unwrap();
+    let content = content(&library, scene);
     let moment = content.moment(0.0, None, None);
     let catalog = content.catalog;
     let mut out = vec![];

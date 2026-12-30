@@ -467,7 +467,6 @@ pub(crate) fn material(data: &openwarband_material_data) -> Result<Material, Fai
             mask_scale: cover.mask_scale,
             mask_offset: cover.mask_offset,
             surfaces: cover.surfaces.map(surface),
-            encoded: false,
         }),
         receives_shadow: data.ignores_shadows == 0,
         metal: (data.metal_share != 0.0)
@@ -587,6 +586,8 @@ pub(crate) unsafe fn frame<'a>(
             bloom: (frame.bloom_strength != 0.0)
                 .then_some(Bloom { strength: frame.bloom_strength, spread: frame.bloom_spread }),
         },
+        encoded: false,
+        gloss: 1.0,
         output: Output {
             exposure: frame.exposure,
             tone_curve: match frame.tone_curve {
@@ -598,6 +599,7 @@ pub(crate) unsafe fn frame<'a>(
             white: if frame.white == 0.0 { f32::INFINITY } else { frame.white },
             contrast: frame.contrast,
             saturation: frame.saturation,
+            develop: None,
             adaptation: (frame.adaptation != 0).then_some(Adaptation {
                 dark: frame.adaptation_dark,
                 bright: frame.adaptation_bright,

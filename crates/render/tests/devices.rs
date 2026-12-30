@@ -2,12 +2,12 @@
 
 use glam::Vec3;
 use openwarband_render::{
-    Affine, Alpha, AmbientOcclusion, Api, BodyValues, ByAngle, Camera, Cover, CoverSurface,
+    Affine, Alpha, AmbientOcclusion, Api, BodyValues, Camera, Cover, CoverSurface, Develop,
     DeviceOptions, Draw, EVERY_LIGHT, Effects, Error, Finish, Fog, Frame, Indices, Job, JointRange,
     Layer, Light, LightKind, Material, MeshData, MeshId, Metal, Output, Over, Piece, PixelFormat,
     Previous, Renderer, Run, Shadows, SheetId, SheetKind, SkyMap, SurfaceCode, SurfaceFile,
-    SurfaceId, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse, ToneCurve,
-    TransparentOrder, Vertex,
+    SurfaceId, TargetDesc, TargetFormat, TargetId, Technique, TechniqueCode, TextureId,
+    TextureSource, TextureUse, ToneCurve, TransparentOrder, Vertex, one_by_one,
 };
 
 const SIZE: u32 = 64;
@@ -166,10 +166,10 @@ on_each_backend! {
     draws_that_nothing_sees_are_left_out
     hidden_draws_are_left_out_of_the_same_picture
     shadows_fall_only_on_what_receives_them
-    leaves_show_a_share_of_the_light_and_let_some_through
     a_draw_can_have_one_lamp_of_its_own
-    ambient_light_reaches_dark_corners_if_the_material_says_so
-    loose_ground_is_brighter_for_who_looks_along_it
+    a_technique_takes_the_place_of_physical_light
+    numbers_mix_as_they_do_on_a_screen
+    a_picture_is_developed_by_the_brightness_that_it_has
     an_author_paints_each_body_with_its_own_values
     an_author_moves_a_surface_with_its_shadow_and_its_motion
     a_loop_without_end_does_not_stop_the_graphics_card
@@ -494,21 +494,13 @@ fn a_mask_says_how_much_covers_a_surface(api: Api) {
         mask_scale: [1.0; 2],
         mask_offset: [0.0; 2],
         surfaces: [surface([0.0, 1.0, 0.0]), None, surface([0.0, 0.0, 1.0])],
-        encoded: false,
     };
-    let mut seen = |cover| {
-        let color = [1.0, 0.0, 0.0, 1.0];
-        let material = Material { color, cover: Some(cover), ..Default::default() };
-        let draws = [bench.draw(mesh, &material)];
-        bench.radiance(&frame(&draws))
-    };
+    let color = [1.0, 0.0, 0.0, 1.0];
+    let draws = [bench.draw(mesh, &Material { color, cover: Some(cover), ..Default::default() })];
     let (first, third) = (128.0 / 255.0, 64.0 / 255.0);
     let shares = [(1.0 - first) * (1.0 - third), first * (1.0 - third), third];
-    let light = seen(cover);
+    let light = bench.radiance(&frame(&draws));
     assert!(close(light, shares), "{light:?}");
-    // Shares of numbers that stand for the square of themselves.
-    let numbers = seen(Cover { encoded: true, ..cover });
-    assert!(close(numbers, shares.map(|share| share * share)), "{numbers:?}");
 }
 
 /// A panorama with one colour for each quarter: top left, top right, bottom left, bottom right.
@@ -758,17 +750,6 @@ fn in_the_sun(bench: &mut Bench, material: &Material, shaded: bool) -> [f32; 3] 
     bench.radiance(&Frame { lights: &lights, effects, ..black })
 }
 
-fn leaves_show_a_share_of_the_light_and_let_some_through(api: Api) {
-    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
-    let leaves = Material { direct: 0.5, through: 0.25, ..Default::default() };
-    let sun = [false, true].map(|shaded| in_the_sun(&mut bench, &leaves, shaded));
-    assert!(close(sun[0], [0.5; 3]) && close(sun[1], [0.125; 3]), "{sun:?}");
-    let mesh = bench.mesh(&square(0.0, 0.0), false);
-    let draws = [bench.draw(mesh, &leaves)];
-    let ambient = bench.radiance(&frame(&draws));
-    assert!(close(ambient, [1.0; 3]), "{ambient:?}");
-}
-
 fn a_draw_can_have_one_lamp_of_its_own(api: Api) {
     let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
     let mesh = bench.mesh(&square(0.0, 0.0), false);
@@ -801,35 +782,87 @@ fn a_draw_can_have_one_lamp_of_its_own(api: Api) {
     assert!(close(alone[0], wanted[0]) && close(alone[1], wanted[1]), "{alone:?}");
 }
 
-fn ambient_light_reaches_dark_corners_if_the_material_says_so(api: Api) {
+/// Shows red for the light of the sun, green for the power of its highlight, and blue from its second texture.
+const TOON: &str = "fn technique(v: Varying) -> Lit {
+    let lit = select(0.25, 1.0, dot(v.normal, normalize(lights[0].place.xyz)) > 0.5);
+    let second = textureSample(cover_base_0, surface_sampler, v.uv).b;
+    return Lit(vec3f(lit, material.gloss.a, second), vec3f(0.0), material.color.a);
+}";
+
+fn a_technique_takes_the_place_of_physical_light(api: Api) {
     let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
-    // 137 of 255 is a quarter of the light.
-    let dark = square(0.0, 0.0).map(|v| Vertex { color: [137, 137, 137, 255], ..v });
-    let mesh = bench.mesh(&dark, false);
-    let mut seen = |ambient_power| {
-        let draws = [bench.draw(mesh, &Material { ambient_power, ..Default::default() })];
-        bench.radiance(&frame(&draws))[0]
+    let code = TechniqueCode::new("toon", &[TOON], api, one_by_one).unwrap();
+    let id = bench.renderer.create_technique(code);
+    assert_eq!(bench.renderer.technique("toon"), Some(id));
+    let second = Some(even(&mut bench, [0, 0, 51, 255], TextureUse::Data));
+    let by = Technique { id, second, around: None, gloss: [0.0; 3], power: 0.5 };
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let material = Material { technique: Some(by), ..Default::default() };
+    let draws = [bench.draw(mesh, &material)];
+    let from = |towards| Light {
+        kind: LightKind::Directional,
+        place: towards,
+        color: [1.0; 3],
+        range: 0.0,
+        casts_shadow: false,
     };
-    let seen = [1.0, 0.5, 0.0].map(&mut seen);
-    assert!(seen.iter().zip([0.25, 0.5, 1.0]).all(|(a, b)| (a - b).abs() < 0.004), "{seen:?}");
+    let lights = [[from([0.0, -1.0, 0.0])], [from([1.0, 0.0, 0.0])]];
+    let seen = lights.map(|lights| bench.radiance(&Frame { lights: &lights, ..frame(&draws) }));
+    assert!(close(seen[0], [1.0, 0.5, 0.2]) && close(seen[1], [0.25, 0.5, 0.2]), "{seen:?}");
+    // The material keeps it.
+    bench.renderer.destroy_technique(id).unwrap();
+    assert_eq!(bench.renderer.technique("toon"), None);
+    assert!(bench.renderer.create_material(&material).is_err());
+    let still = bench.radiance(&Frame { lights: &lights[0], ..frame(&draws) });
+    assert!(close(still, seen[0]), "{still:?}");
 }
 
-fn loose_ground_is_brighter_for_who_looks_along_it(api: Api) {
+fn numbers_mix_as_they_do_on_a_screen(api: Api) {
     let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
-    let by_angle = Some(ByAngle { straight: 0.5, along: 2.0 });
-    let mut seen = |faces: Vec3| {
-        let tilted = square(0.0, 0.0).map(|v| Vertex { normal: faces.to_array(), ..v });
-        let mesh = bench.mesh(&tilted, false);
-        let draws = [bench.draw(mesh, &Material { by_angle, ..Default::default() })];
-        bench.radiance(&frame(&draws))[0]
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let near = Affine([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, -1.0], [0.0, 0.0, 1.0, 0.0]]);
+    let wall = bench.draw(mesh, &Material { color: [1.0; 4], unlit: true, ..Default::default() });
+    let glass = Material {
+        color: [0.0, 0.0, 0.0, 0.5],
+        alpha: Alpha::Blend,
+        unlit: true,
+        ..Default::default()
     };
-    // From the middle of the square to the eye.
-    let eye = Vec3::new(-0.5, -10.0, -0.5).normalize();
-    let across = eye.any_orthonormal_vector();
-    let tilted = eye * 0.2 + across * 0.96f32.sqrt();
-    let seen = [seen(eye), seen(tilted)];
-    let wanted = [0.5, 2.0 * 0.8f32.powf(1.75)];
-    assert!(seen.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.01), "{seen:?} {wanted:?}");
+    let glass = Draw { transform: near, ..bench.draw(mesh, &glass) };
+    let draws = [wall, glass];
+    let light = bench.radiance(&frame(&draws));
+    let numbers = bench.radiance(&Frame { encoded: true, ..frame(&draws) });
+    // Half of the number that stands for white.
+    assert!(
+        close(light, [0.5; 3]) && close(numbers, [0.5f32.powf(2.2); 3]),
+        "{light:?} {numbers:?}"
+    );
+}
+
+fn a_picture_is_developed_by_the_brightness_that_it_has(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let mut seen = |light: f32, develop| {
+        let output = Output { develop: Some(develop), ..Output::default() };
+        let background = [light, light, light, 1.0];
+        let picture = Frame { background, output, encoded: true, ..frame(&[]) };
+        f32::from(bench.pixels(&picture)[at(0.5, 0.5)][0]) / 255.0
+    };
+    let number = |light: f32| light.powf(1.0 / 2.2);
+    let plain = Develop::default();
+    assert!((seen(0.2, plain) - number(0.2)).abs() < 0.004);
+    // An eye that adapts brings the mean number of a dark and of a bright picture to 0.85, as light.
+    let adapts = Develop { mean: 1.0, adapts: true, ..plain };
+    for light in [0.1, 0.4] {
+        let wanted = number(light * (0.85 / number(light)).clamp(0.15, 3.0));
+        let seen = seen(light, adapts);
+        assert!((seen - wanted).abs() < 0.004, "{light}: {seen} and not {wanted}");
+    }
+    // What is above the threshold gets twice as bright on each of the four ways of the blur.
+    let glows = Develop { threshold: 0.25, amount: 0.01, ..plain };
+    let above = (number(0.2) * (0.85 + 0.15 * 0.85 / 0.5) - 0.25).max(0.0);
+    let wanted = number(0.2 + 0.01 * above * 16.0);
+    let seen = seen(0.2, glows);
+    assert!((seen - wanted).abs() < 0.006, "{seen} and not {wanted}");
 }
 
 /// Compiles what an author wrote.

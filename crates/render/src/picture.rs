@@ -1,7 +1,7 @@
 //! Targets with the images that effects need on the way to them, and the passes over whole images.
 
 use crate::{
-    Adaptation, Bloom, Camera, Error, Frame, Output, Result, TargetFormat,
+    Adaptation, Bloom, Camera, Develop, Error, Frame, Output, Result, TargetFormat,
     cull::Tiles,
     gpu::{
         Attachment, Bindings, Blend, Buffer, BufferKind, Depth, Device, Dispatch, DrawCall, Format,
@@ -18,6 +18,9 @@ const SCREEN: &str = include_str!("shaders/screen.wgsl");
 const SHIFTS: u32 = 8;
 /// Weight of the new frame in the history.
 const FRESH: f32 = 0.1;
+/// How many times smaller each edge of the picture is that glow is made from. `postFX.fx` does not say it. This
+/// size gives the width that glow has in pictures of the original.
+const SMALL: u32 = 8;
 /// How many times slower an eye gets used to the dark than to the light.
 const TO_DARK: f32 = 3.0;
 
@@ -173,7 +176,8 @@ pub(crate) fn screen_pipeline(
 pub(crate) struct ScreenPipelines {
     occlusion: Pipeline,
     blur: Pipeline,
-    compose: Pipeline,
+    /// For pictures that hold light, and for those that hold numbers.
+    compose: [Pipeline; 2],
     resolve: Pipeline,
     display: [Pipeline; 2],
     copy: Pipeline,
@@ -182,10 +186,24 @@ pub(crate) struct ScreenPipelines {
     /// The first look at how bright a picture is, the steps to a single number, and the eye that gets
     /// used to it.
     adapt: [Pipeline; 3],
+    develop: DevelopPipelines,
     /// Stands in for a glow.
     dark: Texture,
     /// Stands in for an eye that does not adapt.
     one: Texture,
+}
+
+/// Those of `develop.wgsl`.
+#[derive(Clone, Copy)]
+struct DevelopPipelines {
+    shrink: Pipeline,
+    bright: Pipeline,
+    across: Pipeline,
+    down: Pipeline,
+    measure: Pipeline,
+    gather: Pipeline,
+    adapt: Pipeline,
+    show: [Pipeline; 2],
 }
 
 impl ScreenPipelines {
@@ -198,6 +216,18 @@ impl ScreenPipelines {
         let bloom = parse("bloom", include_str!("shaders/bloom.wgsl"))?;
         let hdr = Format::Rgba16Float;
         let adapt = parse("adapt", include_str!("shaders/adapt.wgsl"))?;
+        let develop = parse("develop", include_str!("shaders/develop.wgsl"))?;
+        let mut step = |entry, format| screen_pipeline(device, &develop, entry, format);
+        let develop = DevelopPipelines {
+            shrink: step("shrink", hdr)?,
+            bright: step("bright", hdr)?,
+            across: step("across", hdr)?,
+            down: step("down", hdr)?,
+            measure: step("measure", hdr)?,
+            gather: step("gather", hdr)?,
+            adapt: step("adapt", hdr)?,
+            show: [step("show", Format::Rgba8)?, step("show", Format::Bgra8)?],
+        };
         let mut texel = |value: u8| {
             device.create_texture(&TextureDesc {
                 size: [1, 1],
@@ -219,11 +249,15 @@ impl ScreenPipelines {
                 screen_pipeline(device, &adapt, "gather", hdr)?,
                 screen_pipeline(device, &adapt, "adapt", hdr)?,
             ],
+            develop,
             dark,
             one,
             occlusion: screen_pipeline(device, &occlusion, "occlusion", Format::Rgba8)?,
             blur: screen_pipeline(device, &occlusion, "blur", Format::Rgba8)?,
-            compose: screen_pipeline(device, &compose, "compose", hdr)?,
+            compose: [
+                screen_pipeline(device, &compose, "compose", hdr)?,
+                screen_pipeline(device, &compose, "compose_numbers", hdr)?,
+            ],
             resolve: screen_pipeline(device, &temporal, "resolve", hdr)?,
             display: [
                 screen_pipeline(device, &output, "display", Format::Rgba8)?,
@@ -287,12 +321,14 @@ pub(crate) struct Target {
     /// Images that the latest frame drew.
     drawn: Vec<Image>,
     groups: Groups,
-    /// Settings of the occlusion, temporal, output, bloom and adaptation passes.
-    settings: [Buffer; 5],
+    /// Settings of the occlusion, temporal, output, bloom, adaptation and developing passes.
+    settings: [Buffer; 6],
     /// Images for bloom, each half as large as the one before. The second list has the light of the
     /// smaller ones added, and ends one earlier.
     glow: [Vec<Texture>; 2],
     eye: Option<Eye>,
+    /// The picture at an eighth of its size, and two images that take turns in blurring it.
+    small: Option<[Texture; 3]>,
     /// What the culling of the next frame starts from.
     pub tiles: Option<Tiles>,
     /// World to clip space of the latest frame, without its shift.
@@ -307,6 +343,8 @@ pub(crate) struct Route {
     pub occlusion: bool,
     pub temporal: bool,
     pub bloom: bool,
+    /// The picture holds light to the power of 1 / 2.2.
+    pub encoded: bool,
 }
 
 impl Route {
@@ -314,8 +352,16 @@ impl Route {
         Self {
             occlusion: frame.effects.ambient_occlusion.is_some(),
             temporal: frame.effects.temporal_antialiasing && frame.previous.is_some(),
-            bloom: frame.effects.bloom.is_some_and(|bloom| bloom.strength > 0.0),
+            bloom: frame.output.develop.is_none()
+                && !frame.encoded
+                && frame.effects.bloom.is_some_and(|bloom| bloom.strength > 0.0),
+            encoded: frame.encoded,
         }
+    }
+
+    /// Whether the scene pass draws right into a target that takes light as it is.
+    fn direct(self, format: TargetFormat) -> bool {
+        format == TargetFormat::Rgba16Float && !self.layered() && !self.bloom && !self.encoded
     }
 
     /// Whether the scene pass writes images for later passes next to the colour.
@@ -357,9 +403,17 @@ impl Target {
             images: [None; Image::COUNT],
             drawn: vec![],
             groups: Groups::default(),
-            settings: [settings(80)?, settings(32)?, settings(32)?, settings(16)?, settings(32)?],
+            settings: [
+                settings(80)?,
+                settings(32)?,
+                settings(32)?,
+                settings(16)?,
+                settings(32)?,
+                settings(48)?,
+            ],
             glow: [vec![], vec![]],
             eye: None,
+            small: None,
             tiles: None,
             view: None,
             history: None,
@@ -375,7 +429,8 @@ impl Target {
             tiles.destroy(device);
         }
         let eye = self.eye.into_iter().flat_map(|eye| eye.steps.into_iter().chain(eye.sees));
-        let glow = self.glow.into_iter().flatten().chain(eye);
+        let glow =
+            self.glow.into_iter().flatten().chain(eye).chain(self.small.into_iter().flatten());
         for texture in self.images.into_iter().flatten().chain(glow).chain([self.texture]) {
             device.destroy_texture(texture);
         }
@@ -410,8 +465,18 @@ impl Target {
         background: [f32; 4],
     ) -> Result<SceneImages> {
         self.drawn.clear();
-        let direct = self.format == TargetFormat::Rgba16Float && !route.layered() && !route.bloom;
-        let color = if direct { self.texture } else { self.image(device, Image::Color)? };
+        let color = if route.direct(self.format) {
+            self.texture
+        } else {
+            self.image(device, Image::Color)?
+        };
+        let background = match background {
+            [r, g, b, a] if route.encoded => {
+                let [r, g, b] = [r, g, b].map(|light| light.max(0.0).powf(1.0 / 2.2));
+                [r, g, b, a]
+            }
+            light => light,
+        };
         let mut colors = vec![Attachment::new(color, Some(background))];
         if route.layered() {
             // A normal of zero length, and no movement, where nothing is drawn.
@@ -437,8 +502,7 @@ impl Target {
         (transparent, strokes): (Range<usize>, &mut Strokes),
         steps: &mut Steps,
     ) -> Result<()> {
-        let direct = self.format == TargetFormat::Rgba16Float && !route.layered() && !route.bloom;
-        if direct {
+        if route.direct(self.format) {
             return self.strokes(device, frame, route, self.texture, strokes, steps);
         }
         let mut color = self.image(device, Image::Color)?;
@@ -460,7 +524,15 @@ impl Target {
         } else {
             self.history = None;
         }
-        let Output { exposure, tone_curve, white, contrast, saturation, adaptation } = frame.output;
+        // Numbers go through these steps in any case, which change nothing by themselves.
+        let develop = frame.output.develop.or(frame.encoded.then(Develop::default));
+        if let Some(develop) = develop
+            && self.format != TargetFormat::Rgba16Float
+        {
+            return self.develop(device, pipelines, frame, color, develop, steps);
+        }
+        let Output { exposure, tone_curve, white, contrast, saturation, adaptation, .. } =
+            frame.output;
         // A target that takes the light as it is needs the eye only to know what glows.
         let shown = self.format != TargetFormat::Rgba16Float || route.bloom;
         let adapted = match adaptation.filter(|_| shown) {
@@ -475,7 +547,9 @@ impl Target {
         };
         let settings = self.settings[2];
         let tone_curve = f32::from(tone_curve as u8);
-        let values = [exposure, tone_curve, glow.1, 0.0, contrast, saturation, white.powi(-2), 0.0];
+        let encoded = f32::from(u8::from(frame.encoded));
+        let values =
+            [exposure, tone_curve, glow.1, encoded, contrast, saturation, white.powi(-2), 0.0];
         device.write_buffer(settings, bytemuck::bytes_of(&values))?;
         let pipeline = match self.format {
             TargetFormat::Rgba8 => pipelines.display[0],
@@ -506,17 +580,8 @@ impl Target {
         adaptation: Adaptation,
         steps: &mut Steps,
     ) -> Result<Texture> {
-        let hdr = Format::Rgba16Float;
         let known = self.eye.is_some() && frame.previous.is_some();
-        let eye = match &mut self.eye {
-            Some(eye) => eye,
-            none => {
-                let mut square = |edge| device.create_texture(&TextureDesc::target([edge; 2], hdr));
-                let steps = [square(64)?, square(16)?, square(4)?, square(1)?];
-                let sees = [square(1)?, square(1)?];
-                none.insert(Eye { steps, sees, latest: 0, time: frame.time })
-            }
-        };
+        let eye = eye(&mut self.eye, device, frame.time)?;
         let passed = (frame.time - eye.time).max(0.0);
         // After a cut it sees at once.
         let share = if known { 1.0 - (-passed / adaptation.seconds).exp() } else { 1.0 };
@@ -546,6 +611,82 @@ impl Target {
             steps.screen("adaptation", pipeline, bindings, Attachment::new(to, Some([0.0; 4])));
         }
         Ok(to)
+    }
+
+    /// Adds the passes that turn light into a picture as Warband does.
+    fn develop(
+        &mut self,
+        device: &mut dyn Device,
+        pipelines: &ScreenPipelines,
+        frame: &Frame,
+        color: Texture,
+        develop: Develop,
+        steps: &mut Steps,
+    ) -> Result<()> {
+        let DevelopPipelines { shrink, bright, across, down, measure, gather, adapt, show } =
+            pipelines.develop;
+        let known = self.eye.is_some() && frame.previous.is_some();
+        let eye = eye(&mut self.eye, device, frame.time)?;
+        // It goes as far of the way as seconds have passed. After a cut it sees at once.
+        let share = if known { (frame.time - eye.time).clamp(0.0, 1.0) } else { 1.0 };
+        (eye.latest, eye.time) = (1 - eye.latest, frame.time);
+        let (before, seen) = (eye.sees[1 - eye.latest], eye.sees[eye.latest]);
+        let before = if known { before } else { pipelines.one };
+        let [first, second, third, _] = eye.steps;
+        let [small, one, two] = match self.small {
+            Some(small) => small,
+            None => {
+                let size = self.size.map(|edge| edge.div_ceil(SMALL));
+                let desc = TextureDesc::target(size, Format::Rgba16Float);
+                let mut image = || device.create_texture(&desc);
+                *self.small.insert([image()?, image()?, image()?])
+            }
+        };
+        let settings = self.settings[5];
+        let Develop { curve, range, exposure, mean, most, threshold, power, .. } = develop;
+        let adapts = f32::from(u8::from(develop.adapts));
+        let values = [
+            [range, exposure, mean, most],
+            [threshold, power, develop.strength, develop.amount],
+            [curve as f32, share, adapts, f32::from(u8::from(frame.encoded))],
+        ];
+        device.write_buffer(settings, bytemuck::bytes_of(&values))?;
+        let mut pass = |name, pipeline, [image, other, seen]: [Texture; 3], to| {
+            let resources = [
+                Resource::Buffer(settings),
+                Resource::Texture(image),
+                Resource::Texture(other),
+                Resource::Sampler(Sampler::Image),
+                Resource::Texture(seen),
+            ];
+            let bindings = self.groups.get(device, pipeline, &resources)?;
+            steps.screen(name, pipeline, bindings, Attachment::new(to, Some([0.0; 4])));
+            Ok::<_, Error>(())
+        };
+        let dark = pipelines.dark;
+        // An eye that does not adapt has seen nothing.
+        let shown = if develop.adapts { seen } else { dark };
+        if develop.adapts || develop.amount > 0.0 {
+            pass("shrink", shrink, [color, dark, dark], small)?;
+        }
+        if develop.adapts {
+            pass("adaptation", measure, [small, dark, dark], first)?;
+            pass("adaptation", gather, [first, dark, dark], second)?;
+            pass("adaptation", gather, [second, dark, dark], third)?;
+            pass("adaptation", adapt, [third, before, dark], seen)?;
+        }
+        let glow = if develop.amount > 0.0 {
+            pass("glow", bright, [small, dark, shown], one)?;
+            for _ in 0..2 {
+                pass("glow", across, [one, dark, dark], two)?;
+                pass("glow", down, [two, dark, dark], one)?;
+            }
+            one
+        } else {
+            dark
+        };
+        let show = show[usize::from(self.format == TargetFormat::Bgra8)];
+        pass("output", show, [color, glow, shown], self.texture)
     }
 
     /// Adds the passes that spread the light above white. The answer is the image with it, and how
@@ -615,7 +756,7 @@ impl Target {
         }
         let depth = self.image(device, Image::Depth)?;
         let first = steps.calls.len();
-        let view = (&frame.camera, &frame.fog, self.size, route.shift(frame.index));
+        let view = (&frame.camera, &frame.fog, self.size, route.shift(frame.index), route.encoded);
         let surfaces = (depth, self.latest(Image::Normal));
         strokes.calls(device, &mut self.groups, surfaces, view, &mut steps.calls)?;
         steps.steps.push(Step::Draw {
@@ -668,9 +809,10 @@ impl Target {
             Attachment::new(shade, Some([1.0; 4])),
         );
         let resources = [color, ambient, shade].map(Resource::Texture);
-        let bindings = self.groups.get(device, pipelines.compose, &resources)?;
+        let compose = pipelines.compose[usize::from(frame.encoded)];
+        let bindings = self.groups.get(device, compose, &resources)?;
         let target = Attachment::new(composed, Some([0.0; 4]));
-        steps.screen("compose", pipelines.compose, bindings, target);
+        steps.screen("compose", compose, bindings, target);
         Ok(composed)
     }
 
@@ -713,6 +855,18 @@ impl Target {
         self.history = Some(next);
         Ok(new)
     }
+}
+
+/// The eye of a target, which is made the first time that it looks.
+fn eye<'e>(eye: &'e mut Option<Eye>, device: &mut dyn Device, time: f32) -> Result<&'e mut Eye> {
+    if let Some(eye) = eye {
+        return Ok(eye);
+    }
+    let format = Format::Rgba16Float;
+    let mut square = |edge| device.create_texture(&TextureDesc::target([edge; 2], format));
+    let steps = [square(64)?, square(16)?, square(4)?, square(1)?];
+    let sees = [square(1)?, square(1)?];
+    Ok(eye.insert(Eye { steps, sees, latest: 0, time }))
 }
 
 /// Images down to one with 30 to 60 rows, so that light spreads over the same share of a picture of
@@ -762,6 +916,14 @@ pub(crate) fn check(frame: &Frame) -> Result<()> {
         let range = eye.dark.is_finite() && eye.bright.is_finite() && eye.dark <= eye.bright;
         range && eye.seconds > 0.0
     };
+    if let Some(develop) = frame.output.develop {
+        let Develop { range, exposure, mean, most, threshold, power, strength, amount, .. } =
+            develop;
+        let all = [range, exposure, mean, most, threshold, power, strength, amount];
+        if develop.curve > 3 || range <= 0.0 || !all.iter().all(|n| *n >= 0.0 && n.is_finite()) {
+            return Err(Error::Invalid(format!("{develop:?}")));
+        }
+    }
     if !adaptation.is_none_or(works) {
         return Err(Error::Invalid(format!("{adaptation:?}")));
     }
@@ -773,8 +935,28 @@ mod tests {
     use super::*;
 
     fn shifts() -> Vec<[f32; 2]> {
-        let route = Route { occlusion: false, temporal: true, bloom: false };
+        let route = Route { occlusion: false, temporal: true, bloom: false, encoded: false };
         (0..SHIFTS).map(|i| route.shift(i)).collect()
+    }
+
+    #[test]
+    fn every_step_becomes_a_shader_for_both_interfaces() {
+        for (name, source) in [
+            ("occlusion", include_str!("shaders/occlusion.wgsl")),
+            ("compose", include_str!("shaders/compose.wgsl")),
+            ("temporal", include_str!("shaders/temporal.wgsl")),
+            ("output", include_str!("shaders/output.wgsl")),
+            ("bloom", include_str!("shaders/bloom.wgsl")),
+            ("adapt", include_str!("shaders/adapt.wgsl")),
+            ("develop", include_str!("shaders/develop.wgsl")),
+        ] {
+            let shader = Shader::parse(name, &[SCREEN, source]).unwrap();
+            for line in source.lines().filter(|line| line.starts_with("@fragment fn ")) {
+                let entry = line["@fragment fn ".len()..].split('(').next().unwrap();
+                shader.hlsl(naga::ShaderStage::Fragment, entry).unwrap();
+                shader.spirv(naga::ShaderStage::Fragment, entry).unwrap();
+            }
+        }
     }
 
     #[test]
@@ -787,6 +969,9 @@ mod tests {
 
     #[test]
     fn pictures_without_history_are_not_shifted() {
-        assert_eq!(Route { occlusion: true, temporal: false, bloom: false }.shift(3), [0.0; 2]);
+        assert_eq!(
+            Route { occlusion: true, temporal: false, bloom: false, encoded: false }.shift(3),
+            [0.0; 2]
+        );
     }
 }

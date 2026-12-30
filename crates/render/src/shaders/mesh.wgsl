@@ -18,27 +18,25 @@ struct Material {
     reflectance: vec4f,
     // x alpha cutoff, y 1 with a normal map, z 1 with light, w 1 to add to what is behind
     options: vec4f,
-    // x most that any colour is reflected, y alpha cutoff for shadows, z how dark the shadow
-    // of others is, w share of direct light that it shows
+    // x most that any colour is reflected, y alpha cutoff for shadows, z 1 to receive the shadow
+    // of others
     limits: vec4f,
     // For each surface that covers this one: rgb colour, a repeats of its textures
     cover: array<vec4f, 3>,
-    // xyz 1 for each of them with a normal map, w 0 without a cover, 1 with one, and 2 to
-    // mix colours as sRGB has them
+    // xyz 1 for each of them with a normal map, w 1 with a cover
     cover_options: vec4f,
     // From texture coordinates to the mask: xy factor, zw added
     cover_place: vec4f,
     // rgb reflectance of the part that is metal, a its share of the surface
     metal: vec4f,
-    // x power of the corners' colours in ambient light, yz brightness for who looks straight at it
-    // and for who looks along it, z 0 for the same at every angle
-    corners: vec4f,
     // xy factors of the slopes of the normal map, w how much the occlusion map counts. z is the share
     // that is metal if the specular map holds roughness and metal, -1 if it holds reflectance alone, and
     // -2 if there is gloss in its alpha
     finish: vec4f,
     // rgb light that it gives off
     emission: vec4f,
+    // For techniques that know no physical units: rgb colour of the highlight, a the power that makes it narrow
+    gloss: vec4f,
 }
 
 @group(1) @binding(0) var<uniform> material: Material;

@@ -612,28 +612,24 @@ impl Looks {
         let whole = ([1.0; 3], 1.0);
         let (base, covered) = material.base_color.map_or(whole, |id| texture(id, 1.0));
         let mut color = [0, 1, 2].map(|c| base[c] * material.color[c]);
-        if let Some(Cover { mask, mask_scale, mask_offset, surfaces, encoded }) = material.cover {
+        if let Some(Cover { mask, mask_scale, mask_offset, surfaces }) = material.cover {
             let at = uv * Vec2::from(mask_scale) + Vec2::from(mask_offset);
             let kept = self.textures.get(mask.0 as usize).and_then(Option::as_ref);
             let shares = kept.map_or([0.0; 3], |kept| kept.mask(at));
             for (surface, share) in surfaces.iter().zip(shares) {
                 let Some(surface) = surface else { continue };
                 let (over, _) = texture(surface.base_color, surface.repeat);
-                color = [0, 1, 2].map(|c| {
-                    let over = over[c] * surface.color[c];
-                    if encoded {
-                        (color[c].sqrt() + (over.sqrt() - color[c].sqrt()) * share).powi(2)
-                    } else {
-                        color[c] + (over - color[c]) * share
-                    }
-                });
+                color =
+                    [0, 1, 2].map(|c| color[c] + (over[c] * surface.color[c] - color[c]) * share);
             }
+        }
+        // Techniques of the game mix the numbers of textures, and take light from what comes out.
+        if material.technique.is_some() {
+            color = color.map(|number| number.powf(2.2));
         }
         let corner = |n: usize| corners[n].color.map(|byte| f32::from(byte) / 255.0);
         let painted = |c: usize| (0..3).map(|n| linear(corner(n)[c]) * shares[n]).sum::<f32>();
-        // As it is for who does not look along it.
-        let straight = material.by_angle.map_or(1.0, |by| by.straight);
-        let [r, g, b] = [0, 1, 2].map(|c| (color[c] * painted(c) * straight).clamp(0.0, 1.0));
+        let [r, g, b] = [0, 1, 2].map(|c| (color[c] * painted(c)).clamp(0.0, 1.0));
         let alpha: f32 = (0..3).map(|n| corner(n)[3] * shares[n]).sum();
         let alpha = if holes { covered * alpha * material.color[3] } else { 1.0 };
         [r, g, b, alpha.clamp(0.0, 1.0)]
@@ -725,7 +721,6 @@ mod tests {
             mask_scale: [0.25; 2],
             mask_offset: [0.25; 2],
             surfaces: [Some(surface(1)), Some(surface(2)), None],
-            encoded: false,
         };
         let material = Material { cover: Some(cover), ..textured() };
         let mask = Kept::Pixels { size: [2, 2], pixels: mask.concat() };

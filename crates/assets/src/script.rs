@@ -52,7 +52,7 @@ impl Trigger {
 /// A light that a prop adds to the scene.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PropLight {
-    /// 1 is what the game calls 100 %. More is allowed.
+    /// The light that a white surface shows a metre away from it.
     pub color: [f32; 3],
     /// Metres from the prop, along the axes of the prop.
     pub offset: [f32; 3],
@@ -127,8 +127,9 @@ impl Machine {
             31 => return Some(number(self, 0) == number(self, 1)),
             32 => return Some(number(self, 0) > number(self, 1)),
             33 => return Some((number(self, 1)..number(self, 2)).contains(&number(self, 0))),
-            // set_current_color: 255 means 100 %.
-            1950 => self.color = triple(self).map(|v| v / 255.0),
+            // set_current_color counts in hundredths. The module system calls 255 a whole, but lamps of 255
+            // shine with 2.55 in the shaders, as pictures of rooms show.
+            1950 => self.color = triple(self).map(|v| v / 100.0),
             // set_position_delta, in centimetres
             1955 => self.offset = triple(self).map(|v| v / 100.0),
             // add_point_light, add_point_light_to_entity
@@ -220,7 +221,7 @@ mod tests {
     #[test]
     fn a_light_is_as_bright_as_its_prop_is_large() {
         let started = started(&lamp(2273), 2.0, 23);
-        assert_eq!(started.lights[0].color, [2.0, 0.0, 0.0]);
+        assert_eq!(started.lights[0].color, [5.1, 0.0, 0.0]);
         assert_eq!(started.lights[0].flicker, 0.1);
     }
 

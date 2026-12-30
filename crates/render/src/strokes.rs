@@ -195,11 +195,12 @@ impl Strokes {
         device: &mut dyn Device,
         groups: &mut Groups,
         (depth, normals): (Texture, Option<Texture>),
-        (camera, fog, size, shift): (&Camera, &Fog, [u32; 2], [f32; 2]),
+        (camera, fog, size, shift, encoded): (&Camera, &Fog, [u32; 2], [f32; 2], bool),
         calls: &mut Vec<DrawCall>,
     ) -> Result<()> {
         let mut settings = settings(camera, fog, size, shift)?;
         settings.depth[2] = f32::from(normals.is_some());
+        settings.depth[3] = f32::from(encoded);
         device.write_buffer(self.settings, bytemuck::bytes_of(&settings))?;
         let buffer = match self.triangles {
             Some((buffer, room)) if room >= self.list.len() => buffer,

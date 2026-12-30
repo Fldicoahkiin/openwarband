@@ -4,7 +4,8 @@ use crate::{
     Adapter, Affine, Alpha, BodyValues, Cascade, Cover, DeviceOptions, Draw, EVERY_LIGHT, Effects,
     Error, Finish, Frame, Indices, Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId,
     Metal, PixelFormat, Previous, Result, Shadows, SurfaceCode, SurfaceId, TargetDesc,
-    TargetFormat, TargetId, TextureId, TextureSource, TextureUse, TransparentOrder, Vertex,
+    TargetFormat, TargetId, Technique, TechniqueCode, TechniqueId, TextureId, TextureSource,
+    TextureUse, TransparentOrder, Vertex,
     bounds::{Bounds, MeshBounds, Planes},
     cascades,
     cull::{self, Culled, Culling, Round, Tiles},
@@ -44,7 +45,10 @@ const SKY_SIZE: [u32; 2] = [256, 128];
 
 const MESH: &str = include_str!("shaders/mesh.wgsl");
 /// Source of the scene pass, in parts.
-pub(crate) const SCENE: [&str; 2] = [MESH, include_str!("shaders/scene.wgsl")];
+pub(crate) const SCENE: [&str; 2] =
+    [MESH, concat!(include_str!("shaders/scene.wgsl"), include_str!("shaders/physical.wgsl"))];
+/// The same without a technique.
+pub(crate) const BARE_SCENE: [&str; 2] = [MESH, include_str!("shaders/scene.wgsl")];
 /// The same of the passes for shadow maps.
 pub(crate) const SHADOW: [&str; 2] = [MESH, include_str!("shaders/shadow.wgsl")];
 
@@ -134,9 +138,9 @@ struct MaterialConstants {
     cover_options: [f32; 4],
     cover_place: [f32; 4],
     metal: [f32; 4],
-    corners: [f32; 4],
     finish: [f32; 4],
     emission: [f32; 4],
+    gloss: [f32; 4],
 }
 
 struct Mesh {
@@ -167,6 +171,7 @@ struct MaterialEntry {
     textures: [Option<TextureId>; 12],
     pipelines: MaterialPipelines,
     surface: Option<SurfaceId>,
+    technique: Option<TechniqueId>,
     /// Metres that its corners may move.
     reach: f32,
 }
@@ -200,6 +205,14 @@ struct SurfaceEntry {
     start: Vec<[f32; 4]>,
     materials: u32,
     /// Destroyed by the caller, and waiting for its last material.
+    released: bool,
+}
+
+/// Rules for light that a program has brought along, with the pipelines of the materials that have them.
+struct TechniqueEntry {
+    code: TechniqueCode,
+    pipelines: Vec<(Way, Pipeline)>,
+    materials: u32,
     released: bool,
 }
 
@@ -293,6 +306,7 @@ pub struct Renderer {
     textures: Slots<TextureEntry>,
     materials: Slots<MaterialEntry>,
     surfaces: Slots<SurfaceEntry>,
+    techniques: Slots<TechniqueEntry>,
     targets: Slots<Target>,
     white: Texture,
     /// Stand in for shadow maps and sky light in frames without them.
@@ -601,6 +615,7 @@ impl Renderer {
             textures: Slots::default(),
             materials: Slots::default(),
             surfaces: Slots::default(),
+            techniques: Slots::default(),
             targets: Slots::default(),
             white,
             blank_shadow,
@@ -847,6 +862,39 @@ impl Renderer {
         }
     }
 
+    /// Makes a technique ready for materials.
+    pub fn create_technique(&mut self, code: TechniqueCode) -> TechniqueId {
+        let entry = TechniqueEntry { code, pipelines: vec![], materials: 0, released: false };
+        TechniqueId(self.techniques.insert(entry))
+    }
+
+    /// The last one that was made with a name.
+    pub fn technique(&self, name: &str) -> Option<TechniqueId> {
+        let mut all = self.techniques.entries().filter(|(_, entry)| !entry.released);
+        let found = all.rfind(|(_, entry)| entry.code.name == name);
+        found.map(|(id, _)| TechniqueId(id))
+    }
+
+    /// Materials that have it keep it until they are destroyed too.
+    pub fn destroy_technique(&mut self, id: TechniqueId) -> Result<()> {
+        let entry = self.techniques.get_mut(id.0).filter(|entry| !entry.released);
+        entry.ok_or_else(|| missing("technique", id.0))?.released = true;
+        self.collect_technique(id);
+        Ok(())
+    }
+
+    fn collect_technique(&mut self, id: TechniqueId) {
+        let done = |entry: &TechniqueEntry| entry.released && entry.materials == 0;
+        if self.techniques.get(id.0).is_some_and(done)
+            && let Some(entry) = self.techniques.remove(id.0)
+        {
+            self.groups.clear(self.device.as_mut());
+            for (_, pipeline) in entry.pipelines {
+                self.device.destroy_pipeline(pipeline);
+            }
+        }
+    }
+
     pub fn create_material(&mut self, material: &Material) -> Result<MaterialId> {
         let surface = |i: usize| material.cover.and_then(|cover| cover.surfaces[i]);
         let surfaces = [surface(0), surface(1), surface(2)];
@@ -857,8 +905,8 @@ impl Renderer {
             material.normal,
             material.specular,
             material.cover.map(|cover| cover.mask),
-            colors[0],
-            colors[1],
+            colors[0].or(material.technique.and_then(|technique| technique.second)),
+            colors[1].or(material.technique.and_then(|technique| technique.around)),
             colors[2],
             normals[0],
             normals[1],
@@ -887,6 +935,14 @@ impl Renderer {
         if file.is_some() && material.alpha == Alpha::Multiply {
             return Err(Error::Invalid("a surface that multiplies has no function".into()));
         }
+        if let Some(Technique { id, .. }) = material.technique {
+            let entry = self.techniques.get(id.0).filter(|entry| !entry.released);
+            entry.ok_or_else(|| missing("technique", id.0))?;
+            if file.is_some() {
+                let both = "a material has a function of an author or a technique, and not both";
+                return Err(Error::Invalid(both.into()));
+            }
+        }
         let holes = file.as_ref().is_some_and(|file| file.holes);
         // An author who decides on what is covered can make holes in anything.
         let cutoff = if holes { cutoff.max(1.0 / 512.0) } else { cutoff };
@@ -895,9 +951,7 @@ impl Renderer {
         let metal = material.metal.unwrap_or(Metal { color: [0.0; 3], share: 0.0 });
         let numbers = material.reflectance.iter().chain([&material.roughness, &cutoff, &limit]);
         let numbers = numbers.chain(&metal.color).chain([&metal.share]);
-        let numbers = numbers.chain([&material.through, &material.direct, &material.ambient_power]);
-        let by_angle = material.by_angle.map_or([1.0, 0.0], |by| [by.straight, by.along]);
-        let numbers = numbers.chain(&by_angle).chain(&material.normal_scale);
+        let numbers = numbers.chain(&material.normal_scale);
         let numbers = numbers.chain(&material.emission).chain([&material.occlusion_strength]);
         let finish = match material.finish {
             Finish::Plain => -1.0,
@@ -909,11 +963,12 @@ impl Renderer {
         let place = material.cover.map_or([0.0; 4], |Cover { mask_scale, mask_offset, .. }| {
             [mask_scale[0], mask_scale[1], mask_offset[0], mask_offset[1]]
         });
+        let gloss = material.technique.map_or([0.0; 4], |by| four(by.gloss, by.power));
         let numbers = numbers.chain(&material.color).chain(cover.as_flattened()).chain(&place);
+        let numbers = numbers.chain(&gloss);
         if !numbers.copied().all(f32::is_finite) {
             return Err(Error::Invalid(format!("{material:?}")));
         }
-        let shaded = flag(material.receives_shadow) * (1.0 - material.through.clamp(0.0, 1.0));
         let constants = MaterialConstants {
             color: material.color,
             reflectance: four(material.reflectance, material.roughness.clamp(0.0, 1.0)),
@@ -924,15 +979,14 @@ impl Renderer {
                 flag(material.alpha == Alpha::Add),
             ],
             // Something half covered keeps half the light out, and a shadow map only knows all or none.
-            limits: [limit, if blends { 0.5 } else { cutoff }, shaded, material.direct],
+            limits: [limit, if blends { 0.5 } else { cutoff }, flag(material.receives_shadow), 0.0],
             cover,
             cover_options: four(
                 normals.map(|normal| flag(normal.is_some())),
-                material.cover.map_or(0.0, |cover| if cover.encoded { 2.0 } else { 1.0 }),
+                flag(material.cover.is_some()),
             ),
             cover_place: place,
             metal: four(metal.color, metal.share.clamp(0.0, 1.0)),
-            corners: [material.ambient_power, by_angle[0], by_angle[1], 0.0],
             finish: [
                 material.normal_scale[0],
                 material.normal_scale[1],
@@ -940,6 +994,7 @@ impl Renderer {
                 flag(material.occlusion.is_some()) * material.occlusion_strength.clamp(0.0, 1.0),
             ],
             emission: four(material.emission, 0.0),
+            gloss,
         };
         let solid = cutoff >= 0.5;
         let pipelines = match material.surface.and_then(|id| self.surfaces.get_mut(id.0)) {
@@ -951,6 +1006,21 @@ impl Renderer {
                     }
                     let pipeline = way.pipeline(device, [&code.scene, &code.shadow])?;
                     known.push((way, pipeline));
+                    Ok(pipeline)
+                })?
+            }
+            None if let Some(by) = material.technique
+                && let Some(entry) = self.techniques.get_mut(by.id.0) =>
+            {
+                let device = self.device.as_mut();
+                let shadows = &self.scene.ways;
+                pipelines_for(material, solid, holes, |way| {
+                    let known = if way.is_shadow() { shadows } else { &entry.pipelines };
+                    if let Some((_, pipeline)) = known.iter().find(|(known, _)| *known == way) {
+                        return Ok(*pipeline);
+                    }
+                    let pipeline = way.pipeline(device, [&entry.code.scene; 2])?;
+                    entry.pipelines.push((way, pipeline));
                     Ok(pipeline)
                 })?
             }
@@ -991,6 +1061,10 @@ impl Renderer {
         if let Some(entry) = material.surface.and_then(|id| self.surfaces.get_mut(id.0)) {
             entry.materials += 1;
         }
+        let technique = material.technique.map(|technique| technique.id);
+        if let Some(entry) = technique.and_then(|id| self.techniques.get_mut(id.0)) {
+            entry.materials += 1;
+        }
         Ok(MaterialId(self.materials.insert(MaterialEntry {
             alpha: material.alpha,
             two_sided: material.two_sided,
@@ -1001,6 +1075,7 @@ impl Renderer {
             textures,
             pipelines,
             surface: material.surface,
+            technique,
             reach: file.filter(|file| file.displaces).map_or(0.0, |file| file.reach),
         })))
     }
@@ -1020,6 +1095,12 @@ impl Renderer {
                 surface.materials -= 1;
             }
             self.collect_surface(id);
+        }
+        if let Some(id) = entry.technique {
+            if let Some(technique) = self.techniques.get_mut(id.0) {
+                technique.materials -= 1;
+            }
+            self.collect_technique(id);
         }
         Ok(())
     }
@@ -1761,7 +1842,7 @@ fn constants(
         across: across.extend(0.0).into(),
         down: down.extend(0.0).into(),
         sky: four(frame.sky, 0.0),
-        ground: four(frame.ground, 0.0),
+        ground: four(frame.ground, flag(frame.encoded)),
         sky_strength: map.map_or([0.0; 4], |map| four(map.strength, map.turn)),
         sky_radiance: map.map_or([0.0; 4], |map| four(map.light, 0.0)),
         fog: four(frame.fog.color, frame.fog.density),
@@ -1772,7 +1853,7 @@ fn constants(
             flag(sky),
             flag(frame.previous.is_some() && route.layered()),
         ],
-        numbers: [frame.time, flag(route.occlusion), 1.0, 0.0],
+        numbers: [frame.time, flag(route.occlusion), 1.0, frame.gloss],
     };
     if let Some((index, shadows, cascades)) = shaded {
         for (i, cascade) in cascades.iter().enumerate() {

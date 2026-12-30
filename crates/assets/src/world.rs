@@ -168,6 +168,8 @@ pub struct GroundKind {
 pub struct Sky {
     pub mesh: String,
     flags: u32,
+    /// What is done to the finished picture, by its name in `postfx.txt`.
+    pub effect: String,
     /// Degrees
     pub sun_heading: f32,
     pub sun_altitude: f32,
@@ -204,6 +206,36 @@ impl Sky {
     pub fn hdr(&self) -> bool {
         self.flags & 0x2000_0000 != 0
     }
+}
+
+/// What is done to a finished picture, and how bright light is before. `module_postfx.py` names the numbers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PictureEffect {
+    pub name: String,
+    pub flags: u32,
+    /// Which of four curves brings the light into the range of a screen.
+    pub curve: u32,
+    /// The range of the picture, a factor of the exposure, and those of the mean and of the most light.
+    pub exposure: [f32; 4],
+    /// From where on light spreads, to which power, how much of it, and how much of the blurred picture.
+    pub glow: [f32; 4],
+    /// Factors of ambient light, of the sun and of highlights.
+    pub light: [f32; 3],
+}
+
+pub(crate) fn picture_effects(text: &str) -> Result<Vec<PictureEffect>> {
+    let mut words = Words::new(text);
+    let count = heading(&mut words, "postfx_paramsfile")?;
+    let effect = |words: &mut Words| {
+        let name = words.text()?.to_owned();
+        let (flags, curve) = (words.number()?, words.number()?);
+        let mut four =
+            || Ok::<_, Error>([words.number()?, words.number()?, words.number()?, words.number()?]);
+        let (exposure, glow, [ambient, sun, highlights, _]) = (four()?, four()?, four()?);
+        let light = [ambient, sun, highlights];
+        Ok(PictureEffect { name, flags, curve, exposure, glow, light })
+    };
+    (0..count).map(|_| effect(&mut words)).collect()
 }
 
 /// The game writes `none` or `0` where there is nothing.
@@ -306,11 +338,13 @@ pub(crate) fn skies(text: &str) -> Result<Vec<Sky>> {
         let mesh = words.text()?.to_owned();
         let flags = words.number()?;
         let [sun_heading, sun_altitude] = [words.number()?, words.number()?];
-        // Strength of the flare, and effects on the whole picture.
-        words.skip(2)?;
+        // Strength of the flare
+        words.skip(1)?;
+        let effect = words.text()?.to_owned();
         Ok(Sky {
             mesh,
             flags,
+            effect,
             sun_heading,
             sun_altitude,
             sun: color(words)?,

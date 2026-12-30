@@ -77,11 +77,22 @@ pub struct Geometry {
     pub indices: Vec<u32>,
 }
 
+/// What the shader that a material names stands for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShaderName {
+    pub name: String,
+    /// The technique in the shader file, or `none`.
+    pub technique: String,
+    /// The name to use on graphics cards that cannot do it.
+    pub instead: Option<String>,
+}
+
 #[derive(Default, Debug)]
 pub struct Archive {
     pub(crate) bytes: Vec<u8>,
     pub meshes: Vec<Mesh>,
     pub materials: Vec<Material>,
+    pub shaders: Vec<ShaderName>,
     pub skeletons: Vec<Skeleton>,
     animations: Vec<Animation>,
     /// Collision bodies by name, which `body.rs` decodes.
@@ -355,11 +366,13 @@ impl Archive {
             }
             "shader" => {
                 reader.take(8)?;
-                reader.text()?;
+                let technique = reader.text()?;
+                let mut instead = None;
                 for _ in 0..reader.word()? {
-                    reader.text()?;
+                    instead = Some(reader.text()?);
                 }
                 reader.table::<16>()?;
+                self.shaders.push(ShaderName { name, technique, instead });
             }
             other => return format(format!("unknown BRF section {other}")),
         }

@@ -16,7 +16,7 @@ mod wardrobe;
 mod world;
 
 pub use body::BodyShape;
-pub use brf::{Archive, Geometry, Material, Mesh, Vertex, Weights};
+pub use brf::{Archive, Geometry, Material, Mesh, ShaderName, Vertex, Weights};
 pub use document::{GroundLayer, GroundPaint, LayerId, MOST_RAISED, Record, SceneDocument, Values};
 pub use library::{Library, Located};
 pub use openwarband_terrain::Grid;
@@ -26,7 +26,7 @@ pub use sco::{Layer, Object, ObjectKind, Paint, SceneFile};
 pub use script::{PropLight, Started};
 pub use tables::{Action, Attachment, Item, ItemKind, Sequence, Skin, Troop};
 pub use wardrobe::{Outfit, Part, Piece};
-pub use world::{Climate, DayTime, GroundKind, PlantKind, PropKind, Scene, Sky};
+pub use world::{Climate, DayTime, GroundKind, PictureEffect, PlantKind, PropKind, Scene, Sky};
 
 use std::path::{Path, PathBuf};
 

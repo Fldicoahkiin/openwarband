@@ -3,19 +3,19 @@
 //! `openwarband-terrain` makes it from the code of the scene and what is painted in its file. Here it gets its
 //! materials, and becomes meshes.
 
-use crate::resources::{Catalog, MeshContent, vertex};
+use crate::{
+    resources::{Catalog, MeshContent, vertex},
+    techniques,
+};
 use anyhow::{Context, Result, bail};
 use glam::{Vec2, Vec3};
 use openwarband_assets::{GroundKind, Library, Paint, Scene, SceneFile};
 use openwarband_render::{
-    ByAngle, Cover, CoverSurface, Material, MaterialId, MeshId, TextureId, TextureUse,
+    Cover, CoverSurface, Material, MaterialId, MeshId, Technique, TextureId, TextureUse,
 };
 use openwarband_terrain::{self as terrain, GREEN, LAYERS, Terrain, level};
 use std::collections::BTreeMap;
 
-/// How bright the ground is by the angle that it is seen at, next to props in the same light. One curve
-/// fits seven pictures of three places within 2 %, from 3 to 50 metres away.
-const BY_ANGLE: ByAngle = ByAngle { straight: 0.72, along: 1.33 };
 /// Metres on which a texture repeats as often as the table says. Pictures from above show steppe again
 /// after 13.35 metres and turf after 12.15, and the table has 3.0 and 3.3 for them.
 const REPEATS: f32 = 40.0;
@@ -261,8 +261,8 @@ impl Surface {
             known.with_context(|| format!("the table has no kind of ground {kind}"))
         };
         // Where grass grows, earth and grass are two textures of one material.
-        let green = ground.layers[GREEN].map(known).transpose()?;
-        let both = green.and_then(|green| Some((green, kinds[green].under.clone()?)));
+        let both = ground.both.map(known).transpose()?;
+        let both = both.and_then(|both| Some((both, kinds[both].under.clone()?)));
         for layer in 0..LAYERS {
             let shares = ground.corners.iter().map(|corner| corner.shares[layer]);
             let shares: Vec<u8> =
@@ -272,8 +272,8 @@ impl Surface {
                 continue;
             }
             let (kind, material) = match &both {
-                Some((green, both)) if layer == terrain::EARTH || layer == GREEN => {
-                    (*green, both.clone())
+                Some((kind, both)) if layer == terrain::EARTH || layer == GREEN => {
+                    (*kind, both.clone())
                 }
                 _ => (kind, kinds[kind].material.clone()),
             };
@@ -368,7 +368,7 @@ fn textures(catalog: &mut Catalog, coat: &Coat) -> Result<(Option<TextureId>, Op
         return Ok((None, None));
     };
     let color = if coat.second { &found.second } else { &found.diffuse };
-    let color = color.as_ref().map(|name| catalog.texture(name, TextureUse::Color));
+    let color = color.as_ref().map(|name| catalog.texture(name, TextureUse::Data));
     let normal = found.normal.as_ref().map(|name| catalog.texture(name, TextureUse::Data));
     Ok((color.transpose()?.flatten(), normal.transpose()?.flatten()))
 }
@@ -419,6 +419,9 @@ pub fn build(
         }
     }
 
+    let rule = techniques::known(techniques::GROUND).unwrap_or_else(techniques::usual);
+    let id = catalog.rule(rule);
+    let technique = Technique { id, second: None, around: None, gloss: [0.0; 3], power: 1.0 };
     let mut out = vec![];
     for (set, squares) in sets {
         let Some((lowest, set)) = set.split_first() else { continue };
@@ -452,15 +455,13 @@ pub fn build(
                 mask_scale: [to_mask(columns), -to_mask(rows)],
                 mask_offset: [0.5 / columns as f32, 0.5 / rows as f32],
                 surfaces,
-                encoded: true,
             })
         };
         let material = Material {
             base_color: base.0,
             normal: base.1,
-            by_angle: Some(BY_ANGLE),
-            roughness: 0.95,
             cover,
+            technique: Some(technique),
             ..Default::default()
         };
         let material = catalog.add_material("", material);

@@ -1,8 +1,8 @@
 // Turns linear HDR radiance into display colour for an 8-bit target.
 
 struct Settings {
-    // x exposure, y tone curve: 0 none, 1 neutral, 2 film, z how much of the glow is added. The glow
-    // has the exposure in it.
+    // x exposure, y tone curve: 0 none, 1 neutral, 2 film, z how much of the glow is added, w 1 if the picture
+    // holds light to the power of 1 / 2.2. The glow has the exposure in it.
     options: vec4f,
     // x contrast, y saturation, z one through the square of the light that film shows as white
     grade: vec4f,
@@ -78,5 +78,8 @@ fn exposure() -> f32 {
 // For HDR targets, which take the light as it is.
 @fragment fn copy(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let texel = textureLoad(radiance, vec2i(at.xy), 0);
+    if settings.options.w != 0.0 {
+        return vec4f(pow(max(texel.rgb, vec3f(0.0)), vec3f(2.2)), texel.a);
+    }
     return vec4f(texel.rgb + added(at) / max(exposure(), 1e-6), texel.a);
 }

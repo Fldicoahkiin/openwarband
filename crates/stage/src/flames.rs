@@ -31,10 +31,9 @@ const FAR: f64 = 200.0;
 const BEFORE: f32 = 6.0;
 /// Metres over which a particle fades in front of a surface.
 const SOFT: f32 = 0.12;
-/// How many times as bright particles are that add light as the numbers in their texture, which are
-/// taken as light without the curve of a picture. In pictures of the first tavern both the flames and
-/// the glow around them, whose texture never gets beyond 54 of 255, are right with this.
-const FIRE: f32 = 2.5;
+/// Particles take the current colour of a script, which `set_current_color` counts in hundredths. No script sets it
+/// before it makes a fire, and it begins at 255.
+const FIRST_COLOR: f32 = 2.55;
 
 /// Something in a scene that gives off particles.
 #[derive(Clone, Copy, Debug)]
@@ -115,13 +114,15 @@ fn curve(keys: Keys) -> Curve<f32> {
     Curve(if second > first { vec![(first, a), (second, b)] } else { vec![(0.0, a), (1.0, b)] })
 }
 
-/// Colours have keys for each channel at times of their own.
-fn colors(keys: [Keys; 3]) -> Curve<[f32; 3]> {
+/// Colours have keys for each channel at times of their own. They are raised to a power.
+fn colors(keys: [Keys; 3], power: f32) -> Curve<[f32; 3]> {
     let curves = keys.map(curve);
     let mut times: Vec<f32> = curves.iter().flat_map(|c| c.0.iter().map(|(at, _)| *at)).collect();
     times.sort_by(f32::total_cmp);
     times.dedup();
-    let at = |time: f32| [0, 1, 2].map(|n: usize| curves[n].at(time).unwrap_or(1.0).max(0.0));
+    let at = |time: f32| {
+        [0, 1, 2].map(|n: usize| curves[n].at(time).unwrap_or(1.0).max(0.0).powf(power))
+    };
     Curve(times.into_iter().map(|time| (time, at(time))).collect())
 }
 
@@ -146,8 +147,12 @@ impl Kind {
             return Ok(None);
         };
         let blend = if matches!(material.flags >> 8 & 7, 2 | 4) { Blend::Add } else { Blend::Mix };
-        // Light is taken as the file has it, without the curve of a picture.
-        let usage = if blend == Blend::Add { TextureUse::Data } else { TextureUse::Color };
+        // By `soft_particle_add` and `soft_particle_modulate`: what adds light adds the numbers of the texture
+        // times those of the colour, and for what covers, both are light.
+        let (usage, power) = match blend {
+            Blend::Add => (TextureUse::Color, 1.0),
+            _ => (TextureUse::Data, 1.0 / 2.2),
+        };
         let picture = match &material.diffuse {
             Some(name) => catalog.texture(name, usage)?,
             None => None,
@@ -195,10 +200,10 @@ impl Kind {
                 },
                 blend,
                 soft: SOFT,
-                bright: if blend == Blend::Add { FIRE } else { 1.0 },
+                bright: if blend == Blend::Add { FIRST_COLOR.powf(2.4) } else { 1.0 },
                 size: curve(system.scale),
                 alpha,
-                color: Some(colors(system.color)),
+                color: Some(colors(system.color, power)),
                 shaded: false,
             },
             rate,
@@ -326,7 +331,7 @@ mod tests {
             facing: Facing::Eye,
             blend: Blend::Add,
             soft: SOFT,
-            bright: FIRE,
+            bright: 1.0,
             size: Curve(vec![(0.0, 1.0)]),
             alpha: Curve(vec![(0.0, 1.0)]),
             color: None,

@@ -1,8 +1,8 @@
 //! The resources of one module, found by name the way the module declares them.
 
 use crate::{
-    Archive, BodyShape, Clip, Error, GroundKind, Material, Mesh, ParticleSystem, PlantKind,
-    PropKind, Result, Scene, SceneFile, Skeleton, Sky, particles, read, read_text,
+    Archive, BodyShape, Clip, Error, GroundKind, Material, Mesh, ParticleSystem, PictureEffect,
+    PlantKind, PropKind, Result, Scene, SceneFile, Skeleton, Sky, particles, read, read_text,
     tables::{self, Action, Item, Skin, Troop},
     world,
 };
@@ -46,6 +46,8 @@ pub struct Library {
     /// How grounds are made from their codes. A plugin can change it.
     pub recipe: Recipe,
     pub skies: Vec<Sky>,
+    /// What is done to finished pictures, by the names that skies have for it.
+    pub picture_effects: Vec<PictureEffect>,
     /// In the order of their numbers.
     pub particle_systems: Vec<ParticleSystem>,
     scene_files: Files,
@@ -131,6 +133,7 @@ impl Library {
             grounds: vec![],
             recipe: Recipe::original(),
             skies: vec![],
+            picture_effects: vec![],
             particle_systems: vec![],
             scene_files: HashMap::new(),
             warnings: vec![],
@@ -156,6 +159,11 @@ impl Library {
         library.troops = tables::troops(&text).map_err(|e| e.at(&path))?;
         let (path, text) = table("scenes.txt")?;
         library.scenes = world::scenes(&text).map_err(|e| e.at(&path))?;
+        // Modules from before 1.150 have none.
+        if root.join("postfx.txt").is_file() {
+            let (path, text) = table("postfx.txt")?;
+            library.picture_effects = world::picture_effects(&text).map_err(|e| e.at(&path))?;
+        }
         let (path, text) = table("scene_props.txt")?;
         library.props = world::props(&text).map_err(|e| e.at(&path))?;
         // Tables that a module leaves out are those of the game.
@@ -224,6 +232,18 @@ impl Library {
         let own = self.archives[near.source].materials.iter();
         let all = self.archives.iter().rev().flat_map(|a| a.materials.iter().rev());
         named("material", name, own.chain(all), |m| &m.name)
+    }
+
+    /// What is done to a finished picture, by its name.
+    pub fn picture_effect(&self, name: &str) -> Option<&PictureEffect> {
+        self.picture_effects.iter().find(|effect| effect.name.eq_ignore_ascii_case(name))
+    }
+
+    /// The technique that a shader name of a material stands for.
+    pub fn technique(&self, shader: &str) -> Option<&str> {
+        let all = self.archives.iter().rev().flat_map(|archive| &archive.shaders);
+        let mut found = all.filter(|known| known.name.eq_ignore_ascii_case(shader));
+        found.next().map(|known| known.technique.as_str())
     }
 
     /// Every material of the loaded archives.

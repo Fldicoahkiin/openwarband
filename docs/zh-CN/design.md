@@ -99,9 +99,8 @@ naga 的输出有两处由 `shader.rs` 改写或拒绝，所以 naga 的版本�
 | `margin`、`writes_depth` | 用于半透明的表面：低于多少不画，要不要挡住之后画在它后面的 | 0，不挡 |
 | `cover` | 最多三层盖在上面的表面，各层的比例存在一张图的红、绿、蓝里 | 没有 |
 | `two_sided`、`unlit` | 两面都画；不算光和影，照原样显示颜色 | 都不 |
-| `casts_shadow`、`receives_shadow`、`through` | 投影，接收影子，在影子里透过多少光 | 是，是，0 |
-| `direct`、`ambient_power` | 显示多少直射光；顶点颜色在环境光里算几次方 | 1，1 |
-| `by_angle` | 亮度怎样随视线的角度变 | 不变 |
+| `casts_shadow`、`receives_shadow` | 投影，接收影子 | 是，是 |
+| `technique` | 程序自带的[光照规则](#techniques)。不能和 `surface` 一起用 | 没有 |
 | `surface` | 作者写的[表面函数](surfaces.md)。不能用于 `Multiply` | 没有 |
 
 然后每帧给一个 `Frame`：
@@ -112,9 +111,10 @@ naga 的输出有两处由 `shader.rs` 改写或拒绝，所以 naga 的版本�
 | `lights`、`only_light` | 任意数量的平行光和点光。绘制项可以只受自己的一盏点光照，不受全部的灯照 |
 | `sky`、`ground` | 来自上方和下方的环境光 |
 | `sky_map` | 一张天空全景图，在两个颜色之外再给场景加光，也可以当背景。看起来多亮和照出来多亮是两个数 |
-| `fog`、`background`、`time` | 雾的颜色和每米密度、背景色、秒数 |
+| `fog`、`background`、`time` | 雾的颜色和每米的浓度、清屏颜色、秒数 |
+| `encoded` | 雾、玻璃和烟按画面上的数值混合，不按光混合，老游戏是这样做的 |
 | `effects` | 每项[效果](#effects)的开关和设置 |
-| `output` | 曝光、对比度、饱和度、会[适应](#bloom)的眼睛，以及三种色调曲线之一：不用、Khronos PBR Neutral，或胶片的曲线。胶片曲线让亮的颜色变淡，多亮算白色由你定 |
+| `output` | 曝光、对比度、饱和度、会[适应](#bloom)的眼睛，以及三种色调曲线之一：不用、Khronos PBR Neutral，或胶片的曲线。胶片曲线让亮的颜色变淡，多亮算白色由你定。写了 `develop` 时，用[原版的曝光和泛光](places.md#exposure)代替这些和光晕 |
 | `joints` | 这一帧所有骨架的骨骼矩阵，一个接一个 |
 | `draws` | 网格、材质、世界变换、颜色、贴图偏移，以及 `joints` 中的一段 |
 | `values` | 用了表面函数的绘制项，各自的数值 |
@@ -189,8 +189,9 @@ Direct3D 11 的共享目标图是一张 `D3D11_RESOURCE_MISC_SHARED` 贴图。�
 | `transparent` | 在合成好的颜色上画半透明的东西 | 开环境光遮蔽或时间性抗锯齿时，其他时候并在 `scene` 里 |
 | `strokes` | 每帧都变的三角形。它们读场景的深度，在表面前面变淡，或者画在表面上 | 有 `Over::strokes` 时 |
 | `temporal` | 和上一帧混合后的颜色 | 开时间性抗锯齿时 |
-| `adaptation` | 整张画面有多亮，眼睛适应到了哪一步 | 输出设置里有 `adaptation` 时 |
+| `adaptation` | 整张画面有多亮，眼睛适应到了哪一步 | 输出设置里有 `adaptation` 或 `develop` 时 |
 | `bloom` | 比白色更亮的部分，一级级缩小，再一级级放大回来 | 开光晕时 |
+| `shrink`、`glow` | 画面缩小的一份，和其中亮的部分模糊以后的样子 | 输出设置里有 `develop` 时 |
 | `output` | 曝光、光晕、对比度、色调曲线、sRGB 编码，写进目标图 | 8 位目标图 |
 | `sheets` | 画好的画面上面的平面图，用来画菜单和文字。按屏幕上的数值混合，和游戏的菜单一样。一张画过以后留在显卡上，换内容时才重写 | 有 `Over::sheets` 时 |
 
@@ -237,6 +238,27 @@ Direct3D 11 的共享目标图是一张 `D3D11_RESOURCE_MISC_SHARED` 贴图。�
 
 盖在另一个表面上的那几层，在算光之前先按比例混合颜色和法线。游戏场景的地面就是这样画的。
 
+<a id="techniques"></a>
+### 自己的光照规则
+
+材质写了 `technique`，上面这些就都交给一个 WGSL 函数。它拿到表面上的一点，返回直射光、环境光和 alpha：
+
+```rust
+let text = "fn technique(v: Varying) -> Lit {
+    let texel = textureSample(base_map, surface_sampler, v.uv) * material.color * v.color;
+    let bright = select(0.4, 1.0, dot(normalize(v.normal), lights[0].place.xyz) > 0.3);
+    return Lit(texel.rgb * bright, vec3f(0.0), texel.a);
+}";
+let code = TechniqueCode::new("toon", &[text], renderer.adapter().api, one_by_one)?;
+let id = renderer.create_technique(code);
+let technique = Technique { id, second: None, around: None, gloss: [0.0; 3], power: 1.0 };
+let material = Material { technique: Some(technique), ..Material::default() };
+```
+
+这个函数能用 `mesh.wgsl` 和 `scene.wgsl` 里声明的一切：贴图、灯、`shadow_light` 和 `surface_normal`。`second`、`around`、`gloss` 和 `power` 是什么意思由函数自己定。影子贴图、雾和半透明和别的材质一样。[游戏里的材质](places.md#materials)都是这样做的。
+
+这是给程序用的。插件作者写[表面函数](surfaces.md)，它会经过检查，不会让显卡停住。
+
 <a id="from-highlight"></a>
 ### 从游戏的材质换算
 
@@ -270,7 +292,7 @@ Direct3D 11 的共享目标图是一张 `D3D11_RESOURCE_MISC_SHARED` 贴图。�
 | 法线贴图 | 切线空间，读红、绿、蓝三个通道 | |
 | 高光 | 见[上文](#light-and-material)。关掉后是 Lambert | |
 | 阴影 | 第一盏要求投影的平行光。最多四级，`split` 为 0 时等距分，为 1 时等比分。边缘用圆盘上的 24 个采样点过滤，采样点顺着表面的坡度走 | 距离 80 米，4 级，2048 纹素，`split` 0.8，边缘 2 厘米 |
-| 环境光遮蔽 | 每个像素沿两条线在深度图里找地平线，方法来自 Jimenez 等人的 “Practical Realtime Strategies for Accurate Indirect Occlusion”，2016。只让环境光变暗 | 半径 0.6 米，强度 1 |
+| 环境光遮蔽 | 每个像素沿两条线在深度图里找地平线，方法来自 Jimenez 等人的 “Practical Realtime Strategies for Accurate Indirect Occlusion”，2016。只让环境光变暗。原版没有这一项，所以游戏里的场景默认不开 | 半径 0.6 米，强度 1 |
 | 时间性抗锯齿 | 像素内八个偏移，历史跟着每个点的运动走，超出周围颜色的部分截掉 | |
 | [光晕](#bloom) | 比白色更亮的光，经过一半、四分之一……大小的图散开，方法来自 Jimenez 的 “Next Generation Post Processing in Call of Duty: Advanced Warfare”，2014 | 强度 0.25，宽度 2 |
 
@@ -351,5 +373,5 @@ Direct3D 11 的共享目标图是一张 `D3D11_RESOURCE_MISC_SHARED` 贴图。�
 - [ ] 半透明的绘制项和阴影图也不画被挡住的部分。
 - [ ] 没有切线的网格自动得到切线，显示法线贴图。
 - [ ] 人物有头发和胡子，各有各的脸。
-- [ ] C 接口里也有 `normal_scale`、`margin`、`occlusion`、`emission`、`finish`、`direct`、`through`、`by_angle`、`ambient_power` 和 `surface`，以及 `Frame` 的 `only_light` 和 `values`。
+- [ ] C 接口里也有 `normal_scale`、`margin`、`occlusion`、`emission`、`finish`、`surface` 和 `technique`，以及 `Frame` 的 `only_light`、`values`、`encoded` 和 `develop`。
 - [ ] 在 Linux 和 macOS 的真机上，以及各家的显卡上运行。到目前为止，画面都来自 Windows 上的一块显卡，64 位和 32 位的程序都有。

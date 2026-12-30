@@ -14,8 +14,7 @@ use openwarband::{
     tour::{self, Plan},
 };
 use openwarband_render::{
-    Api, Camera, Culled, DeviceOptions, Fog, Frame, Light, LightKind, Output, Renderer, TargetDesc,
-    TargetFormat,
+    Api, Camera, Culled, DeviceOptions, Fog, Frame, Output, Renderer, TargetDesc, TargetFormat,
 };
 use std::collections::BTreeMap;
 
@@ -102,10 +101,11 @@ fn the_painted_sun_stands_where_the_light_comes_from() {
     for hour in [6, 12] {
         let place = Place { scene: "scn_village_1".into(), hour, ..Default::default() };
         let mut scene = day::visit(&library, place, [256; 2]).unwrap();
-        let sun = towards_sun(sky(&library.skies, hour).unwrap());
+        let sun = towards_sun(sky(&library.skies, hour, 0).unwrap());
         scene.camera.look([200.0, 200.0, 900.0], sun.into());
         // So dark that only the disc of the sun is left.
-        (scene.exposure, scene.tone_curve) = (0.01, ToneCurve::None);
+        (scene.exposure, scene.tone_curve) = (0.001, ToneCurve::None);
+        (scene.develop, scene.encoded) = (None, false);
         (scene.effects, scene.adaptation) = (Effects::NONE, None);
         let mut stage = Stage::new(&mut renderer, &library, &scene).unwrap();
         let desc = TargetDesc { size: scene.size, format: TargetFormat::Rgba8, shared: false };
@@ -116,12 +116,12 @@ fn the_painted_sun_stands_where_the_light_comes_from() {
         let (count, x, y) =
             bright.fold((0, 0, 0), |(n, x, y), i| (n + 1, x + i % 256, y + i / 256));
         assert!(count > 0, "no sun at {hour}");
-        // A picture of 60 degrees. Heights in the table differ from the images by up to 8.
+        // A picture of 60 degrees. Heights in the table differ from the images by up to 13.
         let [x, y] =
             [x, y].map(|sum| (sum as f32 / count as f32 / 128.0 - 1.0) * 30f32.to_radians().tan());
         let away = x.hypot(y).atan().to_degrees();
         println!("{count} pixels, {away:.1} degrees from the middle at {hour}");
-        assert!(away < 10.0, "{away} degrees at {hour}");
+        assert!(away < 15.0, "{away} degrees at {hour}");
     }
     assert_eq!(renderer.messages(), [""; 0]);
 }
@@ -149,10 +149,7 @@ fn surfaces_have_the_colour_that_scripts_are_told() {
     let mut renderer = renderer(Api::Direct3d11);
     let desc = TargetDesc { size: [64; 2], format: TargetFormat::Rgba8, shared: false };
     let target = renderer.create_target(&desc).unwrap();
-    let linear = |byte: u8| {
-        let c = f32::from(byte) / 255.0;
-        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-    };
+    let linear = |byte: u8| (f32::from(byte) / 255.0).powf(2.2);
     // Vaults are only there for those who stand below them, so the castle ends under its own.
     let places = [
         ("scn_village_1", f32::INFINITY),
@@ -197,25 +194,14 @@ fn surfaces_have_the_colour_that_scripts_are_told() {
                 50.0,
             );
             let moment = stage.moment(&camera, 0.0, None);
-            // A light straight at it that shows its colour as it is.
-            let light = Light {
-                kind: LightKind::Directional,
-                place: normal.into(),
-                color: [std::f32::consts::PI; 3],
-                range: 0.0,
-                casts_shadow: false,
-            };
             let frame = Frame {
-                lights: &[light],
-                sky: [0.0; 3],
-                ground: [0.0; 3],
+                lights: &[],
+                sky: [1.0; 3],
+                ground: [1.0; 3],
                 sky_map: None,
                 fog: Fog::default(),
                 effects: openwarband_render::Effects::NONE,
-                output: Output {
-                    tone_curve: openwarband_render::ToneCurve::None,
-                    ..Output::default()
-                },
+                output: Output::default(),
                 ..stage.frame(camera, &moment, 0, 0.0, None)
             };
             renderer.render(target, &frame).unwrap();

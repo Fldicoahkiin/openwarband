@@ -20,7 +20,8 @@ struct Frame {
     corner: vec4f,
     across: vec4f,
     down: vec4f,
-    // Ambient radiance arriving from straight up and straight down.
+    // Ambient radiance arriving from straight up and straight down. The last number of `ground` is 1 if the
+    // picture holds light to the power of 1 / 2.2.
     sky: vec4f,
     ground: vec4f,
     // rgb radiance of a white texel of the sky map as it is seen, a its turn in radians
@@ -33,7 +34,8 @@ struct Frame {
     counts: vec4f,
     // x normal maps, y specular, z sky map, w 1 when things have a place before
     switches: vec4f,
-    // x seconds, y 1 to keep ambient light apart, z resolution of the shadow maps
+    // x seconds, y 1 to keep ambient light apart, z resolution of the shadow maps, w factor of highlights
+    // in the techniques of games that count light as Warband does
     numbers: vec4f,
 }
 
@@ -172,13 +174,8 @@ fn unpacked(texel: vec4f) -> vec3f {
 }
 
 fn covered(below: Texels, share: f32, color: vec3f, normal: vec3f) -> Texels {
-    var mixed = mix(below.color.rgb, color, share);
-    if material.cover_options.w > 1.5 {
-        // A square root is as near to sRGB as eyes can tell, and costs less.
-        let root = mix(sqrt(below.color.rgb), sqrt(color), share);
-        mixed = root * root;
-    }
-    return Texels(vec4f(mixed, below.color.a), mix(below.normal, normal, share));
+    let mixed = vec4f(mix(below.color.rgb, color, share), below.color.a);
+    return Texels(mixed, mix(below.normal, normal, share));
 }
 
 fn texels(uv: vec2f) -> Texels {
@@ -225,7 +222,7 @@ fn surface_normal(v: Varying, texel: vec3f) -> vec3f {
     let normal = normalize(v.normal);
     let sample = texel * 2.0 - 1.0;
     let along = v.tangent.xyz - normal * dot(normal, v.tangent.xyz);
-    let mapped = max(material.options.y, min(material.cover_options.w, 1.0)) * frame.switches.x;
+    let mapped = max(material.options.y, material.cover_options.w) * frame.switches.x;
     if mapped == 0.0 || dot(along, along) < 1e-8 {
         return normal;
     }
@@ -235,19 +232,6 @@ fn surface_normal(v: Varying, texel: vec3f) -> vec3f {
     let slope = sample.xy * material.finish.xy;
     return normalize(tangent * slope.x + bitangent * slope.y + normal * sample.z);
 }
-
-//@ // Which way a surface faces that has been moved by a height, from how the height changes over the
-//@ // picture. Mikkelsen, "Bump Mapping Unparametrized Surfaces on the GPU", 2010.
-//@ fn swollen(world: vec3f, normal: vec3f, height: f32) -> vec3f {
-//@     let across = dpdx(world);
-//@     let down = dpdy(world);
-//@     let right = cross(down, normal);
-//@     let up = cross(normal, across);
-//@     let size = dot(across, right);
-//@     let slope = sign(size) * (dpdx(height) * right + dpdy(height) * up);
-//@     let tilted = abs(size) * normal - slope;
-//@     return select(normal, normalize(tilted), dot(tilted, tilted) > 1e-30);
-//@ }
 
 const TAPS: u32 = 24u;
 
@@ -328,63 +312,6 @@ fn sky_position(d: vec3f) -> vec2f {
     return vec2f(heading / (2.0 * PI) + 0.5, acos(up) / PI);
 }
 
-// Ambient light on a diffuse surface, as the radiance a white one would show.
-fn ambient_diffuse(normal: vec3f) -> vec3f {
-    var light = mix(frame.ground.rgb, frame.sky.rgb, normal.z * 0.5 + 0.5);
-    if frame.switches.z != 0.0 {
-        let uv = sky_position(normal);
-        let sky = textureSampleLevel(sky_light, sky_sampler, uv, SKY_LAYERS, 0.0).rgb;
-        light += sky * frame.sky_radiance.rgb;
-    }
-    return light;
-}
-
-// Ambient light from around a direction, blurred by roughness.
-fn ambient_specular(d: vec3f, roughness: f32) -> vec3f {
-    let width = max(roughness * roughness, 0.02);
-    var light = mix(frame.ground.rgb, frame.sky.rgb, smoothstep(-width, width, d.z));
-    if frame.switches.z != 0.0 {
-        let uv = sky_position(d);
-        let layer = roughness * f32(SKY_LAYERS - 1);
-        let below = i32(layer);
-        let above = min(below + 1, SKY_LAYERS - 1);
-        let a = textureSampleLevel(sky_light, sky_sampler, uv, below, 0.0).rgb;
-        let b = textureSampleLevel(sky_light, sky_sampler, uv, above, 0.0).rgb;
-        light += mix(a, b, fract(layer)) * frame.sky_radiance.rgb;
-    }
-    return light;
-}
-
-// Share of ambient light that a surface reflects towards the eye: x for each unit of reflectance,
-// y on top of that. A fit published by Brian Karis, "Physically Based Shading on Mobile".
-fn ambient_reflectance(roughness: f32, facing: f32) -> vec2f {
-    let r = roughness * vec4f(-1.0, -0.0275, -0.572, 0.022) + vec4f(1.0, 0.0425, 1.04, -0.04);
-    let a = min(r.x * r.x, exp2(-9.28 * facing)) * r.x + r.y;
-    return vec2f(-1.04, 1.04) * a + r.zw;
-}
-
-// The Cook-Torrance highlight with the GGX distribution, Smith's height-correlated masking and
-// Schlick's Fresnel term. rgb highlight, a what is left for diffuse.
-fn highlight(normal: vec3f, eye: vec3f, light: vec3f, reflectance: vec3f, roughness: f32) -> vec4f {
-    let middle = normalize(eye + light);
-    let nl = clamp(dot(normal, light), 0.0, 1.0);
-    let nv = max(dot(normal, eye), 1e-3);
-    let nh = clamp(dot(normal, middle), 0.0, 1.0);
-    let vh = clamp(dot(eye, middle), 0.0, 1.0);
-    let alpha = roughness * roughness;
-    let square = alpha * alpha;
-    let d = nh * nh * (square - 1.0) + 1.0;
-    let distribution = square / (PI * d * d);
-    let masking = 0.5 / (nl * sqrt(nv * nv * (1.0 - square) + square)
-        + nv * sqrt(nl * nl * (1.0 - square) + square));
-    let rise = pow(1.0 - vh, 5.0);
-    // Nothing real reflects less than 2 % straight on, so less stands for a cavity.
-    let edge = clamp(50.0 * max(reflectance.r, max(reflectance.g, reflectance.b)), 0.0, 1.0);
-    let fresnel = reflectance + (edge - reflectance) * rise;
-    let most = max(fresnel.r, max(fresnel.g, fresnel.b));
-    return vec4f(fresnel * distribution * masking, 1.0 - most);
-}
-
 struct Lit {
     // Light with a known direction
     direct: vec3f,
@@ -392,121 +319,14 @@ struct Lit {
     alpha: f32,
 }
 
-// Leaves out what has less alpha than the material asks for, and anything not from `low` to `high`.
+// Leaves out what has less alpha than the material asks for, and anything not from `low` to `high`. What a
+// point looks like in the light is up to the technique, which comes behind this file.
 fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
-    let from_textures = texels(v.uv);
-    let texel = from_textures.color;
-    let shine = textureSample(specular_map, surface_sampler, v.uv);
-    var normal = surface_normal(v, from_textures.normal);
-    let plane = normalize(cross(dpdx(v.world), dpdy(v.world)));
-    let flat = select(plane, -plane, dot(plane, v.normal) < 0.0);
-    var color = texel * v.color;
-    let eye = normalize(frame.eye.xyz - v.world);
-    var wanted = material.reflectance.rgb * shine.rgb;
-    if material.metal.a != 0.0 {
-        let metal = material.metal.rgb * shine.rgb * v.color.rgb;
-        wanted = mix(material.reflectance.rgb, metal, material.metal.a * shine.a);
-    }
-    var roughness = material.reflectance.a;
-    if material.finish.z >= 0.0 {
-        let share = material.finish.z * shine.b;
-        wanted = mix(material.reflectance.rgb, color.rgb, share);
-        // Without highlights metal keeps its colour, or it would be black.
-        color = vec4f(color.rgb * (1.0 - share * frame.switches.y), color.a);
-        roughness *= shine.g;
-    } else if material.finish.z < -1.0 {
-        roughness = 1.0 - (1.0 - roughness) * shine.a;
-    }
-    roughness = max(roughness, 0.045);
-    // Whether it glows and what keeps ambient light out is the same for a whole material.
-    var emission = material.emission.rgb;
-    if dot(emission, emission) != 0.0 {
-        emission *= textureSample(emission_map, surface_sampler, v.uv).rgb;
-    }
-    var open = 1.0;
-    if material.finish.w != 0.0 {
-        open = mix(1.0, textureSample(occlusion_map, surface_sampler, v.uv).r, material.finish.w);
-    }
-    let most = max(wanted.r, max(wanted.g, wanted.b));
-    // Scaled as a whole, so that the colour stays.
-    var reflectance = wanted * min(material.limits.x / max(most, 1e-6), 1.0);
-    //@ load_now(v.values);
-    //@ let smooth_normal = normalize(v.normal);
-    //@ let rest_normal = normalize(v.rest_normal);
-    //@ if DISPLACES {
-    //@     let here = Vertex(v.rest, rest_normal, v.world, smooth_normal, v.uv, v.color);
-    //@     normal = swollen(v.world, normal, dot(moved(here), smooth_normal));
-    //@ }
-    //@ let from_model = Surface(color.rgb, color.a, normal, roughness, reflectance, emission);
-    //@ let made = author_surface(Point(
-    //@     v.rest, rest_normal, v.world, smooth_normal, v.uv, v.color, eye, from_model,
-    //@ ));
-    //@ // What is no number becomes black, and nothing is brighter than a target can hold.
-    //@ color = vec4f(clamp(made.color, vec3f(0.0), vec3f(1e4)), clamp(made.alpha, 0.0, 1.0));
-    //@ let length_of_normal = dot(made.normal, made.normal);
-    //@ let usable = length_of_normal > 1e-12 && length_of_normal < 1e12;
-    //@ normal = select(normal, made.normal * inverseSqrt(max(length_of_normal, 1e-12)), usable);
-    //@ roughness = clamp(made.roughness, 0.045, 1.0);
-    //@ reflectance = clamp(made.reflectance, vec3f(0.0), vec3f(1.0));
-    //@ emission = clamp(made.emission, vec3f(0.0), vec3f(1e4));
-    if color.a < max(material.options.x, low) || color.a >= high {
+    let lit = technique(v);
+    if lit.alpha < max(material.options.x, low) || lit.alpha >= high {
         discard;
     }
-    if material.options.z == 0.0 {
-        return Lit(color.rgb + emission, vec3f(0.0), color.a);
-    }
-    // What adds its colour is no surface that mirrors, so black adds nothing.
-    let shiny = frame.switches.y != 0.0 && material.options.w == 0.0;
-    var direct = vec3f(0.0);
-    var ambient = color.rgb * ambient_diffuse(normal);
-    if material.corners.x != 1.0 {
-        let corner = max(dot(v.color.rgb, vec3f(0.2126, 0.7152, 0.0722)), 1e-3);
-        ambient *= pow(corner, material.corners.x - 1.0);
-    }
-    if shiny {
-        let nv = clamp(dot(normal, eye), 0.0, 1.0);
-        let fit = ambient_reflectance(roughness, nv);
-        let edge = clamp(50.0 * max(reflectance.r, max(reflectance.g, reflectance.b)), 0.0, 1.0);
-        let mirrored = clamp(reflectance * fit.x + edge * fit.y, vec3f(0.0), vec3f(1.0));
-        let rest = 1.0 - max(mirrored.r, max(mirrored.g, mirrored.b));
-        ambient = ambient * rest + mirrored * ambient_specular(reflect(-eye, normal), roughness);
-    }
-    for (var i = 0u; i < u32(frame.counts.x); i++) {
-        let light = lights[i];
-        if light.place.w != 0.0 && v.light != EVERY_LIGHT && v.light != i {
-            continue;
-        }
-        let offset = light.place.xyz - v.world * light.place.w;
-        let square = max(dot(offset, offset), 1e-4);
-        let towards = offset / sqrt(square);
-        let cosine = max(dot(normal, towards), 0.0);
-        if cosine == 0.0 {
-            continue;
-        }
-        var strength = cosine * material.limits.w;
-        if light.place.w != 0.0 {
-            // Inverse square, windowed so that it reaches zero at the range.
-            let reach = square / max(light.color.a * light.color.a, 1e-4);
-            let window = clamp(1.0 - reach * reach, 0.0, 1.0);
-            strength *= window * window / square;
-        }
-        if f32(i) == frame.counts.y && material.limits.z != 0.0 {
-            strength *= mix(1.0, shadow_light(v.world, flat), material.limits.z);
-        }
-        if shiny {
-            let gloss = highlight(normal, eye, towards, reflectance, roughness);
-            direct += (color.rgb / PI * gloss.a + gloss.rgb) * light.color.rgb * strength;
-        } else {
-            direct += color.rgb / PI * light.color.rgb * strength;
-        }
-    }
-    if material.corners.z != 0.0 {
-        let aside = 1.0 - clamp(dot(normalize(v.normal), eye), 0.0, 1.0);
-        let bright = max(material.corners.y, material.corners.z * pow(aside, 1.75));
-        direct *= bright;
-        ambient *= bright;
-    }
-    return Lit(direct + emission, ambient * open, color.a);
+    return lit;
 }
 
 fn shade(v: Varying) -> Lit {
@@ -517,9 +337,20 @@ fn clearness(world: vec3f) -> f32 {
     return exp(-frame.fog.a * distance(world, frame.eye.xyz));
 }
 
+// What the picture holds for a colour: light, or its numbers.
+fn held(light: vec3f) -> vec3f {
+    if frame.ground.a == 0.0 {
+        return light;
+    }
+    return pow(max(light, vec3f(0.0)), vec3f(1.0 / 2.2));
+}
+
+fn fogged(light: vec3f, clear: f32) -> vec3f {
+    return mix(held(frame.fog.rgb), held(light), clear);
+}
+
 fn through_fog(v: Varying, lit: Lit) -> vec4f {
-    let color = mix(frame.fog.rgb, lit.direct + lit.ambient, clearness(v.world));
-    return vec4f(color, lit.alpha);
+    return vec4f(fogged(lit.direct + lit.ambient, clearness(v.world)), lit.alpha);
 }
 
 @fragment fn plain(v: Varying) -> @location(0) vec4f {
@@ -545,7 +376,7 @@ fn through_fog(v: Varying, lit: Lit) -> vec4f {
         ambient = vec4f(lit.ambient * clear, 1.0);
     }
     return Layers(
-        vec4f(mix(frame.fog.rgb, seen, clear), lit.alpha),
+        vec4f(fogged(seen, clear), lit.alpha),
         ambient,
         vec4f(normalize(v.normal) * 0.5 + 0.5, v.still),
         motion(v.now, v.before),
@@ -557,7 +388,11 @@ fn through_fog(v: Varying, lit: Lit) -> vec4f {
     let clear = clearness(v.world);
     if material.options.w == 1.0 {
         let lit = shade(v);
-        return vec4f((lit.direct + lit.ambient) * clear, lit.alpha);
+        return vec4f(held(lit.direct + lit.ambient) * clear, lit.alpha);
+    }
+    if frame.ground.a != 0.0 {
+        let lit = shade(v);
+        return vec4f(mix(vec3f(1.0), held(lit.direct + lit.ambient), lit.alpha * clear), 1.0);
     }
     let texel = textureSample(base_map, surface_sampler, v.uv);
     let color = texel * v.color * material.color;
@@ -582,7 +417,7 @@ fn backdrop_direction(uv: vec2f) -> vec3f {
 @fragment fn backdrop_plain(v: Backdrop) -> @location(0) vec4f {
     let uv = sky_position(backdrop_direction(v.uv));
     let color = textureSampleLevel(sky_map, sky_sampler, uv, 0.0).rgb * frame.sky_strength.rgb;
-    return vec4f(color, 1.0);
+    return vec4f(held(color), 1.0);
 }
 
 @fragment fn backdrop_layered(v: Backdrop) -> Layers {
@@ -593,7 +428,7 @@ fn backdrop_direction(uv: vec2f) -> vec3f {
     let before = (frame.steady_before * vec4f(direction, 0.0)).xyw;
     let color = textureSampleLevel(sky_map, sky_sampler, uv, 0.0).rgb * frame.sky_strength.rgb;
     return Layers(
-        vec4f(color, 1.0),
+        vec4f(held(color), 1.0),
         vec4f(0.0),
         vec4f(0.5, 0.5, 0.5, 1.0),
         motion(now, before),

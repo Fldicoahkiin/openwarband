@@ -1,36 +1,57 @@
 //! What the ground consists of, and what is done to it at the end.
 
 use crate::{
-    Dice, EARTH, GREEN, LAYERS, RIVER_BED, ROCK, Terrain, kind, layered,
+    Code, Dice, EARTH, GREEN, LAYERS, RIVER_BED, ROCK, Terrain, kind, layered,
     region::{DESERT, DESERT_FOREST, FOREST, SNOW, SNOW_FOREST, STEPPE, STEPPE_FOREST},
 };
 
 /// A layer is seen at a corner if there is more of it than this.
 const SEEN: f32 = 0.4;
 
+/// The kinds of ground of a kind of country.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Country {
+    pub earth: u16,
+    /// What grows on the earth in patches.
+    pub green: Option<u16>,
+    /// The kind whose second material shows both of them at once.
+    pub both: Option<u16>,
+}
+
+impl Country {
+    pub fn of(code: Code) -> Self {
+        let (earth, green, both) = match code.region() {
+            STEPPE => (kind::EARTH, Some(kind::STEPPE), Some(kind::STEPPE)),
+            SNOW | SNOW_FOREST => (kind::SNOW, None, None),
+            DESERT | DESERT_FOREST => (kind::DESERT, None, None),
+            FOREST => (kind::FOREST, Some(kind::TURF), Some(kind::FOREST)),
+            STEPPE_FOREST => (kind::FOREST, Some(kind::STEPPE), None),
+            _ => (kind::EARTH, Some(kind::TURF), Some(kind::TURF)),
+        };
+        Self { earth, green, both }
+    }
+
+    /// The kind whose colour the light has that comes back from the ground.
+    pub fn usual(&self) -> u16 {
+        self.both.unwrap_or(self.earth)
+    }
+}
+
 /// Chooses the kind of ground of each layer by the kind of country.
 pub fn kinds(ground: &mut Terrain, dice: &mut Dice) {
     let rock = if dice.number() % 2 == 1 { kind::BROWN_STONE } else { kind::GRAY_STONE };
     dice.number();
-    ground.barrenness = 0.19;
-    let (earth, green) = match ground.code.region() {
-        STEPPE => {
-            dice.number();
-            (kind::EARTH, Some(kind::STEPPE))
-        }
-        SNOW | SNOW_FOREST => (kind::SNOW, None),
-        DESERT | DESERT_FOREST => {
-            ground.barrenness = 0.26;
-            (kind::DESERT, None)
-        }
-        FOREST => (kind::FOREST, Some(kind::TURF)),
-        STEPPE_FOREST => (kind::FOREST, Some(kind::STEPPE)),
-        _ => (kind::EARTH, Some(kind::TURF)),
-    };
+    let region = ground.code.region();
+    if region == STEPPE {
+        dice.number();
+    }
+    ground.barrenness = if matches!(region, DESERT | DESERT_FOREST) { 0.26 } else { 0.19 };
+    let Country { earth, green, both } = Country::of(ground.code);
     ground.layers[ROCK] = Some(rock);
     ground.layers[EARTH] = Some(earth);
     ground.layers[GREEN] = green;
     ground.layers[RIVER_BED] = Some(kind::PEBBLES);
+    ground.both = both;
 }
 
 /// Moves every corner towards the mean of those around it, by a random part of the way.

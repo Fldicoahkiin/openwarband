@@ -67,6 +67,12 @@ enum Command {
         module: String,
         #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u32).range(0..24))]
         hour: u32,
+        /// From 0 for a clear sky to 100
+        #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u32).range(0..=100))]
+        clouds: u32,
+        /// From 0 for clear air to 100
+        #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u32).range(0..=100))]
+        haze: u32,
         /// How much grass grows, compared with the game
         #[arg(long, default_value_t = 1.0)]
         grass: f32,
@@ -367,6 +373,8 @@ fn run(command: Command) -> Result<Value> {
             name,
             module,
             hour,
+            clouds,
+            haze,
             grass,
             soldiers,
             soldiers_at,
@@ -383,7 +391,7 @@ fn run(command: Command) -> Result<Value> {
             let start = Instant::now();
             let library = Library::open(&drawing.device.game, &module)?;
             let loading = milliseconds(start);
-            let place = Place { scene: name, hour, grass, ..Default::default() };
+            let place = Place { scene: name, hour, clouds, haze, grass, ..Default::default() };
             let mut scene = day::visit(&library, place, size)?;
             scene.module = module;
             scene.camera.fov = fov;

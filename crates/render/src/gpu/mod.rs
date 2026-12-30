@@ -472,6 +472,13 @@ impl<T> Slots<T> {
         Some(item)
     }
 
+    /// Everything that is there, with its handles.
+    pub fn entries(&self) -> impl DoubleEndedIterator<Item = (u32, &T)> {
+        self.items.iter().enumerate().filter_map(|(index, (generation, item))| {
+            Some((*generation << INDEX_BITS | index as u32, item.as_ref()?))
+        })
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         self.items.iter().filter_map(|(_, item)| item.as_ref())
     }

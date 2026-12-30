@@ -34,6 +34,7 @@ These go beyond the picture of the original and are off by default. Each can be 
 
 | Effect | What you see | On Direct3D 11 |
 |---|---|---|
+| Ambient occlusion | Corners and creases are darker. In a scene: `"effects": {"ambient_occlusion": {"radius": 0.6, "strength": 1}}` | The same |
 | [ ] Many lights | Every window and torch in a street gives light. The goal is 200 lights in under 3 ms on an RX 6500 XT | The same |
 | [ ] Shadows from lamps | Someone beside a fire bowl casts a moving shadow on the wall | The same |
 | [ ] Skin, hair, cloth and coated metal | Ears glow red, hair has two highlights, and silk looks different from velvet | The same |

@@ -39,7 +39,12 @@ impl SurfaceCode {
         let mut scene = shader(file, "scene", SCENE)?;
         let mut shadow = shader(file, "shadow", SHADOW)?;
         if api == Api::Direct3d11 {
-            prepare(&mut scene, &mut shadow, run)?;
+            use naga::ShaderStage::{Fragment, Vertex};
+            let of_scene = ["plain", "layered", "thick", "thin", "mixed"];
+            let of_scene = of_scene.map(|entry| (Fragment, entry)).into_iter();
+            let of_scene = of_scene.chain([(Vertex, "vertex")]).collect();
+            let of_shadow = vec![(Vertex, "vertex"), (Fragment, "masked")];
+            prepare(&mut [(&mut scene, of_scene), (&mut shadow, of_shadow)], run)?;
         }
         Ok(Self { file: file.clone(), scene, shadow })
     }
@@ -50,32 +55,36 @@ pub fn one_by_one(count: usize, job: Job) {
     (0..count).for_each(job);
 }
 
+/// Shaders with the stages of them that have to be there.
+type Wanted<'s> = (&'s mut Shader, Vec<(naga::ShaderStage, &'static str)>);
+
 /// What Direct3D 11 runs. No other system has its compiler.
 #[cfg(not(windows))]
-fn prepare(_: &mut Shader, _: &mut Shader, _: impl FnOnce(usize, Job)) -> Result<()> {
+pub(crate) fn prepare(_: &mut [Wanted], _: impl FnOnce(usize, Job)) -> Result<()> {
     Err(crate::Error::Unsupported("Direct3D 11 needs Windows".into()))
 }
 
 #[cfg(windows)]
-fn prepare(scene: &mut Shader, shadow: &mut Shader, run: impl FnOnce(usize, Job)) -> Result<()> {
-    use naga::ShaderStage::{Fragment, Vertex};
+pub(crate) fn prepare(wanted: &mut [Wanted], run: impl FnOnce(usize, Job)) -> Result<()> {
     use std::sync::OnceLock;
-    let of_scene = ["plain", "layered", "thick", "thin", "mixed"].map(|entry| (Fragment, entry));
-    let of_scene = [(Vertex, "vertex")].into_iter().chain(of_scene).map(|stage| (false, stage));
-    let of_shadow = [(Vertex, "vertex"), (Fragment, "masked")].map(|stage| (true, stage));
-    let parts: Vec<_> = of_scene.chain(of_shadow).map(|part| (part, OnceLock::new())).collect();
+    let parts = wanted
+        .iter()
+        .enumerate()
+        .flat_map(|(n, (_, stages))| stages.iter().map(move |stage| (n, *stage, OnceLock::new())));
+    let parts: Vec<_> = parts.collect();
+    let compile = |n: usize, (stage, entry)| crate::gpu::compile(&*wanted[n].0, stage, entry);
     let job = |n: usize| {
-        let ((shadowed, (stage, entry)), done) = &parts[n];
-        let shader: &Shader = if *shadowed { shadow } else { scene };
-        done.get_or_init(|| crate::gpu::compile(shader, *stage, entry));
+        let (shader, stage, done) = &parts[n];
+        done.get_or_init(|| compile(*shader, *stage));
     };
     run(parts.len(), &job);
-    for ((shadowed, (stage, entry)), done) in parts {
-        let shader = if shadowed { &mut *shadow } else { &mut *scene };
-        // Whoever ran it may have left some out.
-        let code = done.into_inner();
-        let code = code.unwrap_or_else(|| crate::gpu::compile(shader, stage, entry))?;
-        shader.ready.insert(entry, code);
+    // Whoever ran it may have left some out.
+    let made = parts.into_iter().map(|(shader, stage, done)| {
+        let code = done.into_inner().unwrap_or_else(|| compile(shader, stage));
+        code.map(|code| (shader, stage.1, code))
+    });
+    for (shader, entry, code) in made.collect::<Result<Vec<_>>>()? {
+        wanted[shader].0.ready.insert(entry, code);
     }
     Ok(())
 }

@@ -7,7 +7,7 @@ use crate::{
     place::{self, Placed, Static},
     resources::{self, Catalog, LoadReport, Loaded, Pace, Sphere},
     scene::{Person, Prop, Scene},
-    sky,
+    sky, techniques,
 };
 use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Quat, Vec3};
@@ -485,7 +485,17 @@ impl<'a> Stage<'a> {
         let Loaded { contents, spheres, kept, .. } = &self.loaded;
         let Content { statics, catalog, .. } = &self.content;
         let soils = self.content.place.as_ref().map(|place| place.soils.clone());
-        let (materials, textures) = (catalog.materials.clone(), kept.clone());
+        let (mut materials, textures) = (catalog.materials.clone(), kept.clone());
+        for (_, material) in &mut materials {
+            if let Some(technique) = material.technique {
+                // It counts on the numbers of the texture.
+                let share = techniques::straight(catalog.rules[technique.id.0 as usize]);
+                let darken = |color: &mut f32| *color *= share.powf(1.0 / 2.2);
+                material.color[..3].iter_mut().for_each(darken);
+                let covers = material.cover.iter_mut().flat_map(|cover| &mut cover.surfaces);
+                covers.flatten().flat_map(|surface| &mut surface.color).for_each(darken);
+            }
+        }
         Looks::new(statics, contents, spheres, materials, textures, soils.unwrap_or_default())
     }
 
@@ -547,6 +557,8 @@ impl<'a> Stage<'a> {
             index,
             effects: scene.effects(),
             output: scene.output(),
+            encoded: scene.encoded,
+            gloss: scene.gloss,
             joints: &moment.joints,
             draws: &moment.draws,
             only_light: &moment.only_light,

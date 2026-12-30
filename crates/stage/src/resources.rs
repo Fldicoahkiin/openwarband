@@ -4,13 +4,16 @@
 //! reads and decodes on worker threads, and hands everything to the renderer on the calling thread,
 //! a few megabytes at a time.
 
-use crate::looks::{Kept, Small};
+use crate::{
+    looks::{Kept, Small},
+    techniques,
+};
 use anyhow::{Context, Result};
 use glam::Vec3;
 use openwarband_assets::{Error, Geometry, Library, Located, Part};
 use openwarband_render::{
     Alpha, Cover, CoverSurface, Image, Indices, Material, MaterialId, MeshData, MeshId,
-    PixelFormat, Renderer, TextureId, TextureSource, TextureUse, Vertex, from_highlight,
+    PixelFormat, Renderer, Technique, TechniqueId, TextureId, TextureSource, TextureUse, Vertex,
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -19,25 +22,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Share of light that iron and steel reflect. The game's highlights are often as bright as if it
-/// were several times as much.
-const STEEL: f32 = 0.6;
-
 /// Flag of materials whose surfaces are as bright on every side. Leaves and grass have it.
 const EVEN_LIGHT: u32 = 0x40;
-/// Shares of the sun that leaves show of trees and of smaller plants, and of that what is still there in
-/// the shadow of others. All leaves face straight up. From four pictures of two villages.
-const TREES: [f32; 2] = [0.46, 0.18];
-const PLANTS: [f32; 2] = [0.61, 0.28];
-/// The shader and the way of blending of one material, that of rugs of straw. Pictures show it as
-/// bright as any other out of doors, and twice as bright in a room. Nobody knows why.
-const TWICE: (&str, u32) = ("tex_mul_color_alpha", 7);
-/// Shader of large pieces such as walls. Of all lamps, only the one that shines brightest on the place
-/// of a piece reaches it, as pictures of a tavern and a castle show piece by piece.
-const ONE_LAMP: &str = "bump_static";
-/// How corner colours count for ambient light. In the shade of those pictures they do with a power of
-/// 1.5 of their sRGB values, and with 2.2 for lamps and for the sun.
-const AMBIENT_POWER: f32 = 1.5 / 2.2;
+/// The technique of large pieces such as walls. Of all lamps, only the one that shines brightest on the place
+/// of a piece reaches it.
+const ONE_LAMP: &str = "bumpmap";
 /// Flag of materials for coarse levels of detail.
 const COARSE: u32 = 0x8_0000;
 
@@ -154,8 +143,9 @@ pub struct Catalog<'a> {
     /// With their names. That of the ground is empty: the kind of ground at a place is its name.
     pub materials: Vec<(String, Material)>,
     pub textures: Vec<(TextureEntry, TextureUse)>,
-    /// Whether it is for a room.
-    pub indoors: bool,
+    /// The rules that `materials` have for light. A [`TechniqueId`] there is a position in this list, and what
+    /// it names is one in the table of `techniques`.
+    pub rules: Vec<usize>,
     /// Materials that a single lamp shines on.
     pub one_lamp: HashSet<MaterialId>,
     /// Names that something asked for and nothing has, with how often.
@@ -172,7 +162,7 @@ impl<'a> Catalog<'a> {
             meshes: vec![],
             materials: vec![],
             textures: vec![],
-            indoors: false,
+            rules: vec![],
             one_lamp: HashSet::new(),
             missing: BTreeMap::new(),
             mesh_ids: HashMap::new(),
@@ -245,32 +235,16 @@ impl<'a> Catalog<'a> {
         }
         // Alpha test references of the three margins that a material can ask for.
         let cutoff = [None, Some(8.0), Some(136.0), Some(251.0)][(source.flags >> 12 & 3) as usize];
-        // Materials of skin keep an aged face and its normal map in the slots that hold a second
-        // texture and the reflectance elsewhere.
-        let skin = source.shader.starts_with("faceshader");
-        let specular = source.specular.as_ref().filter(|_| !skin);
-        let even = source.flags & EVEN_LIGHT != 0;
-        let [direct, through] = match source.shader.as_str() {
-            "flora_shader" => TREES,
-            _ if even => PLANTS,
-            _ => [1.0, 0.0],
-        };
-        let twice = (source.shader.as_str(), source.flags >> 8 & 7) == TWICE;
-        let bright = if twice && self.indoors { 2.0 } else { 1.0 };
-        let plain = Material::default();
-        // The game shows no highlight without a map, whatever the numbers say, and mirrors nothing there.
-        // With normals that all point up, leaves would mirror the sky for an eye below them.
-        let (reflectance, roughness) = match specular {
-            Some(_) if !even => from_highlight(source.gloss, source.specular_color),
-            _ => ([0.0; 3], plain.roughness),
-        };
+        let technique = self.library.technique(&source.shader).unwrap_or_default();
+        let rule = techniques::known(technique).unwrap_or_else(|| {
+            *self.missing.entry(format!("technique {technique}")).or_default() += 1;
+            techniques::usual()
+        });
         let material = Material {
-            base_color: self.named(source.diffuse.as_ref(), TextureUse::Color)?,
+            // The rules work with the numbers of textures.
+            base_color: self.named(source.diffuse.as_ref(), TextureUse::Data)?,
             normal: self.named(source.normal.as_ref(), TextureUse::Data)?,
-            specular: self.named(specular, TextureUse::Color)?,
-            reflectance,
-            reflectance_limit: STEEL,
-            roughness,
+            specular: self.named(source.specular.as_ref(), TextureUse::Data)?,
             alpha: match (source.flags >> 8 & 7, cutoff) {
                 // Clothes blend at their hems. As masks they still hide what is behind them, and
                 // temporal antialiasing smooths the hem.
@@ -284,20 +258,31 @@ impl<'a> Catalog<'a> {
                 _ => Alpha::Opaque,
             },
             margin: cutoff.map_or(0.0, |cutoff| cutoff / 256.0),
-            unlit: source.flags & 2 != 0,
-            color: [bright, bright, bright, 1.0],
-            direct,
-            through,
-            ambient_power: if worn { 1.0 } else { AMBIENT_POWER },
             writes_depth: source.flags & 8 == 0,
-            ..plain
+            technique: Some(Technique {
+                id: self.rule(rule),
+                second: self.named(source.second.as_ref(), TextureUse::Data)?,
+                around: self.named(source.environment.as_ref(), TextureUse::Data)?,
+                gloss: source.specular_color,
+                power: source.gloss,
+            }),
+            ..Material::default()
         };
         let id = self.add_material(name, material);
         self.material_ids.insert(key, id);
-        if source.shader == ONE_LAMP {
+        if technique == ONE_LAMP {
             self.one_lamp.insert(id);
         }
         Ok(id)
+    }
+
+    /// The place of a rule in the list of this catalog.
+    pub fn rule(&mut self, rule: usize) -> TechniqueId {
+        let known = self.rules.iter().position(|known| *known == rule);
+        TechniqueId(known.unwrap_or_else(|| {
+            self.rules.push(rule);
+            self.rules.len() - 1
+        }) as u32)
     }
 
     pub fn add_material(&mut self, name: &str, material: Material) -> MaterialId {
@@ -513,6 +498,8 @@ pub fn load(
         });
     }
     let made = |id: Option<TextureId>| id.map(|id| out.textures[id.0 as usize]);
+    let ready = techniques::ready(renderer, &catalog.rules.iter().copied().collect())?;
+    let ready: BTreeMap<usize, TechniqueId> = ready.into_iter().collect();
     for (_, material) in &catalog.materials {
         let cover = material.cover.map(|cover| Cover {
             mask: out.textures[cover.mask.0 as usize],
@@ -530,6 +517,12 @@ pub fn load(
             normal: made(material.normal),
             specular: made(material.specular),
             cover,
+            technique: material.technique.map(|technique| Technique {
+                id: ready[&catalog.rules[technique.id.0 as usize]],
+                second: made(technique.second),
+                around: made(technique.around),
+                ..technique
+            }),
             ..*material
         };
         out.materials.push(renderer.create_material(&material)?);

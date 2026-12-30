@@ -25,7 +25,7 @@ mod river;
 
 pub use code::{Code, Grid, NoCode, region};
 pub use dice::Dice;
-pub use finish::level;
+pub use finish::{Country, level};
 pub use noise::{layered, noise};
 pub use paint::Paint;
 pub use recipe::{Recipe, Step};
@@ -100,6 +100,8 @@ pub struct Terrain {
     pub rows: usize,
     /// The kind of ground of each layer.
     pub layers: [Option<u16>; LAYERS],
+    /// The kind whose second material shows earth and green at once.
+    pub both: Option<u16>,
     /// How steep it has to be for bare rock, as one minus the height of the normal.
     pub barrenness: f32,
     /// Along X first.
@@ -141,6 +143,7 @@ impl Terrain {
             columns,
             rows,
             layers: [None; LAYERS],
+            both: None,
             barrenness: 0.0,
             corners: vec![corner; columns * rows],
             squares: vec![Square::default(); (columns - 1) * (rows - 1)],

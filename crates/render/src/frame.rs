@@ -16,6 +16,8 @@ macro_rules! handles {
 handles! {
     /// A function that an author wrote for surfaces.
     SurfaceId
+    /// Rules for light that a program brings along.
+    TechniqueId
     MeshId
     TextureId
     MaterialId
@@ -164,30 +166,23 @@ pub struct Material {
     pub receives_shadow: bool,
     /// A function that an author wrote for it. It works on everything but surfaces that multiply.
     pub surface: Option<SurfaceId>,
-    /// Share of that light that comes through what throws the shadow. Leaves let some through.
-    pub through: f32,
-    /// Share that it shows of the light of [`Frame::lights`], next to ambient light. Leaves turn every
-    /// way, and show less than a surface that faces the light.
-    pub direct: f32,
-    /// `None` for the same at every angle.
-    pub by_angle: Option<ByAngle>,
-    /// How the colours of its corners count for ambient light, next to all other light: a power, so 1 for
-    /// the same and 0 for not at all. Many games paint shade into the corners that ambient light reaches
-    /// better than that.
-    pub ambient_power: f32,
     /// What lies over the surface in places, such as a path on grass.
     pub cover: Option<Cover>,
+    /// Works out the light of the surface by rules of its own.
+    pub technique: Option<Technique>,
 }
 
-/// How bright a surface is by the angle that it is seen at, as a factor on all its light. Loose ground,
-/// grass and cloth are brightest for who looks along them.
+/// Rules for light that a program brings along, see [`TechniqueCode`](crate::TechniqueCode). It gets the
+/// textures and numbers of the material, and decides itself what they mean.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ByAngle {
-    /// For who looks straight at it, and up to where the curve from `along` comes down to it.
-    pub straight: f32,
-    /// For who looks along it. In between, it is this times the power 1.75 of one minus the cosine of
-    /// the angle between the eye and the way that the surface faces.
-    pub along: f32,
+pub struct Technique {
+    pub id: TechniqueId,
+    /// Two more textures, for materials without a cover.
+    pub second: Option<TextureId>,
+    pub around: Option<TextureId>,
+    /// Colour of the highlight, and the power that makes it narrow.
+    pub gloss: [f32; 3],
+    pub power: f32,
 }
 
 /// What decides how a surface shines, point by point.
@@ -224,9 +219,6 @@ pub struct Cover {
     pub mask_scale: [f32; 2],
     pub mask_offset: [f32; 2],
     pub surfaces: [Option<CoverSurface>; 3],
-    /// Mix the colours as sRGB has them, and not as light. The middle between a dark and a bright
-    /// surface comes out darker, as in games that mix what they have already drawn.
-    pub encoded: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -263,12 +255,9 @@ impl Default for Material {
             writes_depth: false,
             casts_shadow: true,
             receives_shadow: true,
-            through: 0.0,
-            direct: 1.0,
-            by_angle: None,
             surface: None,
-            ambient_power: 1.0,
             cover: None,
+            technique: None,
         }
     }
 }
@@ -411,6 +400,49 @@ pub struct Output {
     pub saturation: f32,
     /// An eye that gets used to dark and to bright places. Without it, the exposure stays.
     pub adaptation: Option<Adaptation>,
+    /// Glow, exposure and curve as Warband has them. It takes the place of everything above and of
+    /// [`Effects::bloom`].
+    pub develop: Option<Develop>,
+}
+
+/// How Warband turns light into a picture. `postfx.txt` has these numbers, under the names that
+/// `module_postfx.py` gives them. The default changes nothing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Develop {
+    /// 0 cuts bright light off, 1 to 3 are three curves that bend it.
+    pub curve: u32,
+    /// `HDRRange`
+    pub range: f32,
+    /// `HDRExposureScaler`, `LuminanceAverageScaler` and `LuminanceMaxScaler`
+    pub exposure: f32,
+    pub mean: f32,
+    pub most: f32,
+    /// `BrightpassTreshold` and `BrightpassPostPower`
+    pub threshold: f32,
+    pub power: f32,
+    /// `BlurStrenght` and `BlurAmount`
+    pub strength: f32,
+    pub amount: f32,
+    /// Get used to how bright the picture is.
+    pub adapts: bool,
+}
+
+impl Default for Develop {
+    fn default() -> Self {
+        Self {
+            curve: 0,
+            range: 1.0,
+            exposure: 1.0,
+            // The brightness that counts without an eye that adapts is half of the middle.
+            mean: 1.7,
+            most: 1.0,
+            threshold: 1.0,
+            power: 1.0,
+            strength: 1.0,
+            amount: 0.0,
+            adapts: false,
+        }
+    }
 }
 
 /// When and how fast an eye gets used to a place.
@@ -454,6 +486,7 @@ impl Default for Output {
             contrast: 1.0,
             saturation: 1.0,
             adaptation: None,
+            develop: None,
         }
     }
 }
@@ -638,6 +671,11 @@ pub struct Frame<'a> {
     pub index: u32,
     pub effects: Effects,
     pub output: Output,
+    /// Mix, add and multiply the numbers of the picture, which are light to the power of 1 / 2.2, and not
+    /// light. Fog, glass, smoke and flames of older games look right only like this.
+    pub encoded: bool,
+    /// Factor of the highlights of materials with a [`Technique`].
+    pub gloss: f32,
     /// Joint matrices of every skeleton, from the mesh's bind pose to the skeleton's space.
     pub joints: &'a [Affine],
     pub draws: &'a [Draw],
@@ -670,6 +708,8 @@ impl Frame<'_> {
             index: 0,
             effects: Effects::default(),
             output: Output::default(),
+            encoded: false,
+            gloss: 1.0,
             joints: &[],
             draws: &[],
             only_light: &[],

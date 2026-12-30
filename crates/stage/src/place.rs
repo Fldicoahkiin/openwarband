@@ -12,6 +12,7 @@ use glam::{Affine3A, Mat3, Vec2, Vec3};
 use openwarband_assets::{DayTime, Object, ObjectKind, Part, PropLight, Sky};
 use openwarband_render::{Light, LightKind, Material, MaterialId, MeshId};
 use serde::Serialize;
+use std::f32::consts::PI;
 
 /// Something that does not move.
 pub struct Static {
@@ -72,15 +73,17 @@ pub struct Placed {
     pub report: PlaceReport,
 }
 
-/// The sky for an hour of a day without clouds.
-pub fn sky(skies: &[Sky], hour: u32) -> Option<&Sky> {
+/// The sky for an hour of a day, with a high range if there is one. `clouds` go from 0 to 100, of which 100 is
+/// the second degree of the table. The third is for rain and storms.
+pub fn sky(skies: &[Sky], hour: u32, clouds: u32) -> Option<&Sky> {
     let time = match hour {
         7..=17 => DayTime::Day,
         5 | 6 | 18 | 19 => DayTime::Dawn,
         _ => DayTime::Night,
     };
-    let fits = |sky: &&Sky| sky.time() == time && !sky.hdr();
-    skies.iter().filter(fits).min_by_key(|sky| sky.clouds())
+    let wanted = (clouds.min(100) + 25) / 50;
+    let fits = |sky: &&Sky| sky.time() == time;
+    skies.iter().filter(fits).min_by_key(|sky| (sky.clouds().abs_diff(wanted), !sky.hdr()))
 }
 
 /// Towards the sun of a sky. The heading runs from +X to +Y: at noon the game's sun stands towards
@@ -98,24 +101,21 @@ pub(crate) fn placement(object: &Object) -> Affine3A {
     Affine3A::from_mat3_translation(axes, object.position.into())
 }
 
-/// Radiant intensity of a light of 100 %, and the metres after which it is left out.
-///
-/// The game's files say how bright a light is in per cent, and nothing about how it fades. In pictures
-/// of the first tavern and the first castle it does so with the square of the distance, and with this
-/// brightness for lamps of 133 % as for those of 374 %, on every kind of wall and floor.
-const LAMP: f32 = 22.0;
-const REACH: f32 = 25.0;
+/// How far a lamp reaches for each whole of red, green and blue, in metres.
+const REACH: f32 = 10.0;
 
+/// A lamp of a prop. A white surface that faces a light of 1 from a metre away shows 1.
 fn lamp(place: &Affine3A, light: &PropLight, bright: f32) -> Light {
     // The offset is in metres, whatever the scale of the prop.
     let axes = [place.matrix3.x_axis, place.matrix3.y_axis, place.matrix3.z_axis];
     let [x, y, z] = axes.map(|axis| Vec3::from(axis).normalize_or_zero());
     let offset = x * light.offset[0] + y * light.offset[1] + z * light.offset[2];
+    let color = light.color.map(|c| c * bright);
     Light {
         kind: LightKind::Point,
         place: (Vec3::from(place.translation) + offset).into(),
-        color: light.color.map(|c| c * LAMP * bright),
-        range: REACH,
+        color: color.map(|c| c * PI),
+        range: color.iter().sum::<f32>() * REACH,
         casts_shadow: false,
     }
 }
@@ -270,7 +270,6 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
             ..Default::default()
         },
     };
-    catalog.indoors = scene.indoors();
     let mut site = Site { catalog, out, operations: MOST_OPERATIONS };
     if let Some(mesh) = &scene.mesh {
         site.mesh(mesh, Affine3A::IDENTITY)?;

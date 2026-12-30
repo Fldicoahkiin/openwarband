@@ -99,9 +99,8 @@ Fields of a material, with linear colours:
 | `margin`, `writes_depth` | For transparent surfaces: below which alpha nothing is drawn, and whether they hide what is drawn behind them later | 0, no |
 | `cover` | Up to three surfaces that lie over it, with their shares in red, green and blue of a mask | None |
 | `two_sided`, `unlit` | Drawn from both sides; shown in its colour, without light or shadow | No, no |
-| `casts_shadow`, `receives_shadow`, `through` | Whether it does, and how much light comes through where it is in the shadow | Yes, yes, 0 |
-| `direct`, `ambient_power` | How much it shows of direct light, and the power of vertex colours in ambient light | 1, 1 |
-| `by_angle` | How bright it is by the angle that it is seen at | Always the same |
+| `casts_shadow`, `receives_shadow` | Whether it does | Yes, yes |
+| `technique` | [Rules for light](#techniques) that a program brings along. Not with `surface` | None |
 | `surface` | A [surface function](surfaces.md) of an author. Not with `Multiply` | None |
 
 Then for each frame, one `Frame` value:
@@ -113,8 +112,9 @@ Then for each frame, one `Frame` value:
 | `sky`, `ground` | Ambient radiance from above and below |
 | `sky_map` | A panorama that lights the scene, in addition to the two colours, and can be its backdrop. How bright it looks and how much it lights are two numbers |
 | `fog`, `background`, `time` | Fog colour and density per metre, clear colour, seconds |
+| `encoded` | Mix fog, glass and smoke as numbers of the picture and not as light, as older games do |
 | `effects` | A switch for each [effect](#effects), with its settings |
-| `output` | Exposure, contrast, saturation, an eye that [adapts](#bloom), and one of three tone curves: none, Khronos PBR Neutral, or that of film, which turns bright colours pale and shows a light of your choice as white |
+| `output` | Exposure, contrast, saturation, an eye that [adapts](#bloom), and one of three tone curves: none, Khronos PBR Neutral, or that of film, which turns bright colours pale and shows a light of your choice as white. With `develop`, [exposure and glow of the original](places.md#exposure) take the place of all of that and of bloom |
 | `joints` | Joint matrices of every skeleton in the frame, one after another |
 | `draws` | Mesh, material, world transform, colour, texture offset, and a range of `joints` |
 | `values` | The values of each draw that has a surface function |
@@ -189,8 +189,9 @@ First the frame is checked: every handle exists, every joint range is inside `jo
 | `transparent` | Transparent draws over the composed colour | With ambient occlusion or temporal antialiasing. Otherwise they are part of `scene` |
 | `strokes` | Triangles that change with every picture. They read the depth of the scene, to fade in front of surfaces or to be painted onto them | With `Over::strokes` |
 | `temporal` | Colour blended with the frame before | With temporal antialiasing |
-| `adaptation` | How bright the picture is on the whole, and how far the eye has got used to it | With `adaptation` in the output |
+| `adaptation` | How bright the picture is on the whole, and how far the eye has got used to it | With `adaptation` or `develop` in the output |
 | `bloom` | What is brighter than white, in smaller and smaller images and back | With bloom |
+| `shrink`, `glow` | A small copy of the picture, and what is bright in it, blurred | With `develop` in the output |
 | `output` | Exposure, bloom, contrast, tone curve, sRGB, into the target | For 8-bit targets |
 | `sheets` | Flat pieces over the finished picture, for menus and texts. They are mixed as the numbers of the screen, like the menus of the game. A sheet stays on the card until it is replaced | With `Over::sheets` |
 
@@ -237,6 +238,27 @@ A material can say how much of its surface is metal, and which colour that refle
 
 Surfaces that lie over another one mix its colour and normal before any light is worked out, by the shares in a mask. The ground of the game's scenes is made that way.
 
+<a id="techniques"></a>
+### Rules of your own
+
+A material with a `technique` leaves all of the above to a function in WGSL. It gets a point of the surface and returns its direct light, its ambient light and its alpha:
+
+```rust
+let text = "fn technique(v: Varying) -> Lit {
+    let texel = textureSample(base_map, surface_sampler, v.uv) * material.color * v.color;
+    let bright = select(0.4, 1.0, dot(normalize(v.normal), lights[0].place.xyz) > 0.3);
+    return Lit(texel.rgb * bright, vec3f(0.0), texel.a);
+}";
+let code = TechniqueCode::new("toon", &[text], renderer.adapter().api, one_by_one)?;
+let id = renderer.create_technique(code);
+let technique = Technique { id, second: None, around: None, gloss: [0.0; 3], power: 1.0 };
+let material = Material { technique: Some(technique), ..Material::default() };
+```
+
+The function sees everything that `mesh.wgsl` and `scene.wgsl` declare: the textures, the lights, `shadow_light` and `surface_normal`. `second`, `around`, `gloss` and `power` mean what the function makes of them. Shadow maps, fog and transparency work as for any other material. All [materials of the game](places.md#materials) are made like this.
+
+This is for programs. Authors of plugins write a [surface](surfaces.md), which is checked and cannot stop the graphics card.
+
 <a id="from-highlight"></a>
 ### From the game's materials
 
@@ -270,7 +292,7 @@ All are on by default. Each can be turned off for a caller that has its own.
 | Normal maps | Tangent space, from red, green and blue | |
 | Highlights | As [above](#light-and-material). Off, surfaces are Lambert | |
 | Shadows | Of the first directional light that asks for them. Up to four cascades, in even steps with a `split` of 0 and by a constant ratio with 1. Edges are filtered with 24 samples on a disc that follows the slope of the surface | Distance 80 m, 4 cascades, 2048 texels, `split` 0.8, softness 2 cm |
-| Ambient occlusion | Horizons in the depth image along two lines per pixel, after Jimenez et al., "Practical Realtime Strategies for Accurate Indirect Occlusion", 2016. Darkens ambient light only | Radius 0.6 m, strength 1 |
+| Ambient occlusion | Horizons in the depth image along two lines per pixel, after Jimenez et al., "Practical Realtime Strategies for Accurate Indirect Occlusion", 2016. Darkens ambient light only. Off in places of the game, whose original has none | Radius 0.6 m, strength 1 |
 | Temporal antialiasing | Eight shifts within a pixel, a history that follows the motion of every point, cut off at the colours around the pixel | |
 | [Bloom](#bloom) | Light above white spreads through images of half the size, a quarter and so on, after Jimenez, "Next Generation Post Processing in Call of Duty: Advanced Warfare", 2014 | Strength 0.25, spread 2 |
 
@@ -351,5 +373,5 @@ A new test needs a minimum share of covered pixels, so that two empty pictures d
 - [ ] Transparent draws and shadow maps leave out what is hidden behind something else.
 - [ ] Meshes without tangents get them, and show their normal map.
 - [ ] People have hair and beards, and faces of their own.
-- [ ] The C interface has `normal_scale`, `margin`, `occlusion`, `emission`, `finish`, `direct`, `through`, `by_angle`, `ambient_power` and `surface` too, and `only_light` and `values` of a `Frame`.
+- [ ] The C interface has `normal_scale`, `margin`, `occlusion`, `emission`, `finish`, `surface` and `technique` too, and `only_light`, `values`, `encoded` and `develop` of a `Frame`.
 - [ ] Run on real machines with Linux and macOS, and with graphics cards of all makers. So far the pictures come from one card on Windows, in programs of 64 and of 32 bits.
