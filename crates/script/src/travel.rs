@@ -140,7 +140,7 @@ impl Machine {
     /// Sends the player's party somewhere, or lets it stop. It goes while time passes, see [`Self::travel`]. A
     /// ship that is to go on land sails to the shore, and then `game_on_disembark` runs.
     pub fn send(&mut self, aim: Option<Aim>) {
-        let ship = self.state.campaign.party(0).filter(|party| party.is_ship());
+        let ship = self.state.campaign.main().filter(|party| party.is_ship());
         let from = ship.map(|ship| flat(ship.place));
         let shore = match (aim, from) {
             (Some(Aim::Place(to)), Some(from)) => self.shore(from, to),
@@ -150,7 +150,7 @@ impl Machine {
         campaign.aim = shore.map(|(water, _)| Aim::Place(water)).or(aim);
         campaign.landing = shore.map(|(_, land)| land);
         campaign.rest = None;
-        if let Some(party) = campaign.party_mut(0) {
+        if let Some(party) = campaign.main_mut() {
             party.route.clear();
             party.inside = None;
         }
@@ -177,7 +177,7 @@ impl Machine {
         let campaign = &self.state.campaign;
         let shown = campaign.parties.iter().zip(0i64..).filter(|(party, number)| {
             let there = party.is_enabled() && party.attached_to.is_none() && party.inside.is_none();
-            there && (*number == 0 || party.is_static() || party.seen)
+            there && (*number == campaign.main_party || party.is_static() || party.seen)
         });
         shown.map(|(party, number)| {
             let faction = usize::try_from(party.faction).ok();
@@ -253,7 +253,7 @@ impl Machine {
         let crowd = 1.0 + (people + Party::size(&party.prisoners) as f32) * rules.crowd;
         let night = if self.is_night() { rules.night } else { 1.0 };
         let skill = 1.0 + campaign.pathfinding.max(0) as f32 * rules.pathfinding;
-        let skill = if number == 0 { skill } else { 1.0 };
+        let skill = if number == campaign.main_party { skill } else { 1.0 };
         rules.speed * (1.0 + share * rules.riders) / crowd * night * skill
     }
 
@@ -300,7 +300,7 @@ impl Machine {
         let campaign = &self.state.campaign;
         let place_of =
             |party: i64| campaign.party(party).filter(|p| p.active).map(|p| flat(p.place));
-        if number == 0 {
+        if number == campaign.main_party {
             return match campaign.aim {
                 Some(Aim::Place(place)) => Goal::To(place, None),
                 Some(Aim::Party(party)) => {
@@ -350,7 +350,9 @@ impl Machine {
     fn move_party(&mut self, number: i64, hours: f64, ways: &mut usize) {
         let campaign = &self.state.campaign;
         let Some(party) = campaign.party(number).filter(|party| party.moves()) else { return };
-        if number == 0 && campaign.rest.is_some() || self.fighting.contains(&number) {
+        if number == campaign.main_party && campaign.rest.is_some()
+            || self.fighting.contains(&number)
+        {
             return;
         }
         let (place, ship, inside) = (flat(party.place), party.is_ship(), party.inside);
@@ -369,7 +371,8 @@ impl Machine {
             return;
         }
         let (does, _) = self.state.campaign.party(number).map_or((0, 0), Party::acts);
-        let reach = if number != 0 && does == behaviour::ESCORT { BEHIND } else { TOUCH };
+        let is_player = number == self.state.campaign.main_party;
+        let reach = if !is_player && does == behaviour::ESCORT { BEHIND } else { TOUCH };
         if apart(place, goal) > reach {
             if !self.walk(number, goal, reach, ship, hours, ways) {
                 return;
@@ -403,7 +406,7 @@ impl Machine {
             let way = self.data().map.way(place, goal, &|terrain| self.pace(ship, terrain));
             let Some(mut way) = way else {
                 // It is of no use to look for this one again and again.
-                if number == 0 {
+                if number == self.state.campaign.main_party {
                     self.state.campaign.aim = None;
                 }
                 return false;
@@ -453,7 +456,7 @@ impl Machine {
         if let Some(party) = self.state.campaign.party_mut(number) {
             party.route.clear();
         }
-        if number == 0 {
+        if number == self.state.campaign.main_party {
             self.state.campaign.aim = None;
             if let Some(land) = self.state.campaign.landing.take() {
                 self.disembark(land);
@@ -476,8 +479,8 @@ impl Machine {
                     party.inside = Some(object);
                 }
             }
-            behaviour::ATTACK if object == 0 => self.meet(number, true),
-            behaviour::NEGOTIATE if object == 0 => self.meet(number, true),
+            behaviour::ATTACK if object == campaign.main_party => self.meet(number, true),
+            behaviour::NEGOTIATE if object == campaign.main_party => self.meet(number, true),
             behaviour::ATTACK => self.clash(number, object),
             _ => {}
         }
@@ -538,7 +541,7 @@ impl Machine {
             for side in [attacker, defender] {
                 // Whoever has nobody left is gone. Towns stay.
                 let moves = self.state.campaign.party(side).is_some_and(Party::moves);
-                if moves && side != 0 && !fit(self, side) {
+                if moves && side != self.state.campaign.main_party && !fit(self, side) {
                     self.count_loss(side, false);
                     self.remove_party(side);
                 }
@@ -593,8 +596,10 @@ impl Machine {
         }
         let strengths: Vec<_> = campaign.parties.iter().map(|party| self.strength(party)).collect();
         let mut turned = vec![];
-        for (party, number) in campaign.parties.iter().zip(0i64..).skip(1) {
-            if !out(party) || party.initiative <= 0 || self.fighting.contains(&number) {
+        for (party, number) in campaign.parties.iter().zip(0i64..) {
+            let is_player = number == campaign.main_party;
+            if is_player || !out(party) || party.initiative <= 0 || self.fighting.contains(&number)
+            {
                 continue;
             }
             let [x, y] = square(party.place);
@@ -608,8 +613,11 @@ impl Machine {
                 if far > range || campaign.relation(party.faction, them.faction) >= 0 {
                     continue;
                 }
-                let hidden = other == 0 && campaign.rest.is_some_and(|rest| !rest.attackable);
-                if hidden || now_ignores(party, other, campaign.hours) {
+                let hidden = other == campaign.main_party
+                    && campaign.rest.is_some_and(|rest| !rest.attackable);
+                let ignores =
+                    other == campaign.main_party && party.ignores_player_until > campaign.hours;
+                if hidden || ignores {
                     continue;
                 }
                 let of = |number: i64| strengths[number as usize].max(1.0);
@@ -643,18 +651,18 @@ impl Machine {
 
     /// Tells the module whom the player has begun to see, and whom he has lost out of sight.
     fn see(&mut self) {
-        if let Some(skill) = self.party_skill(0, SPOTTING) {
+        if let Some(skill) = self.party_skill(self.state.campaign.main_party, SPOTTING) {
             self.state.campaign.spotting = skill;
         }
-        if let Some(skill) = self.party_skill(0, PATHFINDING) {
+        if let Some(skill) = self.party_skill(self.state.campaign.main_party, PATHFINDING) {
             self.state.campaign.pathfinding = skill;
         }
         let campaign = &self.state.campaign;
         let range =
             self.rules.map.sight * (1.0 + campaign.spotting as f32 * self.rules.map.spotting);
-        let Some(player) = campaign.party(0).map(|party| flat(party.place)) else { return };
-        let changed: Vec<_> = (campaign.parties.iter().zip(0i64..).skip(1))
-            .filter(|(party, _)| party.active)
+        let Some(player) = campaign.main().map(|party| flat(party.place)) else { return };
+        let changed: Vec<_> = (campaign.parties.iter().zip(0i64..))
+            .filter(|(party, number)| party.active && *number != campaign.main_party)
             .filter_map(|(party, number)| {
                 let is_near = party.is_enabled() && apart(player, flat(party.place)) <= range;
                 (is_near != party.seen).then_some((number, is_near))
@@ -705,8 +713,3 @@ impl Machine {
 /// Skills that count on the map, by `skills.txt`.
 const SPOTTING: i64 = 13;
 const PATHFINDING: i64 = 14;
-
-/// Whether a party has been told to let the player be.
-fn now_ignores(party: &Party, other: i64, now: f64) -> bool {
-    other == 0 && party.ignores_player_until > now
-}

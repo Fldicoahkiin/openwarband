@@ -64,14 +64,26 @@ fn a_host_hears_himself_in_the_next_step_and_others_get_mail() {
     assert_eq!(
         mail,
         [
-            Mail { to: To::Player(1), kind: 5, values: vec![6, 7], text: None },
-            Mail { to: To::Player(1), kind: 9, values: vec![], text: Some("hello".into()) },
+            Mail { to: To::Player(1), kind: 5, values: vec![6, 7], text: None, parts: vec![] },
+            Mail {
+                to: To::Player(1),
+                kind: 9,
+                values: vec![],
+                text: Some("hello".into()),
+                parts: vec![]
+            },
         ]
     );
     assert!(machine.online.take_mail().is_empty());
 
     // What a guest has sent comes with his number, and a text is in the first register.
-    let text = Mail { to: To::Server, kind: 3, values: vec![], text: Some("Praven".into()) };
+    let text = Mail {
+        to: To::Server,
+        kind: 3,
+        values: vec![],
+        text: Some("Praven".into()),
+        parts: vec![],
+    };
     assert!(machine.online.arrive(bo, text));
     machine.step(16.0);
     assert_eq!(answers(&machine, &global, ["$heard", "$from", "$kind"]), [2, 1, 3]);
@@ -241,7 +253,7 @@ fn whoever_gets_the_number_of_another_one_gets_nothing_of_his() {
     let (mut machine, global) = open("seats", module);
     machine.host(None);
     let [ada, _] = [named("Ada"), named("Bo")].map(|who| machine.join(who).unwrap());
-    let mail = || Mail { to: To::Server, kind: 3, values: vec![], text: None };
+    let mail = || Mail { to: To::Server, kind: 3, values: vec![], text: None, parts: vec![] };
     assert!(machine.online.arrive(ada, mail()));
     call(&mut machine, "writes");
     machine.drop_player(1);
@@ -291,6 +303,7 @@ fn what_others_send_is_cut_to_size() {
         kind: 1,
         values: vec![7; 100_000],
         text: Some("王".repeat(1 << 20)),
+        parts: vec![],
     };
     assert!(machine.online.arrive(ada, mail));
     machine.step(16.0);
@@ -300,6 +313,46 @@ fn what_others_send_is_cut_to_size() {
     );
     // A guest only hears the server.
     machine.online.role = Role::Guest;
-    let mail = || Mail { to: To::Player(1), kind: 1, values: vec![], text: None };
+    let mail = || Mail { to: To::Player(1), kind: 1, values: vec![], text: None, parts: vec![] };
     assert!(!machine.online.arrive(ada, mail()) && machine.online.arrive_from_server(mail()));
+}
+
+#[test]
+fn a_message_can_be_put_together_from_parts() {
+    let module = Module::default()
+        .script("writes", "init_position pos1\nposition_set_x pos1 250\nstr_store_string s3 \"Praven\"\nmultiplayer_message_init 2\nmultiplayer_message_put_int 2 -5\nmultiplayer_message_put_int 2 1027 10\nmultiplayer_message_put_string 2 s3\nmultiplayer_message_put_position 2 pos1\nmultiplayer_message_put_coordinate 2 pos1\nmultiplayer_send_composite_message_to_server 8 2\nmultiplayer_message_init 2\nmultiplayer_message_put_string 2 s3\nmultiplayer_send_composite_message_to_server 9 2")
+        .script("game_receive_network_message", "store_script_param $kind 2\ntry_begin\neq $kind 8\nmultiplayer_cur_message_get_int $a\nmultiplayer_cur_message_get_int $b 10\nmultiplayer_cur_message_get_string s7\nmultiplayer_cur_message_get_position pos5\nmultiplayer_cur_message_get_coordinate pos6\nposition_get_x $c pos5\nposition_get_x $d pos6\nelse_try\nassign $e 9\nmultiplayer_cur_message_get_int $e\ntry_end");
+    let (mut machine, global) = open("parts", module);
+    machine.host(Some(named("Ada")));
+    call(&mut machine, "writes");
+    machine.step(16.0);
+    // Ten bits of 1027 are 3.
+    assert_eq!(answers(&machine, &global, ["$a", "$b", "$c", "$d", "$e"]), [-5, 3, 250, 250, 0]);
+    assert_eq!(machine.state.strings[7], "Praven");
+    // A text was read as a number, which is told.
+    assert_eq!(machine.mistakes().count(), 1);
+}
+
+#[test]
+fn the_server_has_a_list_of_scenes_and_names_that_hide_others() {
+    let module = Module::default()
+        .script("rotates", "server_map_rotation_add_map 5\nserver_map_rotation_add_map 6\nserver_map_rotation_add_map 7 0\nserver_map_rotation_set_index 2\nserver_map_rotation_get_map $first 0\nserver_map_rotation_remove_map\nserver_map_rotation_get_count $count\nserver_map_rotation_get_index $at\nserver_map_rotation_remove_map 0\nserver_map_rotation_remove_map 0\nserver_map_rotation_get_count $left\nserver_map_rotation_get_map $none 9")
+        .script("hides", "player_get_unique_id $id 1\nadd_anonymous_player $id \"Nobody\"\nstr_store_player_username s1 1\nstr_store_player_username s2 1 1\nplayer_temp_ban 1 60\nmultiplayer_send_chat_message_to_player 2 0 \"hello\" 1");
+    let (mut machine, global) = open("rotation", module);
+    call(&mut machine, "rotates");
+    assert_eq!(
+        answers(&machine, &global, ["$first", "$count", "$at", "$left", "$none"]),
+        [7, 2, 1, 1, -1]
+    );
+    machine.host(None);
+    machine.join(named("Ada")).unwrap();
+    machine.join(named("Bo")).unwrap();
+    call(&mut machine, "hides");
+    assert_eq!(machine.state.strings[1..3], ["Nobody", "Ada"]);
+    let chat = machine.online.chat.pop_front().unwrap();
+    assert_eq!((chat.to, chat.from, &*chat.text, chat.is_for_team), (2, 0, "hello", true));
+    // A minute later she may come back.
+    assert!(machine.join(named("Ada")).is_none());
+    machine.step(61_000.0);
+    assert!(machine.join(named("Ada")).is_some());
 }

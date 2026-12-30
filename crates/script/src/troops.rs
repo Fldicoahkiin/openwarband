@@ -336,7 +336,7 @@ impl Machine {
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("main_party_has_troop", |m, v| {
         let troop = m.get(v, 0);
-        m.state.campaign.party(0).is_some_and(|p| p.members.iter().any(|s| s.troop == troop))
+        m.state.campaign.main().is_some_and(|p| p.members.iter().any(|s| s.troop == troop))
     }),
     ("player_has_item", |m, v| {
         let item = m.get(v, 0);

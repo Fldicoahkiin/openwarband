@@ -102,7 +102,8 @@ fn aim(machine: &Machine, text: &str) -> Result<Aim, Failure> {
     let party = named.or_else(|| text.parse().ok());
     // The player cannot go to himself.
     let is_there = |party: &i64| {
-        *party != 0 && machine.state.campaign.party(*party).is_some_and(|party| party.is_enabled())
+        *party != machine.state.campaign.main_party
+            && machine.state.campaign.party(*party).is_some_and(|party| party.is_enabled())
     };
     party.filter(is_there).map(Aim::Party).ok_or_else(|| {
         let hint = meant(text, names.iter().map(String::as_str));
@@ -120,7 +121,7 @@ fn aim(machine: &Machine, text: &str) -> Result<Aim, Failure> {
 fn map(machine: &Machine, near: Option<f64>) -> Value {
     let campaign = &machine.state.campaign;
     let round = |number: f32| (f64::from(number) * 100.0).round() / 100.0;
-    let Some(player) = campaign.party(0) else { return Value::Null };
+    let Some(player) = campaign.main() else { return Value::Null };
     let [x, y, _] = player.place;
     let mut told = object(json!({
         "place": [round(x), round(y)],
@@ -130,7 +131,7 @@ fn map(machine: &Machine, near: Option<f64>) -> Value {
     }));
     if let Some(near) = near {
         let far = |seen: &Seen| (seen.place.place[0] - x).hypot(seen.place.place[1] - y);
-        let mut seen: Vec<_> = (machine.seen().filter(|seen| seen.number != 0))
+        let mut seen: Vec<_> = (machine.seen().filter(|seen| seen.number != campaign.main_party))
             .map(|seen| (far(&seen), seen))
             .filter(|(far, _)| f64::from(*far) <= near)
             .collect();

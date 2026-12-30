@@ -181,9 +181,15 @@ impl Machine {
         self.tell_module("game_multiplayer_event_duel_offered", &[agent]);
     }
 
-    /// The answer to a request of a script, such as `12|Player|100`: the numbers go into the registers for
-    /// numbers, and everything else into those for texts.
+    /// The answer to a request of `send_message_to_url`, such as `12|Player|100`.
     pub fn url_response(&mut self, answer: &str) {
+        let counts = self.split_answer(answer);
+        self.tell_module("game_receive_url_response", &counts);
+    }
+
+    /// Puts the numbers of an answer into the registers for numbers, and everything else into those for texts.
+    /// It says how many there were of each.
+    pub(crate) fn split_answer(&mut self, answer: &str) -> [i64; 2] {
         let (mut numbers, mut texts) = (0, 0);
         for part in answer.split('|') {
             if let Ok(number) = part.trim().parse::<i64>() {
@@ -196,7 +202,7 @@ impl Machine {
                 texts += 1;
             }
         }
-        self.tell_module("game_receive_url_response", &[numbers as i64, texts as i64]);
+        [numbers as i64, texts as i64]
     }
 
     /// The ship of the player has reached the shore, next to this place on land.

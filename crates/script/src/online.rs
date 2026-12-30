@@ -7,6 +7,7 @@
 use crate::{
     battle::Comes,
     faces::Face,
+    letters::{MOST_PARTS, MailPart},
     machine::{Does, Given, Machine},
     shown::or,
     state::Kind,
@@ -15,7 +16,7 @@ use crate::{
 };
 use openwarband_mission::{Gear, Item, ItemKind, Kind as Being, TEAMS};
 use openwarband_words::say;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 /// Events of a mission, by `header_triggers.py`.
 const PLAYER_JOINED: i64 = -15;
@@ -30,6 +31,11 @@ const MOST_MAIL: usize = 1 << 14;
 const MOST_MAIL_BYTES: usize = 1 << 24;
 
 const MOST_BANS: usize = 1 << 14;
+
+const MOST_CHAT: usize = 256;
+
+/// Scenes that are played one after the other.
+const MOST_ROTATION: usize = 1024;
 
 /// Numbers in one message from somewhere else, and bytes of a name or an identity.
 const MOST_VALUES: usize = 64;
@@ -65,6 +71,8 @@ pub struct Newcomer {
     /// What stays the same whatever he calls himself, such as the number of his account or his address. Bans go
     /// by it, and without one he cannot be banned.
     pub identity: String,
+    /// Where he plays, such as an IP address.
+    pub address: String,
     /// The number of his skin: 0 for a man and 1 for a woman in Native.
     pub gender: i64,
     pub banner: i64,
@@ -91,6 +99,8 @@ pub struct Player {
     pub kills: i64,
     pub deaths: i64,
     pub ping: i64,
+    /// The party that he leads on a map that several people share, or -1.
+    pub party: i64,
     pub is_muted: bool,
     /// A menu or something like it is open in front of him.
     pub is_busy: bool,
@@ -102,7 +112,7 @@ pub struct Player {
 
 impl Player {
     fn new(mut about: Newcomer, ticket: u64) -> Self {
-        for text in [&mut about.name, &mut about.identity] {
+        for text in [&mut about.name, &mut about.identity, &mut about.address] {
             text.truncate(within(text, LONGEST_NAME).len());
         }
         Self {
@@ -116,6 +126,7 @@ impl Player {
             kills: 0,
             deaths: 0,
             ping: 0,
+            party: -1,
             is_muted: false,
             is_busy: false,
             spawn_items: [None; PLACES],
@@ -142,10 +153,12 @@ pub enum Setting {
     Listed,
     MayRename,
     MayChangeGame,
+    HorseFriendlyFire,
+    Crosshair,
 }
 
 /// What each setting is at first, and its limits. The first values are guesses.
-const SETTINGS: [(i64, [i64; 2]); 11] = [
+const SETTINGS: [(i64, [i64; 2]); 13] = [
     (0, [0, 1]),
     (2, [0, 4]),
     (0, [0, 1]),
@@ -157,6 +170,8 @@ const SETTINGS: [(i64, [i64; 2]); 11] = [
     (0, [0, 1]),
     (1, [0, 1]),
     (1, [0, 1]),
+    (0, [0, 1]),
+    (1, [0, 1]),
 ];
 
 /// What the server says about itself.
@@ -164,7 +179,22 @@ const SETTINGS: [(i64, [i64; 2]); 11] = [
 pub struct Hosting {
     pub name: String,
     pub password: String,
+    /// The passwords of those who may lead the server, who have places of their own, and of programs that lead it
+    /// from elsewhere.
+    pub admin_password: String,
+    pub private_password: String,
+    pub remote_password: String,
     pub welcome: String,
+    /// The scenes that are played one after the other, and which of them is played now.
+    pub rotation: Vec<i64>,
+    pub rotation_at: usize,
+    /// Whether the dead may not move the camera, see only their team, see with the eyes of others, and see only
+    /// players. Nothing if [`Setting::Ghosts`] counts.
+    pub ghosts: Option<[bool; 4]>,
+    /// By `aco_` in `header_common_addon.py`.
+    pub anti_cheat: BTreeMap<i64, i64>,
+    /// What a guest was told when he came in.
+    pub at_connect: Vec<i64>,
     pub most_players: i64,
     /// The same with the places that are only for those with a password of their own.
     pub most_private: i64,
@@ -176,7 +206,15 @@ impl Default for Hosting {
         Self {
             name: String::new(),
             password: String::new(),
+            admin_password: String::new(),
+            private_password: String::new(),
+            remote_password: String::new(),
             welcome: String::new(),
+            rotation: vec![],
+            rotation_at: 0,
+            ghosts: None,
+            anti_cheat: BTreeMap::new(),
+            at_connect: vec![],
             most_players: MOST_PLAYERS,
             most_private: MOST_PLAYERS,
             settings: SETTINGS.map(|(first, _)| first),
@@ -205,6 +243,16 @@ pub struct Tally {
     pub bot_deaths: i64,
 }
 
+/// Something that a player has written to others.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chat {
+    pub to: i64,
+    pub from: i64,
+    pub text: String,
+    /// Only his team reads it.
+    pub is_for_team: bool,
+}
+
 /// Whom a message is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum To {
@@ -213,13 +261,15 @@ pub enum To {
 }
 
 /// A message between scripts on different machines. The module decides what the kinds mean.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Mail {
     pub to: To,
     pub kind: i64,
     pub values: Vec<i64>,
     /// It is in `s0` when the message arrives.
     pub text: Option<String>,
+    /// What `multiplayer_cur_message_…` reads.
+    pub parts: Vec<MailPart>,
 }
 
 impl Mail {
@@ -230,22 +280,27 @@ impl Mail {
             text.truncate(within(text, MOST_TEXT).len());
             text.shrink_to_fit();
         }
+        self.parts.truncate(MOST_PARTS);
+        self.parts = self.parts.into_iter().map(MailPart::cut).collect();
         self
     }
 
     fn bytes(&self) -> usize {
         let text = self.text.as_ref().map_or(0, String::len);
-        size_of::<Self>() + self.values.len() * size_of::<i64>() + text
+        let parts: usize = self.parts.iter().map(MailPart::bytes).sum();
+        size_of::<Self>() + self.values.len() * size_of::<i64>() + text + parts
     }
 }
 
 /// Somebody who may not come back.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Ban {
     pub identity: String,
     pub name: String,
     /// Only until the server ends.
     pub is_short: bool,
+    /// When it ends before that, in milliseconds of the clock of the game.
+    pub ends: Option<f64>,
     /// The player who has banned him.
     pub by: Option<String>,
 }
@@ -258,6 +313,12 @@ pub struct Online {
     pub hosting: Hosting,
     pub tallies: [Tally; TEAMS],
     pub banned: Vec<Ban>,
+    /// What scripts let players write. Whoever connects people takes it, and shows what is for himself.
+    pub chat: VecDeque<Chat>,
+    /// A script wants to go to a server: its address and password.
+    pub wants: Option<[String; 2]>,
+    /// Names that others see instead of the real ones, by the numbers of `player_get_unique_id`.
+    pseudonyms: BTreeMap<i64, String>,
     /// Somebody about whom a script has kept what a ban needs: identity and name.
     remembered: Option<[String; 2]>,
     players: Vec<Option<Player>>,
@@ -339,8 +400,10 @@ impl Online {
         self.bytes = arrived.chain(&self.leaving).map(Mail::bytes).sum();
     }
 
-    fn is_banned(&self, identity: &str) -> bool {
-        !identity.is_empty() && self.banned.iter().any(|ban| ban.identity == identity)
+    fn is_banned(&self, identity: &str, now: f64) -> bool {
+        let counts = |ban: &&Ban| ban.ends.is_none_or(|ends| ends > now);
+        let mut bans = self.banned.iter().filter(counts);
+        !identity.is_empty() && bans.any(|ban| ban.identity == identity)
     }
 
     /// What stays when a game ends: what the server is set to, and the bans that are for ever.
@@ -348,7 +411,8 @@ impl Online {
         let mut banned = std::mem::take(&mut self.banned);
         banned.retain(|ban| !ban.is_short);
         let (hosting, last_ticket) = (std::mem::take(&mut self.hosting), self.last_ticket);
-        Self { hosting, banned, last_ticket, ..Self::default() }
+        let pseudonyms = std::mem::take(&mut self.pseudonyms);
+        Self { hosting, banned, last_ticket, pseudonyms, ..Self::default() }
     }
 
     fn ban(&mut self, ban: Ban) {
@@ -371,12 +435,13 @@ impl Machine {
 
     /// Somebody comes in. The answer is his seat, or nothing if there is no place for him or he is banned.
     pub fn join(&mut self, who: Newcomer) -> Option<Seat> {
+        let now = self.state.milliseconds;
         let online = &mut self.online;
         let free = (1..online.players.len()).find(|at| online.players[*at].is_none());
         let at = free.unwrap_or(online.players.len());
         let identity = within(&who.identity, LONGEST_NAME);
         let is_full = at as i64 >= online.hosting.most_players;
-        if !online.is_server() || is_full || online.is_banned(identity) {
+        if !online.is_server() || is_full || online.is_banned(identity, now) {
             return None;
         }
         if at == online.players.len() {
@@ -428,6 +493,7 @@ impl Machine {
             let Some(script) = self.program().named("game_receive_network_message") else {
                 continue;
             };
+            self.letters.read = mail.parts.into();
             let values: Vec<_> = [from, mail.kind].into_iter().chain(mail.values).collect();
             self.run(script, &values);
         }
@@ -471,8 +537,9 @@ impl Machine {
         Some(gear)
     }
 
-    /// Sends the values from `first` on: what kind of message it is, and then numbers or a text.
-    fn send_mail(&mut self, v: Given, to: To, first: usize, is_text: bool) -> bool {
+    /// Sends the values from `first` on: what kind of message it is, and then numbers, a text, or the number of a
+    /// message register.
+    fn send_mail(&mut self, v: Given, to: To, first: usize, holds: Holds) -> bool {
         // Whoever plays alone has nobody to send it to.
         let is_mine = match (to, self.online.role) {
             (_, Role::Alone) => return true,
@@ -480,13 +547,15 @@ impl Machine {
             (To::Player(player), _) if self.online.player(player).is_none() => return true,
             (To::Player(player), _) => self.online.me == Some(player),
         };
-        let kind = self.get(v, first);
-        let text = is_text.then(|| self.text(v, first + 1));
-        let values = match is_text {
-            true => vec![],
-            false => (first + 1..v.count).map(|at| self.get(v, at)).collect(),
-        };
-        let mail = Mail { to, kind, values, text };
+        let mut mail =
+            Mail { to, kind: self.get(v, first), values: vec![], text: None, parts: vec![] };
+        match holds {
+            Holds::Numbers => {
+                mail.values = (first + 1..v.count).map(|at| self.get(v, at)).collect()
+            }
+            Holds::Text => mail.text = Some(self.text(v, first + 1)),
+            Holds::Parts => mail.parts = self.letter(self.get(v, first + 1)),
+        }
         self.spend(mail.bytes());
         if !self.online.has_room(&mail) {
             return self.stop_for(say!(
@@ -501,6 +570,16 @@ impl Machine {
             self.online.leaving.push_back(mail);
         }
         true
+    }
+
+    /// Bans a player and lets him go.
+    fn ban(&mut self, number: i64, is_short: bool, ends: Option<f64>, by: Option<String>) {
+        let about = self.online.player(number).map(|player| player.about.clone());
+        if let Some(about) = about.filter(|_| self.online.me != Some(number)) {
+            let (identity, name) = (about.identity, about.name);
+            self.online.ban(Ban { identity, name, is_short, ends, by });
+            self.drop_player(number);
+        }
     }
 
     /// Where somebody of a team comes in: at the entry point that is farthest from the next enemy, and at any of
@@ -548,6 +627,29 @@ impl Machine {
         let mission = self.mission.as_ref()?;
         Some(mission.agents.gear[mission.agents.find(agent)?].items)
     }
+}
+
+/// What a message has in it.
+enum Holds {
+    Numbers,
+    Text,
+    Parts,
+}
+
+/// A number for an identity, the same one whenever somebody asks. An identity that is a number gives itself.
+fn number_of(identity: &str) -> i64 {
+    let own = identity.parse::<i64>().ok().filter(|number| (1..1 << 31).contains(number));
+    let mixed = identity.bytes().fold(0xcbf2_9ce4_8422_2325u64, |all, byte| {
+        (all ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    own.unwrap_or(((mixed >> 33) as i64).max(1))
+}
+
+/// The name that others see.
+fn username(m: &Machine, player: i64, is_real: bool) -> String {
+    let Some(player) = m.online.player(player) else { return String::new() };
+    let other = m.online.pseudonyms.get(&number_of(&player.about.identity));
+    other.filter(|_| !is_real).unwrap_or(&player.about.name).clone()
 }
 
 /// Stores something about the player that the second value names, or this if there is none.
@@ -602,12 +704,12 @@ fn place(value: i64) -> Option<usize> {
 }
 
 fn to_server(m: &mut Machine, v: Given) -> bool {
-    m.send_mail(v, To::Server, 0, false)
+    m.send_mail(v, To::Server, 0, Holds::Numbers)
 }
 
 /// The first value names the player.
 fn to_player(m: &mut Machine, v: Given) -> bool {
-    m.send_mail(v, To::Player(m.get(v, 0)), 1, false)
+    m.send_mail(v, To::Player(m.get(v, 0)), 1, Holds::Numbers)
 }
 
 /// `try_for_players`. The server itself can be left out.
@@ -642,13 +744,15 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("multiplayer_send_2_int_to_server", to_server),
     ("multiplayer_send_3_int_to_server", to_server),
     ("multiplayer_send_4_int_to_server", to_server),
-    ("multiplayer_send_string_to_server", |m, v| m.send_mail(v, To::Server, 0, true)),
+    ("multiplayer_send_string_to_server", |m, v| m.send_mail(v, To::Server, 0, Holds::Text)),
     ("multiplayer_send_message_to_player", to_player),
     ("multiplayer_send_int_to_player", to_player),
     ("multiplayer_send_2_int_to_player", to_player),
     ("multiplayer_send_3_int_to_player", to_player),
     ("multiplayer_send_4_int_to_player", to_player),
-    ("multiplayer_send_string_to_player", |m, v| m.send_mail(v, To::Player(m.get(v, 0)), 1, true)),
+    ("multiplayer_send_string_to_player", |m, v| {
+        m.send_mail(v, To::Player(m.get(v, 0)), 1, Holds::Text)
+    }),
     ("multiplayer_find_spawn_point", |m, v| {
         let entry = m.spawn_point(m.get(v, 1), m.get(v, 2) != 0);
         m.put(v, 0, entry);
@@ -768,8 +872,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("str_store_player_username", |m, v| {
-        let name = m.online.player(m.get(v, 1)).map(|player| player.about.name.clone());
-        m.put_text(v, 0, name.unwrap_or_default());
+        let name = username(m, m.get(v, 1), or(m, v, 2, 0) != 0);
+        m.put_text(v, 0, name);
         true
     }),
     ("str_store_player_face_keys", |m, v| {
@@ -782,14 +886,14 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("ban_player", |m, v| {
-        let (number, is_short) = (m.get(v, 0), m.get(v, 1) != 0);
-        let about = |number: i64| m.online.player(number).map(|player| player.about.clone());
-        let by = if v.count > 2 { about(m.get(v, 2)) } else { None };
-        let by = by.map(|about| about.name);
-        if let Some(about) = about(number).filter(|_| m.online.me != Some(number)) {
-            m.online.ban(Ban { identity: about.identity, name: about.name, is_short, by });
-            m.drop_player(number);
-        }
+        let by = if v.count > 2 { m.online.player(m.get(v, 2)) } else { None };
+        let by = by.map(|player| player.about.name.clone());
+        m.ban(m.get(v, 0), m.get(v, 1) != 0, None, by);
+        true
+    }),
+    ("player_temp_ban", |m, v| {
+        let ends = m.state.milliseconds + m.get(v, 1).max(0) as f64 * 1000.0;
+        m.ban(m.get(v, 0), true, Some(ends), None);
         true
     }),
     ("save_ban_info_of_player", |m, v| {
@@ -799,7 +903,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("ban_player_using_saved_ban_info", |m, _| {
         if let Some([identity, name]) = m.online.remembered.take() {
-            m.online.ban(Ban { identity, name, is_short: false, by: None });
+            m.online.ban(Ban { identity, name, is_short: false, ends: None, by: None });
         }
         true
     }),
@@ -864,4 +968,199 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("str_store_server_name", |m, v| text(m, v, |hosting| &hosting.name)),
     ("str_store_server_password", |m, v| text(m, v, |hosting| &hosting.password)),
     ("str_store_welcome_message", |m, v| text(m, v, |hosting| &hosting.welcome)),
+    ("multiplayer_send_composite_message_to_server", |m, v| {
+        m.send_mail(v, To::Server, 0, Holds::Parts)
+    }),
+    ("multiplayer_send_composite_message_to_player", |m, v| {
+        m.send_mail(v, To::Player(m.get(v, 0)), 1, Holds::Parts)
+    }),
+    ("multiplayer_send_chat_message_to_player", |m, v| {
+        let (to, from, is_for_team) = (m.get(v, 0), m.get(v, 1), or(m, v, 3, 0) == 1);
+        if m.online.is_server() && m.online.player(to).is_some() {
+            let text = m.short_text(v, 2);
+            m.online.chat.push_back(Chat { to, from, text, is_for_team });
+            // The oldest ones go first if nobody takes them.
+            if m.online.chat.len() > MOST_CHAT {
+                m.online.chat.pop_front();
+            }
+        }
+        true
+    }),
+    ("multiplayer_set_my_troop", |m, v| {
+        let (me, troop) = (m.online.me, m.get(v, 0));
+        me.and_then(|me| m.online.player_mut(me)).into_iter().for_each(|me| me.troop = troop);
+        true
+    }),
+    ("multiplayer_get_my_gold", |m, v| {
+        let gold = m.online.me.and_then(|me| m.online.player(me)).map_or(0, |me| me.gold);
+        m.put(v, 0, gold);
+        true
+    }),
+    // There is one profile, which is that of whoever plays.
+    ("multiplayer_get_cur_profile", |m, v| {
+        m.put(v, 0, 0);
+        true
+    }),
+    ("multiplayer_get_num_profiles", |m, v| {
+        m.put(v, 0, 1);
+        true
+    }),
+    ("multiplayer_cur_profile_get_skin", |m, v| {
+        m.put(v, 0, m.options.skin);
+        true
+    }),
+    ("multiplayer_connect_to_server", |m, v| {
+        let wanted = [m.short_text(v, 0), m.short_text(v, 1)];
+        m.online.wants = Some(wanted);
+        true
+    }),
+    // Nobody shares a campaign yet.
+    ("multiplayer_is_campaign", |_, _| false),
+    ("player_set_is_admin", |m, v| set(m, v, |player, is| player.about.is_admin = is != 0)),
+    ("player_get_unique_id", |m, v| get(m, v, 0, |player| number_of(&player.about.identity))),
+    ("player_set_skin", |m, v| set(m, v, |player, skin| player.about.gender = skin)),
+    ("player_set_banner_id", |m, v| set(m, v, |player, banner| player.about.banner = banner)),
+    ("player_set_username", |m, v| {
+        let name = m.short_text(v, 1);
+        set(m, v, |player, _| {
+            player.about.name = within(&name, LONGEST_NAME).to_owned();
+        })
+    }),
+    ("player_set_face_keys", |m, v| {
+        let face = Face::read(&m.text(v, 1));
+        set(m, v, |player, _| player.about.face = face.unwrap_or(player.about.face))
+    }),
+    ("player_stop_controlling_agent", |m, v| {
+        let number = m.get(v, 0);
+        let agent = m.online.player_mut(number).and_then(|player| player.agent.take());
+        if m.online.me == Some(number)
+            && let Some(mission) = &mut m.mission
+        {
+            mission.player = None;
+            if let Some(id) = agent.and_then(|agent| mission.agents.find(agent)) {
+                mission.agents.minds[id].steered = false;
+            }
+        }
+        true
+    }),
+    // Everybody has what WSE2 1.1.5.9 has.
+    ("player_get_wse2_version", |m, v| get(m, v, 0, |_| 1159)),
+    ("player_get_party_id", |m, v| get(m, v, -1, |player| player.party)),
+    ("player_set_party_id", |m, v| set(m, v, |player, party| player.party = party)),
+    // The server works everything out itself, so nothing is counted here.
+    ("player_get_anticheat_stat", |m, v| get(m, v, 0, |_| 0)),
+    ("server_set_anticheat_option", |m, v| {
+        let (option, value) = (m.get(v, 0), m.get(v, 1));
+        let options = &mut m.online.hosting.anti_cheat;
+        if options.len() < 256 || options.contains_key(&option) {
+            options.insert(option, value);
+        }
+        true
+    }),
+    ("server_get_anticheat_option", |m, v| {
+        let value = m.online.hosting.anti_cheat.get(&m.get(v, 1)).copied();
+        m.put(v, 0, value.unwrap_or(0));
+        true
+    }),
+    ("team_get_kill_count", |m, v| {
+        let team = m.get(v, 1);
+        m.look(m.online.players.len());
+        let own = m.online.players.iter().flatten().filter(|player| player.team == team);
+        let kills = own.fold(0, |sum: i64, player| sum.saturating_add(player.kills));
+        let bots = usize::try_from(team).ok().and_then(|team| m.online.tallies.get(team));
+        m.put(v, 0, kills.saturating_add(bots.map_or(0, |tally| tally.bot_kills)));
+        true
+    }),
+    ("server_get_horse_friendly_fire", |m, v| tell(m, v, Setting::HorseFriendlyFire)),
+    ("server_set_horse_friendly_fire", |m, v| choose(m, v, Setting::HorseFriendlyFire)),
+    ("server_get_show_crosshair", |m, v| tell(m, v, Setting::Crosshair)),
+    ("server_set_show_crosshair", |m, v| choose(m, v, Setting::Crosshair)),
+    ("server_set_ghost_mode_advanced", |m, v| {
+        let rules = [1, 2, 3, 4].map(|at| m.get(v, at) != 0);
+        m.online.hosting.ghosts = (m.get(v, 0) != 0).then_some(rules);
+        true
+    }),
+    ("server_set_password_admin", |m, v| {
+        m.online.hosting.admin_password = m.short_text(v, 0);
+        true
+    }),
+    ("server_set_password_private", |m, v| {
+        m.online.hosting.private_password = m.short_text(v, 0);
+        true
+    }),
+    ("server_set_password_rcon", |m, v| {
+        m.online.hosting.remote_password = m.short_text(v, 0);
+        true
+    }),
+    ("str_store_server_password_admin", |m, v| text(m, v, |hosting| &hosting.admin_password)),
+    ("str_store_server_password_private", |m, v| text(m, v, |hosting| &hosting.private_password)),
+    ("str_store_server_password_rcon", |m, v| text(m, v, |hosting| &hosting.remote_password)),
+    ("str_store_player_ip", |m, v| {
+        let player = m.online.player(m.get(v, 1)).filter(|_| m.online.is_server());
+        let address = player.map(|player| player.about.address.clone());
+        m.put_text(v, 0, address.unwrap_or_default());
+        true
+    }),
+    ("add_anonymous_player", |m, v| {
+        let (number, name) = (m.get(v, 0), m.short_text(v, 1));
+        if m.online.pseudonyms.len() < MOST_BANS || m.online.pseudonyms.contains_key(&number) {
+            m.online.pseudonyms.insert(number, name);
+        }
+        true
+    }),
+    ("remove_anonymous_player", |m, v| {
+        m.online.pseudonyms.remove(&m.get(v, 0));
+        true
+    }),
+    ("clear_anonymous_players", |m, _| {
+        m.online.pseudonyms.clear();
+        true
+    }),
+    ("get_server_option_at_connect", |m, v| {
+        let at = usize::try_from(or(m, v, 1, 0)).ok();
+        let value = at.and_then(|at| m.online.hosting.at_connect.get(at)).copied();
+        m.put(v, 0, value.unwrap_or(0));
+        true
+    }),
+    ("server_map_rotation_get_count", |m, v| {
+        m.put(v, 0, m.online.hosting.rotation.len() as i64);
+        true
+    }),
+    ("server_map_rotation_get_index", |m, v| {
+        m.put(v, 0, m.online.hosting.rotation_at as i64);
+        true
+    }),
+    ("server_map_rotation_set_index", |m, v| {
+        let at = usize::try_from(m.get(v, 0)).ok();
+        if let Some(at) = at.filter(|at| *at < m.online.hosting.rotation.len()) {
+            m.online.hosting.rotation_at = at;
+        }
+        true
+    }),
+    ("server_map_rotation_get_map", |m, v| {
+        let at = usize::try_from(m.get(v, 1)).ok();
+        let scene = at.and_then(|at| m.online.hosting.rotation.get(at)).copied();
+        m.put(v, 0, scene.unwrap_or(-1));
+        true
+    }),
+    ("server_map_rotation_add_map", |m, v| {
+        let (scene, end) = (m.get(v, 0), m.online.hosting.rotation.len());
+        let at = usize::try_from(or(m, v, 1, end as i64)).unwrap_or(end).min(end);
+        if end < MOST_ROTATION {
+            m.online.hosting.rotation.insert(at, scene);
+        }
+        true
+    }),
+    // One of them always stays.
+    ("server_map_rotation_remove_map", |m, v| {
+        let hosting = &m.online.hosting;
+        let last = hosting.rotation.len().saturating_sub(1);
+        let at = usize::try_from(or(m, v, 0, last as i64)).ok();
+        if let Some(at) = at.filter(|at| last > 0 && *at <= last) {
+            let hosting = &mut m.online.hosting;
+            hosting.rotation.remove(at);
+            hosting.rotation_at = hosting.rotation_at.min(last - 1);
+        }
+        true
+    }),
 ];

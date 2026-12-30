@@ -14,8 +14,11 @@
 use crate::{
     answers::Answers,
     campaign::{Campaign, Data, open, translated},
+    editing::Editing,
     hooks::{Enter, Hooks},
     laws::CampaignLaws,
+    letters::Letters,
+    lua::{Lua, LuaValue},
     menus,
     online::Online,
     operation::{operation, operations},
@@ -25,7 +28,9 @@ use crate::{
         Act, EITHER, GIVE_UP, GIVEN_TEXT, GLOBAL, Instruction, LOCAL, NEGATED, Part, Program,
         QUICK_STRING, REGISTER, STRING, kind, number, tagged,
     },
+    requests::Requests,
     room::Growing,
+    scenes::{SceneState, Touching},
     shown::Tables,
     sight::Sight,
     state::{Kind, State},
@@ -167,7 +172,7 @@ pub enum Event {
     /// A line for the player. The colour is red, green and blue.
     Message { text: String, color: Option<u32>, logged: bool },
     /// What a script has handed to a function of Lua.
-    Lua { function: String, values: Vec<Handed> },
+    Lua { function: String, values: Vec<LuaValue> },
     /// An operation that only whoever shows the game can carry out, such as `play_sound`.
     Asked { operation: &'static str, values: Vec<Handed> },
     /// A sound of `sounds.txt` that begins at a place in the scene, or with nothing the one from there that
@@ -195,11 +200,7 @@ pub enum Handed {
 impl Handed {
     /// What it takes of the memory.
     fn bytes(&self) -> usize {
-        let text = match self {
-            Self::Number(_) => 0,
-            Self::Text(text) => text.len(),
-        };
-        size_of::<Self>() + text
+        size_of::<Self>() + if let Self::Text(text) = self { text.len() } else { 0 }
     }
 }
 
@@ -259,6 +260,17 @@ pub struct Machine {
     pub pointer_on_map: [f32; 2],
     /// Seconds since 1970: universal time, and that of the place where the player is.
     pub now: [i64; 2],
+    /// Where the tables of the module are.
+    pub(crate) folder: Option<PathBuf>,
+    pub(crate) letters: Letters,
+    pub(crate) requests: Requests,
+    pub(crate) scene: SceneState,
+    /// What functions in Lua a script can call.
+    pub lua: Lua,
+    pub editing: Editing,
+    pub touching: Touching,
+    /// How much nearer everything looks when the player looks closely.
+    pub zoom: f64,
     /// Rules that a game may exchange.
     pub laws: CampaignLaws,
     /// The other people in the game, if there are any.
@@ -277,9 +289,9 @@ pub struct Machine {
     /// The instruction that runs, for whoever wants to say where something is wrong.
     here: u32,
     events: Vec<Event>,
-    handed: Vec<Handed>,
+    pub(crate) handed: Vec<LuaValue>,
     /// Bytes of text in the two.
-    waiting: usize,
+    pub(crate) waiting: usize,
     /// Operations that one run may take. A script that never ends is stopped.
     pub most: u64,
     /// Events that may wait until somebody takes them, and the bytes that they and values for Lua may take. A
@@ -360,6 +372,14 @@ impl Machine {
             context_lines: vec![],
             pointer_on_map: [0.0; 2],
             now: [0; 2],
+            folder: None,
+            letters: Letters::default(),
+            requests: Requests::default(),
+            scene: SceneState::default(),
+            lua: Lua::default(),
+            editing: Editing::default(),
+            touching: Touching::default(),
+            zoom: 1.0,
             laws: CampaignLaws::default(),
             online: Online::default(),
             fighting: HashSet::new(),
@@ -443,6 +463,7 @@ impl Machine {
         machine.triggers = triggers;
         machine.data = Arc::new(data);
         machine.words = translation;
+        machine.folder = Some(folder.to_owned());
         Ok(machine)
     }
 
@@ -460,8 +481,9 @@ impl Machine {
         crate::program::is_order(code) || place.is_some_and(|place| self.does[place].0.is_some())
     }
 
-    /// Takes an operation away, as if the engine did not have it. With that, a module can be tried as another
-    /// engine would run it. False if there is no such operation, or if it begins or ends a block.
+    /// Takes an operation away, as if the engine did not have it. Only for tests. False if there is no such
+    /// operation, or if it begins or ends a block.
+    #[doc(hidden)]
     pub fn without(&mut self, operation: &str) -> bool {
         let place = operations().iter().position(|own| own.name == operation);
         let place = place.filter(|at| !crate::program::is_order(operations()[*at].code));
@@ -651,7 +673,7 @@ impl Machine {
 
     /// What has happened since the last time somebody asked.
     pub fn take_events(&mut self) -> Vec<Event> {
-        self.waiting = self.handed.iter().map(Handed::bytes).sum();
+        self.waiting = self.handed.iter().map(LuaValue::bytes).sum();
         std::mem::take(&mut self.events)
     }
 
@@ -740,7 +762,7 @@ impl Machine {
     }
 
     /// Keeps a value for the next call of a function of Lua.
-    pub(crate) fn hand(&mut self, value: Handed) -> bool {
+    pub(crate) fn hand(&mut self, value: LuaValue) -> bool {
         let bytes = value.bytes();
         if self.handed.len() >= MOST_HANDED || !self.wait_for(bytes) {
             let count = self.handed.len();
@@ -754,7 +776,7 @@ impl Machine {
     }
 
     /// Takes the last of the values that were kept.
-    pub(crate) fn take_handed(&mut self, count: i64) -> Vec<Handed> {
+    pub(crate) fn take_handed(&mut self, count: i64) -> Vec<LuaValue> {
         let count = usize::try_from(count).unwrap_or(0).min(self.handed.len());
         self.handed.split_off(self.handed.len() - count)
     }

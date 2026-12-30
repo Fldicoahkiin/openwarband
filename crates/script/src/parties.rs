@@ -211,7 +211,7 @@ fn join(m: &mut Machine, party: i64, to: i64, as_prisoners: bool) -> bool {
 
 /// Adds or takes people of the player's party.
 fn own(m: &mut Machine, prisoners: bool, how: impl FnOnce(&mut Vec<Stack>)) -> bool {
-    if let Some(party) = m.state.campaign.party_mut(0) {
+    if let Some(party) = m.state.campaign.main_mut() {
         how(if prisoners { &mut party.prisoners } else { &mut party.members });
     }
     true
@@ -239,7 +239,7 @@ fn dna(m: &mut Machine, v: Given, is_prisoner: bool) -> bool {
 
 /// The size of the party that a value names, or of the player's.
 fn size(m: &mut Machine, v: Given, prisoners: bool) -> bool {
-    let party = m.state.campaign.party(or(m, v, 1, 0));
+    let party = m.state.campaign.party(or(m, v, 1, m.state.campaign.main_party));
     let size = party.map(|party| {
         Party::size(&party.members) + if prisoners { Party::size(&party.prisoners) } else { 0 }
     });
@@ -248,7 +248,8 @@ fn size(m: &mut Machine, v: Given, prisoners: bool) -> bool {
 
 /// How many of a troop the party that a value names has, or the player's.
 fn count_troop(m: &mut Machine, v: Given, prisoners: bool) -> bool {
-    let (troop, party) = (m.get(v, 1), m.state.campaign.party(or(m, v, 2, 0)));
+    let (troop, party) =
+        (m.get(v, 1), m.state.campaign.party(or(m, v, 2, m.state.campaign.main_party)));
     let count = party.map(|party| {
         let stacks = if prisoners { &party.prisoners } else { &party.members };
         stacks.iter().filter(|stack| stack.troop == troop).map(|stack| stack.count).sum()
@@ -503,8 +504,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         }
         true
     }),
-    ("party_join", |m, _| join(m, m.state.campaign.shown.met.party, 0, false)),
-    ("party_join_as_prisoner", |m, _| join(m, m.state.campaign.shown.met.party, 0, true)),
+    ("party_join", |m, _| {
+        join(m, m.state.campaign.shown.met.party, m.state.campaign.main_party, false)
+    }),
+    ("party_join_as_prisoner", |m, _| {
+        join(m, m.state.campaign.shown.met.party, m.state.campaign.main_party, true)
+    }),
     ("troop_join", |m, v| {
         let troop = m.get(v, 0);
         own(m, false, |stacks| Party::add(stacks, troop, 1))
@@ -514,7 +519,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         own(m, true, |stacks| Party::add(stacks, troop, 1))
     }),
     ("remove_member_from_party", |m, v| {
-        let (troop, party) = (m.get(v, 0), or(m, v, 1, 0));
+        let (troop, party) = (m.get(v, 0), or(m, v, 1, m.state.campaign.main_party));
         if let Some(party) = m.state.campaign.party_mut(party) {
             Party::take(&mut party.members, troop, 1);
         }
@@ -545,7 +550,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             return true;
         };
         let (place, faction) =
-            m.state.campaign.party(0).map_or(([0.0; 3], 0), |party| (party.place, party.faction));
+            m.state.campaign.main().map_or(([0.0; 3], 0), |party| (party.place, party.faction));
         let target = [place[0], place[1]];
         let mut party = Party { name, faction, place, target, ..Party::default() };
         Party::add(&mut party.members, hero, 1);

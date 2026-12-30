@@ -26,6 +26,8 @@ pub struct Options {
     pub edit_mode: i64,
     /// The banner of the player where several people play.
     pub banner: i64,
+    /// What he is there: 0 is a man and 1 a woman in Native.
+    pub skin: i64,
 }
 
 impl Default for Options {
@@ -42,6 +44,7 @@ impl Default for Options {
             realistic_headshots: 0,
             edit_mode: 0,
             banner: 0,
+            skin: 0,
         }
     }
 }
@@ -256,6 +259,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
 /// These change nothing that a script can see. They are told to whoever shows the game, with their values.
 pub(crate) const ASKED: &[&str] = &[
     "ai_mesh_face_group_show_hide",
+    "ai_mesh_face_group_translate",
     "auto_save",
     "change_screen_buy_mercenaries",
     "change_screen_controls",
@@ -275,21 +279,31 @@ pub(crate) const ASKED: &[&str] = &[
     "conversation_screen_auto_update_choice",
     "encounter_attack",
     "end_current_battle",
+    "execute_server_console_command",
     "item_set_horse_skeleton_model",
     "make_screenshot",
     "music_set_culture",
     "music_set_situation",
+    "play_bink_file",
     "play_cue_track",
     "play_sound",
     "play_track",
+    "player_anticheat_report",
     "question_box",
+    "rebuild_shadow_map",
     "send_message_to_url",
     "server_add_message_to_log",
     "set_camera_follow_party",
     "set_forced_lod",
+    "set_physics_delta_time",
+    "set_postfx",
+    "set_river_shader_to_mud",
     "set_shader_param_float",
     "set_shader_param_float4",
+    "set_shader_param_float4x4",
     "set_shader_param_int",
+    "set_show_crosshair",
+    "set_show_use_tooltip",
     "shell_open_url",
     "show_hud",
     "show_item_details",
@@ -309,4 +323,5 @@ pub(crate) const ASKED: &[&str] = &[
     "tutorial_message_set_center_justify",
     "tutorial_message_set_position",
     "tutorial_message_set_size",
+    "update_material",
 ];

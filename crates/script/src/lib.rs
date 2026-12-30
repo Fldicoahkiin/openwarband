@@ -25,6 +25,7 @@ mod campaign;
 mod chance;
 mod clock;
 mod containers;
+mod editing;
 mod expression;
 mod faces;
 mod files;
@@ -33,7 +34,9 @@ mod ground;
 mod hooks;
 mod items;
 mod laws;
+mod letters;
 mod levels;
+mod lua;
 mod machine;
 mod map;
 mod md5;
@@ -49,8 +52,10 @@ mod places;
 mod program;
 mod props;
 mod realms;
+mod requests;
 mod room;
 mod save;
+mod scenes;
 mod screens;
 mod shown;
 mod sight;
@@ -75,19 +80,26 @@ pub use campaign::{
     AT_HAND, About, Campaign, Data, Faction, Item, Names, Next, Party, Quest, Skill, Stack,
     Template, Thing, Troop,
 };
+pub use editing::Editing;
 pub use faces::Face;
 pub use hooks::{Enter, HookId, Operate, OperationHook, ScriptHook, TriggerHook};
 pub use items::ItemPart;
 pub use laws::{CampaignLaws, DnaLaw, ShareLaw, TeachLaw};
+pub use letters::MailPart;
+pub use lua::{Functions, Lua, LuaValue};
 pub use machine::{Called, Event, Handed, Machine, Missing, Mistake, Source, Stopped, Texts};
 pub use map::{Ground, Map};
 pub use menus::{Choice, Menu, Tableau};
-pub use online::{Ban, Hosting, Mail, Newcomer, Online, Player, Role, Seat, Setting, Tally, To};
+pub use online::{
+    Ban, Chat, Hosting, Mail, Newcomer, Online, Player, Role, Seat, Setting, Tally, To,
+};
 pub use openwarband_module::Translation;
 pub use operation::{Operation, Parameter, named, operation, operations};
 pub use outside::{Keys, Options};
 pub use parameters::{LEVELS, MAP, MapRules, PARAMETERS, Rules};
 pub use program::{Part, Program};
+pub use requests::Request;
+pub use scenes::Touching;
 pub use shown::{Making, Met, Shown};
 pub use sight::{Burst, Eye, Flow, Hanging, Holder, Hung, Sight, Skies, Weather};
 pub use state::{Kind, Position, Slots, State};
@@ -96,15 +108,18 @@ pub use travel::{Aim, Battle, Rest, Seen};
 pub use triggers::{Happened, Place};
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 27] = [
-    agents::OPERATIONS,
+const OPERATIONS: [&[(&str, machine::Does)]; 32] = [
     agents::FACTORS.as_flattened(),
+    agents::OPERATIONS,
     clock::OPERATIONS,
     containers::OPERATIONS,
+    editing::OPERATIONS,
     faces::OPERATIONS,
     floats::OPERATIONS,
     ground::OPERATIONS,
     items::OPERATIONS,
+    letters::OPERATIONS,
+    lua::OPERATIONS,
     menus::OPERATIONS,
     numbers::OPERATIONS,
     online::OPERATIONS,
@@ -113,6 +128,8 @@ const OPERATIONS: [&[(&str, machine::Does)]; 27] = [
     places::OPERATIONS,
     props::OPERATIONS,
     realms::OPERATIONS,
+    requests::OPERATIONS,
+    scenes::OPERATIONS,
     screens::OPERATIONS,
     shown::OPERATIONS,
     sight::OPERATIONS,

@@ -5,6 +5,7 @@ use crate::{
     Position,
     campaign::{AT_HAND, open},
     machine::Machine,
+    scenes::{SceneState, in_group},
     sight::ON_INIT_ITEM,
     state::Kind as Kinds,
     triggers::{Happened, Place},
@@ -37,8 +38,8 @@ const START_ALARMED: i64 = 0x10;
 
 /// Metres between people who come in at the same entry point, and how many of them stand side by side. How the
 /// original spreads them is not known.
-const APART: f32 = 1.0;
-const ROW: i64 = 10;
+pub(crate) const APART: f32 = 1.0;
+pub(crate) const ROW: i64 = 10;
 
 /// A mission template.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -66,7 +67,7 @@ pub struct Record {
 
 impl Record {
     /// The team that it says, or -1.
-    fn team(&self) -> i32 {
+    pub(crate) fn team(&self) -> i32 {
         match (self.flags >> 12 & 7) as i32 - 1 {
             -1 if self.flags & DEFENDERS != 0 => 0,
             -1 if self.flags & ATTACKERS != 0 => 1,
@@ -175,6 +176,7 @@ impl Machine {
             }
         }
         self.mission = Some(Box::new(mission));
+        self.scene = SceneState::default();
         // What the mission before has kept with its people and its teams is gone.
         self.state.slots_mut(Kinds::Agent).room(0);
         self.state.slots_mut(Kinds::Team).room(0);
@@ -209,11 +211,8 @@ impl Machine {
                 let Some(entry) = self.mission.as_ref().and_then(|m| m.entry(record.entry)) else {
                     break;
                 };
-                let (column, back) = (n % ROW, n / ROW);
                 // The first one stands on the entry point, and the others beside and behind him.
-                let side = (column + 1) / 2 * if column % 2 == 0 { 1 } else { -1 };
-                let offset = Vec3::new(side as f32, -(back as f32), 0.0) * APART;
-                let at = Frame { at: entry.frame.at + entry.frame.axes * offset, ..entry.frame };
+                let at = in_group(entry.frame, n);
                 let who = Comes {
                     troop: visitor.troop,
                     at,
@@ -228,6 +227,10 @@ impl Machine {
                     return Err(self.take_reason());
                 }
             }
+        }
+        if !self.bring_residents(next.scene, &template.records) {
+            self.mission = None;
+            return Err(self.take_reason());
         }
         self.event(place, AFTER_MISSION_START, &[]);
         Ok(lacking)
@@ -245,13 +248,18 @@ impl Machine {
             self.mission = None;
             return false;
         }
-        mission.step(ground);
+        if !self.scene.stands_still {
+            mission.step(ground);
+        }
         true
     }
 
     /// The second half: the triggers hear of it, and blows have their effect. A trigger may end the mission.
     pub fn tell_mission(&mut self) -> bool {
         let Some(mission) = &mut self.mission else { return false };
+        if self.scene.stands_still {
+            return true;
+        }
         let (blows, speed) = (mission.take_blows(), mission.time_speed);
         let shots = mission.take_shots();
         let place = Place::Mission(mission.template);

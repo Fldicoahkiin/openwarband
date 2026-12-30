@@ -165,8 +165,10 @@ std::fs::write("game.sav", machine.save())?;
 | `buy`、`sell`、`offers`、`hire`、`promote`、`sell_prisoners` | 像原版的窗口那样交易，价格由模组定：`game_get_item_buy_price_factor`、`game_get_join_cost`、`game_get_upgrade_cost` 等。买卖以后执行 `game_event_buy_item` 和 `game_event_sell_item` |
 | `money_text`、`item_texts`、`note`、`statistics`、`scene_name`、`mission_options` | 窗口里由模组写的文字，来自 `game_get_…` 这些脚本 |
 | `name_player`、`show_cheats`、`command`、`url_response` | 告诉模组：玩家取了名字、要打开作弊菜单、输入了命令，以及服务器回了什么 |
+| `take_requests`、`answer_request` | 脚本用 `send_message_to_url_advanced` 向网页要什么，以及网页的回答。发不发由运行引擎的程序决定 |
+| `lua` | 执行 `lua_call` 指名的函数，结果留在栈上，用 `lua_to_int` 等读取 |
+| `editing`、`touching`、`zoom` | 脚本知道的场景编辑器状态、攻击怎样碰到自己人和场景物件、玩家放大看的倍数 |
 | `laws` | 可以换成你自己写法的战役规则：一支队伍怎样分给别的队伍、每组兵分到多少经验、一组兵的脸由什么数决定 |
-| `without` | 去掉一个操作，用来试模组在别的引擎里会怎样 |
 | `options`、`keys` | 玩家的设置和按键 |
 | `save`、`load` | 存档，随机数也在里面。模组在后面加了新的兵种、物品等，旧存档照常能读；次序变了就不读，错误里写明第一个对不上的名称 |
 | `mistakes`、`missing` | 脚本里的错误，和跳过的操作，都带着位置 |

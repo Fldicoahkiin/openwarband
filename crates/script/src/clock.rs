@@ -65,6 +65,11 @@ impl Machine {
     }
 }
 
+/// The file of a saved game, by its place in the list.
+pub fn saved_as(slot: i64) -> String {
+    format!("save{slot:02}.json")
+}
+
 /// The seed that the generator has if nobody gives one.
 const USUAL: u32 = 5489;
 
@@ -136,6 +141,19 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("order_flag_is_active", |_, _| false),
+    ("set_random_seed", |m, v| {
+        // With 0 there would be no others.
+        m.state.random = (m.get(v, 0) as u64).max(1);
+        true
+    }),
+    ("str_store_savegame_md5", |m, v| {
+        let file = m.storage.as_ref().map(|folder| folder.join(saved_as(m.get(v, 1))));
+        let bytes = file.and_then(|file| std::fs::read(file).ok());
+        m.spend(bytes.as_ref().map_or(0, Vec::len));
+        let sum = bytes.map(|bytes| crate::md5::md5(&bytes)).unwrap_or_default();
+        m.put_text(v, 0, sum);
+        true
+    }),
 ];
 
 #[cfg(test)]

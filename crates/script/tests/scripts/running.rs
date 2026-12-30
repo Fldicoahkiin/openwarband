@@ -1,7 +1,7 @@
 //! What the engine does when something is missing or goes wrong.
 
 use crate::support::Module;
-use openwarband_script::{Event, Handed, Kind};
+use openwarband_script::{Event, Handed, Kind, LuaValue};
 use std::time::Instant;
 
 #[test]
@@ -82,7 +82,7 @@ fn what_a_script_says_can_be_heard() {
     let events = ready.machine.take_events();
     let text = "12_men".to_owned();
     assert_eq!(events[0], Event::Message { text, color: Some(255), logged: false });
-    let values = vec![Handed::Number(-3), Handed::Text("name".into())];
+    let values = vec![LuaValue::Number(-3), LuaValue::Text("name".into())];
     assert_eq!(events[1], Event::Lua { function: "dump".into(), values });
     assert!(ready.machine.take_events().is_empty());
 }
@@ -188,7 +188,7 @@ fn a_script_that_floods_whoever_listens_is_stopped() {
     assert!(why.starts_with("4096 values"), "{why}");
     // Nothing of it is left for the next one.
     assert!(ready.run("counts") && ready.machine.stopped().is_none());
-    let values = vec![Handed::Number(7)];
+    let values = vec![LuaValue::Number(7)];
     assert_eq!(ready.machine.take_events(), [Event::Lua { function: "count".into(), values }]);
 }
 
@@ -452,11 +452,12 @@ fn values_nobody_asked_for_are_not_kept_and_the_others_take_room() {
             assert!(!ready.run(script), "{script}");
             let held: usize = (ready.machine.take_events().iter())
                 .map(|event| match event {
-                    Event::Asked { values, .. } | Event::Lua { values, .. } => values.len(),
+                    Event::Asked { values, .. } => values.len(),
+                    Event::Lua { values, .. } => values.len(),
                     _ => 0,
                 })
                 .sum();
-            let bytes = held * size_of::<Handed>();
+            let bytes = held * size_of::<LuaValue>();
             assert!((60 << 20..=64 << 20).contains(&bytes), "{script}: {bytes} bytes");
         }
     }

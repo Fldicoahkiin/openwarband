@@ -7,6 +7,10 @@ use std::path::Path;
 
 /// `OPENWARBAND_MEASURED` names the folder of the module and `OPENWARBAND_START` the record, see `compare.rs`.
 /// `OPENWARBAND_CAMPAIGN_AI` says what the option was then.
+///
+/// Places that WSE2 has drawn at random have two digits in a record. In the second record of Viking Conquest one of
+/// them is `263.50`, and a later state that knows only whole units says 264 where 263 comes out here. So that
+/// record has one difference, and nothing is wrong.
 #[test]
 #[ignore = "needs OPENWARBAND_MEASURED and OPENWARBAND_START"]
 fn a_new_game_begins_as_in_wse2() {

@@ -254,8 +254,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("get_campaign_time", |m, v| store(m, v, (m.state.campaign.hours * HOUR) as i64)),
     ("rest_for_hours", |m, v| rest(m, v, false)),
     ("rest_for_hours_interactive", |m, v| rest(m, v, true)),
-    ("party_can_join", |m, _| has_room(m, 0, m.state.campaign.shown.met.party, false)),
-    ("party_can_join_as_prisoner", |m, _| has_room(m, 0, m.state.campaign.shown.met.party, true)),
+    ("party_can_join", |m, _| {
+        has_room(m, m.state.campaign.main_party, m.state.campaign.shown.met.party, false)
+    }),
+    ("party_can_join_as_prisoner", |m, _| {
+        has_room(m, m.state.campaign.main_party, m.state.campaign.shown.met.party, true)
+    }),
     ("party_can_join_party", |m, v| {
         let (guest, host, turned) = (m.get(v, 0), m.get(v, 1), m.get(v, 2) != 0);
         has_room(m, host, guest, turned)
@@ -272,7 +276,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("party_quick_attach_to_current_battle", |m, v| {
         let met = m.state.campaign.shown.met;
-        let side = if m.get(v, 1) == 0 { 0 } else { met.party };
+        let side = if m.get(v, 1) == 0 { m.state.campaign.main_party } else { met.party };
         change(m, v, |party| party.attached_to = Some(side).filter(|side| *side >= 0))
     }),
     ("party_set_next_battle_simulation_time", |m, v| {
@@ -431,14 +435,29 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         store(m, v, party(m, v, 1).and_then(|party| party.extra_icon).map_or(0, |icon| icon[0]))
     }),
     // There is one player.
-    ("party_get_player_id", |m, v| store(m, v, if m.get(v, 1) == 0 { 0 } else { -1 })),
-    ("party_is_non_player", |m, v| m.get(v, 0) != 0),
+    ("party_get_player_id", |m, v| {
+        store(m, v, if m.get(v, 1) == m.state.campaign.main_party { 0 } else { -1 })
+    }),
+    ("party_is_non_player", |m, v| m.get(v, 0) != m.state.campaign.main_party),
     ("party_get_current_terrain_variant", |m, v| {
         let place = party(m, v, 1).map(|party| [party.place[0], party.place[1]]);
         let ground = place.and_then(|place| m.data().map.ground(place));
         store(m, v, ground.map_or(0, |ground| ground.variant))
     }),
-    ("get_main_party", |m, v| store(m, v, 0)),
+    ("get_main_party", |m, v| store(m, v, m.state.campaign.main_party)),
+    ("set_main_party", |m, v| {
+        let party = m.get(v, 0);
+        if m.state.campaign.party(party).is_none() {
+            m.wrong(say!("there is no party {party}", "没有编号是 {party} 的队伍"));
+        } else {
+            m.state.campaign.main_party = party;
+        }
+        true
+    }),
+    ("set_campaign_time", |m, v| {
+        m.state.campaign.hours = m.get(v, 0).max(0) as f64 / HOUR;
+        true
+    }),
     ("store_num_parties_created", |m, v| count(m, v, 0)),
     ("store_num_parties_destroyed", |m, v| count(m, v, 1)),
     ("store_num_parties_destroyed_by_player", |m, v| count(m, v, 2)),

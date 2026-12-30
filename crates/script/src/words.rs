@@ -2,7 +2,7 @@
 
 use crate::{
     campaign::Line,
-    machine::{Does, Event, Given, Handed, Machine},
+    machine::{Does, Event, Given, Machine},
 };
 
 fn tell(machine: &mut Machine, given: Given, logged: bool) -> bool {
@@ -57,19 +57,5 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.spend(text.len());
         m.put_text(v, 0, text);
         true
-    }),
-    ("lua_push_int", |m, v| {
-        let number = m.get(v, 0);
-        m.hand(Handed::Number(number))
-    }),
-    ("lua_push_str", |m, v| {
-        let text = m.text(v, 0);
-        m.hand(Handed::Text(text))
-    }),
-    ("lua_call", |m, v| {
-        let values = m.take_handed(m.get(v, 1));
-        let function = m.text(v, 0);
-        let bytes = function.len();
-        m.tell(Event::Lua { function, values }, bytes)
     }),
 ];

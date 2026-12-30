@@ -438,6 +438,11 @@ pub struct Campaign {
     /// What scripts have changed about items.
     #[serde(with = "pairs")]
     pub changed_items: BTreeMap<(i64, ItemPart), i64>,
+    /// The party that the player leads.
+    pub main_party: i64,
+    /// Troops that scripts have put into scenes, by the scene and the record of its mission template.
+    #[serde(with = "pairs")]
+    pub residents: BTreeMap<(i64, i64), Vec<i64>>,
     /// The place on land next to where the player's ship is going.
     pub landing: Option<[f32; 2]>,
     /// Where the player is on his way to, and whether he waits.
@@ -569,6 +574,8 @@ pub struct Data {
     pub missions: Vec<crate::battle::Template>,
     /// What `module.ini` says, by its names.
     pub settings: BTreeMap<String, String>,
+    /// How high the water stands in each scene.
+    pub water: Vec<f64>,
     /// Price and frequency of each modifier of items, compared with a plain one. The game has them beside its
     /// modules.
     pub modifiers: Vec<[f64; 2]>,
@@ -608,10 +615,15 @@ pub(crate) fn whole(row: &Row, field: &str) -> i64 {
 
 /// Opens a table of the module in this folder.
 pub(crate) fn open(folder: &Path, file: &str) -> Result<Table, Problem> {
+    open_as(folder, file, file)
+}
+
+/// Opens a file that is laid out as this table.
+fn open_as(folder: &Path, table: &str, file: &str) -> Result<Table, Problem> {
     let bytes = std::fs::read(folder.join(file)).map_err(|error| {
         Problem::new(0, say!("it cannot be read: {error}", "读不了：{error}")).in_file(file)
     })?;
-    read(file, bytes)
+    read(table, bytes)
 }
 
 /// The same, with its texts in another language.
@@ -720,8 +732,19 @@ fn party(row: &Row, map: &Map) -> Party {
 impl Campaign {
     /// As it is before the first script of a new game runs.
     pub(crate) fn open(folder: &Path, translation: &Translation) -> Result<(Self, Data), Problem> {
+        Self::open_with(folder, translation, ["", ""])
+    }
+
+    /// The same, but one of the tables is read from another file.
+    pub(crate) fn open_with(
+        folder: &Path,
+        translation: &Translation,
+        [table, other]: [&str; 2],
+    ) -> Result<(Self, Data), Problem> {
         let rows = |file: &str, list: &str| -> Result<Vec<Row>, Problem> {
-            Ok(translated(folder, file, translation)?.rows(list).to_vec())
+            let mut own = open_as(folder, file, if file == table { other } else { file })?;
+            translation.apply(file, &mut own);
+            Ok(own.rows(list).to_vec())
         };
         let names = |file: &str, list: &str, field: &str| -> Result<Vec<String>, Problem> {
             let name = |row: &Row| row.text(field).map(|text| text.show().into_owned());
@@ -823,6 +846,9 @@ impl Campaign {
                 false => vec![],
             },
             settings: settings("module.ini"),
+            water: (rows("scenes.txt", "scenes")?.iter())
+                .map(|row| row.real("water").unwrap_or(0.0))
+                .collect(),
             modifiers: modifiers(folder),
             pages: match folder.join("info_pages.txt").is_file() {
                 true => {
@@ -858,6 +884,15 @@ impl Campaign {
     }
 
     /// A party that is there.
+    /// The party that the player leads.
+    pub fn main(&self) -> Option<&Party> {
+        self.party(self.main_party)
+    }
+
+    pub fn main_mut(&mut self) -> Option<&mut Party> {
+        self.party_mut(self.main_party)
+    }
+
     pub fn party(&self, number: i64) -> Option<&Party> {
         self.parties.get(usize::try_from(number).ok()?).filter(|party| party.active)
     }

@@ -4,7 +4,7 @@
 //! makes, and what this module has written in WSE2, one record on a line. What the records mean is said in
 //! that example.
 
-use openwarband_script::{AT_HAND, Answers, Event, Handed, Machine, Thing};
+use openwarband_script::{AT_HAND, Answers, Event, LuaValue, Machine, Thing};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -123,8 +123,9 @@ pub fn start(folder: &Path, record: &Path, campaign_ai: i64) -> Outcome {
         match event {
             Event::Lua { values, .. } => {
                 let words = values.into_iter().map(|value| match value {
-                    Handed::Number(number) => number.to_string(),
-                    Handed::Text(text) => text,
+                    LuaValue::Number(number) => number.to_string(),
+                    LuaValue::Text(text) => text,
+                    other => format!("{other:?}"),
                 });
                 written.push(words.collect::<Vec<_>>().join(" "));
             }

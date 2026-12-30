@@ -3,6 +3,7 @@
 mod added;
 mod agents;
 mod asks;
+mod bridges;
 mod campaign;
 mod data;
 mod events;

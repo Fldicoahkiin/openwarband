@@ -7,7 +7,7 @@ use crate::{
 };
 use openwarband_words::{Words, say};
 
-/// The player as a troop. His party is number 0 as well.
+/// The player as a troop.
 const PLAYER: i64 = 0;
 
 fn too_dear(price: i64, gold: i64) -> Words {
@@ -157,7 +157,8 @@ impl Machine {
     /// The player hires people of another party.
     pub fn hire(&mut self, from: i64, troop: i64, count: i64) -> Result<i64, Words> {
         // Both of these run scripts, so the party is looked at only behind them.
-        let (each, room) = (self.join_cost(troop), self.room(PLAYER, false));
+        let (each, room) =
+            (self.join_cost(troop), self.room(self.state.campaign.main_party, false));
         let people = |party: &Party| {
             party.members.iter().find(|stack| stack.troop == troop).map_or(0, |stack| stack.count)
         };
@@ -175,7 +176,7 @@ impl Machine {
         if let Some(from) = self.state.campaign.party_mut(from) {
             Party::take(&mut from.members, troop, count);
         }
-        if let Some(own) = self.state.campaign.party_mut(PLAYER) {
+        if let Some(own) = self.state.campaign.main_mut() {
             Party::add(&mut own.members, troop, count);
         }
         self.pay(PLAYER, -1, price);
@@ -188,7 +189,7 @@ impl Machine {
         let Some(price) = price else {
             return Err(say!("nobody buys these prisoners", "没有人买这种俘虏"));
         };
-        let own = self.state.campaign.party_mut(PLAYER);
+        let own = self.state.campaign.main_mut();
         let sold = own.map_or(0, |own| Party::take(&mut own.prisoners, troop, count.max(0)));
         let price = price.saturating_mul(sold);
         self.pay(-1, PLAYER, price);
@@ -199,13 +200,13 @@ impl Machine {
     /// has the money. `way` is 0 or 1.
     pub fn promote(&mut self, stack: usize, way: usize, count: i64) -> Result<i64, Words> {
         let own = |machine: &Self| {
-            let party = machine.state.campaign.party(PLAYER)?;
+            let party = machine.state.campaign.main()?;
             party.members.get(stack).map(|stack| (stack.troop, stack.count))
         };
         let Some((troop, _)) = own(self) else { return Err(nothing_there(stack)) };
         let ways = self.state.campaign.troop(troop).map_or([0; 2], |troop| troop.upgrades);
         let better = ways.get(way).copied().filter(|better| *better > 0);
-        let ready = self.upgradeable(PLAYER, stack);
+        let ready = self.upgradeable(self.state.campaign.main_party, stack);
         let needed = self.consult("game_get_upgrade_xp", &[troop]).unwrap_or(0).max(0);
         let price = self.upgrade_cost(troop).saturating_mul(count.max(0));
         // The scripts may have changed the party, so it is looked at once more.
@@ -221,7 +222,7 @@ impl Machine {
         if gold < price {
             return Err(too_dear(price, gold));
         }
-        if let Some(party) = self.state.campaign.party_mut(PLAYER) {
+        if let Some(party) = self.state.campaign.main_mut() {
             party.rise(stack, better, count, needed);
             party.members.retain(|stack| stack.count > 0);
         }
