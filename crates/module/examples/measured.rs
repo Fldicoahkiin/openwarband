@@ -34,6 +34,7 @@
 //! | 50 | What the engine has decided: a place on the map, x, y |
 //! | 51 to 56 | The same as 10 to 14 and 24, for what the engine has decided |
 //! | 57 | A hero in such a party: which, level, experience |
+//! | 58 | How far the random numbers of the scripts have got, after each state and each decision |
 //!
 //! Values that are 0, and places in the baggage that are empty, are left out.
 
@@ -89,6 +90,10 @@ const PARTY_NAME: u32 = 2330;
 const PUSH_NUMBER: u32 = 5108;
 const PUSH_TEXT: u32 = 5109;
 const LUA: u32 = 5112;
+
+/// Records of what the engine has bought for a merchant, and of how far the random numbers have got.
+const BOUGHT: i64 = 56;
+const SEED: i64 = 58;
 
 /// Operations after which something random has happened in the engine, and what it has touched.
 const DECIDED: [(u32, After); 9] = [
@@ -206,6 +211,9 @@ impl Copy {
         write.op(PRISONER_STACKS, &[stacks, party]).op(FOR, &[stack, 0, stacks]);
         write.op(PRISONER_TROOP, &[troop, party, stack]).op(PRISONER_SIZE, &[size, party, stack]);
         write.record(dump, &[first + 3, party, stack, troop, size]).op(END, &[]);
+        if heroes.is_some() {
+            write.record(dump, &[SEED, self.seed]);
+        }
         self.script(name, write)
     }
 
@@ -216,6 +224,9 @@ impl Copy {
         write.op(FOR, &[place, 0, places]).op(BAGGAGE_ITEM, &[item, troop, place]);
         write.op(EQ | NOT, &[item, -1]).op(BAGGAGE_MODIFIER, &[modifier, troop, place]);
         write.record(self.dump, &[record, troop, place, item, modifier]).op(END, &[]);
+        if record == BOUGHT {
+            write.record(self.dump, &[SEED, self.seed]);
+        }
         self.script(name, write)
     }
 
@@ -223,7 +234,7 @@ impl Copy {
         let [x, y] = [0, 1].map(local);
         let mut write = Write::default();
         write.op(GET_X, &[x, POSITION]).op(GET_Y, &[y, POSITION]);
-        write.record(self.dump, &[50, x, y]);
+        write.record(self.dump, &[50, x, y]).record(self.dump, &[SEED, self.seed]);
         self.script("measured_place", write)
     }
 
@@ -232,7 +243,7 @@ impl Copy {
         let (dump, text) = (self.dump, register(TEXT) & 0xff);
         let mut write = Write::default();
         write.op(PARAMETER, &[number, 1]).op(PARAMETER, &[script, 2]);
-        write.record(dump, &[1, number, script]);
+        write.record(dump, &[1, number, script]).record(dump, &[SEED, self.seed]);
         for global in 0..self.globals {
             write.unless_nothing(dump, &[2, global, 2 << 56 | global]);
         }
@@ -325,7 +336,7 @@ fn main() -> Result<(), String> {
     let (party, decided) =
         (copy.party("measured_party", 10, None), copy.party("measured_decided", 51, Some(57)));
     let (baggage, bought) =
-        (copy.baggage("measured_baggage", 24), copy.baggage("measured_bought", 56));
+        (copy.baggage("measured_baggage", 24), copy.baggage("measured_bought", BOUGHT));
     let place = copy.place();
     let state = copy.state(party, baggage);
 
