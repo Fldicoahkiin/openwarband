@@ -2,14 +2,18 @@
 
 [README](../README.md) · [Design](design.md) · **Roadmap** · [Models, animation and effects](content.md) · [AI interface](ai.md) · [Plugins in Lua](script.md) · [Provenance](provenance.md) · [中文](zh-CN/roadmap.md)
 
-The aim of WSE3 is an open-source engine that runs modules of Mount & Blade: Warband from the player's own game files, on Windows, Linux and macOS, with one public interface for plugins and AI. This page says in which order it gets there.
+The aim of WSE3 is an open-source engine that runs modules of Mount & Blade: Warband from the player's own game files, on Windows, Linux and macOS, with one public interface for plugins and AI. It is to Warband what [OpenMW](https://openmw.org/) is to The Elder Scrolls III: Morrowind. This page says in which order it gets there.
+
+First it behaves like the original, then every part of it is opened for authors to change.
 
 - [Layers](#layers)
 - [One list of functions](#registry)
 - [Graphics](#graphics)
 - [Plugins](#plugins)
 - [Operations of module scripts](#operations)
+- [Rules that the original has built in](#fixed)
 - [A place to publish plugins](#index)
+- [What people need to make and share modules](#ecosystem)
 - [What comes over from existing projects](#existing)
 - [Order](#order)
 - [What is done before WSE3 is announced](#release)
@@ -107,6 +111,16 @@ Module scripts are written in operations, such as spawning somebody or playing a
 
 What modules really use comes first: the `scripts.txt` of ten modules together use 781 operations, all of them from the original. Those of WSE2 are ordered by how much the modules that depend on it use them. What an operation means comes from public descriptions, is checked in the running game and is kept by an automatic test. For an operation that only makes sense inside WSE2, the list says what to use here.
 
+<a id="fixed"></a>
+## Rules that the original has built in
+
+Some rules of the original are inside of its program, where a module cannot reach them: how much health a level of Ironflesh adds, how many troops and skills there can be, what the inventory looks like. In WSE3 they can be changed like the rules of the module itself.
+
+- [ ] Every such rule has a name and a default, which is the value of the original. A number is changed in a file, without code.
+- [ ] A function of your own replaces the way that something is worked out. It can be written as a module script, in Lua or as a native library.
+- [ ] Skills, attributes and types of items can be added without a limit.
+- [ ] One page lists the rules, their values, and who changed them.
+
 <a id="index"></a>
 ## A place to publish plugins
 
@@ -122,6 +136,28 @@ It is an index in a public repository, with one file for each plugin: its name, 
 
 A plugin with a dynamic library can do anything the player's account can do. It has to say where its source is, and both the website and the installation point that out.
 
+
+<a id="ecosystem"></a>
+## What people need to make and share modules
+
+Over more than ten years, authors and players of Skyrim have filled the gaps below with many separate tools. In WSE3 they are planned as parts of the engine, so that they work on the same data through the same interface.
+
+| | What they use there | In WSE3 |
+|---|---|---|
+| [ ] Extending the engine without breaking at every update | SKSE, Address Library | [One list of functions](#registry), to which functions are added and in which none changes its meaning |
+| [ ] Using several modules together | Plugins that the game stacks | A small module contains only the lines that it changes and is laid over a large one, without merging the two |
+| [ ] Seeing who changed what, and where two collide | xEdit | Every value says who changed it, and a place that two modules change is pointed out |
+| [ ] Installing, ordering and taking away | Mod Organizer 2, LOOT | Modules and plugins never write into the folder of the game. Order and dependencies are worked out, and every setup is kept apart |
+| [ ] An editor | Creation Kit | Every kind of data, scenes, screens and shaders are changed in the running game, with undo and a search for references. AI uses the same commands |
+| [ ] Screens and settings | SkyUI, MCM | Screens are written with the public interface, and every parameter that a plugin registers has a place in the settings by itself |
+| [ ] Replacing movements, and choosing them by conditions | Nemesis, Pandora, Open Animation Replacer | A [text file](motion.md) says when which movement is used. It works as soon as it is saved, and nothing has to be generated |
+| [ ] Replacing the whole picture | ENB, Community Shaders | Every step of the picture can be exchanged for a shader of the author, and steps can be added in between |
+| [ ] Physics of hair, cloth and bodies | HDT-SMP | Part of the engine, described next to the model |
+| [ ] Faces, lips and expressions | RaceMenu | The engine deforms faces and plays tracks over time. The shapes of the lips come from a plugin |
+| [ ] Things far away | DynDOLOD | The engine makes them itself |
+| [ ] Knowing whose fault an error is | Crash Logger | The report names the module, the script and the line |
+
+Every line of the table gets a demonstration that runs.
 
 <a id="existing"></a>
 ## What comes over from existing projects
@@ -150,14 +186,16 @@ Every step ends at something that can be checked, and the next one starts after 
 | 1 | Rendering | A scene of the original with a thousand soldiers looks the same in Vulkan and Direct3D 11, and has been compared with the original from the same place |
 | 2 | Scenes | Terrain, props, collision and camera. Every scene of the original can be entered, and the ground is as high as in the original |
 | [ ] 3 | [Animation and effects](content.md) | There is a window, input and a main loop, and a character runs, jumps, fights, is hit and falls in a scene. Any two actions follow each other without a jump in pose or speed, checked by tests. A change to a file of an animation, effect or shader shows within a second. A PMX model with more than two hundred bones dances to a VMD file with its expressions and skirt moving, and its bones are where MMD puts them. An arm is cut off in a fight, the cut is closed, the arm falls, and the other actions go on |
-| [ ] 4 | Scripts, interface, plugins, MCP | Module scripts run, with every [operation](#operations) they use. The example plugins of the loader run. An AI walks through a scene over [MCP](ai.md) and reads what is around it. The index of plugins is online and dependencies install themselves |
-| [ ] 5 | Battle | A custom battle plays from start to finish. Damage, speeds and reach match measurements of the original. The charge formula plugin gives the same results in both engines |
-| [ ] 6 | Campaign | An AI plays a whole game alone: character, quests, trade, recruiting, sieges, becoming a lord, with a save and a load on the way |
-| [ ] 7 | Other modules | Prophesy of Pendor and Viking Conquest get through the same game |
-| [ ] 8 | Speed | Large battles take less time per frame than in WSE2 on the same machine |
-| [ ] 9 | Vehicle physics | The plugin passes all of its own verification scenes with the same numbers as in WSE2 |
+| [ ] 4 | Tables and module scripts | Every table of a module is written back byte for byte as it was read. Scripts run, and after a new game has started, troops, factions, parties and variables hold the same values as in the original. Every [operation](#operations) that they use is there |
+| [ ] 5 | User interface | The menus, dialogs and presentations of Native are shown and can be used, and have been compared with pictures of the original. The screens that the original has built in, such as inventory and character, are written with the public interface, and a plugin can replace any of them |
+| [ ] 6 | Battle | A custom battle plays from start to finish. Damage, speeds and reach match measurements of the original. The charge formula plugin gives the same results in both engines |
+| [ ] 7 | Campaign | An AI plays a whole game alone: character, quests, trade, recruiting, sieges, becoming a lord, with a save and a load on the way |
+| [ ] 8 | Other modules | The folder of Prophesy of Pendor is put in place, no file is changed, and it gets through the same game. Viking Conquest follows |
+| [ ] 9 | Ten thousand people | A battle of ten thousand runs at 100 pictures a second on a machine that is named |
+| [ ] 10 | Editor and index of plugins | [Everything that people need to make and share modules](#ecosystem) is there |
+| [ ] 11 | Vehicle physics | The plugin passes all of its own verification scenes with the same numbers as in WSE2 |
 
-Step 3 is made together with an action module, which says what it needs and shows whether it is good to use. MCP is there from step 4, and from then on an AI plays through every step to check it. Multiplayer is not in this table.
+Step 3 is made together with an action module, which says what it needs and shows whether it is good to use. From step 4 on, an AI plays through every step over [MCP](ai.md) to check it. Multiplayer is not in this table.
 
 <a id="release"></a>
 ## What is done before WSE3 is announced
@@ -176,7 +214,7 @@ The code is public all the time. WSE3 is announced when every line is done. Each
 | [ ] Plugins | The charge formula plugin works on both engines. Plugins are found in an index, and what they need is installed with them |
 | [ ] Platforms | Somebody has played on a real machine with Windows, with Linux and with macOS |
 | [ ] Stability | Four hours of play without a stop and without getting slower. 500 changes of scene in a row use no more memory, on the card either. No broken model, plugin or file of a module ends the program. If it does end, it leaves a report that people can read, and the game goes on after the next start |
-| [ ] Speed | Large battles are no slower than in WSE2 |
+| [ ] Speed | Battles with the same number of people are no slower than in WSE2 |
 | [ ] Documentation | Every page and every message is in English and in Chinese, and somebody has succeeded with every tutorial |
 | [ ] Installing | Download, unpack, name the folder of the game and play, without compiling |
 
@@ -185,7 +223,7 @@ Vehicle physics moves after that.
 <a id="physics"></a>
 ## What vehicle physics needs from the engine
 
-Vehicle physics does all of its computing in a dynamic library that exchanges data through a C interface and never touches the game's memory. The core can move as it is, and only the layer that connects it to the game is replaced. By steps 2 to 5 the list of functions has to contain what it uses:
+Vehicle physics does all of its computing in a dynamic library that exchanges data through a C interface and never touches the game's memory. The core can move as it is, and only the layer that connects it to the game is replaced. Before step 6 the list of functions has to contain what it uses:
 
 - A call into the plugin before and after every simulation step, with the length of the step.
 - The triangles of the ground and the buildings in an area.
