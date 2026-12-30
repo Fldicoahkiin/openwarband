@@ -3,7 +3,7 @@
 use anyhow::{Result, bail, ensure};
 use openwarband_effects::Sprite;
 use openwarband_model::{Image, ImageData, Pixels, PixelsFormat, Room};
-use openwarband_play::Saved;
+use openwarband_play::{Saved, read_file};
 use openwarband_render::{PixelFormat, Renderer, TextureId, TextureSource, TextureUse};
 use std::{
     cell::RefCell,
@@ -103,7 +103,6 @@ pub struct Pictures(Rc<RefCell<Shelf>>);
 impl Pictures {
     pub fn load(&self, path: &Path) -> Result<(), String> {
         let shelf = &mut *self.0.borrow_mut();
-        let about = std::fs::metadata(path).map_err(|error| error.to_string())?;
         let known = shelf.files.get_mut(path);
         let mut saved = known.as_ref().map_or_else(Saved::default, |(saved, _)| *saved);
         let changed = saved.changed(path);
@@ -111,10 +110,7 @@ impl Pictures {
             *known = saved;
             return Ok(());
         }
-        if about.len() > LARGEST {
-            return Err(format!("the file has more than {} MB", LARGEST >> 20));
-        }
-        let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+        let bytes = read_file(path, LARGEST).map_err(|unread| unread.to_string())?;
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let image = Image { name, data: ImageData::Encoded(bytes.into()) };
         let old = shelf.files.get(path).map_or(0, |(_, levels)| levels.bytes());

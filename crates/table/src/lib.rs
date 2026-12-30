@@ -25,6 +25,7 @@
 
 mod parameter;
 mod problem;
+mod read;
 mod saved;
 mod table;
 mod tune;
@@ -32,6 +33,7 @@ mod tune;
 pub use openwarband_words::{Language, Words, say};
 pub use parameter::{By, Form, Given, MOMENTS, Origin, Parameter, Parameters, Present, Weights};
 pub use problem::{Problem, Said, meant, short};
+pub use read::{Unread, read_file};
 pub use saved::{Saved, Watched};
 pub use table::{Kind, MOST_BYTES, MOST_DEPTH, Table, Value, parse};
 pub use tune::{Number, changed, numbers};

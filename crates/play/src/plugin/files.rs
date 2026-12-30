@@ -3,6 +3,7 @@
 //! A path is checked as a text before anything looks at the disk, see [`path_names`].
 
 use openwarband_layers::path_names;
+use openwarband_table::{Unread, read_file};
 use openwarband_words::{Words, say};
 use std::{
     io,
@@ -61,23 +62,21 @@ pub fn within(folder: &Path, path: &str) -> Result<PathBuf, Refusal> {
 
 pub fn read(folder: &Path, path: &str) -> Result<(PathBuf, Vec<u8>), Refusal> {
     let place = within(folder, path)?;
-    let no = |why: Words| Refusal { why: why.to_string(), place: Some(place.clone()) };
-    let failed = |error: io::Error| no(say!("{path}: {error}", "{path}：{error}"));
-    let about = std::fs::metadata(&place).map_err(failed)?;
-    if about.is_dir() {
-        return Err(no(say!("{path} is a folder", "{path} 是文件夹")));
-    }
-    if !about.is_file() {
-        return Err(no(say!("{path} is no file", "{path} 不是文件")));
-    }
-    if about.len() > MOST_BYTES {
-        let (has, most) = (about.len() >> 20, MOST_BYTES >> 20);
-        return Err(no(say!(
-            "{path} has {has} MB; {most} are the most",
-            "{path} 有 {has} MB，最多 {most} MB"
-        )));
-    }
-    let mut bytes = std::fs::read(&place).map_err(failed)?;
+    let mut bytes = read_file(&place, MOST_BYTES).map_err(|unread| {
+        let why = match unread {
+            Unread::Folder => say!("{path} is a folder", "{path} 是文件夹"),
+            Unread::NoFile => say!("{path} is no file", "{path} 不是文件"),
+            Unread::TooLong { bytes, most } => {
+                let (has, most) = (bytes >> 20, most >> 20);
+                say!(
+                    "{path} has {has} MB; {most} are the most",
+                    "{path} 有 {has} MB，最多 {most} MB"
+                )
+            }
+            other => say!("{path}: {other}", "{path}：{other}"),
+        };
+        Refusal { why: why.to_string(), place: Some(place.clone()) }
+    })?;
     // Editors on Windows like to put a mark in front that Lua does not know.
     if bytes.starts_with(b"\xef\xbb\xbf") {
         bytes.drain(..3);

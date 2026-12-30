@@ -1,5 +1,6 @@
 //! Whether a file has been saved since somebody looked at it.
 
+use crate::read_file;
 use std::{
     collections::BTreeMap,
     fs,
@@ -8,6 +9,8 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+/// What is in a longer file is not looked at.
+const MOST_BYTES: u64 = 16 << 20;
 /// Saving twice within this may leave the same time on a file. No clock of a file system is coarser.
 const CLOSE: Duration = Duration::from_secs(2);
 
@@ -23,13 +26,16 @@ pub struct Saved {
 
 fn content(place: &Path) -> Option<u64> {
     let mut hasher = DefaultHasher::new();
-    hasher.write(&fs::read(place).ok()?);
+    hasher.write(&read_file(place, MOST_BYTES).ok()?);
     Some(hasher.finish())
 }
 
 impl Saved {
+    /// Something else than a file counts as if nothing were there, and so does a link.
     pub fn look(place: &Path) -> Self {
-        let Ok(about) = fs::metadata(place) else { return Self::default() };
+        let Some(about) = fs::symlink_metadata(place).ok().filter(|about| about.is_file()) else {
+            return Self::default();
+        };
         let mut saved = Self { time: about.modified().ok(), size: about.len(), content: None };
         if saved.age().is_some_and(|age| age < CLOSE) {
             saved.content = content(place);
@@ -144,6 +150,19 @@ mod tests {
         file.save("two", now);
         assert!(saved.changed(&file.0));
         assert!(!saved.changed(&file.0));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_a_file_is_nothing() {
+        let file = File::new("link");
+        std::os::unix::fs::symlink("/dev/zero", &file.0).unwrap();
+        let mut saved = Saved::look(&file.0);
+        assert_eq!(saved.age(), None);
+        assert!(!saved.changed(&file.0));
+        fs::remove_file(&file.0).unwrap();
+        file.save("one", SystemTime::now());
+        assert!(saved.changed(&file.0));
     }
 
     #[test]

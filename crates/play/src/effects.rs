@@ -14,7 +14,7 @@ use glam::{DVec3, Vec3};
 use openwarband_effects::{
     Around, Effect, EffectId, Heard, Needs, Number, Problem, Show, Start, changed,
 };
-use openwarband_table::Watched;
+use openwarband_table::{Watched, read_file};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -97,14 +97,8 @@ fn read(
     };
     let place = find(path, 0)?;
     let wrong = |why: String| Problem::new(0, format!("{path}: {why}"));
-    let size = std::fs::metadata(&place).map_err(|error| wrong(error.to_string()))?.len();
-    if size > openwarband_effects::MOST_BYTES as u64 {
-        return Err(wrong(format!(
-            "it has {size} bytes; {} are the most",
-            openwarband_effects::MOST_BYTES
-        )));
-    }
-    let text = std::fs::read(&place).map_err(|error| wrong(error.to_string()))?;
+    let text = read_file(&place, openwarband_effects::MOST_BYTES as u64);
+    let text = text.map_err(|unread| wrong(unread.to_string()))?;
     let text = String::from_utf8(text).map_err(|_| wrong("it is no text in UTF-8".into()))?;
     let mut effect = Effect::parse(path, &text)?;
     let written = std::mem::take(&mut effect.numbers);
