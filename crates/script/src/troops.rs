@@ -10,11 +10,35 @@ use crate::{
 use openwarband_mission::Able;
 
 /// Kinds of items that are worn or carried in one place only: head, body, feet, hands and horse.
-const WORN: [(i64, usize); 5] = [(12, 4), (13, 5), (14, 6), (15, 7), (1, 8)];
+const WORN: [(i64, usize); 5] = [(12, 4), (13, 5), (14, 6), (15, 7), (1, HORSE)];
+const HORSE: usize = 8;
 
-/// Kinds of items that go into the hands: weapons, shields and what is shot.
-const WEAPONS: [i64; 12] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 17, 18];
-const HANDS: std::ops::Range<usize> = 0..4;
+/// Kinds of items for the hands: what shoots or is thrown, with its ammunition, and what one fights with.
+const THROWN: i64 = 10;
+const SHIELD: i64 = 7;
+const SHOOTING: [i64; 5] = [8, 9, THROWN, 16, 17];
+const POLEARM: [i64; 1] = [4];
+const BLADES: [i64; 2] = [2, 3];
+const HANDS: usize = 4;
+
+/// `itp_two_handed` in `header_items.py`: no shield goes with it.
+const TWO_HANDED: i64 = 0x20_0000;
+
+/// Skills that say who can use something, by the kind of item. For all others it is the strength.
+const SKILLED: [(i64, usize); 4] = [(1, 24), (SHIELD, 26), (8, 33), (THROWN, 34)];
+
+/// A chest or something like it. It keeps its things as they are.
+const INACTIVE: i64 = 0x20;
+
+/// The kind of ammunition that belongs to a kind of weapon.
+fn ammunition(kind: i64) -> Option<i64> {
+    match kind {
+        8 => Some(5),
+        9 => Some(6),
+        16 | 17 => Some(18),
+        _ => None,
+    }
+}
 
 /// Horses that a troop always has.
 const GUARANTEED_HORSE: i64 = 0x0100_0000;
@@ -81,11 +105,11 @@ impl Troop {
         self.is_hero() && 100 - self.hurt < least
     }
 
-    /// Takes things out of the baggage, the last ones first, until so many places are empty.
+    /// Takes things out of the baggage, the last ones first, until so many places are empty. Those for what it
+    /// wears count as well, so a merchant with ten levels of inventory management has a hundred.
     pub(crate) fn make_room(&mut self, wanted: usize, rules: &Rules) {
-        let places = self.places(rules);
-        let full = self.things.iter().skip(AT_HAND).flatten().count();
-        let keep = (places - AT_HAND).saturating_sub(wanted);
+        let full = self.things.iter().flatten().count();
+        let keep = self.places(rules).saturating_sub(wanted);
         let baggage = self.things.iter_mut().skip(AT_HAND).rev();
         baggage.filter(|place| place.is_some()).take(full.saturating_sub(keep)).for_each(|place| {
             *place = None;
@@ -199,6 +223,56 @@ pub(crate) fn counted(count: i64, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
+/// Something that a troop could take.
+#[derive(Clone, Copy, Debug)]
+struct Choice {
+    place: usize,
+    kind: i64,
+    value: i64,
+    flags: i64,
+}
+
+/// Takes out the dearest thing of these kinds, and the first one of those that cost the same.
+fn best(left: &mut Vec<Choice>, kinds: &[i64]) -> Option<Choice> {
+    let fits = left.iter().enumerate().filter(|(_, own)| kinds.contains(&own.kind));
+    let (at, _) = fits.min_by_key(|(at, own)| (std::cmp::Reverse(own.value), *at))?;
+    Some(left.remove(at))
+}
+
+/// What goes into the hands, in their order. Each round takes something that shoots with its ammunition, a
+/// polearm, and a sword or an axe. A shield comes with the first of them that leaves a hand free.
+fn in_hands(mut left: Vec<Choice>) -> Vec<Choice> {
+    let mut hands: Vec<Choice> = vec![];
+    let mut take = |hands: &mut Vec<Choice>, kinds: &[i64]| {
+        let own = if hands.len() < HANDS { best(&mut left, kinds) } else { None };
+        hands.extend(own);
+        own
+    };
+    let wants_shield = |hands: &[Choice], with: Option<Choice>| {
+        let has_free_hand = with.is_some_and(|own| own.flags & TWO_HANDED == 0);
+        has_free_hand && hands.iter().all(|own| own.kind != SHIELD)
+    };
+    loop {
+        let before = hands.len();
+        let shoots = take(&mut hands, &SHOOTING);
+        if shoots.is_none_or(|own| own.kind != THROWN) {
+            let kinds: Vec<_> = hands.iter().filter_map(|own| ammunition(own.kind)).collect();
+            take(&mut hands, &kinds);
+        } else if wants_shield(&hands, shoots) {
+            take(&mut hands, &[SHIELD]);
+        }
+        for kinds in [&POLEARM[..], &BLADES] {
+            let fights = take(&mut hands, kinds);
+            if wants_shield(&hands, fights) {
+                take(&mut hands, &[SHIELD]);
+            }
+        }
+        if hands.len() == before {
+            return hands;
+        }
+    }
+}
+
 impl Machine {
     /// How much of a thing there can be, such as arrows in a quiver or bites of bread.
     fn whole(&self, thing: Thing) -> i64 {
@@ -211,44 +285,51 @@ impl Machine {
         item.map_or(0, |item| item.kind())
     }
 
-    /// Has a troop put on what is best in its baggage, as WSE2 1.1.5.9 does it.
-    ///
-    /// It goes through the baggage up to the first empty place, and takes whatever is worth no less than
-    /// what is worn. So two things of the same worth take turns whenever this is done. It does not look at
-    /// what weapons are good for: each one goes to a free hand, or takes the place of the cheapest one.
+    /// Lets a troop put on the best that it has, as in WSE2 1.1.5.9: it takes everything off first, into the first
+    /// free places of its baggage, and then chooses by the price. Of things that cost the same, the first one
+    /// counts, and nobody takes what he is too weak or too clumsy for.
     pub(crate) fn equip(&mut self, number: i64) {
-        let data = self.data.clone();
         let Some(troop) = self.state.campaign.troop_mut(number) else { return };
-        let about = |thing: &Thing| {
-            let item = usize::try_from(thing.item).ok().and_then(|item| data.items.get(item));
-            item.map_or((0, -1), |item| (item.kind(), item.value))
-        };
-        let things = &mut troop.things;
+        if troop.flags & INACTIVE != 0 {
+            return;
+        }
+        let mut things = std::mem::take(&mut troop.things);
+        let strength = troop.attributes.first().copied().unwrap_or(0);
+        let skills = SKILLED.map(|(kind, skill)| (kind, troop.skill(skill)));
         things.resize(things.len().max(AT_HAND), None);
-        let baggage = things[AT_HAND..].iter().take_while(|thing| thing.is_some()).count();
-        let mut taken = vec![];
-        for place in AT_HAND..AT_HAND + baggage {
-            let Some(thing) = things[place] else { continue };
-            let (kind, value) = about(&thing);
-            let worth = |at: &usize| things[*at].map_or(-1, |thing| about(&thing).1);
-            let at = match WORN.iter().find(|(worn, _)| *worn == kind) {
-                Some((_, at)) => *at,
-                None if WEAPONS.contains(&kind) => HANDS.min_by_key(worth).unwrap_or(0),
-                None => continue,
-            };
-            if worth(&at) > value {
-                continue;
-            }
-            taken.push(place);
-            if let Some(worn) = things[at].replace(thing) {
-                // Places that things were taken from count as empty only when all is done.
-                match things[AT_HAND..].iter().position(Option::is_none) {
-                    Some(empty) => things[AT_HAND + empty] = Some(worn),
-                    None => things.push(Some(worn)),
-                }
+        for at in 0..=HORSE {
+            let Some(thing) = things[at].take() else { continue };
+            match things[AT_HAND..].iter().position(Option::is_none) {
+                Some(empty) => things[AT_HAND + empty] = Some(thing),
+                None => things.push(Some(thing)),
             }
         }
-        taken.into_iter().for_each(|place| things[place] = None);
+        self.look(things.len());
+        let data = self.data.clone();
+        let mut left: Vec<Choice> = vec![];
+        for (place, thing) in things.iter().enumerate().skip(AT_HAND) {
+            let Some(thing) = thing else { continue };
+            let item = usize::try_from(thing.item).ok().and_then(|at| data.items.get(at));
+            let Some(item) = item else { continue };
+            let kind = item.kind();
+            let able =
+                skills.iter().find(|(of, _)| *of == kind).map_or(strength, |(_, skill)| *skill);
+            if able >= item.difficulty {
+                let value = data.price(*thing) as i64;
+                left.push(Choice { place, kind, value, flags: item.flags });
+            }
+        }
+        let mut taken: Vec<(usize, usize)> = vec![];
+        for (kind, at) in WORN {
+            taken.extend(best(&mut left, &[kind]).map(|own| (own.place, at)));
+        }
+        taken.extend(in_hands(left).iter().enumerate().map(|(at, own)| (own.place, at)));
+        for (from, to) in taken {
+            things.swap(from, to);
+        }
+        if let Some(troop) = self.state.campaign.troop_mut(number) {
+            troop.things = things;
+        }
     }
 }
 
@@ -352,17 +433,14 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let does = m.get(v, 1) != 0;
         change(m, v, |troop| troop.equips_itself = does)
     }),
-    // The dearest things come first.
+    // The dearest things come first, and of those that cost the same the one with the lower number.
     ("troop_sort_inventory", |m, v| {
         let data = m.data.clone();
-        let value = |thing: &Thing| {
-            let item = usize::try_from(thing.item).ok().and_then(|item| data.items.get(item));
-            std::cmp::Reverse(item.map_or(0, |item| item.value))
+        let order = |thing: &Option<Thing>| {
+            let price = thing.map_or(0, |thing| data.price(thing) as i64);
+            (thing.is_none(), std::cmp::Reverse(price), thing.map(|thing| thing.item))
         };
-        change(m, v, |troop| {
-            let baggage = troop.things.get_mut(AT_HAND..).unwrap_or_default();
-            baggage.sort_by_key(|thing| (thing.is_none(), thing.as_ref().map(value)));
-        })
+        change(m, v, |troop| troop.things.get_mut(AT_HAND..).unwrap_or_default().sort_by_key(order))
     }),
     ("troop_remove_item", |m, v| {
         let item = m.get(v, 1);

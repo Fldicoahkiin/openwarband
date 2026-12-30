@@ -184,7 +184,7 @@ fn new_parties_come_in_blocks_that_are_gone_through_backwards() {
     let events = machine.take_events();
     let [Event::Lua { values, .. }] = &events[..] else { panic!("{events:?}") };
     let order: Vec<_> = values.iter().map(|value| format!("{value:?}")).collect();
-    let wanted = (0..5).chain((5..21).rev().filter(|number| *number != 8)).chain([22, 21]);
+    let wanted = (0..5).chain((5..16).rev().filter(|number| *number != 8)).chain((16..23).rev());
     assert_eq!(order, wanted.map(|number| format!("Number({number})")).collect::<Vec<_>>());
 }
 
@@ -226,17 +226,16 @@ fn members_come_and_go_by_stacks() {
 }
 
 #[test]
-fn what_is_worth_as_much_takes_the_place_of_what_is_worn() {
+fn of_two_things_that_are_worth_the_same_the_first_one_is_worn() {
     // The lady of the module has two dresses that are worth the same, and one that is cheap.
     let machine = gives(
         "equip",
         "troop_equip_items trp_1\ntroop_get_inventory_slot $a trp_1 5\ntroop_get_inventory_slot $b trp_1 4\ntry_begin\ntroop_has_item_equipped trp_1 itm_4\nassign $c 1\ntry_end\nstore_item_kind_count $d itm_3 trp_1",
-        [("$a", 4), ("$b", 2), ("$c", 1), ("$d", 1)],
+        [("$a", 3), ("$b", 2), ("$c", 0), ("$d", 1)],
     );
     let things = &machine.state.campaign.troops[1].things;
     let baggage: Vec<_> = things[AT_HAND..].iter().flatten().map(|thing| thing.item).collect();
-    // Things that are taken off go behind the others, since places are free only when all is done.
-    assert_eq!(baggage, [1, 3]);
+    assert_eq!(baggage, [1, 4]);
 }
 
 #[test]
@@ -244,7 +243,7 @@ fn baggage_is_full_at_some_time_and_can_be_emptied() {
     // 30 places, and 6 more for each level of inventory management.
     gives(
         "baggage",
-        "troop_clear_inventory trp_1\ntroop_add_items trp_1 itm_5 1000\nstore_item_kind_count $a itm_5 trp_1\ntroop_get_inventory_capacity $b trp_1\ntroop_ensure_inventory_space trp_1 10\nstore_item_kind_count $c itm_5 trp_1\ntroop_ensure_inventory_space trp_1 5\nstore_item_kind_count $d itm_5 trp_1\ntroop_remove_items trp_1 itm_5 4\nassign $e reg0\nstore_item_kind_count $f itm_5 trp_1",
+        "troop_clear_inventory trp_1\ntroop_add_items trp_1 itm_5 1000\nstore_item_kind_count $a itm_5 trp_1\ntroop_get_inventory_capacity $b trp_1\ntroop_ensure_inventory_space trp_1 20\nstore_item_kind_count $c itm_5 trp_1\ntroop_ensure_inventory_space trp_1 5\nstore_item_kind_count $d itm_5 trp_1\ntroop_remove_items trp_1 itm_5 4\nassign $e reg0\nstore_item_kind_count $f itm_5 trp_1",
         [("$a", 36), ("$b", 46), ("$c", 26), ("$d", 26), ("$e", 120), ("$f", 22)],
     );
 }
@@ -414,25 +413,6 @@ fn icons_above_a_party_and_wounded_heroes() {
     );
     let icons = [1, 2].map(|party| machine.state.campaign.parties[party].extra_icon);
     assert_eq!(icons, [Some([9, 1, 2, 3, 4]), None]);
-}
-
-#[test]
-fn weapons_go_to_free_hands_and_then_take_the_place_of_the_cheapest() {
-    let module = || {
-        Module::default().script(
-            "test",
-            "troop_clear_inventory trp_1\ntroop_add_items trp_1 itm_6 3\ntroop_add_items trp_1 itm_7 2\ntroop_equip_items trp_1",
-        )
-    };
-    let (mut machine, _) = open("weapons", module());
-    run(&mut machine);
-    let things = &machine.state.campaign.troops[1].things;
-    let of = |range: std::ops::Range<usize>| -> Vec<i64> {
-        things[range].iter().flatten().map(|thing| thing.item).collect()
-    };
-    // Three clubs and one sword, and the second sword sends a club back.
-    assert_eq!(of(0..4), [7, 6, 6, 7]);
-    assert_eq!(of(10..46), [6]);
 }
 
 #[test]

@@ -58,7 +58,20 @@ fn ends_that_are_missing_or_too_many_do_no_harm() {
         )
         .machine();
     assert!(ready.run("test"));
-    assert_eq!(ready.global("$a"), 13);
+    assert_eq!(ready.global("$a"), 10);
+}
+
+/// Viking Conquest has such a loop, and its factions show what WSE2 makes of it.
+#[test]
+fn else_in_a_loop_is_for_the_rounds_that_have_failed() {
+    let mut ready = Module::default()
+        .script(
+            "test",
+            "try_for_range :i 0 5\nge :i 3\nval_add $a 1\nelse_try\nval_add $a 10\ntry_end",
+        )
+        .machine();
+    assert!(ready.run("test"));
+    assert_eq!(ready.global("$a"), 32);
 }
 
 #[test]

@@ -191,10 +191,11 @@ impl Program {
         let act = match code {
             code::TRY => return open.push(begin(false, 0)),
             code::ELSE => {
-                // Only within something that was tried. Elsewhere it means nothing.
-                let Some(last) = open.last_mut().filter(|last| !last.is_loop) else { return };
+                // Outside of a block it means nothing. In a loop, whoever gets here goes on with the next round.
+                let Some(last) = open.last_mut() else { return };
                 let failing = std::mem::take(&mut last.failing);
-                last.leaving.push(self.emit(Act::Jump, 0, &[], place));
+                let leaves = self.emit(Act::Jump, 0, &[], place);
+                if last.is_loop { &mut last.skipping } else { &mut last.leaving }.push(leaves);
                 return self.lead(failing);
             }
             code::END => return open.pop().map_or((), |last| self.close(last)),

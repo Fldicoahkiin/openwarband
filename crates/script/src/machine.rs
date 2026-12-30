@@ -4,6 +4,7 @@
 //!
 //! - An operation that fails ends the innermost thing it is in: a round of a loop, or what was tried.
 //!   Outside of everything it ends the script, and the operation that called the script has failed.
+//! - `else_try` ends what was tried, or the round of a loop. What comes behind it is for those that failed.
 //! - When one with `this_or_next` holds, the next plain operation is passed over, whatever it is. `try_begin`
 //!   and loops are none, so the first one within them is meant. A call is carried out all the same, and
 //!   nothing is passed over behind it. This also goes on from the end of a script to where it was called.

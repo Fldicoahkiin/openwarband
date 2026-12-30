@@ -5,6 +5,7 @@ use crate::{
     campaign::{DISABLED, ICON, MOST_PARTIES, Party, Stack},
     chance::Needs,
     machine::{Does, Given, Machine},
+    places::rounded,
     shown::or,
     state::{Kind, Position},
 };
@@ -78,7 +79,12 @@ impl Machine {
             }
         }
         let Some(party) = campaign.party_mut(decided.party) else { return };
-        party.place = data.map.stand(decided.place.map(|v| v as f32 / unit));
+        // The record has fewer digits than the place. One that has not changed keeps all of them.
+        let same = (party.place.iter().zip(decided.place))
+            .all(|(own, theirs)| rounded(own * unit) == theirs);
+        if !same {
+            party.place = data.map.stand(decided.place.map(|v| v as f32 / unit));
+        }
         (party.members, party.prisoners) = (decided.members, decided.prisoners);
     }
 

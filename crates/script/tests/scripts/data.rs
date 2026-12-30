@@ -365,3 +365,71 @@ fn heroes_have_learned_what_their_level_says_when_a_campaign_begins() {
     // Everybody has put on what he has.
     assert!(troops.iter().all(|troop| troop.things[5].is_some_and(|thing| thing.item == 1)));
 }
+
+/// The rules follow from what 1,324 heroes of Native, Prophesy of Pendor and Viking Conquest wear in WSE2
+/// 1.1.5.9 when a campaign begins.
+#[test]
+fn a_troop_puts_on_the_best_that_it_can_use() {
+    const TWO_HANDED: i64 = 0x20_0000;
+    // Name, kind and flags, value, what it needs.
+    let all = [
+        ("none", 0, 0, 0),
+        ("knife", 2, 20, 0),
+        ("sword", 2, 300, 0),
+        ("spear", 4, 90, 0),
+        ("great_axe", 3 | TWO_HANDED, 900, 0),
+        ("shield", 7, 100, 2),
+        ("heavy_shield", 7, 400, 5),
+        ("bow", 8, 200, 1),
+        ("arrows", 5, 30, 0),
+        ("axes", 10, 150, 1),
+        ("cap", 12, 10, 0),
+        ("other_cap", 12, 10, 0),
+        ("mail", 13, 800, 9),
+        ("shirt", 13, 5, 0),
+        ("bolts", 6, 30, 0),
+    ];
+    let item = |(name, flags, value, needs): &(&str, i64, i64, i64)| {
+        format!(
+            " itm_{name} {name} {name}s 1  {name} 0  {flags} 0 {value} 0 1.0 100 0 0 0 {needs} 0 0 0 0 0 0 0\n 0\n0\n\n"
+        )
+    };
+    let table =
+        format!("itemsfile version 3\n{}\n{}", all.len(), all.iter().map(item).collect::<String>());
+    let number = |name: &str| all.iter().position(|own| own.0 == name).unwrap() as i64;
+    let dresses = |name: &str, things: &[&str], later: &[&str]| {
+        let adds = |things: &[&str]| -> String {
+            things
+                .iter()
+                .map(|thing| format!("troop_add_item trp_1 itm_{} 0\n", number(thing)))
+                .collect()
+        };
+        let table = table.clone();
+        let module = Module::default().file("item_kinds1.txt", move |_| table.clone());
+        let script = format!(
+            "troop_clear_inventory trp_1\ntroop_set_attribute trp_1 0 8\ntroop_set_skill trp_1 26 3\ntroop_set_skill trp_1 33 2\ntroop_set_skill trp_1 34 2\n{}troop_equip_items trp_1\n{}troop_equip_items trp_1",
+            adds(things),
+            adds(later)
+        );
+        let (machine, _) = after(name, module, &script);
+        let things = &machine.state.campaign.troops[1].things;
+        let names = things.iter().enumerate().filter_map(|(at, thing)| {
+            Some((at, all[usize::try_from(thing.as_ref()?.item).unwrap()].0))
+        });
+        names.collect::<Vec<_>>()
+    };
+    // A bow with its arrows, then a polearm and the shield that he is good enough for. The mail is too heavy.
+    let things = ["sword", "shield", "heavy_shield", "mail", "shirt", "arrows", "spear", "bow"];
+    let found = dresses("archer", &things, &[]);
+    assert_eq!(found[..5], [(0, "bow"), (1, "arrows"), (2, "spear"), (3, "shield"), (5, "shirt")]);
+    let left: Vec<_> = found[5..].iter().map(|(_, name)| *name).collect();
+    assert_eq!(left, ["sword", "heavy_shield", "mail"]);
+    // What is thrown leaves a hand for a shield. A second load comes before a second blade.
+    let found = dresses("throws", &["knife", "sword", "axes", "axes", "shield"], &[]);
+    assert_eq!(found, [(0, "axes"), (1, "shield"), (2, "sword"), (3, "axes"), (10, "knife")]);
+    // No shield goes with an axe for two hands, and bolts do not come without a crossbow.
+    let found = dresses("heavy", &["shield", "great_axe", "bolts"], &[]);
+    assert_eq!(found, [(0, "great_axe"), (10, "shield"), (12, "bolts")]);
+    // Of two that cost the same, the new one lies before the one that was taken off.
+    assert_eq!(dresses("caps", &["cap"], &["other_cap"]), [(4, "other_cap"), (11, "cap")]);
+}

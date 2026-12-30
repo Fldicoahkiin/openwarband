@@ -568,6 +568,17 @@ pub struct Data {
     pub game_variables: BTreeMap<String, String>,
 }
 
+impl Data {
+    /// What a thing costs with its modifier, before anybody has set a rate.
+    pub(crate) fn price(&self, thing: Thing) -> f64 {
+        let item = usize::try_from(thing.item).ok().and_then(|item| self.items.get(item));
+        let modifier = usize::try_from(thing.modifier).ok();
+        let modifier =
+            modifier.and_then(|at| self.modifiers.get(at)).map_or(1.0, |[price, _]| *price);
+        item.map_or(0.0, |item| item.value as f64 * modifier)
+    }
+}
+
 /// Texts are written without spaces.
 pub(crate) fn words(row: &Row, field: &str) -> String {
     row.text(field).map(|text| text.show().replace('_', " ")).unwrap_or_default()
@@ -672,10 +683,11 @@ fn party(row: &Row, map: &Map) -> Party {
         wounded: whole(member, "wounded"),
         experience: 0,
     };
-    let members = |prisoner: bool| {
-        let is_it = move |row: &&Row| (whole(row, "flags") & PRISONER != 0) == prisoner;
-        row.rows("members").iter().filter(is_it).map(|row| stack(&row)).collect()
-    };
+    // Whoever stands behind a prisoner is one as well.
+    let people = row.rows("members");
+    let is_prisoner = |row: &Row| whole(row, "flags") & PRISONER != 0;
+    let free = people.iter().position(is_prisoner).unwrap_or(people.len());
+    let stacks = |rows: &[Row]| rows.iter().map(|row| stack(&row)).collect();
     let place = |x: &str, y: &str| [x, y].map(|name| row.real(name).unwrap_or(0.0) as f32);
     Party {
         name: words(row, "name"),
@@ -686,8 +698,8 @@ fn party(row: &Row, map: &Map) -> Party {
         template: whole(row, "template"),
         faction: whole(row, "faction"),
         place: map.stand(place("x", "y")),
-        members: members(false),
-        prisoners: members(true),
+        members: stacks(&people[..free]),
+        prisoners: stacks(&people[free..]),
         behaviour: whole(row, "behavior"),
         object: whole(row, "target"),
         target: place("target_x", "target_y"),
@@ -845,13 +857,15 @@ impl Campaign {
     }
 
     /// Where a party is in the order in which scripts go through them, and the other way round. Those of the
-    /// module are in their own order. Behind them come blocks of 16, each of them backwards.
+    /// module are in their own order. Behind them come blocks of 16 numbers, each of them backwards. The first
+    /// block has only those that the module has left of it.
     fn turn(&self, at: usize) -> usize {
         const BLOCK: usize = 16;
-        match at.checked_sub(self.own_parties) {
-            Some(new) => self.own_parties + new / BLOCK * BLOCK + (BLOCK - 1 - new % BLOCK),
-            None => at,
+        if at < self.own_parties {
+            return at;
         }
+        let block = at / BLOCK * BLOCK;
+        block.max(self.own_parties) + (block + BLOCK - 1 - at)
     }
 
     /// Whether there is what a note would be about.

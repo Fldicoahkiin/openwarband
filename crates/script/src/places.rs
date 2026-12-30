@@ -124,9 +124,18 @@ fn turn(m: &mut Machine, v: Given, axis: usize, unit: f32) -> bool {
     m.put_position(v, 0, position)
 }
 
+/// The nearest whole number, and the lower one if two are as near.
+pub(crate) fn rounded(units: f32) -> i64 {
+    (f64::from(units) - 0.5).ceil() as i64
+}
+
 fn part(m: &mut Machine, v: Given, axis: usize) -> bool {
-    let value = m.position(v, 1).place[axis];
-    m.put_real(v, 0, f64::from(value))
+    // Places are numbers of 32 bits, and so is what comes out of this.
+    let units = m.position(v, 1).place[axis] * m.state.multiplier as f32;
+    if units.is_finite() {
+        m.put(v, 0, rounded(units));
+    }
+    true
 }
 
 fn put_part(m: &mut Machine, v: Given, axis: usize) -> bool {
