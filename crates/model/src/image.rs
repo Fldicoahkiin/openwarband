@@ -6,7 +6,10 @@ mod webp;
 use crate::{Error, Image, ImageData, Result, reader::guarded};
 use ::image::ImageDecoder as _;
 use basisu::{DecodeFlags, TargetFormat, Transcoder};
-use std::io::{Cursor, Read};
+use std::{
+    io::{Cursor, Read},
+    sync::Arc,
+};
 
 /// The longest side of an image.
 const SIDE: u32 = 16_384;
@@ -86,6 +89,7 @@ impl Image {
         match &self.data {
             ImageData::Encoded(bytes) => Ok(bytes),
             ImageData::Missing(path) => Err(self.wrong(format!("the file `{path}` is not there"))),
+            ImageData::Joined(_) => Err(self.wrong("it is made of two others")),
         }
     }
 
@@ -101,7 +105,37 @@ impl Image {
     /// Unpacks PNG, JPEG, WebP, TGA, BMP and KTX2. With `blocks`, a KTX2 image stays compressed in
     /// a form that graphics cards read, if its sides are multiples of four.
     pub fn decode(&self, blocks: bool, room: &Room) -> Result<Pixels> {
+        if let ImageData::Joined(parts) = &self.data {
+            return self.joined(parts, room);
+        }
         guarded(&self.name, || self.pixels(blocks, room))
+    }
+
+    /// As large as the larger one.
+    fn joined(&self, parts: &[Option<Arc<Self>>; 2], room: &Room) -> Result<Pixels> {
+        let read = |part: &Option<Arc<Self>>| part.as_ref().map(|image| image.decode(false, room));
+        let parts = [read(&parts[0]), read(&parts[1])];
+        // One that cannot be read does not take the other with it.
+        let read = parts.each_ref().map(|part| part.as_ref().and_then(|part| part.as_ref().ok()));
+        let read = read.map(|part| part.filter(|p| p.format == PixelsFormat::Rgba8));
+        let size = read.iter().flatten().map(|part| part.size);
+        let Some(size) = size.reduce(|a, b| [a[0].max(b[0]), a[1].max(b[1])]) else {
+            let first = parts.into_iter().flatten().find_map(Result::err);
+            return Err(first.unwrap_or_else(|| self.wrong("neither of its two images is there")));
+        };
+        self.fits(size, u64::from(size[0]) * u64::from(size[1]) * 4, room)?;
+        let grey = |part: Option<&Pixels>, x: u32, y: u32| {
+            part.map_or(255, |part| {
+                let near = |at, axis: usize| {
+                    u64::from(at) * u64::from(part.size[axis]) / u64::from(size[axis])
+                };
+                let texel = near(y, 1) * u64::from(part.size[0]) + near(x, 0);
+                part.levels[0][texel as usize * 4]
+            })
+        };
+        let places = (0..size[1]).flat_map(|y| (0..size[0]).map(move |x| (x, y)));
+        let texels = places.flat_map(|(x, y)| [255, grey(read[0], x, y), grey(read[1], x, y), 255]);
+        Ok(Pixels { size, format: PixelsFormat::Rgba8, levels: vec![texels.collect()] })
     }
 
     fn pixels(&self, blocks: bool, room: &Room) -> Result<Pixels> {

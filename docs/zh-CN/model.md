@@ -84,6 +84,23 @@ cargo run --release -p openwarband-model --example picture -- figure.png figure.
 
 常见的文件有不守格式规定的地方时，按说得通的意思读，并写进损失列表。遇到 PMD、MD3、Blender、Maya、3ds Max 的文件和压缩包，提示会说明该导出成什么。
 
+<a id="materials"></a>
+### 画面上看得见材质的哪些部分
+
+| | GLB、glTF | FBX、OBJ | PMX |
+|---|---|---|---|
+| 法线贴图 | 有强度，绿色朝上 | 绿色朝上 | 格式里没有 |
+| 逐点的粗糙度和金属度 | 一张图：绿色是粗糙度，蓝色是金属度 | 两张灰度图合成一张 | 格式里没有 |
+| 逐点的反射颜色和光泽 | 来自 `KHR_materials_pbrSpecularGlossiness` | 只有颜色，没有光泽 | 格式里没有 |
+| 遮蔽 | 红色只挡住环境光 | 不读 | 格式里没有 |
+| 自己发的光 | 带图 | 带图 | 格式里没有 |
+
+图里的值和旁边的数字相乘。FBX 和 OBJ 里，有图就不看数字。
+
+凹凸要知道图在表面上朝哪边走。文件带了切线就照用。没有的话，用 [MikkTSpace](http://www.mikktspace.com/) 算出来，这是 glTF 指定的办法，做法线贴图的程序大多也用它。切线跟着骨头转。身体左右共用半张图时，两边的凹凸都对。
+
+一个角在一个材质的所有图里是同一个位置。有自己的贴图坐标或自己的缩放、和底色铺法不同的图会被略去，并给出提示。
+
 <a id="axes"></a>
 ## 坐标轴和单位
 
@@ -309,6 +326,7 @@ cargo test --release -p openwarband-model --features official --test official --
 | basisu | KTX2 里的 Basis Universal | Apache-2.0 |
 | ruzstd | KTX2 里的 Zstandard | MIT |
 | image | PNG、JPEG、WebP、TGA、BMP | MIT 或 Apache-2.0 |
+| bevy_mikktspace | 切线 | MIT 或 Apache-2.0，加上 Zlib |
 | encoding_rs | 名字里的 Shift-JIS 和 GB 18030 | MIT 或 Apache-2.0，以及 BSD-3-Clause |
 | serde、serde_json | JSON | MIT 或 Apache-2.0 |
 | glam | 向量和矩阵 | MIT 或 Apache-2.0 |
@@ -324,5 +342,7 @@ cargo test --release -p openwarband-model --features official --test official --
 - [ ] 头发和裙摆会摆动。刚体和关节已经读出来，等着接上物理。
 - [ ] 把动作调整到身材比例不同或静止姿势不同的骨架上。
 - [ ] PMX 2.1 的软体，glTF 和 FBX 的灯光和镜头，以及读取器列出的其他内容。
+- [ ] 和材质的底色铺法不同的图，例如事先算好的明暗。
+- [ ] FBX 的光泽图，以及到边缘就停住或者镜像、而不是从头重复的图。
 - [ ] SMD 文件里让脸动起来的顶点（`vertexanimation`）。
 - [ ] 每种格式的每个部分都用真实文件对照。下面这些没有找到真实文件，只和别的程序或测试写出的文件对照过：PMX 2.1、球面蒙皮（SDEF 和 QDEF）、不含来源自身付与的付与、带镜头、灯光或 IK 开关的 VMD、glTF 里旋转的贴图，FBX 的形变、文本文件和内嵌图片，以及全部的 SMD 和 OBJ。解开 ETC1S 图片要多少内存，只用一张真实图片量过，没有造出最不利的写法。

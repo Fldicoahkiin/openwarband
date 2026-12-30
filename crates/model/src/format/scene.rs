@@ -98,7 +98,16 @@ pub fn build(
     model: Model,
 ) -> Result<Model> {
     let morphs = HashMap::new();
-    let mut build = Build { source, format, scene, space, model, morphs, layers: MOST_LAYERS };
+    let mut build = Build {
+        source,
+        format,
+        scene,
+        space,
+        model,
+        morphs,
+        layers: MOST_LAYERS,
+        joined: HashMap::new(),
+    };
     build.about();
     build.images()?;
     build.materials()?;
@@ -119,6 +128,8 @@ struct Build<'a> {
     morphs: HashMap<u32, usize>,
     /// Of [`MOST_LAYERS`], those that are left.
     layers: u64,
+    /// Textures made of one for roughness and one for metal.
+    joined: HashMap<[Option<usize>; 2], usize>,
 }
 
 /// One version of a mesh: the same mesh may be shown with other materials.
@@ -228,6 +239,29 @@ impl<'a> Build<'a> {
         Some(out)
     }
 
+    /// One image of two grey ones, for roughness and for metal.
+    fn joined(&mut self, maps: [Option<TextureRef>; 2]) -> Option<TextureRef> {
+        let first = maps.into_iter().flatten().next()?;
+        let key = maps.map(|map| map.map(|map| map.texture));
+        if let Some(texture) = self.joined.get(&key) {
+            return Some(TextureRef { texture: *texture, ..first });
+        }
+        let part = |map: Option<TextureRef>| {
+            let texture = self.model.textures.get(map?.texture)?;
+            Some(Arc::new(self.model.images.get(texture.image)?.clone()))
+        };
+        let parts = maps.map(part);
+        let name = parts.iter().flatten().next()?.name.clone();
+        let texture = Texture {
+            image: self.model.images.len(),
+            ..self.model.textures.get(first.texture)?.clone()
+        };
+        self.model.images.push(Image { name, data: ImageData::Joined(parts) });
+        self.joined.insert(key, self.model.textures.len());
+        self.model.textures.push(texture);
+        Some(TextureRef { texture: self.model.textures.len() - 1, ..first })
+    }
+
     fn materials(&mut self) -> Result<()> {
         self.source.spend_on::<Material>(self.scene.materials.len(), 0, "materials")?;
         for material in &self.scene.materials {
@@ -270,12 +304,18 @@ impl<'a> Build<'a> {
         let bump = self.reference(&fbx.normal_map).or(self.reference(&pbr.normal_map));
         let emission_texture = self.reference(&fbx.emission_color);
         let emission = color(&fbx.emission_color, &fbx.emission_factor);
+        let rough = [&pbr.roughness, &pbr.metalness].map(|map| self.reference(map));
+        let rough = rough.map(|map| map.filter(|_| physical));
+        // Two images that lie on the surface in different ways cannot become one.
+        let apart =
+            matches!(rough, [Some(a), Some(b)] if (a.set, a.transform) != (b.set, b.transform));
         let finish = if physical {
-            let roughness = one(&pbr.roughness, 1.0 - one(&pbr.glossiness, 0.2));
+            // An image takes the place of the number.
+            let instead = |n: usize, number: f32| if rough[n].is_some() { 1.0 } else { number };
             Finish::Metal {
-                metallic: one(&pbr.metalness, 0.0),
-                roughness,
-                texture: None,
+                metallic: instead(1, one(&pbr.metalness, 0.0)),
+                roughness: instead(0, one(&pbr.roughness, 1.0 - one(&pbr.glossiness, 0.2))),
+                texture: self.joined(if apart { [rough[0], None] } else { rough }),
                 reflectance: Vec3::splat(0.04),
             }
         } else {
@@ -301,12 +341,18 @@ impl<'a> Build<'a> {
                 "Put it into the alpha of the colour texture.",
             ),
             (
-                [&pbr.roughness, &pbr.metalness, &fbx.specular_exponent]
+                apart,
+                "an image of metal that lies in another way than that of roughness",
+                "All of the surface is metal.",
+                "Give both the same texture coordinates.",
+            ),
+            (
+                [&pbr.glossiness, &fbx.specular_exponent]
                     .iter()
                     .any(|map| self.reference(map).is_some()),
-                "images for roughness or metal",
+                "an image of gloss",
                 "The whole surface has one roughness.",
-                "Export as GLB, which joins them into one image.",
+                "Turn it into an image of roughness, which is white where gloss is black.",
             ),
             (
                 bump.is_none() && self.reference(&fbx.bump).is_some(),

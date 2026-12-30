@@ -3,10 +3,10 @@
 use glam::Vec3;
 use openwarband_render::{
     Affine, Alpha, AmbientOcclusion, Api, BodyValues, ByAngle, Camera, Cover, CoverSurface,
-    DeviceOptions, Draw, EVERY_LIGHT, Effects, Error, Fog, Frame, Indices, Job, JointRange, Layer,
-    Light, LightKind, Material, MeshData, MeshId, Metal, Output, PixelFormat, Previous, Renderer,
-    Shadows, SkyMap, SurfaceCode, SurfaceFile, SurfaceId, TargetDesc, TargetFormat, TargetId,
-    TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder, Vertex,
+    DeviceOptions, Draw, EVERY_LIGHT, Effects, Error, Finish, Fog, Frame, Indices, Job, JointRange,
+    Layer, Light, LightKind, Material, MeshData, MeshId, Metal, Output, PixelFormat, Previous,
+    Renderer, Shadows, SkyMap, SurfaceCode, SurfaceFile, SurfaceId, TargetDesc, TargetFormat,
+    TargetId, TextureId, TextureSource, TextureUse, ToneCurve, TransparentOrder, Vertex,
 };
 
 const SIZE: u32 = 64;
@@ -150,6 +150,11 @@ on_each_backend! {
     a_mask_says_how_much_covers_a_surface
     textures_can_be_brighter_than_white
     normal_maps_can_have_two_channels
+    a_normal_map_is_as_steep_as_the_material_says
+    a_texture_says_where_metal_is_and_how_rough
+    a_texture_says_where_it_is_glossy
+    occlusion_keeps_out_ambient_light_alone
+    what_glows_does_so_next_to_other_light
     normals_stay_upright_on_what_is_stretched
     only_metal_reflects_the_colour_of_its_vertices
     a_white_sky_lights_a_surface_evenly
@@ -334,6 +339,12 @@ fn even(bench: &mut Bench, color: [u8; 4], usage: TextureUse) -> TextureId {
     bench.renderer.create_texture(source, usage).unwrap()
 }
 
+/// Light of one direction that shows a surface which faces it in its own colour.
+fn sun(place: [f32; 3]) -> Light {
+    let color = [std::f32::consts::PI; 3];
+    Light { kind: LightKind::Directional, place, color, range: 0.0, casts_shadow: false }
+}
+
 /// A square whose texture runs along X, under light from its left.
 fn normal_maps_can_have_two_channels(api: Api) {
     let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
@@ -342,13 +353,7 @@ fn normal_maps_can_have_two_channels(api: Api) {
     let two = even(&mut bench, [0, 128, 0, 64], TextureUse::Data);
     let vertices = square(0.0, 0.0).map(|v| Vertex { tangent: [1.0, 0.0, 0.0, 1.0], ..v });
     let mesh = bench.mesh(&vertices, false);
-    let lights = [Light {
-        kind: LightKind::Directional,
-        place: [-1.0, 0.0, 0.0],
-        color: [std::f32::consts::PI; 3],
-        range: 0.0,
-        casts_shadow: false,
-    }];
+    let lights = [sun([-1.0, 0.0, 0.0])];
     let effects = Effects { normal_maps: true, ..Effects::NONE };
     let mut seen = |normal| {
         let draws = [bench.draw(mesh, &Material { normal: Some(normal), ..Default::default() })];
@@ -357,6 +362,106 @@ fn normal_maps_can_have_two_channels(api: Api) {
     };
     let seen = [seen(three), seen(two)];
     assert!(seen.iter().all(|light| (light - 0.5).abs() < 0.01), "{seen:?}");
+}
+
+/// Light from one side, on a square whose texture runs along X and down along Z.
+fn a_normal_map_is_as_steep_as_the_material_says(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    // Half to the left, and half up in the picture, which is where less green points.
+    let (left, up) = ([64, 128, 238, 255], [128, 64, 238, 255]);
+    // The sign makes normal x tangent, which is up here, point down with v.
+    let vertices = square(0.0, 0.0).map(|v| Vertex { tangent: [1.0, 0.0, 0.0, -1.0], ..v });
+    let mesh = bench.mesh(&vertices, false);
+    let effects = Effects { normal_maps: true, ..Effects::NONE };
+    let mut seen = |texel, place, normal_scale| {
+        let normal = Some(even(&mut bench, texel, TextureUse::Data));
+        let lights = [sun(place)];
+        let draws = [bench.draw(mesh, &Material { normal, normal_scale, ..Default::default() })];
+        let black = Frame { sky: [0.0; 3], ground: [0.0; 3], ..frame(&draws) };
+        bench.radiance(&Frame { lights: &lights, effects, ..black })[0]
+    };
+    let (west, above) = ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+    let seen = [
+        seen(left, west, [1.0, 1.0]),
+        seen(left, west, [2.0, 1.0]),
+        seen(left, west, [0.0, 1.0]),
+        seen(up, above, [1.0, 1.0]),
+        seen(up, above, [1.0, -1.0]),
+    ];
+    // Twice as steep, 1 to the side for each 0.866 straight on.
+    let wanted = [0.5, 0.756, 0.0, 0.5, 0.0];
+    assert!(seen.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.01), "{seen:?}");
+}
+
+/// Everything that light does on a square with this material, straight on and from the side.
+fn lit(bench: &mut Bench, material: &Material) -> [f32; 3] {
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let draws = [bench.draw(mesh, material)];
+    let lights = [sun([-0.3, -1.0, 0.3])];
+    let effects = Effects { specular: true, ..Effects::NONE };
+    bench.radiance(&Frame { lights: &lights, effects, ..frame(&draws) })
+}
+
+fn a_texture_says_where_metal_is_and_how_rough(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let color = [0.8, 0.4, 0.2, 1.0];
+    let bronze = Material { color, roughness: 0.8, ..Default::default() };
+    // Green is half of the roughness, and blue a quarter of the metal.
+    let map = even(&mut bench, [0, 128, 64, 255], TextureUse::Data);
+    let painted = Material { specular: Some(map), finish: Finish::Metallic(0.8), ..bronze };
+    let (green, blue) = (128.0 / 255.0, 64.0 / 255.0);
+    let same = Material { roughness: 0.8 * green, finish: Finish::Metallic(0.8 * blue), ..bronze };
+    let seen = [lit(&mut bench, &painted), lit(&mut bench, &same)];
+    assert!(close(seen[0], seen[1]), "{seen:?}");
+    // Where all of it is metal, the colour is what it reflects, and where none is, it is paint.
+    let metal = Material { finish: Finish::Metallic(1.0), ..bronze };
+    let reflects = [0.8, 0.4, 0.2];
+    let plain = Material { color: [0.0, 0.0, 0.0, 1.0], reflectance: reflects, ..bronze };
+    let seen = [lit(&mut bench, &metal), lit(&mut bench, &plain)];
+    assert!(close(seen[0], seen[1]), "{seen:?}");
+    let seen = [Finish::Metallic(0.0), Finish::Plain]
+        .map(|finish| lit(&mut bench, &Material { finish, ..bronze }));
+    assert!(close(seen[0], seen[1]), "{seen:?}");
+}
+
+fn a_texture_says_where_it_is_glossy(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let varnish = Material { reflectance: [0.2; 3], roughness: 0.2, ..Default::default() };
+    // Half of the gloss of 0.8 is left.
+    let map = even(&mut bench, [255, 255, 255, 128], TextureUse::Color);
+    let painted = Material { specular: Some(map), finish: Finish::Glossy, ..varnish };
+    let same = Material { roughness: 1.0 - 0.8 * 128.0 / 255.0, ..varnish };
+    let seen = [lit(&mut bench, &painted), lit(&mut bench, &same), lit(&mut bench, &varnish)];
+    assert!(close(seen[0], seen[1]) && !close(seen[0], seen[2]), "{seen:?}");
+}
+
+fn occlusion_keeps_out_ambient_light_alone(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let occlusion = Some(even(&mut bench, [51, 255, 255, 255], TextureUse::Data));
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let mut seen = |occlusion_strength, lights: &[Light]| {
+        let material = Material { occlusion, occlusion_strength, ..Default::default() };
+        let draws = [bench.draw(mesh, &material)];
+        bench.radiance(&Frame { lights, ..frame(&draws) })[0]
+    };
+    // A fifth of it arrives. The sun is as bright as the sky.
+    let sun = [sun([0.0, -1.0, 0.0])];
+    let seen = [seen(1.0, &[]), seen(0.5, &[]), seen(1.0, &sun)];
+    let wanted = [0.2, 0.6, 1.2];
+    assert!(seen.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.002), "{seen:?}");
+}
+
+fn what_glows_does_so_next_to_other_light(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    // 188 is 0.503 of the light.
+    let emission_map = Some(even(&mut bench, [188, 188, 0, 255], TextureUse::Color));
+    let color = [0.25, 0.25, 0.25, 1.0];
+    let lamp = Material { color, emission: [3.0, 1.0, 1.0], emission_map, ..Default::default() };
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    let draws = [bench.draw(mesh, &lamp)];
+    let seen = bench.radiance(&frame(&draws));
+    let wanted = [1.759, 0.753, 0.25];
+    assert!(seen.iter().zip(wanted).all(|(a, b)| (a - b).abs() < 0.005), "{seen:?}");
 }
 
 fn textures_can_be_brighter_than_white(api: Api) {

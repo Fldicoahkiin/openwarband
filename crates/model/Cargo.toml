@@ -13,6 +13,7 @@ official = ["dep:basis-universal", "dep:draco_decoder", "dep:meshopt"]
 
 [dependencies]
 basisu = "0.1.1"
+bevy_mikktspace = "1"
 draco-core = { version = "2.8", default-features = false, features = [
     "decoder",
     "edgebreaker_valence_decode",

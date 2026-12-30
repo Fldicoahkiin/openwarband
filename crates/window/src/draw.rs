@@ -3,19 +3,20 @@
 use crate::{
     editing::Portrait,
     models::{Library, Loaded},
-    pictures::{Hung, Pictures},
+    pictures::{Hung, Levels, Pictures},
     surfaces::Surfaces,
     yard::Yard,
 };
 use anyhow::Result;
 use glam::{Affine3A, Vec3};
 use openwarband_effects::BatchKind;
+use openwarband_model::Room;
 use openwarband_play::{Batch, Blend, BodyId, Figure, Point, Wearer, World};
 use openwarband_render::{
     Affine, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
-    LightKind, Material, MaterialId, MeshData, MeshId, PixelFormat, Previous, Renderer, ScreenId,
-    Shadows, StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId,
-    TextureSource, TextureUse, TransparentOrder, Vertex,
+    LightKind, Material, MaterialId, MeshData, MeshId, Previous, Renderer, ScreenId, Shadows,
+    StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource,
+    TextureUse, TransparentOrder, Vertex,
 };
 use openwarband_stage::{
     Looks, Sprites,
@@ -306,21 +307,28 @@ impl<'a> Drawer<'a> {
     }
 
     fn upload(renderer: &mut Renderer, loaded: &Loaded) -> Result<Pieces> {
-        let mut images: HashMap<usize, Option<TextureId>> = HashMap::new();
+        let mut images: HashMap<(usize, TextureUse), Option<TextureId>> = HashMap::new();
         let mut pieces = vec![];
         for part in &loaded.parts {
-            let mut material = part.material;
-            if let Some(image) = part.image {
-                let texture = match images.get(&image) {
-                    Some(texture) => *texture,
-                    None => {
-                        let texture = texture(renderer, &loaded.model.images[image])?;
-                        images.insert(image, texture);
-                        texture
-                    }
-                };
-                material.base_color = texture;
-            }
+            let mut get = |map: Option<(usize, TextureUse)>| {
+                let (image, usage) = map?;
+                *images
+                    .entry((image, usage))
+                    .or_insert_with(|| texture(renderer, &loaded.model.images[image], usage))
+            };
+            let maps = part.maps;
+            let (color, data) = (
+                |map: Option<usize>| map.map(|image| (image, TextureUse::Color)),
+                |map: Option<usize>| map.map(|image| (image, TextureUse::Data)),
+            );
+            let material = Material {
+                base_color: get(color(maps.color)),
+                normal: get(data(maps.normal)),
+                specular: get(maps.specular),
+                occlusion: get(data(maps.occlusion)),
+                emission_map: get(color(maps.emission)),
+                ..part.material
+            };
             let data = MeshData {
                 vertices: &part.vertices,
                 indices: Indices::U32(&part.indices),
@@ -645,16 +653,18 @@ fn plain_frame(
     }
 }
 
-/// Nothing for an image that is missing. The model shows its plain colour then.
-fn texture(renderer: &mut Renderer, image: &openwarband_model::Image) -> Result<Option<TextureId>> {
-    if let Some(dds) = image.dds() {
-        return Ok(Some(renderer.create_texture(TextureSource::Dds(dds), TextureUse::Color)?));
-    }
-    let Ok(pixels) = image.decode(false, &openwarband_model::Room::default()) else {
-        return Ok(None);
+/// Nothing for an image that cannot be shown. The model has one colour, or is smooth, without it.
+fn texture(
+    renderer: &mut Renderer,
+    image: &openwarband_model::Image,
+    usage: TextureUse,
+) -> Option<TextureId> {
+    let made = match image.dds() {
+        Some(dds) => renderer.create_texture(TextureSource::Dds(dds), usage).map_err(Into::into),
+        None => image
+            .decode(false, &Room::default())
+            .map_err(Into::into)
+            .and_then(|pixels| Levels::of(pixels, usage).upload(renderer, usage)),
     };
-    let levels: Vec<&[u8]> = pixels.levels.iter().map(Vec::as_slice).collect();
-    let source =
-        TextureSource::Pixels { size: pixels.size, format: PixelFormat::Rgba8, levels: &levels };
-    Ok(Some(renderer.create_texture(source, TextureUse::Color)?))
+    made.inspect_err(|error| eprintln!("the image `{}` is left out: {error}", image.name)).ok()
 }

@@ -33,6 +33,12 @@ struct Material {
     // x power of the corners' colours in ambient light, yz brightness for who looks straight at it
     // and for who looks along it, z 0 for the same at every angle
     corners: vec4f,
+    // xy factors of the slopes of the normal map, w how much the occlusion map counts. z is the share
+    // that is metal if the specular map holds roughness and metal, -1 if it holds reflectance alone, and
+    // -2 if there is gloss in its alpha
+    finish: vec4f,
+    // rgb light that it gives off
+    emission: vec4f,
 }
 
 @group(1) @binding(0) var<uniform> material: Material;
@@ -49,6 +55,8 @@ struct Material {
 @group(1) @binding(10) var cover_normal_0: texture_2d<f32>;
 @group(1) @binding(11) var cover_normal_1: texture_2d<f32>;
 @group(1) @binding(12) var cover_normal_2: texture_2d<f32>;
+@group(1) @binding(13) var occlusion_map: texture_2d<f32>;
+@group(1) @binding(14) var emission_map: texture_2d<f32>;
 
 const RIGID: u32 = 0xffffffffu;
 const EVERY_LIGHT: u32 = 0xffffffffu;

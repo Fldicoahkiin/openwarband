@@ -2,9 +2,9 @@
 
 use anyhow::{Context, Result};
 use glam::{Affine3A, Vec3, Vec3A};
-use openwarband_model::{AlphaMode, Finish, Model, Readers, Rig};
+use openwarband_model::{AlphaMode, Finish, Model, Readers, Rig, TextureRef};
 use openwarband_play::Skeleton;
-use openwarband_render::{Alpha, Image, Material, Metal, PixelFormat, TextureId, Vertex};
+use openwarband_render::{Alpha, Image, Material, PixelFormat, TextureId, TextureUse, Vertex};
 use openwarband_stage::{Looks, resources::MeshContent};
 use std::{
     cell::{OnceCell, RefCell},
@@ -22,11 +22,46 @@ pub struct Part {
     pub material: Material,
     /// Its position in the model.
     pub look: Option<usize>,
-    /// The image of the material's colour.
-    pub image: Option<usize>,
+    pub maps: Maps,
     /// For a skin that was tied on in another pose than that of rest: the bone of each joint, and
     /// what brings the mesh from there to rest.
     pub tied: Option<Vec<(usize, Affine3A)>>,
+}
+
+/// The images of a material, all of which lie on the surface in the same way.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Maps {
+    pub color: Option<usize>,
+    pub normal: Option<usize>,
+    /// What [`Material::specular`] is, and whether it holds colours or numbers.
+    pub specular: Option<(usize, TextureUse)>,
+    pub occlusion: Option<usize>,
+    pub emission: Option<usize>,
+    /// How many images there are besides, which lie in another way.
+    apart: usize,
+}
+
+impl Maps {
+    /// Those of a material, and how they lie on the surface. A corner has one place in all images, so one
+    /// that lies in another way than the colour is left out.
+    fn of(model: &Model, from: &openwarband_model::Material) -> (Self, TextureRef) {
+        let (specular, usage) = match from.finish {
+            Finish::Metal { texture, .. } => (texture, TextureUse::Data),
+            Finish::Gloss { texture, .. } | Finish::Highlight { texture, .. } => {
+                (texture, TextureUse::Color)
+            }
+        };
+        let normal = from.normal.map(|normal| normal.texture);
+        let occlusion = from.occlusion.map(|(texture, _)| texture);
+        let all = [from.texture, normal, specular, occlusion, from.emission_texture];
+        let first = all.into_iter().flatten().next().unwrap_or(TextureRef::new(0));
+        let fits = |map: &TextureRef| (map.set, map.transform) == (first.set, first.transform);
+        let apart = all.iter().flatten().filter(|map| !fits(map)).count();
+        let [color, normal, specular, occlusion, emission] =
+            all.map(|map| Some(model.textures[map.filter(fits)?.texture].image));
+        let specular = specular.map(|image| (image, usage));
+        (Self { color, normal, specular, occlusion, emission, apart }, first)
+    }
 }
 
 pub struct Loaded {
@@ -64,6 +99,16 @@ impl Library {
         let model = Readers::default().open(path)?;
         let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         let loaded = Loaded::new(model, name).with_context(|| path.display().to_string())?;
+        for part in &loaded.parts {
+            if let (Some(look), 1..) = (part.look, part.maps.apart) {
+                let (count, look) = (part.maps.apart, &loaded.model.materials[look].name);
+                eprintln!(
+                    "{}: {count} of the images of `{look}` are left out, because they lie in another way \
+                     than its colour. Give them the same texture coordinates",
+                    path.display()
+                );
+            }
+        }
         let loaded = Rc::new(loaded);
         let known = Known { changed: time, loaded: loaded.clone() };
         self.0.borrow_mut().insert(path.to_owned(), known);
@@ -103,40 +148,37 @@ pub fn srgb(linear: [f32; 4]) -> [u8; 4] {
 }
 
 fn material(from: &openwarband_model::Material) -> Material {
-    let mut color = from.color;
-    let mut metal = None;
-    let (mut reflectance, roughness) = match from.finish {
+    let (finish, reflectance, roughness) = match from.finish {
         Finish::Metal { metallic, roughness, reflectance, .. } => {
-            // A metal has no colour but that of what it reflects.
-            let reflected = (color.truncate() * 0.55).to_array();
-            metal = Some(Metal { color: reflected, share: metallic });
-            color = (color.truncate() * (1.0 - 0.75 * metallic)).extend(color.w);
-            (reflectance, roughness)
+            (openwarband_render::Finish::Metallic(metallic), reflectance, roughness)
         }
-        Finish::Gloss { specular, glossiness, .. } => (specular, 1.0 - glossiness),
+        Finish::Gloss { specular, glossiness, .. } => {
+            (openwarband_render::Finish::Glossy, specular, 1.0 - glossiness)
+        }
         Finish::Highlight { specular, exponent, .. } => {
             let (reflectance, roughness) =
                 openwarband_render::from_highlight(exponent, specular.to_array());
-            (Vec3::from(reflectance), roughness)
+            (openwarband_render::Finish::Plain, Vec3::from(reflectance), roughness)
         }
     };
-    let glows = from.emission.max_element() > 0.0;
-    if glows {
-        color = from.emission.extend(color.w);
-        reflectance = Vec3::ZERO;
-        metal = None;
-    }
+    // The renderer has green pointing down.
+    let slope = |normal: openwarband_model::NormalMap| {
+        [normal.strength, if normal.green_up { -normal.strength } else { normal.strength }]
+    };
     Material {
-        color: color.to_array(),
+        color: from.color.to_array(),
+        finish,
         reflectance: reflectance.to_array(),
-        metal,
         roughness: roughness.clamp(0.05, 1.0),
+        normal_scale: from.normal.map_or([1.0; 2], slope),
+        occlusion_strength: from.occlusion.map_or(1.0, |(_, strength)| strength),
+        emission: from.emission.to_array(),
         alpha: match from.alpha {
             AlphaMode::Opaque => Alpha::Opaque,
             AlphaMode::Mask(edge) => Alpha::Mask(edge),
             AlphaMode::Blend | AlphaMode::Ordered => Alpha::Blend,
         },
-        unlit: glows || from.unlit,
+        unlit: from.unlit,
         two_sided: from.two_sided,
         writes_depth: from.alpha == AlphaMode::Ordered,
         casts_shadow: from.casts_shadow,
@@ -151,7 +193,18 @@ fn same(a: &Affine3A, b: &Affine3A) -> bool {
 }
 
 impl Loaded {
-    fn new(model: Model, name: String) -> Result<Self> {
+    fn new(mut model: Model, name: String) -> Result<Self> {
+        for mesh in 0..model.meshes.len() {
+            let bumps = model.meshes[mesh].surfaces.iter().find_map(|surface| {
+                let (maps, place) = Maps::of(&model, &model.materials[surface.material?]);
+                maps.normal.map(|_| place.set)
+            });
+            if let Some(set) = bumps
+                && model.meshes[mesh].tangents.is_empty()
+            {
+                model.meshes[mesh].make_tangents(set);
+            }
+        }
         let rest = Rig::new(&model).solve(&model.rest()).nodes;
         // Joints in the order of the skins, then whatever else carries a mesh.
         let mut nodes: Vec<usize> = vec![];
@@ -194,6 +247,7 @@ impl Loaded {
             let ties: Vec<(usize, Affine3A)> =
                 ties.into_iter().map(|(bone, tie)| (bone, tie * back)).collect();
             let straight = place.matrix3.inverse().transpose();
+            let handed = place.matrix3.determinant().signum();
             for surface in &mesh.surfaces {
                 let from = surface.first as usize;
                 let list = &mesh.indices[from..from + surface.count as usize];
@@ -201,7 +255,8 @@ impl Loaded {
                     continue;
                 }
                 let look = surface.material.map(|m| &model.materials[m]);
-                let set = look.and_then(|m| m.texture).map_or(0, |t| t.set);
+                let (maps, lies) = look
+                    .map_or((Maps::default(), TextureRef::new(0)), |look| Maps::of(&model, look));
                 // Only the vertices of this surface.
                 let mut picked: HashMap<u32, u32> = HashMap::new();
                 let mut vertices = vec![];
@@ -233,8 +288,14 @@ impl Loaded {
                                 normal: Vec3::from(straight * glam::Vec3A::from(normal))
                                     .normalize_or(Vec3::Z)
                                     .to_array(),
-                                tangent: [0.0; 4],
-                                uv: mesh.uvs.get(set).map_or([0.0; 2], |uvs| uvs[v]),
+                                tangent: mesh.tangents.get(v).map_or([0.0; 4], |tangent| {
+                                    let [x, y, z, w] = *tangent;
+                                    let along = place.transform_vector3(Vec3::new(x, y, z));
+                                    along.normalize_or_zero().extend(w * handed).to_array()
+                                }),
+                                uv: mesh.uvs.get(lies.set).map_or([0.0; 2], |uvs| {
+                                    lies.transform.apply(uvs[v].into()).to_array()
+                                }),
                                 color: srgb(color),
                                 joints,
                                 weights,
@@ -248,7 +309,7 @@ impl Loaded {
                     indices,
                     material: look.map_or_else(Material::default, material),
                     look: surface.material,
-                    image: look.and_then(|m| m.texture).map(|t| model.textures[t.texture].image),
+                    maps,
                     tied: tied.then(|| ties.clone()),
                 });
             }
@@ -276,7 +337,7 @@ impl Loaded {
             let mut meshes = vec![];
             for (n, part) in self.parts.iter().enumerate() {
                 let look = part.look.map(|look| &self.model.materials[look]);
-                if let Some(image) = part.image
+                if let Some(image) = part.maps.color
                     && images[image].is_none()
                 {
                     images[image] = colors(&self.model.images[image]);
@@ -284,13 +345,11 @@ impl Loaded {
                 let name = look.map(|look| look.name.clone()).filter(|name| !name.is_empty());
                 // As the file has it, and not as the renderer splits it between metal and paint.
                 let color = look.map_or(part.material.color, |look| {
-                    if look.emission.max_element() > 0.0 {
-                        look.emission.extend(look.color.w).to_array()
-                    } else {
-                        look.color.to_array()
-                    }
+                    // A lamp has no colour but that of its light.
+                    let color = look.color.truncate().max(look.emission);
+                    color.extend(look.color.w).to_array()
                 });
-                let base_color = part.image.map(|image| TextureId(image as u32));
+                let base_color = part.maps.color.map(|image| TextureId(image as u32));
                 let material = Material { color, base_color, ..part.material };
                 materials.push((name.unwrap_or_else(|| self.name.clone()), material));
                 let vertices =
@@ -371,6 +430,55 @@ mod tests {
             ]
         })
         .to_string()
+    }
+
+    /// Reads a file that only lives in memory.
+    fn read(name: &str, file: &serde_json::Value) -> Loaded {
+        let path =
+            std::env::temp_dir().join(format!("openwarband-{name}-{}.gltf", std::process::id()));
+        std::fs::write(&path, file.to_string()).unwrap();
+        let model = Readers::default().open(&path);
+        std::fs::remove_file(&path).unwrap();
+        Loaded::new(model.unwrap(), name.into()).unwrap()
+    }
+
+    #[test]
+    fn the_images_of_a_material_reach_the_renderer_as_the_file_means_them() {
+        let mut file: serde_json::Value = serde_json::from_str(&slab()).unwrap();
+        let shine = &mut file["materials"][0];
+        shine["pbrMetallicRoughness"]["roughnessFactor"] = 0.5.into();
+        shine["pbrMetallicRoughness"]["metallicRoughnessTexture"] =
+            serde_json::json!({ "index": 0 });
+        shine["normalTexture"] = serde_json::json!({ "index": 0, "scale": 0.7 });
+        shine["occlusionTexture"] = serde_json::json!({ "index": 0, "strength": 0.4 });
+        shine["emissiveFactor"] = serde_json::json!([0.0, 0.5, 1.0]);
+        let loaded = read("shine", &file);
+        let Part { material, maps, vertices, .. } = &loaded.parts[0];
+        let numbers = Some((0, TextureUse::Data));
+        assert_eq!((maps.normal, maps.specular, maps.occlusion), (Some(0), numbers, Some(0)));
+        assert_eq!((maps.color, maps.emission), (Some(0), None));
+        assert_eq!(material.finish, openwarband_render::Finish::Metallic(1.0));
+        // glTF has green pointing up, and the renderer down.
+        assert_eq!((material.normal_scale, material.occlusion_strength), ([0.7, -0.7], 0.4));
+        assert_eq!((material.roughness, material.emission), (0.5, [0.0, 0.5, 1.0]));
+        assert!(!material.unlit && material.color == [0.5, 0.25, 1.0, 1.0]);
+        assert!(vertices.iter().all(|vertex| vertex.tangent[3] != 0.0), "bumps need tangents");
+    }
+
+    #[test]
+    fn an_image_that_lies_in_another_way_is_left_out() {
+        let mut file: serde_json::Value = serde_json::from_str(&slab()).unwrap();
+        let turned = serde_json::json!({
+            "index": 0, "extensions": { "KHR_texture_transform": { "scale": [8, 8] } }
+        });
+        file["materials"][0]["normalTexture"] = turned.clone();
+        let maps = read("detail", &file).parts[0].maps;
+        assert_eq!((maps.normal, maps.apart), (None, 1));
+        // Where the colour lies in that way, both do.
+        file["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = turned;
+        let loaded = read("both", &file);
+        assert_eq!(loaded.parts[0].maps.normal, Some(0));
+        assert_eq!(loaded.parts[0].vertices[0].uv, [4.0, 4.0]);
     }
 
     #[test]

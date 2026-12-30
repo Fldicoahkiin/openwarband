@@ -87,7 +87,7 @@ pub enum TextureSource<'a> {
     Pixels { size: [u32; 2], format: crate::PixelFormat, levels: &'a [&'a [u8]] },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TextureUse {
     /// sRGB colour.
     Color,
@@ -122,7 +122,19 @@ pub struct Material {
     /// Tangent space, green towards increasing v. Red, green and blue, or alpha and green with
     /// nothing in blue, as DXT5 is often used.
     pub normal: Option<TextureId>,
-    /// Multiplied with `reflectance`. For a surface with a part that is metal, red, green and blue go to
+    /// What the slope that `normal` has along u and along v is multiplied with. 2 is twice as steep, and
+    /// -1 along v is for images whose green points up.
+    pub normal_scale: [f32; 2],
+    /// Red is the share of ambient light that arrives.
+    pub occlusion: Option<TextureId>,
+    /// How much `occlusion` counts, from 0 to 1.
+    pub occlusion_strength: f32,
+    /// Linear light that the surface gives off, multiplied with its texture. May exceed 1.
+    pub emission: [f32; 3],
+    pub emission_map: Option<TextureId>,
+    /// How `specular` is read, and what the surface is made of.
+    pub finish: Finish,
+    /// Unless [`Finish`] says something else, multiplied with `reflectance`. For a surface with a part that is metal, red, green and blue go to
     /// that part instead, and alpha is multiplied with its share.
     pub specular: Option<TextureId>,
     /// Linear, multiplied with the texture.
@@ -178,6 +190,20 @@ pub struct ByAngle {
     pub along: f32,
 }
 
+/// What decides how a surface shines, point by point.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Finish {
+    /// `reflectance`, `metal` and `roughness`, as they and `specular` describe it.
+    #[default]
+    Plain,
+    /// As glTF describes it. The surface reflects `reflectance` where it is no metal. Where it is, it
+    /// reflects its own colour, and nothing else comes back from it. The number is the share of metal.
+    /// Green of `specular` is multiplied with `roughness`, and blue with that share. `metal` is left out.
+    Metallic(f32),
+    /// Alpha of `specular` is multiplied with what `roughness` is short of 1.
+    Glossy,
+}
+
 /// Metal has no colour but that of what it reflects. So the `color` of its material is black, or as far
 /// from black as there is something else between the metal.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -218,6 +244,12 @@ impl Default for Material {
         Self {
             base_color: None,
             normal: None,
+            normal_scale: [1.0; 2],
+            occlusion: None,
+            occlusion_strength: 1.0,
+            emission: [0.0; 3],
+            emission_map: None,
+            finish: Finish::Plain,
             specular: None,
             color: [1.0; 4],
             reflectance: [0.04; 3],

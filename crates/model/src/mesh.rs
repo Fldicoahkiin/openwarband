@@ -1,7 +1,9 @@
 //! Vertices, triangles, and what moves them.
 
 use crate::Space;
+use bevy_mikktspace::{Geometry, TangentSpace, generate_tangents};
 use glam::Vec3;
+use std::collections::HashMap;
 
 /// One set of vertices with the surfaces drawn from it. Every list that is not empty has one entry
 /// for each vertex.
@@ -295,69 +297,82 @@ impl Mesh {
         }
     }
 
-    /// Works out tangents from the first set of texture coordinates. Vertices where the image is
-    /// mirrored on one side are split.
+    /// Works out tangents from a set of texture coordinates with MikkTSpace, as glTF asks for. Programs that
+    /// make normal maps use the same method, so the bumps come out as they were meant. A vertex is split where
+    /// the image is mirrored or begins anew.
     pub fn make_tangents(&mut self, set: usize) {
         let Some(uvs) = self.uvs.get(set).filter(|uvs| !uvs.is_empty()) else { return };
         if self.normals.is_empty() {
             return;
         }
-        // For each vertex: the sum of the tangents of triangles with either handedness.
-        let mut sums = vec![[Vec3::ZERO; 2]; self.positions.len()];
-        let mut sides = Vec::with_capacity(self.indices.len() / 3);
-        for triangle in self.indices.as_chunks::<3>().0 {
-            let corner = |n: usize| triangle[n] as usize;
-            let p = [0, 1, 2].map(|n| Vec3::from(self.positions[corner(n)]));
-            let t = [0, 1, 2].map(|n| glam::Vec2::from(uvs[corner(n)]));
-            let (a, b) = (t[1] - t[0], t[2] - t[0]);
-            let area = a.perp_dot(b);
-            let side = usize::from(area < 0.0);
-            sides.push(side);
-            let along = ((p[1] - p[0]) * b.y - (p[2] - p[0]) * a.y) * area.signum();
-            for n in 0..3 {
-                let edges = [p[(n + 1) % 3] - p[n], p[(n + 2) % 3] - p[n]];
-                let angle = edges[0].angle_between(edges[1]);
-                let normal = Vec3::from(self.normals[corner(n)]);
-                let flat = (along - normal * normal.dot(along)).normalize_or_zero();
-                if angle.is_finite() && flat.is_finite() {
-                    sums[corner(n)][side] += flat * angle;
-                }
-            }
-        }
-        // A vertex used from both sides gets a second copy for the mirrored one.
+        // Along any way if a triangle has no size in the image, which has no bumps there either.
+        let nowhere = [1.0, 0.0, 0.0, 1.0];
+        let tangents = vec![nowhere; self.indices.len()];
+        let mut corners = Corners { mesh: self, uvs, tangents };
+        let Ok(()) = generate_tangents(&mut corners) else { return };
+        let corners = corners.tangents;
+
+        // A vertex that corners want different tangents of gets a copy for each.
         let mut picked: Vec<u32> = (0..self.positions.len() as u32).collect();
-        let mut signs: Vec<usize> = vec![2; picked.len()];
-        let mut twins = std::collections::HashMap::new();
-        for (triangle, side) in self.indices.as_chunks_mut::<3>().0.iter_mut().zip(&sides) {
-            for index in triangle {
-                let vertex = *index as usize;
-                if signs[vertex] == 2 {
-                    signs[vertex] = *side;
-                } else if signs[vertex] != *side {
-                    *index = *twins.entry(vertex).or_insert_with(|| {
-                        picked.push(vertex as u32);
-                        signs.push(*side);
-                        picked.len() as u32 - 1
-                    });
-                }
+        let mut tangents: Vec<Option<[f32; 4]>> = vec![None; picked.len()];
+        let mut copies = HashMap::new();
+        for (index, tangent) in self.indices.iter_mut().zip(corners) {
+            let vertex = *index;
+            let first = tangents[vertex as usize].get_or_insert(tangent);
+            if *first != tangent {
+                *index = *copies.entry((vertex, tangent.map(f32::to_bits))).or_insert_with(|| {
+                    picked.push(vertex);
+                    tangents.push(Some(tangent));
+                    picked.len() as u32 - 1
+                });
             }
         }
         if picked.len() > self.positions.len() {
             self.pick(&picked);
         }
-        self.tangents = picked
-            .iter()
-            .zip(&signs)
-            .zip(&self.normals)
-            .map(|((vertex, side), normal)| {
-                let side = side % 2;
-                let normal = Vec3::from(*normal);
-                let tangent = sums[*vertex as usize][side]
-                    .try_normalize()
-                    .unwrap_or_else(|| normal.any_orthogonal_vector().normalize_or(Vec3::X));
-                [tangent.x, tangent.y, tangent.z, if side == 0 { 1.0 } else { -1.0 }]
-            })
-            .collect();
+        self.tangents = tangents.into_iter().map(|t| t.unwrap_or(nowhere)).collect();
+    }
+}
+
+/// The corners of a mesh's triangles, as MikkTSpace asks for them.
+struct Corners<'m> {
+    mesh: &'m Mesh,
+    uvs: &'m [[f32; 2]],
+    /// One for each of the mesh's indices.
+    tangents: Vec<[f32; 4]>,
+}
+
+impl Corners<'_> {
+    fn vertex(&self, face: usize, corner: usize) -> usize {
+        self.mesh.indices[face * 3 + corner] as usize
+    }
+}
+
+impl Geometry for Corners<'_> {
+    fn num_faces(&self) -> usize {
+        self.mesh.indices.len() / 3
+    }
+
+    fn num_vertices_of_face(&self, _: usize) -> usize {
+        3
+    }
+
+    fn position(&self, face: usize, corner: usize) -> [f32; 3] {
+        self.mesh.positions[self.vertex(face, corner)]
+    }
+
+    fn normal(&self, face: usize, corner: usize) -> [f32; 3] {
+        self.mesh.normals[self.vertex(face, corner)]
+    }
+
+    fn tex_coord(&self, face: usize, corner: usize) -> [f32; 2] {
+        self.uvs[self.vertex(face, corner)]
+    }
+
+    fn set_tangent(&mut self, tangent: Option<TangentSpace>, face: usize, corner: usize) {
+        if let Some(tangent) = tangent {
+            self.tangents[face * 3 + corner] = tangent.tangent_encoded();
+        }
     }
 }
 

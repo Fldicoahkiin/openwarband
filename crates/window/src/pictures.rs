@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use openwarband_effects::Sprite;
-use openwarband_model::{Image, ImageData, PixelsFormat, Room};
+use openwarband_model::{Image, ImageData, Pixels, PixelsFormat, Room};
 use openwarband_render::{PixelFormat, Renderer, TextureId, TextureSource, TextureUse};
 use std::{
     cell::RefCell,
@@ -24,10 +24,22 @@ pub struct Levels {
 }
 
 impl Levels {
-    fn new(size: [u32; 2], pixels: Vec<u8>) -> Self {
+    /// Smaller versions that the file brings along stay as they are.
+    pub fn of(pixels: Pixels, usage: TextureUse) -> Self {
+        let mut levels = pixels.levels;
+        match levels.pop() {
+            Some(first) if levels.is_empty() => Self::new(pixels.size, first, usage),
+            last => {
+                levels.extend(last);
+                Self { size: pixels.size, levels }
+            }
+        }
+    }
+
+    fn new(size: [u32; 2], pixels: Vec<u8>, usage: TextureUse) -> Self {
         let (mut edges, mut levels) = (size.map(|edge| edge as usize), vec![pixels]);
         while edges != [1, 1] {
-            let (small, half) = smaller(edges, &levels[levels.len() - 1]);
+            let (small, half) = smaller(edges, &levels[levels.len() - 1], usage);
             levels.push(half);
             edges = small;
         }
@@ -38,16 +50,16 @@ impl Levels {
         self.levels.iter().map(Vec::len).sum()
     }
 
-    fn upload(&self, renderer: &mut Renderer) -> Result<TextureId> {
+    pub fn upload(&self, renderer: &mut Renderer, usage: TextureUse) -> Result<TextureId> {
         let levels: Vec<&[u8]> = self.levels.iter().map(Vec::as_slice).collect();
         let (size, format) = (self.size, PixelFormat::Rgba8);
         let source = TextureSource::Pixels { size, format, levels: &levels };
-        Ok(renderer.create_texture(source, TextureUse::Color)?)
+        Ok(renderer.create_texture(source, usage)?)
     }
 }
 
-/// Each point is the mean of four. Points that cannot be seen do not count for the colour.
-fn smaller([width, height]: [usize; 2], pixels: &[u8]) -> ([usize; 2], Vec<u8>) {
+/// Each point is the mean of four. Points that cannot be seen do not count for a colour.
+fn smaller([width, height]: [usize; 2], pixels: &[u8], usage: TextureUse) -> ([usize; 2], Vec<u8>) {
     let small = [width, height].map(|edge| (edge / 2).max(1));
     let mut out = Vec::with_capacity(small[0] * small[1] * 4);
     for y in 0..small[1] {
@@ -57,12 +69,13 @@ fn smaller([width, height]: [usize; 2], pixels: &[u8]) -> ([usize; 2], Vec<u8>) 
                 let (x, y) = ((x * 2 + dx).min(width - 1), (y * 2 + dy).min(height - 1));
                 let at = (y * width + x) * 4;
                 let alpha = u32::from(pixels[at + 3]);
+                let counts = if usage == TextureUse::Color { alpha } else { 1 };
                 for n in 0..3 {
-                    sums[n] += u32::from(pixels[at + n]) * alpha;
+                    sums[n] += u32::from(pixels[at + n]) * counts;
                 }
                 sums[3] += alpha;
             }
-            let whole = sums[3].max(1);
+            let whole = if usage == TextureUse::Color { sums[3].max(1) } else { 4 };
             out.extend([0, 1, 2].map(|n: usize| ((sums[n] + whole / 2) / whole) as u8));
             out.push(((sums[3] + 2) / 4) as u8);
         }
@@ -103,7 +116,7 @@ impl Pictures {
         else {
             return Err("it is no picture of plain points".into());
         };
-        let levels = Levels::new(pixels.size, first);
+        let levels = Levels::new(pixels.size, first, TextureUse::Color);
         let held = shelf.held - old + levels.bytes();
         if held > ALL {
             return Err(format!("all pictures together take more than {} MB", ALL >> 20));
@@ -145,7 +158,8 @@ impl Hung {
                 Some(id) => Some(id),
                 None => {
                     let picture = openwarband_effects::puffs();
-                    let id = Levels::new(picture.size, picture.pixels).upload(renderer)?;
+                    let levels = Levels::new(picture.size, picture.pixels, TextureUse::Color);
+                    let id = levels.upload(renderer, TextureUse::Color)?;
                     self.own = Some(id);
                     Some(id)
                 }
@@ -157,7 +171,7 @@ impl Hung {
                 {
                     return Ok(Some(*id));
                 }
-                let id = levels.upload(renderer)?;
+                let id = levels.upload(renderer, TextureUse::Color)?;
                 if let Some((_, old)) = self.files.insert(path.to_path_buf(), (levels, id)) {
                     renderer.destroy_texture(old)?;
                 }
@@ -175,7 +189,7 @@ mod tests {
     fn smaller_versions_keep_their_colour_next_to_what_is_clear() {
         // Red next to clear green, three points wide.
         let row = [[200, 0, 0, 255], [0, 255, 0, 0], [200, 0, 0, 255]].concat();
-        let levels = Levels::new([3, 2], [&row[..], &row].concat()).levels;
+        let levels = Levels::new([3, 2], [&row[..], &row].concat(), TextureUse::Color).levels;
         assert_eq!(levels.len(), 2);
         assert_eq!(levels[1], [200, 0, 0, 128]);
     }

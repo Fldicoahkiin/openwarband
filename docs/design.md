@@ -115,7 +115,7 @@ own.
 |---|---|
 | Mesh | Vertices in memory: position, normal, tangent, UV, colour, four joints with weights. 16 or 32-bit indices. Static, or dynamic with vertices that can be replaced every frame |
 | Texture | A DDS file path, DDS bytes, or raw pixels with mip levels. Marked as colour (sRGB) or data |
-| Material | Base colour, normal and reflectance textures; colour, reflectance and roughness; how it covers what is behind it; up to three surfaces that lie over it, with their shares in a mask; culling, whether it casts and receives shadows; how much it shows of direct light and lets through where it is in the shadow; how much the colours of corners count for ambient light; how bright it is by the angle that it is seen at |
+| Material | Textures of base colour, normals, reflectance, occlusion and light of its own; colour, reflectance and roughness; how steep the normals are; metal and roughness for each point, as glTF has them; how it covers what is behind it; up to three surfaces that lie over it, with their shares in a mask; culling, whether it casts and receives shadows; how much it shows of direct light and lets through where it is in the shadow; how much the colours of corners count for ambient light; how bright it is by the angle that it is seen at |
 | Target | Size and format: `Rgba8`, `Bgra8`, or `Rgba16Float`. Optionally shareable with another device |
 
 Then for each frame, one `Frame` value:
@@ -300,6 +300,10 @@ A material can say how much of its surface is **metal**, and which colour that r
 colour but that of its reflection, so the colours of vertices and draws are multiplied with it, as
 glTF asks. They never touch the reflectance of the rest. Materials of the game have no metal part: a
 colour there is paint, such as that of a team, and leaves the highlight as it is.
+
+`Finish::Metallic` is for models that come from glTF. There a surface has one colour, for paint and for metal
+alike. Where it is metal, it reflects that colour and nothing else comes back from it. Green of the texture
+is multiplied with the roughness, and blue with the share of metal.
 
 Surfaces that lie over another one mix its colour and normal before any light is worked out, by the
 shares in a mask. The ground of the game's scenes is made that way.
@@ -489,7 +493,7 @@ run without `OPENWARBAND_GAME`.
 ## What is still being built
 
 - [ ] More than one light casts shadows, point lights too.
-- [ ] The C interface has what a material says about direct light, corners and the angle of view, the one light of a draw, and surfaces of authors with their values.
+- [ ] The C interface has what a material says about direct light, corners, the angle of view, metal and roughness for each point, occlusion and light of its own, the one light of a draw, and surfaces of authors with their values.
 - [ ] Many lights cost little: each pixel only looks at those that reach it.
 - [ ] Transparent surfaces leave their motion, and stay sharp when they move.
 - [ ] Transparent draws and shadow maps leave out what is hidden behind something else.

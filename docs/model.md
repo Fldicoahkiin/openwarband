@@ -84,6 +84,23 @@ A reader recognises its files by their content. A name with the wrong extension 
 
 Where the usual files break the rules of their format, they are read in the way that makes sense, and the list of losses says so. For PMD, MD3, Blender, Maya, 3ds Max and archives, the message says what to export instead.
 
+<a id="materials"></a>
+### What a picture shows of a material
+
+| | GLB, glTF | FBX, OBJ | PMX |
+|---|---|---|---|
+| Normal map | With its strength. Green points up | Green points up | The format has none |
+| Roughness and metal, point by point | From one image: green is roughness and blue is metal | Two grey images become one | The format has none |
+| Reflected colour and gloss, point by point | From `KHR_materials_pbrSpecularGlossiness` | The colour, without gloss | The format has none |
+| Occlusion | Red keeps out ambient light alone | Not read | The format has none |
+| Light of its own | With its image | With its image | The format has none |
+
+An image is multiplied with the number beside it. In FBX and OBJ it takes the place of the number.
+
+Bumps need to know which way the image runs over the surface. Tangents that the file brings are used as they are. Without them they are worked out with [MikkTSpace](http://www.mikktspace.com/), as glTF asks for and as most programs do that make normal maps. They turn with the bones, and images that are mirrored in the middle of a body come out right on both sides.
+
+A corner has one place in all images of a material. An image that lies in another way than the colour, with texture coordinates of its own or a scale of its own, is left out with a message.
+
 <a id="axes"></a>
 ## Axes and units
 
@@ -309,6 +326,7 @@ Measured on an AMD Ryzen 5 5600.
 | basisu | KTX2 with Basis Universal | Apache-2.0 |
 | ruzstd | Zstandard in KTX2 | MIT |
 | image | PNG, JPEG, WebP, TGA, BMP | MIT or Apache-2.0 |
+| bevy_mikktspace | Tangents | MIT or Apache-2.0, and Zlib |
 | encoding_rs | Shift-JIS and GB 18030 in names | MIT or Apache-2.0, and BSD-3-Clause |
 | serde, serde_json | JSON | MIT or Apache-2.0 |
 | glam | Vectors and matrices | MIT or Apache-2.0 |
@@ -324,5 +342,7 @@ ufbx is the only one of the default libraries that is not Rust.
 - [ ] Hair and skirts swing. Bodies and joints are read already, and wait for the physics that moves them.
 - [ ] A motion fits a skeleton with other proportions or another pose at rest.
 - [ ] Soft bodies of PMX 2.1, lights and cameras of glTF and FBX, and everything else that a reader lists.
+- [ ] Images that lie in another way than the colour of their material, such as shade that was worked out beforehand.
+- [ ] Images of gloss in FBX files, and images that end at their edge or are mirrored there instead of beginning again.
 - [ ] Vertices in SMD files that move the face (`vertexanimation`).
 - [ ] A real file for each part of a format. For want of one, these have been compared only with files that another program or a test wrote: PMX 2.1, spherical skinning (SDEF and QDEF), grants without the source's own grant, VMD files with a camera, with light or with IK switches, turned textures in glTF, morphs, text files and images inside of FBX, and SMD and OBJ as a whole. What unpacking an ETC1S image takes was measured with one real image, not with the worst that one could make.

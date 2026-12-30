@@ -409,6 +409,9 @@ pub enum ImageData {
     Encoded(Arc<[u8]>),
     /// The file it should be in, which is not there.
     Missing(String),
+    /// Two grey images of roughness and of metal, which become one as glTF has it: green is the first and
+    /// blue the second. White takes the place of one that is not there.
+    Joined([Option<Arc<Image>>; 2]),
 }
 
 /// A rigid body that follows a node or moves it.

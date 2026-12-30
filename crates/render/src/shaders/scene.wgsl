@@ -232,7 +232,8 @@ fn surface_normal(v: Varying, texel: vec3f) -> vec3f {
     let tangent = normalize(along);
     // The green channel points down the image, as does the bitangent.
     let bitangent = cross(normal, tangent) * v.tangent.w;
-    return normalize(tangent * sample.x + bitangent * sample.y + normal * sample.z);
+    let slope = sample.xy * material.finish.xy;
+    return normalize(tangent * slope.x + bitangent * slope.y + normal * sample.z);
 }
 
 //@ // Which way a surface faces that has been moved by a height, from how the height changes over the
@@ -406,10 +407,29 @@ fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
         let metal = material.metal.rgb * shine.rgb * v.color.rgb;
         wanted = mix(material.reflectance.rgb, metal, material.metal.a * shine.a);
     }
+    var roughness = material.reflectance.a;
+    if material.finish.z >= 0.0 {
+        let share = material.finish.z * shine.b;
+        wanted = mix(material.reflectance.rgb, color.rgb, share);
+        // Without highlights metal keeps its colour, or it would be black.
+        color = vec4f(color.rgb * (1.0 - share * frame.switches.y), color.a);
+        roughness *= shine.g;
+    } else if material.finish.z < -1.0 {
+        roughness = 1.0 - (1.0 - roughness) * shine.a;
+    }
+    roughness = max(roughness, 0.045);
+    // Whether it glows and what keeps ambient light out is the same for a whole material.
+    var emission = material.emission.rgb;
+    if dot(emission, emission) != 0.0 {
+        emission *= textureSample(emission_map, surface_sampler, v.uv).rgb;
+    }
+    var open = 1.0;
+    if material.finish.w != 0.0 {
+        open = mix(1.0, textureSample(occlusion_map, surface_sampler, v.uv).r, material.finish.w);
+    }
     let most = max(wanted.r, max(wanted.g, wanted.b));
     // Scaled as a whole, so that the colour stays.
     var reflectance = wanted * min(material.limits.x / max(most, 1e-6), 1.0);
-    var roughness = max(material.reflectance.a, 0.045);
     //@ load_now(v.values);
     //@ let smooth_normal = normalize(v.normal);
     //@ let rest_normal = normalize(v.rest_normal);
@@ -417,7 +437,7 @@ fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
     //@     let here = Vertex(v.rest, rest_normal, v.world, smooth_normal, v.uv, v.color);
     //@     normal = swollen(v.world, normal, dot(moved(here), smooth_normal));
     //@ }
-    //@ let from_model = Surface(color.rgb, color.a, normal, roughness, reflectance, vec3f(0.0));
+    //@ let from_model = Surface(color.rgb, color.a, normal, roughness, reflectance, emission);
     //@ let made = author_surface(Point(
     //@     v.rest, rest_normal, v.world, smooth_normal, v.uv, v.color, eye, from_model,
     //@ ));
@@ -428,13 +448,12 @@ fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
     //@ normal = select(normal, made.normal * inverseSqrt(max(length_of_normal, 1e-12)), usable);
     //@ roughness = clamp(made.roughness, 0.045, 1.0);
     //@ reflectance = clamp(made.reflectance, vec3f(0.0), vec3f(1.0));
-    //@ let emission = clamp(made.emission, vec3f(0.0), vec3f(1e4));
+    //@ emission = clamp(made.emission, vec3f(0.0), vec3f(1e4));
     if color.a < max(material.options.x, low) || color.a >= high {
         discard;
     }
     if material.options.z == 0.0 {
-        //@ color = vec4f(color.rgb + emission, color.a);
-        return Lit(color.rgb, vec3f(0.0), color.a);
+        return Lit(color.rgb + emission, vec3f(0.0), color.a);
     }
     // What adds its colour is no surface that mirrors, so black adds nothing.
     let shiny = frame.switches.y != 0.0 && material.options.w == 0.0;
@@ -487,8 +506,7 @@ fn shade_part(v: Varying, low: f32, high: f32) -> Lit {
         direct *= bright;
         ambient *= bright;
     }
-    //@ direct += emission;
-    return Lit(direct, ambient, color.a);
+    return Lit(direct + emission, ambient * open, color.a);
 }
 
 fn shade(v: Varying) -> Lit {

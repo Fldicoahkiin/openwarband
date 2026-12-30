@@ -2,9 +2,9 @@
 
 use crate::{
     Adapter, Affine, Alpha, BodyValues, Cascade, Cover, DeviceOptions, Draw, EVERY_LIGHT, Effects,
-    Error, Frame, Indices, Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId, Metal,
-    PixelFormat, Previous, Result, Shadows, SurfaceCode, SurfaceId, TargetDesc, TargetFormat,
-    TargetId, TextureId, TextureSource, TextureUse, TransparentOrder, Vertex,
+    Error, Finish, Frame, Indices, Layer, Light, LightKind, Material, MaterialId, MeshData, MeshId,
+    Metal, PixelFormat, Previous, Result, Shadows, SurfaceCode, SurfaceId, TargetDesc,
+    TargetFormat, TargetId, TextureId, TextureSource, TextureUse, TransparentOrder, Vertex,
     bounds::{Bounds, MeshBounds, Planes},
     cascades,
     cull::{self, Culled, Culling, Round, Tiles},
@@ -134,6 +134,8 @@ struct MaterialConstants {
     cover_place: [f32; 4],
     metal: [f32; 4],
     corners: [f32; 4],
+    finish: [f32; 4],
+    emission: [f32; 4],
 }
 
 struct Mesh {
@@ -161,7 +163,7 @@ struct MaterialEntry {
     casts_shadow: bool,
     constants: Buffer,
     bindings: Bindings,
-    textures: [Option<TextureId>; 10],
+    textures: [Option<TextureId>; 12],
     pipelines: MaterialPipelines,
     surface: Option<SurfaceId>,
     /// Metres that its corners may move.
@@ -826,8 +828,10 @@ impl Renderer {
             normals[0],
             normals[1],
             normals[2],
+            material.occlusion,
+            material.emission_map,
         ];
-        let mut bound = [self.white; 10];
+        let mut bound = [self.white; 12];
         for (slot, id) in bound.iter_mut().zip(textures) {
             if let Some(id) = id {
                 *slot = self.texture(id)?;
@@ -858,7 +862,14 @@ impl Renderer {
         let numbers = numbers.chain(&metal.color).chain([&metal.share]);
         let numbers = numbers.chain([&material.through, &material.direct, &material.ambient_power]);
         let by_angle = material.by_angle.map_or([1.0, 0.0], |by| [by.straight, by.along]);
-        let numbers = numbers.chain(&by_angle);
+        let numbers = numbers.chain(&by_angle).chain(&material.normal_scale);
+        let numbers = numbers.chain(&material.emission).chain([&material.occlusion_strength]);
+        let finish = match material.finish {
+            Finish::Plain => -1.0,
+            Finish::Metallic(share) => share.clamp(0.0, 1.0),
+            Finish::Glossy => -2.0,
+        };
+        let numbers = numbers.chain([&finish]);
         let cover = surfaces.map(|s| s.map_or([0.0; 4], |s| four(s.color, s.repeat)));
         let place = material.cover.map_or([0.0; 4], |Cover { mask_scale, mask_offset, .. }| {
             [mask_scale[0], mask_scale[1], mask_offset[0], mask_offset[1]]
@@ -887,6 +898,13 @@ impl Renderer {
             cover_place: place,
             metal: four(metal.color, metal.share.clamp(0.0, 1.0)),
             corners: [material.ambient_power, by_angle[0], by_angle[1], 0.0],
+            finish: [
+                material.normal_scale[0],
+                material.normal_scale[1],
+                finish,
+                flag(material.occlusion.is_some()) * material.occlusion_strength.clamp(0.0, 1.0),
+            ],
+            emission: four(material.emission, 0.0),
         };
         let solid = cutoff >= 0.5;
         let pipelines = match material.surface.and_then(|id| self.surfaces.get_mut(id.0)) {
@@ -926,6 +944,8 @@ impl Renderer {
                 Resource::Texture(bound[7]),
                 Resource::Texture(bound[8]),
                 Resource::Texture(bound[9]),
+                Resource::Texture(bound[10]),
+                Resource::Texture(bound[11]),
             ],
         )?;
         for id in textures.into_iter().flatten() {

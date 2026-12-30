@@ -470,14 +470,10 @@ pub(crate) fn material(data: &openwarband_material_data) -> Result<Material, Fai
             encoded: false,
         }),
         receives_shadow: data.ignores_shadows == 0,
-        through: 0.0,
-        direct: 1.0,
-        by_angle: None,
-        surface: None,
-        ambient_power: 1.0,
-        margin: 0.0,
         metal: (data.metal_share != 0.0)
             .then_some(Metal { color: data.metal, share: data.metal_share }),
+        // What this interface has no words for yet.
+        ..Material::default()
     })
 }
 

@@ -3,7 +3,9 @@
 mod support;
 
 use glam::{Affine3A, Quat, Vec3};
-use openwarband_model::{AlphaMode, Assume, Folder, LossKind, Model, Readers, Room, Source, Space};
+use openwarband_model::{
+    AlphaMode, Assume, Finish, Folder, LossKind, Model, Readers, Room, Source, Space,
+};
 use std::{fs, path::Path};
 use support::{Scratch, difference, folder, gltf::posed, open, reference, rows, run};
 
@@ -230,4 +232,48 @@ fn materials_of_an_obj_file_come_from_the_files_beside_it() {
         (missing[0].what.as_str(), missing[0].count),
         ("the materials `b.mtl` (entity not found)", 1)
     );
+}
+
+#[test]
+fn roughness_and_metal_of_an_obj_file_become_one_image() {
+    /// Four points across, or two, with their greys.
+    fn grey(points: &[u8]) -> Vec<u8> {
+        let image = image::GrayImage::from_raw(points.len() as u32, 1, points.to_vec()).unwrap();
+        let mut out = std::io::Cursor::new(vec![]);
+        image.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    }
+    struct Beside;
+    impl openwarband_model::Files for Beside {
+        fn read(&self, path: &str, _: u64) -> std::io::Result<Vec<u8>> {
+            match path {
+                "a.mtl" => Ok(b"newmtl both\nPr 0.3\nmap_Pr r.png\nmap_Pm m.png\n\
+                    newmtl rough\nPm 0.25\nmap_Pr r.png\n"
+                    .to_vec()),
+                "r.png" => Ok(grey(&[10, 20, 30, 40])),
+                "m.png" => Ok(grey(&[200, 100])),
+                _ => Err(std::io::ErrorKind::NotFound.into()),
+            }
+        }
+    }
+    let file = "mtllib a.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\n\
+        usemtl both\nf 1 2 3\nusemtl rough\nf 1 2 3\n";
+    let source = Source::new("a.obj", file.as_bytes(), &Beside);
+    let model = Readers::default().read(&source).unwrap();
+    let look = |name: &str| {
+        let material = model.materials.iter().find(|m| m.name == name).unwrap();
+        let Finish::Metal { metallic, roughness, texture: Some(texture), .. } = material.finish
+        else {
+            panic!("{material:?}");
+        };
+        let image = &model.images[model.textures[texture.texture].image];
+        let pixels = image.decode(false, &Room::default()).unwrap();
+        assert_eq!(pixels.size, [4, 1]);
+        let greens_and_blues: Vec<[u8; 2]> =
+            pixels.levels[0].as_chunks::<4>().0.iter().map(|p| [p[1], p[2]]).collect();
+        ([metallic, roughness], greens_and_blues)
+    };
+    // An image takes the place of its number.
+    assert_eq!(look("both"), ([1.0, 1.0], vec![[10, 200], [20, 200], [30, 100], [40, 100]]));
+    assert_eq!(look("rough"), ([0.25, 1.0], vec![[10, 255], [20, 255], [30, 255], [40, 255]]));
 }
