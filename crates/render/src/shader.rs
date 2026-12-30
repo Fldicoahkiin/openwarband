@@ -8,7 +8,10 @@
 use crate::{Error, Result};
 use naga::{AddressSpace, ShaderStage, TypeInner, valid::ModuleInfo};
 use openwarband_surface::validate;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    hash::{DefaultHasher, Hash, Hasher},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum SlotKind {
@@ -34,6 +37,8 @@ pub(crate) type Layout = Vec<Vec<Slot>>;
 
 pub(crate) struct Shader {
     pub name: String,
+    /// Tells it from others, which may have the same name.
+    pub mark: u64,
     module: naga::Module,
     info: ModuleInfo,
     pub layout: Layout,
@@ -55,7 +60,7 @@ impl Shader {
             validate(&module).map_err(|e| error(e.emit_to_string_with_path(source, name)))?;
         check_variables(&module).map_err(error)?;
         let layout = layout(&module).map_err(error)?;
-        Ok(Self::made(name, module, info, layout, false))
+        Ok(Self::made((name, source), module, info, layout, false))
     }
 
     /// A shader with a part that somebody else wrote. `bound` puts an end to its loops.
@@ -72,18 +77,21 @@ impl Shader {
         let info =
             validate(&module).map_err(|e| error(e.emit_to_string_with_path(source, name)))?;
         let layout = layout(&module).map_err(error)?;
-        Ok(Self::made(name, module, info, layout, true))
+        Ok(Self::made((name, source), module, info, layout, true))
     }
 
     fn made(
-        name: &str,
+        (name, source): (&str, &str),
         module: naga::Module,
         info: ModuleInfo,
         layout: Layout,
         foreign: bool,
     ) -> Self {
+        let mut mark = DefaultHasher::new();
+        source.hash(&mut mark);
         Self {
             name: name.into(),
+            mark: mark.finish(),
             module,
             info,
             layout,

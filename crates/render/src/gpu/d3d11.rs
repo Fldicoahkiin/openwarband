@@ -140,7 +140,7 @@ pub(super) struct Direct3d11 {
     pipelines: Slots<PipelineEntry>,
     bindings: Slots<BindingsEntry>,
     /// Compiled shaders by name and entry point. FXC is slow, and pipelines share shaders.
-    code: HashMap<(String, &'static str), Vec<u8>>,
+    code: HashMap<(u64, &'static str), Vec<u8>>,
     /// In the order of `Sampler::ALL`.
     samplers: Vec<ID3D11SamplerState>,
     frames: Vec<Frame>,
@@ -425,7 +425,7 @@ impl Direct3d11 {
         if let Some(code) = shader.ready.get(entry) {
             return Ok(code.clone());
         }
-        let key = (shader.name.clone(), entry);
+        let key = (shader.mark, entry);
         if let Some(code) = self.code.get(&key) {
             return Ok(code.clone());
         }

@@ -168,6 +168,7 @@ on_each_backend! {
     shadows_fall_only_on_what_receives_them
     a_draw_can_have_one_lamp_of_its_own
     a_technique_takes_the_place_of_physical_light
+    a_technique_after_the_rest_sees_what_is_behind_it_and_in_the_mirror
     numbers_mix_as_they_do_on_a_screen
     a_picture_is_developed_by_the_brightness_that_it_has
     an_author_paints_each_body_with_its_own_values
@@ -795,7 +796,7 @@ fn a_technique_takes_the_place_of_physical_light(api: Api) {
     let id = bench.renderer.create_technique(code);
     assert_eq!(bench.renderer.technique("toon"), Some(id));
     let second = Some(even(&mut bench, [0, 0, 51, 255], TextureUse::Data));
-    let by = Technique { id, second, around: None, gloss: [0.0; 3], power: 0.5 };
+    let by = Technique { id, second, around: None, gloss: [0.0; 3], power: 0.5, after: false };
     let mesh = bench.mesh(&square(0.0, 0.0), false);
     let material = Material { technique: Some(by), ..Default::default() };
     let draws = [bench.draw(mesh, &material)];
@@ -815,6 +816,63 @@ fn a_technique_takes_the_place_of_physical_light(api: Api) {
     assert!(bench.renderer.create_material(&material).is_err());
     let still = bench.radiance(&Frame { lights: &lights[0], ..frame(&draws) });
     assert!(close(still, seen[0]), "{still:?}");
+}
+
+fn a_technique_after_the_rest_sees_what_is_behind_it_and_in_the_mirror(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let mut after = |text: &str| {
+        let text =
+            format!("fn technique(v: Varying) -> Lit {{ return Lit(vec3f(0.0), {text}, 1.0); }}");
+        let code = TechniqueCode::new("after", &[&text], api, one_by_one).unwrap();
+        let id = bench.renderer.create_technique(code);
+        let by =
+            Technique { id, second: None, around: None, gloss: [0.0; 3], power: 1.0, after: true };
+        Material { technique: Some(by), ..Default::default() }
+    };
+    let [behind, mirrored] = [
+        after("vec3f(room_behind(v.clip), seen_behind(v.clip, vec2f(0.0)).gb)"),
+        after("seen_in_mirror(v.world, vec2f(0.0))"),
+    ];
+    let wall = bench.mesh(&square(0.0, 0.0), false);
+    let blue = Material { color: [0.0, 0.25, 1.0, 1.0], ..Default::default() };
+    let wall_draw = bench.draw(wall, &blue);
+    // A pane two metres in front of the wall.
+    let near = Affine([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, -2.0], [0.0, 0.0, 1.0, 0.0]]);
+    let pane = Draw { transform: near, ..bench.draw(wall, &behind) };
+    let seen = bench.radiance(&frame(&[wall_draw, pane]));
+    assert!(seen.iter().zip([2.0, 0.25, 1.0]).all(|(a, b)| (a - b).abs() < 0.01), "{seen:?}");
+
+    // Water before a wall that is red above it and green below. The eye is half a metre above the water.
+    let paint = |z: f32, color: [f32; 4], bench: &mut Bench| {
+        let half = [[-1.0, z], [1.0, z], [1.0, z + 1.0], [-1.0, z + 1.0]];
+        let corners = square(0.0, 0.0);
+        let half: [Vertex; 4] = std::array::from_fn(|n| Vertex {
+            position: [half[n][0], 0.0, half[n][1]],
+            ..corners[n]
+        });
+        let mesh = bench.mesh(&half, false);
+        bench.draw(mesh, &Material { color, ..Default::default() })
+    };
+    let red = paint(-0.5, [1.0, 0.0, 0.0, 1.0], &mut bench);
+    let green = paint(-1.5, [0.0, 1.0, 0.0, 1.0], &mut bench);
+    let flat = [[-1.0, -8.0], [1.0, -8.0], [1.0, 0.0], [-1.0, 0.0]];
+    let water = flat.map(|[x, y]| Vertex {
+        position: [x, y, -0.5],
+        normal: [0.0, 0.0, 1.0],
+        ..square(0.0, 0.0)[0]
+    });
+    let water = bench.mesh(&water, false);
+    let water = bench.draw(water, &mirrored);
+    let draws = [red, green, water];
+    bench.renderer.render(bench.target, &Frame { mirror: Some(-0.5), ..frame(&draws) }).unwrap();
+    let bytes = bench.renderer.read(bench.target).unwrap();
+    // Just below the line where the water meets the wall, whose place on the picture is that of the point.
+    let clip = Vec3::new(0.0, -1.0, -0.5) - Vec3::from(camera().position);
+    let top = clip.z / clip.y * camera().near / camera().top_edge;
+    let pixel = &bytes.as_chunks::<8>().0[at(0.5, 0.5 - top * 0.5)];
+    let seen = [0, 2, 4].map(|i| half(u16::from_le_bytes([pixel[i], pixel[i + 1]])));
+    let messages = bench.renderer.messages();
+    assert!(close(seen, [1.0, 0.0, 0.0]), "{seen:?} {messages:?}");
 }
 
 fn numbers_mix_as_they_do_on_a_screen(api: Api) {

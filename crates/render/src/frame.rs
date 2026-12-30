@@ -183,6 +183,9 @@ pub struct Technique {
     /// Colour of the highlight, and the power that makes it narrow.
     pub gloss: [f32; 3],
     pub power: f32,
+    /// Draw it after everything that covers what is behind it. It can then read what the picture has so far, how
+    /// far away that is, and what [`Frame::mirror`] shows. Water does.
+    pub after: bool,
 }
 
 /// What decides how a surface shines, point by point.
@@ -330,6 +333,41 @@ impl Camera {
             near,
             far,
         }
+    }
+
+    /// What the camera sees in a level mirror. The picture is upside down, so that triangles face the same way.
+    pub(crate) fn mirrored(&self, height: f32) -> Self {
+        let turned = |[x, y, z]: [f32; 3]| [x, y, -z];
+        let [x, y, z] = self.position;
+        Self {
+            position: [x, y, 2.0 * height - z],
+            right: turned(self.right),
+            forward: turned(self.forward),
+            up: turned(self.up).map(|c| -c),
+            bottom_edge: -self.top_edge,
+            top_edge: -self.bottom_edge,
+            ..*self
+        }
+    }
+
+    /// The same as `view_projection`, with what lies below a height cut off. Lengyel, "Oblique View Frustum Depth
+    /// Projection and Clipping", 2005.
+    pub(crate) fn above(&self, height: f32) -> Result<Mat4> {
+        let view = self.view_projection()?;
+        let [right, up, forward] = [self.right, self.up, self.forward].map(Vec3::from);
+        let corner = |x: f32, y: f32| (forward + (right * x + up * y) / self.near).z;
+        let corners = [
+            corner(self.left_edge, self.top_edge),
+            corner(self.right_edge, self.top_edge),
+            corner(self.left_edge, self.bottom_edge),
+            corner(self.right_edge, self.bottom_edge),
+        ];
+        // At the plane depth is 1, and far away along the steepest way up it comes down to 0.
+        let steepest = corners.into_iter().fold(1e-3, f32::max);
+        let plane = Vec4::new(0.0, 0.0, 1.0, -height) / steepest;
+        let rows = view.transpose();
+        let depth = rows.w_axis - plane;
+        Ok(Mat4::from_cols(rows.x_axis, rows.y_axis, depth, rows.w_axis).transpose())
     }
 
     /// World to clip space, with depth 1 at the near plane and 0 at the far plane.
@@ -676,6 +714,9 @@ pub struct Frame<'a> {
     pub encoded: bool,
     /// Factor of the highlights of materials with a [`Technique`].
     pub gloss: f32,
+    /// Height of a level mirror, such as water. What stands above it is drawn a second time, as it is seen in the
+    /// mirror, if a material that is drawn [after](Technique::after) the rest is in the view.
+    pub mirror: Option<f32>,
     /// Joint matrices of every skeleton, from the mesh's bind pose to the skeleton's space.
     pub joints: &'a [Affine],
     pub draws: &'a [Draw],
@@ -710,6 +751,7 @@ impl Frame<'_> {
             output: Output::default(),
             encoded: false,
             gloss: 1.0,
+            mirror: None,
             joints: &[],
             draws: &[],
             only_light: &[],

@@ -29,8 +29,9 @@ const MOST_TRIANGLES: usize = 64;
 const FAR: f64 = 200.0;
 /// Seconds that everything has burned when a scene begins, at most.
 const BEFORE: f32 = 6.0;
-/// Metres over which a particle fades in front of a surface.
-const SOFT: f32 = 0.12;
+/// Metres over which a particle fades in front of a surface: a share of 4096 of the way to the far plane, which
+/// `far_plane_distance` in `module.ini` puts at 1250 m unless it says otherwise.
+const SOFT: f32 = 1250.0 / 4096.0;
 /// Particles take the current colour of a script, which `set_current_color` counts in hundredths. No script sets it
 /// before it makes a fire, and it begins at 255.
 const FIRST_COLOR: f32 = 2.55;

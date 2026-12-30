@@ -178,6 +178,7 @@ pub(crate) struct ScreenPipelines {
     blur: Pipeline,
     /// For pictures that hold light, and for those that hold numbers.
     compose: [Pipeline; 2],
+    duplicate: Pipeline,
     resolve: Pipeline,
     display: [Pipeline; 2],
     copy: Pipeline,
@@ -211,6 +212,7 @@ impl ScreenPipelines {
         let parse = |name, source| Shader::parse(name, &[SCREEN, source]);
         let occlusion = parse("occlusion", include_str!("shaders/occlusion.wgsl"))?;
         let compose = parse("compose", include_str!("shaders/compose.wgsl"))?;
+        let copy = parse("copy", include_str!("shaders/copy.wgsl"))?;
         let temporal = parse("temporal", include_str!("shaders/temporal.wgsl"))?;
         let output = parse("output", include_str!("shaders/output.wgsl"))?;
         let bloom = parse("bloom", include_str!("shaders/bloom.wgsl"))?;
@@ -258,6 +260,7 @@ impl ScreenPipelines {
                 screen_pipeline(device, &compose, "compose", hdr)?,
                 screen_pipeline(device, &compose, "compose_numbers", hdr)?,
             ],
+            duplicate: screen_pipeline(device, &copy, "copy", hdr)?,
             resolve: screen_pipeline(device, &temporal, "resolve", hdr)?,
             display: [
                 screen_pipeline(device, &output, "display", Format::Rgba8)?,
@@ -286,14 +289,26 @@ pub(crate) enum Image {
     /// The picture of this frame and of the one before take turns.
     History0,
     History1,
+    /// The picture before the techniques that are drawn after the rest.
+    Behind,
+    /// What a mirror shows, at half the size.
+    Mirror,
+    MirrorDepth,
 }
 
 impl Image {
-    const COUNT: usize = 10;
+    const COUNT: usize = 13;
+
+    fn size(self, whole: [u32; 2]) -> [u32; 2] {
+        match self {
+            Self::Mirror | Self::MirrorDepth => whole.map(|edge| edge.div_ceil(2)),
+            _ => whole,
+        }
+    }
 
     pub const fn format(self) -> Format {
         match self {
-            Self::Depth => Format::Depth32Float,
+            Self::Depth | Self::MirrorDepth => Format::Depth32Float,
             Self::Normal => Format::Rgb10a2,
             Self::Motion => Format::Rg16Float,
             Self::Occlusion | Self::Shade => Format::Rgba8,
@@ -345,6 +360,8 @@ pub(crate) struct Route {
     pub bloom: bool,
     /// The picture holds light to the power of 1 / 2.2.
     pub encoded: bool,
+    /// Something is drawn after the rest, and reads the picture so far.
+    pub after: bool,
 }
 
 impl Route {
@@ -356,12 +373,14 @@ impl Route {
                 && !frame.encoded
                 && frame.effects.bloom.is_some_and(|bloom| bloom.strength > 0.0),
             encoded: frame.encoded,
+            after: false,
         }
     }
 
     /// Whether the scene pass draws right into a target that takes light as it is.
     fn direct(self, format: TargetFormat) -> bool {
-        format == TargetFormat::Rgba16Float && !self.layered() && !self.bloom && !self.encoded
+        let steps = self.layered() || self.bloom || self.encoded || self.after;
+        format == TargetFormat::Rgba16Float && !steps
     }
 
     /// Whether the scene pass writes images for later passes next to the colour.
@@ -437,12 +456,13 @@ impl Target {
     }
 
     /// Makes an image the first time a frame draws into it.
-    fn image(&mut self, device: &mut dyn Device, image: Image) -> Result<Texture> {
+    pub fn image(&mut self, device: &mut dyn Device, image: Image) -> Result<Texture> {
         self.drawn.push(image);
         if let Some(texture) = self.images[image as usize] {
             return Ok(texture);
         }
-        let texture = device.create_texture(&TextureDesc::target(self.size, image.format()))?;
+        let texture =
+            device.create_texture(&TextureDesc::target(image.size(self.size), image.format()))?;
         self.images[image as usize] = Some(texture);
         Ok(texture)
     }
@@ -470,13 +490,7 @@ impl Target {
         } else {
             self.image(device, Image::Color)?
         };
-        let background = match background {
-            [r, g, b, a] if route.encoded => {
-                let [r, g, b] = [r, g, b].map(|light| light.max(0.0).powf(1.0 / 2.2));
-                [r, g, b, a]
-            }
-            light => light,
-        };
+        let background = held(background, route.encoded);
         let mut colors = vec![Attachment::new(color, Some(background))];
         if route.layered() {
             // A normal of zero length, and no movement, where nothing is drawn.
@@ -492,14 +506,14 @@ impl Target {
     }
 
     /// Adds the passes that follow the scene. `transparent` are draws for a pass of their own,
-    /// if the scene pass has not taken them. Strokes go over them.
+    /// if the scene pass has not taken them, and `after` those that read the picture before. Strokes go over them.
     pub fn finish(
         &mut self,
         device: &mut dyn Device,
         pipelines: &ScreenPipelines,
         frame: &Frame,
         route: Route,
-        (transparent, strokes): (Range<usize>, &mut Strokes),
+        ([after, transparent], strokes): ([Range<usize>; 2], &mut Strokes),
         steps: &mut Steps,
     ) -> Result<()> {
         if route.direct(self.format) {
@@ -508,6 +522,19 @@ impl Target {
         let mut color = self.image(device, Image::Color)?;
         if route.occlusion {
             color = self.occlusion(device, pipelines, frame, color, steps)?;
+        }
+        if !after.is_empty() {
+            let behind = self.image(device, Image::Behind)?;
+            let resources = [Resource::Texture(color)];
+            let bindings = self.groups.get(device, pipelines.duplicate, &resources)?;
+            let to = Attachment::new(behind, Some([0.0; 4]));
+            steps.screen("copy", pipelines.duplicate, bindings, to);
+            steps.steps.push(Step::Draw {
+                name: "after",
+                colors: vec![Attachment::new(color, None)],
+                depth: None,
+                draws: after,
+            });
         }
         if !transparent.is_empty() {
             let depth = self.image(device, Image::Depth)?;
@@ -857,6 +884,12 @@ impl Target {
     }
 }
 
+/// What the picture holds for a colour: light, or its numbers.
+pub(crate) fn held([r, g, b, a]: [f32; 4], encoded: bool) -> [f32; 4] {
+    let held = |light: f32| if encoded { light.max(0.0).powf(1.0 / 2.2) } else { light };
+    [held(r), held(g), held(b), a]
+}
+
 /// The eye of a target, which is made the first time that it looks.
 fn eye<'e>(eye: &'e mut Option<Eye>, device: &mut dyn Device, time: f32) -> Result<&'e mut Eye> {
     if let Some(eye) = eye {
@@ -935,7 +968,8 @@ mod tests {
     use super::*;
 
     fn shifts() -> Vec<[f32; 2]> {
-        let route = Route { occlusion: false, temporal: true, bloom: false, encoded: false };
+        let route =
+            Route { occlusion: false, temporal: true, bloom: false, encoded: false, after: false };
         (0..SHIFTS).map(|i| route.shift(i)).collect()
     }
 
@@ -944,6 +978,7 @@ mod tests {
         for (name, source) in [
             ("occlusion", include_str!("shaders/occlusion.wgsl")),
             ("compose", include_str!("shaders/compose.wgsl")),
+            ("copy", include_str!("shaders/copy.wgsl")),
             ("temporal", include_str!("shaders/temporal.wgsl")),
             ("output", include_str!("shaders/output.wgsl")),
             ("bloom", include_str!("shaders/bloom.wgsl")),
@@ -970,7 +1005,8 @@ mod tests {
     #[test]
     fn pictures_without_history_are_not_shifted() {
         assert_eq!(
-            Route { occlusion: true, temporal: false, bloom: false, encoded: false }.shift(3),
+            Route { occlusion: true, temporal: false, bloom: false, encoded: false, after: false }
+                .shift(3),
             [0.0; 2]
         );
     }

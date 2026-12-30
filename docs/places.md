@@ -117,7 +117,10 @@ A material shows one texture and up to three over it. Where a square has more, t
 
 - [ ] Steps in Lua.
 - [ ] Scenes with `random` in their names get another code each time that somebody enters.
-- [ ] Corners of green ground are tinted a little, by about 3 %.
+
+**Water.** Where the ground goes below the height of the water in `scenes.txt`, level water lies over the whole scene, as far as the hills around it. `sf_muddy_water` makes it brown. The scene is drawn a second time for its mirror, at half the size, when water is in the view.
+
+- [ ] People wade, swim and splash.
 
 <a id="what-stops-people"></a>
 ## What stops people
@@ -201,6 +204,8 @@ A material names a shader, and `core_shaders.brf` says which technique of the ga
 | `flora`, `grass` | Plants | As bright on every side. Grass ends at 50 m |
 | `envmap_specular_diffuse` | Polished metal | Shows a picture of its surroundings |
 | `soft_particle_add`, `soft_particle_modulate` | Flames, smoke | Fade in front of a surface |
+| `watermap`, `watermap_mud` | Rivers and the sea | The scene in its mirror, more of it the flatter one looks. Clear where it is shallow |
+| `watermap_for_objects` | Water in tubs | A picture of the surroundings |
 
 Anything else is drawn like `diffuse` and listed in `missing`.
 
@@ -219,7 +224,7 @@ renderer.create_technique(TechniqueCode::new("dot3", &[techniques::COMMON, text]
 `common.wgsl` in `crates/stage/src/techniques` has sun, sky, lamps, shadows and normal maps as functions, and the files beside it are the rules of the table.
 
 - [ ] Techniques from files of a module, and its own shader file.
-- [ ] Water, the sea and the world map.
+- [ ] The world map.
 
 <a id="exposure"></a>
 ## Exposure and glow

@@ -120,6 +120,7 @@ Then for each frame, one `Frame` value:
 | `values` | The values of each draw that has a surface function |
 | `order` | Whether transparent draws are sorted far to near, or drawn in your order |
 | `previous`, `index` | Transforms and joints of the frame before, and a number that goes up by one |
+| `mirror` | Height of level water or another mirror |
 | `occlusion_culling` | Whether to leave out [what others hide](#leaving-out-what-cannot-be-seen) |
 
 A draw names its joints as a first index and a count, so the parts of one character can share one set of matrices. A skeleton has up to 65,536 joints, and a draw with more is an error. The list needs no order: draws that share a mesh and a material become one instanced call. It costs least to arrange when it keeps its order from frame to frame.
@@ -183,10 +184,12 @@ First the frame is checked: every handle exists, every joint range is inside `jo
 | `sky` | Blurred copies of the sky map, for each roughness and for diffuse light | Once for each sky map |
 | `shadow 0` to `shadow 3` | A depth map for each cascade, 2048 x 2048 | With shadows |
 | `cull` | The draws that the depth of the frame before does not hide | With occlusion culling |
+| `mirror` | The scene as a level mirror shows it, at half the size | With `mirror` in the frame, and draws that come `after` in the view |
 | `scene` | HDR colour and depth. With ambient occlusion or temporal antialiasing also ambient light, normals and motion | Always |
 | `cull again`, `scene again` | Tiles of the depth so far, and the draws that they do not hide after all | With occlusion culling |
 | `occlusion`, `occlusion blur`, `compose` | Share of ambient light that arrives, then colour with ambient light | With ambient occlusion |
-| `transparent` | Transparent draws over the composed colour | With ambient occlusion or temporal antialiasing. Otherwise they are part of `scene` |
+| `copy`, `after` | A copy of the colour, and the draws whose [technique](#techniques) reads it, such as water | With such draws in the view |
+| `transparent` | Transparent draws over the composed colour | With ambient occlusion, temporal antialiasing or `after`. Otherwise they are part of `scene` |
 | `strokes` | Triangles that change with every picture. They read the depth of the scene, to fade in front of surfaces or to be painted onto them | With `Over::strokes` |
 | `temporal` | Colour blended with the frame before | With temporal antialiasing |
 | `adaptation` | How bright the picture is on the whole, and how far the eye has got used to it | With `adaptation` or `develop` in the output |
@@ -251,11 +254,11 @@ let text = "fn technique(v: Varying) -> Lit {
 }";
 let code = TechniqueCode::new("toon", &[text], renderer.adapter().api, one_by_one)?;
 let id = renderer.create_technique(code);
-let technique = Technique { id, second: None, around: None, gloss: [0.0; 3], power: 1.0 };
+let technique = Technique { id, second: None, around: None, gloss: [0.0; 3], power: 1.0, after: false };
 let material = Material { technique: Some(technique), ..Material::default() };
 ```
 
-The function sees everything that `mesh.wgsl` and `scene.wgsl` declare: the textures, the lights, `shadow_light` and `surface_normal`. `second`, `around`, `gloss` and `power` mean what the function makes of them. Shadow maps, fog and transparency work as for any other material. All [materials of the game](places.md#materials) are made like this.
+The function sees everything that `mesh.wgsl` and `scene.wgsl` declare: the textures, the lights, `shadow_light` and `surface_normal`. `second`, `around`, `gloss` and `power` mean what the function makes of them. With `after`, the material is drawn when everything opaque is there, and `seen_behind`, `room_behind` and `seen_in_mirror` tell what lies behind it, how far away, and what the mirror of the frame shows. Shadow maps, fog and transparency work as for any other material. All [materials of the game](places.md#materials) are made like this.
 
 This is for programs. Authors of plugins write a [surface](surfaces.md), which is checked and cannot stop the graphics card.
 

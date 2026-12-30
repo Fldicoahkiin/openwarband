@@ -117,7 +117,10 @@ library.recipe.add(Some("river"), "crater", Arc::new(|ground, dice| {
 
 - [ ] 用 Lua 写步骤。
 - [ ] 名称里有 `random` 的场景，每次进去换一个代码。
-- [ ] 绿地的角带一点点颜色，大约 3%。
+
+**水面。** 地面低于 `scenes.txt` 里的水面高度时，整个场景铺一层水，一直到四周的山。`sf_muddy_water` 让水变黄。画面里看得到水时，倒影用一半的大小再画一遍场景。
+
+- [ ] 人在水里走、游泳、溅起水花。
 
 <a id="what-stops-people"></a>
 ## 什么挡路
@@ -201,6 +204,8 @@ library.recipe.add(Some("river"), "crater", Arc::new(|ground, dice| {
 | `flora`、`grass` | 植物 | 各面一样亮，草画到 50 米 |
 | `envmap_specular_diffuse` | 抛光的金属 | 映出周围的画面 |
 | `soft_particle_add`、`soft_particle_modulate` | 火焰、烟 | 靠近表面时变淡 |
+| `watermap`、`watermap_mud` | 河和海 | 映出场景，越平着看映得越多，浅的地方看得见底 |
+| `watermap_for_objects` | 盆里的水 | 映出周围的画面 |
 
 其他的按 `diffuse` 画，并列在 `missing` 里。
 
@@ -219,7 +224,7 @@ renderer.create_technique(TechniqueCode::new("dot3", &[techniques::COMMON, text]
 `crates/stage/src/techniques` 里的 `common.wgsl` 有太阳、天空、灯、影子和法线贴图的函数，旁边的文件就是表里的那些规则。
 
 - [ ] 用模组里的文件写 technique，以及模组自己的着色器文件。
-- [ ] 水面、海和大地图。
+- [ ] 大地图。
 
 <a id="exposure"></a>
 ## 曝光和泛光

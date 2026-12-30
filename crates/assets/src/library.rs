@@ -251,13 +251,28 @@ impl Library {
         self.archives.iter().flat_map(|archive| &archive.materials)
     }
 
+    /// The file of a texture. Of one that moves, it is the first picture.
     pub fn texture(&self, name: &str) -> Result<&Path> {
         let name = name.to_ascii_lowercase();
         let stem = name.strip_suffix(".dds").unwrap_or(&name);
-        let found = self.textures.iter().find_map(|folder| folder.get(stem));
-        found
+        let find = |stem: &str| self.textures.iter().find_map(|folder| folder.get(stem));
+        find(stem)
+            .or_else(|| find(&format!("{stem}_0")))
             .map(PathBuf::as_path)
             .ok_or_else(|| Error::Missing { kind: "texture", name: name.clone() })
+    }
+
+    /// The names of the pictures of a texture that moves, such as `waterbump_0` to `waterbump_19`. None for one that
+    /// stays as it is.
+    pub fn texture_frames(&self, name: &str) -> Vec<String> {
+        let name = name.to_ascii_lowercase();
+        let stem = name.strip_suffix(".dds").unwrap_or(&name);
+        let has = |stem: &str| self.textures.iter().any(|folder| folder.contains_key(stem));
+        if has(stem) {
+            return vec![];
+        }
+        // The flags of a texture have room for 60.
+        (0..60).map(|n| format!("{stem}_{n}")).take_while(|name| has(name)).collect()
     }
 
     pub fn scene(&self, name: &str) -> Result<&Scene> {

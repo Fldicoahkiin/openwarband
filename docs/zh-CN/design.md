@@ -120,6 +120,7 @@ naga 的输出有两处由 `shader.rs` 改写或拒绝，所以 naga 的版本�
 | `values` | 用了表面函数的绘制项，各自的数值 |
 | `order` | 半透明的绘制项由远到近排序，还是按你给的顺序 |
 | `previous`、`index` | 上一帧的变换和骨骼矩阵，以及每帧加一的编号 |
+| `mirror` | 水面或别的水平镜面的高度 |
 | `occlusion_culling` | 是否去掉[被挡住的](#leaving-out-what-cannot-be-seen)绘制项 |
 
 绘制项用起始下标和数量指明自己的骨骼矩阵，同一个人的各个部件可以共用一份。一副骨架最多 65,536 根骨头，绘制项给得更多会报错。列表不需要排序，网格和材质都相同的绘制项会合并成一次实例化调用。前后两帧顺序不变时，整理它最省时间。
@@ -183,10 +184,12 @@ Direct3D 11 的共享目标图是一张 `D3D11_RESOURCE_MISC_SHARED` 贴图。�
 | `sky` | 天空图的模糊版本，每级粗糙度一张，漫反射一张 | 每张天空图一次 |
 | `shadow 0` 到 `shadow 3` | 每级阴影一张深度图，2048 × 2048 | 开阴影时 |
 | `cull` | 没有被上一帧的深度挡住的绘制项 | 开遮挡剔除时 |
+| `mirror` | 水平的镜面里映出的场景，用一半的大小 | 一帧里写了 `mirror`，而且看得到 `after` 的绘制项时 |
 | `scene` | HDR 颜色和深度。开了环境光遮蔽或时间性抗锯齿时，还有环境光、法线和运动 | 总是 |
 | `cull again`、`scene again` | 到此为止的深度分成的方格，以及按它们看并没有被挡住的绘制项 | 开遮挡剔除时 |
 | `occlusion`、`occlusion blur`、`compose` | 能照到的环境光比例，再合成颜色 | 开环境光遮蔽时 |
-| `transparent` | 在合成好的颜色上画半透明的东西 | 开环境光遮蔽或时间性抗锯齿时，其他时候并在 `scene` 里 |
+| `copy`、`after` | 颜色的一份拷贝，和[光照规则](#techniques)要读它的绘制项，例如水面 | 画面里有这种绘制项时 |
+| `transparent` | 在合成好的颜色上画半透明的东西 | 开环境光遮蔽、时间性抗锯齿或有 `after` 时，其他时候并在 `scene` 里 |
 | `strokes` | 每帧都变的三角形。它们读场景的深度，在表面前面变淡，或者画在表面上 | 有 `Over::strokes` 时 |
 | `temporal` | 和上一帧混合后的颜色 | 开时间性抗锯齿时 |
 | `adaptation` | 整张画面有多亮，眼睛适应到了哪一步 | 输出设置里有 `adaptation` 或 `develop` 时 |
@@ -251,11 +254,11 @@ let text = "fn technique(v: Varying) -> Lit {
 }";
 let code = TechniqueCode::new("toon", &[text], renderer.adapter().api, one_by_one)?;
 let id = renderer.create_technique(code);
-let technique = Technique { id, second: None, around: None, gloss: [0.0; 3], power: 1.0 };
+let technique = Technique { id, second: None, around: None, gloss: [0.0; 3], power: 1.0, after: false };
 let material = Material { technique: Some(technique), ..Material::default() };
 ```
 
-这个函数能用 `mesh.wgsl` 和 `scene.wgsl` 里声明的一切：贴图、灯、`shadow_light` 和 `surface_normal`。`second`、`around`、`gloss` 和 `power` 是什么意思由函数自己定。影子贴图、雾和半透明和别的材质一样。[游戏里的材质](places.md#materials)都是这样做的。
+这个函数能用 `mesh.wgsl` 和 `scene.wgsl` 里声明的一切：贴图、灯、`shadow_light` 和 `surface_normal`。`second`、`around`、`gloss` 和 `power` 是什么意思由函数自己定。写了 `after` 的材质等不透明的东西都画完才画，`seen_behind`、`room_behind` 和 `seen_in_mirror` 告诉它后面有什么、离多远、镜面里映出什么。影子贴图、雾和半透明和别的材质一样。[游戏里的材质](places.md#materials)都是这样做的。
 
 这是给程序用的。插件作者写[表面函数](surfaces.md)，它会经过检查，不会让显卡停住。
 

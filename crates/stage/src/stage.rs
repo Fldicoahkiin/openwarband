@@ -151,6 +151,8 @@ impl Dressed<'_> {
 
 /// People for whom it is worth to start another thread.
 const SQUAD: usize = 64;
+/// Pictures of moving water that are shown each second. No source says how many the original shows.
+const WAVES_A_SECOND: f32 = 15.0;
 
 /// Everything in a scene, before it is on a renderer. Handles are positions in the catalog.
 pub struct Content<'a> {
@@ -338,12 +340,16 @@ impl<'a> Content<'a> {
     /// left out, and everything has its finest level.
     pub fn moment(&self, time: f32, before: Option<f32>, view: Option<(Eye, &[Sphere])>) -> Moment {
         let mut moment = Moment::default();
+        let waves = self.place.as_ref().map_or(&[][..], |place| &place.waves);
+        let wave = (time.max(0.0) * WAVES_A_SECOND) as usize % waves.len().max(1);
+        let wave = waves.get(wave).copied().unwrap_or(MaterialId(0));
         let all = std::iter::repeat(&EVERY_LIGHT);
         for (object, &lamp) in self.statics.iter().zip(self.lamps.iter().chain(all)) {
             let sphere = |&(mesh, _): &(MeshId, MaterialId)| (object.place, mesh);
             let Some(parts) = level(&object.levels, view, sphere) else { continue };
             let transform = object.place.into();
             for &(mesh, material) in parts {
+                let material = if waves.first() == Some(&material) { wave } else { material };
                 moment.draws.push(Draw { transform, ..plain(mesh, material) });
                 let one = self.catalog.one_lamp.contains(&material);
                 moment.only_light.push(if one { lamp } else { EVERY_LIGHT });
@@ -558,6 +564,7 @@ impl<'a> Stage<'a> {
             effects: scene.effects(),
             output: scene.output(),
             encoded: scene.encoded,
+            mirror: self.content.place.as_ref().and_then(|place| place.water),
             gloss: scene.gloss,
             joints: &moment.joints,
             draws: &moment.draws,

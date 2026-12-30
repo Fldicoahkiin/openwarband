@@ -26,7 +26,7 @@ pub struct Scene {
     /// What the ground is generated from, without the 0x.
     pub terrain: String,
     /// The hills around a scene under the open sky.
-    /// Height of the water. Scenes without water have -100.
+    /// Height of the water in the table. -100 stands for the usual one, see [`Scene::water_level`].
     pub water: f32,
     pub surroundings: Option<String>,
 }
@@ -43,6 +43,20 @@ pub enum Climate {
 impl Scene {
     pub fn indoors(&self) -> bool {
         self.flags & 1 != 0
+    }
+
+    /// Height of the water. Generated ground has it at -0.3 m where the table names none, as `get_water_level`
+    /// tells in the running game. Rooms have none.
+    pub fn water_level(&self) -> Option<f32> {
+        match self.water {
+            level if level > -100.0 => Some(level),
+            _ => self.generated().then_some(-0.3),
+        }
+    }
+
+    /// `sf_muddy_water`: its rivers are brown.
+    pub fn muddy(&self) -> bool {
+        self.flags & 0x1000 != 0
     }
 
     /// The ground comes from the terrain generator.

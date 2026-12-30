@@ -265,6 +265,7 @@ impl<'a> Catalog<'a> {
                 around: self.named(source.environment.as_ref(), TextureUse::Data)?,
                 gloss: source.specular_color,
                 power: source.gloss,
+                after: techniques::after(rule),
             }),
             ..Material::default()
         };
@@ -274,6 +275,24 @@ impl<'a> Catalog<'a> {
             self.one_lamp.insert(id);
         }
         Ok(id)
+    }
+
+    /// The material of a mesh once for each picture of its normal map, if that moves. The first is `material`.
+    pub fn moving(
+        &mut self,
+        near: Located<'a>,
+        name: &str,
+        material: MaterialId,
+    ) -> Result<Vec<MaterialId>> {
+        let normal = self.library.material(near, name).ok().and_then(|found| found.normal.as_ref());
+        let frames = normal.map_or(vec![], |name| self.library.texture_frames(name));
+        let mut all = vec![material];
+        for frame in frames.iter().skip(1) {
+            let normal = self.texture(frame, TextureUse::Data)?;
+            let (name, plain) = self.materials[material.0 as usize].clone();
+            all.push(self.add_material(&name, Material { normal, ..plain }));
+        }
+        Ok(all)
     }
 
     /// The place of a rule in the list of this catalog.

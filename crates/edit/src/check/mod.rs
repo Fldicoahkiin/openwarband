@@ -596,7 +596,7 @@ impl Check<'_> {
                 group[a.max(b)] = a.min(b);
             }
         }
-        let water = self.scene.water;
+        let water = self.scene.water_level().unwrap_or(f32::NEG_INFINITY);
         let held = |thing: &Thing| {
             let Some(bounds) = thing.shape.bounds() else { return true };
             let swims = bounds.low.z <= water + GAP && bounds.high.z >= water;

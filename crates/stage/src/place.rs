@@ -4,7 +4,7 @@ use crate::{
     flames::Source,
     grass,
     ground::{self, Heights, Soils, Surface},
-    resources::{Catalog, vertex},
+    resources::{Catalog, MeshContent, vertex},
     scene::Place,
 };
 use anyhow::{Context, Result};
@@ -65,6 +65,10 @@ pub struct Placed {
     /// Flames, smoke and the like.
     pub sources: Vec<Source>,
     pub heights: Option<Heights>,
+    /// Height of level water.
+    pub water: Option<f32>,
+    /// Its material for each picture of the waves, which follow each other. The first one is that of the mesh.
+    pub waves: Vec<MaterialId>,
     /// What is painted on it.
     pub soils: Soils,
     pub entries: Vec<Entry>,
@@ -100,6 +104,13 @@ pub(crate) fn placement(object: &Object) -> Affine3A {
     let axes = Mat3::from_cols(right * x, front * y, up * z);
     Affine3A::from_mat3_translation(axes, object.position.into())
 }
+
+/// The mesh of level water, and the materials that `sf_muddy_water` chooses between.
+const WATER_PLANE: &str = "water_plane";
+const WATER: &str = "water_river";
+const MUDDY_WATER: &str = "river_mud";
+/// Metres on which the waves repeat, as on `water_plane`.
+const WAVES: f32 = 20.0;
 
 /// How far a lamp reaches for each whole of red, green and blue, in metres.
 const REACH: f32 = 10.0;
@@ -216,6 +227,35 @@ impl Site<'_, '_> {
         Ok(())
     }
 
+    /// Level water as wide as the hills around the ground.
+    fn water(
+        &mut self,
+        scene: &openwarband_assets::Scene,
+        heights: &Heights,
+        level: f32,
+    ) -> Result<()> {
+        let name = if scene.muddy() { MUDDY_WATER } else { WATER };
+        let Some(plane) = self.catalog.found(self.catalog.library.meshes(WATER_PLANE))? else {
+            return Ok(());
+        };
+        let material = self.catalog.material(plane[0], name, false)?;
+        self.out.waves = self.catalog.moving(plane[0], name, material)?;
+        let size = heights.size();
+        let corner = |x: f32, y: f32| {
+            let place = Vec2::new(x, y) * size;
+            vertex(place.extend(level), Vec3::Z, (place / WAVES).to_array())
+        };
+        let vertices =
+            vec![corner(-2.0, -2.0), corner(3.0, -2.0), corner(3.0, 3.0), corner(-2.0, 3.0)];
+        let content = MeshContent { vertices, indices: vec![0, 1, 2, 0, 2, 3] };
+        let mesh = self.catalog.made(WATER_PLANE, content);
+        // Nobody stands on it.
+        let levels = vec![(0, vec![(mesh, material)])];
+        self.out.statics.push(Static { place: Affine3A::IDENTITY, levels, solid: false });
+        self.out.water = Some(level);
+        Ok(())
+    }
+
     fn ground(&mut self, scene: &openwarband_assets::Scene, place: &Place) -> Result<()> {
         let file = self.catalog.found(self.catalog.library.scene_file(&scene.name))?;
         let paint = file.and_then(|file| file.paint);
@@ -227,9 +267,8 @@ impl Site<'_, '_> {
         };
         self.out.report.ground = format!("made from {}", ground.code);
         let heights = Heights::of(&ground);
-        if heights.lowest() < scene.water {
-            let text = format!("water at a height of {} m is not drawn", scene.water);
-            self.out.report.notes.push(text);
+        if let Some(level) = scene.water_level().filter(|level| heights.lowest() < *level) {
+            self.water(scene, &heights, level)?;
         }
         let kinds = &library.grounds;
         let surface = Surface::new(&ground, kinds)?;
@@ -260,6 +299,8 @@ pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
         statics: vec![],
         lights: vec![],
         sources: vec![],
+        water: None,
+        waves: vec![],
         heights: None,
         soils: Soils::default(),
         entries: vec![],

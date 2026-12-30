@@ -108,6 +108,8 @@ struct FrameConstants {
     counts: [f32; 4],
     switches: [f32; 4],
     numbers: [f32; 4],
+    mirror: [[f32; 4]; 4],
+    depth: [f32; 4],
 }
 
 #[repr(C)]
@@ -172,6 +174,8 @@ struct MaterialEntry {
     pipelines: MaterialPipelines,
     surface: Option<SurfaceId>,
     technique: Option<TechniqueId>,
+    /// Drawn after the rest.
+    after: bool,
     /// Metres that its corners may move.
     reach: f32,
 }
@@ -229,6 +233,8 @@ struct ScenePipelines {
 /// Buffers holding the contents of one frame, as long as the largest frame so far.
 struct FrameBuffers {
     constants: Buffer,
+    /// Those of the picture in the mirror.
+    mirror: Buffer,
     instances: Buffer,
     joints: Buffer,
     lights: Buffer,
@@ -265,12 +271,15 @@ struct Sky {
     ready: bool,
 }
 
+/// The bit of what the mirror shows.
+const IN_MIRROR: u8 = 1 << (CASCADES + 1);
+
 /// An instance and the passes that see it.
 #[derive(Clone, Copy)]
 struct Placed {
     mesh: MeshId,
     material: MaterialId,
-    /// Bit 0 for the camera, bit 1 and up for the cascades.
+    /// Bit 0 for the camera, bit 1 and up for the cascades, and [`IN_MIRROR`].
     seen: u8,
 }
 
@@ -511,6 +520,9 @@ fn pipelines_for(
     };
     let one = |pipeline| [pipeline; 2];
     let main = match material.alpha {
+        _ if material.technique.is_some_and(|technique| technique.after) => {
+            one(way("plain", false, Depth::Off, Blend::Over)?)
+        }
         Alpha::Opaque | Alpha::Mask(_) => [
             way("plain", false, Depth::Write, Blend::Replace)?,
             way("layered", true, Depth::Write, Blend::Replace)?,
@@ -536,6 +548,7 @@ impl FrameBuffers {
         let cascades = [cascade()?, cascade()?, cascade()?, cascade()?];
         Ok(Self {
             constants: make(BufferKind::Uniform, 1, size_of::<FrameConstants>())?,
+            mirror: make(BufferKind::Uniform, 1, size_of::<FrameConstants>())?,
             instances: make(BufferKind::Storage, capacity.instances, size_of::<Instance>())?,
             joints: make(BufferKind::Storage, capacity.joints, affine)?,
             lights: make(BufferKind::Storage, capacity.lights, size_of::<LightConstants>())?,
@@ -552,6 +565,7 @@ impl FrameBuffers {
     fn destroy(self, device: &mut dyn Device) {
         let single = [
             self.constants,
+            self.mirror,
             self.instances,
             self.joints,
             self.lights,
@@ -1076,6 +1090,7 @@ impl Renderer {
             pipelines,
             surface: material.surface,
             technique,
+            after: material.technique.is_some_and(|technique| technique.after),
             reach: file.filter(|file| file.displaces).map_or(0.0, |file| file.reach),
         })))
     }
@@ -1205,7 +1220,7 @@ impl Renderer {
             }
         }
         let (size, view_before) = (target.size, target.view);
-        let route = Route::new(frame);
+        let mut route = Route::new(frame);
         self.check(frame)?;
         let steady = frame.camera.view_projection()?;
         let shaded = frame.effects.shadows.and_then(|shadows| {
@@ -1218,7 +1233,16 @@ impl Renderer {
         });
         // Without anything that uses it, the frame before costs nothing.
         let previous = frame.previous.filter(|_| route.temporal);
-        self.arrange(frame, previous, &steady, &cascades)?;
+        let mirror = frame.mirror.map(|height| {
+            let camera = frame.camera.mirrored(height);
+            Ok::<_, Error>((camera, camera.above(height)?))
+        });
+        let mirror = mirror.transpose()?;
+        self.arrange(frame, previous, &steady, &cascades, mirror.as_ref().map(|m| &m.1))?;
+        route.after = self.placed.iter().any(|placed| {
+            placed.seen & 1 != 0 && self.materials.get(placed.material.0).is_some_and(|m| m.after)
+        });
+        let mirror = mirror.filter(|_| route.after);
 
         let wait = Instant::now();
         self.device.begin()?;
@@ -1230,7 +1254,7 @@ impl Renderer {
             instances: self.instances.len(),
             joints: frame.joints.len(),
             lights: frame.lights.len(),
-            order: self.placed.len() * (1 + cascades.len()),
+            order: self.placed.len() * (2 + cascades.len()),
             values: self.values.len(),
         };
         let capacity = self.buffers.capacity.grown(needed);
@@ -1245,15 +1269,24 @@ impl Renderer {
         let [width, height] = size.map(|edge| edge as f32);
         let shift = Vec3::new(2.0 * right / width, -2.0 * down / height, 0.0);
         let moved = Mat4::from_translation(shift) * steady;
-        let transparent = self.draw_scene(id, frame, route, &moved, shadow_map, sky)?;
-        let before = view_before.unwrap_or(steady);
         let shaded = shaded.map(|(index, shadows)| (index, shadows, &*cascades));
-        let constants = constants(frame, route, [moved, steady, before], shaded, sky.is_some());
+        let mut shown = None;
+        if let Some((camera, view)) = mirror {
+            shown = Some(self.draw_mirror(id, frame, shadow_map, sky)?);
+            let frame = Frame { camera, ..*frame };
+            let route = Route { occlusion: false, temporal: false, after: false, ..route };
+            let constants = constants(&frame, route, [view; 4], shaded, sky.is_some());
+            self.device.write_buffer(self.buffers.mirror, bytemuck::bytes_of(&constants))?;
+        }
+        let late = self.draw_scene(id, frame, route, &moved, (shadow_map, shown), sky)?;
+        let before = view_before.unwrap_or(steady);
+        let views = [moved, steady, before, mirror.map_or(Mat4::IDENTITY, |mirror| mirror.1)];
+        let constants = constants(frame, route, views, shaded, sky.is_some());
         self.upload(frame, previous, &constants)?;
 
         let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
         let device = self.device.as_mut();
-        let strokes = (transparent, &mut self.strokes);
+        let strokes = (late, &mut self.strokes);
         target.finish(device, &self.screen, frame, route, strokes, &mut self.steps)?;
         if !over.sheets.is_empty() {
             let to = (target.texture, target.size, target.format == TargetFormat::Bgra8);
@@ -1325,6 +1358,7 @@ impl Renderer {
         previous: Option<Previous>,
         view: &Mat4,
         cascades: &[Cascade],
+        mirror: Option<&Mat4>,
     ) -> Result<()> {
         let eye = Vec3::from(frame.camera.position);
         // The same list as in the frame before is almost in order already.
@@ -1344,6 +1378,7 @@ impl Renderer {
         self.sorted = sorted;
 
         let camera = Planes::new(view);
+        let mirror = mirror.map(Planes::new);
         let lights: Vec<_> = cascades
             .iter()
             .map(|c| Planes::new(&Mat4::from_cols_array_2d(&c.view_projection)))
@@ -1373,10 +1408,14 @@ impl Renderer {
                     seen |= u8::from(light.see(&bounds)) << (cascade + 1);
                 }
             }
+            let covers = !material.alpha.transparent() && !material.after;
+            if covers && mirror.as_ref().is_some_and(|mirror| mirror.see(&bounds)) {
+                seen |= IN_MIRROR;
+            }
             if seen == 0 {
                 continue;
             }
-            if frame.occlusion_culling && seen & 1 != 0 && !material.alpha.transparent() {
+            if frame.occlusion_culling && seen & 1 != 0 && covers {
                 let this = Some((draw.mesh, draw.material));
                 let next = (last != this).then_some(mesh.index_count);
                 self.culling.add(self.placed.len() as u32, &bounds, next);
@@ -1659,20 +1698,20 @@ impl Renderer {
         first..self.steps.calls.len()
     }
 
-    /// Adds the scene pass. Returns the transparent draws that need a pass of their own.
-    fn draw_scene(
+    /// The bindings that all draws of a pass share. `last` are the images that only what is drawn after the rest
+    /// can read.
+    fn scene_group(
         &mut self,
-        id: TargetId,
-        frame: &Frame,
-        route: Route,
-        view: &Mat4,
+        constants: Buffer,
         shadow_map: Texture,
         sky: Option<[Texture; 2]>,
-    ) -> Result<Range<usize>> {
+        last: Option<[Texture; 3]>,
+    ) -> Result<Bindings> {
         let [sky_light, sky_map] = sky.unwrap_or([self.blank_sky, self.white]);
+        let [behind, depth, mirrored] = last.unwrap_or([self.white; 3]);
         let buffers = &self.buffers;
         let resources = [
-            Resource::Buffer(buffers.constants),
+            Resource::Buffer(constants),
             Resource::Buffer(buffers.instances),
             Resource::Buffer(buffers.joints),
             Resource::Buffer(buffers.lights),
@@ -1683,8 +1722,56 @@ impl Renderer {
             Resource::Texture(sky_light),
             Resource::Texture(sky_map),
             Resource::Sampler(Sampler::Panorama),
+            Resource::Texture(behind),
+            Resource::Texture(depth),
+            Resource::Texture(mirrored),
         ];
-        let group = self.groups.get(self.device.as_mut(), self.scene.any(), &resources)?;
+        self.groups.get(self.device.as_mut(), self.scene.any(), &resources)
+    }
+
+    /// Adds the pass that draws what the mirror shows.
+    fn draw_mirror(
+        &mut self,
+        id: TargetId,
+        frame: &Frame,
+        shadow_map: Texture,
+        sky: Option<[Texture; 2]>,
+    ) -> Result<Texture> {
+        let group = self.scene_group(self.buffers.mirror, shadow_map, sky, None)?;
+        let groups = [Some(group), self.values_group(false)?];
+        let mut draws = self.add_calls(groups, |placed, material| {
+            (placed.seen & IN_MIRROR != 0).then(|| (material.pipelines.main[0], None))
+        });
+        if frame.sky_map.is_some_and(|map| map.visible) {
+            self.steps.calls.push(whole_screen(self.scene.backdrop[0], Some(group)));
+            draws.end += 1;
+        }
+        let device = self.device.as_mut();
+        let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
+        let color = target.image(device, Image::Mirror)?;
+        let depth = target.image(device, Image::MirrorDepth)?;
+        let background = picture::held(frame.background, frame.encoded);
+        self.steps.steps.push(Step::Draw {
+            name: "mirror",
+            colors: vec![Attachment::new(color, Some(background))],
+            depth: Some(Attachment::new(depth, Some(0.0))),
+            draws,
+        });
+        Ok(color)
+    }
+
+    /// Adds the scene pass. Returns the draws that come after it, and the transparent ones that need a pass of
+    /// their own.
+    fn draw_scene(
+        &mut self,
+        id: TargetId,
+        frame: &Frame,
+        route: Route,
+        view: &Mat4,
+        (shadow_map, mirror): (Texture, Option<Texture>),
+        sky: Option<[Texture; 2]>,
+    ) -> Result<[Range<usize>; 2]> {
+        let group = self.scene_group(self.buffers.constants, shadow_map, sky, None)?;
         let groups = [Some(group), self.values_group(false)?];
         let layered = route.layered();
         let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
@@ -1692,7 +1779,8 @@ impl Renderer {
         let (mut colors, mut depth) = target.scene_attachments(device, route, frame.background)?;
         let opaque = if self.culling.is_empty() {
             self.add_calls(groups, |placed, material| {
-                let wanted = placed.seen & 1 != 0 && !material.alpha.transparent();
+                let covers = !material.alpha.transparent() && !material.after;
+                let wanted = placed.seen & 1 != 0 && covers;
                 wanted.then(|| (material.pipelines.main[usize::from(layered)], None))
             })
         } else {
@@ -1726,16 +1814,29 @@ impl Renderer {
         }
         let end = self.steps.calls.len();
         let transparent = self.add_calls(groups, |placed, material| {
-            let wanted = placed.seen & 1 != 0 && material.alpha.transparent();
+            let clear = material.alpha.transparent() && !material.after;
+            let wanted = placed.seen & 1 != 0 && clear;
             wanted.then_some((material.pipelines.main[0], material.pipelines.edges))
         });
-        let (draws, rest) = match layered {
+        let (draws, rest) = match layered || route.after {
             true => (opaque.start..end, transparent),
             false => (opaque.start..transparent.end, 0..0),
         };
         let name = if self.culling.is_empty() { "scene" } else { "scene again" };
+        let seen_depth = depth.texture;
         self.steps.steps.push(Step::Draw { name, colors, depth: Some(depth), draws });
-        Ok(rest)
+        if !route.after {
+            return Ok([0..0, rest]);
+        }
+        let target = self.targets.get_mut(id.0).ok_or_else(|| missing("target", id.0))?;
+        let behind = target.image(self.device.as_mut(), Image::Behind)?;
+        let last = Some([behind, seen_depth, mirror.unwrap_or(self.white)]);
+        let group = self.scene_group(self.buffers.constants, shadow_map, sky, last)?;
+        let after = self.add_calls([Some(group), groups[1]], |placed, material| {
+            let wanted = placed.seen & 1 != 0 && material.after;
+            wanted.then_some((material.pipelines.main[0], None))
+        });
+        Ok([after, rest])
     }
 
     fn upload(
@@ -1810,12 +1911,12 @@ fn bindings_of(
     [pass, Some(material.bindings), material.surface.and(values)]
 }
 
-/// `views` are the world to clip space matrices of this frame with its shift, without it, and of
-/// the frame before.
+/// `views` are the world to clip space matrices of this frame with its shift, without it, of the frame before, and
+/// of the mirror.
 fn constants(
     frame: &Frame,
     route: Route,
-    views: [Mat4; 3],
+    views: [Mat4; 4],
     shaded: Option<(usize, Shadows, &[Cascade])>,
     sky: bool,
 ) -> FrameConstants {
@@ -1828,7 +1929,7 @@ fn constants(
     let flag = |on: bool| if on { 1.0 } else { 0.0 };
     let map = frame.sky_map;
     let Effects { normal_maps, specular, .. } = frame.effects;
-    let [view_projection, steady, steady_before] = views.map(|m| m.to_cols_array_2d());
+    let [view_projection, steady, steady_before, mirror] = views.map(|m| m.to_cols_array_2d());
     let mut constants = FrameConstants {
         view_projection,
         steady,
@@ -1854,6 +1955,8 @@ fn constants(
             flag(frame.previous.is_some() && route.layered()),
         ],
         numbers: [frame.time, flag(route.occlusion), 1.0, frame.gloss],
+        mirror,
+        depth: [near / (camera.far - near), camera.far * near / (camera.far - near), 0.0, 0.0],
     };
     if let Some((index, shadows, cascades)) = shaded {
         for (i, cascade) in cascades.iter().enumerate() {

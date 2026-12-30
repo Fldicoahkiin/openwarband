@@ -421,7 +421,8 @@ pub fn build(
 
     let rule = techniques::known(techniques::GROUND).unwrap_or_else(techniques::usual);
     let id = catalog.rule(rule);
-    let technique = Technique { id, second: None, around: None, gloss: [0.0; 3], power: 1.0 };
+    let technique =
+        Technique { id, second: None, around: None, gloss: [0.0; 3], power: 1.0, after: false };
     let mut out = vec![];
     for (set, squares) in sets {
         let Some((lowest, set)) = set.split_first() else { continue };

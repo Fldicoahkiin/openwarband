@@ -221,7 +221,7 @@ pub(super) struct Vulkan {
     /// By the kind of pipeline, and binding number and kind.
     set_layouts: HashMap<(vk::PipelineBindPoint, Vec<(u32, SlotKind)>), vk::DescriptorSetLayout>,
     /// SPIR-V by shader and entry point.
-    code: HashMap<(String, &'static str), Vec<u32>>,
+    code: HashMap<(u64, &'static str), Vec<u32>>,
     descriptor_pools: Vec<vk::DescriptorPool>,
     /// In the order of `Sampler::ALL`.
     samplers: Vec<vk::Sampler>,
@@ -862,7 +862,7 @@ impl Vulkan {
         if shader.foreign {
             return shader.spirv(stage, entry);
         }
-        let key = (shader.name.clone(), entry);
+        let key = (shader.mark, entry);
         if let Some(code) = self.code.get(&key) {
             return Ok(code.clone());
         }

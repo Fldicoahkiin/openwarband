@@ -37,6 +37,10 @@ struct Frame {
     // x seconds, y 1 to keep ambient light apart, z resolution of the shadow maps, w factor of highlights
     // in the techniques of games that count light as Warband does
     numbers: vec4f,
+    // World to clip space of the picture in the mirror
+    mirror: mat4x4f,
+    // Distance is y / (depth + x)
+    depth: vec4f,
 }
 
 struct Light {
@@ -59,6 +63,11 @@ struct Light {
 @group(0) @binding(8) var sky_light: texture_2d_array<f32>;
 @group(0) @binding(9) var sky_map: texture_2d<f32>;
 @group(0) @binding(10) var sky_sampler: sampler;
+// For techniques that are drawn after the rest: the picture so far, its depth, and what the mirror shows. White for
+// all others.
+@group(0) @binding(11) var behind: texture_2d<f32>;
+@group(0) @binding(12) var behind_depth: texture_2d<f32>;
+@group(0) @binding(13) var mirrored: texture_2d<f32>;
 
 const SKY_LAYERS: i32 = 6;
 
@@ -343,6 +352,39 @@ fn held(light: vec3f) -> vec3f {
         return light;
     }
     return pow(max(light, vec3f(0.0)), vec3f(1.0 / 2.2));
+}
+
+// The light that stands behind what the picture holds.
+fn released(held: vec3f) -> vec3f {
+    if frame.ground.a == 0.0 {
+        return held;
+    }
+    return pow(max(held, vec3f(0.0)), vec3f(2.2));
+}
+
+fn away(depth: f32) -> f32 {
+    return frame.depth.y / (depth + frame.depth.x);
+}
+
+// Metres from a point to what the picture has behind it, along the way that the camera looks. Less than 0 where that
+// is in front.
+fn room_behind(clip: vec4f) -> f32 {
+    return away(textureLoad(behind_depth, vec2i(clip.xy), 0).r) - away(clip.z);
+}
+
+// Light that the picture has at a place, given in pixels, with a shift in shares of the picture.
+fn seen_behind(clip: vec4f, shift: vec2f) -> vec3f {
+    let size = vec2f(textureDimensions(behind));
+    let place = clamp(clip.xy + shift * size, vec2f(0.0), size - 1.0);
+    return released(textureLoad(behind, vec2i(place), 0).rgb);
+}
+
+// Light that the mirror has at a point of it, with a shift in shares of the picture.
+fn seen_in_mirror(world: vec3f, shift: vec2f) -> vec3f {
+    let clip = frame.mirror * vec4f(world, 1.0);
+    let uv = vec2f(clip.x, -clip.y) / clip.w * 0.5 + 0.5 + shift;
+    let edge = 0.5 / vec2f(textureDimensions(mirrored));
+    return released(textureSampleLevel(mirrored, sky_sampler, clamp(uv, edge, 1.0 - edge), 0.0).rgb);
 }
 
 fn fogged(light: vec3f, clear: f32) -> vec3f {

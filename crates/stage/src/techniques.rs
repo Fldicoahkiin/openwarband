@@ -27,6 +27,7 @@ const FACE: &str = include_str!("techniques/face.wgsl");
 const HAIR: &str = include_str!("techniques/hair.wgsl");
 const PLANTS: &str = include_str!("techniques/plants.wgsl");
 const MIRROR: &str = include_str!("techniques/mirror.wgsl");
+const WATER: &str = include_str!("techniques/water.wgsl");
 
 const YES: &str = "true";
 const NO: &str = "false";
@@ -249,6 +250,21 @@ static RULES: &[Rule] = &[
         text: MIRROR,
         constants: &[],
     },
+    Rule {
+        names: &["watermap", "watermap_high"],
+        text: WATER,
+        constants: &[("LEVEL", YES), ("MUD", NO)],
+    },
+    Rule {
+        names: &["watermap_mud", "watermap_mud_high"],
+        text: WATER,
+        constants: &[("LEVEL", YES), ("MUD", YES)],
+    },
+    Rule {
+        names: &["watermap_for_objects"],
+        text: WATER,
+        constants: &[("LEVEL", NO), ("MUD", NO)],
+    },
 ];
 
 /// The rule of a technique, by its name in the shader file. `None` for one that nobody has written yet.
@@ -259,6 +275,11 @@ pub fn known(name: &str) -> Option<usize> {
 /// Share of its colour that a surface shows to who looks straight at it.
 pub fn straight(rule: usize) -> f32 {
     if RULES[rule].constants.contains(&("ROUGH", YES)) { 0.6 } else { 1.0 }
+}
+
+/// Whether it is drawn after everything else, and reads the picture behind it.
+pub fn after(rule: usize) -> bool {
+    RULES[rule].constants.contains(&("LEVEL", YES))
 }
 
 /// The rule for a technique that nobody has written yet.
