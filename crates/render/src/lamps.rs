@@ -55,6 +55,8 @@ struct Constants {
     edge: f32,
     near: f32,
     spread: f32,
+    brightest: f32,
+    rest: [f32; 3],
 }
 
 /// `Face` of `lamp_copy.wgsl`, which begins like the cascade of `shadow.wgsl`.
@@ -383,6 +385,7 @@ impl Lamps {
             edge: self.edge as f32,
             near: NEAR,
             spread: spread(self.edge),
+            brightest: frame.visuals.map_or(0.0, |visuals| visuals.brightest.max(0.0)),
             ..Zeroable::zeroed()
         };
         let mut any = false;

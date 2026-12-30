@@ -111,6 +111,7 @@ const SHADES: Visuals = Visuals {
     steps: None,
     effects: &[],
     lamps: Some(LampShadows { count: 2, resolution: 1024 }),
+    brightest: 0.0,
     still: 0,
     room: false,
 };
@@ -148,6 +149,7 @@ on_each_backend! {
     a_lamp_casts_the_shadow_that_its_place_says
     maps_that_were_kept_show_what_new_ones_would
     lamps_that_ask_for_none_cast_no_shadows
+    a_lamp_is_held_back_where_it_is_too_bright
     steps_that_change_nothing_leave_the_picture
     an_effect_that_is_off_does_nothing
 }
@@ -245,6 +247,29 @@ fn lamps_that_ask_for_none_cast_no_shadows(api: Api) {
     let same =
         bench.pixels(&Frame { visuals: Some(SHADES), ..frame(Quat::IDENTITY, &lights, &draws) });
     assert!(plain.iter().zip(&same).all(|(a, b)| a[0].abs_diff(b[0]) <= 1));
+}
+
+fn a_lamp_is_held_back_where_it_is_too_bright(api: Api) {
+    let mut bench = Bench::new(api);
+    let draws = [bench.draw(Vec3::ZERO, 4.0, Quat::IDENTITY)];
+    let lights = lamp(Quat::IDENTITY);
+    let mut middle = |brightest: f32| {
+        let visuals = Some(Visuals { lamps: None, brightest, ..SHADES });
+        let pixels = bench.pixels(&Frame { visuals, ..frame(Quat::IDENTITY, &lights, &draws) });
+        f32::from(pixels[(SIZE * SIZE / 2 + SIZE / 2) as usize][0]) / 255.0
+    };
+    let light = |number: f32| ((number + 0.055) / 1.055).powf(2.4);
+    let plain = light(middle(0.0));
+    // From 2 m above, a lamp of 8 gives this much of white.
+    let arrives = 8.0 / std::f32::consts::PI / 4.0;
+    for brightest in [0.2, 0.4, 0.8] {
+        let half = brightest / 2.0;
+        let share = half * (2.0 - (1.0 - arrives / half).exp()) / arrives;
+        let found = light(middle(brightest)) / plain;
+        assert!((found - share).abs() < 0.02, "{brightest}: {found} and not {share}");
+    }
+    // Far more than arrives changes nothing.
+    assert!((light(middle(4.0)) / plain - 1.0).abs() < 0.01);
 }
 
 /// The numbers of the example, with some of them changed.

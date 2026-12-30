@@ -133,6 +133,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
+| `lamps.brightest` | 0 | 0, 100 | chosen for this engine | The most light that one lamp gives to a surface, where 1 is white. It keeps wood and iron beside a fire from turning white. From half of it on, light comes near it ever more slowly. 0 is no limit. |
 | `lamps.fires` | 0 | 0, 4 | chosen for this engine | How bright fires are that the scene has no lamp for. With 0 they light nothing, as in the original. With 1 they are as bright as their flames are large. |
 | `lamps.hidden` | 1 | 0, 4 | chosen for this engine | How bright lamps are that stand where nothing burns. Scenes have them to brighten a room, and they cast no shadows. |
 | `lamps.shadow_size` | 512 | 128, 2048 | chosen for this engine | How fine the shadows of lamps are, in texels along the edge of each of the six maps of a lamp. |

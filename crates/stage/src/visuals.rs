@@ -43,6 +43,8 @@ pub struct Visuals {
     lamps: Option<LampShadows>,
     /// How bright fires without a lamp are, and lamps without a fire.
     shine: Option<[f32; 2]>,
+    /// The most light that one lamp gives.
+    brightest: f32,
     /// The lights of the scene, and fires.
     lights: Vec<Light>,
     /// Some fire has got light that the scene has none for.
@@ -161,7 +163,7 @@ impl Visuals {
 
     /// There is something that changes the picture.
     pub fn any(&self) -> bool {
-        self.loaded.is_some() || self.lamps.is_some() || self.relit
+        self.loaded.is_some() || self.lamps.is_some() || self.brightest > 0.0 || self.relit
     }
 
     /// The pack that is there, and its folder.
@@ -185,6 +187,7 @@ impl Visuals {
         let effects = self.loaded.iter().flat_map(|loaded| &loaded.pack.effects);
         self.effects = effects.map(effect).collect();
         self.lamps = lamp_shadows(parameters);
+        self.brightest = parameters.value_at("lamps.brightest", weights) as f32;
         let shine = ["lamps.fires", "lamps.hidden"];
         self.shine = Some(shine.map(|name| parameters.value_at(name, weights) as f32));
     }
@@ -232,6 +235,7 @@ impl Visuals {
             steps,
             effects: &self.effects,
             lamps: self.lamps,
+            brightest: self.brightest,
             still: moment.still,
             room,
         };
@@ -285,6 +289,7 @@ mod tests {
         assert_eq!(
             names,
             [
+                "lamps.brightest",
                 "lamps.fires",
                 "lamps.hidden",
                 "lamps.shadow_size",

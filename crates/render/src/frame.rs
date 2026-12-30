@@ -661,6 +661,9 @@ pub struct Visuals<'a> {
     /// One for each effect of the pack, in its order.
     pub effects: &'a [EffectValues],
     pub lamps: Option<LampShadows>,
+    /// The most light that one lamp gives to a surface, where 1 is white. From half of it on, light comes near it ever
+    /// more slowly. 0 for no limit.
+    pub brightest: f32,
     /// So many of `Frame::draws`, from the first one on, never move. Shadows of lamps draw them once.
     pub still: usize,
     /// The scene is a room, for steps that want to know.

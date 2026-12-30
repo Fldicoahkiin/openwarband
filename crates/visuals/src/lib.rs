@@ -22,7 +22,7 @@ pub use source::{Binding, ENGINES, LOOPS, Shape, Source};
 /// Lamps that can have maps for their shadows.
 pub const MOST_LAMPS: usize = 8;
 /// What the engine itself can do beyond the original picture. All of it is off at first.
-pub static PARAMETERS: [EngineParameter; 4] = [
+pub static PARAMETERS: [EngineParameter; 5] = [
     EngineParameter::number("lamps.fires", 0.0, [0.0, 4.0], Origin::Engine, || {
         say!(
             "How bright fires are that the scene has no lamp for. With 0 they light nothing, as in the original. With 1 they are as bright as their flames are large.",
@@ -34,6 +34,13 @@ pub static PARAMETERS: [EngineParameter; 4] = [
         say!(
             "How bright lamps are that stand where nothing burns. Scenes have them to brighten a room, and they cast no shadows.",
             "放在没有火的地方的灯有多亮。场景用它们把屋子照亮，它们不投影。"
+        )
+    })
+    .varying(),
+    EngineParameter::number("lamps.brightest", 0.0, [0.0, 100.0], Origin::Engine, || {
+        say!(
+            "The most light that one lamp gives to a surface, where 1 is white. It keeps wood and iron beside a fire from turning white. From half of it on, light comes near it ever more slowly. 0 is no limit.",
+            "一盏灯最多把表面照多亮，1 是白。它让火边的木头和铁不会照成一片白。超过一半以后，越亮就压得越多。0 是不限。"
         )
     })
     .varying(),

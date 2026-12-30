@@ -22,6 +22,8 @@ struct Lamps {
     near: f32,
     // Half the width of what a map sees at a distance of 1 m. It is a little more than 1, so that maps overlap
     spread: f32,
+    // The most light that one lamp gives to a surface, where 1 is white, or 0
+    brightest: f32,
 }
 
 // One of the six maps around a lamp.

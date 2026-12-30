@@ -116,24 +116,32 @@ struct Light {
 //&     }
 //& }
 //&
+//& // Share of the light of a lamp that counts right beside it. A flame is no point, and no surface gets more light
+//& // from it than the flame has. The light comes near that slowly, as the bright end of a film does.
+//& fn held_back(light: u32, world: vec3f) -> f32 {
+//&     let half = lamps.brightest * 0.5;
+//&     let way = lights[light].place.xyz - world;
+//&     let color = lights[light].color.rgb;
+//&     let bright = max(color.r, max(color.g, color.b)) / PI / max(dot(way, way), 1e-4);
+//&     if half <= 0.0 || bright <= half {
+//&         return 1.0;
+//&     }
+//&     return half * (2.0 - exp(1.0 - bright / half)) / bright;
+//& }
+//&
 //& // Share of the light of a lamp that arrives, by its place among all lights.
 //& fn lamp_light(light: u32, world: vec3f) -> f32 {
 //&     let n = lamp_numbers[light];
+//&     let arrives = opened.b * held_back(light, world);
 //&     if n >= lamps.count || material.limits.z == 0.0 {
-//&         return opened.b;
+//&         return arrives;
 //&     }
 //&     var open = select(lamps_opened_0, lamps_opened_1, n >= 4u)[n % 4u];
 //&     if !covers_pixel || masks.made.w == 0.0 {
 //&         open *= lamp_open(n, world, faces);
 //&     }
-//&     // A flame is no point. Without this what lies next to it would be as bright as the sun.
-//&     let way = lamps.list[n].place - world;
-//&     let far = dot(way, way);
-//&     return opened.b * mix(1.0, open, lamps.list[n].shadow) * far / (far + FLAME * FLAME);
+//&     return arrives * mix(1.0, open, lamps.list[n].shadow);
 //& }
-//&
-//& // Half the width of what burns in a lamp, in metres
-//& const FLAME: f32 = 0.3;
 
 const SKY_LAYERS: i32 = 6;
 

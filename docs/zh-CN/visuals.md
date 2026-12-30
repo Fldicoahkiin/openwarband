@@ -206,7 +206,7 @@ return {
 
 `lamps.shadows` 写几盏灯能投影，最多 8 盏。照亮画面最多的几盏优先，换灯时影子淡入淡出。每盏灯有六张影子图，不动的东西只画一次，会动的每张画面叠上去。只有在烧的灯投影：场景里还有些藏在墙边、用来把屋子照亮的灯，它们旁边没有火。
 
-`lamps.fires` 让没有配灯的火照亮周围，颜色和强弱来自它的粒子。`lamps.hidden` 调藏起来的灯有多亮。
+`lamps.fires` 让没有配灯的火照亮周围，颜色和强弱来自它的粒子。`lamps.hidden` 调藏起来的灯有多亮。`lamps.brightest` 限制一盏灯最多把表面照多亮，火边的木头和铁就不会照成一片白。
 
 步骤里，`lamps.count` 是有影子的灯有几盏，`lamps.list[n]` 有它的 `place`、`light` 和 `reach`。用 `instead = "lamp_light"` 换成自己的影子边缘。
 

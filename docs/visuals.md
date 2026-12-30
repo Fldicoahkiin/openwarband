@@ -206,7 +206,7 @@ All values are parameters of the engine too, with `visuals.` in front, and plugi
 
 `lamps.shadows` says how many lamps cast shadows, up to 8. Those come first whose light covers most of the picture, and shadows fade when one lamp takes the place of another. Each lamp has six maps. What stands still is drawn into them once, and what moves is added for each picture. Only what burns casts shadows: scenes also have lamps at the walls that brighten a room, without a fire next to them.
 
-`lamps.fires` lets fires that have no lamp light what is around them. Their colour and strength come from their particles. `lamps.hidden` says how bright the lamps at the walls are.
+`lamps.fires` lets fires that have no lamp light what is around them. Their colour and strength come from their particles. `lamps.hidden` says how bright the lamps at the walls are. `lamps.brightest` limits how much light one lamp gives to a surface, so that wood and iron beside a fire do not turn white.
 
 In a step, `lamps.count` is how many lamps have shadows, and `lamps.list[n]` has the `place`, `light` and `reach` of one. With `instead = "lamp_light"` you make the edges of the shadows yourself.
 
