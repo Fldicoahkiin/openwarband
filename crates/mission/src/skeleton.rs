@@ -87,6 +87,10 @@ pub struct Pose {
 #[derive(Clone, Debug)]
 pub struct Skeleton {
     pub sections: Sections,
+    /// Bones that turn up and down with the look, and the share of it that each one takes, as long as an
+    /// action has `acf_rot_vertical_bow` or `acf_rot_vertical_sword`. That it is the spine and the thorax,
+    /// by half each, is inferred.
+    pub bends: Vec<(usize, f32)>,
     parents: Vec<Option<usize>>,
     order: Vec<usize>,
     /// Where each bone is in its parent.
@@ -100,6 +104,7 @@ impl Skeleton {
         let turn = |axes: &[f32; 9]| Quat::from_mat3(&Mat3::from_cols_array(axes)).normalize();
         Self {
             sections: Sections::of(bones.len()),
+            bends: if bones.len() == 20 { vec![(7, 0.5), (8, 0.5)] } else { vec![] },
             parents: bones.iter().map(|bone| bone.parent).collect(),
             order: skeleton.order().to_vec(),
             places: bones.iter().map(|bone| bone.position.into()).collect(),
@@ -127,9 +132,17 @@ impl Skeleton {
         out.shift = Some(clip.shift(frame)).filter(|shift| shift.is_finite()).unwrap_or_default();
     }
 
-    /// What both channels make of the body. `was` is the pose before, and takes the new one. As long as
-    /// one of them has not come in completely, its bones are on their way from there.
-    pub fn pose(&self, actions: &Actions, clips: &Clips, channels: &[Channel; 2], was: &mut Pose) {
+    /// What both channels make of the body, for somebody who looks this many radians upwards. `was` is the
+    /// pose before, and takes the new one. As long as one of the channels has not come in completely, its
+    /// bones are on their way from there.
+    pub fn pose(
+        &self,
+        actions: &Actions,
+        clips: &Clips,
+        channels: &[Channel; 2],
+        up: f32,
+        was: &mut Pose,
+    ) {
         if was.turns.len() != self.bones() {
             *was = self.rest();
         }
@@ -171,6 +184,16 @@ impl Skeleton {
             let to = match changes {
                 true => above.conjugate() * world[which][bone],
                 false => own[which].turns[bone],
+            };
+            let bends = self.bends.iter().find(|(bends, _)| *bends == bone);
+            let flags = running[which].map_or(Flags::default(), |(_, (action, _))| action.flags);
+            let with_look = flags.has(Flags::VERTICAL_BOW) || flags.has(Flags::VERTICAL_SWORD);
+            let to = match bends.filter(|_| with_look) {
+                // Around the axis that points to the right of the body.
+                Some((_, share)) => {
+                    above.conjugate() * Quat::from_rotation_x(up * share) * above * to
+                }
+                None => to,
             };
             both[bone] = above * to;
             was.turns[bone] = was.turns[bone].slerp(to, shares[which]).normalize();

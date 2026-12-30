@@ -4,7 +4,7 @@
 //! What belongs together is kept together for all of them, one behind the other, so that a step that only
 //! needs places does not touch anything else.
 
-use crate::{Channel, Item, Paces};
+use crate::{Channel, Control, Item, Paces};
 use glam::{Mat3, Vec2, Vec3};
 
 /// The number of an agent.
@@ -169,6 +169,9 @@ pub struct Doing {
     pub stands: Option<u16>,
     pub walks: Option<u16>,
     pub crouches: bool,
+    /// Seconds that he has been on his way, and radians a second that he turns to the left.
+    pub goes_for: f32,
+    pub turns: f32,
 }
 
 /// What a script has told somebody, and what he wants himself.
@@ -272,6 +275,8 @@ pub struct Agents {
     pub gear: Vec<Gear>,
     pub doing: Vec<Doing>,
     pub minds: Vec<Mind>,
+    /// What everybody wants to do in the next step.
+    pub controls: Vec<Control>,
     pub factors: Vec<Factors>,
     pub carried: Vec<Option<Carried>>,
 }
@@ -347,6 +352,7 @@ impl Agents {
         self.gear.push(who.gear);
         self.doing.push(Doing { direction: -1, ..Doing::default() });
         self.minds.push(Mind::default());
+        self.controls.push(Control { look: Vec2::new(yaw, 0.0), ..Control::default() });
         self.factors.push(Factors::default());
         self.carried.push(None);
         id
@@ -370,6 +376,7 @@ impl Agents {
         for id in [Some(id), horse, rider].into_iter().flatten() {
             let body = &mut self.bodies[id];
             (body.at, body.yaw, body.look.x) = (frame.at, yaw, yaw);
+            self.controls[id].look.x = yaw;
         }
     }
 

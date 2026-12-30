@@ -1,6 +1,10 @@
 //! What one channel does with the actions of a list, by their flags.
 
-use openwarband_mission::{Actions, Channel, Flags, Happens, Held, Master, Paces, Start};
+use glam::{Affine3A, Mat3, Vec3};
+use openwarband_assets as assets;
+use openwarband_mission::{
+    Actions, Channel, Clips, Flags, Happens, Held, Master, Paces, Skeleton, Start,
+};
 use openwarband_module::read;
 
 /// Rows as they stand in `actions.txt`. Movements of the legs, a cut that is held ready and one that
@@ -191,4 +195,48 @@ fn a_script_puts_somebody_anywhere_in_an_action() {
     one.channel.jump(0.0);
     one.go(0.5);
     assert!((one.channel.progress - 0.5).abs() < 0.02);
+}
+
+/// People have twenty bones: the first one, and then legs, spine, thorax, head and arms. These stand above
+/// each other.
+fn bones() -> Skeleton {
+    let bone = |n: usize| assets::Bone {
+        name: format!("bone {n}"),
+        parent: match n {
+            0 => None,
+            1 | 4 | 7 => Some(0),
+            10 | 15 => Some(8),
+            n => Some(n - 1),
+        },
+        axes: Mat3::IDENTITY.to_cols_array(),
+        position: [0.0, 0.0, 0.1],
+    };
+    Skeleton::new(&assets::Skeleton::new("skel_human".into(), (0..20).map(bone).collect()).unwrap())
+}
+
+#[test]
+fn the_upper_body_goes_up_and_down_with_the_look() {
+    let actions = actions();
+    let start = |name: &str| {
+        let mut channel = Channel::default();
+        channel.start(&actions, actions.find(name).unwrap(), &Start::default());
+        channel
+    };
+    // The clips are not there, so the bones stay as they are at rest.
+    let places = |upper: &str, up: f32| -> Vec<Affine3A> {
+        let skeleton = bones();
+        let mut pose = skeleton.rest();
+        let channels = [start("run_forward"), start(upper)];
+        skeleton.pose(&actions, &Clips::default(), &channels, up, &mut pose);
+        skeleton.places(&pose)
+    };
+    let ahead = |place: &Affine3A| place.transform_vector3(Vec3::Y);
+    let cut = places("ready_cut", 0.6);
+    // The legs stay, half of it is in the spine, and all of it in the thorax and whatever hangs on it.
+    assert!((ahead(&cut[3]) - Vec3::Y).length() < 1e-5);
+    for (bone, up) in [(7, 0.3f32), (8, 0.6), (9, 0.6), (19, 0.6)] {
+        let wanted = Vec3::new(0.0, up.cos(), up.sin());
+        assert!((ahead(&cut[bone]) - wanted).length() < 1e-5, "{bone}: {}", ahead(&cut[bone]));
+    }
+    assert!((ahead(&places("strike", 0.6)[19]) - Vec3::Y).length() < 1e-5);
 }

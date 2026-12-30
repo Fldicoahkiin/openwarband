@@ -1,0 +1,390 @@
+//! What a mission does by itself in a sixtieth of a second: everybody turns, walks and is in nobody else's
+//! place, and his body does what belongs to that.
+//!
+//! In each part, everybody only reads what the others were before and only writes what is his own, so it
+//! plays no part who comes first.
+
+use crate::{
+    AgentId, Kind, Mission, Paces, Rulebook, Start, Status,
+    law::Law,
+    moves::{self, Going},
+};
+use glam::{Vec2, Vec3, Vec3Swizzles};
+use openwarband_table::{Origin, Parameter, Parameters, say};
+use std::{collections::HashMap, f32::consts::PI};
+
+/// Seconds between two steps.
+pub const STEP: f32 = 1.0 / 60.0;
+
+/// What somebody wants to do: the keys of a player, or the decision of somebody else.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Control {
+    /// To the right and ahead, each from -1 to 1.
+    pub go: Vec2,
+    /// He walks instead of running.
+    pub walks: bool,
+    /// Where he looks: radians to the left of Y, and upwards. He turns there.
+    pub look: Vec2,
+}
+
+/// The ground and the walls of a scene.
+pub trait Ground: Sync {
+    /// Moves something upright with this radius along a way, up steps and along walls. The answer is where
+    /// its foot is then.
+    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3;
+}
+
+/// Level ground without an end.
+pub struct Level;
+
+impl Ground for Level {
+    fn walk(&self, foot: Vec3, _: f32, way: Vec3) -> Vec3 {
+        (foot + way).with_z(0.0)
+    }
+}
+
+pub static WALKING: [Parameter; 13] = [
+    Parameter::number("agent.speed", 3.5, [0.0, 100.0], Origin::Measured, || {
+        say!(
+            "Metres a second that somebody runs. Attributes, skills and weight do not count yet.",
+            "跑步每秒多少米。属性、技能和负重还没有算进去。"
+        )
+    }),
+    Parameter::number("agent.walks", 0.67, [0.0, 1.0], Origin::Measured, || {
+        say!("The share of it for whoever walks.", "走路是跑步的多少。")
+    }),
+    Parameter::number("agent.aslant", 0.85, [0.0, 1.0], Origin::Measured, || {
+        say!("The share for running ahead and aside.", "斜着向前跑是多少。")
+    }),
+    Parameter::number("agent.aside", 0.83, [0.0, 1.0], Origin::Measured, || {
+        say!("The share for running to the side.", "向左右跑是多少。")
+    }),
+    Parameter::number("agent.backwards", 0.75, [0.0, 1.0], Origin::Measured, || {
+        say!("The share for going backwards.", "倒着走是多少。")
+    }),
+    Parameter::number("agent.first", 0.83, [0.0, 1.0], Origin::Measured, || {
+        say!("The share for the first two seconds on the way.", "上路头两秒是多少。")
+    }),
+    Parameter::number("agent.gains", 7.3, [0.1, 1000.0], Origin::Measured, || {
+        say!("Metres a second that he gets faster in a second.", "加速：每秒快多少米每秒。")
+    }),
+    Parameter::number("agent.loses", 7.0, [0.1, 1000.0], Origin::Measured, || {
+        say!("The same for getting slower.", "减速：每秒慢多少米每秒。")
+    }),
+    Parameter::number("agent.turns", 4.5, [0.0, 1000.0], Origin::Measured, || {
+        say!("Radians a second that he turns at most.", "转身最快每秒多少弧度。")
+    }),
+    Parameter::number("agent.radius", 0.355, [0.0, 10.0], Origin::Measured, || {
+        say!(
+            "Metres around his middle that belong to him. Walls and other people stay outside.",
+            "身体中间往外多少米是他占的地方，墙和别人都进不来。"
+        )
+    }),
+    Parameter::number("agent.stride", 1.48, [0.1, 10.0], Origin::Measured, || {
+        say!("Metres for each round of the legs of somebody who walks.", "走路时腿每一轮走多少米。")
+    }),
+    Parameter::number("agent.run_rounds", 0.5, [0.0, 10.0], Origin::Measured, || {
+        say!(
+            "Rounds a second of the legs of somebody who runs, however slowly.",
+            "跑步时不管多慢，腿每秒至少转几轮。"
+        )
+    }),
+    Parameter::number("agent.run_rounds_by_speed", 0.25, [0.0, 10.0], Origin::Measured, || {
+        say!("More of them for each metre a second.", "速度每多一米每秒，每秒多转几轮。")
+    }),
+];
+
+/// [`WALKING`] at present.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Walking {
+    pub speed: f32,
+    pub walks: f32,
+    pub aslant: f32,
+    pub aside: f32,
+    pub backwards: f32,
+    pub first: f32,
+    pub gains: f32,
+    pub loses: f32,
+    pub turns: f32,
+    pub radius: f32,
+    pub stride: f32,
+    pub run_rounds: f32,
+    pub run_rounds_by_speed: f32,
+    pub blend: f32,
+}
+
+impl Walking {
+    pub fn of(parameters: &Parameters) -> Self {
+        let number = |name| parameters.value(name) as f32;
+        Self {
+            speed: number("agent.speed"),
+            walks: number("agent.walks"),
+            aslant: number("agent.aslant"),
+            aside: number("agent.aside"),
+            backwards: number("agent.backwards"),
+            first: number("agent.first"),
+            gains: number("agent.gains"),
+            loses: number("agent.loses"),
+            turns: number("agent.turns"),
+            radius: number("agent.radius"),
+            stride: number("agent.stride"),
+            run_rounds: number("agent.run_rounds"),
+            run_rounds_by_speed: number("agent.run_rounds_by_speed"),
+            blend: number("action.blend"),
+        }
+    }
+}
+
+impl Default for Walking {
+    fn default() -> Self {
+        let mut all = Parameters::of(&WALKING);
+        all.add(&crate::PARAMETERS);
+        Self::of(&all)
+    }
+}
+
+/// Seconds on his way for which somebody has only the first share of his speed, and in which he gets the
+/// rest.
+const FIRST: f32 = 2.0;
+const THEN: f32 = 1.0;
+
+/// Metres a second that somebody can go this way: the usual rule for [`crate::Laws`].
+pub(crate) fn speed(mission: &Mission, id: AgentId) -> f32 {
+    let (walking, agents) = (&mission.walking, &mission.agents);
+    let control = &agents.controls[id];
+    let (right, ahead) = (control.go.x.abs() > 0.5, control.go.y);
+    let way = match () {
+        () if ahead < -0.5 => walking.backwards,
+        () if control.walks => walking.walks,
+        () if right && ahead > 0.5 => walking.aslant,
+        () if right => walking.aside,
+        () => 1.0,
+    };
+    let on_way = agents.doing[id].goes_for;
+    let begun = walking.first + (1.0 - walking.first) * ((on_way - FIRST) / THEN).clamp(0.0, 1.0);
+    walking.speed * way * begun * agents.factors[id].speed
+}
+
+fn wrap(angle: f32) -> f32 {
+    (angle + PI).rem_euclid(2.0 * PI) - PI
+}
+
+/// Goes from one number to another by no more than so much.
+fn towards(from: Vec2, to: Vec2, most: f32) -> Vec2 {
+    from + (to - from).clamp_length_max(most)
+}
+
+/// Everybody by the square of the ground that he is in.
+struct Squares {
+    wide: f32,
+    all: HashMap<[i32; 2], Vec<AgentId>>,
+}
+
+impl Squares {
+    fn new(places: impl Iterator<Item = (AgentId, Vec3)>, wide: f32) -> Self {
+        let mut out = Self { wide: wide.max(0.1), all: HashMap::new() };
+        for (id, at) in places {
+            out.all.entry(out.square(at)).or_default().push(id);
+        }
+        out
+    }
+
+    fn square(&self, at: Vec3) -> [i32; 2] {
+        [at.x, at.y].map(|v| (v / self.wide).floor() as i32)
+    }
+
+    /// Those in the squares around, always in the same order.
+    fn near(&self, at: Vec3) -> impl Iterator<Item = AgentId> {
+        let [x, y] = self.square(at);
+        let around = (-1..=1).flat_map(move |i| (-1..=1).map(move |j| [i, j]));
+        around.flat_map(move |[i, j]| {
+            let square = [x.saturating_add(i), y.saturating_add(j)];
+            self.all.get(&square).into_iter().flatten().copied()
+        })
+    }
+}
+
+impl Mission {
+    /// Goes on by a sixtieth of a second.
+    pub fn step(&mut self, ground: &dyn Ground) {
+        let seconds = STEP * self.time_speed;
+        self.time += f64::from(seconds);
+        self.go(ground, seconds);
+        self.make_room(ground);
+        self.act(seconds);
+    }
+
+    /// Everybody who walks by himself: people on foot, and horses with a rider or without.
+    fn goes_by_himself(&self, id: AgentId) -> bool {
+        let agents = &self.agents;
+        agents.there[id]
+            && agents.lives[id].status == Status::Alive
+            && agents.riding[id].horse.is_none()
+            && !agents.bodies[id].fixed
+    }
+
+    fn go(&mut self, ground: &dyn Ground, seconds: f32) {
+        let speed = self.rules.laws.speed.run.clone();
+        for id in 0..self.agents.len() {
+            if !self.goes_by_himself(id) {
+                self.agents.bodies[id].speed = Vec3::ZERO;
+                continue;
+            }
+            // A horse does what its rider wants.
+            let rider = self.agents.riding[id].rider;
+            let mut control = self.agents.controls[rider.unwrap_or(id)];
+            if rider.is_none() && self.agents.kinds[id] == Kind::Horse {
+                control.go = Vec2::ZERO;
+            }
+            let wanted = match control.go.try_normalize() {
+                Some(way) => way * speed(self, id).max(0.0) * control.go.length().min(1.0),
+                None => Vec2::ZERO,
+            };
+            let walking = self.walking;
+            let body = &mut self.agents.bodies[id];
+            let most = walking.turns * seconds;
+            let turned = wrap(control.look.x - body.yaw).clamp(-most, most);
+            body.yaw = wrap(body.yaw + turned);
+            body.look = control.look;
+            let now = body.speed.xy();
+            let gains = wanted.length_squared() > now.length_squared();
+            let change = if gains { walking.gains } else { walking.loses } * seconds;
+            let now = towards(now, wanted, change);
+            let way = Vec2::from_angle(body.yaw).rotate(now) * seconds;
+            let to = ground.walk(body.at, walking.radius, way.extend(0.0));
+            body.speed = now.extend((to.z - body.at.z) / seconds.max(1e-6));
+            body.at = to;
+            let doing = &mut self.agents.doing[id];
+            doing.goes_for = if now.length() > 0.1 { doing.goes_for + seconds } else { 0.0 };
+            doing.turns = turned / seconds.max(1e-6);
+        }
+    }
+
+    /// Nobody is in the place of somebody else. Both of two who are too close make room, each by half.
+    fn make_room(&mut self, ground: &dyn Ground) {
+        let wide = 2.0 * self.walking.radius;
+        if wide <= 0.0 {
+            return;
+        }
+        let counts = |id: &AgentId| {
+            self.agents.there[*id]
+                && self.agents.lives[*id].status == Status::Alive
+                && self.agents.riding[*id].horse.is_none()
+        };
+        let there: Vec<AgentId> = (0..self.agents.len()).filter(counts).collect();
+        let bodies = &self.agents.bodies;
+        let squares = Squares::new(there.iter().map(|id| (*id, bodies[*id].at)), wide);
+        let moved: Vec<(AgentId, Vec2)> = there
+            .iter()
+            .filter(|id| !bodies[**id].fixed)
+            .filter_map(|&id| {
+                let at = bodies[id].at;
+                let mut away = Vec2::ZERO;
+                for other in squares.near(at).filter(|other| *other != id) {
+                    let apart = at - bodies[other].at;
+                    let left = wide - apart.xy().length();
+                    if left <= 0.0 || apart.z.abs() > 1.8 {
+                        continue;
+                    }
+                    // Two in the very same place go apart along X.
+                    let aside = if id < other { Vec2::NEG_X } else { Vec2::X };
+                    let share = if bodies[other].fixed { 1.0 } else { 0.5 };
+                    away += apart.xy().try_normalize().unwrap_or(aside) * left * share;
+                }
+                (away != Vec2::ZERO).then_some((id, away.clamp_length_max(wide * 0.5)))
+            })
+            .collect();
+        for (id, away) in moved {
+            let body = &mut self.agents.bodies[id];
+            body.at = ground.walk(body.at, self.walking.radius, away.extend(0.0));
+        }
+        // Whoever rides is where his horse is.
+        for id in 0..self.agents.len() {
+            if let Some(horse) = self.agents.riding[id].horse {
+                let carries = self.agents.bodies[horse];
+                let body = &mut self.agents.bodies[id];
+                (body.at, body.yaw, body.speed) = (carries.at, carries.yaw, carries.speed);
+                body.look = self.agents.controls[id].look;
+            }
+        }
+    }
+
+    /// Chooses what the legs do, and lets both channels go on.
+    fn act(&mut self, seconds: f32) {
+        let (rules, walking) = (self.rules.clone(), self.walking);
+        let Rulebook { actions, items, moves, .. } = &*rules;
+        for id in (0..self.agents.len()).filter(|id| self.agents.there[*id]) {
+            let body = self.agents.bodies[id];
+            let control = self.agents.controls[id];
+            let riding = self.agents.riding[id];
+            let (kind, alive) = (self.agents.kinds[id], self.agents.is_alive(id));
+            let stance = moves::stance(items, &self.agents.gear[id], &self.agents.doing[id]);
+            let choice = self.agents.origins[id].dna;
+            let doing = &mut self.agents.doing[id];
+            let fast = body.speed.xy().length();
+            let runs = !control.walks && body.speed.y > -0.1;
+            let rounds = match runs {
+                true => walking.run_rounds + walking.run_rounds_by_speed * fast,
+                false => fast / walking.stride,
+            };
+            if fast > 0.1 {
+                let way = if body.speed.y < -0.1 { -1.0 } else { 1.0 };
+                doing.paces.walk = (doing.paces.walk + way * rounds * seconds).rem_euclid(1.0);
+            }
+            doing.paces.stand = (doing.paces.stand + seconds / 3.0).fract();
+            if alive {
+                let going =
+                    Going { right: body.speed.x, ahead: body.speed.y, runs, turns: doing.turns };
+                let own = match (kind, riding.horse) {
+                    (Kind::Human, None) if fast < 0.1 => {
+                        doing.stands.or_else(|| moves.legs(stance, &going))
+                    }
+                    (Kind::Human, None) => {
+                        let ahead = body.speed.y > 0.1 && body.speed.x.abs() < 0.1;
+                        let given = doing.walks.filter(|_| ahead);
+                        given.or_else(|| moves.legs(stance, &going))
+                    }
+                    (Kind::Human, Some(_)) => moves.rider(pace(&body.speed)),
+                    (Kind::Horse, _) => moves.horse(pace(&body.speed)),
+                };
+                let start = Start { choice, blend: walking.blend, ..Start::default() };
+                if let Some(own) = own {
+                    doing.channels[0].start(actions, own, &start);
+                }
+            }
+            let paces: Paces = doing.paces;
+            for channel in &mut doing.channels {
+                if channel.action().is_some() {
+                    channel.advance(actions, &paces, seconds);
+                }
+            }
+        }
+    }
+}
+
+/// The gait of a horse at a speed: `hws_` counts walk, trot, canter and gallop.
+fn pace(speed: &Vec3) -> i32 {
+    match speed.y {
+        v if v < -0.1 => -1,
+        v if v < 0.1 => 0,
+        v if v < 2.5 => 1,
+        v if v < 5.0 => 2,
+        v if v < 8.0 => 3,
+        _ => 4,
+    }
+}
+
+/// Tells how many metres a second somebody can go the way that he wants to go.
+pub type SpeedLaw = dyn Fn(&Mission, AgentId) -> f32 + Send + Sync;
+
+/// Rules that a game may put its own in the place of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Laws {
+    pub speed: Law<SpeedLaw>,
+}
+
+impl Default for Laws {
+    fn default() -> Self {
+        Self { speed: Law::new("native", std::sync::Arc::new(speed)) }
+    }
+}

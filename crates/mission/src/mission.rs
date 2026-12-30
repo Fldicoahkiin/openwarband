@@ -1,7 +1,7 @@
 //! A scene in which something goes on: a battle, a visit to a town, a talk.
 
 use crate::{
-    Actions, Item, ItemKind,
+    Actions, Item, ItemKind, Laws, Moves, Walking,
     agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
 };
 use glam::Vec2;
@@ -74,12 +74,22 @@ pub struct Entry {
 pub struct Rulebook {
     pub actions: Actions,
     pub items: Vec<ItemKind>,
+    pub moves: Moves,
+    pub laws: Laws,
+}
+
+impl Rulebook {
+    /// The rules of the original with the actions and items of a module.
+    pub fn new(actions: Actions, items: Vec<ItemKind>) -> Self {
+        Self { moves: Moves::new(&actions), actions, items, laws: Laws::default() }
+    }
 }
 
 /// Everything about it that can change.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Mission {
     pub rules: Arc<Rulebook>,
+    pub walking: Walking,
     pub template: u32,
     pub scene: i64,
     pub agents: Agents,
@@ -116,6 +126,7 @@ impl Mission {
         };
         Self {
             rules,
+            walking: Walking::default(),
             template,
             scene,
             agents: Agents::default(),

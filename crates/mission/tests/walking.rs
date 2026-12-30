@@ -1,0 +1,280 @@
+//! How people walk, turn and make room for each other.
+
+use glam::{Vec2, Vec3, Vec3Swizzles};
+use openwarband_mission::{
+    Actions, AgentId, Arrival, Frame, Gear, Item, ItemKind, Kind, Law, Level, Mission, Origin,
+    Rulebook, STEP, Side,
+};
+use std::{
+    f32::consts::{FRAC_PI_2, PI},
+    sync::Arc,
+};
+
+/// The names that a man with a sword needs, and a horse.
+const NAMES: [&str; 32] = [
+    "stand",
+    "stand_unarmed",
+    "stand_single",
+    "turn_right_single",
+    "turn_left_single",
+    "run_forward",
+    "run_forward_onehanded",
+    "run_forward_right_onehanded",
+    "run_right_onehanded",
+    "run_backward_right_onehanded",
+    "run_backward_onehanded",
+    "run_backward_left_onehanded",
+    "run_left_onehanded",
+    "run_forward_left_onehanded",
+    "walk_forward_onehanded",
+    "walk_forward_right_onehanded",
+    "walk_right_onehanded",
+    "walk_backward_right_onehanded",
+    "walk_backward_onehanded",
+    "walk_backward_left_onehanded",
+    "walk_left_onehanded",
+    "walk_forward_left_onehanded",
+    "cheer",
+    "horse_stand",
+    "horse_pace_1",
+    "horse_pace_2",
+    "horse_pace_3",
+    "horse_pace_4",
+    "horse_walk_backward",
+    "ride_0",
+    "ride_1",
+    "ride_2",
+];
+
+const ITEMS: &str = "itemsfile version 3
+2
+ itm_sword Sword Swords 1 sword 0 2 0 100 0 1.5 100 0 0 0 0 0 95 0 100 0 280 28 
+ 0
+0
+ itm_horse Horse Horses 1 horse 0 1 0 100 0 0.0 100 0 20 0 2 120 40 0 0 0 15 0 
+ 0
+0
+";
+
+fn rules() -> Rulebook {
+    let mut text = format!("{}\n", NAMES.len());
+    for name in NAMES {
+        text += &format!(" {name} 0 0  1\n  1.000000 clip 0 30 268435456 0 0.0 0.0 0.0 0.0 \n");
+    }
+    let table = |file: &str, text: &str| openwarband_module::read(file, text.into()).unwrap();
+    let actions = Actions::new(&table("actions.txt", &text)).unwrap();
+    Rulebook::new(actions, ItemKind::all(&table("item_kinds1.txt", ITEMS)))
+}
+
+struct Field(Mission);
+
+impl Field {
+    fn new() -> Self {
+        Self(Mission::new(Arc::new(rules()), 0, 0))
+    }
+
+    /// Somebody with a sword, who looks along Y.
+    fn man(&mut self, x: f32, y: f32) -> AgentId {
+        self.add(Kind::Human, 0, Vec3::new(x, y, 0.0))
+    }
+
+    fn add(&mut self, kind: Kind, item: u32, at: Vec3) -> AgentId {
+        let mut gear = Gear::default();
+        gear.items[0] = Some(Item::new(&self.0.rules.items, item, 0));
+        gear.held[0] = Some(0);
+        let who = Arrival {
+            kind,
+            origin: Origin { troop: 1, party: -1, entry: 0, dna: 7 },
+            at: Frame::upright(at, 0.0),
+            health: 50.0,
+            side: Side::default(),
+            gear,
+            scale: 1.0,
+        };
+        self.0.arrive(who).unwrap()
+    }
+
+    fn go(&mut self, id: AgentId, right: f32, ahead: f32) {
+        self.0.agents.controls[id].go = Vec2::new(right, ahead);
+    }
+
+    fn step(&mut self, seconds: f32) {
+        (0..(seconds / STEP).round() as usize).for_each(|_| self.0.step(&Level));
+    }
+
+    fn at(&self, id: AgentId) -> Vec3 {
+        self.0.agents.bodies[id].at
+    }
+
+    fn legs(&self, id: AgentId) -> &str {
+        let running = self.0.agents.doing[id].channels[0].running(&self.0.rules.actions);
+        &running.unwrap().0.name
+    }
+}
+
+#[test]
+fn each_way_has_its_own_movement_and_speed() {
+    let ways = [
+        ((0.0, 1.0), "run_forward_onehanded", 1.0),
+        ((1.0, 1.0), "run_forward_right_onehanded", 0.85),
+        ((1.0, 0.0), "run_right_onehanded", 0.83),
+        ((-1.0, 0.0), "run_left_onehanded", 0.83),
+        ((-1.0, 1.0), "run_forward_left_onehanded", 0.85),
+        ((0.0, -1.0), "walk_backward_onehanded", 0.75),
+        ((1.0, -1.0), "walk_backward_right_onehanded", 0.75),
+        ((-1.0, -1.0), "walk_backward_left_onehanded", 0.75),
+    ];
+    for ((right, ahead), name, share) in ways {
+        let mut field = Field::new();
+        let id = field.man(0.0, 0.0);
+        field.step(0.1);
+        assert_eq!(field.legs(id), "stand_single");
+        field.go(id, right, ahead);
+        // The first two seconds are slower.
+        field.step(4.0);
+        assert_eq!(field.legs(id), name);
+        let before = field.at(id);
+        field.step(1.0);
+        let gone = field.at(id) - before;
+        assert!((gone.length() - 3.5 * share).abs() < 0.03, "{name}: {gone}");
+        let way = Vec2::new(right, ahead).normalize();
+        assert!(gone.xy().normalize().distance(way) < 0.01, "{name}: {gone}");
+    }
+}
+
+#[test]
+fn he_walks_where_he_looks_and_turns_there_as_fast_as_he_can() {
+    let mut field = Field::new();
+    let id = field.man(0.0, 0.0);
+    field.0.agents.controls[id].look.x = FRAC_PI_2;
+    field.step(0.2);
+    assert!((field.0.agents.bodies[id].yaw - 0.9).abs() < 0.02);
+    assert_eq!(field.legs(id), "turn_left_single");
+    field.step(0.3);
+    assert!((field.0.agents.bodies[id].yaw - FRAC_PI_2).abs() < 1e-5);
+    assert_eq!(field.legs(id), "stand_single");
+    field.go(id, 0.0, 1.0);
+    field.step(3.0);
+    // A quarter to the left of Y is against X.
+    assert!(field.at(id).x < -7.0 && field.at(id).y.abs() < 0.01, "{}", field.at(id));
+    // The shorter way round.
+    field.0.agents.bodies[id].yaw = PI - 0.1;
+    field.0.agents.controls[id].look.x = 0.1 - PI;
+    field.step(0.1);
+    assert!((field.0.agents.bodies[id].yaw + PI - 0.1).abs() < 1e-3);
+}
+
+#[test]
+fn the_legs_of_somebody_who_walks_go_round_by_the_way_that_he_goes() {
+    let mut field = Field::new();
+    let id = field.man(0.0, 0.0);
+    field.0.agents.controls[id].walks = true;
+    let rounds = |field: &mut Field, seconds: f32| {
+        let (from, mut last, mut all) = (field.at(id), field.0.agents.doing[id].paces.walk, 0.0);
+        for _ in 0..(seconds / STEP) as usize {
+            field.0.step(&Level);
+            let now = field.0.agents.doing[id].paces.walk;
+            all += (now - last + 1.5).rem_euclid(1.0) - 0.5;
+            last = now;
+        }
+        (all, field.at(id).distance(from))
+    };
+    field.go(id, 0.0, 1.0);
+    let (ahead, far) = rounds(&mut field, 5.0);
+    assert!((far / ahead - 1.48).abs() < 0.02, "{far} m in {ahead} rounds");
+    field.go(id, 0.0, 0.0);
+    field.step(1.0);
+    // Backwards they go round the other way.
+    field.go(id, 0.0, -1.0);
+    let (back, far) = rounds(&mut field, 5.0);
+    assert!((far / back + 1.48).abs() < 0.02, "{far} m in {back} rounds");
+}
+
+#[test]
+fn nobody_is_in_the_place_of_somebody_else() {
+    let mut field = Field::new();
+    let stands = field.man(0.0, 0.0);
+    let men: Vec<AgentId> = (0..15)
+        .map(|n| field.man((n % 5) as f32 * 1.5 - 3.0, -14.0 - (n / 5) as f32 * 1.5))
+        .collect();
+    for _ in 0..900 {
+        for &id in &men {
+            let way = field.at(stands) - field.at(id);
+            field.0.agents.controls[id].look.x = (-way.x).atan2(way.y);
+            field.go(id, 0.0, if way.length() > 1.0 { 1.0 } else { 0.0 });
+        }
+        field.0.step(&Level);
+    }
+    let all: Vec<Vec3> = men.iter().chain([&stands]).map(|id| field.at(*id)).collect();
+    let nearest = |n: usize| {
+        let others = all.iter().enumerate().filter(|(m, _)| *m != n);
+        others.map(|(_, at)| at.distance(all[n])).fold(f32::MAX, f32::min)
+    };
+    let closest = (0..all.len()).map(nearest).fold(f32::MAX, f32::min);
+    assert!((0.55..0.72).contains(&closest), "{closest} m apart");
+    let farthest = all.iter().map(|at| at.distance(field.at(stands))).fold(0.0, f32::max);
+    assert!(farthest < 4.0, "{farthest} m away");
+    // Two who are put into the same place come apart, too.
+    let (one, other) = (field.man(50.0, 0.0), field.man(50.0, 0.0));
+    field.step(0.5);
+    assert!((field.at(one).distance(field.at(other)) - 0.71).abs() < 0.01);
+}
+
+#[test]
+fn whoever_must_not_move_stays_and_the_others_go_around_him() {
+    let mut field = Field::new();
+    let (fixed, walks) = (field.man(0.0, 0.0), field.man(0.1, -3.0));
+    field.0.agents.bodies[fixed].fixed = true;
+    field.go(walks, 0.0, 1.0);
+    field.step(4.0);
+    assert_eq!(field.at(fixed), Vec3::ZERO);
+    assert!(field.at(walks).y > 2.0, "{}", field.at(walks));
+}
+
+#[test]
+fn a_horse_goes_where_its_rider_wants() {
+    let mut field = Field::new();
+    let (man, horse) = (field.man(0.0, 0.0), field.add(Kind::Horse, 1, Vec3::ZERO));
+    field.0.agents.mount(man, Some(horse));
+    field.go(man, 0.0, 1.0);
+    field.step(4.0);
+    assert_eq!(field.at(man), field.at(horse));
+    assert!(field.at(horse).y > 10.0);
+    assert_eq!((field.legs(man), field.legs(horse)), ("ride_2", "horse_pace_2"));
+    // Without a rider it stands still.
+    field.0.agents.mount(man, None);
+    field.step(1.0);
+    assert_eq!(field.legs(horse), "horse_stand");
+}
+
+#[test]
+fn a_script_gives_him_other_movements_and_a_game_another_speed() {
+    let mut field = Field::new();
+    let id = field.man(0.0, 0.0);
+    field.0.agents.doing[id].stands = field.0.rules.actions.find("cheer");
+    field.step(0.1);
+    assert_eq!(field.legs(id), "cheer");
+    let mut rules = rules();
+    rules.laws.speed = Law::new("slow", Arc::new(|_, _| 1.0));
+    field.0.rules = Arc::new(rules);
+    field.go(id, 0.0, 1.0);
+    field.step(1.0);
+    let before = field.at(id);
+    field.step(2.0);
+    assert!((field.at(id).distance(before) - 2.0).abs() < 0.01);
+}
+
+#[test]
+fn the_same_beginning_has_the_same_end() {
+    let run = || {
+        let mut field = Field::new();
+        for n in 0..200 {
+            let id = field.man((n % 20) as f32 * 0.5, (n / 20) as f32 * 0.5);
+            field.0.agents.controls[id].look.x = n as f32;
+            field.go(id, 0.0, 1.0);
+        }
+        field.step(2.0);
+        field.0
+    };
+    assert!(run() == run());
+}

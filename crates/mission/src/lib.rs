@@ -11,8 +11,11 @@ mod agents;
 mod channel;
 mod dress;
 mod items;
+mod law;
 mod mission;
+mod moves;
 mod skeleton;
+mod step;
 
 pub use actions::{Action, Actions, Flags, Master, Part, PartFlags, RiderTurn};
 pub use agents::{
@@ -22,5 +25,8 @@ pub use agents::{
 pub use channel::{Channel, Happens, Held, PARAMETERS, Paces, Start};
 pub use dress::Random;
 pub use items::{Damage, Hurts, Item, ItemKind, ItemType, itp};
+pub use law::Law;
 pub use mission::{DIVISIONS, Entry, Mission, Orders, Rulebook, TEAMS, Team};
+pub use moves::{Going, Moves};
 pub use skeleton::{Clips, Pose, Section, Sections, Skeleton};
+pub use step::{Control, Ground, Laws, Level, STEP, SpeedLaw, WALKING, Walking};
