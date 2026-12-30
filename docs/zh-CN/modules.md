@@ -6,7 +6,6 @@
 
 - [数据表](#tables)
 - [怎样描述一张表](#layouts)
-- [试过什么](#tried)
 - [执行脚本](#scripts)
 - [为什么这样做](#decisions)
 
@@ -47,20 +46,6 @@ partytemplatesfile version 1
 ```
 
 读和写用的是同一份。各种记号在 `crates/module/src/layout.rs` 开头有说明，全部版式在 `crates/module/src/tables.rs`。字段的名称按照公开的模块系统。
-
-<a id="tried"></a>
-## 试过什么
-
-九份模组，共 276 张表：Native、两种形式的《潘德的预言》、《维京征服》、1866、下克上、Persistent Kingdoms、星球大战征服和 Undead Calradia。
-
-- 每个文件写回去都逐字节相同。
-- 每个词都属于一个有名称的字段。只凭读出的值重新写，没有一个词不同。有 13 个文件的个别空格不同，因为它们是用别的工具写的。
-
-想用别的模组来试，把它们的文件夹放进同一个文件夹，运行：
-
-```sh
-OPENWARBAND_MODULES=文件夹 cargo test -p openwarband-module -- --ignored --nocapture
-```
 
 <a id="scripts"></a>
 ## 执行脚本

@@ -16,11 +16,7 @@ First it behaves like the original, then every part of it is opened for authors 
 - [Rules that the original has built in](#fixed)
 - [A place to publish plugins](#index)
 - [What people need to make and share modules](#ecosystem)
-- [What comes over from existing projects](#existing)
 - [Order](#order)
-- [What is done before OpenWarband is announced](#release)
-- [What vehicle physics needs from the engine](#physics)
-- [Where rules and numbers come from](#rules)
 
 <a id="layers"></a>
 ## Layers
@@ -154,7 +150,6 @@ It is an index in a public repository, with one file for each plugin: its name, 
 
 A plugin with a dynamic library can do anything the player's account can do. It has to say where its source is, and both the website and the installation point that out.
 
-
 <a id="ecosystem"></a>
 ## What people need to make and share modules
 
@@ -177,23 +172,6 @@ Over more than ten years, authors and players of Skyrim have filled the gaps bel
 
 Every line of the table gets a demonstration that runs.
 
-<a id="existing"></a>
-## What comes over from existing projects
-
-| What exists | Where it is | In OpenWarband |
-|---|---|---|
-| Plugin manifest, dependencies and order, shared hooks, settings, data that follows the save, reloading | `loader/` in [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader) | Part of the engine, with the same Lua code. Plugins that use only the [documented interface](https://github.com/Fldicoahkiin/warband-plugin-loader/blob/main/docs/writing-plugins.md) run unchanged |
-| `creatures`: creatures and mounts with their own skeletons, paired actions, facial expressions | The same repository, Lua | The format of the cards and the behavior stay. The engine plays any skeleton itself, so actions are no longer replaced |
-| `machines`: machines whose parts have collision | The same repository, Lua | As above |
-| `prop_rigs`, `limits`: skeletons for scene props, more bones | The same repository, DLLs for WSE2 | Part of the engine, no plugin needed |
-| `bridge`: MCP tools | The same repository, Lua and a DLL | The tools keep their names and behavior, and more come from the list of functions |
-| `engine`: the inside of the engine by name | The same repository, a DLL for WSE2 | Replaced by the list of functions |
-| Import of GLB, FBX and SMD | [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio) | The editor keeps writing BRF for the engine to read. The engine also reads these formats [directly](content.md#formats) |
-| Charge damage formula | [warband-charge-formula](https://github.com/Fldicoahkiin/warband-charge-formula) | Formula and settings file stay and are shared by both engines. The engine offers the event of a horse running into somebody |
-| Rigid body physics for vehicles | [warband-vehicle-physics](https://github.com/Fldicoahkiin/warband-vehicle-physics) | The physics core stays and is shared by both engines. Moved last, see [below](#physics) |
-
-The loader and its plugins for WSE2 stay maintained and get fixes. New features go into OpenWarband.
-
 <a id="order"></a>
 ## Order
 
@@ -212,49 +190,3 @@ Every step ends at something that can be checked, and the next one starts after 
 | [ ] 9 | Ten thousand people | A battle of ten thousand runs at 100 pictures a second on a machine that is named |
 | [ ] 10 | Editor and index of plugins | [Everything that people need to make and share modules](#ecosystem) is there |
 | [ ] 11 | Multiplayer | A module for multiplayer runs with a server of its own, and people on two computers play it to the end |
-| [ ] 12 | Vehicle physics | The plugin passes all of its own verification scenes with the same numbers as in WSE2 |
-
-Step 3 is made together with an action module, which says what it needs and shows whether it is good to use. From step 4 on, an AI plays through every step over [MCP](ai.md) to check it.
-
-<a id="release"></a>
-## What is done before OpenWarband is announced
-
-The code is public all the time. OpenWarband is announced when every line is done. Each is confirmed by a person or an AI who took no part in making it and only follows the documentation.
-
-| | Done when |
-|---|---|
-| [ ] Characters | Somebody downloads a model with movements and follows a tutorial to a figure that walks, fights and is knocked down |
-| [ ] Skeletons | Examples that run show a limb cut off in a fight, an enemy being held, and a part of the body handed over to physics. Hair and skirts of an MMD model move while it dances |
-| [ ] Effects and shaders | Surfaces that move and glow, trails and hits are written as text files and seen within a second of saving |
-| [ ] Picture | The [first group](rendering.md#order) is complete |
-| [ ] Editing scenes | People do it in the window and AI over MCP, in the same scene, as [Editing scenes](editing.md) says |
-| [ ] AI | Plays from the new character to becoming a lord, and can test a small part and report on it |
-| [ ] The original and modules | Native, Prophesy of Pendor and Viking Conquest can be played from the start, and saved games go on. A module that depends on operations of WSE2 can be played without compiling it again |
-| [ ] Plugins | The charge formula plugin works on both engines. Plugins are found in an index, and what they need is installed with them |
-| [ ] Platforms | Somebody has played on a real machine with Windows, with Linux and with macOS |
-| [ ] Stability | Four hours of play without a stop and without getting slower. 500 changes of scene in a row use no more memory, on the card either. No broken model, plugin or file of a module ends the program. If it does end, it leaves a report that people can read, and the game goes on after the next start |
-| [ ] Speed | Battles with the same number of people are no slower than in WSE2 |
-| [ ] Documentation | Every page and every message is in English and in Chinese, and somebody has succeeded with every tutorial |
-| [ ] Installing | Download, unpack, name the folder of the game and play, without compiling |
-
-Vehicle physics moves after that.
-
-<a id="physics"></a>
-## What vehicle physics needs from the engine
-
-Vehicle physics does all of its computing in a dynamic library that exchanges data through a C interface and never touches the game's memory. The core can move as it is, and only the layer that connects it to the game is replaced. Before step 6 the list of functions has to contain what it uses:
-
-- A call into the plugin before and after every simulation step, with the length of the step.
-- The triangles of the ground and the buildings in an area.
-- Creating, moving and removing props, with position and rotation set by the plugin in every step.
-- Position, speed and collision shape of people and horses, and a way to hurt them and knock them down.
-- Props that stop people and horses, and that people can stand on while they move.
-- Taking over keys from the player and controlling the camera.
-- Playing sounds and particles, and drawing lines for debugging.
-
-<a id="rules"></a>
-## Where rules and numbers come from
-
-From the files of the game first, then from the published module system and from source code that circulates in public. Only what none of these say is read out of the running game, and used to check. Nothing is adjusted until it looks similar. [Provenance](provenance.md) lists the sources.
-
-Every such rule is the default and can be replaced: how terrain is made from its code, how a material is lit, how damage is worked out, what the AI decides. Authors and AI do so through the same public interface.

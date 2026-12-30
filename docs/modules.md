@@ -6,7 +6,6 @@ A module for Mount & Blade: Warband is a folder. Some forty text files in it hol
 
 - [The tables](#tables)
 - [How a table is described](#layouts)
-- [What was tried](#tried)
 - [Running the scripts](#scripts)
 - [Why it is made this way](#decisions)
 
@@ -47,20 +46,6 @@ partytemplatesfile version 1
 ```
 
 The same text serves for reading and for writing. The signs are explained at the top of `crates/module/src/layout.rs`, and all layouts are in `crates/module/src/tables.rs`. Names follow the public module system.
-
-<a id="tried"></a>
-## What was tried
-
-Nine modules with 276 tables: Native, Pendor in two forms, Viking Conquest, 1866, Gekokujo, Persistent Kingdoms, Star Wars Conquest and Undead Calradia.
-
-- Every file is written as it was, to the last byte.
-- Every word has a field with a name. Written anew from nothing but the values, no word comes out differently. In 13 files single spaces do, since other tools have written them.
-
-To try it with other modules, put their folders into one folder and run
-
-```sh
-OPENWARBAND_MODULES=folder cargo test -p openwarband-module -- --ignored --nocapture
-```
 
 <a id="scripts"></a>
 ## Running the scripts
