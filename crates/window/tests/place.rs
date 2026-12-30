@@ -1,14 +1,14 @@
 //! What stops people in places of the game, and whether they can get about there.
 //!
-//! `WSE3_GAME` names the folder of the game. `WSE3_REFERENCE` has the heights of the grounds in
+//! `OPENWARBAND_GAME` names the folder of the game. `OPENWARBAND_REFERENCE` has the heights of the grounds in
 //! `ground`.
 
 use glam::{DVec3, Vec3Swizzles};
+use openwarband_assets::Library;
+use openwarband_play::{Hit, Walker, World};
+use openwarband_stage::{day, place::Placed, scene, solid::Solid, stage::Content};
+use openwarband_window::place;
 use std::{collections::BTreeMap, path::PathBuf};
-use wse3_assets::Library;
-use wse3_play::{Hit, Walker, World};
-use wse3_stage::{day, place::Placed, scene, solid::Solid, stage::Content};
-use wse3_window::place;
 
 /// Those that the running game was asked about.
 const PLACES: [&str; 5] = [
@@ -24,12 +24,12 @@ fn folder(name: &str) -> PathBuf {
 }
 
 fn library() -> Library {
-    Library::open(&folder("WSE3_GAME"), "Native").unwrap()
+    Library::open(&folder("OPENWARBAND_GAME"), "Native").unwrap()
 }
 
 /// A place with everything that stops people in it, without a picture.
 fn enter(library: &Library, name: &str) -> (World, Placed) {
-    let grounds = Some(folder("WSE3_REFERENCE").join("ground"));
+    let grounds = Some(folder("OPENWARBAND_REFERENCE").join("ground"));
     let place = scene::Place { scene: name.into(), grounds, ..Default::default() };
     let scene = day::visit(library, place, [64, 64]).unwrap();
     let placed = Content::new(library, &scene).unwrap().place.unwrap();
@@ -89,7 +89,7 @@ impl<'w> Runner<'w> {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and WSE3_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
 fn every_entry_point_is_over_a_floor_and_out_of_the_walls() {
     let library = library();
     for name in PLACES {
@@ -120,7 +120,7 @@ fn every_entry_point_is_over_a_floor_and_out_of_the_walls() {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and WSE3_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
 fn every_place_of_the_module_can_be_entered() {
     let library = library();
     let (mut triangles, mut most, mut slowest) = (0, (0, ""), (0.0f64, ""));
@@ -142,7 +142,7 @@ fn every_place_of_the_module_can_be_entered() {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and WSE3_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
 fn people_who_run_for_ten_seconds_get_through_nothing_and_stay_on_the_ground() {
     let library = library();
     for name in PLACES {
@@ -249,7 +249,7 @@ fn follow(world: &World, points: &[DVec3]) -> DVec3 {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and WSE3_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
 fn there_is_a_way_up_the_stairs_and_through_the_doors() {
     let library = library();
     let walker = Walker::default();

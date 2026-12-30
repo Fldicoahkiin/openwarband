@@ -4,12 +4,12 @@
 mod support;
 
 use glam::{Quat, Vec3};
-use std::{f32::consts::PI, sync::Arc};
-use support::{man, man_moves};
-use wse3_model::{Mesh, Node, Placement, Readers, Transform};
-use wse3_motion::{
+use openwarband_model::{Mesh, Node, Placement, Readers, Transform};
+use openwarband_motion::{
     Figure, Graph, Hit, Person, PersonId, Rigid, STEP, Target, Told, Whom, World, abouts,
 };
+use std::{f32::consts::PI, sync::Arc};
+use support::{man, man_moves};
 
 /// The lowest and the highest corner of every bone's own block, while the model stands in the file.
 fn blocks(figure: &Figure) -> Vec<Option<[Vec3; 2]>> {

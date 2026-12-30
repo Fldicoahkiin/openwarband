@@ -1,11 +1,15 @@
 //! What other limits for steps, slopes and the size of the body open up and close in the scenes of the
 //! game. It is for whoever changes them.
 //!
-//! `WSE3_GAME` names the folder of the game. `WSE3_REFERENCE` has the heights of the grounds in
-//! `ground`. `WSE3_LIMITS` has radius, height, step and degrees to compare with those of the engine.
-//! `WSE3_ONLY` can name some scenes, with commas between them.
+//! `OPENWARBAND_GAME` names the folder of the game. `OPENWARBAND_REFERENCE` has the heights of the grounds in
+//! `ground`. `OPENWARBAND_LIMITS` has radius, height, step and degrees to compare with those of the engine.
+//! `OPENWARBAND_ONLY` can name some scenes, with commas between them.
 
 use glam::{DVec2, DVec3};
+use openwarband_assets::Library;
+use openwarband_play::{Scene, Walk, Walker, World};
+use openwarband_stage::{day, scene, solid::Solid, stage::Content};
+use openwarband_window::place;
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::PathBuf,
@@ -14,10 +18,6 @@ use std::{
         atomic::{AtomicUsize, Ordering},
     },
 };
-use wse3_assets::Library;
-use wse3_play::{Scene, Walk, Walker, World};
-use wse3_stage::{day, scene, solid::Solid, stage::Content};
-use wse3_window::place;
 
 /// Metres between the places that are tried, and the parts of the way between two of them.
 const CELL: f64 = 0.6;
@@ -89,16 +89,16 @@ fn largest(places: &HashMap<Key, DVec3>) -> Option<(usize, DVec3)> {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and WSE3_LIMITS"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and OPENWARBAND_LIMITS"]
 fn what_other_limits_open_and_close() {
     let folder = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
-    let numbers = std::env::var("WSE3_LIMITS").expect("WSE3_LIMITS");
+    let numbers = std::env::var("OPENWARBAND_LIMITS").expect("OPENWARBAND_LIMITS");
     let numbers: Vec<f64> = numbers.split(',').map(|v| v.parse().unwrap()).collect();
     let [radius, height, step, degrees] = numbers[..] else { panic!("four numbers") };
     let other = Walker { radius, height, step, steepest: degrees.to_radians() };
-    let library = Library::open(&folder("WSE3_GAME"), "Native").unwrap();
-    let grounds = folder("WSE3_REFERENCE").join("ground");
-    let only = std::env::var("WSE3_ONLY").unwrap_or_default();
+    let library = Library::open(&folder("OPENWARBAND_GAME"), "Native").unwrap();
+    let grounds = folder("OPENWARBAND_REFERENCE").join("ground");
+    let only = std::env::var("OPENWARBAND_ONLY").unwrap_or_default();
     let (next, lines) = (AtomicUsize::new(0), Mutex::new(BTreeMap::new()));
     let sums = Mutex::new([0usize; 4]);
     std::thread::scope(|threads| {

@@ -1,8 +1,8 @@
 //! Writes the list of functions as a page of the documentation.
 
 use super::registry::{FUNCTIONS, Field, Function, Gives, HANDED, Kind, Text, VALUES};
+use openwarband_words::Language;
 use std::fmt::Write;
-use wse3_words::Language;
 
 impl Text {
     pub fn pick(self, language: Language) -> &'static str {

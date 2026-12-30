@@ -4,9 +4,9 @@
 mod support;
 
 use glam::Vec3;
+use openwarband_motion::{Figure, Graph, Person, World};
 use std::{f32::consts::PI, sync::Arc};
 use support::man;
-use wse3_motion::{Figure, Graph, Person, World};
 
 /// Bones of a foot, and the low corners of what the mesh has there, seen from the bone.
 const SOLES: [(&str, [f32; 2], [f32; 2], f32); 2] = [

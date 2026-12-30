@@ -3,13 +3,13 @@
 mod support;
 
 use glam::Vec3;
+use openwarband_motion::{Error, Figure, Graph, GraphFile, Person, PersonId, Result, World};
 use std::{
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
 use support::{MAN_MOVES, man};
-use wse3_motion::{Error, Figure, Graph, GraphFile, Person, PersonId, Result, World};
 
 struct Game {
     path: PathBuf,
@@ -21,7 +21,8 @@ struct Game {
 impl Game {
     /// Somebody who walks, and the file that he follows.
     fn new(name: &str, figure: &Arc<Figure>) -> Self {
-        let path = std::env::temp_dir().join(format!("wse3-{name}-{}.lua", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("openwarband-{name}-{}.lua", std::process::id()));
         std::fs::write(&path, MAN_MOVES).unwrap();
         let file = GraphFile::open(&path, "man.lua", figure.clone()).unwrap();
         let mut world = World::new();

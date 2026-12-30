@@ -1,5 +1,6 @@
-//! The program with an agent of the official SDK in it, which starts `wse3-mcp` as a client does.
+//! The program with an agent of the official SDK in it, which starts `openwarband-mcp` as a client does.
 
+use openwarband_mcp::key::Key;
 use rmcp::{
     RoleClient,
     model::{CallToolRequestParams, CallToolResult, ProtocolVersion},
@@ -13,7 +14,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::process::Command;
-use wse3_mcp::key::Key;
 
 pub fn named(name: &str) -> PathBuf {
     std::env::var_os(name).unwrap_or_else(|| panic!("{name} names a folder")).into()
@@ -28,21 +28,22 @@ pub struct Game {
 impl Game {
     /// `before` can put something into the folder of the key, which is empty.
     pub async fn start(scene: &str, access: &str, before: impl FnOnce(&Path)) -> Self {
-        Self::start_in(&named("WSE3_GAME"), &["--scene", scene, "--agent", access], before).await
+        Self::start_in(&named("OPENWARBAND_GAME"), &["--scene", scene, "--agent", access], before)
+            .await
     }
 
     /// The same with another folder of the game.
     pub async fn start_in(game: &Path, options: &[&str], before: impl FnOnce(&Path)) -> Self {
-        let folder = std::env::temp_dir().join(format!("wse3-plays-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("openwarband-plays-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         before(&folder);
         let key_file = folder.join("agent.json");
-        let program = env!("CARGO_BIN_EXE_wse3-window");
+        let program = env!("CARGO_BIN_EXE_openwarband-window");
         let plugin = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins/blockman");
         let mut command = std::process::Command::new(program);
         command.arg(plugin).args(["--headless", "60"]).args(options);
-        command.arg("--grounds").arg(named("WSE3_REFERENCE").join("ground"));
+        command.arg("--grounds").arg(named("OPENWARBAND_REFERENCE").join("ground"));
         command.arg("--game").arg(game).arg("--agent-key").arg(&key_file);
         let program = command.stdout(Stdio::null()).spawn().unwrap();
         let until = Instant::now() + Duration::from_secs(120);
@@ -50,9 +51,9 @@ impl Game {
             assert!(Instant::now() < until, "nobody is let in");
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        let forwarder = Path::new(env!("CARGO_BIN_EXE_wse3-window"))
-            .with_file_name(format!("wse3-mcp{}", std::env::consts::EXE_SUFFIX));
-        assert!(forwarder.is_file(), "cargo build -p wse3-mcp first");
+        let forwarder = Path::new(env!("CARGO_BIN_EXE_openwarband-window"))
+            .with_file_name(format!("openwarband-mcp{}", std::env::consts::EXE_SUFFIX));
+        assert!(forwarder.is_file(), "cargo build -p openwarband-mcp first");
         let mut command = Command::new(forwarder);
         command.arg("--key").arg(&key_file);
         let versions = vec![ProtocolVersion::V_2026_07_28];
@@ -84,7 +85,7 @@ impl Game {
         let result = self.result(tool, arguments).await;
         println!("    {}", result.structured_content.as_ref().unwrap());
         let picture = result.content[1].as_image().unwrap().data.clone();
-        if let Some(out) = std::env::var_os("WSE3_OUT") {
+        if let Some(out) = std::env::var_os("OPENWARBAND_OUT") {
             let bytes = base64::Engine::decode(&base64::prelude::BASE64_STANDARD, &picture);
             std::fs::write(Path::new(&out).join(format!("{name}.png")), bytes.unwrap()).unwrap();
         }

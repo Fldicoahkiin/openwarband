@@ -4,13 +4,13 @@
 #[allow(dead_code)]
 mod support;
 
+use openwarband_play::{Host, Options, Play};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     sync::atomic::{AtomicIsize, Ordering},
     time::Duration,
 };
 use support::{Folder, deep, log, steps};
-use wse3_play::{Host, Options, Play};
 
 /// Bytes that are taken and not given back, those of Lua included.
 static HELD: AtomicIsize = AtomicIsize::new(0);

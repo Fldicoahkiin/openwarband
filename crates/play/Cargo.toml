@@ -1,5 +1,5 @@
 [package]
-name = "wse3-play"
+name = "openwarband-play"
 description = "Steps, input, plugins and questions to the scene, without a window"
 version.workspace = true
 edition.workspace = true
@@ -10,17 +10,17 @@ publish.workspace = true
 [dependencies]
 glam.workspace = true
 mlua = { version = "0.12", features = ["luajit"] }
-# `wse3-luajit` brings the library itself.
+# `openwarband-luajit` brings the library itself.
 mlua-sys = { version = "0.14", features = ["external", "luajit"] }
 serde = { version = "1", features = ["derive"] }
 # Recordings have to give back every bit of a number.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 thiserror.workspace = true
-wse3-effects = { path = "../effects" }
-wse3-luajit.workspace = true
-wse3-motion = { path = "../motion" }
-wse3-surface = { path = "../surface" }
-wse3-words.workspace = true
+openwarband-effects = { path = "../effects" }
+openwarband-luajit.workspace = true
+openwarband-motion = { path = "../motion" }
+openwarband-surface = { path = "../surface" }
+openwarband-words.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Threading"] }

@@ -6,9 +6,9 @@
 
 use anyhow::{Context, Result, ensure};
 use glam::Vec3;
+use openwarband_assets::Library;
+use openwarband_render::{Image, PixelFormat};
 use std::f32::consts::{PI, TAU};
-use wse3_assets::Library;
-use wse3_render::{Image, PixelFormat};
 
 pub const SIZE: [u32; 2] = [2048, 1024];
 

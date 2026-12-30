@@ -1,9 +1,9 @@
 //! The JSON description of a picture.
 
 use glam::Vec3;
+use openwarband_render::{self as render, Camera, Fog, LightKind, Output, TransparentOrder};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use wse3_render::{self as render, Camera, Fog, LightKind, Output, TransparentOrder};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -136,7 +136,7 @@ pub struct Effects {
     pub bloom: Option<Bloom>,
 }
 
-/// An eye that gets used to dark and to bright places. See `wse3_render::Adaptation`.
+/// An eye that gets used to dark and to bright places. See `openwarband_render::Adaptation`.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Adaptation {

@@ -4,9 +4,9 @@
 #[allow(dead_code)]
 mod support;
 
+use openwarband_play::{Host, Options, Play, Problem, Status};
 use std::time::Duration;
 use support::{Folder, deep, log, no_problems, status, steps};
-use wse3_play::{Host, Options, Play, Problem, Status};
 
 const MODEL: &str = "local model = { bones = { { name = 'hips' }, { name = 'head' } } }\n";
 
@@ -180,7 +180,7 @@ fn a_setting_can_take_all_memory_too() {
         let step_limit = Duration::from_secs(60);
         let options = Options { step_limit, memory: SMALL, ..folder.options() };
         let mut play = Play::new(Host::new(options).unwrap());
-        play.plugins.set("broken", "size", wse3_play::Choice::Number(2.0)).unwrap();
+        play.plugins.set("broken", "size", openwarband_play::Choice::Number(2.0)).unwrap();
         steps(&mut play, 2);
         let problems = play.plugins.problems();
         assert_eq!(problems.len(), 1, "{problems:?}");
@@ -354,7 +354,9 @@ fn manifests_with_mistakes() {
     assert!(
         refused("man-setting", "return { settings = { speed = {} } }").contains("needs a default")
     );
-    assert!(refused("man-engine", "return { wse3 = '>=9' }").contains("needs WSE3 >=9"));
+    assert!(
+        refused("man-engine", "return { openwarband = '>=9' }").contains("needs OpenWarband >=9")
+    );
     assert!(refused("man-native", "return { native = true }").contains("library of its own"));
 }
 

@@ -2,20 +2,20 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
-use std::{path::PathBuf, time::Duration};
-use wse3_agent::{Access, Agent, Next, Opening};
-use wse3_play::{Language, Recording, Ticks};
-use wse3_render::{Api, DeviceOptions};
-use wse3_stage::scene::{Place, View};
-use wse3_version::VERSION;
-use wse3_window::{
+use openwarband_agent::{Access, Agent, Next, Opening};
+use openwarband_play::{Language, Recording, Ticks};
+use openwarband_render::{Api, DeviceOptions};
+use openwarband_stage::scene::{Place, View};
+use openwarband_version::VERSION;
+use openwarband_window::{
     editing::Keep,
     place::Visit,
     session::{Session, Setup},
     sound::Listening,
     window,
 };
-use wse3_words::{arguments, say};
+use openwarband_words::{arguments, say};
+use std::{path::PathBuf, time::Duration};
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Graphics {
@@ -53,7 +53,7 @@ enum Allowed {
 /// Click into the window to give it the mouse. Escape gives the mouse back, and closes the window
 /// when pressed again.
 #[derive(Parser)]
-#[command(name = "wse3-window", version = VERSION)]
+#[command(name = "openwarband-window", version = VERSION)]
 struct Arguments {
     /// A folder that holds plugins, each in a folder of its own, or the folder of one plugin.
     #[arg(required_unless_present = "scene")]
@@ -77,7 +77,7 @@ struct Arguments {
     #[arg(long, requires = "game")]
     scene: Option<String>,
     /// The folder of the game, with `CommonRes`, `Textures` and `Modules`.
-    #[arg(long, env = "WSE3_GAME")]
+    #[arg(long, env = "OPENWARBAND_GAME")]
     game: Option<PathBuf>,
     /// The module that the scene is from.
     #[arg(long, default_value = "Native")]
@@ -88,7 +88,7 @@ struct Arguments {
     #[arg(long, value_name = "MODULE", requires = "scene", num_args = 0..=1, value_parser = module_name)]
     edit: Option<Option<String>>,
     /// A folder with the heights of the grounds, see `docs/places.md`. They are flat without it.
-    #[arg(long, env = "WSE3_GROUNDS")]
+    #[arg(long, env = "OPENWARBAND_GROUNDS")]
     grounds: Option<PathBuf>,
     /// The hour of the day in the scene.
     #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u32).range(0..24))]
@@ -168,7 +168,7 @@ const CHINESE: &[(&str, &str)] = &[
     ("scene", "搭起游戏里的一个场景，例如 `scn_village_1`"),
     (
         "game",
-        "游戏的文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。也可以写在环境变量 WSE3_GAME 里",
+        "游戏的文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。也可以写在环境变量 OPENWARBAND_GAME 里",
     ),
     ("module", "场景属于哪个模组"),
     (
@@ -177,7 +177,7 @@ const CHINESE: &[(&str, &str)] = &[
     ),
     (
         "grounds",
-        "放着地面高度的文件夹，见 `docs/zh-CN/places.md`。没有它，地面是平的。也可以写在环境变量 WSE3_GROUNDS 里",
+        "放着地面高度的文件夹，见 `docs/zh-CN/places.md`。没有它，地面是平的。也可以写在环境变量 OPENWARBAND_GROUNDS 里",
     ),
     ("hour", "场景里是几点"),
     ("grass", "场景里长多少草，和游戏里相比"),
@@ -246,7 +246,8 @@ fn module_name(text: &str) -> Result<String, String> {
 /// Where the agent gets in, if it does.
 fn opening(arguments: &Arguments) -> Result<Option<Opening>> {
     let Some(allowed) = arguments.agent else { return Ok(None) };
-    let key_file = arguments.agent_key.clone().map_or_else(wse3_mcp::key::usual_place, Ok)?;
+    let key_file =
+        arguments.agent_key.clone().map_or_else(openwarband_mcp::key::usual_place, Ok)?;
     let beside = || key_file.with_file_name("agent-files");
     let files = arguments.agent_files.clone().unwrap_or_else(beside);
     let access = match allowed {
@@ -268,10 +269,10 @@ fn main() -> Result<()> {
     let arguments = Arguments::from_arg_matches(&command.get_matches())?;
     let agent = opening(&arguments)?;
     let (plugins, only) = folders(&arguments.plugins)?;
-    println!("WSE3 {VERSION}");
+    println!("OpenWarband {VERSION}");
     let replay = arguments.replay.as_deref().map(Recording::read).transpose()?;
     if let Some(Recording { engine, .. }) = replay.as_ref().filter(|r| !r.engine.is_empty()) {
-        println!("recorded with WSE3 {engine}");
+        println!("recorded with OpenWarband {engine}");
     }
     let device = DeviceOptions {
         api: match arguments.api {
@@ -286,7 +287,8 @@ fn main() -> Result<()> {
     let keep = match (arguments.agent, &arguments.edit) {
         (_, Some(Some(_))) => Some(Keep::Module),
         (Some(Allowed::Editor), None) | (_, Some(None)) => {
-            let key = arguments.agent_key.clone().map_or_else(wse3_mcp::key::usual_place, Ok)?;
+            let key =
+                arguments.agent_key.clone().map_or_else(openwarband_mcp::key::usual_place, Ok)?;
             Some(Keep::Own(key.with_file_name("edits")))
         }
         _ => None,
@@ -328,7 +330,7 @@ fn main() -> Result<()> {
         },
         agent,
     };
-    let thread = std::thread::Builder::new().stack_size(wse3_play::STACK);
+    let thread = std::thread::Builder::new().stack_size(openwarband_play::STACK);
     if let Some(path) = arguments.picture {
         let run = thread.spawn(move || picture(setup, &path))?;
         return run.join().unwrap_or_else(|_| bail!("ended by a panic"));

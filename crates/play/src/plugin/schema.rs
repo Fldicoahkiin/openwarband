@@ -3,8 +3,8 @@
 
 use super::registry::{Field, Function, Gives, Kind, Text};
 use mlua::{Lua, Table, Value as LuaValue};
+use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
-use wse3_words::{Language, Words, say};
 
 const PERSON: Field = Field {
     name: "person",

@@ -6,8 +6,8 @@ A scene of Warband is a list of names and numbers. This page says how it becomes
 files hold, what they leave open and what fills the gap, how it is loaded, and how far the result is
 from the original.
 
-Files are read in `wse3-assets`. Everything else here lives in
-`wse3-stage`, which the command line `wse3` and the window `wse3-window` share. The renderer library
+Files are read in `openwarband-assets`. Everything else here lives in
+`openwarband-stage`, which the command line `openwarband` and the window `openwarband-window` share. The renderer library
 gets meshes, textures, lights and draws, and never learns that there is a game.
 
 - [Draw a place](#draw-a-place)
@@ -29,11 +29,11 @@ gets meshes, textures, lights and draws, and never learns that there is a game.
 ## Draw a place
 
 ```sh
-wse3 place scn_village_1 --out village.png                       # from the first entry point, at noon
-wse3 place scn_town_1_tavern --entry 1 --hour 22 --out tavern.png
-wse3 place scn_village_1 --eye=164.7,244.8,11.8 --toward=0.88,0.47,0 --grounds heights --out village.png
-wse3 place scn_village_1 --soldiers 1000 --soldiers-at 195,252 --grounds heights --out army.png
-wse3 tour --grounds heights > places.json                        # every place of the module, one by one
+openwarband place scn_village_1 --out village.png                       # from the first entry point, at noon
+openwarband place scn_town_1_tavern --entry 1 --hour 22 --out tavern.png
+openwarband place scn_village_1 --eye=164.7,244.8,11.8 --toward=0.88,0.47,0 --grounds heights --out village.png
+openwarband place scn_village_1 --soldiers 1000 --soldiers-at 195,252 --grounds heights --out army.png
+openwarband tour --grounds heights > places.json                        # every place of the module, one by one
 ```
 
 The answer is JSON:
@@ -290,7 +290,7 @@ same texture from one run to the next.
 <a id="what-is-missing"></a>
 ## What the game itself does not have
 
-`wse3 tour` loads all 554 places of Native one after the other on one device and draws each of them,
+`openwarband tour` loads all 554 places of Native one after the other on one device and draws each of them,
 on both backends, without an error or a message of the validation layers. 333 have measured heights,
 213 are rooms, 5 are open and have none, and 3 have neither ground nor room.
 

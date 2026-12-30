@@ -12,6 +12,10 @@ mod versions;
 pub use types::*;
 
 use convert::{Failure, Input, array, bytes, text, write_text};
+use openwarband_render::{
+    Api, Bloom, Indices, MaterialId, MeshData, MeshId, Renderer, TargetId, TextureId, adapters,
+    from_highlight,
+};
 use std::{
     cell::RefCell,
     ffi::{CString, c_char, c_void},
@@ -19,17 +23,13 @@ use std::{
     sync::OnceLock,
     thread::{self, ThreadId},
 };
-use wse3_render::{
-    Api, Bloom, Indices, MaterialId, MeshData, MeshId, Renderer, TargetId, TextureId, adapters,
-    from_highlight,
-};
 
 /// Version of the interface: the upper 16 bits change when a program has to be built again, the
 /// lower 16 when something is added.
-pub const WSE3_VERSION: u32 = 1 << 16 | 2;
+pub const OPENWARBAND_VERSION: u32 = 1 << 16 | 2;
 
 /// A renderer. All calls for it come from the thread that created it.
-pub struct wse3_renderer {
+pub struct openwarband_renderer {
     thread: ThreadId,
     /// Something went wrong halfway through a call.
     broken: bool,
@@ -38,7 +38,7 @@ pub struct wse3_renderer {
 
 /// The functions of the library. Newer versions add to the end.
 #[repr(C)]
-pub struct wse3_api {
+pub struct openwarband_api {
     /// Size of this table.
     pub size: u32,
     pub version: u32,
@@ -50,55 +50,62 @@ pub struct wse3_api {
     /// many there are to `count`.
     pub adapters: unsafe extern "C" fn(
         api: u32,
-        names: *mut wse3_name,
+        names: *mut openwarband_name,
         capacity: u32,
         count: *mut u32,
-    ) -> wse3_result,
+    ) -> openwarband_result,
 
-    pub default_options: unsafe extern "C" fn(options: *mut wse3_options) -> wse3_result,
+    pub default_options:
+        unsafe extern "C" fn(options: *mut openwarband_options) -> openwarband_result,
     /// Opens the device and compiles every shader. This takes about a second.
     pub create_renderer: unsafe extern "C" fn(
-        options: *const wse3_options,
-        renderer: *mut *mut wse3_renderer,
-    ) -> wse3_result,
+        options: *const openwarband_options,
+        renderer: *mut *mut openwarband_renderer,
+    ) -> openwarband_result,
     /// Waits for the graphics card, and frees everything. NULL does nothing.
-    pub destroy_renderer: unsafe extern "C" fn(renderer: *mut wse3_renderer) -> wse3_result,
+    pub destroy_renderer:
+        unsafe extern "C" fn(renderer: *mut openwarband_renderer) -> openwarband_result,
     pub adapter: unsafe extern "C" fn(
-        renderer: *mut wse3_renderer,
-        adapter: *mut wse3_adapter,
-    ) -> wse3_result,
+        renderer: *mut openwarband_renderer,
+        adapter: *mut openwarband_adapter,
+    ) -> openwarband_result,
     /// Takes the messages of the validation layer, one per line. What does not fit is lost.
     pub messages: unsafe extern "C" fn(
-        renderer: *mut wse3_renderer,
+        renderer: *mut openwarband_renderer,
         text: *mut c_char,
         capacity: u32,
-    ) -> wse3_result,
+    ) -> openwarband_result,
 
     /// Resources copy what they are given and reach the graphics card with the next frame, so
     /// their creation can be spread over as many frames as needed.
     pub create_mesh: unsafe extern "C" fn(
-        renderer: *mut wse3_renderer,
-        data: *const wse3_mesh_data,
-        mesh: *mut wse3_mesh,
-    ) -> wse3_result,
+        renderer: *mut openwarband_renderer,
+        data: *const openwarband_mesh_data,
+        mesh: *mut openwarband_mesh,
+    ) -> openwarband_result,
     /// Replaces the vertices of a dynamic mesh from the next frame on. The count stays the same.
     pub update_mesh: unsafe extern "C" fn(
-        renderer: *mut wse3_renderer,
-        mesh: wse3_mesh,
-        vertices: *const wse3_vertex,
+        renderer: *mut openwarband_renderer,
+        mesh: openwarband_mesh,
+        vertices: *const openwarband_vertex,
         vertex_count: u32,
-    ) -> wse3_result,
-    pub destroy_mesh:
-        unsafe extern "C" fn(renderer: *mut wse3_renderer, mesh: wse3_mesh) -> wse3_result,
+    ) -> openwarband_result,
+    pub destroy_mesh: unsafe extern "C" fn(
+        renderer: *mut openwarband_renderer,
+        mesh: openwarband_mesh,
+    ) -> openwarband_result,
     pub create_texture: unsafe extern "C" fn(
-        renderer: *mut wse3_renderer,
-        data: *const wse3_texture_data,
-        texture: *mut wse3_texture,
-    ) -> wse3_result,
+        renderer: *mut openwarband_renderer,
+        data: *const openwarband_texture_data,
+        texture: *mut openwarband_texture,
+    ) -> openwarband_result,
     /// The image goes when the last material that uses it is destroyed.
-    pub destroy_texture:
-        unsafe extern "C" fn(renderer: *mut wse3_renderer, texture: wse3_texture) -> wse3_result,
-    pub default_material: unsafe extern "C" fn(data: *mut wse3_material_data) -> wse3_result,
+    pub destroy_texture: unsafe extern "C" fn(
+        renderer: *mut openwarband_renderer,
+        texture: openwarband_texture,
+    ) -> openwarband_result,
+    pub default_material:
+        unsafe extern "C" fn(data: *mut openwarband_material_data) -> openwarband_result,
     /// Reflectance and roughness for a classic highlight: `color` times the cosine between normal
     /// and half vector to the power of `exponent`, next to a diffuse term of albedo times cosine.
     /// `color` and `reflectance` are 3 floats each.
@@ -107,96 +114,101 @@ pub struct wse3_api {
         color: *const f32,
         reflectance: *mut f32,
         roughness: *mut f32,
-    ) -> wse3_result,
+    ) -> openwarband_result,
     pub create_material: unsafe extern "C" fn(
-        renderer: *mut wse3_renderer,
-        data: *const wse3_material_data,
-        material: *mut wse3_material,
-    ) -> wse3_result,
-    pub destroy_material:
-        unsafe extern "C" fn(renderer: *mut wse3_renderer, material: wse3_material) -> wse3_result,
+        renderer: *mut openwarband_renderer,
+        data: *const openwarband_material_data,
+        material: *mut openwarband_material,
+    ) -> openwarband_result,
+    pub destroy_material: unsafe extern "C" fn(
+        renderer: *mut openwarband_renderer,
+        material: openwarband_material,
+    ) -> openwarband_result,
 
     /// An image to draw into.
     pub create_target: unsafe extern "C" fn(
-        renderer: *mut wse3_renderer,
-        data: *const wse3_target_data,
-        target: *mut wse3_target,
-    ) -> wse3_result,
+        renderer: *mut openwarband_renderer,
+        data: *const openwarband_target_data,
+        target: *mut openwarband_target,
+    ) -> openwarband_result,
     /// A texture that another Direct3D 11 device on the same adapter created as a render target
     /// with D3D11_RESOURCE_MISC_SHARED, by the handle from IDXGIResource::GetSharedHandle.
     pub open_target: unsafe extern "C" fn(
-        renderer: *mut wse3_renderer,
+        renderer: *mut openwarband_renderer,
         handle: *mut c_void,
-        target: *mut wse3_target,
-    ) -> wse3_result,
+        target: *mut openwarband_target,
+    ) -> openwarband_result,
     /// For ID3D11Device::OpenSharedResource on another device. Do not close it.
     pub shared_handle: unsafe extern "C" fn(
-        renderer: *mut wse3_renderer,
-        target: wse3_target,
+        renderer: *mut openwarband_renderer,
+        target: openwarband_target,
         handle: *mut *mut c_void,
-    ) -> wse3_result,
+    ) -> openwarband_result,
     pub target_size: unsafe extern "C" fn(
-        renderer: *mut wse3_renderer,
-        target: wse3_target,
+        renderer: *mut openwarband_renderer,
+        target: openwarband_target,
         width: *mut u32,
         height: *mut u32,
-    ) -> wse3_result,
-    pub destroy_target:
-        unsafe extern "C" fn(renderer: *mut wse3_renderer, target: wse3_target) -> wse3_result,
+    ) -> openwarband_result,
+    pub destroy_target: unsafe extern "C" fn(
+        renderer: *mut openwarband_renderer,
+        target: openwarband_target,
+    ) -> openwarband_result,
 
     /// An empty frame with black surroundings and every effect on.
-    pub default_frame: unsafe extern "C" fn(frame: *mut wse3_frame) -> wse3_result,
+    pub default_frame: unsafe extern "C" fn(frame: *mut openwarband_frame) -> openwarband_result,
     /// Submits one image, and returns while the graphics card may still be drawing. `report` may
     /// be NULL. Another device that reads a shared target has to `wait` first.
     pub render: unsafe extern "C" fn(
-        renderer: *mut wse3_renderer,
-        target: wse3_target,
-        frame: *const wse3_frame,
-        report: *mut wse3_report,
-    ) -> wse3_result,
+        renderer: *mut openwarband_renderer,
+        target: openwarband_target,
+        frame: *const openwarband_frame,
+        report: *mut openwarband_report,
+    ) -> openwarband_result,
     /// Blocks until the graphics card has finished every frame.
-    pub wait: unsafe extern "C" fn(renderer: *mut wse3_renderer) -> wse3_result,
+    pub wait: unsafe extern "C" fn(renderer: *mut openwarband_renderer) -> openwarband_result,
     /// Milliseconds that the graphics card spent on each pass of the latest frame known to have
     /// finished. Writes at most `capacity` of them, and how many there are to `count`.
     pub pass_times: unsafe extern "C" fn(
-        renderer: *mut wse3_renderer,
-        times: *mut wse3_pass_time,
+        renderer: *mut openwarband_renderer,
+        times: *mut openwarband_pass_time,
         capacity: u32,
         count: *mut u32,
-    ) -> wse3_result,
+    ) -> openwarband_result,
     /// Copies an image of the latest frame, top row first, without gaps. Blocks. Writes its size in
     /// bytes to `size`, also when `capacity` is too small for it.
     pub read_target: unsafe extern "C" fn(
-        renderer: *mut wse3_renderer,
-        target: wse3_target,
+        renderer: *mut openwarband_renderer,
+        target: openwarband_target,
         layer: u32,
         data: *mut c_void,
         capacity: u64,
         size: *mut u64,
-    ) -> wse3_result,
+    ) -> openwarband_result,
 }
 
 /// A function that fills in a structure.
-type Default<T> = unsafe extern "C" fn(*mut T) -> wse3_result;
+type Default<T> = unsafe extern "C" fn(*mut T) -> openwarband_result;
 
-static API: wse3_api = table(WSE3_VERSION, default_options, default_material, default_frame);
+static API: openwarband_api =
+    table(OPENWARBAND_VERSION, default_options, default_material, default_frame);
 /// For programs whose structures end where those of older versions did.
-static API_1_0: wse3_api = older::<0>();
-static API_1_1: wse3_api = older::<1>();
+static API_1_0: openwarband_api = older::<0>();
+static API_1_1: openwarband_api = older::<1>();
 
-const fn older<const MINOR: u32>() -> wse3_api {
+const fn older<const MINOR: u32>() -> openwarband_api {
     let version = 1 << 16 | MINOR;
     table(version, default_in::<_, MINOR>, default_in::<_, MINOR>, default_in::<_, MINOR>)
 }
 
 const fn table(
     version: u32,
-    default_options: Default<wse3_options>,
-    default_material: Default<wse3_material_data>,
-    default_frame: Default<wse3_frame>,
-) -> wse3_api {
-    wse3_api {
-        size: size_of::<wse3_api>() as u32,
+    default_options: Default<openwarband_options>,
+    default_material: Default<openwarband_material_data>,
+    default_frame: Default<openwarband_frame>,
+) -> openwarband_api {
+    openwarband_api {
+        size: size_of::<openwarband_api>() as u32,
         version,
         last_error,
         adapters: list_adapters,
@@ -228,11 +240,11 @@ const fn table(
 }
 
 /// The table of functions, or NULL if the library cannot serve a program built for `version`,
-/// which is WSE3_VERSION of its header.
+/// which is OPENWARBAND_VERSION of its header.
 #[unsafe(no_mangle)]
-pub extern "C" fn wse3_get_api(version: u32) -> *const wse3_api {
+pub extern "C" fn openwarband_get_api(version: u32) -> *const openwarband_api {
     match version {
-        WSE3_VERSION => &raw const API,
+        OPENWARBAND_VERSION => &raw const API,
         0x1_0000 => &raw const API_1_0,
         0x1_0001 => &raw const API_1_1,
         _ => std::ptr::null(),
@@ -243,9 +255,9 @@ pub extern "C" fn wse3_get_api(version: u32) -> *const wse3_api {
 /// when you report a problem. A program gets it also if there is no table for it. UTF-8, valid as long
 /// as the library is loaded.
 #[unsafe(no_mangle)]
-pub extern "C" fn wse3_build() -> *const c_char {
+pub extern "C" fn openwarband_build() -> *const c_char {
     static TEXT: OnceLock<CString> = OnceLock::new();
-    TEXT.get_or_init(|| CString::new(wse3_version::VERSION).unwrap_or_default()).as_ptr()
+    TEXT.get_or_init(|| CString::new(openwarband_version::VERSION).unwrap_or_default()).as_ptr()
 }
 
 thread_local! {
@@ -255,14 +267,14 @@ thread_local! {
 type Outcome<T = ()> = Result<T, Failure>;
 
 /// Runs the body of a function. Failures become a code and a text, and so do panics.
-fn guard(body: impl FnOnce() -> Outcome) -> wse3_result {
+fn guard(body: impl FnOnce() -> Outcome) -> openwarband_result {
     let failure = match catch_unwind(AssertUnwindSafe(body)) {
-        Ok(Ok(())) => return WSE3_OK,
+        Ok(Ok(())) => return OPENWARBAND_OK,
         Ok(Err(failure)) => failure,
         Err(panic) => {
             let text = panic.downcast_ref::<String>().map(String::as_str);
             let text = text.or(panic.downcast_ref::<&str>().copied()).unwrap_or("unknown");
-            Failure::new(WSE3_ERROR_INTERNAL, format!("internal error: {text}"))
+            Failure::new(OPENWARBAND_ERROR_INTERNAL, format!("internal error: {text}"))
         }
     };
     let text = failure.text.replace('\0', " ");
@@ -273,9 +285,9 @@ fn guard(body: impl FnOnce() -> Outcome) -> wse3_result {
 
 /// Runs the body of a function with its renderer.
 unsafe fn with(
-    renderer: *mut wse3_renderer,
+    renderer: *mut openwarband_renderer,
     body: impl FnOnce(&mut Renderer) -> Outcome,
-) -> wse3_result {
+) -> openwarband_result {
     // SAFETY: the caller passes a renderer from `create_renderer` that it has not destroyed, and
     // the thread check keeps two calls from overlapping.
     let Some(this) = (unsafe { renderer.as_mut() }) else {
@@ -283,14 +295,14 @@ unsafe fn with(
     };
     if this.thread != thread::current().id() {
         let text = "the renderer belongs to another thread";
-        return guard(|| Err(Failure::new(WSE3_ERROR_THREAD, text)));
+        return guard(|| Err(Failure::new(OPENWARBAND_ERROR_THREAD, text)));
     }
     if this.broken {
         let text = "the renderer broke in an earlier call";
-        return guard(|| Err(Failure::new(WSE3_ERROR_INTERNAL, text)));
+        return guard(|| Err(Failure::new(OPENWARBAND_ERROR_INTERNAL, text)));
     }
     let code = guard(|| body(&mut this.renderer));
-    this.broken = code == WSE3_ERROR_INTERNAL;
+    this.broken = code == OPENWARBAND_ERROR_INTERNAL;
     code
 }
 
@@ -327,43 +339,44 @@ extern "C" fn last_error() -> *const c_char {
 
 unsafe extern "C" fn list_adapters(
     api: u32,
-    names: *mut wse3_name,
+    names: *mut openwarband_name,
     capacity: u32,
     count: *mut u32,
-) -> wse3_result {
+) -> openwarband_result {
     guard(|| {
         let found = adapters(convert::api(api)?)?;
-        let found: Vec<_> = found.iter().map(|name| wse3_name { text: write_text(name) }).collect();
+        let found: Vec<_> =
+            found.iter().map(|name| openwarband_name { text: write_text(name) }).collect();
         // SAFETY: as the header asks of the caller.
         unsafe { put_list(&found, names, capacity, count) }
     })
 }
 
-unsafe extern "C" fn default_options(options: *mut wse3_options) -> wse3_result {
+unsafe extern "C" fn default_options(options: *mut openwarband_options) -> openwarband_result {
     // SAFETY: as the header asks of the caller. The same holds for the functions below.
-    guard(|| unsafe { put(options, wse3_options::DEFAULT, "options") })
+    guard(|| unsafe { put(options, openwarband_options::DEFAULT, "options") })
 }
 
 unsafe extern "C" fn create_renderer(
-    options: *const wse3_options,
-    renderer: *mut *mut wse3_renderer,
-) -> wse3_result {
+    options: *const openwarband_options,
+    renderer: *mut *mut openwarband_renderer,
+) -> openwarband_result {
     guard(|| unsafe {
         put(renderer, std::ptr::null_mut(), "renderer")?;
-        let options = wse3_options::read(options)?;
+        let options = openwarband_options::read(options)?;
         let made = Renderer::new(&convert::options(&options)?)?;
         let thread = thread::current().id();
-        let made = Box::new(wse3_renderer { thread, broken: false, renderer: made });
+        let made = Box::new(openwarband_renderer { thread, broken: false, renderer: made });
         put(renderer, Box::into_raw(made), "renderer")
     })
 }
 
-unsafe extern "C" fn destroy_renderer(renderer: *mut wse3_renderer) -> wse3_result {
+unsafe extern "C" fn destroy_renderer(renderer: *mut openwarband_renderer) -> openwarband_result {
     guard(|| unsafe {
         let Some(this) = renderer.as_ref() else { return Ok(()) };
         if this.thread != thread::current().id() {
             let text = "the renderer belongs to another thread";
-            return Err(Failure::new(WSE3_ERROR_THREAD, text));
+            return Err(Failure::new(OPENWARBAND_ERROR_THREAD, text));
         }
         drop(Box::from_raw(renderer));
         Ok(())
@@ -371,17 +384,17 @@ unsafe extern "C" fn destroy_renderer(renderer: *mut wse3_renderer) -> wse3_resu
 }
 
 unsafe extern "C" fn adapter(
-    renderer: *mut wse3_renderer,
-    adapter: *mut wse3_adapter,
-) -> wse3_result {
+    renderer: *mut openwarband_renderer,
+    adapter: *mut openwarband_adapter,
+) -> openwarband_result {
     unsafe { with(renderer, |r| put(adapter, convert::adapter(r.adapter()), "adapter")) }
 }
 
 unsafe extern "C" fn messages(
-    renderer: *mut wse3_renderer,
+    renderer: *mut openwarband_renderer,
     text: *mut c_char,
     capacity: u32,
-) -> wse3_result {
+) -> openwarband_result {
     unsafe {
         with(renderer, |r| {
             if text.is_null() || capacity == 0 {
@@ -400,16 +413,16 @@ unsafe extern "C" fn messages(
 }
 
 unsafe extern "C" fn create_mesh(
-    renderer: *mut wse3_renderer,
-    data: *const wse3_mesh_data,
-    mesh: *mut wse3_mesh,
-) -> wse3_result {
+    renderer: *mut openwarband_renderer,
+    data: *const openwarband_mesh_data,
+    mesh: *mut openwarband_mesh,
+) -> openwarband_result {
     unsafe {
         with(renderer, |r| {
             put(mesh, 0, "mesh")?;
-            let data = wse3_mesh_data::read(data)?;
-            if data.vertex_size as usize != size_of::<wse3_vertex>() {
-                return Err(Failure::invalid("vertex_size is not sizeof(wse3_vertex)"));
+            let data = openwarband_mesh_data::read(data)?;
+            if data.vertex_size as usize != size_of::<openwarband_vertex>() {
+                return Err(Failure::invalid("vertex_size is not sizeof(openwarband_vertex)"));
             }
             let indices = match data.index_size {
                 2 => Indices::U16(array(data.indices.cast(), data.index_count, "indices")?),
@@ -427,11 +440,11 @@ unsafe extern "C" fn create_mesh(
 }
 
 unsafe extern "C" fn update_mesh(
-    renderer: *mut wse3_renderer,
-    mesh: wse3_mesh,
-    vertices: *const wse3_vertex,
+    renderer: *mut openwarband_renderer,
+    mesh: openwarband_mesh,
+    vertices: *const openwarband_vertex,
     vertex_count: u32,
-) -> wse3_result {
+) -> openwarband_result {
     unsafe {
         with(renderer, |r| {
             let vertices = array(vertices.cast(), vertex_count, "vertices")?;
@@ -440,30 +453,33 @@ unsafe extern "C" fn update_mesh(
     }
 }
 
-unsafe extern "C" fn destroy_mesh(renderer: *mut wse3_renderer, mesh: wse3_mesh) -> wse3_result {
+unsafe extern "C" fn destroy_mesh(
+    renderer: *mut openwarband_renderer,
+    mesh: openwarband_mesh,
+) -> openwarband_result {
     unsafe { with(renderer, |r| Ok(r.destroy_mesh(MeshId(mesh))?)) }
 }
 
 unsafe extern "C" fn create_texture(
-    renderer: *mut wse3_renderer,
-    data: *const wse3_texture_data,
-    texture: *mut wse3_texture,
-) -> wse3_result {
+    renderer: *mut openwarband_renderer,
+    data: *const openwarband_texture_data,
+    texture: *mut openwarband_texture,
+) -> openwarband_result {
     unsafe {
         with(renderer, |r| {
             put(texture, 0, "texture")?;
-            let data = wse3_texture_data::read(data)?;
+            let data = openwarband_texture_data::read(data)?;
             let usage = convert::usage(data.usage)?;
             let made = match data.source {
-                WSE3_TEXTURE_FILE => {
+                OPENWARBAND_TEXTURE_FILE => {
                     let path = text(data.path, "path")?;
-                    r.create_texture(wse3_render::TextureSource::File(path.as_ref()), usage)?
+                    r.create_texture(openwarband_render::TextureSource::File(path.as_ref()), usage)?
                 }
-                WSE3_TEXTURE_DDS => {
+                OPENWARBAND_TEXTURE_DDS => {
                     let data = bytes(data.data, data.data_size, "data")?;
-                    r.create_texture(wse3_render::TextureSource::Dds(data), usage)?
+                    r.create_texture(openwarband_render::TextureSource::Dds(data), usage)?
                 }
-                WSE3_TEXTURE_PIXELS => {
+                OPENWARBAND_TEXTURE_PIXELS => {
                     let mut levels = vec![];
                     if data.levels.is_null() && data.level_count > 0 {
                         return Err(Failure::invalid("levels is NULL"));
@@ -473,7 +489,7 @@ unsafe extern "C" fn create_texture(
                         let level = data.levels.add(i).read_unaligned();
                         levels.push(bytes(level.data, level.size, "a level's data")?);
                     }
-                    let source = wse3_render::TextureSource::Pixels {
+                    let source = openwarband_render::TextureSource::Pixels {
                         size: [data.width, data.height],
                         format: convert::pixels(data.format)?,
                         levels: &levels,
@@ -488,18 +504,18 @@ unsafe extern "C" fn create_texture(
 }
 
 unsafe extern "C" fn destroy_texture(
-    renderer: *mut wse3_renderer,
-    texture: wse3_texture,
-) -> wse3_result {
+    renderer: *mut openwarband_renderer,
+    texture: openwarband_texture,
+) -> openwarband_result {
     unsafe { with(renderer, |r| Ok(r.destroy_texture(TextureId(texture))?)) }
 }
 
-unsafe extern "C" fn default_material(data: *mut wse3_material_data) -> wse3_result {
-    guard(|| unsafe { put(data, wse3_material_data::DEFAULT, "data") })
+unsafe extern "C" fn default_material(data: *mut openwarband_material_data) -> openwarband_result {
+    guard(|| unsafe { put(data, openwarband_material_data::DEFAULT, "data") })
 }
 
 /// Fills in as much of a structure as version 1.`MINOR` had.
-unsafe extern "C" fn default_in<T: Input, const MINOR: u32>(data: *mut T) -> wse3_result {
+unsafe extern "C" fn default_in<T: Input, const MINOR: u32>(data: *mut T) -> openwarband_result {
     guard(|| unsafe {
         if data.is_null() {
             return Err(Failure::invalid(format!("{} is NULL", T::NAME)));
@@ -517,7 +533,7 @@ unsafe extern "C" fn material_from_highlight(
     color: *const f32,
     reflectance: *mut f32,
     roughness: *mut f32,
-) -> wse3_result {
+) -> openwarband_result {
     guard(|| unsafe {
         let color = array(color, 3, "color")?;
         let made = from_highlight(exponent, [color[0], color[1], color[2]]);
@@ -527,14 +543,14 @@ unsafe extern "C" fn material_from_highlight(
 }
 
 unsafe extern "C" fn create_material(
-    renderer: *mut wse3_renderer,
-    data: *const wse3_material_data,
-    material: *mut wse3_material,
-) -> wse3_result {
+    renderer: *mut openwarband_renderer,
+    data: *const openwarband_material_data,
+    material: *mut openwarband_material,
+) -> openwarband_result {
     unsafe {
         with(renderer, |r| {
             put(material, 0, "material")?;
-            let data = wse3_material_data::read(data)?;
+            let data = openwarband_material_data::read(data)?;
             let made = r.create_material(&convert::material(&data)?)?;
             put(material, made.0, "material")
         })
@@ -542,21 +558,21 @@ unsafe extern "C" fn create_material(
 }
 
 unsafe extern "C" fn destroy_material(
-    renderer: *mut wse3_renderer,
-    material: wse3_material,
-) -> wse3_result {
+    renderer: *mut openwarband_renderer,
+    material: openwarband_material,
+) -> openwarband_result {
     unsafe { with(renderer, |r| Ok(r.destroy_material(MaterialId(material))?)) }
 }
 
 unsafe extern "C" fn create_target(
-    renderer: *mut wse3_renderer,
-    data: *const wse3_target_data,
-    target: *mut wse3_target,
-) -> wse3_result {
+    renderer: *mut openwarband_renderer,
+    data: *const openwarband_target_data,
+    target: *mut openwarband_target,
+) -> openwarband_result {
     unsafe {
         with(renderer, |r| {
             put(target, 0, "target")?;
-            let data = wse3_target_data::read(data)?;
+            let data = openwarband_target_data::read(data)?;
             let made = r.create_target(&convert::target(&data)?)?;
             put(target, made.0, "target")
         })
@@ -564,10 +580,10 @@ unsafe extern "C" fn create_target(
 }
 
 unsafe extern "C" fn open_target(
-    renderer: *mut wse3_renderer,
+    renderer: *mut openwarband_renderer,
     handle: *mut c_void,
-    target: *mut wse3_target,
-) -> wse3_result {
+    target: *mut openwarband_target,
+) -> openwarband_result {
     unsafe {
         with(renderer, |r| {
             put(target, 0, "target")?;
@@ -578,10 +594,10 @@ unsafe extern "C" fn open_target(
 }
 
 unsafe extern "C" fn shared_handle(
-    renderer: *mut wse3_renderer,
-    target: wse3_target,
+    renderer: *mut openwarband_renderer,
+    target: openwarband_target,
     handle: *mut *mut c_void,
-) -> wse3_result {
+) -> openwarband_result {
     unsafe {
         with(renderer, |r| {
             let made = r.shared_handle(TargetId(target))? as usize;
@@ -591,11 +607,11 @@ unsafe extern "C" fn shared_handle(
 }
 
 unsafe extern "C" fn target_size(
-    renderer: *mut wse3_renderer,
-    target: wse3_target,
+    renderer: *mut openwarband_renderer,
+    target: openwarband_target,
     width: *mut u32,
     height: *mut u32,
-) -> wse3_result {
+) -> openwarband_result {
     unsafe {
         with(renderer, |r| {
             let size = r.target_size(TargetId(target))?;
@@ -606,28 +622,28 @@ unsafe extern "C" fn target_size(
 }
 
 unsafe extern "C" fn destroy_target(
-    renderer: *mut wse3_renderer,
-    target: wse3_target,
-) -> wse3_result {
+    renderer: *mut openwarband_renderer,
+    target: openwarband_target,
+) -> openwarband_result {
     unsafe { with(renderer, |r| Ok(r.destroy_target(TargetId(target))?)) }
 }
 
-unsafe extern "C" fn default_frame(frame: *mut wse3_frame) -> wse3_result {
+unsafe extern "C" fn default_frame(frame: *mut openwarband_frame) -> openwarband_result {
     // Frames of older versions have no bloom, so what a frame leaves out has none either.
     let Bloom { strength: bloom_strength, spread: bloom_spread } = Bloom::default();
-    let made = wse3_frame { bloom_strength, bloom_spread, ..wse3_frame::DEFAULT };
+    let made = openwarband_frame { bloom_strength, bloom_spread, ..openwarband_frame::DEFAULT };
     guard(|| unsafe { put(frame, made, "frame") })
 }
 
 unsafe extern "C" fn render(
-    renderer: *mut wse3_renderer,
-    target: wse3_target,
-    frame: *const wse3_frame,
-    report: *mut wse3_report,
-) -> wse3_result {
+    renderer: *mut openwarband_renderer,
+    target: openwarband_target,
+    frame: *const openwarband_frame,
+    report: *mut openwarband_report,
+) -> openwarband_result {
     unsafe {
         with(renderer, |r| {
-            let frame = wse3_frame::read(frame)?;
+            let frame = openwarband_frame::read(frame)?;
             let lights = convert::lights(array(frame.lights, frame.light_count, "lights")?)?;
             let made = r.render(TargetId(target), &convert::frame(&frame, &lights)?)?;
             convert::write_report(&made, report)
@@ -635,19 +651,19 @@ unsafe extern "C" fn render(
     }
 }
 
-unsafe extern "C" fn wait(renderer: *mut wse3_renderer) -> wse3_result {
+unsafe extern "C" fn wait(renderer: *mut openwarband_renderer) -> openwarband_result {
     unsafe { with(renderer, |r| Ok(r.wait()?)) }
 }
 
 unsafe extern "C" fn pass_times(
-    renderer: *mut wse3_renderer,
-    times: *mut wse3_pass_time,
+    renderer: *mut openwarband_renderer,
+    times: *mut openwarband_pass_time,
     capacity: u32,
     count: *mut u32,
-) -> wse3_result {
+) -> openwarband_result {
     unsafe {
         with(renderer, |r| {
-            let time = |&(name, milliseconds): &(&str, f32)| wse3_pass_time {
+            let time = |&(name, milliseconds): &(&str, f32)| openwarband_pass_time {
                 name: write_text(name),
                 milliseconds,
             };
@@ -658,13 +674,13 @@ unsafe extern "C" fn pass_times(
 }
 
 unsafe extern "C" fn read_target(
-    renderer: *mut wse3_renderer,
-    target: wse3_target,
+    renderer: *mut openwarband_renderer,
+    target: openwarband_target,
     layer: u32,
     data: *mut c_void,
     capacity: u64,
     size: *mut u64,
-) -> wse3_result {
+) -> openwarband_result {
     unsafe {
         with(renderer, |r| {
             let pixels = r.read_layer(TargetId(target), convert::layer(layer)?)?;
@@ -693,17 +709,17 @@ mod tests {
 
     #[test]
     fn a_panic_becomes_an_error() {
-        assert_eq!(guard(|| panic!("no {}", "way")), WSE3_ERROR_INTERNAL);
+        assert_eq!(guard(|| panic!("no {}", "way")), OPENWARBAND_ERROR_INTERNAL);
         assert_eq!(error(), "internal error: no way");
     }
 
     #[test]
     fn older_programs_of_the_same_major_version_are_served() {
-        assert!(!wse3_get_api(WSE3_VERSION).is_null());
-        assert!(!wse3_get_api(1 << 16).is_null());
-        assert!(!wse3_get_api(1 << 16 | 1).is_null());
-        assert!(wse3_get_api(WSE3_VERSION + 1).is_null());
-        assert!(wse3_get_api(WSE3_VERSION + (1 << 16)).is_null());
+        assert!(!openwarband_get_api(OPENWARBAND_VERSION).is_null());
+        assert!(!openwarband_get_api(1 << 16).is_null());
+        assert!(!openwarband_get_api(1 << 16 | 1).is_null());
+        assert!(openwarband_get_api(OPENWARBAND_VERSION + 1).is_null());
+        assert!(openwarband_get_api(OPENWARBAND_VERSION + (1 << 16)).is_null());
     }
 
     /// Lets a function of an older version fill in a structure, and looks at the bytes behind what
@@ -711,7 +727,7 @@ mod tests {
     fn check_older<T: Input>(
         name: &str,
         first: usize,
-        fill: unsafe extern "C" fn(*mut T) -> wse3_result,
+        fill: unsafe extern "C" fn(*mut T) -> openwarband_result,
     ) {
         let mut room = std::mem::MaybeUninit::<T>::uninit();
         // SAFETY: there is room for the whole structure, and every byte of it is set. All that is in
@@ -725,7 +741,7 @@ mod tests {
             let read = T::read(room.as_ptr()).map(|read| bytes(&raw const read));
             (result, bytes(room.as_ptr()), read)
         };
-        assert_eq!(result, WSE3_OK, "{name}");
+        assert_eq!(result, OPENWARBAND_OK, "{name}");
         assert!(
             bytes[first..].iter().all(|b| *b == 0xa5),
             "{name} is written beyond {first} bytes"
@@ -750,25 +766,28 @@ mod tests {
             (1 << 16 | 1, here(48, 40), 188, here(296, 276)),
         ] {
             // SAFETY: the table is valid for as long as the library is loaded.
-            let old = unsafe { &*wse3_get_api(version) };
+            let old = unsafe { &*openwarband_get_api(version) };
             assert_eq!(old.version, version);
-            check_older("wse3_options", options, old.default_options);
-            check_older("wse3_material_data", material, old.default_material);
-            check_older("wse3_frame", frame, old.default_frame);
+            check_older("openwarband_options", options, old.default_options);
+            check_older("openwarband_material_data", material, old.default_material);
+            check_older("openwarband_frame", frame, old.default_frame);
         }
     }
 
     #[test]
     fn structures_may_lie_at_any_multiple_of_four_bytes() {
         // In one of these places every number of 64 bits is off by 4.
-        let mut room = [[0u32; size_of::<wse3_options>() / 4 + 2]; 2];
+        let mut room = [[0u32; size_of::<openwarband_options>() / 4 + 2]; 2];
         let places = [room[0].as_mut_ptr(), room[1][1..].as_mut_ptr()];
         let read = places.map(|place| {
-            let options = wse3_options { adapter_luid: 1 << 40, ..wse3_options::DEFAULT };
+            let options =
+                openwarband_options { adapter_luid: 1 << 40, ..openwarband_options::DEFAULT };
             // SAFETY: there is room for the structure at both places.
             unsafe {
                 put(place.cast(), options, "options").ok();
-                wse3_options::read(place.cast_const().cast()).map(|read| read.adapter_luid).ok()
+                openwarband_options::read(place.cast_const().cast())
+                    .map(|read| read.adapter_luid)
+                    .ok()
             }
         });
         assert_eq!(read, [Some(1 << 40); 2]);
@@ -778,12 +797,12 @@ mod tests {
     fn missing_pointers_and_wrong_sizes_are_named() {
         // SAFETY: every pointer is NULL or valid.
         unsafe {
-            assert_eq!(wait(std::ptr::null_mut()), WSE3_ERROR_INVALID);
+            assert_eq!(wait(std::ptr::null_mut()), OPENWARBAND_ERROR_INVALID);
             let mut renderer = std::ptr::null_mut();
-            assert_eq!(create_renderer(std::ptr::null(), &mut renderer), WSE3_ERROR_INVALID);
-            assert!(error().contains("wse3_options"), "{}", error());
-            let options = wse3_options { struct_size: 3, ..wse3_options::DEFAULT };
-            assert_eq!(create_renderer(&options, &mut renderer), WSE3_ERROR_INVALID);
+            assert_eq!(create_renderer(std::ptr::null(), &mut renderer), OPENWARBAND_ERROR_INVALID);
+            assert!(error().contains("openwarband_options"), "{}", error());
+            let options = openwarband_options { struct_size: 3, ..openwarband_options::DEFAULT };
+            assert_eq!(create_renderer(&options, &mut renderer), OPENWARBAND_ERROR_INVALID);
             assert!(error().contains("struct_size"), "{}", error());
         }
     }
@@ -791,6 +810,8 @@ mod tests {
     #[test]
     fn unknown_choices_are_errors() {
         assert!(convert::api(7).is_err());
-        assert!(convert::material(&wse3_material_data { alpha: 9, ..Input::DEFAULT }).is_err());
+        assert!(
+            convert::material(&openwarband_material_data { alpha: 9, ..Input::DEFAULT }).is_err()
+        );
     }
 }

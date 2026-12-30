@@ -3,9 +3,9 @@
 mod support;
 
 use glam::{Quat, Vec3};
+use openwarband_motion::{Figure, Graph, Person, PersonId, STEP, Told, World};
 use std::sync::Arc;
 use support::man;
-use wse3_motion::{Figure, Graph, Person, PersonId, STEP, Told, World};
 
 const WATCHED: [&str; 13] = [
     "pelvis",

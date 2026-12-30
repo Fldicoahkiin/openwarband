@@ -23,7 +23,7 @@ A surface is a text file with one or two functions in WGSL. `surface` says how e
 You need the program and a text editor. [`examples/plugins/ember`](../examples/plugins/ember) has two black boulders and everything below in its finished form. Start it, and hold E:
 
 ```sh
-wse3-window examples/plugins/ember
+openwarband-window examples/plugins/ember
 ```
 
 Leave it running and open `examples/plugins/ember/surfaces/ember.wgsl`. Whatever you save there is seen a moment later. Replace the whole file at each step.

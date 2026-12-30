@@ -1,12 +1,13 @@
 //! Scene files are written as they were read.
 //!
-//! `WSE3_SCENES` names folders with scene files, with `;` between them. They are only read.
+//! `OPENWARBAND_SCENES` names folders with scene files, with `;` between them. They are only read.
 
+use openwarband_assets::{LayerId, SceneDocument, Values};
 use std::path::{Path, PathBuf};
-use wse3_assets::{LayerId, SceneDocument, Values};
 
 fn files() -> Vec<PathBuf> {
-    let folders = std::env::var("WSE3_SCENES").expect("WSE3_SCENES names folders with scene files");
+    let folders = std::env::var("OPENWARBAND_SCENES")
+        .expect("OPENWARBAND_SCENES names folders with scene files");
     let mut files = vec![];
     for folder in folders.split(';').filter(|folder| !folder.is_empty()) {
         let entries = std::fs::read_dir(folder).unwrap_or_else(|e| panic!("{folder}: {e}"));
@@ -35,7 +36,7 @@ fn parting(a: &[u8], b: &[u8]) -> Option<usize> {
 }
 
 #[test]
-#[ignore = "needs WSE3_SCENES"]
+#[ignore = "needs OPENWARBAND_SCENES"]
 fn every_file_is_written_as_it_was_read() {
     let mut bytes = 0;
     for path in files() {
@@ -50,7 +51,7 @@ fn every_file_is_written_as_it_was_read() {
 /// Everything is encoded anew, and not only copied. What comes out may be other bytes, and has to
 /// say the same.
 #[test]
-#[ignore = "needs WSE3_SCENES"]
+#[ignore = "needs OPENWARBAND_SCENES"]
 fn every_file_says_the_same_when_all_of_it_is_encoded_anew() {
     let mut same = 0;
     let files = files();
@@ -100,7 +101,7 @@ fn same_end(a: &[u8], b: &[u8]) -> usize {
 }
 
 #[test]
-#[ignore = "needs WSE3_SCENES"]
+#[ignore = "needs OPENWARBAND_SCENES"]
 fn a_change_touches_only_its_own_bytes() {
     let mut changed = 0;
     for path in files() {

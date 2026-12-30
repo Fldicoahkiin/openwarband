@@ -3,19 +3,20 @@
 #[allow(dead_code)]
 mod support;
 
+use openwarband_edit::save;
 use std::{
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
 };
 use support::{draft, empty};
-use wse3_edit::save;
 
 struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!("wse3-save-{name}-{}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("openwarband-save-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         Self(folder)
     }
@@ -73,7 +74,7 @@ fn what_could_not_be_read_again_is_not_written() {
 /// Saves for as long as it is let, if the test below has started it.
 #[test]
 fn a_process_that_saves_all_the_time() {
-    let Some(path) = std::env::var_os("WSE3_SAVE_UNTIL_KILLED") else { return };
+    let Some(path) = std::env::var_os("OPENWARBAND_SAVE_UNTIL_KILLED") else { return };
     let path = PathBuf::from(path);
     let scenes = scenes();
     for scene in scenes.iter().cycle() {
@@ -94,7 +95,7 @@ fn a_process_that_is_killed_leaves_a_whole_file() {
     for round in 0..40 {
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "a_process_that_saves_all_the_time"])
-            .env("WSE3_SAVE_UNTIL_KILLED", &path)
+            .env("OPENWARBAND_SAVE_UNTIL_KILLED", &path)
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();

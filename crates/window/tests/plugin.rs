@@ -1,10 +1,10 @@
 //! A real plugin gives the same bones in every step, whatever the number of pictures.
 //!
-//! `WSE3_PLUGIN` names its folder and `WSE3_RECORDINGS` the input, as paths with `;` between them.
+//! `OPENWARBAND_PLUGIN` names its folder and `OPENWARBAND_RECORDINGS` the input, as paths with `;` between them.
 
+use openwarband_play::{Host, Options, Play, Posed, Recording, STACK, Ticks};
+use openwarband_window::models::Library;
 use std::path::{Path, PathBuf};
-use wse3_play::{Host, Options, Play, Posed, Recording, STACK, Ticks};
-use wse3_window::models::Library;
 
 struct Case {
     folder: PathBuf,
@@ -98,12 +98,13 @@ fn check(case: &Case) {
 }
 
 #[test]
-#[ignore = "needs WSE3_PLUGIN and WSE3_RECORDINGS"]
+#[ignore = "needs OPENWARBAND_PLUGIN and OPENWARBAND_RECORDINGS"]
 fn a_real_plugin_gives_the_same_bones_at_any_number_of_pictures() {
     let run = || {
-        let plugin = PathBuf::from(std::env::var_os("WSE3_PLUGIN").expect("WSE3_PLUGIN"));
+        let plugin =
+            PathBuf::from(std::env::var_os("OPENWARBAND_PLUGIN").expect("OPENWARBAND_PLUGIN"));
         let plugin = plugin.canonicalize().unwrap();
-        let recordings = std::env::var("WSE3_RECORDINGS").expect("WSE3_RECORDINGS");
+        let recordings = std::env::var("OPENWARBAND_RECORDINGS").expect("OPENWARBAND_RECORDINGS");
         for path in recordings.split(';').filter(|path| !path.is_empty()) {
             let recording = Recording::read(Path::new(path)).unwrap();
             let last = recording.events.last().map_or(0, |event| event.step());

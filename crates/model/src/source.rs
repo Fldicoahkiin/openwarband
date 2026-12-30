@@ -239,7 +239,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn links_are_not_followed() {
-        let folder = std::env::temp_dir().join(format!("wse3-model-links-{}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("openwarband-model-links-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         for (name, to) in [("a.png", "/etc/hosts"), ("etc", "/etc")] {
             let _ = std::fs::remove_file(folder.join(name));

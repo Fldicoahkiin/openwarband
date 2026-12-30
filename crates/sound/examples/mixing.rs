@@ -1,10 +1,10 @@
 //! Measures what mixing costs.
 //!
-//!     cargo run --release -p wse3-sound --no-default-features --example mixing
+//!     cargo run --release -p openwarband-sound --no-default-features --example mixing
 
 use glam::Vec3;
+use openwarband_sound::{Clip, Command, Mixer, Place, Start, VoiceId};
 use std::{sync::Arc, time::Instant};
-use wse3_sound::{Clip, Command, Mixer, Place, Start, VoiceId};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let noise = |n: i64| ((n * 48_271 % 65_536) - 32_768) as i16 / 8;

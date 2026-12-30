@@ -1,8 +1,8 @@
 //! Compares a GLB file with `tests/reference/gltf.py`.
 
 use super::{difference, open, reference, rows};
+use openwarband_model::{Model, Rig, Solved};
 use std::path::Path;
-use wse3_model::{Model, Rig, Solved};
 
 pub fn posed(model: &Model, clip: Option<usize>, time: f32) -> Solved {
     let mut pose = model.rest();

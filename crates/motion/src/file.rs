@@ -1,6 +1,7 @@
 //! A graph in a file that somebody edits while the game runs.
 
 use crate::{Error, Figure, Graph, Result};
+use openwarband_table::MOST_BYTES;
 use std::{
     fs::File,
     io::Read,
@@ -8,7 +9,6 @@ use std::{
     sync::Arc,
     time::{Duration, SystemTime},
 };
-use wse3_table::MOST_BYTES;
 
 /// How old a file has to be before it is read. Whoever saves it may still be writing.
 const SETTLED: Duration = Duration::from_millis(100);

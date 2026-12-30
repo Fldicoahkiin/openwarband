@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Design](design.md) · [Places](places.md) · **Provenance** · [简体中文](zh-CN/provenance.md)
 
-WSE3 is based on the sources below. Whoever contributes code has to be able to say where each piece
+OpenWarband is based on the sources below. Whoever contributes code has to be able to say where each piece
 of knowledge came from.
 
 **Do not use in contributions:**
@@ -21,7 +21,7 @@ of knowledge came from.
 - What the game shows on screen, and what can be measured from it.
 
 **What goes into the repository:** no game files, shaders or texts, and no pictures made from them.
-Tests read the game from a folder named by `WSE3_GAME`. A shader's name in a material is data; its
+Tests read the game from a folder named by `OPENWARBAND_GAME`. A shader's name in a material is data; its
 contents are not to be opened.
 
 **Numbers that were measured.** The light of places comes from pictures of the running game that were

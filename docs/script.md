@@ -70,8 +70,8 @@ The format is the one of [warband-plugin-loader](https://github.com/Fldicoahkiin
 | `id` | The name of the folder: lower case letters, digits, `_` and `-` |
 | `name`, `description` | A text, or `{ zh = "…", en = "…" }` |
 | `version` | Numbers with dots, such as `"1.2"` |
-| `wse3` | The versions of this engine it needs, such as `">=0.1 <2"` |
-| `wse2` | The same for WSE2. A plugin with `wse2` and without `wse3` is not loaded here |
+| `openwarband` | The versions of this engine it needs, such as `">=0.1 <2"` |
+| `wse2` | The same for WSE2. A plugin with `wse2` and without `openwarband` is not loaded here |
 | `modules` | Modules it is for. All if left out |
 | `requires` | Plugins it needs: `{ "creatures" }` or `{ creatures = ">=1.0" }` |
 | `conflicts` | Plugins it does not go together with |
@@ -425,7 +425,7 @@ A large plugin that moves a figure of 89 bones was measured before and after it 
 
 ### Finding out what is slow
 
-`wse3-window` prints it for each plugin at the end, with `--headless` too:
+`openwarband-window` prints it for each plugin at the end, with `--headless` too:
 
 ```text
 my_mod in a step: 0.052 ms, 99 of 100 within 0.269
@@ -496,9 +496,9 @@ A pattern for `string.find` that tries very many ways, or another single call in
 ## Run it
 
 ```sh
-wse3-window plugins                    # all plugins in a folder
-wse3-window plugins/pillar             # one of them
-wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
+openwarband-window plugins                    # all plugins in a folder
+openwarband-window plugins/pillar             # one of them
+openwarband-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 ```
 
 A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. If no plugin brings ground, there is a yard with stairs, a ramp and walls. `--scene` puts up a scene from the files of the game instead, as the game shows it, and the camera starts at the first entry point. [Places of the game](places.md#ground) says what `--grounds` is.
@@ -513,7 +513,7 @@ A click gives the mouse to the game, Escape gives it back, and Escape once more 
 | `--hour 22`, `--grass 0.5`, `--module Native` | For the scene: the hour of the day, how much grass grows, and the module that it is from |
 | `--solid` | Shows [what stops people](places.md#what-stops-people) in the scene instead of the scene, in plain colours |
 | `--eye 164.7,244.8,11.8 --toward 0.88,0.47,0 --fov 60` | Takes the pictures from there, whatever plugins say |
-| `--picture village.png` | Draws one picture without a window. From the same eye it is the one that `wse3 place` draws, to the last pixel |
+| `--picture village.png` | Draws one picture without a window. From the same eye it is the one that `openwarband place` draws, to the last pixel |
 | `--validate` | The graphics driver checks every call |
 | `--version` | Says which version this is, and from which commit it was built. It is also the first line of every run. Name it when you report a problem |
 | `--language zh` | The language of plugins, of all messages and of `--help`. Without it, that of the system |

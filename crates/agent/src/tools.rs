@@ -1,10 +1,10 @@
 //! The list of tools. What agents read about them, the checks of what they pass and the page
 //! `docs/ai-tools.md` are all made from it, in the same way as for the functions of plugins.
 
+use openwarband_mcp::Tool;
+use openwarband_play::{FUNCTIONS, Field, Function, Gives, Kind, Language, Text, tool_reference};
 use serde_json::Value;
 use std::sync::LazyLock;
-use wse3_mcp::Tool;
-use wse3_play::{FUNCTIONS, Field, Function, Gives, Kind, Language, Text, tool_reference};
 
 use crate::{Access, MOST_SECONDS};
 

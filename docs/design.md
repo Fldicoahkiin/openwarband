@@ -2,23 +2,23 @@
 
 [README](../README.md) · **Design** · [Places](places.md) · [Plugins in Lua](script.md) · [Provenance](provenance.md) · [简体中文](zh-CN/design.md)
 
-`wse3-render` is a renderer library. It draws what the caller describes each frame, on Vulkan or
+`openwarband-render` is a renderer library. It draws what the caller describes each frame, on Vulkan or
 Direct3D 11, into an image the caller owns. It opens no window, runs no message loop and starts no
 thread, so it works the same inside a standalone program and inside another program's process.
 
 | Crate | Contents |
 |---|---|
-| `wse3-render` | The library: device layer, resources, frame. Knows nothing about Warband |
-| `wse3-capi` | The library for C: `wse3_c.dll` and [`wse3.h`](../crates/capi/include/wse3.h) |
-| `wse3-assets` | Warband files: BRF archives, skeletons, actions, scenes and the tables behind them |
-| `wse3-stage` | [Places](places.md) and people of the game on the renderer: the ground, props, plants, lights, sky, and what stops people |
-| `wse3` | A headless command line that takes JSON, writes PNG and answers in JSON |
-| `wse3-play` | Steps, input, questions to the ground and walls, and [plugins in Lua](script.md). Draws nothing |
-| `wse3-window` | A window that runs plugins and shows what they do |
-| `wse3-agent` | What an [AI](ai.md) can see and do in the game, and the [list of its tools](ai-tools.md) |
-| `wse3-edit` | [Changes, compares and checks](editing.md) the scenes of a module |
-| `wse3-mcp` | The way in for it, over MCP on this machine, and a small program that forwards standard input and output |
-| `wse3-luajit` | Builds LuaJIT so that a script without end can be stopped |
+| `openwarband-render` | The library: device layer, resources, frame. Knows nothing about Warband |
+| `openwarband-capi` | The library for C: `openwarband_c.dll` and [`openwarband.h`](../crates/capi/include/openwarband.h) |
+| `openwarband-assets` | Warband files: BRF archives, skeletons, actions, scenes and the tables behind them |
+| `openwarband-stage` | [Places](places.md) and people of the game on the renderer: the ground, props, plants, lights, sky, and what stops people |
+| `openwarband` | A headless command line that takes JSON, writes PNG and answers in JSON |
+| `openwarband-play` | Steps, input, questions to the ground and walls, and [plugins in Lua](script.md). Draws nothing |
+| `openwarband-window` | A window that runs plugins and shows what they do |
+| `openwarband-agent` | What an [AI](ai.md) can see and do in the game, and the [list of its tools](ai-tools.md) |
+| `openwarband-edit` | [Changes, compares and checks](editing.md) the scenes of a module |
+| `openwarband-mcp` | The way in for it, over MCP on this machine, and a small program that forwards standard input and output |
+| `openwarband-luajit` | Builds LuaJIT so that a script without end can be stopped |
 
 - [Choices](#choices)
 - [What the caller gives](#what-the-caller-gives)
@@ -188,8 +188,8 @@ card. The caller makes the window, runs its messages and keeps it alive.
 <a id="c-interface"></a>
 ## C interface
 
-`wse3_c.dll` exports `wse3_get_api(version)`. It returns a table of functions, so a
-program loads the library with `LoadLibrary` and links to nothing. `wse3_build()` gives the version
+`openwarband_c.dll` exports `openwarband_get_api(version)`. It returns a table of functions, so a
+program loads the library with `LoadLibrary` and links to nothing. `openwarband_build()` gives the version
 and the commit as text, for reports of problems.
 [`frame.c`](../crates/capi/examples/frame.c) is a whole program, with its own Direct3D 11 device.
 
@@ -199,7 +199,7 @@ and the commit as text, for reports of problems.
 | **Structures** | Those that may grow start with `struct_size`. What an older program does not know keeps its default. Version 1.1 added surfaces over a material, surfaces without shadows, half float textures, the third tone curve, a separate light of the sky map, and occlusion culling. Version 1.2 added bloom, contrast, saturation, the light that is shown as white, and an eye that adapts |
 | **Layout** | Fixed-width integers, floats and pointers. Choices and switches are `uint32_t`, checked on the way in. The header is generated from the Rust declarations, and a test fails when they differ |
 | **Errors** | A function returns 0 or a code. `last_error` has the text |
-| **Panics** | Caught at the boundary and returned as `WSE3_ERROR_INTERNAL`. The renderer can then only be destroyed |
+| **Panics** | Caught at the boundary and returned as `OPENWARBAND_ERROR_INTERNAL`. The renderer can then only be destroyed |
 | **Threads** | Calls from another thread than the creator's return an error. The library starts none |
 | **Runtime** | The Visual C++ runtime is linked in. The library needs nothing but Windows |
 
@@ -323,7 +323,7 @@ wide as they do there.
 
 Of 114 materials with such a texture, none is more than 1.1 % off in energy.
 
-Three rules belong to the game and live in `wse3-stage`:
+Three rules belong to the game and live in `openwarband-stage`:
 
 - A material without the texture gets the 0.04 of ordinary surfaces, as the game shows no highlight.
 - Steel in the game's textures often comes out brighter than any metal. Reflectance is limited to 0.6,
@@ -337,7 +337,7 @@ A `SkyMap` is a panorama with rows of equal height: the middle of the image is t
 half towards +X, the top row straight up. It adds diffuse light and, with highlights on, reflections.
 
 The game's own skies cover the upper half only and run the other way around, with rows that are
-stretched towards the horizon. `wse3-stage` unfolds them by the texture coordinates of the sky
+stretched towards the horizon. `openwarband-stage` unfolds them by the texture coordinates of the sky
 mesh, and can put their pairs of images together to a high range.
 
 <a id="effects"></a>
@@ -426,7 +426,7 @@ the lists to memory that the card reads, and a tenth into recording the 24 calls
 and the output. Bindings are read from the shader. Give it a switch in `Effects`, so a caller that does
 its own version can turn it off.
 
-**Surfaces of authors.** `wse3-surface` reads and checks a [file](surfaces.md) without a graphics card.
+**Surfaces of authors.** `openwarband-surface` reads and checks a [file](surfaces.md) without a graphics card.
 `SurfaceCode::new` puts it into the shaders of the scene and of shadow maps, on any thread, and
 `Renderer::create_surface` takes them. A material names the surface, and `Frame::values` has the values of
 each draw. Lines of the engine's shaders that begin with `//@` are only there for such materials, so all
@@ -483,7 +483,7 @@ the layer is not loaded or has anything to say. One test leaves out a barrier on
 the layer to notice.
 
 The game's files are not in the repository. These tests are marked `ignore`, and fail when they are
-run without `WSE3_GAME`.
+run without `OPENWARBAND_GAME`.
 
 <a id="limits-today"></a>
 ## What is still being built

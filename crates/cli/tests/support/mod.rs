@@ -1,10 +1,10 @@
-//! Access to the game's files. `WSE3_GAME` names a folder with CommonRes, Textures and Modules.
+//! Access to the game's files. `OPENWARBAND_GAME` names a folder with CommonRes, Textures and Modules.
 
+use openwarband_assets::Library;
 use std::path::PathBuf;
-use wse3_assets::Library;
 
 pub fn game() -> PathBuf {
-    std::env::var_os("WSE3_GAME").expect("WSE3_GAME names the game folder").into()
+    std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME names the game folder").into()
 }
 
 pub fn library() -> Library {

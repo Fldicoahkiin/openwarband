@@ -2,9 +2,9 @@
 
 use crate::{Result, block, blow, usage};
 use glam::{Quat, Vec3};
+use openwarband_motion::{Figure, Graph, Person, PersonId, STEP, Told, Whom, World};
+use openwarband_words::say;
 use std::{f32::consts::PI, sync::Arc};
-use wse3_motion::{Figure, Graph, Person, PersonId, STEP, Told, Whom, World};
-use wse3_words::say;
 
 /// Metres from the middle of one man to that of another at which he strikes.
 const REACH: f32 = 2.0;
@@ -238,7 +238,8 @@ fn come(world: &mut World, people: &[PersonId]) {
             // Close to it he looks at the man, on the way he looks where he goes.
             let toward = if away > 0.6 { way } else { look };
             person.facing = Some((-toward.x).atan2(toward.y));
-            let turned = person.facing.map_or(0.0, |f| wse3_motion::wrap(f - person.root.yaw()));
+            let turned =
+                person.facing.map_or(0.0, |f| openwarband_motion::wrap(f - person.root.yaw()));
             let goes = away > 0.25 && turned.abs() < 1.2;
             person.set("speed", if goes { away.clamp(0.7, 1.6) } else { 0.0 });
         }
@@ -269,7 +270,7 @@ fn fight(world: &mut World, people: &[PersonId], time: f32, strikes: &mut usize,
     let (Some(way), Some(man)) = (near, world.person_mut(people[0])) else { return };
     let angle = (-way.x).atan2(way.y);
     man.facing = Some(angle);
-    let aside = wse3_motion::wrap(angle - man.root.yaw()).abs();
+    let aside = openwarband_motion::wrap(angle - man.root.yaw()).abs();
     if man.can("attack") && way.length() < REACH && aside < 0.3 && time - *last > 1.15 {
         man.send("attack", Told::default());
         (*strikes, *last) = (*strikes + 1, time);

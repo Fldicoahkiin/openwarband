@@ -2,8 +2,8 @@
 
 use crate::{keys, window::Pad};
 use gilrs::{Axis, Button, EventType, Gilrs};
+use openwarband_play::Key;
 use std::{collections::HashMap, time::Duration};
-use wse3_play::Key;
 
 /// A stick that is let go does not come back to exactly 0.
 const REST: f32 = 0.12;
@@ -58,7 +58,7 @@ pub fn watch(listener: impl Into<Pad>) {
             }
         }
     };
-    let thread = std::thread::Builder::new().name("wse3 gamepads".into()).spawn(look);
+    let thread = std::thread::Builder::new().name("openwarband gamepads".into()).spawn(look);
     if let Err(error) = thread {
         eprintln!("no gamepads: {error}");
     }

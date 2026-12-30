@@ -4,9 +4,9 @@
 #[path = "support/memory.rs"]
 mod memory;
 
+use openwarband_model::{Error, Files, NoFiles, Readers, Result, Rig, Source};
 use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use wse3_model::{Error, Files, NoFiles, Readers, Result, Rig, Source};
 
 /// What a file of a megabyte may take at most, to be read and to give one pose.
 const SECONDS: f32 = if cfg!(debug_assertions) { 20.0 } else { 3.0 };

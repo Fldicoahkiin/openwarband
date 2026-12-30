@@ -11,22 +11,22 @@ use mmd_anim::{
     },
     runtime::RuntimeInstance,
 };
+use openwarband_model::{
+    BodyMode, BodyShape, Constraint, Finish, Ik, IkLink, ImageData, JointKind, Model, MorphEffect,
+    Node, Ramp, Readers, Rig, Solved, Source, Space, SphereMode, Transform,
+};
 use std::{
     f32::consts::{FRAC_1_SQRT_2, FRAC_PI_4},
     path::PathBuf,
     sync::Arc,
 };
 use support::{difference, files, folder, open, without_ik};
-use wse3_model::{
-    BodyMode, BodyShape, Constraint, Finish, Ik, IkLink, ImageData, JointKind, Model, MorphEffect,
-    Node, Ramp, Readers, Rig, Solved, Source, Space, SphereMode, Transform,
-};
 
 const SPACE: Space = Space::MMD;
 
 /// Models with their textures beside them.
 fn models() -> Vec<PathBuf> {
-    let mut models = files(&folder("WSE3_MMD"), &["pmx"]);
+    let mut models = files(&folder("OPENWARBAND_MMD"), &["pmx"]);
     models.retain(|path| {
         let beside = path.parent().unwrap();
         ["tex", "Textures"].iter().any(|name| beside.join(name).is_dir())
@@ -55,7 +55,7 @@ fn close(a: impl AsRef<[f32]>, b: impl AsRef<[f32]>, limit: f32) {
 }
 
 #[test]
-#[ignore = "needs WSE3_MMD"]
+#[ignore = "needs OPENWARBAND_MMD"]
 fn models_hold_what_another_reader_finds() {
     for path in models() {
         let expected = parse_pmx_model(&std::fs::read(&path).unwrap()).unwrap();
@@ -334,7 +334,7 @@ fn compare_bodies(model: &Model, expected: &PmxParsedModel) {
 /// sizes for indices, other text, further vectors for each vertex, all kinds of skinning and
 /// joints, and one morph of each kind.
 #[test]
-#[ignore = "needs WSE3_MMD"]
+#[ignore = "needs OPENWARBAND_MMD"]
 fn a_model_in_version_2_1_holds_what_was_written() {
     use mmd_anim::format::export_pmx_model;
     use serde_json::json;
@@ -412,7 +412,7 @@ fn a_model_in_version_2_1_holds_what_was_written() {
         ),
     ]);
     let bytes = export_pmx_model(&model);
-    let source = Source::new("2.1.pmx", &bytes, &wse3_model::NoFiles);
+    let source = Source::new("2.1.pmx", &bytes, &openwarband_model::NoFiles);
     let read = Readers::default().read(&source).unwrap();
     compare_models(&read, &parse_pmx_model(&bytes).unwrap());
     let mesh = &read.meshes[0];
@@ -467,7 +467,7 @@ fn compare_motion(model: &Model, pmx: &[u8], vmd: &[u8], frames: &[f32]) -> Apar
     .unwrap();
     let mut runtime = RuntimeInstance::new(Arc::new(pmx.model));
 
-    let source = Source::new("motion.vmd", vmd, &wse3_model::NoFiles);
+    let source = Source::new("motion.vmd", vmd, &openwarband_model::NoFiles);
     let motion = Readers::default().read(&source).unwrap();
     let (clip, _) = motion.clips[0].bind(&motion, model);
     let rig = Rig::new(model);
@@ -507,9 +507,9 @@ fn compare_motion(model: &Model, pmx: &[u8], vmd: &[u8], frames: &[f32]) -> Apar
 }
 
 #[test]
-#[ignore = "needs WSE3_MMD"]
+#[ignore = "needs OPENWARBAND_MMD"]
 fn bones_are_where_another_runtime_puts_them() {
-    let motions = files(&folder("WSE3_MMD"), &["vmd"]);
+    let motions = files(&folder("OPENWARBAND_MMD"), &["vmd"]);
     assert!(!motions.is_empty());
     for path in models() {
         let pmx = std::fs::read(&path).unwrap();
@@ -786,7 +786,7 @@ fn a_camera_moves_as_another_reader_says() {
         key(31, -30.0, [0.0, 5.0, 0.0], [0.0, 3.0, 0.0], 30),
     ];
     let bytes = export_vmd_animation(&motion);
-    let source = Source::new("camera.vmd", &bytes, &wse3_model::NoFiles);
+    let source = Source::new("camera.vmd", &bytes, &openwarband_model::NoFiles);
     let model = Readers::default().read(&source).unwrap();
     let camera = model.clips[0].camera.as_ref().unwrap();
     for frame in [0.0f32, 7.0, 15.5, 29.0, 30.0, 31.0] {

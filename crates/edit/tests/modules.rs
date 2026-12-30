@@ -1,19 +1,20 @@
 //! The same with the scenes of whole modules.
 //!
-//! `WSE3_SCENES` names folders with scene files, with `;` between them. They are only read.
-//! `WSE3_GAME` is the folder of the game and `WSE3_GROUNDS` that of the measured heights.
+//! `OPENWARBAND_SCENES` names folders with scene files, with `;` between them. They are only read.
+//! `OPENWARBAND_GAME` is the folder of the game and `OPENWARBAND_GROUNDS` that of the measured heights.
 
+use openwarband_assets::{Grid, LayerId, ObjectKind, SceneDocument, SceneFile};
+use openwarband_edit::{Command, Draft, Line, Names, Site, diff, write};
+use openwarband_stage::ground::Heights;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     time::{Duration, Instant},
 };
-use wse3_assets::{Grid, LayerId, ObjectKind, SceneDocument, SceneFile};
-use wse3_edit::{Command, Draft, Line, Names, Site, diff, write};
-use wse3_stage::ground::Heights;
 
 fn folders() -> Vec<Vec<PathBuf>> {
-    let folders = std::env::var("WSE3_SCENES").expect("WSE3_SCENES names folders with scene files");
+    let folders = std::env::var("OPENWARBAND_SCENES")
+        .expect("OPENWARBAND_SCENES names folders with scene files");
     let files = |folder: &str| {
         let entries = std::fs::read_dir(folder).unwrap_or_else(|e| panic!("{folder}: {e}"));
         let paths = entries.map(|entry| entry.unwrap().path());
@@ -126,7 +127,7 @@ fn line(draft: &Draft, numbers: &mut Numbers) -> String {
 }
 
 #[test]
-#[ignore = "needs WSE3_SCENES"]
+#[ignore = "needs OPENWARBAND_SCENES"]
 fn random_changes_are_taken_back_and_done_again_in_every_scene() {
     let (mut scenes, mut commands, mut skipped) = (0, 0, 0);
     for (i, path) in folders().iter().flatten().enumerate() {
@@ -181,7 +182,7 @@ fn said(mut scene: SceneFile) -> SceneFile {
 }
 
 #[test]
-#[ignore = "needs WSE3_SCENES"]
+#[ignore = "needs OPENWARBAND_SCENES"]
 fn the_difference_leads_from_every_scene_to_its_namesake() {
     let folders = folders();
     let named = |i: usize| -> BTreeMap<String, &PathBuf> {
@@ -226,7 +227,7 @@ fn the_difference_leads_from_every_scene_to_its_namesake() {
 }
 
 #[test]
-#[ignore = "needs WSE3_SCENES"]
+#[ignore = "needs OPENWARBAND_SCENES"]
 fn five_hundred_objects_are_fast() {
     let largest = folders().into_iter().flatten().max_by_key(|path| path.metadata().unwrap().len());
     let bytes = std::fs::read(largest.unwrap()).unwrap();
@@ -257,11 +258,11 @@ fn five_hundred_objects_are_fast() {
 
 /// The squares of a ground follow from its code. They have to be those that were measured.
 #[test]
-#[ignore = "needs WSE3_GAME and WSE3_GROUNDS"]
+#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_GROUNDS"]
 fn the_squares_of_every_ground_are_those_that_were_measured() {
     let folder = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
-    let library = wse3_assets::Library::open(&folder("WSE3_GAME"), "Native").unwrap();
-    let grounds = folder("WSE3_GROUNDS");
+    let library = openwarband_assets::Library::open(&folder("OPENWARBAND_GAME"), "Native").unwrap();
+    let grounds = folder("OPENWARBAND_GROUNDS");
     let (mut measured, mut fits, mut others) = (0, 0, vec![]);
     for scene in library.scenes.iter().filter(|scene| scene.generated()) {
         let heights = Heights::read(&grounds, &scene.name).unwrap();

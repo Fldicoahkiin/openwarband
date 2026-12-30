@@ -9,9 +9,9 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use glam::{Affine3A, Mat3, Vec2, Vec3};
+use openwarband_assets::{DayTime, Object, ObjectKind, Part, PropLight, Sky};
+use openwarband_render::{Light, LightKind, Material, MaterialId, MeshId};
 use serde::Serialize;
-use wse3_assets::{DayTime, Object, ObjectKind, Part, PropLight, Sky};
-use wse3_render::{Light, LightKind, Material, MaterialId, MeshId};
 
 /// Something that does not move.
 pub struct Static {
@@ -216,7 +216,7 @@ impl Site<'_, '_> {
         Ok(())
     }
 
-    fn ground(&mut self, scene: &wse3_assets::Scene, place: &Place) -> Result<()> {
+    fn ground(&mut self, scene: &openwarband_assets::Scene, place: &Place) -> Result<()> {
         let file = self.catalog.found(self.catalog.library.scene_file(&scene.name))?;
         let paint = file.and_then(|file| file.paint);
         let given = match &place.grounds {

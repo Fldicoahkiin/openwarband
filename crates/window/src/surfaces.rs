@@ -4,6 +4,11 @@
 //! drawn with what it had until then: the surface as it was before its file was saved, or its material.
 
 use crate::draw::Piece;
+use openwarband_play::{BodyId, ModelId, Wearer, World};
+use openwarband_render::{
+    Api, BodyValues, Job, Material, MaterialId, Renderer, SurfaceCode, SurfaceFile, SurfaceId,
+};
+use openwarband_words::say;
 use std::{
     collections::HashMap,
     sync::{
@@ -12,14 +17,9 @@ use std::{
         mpsc::{Receiver, TryRecvError, sync_channel},
     },
 };
-use wse3_play::{BodyId, ModelId, Wearer, World};
-use wse3_render::{
-    Api, BodyValues, Job, Material, MaterialId, Renderer, SurfaceCode, SurfaceFile, SurfaceId,
-};
-use wse3_words::say;
 
 enum State {
-    Making(Receiver<wse3_render::Result<SurfaceCode>>),
+    Making(Receiver<openwarband_render::Result<SurfaceCode>>),
     Ready(SurfaceId),
     Broken,
 }
@@ -71,7 +71,7 @@ fn on_threads(count: usize, job: Job) {
     std::thread::scope(|scope| (0..threads.min(count)).for_each(|_| _ = scope.spawn(work)));
 }
 
-fn make(file: &Arc<SurfaceFile>, api: Api) -> Receiver<wse3_render::Result<SurfaceCode>> {
+fn make(file: &Arc<SurfaceFile>, api: Api) -> Receiver<openwarband_render::Result<SurfaceCode>> {
     let (sender, receiver) = sync_channel(1);
     let file = file.clone();
     std::thread::spawn(move || {
@@ -204,7 +204,7 @@ impl Surfaces {
     }
 
     /// After a picture. Lets go of surfaces that nothing has any more.
-    pub fn end(&mut self, renderer: &mut Renderer) -> wse3_render::Result<()> {
+    pub fn end(&mut self, renderer: &mut Renderer) -> openwarband_render::Result<()> {
         self.values.clear();
         self.shown = std::mem::take(&mut self.showing);
         let gone: Vec<Known> = self
@@ -228,7 +228,7 @@ impl Surfaces {
         &mut self,
         renderer: &mut Renderer,
         material: MaterialId,
-    ) -> wse3_render::Result<()> {
+    ) -> openwarband_render::Result<()> {
         for (_, painted) in self.painted.extract_if(|(plain, _), _| *plain == material) {
             renderer.destroy_material(painted)?;
         }

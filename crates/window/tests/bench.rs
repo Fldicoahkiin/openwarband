@@ -1,22 +1,22 @@
 //! Somebody changes a scene of the game with the mouse and the keyboard, and an agent meanwhile.
 //!
-//! Needs `WSE3_GAME`, the heights of the grounds in `WSE3_REFERENCE/ground` and a graphics card.
-//! `WSE3_OUT` names a folder for the pictures.
+//! Needs `OPENWARBAND_GAME`, the heights of the grounds in `OPENWARBAND_REFERENCE/ground` and a graphics card.
+//! `OPENWARBAND_OUT` names a folder for the pictures.
 
 use glam::Vec3;
-use serde_json::json;
-use std::time::{Duration, Instant};
-use wse3_agent::Engine;
-use wse3_edit::{Draft, ObjectId};
-use wse3_play::Key;
-use wse3_stage::scene::Place;
-use wse3_window::{
+use openwarband_agent::Engine;
+use openwarband_edit::{Draft, ObjectId};
+use openwarband_play::Key;
+use openwarband_stage::scene::Place;
+use openwarband_window::{
     bench::Bench,
     editing::Keep,
     place::Visit,
     session::{Session, Setup},
     window::What,
 };
+use serde_json::json;
+use std::time::{Duration, Instant};
 
 fn named(name: &str) -> std::path::PathBuf {
     std::env::var_os(name).unwrap_or_else(|| panic!("{name} names a folder")).into()
@@ -87,7 +87,7 @@ impl Hand<'_> {
             self.session.edit_by_hand(&mut self.bench, 0.0);
             self.session.draw(0.0).unwrap();
         }
-        if let Some(out) = std::env::var_os("WSE3_OUT") {
+        if let Some(out) = std::env::var_os("OPENWARBAND_OUT") {
             let path = std::path::Path::new(&out).join(format!("{name}.png"));
             self.session.save_picture(&path).unwrap();
         }
@@ -102,11 +102,11 @@ fn setup(scene: &str, folder: &std::path::Path) -> Setup {
         language: Default::default(),
         settings: None,
         visit: Some(Visit {
-            game: named("WSE3_GAME"),
+            game: named("OPENWARBAND_GAME"),
             module: "Native".into(),
             place: Place {
                 scene: scene.into(),
-                grounds: Some(named("WSE3_REFERENCE").join("ground")),
+                grounds: Some(named("OPENWARBAND_REFERENCE").join("ground")),
                 ..Default::default()
             },
         }),
@@ -124,9 +124,9 @@ fn setup(scene: &str, folder: &std::path::Path) -> Setup {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
 fn a_hand_and_an_agent_change_the_same_scene() {
-    let folder = std::env::temp_dir().join(format!("wse3-bench-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("openwarband-bench-{}", std::process::id()));
     let mut setup = setup(SCENE, &folder);
     let (game, work) = setup.game().unwrap();
     let session = Session::new(setup, game.as_ref(), work).unwrap();
@@ -204,11 +204,11 @@ fn a_hand_and_an_agent_change_the_same_scene() {
 
 /// Prints how long everything takes that a hand waits for.
 #[test]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
 fn how_long_a_hand_waits() {
     for scene in ["scn_village_1", "scn_town_1_tavern", "scn_town_8_center"] {
         let folder =
-            std::env::temp_dir().join(format!("wse3-bench-{}-{scene}", std::process::id()));
+            std::env::temp_dir().join(format!("openwarband-bench-{}-{scene}", std::process::id()));
         let mut setup = setup(scene, &folder);
         let (game, work) = setup.game().unwrap();
         let session = Session::new(setup, game.as_ref(), work).unwrap();

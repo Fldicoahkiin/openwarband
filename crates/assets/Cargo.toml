@@ -1,5 +1,5 @@
 [package]
-name = "wse3-assets"
+name = "openwarband-assets"
 description = "Reader for Mount & Blade: Warband game files"
 version.workspace = true
 edition.workspace = true

@@ -12,6 +12,13 @@ use crate::{
     yard::Yard,
 };
 use anyhow::{Context, Result};
+use openwarband_agent::{Agent, Edited, Engine, Failure, Opening, Thing};
+use openwarband_assets::Library;
+use openwarband_play::{Host, Options, Play, Recording, Settings, ShapeId, Status, Ticks};
+use openwarband_render::DeviceOptions;
+use openwarband_stage::{Looks, day, scene::View, solid::Solid};
+use openwarband_version::VERSION;
+use openwarband_words::{Words, say};
 use serde_json::{Map, Value};
 use std::{
     cell::Cell,
@@ -19,20 +26,13 @@ use std::{
     path::{Path, PathBuf},
     rc::Rc,
 };
-use wse3_agent::{Agent, Edited, Engine, Failure, Opening, Thing};
-use wse3_assets::Library;
-use wse3_play::{Host, Options, Play, Recording, Settings, ShapeId, Status, Ticks};
-use wse3_render::DeviceOptions;
-use wse3_stage::{Looks, day, scene::View, solid::Solid};
-use wse3_version::VERSION;
-use wse3_words::{Words, say};
 
 pub struct Setup {
     /// Folders that hold plugins.
     pub plugins: Vec<PathBuf>,
     /// The ones to run, or none for all.
     pub only: Vec<String>,
-    pub language: wse3_play::Language,
+    pub language: openwarband_play::Language,
     pub settings: Option<PathBuf>,
     /// A place of the game to put up.
     pub visit: Option<Visit>,
@@ -70,7 +70,7 @@ impl Setup {
 struct Start {
     plugins: Vec<PathBuf>,
     only: Vec<String>,
-    language: wse3_play::Language,
+    language: openwarband_play::Language,
     settings: Option<PathBuf>,
     solid: Option<Solid>,
     /// What stops people in the place. It is the first shape of every game, and so has the same number.
@@ -259,7 +259,8 @@ impl<'a> Session<'a> {
 
     /// Names the plugins that were stopped, and how the player starts them again.
     pub fn stopped(&self) -> Option<String> {
-        let stopped = |plugin: &wse3_play::Plugin| matches!(plugin.status, Status::Stopped(_));
+        let stopped =
+            |plugin: &openwarband_play::Plugin| matches!(plugin.status, Status::Stopped(_));
         let plugins = self.play.plugins.plugins().filter(stopped);
         let names: Vec<String> = plugins.map(|plugin| plugin.id.to_owned()).collect();
         let (en, zh) = (names.join(", "), names.join("、"));
@@ -508,7 +509,7 @@ impl Engine for Session<'_> {
     fn picture(
         &mut self,
         width: u32,
-        from: Option<wse3_play::View>,
+        from: Option<openwarband_play::View>,
     ) -> Result<(Vec<u8>, [u32; 2])> {
         let from = from.map(|from| {
             let fov = from.fov.to_degrees() as f32;

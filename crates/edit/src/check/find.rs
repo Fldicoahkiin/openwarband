@@ -3,7 +3,7 @@
 use super::{Bounds, Checker, Shape, Source, placement, round};
 use crate::{Draft, Names, ObjectId, Result};
 use glam::{Vec2, Vec3};
-use wse3_assets::{Object, ObjectKind};
+use openwarband_assets::{Object, ObjectKind};
 
 /// Metres that somebody can point at things from.
 const FAR: f32 = 600.0;

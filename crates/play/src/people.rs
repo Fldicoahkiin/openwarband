@@ -3,15 +3,15 @@
 
 use crate::{BodyId, Bone, Scene, ShapeId, plugin::files, world::Owner};
 use glam::{DVec3, Vec3, Vec3A};
+use openwarband_motion as motion;
+use openwarband_motion::{Graph, GraphFile, Person, PersonId, SolidId, Target, TargetId, Whom};
+use openwarband_words::{Words, say};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
     time::SystemTime,
 };
-use wse3_motion as motion;
-use wse3_motion::{Graph, GraphFile, Person, PersonId, SolidId, Target, TargetId, Whom};
-use wse3_words::{Words, say};
 
 /// People and targets that all plugins may have together.
 const MOST_PEOPLE: usize = 2000;

@@ -26,7 +26,10 @@ pub fn usual_place() -> Result<PathBuf> {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/state")))
     };
-    Ok(folder.context("this user has no folder for programs")?.join("wse3").join("agent.json"))
+    Ok(folder
+        .context("this user has no folder for programs")?
+        .join("openwarband")
+        .join("agent.json"))
 }
 
 impl Key {
@@ -167,8 +170,9 @@ mod tests {
 
     #[test]
     fn a_key_is_new_every_time_and_goes_with_its_file() {
-        let path =
-            std::env::temp_dir().join(format!("wse3-key-{}", std::process::id())).join("a.json");
+        let path = std::env::temp_dir()
+            .join(format!("openwarband-key-{}", std::process::id()))
+            .join("a.json");
         let keys = [0, 1].map(|_| Key::new("http://127.0.0.1:1/mcp".into(), "player").unwrap());
         assert!(keys[0].token.len() == 64 && keys[0].token != keys[1].token);
         assert!(keys[0].is(&keys[0].token) && !keys[0].is(&keys[1].token) && !keys[0].is(""));

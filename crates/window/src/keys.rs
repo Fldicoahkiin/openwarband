@@ -1,10 +1,10 @@
 //! From the names of winit and gilrs to those of the engine.
 
+use openwarband_play::Key;
 use winit::{
     event::MouseButton,
     keyboard::{KeyCode, PhysicalKey},
 };
-use wse3_play::Key;
 
 pub fn key(key: PhysicalKey) -> Option<Key> {
     let PhysicalKey::Code(code) = key else { return None };

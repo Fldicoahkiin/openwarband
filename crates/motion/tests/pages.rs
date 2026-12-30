@@ -2,8 +2,8 @@
 
 mod support;
 
+use openwarband_motion::Graph;
 use support::{MAN_MOVES, man};
-use wse3_motion::Graph;
 
 const PAGES: [&str; 2] =
     [include_str!("../../../docs/motion.md"), include_str!("../../../docs/zh-CN/motion.md")];

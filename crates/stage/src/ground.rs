@@ -8,14 +8,14 @@
 use crate::resources::{Catalog, MeshContent, vertex};
 use anyhow::{Context, Result, ensure};
 use glam::{Vec2, Vec3};
+use openwarband_assets::{Climate, GroundKind, Paint, Scene};
+use openwarband_render::{
+    ByAngle, Cover, CoverSurface, Material, MaterialId, MeshId, TextureId, TextureUse,
+};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-};
-use wse3_assets::{Climate, GroundKind, Paint, Scene};
-use wse3_render::{
-    ByAngle, Cover, CoverSurface, Material, MaterialId, MeshId, TextureId, TextureUse,
 };
 
 /// How bright the ground is by the angle that it is seen at, next to props in the same light. One curve

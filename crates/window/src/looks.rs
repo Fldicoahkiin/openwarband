@@ -2,14 +2,14 @@
 
 use crate::models::Library;
 use glam::{Affine3A, DVec2, DVec3, Vec3A};
+use openwarband_play::{Look, Looks, Model, World};
+use openwarband_stage::seen_at;
 use std::rc::Rc;
-use wse3_play::{Look, Looks, Model, World};
-use wse3_stage::seen_at;
 
 /// The looks of a place, and the files that plugins may have put up there.
 #[derive(Debug)]
 struct Seen {
-    place: Rc<wse3_stage::Looks>,
+    place: Rc<openwarband_stage::Looks>,
     library: Library,
 }
 
@@ -46,6 +46,6 @@ impl Looks for Seen {
 }
 
 /// Lets plugins of this world ask for them.
-pub fn show(world: &mut World, place: &Rc<wse3_stage::Looks>, library: &Library) {
+pub fn show(world: &mut World, place: &Rc<openwarband_stage::Looks>, library: &Library) {
     world.looks = Some(Box::new(Seen { place: place.clone(), library: library.clone() }));
 }

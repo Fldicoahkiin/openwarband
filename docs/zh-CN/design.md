@@ -2,21 +2,21 @@
 
 [README](../../README.zh-CN.md) · **设计** · [场景](places.md) · [Lua 插件](script.md) · [来源](provenance.md) · [English](../design.md)
 
-`wse3-render` 是一个渲染库。调用方每帧描述要画什么，它用 Vulkan 或 Direct3D 11 画进调用方拥有的一张图。它不开窗口、不占消息循环、不建线程，所以在独立程序里和在别人的进程里用法相同。
+`openwarband-render` 是一个渲染库。调用方每帧描述要画什么，它用 Vulkan 或 Direct3D 11 画进调用方拥有的一张图。它不开窗口、不占消息循环、不建线程，所以在独立程序里和在别人的进程里用法相同。
 
 | 包 | 内容 |
 |---|---|
-| `wse3-render` | 渲染库：设备层、资源、每帧步骤。不知道战团的存在 |
-| `wse3-capi` | 给 C 用的库：`wse3_c.dll` 和 [`wse3.h`](../../crates/capi/include/wse3.h) |
-| `wse3-assets` | 战团的文件：BRF 资源包、骨架、动作、场景，以及它们用到的各张表 |
-| `wse3-stage` | 把游戏里的[场景](places.md)和人物交给渲染库：地面、物件、植物、灯、天空，以及挡路的形状 |
-| `wse3` | 无窗口命令行：输入 JSON，写出 PNG，用 JSON 回答 |
-| `wse3-play` | 步骤、输入、问地面和墙、[Lua 插件](script.md)。不画任何东西 |
-| `wse3-window` | 一个窗口，运行插件并显示它们做的事 |
-| `wse3-agent` | [AI](ai.md) 在游戏里看得到、做得到的，和[它的工具清单](ai-tools.md) |
-| `wse3-edit` | [修改、比较和检查](editing.md)模组的场景 |
-| `wse3-mcp` | 让本机的 AI 通过 MCP 连进来，还有一个转发标准输入输出的小程序 |
-| `wse3-luajit` | 编译 LuaJIT，让停不下来的脚本能被停住 |
+| `openwarband-render` | 渲染库：设备层、资源、每帧步骤。不知道战团的存在 |
+| `openwarband-capi` | 给 C 用的库：`openwarband_c.dll` 和 [`openwarband.h`](../../crates/capi/include/openwarband.h) |
+| `openwarband-assets` | 战团的文件：BRF 资源包、骨架、动作、场景，以及它们用到的各张表 |
+| `openwarband-stage` | 把游戏里的[场景](places.md)和人物交给渲染库：地面、物件、植物、灯、天空，以及挡路的形状 |
+| `openwarband` | 无窗口命令行：输入 JSON，写出 PNG，用 JSON 回答 |
+| `openwarband-play` | 步骤、输入、问地面和墙、[Lua 插件](script.md)。不画任何东西 |
+| `openwarband-window` | 一个窗口，运行插件并显示它们做的事 |
+| `openwarband-agent` | [AI](ai.md) 在游戏里看得到、做得到的，和[它的工具清单](ai-tools.md) |
+| `openwarband-edit` | [修改、比较和检查](editing.md)模组的场景 |
+| `openwarband-mcp` | 让本机的 AI 通过 MCP 连进来，还有一个转发标准输入输出的小程序 |
+| `openwarband-luajit` | 编译 LuaJIT，让停不下来的脚本能被停住 |
 
 - [取舍](#choices)
 - [调用方给什么](#what-the-caller-gives)
@@ -146,7 +146,7 @@ Direct3D 11 的共享目标图是一张 `D3D11_RESOURCE_MISC_SHARED` 贴图。�
 <a id="c-interface"></a>
 ## C 接口
 
-`wse3_c.dll` 导出 `wse3_get_api(version)`，它返回一张函数表，所以程序用 `LoadLibrary` 载入就行，不用链接任何东西。`wse3_build()` 以文字给出版本和提交，报告问题时请写上。[`frame.c`](../../crates/capi/examples/frame.c) 是一个完整的程序，带着自己的 Direct3D 11 设备。
+`openwarband_c.dll` 导出 `openwarband_get_api(version)`，它返回一张函数表，所以程序用 `LoadLibrary` 载入就行，不用链接任何东西。`openwarband_build()` 以文字给出版本和提交，报告问题时请写上。[`frame.c`](../../crates/capi/examples/frame.c) 是一个完整的程序，带着自己的 Direct3D 11 设备。
 
 | | |
 |---|---|
@@ -154,7 +154,7 @@ Direct3D 11 的共享目标图是一张 `D3D11_RESOURCE_MISC_SHARED` 贴图。�
 | **结构体** | 以后可能加长的结构体以 `struct_size` 开头。旧程序不知道的字段取默认值。1.1 版加了：盖在材质上面的表面、不接收影子的表面、半精度浮点贴图、第三种色调曲线、天空图单独的照明强度、遮挡剔除。1.2 版加了：光晕、对比度、饱和度、多亮算白色、会适应的眼睛 |
 | **布局** | 只有定长整数、浮点数和指针。选项和开关都是 `uint32_t`，传入时检查。头文件由 Rust 的声明生成，两边不一致时测试会失败 |
 | **错误** | 函数返回 0 或错误码，`last_error` 给出文字 |
-| **panic** | 在边界上接住，返回 `WSE3_ERROR_INTERNAL`，之后这个渲染器只能销毁 |
+| **panic** | 在边界上接住，返回 `OPENWARBAND_ERROR_INTERNAL`，之后这个渲染器只能销毁 |
 | **线程** | 从别的线程调用会返回错误。库自己不建线程 |
 | **运行库** | Visual C++ 运行库已经链接在里面，只需要 Windows |
 
@@ -233,7 +233,7 @@ Rust 库能做的都在表里：静态和动态网格、文件或内存里的贴
 
 游戏里有这种贴图的材质共 114 个，换算后的能量误差都不超过 1.1%。
 
-有三条规则只属于这个游戏，写在 `wse3-stage` 里：
+有三条规则只属于这个游戏，写在 `openwarband-stage` 里：
 
 - 没有这张贴图的材质取普通表面的 0.04，因为游戏里它们不显示高光。
 - 按游戏贴图算出的钢铁常常比任何金属都亮。反射率上限取 0.6，约等于钢铁，颜色不变。
@@ -243,7 +243,7 @@ Rust 库能做的都在表里：静态和动态网格、文件或内存里的贴
 
 `SkyMap` 是一张每行高度相等的全景图：图的正中朝 +Y，右半边朝 +X，最上一行是正上方。它提供漫反射光；开了高光时，还提供反射。
 
-游戏自己的天空图只有上半球，左右方向相反，靠近地平线的行拉得更开。`wse3-stage` 按天空网格的贴图坐标把它展开，还能把成对的两张图合成高动态范围的天空。
+游戏自己的天空图只有上半球，左右方向相反，靠近地平线的行拉得更开。`openwarband-stage` 按天空网格的贴图坐标把它展开，还能把成对的两张图合成高动态范围的天空。
 
 <a id="effects"></a>
 ## 效果
@@ -308,7 +308,7 @@ Rust 库能做的都在表里：静态和动态网格、文件或内存里的贴
 
 **加一个效果。** 写一个 WGSL 文件，在 `Renderer` 里创建它的管线，在场景通道和输出通道之间加一个通道。绑定从着色器里读出，不用另写。在 `Effects` 里给它一个开关，自己做同类效果的调用方可以关掉它。
 
-**作者写的表面。** `wse3-surface` 读取并检查[文件](surfaces.md)，不需要显卡。`SurfaceCode::new` 把它放进场景着色器和阴影着色器，可以在任何线程上做，再交给 `Renderer::create_surface`。材质里写明用哪个表面，`Frame::values` 给出每个绘制项的数值。引擎着色器里以 `//@` 开头的行只在这种材质里起作用，别的材质花的时间不变。
+**作者写的表面。** `openwarband-surface` 读取并检查[文件](surfaces.md)，不需要显卡。`SurfaceCode::new` 把它放进场景着色器和阴影着色器，可以在任何线程上做，再交给 `Renderer::create_surface`。材质里写明用哪个表面，`Frame::values` 给出每个绘制项的数值。引擎着色器里以 `//@` 开头的行只在这种材质里起作用，别的材质花的时间不变。
 
 **只有一个后端有的功能。** `Capabilities` 说明设备能做什么，目前报告 `ray_query` 和 `mesh_shader`。代码询问能力，不询问是哪个后端。Direct3D 11 没有就不用，Vulkan 也不会被拖住。
 
@@ -353,7 +353,7 @@ Rust 库能做的都在表里：静态和动态网格、文件或内存里的贴
 
 所有 Vulkan 测试都开着校验层，包括它的同步检查。校验层没有载入或者有任何消息，测试就失败。有一项测试故意少写一个屏障，要求校验层发现它。
 
-仓库里没有游戏文件。这些测试标了 `ignore`，没有 `WSE3_GAME` 时运行会失败。
+仓库里没有游戏文件。这些测试标了 `ignore`，没有 `OPENWARBAND_GAME` 时运行会失败。
 
 <a id="limits-today"></a>
 ## 还在做的

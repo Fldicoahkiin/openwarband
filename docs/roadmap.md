@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Design](design.md) · **Roadmap** · [Models, animation and effects](content.md) · [AI interface](ai.md) · [Plugins in Lua](script.md) · [Provenance](provenance.md) · [中文](zh-CN/roadmap.md)
 
-The aim of WSE3 is an open-source engine that runs modules of Mount & Blade: Warband from the player's own game files, on Windows, Linux and macOS, with one public interface for plugins and AI. It is to Warband what [OpenMW](https://openmw.org/) is to The Elder Scrolls III: Morrowind. This page says in which order it gets there.
+The aim of OpenWarband is an open-source engine that runs modules of Mount & Blade: Warband from the player's own game files, on Windows, Linux and macOS, with one public interface for plugins and AI. It is to Warband what [OpenMW](https://openmw.org/) is to The Elder Scrolls III: Morrowind. This page says in which order it gets there.
 
 First it behaves like the original, then every part of it is opened for authors to change.
 
@@ -16,7 +16,7 @@ First it behaves like the original, then every part of it is opened for authors 
 - [What people need to make and share modules](#ecosystem)
 - [What comes over from existing projects](#existing)
 - [Order](#order)
-- [What is done before WSE3 is announced](#release)
+- [What is done before OpenWarband is announced](#release)
 - [What vehicle physics needs from the engine](#physics)
 - [Where rules and numbers come from](#rules)
 
@@ -60,15 +60,15 @@ The next steps of the picture come in [three groups](rendering.md#order), one at
 <a id="plugins"></a>
 ## Plugins
 
-The plugin system is part of the engine and is there as soon as WSE3 is installed. [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader) is a separate project for WSE2, which cannot load plugins by itself.
+The plugin system is part of the engine and is there as soon as OpenWarband is installed. [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader) is a separate project for WSE2, which cannot load plugins by itself.
 
 Both use the same kind of plugin: the same folder, manifest and Lua. A plugin that keeps to the documented interface runs in either. A plugin that works in only one of them says so in its manifest, the way the field `wse2` does today.
 
 | Approach | Result |
 |---|---|
 | **Part of the engine, with the plugin format of the WSE2 loader** | One thing less to install, plugins reach the whole interface of the engine, and authors write them once |
-| One loader for both engines | Almost half of it exists to get into WSE2 from outside, which WSE3 has no use for |
-| A new plugin format for WSE3 | No burden from the past, but every existing plugin has to be rewritten |
+| One loader for both engines | Almost half of it exists to get into WSE2 from outside, which OpenWarband has no use for |
+| A new plugin format for OpenWarband | No burden from the past, but every existing plugin has to be rewritten |
 
 Plugins such as `creatures` and `machines` remain folders of their own that can be updated and switched off separately.
 
@@ -95,7 +95,7 @@ One package supports both engines and has two layers:
 | Core | The computing itself: rigid bodies, the charge formula, the settings file | The same code, which does not know where it runs |
 | Connection | Gets data from the engine and hands back results | One for each engine, and thin |
 
-In WSE2 the connection replaces functions of the engine or uses Lua, and the loader opens all dynamic libraries. That stays as it is. In WSE3 the engine offers events, and nothing has to be replaced. The core has one set of tests, which runs in both and has to give the same numbers.
+In WSE2 the connection replaces functions of the engine or uses Lua, and the loader opens all dynamic libraries. That stays as it is. In OpenWarband the engine offers events, and nothing has to be replaced. The core has one set of tests, which runs in both and has to give the same numbers.
 
 <a id="operations"></a>
 ## Operations of module scripts
@@ -114,7 +114,7 @@ What modules really use comes first: the `scripts.txt` of ten modules together u
 <a id="fixed"></a>
 ## Rules that the original has built in
 
-Some rules of the original are inside of its program, where a module cannot reach them: how much health a level of Ironflesh adds, how many troops and skills there can be, what the inventory looks like. In WSE3 they can be changed like the rules of the module itself.
+Some rules of the original are inside of its program, where a module cannot reach them: how much health a level of Ironflesh adds, how many troops and skills there can be, what the inventory looks like. In OpenWarband they can be changed like the rules of the module itself.
 
 - [ ] Every such rule has a name and a default, which is the value of the original. A number is changed in a file, without code.
 - [ ] A function of your own replaces the way that something is worked out. It can be written as a module script, in Lua or as a native library.
@@ -126,7 +126,7 @@ Some rules of the original are inside of its program, where a module cannot reac
 
 Players and authors need a place to find plugins and what they depend on, as the mods of The Elder Scrolls have.
 
-It is an index in a public repository, with one file for each plugin: its name, author, license, the engines and versions it works with, its dependencies, the address of the download and the checksum. The plugin itself stays on its author's release page. Automatic checks download the file, compare the checksum and the manifest, make sure that all dependencies are in the index, and generate a website and a list for programs. WSE3 installs plugins from that list, dependencies included. Players of WSE2 download them from the website.
+It is an index in a public repository, with one file for each plugin: its name, author, license, the engines and versions it works with, its dependencies, the address of the download and the checksum. The plugin itself stays on its author's release page. Automatic checks download the file, compare the checksum and the manifest, make sure that all dependencies are in the index, and generate a website and a list for programs. OpenWarband installs plugins from that list, dependencies included. Players of WSE2 download them from the website.
 
 | Approach | Result |
 |---|---|
@@ -140,9 +140,9 @@ A plugin with a dynamic library can do anything the player's account can do. It 
 <a id="ecosystem"></a>
 ## What people need to make and share modules
 
-Over more than ten years, authors and players of Skyrim have filled the gaps below with many separate tools. In WSE3 they are planned as parts of the engine, so that they work on the same data through the same interface.
+Over more than ten years, authors and players of Skyrim have filled the gaps below with many separate tools. In OpenWarband they are planned as parts of the engine, so that they work on the same data through the same interface.
 
-| | What they use there | In WSE3 |
+| | What they use there | In OpenWarband |
 |---|---|---|
 | [ ] Extending the engine without breaking at every update | SKSE, Address Library | [One list of functions](#registry), to which functions are added and in which none changes its meaning |
 | [ ] Using several modules together | Plugins that the game stacks | A small module contains only the lines that it changes and is laid over a large one, without merging the two |
@@ -162,7 +162,7 @@ Every line of the table gets a demonstration that runs.
 <a id="existing"></a>
 ## What comes over from existing projects
 
-| What exists | Where it is | In WSE3 |
+| What exists | Where it is | In OpenWarband |
 |---|---|---|
 | Plugin manifest, dependencies and order, shared hooks, settings, data that follows the save, reloading | `loader/` in [warband-plugin-loader](https://github.com/Fldicoahkiin/warband-plugin-loader) | Part of the engine, with the same Lua code. Plugins that use only the [documented interface](https://github.com/Fldicoahkiin/warband-plugin-loader/blob/main/docs/writing-plugins.md) run unchanged |
 | `creatures`: creatures and mounts with their own skeletons, paired actions, facial expressions | The same repository, Lua | The format of the cards and the behavior stay. The engine plays any skeleton itself, so actions are no longer replaced |
@@ -174,7 +174,7 @@ Every line of the table gets a demonstration that runs.
 | Charge damage formula | [warband-charge-formula](https://github.com/Fldicoahkiin/warband-charge-formula) | Formula and settings file stay and are shared by both engines. The engine offers the event of a horse running into somebody |
 | Rigid body physics for vehicles | [warband-vehicle-physics](https://github.com/Fldicoahkiin/warband-vehicle-physics) | The physics core stays and is shared by both engines. Moved last, see [below](#physics) |
 
-The loader and its plugins for WSE2 stay maintained and get fixes. New features go into WSE3.
+The loader and its plugins for WSE2 stay maintained and get fixes. New features go into OpenWarband.
 
 <a id="order"></a>
 ## Order
@@ -198,9 +198,9 @@ Every step ends at something that can be checked, and the next one starts after 
 Step 3 is made together with an action module, which says what it needs and shows whether it is good to use. From step 4 on, an AI plays through every step over [MCP](ai.md) to check it. Multiplayer is not in this table.
 
 <a id="release"></a>
-## What is done before WSE3 is announced
+## What is done before OpenWarband is announced
 
-The code is public all the time. WSE3 is announced when every line is done. Each is confirmed by a person or an AI who took no part in making it and only follows the documentation.
+The code is public all the time. OpenWarband is announced when every line is done. Each is confirmed by a person or an AI who took no part in making it and only follows the documentation.
 
 | | Done when |
 |---|---|

@@ -2,7 +2,7 @@
 
 [README](../README.md) · [Design](design.md) · [Models, animation and effects](content.md) · **Reading models** · [Provenance](provenance.md) · [中文](zh-CN/model.md)
 
-`wse3-model` reads GLB, glTF, FBX, PMX, VMD, BVH, OBJ and SMD into one form. Animation, physics and drawing know only this form and never ask what the file was.
+`openwarband-model` reads GLB, glTF, FBX, PMX, VMD, BVH, OBJ and SMD into one form. Animation, physics and drawing know only this form and never ask what the file was.
 
 - [Read a model and pose it](#use)
 - [What a model consists of](#form)
@@ -23,7 +23,7 @@
 ## Read a model and pose it
 
 ```rust
-use wse3_model::{Readers, Rig};
+use openwarband_model::{Readers, Rig};
 
 let readers = Readers::default();
 let model = readers.open("figure.pmx")?;
@@ -42,11 +42,11 @@ let solved = rig.solve(&pose);
 
 `Readers::open` reads from a folder. For an archive, implement `Files` and pass a `Source` to `Readers::read`.
 
-Two programs in `crates/model/examples` show the rest: `inspect` lists what is in files, and `picture` draws a model with `wse3-render`.
+Two programs in `crates/model/examples` show the rest: `inspect` lists what is in files, and `picture` draws a model with `openwarband-render`.
 
 ```text
-cargo run --release -p wse3-model --example inspect -- --losses models
-cargo run --release -p wse3-model --example picture -- figure.png figure.pmx --motion dance.vmd --time 2.5
+cargo run --release -p openwarband-model --example inspect -- --losses models
+cargo run --release -p openwarband-model --example picture -- figure.png figure.pmx --motion dance.vmd --time 2.5
 ```
 
 <a id="form"></a>
@@ -247,14 +247,14 @@ The files are not in the repository, so tests that need them are ignored by defa
 
 | Variable | Folder or program |
 |---|---|
-| `WSE3_MODELS` | GLB and FBX files |
-| `WSE3_MMD` | PMX models with their images, and VMD motions |
-| `WSE3_BVH` | BVH files |
-| `WSE3_PYTHON` | A Python with numpy, trimesh and Pillow. `python` by default |
+| `OPENWARBAND_MODELS` | GLB and FBX files |
+| `OPENWARBAND_MMD` | PMX models with their images, and VMD motions |
+| `OPENWARBAND_BVH` | BVH files |
+| `OPENWARBAND_PYTHON` | A Python with numpy, trimesh and Pillow. `python` by default |
 
 ```text
-cargo test --release -p wse3-model -- --include-ignored
-cargo test --release -p wse3-model --features official --test official -- --ignored
+cargo test --release -p openwarband-model -- --include-ignored
+cargo test --release -p openwarband-model --features official --test official -- --ignored
 ```
 
 The second line builds the C++ decoders and needs CMake. They use the C++ runtime as a DLL, so on Windows it needs `RUSTFLAGS="-C target-feature=-crt-static"` and a target folder of its own.
@@ -284,7 +284,7 @@ Measured on an AMD Ryzen 5 5600.
 
 **One form with the curves of the file, instead of sampled poses.** Sampling every frame would make the readers simpler. It costs the shape of the curves between frames, memory for every bone in every frame, and the chance to edit a motion afterwards. The price is that a clip knows five kinds of curves.
 
-**The finish of a material in the terms of the file.** Turning everything into metal and roughness while reading would save the renderer a case, but cannot be undone, and gives other pictures for older materials. `wse3-render` has its own conversion for a highlight.
+**The finish of a material in the terms of the file.** Turning everything into metal and roughness while reading would save the renderer a case, but cannot be undone, and gives other pictures for older materials. `openwarband-render` has its own conversion for a highlight.
 
 **glTF without the `gltf` crate.** Its checks refuse files that require an extension it does not know, and Draco, meshopt and KTX2 are left to the caller. Reading the JSON with serde takes about as much code as working around it, and lets the reader count memory before it is used.
 

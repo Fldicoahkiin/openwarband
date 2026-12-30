@@ -70,8 +70,8 @@ plugins/
 | `id` | 文件夹的名称：小写字母、数字、`_` 和 `-` |
 | `name`、`description` | 一段文字，或 `{ zh = "…", en = "…" }` |
 | `version` | 用点隔开的数字，例如 `"1.2"` |
-| `wse3` | 需要的引擎版本，例如 `">=0.1 <2"` |
-| `wse2` | 同上，指 WSE2。只写了 `wse2`、没写 `wse3` 的插件在这里不载入 |
+| `openwarband` | 需要的引擎版本，例如 `">=0.1 <2"` |
+| `wse2` | 同上，指 WSE2。只写了 `wse2`、没写 `openwarband` 的插件在这里不载入 |
 | `modules` | 用于哪些模组，不写就是全部 |
 | `requires` | 需要的插件：`{ "creatures" }` 或 `{ creatures = ">=1.0" }` |
 | `conflicts` | 不能一起用的插件 |
@@ -424,7 +424,7 @@ LuaJIT 会把常跑的代码编译成机器码。头几遍慢，编译的那一�
 
 ### 找出慢在哪里
 
-`wse3-window` 结束时会按插件写出来，用 `--headless` 也有：
+`openwarband-window` 结束时会按插件写出来，用 `--headless` 也有：
 
 ```text
 my_mod 每一步：0.052 毫秒，一百次里九十九次在 0.269 以内
@@ -497,9 +497,9 @@ hero/main.lua:42: body:pose: number 17 of values is NaN (bone 2 "head", turn w)
 ## 运行
 
 ```sh
-wse3-window plugins                    # 一个文件夹里的全部插件
-wse3-window plugins/pillar             # 只运行其中一个
-wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
+openwarband-window plugins                    # 一个文件夹里的全部插件
+openwarband-window plugins/pillar             # 只运行其中一个
+openwarband-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 ```
 
 点一下窗口，鼠标归游戏；按 Esc 还回来；再按一次关窗。没有插件带来地面时，会有一个带台阶、斜坡和墙的院子。`--scene` 改为搭出游戏文件里的一个场景，样子和游戏里一样，镜头从第一个入口点开始。`--grounds` 是什么，见[游戏里的场景](places.md#ground)。
@@ -514,7 +514,7 @@ wse3-window plugins --game C:\Warband --scene scn_village_1 --grounds heights
 | `--hour 22`、`--grass 0.5`、`--module Native` | 场景用的：几点钟，长多少草，是哪个模组的 |
 | `--solid` | 不画场景，只用纯色画出[什么挡路](places.md#what-stops-people) |
 | `--eye 164.7,244.8,11.8 --toward 0.88,0.47,0 --fov 60` | 不管插件怎么说，画面都从这里看 |
-| `--picture village.png` | 不开窗口，画一张图。同一个镜头下，和 `wse3 place` 画的一个像素也不差 |
+| `--picture village.png` | 不开窗口，画一张图。同一个镜头下，和 `openwarband place` 画的一个像素也不差 |
 | `--validate` | 让显卡驱动检查每一次调用 |
 | `--version` | 写出这是哪个版本，是从哪个提交编译的。每次运行的第一行也是它。报告问题时请写上 |
 | `--language zh` | 插件、全部消息和 `--help` 用的语言。不写就跟随系统 |

@@ -1,12 +1,12 @@
 //! Keys, buttons, sticks and the mouse as one list of events, each with its moment.
 
 use crate::{Choice, Error, Result, Ticks};
+use openwarband_words::{Words, say};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     path::Path,
 };
-use wse3_words::{Words, say};
 
 /// A key, a button, or something that moves, by its name in [`KEYS`] or [`MOVING`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -515,7 +515,8 @@ mod tests {
         }
         let values = BTreeMap::from([("name".to_owned(), Choice::Text("步\"\n".to_owned()))]);
         recording.settings.insert("walker".to_owned(), values);
-        let path = std::env::temp_dir().join(format!("wse3-recording-{}.json", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("openwarband-recording-{}.json", std::process::id()));
         recording.write(&path).unwrap();
         assert_eq!(Recording::read(&path).unwrap(), recording);
     }

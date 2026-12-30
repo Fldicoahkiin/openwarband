@@ -10,9 +10,9 @@ use crate::{
     surfaces::{Surfaces, Wearer, Worn},
 };
 use glam::{Affine3A, DVec3, Vec3};
+use openwarband_effects::{EffectId, Eye, Start};
+use openwarband_words::{Words, say};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
-use wse3_effects::{EffectId, Eye, Start};
-use wse3_words::{Words, say};
 
 /// One loading of a plugin. Everything it made goes when it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -371,7 +371,7 @@ impl World {
     }
 
     /// Triangles of effects in this picture, for somebody who looks from here.
-    pub fn effects(&self, eye: &Eye) -> Vec<wse3_effects::Batch> {
+    pub fn effects(&self, eye: &Eye) -> Vec<openwarband_effects::Batch> {
         self.effects.show.draw(self.part as f32, eye)
     }
 

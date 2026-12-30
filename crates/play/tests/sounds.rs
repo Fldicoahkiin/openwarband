@@ -4,9 +4,9 @@
 mod support;
 
 use glam::DVec3;
+use openwarband_play::{Host, Options, Play, SoundEvent, Ticks, Whence};
 use std::{collections::HashSet, path::Path};
 use support::{Folder, no_problems, steps, texts};
-use wse3_play::{Host, Options, Play, SoundEvent, Ticks, Whence};
 
 /// Every file takes half a second, except for one that is broken.
 fn play(folder: &Folder) -> Play {

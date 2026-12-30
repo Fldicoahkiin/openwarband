@@ -7,9 +7,9 @@ use crate::{
     rigid::yaw_of,
 };
 use glam::{Quat, Vec3};
+use openwarband_model::{Clip, Turn, Vector};
+use openwarband_table::{Words, say};
 use serde::Deserialize;
-use wse3_model::{Clip, Turn, Vector};
-use wse3_table::{Words, say};
 
 /// Seconds between two looks at a movement whose feet are watched.
 const LOOK: f32 = 1.0 / 60.0;
@@ -612,7 +612,7 @@ fn above(figure: &Figure, bone: usize, local: &[Rigid]) -> Rigid {
 }
 
 /// Whether the scale that a track gives is the one the bone has at rest.
-fn still(figure: &Figure, clip: &Clip, track: &wse3_model::Track) -> bool {
+fn still(figure: &Figure, clip: &Clip, track: &openwarband_model::Track) -> bool {
     let bone = &figure.bones[figure.of_node[track.node]];
     let even = bone.parent.is_none_or(|parent| figure.bones[parent].even);
     let rest = figure.model.nodes[track.node].rest.scale;
@@ -753,8 +753,8 @@ impl Feet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openwarband_model::{Curve as Keys, CurveShape, Model, Node, Track as Keyed, Transform};
     use std::cell::Cell;
-    use wse3_model::{Curve as Keys, CurveShape, Model, Node, Track as Keyed, Transform};
 
     thread_local! {
         pub static WORK: Cell<usize> = const { Cell::new(0) };

@@ -1,7 +1,9 @@
-//! `wse3-mcp`: what an agent starts as an MCP server. It passes every line on to the running engine
+//! `openwarband-mcp`: what an agent starts as an MCP server. It passes every line on to the running engine
 //! and prints the answers, and knows nothing about the tools itself.
 
 use anyhow::Result;
+use openwarband_mcp::{client, key};
+use openwarband_version::VERSION;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -10,13 +12,11 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
-use wse3_mcp::{client, key};
-use wse3_version::VERSION;
 
-const HELP: &str = "wse3-mcp [--key FILE]
+const HELP: &str = "openwarband-mcp [--key FILE]
 
 Start this as an MCP server with standard input and output. It passes everything on to a running
-wse3-window that was started with --agent. FILE is the key file that wse3-window names; without it,
+openwarband-window that was started with --agent. FILE is the key file that openwarband-window names; without it,
 the usual one of this user.";
 
 /// What the threads of the requests share.
@@ -61,13 +61,13 @@ fn pass_on(shared: &Shared, place: &std::path::Path, message: &Value) -> Result<
 }
 
 fn main() -> Result<()> {
-    let mut place = std::env::var_os("WSE3_AGENT_KEY").map(PathBuf::from);
+    let mut place = std::env::var_os("OPENWARBAND_AGENT_KEY").map(PathBuf::from);
     let mut arguments = std::env::args_os().skip(1);
     while let Some(argument) = arguments.next() {
         match argument.to_str() {
             Some("--key") => place = arguments.next().map(PathBuf::from),
             Some("--version") => {
-                println!("wse3-mcp {VERSION}");
+                println!("openwarband-mcp {VERSION}");
                 return Ok(());
             }
             _ => {
@@ -110,7 +110,7 @@ fn main() -> Result<()> {
                     "error": {
                         "code": -32603,
                         "message": format!(
-                            "WSE3 is not open for agents. The player starts it with `wse3-window --agent`. ({error:#})"
+                            "OpenWarband is not open for agents. The player starts it with `openwarband-window --agent`. ({error:#})"
                         ),
                     },
                 })),

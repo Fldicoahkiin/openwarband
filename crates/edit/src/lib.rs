@@ -25,8 +25,8 @@ pub use names::{Known, Names};
 pub use save::{Saved, save};
 pub use text::{Line, parse, parse_line, write};
 
+use openwarband_words::{Words, say};
 use std::fmt;
-use wse3_words::{Words, say};
 
 /// Why something cannot be done, and what helps.
 #[derive(Clone, Debug, PartialEq)]

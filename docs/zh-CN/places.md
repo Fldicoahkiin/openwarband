@@ -4,7 +4,7 @@
 
 战团的一个场景，是一串名字和数字。这一页讲它怎样变成画面：文件里有什么，缺的部分用什么补，怎样加载，以及结果和原版差在哪里。
 
-文件由 `wse3-assets` 读取，其余都在 `wse3-stage` 里，命令行 `wse3` 和窗口程序 `wse3-window` 共用。渲染库拿到的只有网格、贴图、灯和绘制项，不知道有这个游戏。
+文件由 `openwarband-assets` 读取，其余都在 `openwarband-stage` 里，命令行 `openwarband` 和窗口程序 `openwarband-window` 共用。渲染库拿到的只有网格、贴图、灯和绘制项，不知道有这个游戏。
 
 - [画一个场景](#draw-a-place)
 - [文件里有什么](#what-the-files-hold)
@@ -25,11 +25,11 @@
 ## 画一个场景
 
 ```sh
-wse3 place scn_village_1 --out village.png                       # 站在第一个入口点，正午
-wse3 place scn_town_1_tavern --entry 1 --hour 22 --out tavern.png
-wse3 place scn_village_1 --eye=164.7,244.8,11.8 --toward=0.88,0.47,0 --grounds heights --out village.png
-wse3 place scn_village_1 --soldiers 1000 --soldiers-at 195,252 --grounds heights --out army.png
-wse3 tour --grounds heights > places.json                        # 把模组的场景逐个加载一遍
+openwarband place scn_village_1 --out village.png                       # 站在第一个入口点，正午
+openwarband place scn_town_1_tavern --entry 1 --hour 22 --out tavern.png
+openwarband place scn_village_1 --eye=164.7,244.8,11.8 --toward=0.88,0.47,0 --grounds heights --out village.png
+openwarband place scn_village_1 --soldiers 1000 --soldiers-at 195,252 --grounds heights --out army.png
+openwarband tour --grounds heights > places.json                        # 把模组的场景逐个加载一遍
 ```
 
 回答是 JSON：
@@ -224,7 +224,7 @@ wse3 tour --grounds heights > places.json                        # 把模组的�
 <a id="what-is-missing"></a>
 ## 原版自己没有的
 
-`wse3 tour` 在同一个设备上把原版模组的 554 个场景逐个加载并画出来，两个后端都跑过，没有错误，校验层没有消息。其中 333 个有量出的高度，213 个是室内，5 个露天但没有高度，3 个既没有地面也没有房间。
+`openwarband tour` 在同一个设备上把原版模组的 554 个场景逐个加载并画出来，两个后端都跑过，没有错误，校验层没有消息。其中 333 个有量出的高度，213 个是室内，5 个露天但没有高度，3 个既没有地面也没有房间。
 
 用过的东西都会释放：在同一个设备上把 `scn_town_1_arena` 加载再释放 400 次，显存和句柄数与第一次之后相同，进程内存一直在 654 到 692 MB 之间。`--rounds` 可以这样重复跑。
 

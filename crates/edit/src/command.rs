@@ -2,9 +2,9 @@
 
 use crate::{Area, Problem, Result};
 use glam::{DMat3, DVec3, Mat3, Vec3};
+use openwarband_assets::ObjectKind;
+use openwarband_words::say;
 use std::fmt;
-use wse3_assets::ObjectKind;
-use wse3_words::say;
 
 /// Names an object for as long as a scene is being changed, whatever happens to those before it. An
 /// object of the file has the number of its position there, from 0.

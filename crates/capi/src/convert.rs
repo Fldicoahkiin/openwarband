@@ -1,7 +1,7 @@
 //! Between the structures of the header and those of the renderer.
 
 use super::{versions::Versions, *};
-use wse3_render::{
+use openwarband_render::{
     Adaptation, Adapter, AdapterChoice, Affine, Alpha, AmbientOcclusion, Bloom, Camera, Cover,
     CoverSurface, DeviceOptions, Draw, Effects, Error, Fog, Frame, Layer, Light, LightKind,
     Material, Metal, Output, PixelFormat, Previous, Report, Shadows, SkyMap, TargetDesc,
@@ -10,28 +10,28 @@ use wse3_render::{
 
 /// What a function returns when it fails.
 pub(crate) struct Failure {
-    pub code: wse3_result,
+    pub code: openwarband_result,
     pub text: String,
 }
 
 impl Failure {
-    pub fn new(code: wse3_result, text: impl Into<String>) -> Self {
+    pub fn new(code: openwarband_result, text: impl Into<String>) -> Self {
         Self { code, text: text.into() }
     }
 
     pub fn invalid(text: impl Into<String>) -> Self {
-        Self::new(WSE3_ERROR_INVALID, text)
+        Self::new(OPENWARBAND_ERROR_INVALID, text)
     }
 }
 
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         let code = match error {
-            Error::Invalid(_) => WSE3_ERROR_INVALID,
-            Error::Unsupported(_) => WSE3_ERROR_UNSUPPORTED,
-            Error::Shader { .. } | Error::Device(_) => WSE3_ERROR_DEVICE,
-            Error::Lost => WSE3_ERROR_LOST,
-            Error::File { .. } => WSE3_ERROR_FILE,
+            Error::Invalid(_) => OPENWARBAND_ERROR_INVALID,
+            Error::Unsupported(_) => OPENWARBAND_ERROR_UNSUPPORTED,
+            Error::Shader { .. } | Error::Device(_) => OPENWARBAND_ERROR_DEVICE,
+            Error::Lost => OPENWARBAND_ERROR_LOST,
+            Error::File { .. } => OPENWARBAND_ERROR_FILE,
         };
         Self::new(code, error.to_string())
     }
@@ -100,11 +100,11 @@ const fn size<T>() -> u32 {
 }
 
 input!(
-    wse3_options,
-    wse3_options {
+    openwarband_options,
+    openwarband_options {
         struct_size: size::<Self>(),
-        api: WSE3_API_VULKAN,
-        adapter: WSE3_ADAPTER_DEFAULT,
+        api: OPENWARBAND_API_VULKAN,
+        adapter: OPENWARBAND_ADAPTER_DEFAULT,
         adapter_name: std::ptr::null(),
         adapter_luid: 0,
         anisotropy: 16,
@@ -114,10 +114,10 @@ input!(
     }
 );
 input!(
-    wse3_mesh_data,
-    wse3_mesh_data {
+    openwarband_mesh_data,
+    openwarband_mesh_data {
         struct_size: size::<Self>(),
-        vertex_size: size::<wse3_vertex>(),
+        vertex_size: size::<openwarband_vertex>(),
         vertices: std::ptr::null(),
         indices: std::ptr::null(),
         vertex_count: 0,
@@ -127,12 +127,12 @@ input!(
     }
 );
 input!(
-    wse3_texture_data,
-    wse3_texture_data {
+    openwarband_texture_data,
+    openwarband_texture_data {
         struct_size: size::<Self>(),
-        source: WSE3_TEXTURE_FILE,
-        usage: WSE3_USE_COLOR,
-        format: WSE3_PIXELS_RGBA8,
+        source: OPENWARBAND_TEXTURE_FILE,
+        usage: OPENWARBAND_USE_COLOR,
+        format: OPENWARBAND_PIXELS_RGBA8,
         path: std::ptr::null(),
         data: std::ptr::null(),
         data_size: 0,
@@ -143,8 +143,8 @@ input!(
     }
 );
 input!(
-    wse3_material_data,
-    wse3_material_data {
+    openwarband_material_data,
+    openwarband_material_data {
         struct_size: size::<Self>(),
         base_color: 0,
         normal: 0,
@@ -153,17 +153,17 @@ input!(
         reflectance: [0.04; 3],
         reflectance_limit: 1.0,
         roughness: 0.8,
-        alpha: WSE3_ALPHA_OPAQUE,
+        alpha: OPENWARBAND_ALPHA_OPAQUE,
         cutoff: 0.5,
         unlit: 0,
         two_sided: 0,
         writes_depth: 0,
         casts_shadow: 1,
-        cover: wse3_cover {
+        cover: openwarband_cover {
             mask: 0,
             mask_scale: [1.0; 2],
             mask_offset: [0.0; 2],
-            surfaces: [wse3_cover_surface {
+            surfaces: [openwarband_cover_surface {
                 base_color: 0,
                 normal: 0,
                 color: [1.0; 3],
@@ -176,22 +176,22 @@ input!(
     }
 );
 input!(
-    wse3_target_data,
-    wse3_target_data {
+    openwarband_target_data,
+    openwarband_target_data {
         struct_size: size::<Self>(),
         width: 0,
         height: 0,
-        format: WSE3_TARGET_RGBA8,
+        format: OPENWARBAND_TARGET_RGBA8,
         shared: 0,
     }
 );
 input!(
-    wse3_frame,
-    wse3_frame {
+    openwarband_frame,
+    openwarband_frame {
         struct_size: size::<Self>(),
         index: 0,
         time: 0.0,
-        camera: wse3_camera {
+        camera: openwarband_camera {
             position: [0.0; 3],
             right: [1.0, 0.0, 0.0],
             up: [0.0, 0.0, 1.0],
@@ -205,19 +205,19 @@ input!(
         },
         sky: [0.0; 3],
         ground: [0.0; 3],
-        sky_map: wse3_sky_map { texture: 0, strength: [1.0; 3], turn: 0.0, visible: 1 },
+        sky_map: openwarband_sky_map { texture: 0, strength: [1.0; 3], turn: 0.0, visible: 1 },
         fog_color: [0.0; 3],
         fog_density: 0.0,
         background: [0.0, 0.0, 0.0, 1.0],
         exposure: 1.0,
-        tone_curve: WSE3_TONE_NEUTRAL,
-        effects: wse3_effects {
+        tone_curve: OPENWARBAND_TONE_NEUTRAL,
+        effects: openwarband_effects {
             normal_maps: 1,
             specular: 1,
             shadows: 1,
             ambient_occlusion: 1,
             temporal_antialiasing: 1,
-            shadow_settings: wse3_shadows {
+            shadow_settings: openwarband_shadows {
                 distance: 80.0,
                 cascades: 4,
                 resolution: 2048,
@@ -227,11 +227,11 @@ input!(
             occlusion_radius: 0.6,
             occlusion_strength: 1.0,
         },
-        order: WSE3_ORDER_FAR_TO_NEAR,
+        order: OPENWARBAND_ORDER_FAR_TO_NEAR,
         light_count: 0,
         joint_count: 0,
         draw_count: 0,
-        draw_size: size::<wse3_draw>(),
+        draw_size: size::<openwarband_draw>(),
         lights: std::ptr::null(),
         joints: std::ptr::null(),
         draws: std::ptr::null(),
@@ -262,8 +262,8 @@ macro_rules! same_layout {
         };
     };
 }
-same_layout!(wse3_affine = Affine {});
-same_layout!(wse3_vertex = Vertex {
+same_layout!(openwarband_affine = Affine {});
+same_layout!(openwarband_vertex = Vertex {
     position = position,
     normal = normal,
     tangent = tangent,
@@ -272,7 +272,7 @@ same_layout!(wse3_vertex = Vertex {
     joints = joints,
     weights = weights
 });
-same_layout!(wse3_draw = Draw {
+same_layout!(openwarband_draw = Draw {
     mesh = mesh,
     material = material,
     transform = transform,
@@ -356,37 +356,37 @@ fn unknown<T>(what: &str, value: u32) -> Result<T, Failure> {
 
 pub(crate) fn api(value: u32) -> Result<Api, Failure> {
     match value {
-        WSE3_API_VULKAN => Ok(Api::Vulkan),
-        WSE3_API_D3D11 => Ok(Api::Direct3d11),
+        OPENWARBAND_API_VULKAN => Ok(Api::Vulkan),
+        OPENWARBAND_API_D3D11 => Ok(Api::Direct3d11),
         other => unknown("api", other),
     }
 }
 
 pub(crate) fn usage(value: u32) -> Result<TextureUse, Failure> {
     match value {
-        WSE3_USE_COLOR => Ok(TextureUse::Color),
-        WSE3_USE_DATA => Ok(TextureUse::Data),
+        OPENWARBAND_USE_COLOR => Ok(TextureUse::Color),
+        OPENWARBAND_USE_DATA => Ok(TextureUse::Data),
         other => unknown("usage", other),
     }
 }
 
 pub(crate) fn pixels(value: u32) -> Result<PixelFormat, Failure> {
     match value {
-        WSE3_PIXELS_RGBA8 => Ok(PixelFormat::Rgba8),
-        WSE3_PIXELS_BC1 => Ok(PixelFormat::Bc1),
-        WSE3_PIXELS_BC2 => Ok(PixelFormat::Bc2),
-        WSE3_PIXELS_BC3 => Ok(PixelFormat::Bc3),
-        WSE3_PIXELS_RGBA16F => Ok(PixelFormat::Rgba16Float),
+        OPENWARBAND_PIXELS_RGBA8 => Ok(PixelFormat::Rgba8),
+        OPENWARBAND_PIXELS_BC1 => Ok(PixelFormat::Bc1),
+        OPENWARBAND_PIXELS_BC2 => Ok(PixelFormat::Bc2),
+        OPENWARBAND_PIXELS_BC3 => Ok(PixelFormat::Bc3),
+        OPENWARBAND_PIXELS_RGBA16F => Ok(PixelFormat::Rgba16Float),
         other => unknown("pixel format", other),
     }
 }
 
 pub(crate) fn layer(value: u32) -> Result<Layer, Failure> {
     match value {
-        WSE3_LAYER_PICTURE => Ok(Layer::Picture),
-        WSE3_LAYER_DEPTH => Ok(Layer::Depth),
-        WSE3_LAYER_MOTION => Ok(Layer::Motion),
-        WSE3_LAYER_AMBIENT_OCCLUSION => Ok(Layer::AmbientOcclusion),
+        OPENWARBAND_LAYER_PICTURE => Ok(Layer::Picture),
+        OPENWARBAND_LAYER_DEPTH => Ok(Layer::Depth),
+        OPENWARBAND_LAYER_MOTION => Ok(Layer::Motion),
+        OPENWARBAND_LAYER_AMBIENT_OCCLUSION => Ok(Layer::AmbientOcclusion),
         other => unknown("layer", other),
     }
 }
@@ -394,15 +394,15 @@ pub(crate) fn layer(value: u32) -> Result<Layer, Failure> {
 /// # Safety
 ///
 /// `adapter_name` is NULL or points at text.
-pub(crate) unsafe fn options(options: &wse3_options) -> Result<DeviceOptions, Failure> {
+pub(crate) unsafe fn options(options: &openwarband_options) -> Result<DeviceOptions, Failure> {
     let adapter = match options.adapter {
-        WSE3_ADAPTER_DEFAULT => AdapterChoice::Default,
+        OPENWARBAND_ADAPTER_DEFAULT => AdapterChoice::Default,
         // SAFETY: as the caller promises.
-        WSE3_ADAPTER_NAMED => {
+        OPENWARBAND_ADAPTER_NAMED => {
             AdapterChoice::Named(unsafe { text(options.adapter_name, "adapter_name")? }.into())
         }
-        WSE3_ADAPTER_LUID => AdapterChoice::Luid(options.adapter_luid),
-        WSE3_ADAPTER_SOFTWARE => AdapterChoice::Software,
+        OPENWARBAND_ADAPTER_LUID => AdapterChoice::Luid(options.adapter_luid),
+        OPENWARBAND_ADAPTER_SOFTWARE => AdapterChoice::Software,
         other => return unknown("adapter", other),
     };
     Ok(DeviceOptions {
@@ -414,15 +414,15 @@ pub(crate) unsafe fn options(options: &wse3_options) -> Result<DeviceOptions, Fa
     })
 }
 
-pub(crate) fn adapter(adapter: &Adapter) -> wse3_adapter {
-    wse3_adapter {
+pub(crate) fn adapter(adapter: &Adapter) -> openwarband_adapter {
+    openwarband_adapter {
         name: write_text(&adapter.name),
         version: write_text(&adapter.version),
         driver: write_text(&adapter.driver),
         luid: adapter.luid.unwrap_or_default(),
         api: match adapter.api {
-            Api::Vulkan => WSE3_API_VULKAN,
-            Api::Direct3d11 => WSE3_API_D3D11,
+            Api::Vulkan => OPENWARBAND_API_VULKAN,
+            Api::Direct3d11 => OPENWARBAND_API_D3D11,
         },
         validation: adapter.validation.into(),
         ray_query: adapter.capabilities.ray_query.into(),
@@ -431,9 +431,9 @@ pub(crate) fn adapter(adapter: &Adapter) -> wse3_adapter {
     }
 }
 
-pub(crate) fn material(data: &wse3_material_data) -> Result<Material, Failure> {
-    let texture = |id: wse3_texture| (id != 0).then_some(TextureId(id));
-    let surface = |data: wse3_cover_surface| {
+pub(crate) fn material(data: &openwarband_material_data) -> Result<Material, Failure> {
+    let texture = |id: openwarband_texture| (id != 0).then_some(TextureId(id));
+    let surface = |data: openwarband_cover_surface| {
         Some(CoverSurface {
             base_color: texture(data.base_color)?,
             normal: texture(data.normal),
@@ -451,11 +451,11 @@ pub(crate) fn material(data: &wse3_material_data) -> Result<Material, Failure> {
         reflectance_limit: data.reflectance_limit,
         roughness: data.roughness,
         alpha: match data.alpha {
-            WSE3_ALPHA_OPAQUE => Alpha::Opaque,
-            WSE3_ALPHA_MASK => Alpha::Mask(data.cutoff),
-            WSE3_ALPHA_BLEND => Alpha::Blend,
-            WSE3_ALPHA_ADD => Alpha::Add,
-            WSE3_ALPHA_MULTIPLY => Alpha::Multiply,
+            OPENWARBAND_ALPHA_OPAQUE => Alpha::Opaque,
+            OPENWARBAND_ALPHA_MASK => Alpha::Mask(data.cutoff),
+            OPENWARBAND_ALPHA_BLEND => Alpha::Blend,
+            OPENWARBAND_ALPHA_ADD => Alpha::Add,
+            OPENWARBAND_ALPHA_MULTIPLY => Alpha::Multiply,
             other => return unknown("alpha", other),
         },
         unlit: data.unlit != 0,
@@ -481,25 +481,25 @@ pub(crate) fn material(data: &wse3_material_data) -> Result<Material, Failure> {
     })
 }
 
-pub(crate) fn target(data: &wse3_target_data) -> Result<TargetDesc, Failure> {
+pub(crate) fn target(data: &openwarband_target_data) -> Result<TargetDesc, Failure> {
     Ok(TargetDesc {
         size: [data.width, data.height],
         format: match data.format {
-            WSE3_TARGET_RGBA8 => TargetFormat::Rgba8,
-            WSE3_TARGET_BGRA8 => TargetFormat::Bgra8,
-            WSE3_TARGET_RGBA16F => TargetFormat::Rgba16Float,
+            OPENWARBAND_TARGET_RGBA8 => TargetFormat::Rgba8,
+            OPENWARBAND_TARGET_BGRA8 => TargetFormat::Bgra8,
+            OPENWARBAND_TARGET_RGBA16F => TargetFormat::Rgba16Float,
             other => return unknown("target format", other),
         },
         shared: data.shared != 0,
     })
 }
 
-pub(crate) fn lights(lights: &[wse3_light]) -> Result<Vec<Light>, Failure> {
-    let light = |light: &wse3_light| {
+pub(crate) fn lights(lights: &[openwarband_light]) -> Result<Vec<Light>, Failure> {
+    let light = |light: &openwarband_light| {
         Ok(Light {
             kind: match light.kind {
-                WSE3_LIGHT_DIRECTIONAL => LightKind::Directional,
-                WSE3_LIGHT_POINT => LightKind::Point,
+                OPENWARBAND_LIGHT_DIRECTIONAL => LightKind::Directional,
+                OPENWARBAND_LIGHT_POINT => LightKind::Point,
                 other => return unknown("light", other),
             },
             place: light.place,
@@ -515,16 +515,17 @@ pub(crate) fn lights(lights: &[wse3_light]) -> Result<Vec<Light>, Failure> {
 ///
 /// The arrays of the frame are as long as their counts say.
 pub(crate) unsafe fn frame<'a>(
-    frame: &wse3_frame,
+    frame: &openwarband_frame,
     lights: &'a [Light],
 ) -> Result<Frame<'a>, Failure> {
-    if frame.draw_size as usize != size_of::<wse3_draw>() {
-        return Err(Failure::invalid("draw_size is not sizeof(wse3_draw)"));
+    if frame.draw_size as usize != size_of::<openwarband_draw>() {
+        return Err(Failure::invalid("draw_size is not sizeof(openwarband_draw)"));
     }
     // SAFETY: as the caller promises. `same_layout` lets the arrays pass as the renderer's own.
     let (joints, draws, previous) = unsafe {
-        let affines =
-            |pointer: *const wse3_affine, count, name| array(pointer.cast::<Affine>(), count, name);
+        let affines = |pointer: *const openwarband_affine, count, name| {
+            array(pointer.cast::<Affine>(), count, name)
+        };
         let previous = match frame.previous_transforms.is_null() {
             true => None,
             false => Some(Previous {
@@ -542,7 +543,7 @@ pub(crate) unsafe fn frame<'a>(
             previous,
         )
     };
-    let wse3_camera { position, right, up, forward, .. } = frame.camera;
+    let openwarband_camera { position, right, up, forward, .. } = frame.camera;
     let effects = &frame.effects;
     let shadows = &effects.shadow_settings;
     Ok(Frame {
@@ -593,8 +594,8 @@ pub(crate) unsafe fn frame<'a>(
         output: Output {
             exposure: frame.exposure,
             tone_curve: match frame.tone_curve {
-                WSE3_TONE_NONE => ToneCurve::None,
-                WSE3_TONE_FILM => ToneCurve::Film,
+                OPENWARBAND_TONE_NONE => ToneCurve::None,
+                OPENWARBAND_TONE_FILM => ToneCurve::Film,
                 // What was not 0 meant this before there was a choice.
                 _ => ToneCurve::Neutral,
             },
@@ -612,8 +613,8 @@ pub(crate) unsafe fn frame<'a>(
         only_light: &[],
         values: &[],
         order: match frame.order {
-            WSE3_ORDER_FAR_TO_NEAR => TransparentOrder::FarToNear,
-            WSE3_ORDER_AS_GIVEN => TransparentOrder::AsGiven,
+            OPENWARBAND_ORDER_FAR_TO_NEAR => TransparentOrder::FarToNear,
+            OPENWARBAND_ORDER_AS_GIVEN => TransparentOrder::AsGiven,
             other => return unknown("order", other),
         },
         occlusion_culling: frame.occlusion_culling != 0,
@@ -624,11 +625,14 @@ pub(crate) unsafe fn frame<'a>(
 /// # Safety
 ///
 /// `out` is NULL or points at a report whose size its first field says.
-pub(crate) unsafe fn write_report(report: &Report, out: *mut wse3_report) -> Result<(), Failure> {
+pub(crate) unsafe fn write_report(
+    report: &Report,
+    out: *mut openwarband_report,
+) -> Result<(), Failure> {
     if out.is_null() {
         return Ok(());
     }
-    let mut made = wse3_report {
+    let mut made = openwarband_report {
         struct_size: 0,
         draws: report.draws as u32,
         visible: report.visible as u32,
@@ -637,8 +641,12 @@ pub(crate) unsafe fn write_report(report: &Report, out: *mut wse3_report) -> Res
         cpu: report.cpu.as_secs_f32() * 1000.0,
         waited: report.waited.as_secs_f32() * 1000.0,
         cascade_count: report.cascades.len() as u32,
-        cascades: [wse3_cascade { start: 0.0, end: 0.0, texel: 0.0, view_projection: [0.0; 16] };
-            4],
+        cascades: [openwarband_cascade {
+            start: 0.0,
+            end: 0.0,
+            texel: 0.0,
+            view_projection: [0.0; 16],
+        }; 4],
     };
     for (to, from) in made.cascades.iter_mut().zip(&report.cascades) {
         to.start = from.start;
@@ -648,9 +656,9 @@ pub(crate) unsafe fn write_report(report: &Report, out: *mut wse3_report) -> Res
     }
     // SAFETY: as the caller promises. No more is written than the caller has room for.
     unsafe {
-        let size = (out.cast::<u32>().read() as usize).min(size_of::<wse3_report>());
+        let size = (out.cast::<u32>().read() as usize).min(size_of::<openwarband_report>());
         if size < size_of::<u32>() {
-            return Err(Failure::invalid("struct_size of wse3_report is not set"));
+            return Err(Failure::invalid("struct_size of openwarband_report is not set"));
         }
         made.struct_size = size as u32;
         std::ptr::copy_nonoverlapping((&raw const made).cast::<u8>(), out.cast(), size);

@@ -33,13 +33,13 @@ pub use graph::{
 };
 pub use leftover::{Fade, Leftover};
 pub use movement::{About, Movement, Stand, abouts};
+pub use openwarband_table::{Language, Problem, Words};
 pub use person::{Blow, Doing, Person, STEP};
 pub use physique::{Joint, Part, Physique};
 pub use playing::{Cause, Told};
 pub use rigid::{Rigid, wrap, yaw_of};
 pub use touch::{Hit, Target, TargetId, Touch, Whom};
 pub use world::{PersonId, SolidId, Times, World};
-pub use wse3_table::{Language, Problem, Words};
 
 use std::path::{Path, PathBuf};
 
@@ -49,7 +49,7 @@ pub enum Error {
     #[error("{0}")]
     Figure(Words),
     #[error(transparent)]
-    Model(#[from] wse3_model::Error),
+    Model(#[from] openwarband_model::Error),
     #[error("{path}: {source}")]
     File { path: PathBuf, source: std::io::Error },
     /// Mistakes in a graph, each with its file and line.

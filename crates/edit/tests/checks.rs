@@ -1,8 +1,14 @@
 //! What the checks say about the scenes of a whole module, which people have made with care.
 //!
-//! `WSE3_GAME` is the folder of the game and `WSE3_GROUNDS` that of the measured heights.
-//! `WSE3_CHECK` names a scene of which every finding is printed.
+//! `OPENWARBAND_GAME` is the folder of the game and `OPENWARBAND_GROUNDS` that of the measured heights.
+//! `OPENWARBAND_CHECK` names a scene of which every finding is printed.
 
+use openwarband_assets::{Library, Scene};
+use openwarband_edit::{
+    Draft, Names, Site,
+    check::{Checker, Fault, Module},
+};
+use openwarband_stage::ground::Heights;
 use std::{
     collections::BTreeMap,
     path::PathBuf,
@@ -12,12 +18,6 @@ use std::{
     },
     time::Instant,
 };
-use wse3_assets::{Library, Scene};
-use wse3_edit::{
-    Draft, Names, Site,
-    check::{Checker, Fault, Module},
-};
-use wse3_stage::ground::Heights;
 
 #[derive(Default)]
 struct Sum {
@@ -29,12 +29,12 @@ struct Sum {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and WSE3_GROUNDS"]
+#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_GROUNDS"]
 fn scenes_that_people_have_made_are_mostly_quiet() {
     let folder = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
-    let library = Library::open(&folder("WSE3_GAME"), "Native").unwrap();
-    let grounds = folder("WSE3_GROUNDS");
-    let wanted = std::env::var("WSE3_CHECK").ok();
+    let library = Library::open(&folder("OPENWARBAND_GAME"), "Native").unwrap();
+    let grounds = folder("OPENWARBAND_GROUNDS");
+    let wanted = std::env::var("OPENWARBAND_CHECK").ok();
     let scenes: Vec<&Scene> = library
         .scenes
         .iter()

@@ -1,18 +1,18 @@
-//! An agent with the official SDK plays in scenes of the game: it starts `wse3-mcp`, as a client
+//! An agent with the official SDK plays in scenes of the game: it starts `openwarband-mcp`, as a client
 //! does, which finds the running program.
 //!
-//! Needs `WSE3_GAME`, the heights of the grounds in `WSE3_REFERENCE/ground`, a graphics card, and
-//! `cargo build -p wse3-mcp`. `WSE3_OUT` names a folder for the pictures.
+//! Needs `OPENWARBAND_GAME`, the heights of the grounds in `OPENWARBAND_REFERENCE/ground`, a graphics card, and
+//! `cargo build -p openwarband-mcp`. `OPENWARBAND_OUT` names a folder for the pictures.
 
 mod support;
 
+use openwarband_mcp::key::Key;
 use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
     net::TcpStream,
 };
 use support::Game;
-use wse3_mcp::key::Key;
 
 async fn picture(game: &Game, name: &str) -> String {
     game.seen(name, "picture", json!({ "width": 960 })).await
@@ -49,7 +49,7 @@ fn place(answer: &Value) -> [f64; 3] {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE, a graphics card and wse3-mcp"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE, a graphics card and openwarband-mcp"]
 async fn it_goes_upstairs_in_the_tavern() {
     let game = Game::start("scn_town_1_tavern", "player", |_| ()).await;
     // Everything downstairs is at a height of 0.
@@ -68,7 +68,7 @@ async fn it_goes_upstairs_in_the_tavern() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE, a graphics card and wse3-mcp"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE, a graphics card and openwarband-mcp"]
 async fn it_enters_a_shed_in_the_village_and_stands_before_a_house() {
     let game = Game::start("scn_village_1", "player", |_| ()).await;
     // What a player does who does not see any shed from the start: go on a little and look again.

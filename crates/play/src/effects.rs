@@ -5,13 +5,13 @@
 
 use crate::{Playing, VoiceId, Whence, plugin::files, scene::Scene, world::Owner};
 use glam::{DVec3, Vec3};
+use openwarband_effects::{Around, Effect, EffectId, Heard, Needs, Problem, Show, Start};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::Arc,
     time::SystemTime,
 };
-use wse3_effects::{Around, Effect, EffectId, Heard, Needs, Problem, Show, Start};
 
 /// Files of effects that one loading of a plugin may use.
 const MOST_FILES: usize = 200;
@@ -40,7 +40,7 @@ pub struct Effects {
     files: BTreeMap<(Owner, String), Read>,
     /// Seconds of the sounds in them.
     lengths: HashMap<Arc<Path>, f64>,
-    voices: HashMap<wse3_effects::VoiceId, VoiceId>,
+    voices: HashMap<openwarband_effects::VoiceId, VoiceId>,
     /// Effects without a seed so far, in steps and in frames.
     dealt: [u64; 2],
 }
@@ -88,10 +88,10 @@ fn read(
     let place = find(path, 0)?;
     let wrong = |why: String| Problem::new(0, format!("{path}: {why}"));
     let size = std::fs::metadata(&place).map_err(|error| wrong(error.to_string()))?.len();
-    if size > wse3_effects::MOST_BYTES as u64 {
+    if size > openwarband_effects::MOST_BYTES as u64 {
         return Err(wrong(format!(
             "it has {size} bytes; {} are the most",
-            wse3_effects::MOST_BYTES
+            openwarband_effects::MOST_BYTES
         )));
     }
     let text = std::fs::read(&place).map_err(|error| wrong(error.to_string()))?;
@@ -237,7 +237,7 @@ impl Effects {
     }
 
     /// Remembers the number that a voice got which goes on until it is stopped.
-    pub fn name(&mut self, voice: wse3_effects::VoiceId, number: VoiceId) {
+    pub fn name(&mut self, voice: openwarband_effects::VoiceId, number: VoiceId) {
         self.voices.insert(voice, number);
     }
 
@@ -252,7 +252,7 @@ impl Effects {
 
 /// What happens to a voice.
 pub enum Voice {
-    Start(Option<wse3_effects::VoiceId>, Owner, Arc<Path>, f64, Playing),
+    Start(Option<openwarband_effects::VoiceId>, Owner, Arc<Path>, f64, Playing),
     Change(VoiceId, DVec3, f32, f32),
     Stop(VoiceId, f32),
 }

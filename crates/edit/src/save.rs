@@ -1,14 +1,14 @@
 //! Writes a scene file so that there is a whole one at every moment, whatever happens meanwhile.
 
 use crate::{Problem, Result};
+use openwarband_assets::SceneDocument;
+use openwarband_words::say;
 use std::{
     ffi::OsString,
     fs::File,
     io::{self, Write},
     path::{Path, PathBuf},
 };
-use wse3_assets::SceneDocument;
-use wse3_words::say;
 
 /// What was written.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,7 +49,7 @@ fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Whenever this is cut short, by a crash or a power failure, the file is either the old one or the
 /// new one. A scene that could not be read again is not written at all.
 pub fn save(path: &Path, bytes: &[u8]) -> Result<Saved> {
-    let wrong = |error: wse3_assets::Error| {
+    let wrong = |error: openwarband_assets::Error| {
         Problem::new(
             "bad_file",
             say!(
@@ -61,7 +61,7 @@ pub fn save(path: &Path, bytes: &[u8]) -> Result<Saved> {
     };
     let again = SceneDocument::parse(bytes).and_then(|document| document.write()).map_err(wrong)?;
     if again != bytes {
-        return Err(wrong(wse3_assets::Error::Format("it reads as something else".into())));
+        return Err(wrong(openwarband_assets::Error::Format("it reads as something else".into())));
     }
     let failed = |error: io::Error| {
         let file = path.display();

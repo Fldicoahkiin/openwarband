@@ -1,5 +1,6 @@
 //! A small program with a gate for agents.
 
+use openwarband_mcp::{About, Answer, Gate, Tool, key::Key};
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
@@ -10,7 +11,6 @@ use std::{
     thread::JoinHandle,
     time::Duration,
 };
-use wse3_mcp::{About, Answer, Gate, Tool, key::Key};
 
 pub struct Program {
     pub key_file: PathBuf,
@@ -29,7 +29,8 @@ fn tool(name: &str, schema: Value, changes: bool) -> Tool {
 impl Program {
     /// `name` keeps tests that run at the same time apart.
     pub fn start(name: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!("wse3-mcp-{}-{name}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("openwarband-mcp-{}-{name}", std::process::id()));
         let key_file = folder.join("agent.json");
         let any = json!({ "type": "object" });
         let about = About {

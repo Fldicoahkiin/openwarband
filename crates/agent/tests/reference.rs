@@ -2,11 +2,11 @@
 //! it.
 //!
 //! After a change, write them again with
-//! `WSE3_WRITE_REFERENCE=1 cargo test -p wse3-agent --test reference`.
+//! `OPENWARBAND_WRITE_REFERENCE=1 cargo test -p openwarband-agent --test reference`.
 
+use openwarband_agent::reference;
+use openwarband_play::Language;
 use std::path::Path;
-use wse3_agent::reference;
-use wse3_play::Language;
 
 #[test]
 fn the_pages_match_the_tools() {
@@ -15,7 +15,7 @@ fn the_pages_match_the_tools() {
         [("ai-tools.md", Language::English), ("zh-CN/ai-tools.md", Language::Chinese)]
     {
         let (path, text) = (docs.join(file), reference(language));
-        if std::env::var_os("WSE3_WRITE_REFERENCE").is_some() {
+        if std::env::var_os("OPENWARBAND_WRITE_REFERENCE").is_some() {
             std::fs::write(&path, &text).unwrap();
         }
         let current = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");

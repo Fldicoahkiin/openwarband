@@ -1,14 +1,14 @@
-# WSE3: Warband Standalone Engine
+# OpenWarband
 
 **English** · [简体中文](README.zh-CN.md)
 
-WSE3 is an open-source engine in development for modules of Mount & Blade: Warband, written in Rust. It is standalone: a program of its own that does not run inside the program of the game. It reads the files of the game that you own, draws them with Vulkan 1.3 or Direct3D 11, and runs plugins in Lua. An AI on the same computer can use it through [MCP](docs/ai.md).
+OpenWarband is an open-source engine in development that runs modules of Mount & Blade: Warband, written in Rust. It is to Warband what [OpenMW](https://openmw.org/) is to Morrowind: a program of its own that reads the files of the game that you own, and takes the place of the program of the game. It draws with Vulkan 1.3 or Direct3D 11 and runs plugins in Lua. An AI on the same computer can use it through [MCP](docs/ai.md).
 
-**This is an unofficial project.** WSE3 stands for Warband Standalone Engine. It is not a version of Warband Script Enhancer (WSE) or of WSE2, contains none of their code, and is neither made nor approved by their authors or by TaleWorlds Entertainment. It comes without files of the game.
+**It cannot play a module yet.** Scenes, movement, effects and plugins work. Module scripts, menus, battles and the campaign are being built, in the order of the [roadmap](docs/roadmap.md#order).
 
-The 3 belongs to the name and is no version number. The name follows WSE and WSE2, which extended the engine of Warband first: see [Thanks](#thanks).
+**This is an unofficial project.** It is neither made nor approved by TaleWorlds Entertainment or by the authors of WSE and WSE2, and contains none of their code. It comes without files of the game.
 
-The pages describe WSE3 as it is going to be. What is still being built carries the mark `[ ]`. Everything else works and has been tested or measured.
+The pages describe OpenWarband as it is going to be. What is still being built carries the mark `[ ]`. Everything else works and has been tested or measured.
 
 - [How it relates to the game](#relation)
 - [What it does](#state)
@@ -23,16 +23,16 @@ The pages describe WSE3 as it is going to be. What is still being built carries 
 <a id="relation"></a>
 ## How it relates to the game
 
-WSE3 needs the game that you own, for its models, pictures, scenes and texts. It does not use, change or contain the program of the game.
+OpenWarband needs the game that you own, for its models, pictures, scenes and texts. It does not use, change or contain the program of the game.
 
 | | How it works | Program that runs |
 |---|---|---|
 | WSE | Is loaded into the program of the game and extends it there | The one of the game |
 | WSE2 | Implements the game again and comes with a program of its own | The one of WSE2 |
-| WSE3 | Is written from scratch, reads the files of the game and comes with a program of its own | The one of WSE3 |
+| OpenWarband | Is written from scratch, reads the files of the game and comes with a program of its own | The one of OpenWarband |
 
-- **They live side by side.** The game, WSE2 and WSE3 can all be installed, and you start the one that you want. Removing WSE3 leaves the game as it was.
-- **Why a program of its own:** drawing, skeletons, movement and the main loop are all inside of the program. WSE3 brings its own for each of them, and so can decide how they work and run on other systems.
+- **They live side by side.** The game, WSE2 and OpenWarband can all be installed, and you start the one that you want. Removing OpenWarband leaves the game as it was.
+- **Why a program of its own:** drawing, skeletons, movement and the main loop are all inside of the program. OpenWarband brings its own for each of them, and so can decide how they work and run on other systems.
 - **What it costs:** everything that the program of the game does has to be written again. Battles and the campaign are not there yet, so a whole game is played with the original or with WSE2 for now.
 
 <a id="state"></a>
@@ -98,13 +98,13 @@ WSE3 needs the game that you own, for its models, pictures, scenes and texts. It
 You need [Rust](https://rustup.rs) and a graphics card with Vulkan 1.3, or Windows for Direct3D 11.
 
 ```sh
-cargo run --release --bin wse3-window -- examples/plugins/blockman
+cargo run --release --bin openwarband-window -- examples/plugins/blockman
 ```
 
 Walk with W A S D, jump with space. A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. `examples/plugins/brawl` is a fight: five men with staffs come at you, and the left button strikes. With your own copy of the game you can walk through its places:
 
 ```sh
-cargo run --release --bin wse3-window -- examples/plugins/blockman --game "C:/Games/MountBlade Warband" --scene scn_town_1_tavern
+cargo run --release --bin openwarband-window -- examples/plugins/blockman --game "C:/Games/MountBlade Warband" --scene scn_town_1_tavern
 ```
 
 `--game` names the folder that holds `CommonRes`, `Textures` and `Modules`. The game generates the shape of the ground outdoors, so it is in no file: [Places](docs/places.md#ground) says how to give it.
@@ -153,18 +153,18 @@ let target = renderer.create_target(&TargetDesc { size, format: TargetFormat::Bg
 renderer.render(target, &frame)?;
 ```
 
-`cargo build --release -p wse3-capi` makes `wse3_c.dll` for C and anything that can call it. The interface is in [`wse3.h`](crates/capi/include/wse3.h), and [`frame.c`](crates/capi/examples/frame.c) is a whole program that draws into its own Direct3D 11 texture.
+`cargo build --release -p openwarband-capi` makes `openwarband_c.dll` for C and anything that can call it. The interface is in [`openwarband.h`](crates/capi/include/openwarband.h), and [`frame.c`](crates/capi/examples/frame.c) is a whole program that draws into its own Direct3D 11 texture.
 
 <a id="test"></a>
 ## Test
 
 ```sh
 cargo test                                      # needs neither a graphics card nor the game
-WSE3_GAME=... WSE3_REFERENCE=... cargo test -- --include-ignored   # needs both, and what follows
+OPENWARBAND_GAME=... OPENWARBAND_REFERENCE=... cargo test -- --include-ignored   # needs both, and what follows
 python3 tools/docs.py                           # both languages of every page, and all links
 ```
 
-`WSE3_REFERENCE` names a folder with measurements from your own game: places of props in `props` and heights of the ground in `ground`, as `crates/cli/tests/scenes.rs` describes them.
+`OPENWARBAND_REFERENCE` names a folder with measurements from your own game: places of props in `props` and heights of the ground in `ground`, as `crates/cli/tests/scenes.rs` describes them.
 
 The second command also needs Windows, Visual C++, Python with numpy and Pillow, and the Vulkan validation layer. Every test on Vulkan fails if the layer is not loaded. Install the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home), or copy it and set `VK_ADD_LAYER_PATH` to its `Bin` folder. The Vulkan loader ignores that variable in a program that runs as administrator.
 
@@ -181,14 +181,14 @@ The second command also needs Windows, Visual C++, Python with numpy and Pillow,
 <a id="thanks"></a>
 ## Thanks
 
-Without the work of those who came before, there would be no WSE3.
+Without the work of those who came before, there would be no OpenWarband.
 
 - **Warband Script Enhancer (WSE)**, begun by cmpxchg8b and carried on by [K700](https://github.com/Ruslan-700/WSE), gave modules operations, scripts and triggers that the game did not have, and repaired faults of its engine.
 - **[Warband Script Enhancer 2 (WSE2)](https://github.com/Ruslan-700/WSE2-Releases)** by K700 rebuilt the program of the game, and brought it hundreds of operations, scripts in Lua and a 64-bit version. It is still being developed.
-- **[OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)** by zhangzhao-gg reads and shows the resources of the game, and parts of WSE3 are adapted from it.
+- **[OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)** by zhangzhao-gg reads and shows the resources of the game, and parts of OpenWarband are adapted from it.
 - **The developers of Warband modules** who gave ideas, samples and advice, and said what they need.
 - **TaleWorlds Entertainment** made the game and published its module system, and so made all of this possible.
 
-Being named here does not mean that anybody approves of WSE3 or answers for it.
+Being named here does not mean that anybody approves of OpenWarband or answers for it.
 
 [MIT](LICENSE). Parts are adapted from [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio), see [THIRD_PARTY.md](THIRD_PARTY.md). Mount & Blade is a trademark of TaleWorlds Entertainment, named here to say which game the engine is for.

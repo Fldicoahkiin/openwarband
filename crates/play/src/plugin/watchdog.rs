@@ -2,7 +2,7 @@
 //!
 //! A thread looks at how long the thread with the scripts has been working. When a call takes too
 //! long, it sets a hook in LuaJIT that runs before the next instruction and raises an error. LuaJIT
-//! allows that from another thread, and `wse3-luajit` is built so that compiled loops look for the
+//! allows that from another thread, and `openwarband-luajit` is built so that compiled loops look for the
 //! hook too.
 
 use super::processor::ThreadClock;
@@ -94,7 +94,8 @@ impl Watchdog {
                 }
             }
         };
-        let thread = std::thread::Builder::new().name("wse3 script watchdog".into()).spawn(look);
+        let thread =
+            std::thread::Builder::new().name("openwarband script watchdog".into()).spawn(look);
         Self { shared, thread: Some(thread.expect("a thread for the watchdog")) }
     }
 

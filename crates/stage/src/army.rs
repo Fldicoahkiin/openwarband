@@ -7,8 +7,8 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use glam::{Affine3A, Vec2, Vec3};
+use openwarband_assets::{Item, ItemKind, Library, Troop};
 use std::collections::HashMap;
-use wse3_assets::{Item, ItemKind, Library, Troop};
 
 /// Metres that people keep from walls and other props.
 const ROOM: f32 = 0.4;

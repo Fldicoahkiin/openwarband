@@ -8,9 +8,9 @@ use crate::{
     arrange::{Arrange, Count, Facing, How},
     command::{Cells, Target},
 };
+use openwarband_assets::ObjectKind;
+use openwarband_words::{Words, say};
 use std::{fmt, iter::Peekable, str::FromStr, str::SplitWhitespace};
-use wse3_assets::ObjectKind;
-use wse3_words::{Words, say};
 
 /// A line of a script that is not empty.
 #[derive(Clone, Debug, PartialEq)]

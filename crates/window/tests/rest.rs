@@ -1,22 +1,24 @@
 //! A figure whose bones are all at rest looks like its file.
 //!
-//! `WSE3_PLUGIN` names the folder of the action mod. Its `character/rig.json` is the skeleton that
+//! `OPENWARBAND_PLUGIN` names the folder of the action mod. Its `character/rig.json` is the skeleton that
 //! the mod itself works with: Z up, facing +Y, written by another program than the model.
 
-use std::path::{Path, PathBuf};
-use wse3_play::Ticks;
-use wse3_render::DeviceOptions;
-use wse3_window::{
+use openwarband_play::Ticks;
+use openwarband_render::DeviceOptions;
+use openwarband_window::{
     models::Library,
     session::{Session, Setup},
 };
+use std::path::{Path, PathBuf};
 
 fn mod_folder() -> PathBuf {
-    std::env::var_os("WSE3_PLUGIN").expect("WSE3_PLUGIN names the folder of the action mod").into()
+    std::env::var_os("OPENWARBAND_PLUGIN")
+        .expect("OPENWARBAND_PLUGIN names the folder of the action mod")
+        .into()
 }
 
 #[test]
-#[ignore = "needs WSE3_PLUGIN"]
+#[ignore = "needs OPENWARBAND_PLUGIN"]
 fn bones_of_a_file_are_where_its_author_put_them() {
     let folder = mod_folder().join("character");
     let loaded = Library::default().load(&folder.join("hero.glb")).unwrap();
@@ -81,10 +83,10 @@ fn save(path: &Path, pixels: &[u8]) {
 }
 
 #[test]
-#[ignore = "needs WSE3_PLUGIN and a graphics card"]
+#[ignore = "needs OPENWARBAND_PLUGIN and a graphics card"]
 fn a_figure_at_rest_gives_the_picture_of_its_file() {
     let run = || {
-        let folder = std::env::temp_dir().join(format!("wse3-rest-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("openwarband-rest-{}", std::process::id()));
         // From ahead, so that it shows its face. With a shape of its own it gets no yard.
         let look = "plugin.scene.add_shape({ 0, 0, -9, 1, 0, -9, 0, 1, -9 })
             plugin.set_view({ x = 0.9, y = 2.6, z = 1.3, yaw = math.pi - 0.33, pitch = -0.12, fov = 0.8 })\n";
@@ -102,7 +104,7 @@ fn a_figure_at_rest_gives_the_picture_of_its_file() {
             let pixels = a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0);
             pixels.filter(|(a, b)| a != b).count()
         };
-        if let Some(out) = std::env::var_os("WSE3_OUT") {
+        if let Some(out) = std::env::var_os("OPENWARBAND_OUT") {
             for (name, pixels) in [("file", &file), ("posed", &posed)] {
                 save(&PathBuf::from(&out).join(format!("rest_{name}.png")), pixels);
             }
@@ -114,5 +116,10 @@ fn a_figure_at_rest_gives_the_picture_of_its_file() {
         assert!(apart(&file, &nothing) > 20_000);
         assert_eq!(apart(&file, &posed), 0, "pixels differ");
     };
-    std::thread::Builder::new().stack_size(wse3_play::STACK).spawn(run).unwrap().join().unwrap();
+    std::thread::Builder::new()
+        .stack_size(openwarband_play::STACK)
+        .spawn(run)
+        .unwrap()
+        .join()
+        .unwrap();
 }

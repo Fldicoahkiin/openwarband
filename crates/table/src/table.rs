@@ -1,8 +1,8 @@
 //! From text to tables.
 
 use crate::{Problem, short};
+use openwarband_words::{Words, say};
 use std::collections::HashSet;
-use wse3_words::{Words, say};
 
 /// Bytes that a file may have.
 pub const MOST_BYTES: usize = 1 << 20;

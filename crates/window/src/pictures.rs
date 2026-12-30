@@ -1,6 +1,9 @@
 //! Pictures on particles, from their files to the renderer.
 
 use anyhow::Result;
+use openwarband_effects::Sprite;
+use openwarband_model::{Image, ImageData, PixelsFormat, Room};
+use openwarband_render::{PixelFormat, Renderer, TextureId, TextureSource, TextureUse};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -8,9 +11,6 @@ use std::{
     rc::Rc,
     time::SystemTime,
 };
-use wse3_effects::Sprite;
-use wse3_model::{Image, ImageData, PixelsFormat, Room};
-use wse3_render::{PixelFormat, Renderer, TextureId, TextureSource, TextureUse};
 
 /// Bytes of a file, points along an edge, and bytes of all pictures together.
 const LARGEST: u64 = 32 << 20;
@@ -144,7 +144,7 @@ impl Hung {
             Sprite::Puff | Sprite::Glow => match self.own {
                 Some(id) => Some(id),
                 None => {
-                    let picture = wse3_effects::puffs();
+                    let picture = openwarband_effects::puffs();
                     let id = Levels::new(picture.size, picture.pixels).upload(renderer)?;
                     self.own = Some(id);
                     Some(id)
@@ -182,7 +182,8 @@ mod tests {
 
     #[test]
     fn broken_and_huge_pictures_are_refused() {
-        let folder = std::env::temp_dir().join(format!("wse3-pictures-{}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("openwarband-pictures-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let pictures = Pictures::default();
         // A header that promises 60,000 by 60,000 points, and nothing behind it.

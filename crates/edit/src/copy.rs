@@ -1,11 +1,11 @@
 //! Makes a module of one's own out of another one.
 
 use crate::{Problem, Result};
+use openwarband_words::say;
 use std::{
     fs, io,
     path::{Path, PathBuf},
 };
-use wse3_words::say;
 
 /// The modules that come with the game. Nothing is written into them.
 const ORIGINALS: [&str; 4] = ["Native", "Napoleonic Wars", "Viking Conquest", "Ogniem i Mieczem"];
@@ -31,8 +31,8 @@ pub fn check_own(game: &Path, module: &str) -> Result<()> {
                 "{module} 是游戏自带的模组，不会往里面写"
             ),
             say!(
-                "make a module of your own with `wse3-edit copy {module} MyModule` and take that one",
-                "先用 `wse3-edit copy {module} 我的模组` 复制一份，再用那一份"
+                "make a module of your own with `openwarband-edit copy {module} MyModule` and take that one",
+                "先用 `openwarband-edit copy {module} 我的模组` 复制一份，再用那一份"
             ),
         ));
     }
@@ -192,7 +192,8 @@ mod tests {
 
     /// A game with a small module in it.
     fn game(name: &str) -> PathBuf {
-        let game = std::env::temp_dir().join(format!("wse3-copy-{}-{name}", std::process::id()));
+        let game =
+            std::env::temp_dir().join(format!("openwarband-copy-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&game);
         for (file, text) in [
             ("module.ini", "module_name = Test"),

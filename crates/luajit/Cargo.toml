@@ -1,5 +1,5 @@
 [package]
-name = "wse3-luajit"
+name = "openwarband-luajit"
 description = "LuaJIT, built so that a script that never returns can be stopped"
 version.workspace = true
 edition.workspace = true

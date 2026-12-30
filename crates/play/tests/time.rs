@@ -4,6 +4,7 @@
 #[allow(dead_code)]
 mod support;
 
+use openwarband_play::{Host, Options, Play, Status, Ticks};
 use std::{
     sync::{
         Mutex, PoisonError,
@@ -12,7 +13,6 @@ use std::{
     time::Duration,
 };
 use support::{Folder, deep, log, status, steps};
-use wse3_play::{Host, Options, Play, Status, Ticks};
 
 /// These tests fill the processors or measure time, so they run one after the other.
 static ALONE: Mutex<()> = Mutex::new(());
@@ -57,7 +57,7 @@ fn a_plugin_goes_on_after_the_computer_stood_still_in_the_middle_of_it() {
 end)",
         );
         // In the middle of the call, the thread does nothing for four times as long as it may work.
-        let still: wse3_play::Models = Box::new(|_| {
+        let still: openwarband_play::Models = Box::new(|_| {
             std::thread::sleep(Duration::from_secs(2));
             Ok(vec![("hips".into(), glam::Vec3::ZERO)])
         });

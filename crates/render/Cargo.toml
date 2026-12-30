@@ -1,5 +1,5 @@
 [package]
-name = "wse3-render"
+name = "openwarband-render"
 description = "Renderer library with Vulkan and Direct3D 11 backends"
 version.workspace = true
 edition.workspace = true
@@ -17,7 +17,7 @@ gpu-allocator = { version = "0.28", default-features = false, features = ["std",
 naga = { version = "=31.0.1", default-features = false, features = ["wgsl-in", "spv-out", "hlsl-out"] }
 raw-window-handle = "0.6"
 thiserror.workspace = true
-wse3-surface = { path = "../surface" }
+openwarband-surface = { path = "../surface" }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [

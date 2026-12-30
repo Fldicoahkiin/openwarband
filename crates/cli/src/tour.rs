@@ -2,14 +2,14 @@
 
 use crate::{day, picture::Picture, scene::Place, stage::Stage};
 use anyhow::{Context, Result};
+use openwarband_assets::Library;
+use openwarband_render::{Renderer, TargetDesc, TargetFormat};
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
     time::Instant,
 };
-use wse3_assets::Library;
-use wse3_render::{Renderer, TargetDesc, TargetFormat};
 
 pub struct Plan {
     /// Folder with the heights of generated grounds.
@@ -62,7 +62,8 @@ fn stop(renderer: &mut Renderer, library: &Library, plan: &Plan, name: &str) -> 
     let mut scene = day::visit(library, place, plan.size)?;
     // Some places have no entry point, and some no file at all.
     let first = library.scene_file(name).ok().and_then(|file| {
-        let entries = file.objects.iter().filter(|o| o.kind == wse3_assets::ObjectKind::Entry);
+        let entries =
+            file.objects.iter().filter(|o| o.kind == openwarband_assets::ObjectKind::Entry);
         entries.map(|o| o.entry).min()
     });
     match first {

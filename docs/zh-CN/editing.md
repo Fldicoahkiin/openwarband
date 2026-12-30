@@ -19,10 +19,10 @@
 <a id="first"></a>
 ## 第一次修改
 
-`wse3-edit` 改的是副本，模组自己的文件不会动。先列出一个位置六米以内有什么：
+`openwarband-edit` 改的是副本，模组自己的文件不会动。先列出一个位置六米以内有什么：
 
 ```sh
-wse3-edit list scn_village_1 --game C:\Warband --grounds heights --near 159,249 --within 6
+openwarband-edit list scn_village_1 --game C:\Warband --grounds heights --near 159,249 --within 6
 ```
 
 ```text
@@ -43,7 +43,7 @@ place entry:40 at 162 245 ground turned -120
 ```
 
 ```sh
-wse3-edit run scn_village_1 barrels.txt --game C:\Warband --grounds heights
+openwarband-edit run scn_village_1 barrels.txt --game C:\Warband --grounds heights
 ```
 
 ```text
@@ -120,7 +120,7 @@ floating: #796 spr_barrel (159.3 248.6 10.9)
 ### 找东西
 
 ```sh
-wse3-edit find scn_village_1 --game C:\Warband --name fence --size 1,4
+openwarband-edit find scn_village_1 --game C:\Warband --name fence --size 1,4
 ```
 
 ```text
@@ -128,7 +128,7 @@ spr_crude_fence_small  2.7x0.3x2.3
 spr_crude_fence_small_b  0.2x0.2x2.3
 ```
 
-列出的是模组里有的东西和它的三边，单位是米。`--name` 可以写名称里的几段文字，`--kind` 写物件、物品或植物，`--size` 写最长一边最少和最多几米。`wse3-edit list` 用同样的写法找场景里已经有的，还能加 `--near`。
+列出的是模组里有的东西和它的三边，单位是米。`--name` 可以写名称里的几段文字，`--kind` 写物件、物品或植物，`--size` 写最长一边最少和最多几米。`openwarband-edit list` 用同样的写法找场景里已经有的，还能加 `--near`。
 
 通过 [AI 接口](#ai)找东西时，可以附上每样东西的小图。
 
@@ -143,7 +143,7 @@ spr_crude_fence_small_b  0.2x0.2x2.3
 ## 两份场景差在哪里
 
 ```sh
-wse3-edit diff scn_village_1 changed.sco --game C:\Warband > changes.txt
+openwarband-edit diff scn_village_1 changed.sco --game C:\Warband > changes.txt
 ```
 
 ```text
@@ -158,7 +158,7 @@ place spr_barrel at 159.7 248.8 9.5467 turned 40 as #795
 ## 能查出的问题
 
 ```sh
-wse3-edit check scn_village_1 --file changed.sco --since before.sco --game C:\Warband --grounds heights
+openwarband-edit check scn_village_1 --file changed.sco --since before.sco --game C:\Warband --grounds heights
 ```
 
 | | 是什么 | 怎样说明 |
@@ -178,7 +178,7 @@ wse3-edit check scn_village_1 --file changed.sco --since before.sco --game C:\Wa
 ## 在窗口里改
 
 ```sh
-wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --edit
+openwarband-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --edit
 ```
 
 按 Tab，游戏停下，鼠标可以自由指点。再按一次 Tab，游戏在改过的场景里接着进行。
@@ -205,7 +205,7 @@ wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds h
 ## 让 AI 来改
 
 ```sh
-wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent editor
+openwarband-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent editor
 ```
 
 这样 AI 既能在场景里玩，也能改场景。怎样连接见 [AI 接口](ai.md#connect)。它多出三个工具：
@@ -226,7 +226,7 @@ wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds h
 游戏自带的模组不会写。先复制一份自己的：
 
 ```sh
-wse3-edit copy Native MyModule --game C:\Warband
+openwarband-edit copy Native MyModule --game C:\Warband
 ```
 
 ```text
@@ -241,7 +241,7 @@ Native：704 个文件，76 MB
 `--edit MyModule` 从这个模组取场景，改完也写回那里：
 
 ```sh
-wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent editor --edit MyModule
+openwarband-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent editor --edit MyModule
 ```
 
 改哪个模组只由启动程序的人决定。AI 换不了，它也只写 `SceneObj` 文件夹里的这一个场景。

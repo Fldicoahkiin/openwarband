@@ -7,8 +7,8 @@
 
 use crate::{Error, Result};
 use naga::{AddressSpace, ShaderStage, TypeInner, valid::ModuleInfo};
+use openwarband_surface::validate;
 use std::collections::{BTreeMap, BTreeSet};
-use wse3_surface::validate;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum SlotKind {

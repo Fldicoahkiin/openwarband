@@ -1,5 +1,5 @@
 [package]
-name = "wse3-words"
+name = "openwarband-words"
 description = "Texts for people, in English and in Chinese"
 version.workspace = true
 edition.workspace = true

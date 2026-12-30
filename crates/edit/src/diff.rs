@@ -4,9 +4,9 @@ use crate::{
     Command, Ground, Height, Names, ObjectId, Spot, Turn, What,
     command::{Cells, Target},
 };
+use openwarband_assets::{GroundPaint, LayerId, Object, ObjectKind, Record, SceneDocument, Values};
+use openwarband_words::{Words, say};
 use std::collections::HashMap;
-use wse3_assets::{GroundPaint, LayerId, Object, ObjectKind, Record, SceneDocument, Values};
-use wse3_words::{Words, say};
 
 /// The way from one scene to another.
 #[derive(Clone, Debug, Default, PartialEq)]

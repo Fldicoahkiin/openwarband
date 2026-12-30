@@ -119,7 +119,7 @@ impl Speaker {
             report: report.clone(),
             quit: quit.clone(),
         };
-        let thread = std::thread::Builder::new().name("wse3 sound".into());
+        let thread = std::thread::Builder::new().name("openwarband sound".into());
         let thread = thread.spawn(move || keeper.keep(open));
         if let Err(error) = &thread
             && let Ok(mut report) = report.lock()

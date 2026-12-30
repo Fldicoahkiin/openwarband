@@ -1,6 +1,6 @@
 //! Measures how long a sound takes from the command to the speakers.
 //!
-//!     cargo run --release -p wse3-sound --example delay [voices]
+//!     cargo run --release -p openwarband-sound --example delay [voices]
 //!
 //! Every quarter of a second it starts a click that nobody can hear, 60 dB down, and records what the
 //! system plays. The recording says when the click left the system's own mixer. What the sound card
@@ -8,11 +8,11 @@
 //! recorded. Other sounds must be quiet.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use openwarband_sound::{Clip, Command, Speaker, Start, VoiceId};
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use wse3_sound::{Clip, Command, Speaker, Start, VoiceId};
 
 const CLICKS: usize = 40;
 

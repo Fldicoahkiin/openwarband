@@ -25,21 +25,21 @@ In scenes it looks around, walks, turns, presses keys, lets time pass, takes pic
 Only the player can open the way in, when starting the program:
 
 ```sh
-wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent player
+openwarband-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent player
 ```
 
 | | |
 |---|---|
 | `--agent player`, `--agent test`, `--agent editor` | Lets an AI play with this [access](#access) |
-| `--agent-key file` | The file with the address and the token. It is `wse3\agent.json` in `%LOCALAPPDATA%`, `~/Library/Application Support` or `~/.local/state` if left out |
+| `--agent-key file` | The file with the address and the token. It is `openwarband\agent.json` in `%LOCALAPPDATA%`, `~/Library/Application Support` or `~/.local/state` if left out |
 | `--agent-files folder` | The folder for what the AI saves. It is `agent-files` beside the key if left out |
 | `--agent-language zh` | The tools and their answers in Chinese. They are in English if left out |
 | `--headless 60` | Without a window, as fast as it can, until no AI has called for 60 seconds |
 
-An AI client speaks the [Model Context Protocol](https://modelcontextprotocol.io) with `wse3-mcp`, a small program that passes everything on to the engine and finds it by the key file. In a client that is set up with JSON:
+An AI client speaks the [Model Context Protocol](https://modelcontextprotocol.io) with `openwarband-mcp`, a small program that passes everything on to the engine and finds it by the key file. In a client that is set up with JSON:
 
 ```json
-{ "mcpServers": { "wse3": { "command": "C:\\WSE3\\wse3-mcp.exe", "args": [] } } }
+{ "mcpServers": { "openwarband": { "command": "C:\\OpenWarband\\openwarband-mcp.exe", "args": [] } } }
 ```
 
 `--key file` tells it about another place of the key. A client that speaks HTTP can also use the address in the file itself, with the token as `Authorization: Bearer …`. The version 2026-07-28 of the protocol is served, and those from 2025-03-26 on that begin with `initialize`.
@@ -193,7 +193,7 @@ A function for plugins that only looks at the game, and takes and gives nothing 
 | Part | Responsible for |
 |---|---|
 | Engine | State, actions, events, time and replays, declared in the [lists](#one-list) |
-| MCP | Tools generated from them, inside the engine, with no separate server. `wse3-mcp` forwards standard input and output |
+| MCP | Tools generated from them, inside the engine, with no separate server. `openwarband-mcp` forwards standard input and output |
 | Lua plugins | Values and events of their own. [ ] State, actions and tests that belong to a module |
 | AI client | Goals, plans, judgment |
 

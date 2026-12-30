@@ -3,7 +3,7 @@
 //! A text is written in both languages where it arises, and carries both until somebody reads it:
 //!
 //! ```
-//! use wse3_words::{Language, say};
+//! use openwarband_words::{Language, say};
 //!
 //! let (name, count) = ("spr_barrel", 3);
 //! let text = say!("{name} is there {count} times", "{name} 出现了 {count} 次");
@@ -18,7 +18,7 @@
 //! language of the text around it:
 //!
 //! ```
-//! use wse3_words::{Words, say};
+//! use openwarband_words::{Words, say};
 //!
 //! fn count(text: &str) -> Result<u32, Words> {
 //!     text.parse().map_err(|_| say!("{text} is no number", "{text} 不是数字"))

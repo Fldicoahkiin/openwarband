@@ -7,16 +7,16 @@ mod soldier;
 mod support;
 
 use glam::Vec3;
-use serde_json::{Value, json};
-use wse3::{
+use openwarband::{
     picture::Picture,
     scene::{Effects, LightSource, Person, Scene, Shadows, ToneCurve, View},
     stage::Stage,
 };
-use wse3_render::{
+use openwarband_render::{
     Affine, Api, Camera, DeviceOptions, Draw, Frame, Indices, JointRange, Layer, Light, LightKind,
     Material, MeshData, Renderer, TargetDesc, TargetFormat, Vertex, from_highlight,
 };
+use serde_json::{Value, json};
 
 const TOWARDS: [f32; 3] = [-0.45, 0.75, 0.8];
 
@@ -41,7 +41,7 @@ fn walk() -> Vec<Camera> {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, a graphics card and Python with numpy"]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and Python with numpy"]
 fn cascades_hold_what_the_camera_sees_and_do_not_crawl() {
     let mut renderer = renderer(Api::Direct3d11);
     let desc = TargetDesc { size: [320, 180], format: TargetFormat::Rgba8, shared: false };
@@ -53,13 +53,13 @@ fn cascades_hold_what_the_camera_sees_and_do_not_crawl() {
         range: 0.0,
         casts_shadow: true,
     }];
-    let settings = wse3_render::Shadows::default();
+    let settings = openwarband_render::Shadows::default();
     let views: Vec<Value> = walk()
         .into_iter()
         .map(|camera| {
             let frame = Frame { lights: &lights, ..Frame::new(camera) };
             let report = renderer.render(target, &frame).unwrap();
-            let cascade = |c: &wse3_render::Cascade| {
+            let cascade = |c: &openwarband_render::Cascade| {
                 json!({
                     "start": c.start,
                     "end": c.end,
@@ -163,20 +163,20 @@ fn check_shadow(api: Api, name: &str) {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, a graphics card and Python with numpy and Pillow"]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and Python with numpy and Pillow"]
 fn the_shadow_on_the_ground_is_the_projected_figure_on_vulkan() {
     check_shadow(Api::Vulkan, "vulkan.png");
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, a graphics card and Python with numpy and Pillow"]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and Python with numpy and Pillow"]
 fn the_shadow_on_the_ground_is_the_projected_figure_on_direct3d() {
     check_shadow(Api::Direct3d11, "d3d11.png");
 }
 
 /// A soldier runs while the camera moves past.
 #[test]
-#[ignore = "needs WSE3_GAME, a graphics card and Python with numpy"]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and Python with numpy"]
 fn motion_is_that_of_the_figure_between_two_moments() {
     let camera =
         |x: f32| View { eye: [x, 4.2, 1.4], target: [0.0, 0.0, 0.9], ..Default::default() };
@@ -234,7 +234,7 @@ fn motion_is_that_of_the_figure_between_two_moments() {
 
 /// Highlights of the game's own materials, as they go to the graphics card.
 #[test]
-#[ignore = "needs WSE3_GAME and Python with numpy"]
+#[ignore = "needs OPENWARBAND_GAME and Python with numpy"]
 fn converted_materials_send_back_as_much_light_as_the_originals() {
     let library = support::library();
     let request: Vec<Value> = library
@@ -295,7 +295,8 @@ fn lit(api: Api, surfaces: &[(Material, [f32; 3])]) -> Vec<f32> {
             }];
             let eye = Vec3::from(EYE);
             let camera = Camera::look_at(eye, Vec3::ZERO, 0.01, 1.0, 0.1, 100.0);
-            let effects = wse3_render::Effects { specular: true, ..wse3_render::Effects::NONE };
+            let effects =
+                openwarband_render::Effects { specular: true, ..openwarband_render::Effects::NONE };
             let frame = Frame { lights: &lights, draws: &draws, effects, ..Frame::new(camera) };
             renderer.render(target, &frame).unwrap();
             let pixels = renderer.read(target).unwrap();
@@ -347,13 +348,13 @@ fn highlights_differ(api: Api) -> f64 {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, a graphics card and Python with numpy"]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and Python with numpy"]
 fn highlights_follow_the_published_model_on_vulkan() {
     assert!(highlights_differ(Api::Vulkan) < 0.005);
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, a graphics card and Python with numpy"]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and Python with numpy"]
 fn highlights_follow_the_published_model_on_direct3d() {
     assert!(highlights_differ(Api::Direct3d11) < 0.005);
 }

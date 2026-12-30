@@ -1,8 +1,8 @@
 //! Small movements that are put on top of whatever a figure does.
 
 use super::{Amount, Checked, Checker, MOST_RULES, Play, Rule};
+use openwarband_table::{Kind, Problem, Table, Value, Words, say, short};
 use std::collections::HashMap;
-use wse3_table::{Kind, Problem, Table, Value, Words, say, short};
 
 const MOST_ADDS: usize = 100;
 /// Bones that one of them bends.

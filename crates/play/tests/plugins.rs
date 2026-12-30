@@ -4,12 +4,12 @@
 mod support;
 
 use glam::DVec3;
-use serde_json::{Value, json};
-use support::{Folder, key, log, no_problems, status, steps, tap, texts};
-use wse3_play::{
+use openwarband_play::{
     Change, Choice, Event, FUNCTIONS, Host, Language, Options, Play, Recording, Settings, Status,
     Ticks,
 };
+use serde_json::{Value, json};
+use support::{Folder, key, log, no_problems, status, steps, tap, texts};
 
 #[test]
 fn steps_and_frames_tell_what_they_are_for() {
@@ -332,7 +332,7 @@ fn the_camera_belongs_to_whoever_sets_it() {
         "#,
     );
     let mut play = folder.play();
-    let mouse = |play: &mut wse3_play::Play, at: f64| {
+    let mouse = |play: &mut openwarband_play::Play, at: f64| {
         play.input.moved(key("mouse"), [100.0, 0.0], Ticks::from_seconds(at));
     };
     mouse(&mut play, 0.020);

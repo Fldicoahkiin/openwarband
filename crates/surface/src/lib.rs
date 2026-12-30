@@ -19,8 +19,8 @@ use naga::{
     Literal, Module, Scalar, Span, Statement, Type, TypeInner, WithSpan,
     valid::{Capabilities, ModuleInfo, ValidationError, ValidationFlags, Validator},
 };
+use openwarband_words::{Words, say};
 use std::{collections::BTreeSet, ops::Range};
-use wse3_words::{Words, say};
 
 const AUTHOR: &str = include_str!("author.wgsl");
 

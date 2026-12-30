@@ -2,6 +2,10 @@
 
 use anyhow::{Context, Result};
 use glam::{Affine3A, Vec3, Vec3A};
+use openwarband_model::{AlphaMode, Finish, Model, Readers, Rig};
+use openwarband_play::Skeleton;
+use openwarband_render::{Alpha, Image, Material, Metal, PixelFormat, TextureId, Vertex};
+use openwarband_stage::{Looks, resources::MeshContent};
 use std::{
     cell::{OnceCell, RefCell},
     collections::HashMap,
@@ -9,10 +13,6 @@ use std::{
     rc::Rc,
     time::SystemTime,
 };
-use wse3_model::{AlphaMode, Finish, Model, Readers, Rig};
-use wse3_play::Skeleton;
-use wse3_render::{Alpha, Image, Material, Metal, PixelFormat, TextureId, Vertex};
-use wse3_stage::{Looks, resources::MeshContent};
 
 /// Triangles of one material. The vertices are where they are while the model is at rest, and their
 /// joints are the bones of the model.
@@ -84,11 +84,11 @@ impl Library {
 }
 
 /// The colours of an image. Nothing if it cannot be read.
-fn colors(image: &wse3_model::Image) -> Option<Image> {
+fn colors(image: &openwarband_model::Image) -> Option<Image> {
     if let Some(dds) = image.dds() {
         return Image::dds(dds).ok();
     }
-    let pixels = image.decode(false, &wse3_model::Room::default()).ok()?;
+    let pixels = image.decode(false, &openwarband_model::Room::default()).ok()?;
     Some(Image { size: pixels.size, format: PixelFormat::Rgba8, levels: pixels.levels })
 }
 
@@ -102,7 +102,7 @@ pub fn srgb(linear: [f32; 4]) -> [u8; 4] {
     [curve(r), curve(g), curve(b), a.clamp(0.0, 1.0)].map(|v| (v * 255.0).round() as u8)
 }
 
-fn material(from: &wse3_model::Material) -> Material {
+fn material(from: &openwarband_model::Material) -> Material {
     let mut color = from.color;
     let mut metal = None;
     let (mut reflectance, roughness) = match from.finish {
@@ -116,7 +116,7 @@ fn material(from: &wse3_model::Material) -> Material {
         Finish::Gloss { specular, glossiness, .. } => (specular, 1.0 - glossiness),
         Finish::Highlight { specular, exponent, .. } => {
             let (reflectance, roughness) =
-                wse3_render::from_highlight(exponent, specular.to_array());
+                openwarband_render::from_highlight(exponent, specular.to_array());
             (Vec3::from(reflectance), roughness)
         }
     };
@@ -375,7 +375,8 @@ mod tests {
 
     #[test]
     fn a_model_has_the_colours_of_its_file() {
-        let file = std::env::temp_dir().join(format!("wse3-slab-{}.gltf", std::process::id()));
+        let file =
+            std::env::temp_dir().join(format!("openwarband-slab-{}.gltf", std::process::id()));
         std::fs::write(&file, slab()).unwrap();
         let library = Library::default();
         let loaded = library.load(&file);

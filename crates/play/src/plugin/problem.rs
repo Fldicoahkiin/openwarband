@@ -1,8 +1,8 @@
 //! Something that went wrong in a plugin, told so that its author can mend it.
 
 use mlua::Table;
+use openwarband_words::{Language, say};
 use std::{fmt, time::Duration};
-use wse3_words::{Language, say};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Problem {

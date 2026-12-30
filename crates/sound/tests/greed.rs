@@ -1,11 +1,11 @@
 //! Small files that ask for as much as each format lets them. What reading them takes is counted.
 
+use openwarband_sound::{Clip, Error, Limits};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
     time::{Duration, Instant},
 };
-use wse3_sound::{Clip, Error, Limits};
 
 thread_local! {
     /// Bytes that this thread has now, and the most that it had.

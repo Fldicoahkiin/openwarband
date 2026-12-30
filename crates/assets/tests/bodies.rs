@@ -1,12 +1,14 @@
-//! The collision bodies of the game itself. `WSE3_GAME` names its folder.
+//! The collision bodies of the game itself. `OPENWARBAND_GAME` names its folder.
 
+use openwarband_assets::{BodyShape, Library};
 use std::path::PathBuf;
-use wse3_assets::{BodyShape, Library};
 
 #[test]
-#[ignore = "needs WSE3_GAME"]
+#[ignore = "needs OPENWARBAND_GAME"]
 fn every_body_that_a_table_names_is_there() {
-    let game = PathBuf::from(std::env::var_os("WSE3_GAME").expect("WSE3_GAME names a folder"));
+    let game = PathBuf::from(
+        std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME names a folder"),
+    );
     let library = Library::open(&game, "Native").unwrap();
     let props = library.props.iter().filter_map(|prop| prop.body.as_ref());
     let rooms = library.scenes.iter().filter_map(|scene| scene.body.as_ref());

@@ -2,9 +2,9 @@
 //! falls out of the scene goes on without a mistake, and what is measured then says little.
 
 use glam::DVec3;
+use openwarband_play::{BodyId, World};
+use openwarband_words::{Words, say};
 use std::collections::BTreeMap;
-use wse3_play::{BodyId, World};
-use wse3_words::{Words, say};
 
 /// Metres below the lowest surface from which on nobody stands or swims any more.
 const BELOW: f64 = 10.0;
@@ -154,11 +154,12 @@ impl Reach {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use wse3_play::{Host, Options, Play, Ticks};
+    use openwarband_play::{Host, Options, Play, Ticks};
 
     /// What is told of somebody who walks along X, on a floor of 20 by 20 metres at a height of 1.
     fn walked(name: &str, main: &str) -> Vec<String> {
-        let folder = std::env::temp_dir().join(format!("wse3-reach-{name}-{}", std::process::id()));
+        let folder =
+            std::env::temp_dir().join(format!("openwarband-reach-{name}-{}", std::process::id()));
         std::fs::create_dir_all(folder.join("walker")).unwrap();
         std::fs::write(folder.join("walker").join("main.lua"), main).unwrap();
         let options = Options { folders: vec![folder.clone()], ..Options::default() };

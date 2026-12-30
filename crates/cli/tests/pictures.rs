@@ -6,13 +6,13 @@ mod python;
 mod soldier;
 mod support;
 
-use serde_json::json;
-use wse3::{
+use openwarband::{
     picture::Picture,
     scene::{Effects, Person, Prop, Scene, SkyMap, ToneCurve, View},
     stage::Stage,
 };
-use wse3_render::{Adapter, Api, DeviceOptions, Renderer, TargetDesc, TargetFormat};
+use openwarband_render::{Adapter, Api, DeviceOptions, Renderer, TargetDesc, TargetFormat};
+use serde_json::json;
 
 const BACKGROUND: [u8; 4] = [255, 0, 255, 255];
 /// Enough for temporal antialiasing to take each of its shifts, where it is on.
@@ -105,7 +105,7 @@ fn draw_both(scene: &Scene, anisotropy: u8) -> [Picture; 2] {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 fn backends_agree_to_the_last_bit_without_anisotropic_filtering() {
     let [vulkan, d3d11] = draw_both(&group(), 1);
     let (difference, _) = vulkan.compare(&d3d11, BACKGROUND).unwrap();
@@ -116,7 +116,7 @@ fn backends_agree_to_the_last_bit_without_anisotropic_filtering() {
 
 /// Drivers choose the samples of anisotropic filtering, and choose differently for each API.
 #[test]
-#[ignore = "needs WSE3_GAME and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 fn backends_look_the_same_with_anisotropic_filtering() {
     let [vulkan, d3d11] = draw_both(&group(), 16);
     let (difference, _) = vulkan.compare(&d3d11, BACKGROUND).unwrap();
@@ -126,7 +126,7 @@ fn backends_look_the_same_with_anisotropic_filtering() {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 fn backends_look_the_same_with_every_effect() {
     let prop = |mesh: &str, position| Prop { mesh: mesh.into(), position, heading: 180.0 };
     let scene = Scene {
@@ -152,7 +152,7 @@ fn backends_look_the_same_with_every_effect() {
 /// Archive reading, posing, skinning on the graphics card, projection and culling all have to be
 /// right for the outlines to agree.
 #[test]
-#[ignore = "needs WSE3_GAME, a graphics card and Python with numpy and Pillow"]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and Python with numpy and Pillow"]
 fn the_soldier_has_the_outline_of_the_reference() {
     let scene = soldier();
     let folder = soldier::folder("outline");

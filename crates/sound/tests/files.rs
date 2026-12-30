@@ -1,12 +1,12 @@
 //! Real sound files against another decoder, and files that want to do harm.
 //!
-//! `WSE3_SOUNDS` names a folder that `tests/reference/sounds.py` has made.
+//! `OPENWARBAND_SOUNDS` names a folder that `tests/reference/sounds.py` has made.
 
+use openwarband_sound::{Clip, Error, Limits};
 use std::{
     path::PathBuf,
     time::{Duration, Instant},
 };
-use wse3_sound::{Clip, Error, Limits};
 
 struct Expected {
     name: String,
@@ -18,8 +18,9 @@ struct Expected {
 }
 
 fn references() -> impl Iterator<Item = Expected> {
-    let folder =
-        PathBuf::from(std::env::var_os("WSE3_SOUNDS").expect("WSE3_SOUNDS names a folder"));
+    let folder = PathBuf::from(
+        std::env::var_os("OPENWARBAND_SOUNDS").expect("OPENWARBAND_SOUNDS names a folder"),
+    );
     let index = std::fs::read_to_string(folder.join("index.txt")).unwrap();
     let lines: Vec<String> = index.lines().map(str::to_owned).collect();
     assert!(lines.len() > 100, "{} files", lines.len());
@@ -49,7 +50,7 @@ fn apart(clip: &Clip, expected: &[f32]) -> (f32, f32) {
 }
 
 #[test]
-#[ignore = "needs WSE3_SOUNDS"]
+#[ignore = "needs OPENWARBAND_SOUNDS"]
 fn real_files_hold_what_ffmpeg_finds_in_them() {
     let mut wrong = vec![];
     let (mut count, mut worst) = (0, (0.0, String::new()));
@@ -77,7 +78,7 @@ fn real_files_hold_what_ffmpeg_finds_in_them() {
 }
 
 #[test]
-#[ignore = "needs WSE3_SOUNDS"]
+#[ignore = "needs OPENWARBAND_SOUNDS"]
 fn a_file_that_is_cut_off_gives_what_is_there_and_says_so() {
     let names = ["Glass.16.wav", "Glass.constant.mp3", "Glass.16.flac", "music_siege_attempt.ogg"];
     let mut seen = 0;

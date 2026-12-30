@@ -1,4 +1,4 @@
-//! The official SDK as the client, over HTTP and through `wse3-mcp`, with the present version of the
+//! The official SDK as the client, over HTTP and through `openwarband-mcp`, with the present version of the
 //! protocol and with the one that begins with `initialize`.
 
 mod common;
@@ -38,7 +38,7 @@ async fn over_http(program: &Program, life: ClientLifecycleMode) -> Client {
 }
 
 async fn through_the_forwarder(program: &Program, life: ClientLifecycleMode) -> Client {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_wse3-mcp"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_openwarband-mcp"));
     command.arg("--key").arg(&program.key_file);
     let transport = TokioChildProcess::new(command).unwrap();
     ().serve_with_lifecycle(transport, life).await.unwrap()
@@ -114,8 +114,8 @@ async fn a_client_that_leaves_in_the_middle_stops_its_call() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn without_the_engine_the_forwarder_says_so_at_once() {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_wse3-mcp"));
-    command.arg("--key").arg(std::env::temp_dir().join("wse3-no-such-key.json"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_openwarband-mcp"));
+    command.arg("--key").arg(std::env::temp_dir().join("openwarband-no-such-key.json"));
     let transport = TokioChildProcess::new(command).unwrap();
     let start = ().serve_with_lifecycle(transport, ClientLifecycleMode::Initialize);
     let error = timeout(LONG, start).await.unwrap().unwrap_err();

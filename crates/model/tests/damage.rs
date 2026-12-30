@@ -1,14 +1,14 @@
 //! Real files with random damage. They may give an error or a model, and nothing else: no panic, no
-//! endless work and no more memory than the file may have. `WSE3_ROUNDS` sets how many versions of
-//! each file are read, and `WSE3_SEED` where the numbers start.
+//! endless work and no more memory than the file may have. `OPENWARBAND_ROUNDS` sets how many versions of
+//! each file are read, and `OPENWARBAND_SEED` where the numbers start.
 
 #[path = "support/memory.rs"]
 mod memory;
 mod support;
 
+use openwarband_model::{Folder, Image, ImageData, NoFiles, Readers, Result, Rig, Room, Source};
 use std::{collections::BTreeMap, fs, path::PathBuf, sync::Mutex};
 use support::{Scratch, files, folder, model, run};
-use wse3_model::{Folder, Image, ImageData, NoFiles, Readers, Result, Rig, Room, Source};
 
 const SECONDS: f32 = if cfg!(debug_assertions) { 60.0 } else { 6.0 };
 
@@ -94,14 +94,14 @@ fn number(variable: &str, or: u64) -> u64 {
 
 /// Runs the work with many damaged versions of a file.
 fn rounds(name: &str, bytes: &[u8], work: impl Fn(&[u8]) -> Result<()>) {
-    let (count, seed) = (number("WSE3_ROUNDS", 150), number("WSE3_SEED", 1));
+    let (count, seed) = (number("OPENWARBAND_ROUNDS", 150), number("OPENWARBAND_SEED", 1));
     let (mut read, mut most, mut longest) = (0, 0, 0.0f32);
     let limit = 3 * (64 << 20).max(bytes.len() * 64);
     for round in 0..count {
         let mut random = Random((seed + round).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let damaged = damage(bytes, &mut random);
         // A crash in C code ends the test without a word, so this says which one it was.
-        let mark = std::env::temp_dir().join("wse3-damage.txt");
+        let mark = std::env::temp_dir().join("openwarband-damage.txt");
         fs::write(&mark, format!("{name}, seed {}\n", seed + round)).unwrap();
         let (result, memory, seconds) = memory::watched(|| work(&damaged));
         read += u64::from(result.is_ok());
@@ -136,7 +136,7 @@ fn no_panics_here() {
 }
 
 #[test]
-#[ignore = "needs WSE3_MODELS, WSE3_MMD, WSE3_BVH and Python with numpy and trimesh"]
+#[ignore = "needs OPENWARBAND_MODELS, OPENWARBAND_MMD, OPENWARBAND_BVH and Python with numpy and trimesh"]
 fn damaged_files_give_an_error_or_a_model() {
     listen();
     let scratch = Scratch::new("damage");
@@ -152,10 +152,10 @@ fn damaged_files_give_an_error_or_a_model() {
             .collect();
     paths.extend([mixamo, plain]);
     paths.extend(["model.smd", "motion.smd", "motion.bvh", "model.obj"].map(|n| scratch.0.join(n)));
-    paths.extend(files(&folder("WSE3_BVH"), &["bvh"]));
-    paths.extend(files(&folder("WSE3_MMD"), &["pmx"]));
+    paths.extend(files(&folder("OPENWARBAND_BVH"), &["bvh"]));
+    paths.extend(files(&folder("OPENWARBAND_MMD"), &["pmx"]));
     let short = |path: &PathBuf| path.metadata().unwrap().len() < 2_000_000;
-    paths.extend(files(&folder("WSE3_MMD"), &["vmd"]).into_iter().filter(short));
+    paths.extend(files(&folder("OPENWARBAND_MMD"), &["vmd"]).into_iter().filter(short));
     for path in paths {
         let name = path.file_name().unwrap().to_string_lossy();
         let bytes = fs::read(&path).unwrap();
@@ -167,10 +167,10 @@ fn damaged_files_give_an_error_or_a_model() {
 
 /// The damaged part is the motion for a model that is whole, or the other way round.
 #[test]
-#[ignore = "needs WSE3_MMD"]
+#[ignore = "needs OPENWARBAND_MMD"]
 fn a_damaged_file_does_not_harm_its_partner() {
     listen();
-    let mmd = folder("WSE3_MMD");
+    let mmd = folder("OPENWARBAND_MMD");
     let first = |extension: &str| {
         let mut paths = files(&mmd, &[extension]);
         paths.sort_by_key(|path| path.metadata().unwrap().len());
@@ -198,14 +198,14 @@ fn a_damaged_file_does_not_harm_its_partner() {
 }
 
 #[test]
-#[ignore = "needs WSE3_MODELS and WSE3_MMD"]
+#[ignore = "needs OPENWARBAND_MODELS and OPENWARBAND_MMD"]
 fn damaged_images_give_an_error_or_pixels() {
     listen();
     let mut images: Vec<Image> = Vec::new();
     for name in ["facecap", "kira", "car", "steampunk_camera", "readyplayer.me", "Soldier"] {
         images.extend(support::open(&model(&format!("{name}.glb"))).images);
     }
-    for path in files(&folder("WSE3_MMD"), &["png", "tga", "bmp", "jpg"]) {
+    for path in files(&folder("OPENWARBAND_MMD"), &["png", "tga", "bmp", "jpg"]) {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         images.push(Image { name, data: ImageData::Encoded(fs::read(path).unwrap().into()) });
     }

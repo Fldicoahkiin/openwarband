@@ -25,21 +25,21 @@
 只有玩家能打开入口，在启动程序时打开：
 
 ```sh
-wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent player
+openwarband-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent player
 ```
 
 | | |
 |---|---|
 | `--agent player`、`--agent test`、`--agent editor` | 让 AI 按这种[权限](#access)来玩 |
-| `--agent-key 文件` | 写着地址和口令的文件。不写时是 `wse3\agent.json`，放在 `%LOCALAPPDATA%`、`~/Library/Application Support` 或 `~/.local/state` 里 |
+| `--agent-key 文件` | 写着地址和口令的文件。不写时是 `openwarband\agent.json`，放在 `%LOCALAPPDATA%`、`~/Library/Application Support` 或 `~/.local/state` 里 |
 | `--agent-files 文件夹` | AI 存东西的文件夹。不写时是口令文件旁边的 `agent-files` |
 | `--agent-language zh` | 工具的说明和回答用中文。不写时是英文 |
 | `--headless 60` | 不开窗口，能跑多快就跑多快，直到 60 秒没有 AI 来调用 |
 
-AI 客户端通过 `wse3-mcp` 使用 [MCP](https://modelcontextprotocol.io)。它是一个小程序，按口令文件找到引擎，把收到的都转过去。用 JSON 配置的客户端这样写：
+AI 客户端通过 `openwarband-mcp` 使用 [MCP](https://modelcontextprotocol.io)。它是一个小程序，按口令文件找到引擎，把收到的都转过去。用 JSON 配置的客户端这样写：
 
 ```json
-{ "mcpServers": { "wse3": { "command": "C:\\WSE3\\wse3-mcp.exe", "args": [] } } }
+{ "mcpServers": { "openwarband": { "command": "C:\\OpenWarband\\openwarband-mcp.exe", "args": [] } } }
 ```
 
 口令文件在别处时，加上 `--key 文件`。会用 HTTP 的客户端也可以直接连文件里的地址，把口令写成 `Authorization: Bearer …`。协议支持 2026-07-28 版，以及从 2025-03-26 起、用 `initialize` 开头的各版。
@@ -193,7 +193,7 @@ party_size = ">= 5"
 | 部分 | 负责 |
 |---|---|
 | 引擎 | 状态、动作、事件、时间、重放，都在[清单](#one-list)里声明 |
-| MCP | 从清单生成工具，内建在引擎里，不需要另外的服务程序。`wse3-mcp` 转发标准输入输出 |
+| MCP | 从清单生成工具，内建在引擎里，不需要另外的服务程序。`openwarband-mcp` 转发标准输入输出 |
 | Lua 插件 | 自己的数值和事件。[ ] 模组自己的状态、动作和测试 |
 | AI 客户端 | 目标、计划、判断 |
 

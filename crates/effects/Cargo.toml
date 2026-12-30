@@ -1,5 +1,5 @@
 [package]
-name = "wse3-effects"
+name = "openwarband-effects"
 description = "Effects from text files: particles, marks on the ground, sounds and a shaking camera"
 version.workspace = true
 edition.workspace = true
@@ -11,4 +11,4 @@ publish.workspace = true
 glam.workspace = true
 # The same bits on every system, which the functions of the system do not promise.
 libm = "0.2"
-wse3-table = { path = "../table" }
+openwarband-table = { path = "../table" }

@@ -3,12 +3,12 @@
 //! A path is checked as a text before anything looks at the disk. On Windows it is enough to ask for
 //! the time of `\\server\share\file` to call that server and tell it who is asking.
 
+use openwarband_words::{Words, say};
 use std::{
     io,
     path::{Path, PathBuf},
     time::SystemTime,
 };
-use wse3_words::{Words, say};
 
 /// More than this is not read at once.
 const MOST_BYTES: u64 = 256 << 20;
@@ -157,7 +157,7 @@ mod tests {
     use super::*;
 
     fn folder(name: &str) -> PathBuf {
-        let base = std::env::temp_dir().join(format!("wse3-{name}-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("openwarband-{name}-{}", std::process::id()));
         std::fs::create_dir_all(base.join("mine/core")).unwrap();
         base
     }

@@ -6,9 +6,9 @@ use crate::{
     touch::Skins,
 };
 use glam::{Affine3A, Vec3};
+use openwarband_model::{Model, Readers, Rig};
+use openwarband_table::{Words, say};
 use std::{collections::HashMap, path::Path, sync::OnceLock};
-use wse3_model::{Model, Readers, Rig};
-use wse3_table::{Words, say};
 
 /// Metres from the origin up to which bones may be and above which a figure is no taller. Whatever is
 /// larger was made with a wrong unit, and its numbers would run over somewhere.

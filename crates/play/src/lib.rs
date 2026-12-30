@@ -25,6 +25,7 @@ pub use clock::{Clock, Due, MOST_STEPS, Ticks};
 pub use drawing::{Batch, Blend, Drawing, MOST_POINTS, Point};
 pub use input::{Change, Changed, Event, Input, KEYS, Key, MOVING, Recording, Settings};
 pub use looks::{Look, Looks};
+pub use openwarband_words::Language;
 pub use play::Play;
 pub use plugin::{
     Choice, Compiler, FUNCTIONS, Field, Function, Gives, HANDED, Handed, Host, Kind, Line,
@@ -35,7 +36,6 @@ pub use scene::{Ground, Hit, MaterialId, NoRoute, Route, Scene, ShapeId, Walk, W
 pub use sound::{MOST_VOICES, Playing, SoundEvent, SoundId, VoiceId, Whence};
 pub use surfaces::{Wearer, Worn};
 pub use world::{BodyId, DrawingId, Model, ModelId, Owner, Posed, World};
-pub use wse3_words::Language;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

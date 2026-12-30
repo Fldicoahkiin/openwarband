@@ -1,7 +1,20 @@
-//! `wse3`: draws scenes without a window. Every command answers with JSON on standard output.
+//! `openwarband`: draws scenes without a window. Every command answers with JSON on standard output.
 
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use openwarband::{
+    day,
+    picture::Picture,
+    resources::Pace,
+    scene::{Army, Place, Scene},
+    stage::{Clips, Figure, Stage},
+    tour::{self, Plan},
+};
+use openwarband_assets::Library;
+use openwarband_render::{
+    AdapterChoice, Api, DeviceOptions, Renderer, TargetDesc, TargetFormat, adapters,
+};
+use openwarband_version::VERSION;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -10,19 +23,6 @@ use std::{
     process::ExitCode,
     time::{Duration, Instant},
 };
-use wse3::{
-    day,
-    picture::Picture,
-    resources::Pace,
-    scene::{Army, Place, Scene},
-    stage::{Clips, Figure, Stage},
-    tour::{self, Plan},
-};
-use wse3_assets::Library;
-use wse3_render::{
-    AdapterChoice, Api, DeviceOptions, Renderer, TargetDesc, TargetFormat, adapters,
-};
-use wse3_version::VERSION;
 
 #[derive(Parser)]
 #[command(about = "Draws Warband scenes without a window and answers in JSON", version = VERSION)]
@@ -66,7 +66,7 @@ enum Command {
         #[arg(long, default_value = "Native")]
         module: String,
         /// Folder with the heights of generated grounds. Without it they are flat
-        #[arg(long, env = "WSE3_GROUNDS")]
+        #[arg(long, env = "OPENWARBAND_GROUNDS")]
         grounds: Option<PathBuf>,
         #[arg(long, default_value_t = 12, value_parser = clap::value_parser!(u32).range(0..24))]
         hour: u32,
@@ -111,7 +111,7 @@ enum Command {
         #[arg(long, default_value = "Native")]
         module: String,
         /// Folder with the heights of generated grounds. Without it they are flat
-        #[arg(long, env = "WSE3_GROUNDS")]
+        #[arg(long, env = "OPENWARBAND_GROUNDS")]
         grounds: Option<PathBuf>,
         /// Only places whose name contains this
         #[arg(long, default_value = "")]
@@ -132,7 +132,7 @@ enum Command {
     Pose {
         /// JSON file, or - for standard input
         scene: PathBuf,
-        #[arg(long, env = "WSE3_GAME")]
+        #[arg(long, env = "OPENWARBAND_GAME")]
         game: PathBuf,
     },
     /// Compare two PNGs of the same size
@@ -153,7 +153,7 @@ struct Device {
     #[arg(long)]
     adapter: Option<String>,
     /// Folder with CommonRes, Textures and Modules
-    #[arg(long, env = "WSE3_GAME")]
+    #[arg(long, env = "OPENWARBAND_GAME")]
     game: PathBuf,
     /// Turn on the API's validation layer, if it is installed
     #[arg(long)]
@@ -266,7 +266,7 @@ fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Res
     let start = Instant::now();
     let desc = TargetDesc { size: scene.size, format: TargetFormat::Rgba8, shared: false };
     let target = renderer.create_target(&desc)?;
-    let blank = wse3_render::Frame::new(scene.camera());
+    let blank = openwarband_render::Frame::new(scene.camera());
     let per_frame = Duration::try_from_secs_f64(upload / 1000.0).context("--upload")?;
     let pace = Pace { per_frame };
     let mut stage = Stage::spread(&mut renderer, library, scene, pace, |renderer| {
@@ -307,12 +307,12 @@ fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Res
     let picture = Picture::new(scene.size, &renderer.read(target)?)?;
     picture.save(&out)?;
     if let Some(path) = depth {
-        let depths = renderer.read_layer(target, wse3_render::Layer::Depth)?;
+        let depths = renderer.read_layer(target, openwarband_render::Layer::Depth)?;
         std::fs::write(&path, depths).with_context(|| path.display().to_string())?;
     }
 
     let adapter = renderer.adapter().clone();
-    let pass = |p: &wse3_render::PassReport| json!({ "name": p.name, "calls": p.calls, "triangles": p.triangles });
+    let pass = |p: &openwarband_render::PassReport| json!({ "name": p.name, "calls": p.calls, "triangles": p.triangles });
     let content = stage.content();
     Ok(json!({
         "out": out,
@@ -434,7 +434,7 @@ fn run(command: Command) -> Result<Value> {
             for person in &scene.people {
                 let figure = Figure::new(&library, &mut Clips::new(), person)?;
                 let pose = figure.pose(scene.time);
-                let rows = |m: &glam::Affine3A| wse3_render::Affine::from(*m).0;
+                let rows = |m: &glam::Affine3A| openwarband_render::Affine::from(*m).0;
                 let bones = figure.skeleton.bones.iter().map(|b| &b.name);
                 people.push(json!({
                     "skeleton": figure.skeleton.name,

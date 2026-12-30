@@ -1,15 +1,15 @@
 //! Scene files against what the running game says about the same scenes.
 //!
-//! `WSE3_REFERENCE` names a folder that a player makes with their own game. `props` in it holds the
+//! `OPENWARBAND_REFERENCE` names a folder that a player makes with their own game. `props` in it holds the
 //! place of every prop and entry point, read with the operations of the module system. `ground` in it
 //! holds the heights of generated grounds, measured the same way.
 
 mod support;
 
 use glam::Vec2;
+use openwarband::ground::Heights;
+use openwarband_assets::{Error, ObjectKind};
 use std::path::PathBuf;
-use wse3::ground::Heights;
-use wse3_assets::{Error, ObjectKind};
 
 struct Placed {
     /// Position of the object in its file, or number of the entry point.
@@ -20,7 +20,9 @@ struct Placed {
 }
 
 fn reference() -> PathBuf {
-    std::env::var_os("WSE3_REFERENCE").expect("WSE3_REFERENCE names the reference folder").into()
+    std::env::var_os("OPENWARBAND_REFERENCE")
+        .expect("OPENWARBAND_REFERENCE names the reference folder")
+        .into()
 }
 
 /// Lines of one kind from the game's list of a scene.
@@ -74,31 +76,31 @@ fn compare(scene: &str) -> [usize; 2] {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and WSE3_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
 fn objects_of_the_arena_are_where_the_game_has_them() {
     assert_eq!(compare("scn_town_1_arena"), [43, 47]);
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and WSE3_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
 fn objects_of_the_battlefield_are_where_the_game_has_them() {
     assert_eq!(compare("scn_quick_battle_scene_1"), [122, 14]);
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and WSE3_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
 fn objects_of_the_village_are_where_the_game_has_them() {
     assert_eq!(compare("scn_village_1"), [210, 18]);
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and WSE3_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
 fn objects_of_the_tavern_are_where_the_game_has_them() {
     assert_eq!(compare("scn_town_1_tavern"), [108, 11]);
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and WSE3_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
 fn objects_of_the_castle_are_where_the_game_has_them() {
     assert_eq!(compare("scn_castle_1_interior"), [20, 20]);
 }
@@ -122,7 +124,7 @@ fn ground(scene: &str) -> (usize, f32) {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and WSE3_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
 fn the_ground_is_as_high_as_in_the_game() {
     let [arena, field] = ["scn_town_1_arena", "scn_quick_battle_scene_1"].map(ground);
     assert_eq!([arena.0, field.0], [17, 50]);
@@ -132,7 +134,7 @@ fn the_ground_is_as_high_as_in_the_game() {
 /// Here the two parts of the reference disagree with each other: some corners of the measured ground
 /// are lower than entry points right above them, and some squares are folded the other way.
 #[test]
-#[ignore = "needs WSE3_GAME and WSE3_REFERENCE"]
+#[ignore = "needs OPENWARBAND_GAME and OPENWARBAND_REFERENCE"]
 fn the_ground_of_the_village_is_within_seven_centimetres() {
     let (count, worst) = ground("scn_village_1");
     assert_eq!(count, 46);
@@ -140,7 +142,7 @@ fn the_ground_of_the_village_is_within_seven_centimetres() {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME"]
+#[ignore = "needs OPENWARBAND_GAME"]
 fn every_scene_file_can_be_read_to_its_end() {
     let library = support::library();
     let read = |name: &str| library.scene_file(name);

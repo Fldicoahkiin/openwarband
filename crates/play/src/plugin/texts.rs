@@ -5,8 +5,8 @@
 
 use super::files;
 use mlua::{LuaString, Table, Value};
+use openwarband_words::say;
 use std::cell::Cell;
-use wse3_words::say;
 
 /// A text of at most so many bytes. `what` names it. The error is a sentence.
 pub fn text(value: &LuaString, what: &str, longest: usize) -> Result<String, String> {

@@ -19,18 +19,18 @@ use anyhow::Result;
 use files::Shelf;
 use glam::DVec3;
 use log::Log;
+use openwarband_mcp::{About, Answer, Call, Gate};
+use openwarband_play::{
+    Function, Host, Key, Line, Play, Problem, Settings, Ticks, View, World, signature,
+};
+use openwarband_version::VERSION;
+use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use wse3_mcp::{About, Answer, Call, Gate};
-use wse3_play::{
-    Function, Host, Key, Line, Play, Problem, Settings, Ticks, View, World, signature,
-};
-use wse3_version::VERSION;
-use wse3_words::{Language, Words, say};
 
 /// The longest that one call may let the game run, in seconds.
 pub const MOST_SECONDS: f64 = 30.0;
@@ -287,7 +287,7 @@ impl Agent {
     pub fn open(opening: &Opening, place: String, things: Vec<Thing>) -> Result<Self> {
         let Opening { access, key_file, files, language } = opening;
         let about = About {
-            name: "wse3".into(),
+            name: "openwarband".into(),
             version: VERSION.into(),
             instructions: match access {
                 Access::Editor => {
@@ -549,9 +549,9 @@ impl Press {
     fn begin(play: &Play, arguments: &Map<String, Value>) -> Result<Box<dyn Task>, Failure> {
         let mut keys = vec![];
         for name in list(arguments, "keys").unwrap_or_default() {
-            let key = Key::named(name).filter(|_| wse3_play::KEYS.contains(&name));
+            let key = Key::named(name).filter(|_| openwarband_play::KEYS.contains(&name));
             keys.push(key.ok_or_else(|| {
-                let known = wse3_play::KEYS.join(", ");
+                let known = openwarband_play::KEYS.join(", ");
                 let help = say!("the keys are {known}", "可以用的键：{known}");
                 let why = say!("there is no key named {name}", "没有叫 {name} 的键");
                 Failure::new("unknown_key", why, help)

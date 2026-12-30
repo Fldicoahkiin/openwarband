@@ -2,6 +2,10 @@
 
 use anyhow::{Context, Result};
 use glam::DVec3;
+use openwarband_play::{SoundEvent, World};
+use openwarband_sound::{
+    Change, Clip, Command, Limits, Listener, Mixer, Place, Speaker, Start, VoiceId,
+};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -12,8 +16,6 @@ use std::{
     sync::Arc,
     time::SystemTime,
 };
-use wse3_play::{SoundEvent, World};
-use wse3_sound::{Change, Clip, Command, Limits, Listener, Mixer, Place, Speaker, Start, VoiceId};
 
 /// Bytes that all sounds of all plugins may take together.
 const ALL: u64 = 1 << 30;
@@ -202,7 +204,7 @@ impl Ears {
         let at = |place: Option<DVec3>| {
             place.map_or(Place::Everywhere, |place| Place::At(place.as_vec3()))
         };
-        let id = |voice: wse3_play::VoiceId| VoiceId(u64::from(voice.0));
+        let id = |voice: openwarband_play::VoiceId| VoiceId(u64::from(voice.0));
         for event in events {
             self.commands.push(match event {
                 SoundEvent::Start { voice, file, whence, volume, pitch, looped, near, far } => {
@@ -266,7 +268,8 @@ mod tests {
 
     #[test]
     fn a_tape_is_a_file_that_can_be_read_again() {
-        let path = std::env::temp_dir().join(format!("wse3-tape-{}.wav", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("openwarband-tape-{}.wav", std::process::id()));
         let mut tape = Tape::new(&path).unwrap();
         let clip = Arc::new(Clip::new(RATE, 1, &[8000; 4800]).unwrap());
         let place = Place::At(Vec3::ZERO);
@@ -282,7 +285,8 @@ mod tests {
 
     #[test]
     fn a_file_that_breaks_leaves_the_sound_from_before() {
-        let path = std::env::temp_dir().join(format!("wse3-clip-{}.wav", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("openwarband-clip-{}.wav", std::process::id()));
         let write = |bytes: &[u8], seconds: u64| {
             std::fs::write(&path, bytes).unwrap();
             let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);

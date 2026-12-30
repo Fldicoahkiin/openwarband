@@ -3,8 +3,8 @@
 //!
 //! inspect [--losses] [--bones] <file or folder>...
 
+use openwarband_model::{Constraint, Model, Readers, Rig};
 use std::{path::PathBuf, time::Instant};
-use wse3_model::{Constraint, Model, Readers, Rig};
 
 fn main() {
     let mut paths = Vec::new();

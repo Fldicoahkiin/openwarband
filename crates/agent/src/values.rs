@@ -1,10 +1,10 @@
 //! Values that plugins let the player change.
 
 use crate::{Desk, Done, Failure, list, object, words};
+use openwarband_play::{Choice, Host, Play, Setting, Settings};
+use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use wse3_play::{Choice, Host, Play, Setting, Settings};
-use wse3_words::{Language, Words, say};
 
 /// Every value by its name, such as `blockman.speed`.
 fn all(host: &Host) -> BTreeMap<String, (String, Setting)> {

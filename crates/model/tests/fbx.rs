@@ -3,13 +3,13 @@
 
 mod support;
 
+use openwarband_model::{Model, Rig};
 use support::{difference, files, folder, gltf::posed, open, reference, rows};
-use wse3_model::{Model, Rig};
 
 #[test]
-#[ignore = "needs WSE3_MODELS and Python with numpy"]
+#[ignore = "needs OPENWARBAND_MODELS and Python with numpy"]
 fn nodes_and_vertices_are_where_the_file_puts_them() {
-    let files = files(&folder("WSE3_MODELS"), &["fbx"]);
+    let files = files(&folder("OPENWARBAND_MODELS"), &["fbx"]);
     assert!(!files.is_empty());
     for path in files {
         let model = open(&path);
@@ -75,11 +75,11 @@ fn nodes_and_vertices_are_where_the_file_puts_them() {
 }
 
 #[test]
-#[ignore = "needs WSE3_MODELS and Python"]
+#[ignore = "needs OPENWARBAND_MODELS and Python"]
 fn a_file_with_only_a_motion_moves_the_model_it_was_made_for() {
-    let path = folder("WSE3_MODELS").join("mixamo.fbx");
+    let path = folder("OPENWARBAND_MODELS").join("mixamo.fbx");
     let model = open(&path);
-    let file = std::env::temp_dir().join(format!("wse3-motion-{}.fbx", std::process::id()));
+    let file = std::env::temp_dir().join(format!("openwarband-motion-{}.fbx", std::process::id()));
     support::run("fbx_rewrite.py", &["motion", path.to_str().unwrap(), file.to_str().unwrap()]);
     let motion = open(&file);
     println!("{} of {} bytes", file.metadata().unwrap().len(), path.metadata().unwrap().len());
@@ -100,20 +100,20 @@ fn a_file_with_only_a_motion_moves_the_model_it_was_made_for() {
 }
 
 /// The middle of each triangle: programs start triangles at different corners.
-fn middles(mesh: &wse3_model::Mesh, points: &[glam::Vec3]) -> Vec<glam::Vec3> {
+fn middles(mesh: &openwarband_model::Mesh, points: &[glam::Vec3]) -> Vec<glam::Vec3> {
     let middle = |t: &[u32; 3]| t.iter().map(|i| points[*i as usize]).sum::<glam::Vec3>() / 3.0;
     mesh.indices.as_chunks::<3>().0.iter().map(middle).collect()
 }
 
 /// mmd-anim writes a PMX model with its motion as FBX. IK is off, so that the motion is the same.
 #[test]
-#[ignore = "needs WSE3_MMD"]
+#[ignore = "needs OPENWARBAND_MMD"]
 fn an_mmd_model_is_the_same_as_fbx() {
     use mmd_anim::format::{
         build_mmd_registered_pair_clip, fbx, import_pmx_runtime, import_vmd_motion, parse_pmx_model,
     };
-    use wse3_model::{NoFiles, Readers, Source};
-    let mmd = folder("WSE3_MMD");
+    use openwarband_model::{NoFiles, Readers, Source};
+    let mmd = folder("OPENWARBAND_MMD");
     let path = files(&mmd, &["pmx"])
         .into_iter()
         .find(|p| p.parent().unwrap().join("Textures").is_dir())
@@ -188,7 +188,7 @@ fn an_mmd_model_is_the_same_as_fbx() {
     // Morphs that move vertices, one at a time and at rest.
     let (mut compared, mut apart) = (0, 0.0f32);
     for (n, morph) in as_fbx.morphs.iter().enumerate() {
-        let named = |other: &wse3_model::Morph| other.other_name == morph.name;
+        let named = |other: &openwarband_model::Morph| other.other_name == morph.name;
         let same = as_pmx.morphs.iter().position(named).expect("a morph of this name");
         let moved = |model: &Model, morph: usize| {
             let mut pose = model.rest();
@@ -295,7 +295,7 @@ Connections:  {{
 /// ufbx can work out a scene at a time by itself. The reader takes the curves instead.
 #[test]
 fn turning_and_scaling_come_out_as_ufbx_has_them() {
-    use wse3_model::{NoFiles, Readers, Source, Space};
+    use openwarband_model::{NoFiles, Readers, Source, Space};
     let file = chain();
     let model =
         Readers::default().read(&Source::new("chain.fbx", file.as_bytes(), &NoFiles)).unwrap();
@@ -306,7 +306,7 @@ fn turning_and_scaling_come_out_as_ufbx_has_them() {
         model.clips[0]
             .tracks
             .iter()
-            .any(|track| { matches!(track.rotation, Some(wse3_model::Turn::Angles(_))) })
+            .any(|track| { matches!(track.rotation, Some(openwarband_model::Turn::Angles(_))) })
     );
     for part in 0..=8 {
         // Times at which sampled motions have a key: between them they go in straight lines.

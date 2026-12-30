@@ -2,7 +2,7 @@
 
 [README](../../README.zh-CN.md) · [设计](design.md) · [路线图](roadmap.md) · **模型、动画和特效** · [AI 接口](ai.md) · [Lua 插件](script.md) · [来源](provenance.md) · [English](../content.md)
 
-WSE3 的主线是让做模型、动画和特效尽量省事，并且在游戏里好控制。这一页写明作者看到的样子。
+OpenWarband 的主线是让做模型、动画和特效尽量省事，并且在游戏里好控制。这一页写明作者看到的样子。
 
 - [放进去就能用](#files)
 - [支持的格式](#formats)

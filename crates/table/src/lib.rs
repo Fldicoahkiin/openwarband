@@ -6,7 +6,7 @@
 //! a [`Problem`] with the line of the value.
 //!
 //! ```
-//! use wse3_table::{Kind, Problem, meant, parse, say};
+//! use openwarband_table::{Kind, Problem, meant, parse, say};
 //!
 //! let table = parse("return {\n\tsize = 3 / 4,\n\tcolor = \"red\",\n}").unwrap();
 //! assert_eq!(table.get("size").unwrap().kind, Kind::Number(0.75));
@@ -25,6 +25,6 @@
 mod problem;
 mod table;
 
+pub use openwarband_words::{Language, Words, say};
 pub use problem::{Problem, Said, meant, short};
 pub use table::{Kind, MOST_BYTES, MOST_DEPTH, Table, Value, parse};
-pub use wse3_words::{Language, Words, say};

@@ -1,10 +1,10 @@
 //! Where the memory has gone, for whoever finds that it grows.
 
+use openwarband_words::{Words, say};
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     sync::atomic::{AtomicI64, Ordering},
 };
-use wse3_words::{Words, say};
 
 /// Bytes that the program has asked for and not given back, those of Lua included.
 static HELD: AtomicI64 = AtomicI64::new(0);

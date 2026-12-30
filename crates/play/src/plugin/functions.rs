@@ -16,6 +16,9 @@ use crate::{
 };
 use glam::{Affine3A, DVec2, DVec3, Quat, Vec3};
 use mlua::{IntoLuaMulti, Lua, LuaString, MultiValue, Result, Table, Value};
+use openwarband_effects::EffectId;
+use openwarband_motion::{Cause, Person, Target, Told};
+use openwarband_words::{Words, say};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -24,9 +27,6 @@ use std::{
     rc::Rc,
     time::SystemTime,
 };
-use wse3_effects::EffectId;
-use wse3_motion::{Cause, Person, Target, Told};
-use wse3_words::{Words, say};
 
 /// The bones in a model file: their names, and where they start at rest.
 pub type Skeleton = Vec<(String, Vec3)>;
@@ -68,7 +68,7 @@ pub struct Shared {
 impl Shared {
     /// Reads the files of effects again that have changed. The answers are the mistakes in them, with
     /// whose they are.
-    pub fn refresh_effects(&mut self) -> Vec<(Owner, wse3_effects::Problem)> {
+    pub fn refresh_effects(&mut self) -> Vec<(Owner, openwarband_effects::Problem)> {
         let readers = Readers { sounds: self.sounds.as_deref(), images: self.images.as_deref() };
         let folder = |owner| self.sources.get(&owner).map(|source| source.folder.clone());
         self.world.effects.refresh(folder, readers)
@@ -78,7 +78,9 @@ impl Shared {
 impl Shared {
     /// Reads the files of surfaces again that have changed. The answers are the mistakes in them, with
     /// whose they are and the path.
-    pub fn refresh_surfaces(&mut self) -> Vec<(Owner, String, wse3_surface::SurfaceProblem)> {
+    pub fn refresh_surfaces(
+        &mut self,
+    ) -> Vec<(Owner, String, openwarband_surface::SurfaceProblem)> {
         let folder = |owner| self.sources.get(&owner).map(|source| source.folder.clone());
         self.world.surfaces.refresh(folder)
     }
@@ -153,7 +155,7 @@ impl Shared {
 
     /// Reads graphs of movements again that have changed. The answers are the mistakes in them, with
     /// whose they are.
-    pub fn refresh_graphs(&mut self) -> Vec<(Owner, wse3_motion::Error)> {
+    pub fn refresh_graphs(&mut self) -> Vec<(Owner, openwarband_motion::Error)> {
         self.world.people.refresh()
     }
 }
@@ -834,7 +836,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
     });
     function!("person:face", |lua, s, _owner: u32, id: u32, yaw: f64| {
         let Some(person) = s.world.people.person_mut(BodyId(id)) else { return nobody(lua) };
-        person.facing = Some(wse3_motion::wrap(yaw as f32));
+        person.facing = Some(openwarband_motion::wrap(yaw as f32));
         ().into_lua_multi(lua)
     });
     function!("send", |lua,

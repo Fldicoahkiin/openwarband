@@ -7,10 +7,10 @@ use crate::{
     resources::{MeshContent, Sphere},
 };
 use glam::{Affine3A, Mat3A, Vec2, Vec3};
-use std::{cell::OnceCell, collections::HashMap, sync::Arc};
-use wse3_render::{
+use openwarband_render::{
     Alpha, Cover, Image, Material, MaterialId, PixelFormat, TextureId, TextureUse, Vertex,
 };
+use std::{cell::OnceCell, collections::HashMap, sync::Arc};
 
 /// Pixels along the edge of what is kept of a texture. Those that hold many things next to each other
 /// need some for each of them.
@@ -644,7 +644,7 @@ impl Looks {
 mod tests {
     use super::*;
     use crate::resources::vertex;
-    use wse3_render::{CoverSurface, MeshId};
+    use openwarband_render::{CoverSurface, MeshId};
 
     fn image(edge: u32, pixel: impl Fn(u32) -> [u8; 4]) -> Small {
         let pixels = (0..edge * edge).flat_map(|n| pixel(n % edge)).collect();

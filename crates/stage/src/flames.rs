@@ -8,13 +8,13 @@
 use crate::resources::Catalog;
 use anyhow::Result;
 use glam::{Affine3A, DVec3, Mat3, Vec3};
-use std::sync::Arc;
-use wse3_assets::{Billboard, Keys, ParticleSystem};
-use wse3_effects::{
+use openwarband_assets::{Billboard, Keys, ParticleSystem};
+use openwarband_effects::{
     Birth, Blend, Cloud, Corner, Curve, Dice, Eye, Facing, Look, Motion, Nothing, Pose, STEP,
     Sprite, Throw,
 };
-use wse3_render::{Camera, Stroke, StrokeCorner, StrokeKind, TextureId, TextureUse};
+use openwarband_render::{Camera, Stroke, StrokeCorner, StrokeKind, TextureId, TextureUse};
+use std::sync::Arc;
 
 /// Sources in a scene, and particles of all of them.
 const MOST_SOURCES: usize = 2_000;
@@ -322,7 +322,7 @@ mod tests {
     fn bowls() -> Flames {
         let look = Look {
             sprite: Sprite::None,
-            shape: wse3_effects::square(),
+            shape: openwarband_effects::square(),
             facing: Facing::Eye,
             blend: Blend::Add,
             soft: SOFT,

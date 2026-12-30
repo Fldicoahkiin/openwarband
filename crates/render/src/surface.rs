@@ -1,6 +1,6 @@
 //! The shaders of the engine with a function of an author in them.
 //!
-//! [`wse3_surface`] has read and checked the function. Here it becomes a part of the shaders of the scene
+//! [`openwarband_surface`] has read and checked the function. Here it becomes a part of the shaders of the scene
 //! and of shadow maps. Lines of theirs that begin with `//@` are for that, and are comments otherwise.
 
 use crate::{
@@ -8,7 +8,7 @@ use crate::{
     renderer::{SCENE, SHADOW},
     shader::Shader,
 };
-use wse3_surface::SurfaceFile;
+use openwarband_surface::SurfaceFile;
 
 const VALUES: &str = include_str!("shaders/values.wgsl");
 
@@ -17,7 +17,7 @@ fn shader(file: &SurfaceFile, name: &str, [mesh, engine]: [&str; 2]) -> Result<S
     let parts = [mesh, &file.source(), VALUES, &engine.replace("//@ ", "")];
     let own = file.own();
     let own = mesh.len() + own.start..mesh.len() + own.end;
-    Shader::with_foreign(&name, &parts, |module| wse3_surface::bound(module, &own))
+    Shader::with_foreign(&name, &parts, |module| openwarband_surface::bound(module, &own))
 }
 
 /// The shaders of a surface for one graphics interface. They are made without a renderer, on any thread,

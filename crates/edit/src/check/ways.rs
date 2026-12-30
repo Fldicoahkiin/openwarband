@@ -2,9 +2,9 @@
 
 use super::{Check, Fault, MARGIN};
 use glam::{DVec3, Vec2, Vec3};
-use wse3_assets::ObjectKind;
-use wse3_play::{Scene, ShapeId, Walker};
-use wse3_words::say;
+use openwarband_assets::ObjectKind;
+use openwarband_play::{Scene, ShapeId, Walker};
+use openwarband_words::say;
 
 /// Entry points of the game hang up to 0.7 m above the floor, and a few lie a little below it.
 const ABOVE: f64 = 0.5;

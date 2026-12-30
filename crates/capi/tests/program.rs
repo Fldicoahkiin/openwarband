@@ -1,24 +1,25 @@
-//! A program in C draws a soldier through `wse3.h`, and gets the picture that Rust gets.
+//! A program in C draws a soldier through `openwarband.h`, and gets the picture that Rust gets.
 #![cfg(windows)]
 
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-    sync::OnceLock,
-};
-use wse3::{
+use openwarband::{
     resources::TextureEntry,
     scene::{Person, Scene},
     stage::{Content, Stage},
 };
-use wse3_assets::Library;
-use wse3_c::{
-    WSE3_ALPHA_MASK, WSE3_ALPHA_OPAQUE, WSE3_LIGHT_DIRECTIONAL, WSE3_USE_COLOR, WSE3_USE_DATA,
-    wse3_cover, wse3_cover_surface, wse3_light, wse3_material_data,
+use openwarband_assets::Library;
+use openwarband_c::{
+    OPENWARBAND_ALPHA_MASK, OPENWARBAND_ALPHA_OPAQUE, OPENWARBAND_LIGHT_DIRECTIONAL,
+    OPENWARBAND_USE_COLOR, OPENWARBAND_USE_DATA, openwarband_cover, openwarband_cover_surface,
+    openwarband_light, openwarband_material_data,
 };
-use wse3_render::{
+use openwarband_render::{
     Alpha, Api, DeviceOptions, Draw, Material, MaterialId, MeshId, Renderer, TargetDesc,
     TargetFormat, TextureId, TextureUse,
+};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::OnceLock,
 };
 
 /// As in `frame.c`.
@@ -50,7 +51,8 @@ fn soldier() -> Scene {
 }
 
 fn library() -> Library {
-    let game = std::env::var_os("WSE3_GAME").expect("WSE3_GAME names the game folder");
+    let game =
+        std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME names the game folder");
     Library::open(game.as_ref(), "Native").unwrap()
 }
 
@@ -75,14 +77,14 @@ fn raw<T: Copy>(items: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(items.as_ptr().cast(), size_of_val(items)) }
 }
 
-fn material(material: &Material) -> wse3_material_data {
+fn material(material: &Material) -> openwarband_material_data {
     let texture = |id: Option<TextureId>| id.map_or(0, |id| id.0 + 1);
     let (alpha, cutoff) = match material.alpha {
-        Alpha::Mask(cutoff) => (WSE3_ALPHA_MASK, cutoff),
-        _ => (WSE3_ALPHA_OPAQUE, 0.0),
+        Alpha::Mask(cutoff) => (OPENWARBAND_ALPHA_MASK, cutoff),
+        _ => (OPENWARBAND_ALPHA_OPAQUE, 0.0),
     };
-    wse3_material_data {
-        struct_size: size_of::<wse3_material_data>() as u32,
+    openwarband_material_data {
+        struct_size: size_of::<openwarband_material_data>() as u32,
         base_color: texture(material.base_color),
         normal: texture(material.normal),
         specular: texture(material.specular),
@@ -103,11 +105,12 @@ fn material(material: &Material) -> wse3_material_data {
     }
 }
 
-const NO_COVER: wse3_cover = wse3_cover {
+const NO_COVER: openwarband_cover = openwarband_cover {
     mask: 0,
     mask_scale: [0.0; 2],
     mask_offset: [0.0; 2],
-    surfaces: [wse3_cover_surface { base_color: 0, normal: 0, color: [0.0; 3], repeat: 0.0 }; 3],
+    surfaces: [openwarband_cover_surface { base_color: 0, normal: 0, color: [0.0; 3], repeat: 0.0 };
+        3],
 };
 
 /// The scene in the order that `read_scene` of `frame.c` reads it.
@@ -122,8 +125,8 @@ fn write_scene(scene: &Scene, path: &Path) {
     put(raw(&scene.size));
     put(raw(&[scene.camera()]));
     put(raw(&[scene.sky, scene.ground]));
-    let light = |light: &wse3_render::Light| wse3_light {
-        kind: WSE3_LIGHT_DIRECTIONAL,
+    let light = |light: &openwarband_render::Light| openwarband_light {
+        kind: OPENWARBAND_LIGHT_DIRECTIONAL,
         place: light.place,
         color: light.color,
         range: light.range,
@@ -136,7 +139,8 @@ fn write_scene(scene: &Scene, path: &Path) {
     for (texture, usage) in &catalog.textures {
         let TextureEntry::File(path) = texture else { panic!("a texture that is no file") };
         let bytes = std::fs::read(path).unwrap();
-        let usage = if *usage == TextureUse::Color { WSE3_USE_COLOR } else { WSE3_USE_DATA };
+        let usage =
+            if *usage == TextureUse::Color { OPENWARBAND_USE_COLOR } else { OPENWARBAND_USE_DATA };
         put(&usage.to_le_bytes());
         put(&count(bytes.len()));
         put(&bytes);
@@ -198,7 +202,7 @@ fn folder() -> &'static Path {
 /// Picture that the C program gets.
 fn drawn(api: &str, mode: &str) -> Vec<u8> {
     let folder = folder();
-    let library = std::env::current_exe().unwrap().with_file_name("wse3_c.dll");
+    let library = std::env::current_exe().unwrap().with_file_name("openwarband_c.dll");
     let picture = folder.join(format!("{api}-{mode}.bin"));
     let output = Command::new(folder.join("frame.exe"))
         .arg(library)
@@ -212,7 +216,7 @@ fn drawn(api: &str, mode: &str) -> Vec<u8> {
     // The end of the program too: Vulkan reports what is still alive when the device goes.
     let errors = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success() && errors.is_empty(), "{errors}");
-    assert!(text.contains(&format!("WSE3 {}", wse3_version::VERSION)), "{text}");
+    assert!(text.contains(&format!("OpenWarband {}", openwarband_version::VERSION)), "{text}");
     // Without it, having no messages would mean nothing. There is no Vulkan layer for 32 bits.
     let checked = cfg!(target_pointer_width = "64") || api != "vulkan";
     assert!(!checked || text.contains("validation 1"), "validation is not on, see README.md");
@@ -229,25 +233,25 @@ fn assert_same(drawn: &[u8], expected: &[u8]) {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, a graphics card and Visual C++"]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and Visual C++"]
 fn vulkan_from_c_is_vulkan_from_rust() {
     assert_same(&drawn("vulkan", "own"), &expected(Api::Vulkan));
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, a graphics card and Visual C++"]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and Visual C++"]
 fn direct3d_from_c_is_direct3d_from_rust() {
     assert_same(&drawn("d3d11", "own"), &expected(Api::Direct3d11));
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, a graphics card and Visual C++"]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and Visual C++"]
 fn a_host_receives_the_picture_in_its_own_texture() {
     assert_same(&drawn("d3d11", "open"), &expected(Api::Direct3d11));
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, a graphics card and Visual C++"]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and Visual C++"]
 fn a_host_can_open_the_renderers_target() {
     assert_same(&drawn("d3d11", "share"), &expected(Api::Direct3d11));
 }

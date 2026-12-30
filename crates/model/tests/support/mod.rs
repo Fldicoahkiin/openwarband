@@ -1,15 +1,15 @@
-//! Files and answers for the tests. `WSE3_MODELS` and `WSE3_MMD` name folders with models, and
-//! `WSE3_PYTHON` a Python with numpy, `python` by default. None of the files are in the repository.
+//! Files and answers for the tests. `OPENWARBAND_MODELS` and `OPENWARBAND_MMD` name folders with models, and
+//! `OPENWARBAND_PYTHON` a Python with numpy, `python` by default. None of the files are in the repository.
 #![allow(dead_code, reason = "each test uses some of it")]
 
 pub mod gltf;
 
+use openwarband_model::{Model, Readers, Solved};
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use wse3_model::{Model, Readers, Solved};
 
 pub fn folder(variable: &str) -> PathBuf {
     std::env::var_os(variable)
@@ -18,7 +18,7 @@ pub fn folder(variable: &str) -> PathBuf {
 }
 
 pub fn model(name: &str) -> PathBuf {
-    folder("WSE3_MODELS").join(name)
+    folder("OPENWARBAND_MODELS").join(name)
 }
 
 /// An empty folder that is gone after the test.
@@ -26,7 +26,7 @@ pub struct Scratch(pub PathBuf);
 
 impl Scratch {
     pub fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("wse3-{name}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("openwarband-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -103,7 +103,7 @@ pub fn reference(script: &str, arguments: &[&str]) -> Answer {
 
 /// What a script in `tests/reference` writes.
 pub fn run(script: &str, arguments: &[&str]) -> Vec<u8> {
-    let python = std::env::var("WSE3_PYTHON").unwrap_or("python".into());
+    let python = std::env::var("OPENWARBAND_PYTHON").unwrap_or("python".into());
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/reference").join(script);
     let output =
         Command::new(python).arg("-I").arg(script).args(arguments).output().expect("Python runs");

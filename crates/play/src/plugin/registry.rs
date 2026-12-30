@@ -3,7 +3,7 @@
 //! The functions that Lua sees, the checks of what is passed to them and the reference in
 //! `docs/script-api.md` are all made from it.
 
-use wse3_words::{Words, say};
+use openwarband_words::{Words, say};
 
 /// The same sentence in both languages of the documentation.
 #[derive(Clone, Copy, Debug)]

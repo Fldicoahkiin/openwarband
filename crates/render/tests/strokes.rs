@@ -1,7 +1,7 @@
 //! Strokes over scenes that are simple enough to follow each ray by hand.
 
 use glam::Vec3;
-use wse3_render::{
+use openwarband_render::{
     Affine, Alpha, Api, Camera, DeviceOptions, Draw, Effects, Error, Fog, Frame, Indices,
     JointRange, Material, MeshData, Output, PixelFormat, Previous, Renderer, Stroke, StrokeCorner,
     StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource, TextureUse,
@@ -126,12 +126,12 @@ macro_rules! on_each_backend {
     ($($name:ident)*) => {
         mod vulkan {
             $(#[test] #[ignore = "needs a graphics card"]
-            fn $name() { super::$name(wse3_render::Api::Vulkan) })*
+            fn $name() { super::$name(openwarband_render::Api::Vulkan) })*
         }
         #[cfg(windows)]
         mod d3d11 {
             $(#[test] #[ignore = "needs a graphics card"]
-            fn $name() { super::$name(wse3_render::Api::Direct3d11) })*
+            fn $name() { super::$name(openwarband_render::Api::Direct3d11) })*
         }
     };
 }

@@ -62,33 +62,33 @@ const fn here(wide: usize, narrow: usize) -> usize {
 }
 
 versions! {
-    wse3_name: 128 128 text;
-    wse3_options: 40 32 validation
+    openwarband_name: 128 128 text;
+    openwarband_options: 40 32 validation
         then 1: 48 40 steady to reserved;
-    wse3_adapter: 352 352 draw_indirect_count;
-    wse3_vertex: 76 76 weights;
-    wse3_mesh_data: 40 32 dynamic;
-    wse3_level: 16 16 size;
-    wse3_texture_data: 64 48 level_count;
-    wse3_cover_surface: 24 24 repeat;
-    wse3_cover: 92 92 surfaces;
-    wse3_material_data: 76 76 casts_shadow
+    openwarband_adapter: 352 352 draw_indirect_count;
+    openwarband_vertex: 76 76 weights;
+    openwarband_mesh_data: 40 32 dynamic;
+    openwarband_level: 16 16 size;
+    openwarband_texture_data: 64 48 level_count;
+    openwarband_cover_surface: 24 24 repeat;
+    openwarband_cover: 92 92 surfaces;
+    openwarband_material_data: 76 76 casts_shadow
         then 1: 188 188 cover to metal_share;
-    wse3_target_data: 20 20 shared;
-    wse3_camera: 72 72 far_plane;
-    wse3_sky_map: 24 24 visible;
-    wse3_shadows: 20 20 softness;
-    wse3_effects: 48 48 occlusion_strength;
-    wse3_light: 36 36 casts_shadow;
-    wse3_affine: 48 48 rows;
-    wse3_draw: 88 88 uv_offset;
-    wse3_frame: 280 260 previous_joints
+    openwarband_target_data: 20 20 shared;
+    openwarband_camera: 72 72 far_plane;
+    openwarband_sky_map: 24 24 visible;
+    openwarband_shadows: 20 20 softness;
+    openwarband_effects: 48 48 occlusion_strength;
+    openwarband_light: 36 36 casts_shadow;
+    openwarband_affine: 48 48 rows;
+    openwarband_draw: 88 88 uv_offset;
+    openwarband_frame: 280 260 previous_joints
         then 1: 296 276 sky_light to occlusion_culling
         then 2: 336 316 bloom_strength to reserved;
-    wse3_cascade: 76 76 view_projection;
-    wse3_report: 336 336 cascades;
-    wse3_pass_time: 36 36 milliseconds;
-    wse3_api: 216 112 read_target;
+    openwarband_cascade: 76 76 view_projection;
+    openwarband_report: 336 336 cascades;
+    openwarband_pass_time: 36 36 milliseconds;
+    openwarband_api: 216 112 read_target;
 }
 
 #[cfg(test)]
@@ -98,7 +98,7 @@ mod tests {
     /// The name in the declaration of a field, which may be an array or a function.
     fn name(declaration: &str) -> &str {
         let plain = |c: char| c.is_alphanumeric() || c == '_';
-        let from = declaration.split_once("(WSE3_CALL *").map_or_else(
+        let from = declaration.split_once("(OPENWARBAND_CALL *").map_or_else(
             || declaration.split('[').next().unwrap().trim_end().rsplit(|c| !plain(c)).next(),
             |(_, rest)| rest.split(|c| !plain(c)).next(),
         );
@@ -107,13 +107,13 @@ mod tests {
 
     /// Structures of the header with the names of their fields.
     fn header() -> Vec<(String, Vec<String>)> {
-        let text = include_str!("../include/wse3.h");
+        let text = include_str!("../include/openwarband.h");
         let text: String =
             text.lines().map(|line| line.split("//").next().unwrap().to_owned() + "\n").collect();
         let mut out = vec![];
         for part in text.split("typedef struct ").skip(1) {
             let Some((start, _)) = part.split_once("\n} ") else { continue };
-            // The other kind has no fields: `typedef struct wse3_renderer wse3_renderer;`
+            // The other kind has no fields: `typedef struct openwarband_renderer openwarband_renderer;`
             let Some((title, body)) = start.split_once(" {") else { continue };
             if title.contains(';') {
                 continue;
@@ -158,7 +158,7 @@ mod tests {
     #[test]
     fn functions_that_fill_in_a_structure_are_tested_with_the_first_version() {
         let header = header();
-        let (_, functions) = header.iter().find(|(title, _)| title == "wse3_api").unwrap();
+        let (_, functions) = header.iter().find(|(title, _)| title == "openwarband_api").unwrap();
         let fill: Vec<&str> =
             functions.iter().filter_map(|field| field.strip_prefix("default_")).collect();
         // Another one belongs into `nothing_is_written_beyond_the_shorter_structure_of_an_older_program`.

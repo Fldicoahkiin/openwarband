@@ -1,7 +1,7 @@
 //! Triangles that a script writes anew for every picture.
 
+use openwarband_words::say;
 use serde::Serialize;
-use wse3_words::say;
 
 /// How triangles go over what is behind them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

@@ -2,10 +2,10 @@
 
 use crate::{Character, Desk, Done, list, log, needs_test, number, object, round, told, words};
 use glam::DVec3;
+use openwarband_play::{Play, Scene, View, World};
+use openwarband_version::VERSION;
+use openwarband_words::say;
 use serde_json::{Map, Value, json};
-use wse3_play::{Play, Scene, View, World};
-use wse3_version::VERSION;
-use wse3_words::say;
 
 /// Something that stands in the scene, with the corners of the box around it.
 #[derive(Clone, Debug, PartialEq)]

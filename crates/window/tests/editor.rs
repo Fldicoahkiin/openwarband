@@ -1,7 +1,7 @@
 //! An agent with the official SDK changes scenes of the game, with nothing but its tools.
 //!
-//! Needs `WSE3_GAME`, the heights of the grounds in `WSE3_REFERENCE/ground`, a graphics card, and
-//! `cargo build -p wse3-mcp`. `WSE3_OUT` names a folder for the pictures.
+//! Needs `OPENWARBAND_GAME`, the heights of the grounds in `OPENWARBAND_REFERENCE/ground`, a graphics card, and
+//! `cargo build -p openwarband-mcp`. `OPENWARBAND_OUT` names a folder for the pictures.
 
 mod support;
 
@@ -13,7 +13,7 @@ fn list(value: &Value) -> &Vec<Value> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
 async fn it_puts_tents_around_a_place_and_leaves_a_way_open() {
     let game = Game::start("scn_village_1", "editor", |_| ()).await;
     let sheet = json!({ "of": "module", "name": "tent", "picture": true });
@@ -45,7 +45,7 @@ async fn it_puts_tents_around_a_place_and_leaves_a_way_open() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
 async fn it_puts_a_fence_on_both_sides_of_a_road() {
     let game = Game::start("scn_village_1", "editor", |_| ()).await;
     let look = json!({ "of": "module", "name": "fence", "least": 1, "most": 8, "picture": true });
@@ -84,16 +84,16 @@ place spr_barrel at 120 110 ground turned 20
 place entry:60 at 6 100 ground";
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
 async fn it_finds_and_mends_what_somebody_has_done_wrong() {
-    use wse3_edit::{Draft, Names, Site};
+    use openwarband_edit::{Draft, Names, Site};
     const SCENE: &str = "scn_quick_battle_3";
-    let library = wse3_assets::Library::open(&named("WSE3_GAME"), "Native").unwrap();
-    let grounds = named("WSE3_REFERENCE").join("ground");
+    let library = openwarband_assets::Library::open(&named("OPENWARBAND_GAME"), "Native").unwrap();
+    let grounds = named("OPENWARBAND_REFERENCE").join("ground");
     let site = Site {
         names: Names::new(&library),
         grid: library.scene(SCENE).unwrap().grid(),
-        heights: wse3_stage::ground::Heights::read(&grounds, SCENE).unwrap(),
+        heights: openwarband_stage::ground::Heights::read(&grounds, SCENE).unwrap(),
     };
     let bytes = std::fs::read(library.scene_path(SCENE).unwrap()).unwrap();
     let mut draft = Draft::open(&bytes, site).unwrap();
@@ -131,9 +131,10 @@ fn game_beside(name: &str) -> std::path::PathBuf {
     use std::os::unix::fs::symlink as symlink_dir;
     #[cfg(windows)]
     use std::os::windows::fs::symlink_dir;
-    let folder = std::env::temp_dir().join(format!("wse3-game-{}-{name}", std::process::id()));
+    let folder =
+        std::env::temp_dir().join(format!("openwarband-game-{}-{name}", std::process::id()));
     std::fs::create_dir_all(folder.join("Modules")).unwrap();
-    let game = named("WSE3_GAME");
+    let game = named("OPENWARBAND_GAME");
     for part in ["CommonRes", "Data", "Textures", "TexturesHD", "Modules/Native"] {
         if game.join(part).is_dir() {
             symlink_dir(game.join(part), folder.join(part)).unwrap();
@@ -143,13 +144,13 @@ fn game_beside(name: &str) -> std::path::PathBuf {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
 async fn it_writes_into_a_module_of_ones_own_and_keeps_what_was_there() {
     const SCENE: &str = "scn_quick_battle_3";
     let folder = game_beside("own");
     let options = |module: &'static str| ["--scene", SCENE, "--agent", "editor", "--edit", module];
     // The modules of the game stay as they are.
-    let refused = std::process::Command::new(env!("CARGO_BIN_EXE_wse3-window"))
+    let refused = std::process::Command::new(env!("CARGO_BIN_EXE_openwarband-window"))
         .args(["--headless", "1", "--game"])
         .arg(&folder)
         .arg("--agent-key")
@@ -158,9 +159,9 @@ async fn it_writes_into_a_module_of_ones_own_and_keeps_what_was_there() {
         .output()
         .unwrap();
     let said = String::from_utf8_lossy(&refused.stderr);
-    assert!(!refused.status.success() && said.contains("wse3-edit copy Native"), "{said}");
+    assert!(!refused.status.success() && said.contains("openwarband-edit copy Native"), "{said}");
 
-    wse3_edit::Copy::of(&folder, "Native", false).unwrap().make("Mine", |_| ()).unwrap();
+    openwarband_edit::Copy::of(&folder, "Native", false).unwrap().make("Mine", |_| ()).unwrap();
     let scene = |module: &str| folder.join("Modules").join(module).join("SceneObj");
     let file = scene("Mine").join(format!("{SCENE}.sco"));
     let before = std::fs::read(&file).unwrap();
@@ -188,8 +189,9 @@ async fn it_writes_into_a_module_of_ones_own_and_keeps_what_was_there() {
     let foot = game.call("go", on_top).await["place"][2].as_f64().unwrap();
     assert!((foot - barrel[2].as_f64().unwrap()).abs() < 0.6, "{foot} beside {barrel}");
     game.end().await;
-    let original =
-        std::fs::read(named("WSE3_GAME").join(format!("Modules/Native/SceneObj/{SCENE}.sco")));
+    let original = std::fs::read(
+        named("OPENWARBAND_GAME").join(format!("Modules/Native/SceneObj/{SCENE}.sco")),
+    );
     assert_eq!(original.unwrap(), before);
     std::fs::remove_dir_all(folder.join("Modules/Mine")).unwrap();
 }

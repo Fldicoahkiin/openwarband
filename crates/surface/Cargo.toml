@@ -1,5 +1,5 @@
 [package]
-name = "wse3-surface"
+name = "openwarband-surface"
 description = "Surfaces that authors write in a few lines of WGSL, read and checked"
 version.workspace = true
 edition.workspace = true
@@ -8,6 +8,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# The one that `wse3-render` has, which goes on with what is made here.
+# The one that `openwarband-render` has, which goes on with what is made here.
 naga = { version = "=31.0.1", default-features = false, features = ["wgsl-in"] }
-wse3-words.workspace = true
+openwarband-words.workspace = true

@@ -4,9 +4,9 @@
 #[allow(dead_code)]
 mod support;
 
+use openwarband_play::{Host, Language, Options, Play, Recording};
 use std::time::Duration;
 use support::{Folder, WRONG_NAMES, deep, steps};
-use wse3_play::{Host, Language, Options, Play, Recording};
 
 /// The first problem of a plugin with these files.
 fn told(name: &str, files: &[(&str, &str)]) -> String {

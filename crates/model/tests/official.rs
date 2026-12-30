@@ -146,12 +146,13 @@ fn meshopt(data: &[u8], count: usize, stride: usize, mode: Option<&str>, filter:
 }
 
 #[test]
-#[ignore = "needs WSE3_MODELS and Python with numpy"]
+#[ignore = "needs OPENWARBAND_MODELS and Python with numpy"]
 fn compressed_meshes_are_what_the_official_decoders_make_of_them() {
     let mut found = 0;
-    for path in files(&folder("WSE3_MODELS"), &["glb"]) {
+    for path in files(&folder("OPENWARBAND_MODELS"), &["glb"]) {
         let Some(unpacked) = unpack(&path) else { continue };
-        let file = std::env::temp_dir().join(format!("wse3-unpacked-{}", std::process::id()));
+        let file =
+            std::env::temp_dir().join(format!("openwarband-unpacked-{}", std::process::id()));
         std::fs::write(&file, unpacked).unwrap();
         let [compared, all] = compare(&path, Some(&file));
         std::fs::remove_file(&file).unwrap();
@@ -235,12 +236,12 @@ fn as_basis(ktx: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "needs WSE3_MODELS"]
+#[ignore = "needs OPENWARBAND_MODELS"]
 fn ktx2_images_are_what_the_official_transcoder_makes_of_them() {
     use basis_universal::transcoding::{TranscodeParameters, Transcoder, TranscoderTextureFormat};
-    use wse3_model::ImageData;
+    use openwarband_model::ImageData;
     let mut found = 0;
-    for path in files(&folder("WSE3_MODELS"), &["glb"]) {
+    for path in files(&folder("OPENWARBAND_MODELS"), &["glb"]) {
         for image in support::open(&path).images {
             let ImageData::Encoded(bytes) = &image.data else { continue };
             if !bytes.starts_with(b"\xabKTX 20") {
@@ -249,7 +250,7 @@ fn ktx2_images_are_what_the_official_transcoder_makes_of_them() {
             let basis = as_basis(bytes);
             let mut transcoder = Transcoder::new();
             transcoder.prepare_transcoding(&basis).unwrap();
-            let pixels = image.decode(false, &wse3_model::Room::default()).unwrap();
+            let pixels = image.decode(false, &openwarband_model::Room::default()).unwrap();
             for (level, texels) in pixels.levels.iter().enumerate() {
                 let expected = transcoder
                     .transcode_image_level(

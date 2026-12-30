@@ -62,7 +62,7 @@ The text of the licence is the same as [above](#openbrf-studio).
 
 <https://luajit.org/>
 
-`wse3-window`, and every program that is built from `crates/play`, contains LuaJIT, which runs the
+`openwarband-window`, and every program that is built from `crates/play`, contains LuaJIT, which runs the
 plugins. [`luajit-src`](https://github.com/mlua-rs/luajit-src-rs) brings the source, and
 [`mlua`](https://github.com/mlua-rs/mlua) connects it to Rust. A copy of such a program has to come
 with these notices:

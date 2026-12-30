@@ -1,8 +1,8 @@
 //! What pictures and plugins have cost, over any length of time in the same amount of memory.
 
+use openwarband_play::{Compiler, Spent};
+use openwarband_words::{Words, say};
 use std::{collections::BTreeMap, rc::Rc, time::Duration};
-use wse3_play::{Compiler, Spent};
-use wse3_words::{Words, say};
 
 /// Each part of a [`Spread`] ends this much after the one before.
 const WIDTH: f64 = 1.02;

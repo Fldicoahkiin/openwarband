@@ -3,6 +3,10 @@
 mod support;
 
 use glam::{Quat, Vec3};
+use openwarband_model::{
+    Clip, Curve, CurveShape, Mesh, Model, Node, Placement, Readers, Transform, Turn, Vector,
+};
+use openwarband_motion::{About, Error, Figure, Graph, Person, Rigid, Told, World, abouts};
 use std::{
     collections::BTreeMap,
     fmt::Write,
@@ -11,10 +15,6 @@ use std::{
     sync::Arc,
 };
 use support::{MAN, man_moves};
-use wse3_model::{
-    Clip, Curve, CurveShape, Mesh, Model, Node, Placement, Readers, Transform, Turn, Vector,
-};
-use wse3_motion::{About, Error, Figure, Graph, Person, Rigid, Told, World, abouts};
 
 struct Random(u64);
 
@@ -353,7 +353,7 @@ fn odd_men_of_blocks_move_or_are_refused_with_a_reason() {
 }
 
 #[test]
-#[ignore = "needs WSE3_MODELS"]
+#[ignore = "needs OPENWARBAND_MODELS"]
 fn odd_figures_of_every_kind_move_or_are_refused_with_a_reason() {
     let files = support::models().into_iter().map(|path| open(&path));
     let files: Vec<_> = files.filter(|(model, _)| !model.clips.is_empty()).collect();

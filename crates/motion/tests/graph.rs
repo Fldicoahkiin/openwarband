@@ -3,9 +3,9 @@
 mod support;
 
 use glam::Vec3;
+use openwarband_motion::{Figure, Graph, Person, Told, World, abouts};
 use std::{sync::Arc, time::Instant};
 use support::{GOOD, MISTAKES, sticks};
-use wse3_motion::{Figure, Graph, Person, Told, World, abouts};
 
 fn problems(text: &str, figure: &Figure) -> Vec<String> {
     match Graph::read(text, "test.lua", figure) {

@@ -5,13 +5,13 @@ mod python;
 mod support;
 
 use glam::{Mat3, Vec3};
-use serde_json::json;
-use wse3::{
+use openwarband::{
     scene::Person,
     stage::{Clips, Figure, Pose},
 };
-use wse3_assets::Library;
-use wse3_render::Affine;
+use openwarband_assets::Library;
+use openwarband_render::Affine;
+use serde_json::json;
 
 /// Poses in every kind of action a soldier has, at times on and between key frames.
 const POSES: [(&str, usize, f32); 7] = [
@@ -31,7 +31,7 @@ fn pose(library: &Library, action: &str, variant: usize, progress: f32) -> Pose 
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and Python"]
+#[ignore = "needs OPENWARBAND_GAME and Python"]
 fn joints_match_the_reference() {
     let library = support::library();
     let requests: Vec<_> = POSES
@@ -85,7 +85,7 @@ fn measured() -> Vec<Measured> {
 
 /// The game answers with the same origin and axes that its files give a bone.
 #[test]
-#[ignore = "needs WSE3_GAME"]
+#[ignore = "needs OPENWARBAND_GAME"]
 fn bones_are_where_the_running_game_has_them() {
     let library = support::library();
     let measured = measured();
@@ -103,7 +103,7 @@ fn bones_are_where_the_running_game_has_them() {
 
 /// The first frame of `anim_human` holds the pose in which the game's meshes were modelled.
 #[test]
-#[ignore = "needs WSE3_GAME"]
+#[ignore = "needs OPENWARBAND_GAME"]
 fn the_bind_pose_in_the_animations_is_the_rest_pose_of_the_skeleton() {
     let library = support::library();
     let skeleton = library.skeleton("skel_human").unwrap();
@@ -169,7 +169,7 @@ fn distance(point: Vec3, [a, b]: [Vec3; 2]) -> f32 {
 /// Skin that belongs to a bone surrounds the body the game gives that bone. With two axes of the
 /// bones swapped, or one of them reversed, the skin is 4 to 40 cm outside the capsules.
 #[test]
-#[ignore = "needs WSE3_GAME"]
+#[ignore = "needs OPENWARBAND_GAME"]
 fn skin_surrounds_the_bodies_the_game_gives_its_bones() {
     let library = support::library();
     let skeleton = library.skeleton("skel_human").unwrap();

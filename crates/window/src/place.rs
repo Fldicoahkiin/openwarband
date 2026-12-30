@@ -1,9 +1,9 @@
 //! A place of the game for a session: which one, and what of it plugins can ask for.
 
 use glam::Vec3;
+use openwarband_play::{MaterialId, ShapeId, World};
+use openwarband_stage::{place::Placed, scene::Place, solid::Solid};
 use std::path::PathBuf;
-use wse3_play::{MaterialId, ShapeId, World};
-use wse3_stage::{place::Placed, scene::Place, solid::Solid};
 
 /// Which place, and where the files of the game are.
 #[derive(Clone, Debug)]

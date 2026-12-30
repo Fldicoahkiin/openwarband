@@ -1,12 +1,12 @@
 //! The one folder that agents can write into.
 
 use crate::Failure;
+use openwarband_words::{Words, say};
 use std::{
     fs::File,
     io::Write,
     path::{Path, PathBuf},
 };
-use wse3_words::{Words, say};
 
 /// Files of one kind that may be there.
 const MOST: usize = 1000;
@@ -102,7 +102,7 @@ mod tests {
 
     #[test]
     fn names_lead_nowhere_else_and_nothing_is_overwritten() {
-        let folder = std::env::temp_dir().join(format!("wse3-shelf-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("openwarband-shelf-{}", std::process::id()));
         let shelf = Shelf::new(&folder, "values");
         for name in [
             "",

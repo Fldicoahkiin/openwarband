@@ -9,8 +9,8 @@
 //! the ground, and comes back six seconds later.
 
 use glam::{Vec3, Vec3Swizzles};
+use openwarband_motion::{Figure, Graph, Person, PersonId, STEP, Times, Told, Whom, World};
 use std::{f32::consts::PI, path::Path, sync::Arc, time::Instant};
-use wse3_motion::{Figure, Graph, Person, PersonId, STEP, Times, Told, Whom, World};
 
 /// Metres between two people in a row and between two rows, and how many stand in one.
 const FILES: f32 = 1.1;

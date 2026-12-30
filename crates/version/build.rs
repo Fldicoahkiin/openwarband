@@ -9,7 +9,7 @@ use std::{
 const SOURCES: [&str; 3] = ["crates", "Cargo.toml", "Cargo.lock"];
 
 fn main() {
-    println!("cargo::rerun-if-env-changed=WSE3_COMMIT");
+    println!("cargo::rerun-if-env-changed=OPENWARBAND_COMMIT");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let git = |arguments: &[&str]| {
         let mut command = Command::new("git");
@@ -35,10 +35,10 @@ fn main() {
         Some(if clean { commit } else { commit + "+changes" })
     });
     // Whoever packs the sources without their history can say what they are.
-    let given = || std::env::var("WSE3_COMMIT").ok();
+    let given = || std::env::var("OPENWARBAND_COMMIT").ok();
     let commit = commit.flatten().or_else(given).filter(|commit| {
         let fine = |c: char| c.is_ascii_alphanumeric() || "+-.".contains(c);
         (1..=64).contains(&commit.len()) && commit.chars().all(fine)
     });
-    println!("cargo::rustc-env=WSE3_BUILT_FROM={}", commit.as_deref().unwrap_or("unknown"));
+    println!("cargo::rustc-env=OPENWARBAND_BUILT_FROM={}", commit.as_deref().unwrap_or("unknown"));
 }

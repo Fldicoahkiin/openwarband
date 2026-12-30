@@ -1,7 +1,7 @@
 //! What is wrong with a file, and where.
 
+use openwarband_words::{Words, say};
 use std::fmt;
-use wse3_words::{Words, say};
 
 /// A mistake in a file, in the language that the program speaks when it is found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

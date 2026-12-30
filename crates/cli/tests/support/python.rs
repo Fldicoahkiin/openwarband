@@ -1,4 +1,4 @@
-//! Access to the Python reference. `WSE3_PYTHON` names a Python with numpy and Pillow, `python` by
+//! Access to the Python reference. `OPENWARBAND_PYTHON` names a Python with numpy and Pillow, `python` by
 //! default.
 
 use crate::support::game;
@@ -10,7 +10,7 @@ use std::{
 };
 
 pub fn reference(command: &str, request: &Value) -> Value {
-    let python = std::env::var("WSE3_PYTHON").unwrap_or("python".into());
+    let python = std::env::var("OPENWARBAND_PYTHON").unwrap_or("python".into());
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/reference/reference.py");
     let mut child = Command::new(python)
         .arg(script)

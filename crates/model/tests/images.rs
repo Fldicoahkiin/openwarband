@@ -7,13 +7,13 @@ mod memory;
 mod support;
 
 use image::ImageFormat;
+use openwarband_model::{Image, ImageData, Pixels, Result, Room};
 use std::{
     cell::RefCell,
     collections::HashSet,
     sync::{Mutex, MutexGuard},
 };
 use support::{Scratch, files, folder, run};
-use wse3_model::{Image, ImageData, Pixels, Result, Room};
 
 const SIDE: u32 = 2048;
 
@@ -501,7 +501,7 @@ fn an_image_that_does_not_fit_is_refused_by_its_header() {
 
 /// Pillow writes what is too much work to write by hand, and models bring images as they are used.
 #[test]
-#[ignore = "needs WSE3_MODELS, WSE3_MMD and Python with Pillow"]
+#[ignore = "needs OPENWARBAND_MODELS, OPENWARBAND_MMD and Python with Pillow"]
 fn images_of_other_programs_take_no_more_than_the_allowance() {
     let _alone = alone();
     let scratch = Scratch::new("images");
@@ -512,8 +512,8 @@ fn images_of_other_programs_take_no_more_than_the_allowance() {
         let bytes = std::fs::read(&path).unwrap();
         image_of(&path.file_name().unwrap().to_string_lossy(), SIDE, &bytes);
     }
-    let mut models = files(&folder("WSE3_MODELS"), &["glb", "fbx"]);
-    models.extend(files(&folder("WSE3_MMD"), &["pmx"]));
+    let mut models = files(&folder("OPENWARBAND_MODELS"), &["glb", "fbx"]);
+    models.extend(files(&folder("OPENWARBAND_MMD"), &["pmx"]));
     let (mut compressed, mut others) = (0, 0);
     for path in models {
         for image in support::open(&path).images {

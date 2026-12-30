@@ -6,11 +6,11 @@
 
 use crate::{BodyId, Ticks, world::Owner};
 use glam::DVec3;
+use openwarband_words::say;
 use std::{
     collections::{BTreeMap, VecDeque},
     path::PathBuf,
 };
-use wse3_words::say;
 
 /// Sounds of which one is picked each time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

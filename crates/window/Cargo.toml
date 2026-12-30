@@ -1,5 +1,5 @@
 [package]
-name = "wse3-window"
+name = "openwarband-window"
 description = "Runs plugins in a window, or without one"
 version.workspace = true
 edition.workspace = true
@@ -16,18 +16,18 @@ png = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 winit = "0.30"
-wse3-agent.workspace = true
-wse3-assets.workspace = true
-wse3-edit = { path = "../edit" }
-wse3-mcp.workspace = true
-wse3-effects = { path = "../effects" }
-wse3-model = { path = "../model" }
-wse3-play.workspace = true
-wse3-render.workspace = true
-wse3-sound = { path = "../sound" }
-wse3-stage.workspace = true
-wse3-version.workspace = true
-wse3-words = { workspace = true, features = ["clap"] }
+openwarband-agent.workspace = true
+openwarband-assets.workspace = true
+openwarband-edit = { path = "../edit" }
+openwarband-mcp.workspace = true
+openwarband-effects = { path = "../effects" }
+openwarband-model = { path = "../model" }
+openwarband-play.workspace = true
+openwarband-render.workspace = true
+openwarband-sound = { path = "../sound" }
+openwarband-stage.workspace = true
+openwarband-version.workspace = true
+openwarband-words = { workspace = true, features = ["clap"] }
 
 # The official SDK, as an agent.
 [dev-dependencies]

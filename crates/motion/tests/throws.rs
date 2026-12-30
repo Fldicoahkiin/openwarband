@@ -6,9 +6,9 @@
 mod support;
 
 use glam::{Quat, Vec3};
+use openwarband_motion::{Figure, Graph, Part, Person, Rigid, STEP, Told, World};
 use std::{f32::consts::PI, sync::Arc};
 use support::man;
-use wse3_motion::{Figure, Graph, Part, Person, Rigid, STEP, Told, World};
 
 /// Metres that a body may be in something, and seconds after the first touch in which it lies still.
 const DEEP: f32 = 0.02;

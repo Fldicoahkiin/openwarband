@@ -1,8 +1,8 @@
 //! A small scene that nobody has to have the game for.
 
-use wse3_assets::Grid;
-use wse3_edit::{Draft, Names, Site};
-use wse3_stage::ground::Heights;
+use openwarband_assets::Grid;
+use openwarband_edit::{Draft, Names, Site};
+use openwarband_stage::ground::Heights;
 
 /// Corners of its ground along both sides, and the side of a square in metres.
 pub const CORNERS: usize = 21;

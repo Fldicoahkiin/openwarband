@@ -10,8 +10,8 @@ pub use adds::{Add, Added};
 pub use condition::{Condition, FACTS, Fact, Facts};
 
 use crate::Figure;
+use openwarband_table::{Kind, Problem, Said, Table, Value, Words, meant, parse, say, short};
 use std::collections::HashMap;
-use wse3_table::{Kind, Problem, Said, Table, Value, Words, meant, parse, say, short};
 
 /// Mistakes that are listed for one file.
 const MOST_PROBLEMS: usize = 20;
@@ -1011,8 +1011,8 @@ impl Checker<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use openwarband_model::{Model, Node};
     use std::cell::Cell;
-    use wse3_model::{Model, Node};
 
     thread_local! {
         /// How often a wrong name was compared with all that are there.

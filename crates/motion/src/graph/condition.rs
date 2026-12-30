@@ -3,7 +3,7 @@
 //! They are turned into a short list of operations once, so that asking takes the same few steps
 //! every time.
 
-use wse3_table::{Problem, meant, say, short};
+use openwarband_table::{Problem, meant, say, short};
 
 /// Bytes of one condition.
 const MOST_BYTES: usize = 1000;

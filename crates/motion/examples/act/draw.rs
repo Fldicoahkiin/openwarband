@@ -1,11 +1,11 @@
-//! Draws people and plain surfaces with `wse3-render`, without a window.
+//! Draws people and plain surfaces with `openwarband-render`, without a window.
 
 use crate::Result;
 use glam::{Affine3A, Vec3};
+use openwarband_model::{AlphaMode, Finish};
+use openwarband_motion::{Figure, Rigid};
+use openwarband_render::{self as render, MaterialId, MeshId, Renderer, TargetId};
 use std::{collections::HashMap, sync::Arc};
-use wse3_model::{AlphaMode, Finish};
-use wse3_motion::{Figure, Rigid};
-use wse3_render::{self as render, MaterialId, MeshId, Renderer, TargetId};
 
 /// Pictures are drawn at twice their size and halved, which smooths the edges.
 const SHARPER: u32 = 2;
@@ -37,7 +37,7 @@ fn display([r, g, b, a]: [f32; 4]) -> [u8; 4] {
     [curve(r), curve(g), curve(b), a.clamp(0.0, 1.0)].map(|v| (v * 255.0).round() as u8)
 }
 
-fn material(from: &wse3_model::Material, average: Vec3) -> render::Material {
+fn material(from: &openwarband_model::Material, average: Vec3) -> render::Material {
     let mut color = (from.color.truncate() * average).extend(from.color.w);
     let mut metal = None;
     let (reflectance, roughness) = match from.finish {
@@ -159,7 +159,7 @@ impl Painter {
                         })
                     })
                     .collect();
-                let plain = wse3_model::Material::default();
+                let plain = openwarband_model::Material::default();
                 let of = surface.material.map_or(&plain, |n| &model.materials[n]);
                 // Images are left out. A surface that has one gets a middling grey.
                 let average = if of.texture.is_some() { Vec3::splat(0.35) } else { Vec3::ONE };

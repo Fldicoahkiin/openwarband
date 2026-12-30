@@ -6,8 +6,8 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use glam::Vec3;
+use openwarband_assets::{DayTime, Library, ObjectKind};
 use std::f32::consts::PI;
-use wse3_assets::{DayTime, Library, ObjectKind};
 
 /// What the numbers of the table of skies come to, next to a surface that shows its own colour. The
 /// table gives no units. Pictures of two villages without bloom show the sun as bright as the table
@@ -86,7 +86,8 @@ impl View {
 pub fn stand(scene: &mut Scene, library: &Library, entry: u32, above: f32) -> Result<()> {
     let place = scene.place.as_ref().context("the scene is at no place")?;
     let file = library.scene_file(&place.scene)?;
-    let is_entry = |o: &&wse3_assets::Object| o.kind == ObjectKind::Entry && o.entry == entry;
+    let is_entry =
+        |o: &&openwarband_assets::Object| o.kind == ObjectKind::Entry && o.entry == entry;
     let object = file.objects.iter().find(is_entry);
     let object = object.with_context(|| format!("{} has no entry {entry}", place.scene))?;
     let [x, y, z] = object.position;

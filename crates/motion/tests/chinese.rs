@@ -3,9 +3,9 @@
 
 mod support;
 
+use openwarband_model::Readers;
+use openwarband_motion::{Error, Figure, Graph, Language};
 use support::{GOOD, MAN, MISTAKES, sticks};
-use wse3_model::Readers;
-use wse3_motion::{Error, Figure, Graph, Language};
 
 fn is_chinese(line: &str) -> bool {
     line.chars().any(|c| ('\u{4e00}'..'\u{9fff}').contains(&c))

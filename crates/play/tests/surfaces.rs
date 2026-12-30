@@ -3,8 +3,8 @@
 #[allow(dead_code)]
 mod support;
 
+use openwarband_play::{Host, Options, Play, Wearer, World};
 use support::{Folder, no_problems, steps, texts};
-use wse3_play::{Host, Options, Play, Wearer, World};
 
 const EMBER: &str = include_str!("../../../examples/plugins/ember/surfaces/ember.wgsl");
 

@@ -7,12 +7,12 @@ use crate::{
     text,
 };
 use glam::Vec2;
-use std::sync::Arc;
-use wse3_assets::{
+use openwarband_assets::{
     Grid, GroundLayer, GroundPaint, LayerId, Object, Record, SceneDocument, SceneFile, Values,
 };
-use wse3_stage::ground::Heights;
-use wse3_words::{Words, say};
+use openwarband_stage::ground::Heights;
+use openwarband_words::{Words, say};
+use std::sync::Arc;
 
 /// The largest scenes that were looked at have 5,000.
 const MOST_OBJECTS: usize = 50_000;
@@ -23,7 +23,7 @@ const HIGHEST: f32 = 1000.0;
 #[derive(Clone, Debug, Default)]
 pub struct Site {
     pub names: Names,
-    /// The squares of its ground, by [`wse3_assets::Scene::grid`].
+    /// The squares of its ground, by [`openwarband_assets::Scene::grid`].
     pub grid: Option<Grid>,
     /// How high its ground is, with what the file has added to it.
     pub heights: Option<Heights>,
@@ -97,7 +97,7 @@ pub struct Draft {
     undone: Vec<Step>,
 }
 
-fn file(error: wse3_assets::Error) -> Problem {
+fn file(error: openwarband_assets::Error) -> Problem {
     Problem::new(
         "bad_file",
         say!("the scene file cannot be used: {error}", "场景文件不能用：{error}"),

@@ -3,9 +3,9 @@
 mod support;
 
 use glam::Vec3;
+use openwarband_motion::{Cause, Figure, Graph, Person, PersonId, STEP, Target, Told, Whom, World};
 use std::{f32::consts::PI, sync::Arc};
 use support::{MAN_MOVES, man};
-use wse3_motion::{Cause, Figure, Graph, Person, PersonId, STEP, Target, Told, Whom, World};
 
 /// How wide apart two of them are who touch each other.
 const TOUCH: f32 = 0.61;

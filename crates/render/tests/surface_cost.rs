@@ -1,11 +1,11 @@
 //! Prints what surfaces of authors cost. It judges nothing: that depends on the graphics card.
 
-use std::time::Instant;
-use wse3_render::{
+use openwarband_render::{
     Affine, Api, BodyValues, Camera, DeviceOptions, Draw, Effects, Frame, Indices, JointRange,
     Light, LightKind, Material, MeshData, Renderer, Shadows, SurfaceCode, SurfaceFile, TargetDesc,
     TargetFormat, Vertex, one_by_one,
 };
+use std::time::Instant;
 
 const EMBER: &str = include_str!("../../../examples/plugins/ember/surfaces/ember.wgsl");
 

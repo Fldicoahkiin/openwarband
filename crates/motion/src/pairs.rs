@@ -100,12 +100,12 @@ fn judge(path: &Path, broken: Option<Broken>, every: usize) -> (String, bool) {
         }
     }
     index.push(']');
-    let folder =
-        std::env::temp_dir().join(format!("wse3-pairs-{name}-{broken:?}-{}", std::process::id()));
+    let folder = std::env::temp_dir()
+        .join(format!("openwarband-pairs-{name}-{broken:?}-{}", std::process::id()));
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("places.bin"), numbers).unwrap();
     fs::write(folder.join("plays.json"), index).unwrap();
-    let python = std::env::var_os("WSE3_PYTHON").unwrap_or_else(|| "python".into());
+    let python = std::env::var_os("OPENWARBAND_PYTHON").unwrap_or_else(|| "python".into());
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference/pairs.py");
     let done = Command::new(python)
         .args(["-B", script])
@@ -124,8 +124,8 @@ fn judge(path: &Path, broken: Option<Broken>, every: usize) -> (String, bool) {
 #[test]
 #[ignore = "needs Python with numpy"]
 fn any_movement_goes_over_into_any_other_without_a_jump() {
-    // `WSE3_FIGURES` may name a folder with more models whose bones have the same names.
-    let more = std::env::var_os("WSE3_FIGURES").map(|folder| fs::read_dir(folder).unwrap());
+    // `OPENWARBAND_FIGURES` may name a folder with more models whose bones have the same names.
+    let more = std::env::var_os("OPENWARBAND_FIGURES").map(|folder| fs::read_dir(folder).unwrap());
     let more = more.into_iter().flatten().map(|file| file.unwrap().path());
     let paths: Vec<PathBuf> = [PathBuf::from(MAN)].into_iter().chain(more).collect();
     let content: Vec<bool> = paths.iter().map(|path| judge(path, None, 1).1).collect();

@@ -8,20 +8,20 @@ import sys
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PROGRAMS = ["wse3-window", "wse3", "wse3-mcp", "wse3-edit"]
-LIBRARY = {"windows": "wse3_c.dll", "linux": "libwse3_c.so", "macos": "libwse3_c.dylib"}
+PROGRAMS = ["openwarband-window", "openwarband", "openwarband-mcp", "openwarband-edit"]
+LIBRARY = {"windows": "openwarband_c.dll", "linux": "libopenwarband_c.so", "macos": "libopenwarband_c.dylib"}
 TEXTS = ["README.md", "README.zh-CN.md", "LICENSE", "THIRD_PARTY.md"]
 
 
 def main(name):
     system = name.split("-")[0]
     version = re.search(r'^version = "(.+)"$', (ROOT / "Cargo.toml").read_text(), re.MULTILINE)[1]
-    folder = f"wse3-{version}-{name}"
+    folder = f"openwarband-{version}-{name}"
     built = ROOT / "target" / "release"
     files = {program + (".exe" if system == "windows" else ""): None for program in PROGRAMS}
     files = {place: built / place for place in files}
     files[f"c/{LIBRARY[system]}"] = built / LIBRARY[system]
-    files["c/wse3.h"] = ROOT / "crates" / "capi" / "include" / "wse3.h"
+    files["c/openwarband.h"] = ROOT / "crates" / "capi" / "include" / "openwarband.h"
     files |= {text: ROOT / text for text in TEXTS}
     for part in ("docs", "examples"):
         for path in sorted((ROOT / part).rglob("*")):

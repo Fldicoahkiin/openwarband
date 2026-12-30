@@ -3,9 +3,9 @@
 #[allow(dead_code)]
 mod support;
 
+use openwarband_assets::{LayerId, ObjectKind, Values};
+use openwarband_edit::{Draft, ObjectId, Site, write};
 use support::{LEVEL, draft, empty, site};
-use wse3_assets::{LayerId, ObjectKind, Values};
-use wse3_edit::{Draft, ObjectId, Site, write};
 
 const CAMP: &str = "\
 step two tents and a barrel
@@ -150,7 +150,7 @@ fn a_step_names_the_objects_that_it_has_changed() {
 
 #[test]
 fn a_file_with_another_ground_keeps_what_was_painted() {
-    let grid = wse3_assets::Grid { cell: 3.0, columns: 40, rows: 40 };
+    let grid = openwarband_assets::Grid { cell: 3.0, columns: 40, rows: 40 };
     let site = Site { grid: Some(grid), heights: None, ..site() };
     let mut draft = Draft::open(&empty(), site).unwrap();
     assert_eq!(draft.run_script("raise at 9 9 radius 4 by 1").unwrap_err().code, "other_ground");

@@ -1,8 +1,8 @@
 //! What the tables of a module have, by name.
 
 use crate::{Problem, Result, What};
-use wse3_assets::{Library, Object, ObjectKind};
-use wse3_words::say;
+use openwarband_assets::{Library, Object, ObjectKind};
+use openwarband_words::say;
 
 /// The names that can be put into a scene of a module, in the order of its tables.
 #[derive(Clone, Debug, Default)]

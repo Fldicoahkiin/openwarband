@@ -1,6 +1,6 @@
 [package]
-name = "wse3-version"
-description = "Which version of WSE3 this is, and from which commit it was built"
+name = "openwarband-version"
+description = "Which version of OpenWarband this is, and from which commit it was built"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -1,6 +1,6 @@
 //! What the messages about mistakes say, and that a file cannot ask for much.
 
-use wse3_effects::{Effect, MOST_PARTICLES};
+use openwarband_effects::{Effect, MOST_PARTICLES};
 
 const LANDING: &str = include_str!("../../../examples/plugins/landing/effects/landing.lua");
 

@@ -7,16 +7,16 @@
 use crate::looks::{Kept, Small};
 use anyhow::{Context, Result};
 use glam::Vec3;
+use openwarband_assets::{Error, Geometry, Library, Located, Part};
+use openwarband_render::{
+    Alpha, Cover, CoverSurface, Image, Indices, Material, MaterialId, MeshData, MeshId,
+    PixelFormat, Renderer, TextureId, TextureSource, TextureUse, Vertex, from_highlight,
+};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
-};
-use wse3_assets::{Error, Geometry, Library, Located, Part};
-use wse3_render::{
-    Alpha, Cover, CoverSurface, Image, Indices, Material, MaterialId, MeshData, MeshId,
-    PixelFormat, Renderer, TextureId, TextureSource, TextureUse, Vertex, from_highlight,
 };
 
 /// Share of light that iron and steel reflect. The game's highlights are often as bright as if it
@@ -98,7 +98,7 @@ pub struct MeshEntry<'a> {
 }
 
 fn vertices(geometry: &Geometry) -> Vec<Vertex> {
-    let vertex = |v: &wse3_assets::Vertex| Vertex {
+    let vertex = |v: &openwarband_assets::Vertex| Vertex {
         position: v.position,
         normal: v.normal,
         tangent: v.tangent,
@@ -135,7 +135,7 @@ impl MeshSource<'_> {
     }
 }
 
-type MeshKey = (*const wse3_assets::Mesh, Option<i32>, bool, bool);
+type MeshKey = (*const openwarband_assets::Mesh, Option<i32>, bool, bool);
 
 #[derive(Clone)]
 pub enum TextureEntry {
@@ -161,7 +161,7 @@ pub struct Catalog<'a> {
     /// Names that something asked for and nothing has, with how often.
     pub missing: BTreeMap<String, u32>,
     mesh_ids: HashMap<MeshKey, MeshId>,
-    material_ids: HashMap<(*const wse3_assets::Material, bool), MaterialId>,
+    material_ids: HashMap<(*const openwarband_assets::Material, bool), MaterialId>,
     texture_ids: HashMap<(PathBuf, bool), TextureId>,
 }
 
@@ -182,7 +182,7 @@ impl<'a> Catalog<'a> {
     }
 
     /// `None` for what the game's files do not have, which goes on the list. Other errors stay.
-    pub fn found<T>(&mut self, result: wse3_assets::Result<T>) -> Result<Option<T>> {
+    pub fn found<T>(&mut self, result: openwarband_assets::Result<T>) -> Result<Option<T>> {
         match result {
             Ok(value) => Ok(Some(value)),
             Err(Error::Missing { kind, name }) => {
@@ -339,7 +339,7 @@ pub struct Loaded {
 }
 
 impl Loaded {
-    pub fn destroy(self, renderer: &mut Renderer) -> wse3_render::Result<()> {
+    pub fn destroy(self, renderer: &mut Renderer) -> openwarband_render::Result<()> {
         self.materials.into_iter().try_for_each(|id| renderer.destroy_material(id))?;
         let textures = self.textures.into_iter().filter(|&id| Some(id) != self.white);
         textures.chain(self.white).try_for_each(|id| renderer.destroy_texture(id))?;

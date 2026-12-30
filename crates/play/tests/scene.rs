@@ -4,8 +4,8 @@
 mod support;
 
 use glam::{DVec3, Vec3};
+use openwarband_play::{Hit, Scene};
 use support::Folder;
-use wse3_play::{Hit, Scene};
 
 const RADIUS: f64 = 0.35;
 const HEIGHT: f64 = 1.8;
@@ -326,14 +326,14 @@ struct Answers {
 }
 
 fn ask(groups: &[Group]) -> Vec<Answers> {
-    let python = std::env::var_os("WSE3_PYTHON").unwrap_or_else(|| "python3".into());
+    let python = std::env::var_os("OPENWARBAND_PYTHON").unwrap_or_else(|| "python3".into());
     let folder = Folder::new("sweep");
     let (questions, answers) = (folder.0.join("questions.json"), folder.0.join("answers.json"));
     std::fs::write(&questions, write(groups).to_string()).unwrap();
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reference/sweep.py");
     let status =
         std::process::Command::new(python).arg(script).args([&questions, &answers]).status();
-    assert!(status.expect("Python with numpy, or WSE3_PYTHON").success());
+    assert!(status.expect("Python with numpy, or OPENWARBAND_PYTHON").success());
     serde_json::from_str(&std::fs::read_to_string(&answers).unwrap()).unwrap()
 }
 

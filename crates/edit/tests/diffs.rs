@@ -3,9 +3,9 @@
 #[allow(dead_code)]
 mod support;
 
+use openwarband_assets::SceneFile;
+use openwarband_edit::{Draft, Line, diff, write};
 use support::draft;
-use wse3_assets::SceneFile;
-use wse3_edit::{Draft, Line, diff, write};
 
 /// All that a scene says, without the numbers of the tables, which nobody goes by.
 fn said(draft: &Draft) -> SceneFile {

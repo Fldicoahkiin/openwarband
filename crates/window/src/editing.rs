@@ -7,20 +7,20 @@
 use crate::{font, place::Visit};
 use anyhow::{Context, Result};
 use glam::{Vec2, Vec3};
+use openwarband_agent::{Edited, Failure};
+use openwarband_assets::{Library, ObjectKind, SceneDocument};
+use openwarband_edit::{
+    Command, Draft, Line, Names, ObjectId, Site, Step,
+    check::{Checker, Finding, Found, Mark, Module, Query, Report},
+    check_own, diff, save, write,
+};
+use openwarband_stage::{ground::Heights, scene::View};
+use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
 use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
 };
-use wse3_agent::{Edited, Failure};
-use wse3_assets::{Library, ObjectKind, SceneDocument};
-use wse3_edit::{
-    Command, Draft, Line, Names, ObjectId, Site, Step,
-    check::{Checker, Finding, Found, Mark, Module, Query, Report},
-    check_own, diff, save, write,
-};
-use wse3_stage::{ground::Heights, scene::View};
-use wse3_words::{Language, Words, say};
 
 /// Where changes are kept.
 #[derive(Clone, Debug)]
@@ -101,7 +101,7 @@ impl Work {
         /// Several scenes can be open in one process.
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        let name = format!("wse3-edit-{}-{number}", std::process::id());
+        let name = format!("openwarband-edit-{}-{number}", std::process::id());
         let folder = std::env::temp_dir().join(name);
         std::fs::create_dir_all(folder.join("grounds"))
             .with_context(|| folder.display().to_string())?;
@@ -176,7 +176,7 @@ pub struct Sight {
     pub before: bool,
 }
 
-fn failure(problem: &wse3_edit::Problem) -> Failure {
+fn failure(problem: &openwarband_edit::Problem) -> Failure {
     let code = problem.code;
     let line = problem.line.map(|line| say!("line {line}: ", "第 {line} 行："));
     let (line, what) = (line.unwrap_or_default(), problem.what().clone());
@@ -238,7 +238,7 @@ impl<'a> Editing<'a> {
     }
 
     /// Does what a person did in the window.
-    pub fn run(&mut self, title: &str, commands: &[Command]) -> wse3_edit::Result<()> {
+    pub fn run(&mut self, title: &str, commands: &[Command]) -> openwarband_edit::Result<()> {
         self.draft.run(title, commands)?;
         self.touch();
         Ok(())
@@ -299,15 +299,15 @@ impl<'a> Editing<'a> {
         Ok((target.clone(), first))
     }
 
-    pub fn marks(&mut self, eye: Option<[f32; 3]>) -> wse3_edit::Result<Vec<Mark>> {
+    pub fn marks(&mut self, eye: Option<[f32; 3]>) -> openwarband_edit::Result<Vec<Mark>> {
         self.checker.marks(&self.draft, eye)
     }
 
-    pub fn known(&mut self, query: &Query) -> wse3_edit::Result<Vec<Found>> {
+    pub fn known(&mut self, query: &Query) -> openwarband_edit::Result<Vec<Found>> {
         self.checker.known(self.draft.names(), query)
     }
 
-    fn report(&mut self) -> wse3_edit::Result<Report> {
+    fn report(&mut self) -> openwarband_edit::Result<Report> {
         if self.now.is_none() {
             self.now = Some(self.checker.check(&self.draft)?);
         }

@@ -1,5 +1,5 @@
 [package]
-name = "wse3-model"
+name = "openwarband-model"
 description = "Reader for models and motions: GLB, glTF, FBX, PMX, VMD, BVH, OBJ and SMD"
 version.workspace = true
 edition.workspace = true
@@ -37,4 +37,4 @@ encoding_rs = "0.8"
 mmd-anim = { version = "0.5.9", features = ["fbx"] }
 serde_json = "1"
 tobj = "4"
-wse3-render.workspace = true
+openwarband-render.workspace = true

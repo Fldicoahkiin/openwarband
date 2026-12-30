@@ -10,11 +10,11 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use glam::{Affine3A, Quat, Vec2, Vec3};
+use openwarband_assets::{BodyShape, Error, Library, ObjectKind};
 use std::{
     collections::{BTreeMap, HashMap},
     f32::consts::{FRAC_PI_4, PI, TAU},
 };
-use wse3_assets::{BodyShape, Error, Library, ObjectKind};
 
 /// Metres from the edge of a generated ground at which the player is stopped. The running game
 /// answers this for every one of the 333 grounds that were measured.

@@ -9,6 +9,20 @@ use crate::{
 };
 use anyhow::Result;
 use glam::{Affine3A, Vec3};
+use openwarband_effects::BatchKind;
+use openwarband_play::{Batch, Blend, BodyId, Figure, Point, Wearer, World};
+use openwarband_render::{
+    Affine, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
+    LightKind, Material, MaterialId, MeshData, MeshId, PixelFormat, Previous, Renderer, ScreenId,
+    Shadows, StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId,
+    TextureSource, TextureUse, TransparentOrder, Vertex,
+};
+use openwarband_stage::{
+    Looks, Sprites,
+    place::Placed,
+    scene::{LightSource, Prop, Scene, View},
+    stage::{Moment, Stage},
+};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -17,20 +31,6 @@ use std::{
     time::Duration,
 };
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
-use wse3_effects::BatchKind;
-use wse3_play::{Batch, Blend, BodyId, Figure, Point, Wearer, World};
-use wse3_render::{
-    Affine, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
-    LightKind, Material, MaterialId, MeshData, MeshId, PixelFormat, Previous, Renderer, ScreenId,
-    Shadows, StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId,
-    TextureSource, TextureUse, TransparentOrder, Vertex,
-};
-use wse3_stage::{
-    Looks, Sprites,
-    place::Placed,
-    scene::{LightSource, Prop, Scene, View},
-    stage::{Moment, Stage},
-};
 
 /// A surface on the graphics card.
 #[derive(Clone)]
@@ -135,7 +135,7 @@ impl<'a> Drawer<'a> {
     fn sprites(&mut self, world: &World, camera: &Camera, time: f32) -> Result<Vec<Sprites>> {
         let mut out = vec![];
         let mut effects = vec![];
-        for batch in world.effects(&wse3_stage::eye(camera)) {
+        for batch in world.effects(&openwarband_stage::eye(camera)) {
             let metres = batch.metres;
             let (list, kind) = match batch.kind {
                 BatchKind::Mark => (&mut out, StrokeKind::Mark { reach: metres }),
@@ -143,7 +143,7 @@ impl<'a> Drawer<'a> {
                 BatchKind::Add => (&mut effects, StrokeKind::Add { soft: metres }),
             };
             let picture = self.hung.texture(&mut self.renderer, &self.pictures, &batch.sprite)?;
-            let corners = batch.corners.iter().map(wse3_stage::corner).collect();
+            let corners = batch.corners.iter().map(openwarband_stage::corner).collect();
             list.push(Sprites { kind, picture, corners });
         }
         if let Some(stage) = &mut self.stage {
@@ -184,7 +184,7 @@ impl<'a> Drawer<'a> {
     }
 
     /// Puts up a place of the game, in its own light.
-    pub fn enter(&mut self, game: &'a wse3_assets::Library, scene: &Scene) -> Result<()> {
+    pub fn enter(&mut self, game: &'a openwarband_assets::Library, scene: &Scene) -> Result<()> {
         self.leave()?;
         let stage = Stage::new(&mut self.renderer, game, scene)?;
         let missing = &stage.content().catalog.missing;
@@ -235,7 +235,7 @@ impl<'a> Drawer<'a> {
     /// Small square pictures of things, each by itself. What has no mesh is empty.
     pub fn portraits(
         &mut self,
-        game: &'a wse3_assets::Library,
+        game: &'a openwarband_assets::Library,
         things: &[Portrait],
         edge: u32,
     ) -> Result<Vec<Vec<u8>>> {
@@ -646,11 +646,13 @@ fn plain_frame(
 }
 
 /// Nothing for an image that is missing. The model shows its plain colour then.
-fn texture(renderer: &mut Renderer, image: &wse3_model::Image) -> Result<Option<TextureId>> {
+fn texture(renderer: &mut Renderer, image: &openwarband_model::Image) -> Result<Option<TextureId>> {
     if let Some(dds) = image.dds() {
         return Ok(Some(renderer.create_texture(TextureSource::Dds(dds), TextureUse::Color)?));
     }
-    let Ok(pixels) = image.decode(false, &wse3_model::Room::default()) else { return Ok(None) };
+    let Ok(pixels) = image.decode(false, &openwarband_model::Room::default()) else {
+        return Ok(None);
+    };
     let levels: Vec<&[u8]> = pixels.levels.iter().map(Vec::as_slice).collect();
     let source =
         TextureSource::Pixels { size: pixels.size, format: PixelFormat::Rgba8, levels: &levels };

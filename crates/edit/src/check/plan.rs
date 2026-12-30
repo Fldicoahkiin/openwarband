@@ -6,9 +6,9 @@ use crate::{
     arrange::{Arrange, Count, Facing, How},
 };
 use glam::{Mat3, Quat, Vec2, Vec3, Vec3Swizzles};
+use openwarband_assets::{Object, ObjectKind};
+use openwarband_words::{Words, say};
 use std::f32::consts::TAU;
-use wse3_assets::{Object, ObjectKind};
-use wse3_words::{Words, say};
 
 /// Things that one line can stand for.
 const MOST: usize = 2000;

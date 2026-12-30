@@ -102,8 +102,8 @@ mod tests {
 
     #[test]
     fn the_language_can_be_said_in_two_ways() {
-        assert_eq!(asked(&["wse3", "--language", "zh"]), Language::Chinese);
-        assert_eq!(asked(&["wse3", "--language=en", "--language", "zh"]), Language::English);
+        assert_eq!(asked(&["openwarband", "--language", "zh"]), Language::Chinese);
+        assert_eq!(asked(&["openwarband", "--language=en", "--language", "zh"]), Language::English);
     }
 
     #[test]

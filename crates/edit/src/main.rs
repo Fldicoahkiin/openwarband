@@ -1,21 +1,21 @@
-//! `wse3-edit`: changes, compares and checks the scenes of a module from the command line.
+//! `openwarband-edit`: changes, compares and checks the scenes of a module from the command line.
 
 use anyhow::{Context, Result, ensure};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
-use std::path::{Path, PathBuf};
-use wse3_assets::{Library, ObjectKind, SceneDocument};
-use wse3_edit::{
+use openwarband_assets::{Library, ObjectKind, SceneDocument};
+use openwarband_edit::{
     Copy, Draft, LeftOut, Line, Names, Site, Step,
     check::{Checker, Finding, Found, Module, Query, Report},
     diff, save, write,
 };
-use wse3_stage::ground::Heights;
-use wse3_version::VERSION;
-use wse3_words::{Language, Words, arguments, say};
+use openwarband_stage::ground::Heights;
+use openwarband_version::VERSION;
+use openwarband_words::{Language, Words, arguments, say};
+use std::path::{Path, PathBuf};
 
 /// Changes, compares and checks the scenes of a module.
 #[derive(Parser)]
-#[command(name = "wse3-edit", version = VERSION)]
+#[command(name = "openwarband-edit", version = VERSION)]
 struct Arguments {
     #[command(subcommand)]
     command: Order,
@@ -36,7 +36,7 @@ struct From {
     /// The name of the scene, such as `scn_village_1`.
     scene: String,
     /// The folder of the game, with `CommonRes`, `Textures` and `Modules`.
-    #[arg(long, env = "WSE3_GAME")]
+    #[arg(long, env = "OPENWARBAND_GAME")]
     game: PathBuf,
     /// The module that has the scene.
     #[arg(long, default_value = "Native")]
@@ -45,7 +45,7 @@ struct From {
     #[arg(long)]
     file: Option<PathBuf>,
     /// A folder with the heights of the grounds, see `docs/places.md`.
-    #[arg(long, env = "WSE3_GROUNDS")]
+    #[arg(long, env = "OPENWARBAND_GROUNDS")]
     grounds: Option<PathBuf>,
 }
 
@@ -144,7 +144,7 @@ enum Order {
         /// The name of the new one. If left out, nothing is copied and only the size is told.
         name: Option<String>,
         /// The folder of the game, with `CommonRes`, `Textures` and `Modules`.
-        #[arg(long, env = "WSE3_GAME")]
+        #[arg(long, env = "OPENWARBAND_GAME")]
         game: PathBuf,
         /// Copies only what the engine reads. The game does not start such a module.
         #[arg(long)]
@@ -157,13 +157,13 @@ const FROM: [(&str, &str); 5] = [
     ("scene", "场景的名称，例如 `scn_village_1`"),
     (
         "game",
-        "游戏的文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。也可以写在环境变量 WSE3_GAME 里",
+        "游戏的文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。也可以写在环境变量 OPENWARBAND_GAME 里",
     ),
     ("module", "场景在哪个模组里"),
     ("file", "不用模组里的场景文件，改用这一份"),
     (
         "grounds",
-        "放着地面高度的文件夹，见 `docs/zh-CN/places.md`。也可以写在环境变量 WSE3_GROUNDS 里",
+        "放着地面高度的文件夹，见 `docs/zh-CN/places.md`。也可以写在环境变量 OPENWARBAND_GROUNDS 里",
     ),
 ];
 /// Names of arguments, and what they are for.
@@ -377,7 +377,7 @@ fn main() -> Result<()> {
                 texts.iter().chain(&FROM).chain([&SPEECH]).copied().collect();
             let texts: &'static [(&str, &str)] = Box::leak(all.into_boxed_slice());
             command = command.mut_subcommand(name, |c| {
-                arguments::in_chinese(c.bin_name(format!("wse3-edit {name}")), about, texts)
+                arguments::in_chinese(c.bin_name(format!("openwarband-edit {name}")), about, texts)
             });
         }
     }

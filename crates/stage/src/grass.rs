@@ -11,8 +11,8 @@ use crate::{
 };
 use anyhow::Result;
 use glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
-use wse3_assets::{Climate, PlantKind, Scene};
-use wse3_render::{Material, MaterialId};
+use openwarband_assets::{Climate, PlantKind, Scene};
+use openwarband_render::{Material, MaterialId};
 
 /// Metres along the edge of a patch, whose tufts are one mesh.
 const PATCH: f32 = 12.0;
@@ -193,7 +193,11 @@ fn tuft(
         content.vertices.extend(part.vertices.iter().map(|vertex| {
             let position = place * Vec3::from(vertex.position) + foot;
             // As bright as the ground that it grows on.
-            wse3_render::Vertex { position: position.into(), normal: normal.into(), ..*vertex }
+            openwarband_render::Vertex {
+                position: position.into(),
+                normal: normal.into(),
+                ..*vertex
+            }
         }));
         content.indices.extend(part.indices.iter().map(|i| i + first));
     }

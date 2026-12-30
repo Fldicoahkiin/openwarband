@@ -19,10 +19,10 @@ People and AI change the scenes of a module with the same commands. A command is
 <a id="first"></a>
 ## A first change
 
-`wse3-edit` works on a copy. The files of the module stay as they are. This lists what is within six metres of a place:
+`openwarband-edit` works on a copy. The files of the module stay as they are. This lists what is within six metres of a place:
 
 ```sh
-wse3-edit list scn_village_1 --game C:\Warband --grounds heights --near 159,249 --within 6
+openwarband-edit list scn_village_1 --game C:\Warband --grounds heights --near 159,249 --within 6
 ```
 
 ```text
@@ -43,7 +43,7 @@ place entry:40 at 162 245 ground turned -120
 ```
 
 ```sh
-wse3-edit run scn_village_1 barrels.txt --game C:\Warband --grounds heights
+openwarband-edit run scn_village_1 barrels.txt --game C:\Warband --grounds heights
 ```
 
 ```text
@@ -120,7 +120,7 @@ A name that the module does not have is refused, and the nearest ones are named.
 ### Finding things
 
 ```sh
-wse3-edit find scn_village_1 --game C:\Warband --name fence --size 1,4
+openwarband-edit find scn_village_1 --game C:\Warband --name fence --size 1,4
 ```
 
 ```text
@@ -128,7 +128,7 @@ spr_crude_fence_small  2.7x0.3x2.3
 spr_crude_fence_small_b  0.2x0.2x2.3
 ```
 
-This is what the module has, with its three sides in metres. `--name` takes several parts of a name, `--kind` one of prop, item and plant, and `--size` the longest side at least and at most. `wse3-edit list` takes the same for what is in the scene, and `--near`.
+This is what the module has, with its three sides in metres. `--name` takes several parts of a name, `--kind` one of prop, item and plant, and `--size` the longest side at least and at most. `openwarband-edit list` takes the same for what is in the scene, and `--near`.
 
 Through the [AI interface](#ai), small pictures of what was found come with it.
 
@@ -143,7 +143,7 @@ In the [window](#window) and through the [AI interface](#ai), the last steps can
 ## What two scenes differ in
 
 ```sh
-wse3-edit diff scn_village_1 changed.sco --game C:\Warband > changes.txt
+openwarband-edit diff scn_village_1 changed.sco --game C:\Warband > changes.txt
 ```
 
 ```text
@@ -158,7 +158,7 @@ The answer is a script that makes the second scene out of the first one. Objects
 ## Mistakes that are found
 
 ```sh
-wse3-edit check scn_village_1 --file changed.sco --since before.sco --game C:\Warband --grounds heights
+openwarband-edit check scn_village_1 --file changed.sco --since before.sco --game C:\Warband --grounds heights
 ```
 
 | | What | How it is told |
@@ -178,7 +178,7 @@ Every finding names the object and the place, and has the command that mends it 
 ## In the window
 
 ```sh
-wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --edit
+openwarband-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --edit
 ```
 
 Tab stops the game and frees the pointer. Tab again, and the game goes on in the changed scene.
@@ -205,7 +205,7 @@ An AI with `--agent editor` can work on the scene at the same time. Both change 
 ## With an AI
 
 ```sh
-wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent editor
+openwarband-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent editor
 ```
 
 This lets an AI change the scene as well as play in it. How it connects is written in [AI interface](ai.md#connect). It gets three more tools:
@@ -226,7 +226,7 @@ The module stays as it was. `save` writes the scene into the folder `edits` besi
 Nothing is written into the modules that come with the game. Make one of your own first:
 
 ```sh
-wse3-edit copy Native MyModule --game C:\Warband
+openwarband-edit copy Native MyModule --game C:\Warband
 ```
 
 ```text
@@ -241,7 +241,7 @@ WSE2 1.1.5.9 starts such a module and plays in its changed scenes. Without a new
 `--edit MyModule` takes the scene from that module and writes it back there:
 
 ```sh
-wse3-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent editor --edit MyModule
+openwarband-window plugins/blockman --game C:\Warband --scene scn_village_1 --grounds heights --agent editor --edit MyModule
 ```
 
 Only the person who starts the program chooses the module. An AI cannot take another one, and writes nothing but this scene in the folder `SceneObj`.

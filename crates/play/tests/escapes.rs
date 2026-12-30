@@ -4,8 +4,8 @@
 #[allow(dead_code)]
 mod support;
 
+use openwarband_play::Status;
 use support::{Folder, log, no_problems, status, steps};
-use wse3_play::Status;
 
 /// Three arrays that were made one after the other. Every try goes for the one in the middle.
 const ARRAYS: &str = r#"

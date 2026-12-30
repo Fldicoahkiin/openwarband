@@ -4,9 +4,9 @@
 mod support;
 
 use glam::{DVec2, DVec3, Vec3};
+use openwarband_play::{Host, Look, Looks, Model, Play};
 use std::{cell::Cell, rc::Rc};
 use support::{Folder, log, no_problems};
-use wse3_play::{Host, Look, Looks, Model, Play};
 
 /// A meadow left of X 0 and a wooden floor to the right of it, with a bush at X -5. Models are of slate.
 #[derive(Debug, Default)]

@@ -1,14 +1,14 @@
 //! Folders with plugins that tests write themselves.
 
+use openwarband_play::{Host, Input, Key, Language, Options, Play, Problem, STACK, Status, Ticks};
 use std::path::{Path, PathBuf};
-use wse3_play::{Host, Input, Key, Language, Options, Play, Problem, STACK, Status, Ticks};
 
 /// A folder of its own for each test.
 pub struct Folder(pub PathBuf);
 
 impl Folder {
     pub fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("wse3-{name}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("openwarband-{name}-{}", std::process::id()));
         // What an earlier process with the same number has left.
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();

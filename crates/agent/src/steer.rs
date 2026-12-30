@@ -5,10 +5,10 @@ use crate::{
     seconds, steps, told,
 };
 use glam::{DVec2, DVec3};
+use openwarband_play::{Play, Route, Scene, View, Walker};
+use openwarband_words::{Words, say};
 use serde_json::{Map, Value, json};
 use std::f64::consts::{PI, TAU};
-use wse3_play::{Play, Route, Scene, View, Walker};
-use wse3_words::{Words, say};
 
 /// Radians that the view turns for one count of the mouse, unless it turns out to be another
 /// number. The camera of the engine has this one.
@@ -532,7 +532,7 @@ impl Task for Go {
             self.faced = step;
         }
         // Somebody who runs needs a while to stop, and turns on the spot before a sharp corner.
-        let speed = gone.length() / wse3_play::Ticks::STEP.seconds();
+        let speed = gone.length() / openwarband_play::Ticks::STEP.seconds();
         let near = flat(way).length() < speed * 0.12;
         let after = points.get(self.next + 1).map(|after| flat(*after - point));
         let sharp = after.is_none_or(|after| after.angle_to(flat(way)).abs() > 0.8);

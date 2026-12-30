@@ -8,6 +8,9 @@ use crate::{
     session::{Session, Setup},
 };
 use anyhow::{Result, anyhow};
+use openwarband_agent::{Agent, Next};
+use openwarband_play::{Due, Key, Ticks};
+use openwarband_words::{Words, say};
 use std::{
     sync::{
         Arc,
@@ -28,9 +31,6 @@ use winit::{
     },
     window::{CursorGrabMode, Window, WindowId},
 };
-use wse3_agent::{Agent, Next};
-use wse3_play::{Due, Key, Ticks};
-use wse3_words::{Words, say};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum What {
@@ -152,7 +152,7 @@ impl App {
         let Some(setup) = self.setup.take() else { return Ok(()) };
         let [width, height] = setup.size;
         let attributes = Window::default_attributes()
-            .with_title("WSE3")
+            .with_title("OpenWarband")
             .with_inner_size(PhysicalSize::new(width, height));
         let window = Arc::new(events.create_window(attributes)?);
         let (rate, seconds) = (self.rate, self.seconds);
@@ -170,8 +170,8 @@ impl App {
             shown.request_redraw();
             result
         };
-        let thread = std::thread::Builder::new().name("wse3 game".into());
-        self.player = Some(thread.stack_size(wse3_play::STACK).spawn(play)?);
+        let thread = std::thread::Builder::new().name("openwarband game".into());
+        self.player = Some(thread.stack_size(openwarband_play::STACK).spawn(play)?);
         self.window = Some(window);
         Ok(())
     }
@@ -511,7 +511,7 @@ fn play(
         }
         let said = bench.said(session.editing.as_ref());
         if said != told {
-            window.set_title(&format!("WSE3{said}"));
+            window.set_title(&format!("OpenWarband{said}"));
             told.clone_from(&said);
         }
         pictures += 1;
@@ -522,7 +522,9 @@ fn play(
             let trouble = trouble.map(|trouble| format!(" · {trouble}")).unwrap_or_default();
             let agent = held.load(Ordering::Relaxed);
             let who = if agent { " · an agent plays, Escape takes over" } else { "" };
-            window.set_title(&format!("WSE3 · {rate:.0} pictures a second{who}{said}{trouble}"));
+            window.set_title(&format!(
+                "OpenWarband · {rate:.0} pictures a second{who}{said}{trouble}"
+            ));
             (pictures, counted) = (0, now);
         }
         match period {

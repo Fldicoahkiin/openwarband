@@ -1,7 +1,7 @@
 //! The library's interface on a real device, with pictures simple enough to work out by hand.
 
 use glam::Vec3;
-use wse3_render::{
+use openwarband_render::{
     Affine, Alpha, AmbientOcclusion, Api, BodyValues, ByAngle, Camera, Cover, CoverSurface,
     DeviceOptions, Draw, EVERY_LIGHT, Effects, Error, Fog, Frame, Indices, Job, JointRange, Layer,
     Light, LightKind, Material, MeshData, MeshId, Metal, Output, PixelFormat, Previous, Renderer,
@@ -128,12 +128,12 @@ macro_rules! on_each_backend {
     ($($name:ident)*) => {
         mod vulkan {
             $(#[test] #[ignore = "needs a graphics card"]
-            fn $name() { super::$name(wse3_render::Api::Vulkan) })*
+            fn $name() { super::$name(openwarband_render::Api::Vulkan) })*
         }
         #[cfg(windows)]
         mod d3d11 {
             $(#[test] #[ignore = "needs a graphics card"]
-            fn $name() { super::$name(wse3_render::Api::Direct3d11) })*
+            fn $name() { super::$name(openwarband_render::Api::Direct3d11) })*
         }
     };
 }

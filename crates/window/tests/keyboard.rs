@@ -4,6 +4,17 @@
 //! its own window does not have them.
 #![cfg(windows)]
 
+use openwarband_agent::{Access, Opening};
+use openwarband_assets::SceneDocument;
+use openwarband_mcp::{client, key::Key};
+use openwarband_play::{Change, Recording};
+use openwarband_stage::scene::Place;
+use openwarband_window::{
+    editing::Keep,
+    place::Visit,
+    session::Setup,
+    window::{self, What},
+};
 use serde_json::json;
 use std::{
     path::{Path, PathBuf},
@@ -24,17 +35,6 @@ use windows::Win32::{
             WM_CLOSE, WindowFromPoint,
         },
     },
-};
-use wse3_agent::{Access, Opening};
-use wse3_assets::SceneDocument;
-use wse3_mcp::{client, key::Key};
-use wse3_play::{Change, Recording};
-use wse3_stage::scene::Place;
-use wse3_window::{
-    editing::Keep,
-    place::Visit,
-    session::Setup,
-    window::{self, What},
 };
 
 fn ours(window: HWND) -> bool {
@@ -108,7 +108,8 @@ const Z: u16 = 0x2c;
 const BARREL: [u16; 6] = [0x30, 0x1e, 0x13, 0x13, 0x12, 0x26];
 
 fn run(rate: f64) {
-    let folder = std::env::temp_dir().join(format!("wse3-keyboard-{}-{rate}", std::process::id()));
+    let folder =
+        std::env::temp_dir().join(format!("openwarband-keyboard-{}-{rate}", std::process::id()));
     let plugin = folder.join("listener");
     std::fs::create_dir_all(&plugin).unwrap();
     std::fs::write(plugin.join("main.lua"), "plugin.on_step(function() end)").unwrap();
@@ -239,7 +240,7 @@ fn run(rate: f64) {
 #[ignore = "needs a desktop, and takes the keyboard and the mouse"]
 fn events_keep_their_moments_at_any_number_of_pictures() {
     // Only one event loop can be made in a process.
-    let rate = std::env::var("WSE3_RATE").ok().and_then(|r| r.parse().ok()).unwrap_or(60.0);
+    let rate = std::env::var("OPENWARBAND_RATE").ok().and_then(|r| r.parse().ok()).unwrap_or(60.0);
     run(rate);
 }
 
@@ -338,10 +339,10 @@ fn change_by_hand(key_file: &Path, saved: &Path) -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "needs a desktop, WSE3_GAME and WSE3_REFERENCE, and takes the keyboard and the mouse"]
+#[ignore = "needs a desktop, OPENWARBAND_GAME and OPENWARBAND_REFERENCE, and takes the keyboard and the mouse"]
 fn a_scene_is_changed_with_the_mouse_and_the_keyboard() {
     const SCENE: &str = "scn_quick_battle_3";
-    let folder = std::env::temp_dir().join(format!("wse3-by-hand-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("openwarband-by-hand-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let named = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
     let key_file = folder.join("agent.json");
@@ -351,11 +352,11 @@ fn a_scene_is_changed_with_the_mouse_and_the_keyboard() {
         language: Default::default(),
         settings: Some(folder.join("settings.json")),
         visit: Some(Visit {
-            game: named("WSE3_GAME"),
+            game: named("OPENWARBAND_GAME"),
             module: "Native".into(),
             place: Place {
                 scene: SCENE.into(),
-                grounds: Some(named("WSE3_REFERENCE").join("ground")),
+                grounds: Some(named("OPENWARBAND_REFERENCE").join("ground")),
                 ..Default::default()
             },
         }),

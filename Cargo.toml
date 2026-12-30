@@ -10,15 +10,15 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-wse3-agent = { path = "crates/agent" }
-wse3-assets = { path = "crates/assets" }
-wse3-luajit = { path = "crates/luajit" }
-wse3-mcp = { path = "crates/mcp" }
-wse3-play = { path = "crates/play" }
-wse3-render = { path = "crates/render" }
-wse3-stage = { path = "crates/stage" }
-wse3-version = { path = "crates/version" }
-wse3-words = { path = "crates/words" }
+openwarband-agent = { path = "crates/agent" }
+openwarband-assets = { path = "crates/assets" }
+openwarband-luajit = { path = "crates/luajit" }
+openwarband-mcp = { path = "crates/mcp" }
+openwarband-play = { path = "crates/play" }
+openwarband-render = { path = "crates/render" }
+openwarband-stage = { path = "crates/stage" }
+openwarband-version = { path = "crates/version" }
+openwarband-words = { path = "crates/words" }
 bytemuck = { version = "1.24", features = ["derive"] }
 glam = { version = "0.34", features = ["bytemuck"] }
 thiserror = "2"

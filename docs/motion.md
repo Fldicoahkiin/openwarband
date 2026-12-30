@@ -269,9 +269,9 @@ match file.refresh() {
 A program shows figures without a window:
 
 ```sh
-cargo run --release -p wse3-motion --example act -- look examples/figure/man.glb
-cargo run --release -p wse3-motion --example act -- check examples/figure/man.lua
-cargo run --release -p wse3-motion --example act -- film examples/figure/man.lua crowd.png
+cargo run --release -p openwarband-motion --example act -- look examples/figure/man.glb
+cargo run --release -p openwarband-motion --example act -- check examples/figure/man.lua
+cargo run --release -p openwarband-motion --example act -- film examples/figure/man.lua crowd.png
 ```
 
 `look` lists the bones that were found, all movements, and what could not be taken from the file as it is. `check` says what is wrong with a graph. `film` writes pictures: of a crowd that walks up to one man, or of what `--do "0.5 speed 1.4, 3 attack, 5 struck back 3"` says. If the name ends with `.png`, all pictures go into one file, and otherwise into a folder. `--stairs` lets him climb ten stairs and go down a slope, `--slope` the other way round, and `--side` shows him from the side, close to his legs. `--direct3d` draws with Direct3D 11.
@@ -314,7 +314,7 @@ Only one state is played at a time, so joining costs the same however quickly st
 Two armies of 250 men of blocks walk up to each other and fight for half a minute. Whoever is thrown twice stays on the ground and comes back after six seconds.
 
 ```sh
-cargo run --release -p wse3-motion --example battle -- examples/figure/man.lua 500 30 20
+cargo run --release -p openwarband-motion --example battle -- examples/figure/man.lua 500 30 20
 ```
 
 The last number says that one blow in 20 throws somebody. Ryzen 5 5600, Windows, four threads, and nothing else to do. The numbers are the median of all steps after the first ten seconds, from the middle one of three runs. In brackets, 99 of 100 steps take no longer.
@@ -350,13 +350,13 @@ A step has 16.7 ms at 60 steps a second, for everything in the game. What matter
 | Odd figures | 5000 versions of real models with bones between 0 and endless, and damaged movements | Each moves, or is refused with a reason |
 | Graphs with mistakes | 19 by hand, 20,000 at random | Each mistake names its line. Nothing hangs |
 
-`cargo test -p wse3-motion` runs what needs no other program. Three more need something:
+`cargo test -p openwarband-motion` runs what needs no other program. Three more need something:
 
 ```sh
-WSE3_MODELS=... WSE3_PYTHON=... cargo test --release -p wse3-motion -- --include-ignored
+OPENWARBAND_MODELS=... OPENWARBAND_PYTHON=... cargo test --release -p openwarband-motion -- --include-ignored
 ```
 
-`WSE3_MODELS` names a folder with GLB and FBX files that have movements, and `WSE3_PYTHON` a Python with numpy. `WSE3_FIGURES` may name a folder with more GLB files whose bones are called as in the example; all pairs of their movements are judged too.
+`OPENWARBAND_MODELS` names a folder with GLB and FBX files that have movements, and `OPENWARBAND_PYTHON` a Python with numpy. `OPENWARBAND_FIGURES` may name a folder with more GLB files whose bones are called as in the example; all pairs of their movements are judged too.
 
 In one build on one machine, the same steps give the same bits, on any number of threads.
 
@@ -375,4 +375,4 @@ In one build on one machine, the same steps give the same bits, on any number of
 | serde, serde_json | `extras` in glTF files | MIT or Apache-2.0 |
 | thiserror | Errors | MIT or Apache-2.0 |
 
-The man of blocks is made for WSE3 and under its MIT License. [`examples/figure/man.py`](../examples/figure/man.py) writes the whole file, mesh, skeleton and movements, from numbers, with nothing but Python.
+The man of blocks is made for OpenWarband and under its MIT License. [`examples/figure/man.py`](../examples/figure/man.py) writes the whole file, mesh, skeleton and movements, from numbers, with nothing but Python.

@@ -1,9 +1,9 @@
 //! What a script plays, as it comes out of the speakers. Needs neither a window nor speakers.
 
+use openwarband_play::{Host, Options, Play, Ticks};
+use openwarband_sound::{Clip, Limits};
+use openwarband_window::sound::{Clips, Ears, Listening};
 use std::path::{Path, PathBuf};
-use wse3_play::{Host, Options, Play, Ticks};
-use wse3_sound::{Clip, Limits};
-use wse3_window::sound::{Clips, Ears, Listening};
 
 /// Ten milliseconds of a tone, as a file.
 fn click(path: &Path) {
@@ -19,7 +19,7 @@ fn click(path: &Path) {
 /// Runs a script for a second, and gives what the ears have heard.
 fn listen(name: &str, script: &str, pictures: u64) -> Clip {
     let folder: PathBuf =
-        std::env::temp_dir().join(format!("wse3-{name}-{pictures}-{}", std::process::id()));
+        std::env::temp_dir().join(format!("openwarband-{name}-{pictures}-{}", std::process::id()));
     click(&folder.join("a/click.wav"));
     std::fs::write(folder.join("a/main.lua"), script).unwrap();
     let (clips, tape) = (Clips::default(), folder.join("tape.wav"));

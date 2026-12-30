@@ -23,7 +23,7 @@
 需要这个程序和一个文字编辑器。[`examples/plugins/ember`](../../examples/plugins/ember) 里有两块黑色的石头，下面要做的都已经做好。运行它，按住 E：
 
 ```sh
-wse3-window examples/plugins/ember
+openwarband-window examples/plugins/ember
 ```
 
 让它开着，打开 `examples/plugins/ember/surfaces/ember.wgsl`。保存以后很快就能看到变化。每一步都把整个文件换掉。

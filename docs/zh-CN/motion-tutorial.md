@@ -22,7 +22,7 @@
 例子是一个拿棍的方块人，[`examples/figure/man.glb`](../../examples/figure/man.glb)。看看引擎认出了什么：
 
 ```sh
-cargo run --release -p wse3-motion --example act -- look examples/figure/man.glb
+cargo run --release -p openwarband-motion --example act -- look examples/figure/man.glb
 ```
 
 ```text
@@ -67,8 +67,8 @@ return {
 检查文件，再拍成画面：
 
 ```sh
-cargo run --release -p wse3-motion --example act -- check examples/figure/fighter.lua
-cargo run --release -p wse3-motion --example act -- film examples/figure/fighter.lua walk.png --do "0.5 speed 1.4, 3 speed 4.2, 5 speed 0"
+cargo run --release -p openwarband-motion --example act -- check examples/figure/fighter.lua
+cargo run --release -p openwarband-motion --example act -- film examples/figure/fighter.lua walk.png --do "0.5 speed 1.4, 3 speed 4.2, 5 speed 0"
 ```
 
 `--do` 写的是游戏会做的事：半秒后把速度设成 1.4，第三秒设成 4.2，第五秒设成 0。打开 `walk.png`。地上的线相隔一米，能看出脚落在哪里就留在哪里。
@@ -102,7 +102,7 @@ return {
 - `at = "file"` 用模型里写的打中时间。`next_from` 是从什么时候起能接下一次出手
 
 ```sh
-cargo run --release -p wse3-motion --example act -- film examples/figure/fighter.lua strike.png --do "0.5 speed 1.4, 2 attack, 2.9 attack, 5 speed 0"
+cargo run --release -p openwarband-motion --example act -- film examples/figure/fighter.lua strike.png --do "0.5 speed 1.4, 2 attack, 2.9 attack, 5 speed 0"
 ```
 
 第二次出手直接接在第一次后面，不用先回到站姿。
@@ -147,7 +147,7 @@ get_up = { play = { front = "get_up_front", back = "get_up_back" } },
 每次挨打都写明推多少米。1 米以内他退几步，5 米以内两脚滑着退，再大就飞出去。`push = true` 让他正好停在那么远的地方。`given` 是方向，用来选动作。`thrown` 把身体交给物理；躺着不动 0.8 秒后，他按趴着还是躺着的样子爬起来。`bumped` 由引擎自己发，发给被飞来的人撞到的那个人。
 
 ```sh
-cargo run --release -p wse3-motion --example act -- film examples/figure/fighter.lua blows.png --do "0.5 attack, 2 struck back 0.7, 4 struck left 3, 6 struck ahead 9"
+cargo run --release -p openwarband-motion --example act -- film examples/figure/fighter.lua blows.png --do "0.5 attack, 2 struck back 0.7, 4 struck left 3, 6 struck ahead 9"
 ```
 
 写完的文件就是 [`examples/figure/man.lua`](../../examples/figure/man.lua)。
@@ -158,7 +158,7 @@ cargo run --release -p wse3-motion --example act -- film examples/figure/fighter
 不写 `--do` 时，`film` 让六个人走向一个人：
 
 ```sh
-cargo run --release -p wse3-motion --example act -- film examples/figure/man.lua crowd
+cargo run --release -p openwarband-motion --example act -- film examples/figure/man.lua crowd
 ```
 
 `crowd` 没有后缀，所以写成一个文件夹，每秒 30 张图。用 [ffmpeg](https://ffmpeg.org) 把它们变成视频：

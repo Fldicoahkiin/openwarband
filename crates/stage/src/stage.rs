@@ -11,12 +11,12 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Quat, Vec3};
-use std::{collections::HashMap, num::NonZero, sync::Arc, time::Duration};
-use wse3_assets::{Clip, Library, Outfit, Part, Skeleton};
-use wse3_render::{
+use openwarband_assets::{Clip, Library, Outfit, Part, Skeleton};
+use openwarband_render::{
     Affine, Camera, Draw, EVERY_LIGHT, Frame, JointRange, Light, MaterialId, MeshId, PixelFormat,
     Previous, Renderer, Report, SkyMap, TargetId, TextureSource, TextureUse,
 };
+use std::{collections::HashMap, num::NonZero, sync::Arc, time::Duration};
 
 /// Clips by name, for everyone who plays the same.
 pub type Clips = HashMap<String, Arc<Clip>>;

@@ -3,8 +3,8 @@
 mod support;
 
 use glam::Vec3;
+use openwarband_motion::{Figure, Graph, Movement, Person, STEP, Told, World};
 use std::{fmt::Write, sync::Arc};
-use wse3_motion::{Figure, Graph, Movement, Person, STEP, Told, World};
 
 /// How big somebody is compared with a man, whichever way he is long: a plane is hardly high.
 fn size(figure: &Figure) -> f32 {
@@ -50,7 +50,7 @@ fn ground() -> Vec<Vec3> {
 }
 
 #[test]
-#[ignore = "needs WSE3_MODELS"]
+#[ignore = "needs OPENWARBAND_MODELS"]
 fn other_skeletons_change_movements_without_a_jump() {
     let (mut tried, mut wrong) = (0, vec![]);
     for path in support::models() {

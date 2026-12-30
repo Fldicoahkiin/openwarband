@@ -1,4 +1,4 @@
-//! Draws a model with `wse3-render`, next to a post with a stripe for every 10 cm.
+//! Draws a model with `openwarband-render`, next to a post with a stripe for every 10 cm.
 //!
 //! picture <image.png> <model> [--motion <file>] [--clip <number>] [--time <seconds>]
 //!         [--turn <degrees>] [--size <width>x<height>] [--no-ik] [--processor] [--direct3d]
@@ -8,12 +8,12 @@
 //! card, and others, or all with `--processor`, before they get there.
 
 use glam::{Affine3A, Quat, Vec2, Vec3, Vec4};
-use std::{collections::HashMap, error::Error, path::PathBuf};
-use wse3_model::{
+use openwarband_model::{
     AlphaMode, Deformed, Finish, Material, Mesh, Model, PixelsFormat, Readers, Rig, Solved,
     TextureRef,
 };
-use wse3_render::{self as render, MaterialId, MeshId, Renderer, TextureId};
+use openwarband_render::{self as render, MaterialId, MeshId, Renderer, TextureId};
+use std::{collections::HashMap, error::Error, path::PathBuf};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -423,7 +423,7 @@ fn split_metal(
 
 fn texels(model: &Model, image: usize) -> Option<Texels> {
     let image = &model.images[image];
-    match image.decode(false, &wse3_model::Room::default()) {
+    match image.decode(false, &openwarband_model::Room::default()) {
         Ok(pixels) if pixels.format == PixelsFormat::Rgba8 => {
             let (texels, _) = pixels.levels[0].as_chunks::<4>();
             Some((pixels.size, texels.to_vec()))

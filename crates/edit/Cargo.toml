@@ -1,5 +1,5 @@
 [package]
-name = "wse3-edit"
+name = "openwarband-edit"
 description = "Changes scenes by commands that can be taken back, and finds what is wrong with them"
 version.workspace = true
 edition.workspace = true
@@ -8,15 +8,15 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "wse3-edit"
+name = "openwarband-edit"
 path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
 clap = { version = "4.5", features = ["derive", "env"] }
 glam.workspace = true
-wse3-assets.workspace = true
-wse3-play.workspace = true
-wse3-stage.workspace = true
-wse3-version.workspace = true
-wse3-words = { workspace = true, features = ["clap"] }
+openwarband-assets.workspace = true
+openwarband-play.workspace = true
+openwarband-stage.workspace = true
+openwarband-version.workspace = true
+openwarband-words = { workspace = true, features = ["clap"] }

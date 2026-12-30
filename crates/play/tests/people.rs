@@ -4,10 +4,10 @@
 mod support;
 
 use glam::Vec3;
+use openwarband_play::{FUNCTIONS, Host, Language, Options, Play};
 use serde_json::{Value, json};
 use std::{cell::RefCell, path::Path};
 use support::{FIGURE, WRONG_NAMES, deep, log, no_problems, steps, texts, with_man as folder};
-use wse3_play::{FUNCTIONS, Host, Language, Options, Play};
 
 fn ask(play: &mut Play, path: &str, arguments: Value) -> Result<Value, String> {
     let function = FUNCTIONS.iter().find(|function| function.path == path).unwrap();

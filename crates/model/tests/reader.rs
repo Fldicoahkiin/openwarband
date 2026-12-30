@@ -1,6 +1,6 @@
 //! Choosing a reader, and adding one from outside of the library.
 
-use wse3_model::{
+use openwarband_model::{
     Certainty, Error, LossKind, Mesh, Model, NoFiles, Node, Placement, Reader, Readers, Result,
     Source, Space, Surface,
 };

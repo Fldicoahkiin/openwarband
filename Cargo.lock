@@ -2507,6 +2507,258 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
+name = "openwarband"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "glam 0.34.4",
+ "openwarband-assets",
+ "openwarband-render",
+ "openwarband-stage",
+ "openwarband-version",
+ "png",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "openwarband-agent"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.34.4",
+ "openwarband-mcp",
+ "openwarband-play",
+ "openwarband-version",
+ "openwarband-words",
+ "serde_json",
+]
+
+[[package]]
+name = "openwarband-assets"
+version = "0.1.0"
+dependencies = [
+ "encoding_rs",
+ "glam 0.34.4",
+ "thiserror 2.0.27",
+]
+
+[[package]]
+name = "openwarband-capi"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "cbindgen",
+ "cc",
+ "openwarband",
+ "openwarband-assets",
+ "openwarband-render",
+ "openwarband-version",
+]
+
+[[package]]
+name = "openwarband-edit"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "glam 0.34.4",
+ "openwarband-assets",
+ "openwarband-play",
+ "openwarband-stage",
+ "openwarband-version",
+ "openwarband-words",
+]
+
+[[package]]
+name = "openwarband-effects"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.4",
+ "libm",
+ "openwarband-table",
+]
+
+[[package]]
+name = "openwarband-luajit"
+version = "0.1.0"
+dependencies = [
+ "luajit-src",
+]
+
+[[package]]
+name = "openwarband-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "getrandom 0.4.4",
+ "openwarband-version",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tokio",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "openwarband-model"
+version = "0.1.0"
+dependencies = [
+ "basis-universal",
+ "basisu",
+ "draco-core",
+ "draco_decoder",
+ "encoding_rs",
+ "glam 0.34.4",
+ "image",
+ "meshopt",
+ "meshopt-pure",
+ "mmd-anim",
+ "openwarband-render",
+ "ruzstd",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+ "tobj",
+ "ufbx",
+]
+
+[[package]]
+name = "openwarband-motion"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.4",
+ "openwarband-model",
+ "openwarband-render",
+ "openwarband-table",
+ "openwarband-words",
+ "png",
+ "rapier3d",
+ "rayon",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+]
+
+[[package]]
+name = "openwarband-play"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.4",
+ "libc",
+ "mlua",
+ "mlua-sys",
+ "openwarband-effects",
+ "openwarband-luajit",
+ "openwarband-motion",
+ "openwarband-surface",
+ "openwarband-words",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.27",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "openwarband-render"
+version = "0.1.0"
+dependencies = [
+ "ash",
+ "ash-window",
+ "bytemuck",
+ "glam 0.34.4",
+ "gpu-allocator",
+ "naga",
+ "openwarband-surface",
+ "raw-window-handle",
+ "thiserror 2.0.27",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "openwarband-sound"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "glam 0.34.4",
+ "rtrb",
+ "symphonia",
+ "thiserror 2.0.27",
+]
+
+[[package]]
+name = "openwarband-stage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.34.4",
+ "openwarband-assets",
+ "openwarband-effects",
+ "openwarband-render",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "openwarband-surface"
+version = "0.1.0"
+dependencies = [
+ "naga",
+ "openwarband-words",
+]
+
+[[package]]
+name = "openwarband-table"
+version = "0.1.0"
+dependencies = [
+ "openwarband-words",
+]
+
+[[package]]
+name = "openwarband-version"
+version = "0.1.0"
+
+[[package]]
+name = "openwarband-window"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "clap",
+ "gilrs",
+ "glam 0.34.4",
+ "openwarband-agent",
+ "openwarband-assets",
+ "openwarband-edit",
+ "openwarband-effects",
+ "openwarband-mcp",
+ "openwarband-model",
+ "openwarband-play",
+ "openwarband-render",
+ "openwarband-sound",
+ "openwarband-stage",
+ "openwarband-version",
+ "openwarband-words",
+ "png",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tokio",
+ "windows 0.101.0",
+ "winit",
+]
+
+[[package]]
+name = "openwarband-words"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "sys-locale",
+]
+
+[[package]]
 name = "orbclient"
 version = "0.3.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4573,258 +4825,6 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
-
-[[package]]
-name = "wse3"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "glam 0.34.4",
- "png",
- "serde",
- "serde_json",
- "wse3-assets",
- "wse3-render",
- "wse3-stage",
- "wse3-version",
-]
-
-[[package]]
-name = "wse3-agent"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "glam 0.34.4",
- "serde_json",
- "wse3-mcp",
- "wse3-play",
- "wse3-version",
- "wse3-words",
-]
-
-[[package]]
-name = "wse3-assets"
-version = "0.1.0"
-dependencies = [
- "encoding_rs",
- "glam 0.34.4",
- "thiserror 2.0.27",
-]
-
-[[package]]
-name = "wse3-capi"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "cbindgen",
- "cc",
- "wse3",
- "wse3-assets",
- "wse3-render",
- "wse3-version",
-]
-
-[[package]]
-name = "wse3-edit"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "glam 0.34.4",
- "wse3-assets",
- "wse3-play",
- "wse3-stage",
- "wse3-version",
- "wse3-words",
-]
-
-[[package]]
-name = "wse3-effects"
-version = "0.1.0"
-dependencies = [
- "glam 0.34.4",
- "libm",
- "wse3-table",
-]
-
-[[package]]
-name = "wse3-luajit"
-version = "0.1.0"
-dependencies = [
- "luajit-src",
-]
-
-[[package]]
-name = "wse3-mcp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "getrandom 0.4.4",
- "rmcp",
- "serde",
- "serde_json",
- "tokio",
- "windows 0.101.0",
- "wse3-version",
-]
-
-[[package]]
-name = "wse3-model"
-version = "0.1.0"
-dependencies = [
- "basis-universal",
- "basisu",
- "draco-core",
- "draco_decoder",
- "encoding_rs",
- "glam 0.34.4",
- "image",
- "meshopt",
- "meshopt-pure",
- "mmd-anim",
- "ruzstd",
- "serde",
- "serde_json",
- "thiserror 2.0.27",
- "tobj",
- "ufbx",
- "wse3-render",
-]
-
-[[package]]
-name = "wse3-motion"
-version = "0.1.0"
-dependencies = [
- "glam 0.34.4",
- "png",
- "rapier3d",
- "rayon",
- "serde",
- "serde_json",
- "thiserror 2.0.27",
- "wse3-model",
- "wse3-render",
- "wse3-table",
- "wse3-words",
-]
-
-[[package]]
-name = "wse3-play"
-version = "0.1.0"
-dependencies = [
- "glam 0.34.4",
- "libc",
- "mlua",
- "mlua-sys",
- "serde",
- "serde_json",
- "thiserror 2.0.27",
- "windows 0.101.0",
- "wse3-effects",
- "wse3-luajit",
- "wse3-motion",
- "wse3-surface",
- "wse3-words",
-]
-
-[[package]]
-name = "wse3-render"
-version = "0.1.0"
-dependencies = [
- "ash",
- "ash-window",
- "bytemuck",
- "glam 0.34.4",
- "gpu-allocator",
- "naga",
- "raw-window-handle",
- "thiserror 2.0.27",
- "windows 0.101.0",
- "wse3-surface",
-]
-
-[[package]]
-name = "wse3-sound"
-version = "0.1.0"
-dependencies = [
- "cpal",
- "glam 0.34.4",
- "rtrb",
- "symphonia",
- "thiserror 2.0.27",
-]
-
-[[package]]
-name = "wse3-stage"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "glam 0.34.4",
- "serde",
- "serde_json",
- "wse3-assets",
- "wse3-effects",
- "wse3-render",
-]
-
-[[package]]
-name = "wse3-surface"
-version = "0.1.0"
-dependencies = [
- "naga",
- "wse3-words",
-]
-
-[[package]]
-name = "wse3-table"
-version = "0.1.0"
-dependencies = [
- "wse3-words",
-]
-
-[[package]]
-name = "wse3-version"
-version = "0.1.0"
-
-[[package]]
-name = "wse3-window"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "clap",
- "gilrs",
- "glam 0.34.4",
- "png",
- "rmcp",
- "serde",
- "serde_json",
- "tokio",
- "windows 0.101.0",
- "winit",
- "wse3-agent",
- "wse3-assets",
- "wse3-edit",
- "wse3-effects",
- "wse3-mcp",
- "wse3-model",
- "wse3-play",
- "wse3-render",
- "wse3-sound",
- "wse3-stage",
- "wse3-version",
- "wse3-words",
-]
-
-[[package]]
-name = "wse3-words"
-version = "0.1.0"
-dependencies = [
- "clap",
- "sys-locale",
-]
 
 [[package]]
 name = "x11-dl"

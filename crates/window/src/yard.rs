@@ -2,7 +2,7 @@
 //! ramp, stairs, blocks and a wall.
 
 use glam::Vec3;
-use wse3_render::Vertex;
+use openwarband_render::Vertex;
 
 pub struct Yard {
     /// Three make a triangle.

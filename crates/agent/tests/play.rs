@@ -1,14 +1,14 @@
 //! An agent plays in a yard of a few walls, over the same way in that real ones use.
 
 use glam::{DVec3, Vec3};
+use openwarband_agent::{Access, Agent, Engine, Next, Opening, Thing};
+use openwarband_mcp::{client, key::Key};
+use openwarband_play::{Host, Language, Options, Play, STACK, Settings, Ticks, View, World};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
-use wse3_agent::{Access, Agent, Engine, Next, Opening, Thing};
-use wse3_mcp::{client, key::Key};
-use wse3_play::{Host, Language, Options, Play, STACK, Settings, Ticks, View, World};
 
 /// A box from corner to corner.
 fn block(low: [f32; 3], high: [f32; 3]) -> Vec<Vec3> {
@@ -166,7 +166,8 @@ fn played_slowly(
     asks: u32,
     script: impl FnOnce(&Client) + Send + 'static,
 ) {
-    let folder = std::env::temp_dir().join(format!("wse3-agent-{}-{name}", std::process::id()));
+    let folder =
+        std::env::temp_dir().join(format!("openwarband-agent-{}-{name}", std::process::id()));
     let run = move || {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
         let own = folder.join("plugins");

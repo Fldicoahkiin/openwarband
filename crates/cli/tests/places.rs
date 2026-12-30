@@ -1,12 +1,11 @@
 //! Places of the game on the graphics card.
 //!
-//! `WSE3_REFERENCE` names the folder that `scenes.rs` describes, for the heights of the ground.
+//! `OPENWARBAND_REFERENCE` names the folder that `scenes.rs` describes, for the heights of the ground.
 
 mod support;
 
 use glam::Vec3;
-use std::{collections::BTreeMap, path::PathBuf};
-use wse3::{
+use openwarband::{
     day,
     picture::Picture,
     place::{sky, towards_sun},
@@ -15,13 +14,15 @@ use wse3::{
     stage::Stage,
     tour::{self, Plan},
 };
-use wse3_render::{
+use openwarband_render::{
     Api, Camera, Culled, DeviceOptions, Fog, Frame, Light, LightKind, Output, Renderer, TargetDesc,
     TargetFormat,
 };
+use std::{collections::BTreeMap, path::PathBuf};
 
 fn grounds() -> Option<PathBuf> {
-    let folder = std::env::var_os("WSE3_REFERENCE").expect("WSE3_REFERENCE names a folder");
+    let folder =
+        std::env::var_os("OPENWARBAND_REFERENCE").expect("OPENWARBAND_REFERENCE names a folder");
     Some(PathBuf::from(folder).join("ground"))
 }
 
@@ -69,7 +70,7 @@ fn crowd(api: Api, occlusion_culling: bool) -> (Picture, Option<Culled>) {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
 fn a_thousand_soldiers_look_the_same_on_both_backends() {
     let [vulkan, d3d11] = [Api::Vulkan, Api::Direct3d11].map(|api| crowd(api, true).0);
     let (difference, _) = vulkan.compare(&d3d11, [0; 4]).unwrap();
@@ -91,13 +92,13 @@ fn check_culling(api: Api) {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
 fn leaving_out_hidden_soldiers_changes_no_pixel_on_vulkan() {
     check_culling(Api::Vulkan);
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
 fn leaving_out_hidden_soldiers_changes_no_pixel_on_direct3d() {
     check_culling(Api::Direct3d11);
 }
@@ -105,7 +106,7 @@ fn leaving_out_hidden_soldiers_changes_no_pixel_on_direct3d() {
 /// The table says where the light comes from, and the sky is an image. High above a village, looking
 /// towards the light, the sun of the image is near the middle.
 #[test]
-#[ignore = "needs WSE3_GAME and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 fn the_painted_sun_stands_where_the_light_comes_from() {
     let library = support::library();
     let mut renderer = renderer(Api::Vulkan);
@@ -153,7 +154,7 @@ fn meets(from: Vec3, way: Vec3, [a, b, c]: [Vec3; 3]) -> bool {
 /// Floors, roofs and slopes from close by, in light that comes evenly from everywhere. So the picture
 /// has the colours of the surfaces and nothing else, and comes from the textures on the card.
 #[test]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
 fn surfaces_have_the_colour_that_scripts_are_told() {
     let library = support::library();
     let mut renderer = renderer(Api::Direct3d11);
@@ -222,8 +223,11 @@ fn surfaces_have_the_colour_that_scripts_are_told() {
                 ground: [0.0; 3],
                 sky_map: None,
                 fog: Fog::default(),
-                effects: wse3_render::Effects::NONE,
-                output: Output { tone_curve: wse3_render::ToneCurve::None, ..Output::default() },
+                effects: openwarband_render::Effects::NONE,
+                output: Output {
+                    tone_curve: openwarband_render::ToneCurve::None,
+                    ..Output::default()
+                },
                 ..stage.frame(camera, &moment, 0, 0.0, None)
             };
             renderer.render(target, &frame).unwrap();
@@ -278,7 +282,7 @@ fn tavern(api: Api) -> Picture {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 fn fires_burn_the_same_on_both_backends() {
     let [vulkan, d3d11] = [Api::Vulkan, Api::Direct3d11].map(tavern);
     // Nothing else in the room is as bright as this.
@@ -308,13 +312,13 @@ fn check_tour(api: Api) {
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
 fn places_follow_each_other_on_vulkan() {
     check_tour(Api::Vulkan);
 }
 
 #[test]
-#[ignore = "needs WSE3_GAME, WSE3_REFERENCE and a graphics card"]
+#[ignore = "needs OPENWARBAND_GAME, OPENWARBAND_REFERENCE and a graphics card"]
 fn places_follow_each_other_on_direct3d() {
     check_tour(Api::Direct3d11);
 }

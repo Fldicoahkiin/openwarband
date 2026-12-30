@@ -3,9 +3,9 @@
 mod support;
 
 use glam::{Quat, Vec3};
+use openwarband_motion::{Figure, Graph, Person, PersonId, STEP, Target, Told, World};
 use std::sync::Arc;
 use support::{MAN_MOVES, man};
-use wse3_motion::{Figure, Graph, Person, PersonId, STEP, Target, Told, World};
 
 const LIGHT: &str = "{ from = \"any\", add = \"jolt\", on = \"light\" },";
 const JOLT: &str =

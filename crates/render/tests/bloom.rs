@@ -1,7 +1,7 @@
 //! From light to a picture: the glow of what is brighter than white, contrast, and an eye that gets
 //! used to dark and to bright places.
 
-use wse3_render::{
+use openwarband_render::{
     Adaptation, Affine, Api, Bloom, Camera, DeviceOptions, Draw, Effects, Frame, Indices,
     JointRange, Material, MeshData, Output, Previous, Renderer, TargetDesc, TargetFormat, TargetId,
     ToneCurve, Vertex,
@@ -116,12 +116,12 @@ macro_rules! on_each_backend {
     ($($name:ident)*) => {
         mod vulkan {
             $(#[test] #[ignore = "needs a graphics card"]
-            fn $name() { super::$name(wse3_render::Api::Vulkan) })*
+            fn $name() { super::$name(openwarband_render::Api::Vulkan) })*
         }
         #[cfg(windows)]
         mod d3d11 {
             $(#[test] #[ignore = "needs a graphics card"]
-            fn $name() { super::$name(wse3_render::Api::Direct3d11) })*
+            fn $name() { super::$name(openwarband_render::Api::Direct3d11) })*
         }
     };
 }

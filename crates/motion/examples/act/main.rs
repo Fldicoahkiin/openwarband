@@ -15,13 +15,13 @@ mod story;
 
 use draw::Painter;
 use glam::Vec3;
+use openwarband_motion::{Error, Figure, Graph, STEP, Told};
+use openwarband_words::{Language, Words, say};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
 use story::{Ground, Story};
-use wse3_motion::{Error, Figure, Graph, STEP, Told};
-use wse3_words::{Language, Words, say};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -34,7 +34,7 @@ struct Options {
     every: Option<usize>,
     columns: usize,
     size: [u32; 2],
-    api: wse3_render::Api,
+    api: openwarband_render::Api,
     ground: Ground,
     side: bool,
 }
@@ -95,14 +95,14 @@ fn options(out: &str, words: &[String]) -> Result<Options> {
         every: None,
         columns: 6,
         size: [960, 540],
-        api: wse3_render::Api::Vulkan,
+        api: openwarband_render::Api::Vulkan,
         ground: Ground::Level,
         side: false,
     };
     let mut words = words.iter();
     while let Some(word) = words.next() {
         match word.as_str() {
-            "--direct3d" => found.api = wse3_render::Api::Direct3d11,
+            "--direct3d" => found.api = openwarband_render::Api::Direct3d11,
             "--stairs" => found.ground = Ground::Stairs,
             "--slope" => found.ground = Ground::Slope,
             "--side" => found.side = true,

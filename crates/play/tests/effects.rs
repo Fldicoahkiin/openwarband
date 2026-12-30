@@ -4,10 +4,10 @@
 mod support;
 
 use glam::{DVec3, Vec3};
+use openwarband_effects::{Batch, BatchKind, Eye};
+use openwarband_play::{Host, Options, Play, SoundEvent, Ticks, Whence};
 use std::{path::Path, time::SystemTime};
 use support::{Folder, no_problems, steps, texts};
-use wse3_effects::{Batch, BatchKind, Eye};
-use wse3_play::{Host, Options, Play, SoundEvent, Ticks, Whence};
 
 const HIT: &str = r#"return {
     takes = { drop = { from = 0, to = 250, start = 8 } },

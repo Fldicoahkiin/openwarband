@@ -27,6 +27,7 @@ use files::changed;
 use functions::{Shared, Source};
 use manifest::Order;
 use mlua::{Lua, LuaOptions, StdLib, Table, Value};
+use openwarband_words::{Language, Words, say};
 use processor::ThreadClock;
 use std::{
     cell::{Ref, RefCell, RefMut},
@@ -36,10 +37,9 @@ use std::{
     time::{Duration, Instant},
 };
 use watchdog::Watchdog;
-use wse3_words::{Language, Words, say};
 
 // Links LuaJIT.
-extern crate wse3_luajit as _;
+extern crate openwarband_luajit as _;
 
 pub struct Options {
     /// Folders that hold plugins, each in a folder of its own. A later one wins.
@@ -452,12 +452,12 @@ impl Host {
                 "改好以前，继续用上一个好的动画图。"
             );
             let note = Some(note.to_string());
-            let wse3_motion::Error::Graph(mistakes) = error else {
+            let openwarband_motion::Error::Graph(mistakes) = error else {
                 self.problems.push(Problem { note, ..Problem::of(&source.id, error) });
                 continue;
             };
             for mistake in mistakes {
-                let wse3_motion::Problem { file, line, what, hint } = mistake;
+                let openwarband_motion::Problem { file, line, what, hint } = mistake;
                 let what = if hint.is_empty() { what } else { format!("{what}. {hint}") };
                 self.problems.push(Problem {
                     file: (!file.is_empty()).then(|| format!("{}/{file}", source.id)),
@@ -475,7 +475,7 @@ impl Host {
         let problems = shared.refresh_effects();
         for (owner, problem) in problems {
             let Some(source) = shared.sources.get(&owner) else { continue };
-            let wse3_effects::Problem { file, line, what, hint } = problem;
+            let openwarband_effects::Problem { file, line, what, hint } = problem;
             let what = if hint.is_empty() { what } else { format!("{what}. {hint}") };
             self.problems.push(Problem {
                 file: (!file.is_empty()).then(|| format!("{}/{file}", source.id)),

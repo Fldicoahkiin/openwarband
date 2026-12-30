@@ -1,8 +1,8 @@
 //! A soldier in the game's own equipment, for the renderer and for the reference.
 
+use openwarband::scene::Person;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use wse3::scene::Person;
 
 /// For `detail`. The reference has the finest meshes, whatever their size on the picture.
 pub const FINEST: f32 = 1000.0;

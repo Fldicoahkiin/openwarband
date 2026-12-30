@@ -3,9 +3,9 @@
 mod support;
 
 use glam::{Affine3A, Quat, Vec3};
+use openwarband_model::{AlphaMode, Assume, Folder, LossKind, Model, Readers, Room, Source, Space};
 use std::{fs, path::Path};
 use support::{Scratch, difference, folder, gltf::posed, open, reference, rows, run};
-use wse3_model::{AlphaMode, Assume, Folder, LossKind, Model, Readers, Room, Source, Space};
 
 /// Reads a file whose unit is known.
 fn open_with(path: &Path, assume: Assume) -> Model {
@@ -18,9 +18,9 @@ fn open_with(path: &Path, assume: Assume) -> Model {
 }
 
 #[test]
-#[ignore = "needs WSE3_BVH and Python with numpy"]
+#[ignore = "needs OPENWARBAND_BVH and Python with numpy"]
 fn joints_of_a_recorded_motion_are_where_the_file_puts_them() {
-    for path in support::files(&folder("WSE3_BVH"), &["bvh"]) {
+    for path in support::files(&folder("OPENWARBAND_BVH"), &["bvh"]) {
         let unit = 0.01;
         let model = open_with(&path, Assume { unit: Some(unit), ..Assume::default() });
         let answer = reference("bvh.py", &[path.to_str().unwrap()]);
@@ -53,7 +53,7 @@ fn matrix(rows: &[f32; 12]) -> Affine3A {
 
 /// A Python script writes the same figure as SMD and as BVH. Nobody tells the readers the unit.
 #[test]
-#[ignore = "needs WSE3_MODELS and Python with numpy"]
+#[ignore = "needs OPENWARBAND_MODELS and Python with numpy"]
 fn a_figure_is_the_same_as_glb_smd_and_bvh() {
     const FRAMES: usize = 20;
     for name in ["CesiumMan.glb", "Soldier.glb", "Michelle.glb"] {
@@ -74,14 +74,14 @@ fn a_figure_is_the_same_as_glb_smd_and_bvh() {
             .enumerate()
             .map(|(n, node)| [glb.node(&node.name).unwrap(), n, bvh.node(&node.name).unwrap()])
             .collect();
-        let rest = wse3_model::Rig::new(&smd).solve(&smd.rest());
+        let rest = openwarband_model::Rig::new(&smd).solve(&smd.rest());
         let mut worst = [0.0f32; 4];
         for frame in 0..FRAMES {
             let time = frame as f32 / 30.0;
             let there = posed(&glb, Some(0), time);
             let mut pose = smd.rest();
             clip.apply(&smd, time, &mut pose);
-            let here = wse3_model::Rig::new(&smd).solve(&pose);
+            let here = openwarband_model::Rig::new(&smd).solve(&pose);
             let too = posed(&bvh, Some(0), time);
             let turn = |m: &Affine3A| -> Quat { m.to_scale_rotation_translation().1 };
             for [a, b, c] in &joints {
@@ -127,7 +127,7 @@ fn a_figure_is_the_same_as_glb_smd_and_bvh() {
 
 /// trimesh writes a model as OBJ, and tobj reads it as well.
 #[test]
-#[ignore = "needs WSE3_MODELS and Python with trimesh"]
+#[ignore = "needs OPENWARBAND_MODELS and Python with trimesh"]
 fn a_thing_is_the_same_as_glb_and_obj() {
     for name in ["steampunk_camera.glb", "car.glb", "PrimaryIonDrive.glb"] {
         let scratch = Scratch::new("thing");
@@ -203,7 +203,7 @@ fn a_thing_is_the_same_as_glb_and_obj() {
 #[test]
 fn materials_of_an_obj_file_come_from_the_files_beside_it() {
     struct Beside;
-    impl wse3_model::Files for Beside {
+    impl openwarband_model::Files for Beside {
         fn read(&self, path: &str, _: u64) -> std::io::Result<Vec<u8>> {
             match path {
                 "a.mtl" => Ok(b"newmtl image\nKd 0.8 0.8 0.8\nmap_Kd a.png\n\

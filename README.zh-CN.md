@@ -1,14 +1,14 @@
-# WSE3：Warband Standalone Engine，战团独立引擎
+# OpenWarband
 
 [English](README.md) · **简体中文**
 
-WSE3 是开发中的开源引擎，给《骑马与砍杀：战团》的模组使用，用 Rust 写成。“独立”是指它自己就是一个程序，不在游戏的程序里运行。它读取你自己的游戏文件，用 Vulkan 1.3 或 Direct3D 11 画出来，运行 Lua 插件。同一台电脑上的 AI 可以通过 [MCP](docs/zh-CN/ai.md) 使用它。
+OpenWarband 是开发中的开源引擎，用来运行《骑马与砍杀：战团》的模组，用 Rust 写成。它和战团的关系，就像 [OpenMW](https://openmw.org/) 和《上古卷轴 3：晨风》：它是一个独立的程序，读取你自己的游戏文件，代替游戏原来的程序。它用 Vulkan 1.3 或 Direct3D 11 画出画面，运行 Lua 插件。同一台电脑上的 AI 可以通过 [MCP](docs/zh-CN/ai.md) 使用它。
 
-**这是非官方项目。** WSE3 是 Warband Standalone Engine 的缩写。它不是 Warband Script Enhancer（WSE）或 WSE2 的某个版本，没有使用它们的代码，也不是由它们的作者或 TaleWorlds Entertainment 制作或认可的。它不附带游戏文件。
+**它现在还不能玩模组。** 场景、动作、特效和插件已经能用。模组脚本、菜单、战斗和战役正在做，次序见[路线图](docs/zh-CN/roadmap.md#order)。
 
-3 是名字的一部分，不是版本号。这个名字沿用了 WSE 和 WSE2 的叫法，它们先为战团扩展了引擎，见[致谢](#thanks)。
+**这是非官方项目。** 它不是由 TaleWorlds Entertainment 或 WSE、WSE2 的作者制作或认可的，也没有使用他们的代码。它不附带游戏文件。
 
-文档写的是 WSE3 完成后的样子。还在做的前面有 `[ ]`。其余的都已经能用，并且测试或测量过。
+文档写的是 OpenWarband 完成后的样子。还在做的前面有 `[ ]`。其余的都已经能用，并且测试或测量过。
 
 - [和原版游戏的关系](#relation)
 - [它能做什么](#state)
@@ -23,16 +23,16 @@ WSE3 是开发中的开源引擎，给《骑马与砍杀：战团》的模组使
 <a id="relation"></a>
 ## 和原版游戏的关系
 
-WSE3 需要你自己拥有的游戏，从里面读取模型、贴图、场景和文字。它不使用、不修改、也不附带游戏的程序。
+OpenWarband 需要你自己拥有的游戏，从里面读取模型、贴图、场景和文字。它不使用、不修改、也不附带游戏的程序。
 
 | | 怎样工作 | 运行的程序 |
 |---|---|---|
 | WSE | 载入到游戏的程序里，在里面扩展它 | 游戏的 |
 | WSE2 | 重新实现了游戏，自带程序 | WSE2 的 |
-| WSE3 | 从零写成，读取游戏的文件，自带程序 | WSE3 的 |
+| OpenWarband | 从零写成，读取游戏的文件，自带程序 | OpenWarband 的 |
 
-- **可以同时装着。** 游戏、WSE2 和 WSE3 互不影响，想用哪个就启动哪个。以后去掉 WSE3，游戏还是原来的样子。
-- **为什么要有自己的程序：** 画面、骨架、动作和主循环都在程序内部。WSE3 对每一样都有自己的实现，所以能决定它们怎样工作，也能在别的系统上运行。
+- **可以同时装着。** 游戏、WSE2 和 OpenWarband 互不影响，想用哪个就启动哪个。以后去掉 OpenWarband，游戏还是原来的样子。
+- **为什么要有自己的程序：** 画面、骨架、动作和主循环都在程序内部。OpenWarband 对每一样都有自己的实现，所以能决定它们怎样工作，也能在别的系统上运行。
 - **代价：** 游戏的程序做的事都要重新写一遍。战斗和战役还没有，所以完整的一局现在要用原版或 WSE2 来玩。
 
 <a id="state"></a>
@@ -98,13 +98,13 @@ WSE3 需要你自己拥有的游戏，从里面读取模型、贴图、场景和
 需要 [Rust](https://rustup.rs)，和支持 Vulkan 1.3 的显卡；在 Windows 上也可以用 Direct3D 11。
 
 ```sh
-cargo run --release --bin wse3-window -- examples/plugins/blockman
+cargo run --release --bin openwarband-window -- examples/plugins/blockman
 ```
 
 W A S D 走，空格跳。点一下窗口，鼠标归游戏；按 Esc 还回来，再按一次关闭窗口。`examples/plugins/brawl` 是一场打斗：五个拿棍的人朝你走来，鼠标左键打。有自己的游戏时，可以走进它的场景：
 
 ```sh
-cargo run --release --bin wse3-window -- examples/plugins/blockman --game "C:/Games/MountBlade Warband" --scene scn_town_1_tavern
+cargo run --release --bin openwarband-window -- examples/plugins/blockman --game "C:/Games/MountBlade Warband" --scene scn_town_1_tavern
 ```
 
 `--game` 写游戏的文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。室外地面的形状由游戏生成，不在任何文件里，[场景](docs/zh-CN/places.md#ground)一页写了怎样提供。
@@ -153,18 +153,18 @@ let target = renderer.create_target(&TargetDesc { size, format: TargetFormat::Bg
 renderer.render(target, &frame)?;
 ```
 
-`cargo build --release -p wse3-capi` 生成 `wse3_c.dll`，给 C 和能调用 C 的语言用。接口在 [`wse3.h`](crates/capi/include/wse3.h)，[`frame.c`](crates/capi/examples/frame.c) 是一个完整的程序，画到它自己的 Direct3D 11 贴图里。
+`cargo build --release -p openwarband-capi` 生成 `openwarband_c.dll`，给 C 和能调用 C 的语言用。接口在 [`openwarband.h`](crates/capi/include/openwarband.h)，[`frame.c`](crates/capi/examples/frame.c) 是一个完整的程序，画到它自己的 Direct3D 11 贴图里。
 
 <a id="test"></a>
 ## 测试
 
 ```sh
 cargo test                                      # 不需要显卡，也不需要游戏
-WSE3_GAME=... WSE3_REFERENCE=... cargo test -- --include-ignored   # 两样都要，还要下面写的
+OPENWARBAND_GAME=... OPENWARBAND_REFERENCE=... cargo test -- --include-ignored   # 两样都要，还要下面写的
 python3 tools/docs.py                           # 每一页的两种语言，和全部链接
 ```
 
-`WSE3_REFERENCE` 是一个文件夹，放着从你自己的游戏里量出的数据：`props` 是物件的位置，`ground` 是地面的高度，格式写在 `crates/cli/tests/scenes.rs` 里。
+`OPENWARBAND_REFERENCE` 是一个文件夹，放着从你自己的游戏里量出的数据：`props` 是物件的位置，`ground` 是地面的高度，格式写在 `crates/cli/tests/scenes.rs` 里。
 
 第二条命令还需要 Windows、Visual C++、带 numpy 和 Pillow 的 Python，以及 Vulkan 校验层。校验层没有载入时，Vulkan 的测试全部失败。可以安装 [Vulkan SDK](https://vulkan.lunarg.com/sdk/home)，也可以把它复制过来，用 `VK_ADD_LAYER_PATH` 指向它的 `Bin` 文件夹。以管理员身份运行的程序，Vulkan 加载器会忽略这个变量。
 
@@ -181,14 +181,14 @@ python3 tools/docs.py                           # 每一页的两种语言，和
 <a id="thanks"></a>
 ## 致谢
 
-没有前人的努力，就没有今天的 WSE3。
+没有前人的努力，就没有今天的 OpenWarband。
 
 - **Warband Script Enhancer（WSE）** 由 cmpxchg8b 创始，[K700](https://github.com/Ruslan-700/WSE) 接着维护。它给模组加上了游戏原本没有的操作、脚本和触发器，还修好了引擎的一些错误。
 - **[Warband Script Enhancer 2（WSE2）](https://github.com/Ruslan-700/WSE2-Releases)** 由 K700 开发。它重新实现了游戏的主程序，带来几百个新操作、Lua 脚本和 64 位版本。它仍在更新。
-- **[OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)** 由 zhangzhao-gg 开发，用来读取和展示游戏的资源，WSE3 有一部分代码改编自它。
+- **[OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)** 由 zhangzhao-gg 开发，用来读取和展示游戏的资源，OpenWarband 有一部分代码改编自它。
 - **战团的模组开发者们** 出主意、给样本、提建议，说出了他们需要什么。
 - **TaleWorlds Entertainment** 做出了这款游戏，并公开了模块系统，才有了后来的一切。
 
-列在这里，不表示他们认可 WSE3，或要为它负责。
+列在这里，不表示他们认可 OpenWarband，或要为它负责。
 
 [MIT](LICENSE)。部分代码改编自 [OpenBRF Studio](https://github.com/zhangzhao-gg/openbrf_studio)，见 [THIRD_PARTY.md](THIRD_PARTY.md)。Mount & Blade（骑马与砍杀）是 TaleWorlds Entertainment 的商标，这里只用来说明引擎适用于哪个游戏。

@@ -269,9 +269,9 @@ match file.refresh() {
 有一个程序，不开窗口就能看角色：
 
 ```sh
-cargo run --release -p wse3-motion --example act -- look examples/figure/man.glb
-cargo run --release -p wse3-motion --example act -- check examples/figure/man.lua
-cargo run --release -p wse3-motion --example act -- film examples/figure/man.lua crowd.png
+cargo run --release -p openwarband-motion --example act -- look examples/figure/man.glb
+cargo run --release -p openwarband-motion --example act -- check examples/figure/man.lua
+cargo run --release -p openwarband-motion --example act -- film examples/figure/man.lua crowd.png
 ```
 
 `look` 列出认出的骨头、全部动作，以及文件里没能照原样采用的地方。`check` 指出动画图哪里不对。`film` 写出图片：一群人走向一个人，或照 `--do "0.5 speed 1.4, 3 attack, 5 struck back 3"` 写的来演。名字以 `.png` 结尾时全部画面拼成一张，否则写进一个文件夹。`--stairs` 让他走上十级台阶，再走下一段斜坡；`--slope` 反过来走；`--side` 从侧面贴近腿拍。`--direct3d` 用 Direct3D 11 画。
@@ -314,7 +314,7 @@ cargo run --release -p wse3-motion --example act -- film examples/figure/man.lua
 两支各 250 人的方块人军队走到一起，打半分钟。被打飞两次的人留在地上，六秒后回来。
 
 ```sh
-cargo run --release -p wse3-motion --example battle -- examples/figure/man.lua 500 30 20
+cargo run --release -p openwarband-motion --example battle -- examples/figure/man.lua 500 30 20
 ```
 
 最后一个数表示每 20 下有一下把人打飞。Ryzen 5 5600，Windows，四个线程，机器没有别的事。跳过头十秒，取其余各步的中位数，用三遍里居中的一遍。括号里是一百步中九十九步都不超过的时间。
@@ -350,13 +350,13 @@ cargo run --release -p wse3-motion --example battle -- examples/figure/man.lua 5
 | 奇怪的角色 | 真实模型改出 5000 种，骨头从零到无限长，动作也弄坏 | 能动，或说明原因并拒绝 |
 | 写错的动画图 | 手写 19 种，随机 20,000 种 | 每个错误都写出行号，没有卡住的 |
 
-`cargo test -p wse3-motion` 会跑不需要别的程序的部分。另外三项需要一些东西：
+`cargo test -p openwarband-motion` 会跑不需要别的程序的部分。另外三项需要一些东西：
 
 ```sh
-WSE3_MODELS=... WSE3_PYTHON=... cargo test --release -p wse3-motion -- --include-ignored
+OPENWARBAND_MODELS=... OPENWARBAND_PYTHON=... cargo test --release -p openwarband-motion -- --include-ignored
 ```
 
-`WSE3_MODELS` 是放着带动作的 GLB 和 FBX 的文件夹，`WSE3_PYTHON` 是装了 numpy 的 Python。`WSE3_FIGURES` 可以再指定一个文件夹，里面是骨头名字和例子相同的 GLB，它们的动作也会两两相接来检查。
+`OPENWARBAND_MODELS` 是放着带动作的 GLB 和 FBX 的文件夹，`OPENWARBAND_PYTHON` 是装了 numpy 的 Python。`OPENWARBAND_FIGURES` 可以再指定一个文件夹，里面是骨头名字和例子相同的 GLB，它们的动作也会两两相接来检查。
 
 同一个程序在同一台机器上，不管用几个线程，同样的步骤得到逐位相同的结果。
 
@@ -375,4 +375,4 @@ WSE3_MODELS=... WSE3_PYTHON=... cargo test --release -p wse3-motion -- --include
 | serde、serde_json | glTF 文件里的 `extras` | MIT 或 Apache-2.0 |
 | thiserror | 报错 | MIT 或 Apache-2.0 |
 
-方块人是为 WSE3 做的，用同样的 MIT 许可证。[`examples/figure/man.py`](../../examples/figure/man.py) 只用 Python，就从数字写出整个文件：网格、骨架和动作。
+方块人是为 OpenWarband 做的，用同样的 MIT 许可证。[`examples/figure/man.py`](../../examples/figure/man.py) 只用 Python，就从数字写出整个文件：网格、骨架和动作。

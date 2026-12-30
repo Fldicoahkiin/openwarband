@@ -2,7 +2,7 @@
 
 [English](SECURITY.md) · **简体中文**
 
-发现漏洞请[私下报告](https://github.com/Fldicoahkiin/wse3/security/advisories/new)，不要发公开的 issue。写明一个文件、插件或网络上的程序能做到什么，附上最小的例子。答复的时间不固定。
+发现漏洞请[私下报告](https://github.com/Fldicoahkiin/openwarband/security/advisories/new)，不要发公开的 issue。写明一个文件、插件或网络上的程序能做到什么，附上最小的例子。答复的时间不固定。
 
 下面这些算漏洞：
 

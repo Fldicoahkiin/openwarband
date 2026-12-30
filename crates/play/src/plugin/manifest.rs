@@ -2,13 +2,13 @@
 
 use super::texts::Allowance;
 use mlua::{LuaString, Table, Value};
+use openwarband_words::say;
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet},
     fmt,
 };
-use wse3_words::say;
 
 /// Entries of a list in a manifest, and choices of a setting.
 const MOST_ENTRIES: usize = 1000;
@@ -223,7 +223,7 @@ pub struct Manifest {
     pub version: Option<Version>,
     /// Engines that it is made for, if it says so.
     pub wse2: Option<Wanted>,
-    pub wse3: Option<Wanted>,
+    pub openwarband: Option<Wanted>,
     /// Empty for every module.
     pub modules: Vec<String>,
     pub requires: Vec<(String, Wanted)>,
@@ -311,7 +311,8 @@ impl Manifest {
             })?);
         }
         manifest.wse2 = text("wse2")?.map(|v| wanted(&v, "wse2")).transpose()?;
-        manifest.wse3 = text("wse3")?.map(|v| wanted(&v, "wse3")).transpose()?;
+        manifest.openwarband =
+            text("openwarband")?.map(|v| wanted(&v, "openwarband")).transpose()?;
         manifest.modules = names(table, "modules", &allowance)?;
         manifest.conflicts = names(table, "conflicts", &allowance)?;
         manifest.before = names(table, "before", &allowance)?;
@@ -454,17 +455,17 @@ pub fn sort(
     wished.sort_by_key(|m| (order.place(&m.id), m.id.clone()));
     let mut kept: Vec<&Manifest> = vec![];
     for manifest in wished {
-        let reason = if manifest.wse3.as_ref().is_some_and(|w| !w.allows(&place.engine)) {
-            let wanted = manifest.wse3.as_ref().expect("just looked at");
+        let reason = if manifest.openwarband.as_ref().is_some_and(|w| !w.allows(&place.engine)) {
+            let wanted = manifest.openwarband.as_ref().expect("just looked at");
             let engine = &place.engine;
             Some(say!(
-                "it needs WSE3 {wanted}; this is {engine}",
-                "它要 WSE3 {wanted}，这里是 {engine}"
+                "it needs OpenWarband {wanted}; this is {engine}",
+                "它要 OpenWarband {wanted}，这里是 {engine}"
             ))
-        } else if manifest.wse2.is_some() && manifest.wse3.is_none() {
+        } else if manifest.wse2.is_some() && manifest.openwarband.is_none() {
             Some(say!(
-                "it is made for WSE2; if it also works here, add wse3 = \">=0.1\"",
-                "它是给 WSE2 做的。如果在这里也能用，加上 wse3 = \">=0.1\""
+                "it is made for WSE2; if it also works here, add openwarband = \">=0.1\"",
+                "它是给 WSE2 做的。如果在这里也能用，加上 openwarband = \">=0.1\""
             ))
         } else if manifest.native {
             Some(say!(

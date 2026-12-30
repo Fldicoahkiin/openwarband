@@ -26,10 +26,10 @@ pub use frame::{
     TransparentOrder, Vertex, from_highlight,
 };
 pub use gpu::{Adapter, AdapterChoice, Api, Capabilities, DeviceOptions, adapters};
+pub use openwarband_surface::{Parameter, SurfaceFile, SurfaceProblem};
 pub use renderer::{PassReport, Renderer, Report, ScreenId};
 pub use strokes::{Stroke, StrokeCorner, StrokeKind};
 pub use surface::{Job, SurfaceCode, one_by_one};
-pub use wse3_surface::{Parameter, SurfaceFile, SurfaceProblem};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

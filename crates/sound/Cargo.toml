@@ -1,5 +1,5 @@
 [package]
-name = "wse3-sound"
+name = "openwarband-sound"
 description = "Reads sounds, mixes them around a listener, and plays them"
 version.workspace = true
 edition.workspace = true

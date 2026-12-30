@@ -2,11 +2,11 @@
 //! left over is a mistake, and the message can say which names there are.
 
 use crate::amount::{Amount, Between, Curve, MOST_POINTS};
+use openwarband_table::{Kind, Problem, Table, Value, meant, short};
 use std::{
     cell::{Cell, RefCell},
     ops::RangeInclusive,
 };
-use wse3_table::{Kind, Problem, Table, Value, meant, short};
 
 pub type Answer<T> = Result<T, Problem>;
 

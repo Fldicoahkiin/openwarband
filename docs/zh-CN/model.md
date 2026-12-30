@@ -2,7 +2,7 @@
 
 [README](../../README.zh-CN.md) · [设计](design.md) · [模型、动画和特效](content.md) · **模型的读取** · [来源](provenance.md) · [English](../model.md)
 
-`wse3-model` 把 GLB、glTF、FBX、PMX、VMD、BVH、OBJ 和 SMD 读成同一种内部的样子。动画、物理和绘制只认这种样子，不问文件原来是什么格式。
+`openwarband-model` 把 GLB、glTF、FBX、PMX、VMD、BVH、OBJ 和 SMD 读成同一种内部的样子。动画、物理和绘制只认这种样子，不问文件原来是什么格式。
 
 - [读一个模型，摆一个姿势](#use)
 - [一个模型由什么组成](#form)
@@ -23,7 +23,7 @@
 ## 读一个模型，摆一个姿势
 
 ```rust
-use wse3_model::{Readers, Rig};
+use openwarband_model::{Readers, Rig};
 
 let readers = Readers::default();
 let model = readers.open("figure.pmx")?;
@@ -42,11 +42,11 @@ let solved = rig.solve(&pose);
 
 `Readers::open` 从文件夹里读。要从压缩包里读，实现 `Files`，再把 `Source` 交给 `Readers::read`。
 
-`crates/model/examples` 里有两个程序：`inspect` 列出文件里有什么，`picture` 用 `wse3-render` 画出模型。
+`crates/model/examples` 里有两个程序：`inspect` 列出文件里有什么，`picture` 用 `openwarband-render` 画出模型。
 
 ```text
-cargo run --release -p wse3-model --example inspect -- --losses models
-cargo run --release -p wse3-model --example picture -- figure.png figure.pmx --motion dance.vmd --time 2.5
+cargo run --release -p openwarband-model --example inspect -- --losses models
+cargo run --release -p openwarband-model --example picture -- figure.png figure.pmx --motion dance.vmd --time 2.5
 ```
 
 <a id="form"></a>
@@ -247,14 +247,14 @@ readers.add(Triangles);
 
 | 变量 | 文件夹或程序 |
 |---|---|
-| `WSE3_MODELS` | GLB 和 FBX 文件 |
-| `WSE3_MMD` | 带图片的 PMX 模型，和 VMD 动作 |
-| `WSE3_BVH` | BVH 文件 |
-| `WSE3_PYTHON` | 装有 numpy、trimesh 和 Pillow 的 Python。默认是 `python` |
+| `OPENWARBAND_MODELS` | GLB 和 FBX 文件 |
+| `OPENWARBAND_MMD` | 带图片的 PMX 模型，和 VMD 动作 |
+| `OPENWARBAND_BVH` | BVH 文件 |
+| `OPENWARBAND_PYTHON` | 装有 numpy、trimesh 和 Pillow 的 Python。默认是 `python` |
 
 ```text
-cargo test --release -p wse3-model -- --include-ignored
-cargo test --release -p wse3-model --features official --test official -- --ignored
+cargo test --release -p openwarband-model -- --include-ignored
+cargo test --release -p openwarband-model --features official --test official -- --ignored
 ```
 
 第二行会编译 C++ 的解码器，需要 CMake。它们用动态库形式的 C++ 运行库，所以在 Windows 上要加 `RUSTFLAGS="-C target-feature=-crt-static"`，并用单独的 target 文件夹。
@@ -284,7 +284,7 @@ cargo test --release -p wse3-model --features official --test official -- --igno
 
 **内部保留文件的曲线，不存逐帧的姿势。** 逐帧取样会让读取器简单些，代价是丢掉两帧之间曲线的形状，每根骨头每一帧都要占内存，动作以后也没法再编辑。为此，动作要认识五种曲线。
 
-**材质保留文件里的说法。** 读的时候统一换成金属度和粗糙度，渲染器可以少处理一种情况，但换算以后回不去，老式材质的样子也会变。`wse3-render` 自己有高光的换算。
+**材质保留文件里的说法。** 读的时候统一换成金属度和粗糙度，渲染器可以少处理一种情况，但换算以后回不去，老式材质的样子也会变。`openwarband-render` 自己有高光的换算。
 
 **glTF 不用 `gltf` 这个库。** 它的检查会拒绝需要未知扩展的文件，Draco、meshopt 和 KTX2 也要调用的一方自己处理。用 serde 读 JSON 的代码量和绕开这些差不多，还能在使用内存以前先计数。
 

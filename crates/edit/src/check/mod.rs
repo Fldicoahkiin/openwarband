@@ -14,10 +14,10 @@ pub use plan::Plan;
 
 use crate::{Command, Draft, ObjectId, Problem, Ran, Result, Spot, What, command::Target};
 use glam::{Affine3A, Mat3, Vec2, Vec3};
+use openwarband_assets::{BodyShape, Error, Library, Object, ObjectKind, Scene};
+use openwarband_words::{Words, say};
 use shape::{Bounds, Shape, placed};
 use std::{collections::HashMap, rc::Rc};
-use wse3_assets::{BodyShape, Error, Library, Object, ObjectKind, Scene};
-use wse3_words::{Words, say};
 
 /// Metres from the edge of a generated ground at which the player is stopped.
 const MARGIN: f32 = 24.0;
@@ -786,7 +786,7 @@ impl Check<'_> {
 mod tests {
     use super::{shape::tests::cube, *};
     use crate::{Names, Site};
-    use wse3_stage::ground::Heights;
+    use openwarband_stage::ground::Heights;
 
     /// A meadow of 200 by 200 metres at a height of 5.
     struct Meadow(Scene);

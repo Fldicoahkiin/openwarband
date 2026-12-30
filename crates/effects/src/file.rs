@@ -4,8 +4,8 @@ use crate::{
     Amount, Blend, Facing, Lines, Look, MOST_PARTICLES, Motion, Problem, Shape, Span, Sprite,
     fields::{Answer, Fields, Takes},
 };
+use openwarband_table::{Kind, Value, meant, short};
 use std::{path::Path, sync::Arc};
-use wse3_table::{Kind, Value, meant, short};
 
 /// Values that an effect takes.
 pub const MOST_TAKES: usize = 32;
@@ -220,7 +220,7 @@ impl Effect {
     }
 
     fn read(name: &str, text: &str) -> Answer<Self> {
-        let table = wse3_table::parse(text)?;
+        let table = openwarband_table::parse(text)?;
         let whole = Fields::of(&table, "an effect".into(), 1, &[]);
         let takes = match whole.get("takes") {
             Some(value) => takes(value)?,

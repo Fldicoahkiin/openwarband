@@ -1,17 +1,18 @@
 //! The action mod runs in the engine as it is, and does the same whatever the number of pictures.
 //!
-//! `WSE3_MOD` names its folder. None of its files is changed or kept.
+//! `OPENWARBAND_MOD` names its folder. None of its files is changed or kept.
 
 #[allow(dead_code)]
 mod support;
 
 use glam::DVec3;
+use openwarband_play::{Change, Choice, Event, Host, Key, Options, Play, Recording, Ticks};
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 use support::{Folder, copy, deep, log, texts};
-use wse3_play::{Change, Choice, Event, Host, Key, Options, Play, Recording, Ticks};
 
 fn folder(name: &str) -> Folder {
-    let source = std::env::var_os("WSE3_MOD").expect("WSE3_MOD names the folder of the action mod");
+    let source = std::env::var_os("OPENWARBAND_MOD")
+        .expect("OPENWARBAND_MOD names the folder of the action mod");
     let source = PathBuf::from(source);
     let folder = Folder::new(name);
     let plugin = folder.0.join("action_mod");
@@ -132,13 +133,13 @@ fn every_step_is_the_same(mode: &'static [(&'static str, &'static str)]) {
 }
 
 #[test]
-#[ignore = "needs WSE3_MOD"]
+#[ignore = "needs OPENWARBAND_MOD"]
 fn the_presses_of_its_tests_give_the_same_bones_at_any_number_of_pictures() {
     every_step_is_the_same(&[("mode", "tests")]);
 }
 
 #[test]
-#[ignore = "needs WSE3_MOD"]
+#[ignore = "needs OPENWARBAND_MOD"]
 fn sessions_on_its_square_give_the_same_bones_at_any_number_of_pictures() {
     every_step_is_the_same(&[("mode", "square"), ("session", "move")]);
     every_step_is_the_same(&[("mode", "square"), ("session", "fight")]);
@@ -146,7 +147,7 @@ fn sessions_on_its_square_give_the_same_bones_at_any_number_of_pictures() {
 }
 
 #[test]
-#[ignore = "needs WSE3_MOD"]
+#[ignore = "needs OPENWARBAND_MOD"]
 fn a_recording_plays_again_as_it_was() {
     deep(|| {
         let folder = folder("mod-recording");
@@ -176,7 +177,7 @@ fn middle(mut times: Vec<Duration>) -> (f64, f64) {
 }
 
 #[test]
-#[ignore = "needs WSE3_MOD, a release build and a quiet machine"]
+#[ignore = "needs OPENWARBAND_MOD, a release build and a quiet machine"]
 fn how_long_it_takes() {
     deep(|| {
         let folder = folder("mod-timing");

@@ -1,7 +1,7 @@
 //! What is wrong with a file, for somebody who reads Chinese. The language belongs to the whole program,
 //! so this is a program of its own.
 
-use wse3_table::{Kind, Language, Problem, meant, parse};
+use openwarband_table::{Kind, Language, Problem, meant, parse};
 
 #[test]
 fn mistakes_are_told_in_chinese() {

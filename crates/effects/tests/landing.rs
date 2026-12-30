@@ -1,10 +1,10 @@
 //! The example, from step to step. The ground is worked out by hand.
 
 use glam::{DVec3, Vec3};
-use std::{sync::Arc, time::Instant};
-use wse3_effects::{
+use openwarband_effects::{
     Around, BatchKind, Effect, Eye, Heard, MOST_PARTICLES, Nothing, STEP, Show, Start,
 };
+use std::{sync::Arc, time::Instant};
 
 const LANDING: &str = include_str!("../../../examples/plugins/landing/effects/landing.lua");
 

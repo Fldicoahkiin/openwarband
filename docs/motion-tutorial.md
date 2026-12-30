@@ -22,7 +22,7 @@ You need [Rust](https://rustup.rs), a graphics card with Vulkan 1.3 or Windows f
 The example is a man of blocks with a staff, [`examples/figure/man.glb`](../examples/figure/man.glb). See what the engine finds in it:
 
 ```sh
-cargo run --release -p wse3-motion --example act -- look examples/figure/man.glb
+cargo run --release -p openwarband-motion --example act -- look examples/figure/man.glb
 ```
 
 ```text
@@ -67,8 +67,8 @@ return {
 Check the file, and film it:
 
 ```sh
-cargo run --release -p wse3-motion --example act -- check examples/figure/fighter.lua
-cargo run --release -p wse3-motion --example act -- film examples/figure/fighter.lua walk.png --do "0.5 speed 1.4, 3 speed 4.2, 5 speed 0"
+cargo run --release -p openwarband-motion --example act -- check examples/figure/fighter.lua
+cargo run --release -p openwarband-motion --example act -- film examples/figure/fighter.lua walk.png --do "0.5 speed 1.4, 3 speed 4.2, 5 speed 0"
 ```
 
 `--do` is what the game would do: after half a second it sets the speed to 1.4, after three to 4.2, and after five to 0. Open `walk.png`. The lines on the ground are a metre apart, and show that feet stay where they come down.
@@ -102,7 +102,7 @@ return {
 - `at = "file"` takes the time in which the blow counts from the model. `next_from` is when the next strike may follow
 
 ```sh
-cargo run --release -p wse3-motion --example act -- film examples/figure/fighter.lua strike.png --do "0.5 speed 1.4, 2 attack, 2.9 attack, 5 speed 0"
+cargo run --release -p openwarband-motion --example act -- film examples/figure/fighter.lua strike.png --do "0.5 speed 1.4, 2 attack, 2.9 attack, 5 speed 0"
 ```
 
 The second strike follows the first one without going back to the guard.
@@ -147,7 +147,7 @@ get_up = { play = { front = "get_up_front", back = "get_up_back" } },
 A blow comes with a push in metres. Up to 1 he takes steps, up to 5 he slides on both feet, and beyond that he flies. `push = true` makes him end exactly that far away. `given` is the direction, and picks the movement. `thrown` hands his body over to physics; when it has lain still for 0.8 s, he gets up from the side he lies on. The engine sends `bumped` itself, to whoever stands where somebody else flies.
 
 ```sh
-cargo run --release -p wse3-motion --example act -- film examples/figure/fighter.lua blows.png --do "0.5 attack, 2 struck back 0.7, 4 struck left 3, 6 struck ahead 9"
+cargo run --release -p openwarband-motion --example act -- film examples/figure/fighter.lua blows.png --do "0.5 attack, 2 struck back 0.7, 4 struck left 3, 6 struck ahead 9"
 ```
 
 [`examples/figure/man.lua`](../examples/figure/man.lua) is the finished file.
@@ -158,7 +158,7 @@ cargo run --release -p wse3-motion --example act -- film examples/figure/fighter
 Without `--do`, `film` lets six men walk up to one:
 
 ```sh
-cargo run --release -p wse3-motion --example act -- film examples/figure/man.lua crowd
+cargo run --release -p openwarband-motion --example act -- film examples/figure/man.lua crowd
 ```
 
 `crowd` has no ending, so it becomes a folder with 30 pictures for every second. With [ffmpeg](https://ffmpeg.org) they become a video:

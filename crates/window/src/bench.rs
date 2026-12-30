@@ -3,17 +3,17 @@
 
 use crate::{editing::Editing, font, window::What};
 use glam::{Mat3, Vec2, Vec3};
+use openwarband_edit::{
+    Angles, Command, Height, ObjectId, Spot, Turn, What as Thing,
+    check::{Found, Mark, Query},
+};
+use openwarband_render::{StrokeCorner, StrokeKind};
+use openwarband_stage::{Sprites, scene::View};
+use openwarband_words::{Words, say};
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
 };
-use wse3_edit::{
-    Angles, Command, Height, ObjectId, Spot, Turn, What as Thing,
-    check::{Found, Mark, Query},
-};
-use wse3_render::{StrokeCorner, StrokeKind};
-use wse3_stage::{Sprites, scene::View};
-use wse3_words::{Words, say};
 
 /// Turning, lifting and growing are done once the hand has rested for so long.
 const REST: Duration = Duration::from_millis(350);

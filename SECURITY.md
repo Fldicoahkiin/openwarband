@@ -2,7 +2,7 @@
 
 **English** · [简体中文](SECURITY.zh-CN.md)
 
-Report a weakness [in private](https://github.com/Fldicoahkiin/wse3/security/advisories/new), not in a public issue. Describe what a file, a plugin or a program on the network can do, and attach the smallest example you have. There is no fixed time for an answer.
+Report a weakness [in private](https://github.com/Fldicoahkiin/openwarband/security/advisories/new), not in a public issue. Describe what a file, a plugin or a program on the network can do, and attach the smallest example you have. There is no fixed time for an answer.
 
 These count as weaknesses:
 

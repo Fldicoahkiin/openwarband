@@ -3,9 +3,9 @@
 #[allow(dead_code)]
 mod support;
 
+use openwarband_play::{Host, Options, Play, Status};
 use std::time::{Duration, Instant};
 use support::{Folder, log, no_problems, status};
-use wse3_play::{Host, Options, Play, Status};
 
 /// Paths that lead out of the folder of a plugin, in the notation of Lua.
 const OUTSIDE: &str = r#"{
