@@ -123,6 +123,7 @@ cargo run --release --bin openwarband-window -- examples/plugins/blockman --game
 | Know how the places of the game are drawn | [Places](docs/places.md) |
 | Change a scene, compare two of them, or find mistakes in one | [Editing scenes](docs/editing.md) |
 | Read or change the tables of a module | [Modules](docs/modules.md) |
+| See how far a module runs | [How far modules run](docs/compatibility.md) |
 | Look up how fast, how high and how steep people go in the original | [Measured numbers](docs/measurements.md) |
 | Use the renderer or add to it | [Design](docs/design.md) |
 | Know what comes next | [Roadmap](docs/roadmap.md), [Models, animation and effects](docs/content.md), [Picture](docs/rendering.md), [Breaking ground and walls](docs/breaking.md) |

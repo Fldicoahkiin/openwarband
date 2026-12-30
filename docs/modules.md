@@ -72,9 +72,9 @@ OPENWARBAND_MODULES=folder cargo test -p openwarband-module -- --ignored --nocap
 - A loop looks up its end again in every round. Changing its variable does not change how many rounds there are.
 - Dividing by 0 gives 40000000.
 
-So far there are operations for numbers, texts, places, slots, troops, parties, factions, quests and notes. With them `game_start` of Native runs, which begins a new game: 131 million operations in one second. Everything a module can see afterwards is as in WSE2: global variables, slots, troops and their things, parties and their members, relations. This was compared at 22 points on the way, with no operation passed over.
+So far there are operations for numbers, texts, places, slots, troops, parties, factions, quests and notes. With them `game_start` of Native runs, which begins a new game: 131 million operations in one second. Everything a module can see afterwards is as in WSE2: global variables, slots, troops and their things, parties and their members, relations. This was compared at 22 points on the way, with no operation passed over. [How far modules run](compatibility.md) says the same of other modules.
 
-What the engine itself decides at random, such as how many bandits a new band has, was taken from the record of WSE2. The random numbers of the scripts came from the module copy that made the record. To repeat this with your own copy of Native, follow `crates/module/examples/measured.rs` and `crates/script/tests/start.rs`.
+What the engine itself decides at random, such as how many bandits a new band has, was taken from the record of WSE2. The random numbers of the scripts came from the module copy that made the record. To repeat this with your own copy of Native, follow `crates/module/examples/measured.rs` and `crates/script/tests/start/`.
 
 - [ ] **What the engine does before the first script**: heroes get points for their level, and everybody puts on what they have. The comparison takes this from the record as well.
 - [ ] **What the engine decides at random**, without a record: members of new parties, places near others, what merchants offer, who rises when a party gets experience.

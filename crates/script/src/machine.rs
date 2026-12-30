@@ -260,9 +260,10 @@ impl Machine {
         &self.program
     }
 
-    /// Whether the engine has an operation.
+    /// Whether the engine has an operation. Those that whoever shows the game carries out count as well.
     pub fn can(&self, code: u32) -> bool {
-        crate::operation::place(code).is_some_and(|place| self.does[place].is_some())
+        let place = crate::operation::place(code);
+        crate::program::is_order(code) || place.is_some_and(|place| self.does[place].is_some())
     }
 
     /// What was passed over so far.

@@ -19,6 +19,12 @@ pub(crate) const EITHER: u8 = 2;
 /// Where a script goes on that has failed outside of everything.
 pub(crate) const GIVE_UP: u32 = u32::MAX;
 
+/// Whether an operation has only to do with the order in which others run, and is carried out as such.
+pub(crate) fn is_order(code: u32) -> bool {
+    use code::*;
+    [CALL, END, TRY, ELSE, FOR_RANGE, FOR_RANGE_BACK, FOR_PARTIES].contains(&code)
+}
+
 /// What an instruction does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Act {

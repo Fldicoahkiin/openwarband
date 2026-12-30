@@ -123,6 +123,7 @@ cargo run --release --bin openwarband-window -- examples/plugins/blockman --game
 | 了解游戏的场景怎样画出来 | [场景](docs/zh-CN/places.md) |
 | 改场景、比较两份场景，或者检查场景里的问题 | [改场景](docs/zh-CN/editing.md) |
 | 读或改模组的数据表 | [模组](docs/zh-CN/modules.md) |
+| 看模组能跑到哪一步 | [模组能跑到哪一步](docs/zh-CN/compatibility.md) |
 | 查原版里人走多快、跳多高、能上多陡的坡 | [量出来的数值](docs/zh-CN/measurements.md) |
 | 使用或扩展渲染器 | [设计](docs/zh-CN/design.md) |
 | 知道接下来做什么 | [路线图](docs/zh-CN/roadmap.md)、[模型、动画和特效](docs/zh-CN/content.md)、[画面](docs/zh-CN/rendering.md)、[裂开的地面和墙](docs/zh-CN/breaking.md) |
