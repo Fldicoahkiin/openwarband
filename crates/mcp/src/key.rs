@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 pub struct Key {
     pub url: String,
     pub token: String,
-    /// What the player allows: `player` or `test`.
+    /// What the player allows: `player`, `test` or `editor`.
     pub access: String,
     /// The process that listens.
     pub process: u32,

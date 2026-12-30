@@ -425,11 +425,8 @@ impl Draft {
                 let Some(heights) = &self.heights else {
                     return Err(Problem::new(
                         "no_heights",
-                        say!("nobody knows how high the ground is here", "不知道这里的地面有多高"),
-                        say!(
-                            "give the height as a number, or open the scene with a folder of measured heights",
-                            "用数字写高度，或者打开场景时给出量好的地面高度"
-                        ),
+                        say!("this scene has no terrain", "这个场景没有地形"),
+                        say!("give the height as a number", "高度用数字写"),
                     ));
                 };
                 if !heights.has(Vec2::new(x, y)) {

@@ -1,4 +1,4 @@
-//! How people walk, beside what was measured in the original: `docs/measurements.md` says how.
+//! How people walk, beside what was measured in the original: see `docs/measurements.md`.
 
 mod support;
 

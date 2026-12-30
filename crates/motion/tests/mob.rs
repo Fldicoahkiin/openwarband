@@ -1,4 +1,4 @@
-//! Many against one, beside what was measured in the original: `docs/measurements.md` says how. There,
+//! Many against one, beside what was measured in the original: see `docs/measurements.md`. There,
 //! each arrangement was measured once, so the numbers here are given room.
 
 mod support;
