@@ -107,6 +107,16 @@ gilrs includes the table of gamepads from
 [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB), Copyright (C) 1997-2025 Sam
 Lantinga, under the zlib License.
 
+## Playing online
+
+| Crate | Used for | Licence |
+|---|---|---|
+| [quinn-proto](https://github.com/quinn-rs/quinn) | Connections, by the protocol QUIC | MIT or Apache-2.0 |
+| [rustls](https://github.com/rustls/rustls) | Encryption of connections | Apache-2.0, ISC or MIT |
+| [rustls-webpki](https://github.com/rustls/webpki) | Signatures of certificates | ISC |
+| [ring](https://github.com/briansmith/ring) | Ciphers and random numbers | Apache-2.0 and ISC |
+| [rcgen](https://github.com/rustls/rcgen) | The key and the certificate of each player and server | MIT or Apache-2.0 |
+
 <a id="symphonia"></a>
 ## Symphonia
 
