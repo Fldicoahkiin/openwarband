@@ -177,6 +177,22 @@ fn lamps_and_particles_hang_from_whatever_a_trigger_belongs_to() {
 }
 
 #[test]
+fn what_a_scene_shows_by_itself_is_told_from_what_scripts_add() {
+    let module = Module::default()
+        .script("smokes", "set_position_delta 0 0 50\nparticle_system_add_new 3")
+        .script("burns", "particle_system_add_new 4")
+        .script("go", "init_position pos1\nset_spawn_position pos1\nspawn_scene_prop 0");
+    let door = [(-40, "smokes"), (-42, "burns")];
+    let (mut machine, _) = crate::props::begin("smoking", module, &[], &door);
+    let go = machine.program().named("go").unwrap();
+    assert!(machine.run(go, &[]));
+    let hanging = machine.sight.hanging().iter();
+    let found: Vec<_> = hanging.map(|own| (own.holder, own.of_scene)).collect();
+    // Two doors of the scene, and one that the script has put up behind everything else.
+    assert_eq!(found, [(1, true), (4, true), (8, false)].map(|(n, own)| (Holder::Prop(n), own)));
+}
+
+#[test]
 fn there_is_only_room_for_so_many_particles() {
     let go = "set_fixed_point_multiplier 100
         init_position pos1

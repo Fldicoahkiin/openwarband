@@ -79,8 +79,9 @@ impl Shown {
             let holder = match hanging.holder {
                 Holder::Place(position) => Some(frame(&position)),
                 Holder::Item { agent, kind } => held(stage, world, soldiers, agent, kind),
-                // No prop of a mission can be moved yet, and those of the scene have theirs from the beginning.
-                Holder::Prop(_) => None,
+                // The stage has read these from the table by itself.
+                Holder::Prop(_) if hanging.of_scene => None,
+                Holder::Prop(prop) => world.prop_place(prop),
             };
             let Some(holder) = holder else { continue };
             match hanging.what {

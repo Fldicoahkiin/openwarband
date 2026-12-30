@@ -9,11 +9,14 @@ use crate::{
     triggers::Place,
 };
 use glam::{Mat3, Quat, Vec3};
+use openwarband_mission::{Mission, Sort};
 use openwarband_words::say;
 use std::collections::VecDeque;
 
 /// `ti_on_init_item` in `header_triggers.py`.
 pub(crate) const ON_INIT_ITEM: i64 = -50;
+/// `ti_on_init_scene_prop`.
+pub(crate) const ON_INIT_PROP: i64 = -40;
 /// `gk_cam_toggle` in `header_triggers.py`.
 const CHANGE_VIEW: i64 = 21;
 
@@ -195,6 +198,8 @@ pub struct Hanging {
     /// What the script has named as the colour, where 1 is white.
     pub color: [f32; 3],
     pub what: Hung,
+    /// It came with a prop that has stood in the scene from the beginning, so whoever draws the scene may have it.
+    pub of_scene: bool,
 }
 
 /// Particles that come all at once.
@@ -423,6 +428,9 @@ fn hang(m: &mut Machine, what: Hung, at: Option<Position>) -> bool {
         _ => None,
     };
     let (offset, color) = (happening.offset, happening.color);
+    let thing = |mission: &Mission| Some(mission.things.get(happening.thing?)?.sort);
+    let sort = m.mission.as_deref().and_then(thing);
+    let of_scene = happening.kind == ON_INIT_PROP && sort == Some(Sort::Prop);
     let Some(holder) = holder else {
         m.wrong(say!(
             "nothing is there that this could hang from; it belongs into a trigger of a prop, or into `ti_on_init_item`",
@@ -461,7 +469,7 @@ fn hang(m: &mut Machine, what: Hung, at: Option<Position>) -> bool {
         return true;
     }
     let number = m.sight.number();
-    m.sight.hanging.push(Hanging { number, holder, offset, color, what });
+    m.sight.hanging.push(Hanging { number, holder, offset, color, what, of_scene });
     true
 }
 

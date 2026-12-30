@@ -1,7 +1,7 @@
 //! What the scripts of a module do to the picture of a mission, and what they get to know of it.
 
 use crate::{Change, Event, Module, View, World};
-use glam::{DVec3, Vec3};
+use glam::{Affine3A, DVec3, Vec3};
 use openwarband_mission::AgentId;
 use openwarband_script::{Eye, Position, Sight};
 
@@ -59,6 +59,14 @@ impl World {
             (item.as_ref()?.kind == kind && self.shows(agent, place)).then_some(place)
         };
         places.find_map(own)
+    }
+
+    /// Where a prop of the mission is, if it is to be seen.
+    pub fn prop_place(&self, prop: i64) -> Option<Affine3A> {
+        let things = &self.mission()?.things;
+        let thing = things.get(things.find(prop)?).filter(|thing| thing.visible)?;
+        let frame = thing.frame();
+        Some(Affine3A::from_mat3_translation(frame.axes, frame.at))
     }
 
     /// The eyes of the player, if the picture is to be taken from there.

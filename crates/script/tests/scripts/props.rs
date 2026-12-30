@@ -29,7 +29,7 @@ fn standing(sort: Sort, name: &str, x: f32) -> Standing {
 
 /// A mission in a scene with an entry point, a door, a plant, a wall, another door, a sword and a barrier, in
 /// this order, whose template and whose door have these triggers. `go` is a script to run in it.
-fn begin(
+pub fn begin(
     name: &str,
     module: Module,
     template: &[(i64, &str)],
