@@ -493,8 +493,10 @@ impl Mission {
     fn act(&mut self, who: &[AgentId], seconds: f32) {
         let (rules, walking) = (self.rules.clone(), self.walking);
         let Rulebook { actions, items, moves, .. } = &*rules;
+        let replays = self.replays;
         for &id in who {
             if !self.agents.there[id] {
+                self.agents.doing[id].happens = Default::default();
                 continue;
             }
             let body = self.agents.bodies[id];
@@ -537,9 +539,14 @@ impl Mission {
                 }
             }
             let paces: Paces = doing.paces;
-            for channel in &mut doing.channels {
-                if channel.action().is_some() {
-                    channel.advance(actions, &paces, seconds);
+            for (channel, last) in doing.channels.iter_mut().zip(&mut doing.happens) {
+                let happens = match channel.action() {
+                    Some(_) => channel.advance(actions, &paces, seconds),
+                    None => Default::default(),
+                };
+                // Steps that are gone through once more have been heard already.
+                if !replays {
+                    *last = happens;
                 }
             }
         }

@@ -71,7 +71,7 @@ impl One {
     fn go(&mut self, seconds: f32) -> [usize; 3] {
         let mut all = [0; 3];
         for _ in 0..(seconds / STEP).round() as usize {
-            let Happens { steps, sounds, ends } =
+            let Happens { steps, sounds, ends, .. } =
                 self.channel.advance(&self.actions, &self.paces, STEP);
             for (all, now) in all.iter_mut().zip([steps, sounds, ends]) {
                 *all += usize::from(now);

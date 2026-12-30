@@ -61,7 +61,10 @@ const ITEMS: &str = "itemsfile version 3
 fn rules() -> Rulebook {
     let mut text = format!("{}\n", NAMES.len());
     for name in NAMES {
-        text += &format!(" {name} 0 0  1\n  1.000000 clip 0 30 268435456 0 0.0 0.0 0.0 0.0 \n");
+        // `arf_make_walk_sound`, and the feet as the original has them for running: at 0.4 and 0.9 of a round.
+        let (flags, sounds) =
+            if name.starts_with("run") { (0x1000_0100, 58726) } else { (0x1000_0000, 0) };
+        text += &format!(" {name} 0 0  1\n  1.0 clip 0 30 {flags} {sounds} 0.0 0.0 0.0 0.0 \n");
     }
     let table = |file: &str, text: &str| openwarband_module::read(file, text.into()).unwrap();
     let actions = Actions::new(&table("actions.txt", &text)).unwrap();
@@ -197,6 +200,31 @@ fn the_legs_of_somebody_who_walks_go_round_by_the_way_that_he_goes() {
     field.go(id, 0.0, -1.0);
     let (back, far) = rounds(&mut field, 5.0);
     assert!((far / back + 1.48).abs() < 0.02, "{far} m in {back} rounds");
+}
+
+#[test]
+fn both_feet_are_heard_once_in_each_round() {
+    let mut field = Field::new();
+    let man = field.man(0.0, 0.0);
+    field.go(man, 0.0, 1.0);
+    let running = field.0.rules.actions.find("run_forward_onehanded");
+    let mut feet = vec![];
+    for step in 0..180 {
+        field.step(STEP);
+        let [legs, arms] = field.0.agents.doing[man].happens;
+        assert_eq!((legs.steps, legs.sounds, arms.moments), (legs.moments != 0, false, 0));
+        if legs.steps {
+            assert_eq!(legs.action, running);
+            feet.push((legs.moments, step));
+        }
+    }
+    let wanted = [1, 2, 1, 2, 1, 2];
+    assert_eq!(feet.iter().map(|foot| foot.0).collect::<Vec<_>>(), wanted, "{feet:?}");
+    // Half a second lies between them.
+    assert!(feet.windows(2).all(|two| (28..=32).contains(&(two[1].1 - two[0].1))), "{feet:?}");
+    field.go(man, 0.0, 0.0);
+    field.step(1.0);
+    assert_eq!(field.0.agents.doing[man].happens[0].moments, 0);
 }
 
 #[test]

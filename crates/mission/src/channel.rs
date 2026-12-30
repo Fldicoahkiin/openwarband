@@ -66,6 +66,11 @@ pub struct Paces {
 /// What has come about in a step.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Happens {
+    /// What was being done then. If that has ended, the channel has something else by now.
+    pub action: Option<u16>,
+    /// Which of its up to four moments with a sound have come: a bit for each, the first one lowest. The two feet
+    /// of a man have the first two.
+    pub moments: u8,
     /// A foot has come down.
     pub steps: bool,
     /// A sound of its own is due.
@@ -156,7 +161,7 @@ impl Channel {
 
     /// Goes on by some seconds.
     pub fn advance(&mut self, actions: &Actions, paces: &Paces, seconds: f32) -> Happens {
-        let mut happens = Happens::default();
+        let mut happens = Happens { action: self.action, ..Happens::default() };
         let Some((action, part)) = self.running(actions) else {
             self.stop();
             return happens;
@@ -180,7 +185,10 @@ impl Channel {
                     false => before < moment || moment <= self.progress,
                 }
         };
-        if part.sounds.iter().any(reached) {
+        for (place, moment) in part.sounds.iter().enumerate() {
+            happens.moments |= u8::from(reached(moment)) << place;
+        }
+        if happens.moments != 0 {
             happens.steps = part.flags.has(PartFlags::MAKE_WALK_SOUND);
             happens.sounds = part.flags.has(PartFlags::MAKE_CUSTOM_SOUND);
         }

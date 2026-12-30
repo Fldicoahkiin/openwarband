@@ -5,7 +5,8 @@
 //! needs places does not touch anything else.
 
 use crate::{
-    Carry, Channel, Control, Item, ItemKind, Paces, PutsAway, Thought, Using, Way, rules::Told,
+    Carry, Channel, Control, Happens, Item, ItemKind, Paces, PutsAway, Thought, Using, Way,
+    rules::Told,
 };
 use glam::{Mat3, Vec2, Vec3};
 use std::collections::BTreeMap;
@@ -165,6 +166,8 @@ pub enum Defence {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Doing {
     pub channels: [Channel; 2],
+    /// What has come about in each of them in the last step.
+    pub happens: [Happens; 2],
     pub paces: Paces,
     pub attack: Attack,
     pub defence: Defence,
