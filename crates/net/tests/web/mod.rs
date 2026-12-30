@@ -19,13 +19,12 @@ pub struct Way {
     pub doubled: f64,
 }
 
-pub struct Web {
+/// What lies between the machines.
+pub struct Net {
     pub now: Instant,
     pub way: Way,
     /// Nothing gets through.
     pub cut: bool,
-    pub links: Vec<Link>,
-    pub happened: Vec<Vec<Happening>>,
     addresses: Vec<SocketAddr>,
     /// When they arrive, from where, to whom.
     flying: Vec<(Instant, u64, SocketAddr, SocketAddr, Vec<u8>)>,
@@ -35,14 +34,12 @@ pub struct Web {
     pub sent: Vec<usize>,
 }
 
-impl Web {
+impl Net {
     pub fn new(way: Way) -> Self {
         Self {
             now: Instant::now(),
             way,
             cut: false,
-            links: vec![],
-            happened: vec![],
             addresses: vec![],
             flying: vec![],
             seed: 0x9e37_79b9_7f4a_7c15,
@@ -51,38 +48,16 @@ impl Web {
         }
     }
 
-    pub fn add(&mut self, link: Link) -> usize {
-        self.add_at(link, self.links.len() as u8 + 1)
-    }
-
-    /// Somebody at this address, with a port of his own.
-    pub fn add_at(&mut self, link: Link, host: u8) -> usize {
-        let port = 1000 + self.links.len() as u16;
+    /// Another place at this address, with a port of its own.
+    pub fn place(&mut self, host: u8) -> usize {
+        let port = 1000 + self.addresses.len() as u16;
         self.addresses.push(([10, 0, 0, host], port).into());
-        self.links.push(link);
-        self.happened.push(vec![]);
         self.sent.push(0);
-        self.links.len() - 1
+        self.addresses.len() - 1
     }
 
     pub fn address(&self, at: usize) -> SocketAddr {
         self.addresses[at]
-    }
-
-    pub fn connect(&mut self, from: usize, to: usize) -> PeerId {
-        self.links[from].connect(self.now, self.addresses[to]).unwrap()
-    }
-
-    pub fn send(&mut self, from: usize, to: PeerId, channel: Channel, bytes: &[u8]) -> bool {
-        self.links[from].send(self.now, to, channel, bytes)
-    }
-
-    pub fn toss(&mut self, from: usize, to: PeerId, bytes: Vec<u8>) -> bool {
-        self.links[from].toss(to, bytes)
-    }
-
-    pub fn close(&mut self, from: usize, peer: PeerId, why: Words) {
-        self.links[from].close(self.now, peer, why);
     }
 
     fn chance(&mut self) -> f64 {
@@ -92,42 +67,86 @@ impl Web {
         (self.seed >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    /// Lets time pass, two milliseconds at a time.
-    pub fn run(&mut self, time: Duration) {
-        let end = self.now + time;
-        while self.now < end {
-            self.now += Duration::from_millis(2);
-            self.step();
-        }
+    /// Brings what has arrived for somebody by now.
+    pub fn bring(&mut self, at: usize, link: &mut Link) {
+        let (now, address) = (self.now, self.addresses[at]);
+        let due = |own: &mut (Instant, u64, SocketAddr, SocketAddr, Vec<u8>)| {
+            own.0 <= now && own.3 == address
+        };
+        let mut due: Vec<_> = self.flying.extract_if(.., due).collect();
+        due.sort_by_key(|own| (own.0, own.1));
+        due.into_iter().for_each(|(_, _, from, _, bytes)| link.receive(now, from, &bytes));
     }
 
-    pub fn step(&mut self) {
-        let now = self.now;
-        let mut due: Vec<_> = self.flying.extract_if(.., |own| own.0 <= now).collect();
-        due.sort_by_key(|own| (own.0, own.1));
-        for (_, _, from, to, bytes) in due {
-            if let Some(at) = self.addresses.iter().position(|own| *own == to) {
-                self.links[at].receive(now, from, &bytes);
+    /// Takes with it what somebody sends.
+    pub fn take(&mut self, at: usize, link: &mut Link) {
+        let packets: Vec<_> = link.packets().collect();
+        for (to, bytes) in packets {
+            self.sent[at] += bytes.len();
+            let copies = if self.chance() < self.way.doubled { 2 } else { 1 };
+            for _ in 0..copies {
+                if self.cut || self.chance() < self.way.lost {
+                    continue;
+                }
+                let later = self.way.delay + self.way.spread.mul_f64(self.chance());
+                self.count += 1;
+                let (arrives, from) = (self.now + later, self.addresses[at]);
+                self.flying.push((arrives, self.count, from, to, bytes.clone()));
             }
         }
-        for at in 0..self.links.len() {
-            self.links[at].step(now);
-            let packets: Vec<_> = self.links[at].packets().collect();
-            for (to, bytes) in packets {
-                self.sent[at] += bytes.len();
-                let copies = if self.chance() < self.way.doubled { 2 } else { 1 };
-                for _ in 0..copies {
-                    if self.cut || self.chance() < self.way.lost {
-                        continue;
-                    }
-                    let later = self.way.delay + self.way.spread.mul_f64(self.chance());
-                    self.count += 1;
-                    let from = self.addresses[at];
-                    self.flying.push((now + later, self.count, from, to, bytes.clone()));
-                }
+    }
+}
+
+/// Links that are joined by it, and nothing around them.
+pub struct Web {
+    pub net: Net,
+    pub links: Vec<Link>,
+    pub happened: Vec<Vec<Happening>>,
+}
+
+impl Web {
+    pub fn new(way: Way) -> Self {
+        Self { net: Net::new(way), links: vec![], happened: vec![] }
+    }
+
+    pub fn add(&mut self, link: Link) -> usize {
+        self.add_at(link, self.links.len() as u8 + 1)
+    }
+
+    /// Somebody at this address.
+    pub fn add_at(&mut self, link: Link, host: u8) -> usize {
+        self.links.push(link);
+        self.happened.push(vec![]);
+        self.net.place(host)
+    }
+
+    pub fn connect(&mut self, from: usize, to: usize) -> PeerId {
+        self.links[from].connect(self.net.now, self.net.address(to)).unwrap()
+    }
+
+    pub fn send(&mut self, from: usize, to: PeerId, channel: Channel, bytes: &[u8]) -> bool {
+        self.links[from].send(self.net.now, to, channel, bytes)
+    }
+
+    pub fn toss(&mut self, from: usize, to: PeerId, bytes: Vec<u8>) -> bool {
+        self.links[from].toss(to, bytes)
+    }
+
+    pub fn close(&mut self, from: usize, peer: PeerId, why: Words) {
+        self.links[from].close(self.net.now, peer, why);
+    }
+
+    /// Lets time pass, two milliseconds at a time.
+    pub fn run(&mut self, time: Duration) {
+        let end = self.net.now + time;
+        while self.net.now < end {
+            self.net.now += Duration::from_millis(2);
+            for at in 0..self.links.len() {
+                self.net.bring(at, &mut self.links[at]);
+                self.links[at].step(self.net.now);
+                self.net.take(at, &mut self.links[at]);
+                self.happened[at].extend(self.links[at].take());
             }
-            let new: Vec<_> = self.links[at].take().collect();
-            self.happened[at].extend(new);
         }
     }
 

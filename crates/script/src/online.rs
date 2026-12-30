@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, VecDeque};
 
 /// Events of a mission, by `header_triggers.py`.
 const PLAYER_JOINED: i64 = -15;
-const MISSION_ENDS: i64 = -16;
+pub(crate) const MISSION_ENDS: i64 = -16;
 const PLAYER_LEAVES: i64 = -29;
 
 /// So many players there can be, as in WSE2. `get_max_players` always gives this number.
@@ -111,7 +111,7 @@ pub struct Player {
 }
 
 impl Player {
-    fn new(mut about: Newcomer, ticket: u64) -> Self {
+    pub(crate) fn new(mut about: Newcomer, ticket: u64) -> Self {
         for text in [&mut about.name, &mut about.identity, &mut about.address] {
             text.truncate(within(text, LONGEST_NAME).len());
         }
@@ -225,6 +225,19 @@ impl Default for Hosting {
 impl Hosting {
     pub fn setting(&self, setting: Setting) -> i64 {
         self.settings[setting as usize]
+    }
+
+    /// All of them, in the order of [`Setting`].
+    pub fn settings(&self) -> &[i64] {
+        &self.settings
+    }
+
+    /// Takes on all of them. What is too much or missing counts for nothing.
+    pub fn take_settings(&mut self, values: &[i64]) {
+        for ((own, value), (_, [least, most])) in self.settings.iter_mut().zip(values).zip(SETTINGS)
+        {
+            *own = (*value).clamp(least, most);
+        }
     }
 
     pub fn set(&mut self, setting: Setting, value: i64) {
@@ -344,6 +357,42 @@ impl Online {
         self.players.get_mut(usize::try_from(number).ok()?)?.as_mut()
     }
 
+    /// All who are there.
+    pub(crate) fn players(&mut self) -> impl Iterator<Item = &mut Player> {
+        self.players.iter_mut().flatten()
+    }
+
+    /// Whether whoever has got this seat still sits there.
+    pub fn has(&self, seat: Seat) -> bool {
+        self.player(seat.number).is_some_and(|player| player.ticket == seat.ticket)
+    }
+
+    /// Puts a player at this number, or nobody. The answer is how many numbers there are now, or nothing if that
+    /// one cannot be.
+    pub(crate) fn put(&mut self, number: i64, player: Option<Player>) -> Option<usize> {
+        let at = usize::try_from(number).ok().filter(|at| *at < MOST_PLAYERS as usize)?;
+        if at >= self.players.len() {
+            self.players.resize(at + 1, None);
+        }
+        self.players[at] = player;
+        Some(self.players.len())
+    }
+
+    /// Gives somebody a seat, unless he is banned or all are taken. With it comes how many numbers there are.
+    pub(crate) fn seat(&mut self, who: Newcomer, now: f64) -> Option<(Seat, usize)> {
+        let free = (1..self.players.len()).find(|at| self.players[*at].is_none());
+        let at = free.unwrap_or(self.players.len().max(1));
+        let identity = within(&who.identity, LONGEST_NAME);
+        let is_full = at as i64 >= self.hosting.most_players;
+        if !self.is_server() || is_full || self.is_banned(identity, now) {
+            return None;
+        }
+        self.last_ticket += 1;
+        let seat = Seat { number: at as i64, ticket: self.last_ticket };
+        let count = self.put(seat.number, Some(Player::new(who, seat.ticket)))?;
+        Some((seat, count))
+    }
+
     /// The first player from this number on.
     pub fn player_from(&self, number: i64) -> Option<i64> {
         (number.max(0)..self.players.len() as i64).find(|number| self.player(*number).is_some())
@@ -374,8 +423,7 @@ impl Online {
     /// A message that a player has sent from another machine. It is refused if he is not there any more, or if too
     /// many wait already.
     pub fn arrive(&mut self, from: Seat, mail: Mail) -> bool {
-        let is_there = self.player(from.number).is_some_and(|player| player.ticket == from.ticket);
-        is_there && self.is_server() && self.keep(from.number, mail.cut())
+        self.has(from) && self.is_server() && self.keep(from.number, mail.cut())
     }
 
     /// A message from the server, for a guest.
@@ -407,7 +455,7 @@ impl Online {
     }
 
     /// What stays when a game ends: what the server is set to, and the bans that are for ever.
-    fn lasting(&mut self) -> Self {
+    pub(crate) fn lasting(&mut self) -> Self {
         let mut banned = std::mem::take(&mut self.banned);
         banned.retain(|ban| !ban.is_short);
         let (hosting, last_ticket) = (std::mem::take(&mut self.hosting), self.last_ticket);
@@ -435,25 +483,16 @@ impl Machine {
 
     /// Somebody comes in. The answer is his seat, or nothing if there is no place for him or he is banned.
     pub fn join(&mut self, who: Newcomer) -> Option<Seat> {
-        let now = self.state.milliseconds;
-        let online = &mut self.online;
-        let free = (1..online.players.len()).find(|at| online.players[*at].is_none());
-        let at = free.unwrap_or(online.players.len());
-        let identity = within(&who.identity, LONGEST_NAME);
-        let is_full = at as i64 >= online.hosting.most_players;
-        if !online.is_server() || is_full || online.is_banned(identity, now) {
-            return None;
-        }
-        if at == online.players.len() {
-            online.players.push(None);
-        }
-        online.last_ticket += 1;
-        let seat = Seat { number: at as i64, ticket: online.last_ticket };
-        online.players[at] = Some(Player::new(who, seat.ticket));
-        let count = online.players.len();
-        self.state.slots_mut(Kind::Player).begin(at, count);
-        self.tell_of_player(PLAYER_JOINED, seat.number);
+        let seat = self.seat(who)?;
+        self.tell_joined(seat);
         Some(seat)
+    }
+
+    /// Tells the module that somebody with a seat is there now.
+    pub fn tell_joined(&mut self, seat: Seat) {
+        if self.online.has(seat) {
+            self.tell_of_player(PLAYER_JOINED, seat.number);
+        }
     }
 
     /// Somebody leaves. The module hears of it while he is still there.
@@ -462,6 +501,11 @@ impl Machine {
             return;
         }
         self.tell_of_player(PLAYER_LEAVES, player);
+        // Nobody else gets his agent.
+        let agent = self.online.player(player).and_then(|player| player.agent);
+        if let Some(agent) = agent.and_then(|agent| usize::try_from(agent).ok()) {
+            self.take_away(agent);
+        }
         let at = usize::try_from(player).ok();
         if let Some(place) = at.and_then(|at| self.online.players.get_mut(at)) {
             *place = None;

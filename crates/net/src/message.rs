@@ -1,0 +1,429 @@
+//! What a server and its guests tell each other.
+
+use crate::{
+    row::{Keys, Row},
+    wire::{Reader, Wire, cases, parts},
+};
+use glam::Vec3;
+use openwarband_mission::{
+    Able, AgentId, Arrival, Factors, Frame, Gear, Item, Kind, Life, MOST_AGENTS, Origin, Side,
+    Status, TEAMS,
+};
+use openwarband_script::{Face, Mail, MailPart, Newcomer, Received, Struck, Tally, To};
+
+/// A sum of the tables of a module. Both sides need the same ones, because numbers mean their lines.
+pub type Sum = [u8; 32];
+
+/// What others may know of a player.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct About {
+    pub name: String,
+    pub gender: i64,
+    pub banner: i64,
+    pub face: Face,
+    pub is_admin: bool,
+}
+
+impl About {
+    pub fn of(who: &Newcomer) -> Self {
+        let Newcomer { name, gender, banner, face, is_admin, .. } = who.clone();
+        Self { name, gender, banner, face, is_admin }
+    }
+
+    pub fn newcomer(self) -> Newcomer {
+        let Self { name, gender, banner, face, is_admin } = self;
+        Newcomer { name, gender, banner, face, is_admin, ..Newcomer::default() }
+    }
+}
+
+/// How it goes for a player. Everybody hears of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Standing {
+    pub team: i64,
+    pub troop: i64,
+    pub agent: Option<i64>,
+    pub score: i64,
+    pub kills: i64,
+    pub deaths: i64,
+    pub ping: i64,
+    pub is_muted: bool,
+    pub is_busy: bool,
+}
+
+/// What the server says about itself.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct House {
+    pub name: String,
+    pub welcome: String,
+    pub most_players: i64,
+    pub settings: Vec<i64>,
+}
+
+/// Somebody with everything that belongs to him.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Whole {
+    pub id: AgentId,
+    pub kind: Kind,
+    pub origin: Origin,
+    pub side: Side,
+    pub able: Able,
+    pub factors: Factors,
+    pub gear: Gear,
+    pub scale: f32,
+    /// The hit points that he can have, and those that he came with.
+    pub most: f32,
+    pub begun: f32,
+    pub player: Option<i64>,
+    /// He keeps to his place.
+    pub fixed: bool,
+    pub row: Row,
+}
+
+impl Whole {
+    pub fn received(self) -> Received {
+        let body = self.row.body(self.scale, self.fixed);
+        let who = Arrival {
+            kind: self.kind,
+            origin: self.origin,
+            able: self.able,
+            at: Frame::upright(body.at, body.yaw),
+            health: self.row.health(),
+            side: self.side,
+            gear: self.gear,
+            scale: self.scale,
+        };
+        let life = Life {
+            status: self.row.status(),
+            health: self.row.health(),
+            most: self.most,
+            begun: self.begun,
+            until: None,
+            cannot_die: false,
+            kills: 0,
+            wounds: 0,
+            own_kills: 0,
+            own_wounds: 0,
+        };
+        Received { id: self.id, who, life, horse: self.row.horse(), player: self.player }
+    }
+}
+
+/// What seldom changes about somebody.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ways {
+    pub side: Side,
+    pub factors: Factors,
+    pub able: Able,
+    pub most: f32,
+    pub fixed: bool,
+}
+
+/// Something that has been shot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shot {
+    pub by: AgentId,
+    pub weapon: Item,
+    pub item: Item,
+    pub at: Vec3,
+    pub flies: Vec3,
+}
+
+/// What a guest sends that has to arrive.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Asks {
+    /// The first message of all.
+    Hello {
+        sum: Sum,
+        about: About,
+        password: String,
+    },
+    /// The scene of the mission with this count is there.
+    Ready {
+        count: u32,
+    },
+    Letter {
+        letter: Letter,
+    },
+    Say {
+        text: String,
+        is_for_team: bool,
+    },
+    /// Something is open in front of him that he has to look at.
+    Busy {
+        is_busy: bool,
+    },
+}
+
+/// What a server sends that has to arrive.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tells {
+    Welcome {
+        me: i64,
+        house: House,
+        tallies: [Tally; TEAMS],
+        players: Vec<(i64, About)>,
+    },
+    House {
+        house: House,
+    },
+    Tallies {
+        tallies: [Tally; TEAMS],
+    },
+    /// Somebody has come, or has another name.
+    Player {
+        number: i64,
+        about: About,
+    },
+    Left {
+        number: i64,
+    },
+    Standing {
+        number: i64,
+        standing: Standing,
+    },
+    /// Only its owner hears of it.
+    Gold {
+        gold: i64,
+    },
+    /// The mission that is played now.
+    Mission {
+        count: u32,
+        template: i64,
+        scene: i64,
+    },
+    /// The clock of the server when what comes behind this has happened.
+    Now {
+        tick: u32,
+    },
+    /// Those who are there now, by their numbers.
+    Come {
+        all: Vec<Whole>,
+    },
+    Go {
+        all: Vec<AgentId>,
+    },
+    /// Somebody has fallen or fled without a blow.
+    End {
+        id: AgentId,
+        status: Status,
+    },
+    Struck {
+        struck: Struck,
+    },
+    Gear {
+        id: AgentId,
+        gear: Gear,
+    },
+    Ways {
+        id: AgentId,
+        ways: Ways,
+    },
+    Shot {
+        shot: Shot,
+    },
+    Letter {
+        letter: Letter,
+    },
+    Said {
+        from: i64,
+        text: String,
+        is_for_team: bool,
+    },
+}
+
+/// A message between scripts, without whom it is for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Letter {
+    pub kind: i64,
+    pub values: Vec<i64>,
+    pub text: Option<String>,
+    pub parts: Vec<MailPart>,
+}
+
+impl From<Mail> for Letter {
+    fn from(mail: Mail) -> Self {
+        Self { kind: mail.kind, values: mail.values, text: mail.text, parts: mail.parts }
+    }
+}
+
+impl Letter {
+    pub fn mail(self) -> Mail {
+        let Self { kind, values, text, parts } = self;
+        Mail { to: To::Server, kind, values, text, parts }
+    }
+}
+
+parts! {
+    About { name, gender, banner, face, is_admin }
+    Standing { team, troop, agent, score, kills, deaths, ping, is_muted, is_busy }
+    House { name, welcome, most_players, settings }
+    Ways { side, factors, able, most, fixed }
+    Shot { by, weapon, item, at, flies }
+    Struck { blow, damage, health, falls }
+    Letter { kind, values, text, parts }
+}
+
+impl Wire for Whole {
+    fn put(&self, to: &mut Vec<u8>) {
+        self.id.put(to);
+        self.kind.put(to);
+        self.origin.put(to);
+        self.side.put(to);
+        self.able.put(to);
+        self.factors.put(to);
+        self.gear.put(to);
+        [self.scale, self.most, self.begun].put(to);
+        self.player.put(to);
+        self.fixed.put(to);
+        Wire::put(&self.row, to);
+    }
+
+    fn take(from: &mut Reader) -> Option<Self> {
+        let id = Some(AgentId::take(from)?).filter(|id| *id < MOST_AGENTS)?;
+        let (kind, origin, side) = (Wire::take(from)?, Wire::take(from)?, Wire::take(from)?);
+        let (able, factors, gear) = (Wire::take(from)?, Wire::take(from)?, Wire::take(from)?);
+        let [scale, most, begun] = Wire::take(from)?;
+        let (player, fixed, row) = (Wire::take(from)?, Wire::take(from)?, Wire::take(from)?);
+        Some(Self {
+            id,
+            kind,
+            origin,
+            side,
+            able,
+            factors,
+            gear,
+            scale,
+            most,
+            begun,
+            player,
+            fixed,
+            row,
+        })
+    }
+}
+
+cases!(Asks {
+    1 => Hello { sum, about, password },
+    2 => Ready { count },
+    3 => Letter { letter },
+    4 => Say { text, is_for_team },
+    5 => Busy { is_busy },
+});
+
+cases!(Tells {
+    1 => Welcome { me, house, tallies, players },
+    2 => House { house },
+    3 => Tallies { tallies },
+    4 => Player { number, about },
+    5 => Left { number },
+    6 => Standing { number, standing },
+    7 => Gold { gold },
+    8 => Mission { count, template, scene },
+    9 => Come { all },
+    10 => Go { all },
+    11 => End { id, status },
+    12 => Struck { struck },
+    13 => Gear { id, gear },
+    14 => Ways { id, ways },
+    15 => Shot { shot },
+    16 => Letter { letter },
+    17 => Said { from, text, is_for_team },
+    18 => Now { tick },
+});
+
+/// What a guest wants to do, step by step, in a packet that may get lost. Each one has the last few again.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Steers {
+    /// The count of the mission that it is for.
+    pub count: u32,
+    /// The last packet of the server that has come, and which of the 64 before it have, too.
+    pub newest: u32,
+    pub before: u64,
+    /// The number of the first step, and the keys of each.
+    pub first: u32,
+    pub steps: Vec<Keys>,
+}
+
+/// Steps in one packet at most: a quarter of a second.
+pub const MOST_STEPS: usize = 15;
+
+impl Wire for Steers {
+    fn put(&self, to: &mut Vec<u8>) {
+        (self.count, self.newest).put(to);
+        (self.before, self.first).put(to);
+        self.steps.put(to);
+    }
+
+    fn take(from: &mut Reader) -> Option<Self> {
+        let ((count, newest), (before, first)) = (Wire::take(from)?, Wire::take(from)?);
+        let steps = Some(Vec::take(from)?).filter(|steps| steps.len() <= MOST_STEPS)?;
+        Some(Self { count, newest, before, first, steps })
+    }
+}
+
+/// The head of a packet with moving people. Behind it come their numbers, each as the distance from the last one,
+/// and what has changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Head {
+    pub count: u32,
+    /// The clock of the server, in steps.
+    pub tick: u32,
+    pub number: u32,
+    /// The last step of the guest that has been done.
+    pub done: u32,
+}
+
+parts! {
+    Head { count, tick, number, done }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::{read, written};
+
+    #[test]
+    fn messages_come_back_and_broken_ones_do_not() {
+        let whole = Whole {
+            id: 300,
+            kind: Kind::Human,
+            origin: Origin { troop: 5, party: -1, entry: 2, dna: u32::MAX },
+            side: Side { team: 1, ..Side::default() },
+            able: Able { strength: 12, ..Able::default() },
+            factors: Factors::default(),
+            gear: Gear {
+                items: [Some(Item { kind: 9, ..Item::default() }); 10],
+                ..Gear::default()
+            },
+            scale: 1.0,
+            most: 60.0,
+            begun: 60.0,
+            player: Some(3),
+            fixed: false,
+            row: Row::default(),
+        };
+        let message = Tells::Come { all: vec![whole.clone(), whole] };
+        let bytes = written(&message);
+        assert_eq!(read(&bytes), Some(message));
+        for length in 0..bytes.len() {
+            assert_eq!(read::<Tells>(&bytes[..length]), None);
+        }
+        // Whatever bytes come, reading ends.
+        let mut noise = 0x1234_5678_9abc_def0u64;
+        for length in 0..3000 {
+            let next = || {
+                noise = noise.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                (noise >> 56) as u8
+            };
+            let bytes: Vec<u8> = std::iter::repeat_with(next).take(length % 200).collect();
+            _ = (read::<Tells>(&bytes), read::<Asks>(&bytes), read::<Steers>(&bytes));
+        }
+    }
+
+    #[test]
+    fn a_packet_of_steps_is_not_longer_than_it_may_be() {
+        let steers = |count| Steers { steps: vec![Keys::default(); count], ..Steers::default() };
+        assert_eq!(read(&written(&steers(MOST_STEPS))), Some(steers(MOST_STEPS)));
+        assert_eq!(read::<Steers>(&written(&steers(MOST_STEPS + 1))), None);
+    }
+}

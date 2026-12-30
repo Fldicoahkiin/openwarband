@@ -6,6 +6,7 @@ use crate::{
     armies::{SCENE_SOURCE, VISITOR_SOURCE},
     campaign::{AT_HAND, open},
     machine::Machine,
+    online::Role,
     scenes::SceneState,
     sight::ON_INIT_ITEM,
     state::Kind as Kinds,
@@ -23,8 +24,8 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 /// `ti_` in `header_triggers.py`.
 const BEFORE_MISSION_START: i64 = -19;
 const AFTER_MISSION_START: i64 = -20;
-const ON_AGENT_SPAWN: i64 = -25;
-const ON_AGENT_KILLED_OR_WOUNDED: i64 = -26;
+pub(crate) const ON_AGENT_SPAWN: i64 = -25;
+pub(crate) const ON_AGENT_KILLED_OR_WOUNDED: i64 = -26;
 const ON_AGENT_KNOCKED_DOWN: i64 = -27;
 const ON_AGENT_HIT: i64 = -28;
 const ON_SHIELD_HIT: i64 = -80;
@@ -179,6 +180,10 @@ impl Machine {
             }
         }
         self.mission = Some(Box::new(mission));
+        self.missions += 1;
+        self.struck.clear();
+        // Those of the mission before are gone.
+        self.online.players().for_each(|player| player.agent = None);
         self.scene = SceneState::default();
         // What the mission before has kept with its people and its teams is gone.
         self.state.slots_mut(Kinds::Agent).room(0);
@@ -192,8 +197,10 @@ impl Machine {
         self.sight.light_up();
         // Scripts may have put other props in the places of some.
         self.init_props();
-        self.muster(&template.records);
-        for (line, record) in template.records.iter().enumerate() {
+        // On a server somewhere else, that one says who comes.
+        let records = if self.online.role == Role::Guest { &[] } else { &template.records[..] };
+        self.muster(records);
+        for (line, record) in records.iter().enumerate() {
             let line = line as i64;
             let came = match record {
                 own if own.is_of_parties() => {
@@ -242,12 +249,17 @@ impl Machine {
                 }
             }
         }
-        if !self.bring_residents(next.scene, &template.records) {
+        if !self.bring_residents(next.scene, records) {
             self.mission = None;
             return Err(self.take_reason());
         }
         self.event(place, AFTER_MISSION_START, &[]);
         Ok(lacking)
+    }
+
+    /// How many missions have begun, to notice another one.
+    pub fn missions_begun(&self) -> u64 {
+        self.missions
     }
 
     /// Lets those come whom `troops.txt` has where a record stands. The player comes in at the entry point that a script has
@@ -305,7 +317,11 @@ impl Machine {
         if self.scene.stands_still {
             return true;
         }
-        let (blows, speed) = (mission.take_blows(), mission.time_speed);
+        let (mut blows, speed) = (mission.take_blows(), mission.time_speed);
+        // What comes of a blow is decided on the server, and guests hear of it.
+        if self.online.role == Role::Guest {
+            blows.clear();
+        }
         let shots = mission.take_shots();
         let place = Place::Mission(mission.template);
         for (by, weapon) in shots {
@@ -373,9 +389,10 @@ impl Machine {
         self.strike(place, blow, damage.map_or(usual, |damage| damage as f32));
     }
 
-    fn strike(&mut self, place: Place, blow: &Blow, damage: f32) {
+    pub(crate) fn strike(&mut self, place: Place, blow: &Blow, damage: f32) {
         let Some(mission) = &mut self.mission else { return };
         let effect = mission.strike(blow, damage);
+        self.note_struck(blow, damage, effect.falls);
         if effect.down {
             self.event(place, ON_AGENT_KNOCKED_DOWN, &[blow.to as i64, blow.by as i64]);
         }
@@ -486,6 +503,10 @@ impl Machine {
         player: Option<i64>,
         says: impl FnOnce(&mut Mission, AgentId),
     ) -> bool {
+        // Only the server lets somebody come. Guests hear of it.
+        if self.online.role == Role::Guest {
+            return true;
+        }
         let Some(mission) = &mut self.mission else { return true };
         let template = mission.template;
         let at = who.at;

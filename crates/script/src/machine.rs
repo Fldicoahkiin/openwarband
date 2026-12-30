@@ -16,6 +16,7 @@ use crate::{
     armies::Armies,
     campaign::{Campaign, Data, open, translated},
     editing::Editing,
+    guest::Struck,
     hooks::{Enter, Hooks},
     laws::CampaignLaws,
     letters::Letters,
@@ -275,6 +276,10 @@ pub struct Machine {
     pub(crate) letters: Letters,
     pub(crate) requests: Requests,
     pub(crate) scene: SceneState,
+    /// Missions that have begun so far.
+    pub(crate) missions: u64,
+    /// Blows that others have to hear of, see [`Self::take_struck`].
+    pub(crate) struck: Vec<Struck>,
     /// What functions in Lua a script can call.
     pub lua: Lua,
     pub editing: Editing,
@@ -390,6 +395,8 @@ impl Machine {
             letters: Letters::default(),
             requests: Requests::default(),
             scene: SceneState::default(),
+            struck: vec![],
+            missions: 0,
             lua: Lua::default(),
             editing: Editing::default(),
             touching: Touching::default(),

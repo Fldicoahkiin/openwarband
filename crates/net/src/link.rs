@@ -54,10 +54,12 @@ pub enum Happening {
         peer: PeerId,
         bytes: Bytes,
     },
-    /// It is over. Messages that had not arrived will not.
+    /// It is over. Messages that had not arrived will not. If the connection was lost and nobody has ended it,
+    /// the other one may come back.
     Gone {
         peer: PeerId,
         why: Words,
+        is_lost: bool,
     },
 }
 
@@ -89,6 +91,9 @@ impl Default for Limits {
 /// Bytes on their way that nobody has confirmed, each way.
 const WINDOW: u32 = 1 << 20;
 
+/// Bytes of packets that wait until they are sent.
+const PACKETS_WAITING: usize = 1 << 16;
+
 /// Why a connection was closed from this side, by numbers of our own.
 const LEAVES: u32 = 0;
 const MISBEHAVES: u32 = 1;
@@ -105,8 +110,8 @@ struct Peer {
     outgoing: [Outgoing; 2],
     /// What has come of messages that are not whole yet.
     incoming: BTreeMap<StreamId, Vec<u8>>,
-    /// Said once it is over.
-    why: Option<Words>,
+    /// Said once it is over, with whether it was lost.
+    why: Option<(Words, bool)>,
 }
 
 /// All connections over one socket.
@@ -135,7 +140,7 @@ fn transport(limits: &Limits) -> TransportConfig {
         .receive_window(VarInt::from_u32(WINDOW * 2))
         .send_window(u64::from(WINDOW) * 2)
         .datagram_receive_buffer_size(Some(1 << 18))
-        .datagram_send_buffer_size(1 << 17)
+        .datagram_send_buffer_size(PACKETS_WAITING)
         // Each packet is sent by itself.
         .enable_segmentation_offload(false);
     config
@@ -295,8 +300,8 @@ impl Link {
         while let Some(event) = peer.connection.poll_endpoint_events() {
             _ = self.endpoint.handle_event(handle, event);
         }
-        if let Some(why) = peer.why.take() {
-            self.happened.push_back(Happening::Gone { peer: peer.id, why });
+        if let Some((why, is_lost)) = peer.why.take() {
+            self.happened.push_back(Happening::Gone { peer: peer.id, why, is_lost });
         }
         if peer.connection.is_drained() {
             self.handles.remove(&peer.id);
@@ -333,6 +338,13 @@ impl Link {
     pub fn toss(&mut self, to: PeerId, bytes: Vec<u8>) -> bool {
         let Some(peer) = self.peer(to).filter(|peer| peer.is_there) else { return false };
         peer.connection.datagrams().send(bytes.into(), true).is_ok()
+    }
+
+    /// Whether all packets for him have left.
+    pub fn is_clear(&mut self, to: PeerId) -> bool {
+        let room = self.peer(to).map(|peer| peer.connection.datagrams().send_buffer_space());
+        // The library keeps a little of it for its own list.
+        room.is_some_and(|room| room + 256 >= PACKETS_WAITING)
     }
 
     /// The bytes that fit into one packet.
@@ -377,7 +389,7 @@ impl Peer {
             // Both languages, since nobody knows which one the other side reads.
             let told = Bytes::from(format!("{}\n{}", why.en, why.zh));
             self.connection.close(now, VarInt::from_u32(code), told);
-            self.why = Some(why);
+            self.why = Some((why, false));
         }
         self.is_there = false;
     }
@@ -416,7 +428,8 @@ impl Peer {
                 if self.is_there
                     || self.why.is_none() && !matches!(reason, ConnectionError::LocallyClosed)
                 {
-                    self.why = Some(reason_of(&reason));
+                    let is_lost = !matches!(reason, ConnectionError::ApplicationClosed(_));
+                    self.why = Some((reason_of(&reason), is_lost));
                 }
                 self.is_there = false;
             }

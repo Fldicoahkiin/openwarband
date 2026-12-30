@@ -32,6 +32,7 @@ mod faces;
 mod files;
 mod floats;
 mod ground;
+mod guest;
 mod hooks;
 mod items;
 mod laws;
@@ -85,6 +86,7 @@ pub use campaign::{
 };
 pub use editing::Editing;
 pub use faces::Face;
+pub use guest::{Received, Struck};
 pub use hooks::{Enter, HookId, Operate, OperationHook, ScriptHook, TriggerHook};
 pub use items::ItemPart;
 pub use laws::{CampaignLaws, DnaLaw, ShareLaw, TeachLaw};

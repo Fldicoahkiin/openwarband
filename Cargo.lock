@@ -2846,6 +2846,10 @@ name = "openwarband-net"
 version = "0.1.0"
 dependencies = [
  "bytes",
+ "glam 0.34.4",
+ "openwarband-mission",
+ "openwarband-module",
+ "openwarband-script",
  "openwarband-words",
  "quinn-proto",
  "rcgen",

@@ -78,7 +78,7 @@ fn somebody_who_leaves_says_why_and_one_who_falls_silent_is_missed() {
     assert_eq!(web.gone(0), ["the round is over"]);
 
     let (mut web, ..) = pair(quiet());
-    web.cut = true;
+    web.net.cut = true;
     web.run(Duration::from_secs(30));
     assert_eq!(
         (web.gone(0), web.gone(1)),
@@ -130,7 +130,7 @@ fn what_is_too_large_or_makes_no_sense_ends_only_the_one_connection() {
     // Noise from addresses that nobody knows.
     for number in 0..2000u32 {
         let noise: Vec<u8> = (0..number % 1300).map(|n| (n * 31 + number * 17) as u8).collect();
-        let now = web.now;
+        let now = web.net.now;
         web.links[0].receive(now, ([9, 9, 9, (number % 250) as u8], 999).into(), &noise);
     }
     assert!(web.send(bad.0, bad.1, Channel::Game, &[7; 1001]));
@@ -151,7 +151,7 @@ fn whoever_does_not_take_his_messages_is_let_go() {
     web.connect(at, 0);
     web.run(Duration::from_secs(2));
     let client = web.arrived(0)[0];
-    web.cut = true;
+    web.net.cut = true;
     let sent = (0..1000).take_while(|_| web.send(0, client, Channel::Bulk, &[1; 10_000])).count();
     assert!(sent < 1000, "{sent}");
     web.run(Duration::from_secs(1));

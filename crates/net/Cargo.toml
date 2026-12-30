@@ -9,10 +9,16 @@ publish.workspace = true
 
 [dependencies]
 bytes = "1"
+glam.workspace = true
 # QUIC without a runtime and without sockets, so that a bad network can be played through in tests.
 quinn-proto = { version = "0.11", default-features = false, features = ["rustls-ring"] }
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring"] }
+openwarband-mission = { path = "../mission" }
+openwarband-script = { path = "../script" }
 openwarband-words.workspace = true
+
+[dev-dependencies]
+openwarband-module.workspace = true
