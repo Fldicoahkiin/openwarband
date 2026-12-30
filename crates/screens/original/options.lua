@@ -5,7 +5,9 @@ return {
 
 	{ "picture", mesh = "options_window" },
 	{ "picture", mesh = "ui_options_bg", at = { 31.4, 28.2 }, scale = { 0.749, 0.7105 } },
-	{ "picture", mesh = "warrider_logo", at = { 722, 661 }, scale = 0.59 },
+	{ "picture", mesh = "warrider_logo",
+		at = { "({options_game_logo_pos_x} or 0.72) * 1000", "({options_game_logo_pos_y} or 0.66) * 1000" },
+		size = { "({options_game_logo_size_x} or 0.24) * 1000", "({options_game_logo_size_y} or 0.06) * 1000" } },
 
 	{ "button", style = "tab", text = { name = "ui_battle_options", en = "Battle", zh = "战斗" }, at = { 73.5, 671 },
 		turn = { page = "battle" }, on = { page = "battle" } },
@@ -24,7 +26,7 @@ return {
 	{ "button", style = "tab", text = { name = "ui_edit_mode_options", en = "Edit Mode", zh = "编辑模式" }, at = { 685.3, 671 },
 		turn = { page = "edit_mode" }, on = { page = "edit_mode" } },
 
-	{ "box", name = "battle", when = { page = "battle" }, at = { 36, 40 }, size = { 684.4, 619 }, flow = "down", step = 40, scroll = true, bar = 1.86,
+	{ "box", name = "battle", when = { page = "battle" }, at = { 36, 62.8 }, size = { 684.4, 596.2 }, flow = "down", step = 40, scroll = true, bar = 1.86,
 		{ "box", { "text", text = { name = "ui_first_person_field_of_view", en = "Field of View (1st Person)", zh = "第一人称视野" }, at = { 15, 7 }, align = "left", scale = 1.23, colour = 0x000000 },
 			{ "slider", change = "view.fov_first", least = 50, most = 100, at = { 508, 6 }, scale = 0.907 },
 			{ "text", text = "{view.fov_first}", at = { 626, 7 }, align = "left", colour = 0x000000 } },
@@ -100,7 +102,7 @@ return {
 			{ "text", text = { name = "ui_report_proficiency", en = "Report Proficiency", zh = "报告熟练度" }, at = { 43, 7 }, align = "left", scale = 1.23, colour = 0x000000 } },
 	},
 
-	{ "box", name = "campaign", when = { page = "campaign" }, at = { 36, 40 }, size = { 684.4, 619 }, flow = "down", step = 40, scroll = true, bar = 1.86,
+	{ "box", name = "campaign", when = { page = "campaign" }, at = { 36, 62.8 }, size = { 684.4, 596.2 }, flow = "down", step = 40, scroll = true, bar = 1.86,
 		{ "box", { "text", text = { name = "ui_campaign_ai", en = "Campaign AI:" }, at = { 15, 7 }, align = "left", scale = 1.23, colour = 0x000000 },
 			{ "choice", change = "campaign_ai", at = { 508, 2 },
 				items = { { name = "ui_good", en = "Good" }, { name = "ui_average_caps", en = "Average" }, { name = "ui_poor", en = "Poor" } } } },
@@ -108,7 +110,7 @@ return {
 			{ "text", text = { name = "ui_enable_cheats_wse2", en = "Enable Cheats", zh = "作弊模式" }, at = { 43, 7 }, align = "left", scale = 1.23, colour = 0x000000 } },
 	},
 
-	{ "box", name = "multiplayer", when = { page = "multiplayer" }, at = { 36, 40 }, size = { 684.4, 619 }, flow = "down", step = 40, scroll = true, bar = 1.86,
+	{ "box", name = "multiplayer", when = { page = "multiplayer" }, at = { 36, 62.8 }, size = { 684.4, 596.2 }, flow = "down", step = 40, scroll = true, bar = 1.86,
 		{ "box", { "check", change = "shows.chat", at = { 21, 5.5 }, scale = 0.95 },
 			{ "text", text = { name = "ui_show_multiplayer_chat", en = "Show Chat", zh = "显示聊天" }, at = { 43, 7 }, align = "left", scale = 1.23, colour = 0x000000 } },
 		{ "box", { "check", change = "shows.team_chat", at = { 21, 5.5 }, scale = 0.95 },
@@ -124,7 +126,7 @@ return {
 			{ "number", change = "online.server_port", least = 1024, most = 65535, at = { 400, 5 } } },
 	},
 
-	{ "box", name = "graphics", when = { page = "graphics" }, at = { 36, 40 }, size = { 684.4, 619 }, flow = "down", step = 40, scroll = true, bar = 1.86,
+	{ "box", name = "graphics", when = { page = "graphics" }, at = { 36, 62.8 }, size = { 684.4, 596.2 }, flow = "down", step = 40, scroll = true, bar = 1.86,
 		{ "box", { "text", text = { name = "ui_screen_size2", en = "Screen Resolution:" }, at = { 15, 7 }, align = "left", scale = 1.23, colour = 0x000000 },
 			{ "list", change = "picture.size", at = { 508, 1.5 },
 				items = { { name = "ui_use_desktop_resolution2", en = "Use Desktop Resolution" } } } },
@@ -164,7 +166,7 @@ return {
 			{ "text", text = { name = "ui_map_sun_moves_wse2", en = "Sun Moves on the Map", zh = "大地图的太阳随时间走" }, at = { 43, 7 }, align = "left", scale = 1.23, colour = 0x000000 } },
 	},
 
-	{ "box", name = "sound", when = { page = "sound" }, at = { 36, 40 }, size = { 684.4, 619 }, flow = "down", step = 40, scroll = true, bar = 1.86,
+	{ "box", name = "sound", when = { page = "sound" }, at = { 36, 62.8 }, size = { 684.4, 596.2 }, flow = "down", step = 40, scroll = true, bar = 1.86,
 		{ "box", { "check", change = "sound.on", at = { 21, 5.5 }, scale = 0.95 },
 			{ "text", text = { name = "ui_enable_sound", en = "Enable Sound", zh = "音效" }, at = { 43, 7 }, align = "left", scale = 1.23, colour = 0x000000 } },
 		{ "box", { "check", change = "music.on", at = { 21, 5.5 }, scale = 0.95 },
@@ -185,7 +187,7 @@ return {
 			{ "text", text = { name = "ui_sound_distance_filter", en = "Distance Low/High-Pass Filter", zh = "远处的声音变闷" }, at = { 43, 7 }, align = "left", scale = 1.23, colour = 0x000000 } },
 	},
 
-	{ "box", name = "input", when = { page = "input" }, at = { 36, 40 }, size = { 684.4, 619 }, flow = "down", step = 40, scroll = true, bar = 1.86,
+	{ "box", name = "input", when = { page = "input" }, at = { 36, 62.8 }, size = { 684.4, 596.2 }, flow = "down", step = 40, scroll = true, bar = 1.86,
 		{ "box", { "text", text = { name = "ui_language_wse2", en = "Language:" }, at = { 15, 7 }, align = "left", scale = 1.23, colour = 0x000000 },
 			{ "list", change = "language", at = { 508, 1.5 },
 				items = {  } } },
@@ -201,14 +203,14 @@ return {
 			{ "text", text = { name = "ui_enable_alt_f4", en = "Enable Quit With Alt+F4", zh = "Alt+F4 退出" }, at = { 43, 7 }, align = "left", scale = 1.23, colour = 0x000000 } },
 	},
 
-	{ "box", name = "edit_mode", when = { page = "edit_mode" }, at = { 36, 40 }, size = { 684.4, 619 }, flow = "down", step = 40, scroll = true, bar = 1.86,
+	{ "box", name = "edit_mode", when = { page = "edit_mode" }, at = { 36, 62.8 }, size = { 684.4, 596.2 }, flow = "down", step = 40, scroll = true, bar = 1.86,
 		{ "box", { "check", change = "edit_mode", at = { 21, 5.5 }, scale = 0.95 },
 			{ "text", text = { name = "ui_enable_edit_mode_wse2", en = "Enable Edit Mode (Be warned, this slows down the game.)", zh = "编辑模式（会变慢）" }, at = { 43, 7 }, align = "left", scale = 1.23, colour = 0x000000 } },
 	},
 
 	{ "text", when = { page = "keys" }, text = { name = "ui_battle_controls", en = "Battle Controls" }, at = { 398, 620 }, align = "center",
 		scale = 1.1, colour = 0x000000 },
-	{ "box", name = "keys", when = { page = "keys" }, at = { 36, 40 }, size = { 684.4, 571 }, flow = "down", step = 35.2,
+	{ "box", name = "keys", when = { page = "keys" }, at = { 36, 62.8 }, size = { 684.4, 548.2 }, flow = "down", step = 35.2,
 		scroll = true, bar = 1.86, each = { "box",
 			{ "text", text = "{text}", at = { 183, 8 }, align = "right", scale = 0.95, colour = 0x000000 },
 			{ "picture", mesh = "party_button", at = { 216.8, 3 }, scale = { 0.391, 0.333 } },
@@ -221,5 +223,6 @@ return {
 	{ "list", change = "picture.quality", at = { 871, 560 }, scale = 0.7,
 		items = { { name = "ui_very_high", en = "Very high" } } },
 
-	{ "button", style = "game", text = { name = "ui_done", en = "Done" }, at = { 877, 41 }, scale = 1.045, press = "done" },
+	{ "button", style = "game", text = { name = "ui_done", en = "Done" }, press = "done", scale = 1.045,
+		at = { "({options_done_button_posx} or 0.8) * 1000 + 77", "({options_done_button_posy} or 0.04) * 1000 + 1" } },
 }

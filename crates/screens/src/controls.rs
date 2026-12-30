@@ -135,8 +135,7 @@ fn word<T: Copy>(table: &Table, name: &str, words: &[(&'static str, T)]) -> Answ
 
 fn element(value: &Value) -> Answer<Element> {
     let (table, kind) = page::kind_of(value, &["at", "scale"], &PARTS)?;
-    let nothing = BTreeMap::new();
-    let given = Given::nothing(&nothing);
+    let given = Given::default();
     let pair = |name: &str| -> Answer<Option<Place>> {
         table.get(name).map_or(Ok(None), |value| page::pair(value, name, &given))
     };

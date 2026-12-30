@@ -1,7 +1,7 @@
 //! What scripts do to screens.
 
-use crate::support::Module;
-use openwarband_screens::{Flags, Kind, Opened};
+use crate::{campaign::open, support::Module};
+use openwarband_screens::{Data, Flags, Kind, Opened};
 
 fn opened(presentation: i64) -> Opened {
     Opened { presentation, flags: 0, background: 0 }
@@ -87,4 +87,21 @@ fn a_screen_is_opened_when_the_script_is_through() {
     // Without a screen there is nothing to put a part on, and no harm in trying.
     assert!(ready.run("part"));
     assert_eq!(ready.global("$part"), -1);
+}
+
+#[test]
+fn a_module_moves_the_main_menu_with_its_variables() {
+    let variables = "initial_quit_button_position_x = 0.75 # to the right\n\
+        initial_quit_button_highlight_text_color = 0xFF0000FF\ninitial_game_logo_size_x = none\n";
+    let module = Module::default().file("game_variables.txt", |_| variables.into());
+    let (mut machine, _) = open("screen-variables", module);
+    machine.show_screen("main_menu", Some(&Data::new()));
+    let parts = machine.screens.screens()[0].parts();
+    let of = |press: &str| parts.iter().find(|part| part.text == press).unwrap();
+    // Only the last line has moved: its middle is half of 0.185 to the right of its place.
+    let [quit, credits] = [of("Exit"), of("Credits")];
+    assert_eq!([quit.at[0], credits.at[0]], [842.5, 142.5]);
+    assert_eq!(quit.hover, Some([0.0, 0.0, 1.0, 1.0]));
+    // What is no number counts as if it were not there.
+    assert_eq!(of("warrider_logo").fit, Some([200.0, 70.0]));
 }

@@ -3,7 +3,7 @@
 //! A file only says what a screen looks like. Whoever opens it gives the texts, the lines of its lists and so on by
 //! name, and hears of what is pressed by the names that the file has for it.
 
-use crate::{Aim, Color, Flags, Kind, Lamp, Lens, Opened, Place, Screen, Stand, View};
+use crate::{Aim, Below, Color, Flags, Kind, Lamp, Lens, Opened, Place, Screen, Stand, View};
 use openwarband_table::{Kind as Is, Problem, Table, Value, meant, parse, say, short};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -53,7 +53,7 @@ const WHOLE: [&str; 4] = ["shape", "dark", "press", "start"];
 
 /// The parts, and what each can have besides.
 const PARTS: [(&str, &[&str]); 10] = [
-    ("picture", &["mesh"]),
+    ("picture", &["mesh", "size"]),
     ("text", &["text", "size", "align", "rim", "single"]),
     (
         "button",
@@ -64,7 +64,7 @@ const PARTS: [(&str, &[&str]); 10] = [
     ("check", &["change"]),
     ("choice", &["change", "items"]),
     ("list", &["change", "items"]),
-    ("box", &["size", "scroll", "bar", "flow", "columns", "step", "each", "lines"]),
+    ("box", &["size", "scroll", "bar", "flow", "columns", "step", "each", "lines", "below"]),
     (
         "view",
         &[
@@ -78,44 +78,66 @@ const PARTS: [(&str, &[&str]); 10] = [
 #[derive(Clone, Debug, PartialEq)]
 pub struct Page {
     table: Table,
+    /// The state that it begins with.
+    start: Data,
 }
 
-/// Where a part gets what it shows from: the line of a box, and the screen.
+/// Where a part gets what it shows from: the line of a box, and then whatever the screen is given. The first that
+/// has a name counts.
+#[derive(Default)]
 pub(crate) struct Given<'a> {
     line: Option<(usize, &'a Data)>,
-    screen: &'a Data,
+    screen: &'a [&'a Data],
 }
 
-impl<'a> Given<'a> {
-    pub fn nothing(screen: &'a Data) -> Self {
-        Self { line: None, screen }
-    }
-
+impl Given<'_> {
     fn get(&self, name: &str) -> Option<&Datum> {
-        self.line.and_then(|(_, line)| line.get(name)).or_else(|| self.screen.get(name))
+        let line = self.line.map(|(_, line)| line).into_iter();
+        line.chain(self.screen.iter().copied()).find_map(|data| data.get(name))
     }
 }
 
 type Answer<T> = Result<T, Problem>;
 
-/// `{name}` alone, with nothing around it.
-fn alone(text: &str) -> Option<&str> {
-    let name = text.strip_prefix('{')?.strip_suffix('}')?;
-    (!name.is_empty() && !name.contains(['{', '}'])).then_some(name)
+/// Letters of a name in braces.
+const LONGEST_NAME: usize = 400;
+
+/// What stands between the first brace of a text and the one that belongs to it, and what comes behind.
+fn braced(text: &str) -> Option<(&str, &str)> {
+    let mut depth = 0;
+    // Names are short, and a text full of braces is not looked through again and again.
+    for (at, letter) in text.char_indices().take(LONGEST_NAME) {
+        match letter {
+            '{' => depth += 1,
+            '}' if depth == 1 => return Some((&text[1..at], &text[at + 1..])),
+            '}' => depth -= 1,
+            _ if depth == 0 => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The name in `{name}` with nothing around it. It can have others in it, such as `{size_of_{thing}}`.
+fn alone(text: &str, given: &Given) -> Option<String> {
+    let (name, rest) = braced(text)?;
+    (!name.is_empty() && rest.is_empty()).then(|| filled(name, given))
 }
 
 /// Puts what is given into a text, in place of each `{name}`. What is not given leaves nothing.
 fn filled(text: &str, given: &Given) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some((before, after)) = rest.split_once('{') {
-        out.push_str(before);
-        let Some((name, after)) = after.split_once('}') else {
+    while let Some(at) = rest.find('{') {
+        out.push_str(&rest[..at]);
+        let Some((name, after)) = braced(&rest[at..]) else {
             out.push('{');
-            rest = after;
+            rest = &rest[at + 1..];
             continue;
         };
-        match given.get(name) {
+        // One within another is filled in first. There are at most as many as the text has letters.
+        let name = if name.contains('{') { filled(name, given) } else { name.to_owned() };
+        match given.get(&name) {
             Some(Datum::Text(text)) => out.push_str(text),
             Some(Datum::Number(number)) => out.push_str(&number.to_string()),
             Some(Datum::Lines(_)) | None => {}
@@ -123,6 +145,112 @@ fn filled(text: &str, given: &Given) -> String {
         rest = after;
     }
     out + rest
+}
+
+/// Works out numbers such as `({width} or 0.65) * 1000 - 5`.
+struct Sum<'a> {
+    rest: &'a str,
+    given: &'a Given<'a>,
+    depth: usize,
+}
+
+/// Parentheses within each other, and braces.
+const MOST_DEPTH: usize = 50;
+
+/// A number, or None if something in it is to be given and is not. The error is that it is no sum.
+type Worked = Result<Option<f64>, ()>;
+
+impl<'a> Sum<'a> {
+    fn takes(&mut self, sign: &str) -> bool {
+        self.rest = self.rest.trim_start();
+        let rest = self.rest.strip_prefix(sign);
+        self.rest = rest.unwrap_or(self.rest);
+        rest.is_some()
+    }
+
+    /// Behind `or` stands what counts if something before it is not given.
+    fn whole(&mut self) -> Worked {
+        self.depth += 1;
+        if self.depth > MOST_DEPTH {
+            return Err(());
+        }
+        let mut value = self.terms()?;
+        while self.takes("or ") {
+            let other = self.terms()?;
+            value = value.or(other);
+        }
+        self.depth -= 1;
+        Ok(value)
+    }
+
+    fn terms(&mut self) -> Worked {
+        let mut value = self.factors()?;
+        loop {
+            let sign = if self.takes("+") {
+                1.0
+            } else if self.takes("-") {
+                -1.0
+            } else {
+                return Ok(value);
+            };
+            let next = self.factors()?;
+            value = value.zip(next).map(|(a, b)| a + sign * b);
+        }
+    }
+
+    fn factors(&mut self) -> Worked {
+        let mut value = self.one()?;
+        loop {
+            let divides = if self.takes("*") {
+                false
+            } else if self.takes("/") {
+                true
+            } else {
+                return Ok(value);
+            };
+            let next = self.one()?;
+            value = value.zip(next).map(|(a, b)| if divides { a / b } else { a * b });
+        }
+    }
+
+    fn one(&mut self) -> Worked {
+        if self.takes("(") {
+            let value = self.whole()?;
+            return if self.takes(")") { Ok(value) } else { Err(()) };
+        }
+        if self.takes("-") {
+            self.depth += 1;
+            if self.depth > MOST_DEPTH {
+                return Err(());
+            }
+            let value = self.one()?;
+            self.depth -= 1;
+            return Ok(value.map(|value| -value));
+        }
+        if self.rest.starts_with('{') {
+            let (name, rest) = braced(self.rest).ok_or(())?;
+            self.rest = rest;
+            return Ok(match self.given.get(&filled(name, self.given)) {
+                Some(Datum::Number(number)) => Some(*number),
+                _ => None,
+            });
+        }
+        let end = self.rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '.');
+        let (word, rest) = self.rest.split_at(end.unwrap_or(self.rest.len()));
+        self.rest = rest;
+        match word.strip_prefix("0x") {
+            Some(digits) => u32::from_str_radix(digits, 16).map(f64::from).map_err(drop),
+            None => word.parse().map_err(drop),
+        }
+        .map(Some)
+    }
+}
+
+fn worked_out(text: &str, given: &Given) -> Worked {
+    let mut sum = Sum { rest: text, given, depth: 0 };
+    let value = sum.whole()?;
+    // What cannot be worked out, such as something divided by nothing, is not there.
+    if sum.rest.trim().is_empty() { Ok(value.filter(|value| value.is_finite())) } else { Err(()) }
 }
 
 pub(crate) fn wrong(value: &Value, name: &str, en: &str, zh: &str) -> Problem {
@@ -137,11 +265,8 @@ pub(crate) fn wrong(value: &Value, name: &str, en: &str, zh: &str) -> Problem {
 pub(crate) fn number(value: &Value, name: &str, given: &Given) -> Answer<Option<f64>> {
     match &value.kind {
         Is::Number(number) => Ok(Some(*number)),
-        Is::Text(text) if alone(text).is_some() => {
-            Ok(match alone(text).and_then(|name| given.get(name)) {
-                Some(Datum::Number(number)) => Some(*number),
-                _ => None,
-            })
+        Is::Text(text) => {
+            worked_out(text, given).map_err(|()| wrong(value, name, "a number", "数"))
         }
         _ => Err(wrong(value, name, "a number", "数字")),
     }
@@ -339,6 +464,10 @@ struct Making<'a> {
     speech: &'a Speech<'a>,
     /// Parts are made whatever their `when` says.
     all: bool,
+    /// The numbers of the parts that have names.
+    names: BTreeMap<String, i64>,
+    /// What the parts of a box make room for.
+    below: Option<Below>,
 }
 
 /// Some names with what they are to have, such as `{ page = "battle" }`.
@@ -472,6 +601,9 @@ impl Making<'_> {
             part.set(Aim::Scale(scale.unwrap_or([1.0; 2])));
             part.set(Aim::Alpha(alpha.unwrap_or(1.0) as f32));
             part.size = size;
+            if matches!(kind, Kind::Mesh(_) | Kind::Named) {
+                (part.size, part.fit) = (None, size);
+            }
             if view.is_some() {
                 // The picture of a view is 100 units wide and high.
                 part.set(Aim::Scale(size.unwrap_or([100.0; 2]).map(|length| length / 100.0)));
@@ -479,11 +611,15 @@ impl Making<'_> {
             }
             part.color = if off { off_color.or(usual) } else { usual };
             part.hover = over;
+            part.below = self.below;
             part.enabled = !off;
             if let (Some(least), Some(most)) = (least, most) {
                 part.set_limits(least, most);
             }
             part.value = value_now.flatten().unwrap_or(if on { 1.0 } else { 0.0 });
+        }
+        if let Some(Value { kind: Is::Text(name), .. }) = get("name") {
+            self.names.insert(name.clone(), made);
         }
         if let Some(turn) = turn {
             self.screen.turns.insert(made, turn);
@@ -567,12 +703,20 @@ impl Making<'_> {
         // They hang from the upper edge. Those that have no room begin higher.
         let rows = lines.len().div_ceil(flow.columns);
         let top = from[1] + size[1].max(flow.step[1] * rows as f32);
-        for (number, line) in lines.iter().enumerate() {
-            let given = Given { line: Some((number, line)), screen: given.screen };
-            let place = flow.place([from[0], top], number);
-            self.part(each, &given, place, inside)?;
+        if let Some(value) = table.get("below") {
+            let Is::Text(name) = &value.kind else {
+                return Err(wrong(value, "below", "the name of a text", "文字部件的名称"));
+            };
+            // One that is not there now, or stands behind the box, needs no room.
+            let most = (size[1] - flow.step[1] * rows as f32).max(0.0);
+            self.below = self.names.get(name).map(|part| Below { part: *part, top, most });
         }
-        Ok(())
+        let made = lines.iter().enumerate().try_for_each(|(number, line)| {
+            let given = Given { line: Some((number, line)), screen: given.screen };
+            self.part(each, &given, flow.place([from[0], top], number), inside)
+        });
+        self.below = None;
+        made
     }
 
     /// The lines that a file has for a box.
@@ -722,8 +866,8 @@ fn mesh(
         ));
     };
     match &mesh.kind {
-        Is::Text(name) => match alone(name) {
-            Some(name) => Ok(given.get(name).and_then(of)),
+        Is::Text(name) => match alone(name, given) {
+            Some(name) => Ok(given.get(&name).and_then(of)),
             None => Ok(Some((Kind::Named, filled(name, given)))),
         },
         Is::Number(number) => Ok(Some((Kind::Mesh(*number as i64), String::new()))),
@@ -755,13 +899,14 @@ fn style(table: &Table) -> Answer<Option<Kind>> {
 impl Page {
     /// Reads a file. A mistake in it says on which line it is.
     pub fn read(text: &str) -> Answer<Self> {
-        let page = Self { table: parse(text)? };
+        let mut page = Self { table: parse(text)?, start: Data::new() };
         page.check()?;
         Ok(page)
     }
 
     /// Makes it once with nothing to show, and each of its lines once, so that mistakes come out at once.
-    fn check(&self) -> Answer<()> {
+    fn check(&mut self) -> Answer<()> {
+        self.start = state(&self.table, "start", &Given::default())?.unwrap_or_default();
         fn names(value: &Value, into: &mut Data) {
             let Is::Table(table) = &value.kind else { return };
             if let (Some(Is::Text(name)), Some(_), None) =
@@ -774,33 +919,25 @@ impl Page {
         let mut data = Data::new();
         self.table.listed.iter().for_each(|value| names(value, &mut data));
         let speech = Speech { words: &|_| None, language: "en", taken: &|_| true };
-        self.made(-1, &data, &speech, true).map(|_| ())
-    }
-
-    /// The state that it begins with.
-    pub(crate) fn start(&self) -> Data {
-        // It has been read before.
-        state(&self.table, "start", &Given::nothing(&Data::new()))
-            .ok()
-            .flatten()
-            .unwrap_or_default()
+        self.made(-1, &[&data], &speech, true).map(|_| ())
     }
 
     /// The screen with this to show.
-    pub fn make(&self, number: i64, data: &Data, speech: &Speech) -> Answer<Screen> {
-        self.made(number, data, speech, false)
+    /// The first of `given` that has a name counts.
+    pub fn make(&self, number: i64, given: &[&Data], speech: &Speech) -> Answer<Screen> {
+        self.made(number, given, speech, false)
     }
 
-    fn made(&self, number: i64, data: &Data, speech: &Speech, all: bool) -> Answer<Screen> {
+    fn made(&self, number: i64, given: &[&Data], speech: &Speech, all: bool) -> Answer<Screen> {
         let table = &self.table;
-        state(table, "start", &Given::nothing(data))?;
         if let Some((name, value)) = table.named.iter().find(|(n, _)| !WHOLE.contains(&n.as_str()))
         {
             let name = short(name);
             let what = say!("a screen has no `{name}`", "界面没有 `{name}`");
             return Err(Problem::new(value.line, what).hint(meant(&name, WHOLE)));
         }
-        let given = Given { line: None, screen: data };
+        let layers: Vec<&Data> = given.iter().copied().chain([&self.start]).collect();
+        let given = Given { line: None, screen: &layers };
         // It stays under what is opened later.
         let mut screen = Screen::new(Opened { presentation: number, flags: 2, background: 0 });
         screen.dark = truth(table, "dark")?;
@@ -814,7 +951,7 @@ impl Page {
         if let Some(value) = table.get("press") {
             screen.press = Some(text(value, "press", &given, speech)?);
         }
-        let mut making = Making { screen, speech, all };
+        let mut making = Making { screen, speech, all, names: BTreeMap::new(), below: None };
         for value in &table.listed {
             making.part(value, &given, [0.0; 2], -1)?;
         }
@@ -934,7 +1071,7 @@ mod tests {
     fn made(page: &Page, data: Data) -> Screen {
         let words = |name: &str| (name == "ui_yes").then(|| "Yes, in the files".to_owned());
         let speech = Speech { words: &words, language: "cns", taken: &|press| press != "nobody" };
-        page.make(-1, &data, &speech).unwrap()
+        page.make(-1, &[&data], &speech).unwrap()
     }
 
     fn lines(count: usize) -> Datum {
@@ -1018,6 +1155,29 @@ mod tests {
         assert_eq!((slider.value, slider.least, slider.most), (12.0, 10.0, 20.0));
         assert_eq!([slider.enabled, first.parts()[2].enabled], [true, false]);
         assert_eq!(second.parts()[3].text, "12");
+    }
+
+    #[test]
+    fn numbers_are_worked_out_from_what_is_given() {
+        let data = Data::from([
+            ("wide".to_owned(), Datum::Number(0.5)),
+            ("key".to_owned(), Datum::Text("wi".into())),
+            ("word".to_owned(), Datum::Text("five".into())),
+        ]);
+        let layers = [&data];
+        let given = Given { line: None, screen: &layers };
+        let out = |text: &str| worked_out(text, &given);
+        assert_eq!(out("({wide} + 1.5) * 4 / 2 - -3"), Ok(Some(7.0)));
+        assert_eq!(out("{{key}de} * 1000"), Ok(Some(500.0)));
+        assert_eq!(out("0xFF * 2"), Ok(Some(510.0)));
+        // What nobody gives, or what is no number, leaves room for what stands behind `or`.
+        assert_eq!(out("({high} or 0.25) * 4"), Ok(Some(1.0)));
+        assert_eq!([out("{high} + 1"), out("{word}"), out("1 / 0")], [Ok(None); 3]);
+        for wrong in ["", "1 +", "(1", "1)", "{wide", "one", "1 2", "0x"] {
+            assert_eq!(out(wrong), Err(()), "{wrong}");
+        }
+        assert_eq!(out(&"(".repeat(100_000)), Err(()));
+        assert_eq!(out(&"-".repeat(100_000)), Err(()));
     }
 
     #[test]

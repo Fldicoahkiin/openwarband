@@ -532,11 +532,15 @@ mod tests {
         happened.iter().filter_map(|happened| screens.pressed(happened)).collect()
     }
 
-    /// Lines that say `A`, with this name for a press.
+    /// Lines that say `A`, with this name for a press. On the main menu they are at 0.48, 0.44 and so on.
     fn lines(press: &str, count: usize) -> Datum {
-        let line = [("text", "A"), ("press", press)]
-            .map(|(name, text)| (name.to_owned(), Datum::Text(text.to_owned())));
-        Datum::Lines(vec![line.into(); count])
+        let line = |number: usize| {
+            let high = ("y".to_owned(), Datum::Number(0.48 - 0.04 * number as f64));
+            let texts = [("text", "A"), ("press", press)];
+            let texts = texts.map(|(name, text)| (name.to_owned(), Datum::Text(text.to_owned())));
+            texts.into_iter().chain([high]).collect()
+        };
+        Datum::Lines((0..count).map(line).collect())
     }
 
     #[test]

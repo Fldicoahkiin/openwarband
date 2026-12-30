@@ -51,15 +51,16 @@ return {
 
 	{ "picture", mesh = "load_window" },
 	{ "picture", name = "background", mesh = "{background}" },
-	{ "text", name = "said", at = { 334.4, 688.6 }, size = { 650, 0 }, align = "top center", scale = 1.2,
-		colour = "{colour}" },
-	{ "box", name = "choices", at = { 332.3, 35 }, size = { 0, 240 }, flow = "down", step = 40,
-		each = { "button", text = "{text}", press = "choose", align = "center", scale = 1.2,
+	{ "view", name = "drawing", tableau = "{tableau}", value = "{value}", at = { "{x}", "{y}" }, scale = "{size}" },
+	{ "text", name = "said", at = { "({game_menu_width} or 0.65) * 500 + 9.4", 688.6 },
+		size = { "({game_menu_width} or 0.65) * 1000", 0 }, align = "top center", scale = 1.2, colour = "{colour}" },
+	{ "box", name = "choices", at = { "({game_menu_width} or 0.65) * 500 + 7.3", 35 }, size = { 0, 240 },
+		flow = "down", step = 40, each = { "button", text = "{text}", press = "choose", align = "center", scale = 1.2,
 			colour = "{colour}", over = 0x59FF52 } },
 }
 ```
 
-The engine gives a screen what it shows, by name. A part of that name shows it instead of what the file has, and `{name}` puts it into a text or a number. The lines of a box are given as well. `each` is what one of them looks like, and there `{text}` is the `text` of that line.
+The engine gives a screen what it shows, by name. A part of that name shows it instead of what the file has, and `{name}` puts it into a text or a number. All lines of the module's `game_variables.txt` are given as well, so a module that moves the main menu there moves it here. Numbers can be worked out: `"({game_menu_width} or 0.65) * 1000"` counts with 0.65 if the module does not have that line. There are `+ - * /`, parentheses and `or`, and names can be put together, such as `{initial_{key}_button_position_x}`. The lines of a box are given as well. `each` is what one of them looks like, and there `{text}` is the `text` of that line.
 
 | Screen | Is given | Presses |
 |---|---|---|
@@ -76,7 +77,7 @@ A press does the same on every screen, so a game menu can have a button for `qui
 
 - [ ] `tutorial` and `multiplayer` are off, and on the bar of the map `notes`, `inventory`, `character` and `party`.
 - [ ] The grey lines of the options do nothing yet. Keys can be seen, and not changed.
-- [ ] The screen of saved games has not been compared with the original.
+- [ ] The screen of saved games lies as `game_variables.txt` says, and has not been compared with the original.
 
 What stands at the beginning of a file:
 
@@ -94,7 +95,7 @@ What a part can have:
 | All | `name`, `at`, `scale`, `alpha`, `tooltip` | `scale` is one number, or one across and one up |
 | | `colour` | `0xRRGGBB`, or red, green and blue from 0 to 1. A mesh takes it as light |
 | | `when` | It is there only while the state of the page is like this, such as `when = { page = "sound" }` |
-| `picture` | `mesh` | A name in the files, or a number in `meshes.txt` |
+| `picture` | `mesh`, `size` | A name in the files, or a number in `meshes.txt`. With `size` it is stretched to that width and height, whatever its own are |
 | `text`, `button` | `text` | Words, or `{ name = "ui_options", en = "Options", zh = "选项" }`: the text of that name in the language files, or else that of the language |
 | | `size`, `align` | How wide its lines are, and `left`, `center` or `right`. With `top` it hangs from its place, and otherwise it grows upwards |
 | | `rim`, `single` | With a rim. On one line, however long it is |
@@ -112,6 +113,7 @@ What a part can have:
 | | `tableau`, `value` | In place of a person: a number in `tableau_materials.txt`, and what its script is told |
 | `box` | `each`, `lines`, `step` | One line, the lines if nobody gives any, and how far it is from one to the next. They go down from the upper edge. If there are too many they begin higher, so that the last one stays in the box. Without `each`, the parts of the box itself lie like this |
 | | `flow`, `columns` | `"down"`, or `"grid"` with so many in a row. Then `step` has two numbers, across and down |
+| | `below` | The name of a text before it. The lines go down if it reaches them, as far as the box has room |
 | | `size`, `scroll`, `bar` | How large it is. With `scroll` it cuts off what is beyond it, and scrolls. `bar` is how many times as wide the bar is |
 
 The inventory, the character, the party, the notes, trade, and the bars and messages of a battle are written in the same way. Their data come from operations of module scripts, such as `game.troop_get_inventory_slot`, so your own screens get the same.
@@ -268,7 +270,7 @@ Public descriptions do not say these. They were read from pictures of the runnin
 | `ti_on_presentation_run` | Once for each picture |
 | Opening another screen | The script that says `start_presentation` runs to its end first, and then the first trigger of the new one |
 
-- [ ] Not compared with the original yet: how several screens lie over each other, which way a list opens, what follows on the last thing in a label with arrows, the colour of a plain button under the pointer, and how far the wheel scrolls.
+- [ ] Not compared with the original yet: how the choices of a menu go down for a long text, how several screens lie over each other, which way a list opens, what follows on the last thing in a label with arrows, the colour of a plain button under the pointer, and how far the wheel scrolls.
 
 <a id="operations"></a>
 ## Where each operation goes

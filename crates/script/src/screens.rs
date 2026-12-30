@@ -13,6 +13,8 @@ use openwarband_screens::{
     Act, Aim, Data, Datum, Flags, Happened, Kind, Part, Place, Press, Screen, Speech, Spot, What,
 };
 
+use std::collections::BTreeMap;
+
 /// Kinds of events of presentations, by the numbers of `header_triggers.py`.
 const STATE_CHANGE: i64 = -62;
 const ENTER_LEAVE: i64 = -63;
@@ -23,6 +25,20 @@ const UNITS: f32 = 1000.0;
 /// Red, green and blue of a number such as 0xFF8000.
 fn color(number: i64) -> [f32; 3] {
     [16, 8, 0].map(|shift| (number >> shift & 0xff) as f32 / 255.0)
+}
+
+/// The variables of a module for the files of screens: numbers, and texts where they are none.
+pub(crate) fn variables(written: &BTreeMap<String, String>) -> Data {
+    let datum = |text: &str| {
+        // Some lines have a remark behind them.
+        let text = text.split('#').next().unwrap_or_default().trim();
+        let number = match text.strip_prefix("0x") {
+            Some(digits) => u32::from_str_radix(digits, 16).ok().map(f64::from),
+            None => text.parse().ok().filter(|number: &f64| number.is_finite()),
+        };
+        number.map_or_else(|| Datum::Text(text.to_owned()), Datum::Number)
+    };
+    written.iter().map(|(name, text)| (name.clone(), datum(text))).collect()
 }
 
 fn alpha(number: i64) -> f32 {

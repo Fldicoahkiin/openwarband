@@ -97,6 +97,17 @@ pub enum Kind {
     SimpleTextBox,
 }
 
+/// How something makes room for a text above it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Below {
+    /// The number of the text.
+    pub part: i64,
+    /// Where the text has to end for everything to stay in its place.
+    pub top: f32,
+    /// How far down it can go.
+    pub most: f32,
+}
+
 /// What changes over some time.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Aim {
@@ -154,6 +165,10 @@ pub struct Part {
     /// It lies nearer than what was made after it by so much.
     pub lift: f32,
     pub changes: Vec<Change>,
+    /// It goes down to make room for a text above it.
+    pub below: Option<Below>,
+    /// A mesh is stretched to this width and height, whatever its own are.
+    pub fit: Option<Place>,
     /// How much wider than usual the bar beside it is if it scrolls.
     pub bar: f32,
     /// Whom it shows, and how.
@@ -189,6 +204,8 @@ impl Part {
             scrolled: [0.0; 2],
             lift: 0.0,
             changes: vec![],
+            below: None,
+            fit: None,
             bar: 1.0,
             view: None,
         }

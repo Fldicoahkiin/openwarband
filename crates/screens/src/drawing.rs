@@ -9,7 +9,7 @@ use crate::{
     controls::{self, Mesh},
     text::MARGIN,
 };
-use std::rc::Rc;
+use std::{collections::BTreeMap, rc::Rc};
 
 /// A corner of a flat mesh. Its place is in parts of the screen's width.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -283,6 +283,13 @@ impl Drawing<'_> {
     }
 
     /// Draws a mesh, and gives the room that it takes.
+    fn shapes(&self, mesh: &Mesh) -> Rc<[Shape]> {
+        match mesh {
+            Mesh::Number(number) => self.shelf.mesh(*number),
+            Mesh::Named(name) => self.shelf.named(name),
+        }
+    }
+
     fn mesh(&mut self, mesh: Mesh, part: &Part, place: [Place; 2], edges: Edges) -> Edges {
         self.turned(mesh, part, place, part.turn, edges)
     }
@@ -295,11 +302,7 @@ impl Drawing<'_> {
         turn: Option<[[f32; 3]; 3]>,
         edges: Edges,
     ) -> Edges {
-        let shelf = self.shelf;
-        let shapes = match mesh {
-            Mesh::Number(number) => shelf.mesh(number),
-            Mesh::Named(name) => shelf.named(&name),
-        };
+        let shapes = self.shapes(&mesh);
         let first = self.quads.len();
         for shape in shapes.iter() {
             let paint = Paint::Picture(shape.picture, shape.blending);
@@ -360,6 +363,8 @@ impl Drawing<'_> {
         // Where each part lies, and what it is seen within. A part comes after the one that it lies in.
         let mut rooms: Vec<Option<(Place, Edges)>> = Vec::with_capacity(screen.parts().len());
         let tops = tops(screen, shelf);
+        // Where the texts end that others make room for.
+        let mut ends = BTreeMap::new();
         for (number, part) in (0..).zip(screen.parts()) {
             let around = match part.inside {
                 Some(n) => rooms.get(n as usize).copied().flatten(),
@@ -369,7 +374,12 @@ impl Drawing<'_> {
                 rooms.push(None);
                 continue;
             };
-            let at = [from[0] + part.at[0], from[1] + part.at[1]];
+            let mut at = [from[0] + part.at[0], from[1] + part.at[1]];
+            if let Some(below) = part.below
+                && let Some(end) = ends.get(&below.part)
+            {
+                at[1] += (end - UNDER_TEXT - below.top).clamp(-below.most.max(0.0), 0.0);
+            }
             let presentation = screen.presentation;
             let spot = |zone, edges| Spot {
                 presentation,
@@ -408,6 +418,9 @@ impl Drawing<'_> {
                     };
                     let [r, g, b, _] = controls::letters(part, touch, self.controls.over());
                     let area = self.text(&label, up, [r, g, b, part.alpha], edges);
+                    if !part.text.is_empty() {
+                        ends.insert(i64::from(number), area[1]);
+                    }
                     self.spot(TEXTS, spot(Zone::Whole, area), edges);
                 }
                 Kind::Mesh(_) | Kind::Named => {
@@ -416,7 +429,11 @@ impl Drawing<'_> {
                         _ => Mesh::Named(part.text.clone()),
                     };
                     let first = self.pieces.len();
-                    let area = self.mesh(mesh, part, [at, part.scale], edges);
+                    let shapes = self.shapes(&mesh);
+                    let own = part.fit.and_then(|fit| Some([fit, extent(&shapes)?]));
+                    let scale =
+                        own.map_or(part.scale, |[fit, own]| [fit[0] / own[0], fit[1] / own[1]]);
+                    let area = self.mesh(mesh, part, [at, scale], edges);
                     let order = self.pieces.get(first).map_or(0, |piece| piece.order);
                     self.spot(order, spot(Zone::Whole, area), edges);
                 }
@@ -553,6 +570,9 @@ fn top(shapes: &[Shape]) -> f32 {
     corners.fold(0.0, |high, corner| corner.place[1].max(high)) * 1000.0
 }
 
+/// Units between a text and what makes room for it.
+const UNDER_TEXT: f32 = 10.0;
+
 /// How wide and how high a mesh is, if there is any of it.
 fn extent(shapes: &[Shape]) -> Option<Place> {
     let corners = shapes.iter().flat_map(|shape| &shape.corners);
@@ -610,7 +630,7 @@ pub fn draw(screens: &Screens, shelf: &dyn Shelf, [width, height]: [f32; 2]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Aim, Opened};
+    use crate::{Aim, Data, Datum, Opened, Pages, Speech};
 
     #[derive(Debug)]
     struct Few {
@@ -727,6 +747,29 @@ mod tests {
         let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() + (a[1] - b[1]).abs() < 1e-6;
         assert!(near(made.quads[0].uvs[0], [0.1, 0.2]) && near(made.quads[0].uvs[2], [0.2, 0.3]));
         assert_eq!(made.quads[0].colors, [[0, 0, 0, 255]; 4]);
+    }
+
+    #[test]
+    fn choices_go_down_for_a_long_text_as_far_as_there_is_room() {
+        let words = |_: &str| None;
+        let speech = Speech { words: &words, language: "en", taken: &|_| true };
+        // Of two choices, the first has its foot at 195 and can go down by 160.
+        let feet = |rows: usize| -> Vec<f32> {
+            let line = Data::from([("text".to_owned(), Datum::Text("A".into()))]);
+            let data = Data::from([
+                ("said".to_owned(), Datum::Text(vec!["A"; rows].join("^"))),
+                ("choices".to_owned(), Datum::Lines(vec![line; 2])),
+            ]);
+            let mut screens = Screens::default();
+            screens.show(&Pages::default(), "menu", Some((&data, &speech)));
+            let drawn = draw(&screens, &few(), [1000.0, 750.0]);
+            let choices = drawn.spots.iter().filter(|spot| spot.part >= 2);
+            choices.map(|spot| spot.at[1]).collect()
+        };
+        assert_eq!(feet(3), [235.0, 195.0]);
+        let moved = feet(24)[0];
+        assert!((76.0..234.0).contains(&moved), "{moved}");
+        assert_eq!(feet(100), [75.0, 35.0]);
     }
 
     #[test]

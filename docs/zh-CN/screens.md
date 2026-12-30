@@ -51,15 +51,16 @@ return {
 
 	{ "picture", mesh = "load_window" },
 	{ "picture", name = "background", mesh = "{background}" },
-	{ "text", name = "said", at = { 334.4, 688.6 }, size = { 650, 0 }, align = "top center", scale = 1.2,
-		colour = "{colour}" },
-	{ "box", name = "choices", at = { 332.3, 35 }, size = { 0, 240 }, flow = "down", step = 40,
-		each = { "button", text = "{text}", press = "choose", align = "center", scale = 1.2,
+	{ "view", name = "drawing", tableau = "{tableau}", value = "{value}", at = { "{x}", "{y}" }, scale = "{size}" },
+	{ "text", name = "said", at = { "({game_menu_width} or 0.65) * 500 + 9.4", 688.6 },
+		size = { "({game_menu_width} or 0.65) * 1000", 0 }, align = "top center", scale = 1.2, colour = "{colour}" },
+	{ "box", name = "choices", at = { "({game_menu_width} or 0.65) * 500 + 7.3", 35 }, size = { 0, 240 },
+		flow = "down", step = 40, each = { "button", text = "{text}", press = "choose", align = "center", scale = 1.2,
 			colour = "{colour}", over = 0x59FF52 } },
 }
 ```
 
-要显示什么由引擎按名称给。同名的部件显示给的内容，不用文件里写的；`{名称}` 把它填进文字或数字里。框里的行也是给的，`each` 是一行的样子，里面的 `{text}` 是那一行的 `text`。
+要显示什么由引擎按名称给。同名的部件显示给的内容，不用文件里写的；`{名称}` 把它填进文字或数字里。模组 `game_variables.txt` 里的每一行也按名称给，所以在那里挪过主菜单的模组，这里也跟着挪。数字可以算：`"({game_menu_width} or 0.65) * 1000"` 在模组没有那一行时用 0.65。能用 `+ - * /`、括号和 `or`，名称也可以拼出来，例如 `{initial_{key}_button_position_x}`。框里的行也是给的，`each` 是一行的样子，里面的 `{text}` 是那一行的 `text`。
 
 | 屏 | 给它什么 | 按下的名称 |
 |---|---|---|
@@ -76,7 +77,7 @@ return {
 
 - [ ] `tutorial` 和 `multiplayer` 还关着，大地图那一条上的 `notes`、`inventory`、`character` 和 `party` 也是。
 - [ ] 选项里灰着的几行还没有接到引擎。按键只能看，还不能改。
-- [ ] 载入游戏那一屏还没有和原版对照过。
+- [ ] 载入游戏那一屏照 `game_variables.txt` 排，还没有和原版对照过。
 
 文件开头可以写：
 
@@ -94,7 +95,7 @@ return {
 | 全部 | `name`、`at`、`scale`、`alpha`、`tooltip` | `scale` 写一个数，或者横竖各一个 |
 | | `colour` | `0xRRGGBB`，或者红、绿、蓝各 0 到 1。网格把它当作光 |
 | | `when` | 页面状态是这样时才有，例如 `when = { page = "sound" }` |
-| `picture` | `mesh` | 文件里网格的名称，或 `meshes.txt` 里的编号 |
+| `picture` | `mesh`、`size` | 文件里网格的名称，或 `meshes.txt` 里的编号。写了 `size` 就拉成这么宽这么高，不管网格原来多大 |
 | `text`、`button` | `text` | 文字，或者 `{ name = "ui_options", en = "Options", zh = "选项" }`：先找语言文件里这个名称的文字，没有就用这种语言的 |
 | | `size`、`align` | 一行多宽，和 `left`、`center`、`right`。加上 `top` 从放的位置往下排，不加就往上长 |
 | | `rim`、`single` | 描边。只排一行，多长都不换 |
@@ -112,6 +113,7 @@ return {
 | | `tableau`、`value` | 不放人，改放一个 tableau：`tableau_materials.txt` 里的编号，和告诉它脚本的数 |
 | `box` | `each`、`lines`、`step` | 一行的样子，没有人给时用的行，隔多远一行。从上边往下排，放不下就从更高处开始，最后一行不出框。不写 `each` 时，框里的部件自己这样排 |
 | | `flow`、`columns` | `"down"`，或者 `"grid"` 和一排几个，这时 `step` 写横竖两个数 |
+| | `below` | 写在它前面的一段文字的名称。文字长到碰着这些行，行就往下让，让到框的底边为止 |
 | | `size`、`scroll`、`bar` | 多大。写了 `scroll` 就裁掉超出的部分，可以滚动；`bar` 是滚动条宽几倍 |
 
 背包、角色、部队、笔记、交易、战场上的血条和消息，都用同样的写法。数据从模组脚本的操作来，例如 `game.troop_get_inventory_slot`，所以你自己的屏也拿得到。
@@ -268,7 +270,7 @@ AI 用同样的命令，还能读到屏上每个部件的名称、文字、位�
 | `ti_on_presentation_run` | 每一帧一次 |
 | 打开另一屏 | 执行 `start_presentation` 的脚本先跑完，新的一屏再跑它的第一个触发器 |
 
-- [ ] 还没有和原版对照的：几屏同时开着时的次序、下拉框往哪边打开、翻页框翻过最后一项以后到哪里、没有边框的按钮被指着时的颜色、滚轮一格滚多远。
+- [ ] 还没有和原版对照的：菜单文字很长时选项怎样往下让、几屏同时开着时的次序、下拉框往哪边打开、翻页框翻过最后一项以后到哪里、没有边框的按钮被指着时的颜色、滚轮一格滚多远。
 
 <a id="operations"></a>
 ## 每一种操作落在哪里

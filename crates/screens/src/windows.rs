@@ -13,12 +13,14 @@ use std::collections::BTreeMap;
 pub struct Pages {
     original: BTreeMap<&'static str, Page>,
     own: BTreeMap<String, Page>,
+    /// Numbers and texts that every page can use, such as those of `game_variables.txt`.
+    pub variables: Data,
 }
 
 impl Default for Pages {
     fn default() -> Self {
         let read = |(name, text)| (name, Page::read(text).expect("the tests read them"));
-        Self { original: ORIGINAL.map(read).into(), own: BTreeMap::new() }
+        Self { original: ORIGINAL.map(read).into(), own: BTreeMap::new(), variables: Data::new() }
     }
 }
 
@@ -55,16 +57,12 @@ impl Screens {
     /// has left it. The later ones of `pages` lie over the others.
     pub fn show(&mut self, pages: &Pages, name: &str, data: Option<(&Data, &Speech)>) {
         let Some(number) = pages.number(name) else { return };
-        let turned = self.turned.get(&number);
+        let nothing = Data::new();
+        let turned = self.turned.get(&number).unwrap_or(&nothing);
         let made = data.zip(pages.get(name)).map(|((data, speech), page)| {
-            let mut all = page.start();
-            all.extend(
-                data.iter()
-                    .chain(turned.into_iter().flatten())
-                    .map(|(n, d)| (n.clone(), d.clone())),
-            );
             // It has been made once when it was read, so only what it is given can be too much.
-            page.make(number, &all, speech).unwrap_or_else(|_| Screen::empty(number))
+            let given = [turned, data, &pages.variables];
+            page.make(number, &given, speech).unwrap_or_else(|_| Screen::empty(number))
         });
         if made.is_none() {
             self.turned.remove(&number);

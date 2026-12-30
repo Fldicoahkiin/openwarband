@@ -28,7 +28,7 @@ return {
 	},
 	saved_game = {
 		{ "picture", mesh = "restore_game_panel", over = "restore_game_panel_down", on = "restore_game_panel_down",
-			scale = 0.45, touch = "whole" },
+			touch = "whole" },
 	},
 	wide_number = {
 		{ "picture", mesh = "text_box_border_l", scale = { 0.25, 0.23 }, touch = "typing" },

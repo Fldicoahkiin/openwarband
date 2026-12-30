@@ -497,6 +497,8 @@ impl Machine {
         let mut machine = Self::new(program, texts, state);
         machine.tables = Arc::new(Tables { menus, lines, tableaus });
         machine.triggers = triggers;
+        // The screens of the engine lie as the module says.
+        machine.pages.variables = crate::screens::variables(&data.game_variables);
         machine.data = Arc::new(data);
         machine.words = translation;
         machine.folder = Some(folder.clone());
