@@ -1,0 +1,339 @@
+//! A scene in which something goes on: a battle, a visit to a town, a talk.
+
+use crate::{
+    Actions, Item, ItemKind,
+    agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
+};
+use glam::Vec2;
+use openwarband_table::{Words, say};
+use std::{collections::BTreeMap, sync::Arc};
+
+/// People and horses in one mission, over all of its time.
+const MOST_AGENTS: usize = 60_000;
+/// Places to come in, and what single people are to each other, in one mission.
+const MOST_ENTRIES: i64 = 1024;
+const MOST_RELATIONS: usize = 1 << 16;
+pub const TEAMS: usize = 8;
+pub const DIVISIONS: usize = 9;
+
+/// The orders that a division follows. All numbers are those of `header_mission_templates.py`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Orders {
+    /// `mordr_`.
+    pub movement: i32,
+    /// `rordr_`.
+    pub riding: i32,
+    /// `wordr_`.
+    pub weapons: i32,
+    /// `aordr_`.
+    pub hold_fire: i32,
+    pub at: Frame,
+    /// How often it has been told to spread out, less how often to stand closer.
+    pub apart: i32,
+    pub rows: i32,
+    /// Whether it does what the player says.
+    pub listens: bool,
+}
+
+/// `mordr_` that change something else than where to go.
+mod mordr {
+    pub const MOUNT: i64 = 3;
+    pub const DISMOUNT: i64 = 4;
+    pub const STAND_CLOSER: i64 = 7;
+    pub const SPREAD_OUT: i64 = 8;
+    pub const USE_BLUNT_WEAPONS: i64 = 9;
+    pub const USE_ANY_WEAPON: i64 = 10;
+    pub const HOLD_FIRE: i64 = 12;
+    pub const FIRE_AT_WILL: i64 = 13;
+    pub const USE_MELEE_WEAPONS: i64 = 15;
+    pub const USE_RANGED_WEAPONS: i64 = 16;
+    pub const FIRE_AT_MY_COMMAND: i64 = 17;
+    pub const RIGHT_FIRE_NOW: i64 = 21;
+    pub const FORM_1_ROW: i64 = 22;
+    pub const FORM_5_ROW: i64 = 26;
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Team {
+    /// To each team: below 0 are enemies, above it friends.
+    pub relations: [i32; TEAMS],
+    pub leader: Option<AgentId>,
+    pub divisions: [Orders; DIVISIONS],
+}
+
+/// Where people come into the scene.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Entry {
+    pub frame: Frame,
+    /// The scene has none of this number, so one was made up.
+    pub generated: bool,
+}
+
+/// What a mission needs to know about its module. All of them share it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rulebook {
+    pub actions: Actions,
+    pub items: Vec<ItemKind>,
+}
+
+/// Everything about it that can change.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mission {
+    pub rules: Arc<Rulebook>,
+    pub template: u32,
+    pub scene: i64,
+    pub agents: Agents,
+    pub teams: [Team; TEAMS],
+    pub player: Option<AgentId>,
+    /// Teams that defend. The others attack.
+    pub defenders: [bool; TEAMS],
+    /// Seconds since it began.
+    pub time: f64,
+    /// When each of the three clocks for scripts was set to 0.
+    pub clocks: [f64; 3],
+    pub time_speed: f32,
+    pub(crate) entries: BTreeMap<i64, Entry>,
+    /// What single people are to each other, whatever their teams are.
+    relations: BTreeMap<(AgentId, AgentId), i32>,
+    /// Where the next one comes that a script calls: `set_spawn_position`.
+    pub spawns_at: Frame,
+    /// The corners of the scene.
+    pub bounds: [Vec2; 2],
+    pub advantage: i64,
+    /// When it ends, once somebody has said so.
+    pub ends: Option<f64>,
+    pub can_talk: bool,
+    pub cheers: bool,
+    pub duels: bool,
+}
+
+impl Mission {
+    pub fn new(rules: Arc<Rulebook>, template: u32, scene: i64) -> Self {
+        let friends_of = |team: usize| {
+            let mut relations = [0; TEAMS];
+            relations[team] = 1;
+            Team { relations, ..Team::default() }
+        };
+        Self {
+            rules,
+            template,
+            scene,
+            agents: Agents::default(),
+            teams: std::array::from_fn(friends_of),
+            player: None,
+            defenders: [false; TEAMS],
+            time: 0.0,
+            clocks: [0.0; 3],
+            time_speed: 1.0,
+            entries: BTreeMap::new(),
+            relations: BTreeMap::new(),
+            spawns_at: Frame::default(),
+            bounds: [Vec2::ZERO; 2],
+            advantage: 0,
+            ends: None,
+            can_talk: true,
+            cheers: true,
+            duels: false,
+        }
+    }
+
+    /// Lets somebody come. The error says why there is no room for him.
+    pub fn arrive(&mut self, who: Arrival) -> Result<AgentId, Words> {
+        if self.agents.len() >= MOST_AGENTS {
+            return Err(say!(
+                "a mission has room for {MOST_AGENTS} agents",
+                "一场任务最多 {MOST_AGENTS} 个 agent"
+            ));
+        }
+        Ok(self.agents.add(who))
+    }
+
+    pub fn team(&self, number: i64) -> Option<&Team> {
+        usize::try_from(number).ok().and_then(|number| self.teams.get(number))
+    }
+
+    pub fn team_mut(&mut self, number: i64) -> Option<&mut Team> {
+        usize::try_from(number).ok().and_then(|number| self.teams.get_mut(number))
+    }
+
+    /// What two teams are to each other. Each of them has the same opinion.
+    pub fn set_relation(&mut self, one: i64, other: i64, value: i32) {
+        let numbers = [one, other].map(|n| usize::try_from(n).ok().filter(|n| *n < TEAMS));
+        if let [Some(one), Some(other)] = numbers {
+            self.teams[one].relations[other] = value.signum();
+            self.teams[other].relations[one] = value.signum();
+        }
+    }
+
+    /// For whom an agent fights: himself, or for a horse whoever rides it.
+    fn fights_as(&self, id: AgentId) -> (AgentId, i32) {
+        if self.agents.kinds[id] == Kind::Human {
+            return (id, self.agents.sides[id].team);
+        }
+        match self.agents.riding[id].rider.filter(|rider| self.agents.is_alive(*rider)) {
+            Some(rider) => (rider, self.agents.sides[rider].team),
+            None => (id, -1),
+        }
+    }
+
+    /// Below 0 for an enemy, above it for a friend. What single people are to each other goes before what
+    /// their teams are.
+    pub fn relation(&self, one: AgentId, other: AgentId) -> i32 {
+        let ((one, own_team), (other, team)) = (self.fights_as(one), self.fights_as(other));
+        if let Some(value) = self.relations.get(&(one, other)) {
+            return *value;
+        }
+        let relations = self.team(own_team.into()).map(|own| own.relations);
+        let to = usize::try_from(team).ok();
+        relations.zip(to).and_then(|(own, to)| own.get(to).copied()).unwrap_or(0)
+    }
+
+    /// Says what somebody is to one single other one. The error says why there is no room for it.
+    pub fn relate(&mut self, one: AgentId, other: AgentId, value: i32) -> Result<(), Words> {
+        let key = (one, other);
+        if self.relations.len() >= MOST_RELATIONS && !self.relations.contains_key(&key) {
+            return Err(say!(
+                "single agents have {MOST_RELATIONS} relations to each other, and there is no room for more",
+                "单个 agent 之间的关系已有 {MOST_RELATIONS} 条，放不下更多"
+            ));
+        }
+        self.relations.insert(key, value.signum());
+        Ok(())
+    }
+
+    /// Lets his team decide again what everybody is to him. Gives how many there were.
+    pub fn unrelate(&mut self, one: AgentId) -> usize {
+        let own: Vec<_> =
+            self.relations.range((one, 0)..=(one, usize::MAX)).map(|(k, _)| *k).collect();
+        own.iter().for_each(|key| _ = self.relations.remove(key));
+        own.len()
+    }
+
+    pub fn entry(&self, number: i64) -> Option<Entry> {
+        self.entries.get(&number).copied()
+    }
+
+    /// Puts a place where people come in. False if there can be none of this number.
+    pub fn set_entry(&mut self, number: i64, entry: Entry) -> bool {
+        let good = (0..MOST_ENTRIES).contains(&number);
+        if good {
+            self.entries.insert(number, entry);
+        }
+        good
+    }
+
+    /// Whether somebody is on the side of the player.
+    pub fn is_ally(&self, id: AgentId) -> bool {
+        self.player.is_some_and(|player| id == player || self.relation(id, player) > 0)
+    }
+
+    pub fn defends(&self, id: AgentId) -> bool {
+        let team = usize::try_from(self.fights_as(id).1).ok();
+        team.is_some_and(|team| self.defenders.get(team) == Some(&true))
+    }
+
+    /// Seconds since one of the clocks was set to 0.
+    pub fn clock(&self, which: usize) -> f64 {
+        self.time - self.clocks[which]
+    }
+
+    /// Gives an order to a division, or to all of them with 9. Those who were in it when they came go
+    /// back to it.
+    pub fn order(&mut self, team: i64, division: i64, order: i64) {
+        use mordr::*;
+        let Some(orders) = self.orders_mut(team, division) else { return };
+        for orders in orders {
+            match order {
+                MOUNT => orders.riding = 1,
+                DISMOUNT => orders.riding = 2,
+                STAND_CLOSER => orders.apart = orders.apart.saturating_sub(1),
+                SPREAD_OUT => orders.apart = orders.apart.saturating_add(1),
+                USE_ANY_WEAPON => orders.weapons = 0,
+                USE_BLUNT_WEAPONS => orders.weapons = 1,
+                USE_MELEE_WEAPONS => orders.weapons = 2,
+                USE_RANGED_WEAPONS => orders.weapons = 3,
+                HOLD_FIRE | FIRE_AT_MY_COMMAND => orders.hold_fire = 1,
+                FIRE_AT_WILL..=RIGHT_FIRE_NOW if order != 14 => orders.hold_fire = 0,
+                FORM_1_ROW..=FORM_5_ROW => orders.rows = (order - FORM_1_ROW + 1) as i32,
+                _ => orders.movement = order as i32,
+            }
+        }
+        for side in &mut self.agents.sides {
+            if i64::from(side.team) == team && division_is(division, side.own_division) {
+                side.division = side.own_division;
+            }
+        }
+    }
+
+    /// The orders of one division, or of all with 9.
+    pub fn orders_mut(
+        &mut self,
+        team: i64,
+        division: i64,
+    ) -> Option<impl Iterator<Item = &mut Orders>> {
+        let divisions = &mut self.team_mut(team)?.divisions;
+        let wanted = move |(n, _): &(usize, &mut Orders)| division_is(division, *n as i32);
+        Some(divisions.iter_mut().enumerate().filter(wanted).map(|(_, orders)| orders))
+    }
+
+    /// Moves somebody into another team, and into its group of the same number.
+    pub fn set_team(&mut self, id: AgentId, team: i32) {
+        let side = &mut self.agents.sides[id];
+        *side = Side { team, group: team, ..*side };
+    }
+
+    /// Lets somebody hold what is in one of his places, or nothing. What needs both hands leaves the left
+    /// one empty, and a shield goes into it.
+    pub fn hold(&mut self, id: AgentId, place: Option<usize>) {
+        use crate::{ItemType, itp};
+        let items = &self.rules.items;
+        let gear = &mut self.agents.gear[id];
+        let kind = |item: Option<Item>| item.and_then(|item| items.get(item.kind as usize));
+        let Some(place) = place.filter(|place| *place < WEAPON_SLOTS) else {
+            gear.held = [None; 2];
+            return;
+        };
+        let Some(wanted) = kind(gear.items[place]) else { return };
+        if wanted.what == ItemType::Shield {
+            gear.held[1] = Some(place as u8);
+            return;
+        }
+        gear.held[0] = Some(place as u8);
+        let both = wanted.has(itp::TWO_HANDED)
+            || matches!(wanted.what, ItemType::Bow | ItemType::Crossbow | ItemType::Musket);
+        let is_shield =
+            |n: &usize| kind(gear.items[*n]).is_some_and(|k| k.what == ItemType::Shield);
+        let shield = (0..WEAPON_SLOTS).find(is_shield).filter(|_| !both);
+        gear.held[1] = shield.map(|n| n as u8);
+    }
+
+    /// Takes health away, or gives it. True if he has fallen from it. He dies or is only wounded, as is
+    /// said, and gets up again if he cannot die.
+    pub fn hurt(&mut self, id: AgentId, points: f32, wounded: bool) -> bool {
+        let time = self.time;
+        let life = &mut self.agents.lives[id];
+        if life.status != Status::Alive {
+            return false;
+        }
+        life.health = (life.health - points).clamp(0.0, life.most);
+        if life.health > 0.0 {
+            return false;
+        }
+        if life.cannot_die {
+            life.health = 1.0;
+            return false;
+        }
+        life.status = if wounded { Status::Wounded } else { Status::Dead };
+        life.until = Some(time);
+        self.agents.mount(id, None);
+        if let Some(rider) = self.agents.riding[id].rider {
+            self.agents.mount(rider, None);
+        }
+        true
+    }
+}
+
+/// Whether an order to a division counts for this one. 9 are all.
+fn division_is(wanted: i64, own: i32) -> bool {
+    wanted == DIVISIONS as i64 || wanted == i64::from(own)
+}

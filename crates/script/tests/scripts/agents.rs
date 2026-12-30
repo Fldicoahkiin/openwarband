@@ -1,0 +1,503 @@
+//! What scripts do with agents and teams.
+
+use crate::support::{Module, Ready};
+use glam::Vec3;
+use openwarband_mission::{
+    Actions, Arrival, Entry, Frame, Gear, Item, ItemKind, Kind, Mission, Origin, Rulebook, Side,
+    Status,
+};
+use openwarband_script::{Thing, Troop};
+use std::sync::Arc;
+
+/// A sword that can also be held the other way, a shield, a bow with arrows, a helmet, a horse, and a
+/// two-handed axe.
+const ITEMS: &str = "itemsfile version 3
+8
+ itm_sword Sword Swords 1 sword 0 541065218 0 100 0 1.5 100 0 0 0 0 0 95 0 100 0 280 28 
+ 0
+0
+ itm_sword_alt Sword Swords 1 sword 0 2097156 0 100 0 1.5 100 0 0 0 0 0 95 0 100 0 280 28 
+ 0
+0
+ itm_shield Shield Shields 1 shield 0 7 0 100 0 2.0 100 0 0 0 0 200 90 0 50 0 0 0 
+ 0
+0
+ itm_bow Bow Bows 1 bow 0 8 0 100 0 1.0 100 0 0 0 0 0 90 50 0 0 270 0 
+ 0
+0
+ itm_arrows Arrows Arrows 1 arrows 0 5 0 100 0 3.0 100 0 0 0 0 0 0 0 0 30 257 0 
+ 0
+0
+ itm_helmet Helmet Helmets 1 helmet 0 12 0 100 0 1.0 100 30 0 0 0 0 0 0 0 0 0 0 
+ 0
+0
+ itm_horse Horse Horses 1 horse 0 1 0 100 0 0.0 100 0 20 0 2 120 40 0 0 0 15 0 
+ 0
+0
+ itm_axe Axe Axes 1 axe 0 2097155 0 100 0 5.0 100 0 0 0 0 0 90 0 100 0 0 45 
+ 0
+0
+";
+const SWORD: u32 = 0;
+const SHIELD: u32 = 2;
+const BOW: u32 = 3;
+const ARROWS: u32 = 4;
+const HELMET: u32 = 5;
+const HORSE: u32 = 6;
+const AXE: u32 = 7;
+
+const ACTIONS: &str = "2
+ stand 0 16777216  1
+  3.000000 anim_human 50 52 1342177280 0 0.000000 0.000000 0.000000  0.250000 
+ cheer 0 33554496  1
+  2.500000 cheer 0 45 5 0 0.000000 0.000000 0.000000  0.000000 
+";
+
+fn rules() -> Arc<Rulebook> {
+    let table = |file: &str, text: &str| openwarband_module::read(file, text.into()).unwrap();
+    let actions = Actions::new(&table("actions.txt", ACTIONS)).unwrap();
+    Arc::new(Rulebook { actions, items: ItemKind::all(&table("item_kinds1.txt", ITEMS)) })
+}
+
+fn soldier(troop: i64, team: i32, at: Vec3, things: &[u32]) -> Arrival {
+    let mut gear = Gear::default();
+    let rules = rules();
+    for (place, kind) in gear.items.iter_mut().zip(things) {
+        *place = Some(Item::new(&rules.items, *kind, 0));
+    }
+    Arrival {
+        kind: Kind::Human,
+        origin: Origin { troop, party: 7, entry: team.into(), dna: 1234 },
+        at: Frame::upright(at, 0.0),
+        health: 60.0,
+        side: Side { team, group: team, class: 0, division: 1, own_division: 1 },
+        gear,
+        scale: 1.0,
+    }
+}
+
+/// The player with a sword and a shield on a horse, one of his own men with a bow, and two enemies.
+fn ready(script: &str) -> Ready {
+    let mut ready = Module::default().script("go", script).machine();
+    let mut mission = Mission::new(rules(), 3, 12);
+    let all = [
+        soldier(0, 0, Vec3::new(1.0, 2.0, 0.5), &[SWORD, SHIELD]),
+        soldier(5, 0, Vec3::new(1.0, 4.0, 0.0), &[BOW, ARROWS, ARROWS, AXE]),
+        soldier(9, 1, Vec3::new(1.0, 20.0, 0.0), &[SWORD]),
+        soldier(9, 1, Vec3::new(1.0, 30.0, 0.0), &[SWORD]),
+    ];
+    for who in all {
+        mission.arrive(who).unwrap();
+    }
+    let mut gear = Gear::default();
+    gear.items[8] = Some(Item::new(&mission.rules.items, HORSE, 0));
+    let horse = Arrival { kind: Kind::Horse, gear, ..soldier(-1, -1, Vec3::ZERO, &[]) };
+    let horse = mission.arrive(horse).unwrap();
+    mission.agents.mount(0, Some(horse));
+    mission.agents.put(horse, Frame::upright(Vec3::new(1.0, 2.0, 0.5), 0.0));
+    mission.player = Some(0);
+    mission.set_relation(0, 1, -1);
+    mission.defenders[1] = true;
+    mission.hold(0, Some(0));
+    mission.hold(1, Some(0));
+    ready.machine.mission = Some(Box::new(mission));
+    ready
+}
+
+fn registers<const N: usize>(ready: &Ready) -> [i64; N] {
+    std::array::from_fn(|n| ready.machine.state.registers[n + 1])
+}
+
+/// Runs a script, and gives the first registers behind that with the number 0.
+fn told<const N: usize>(script: &str) -> [i64; N] {
+    let mut ready = ready(script);
+    assert!(ready.run("go"), "it fails");
+    let mistakes: Vec<_> =
+        ready.machine.mistakes().map(|m| (m.operation, m.why.en.clone())).collect();
+    assert!(mistakes.is_empty(), "{mistakes:?}");
+    registers(&ready)
+}
+
+#[test]
+fn a_loop_goes_over_everybody_who_is_there() {
+    let found = told::<4>(
+        "assign reg1 0
+         assign reg2 0
+         assign reg3 0
+         set_fixed_point_multiplier 100
+         init_position pos1
+         position_set_x pos1 100
+         position_set_y pos1 300
+         try_for_agents :one
+         val_add reg1 1
+         agent_is_human :one
+         val_add reg2 1
+         agent_get_team :team :one
+         eq :team 1
+         val_add reg3 1
+         try_end
+         assign reg4 0
+         try_for_agents :one pos1 200
+         val_add reg4 1
+         try_end",
+    );
+    // The player, his man and his horse are near.
+    assert_eq!(found, [5, 4, 2, 3]);
+}
+
+#[test]
+fn scripts_ask_who_somebody_is() {
+    let found = told::<10>(
+        "get_player_agent_no :player
+         agent_get_troop_id reg1 1
+         agent_get_party_id reg2 :player
+         agent_get_entry_no reg3 2
+         agent_get_horse reg4 :player
+         agent_get_rider reg5 reg4
+         agent_get_horse reg6 1
+         agent_get_item_id reg7 reg4
+         agent_get_troop_id reg8 reg4
+         agent_get_division reg9 1
+         agent_get_team reg10 3
+         agent_is_ally 1
+         neg|agent_is_ally 2
+         agent_is_non_player 1
+         neg|agent_is_non_player :player
+         agent_is_defender 2
+         neg|agent_is_defender 1
+         agent_is_ally reg4
+         teams_are_enemies 0 1
+         neg|teams_are_enemies 0 0",
+    );
+    assert_eq!(found, [5, 7, 1, 4, 0, -1, i64::from(HORSE), -1, 1, 1]);
+}
+
+#[test]
+fn a_rider_is_moved_with_his_horse() {
+    let mut ready = ready(
+        "set_fixed_point_multiplier 100
+         agent_get_position pos1 0
+         position_get_x reg1 pos1
+         position_get_y reg2 pos1
+         position_get_z reg3 pos1
+         position_move_y pos1 1000
+         position_rotate_z pos1 90
+         agent_set_position 4 pos1
+         agent_get_position pos2 0
+         position_get_y reg4 pos2
+         position_get_rotation_around_z reg5 pos2",
+    );
+    assert!(ready.run("go"));
+    assert_eq!(registers(&ready), [100, 200, 50, 1200, 90]);
+}
+
+#[test]
+fn health_is_counted_in_points_and_in_hundredths() {
+    let found = told::<5>(
+        "agent_set_hit_points 2 50
+         store_agent_hit_points reg1 2 1
+         agent_set_hit_points 2 45 1
+         store_agent_hit_points reg2 2
+         agent_set_max_hit_points 2 200
+         store_agent_hit_points reg3 2
+         agent_set_max_hit_points 2 30 1
+         store_agent_hit_points reg4 2 1
+         agent_set_hit_points 2 500
+         store_agent_hit_points reg5 2 1",
+    );
+    assert_eq!(found, [30, 75, 38, 30, 30]);
+}
+
+#[test]
+fn shots_and_weapons_are_given_and_taken() {
+    let found = told::<12>(
+        "agent_get_wielded_item reg1 0 0
+         agent_get_wielded_item reg2 0 1
+         agent_get_wielded_item reg3 1 1
+         agent_get_ammo reg4 1 1
+         agent_set_ammo 1 itm_4 40
+         agent_get_ammo_for_slot reg5 1 1
+         agent_get_ammo_for_slot reg6 1 2
+         agent_refill_ammo 1
+         agent_get_ammo reg7 1 0
+         agent_set_wielded_item 1 itm_7
+         agent_get_ammo reg8 1 1
+         agent_set_wielded_item 0 itm_1
+         agent_get_wielded_item reg9 0 0
+         agent_equip_item 0 itm_5
+         agent_get_item_slot reg10 0 4
+         agent_unequip_item 0 itm_0
+         agent_get_wielded_item reg11 0 0
+         agent_equip_item 0 itm_7 3
+         agent_get_wielded_item reg12 0 1
+         agent_has_item_equipped 0 itm_7
+         neg|agent_has_item_equipped 0 itm_0",
+    );
+    let [sword, shield, helmet] = [SWORD, SHIELD, HELMET].map(i64::from);
+    // An axe leaves no hand for the shield.
+    assert_eq!(found, [sword, shield, -1, 60, 30, 10, 60, 0, sword + 1, helmet, -1, -1]);
+    assert_eq!(i64::from(ARROWS), 4);
+}
+
+#[test]
+fn orders_reach_the_divisions_that_they_are_for() {
+    let found = told::<8>(
+        "team_give_order 0 1 2
+         team_give_order 0 1 12
+         team_give_order 0 1 4
+         team_give_order 0 1 15
+         team_get_movement_order reg1 0 1
+         team_get_movement_order reg2 0 0
+         team_get_hold_fire_order reg3 0 1
+         team_get_riding_order reg4 0 1
+         team_get_weapon_usage_order reg5 0 1
+         agent_set_division 1 4
+         team_give_order 0 9 1
+         team_get_movement_order reg6 0 8
+         agent_get_division reg7 1
+         team_set_leader 0 1
+         team_get_leader reg8 0
+         team_set_order_listener 0 2
+         class_is_listening_order 0 2
+         neg|class_is_listening_order 0 1
+         team_set_order_listener 0 1 1
+         class_is_listening_order 0 2
+         class_is_listening_order 0 1",
+    );
+    // With an order for all, he goes back to the division that he came in.
+    assert_eq!(found, [2, 0, 1, 2, 2, 1, 1, 1]);
+}
+
+#[test]
+fn a_script_sends_somebody_somewhere_and_lets_him_do_something() {
+    let mut ready = ready(
+        "set_fixed_point_multiplier 100
+         init_position pos1
+         position_set_x pos1 700
+         neg|agent_is_in_special_mode 1
+         agent_set_scripted_destination 1 pos1 1
+         agent_is_in_special_mode 1
+         agent_get_scripted_destination pos2 1
+         position_get_x reg1 pos2
+         agent_set_animation 1 1 1
+         agent_set_animation_progress 1 50 1
+         agent_get_animation reg2 1 1
+         agent_get_animation reg3 1 0
+         agent_get_animation_progress reg4 1 1
+         agent_set_speed_modifier 1 150
+         agent_get_speed_modifier reg5 1
+         agent_get_damage_modifier reg6 1
+         agent_add_relation_with_agent 1 0 -1
+         neg|agent_is_ally 1",
+    );
+    assert!(ready.run("go"));
+    assert_eq!(registers(&ready), [700, 1, -1, 50, 150, 100]);
+    let mission = ready.machine.mission.as_ref().unwrap();
+    assert!(mission.agents.minds[1].fights && mission.agents.minds[1].rethinks);
+}
+
+#[test]
+fn somebody_comes_with_his_horse_and_the_triggers_are_told() {
+    let mut ready = Module::default()
+        .script("nothing", "")
+        .script("told", "store_trigger_param_1 :who\nval_add $came 1\nassign $last :who")
+        .file("mission_templates.txt", |module| {
+            let told = module.operations("told");
+            format!("missionsfile version 1\n 1\nmst_one one 0  0\nOne \n\n0 \n1\n-25.000000 0.000000 0.000000 0 {told}\n\n")
+        })
+        .script("go", "set_spawn_position pos1\nspawn_agent trp_1\nassign $agent reg0")
+        .machine();
+    let thing = |item: u32| Some(Thing { item: item.into(), modifier: 0, amount: 0 });
+    // Everybody of the troop has a helmet and a horse.
+    let troop = Troop {
+        flags: 0x0140_0000,
+        attributes: vec![10],
+        things: vec![thing(SWORD), thing(HELMET), thing(HORSE)],
+        class: 2,
+        ..Troop::default()
+    };
+    ready.machine.state.campaign.troops = vec![Troop::default(), troop];
+    ready.machine.mission = Some(Box::new(Mission::new(rules(), 0, 0)));
+    assert!(ready.run("go"));
+    let mission = ready.machine.mission.as_ref().unwrap();
+    let agent = ready.global("$agent") as usize;
+    let gear = &mission.agents.gear[agent];
+    assert_eq!(mission.agents.len(), 2);
+    assert_eq!(gear.items[4].unwrap().kind, HELMET);
+    assert_eq!(gear.items[0].unwrap().kind, SWORD);
+    let horse = mission.agents.riding[agent].horse.unwrap();
+    assert_eq!(mission.agents.lives[horse].health, 120.0);
+    assert_eq!((mission.agents.sides[agent].class, mission.agents.sides[agent].division), (2, 2));
+    assert_eq!(mission.agents.lives[agent].health, 45.0);
+}
+
+#[test]
+fn clocks_and_places_of_the_mission() {
+    let mut ready = ready(
+        "store_mission_timer_a reg1
+         reset_mission_timer_b
+         store_mission_timer_b reg2
+         store_mission_timer_a_msec reg3
+         set_fixed_point_multiplier 1000
+         entry_point_get_position pos1 5
+         position_get_x reg4 pos1
+         neg|entry_point_is_auto_generated 5
+         entry_point_is_auto_generated 6
+         mission_set_time_speed 500
+         mission_get_time_speed reg5
+         set_battle_advantage -3
+         get_battle_advantage reg6
+         finish_mission 4
+         store_remaining_team_no reg7
+         store_enemy_count reg8",
+    );
+    let mission = ready.machine.mission.as_mut().unwrap();
+    mission.time = 12.5;
+    let frame = Frame::upright(Vec3::X * 8.0, 0.0);
+    assert!(mission.set_entry(5, Entry { frame, generated: false }));
+    assert!(ready.run("go"));
+    assert_eq!(registers(&ready), [12, 0, 12500, 8000, 500, -3, -1, 2]);
+    assert_eq!(ready.machine.mission.as_ref().unwrap().ends, Some(16.5));
+}
+
+#[test]
+fn what_is_not_there_is_told_and_changes_nothing() {
+    let script = "agent_get_troop_id reg1 77
+         store_agent_hit_points reg2 77
+         agent_set_team 77 1
+         get_player_agent_no reg3";
+    let mut ready = ready(script);
+    let before = ready.machine.mission.clone();
+    assert!(ready.run("go"));
+    assert_eq!(registers(&ready), [-1, 0, 0]);
+    assert_eq!(ready.machine.mission, before);
+    let mistakes: Vec<_> =
+        ready.machine.mistakes().map(|m| (m.operation, m.why.en.clone())).collect();
+    assert_eq!(mistakes.len(), 3);
+    assert_eq!(mistakes[0], ("agent_get_troop_id", "there is no agent 77".into()));
+
+    // On the map there is no mission at all.
+    ready.machine.mission = None;
+    assert!(ready.run("go"));
+    assert_eq!(registers(&ready), [-1, 0, -1]);
+}
+
+#[test]
+fn whoever_cannot_die_gets_up_again_and_others_fall_from_their_horse() {
+    let mut ready = ready("agent_is_alive 0");
+    let mission = ready.machine.mission.as_mut().unwrap();
+    mission.agents.lives[1].cannot_die = true;
+    assert!(!mission.hurt(1, 100.0, false) && mission.agents.is_alive(1));
+    assert!(!mission.hurt(0, 20.0, false) && mission.hurt(0, 50.0, true));
+    assert_eq!(mission.agents.lives[0].status, Status::Wounded);
+    assert_eq!((mission.agents.riding[0].horse, mission.agents.riding[4].rider), (None, None));
+    assert!(!ready.run("go"));
+}
+
+/// Runs this very often, and says whether the machine has put an end to it.
+fn ends(ready: &mut Ready) -> bool {
+    ready.machine.most = 1_000_000;
+    let went = ready.run("go");
+    !went && ready.machine.stopped().is_some()
+}
+
+#[test]
+fn looking_at_everybody_counts_as_work() {
+    let empty =
+        "init_position pos1\nposition_set_x pos1 9000000\ntry_for_agents :one pos1 1\ntry_end";
+    let looks = [
+        empty,
+        "store_enemy_count reg1",
+        "store_remaining_team_no reg1",
+        "agent_get_number_of_enemies_following reg1 0",
+        "team_give_order 0 9 1",
+    ];
+    for look in looks {
+        // 2000 times past 1000 people is more work than there may be, though it is little to read.
+        let mut ready = ready(&format!("try_for_range :n 0 2000\n{look}\ntry_end"));
+        let mission = ready.machine.mission.as_mut().unwrap();
+        for n in 0..1000 {
+            mission.arrive(soldier(9, 1, Vec3::X * n as f32, &[])).unwrap();
+        }
+        assert!(ends(&mut ready), "{look}");
+    }
+}
+
+#[test]
+fn entry_points_have_numbers_that_can_be() {
+    let mut ready = ready(
+        "entry_point_set_position 9 pos1
+         entry_point_set_position -1 pos1
+         try_for_range :n 1000 3000
+         entry_point_set_position :n pos1
+         try_end",
+    );
+    assert!(ready.run("go"));
+    let mission = ready.machine.mission.as_ref().unwrap();
+    assert!(mission.entry(9).is_some() && mission.entry(1023).is_some());
+    assert!(mission.entry(1024).is_none() && mission.entry(-1).is_none());
+    assert_eq!(ready.machine.mistakes().map(|m| m.times).sum::<u64>(), 1 + 1976);
+}
+
+#[test]
+fn whoever_comes_is_alive_whatever_his_troop_says() {
+    let mut ready = ready(
+        "agent_set_hit_points 5 100
+         store_agent_hit_points reg1 5 1
+         agent_set_hit_points 6 50 1
+         store_agent_hit_points reg2 6",
+    );
+    let mission = ready.machine.mission.as_mut().unwrap();
+    for health in [-20.0, f32::NAN] {
+        mission.arrive(Arrival { health, ..soldier(9, 1, Vec3::ZERO, &[]) }).unwrap();
+    }
+    assert!(ready.run("go"));
+    assert_eq!(registers(&ready), [1, 100]);
+
+    // The same through a troop, whose attributes come from the module.
+    let mut ready = Module::default().script("go", "spawn_agent trp_0").machine();
+    let troop = Troop { attributes: vec![-5000], hurt: i64::MIN, ..Troop::default() };
+    ready.machine.state.campaign.troops = vec![troop];
+    ready.machine.mission = Some(Box::new(Mission::new(rules(), 0, 0)));
+    assert!(ready.run("go"));
+    assert_eq!(ready.machine.mission.unwrap().agents.lives[0].most, 1.0);
+}
+
+#[test]
+fn there_is_an_end_to_relations_between_single_people() {
+    let mut ready = ready(
+        "try_for_agents :one
+         try_for_agents :other
+         agent_add_relation_with_agent :one :other 1
+         try_end
+         try_end",
+    );
+    let mission = ready.machine.mission.as_mut().unwrap();
+    for _ in 0..400 {
+        mission.arrive(soldier(9, 1, Vec3::ZERO, &[])).unwrap();
+    }
+    assert!(!ready.run("go"));
+    let why = &ready.machine.stopped().unwrap().why.en;
+    assert!(why.contains("no room for more"), "{why}");
+    let mission = ready.machine.mission.as_mut().unwrap();
+    assert_eq!((mission.unrelate(0), mission.unrelate(0)), (405, 0));
+}
+
+#[test]
+fn a_quiver_may_say_that_it_holds_less_than_nothing() {
+    let mut rules = Arc::unwrap_or_clone(rules());
+    rules.items[ARROWS as usize].ammo = -7;
+    rules.items[SHIELD as usize].hit_points = i32::MAX;
+    let large = Item::new(&rules.items, ARROWS, 42);
+    assert_eq!((large.ammo, large.most_ammo(&rules.items)), (0, 0));
+    assert_eq!(Item::new(&rules.items, SHIELD, 29).hit_points, i32::MAX);
+    let mut ready = ready(
+        "agent_set_ammo 1 itm_4 5
+         agent_set_item_slot_ammo 1 1 5
+         agent_refill_ammo 1
+         agent_get_ammo reg1 1 0",
+    );
+    ready.machine.mission.as_mut().unwrap().rules = Arc::new(rules);
+    assert!(ready.run("go"));
+    assert_eq!(registers(&ready), [0]);
+}

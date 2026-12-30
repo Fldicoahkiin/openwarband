@@ -17,6 +17,7 @@
 //! assert_eq!(machine.state.registers[0], 6);
 //! ```
 
+mod agents;
 mod answers;
 mod campaign;
 mod hooks;
@@ -34,6 +35,7 @@ mod save;
 mod screens;
 mod slots;
 mod state;
+mod teams;
 mod text;
 mod triggers;
 mod troops;
@@ -55,7 +57,9 @@ pub use state::{Kind, Position, Slots, State};
 pub use triggers::{Happened, Place};
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 10] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 13] = [
+    agents::OPERATIONS,
+    agents::FACTORS.as_flattened(),
     numbers::OPERATIONS,
     outside::OPERATIONS,
     parties::OPERATIONS,
@@ -63,12 +67,21 @@ const OPERATIONS: [&[(&str, machine::Does)]; 10] = [
     realms::OPERATIONS,
     screens::OPERATIONS,
     slots::OPERATIONS,
+    teams::OPERATIONS,
     triggers::OPERATIONS,
     troops::OPERATIONS,
     words::OPERATIONS,
 ];
 
+/// Whether an operation belongs to a battle or a visit, so that it does something only while one goes on.
+pub fn is_of_missions(name: &str) -> bool {
+    let all = [agents::OPERATIONS, agents::FACTORS.as_flattened(), teams::OPERATIONS];
+    name == "try_for_agents" || all.into_iter().flatten().any(|(own, _)| *own == name)
+}
+
 /// Loops over things that the engine has. The functions give the thing behind the last one, or the first one.
 /// Whatever they pick from, such as people near a place, they read from the values of the loop.
-const LOOPS: &[(&str, machine::Next)] =
-    &[("try_for_parties", |m, _, last| m.state.campaign.party_after(last))];
+const LOOPS: &[(&str, machine::Next)] = &[
+    ("try_for_parties", |m, _, last| m.state.campaign.party_after(last)),
+    ("try_for_agents", teams::EACH_AGENT),
+];

@@ -25,6 +25,7 @@ use crate::{
     text::{MOST_TEXT, fill, within},
     triggers::{Happening, Triggers},
 };
+use openwarband_mission::Mission;
 use openwarband_module::{Problem, Row};
 use openwarband_screens::Screens;
 use openwarband_table::meant;
@@ -194,6 +195,8 @@ pub struct Machine {
     pub keys: Keys,
     /// What scripts show over the picture.
     pub screens: Screens,
+    /// The battle or the visit that goes on, if there is one.
+    pub mission: Option<Box<Mission>>,
     /// What the engine can do, in the order of the list of all operations, and whether plugins are asked before.
     does: Vec<(Option<How>, bool)>,
     pub(crate) hooks: Hooks,
@@ -262,6 +265,7 @@ impl Machine {
             rules: Rules::default(),
             keys: Keys::default(),
             screens: Screens::default(),
+            mission: None,
             hooks: Hooks::default(),
             triggers: Triggers::default(),
             happening: Happening::default(),
@@ -520,6 +524,11 @@ impl Machine {
     /// do very often.
     pub(crate) fn spend(&mut self, bytes: usize) {
         self.run = self.run.saturating_add(bytes as u64 / 64);
+    }
+
+    /// Counts things that were looked at as if each of them had been an operation.
+    pub(crate) fn look(&mut self, things: usize) {
+        self.run = self.run.saturating_add(things as u64);
     }
 
     /// Whether so many more bytes of text may wait.

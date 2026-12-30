@@ -4,11 +4,14 @@ use crate::actions::{Action, Actions, Master, Part, PartFlags};
 use openwarband_table::{Origin, Parameter, say};
 
 /// Those of this part of the engine.
+///
+/// The original has numbers from 0 to 255 for how slowly an action comes in, and does not say of what. That
+/// each of them is a thirtieth of a second, and that it comes in evenly, is inferred.
 pub static PARAMETERS: [Parameter; 1] = [Parameter::number(
     "action.blend",
     0.0333,
     [0.0, 1.0],
-    Origin::Measured,
+    Origin::Unknown,
     || {
         say!(
             "The seconds that each step of `arf_blend_in_` takes. A new action is mixed with the pose before it for that long.",

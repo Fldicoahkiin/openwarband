@@ -5,7 +5,7 @@
 //! ```
 
 use openwarband_module::{Value, names, read};
-use openwarband_script::{Machine, operation};
+use openwarband_script::{Machine, is_of_missions, operation};
 use openwarband_words::{Language, say};
 use std::{
     cmp::Reverse,
@@ -47,9 +47,10 @@ fn operations(folder: &Path) -> BTreeMap<u32, usize> {
     found
 }
 
-/// Screens are kept, but the game does not draw them yet.
-fn is_of_screens(operation: &str) -> bool {
+/// Screens and missions are kept, but the game does not show them yet.
+fn waits(operation: &str) -> bool {
     ["overlay", "presentation"].iter().any(|word| operation.contains(word))
+        || is_of_missions(operation)
 }
 
 fn line(title: &str, folder: &Path) -> Line {
@@ -61,9 +62,7 @@ fn line(title: &str, folder: &Path) -> Line {
         title: title.to_owned(),
         kinds: found.len(),
         told: (found.keys())
-            .filter(|code| {
-                machine.tells(**code) || machine.can(**code) && is_of_screens(name(**code))
-            })
+            .filter(|code| machine.tells(**code) || machine.can(**code) && waits(name(**code)))
             .count(),
         lacking: lacking.map(|(code, count)| (name(*code), *count)).collect(),
     }

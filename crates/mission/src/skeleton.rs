@@ -122,9 +122,9 @@ impl Skeleton {
         let Some(clip) = clips.get(&part.clip) else { return };
         for (bone, turn) in out.turns.iter_mut().enumerate() {
             // A key takes the place of the turn at rest.
-            *turn = clip.rotation(bone, frame).unwrap_or(*turn);
+            *turn = clip.rotation(bone, frame).filter(|turn| turn.is_finite()).unwrap_or(*turn);
         }
-        out.shift = clip.shift(frame);
+        out.shift = Some(clip.shift(frame)).filter(|shift| shift.is_finite()).unwrap_or_default();
     }
 
     /// What both channels make of the body. `was` is the pose before, and takes the new one. As long as
@@ -182,6 +182,9 @@ impl Skeleton {
 
     /// Which of the channels has a bone: the lower one if it enforces it, even if the other one enforces
     /// all of them. Otherwise the upper one, if it does anything.
+    ///
+    /// No source says so. It follows from people who fought in the original while their actions, progress and
+    /// bones were written down, see `tests/bones.rs`.
     fn leads(
         &self,
         running: &[Option<(Channel, (&crate::Action, &Part))>; 2],

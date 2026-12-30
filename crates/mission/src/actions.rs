@@ -225,7 +225,8 @@ impl Actions {
         let mut out = Self::default();
         for row in table.rows("actions") {
             let id = row.text("id").ok_or_else(|| missing(row, "id"))?;
-            let parts = row.rows("parts").iter().map(|p| part(row, p));
+            // A channel keeps the number of a part in one byte.
+            let parts = row.rows("parts").iter().take(256).map(|p| part(row, p));
             let action = Action {
                 name: id.show().into_owned(),
                 flags: Flags(row.whole("flags").ok_or_else(|| missing(row, "flags"))? as u32),

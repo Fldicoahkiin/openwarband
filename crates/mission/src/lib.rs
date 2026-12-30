@@ -7,9 +7,20 @@
 //! Warband Script Enhancer; `docs/provenance.md` lists both.
 
 mod actions;
+mod agents;
 mod channel;
+mod dress;
+mod items;
+mod mission;
 mod skeleton;
 
 pub use actions::{Action, Actions, Flags, Master, Part, PartFlags, RiderTurn};
+pub use agents::{
+    AgentId, Agents, Arrival, Attack, Body, Carried, Defence, Doing, Factors, Frame, Gear,
+    ITEM_SLOTS, Kind, Life, Mind, Origin, Riding, Side, Status, WEAPON_SLOTS,
+};
 pub use channel::{Channel, Happens, Held, PARAMETERS, Paces, Start};
+pub use dress::Random;
+pub use items::{Damage, Hurts, Item, ItemKind, ItemType, itp};
+pub use mission::{DIVISIONS, Entry, Mission, Orders, Rulebook, TEAMS, Team};
 pub use skeleton::{Clips, Pose, Section, Sections, Skeleton};
