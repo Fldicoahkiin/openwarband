@@ -1,7 +1,9 @@
 //! Items, faces, experience, people in parties, and what the engine leaves to chance.
 
 use crate::{campaign::open, support::Module};
+use openwarband_mission::Law;
 use openwarband_script::{AT_HAND, Handed, Machine, Party};
+use std::sync::Arc;
 
 /// Runs a script in the small module of these tests. Nothing in it may be missing.
 #[track_caller]
@@ -432,4 +434,18 @@ fn a_troop_puts_on_the_best_that_it_can_use() {
     assert_eq!(found, [(0, "great_axe"), (10, "shield"), (12, "bolts")]);
     // Of two that cost the same, the new one lies before the one that was taken off.
     assert_eq!(dresses("caps", &["cap"], &["other_cap"]), [(4, "other_cap"), (11, "cap")]);
+}
+
+#[test]
+fn a_game_can_have_its_own_way_of_sharing() {
+    let module = Module::default().script("test", "party_attach_to_party p_1 p_2\nparty_clear p_1\nparty_clear p_2\nparty_clear p_3\nparty_add_members p_3 trp_2 11\ndistribute_party_among_party_group p_3 p_2\nstore_party_size $a p_1\nstore_party_size $b p_2\nparty_add_xp p_1 100\nparty_stack_get_experience $xp p_1 0\nparty_stack_get_troop_dna $dna p_1 0");
+    let (mut machine, global) = open("laws", module);
+    // The first one gets everybody, and more than there are is not given.
+    machine.laws.share = Law::new("greedy", Arc::new(|_, parties, _| vec![100; parties]));
+    machine.laws.teach = Law::new("for each", Arc::new(|more, count, _| more * count));
+    machine.laws.dna = Law::new("troop", Arc::new(|_, _, troop, _| troop));
+    let part = machine.program().named("test").unwrap();
+    assert!(machine.run(part, &[]));
+    let found = ["$a", "$b", "$xp", "$dna"].map(|name| global(&machine, name));
+    assert_eq!(found, [11, 0, 1100, 2]);
 }

@@ -31,6 +31,7 @@ mod files;
 mod floats;
 mod hooks;
 mod items;
+mod laws;
 mod levels;
 mod machine;
 mod map;
@@ -75,6 +76,7 @@ pub use campaign::{
 pub use faces::Face;
 pub use hooks::{Enter, HookId, Operate, OperationHook, ScriptHook, TriggerHook};
 pub use items::ItemPart;
+pub use laws::{CampaignLaws, DnaLaw, ShareLaw, TeachLaw};
 pub use machine::{Called, Event, Handed, Machine, Missing, Mistake, Stopped, Texts};
 pub use map::{Ground, Map};
 pub use menus::{Choice, Menu, Tableau};

@@ -228,8 +228,7 @@ impl Machine {
         }
     }
 
-    /// Shares a party out among another one and all that are attached to it, one after the other. This is a
-    /// guess: how the original does it is not known.
+    /// Shares a party out among another one and all that are attached to it, by [`crate::CampaignLaws::share`].
     pub(crate) fn share_out(&mut self, party: i64, root: i64) {
         self.look(self.state.campaign.parties.len());
         let campaign = &mut self.state.campaign;
@@ -242,21 +241,18 @@ impl Machine {
         let Some(given) = campaign.party_mut(party).filter(|_| !group.is_empty()) else { return };
         let (members, prisoners) =
             (std::mem::take(&mut given.members), std::mem::take(&mut given.prisoners));
-        let mut turn = 0;
+        let (mut before, law) = (0i64, self.laws.share.run.clone());
         for (stacks, of_prisoners) in [(members, false), (prisoners, true)] {
             for Stack { troop, count, .. } in stacks {
-                let parties = group.len() as i64;
-                for (at, number) in group.iter().enumerate() {
-                    // Whoever is next gets one more if it cannot be the same for all.
-                    let place = (at as i64 - turn).rem_euclid(parties);
-                    let share = count / parties + i64::from(place < count % parties);
+                let mut left = count;
+                for (number, share) in group.iter().zip(law(count, group.len(), before)) {
+                    let share = share.clamp(0, left);
+                    left -= share;
                     let Some(party) = campaign.party_mut(*number) else { continue };
                     let to = if of_prisoners { &mut party.prisoners } else { &mut party.members };
-                    if share > 0 {
-                        Party::add(to, troop, share);
-                    }
+                    Party::add(to, troop, share);
                 }
-                turn = (turn + count) % parties;
+                before = before.saturating_add(count);
             }
         }
     }

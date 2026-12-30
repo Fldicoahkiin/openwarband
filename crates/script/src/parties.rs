@@ -229,17 +229,11 @@ fn force(m: &mut Machine, v: Given, prisoners: bool) -> bool {
     true
 }
 
-/// What the faces of a stack are drawn from. It is the same whenever somebody asks. The numbers of the original
-/// are not known, so these are others.
-fn dna(m: &mut Machine, v: Given, prisoners: bool) -> bool {
+/// What the faces of a stack are drawn from, by [`crate::CampaignLaws::dna`].
+fn dna(m: &mut Machine, v: Given, is_prisoner: bool) -> bool {
     let (party, at) = (m.get(v, 1), m.get(v, 2));
-    let dna = stack(m, v, prisoners).map(|stack| {
-        let seed = [party, at, stack.troop, i64::from(prisoners)].into_iter();
-        let mixed = seed.fold(0x9e37_79b9_7f4a_7c15u64, |all, part| {
-            (all ^ part as u64).wrapping_mul(0x2545_f491_4f6c_dd1d).rotate_left(29)
-        });
-        (mixed >> 33) as i64
-    });
+    let troop = stack(m, v, is_prisoner).map(|stack| stack.troop);
+    let dna = troop.map(|troop| (m.laws.dna.run)(party, at, troop, is_prisoner));
     store(m, v, dna)
 }
 

@@ -15,6 +15,7 @@ use crate::{
     answers::Answers,
     campaign::{Campaign, Data, open, translated},
     hooks::{Enter, Hooks},
+    laws::CampaignLaws,
     menus,
     online::Online,
     operation::{operation, operations},
@@ -241,6 +242,8 @@ pub struct Machine {
     pub pointer_on_map: [f32; 2],
     /// Seconds since 1970: universal time, and that of the place where the player is.
     pub now: [i64; 2],
+    /// Rules that a game may exchange.
+    pub laws: CampaignLaws,
     /// The other people in the game, if there are any.
     pub online: Online,
     /// Parties that fight on the map, while all of them move.
@@ -338,6 +341,7 @@ impl Machine {
             context_lines: vec![],
             pointer_on_map: [0.0; 2],
             now: [0; 2],
+            laws: CampaignLaws::default(),
             online: Online::default(),
             fighting: HashSet::new(),
             profiles: false,

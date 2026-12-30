@@ -163,6 +163,7 @@ std::fs::write("game.sav", machine.save())?;
 | `buy`、`sell`、`offers`、`hire`、`promote`、`sell_prisoners` | 像原版的窗口那样交易，价格由模组定：`game_get_item_buy_price_factor`、`game_get_join_cost`、`game_get_upgrade_cost` 等。买卖以后执行 `game_event_buy_item` 和 `game_event_sell_item` |
 | `money_text`、`item_texts`、`note`、`statistics`、`scene_name`、`mission_options` | 窗口里由模组写的文字，来自 `game_get_…` 这些脚本 |
 | `name_player`、`show_cheats`、`command`、`url_response` | 告诉模组：玩家取了名字、要打开作弊菜单、输入了命令，以及服务器回了什么 |
+| `laws` | 可以换成你自己写法的战役规则：一支队伍怎样分给别的队伍、每组兵分到多少经验、一组兵的脸由什么数决定 |
 | `without` | 去掉一个操作，用来试模组在别的引擎里会怎样 |
 | `options`、`keys` | 玩家的设置和按键 |
 | `save`、`load` | 存档，随机数也在里面。模组在后面加了新的兵种、物品等，旧存档照常能读；次序变了就不读，错误里写明第一个对不上的名称 |
