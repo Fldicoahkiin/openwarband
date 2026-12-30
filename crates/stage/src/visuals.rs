@@ -269,6 +269,7 @@ pub fn weights(hour: f64, clouds: f64, fog: f64, room: bool) -> Weights {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::Vec3;
 
     fn evening() -> Pack {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/visuals/evening");
@@ -322,6 +323,28 @@ mod tests {
         assert_eq!(lamp_shadows(&all).unwrap().count, 4);
         choose(&preset, "scn_village_1", &mut all);
         assert_eq!(all.value("visuals.evening.haze"), 0.2);
+    }
+
+    #[test]
+    fn a_lamp_beside_a_torch_is_that_of_the_torch() {
+        let fire = |x: f32| {
+            let source = Vec3::new(x, 0.0, 2.0);
+            Fire { prop: "torch".into(), source, place: source + Vec3::Z * 0.6, light: Vec3::ONE }
+        };
+        let lamp = |x: f32| Light {
+            kind: LightKind::Point,
+            place: [x, 0.0, 2.0],
+            color: [4.0; 3],
+            range: 10.0,
+            casts_shadow: false,
+        };
+        let mut visuals = Visuals { shine: Some([1.0, 0.25]), ..Visuals::default() };
+        // One torch with its lamp, a lamp that no fire stands for, and a torch without a lamp.
+        visuals.light(&[lamp(0.75), lamp(5.0)], 2, &[fire(0.0), fire(9.0)]);
+        let found: Vec<_> =
+            visuals.lights.iter().map(|l| (l.place[0], l.color[0], l.casts_shadow)).collect();
+        assert_eq!(found[..2], [(0.75, 4.0, true), (5.0, 1.0, false)]);
+        assert!(found.len() == 3 && found[2].0 == 9.0 && found[2].2, "{found:?}");
     }
 
     #[test]

@@ -77,7 +77,7 @@ struct Kind {
 
 /// Whether a lamp belongs to one of these fires.
 pub(crate) fn burns<'f>(fires: impl IntoIterator<Item = &'f Fire>, place: Vec3) -> bool {
-    fires.into_iter().any(|fire| fire.place.distance(place) < ONE_FIRE)
+    fires.into_iter().any(|fire| fire.source.distance(place) < ITS_LAMP)
 }
 
 /// Something that burns, as a lamp.
@@ -85,13 +85,17 @@ pub(crate) fn burns<'f>(fires: impl IntoIterator<Item = &'f Fire>, place: Vec3) 
 pub struct Fire {
     /// The name of the prop that burns.
     pub prop: Arc<str>,
+    /// Where its flames come from, and from where they light what is around.
+    pub source: Vec3,
     pub place: Vec3,
     /// Its light on a white surface at a distance of 1 m, where white is 1.
     pub light: Vec3,
 }
 
-/// Metres within which flames are one fire, and a lamp belongs to a fire.
+/// Metres within which flames are one fire.
 const ONE_FIRE: f32 = 0.6;
+/// Metres within which a lamp belongs to a fire. Those beside the torches of villages are up to 0.75 m from their flames.
+const ITS_LAMP: f32 = 1.0;
 /// The light of a torch at 1 m, and how many square metres its flames would cover next to each other.
 const TORCH: f32 = 1.6;
 const TORCH_FLAMES: f32 = 0.35;
@@ -441,42 +445,54 @@ impl Flames {
         }
     }
 
-    /// Lets particles come all at once: a share of those that the system gives off in one second.
+    /// How many particles there are in the whole scene.
+    fn count(&self) -> usize {
+        let guests = self.guests.iter().map(|guest| &guest.burning);
+        self.sources.iter().chain(guests).map(|source| source.cloud.len()).sum()
+    }
+
+    /// Lets particles come all at once: a share of those that the system gives off in one second, as far as there is
+    /// room for them in the scene.
     pub fn burst(&mut self, system: u32, place: &Affine3A, strength: f32) {
-        if self.guests.len() >= MOST_SOURCES {
+        let room = MOST_PARTICLES.saturating_sub(self.count());
+        if room == 0 || self.guests.len() >= MOST_SOURCES {
             return;
         }
         let Some(mut guest) = self.guest(system, place, [FIRST_COLOR; 3]) else { return };
         let kind = &self.kinds[guest.burning.kind];
         let count = (kind.amount * strength).round().clamp(0.0, MOST_OF_ONE) as usize;
+        let count = count.min(room);
+        if count == 0 {
+            return;
+        }
         guest.burning.cloud.burst(count, &kind.birth, &guest.burning.pose);
         self.guests.push(guest);
     }
 
     /// Everything that burns. Flames that rise from the same place are one fire.
     pub fn fires(&self) -> Vec<Fire> {
-        // Where the flames come from, how bright the brightest of them are, and the light of all of them.
-        let mut found: Vec<(Vec3, f32, Fire)> = vec![];
+        // Each with how bright the brightest of its flames are.
+        let mut found: Vec<(f32, Fire)> = vec![];
         let guests = self.guests.iter().filter(|guest| guest.number.is_some());
         for source in self.sources.iter().chain(guests.map(|guest| &guest.burning)) {
             let kind = &self.kinds[source.kind];
             let Some(glow) = kind.glow() else { continue };
             let (place, bright) = (source.pose.place.as_vec3(), glow.element_sum());
             let middle = place + Vec3::Z * kind.rises();
-            match found.iter_mut().find(|(first, ..)| first.distance(place) < ONE_FIRE) {
-                Some((_, most, fire)) => {
+            match found.iter_mut().find(|(_, fire)| fire.source.distance(place) < ONE_FIRE) {
+                Some((most, fire)) => {
                     fire.light += glow;
                     if bright > *most {
                         (fire.place, *most) = (middle, bright);
                     }
                 }
                 None => {
-                    let fire = Fire { prop: source.prop.clone(), place: middle, light: glow };
-                    found.push((place, bright, fire));
+                    let prop = source.prop.clone();
+                    found.push((bright, Fire { prop, source: place, place: middle, light: glow }));
                 }
             }
         }
-        let fire = |(_, _, fire): (Vec3, f32, Fire)| {
+        let fire = |(_, fire): (f32, Fire)| {
             // Twice as many flames hide each other, and do not give twice the light.
             let area = fire.light.max_element().max(1e-6);
             let light = fire.light / area * TORCH * (area / TORCH_FLAMES).sqrt().min(2.0);
@@ -508,8 +524,7 @@ impl Flames {
         };
         self.steps = Some(due);
         let near = |source: &&mut Burning| source.pose.place.distance(eye.place) < FAR;
-        let every = self.sources.iter().chain(self.guests.iter().map(|guest| &guest.burning));
-        let mut all: usize = every.map(|source| source.cloud.len()).sum();
+        let mut all = self.count();
         for source in self.sources.iter_mut().filter(near) {
             let kind = &self.kinds[source.kind];
             // A flame that burns for half a second does not have to burn for six before it is seen.
@@ -675,6 +690,17 @@ mod tests {
         assert!(flames.guests[0].burning.cloud.len() < 12);
         play(&mut flames, 75..95);
         assert!(flames.guests.is_empty());
+    }
+
+    #[test]
+    fn a_scene_has_only_room_for_so_many_particles() {
+        let mut flames = bowls();
+        flames.kinds[0].amount = MOST_OF_ONE;
+        play(&mut flames, 0..1);
+        (0..100).for_each(|_| flames.burst(7, &Affine3A::IDENTITY, 5.0));
+        assert_eq!(flames.count(), MOST_PARTICLES);
+        assert_eq!(flames.guests.len(), MOST_PARTICLES.div_ceil(MOST_OF_ONE as usize));
+        assert!(flames.guests.iter().all(|guest| !guest.burning.cloud.is_empty()));
     }
 
     #[test]

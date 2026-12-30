@@ -373,8 +373,10 @@ fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Res
     let pass = |p: &openwarband_render::PassReport| json!({ "name": p.name, "calls": p.calls, "triangles": p.triangles });
     let lamp =
         |light: &Light| json!({ "place": light.place, "color": light.color, "range": light.range });
-    let fire =
-        |fire: &Fire| json!({ "place": fire.place.to_array(), "light": fire.light.to_array() });
+    let fire = |fire: &Fire| {
+        let [source, place, light] = [fire.source, fire.place, fire.light].map(|v| v.to_array());
+        json!({ "prop": &*fire.prop, "source": source, "place": place, "light": light })
+    };
     let content = stage.content();
     Ok(json!({
         "out": out,
