@@ -1,0 +1,230 @@
+//! Games that several people play, without a network: this machine is the server, a guest, or alone.
+
+use crate::{
+    agents::{battle, rules, troops},
+    campaign::open,
+    shown::call,
+    support::Module,
+};
+use glam::Vec3;
+use openwarband_mission::{Entry, Frame, Mission};
+use openwarband_script::{Handed, Machine, Mail, Newcomer, Role, To};
+
+fn named(name: &str) -> Newcomer {
+    Newcomer { name: name.into(), gender: 1, banner: 7, ..Newcomer::default() }
+}
+
+/// What a script asks about the game that several people play, and what it hears.
+fn asks() -> Module {
+    Module::default()
+        .script("asks", "assign $server 0\ntry_begin\nmultiplayer_is_server\nassign $server 1\ntry_end\nassign $dedicated 0\ntry_begin\nmultiplayer_is_dedicated_server\nassign $dedicated 1\ntry_end\nmultiplayer_get_my_player $me\nget_max_players $most\nassign $active 0\ntry_for_range :i 0 $most\nplayer_is_active :i\nval_add $active 1\ntry_end\nassign $sum 0\ntry_for_players :p\nval_add $sum 10\nval_add $sum :p\ntry_end\nassign $others 0\ntry_for_players :p 1\nval_add $others 1\ntry_end")
+        .script("game_receive_network_message", "store_script_param $from 1\nstore_script_param $kind 2\ntry_begin\neq $kind 12\nstore_script_param $one 3\nstore_script_param $two 4\ntry_end\nval_add $heard 1")
+        .script("sends", "multiplayer_send_2_int_to_server 12 34 56\nassign $before $heard\nmultiplayer_send_2_int_to_player 1 5 6 7\nmultiplayer_send_string_to_player 1 9 \"hello\"\nmultiplayer_send_int_to_player 77 5 6")
+}
+
+fn answers<const N: usize>(
+    machine: &Machine,
+    global: impl Fn(&Machine, &str) -> i64,
+    names: [&str; N],
+) -> [i64; N] {
+    names.map(|name| global(machine, name))
+}
+
+const WHO: [&str; 7] = ["$server", "$dedicated", "$me", "$most", "$active", "$sum", "$others"];
+
+#[test]
+fn whoever_plays_alone_has_no_server_and_no_players() {
+    let (mut machine, global) = open("alone", asks());
+    call(&mut machine, "asks");
+    assert_eq!(answers(&machine, &global, WHO), [0, 0, -1, 250, 0, 0, 0]);
+    call(&mut machine, "sends");
+    machine.step(16.0);
+    assert_eq!(global(&machine, "$heard"), 0);
+    assert_eq!((machine.online.take_mail().len(), machine.mistakes().count()), (0, 0));
+}
+
+#[test]
+fn a_host_hears_himself_in_the_next_step_and_others_get_mail() {
+    let (mut machine, global) = open("host", asks());
+    machine.host(Some(named("Ada")));
+    assert_eq!(machine.join(named("Bo")), Some(1));
+    call(&mut machine, "asks");
+    assert_eq!(answers(&machine, &global, WHO), [1, 0, 0, 250, 2, 21, 1]);
+    call(&mut machine, "sends");
+    assert_eq!(global(&machine, "$before"), 0);
+    machine.step(16.0);
+    assert_eq!(
+        answers(&machine, &global, ["$heard", "$from", "$kind", "$one", "$two"]),
+        [1, 0, 12, 34, 56]
+    );
+    let mail = machine.online.take_mail();
+    // Nobody is number 77.
+    assert_eq!(
+        mail,
+        [
+            Mail { to: To::Player(1), kind: 5, values: vec![6, 7], text: None },
+            Mail { to: To::Player(1), kind: 9, values: vec![], text: Some("hello".into()) },
+        ]
+    );
+    assert!(machine.online.take_mail().is_empty());
+
+    // What a guest has sent comes with his number, and a text is in the first register.
+    let text = Mail { to: To::Server, kind: 3, values: vec![], text: Some("Praven".into()) };
+    assert!(machine.online.arrive(1, text));
+    machine.step(16.0);
+    assert_eq!(answers(&machine, &global, ["$heard", "$from", "$kind"]), [2, 1, 3]);
+    assert_eq!(machine.state.strings[0], "Praven");
+    machine.close();
+    call(&mut machine, "asks");
+    assert_eq!(answers(&machine, &global, WHO), [0, 0, -1, 250, 0, 0, 0]);
+}
+
+#[test]
+fn people_come_and_go_and_the_mission_hears_of_it() {
+    let module = asks()
+        .script("comes", "store_trigger_param_1 $came\nplayer_set_slot $came 3 55\nplayer_set_team_no $came 0")
+        .script("goes", "store_trigger_param_1 $went\nstr_store_player_username s5 $went")
+        .script("slot", "player_get_slot $slot 1 3\nplayer_get_team_no $team 1\nplayer_get_gender $gender 1\nplayer_get_banner_id $banner 1")
+        .script("bans", "save_ban_info_of_player 1\nban_player 1 1\nban_player_using_saved_ban_info\nkick_player 2");
+    let (mut machine, global) = open("comes", battle(module, &[(-15, "comes"), (-29, "goes")]));
+    machine.host(None);
+    machine.mission = Some(Box::new(Mission::new(rules(), 0, 0)));
+    call(&mut machine, "asks");
+    assert_eq!(answers(&machine, &global, WHO), [1, 1, -1, 250, 0, 0, 0]);
+    // Number 0 is the server, and stays free.
+    assert_eq!([named("Ada"), named("Bo")].map(|who| machine.join(who)), [Some(1), Some(2)]);
+    assert_eq!(global(&machine, "$came"), 2);
+    call(&mut machine, "slot");
+    assert_eq!(answers(&machine, &global, ["$slot", "$team", "$gender", "$banner"]), [55, 0, 1, 7]);
+    machine.drop_player(1);
+    assert_eq!((global(&machine, "$went"), machine.state.strings[5].as_str()), (1, "Ada"));
+    // The next one gets the free number, and nothing of whoever had it.
+    machine.mission = None;
+    assert_eq!(machine.join(named("Cy")), Some(1));
+    call(&mut machine, "slot");
+    assert_eq!(answers(&machine, &global, ["$slot", "$team"]), [0, 3]);
+    call(&mut machine, "bans");
+    assert!(machine.online.player_from(0).is_none());
+    let bans: Vec<_> = machine.online.banned.iter().map(|ban| (&*ban.name, ban.is_short)).collect();
+    assert_eq!(bans, [("Cy", true), ("Cy", false)]);
+    machine.online.role = Role::Guest;
+    assert_eq!(machine.join(named("Di")), None);
+}
+
+#[test]
+fn a_player_spawns_with_what_he_has_chosen() {
+    let module = Module::default()
+        .script("told", "store_trigger_param_1 :who\nagent_is_human :who\nagent_get_player_id $told :who")
+        .script("chooses", "player_set_troop_id 0 1\nplayer_set_team_no 0 1\nplayer_add_spawn_item 0 0 0\nplayer_add_spawn_item 0 1 2\nplayer_add_spawn_item 0 8 6\nplayer_get_item_id $before 0 1\nplayer_spawn_new_agent 0 5\nplayer_get_agent_id $agent 0\nplayer_get_item_id $shield 0 1\nplayer_get_item_id $helmet 0 4\nagent_get_team $team $agent\nplayer_get_value_of_original_items $worth 0")
+        .script("again", "player_spawn_new_agent 1 5\nplayer_get_agent_id $second 1\nplayer_get_item_id $nothing 1 0\nplayer_control_agent 1 $agent\nplayer_get_agent_id $left 0\nagent_get_player_id $leads $agent\nmultiplayer_clear_scene\nplayer_get_agent_id $gone 1");
+    let (mut machine, global) = open("spawned", battle(module, &[(-25, "told")]));
+    machine.state.campaign.troops = troops();
+    machine.host(Some(named("Ada")));
+    machine.join(named("Bo"));
+    let mut mission = Mission::new(rules(), 0, 0);
+    let frame = Frame::upright(Vec3::new(3.0, 4.0, 0.0), 0.0);
+    mission.set_entry(5, Entry { frame, generated: false });
+    machine.mission = Some(Box::new(mission));
+    call(&mut machine, "chooses");
+    // The sword and the shield, no helmet although the troop has one, and the horse as an agent of its own.
+    assert_eq!(
+        answers(&machine, &global, ["$before", "$shield", "$helmet", "$team", "$told"]),
+        [2, 2, -1, 1, 0]
+    );
+    let agent = global(&machine, "$agent") as usize;
+    let mission = machine.mission.as_ref().unwrap();
+    assert_eq!((mission.player, mission.agents.bodies[agent].at), (Some(agent), frame.at));
+    assert!(mission.agents.riding[agent].horse.is_some());
+    call(&mut machine, "again");
+    assert_eq!(
+        answers(&machine, &global, ["$nothing", "$left", "$leads", "$gone"]),
+        [-1, -1, 1, -1]
+    );
+    assert_eq!(machine.mission.as_ref().unwrap().agents.iter().count(), 0);
+}
+
+#[test]
+fn somebody_comes_in_as_far_from_enemies_as_he_can() {
+    let module = Module::default().script("asks", "multiplayer_find_spawn_point $own 0 0 0\nmultiplayer_find_spawn_point $other 1 0 0\nmultiplayer_find_spawn_point $any 0 1 0");
+    let (mut machine, global) = open("points", battle(module, &[]));
+    machine.state.campaign.troops = troops();
+    let mut mission = Mission::new(rules(), 0, 0);
+    for (number, x) in [(3, 0.0), (9, 50.0), (40, 20.0), (41, 90.0)] {
+        let frame = Frame::upright(Vec3::X * x, 0.0);
+        mission.set_entry(number, Entry { frame, generated: false });
+    }
+    machine.mission = Some(Box::new(mission));
+    for _ in 0..20 {
+        call(&mut machine, "asks");
+        assert!([3, 9].contains(&global(&machine, "$own")));
+        assert!([40, 41].contains(&global(&machine, "$other")));
+    }
+    // One of the other team stands at the beginning of the row.
+    let at = Frame::upright(Vec3::ZERO, 0.0);
+    machine.mission.as_mut().unwrap().spawns_at = at;
+    let who = [Handed::Number(1)];
+    machine.call("spawn_agent", &who).unwrap();
+    let mission = machine.mission.as_mut().unwrap();
+    let agent = mission.agents.find(0).unwrap();
+    mission.set_team(agent, 1);
+    call(&mut machine, "asks");
+    assert_eq!(answers(&machine, &global, ["$own", "$any"]), [9, 41]);
+}
+
+#[test]
+fn a_server_keeps_what_it_is_told_within_limits() {
+    let module = Module::default().script("sets", "server_set_name \"Calradia\"\nserver_set_password \"secret\"\nserver_set_welcome_message \"Hello\"\nstr_store_server_name s1\nstr_store_server_password s2\nstr_store_welcome_message s3\nserver_set_combat_speed 9\nserver_get_combat_speed $speed\nserver_set_ghost_mode 2\nserver_get_ghost_mode $ghosts\nserver_set_friendly_fire_damage_self_ratio -5\nserver_get_friendly_fire_damage_self_ratio $ratio\nserver_set_max_num_players 1000\nserver_get_max_num_players $most\nget_max_players $all\nserver_set_max_num_players 1\nserver_get_max_num_players $least\nteam_set_score 1 12\nteam_get_score $score 1\nteam_set_faction 0 3\nteam_get_faction $faction 0\nteam_set_bot_kill_count 9 1\nteam_get_bot_kill_count $nobody 9\nprofile_set_banner_id 5\nprofile_get_banner_id $banner");
+    let (mut machine, global) = open("settings", module);
+    call(&mut machine, "sets");
+    let names = [
+        "$speed", "$ghosts", "$ratio", "$most", "$all", "$least", "$score", "$faction", "$nobody",
+        "$banner",
+    ];
+    assert_eq!(answers(&machine, &global, names), [4, 2, 0, 1000, 1000, 2, 12, 3, 0, 5]);
+    assert_eq!(machine.state.strings[1..4], ["Calradia", "secret", "Hello"]);
+}
+
+#[test]
+fn a_player_has_gold_and_counts() {
+    let module = Module::default().script("test", "player_set_gold 0 900 500\nplayer_get_gold $capped 0\nplayer_set_gold 0 900 0\nplayer_get_gold $gold 0\nplayer_set_score 0 -3\nplayer_get_score $score 0\nplayer_set_kill_count 0 4\nplayer_get_kill_count $kills 0\nplayer_set_death_count 0 6\nplayer_get_death_count $deaths 0\nplayer_set_is_muted 0 1\nplayer_get_is_muted $muted 0\nplayer_get_gold $nobody 8\nplayer_get_agent_id $agent 0\nplayer_get_troop_id $troop 0");
+    let (mut machine, global) = open("counts", module);
+    machine.host(Some(named("Ada")));
+    call(&mut machine, "test");
+    let names = [
+        "$capped", "$gold", "$score", "$kills", "$deaths", "$muted", "$nobody", "$agent", "$troop",
+    ];
+    assert_eq!(answers(&machine, &global, names), [500, 900, -3, 4, 6, 1, 0, -1, -1]);
+}
+
+/// Each message is answered with two, so there would soon be more than any memory holds.
+#[test]
+fn messages_that_multiply_come_to_an_end() {
+    let twice = "str_store_string s1 \"0123456789abcdef\"\nmultiplayer_send_string_to_server 1 s1\nmultiplayer_send_string_to_server 1 s1";
+    let module =
+        Module::default().script("game_receive_network_message", twice).script("begins", twice);
+    let (mut machine, _) = open("multiply", module);
+    machine.host(Some(named("Ada")));
+    call(&mut machine, "begins");
+    (0..20).for_each(|_| machine.step(16.0));
+    let mistakes: Vec<_> = machine.mistakes().map(|mistake| mistake.why.en.as_str()).collect();
+    assert_eq!(mistakes.len(), 1, "{mistakes:?}");
+    assert!(mistakes[0].starts_with("16384 messages wait"), "{mistakes:?}");
+}
+
+#[test]
+fn the_server_goes_on_to_another_mission() {
+    let module = Module::default()
+        .script("over", "val_add $over 1")
+        .script("next", "start_multiplayer_mission 0 6 1");
+    let (mut machine, global) = open("next", battle(module, &[(-16, "over")]));
+    machine.mission = Some(Box::new(Mission::new(rules(), 0, 0)));
+    call(&mut machine, "next");
+    // Only a server says where everybody goes.
+    assert!(!machine.take_mission());
+    machine.host(None);
+    call(&mut machine, "next");
+    assert!(machine.take_mission());
+    let next = &machine.state.campaign.next;
+    assert_eq!((next.mission, next.scene, global(&machine, "$over")), (0, 6, 1));
+    assert!(machine.mission.as_ref().unwrap().ends.is_some());
+}

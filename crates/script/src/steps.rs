@@ -40,6 +40,7 @@ impl Machine {
     /// Opens what scripts have asked for: menus, talks and presentations. Lets some milliseconds pass for those that are
     /// open.
     pub fn step(&mut self, milliseconds: f64) {
+        self.read_mail();
         for number in self.screens.take_asked() {
             let presentation = usize::try_from(number).ok();
             let presentation = presentation.and_then(|at| self.data.presentations.get(at).copied());

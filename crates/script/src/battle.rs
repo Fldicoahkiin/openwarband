@@ -115,6 +115,8 @@ pub(crate) struct Comes<'a> {
     pub entry: i64,
     pub dna: Option<i64>,
     pub record: Option<&'a Record>,
+    /// Whoever leads him, in a game that several people play.
+    pub player: Option<i64>,
 }
 
 fn on_four_legs(mission: &Mission, item: Item, at: Frame) -> Arrival {
@@ -207,6 +209,7 @@ impl Machine {
                     entry: line as i64,
                     dna: visitor.dna,
                     record: Some(record),
+                    player: None,
                 };
                 if !self.bring(&who) {
                     self.mission = None;
@@ -351,6 +354,9 @@ impl Machine {
                 gear.put_on(&rules.items, Item::new(&rules.items, kind, 0));
             }
         }
+        if let Some(own) = who.player.and_then(|player| self.dress_player(player, &rules.items)) {
+            gear = own;
+        }
         let dna = who.dna.unwrap_or_else(|| self.state.random_between(0, 1 << 31)) as u32;
         let class = gear.class(&rules.items);
         let health = troop.most_health(&self.rules) as f32;
@@ -368,8 +374,8 @@ impl Machine {
             scale: 1.0,
         };
         let alarmed = who.record.is_some_and(|record| record.mind & START_ALARMED != 0);
-        let is_player = number == self.state.campaign.player_troop;
-        self.let_come(arrival, horse, |mission, id| {
+        let is_player = who.player.is_none() && number == self.state.campaign.player_troop;
+        self.let_come(arrival, horse, who.player, |mission, id| {
             mission.agents.minds[id].alarmed = alarmed;
             mission.draw_weapon(id);
             if is_player && mission.player.is_none() {
@@ -384,7 +390,7 @@ impl Machine {
     /// Lets a horse without a rider come.
     pub(crate) fn bring_horse(&mut self, item: Item, at: Frame) -> bool {
         match &self.mission {
-            Some(mission) => self.let_come(on_four_legs(mission, item, at), None, |_, _| ()),
+            Some(mission) => self.let_come(on_four_legs(mission, item, at), None, None, |_, _| ()),
             None => true,
         }
     }
@@ -395,6 +401,7 @@ impl Machine {
         &mut self,
         who: Arrival,
         horse: Option<Item>,
+        player: Option<i64>,
         says: impl FnOnce(&mut Mission, AgentId),
     ) -> bool {
         let Some(mission) = &mut self.mission else { return true };
@@ -411,6 +418,9 @@ impl Machine {
             Ok(arrived) => arrived,
             Err(why) => return self.stop_for(why),
         };
+        if let Some(player) = player {
+            self.lead(player, id as i64);
+        }
         for id in [Some(id), horse].into_iter().flatten() {
             self.event(Place::Mission(template), ON_AGENT_SPAWN, &[id as i64]);
         }

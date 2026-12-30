@@ -5,6 +5,7 @@ mod agents;
 mod campaign;
 mod data;
 mod events;
+mod online;
 mod rules;
 mod running;
 mod screens;

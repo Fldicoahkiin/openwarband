@@ -9,9 +9,15 @@ fn an_operation_that_is_missing_is_as_if_it_were_not_there() {
     let mut ready = Module::default()
         .script(
             "test",
-            "assign $a 0\nplayer_is_admin trp_3\nneg|player_is_admin trp_3\nthis_or_next|player_is_admin trp_3\neq 1 1\nval_add $a 1\ntry_for_players :i\nval_add $a 100\ntry_end\ntry_for_range :i 0 5\nplayer_is_busy_with_menus :i\nval_add $a 1\ntry_end",
+            "assign $a 0\nplayer_is_admin trp_3\nneg|player_is_admin trp_3\nthis_or_next|player_is_admin trp_3\neq 1 1\nval_add $a 1\ntry_for_prop_instances :i\nval_add $a 100\ntry_end\ntry_for_range :i 0 5\nplayer_is_busy_with_menus :i\nval_add $a 1\ntry_end",
         )
         .machine();
+    assert!(
+        ["player_is_admin", "player_is_busy_with_menus"]
+            .iter()
+            .all(|own| ready.machine.without(own))
+    );
+    assert!(!ready.machine.without("try_begin") && !ready.machine.without("player_is_adm"));
     assert!(ready.run("test"));
     assert_eq!(ready.global("$a"), 6);
     let missing: Vec<_> = (ready.machine.missing())
@@ -20,7 +26,7 @@ fn an_operation_that_is_missing_is_as_if_it_were_not_there() {
     assert_eq!(
         missing,
         [
-            ("try_for_players", "test", 6, 1),
+            ("try_for_prop_instances", "test", 6, 1),
             ("player_is_admin", "test", 1, 3),
             ("player_is_busy_with_menus", "test", 10, 5)
         ]
@@ -326,6 +332,7 @@ fn somebody_outside_can_carry_out_an_operation() {
 #[test]
 fn a_call_from_outside_that_makes_no_sense_says_why() {
     let mut machine = Module::default().script("adds", "").machine().machine;
+    machine.without("player_is_admin");
     let mut why = |name: &str, values: &[Handed]| machine.call(name, values).unwrap_err().en;
     assert!(why("store_ad", &[]).ends_with("Did you mean `store_add`?"));
     assert_eq!(

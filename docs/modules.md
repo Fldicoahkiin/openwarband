@@ -34,6 +34,7 @@ The engine reads the folder in `Modules` and opens the main menu. A new game run
 - [ ] The game draws the map.
 - [ ] Tutorial, Load Game, Multiplayer and Options in the main menu are grey and do nothing.
 - [ ] The player makes a character. Until then the campaign goes on with the one of the module.
+- [ ] Several people play over a network. Until then `multiplayer_is_server` fails and there are no players, as for somebody who plays alone.
 
 <a id="scripts"></a>
 ## How scripts run
@@ -156,6 +157,8 @@ std::fs::write("game.sav", machine.save())?;
 | `hook_operation`, `hook_script` | Ask a function before an operation or a script. It can change the values, do something else instead, or make it fail. If several hook the same one, they are asked in the order in which they came, and the first that says no decides |
 | `add_trigger` | Adds a trigger |
 | `take_events` | What is meant for the player, such as a line of text or a sound, with its values and finished texts |
+| `host`, `join`, `drop_player`, `close` | Open a game for several people, with or without somebody at the server, let people in and out, and end it. The operations for servers and players work with it. What goes to others comes out of `online.take_mail`, and what they send goes into `online.arrive`: the connection between them is yours |
+| `without` | Takes an operation away, to try a module as another engine would run it |
 | `options`, `keys` | What the player has chosen and pressed |
 | `save`, `load` | A saved game, with the random numbers. It still loads when the module has got more troops, items and so on behind the others. If their order has changed, it is refused, and the error names the first that differs |
 | `mistakes`, `missing` | Mistakes in scripts, and operations that were skipped, each with its place |

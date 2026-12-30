@@ -24,6 +24,8 @@ pub struct Options {
     pub realistic_headshots: i64,
     /// The player changes scenes, and sees messages for that.
     pub edit_mode: i64,
+    /// The banner of the player where several people play.
+    pub banner: i64,
 }
 
 impl Default for Options {
@@ -39,6 +41,7 @@ impl Default for Options {
             cheat_mode: 0,
             realistic_headshots: 0,
             edit_mode: 0,
+            banner: 0,
         }
     }
 }
@@ -273,6 +276,7 @@ pub(crate) const ASKED: &[&str] = &[
     "play_sound",
     "play_track",
     "question_box",
+    "server_add_message_to_log",
     "set_camera_follow_party",
     "set_forced_lod",
     "set_shader_param_float",

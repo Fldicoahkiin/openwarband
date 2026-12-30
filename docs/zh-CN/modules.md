@@ -34,6 +34,7 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 - [ ] 画出大地图。
 - [ ] 主菜单里的教程、载入、多人和选项是灰的，点了没有反应。
 - [ ] 玩家建立角色。在这之前，战役直接用模组里的那个角色。
+- [ ] 几个人联机玩。在那以前 `multiplayer_is_server` 不成立，也没有玩家，和一个人玩时一样。
 
 <a id="scripts"></a>
 ## 脚本怎样执行
@@ -156,6 +157,8 @@ std::fs::write("game.sav", machine.save())?;
 | `hook_operation`、`hook_script` | 在操作或脚本执行前先问一个函数。它可以改数值、换成别的做法，或者让它失败。几个函数挂在同一处时，按加入的先后问，第一个说“不”的算数 |
 | `add_trigger` | 加一个触发器 |
 | `take_events` | 给玩家看和听的，例如一行文字、一个声音，带着数值和填好的文字 |
+| `host`、`join`、`drop_player`、`close` | 开一个可以几个人玩的游戏，服务器这边有没有人玩都行；让人进来、离开；结束。关于服务器和玩家的操作都对它起作用。发给别人的消息从 `online.take_mail` 取，别人发来的交给 `online.arrive`，中间的连接由你来做 |
+| `without` | 去掉一个操作，用来试模组在别的引擎里会怎样 |
 | `options`、`keys` | 玩家的设置和按键 |
 | `save`、`load` | 存档，随机数也在里面。模组在后面加了新的兵种、物品等，旧存档照常能读；次序变了就不读，错误里写明第一个对不上的名称 |
 | `mistakes`、`missing` | 脚本里的错误，和跳过的操作，都带着位置 |

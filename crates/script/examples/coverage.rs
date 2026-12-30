@@ -3,6 +3,9 @@
 //! ```text
 //! cargo run --release -p openwarband-script --example coverage -- Native <folder> Pendor <folder>
 //! ```
+//!
+//! `OPENWARBAND_LACKING` may name a file for all operations that are lacking, each with how often it stands in
+//! the modules, in their order.
 
 use openwarband_module::{Value, names, read};
 use openwarband_script::{Machine, is_of_menus, is_of_missions, operation};
@@ -102,6 +105,17 @@ fn lacking(lines: &[Line], language: Language) -> String {
     text.pick(language).to_owned()
 }
 
+/// All of them, for whoever builds them.
+fn whole_list(lines: &[Line]) -> String {
+    let all: BTreeSet<_> = lines.iter().flat_map(|line| line.lacking.keys().copied()).collect();
+    let row = |name: &str| {
+        let counts = lines.iter().map(|line| line.lacking.get(name).copied().unwrap_or(0));
+        let counts: Vec<_> = counts.map(|count| count.to_string()).collect();
+        format!("{name} {}\n", counts.join(" "))
+    };
+    all.into_iter().map(row).collect()
+}
+
 /// Puts a text between two marks of a page.
 fn write(page: &str, text: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(page);
@@ -126,5 +140,8 @@ fn main() {
         ("docs/zh-CN/compatibility.md", Language::Chinese),
     ] {
         write(page, &format!("{}\n{}", table(&lines, language), lacking(&lines, language)));
+    }
+    if let Some(file) = std::env::var_os("OPENWARBAND_LACKING") {
+        fs::write(file, whole_list(&lines)).unwrap();
     }
 }

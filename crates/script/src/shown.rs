@@ -226,7 +226,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         asked(m, "change_screen_map", vec![])
     }),
     ("change_screen_mission", |m, _| {
-        m.state.campaign.shown.coming.mission = true;
+        m.state.campaign.shown.ask_mission();
         true
     }),
     ("start_encounter", |m, v| {
@@ -276,6 +276,11 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
 impl Shown {
     pub(crate) fn encounter(&mut self, party: i64, attacks: bool) {
         self.coming.party = Some((party, attacks));
+    }
+
+    /// Sends the player into the mission that is next.
+    pub(crate) fn ask_mission(&mut self) {
+        self.coming.mission = true;
     }
 
     pub(crate) fn ask_talk(&mut self, asked: Asked) {

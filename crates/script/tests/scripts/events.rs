@@ -43,6 +43,7 @@ fn a_trigger_gives_a_result_and_is_named_when_something_is_wrong() {
         .script("lacks", "assign $a 1\nplayer_is_busy_with_menus 3");
     let module = presentation(module, &[(-28, "halves"), (-61, "lacks")]);
     let (mut machine, _) = open("result", module);
+    machine.without("player_is_busy_with_menus");
     assert_eq!(machine.event(FIRST, -28, &[50]), Some(25));
     assert_eq!(machine.event(FIRST, -61, &[50]), None);
     let missing = machine.missing().next().unwrap();
@@ -103,6 +104,7 @@ fn a_plugin_sees_an_operation_first_and_can_do_it_instead() {
             "store_add $a 2 3\nassign $b 1\neq 1 1\nassign $c 1\nplayer_is_admin trp_4\nassign $d 1",
         )
         .machine();
+    ready.machine.without("player_is_admin");
     let seen = Seen::default();
     let note = seen.clone();
     let add = ready.machine.hook_operation("first", code("store_add"), {

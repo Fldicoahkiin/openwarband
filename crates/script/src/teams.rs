@@ -292,7 +292,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             return m.with_mission(|_| ());
         };
         let team = if troop == m.state.campaign.player_troop { 0 } else { -1 };
-        m.bring(&Comes { troop, at, team, entry: -1, dna: None, record: None })
+        m.bring(&Comes { troop, at, team, entry: -1, dna: None, record: None, player: None })
     }),
     ("spawn_horse", |m, v| {
         let modifier = if v.count > 1 { m.get(v, 1) as i32 } else { 0 };

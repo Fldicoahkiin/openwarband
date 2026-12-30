@@ -101,17 +101,24 @@ impl Outcome {
 pub fn start(folder: &Path, record: &Path, campaign_ai: i64) -> Outcome {
     let text = std::fs::read(record).unwrap();
     let text = String::from_utf8_lossy(&text);
-    let theirs = states(text.lines());
+    // Remarks say which options WSE2 had, and what could not be asked for.
+    let (remarks, lines): (Vec<_>, Vec<_>) = text.lines().partition(|line| line.starts_with('#'));
+    let theirs = states(lines.iter().copied());
     let mut machine = Machine::open(folder).unwrap_or_else(|problem| panic!("{problem}"));
     begin_like(&mut machine, &theirs[0]);
     machine.answers = Some(Answers::read(&text));
     (machine.most_events, machine.most_waiting) = (usize::MAX, usize::MAX);
-    machine.options.campaign_ai = campaign_ai;
+    let option = |name: &str| {
+        let value =
+            |line: &&str| line.strip_prefix("# before ")?.strip_prefix(name)?.trim().parse().ok();
+        remarks.iter().find_map(value)
+    };
+    machine.options.campaign_ai = option("campaign_ai").unwrap_or(campaign_ai);
     let start = machine.program().named("game_start").unwrap();
     let begun = Instant::now();
     let done = machine.run(start, &[]);
     let time = begun.elapsed();
-    let (mut lines, mut told) = (vec![], vec![]);
+    let (mut written, mut told) = (vec![], vec![]);
     for event in machine.take_events() {
         match event {
             Event::Lua { values, .. } => {
@@ -119,12 +126,12 @@ pub fn start(folder: &Path, record: &Path, campaign_ai: i64) -> Outcome {
                     Handed::Number(number) => number.to_string(),
                     Handed::Text(text) => text,
                 });
-                lines.push(words.collect::<Vec<_>>().join(" "));
+                written.push(words.collect::<Vec<_>>().join(" "));
             }
             other => told.push(format!("{other:?}")),
         }
     }
-    let mut ours = states(lines.iter().map(String::as_str));
+    let mut ours = states(written.iter().map(String::as_str));
     if !theirs[0].contains_key(&SEED) {
         ours.iter_mut().for_each(|state| _ = state.remove(&SEED));
     }
@@ -135,19 +142,28 @@ pub fn start(folder: &Path, record: &Path, campaign_ai: i64) -> Outcome {
     if ours.len() != theirs.len() {
         different.push(format!("{} states of ours, {} of theirs", ours.len(), theirs.len()));
     }
+    // Whatever differs once goes on to do so, often in the same way, and is said again when it changes.
+    let mut said = BTreeMap::new();
     for (number, (ours, theirs)) in ours.iter().zip(&theirs).enumerate() {
         for kind in ours.keys().chain(theirs.keys()).collect::<BTreeSet<_>>() {
             let difference = difference(ours.get(kind), theirs.get(kind));
-            different.extend(difference.map(|text| format!("state {number}, {kind}: {text}")));
+            if said.get(kind) != difference.as_ref() {
+                let text = difference.as_deref().unwrap_or("the same again");
+                different.push(format!("state {number}, {kind}: {text}"));
+            }
+            _ = match difference {
+                Some(difference) => said.insert(*kind, difference),
+                None => said.remove(kind),
+            };
         }
     }
     if machine.answers.as_ref().is_some_and(|answers| !answers.is_empty()) {
         different.push("some decisions of the record were not asked for".into());
     }
     let operations = machine.count();
-    let (states, records) = (theirs.len(), text.lines().count());
+    let (states, records) = (theirs.len(), lines.len());
     if let Some(file) = std::env::var_os("OPENWARBAND_WRITE") {
-        std::fs::write(file, lines.join("\n")).unwrap();
+        std::fs::write(file, written.join("\n")).unwrap();
     }
     Outcome { machine, states, records, different, operations, time, told }
 }

@@ -37,6 +37,7 @@ mod md5;
 mod menus;
 mod numbers;
 mod objects;
+mod online;
 mod operation;
 mod outside;
 mod parameters;
@@ -73,6 +74,7 @@ pub use items::ItemPart;
 pub use machine::{Called, Event, Handed, Machine, Missing, Mistake, Stopped, Texts};
 pub use map::{Ground, Map};
 pub use menus::{Choice, Menu, Tableau};
+pub use online::{Ban, Hosting, Mail, Newcomer, Online, Player, Role, Setting, Tally, To};
 pub use operation::{Operation, Parameter, named, operation, operations};
 pub use outside::{Keys, Options};
 pub use parameters::{LEVELS, MAP, MapRules, PARAMETERS, Rules};
@@ -84,7 +86,7 @@ pub use travel::{Aim, Battle, Rest, Seen};
 pub use triggers::{Happened, Place};
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 23] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 24] = [
     agents::OPERATIONS,
     agents::FACTORS.as_flattened(),
     clock::OPERATIONS,
@@ -94,6 +96,7 @@ const OPERATIONS: [&[(&str, machine::Does)]; 23] = [
     items::OPERATIONS,
     menus::OPERATIONS,
     numbers::OPERATIONS,
+    online::OPERATIONS,
     outside::OPERATIONS,
     parties::OPERATIONS,
     places::OPERATIONS,
@@ -128,5 +131,6 @@ pub fn is_of_missions(name: &str) -> bool {
 const LOOPS: &[(&str, bool, machine::Next)] = &[
     ("try_for_parties", true, |m, _, last| m.state.campaign.party_after(last)),
     ("try_for_agents", true, teams::EACH_AGENT),
+    ("try_for_players", true, online::next_player),
     ("try_for_dict_keys", false, containers::next_key),
 ];

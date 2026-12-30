@@ -56,7 +56,7 @@ const ACTIONS: &str = "2
   2.500000 cheer 0 45 5 0 0.000000 0.000000 0.000000  0.000000 
 ";
 
-fn rules() -> Arc<Rulebook> {
+pub fn rules() -> Arc<Rulebook> {
     let table = |file: &str, text: &str| openwarband_module::read(file, text.into()).unwrap();
     let actions = Actions::new(&table("actions.txt", ACTIONS)).unwrap();
     Arc::new(Rulebook::new(actions, ItemKind::all(&table("item_kinds1.txt", ITEMS))))
@@ -322,7 +322,7 @@ fn a_script_sends_somebody_somewhere_and_lets_him_do_something() {
 
 /// A module with one mission template: a record for the player, and one for visitors of the other team, who leave
 /// their horses at home. Each of the scripts is a trigger of it.
-fn battle(module: Module, triggers: &[(i64, &str)]) -> Module {
+pub fn battle(module: Module, triggers: &[(i64, &str)]) -> Module {
     module.file("mission_templates.txt", |module| {
         let line = |(kind, script): &(i64, &str)| {
             let does = module.operations(script);
@@ -337,7 +337,7 @@ fn battle(module: Module, triggers: &[(i64, &str)]) -> Module {
 }
 
 /// The one who plays, and a troop with a helmet, a sword and a horse for everybody.
-fn troops() -> Vec<Troop> {
+pub fn troops() -> Vec<Troop> {
     let thing = |item: u32| Some(Thing { item: item.into(), modifier: 0, amount: 0 });
     let rider = Troop {
         flags: 0x0140_0000,

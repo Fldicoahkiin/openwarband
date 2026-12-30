@@ -15,6 +15,7 @@ use crate::{
     campaign::{Campaign, Data, open},
     hooks::{Enter, Hooks},
     menus,
+    online::Online,
     operation::{operation, operations},
     outside::{ASKED, Keys, Options},
     parameters::Rules,
@@ -231,6 +232,8 @@ pub struct Machine {
     pub pointer_on_map: [f32; 2],
     /// Seconds since 1970: universal time, and that of the place where the player is.
     pub now: [i64; 2],
+    /// The other people in the game, if there are any.
+    pub online: Online,
     /// Parties that fight on the map, while all of them move.
     pub(crate) fighting: HashSet<i64>,
     /// A script wants to know what takes so long.
@@ -323,6 +326,7 @@ impl Machine {
             context_lines: vec![],
             pointer_on_map: [0.0; 2],
             now: [0; 2],
+            online: Online::default(),
             fighting: HashSet::new(),
             profiles: false,
             repeated: 0,
@@ -411,6 +415,14 @@ impl Machine {
     pub fn can(&self, code: u32) -> bool {
         let place = crate::operation::place(code);
         crate::program::is_order(code) || place.is_some_and(|place| self.does[place].0.is_some())
+    }
+
+    /// Takes an operation away, as if the engine did not have it. With that, a module can be tried as another
+    /// engine would run it. False if there is no such operation, or if it begins or ends a block.
+    pub fn without(&mut self, operation: &str) -> bool {
+        let place = operations().iter().position(|own| own.name == operation);
+        let place = place.filter(|at| !crate::program::is_order(operations()[*at].code));
+        place.is_some_and(|place| self.does[place].0.take().is_some())
     }
 
     /// Whether an operation is only told to whoever shows the game, see [`Event::Asked`].
