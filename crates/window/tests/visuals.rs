@@ -2,9 +2,9 @@
 //!
 //! Needs `OPENWARBAND_GAME` and a graphics card.
 
+use openwarband_site::Visit;
 use openwarband_stage::scene::{Place, View};
 use openwarband_window::{
-    place::Visit,
     session::{Session, Setup},
     visuals::Wanted,
 };

@@ -13,7 +13,6 @@ pub mod models;
 pub mod over;
 mod pad;
 pub mod pictures;
-pub mod place;
 mod reach;
 pub mod session;
 mod sight;

@@ -7,8 +7,8 @@
 use glam::{DVec2, DVec3};
 use openwarband_assets::Library;
 use openwarband_play::{Scene, Walk, Walker, World};
+use openwarband_site as place;
 use openwarband_stage::{day, scene, solid::Solid, stage::Content};
-use openwarband_window::place;
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::PathBuf,

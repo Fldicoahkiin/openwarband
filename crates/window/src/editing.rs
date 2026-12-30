@@ -4,7 +4,7 @@
 //! what is drawn, what stops people and what plugins are told come from the same file that is saved in
 //! the end.
 
-use crate::{font, place::Visit};
+use crate::font;
 use anyhow::{Context, Result};
 use glam::Vec3;
 use openwarband_agent::{Edited, Failure};
@@ -14,6 +14,7 @@ use openwarband_edit::{
     check::{Checker, Finding, Found, Mark, Module, Query, Report},
     check_own, diff, save, write,
 };
+use openwarband_site::Visit;
 use openwarband_stage::{ground, scene::View};
 use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};

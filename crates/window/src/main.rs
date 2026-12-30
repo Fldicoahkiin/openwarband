@@ -5,12 +5,12 @@ use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
 use openwarband_agent::{Access, Agent, Next, Opening};
 use openwarband_play::{Language, Places, Recording, Ticks};
 use openwarband_render::{Api, DeviceOptions};
+use openwarband_site::Visit;
 use openwarband_stage::scene::{Place, View};
 use openwarband_version::VERSION;
 use openwarband_window::{
     editing::Keep,
     over::Over,
-    place::Visit,
     session::{Campaign, Session, Setup},
     sound::Listening,
     visuals::Wanted,

@@ -7,11 +7,11 @@ use glam::Vec3;
 use openwarband_agent::Engine;
 use openwarband_edit::{Draft, ObjectId};
 use openwarband_play::Key;
+use openwarband_site::Visit;
 use openwarband_stage::scene::Place;
 use openwarband_window::{
     bench::Bench,
     editing::Keep,
-    place::Visit,
     session::{Session, Setup},
     window::What,
 };

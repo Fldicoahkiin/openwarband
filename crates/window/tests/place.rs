@@ -5,8 +5,8 @@
 use glam::{DVec3, Vec3Swizzles};
 use openwarband_assets::Library;
 use openwarband_play::{Hit, Walker, World};
+use openwarband_site as place;
 use openwarband_stage::{day, place::Placed, scene, solid::Solid, stage::Content};
-use openwarband_window::place;
 use std::{collections::BTreeMap, path::PathBuf};
 
 /// Those that the running game was asked about.

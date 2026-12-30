@@ -2945,6 +2945,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "openwarband-site"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "glam 0.34.4",
+ "openwarband-assets",
+ "openwarband-mission",
+ "openwarband-play",
+ "openwarband-stage",
+]
+
+[[package]]
 name = "openwarband-sound"
 version = "0.1.0"
 dependencies = [
@@ -3030,6 +3042,7 @@ dependencies = [
  "openwarband-render",
  "openwarband-screens",
  "openwarband-script",
+ "openwarband-site",
  "openwarband-sound",
  "openwarband-stage",
  "openwarband-version",

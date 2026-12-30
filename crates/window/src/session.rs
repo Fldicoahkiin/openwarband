@@ -7,7 +7,6 @@ use crate::{
     editing::{Editing, Keep, Label, Portrait, Sight, Work},
     font, looks, memory,
     over::{Left, Over},
-    place::{self, Visit},
     reach::Reach,
     sight,
     sound::{Clips, Ears, Listening},
@@ -17,17 +16,18 @@ use crate::{
 use anyhow::{Context, Result};
 use openwarband_agent::{Agent, Edited, Engine, Failure, Opening, Thing};
 use openwarband_assets::Library;
-use openwarband_mission::{Paths, Rulebook};
+use openwarband_mission::Rulebook;
 use openwarband_play::{
     Folder, Host, Module, Options, Play, Recording, Settings, ShapeId, Status, Ticks, Translation,
 };
 use openwarband_render::DeviceOptions;
 use openwarband_screens::Shelf;
+use openwarband_site::{self as place, Bodies, Visit};
 use openwarband_stage::{
     Looks, day,
     scene::{Person, Place, Scene, View},
     shelf::GameShelf,
-    solid::{Solid, bodies},
+    solid::Solid,
     stage::Content,
 };
 use openwarband_version::VERSION;
@@ -212,7 +212,7 @@ pub struct Session<'a> {
     start: Start,
     game: Option<&'a Library>,
     /// What stops people at each prop of the module, once a scene has asked for it.
-    bodies: Option<Arc<Vec<Vec<glam::Vec3>>>>,
+    bodies: Option<Bodies>,
     visit: Option<Visit>,
     pub editing: Option<Editing<'a>>,
     wearing: Option<Wearing>,
@@ -538,28 +538,10 @@ impl<'a> Session<'a> {
     /// Puts what stops people into the world.
     fn fill(&mut self, content: &Content) -> Result<()> {
         let placed = content.place.as_ref().context("the scene is not there")?;
-        let solid = Solid::new(content.catalog.library, placed, &mut BTreeMap::new())?;
         let mut world = self.play.plugins.world_mut();
-        if let Some(ground) = self.start.ground.take() {
-            world.scene.remove_shape(ground);
-        }
-        world.entries.clear();
-        let shape = place::fill(&mut world, placed, &solid);
+        let (library, last) = (content.catalog.library, self.start.ground.take());
+        let (shape, solid) = place::put_up(&mut world, library, placed, last, &mut self.bodies)?;
         self.start.ground.set(Some(shape));
-        let library = content.catalog.library;
-        let things = place::furniture(library, &placed.report.scene);
-        let bodies = self.bodies.get_or_insert_with(|| Arc::new(bodies(library))).clone();
-        world.furnish(shape, things, bodies);
-        // Without it, everybody goes straight for the others.
-        let scene = &placed.report.scene;
-        let mesh = content.catalog.library.walkable(scene).map_err(|error| error.to_string());
-        let paths = mesh.and_then(|mesh| {
-            Paths::new(&mesh.corners, &mesh.faces).map_err(|why| format!("{scene}: {why}"))
-        });
-        world.battle.paths = Arc::new(paths.unwrap_or_else(|why| {
-            println!("{why}");
-            Paths::default()
-        }));
         self.start.solid = Some(solid);
         Ok(())
     }

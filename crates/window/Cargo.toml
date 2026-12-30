@@ -28,6 +28,7 @@ openwarband-play.workspace = true
 openwarband-render.workspace = true
 openwarband-screens = { path = "../screens" }
 openwarband-script = { path = "../script" }
+openwarband-site = { path = "../site" }
 openwarband-sound = { path = "../sound" }
 openwarband-stage.workspace = true
 openwarband-version.workspace = true

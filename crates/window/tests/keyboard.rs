@@ -8,10 +8,10 @@ use openwarband_agent::{Access, Opening};
 use openwarband_assets::SceneDocument;
 use openwarband_mcp::{client, key::Key};
 use openwarband_play::{Change, Recording};
+use openwarband_site::Visit;
 use openwarband_stage::scene::Place;
 use openwarband_window::{
     editing::Keep,
-    place::Visit,
     session::Setup,
     window::{self, What},
 };
