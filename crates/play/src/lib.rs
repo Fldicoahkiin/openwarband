@@ -16,6 +16,7 @@ mod play;
 mod plugin;
 mod scene;
 mod sound;
+mod surfaces;
 mod world;
 
 pub use body::{Body, Bone, Corner, Figure, NUMBERS, Part};
@@ -27,11 +28,12 @@ pub use looks::{Look, Looks};
 pub use play::Play;
 pub use plugin::{
     Choice, Compiler, FUNCTIONS, Field, Function, Gives, HANDED, Handed, Host, Kind, Line,
-    Manifest, Models, Options, Place, Plugin, Problem, STACK, Said, Setting, Skeleton, Spent,
-    Status, Text, VALUES, Version, Wanted, reference, signature, tool_reference,
+    Manifest, Materials, Models, Options, Place, Plugin, Problem, STACK, Said, Setting, Skeleton,
+    Spent, Status, Text, VALUES, Version, Wanted, reference, signature, tool_reference,
 };
 pub use scene::{Ground, Hit, MaterialId, NoRoute, Route, Scene, ShapeId, Walk, Walker};
 pub use sound::{MOST_VOICES, Playing, SoundEvent, SoundId, VoiceId, Whence};
+pub use surfaces::{Wearer, Worn};
 pub use world::{BodyId, DrawingId, Model, ModelId, Owner, Posed, World};
 pub use wse3_words::Language;
 

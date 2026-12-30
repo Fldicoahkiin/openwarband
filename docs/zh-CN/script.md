@@ -181,12 +181,15 @@ body:remove()
 		bone = "hips",            -- 名称或编号，不写就是 1
 		weights = { … },          -- 代替 bone：每个角先写四根骨头的编号，再写四个比例
 		color = { 1, 1, 1 },      -- 线性，和每个角的颜色相乘，可以大于 1
+		material = "cloth",       -- 名称，给 `set_surface` 用
 		roughness = 0.8, reflectance = 0.04, glows = false, two_sided = false,
 	} },
 }
 ```
 
 三个角一个三角形，从正面看是逆时针。用同一张表做出的角色共用一份模型。
+
+`body:set_surface("surfaces/ember", "cloth")` 给一个材质换上自己写的表面，`body:set("charge", 0.8)` 只改这一个角色的数值，见[表面](surfaces.md)。
 
 `plugin.scene.add_model(path, x, y, z, yaw)` 放一个不动的模型。它只管画；要挡路，另外用 [`add_shape`](#scene)，这时 [`surface`](#scene) 会给出模型的材质和颜色。
 

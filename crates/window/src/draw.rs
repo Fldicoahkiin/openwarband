@@ -4,6 +4,7 @@ use crate::{
     editing::Portrait,
     models::{Library, Loaded},
     pictures::{Hung, Pictures},
+    surfaces::Surfaces,
     yard::Yard,
 };
 use anyhow::Result;
@@ -17,7 +18,7 @@ use std::{
 };
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use wse3_effects::BatchKind;
-use wse3_play::{Batch, Blend, BodyId, Figure, Point, World};
+use wse3_play::{Batch, Blend, BodyId, Figure, Point, Wearer, World};
 use wse3_render::{
     Affine, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
     LightKind, Material, MaterialId, MeshData, MeshId, PixelFormat, Previous, Renderer, ScreenId,
@@ -33,9 +34,13 @@ use wse3_stage::{
 
 /// A surface on the graphics card.
 #[derive(Clone)]
-struct Piece {
+pub(crate) struct Piece {
     mesh: MeshId,
-    material: MaterialId,
+    pub material: MaterialId,
+    /// What `material` was made from.
+    pub look: Material,
+    /// What the material is called.
+    pub name: Option<String>,
     tied: Option<Rc<[(usize, Affine3A)]>>,
 }
 
@@ -55,12 +60,15 @@ pub struct Drawer<'a> {
     screen: Option<ScreenId>,
     pub library: Library,
     pub pictures: Pictures,
+    pub(crate) surfaces: Surfaces,
     hung: Hung,
     /// The place of the game that is there.
     stage: Option<Stage<'a>>,
     still: Option<View>,
     /// The moment that the last picture showed.
     shown: Option<f32>,
+    /// The same as surfaces count it, which goes on between two steps.
+    beat: f32,
     files: HashMap<PathBuf, (Rc<Loaded>, Pieces)>,
     /// Figures that a script described. The key is the address of what is kept beside it.
     figures: HashMap<usize, (Arc<Figure>, Pieces)>,
@@ -152,10 +160,12 @@ impl<'a> Drawer<'a> {
             screen: None,
             library: Library::default(),
             pictures: Pictures::default(),
+            surfaces: Surfaces::new(options.api),
             hung: Hung::default(),
             stage: None,
             still,
             shown: None,
+            beat: 0.0,
             files: HashMap::new(),
             figures: HashMap::new(),
             yard: None,
@@ -307,6 +317,8 @@ impl<'a> Drawer<'a> {
             pieces.push(Piece {
                 mesh: renderer.create_mesh(&data)?,
                 material: renderer.create_material(&material)?,
+                look: material,
+                name: part.look.map(|look| loaded.model.materials[look].name.clone()),
                 tied: part.tied.as_deref().map(Into::into),
             });
         }
@@ -333,6 +345,7 @@ impl<'a> Drawer<'a> {
     fn destroy(&mut self, pieces: &[Piece]) -> Result<()> {
         for piece in pieces {
             self.renderer.destroy_mesh(piece.mesh)?;
+            self.surfaces.forget(&mut self.renderer, piece.material)?;
             self.renderer.destroy_material(piece.material)?;
         }
         Ok(())
@@ -373,7 +386,8 @@ impl<'a> Drawer<'a> {
                 two_sided: part.two_sided,
                 ..Material::default()
             };
-            pieces.push(self.piece(&vertices, &material)?);
+            let name = Some(part.material.clone());
+            pieces.push(Piece { name, ..self.piece(&vertices, &material)? });
         }
         let pieces = Rc::new(pieces);
         self.figures.insert(key, (figure.clone(), pieces.clone()));
@@ -386,6 +400,8 @@ impl<'a> Drawer<'a> {
         Ok(Piece {
             mesh: self.renderer.create_mesh(&data)?,
             material: self.renderer.create_material(material)?,
+            look: *material,
+            name: None,
             tied: None,
         })
     }
@@ -394,6 +410,28 @@ impl<'a> Drawer<'a> {
         let material = Material { roughness: 0.9, two_sided, ..Material::default() };
         self.yard = Some(Rc::new(vec![self.piece(&yard.vertices, &material)?]));
         Ok(())
+    }
+
+    /// Gives the draws from `first` on, one for each piece of a model, the surfaces that plugins have put
+    /// on it.
+    fn dress(
+        &mut self,
+        world: &World,
+        wearer: Wearer,
+        pieces: &[Piece],
+        (list, first): (&mut List, usize),
+        when: (u64, f64),
+    ) {
+        if world.worn(wearer).is_empty() {
+            return;
+        }
+        for (at, piece) in (first..).zip(pieces) {
+            let which = (list.names[at], at as u32);
+            let renderer = &mut self.renderer;
+            let surfaces = &mut self.surfaces;
+            list.draws[at].material =
+                surfaces.material(renderer, world, wearer, piece, which, when);
+        }
     }
 
     /// Draws the moment that lies `part` of the way from the step before `step` to `step`.
@@ -423,7 +461,10 @@ impl<'a> Drawer<'a> {
         }
         for (id, model) in world.models() {
             let pieces = self.file(&model.file)?;
-            list.add(1 << 32 | u64::from(id.0), &pieces, model.place.into(), JointRange::default());
+            let name = 1 << 32 | u64::from(id.0);
+            let first = list.draws.len();
+            list.add(name, &pieces, model.place.into(), JointRange::default());
+            self.dress(world, Wearer::Model(id), &pieces, (&mut list, first), (step, part));
         }
         let mut seen = HashMap::new();
         let mut moved = vec![];
@@ -447,6 +488,8 @@ impl<'a> Drawer<'a> {
                 let name = 2 << 32 | u64::from(id.0) << 8 | i as u64;
                 list.add(name, std::slice::from_ref(piece), Affine::IDENTITY, range);
             }
+            let own = list.draws.len() - pieces.len();
+            self.dress(world, Wearer::Body(id), &pieces, (&mut list, own), (step, part));
             let count = list.joints.len() - first;
             // The motion of each point leads from the last picture to this one, unless the body got
             // here without moving.
@@ -466,6 +509,9 @@ impl<'a> Drawer<'a> {
         let earlier = earlier
             .map(|(name, draw)| self.transforms.get(name).copied().unwrap_or(draw.transform));
         moment.transforms_before.extend(earlier);
+        let beat = ((step as f64 - 1.0 + part) / 60.0).max(0.0) as f32;
+        let beats = [beat, if before.is_some() { self.beat } else { beat }];
+        let values = self.surfaces.values(moment.draws.len() as u32, beats);
         moment.joints_before.extend(&list.before);
         moment.draws.extend(&list.draws);
         moment.joints.extend(&list.joints);
@@ -473,7 +519,11 @@ impl<'a> Drawer<'a> {
             Some(stage) => stage.frame(camera, &moment, self.index, time, before),
             None => plain_frame(camera, &moment, self.index, time, before),
         };
+        let frame = Frame { values: &values, ..frame };
         self.renderer.render_with_strokes(self.target, &frame, &strokes)?;
+        drop(values);
+        self.surfaces.end(&mut self.renderer)?;
+        self.beat = beat;
         self.index += 1;
         self.shown = Some(time);
         self.seen = seen;

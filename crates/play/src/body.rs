@@ -50,6 +50,8 @@ pub struct Figure {
 /// Triangles of one material.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
+    /// What its material is called, for a surface that a plugin puts on it.
+    pub material: String,
     pub corners: Vec<Corner>,
     /// Linear, multiplied with the corners' colours. May exceed 1 for something that glows.
     pub color: [f32; 3],

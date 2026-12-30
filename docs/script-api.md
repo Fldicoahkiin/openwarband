@@ -20,6 +20,8 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`shape:remove()`](#shape-remove) | Takes it out of the scene | yes |  |
 | [`plugin.body(model)`](#plugin-body) | Makes a figure whose bones the plugin moves | yes |  |
 | [`body:pose(values[, cut])`](#body-pose) | Says where all bones are at the end of this step | yes |  |
+| [`body:set_surface(path[, material])`](#body-set-surface) | Gives a material a surface that you have written | yes |  |
+| [`body:set(name, value)`](#body-set) | Changes a value of its surfaces, for this one alone | yes |  |
 | [`body:remove()`](#body-remove) | Takes the figure away | yes |  |
 | [`plugin.person(graph, x, y, z, yaw[, options])`](#plugin-person) | Puts somebody there who follows a [graph of movements](motion | yes |  |
 | [`person:set(name, value)`](#person-set) | Sets a value of his graph, such as `set("speed", 3)` | yes |  |
@@ -33,6 +35,7 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`person:bone(bone[, into])`](#person-bone) | Tells where one of his bones is at the end of the last step |  | yes |
 | [`person:get_pose([values])`](#person-get-pose) | Reads all of his bones at once |  |  |
 | [`person:move(x, y, z[, yaw])`](#person-move) | Puts him somewhere else at once, to bring him back or to take him to another place | yes |  |
+| [`person:set_surface(path[, material])`](#person-set-surface) | Gives a material a surface that you have written | yes |  |
 | [`person:remove()`](#person-remove) | Takes him away | yes |  |
 | [`plugin.on_hit(f)`](#plugin-on-hit) | Calls `f(who, other, hit)` when somebody hits somebody | yes |  |
 | [`plugin.on_bump(f)`](#plugin-on-bump) | Calls `f(who, other, bump)` when a loose body flies into something | yes |  |
@@ -46,6 +49,8 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`plugin.view()`](#plugin-view) | Tells where the camera is |  | yes |
 | [`plugin.set_view([view])`](#plugin-set-view) | Points the camera, until the next call | yes |  |
 | [`plugin.scene.add_model(path, x, y, z, yaw)`](#plugin-scene-add-model) | Puts up a model that stands still | yes |  |
+| [`model:set_surface(path[, material])`](#model-set-surface) | Gives a material a surface that you have written | yes |  |
+| [`model:set(name, value)`](#model-set) | Changes a value of its surfaces, for this one alone | yes |  |
 | [`model:remove()`](#model-remove) | Takes the model away | yes |  |
 | [`plugin.sound(files)`](#plugin-sound) | Reads sounds, so that they start without a delay | yes |  |
 | [`sound:play([options])`](#sound-play) | Plays it once, or in a loop | yes |  |
@@ -241,6 +246,26 @@ Says where all bones are at the end of this step. Pictures between two steps sho
 | `values` | list of numbers | Ten numbers for each bone, in the order of `body.bones`: place x y z, turn x y z w, size x y z. All in the world, and none is handed down to other bones. A bone at its place of `body.rest` with 0 0 0 1 and 1 1 1 is at rest: the model stands at the origin and faces +Y. |
 | `cut` | true or false, may be left out | true when the figure did not move there but appears there. |
 
+<a id="body-set-surface"></a>
+## `body:set_surface(path[, material])`
+
+Gives a material a surface that you have written: it can swell, glow and change its colour. One that the material has already is replaced, with its values. A file that is saved while the game runs is used at once.
+
+| | | |
+|---|---|---|
+| `path` | text | A [surface](surfaces.md) in the folder of the plugin, such as `surfaces/black_matter`. `.wgsl` may be left out. |
+| `material` | text, may be left out | The material of the model that gets it. Without a name, all get it that have none of their own. |
+
+<a id="body-set"></a>
+## `body:set(name, value)`
+
+Changes a value of its surfaces, for this one alone. Pictures between two steps show it in between, as they do with bones.
+
+| | | |
+|---|---|---|
+| `name` | text | A value that the file of the surface declares. |
+| `value` |  | A number, or a list for a value of several numbers, such as `{ 1, 0.1, 0 }`. A number beyond its limits counts as the nearest that is allowed. |
+
 <a id="body-remove"></a>
 ## `body:remove()`
 
@@ -263,12 +288,12 @@ Gives `person`. `person.bones`, `person.names` and `person.rest` are the same as
 <a id="person-set"></a>
 ## `person:set(name, value)`
 
-Sets a value of his graph, such as `set("speed", 3)`. After `set("alive", false)`, rules that ask for `alive` do not apply any more, and he stays where he falls.
+Sets a value of his graph, such as `set("speed", 3)`. After `set("alive", false)`, rules that ask for `alive` do not apply any more, and he stays where he falls. A name that both his graph and a surface have is set in both.
 
 | | | |
 |---|---|---|
-| `name` | text | One of the `takes` of his graph, or `alive`. |
-| `value` |  | A number, and true or false for `alive`. |
+| `name` | text | One of the `takes` of his graph, `alive`, or a value of a [surface](surfaces.md) on him. |
+| `value` |  | A number, and true or false for `alive`. A value of a surface may be a list of numbers. |
 
 <a id="person-get"></a>
 ## `person:get(name)`
@@ -387,6 +412,16 @@ Puts him somewhere else at once, to bring him back or to take him to another pla
 |---|---|---|
 | `x` `y` `z` | number | Metres, in the world. |
 | `yaw` | number, may be left out | The same as before if left out. |
+
+<a id="person-set-surface"></a>
+## `person:set_surface(path[, material])`
+
+Gives a material a surface that you have written: it can swell, glow and change its colour. One that the material has already is replaced, with its values. A file that is saved while the game runs is used at once.
+
+| | | |
+|---|---|---|
+| `path` | text | A [surface](surfaces.md) in the folder of the plugin, such as `surfaces/black_matter`. `.wgsl` may be left out. |
+| `material` | text, may be left out | The material of the model that gets it. Without a name, all get it that have none of their own. |
 
 <a id="person-remove"></a>
 ## `person:remove()`
@@ -509,6 +544,26 @@ Puts up a model that stands still. It is only drawn and stops nothing, for which
 | `yaw` | number | Turn to the left, in radians. |
 
 Gives `model`.
+
+<a id="model-set-surface"></a>
+## `model:set_surface(path[, material])`
+
+Gives a material a surface that you have written: it can swell, glow and change its colour. One that the material has already is replaced, with its values. A file that is saved while the game runs is used at once.
+
+| | | |
+|---|---|---|
+| `path` | text | A [surface](surfaces.md) in the folder of the plugin, such as `surfaces/black_matter`. `.wgsl` may be left out. |
+| `material` | text, may be left out | The material of the model that gets it. Without a name, all get it that have none of their own. |
+
+<a id="model-set"></a>
+## `model:set(name, value)`
+
+Changes a value of its surfaces, for this one alone. Pictures between two steps show it in between, as they do with bones.
+
+| | | |
+|---|---|---|
+| `name` | text | A value that the file of the surface declares. |
+| `value` |  | A number, or a list for a value of several numbers, such as `{ 1, 0.1, 0 }`. A number beyond its limits counts as the nearest that is allowed. |
 
 <a id="model-remove"></a>
 ## `model:remove()`

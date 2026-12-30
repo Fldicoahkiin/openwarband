@@ -7,11 +7,12 @@ use crate::{
     effects::{Effects, Ground, Voice},
     people::{Bump, People},
     sound::Sounds,
+    surfaces::{Surfaces, Wearer, Worn},
 };
 use glam::{Affine3A, DVec3, Vec3};
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 use wse3_effects::{EffectId, Eye, Start};
-use wse3_words::say;
+use wse3_words::{Words, say};
 
 /// One loading of a plugin. Everything it made goes when it does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -65,6 +66,7 @@ pub struct World {
     models: BTreeMap<ModelId, (Owner, Model)>,
     sounds: Sounds,
     pub(crate) effects: Effects,
+    pub(crate) surfaces: Surfaces,
     pub(crate) people: People,
     camera: Camera,
     /// Whoever gave the camera its last view.
@@ -112,6 +114,28 @@ impl World {
     pub(crate) fn look(&self, point: DVec3, normal: DVec3) -> Option<Look> {
         let models = &mut self.models.values().map(|(_, model)| model);
         self.looks.as_ref()?.look(models, point, normal)
+    }
+
+    pub(crate) fn has(&self, wearer: Wearer) -> bool {
+        match wearer {
+            Wearer::Body(id) => self.bodies.contains_key(&id),
+            Wearer::Model(id) => self.models.contains_key(&id),
+        }
+    }
+
+    /// The surfaces that plugins have put on a body or a model.
+    pub fn worn(&self, wearer: Wearer) -> &[Worn] {
+        self.surfaces.worn(wearer)
+    }
+
+    /// Changes a value of them.
+    pub(crate) fn set_worn(
+        &mut self,
+        wearer: Wearer,
+        name: &str,
+        numbers: &[f32],
+    ) -> Result<(), Words> {
+        self.surfaces.set(wearer, name, numbers, (self.step, self.phase))
     }
 
     /// Triangles of this picture, in the order in which they are drawn.
@@ -256,6 +280,7 @@ impl World {
 
     pub(crate) fn remove_body(&mut self, id: BodyId) -> bool {
         self.people.remove(id);
+        self.surfaces.remove(Wearer::Body(id));
         self.bodies.remove(&id).is_some()
     }
 
@@ -266,6 +291,7 @@ impl World {
     }
 
     pub(crate) fn remove_model(&mut self, id: ModelId) -> bool {
+        self.surfaces.remove(Wearer::Model(id));
         self.models.remove(&id).is_some()
     }
 
@@ -433,6 +459,11 @@ impl World {
         self.sounds.drop_owner(owner);
         self.effects.drop_owner(owner);
         self.people.drop_owner(owner);
+        let (bodies, models) = (&self.bodies, &self.models);
+        self.surfaces.drop_owner(owner, |wearer| match wearer {
+            Wearer::Body(id) => bodies.contains_key(&id),
+            Wearer::Model(id) => models.contains_key(&id),
+        });
         for (id, _) in self.shapes.extract_if(.., |_, o| *o == owner) {
             self.scene.remove_shape(id);
         }

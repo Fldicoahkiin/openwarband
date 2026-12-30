@@ -426,6 +426,12 @@ the lists to memory that the card reads, and a tenth into recording the 24 calls
 and the output. Bindings are read from the shader. Give it a switch in `Effects`, so a caller that does
 its own version can turn it off.
 
+**Surfaces of authors.** `wse3-surface` reads and checks a [file](surfaces.md) without a graphics card.
+`SurfaceCode::new` puts it into the shaders of the scene and of shadow maps, on any thread, and
+`Renderer::create_surface` takes them. A material names the surface, and `Frame::values` has the values of
+each draw. Lines of the engine's shaders that begin with `//@` are only there for such materials, so all
+others cost what they did.
+
 **A feature only one backend has.** `Capabilities` says what the device offers; `ray_query` and
 `mesh_shader` are reported today. Code asks for the capability, never for the backend. Direct3D 11
 runs without it, and Vulkan is not held back.
@@ -483,7 +489,7 @@ run without `WSE3_GAME`.
 ## What is still being built
 
 - [ ] More than one light casts shadows, point lights too.
-- [ ] The C interface has what a material says about direct light, corners and the angle of view, and the one light of a draw.
+- [ ] The C interface has what a material says about direct light, corners and the angle of view, the one light of a draw, and surfaces of authors with their values.
 - [ ] Many lights cost little: each pixel only looks at those that reach it.
 - [ ] Transparent surfaces leave their motion, and stay sharp when they move.
 - [ ] Transparent draws and shadow maps leave out what is hidden behind something else.

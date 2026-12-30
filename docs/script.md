@@ -181,12 +181,15 @@ A model can also be a table:
 		bone = "hips",            -- a name or a number, 1 if left out
 		weights = { … },          -- in place of bone: for each corner four numbers of bones, then four shares
 		color = { 1, 1, 1 },      -- linear, multiplied with that of the corners, may exceed 1
+		material = "cloth",       -- a name for `set_surface`
 		roughness = 0.8, reflectance = 0.04, glows = false, two_sided = false,
 	} },
 }
 ```
 
 Three corners make a triangle, counter-clockwise seen from the front. Bodies made from the same table share it.
+
+`body:set_surface("surfaces/ember", "cloth")` gives a material a surface that you have written, and `body:set("charge", 0.8)` changes a value of it for this figure alone, see [Surfaces](surfaces.md).
 
 `plugin.scene.add_model(path, x, y, z, yaw)` puts up a model that stands still. It is only drawn. What stops people is added with [`add_shape`](#scene), and [`surface`](#scene) then tells the material and the colour of the model.
 

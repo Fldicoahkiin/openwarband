@@ -19,6 +19,7 @@ thiserror.workspace = true
 wse3-effects = { path = "../effects" }
 wse3-luajit.workspace = true
 wse3-motion = { path = "../motion" }
+wse3-surface = { path = "../surface" }
 wse3-words.workspace = true
 
 [target.'cfg(windows)'.dependencies]

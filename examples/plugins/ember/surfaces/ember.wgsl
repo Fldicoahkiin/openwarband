@@ -1,5 +1,5 @@
 //! charge = 0.0, 0.0 .. 1.0   how far it is wound up | 蓄力到什么程度
-//! ember = 1.0, 0.09, 0.02    colour of what glows in the cracks | 裂缝里透出的颜色
+//! ember = 1.0, 0.25, 0.02    colour of what glows in the cracks | 裂缝里透出的颜色
 //! swell = 0.05, 0 .. 0.15    metres that it swells when it is wound up all the way | 蓄满时鼓起多少米
 //! reach = 0.15               no point moves further than this | 任何一点最多移动多少米
 
@@ -20,6 +20,8 @@ fn surface(p: Point) -> Surface {
     let crack = 1.0 - smoothstep(0.0, 0.015 + 0.03 * charge, far);
     s.color *= mix(1.0, 0.3, crack);
     s.roughness = mix(0.55, 0.25, charge);
-    s.emission = ember * crack * charge * 6.0;
+    // Red at the edges, and nearly white where it is hottest.
+    let heat = crack * charge;
+    s.emission = mix(ember, vec3f(1.0, 0.5, 0.15), heat * heat) * heat * 3.0;
     return s;
 }

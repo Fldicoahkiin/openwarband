@@ -4725,6 +4725,7 @@ dependencies = [
  "wse3-effects",
  "wse3-luajit",
  "wse3-motion",
+ "wse3-surface",
  "wse3-words",
 ]
 

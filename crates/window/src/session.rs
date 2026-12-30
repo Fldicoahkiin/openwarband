@@ -88,7 +88,7 @@ impl Start {
         values: Option<Settings>,
     ) -> Result<(Play, bool)> {
         let (reader, clips) = (drawer.library.clone(), clips.clone());
-        let pictures = drawer.pictures.clone();
+        let (pictures, names) = (drawer.pictures.clone(), drawer.library.clone());
         let options = Options {
             folders: self.plugins.clone(),
             only: self.only.clone(),
@@ -97,6 +97,9 @@ impl Start {
             values,
             models: Some(Box::new(move |path: &Path| {
                 reader.load(path).map(|loaded| loaded.bones.clone()).map_err(|e| format!("{e:#}"))
+            })),
+            materials: Some(Box::new(move |path: &Path| {
+                names.materials(path).map_err(|e| format!("{e:#}"))
             })),
             sounds: Some(Box::new(move |path: &Path| clips.load(path).map(|clip| clip.seconds()))),
             images: Some(Box::new(move |path: &Path| pictures.load(path))),
@@ -238,6 +241,10 @@ impl<'a> Session<'a> {
             println!("[{}] {}", line.plugin, line.text);
         }
         self.clips.complaints().iter().for_each(|complaint| eprintln!("{complaint}"));
+        for complaint in self.drawer.surfaces.complaints() {
+            eprintln!("{complaint}");
+            self.trouble = Some(complaint);
+        }
         for problem in &problems {
             let text = problem.to_string();
             eprintln!("{text}");
@@ -297,6 +304,14 @@ impl<'a> Session<'a> {
     pub fn draw(&mut self, part: f64) -> Result<()> {
         let step = self.play.clock().steps();
         self.drawer.draw(&self.play.plugins.world(), step, part)
+    }
+
+    /// Draws until edges are smooth. Shaders that are still being made are waited for.
+    fn settle(&mut self) -> Result<()> {
+        let patient = std::mem::replace(&mut self.drawer.surfaces.patient, true);
+        let drawn = (0..PICTURES).try_for_each(|_| self.draw(self.part));
+        self.drawer.surfaces.patient = patient;
+        drawn
     }
 
     fn tell_memory(&self) {
@@ -384,7 +399,7 @@ impl<'a> Session<'a> {
                 session.drawer.set_haze(0.0);
             }
             session.drawer.begin_again();
-            (0..PICTURES).try_for_each(|_| session.draw(session.part))?;
+            session.settle()?;
             let pixels = session.drawer.pixels()?;
             Ok(smaller(&pixels, session.drawer.size(), sight.size[0]))
         };
@@ -487,7 +502,7 @@ impl Engine for Session<'_> {
         let elsewhere = from.is_some();
         let before = elsewhere.then(|| self.drawer.look_from(from));
         self.drawer.begin_again();
-        let drawn = (0..PICTURES).try_for_each(|_| self.draw(self.part));
+        let drawn = self.settle();
         let pixels = drawn.and_then(|()| self.drawer.pixels());
         if let Some(before) = before {
             self.drawer.look_from(before);

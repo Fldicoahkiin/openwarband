@@ -868,7 +868,7 @@ mod tests {
             names,
             [
                 ("charge", &[0.0][..], [0.0, 1.0]),
-                ("ember", &[1.0, 0.09, 0.02], [0.0, 1.0]),
+                ("ember", &[1.0, 0.25, 0.02], [0.0, 1.0]),
                 ("swell", &[0.05], [0.0, 0.15]),
             ]
         );
@@ -876,7 +876,23 @@ mod tests {
         assert_eq!(file.parameters[0].text.zh, "蓄力到什么程度");
         assert_eq!((file.reach, file.groups()), (0.15, 2));
         assert_eq!(file.place("ember"), Some(1..4));
-        assert_eq!(file.start(), [[0.0, 1.0, 0.09, 0.02], [0.05, 0.0, 0.0, 0.0]]);
+        assert_eq!(file.start(), [[0.0, 1.0, 0.25, 0.02], [0.05, 0.0, 0.0, 0.0]]);
+    }
+
+    #[test]
+    fn every_surface_in_the_documentation_works() {
+        let pages = [
+            include_str!("../../../docs/surfaces.md"),
+            include_str!("../../../docs/zh-CN/surfaces.md"),
+        ];
+        let whole = |page: &'static str| {
+            let blocks =
+                page.split("```wgsl\n").skip(1).filter_map(|rest| rest.split("```").next());
+            let whole: Vec<_> = blocks.filter(|block| block.contains("fn surface(")).collect();
+            whole.iter().for_each(|text| _ = SurfaceFile::parse("page", text).unwrap());
+            whole.len()
+        };
+        assert_eq!(pages.map(whole), [5, 5]);
     }
 
     #[test]

@@ -740,7 +740,7 @@ local function describe(owner, model)
 		local weights, weighed = 0, 0
 		if part.weights then weights, weighed = numbers(2, "plugin.body", what .. ".weights", part.weights, 8, 0) end
 		local fine, why = raw.figure_part(figure, what, corners, count, bone, weights, weighed, color[1], color[2], color[3],
-			number(part.roughness, what .. ".roughness", 0.8), number(part.reflectance, what .. ".reflectance", 0.04), part.glows == true, part.two_sided == true)
+			number(part.roughness, what .. ".roughness", 0.8), number(part.reflectance, what .. ".reflectance", 0.04), part.glows == true, part.two_sided == true, tostring(part.material or ""))
 		if not fine then error(why, 0) end
 	end
 	return { id = figure, bones = index, names = names, rest = rest }
@@ -862,6 +862,16 @@ work["plugin.person"] = function(instance, graph, x, y, z, yaw, options)
 end
 
 work["person:set"] = function(_, handle, name, value) return raw.set(handle, name, value) end
+
+-- Surfaces that a plugin has written, on bodies, people and models.
+for _, kind in ipairs({ "body", "person", "model" }) do
+	work[kind .. ":set_surface"] = function(instance, handle, path, material)
+		return raw.set_surface(instance.owner, kind == "model", handle, path_of(instance.folder, path), material)
+	end
+	if kind ~= "person" then
+		work[kind .. ":set"] = function(_, handle, name, value) return raw.set_value(kind == "model", handle, name, value) end
+	end
+end
 
 local of_a_blow = { x = "number", y = "number", z = "number", dx = "number", dy = "number", push = "number", lift = "number", hold = "number", blow = "number", by = "who" }
 local nothing = {}

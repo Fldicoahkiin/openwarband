@@ -70,6 +70,13 @@ impl Library {
         Ok(loaded)
     }
 
+    /// The names of the materials of a model.
+    pub fn materials(&self, path: &Path) -> Result<Vec<String>> {
+        let loaded = self.load(path)?;
+        let used = loaded.parts.iter().filter_map(|part| part.look);
+        Ok(used.map(|look| loaded.model.materials[look].name.clone()).collect())
+    }
+
     /// As it was when it was loaded last.
     pub fn known(&self, path: &Path) -> Option<Rc<Loaded>> {
         self.0.borrow().get(path).map(|known| known.loaded.clone())
@@ -181,7 +188,11 @@ impl Loaded {
             };
             let first = ties.first().map_or(Affine3A::IDENTITY, |t| t.1);
             let tied = !ties.iter().all(|(_, tie)| same(tie, &first));
-            let place = if tied { Affine3A::IDENTITY } else { first };
+            // Even then its first joint brings it near to rest, and to metres.
+            let place = if first.matrix3.determinant() == 0.0 { Affine3A::IDENTITY } else { first };
+            let back = place.inverse();
+            let ties: Vec<(usize, Affine3A)> =
+                ties.into_iter().map(|(bone, tie)| (bone, tie * back)).collect();
             let straight = place.matrix3.inverse().transpose();
             for surface in &mesh.surfaces {
                 let from = surface.first as usize;

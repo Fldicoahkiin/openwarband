@@ -20,6 +20,8 @@
 | [`shape:remove()`](#shape-remove) | 从场景里拿掉 | 是 |  |
 | [`plugin.body(model)`](#plugin-body) | 做一个由插件给出骨头的角色 | 是 |  |
 | [`body:pose(values[, cut])`](#body-pose) | 给出这一步结束时全部骨头的样子 | 是 |  |
+| [`body:set_surface(path[, material])`](#body-set-surface) | 给一个材质换上自己写的表面 | 是 |  |
+| [`body:set(name, value)`](#body-set) | 改变它的表面的一个数值，只改这一个 | 是 |  |
 | [`body:remove()`](#body-remove) | 拿掉这个角色 | 是 |  |
 | [`plugin.person(graph, x, y, z, yaw[, options])`](#plugin-person) | 放一个按[动画图](motion | 是 |  |
 | [`person:set(name, value)`](#person-set) | 设置动画图的一个数值，例如 `set("speed", 3)` | 是 |  |
@@ -33,6 +35,7 @@
 | [`person:bone(bone[, into])`](#person-bone) | 取得他的一根骨头在上一步结束时的位置和朝向 |  | 是 |
 | [`person:get_pose([values])`](#person-get-pose) | 一次读出他的全部骨头 |  |  |
 | [`person:move(x, y, z[, yaw])`](#person-move) | 直接换到一个地方，用来重生和传送 | 是 |  |
+| [`person:set_surface(path[, material])`](#person-set-surface) | 给一个材质换上自己写的表面 | 是 |  |
 | [`person:remove()`](#person-remove) | 拿掉他 | 是 |  |
 | [`plugin.on_hit(f)`](#plugin-on-hit) | 有人打中别人时调用 `f(who, other, hit)` | 是 |  |
 | [`plugin.on_bump(f)`](#plugin-on-bump) | 松开的身体撞上东西时调用 `f(who, other, bump)` | 是 |  |
@@ -46,6 +49,8 @@
 | [`plugin.view()`](#plugin-view) | 取得镜头现在的位置和方向 |  | 是 |
 | [`plugin.set_view([view])`](#plugin-set-view) | 摆放镜头，直到下一次调用 | 是 |  |
 | [`plugin.scene.add_model(path, x, y, z, yaw)`](#plugin-scene-add-model) | 放一个不动的模型 | 是 |  |
+| [`model:set_surface(path[, material])`](#model-set-surface) | 给一个材质换上自己写的表面 | 是 |  |
+| [`model:set(name, value)`](#model-set) | 改变它的表面的一个数值，只改这一个 | 是 |  |
 | [`model:remove()`](#model-remove) | 拿掉这个模型 | 是 |  |
 | [`plugin.sound(files)`](#plugin-sound) | 读入声音，这样播放时不用等 | 是 |  |
 | [`sound:play([options])`](#sound-play) | 放一遍，或循环播放 | 是 |  |
@@ -241,6 +246,26 @@
 | `values` | 一串数字 | 按 `body.bones` 的顺序，每根骨头 10 个数：位置 x y z，朝向 x y z w，大小 x y z。都是世界坐标，不传给下级。位置取 `body.rest`、朝向取 0 0 0 1、大小取 1 1 1 就是静止的样子：模型站在原点，面向 +Y。 |
 | `cut` | true 或 false，可以不写 | 角色不是移动过去，而是直接出现在那里时写 true。 |
 
+<a id="body-set-surface"></a>
+## `body:set_surface(path[, material])`
+
+给一个材质换上自己写的表面：能鼓起、发光、变色。这个材质原来的表面连同它的数值被替换。游戏运行时保存文件，立刻用新的一版。
+
+| | | |
+|---|---|---|
+| `path` | 文字 | 插件文件夹里的一个[表面函数](surfaces.md)，例如 `surfaces/black_matter`，`.wgsl` 可以不写。 |
+| `material` | 文字，可以不写 | 换给模型的哪个材质。不写时，没有单独指定的材质全部换上。 |
+
+<a id="body-set"></a>
+## `body:set(name, value)`
+
+改变它的表面的一个数值，只改这一个。两步之间的画面像骨头一样补出中间的值。
+
+| | | |
+|---|---|---|
+| `name` | 文字 | 表面文件里登记的一个数值。 |
+| `value` |  | 一个数字；由几个数组成的写成一列，例如 `{ 1, 0.1, 0 }`。超出范围时按最近的允许值算。 |
+
 <a id="body-remove"></a>
 ## `body:remove()`
 
@@ -263,12 +288,12 @@
 <a id="person-set"></a>
 ## `person:set(name, value)`
 
-设置动画图的一个数值，例如 `set("speed", 3)`。`set("alive", false)` 以后，要求 `alive` 的规则不再成立，他倒下就不再起来。
+设置动画图的一个数值，例如 `set("speed", 3)`。`set("alive", false)` 以后，要求 `alive` 的规则不再成立，他倒下就不再起来。动画图和表面都有的名字，两边一起设置。
 
 | | | |
 |---|---|---|
-| `name` | 文字 | 他的动画图里 `takes` 的一个名字，或 `alive`。 |
-| `value` |  | 数字；`alive` 是 true 或 false。 |
+| `name` | 文字 | 他的动画图里 `takes` 的一个名字、`alive`，或他身上[表面](surfaces.md)的一个数值。 |
+| `value` |  | 数字；`alive` 是 true 或 false。表面的数值可以是一列数字。 |
 
 <a id="person-get"></a>
 ## `person:get(name)`
@@ -387,6 +412,16 @@
 |---|---|---|
 | `x` `y` `z` | 数字 | 米，世界坐标。 |
 | `yaw` | 数字，可以不写 | 不写就和原来一样。 |
+
+<a id="person-set-surface"></a>
+## `person:set_surface(path[, material])`
+
+给一个材质换上自己写的表面：能鼓起、发光、变色。这个材质原来的表面连同它的数值被替换。游戏运行时保存文件，立刻用新的一版。
+
+| | | |
+|---|---|---|
+| `path` | 文字 | 插件文件夹里的一个[表面函数](surfaces.md)，例如 `surfaces/black_matter`，`.wgsl` 可以不写。 |
+| `material` | 文字，可以不写 | 换给模型的哪个材质。不写时，没有单独指定的材质全部换上。 |
 
 <a id="person-remove"></a>
 ## `person:remove()`
@@ -509,6 +544,26 @@
 | `yaw` | 数字 | 向左转多少，弧度。 |
 
 返回`model`。
+
+<a id="model-set-surface"></a>
+## `model:set_surface(path[, material])`
+
+给一个材质换上自己写的表面：能鼓起、发光、变色。这个材质原来的表面连同它的数值被替换。游戏运行时保存文件，立刻用新的一版。
+
+| | | |
+|---|---|---|
+| `path` | 文字 | 插件文件夹里的一个[表面函数](surfaces.md)，例如 `surfaces/black_matter`，`.wgsl` 可以不写。 |
+| `material` | 文字，可以不写 | 换给模型的哪个材质。不写时，没有单独指定的材质全部换上。 |
+
+<a id="model-set"></a>
+## `model:set(name, value)`
+
+改变它的表面的一个数值，只改这一个。两步之间的画面像骨头一样补出中间的值。
+
+| | | |
+|---|---|---|
+| `name` | 文字 | 表面文件里登记的一个数值。 |
+| `value` |  | 一个数字；由几个数组成的写成一列，例如 `{ 1, 0.1, 0 }`。超出范围时按最近的允许值算。 |
 
 <a id="model-remove"></a>
 ## `model:remove()`

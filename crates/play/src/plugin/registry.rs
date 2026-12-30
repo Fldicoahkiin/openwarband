@@ -165,6 +165,46 @@ const VIEW: [Field; 6] = [
     ),
 ];
 
+const SURFACE: [Field; 2] = [
+    field(
+        "path",
+        Kind::Text,
+        "A [surface](surfaces.md) in the folder of the plugin, such as `surfaces/black_matter`. `.wgsl` may be left out.",
+        "插件文件夹里的一个[表面函数](surfaces.md)，例如 `surfaces/black_matter`，`.wgsl` 可以不写。",
+    ),
+    maybe(
+        "material",
+        Kind::Text,
+        "The material of the model that gets it. Without a name, all get it that have none of their own.",
+        "换给模型的哪个材质。不写时，没有单独指定的材质全部换上。",
+    ),
+];
+
+const SURFACE_TEXT: Text = text(
+    "Gives a material a surface that you have written: it can swell, glow and change its colour. One that the material has already is replaced, with its values. A file that is saved while the game runs is used at once.",
+    "给一个材质换上自己写的表面：能鼓起、发光、变色。这个材质原来的表面连同它的数值被替换。游戏运行时保存文件，立刻用新的一版。",
+);
+
+const SURFACE_VALUE: [Field; 2] = [
+    field(
+        "name",
+        Kind::Text,
+        "A value that the file of the surface declares.",
+        "表面文件里登记的一个数值。",
+    ),
+    field(
+        "value",
+        Kind::Anything,
+        "A number, or a list for a value of several numbers, such as `{ 1, 0.1, 0 }`. A number beyond its limits counts as the nearest that is allowed.",
+        "一个数字；由几个数组成的写成一列，例如 `{ 1, 0.1, 0 }`。超出范围时按最近的允许值算。",
+    ),
+];
+
+const SURFACE_SET: Text = text(
+    "Changes a value of its surfaces, for this one alone. Pictures between two steps show it in between, as they do with bones.",
+    "改变它的表面的一个数值，只改这一个。两步之间的画面像骨头一样补出中间的值。",
+);
+
 const CALLED: &[Field] = &[field("f", Kind::Function, "", "")];
 
 const EVENT: Field = field(
@@ -530,6 +570,20 @@ pub const FUNCTIONS: &[Function] = &[
         changes: true,
     },
     Function {
+        path: "body:set_surface",
+        takes: &SURFACE,
+        gives: Gives::Nothing,
+        text: SURFACE_TEXT,
+        changes: true,
+    },
+    Function {
+        path: "body:set",
+        takes: &SURFACE_VALUE,
+        gives: Gives::Nothing,
+        text: SURFACE_SET,
+        changes: true,
+    },
+    Function {
         path: "body:remove",
         takes: &[],
         gives: Gives::Nothing,
@@ -580,20 +634,20 @@ pub const FUNCTIONS: &[Function] = &[
             field(
                 "name",
                 Kind::Text,
-                "One of the `takes` of his graph, or `alive`.",
-                "他的动画图里 `takes` 的一个名字，或 `alive`。",
+                "One of the `takes` of his graph, `alive`, or a value of a [surface](surfaces.md) on him.",
+                "他的动画图里 `takes` 的一个名字、`alive`，或他身上[表面](surfaces.md)的一个数值。",
             ),
             field(
                 "value",
                 Kind::Anything,
-                "A number, and true or false for `alive`.",
-                "数字；`alive` 是 true 或 false。",
+                "A number, and true or false for `alive`. A value of a surface may be a list of numbers.",
+                "数字；`alive` 是 true 或 false。表面的数值可以是一列数字。",
             ),
         ],
         gives: Gives::Nothing,
         text: text(
-            "Sets a value of his graph, such as `set(\"speed\", 3)`. After `set(\"alive\", false)`, rules that ask for `alive` do not apply any more, and he stays where he falls.",
-            "设置动画图的一个数值，例如 `set(\"speed\", 3)`。`set(\"alive\", false)` 以后，要求 `alive` 的规则不再成立，他倒下就不再起来。",
+            "Sets a value of his graph, such as `set(\"speed\", 3)`. After `set(\"alive\", false)`, rules that ask for `alive` do not apply any more, and he stays where he falls. A name that both his graph and a surface have is set in both.",
+            "设置动画图的一个数值，例如 `set(\"speed\", 3)`。`set(\"alive\", false)` 以后，要求 `alive` 的规则不再成立，他倒下就不再起来。动画图和表面都有的名字，两边一起设置。",
         ),
         changes: true,
     },
@@ -780,6 +834,13 @@ pub const FUNCTIONS: &[Function] = &[
             "Puts him somewhere else at once, to bring him back or to take him to another place. He begins anew, as if he had just been placed: in the state of `start`, at rest, and not in the air. What was `set` stays. Pictures show nothing in between.",
             "直接换到一个地方，用来重生和传送。动作从头开始，和刚放下时一样：回到 `start` 的状态，站着不动，不再飞。`set` 过的留着。画面不补中间的路。",
         ),
+        changes: true,
+    },
+    Function {
+        path: "person:set_surface",
+        takes: &SURFACE,
+        gives: Gives::Nothing,
+        text: SURFACE_TEXT,
         changes: true,
     },
     Function {
@@ -995,6 +1056,20 @@ pub const FUNCTIONS: &[Function] = &[
             "Puts up a model that stands still. It is only drawn and stops nothing, for which there is `scene.add_shape`.",
             "放一个不动的模型。只管画，不挡路；要挡路另外用 `scene.add_shape`。",
         ),
+        changes: true,
+    },
+    Function {
+        path: "model:set_surface",
+        takes: &SURFACE,
+        gives: Gives::Nothing,
+        text: SURFACE_TEXT,
+        changes: true,
+    },
+    Function {
+        path: "model:set",
+        takes: &SURFACE_VALUE,
+        gives: Gives::Nothing,
+        text: SURFACE_SET,
         changes: true,
     },
     Function {

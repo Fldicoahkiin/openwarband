@@ -11,7 +11,7 @@ mod schema;
 mod texts;
 mod watchdog;
 
-pub use functions::{ImageFiles, Line, Models, Skeleton, SoundFiles};
+pub use functions::{ImageFiles, Line, Materials, Models, Skeleton, SoundFiles};
 pub use manifest::{Choice, Manifest, Place, Said, Setting, Version, Wanted};
 pub use problem::Problem;
 pub use reference::{reference, signature, tool_reference};
@@ -20,6 +20,7 @@ pub use registry::{FUNCTIONS, Field, Function, Gives, HANDED, Handed, Kind, Text
 use crate::{
     Change, Error, Event, Result, Settings, Ticks, World,
     people::{Blow, Bump, Who},
+    surfaces::sentence,
     world::{Owner, Phase},
 };
 use files::changed;
@@ -59,6 +60,8 @@ pub struct Options {
     pub memory: usize,
     /// Reads the bones of model files. Without it, plugins can only pass tables.
     pub models: Option<Models>,
+    /// Names the materials of model files. Without it, nobody notices a name that is none.
+    pub materials: Option<Materials>,
     /// Reads sound files. Without it, plugins may ask for sounds, and nothing looks into the files.
     pub sounds: Option<SoundFiles>,
     /// The same for pictures on particles.
@@ -78,6 +81,7 @@ impl Default for Options {
             load_limit: Duration::from_secs(10),
             memory: 1 << 30,
             models: None,
+            materials: None,
             sounds: None,
             images: None,
         }
@@ -302,6 +306,7 @@ impl Host {
         lua.set_memory_limit(options.memory).map_err(lua_error)?;
         let mut shared = Shared::default();
         shared.models = options.models.take();
+        shared.materials = options.materials.take();
         shared.sounds = options.sounds.take();
         shared.images = options.images.take();
         fill(&mut shared.world);
@@ -433,6 +438,7 @@ impl Host {
         }
         self.load(targets);
         self.refresh_effects();
+        self.refresh_surfaces();
         self.refresh_graphs();
     }
 
@@ -482,6 +488,24 @@ impl Host {
                     .to_string(),
                 ),
                 ..Problem::of(&source.id, what)
+            });
+        }
+    }
+
+    /// Reads surfaces again that were saved, and gives them to whatever wears them.
+    fn refresh_surfaces(&mut self) {
+        let mut shared = self.shared.borrow_mut();
+        for (owner, path, problem) in shared.refresh_surfaces() {
+            let Some(source) = shared.sources.get(&owner) else { continue };
+            let note = say!(
+                "The surface from before is drawn until this is put right.",
+                "改好以前，继续用上一个好的表面。"
+            );
+            self.problems.push(Problem {
+                file: Some(format!("{}/{path}", source.id)),
+                line: (problem.line > 0).then_some(problem.line),
+                note: Some(note.to_string()),
+                ..Problem::of(&source.id, sentence(&problem))
             });
         }
     }

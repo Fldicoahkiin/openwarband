@@ -11,6 +11,7 @@ use crate::{
     effects::Readers,
     people::{self, Origin, Who},
     sound::MOST_FILES,
+    surfaces::Wearer,
     world::Owner,
 };
 use glam::{Affine3A, DVec2, DVec3, Quat, Vec3};
@@ -32,6 +33,9 @@ pub type Skeleton = Vec<(String, Vec3)>;
 
 /// Reads the bones of a model file. The error is a sentence.
 pub type Models = Box<dyn Fn(&Path) -> std::result::Result<Skeleton, String>>;
+
+/// Names the materials of a model file. The error is a sentence.
+pub type Materials = Box<dyn Fn(&Path) -> std::result::Result<Vec<String>, String>>;
 
 /// Reads a sound file. The answer is how many seconds it takes. The error is a sentence.
 pub type SoundFiles = Box<dyn Fn(&Path) -> std::result::Result<f64, String>>;
@@ -55,6 +59,7 @@ pub struct Shared {
     pub problems: Vec<(Owner, Table)>,
     pub sources: BTreeMap<Owner, Source>,
     pub models: Option<Models>,
+    pub materials: Option<Materials>,
     pub sounds: Option<SoundFiles>,
     pub images: Option<ImageFiles>,
     bones: Vec<Bone>,
@@ -71,6 +76,42 @@ impl Shared {
 }
 
 impl Shared {
+    /// Reads the files of surfaces again that have changed. The answers are the mistakes in them, with
+    /// whose they are and the path.
+    pub fn refresh_surfaces(&mut self) -> Vec<(Owner, String, wse3_surface::SurfaceProblem)> {
+        let folder = |owner| self.sources.get(&owner).map(|source| source.folder.clone());
+        self.world.surfaces.refresh(folder)
+    }
+
+    /// Whether a model has a material of this name. The error is a sentence. If nobody can read the
+    /// file, any name will do.
+    fn knows_material(&self, wearer: Wearer, name: &str) -> std::result::Result<(), String> {
+        let named = |file: &PathBuf| match &self.materials {
+            Some(materials) => materials(file).map(Some),
+            None => Ok(None),
+        };
+        let known = match wearer {
+            Wearer::Model(id) => {
+                self.world.models().find(|(known, _)| *known == id).map(|(_, m)| named(&m.file))
+            }
+            Wearer::Body(id) => self.world.body(id).map(|body| match &*body.figure {
+                Figure { file: Some(file), .. } => named(file),
+                Figure { parts, .. } => {
+                    Ok(Some(parts.iter().map(|part| part.material.clone()).collect()))
+                }
+            }),
+        };
+        let Some(mut known) = known.transpose()?.flatten() else { return Ok(()) };
+        if known.iter().any(|known| known == name) {
+            return Ok(());
+        }
+        known.retain(|name| !name.is_empty());
+        known.sort_unstable();
+        known.dedup();
+        let whose = say!("this model", "这个模型");
+        Err(unknown(whose, say!("material", "材质"), name, &known).to_string())
+    }
+
     /// What a model file is drawn as. Bodies of one model share it. `known` are its bones, if somebody
     /// has read them already and nobody else can.
     fn figure_of(
@@ -123,32 +164,79 @@ fn nobody(lua: &Lua) -> Result<MultiValue> {
 }
 
 /// Why a name cannot be used, with those that can.
-fn unknown(what: Words, name: &str, known: &[&str]) -> Words {
-    let known = known.iter().map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(", ");
+fn unknown(whose: Words, what: Words, name: &str, known: &[impl AsRef<str>]) -> Words {
+    let known = known.iter().map(|name| format!("\"{}\"", name.as_ref()));
+    let known = known.collect::<Vec<_>>().join(", ");
     if known.is_empty() {
         return say!(
-            "his graph has no {what} called \"{name}\", and no other",
-            "他的动画图里没有叫 \"{name}\" 的{what}，一个也没有",
+            "{whose} has no {what} called \"{name}\", and no other",
+            "{whose}里没有叫 \"{name}\" 的{what}，一个也没有",
+            whose = whose,
             what = what
         );
     }
     say!(
-        "his graph has no {what} called \"{name}\"; it has {known}",
-        "他的动画图里没有叫 \"{name}\" 的{what}，有的是 {known}",
+        "{whose} has no {what} called \"{name}\"; it has {known}",
+        "{whose}里没有叫 \"{name}\" 的{what}，有的是 {known}",
+        whose = whose,
         what = what
     )
+}
+
+/// The same for something of somebody's graph.
+fn not_in_graph(what: Words, name: &str, known: &[&str]) -> Words {
+    unknown(say!("his graph", "他的动画图"), what, name, known)
+}
+
+/// The numbers of a value for a surface: one, or a list. The error is a sentence.
+fn numbers(name: &str, value: &Value) -> std::result::Result<Vec<f32>, Words> {
+    let number = |value: &Value| match value {
+        Value::Number(number) if number.is_finite() => Some(*number as f32),
+        Value::Integer(number) => Some(*number as f32),
+        _ => None,
+    };
+    let list = match value {
+        Value::Table(list) => (1..=5).map_while(|i| list.raw_get::<Value>(i).ok()).collect(),
+        value => vec![value.clone()],
+    };
+    let list = list.iter().filter(|value| !value.is_nil()).map(number).collect::<Option<Vec<_>>>();
+    list.filter(|list| !list.is_empty()).ok_or_else(|| {
+        say!(
+            "{name} takes a number, or a list of numbers such as {{ 1, 0.1, 0 }}",
+            "{name} 要数字，或一列数字，例如 {{ 1, 0.1, 0 }}"
+        )
+    })
+}
+
+/// For a value that no surface on a model has.
+fn no_such_value(name: &str, known: &[&str]) -> Words {
+    if known.is_empty() {
+        return say!(
+            "\"{name}\" is a value of no surface: nothing here has one with values",
+            "没有叫 \"{name}\" 的数值：这里没有带数值的表面"
+        );
+    }
+    let known = known.iter().map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(", ");
+    say!(
+        "no surface here has a value called \"{name}\"; there are {known}",
+        "这里的表面没有叫 \"{name}\" 的数值，有的是 {known}"
+    )
+}
+
+fn wearer(model: bool, id: u32) -> Wearer {
+    if model { Wearer::Model(ModelId(id)) } else { Wearer::Body(BodyId(id)) }
 }
 
 /// The same for a value of somebody's graph, and for an event.
 fn no_value(person: &Person, name: &str) -> Words {
     let mut known: Vec<&str> = person.graph().takes.iter().map(|take| take.name.as_str()).collect();
     known.push("alive");
-    unknown(say!("value", "数值"), name, &known)
+    not_in_graph(say!("value", "数值"), name, &known)
 }
 
 fn no_event(person: &Person, name: &str) -> Option<Words> {
     let known = person.graph().events();
-    (!known.contains(&name)).then(|| unknown(say!("event", "事件"), name, &known))
+    (!known.contains(&name)).then(|| not_in_graph(say!("event", "事件"), name, &known))
 }
 
 /// Where the files of one loading come from, and which of them it has read.
@@ -469,7 +557,8 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
                               roughness: f32,
                               reflectance: f32,
                               glows: bool,
-                              two_sided: bool| {
+                              two_sided: bool,
+                              material: LuaString| {
         // SAFETY: called by `prelude.lua`.
         let (values, weights) = unsafe { (list(at, count), list(weights_at, weights_count)) };
         if let Some(i) = no_number(values) {
@@ -529,7 +618,8 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             });
         }
         let color = [red, green, blue];
-        let part = Part { corners, color, roughness, reflectance, glows, two_sided };
+        let material = texts::start(&material, LONGEST_NAME);
+        let part = Part { material, corners, color, roughness, reflectance, glows, two_sided };
         figure.parts.push(part);
         true.into_lua_multi(lua)
     });
@@ -669,13 +759,69 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             _ if name == "alive" => {
                 return no(lua, say!("alive is true or false", "alive 只能是 true 或 false"));
             }
-            Value::Number(number) => number,
-            Value::Integer(number) => number as f64,
-            _ => return no(lua, say!("{name} takes a number", "{name} 要数字")),
+            Value::Number(number) => Some(number),
+            Value::Integer(number) => Some(number as f64),
+            _ => None,
         };
-        match person.set(&name, number as f32) {
-            true => true.into_lua_multi(lua),
-            false => no(lua, no_value(person, &name)),
+        let in_graph = number.is_some_and(|number| person.set(&name, number as f32));
+        let missing = no_value(person, &name);
+        // The same value may move him and change the looks of his skin.
+        let wearer = Wearer::Body(BodyId(id));
+        if s.world.surfaces.takes(wearer, &name) {
+            let set = numbers(&name, &value).and_then(|v| s.world.set_worn(wearer, &name, &v));
+            return set.map_or_else(|why| no(lua, why), |()| true.into_lua_multi(lua));
+        }
+        match (in_graph, number) {
+            (true, _) => true.into_lua_multi(lua),
+            (_, None) => no(lua, say!("{name} takes a number", "{name} 要数字")),
+            _ => no(lua, missing),
+        }
+    });
+    // Surfaces that plugins have written.
+    function!("set_surface", |lua,
+                              s,
+                              owner: u32,
+                              model: bool,
+                              id: u32,
+                              path: LuaString,
+                              material: Option<LuaString>| {
+        let s = &mut *s;
+        let Some(source) = s.sources.get_mut(&Owner(owner)) else {
+            return no(lua, gone());
+        };
+        let path = match texts::path(&path) {
+            Ok(path) => path,
+            Err(why) => return no(lua, why),
+        };
+        if let Err((why, place)) = s.world.surfaces.read(Owner(owner), &source.folder, &path) {
+            // The plugin loads again when it has been put right.
+            place.into_iter().for_each(|place| source.watch(place));
+            return no(lua, why);
+        }
+        let wearer = wearer(model, id);
+        if !s.world.has(wearer) {
+            return no(lua, say!("this has been removed", "这个已经移除"));
+        }
+        let material = material.map(|name| texts::start(&name, LONGEST_NAME));
+        if let Some(Err(why)) = material.as_ref().map(|name| s.knows_material(wearer, name)) {
+            return no(lua, why);
+        }
+        match s.world.surfaces.wear(Owner(owner), wearer, &path, material) {
+            Ok(()) => true.into_lua_multi(lua),
+            Err(why) => no(lua, why),
+        }
+    });
+    function!("set_value", |lua, s, model: bool, id: u32, name: LuaString, value: Value| {
+        let (wearer, name) = (wearer(model, id), texts::start(&name, LONGEST_NAME));
+        if !s.world.has(wearer) {
+            return no(lua, say!("this has been removed", "这个已经移除"));
+        }
+        if !s.world.surfaces.takes(wearer, &name) {
+            return no(lua, no_such_value(&name, &s.world.surfaces.names(wearer)));
+        }
+        match numbers(&name, &value).and_then(|v| s.world.set_worn(wearer, &name, &v)) {
+            Ok(()) => true.into_lua_multi(lua),
+            Err(why) => no(lua, why),
         }
     });
     function!("person:get", |lua, s, _owner: u32, id: u32, name: LuaString| {
@@ -748,7 +894,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
         if let Some((None, name)) = layer {
             let layers = &person.graph().layers;
             let known: Vec<&str> = layers.iter().map(|layer| layer.name.as_str()).collect();
-            return no(lua, unknown(say!("layer", "层"), name, &known));
+            return no(lua, not_in_graph(say!("layer", "层"), name, &known));
         }
         match person.doing(layer.and_then(|(layer, _)| layer)) {
             Some(now) => {

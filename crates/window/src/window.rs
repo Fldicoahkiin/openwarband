@@ -332,6 +332,7 @@ fn play(
     let opening = setup.agent.clone();
     let (game, work) = setup.game()?;
     let mut session = Session::new(setup, game.as_ref(), work)?;
+    session.drawer.surfaces.patient = false;
     // SAFETY: `handles` keeps the window, and goes after the session.
     unsafe { session.drawer.open(&handles, rate.is_none())? };
     // The first picture takes the driver a while. Time begins after it.

@@ -51,7 +51,7 @@ WSE3 需要你自己拥有的游戏，从里面读取模型、贴图、场景和
 **特效和表面**
 
 - 痕迹、粒子、声音和镜头震动写在[一个文字文件](docs/zh-CN/effects.md)里
-- [ ] 表面会蠕动、发光、溶解、变湿，只要写几行着色器
+- 表面会蠕动、鼓起、发光、溶解，只要写[几行着色器](docs/zh-CN/surfaces.md)，每个角色有自己的数值
 - [ ] 拖尾和灯光挂在骨头上
 - [ ] 地面和墙能[裂开](docs/zh-CN/breaking.md)，碎块保持原来的样子，人能走进坑里
 
@@ -118,6 +118,7 @@ cargo run --release --bin wse3-window -- examples/plugins/blockman --game "C:/Ga
 | 放进模型或动作 | [模型的读取](docs/zh-CN/model.md)，和[支持的格式](docs/zh-CN/content.md#formats) |
 | 让角色走路、打斗、倒下 | [教程：一个会打的角色](docs/zh-CN/motion-tutorial.md)，再看[动作](docs/zh-CN/motion.md) |
 | 做特效和声音 | [特效](docs/zh-CN/effects.md) |
+| 做会蠕动、发光、溶解的表面 | [表面](docs/zh-CN/surfaces.md) |
 | 让 AI 来玩或测试 | [AI 接口](docs/zh-CN/ai.md)，再看[它的工具](docs/zh-CN/ai-tools.md) |
 | 了解游戏的场景怎样画出来 | [场景](docs/zh-CN/places.md) |
 | 改场景、比较两份场景，或者检查场景里的问题 | [改场景](docs/zh-CN/editing.md) |

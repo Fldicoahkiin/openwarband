@@ -51,7 +51,7 @@ WSE3 needs the game that you own, for its models, pictures, scenes and texts. It
 **Effects and surfaces**
 
 - Marks, particles, sounds and a shaking camera are written in [one text file](docs/effects.md)
-- [ ] Surfaces creep, glow, melt and get wet, from a few lines of shader
+- Surfaces creep, swell, glow and dissolve, from [a few lines of shader](docs/surfaces.md), with values of its own for each body
 - [ ] Trails and lights hang on bones
 - [ ] Ground and walls [break](docs/breaking.md) into pieces that keep their looks, and people walk into the crater
 
@@ -118,6 +118,7 @@ cargo run --release --bin wse3-window -- examples/plugins/blockman --game "C:/Ga
 | Bring in a model or a motion | [Reading models](docs/model.md), and [the formats](docs/content.md#formats) |
 | Let a figure walk, fight and fall | [Tutorial: a fighter](docs/motion-tutorial.md), then [Movement](docs/motion.md) |
 | Make effects and sounds | [Effects](docs/effects.md) |
+| Make surfaces that creep, glow or dissolve | [Surfaces](docs/surfaces.md) |
 | Let an AI play or test | [AI interface](docs/ai.md), then [its tools](docs/ai-tools.md) |
 | Know how the places of the game are drawn | [Places](docs/places.md) |
 | Change a scene, compare two of them, or find mistakes in one | [Editing scenes](docs/editing.md) |
