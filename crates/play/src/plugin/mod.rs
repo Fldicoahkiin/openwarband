@@ -321,6 +321,7 @@ impl Host {
         shared.world.parameters.add(&openwarband_script::PARAMETERS);
         shared.world.parameters.add(&openwarband_script::LEVELS);
         shared.world.parameters.add(&openwarband_script::MAP);
+        shared.world.parameters.add(&openwarband_visuals::PARAMETERS);
         for list in openwarband_mission::parameters() {
             shared.world.parameters.add(list);
         }

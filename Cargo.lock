@@ -2557,6 +2557,7 @@ dependencies = [
  "openwarband-assets",
  "openwarband-render",
  "openwarband-stage",
+ "openwarband-table",
  "openwarband-version",
  "png",
  "serde",
@@ -2723,6 +2724,7 @@ dependencies = [
  "openwarband-script",
  "openwarband-surface",
  "openwarband-table",
+ "openwarband-visuals",
  "openwarband-words",
  "serde",
  "serde_json",
@@ -2792,7 +2794,9 @@ dependencies = [
  "openwarband-effects",
  "openwarband-render",
  "openwarband-screens",
+ "openwarband-table",
  "openwarband-terrain",
+ "openwarband-visuals",
  "serde",
 ]
 

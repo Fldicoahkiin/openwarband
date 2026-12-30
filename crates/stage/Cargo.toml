@@ -15,4 +15,6 @@ openwarband-assets.workspace = true
 openwarband-effects = { path = "../effects" }
 openwarband-render.workspace = true
 openwarband-screens = { path = "../screens" }
+openwarband-table = { path = "../table" }
 openwarband-terrain = { path = "../terrain" }
+openwarband-visuals = { path = "../visuals" }

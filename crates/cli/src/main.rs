@@ -3,17 +3,20 @@
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use openwarband::{
-    day,
+    Fire, day,
     picture::Picture,
     resources::Pace,
     scene::{Army, Place, Scene},
     stage::{Clips, Figure, Stage},
     tour::{self, Plan},
+    visuals,
 };
 use openwarband_assets::Library;
 use openwarband_render::{
-    AdapterChoice, Api, DeviceOptions, Renderer, TargetDesc, TargetFormat, adapters,
+    AdapterChoice, Api, DeviceOptions, Light, LightKind, Renderer, TargetDesc, TargetFormat,
+    adapters,
 };
+use openwarband_table::{By, Given, Parameters};
 use openwarband_version::VERSION;
 use serde_json::{Value, json};
 use std::{
@@ -168,11 +171,11 @@ struct Device {
 }
 
 impl Device {
-    fn open(self) -> Result<Renderer> {
-        let adapter = match self.adapter {
+    fn open(&self) -> Result<Renderer> {
+        let adapter = match &self.adapter {
             None => AdapterChoice::Default,
             Some(name) if name.eq_ignore_ascii_case("software") => AdapterChoice::Software,
-            Some(name) => AdapterChoice::Named(name),
+            Some(name) => AdapterChoice::Named(name.clone()),
         };
         Ok(Renderer::new(&DeviceOptions {
             api: self.api.into(),
@@ -203,6 +206,58 @@ struct Drawing {
     /// Milliseconds of each frame for uploads while the scene loads
     #[arg(long, default_value_t = 4.0)]
     upload: f64,
+    /// Folder of a pack of visuals
+    #[arg(long)]
+    visuals: Option<PathBuf>,
+    /// One of its presets, in place of the first
+    #[arg(long, requires = "visuals")]
+    preset: Option<String>,
+    /// Another value for a parameter of the engine or of the pack, such as `lamps.shadows=4`
+    #[arg(long, value_parser = given)]
+    set: Vec<(String, Given)>,
+}
+
+/// `name=2`, `name=true`
+fn given(text: &str) -> Result<(String, Given), String> {
+    let (name, value) = text.split_once('=').ok_or("write name=value")?;
+    let value = match value.trim() {
+        "true" | "on" => Given::Flag(true),
+        "false" | "off" => Given::Flag(false),
+        number => Given::Number(number.parse().map_err(|_| format!("{number} is no number"))?),
+    };
+    Ok((name.trim().to_owned(), value))
+}
+
+/// Gives a stage the pack of visuals that somebody has asked for, with its values for the scene.
+fn dress(renderer: &mut Renderer, stage: &mut Stage, drawing: &Drawing) -> Result<()> {
+    let mut parameters = Parameters::of(&visuals::PARAMETERS);
+    if let Some(folder) = &drawing.visuals {
+        let read = visuals::read(folder, renderer.adapter().api)?;
+        parameters.renew(visuals::PREFIX, visuals::parameters(&read.0));
+        let presets = &read.0.presets;
+        let preset = match &drawing.preset {
+            None => presets.first(),
+            Some(id) => {
+                Some(presets.iter().find(|preset| preset.id == *id).with_context(|| {
+                    let ids: Vec<_> = presets.iter().map(|preset| &*preset.id).collect();
+                    format!("there is no preset {id}, but {}", ids.join(", "))
+                })?)
+            }
+        };
+        let name = stage.scene.place.as_ref().map_or("", |place| &place.scene);
+        for wrong in preset.map_or(vec![], |p| visuals::choose(p, name, &mut parameters)) {
+            eprintln!("{wrong}");
+        }
+        stage.visuals.put(renderer, folder, read)?;
+    }
+    for (name, value) in &drawing.set {
+        parameters.set(By::Player, name, *value).map_err(anyhow::Error::new)?;
+    }
+    stage.follow(&parameters);
+    if stage.visuals.any() {
+        renderer.prepare_visuals(visuals::on_threads)?;
+    }
+    Ok(())
 }
 
 fn numbers<T: std::str::FromStr, const N: usize>(text: &str) -> Result<[T; N], String> {
@@ -258,22 +313,25 @@ fn merge(into: &mut Value, from: Value) {
 
 /// Draws a scene and says what came of it.
 fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Result<Value> {
-    let Drawing { out, device, frames, step, upload, depth } = drawing;
     let start = Instant::now();
-    let mut renderer = device.open()?;
+    let mut renderer = drawing.device.open()?;
     let device = milliseconds(start);
 
     let start = Instant::now();
     let desc = TargetDesc { size: scene.size, format: TargetFormat::Rgba8, shared: false };
     let target = renderer.create_target(&desc)?;
     let blank = openwarband_render::Frame::new(scene.camera());
-    let per_frame = Duration::try_from_secs_f64(upload / 1000.0).context("--upload")?;
+    let per_frame = Duration::try_from_secs_f64(drawing.upload / 1000.0).context("--upload")?;
     let pace = Pace { per_frame };
     let mut stage = Stage::spread(&mut renderer, library, scene, pace, |renderer| {
         renderer.render(target, &blank)?;
         Ok(())
     })?;
     let uploading = milliseconds(start);
+    let start = Instant::now();
+    dress(&mut renderer, &mut stage, &drawing)?;
+    let preparing = milliseconds(start);
+    let Drawing { out, frames, step, depth, .. } = drawing;
 
     let mut cpu = vec![];
     let mut gpu = vec![];
@@ -313,6 +371,10 @@ fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Res
 
     let adapter = renderer.adapter().clone();
     let pass = |p: &openwarband_render::PassReport| json!({ "name": p.name, "calls": p.calls, "triangles": p.triangles });
+    let lamp =
+        |light: &Light| json!({ "place": light.place, "color": light.color, "range": light.range });
+    let fire =
+        |fire: &Fire| json!({ "place": fire.place.to_array(), "light": fire.light.to_array() });
     let content = stage.content();
     Ok(json!({
         "out": out,
@@ -328,6 +390,9 @@ fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Res
             "draw_indirect_count": adapter.capabilities.draw_indirect_count,
         },
         "place": content.place.as_ref().map(|place| &place.report),
+        "lamps": stage.lights().iter().filter(|light| light.kind == LightKind::Point).map(lamp)
+            .collect::<Vec<_>>(),
+        "fires": stage.fires().iter().map(fire).collect::<Vec<_>>(),
         "missing": content.catalog.missing,
         "loaded": stage.load_report(),
         "draws": report.draws,
@@ -343,6 +408,7 @@ fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Res
             "read_game": loading,
             "open_device": device,
             "load": uploading,
+            "prepare_visuals": preparing,
             "frame": drawing,
             "frame_cpu": median(cpu),
             "gpu": median(gpu),

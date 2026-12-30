@@ -128,6 +128,7 @@ fn run(rate: f64) {
         replay: None,
         record: Some(record.clone()),
         device: Default::default(),
+        visuals: None,
         size: [800, 450],
         listening: Default::default(),
         agent: None,
@@ -365,6 +366,7 @@ fn a_scene_is_changed_with_the_mouse_and_the_keyboard() {
         replay: None,
         record: None,
         device: Default::default(),
+        visuals: None,
         size: [1280, 720],
         listening: Default::default(),
         agent: Some(Opening {

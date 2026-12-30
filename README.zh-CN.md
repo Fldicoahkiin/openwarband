@@ -53,6 +53,7 @@ cargo run --release --bin openwarband-window -- examples/plugins/brawl
 | 放进模型或动作 | [模型的读取](docs/zh-CN/model.md)和[支持的格式](docs/zh-CN/content.md#formats) |
 | 让角色走路、打斗、倒下 | [教程](docs/zh-CN/motion-tutorial.md)，再看[动作](docs/zh-CN/motion.md) |
 | 做特效、声音和材质 | [特效](docs/zh-CN/effects.md)、[声音](docs/zh-CN/effects.md#sounds)、[表面](docs/zh-CN/surfaces.md) |
+| 改变整个画面：影子、光和颜色 | [画面包](docs/zh-CN/visuals.md) |
 | 改场景 | [改场景](docs/zh-CN/editing.md) |
 | 看场景和原版差在哪里 | [场景](docs/zh-CN/places.md) |
 | 读写 `troops.txt` 这类数据表 | [模组](docs/zh-CN/modules.md) |

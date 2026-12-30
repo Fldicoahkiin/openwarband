@@ -119,6 +119,16 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `horse.turns` | 0.055 | 0, 10 | chosen for this engine | Radians a second that a standing horse turns for each point of maneuver. |
 | `horse.turns_by_speed` | 0.12 | 0, 10 | chosen for this engine | How much each metre a second divides that by: 0.12 halves it at about 8. |
 
+<a id="lamps"></a>
+## `lamps`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `lamps.fires` | 0 | 0, 4 | chosen for this engine | How bright fires are that the scene has no lamp for. With 0 they light nothing, as in the original. With 1 they are as bright as their flames are large. |
+| `lamps.hidden` | 1 | 0, 4 | chosen for this engine | How bright lamps are that stand where nothing burns. Scenes have them to brighten a room, and they cast no shadows. |
+| `lamps.shadow_size` | 512 | 128, 2048 | chosen for this engine | How fine the shadows of lamps are, in texels along the edge of each of the six maps of a lamp. |
+| `lamps.shadows` | 0 | 0, 8 | chosen for this engine | How many lamps cast shadows. Those come first whose light covers most of the picture. |
+
 <a id="level"></a>
 ## `level`
 

@@ -12,7 +12,7 @@ use glam::{Affine3A, Mat3, Vec2, Vec3};
 use openwarband_assets::{DayTime, Object, ObjectKind, Part, PropLight, Sky};
 use openwarband_render::{Light, LightKind, Material, MaterialId, MeshId};
 use serde::Serialize;
-use std::f32::consts::PI;
+use std::{f32::consts::PI, sync::Arc};
 
 /// Something that does not move.
 pub struct Static {
@@ -188,8 +188,10 @@ impl Site<'_, '_> {
                     let text = "start-up scripts were cut off: they run too long".into();
                     self.out.report.notes.push(text);
                 }
+                let name: Arc<str> = prop.name.as_str().into();
                 let sources = started.particles.iter();
-                let sources = sources.map(|(system, at)| Source::new(*system, &place, *at));
+                let sources =
+                    sources.map(|(system, at)| Source::new(name.clone(), *system, &place, *at));
                 self.out.sources.extend(sources);
                 if lamps > 0.0 {
                     let lit = started.lights.iter().map(|light| lamp(&place, light, lamps));

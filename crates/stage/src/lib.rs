@@ -15,6 +15,7 @@ mod sky;
 pub mod solid;
 pub mod stage;
 pub mod techniques;
+pub mod visuals;
 
-pub use flames::{Source, Sprites, corner, eye};
+pub use flames::{Fire, Source, Sprites, corner, eye};
 pub use looks::{Look, Looks, seen_at};

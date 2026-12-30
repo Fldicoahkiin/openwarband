@@ -23,7 +23,7 @@ Most of how the original computes its picture is written down in shader source, 
 
 You can already change the colour, glow and shape of a material with a few lines of WGSL, see [Surfaces](surfaces.md). There are three ways to go about it, from filling in parameters to writing whole shaders, and [Shaders](content.md#shaders) says what each is good for.
 
-- [ ] Every step of the picture has a name, such as shadows, fog, water and post-processing. A plugin can switch a step off, put its own shader in its place, or add a step between two others.
+- Every step of the picture has a name. A [visual pack](visuals.md) can switch one off, put its own shader in its place, or add a step between two others, and it can bring presets.
 - [ ] Each scene has one set of picture settings: hour, weather, exposure, tone and fog. They can change with time and events, and people and AI can tune them while playing.
 - [ ] Depth, normals, lights, shadows and the time each step takes can be shown on their own, so you can tell which step is wrong.
 
@@ -36,7 +36,7 @@ These go beyond the picture of the original and are off by default. Each can be 
 |---|---|---|
 | Ambient occlusion | Corners and creases are darker. In a scene: `"effects": {"ambient_occlusion": {"radius": 0.6, "strength": 1}}` | The same |
 | [ ] Many lights | Every window and torch in a street gives light. The goal is 200 lights in under 3 ms on an RX 6500 XT | The same |
-| [ ] Shadows from lamps | Someone beside a fire bowl casts a moving shadow on the wall | The same |
+| [Shadows from lamps](visuals.md#lamps) | Someone beside a fire bowl casts a moving shadow on the wall, and fires without a lamp light what is around them | The same |
 | [ ] Skin, hair, cloth and coated metal | Ears glow red, hair has two highlights, and silk looks different from velvet | The same |
 | [ ] Faces | Faces can be shaped and show expressions, and lips match the speech. A plugin supplies the lip shapes, using the 40 in [ACWR-LipSync](https://github.com/SuWanyi1861/English-mouth-shapes-) by SuWanyi1861 (夜幕) | The same |
 | [ ] Toon style | Shade ramps, outlines and sphere maps of MMD models look as they do in MMD | The same |

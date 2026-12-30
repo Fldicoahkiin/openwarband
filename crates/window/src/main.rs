@@ -12,6 +12,7 @@ use openwarband_window::{
     place::Visit,
     session::{Campaign, Session, Setup},
     sound::Listening,
+    visuals::Wanted,
     window,
 };
 use openwarband_words::{arguments, say};
@@ -61,6 +62,13 @@ struct Arguments {
     /// What draws.
     #[arg(long, default_value = "vulkan")]
     api: Graphics,
+    /// A folder with a visual pack, which changes the picture. It is read again when one of its files is
+    /// saved. See `docs/visuals.md`.
+    #[arg(long, value_name = "FOLDER")]
+    visuals: Option<PathBuf>,
+    /// One of the presets of that pack. The first if left out.
+    #[arg(long, requires = "visuals")]
+    preset: Option<String>,
     /// The language of plugins and of all messages. That of the system if left out.
     #[arg(long)]
     language: Option<Speech>,
@@ -165,6 +173,11 @@ const ABOUT: &str = "从主菜单开始玩一个模组，或者运行一个文�
 const CHINESE: &[(&str, &str)] = &[
     ("plugins", "放着插件的文件夹，每个插件各占一个文件夹；也可以直接写某个插件的文件夹"),
     ("api", "用什么画图"),
+    (
+        "visuals",
+        "改变画面的画面包，写它的文件夹。保存其中的文件后会重新读。见 `docs/zh-CN/visuals.md`",
+    ),
+    ("preset", "用这个画面包的哪套预设，不写就用第一套"),
     ("language", "插件和全部消息用的语言，不写就跟随系统"),
     ("size", "画面的宽和高，单位是像素，写成 宽x高"),
     ("rate", "每秒多少张画面。不写时和屏幕一致，没有窗口时是 60"),
@@ -343,6 +356,7 @@ fn main() -> Result<()> {
         replay,
         record: arguments.record,
         device,
+        visuals: arguments.visuals.map(|folder| Wanted { folder, preset: arguments.preset }),
         size: arguments.size,
         listening: match (arguments.tape, arguments.mute || arguments.picture.is_some()) {
             (Some(path), _) => Listening::File(path),

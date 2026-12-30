@@ -114,6 +114,7 @@ fn setup(scene: &str, folder: &std::path::Path) -> Setup {
         replay: None,
         record: None,
         device: Default::default(),
+        visuals: None,
         size: SIZE,
         listening: Default::default(),
         agent: None,

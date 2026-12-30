@@ -37,8 +37,10 @@ const SOFT: f32 = 1250.0 / 4096.0;
 const FIRST_COLOR: f32 = 2.55;
 
 /// Something in a scene that gives off particles.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Source {
+    /// The name of the prop that it belongs to.
+    pub prop: Arc<str>,
     /// Number of the particle system.
     pub system: u32,
     /// Its place, and its axes without the scale of the prop.
@@ -47,12 +49,12 @@ pub struct Source {
 
 impl Source {
     /// Sits at an offset, in metres along the axes of a prop.
-    pub(crate) fn new(system: u32, place: &Affine3A, offset: [f32; 3]) -> Self {
+    pub(crate) fn new(prop: Arc<str>, system: u32, place: &Affine3A, offset: [f32; 3]) -> Self {
         let axes = [place.matrix3.x_axis, place.matrix3.y_axis, place.matrix3.z_axis];
         let [x, y, z] = axes.map(|axis| Vec3::from(axis).normalize_or_zero());
         let turn = Mat3::from_cols(x, y, z);
         let place = Vec3::from(place.translation) + turn * Vec3::from(offset);
-        Self { system, pose: Pose { place: place.as_dvec3(), turn } }
+        Self { prop, system, pose: Pose { place: place.as_dvec3(), turn } }
     }
 }
 
@@ -65,7 +67,29 @@ struct Kind {
     picture: Option<TextureId>,
 }
 
+/// Whether a lamp belongs to one of these fires.
+pub(crate) fn burns<'f>(fires: impl IntoIterator<Item = &'f Fire>, place: Vec3) -> bool {
+    fires.into_iter().any(|fire| fire.place.distance(place) < ONE_FIRE)
+}
+
+/// Something that burns, as a lamp.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fire {
+    /// The name of the prop that burns.
+    pub prop: Arc<str>,
+    pub place: Vec3,
+    /// Its light on a white surface at a distance of 1 m, where white is 1.
+    pub light: Vec3,
+}
+
+/// Metres within which flames are one fire, and a lamp belongs to a fire.
+const ONE_FIRE: f32 = 0.6;
+/// The light of a torch at 1 m, and how many square metres its flames would cover next to each other.
+const TORCH: f32 = 1.6;
+const TORCH_FLAMES: f32 = 0.35;
+
 struct Burning {
+    prop: Arc<str>,
     kind: usize,
     pose: Pose,
     before: DVec3,
@@ -211,6 +235,34 @@ impl Kind {
             picture,
         }))
     }
+
+    /// The colour of its light, as much as its flames cover in square metres next to each other. Smoke has none, and
+    /// what is colder than white is no fire.
+    fn glow(&self) -> Option<Vec3> {
+        let mean = |curve: &Curve<f32>| {
+            (0..8).filter_map(|n| curve.at((n as f32 + 0.5) / 8.0)).sum::<f32>() / 8.0
+        };
+        let color = self.look.color.as_ref()?;
+        let sum = (0..8).filter_map(|n| color.at((n as f32 + 0.5) / 8.0)).map(Vec3::from);
+        let color = sum.sum::<Vec3>() / 8.0;
+        if self.look.blend != Blend::Add || color.x <= color.z {
+            return None;
+        }
+        let size = mean(&self.look.size);
+        let area = self.rate * self.birth.life[1] * mean(&self.look.alpha) * size * size;
+        // What adds its colour adds numbers of the picture. As light they are farther apart.
+        let light = (color / color.max_element().max(1e-3)).map(|number| number.max(0.0).powf(2.2));
+        Some(light * area)
+    }
+
+    /// Metres above its source from where its flames light what is around. That is their upper half: the lower one is
+    /// behind the edge of whatever they burn in.
+    fn rises(&self) -> f32 {
+        let Throw::Box { velocity, .. } = self.birth.throw else { return 0.0 };
+        let size =
+            (0..8).filter_map(|n| self.look.size.at((n as f32 + 0.5) / 8.0)).sum::<f32>() / 8.0;
+        (velocity.z * self.birth.life[1] * 0.5 + size.min(0.6) * 0.5).clamp(0.0, 1.0)
+    }
 }
 
 impl Flames {
@@ -239,10 +291,42 @@ impl Flames {
                 pose.turn = Mat3::IDENTITY;
             }
             let cloud = Cloud::new(pose.place, Dice::new(n as u64));
-            out.sources.push(Burning { kind, pose, before: pose.place, cloud });
+            let prop = source.prop.clone();
+            out.sources.push(Burning { prop, kind, pose, before: pose.place, cloud });
         }
         let burn = out.sources.len();
         Ok((out, burn))
+    }
+
+    /// Everything that burns. Flames that rise from the same place are one fire.
+    pub fn fires(&self) -> Vec<Fire> {
+        // Where the flames come from, how bright the brightest of them are, and the light of all of them.
+        let mut found: Vec<(Vec3, f32, Fire)> = vec![];
+        for source in &self.sources {
+            let kind = &self.kinds[source.kind];
+            let Some(glow) = kind.glow() else { continue };
+            let (place, bright) = (source.pose.place.as_vec3(), glow.element_sum());
+            let middle = place + Vec3::Z * kind.rises();
+            match found.iter_mut().find(|(first, ..)| first.distance(place) < ONE_FIRE) {
+                Some((_, most, fire)) => {
+                    fire.light += glow;
+                    if bright > *most {
+                        (fire.place, *most) = (middle, bright);
+                    }
+                }
+                None => {
+                    let fire = Fire { prop: source.prop.clone(), place: middle, light: glow };
+                    found.push((place, bright, fire));
+                }
+            }
+        }
+        let fire = |(_, _, fire): (Vec3, f32, Fire)| {
+            // Twice as many flames hide each other, and do not give twice the light.
+            let area = fire.light.max_element().max(1e-6);
+            let light = fire.light / area * TORCH * (area / TORCH_FLAMES).sqrt().min(2.0);
+            Fire { light, ..fire }
+        };
+        found.into_iter().map(fire).collect()
     }
 
     /// Goes on to a moment, in seconds, and gives what there is to draw then. The pictures are those
@@ -353,7 +437,7 @@ mod tests {
         let burning = |x: f64| {
             let pose = Pose { place: DVec3::new(x, 5.0, 0.0), turn: Mat3::IDENTITY };
             let cloud = Cloud::new(pose.place, Dice::new(0));
-            Burning { kind: 0, pose, before: pose.place, cloud }
+            Burning { prop: "bowl".into(), kind: 0, pose, before: pose.place, cloud }
         };
         Flames { kinds: vec![kind], sources: vec![burning(-1.0), burning(1.0)], steps: None }
     }

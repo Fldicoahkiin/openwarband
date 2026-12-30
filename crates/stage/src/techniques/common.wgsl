@@ -1,5 +1,7 @@
 // What the techniques of the original have in common.
 //
+// Lines that begin with a slash, a slash and an ampersand are for frames with visuals, see `scene.wgsl`.
+//
 // The rules are those of `mbsrc.fx`, the shaders that TaleWorlds gives to authors of modules, in the edition of
 // Viking Conquest. They count light in numbers of their own: a white surface that faces a light of 1 shows 1.
 
@@ -69,6 +71,9 @@ fn sun() -> Sun {
 fn from_sky(normal: vec3f) -> vec3f {
     if frame.counts.x > 1.0 && lights[1].place.w == 0.0 {
         let share = saturate(dot(normal, normalize(lights[1].place.xyz)));
+        //& if masks.made.x != 0.0 {
+        //&     return share * lights[1].color.rgb / PI * opened.g;
+        //& }
         return share * lights[1].color.rgb / PI;
     }
     return vec3f(0.0);
@@ -76,15 +81,21 @@ fn from_sky(normal: vec3f) -> vec3f {
 
 // Ambient light that is the same on all sides.
 fn ambient_flat() -> vec3f {
+    //& if masks.made.x != 0.0 {
+    //&     return frame.sky.rgb * opened.g;
+    //& }
     return frame.sky.rgb;
 }
 
 // Ambient light from above, and from the ground as far as the sun shines on it.
 fn ambient_round(normal: vec3f, open: f32) -> vec3f {
+    //& if masks.made.x != 0.0 {
+    //&     return mix(frame.ground.rgb * open, frame.sky.rgb, (normal.z + 1.0) * 0.5) * opened.g;
+    //& }
     return mix(frame.ground.rgb * open, frame.sky.rgb, (normal.z + 1.0) * 0.5);
 }
 
-struct Lamp {
+struct Beam {
     // Towards it
     at: vec3f,
     // Its colour, by the square of the distance
@@ -93,24 +104,27 @@ struct Lamp {
 }
 
 // A lamp that shines on this surface. `n` counts all lights.
-fn lamp(v: Varying, n: u32) -> Lamp {
+fn beam(v: Varying, n: u32) -> Beam {
     let light = lights[n];
     if light.place.w == 0.0 || v.light != EVERY_LIGHT && v.light != n {
-        return Lamp(vec3f(0.0, 0.0, 1.0), vec3f(0.0), 0.0);
+        return Beam(vec3f(0.0, 0.0, 1.0), vec3f(0.0), 0.0);
     }
     let way = light.place.xyz - v.world;
     let square = max(dot(way, way), 1e-4);
     // Nothing is seen of it any more where it ends.
     let far = saturate(1.0 - square / (light.color.a * light.color.a));
     let near = select(1.0 / square, 0.0, far == 0.0);
-    return Lamp(way / sqrt(square), light.color.rgb / PI, near);
+    //& if near > 0.0 {
+    //&     return Beam(way / sqrt(square), light.color.rgb / PI, near * lamp_light(n, v.world));
+    //& }
+    return Beam(way / sqrt(square), light.color.rgb / PI, near);
 }
 
 // All lamps on a surface that scatters light.
 fn from_lamps(v: Varying, normal: vec3f) -> vec3f {
     var sum = vec3f(0.0);
     for (var n = 0u; n < u32(frame.counts.x); n++) {
-        let lamp = lamp(v, n);
+        let lamp = beam(v, n);
         sum += saturate(dot(normal, lamp.at)) * lamp.near * lamp.color;
     }
     return sum;
@@ -125,7 +139,7 @@ fn soft(normal: vec3f, at: vec3f) -> f32 {
 fn softly_from_lamps(v: Varying, normal: vec3f) -> vec3f {
     var sum = vec3f(0.0);
     for (var n = 0u; n < u32(frame.counts.x); n++) {
-        let lamp = lamp(v, n);
+        let lamp = beam(v, n);
         sum += soft(normal, lamp.at) * min(lamp.near, 1.0) * lamp.color;
     }
     return sum;
@@ -138,7 +152,7 @@ fn gleam(normal: vec3f, eye: vec3f, at: vec3f) -> f32 {
 fn gleam_of_lamps(v: Varying, normal: vec3f, eye: vec3f) -> vec3f {
     var sum = vec3f(0.0);
     for (var n = 0u; n < u32(frame.counts.x); n++) {
-        let lamp = lamp(v, n);
+        let lamp = beam(v, n);
         if lamp.near > 0.0 {
             sum += gleam(normal, eye, lamp.at) * lamp.near * lamp.color;
         }

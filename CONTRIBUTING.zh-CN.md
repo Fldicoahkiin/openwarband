@@ -19,7 +19,7 @@
 | 程序 | `window` 窗口，`cli` 命令行，`capi` 给 C 用的渲染库 |
 | 接口 | `play` 步骤、输入和 Lua 插件，`edit` 改场景，`agent` 给 AI 的工具，`mcp` 协议 |
 | 引擎 | `stage` 场景，`mission` 场景里的人、马和队伍，`motion` 动作，`effects` 特效，`screens` 界面，`script` 模组脚本 |
-| 基础 | `render` 渲染，`surface` 作者写的表面，`assets` 游戏文件，`module` 数据表，`terrain` 地形，`model` 模型，`sound` 声音，`table` 文本文件和参数，`luajit`，`words` 中英文字，`version` 版本 |
+| 基础 | `render` 渲染，`surface` 作者写的表面，`visuals` 画面包，`assets` 游戏文件，`module` 数据表，`terrain` 地形，`model` 模型，`sound` 声音，`table` 文本文件和参数，`luajit`，`words` 中英文字，`version` 版本 |
 
 - 公开的函数只声明一次，写明名称、类型、说明和会不会改变游戏。Lua 函数在 `crates/play/src/plugin/registry.rs`，AI 的工具在 `crates/agent/src/tools.rs`，参考文档从这里生成。
 - 公开的函数只增加，不改含义。含义要变时用新的名字，旧的继续能用。

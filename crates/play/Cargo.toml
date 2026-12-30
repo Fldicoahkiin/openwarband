@@ -24,6 +24,7 @@ openwarband-screens = { path = "../screens" }
 openwarband-surface = { path = "../surface" }
 openwarband-script = { path = "../script" }
 openwarband-table = { path = "../table" }
+openwarband-visuals = { path = "../visuals" }
 openwarband-words.workspace = true
 
 [dev-dependencies]

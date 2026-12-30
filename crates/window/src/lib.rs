@@ -16,5 +16,6 @@ mod reach;
 pub mod session;
 pub mod sound;
 mod surfaces;
+pub mod visuals;
 pub mod window;
 pub mod yard;

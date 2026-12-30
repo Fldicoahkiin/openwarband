@@ -121,6 +121,7 @@ Then for each frame, one `Frame` value:
 | `order` | Whether transparent draws are sorted far to near, or drawn in your order |
 | `previous`, `index` | Transforms and joints of the frame before, and a number that goes up by one |
 | `mirror` | Height of level water or another mirror |
+| `visuals` | The steps of a [visual pack](visuals.md) with their values, shadows of lamps, and how many of the first draws never move. Without it, the picture is the same to the last bit as before there was such a field |
 | `occlusion_culling` | Whether to leave out [what others hide](#leaving-out-what-cannot-be-seen) |
 
 A draw names its joints as a first index and a count, so the parts of one character can share one set of matrices. A skeleton has up to 65,536 joints, and a draw with more is an error. The list needs no order: draws that share a mesh and a material become one instanced call. It costs least to arrange when it keeps its order from frame to frame.
@@ -184,6 +185,8 @@ First the frame is checked: every handle exists, every joint range is inside `jo
 | `sky` | Blurred copies of the sky map, for each roughness and for diffuse light | Once for each sky map |
 | `shadow 0` to `shadow 3` | A depth map for each cascade, 2048 x 2048 | With shadows |
 | `cull` | The draws that the depth of the frame before does not hide | With occlusion culling |
+| `lamp maps` | Six depth maps for each lamp, drawn again only when something in them changes | With `visuals`, if lamps cast shadows |
+| `surfaces` | Depth, normals, motion, and how many metres away each pixel is. After it, `scene` draws only what is seen | With `visuals` |
 | `mirror` | The scene as a level mirror shows it, at half the size | With `mirror` in the frame, and draws that come `after` in the view |
 | `scene` | HDR colour and depth. With ambient occlusion or temporal antialiasing also ambient light, normals and motion | Always |
 | `cull again`, `scene again` | Tiles of the depth so far, and the draws that they do not hide after all | With occlusion culling |

@@ -25,6 +25,7 @@ use openwarband_stage::{
     scene::{LightSource, Prop, Scene, View},
     shelf::{self, GameShelf},
     stage::{Content, Moment, Stage, Stand},
+    visuals::{self, Visuals},
 };
 use std::{
     collections::HashMap,
@@ -74,6 +75,10 @@ pub struct Drawer<'a> {
     hung: Hung,
     /// The place of the game that is there.
     stage: Option<Stage<'a>>,
+    /// The visual pack, while there is no place that wears it.
+    worn: Visuals,
+    /// The parameters as the visuals of the place have them.
+    followed: Option<u64>,
     /// The agents of the mission who are dressed there, in their order, each with the places of what he has
     /// among his things.
     pub soldiers: Vec<(usize, Vec<usize>)>,
@@ -185,6 +190,8 @@ impl<'a> Drawer<'a> {
             surfaces: Surfaces::new(options.api),
             hung: Hung::default(),
             stage: None,
+            worn: Visuals::default(),
+            followed: None,
             soldiers: vec![],
             missiles: HashMap::new(),
             still,
@@ -230,7 +237,9 @@ impl<'a> Drawer<'a> {
     pub fn enter_with(&mut self, content: Content<'a>, scene: &Scene) -> Result<()> {
         self.leave()?;
         let pace = Pace { per_frame: Duration::MAX };
-        let stage = Stage::load(&mut self.renderer, content, scene, pace, |_| Ok(()))?;
+        let mut stage = Stage::load(&mut self.renderer, content, scene, pace, |_| Ok(()))?;
+        stage.visuals = std::mem::take(&mut self.worn);
+        self.followed = None;
         let missing = &stage.content().catalog.missing;
         if !missing.is_empty() {
             println!("not in the game: {missing:?}");
@@ -257,7 +266,35 @@ impl<'a> Drawer<'a> {
 
     pub fn leave(&mut self) -> Result<()> {
         self.index = 0;
-        self.stage.take().map_or(Ok(()), |stage| stage.destroy(&mut self.renderer))
+        let Some(mut stage) = self.stage.take() else { return Ok(()) };
+        self.worn = std::mem::take(&mut stage.visuals);
+        stage.destroy(&mut self.renderer)
+    }
+
+    /// Puts a visual pack on, in place of the one from before.
+    pub(crate) fn wear(&mut self, folder: &Path, read: visuals::Read) -> Result<()> {
+        self.followed = None;
+        let visuals = self.stage.as_mut().map_or(&mut self.worn, |stage| &mut stage.visuals);
+        visuals.put(&mut self.renderer, folder, read)
+    }
+
+    /// The name of the scene that is there.
+    pub(crate) fn scene(&self) -> Option<&str> {
+        self.stage.as_ref()?.scene.place.as_ref().map(|place| &*place.scene)
+    }
+
+    /// Takes the present parameters over into the picture.
+    fn follow(&mut self, world: &World) -> Result<()> {
+        let changes = world.parameters.changes();
+        let Some(stage) = self.stage.as_mut().filter(|_| self.followed != Some(changes)) else {
+            return Ok(());
+        };
+        self.followed = Some(changes);
+        stage.follow(&world.parameters);
+        if stage.visuals.any() {
+            self.renderer.prepare_visuals(visuals::on_threads)?;
+        }
+        Ok(())
     }
 
     /// What the surfaces of the place of the game look like.
@@ -499,6 +536,7 @@ impl<'a> Drawer<'a> {
 
     /// Draws the moment that lies `part` of the way from the step before `step` to `step`.
     pub fn draw(&mut self, world: &World, step: u64, part: f64) -> Result<()> {
+        self.follow(world)?;
         let time = step as f32 / 60.0;
         let before = self.shown.filter(|_| self.index > 0);
         let view = world.shaken_view();

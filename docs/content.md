@@ -80,7 +80,7 @@ There are three ways, each with more freedom than the one before:
 |---|---|---|
 | Material parameters | Colour, metal, roughness and textures in the model file, and no code | Most models |
 | [Surface functions](surfaces.md) | A few lines of WGSL that return colour, normal, glow and movement of vertices | Flowing dark matter, dissolving, wind |
-| [ ] A pass of your own | Whole shaders and the images they need, with depth, normals, motion, lights and shadows at hand | Full-screen effects, special rendering |
+| [A step of the picture](visuals.md) | Whole shaders and the images they need, with depth, normals, motion, lights and shadows at hand | Full-screen effects, special rendering |
 
 One WGSL text works on Vulkan and on Direct3D 11.
 

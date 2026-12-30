@@ -9,6 +9,7 @@ use crate::{
     place::{self, Visit},
     reach::Reach,
     sound::{Clips, Ears, Listening},
+    visuals::{Wanted, Wearing},
     yard::Yard,
 };
 use anyhow::{Context, Result};
@@ -74,6 +75,8 @@ pub struct Setup {
     pub replay: Option<Recording>,
     pub record: Option<PathBuf>,
     pub device: DeviceOptions,
+    /// The pack that changes the picture.
+    pub visuals: Option<Wanted>,
     pub size: [u32; 2],
     pub listening: Listening,
     /// Lets agents play.
@@ -178,6 +181,7 @@ pub struct Session<'a> {
     game: Option<&'a Library>,
     visit: Option<Visit>,
     pub editing: Option<Editing<'a>>,
+    wearing: Option<Wearing>,
     ears: Ears,
     clips: Clips,
     record: Option<PathBuf>,
@@ -266,6 +270,7 @@ impl<'a> Session<'a> {
             game,
             visit: setup.visit,
             editing,
+            wearing: setup.visuals.map(|wanted| Wearing::new(wanted, setup.device.api)),
             ears,
             clips,
             record: setup.record,
@@ -369,6 +374,14 @@ impl<'a> Session<'a> {
     pub fn draw(&mut self, part: f64) -> Result<()> {
         if let (Some(shelf), Some(game)) = (&self.start.shelf, self.game) {
             shelf.supply(game);
+        }
+        if let Some(wearing) = &mut self.wearing {
+            let mut world = self.play.plugins.world_mut();
+            let patient = self.drawer.surfaces.patient;
+            for told in wearing.renew(&mut self.drawer, &mut world, patient) {
+                eprintln!("{told}");
+                self.trouble = Some(told.to_string());
+            }
         }
         let step = self.play.clock().steps();
         self.drawer.draw(&self.play.plugins.world(), step, part)

@@ -2,12 +2,13 @@
 
 use crate::{
     army,
-    flames::{Flames, Sprites},
+    flames::{Fire, Flames, Sprites},
     looks::Looks,
     place::{self, Placed, Static},
     resources::{self, Catalog, LoadReport, Loaded, Pace, Sphere},
     scene::{Person, Prop, Scene},
     sky, techniques,
+    visuals::{self, Visuals},
 };
 use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Quat, Vec3};
@@ -16,6 +17,7 @@ use openwarband_render::{
     Affine, Camera, Draw, EVERY_LIGHT, Frame, JointRange, Light, MaterialId, MeshId, Over,
     PixelFormat, Previous, Renderer, Report, SkyMap, TargetId, TextureSource, TextureUse,
 };
+use openwarband_table::Parameters;
 use std::{collections::HashMap, num::NonZero, sync::Arc, time::Duration};
 
 /// Clips by name, for everyone who plays the same.
@@ -242,6 +244,8 @@ pub struct Content<'a> {
 #[derive(Default)]
 pub struct Moment {
     pub draws: Vec<Draw>,
+    /// So many of the draws, from the first one on, never move.
+    pub still: usize,
     /// The one lamp that shines on each of the first draws, as in [`Frame::only_light`].
     pub only_light: Vec<u32>,
     pub joints: Vec<Affine>,
@@ -443,6 +447,7 @@ impl<'a> Content<'a> {
                 moment.only_light.push(if one { lamp } else { EVERY_LIGHT });
             }
         }
+        moment.still = moment.draws.len();
         if before.is_some() {
             moment.transforms_before = moment.draws.iter().map(|draw| draw.transform).collect();
         }
@@ -552,6 +557,9 @@ pub struct Stage<'a> {
     sky_map: Option<SkyMap>,
     /// Those of the scene and of the things in it.
     lights: Vec<Light>,
+    fires: Vec<Fire>,
+    /// What its pictures have beyond its own light. Nothing, unless somebody puts something here.
+    pub visuals: Visuals,
 }
 
 impl<'a> Stage<'a> {
@@ -604,7 +612,9 @@ impl<'a> Stage<'a> {
         let mut lights = scene.lights();
         content.choose_lamps(lights.len() as u32);
         lights.extend(&content.lights);
-        Ok(Self { scene: scene.clone(), content, loaded, sky_map, lights })
+        let fires = content.flames.fires();
+        let visuals = Visuals::default();
+        Ok(Self { scene: scene.clone(), content, loaded, sky_map, lights, fires, visuals })
     }
 
     pub fn content(&self) -> &Content<'a> {
@@ -653,8 +663,10 @@ impl<'a> Stage<'a> {
 
     /// Frees everything that the scene has on the renderer.
     pub fn destroy(self, renderer: &mut Renderer) -> Result<()> {
-        self.loaded.destroy(renderer)?;
-        if let Some(map) = self.sky_map {
+        let Self { mut visuals, loaded, sky_map, .. } = self;
+        visuals.remove(renderer)?;
+        loaded.destroy(renderer)?;
+        if let Some(map) = sky_map {
             renderer.destroy_texture(map.texture)?;
         }
         Ok(())
@@ -694,7 +706,7 @@ impl<'a> Stage<'a> {
         let scene = &self.scene;
         let previous =
             Previous { transforms: &moment.transforms_before, joints: &moment.joints_before };
-        Frame {
+        let frame = Frame {
             lights: &self.lights,
             sky: scene.sky,
             ground: scene.ground,
@@ -715,7 +727,31 @@ impl<'a> Stage<'a> {
             previous: before.map(|_| previous),
             occlusion_culling: scene.occlusion_culling,
             ..Frame::new(camera)
-        }
+        };
+        self.visuals.over(frame, moment, self.indoors())
+    }
+
+    /// Those of the scene and of the things in it.
+    pub fn lights(&self) -> &[Light] {
+        &self.lights
+    }
+
+    /// Everything in the scene that burns.
+    pub fn fires(&self) -> &[Fire] {
+        &self.fires
+    }
+
+    /// Looks up what the parameters of the picture are at present, for the hour and the weather of the scene.
+    pub fn follow(&mut self, parameters: &Parameters) {
+        let place = self.scene.place.clone().unwrap_or_default();
+        let weights = visuals::weights_of(&place, self.indoors());
+        self.visuals.follow(parameters, &weights);
+        self.visuals.light(parameters, &weights, &self.lights, &self.fires);
+    }
+
+    /// The scene is a room.
+    pub fn indoors(&self) -> bool {
+        self.content.place.as_ref().is_some_and(|place| place.report.indoors)
     }
 
     /// Draws one frame as the scene's own camera sees it.

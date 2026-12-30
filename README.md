@@ -53,6 +53,7 @@ If something goes wrong, [open an issue](https://github.com/Fldicoahkiin/openwar
 | Bring in a model or a motion | [Reading models](docs/model.md) and [supported formats](docs/content.md#formats) |
 | Make a character walk, fight and fall | The [tutorial](docs/motion-tutorial.md), then [Movement](docs/motion.md) |
 | Make effects, sounds and materials | [Effects](docs/effects.md), [Sounds](docs/effects.md#sounds), [Surfaces](docs/surfaces.md) |
+| Change the whole picture: shadows, light and colours | [Visual packs](docs/visuals.md) |
 | Edit a scene | [Editing scenes](docs/editing.md) |
 | See where scenes differ from the original | [Places](docs/places.md) |
 | Read or write tables such as `troops.txt` | [Modules](docs/modules.md) |

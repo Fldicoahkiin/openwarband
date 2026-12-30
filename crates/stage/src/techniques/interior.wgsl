@@ -7,7 +7,7 @@ fn technique(v: Varying) -> Lit {
     var shine = vec3f(0.0);
     let eye = eye_from(v);
     for (var n = 0u; n < u32(frame.counts.x); n++) {
-        let lamp = lamp(v, n);
+        let lamp = beam(v, n);
         // Within a metre, a lamp of the newer ones gets no brighter.
         let near = select(min(lamp.near, 1.0), lamp.near, PACKED);
         light += saturate(dot(normal, lamp.at)) * near * lamp.color;

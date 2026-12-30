@@ -19,7 +19,7 @@ The engine is split into crates, all of them in `crates/`. A crate uses only its
 | Programs | `window`, `cli` for the command line, `capi` for the renderer in C |
 | Interface | `play` for steps, input and Lua plugins, `edit` for editing scenes, `agent` for the tools of AI, `mcp` for the protocol |
 | Engine | `stage` for scenes, `mission` for the people, horses and teams in them, `motion`, `effects`, `screens`, `script` for module scripts |
-| Base | `render`, `surface` for surfaces that authors write, `assets` for game files, `module` for data tables, `terrain`, `model`, `sound`, `table` for text files and parameters, `luajit`, `words` for text in both languages, `version` |
+| Base | `render`, `surface` for surfaces that authors write, `visuals` for visual packs, `assets` for game files, `module` for data tables, `terrain`, `model`, `sound`, `table` for text files and parameters, `luajit`, `words` for text in both languages, `version` |
 
 - A public function is declared once, with its name, its types, a description, and whether it changes the game. Lua functions are in `crates/play/src/plugin/registry.rs` and the tools for AI in `crates/agent/src/tools.rs`, and the reference pages are generated from there.
 - Public functions are added and never change their meaning. A new meaning gets a new name, and the old function keeps working.
