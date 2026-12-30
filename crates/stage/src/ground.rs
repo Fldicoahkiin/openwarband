@@ -4,7 +4,7 @@
 //! materials, and becomes meshes.
 
 use crate::resources::{Catalog, MeshContent, vertex};
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use glam::{Vec2, Vec3};
 use openwarband_assets::{GroundKind, Library, Paint, Scene, SceneFile};
 use openwarband_render::{
@@ -52,7 +52,18 @@ pub fn make(library: &Library, scene: &Scene, paint: Option<&Paint>) -> Result<O
             kinds: paint.grounds.iter().map(layer).collect::<Result<_>>()?,
         })
     });
-    Ok(Some(library.recipe.make(code, paint.transpose()?)))
+    let ground = library.recipe.make(code, paint.transpose()?);
+    check(&ground).with_context(|| scene.name.clone())?;
+    Ok(Some(ground))
+}
+
+/// A step that somebody else wrote can leave corners at no height.
+fn check(ground: &Terrain) -> Result<()> {
+    let lost = ground.corners.iter().position(|corner| !corner.height.is_finite());
+    lost.map_or(Ok(()), |n| {
+        let (x, y) = (n % ground.columns, n / ground.columns);
+        bail!("the corner {x}, {y} of the ground is at a height of {}", ground.corners[n].height)
+    })
 }
 
 /// The heights of a scene, with what the content of its file adds to them.
@@ -563,6 +574,17 @@ mod tests {
         assert!(!soils.squares[2].1 && soils.squares[4].1);
         let green = [0, 2, 4].map(|x| (surface.green(x, 0, &kinds) * 100.0).round());
         assert_eq!(green, [100.0, 20.0, 0.0]);
+    }
+
+    #[test]
+    fn a_ground_with_a_corner_at_no_height_is_an_error_that_names_it() {
+        let mut ground = Terrain::level("0x0".parse().unwrap());
+        assert!(check(&ground).is_ok());
+        for lost in [f32::NAN, f32::INFINITY] {
+            ground.corners[ground.columns * 2 + 3].height = lost;
+            let told = check(&ground).unwrap_err().to_string();
+            assert_eq!(told, format!("the corner 3, 2 of the ground is at a height of {lost}"));
+        }
     }
 
     #[test]

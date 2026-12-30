@@ -207,7 +207,11 @@ impl GroundLayer {
         }
         let before = r.0;
         let values = match index {
-            HEIGHTS => Values::Heights(runs(r, corners, f32::from_le_bytes)?.into()),
+            HEIGHTS => {
+                let heights = runs(r, corners, f32::from_le_bytes)?;
+                check_heights(&heights)?;
+                Values::Heights(heights.into())
+            }
             COLORS => Values::Colors(runs(r, corners, u32::from_le_bytes)?.into()),
             _ => Values::Shares(runs(r, corners, |[value]: [u8; 1]| value)?.into()),
         };
@@ -228,14 +232,27 @@ impl GroundLayer {
         match &self.values {
             Values::Shares(values) => write_runs(out, values, |v| *v == 0, |v| [*v]),
             Values::Heights(values) => {
-                if values.iter().any(|v| !v.is_finite()) {
-                    return format("a corner of the ground is at no height");
-                }
+                check_heights(values)?;
                 write_runs(out, values, |v| v.to_bits() == 0, |v| v.to_le_bytes());
             }
             Values::Colors(values) => write_runs(out, values, |v| *v == 0, |v| v.to_le_bytes()),
         }
         Ok(())
+    }
+}
+
+/// Metres that the ground of a scene can be raised or lowered by.
+pub const MOST_RAISED: f32 = 1000.0;
+
+/// A file can hold any bits for a height, and a corner at no height would spread over everything on it.
+fn check_heights(heights: &[f32]) -> Result<()> {
+    let possible = -MOST_RAISED..=MOST_RAISED;
+    match heights.iter().position(|height| !possible.contains(height)) {
+        None => Ok(()),
+        Some(corner) => format(format!(
+            "corner {corner} of the ground is raised by {} m, and {MOST_RAISED} m is the most",
+            heights[corner]
+        )),
     }
 }
 
@@ -538,5 +555,24 @@ mod tests {
         let read = SceneDocument::parse(&scene.write().unwrap()).unwrap().ground.unwrap();
         assert_eq!(read.layer(ids[1]).unwrap().values(), painted.values());
         assert_eq!(read.layer(LayerId::Ground(5)), None);
+    }
+
+    #[test]
+    fn heights_that_no_ground_can_have_are_refused_with_their_corner() {
+        // Two corners along X and Y each, of which the third has the height.
+        let layer = |height: f32| {
+            let mut bytes = HEIGHTS.to_le_bytes().to_vec();
+            bytes.extend([0, 1, 2, 1].iter().flat_map(|word: &u32| word.to_le_bytes()));
+            bytes.extend(height.to_le_bytes());
+            bytes.extend(1u32.to_le_bytes());
+            bytes
+        };
+        let read = |height| GroundLayer::read(&mut Reader(&layer(height)), 4);
+        let Values::Heights(heights) = read(-MOST_RAISED).unwrap().values else { panic!() };
+        assert_eq!(*heights, [0.0, 0.0, -MOST_RAISED, 0.0]);
+        for height in [f32::NAN, f32::NEG_INFINITY, 3e38, 1000.5] {
+            let told = read(height).unwrap_err().to_string();
+            assert!(told.starts_with("corner 2 of the ground is raised by "), "{told}");
+        }
     }
 }

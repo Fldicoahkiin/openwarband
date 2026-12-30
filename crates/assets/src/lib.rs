@@ -17,7 +17,7 @@ mod world;
 
 pub use body::BodyShape;
 pub use brf::{Archive, Geometry, Material, Mesh, Vertex, Weights};
-pub use document::{GroundLayer, GroundPaint, LayerId, Record, SceneDocument, Values};
+pub use document::{GroundLayer, GroundPaint, LayerId, MOST_RAISED, Record, SceneDocument, Values};
 pub use library::{Library, Located};
 pub use openwarband_terrain::Grid;
 pub use particles::{Billboard, Keys, ParticleSystem};

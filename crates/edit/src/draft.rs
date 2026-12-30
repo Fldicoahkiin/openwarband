@@ -8,7 +8,8 @@ use crate::{
 };
 use glam::Vec2;
 use openwarband_assets::{
-    Grid, GroundLayer, GroundPaint, LayerId, Object, Record, SceneDocument, SceneFile, Values,
+    Grid, GroundLayer, GroundPaint, LayerId, MOST_RAISED, Object, Record, SceneDocument, SceneFile,
+    Values,
 };
 use openwarband_stage::ground::Heights;
 use openwarband_words::{Words, say};
@@ -16,8 +17,6 @@ use std::sync::Arc;
 
 /// The largest scenes that were looked at have 5,000.
 const MOST_OBJECTS: usize = 50_000;
-/// Metres that the ground can be raised or lowered by hand.
-const HIGHEST: f32 = 1000.0;
 
 /// What is known about a scene besides its file.
 #[derive(Clone, Debug, Default)]
@@ -790,14 +789,14 @@ impl Draft {
     }
 
     fn check_heights(values: &[f32]) -> Result<()> {
-        if values.iter().all(|v| v.abs() <= HIGHEST) {
+        if values.iter().all(|v| v.abs() <= MOST_RAISED) {
             return Ok(());
         }
         Err(Problem::new(
             "too_high",
             say!(
-                "the ground can be raised or lowered by {HIGHEST} m at most",
-                "地面最多抬高或压低 {HIGHEST} 米"
+                "the ground can be raised or lowered by {MOST_RAISED} m at most",
+                "地面最多抬高或压低 {MOST_RAISED} 米"
             ),
             say!("take a smaller number", "换小一点的数字"),
         ))
