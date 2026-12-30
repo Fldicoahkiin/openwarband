@@ -299,8 +299,9 @@ impl Mesh {
 
     /// Works out tangents from a set of texture coordinates with MikkTSpace, as glTF asks for. Programs that
     /// make normal maps use the same method, so the bumps come out as they were meant. A vertex is split where
-    /// the image is mirrored or begins anew.
-    pub fn make_tangents(&mut self, set: usize) {
+    /// the image is mirrored or begins anew. If the vertices would take more than `room` bytes then, all stay
+    /// as they are, with one tangent each.
+    pub fn make_tangents(&mut self, set: usize, room: u64) {
         let Some(uvs) = self.uvs.get(set).filter(|uvs| !uvs.is_empty()) else { return };
         if self.normals.is_empty() {
             return;
@@ -313,6 +314,7 @@ impl Mesh {
         let corners = corners.tangents;
 
         // A vertex that corners want different tangents of gets a copy for each.
+        let whole = self.indices.clone();
         let mut picked: Vec<u32> = (0..self.positions.len() as u32).collect();
         let mut tangents: Vec<Option<[f32; 4]>> = vec![None; picked.len()];
         let mut copies = HashMap::new();
@@ -328,7 +330,12 @@ impl Mesh {
             }
         }
         if picked.len() > self.positions.len() {
-            self.pick(&picked);
+            if self.picked_size(&picked) > room {
+                self.indices = whole;
+                tangents.truncate(self.positions.len());
+            } else {
+                self.pick(&picked);
+            }
         }
         self.tangents = tangents.into_iter().map(|t| t.unwrap_or(nowhere)).collect();
     }
@@ -394,7 +401,7 @@ mod tests {
     #[test]
     fn tangents_run_along_u_and_the_sign_points_down_the_image() {
         let mut mesh = quad();
-        mesh.make_tangents(0);
+        mesh.make_tangents(0, u64::MAX);
         for (tangent, normal) in mesh.tangents.iter().zip(&mesh.normals) {
             let [x, y, z, w] = *tangent;
             let t = Vec3::new(x, y, z);
@@ -410,11 +417,36 @@ mod tests {
         mesh.normals.push([0.0, 0.0, 1.0]);
         mesh.uvs[0].push([1.0, 1.0]);
         mesh.indices.extend([0, 3, 4]);
-        mesh.make_tangents(0);
+        mesh.make_tangents(0, u64::MAX);
         assert_eq!(mesh.positions.len(), 7);
         let last = mesh.indices[6] as usize;
         assert_eq!(mesh.positions[last], [0.0, 0.0, 0.0]);
         assert!(mesh.tangents[last][0] < -0.99);
+    }
+
+    /// Triangles that share one corner and nothing else, each with its image turned another way.
+    #[test]
+    fn copies_for_tangents_have_a_limit() {
+        let count = 200;
+        let mut mesh =
+            Mesh { positions: vec![[0.0; 3]], uvs: vec![vec![[0.0; 2]]], ..Mesh::default() };
+        for n in 0..count {
+            let [a, b, c] = [0.0, 0.01, 1.0 + n as f32].map(|more| n as f32 / 40.0 + more);
+            mesh.positions.extend([[a.cos(), a.sin(), 0.0], [b.cos(), b.sin(), 0.0]]);
+            mesh.uvs[0].extend([[c.cos(), c.sin()], [(c + 1.0).cos(), (c + 1.0).sin()]]);
+            mesh.indices.extend([0, n * 2 + 1, n * 2 + 2]);
+        }
+        mesh.normals = vec![[0.0, 0.0, 1.0]; mesh.positions.len()];
+        let vertices = mesh.positions.len();
+        // The shared corner has as many joints as a file likes.
+        mesh.influences = Influences::new(vertices);
+        assert!(mesh.influences.push((0..60_000).map(|joint| (joint, 1.0))));
+        assert!((1..vertices).all(|_| mesh.influences.push([(0, 1.0)])));
+        let mut split = mesh.clone();
+        split.make_tangents(0, u64::MAX);
+        assert!(split.positions.len() > vertices + 100, "{}", split.positions.len());
+        mesh.make_tangents(0, 1 << 20);
+        assert_eq!((mesh.positions.len(), mesh.tangents.len()), (vertices, vertices));
     }
 
     #[test]

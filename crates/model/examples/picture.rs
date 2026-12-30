@@ -73,7 +73,7 @@ fn main() -> Result<()> {
     let readers = Readers::default();
     let mut model = readers.open(&options.model)?;
     for (set, mesh) in tangent_sets(&model) {
-        model.meshes[mesh].make_tangents(set);
+        model.meshes[mesh].make_tangents(set, u64::MAX);
     }
     let mut pose = model.rest();
     match &options.motion {

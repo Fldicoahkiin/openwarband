@@ -111,15 +111,16 @@ impl Image {
         guarded(&self.name, || self.pixels(blocks, room))
     }
 
-    /// As large as the larger one.
+    /// As large as the one with more texels. The widest side of one and the highest of the other would make
+    /// a large image of two thin strips.
     fn joined(&self, parts: &[Option<Arc<Self>>; 2], room: &Room) -> Result<Pixels> {
         let read = |part: &Option<Arc<Self>>| part.as_ref().map(|image| image.decode(false, room));
         let parts = [read(&parts[0]), read(&parts[1])];
         // One that cannot be read does not take the other with it.
         let read = parts.each_ref().map(|part| part.as_ref().and_then(|part| part.as_ref().ok()));
         let read = read.map(|part| part.filter(|p| p.format == PixelsFormat::Rgba8));
-        let size = read.iter().flatten().map(|part| part.size);
-        let Some(size) = size.reduce(|a, b| [a[0].max(b[0]), a[1].max(b[1])]) else {
+        let sizes = read.iter().flatten().map(|part| part.size);
+        let Some(size) = sizes.max_by_key(|size| u64::from(size[0]) * u64::from(size[1])) else {
             let first = parts.into_iter().flatten().find_map(Result::err);
             return Err(first.unwrap_or_else(|| self.wrong("neither of its two images is there")));
         };

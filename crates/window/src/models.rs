@@ -28,6 +28,9 @@ pub struct Part {
     pub tied: Option<Vec<(usize, Affine3A)>>,
 }
 
+/// Bytes that the vertices of a mesh may take when some are split for their tangents.
+const COPIES: u64 = 512 << 20;
+
 /// The images of a material, all of which lie on the surface in the same way.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Maps {
@@ -202,7 +205,7 @@ impl Loaded {
             if let Some(set) = bumps
                 && model.meshes[mesh].tangents.is_empty()
             {
-                model.meshes[mesh].make_tangents(set);
+                model.meshes[mesh].make_tangents(set, COPIES);
             }
         }
         let rest = Rig::new(&model).solve(&model.rest()).nodes;

@@ -25,7 +25,7 @@ fn tangents_are_those_that_other_programs_write() {
         for mesh in &open(&model(name)).meshes {
             let mut ours = mesh.clone();
             ours.tangents.clear();
-            ours.make_tangents(0);
+            ours.make_tangents(0, u64::MAX);
             for (a, b) in mesh.indices.iter().zip(&ours.indices) {
                 let theirs = Vec4::from(mesh.tangents[*a as usize]);
                 let ours = Vec4::from(ours.tangents[*b as usize]);

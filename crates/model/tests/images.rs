@@ -610,3 +610,20 @@ fn only_arrangements_that_are_known_are_let_through() {
     refused("WebP, cut off", 16, &short);
     refused("something else", 16, b"this is no image at all, but some text");
 }
+
+#[test]
+fn two_strips_do_not_make_a_square() {
+    let _alone = alone();
+    let strip = |width: u32, height: u32| {
+        let mut out = std::io::Cursor::new(vec![]);
+        let grey = image::GrayImage::from_pixel(width, height, image::Luma([90]));
+        grey.write_to(&mut out, ImageFormat::Png).unwrap();
+        let data = ImageData::Encoded(out.into_inner().into());
+        Some(std::sync::Arc::new(Image { name: String::new(), data }))
+    };
+    let data = ImageData::Joined([strip(4096, 1), strip(2, 1024)]);
+    let image = Image { name: "strips".into(), data };
+    let (pixels, most, _) = memory::watched(|| image.decode(false, &Room::default()));
+    assert_eq!(pixels.unwrap().size, [4096, 1]);
+    assert!(most < 1 << 20, "it took {most} bytes");
+}

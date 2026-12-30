@@ -1,6 +1,6 @@
 //! Pictures on particles, from their files to the renderer.
 
-use anyhow::Result;
+use anyhow::{Result, bail, ensure};
 use openwarband_effects::Sprite;
 use openwarband_model::{Image, ImageData, Pixels, PixelsFormat, Room};
 use openwarband_render::{PixelFormat, Renderer, TextureId, TextureSource, TextureUse};
@@ -20,30 +20,37 @@ const ALL: usize = 512 << 20;
 /// A picture with all its smaller versions, each half as large as the one before.
 pub struct Levels {
     size: [u32; 2],
+    format: PixelFormat,
     levels: Vec<Vec<u8>>,
 }
 
 impl Levels {
-    /// Smaller versions that the file brings along stay as they are.
-    pub fn of(pixels: Pixels, usage: TextureUse) -> Self {
-        let mut levels = pixels.levels;
-        match levels.pop() {
-            Some(first) if levels.is_empty() => Self::new(pixels.size, first, usage),
-            last => {
-                levels.extend(last);
-                Self { size: pixels.size, levels }
-            }
+    /// Smaller versions that the file brings along stay as they are, and so do blocks.
+    pub fn of(pixels: Pixels, usage: TextureUse) -> Result<Self> {
+        let Pixels { size, format, mut levels } = pixels;
+        let format = match format {
+            PixelsFormat::Rgba8 => PixelFormat::Rgba8,
+            PixelsFormat::Bc1 => PixelFormat::Bc1,
+            PixelsFormat::Bc3 => PixelFormat::Bc3,
+            other => bail!("{other:?} is not drawn"),
+        };
+        if format == PixelFormat::Rgba8 && levels.len() == 1 {
+            return Self::new(size, levels.remove(0), usage);
         }
+        Ok(Self { size, format, levels })
     }
 
-    fn new(size: [u32; 2], pixels: Vec<u8>, usage: TextureUse) -> Self {
+    /// From plain points, four bytes each.
+    fn new(size: [u32; 2], pixels: Vec<u8>, usage: TextureUse) -> Result<Self> {
+        let bytes = PixelFormat::Rgba8.bytes(size);
+        ensure!(bytes > 0 && pixels.len() == bytes, "{} bytes for {size:?} points", pixels.len());
         let (mut edges, mut levels) = (size.map(|edge| edge as usize), vec![pixels]);
         while edges != [1, 1] {
             let (small, half) = smaller(edges, &levels[levels.len() - 1], usage);
             levels.push(half);
             edges = small;
         }
-        Self { size, levels }
+        Ok(Self { size, format: PixelFormat::Rgba8, levels })
     }
 
     fn bytes(&self) -> usize {
@@ -52,7 +59,7 @@ impl Levels {
 
     pub fn upload(&self, renderer: &mut Renderer, usage: TextureUse) -> Result<TextureId> {
         let levels: Vec<&[u8]> = self.levels.iter().map(Vec::as_slice).collect();
-        let (size, format) = (self.size, PixelFormat::Rgba8);
+        let (size, format) = (self.size, self.format);
         let source = TextureSource::Pixels { size, format, levels: &levels };
         Ok(renderer.create_texture(source, usage)?)
     }
@@ -116,7 +123,8 @@ impl Pictures {
         else {
             return Err("it is no picture of plain points".into());
         };
-        let levels = Levels::new(pixels.size, first, TextureUse::Color);
+        let levels = Levels::new(pixels.size, first, TextureUse::Color)
+            .map_err(|error| error.to_string())?;
         let held = shelf.held - old + levels.bytes();
         if held > ALL {
             return Err(format!("all pictures together take more than {} MB", ALL >> 20));
@@ -158,7 +166,7 @@ impl Hung {
                 Some(id) => Some(id),
                 None => {
                     let picture = openwarband_effects::puffs();
-                    let levels = Levels::new(picture.size, picture.pixels, TextureUse::Color);
+                    let levels = Levels::new(picture.size, picture.pixels, TextureUse::Color)?;
                     let id = levels.upload(renderer, TextureUse::Color)?;
                     self.own = Some(id);
                     Some(id)
@@ -186,10 +194,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_plain_points_get_smaller_versions() {
+        let blocks = |format| Pixels { size: [8, 8], format, levels: vec![vec![0; 32]] };
+        let made = Levels::of(blocks(PixelsFormat::Bc1), TextureUse::Color).unwrap();
+        assert_eq!((made.format, made.levels.len()), (PixelFormat::Bc1, 1));
+        // The renderer knows nothing of this one.
+        assert!(Levels::of(blocks(PixelsFormat::Bc7), TextureUse::Color).is_err());
+        // Too short for its size.
+        assert!(Levels::of(blocks(PixelsFormat::Rgba8), TextureUse::Color).is_err());
+    }
+
+    #[test]
     fn smaller_versions_keep_their_colour_next_to_what_is_clear() {
         // Red next to clear green, three points wide.
         let row = [[200, 0, 0, 255], [0, 255, 0, 0], [200, 0, 0, 255]].concat();
-        let levels = Levels::new([3, 2], [&row[..], &row].concat(), TextureUse::Color).levels;
+        let levels =
+            Levels::new([3, 2], [&row[..], &row].concat(), TextureUse::Color).unwrap().levels;
         assert_eq!(levels.len(), 2);
         assert_eq!(levels[1], [200, 0, 0, 128]);
     }

@@ -668,7 +668,7 @@ fn texture(
         None => image
             .decode(false, &Room::default())
             .map_err(Into::into)
-            .and_then(|pixels| Levels::of(pixels, usage).upload(renderer, usage)),
+            .and_then(|pixels| Levels::of(pixels, usage)?.upload(renderer, usage)),
     };
     made.inspect_err(|error| eprintln!("the image `{}` is left out: {error}", image.name)).ok()
 }
