@@ -12,8 +12,8 @@ pub(crate) trait Fill {
 /// How many registers for numbers, texts and places there are.
 pub(crate) const REGISTERS: usize = 128;
 
-/// Bytes that a text may have. What goes beyond is cut off.
-pub const MOST_TEXT: usize = 1 << 16;
+/// Bytes that a text may have. What goes beyond is cut off. WSE2 has no limit, and modules stay far below.
+pub const MOST_TEXT: usize = 1 << 20;
 
 /// Places within places. What is deeper stays as it is written.
 const DEEPEST: usize = 32;

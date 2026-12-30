@@ -1,0 +1,328 @@
+//! Operations with parties on the map.
+
+use crate::{
+    answers::Decided,
+    campaign::{MOST_PARTIES, Party, Stack},
+    machine::{Does, Given, Machine},
+    state::{Kind, Position},
+};
+use openwarband_words::say;
+
+/// What new parties do.
+const PATROL_LOCATION: i64 = 2;
+
+fn party(m: &Machine, v: Given, at: usize) -> Option<&Party> {
+    m.state.campaign.party(m.get(v, at))
+}
+
+fn party_mut(m: &mut Machine, v: Given, at: usize) -> Option<&mut Party> {
+    let number = m.get(v, at);
+    m.state.campaign.party_mut(number)
+}
+
+/// Stores something about a party. Of one that is not there, it is 0.
+fn store(m: &mut Machine, v: Given, value: Option<i64>) -> bool {
+    m.put(v, 0, value.unwrap_or(0));
+    true
+}
+
+/// Changes something about the party that the first value names. The second value says how.
+fn change(m: &mut Machine, v: Given, how: fn(&mut Party, i64)) -> bool {
+    let value = m.get(v, 1);
+    party_mut(m, v, 0).into_iter().for_each(|party| how(party, value));
+    true
+}
+
+fn stack(m: &Machine, v: Given, prisoners: bool) -> Option<Stack> {
+    let party = party(m, v, 1)?;
+    let stacks = if prisoners { &party.prisoners } else { &party.members };
+    stacks.get(usize::try_from(m.get(v, 2)).ok()?).copied()
+}
+
+/// A troop of a stack that is not there is none.
+fn stack_troop(m: &mut Machine, v: Given, prisoners: bool) -> bool {
+    m.put(v, 0, stack(m, v, prisoners).map_or(-1, |stack| stack.troop));
+    true
+}
+
+fn take(m: &mut Machine, v: Given, prisoners: bool) -> bool {
+    let (troop, count) = (m.get(v, 1), m.get(v, 2));
+    let taken = party_mut(m, v, 0).map_or(0, |party| {
+        let stacks = if prisoners { &mut party.prisoners } else { &mut party.members };
+        Party::take(stacks, troop, count)
+    });
+    m.state.registers[0] = taken;
+    true
+}
+
+impl Machine {
+    /// Does to a party what another engine has done.
+    fn decide(&mut self, decided: Decided) {
+        let unit = self.state.multiplier as f32;
+        let data = self.data.clone();
+        let campaign = &mut self.state.campaign;
+        for [troop, level, experience] in decided.heroes {
+            if let Some(troop) = campaign.troop_mut(troop) {
+                (troop.level, troop.experience) = (level, experience);
+            }
+        }
+        let Some(party) = campaign.party_mut(decided.party) else { return };
+        party.place = data.map.stand(decided.place.map(|v| v as f32 / unit));
+        (party.members, party.prisoners) = (decided.members, decided.prisoners);
+    }
+
+    /// Asks what another engine has decided about this party.
+    fn answered(&mut self, number: i64) -> bool {
+        let decided = self.answers.as_mut().and_then(|answers| answers.party(Some(number)));
+        let is = decided.is_some();
+        decided.into_iter().for_each(|decided| self.decide(decided));
+        is
+    }
+
+    /// Makes a party. False if there are too many.
+    fn spawn(&mut self, near: i64, template: i64) -> bool {
+        self.state.registers[0] = -1;
+        let data = self.data.clone();
+        let Some(kind) = usize::try_from(template).ok().and_then(|at| data.templates.get(at))
+        else {
+            return true;
+        };
+        self.spend(size_of_val(&*self.state.campaign.parties));
+        let decided = self.answers.as_mut().and_then(|answers| answers.party(None));
+        let campaign = &mut self.state.campaign;
+        let place = campaign.party(near).map_or([0.0; 3], |party| party.place);
+        let new = Party {
+            name: kind.name.clone(),
+            flags: kind.flags,
+            template,
+            faction: kind.faction,
+            place,
+            behaviour: PATROL_LOCATION,
+            target: [place[0], place[1]],
+            ..Party::default()
+        };
+        // Numbers of parties that are gone are used again only when there are no others left.
+        let free = match campaign.parties.len() {
+            count if count < MOST_PARTIES => count,
+            count => campaign.parties.iter().position(|party| !party.active).unwrap_or(count),
+        };
+        let number = decided.as_ref().map_or(free, |decided| decided.party.max(0) as usize);
+        if number >= MOST_PARTIES {
+            return self.stop_for(say!(
+                "there are {MOST_PARTIES} parties, and there is no room for more",
+                "队伍已有 {MOST_PARTIES} 支，放不下更多"
+            ));
+        }
+        let gone = Party { active: false, ..Party::default() };
+        if number >= campaign.parties.len() {
+            campaign.parties.resize(number + 1, gone);
+        }
+        campaign.parties[number] = new;
+        let count = campaign.parties.len();
+        self.state.slots_mut(Kind::Party).begin(number, count);
+        decided.into_iter().for_each(|decided| self.decide(decided));
+        self.state.registers[0] = number as i64;
+        true
+    }
+
+    /// Units of the map between two parties. The way up counts as well.
+    fn apart(&self, one: Option<&Party>, other: Option<&Party>) -> f32 {
+        let (Some(one), Some(other)) = (one, other) else { return 0.0 };
+        let way = [0, 1, 2].map(|i| one.place[i] - other.place[i]);
+        way.iter().map(|part| part * part).sum::<f32>().sqrt()
+    }
+}
+
+/// A place around another one, which another engine has chosen. It fails if that one has found none, such as
+/// water where there is only land.
+fn around(m: &mut Machine, v: Given) -> bool {
+    let mut position = m.position(v, 1);
+    if let Some(answers) = &mut m.answers {
+        let Some(place) = answers.place() else { return false };
+        let unit = m.state.multiplier as f32;
+        position.place = m.data.map.stand(place.map(|v| v as f32 / unit));
+    }
+    m.put_position(v, 0, position)
+}
+
+pub(crate) const OPERATIONS: &[(&str, Does)] = &[
+    ("party_is_in_any_town", |m, v| party(m, v, 0).is_some_and(|party| party.inside.is_some())),
+    ("party_is_in_town", |m, v| {
+        let town = m.get(v, 1);
+        party(m, v, 0).is_some_and(|party| party.inside == Some(town))
+    }),
+    ("party_is_active", |m, v| party(m, v, 0).is_some_and(Party::is_enabled)),
+    ("set_party_creation_random_limits", |m, v| {
+        m.state.campaign.spawn_size = [m.get(v, 0), m.get(v, 1)];
+        true
+    }),
+    ("party_set_note_available", |m, v| change(m, v, |party, known| party.known = known != 0)),
+    ("spawn_around_party", |m, v| m.spawn(m.get(v, 0), m.get(v, 1))),
+    ("set_spawn_radius", |m, v| {
+        m.state.campaign.spawn_radius = m.get(v, 0);
+        true
+    }),
+    ("remove_party", |m, v| {
+        let number = m.get(v, 0);
+        if let Some(party) = m.state.campaign.party_mut(number) {
+            *party = Party { active: false, ..Party::default() };
+        }
+        true
+    }),
+    ("party_get_num_companions", |m, v| {
+        store(m, v, party(m, v, 1).map(|party| Party::size(&party.members)))
+    }),
+    ("party_get_num_prisoners", |m, v| {
+        store(m, v, party(m, v, 1).map(|party| Party::size(&party.prisoners)))
+    }),
+    ("party_set_flags", |m, v| {
+        let (flag, set) = (m.get(v, 1), m.get(v, 2) != 0);
+        if let Some(party) = party_mut(m, v, 0) {
+            party.flags = if set { party.flags | flag } else { party.flags & !flag };
+        }
+        true
+    }),
+    ("party_set_marshall", |m, v| change(m, v, |party, is| party.marshal = is != 0)),
+    ("party_set_extra_text", |m, v| {
+        let text = m.short_text(v, 1);
+        party_mut(m, v, 0).into_iter().for_each(|party| party.remark.clone_from(&text));
+        true
+    }),
+    ("party_set_aggressiveness", |m, v| change(m, v, |party, value| party.aggressiveness = value)),
+    ("party_set_courage", |m, v| change(m, v, |party, value| party.courage = value)),
+    ("party_get_current_terrain", |m, v| {
+        let place = party(m, v, 1).map(|party| [party.place[0], party.place[1]]);
+        let ground = place.and_then(|place| m.data.map.ground(place));
+        store(m, v, ground.map(|ground| ground.terrain))
+    }),
+    ("party_get_template_id", |m, v| store(m, v, party(m, v, 1).map(|party| party.template))),
+    ("party_add_members", |m, v| {
+        let (troop, count) = (m.get(v, 1), m.get(v, 2).max(0));
+        let there = party_mut(m, v, 0).map(|party| Party::add(&mut party.members, troop, count));
+        m.state.registers[0] = there.map_or(0, |()| count);
+        true
+    }),
+    ("party_add_leader", |m, v| {
+        let (troop, count) = (m.get(v, 1), if v.count > 2 { m.get(v, 2) } else { 1 });
+        if let Some(party) = party_mut(m, v, 0) {
+            Party::insert(&mut party.members, 0, Stack { troop, count, wounded: 0 });
+        }
+        true
+    }),
+    ("party_remove_members", |m, v| take(m, v, false)),
+    ("party_remove_prisoners", |m, v| take(m, v, true)),
+    ("party_set_faction", |m, v| change(m, v, |party, faction| party.faction = faction)),
+    ("party_relocate_near_party", |m, v| {
+        let number = m.get(v, 0);
+        let near = party(m, v, 1).map(|party| party.place);
+        if !m.answered(number)
+            && let (Some(place), Some(party)) = (near, m.state.campaign.party_mut(number))
+        {
+            party.place = place;
+        }
+        true
+    }),
+    ("party_get_position", |m, v| {
+        let place = party(m, v, 1).map_or([0.0; 3], |party| party.place);
+        m.put_position(v, 0, Position { place, ..Position::default() })
+    }),
+    ("party_set_position", |m, v| {
+        let [x, y, _] = m.position(v, 1).place;
+        let place = m.data.map.stand([x, y]);
+        party_mut(m, v, 0).into_iter().for_each(|party| party.place = place);
+        true
+    }),
+    ("map_get_random_position_around_position", around),
+    ("map_get_land_position_around_position", around),
+    ("map_get_water_position_around_position", around),
+    ("party_count_companions_of_type", |m, v| {
+        let troop = m.get(v, 2);
+        let count = |party: &Party| {
+            party.members.iter().filter(|stack| stack.troop == troop).map(|stack| stack.count).sum()
+        };
+        store(m, v, party(m, v, 1).map(count))
+    }),
+    ("party_get_ai_initiative", |m, v| store(m, v, party(m, v, 1).map(|party| party.initiative))),
+    ("party_set_ai_initiative", |m, v| change(m, v, |party, value| party.initiative = value)),
+    ("party_set_ai_behavior", |m, v| change(m, v, |party, value| party.behaviour = value)),
+    ("party_set_ai_object", |m, v| change(m, v, |party, value| party.object = value)),
+    ("party_set_ai_target_position", |m, v| {
+        let [x, y, _] = m.position(v, 1).place;
+        party_mut(m, v, 0).into_iter().for_each(|party| party.target = [x, y]);
+        true
+    }),
+    ("party_set_ai_patrol_radius", |m, v| change(m, v, |party, value| party.patrol_radius = value)),
+    ("party_get_helpfulness", |m, v| store(m, v, party(m, v, 1).map(|party| party.helpfulness))),
+    ("party_set_helpfulness", |m, v| change(m, v, |party, value| party.helpfulness = value)),
+    ("party_get_num_companion_stacks", |m, v| {
+        store(m, v, party(m, v, 1).map(|party| party.members.len() as i64))
+    }),
+    ("party_get_num_prisoner_stacks", |m, v| {
+        store(m, v, party(m, v, 1).map(|party| party.prisoners.len() as i64))
+    }),
+    ("party_stack_get_troop_id", |m, v| stack_troop(m, v, false)),
+    ("party_stack_get_size", |m, v| store(m, v, stack(m, v, false).map(|stack| stack.count))),
+    ("party_stack_get_num_wounded", |m, v| {
+        store(m, v, stack(m, v, false).map(|stack| stack.wounded))
+    }),
+    ("party_prisoner_stack_get_troop_id", |m, v| stack_troop(m, v, true)),
+    ("party_prisoner_stack_get_size", |m, v| {
+        store(m, v, stack(m, v, true).map(|stack| stack.count))
+    }),
+    ("party_attach_to_party", |m, v| {
+        let to = m.get(v, 1);
+        let place = m.state.campaign.party(to).map(|party| party.place);
+        if let (Some(place), Some(party)) = (place, party_mut(m, v, 0)) {
+            (party.attached_to, party.place) = (Some(to), place);
+        }
+        true
+    }),
+    ("party_detach", |m, v| change(m, v, |party, _| party.attached_to = None)),
+    ("party_set_name", |m, v| {
+        let name = m.short_text(v, 1);
+        party_mut(m, v, 0).into_iter().for_each(|party| party.name.clone_from(&name));
+        true
+    }),
+    ("party_get_morale", |m, v| store(m, v, party(m, v, 1).map(|party| party.morale))),
+    ("party_set_morale", |m, v| change(m, v, |party, value| party.morale = value.clamp(0, 100))),
+    ("party_upgrade_with_xp", |m, v| {
+        m.answered(m.get(v, 0));
+        true
+    }),
+    ("party_add_template", |m, v| {
+        m.answered(m.get(v, 0));
+        true
+    }),
+    ("party_set_banner_icon", |m, v| change(m, v, |party, icon| party.banner = icon)),
+    ("party_get_battle_opponent", |m, v| {
+        m.put(v, 0, -1);
+        true
+    }),
+    ("party_get_attached_to", |m, v| {
+        m.put(v, 0, party(m, v, 1).and_then(|party| party.attached_to).unwrap_or(-1));
+        true
+    }),
+    ("store_faction_of_party", |m, v| store(m, v, party(m, v, 1).map(|party| party.faction))),
+    ("store_distance_to_party_from_party", |m, v| {
+        let far = m.apart(party(m, v, 1), party(m, v, 2));
+        // The nearest whole number, and the higher one from right between two. Distances between places are cut
+        // off instead.
+        store(m, v, Some((far + 0.5).floor() as i64))
+    }),
+    ("get_party_ai_behavior", |m, v| store(m, v, party(m, v, 1).map(|party| party.behaviour))),
+    ("get_party_ai_object", |m, v| store(m, v, party(m, v, 1).map(|party| party.object))),
+    ("store_num_parties_of_template", |m, v| {
+        let template = m.get(v, 1);
+        m.spend(size_of_val(&*m.state.campaign.parties));
+        let is_it = |party: &&Party| party.active && party.template == template;
+        store(m, v, Some(m.state.campaign.parties.iter().filter(is_it).count() as i64))
+    }),
+    ("str_store_party_name", name),
+    ("str_store_party_name_link", name),
+];
+
+fn name(m: &mut Machine, v: Given) -> bool {
+    let name = party(m, v, 1).map(|party| party.name.clone()).unwrap_or_default();
+    m.put_text(v, 0, name);
+    true
+}

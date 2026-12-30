@@ -1,10 +1,8 @@
 //! What the engine does when something is missing or goes wrong.
 
-mod support;
-
+use crate::support::Module;
 use openwarband_script::{Event, Handed, Kind};
 use std::time::Instant;
-use support::Module;
 
 #[test]
 fn an_operation_that_is_missing_is_as_if_it_were_not_there() {
@@ -124,7 +122,7 @@ fn a_text_that_doubles_itself_stays_within_bounds() {
         .machine();
     assert!(ready.run("test"));
     let length = ready.machine.state.strings[1].len();
-    assert!(length <= 1 << 16, "{length} bytes");
+    assert!(length <= 1 << 20, "{length} bytes");
 }
 
 #[test]
@@ -138,8 +136,21 @@ fn brackets_within_brackets_do_not_use_up_the_stack() {
     assert_eq!(ready.machine.state.strings[1], "b");
 }
 
+#[test]
+fn a_text_that_is_not_there_is_empty() {
+    let mut ready = Module::default()
+        .script(
+            "test",
+            "str_store_string s1 \"full\"\nstr_store_string s2 \"full\"\nassign :x 1\nstr_store_string s1 :x\nassign :x -1\nstr_store_string s2 :x\nassign :x 0\nstr_store_string s3 :x",
+        )
+        .strings(["the only one"])
+        .machine();
+    assert!(ready.run("test"));
+    assert_eq!(ready.machine.state.strings[1..4], ["", "", "the only one"]);
+}
+
 /// The script that was stopped, the operation in it, and why.
-fn stopped(ready: &support::Ready) -> (String, u32, String) {
+fn stopped(ready: &crate::support::Ready) -> (String, u32, String) {
     let stopped = ready.machine.stopped().expect("it was not stopped");
     (stopped.script.clone(), stopped.place, stopped.why.en.clone())
 }

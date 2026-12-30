@@ -11,16 +11,23 @@
 //!   not heed it.
 
 use crate::{
+    answers::Answers,
+    campaign::{Campaign, Data, open},
     operation::{operation, operations},
     program::{
         Act, EITHER, GIVE_UP, GLOBAL, Instruction, LOCAL, NEGATED, Part, Program, QUICK_STRING,
         REGISTER, STRING, kind, number,
     },
-    state::State,
-    text::{MOST_TEXT, fill},
+    state::{Kind, State},
+    text::{MOST_TEXT, fill, within},
 };
+use openwarband_module::{Problem, Row};
 use openwarband_words::{Words, say};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    path::Path,
+    sync::Arc,
+};
 
 /// Scripts that run within each other: the first one, and 256 calls. The next call is passed over.
 const DEEPEST: usize = 257;
@@ -34,6 +41,9 @@ pub(crate) struct Given {
 
 /// Values that may wait for a function of Lua.
 const MOST_HANDED: usize = 1 << 12;
+
+/// Bytes that a name may have. There can be many thousand of them.
+const MOST_NAME: usize = 1 << 10;
 
 /// Bytes of text that may wait in events and values together.
 const MOST_WAITING: usize = 1 << 26;
@@ -80,6 +90,8 @@ pub enum Event {
     Message { text: String, color: Option<u32>, logged: bool },
     /// What a script has handed to a function of Lua.
     Lua { function: String, values: Vec<Handed> },
+    /// The player has achieved something, by the numbers of `header_common.py`.
+    Achievement(i64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -111,7 +123,10 @@ struct Frame {
 pub struct Machine {
     program: Arc<Program>,
     texts: Arc<Texts>,
+    pub(crate) data: Arc<Data>,
     pub state: State,
+    /// What another engine has decided at random, to be done in the same way here.
+    pub answers: Option<Answers>,
     /// What the engine can do, in the order of the list of all operations.
     does: Vec<Option<Does>>,
     missing: BTreeMap<u32, Missing>,
@@ -142,14 +157,18 @@ pub struct Machine {
 impl Machine {
     pub fn new(program: Program, texts: Texts, state: State) -> Self {
         let mut does = vec![None; operations().len()];
-        for (code, how) in crate::OPERATIONS.iter().copied().flatten() {
-            let place = crate::operation::place(*code);
-            does[place.expect("everything the engine can do is in the list")] = Some(*how);
+        let places: HashMap<_, _> =
+            operations().iter().enumerate().map(|(at, operation)| (operation.name, at)).collect();
+        for (name, how) in crate::OPERATIONS.iter().copied().flatten() {
+            let place = places.get(name);
+            does[*place.unwrap_or_else(|| panic!("{name} is in no list"))] = Some(*how);
         }
         Self {
             program: Arc::new(program),
             texts: Arc::new(texts),
+            data: Arc::default(),
             state,
+            answers: None,
             does,
             missing: BTreeMap::new(),
             events: vec![],
@@ -168,6 +187,41 @@ impl Machine {
             too_much: None,
             stopped: None,
         }
+    }
+
+    /// Opens the module in this folder. The state is that before the first script of a new game runs.
+    pub fn open(folder: &Path) -> Result<Self, Problem> {
+        let strings = |file: &str| -> Result<Vec<String>, Problem> {
+            let table = open(folder, file)?;
+            let text = |row: &Row| row.text("text").map(|text| text.show().replace('_', " "));
+            Ok(table.rows("strings").iter().map(|row| text(row).unwrap_or_default()).collect())
+        };
+        let texts =
+            Texts { strings: strings("strings.txt")?, quick: strings("quick_strings.txt")? };
+        let (campaign, data) = Campaign::open(folder)?;
+        let mut state = State {
+            globals: vec![0; open(folder, "variables.txt")?.rows("variables").len()],
+            ..State::default()
+        };
+        for (kind, count) in [
+            (Kind::Troop, campaign.troops.len()),
+            (Kind::Party, campaign.parties.len()),
+            (Kind::Faction, campaign.factions.len()),
+            (Kind::Scene, data.scenes),
+            (Kind::Template, data.templates.len()),
+            (Kind::Quest, campaign.quests.len()),
+            (Kind::Item, data.items.len()),
+        ] {
+            state.slots_mut(kind).room(count);
+        }
+        state.campaign = campaign;
+        let mut machine = Self::new(Program::new(&open(folder, "scripts.txt")?), texts, state);
+        machine.data = Arc::new(data);
+        Ok(machine)
+    }
+
+    pub fn data(&self) -> &Data {
+        &self.data
     }
 
     pub fn program(&self) -> &Program {
@@ -196,7 +250,7 @@ impl Machine {
     }
 
     /// Ends the run, since there would be too much of something. An operation returns what this does.
-    fn stop_for(&mut self, why: Words) -> bool {
+    pub(crate) fn stop_for(&mut self, why: Words) -> bool {
         self.too_much = Some(why);
         false
     }
@@ -249,6 +303,8 @@ impl Machine {
 
     fn number_at(&self, value: i64) -> i64 {
         match kind(value) {
+            // A colour, or a number below 0, from the time when numbers had 32 bits.
+            0 if value >> 24 == 0xff => value - (1 << 32),
             0 => value,
             LOCAL => self.locals.get(self.base + number(value) as usize).copied().unwrap_or(0),
             GLOBAL => self.state.globals.get(number(value) as usize).copied().unwrap_or(0),
@@ -323,6 +379,11 @@ impl Machine {
         };
         self.spend(length + out.len());
         out
+    }
+
+    /// A name, or another text that many things have one of.
+    pub(crate) fn short_text(&mut self, given: Given, at: usize) -> String {
+        within(&self.text(given, at), MOST_NAME).to_owned()
     }
 
     pub(crate) fn put_text(&mut self, given: Given, at: usize, text: String) {
@@ -501,8 +562,8 @@ impl Machine {
                 }
                 Act::Parties | Act::PartiesNext => {
                     let first = act == Act::Parties;
-                    let last = if first { -1 } else { self.loops.pop().unwrap_or(i64::MAX) };
-                    let next = self.state.party_after(last);
+                    let last = if first { None } else { self.loops.pop() };
+                    let next = self.state.campaign.party_after(last);
                     at = match next {
                         Some(next) => {
                             self.put(given, 0, next);

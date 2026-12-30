@@ -10,7 +10,12 @@ pub struct Module {
     blocks: Vec<Block>,
     globals: Vec<String>,
     quick: Vec<String>,
+    strings: Vec<String>,
 }
+
+/// How things of a module are named here, with their number behind it, and what kind they are.
+const OBJECTS: [(&str, i64); 6] =
+    [("str_", 3), ("itm_", 4), ("trp_", 5), ("fac_", 6), ("pt_", 8), ("p_", 9)];
 
 fn place(names: &mut Vec<String>, name: &str) -> i64 {
     let known = names.iter().position(|known| known == name);
@@ -75,11 +80,43 @@ impl Module {
             13 << 56 | self.names.iter().position(|known| known == name).expect(name) as i64
         } else if let Some(register) = number("reg") {
             1 << 56 | register
-        } else if let Some(troop) = number("trp_") {
-            5 << 56 | troop
+        } else if let Some((kind, thing)) =
+            OBJECTS.iter().find_map(|(name, kind)| Some((kind, number(name)?)))
+        {
+            kind << 56 | thing
         } else {
             number("s").or(number("pos")).unwrap_or_else(|| panic!("what is {value}?"))
         }
+    }
+
+    /// The strings of the module.
+    pub fn strings<const N: usize>(mut self, strings: [&str; N]) -> Self {
+        self.strings = strings.map(str::to_owned).to_vec();
+        self
+    }
+
+    /// The scripts as they stand in a file.
+    pub fn table(&self) -> String {
+        let mut text = format!("scriptsfile version 1\n{}\n", self.names.len());
+        for (name, block) in self.names.iter().zip(&self.blocks) {
+            text += &format!("{name} -1\n {} ", block.len());
+            for (code, values) in block.iter() {
+                text += &format!("{code} {} ", values.len());
+                values.iter().for_each(|value| text += &format!("{value} "));
+            }
+            text += "\n";
+        }
+        text
+    }
+
+    /// The quick strings that were used.
+    pub fn quick(&self) -> &[String] {
+        &self.quick
+    }
+
+    /// The names of the global variables that were used.
+    pub fn globals(&self) -> &[String] {
+        &self.globals
     }
 
     pub fn machine(self) -> Ready {
@@ -87,7 +124,7 @@ impl Module {
         for (name, block) in self.names.iter().zip(&self.blocks) {
             program.add_script(name, block);
         }
-        let texts = Texts { quick: self.quick, ..Texts::default() };
+        let texts = Texts { quick: self.quick, strings: self.strings };
         Ready { machine: Machine::new(program, texts, State::default()), globals: self.globals }
     }
 }

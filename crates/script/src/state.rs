@@ -1,6 +1,9 @@
 //! Everything that scripts can see and change, as plain data.
 
-use crate::text::{Fill, REGISTERS};
+use crate::{
+    campaign::Campaign,
+    text::{Fill, REGISTERS},
+};
 
 /// A place and a direction. Numbers are as wide as in the original.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,6 +59,15 @@ impl Slots {
         self.things.resize(count, vec![]);
     }
 
+    /// Something new begins with empty slots.
+    pub(crate) fn begin(&mut self, thing: usize, count: usize) {
+        self.things.resize(count.max(self.things.len()), vec![]);
+        if let Some(slots) = self.things.get_mut(thing) {
+            self.count -= slots.len();
+            *slots = vec![];
+        }
+    }
+
     pub fn get(&self, thing: i64, slot: i64) -> i64 {
         let slots = usize::try_from(thing).ok().and_then(|thing| self.things.get(thing));
         let slot = usize::try_from(slot).ok().and_then(|slot| slots?.get(slot));
@@ -91,6 +103,7 @@ pub struct State {
     pub random: u64,
     pub player_name: String,
     pub player_is_female: bool,
+    pub campaign: Campaign,
 }
 
 impl Default for State {
@@ -105,6 +118,7 @@ impl Default for State {
             random: 0x2545_f491_4f6c_dd1d,
             player_name: String::new(),
             player_is_female: false,
+            campaign: Campaign::default(),
         }
     }
 }
@@ -116,11 +130,6 @@ impl State {
 
     pub fn slots_mut(&mut self, kind: Kind) -> &mut Slots {
         &mut self.slots[kind as usize]
-    }
-
-    /// The next party behind this one.
-    pub(crate) fn party_after(&self, _last: i64) -> Option<i64> {
-        None
     }
 
     /// The next random number, by xorshift with a multiplication at the end.

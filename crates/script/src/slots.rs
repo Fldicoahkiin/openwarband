@@ -1,6 +1,4 @@
 //! Operations with slots: numbers that a module keeps with every troop, party and so on.
-//!
-//! The four groups have the same order, so the kind follows from the number of the operation.
 
 use crate::{
     machine::{Does, Given, Machine},
@@ -27,16 +25,26 @@ fn compare(machine: &Machine, given: Given, kind: Kind) -> std::cmp::Ordering {
 }
 
 macro_rules! slots {
-    ($($at:literal $kind:ident),*) => {
+    ($($name:literal $kind:ident),*) => {
         &[$(
-            (500 + $at, |m, v| set(m, v, Kind::$kind)),
-            (520 + $at, |m, v| get(m, v, Kind::$kind)),
-            (540 + $at, |m, v| compare(m, v, Kind::$kind).is_eq()),
-            (560 + $at, |m, v| compare(m, v, Kind::$kind).is_ge()),
+            (concat!($name, "_set_slot"), |m, v| set(m, v, Kind::$kind)),
+            (concat!($name, "_get_slot"), |m, v| get(m, v, Kind::$kind)),
+            (concat!($name, "_slot_eq"), |m, v| compare(m, v, Kind::$kind).is_eq()),
+            (concat!($name, "_slot_ge"), |m, v| compare(m, v, Kind::$kind).is_ge()),
         )*]
     };
 }
 
-pub(crate) const OPERATIONS: &[(u32, Does)] = slots!(
-    0 Troop, 1 Party, 2 Faction, 3 Scene, 4 Template, 5 Agent, 6 Quest, 7 Item, 8 Player, 9 Team, 10 Prop
+pub(crate) const OPERATIONS: &[(&str, Does)] = slots!(
+    "troop" Troop,
+    "party" Party,
+    "faction" Faction,
+    "scene" Scene,
+    "party_template" Template,
+    "agent" Agent,
+    "quest" Quest,
+    "item" Item,
+    "player" Player,
+    "team" Team,
+    "scene_prop" Prop
 );

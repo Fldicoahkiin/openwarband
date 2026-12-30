@@ -65,19 +65,24 @@ OPENWARBAND_MODULES=folder cargo test -p openwarband-module -- --ignored --nocap
 <a id="scripts"></a>
 ## Running the scripts
 
-`openwarband-script` makes scripts ready to run, and runs them. It follows WSE2 1.1.5.9: what was measured there is a test in `crates/script/tests/rules.rs`. Some of it is surprising:
+`openwarband-script` makes scripts ready to run, and runs them. It follows WSE2 1.1.5.9: what was measured there is a test in `crates/script/tests/scripts/rules.rs`. Some of it is surprising:
 
 - When a condition with `this_or_next` holds, the next operation is passed over even if it is no condition. If that one begins a loop, the first operation in the loop is meant. This goes on behind the end of a script.
 - `neg` in front of `call_script` does nothing. In front of an operation that cannot fail, it makes the operation fail.
 - A loop looks up its end again in every round. Changing its variable does not change how many rounds there are.
 - Dividing by 0 gives 40000000.
 
-So far there are operations for numbers, texts, places and slots.
+So far there are operations for numbers, texts, places, slots, troops, parties, factions, quests and notes. With them `game_start` of Native runs, which begins a new game: 131 million operations in one second. Everything a module can see afterwards is as in WSE2: global variables, slots, troops and their things, parties and their members, relations. This was compared at 22 points on the way, with no operation passed over.
 
-- [ ] **The others**: troops, parties, factions, quests, menus, battles.
+What the engine itself decides at random, such as how many bandits a new band has, was taken from the record of WSE2. The random numbers of the scripts came from the module copy that made the record. To repeat this with your own copy of Native, follow `crates/module/examples/measured.rs` and `crates/script/tests/start.rs`.
+
+- [ ] **What the engine does before the first script**: heroes get points for their level, and everybody puts on what they have. The comparison takes this from the record as well.
+- [ ] **What the engine decides at random**, without a record: members of new parties, places near others, what merchants offer, who rises when a party gets experience.
+- [ ] **The other operations**: menus, dialogs, presentations, battles.
+- [ ] **Saving**: the state of a game is written to a file, and goes on from there.
 - **An operation that is missing** is passed over as if it were not there. The engine keeps which one it was, where it was asked for first, and how often.
 - **A script that does not end** is stopped. So is one that says more than there is room for before somebody takes it. The engine keeps the script, the operation in it and the reason.
-- **A text** has at most 64 KiB, and `{...}` within `{...}` is filled in up to 32 levels deep. What is beyond is cut off, or stays as it is written.
+- **A text** has at most 1 MiB, and `{...}` within `{...}` is filled in up to 32 levels deep. What is beyond is cut off, or stays as it is written.
 - [ ] **Everything is plain data**, so a game can be saved at any time, and goes on in the same way.
 - [ ] **Plugins can hook** any operation and any script while the game runs.
 

@@ -9,23 +9,23 @@ fn tell(machine: &mut Machine, given: Given, logged: bool) -> bool {
     machine.tell(Event::Message { text, color, logged }, bytes)
 }
 
-pub(crate) const OPERATIONS: &[(u32, Does)] = &[
-    (1105, |m, v| tell(m, v, true)),
-    (1106, |m, v| tell(m, v, false)),
-    (2318, |m, v| {
+pub(crate) const OPERATIONS: &[(&str, Does)] = &[
+    ("display_log_message", |m, v| tell(m, v, true)),
+    ("display_message", |m, v| tell(m, v, false)),
+    ("str_is_empty", |m, v| {
         let register = usize::try_from(m.get(v, 0)).unwrap_or(usize::MAX);
         m.state.strings.get(register).is_none_or(String::is_empty)
     }),
-    (2319, |m, v| {
+    ("str_clear", |m, v| {
         m.put_text(v, 0, String::new());
         true
     }),
-    (2320, |m, v| {
+    ("str_store_string", |m, v| {
         let text = m.text(v, 1);
         m.put_text(v, 0, text);
         true
     }),
-    (2321, |m, v| {
+    ("str_store_string_reg", |m, v| {
         // From the register whose number is given.
         let register = usize::try_from(m.get(v, 1)).unwrap_or(usize::MAX);
         let text = m.state.strings.get(register).cloned().unwrap_or_default();
@@ -33,15 +33,15 @@ pub(crate) const OPERATIONS: &[(u32, Does)] = &[
         m.put_text(v, 0, text);
         true
     }),
-    (5108, |m, v| {
+    ("lua_push_int", |m, v| {
         let number = m.get(v, 0);
         m.hand(Handed::Number(number))
     }),
-    (5109, |m, v| {
+    ("lua_push_str", |m, v| {
         let text = m.text(v, 0);
         m.hand(Handed::Text(text))
     }),
-    (5112, |m, v| {
+    ("lua_call", |m, v| {
         let values = m.take_handed(m.get(v, 1));
         let function = m.text(v, 0);
         let bytes = function.len();

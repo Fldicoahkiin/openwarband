@@ -1,0 +1,526 @@
+//! What a campaign consists of: troops, parties, factions and quests, and the parts of a module that never
+//! change.
+
+use crate::map::Map;
+use openwarband_module::{Problem, Row, Settings, Table, Value, read};
+use openwarband_words::say;
+use std::{collections::BTreeMap, path::Path};
+
+/// Places that a troop wears or carries at hand: four weapons, head, body, feet, hands, horse and food.
+/// Behind them comes the baggage.
+pub const AT_HAND: usize = 10;
+
+/// An item that somebody has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Thing {
+    pub item: i64,
+    pub modifier: i64,
+    /// What is left in it, such as arrows. Nothing is known of most things.
+    pub amount: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Troop {
+    pub name: String,
+    pub plural: String,
+    pub flags: i64,
+    pub faction: i64,
+    pub level: i64,
+    pub experience: i64,
+    pub gold: i64,
+    pub attributes: Vec<i64>,
+    pub skills: Vec<i64>,
+    pub proficiencies: Vec<i64>,
+    /// Places may be empty.
+    pub things: Vec<Option<Thing>>,
+    pub upgrades: [i64; 2],
+    pub age: i64,
+    /// Whether the player can read about them.
+    pub known: bool,
+}
+
+const HERO: i64 = 0x10;
+
+impl Troop {
+    pub fn is_hero(&self) -> bool {
+        self.flags & HERO != 0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stack {
+    pub troop: i64,
+    pub count: i64,
+    pub wounded: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Party {
+    pub active: bool,
+    pub name: String,
+    pub flags: i64,
+    pub template: i64,
+    pub faction: i64,
+    /// On the map, and how high the ground is there.
+    pub place: [f32; 3],
+    pub members: Vec<Stack>,
+    pub prisoners: Vec<Stack>,
+    pub behaviour: i64,
+    pub object: i64,
+    pub target: [f32; 2],
+    pub patrol_radius: i64,
+    pub initiative: i64,
+    pub helpfulness: i64,
+    pub courage: i64,
+    pub aggressiveness: i64,
+    pub morale: i64,
+    pub attached_to: Option<i64>,
+    /// The town it has gone into. That happens while time passes on the map: one that a script has attached
+    /// to a town is not in it yet.
+    pub inside: Option<i64>,
+    pub banner: i64,
+    pub remark: String,
+    pub marshal: bool,
+    pub known: bool,
+}
+
+impl Default for Party {
+    fn default() -> Self {
+        Self {
+            active: true,
+            name: String::new(),
+            flags: 0,
+            template: 0,
+            faction: 0,
+            place: [0.0; 3],
+            members: vec![],
+            prisoners: vec![],
+            behaviour: 0,
+            object: 0,
+            target: [0.0; 2],
+            patrol_radius: 0,
+            initiative: 100,
+            helpfulness: 100,
+            courage: 0,
+            aggressiveness: 0,
+            morale: 0,
+            attached_to: None,
+            inside: None,
+            banner: 0,
+            remark: String::new(),
+            marshal: false,
+            known: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Faction {
+    pub name: String,
+    pub color: i64,
+    /// What it thinks of every faction, in hundredths.
+    pub relations: Vec<i64>,
+    pub known: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Quest {
+    pub active: bool,
+    pub succeeded: bool,
+    pub failed: bool,
+}
+
+/// What a note is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum About {
+    Troop,
+    Faction,
+    Party,
+    Quest,
+}
+
+/// Notes that there may be of one thing.
+const NOTES: i64 = 8;
+
+/// Bytes that all notes may have together.
+const MOST_NOTES: usize = 1 << 26;
+
+/// What the player can read about people, places and so on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Notes {
+    /// By what they are about, the number of it, and their own number.
+    texts: BTreeMap<(About, i64, i64), String>,
+    bytes: usize,
+    /// The tableau material that draws the picture of a page.
+    pictures: BTreeMap<(About, i64), i64>,
+}
+
+impl Notes {
+    pub fn get(&self, about: About, which: i64, number: i64) -> Option<&str> {
+        self.texts.get(&(about, which, number)).map(String::as_str)
+    }
+
+    pub fn picture(&self, about: About, which: i64) -> Option<i64> {
+        self.pictures.get(&(about, which)).copied()
+    }
+
+    pub(crate) fn set_picture(&mut self, about: About, which: i64, tableau: i64) {
+        self.pictures.insert((about, which), tableau);
+    }
+
+    /// False if there is no room for it.
+    pub(crate) fn set(&mut self, about: About, which: i64, number: i64, text: String) -> bool {
+        if !(0..NOTES).contains(&number) {
+            return true;
+        }
+        let place = (about, which, number);
+        self.bytes -= self.texts.remove(&place).map_or(0, |old| old.len());
+        // An empty one is as good as none.
+        if text.is_empty() {
+            return true;
+        }
+        if self.bytes + text.len() > MOST_NOTES {
+            return false;
+        }
+        self.bytes += text.len();
+        self.texts.insert(place, text);
+        true
+    }
+}
+
+/// Parties that there may be at a time, and kinds of members or prisoners that one may have. Large modules
+/// have some thousand and some dozen.
+pub(crate) const MOST_PARTIES: usize = 1 << 14;
+const MOST_STACKS: usize = 1 << 9;
+
+/// The state of a campaign.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Campaign {
+    pub troops: Vec<Troop>,
+    /// By their numbers. A party that is gone leaves its place empty.
+    pub parties: Vec<Party>,
+    /// How many of them the module has. The others came later.
+    pub own_parties: usize,
+    pub factions: Vec<Faction>,
+    pub quests: Vec<Quest>,
+    pub notes: Notes,
+    /// How likely merchants have an item, in hundredths.
+    pub offered: Vec<i64>,
+    /// How much easier than usual the player wants the realms to be: 0, 1 or 2.
+    pub ease: i64,
+    /// Hours since the campaign has begun.
+    pub hours: f64,
+    /// How far from another party a new one may be.
+    pub spawn_radius: i64,
+    /// Between which hundredths new parties have their members.
+    pub spawn_size: [i64; 2],
+    /// Where the player goes from a menu, and as what.
+    pub scene: [i64; 2],
+    pub mission: i64,
+    /// Who else will be in the scene: entry point, troop.
+    pub visitors: BTreeMap<i64, i64>,
+}
+
+/// A kind of item.
+#[derive(Clone, Debug, Default)]
+pub struct Item {
+    pub name: String,
+    pub plural: String,
+    pub flags: i64,
+    pub value: i64,
+    pub abundance: i64,
+    pub difficulty: i64,
+}
+
+impl Item {
+    /// The lowest byte of the flags.
+    pub fn kind(&self) -> i64 {
+        self.flags & 0xff
+    }
+}
+
+/// Parties that can be made.
+#[derive(Clone, Debug, Default)]
+pub struct Template {
+    pub name: String,
+    pub flags: i64,
+    pub faction: i64,
+    /// Troop, least and most of it.
+    pub members: Vec<[i64; 3]>,
+}
+
+/// What a module says once and for all.
+#[derive(Clone, Debug, Default)]
+pub struct Data {
+    pub map: Map,
+    pub items: Vec<Item>,
+    /// The highest level of each skill.
+    pub skills: Vec<i64>,
+    pub templates: Vec<Template>,
+    pub settings: BTreeMap<String, String>,
+    pub scenes: usize,
+}
+
+/// Texts are written without spaces.
+fn words(row: &Row, field: &str) -> String {
+    row.text(field).map(|text| text.show().replace('_', " ")).unwrap_or_default()
+}
+
+/// Flags may use all 64 bits.
+fn whole(row: &Row, field: &str) -> i64 {
+    match row.get(field) {
+        Some(Value::Whole(number)) => *number,
+        Some(Value::Large(number)) => *number as i64,
+        other => {
+            debug_assert!(other.is_some(), "the table has no field `{field}`");
+            0
+        }
+    }
+}
+
+/// Opens a table of the module in this folder.
+pub(crate) fn open(folder: &Path, file: &str) -> Result<Table, Problem> {
+    let bytes = std::fs::read(folder.join(file)).map_err(|error| {
+        Problem::new(0, say!("it cannot be read: {error}", "读不了：{error}")).in_file(file)
+    })?;
+    read(file, bytes)
+}
+
+/// Skills are packed four bits each, eight in a number.
+fn skills(row: &Row) -> Vec<i64> {
+    let packed = row.rows("skills").iter().map(|word| whole(word, "points"));
+    packed.flat_map(|word| (0..8).map(move |at| word >> (at * 4) & 15)).collect()
+}
+
+fn troop(row: &Row) -> Troop {
+    let things = row.rows("items").iter().map(|thing| {
+        let item = whole(thing, "item");
+        let modifier = whole(thing, "modifier");
+        (item >= 0).then_some(Thing { item, modifier, amount: 0 })
+    });
+    // Everything lies in the baggage first.
+    let things = std::iter::repeat_n(None, AT_HAND).chain(things).collect();
+    Troop {
+        name: words(row, "name"),
+        plural: words(row, "plural"),
+        flags: whole(row, "flags"),
+        faction: whole(row, "faction"),
+        level: whole(row, "level").max(1),
+        attributes: ["strength", "agility", "intelligence", "charisma"]
+            .map(|name| whole(row, name))
+            .to_vec(),
+        skills: skills(row),
+        proficiencies: row.rows("proficiencies").iter().map(|row| whole(row, "points")).collect(),
+        things,
+        upgrades: [whole(row, "upgrade"), whole(row, "other_upgrade")],
+        ..Troop::default()
+    }
+}
+
+/// The flag of a party that is not on the map.
+const DISABLED: i64 = 0x100;
+
+/// Behind each member of a party in the table stands whether it is a prisoner.
+const PRISONER: i64 = 1;
+
+fn party(row: &Row, map: &Map) -> Party {
+    let stack = |member: &&Row| Stack {
+        troop: whole(member, "troop"),
+        count: whole(member, "count"),
+        wounded: whole(member, "wounded"),
+    };
+    let members = |prisoner: bool| {
+        let is_it = move |row: &&Row| (whole(row, "flags") & PRISONER != 0) == prisoner;
+        row.rows("members").iter().filter(is_it).map(|row| stack(&row)).collect()
+    };
+    let place = |x: &str, y: &str| [x, y].map(|name| row.real(name).unwrap_or(0.0) as f32);
+    Party {
+        name: words(row, "name"),
+        flags: whole(row, "flags"),
+        template: whole(row, "template"),
+        faction: whole(row, "faction"),
+        place: map.stand(place("x", "y")),
+        members: members(false),
+        prisoners: members(true),
+        behaviour: whole(row, "behavior"),
+        object: whole(row, "target"),
+        target: place("target_x", "target_y"),
+        ..Party::default()
+    }
+}
+
+impl Campaign {
+    /// As it is before the first script of a new game runs.
+    pub(crate) fn open(folder: &Path) -> Result<(Self, Data), Problem> {
+        let rows = |file: &str, list: &str| -> Result<Vec<Row>, Problem> {
+            Ok(open(folder, file)?.rows(list).to_vec())
+        };
+        let faction = |row: &Row| Faction {
+            name: words(row, "name"),
+            color: whole(row, "color"),
+            relations: (row.rows("relations").iter())
+                .map(|row| (row.real("relation").unwrap_or(0.0) * 100.0).round() as i64)
+                .collect(),
+            known: false,
+        };
+        let item = |row: &Row| Item {
+            name: words(row, "name"),
+            plural: words(row, "plural"),
+            flags: whole(row, "flags"),
+            value: whole(row, "value"),
+            abundance: whole(row, "abundance"),
+            difficulty: whole(row, "difficulty"),
+        };
+        let template = |row: &Row| Template {
+            name: words(row, "name"),
+            flags: whole(row, "flags"),
+            faction: whole(row, "faction"),
+            members: (row.rows("members").iter())
+                .filter(|row| whole(row, "troop") >= 0)
+                .map(|row| ["troop", "least", "most"].map(|name| whole(row, name)))
+                .collect(),
+        };
+        // A module without a map has none to move on.
+        let map = match folder.join("map.txt").is_file() {
+            true => Map::read(&open(folder, "map.txt")?),
+            false => Map::default(),
+        };
+        let items: Vec<Item> = rows("item_kinds1.txt", "items")?.iter().map(item).collect();
+        let parties: Vec<_> =
+            rows("parties.txt", "parties")?.iter().map(|row| party(row, &map)).collect();
+        let campaign = Self {
+            own_parties: parties.len(),
+            parties,
+            troops: rows("troops.txt", "troops")?.iter().map(troop).collect(),
+            factions: rows("factions.txt", "factions")?.iter().map(faction).collect(),
+            quests: vec![Quest::default(); rows("quests.txt", "quests")?.len()],
+            offered: vec![100; items.len()],
+            spawn_size: [0, 100],
+            ..Self::default()
+        };
+        let settings = std::fs::read(folder.join("module.ini")).map(|bytes| Settings::read(&bytes));
+        let settings = settings.iter().flat_map(Settings::iter);
+        let data = Data {
+            map,
+            skills: rows("skills.txt", "skills")?.iter().map(|row| whole(row, "most")).collect(),
+            items,
+            templates: rows("party_templates.txt", "templates")?.iter().map(template).collect(),
+            settings: settings
+                .map(|(name, value)| (name.show().into_owned(), value.show().into_owned()))
+                .collect(),
+            scenes: rows("scenes.txt", "scenes")?.len(),
+        };
+        Ok((campaign, data))
+    }
+
+    pub fn troop(&self, number: i64) -> Option<&Troop> {
+        self.troops.get(usize::try_from(number).ok()?)
+    }
+
+    pub fn troop_mut(&mut self, number: i64) -> Option<&mut Troop> {
+        self.troops.get_mut(usize::try_from(number).ok()?)
+    }
+
+    /// A party that is there.
+    pub fn party(&self, number: i64) -> Option<&Party> {
+        self.parties.get(usize::try_from(number).ok()?).filter(|party| party.active)
+    }
+
+    pub fn party_mut(&mut self, number: i64) -> Option<&mut Party> {
+        self.parties.get_mut(usize::try_from(number).ok()?).filter(|party| party.active)
+    }
+
+    /// Where a party is in the order in which scripts go through them, and the other way round. Those of the
+    /// module are in their own order. Behind them come blocks of 16, each of them backwards.
+    fn turn(&self, at: usize) -> usize {
+        const BLOCK: usize = 16;
+        match at.checked_sub(self.own_parties) {
+            Some(new) => self.own_parties + new / BLOCK * BLOCK + (BLOCK - 1 - new % BLOCK),
+            None => at,
+        }
+    }
+
+    /// Whether there is what a note would be about.
+    pub(crate) fn has(&self, about: About, which: i64) -> bool {
+        let count = match about {
+            About::Party => return self.party(which).is_some(),
+            About::Troop => self.troops.len(),
+            About::Faction => self.factions.len(),
+            About::Quest => self.quests.len(),
+        };
+        usize::try_from(which).is_ok_and(|which| which < count)
+    }
+
+    /// The next party behind this one, or the first one.
+    pub(crate) fn party_after(&self, last: Option<i64>) -> Option<i64> {
+        let first = match last {
+            Some(last) => self.turn(usize::try_from(last).ok()?) + 1,
+            None => 0,
+        };
+        // The last block may have numbers that nobody has yet.
+        (first..self.parties.len().next_multiple_of(16) + 16)
+            .map(|at| self.turn(at))
+            .find(|at| self.parties.get(*at).is_some_and(|party| party.active))
+            .map(|at| at as i64)
+    }
+
+    pub fn relation(&self, one: i64, other: i64) -> i64 {
+        let of = |number: i64| usize::try_from(number).ok();
+        let relations = of(one).and_then(|one| self.factions.get(one));
+        let relation = relations.and_then(|faction| faction.relations.get(of(other)?));
+        relation.copied().unwrap_or(0)
+    }
+
+    pub(crate) fn relate(&mut self, one: i64, other: i64, value: i64) {
+        for (one, other) in [(one, other), (other, one)] {
+            let (Ok(one), Ok(other)) = (usize::try_from(one), usize::try_from(other)) else {
+                return;
+            };
+            let relations = self.factions.get_mut(one).map(|faction| &mut faction.relations);
+            if let Some(relation) = relations.and_then(|relations| relations.get_mut(other)) {
+                *relation = value;
+            }
+        }
+    }
+}
+
+impl Party {
+    /// On the map, and not only there for scripts.
+    pub fn is_enabled(&self) -> bool {
+        self.active && self.flags & DISABLED == 0
+    }
+
+    /// Adds members to the stack of their kind, or to a new one behind the others.
+    pub(crate) fn add(stacks: &mut Vec<Stack>, troop: i64, count: i64) {
+        if count <= 0 {
+            return;
+        }
+        match stacks.iter_mut().find(|stack| stack.troop == troop) {
+            Some(stack) => stack.count = stack.count.saturating_add(count),
+            None => Self::insert(stacks, stacks.len(), Stack { troop, count, wounded: 0 }),
+        }
+    }
+
+    pub(crate) fn insert(stacks: &mut Vec<Stack>, at: usize, stack: Stack) {
+        if stacks.len() < MOST_STACKS {
+            stacks.insert(at, stack);
+        }
+    }
+
+    /// Takes members away, and says how many there were to take.
+    pub(crate) fn take(stacks: &mut Vec<Stack>, troop: i64, count: i64) -> i64 {
+        let Some(at) = stacks.iter().position(|stack| stack.troop == troop) else { return 0 };
+        let stack = &mut stacks[at];
+        let taken = count.clamp(0, stack.count);
+        stack.count -= taken;
+        stack.wounded = stack.wounded.min(stack.count);
+        if stack.count == 0 {
+            stacks.remove(at);
+        }
+        taken
+    }
+
+    pub fn size(stacks: &[Stack]) -> i64 {
+        stacks.iter().fold(0, |sum, stack| sum.saturating_add(stack.count))
+    }
+}

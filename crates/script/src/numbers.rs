@@ -36,9 +36,10 @@ impl Machine {
         self.get(given, at) as f64 / self.state.multiplier as f64
     }
 
-    /// Stores a number with digits behind the point, as so many units. One that is none is not stored.
+    /// Stores a number with digits behind the point, as so many units: the nearest, and the lower one from
+    /// right between two. One that is no number is not stored.
     pub(crate) fn put_real(&mut self, given: Given, at: usize, value: f64) -> bool {
-        let units = (value * self.state.multiplier as f64).round();
+        let units = (value * self.state.multiplier as f64 - 0.5).ceil();
         if units.is_finite() {
             self.put(given, at, units as i64);
         }
@@ -51,42 +52,42 @@ fn of_real(machine: &mut Machine, given: Given, function: fn(f64) -> f64) -> boo
     machine.put_real(given, 0, value)
 }
 
-pub(crate) const OPERATIONS: &[(u32, Does)] = &[
-    (30, |m, v| m.get(v, 0) >= m.get(v, 1)),
-    (31, |m, v| m.get(v, 0) == m.get(v, 1)),
-    (32, |m, v| m.get(v, 0) > m.get(v, 1)),
-    (33, |m, v| (m.get(v, 1)..m.get(v, 2)).contains(&m.get(v, 0))),
-    (2100, |m, v| change(m, v, |a, b| a.checked_shl(b as u32).unwrap_or(0))),
-    (2101, |m, v| change(m, v, |a, b| a.checked_shr(b as u32).unwrap_or(0))),
-    (2105, |m, v| change(m, v, i64::wrapping_add)),
-    (2106, |m, v| change(m, v, i64::wrapping_sub)),
-    (2107, |m, v| change(m, v, i64::wrapping_mul)),
-    (2108, |m, v| change(m, v, divided)),
-    (2109, |m, v| {
+pub(crate) const OPERATIONS: &[(&str, Does)] = &[
+    ("ge", |m, v| m.get(v, 0) >= m.get(v, 1)),
+    ("eq", |m, v| m.get(v, 0) == m.get(v, 1)),
+    ("gt", |m, v| m.get(v, 0) > m.get(v, 1)),
+    ("is_between", |m, v| (m.get(v, 1)..m.get(v, 2)).contains(&m.get(v, 0))),
+    ("val_lshift", |m, v| change(m, v, |a, b| a.checked_shl(b as u32).unwrap_or(0))),
+    ("val_rshift", |m, v| change(m, v, |a, b| a.checked_shr(b as u32).unwrap_or(0))),
+    ("val_add", |m, v| change(m, v, i64::wrapping_add)),
+    ("val_sub", |m, v| change(m, v, i64::wrapping_sub)),
+    ("val_mul", |m, v| change(m, v, i64::wrapping_mul)),
+    ("val_div", |m, v| change(m, v, divided)),
+    ("val_mod", |m, v| {
         let (a, b) = (m.get(v, 0), m.get(v, 1));
         remainder(m, v, a, b)
     }),
-    (2110, |m, v| change(m, v, i64::min)),
-    (2111, |m, v| change(m, v, i64::max)),
-    (2112, |m, v| {
+    ("val_min", |m, v| change(m, v, i64::min)),
+    ("val_max", |m, v| change(m, v, i64::max)),
+    ("val_clamp", |m, v| {
         let (low, high) = (m.get(v, 1), m.get(v, 2));
         m.put(v, 0, m.get(v, 0).min(high.wrapping_sub(1)).max(low));
         true
     }),
-    (2113, |m, v| change(m, v, |a, _| a.wrapping_abs())),
-    (2114, |m, v| change(m, v, |a, b| a | b)),
-    (2115, |m, v| change(m, v, |a, b| a & b)),
-    (2116, |m, v| store(m, v, |a, b| a | b)),
-    (2117, |m, v| store(m, v, |a, b| a & b)),
-    (2119, |m, v| {
+    ("val_abs", |m, v| change(m, v, |a, _| a.wrapping_abs())),
+    ("val_or", |m, v| change(m, v, |a, b| a | b)),
+    ("val_and", |m, v| change(m, v, |a, b| a & b)),
+    ("store_or", |m, v| store(m, v, |a, b| a | b)),
+    ("store_and", |m, v| store(m, v, |a, b| a & b)),
+    ("store_mod", |m, v| {
         let (a, b) = (m.get(v, 1), m.get(v, 2));
         remainder(m, v, a, b)
     }),
-    (2120, |m, v| store(m, v, i64::wrapping_add)),
-    (2121, |m, v| store(m, v, i64::wrapping_sub)),
-    (2122, |m, v| store(m, v, i64::wrapping_mul)),
-    (2123, |m, v| store(m, v, divided)),
-    (2124, |m, v| {
+    ("store_add", |m, v| store(m, v, i64::wrapping_add)),
+    ("store_sub", |m, v| store(m, v, i64::wrapping_sub)),
+    ("store_mul", |m, v| store(m, v, i64::wrapping_mul)),
+    ("store_div", |m, v| store(m, v, divided)),
+    ("set_fixed_point_multiplier", |m, v| {
         // It divides, so it cannot be 0.
         m.state.multiplier = match m.get(v, 0) {
             0 => m.state.multiplier,
@@ -94,58 +95,58 @@ pub(crate) const OPERATIONS: &[(u32, Does)] = &[
         };
         true
     }),
-    (2125, |m, v| of_real(m, v, f64::sqrt)),
-    (2126, |m, v| {
+    ("store_sqrt", |m, v| of_real(m, v, f64::sqrt)),
+    ("store_pow", |m, v| {
         let value = m.real(v, 1).powf(m.real(v, 2));
         m.put_real(v, 0, value)
     }),
-    (2127, |m, v| of_real(m, v, |a| a.to_radians().sin())),
-    (2128, |m, v| of_real(m, v, |a| a.to_radians().cos())),
-    (2129, |m, v| of_real(m, v, |a| a.to_radians().tan())),
-    (2130, |m, v| {
+    ("store_sin", |m, v| of_real(m, v, |a| a.to_radians().sin())),
+    ("store_cos", |m, v| of_real(m, v, |a| a.to_radians().cos())),
+    ("store_tan", |m, v| of_real(m, v, |a| a.to_radians().tan())),
+    ("convert_to_fixed_point", |m, v| {
         m.put(v, 0, m.get(v, 0).wrapping_mul(m.state.multiplier));
         true
     }),
-    (2131, |m, v| {
+    ("convert_from_fixed_point", |m, v| {
         m.put(v, 0, divided(m.get(v, 0), m.state.multiplier));
         true
     }),
-    (2133, |m, v| {
+    ("assign", |m, v| {
         m.put(v, 0, m.get(v, 1));
         true
     }),
-    (2135, |m, v| {
+    ("store_random", |m, v| {
         let below = m.get(v, 1);
         let drawn = m.state.random_between(0, below);
         m.put(v, 0, drawn);
         true
     }),
-    (2136, |m, v| {
+    ("store_random_in_range", |m, v| {
         let (low, high) = (m.get(v, 1), m.get(v, 2));
         let drawn = m.state.random_between(low, high);
         m.put(v, 0, drawn);
         true
     }),
-    (2140, |m, v| of_real(m, v, |a| a.asin().to_degrees())),
-    (2141, |m, v| of_real(m, v, |a| a.acos().to_degrees())),
-    (2142, |m, v| of_real(m, v, |a| a.atan().to_degrees())),
-    (2143, |m, v| {
+    ("store_asin", |m, v| of_real(m, v, |a| a.asin().to_degrees())),
+    ("store_acos", |m, v| of_real(m, v, |a| a.acos().to_degrees())),
+    ("store_atan", |m, v| of_real(m, v, |a| a.atan().to_degrees())),
+    ("store_atan2", |m, v| {
         let value = m.real(v, 1).atan2(m.real(v, 2)).to_degrees();
         m.put_real(v, 0, value)
     }),
-    (21, |m, v| {
+    ("store_script_param_1", |m, v| {
         if let Some(value) = m.parameter(1) {
             m.put(v, 0, value);
         }
         true
     }),
-    (22, |m, v| {
+    ("store_script_param_2", |m, v| {
         if let Some(value) = m.parameter(2) {
             m.put(v, 0, value);
         }
         true
     }),
-    (23, |m, v| {
+    ("store_script_param", |m, v| {
         // One that was not given leaves the variable as it is.
         if let Some(value) = m.parameter(m.get(v, 1)) {
             m.put(v, 0, value);

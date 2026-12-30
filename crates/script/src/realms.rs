@@ -1,0 +1,125 @@
+//! Operations with factions, quests and notes, and with where the player goes next.
+
+use crate::{
+    campaign::{About, Quest},
+    machine::{Does, Event, Given, Machine},
+};
+use openwarband_words::say;
+
+/// Numbers that places have in a scene where people come in. They have one byte in the files.
+const ENTRIES: std::ops::Range<i64> = 0..256;
+
+fn quest(m: &Machine, v: Given) -> Quest {
+    let quest = usize::try_from(m.get(v, 0)).ok().and_then(|at| m.state.campaign.quests.get(at));
+    quest.copied().unwrap_or_default()
+}
+
+fn put_quest(m: &mut Machine, v: Given, how: fn(&mut Quest)) -> bool {
+    let at = usize::try_from(m.get(v, 0)).unwrap_or(usize::MAX);
+    m.state.campaign.quests.get_mut(at).into_iter().for_each(how);
+    true
+}
+
+fn note(m: &mut Machine, v: Given, about: About) -> bool {
+    let (which, number) = (m.get(v, 0), m.get(v, 1));
+    let text = m.text(v, 2);
+    if !m.state.campaign.has(about, which) || m.state.campaign.notes.set(about, which, number, text)
+    {
+        return true;
+    }
+    m.stop_for(say!("the notes have no room for more", "笔记放不下更多"))
+}
+
+fn faction_name(m: &mut Machine, v: Given) -> bool {
+    let faction =
+        usize::try_from(m.get(v, 1)).ok().and_then(|at| m.state.campaign.factions.get(at));
+    let name = faction.map(|faction| faction.name.clone()).unwrap_or_default();
+    m.put_text(v, 0, name);
+    true
+}
+
+fn picture(m: &mut Machine, v: Given, about: About) -> bool {
+    let (which, tableau) = (m.get(v, 0), m.get(v, 1));
+    if m.state.campaign.has(about, which) {
+        m.state.campaign.notes.set_picture(about, which, tableau);
+    }
+    true
+}
+
+pub(crate) const OPERATIONS: &[(&str, Does)] = &[
+    ("check_quest_active", |m, v| quest(m, v).active),
+    ("check_quest_succeeded", |m, v| quest(m, v).succeeded),
+    ("check_quest_failed", |m, v| quest(m, v).failed),
+    ("check_quest_concluded", |m, v| quest(m, v).succeeded || quest(m, v).failed),
+    ("unlock_achievement", |m, v| m.tell(Event::Achievement(m.get(v, 0)), 0)),
+    ("faction_set_note_available", |m, v| {
+        let (at, known) = (usize::try_from(m.get(v, 0)).unwrap_or(usize::MAX), m.get(v, 1) != 0);
+        let faction = m.state.campaign.factions.get_mut(at);
+        faction.into_iter().for_each(|faction| faction.known = known);
+        true
+    }),
+    ("add_quest_note_tableau_mesh", |m, v| picture(m, v, About::Quest)),
+    ("add_troop_note_tableau_mesh", |m, v| picture(m, v, About::Troop)),
+    ("add_faction_note_tableau_mesh", |m, v| picture(m, v, About::Faction)),
+    ("add_party_note_tableau_mesh", |m, v| picture(m, v, About::Party)),
+    ("add_quest_note_from_sreg", |m, v| note(m, v, About::Quest)),
+    ("add_faction_note_from_sreg", |m, v| note(m, v, About::Faction)),
+    ("add_party_note_from_sreg", |m, v| note(m, v, About::Party)),
+    ("add_troop_note_from_sreg", |m, v| note(m, v, About::Troop)),
+    ("game_get_reduce_campaign_ai", |m, v| {
+        m.put(v, 0, m.state.campaign.ease);
+        true
+    }),
+    ("modify_visitors_at_site", |m, v| {
+        m.state.campaign.scene[0] = m.get(v, 0);
+        true
+    }),
+    ("reset_visitors", |m, _| {
+        m.state.campaign.visitors.clear();
+        true
+    }),
+    ("set_visitor", |m, v| {
+        let (entry, troop) = (m.get(v, 0), m.get(v, 1));
+        if ENTRIES.contains(&entry) {
+            m.state.campaign.visitors.insert(entry, troop);
+        }
+        true
+    }),
+    ("set_relation", |m, v| {
+        let (one, other, value) = (m.get(v, 0), m.get(v, 1), m.get(v, 2));
+        m.state.campaign.relate(one, other, value);
+        true
+    }),
+    ("complete_quest", |m, v| put_quest(m, v, |quest| *quest = Quest::default())),
+    ("succeed_quest", |m, v| put_quest(m, v, |quest| quest.succeeded = true)),
+    ("fail_quest", |m, v| put_quest(m, v, |quest| quest.failed = true)),
+    ("cancel_quest", |m, v| put_quest(m, v, |quest| *quest = Quest::default())),
+    ("reset_item_probabilities", |m, _| {
+        m.state.campaign.offered.fill(100);
+        true
+    }),
+    ("set_item_probability_in_merchandise", |m, v| {
+        let (at, value) = (usize::try_from(m.get(v, 0)).unwrap_or(usize::MAX), m.get(v, 1));
+        m.state.campaign.offered.get_mut(at).into_iter().for_each(|offered| *offered = value);
+        true
+    }),
+    ("jump_to_scene", |m, v| {
+        m.state.campaign.scene = [m.get(v, 0), m.get(v, 1)];
+        true
+    }),
+    ("set_jump_mission", |m, v| {
+        m.state.campaign.mission = m.get(v, 0);
+        true
+    }),
+    ("store_relation", |m, v| {
+        let relation = m.state.campaign.relation(m.get(v, 1), m.get(v, 2));
+        m.put(v, 0, relation);
+        true
+    }),
+    ("store_current_hours", |m, v| {
+        m.put(v, 0, m.state.campaign.hours as i64);
+        true
+    }),
+    ("str_store_faction_name", faction_name),
+    ("str_store_faction_name_link", faction_name),
+];

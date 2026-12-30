@@ -89,63 +89,75 @@ fn between(m: &Machine, v: Given) -> Vector {
 }
 
 fn squared(m: &mut Machine, v: Given, unit: f32) -> bool {
-    let way = between(m, v).map(|v| v * unit);
-    m.put(v, 0, dot(way, way) as i64);
+    let way = between(m, v);
+    m.put(v, 0, (dot(way, way) * unit) as i64);
     true
 }
 
-pub(crate) const OPERATIONS: &[(u32, Does)] = &[
-    (700, |m, v| m.put_position(v, 0, m.position(v, 1))),
-    (701, |m, v| m.put_position(v, 0, Position::default())),
-    (710, |m, v| {
+/// How far a direction is turned from another one, in whole degrees from 0 up to below 360.
+fn turned(m: &mut Machine, v: Given, across: f32, along: f32) -> bool {
+    let angle = f64::from(across).atan2(f64::from(along)).to_degrees().rem_euclid(360.0);
+    // A quarter must not become 89 because of the last digit.
+    m.put(v, 0, (angle + 1e-3) as i64 % 360);
+    true
+}
+
+pub(crate) const OPERATIONS: &[(&str, Does)] = &[
+    ("copy_position", |m, v| m.put_position(v, 0, m.position(v, 1))),
+    ("init_position", |m, v| m.put_position(v, 0, Position::default())),
+    ("get_distance_between_positions", |m, v| {
         let way = between(m, v);
         m.put(v, 0, (dot(way, way).sqrt() * 100.0) as i64);
         true
     }),
-    (711, |m, v| {
+    ("get_distance_between_positions_in_meters", |m, v| {
         let way = between(m, v);
         m.put(v, 0, dot(way, way).sqrt() as i64);
         true
     }),
-    (712, |m, v| squared(m, v, 100.0)),
-    (713, |m, v| squared(m, v, 1.0)),
-    (714, |m, v| {
+    ("get_sq_distance_between_positions", |m, v| squared(m, v, 100.0)),
+    ("get_sq_distance_between_positions_in_meters", |m, v| squared(m, v, 1.0)),
+    ("position_is_behind_position", |m, v| {
         let (a, b) = (m.position(v, 0), m.position(v, 1));
         dot(with(a.place, b.place, -1.0), b.axes[1]) < 0.0
     }),
-    (716, |m, v| {
+    ("position_transform_position_to_parent", |m, v| {
         let (parent, child) = (m.position(v, 1), m.position(v, 2));
         let place = with(parent.place, parent.outward(child.place), 1.0);
         let axes = child.axes.map(|axis| parent.outward(axis));
         m.put_position(v, 0, Position { place, axes })
     }),
-    (717, |m, v| {
+    ("position_transform_position_to_local", |m, v| {
         let (parent, child) = (m.position(v, 1), m.position(v, 2));
         let place = parent.inward(with(child.place, parent.place, -1.0));
         let axes = child.axes.map(|axis| parent.inward(axis));
         m.put_position(v, 0, Position { place, axes })
     }),
-    (718, |m, v| {
+    ("position_copy_rotation", |m, v| {
         let axes = m.position(v, 1).axes;
         m.put_position(v, 0, Position { axes, ..m.position(v, 0) })
     }),
-    (719, |m, v| {
+    ("position_copy_origin", |m, v| {
         let place = m.position(v, 1).place;
         m.put_position(v, 0, Position { place, ..m.position(v, 0) })
     }),
-    (720, |m, v| go(m, v, 0)),
-    (721, |m, v| go(m, v, 1)),
-    (722, |m, v| go(m, v, 2)),
-    (723, |m, v| turn(m, v, 0, 1.0)),
-    (724, |m, v| turn(m, v, 1, 1.0)),
-    (725, |m, v| turn(m, v, 2, 1.0)),
-    (726, |m, v| part(m, v, 0)),
-    (727, |m, v| part(m, v, 1)),
-    (728, |m, v| part(m, v, 2)),
-    (729, |m, v| put_part(m, v, 0)),
-    (730, |m, v| put_part(m, v, 1)),
-    (731, |m, v| put_part(m, v, 2)),
-    (734, |m, v| turn(m, v, 2, m.state.multiplier as f32)),
-    (738, |m, v| turn(m, v, 0, m.state.multiplier as f32)),
-    (739, |m, v| turn(m, v, 1, m.state.multiplier as f32)),
+    ("position_move_x", |m, v| go(m, v, 0)),
+    ("position_move_y", |m, v| go(m, v, 1)),
+    ("position_move_z", |m, v| go(m, v, 2)),
+    ("position_rotate_x", |m, v| turn(m, v, 0, 1.0)),
+    ("position_rotate_y", |m, v| turn(m, v, 1, 1.0)),
+    ("position_rotate_z", |m, v| turn(m, v, 2, 1.0)),
+    ("position_get_x", |m, v| part(m, v, 0)),
+    ("position_get_y", |m, v| part(m, v, 1)),
+    ("position_get_z", |m, v| part(m, v, 2)),
+    ("position_set_x", |m, v| put_part(m, v, 0)),
+    ("position_set_y", |m, v| put_part(m, v, 1)),
+    ("position_set_z", |m, v| put_part(m, v, 2)),
+    ("position_rotate_z_floating", |m, v| turn(m, v, 2, m.state.multiplier as f32)),
+    ("position_rotate_x_floating", |m, v| turn(m, v, 0, m.state.multiplier as f32)),
+    ("position_rotate_y_floating", |m, v| turn(m, v, 1, m.state.multiplier as f32)),
+    ("position_get_rotation_around_z", |m, v| {
+        let [right, ..] = m.position(v, 1).axes;
+        turned(m, v, right[1], right[0])
+    }),
 ];

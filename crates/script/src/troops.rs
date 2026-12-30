@@ -1,0 +1,342 @@
+//! Operations with troops and what they have.
+
+use crate::{
+    campaign::{AT_HAND, Thing, Troop},
+    machine::{Does, Given, Machine},
+};
+
+/// Kinds of items that are worn or carried in one place only: head, body, feet, hands and horse.
+const WORN: [(i64, usize); 5] = [(12, 4), (13, 5), (14, 6), (15, 7), (1, 8)];
+
+/// Horses that a troop always has.
+const GUARANTEED_HORSE: i64 = 0x0100_0000;
+const MOUNTED: i64 = 0x400;
+/// What a troop is, such as a man or a woman.
+const TYPE: i64 = 0xf;
+
+/// Places for baggage without any skill, and those that each level of the skill adds.
+const BAGGAGE: usize = 30;
+const BAGGAGE_BY_SKILL: usize = 6;
+
+/// A skill has four bits in the files.
+const HIGHEST_SKILL: i64 = 15;
+const INVENTORY_MANAGEMENT: usize = 12;
+
+impl Troop {
+    /// How many places it has, those at hand included.
+    pub fn places(&self) -> usize {
+        let skill = self.skills.get(INVENTORY_MANAGEMENT).copied().unwrap_or(0);
+        let own = AT_HAND + BAGGAGE + BAGGAGE_BY_SKILL * skill.clamp(0, HIGHEST_SKILL) as usize;
+        own.max(self.things.iter().rposition(Option::is_some).map_or(0, |last| last + 1))
+    }
+
+    /// Takes things out of the baggage, the last ones first, until so many places are empty.
+    pub(crate) fn make_room(&mut self, wanted: usize) {
+        let places = self.places();
+        let full = self.things.iter().skip(AT_HAND).flatten().count();
+        let keep = (places - AT_HAND).saturating_sub(wanted);
+        let baggage = self.things.iter_mut().skip(AT_HAND).rev();
+        baggage.filter(|place| place.is_some()).take(full.saturating_sub(keep)).for_each(|place| {
+            *place = None;
+        });
+    }
+
+    /// Puts something into the first empty place of the baggage. False if there is none.
+    pub(crate) fn pack(&mut self, thing: Thing) -> bool {
+        let places = self.places();
+        self.things.resize(self.things.len().max(places), None);
+        let empty = self.things[..places].iter().skip(AT_HAND).position(Option::is_none);
+        let Some(place) = empty.map(|at| at + AT_HAND) else { return false };
+        self.things[place] = Some(thing);
+        true
+    }
+}
+
+fn troop(m: &Machine, v: Given, at: usize) -> Option<&Troop> {
+    m.state.campaign.troop(m.get(v, at))
+}
+
+fn troop_mut(m: &mut Machine, v: Given, at: usize) -> Option<&mut Troop> {
+    let number = m.get(v, at);
+    m.state.campaign.troop_mut(number)
+}
+
+/// The troop that a value names, or the player if it was left out.
+fn troop_or_player(m: &Machine, v: Given, at: usize) -> Option<&Troop> {
+    m.state.campaign.troop(if at < v.count { m.get(v, at) } else { 0 })
+}
+
+/// Stores something about a troop. Of one that is not there, it is 0.
+fn store(m: &mut Machine, v: Given, value: Option<i64>) -> bool {
+    m.put(v, 0, value.unwrap_or(0));
+    true
+}
+
+fn list(values: &[i64], at: i64) -> i64 {
+    usize::try_from(at).ok().and_then(|at| values.get(at)).copied().unwrap_or(0)
+}
+
+fn raise(values: &mut [i64], at: i64, by: i64) {
+    if let Some(value) = usize::try_from(at).ok().and_then(|at| values.get_mut(at)) {
+        *value = value.saturating_add(by).max(0);
+    }
+}
+
+fn cap(values: &mut [i64], at: i64, highest: i64) {
+    if let Some(value) = usize::try_from(at).ok().and_then(|at| values.get_mut(at)) {
+        *value = (*value).min(highest);
+    }
+}
+
+fn place(m: &Machine, v: Given) -> Option<Thing> {
+    let at = usize::try_from(m.get(v, 2)).ok()?;
+    *troop(m, v, 1)?.things.get(at)?
+}
+
+fn add(m: &mut Machine, v: Given, modifier: i64, count: i64) -> bool {
+    let thing = Thing { item: m.get(v, 1), modifier, amount: 0 };
+    if thing.item >= 0
+        && let Some(troop) = troop_mut(m, v, 0)
+    {
+        // Nobody has more places than this.
+        (0..count.min(4096)).all(|_| troop.pack(thing));
+    }
+    true
+}
+
+impl Machine {
+    fn kind_of_item(&self, item: i64) -> i64 {
+        let item = usize::try_from(item).ok().and_then(|item| self.data.items.get(item));
+        item.map_or(0, |item| item.kind())
+    }
+
+    /// Has a troop put on what is best in its baggage, as WSE2 1.1.5.9 does it.
+    ///
+    /// It goes through the baggage up to the first empty place, and takes whatever is worth no less than
+    /// what is worn. So two things of the same worth take turns whenever this is done.
+    pub(crate) fn equip(&mut self, number: i64) {
+        let data = self.data.clone();
+        let Some(troop) = self.state.campaign.troop_mut(number) else { return };
+        let about = |thing: &Thing| {
+            let item = usize::try_from(thing.item).ok().and_then(|item| data.items.get(item));
+            item.map_or((0, -1), |item| (item.kind(), item.value))
+        };
+        let things = &mut troop.things;
+        things.resize(things.len().max(AT_HAND), None);
+        let baggage = things[AT_HAND..].iter().take_while(|thing| thing.is_some()).count();
+        let mut taken = vec![];
+        for place in AT_HAND..AT_HAND + baggage {
+            let Some(thing) = things[place] else { continue };
+            let (kind, value) = about(&thing);
+            let Some((_, at)) = WORN.iter().find(|(worn, _)| *worn == kind) else { continue };
+            if things[*at].is_some_and(|worn| about(&worn).1 > value) {
+                continue;
+            }
+            taken.push(place);
+            if let Some(worn) = things[*at].replace(thing) {
+                // Places that things were taken from count as empty only when all is done.
+                match things[AT_HAND..].iter().position(Option::is_none) {
+                    Some(empty) => things[AT_HAND + empty] = Some(worn),
+                    None => things.push(Some(worn)),
+                }
+            }
+        }
+        taken.into_iter().for_each(|place| things[place] = None);
+    }
+}
+
+pub(crate) const OPERATIONS: &[(&str, Does)] = &[
+    ("main_party_has_troop", |m, v| {
+        let troop = m.get(v, 0);
+        m.state.campaign.party(0).is_some_and(|p| p.members.iter().any(|s| s.troop == troop))
+    }),
+    ("player_has_item", |m, v| {
+        let item = m.get(v, 0);
+        let player = m.state.campaign.troop(0);
+        player.is_some_and(|troop| troop.things.iter().flatten().any(|thing| thing.item == item))
+    }),
+    ("troop_has_item_equipped", |m, v| {
+        let item = m.get(v, 1);
+        let at_hand = troop(m, v, 0).map(|troop| troop.things.iter().take(AT_HAND).flatten());
+        at_hand.is_some_and(|mut things| things.any(|thing| thing.item == item))
+    }),
+    ("troop_is_mounted", |m, v| {
+        let horse = |troop: &Troop| troop.flags & (GUARANTEED_HORSE | MOUNTED) != 0;
+        troop(m, v, 0).is_some_and(horse)
+    }),
+    ("add_xp_as_reward", |m, v| {
+        let more = m.get(v, 0);
+        if let Some(player) = m.state.campaign.troop_mut(0) {
+            player.experience = player.experience.saturating_add(more);
+        }
+        true
+    }),
+    ("troop_set_note_available", |m, v| {
+        let known = m.get(v, 1) != 0;
+        if let Some(troop) = troop_mut(m, v, 0) {
+            troop.known = known;
+        }
+        true
+    }),
+    ("troop_set_name", |m, v| {
+        let name = m.short_text(v, 1);
+        if let Some(troop) = troop_mut(m, v, 0) {
+            troop.name = name;
+        }
+        true
+    }),
+    ("troop_set_plural_name", |m, v| {
+        let name = m.short_text(v, 1);
+        if let Some(troop) = troop_mut(m, v, 0) {
+            troop.plural = name;
+        }
+        true
+    }),
+    ("troop_get_type", |m, v| store(m, v, troop(m, v, 1).map(|troop| troop.flags & TYPE))),
+    ("troop_is_hero", |m, v| troop(m, v, 0).is_some_and(Troop::is_hero)),
+    ("troop_add_merchandise", |m, v| {
+        let number = m.get(v, 0);
+        let bought = m.answers.as_mut().map(|answers| answers.baggage(number));
+        if let (Some(bought), Some(troop)) = (bought, troop_mut(m, v, 0)) {
+            troop.things.fill(None);
+            for (place, thing) in bought {
+                troop.things.resize(troop.things.len().max(place + 1), None);
+                troop.things[place] = Some(thing);
+            }
+        }
+        true
+    }),
+    ("troop_get_xp", |m, v| store(m, v, troop(m, v, 1).map(|troop| troop.experience))),
+    ("troop_ensure_inventory_space", |m, v| {
+        let wanted = usize::try_from(m.get(v, 1)).unwrap_or(0);
+        troop_mut(m, v, 0).into_iter().for_each(|troop| troop.make_room(wanted));
+        true
+    }),
+    ("troop_raise_attribute", |m, v| {
+        let (which, by) = (m.get(v, 1), m.get(v, 2));
+        troop_mut(m, v, 0).into_iter().for_each(|troop| raise(&mut troop.attributes, which, by));
+        true
+    }),
+    ("troop_raise_skill", |m, v| {
+        let (which, by, data) = (m.get(v, 1), m.get(v, 2), m.data.clone());
+        let highest = list(&data.skills, which);
+        if let Some(troop) = troop_mut(m, v, 0) {
+            raise(&mut troop.skills, which, by);
+            cap(&mut troop.skills, which, highest);
+        }
+        true
+    }),
+    ("troop_raise_proficiency", |m, v| {
+        let (which, by) = (m.get(v, 1), m.get(v, 2));
+        troop_mut(m, v, 0).into_iter().for_each(|troop| raise(&mut troop.proficiencies, which, by));
+        true
+    }),
+    ("troop_add_gold", |m, v| {
+        let more = m.get(v, 1);
+        if let Some(troop) = troop_mut(m, v, 0) {
+            troop.gold = troop.gold.saturating_add(more);
+        }
+        true
+    }),
+    ("troop_remove_gold", |m, v| {
+        let less = m.get(v, 1);
+        if let Some(troop) = troop_mut(m, v, 0) {
+            troop.gold = troop.gold.saturating_sub(less).max(0);
+        }
+        true
+    }),
+    ("troop_add_item", |m, v| add(m, v, m.get(v, 2), 1)),
+    ("troop_clear_inventory", |m, v| {
+        if let Some(troop) = troop_mut(m, v, 0) {
+            troop.things.iter_mut().skip(AT_HAND).for_each(|thing| *thing = None);
+        }
+        true
+    }),
+    ("troop_equip_items", |m, v| {
+        m.equip(m.get(v, 0));
+        true
+    }),
+    ("troop_add_items", |m, v| add(m, v, 0, m.get(v, 2))),
+    ("troop_remove_items", |m, v| {
+        let (item, mut count) = (m.get(v, 1), m.get(v, 2));
+        let index = usize::try_from(item).unwrap_or(usize::MAX);
+        let value = m.data.items.get(index).map_or(0, |item| item.value);
+        let mut cost = 0;
+        if let Some(troop) = troop_mut(m, v, 0) {
+            for place in &mut troop.things {
+                if count > 0 && place.is_some_and(|thing| thing.item == item) {
+                    *place = None;
+                    count -= 1;
+                    cost += value;
+                }
+            }
+        }
+        m.state.registers[0] = cost;
+        true
+    }),
+    ("troop_get_inventory_capacity", |m, v| {
+        store(m, v, troop(m, v, 1).map(|troop| troop.places() as i64))
+    }),
+    ("troop_get_inventory_slot", |m, v| {
+        m.put(v, 0, place(m, v).map_or(-1, |thing| thing.item));
+        true
+    }),
+    ("troop_get_inventory_slot_modifier", |m, v| {
+        m.put(v, 0, place(m, v).map_or(0, |thing| thing.modifier));
+        true
+    }),
+    ("troop_set_faction", |m, v| {
+        let faction = m.get(v, 1);
+        if let Some(troop) = troop_mut(m, v, 0) {
+            troop.faction = faction;
+        }
+        true
+    }),
+    ("troop_set_age", |m, v| {
+        let age = m.get(v, 1).clamp(0, 100);
+        if let Some(troop) = troop_mut(m, v, 0) {
+            troop.age = age;
+        }
+        true
+    }),
+    ("troop_get_upgrade_troop", |m, v| {
+        let path = usize::try_from(m.get(v, 2)).unwrap_or(usize::MAX);
+        let next = troop(m, v, 1).and_then(|troop| troop.upgrades.get(path)).copied();
+        m.put(v, 0, next.filter(|next| *next > 0).unwrap_or(-1));
+        true
+    }),
+    ("item_get_type", |m, v| store(m, v, Some(m.kind_of_item(m.get(v, 1))))),
+    ("store_troop_gold", |m, v| store(m, v, troop(m, v, 1).map(|troop| troop.gold))),
+    ("store_item_kind_count", |m, v| {
+        let item = m.get(v, 1);
+        let count = |troop: &Troop| {
+            troop.things.iter().flatten().filter(|thing| thing.item == item).count() as i64
+        };
+        store(m, v, troop_or_player(m, v, 2).map(count))
+    }),
+    ("store_skill_level", |m, v| {
+        let skill = m.get(v, 1);
+        store(m, v, troop_or_player(m, v, 2).map(|troop| list(&troop.skills, skill)))
+    }),
+    ("store_character_level", |m, v| {
+        store(m, v, troop_or_player(m, v, 1).map(|troop| troop.level))
+    }),
+    ("store_attribute_level", |m, v| {
+        let which = m.get(v, 2);
+        store(m, v, troop(m, v, 1).map(|troop| list(&troop.attributes, which)))
+    }),
+    ("store_troop_faction", |m, v| store(m, v, troop(m, v, 1).map(|troop| troop.faction))),
+    ("store_proficiency_level", |m, v| {
+        let which = m.get(v, 2);
+        store(m, v, troop(m, v, 1).map(|troop| list(&troop.proficiencies, which)))
+    }),
+    ("str_store_troop_name", |m, v| name(m, v, |troop| &troop.name)),
+    ("str_store_troop_name_plural", |m, v| name(m, v, |troop| &troop.plural)),
+    ("str_store_troop_name_link", |m, v| name(m, v, |troop| &troop.name)),
+];
+
+fn name(m: &mut Machine, v: Given, which: fn(&Troop) -> &String) -> bool {
+    let name = troop(m, v, 1).map(which).cloned().unwrap_or_default();
+    m.put_text(v, 0, name);
+    true
+}

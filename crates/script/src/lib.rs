@@ -17,21 +17,39 @@
 //! assert_eq!(machine.state.registers[0], 6);
 //! ```
 
+mod answers;
+mod campaign;
 mod machine;
+mod map;
 mod numbers;
 mod operation;
+mod parties;
 mod places;
 mod program;
+mod realms;
 mod slots;
 mod state;
 mod text;
+mod troops;
 mod words;
 
+pub use answers::Answers;
+pub use campaign::{
+    AT_HAND, About, Campaign, Data, Faction, Item, Party, Quest, Stack, Template, Thing, Troop,
+};
 pub use machine::{Event, Handed, Machine, Missing, Stopped, Texts};
+pub use map::{Ground, Map};
 pub use operation::{Operation, Parameter, named, operation, operations};
 pub use program::{Part, Program};
 pub use state::{Kind, Position, Slots, State};
 
 /// What the engine can do.
-const OPERATIONS: [&[(u32, machine::Does)]; 4] =
-    [numbers::OPERATIONS, places::OPERATIONS, slots::OPERATIONS, words::OPERATIONS];
+const OPERATIONS: [&[(&str, machine::Does)]; 7] = [
+    numbers::OPERATIONS,
+    parties::OPERATIONS,
+    places::OPERATIONS,
+    realms::OPERATIONS,
+    slots::OPERATIONS,
+    troops::OPERATIONS,
+    words::OPERATIONS,
+];

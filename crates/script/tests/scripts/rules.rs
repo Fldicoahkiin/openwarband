@@ -1,10 +1,8 @@
 //! The rules by which scripts run. All of them were measured in WSE2 1.1.5.9, in the 64-bit and the 32-bit
 //! version, twice each. The two differ only in how wide numbers are, and these are those of 64 bits.
 
-mod support;
-
+use crate::support::Module;
 use openwarband_script::Kind;
-use support::Module;
 
 /// Runs a single script, and gives the values of these global variables. They begin with -999.
 fn results<const N: usize>(module: Module, script: &str, globals: [&str; N]) -> [i64; N] {
@@ -108,6 +106,13 @@ fn a_call_is_carried_out_and_nothing_is_passed_over_behind_it() {
         "assign $a 0\nthis_or_next|eq 1 1\ncall_script script_side\nassign $a 1",
         [("$a", 1), ("$b", 1)],
     );
+    // The next condition counts again.
+    for condition in ["eq 1 1", "eq 1 0"] {
+        let script = format!(
+            "assign $a 0\nthis_or_next|{condition}\ncall_script script_side\neq 1 0\nassign $a 1"
+        );
+        gives(module(), &script, [("$a", 0), ("$b", 1)]);
+    }
     // One that fails is not saved by the condition before.
     for condition in ["eq 1 1", "eq 1 0"] {
         let script =
@@ -191,6 +196,7 @@ fn what_fails_in_a_loop_ends_only_the_round() {
     );
 }
 
+/// WSE2 does so unless its setting `bLocalVariablesZeroInitialization` is switched off.
 #[test]
 fn local_variables_begin_with_nothing_and_belong_to_one_call() {
     let fill = none().script("fill", "assign :a 1234\nassign :b 1235\nassign $x :a\nassign $x :b");
@@ -307,6 +313,12 @@ fn numbers_with_digits_behind_the_point_are_rounded_to_the_nearest_unit() {
     ] {
         of(1000, operation, at_1000);
     }
+    // From right between two units, the lower one.
+    for (multiplier, operation, wanted) in
+        [(4, "store_pow 2 12", 0), (4, "store_pow -2 12", -1), (2, "store_pow 1 4", 0)]
+    {
+        of(multiplier, operation, wanted);
+    }
     // The root of a negative number leaves the variable alone.
     gives(none(), "assign $a 5\nstore_sqrt $a -4", [("$a", 5)]);
 }
@@ -373,4 +385,85 @@ fn slots_hold_what_was_written_and_nothing_goes_wrong_beyond_them() {
     ready.run("test");
     let found = ["$a", "$b", "$c", "$d", "$e", "$f", "$g"].map(|name| ready.global(name));
     assert_eq!(found, [0, 0, 7, 0, 0, 0, 1]);
+}
+
+#[test]
+fn a_variable_does_not_keep_what_a_number_stands_for() {
+    gives(
+        none(),
+        "assign $a trp_3\nassign $b 3\ntry_begin\neq $a $b\nassign $c 1\ntry_end",
+        [("$a", 3), ("$c", 1)],
+    );
+    // So a text by a variable is one of the module, and by a plain number one of the registers.
+    let mut ready = none()
+        .script(
+            "test",
+            "assign :x 5\nstr_store_string s5 \"five\"\nstr_store_string s1 :x\nstr_store_string s2 5",
+        )
+        .strings(["", "", "", "", "", "of the module"])
+        .machine();
+    ready.run("test");
+    let strings = &ready.machine.state.strings;
+    assert_eq!((&*strings[1], &*strings[2]), ("of the module", "five"));
+}
+
+/// Two places that are so many thousandths of a metre apart.
+fn apart(thousandths: i64) -> String {
+    format!(
+        "init_position pos10\ninit_position pos11\nset_fixed_point_multiplier 1000\nposition_set_x pos11 {thousandths}\nset_fixed_point_multiplier 100\n"
+    )
+}
+
+#[test]
+fn distances_are_cut_off() {
+    for (thousandths, hundredths, metres) in
+        [(1231, 123, 1), (1235, 123, 1), (1239, 123, 1), (1700, 170, 1), (2500, 250, 2)]
+    {
+        let script = apart(thousandths)
+            + "get_distance_between_positions $a pos10 pos11\nget_distance_between_positions_in_meters $b pos10 pos11";
+        gives(none(), &script, [("$a", hundredths), ("$b", metres)]);
+    }
+    let script = apart(1239) + "get_sq_distance_between_positions $a pos10 pos11";
+    gives(none(), &script, [("$a", 153)]);
+}
+
+#[test]
+fn from_right_between_two_units_a_place_goes_to_the_lower_one() {
+    for (thousandths, tenths) in
+        [(1239, 12), (1250, 12), (1251, 13), (-1239, -12), (-1250, -13), (-1251, -13)]
+    {
+        let script = apart(thousandths) + "set_fixed_point_multiplier 10\nposition_get_x $a pos11";
+        gives(none(), &script, [("$a", tenths)]);
+    }
+}
+
+#[test]
+fn turning_goes_against_the_clock_and_is_told_in_whole_degrees() {
+    gives(
+        none(),
+        "init_position pos10\nposition_rotate_z pos10 90\nposition_move_x pos10 100\nposition_get_x $a pos10\nposition_get_y $b pos10",
+        [("$a", 0), ("$b", 100)],
+    );
+    for (turns, wanted) in [
+        ("position_rotate_z pos10 30", 30),
+        ("position_rotate_z pos10 90", 90),
+        ("position_rotate_z pos10 200", 200),
+        ("position_rotate_z pos10 -30", 330),
+        ("position_rotate_z pos10 30\nposition_rotate_z pos10 45", 75),
+        ("position_rotate_z_floating pos10 1250", 12),
+    ] {
+        let script =
+            format!("init_position pos10\n{turns}\nposition_get_rotation_around_z $a pos10");
+        gives(none(), &script, [("$a", wanted)]);
+    }
+}
+
+/// They come from a time when numbers had 32 bits.
+#[test]
+fn colours_are_numbers_below_nothing() {
+    gives(
+        none(),
+        "assign $a 4294967295\nassign $b 4287579441\nassign $c 4278190079\nstore_add $d 4278190079 1",
+        [("$a", -1), ("$b", -7_387_855), ("$c", 4_278_190_079), ("$d", 4_278_190_080)],
+    );
 }
