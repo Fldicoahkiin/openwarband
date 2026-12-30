@@ -4,14 +4,15 @@
 
 OpenWarband（简称 OWB，中文叫 Open 战团）是《骑马与砍杀：战团》的开源引擎，用你自己的游戏文件运行战团的模组。它用 Rust 写成。
 
-**它还在开发，现在不能用来玩模组。** 模组脚本里的操作[能执行一部分](docs/zh-CN/compatibility.md)，还没有接进游戏窗口，所以模组的菜单、对话、战斗和战役都没有。接下来做什么见[路线图](docs/zh-CN/roadmap.md#order)。
+**它还在开发，还没有一个模组能从头玩到尾。** Native 能打开主菜单，打一场自定义战斗，直到分出胜负。新战役能走过开局的菜单，来到大地图，但大地图还没有画面。模组脚本里还有[一些操作](docs/zh-CN/compatibility.md)没有做。接下来做什么见[路线图](docs/zh-CN/roadmap.md#order)。
 
 **文档写的是引擎完成后的样子，没做到的前面有 `[ ]`。**
 
 <a id="state"></a>
 ## 现在能做什么
 
-- 走进 Native 的 554 个[场景](docs/zh-CN/places.md)，碰撞、灯光和火焰都在。[和原版还差](docs/zh-CN/places.md#limits-today)：光照和材质不同，灯光会穿墙，会动的物件不动，没有天气，河和海没有水。
+- 打一场 Native 的自定义战斗，步行或骑马，对手有步兵、弓箭手和骑兵，从主菜单一直到分出胜负。
+- 走进 Native 的 554 个[场景](docs/zh-CN/places.md)，光照照原版自己的着色器来算。[还差的](docs/zh-CN/places.md#limits-today)：会动的物件不动，灯光会穿墙，没有天气。
 - 放进自己的[模型和动作](docs/zh-CN/model.md)，GLB、FBX、PMX 等格式直接读。角色怎样走、出手、被打飞再爬起来，写在[一个文本文件](docs/zh-CN/motion.md)里。
 - 做[特效](docs/zh-CN/effects.md)，用几行着色器让模型的[表面](docs/zh-CN/surfaces.md)发光、溶解。
 - 用 [Lua 插件](docs/zh-CN/script.md)把这些放进场景、接上按键，存盘就生效。
@@ -24,18 +25,19 @@ OpenWarband（简称 OWB，中文叫 Open 战团）是《骑马与砍杀：战�
 还没有可以下载的版本，要自己编译。先装 [Rust](https://rustup.rs) 1.99 或更新版本，Windows 上按提示装上 Visual C++ 生成工具。再在本页点 Code → Download ZIP，解压后在那个文件夹里打开终端，运行下面的命令。第一次编译会久一些。
 
 ```sh
-cargo run --release --bin openwarband-window -- examples/plugins/blockman
+cargo run --release --bin openwarband-window -- --game "C:/Games/MountBlade Warband" --module Native
 ```
 
-窗口里是一个院子和一个方块人，W A S D 走，空格跳。点一下窗口，用鼠标转视角；按 Esc 放开，再按一次关窗。把 `blockman` 换成 `brawl`，会有五个拿棍的人来打你，鼠标左键还手。这两个例子不需要游戏。
+`--game` 写你的游戏文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。打开的是主菜单，选自定义战斗。W A S D 走，鼠标转视角。按住左键往哪边移鼠标，就从哪边出手，松开挥出；右键格挡。按 Esc 放开鼠标。
 
-装了战团，就可以走进它的场景：
+只想走进一个场景，或者没有游戏也想试试：
 
 ```sh
 cargo run --release --bin openwarband-window -- examples/plugins/blockman --game "C:/Games/MountBlade Warband" --scene scn_town_1_tavern
+cargo run --release --bin openwarband-window -- examples/plugins/brawl
 ```
 
-`--game` 写你的游戏文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。场景名在模组的 `scenes.txt` 里，看别的模组加上 `--module "模组的文件夹名"`。其余选项见[运行](docs/zh-CN/script.md#run)。
+第一条让一个方块人走进酒馆，场景名在模组的 `scenes.txt` 里。第二条是在院子里和五个拿棍的人对打，不需要游戏的文件。其余选项见[运行](docs/zh-CN/script.md#run)。
 
 显卡要支持 Vulkan 1.3。找不到显卡时先更新驱动，Windows 上可在命令最后加 `--api d3d11`。Linux 和 macOS 能编译，画面还没在真机上试过，要先装什么见[参与开发](CONTRIBUTING.zh-CN.md#checks)。
 
