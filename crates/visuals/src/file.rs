@@ -7,7 +7,7 @@ use crate::{
 };
 use openwarband_surface::{LONGEST, Parameter};
 use openwarband_table::{Kind, Problem, Table, Value, Words, meant, parse, say, short};
-use std::path::Path;
+use std::{io::Read, path::Path};
 
 const FILE: &str = "visuals.lua";
 /// Effects of a pack, their steps, and the images that they share.
@@ -18,8 +18,9 @@ const MOST_IMAGES: usize = 32;
 const MOST_UNLIT: usize = 256;
 /// Images that a step can write.
 const MOST_WRITTEN: usize = 4;
-/// Bytes that all images of a pack may have for each pixel of the picture. With 1920 x 1080 these are 253 MB.
-const MOST_PER_PIXEL: f32 = 128.0;
+/// Bytes that all images of a pack may have together, with a picture as large as `LARGE`.
+const MOST_BYTES: u64 = 1 << 30;
+const LARGE: [u32; 2] = [3840, 2160];
 const MOST_EDGE: f64 = 2048.0;
 const MOST_LEVELS: f64 = 8.0;
 /// Presets of a pack.
@@ -120,15 +121,15 @@ pub enum ImageFormat {
 
 impl ImageFormat {
     /// The names that WGSL has for them, and bytes of a pixel.
-    const ALL: [(Self, &'static str, f32); 8] = [
-        (Self::R8, "r8unorm", 1.0),
-        (Self::Rg8, "rg8unorm", 2.0),
-        (Self::Rgba8, "rgba8unorm", 4.0),
-        (Self::R16Float, "r16float", 2.0),
-        (Self::Rg16Float, "rg16float", 4.0),
-        (Self::Rgba16Float, "rgba16float", 8.0),
-        (Self::R32Float, "r32float", 4.0),
-        (Self::Rg11b10Float, "rg11b10ufloat", 4.0),
+    const ALL: [(Self, &'static str, u64); 8] = [
+        (Self::R8, "r8unorm", 1),
+        (Self::Rg8, "rg8unorm", 2),
+        (Self::Rgba8, "rgba8unorm", 4),
+        (Self::R16Float, "r16float", 2),
+        (Self::Rg16Float, "rg16float", 4),
+        (Self::Rgba16Float, "rgba16float", 8),
+        (Self::R32Float, "r32float", 4),
+        (Self::Rg11b10Float, "rg11b10ufloat", 4),
     ];
 
     pub fn wgsl(self) -> &'static str {
@@ -152,6 +153,20 @@ pub struct Image {
 }
 
 impl Image {
+    /// What it takes of the memory, with a picture of this size.
+    fn bytes(&self, picture: [u32; 2]) -> u64 {
+        let edge = |n: usize| match self.fixed {
+            true => self.size[n],
+            false => picture[n].div_ceil(self.size[n]),
+        };
+        let one =
+            u64::from(edge(0)) * u64::from(edge(1)) * ImageFormat::ALL[self.format as usize].2;
+        // All levels together have a third more than the first one.
+        let one = if self.levels > 1 { one * 4 / 3 } else { one };
+        // One that keeps what it held takes turns with another.
+        if self.keeps { one * 2 } else { one }
+    }
+
     /// Whether an author means this image by a name.
     pub(crate) fn named(&self, name: &str) -> bool {
         let Some(rest) = name.strip_prefix(&*self.name) else { return false };
@@ -375,6 +390,14 @@ fn one_of<T: Copy>(value: &Value, known: &[(T, &'static str)]) -> Answer<T> {
     })
 }
 
+/// Names that Windows takes for devices, whatever ending they have.
+fn is_device(name: &str) -> bool {
+    let numbered = |start| {
+        name.strip_prefix(start).is_some_and(|rest| matches!(rest.as_bytes(), [b'0'..=b'9']))
+    };
+    matches!(name, "con" | "prn" | "aux" | "nul") || numbered("com") || numbered("lpt")
+}
+
 /// A name that can stand in WGSL and in file names.
 pub(crate) fn is_name(name: &str) -> bool {
     let mut letters = name.bytes();
@@ -387,8 +410,7 @@ pub(crate) fn is_name(name: &str) -> bool {
 pub(crate) fn read(folder: &Path, path: &str, line: u32, ending: &str) -> Answer<String> {
     let bad = |what: Words| Problem::new(line, what);
     let stem = path.strip_suffix(ending);
-    let devices = ["con", "prn", "aux", "nul"];
-    let fits = |part: &str| is_name(part) && !devices.contains(&part);
+    let fits = |part: &str| is_name(part) && !is_device(part);
     if !stem.is_some_and(|stem| stem.split('/').all(fits)) {
         let path = short(path);
         return Err(bad(say!("`{path}` cannot be the name of a file here", "这里不能用 `{path}` 这样的文件名")).hint(say!(
@@ -414,15 +436,20 @@ pub(crate) fn read(folder: &Path, path: &str, line: u32, ending: &str) -> Answer
         }
         _ => bad(say!("{path}: {error}", "{path}：{error}")),
     };
-    let size = std::fs::metadata(&place).map_err(failed)?.len();
-    let most = openwarband_table::MOST_BYTES as u64;
-    if size > most {
-        return Err(bad(say!(
-            "{path} has {size} bytes, and {most} are the most",
-            "{path} 有 {size} 字节，最多 {most}"
-        )));
+    // Somebody may put another thing there at any time, so what counts is what has been opened.
+    let is_file = |about: std::fs::Metadata| match about.is_file() {
+        true => Ok(()),
+        false => Err(bad(say!("{path} is no file", "{path} 不是文件"))),
+    };
+    is_file(std::fs::metadata(&place).map_err(failed)?)?;
+    let file = std::fs::File::open(&place).map_err(failed)?;
+    is_file(file.metadata().map_err(failed)?)?;
+    let most = openwarband_table::MOST_BYTES;
+    let mut bytes = vec![];
+    file.take(most as u64 + 1).read_to_end(&mut bytes).map_err(failed)?;
+    if bytes.len() > most {
+        return Err(bad(say!("{path} has more than {most} bytes", "{path} 超过 {most} 字节")));
     }
-    let bytes = std::fs::read(&place).map_err(failed)?;
     String::from_utf8(bytes).map_err(|_| {
         Problem::new(0, say!("the file is not UTF-8", "文件不是 UTF-8 编码"))
             .hint(say!("Save it as UTF-8 in the editor.", "在编辑器里另存为 UTF-8。"))
@@ -753,7 +780,7 @@ fn images(fields: &Fields) -> Answer<Vec<Image>> {
         )));
     }
     let mut out: Vec<Image> = vec![];
-    let mut bytes = 0.0;
+    let mut bytes = 0;
     for (name, value) in &table.named {
         if !is_name(name) || ENGINES.contains(&&**name) {
             let name = short(name);
@@ -776,18 +803,17 @@ fn images(fields: &Fields) -> Answer<Vec<Image>> {
         let (size, fixed) = size(&fields)?;
         let levels = fields.number("levels", 1.0, [1.0, MOST_LEVELS])?.round() as u32;
         let keeps = fields.flag("keeps", false)?;
-        let each = ImageFormat::ALL[format as usize].2 * if keeps { 2.0 } else { 1.0 };
-        if !fixed {
-            bytes += each / (size[0] * size[1]) as f32;
-        }
-        if bytes > MOST_PER_PIXEL {
+        let empty = fields.number("empty", 0.0, [0.0, 1.0])? as f32;
+        let image = Image { name: name.clone(), format, size, fixed, levels, keeps, empty };
+        bytes += image.bytes(LARGE);
+        if bytes > MOST_BYTES {
+            let ([width, height], mb) = (LARGE, MOST_BYTES >> 20);
             return Err(Problem::new(value.line, say!(
-                "all images together have more than {MOST_PER_PIXEL} bytes for each pixel of the picture",
-                "全部的图加起来，画面上每个像素超过了 {MOST_PER_PIXEL} 字节"
+                "all images together take more than {mb} MB with a picture of {width} x {height}",
+                "画面是 {width} × {height} 时，全部的图加起来超过 {mb} MB"
             )).hint(say!("Make some of them smaller with `size = 1 / 2`.", "把其中一些用 `size = 1 / 2` 改小。")));
         }
-        let empty = fields.number("empty", 0.0, [0.0, 1.0])? as f32;
-        out.push(Image { name: name.clone(), format, size, fixed, levels, keeps, empty });
+        out.push(image);
     }
     Ok(out)
 }

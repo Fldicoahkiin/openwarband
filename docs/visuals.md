@@ -225,7 +225,7 @@ presets/hazy.lua: the pack has no value `evening.corner`
 <a id="limits"></a>
 ## Limits and time
 
-A pack has at most 32 effects, 48 steps, 32 images and 32 presets. All images together have at most 128 bytes for each pixel of the picture. A file has at most 64 KB and 32 values. All loops of a step together take at most 20,000 steps for each pixel, and stop there.
+A pack has at most 32 effects, 48 steps, 32 images and 32 presets. All images together take at most 1 GB with a picture of 3840 × 2160, where one with `keeps` counts twice, and one with levels a third more. A file has at most 64 KB and 32 values. All loops of a step together take at most 20,000 steps for each pixel, and stop there.
 
 With a pack the engine draws the depth first, which takes 0.3 ms in the tavern at 1920 × 1080. What is hidden takes no light then. These are the milliseconds for the shadows of lamps on a Radeon RX 6500 XT, for four lamps in the tavern with maps of 768 texels:
 

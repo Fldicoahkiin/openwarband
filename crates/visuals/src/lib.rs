@@ -258,11 +258,38 @@ mod tests {
     }
 
     #[test]
+    fn only_files_are_read_and_only_so_much_of_them() {
+        let file = "steps/evening.wgsl";
+        for name in ["con", "com0", "lpt9"] {
+            let wrong = problem(name, "visuals.lua", file, &format!("steps/{name}.wgsl"));
+            assert!(wrong.contains("cannot be the name of a file"), "{wrong}");
+        }
+        let wrong =
+            problem("long", file, "//! haze", &format!("//{}\n//! haze", " ".repeat(1 << 20)));
+        assert!(wrong.contains("has more than 1048576 bytes"), "{wrong}");
+
+        let folder =
+            std::env::temp_dir().join(format!("openwarband-visuals-{}", std::process::id()));
+        std::fs::create_dir_all(folder.join("visuals.lua")).unwrap();
+        let wrong = Pack::read(&folder).unwrap_err().to_string();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(wrong.contains("visuals.lua is no file"), "{wrong}");
+    }
+
+    #[test]
     fn images_have_a_limit() {
-        let many: String =
-            (0..20).map(|n| format!("more_{n} = {{ format = \"rgba16float\" }}, ")).collect();
-        let wrong = problem("many", "visuals.lua", "small = ", &format!("{many}small = "));
-        assert!(wrong.contains("128 bytes"), "{wrong}");
+        let with = |count: usize, about: &str| {
+            let more = |n| format!("more_{n} = {{ format = \"rgba16float\", {about} }}, ");
+            (0..count).map(more).collect::<String>() + "small = "
+        };
+        // One of them has 63 MB with a picture of 3840 x 2160, or 32 MB if it is fixed.
+        let fixed = "keeps = true, size = { 2048, 2048 }";
+        for (count, about) in [(17, ""), (13, "levels = 8"), (9, "keeps = true"), (16, fixed)] {
+            let name = format!("many{count}");
+            let wrong = problem(&name, "visuals.lua", "small = ", &with(count, about));
+            assert!(wrong.contains("1024 MB"), "{about}: {wrong}");
+        }
+        changed("some", "visuals.lua", "small = ", &with(16, "")).unwrap();
         assert!(EVENING.contains("small") && STEPS.contains("//! haze"));
     }
 }
