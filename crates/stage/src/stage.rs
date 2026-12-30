@@ -36,6 +36,8 @@ pub struct Figure<'a> {
     motion: Option<Motion>,
     progress: Option<f32>,
     ahead: f32,
+    /// How much larger he is than his skeleton.
+    scale: f32,
     pub transform: Affine3A,
 }
 
@@ -54,8 +56,14 @@ impl<'a> Figure<'a> {
             name => name,
         };
         let items: Vec<_> = person.items.iter().map(String::as_str).collect();
-        let outfit = library.dress(skin, &items)?;
-        let skeleton = library.skeleton(&outfit.skin.skeleton)?;
+        let (outfit, skeleton, scale) = if person.horse {
+            let pieces = library.saddle(items.first().context("a horse without an item")?)?;
+            (Outfit { skin: library.skin(skin)?, pieces }, library.skeleton("skel_horse")?, 1.0)
+        } else {
+            let outfit = library.dress(skin, &items)?;
+            let (skeleton, scale) = (library.skeleton(&outfit.skin.skeleton)?, outfit.skin.scale);
+            (outfit, skeleton, scale)
+        };
         let motion = match person.action.as_str() {
             "" => None,
             name => Some(motion(library, clips, skeleton, name, person.variant)?),
@@ -64,12 +72,12 @@ impl<'a> Figure<'a> {
             ensure!(progress.is_finite(), "progress of {} is not a number", person.action);
         }
         let transform = Affine3A::from_scale_rotation_translation(
-            Vec3::splat(outfit.skin.scale),
+            Vec3::splat(scale),
             Quat::from_rotation_z(person.heading.to_radians()),
             person.position.into(),
         );
         let Person { progress, ahead, .. } = *person;
-        Ok(Self { outfit, skeleton, motion, progress, ahead, transform })
+        Ok(Self { outfit, skeleton, motion, progress, ahead, scale, transform })
     }
 
     pub fn pose(&self, time: f32) -> Pose {
@@ -190,7 +198,7 @@ impl Dressed<'_> {
         let given = |stand: &Stand| {
             let world = stand.bones.clone();
             let joints = self.figure.skeleton.joints(&world);
-            let scale = Affine3A::from_scale(Vec3::splat(self.figure.outfit.skin.scale));
+            let scale = Affine3A::from_scale(Vec3::splat(self.figure.scale));
             (stand.place * scale, Pose { world, joints })
         };
         match &self.given {

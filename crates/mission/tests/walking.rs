@@ -53,7 +53,7 @@ const ITEMS: &str = "itemsfile version 3
  itm_sword Sword Swords 1 sword 0 2 0 100 0 1.5 100 0 0 0 0 0 95 0 100 0 280 28 
  0
 0
- itm_horse Horse Horses 1 horse 0 1 0 100 0 0.0 100 0 20 0 2 120 40 0 0 0 15 0 
+ itm_horse Horse Horses 1 horse 0 1 0 100 0 0.0 100 0 20 0 2 120 40 40 0 0 15 0 
  0
 0
 ";

@@ -73,7 +73,7 @@ fn figure() -> Figure {
     let skeleton = assets::Skeleton::new("skel_human".into(), (0..20).map(bone).collect()).unwrap();
     Figure {
         skeleton: Skeleton::new(&skeleton),
-        clips: Clips::default(),
+        clips: Arc::new(Clips::default()),
         capsules: vec![Capsule { bone: 8, ends: [Vec3::ZERO; 2], radius: 0.25 }],
         item: 19,
         hands: [13, 18],
@@ -290,7 +290,7 @@ fn whoever_falls_does_so_as_the_list_says_and_is_counted() {
     let mut mission = duel(1.0, &[SWORD], &[]);
     mission.agents.lives[1].health = 20.0;
     let blows = strike(&mut mission, 0);
-    assert_eq!(blows[0].1, Effect { falls: true, dies: true });
+    assert_eq!(blows[0].1, Effect { falls: true, dies: true, down: false });
     assert_eq!(mission.agents.lives[1].status, Status::Dead);
     let legs = mission.agents.doing[1].channels[0].running(&mission.rules.actions).unwrap();
     assert_eq!(legs.0.name, "fall_chest_front");
@@ -309,7 +309,7 @@ fn a_game_may_have_its_own_damage() {
     rules.laws.damage = Law::new("clubs", Arc::new(|_, _| (100.0, Hurts::Blunt)));
     mission.rules = Arc::new(rules);
     let blows = strike(&mut mission, 0);
-    assert_eq!(blows[0].1, Effect { falls: true, dies: false });
+    assert_eq!(blows[0].1, Effect { falls: true, dies: false, down: false });
     assert_eq!(mission.agents.lives[1].status, Status::Wounded);
     assert_eq!(mission.agents.lives[0].wounds, 1);
 }

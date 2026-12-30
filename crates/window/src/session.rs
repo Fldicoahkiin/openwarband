@@ -475,9 +475,10 @@ impl<'a> Session<'a> {
             let person = Person {
                 skin: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
                 items: soldier.items.iter().map(|(_, item)| item.clone()).collect(),
+                horse: soldier.is_horse,
                 ..Person::default()
             };
-            let bones = self.play.plugins.world().bones_of_people();
+            let bones = self.play.plugins.world().bones_of(&soldier);
             // Somebody whom nobody can dress fights all the same.
             match content.bring(&person, bones) {
                 Ok(()) => {

@@ -103,7 +103,7 @@ fn poses_are_those_of_the_original() {
             names[n] = actions.get(number).unwrap().name.clone();
         }
         let mut pose = skeleton.rest();
-        skeleton.pose(&actions, &clips, &channels, 0.0, &mut pose);
+        skeleton.pose(&actions, &clips, &channels, Vec2::ZERO, &mut pose);
         let places = skeleton.places(&pose);
         let right = seen.facing.perp() * -1.0;
         let to_world = |v: Vec3| seen.at + (right * v.x + seen.facing * v.y).extend(v.z);

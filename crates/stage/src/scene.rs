@@ -206,6 +206,8 @@ pub struct Person {
     pub skin: String,
     /// Item ids from item_kinds1.txt, worn or held.
     pub items: Vec<String>,
+    /// This is a horse, and the only item says which one.
+    pub horse: bool,
     /// Name in actions.txt. Empty for the rest pose.
     pub action: String,
     /// Which of the action's sequences to play.

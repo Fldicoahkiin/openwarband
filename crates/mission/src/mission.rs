@@ -1,8 +1,8 @@
 //! A scene in which something goes on: a battle, a visit to a town, a talk.
 
 use crate::{
-    Actions, Blow, Blows, Fighting, Figure, Item, ItemKind, Laws, Missile, Moves, Paths, Shooting,
-    Thinking, Walking,
+    Actions, Blow, Blows, Fighting, Figure, Horses, Item, ItemKind, Laws, Missile, Moves, Paths,
+    Shooting, Thinking, Walking,
     agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
 };
 use glam::Vec2;
@@ -97,9 +97,19 @@ pub struct Rulebook {
     pub laws: Laws,
     /// The body of people. Without it, no weapon touches anybody.
     pub figure: Option<Figure>,
+    /// The body of horses.
+    pub mount: Option<Figure>,
 }
 
 impl Rulebook {
+    /// The body that weapons hit.
+    pub fn body(&self, kind: Kind) -> Option<&Figure> {
+        match kind {
+            Kind::Human => self.figure.as_ref(),
+            Kind::Horse => self.mount.as_ref(),
+        }
+    }
+
     /// The rules of the original with the actions and items of a module.
     pub fn new(actions: Actions, items: Vec<ItemKind>) -> Self {
         Self {
@@ -109,6 +119,7 @@ impl Rulebook {
             items,
             laws: Laws::default(),
             figure: None,
+            mount: None,
         }
     }
 }
@@ -121,6 +132,7 @@ pub struct Mission {
     pub fighting: Fighting,
     pub thinking: Thinking,
     pub shooting: Shooting,
+    pub horses: Horses,
     pub template: u32,
     pub scene: i64,
     pub agents: Agents,
@@ -172,6 +184,7 @@ impl Mission {
             fighting: Fighting::default(),
             thinking: Thinking::default(),
             shooting: Shooting::default(),
+            horses: Horses::default(),
             template,
             scene,
             agents: Agents::default(),
@@ -204,6 +217,7 @@ impl Mission {
         self.fighting = Fighting::of(parameters);
         self.thinking = Thinking::of(parameters);
         self.shooting = Shooting::of(parameters);
+        self.horses = Horses::of(parameters);
     }
 
     /// Lets somebody come. The error says why there is no room for him.

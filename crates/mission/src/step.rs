@@ -5,10 +5,10 @@
 //! plays no part who comes first.
 
 use crate::{
-    AgentId, Hurts, Item, Kind, Mission, Paces, Rulebook, Start, Status, Swing, Way, fight,
+    AgentId, Flags, Hurts, Item, Kind, Mission, Paces, Rulebook, Start, Status, Swing, Way, fight,
     law::Law,
     moves::{self, Going},
-    shoot,
+    ride, shoot,
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
@@ -30,6 +30,8 @@ pub struct Control {
     pub attack: Option<Way>,
     /// The way that he parries, for as long as he does.
     pub parry: Option<Way>,
+    /// Where he wants his horse to go: radians to the left of Y. Without it, it turns to the side of `go`.
+    pub heading: Option<f32>,
 }
 
 /// The ground and the walls of a scene.
@@ -55,7 +57,7 @@ impl Ground for Level {
     }
 }
 
-pub static WALKING: [Parameter; 18] = [
+pub static WALKING: [Parameter; 17] = [
     Parameter::number("agent.speed", 2.62, [0.0, 100.0], Origin::Measured, || {
         say!(
             "Metres a second that everybody runs, whatever he can and carries.",
@@ -75,12 +77,6 @@ pub static WALKING: [Parameter; 18] = [
         say!(
             "The weight of his things that takes half of the last three away.",
             "身上的东西多重时，上面三项减半。"
-        )
-    }),
-    Parameter::number("agent.horse_speed", 0.25, [0.0, 10.0], Origin::Unknown, || {
-        say!(
-            "Metres a second of a horse for each point of speed that it has.",
-            "马的速度每一点是每秒多少米。"
         )
     }),
     Parameter::number("agent.walks", 0.67, [0.0, 1.0], Origin::Measured, || {
@@ -135,7 +131,6 @@ pub struct Walking {
     pub speed_by_agility: f32,
     pub speed_by_athletics: f32,
     pub weight: f32,
-    pub horse_speed: f32,
     pub walks: f32,
     pub aslant: f32,
     pub aside: f32,
@@ -160,7 +155,6 @@ impl Walking {
             speed_by_agility: number("agent.speed_by_agility"),
             speed_by_athletics: number("agent.speed_by_athletics"),
             weight: number("agent.weight"),
-            horse_speed: number("agent.horse_speed"),
             walks: number("agent.walks"),
             aslant: number("agent.aslant"),
             aside: number("agent.aside"),
@@ -197,9 +191,7 @@ pub(crate) fn run(mission: &Mission, id: AgentId) -> f32 {
     let (walking, agents) = (&mission.walking, &mission.agents);
     let (kinds, gear, able) = (&mission.rules.items, &agents.gear[id], &agents.able[id]);
     if agents.kinds[id] == Kind::Horse {
-        let horse = gear.items[8].and_then(|item| item.of(kinds));
-        let points = horse.map_or(0, |kind| kind.speed.max(0)) as f32;
-        return points * walking.horse_speed * agents.factors[id].horse_speed;
+        return mission.gallop(id);
     }
     let light = walking.speed_light
         + able.agility.max(0) as f32 * walking.speed_by_agility
@@ -224,7 +216,7 @@ pub(crate) fn speed(mission: &Mission, id: AgentId) -> f32 {
     run(mission, id) * way * begun * agents.factors[id].speed
 }
 
-fn wrap(angle: f32) -> f32 {
+pub(crate) fn wrap(angle: f32) -> f32 {
     (angle + PI).rem_euclid(2.0 * PI) - PI
 }
 
@@ -273,7 +265,9 @@ impl Mission {
         self.make_room(ground);
         self.fight(seconds);
         self.act(seconds);
+        self.twist(seconds);
         self.find_blows();
+        self.ride_down();
         self.fly(ground, seconds);
         self.let_go();
     }
@@ -297,13 +291,17 @@ impl Mission {
             // A horse does what its rider wants.
             let rider = self.agents.riding[id].rider;
             let mut control = self.agents.controls[rider.unwrap_or(id)];
-            if rider.is_none() && self.agents.kinds[id] == Kind::Horse {
-                control.go = Vec2::ZERO;
+            let is_horse = self.agents.kinds[id] == Kind::Horse;
+            if rider.is_none() && is_horse {
+                control =
+                    Control { heading: Some(self.agents.bodies[id].yaw), ..Control::default() };
             }
             // Kilometres an hour.
             let limit = self.agents.minds[rider.unwrap_or(id)].speed_limit;
             let limit = limit.map_or(f32::MAX, |limit| limit / 3.6);
+            let reins = is_horse.then(|| self.rein(id, &control, seconds));
             let wanted = match control.go.try_normalize() {
+                _ if let Some((ahead, ..)) = reins => Vec2::Y * ahead.min(limit),
                 Some(way) => {
                     way * (speed(self, id) * control.go.length().min(1.0)).min(limit).max(0.0)
                 }
@@ -312,12 +310,16 @@ impl Mission {
             let walking = self.walking;
             let body = &mut self.agents.bodies[id];
             let most = walking.turns * seconds;
-            let turned = wrap(control.look.x - body.yaw).clamp(-most, most);
+            let turned = match reins {
+                Some((_, turned, _)) => turned,
+                None => wrap(control.look.x - body.yaw).clamp(-most, most),
+            };
             body.yaw = wrap(body.yaw + turned);
             body.look = control.look;
             let now = body.speed.xy();
             let gains = wanted.length_squared() > now.length_squared();
             let change = if gains { walking.gains } else { walking.loses } * seconds;
+            let change = reins.map_or(change, |(.., change)| change);
             let now = towards(now, wanted, change);
             let way = Vec2::from_angle(body.yaw).rotate(now) * seconds;
             let to = ground.walk(body.at, walking.radius, way.extend(0.0));
@@ -331,7 +333,7 @@ impl Mission {
 
     /// Nobody is in the place of somebody else. Both of two who are too close make room, each by half.
     fn make_room(&mut self, ground: &dyn Ground) {
-        let wide = 2.0 * self.walking.radius;
+        let wide = 2.0 * self.walking.radius.max(self.horses.radius);
         if wide <= 0.0 {
             return;
         }
@@ -350,8 +352,14 @@ impl Mission {
                 let at = bodies[id].at;
                 let mut away = Vec2::ZERO;
                 for other in squares.near(at).filter(|other| *other != id) {
+                    // A horse at a gallop pushes nobody aside, see [`Mission::ride_down`].
+                    let on_foot = |id: AgentId| self.agents.kinds[id] == Kind::Human;
+                    let runs = |id: AgentId| self.runs_down(id);
+                    if on_foot(id) && runs(other) || on_foot(other) && runs(id) {
+                        continue;
+                    }
                     let apart = at - bodies[other].at;
-                    let left = wide - apart.xy().length();
+                    let left = self.radius(id) + self.radius(other) - apart.xy().length();
                     if left <= 0.0 || apart.z.abs() > 1.8 {
                         continue;
                     }
@@ -393,6 +401,7 @@ impl Mission {
             let fast = body.speed.xy().length();
             let runs = !control.walks && body.speed.y > -0.1;
             let rounds = match runs {
+                _ if kind == Kind::Horse => ride::rounds(&body.speed),
                 true => walking.run_rounds + walking.run_rounds_by_speed * fast,
                 false => fast / walking.stride,
             };
@@ -413,8 +422,8 @@ impl Mission {
                         let given = doing.walks.filter(|_| ahead);
                         given.or_else(|| moves.legs(stance, &going))
                     }
-                    (Kind::Human, Some(_)) => moves.rider(pace(&body.speed)),
-                    (Kind::Horse, _) => moves.horse(pace(&body.speed)),
+                    (Kind::Human, Some(_)) => moves.rider(ride::pace(&body.speed)),
+                    (Kind::Horse, _) => moves.horse(ride::pace(&body.speed)),
                 };
                 let start = Start { choice, blend: walking.blend, ..Start::default() };
                 if let Some(own) = own {
@@ -428,18 +437,16 @@ impl Mission {
                 }
             }
         }
-    }
-}
-
-/// The gait of a horse at a speed: `hws_` counts walk, trot, canter and gallop.
-fn pace(speed: &Vec3) -> i32 {
-    match speed.y {
-        v if v < -0.1 => -1,
-        v if v < 0.1 => 0,
-        v if v < 2.5 => 1,
-        v if v < 5.0 => 2,
-        v if v < 8.0 => 3,
-        _ => 4,
+        // Riders move in step with their horses.
+        for id in 0..self.agents.len() {
+            let Some(horse) = self.agents.riding[id].horse else { continue };
+            let round = self.agents.doing[horse].channels[0].progress;
+            let legs = &mut self.agents.doing[id].channels[0];
+            let running = legs.running(actions);
+            if running.is_some_and(|(action, _)| action.flags.has(Flags::SYNCH_WITH_HORSE)) {
+                legs.progress = round;
+            }
+        }
     }
 }
 
@@ -453,12 +460,16 @@ pub type DamageLaw = dyn Fn(&Mission, &Swing) -> (f32, Hurts) + Send + Sync;
 /// this arrow or whatever else flies.
 pub type ShotLaw = dyn Fn(&Mission, AgentId, Item, Item) -> (f32, Hurts) + Send + Sync;
 
+/// Tells what a horse does to somebody without armor whom it runs into.
+pub type ChargeLaw = dyn Fn(&Mission, AgentId, AgentId) -> f32 + Send + Sync;
+
 /// Rules that a game may put its own in the place of.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Laws {
     pub speed: Law<SpeedLaw>,
     pub damage: Law<DamageLaw>,
     pub shot: Law<ShotLaw>,
+    pub charge: Law<ChargeLaw>,
 }
 
 impl Default for Laws {
@@ -468,6 +479,7 @@ impl Default for Laws {
             speed: Law::new(usual, std::sync::Arc::new(speed)),
             damage: Law::new(usual, std::sync::Arc::new(fight::damage)),
             shot: Law::new(usual, std::sync::Arc::new(shoot::damage)),
+            charge: Law::new(usual, std::sync::Arc::new(ride::charge)),
         }
     }
 }

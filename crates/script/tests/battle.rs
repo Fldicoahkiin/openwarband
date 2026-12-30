@@ -63,7 +63,10 @@ fn the_custom_battle_of_the_original_is_fought_to_its_end() {
         custom_battle(&mut machine, shares, sizes);
         machine.begin_mission(rules.clone(), &stage).unwrap();
         let mission = machine.mission.as_mut().unwrap();
-        mission.agents.minds[mission.player.unwrap()].steered = !ahead;
+        let player = mission.player.unwrap();
+        mission.agents.minds[player].steered = !ahead;
+        // Riders get to him wherever he stands, and the battle is lost when he falls.
+        mission.agents.lives[player].cannot_die = !ahead;
         let count = |machine: &Machine, team: i32| {
             let mission = machine.mission.as_ref().unwrap();
             let alive = mission.agents.iter().filter(|id| mission.agents.is_alive(*id));

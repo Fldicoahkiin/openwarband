@@ -1,6 +1,6 @@
 //! What one channel does with the actions of a list, by their flags.
 
-use glam::{Affine3A, Mat3, Vec3};
+use glam::{Affine3A, Mat3, Vec2, Vec3};
 use openwarband_assets as assets;
 use openwarband_mission::{
     Actions, Channel, Clips, Flags, Happens, Held, Master, Paces, Skeleton, Start,
@@ -227,7 +227,7 @@ fn the_upper_body_goes_up_and_down_with_the_look() {
         let skeleton = bones();
         let mut pose = skeleton.rest();
         let channels = [start("run_forward"), start(upper)];
-        skeleton.pose(&actions, &Clips::default(), &channels, up, &mut pose);
+        skeleton.pose(&actions, &Clips::default(), &channels, Vec2::new(0.0, up), &mut pose);
         skeleton.places(&pose)
     };
     let ahead = |place: &Affine3A| place.transform_vector3(Vec3::Y);

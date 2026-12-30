@@ -130,6 +130,7 @@ fn soldier(library: &Library, kinds: &[Kind], number: i32, position: Vec3) -> Op
     let variants = library.action(action).map_or(1, |action| action.sequences.len());
     Some(Person {
         skin: library.skins.get(kind.troop.skin())?.name.clone(),
+        horse: false,
         items: items.into_iter().chain([weapon.id.clone()]).collect(),
         action: (**action).to_string(),
         variant: (dice.throw() * variants as f32) as usize,

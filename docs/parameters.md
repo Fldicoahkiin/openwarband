@@ -30,7 +30,6 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `agent.backwards` | 0.75 | 0, 1 | set after measurements of the original | The share for going backwards. |
 | `agent.first` | 0.83 | 0, 1 | set after measurements of the original | The share for the first two seconds on the way. |
 | `agent.gains` | 7.3 | 0.1, 1000 | set after measurements of the original | Metres a second that he gets faster in a second. |
-| `agent.horse_speed` | 0.25 | 0, 10 | chosen for this engine | Metres a second of a horse for each point of speed that it has. |
 | `agent.loses` | 7 | 0.1, 1000 | set after measurements of the original | The same for getting slower. |
 | `agent.radius` | 0.355 | 0, 10 | set after measurements of the original | Metres around his middle that belong to him. Walls and other people stay outside. |
 | `agent.run_rounds` | 0.5 | 0, 10 | set after measurements of the original | Rounds a second of the legs of somebody who runs, however slowly. |
@@ -103,6 +102,22 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `fight.thick` | 0.03 | 0, 1 | chosen for this engine | Metres around the line of a weapon that hit. |
 | `fight.unskilled` | 0.85 | 0, 100 | chosen for this engine | The share of the damage for somebody whose proficiency is 0. |
 | `fight.until` | 0.8 | 0, 1 | chosen for this engine | The share after which it cannot hit any more. |
+
+<a id="horse"></a>
+## `horse`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `horse.charge` | 1 | 0, 1000 | `horse_charge_damage_multiplier` in `module.ini` of the original | The damage of a horse that runs into somebody, as a factor. |
+| `horse.gains` | 4 | 0.1, 1000 | chosen for this engine | Metres a second that a horse gets faster in a second. |
+| `horse.knocks_down` | 5 | 0, 1000 | chosen for this engine | Points of damage from which on somebody falls whom a horse runs into. Others stumble. |
+| `horse.loses` | 7 | 0.1, 1000 | chosen for this engine | The same for getting slower. |
+| `horse.radius` | 0.6 | 0, 10 | chosen for this engine | Metres around the middle of a horse that belong to it. |
+| `horse.runs_down` | 3 | 0, 1000 | chosen for this engine | Metres a second from which on a horse runs into people instead of pushing them aside. |
+| `horse.speed` | 0.25 | 0, 10 | chosen for this engine | Metres a second for each point of speed that a horse has. |
+| `horse.speed_by_riding` | 0.03 | 0, 10 | chosen for this engine | The share by which each level of riding makes a horse faster and quicker to turn. |
+| `horse.turns` | 0.055 | 0, 10 | chosen for this engine | Radians a second that a standing horse turns for each point of maneuver. |
+| `horse.turns_by_speed` | 0.12 | 0, 10 | chosen for this engine | How much each metre a second divides that by: 0.12 halves it at about 8. |
 
 <a id="level"></a>
 ## `level`

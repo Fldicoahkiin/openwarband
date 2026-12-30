@@ -35,6 +35,7 @@ pub struct Soldier {
     pub agent: AgentId,
     /// The number of his skin in `skins.txt`.
     pub skin: usize,
+    pub is_horse: bool,
     /// What he wears, his weapons and his shield, by the names in `item_kinds1.txt`, each with its place among
     /// his things.
     pub items: Vec<(usize, String)>,
@@ -107,8 +108,9 @@ impl Battle {
             false => None,
         };
         let parry = down.contains(&key::DEFEND).then(|| threat(mission, player));
-        mission.agents.controls[player] =
-            Control { go, look, walks: false, attack: self.way, parry };
+        // On a horse the keys pull it to a side, and he looks wherever he wants to.
+        let control = Control { go, look, attack: self.way, parry, ..Control::default() };
+        mission.agents.controls[player] = control;
     }
 
     /// The way that the mouse has gone, if he can strike that way with what he holds.
@@ -127,21 +129,26 @@ impl Battle {
 
     /// Notes where everybody is after a step.
     pub(crate) fn show(&mut self, mission: &Mission) {
-        let Some(figure) = &mission.rules.figure else { return };
         let agents = &mission.agents;
         self.poses.resize_with(agents.len(), Pose::default);
         self.stands.resize_with(agents.len(), || None);
         for (id, pose) in self.poses.iter_mut().enumerate() {
-            if !agents.there[id] || agents.kinds[id] != Kind::Human {
+            let figure = mission.rules.body(agents.kinds[id]).filter(|_| agents.there[id]);
+            let Some(figure) = figure else {
                 self.stands[id] = None;
                 continue;
-            }
-            let (doing, up) = (&agents.doing[id], agents.bodies[id].look.y);
+            };
+            let doing = &agents.doing[id];
+            let look = Vec2::new(doing.twist, agents.bodies[id].look.y);
             let actions = &mission.rules.actions;
-            figure.skeleton.pose(actions, &figure.clips, &doing.channels, up, pose);
+            figure.skeleton.pose(actions, &figure.clips, &doing.channels, look, pose);
             let Frame { at, axes } = agents.frame(id);
+            // Horses have sizes, in hundredths.
+            let horse = agents.gear[id].items[8].filter(|_| agents.kinds[id] == Kind::Horse);
+            let size = horse.and_then(|item| item.of(&mission.rules.items)).map(|kind| kind.length);
+            let size = size.filter(|size| *size > 0).map_or(1.0, |size| size as f32 / 100.0);
             let now = Stand {
-                place: Affine3A::from_mat3_translation(axes, at),
+                place: Affine3A::from_mat3_translation(axes * size, at),
                 bones: figure.skeleton.places(pose),
             };
             let before = match self.stands[id].take() {
@@ -224,9 +231,10 @@ impl World {
         }
     }
 
-    /// How many bones [`Self::stand`] gives for everybody.
-    pub fn bones_of_people(&self) -> usize {
-        let figure = self.mission().and_then(|mission| mission.rules.figure.as_ref());
+    /// How many bones [`Self::stand`] gives for somebody.
+    pub fn bones_of(&self, soldier: &Soldier) -> usize {
+        let kind = if soldier.is_horse { Kind::Horse } else { Kind::Human };
+        let figure = self.mission().and_then(|mission| mission.rules.body(kind));
         figure.map_or(0, |figure| figure.skeleton.bones())
     }
 
@@ -238,7 +246,9 @@ impl World {
         let troops = &module.machine.state.campaign.troops;
         let soldier = |agent: AgentId| {
             let gear = &agents.gear[agent];
-            let things = gear.items.iter().take(WEAPON_SLOTS + 4).enumerate();
+            let is_horse = agents.kinds[agent] == Kind::Horse;
+            let places = if is_horse { 8..9 } else { 0..WEAPON_SLOTS + 4 };
+            let things = gear.items.iter().enumerate().filter(|(place, _)| places.contains(place));
             let items = things.filter_map(|(place, item)| Some((place, item.as_ref()?.of(kinds)?)));
             // Arrows are in no hand, and their quivers are not shown yet.
             let seen = items.filter(|(_, kind)| !kind.what.is_ammo() || kind.what.is_ranged());
@@ -247,9 +257,9 @@ impl World {
             let skin =
                 troop.and_then(|troop| troops.get(troop)).map_or(0, |troop| troop.flags & 15);
             let items = seen.map(|(place, kind)| (place, kind.id.clone())).collect();
-            Soldier { agent, skin: skin as usize, items }
+            Soldier { agent, skin: skin as usize, is_horse, items }
         };
-        agents.iter().filter(|id| agents.kinds[*id] == Kind::Human).map(soldier).collect()
+        agents.iter().map(soldier).collect()
     }
 
     /// Where somebody of the mission is, `part` of the way from the step before to this one.
@@ -301,7 +311,8 @@ impl World {
     pub(crate) fn player(&self) -> Option<DVec3> {
         let mission = self.mission()?;
         let body = &mission.agents.bodies[mission.player?];
-        Some(body.at.as_dvec3() + DVec3::Z * 1.2)
+        let rides = mission.agents.riding[mission.player?].horse.is_some();
+        Some(body.at.as_dvec3() + DVec3::Z * if rides { 2.0 } else { 1.2 })
     }
 }
 

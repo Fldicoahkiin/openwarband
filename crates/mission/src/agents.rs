@@ -178,6 +178,10 @@ pub struct Doing {
     pub has_hit: bool,
     /// How many strikes he has begun so far.
     pub begun: u32,
+    /// How far a rider has turned his upper body to the left.
+    pub twist: f32,
+    /// When this horse last ran into somebody.
+    pub charged_at: f64,
     /// His crossbow or his gun has to be loaded before the next shot.
     pub is_empty: bool,
     /// Where the weapon was in the step before, or both hands, seen from himself.

@@ -4,7 +4,7 @@ use crate::{
     actions::{Actions, Flags, Part},
     channel::Channel,
 };
-use glam::{Affine3A, Mat3, Quat, Vec3};
+use glam::{Affine3A, Mat3, Quat, Vec2, Vec3};
 use openwarband_assets as assets;
 use std::collections::HashMap;
 
@@ -132,7 +132,8 @@ impl Skeleton {
         out.shift = Some(clip.shift(frame)).filter(|shift| shift.is_finite()).unwrap_or_default();
     }
 
-    /// What both channels make of the body, for somebody who looks this many radians upwards. `was` is the
+    /// What both channels make of the body, for somebody who has turned his upper body so many radians to the
+    /// left and looks so many upwards. `was` is the
     /// pose before, and takes the new one. As long as one of the channels has not come in completely, its
     /// bones are on their way from there.
     pub fn pose(
@@ -140,7 +141,7 @@ impl Skeleton {
         actions: &Actions,
         clips: &Clips,
         channels: &[Channel; 2],
-        up: f32,
+        look: Vec2,
         was: &mut Pose,
     ) {
         if was.turns.len() != self.bones() {
@@ -173,6 +174,7 @@ impl Skeleton {
         }
         let leads: Vec<_> = (0..self.bones()).map(|bone| self.leads(&running, bone)).collect();
         let mut both = vec![Quat::IDENTITY; self.bones()];
+        let mut turned = 0.0;
         for &bone in &self.order {
             let above = self.parents[bone].map_or(Quat::IDENTITY, |parent| both[parent]);
             let Some(which) = leads[bone] else {
@@ -188,12 +190,17 @@ impl Skeleton {
             let bends = self.bends.iter().find(|(bends, _)| *bends == bone);
             let flags = running[which].map_or(Flags::default(), |(_, (action, _))| action.flags);
             let with_look = flags.has(Flags::VERTICAL_BOW) || flags.has(Flags::VERTICAL_SWORD);
-            let to = match bends.filter(|_| with_look) {
-                // Around the axis that points to the right of the body.
-                Some((_, share)) => {
-                    above.conjugate() * Quat::from_rotation_x(up * share) * above * to
+            let to = match bends {
+                Some((_, share)) if with_look || look.x != 0.0 => {
+                    turned += look.x * share;
+                    let up = if with_look { look.y * share } else { 0.0 };
+                    // Up around the axis that points to the right of what is turned already.
+                    let right = Quat::from_rotation_z(turned) * Vec3::X;
+                    let more =
+                        Quat::from_axis_angle(right, up) * Quat::from_rotation_z(look.x * share);
+                    above.conjugate() * more * above * to
                 }
-                None => to,
+                _ => to,
             };
             both[bone] = above * to;
             was.turns[bone] = was.turns[bone].slerp(to, shares[which]).normalize();

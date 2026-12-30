@@ -21,6 +21,7 @@ const BEFORE_MISSION_START: i64 = -19;
 const AFTER_MISSION_START: i64 = -20;
 const ON_AGENT_SPAWN: i64 = -25;
 const ON_AGENT_KILLED_OR_WOUNDED: i64 = -26;
+const ON_AGENT_KNOCKED_DOWN: i64 = -27;
 const ON_AGENT_HIT: i64 = -28;
 const ON_SHIELD_HIT: i64 = -80;
 const ON_WEAPON_ATTACK: i64 = -51;
@@ -305,6 +306,9 @@ impl Machine {
     fn strike(&mut self, place: Place, blow: &Blow, damage: f32) {
         let Some(mission) = &mut self.mission else { return };
         let effect = mission.strike(blow, damage);
+        if effect.down {
+            self.event(place, ON_AGENT_KNOCKED_DOWN, &[blow.to as i64, blow.by as i64]);
+        }
         if effect.falls {
             let wounded = i64::from(!effect.dies);
             let values = [blow.to as i64, blow.by as i64, wounded];

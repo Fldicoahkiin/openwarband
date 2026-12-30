@@ -30,6 +30,10 @@ fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 /// skeleton itself. Those that are there only for bodies that have fallen are left out.
 pub fn capsules(text: &str, skeleton: &str) -> Vec<Capsule> {
     let mut out = vec![];
+    // Bones that somebody has taken out stand in comments.
+    let mut parts = text.split("<!--");
+    let mut text = parts.next().unwrap_or_default().to_owned();
+    text.extend(parts.filter_map(|part| part.split_once("-->")).map(|(_, rest)| rest));
     let begin = format!("<Skeleton name=\"{skeleton}\"");
     let Some(own) = text.split(&begin).nth(1).and_then(|text| text.split("</Skeleton>").next())
     else {
@@ -99,6 +103,7 @@ mod tests {
       <Skeleton name="skel_human"> <Bones>
       <Bone name="hb_abdomen" bone_mass="10"> <Bodies> <body type="capsule" radius="0.14" pos_x="-0.04" pos2_x="0.04" pos_y="0.08" pos2_y="0.08"/> </Bodies> </Bone>
       <Bone name="hb_foot_l"><Bodies><body for_ragdoll_only="1" type="capsule" radius="0.05"/></Bodies></Bone>
+      <!--<Bone name="hb_old"><Bodies><body type="capsule" radius="7"/></Bodies></Bone>-->
       <Bone name="hb_item_l"> </Bone>
       <Bone name="hb_head"><Bodies> <body type="capsule" radius="0.08" pos_y="0.03" pos2_y="0.16"/></Bodies></Bone>
       </Bones></Skeleton></Skeletons></Data>"#;

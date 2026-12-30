@@ -6,7 +6,7 @@
 
 use crate::{
     AgentId, Attack, Frame, ItemType, Kind, Mission, Orders, Status, TEAMS, WEAPON_SLOTS, Way,
-    shoot::flat, step::Squares,
+    ride, shoot::flat, step::Squares,
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
@@ -168,6 +168,8 @@ pub struct Thought {
     /// The strike of somebody that he has made up his mind about, and whether he parries it.
     seen: Option<(AgentId, u32)>,
     parries: bool,
+    /// The place behind his enemy that he gallops on to.
+    beyond: Option<Vec3>,
     /// How many numbers he has drawn.
     drawn: u32,
 }
@@ -247,6 +249,12 @@ fn yaw_to(way: Vec3) -> f32 {
 
 /// Metres from a point of his way at which somebody goes on to the next one.
 const CLOSE: f32 = 0.8;
+
+/// Metres that somebody is higher in the saddle, by the movements of the original.
+const SADDLE: f32 = 0.77;
+
+/// Metres at which a rider who shoots goes around his enemy.
+const CIRCLES: f32 = 25.0;
 
 /// Metres from the middle of somebody to his hand.
 const ARM: f32 = 0.6;
@@ -558,6 +566,9 @@ impl Mission {
         while self.agents.ways[id].last().is_some_and(|next| next.xy().distance(at.xy()) < CLOSE) {
             self.agents.ways[id].pop();
         }
+        if self.agents.riding[id].horse.is_some() {
+            return self.ride_on(id, target);
+        }
         let next = self.agents.ways[id].last().copied();
         let (go, yaw) = if let Some(next) = next {
             (Vec2::Y, Some(yaw_to(next - at)))
@@ -610,6 +621,37 @@ impl Mission {
         }
     }
 
+    /// A rider charges past his enemy, turns, and comes again. Whoever shoots keeps his distance and goes around.
+    fn ride_on(&mut self, id: AgentId, target: Option<AgentId>) {
+        let at = self.agents.frame(id).at;
+        let next = self.agents.ways[id].last().copied();
+        let target = target.filter(|other| self.agents.is_alive(*other));
+        let goal = match (next, target, self.agents.thoughts[id].place) {
+            (Some(next), ..) => Some(next),
+            (_, Some(other), _) => {
+                let theirs = self.agents.frame(other).at;
+                if self.can_shoot(id) {
+                    let off = (at - theirs).with_z(0.0);
+                    let around = Vec3::new(-off.y, off.x, 0.0).normalize_or(Vec3::X) * 15.0;
+                    let far = off.normalize_or(Vec3::Y) * CIRCLES;
+                    Some(theirs + far + around)
+                } else {
+                    let before = self.agents.thoughts[id].beyond;
+                    let (goal, beyond) = ride::past(at, theirs, before, self.reach(id));
+                    self.agents.thoughts[id].beyond = beyond;
+                    Some(goal)
+                }
+            }
+            (_, None, Some(place)) => Some(place.at).filter(|place| flat(*place, at) > 2.0),
+            _ => None,
+        };
+        let control = &mut self.agents.controls[id];
+        control.go = if goal.is_some() { Vec2::Y } else { Vec2::ZERO };
+        if let Some(goal) = goal {
+            control.heading = Some(yaw_to(goal - at));
+        }
+    }
+
     fn turn_to_target(&mut self, id: AgentId) {
         let target = self.agents.minds[id].behavior_target;
         let Some(other) = target.filter(|other| self.agents.is_alive(*other)) else { return };
@@ -618,7 +660,11 @@ impl Mission {
             return;
         }
         let mut way = self.agents.frame(other).at - self.agents.frame(id).at;
-        let mut up = way.z.atan2(way.xy().length().max(0.5));
+        // Whoever sits on a horse looks down on those who stand, and they up to him.
+        let high =
+            |id: AgentId| f32::from(u8::from(self.agents.riding[id].horse.is_some())) * SADDLE;
+        let higher = way.z + high(other) - high(id);
+        let mut up = higher.atan2(way.xy().length().max(0.5));
         if self.can_shoot(id) {
             // At the chest, and at where it will be by then.
             const CHEST: f32 = 1.2;
@@ -654,6 +700,9 @@ impl Mission {
         // The one who plays has no target that could be known.
         let at_me = self.agents.minds[other].behavior_target == Some(id) || !self.thinks(other);
         let shoots = self.can_shoot(id);
+        let rides = self.agents.riding[id].horse.is_some();
+        let toward = (theirs.at - own.at).normalize_or_zero();
+        let closing = (self.over_ground(id) - self.over_ground(other)).dot(toward).max(0.0);
         if let Some(way) = strike.filter(|_| !shoots && at_me && far < self.reach(other) + 0.5) {
             if self.agents.thoughts[id].seen != Some((other, begun)) {
                 let parries = self.draw(id) < self.thinking.parries;
@@ -669,12 +718,17 @@ impl Mission {
         self.agents.controls[id].parry = None;
         let doing = &self.agents.doing[id];
         let (attack, is_ready) = (doing.attack, doing.channels[1].progress >= 1.0);
+        // A strike is where it hits after about a third of a second.
+        let reach = self.reach(id);
+        let comes_near = far < (closing * 0.33 + reach * 0.5).max(reach);
         let thought = &mut self.agents.thoughts[id];
         match attack {
             Attack::Readying => {
                 thought.strikes = true;
                 let since = is_ready.then(|| *thought.ready_since.get_or_insert(now));
                 let aims = !shoots || (yaw_to(theirs.at - own.at) - own.yaw()).cos() > 0.98;
+                // Whoever rides waits until it will hit.
+                let aims = if rides { shoots || comes_near } else { aims };
                 if aims && since.is_some_and(|since| now - since >= f64::from(thought.holds)) {
                     self.agents.controls[id].attack = None;
                 }
@@ -685,12 +739,21 @@ impl Mission {
                     self.agents.thoughts[id].strikes_at = now + f64::from(rest);
                 }
                 let off = yaw_to(theirs.at - own.at) - own.yaw();
-                let ready = now >= self.agents.thoughts[id].strikes_at && off.cos() > 0.85;
+                // From a horse he strikes to both sides, and begins before he is there.
+                let faces = off.cos() > if rides { -0.3 } else { 0.85 };
+                let ready = now >= self.agents.thoughts[id].strikes_at && faces;
                 let reach = if shoots { self.thinking.shoots } else { self.reach(id) };
-                if !ready || far > reach * 1.1 {
+                let comes = if rides && !shoots { closing * 0.8 } else { 0.0 };
+                if !ready || far > reach * 1.1 + comes {
                     self.agents.controls[id].attack = None;
                 } else if self.agents.controls[id].attack.is_none() {
                     let ways = if shoots { vec![Way::Thrust] } else { self.ways(id) };
+                    // To the side where his enemy will be.
+                    let side = if self.aside(id, other) > 0.0 { Way::Left } else { Way::Right };
+                    let ways = match ways.contains(&side) {
+                        true if rides && !shoots => vec![side],
+                        _ => ways,
+                    };
                     let which = (self.draw(id) * ways.len() as f32) as usize;
                     let holds = self.thinking.holds * self.draw(id);
                     self.agents.controls[id].attack = ways.get(which).copied();

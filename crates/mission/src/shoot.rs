@@ -4,8 +4,7 @@
 //! the air slows it with the square of its speed, and how far shots go astray, is not known from any source.
 
 use crate::{
-    Actions, AgentId, Attack, Blow, Ground, Hurts, Item, ItemKind, ItemType, Kind, Mission, Start,
-    Way,
+    Actions, AgentId, Attack, Blow, Ground, Hurts, Item, ItemKind, ItemType, Mission, Start, Way,
     fight::soaked,
     itp, shape,
     step::{STEP, Squares},
@@ -348,11 +347,7 @@ impl Mission {
         let rules = self.rules.clone();
         let mut missiles = std::mem::take(&mut self.missiles);
         let fastest = missiles.iter().map(|missile| missile.flies.length()).fold(0.0, f32::max);
-        let alive = |id: &AgentId| {
-            self.agents.there[*id]
-                && self.agents.is_alive(*id)
-                && self.agents.kinds[*id] == Kind::Human
-        };
+        let alive = |id: &AgentId| self.agents.there[*id] && self.agents.is_alive(*id);
         let people = (0..self.agents.len()).filter(alive);
         let places = people.map(|id| (id, self.agents.frame(id).at));
         let squares = Squares::new(places, (fastest * seconds + 2.0).min(200.0));
@@ -394,7 +389,6 @@ impl Mission {
     /// The first enemy whom a missile hits on its way to a place.
     fn touches(&self, missile: &Missile, to: Vec3, squares: &Squares) -> Option<Blow> {
         let rules = &self.rules;
-        let figure = rules.figure.as_ref()?;
         let (from, by) = (missile.at, missile.by);
         let (middle, half) = ((from + to) / 2.0, from.distance(to) / 2.0);
         let good = |id: &AgentId| {
@@ -403,6 +397,7 @@ impl Mission {
                 && (self.agents.frame(*id).at + Vec3::Z).distance(middle) < half + 2.0
         };
         let hits = squares.near(from).filter(good).filter_map(|id| {
+            let figure = rules.body(self.agents.kinds[id])?;
             let bones = self.bones(figure, id);
             let thick = self.fighting.thick;
             let (capsule, at) = shape::touches([from, to], thick, &figure.capsules, &bones)?;
@@ -433,6 +428,7 @@ impl Mission {
             to,
             weapon: Some(missile.weapon),
             missile: Some(missile.item),
+            horse: None,
             way: Way::Thrust,
             hurts: missile.hurts,
             raw,

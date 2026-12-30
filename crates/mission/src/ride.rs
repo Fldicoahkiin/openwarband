@@ -1,0 +1,309 @@
+//! Horses: how they gallop and turn, what happens to whom they run into, and how somebody fights from them.
+//!
+//! `item_kinds1.txt` has the speed, the maneuver and the charge of each horse. How the original makes metres a
+//! second and radians out of them is not known.
+
+use crate::{
+    AgentId, Blow, Control, Hurts, Kind, Mission, Way,
+    fight::soaked,
+    step::{Squares, wrap},
+};
+use glam::{Vec2, Vec3, Vec3Swizzles};
+use openwarband_table::{Origin, Parameter, Parameters, say};
+
+pub static RIDING: [Parameter; 10] = [
+    Parameter::number("horse.speed", 0.25, [0.0, 10.0], Origin::Unknown, || {
+        say!(
+            "Metres a second for each point of speed that a horse has.",
+            "马的速度每一点是每秒多少米。"
+        )
+    }),
+    Parameter::number("horse.speed_by_riding", 0.03, [0.0, 10.0], Origin::Unknown, || {
+        say!(
+            "The share by which each level of riding makes a horse faster and quicker to turn.",
+            "骑术每一级让马快几成、转得快几成。"
+        )
+    }),
+    Parameter::number("horse.gains", 4.0, [0.1, 1000.0], Origin::Unknown, || {
+        say!("Metres a second that a horse gets faster in a second.", "马每秒快多少米每秒。")
+    }),
+    Parameter::number("horse.loses", 7.0, [0.1, 1000.0], Origin::Unknown, || {
+        say!("The same for getting slower.", "马每秒慢多少米每秒。")
+    }),
+    Parameter::number("horse.turns", 0.055, [0.0, 10.0], Origin::Unknown, || {
+        say!(
+            "Radians a second that a standing horse turns for each point of maneuver.",
+            "站着的马转身，灵活度每一点是每秒多少弧度。"
+        )
+    }),
+    Parameter::number("horse.turns_by_speed", 0.12, [0.0, 10.0], Origin::Unknown, || {
+        say!(
+            "How much each metre a second divides that by: 0.12 halves it at about 8.",
+            "速度每一米每秒把它除小多少：0.12 是到 8 左右减半。"
+        )
+    }),
+    Parameter::number("horse.radius", 0.6, [0.0, 10.0], Origin::Unknown, || {
+        say!(
+            "Metres around the middle of a horse that belong to it.",
+            "马身中间往外多少米是它占的地方。"
+        )
+    }),
+    Parameter::number("horse.runs_down", 3.0, [0.0, 1000.0], Origin::Unknown, || {
+        say!(
+            "Metres a second from which on a horse runs into people instead of pushing them aside.",
+            "马跑到每秒多少米起会撞人，不再把人挤开。"
+        )
+    }),
+    Parameter::number(
+        "horse.charge",
+        1.0,
+        [0.0, 1000.0],
+        Origin::File("module.ini", "horse_charge_damage_multiplier"),
+        || {
+            say!(
+                "The damage of a horse that runs into somebody, as a factor.",
+                "马撞人的伤害乘多少。"
+            )
+        },
+    ),
+    Parameter::number("horse.knocks_down", 5.0, [0.0, 1000.0], Origin::Unknown, || {
+        say!(
+            "Points of damage from which on somebody falls whom a horse runs into. Others stumble.",
+            "被马撞到，伤害多少点起会倒下。不到的只是绊一下。"
+        )
+    }),
+];
+
+/// [`RIDING`] at present.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Horses {
+    pub speed: f32,
+    pub speed_by_riding: f32,
+    pub gains: f32,
+    pub loses: f32,
+    pub turns: f32,
+    pub turns_by_speed: f32,
+    pub radius: f32,
+    pub runs_down: f32,
+    pub charge: f32,
+    pub knocks_down: f32,
+}
+
+impl Horses {
+    pub fn of(parameters: &Parameters) -> Self {
+        let number = |name| parameters.value(name) as f32;
+        Self {
+            speed: number("horse.speed"),
+            speed_by_riding: number("horse.speed_by_riding"),
+            gains: number("horse.gains"),
+            loses: number("horse.loses"),
+            turns: number("horse.turns"),
+            turns_by_speed: number("horse.turns_by_speed"),
+            radius: number("horse.radius"),
+            runs_down: number("horse.runs_down"),
+            charge: number("horse.charge"),
+            knocks_down: number("horse.knocks_down"),
+        }
+    }
+}
+
+impl Default for Horses {
+    fn default() -> Self {
+        Self::of(&Parameters::of(&RIDING))
+    }
+}
+
+/// Metres that a horse goes for each round of its legs, in each of its four paces. They are inferred from how
+/// long the movements take.
+const STRIDES: [f32; 4] = [1.8, 3.0, 3.9, 5.0];
+/// Metres a second at which it goes backwards.
+const BACKWARDS: f32 = 1.5;
+/// Seconds until the same horse runs into somebody again.
+const AGAIN: f64 = 0.5;
+/// Metres from the middle of a horse to its breast, and around that whom it runs into.
+const BREAST: f32 = 0.8;
+const WIDE: f32 = 0.7;
+/// Radians to each side that a rider can turn his upper body for a strike or a shot. That there are different
+/// limits for each kind of them is known from `amf_rider_rot_`, and which is not.
+const TWIST: f32 = 1.9;
+const TWISTS: f32 = 8.0;
+
+/// The pace of a horse at a speed: `hws_` counts walk, trot, canter and gallop.
+pub(crate) fn pace(speed: &Vec3) -> i32 {
+    match speed.y {
+        v if v < -0.1 => -1,
+        v if v < 0.1 => 0,
+        v if v < 2.5 => 1,
+        v if v < 5.0 => 2,
+        v if v < 8.0 => 3,
+        _ => 4,
+    }
+}
+
+/// Rounds a second of its legs.
+pub(crate) fn rounds(speed: &Vec3) -> f32 {
+    let pace = pace(speed).unsigned_abs().clamp(1, 4) as usize;
+    speed.y.abs() / STRIDES[pace - 1]
+}
+
+/// What a horse does to somebody whom it runs into, without armor: the usual rule for [`crate::Laws`]. It goes
+/// with the square of how much of its full speed it has.
+pub(crate) fn charge(mission: &Mission, horse: AgentId, _to: AgentId) -> f32 {
+    let kind = mission.agents.gear[horse].items[8].and_then(|item| item.of(&mission.rules.items));
+    let Some(kind) = kind else { return 0.0 };
+    let full = (kind.missile_speed.max(1) as f32 * mission.horses.speed).max(0.1);
+    let share = (mission.agents.bodies[horse].speed.y / full).clamp(0.0, 1.5);
+    kind.thrust.points as f32 * share * share * mission.horses.charge
+}
+
+impl Mission {
+    /// How good the rider of a horse is, as a factor.
+    fn ridden(&self, horse: AgentId) -> f32 {
+        let riding =
+            self.agents.riding[horse].rider.map_or(0, |rider| self.agents.able[rider].riding);
+        1.0 + riding.max(0) as f32 * self.horses.speed_by_riding
+    }
+
+    /// Metres a second of a horse at full gallop.
+    pub(crate) fn gallop(&self, horse: AgentId) -> f32 {
+        let kind = self.agents.gear[horse].items[8].and_then(|item| item.of(&self.rules.items));
+        let points = kind.map_or(0, |kind| kind.missile_speed.max(0)) as f32;
+        points * self.horses.speed * self.ridden(horse) * self.agents.factors[horse].horse_speed
+    }
+
+    /// What a horse does with what its rider wants: how fast it goes ahead, how far it turns in this time, and by
+    /// how much its speed changes at most.
+    pub(crate) fn rein(&self, horse: AgentId, control: &Control, seconds: f32) -> (f32, f32, f32) {
+        let body = &self.agents.bodies[horse];
+        let kind = self.agents.gear[horse].items[8].and_then(|item| item.of(&self.rules.items));
+        let maneuver = kind.map_or(40, |kind| kind.speed.max(1)) as f32;
+        let slows = 1.0 + body.speed.y.abs() * self.horses.turns_by_speed;
+        let most = maneuver * self.horses.turns * self.ridden(horse) / slows * seconds;
+        // Whoever has no direction in mind pulls to a side.
+        let wanted = control.heading.map(|yaw| wrap(yaw - body.yaw));
+        let turned =
+            wanted.map_or(-control.go.x.clamp(-1.0, 1.0) * most, |off| off.clamp(-most, most));
+        // It cannot gallop around a corner.
+        let around = wanted.map_or(1.0, |off| (1.2 - off.abs() * 0.6).clamp(0.25, 1.0));
+        let speed = match control.go.y {
+            ahead if ahead < -0.1 => -BACKWARDS,
+            ahead => self.gallop(horse) * ahead.clamp(0.0, 1.0) * around,
+        };
+        let gains = speed.abs() > body.speed.y.abs();
+        let change = if gains { self.horses.gains } else { self.horses.loses } * seconds;
+        (speed, turned, change)
+    }
+
+    /// Metres around the middle of somebody that belong to him.
+    pub(crate) fn radius(&self, id: AgentId) -> f32 {
+        match self.agents.kinds[id] {
+            Kind::Human => self.walking.radius,
+            Kind::Horse => self.horses.radius,
+        }
+    }
+
+    /// Whether this is a horse that is too fast to push anybody aside.
+    pub(crate) fn runs_down(&self, id: AgentId) -> bool {
+        self.agents.kinds[id] == Kind::Horse
+            && self.agents.bodies[id].speed.y >= self.horses.runs_down
+    }
+
+    /// Finds whom horses run into.
+    pub(crate) fn ride_down(&mut self) {
+        let horses: Vec<AgentId> = (self.agents.iter())
+            .filter(|id| self.runs_down(*id) && self.agents.is_alive(*id))
+            .filter(|id| self.time - self.agents.doing[*id].charged_at >= AGAIN)
+            .collect();
+        if horses.is_empty() {
+            return;
+        }
+        let rules = self.rules.clone();
+        let on_foot = |id: &AgentId| {
+            self.agents.is_alive(*id)
+                && self.agents.kinds[*id] == Kind::Human
+                && self.agents.riding[*id].horse.is_none()
+        };
+        let people = self.agents.iter().filter(on_foot).map(|id| (id, self.agents.bodies[id].at));
+        let squares = Squares::new(people, BREAST + WIDE);
+        for horse in horses {
+            let Some(rider) = self.agents.riding[horse].rider else { continue };
+            let frame = self.agents.frame(horse);
+            let breast = frame.at + frame.axes * Vec3::Y * BREAST;
+            let good = |id: &AgentId| {
+                self.relation(rider, *id) < 0 && self.agents.bodies[*id].at.distance(breast) < WIDE
+            };
+            let Some(to) = squares.near(breast).find(good) else { continue };
+            self.agents.doing[horse].charged_at = self.time;
+            let raw = (rules.laws.charge.run)(self, horse, to);
+            let damage = soaked(&self.fighting, raw, Hurts::Blunt, self.armor(to, 8));
+            let theirs = self.agents.bodies[to].at;
+            self.blows.push(Blow {
+                by: rider,
+                to,
+                weapon: None,
+                missile: None,
+                horse: Some(horse),
+                way: Way::Thrust,
+                hurts: Hurts::Blunt,
+                raw,
+                damage,
+                at: theirs + Vec3::Z,
+                from: (frame.at - theirs).with_z(0.0).normalize_or(Vec3::Y),
+                bone: 8,
+                blocked: false,
+            });
+        }
+    }
+
+    /// Lets riders turn their upper body to where they look, as long as their hands do something.
+    pub(crate) fn twist(&mut self, seconds: f32) {
+        for id in 0..self.agents.len() {
+            let Some(horse) = self.agents.riding[id].horse else {
+                self.agents.doing[id].twist = 0.0;
+                continue;
+            };
+            let off = wrap(self.agents.bodies[id].look.x - self.agents.bodies[horse].yaw);
+            let doing = &mut self.agents.doing[id];
+            let acts = doing.channels[1].action().is_some();
+            let wanted = if acts { off.clamp(-TWIST, TWIST) } else { 0.0 };
+            let most = TWISTS * seconds;
+            doing.twist += (wanted - doing.twist).clamp(-most, most);
+        }
+    }
+
+    /// The direction from a rider to somebody, seen from the head of his horse: 0 is ahead, and more to the left.
+    pub(crate) fn aside(&self, id: AgentId, other: AgentId) -> f32 {
+        let (own, theirs) = (self.agents.frame(id), self.agents.frame(other));
+        let way = theirs.at - own.at;
+        wrap((-way.x).atan2(way.y) - own.yaw())
+    }
+}
+
+/// Where somebody on a horse goes next who charges: beside his enemy, and past him.
+pub(crate) fn past(
+    at: Vec3,
+    target: Vec3,
+    before: Option<Vec3>,
+    reach: f32,
+) -> (Vec3, Option<Vec3>) {
+    /// Metres that he rides on, and from an enemy at which he only thinks of that.
+    const ON: f32 = 22.0;
+    const CLOSE: f32 = 3.0;
+    if let Some(beyond) = before.filter(|beyond| beyond.xy().distance(at.xy()) > 5.0) {
+        return (beyond, Some(beyond));
+    }
+    let way = (target - at).with_z(0.0);
+    let ahead = way.normalize_or(Vec3::Y);
+    if way.length() < CLOSE {
+        let beyond = at + ahead * ON;
+        return (beyond, Some(beyond));
+    }
+    // He keeps the enemy on his right.
+    let left = Vec3::new(-ahead.y, ahead.x, 0.0);
+    (target + left * (reach * 0.6).min(1.2), None)
+}
+
+/// The two numbers that a pose needs to turn with the look.
+pub(crate) fn look(twist: f32, up: f32) -> Vec2 {
+    Vec2::new(twist, up)
+}

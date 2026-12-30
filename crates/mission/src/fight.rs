@@ -5,18 +5,22 @@
 
 use crate::{
     Actions, AgentId, Attack, Capsule, Channel, Clips, Defence, Hurts, Item, ItemKind, ItemType,
-    Kind, Mission, Pose, Skeleton, Start, Status, itp, shape,
+    Kind, Mission, Pose, Skeleton, Start, Status, itp, ride, shape,
     shoot::{self, Shot},
     step::{STEP, Squares},
 };
 use glam::{Affine3A, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
+use std::sync::Arc;
 
 /// Metres that the arm of one and the body of the other one add to the length of a weapon, at most.
 const ARMS: f32 = 2.5;
 
 /// However fast two meet, the damage does not go by more than so many times the speed of the strike.
 const FASTEST: f32 = 2.0;
+
+/// Metres a second that a thrust has at least.
+const THRUSTS: f32 = 5.0;
 
 /// The ways to strike and to parry, by the numbers of `agent_get_action_dir`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,9 +200,20 @@ enum Grip {
     Lance,
     TwoHanded,
     Polearm,
+    /// From a horse, with one hand and with something long.
+    Mounted,
+    MountedLong,
 }
 
-const GRIPS: [Grip; 5] = [Grip::Fist, Grip::OneHanded, Grip::Lance, Grip::TwoHanded, Grip::Polearm];
+const GRIPS: [Grip; 7] = [
+    Grip::Fist,
+    Grip::OneHanded,
+    Grip::Lance,
+    Grip::TwoHanded,
+    Grip::Polearm,
+    Grip::Mounted,
+    Grip::MountedLong,
+];
 
 /// The numbers of the movements of a strike or a parry.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -226,6 +241,10 @@ pub struct Blows {
     /// By place, from the head to the legs, and by side: from the left, the right, the front and behind.
     struck: [[Option<u16>; 4]; 4],
     falls: [Option<u16>; 6],
+    /// How riders fall, how horses do, and what somebody does whom a horse runs into: he falls, or stumbles.
+    from_horse: [Option<u16>; 2],
+    horse_falls: [Option<u16>; 2],
+    run_down: [Option<u16>; 2],
 }
 
 const PLACES: [&str; 4] = ["head", "chest", "abdomen", "legs"];
@@ -240,6 +259,13 @@ impl Blows {
                 (Grip::Fist, Way::Left) => "swingleft_fist".into(),
                 (Grip::Fist, Way::Over) => "uppercut_fist".into(),
                 (Grip::Lance, _) => "thrust_onehanded_lance".into(),
+                (Grip::Mounted | Grip::MountedLong, Way::Thrust) => {
+                    "thrust_onehanded_horseback".into()
+                }
+                (Grip::Mounted, Way::Right) => "slash_horseback_right".into(),
+                (Grip::Mounted, Way::Left) => "slash_horseback_left".into(),
+                (Grip::MountedLong, Way::Right) => "slash_horseback_polearm_right".into(),
+                (Grip::MountedLong, Way::Left) => "slash_horseback_polearm_left".into(),
                 (grip, way) => {
                     let way = ["thrust", "slashright", "slashleft", "overswing"][way as usize];
                     let grip = match grip {
@@ -292,6 +318,9 @@ impl Blows {
             struck: PLACES
                 .map(|place| SIDES.map(|side| actions.find(&format!("strike2_{place}_{side}")))),
             falls: falls.map(|name| actions.find(name)),
+            from_horse: ["fall_rider_right", "fall_rider_left"].map(|name| actions.find(name)),
+            horse_falls: ["horse_fall_right", "horse_fall_roll"].map(|name| actions.find(name)),
+            run_down: ["strike_fall_back_rise", "jump_end"].map(|name| actions.find(name)),
         }
     }
 }
@@ -308,7 +337,7 @@ impl Blows {
 #[derive(Clone, Debug)]
 pub struct Figure {
     pub skeleton: Skeleton,
-    pub clips: Clips,
+    pub clips: Arc<Clips>,
     pub capsules: Vec<Capsule>,
     /// The bone that carries what the right hand holds.
     pub item: usize,
@@ -331,6 +360,8 @@ pub struct Blow {
     pub weapon: Option<Item>,
     /// What has flown at him, if he was not struck.
     pub missile: Option<Item>,
+    /// The horse that has run into him, which its rider is told for.
+    pub horse: Option<AgentId>,
     pub way: Way,
     pub hurts: Hurts,
     /// What it would do without any armor, and what is left of it.
@@ -350,12 +381,25 @@ pub struct Effect {
     pub falls: bool,
     /// He is dead, and not only wounded.
     pub dies: bool,
+    /// He has been knocked down, and gets up again.
+    pub down: bool,
 }
 
 /// How a weapon strikes this way: the bits `itcf_` that let it, those for one hand in front if the other
 /// one has a shield.
-fn grip(kind: Option<&ItemKind>, way: Way, shield: bool) -> Option<Grip> {
+fn grip(kind: Option<&ItemKind>, way: Way, shield: bool, rides: bool) -> Option<Grip> {
     let Some(kind) = kind else { return Some(Grip::Fist) };
+    if rides {
+        let can = |bits: u64| kind.capabilities & bits != 0;
+        let long = can(0x10_0000_0000_0000).then_some(Grip::MountedLong);
+        return match way {
+            Way::Right => long.or(can(0x80_0000).then_some(Grip::Mounted)),
+            Way::Left => long.or(can(0x100_0000).then_some(Grip::Mounted)),
+            Way::Thrust if can(0x800_0000) => Some(Grip::Lance),
+            Way::Thrust => can(0x10_0000).then_some(Grip::Mounted),
+            Way::Over => None,
+        };
+    }
     let (over, cut) = (0x2, [0x4, 0x8]);
     let bit = match way {
         Way::Thrust => 0x1,
@@ -377,7 +421,7 @@ fn ways(mission: &Mission, id: AgentId) -> Vec<Way> {
     let shield = mission.shield(id).is_some();
     let blows = &mission.rules.blows;
     let can = |way: &Way| {
-        let grip = grip(kind, *way, shield);
+        let grip = grip(kind, *way, shield, mission.agents.riding[id].horse.is_some());
         grip.is_some_and(|grip| blows.strikes[grip as usize][*way as usize].ready.is_some())
     };
     Way::ALL.into_iter().filter(can).collect()
@@ -451,6 +495,10 @@ impl Mission {
 
     /// The armor at a bone: that of the head, of the legs, or of the rest of the body.
     pub fn armor(&self, id: AgentId, bone: usize) -> f32 {
+        if self.agents.kinds[id] == Kind::Horse {
+            let horse = self.agents.gear[id].items[8].and_then(|item| item.of(&self.rules.items));
+            return horse.map_or(0.0, |kind| kind.body_armor.max(0) as f32);
+        }
         let items = self.agents.gear[id].items[4..].iter().flatten();
         let kinds = items.filter_map(|item| item.of(&self.rules.items));
         let part = |kind: &ItemKind| match bone {
@@ -488,7 +536,7 @@ impl Mission {
             let shoots = kind.and_then(|kind| shoot::shot(kind, rides));
             let parry = control.parry.filter(|_| can_parry && (shield || shoots.is_none()));
             if let Some(way) = parry {
-                let own = grip(kind, way, shield).unwrap_or(Grip::Fist);
+                let own = grip(kind, way, shield, false).unwrap_or(Grip::Fist);
                 let parry =
                     if shield { &blows.shield } else { &blows.parries[own as usize][way as usize] };
                 let direction = if shield { 5 } else { way as i32 };
@@ -528,7 +576,7 @@ impl Mission {
             match doing.attack {
                 Attack::None | Attack::AfterRelease if !busy => {
                     let wanted =
-                        control.attack.and_then(|way| Some((way, grip(kind, way, shield)?)));
+                        control.attack.and_then(|way| Some((way, grip(kind, way, shield, rides)?)));
                     let begins = wanted.and_then(|(way, grip)| {
                         Some((way, grip, blows.strikes[grip as usize][way as usize].ready?))
                     });
@@ -593,11 +641,8 @@ impl Mission {
         };
         let all: Vec<_> = self.agents.iter().filter(strikes).map(|by| (by, length(by))).collect();
         let Some(longest) = all.iter().map(|(_, length)| *length).reduce(f32::max) else { return };
-        let people = self
-            .agents
-            .iter()
-            .filter(|id| self.agents.is_alive(*id) && self.agents.kinds[*id] == Kind::Human);
-        let places = people.map(|id| (id, self.agents.frame(id).at));
+        let alive = self.agents.iter().filter(|id| self.agents.is_alive(*id));
+        let places = alive.map(|id| (id, self.agents.frame(id).at));
         let squares = Squares::new(places, longest + ARMS);
         for (by, length) in all {
             let Some((way, _)) = self.agents.doing[by].strikes else { continue };
@@ -629,6 +674,7 @@ impl Mission {
                 far(a).total_cmp(&far(b)).then(a.cmp(b))
             });
             let touched = near.into_iter().find_map(|to| {
+                let figure = rules.body(self.agents.kinds[to])?;
                 let bones = self.bones(figure, to);
                 let found = blades.iter().enumerate().find_map(|(hand, blade)| {
                     let thick = self.fighting.thick;
@@ -639,12 +685,21 @@ impl Mission {
             let Some((to, (hand, (capsule, place)))) = touched else { continue };
             self.agents.doing[by].has_hit = true;
             let from = (at - self.agents.frame(to).at).with_z(0.0).normalize_or(Vec3::Y);
-            let bone = figure.capsules[capsule].bone;
+            let own = rules.body(self.agents.kinds[to]).unwrap_or(figure);
+            let bone = own.capsules[capsule].bone;
             let along = (place - blades[hand][0]).length() / length.max(1e-3);
             let ends =
                 now[hand].zip(was[hand]).map(|(now, was)| [now[0] - was[0], now[1] - was[1]]);
             let own = ends.map(|[from, to]| frame.axes * from.lerp(to, along.min(1.0)) / STEP);
             let meets = self.over_ground(by) - self.over_ground(to);
+            // A thrust goes where the weapon points, even while the arm comes back already.
+            let own = match way {
+                Way::Thrust => {
+                    let points = (blades[hand][1] - blades[hand][0]).normalize_or_zero();
+                    own.map(|own| points * own.length().max(THRUSTS))
+                }
+                _ => own,
+            };
             let pace = own.filter(|own| own.length() > 0.5).map_or(1.0, |own| {
                 (1.0 + meets.dot(own) / own.length_squared()).clamp(0.0, FASTEST)
             });
@@ -657,6 +712,7 @@ impl Mission {
                 to,
                 weapon,
                 missile: None,
+                horse: None,
                 way,
                 hurts,
                 raw,
@@ -706,9 +762,9 @@ impl Mission {
         // Weapons go by the action alone, and not by how far it has come in for the eye.
         let mut pose = Pose::default();
         let channels = self.agents.doing[id].channels.map(Channel::settled);
-        let up = self.agents.bodies[id].look.y;
+        let look = ride::look(self.agents.doing[id].twist, self.agents.bodies[id].look.y);
         let actions = &self.rules.actions;
-        figure.skeleton.pose(actions, &figure.clips, &channels, up, &mut pose);
+        figure.skeleton.pose(actions, &figure.clips, &channels, look, &mut pose);
         let frame = self.agents.frame(id);
         let place = Affine3A::from_mat3_translation(frame.axes, frame.at);
         figure.skeleton.places(&pose).into_iter().map(|bone| place * bone).collect()
@@ -724,11 +780,14 @@ impl Mission {
             self.held_off(blow, &start);
             return Effect::default();
         }
-        if damage <= 0.0 || !self.agents.is_alive(blow.to) {
+        // A horse makes somebody stumble even if it does not hurt him.
+        if damage <= 0.0 && blow.horse.is_none() || !self.agents.is_alive(blow.to) {
             return Effect::default();
         }
         let wounded = blow.hurts == Hurts::Blunt;
-        if self.hurt(blow.to, damage, wounded) {
+        let is_horse = self.agents.kinds[blow.to] == Kind::Horse;
+        let (rides, fast) = (self.agents.riding[blow.to], self.agents.bodies[blow.to].speed.y);
+        if self.hurt(blow.to, damage, wounded && !is_horse) {
             let life = self.agents.lives[blow.to].status;
             let which = match (blow.bone, blow.from) {
                 (9, _) => (choice % 2) as usize,
@@ -739,7 +798,19 @@ impl Mission {
             let doing = &mut self.agents.doing[blow.to];
             (doing.attack, doing.defence, doing.direction) = (Attack::None, Defence::None, -1);
             doing.channels[1].stop();
-            if let Some(fall) = blows.falls[which] {
+            let fall = match rides.horse {
+                _ if is_horse => blows.horse_falls[usize::from(fast > 4.0)],
+                Some(_) => blows.from_horse[(choice % 2) as usize],
+                None => blows.falls[which],
+            };
+            // Whoever sat on it lies on the ground, and gets up again.
+            if let Some((rider, down)) = rides.rider.filter(|_| is_horse).zip(blows.run_down[0]) {
+                self.agents.doing[rider].channels[1].stop();
+                self.agents.doing[rider].attack = Attack::None;
+                self.agents.doing[rider].channels[0].start(&rules.actions, down, &start);
+            }
+            let doing = &mut self.agents.doing[blow.to];
+            if let Some(fall) = fall {
                 doing.channels[0].start(&rules.actions, fall, &start);
             }
             let own = self.agents.sides[blow.by].team == self.agents.sides[blow.to].team;
@@ -752,7 +823,22 @@ impl Mission {
                 (true, false) => &mut by.own_wounds,
             };
             *count += 1;
-            return Effect { falls: true, dies };
+            return Effect { falls: true, dies, down: false };
+        }
+        if blow.horse.is_some() {
+            let falls = damage >= self.horses.knocks_down;
+            let doing = &mut self.agents.doing[blow.to];
+            if let Some(does) = blows.run_down[usize::from(!falls)] {
+                doing.channels[0].start(&rules.actions, does, &start);
+            }
+            if falls {
+                (doing.attack, doing.defence, doing.direction) = (Attack::None, Defence::None, -1);
+                doing.channels[1].stop();
+            }
+            return Effect { down: falls, ..Effect::default() };
+        }
+        if is_horse {
+            return Effect::default();
         }
         if damage >= self.fighting.interrupts {
             let place = match blow.bone {
@@ -784,7 +870,7 @@ impl Mission {
         }
         let kind = self.held(blow.to).and_then(|item| item.of(&rules.items));
         let shield = self.shield(blow.to).is_some();
-        let own = grip(kind, blow.way, shield).unwrap_or(Grip::Fist);
+        let own = grip(kind, blow.way, shield, false).unwrap_or(Grip::Fist);
         let parry = match shield {
             true => &rules.blows.shield,
             false => &rules.blows.parries[own as usize][blow.way as usize],

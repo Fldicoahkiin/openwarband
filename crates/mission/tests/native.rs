@@ -189,3 +189,59 @@ fn a_crowd_presses_on_one_man_about_as_in_the_original() {
         assert!(striking >= 4.0 && gaps > 0.6, "{name}");
     }
 }
+
+/// A knight on a courser against somebody who stands still: how often he comes by, and how often he hits.
+#[test]
+#[ignore = "needs OPENWARBAND_GAME"]
+fn a_knight_strikes_while_he_gallops_past() {
+    let game: PathBuf = std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME").into();
+    let library = Library::open(&game, "Native").unwrap();
+    let rules = Arc::new(Rulebook::open(&game, "Native", &library).unwrap());
+    let item = |name: &str| {
+        let kind = rules.items.iter().position(|kind| kind.id == name).expect(name);
+        Item::new(&rules.items, kind as u32, 0)
+    };
+    for weapon in ["itm_sword_medieval_b", "itm_lance", "itm_military_hammer"] {
+        let mut mission = Mission::new(rules.clone(), 0, 0);
+        let mut add = |kind: Kind, team: i32, at: Vec3, things: &[(usize, &str)]| {
+            let mut gear = Gear::default();
+            things.iter().for_each(|(place, name)| gear.items[*place] = Some(item(name)));
+            let who = Arrival {
+                kind,
+                origin: Origin { troop: 1, party: -1, entry: 0, dna: 3 },
+                able: Default::default(),
+                at: Frame::upright(at, 0.0),
+                health: 1e6,
+                side: Side { team, group: team, ..Side::default() },
+                gear,
+                scale: 1.0,
+            };
+            mission.arrive(who).unwrap()
+        };
+        let knight = add(Kind::Human, 0, Vec3::ZERO, &[(0, weapon)]);
+        let horse = add(Kind::Horse, -1, Vec3::ZERO, &[(8, "itm_courser")]);
+        let enemy = add(Kind::Human, 1, Vec3::Y * 40.0, &[]);
+        mission.agents.mount(knight, Some(horse));
+        mission.draw_weapon(knight);
+        mission.agents.minds[enemy].steered = true;
+        let (mut near, mut passes, mut strikes, mut charges) = (false, 0, vec![], 0);
+        for _ in 0..(60.0 / STEP) as usize {
+            mission.step(&Level);
+            for blow in mission.take_blows() {
+                mission.strike(&blow, blow.damage);
+                match blow.horse {
+                    Some(_) => charges += 1,
+                    None => strikes.push(blow.raw.round()),
+                }
+            }
+            let far = mission.agents.frame(knight).at.distance(mission.agents.bodies[enemy].at);
+            if !near && far < 4.0 {
+                (near, passes) = (true, passes + 1);
+            } else if far > 10.0 {
+                near = false;
+            }
+        }
+        println!("{weapon}: {passes} passes, strikes {strikes:?}, run into {charges} times");
+        assert!(passes >= 6 && strikes.len() * 2 >= passes, "{weapon}");
+    }
+}

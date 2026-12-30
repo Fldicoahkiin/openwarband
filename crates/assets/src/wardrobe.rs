@@ -164,6 +164,15 @@ impl Library {
     }
 }
 
+impl Library {
+    /// A horse, by its item. It hangs on the skeleton `skel_horse`.
+    pub fn saddle(&self, item: &str) -> Result<Vec<Piece<'_>>> {
+        let mut tailor = Tailor { library: self, fit: None, pieces: vec![], item: Some(0) };
+        tailor.add(&self.item(item)?.mesh, PLAIN)?;
+        Ok(tailor.pieces)
+    }
+}
+
 /// The bone a held item hangs from.
 fn hold(item: &Item) -> Option<&'static str> {
     match (item.attachment, item.kind) {

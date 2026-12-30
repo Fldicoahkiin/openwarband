@@ -4,7 +4,7 @@ use crate::{Actions, Clips, Figure, ItemKind, Rulebook, Skeleton, capsules};
 use openwarband_assets::Library;
 use openwarband_module::{Problem, read};
 use openwarband_table::say;
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 impl Rulebook {
     /// Opens the actions, the items and the body of people. The library is that of the same module.
@@ -25,7 +25,14 @@ impl Rulebook {
             .map_err(|error| Problem::new(0, error.to_string()).in_file("skeletons.brf"))?;
         const BODIES: &str = "skeleton_bodies.xml";
         let text = bytes(&game.join("Data"), BODIES)?;
-        let capsules = capsules(&String::from_utf8_lossy(&text), "skel_human");
+        let text = String::from_utf8_lossy(&text);
+        let clips = Arc::new(clips);
+        if let Ok(horse) = library.skeleton("skel_horse") {
+            let (skeleton, clips) = (Skeleton::new(horse), clips.clone());
+            let capsules = capsules(&text, "skel_horse");
+            rules.mount = Some(Figure { skeleton, clips, capsules, item: 0, hands: [0; 2] });
+        }
+        let capsules = capsules(&text, "skel_human");
         let find = |name: &str| skeleton.bones.iter().position(|bone| bone.name == name);
         let hands = [find("hand.L"), find("hand.R"), find("item.R")];
         let [Some(left), Some(right), Some(item)] = hands else {

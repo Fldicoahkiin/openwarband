@@ -78,7 +78,7 @@ fn rules() -> Rulebook {
     let skeleton = assets::Skeleton::new("skel_human".into(), (0..20).map(bone).collect()).unwrap();
     rules.figure = Some(Figure {
         skeleton: Skeleton::new(&skeleton),
-        clips: Clips::default(),
+        clips: Arc::new(Clips::default()),
         capsules: vec![Capsule { bone: 8, ends: [Vec3::ZERO, Vec3::Z * 1.8], radius: 0.25 }],
         item: 19,
         hands: [13, 18],
