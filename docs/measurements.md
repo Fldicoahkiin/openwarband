@@ -6,6 +6,7 @@ Rules that no file holds are measured in the running original. This page has the
 
 - [How people walk](#walking)
 - [How people jump](#jumping)
+- [Walking backwards and sideways, and turning](#directions)
 - [How a crowd fights one man](#crowd)
 - [Being hit, falling and dying](#hits)
 - [Other things](#others)
@@ -51,6 +52,23 @@ After the key is let go, the player stands still in about 0.5 seconds, slower by
 ## How people jump
 
 A jump from standing, the same three times: 1.008 metres high and 0.90 seconds in the air. The way is a parabola with a gravity of 9.80 metres a second squared and 4.44 metres a second at the start. The largest difference from it is 4 millimetres.
+
+<a id="directions"></a>
+## Walking backwards and sideways, and turning
+
+Worked out from the fights of the foot soldiers: 80 people, all moved by the AI. They move in eight directions, each with a movement of its own, such as `run_backward_left`. Compared with the same man running forwards:
+
+| Direction | Speed, median |
+|---|---|
+| Running forwards | 1, which is 2.2 to 3.7 m a second for these people |
+| Forwards and to a side | 0.85 |
+| Left, right | 0.83 |
+| Backwards, backwards and to a side | 0.75 |
+| Forwards without running | 0.67 |
+
+- In between, they are as fast to the side as forwards or backwards: exactly 45 degrees.
+- Turning on the spot has its own movements, `turn_left` and `turn_right`, and reaches about 260 degrees a second. So does turning while walking.
+- [ ] The speeds of the player, and what agility and weight do to them all.
 
 <a id="crowd"></a>
 ## How a crowd fights one man
@@ -144,6 +162,5 @@ What the player does comes from real keys: forward held for 3 seconds, and jump 
 ## Not measured yet
 
 - [ ] What agility, athletics and the weight of equipment do to the speed. With the same setup, some people walk at about 3.5 and others run at more than 7. How the game chooses is not clear.
-- [ ] Walking backwards and sideways, and how fast people turn.
 - [ ] Horses.
 - [ ] Damage.
