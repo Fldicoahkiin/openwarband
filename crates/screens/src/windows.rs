@@ -106,7 +106,7 @@ fn first(lines: &[(&str, bool)]) -> Screen {
     (window.0.dark, window.0.shape) = (true, Some(16.0 / 9.0));
     window.part(Kind::Named, "main_menu_nord", [[0.0; 2], [1.0, 0.75]]);
     for (n, (line, enabled)) in (0..).zip(lines) {
-        let at = [138.8, 470.2 - STEP * n as f32];
+        let at = [142.4, 470.9 - STEP * n as f32];
         let button = window.part(Kind::Button(Flags::CENTER), line, [at, [1.1, 1.5]]);
         window.letters(button, if *enabled { INK } else { GREY }, Some(GOLD));
         if let Some(part) = window.0.part_mut(button) {
@@ -124,11 +124,11 @@ fn menu(page: MenuPage) -> Screen {
     }
     let black = [0.0, 0.0, 0.0, 1.0];
     let color = page.color.map_or(black, rgb);
-    window.hangs(page.text, CENTERED, [[330.4, 283.6], [647.0, 405.0]], 1.2, color);
+    window.hangs(page.text, CENTERED, [[334.4, 283.6], [650.0, 405.0]], 1.2, color);
     let count = page.choices.len();
     let highest = LAST_CHOICE + STEP * count.saturating_sub(1) as f32;
     for (n, choice) in (0..).zip(page.choices) {
-        let at = [328.3, FIRST_CHOICE.max(highest) - STEP * n as f32];
+        let at = [332.3, FIRST_CHOICE.max(highest) - STEP * n as f32];
         let button = window.part(Kind::Button(Flags::CENTER), choice, [at, [1.2; 2]]);
         window.letters(button, color, Some(BRIGHT_GREEN));
     }
@@ -139,13 +139,13 @@ fn talk(page: TalkPage) -> Screen {
     let mut window = Window::new(TALK, 0);
     window.part(Kind::Named, "conversation_window", [[0.0; 2], [1.0, 750.0 / 700.0]]);
     window.hangs(page.name, Flags::LEFT.0, [[350.0, 655.8], [600.0, 40.0]], 1.3, NAME);
-    window.hangs(page.text, CENTERED, [[643.4, 298.1], [600.0, 342.0]], 1.2, SAID);
+    window.hangs(page.text, CENTERED, [[647.4, 298.1], [605.0, 342.0]], 1.2, SAID);
     for (n, answer) in (0..).zip(page.answers) {
         let at = [19.7, 239.9 - 40.9 * n as f32];
         window.part(Kind::Answer, answer, [at, [1.0; 2]]);
     }
     if page.answers.is_empty() {
-        let hint = window.part(Kind::Text(Flags::RIGHT), page.hint, [[931.2, 20.6], [1.3; 2]]);
+        let hint = window.part(Kind::Text(Flags::RIGHT), page.hint, [[939.8, 20.6], [1.3; 2]]);
         window.letters(hint, HINT, None);
     }
     window.0

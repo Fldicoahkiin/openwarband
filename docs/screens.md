@@ -168,9 +168,10 @@ Public descriptions do not say these. They were read from pictures of the runnin
 | Where a text begins | 5 to the right of its place, at any size. In the middle or at the right, its width counts those 5 as well. With a rim it begins 5 and 5 times the size to the right, and its width counts 5 and 20 times the size |
 | How high it stands | The last line stands 1 and 5.4 times the size above the place, and more lines grow upwards |
 | `tf_vertical_align_center` | Moves it down by 10.8 for each line and 0.5 more, at any size. So only letters of size 1 are in the middle |
-| Ends of lines | At `^`, and at spaces alone. A line gets 890, or 10 less than the room that the text has. A word that is too long goes on beyond it |
+| Ends of lines | At `^`, and at spaces alone. A line gets 895, or 5 less than the room that the text has. The space at the end needs room as well, and counts where the text is in the middle or at the right, but not with `tf_single_line`. A word that is too long goes on beyond it |
 | Chinese | The translations of the game have a space behind every letter, on which distances and line ends rely. Chinese without spaces is never broken |
-| Rims | The band around a letter in the picture of the font, in black |
+| Rims | The band around a letter in the picture of the font, in black. A font without a band, such as the Chinese one, gets dark edges |
+| Buttons with a gold frame | Letters of 1.3, or smaller if they would be wider than 101 |
 | Colours | Those of meshes count as light: what is seen is 0.97 of it to the power of 1/2.2. Those of texts are seen as they are. Halves are mixed as numbers of the screen |
 | What covers what | The highest byte in the flags of a material is its order, and lower ones are drawn first. Within the same order, what was made later lies above. Texts lie above everything |
 | Numbers of parts | From 0. Each `create_…` takes one, and nothing else does |
@@ -179,8 +180,8 @@ Public descriptions do not say these. They were read from pictures of the runnin
 | Sliders | The handle goes 116 to either side of the place |
 | Lists | The first thing that was added is the lowest line, and each line is 29.15 high |
 | Main menu | Keeps 16 to 9, with black above and below, or on both sides |
-| Menus | The text hangs from the top with lines of 637 at most, and its middle is at 330. Choices are 40 apart. The first is at 235, or higher, so that the last is at 35 |
-| Dialogs | Lines of 590 at most, with their middle at 643. The first answer is at 240, and each one 41 lower |
+| Menus | The text hangs from the top in a room of 650, and its middle is at 334. Choices are 40 apart. The first is at 235, or higher, so that the last is at 35 |
+| Dialogs | A room of 605, with the middle at 647. The first answer is at 240, and each one 41 lower |
 | Changes over time | `overlay_animate_…` goes at an even speed from the moment when it runs, and counts in milliseconds |
 | `ti_on_presentation_run` | Once for each picture |
 | Opening another screen | The script that says `start_presentation` runs to its end first, and then the first trigger of the new one |

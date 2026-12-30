@@ -70,14 +70,15 @@ struct Varying {
     return vec4f(mix(vec3f(1.0), color.rgb, color.a), 1.0);
 }
 
-// Fonts of the game keep the letter in alpha. Their colour is white, and darker in a band around the
-// letter, which is the rim.
+// Fonts of the game keep the letter in alpha. Their colour is white, and may be darker in a band around the
+// letter, which is the rim. As in the original, the letter goes over into the rim where it covers a point only
+// in part, so letters of a font without a band get dark edges.
 @fragment fn letters_fragment(v: Varying) -> @location(0) vec4f {
     let texel = textureSample(picture, picture_sampler, v.uv);
-    let letter = texel.a * v.color.a;
-    let band = clamp((1.0 - texel.r) * 1.25, 0.0, 1.0) * v.rim.a * v.color.a;
-    let below = band * (1.0 - letter);
-    let alpha = letter + below;
-    let color = (v.color.rgb * letter + v.rim.rgb * below) / max(alpha, 1e-4);
-    return vec4f(color, alpha);
+    if v.rim.a == 0.0 {
+        return vec4f(v.color.rgb, texel.a * v.color.a);
+    }
+    let band = clamp((1.0 - texel.r) * 1.25, 0.0, 1.0) * v.rim.a;
+    let color = mix(v.rim.rgb, v.color.rgb, texel.a);
+    return vec4f(color, clamp(texel.a + band, 0.0, 1.0) * v.color.a);
 }

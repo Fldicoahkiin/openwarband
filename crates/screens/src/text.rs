@@ -23,11 +23,12 @@ pub enum Across {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Breaks {
     /// At spaces alone, as in the original. A word that is wider than the room reaches beyond it. The
-    /// Chinese texts of the game have a space behind every letter for this reason.
+    /// Chinese texts of the game have a space behind every letter for this reason. The space at the end of a
+    /// line belongs to it: it needs room, and counts in the width.
     #[default]
     Spaces,
     /// As Unicode has it: Chinese between any two letters, but never before a comma. A word that is wider
-    /// than the room is broken where the room ends.
+    /// than the room is broken where the room ends. Spaces at the end of a line do not count.
     Unicode,
 }
 
@@ -44,7 +45,7 @@ pub struct Placed {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Setting {
     pub letters: Vec<Placed>,
-    /// The width of each line, without spaces at its end.
+    /// The width of each line.
     pub lines: Vec<f32>,
 }
 
@@ -75,8 +76,12 @@ pub fn set(font: &Font, text: &str, across: Across, breaks: Breaks, room: Option
 
     let mut lines: Vec<Line> = vec![];
     let mut end = |range: Range<usize>| {
-        // Spaces at the end of a line are there, but nobody sees them.
-        let seen = range.clone().rev().find(|n| !blank(*n)).map_or(range.start, |n| n + 1);
+        let seen = match breaks {
+            Breaks::Spaces => range.end,
+            Breaks::Unicode => {
+                range.clone().rev().find(|n| !blank(*n)).map_or(range.start, |n| n + 1)
+            }
+        };
         lines.push(Line { width: (range.start..seen).map(step).sum(), letters: range.start..seen });
     };
     // The line so far, and the part of it that can stay if what follows does not fit.
@@ -84,8 +89,8 @@ pub fn set(font: &Font, text: &str, across: Across, breaks: Breaks, room: Option
     let mut next = 0;
     for (place, forced) in ends(text, breaks) {
         while next < letters.len() && letters[next].0 < place {
-            // The space behind a word may reach beyond the room.
-            if !blank(next) && width + step(next) > room {
+            let counts = breaks == Breaks::Spaces || !blank(next);
+            if counts && width + step(next) > room {
                 let stop = match breaks {
                     _ if fits > first => Some(fits),
                     Breaks::Unicode if next > first => Some(next),
@@ -154,7 +159,7 @@ const LINE: f32 = 18.0;
 /// With `tf_double_space`, times the usual.
 const DOUBLE: f32 = 1.2;
 /// From the place of a text to its first letter, whatever its size, and as much is added to its width.
-const MARGIN: f32 = 5.0;
+pub(crate) const MARGIN: f32 = 5.0;
 /// With a rim, this much more for each part of the size, at the beginning and in the width.
 const RIM_MARGIN: f32 = 5.0;
 const RIM_WIDTH: f32 = 20.0;
@@ -168,7 +173,7 @@ const MIDDLE: f32 = 10.8;
 const HANGS: f32 = 0.6;
 /// How wide a text gets without a room of its own, and what a line leaves free of any room.
 const ROOM: f32 = 900.0;
-const FREE: f32 = 10.0;
+const FREE: f32 = 5.0;
 
 /// What a text needs to know about itself to be laid out.
 #[derive(Clone, Copy, Debug)]
@@ -212,6 +217,8 @@ impl Label<'_> {
         let size = self.size.filter(|_| flags.scrolls() || flags.has(Flags::HANGS));
         let room = (size.map_or(ROOM, |size| size[0]) - FREE) / point[0];
         let room = (!flags.has(Flags::SINGLE_LINE)).then_some(room);
+        // On a single line the original does not count spaces at the end.
+        let text = if room.is_none() { text.trim_end_matches(' ') } else { text };
         let setting = set(font, text, Across::Left, self.breaks, room);
 
         // Where a line of this width begins, from the place of the text to its first letter.

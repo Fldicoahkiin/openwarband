@@ -62,8 +62,6 @@ const NUMBER: f32 = 50.0;
 /// From one line of a list to the next.
 pub(crate) const LINE: f32 = 29.15;
 const CENTERED: Flags = Flags::CENTER;
-/// Texts in the middle of a control stand this far beside it.
-const ASIDE: f32 = -2.5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Mesh<'n> {
@@ -116,6 +114,8 @@ pub(crate) struct Line {
     pub at: Place,
     pub scale: f32,
     pub color: Color,
+    /// It is made smaller until it is no wider than this, around the same middle.
+    pub most: f32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -162,7 +162,8 @@ impl Look {
     }
 
     fn line(&mut self, text: &str, flags: Flags, at: Place, scale: f32, color: Color) {
-        self.lines.push(Line { text: text.to_owned(), flags, at, scale, color });
+        let most = f32::INFINITY;
+        self.lines.push(Line { text: text.to_owned(), flags, at, scale, color, most });
     }
 
     /// A black box for something to be typed into.
@@ -197,17 +198,18 @@ pub(crate) fn look(part: &Part, touch: Touch) -> Look {
             let mesh = of(Zone::Whole, ["medium_button", "medium_button", "medium_button_down"]);
             look.bit(mesh, [-74.0, -1.0], [0.56; 2], whole);
             let color = letters(part, touch);
-            look.line(&part.text, CENTERED, [ASIDE, 8.7], 0.9, color);
+            look.line(&part.text, CENTERED, [0.0, 4.1], 1.3, color);
+            look.lines[0].most = 101.0;
         }
         Kind::Answer => {
             let mesh = of(Zone::Whole, ["dlg_button", "dlg_button", "dlg_button_down"]);
             look.bit(mesh, [0.0; 2], [1.0; 2], whole);
-            look.line(&part.text, CENTERED, [460.8, 4.0], 1.3, letters(part, touch));
+            look.line(&part.text, CENTERED, [467.6, 4.0], 1.3, letters(part, touch));
         }
         Kind::InGameButton => {
             look.bit("mp_inventory_button", [-106.15, 0.0], [1.0; 2], whole);
             let color = letters(part, touch);
-            look.line(&part.text, CENTERED, [ASIDE, 4.2], 1.3, color);
+            look.line(&part.text, CENTERED, [0.0, 4.2], 1.3, color);
         }
         Kind::ImageButton { up, down } => {
             let stays = part.stays_down && part.value != 0.0;
@@ -269,12 +271,12 @@ pub(crate) fn look(part: &Part, touch: Touch) -> Look {
         Kind::SimpleTextBox => look.typed(part, BOX[0]),
         Kind::TextBox => {
             look.bit("party_button", [-143.5, 0.0], [0.5; 2], Some(Zone::Typing));
-            look.line(&part.text, CENTERED, [ASIDE, 2.6], 1.0, BLACK);
+            look.line(&part.text, CENTERED, [0.0, 2.6], 1.0, BLACK);
         }
         Kind::Combo => {
             let names = ["button_drop", "button_drop_hl", "button_drop_clicked"];
             look.bit(of(Zone::Whole, names), [-108.5, 0.0], [1.0, 0.5], whole);
-            look.line(chosen(part), CENTERED, [ASIDE, 6.6], 1.0, BLACK);
+            look.line(chosen(part), CENTERED, [0.0, 6.6], 1.0, BLACK);
             if touch.open {
                 look.items(part, touch, |n| [-108.5, -LINE * (n + 1) as f32], true);
             }
@@ -296,7 +298,7 @@ pub(crate) fn look(part: &Part, touch: Touch) -> Look {
             ] {
                 look.bit(of(zone, names), [at, 0.0], [0.4; 2], Some(zone));
             }
-            look.line(chosen(part), CENTERED, [ASIDE, 7.5], 1.0, BLACK);
+            look.line(chosen(part), CENTERED, [0.0, 7.5], 1.0, BLACK);
         }
         _ => {}
     }
@@ -324,7 +326,7 @@ impl Look {
             let seen = seen || over;
             let (at, scale) = ([x, y], [1.0, 0.5]);
             self.bits.push(Bit { mesh, at, scale, zone: Some(zone), seen, lies: false });
-            self.line(item, CENTERED, [x + 107.5 + ASIDE, y + 3.7], 0.9, BLACK);
+            self.line(item, CENTERED, [x + 107.5, y + 3.7], 0.9, BLACK);
         }
     }
 }

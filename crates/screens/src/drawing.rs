@@ -6,6 +6,7 @@
 use crate::{
     Breaks, Color, Flags, Font, Kind, Label, Letter, Part, Place, Screen, Screens, Spot, Zone,
     controls::{self, Mesh},
+    text::MARGIN,
 };
 use std::rc::Rc;
 
@@ -90,6 +91,10 @@ const WHITE: f32 = 0.97;
 const GAMMA: f32 = 2.2;
 /// How wide the bar of what scrolls is.
 const BAR: f32 = 10.5;
+/// From the right edge of what scrolls to its bar.
+const BESIDE: f32 = 10.0;
+/// How far the middle of letters is above the place of their text, for each part of the size.
+const SMALLER: f32 = 12.5;
 /// The axes of a mesh that lies on its left side.
 const LYING: [[f32; 3]; 3] = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
 /// The rim reaches so many points of the picture beyond a letter.
@@ -410,7 +415,7 @@ impl Drawing<'_> {
             }
         }
         for line in look.lines {
-            let label = Label {
+            let mut label = Label {
                 text: &line.text,
                 flags: line.flags,
                 at: place(line.at),
@@ -418,6 +423,15 @@ impl Drawing<'_> {
                 size: None,
                 breaks: Breaks::Spaces,
             };
+            if line.flags.has(Flags::CENTER) {
+                label.at[0] -= MARGIN / 2.0;
+            }
+            let [left, _, right, _] = label.lay(self.shelf.font()).area;
+            let smaller = line.most * part.scale[0] / (right - left - MARGIN);
+            if smaller < 1.0 {
+                label.at[1] += SMALLER * label.scale[1] * (1.0 - smaller);
+                label.scale = label.scale.map(|scale| scale * smaller);
+            }
             let [r, g, b, _] = line.color;
             self.text(&label, 0.0, [r, g, b, part.alpha], edges);
         }
@@ -436,10 +450,11 @@ impl Drawing<'_> {
         let order = self.pieces.len();
         let long = h * h / (h + reach);
         let lower = y + (h - long) * (1.0 - scrolled / reach);
-        let trough = controls::bar(true, [x + w, y], [BAR, h], false);
-        let aside = BAR * 0.15;
+        let left = x + w + BESIDE;
+        let trough = controls::bar(true, [left, y], [BAR, h], false);
+        let aside = BAR * 0.295;
         let handle = [BAR - 2.0 * aside, long];
-        let handle = controls::bar(false, [x + w + aside, lower], handle, false);
+        let handle = controls::bar(false, [left + aside, lower], handle, false);
         for bit in trough.into_iter().chain(handle) {
             self.mesh(bit.mesh, &plain, [bit.at, bit.scale], edges);
         }
