@@ -268,9 +268,11 @@ A saved game knows which plugins were on and what they have added. When it goes 
 | There is one more | It counts from now on. What it does at the beginning of a campaign has not happened |
 | There is one more that puts parties on the map | It is left out of this game, and needs a new one |
 
+The main menu lists the saved games of the setup. If plugins are missing that were on when a game was saved, it says which ones, and asks whether to load it all the same. `--load` goes on at once, and writes the same into the terminal.
+
 A new game has no empty places, so after a plugin is gone it is as if it had never been there.
 
-- [ ] Saving and loading in the main menu. For now, AI saves with `save` of [`module`](ai-tools.md#module), and `--load` loads.
+- [ ] Saving while you play. For now, `auto_save` of scripts saves, and AI does with `save` of [`module`](ai-tools.md#module).
 
 <a id="commands"></a>
 ## All commands

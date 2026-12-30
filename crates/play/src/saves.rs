@@ -2,7 +2,9 @@
 //! list of them can be shown without reading them whole.
 
 use crate::{Error, Module, Result};
+use openwarband_script::layers_of;
 use openwarband_table::Problem;
+use openwarband_words::say;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -84,19 +86,49 @@ impl Module {
         fs::rename(&new, &path).map_err(wrong(&path))
     }
 
-    /// Goes on from a saved game. If something is wrong with it, all stays as it is.
+    /// Goes on from a saved game. If something is wrong with it, all stays as it is. If plugins are missing that were
+    /// on when it was saved, the player is asked before.
     pub fn load_game(&mut self, slot: &str) -> Result<()> {
+        self.load(slot, false)
+    }
+
+    /// The same after the player has said that it does not matter.
+    pub fn load_all_the_same(&mut self, slot: &str) -> Result<()> {
+        self.load(slot, true)
+    }
+
+    fn load(&mut self, slot: &str, agreed: bool) -> Result<()> {
         let path = self.save_file(slot)?;
         let bytes = fs::read(&path).map_err(|error| Error::file(&path, error))?;
         let first = bytes.iter().position(|byte| *byte == b'\n').map_or(bytes.len(), |at| at + 1);
-        // The player reads why it cannot be loaded, so there is nothing about files and lines.
-        self.machine.load(&bytes[first..]).map_err(|problem| {
+        let (now, saved) = (self.machine.layers(), layers_of(&bytes[first..]).unwrap_or_default());
+        let gone = saved.lacking_in(&now).join(", ");
+        if !gone.is_empty() && !agreed {
+            self.asks = true;
+            let what = say!(
+                "Plugins that were on when this game was saved are missing: {gone}. What they brought becomes empty, and what they changed is as in the module again. Load it all the same?",
+                "存这个档时开着的插件，现在没有：{gone}。它们带来的东西会变成空的，改过的数值变回模组原来的样子。仍然载入吗？"
+            );
+            return Err(Error::Input(what.to_string()));
+        }
+        match self.machine.load(&bytes[first..]) {
+            Ok(()) => self.goes_on(),
+            // The things of plugins have other numbers now. The module has to be opened anew, so that they have
+            // those of the saved game.
+            Err(_) if self.reopens && saved != *now => self.reopen = Some(slot.to_owned()),
             // The player reads it, who has no use for a file and a line.
-            let Problem { what, hint, .. } = problem;
-            Error::Input(if hint.is_empty() { what } else { format!("{what}. {hint}") })
-        })?;
-        self.goes_on();
+            Err(Problem { what, hint, .. }) => {
+                let both = say!("{what}. {hint}", "{what}。{hint}");
+                let why = if hint.is_empty() { what } else { both.to_string() };
+                return Err(Error::Input(why));
+            }
+        }
         Ok(())
+    }
+
+    /// Tells the player why a game cannot be loaded.
+    pub fn refuse_load(&mut self, why: String) {
+        (self.trouble, self.asks) = (why, false);
     }
 
     pub fn delete_game(&mut self, slot: &str) -> Result<()> {

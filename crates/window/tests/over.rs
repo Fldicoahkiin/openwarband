@@ -4,8 +4,12 @@
 #[allow(dead_code)]
 mod small;
 
-use openwarband_play::{Module, Places, Translation};
-use openwarband_window::over::Over;
+use openwarband_agent::{Access, Opening};
+use openwarband_play::{Module, Places, Recording, Translation};
+use openwarband_window::{
+    over::{Left, Over},
+    session::{Campaign, Setup},
+};
 use small::Module as Small;
 use std::path::PathBuf;
 
@@ -53,7 +57,101 @@ fn a_saved_game_goes_on_after_a_plugin_has_gone() {
     assert_eq!(module.machine.data().names.troops, troops);
     assert_eq!(module.machine.state.globals[0], 41);
 
+    // From the menu, the same comes of it.
+    let bare = Over::open(places.clone(), None).unwrap();
+    let mut module = open(&bare);
+    (module.saves, module.reopens) = (Some(bare.desk.setup().unwrap().saves_folder()), true);
+    let told = module.load_game("first").unwrap_err().to_string();
+    assert!(told.contains("missing: moon."), "{told}");
+    assert_eq!(module.reopen, None);
+    module.load_all_the_same("first").unwrap();
+    let anew = bare.goes_on(&module.reopen.take().unwrap()).unwrap();
+    assert_eq!(open(&anew).machine.data().names.troops, troops);
+    // Whoever cannot open it anew says what to do instead.
+    module.reopens = false;
+    let told = module.load_all_the_same("first").unwrap_err().to_string();
+    assert!(told.contains("missing now: moon") && told.contains("--load"), "{told}");
+    assert!(bare.goes_on("second").is_err());
+
     let over = Over::open(places.clone(), None).unwrap();
     assert_eq!(open(&over).machine.data().names.troops.len(), troops.len() - 1);
     assert!(Over::open(places, Some("second")).is_err());
+}
+
+#[test]
+fn games_from_before_there_were_setups_come_along() {
+    let game = Game(std::env::temp_dir().join(format!("openwarband-old-{}", std::process::id())));
+    Small::default().write(&game.0.join("Modules/Small"));
+    std::fs::write(game.0.join("Modules/Small/module.ini"), "").unwrap();
+    let old = game.0.join("saves/Small");
+    std::fs::create_dir_all(&old).unwrap();
+    for name in ["one.save", "two.save", "notes.txt"] {
+        std::fs::write(old.join(name), "old").unwrap();
+    }
+    let places = Places {
+        game: game.0.clone(),
+        module: "Small".into(),
+        setups: Some(game.0.join("setups")),
+        ..Places::default()
+    };
+    let over = Over::open(places, None).unwrap();
+    let setup = over.desk.setup().unwrap().clone();
+    setup.write_save("two", b"new").unwrap();
+    let mut campaign = Campaign {
+        module: game.0.join("Modules/Small"),
+        files: game.0.join("files"),
+        saves: None,
+        language: "en".into(),
+        first_menu: true,
+    };
+    let settings = over.keep(&mut campaign, &old).unwrap();
+    assert_eq!(settings, Some(setup.settings_file()));
+    assert_eq!(campaign.saves, Some(setup.saves_folder()));
+    assert_eq!(setup.saves(), ["one", "two"]);
+    // Nothing is written over, and what is left stays.
+    assert_eq!(setup.read_save("two").unwrap(), b"new");
+    assert!(old.join("two.save").is_file() && old.join("notes.txt").is_file());
+}
+
+#[test]
+fn the_next_session_keeps_what_the_player_has_changed_in_this_one() {
+    let game = Game(std::env::temp_dir().join(format!("openwarband-next-{}", std::process::id())));
+    Small::default().write(&game.0.join("Modules/Small"));
+    std::fs::write(game.0.join("Modules/Small/module.ini"), "").unwrap();
+    let places = Places { game: game.0.clone(), module: "Small".into(), ..Places::default() };
+    let over = Over::open(places, None).unwrap();
+    let opening = Opening {
+        access: Access::Test,
+        key_file: game.0.join("agent.json"),
+        files: game.0.join("files"),
+        language: Default::default(),
+    };
+    let setup = Setup {
+        plugins: vec![],
+        only: vec![],
+        language: Default::default(),
+        settings: None,
+        campaign: None,
+        visit: None,
+        over: None,
+        keep: None,
+        by_hand: false,
+        solid: false,
+        still: None,
+        replay: Some(Recording::default()),
+        record: Some(game.0.join("record.json")),
+        device: Default::default(),
+        visuals: None,
+        size: [320, 180],
+        listening: Default::default(),
+        agent: Some(opening),
+    };
+    let left = |agent| Some(Left { agent, pack_off: true, ..Left::default() });
+    let next = setup.clone().next(Over { left: left(true), ..over.clone() });
+    assert!(next.agent.is_some());
+    // The first recording is written already, and another one would lie over it.
+    assert!(next.replay.is_none() && next.record.is_none());
+    assert!(next.over.unwrap().left.unwrap().pack_off);
+    // The player has taken the game back, and has to let agents in himself.
+    assert!(setup.next(Over { left: left(false), ..over }).agent.is_none());
 }

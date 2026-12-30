@@ -1,5 +1,6 @@
 -- Saved games. The engine gives the lines of `saves`: `title`, `day`, `time`, and `slot`, which is the name of the file.
--- `trouble` says why one could not be loaded.
+-- `trouble` says why one could not be loaded. `missing` is 1 if plugins are missing that it was saved with, and then the
+-- player decides.
 return {
 	dark = true, start = { chosen = "", asks = "" },
 
@@ -15,7 +16,12 @@ return {
 			{ "text", text = { en = "Day {day} ({time})", zh = "第 {day} 天（{time}）" }, at = { 135, 50 }, align = "center",
 				colour = 0xC8B890 } } },
 
-	{ "box", when = { asks = "" },
+	{ "box", when = { asks = "", missing = 1 },
+		{ "text", name = "trouble", at = { 500, 90 }, size = { 760, 0 }, align = "center", colour = 0x8A1A10 },
+		{ "button", style = "game", text = { en = "Load all the same", zh = "仍然载入" }, at = { 380, 50 },
+			press = "restore_all_the_same" },
+		{ "button", style = "game", text = { name = "ui_cancel", en = "Cancel" }, at = { 620, 50 }, press = "choose_save" } },
+	{ "box", when = { asks = "", missing = 0 },
 		{ "text", name = "trouble", at = { 500, 90 }, size = { 760, 0 }, align = "center", colour = 0x8A1A10 },
 		{ "button", style = "game", text = { name = "ui_restore", en = "Restore" }, at = { 300, 50 }, press = "restore" },
 		{ "button", style = "game", text = { name = "ui_delete", en = "Delete" }, at = { 500, 50 }, turn = { asks = "delete" } },

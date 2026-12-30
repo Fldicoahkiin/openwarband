@@ -336,15 +336,13 @@ fn main() -> Result<()> {
         let files = openwarband_mcp::key::usual_place()?.with_file_name("files");
         let module = game.join("Modules").join(&arguments.module);
         let files = files.join(&arguments.module);
-        // Pictures and replays leave the games of the player alone.
-        let player =
-            arguments.headless.is_none() && arguments.picture.is_none() && replay.is_none();
-        let saves = openwarband_mcp::key::usual_place()?.with_file_name("saves");
-        let saves = player.then(|| saves.join(&arguments.module));
-        Ok(Campaign { module, files, saves, language: texts, first_menu })
+        Ok(Campaign { module, files, saves: None, language: texts, first_menu })
     });
-    let campaign = campaign.transpose()?;
+    let mut campaign = campaign.transpose()?;
     let plays = campaign.is_some();
+    // Pictures and replays leave what the player has chosen and saved alone.
+    let player = arguments.headless.is_none() && arguments.picture.is_none() && replay.is_none();
+    let looks = player || agent.is_some() || arguments.setup.is_some() || arguments.load.is_some();
     // A module of one's own that is being changed is shown as it is.
     let as_it_is = matches!(keep, Some(Keep::Module));
     let game =
@@ -352,7 +350,7 @@ fn main() -> Result<()> {
     let over = game.map(|game| -> Result<Over> {
         let own = openwarband_mcp::key::usual_place()?;
         // Those of the player, unless he names others.
-        if plugins.is_empty() && own.with_file_name("plugins").is_dir() {
+        if player && plugins.is_empty() && own.with_file_name("plugins").is_dir() {
             plugins.push(own.with_file_name("plugins"));
         }
         let places = Places {
@@ -360,18 +358,17 @@ fn main() -> Result<()> {
             module: arguments.module.clone(),
             plugins: plugins.clone(),
             only: only.clone(),
-            setups: Some(own.with_file_name("setups")),
+            setups: looks.then(|| own.with_file_name("setups")),
             setup: arguments.setup.clone(),
         };
         Over::open(places, arguments.load.as_deref())
     });
     let over = over.transpose()?;
-    let settings = over.as_ref().filter(|_| plays).and_then(|over| over.desk.setup());
-    let settings = settings.map(|setup| -> Result<PathBuf> {
-        std::fs::create_dir_all(setup.folder())?;
-        Ok(setup.settings_file())
-    });
-    let settings = settings.transpose()?;
+    // An agent without a window looks at the setup, and leaves the games of the player alone.
+    let own = over.as_ref().filter(|_| player).zip(campaign.as_mut());
+    let old = openwarband_mcp::key::usual_place()?.with_file_name("saves");
+    let settings = own.map(|(over, campaign)| over.keep(campaign, &old.join(&arguments.module)));
+    let settings = settings.transpose()?.flatten();
     let by_hand = arguments.edit.is_some();
     let setup = Setup {
         plugins,

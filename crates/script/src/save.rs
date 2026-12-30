@@ -19,6 +19,7 @@ use crate::{
 use openwarband_module::{Layers, Problem};
 use openwarband_words::{Words, say};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 const VERSION: u32 = 1;
 
@@ -56,6 +57,35 @@ fn broken(error: serde_json::Error) -> Problem {
         "这不是存档，或者已经损坏：{error}"
     );
     Problem::new(error.line() as u32, what)
+}
+
+/// Tells the player that a saved game has other plugins, and how it goes on with them all the same. Nothing if they
+/// are the same.
+fn other_plugins(saved: &Layers, now: &Layers) -> Option<Problem> {
+    let (gone, new) = (saved.lacking_in(now).join(", "), now.lacking_in(saved).join(", "));
+    let what = match (gone.is_empty(), new.is_empty()) {
+        (true, true) if saved.added == now.added => return None,
+        (true, true) => say!(
+            "This game was saved with the same plugins in another order",
+            "存这个档时插件是一样的，但次序不同"
+        ),
+        (false, true) => say!(
+            "This game was saved with plugins that are missing now: {gone}",
+            "存这个档时开着的插件，现在没有：{gone}"
+        ),
+        (true, false) => say!(
+            "This game was saved without plugins that are on now: {new}",
+            "现在开着的插件，存这个档时还没有：{new}"
+        ),
+        (false, false) => say!(
+            "This game was saved with other plugins. Missing now: {gone}. New since then: {new}",
+            "存这个档时用的插件和现在不一样。现在没有：{gone}。现在多了：{new}"
+        ),
+    };
+    Some(Problem::new(0, what).hint(say!(
+        "Leave the game and start it with `--load` and the name of this saved game, and it goes on.",
+        "退出游戏，启动时加上 `--load` 和这个存档的名称，就能接着玩。"
+    )))
 }
 
 #[derive(Deserialize)]
@@ -161,11 +191,15 @@ impl State {
 }
 
 impl Machine {
+    /// What lies over the module.
+    pub fn layers(&self) -> Arc<Layers> {
+        self.folder.as_ref().map(|folder| folder.layers.clone()).unwrap_or_default()
+    }
+
     /// The state of the game, for a file.
     pub fn save(&self) -> Vec<u8> {
         let (names, engine) = (&self.data().names, env!("CARGO_PKG_VERSION"));
-        let layers = self.folder.as_ref().map(|folder| folder.layers.clone()).unwrap_or_default();
-        let layers = &*layers;
+        let layers = &*self.layers();
         let written = Written { version: VERSION, engine, layers, names, state: &self.state };
         serde_json::to_vec(&written).expect("a state is made of numbers, texts and lists only")
     }
@@ -180,7 +214,10 @@ impl Machine {
             )));
         }
         let mut found: Found = serde_json::from_slice(file).map_err(broken)?;
-        self.data().names.go_on_from(&found.names)?;
+        self.data().names.go_on_from(&found.names).map_err(|problem| {
+            let saved = layers_of(file).unwrap_or_default();
+            other_plugins(&saved, &self.layers()).unwrap_or(problem)
+        })?;
         found.state.repair(&self.begun);
         self.state = found.state;
         Ok(())

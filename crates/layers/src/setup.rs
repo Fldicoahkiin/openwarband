@@ -112,6 +112,11 @@ impl Setup {
         Problem::new(0, what).hint(meant(name, names.iter().map(String::as_str)))
     }
 
+    /// The one that is there from the start.
+    pub fn usual(&self) -> Self {
+        Self { name: USUAL.to_owned(), ..self.clone() }
+    }
+
     pub fn folder(&self) -> PathBuf {
         self.all.join(&self.name)
     }
@@ -233,6 +238,27 @@ impl Setup {
     /// a list, and behind it comes what [`openwarband_script::Machine::save`] gives.
     pub fn saves_folder(&self) -> PathBuf {
         self.folder().join("saves")
+    }
+
+    /// Brings saved games here that lie in another folder, and says how many there were. One whose name is taken here
+    /// stays where it is.
+    pub fn take_saves(&self, from: &Path) -> Result<usize, Problem> {
+        let found = entries(from, |path| {
+            let saved = path.extension().is_some_and(|end| end == SAVED);
+            saved.then(|| path.file_name().map(|name| name.to_string_lossy().into_owned()))?
+        });
+        let to = self.saves_folder();
+        let mut count = 0;
+        for name in found {
+            let (old, new) = (from.join(&name), to.join(&name));
+            if new.exists() {
+                continue;
+            }
+            std::fs::create_dir_all(&to).map_err(|error| failed(&to, &error))?;
+            std::fs::rename(&old, &new).map_err(|error| failed(&new, &error))?;
+            count += 1;
+        }
+        Ok(count)
     }
 
     pub fn saves(&self) -> Vec<String> {

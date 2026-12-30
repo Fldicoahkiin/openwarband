@@ -268,9 +268,11 @@ openwarband-window --game C:\Warband --load autumn
 | 多了一个 | 从这时起有效。它在战役开始时做的事不会补做 |
 | 多了一个会往大地图上加队伍的 | 这局不用它，要新开一局 |
 
+主菜单的“载入游戏”列出这套配置的存档。缺了存档时开着的插件，会先写明是哪几个，再问要不要仍然载入。`--load` 直接接着玩，把同样的内容写在终端里。
+
 开始新游戏时不留空位，所以拿掉插件以后，新的一局和没装过一样。
 
-- [ ] 在主菜单里存档和读档。现在由 AI 用 [`module`](ai-tools.md#module) 的 `save` 存，用 `--load` 读。
+- [ ] 玩的时候自己存档。现在由脚本的 `auto_save` 存，AI 用 [`module`](ai-tools.md#module) 的 `save` 存。
 
 <a id="commands"></a>
 ## 全部命令

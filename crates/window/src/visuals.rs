@@ -38,6 +38,8 @@ pub(crate) struct Wearing {
     pack: Option<Arc<Pack>>,
     /// The scene that the preset was chosen for.
     scene: Option<String>,
+    /// It took too long, and waits until one of its files is saved.
+    off: bool,
 }
 
 /// The files of a pack as they are now.
@@ -61,7 +63,8 @@ fn too_long<'t>(times: &[(&'t str, f32)]) -> Option<(f32, &'t str)> {
 }
 
 impl Wearing {
-    pub fn new(wanted: Wanted, api: Api) -> Self {
+    /// With `off`, it waits as if it had just taken too long.
+    pub fn new(wanted: Wanted, api: Api, off: bool) -> Self {
         let mut new = Self {
             wanted,
             api,
@@ -70,9 +73,17 @@ impl Wearing {
             pictures: 0,
             pack: None,
             scene: None,
+            off,
         };
-        new.make();
+        match off {
+            true => new.files = files(&new.wanted.folder),
+            false => new.make(),
+        }
         new
+    }
+
+    pub fn is_off(&self) -> bool {
+        self.off
     }
 
     fn make(&mut self) {
@@ -102,7 +113,7 @@ impl Wearing {
             if let Err(why) = drawer.take_off() {
                 told.push(say!("{why:#}", "{why:#}"));
             }
-            self.pack = None;
+            (self.pack, self.off) = (None, true);
         }
         if self.making.is_none() && self.pictures.is_multiple_of(OFTEN) {
             let now = files(&self.wanted.folder);
@@ -132,7 +143,7 @@ impl Wearing {
             match put {
                 Ok(pack) => {
                     world.parameters.renew(visuals::PREFIX, visuals::parameters(&pack));
-                    (self.pack, self.scene) = (Some(pack), None);
+                    (self.pack, self.scene, self.off) = (Some(pack), None, false);
                 }
                 Err(why) => told.push(say!(
                     "{shown}: {why:#}. The picture stays as it was until this is put right.",

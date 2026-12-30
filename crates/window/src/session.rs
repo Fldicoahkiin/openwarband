@@ -6,7 +6,7 @@ use crate::{
     draw::{Drawer, model},
     editing::{Editing, Keep, Label, Portrait, Sight, Work},
     font, looks, memory,
-    over::Over,
+    over::{Left, Over},
     place::{self, Visit},
     reach::Reach,
     sight,
@@ -42,6 +42,7 @@ use std::{
 };
 
 /// A module that is played.
+#[derive(Clone)]
 pub struct Campaign {
     /// Its folder.
     pub module: PathBuf,
@@ -55,6 +56,7 @@ pub struct Campaign {
     pub first_menu: bool,
 }
 
+#[derive(Clone)]
 pub struct Setup {
     /// Folders that hold plugins.
     pub plugins: Vec<PathBuf>,
@@ -90,6 +92,17 @@ pub struct Setup {
 }
 
 impl Setup {
+    /// What the next session begins with, after one that was begun with this. What the player has changed since
+    /// stays changed, and a recording ends with the game that it is of.
+    pub fn next(self, over: Over) -> Self {
+        let lets_in = over.left.as_ref().is_some_and(|left| left.agent);
+        let agent = self.agent.filter(|_| lets_in);
+        if self.record.is_some() {
+            println!("{}", say!("the recording ends here", "录制到这里为止"));
+        }
+        Self { agent, over: Some(over), replay: None, record: None, ..self }
+    }
+
     /// Opens the files of the game, and what it takes to change the scene if that is wanted. Both have to
     /// be there for as long as the session.
     pub fn game(&mut self) -> Result<(Option<Library>, Option<Work>)> {
@@ -158,6 +171,7 @@ impl Start {
             module.machine.storage = Some(campaign.files.clone());
             module.first_menu = campaign.first_menu;
             module.saves = campaign.saves.clone();
+            module.reopens = self.over.as_ref().is_some_and(|over| over.reopens);
             module.shows_scenes = self.shelf.is_some();
             module.shelf = self.shelf.clone().map(|shelf| shelf as Rc<dyn Shelf>);
             if let Some(file) = self.over.as_ref().and_then(|over| over.saved.as_ref()) {
@@ -253,6 +267,8 @@ impl<'a> Session<'a> {
             }
             _ => None,
         };
+        let left = setup.over.as_ref().and_then(|over| over.left.as_ref());
+        let pack_off = left.is_some_and(|left| left.pack_off);
         let start = Start {
             shelf,
             plugins: setup.plugins,
@@ -269,6 +285,8 @@ impl<'a> Session<'a> {
         // A recording knows the values that it was made with if it knows what came of it.
         let values = setup.replay.as_ref().filter(|replay| !replay.results.is_empty());
         let values = values.map(|replay| replay.settings.clone());
+        let left = start.over.as_ref().and_then(|over| over.left.as_ref());
+        let values = values.or(left.map(|left| left.values.clone()));
         let (mut play, bare) = start.play(&drawer, &clips, values)?;
         if let Some(replay) = &setup.replay {
             play.replay(replay);
@@ -296,7 +314,7 @@ impl<'a> Session<'a> {
             bodies: None,
             visit: setup.visit,
             editing,
-            wearing: setup.visuals.map(|wanted| Wearing::new(wanted, setup.device.api)),
+            wearing: setup.visuals.map(|wanted| Wearing::new(wanted, setup.device.api, pack_off)),
             ears,
             clips,
             record: setup.record,
@@ -388,6 +406,24 @@ impl<'a> Session<'a> {
     }
 
     /// Whether the player has chosen to leave the game.
+    /// The module as the saved game needs it that the player has chosen, for another session. If that game cannot
+    /// go on, the player is told why, and this session does. `agent` is whether agents still get in.
+    pub fn reopening(&mut self, agent: bool) -> Option<Over> {
+        let name = self.play.plugins.world_mut().module.as_mut()?.reopen.take()?;
+        match self.start.over.as_ref()?.goes_on(&name) {
+            Ok(over) => {
+                let values = self.play.plugins.settings().clone();
+                let pack_off = self.wearing.as_ref().is_some_and(Wearing::is_off);
+                Some(Over { left: Some(Left { values, agent, pack_off }), ..over })
+            }
+            Err(error) => {
+                let mut world = self.play.plugins.world_mut();
+                world.module.as_mut()?.refuse_load(format!("{error:#}"));
+                None
+            }
+        }
+    }
+
     pub fn quits(&self) -> bool {
         self.play.plugins.world().module.as_ref().is_some_and(|module| module.quits)
     }

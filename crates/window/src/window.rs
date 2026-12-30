@@ -5,6 +5,7 @@ use crate::{
     bench::Bench,
     costs::Spread,
     keys,
+    over::Over,
     session::{Session, Setup},
 };
 use anyhow::{Result, anyhow};
@@ -383,7 +384,8 @@ fn follow(session: &mut Session, agent: &mut Agent, time: &mut Ticks) -> Result<
     }
 }
 
-/// Plays until the window is closed.
+/// Plays until the window is closed. A saved game that needs other plugins under the module gets a session of its
+/// own in the same window.
 fn play(
     mut setup: Setup,
     handles: Handles,
@@ -391,15 +393,41 @@ fn play(
     rate: Option<f64>,
     seconds: Option<f64>,
     window: &Window,
-    [held, bench_on, points_on]: [&AtomicBool; 3],
+    tells: [&AtomicBool; 3],
 ) -> Result<()> {
+    if let Some(over) = &mut setup.over {
+        over.reopens = true;
+    }
+    let start = Instant::now();
+    loop {
+        let before = setup.clone();
+        let left = seconds.map(|seconds| seconds - start.elapsed().as_secs_f64());
+        let Some(over) = play_one(setup, &handles, signals, rate, left, window, tells)? else {
+            return Ok(());
+        };
+        setup = before.next(over);
+        let size = window.inner_size();
+        setup.size = [size.width.max(1), size.height.max(1)];
+    }
+}
+
+/// Plays one session. The answer is what the next one begins with, if there is one.
+fn play_one(
+    mut setup: Setup,
+    handles: &Handles,
+    signals: &Receiver<Signal>,
+    rate: Option<f64>,
+    seconds: Option<f64>,
+    window: &Window,
+    [held, bench_on, points_on]: [&AtomicBool; 3],
+) -> Result<Option<Over>> {
     let mut size = setup.size;
     let (opening, by_hand) = (setup.agent.clone(), setup.by_hand);
     let (game, work) = setup.game()?;
     let mut session = Session::new(setup, game.as_ref(), work)?;
     session.drawer.surfaces.patient = false;
     // SAFETY: `handles` keeps the window, and goes after the session.
-    unsafe { session.drawer.open(&handles, rate.is_none())? };
+    unsafe { session.drawer.open(handles, rate.is_none())? };
     // The first picture takes the driver a while. Time begins after it.
     session.draw(0.0)?;
     session.drawer.pixels()?;
@@ -507,7 +535,14 @@ fn play(
         {
             times.print();
             session.drawer.report();
-            return session.finish();
+            return session.finish().map(|()| None);
+        }
+        if let Some(over) = session.reopening(agent.is_some()) {
+            // The agent goes with this session. The next one lets it in again, unless the player has taken the game
+            // back.
+            drop(agent);
+            session.finish()?;
+            return Ok(Some(over));
         }
         if free {
             session.play.run(due, length);

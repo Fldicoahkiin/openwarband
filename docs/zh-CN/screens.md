@@ -64,14 +64,14 @@ return {
 | 屏 | 给它什么 | 按下的名称 |
 |---|---|---|
 | `main_menu` | 引擎的版本 `version` | `new_game`、`load_game`、`custom_battle`、`options`、`credits`、`quit` |
-| `load_game` | `saves`，每行有 `title`、`day`、`time` 和文件名 `slot`；读不了时有原因 `trouble` | `choose_save`、`restore`、`delete_save`、`back` |
+| `load_game` | `saves`，每行有 `title`、`day`、`time` 和文件名 `slot`；读不了时有原因 `trouble`；缺了存档时开着的插件时 `missing` 是 1，否则是 0 | `choose_save`、`restore`、`restore_all_the_same`、`delete_save`、`back` |
 | `options` | 每个选项和每个[参数](parameters.md)现在的值，用它自己的名称；`keys`，每行有 `text`、`first`、`second` | `done` |
 | `menu` | `said`、每行有 `text` 的 `choices`；模组设过的话，还有 `colour` 和 `background`；脚本放了 tableau 的话，还有 `tableau`、`value`、`x`、`y`、`size` | `choose` |
 | `talk` | `speaker`、说话的兵种编号 `face`、`said`、每行有 `text` 的 `answers`；有回答时给一个空的 `hint` | `answer`、`go_on` |
 
 按下的名称在每一屏都管用，所以菜单里也能放一个 `quit` 按钮。没有人接的名称，按钮是关着的。
 
-`load_game` 用页面状态里的 `chosen` 知道选了哪一个存档。存档照模组分开放，每个是一个文件，脚本的 `auto_save` 也存在那里。
+`load_game` 用页面状态里的 `chosen` 知道选了哪一个存档。存档放在模组现在用的[配置](plugins.md#setups)里，每个是一个文件，脚本的 `auto_save` 也存在那里。
 
 - [ ] `tutorial` 和 `multiplayer` 还关着。
 - [ ] 选项里灰着的几行还没有接到引擎。按键只能看，还不能改。

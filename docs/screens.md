@@ -64,14 +64,14 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 | Screen | Is given | Presses |
 |---|---|---|
 | `main_menu` | `version` of the engine | `new_game`, `load_game`, `custom_battle`, `options`, `credits`, `quit` |
-| `load_game` | `saves` with `title`, `day`, `time` and `slot`, the name of the file, and `trouble`: why one could not be loaded | `choose_save`, `restore`, `delete_save`, `back` |
+| `load_game` | `saves` with `title`, `day`, `time` and `slot`, the name of the file, `trouble`: why one could not be loaded, and `missing`: 1 if plugins are missing that it was saved with, and otherwise 0 | `choose_save`, `restore`, `restore_all_the_same`, `delete_save`, `back` |
 | `options` | The present value of each option and of each [parameter](parameters.md), by its own name, and `keys` with `text`, `first` and `second` | `done` |
 | `menu` | `said`, `choices` with `text`, `colour` and `background` if the module has chosen them, and `tableau` with `value`, `x`, `y` and `size` where a script has put one | `choose` |
 | `talk` | `speaker`, `face`: the number of the troop that speaks, `said`, `answers` with `text`, and an empty `hint` where there are answers | `answer`, `go_on` |
 
 A press does the same on every screen, so a game menu can have a button for `quit`. A button with a press that nobody takes is off.
 
-`load_game` knows from `chosen` in the state of the page which game is meant. Saved games are kept for each module by itself, each in a file, and `auto_save` of scripts goes there too.
+`load_game` knows from `chosen` in the state of the page which game is meant. Saved games are kept in the present [setup](plugins.md#setups) of the module, each in a file, and `auto_save` of scripts goes there too.
 
 - [ ] `tutorial` and `multiplayer` are off.
 - [ ] The grey lines of the options do nothing yet. Keys can be seen, and not changed.

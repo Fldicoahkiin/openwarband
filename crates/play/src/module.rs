@@ -71,7 +71,13 @@ pub struct Module {
     /// Those that the player can choose from.
     saved: Vec<SavedGame>,
     /// Why the one that he has chosen last could not be loaded or deleted.
-    trouble: String,
+    pub(crate) trouble: String,
+    /// The player has to decide whether that matters.
+    pub(crate) asks: bool,
+    /// Whoever runs the game can open the module again as a saved game needs it.
+    pub reopens: bool,
+    /// The saved game that is wanted, with a module that is opened anew.
+    pub reopen: Option<String>,
     /// What the engine itself has to say to the player.
     said: Vec<String>,
     /// What the screen of the options is given.
@@ -103,7 +109,7 @@ const GAME_KEYS: &[(i64, &str, &str)] = &[
 ];
 
 /// What screens can have the engine do. Buttons for something else are off until somebody takes it.
-const PRESSES: [&str; 11] = [
+const PRESSES: [&str; 12] = [
     "new_game",
     "load_game",
     "custom_battle",
@@ -112,6 +118,7 @@ const PRESSES: [&str; 11] = [
     "quit",
     "choose_save",
     "restore",
+    "restore_all_the_same",
     "delete_save",
     "back",
     "done",
@@ -204,6 +211,9 @@ impl Module {
             front: Front::Menu,
             saved: vec![],
             trouble: String::new(),
+            asks: false,
+            reopens: false,
+            reopen: None,
             said: vec![],
             given: Data::new(),
             chosen: vec![],
@@ -283,15 +293,16 @@ impl Module {
             match press.name.as_str() {
                 "new_game" => self.begin(),
                 "load_game" => {
-                    self.trouble.clear();
+                    self.refuse_load(String::new());
                     self.saved = self.saved_games();
                     self.front = Front::Saves;
                 }
                 "options" => self.front = Front::Options,
                 "back" | "done" => self.front = Front::Menu,
                 "restore" => self.with_save(Self::load_game),
+                "restore_all_the_same" => self.with_save(Self::load_all_the_same),
                 "delete_save" => self.with_save(Self::delete_game),
-                "choose_save" => self.trouble.clear(),
+                "choose_save" => self.refuse_load(String::new()),
                 "custom_battle" => {
                     // What it does to the campaign does not last.
                     self.before.get_or_insert_with(|| Box::new(self.machine.state.clone()));
@@ -318,6 +329,7 @@ impl Module {
         if slot.is_empty() {
             return;
         }
+        self.asks = false;
         self.trouble = does(self, &slot).err().map(|error| error.to_string()).unwrap_or_default();
         self.saved = self.saved_games();
     }
@@ -370,7 +382,12 @@ impl Module {
             };
             let lines = self.saved.iter().cloned().map(line).collect();
             let trouble = Datum::Text(self.trouble.clone());
-            Data::from([("saves".to_owned(), Datum::Lines(lines)), ("trouble".to_owned(), trouble)])
+            let missing = Datum::Number(f64::from(u8::from(self.asks)));
+            Data::from([
+                ("saves".to_owned(), Datum::Lines(lines)),
+                ("trouble".to_owned(), trouble),
+                ("missing".to_owned(), missing),
+            ])
         });
         let menu = shown(Front::Menu).then(|| {
             let version = Datum::Text(concat!("v", env!("CARGO_PKG_VERSION")).to_owned());

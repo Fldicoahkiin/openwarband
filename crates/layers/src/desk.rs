@@ -369,6 +369,8 @@ impl Desk {
         let saved =
             openwarband_script::layers_of(&bytes).map_err(|problem| problem.in_file(name))?;
         self.saved = Some(saved.clone());
+        // Somebody may have put one there that was missing.
+        self.found = Found::within(&self.places.plugins, &self.places.only);
         self.running = None;
         (self.laid, self.tables) = (None, None);
         let now = self.laid()?;

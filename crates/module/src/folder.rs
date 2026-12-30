@@ -52,6 +52,14 @@ pub struct Layers {
     pub added: BTreeMap<String, Vec<String>>,
 }
 
+impl Layers {
+    /// Those of these that the others do not have, by their names.
+    pub fn lacking_in(&self, others: &Self) -> Vec<&str> {
+        let there = |layer: &&Layer| !others.list.iter().any(|own| own.id == layer.id);
+        self.list.iter().filter(there).map(|layer| &*layer.id).collect()
+    }
+}
+
 /// The folder of a module, with files over it that somebody has made or that lie elsewhere. Nothing is
 /// written into the folder.
 ///
