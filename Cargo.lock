@@ -2609,6 +2609,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "openwarband-mission"
+version = "0.1.0"
+dependencies = [
+ "glam 0.34.4",
+ "openwarband-assets",
+ "openwarband-module",
+ "openwarband-table",
+]
+
+[[package]]
 name = "openwarband-model"
 version = "0.1.0"
 dependencies = [

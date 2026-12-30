@@ -1,0 +1,213 @@
+//! Turns what the two channels of somebody do into the places of his bones.
+
+use crate::{
+    actions::{Actions, Flags, Part},
+    channel::Channel,
+};
+use glam::{Affine3A, Mat3, Quat, Vec3};
+use openwarband_assets as assets;
+use std::collections::HashMap;
+
+/// Which half of the body a bone belongs to. `skeleton_model_set_bone_body_section` of WSE2 sets it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Section {
+    /// Only an action that enforces all bones has it for itself.
+    #[default]
+    None,
+    Lower,
+    Right,
+}
+
+/// The section of each bone.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sections(pub Vec<Section>);
+
+impl Sections {
+    /// The files do not say it. For people, the lower body is the abdomen and the legs, and the right side
+    /// is the arm with the weapon. Horses are all of one piece.
+    pub fn of(bones: usize) -> Self {
+        let section = |bone| match (bones, bone) {
+            (20, 0..=6) => Section::Lower,
+            (20, 15..=19) => Section::Right,
+            (20, _) => Section::None,
+            _ => Section::Lower,
+        };
+        Self((0..bones).map(section).collect())
+    }
+
+    /// Whether an action of the lower channel keeps this bone, whatever the upper one does.
+    fn enforced(&self, flags: Flags, bone: usize) -> bool {
+        let section = self.0.get(bone).copied().unwrap_or_default();
+        flags.has(Flags::ENFORCE_ALL)
+            || flags.has(Flags::ENFORCE_RIGHT) && section != Section::None
+            || flags.has(Flags::ENFORCE_LOWER) && section == Section::Lower
+    }
+}
+
+/// The clips that the actions of a module name, by their names in small letters.
+#[derive(Clone, Debug, Default)]
+pub struct Clips(HashMap<String, assets::Clip>);
+
+impl Clips {
+    /// Those that `find` finds. The answer has the names of the others as well.
+    pub fn new(
+        actions: &Actions,
+        mut find: impl FnMut(&str) -> Option<assets::Clip>,
+    ) -> (Self, Vec<String>) {
+        let (mut out, mut missing) = (Self::default(), vec![]);
+        for part in actions.iter().flat_map(|action| &action.parts) {
+            let name = part.clip.to_ascii_lowercase();
+            if out.0.contains_key(&name) || missing.contains(&name) {
+                continue;
+            }
+            match find(&part.clip) {
+                Some(clip) => _ = out.0.insert(name, clip),
+                None => missing.push(name),
+            }
+        }
+        (out, missing)
+    }
+
+    fn get(&self, name: &str) -> Option<&assets::Clip> {
+        // Nearly all names are in small letters.
+        self.0.get(name).or_else(|| self.0.get(&name.to_ascii_lowercase()))
+    }
+}
+
+/// How the bones are turned in their parents, and where the whole skeleton is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Pose {
+    pub turns: Vec<Quat>,
+    pub shift: Vec3,
+    /// How far each channel had come in.
+    came: [f32; 2],
+}
+
+/// The bones of people or of horses.
+#[derive(Clone, Debug)]
+pub struct Skeleton {
+    pub sections: Sections,
+    parents: Vec<Option<usize>>,
+    order: Vec<usize>,
+    /// Where each bone is in its parent.
+    places: Vec<Vec3>,
+    rest: Vec<Quat>,
+}
+
+impl Skeleton {
+    pub fn new(skeleton: &assets::Skeleton) -> Self {
+        let bones = &skeleton.bones;
+        let turn = |axes: &[f32; 9]| Quat::from_mat3(&Mat3::from_cols_array(axes)).normalize();
+        Self {
+            sections: Sections::of(bones.len()),
+            parents: bones.iter().map(|bone| bone.parent).collect(),
+            order: skeleton.order().to_vec(),
+            places: bones.iter().map(|bone| bone.position.into()).collect(),
+            rest: bones.iter().map(|bone| turn(&bone.axes)).collect(),
+        }
+    }
+
+    pub fn bones(&self) -> usize {
+        self.parents.len()
+    }
+
+    /// The pose at rest, in which the skins are made.
+    pub fn rest(&self) -> Pose {
+        Pose { turns: self.rest.clone(), ..Pose::default() }
+    }
+
+    fn sample(&self, clips: &Clips, part: &Part, frame: f32, out: &mut Pose) {
+        out.turns.clone_from(&self.rest);
+        out.shift = Vec3::ZERO;
+        let Some(clip) = clips.get(&part.clip) else { return };
+        for (bone, turn) in out.turns.iter_mut().enumerate() {
+            // A key takes the place of the turn at rest.
+            *turn = clip.rotation(bone, frame).unwrap_or(*turn);
+        }
+        out.shift = clip.shift(frame);
+    }
+
+    /// What both channels make of the body. `was` is the pose before, and takes the new one. As long as
+    /// one of them has not come in completely, its bones are on their way from there.
+    pub fn pose(&self, actions: &Actions, clips: &Clips, channels: &[Channel; 2], was: &mut Pose) {
+        if was.turns.len() != self.bones() {
+            *was = self.rest();
+        }
+        let running = [0, 1].map(|n| channels[n].running(actions).map(|now| (channels[n], now)));
+        let mut own = [Pose::default(), Pose::default()];
+        for (out, now) in own.iter_mut().zip(&running) {
+            if let Some((channel, (_, part))) = now {
+                self.sample(clips, part, channel.frame(part), out);
+            }
+        }
+        // The pose before has a part of the new action in it already. This is how much of the rest comes
+        // now, so that in sum it comes in evenly.
+        let shares = [0, 1].map(|n| {
+            let share = channels[n].share();
+            // One that has just begun has nothing in it.
+            let came = if share < was.came[n] { 0.0 } else { was.came[n] };
+            was.came[n] = share;
+            if share >= 1.0 { 1.0 } else { (share - came) / (1.0 - came) }
+        });
+        // How a bone is turned in the space of the body, in the pose of each channel and in the one that
+        // both make together.
+        let mut world = [vec![Quat::IDENTITY; self.bones()], vec![Quat::IDENTITY; self.bones()]];
+        for (world, own) in world.iter_mut().zip(&own).filter(|(_, own)| !own.turns.is_empty()) {
+            for &bone in &self.order {
+                let above = self.parents[bone].map_or(Quat::IDENTITY, |parent| world[parent]);
+                world[bone] = above * own.turns[bone];
+            }
+        }
+        let leads: Vec<_> = (0..self.bones()).map(|bone| self.leads(&running, bone)).collect();
+        let mut both = vec![Quat::IDENTITY; self.bones()];
+        for &bone in &self.order {
+            let above = self.parents[bone].map_or(Quat::IDENTITY, |parent| both[parent]);
+            let Some(which) = leads[bone] else {
+                both[bone] = above * was.turns[bone];
+                continue;
+            };
+            // Where the other channel begins, a bone keeps its direction, whatever the one below it does.
+            let changes = self.parents[bone].is_some_and(|parent| leads[parent] != leads[bone]);
+            let to = match changes {
+                true => above.conjugate() * world[which][bone],
+                false => own[which].turns[bone],
+            };
+            both[bone] = above * to;
+            was.turns[bone] = was.turns[bone].slerp(to, shares[which]).normalize();
+        }
+        if let Some(which) = self.leads(&running, 0) {
+            was.shift = was.shift.lerp(own[which].shift, shares[which]);
+        }
+    }
+
+    /// Which of the channels has a bone: the lower one if it enforces it, even if the other one enforces
+    /// all of them. Otherwise the upper one, if it does anything.
+    fn leads(
+        &self,
+        running: &[Option<(Channel, (&crate::Action, &Part))>; 2],
+        bone: usize,
+    ) -> Option<usize> {
+        let enforces = |now: &Option<(Channel, (&crate::Action, &Part))>| {
+            now.is_some_and(|(_, (action, _))| self.sections.enforced(action.flags, bone))
+        };
+        match [&running[0], &running[1]] {
+            [Some(_), Some(_)] if enforces(&running[0]) => Some(0),
+            [_, Some(_)] => Some(1),
+            [Some(_), None] => Some(0),
+            [None, None] => None,
+        }
+    }
+
+    /// Where every bone is in the space of the body.
+    pub fn places(&self, pose: &Pose) -> Vec<Affine3A> {
+        let mut out = vec![Affine3A::IDENTITY; self.bones()];
+        for &bone in &self.order {
+            let own = Affine3A::from_rotation_translation(pose.turns[bone], self.places[bone]);
+            out[bone] = match self.parents[bone] {
+                Some(parent) => out[parent] * own,
+                None => Affine3A::from_translation(pose.shift) * own,
+            };
+        }
+        out
+    }
+}

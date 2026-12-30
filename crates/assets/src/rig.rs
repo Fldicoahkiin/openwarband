@@ -44,13 +44,15 @@ fn around<T: Copy>(keys: &[(i32, T)], time: f32) -> Option<(T, T, f32)> {
 }
 
 impl Clip {
-    fn rotation(&self, bone: usize, time: f32) -> Option<Quat> {
+    /// How a bone is turned in its parent. None if the clip does not move it.
+    pub fn rotation(&self, bone: usize, time: f32) -> Option<Quat> {
         let (a, b, t) = around(self.rotations.get(bone)?, time)?;
         let (a, b) = (Quat::from_array(a).normalize(), Quat::from_array(b).normalize());
         Some(a.slerp(b, t))
     }
 
-    fn shift(&self, time: f32) -> Vec3 {
+    /// Where the whole skeleton is.
+    pub fn shift(&self, time: f32) -> Vec3 {
         let keys = around(&self.translation, time);
         keys.map_or(Vec3::ZERO, |(a, b, t)| Vec3::from(a).lerp(b.into(), t))
     }
@@ -76,6 +78,11 @@ impl Skeleton {
         let mut skeleton = Self { name, bones, order, inverse_rest: vec![] };
         skeleton.inverse_rest = skeleton.pose(None, 0.0).iter().map(Affine3A::inverse).collect();
         Ok(skeleton)
+    }
+
+    /// Bones by their numbers, each one after its parent.
+    pub fn order(&self) -> &[usize] {
+        &self.order
     }
 
     pub fn bone(&self, name: &str) -> Option<usize> {

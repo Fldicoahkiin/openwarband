@@ -1,7 +1,7 @@
 //! Writes the lists of functions and of parameters as pages of the documentation.
 
 use super::registry::{FUNCTIONS, Field, Function, Gives, HANDED, Kind, Text, VALUES};
-use openwarband_table::{Form, Parameters};
+use openwarband_table::{Form, Origin, Parameters};
 use openwarband_words::Language;
 use std::fmt::Write;
 
@@ -284,7 +284,9 @@ pub fn parameter_page(parameters: &Parameters, language: Language) -> String {
                 (known.start.to_string(), format!("{least}, {most}"))
             }
         };
-        let (origin, text) = (known.origin.text(), known.text());
+        // Whoever changes a value does not have to know which ones are still guesses.
+        let origin = if known.origin == Origin::Unknown { Origin::Engine } else { known.origin };
+        let (origin, text) = (origin.text(), known.text());
         let (origin, text) = (origin.pick(language), text.pick(language));
         writeln!(out, "| `{}` | {start} | {limits} | {origin} | {text} |", known.name)
             .expect("into memory");

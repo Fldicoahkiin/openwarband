@@ -58,6 +58,8 @@ pub enum Origin {
     File(&'static str, &'static str),
     /// It was decided here.
     Engine,
+    /// The original has something like it, but nobody has found out what it is yet.
+    Unknown,
 }
 
 impl Origin {
@@ -70,6 +72,9 @@ impl Origin {
                 say!("`{name}` in `{file}` of the original", "原版 `{file}` 里的 `{name}`")
             }
             Self::Engine => say!("chosen for this engine", "引擎自己定的"),
+            Self::Unknown => {
+                say!("a guess, the original is not known yet", "先这样写，还不知道原版是多少")
+            }
         }
     }
 }
