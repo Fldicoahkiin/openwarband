@@ -1,10 +1,16 @@
--- Men who follow graphs of movements surround one of them, strike, and are thrown.
+-- Men who follow graphs of movements press in on one of them, strike, and are thrown.
 --
 -- The graph in man.lua says how they move. This file only says who goes where, who strikes when, and
 -- what a blow does.
 
 local scene, settings = plugin.scene, plugin.settings
 local sin, cos, min, max, abs, atan2, pi = math.sin, math.cos, math.min, math.max, math.abs, math.atan2, math.pi
+
+-- How people behave towards each other is up to the engine. These are off, unless somebody wants them.
+for _, name in ipairs({ "around", "knocks" }) do plugin.set_parameter("crowd." .. name, settings[name]) end
+plugin.on_setting = function(name, value)
+	if name == "around" or name == "knocks" then plugin.set_parameter("crowd." .. name, value) end
+end
 
 local start = scene.entry(0) or { x = 0, y = 0, z = 0, yaw = 0 }
 local hero = plugin.person("man.lua", start.x, start.y, start.z, start.yaw)
@@ -45,9 +51,9 @@ local pushes, blows = { 0.8, 1, 0.4, 1.3 }, 0
 
 plugin.on_hit(function(who, other, hit)
 	if who ~= hero and other ~= hero then return end
-	-- What lands on a staff only shakes him.
+	-- What lands on a staff only shakes him, and the hero fights on whatever hits him.
 	local caught = hit.bone == "staff"
-	local push = caught and 0.4 or 0.6
+	local push = 0.4
 	if who == hero and not caught then
 		blows = blows + 1
 		push = pushes[blows % #pushes + 1] * settings.push
@@ -67,10 +73,9 @@ plugin.on_hit(function(who, other, hit)
 	other:hold(stop)
 end)
 
--- The two who are nearest go up to the hero and strike. The others wait around them.
-local function surround(now)
-	if #men < settings.men then come(#men + 1) end
-	local x, y = hero:place()
+-- Everybody who is on his feet, the nearest to the hero first. Whoever does not get up any more comes back
+-- after a while.
+local function on_their_feet(now, x, y)
 	local up = {}
 	for n, man in ipairs(men) do
 		local mx, my = man:place()
@@ -78,7 +83,6 @@ local function surround(now)
 			down[man] = nil
 			up[#up + 1] = { man = man, x = mx, y = my, far = math.sqrt((mx - x) ^ 2 + (my - y) ^ 2), angle = atan2(x - mx, my - y) }
 		elseif life[man] <= 0 then
-			-- Whoever does not get up any more comes back after a while.
 			down[man] = down[man] or now
 			if now - down[man] > 4 then
 				man:move(around(n + now))
@@ -88,6 +92,19 @@ local function surround(now)
 		end
 	end
 	table.sort(up, function(a, b) return a.far < b.far end)
+	return up
+end
+
+-- All of them run straight at the hero, and whoever is close enough strikes. The rest push from behind.
+local function press(up, now, x, y)
+	for _, one in ipairs(up) do
+		one.man:set("speed", max(0, min(3.4, (one.far - 0.7) * 3)))
+		strike(one.man, x, y, one.far < 1.7 and not hero:state().flies and now or -1, 1 + 2 * math.random())
+	end
+end
+
+-- Or each one has a place of his own around the hero: the two who are nearest strike, and the others wait.
+local function surround(up, now, x, y)
 	for rank, one in ipairs(up) do
 		local man, ring, apart = one.man, rank <= 2 and 1.65 or 3.3, rank <= 2 and 1.2 or 0.7
 		-- Nobody stands where somebody else does who is nearer.
@@ -105,6 +122,13 @@ local function surround(now)
 			strike(man, x, y, near and now or -1, 2.4 + 2 * math.random())
 		end
 	end
+end
+
+local function command(now)
+	if #men < settings.men then come(#men + 1) end
+	local x, y = hero:place()
+	local up = on_their_feet(now, x, y);
+	(settings.places and surround or press)(up, now, x, y)
 	return up[1]
 end
 
@@ -134,7 +158,7 @@ end
 
 plugin.on_step(function(step)
 	local playing = play(step)
-	local nearest = surround(step.time)
+	local nearest = command(step.time)
 	if not playing then
 		-- He fights by himself: up to whoever is nearest, and strikes.
 		look = look + 0.15 * step.length
@@ -143,7 +167,7 @@ plugin.on_step(function(step)
 	end
 	local x, y, z = hero:place()
 	-- Farther away and higher up if there are many.
-	local far, down = 4 + 0.2 * settings.men, pitch - 0.01 * settings.men
+	local far, down = 3.6 + 0.08 * settings.men, pitch - 0.006 * settings.men
 	local back, above = far * cos(down), 1.3 - far * sin(down)
 	plugin.set_view({ x = x + sin(look) * back, y = y - cos(look) * back, z = z + above, yaw = look, pitch = down, fov = math.rad(55) })
 end)

@@ -43,7 +43,7 @@ OpenWarband needs the game that you own, for its models, pictures, scenes and te
 - Reads models and motions from GLB, glTF, FBX, PMX, VMD, BVH, OBJ, SMD and BRF. A skeleton can have up to 65,536 bones. [Reading models](docs/model.md) lists what each format loses
 - A script can place every bone, 60 times a second. The same input gave the same bones, to the last bit, at 15, 60 and 144 pictures a second
 - One [text file](docs/motion.md) says how a figure moves. Any two movements join without a jump, and feet stay where they come down
-- People stagger, slide, are thrown against walls and into each other, and get up from the pose they lie in. Whoever walks goes around others. A program [films them](docs/motion-tutorial.md) without a window
+- People stagger, slide, are thrown against walls, and get up from the pose they lie in. In a crowd they press in on one man as closely as [in the original](docs/measurements.md#crowd). A program [films them](docs/motion-tutorial.md) without a window
 - [Plugins](docs/script.md#people) put people there who follow these files, send them somewhere, and hear who hits whom. A file is read again when it is saved
 - [ ] Skeletons change while the game runs: limbs come off, enemies are held, a part of the body is handed over to physics
 - [ ] Hair, skirts and capes swing, and MMD models dance with them

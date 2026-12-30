@@ -921,6 +921,64 @@ pub const FUNCTIONS: &[Function] = &[
         changes: true,
     },
     Function {
+        path: "plugin.set_parameter",
+        takes: &[
+            field(
+                "name",
+                Kind::Text,
+                "One of [`plugin.parameters()`](#plugin-parameters), such as `crowd.around`.",
+                "[`plugin.parameters()`](#plugin-parameters) 里的一个，例如 `crowd.around`。",
+            ),
+            field(
+                "value",
+                Kind::Anything,
+                "A number, or true or false for what is on or off. The nearest number that is allowed is taken.",
+                "数字；只有开和关的是 true 或 false。超出范围时取最近的。",
+            ),
+        ],
+        gives: Gives::Nothing,
+        text: text(
+            "Changes a number of the engine for everybody, from the next step on, such as how [people in a crowd](motion.md#crowds) behave towards each other. If several plugins set the same one, the last counts. When a plugin ends, what it has set ends with it.",
+            "改变引擎的一个数值，下一步起对所有人起作用，例如[人多时](motion.md#crowds)怎样相处。几个插件都设了同一个时，最后设的算。插件停止时，它设的也一起失效。",
+        ),
+        changes: true,
+    },
+    Function {
+        path: "plugin.parameters",
+        takes: &[],
+        gives: Gives::List(
+            &[
+                field("name", Kind::Text, "", ""),
+                field(
+                    "value",
+                    Kind::Anything,
+                    "What it is at present: a number, or true or false.",
+                    "现在的值：数字，或 true、false。",
+                ),
+                field(
+                    "start",
+                    Kind::Anything,
+                    "What it is if nobody changes it.",
+                    "没有人改时的值。",
+                ),
+                maybe("from", Kind::Number, "The limits of a number.", "数字的范围。"),
+                maybe("to", Kind::Number, "", ""),
+                field(
+                    "text",
+                    Kind::Text,
+                    "What it does, in the language of the player.",
+                    "它的作用，用玩家的语言写。",
+                ),
+            ],
+            text("", ""),
+        ),
+        text: text(
+            "Lists the numbers of the engine that can be changed while the game runs.",
+            "列出游戏运行时可以改的引擎数值。",
+        ),
+        changes: false,
+    },
+    Function {
         path: "plugin.scene.people",
         takes: &[
             field("x", Kind::Number, "The middle of a ball, in metres.", "球心，米。"),

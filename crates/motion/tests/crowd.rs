@@ -3,7 +3,9 @@
 mod support;
 
 use glam::Vec3;
-use openwarband_motion::{Cause, Figure, Graph, Person, PersonId, STEP, Target, Told, Whom, World};
+use openwarband_motion::{
+    Cause, Figure, Graph, PARAMETERS, Person, PersonId, STEP, Target, Told, Whom, World,
+};
 use std::{f32::consts::PI, sync::Arc};
 use support::{MAN_MOVES, man};
 
@@ -17,6 +19,15 @@ struct Game {
 }
 
 impl Game {
+    /// People who go around each other, and bodies that knock over whoever stands in their way.
+    fn careful() -> Self {
+        let mut game = Self::new();
+        for (name, value) in [("around", 1.0), ("knocks", 1.0), ("width", 0.34), ("press", 5.0)] {
+            assert!(game.world.set_parameter(&format!("crowd.{name}"), value));
+        }
+        game
+    }
+
     fn new() -> Self {
         let (figure, graph) = man();
         let mut world = World::new();
@@ -56,7 +67,7 @@ impl Game {
 
 #[test]
 fn two_who_walk_towards_each_other_pass_by() {
-    let mut game = Game::new();
+    let mut game = Game::careful();
     let one = game.add(0.0, -4.0, 0.0, 1.4);
     let two = game.add(0.0, 4.0, PI, 1.4);
     let mut nearest = f32::MAX;
@@ -72,7 +83,7 @@ fn two_who_walk_towards_each_other_pass_by() {
 
 #[test]
 fn somebody_goes_around_one_who_stands_there_and_moves_him_no_more_than_a_little() {
-    let mut game = Game::new();
+    let mut game = Game::careful();
     let walks = game.add(0.0, -3.0, 0.0, 1.4);
     let stands = game.add(0.0, 0.0, 0.0, 0.0);
     let mut nearest = f32::MAX;
@@ -87,7 +98,7 @@ fn somebody_goes_around_one_who_stands_there_and_moves_him_no_more_than_a_little
 
 #[test]
 fn nobody_gets_into_a_target_and_whoever_it_goes_into_gives_way() {
-    let mut game = Game::new();
+    let mut game = Game::careful();
     let hero = Target { at: Vec3::ZERO, radius: 0.35, height: 1.8 };
     let hero = game.world.add_target(hero);
     let all: Vec<PersonId> = (0..12)
@@ -118,7 +129,7 @@ fn nobody_gets_into_a_target_and_whoever_it_goes_into_gives_way() {
 
 #[test]
 fn those_who_are_put_into_each_other_come_apart_without_a_jump() {
-    let mut game = Game::new();
+    let mut game = Game::careful();
     let all: Vec<PersonId> = (0..5).map(|_| game.add(1.0, 1.0, 0.0, 0.0)).collect();
     let mut last = all.iter().map(|id| game.at(*id)).collect::<Vec<_>>();
     let mut fastest = 0.0f32;
@@ -135,10 +146,10 @@ fn those_who_are_put_into_each_other_come_apart_without_a_jump() {
 
 #[test]
 fn whoever_is_alone_goes_as_before() {
-    let mut game = Game::new();
+    let mut game = Game::careful();
     let one = game.add(0.0, 0.0, 0.0, 1.4);
     game.add(30.0, 0.0, 0.0, 0.0);
-    let mut alone = Game::new();
+    let mut alone = Game::careful();
     let other = alone.add(0.0, 0.0, 0.0, 1.4);
     for _ in 0..200 {
         game.world.step();
@@ -149,7 +160,7 @@ fn whoever_is_alone_goes_as_before() {
 
 #[test]
 fn a_body_that_flies_knocks_somebody_over_and_is_slowed_down() {
-    let mut game = Game::new();
+    let mut game = Game::careful();
     let flies = game.add(0.0, 0.0, 0.0, 0.0);
     let stands = game.add(0.0, 1.5, PI, 0.0);
     (0..10).for_each(|_| game.world.step());
@@ -172,7 +183,7 @@ fn a_body_that_flies_knocks_somebody_over_and_is_slowed_down() {
 
 #[test]
 fn a_light_touch_makes_him_take_a_step() {
-    let mut game = Game::new();
+    let mut game = Game::careful();
     let flies = game.add(0.0, 0.0, 0.0, 0.0);
     let stands = game.add(0.45, 2.0, PI, 0.0);
     (0..10).for_each(|_| game.world.step());
@@ -190,7 +201,7 @@ fn a_light_touch_makes_him_take_a_step() {
 
 #[test]
 fn a_graph_that_waits_for_nothing_of_the_kind_leaves_him_standing_like_a_post() {
-    let mut game = Game::new();
+    let mut game = Game::careful();
     let text = MAN_MOVES.replace("on = \"bumped\"", "on = \"nothing\"");
     let graph = Graph::read(&text, "man.lua", &game.figure).unwrap_or_else(|p| panic!("{}", p[0]));
     game.graph = Arc::new(graph);
@@ -213,7 +224,7 @@ fn a_graph_that_waits_for_nothing_of_the_kind_leaves_him_standing_like_a_post() 
 
 #[test]
 fn a_body_stops_at_a_target() {
-    let mut game = Game::new();
+    let mut game = Game::careful();
     game.world.add_target(Target { at: Vec3::Y * 1.5, radius: 0.35, height: 1.8 });
     let flies = game.add(0.0, 0.0, 0.0, 0.0);
     (0..10).for_each(|_| game.world.step());
@@ -229,7 +240,7 @@ fn a_body_stops_at_a_target() {
 
 #[test]
 fn whoever_is_thrown_out_of_a_crowd_that_stands_in_him_gets_away() {
-    let mut game = Game::new();
+    let mut game = Game::careful();
     game.world.add_target(Target { at: Vec3::Y * 0.2, radius: 0.35, height: 1.8 });
     let flies = game.add(0.0, 0.0, 0.0, 0.0);
     game.world.step();
@@ -240,7 +251,7 @@ fn whoever_is_thrown_out_of_a_crowd_that_stands_in_him_gets_away() {
 
 #[test]
 fn people_walk_over_somebody_who_lies_there() {
-    let mut game = Game::new();
+    let mut game = Game::careful();
     let lies = game.add(0.0, 0.0, 0.0, 0.0);
     game.world.person_mut(lies).unwrap().alive = false;
     game.throw(lies, 0.0, 1.0, 6.0);
@@ -254,7 +265,7 @@ fn people_walk_over_somebody_who_lies_there() {
 
 /// Where every bone of forty people is who are thrown into each other.
 fn heap(threads: usize) -> Vec<Vec3> {
-    let mut game = Game::new();
+    let mut game = Game::careful();
     game.world.use_threads(threads);
     let all: Vec<PersonId> = (0..40)
         .map(|n| game.add((n % 8) as f32 * 0.8, (n / 8) as f32 * 0.9, n as f32, 0.0))
@@ -278,7 +289,7 @@ fn the_number_of_threads_changes_not_one_bit() {
 
 #[test]
 fn whoever_is_thrown_into_a_crowd_is_told_with_what_has_thrown_him() {
-    let mut game = Game::new();
+    let mut game = Game::careful();
     let hero = game.world.add_target(Target { at: Vec3::Y * -3.0, radius: 0.35, height: 1.8 });
     let one = game.add(0.0, 0.0, 0.0, 0.0);
     let two = game.add(0.0, 1.5, PI, 0.0);
@@ -319,7 +330,7 @@ fn whoever_is_thrown_into_a_crowd_is_told_with_what_has_thrown_him() {
 
 #[test]
 fn walls_and_the_ground_are_told_once_each_with_the_way_they_face() {
-    let mut game = Game::new();
+    let mut game = Game::careful();
     let c = |x: f32, z: f32| Vec3::new(x * 10.0, 3.0, z * 10.0);
     let wall = [c(-1.0, 0.0), c(1.0, 0.0), c(1.0, 1.0), c(-1.0, 0.0), c(1.0, 1.0), c(-1.0, 1.0)];
     game.world.add_solid(&wall).unwrap();
@@ -343,7 +354,7 @@ fn walls_and_the_ground_are_told_once_each_with_the_way_they_face() {
 #[test]
 fn a_fall_from_a_height_is_told_and_a_stumble_is_not() {
     let fall = |height: f32| {
-        let mut game = Game::new();
+        let mut game = Game::careful();
         let c = |x: f32, y: f32| Vec3::new(x, y * 2.0 - 1.9, height);
         let roof = [c(-1., -1.), c(1., -1.), c(1., 1.), c(-1., -1.), c(1., 1.), c(-1., 1.)];
         game.world.add_solid(&roof).unwrap();
@@ -358,4 +369,97 @@ fn a_fall_from_a_height_is_told_and_a_stumble_is_not() {
     let (low, high) = (fall(0.0), fall(8.0));
     println!("{low:.1} m/s on level ground, {high:.1} m/s from 8 m");
     assert!((10.0..15.0).contains(&high) && low < 6.0);
+}
+
+#[test]
+fn whoever_walks_goes_straight_on_and_squeezes_past_others() {
+    let mut game = Game::new();
+    let walks = game.add(0.05, -3.0, 0.0, 1.4);
+    let stands = game.add(0.0, 0.0, 0.0, 0.0);
+    let (mut aside, mut past) = (0.0f32, None);
+    for step in 0..720 {
+        game.world.step();
+        aside = aside.max(game.at(walks).x.abs());
+        if past.is_none() && game.at(walks).y > 1.0 {
+            past = Some(step as f32 * STEP);
+        }
+    }
+    println!(
+        "he is past after {past:?} s, {aside:.2} m aside; the other one is at {}",
+        game.at(stands)
+    );
+    // Alone he needs 2.9 s for these four metres.
+    assert!((3.0..8.0).contains(&past.expect("he does not get past")));
+    assert!(aside < 0.6 && game.at(stands).length() < 1.0);
+}
+
+#[test]
+fn a_crowd_presses_close_to_one_place_but_nobody_is_where_another_one_is() {
+    let mut game = Game::new();
+    let all: Vec<PersonId> = (0..15)
+        .map(|n| {
+            let angle = n as f32 * 2.4;
+            game.add(5.0 * angle.sin(), -5.0 * angle.cos(), angle, 2.0)
+        })
+        .collect();
+    for _ in 0..480 {
+        for id in &all {
+            let way = -game.at(*id);
+            let person = game.world.person_mut(*id).unwrap();
+            person.facing = Some((-way.x).atan2(way.y));
+            person.set("speed", if way.length() > 1.5 { 2.0 } else { 0.0 });
+        }
+        game.world.step();
+    }
+    let far: Vec<f32> = all.iter().map(|id| game.at(*id).length()).collect();
+    let farthest = far.iter().copied().fold(0.0, f32::max);
+    println!("the last one is {farthest:.2} m away, and two are {:.2} m apart", game.nearest(&all));
+    assert!(farthest < 2.4, "{far:?}");
+    assert!((0.6..0.9).contains(&game.nearest(&all)), "{}", game.nearest(&all));
+}
+
+#[test]
+fn a_body_flies_through_people_who_are_only_told_a_light_push() {
+    let mut game = Game::new();
+    let flies = game.add(0.0, 0.0, 0.0, 0.0);
+    let stands = game.add(0.0, 1.5, PI, 0.0);
+    let mut alone = Game::new();
+    let other = alone.add(0.0, 0.0, 0.0, 0.0);
+    for game in [&mut game, &mut alone] {
+        (0..10).for_each(|_| game.world.step());
+        game.throw(PersonId(2), 0.0, 1.0, 6.0);
+        (0..200).for_each(|_| game.world.step());
+    }
+    assert_eq!((flies, other), (PersonId(2), PersonId(2)));
+    // Not a bit of his way is another one.
+    assert_eq!(game.at(flies), alone.at(other));
+    assert_ne!(game.state(stands), "thrown");
+    let bumps = game.world.take_bumps();
+    let hit = bumps.iter().find(|bump| bump.whom == Some(Whom::Person(stands))).unwrap();
+    assert!(hit.push > 0.0 && hit.push < 0.31, "{hit:?}");
+}
+
+#[test]
+fn parameters_have_limits_and_are_on_the_pages() {
+    let mut world = World::new();
+    let pages =
+        [include_str!("../../../docs/motion.md"), include_str!("../../../docs/zh-CN/motion.md")];
+    for parameter in &PARAMETERS {
+        let name = parameter.name;
+        assert_eq!(world.parameter(name), Some(parameter.start), "{name}");
+        assert!(world.set_parameter(name, 1e9) && world.parameter(name) == Some(parameter.to));
+        assert!(
+            !world.set_parameter(name, f32::NAN) && world.parameter(name) == Some(parameter.to)
+        );
+        assert!(world.set_parameter(name, parameter.start));
+        let start = match (parameter.switch, parameter.start > 0.5) {
+            (true, on) => ["off", "on"][usize::from(on)].to_owned(),
+            (false, _) => parameter.start.to_string(),
+        };
+        let row = format!("| `{name}` | {start} |");
+        assert!(pages[0].contains(&row), "docs/motion.md has no line that begins with {row}");
+        let row = row.replace("| off |", "| 关 |").replace("| on |", "| 开 |");
+        assert!(pages[1].contains(&row), "docs/zh-CN/motion.md has no line with {row}");
+    }
+    assert!(!world.set_parameter("crowd.arround", 1.0) && world.parameter("crowd").is_none());
 }

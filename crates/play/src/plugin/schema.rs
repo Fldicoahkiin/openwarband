@@ -94,7 +94,8 @@ impl Function {
             | Gives::Filled(fields, _)
             | Gives::List(fields, _)
             | Gives::Values(fields, _) => fields.iter().all(|f| {
-                simple(f.kind) || matches!(f.kind, Kind::Material | Kind::Out | Kind::Who)
+                simple(f.kind)
+                    || matches!(f.kind, Kind::Material | Kind::Out | Kind::Who | Kind::Anything)
             }),
         };
         // A person has a number. Other objects belong to a plugin.

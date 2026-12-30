@@ -16,6 +16,7 @@ mod leftover;
 mod movement;
 #[cfg(test)]
 mod pairs;
+mod parameters;
 mod person;
 mod physique;
 mod playing;
@@ -34,6 +35,7 @@ pub use graph::{
 pub use leftover::{Fade, Leftover};
 pub use movement::{About, Movement, Stand, abouts};
 pub use openwarband_table::{Language, Problem, Words};
+pub use parameters::{PARAMETERS, Parameter};
 pub use person::{Blow, Doing, Person, STEP};
 pub use physique::{Joint, Part, Physique};
 pub use playing::{Cause, Told};

@@ -255,7 +255,7 @@ end)
 - 所有插件的人都在同一个世界里，能互相打中。插件重新加载时，它的人一起拿掉。
 - `man:place()` 返回四个数，`state`、`bone`、`get_pose` 和 `scene.people` 能写进给它们的表。有几百个人时，这样不会留下垃圾。
 - 游戏运行时保存动画图，用它的人都换成新的一版，插件接着运行。保存模型会重新加载插件。
-- 走路的人互相[让路](motion.md#blows)，也让开 target；被打飞的人会撞到别人。插件不用为此做什么。
+- [人多的时候](motion.md#crowds)，每个人照直走，互相挤开，target 不让任何人。`plugin.set_parameter("crowd.around", true)` 让他们互相绕开，`crowd.knocks` 让被打飞的人撞倒别人。
 
 <a id="between"></a>
 ## 两步之间

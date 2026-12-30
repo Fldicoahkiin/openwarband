@@ -42,6 +42,8 @@
 | [`plugin.target(x, y, z, radius, height)`](#plugin-target) | 放一个打得中的东西，不画出来 | 是 |  |
 | [`target:move(x, y, z[, height])`](#target-move) | 移到一个位置 | 是 |  |
 | [`target:remove()`](#target-remove) | 拿掉它 | 是 |  |
+| [`plugin.set_parameter(name, value)`](#plugin-set-parameter) | 改变引擎的一个数值，下一步起对所有人起作用，例如[人多时](motion | 是 |  |
+| [`plugin.parameters()`](#plugin-parameters) | 列出游戏运行时可以改的引擎数值 |  | 是 |
 | [`plugin.scene.people(x, y, z, radius, dx, dy, dz[, options])`](#plugin-scene-people) | 找出一个球碰到的所有人 |  | 是 |
 | [`plugin.shapes()`](#plugin-shapes) | 用来放每次新写的三角形 | 是 |  |
 | [`shapes:triangles(vertices[, options])`](#shapes-triangles) | 给下一张画面加上三角形，按给出的顺序画 | 是 |  |
@@ -465,6 +467,31 @@
 ## `target:remove()`
 
 拿掉它。
+
+<a id="plugin-set-parameter"></a>
+## `plugin.set_parameter(name, value)`
+
+改变引擎的一个数值，下一步起对所有人起作用，例如[人多时](motion.md#crowds)怎样相处。几个插件都设了同一个时，最后设的算。插件停止时，它设的也一起失效。
+
+| | | |
+|---|---|---|
+| `name` | 文字 | [`plugin.parameters()`](#plugin-parameters) 里的一个，例如 `crowd.around`。 |
+| `value` |  | 数字；只有开和关的是 true 或 false。超出范围时取最近的。 |
+
+<a id="plugin-parameters"></a>
+## `plugin.parameters()`
+
+列出游戏运行时可以改的引擎数值。
+
+返回一个列表，每一项是一张表。
+
+| | | |
+|---|---|---|
+| `name` | 文字 |  |
+| `value` |  | 现在的值：数字，或 true、false。 |
+| `start` |  | 没有人改时的值。 |
+| `from` `to` | 数字，不一定有 | 数字的范围。 |
+| `text` | 文字 | 它的作用，用玩家的语言写。 |
 
 <a id="plugin-scene-people"></a>
 ## `plugin.scene.people(x, y, z, radius, dx, dy, dz[, options])`

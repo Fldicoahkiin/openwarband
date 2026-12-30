@@ -1,21 +1,21 @@
 //! People who make room for each other.
 
-use crate::{Person, PersonId, STEP, Target, TargetId, Whom, World};
+use crate::{Person, PersonId, STEP, Target, TargetId, Whom, World, parameters::Crowding};
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
-/// How wide the trunk of somebody is, as a share of the height: half of what others keep clear of.
+/// How wide the trunk of somebody is for walls, as a share of the height: half of what he needs to pass.
 pub(crate) const TRUNK: f32 = 0.17;
 /// Metres per second and second at which people slow down before others, and at which they turn aside.
 const SLOWS: f32 = 3.0;
 const TURNS_ASIDE: f32 = 20.0;
-/// How many times a second those who stand in each other come apart by what they are too close, and
-/// how many metres a second they go for that at most.
-const PARTS: f32 = 5.0;
-const MOST_PART: f32 = 1.5;
+/// How much of his way past somebody he loses who presses against him.
+const RUBS: f32 = 0.4;
+/// Metres a second that somebody is pressed aside at most.
+const MOST_PART: f32 = 2.5;
 /// How many directions to each side of his own somebody looks into, and the radians between them.
 const LOOKS: i32 = 7;
 const BESIDE: f32 = 0.2;
@@ -46,6 +46,7 @@ pub(crate) struct Crowd {
     /// From left to right.
     all: Vec<Stander>,
     widest: f32,
+    rules: Crowding,
     /// Nanoseconds for which people have looked for room, if that is to be known.
     took: Option<AtomicU64>,
 }
@@ -70,7 +71,7 @@ impl Target {
 impl World {
     pub(crate) fn crowd(&self) -> Crowd {
         let people = self.people.iter().filter(|(_, one)| !one.person.loose);
-        let people = people.map(|(id, one)| one.person.stander(*id));
+        let people = people.map(|(id, one)| one.person.stander(*id, self.crowding.width));
         let targets = self.targets.iter().map(|(id, mark)| Stander {
             whom: Whom::Target(*id),
             at: mark.target.at,
@@ -82,18 +83,18 @@ impl World {
             people.chain(targets).filter(|one| one.at.is_finite() && one.radius >= 0.0).collect();
         all.sort_by(|a, b| a.at.x.total_cmp(&b.at.x).then(a.whom.cmp(&b.whom)));
         let widest = all.iter().map(|one| one.radius).fold(0.0, f32::max);
-        Crowd { all, widest, took: self.watched.then(AtomicU64::default) }
+        Crowd { all, widest, rules: self.crowding, took: self.watched.then(AtomicU64::default) }
     }
 }
 
 impl Person {
-    pub(crate) fn stander(&self, id: PersonId) -> Stander {
+    pub(crate) fn stander(&self, id: PersonId, width: f32) -> Stander {
         let height = self.figure.height;
         let speed = (self.before[0].root.at - self.before[1].root.at) / STEP;
         Stander {
             whom: Whom::Person(id),
             at: self.root.at,
-            radius: height * TRUNK,
+            radius: height * width * 0.5,
             height,
             speed: if self.is_held() { Vec3::ZERO } else { speed },
         }
@@ -101,6 +102,10 @@ impl Person {
 }
 
 impl Crowd {
+    pub fn width(&self) -> f32 {
+        self.rules.width
+    }
+
     pub fn took(&self) -> Duration {
         Duration::from_nanos(self.took.as_ref().map_or(0, |took| took.load(Ordering::Relaxed)))
     }
@@ -121,9 +126,9 @@ impl Crowd {
             .collect()
     }
 
-    /// The speed with which somebody runs into nobody. He slows down before others, goes around them if
-    /// he is on his way, and comes apart from those whom he stands in. Of two people each one does half
-    /// of it, and beside a target he does all.
+    /// The way that somebody takes among others. They press each other apart, and that is all, unless
+    /// they go around each other: then he slows down before others, too, and looks for a free way. Of two
+    /// people each one gives way by half, and beside a target he does all of it.
     pub fn make_room(&self, own: &Stander, speed: Vec3, yielding: &mut Yielding) -> Vec3 {
         let Some(took) = &self.took else { return self.room(own, speed, yielding) };
         let start = Instant::now();
@@ -135,17 +140,24 @@ impl Crowd {
     fn room(&self, own: &Stander, speed: Vec3, yielding: &mut Yielding) -> Vec3 {
         let wanted = speed.xy();
         let fast = wanted.length();
-        let mut near = self.near(own, (fast * fast / (2.0 * SLOWS)).max(fast * FREE) + 0.1);
+        let ahead = (fast * fast / (2.0 * SLOWS)).max(fast * FREE) + 0.1;
+        let mut near = self.near(own, if self.rules.around { ahead } else { 0.0 });
         // What cannot give way has the last word.
         near.sort_by_key(|one| matches!(one.whom, Whom::Target(_)));
+        let press = self.rules.press;
         let goes = if near.is_empty() {
             wanted
+        } else if !self.rules.around {
+            let slowed =
+                near.iter().fold(wanted, |speed, other| own.slowed(other, speed, self.rules.soft));
+            let pressed: Vec2 = near.iter().map(|other| own.pressed(other, press)).sum();
+            slowed + pressed.clamp_length_max(MOST_PART)
         } else {
             let mut speed = own.around(&near, wanted, yielding);
             // One may push him into the next, so it is gone through several times.
             for _ in 0..3 {
                 for other in &near {
-                    let (way, most) = own.most(other);
+                    let (way, most) = own.most(other, press);
                     speed += way * (most - speed.dot(way)).min(0.0);
                 }
             }
@@ -199,13 +211,37 @@ impl Stander {
         if deep <= 0.0 { f32::MAX } else { ((toward - deep.sqrt()) / fast).max(0.0) }
     }
 
-    /// The direction to somebody else, and how fast he may go there at most.
-    fn most(&self, other: &Self) -> (Vec2, f32) {
+    /// The direction to somebody else, and how many metres are left between them.
+    fn way(&self, other: &Self) -> (Vec2, f32) {
         let apart = other.at.xy() - self.at.xy();
         // Two who stand in the same place go apart along X.
         let aside = if self.whom < other.whom { Vec2::X } else { Vec2::NEG_X };
         let way = apart.try_normalize().unwrap_or(aside);
-        let left = apart.length() - self.radius - other.radius;
+        (way, apart.length() - self.radius - other.radius)
+    }
+
+    /// What is left of a speed that leads into somebody else: the deeper he is in him, the less. After
+    /// `soft` metres he gets no farther.
+    fn slowed(&self, other: &Self, speed: Vec2, soft: f32) -> Vec2 {
+        let (way, left) = self.way(other);
+        let into = (speed - other.speed.xy()).dot(way).min(speed.dot(way)).max(0.0);
+        let deep = (-left / soft.max(1e-3)).clamp(0.0, 1.0);
+        // He does not slip past him easily, either.
+        let rubs = if into > 0.0 { 1.0 - RUBS * deep } else { 1.0 };
+        let toward = way * speed.dot(way);
+        (speed - toward) * rubs + toward - way * (into * deep)
+    }
+
+    /// How fast somebody who is too close presses him away.
+    fn pressed(&self, other: &Self, press: f32) -> Vec2 {
+        let (way, left) = self.way(other);
+        let share = if matches!(other.whom, Whom::Person(_)) { 0.5 } else { 1.0 };
+        way * (left.min(0.0) * press * share)
+    }
+
+    /// The direction to somebody else, and how fast he may go there at most.
+    fn most(&self, other: &Self, press: f32) -> (Vec2, f32) {
+        let (way, left) = self.way(other);
         let both = matches!(other.whom, Whom::Person(_));
         let theirs = other.speed.xy().dot(way);
         if left > 0.0 {
@@ -213,7 +249,7 @@ impl Stander {
             let share = if both && theirs < -GOES { 0.5 } else { 1.0 };
             return (way, theirs.max(0.0) + (2.0 * SLOWS * left).sqrt() * share);
         }
-        let parts = (-left * PARTS).min(MOST_PART);
+        let parts = (-left * press).min(MOST_PART);
         if both { (way, -parts * 0.5) } else { (way, theirs.min(0.0) - parts) }
     }
 }

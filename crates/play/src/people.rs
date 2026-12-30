@@ -4,7 +4,9 @@
 use crate::{BodyId, Bone, Scene, ShapeId, plugin::files, world::Owner};
 use glam::{DVec3, Vec3, Vec3A};
 use openwarband_motion as motion;
-use openwarband_motion::{Graph, GraphFile, Person, PersonId, SolidId, Target, TargetId, Whom};
+use openwarband_motion::{
+    Graph, GraphFile, PARAMETERS, Parameter, Person, PersonId, SolidId, Target, TargetId, Whom,
+};
 use openwarband_words::{Words, say};
 use std::{
     collections::BTreeMap,
@@ -109,6 +111,8 @@ pub struct People {
     /// What stands in the scene, as people see it, and which state of the scene that is.
     solid: BTreeMap<ShapeId, Option<SolidId>>,
     changes: Option<u64>,
+    /// Parameters that plugins have set. Of several for the same one, the last counts.
+    parameters: Vec<(Owner, &'static Parameter, f32)>,
 }
 
 impl std::fmt::Debug for People {
@@ -286,6 +290,25 @@ impl People {
         self.world.remove_target(id)
     }
 
+    /// Every parameter with its present value.
+    pub fn parameters(&self) -> impl Iterator<Item = (&'static Parameter, f32)> {
+        let value = |parameter: &Parameter| self.world.parameter(parameter.name);
+        PARAMETERS.iter().map(move |one| (one, value(one).unwrap_or(one.start)))
+    }
+
+    /// Changes one for as long as the plugin runs that asks for it.
+    pub fn set_parameter(&mut self, owner: Owner, parameter: &'static Parameter, value: f32) {
+        self.parameters.retain(|(o, p, _)| *o != owner || p.name != parameter.name);
+        self.parameters.push((owner, parameter, value));
+        self.apply(parameter);
+    }
+
+    fn apply(&mut self, parameter: &'static Parameter) {
+        let last = self.parameters.iter().rfind(|(_, p, _)| p.name == parameter.name);
+        let value = last.map_or(parameter.start, |(.., value)| *value);
+        self.world.set_parameter(parameter.name, value);
+    }
+
     fn who(&self, whom: Whom) -> Option<Who> {
         match whom {
             Whom::Person(id) => self.of_person.get(&id).copied().map(Who::Person),
@@ -439,6 +462,8 @@ impl People {
         let of = |(number, of): (&u32, &(Owner, TargetId))| (of.0 == owner).then_some(*number);
         let targets: Vec<u32> = self.targets.iter().filter_map(of).collect();
         targets.into_iter().for_each(|number| _ = self.remove_target(number));
+        let own: Vec<_> = self.parameters.extract_if(.., |(o, ..)| *o == owner).collect();
+        own.iter().for_each(|(_, parameter, _)| self.apply(parameter));
         self.models.retain(|(o, _), _| *o != owner);
         self.graphs.retain(|(o, ..), _| *o != owner);
     }

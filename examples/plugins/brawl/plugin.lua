@@ -7,6 +7,9 @@ return {
 	},
 	settings = {
 		men = { order = 1, name = { zh = "几个人", en = "Men" }, default = 5, min = 1, max = 20, step = 1 },
+		places = { order = 3, name = { zh = "各站各的位置", en = "Each has a place" }, default = false },
+		around = { order = 4, name = { zh = "互相绕开", en = "Go around each other" }, default = false },
+		knocks = { order = 5, name = { zh = "被打飞的人撞倒别人", en = "Those who fly knock over others" }, default = false },
 		push = { order = 2, name = { zh = "推多远（米）", en = "Push in metres" }, default = 7, min = 1, max = 20, step = 1 },
 	},
 }

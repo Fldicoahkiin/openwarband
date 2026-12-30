@@ -110,7 +110,7 @@ cargo run --release -p openwarband-motion --example act -- film examples/figure/
 <a id="blows"></a>
 ## 4. 挨打
 
-现在有人打他。把下面这些加进文件：`given` 放进 `takes`，四个状态放进 `states`，规则放在 `go` 的最前面，因为只走第一条符合的：
+现在有人打他。把下面这些加进文件：`given` 放进 `takes`，四个状态放进 `states`，`adds` 放在 `go` 前面，规则放在 `go` 的最前面，因为只走第一条符合的：
 
 ```lua
 takes = {
@@ -133,18 +133,25 @@ get_up = { play = { front = "get_up_front", back = "get_up_back" } },
 ```
 
 ```lua
+adds = {
+	jolt = { bend = { spine1 = 0.10, chest = 0.12, head = 0.25 }, over = 0.35 },
+},
+```
+
+```lua
 { from = "any", to = "thrown", on = "struck", when = "push > 5" },
 { from = "thrown", to = "thrown", on = "struck" },
 { from = "any", to = "pushed", on = "struck", when = "push > 1", over = 0.06 },
 { from = "any", to = "stagger", on = "struck", over = 0.06 },
+{ from = "any", add = "jolt", on = "bumped" },
 { from = "any", to = "thrown", on = "bumped", when = "push > 0.8" },
-{ from = "any", to = "stagger", on = "bumped", over = 0.06 },
+{ from = "any", to = "stagger", on = "bumped", when = "push > 0.4", over = 0.06 },
 { from = { "stagger", "pushed" }, to = "stand", when = "done" },
 { from = "thrown", to = "get_up", when = "at_rest > 0.8 and alive" },
 { from = "get_up", to = "stand", when = "done" },
 ```
 
-每次挨打都写明推多少米。1 米以内他退几步，5 米以内两脚滑着退，再大就飞出去。`push = true` 让他正好停在那么远的地方。`given` 是方向，用来选动作。`thrown` 把身体交给物理；躺着不动 0.8 秒后，他按趴着还是躺着的样子爬起来。`bumped` 由引擎自己发，发给被飞来的人撞到的那个人。
+每次挨打都写明推多少米。1 米以内他退几步，5 米以内两脚滑着退，再大就飞出去。`push = true` 让他正好停在那么远的地方。`given` 是方向，用来选动作。`thrown` 把身体交给物理；躺着不动 0.8 秒后，他按趴着还是躺着的样子爬起来。`bumped` 由引擎自己发，发给被飞来的人撞到的那个人。一开始它只是轻轻一推，只让他晃一下：[`adds`](motion.md#adds) 把晃动叠在他正在做的事上面。打开参数 [`crowd.knocks`](motion.md#crowds) 以后，撞过来有多重就是多重，后面两条规则让他踉跄或倒下。
 
 ```sh
 cargo run --release -p openwarband-motion --example act -- film examples/figure/fighter.lua blows.png --do "0.5 attack, 2 struck back 0.7, 4 struck left 3, 6 struck ahead 9"

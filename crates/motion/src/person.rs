@@ -733,7 +733,7 @@ impl Person {
         if !on_ground {
             self.feet.release();
         }
-        let around = (ground, crowd, self.stander(id));
+        let around = (ground, crowd, self.stander(id, crowd.width()));
         let speed = self.advance(&begun, switches || renewed, on_ground, around);
         // The feet want to know where the new movement, with steps as long as they are now, would have
         // had them a step ago.

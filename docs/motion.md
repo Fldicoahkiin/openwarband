@@ -225,9 +225,23 @@ Which push makes somebody stagger, slide or fly stands in the rules, as in the e
 
 A thrown body collides with the ground and with walls, comes to rest, and gets up from the pose it lies in.
 
-**Into somebody else.** A body that flies into somebody who stands there loses speed to him, more if it hits him with the trunk than with a hand. The engine sends him the event `bumped`, with the direction, the height, and a push: as many metres as somebody flies who is thrown so fast. The rules say what he does, as after a blow: `{ from = "any", to = "thrown", on = "bumped", when = "push > 0.8" }`. Without a rule for `bumped` he stands there like a post. People walk over whoever lies still.
+**Into somebody else.** When a body flies into somebody who stands there, the engine sends him the event `bumped`, with the direction, the height, and a push of 0.3 m at most. A graph may let him sway: `{ from = "any", add = "jolt", on = "bumped" }`. The body flies on, and people walk over whoever lies still.
 
-**Room.** People go around each other, slow down behind whoever is in the way, and slowly come apart if they stand in each other. They look 1.2 s ahead, and pass on the right if both sides are free. Nobody is told about it, and no rule is needed. Each one is a third as wide as he is high. A [target](script.md#people) gives way to nobody, so everybody else goes around it.
+With `crowd.knocks`, the body loses speed to him, more if it hits him with the trunk than with a hand, and the push is as many metres as somebody flies who is thrown so fast. The rules say what he does, as after a blow: `{ from = "any", to = "thrown", on = "bumped", when = "push > 0.8" }`. Without a rule for `bumped` he stands there like a post.
+
+**In a crowd,** people walk straight on. Those who get too close to each other are softly pressed apart, so many can press in on one. A [target](script.md#people) gives way to nobody. These parameters change that for everybody, while the game runs:
+
+<a id="crowds"></a>
+
+| Parameter | At first | What it does |
+|---|---|---|
+| `crowd.around` | off | People go around each other and slow down before whoever is in the way. They look 1.2 s ahead, and pass on the right if both sides are free |
+| `crowd.knocks` | off | Whoever is thrown knocks over people who stand in his way, is stopped by them, and lies on top of others. It holds for those who are thrown from then on |
+| `crowd.width` | 0.47 | How wide somebody is for others, as a share of his height |
+| `crowd.press` | 4 | How hard those who are closer than that press each other apart: metres a second for each metre |
+| `crowd.soft` | 0.12 | How many metres somebody gets into another one before he comes no farther |
+
+A plugin sets them with [`plugin.set_parameter`](script-api.md#plugin-set-parameter), and a program with `World::set_parameter`.
 
 - [ ] Limbs that come off, bones that are hidden, and joints that change while the game runs
 - [ ] Steps of your own between the movement, the feet and the physics

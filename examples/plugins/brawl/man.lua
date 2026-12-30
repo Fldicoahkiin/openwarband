@@ -35,13 +35,14 @@ return {
 	-- The first rule that applies is followed. One that only adds something leaves the event to the others.
 	go = {
 		{ from = "any", add = "jolt", on = "struck" },
+		{ from = "any", add = "jolt", on = "bumped" },
 		{ from = "any", to = "thrown", on = "struck", when = "push > 5" },
 		{ from = "thrown", to = "thrown", on = "struck" },
 		{ from = "any", to = "pushed", on = "struck", when = "push > 1", over = 0.06 },
 		{ from = "any", to = "stagger", on = "struck", when = "push > 0.5", over = 0.06 },
 		-- Somebody who flies has hit him.
 		{ from = "any", to = "thrown", on = "bumped", when = "push > 0.8" },
-		{ from = "any", to = "stagger", on = "bumped", over = 0.06 },
+		{ from = "any", to = "stagger", on = "bumped", when = "push > 0.4", over = 0.06 },
 		{ from = "stand", to = "walk", when = "speed > 0.2" },
 		{ from = "walk", to = "stand", when = "speed < 0.1" },
 		{ from = { "stand", "walk" }, to = "strike", on = "attack", keep = 0.25 },

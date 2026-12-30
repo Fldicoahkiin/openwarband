@@ -49,6 +49,8 @@ const AWAY: f32 = 0.2;
 const OTHER: f32 = 0.7;
 /// Bumps that wait for somebody to ask for them.
 pub(crate) const MOST_BUMPS: usize = 10_000;
+/// Metres that somebody is pushed at most by a body that knocks over nobody.
+const LIGHT: f32 = 0.3;
 /// Metres a second below which a body does not fly or slide any more, and people walk over it.
 const LIES: f32 = 0.8;
 /// How far away a body is still told about somebody, in seconds of its way and in metres.
@@ -243,6 +245,7 @@ impl World {
     /// touches whom in this step.
     pub(crate) fn meet(&mut self, people: &mut BTreeMap<PersonId, Someone>) -> Touching {
         let (mut touching, mut near) = (Touching::new(), BTreeSet::new());
+        let knocks = self.crowding.knocks;
         let flying: Vec<Flies> =
             people.iter().filter_map(|(id, one)| self.flies(*id, one)).collect();
         let standing = self.standing(people, &flying);
@@ -302,10 +305,16 @@ impl World {
                 if left > far && !matches!(meets, Meets::Hitting(_)) {
                     continue;
                 }
-                near.insert(stands.whom);
+                // A target stops it. Whoever is no obstacle is flown through.
+                let stops = knocks || matches!(stands.whom, Whom::Target(_));
+                if stops {
+                    near.insert(stands.whom);
+                }
                 // The body does not stop at him until he knows that he is hit.
                 let Meets::Hitting(blow) = meets else {
-                    touching.insert((id.0.into(), number(stands.whom)));
+                    if stops {
+                        touching.insert((id.0.into(), number(stands.whom)));
+                    }
                     continue;
                 };
                 if !hits {
@@ -326,7 +335,9 @@ impl World {
                 // Two people go on together, as far as each one is hit in the middle. A target stands.
                 let gives = matches!(stands.whom, Whom::Person(_));
                 let hard = if gives { hard } else { into * own };
-                self.recoil(body, middle, at, way * -hard / mass, size);
+                if stops {
+                    self.recoil(body, middle, at, way * -hard / mass, size);
+                }
                 own_speed = self.whole(body).1;
             }
             // Whoever flies away again at once has hit him all the same.
@@ -335,7 +346,11 @@ impl World {
                 _ => None,
             }));
             let cause = someone.person.cause;
-            for (whom, blow) in told {
+            for (whom, mut blow) in told {
+                if !knocks && matches!(whom, Whom::Person(_)) {
+                    let most = (LIGHT * GRAVITY).sqrt();
+                    blow.gets = blow.gets.clamp_length_max(most);
+                }
                 self.bumps.push(blow.bump(id, whom, cause));
                 let Whom::Person(other) = whom else { continue };
                 if let Some(other) = people.get_mut(&other).filter(|other| !other.person.loose) {

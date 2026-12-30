@@ -42,6 +42,8 @@ Written by the engine from its own list, `crates/play/src/plugin/registry.rs`. [
 | [`plugin.target(x, y, z, radius, height)`](#plugin-target) | Puts up something that people can hit, and that is not drawn | yes |  |
 | [`target:move(x, y, z[, height])`](#target-move) | Moves it to a place | yes |  |
 | [`target:remove()`](#target-remove) | Takes it away | yes |  |
+| [`plugin.set_parameter(name, value)`](#plugin-set-parameter) | Changes a number of the engine for everybody, from the next step on, such as how [people in a crowd](motion | yes |  |
+| [`plugin.parameters()`](#plugin-parameters) | Lists the numbers of the engine that can be changed while the game runs |  | yes |
 | [`plugin.scene.people(x, y, z, radius, dx, dy, dz[, options])`](#plugin-scene-people) | Finds everybody whom a ball touches |  | yes |
 | [`plugin.shapes()`](#plugin-shapes) | A place for triangles that are written anew all the time | yes |  |
 | [`shapes:triangles(vertices[, options])`](#shapes-triangles) | Adds triangles to the next picture, drawn in this order | yes |  |
@@ -465,6 +467,31 @@ Moves it to a place.
 ## `target:remove()`
 
 Takes it away.
+
+<a id="plugin-set-parameter"></a>
+## `plugin.set_parameter(name, value)`
+
+Changes a number of the engine for everybody, from the next step on, such as how [people in a crowd](motion.md#crowds) behave towards each other. If several plugins set the same one, the last counts. When a plugin ends, what it has set ends with it.
+
+| | | |
+|---|---|---|
+| `name` | text | One of [`plugin.parameters()`](#plugin-parameters), such as `crowd.around`. |
+| `value` |  | A number, or true or false for what is on or off. The nearest number that is allowed is taken. |
+
+<a id="plugin-parameters"></a>
+## `plugin.parameters()`
+
+Lists the numbers of the engine that can be changed while the game runs.
+
+Gives a list of tables. 
+
+| | | |
+|---|---|---|
+| `name` | text |  |
+| `value` |  | What it is at present: a number, or true or false. |
+| `start` |  | What it is if nobody changes it. |
+| `from` `to` | number, not always there | The limits of a number. |
+| `text` | text | What it does, in the language of the player. |
 
 <a id="plugin-scene-people"></a>
 ## `plugin.scene.people(x, y, z, radius, dx, dy, dz[, options])`

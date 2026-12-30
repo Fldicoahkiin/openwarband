@@ -18,7 +18,7 @@ use crate::{
 use glam::{Affine3A, DVec2, DVec3, Quat, Vec3};
 use mlua::{IntoLuaMulti, Lua, LuaString, MultiValue, Result, Table, Value};
 use openwarband_effects::{EffectId, Number};
-use openwarband_motion::{Cause, Person, Target, Told};
+use openwarband_motion::{Cause, PARAMETERS, Person, Target, Told};
 use openwarband_words::{Words, say};
 use std::{
     cell::RefCell,
@@ -1040,6 +1040,56 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             list.raw_push(lua.create_sequence_from(one)?)?;
         }
         list.into_lua_multi(lua)
+    });
+
+    function!("plugin.parameters", |lua, s, _owner: u32| {
+        let list = lua.create_table()?;
+        for (parameter, value) in s.world.people.parameters() {
+            let one = lua.create_table()?;
+            let shown = |value: f32| match parameter.switch {
+                true => Value::Boolean(value > 0.5),
+                // As people write it: 0.24, and not the nearest number that 32 bits have.
+                false => Value::Number(value.to_string().parse().unwrap_or(f64::from(value))),
+            };
+            one.raw_set("name", parameter.name)?;
+            one.raw_set("value", shown(value))?;
+            one.raw_set("start", shown(parameter.start))?;
+            if !parameter.switch {
+                one.raw_set("from", shown(parameter.from))?;
+                one.raw_set("to", shown(parameter.to))?;
+            }
+            one.raw_set("text", parameter.text().to_string())?;
+            list.raw_push(one)?;
+        }
+        list.into_lua_multi(lua)
+    });
+    function!("plugin.set_parameter", |lua, s, owner: u32, name: LuaString, value: Value| {
+        let name = texts::start(&name, LONGEST_NAME);
+        let all = PARAMETERS.iter();
+        let Some(parameter) = all.clone().find(|parameter| parameter.name == name) else {
+            let known: Vec<&str> = all.map(|parameter| parameter.name).collect();
+            let known = known.join(", ");
+            let why = say!(
+                "there is no parameter {name:?}; there are {known}",
+                "没有叫 {name:?} 的参数，有的是 {known}"
+            );
+            return no(lua, why);
+        };
+        let value = match (value, parameter.switch) {
+            (Value::Boolean(on), true) => f32::from(u8::from(on)),
+            (Value::Number(number), false) => number as f32,
+            (Value::Integer(number), false) => number as f32,
+            (_, switch) => {
+                let name = parameter.name;
+                let why = match switch {
+                    true => say!("{name} is true or false", "{name} 只能是 true 或 false"),
+                    false => say!("{name} takes a number", "{name} 要数字"),
+                };
+                return no(lua, why);
+            }
+        };
+        s.world.people.set_parameter(Owner(owner), parameter, value);
+        ().into_lua_multi(lua)
     });
 
     // Triangles that are only drawn, and the camera.

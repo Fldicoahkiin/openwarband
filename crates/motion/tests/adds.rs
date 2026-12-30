@@ -11,10 +11,18 @@ const LIGHT: &str = "{ from = \"any\", add = \"jolt\", on = \"light\" },";
 const JOLT: &str =
     "adds = { jolt = { bend = { chest = 0.10, head = 0.25 }, over = 0.4, most = 0.5 } },";
 
+/// The movements of the man of blocks without the additions that he has himself.
+fn plain() -> String {
+    let (before, rest) = MAN_MOVES.split_once("\tadds = {\n").unwrap();
+    let (_, after) = rest.split_once("\n\t},\n").unwrap();
+    let after = after.lines().filter(|line| !line.contains("add = ")).collect::<Vec<_>>();
+    format!("{before}{}\n", after.join("\n"))
+}
+
 /// The man of blocks with additions, and with rules before all others.
 fn game(adds: &str, rules: &str) -> Game {
     let (figure, _) = man();
-    let text = MAN_MOVES.replacen("\tstart =", &format!("\t{adds}\n\tstart ="), 1).replacen(
+    let text = plain().replacen("\tstart =", &format!("\t{adds}\n\tstart ="), 1).replacen(
         "\tgo = {",
         &format!("\tgo = {{ {rules}"),
         1,
@@ -182,7 +190,7 @@ fn a_rule_may_change_the_state_and_add_something() {
 fn breath_goes_on_all_the_time_and_follows_a_value() {
     // The man of blocks has no breath. He nods as he does while he walks.
     let adds = "adds = { breath = { play = \"walk\", bones = \"spine1\", share = { by = \"tired\", { 0, 0 }, { 1, 1 } } } },";
-    let text = MAN_MOVES.replacen("\ttakes = {", "\ttakes = { tired = { from = 0, to = 1 },", 1);
+    let text = plain().replacen("\ttakes = {", "\ttakes = { tired = { from = 0, to = 1 },", 1);
     let (figure, _) = man();
     let text = text.replacen("\tstart =", &format!("\t{adds}\n\tstart ="), 1);
     let graph = Arc::new(Graph::read(&text, "man.lua", &figure).unwrap());

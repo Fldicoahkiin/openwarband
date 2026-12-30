@@ -110,7 +110,7 @@ The second strike follows the first one without going back to the guard.
 <a id="blows"></a>
 ## 4. Take blows
 
-Now somebody strikes him. Add these to the file. `given` goes into `takes`, the four states into `states`, and the rules to the start of `go`, because the first rule that applies is followed:
+Now somebody strikes him. Add these to the file. `given` goes into `takes`, the four states into `states`, `adds` before `go`, and the rules to the start of `go`, because the first rule that applies is followed:
 
 ```lua
 takes = {
@@ -133,18 +133,25 @@ get_up = { play = { front = "get_up_front", back = "get_up_back" } },
 ```
 
 ```lua
+adds = {
+	jolt = { bend = { spine1 = 0.10, chest = 0.12, head = 0.25 }, over = 0.35 },
+},
+```
+
+```lua
 { from = "any", to = "thrown", on = "struck", when = "push > 5" },
 { from = "thrown", to = "thrown", on = "struck" },
 { from = "any", to = "pushed", on = "struck", when = "push > 1", over = 0.06 },
 { from = "any", to = "stagger", on = "struck", over = 0.06 },
+{ from = "any", add = "jolt", on = "bumped" },
 { from = "any", to = "thrown", on = "bumped", when = "push > 0.8" },
-{ from = "any", to = "stagger", on = "bumped", over = 0.06 },
+{ from = "any", to = "stagger", on = "bumped", when = "push > 0.4", over = 0.06 },
 { from = { "stagger", "pushed" }, to = "stand", when = "done" },
 { from = "thrown", to = "get_up", when = "at_rest > 0.8 and alive" },
 { from = "get_up", to = "stand", when = "done" },
 ```
 
-A blow comes with a push in metres. Up to 1 he takes steps, up to 5 he slides on both feet, and beyond that he flies. `push = true` makes him end exactly that far away. `given` is the direction, and picks the movement. `thrown` hands his body over to physics; when it has lain still for 0.8 s, he gets up from the side he lies on. The engine sends `bumped` itself, to whoever stands where somebody else flies.
+A blow comes with a push in metres. Up to 1 he takes steps, up to 5 he slides on both feet, and beyond that he flies. `push = true` makes him end exactly that far away. `given` is the direction, and picks the movement. `thrown` hands his body over to physics; when it has lain still for 0.8 s, he gets up from the side he lies on. The engine sends `bumped` itself, to whoever stands where somebody else flies. That is a light push at first, which only jolts him: [`adds`](motion.md#adds) puts it on top of whatever he does. With the parameter [`crowd.knocks`](motion.md#crowds) it is as hard as the body that hits him, and the two rules after it make him stagger or fall.
 
 ```sh
 cargo run --release -p openwarband-motion --example act -- film examples/figure/fighter.lua blows.png --do "0.5 attack, 2 struck back 0.7, 4 struck left 3, 6 struck ahead 9"

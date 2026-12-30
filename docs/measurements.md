@@ -70,6 +70,16 @@ Nord footmen are ordered to charge a player who stands still. Measured every 0.0
 - The player does not walk, and is still pushed 4 to 7 m away.
 - A few always stay 14 to 20 m away and do not come. The reason is not known yet.
 
+The people of OpenWarband in the same places, with `cargo run --release -p openwarband-motion --example mob -- examples/figure/man.lua front 15`. All of them come here:
+
+| Arrangement | Within 1.5 m | Within 3 m | Between neighbours, median | Striking at once, median | Open side |
+|---|---|---|---|---|---|
+| 15 from the front | 7 | 15 | 0.73 m | 3 | 231 degrees |
+| 15 from all sides | 14 | 15 | 0.75 m | 7 | 31 degrees |
+| 30 from the front | 9 | 24 | 0.73 m | 5 | 178 degrees |
+
+He is pushed 7 to 8 m from the front, and 1 m from all sides. `tests/mob.rs` watches over it, with room for what one measurement cannot say.
+
 <a id="hits"></a>
 ## Being hit, falling and dying
 
