@@ -6,6 +6,7 @@ Rules that no file holds are measured in the running original. This page has the
 
 - [How people walk](#walking)
 - [How people jump](#jumping)
+- [How a crowd fights one man](#crowd)
 - [Other things](#others)
 - [How it was measured](#how)
 - [Not measured yet](#open)
@@ -49,6 +50,24 @@ After the key is let go, the player stands still in about 0.5 seconds, slower by
 ## How people jump
 
 A jump from standing, the same three times: 1.008 metres high and 0.90 seconds in the air. The way is a parabola with a gravity of 9.80 metres a second squared and 4.44 metres a second at the start. The largest difference from it is 4 millimetres.
+
+<a id="crowd"></a>
+## How a crowd fights one man
+
+Nord footmen are ordered to charge a player who stands still. Measured every 0.05 seconds, from 4 seconds after they reach the player to second 30, once for each arrangement.
+
+| Arrangement | Within 1.5 m | Within 3 m | Between neighbours, median | Striking at the same time, median and most | Side with nobody on it |
+|---|---|---|---|---|---|
+| 15 from the front | 5 | 9 | 0.74 m | 4, 9 | 198 degrees |
+| 15 from all sides | 7 | 10 | 0.74 m | 5, 11 | 100 degrees |
+| 30 from the front | 3 | 11 | 0.73 m | 7, 13 | 276 degrees |
+
+- They do not form a ring. They press on the side that they come from, one close behind the other.
+- They do not take turns. Half of the time at least 4 to 7 of them are striking.
+- Each one faces the target, with a median error of 1 degree at most.
+- Two people are rarely closer than 0.6 m: 1% to 3% of the pairs within 3 m of the player.
+- The player does not walk, and is still pushed 4 to 7 m away.
+- A few always stay 14 to 20 m away and do not come. The reason is not known yet.
 
 <a id="others"></a>
 ## Other things
