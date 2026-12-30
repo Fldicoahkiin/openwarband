@@ -101,12 +101,13 @@ pub use menus::{Choice, Menu, Tableau};
 pub use online::{
     Ban, Chat, Hosting, Mail, Newcomer, Online, Player, Role, Seat, Setting, Tally, To,
 };
-pub use openwarband_module::Translation;
+pub use openwarband_module::{Folder, Layers, Translation};
 pub use operation::{Operation, Parameter, named, operation, operations};
 pub use outside::{Keys, Options};
 pub use parameters::{LEVELS, MAP, MapRules, PARAMETERS, Rules};
 pub use program::{Part, Program};
 pub use requests::Request;
+pub use save::layers_of;
 pub use scenes::Touching;
 pub use shown::{Making, Met, Shown};
 pub use sight::{Burst, Eye, Flow, Hanging, Holder, Hung, Sight, Skies, Weather};

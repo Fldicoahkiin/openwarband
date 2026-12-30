@@ -18,9 +18,9 @@ use openwarband_mission::{
     AgentId, Arrival, Blow, Entry, Frame, Gear, Ground, Item, Kind, MOST_AGENTS, Mission, Origin,
     Paths, Rulebook, STEP, Side, Standing, TEAMS,
 };
-use openwarband_module::{Problem, Row};
+use openwarband_module::{Folder, Problem, Row};
 use openwarband_words::{Words, say};
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc};
 
 /// `ti_` in `header_triggers.py`.
 const BEFORE_MISSION_START: i64 = -19;
@@ -79,9 +79,9 @@ impl Record {
 }
 
 /// Reads the templates of a module. One that has no such file has none.
-pub(crate) fn templates(folder: &Path) -> Result<Vec<Template>, Problem> {
+pub(crate) fn templates(folder: &Folder) -> Result<Vec<Template>, Problem> {
     const FILE: &str = "mission_templates.txt";
-    if !folder.join(FILE).is_file() {
+    if !folder.has(FILE) {
         return Ok(vec![]);
     }
     let record = |row: &Row| Record {

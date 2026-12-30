@@ -8,14 +8,11 @@ use crate::{
     shown::Shown,
     travel::{Aim, Battle, Rest},
 };
-use openwarband_module::{Problem, Row, Settings, Table, Translation, Value, read};
+use openwarband_module::{Folder, Problem, Row, Settings, Table, Translation, Value, read};
 use openwarband_screens::Opened;
 use openwarband_words::say;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{BTreeMap, VecDeque},
-    path::Path,
-};
+use std::collections::{BTreeMap, VecDeque};
 
 /// Places that a troop wears or carries at hand: four weapons, head, body, feet, hands, horse and food.
 /// Behind them comes the baggage.
@@ -620,13 +617,13 @@ pub(crate) fn whole(row: &Row, field: &str) -> i64 {
 }
 
 /// Opens a table of the module in this folder.
-pub(crate) fn open(folder: &Path, file: &str) -> Result<Table, Problem> {
-    open_as(folder, file, file)
+pub(crate) fn open(folder: &Folder, file: &str) -> Result<Table, Problem> {
+    folder.table(file)
 }
 
 /// Opens a file that is laid out as this table.
-fn open_as(folder: &Path, table: &str, file: &str) -> Result<Table, Problem> {
-    let bytes = std::fs::read(folder.join(file)).map_err(|error| {
+fn open_as(folder: &Folder, table: &str, file: &str) -> Result<Table, Problem> {
+    let bytes = folder.read(file).map_err(|error| {
         Problem::new(0, say!("it cannot be read: {error}", "读不了：{error}")).in_file(file)
     })?;
     read(table, bytes)
@@ -634,7 +631,7 @@ fn open_as(folder: &Path, table: &str, file: &str) -> Result<Table, Problem> {
 
 /// The same, with its texts in another language.
 pub(crate) fn translated(
-    folder: &Path,
+    folder: &Folder,
     file: &str,
     translation: &Translation,
 ) -> Result<Table, Problem> {
@@ -658,9 +655,11 @@ fn faces(row: &Row) -> [Face; 2] {
 
 /// Reads `Data/item_modifiers.txt` of the game that the module is in: a name, a text, the price and the
 /// frequency on each line. Without it, all modifiers are alike.
-fn modifiers(folder: &Path) -> Vec<[f64; 2]> {
-    let file = folder.join("../../Data/item_modifiers.txt");
-    let text = std::fs::read(file).unwrap_or_default();
+fn modifiers(folder: &Folder) -> Vec<[f64; 2]> {
+    const FILE: &str = "Data/item_modifiers.txt";
+    let over = folder.over().any(|(name, _)| name.eq_ignore_ascii_case(FILE));
+    let text = if over { folder.read(FILE) } else { std::fs::read(folder.game().join(FILE)) };
+    let text = text.unwrap_or_default();
     let text = String::from_utf8_lossy(&text);
     let numbers = text.lines().filter_map(|line| {
         let mut words = line.split_whitespace().rev().map_while(|word| word.parse::<f64>().ok());
@@ -737,13 +736,16 @@ fn party(row: &Row, map: &Map) -> Party {
 
 impl Campaign {
     /// As it is before the first script of a new game runs.
-    pub(crate) fn open(folder: &Path, translation: &Translation) -> Result<(Self, Data), Problem> {
+    pub(crate) fn open(
+        folder: &Folder,
+        translation: &Translation,
+    ) -> Result<(Self, Data), Problem> {
         Self::open_with(folder, translation, ["", ""])
     }
 
     /// The same, but one of the tables is read from another file.
     pub(crate) fn open_with(
-        folder: &Path,
+        folder: &Folder,
         translation: &Translation,
         [table, other]: [&str; 2],
     ) -> Result<(Self, Data), Problem> {
@@ -800,7 +802,7 @@ impl Campaign {
                 .collect(),
         };
         // A module without a map has none to move on.
-        let map = match folder.join("map.txt").is_file() {
+        let map = match folder.has("map.txt") {
             true => Map::read(&open(folder, "map.txt")?),
             false => Map::default(),
         };
@@ -819,7 +821,7 @@ impl Campaign {
             ..Self::default()
         };
         let settings = |file: &str| -> BTreeMap<String, String> {
-            let settings = std::fs::read(folder.join(file)).map(|bytes| Settings::read(&bytes));
+            let settings = folder.read(file).map(|bytes| Settings::read(&bytes));
             let settings = settings.iter().flat_map(Settings::iter);
             settings
                 .map(|(name, value)| (name.show().into_owned(), value.show().into_owned()))
@@ -842,7 +844,7 @@ impl Campaign {
                 .collect(),
             missions: crate::battle::templates(folder)?,
             sites: rows("troops.txt", "troops")?.iter().map(|row| whole(row, "scene")).collect(),
-            presentations: match folder.join("presentations.txt").is_file() {
+            presentations: match folder.has("presentations.txt") {
                 true => (rows("presentations.txt", "presentations")?.iter().zip(0..))
                     .map(|(row, presentation)| Opened {
                         presentation,
@@ -852,7 +854,7 @@ impl Campaign {
                     .collect(),
                 false => vec![],
             },
-            icons: match folder.join("map_icons.txt").is_file() {
+            icons: match folder.has("map_icons.txt") {
                 true => names("map_icons.txt", "icons", "mesh")?,
                 false => vec![],
             },
@@ -861,7 +863,7 @@ impl Campaign {
                 .map(|row| row.real("water").unwrap_or(0.0))
                 .collect(),
             modifiers: modifiers(folder),
-            pages: match folder.join("info_pages.txt").is_file() {
+            pages: match folder.has("info_pages.txt") {
                 true => {
                     rows("info_pages.txt", "pages")?.iter().map(|r| words(r, "title")).collect()
                 }
@@ -875,7 +877,7 @@ impl Campaign {
                 factions: names("factions.txt", "factions", "id")?,
                 items: names("item_kinds1.txt", "items", "id")?,
                 quests: names("quests.txt", "quests", "id")?,
-                menus: match folder.join("menus.txt").is_file() {
+                menus: match folder.has("menus.txt") {
                     true => names("menus.txt", "menus", "id")?,
                     false => vec![],
                 },

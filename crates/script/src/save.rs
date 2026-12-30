@@ -16,7 +16,7 @@ use crate::{
     steps::FASTEST_REST,
     text::{MOST_TEXT, REGISTERS, within},
 };
-use openwarband_module::Problem;
+use openwarband_module::{Layers, Problem};
 use openwarband_words::{Words, say};
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +27,8 @@ struct Written<'a> {
     version: u32,
     /// Which engine has written it. For people.
     engine: &'a str,
+    /// What lay over the module.
+    layers: &'a Layers,
     names: &'a Names,
     state: &'a State,
 }
@@ -34,6 +36,26 @@ struct Written<'a> {
 #[derive(Deserialize)]
 struct Version {
     version: u32,
+}
+
+#[derive(Deserialize)]
+struct Over {
+    #[serde(default)]
+    layers: Layers,
+}
+
+/// What lay over the module when a game was saved, and which numbers it had. A module has to be laid in the same
+/// way for the game to go on.
+pub fn layers_of(file: &[u8]) -> Result<Layers, Problem> {
+    serde_json::from_slice(file).map(|over: Over| over.layers).map_err(broken)
+}
+
+fn broken(error: serde_json::Error) -> Problem {
+    let what = say!(
+        "this is no saved game, or it is damaged: {error}",
+        "这不是存档，或者已经损坏：{error}"
+    );
+    Problem::new(error.line() as u32, what)
 }
 
 #[derive(Deserialize)]
@@ -142,19 +164,14 @@ impl Machine {
     /// The state of the game, for a file.
     pub fn save(&self) -> Vec<u8> {
         let (names, engine) = (&self.data().names, env!("CARGO_PKG_VERSION"));
-        let written = Written { version: VERSION, engine, names, state: &self.state };
+        let layers = self.folder.as_ref().map(|folder| folder.layers.clone()).unwrap_or_default();
+        let layers = &*layers;
+        let written = Written { version: VERSION, engine, layers, names, state: &self.state };
         serde_json::to_vec(&written).expect("a state is made of numbers, texts and lists only")
     }
 
     /// Goes on from a file. The module has to be opened already. If something is wrong, all stays as it is.
     pub fn load(&mut self, file: &[u8]) -> Result<(), Problem> {
-        let broken = |error: serde_json::Error| {
-            let what = say!(
-                "this is no saved game, or it is damaged: {error}",
-                "这不是存档，或者已经损坏：{error}"
-            );
-            Problem::new(error.line() as u32, what)
-        };
         let Version { version } = serde_json::from_slice(file).map_err(broken)?;
         if version > VERSION {
             return Err(wrong(say!(

@@ -44,7 +44,7 @@ use crate::{
     visit::Question,
 };
 use openwarband_mission::{Ground, Mission};
-use openwarband_module::{Problem, Row, Table, Translation};
+use openwarband_module::{Folder, Problem, Row, Table, Translation};
 use openwarband_screens::{Pages, Screens};
 use openwarband_table::meant;
 use openwarband_words::{Words, say};
@@ -274,7 +274,7 @@ pub struct Machine {
     /// Seconds since 1970: universal time, and that of the place where the player is.
     pub now: [i64; 2],
     /// Where the tables of the module are.
-    pub(crate) folder: Option<PathBuf>,
+    pub(crate) folder: Option<Folder>,
     pub(crate) letters: Letters,
     pub(crate) requests: Requests,
     pub(crate) scene: SceneState,
@@ -448,7 +448,11 @@ impl Machine {
 
     /// The same with its texts in another language, see [`Translation::open`]. Which one it is does not matter to
     /// scripts, but names that they have stored go into saved games as they are.
-    pub fn open_translated(folder: &Path, translation: Translation) -> Result<Self, Problem> {
+    pub fn open_translated(
+        folder: impl Into<Folder>,
+        translation: Translation,
+    ) -> Result<Self, Problem> {
+        let folder = &folder.into();
         let strings = |file: &str| -> Result<Vec<String>, Problem> {
             let table = translated(folder, file, &translation)?;
             let text = |row: &Row| row.text("text").map(|text| text.show().replace('_', " "));
@@ -471,13 +475,12 @@ impl Machine {
         }
         state.campaign = campaign;
         let mut program = Program::new(&open(folder, "scripts.txt")?);
-        let triggers =
-            Triggers::read(&mut program, &mut |file| match folder.join(file).is_file() {
-                true => open(folder, file).map(Some),
-                false => Ok(None),
-            })?;
+        let triggers = Triggers::read(&mut program, &mut |file| match folder.has(file) {
+            true => open(folder, file).map(Some),
+            false => Ok(None),
+        })?;
         let table = |file: &str| -> Result<Option<Table>, Problem> {
-            let there = folder.join(file).is_file();
+            let there = folder.has(file);
             there.then(|| translated(folder, file, &translation)).transpose()
         };
         let menus = table("menus.txt")?.map_or(vec![], |table| menus::read(&mut program, &table));
@@ -490,7 +493,7 @@ impl Machine {
         machine.triggers = triggers;
         machine.data = Arc::new(data);
         machine.words = translation;
-        machine.folder = Some(folder.to_owned());
+        machine.folder = Some(folder.clone());
         Ok(machine)
     }
 
