@@ -2,11 +2,12 @@
 
 use crate::{
     Archive, BodyShape, Clip, Error, GroundKind, Material, Mesh, ParticleSystem, PictureEffect,
-    PlantKind, PropKind, Result, Scene, SceneDocument, SceneFile, Skeleton, Sky, WalkMesh,
-    particles, read, read_text,
+    PlantKind, PropKind, Result, Scene, SceneDocument, SceneFile, Skeleton, Sky, WalkMesh, decoded,
+    particles, read,
     tables::{self, Action, Item, Skin, Troop},
     world,
 };
+use openwarband_module::Folder;
 use openwarband_terrain::Recipe;
 use std::{
     collections::HashMap,
@@ -106,18 +107,35 @@ fn part_of(name: &str) -> &str {
     }
 }
 
+/// Files in a folder of a module by lower case name without extension, with those that lie over it.
+fn own_files(module: &Folder, folder: &str, extension: &str) -> Result<Files> {
+    let mut found = files(&module.path().join(folder), extension)?;
+    let over = module.over_in(folder, extension);
+    found.extend(over.map(|(name, path)| (name.to_owned(), path.to_owned())));
+    Ok(found)
+}
+
 impl Library {
     /// `game` holds CommonRes, Textures and Modules.
     pub fn open(game: &Path, module: &str) -> Result<Self> {
-        let root = game.join("Modules").join(module);
-        let ini = read_text(&root.join("module.ini"))?;
+        Self::open_module(game, &Folder::new(game.join("Modules").join(module)))
+    }
+
+    /// The same for a module that has something over it.
+    pub fn open_module(game: &Path, module: &Folder) -> Result<Self> {
+        let root = module.path();
+        let read_text = |name: &str| {
+            let error = |source| Error::File { path: root.join(name), source };
+            module.read(name).map(decoded).map_err(error)
+        };
+        let ini = read_text("module.ini")?;
         let common = files(&game.join("CommonRes"), "brf")?;
-        let own = files(&root.join("Resource"), "brf")?;
+        let own = own_files(module, "Resource", "brf")?;
         let mut library = Self {
             archives: vec![],
             // The module's own textures win over the game's, and the finer ones of those over the others.
             textures: [
-                files(&root.join("Textures"), "dds")?,
+                own_files(module, "Textures", "dds")?,
                 files(&game.join("TexturesHD"), "dds")?,
                 files(&game.join("Textures"), "dds")?,
             ],
@@ -147,7 +165,7 @@ impl Library {
                 None => library.warnings.push(format!("archive {name} is missing")),
             }
         }
-        let table = |file: &str| read_text(&root.join(file)).map(|text| (root.join(file), text));
+        let table = |file: &str| read_text(file).map(|text| (root.join(file), text));
         let (path, text) = table("particle_systems.txt")?;
         library.particle_systems = particles::systems(&text).map_err(|e| e.at(&path))?;
         let (path, text) = table("actions.txt")?;
@@ -161,7 +179,7 @@ impl Library {
         let (path, text) = table("scenes.txt")?;
         library.scenes = world::scenes(&text).map_err(|e| e.at(&path))?;
         // Modules from before 1.150 have none.
-        if root.join("postfx.txt").is_file() {
+        if module.has("postfx.txt") {
             let (path, text) = table("postfx.txt")?;
             library.picture_effects = world::picture_effects(&text).map_err(|e| e.at(&path))?;
         }
@@ -169,9 +187,12 @@ impl Library {
         library.props = world::props(&text).map_err(|e| e.at(&path))?;
         // Tables that a module leaves out are those of the game.
         let table = |file: &str| {
-            let own = root.join("Data").join(file);
-            let path = if own.exists() { own } else { game.join("Data").join(file) };
-            read_text(&path).map(|text| (path, text))
+            let own = format!("Data/{file}");
+            if module.has(&own) {
+                return read_text(&own).map(|text| (root.join(&own), text));
+            }
+            let path = game.join("Data").join(file);
+            read(&path).map(|bytes| (path, decoded(bytes)))
         };
         let (path, text) = table("flora_kinds.txt")?;
         library.plants = world::plants(&text).map_err(|e| e.at(&path))?;
@@ -179,7 +200,7 @@ impl Library {
         library.grounds = world::grounds(&text).map_err(|e| e.at(&path))?;
         let (path, text) = table("skyboxes.txt")?;
         library.skies = world::skies(&text).map_err(|e| e.at(&path))?;
-        library.scene_files = files(&root.join("SceneObj"), "sco")?;
+        library.scene_files = own_files(module, "SceneObj", "sco")?;
         Ok(library)
     }
 

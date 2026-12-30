@@ -2,30 +2,30 @@
 
 use crate::{Actions, Clips, Figure, ItemKind, PropKind, Rulebook, Skeleton, capsules};
 use openwarband_assets::Library;
-use openwarband_module::{Problem, read};
+use openwarband_module::{Folder, Problem};
 use openwarband_table::say;
 use std::{path::Path, sync::Arc};
 
 impl Rulebook {
     /// Opens the actions, the items and the body of people. The library is that of the same module.
     pub fn open(game: &Path, module: &str, library: &Library) -> Result<Self, Problem> {
-        let folder = game.join("Modules").join(module);
-        let bytes = |path: &Path, name: &str| {
-            std::fs::read(path.join(name)).map_err(|error| {
-                Problem::new(0, say!("it cannot be read: {error}", "读不了：{error}")).in_file(name)
-            })
-        };
-        let table = |name: &str| read(name, bytes(&folder, name)?);
-        let actions = Actions::new(&table("actions.txt")?)?;
-        let items = ItemKind::all(&table("item_kinds1.txt")?);
+        Self::open_module(game, &Folder::new(game.join("Modules").join(module)), library)
+    }
+
+    /// The same for a module that has something over it.
+    pub fn open_module(game: &Path, module: &Folder, library: &Library) -> Result<Self, Problem> {
+        let actions = Actions::new(&module.table("actions.txt")?)?;
+        let items = ItemKind::all(&module.table("item_kinds1.txt")?);
         let (clips, _) = Clips::new(&actions, |name| library.clip(name).ok());
         let mut rules = Self::new(actions, items);
-        rules.props = PropKind::all(&table("scene_props.txt")?);
+        rules.props = PropKind::all(&module.table("scene_props.txt")?);
         let skeleton = library
             .skeleton("skel_human")
             .map_err(|error| Problem::new(0, error.to_string()).in_file("skeletons.brf"))?;
         const BODIES: &str = "skeleton_bodies.xml";
-        let text = bytes(&game.join("Data"), BODIES)?;
+        let text = std::fs::read(game.join("Data").join(BODIES)).map_err(|error| {
+            Problem::new(0, say!("it cannot be read: {error}", "读不了：{error}")).in_file(BODIES)
+        })?;
         let text = String::from_utf8_lossy(&text);
         let clips = Arc::new(clips);
         if let Ok(horse) = library.skeleton("skel_horse") {

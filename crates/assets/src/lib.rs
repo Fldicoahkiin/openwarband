@@ -67,10 +67,9 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 }
 
 /// Text files are UTF-8 or, from older tools, Windows-1252.
-fn read_text(path: &Path) -> Result<String> {
-    let bytes = read(path)?;
-    Ok(match String::from_utf8(bytes) {
+fn decoded(bytes: Vec<u8>) -> String {
+    match String::from_utf8(bytes) {
         Ok(text) => text.trim_start_matches('\u{feff}').to_owned(),
         Err(e) => encoding_rs::WINDOWS_1252.decode(e.as_bytes()).0.into_owned(),
-    })
+    }
 }

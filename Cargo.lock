@@ -2721,6 +2721,7 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "glam 0.34.4",
+ "openwarband-module",
  "openwarband-terrain",
  "thiserror 2.0.27",
 ]
