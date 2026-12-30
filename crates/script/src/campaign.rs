@@ -5,7 +5,10 @@ use crate::map::Map;
 use openwarband_module::{Problem, Row, Settings, Table, Value, read};
 use openwarband_words::say;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::Path,
+};
 
 /// Places that a troop wears or carries at hand: four weapons, head, body, feet, hands, horse and food.
 /// Behind them comes the baggage.
@@ -145,9 +148,14 @@ pub struct Quest {
     pub text: String,
     /// Who has given it.
     pub giver: i64,
+    /// It stands in the list of the player.
     pub active: bool,
+    /// How it has ended. This stays until somebody gives it again.
     pub succeeded: bool,
     pub failed: bool,
+    pub concluded: bool,
+    /// It has been completed.
+    pub finished: bool,
 }
 
 /// What a note is about.
@@ -159,18 +167,117 @@ pub enum About {
     Quest,
 }
 
+/// Where the player goes when the next battle or visit begins.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Next {
+    pub scene: i64,
+    pub mission: i64,
+    pub entry: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Visitor {
+    pub troop: i64,
+    pub count: i64,
+    /// What faces and things of ordinary soldiers are drawn from.
+    pub dna: Option<i64>,
+}
+
+/// A line of the log.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Line {
+    pub hours: f64,
+    pub text: String,
+    /// Red, green and blue.
+    pub color: Option<u32>,
+}
+
+/// Lines and bytes that the log keeps. The oldest ones go first.
+const LOG: (usize, usize) = (1 << 14, 1 << 23);
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Vec<Line>", into = "Vec<Line>")]
+pub struct Log {
+    lines: VecDeque<Line>,
+    bytes: usize,
+}
+
+impl Log {
+    pub fn iter(&self) -> impl Iterator<Item = &Line> {
+        self.lines.iter()
+    }
+
+    pub(crate) fn add(&mut self, line: Line) {
+        self.bytes += line.text.len();
+        self.lines.push_back(line);
+        while self.lines.len() > LOG.0 || self.bytes > LOG.1 {
+            self.bytes -= self.lines.pop_front().map_or(0, |line| line.text.len());
+        }
+    }
+}
+
+impl From<Vec<Line>> for Log {
+    fn from(lines: Vec<Line>) -> Self {
+        let mut log = Self::default();
+        lines.into_iter().for_each(|line| log.add(line));
+        log
+    }
+}
+
+impl From<Log> for Vec<Line> {
+    fn from(log: Log) -> Self {
+        log.lines.into()
+    }
+}
+
+/// A map whose keys are pairs, as a list of keys and values.
+mod pairs {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::collections::BTreeMap;
+
+    pub fn serialize<K: Serialize, V: Serialize, S: Serializer>(
+        map: &BTreeMap<K, V>,
+        to: S,
+    ) -> Result<S::Ok, S::Error> {
+        to.collect_seq(map)
+    }
+
+    pub fn deserialize<
+        'de,
+        K: Deserialize<'de> + Ord,
+        V: Deserialize<'de>,
+        D: Deserializer<'de>,
+    >(
+        from: D,
+    ) -> Result<BTreeMap<K, V>, D::Error> {
+        Ok(Vec::<(K, V)>::deserialize(from)?.into_iter().collect())
+    }
+}
+
 /// Notes that there may be of one thing.
-const NOTES: i64 = 8;
+const NOTES: i64 = 16;
 
 /// Bytes that all notes may have together.
 const MOST_NOTES: usize = 1 << 26;
 
+/// One paragraph of what the player can read about something.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Note {
+    pub text: String,
+    /// When it was written, if the player is told how old it is.
+    pub hours: Option<f64>,
+}
+
 /// What the player can read about people, places and so on.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(from = "SavedNotes", into = "SavedNotes")]
 pub struct Notes {
     /// By what they are about, the number of it, and their own number.
-    texts: BTreeMap<(About, i64, i64), String>,
+    texts: BTreeMap<(About, i64, i64), Note>,
     bytes: usize,
     /// The tableau material that draws the picture of a page.
     pictures: BTreeMap<(About, i64), i64>,
@@ -180,7 +287,7 @@ pub struct Notes {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct SavedNotes {
-    texts: Vec<(About, i64, i64, String)>,
+    texts: Vec<(About, i64, i64, Note)>,
     pictures: Vec<(About, i64, i64)>,
 }
 
@@ -210,8 +317,8 @@ impl From<SavedNotes> for Notes {
 }
 
 impl Notes {
-    pub fn get(&self, about: About, which: i64, number: i64) -> Option<&str> {
-        self.texts.get(&(about, which, number)).map(String::as_str)
+    pub fn get(&self, about: About, which: i64, number: i64) -> Option<&Note> {
+        self.texts.get(&(about, which, number))
     }
 
     pub fn picture(&self, about: About, which: i64) -> Option<i64> {
@@ -223,21 +330,21 @@ impl Notes {
     }
 
     /// False if there is no room for it.
-    pub(crate) fn set(&mut self, about: About, which: i64, number: i64, text: String) -> bool {
+    pub(crate) fn set(&mut self, about: About, which: i64, number: i64, note: Note) -> bool {
         if !(0..NOTES).contains(&number) {
             return true;
         }
         let place = (about, which, number);
-        self.bytes -= self.texts.remove(&place).map_or(0, |old| old.len());
+        self.bytes -= self.texts.remove(&place).map_or(0, |old| old.text.len());
         // An empty one is as good as none.
-        if text.is_empty() {
+        if note.text.is_empty() {
             return true;
         }
-        if self.bytes + text.len() > MOST_NOTES {
+        if self.bytes + note.text.len() > MOST_NOTES {
             return false;
         }
-        self.bytes += text.len();
-        self.texts.insert(place, text);
+        self.bytes += note.text.len();
+        self.texts.insert(place, note);
         true
     }
 }
@@ -267,11 +374,14 @@ pub struct Campaign {
     pub spawn_radius: i64,
     /// Between which hundredths new parties have their members.
     pub spawn_size: [i64; 2],
-    /// Where the player goes from a menu, and as what.
-    pub scene: [i64; 2],
-    pub mission: i64,
-    /// Who else will be in the scene: entry point, troop.
-    pub visitors: BTreeMap<i64, i64>,
+    pub next: Next,
+    /// The scene whose visitors are being changed.
+    pub visited: i64,
+    /// Who will be in scenes: by the scene, and the record of the mission template that brings them in.
+    #[serde(with = "pairs")]
+    pub visitors: BTreeMap<(i64, i64), Visitor>,
+    /// What the player can read again later.
+    pub log: Log,
 }
 
 /// A kind of item.

@@ -9,7 +9,7 @@ fn an_operation_that_is_missing_is_as_if_it_were_not_there() {
     let mut ready = Module::default()
         .script(
             "test",
-            "assign $a 0\ntroop_is_wounded trp_3\nneg|troop_is_wounded trp_3\nthis_or_next|troop_is_wounded trp_3\neq 1 1\nval_add $a 1\ntry_for_agents :i\nval_add $a 100\ntry_end\ntry_for_range :i 0 5\nagent_is_alive :i\nval_add $a 1\ntry_end",
+            "assign $a 0\nplayer_is_admin trp_3\nneg|player_is_admin trp_3\nthis_or_next|player_is_admin trp_3\neq 1 1\nval_add $a 1\ntry_for_players :i\nval_add $a 100\ntry_end\ntry_for_range :i 0 5\nplayer_is_busy_with_menus :i\nval_add $a 1\ntry_end",
         )
         .machine();
     assert!(ready.run("test"));
@@ -20,9 +20,9 @@ fn an_operation_that_is_missing_is_as_if_it_were_not_there() {
     assert_eq!(
         missing,
         [
-            ("try_for_agents", "test", 6, 1),
-            ("troop_is_wounded", "test", 1, 3),
-            ("agent_is_alive", "test", 10, 5)
+            ("try_for_players", "test", 6, 1),
+            ("player_is_admin", "test", 1, 3),
+            ("player_is_busy_with_menus", "test", 10, 5)
         ]
     );
 }
@@ -243,6 +243,39 @@ fn whoever_shows_the_game_is_asked_with_the_texts_of_that_moment() {
         message,
     ];
     assert_eq!(events, wanted);
+}
+
+#[test]
+fn a_message_without_a_text_shows_the_first_register_and_some_are_kept() {
+    let mut ready = Module::default()
+        .script(
+            "test",
+            "str_store_string s0 \"first\"\ndisplay_message\nset_show_messages 0\ndisplay_log_message \"kept\" 255\ntutorial_message -1",
+        )
+        .machine();
+    ready.machine.state.campaign.hours = 12.0;
+    assert!(ready.run("test"));
+    let events = ready.machine.take_events();
+    let message = Event::Message { text: "first".into(), color: None, logged: false };
+    let asked = Event::Asked { operation: "tutorial_message", values: vec![Handed::Number(-1)] };
+    assert_eq!(events, [message, asked]);
+    let log: Vec<_> = (ready.machine.state.campaign.log.iter())
+        .map(|line| (line.hours, line.text.as_str(), line.color))
+        .collect();
+    assert_eq!(log, [(12.0, "kept", Some(255))]);
+}
+
+#[test]
+fn damage_can_be_set_as_a_choice_or_in_hundredths() {
+    let mut ready = Module::default()
+        .script(
+            "test",
+            "options_set_damage_to_player 0\noptions_get_damage_to_player $a 1\noptions_set_damage_to_player 60 1\noptions_get_damage_to_player $b 1\noptions_get_damage_to_player $c\noptions_set_damage_to_friends 1\noptions_get_damage_to_friends $d 1\noptions_get_damage_to_friends $e",
+        )
+        .machine();
+    assert!(ready.run("test"));
+    let found = ["$a", "$b", "$c", "$d", "$e"].map(|name| ready.global(name));
+    assert_eq!(found, [25, 60, 2, 75, 1]);
 }
 
 #[test]

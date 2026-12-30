@@ -334,8 +334,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("party_set_extra_icon", |m, v| {
         let icon = [1, 2, 3, 4, 5].map(|at| m.get(v, at));
         if let Some(party) = party_mut(m, v, 0) {
-            // A number below 0 takes it away.
-            party.extra_icon = (icon[0] >= 0).then_some(icon);
+            // The first icon takes it away.
+            party.extra_icon = (icon[0] > 0).then_some(icon);
         }
         true
     }),

@@ -1,13 +1,27 @@
 //! Operations with factions, quests and notes, and with where the player goes next.
 
 use crate::{
-    campaign::{About, Faction, Quest},
+    campaign::{About, Faction, Note, Quest, Visitor},
     machine::{Does, Event, Given, Machine},
 };
 use openwarband_words::say;
+use std::mem::take;
 
-/// Numbers that places have in a scene where people come in. They have one byte in the files.
-const ENTRIES: std::ops::Range<i64> = 0..256;
+/// Records that a mission template may have for people who come in.
+const RECORDS: std::ops::Range<i64> = 0..256;
+
+/// Troops that may wait in all scenes together.
+const MOST_VISITORS: usize = 1 << 14;
+
+fn visit(m: &mut Machine, record: i64, visitor: Visitor) -> bool {
+    let campaign = &mut m.state.campaign;
+    let place = (campaign.visited, record);
+    let is_room = campaign.visitors.len() < MOST_VISITORS || campaign.visitors.contains_key(&place);
+    if RECORDS.contains(&record) && is_room {
+        campaign.visitors.insert(place, visitor);
+    }
+    true
+}
 
 /// Whether something holds for a quest. For one that is not there nothing does.
 fn quest(m: &Machine, v: Given, holds: fn(&Quest) -> bool) -> bool {
@@ -23,8 +37,9 @@ fn put_quest(m: &mut Machine, v: Given, how: fn(&mut Quest)) -> bool {
 
 fn note(m: &mut Machine, v: Given, about: About) -> bool {
     let (which, number) = (m.get(v, 0), m.get(v, 1));
-    let text = m.text(v, 2);
-    if !m.state.campaign.has(about, which) || m.state.campaign.notes.set(about, which, number, text)
+    let hours = (m.get(v, 3) != 0).then_some(m.state.campaign.hours);
+    let note = Note { text: m.text(v, 2), hours };
+    if !m.state.campaign.has(about, which) || m.state.campaign.notes.set(about, which, number, note)
     {
         return true;
     }
@@ -73,7 +88,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("check_quest_active", |m, v| quest(m, v, |quest| quest.active)),
     ("check_quest_succeeded", |m, v| quest(m, v, |quest| quest.succeeded)),
     ("check_quest_failed", |m, v| quest(m, v, |quest| quest.failed)),
-    ("check_quest_concluded", |m, v| quest(m, v, |quest| quest.succeeded || quest.failed)),
+    ("check_quest_concluded", |m, v| quest(m, v, |quest| quest.concluded)),
+    ("check_quest_finished", |m, v| quest(m, v, |quest| quest.finished)),
     ("unlock_achievement", |m, v| m.tell(Event::Achievement(m.get(v, 0)), 0)),
     ("faction_set_note_available", |m, v| {
         let (at, known) = (usize::try_from(m.get(v, 0)).unwrap_or(usize::MAX), m.get(v, 1) != 0);
@@ -90,19 +106,21 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("add_party_note_from_sreg", |m, v| note(m, v, About::Party)),
     ("add_troop_note_from_sreg", |m, v| note(m, v, About::Troop)),
     ("modify_visitors_at_site", |m, v| {
-        m.state.campaign.scene[0] = m.get(v, 0);
+        m.state.campaign.visited = m.get(v, 0);
         true
     }),
     ("reset_visitors", |m, _| {
-        m.state.campaign.visitors.clear();
+        let scene = m.state.campaign.visited;
+        m.state.campaign.visitors.retain(|(of, _), _| *of != scene);
         true
     }),
     ("set_visitor", |m, v| {
-        let (entry, troop) = (m.get(v, 0), m.get(v, 1));
-        if ENTRIES.contains(&entry) {
-            m.state.campaign.visitors.insert(entry, troop);
-        }
-        true
+        let dna = (v.count > 2).then(|| m.get(v, 2));
+        visit(m, m.get(v, 0), Visitor { troop: m.get(v, 1), count: 1, dna })
+    }),
+    ("set_visitors", |m, v| {
+        let (troop, count) = (m.get(v, 1), m.get(v, 2).max(0));
+        visit(m, m.get(v, 0), Visitor { troop, count, dna: None })
     }),
     ("set_relation", |m, v| {
         let (one, other, value) = (m.get(v, 0), m.get(v, 1), m.get(v, 2));
@@ -114,8 +132,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         write_quest(m, m.get(v, 0));
         let at = usize::try_from(m.get(v, 0)).unwrap_or(usize::MAX);
         if let Some(quest) = m.state.campaign.quests.get_mut(at) {
-            (quest.active, quest.succeeded, quest.failed, quest.giver) =
-                (true, false, false, giver);
+            let (title, text) = (take(&mut quest.title), take(&mut quest.text));
+            *quest = Quest { title, text, giver, active: true, ..Quest::default() };
         }
         true
     }),
@@ -148,12 +166,18 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.result_text = Some(m.text(v, 0));
         true
     }),
-    ("complete_quest", |m, v| put_quest(m, v, |quest| *quest = Quest::default())),
-    ("succeed_quest", |m, v| put_quest(m, v, |quest| quest.succeeded = true)),
-    ("fail_quest", |m, v| put_quest(m, v, |quest| quest.failed = true)),
-    ("cancel_quest", |m, v| put_quest(m, v, |quest| *quest = Quest::default())),
-    ("reset_item_probabilities", |m, _| {
-        m.state.campaign.offered.fill(100);
+    ("complete_quest", |m, v| {
+        put_quest(m, v, |quest| (quest.active, quest.finished) = (false, true))
+    }),
+    ("succeed_quest", |m, v| {
+        put_quest(m, v, |quest| (quest.succeeded, quest.concluded) = (true, true))
+    }),
+    ("fail_quest", |m, v| put_quest(m, v, |quest| (quest.failed, quest.concluded) = (true, true))),
+    ("cancel_quest", |m, v| put_quest(m, v, |quest| quest.active = false)),
+    ("conclude_quest", |m, v| put_quest(m, v, |quest| quest.concluded = true)),
+    ("reset_item_probabilities", |m, v| {
+        let value = m.get(v, 0);
+        m.state.campaign.offered.fill(value);
         true
     }),
     ("set_item_probability_in_merchandise", |m, v| {
@@ -161,12 +185,17 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.state.campaign.offered.get_mut(at).into_iter().for_each(|offered| *offered = value);
         true
     }),
+    // It may be given an entry point, but that one has no effect.
     ("jump_to_scene", |m, v| {
-        m.state.campaign.scene = [m.get(v, 0), m.get(v, 1)];
+        m.state.campaign.next.scene = m.get(v, 0);
         true
     }),
     ("set_jump_mission", |m, v| {
-        m.state.campaign.mission = m.get(v, 0);
+        m.state.campaign.next.mission = m.get(v, 0);
+        true
+    }),
+    ("set_jump_entry", |m, v| {
+        m.state.campaign.next.entry = m.get(v, 0);
         true
     }),
     ("store_relation", |m, v| {

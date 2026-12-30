@@ -3,10 +3,15 @@
 use crate::{
     campaign::{AT_HAND, Item, Thing, Troop},
     machine::{Does, Given, Machine},
+    parameters::Rules,
 };
 
 /// Kinds of items that are worn or carried in one place only: head, body, feet, hands and horse.
 const WORN: [(i64, usize); 5] = [(12, 4), (13, 5), (14, 6), (15, 7), (1, 8)];
+
+/// Kinds of items that go into the hands: weapons, shields and what is shot.
+const WEAPONS: [i64; 12] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 17, 18];
+const HANDS: std::ops::Range<usize> = 0..4;
 
 /// Horses that a troop always has.
 const GUARANTEED_HORSE: i64 = 0x0100_0000;
@@ -15,38 +20,42 @@ const MOUNTED: i64 = 0x400;
 /// What a troop is, such as a man or a woman.
 const TYPE: i64 = 0xf;
 
-/// Places for baggage without any skill, and those that each level of the skill adds.
-const BAGGAGE: usize = 30;
-const BAGGAGE_BY_SKILL: usize = 6;
+const INVENTORY_MANAGEMENT: usize = 12;
+const WEAPON_MASTER: usize = 27;
+const IRONFLESH: usize = 36;
 
 /// The part of a weapon's damage that says how much it is. Above it stands how it hurts.
 const DAMAGE: i64 = 0xff;
 
-/// Health without any strength or skill, and what each level of ironflesh adds.
-const HEALTH: i64 = 35;
-const HEALTH_BY_IRONFLESH: i64 = 2;
-const IRONFLESH: usize = 36;
-
 /// A skill has four bits in the files.
 const HIGHEST_SKILL: i64 = 15;
-const INVENTORY_MANAGEMENT: usize = 12;
 
 impl Troop {
     /// How many places it has, those at hand included.
-    pub fn places(&self) -> usize {
-        let skill = self.skills.get(INVENTORY_MANAGEMENT).copied().unwrap_or(0);
-        let own = AT_HAND + BAGGAGE + BAGGAGE_BY_SKILL * skill.clamp(0, HIGHEST_SKILL) as usize;
+    pub fn places(&self, rules: &Rules) -> usize {
+        let baggage = rules.baggage + rules.baggage_by_skill * self.skill(INVENTORY_MANAGEMENT);
+        let own = AT_HAND + usize::try_from(baggage).unwrap_or(0);
         own.max(self.things.iter().rposition(Option::is_some).map_or(0, |last| last + 1))
     }
 
-    pub fn most_health(&self) -> i64 {
-        let of = |values: &[i64], at: usize| values.get(at).copied().unwrap_or(0);
-        HEALTH + of(&self.attributes, 0) + HEALTH_BY_IRONFLESH * of(&self.skills, IRONFLESH)
+    fn skill(&self, number: usize) -> i64 {
+        self.skills.get(number).copied().unwrap_or(0).clamp(0, HIGHEST_SKILL)
+    }
+
+    pub fn most_health(&self, rules: &Rules) -> i64 {
+        let strength = self.attributes.first().copied().unwrap_or(0);
+        rules.health + strength + rules.health_by_ironflesh * self.skill(IRONFLESH)
+    }
+
+    /// Whether it is too weak to fight.
+    pub fn is_wounded(&self, number: i64, rules: &Rules) -> bool {
+        let least = if number == 0 { rules.wounded_player } else { rules.wounded_hero };
+        self.is_hero() && 100 - self.hurt < least
     }
 
     /// Takes things out of the baggage, the last ones first, until so many places are empty.
-    pub(crate) fn make_room(&mut self, wanted: usize) {
-        let places = self.places();
+    pub(crate) fn make_room(&mut self, wanted: usize, rules: &Rules) {
+        let places = self.places(rules);
         let full = self.things.iter().skip(AT_HAND).flatten().count();
         let keep = (places - AT_HAND).saturating_sub(wanted);
         let baggage = self.things.iter_mut().skip(AT_HAND).rev();
@@ -56,8 +65,8 @@ impl Troop {
     }
 
     /// Puts something into the first empty place of the baggage. False if there is none.
-    pub(crate) fn pack(&mut self, thing: Thing) -> bool {
-        let places = self.places();
+    pub(crate) fn pack(&mut self, thing: Thing, rules: &Rules) -> bool {
+        let places = self.places(rules);
         self.things.resize(self.things.len().max(places), None);
         let empty = self.things[..places].iter().skip(AT_HAND).position(Option::is_none);
         let Some(place) = empty.map(|at| at + AT_HAND) else { return false };
@@ -109,9 +118,9 @@ fn place(m: &Machine, v: Given) -> Option<Thing> {
 
 /// Changes a place that the troop has.
 fn put_place(m: &mut Machine, v: Given, how: impl FnOnce(&mut Option<Thing>)) -> bool {
-    let at = usize::try_from(m.get(v, 1)).unwrap_or(usize::MAX);
+    let (at, rules) = (usize::try_from(m.get(v, 1)).unwrap_or(usize::MAX), m.rules);
     if let Some(troop) = troop_mut(m, v, 0)
-        && at < troop.places()
+        && at < troop.places(&rules)
     {
         troop.things.resize(troop.things.len().max(at + 1), None);
         how(&mut troop.things[at]);
@@ -124,12 +133,12 @@ fn item(m: &Machine, v: Given, at: usize) -> Option<&Item> {
 }
 
 fn add(m: &mut Machine, v: Given, modifier: i64, count: i64) -> bool {
-    let thing = Thing { item: m.get(v, 1), modifier, amount: 0 };
+    let (thing, rules) = (Thing { item: m.get(v, 1), modifier, amount: 0 }, m.rules);
     if thing.item >= 0
         && let Some(troop) = troop_mut(m, v, 0)
     {
         // Nobody has more places than this.
-        (0..count.min(4096)).all(|_| troop.pack(thing));
+        (0..count.min(4096)).all(|_| troop.pack(thing, &rules));
     }
     true
 }
@@ -143,7 +152,8 @@ impl Machine {
     /// Has a troop put on what is best in its baggage, as WSE2 1.1.5.9 does it.
     ///
     /// It goes through the baggage up to the first empty place, and takes whatever is worth no less than
-    /// what is worn. So two things of the same worth take turns whenever this is done.
+    /// what is worn. So two things of the same worth take turns whenever this is done. It does not look at
+    /// what weapons are good for: each one goes to a free hand, or takes the place of the cheapest one.
     pub(crate) fn equip(&mut self, number: i64) {
         let data = self.data.clone();
         let Some(troop) = self.state.campaign.troop_mut(number) else { return };
@@ -158,12 +168,17 @@ impl Machine {
         for place in AT_HAND..AT_HAND + baggage {
             let Some(thing) = things[place] else { continue };
             let (kind, value) = about(&thing);
-            let Some((_, at)) = WORN.iter().find(|(worn, _)| *worn == kind) else { continue };
-            if things[*at].is_some_and(|worn| about(&worn).1 > value) {
+            let worth = |at: &usize| things[*at].map_or(-1, |thing| about(&thing).1);
+            let at = match WORN.iter().find(|(worn, _)| *worn == kind) {
+                Some((_, at)) => *at,
+                None if WEAPONS.contains(&kind) => HANDS.min_by_key(worth).unwrap_or(0),
+                None => continue,
+            };
+            if worth(&at) > value {
                 continue;
             }
             taken.push(place);
-            if let Some(worn) = things[*at].replace(thing) {
+            if let Some(worn) = things[at].replace(thing) {
                 // Places that things were taken from count as empty only when all is done.
                 match things[AT_HAND..].iter().position(Option::is_none) {
                     Some(empty) => things[AT_HAND + empty] = Some(worn),
@@ -198,7 +213,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("troop_get_class", |m, v| store(m, v, troop(m, v, 1).map(|troop| troop.class))),
     ("troop_set_class", |m, v| {
-        let class = m.get(v, 1);
+        let class = m.get(v, 1).clamp(0, 8);
         if let Some(troop) = troop_mut(m, v, 0) {
             troop.class = class;
         }
@@ -215,7 +230,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let absolute = m.get(v, 2) != 0;
         let health = |troop: &Troop| {
             let hundredths = 100 - troop.hurt;
-            if absolute { troop.most_health() * hundredths / 100 } else { hundredths }
+            if absolute { troop.most_health(&m.rules) * hundredths / 100 } else { hundredths }
         };
         store(m, v, troop(m, v, 1).map(health))
     }),
@@ -274,7 +289,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("troop_get_xp", |m, v| store(m, v, troop(m, v, 1).map(|troop| troop.experience))),
     ("troop_ensure_inventory_space", |m, v| {
         let wanted = usize::try_from(m.get(v, 1)).unwrap_or(0);
-        troop_mut(m, v, 0).into_iter().for_each(|troop| troop.make_room(wanted));
+        let rules = m.rules;
+        troop_mut(m, v, 0).into_iter().for_each(|troop| troop.make_room(wanted, &rules));
         true
     }),
     ("troop_raise_attribute", |m, v| {
@@ -291,10 +307,25 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         }
         true
     }),
+    // It gets no higher than weapon master allows, but what is higher already stays.
     ("troop_raise_proficiency", |m, v| {
+        let (which, by, rules) = (m.get(v, 1), m.get(v, 2), m.rules);
+        if let Some(troop) = troop_mut(m, v, 0) {
+            let limit = rules.proficiency + rules.proficiency_by_skill * troop.skill(WEAPON_MASTER);
+            let old = list(&troop.proficiencies, which);
+            raise(&mut troop.proficiencies, which, by);
+            cap(&mut troop.proficiencies, which, limit.max(old));
+        }
+        true
+    }),
+    ("troop_raise_proficiency_linear", |m, v| {
         let (which, by) = (m.get(v, 1), m.get(v, 2));
         troop_mut(m, v, 0).into_iter().for_each(|troop| raise(&mut troop.proficiencies, which, by));
         true
+    }),
+    ("troop_is_wounded", |m, v| {
+        let number = m.get(v, 0);
+        troop(m, v, 0).is_some_and(|troop| troop.is_wounded(number, &m.rules))
     }),
     ("troop_add_gold", |m, v| {
         let more = m.get(v, 1);
@@ -340,7 +371,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("troop_get_inventory_capacity", |m, v| {
-        store(m, v, troop(m, v, 1).map(|troop| troop.places() as i64))
+        store(m, v, troop(m, v, 1).map(|troop| troop.places(&m.rules) as i64))
     }),
     ("troop_get_inventory_slot", |m, v| {
         m.put(v, 0, place(m, v).map_or(-1, |thing| thing.item));

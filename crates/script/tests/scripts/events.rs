@@ -40,7 +40,7 @@ fn an_event_runs_its_triggers_in_their_order_with_its_values() {
 fn a_trigger_gives_a_result_and_is_named_when_something_is_wrong() {
     let module = Module::default()
         .script("halves", "store_trigger_param_1 :x\nval_div :x 2\nset_trigger_result :x")
-        .script("lacks", "assign $a 1\nagent_is_alive 3");
+        .script("lacks", "assign $a 1\nplayer_is_busy_with_menus 3");
     let module = presentation(module, &[(-28, "halves"), (-61, "lacks")]);
     let (mut machine, _) = open("result", module);
     assert_eq!(machine.event(FIRST, -28, &[50]), Some(25));
@@ -100,7 +100,7 @@ fn a_plugin_sees_an_operation_first_and_can_do_it_instead() {
     let mut ready = Module::default()
         .script(
             "test",
-            "store_add $a 2 3\nassign $b 1\neq 1 1\nassign $c 1\ntroop_is_wounded trp_4\nassign $d 1",
+            "store_add $a 2 3\nassign $b 1\neq 1 1\nassign $c 1\nplayer_is_admin trp_4\nassign $d 1",
         )
         .machine();
     let seen = Seen::default();
@@ -123,7 +123,7 @@ fn a_plugin_sees_an_operation_first_and_can_do_it_instead() {
     assert_eq!(state(&ready), [200, 1, 0, 0]);
     assert!(ready.machine.unhook(condition.unwrap()));
     let filled = Operate { run: false, holds: Some(false), value: None };
-    ready.machine.hook_operation("third", code("troop_is_wounded"), Rc::new(move |_, _| filled));
+    ready.machine.hook_operation("third", code("player_is_admin"), Rc::new(move |_, _| filled));
     let before = ready.machine.missing().map(|missing| missing.times).sum::<u64>();
     ready.machine.state.globals.fill(0);
     assert!(!ready.run("test"));

@@ -1,10 +1,21 @@
 //! Operations with texts, and what is told to whoever looks at the game.
 
-use crate::machine::{Does, Event, Given, Handed, Machine};
+use crate::{
+    campaign::Line,
+    machine::{Does, Event, Given, Handed, Machine},
+};
 
 fn tell(machine: &mut Machine, given: Given, logged: bool) -> bool {
     let color = (given.count > 1).then(|| machine.get(given, 1) as u32);
-    let text = machine.text(given, 0);
+    // Without a text, it is the one in the first register.
+    let text = match given.count {
+        0 => machine.state.strings[0].clone(),
+        _ => machine.text(given, 0),
+    };
+    if logged {
+        let hours = machine.state.campaign.hours;
+        machine.state.campaign.log.add(Line { hours, text: text.clone(), color });
+    }
     if !machine.state.show_messages {
         return true;
     }

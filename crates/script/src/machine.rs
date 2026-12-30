@@ -16,6 +16,7 @@ use crate::{
     hooks::{Enter, Hooks},
     operation::{operation, operations},
     outside::{ASKED, Keys, Options},
+    parameters::Rules,
     program::{
         Act, EITHER, GIVE_UP, GLOBAL, Instruction, LOCAL, NEGATED, Part, Program, QUICK_STRING,
         REGISTER, STRING, kind, number,
@@ -153,6 +154,7 @@ pub struct Machine {
     /// What another engine has decided at random, to be done in the same way here.
     pub answers: Option<Answers>,
     pub options: Options,
+    pub rules: Rules,
     pub keys: Keys,
     /// What scripts show over the picture.
     pub screens: Screens,
@@ -211,6 +213,7 @@ impl Machine {
             state,
             answers: None,
             options: Options::default(),
+            rules: Rules::default(),
             keys: Keys::default(),
             screens: Screens::default(),
             hooks: Hooks::default(),
@@ -345,8 +348,9 @@ impl Machine {
                 || name.ends_with("string_id")
                 || name.ends_with("_name")
             {
-                true => Handed::Text(self.text(given, at)),
-                false => Handed::Number(self.get(given, at)),
+                // A number below 0 in place of a text asks for something else, such as to close a window.
+                true if self.raw(given, at) >= 0 => Handed::Text(self.text(given, at)),
+                _ => Handed::Number(self.get(given, at)),
             }
         };
         let values: Vec<_> = (0..given.count).map(value).collect();

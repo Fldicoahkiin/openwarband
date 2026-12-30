@@ -2707,6 +2707,7 @@ version = "0.1.0"
 dependencies = [
  "openwarband-module",
  "openwarband-screens",
+ "openwarband-table",
  "openwarband-words",
  "serde",
  "serde_json",

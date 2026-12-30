@@ -7,9 +7,8 @@ use std::collections::BTreeSet;
 /// What the player has chosen. It belongs to the player, so it is not part of a saved game.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
-    /// 0 is a quarter, 1 a half, and 2 all of it.
+    /// Hundredths of the damage that are left.
     pub damage_to_player: i64,
-    /// 0 is a half, 1 three quarters, and 2 all of it.
     pub damage_to_friends: i64,
     /// 0 is good, 1 is average, and 2 is poor.
     pub combat_ai: i64,
@@ -23,8 +22,8 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
-            damage_to_player: 1,
-            damage_to_friends: 1,
+            damage_to_player: 50,
+            damage_to_friends: 75,
             combat_ai: 1,
             campaign_ai: 1,
             combat_speed: 2,
@@ -55,14 +54,40 @@ fn choose(m: &mut Machine, v: Given, which: Choice, most: i64) -> bool {
     true
 }
 
+/// What the three choices for damage mean, in hundredths.
+const TO_PLAYER: [i64; 3] = [25, 50, 100];
+const TO_FRIENDS: [i64; 3] = [50, 75, 100];
+
+/// The present choice, or hundredths if they are asked for.
+fn damage(m: &mut Machine, v: Given, which: Choice, choices: [i64; 3]) -> bool {
+    let hundredths = *which(&mut m.options);
+    let choice = choices.iter().position(|choice| hundredths <= *choice).unwrap_or(2) as i64;
+    m.put(v, 0, if m.get(v, 1) != 0 { hundredths } else { choice });
+    true
+}
+
+fn choose_damage(m: &mut Machine, v: Given, which: Choice, choices: [i64; 3]) -> bool {
+    let value = m.get(v, 0);
+    let in_hundredths = m.get(v, 1) != 0;
+    *which(&mut m.options) =
+        if in_hundredths { value.clamp(0, 100) } else { choices[value.clamp(0, 2) as usize] };
+    true
+}
+
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("key_is_down", |m, v| m.keys.down.contains(&m.get(v, 0))),
     ("key_clicked", |m, v| m.keys.clicked.contains(&m.get(v, 0))),
     ("key_released", |m, v| m.keys.released.contains(&m.get(v, 0))),
-    ("options_get_damage_to_player", |m, v| choice(m, v, |o| &mut o.damage_to_player)),
-    ("options_set_damage_to_player", |m, v| choose(m, v, |o| &mut o.damage_to_player, 2)),
-    ("options_get_damage_to_friends", |m, v| choice(m, v, |o| &mut o.damage_to_friends)),
-    ("options_set_damage_to_friends", |m, v| choose(m, v, |o| &mut o.damage_to_friends, 2)),
+    ("options_get_damage_to_player", |m, v| damage(m, v, |o| &mut o.damage_to_player, TO_PLAYER)),
+    ("options_set_damage_to_player", |m, v| {
+        choose_damage(m, v, |o| &mut o.damage_to_player, TO_PLAYER)
+    }),
+    ("options_get_damage_to_friends", |m, v| {
+        damage(m, v, |o| &mut o.damage_to_friends, TO_FRIENDS)
+    }),
+    ("options_set_damage_to_friends", |m, v| {
+        choose_damage(m, v, |o| &mut o.damage_to_friends, TO_FRIENDS)
+    }),
     ("options_get_combat_ai", |m, v| choice(m, v, |o| &mut o.combat_ai)),
     ("options_set_combat_ai", |m, v| choose(m, v, |o| &mut o.combat_ai, 2)),
     ("options_get_campaign_ai", |m, v| choice(m, v, |o| &mut o.campaign_ai)),

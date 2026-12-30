@@ -55,13 +55,15 @@ pub fn open(name: &str, module: Module) -> (Machine, impl Fn(&Machine, &str) -> 
     write(
         "item_kinds1.txt",
         format!(
-            "itemsfile version 3\n6\n{}{}{}{}{}{}",
+            "itemsfile version 3\n8\n{}{}{}{}{}{}{}{}",
             item("none", 0, 0),
             item("plain_dress", BODY, 10),
             item("cap", HEAD, 5),
             item("dear_dress", BODY, 500),
             item("other_dress", BODY, 500),
-            item("grain", 11, 30)
+            item("grain", 11, 30),
+            item("club", 2, 3),
+            item("sword", 3, 90)
         ),
     );
     let party = |number: usize, name: &str, flags: i64, x: f32, y: f32| {
@@ -411,17 +413,117 @@ fn water_that_is_nowhere_near_makes_the_operation_fail() {
 
 #[test]
 fn notes_are_kept_for_what_there_is() {
+    let module = Module::default().script(
+        "test",
+        "str_store_string s1 \"Praven\"\nadd_troop_note_from_sreg trp_1 2 \"Seen near {s1}\" 1\nadd_troop_note_from_sreg trp_99 2 \"nobody\" 0\nadd_troop_note_from_sreg trp_1 16 \"too many\" 0\nadd_party_note_from_sreg p_1 0 \"first\" 0\nadd_party_note_from_sreg p_1 15 \"last\" 0\nadd_party_note_from_sreg p_1 0 \"second\" 0\nadd_faction_note_from_sreg fac_1 0 \"gone\" 0\nadd_faction_note_from_sreg fac_1 0 \"\" 0\nadd_troop_note_tableau_mesh trp_1 7",
+    );
+    let (mut machine, _) = open("notes", module);
+    machine.state.campaign.hours = 30.5;
+    run(&mut machine);
+    let notes = &machine.state.campaign.notes;
+    let note = |about, which, number| {
+        notes.get(about, which, number).map(|note| (note.text.as_str(), note.hours))
+    };
+    assert_eq!(note(About::Troop, 1, 2), Some(("Seen near Praven", Some(30.5))));
+    assert_eq!(note(About::Party, 1, 0), Some(("second", None)));
+    assert_eq!(note(About::Party, 1, 15), Some(("last", None)));
+    let none = [(About::Troop, 99, 2), (About::Troop, 1, 16), (About::Faction, 1, 0)];
+    assert!(none.iter().all(|(about, which, number)| note(*about, *which, *number).is_none()));
+    assert_eq!(notes.picture(About::Troop, 1), Some(7));
+}
+
+/// Which of the five questions about a quest hold, as digits: active, succeeded, failed, concluded, finished.
+#[track_caller]
+fn quest_after(name: &str, operations: &str, wanted: i64) {
+    let ask = |question: &str, digit: i64| {
+        format!("\ntry_begin\ncheck_quest_{question} 0\nval_add $a {digit}\ntry_end")
+    };
+    let questions = ask("active", 10000)
+        + &ask("succeeded", 1000)
+        + &ask("failed", 100)
+        + &ask("concluded", 10)
+        + &ask("finished", 1);
+    gives(name, &format!("assign $a 0\n{operations}{questions}"), [("$a", wanted)]);
+}
+
+#[test]
+fn how_a_quest_has_ended_is_known_until_it_is_given_again() {
+    quest_after("quest1", "start_quest 0 trp_1", 10000);
+    quest_after("quest2", "start_quest 0 trp_1\nsucceed_quest 0", 11010);
+    quest_after("quest3", "start_quest 0 trp_1\nfail_quest 0", 10110);
+    quest_after("quest4", "start_quest 0 trp_1\nconclude_quest 0", 10010);
+    quest_after("quest5", "start_quest 0 trp_1\nsucceed_quest 0\ncomplete_quest 0", 1011);
+    quest_after("quest6", "start_quest 0 trp_1\ncancel_quest 0", 0);
+    let again = "start_quest 0 trp_1\nfail_quest 0\ncomplete_quest 0\nstart_quest 0 trp_1";
+    quest_after("quest7", again, 10000);
+}
+
+#[test]
+fn visitors_wait_in_their_scene_and_do_not_say_where_the_player_goes() {
     let machine = gives(
-        "notes",
-        "str_store_string s1 \"Praven\"\nadd_troop_note_from_sreg trp_1 2 \"Seen near {s1}\" 0\nadd_troop_note_from_sreg trp_99 2 \"nobody\" 0\nadd_troop_note_from_sreg trp_1 8 \"too many\" 0\nadd_party_note_from_sreg p_1 0 \"first\" 0\nadd_party_note_from_sreg p_1 0 \"second\" 0\nadd_faction_note_from_sreg fac_1 0 \"gone\" 0\nadd_faction_note_from_sreg fac_1 0 \"\" 0\nadd_troop_note_tableau_mesh trp_1 7",
+        "visitors",
+        "modify_visitors_at_site 4\nset_visitor 2 trp_1\nset_visitors 3 trp_2 5\nmodify_visitors_at_site 6\nset_visitor 2 trp_3 77\nset_visitor 256 trp_3\njump_to_scene 9 30\nset_jump_mission 8\nset_jump_entry 12\nmodify_visitors_at_site 4\nset_visitor 1 trp_1\nmodify_visitors_at_site 7\nset_visitor 0 trp_1\nreset_visitors",
         [],
     );
-    let notes = &machine.state.campaign.notes;
-    assert_eq!(notes.get(About::Troop, 1, 2), Some("Seen near Praven"));
-    assert_eq!(notes.get(About::Party, 1, 0), Some("second"));
-    let none = [(About::Troop, 99, 2), (About::Troop, 1, 8), (About::Faction, 1, 0)];
-    assert!(none.iter().all(|(about, which, number)| notes.get(*about, *which, *number).is_none()));
-    assert_eq!(notes.picture(About::Troop, 1), Some(7));
+    let campaign = &machine.state.campaign;
+    let visitors: Vec<_> = (campaign.visitors.iter())
+        .map(|((scene, record), who)| (*scene, *record, who.troop, who.count, who.dna))
+        .collect();
+    let wanted =
+        [(4, 1, 1, 1, None), (4, 2, 1, 1, None), (4, 3, 2, 5, None), (6, 2, 3, 1, Some(77))];
+    assert_eq!(visitors, wanted);
+    let next = campaign.next;
+    assert_eq!((next.scene, next.mission, next.entry), (9, 8, 12));
+}
+
+#[test]
+fn proficiencies_rise_as_far_as_weapon_master_allows() {
+    // 60, and 40 for each level.
+    gives(
+        "proficiency",
+        "troop_raise_proficiency trp_1 0 100\nstore_proficiency_level $a trp_1 0\ntroop_raise_skill trp_1 27 2\ntroop_raise_proficiency trp_1 0 100\nstore_proficiency_level $b trp_1 0\ntroop_raise_proficiency_linear trp_1 0 500\nstore_proficiency_level $c trp_1 0\ntroop_raise_proficiency trp_1 0 5\nstore_proficiency_level $d trp_1 0\ntroop_raise_proficiency trp_1 0 -600\nstore_proficiency_level $e trp_1 0",
+        [("$a", 60), ("$b", 140), ("$c", 640), ("$d", 640), ("$e", 40)],
+    );
+}
+
+#[test]
+fn icons_above_a_party_and_wounded_heroes() {
+    let machine = gives(
+        "above",
+        "party_set_extra_icon p_1 9 1 2 3 4\nparty_set_extra_icon p_2 9 1 2 3 4\nparty_set_extra_icon p_2 0 0 0 0 0\nassign $a 0\ntroop_set_health trp_1 15\ntry_begin\ntroop_is_wounded trp_1\nval_add $a 1\ntry_end\ntroop_set_health trp_1 14\ntry_begin\ntroop_is_wounded trp_1\nval_add $a 10\ntry_end\ntroop_set_health trp_0 14\ntry_begin\ntroop_is_wounded trp_0\nval_add $a 100\ntry_end\ntroop_set_health trp_2 1\ntry_begin\ntroop_is_wounded trp_2\nval_add $a 1000\ntry_end\ntroop_set_class trp_2 11\ntroop_get_class $b trp_2",
+        [("$a", 10), ("$b", 8)],
+    );
+    let icons = [1, 2].map(|party| machine.state.campaign.parties[party].extra_icon);
+    assert_eq!(icons, [Some([9, 1, 2, 3, 4]), None]);
+}
+
+#[test]
+fn weapons_go_to_free_hands_and_then_take_the_place_of_the_cheapest() {
+    let module = || {
+        Module::default().script(
+            "test",
+            "troop_clear_inventory trp_1\ntroop_add_items trp_1 itm_6 3\ntroop_add_items trp_1 itm_7 2\ntroop_equip_items trp_1",
+        )
+    };
+    let (mut machine, _) = open("weapons", module());
+    run(&mut machine);
+    let things = &machine.state.campaign.troops[1].things;
+    let of = |range: std::ops::Range<usize>| -> Vec<i64> {
+        things[range].iter().flatten().map(|thing| thing.item).collect()
+    };
+    // Three clubs and one sword, and the second sword sends a club back.
+    assert_eq!(of(0..4), [7, 6, 6, 7]);
+    assert_eq!(of(10..46), [6]);
+}
+
+#[test]
+fn what_a_merchant_offers_is_set_for_all_at_once() {
+    let machine = gives(
+        "offered",
+        "reset_item_probabilities 0\nset_item_probability_in_merchandise itm_2 70",
+        [],
+    );
+    assert_eq!(machine.state.campaign.offered, [0, 0, 70, 0, 0, 0, 0, 0]);
 }
 
 #[test]
