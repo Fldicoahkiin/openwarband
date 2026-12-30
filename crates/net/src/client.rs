@@ -595,6 +595,10 @@ impl Client {
                 }
             }
         }
+        if self.going == Going::Plays && machine.mission.is_none() {
+            // Scripts have ended the mission here, which the player does to leave.
+            return self.leave(now, machine);
+        }
         let mail = machine.online.take_mail();
         if self.going == Going::Plays {
             for mail in mail {

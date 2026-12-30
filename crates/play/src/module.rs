@@ -1,7 +1,7 @@
 //! The module that a game is played with: its scripts, and what belongs to a campaign.
 
 use crate::{
-    Error, Event, House, Others, Result, SavedGame, World, input::Change, map, others::Away,
+    Error, Event, House, Online, Others, Result, SavedGame, World, input::Change, map, others::Away,
 };
 use openwarband_net::{Key, Visitor};
 use openwarband_screens::{Act, Data, Datum, Shelf, draw};
@@ -98,6 +98,8 @@ pub struct Module {
     date: (i64, String),
     /// Other people who play along.
     pub others: Option<Others>,
+    /// The way to servers, if the player may go to any.
+    pub online: Option<Box<Online>>,
 }
 
 /// Things that the player can do, by `gk_` in `header_triggers.py`, with their names in the language files.
@@ -145,6 +147,7 @@ pub(crate) enum Front {
     Menu,
     Saves,
     Options,
+    Servers,
 }
 /// The menu behind the button for reports on the bar of the map.
 const REPORTS: &str = "menu_reports";
@@ -245,6 +248,7 @@ impl Module {
             followed: None,
             date: (-1, String::new()),
             others: None,
+            online: None,
         })
     }
 
@@ -358,6 +362,7 @@ impl Module {
             self.begin();
         }
         self.touch();
+        self.step_online();
         self.machine.step(milliseconds);
         self.settle();
         if self.first_menu {
@@ -389,6 +394,46 @@ impl Module {
         self.before.get_or_insert_with(|| Box::new(self.machine.state.clone()));
         self.others = Some(Others::Guest(Box::new(Away::go(&self.machine, address, key, who)?)));
         Ok(())
+    }
+
+    /// Lets the player go to servers.
+    pub fn set_online(&mut self, online: Online) {
+        self.machine.takes.extend(["multiplayer", "find_servers", "join"].map(str::to_owned));
+        self.online = Some(Box::new(online));
+    }
+
+    /// Shows which servers there are.
+    fn show_servers(&mut self) {
+        self.front = Front::Servers;
+        self.online.iter_mut().for_each(|online| online.look(true));
+    }
+
+    /// Goes to the server that the player has written or chosen on the screen `multiplayer`.
+    fn join(&mut self) {
+        let machine = &self.machine;
+        let text = |name: &str| match machine.screens.state(&machine.pages, "multiplayer", name) {
+            Some(Datum::Text(text)) => text.clone(),
+            _ => String::new(),
+        };
+        let [address, password, name] = ["address", "password", "name"].map(text);
+        let Some(online) = self.online.as_mut().filter(|_| !address.trim().is_empty()) else {
+            return;
+        };
+        if !name.trim().is_empty() {
+            online.name = name.trim().to_owned();
+        }
+        online.go(&address, &password);
+    }
+
+    /// Lets the way to a server go on. What has come of it is told where the player looks.
+    fn step_online(&mut self) {
+        let Some(mut online) = self.online.take() else { return };
+        let before = online.trouble.clone();
+        online.step(Instant::now(), self);
+        if online.trouble != before && !online.trouble.en.is_empty() {
+            self.said.push(online.trouble.to_string());
+        }
+        self.online = Some(online);
     }
 
     /// Ends the game with others.
@@ -432,7 +477,13 @@ impl Module {
                     self.front = Front::Saves;
                 }
                 "options" => self.front = Front::Options,
-                "back" | "done" => self.front = Front::Menu,
+                "multiplayer" if self.online.is_some() => self.show_servers(),
+                "find_servers" => self.online.iter_mut().for_each(|online| online.look(true)),
+                "join" => self.join(),
+                "back" | "done" => {
+                    self.front = Front::Menu;
+                    self.online.iter_mut().for_each(|online| online.look(false));
+                }
                 "restore" => self.with_save(Self::load_game),
                 "restore_all_the_same" => self.with_save(Self::load_all_the_same),
                 "delete_save" => self.with_save(Self::delete_game),
@@ -509,6 +560,14 @@ impl Module {
 
     /// Shows the main menu if there is nothing else.
     fn show_first(&mut self) {
+        let is_free = !self.begun
+            && self.others.is_none()
+            && !self.wants_mission
+            && self.machine.mission.is_none()
+            && !self.machine.screens.has_presentations();
+        let online = self.online.as_ref().filter(|_| is_free && self.front == Front::Servers);
+        let servers = online.map(|online| online.data(self));
+        self.machine.show_screen("multiplayer", servers.as_ref());
         let machine = &mut self.machine;
         let busy = self.begun
             || self.others.is_some()

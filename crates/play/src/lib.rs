@@ -14,6 +14,7 @@ mod input;
 mod looks;
 mod map;
 mod module;
+mod online;
 mod others;
 mod people;
 mod play;
@@ -35,6 +36,7 @@ pub use input::{Change, Changed, Event, Input, KEYS, Key, MOVING, Recording, Set
 pub use looks::{Look, Looks};
 pub use map::Overlook;
 pub use module::Module;
+pub use online::Online;
 pub use openwarband_layers::{Desk, Places};
 pub use openwarband_net as net;
 pub use openwarband_script::{Flow, Folder, Holder, Hung, Position, Skies, Translation, Weather};

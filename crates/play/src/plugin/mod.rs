@@ -1139,11 +1139,12 @@ impl Host {
         }
         let mut overlook = std::mem::take(&mut self.world_mut().overlook);
         overlook.step(&mut module, events, Ticks::STEP.seconds());
-        let mut lines = module.step(Ticks::STEP.seconds() * 1000.0);
-        if let Some(others) = &mut others {
-            others.after(&mut module.machine);
-        }
         module.others = others;
+        let mut lines = module.step(Ticks::STEP.seconds() * 1000.0);
+        if let Some(mut others) = module.others.take() {
+            others.after(&mut module.machine);
+            module.others = Some(others);
+        }
         lines.extend((!fits).then(|| battle::too_many().to_string()));
         let mut shared = self.shared.borrow_mut();
         shared.world.overlook = overlook;

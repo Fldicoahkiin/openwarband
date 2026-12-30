@@ -19,7 +19,8 @@ use openwarband_agent::{Agent, Edited, Engine, Failure, Opening, Thing};
 use openwarband_assets::Library;
 use openwarband_mission::Rulebook;
 use openwarband_play::{
-    Folder, Host, Module, Options, Play, Recording, Settings, ShapeId, Status, Ticks, Translation,
+    Folder, Host, Module, Online, Options, Play, Recording, Settings, ShapeId, Status, Ticks,
+    Translation,
 };
 use openwarband_render::DeviceOptions;
 use openwarband_screens::Shelf;
@@ -55,6 +56,18 @@ pub struct Campaign {
     pub language: String,
     /// Begins with the main menu, and not with a new campaign.
     pub first_menu: bool,
+    /// Where the player keeps his key and the servers that he knows. Without it he cannot go to any.
+    pub online: Option<PathBuf>,
+    /// The server that he goes to at once.
+    pub join: Option<Join>,
+}
+
+/// A server and who goes there.
+#[derive(Clone, Debug)]
+pub struct Join {
+    pub address: String,
+    pub name: Option<String>,
+    pub password: String,
 }
 
 #[derive(Clone)]
@@ -172,6 +185,15 @@ impl Start {
             module.machine.storage = Some(campaign.files.clone());
             module.first_menu = campaign.first_menu;
             module.saves = campaign.saves.clone();
+            if let Some(folder) = &campaign.online {
+                let online = Online::open(folder).with_context(|| folder.display().to_string());
+                let mut online = online?;
+                if let Some(Join { address, name, password }) = &campaign.join {
+                    online.name = name.clone().unwrap_or(online.name);
+                    online.go(address, password);
+                }
+                module.set_online(online);
+            }
             module.reopens = self.over.as_ref().is_some_and(|over| over.reopens);
             module.shows_scenes = self.shelf.is_some();
             module.shelf = self.shelf.clone().map(|shelf| shelf as Rc<dyn Shelf>);

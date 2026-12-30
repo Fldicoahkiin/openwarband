@@ -11,7 +11,7 @@ use openwarband_version::VERSION;
 use openwarband_window::{
     editing::Keep,
     over::Over,
-    session::{Campaign, Session, Setup},
+    session::{Campaign, Join, Session, Setup},
     sound::Listening,
     visuals::Wanted,
     window,
@@ -106,6 +106,18 @@ struct Arguments {
     /// Runs the scripts of the module, and begins a new campaign.
     #[arg(long, requires = "game")]
     campaign: bool,
+    /// Goes to a server at once, by its address, with a port behind a colon if it is not 7340.
+    #[arg(long, value_name = "ADDRESS", requires = "game", conflicts_with = "campaign")]
+    connect: Option<String>,
+    /// What others call the player there. The name from the last time if left out.
+    #[arg(long, requires = "connect")]
+    name: Option<String>,
+    /// The password of that server.
+    #[arg(long, requires = "connect", default_value = "")]
+    password: String,
+    /// Where the player keeps his key and the servers that he knows.
+    #[arg(long, value_name = "FOLDER")]
+    player: Option<PathBuf>,
     /// Lets you change the scene in the window, with Tab. With the name of a module of yours, the scene is
     /// that of this module, and what is changed is written into it. Otherwise it is kept beside the key
     /// for agents. See `docs/editing.md`.
@@ -206,6 +218,10 @@ const CHINESE: &[(&str, &str)] = &[
     ),
     ("load", "接着玩这套配置里的一个存档"),
     ("campaign", "运行模组的脚本，开始一场新战役"),
+    ("connect", "直接去一台服务器，写它的地址；端口不是 7340 时，用冒号写在后面"),
+    ("name", "在那里别人看到的名字，不写时用上次的"),
+    ("password", "那台服务器的密码"),
+    ("player", "玩家保存密钥和去过的服务器的文件夹"),
     (
         "edit",
         "可以在窗口里改场景，按 Tab 开始。写上你自己模组的名称，就用那个模组的场景，改动也写进它里面；不写名称，改动存在 AI 口令文件旁边。见 `docs/zh-CN/editing.md`",
@@ -324,7 +340,8 @@ fn main() -> Result<()> {
         }
         _ => None,
     };
-    let first_menu = plugins.is_empty() && arguments.scene.is_none() && !arguments.campaign;
+    let has_menu = plugins.is_empty() || arguments.connect.is_some();
+    let first_menu = has_menu && arguments.scene.is_none() && !arguments.campaign;
     let game = arguments.game.as_ref().filter(|_| arguments.campaign || first_menu);
     let speech = arguments.language.map_or(language, Language::from);
     let usual = match speech {
@@ -336,7 +353,17 @@ fn main() -> Result<()> {
         let files = openwarband_mcp::key::usual_place()?.with_file_name("files");
         let module = game.join("Modules").join(&arguments.module);
         let files = files.join(&arguments.module);
-        Ok(Campaign { module, files, saves: None, language: texts, first_menu })
+        let online = match &arguments.player {
+            Some(folder) => folder.clone(),
+            None => openwarband_mcp::key::usual_place()?.with_file_name("online"),
+        };
+        let join = arguments.connect.clone().map(|address| Join {
+            address,
+            name: arguments.name.clone(),
+            password: arguments.password.clone(),
+        });
+        let online = Some(online);
+        Ok(Campaign { module, files, saves: None, language: texts, first_menu, online, join })
     });
     let mut campaign = campaign.transpose()?;
     let plays = campaign.is_some();

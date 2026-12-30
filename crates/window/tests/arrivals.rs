@@ -32,6 +32,8 @@ fn setup(game: PathBuf) -> Setup {
             saves: None,
             language: "en".into(),
             first_menu: true,
+            online: None,
+            join: None,
         }),
         visit: Some(Visit { game, module: "Native".into(), place: Place::default() }),
         keep: None,

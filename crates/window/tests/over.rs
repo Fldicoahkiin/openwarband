@@ -103,6 +103,8 @@ fn games_from_before_there_were_setups_come_along() {
         saves: None,
         language: "en".into(),
         first_menu: true,
+        online: None,
+        join: None,
     };
     let settings = over.keep(&mut campaign, &old).unwrap();
     assert_eq!(settings, Some(setup.settings_file()));
