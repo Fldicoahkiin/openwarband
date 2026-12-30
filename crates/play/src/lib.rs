@@ -17,6 +17,7 @@ mod plugin;
 mod scene;
 mod sound;
 mod surfaces;
+mod tuned;
 mod world;
 
 pub use body::{Body, Bone, Corner, Figure, NUMBERS, Part};
@@ -35,6 +36,7 @@ pub use plugin::{
 pub use scene::{Ground, Hit, MaterialId, NoRoute, Route, Scene, ShapeId, Walk, Walker};
 pub use sound::{MOST_VOICES, Playing, SoundEvent, SoundId, VoiceId, Whence};
 pub use surfaces::{Wearer, Worn};
+pub use tuned::Tunable;
 pub use world::{BodyId, DrawingId, Model, ModelId, Owner, Posed, World};
 
 #[derive(Debug, thiserror::Error)]

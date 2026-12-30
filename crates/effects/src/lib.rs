@@ -26,6 +26,7 @@ pub use file::{Effect, Flow, Line, Mark, Needs, Particles, Shake, Sound, Take, W
 pub use image::{Picture, puffs};
 pub use mark::Lines;
 pub use openwarband_table::{MOST_BYTES, Problem};
+pub use openwarband_table::{Number, changed};
 pub use show::{Batch, BatchKind, EffectId, Heard, MOST_EFFECTS, MOST_MARKS, Show, Start, VoiceId};
 
 use glam::{DVec3, Vec3};

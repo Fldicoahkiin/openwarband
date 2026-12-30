@@ -12,6 +12,7 @@ An effect is a text file. It lists what happens when something hits the ground, 
 - [Sounds](#sounds)
 - [Starting one](#start)
 - [Changing a file while the game runs](#saving)
+- [Trying numbers](#numbers)
 - [How it works](#how)
 - [Why it is built this way](#decisions)
 - [How it is checked](#checks)
@@ -139,6 +140,24 @@ coil:stop()
 ## Changing a file while the game runs
 
 Half a second after it was saved, the next effect that starts uses the new file. The same goes for its sounds and pictures. If there is a mistake in it, the message names the line, and the version from before is used until that is put right.
+
+<a id="numbers"></a>
+## Trying numbers
+
+Every number in a file has a name, and can be changed while the game runs without touching the file:
+
+| Name | Is |
+|---|---|
+| `landing.effects/landing.dust.speed` | The plugin, the file, the line that begins with `particles = "dust"`, and the field |
+| `….dust.life[2]` | The second number of `{ 0.31, 0.50 }` |
+| `….crack.radius@40` | What a curve has at 40 |
+| `….dust2.size` | A second line with `dust`. They are counted from the top |
+| `….shake`, `….sound.volume` | Lines that begin with `shake` and `sound` |
+| `….takes.drop.start` | A value that whoever starts the effect may leave out |
+
+`Host::change` in Rust and the tool [`values`](ai-tools.md) for AI take these names. A number beyond the limits of its field counts as the nearest that is allowed. The next effect that starts uses it. Two numbers that belong together, such as the least and the most, have to fit, or neither is taken.
+
+A recording knows what was tried and when, and plays again in the same way. Good numbers are written back into the file, exactly where the old ones stood: comments, spaces and everything else stay. Sums such as `40 / 60` are replaced as a whole.
 
 <a id="how"></a>
 ## How it works

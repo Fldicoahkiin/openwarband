@@ -87,6 +87,11 @@ impl Engine for Bare {
     }
 }
 
+/// An effect for the plugin beside the walker.
+const DUST: &str = "return { -- a little
+    { particles = \"dust\", count = 5, speed = { 2, 5.5 }, life = 0.4, size = 0.3 },
+}";
+
 struct Client {
     key: Key,
     folder: PathBuf,
@@ -174,6 +179,7 @@ fn played_slowly(
         std::fs::create_dir_all(own.join("other")).unwrap();
         if let Some(text) = more {
             std::fs::write(own.join("other/main.lua"), text).unwrap();
+            std::fs::write(own.join("other/dust.lua"), DUST).unwrap();
         }
         let plugins = vec![examples, own];
         let mut engine = Bare { play: Bare::start(&plugins, None), plugins };
@@ -371,6 +377,38 @@ fn a_plugin_reads_no_key_and_opens_no_way_in() {
         assert!(texts[0].starts_with("the key: nil"), "{texts:?}");
         assert!(!texts.iter().any(|text| text.contains("there is")), "{texts:?}");
         assert!(!texts.concat().contains(&agent.key.token));
+    });
+}
+
+#[test]
+fn it_tries_numbers_in_files_and_writes_them_back() {
+    played("numbers", Access::Test, Some("plugin.effect('dust')"), |agent| {
+        let all = agent.call("values", json!({}));
+        assert_eq!(all["numbers_in_files"], 5);
+        assert!(all["values"].get("other.dust.dust.life").is_none(), "{all}");
+        let found = agent.call("values", json!({ "name": "dust.life" }));
+        let wanted =
+            json!({ "value": 0.4, "default": 0.4, "min": 0.02, "max": 60.0, "file": "dust.lua:2" });
+        assert_eq!(found["values"]["other.dust.dust.life"], wanted);
+        // The least one is beyond the most, until that has changed too.
+        let speed = json!({ "other.dust.dust.speed[1]": 7, "other.dust.dust.speed[2]": 9 });
+        agent.call("values", json!({ "set": speed }));
+        let wrong = json!({ "other.dust.dust.life": 2, "other.dust.dust.speed[2]": 1 });
+        assert_eq!(agent.fails("values", json!({ "set": wrong }))["failed"], "not_changed");
+        let life = agent.call("values", json!({ "name": "dust.life" }));
+        assert_eq!(life["values"]["other.dust.dust.life"]["value"], 0.4);
+
+        let written = agent.call("values", json!({ "write": ["other"] }));
+        assert_eq!(written["written"], json!({ "other/dust.lua": 2 }));
+        let file = agent.folder.join("plugins/other/dust.lua");
+        let text = std::fs::read_to_string(file).unwrap();
+        assert_eq!(text, DUST.replace("{ 2, 5.5 }", "{ 7, 9 }"));
+    });
+    played("numbers-player", Access::Player, Some("plugin.effect('dust')"), |agent| {
+        let named = agent.call("values", json!({ "name": "dust" }));
+        assert_eq!(named["values"], json!({}));
+        let write = agent.fails("values", json!({ "write": ["other"] }));
+        assert_eq!(write["access"], "player");
     });
 }
 

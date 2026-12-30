@@ -2,7 +2,7 @@
 
 use crate::{Problem, short};
 use openwarband_words::{Words, say};
-use std::collections::HashSet;
+use std::{cell::Cell, collections::HashSet, ops::Range};
 
 /// Bytes that a file may have.
 pub const MOST_BYTES: usize = 1 << 20;
@@ -13,6 +13,10 @@ pub const MOST_DEPTH: usize = 32;
 pub struct Value {
     pub line: u32,
     pub kind: Kind,
+    /// Where it is written, in bytes. A sum is one value.
+    pub at: Range<usize>,
+    /// The least and the most that a number may be, once somebody has read it who knows.
+    pub limits: Cell<Option<[f64; 2]>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +42,10 @@ impl Table {
 }
 
 impl Value {
+    fn new(line: u32, kind: Kind) -> Self {
+        Self { line, kind, at: 0..0, limits: Cell::new(None) }
+    }
+
     /// What it is, for a message.
     pub fn what(&self) -> String {
         let what = match &self.kind {
@@ -62,8 +70,10 @@ pub fn parse(text: &str) -> Result<Table, Problem> {
             .hint(say!("At most {MOST_BYTES} are read.", "最多读 {MOST_BYTES} 个。")));
     }
     // Some editors put a mark of the encoding at the start.
+    let whole = text.len();
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut reader = Reader { rest: text, line: 1, token: Token::End, at: 1 };
+    let mut reader =
+        Reader { rest: text, line: 1, token: Token::End, at: 1, whole, begins: 0, ended: 0 };
     reader.next()?;
     if reader.token == Token::Name("return") {
         reader.next()?;
@@ -95,6 +105,10 @@ struct Reader<'a> {
     line: u32,
     at: u32,
     token: Token<'a>,
+    /// Bytes of the file, up to `token`, and up to the end of the token before it.
+    whole: usize,
+    begins: usize,
+    ended: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -149,6 +163,7 @@ impl<'a> Reader<'a> {
     }
 
     fn next(&mut self) -> Result<(), Problem> {
+        self.ended = self.whole - self.rest.len();
         loop {
             let blank = self.rest.len() - self.rest.trim_start().len();
             self.skip(blank);
@@ -162,6 +177,7 @@ impl<'a> Reader<'a> {
             }
         }
         self.at = self.line;
+        self.begins = self.whole - self.rest.len();
         let Some(first) = self.rest.chars().next() else {
             self.token = Token::End;
             return Ok(());
@@ -327,12 +343,14 @@ impl<'a> Reader<'a> {
     }
 
     fn sum(&mut self, depth: usize) -> Result<Value, Problem> {
+        let begins = self.begins;
         let mut left = self.product(depth)?;
         while let Token::Sign(sign @ ('+' | '-')) = self.token {
             self.next()?;
             let right = self.product(depth)?;
             left = calculate(left, sign, &right)?;
         }
+        left.at = begins..self.ended;
         Ok(left)
     }
 
@@ -364,12 +382,12 @@ impl<'a> Reader<'a> {
             Token::Name("false") => Kind::Truth(false),
             Token::Name("nil") => Kind::Nothing,
             Token::Sign('{') => {
-                return Ok(Value { line, kind: Kind::Table(self.table(depth + 1)?) });
+                return Ok(Value::new(line, Kind::Table(self.table(depth + 1)?)));
             }
             Token::Sign('-') => {
                 self.next()?;
                 let value = self.single(depth + 1)?;
-                return calculate(Value { line, kind: Kind::Number(0.0) }, '-', &value);
+                return calculate(Value::new(line, Kind::Number(0.0)), '-', &value);
             }
             Token::Sign('(') => {
                 self.next()?;
@@ -391,7 +409,7 @@ impl<'a> Reader<'a> {
             }
         };
         self.next()?;
-        Ok(Value { line, kind })
+        Ok(Value::new(line, kind))
     }
 }
 
@@ -431,7 +449,7 @@ fn calculate(left: Value, sign: char, right: &Value) -> Result<Value, Problem> {
         let what = say!("{a} {sign} {b} is no number", "{a} {sign} {b} 算不出数字");
         return Err(Problem::new(right.line, what));
     }
-    Ok(Value { line: left.line, kind: Kind::Number(out) })
+    Ok(Value::new(left.line, Kind::Number(out)))
 }
 
 #[cfg(test)]

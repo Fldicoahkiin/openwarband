@@ -24,7 +24,21 @@ pub struct Fields<'a> {
     takes: Takes<'a>,
 }
 
+/// Limits of what can be any number.
+pub const ANY: RangeInclusive<f32> = -1e6..=1e6;
+
+/// A number that has to be in this range. Whoever tunes the file gets to know about the range.
 pub fn number(value: &Value, what: &str, range: &RangeInclusive<f32>) -> Answer<f32> {
+    let number = within(value, what, range)?;
+    if *range != ANY {
+        // As people write them: 0.95, and not the nearest number that 32 bits have.
+        let wide = |v: &f32| v.to_string().parse().unwrap_or(f64::from(*v));
+        value.limits.set(Some([wide(range.start()), wide(range.end())]));
+    }
+    Ok(number)
+}
+
+fn within(value: &Value, what: &str, range: &RangeInclusive<f32>) -> Answer<f32> {
     let Kind::Number(number) = value.kind else {
         let what = format!("{what} has to be a number, and is {}", value.what());
         return Err(Problem::new(value.line, what));
@@ -207,7 +221,7 @@ impl<'a> Fields<'a> {
                     "Write two values, `{follows}` first and then {name}, such as {{ 8, 0.74 }}."
                 )));
             };
-            let x = number(x, follows, &(-1e6..=1e6))?;
+            let x = within(x, follows, &ANY)?;
             if points.last().is_some_and(|(before, _)| *before >= x) {
                 let what =
                     format!("the points of the curve of {name} have to go up, and {x} does not");

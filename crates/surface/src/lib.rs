@@ -82,6 +82,8 @@ pub struct Parameter {
     pub range: [f32; 2],
     pub text: Words,
     pub line: u32,
+    /// Where each number of `start` is written in the file, in bytes.
+    pub at: Vec<Range<usize>>,
 }
 
 /// The file of a surface, read and checked.
@@ -297,7 +299,9 @@ fn number(text: &str) -> Option<(f32, &str)> {
 }
 
 /// `name = 0.0, 0.0 .. 1.0   what it does | 它的作用`
-fn parameter(line: u32, text: &str) -> Answer<Option<Parameter>> {
+/// `place` is where the text begins in the file.
+fn parameter(line: u32, text: &str, place: usize) -> Answer<Option<Parameter>> {
+    let whole = text;
     let Some((name, rest)) = text.split_once('=') else { return Ok(None) };
     let name = name.trim();
     let fits = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
@@ -320,9 +324,12 @@ fn parameter(line: u32, text: &str) -> Answer<Option<Parameter>> {
                 .hint(example.clone())
         })
     };
-    let (mut start, mut range, mut rest) = (vec![], None, rest.trim_start());
+    let (mut start, mut at, mut range) = (vec![], vec![], None);
+    let mut rest = rest.trim_start();
     loop {
+        let begins = place + whole.len() - rest.len();
         let (value, after) = read(rest)?;
+        let length = rest[..rest.len() - after.len()].trim_end().len();
         rest = after;
         if let Some(after) = rest.strip_prefix("..") {
             let (most, after) = read(after.trim_start())?;
@@ -330,6 +337,7 @@ fn parameter(line: u32, text: &str) -> Answer<Option<Parameter>> {
             break;
         }
         start.push(value);
+        at.push(begins..begins + length);
         match rest.strip_prefix(',') {
             Some(after) => rest = after.trim_start(),
             None => break,
@@ -359,7 +367,7 @@ fn parameter(line: u32, text: &str) -> Answer<Option<Parameter>> {
         Some((en, zh)) => Words { en: short(en), zh: short(zh) },
         None => Words::same(short(rest)),
     };
-    Ok(Some(Parameter { name: name.to_owned(), start, range, text, line }))
+    Ok(Some(Parameter { name: name.to_owned(), start, range, text, line, at }))
 }
 
 /// Words with which a declaration begins that nobody but the engine may make.
@@ -377,7 +385,10 @@ impl SurfaceFile {
             )));
         }
         // Some editors put a mark of the encoding at the start.
+        let all = text;
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        // Where a piece of the text lies in the file.
+        let place = |part: &str| part.as_ptr() as usize - all.as_ptr() as usize;
         if let Some(place) = text.bytes().position(|b| b == 0) {
             let line = line_of(text, place);
             return Err(SurfaceProblem::new(line, say!("a zero byte", "有一个零字节")));
@@ -386,7 +397,7 @@ impl SurfaceFile {
         let (mut parameters, mut reach) = (Vec::<Parameter>::new(), REACH);
         for (n, line) in (1..).zip(text.lines()) {
             let Some(rest) = line.trim_start().strip_prefix("//!") else { continue };
-            let Some(new) = parameter(n, rest)? else { continue };
+            let Some(new) = parameter(n, rest, place(rest))? else { continue };
             if new.name == "reach" {
                 reach = new.start[0];
                 if !(0.0..=MOST_REACH).contains(&reach) {
@@ -1030,6 +1041,9 @@ mod tests {
         assert_eq!((file.reach, file.groups()), (0.15, 2));
         assert_eq!(file.place("ember"), Some(1..4));
         assert_eq!(file.start(), [[0.0, 1.0, 0.25, 0.02], [0.05, 0.0, 0.0, 0.0]]);
+        let written: Vec<&str> =
+            file.parameters[1].at.iter().map(|at| &EMBER[at.clone()]).collect();
+        assert_eq!(written, ["1.0", "0.25", "0.02"]);
     }
 
     #[test]

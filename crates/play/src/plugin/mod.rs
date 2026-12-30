@@ -21,6 +21,7 @@ use crate::{
     Change, Error, Event, Result, Settings, Ticks, World,
     people::{Blow, Bump, Who},
     surfaces::sentence,
+    tuned::{Tunable, among},
     world::{Owner, Phase},
 };
 use files::changed;
@@ -723,7 +724,12 @@ impl Host {
     fn source(&mut self, id: &str, folder: &Path) -> Owner {
         self.next += 1;
         let owner = Owner(self.next);
-        let source = Source { id: id.to_owned(), folder: folder.to_owned(), read: BTreeMap::new() };
+        let source = Source {
+            id: id.to_owned(),
+            folder: folder.to_owned(),
+            read: BTreeMap::new(),
+            tuned: among(&self.settings, id),
+        };
         self.shared.borrow_mut().sources.insert(owner, source);
         owner
     }
@@ -1067,13 +1073,9 @@ impl Host {
     /// The same, but only for as long as the game runs.
     pub fn change(&mut self, id: &str, key: &str, value: Choice) -> Result<Choice> {
         let known = self.slots.get(id).and_then(|slot| slot.manifest.as_ref());
-        let setting = known
-            .and_then(|manifest| manifest.settings.iter().find(|s| s.key == key))
-            .cloned()
-            .ok_or_else(|| {
-                let why = say!("{id} has no setting named {key}", "{id} 没有叫 {key} 的设置");
-                Error::Input(why.to_string())
-            })?;
+        let setting =
+            known.and_then(|manifest| manifest.settings.iter().find(|s| s.key == key)).cloned();
+        let Some(setting) = setting else { return self.tune(id, key, value) };
         let value = setting.fit(value).map_err(Error::Input)?;
         self.settings.entry(id.to_owned()).or_default().insert(key.to_owned(), value.clone());
         let now = self.value_of(id, &setting);
@@ -1083,6 +1085,90 @@ impl Host {
             self.notify(id, &table, "on_setting", (key, now));
         }
         Ok(value)
+    }
+
+    /// The owner of what a plugin has made since it was loaded last.
+    fn owner(&self, id: &str) -> Option<Owner> {
+        Some(self.slots.get(id)?.instance.as_ref()?.owner)
+    }
+
+    /// Every number in the files of a plugin that can be tried out while the game runs: in effects and
+    /// surfaces that it has read. They can be changed like settings, by their names.
+    pub fn numbers(&self, id: &str) -> Vec<Tunable> {
+        self.owner(id).map_or(vec![], |owner| self.shared.borrow().numbers(owner))
+    }
+
+    /// Tries a number instead of the one in a file.
+    fn tune(&mut self, id: &str, name: &str, value: Choice) -> Result<Choice> {
+        let input = |why: Words| Error::Input(why.to_string());
+        let known = self.numbers(id).into_iter().find(|number| number.name == name);
+        let (Some(number), Some(owner)) = (known, self.owner(id)) else {
+            return Err(input(say!(
+                "{id} has no setting and no number named {name}",
+                "{id} 没有叫 {name} 的设置或数字"
+            )));
+        };
+        let Choice::Number(value) = value else {
+            return Err(input(say!("{name} is a number", "{name} 是数字")));
+        };
+        let [least, most] = number.limits;
+        let value = if value.is_nan() { number.written } else { value.clamp(least, most) };
+        let mut shared = self.shared.borrow_mut();
+        let source = shared.sources.get_mut(&owner).expect("it has files");
+        let before = source.tuned.clone();
+        if value == number.written {
+            source.tuned.remove(name);
+        } else {
+            source.tuned.insert(name.to_owned(), value);
+        }
+        // Two numbers may go together, such as the least and the most of something.
+        if let Err(why) = shared.retune(owner, &number.file) {
+            shared.sources.get_mut(&owner).expect("it is still there").tuned = before;
+            return Err(Error::Input(why));
+        }
+        drop(shared);
+        let kept = self.settings.entry(id.to_owned()).or_default();
+        if value == number.written {
+            kept.remove(name);
+        } else {
+            kept.insert(name.to_owned(), Choice::Number(value));
+        }
+        Ok(Choice::Number(value))
+    }
+
+    /// Writes the numbers that were tried into the files of a plugin, where the old ones stand. The rest of
+    /// each file stays as it is. The answer is how many numbers in which files.
+    pub fn write_numbers(&mut self, id: &str) -> Result<BTreeMap<String, usize>> {
+        let Some(owner) = self.owner(id) else { return Ok(BTreeMap::new()) };
+        let folder = self.shared.borrow().sources[&owner].folder.clone();
+        let mut files: BTreeMap<String, Vec<Tunable>> = BTreeMap::new();
+        for number in self.numbers(id).into_iter().filter(|n| n.value != n.written) {
+            files.entry(number.file.clone()).or_default().push(number);
+        }
+        // A file that was saved a moment ago would have its numbers elsewhere.
+        self.refresh();
+        let mut out = BTreeMap::new();
+        for (path, wanted) in files {
+            let now = self.numbers(id);
+            let place =
+                files::within(&folder, &path).map_err(|refusal| Error::Input(refusal.why))?;
+            let text = std::fs::read_to_string(&place).map_err(|e| Error::file(&place, e))?;
+            let at =
+                |n: &Tunable| Some((now.iter().find(|m| m.name == n.name)?.at.clone(), n.value));
+            let changes: Vec<_> = wanted.iter().filter_map(at).collect();
+            let text = openwarband_effects::changed(&text, &changes);
+            std::fs::write(&place, text).map_err(|e| Error::file(&place, e))?;
+            let mut shared = self.shared.borrow_mut();
+            let source = shared.sources.get_mut(&owner).expect("it has files");
+            let kept = self.settings.entry(id.to_owned()).or_default();
+            for number in &wanted {
+                source.tuned.remove(&number.name);
+                kept.remove(&number.name);
+            }
+            out.insert(path, changes.len());
+        }
+        self.refresh();
+        Ok(out)
     }
 
     /// Puts something that is not the fault of its code on the list of what went wrong.

@@ -123,7 +123,9 @@ One action is one intention of a player. The engine does what has to happen in e
 
 `values` changes what plugins declare as their [settings](script.md#others), within the limits that they give, and the character or the picture shows it at once.
 
-- [ ] The [parameters](content.md#tuning) of animations, effects and the engine are changed in the same way.
+With the access `test`, the same tool lists and changes [every number](effects.md#numbers) in the files of effects and surfaces, and writes good ones back into the files.
+
+- [ ] Numbers of movements and of the engine are changed in the same way.
 
 `press` holds any keys and moves the mouse. Both ways are there for a reason: actions are fast and reliable, and keys find problems in the controls themselves.
 

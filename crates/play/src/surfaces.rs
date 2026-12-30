@@ -6,9 +6,10 @@
 use crate::{
     BodyId, ModelId,
     plugin::files,
+    tuned::{Tuned, of_file},
     world::{Owner, Phase},
 };
-use openwarband_surface::{SurfaceFile, SurfaceProblem};
+use openwarband_surface::{Parameter, SurfaceFile, SurfaceProblem};
 use openwarband_words::{Words, say};
 use std::{
     collections::BTreeMap,
@@ -38,6 +39,10 @@ struct Value {
     step: u64,
 }
 
+/// Numbers that values start with instead of those in the file: the value, which of its numbers, and what
+/// it is.
+type Starts = Arc<Vec<(String, usize, f32)>>;
+
 /// A surface on a model.
 #[derive(Clone, Debug)]
 pub struct Worn {
@@ -45,6 +50,7 @@ pub struct Worn {
     pub material: Option<String>,
     pub file: Arc<SurfaceFile>,
     path: (Owner, String),
+    starts: Starts,
     values: Vec<Value>,
 }
 
@@ -59,6 +65,11 @@ impl Worn {
     pub fn numbers_for(&self, file: &SurfaceFile, step: u64, part: f64) -> Vec<[f32; 4]> {
         let mut out = file.start();
         let flat = out.as_flattened_mut();
+        for (name, which, value) in &*self.starts {
+            if let Some(place) = file.place(name).and_then(|place| place.into_iter().nth(*which)) {
+                flat[place] = *value;
+            }
+        }
         for value in &self.values {
             // The file may have another idea of it since.
             let Some(place) = file.place(&value.name) else { continue };
@@ -79,6 +90,25 @@ struct Read {
     file: Arc<SurfaceFile>,
     place: PathBuf,
     time: Option<SystemTime>,
+    starts: Starts,
+}
+
+/// The names of the numbers that a value starts with: its own, or `ember[2]` for one of several.
+pub fn names(parameter: &Parameter) -> impl Iterator<Item = String> {
+    let (name, count) = (&parameter.name, parameter.start.len());
+    (1..=count).map(move |n| if count == 1 { name.clone() } else { format!("{name}[{n}]") })
+}
+
+/// The numbers that are tried for a file, within its limits.
+fn starts(file: &SurfaceFile, path: &str, tuned: &Tuned) -> Starts {
+    let found = of_file(tuned, path).filter_map(|(wanted, value)| {
+        file.parameters.iter().find_map(|parameter| {
+            let which = names(parameter).position(|name| name == wanted)?;
+            let [least, most] = parameter.range;
+            Some((parameter.name.clone(), which, (value as f32).clamp(least, most)))
+        })
+    });
+    Arc::new(found.collect())
 }
 
 #[derive(Debug, Default)]
@@ -99,7 +129,7 @@ struct Refused {
     place: Option<PathBuf>,
 }
 
-fn read(folder: &Path, path: &str) -> Result<Read, Box<Refused>> {
+fn read(folder: &Path, path: &str, tuned: &Tuned) -> Result<Read, Box<Refused>> {
     let refused = |problem, place| Box::new(Refused { problem, place });
     let whole =
         |why: String| SurfaceProblem { line: 0, what: Words::same(why), hint: Words::default() };
@@ -111,7 +141,10 @@ fn read(folder: &Path, path: &str) -> Result<Read, Box<Refused>> {
         Err(_) => Err(whole(say!("it is no text in UTF-8", "不是 UTF-8 文字").to_string())),
     };
     match file {
-        Ok(file) => Ok(Read { file: Arc::new(file), place, time }),
+        Ok(file) => {
+            let starts = starts(&file, path, tuned);
+            Ok(Read { file: Arc::new(file), place, time, starts })
+        }
         Err(problem) => Err(refused(problem, Some(place))),
     }
 }
@@ -130,6 +163,7 @@ impl Surfaces {
         owner: Owner,
         folder: &Path,
         path: &str,
+        tuned: &Tuned,
     ) -> Result<(), (String, Option<PathBuf>)> {
         let path = whole(path);
         let key = (owner, path.clone());
@@ -144,7 +178,7 @@ impl Surfaces {
             );
             return Err((why.to_string(), None));
         }
-        match read(folder, &path) {
+        match read(folder, &path, tuned) {
             Ok(read) => {
                 self.files.insert(key, read);
                 Ok(())
@@ -157,11 +191,28 @@ impl Surfaces {
         }
     }
 
-    /// Reads files again that have changed, and gives them to whatever wears them. `folder` finds the
-    /// folder of a plugin. The answers are the mistakes in them, with whose they are and the path.
-    pub fn refresh(
+    /// The files of a plugin that have been read.
+    pub fn files(&self, owner: Owner) -> impl Iterator<Item = (&str, &SurfaceFile)> {
+        let own = self.files.iter().filter(move |((o, _), _)| *o == owner);
+        own.map(|((_, path), read)| (path.as_str(), &*read.file))
+    }
+
+    /// Lets the values of a file start with other numbers, on everything that wears it.
+    pub fn retune(&mut self, owner: Owner, path: &str, tuned: &Tuned) {
+        let key = (owner, whole(path));
+        let Some(known) = self.files.get_mut(&key) else { return };
+        known.starts = starts(&known.file, &key.1, tuned);
+        for worn in self.worn.values_mut().flatten().filter(|worn| worn.path == key) {
+            worn.starts = known.starts.clone();
+        }
+    }
+
+    /// Reads files again that have changed, and gives them to whatever wears them. `source` finds the
+    /// folder of a plugin, and the numbers that are tried in it. The answers are the mistakes in them, with
+    /// whose they are and the path.
+    pub fn refresh<'a>(
         &mut self,
-        folder: impl Fn(Owner) -> Option<PathBuf>,
+        source: impl Fn(Owner) -> Option<(&'a Path, &'a Tuned)>,
     ) -> Vec<(Owner, String, SurfaceProblem)> {
         let mut problems = vec![];
         for ((owner, path), known) in &mut self.files {
@@ -170,12 +221,12 @@ impl Surfaces {
                 continue;
             }
             known.time = time;
-            let Some(folder) = folder(*owner) else { continue };
-            match read(&folder, path) {
+            let Some((folder, tuned)) = source(*owner) else { continue };
+            match read(folder, path, tuned) {
                 Ok(new) => {
                     let worn = self.worn.values_mut().flatten();
                     for worn in worn.filter(|worn| (worn.path.0, &worn.path.1) == (*owner, path)) {
-                        worn.file = new.file.clone();
+                        (worn.file, worn.starts) = (new.file.clone(), new.starts.clone());
                     }
                     *known = new;
                 }
@@ -206,7 +257,8 @@ impl Surfaces {
                 "一个模型最多有 {MOST_WORN} 个表面"
             ));
         }
-        worn.push(Worn { material, file: read.file.clone(), path, values: vec![] });
+        let (file, starts) = (read.file.clone(), read.starts.clone());
+        worn.push(Worn { material, file, path, starts, values: vec![] });
         Ok(())
     }
 

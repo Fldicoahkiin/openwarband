@@ -11,12 +11,13 @@ use crate::{
     effects::Readers,
     people::{self, Origin, Who},
     sound::MOST_FILES,
-    surfaces::Wearer,
+    surfaces::{self, Wearer},
+    tuned::{Tunable, Tuned, stem},
     world::Owner,
 };
 use glam::{Affine3A, DVec2, DVec3, Quat, Vec3};
 use mlua::{IntoLuaMulti, Lua, LuaString, MultiValue, Result, Table, Value};
-use openwarband_effects::EffectId;
+use openwarband_effects::{EffectId, Number};
 use openwarband_motion::{Cause, Person, Target, Told};
 use openwarband_words::{Words, say};
 use std::{
@@ -70,8 +71,9 @@ impl Shared {
     /// whose they are.
     pub fn refresh_effects(&mut self) -> Vec<(Owner, openwarband_effects::Problem)> {
         let readers = Readers { sounds: self.sounds.as_deref(), images: self.images.as_deref() };
-        let folder = |owner| self.sources.get(&owner).map(|source| source.folder.clone());
-        self.world.effects.refresh(folder, readers)
+        let sources = &self.sources;
+        let source = |owner| sources.get(&owner).map(|s: &Source| (s.folder.as_path(), &s.tuned));
+        self.world.effects.refresh(source, readers)
     }
 }
 
@@ -81,8 +83,50 @@ impl Shared {
     pub fn refresh_surfaces(
         &mut self,
     ) -> Vec<(Owner, String, openwarband_surface::SurfaceProblem)> {
-        let folder = |owner| self.sources.get(&owner).map(|source| source.folder.clone());
-        self.world.surfaces.refresh(folder)
+        let sources = &self.sources;
+        let source = |owner| sources.get(&owner).map(|s: &Source| (s.folder.as_path(), &s.tuned));
+        self.world.surfaces.refresh(source)
+    }
+
+    /// The numbers in the files that a plugin has read, for whoever tries out others.
+    pub fn numbers(&self, owner: Owner) -> Vec<Tunable> {
+        let Some(Source { tuned, .. }) = self.sources.get(&owner) else { return vec![] };
+        let mut out = vec![];
+        let mut add = |path: &str, name: &str, written: f64, limits, text: &Words, line, at| {
+            let name = format!("{}.{name}", stem(path));
+            let value = tuned.get(&name).copied().unwrap_or(written);
+            let (file, text) = (path.to_owned(), text.clone());
+            out.push(Tunable { name, value, written, limits, text, file, line, at });
+        };
+        for (path, numbers) in self.world.effects.numbers(owner) {
+            for number in numbers {
+                let Number { name, value, limits, line, at } = number;
+                add(path, name, *value, *limits, &Words::default(), *line, at.clone());
+            }
+        }
+        // As people write them: 0.05, and not the nearest number that 32 bits have.
+        let wide = |v: f32| v.to_string().parse().unwrap_or(f64::from(v));
+        for (path, file) in self.world.surfaces.files(owner) {
+            for parameter in &file.parameters {
+                let starts = parameter.start.iter().zip(&parameter.at);
+                for (name, (start, at)) in surfaces::names(parameter).zip(starts) {
+                    let limits = parameter.range.map(wide);
+                    let at = at.clone();
+                    add(path, &name, wide(*start), limits, &parameter.text, parameter.line, at);
+                }
+            }
+        }
+        out
+    }
+
+    /// Uses what is tried in a file. The error is a sentence.
+    pub fn retune(&mut self, owner: Owner, path: &str) -> std::result::Result<(), String> {
+        let Some(source) = self.sources.get(&owner) else { return Ok(()) };
+        let readers = Readers { sounds: self.sounds.as_deref(), images: self.images.as_deref() };
+        let Source { folder, tuned, .. } = source;
+        self.world.effects.retune(owner, folder, path, readers, tuned)?;
+        self.world.surfaces.retune(owner, path, tuned);
+        Ok(())
     }
 
     /// Whether a model has a material of this name. The error is a sentence. If nobody can read the
@@ -246,6 +290,8 @@ pub struct Source {
     pub id: String,
     pub folder: PathBuf,
     pub read: BTreeMap<PathBuf, Option<SystemTime>>,
+    /// Numbers that somebody tries instead of those in its files.
+    pub tuned: Tuned,
 }
 
 /// Files that are looked at now and then for each loading.
@@ -795,7 +841,8 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             Ok(path) => path,
             Err(why) => return no(lua, why),
         };
-        if let Err((why, place)) = s.world.surfaces.read(Owner(owner), &source.folder, &path) {
+        let read = s.world.surfaces.read(Owner(owner), &source.folder, &path, &source.tuned);
+        if let Err((why, place)) = read {
             // The plugin loads again when it has been put right.
             place.into_iter().for_each(|place| source.watch(place));
             return no(lua, why);
@@ -1213,7 +1260,7 @@ pub fn raw(lua: &Lua, shared: &Rc<RefCell<Shared>>, watchdog: &Rc<Watchdog>) -> 
             Err(why) => return no(lua, why),
         };
         let readers = Readers { sounds: s.sounds.as_deref(), images: s.images.as_deref() };
-        match s.world.effects.read(Owner(owner), &source.folder, &path, readers) {
+        match s.world.effects.read(Owner(owner), &source.folder, &path, readers, &source.tuned) {
             Ok(_) => true.into_lua_multi(lua),
             Err((why, places)) => {
                 // The plugin loads again when one of them has been put right.

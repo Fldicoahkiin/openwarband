@@ -147,12 +147,14 @@ Everything the engine has can be used: depth, normals, motion, lights, shadows, 
 <a id="tuning"></a>
 ## Tuning while playing
 
-Every adjustable parameter of the engine, animation, effects and plugins is listed in one place, with its name, unit, range, default and description.
+Settings of plugins and every number in the files of [effects](effects.md#numbers) and [surfaces](surfaces.md) are listed in one place, with name, range, the value in the file and what they are for. Nobody has to declare them twice: the file that uses a number is the list.
 
-- A panel in the game has sliders for them, and the result shows at once.
-- An AI reads and changes the same parameters over [MCP](ai.md) and gets pictures back to check.
-- Good values are saved to the file they came from, and only the ones that changed.
-- For each value it can be seen who set it. The order is fixed: engine, module, plugins, player.
+- An AI reads and changes them over [MCP](ai.md) and gets pictures back to check.
+- What is tried works as if it stood in the file, and a recording knows about it.
+- Good values go back into the file they came from. Only the numbers that changed are written, and comments stay where they are.
+- [ ] A panel in the game has sliders for them, and the result shows at once.
+- [ ] Numbers of movements and of the engine are listed too.
+- [ ] For each value it can be seen who set it. The order is fixed: engine, module, plugins, player.
 
 A preview program works without the game. It opens a model, an action or an effect, loops it, steps through it, or writes a series of pictures.
 

@@ -368,22 +368,48 @@ pub const TOOLS: &[Function] = &[
             maybe(
                 "name",
                 Kind::Text,
-                "Tells only values with this in their name.",
-                "只列名称里有这段文字的值。",
+                "Tells only values with this in their name. For the numbers in the files of effects and surfaces, name a plugin or a file, such as `landing.effects`.",
+                "只列名称里有这段文字的值。要列特效和表面文件里的数字，写插件或文件的名称，例如 `landing.effects`。",
+            ),
+            maybe(
+                "write",
+                Kind::Texts,
+                "Names of plugins whose changed numbers go into their files, where the old ones stand. Needs the access `test`.",
+                "插件的名称：把改过的数字写进它的文件，替换原来的数字。需要 `test` 权限。",
             ),
         ],
         gives: Gives::Fields(
-            &[given(
-                "values",
-                Kind::Table,
-                "By name: the value, its default, and its lowest and highest value or the choices. After a change, only what has changed.",
-                "按名称：现在的值、默认值、最小和最大值或者可选的几个。改过之后只列改了的。",
-            )],
+            &[
+                given(
+                    "values",
+                    Kind::Table,
+                    "By name: the value, its default, and its lowest and highest value or the choices. A number in a file also has the file and the line. After a change, only what has changed.",
+                    "按名称：现在的值、默认值、最小和最大值或者可选的几个。文件里的数字还有文件名和行号。改过之后只列改了的。",
+                ),
+                maybe(
+                    "numbers_in_files",
+                    Kind::Number,
+                    "How many numbers there are in files that `name` can list.",
+                    "文件里有多少个数字，用 `name` 可以列出。",
+                ),
+                maybe(
+                    "left_out",
+                    Kind::Number,
+                    "How many more numbers fit `name`. At most 100 are listed.",
+                    "还有多少个数字符合 `name`。最多列 100 个。",
+                ),
+                maybe(
+                    "written",
+                    Kind::Table,
+                    "How many numbers went into which files.",
+                    "哪些文件里写进了多少个数字。",
+                ),
+            ],
             text("", ""),
         ),
         text: text(
-            "Lists the values that plugins let the player change, and changes them. The settings file of the player stays as it is.",
-            "列出插件允许玩家改的值，也能改。玩家自己的设置文件不变。",
+            "Lists the values that plugins let the player change, and changes them. The settings file of the player stays as it is. With the access `test`, so are the numbers in the files of effects and surfaces: how fast dust flies, how far something swells. What was tried counts from the next effect on, and at once on surfaces.",
+            "列出插件允许玩家改的值，也能改。玩家自己的设置文件不变。有 `test` 权限时，特效和表面文件里的数字也能这样改：尘土飞多快，表面鼓起多少。特效从下一次起用新的数，表面马上就用。",
         ),
         changes: true,
     },

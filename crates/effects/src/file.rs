@@ -2,9 +2,9 @@
 
 use crate::{
     Amount, Blend, Facing, Lines, Look, MOST_PARTICLES, Motion, Problem, Shape, Span, Sprite,
-    fields::{Answer, Fields, Takes},
+    fields::{ANY, Answer, Fields, Takes},
 };
-use openwarband_table::{Kind, Value, meant, short};
+use openwarband_table::{Kind, Number, Table, Value, meant, numbers, short};
 use std::{path::Path, sync::Arc};
 
 /// Values that an effect takes.
@@ -42,6 +42,9 @@ pub struct Effect {
     pub name: Arc<str>,
     pub takes: Vec<Take>,
     pub lines: Vec<Line>,
+    /// Every number in the file that has limits, for whoever tries out others. `dust.speed[2]` is the
+    /// second number of `speed` in the line with `particles = "dust"`.
+    pub numbers: Vec<Number>,
 }
 
 /// One thing that an effect does.
@@ -243,7 +246,7 @@ impl Effect {
                 .hint("Give it lines in braces, such as { sound = \"land.ogg\" }."));
         }
         let lines = lines.iter().map(|value| line(value, &names)).collect::<Answer<_>>()?;
-        Ok(Self { name: name.into(), takes, lines })
+        Ok(Self { name: name.into(), takes, lines, numbers: named(&table) })
     }
 
     /// The number of a value by its name. The error is a sentence.
@@ -273,6 +276,34 @@ impl Effect {
     }
 }
 
+/// The numbers of a file that has been read, by names that stay the same as long as its lines do.
+fn named(table: &Table) -> Vec<Number> {
+    let mut out = vec![];
+    if let Some(takes) = table.get("takes") {
+        numbers(takes, "takes", &mut out);
+    }
+    let mut known: Vec<String> = vec![];
+    for line in &table.listed {
+        let Kind::Table(fields) = &line.kind else { continue };
+        let Some((kind, first)) = fields.named.iter().find(|(n, _)| KINDS.contains(&&**n)) else {
+            continue;
+        };
+        // `particles = "leaf.png"` is a line called leaf, and `shake = 0.1` one called shake.
+        let name = match &first.kind {
+            Kind::Text(text) if kind != "sound" => text.split('.').next().unwrap_or(kind),
+            _ => kind,
+        };
+        known.push(name.to_owned());
+        let count = known.iter().filter(|known| *known == name).count();
+        let name = if count > 1 { format!("{name}{count}") } else { name.to_owned() };
+        for (field, value) in &fields.named {
+            let name = if field == kind { name.clone() } else { format!("{name}.{field}") };
+            numbers(value, &name, &mut out);
+        }
+    }
+    out
+}
+
 fn takes(value: &Value) -> Answer<Vec<Take>> {
     let fields = Fields::new(value, "`takes`", &[])?;
     if let Some(value) = fields.listed().first() {
@@ -293,7 +324,7 @@ fn takes(value: &Value) -> Answer<Vec<Take>> {
                 return Err(Problem::new(value.line, what));
             }
             let fields = Fields::new(value, format!("`{}`", short(name)), &[])?;
-            let all = -1e6..=1e6;
+            let all = ANY;
             let need = |name: &'static str| {
                 if fields.has(name) { Ok(()) } else { Err(fields.need(name)) }
             };
@@ -373,7 +404,7 @@ fn when(value: &Value, takes: Takes) -> Answer<Vec<(usize, [f32; 2])>> {
                     format!("`when` asks for `{}`, which the effect does not take", short(name));
                 return Err(Problem::new(value.line, what).hint(meant(name, takes.iter().copied())));
             };
-            Ok((take, crate::fields::span(value, name, &(-1e6..=1e6))?))
+            Ok((take, crate::fields::span(value, name, &ANY)?))
         })
         .collect()
 }

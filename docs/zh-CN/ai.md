@@ -123,7 +123,9 @@ recording  {"action": "play", "name": "upstairs"}    → {"same": true, "steps":
 
 `values` 能改插件声明的[设置](script.md#others)，范围由插件规定，改完立刻在角色或画面上看到。
 
-- [ ] 动画、特效和引擎的[参数](content.md#tuning)用同样的办法改。
+有 `test` 权限时，它也能列出、修改特效和表面文件里的[每一个数字](effects.md#numbers)，满意的再写回文件。
+
+- [ ] 动画和引擎的数字用同样的办法改。
 
 `press` 能按任何键，也能移动鼠标。两种都留着：语义化的动作快而稳，按键能测出操作本身的问题。
 

@@ -1,18 +1,83 @@
-//! Values that plugins let the player change.
+//! Values that plugins let the player change, and for those who test, the numbers in their files.
 
-use crate::{Desk, Done, Failure, list, object, words};
-use openwarband_play::{Choice, Host, Play, Setting, Settings};
+use crate::{Desk, Done, Failure, list, needs_test, object, words};
+use openwarband_play::{Choice, Host, Play, Setting, Settings, Tunable};
 use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Every value by its name, such as `blockman.speed`.
-fn all(host: &Host) -> BTreeMap<String, (String, Setting)> {
+/// Numbers in files that are listed at once.
+const MOST_NUMBERS: usize = 100;
+
+enum Known {
+    Setting(Setting),
+    /// A number in a file.
+    Number(Tunable),
+}
+
+impl Known {
+    /// Its name within the plugin.
+    fn key(&self) -> &str {
+        match self {
+            Self::Setting(setting) => &setting.key,
+            Self::Number(number) => &number.name,
+        }
+    }
+
+    fn value(&self, host: &Host, id: &str) -> Choice {
+        match self {
+            Self::Setting(setting) => host.value(id, setting),
+            Self::Number(number) => Choice::Number(number.value),
+        }
+    }
+
+    fn start(&self) -> Choice {
+        match self {
+            Self::Setting(setting) => setting.default.clone(),
+            Self::Number(number) => Choice::Number(number.written),
+        }
+    }
+
+    /// Whether it can be this. The error is a sentence.
+    fn check(&self, value: &Choice) -> Result<(), String> {
+        match (self, value) {
+            (Self::Setting(setting), _) => setting.fit(value.clone()).map(drop),
+            (Self::Number(_), Choice::Number(_)) => Ok(()),
+            (Self::Number(number), _) => {
+                let name = &number.name;
+                Err(say!("{name} is a number", "{name} 是数字").to_string())
+            }
+        }
+    }
+
+    fn told(&self, host: &Host, id: &str, language: Language) -> Value {
+        let number = match self {
+            Self::Setting(setting) => return told(host, id, setting, language),
+            Self::Number(number) => number,
+        };
+        let [least, most] = number.limits;
+        let place = format!("{}:{}", number.file, number.line);
+        let mut told = object(json!({
+            "value": number.value, "default": number.written, "min": least, "max": most, "file": place,
+        }));
+        let means = number.text.pick(language);
+        if !means.is_empty() {
+            told.insert("means".into(), means.into());
+        }
+        Value::Object(told)
+    }
+}
+
+/// Every value by its name, such as `blockman.speed`, or `landing.effects/landing.dust.life` for a number
+/// in a file.
+fn all(host: &Host, numbers: bool) -> BTreeMap<String, (String, Known)> {
     let mut found = BTreeMap::new();
     for plugin in host.plugins() {
-        for setting in plugin.manifest.iter().flat_map(|manifest| &manifest.settings) {
-            let name = format!("{}.{}", plugin.id, setting.key);
-            found.insert(name, (plugin.id.to_owned(), setting.clone()));
+        let settings = plugin.manifest.iter().flat_map(|manifest| &manifest.settings);
+        let settings = settings.map(|setting| Known::Setting(setting.clone()));
+        let numbers = if numbers { host.numbers(plugin.id) } else { vec![] };
+        for known in settings.chain(numbers.into_iter().map(Known::Number)) {
+            found.insert(format!("{}.{}", plugin.id, known.key()), (plugin.id.to_owned(), known));
         }
     }
     found
@@ -39,10 +104,15 @@ fn told(host: &Host, id: &str, setting: &Setting, language: Language) -> Value {
 
 impl Desk {
     pub fn change_values(&mut self, play: &mut Play, arguments: &Map<String, Value>) -> Done {
-        let known = all(&play.plugins);
+        let known = all(&play.plugins, self.access.sees_all());
         let unknown = |name: &str| {
-            let names: Vec<&str> = known.keys().map(String::as_str).collect();
-            let names = names.join(", ");
+            // Numbers in files are too many to list. Those that look alike will do.
+            let near = |(key, (_, value)): &(&String, &(String, Known))| match value {
+                Known::Setting(_) => true,
+                Known::Number(_) => name.rsplit(['.', '/']).next().is_some_and(|n| key.contains(n)),
+            };
+            let names = known.iter().filter(near).take(40).map(|(key, _)| key.as_str());
+            let names = names.collect::<Vec<_>>().join(", ");
             let help = match names.is_empty() {
                 true => say!("no plugin has any values", "没有插件有数值"),
                 false => say!("the names are {names}", "名称有这些：{names}"),
@@ -55,7 +125,7 @@ impl Desk {
         for name in list(arguments, "reset").unwrap_or_default() {
             let before = wanted.len();
             let of = known.iter().filter(|(key, (id, _))| *key == name || id == name);
-            wanted.extend(of.map(|(key, (_, setting))| (key.as_str(), setting.default.clone())));
+            wanted.extend(of.map(|(key, (_, known))| (key.as_str(), known.start())));
             if wanted.len() == before {
                 return Err(unknown(name));
             }
@@ -87,46 +157,101 @@ impl Desk {
             wanted.push((name, value));
         }
         for (name, value) in &wanted {
-            known[*name].1.fit(value.clone()).map_err(|why| {
+            known[*name].1.check(value).map_err(|why| {
                 let help =
                     say!("list the values to see what they can be", "列出数值，看看它们可以是什么");
                 Failure::new("bad_argument", Words::same(why), help)
             })?;
         }
-        let mut changed = BTreeSet::new();
-        for (name, value) in wanted {
-            let (id, setting) = &known[name];
-            let before = play.plugins.value(id, setting);
-            let now = play.set(id, &setting.key, value).map_err(|error| {
+        let changed: BTreeSet<&str> = wanted.iter().map(|(name, _)| *name).collect();
+        let value = |play: &Play, name: &str| known[name].1.value(&play.plugins, &known[name].0);
+        let before: Vec<_> = changed.iter().map(|name| (*name, value(play, name))).collect();
+        // The least and the most of something go together. Whichever has to be first, there is a round for it.
+        while !wanted.is_empty() {
+            let (mut later, mut trouble) = (vec![], None);
+            let count = wanted.len();
+            for (name, value) in wanted {
+                let (id, one) = &known[name];
+                if let Err(error) = play.set(id, one.key(), value.clone()) {
+                    later.push((name, value));
+                    trouble = Some(error);
+                }
+            }
+            if let Some(error) = trouble.filter(|_| later.len() == count) {
+                for (name, value) in before.into_iter().rev() {
+                    // What was there a moment ago can be there again.
+                    let _ = play.set(&known[name].0, known[name].1.key(), value);
+                }
                 let help = say!("look at the events of the plugin", "看看这个插件的事件");
-                Failure::new("not_changed", Words::same(error), help)
-            })?;
+                return Err(Failure::new("not_changed", Words::same(error), help));
+            }
+            wanted = later;
+        }
+        for (name, before) in before {
+            let (id, one) = &known[name];
+            let now = play.plugins.settings().get(id).and_then(|values| values.get(one.key()));
+            let now = now.cloned().unwrap_or_else(|| one.start());
             if now != before {
                 let step = play.clock().steps() + 1;
-                self.log.add(step, "setting", id, &format!("{} = {}", setting.key, json!(now)));
+                self.log.add(step, "setting", id, &format!("{} = {}", one.key(), json!(now)));
             }
-            changed.insert(name);
         }
+        // With what has just been changed.
+        let known = all(&play.plugins, self.access.sees_all());
         if let Some(name) = words(arguments, "save") {
             let mut values = Settings::new();
-            for (id, setting) in known.values() {
-                let value = play.plugins.value(id, setting);
-                values.entry(id.clone()).or_default().insert(setting.key.clone(), value);
+            for (id, one) in known.values() {
+                let value = one.value(&play.plugins, id);
+                // Of the numbers in files, those that are not as written.
+                if matches!(one, Known::Setting(_)) || value != one.start() {
+                    values.entry(id.clone()).or_default().insert(one.key().to_owned(), value);
+                }
             }
             let text = serde_json::to_string_pretty(&values).expect("names and values");
             self.values.save(name, &(text + "\n"))?;
         }
+        let mut out = Map::new();
+        if let Some(plugins) = list(arguments, "write") {
+            if !self.access.sees_all() {
+                return Err(needs_test(say!("writing into files", "写入文件")));
+            }
+            let mut written = Map::new();
+            for id in plugins {
+                let files = play.plugins.write_numbers(id).map_err(|error| {
+                    let help = say!("look at the file", "看看这个文件");
+                    Failure::new("not_written", Words::same(error), help)
+                })?;
+                written
+                    .extend(files.into_iter().map(|(file, n)| (format!("{id}/{file}"), n.into())));
+            }
+            out.insert("written".into(), written.into());
+        }
         let only = words(arguments, "name").unwrap_or_default();
-        let shown = known.iter().filter(|(name, _)| match changed.is_empty() {
-            true => name.contains(only),
-            false => changed.contains(name.as_str()),
+        let shown = known.iter().filter(|(name, (_, one))| match (changed.is_empty(), one) {
+            (false, _) => changed.contains(name.as_str()),
+            (true, Known::Setting(_)) => name.contains(only),
+            (true, Known::Number(_)) => !only.is_empty() && name.contains(only),
         });
-        let values = shown.map(|(name, (id, setting))| {
-            let told = told(&play.plugins, id, setting, self.language);
+        let (settings, mut numbers): (Vec<_>, Vec<_>) =
+            shown.partition(|(_, (_, one))| matches!(one, Known::Setting(_)));
+        let left_out = numbers.len().saturating_sub(MOST_NUMBERS);
+        numbers.truncate(MOST_NUMBERS);
+        let values = settings.into_iter().chain(numbers).map(|(name, (id, one))| {
             // Whoever has just changed it knows the rest.
-            let told = if changed.is_empty() { told } else { told["value"].clone() };
+            let told = match changed.is_empty() {
+                true => one.told(&play.plugins, id, self.language),
+                false => json!(one.value(&play.plugins, id)),
+            };
             (name.clone(), told)
         });
-        Ok(object(json!({ "values": values.collect::<Map<String, Value>>() })))
+        out.insert("values".into(), values.collect::<Map<String, Value>>().into());
+        if left_out > 0 {
+            out.insert("left_out".into(), left_out.into());
+        }
+        let count = known.values().filter(|(_, one)| matches!(one, Known::Number(_))).count();
+        if only.is_empty() && changed.is_empty() && count > 0 {
+            out.insert("numbers_in_files".into(), count.into());
+        }
+        Ok(out)
     }
 }

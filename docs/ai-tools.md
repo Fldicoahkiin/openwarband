@@ -15,7 +15,7 @@ Every answer also has `access`, which is `player`, `test` or `editor`, `step`, t
 | [`press([keys][, seconds][, mouse_right][, mouse_down])`](#press) | Holds keys and buttons for a while and lets go of them | yes |  |
 | [`wait([seconds][, steps][, until][, text][, let_go])`](#wait) | Lets the game run on | yes |  |
 | [`events([after][, kinds][, most])`](#events) | Tells what has happened |  |  |
-| [`values([set][, reset][, save][, load][, name])`](#values) | Lists the values that plugins let the player change, and changes them | yes |  |
+| [`values([set][, reset][, save][, load][, name][, write])`](#values) | Lists the values that plugins let the player change, and changes them | yes |  |
 | [`recording(action[, name][, other])`](#recording) | Keeps and repeats what was done | yes |  |
 | [`call([function][, arguments])`](#call) | Calls a function that plugins have |  | tests |
 | [`find([of][, name][, kind][, least][, most][, near][, within][, page][, picture])`](#find) | Finds objects of the scene, or things that can be put into it |  | editing |
@@ -160,9 +160,9 @@ Gives a table.
 | `lost` | number | How many after `after` are not kept any more. |
 
 <a id="values"></a>
-## `values([set][, reset][, save][, load][, name])`
+## `values([set][, reset][, save][, load][, name][, write])`
 
-Lists the values that plugins let the player change, and changes them. The settings file of the player stays as it is.
+Lists the values that plugins let the player change, and changes them. The settings file of the player stays as it is. With the access `test`, so are the numbers in the files of effects and surfaces: how fast dust flies, how far something swells. What was tried counts from the next effect on, and at once on surfaces.
 
 | | | |
 |---|---|---|
@@ -170,13 +170,17 @@ Lists the values that plugins let the player change, and changes them. The setti
 | `reset` | list of texts, may be left out | Names of values that get their default back, or of whole plugins. |
 | `save` | text, may be left out | Keeps all values under this name. |
 | `load` | text, may be left out | Takes the values that were kept under this name. |
-| `name` | text, may be left out | Tells only values with this in their name. |
+| `name` | text, may be left out | Tells only values with this in their name. For the numbers in the files of effects and surfaces, name a plugin or a file, such as `landing.effects`. |
+| `write` | list of texts, may be left out | Names of plugins whose changed numbers go into their files, where the old ones stand. Needs the access `test`. |
 
 Gives a table. 
 
 | | | |
 |---|---|---|
-| `values` | table | By name: the value, its default, and its lowest and highest value or the choices. After a change, only what has changed. |
+| `values` | table | By name: the value, its default, and its lowest and highest value or the choices. A number in a file also has the file and the line. After a change, only what has changed. |
+| `numbers_in_files` | number, not always there | How many numbers there are in files that `name` can list. |
+| `left_out` | number, not always there | How many more numbers fit `name`. At most 100 are listed. |
+| `written` | table, not always there | How many numbers went into which files. |
 
 <a id="recording"></a>
 ## `recording(action[, name][, other])`

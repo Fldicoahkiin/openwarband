@@ -15,7 +15,7 @@
 | [`press([keys][, seconds][, mouse_right][, mouse_down])`](#press) | 按住几个键一段时间，然后松开 | 是 |  |
 | [`wait([seconds][, steps][, until][, text][, let_go])`](#wait) | 让游戏继续跑 | 是 |  |
 | [`events([after][, kinds][, most])`](#events) | 说明发生过什么 |  |  |
-| [`values([set][, reset][, save][, load][, name])`](#values) | 列出插件允许玩家改的值，也能改 | 是 |  |
+| [`values([set][, reset][, save][, load][, name][, write])`](#values) | 列出插件允许玩家改的值，也能改 | 是 |  |
 | [`recording(action[, name][, other])`](#recording) | 存下做过的事，再做一遍 | 是 |  |
 | [`call([function][, arguments])`](#call) | 调用插件能用的函数 |  | 测试 |
 | [`find([of][, name][, kind][, least][, most][, near][, within][, page][, picture])`](#find) | 找场景里的物件，或者能放进场景的东西 |  | 编辑 |
@@ -160,9 +160,9 @@
 | `lost` | 数字 | `after` 之后有几条已经不在了。 |
 
 <a id="values"></a>
-## `values([set][, reset][, save][, load][, name])`
+## `values([set][, reset][, save][, load][, name][, write])`
 
-列出插件允许玩家改的值，也能改。玩家自己的设置文件不变。
+列出插件允许玩家改的值，也能改。玩家自己的设置文件不变。有 `test` 权限时，特效和表面文件里的数字也能这样改：尘土飞多快，表面鼓起多少。特效从下一次起用新的数，表面马上就用。
 
 | | | |
 |---|---|---|
@@ -170,13 +170,17 @@
 | `reset` | 一串文字，可以不写 | 恢复默认值的名称，也可以写插件的名称。 |
 | `save` | 文字，可以不写 | 把全部的值按这个名称存下来。 |
 | `load` | 文字，可以不写 | 取用按这个名称存过的值。 |
-| `name` | 文字，可以不写 | 只列名称里有这段文字的值。 |
+| `name` | 文字，可以不写 | 只列名称里有这段文字的值。要列特效和表面文件里的数字，写插件或文件的名称，例如 `landing.effects`。 |
+| `write` | 一串文字，可以不写 | 插件的名称：把改过的数字写进它的文件，替换原来的数字。需要 `test` 权限。 |
 
 返回一张表。
 
 | | | |
 |---|---|---|
-| `values` | 表 | 按名称：现在的值、默认值、最小和最大值或者可选的几个。改过之后只列改了的。 |
+| `values` | 表 | 按名称：现在的值、默认值、最小和最大值或者可选的几个。文件里的数字还有文件名和行号。改过之后只列改了的。 |
+| `numbers_in_files` | 数字，不一定有 | 文件里有多少个数字，用 `name` 可以列出。 |
+| `left_out` | 数字，不一定有 | 还有多少个数字符合 `name`。最多列 100 个。 |
+| `written` | 表，不一定有 | 哪些文件里写进了多少个数字。 |
 
 <a id="recording"></a>
 ## `recording(action[, name][, other])`

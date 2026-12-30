@@ -3,9 +3,17 @@
 //! A file is read once for each loading of a plugin. If it is saved again, the next effect is made
 //! from the new one. If there is a mistake in it, it is told once, and the file from before counts.
 
-use crate::{Playing, VoiceId, Whence, plugin::files, scene::Scene, world::Owner};
+use crate::{
+    Playing, VoiceId, Whence,
+    plugin::files,
+    scene::Scene,
+    tuned::{Tuned, of_file},
+    world::Owner,
+};
 use glam::{DVec3, Vec3};
-use openwarband_effects::{Around, Effect, EffectId, Heard, Needs, Problem, Show, Start};
+use openwarband_effects::{
+    Around, Effect, EffectId, Heard, Needs, Number, Problem, Show, Start, changed,
+};
 use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
@@ -31,6 +39,8 @@ pub struct Readers<'a> {
 /// An effect as its file says, and the files that were looked at for it.
 struct Read {
     effect: Arc<Effect>,
+    /// The numbers that stand in the file, whatever somebody tries instead of them.
+    written: Vec<Number>,
     looked: Vec<(PathBuf, Option<SystemTime>)>,
 }
 
@@ -65,14 +75,17 @@ fn whole(path: &str) -> String {
     if path.ends_with(".lua") { path.to_owned() } else { format!("{path}.lua") }
 }
 
-/// Reads an effect and everything that it needs. `looked` gets the files that decide on the outcome.
+/// Reads an effect and everything that it needs. `looked` gets the files that decide on the outcome. If
+/// the numbers in `tuned` do not fit together, the ones of the file count, or it is a mistake if they
+/// `must` be used.
 fn read(
     folder: &Path,
     path: &str,
+    (tuned, must): (&Tuned, bool),
     readers: Readers,
     looked: &mut Vec<(PathBuf, Option<SystemTime>)>,
     lengths: &mut HashMap<Arc<Path>, f64>,
-) -> Result<Effect, Problem> {
+) -> Result<(Effect, Vec<Number>), Problem> {
     let mut find = |path: &str, line: u32| {
         let found = files::within(folder, path);
         let place = match &found {
@@ -97,6 +110,18 @@ fn read(
     let text = std::fs::read(&place).map_err(|error| wrong(error.to_string()))?;
     let text = String::from_utf8(text).map_err(|_| wrong("it is no text in UTF-8".into()))?;
     let mut effect = Effect::parse(path, &text)?;
+    let written = std::mem::take(&mut effect.numbers);
+    let place = |(name, value): (&str, f64)| {
+        written.iter().find(|number| number.name == name).map(|number| (number.at.clone(), value))
+    };
+    let changes: Vec<_> = of_file(tuned, path).filter_map(place).collect();
+    if !changes.is_empty() {
+        match Effect::parse(path, &changed(&text, &changes)) {
+            Ok(other) => effect = other,
+            Err(problem) if must => return Err(problem),
+            Err(_) => {}
+        }
+    }
     for (line, needs, file) in effect.files() {
         let name = file.to_string_lossy().into_owned();
         let place: Arc<Path> = find(&name, line).map_err(|problem| problem.in_file(path))?.into();
@@ -109,7 +134,7 @@ fn read(
         done.map_err(|why| Problem::new(line, format!("{name}: {why}")).in_file(path))?;
         *file = place;
     }
-    Ok(effect)
+    Ok((effect, written))
 }
 
 /// A problem in one line.
@@ -129,6 +154,7 @@ impl Effects {
         folder: &Path,
         path: &str,
         readers: Readers,
+        tuned: &Tuned,
     ) -> Result<Arc<Effect>, (String, Vec<PathBuf>)> {
         if let Some(effect) = self.known(owner, path) {
             return Ok(effect);
@@ -140,10 +166,11 @@ impl Effects {
             return Err((why, vec![]));
         }
         let mut looked = vec![];
-        match read(folder, &path, readers, &mut looked, &mut self.lengths) {
-            Ok(effect) => {
+        match read(folder, &path, (tuned, false), readers, &mut looked, &mut self.lengths) {
+            Ok((effect, written)) => {
                 let effect = Arc::new(effect);
-                self.files.insert((owner, path), Read { effect: effect.clone(), looked });
+                let read = Read { effect: effect.clone(), written, looked };
+                self.files.insert((owner, path), read);
                 Ok(effect)
             }
             Err(problem) => Err((told(&problem), looked.into_iter().map(|(p, _)| p).collect())),
@@ -155,11 +182,35 @@ impl Effects {
         self.files.get(&(owner, whole(path))).map(|read| read.effect.clone())
     }
 
-    /// Reads files again that have changed. `folder` finds the folder of a plugin. The answers are the
-    /// mistakes in them, with whose they are.
-    pub fn refresh(
+    /// The files of a plugin that have been read, with the numbers in them.
+    pub fn numbers(&self, owner: Owner) -> impl Iterator<Item = (&str, &[Number])> {
+        let own = self.files.iter().filter(move |((o, _), _)| *o == owner);
+        own.map(|((_, path), read)| (path.as_str(), &read.written[..]))
+    }
+
+    /// Uses other numbers in a file from the next effect on. The error is a sentence, and then nothing
+    /// has changed.
+    pub fn retune(
         &mut self,
-        folder: impl Fn(Owner) -> Option<PathBuf>,
+        owner: Owner,
+        folder: &Path,
+        path: &str,
+        readers: Readers,
+        tuned: &Tuned,
+    ) -> Result<(), String> {
+        let Some(known) = self.files.get_mut(&(owner, whole(path))) else { return Ok(()) };
+        let mut looked = vec![];
+        let read = read(folder, path, (tuned, true), readers, &mut looked, &mut self.lengths);
+        let (effect, written) = read.map_err(|problem| told(&problem))?;
+        *known = Read { effect: Arc::new(effect), written, looked };
+        Ok(())
+    }
+
+    /// Reads files again that have changed. `source` finds the folder of a plugin, and the numbers that
+    /// are tried in it. The answers are the mistakes in them, with whose they are.
+    pub fn refresh<'a>(
+        &mut self,
+        source: impl Fn(Owner) -> Option<(&'a Path, &'a Tuned)>,
         readers: Readers,
     ) -> Vec<(Owner, Problem)> {
         let mut problems = vec![];
@@ -167,10 +218,12 @@ impl Effects {
             if known.looked.iter().all(|(place, time)| files::changed(place) == *time) {
                 continue;
             }
-            let Some(folder) = folder(*owner) else { continue };
+            let Some((folder, tuned)) = source(*owner) else { continue };
             let mut looked = vec![];
-            match read(&folder, path, readers, &mut looked, &mut self.lengths) {
-                Ok(effect) => known.effect = Arc::new(effect),
+            match read(folder, path, (tuned, false), readers, &mut looked, &mut self.lengths) {
+                Ok((effect, written)) => {
+                    (known.effect, known.written) = (Arc::new(effect), written)
+                }
                 Err(problem) => problems.push((*owner, problem)),
             }
             // What was looked at before may have been the cause, and may be put right.

@@ -200,6 +200,8 @@ A number beyond its limits counts as the nearest that is allowed. Values that ar
 
 Half a second after it was saved, the file is read and checked, and its shaders are made. Then every body that has it changes in the same picture. Bodies keep the values that they were given. How long the shaders take is under [What it costs](#cost).
 
+The numbers that values start with can be tried out without touching the file, like those of [effects](effects.md#numbers): `ember.surfaces/ember.swell`, or `ember.surfaces/ember.ember[2]` for one of several. That counts at once for every body that has not been given a value of its own.
+
 <a id="mistakes"></a>
 ## When something is wrong
 
@@ -282,4 +284,4 @@ A file has at most 64 KB, 32 values and 64 numbers. All functions together have 
 - [ ] With Vulkan the game goes on while the driver makes its part. So far it waits for it.
 - [ ] A surface can have pictures of its own beside those of the material.
 - [ ] A surface knows the lights and what is behind it, for glass and for heat.
-- [ ] The values can be changed in a panel while the game runs, and go back into the file.
+- [ ] A panel in the game has sliders for the values.
