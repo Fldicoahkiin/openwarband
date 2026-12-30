@@ -134,10 +134,14 @@ struct Called {
     /// Another team and another group than those of the record.
     team: Option<i32>,
     group: Option<i32>,
+    /// How many of them have come.
+    came: i64,
 }
 
-/// Calls that wait at most.
+/// Calls that wait at most, people who come in one step, and what one of them costs in steps of scripts.
 const MOST_CALLED: usize = 1024;
+const MOST_AT_ONCE: usize = 64;
+const COSTS: usize = 100;
 
 /// What a script has set for a record of a template until the template is chosen anew.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -160,31 +164,55 @@ impl Override {
 impl Machine {
     /// Lets those come whom scripts have called. A script goes on behind `add_visitors_to_current_scene` before
     /// anybody comes: the multiplayer missions of Native count on that.
+    ///
+    /// In one step only so many come, and their triggers together may take as long as one run. The others wait for the
+    /// next step.
     pub(crate) fn bring_called(&mut self) {
-        for Called { line, troop, count, team, group } in std::mem::take(&mut self.armies.called) {
-            let records = self.armies.records.clone();
-            let record = usize::try_from(line).ok().and_then(|line| records.get(line));
-            let Some(record) = record else { continue };
-            for n in 0..count.clamp(0, MOST_AGENTS as i64) {
-                let Some(at) = self.entry_place(record.entry, n) else { break };
-                let who = Comes {
-                    troop,
-                    at,
-                    team: team.unwrap_or(record.team()),
-                    entry: line,
-                    dna: None,
-                    record: Some(record),
-                    player: None,
-                    party: -1,
-                    group,
-                };
-                if !self.bring(&who) {
-                    let why = self.take_reason();
-                    self.complain(why);
-                    return;
-                }
+        let mut waiting = std::mem::take(&mut self.armies.called);
+        // Only the server lets somebody come.
+        if waiting.is_empty() || self.online.role == Role::Guest {
+            return;
+        }
+        let (begun, records) = (self.count(), self.armies.records.clone());
+        let mut left = MOST_AT_ONCE;
+        while let Some(own) = waiting.first_mut() {
+            let record = usize::try_from(own.line).ok().and_then(|line| records.get(line));
+            let has_troop = self.state.campaign.troop(own.troop).is_some();
+            let Some(record) = record.filter(|_| own.came < own.count && has_troop) else {
+                waiting.remove(0);
+                continue;
+            };
+            if left == 0 || self.count() - begun > self.most {
+                break;
+            }
+            let Some(at) = self.entry_place(record.entry, own.came) else {
+                waiting.remove(0);
+                continue;
+            };
+            let who = Comes {
+                troop: own.troop,
+                at,
+                team: own.team.unwrap_or(record.team()),
+                entry: own.line,
+                dna: None,
+                record: Some(record),
+                player: None,
+                party: -1,
+                group: own.group,
+            };
+            (own.came, left) = (own.came + 1, left - 1);
+            self.look(COSTS);
+            if !self.bring(&who) {
+                // There is no room for anybody else either.
+                let why = self.take_reason();
+                self.complain(why);
+                return;
             }
         }
+        // Triggers of those who have come may have called others.
+        waiting.append(&mut self.armies.called);
+        waiting.truncate(MOST_CALLED);
+        self.armies.called = waiting;
     }
 
     /// The records of a template, with what scripts have changed.
@@ -528,7 +556,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             own.and_then(|own| i32::try_from(own).ok())
         };
         let team = given(3).filter(|team| (0..TEAMS as i32).contains(team));
-        let called = Called { line, troop, count, team, group: given(4) };
+        let count = count.clamp(0, MOST_AGENTS as i64);
+        let called = Called { line, troop, count, team, group: given(4), came: 0 };
         if m.armies.called.len() < MOST_CALLED {
             m.armies.called.push(called);
         } else {

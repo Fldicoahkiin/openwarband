@@ -263,6 +263,10 @@ fn others_come_while_the_battle_goes_on_and_it_is_known_how_many_teams_are_left(
         "more",
         "add_visitors_to_current_scene 1 trp_3 4\nadd_visitors_to_current_scene 9 trp_3 4",
     );
+    let module = module.script(
+        "crowd",
+        "add_visitors_to_current_scene 1 trp_77 9\nadd_visitors_to_current_scene 1 trp_3 150",
+    );
     let (mut machine, _) = war("late", module, &["0 33558528 0 16 1", "1 8208 0 16 20"]);
     machine.state.campaign.shown.met.party = -1;
     machine.begin_mission(rules(), &stage()).unwrap();
@@ -276,6 +280,13 @@ fn others_come_while_the_battle_goes_on_and_it_is_known_how_many_teams_are_left(
     assert_eq!(there(&machine), [(0, 0, 1)]);
     machine.go_on(&Level);
     assert_eq!(there(&machine), [(-1, 3, 4), (0, 0, 1)]);
+    // Many do not come in one step, and a troop that does not exist never does.
+    run(&mut machine, "crowd");
+    machine.go_on(&Level);
+    let few = there(&machine)[0].2;
+    assert!((5..150).contains(&few), "{few}");
+    (0..10).for_each(|_| _ = machine.go_on(&Level));
+    assert_eq!(there(&machine), [(-1, 3, 154), (0, 0, 1)]);
     assert!(!run(&mut machine, "two"));
     let why: Vec<_> = machine.mistakes().map(|own| own.why.en.clone()).collect();
     assert_eq!(why, ["the mission has no record 9"]);
