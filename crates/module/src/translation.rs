@@ -1,7 +1,7 @@
 //! The texts of a module in another language.
 
-use crate::{Row, Table, Text, Value};
-use std::{collections::HashMap, path::Path};
+use crate::{Folder, Row, Table, Text, Texts, Value};
+use std::collections::HashMap;
 
 /// Where the tables have texts that can be translated: the file, the list, and the list in its rows if it is one of
 /// those, then the field, and what the names of its translations have behind the one of the row.
@@ -29,6 +29,13 @@ const TEXTS: &[(&str, [&str; 2], &str, &str)] = &[
     ("skins.txt", ["skins", "keys"], "name", ""),
 ];
 
+/// The name that translations of a field have, if it has any. `id` is the name of the row that has the field, and
+/// the second list is empty for a row of the first one.
+pub fn text_name(file: &str, lists: [&str; 2], field: &str, id: &str) -> Option<String> {
+    let known = TEXTS.iter().find(|text| (text.0, text.1, text.2) == (file, lists, field))?;
+    Some(format!("{id}{}", known.3))
+}
+
 /// Texts by the names of what they belong to, such as `trp_player` and `trp_player_pl`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Translation {
@@ -49,10 +56,27 @@ fn add(texts: &mut HashMap<String, String>, bytes: &[u8]) {
 
 impl Translation {
     /// Reads all `.csv` files that a module has for a language, which has the name of its folder in `languages`,
-    /// and behind them those of the game that the module is in. Without such files nothing is translated.
-    pub fn open(module: &Path, language: &str) -> Self {
+    /// and behind them those of the game that the module is in. Without such files nothing is translated. What
+    /// lies over the module comes before all of them.
+    pub fn open(module: impl Into<Folder>, language: &str) -> Self {
+        let module = module.into();
         let mut texts = HashMap::new();
-        for folder in [module, &module.join("../..")] {
+        for over in &*module.texts {
+            match over {
+                Texts::Lines { language: own, lines }
+                    if own.as_ref().is_none_or(|own| own.eq_ignore_ascii_case(language)) =>
+                {
+                    for (name, text) in lines {
+                        texts.entry(name.clone()).or_insert_with(|| text.clone());
+                    }
+                }
+                Texts::File { language: own, path } if own.eq_ignore_ascii_case(language) => {
+                    std::fs::read(path).iter().for_each(|bytes| add(&mut texts, bytes));
+                }
+                _ => {}
+            }
+        }
+        for folder in [module.path(), &module.game()] {
             let folder = folder.join("languages").join(language);
             let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
             let mut files: Vec<_> = files.map(|file| file.path()).collect();

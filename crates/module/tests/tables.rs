@@ -92,3 +92,32 @@ fn a_row_needs_all_of_its_values() {
     assert_eq!(table.write().unwrap(), b"1\nskl_swim Swimming 0 10 Keeps_you_up\n");
     assert!(names().all(|name| openwarband_module::layout(name).is_some()));
 }
+
+#[test]
+fn rows_that_nobody_numbers_can_change_places_and_go() {
+    let text = "simple_triggers_file version 1\r\n3\r\n1.000000  1 4 0 \r\n2.000000  0 \r\n3.5  1 3 0 \r\n";
+    let mut table = read("simple_triggers.txt", text.into()).unwrap();
+    let mut new = table.rows("triggers")[1].clone();
+    *new.get_mut("interval").unwrap() = Value::Real(24.0.into());
+    table.append("triggers", new).unwrap();
+    table.arrange("triggers", &[3, 2, 0]);
+    let written = String::from_utf8(table.write().unwrap()).unwrap();
+    // Rows of the file keep how they were written.
+    assert_eq!(
+        written,
+        "simple_triggers_file version 1\r\n3\r\n24.000000  0 \r\n3.5  1 3 0 \r\n1.000000  1 4 0 \r\n"
+    );
+    let again = read("simple_triggers.txt", written.into()).unwrap();
+    assert_eq!(again.rows("triggers"), table.rows("triggers"));
+    table.arrange("nothing", &[0]);
+}
+
+#[test]
+fn a_list_can_lose_all_of_its_rows() {
+    let text = "triggersfile version 1\n1\n1.000000 0.000000 0.000000  0  0 \n";
+    let mut table = read("triggers.txt", text.into()).unwrap();
+    table.arrange("triggers", &[]);
+    let written = table.write().unwrap();
+    assert_eq!(String::from_utf8_lossy(&written), "triggersfile version 1\n0\n \n");
+    assert!(read("triggers.txt", written).unwrap().rows("triggers").is_empty());
+}

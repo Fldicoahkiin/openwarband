@@ -2,6 +2,7 @@
 
 use crate::{
     layout::{Count, Kind, Part, Test},
+    shape::Shape,
     value::{Block, Real, Row, Text, Value},
 };
 use openwarband_table::Problem;
@@ -398,6 +399,15 @@ fn render(parts: &[Part], row: &Row, out: &mut Vec<u8>) -> Result<()> {
     Ok(())
 }
 
+/// Puts the text of a row behind another one, with what would be between two such rows.
+fn put_behind(row: &[u8], text: &[u8], out: &mut Vec<u8>) {
+    let before = row.len() - row.trim_ascii_start().len();
+    let after = row.trim_ascii_end().len();
+    out.extend_from_slice(&row[after..]);
+    out.extend_from_slice(&row[..before]);
+    out.extend_from_slice(text);
+}
+
 /// How a file differs from the one that its values alone would give.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Differences {
@@ -422,6 +432,9 @@ pub struct Table {
     pieces: Vec<Piece>,
     /// Pieces that are not as they were.
     changed: BTreeSet<usize>,
+    /// For lists whose rows are in another order, which row of the file each one is. Rows that are to be
+    /// written anew are none.
+    arranged: Vec<(&'static str, Vec<Option<usize>>)>,
 }
 
 impl Table {
@@ -433,7 +446,7 @@ impl Table {
         reader.parts(layout, &mut all, Some(&mut pieces))?;
         let lines = bytes.iter().filter(|b| **b == b'\n').count();
         let windows = bytes.windows(2).filter(|two| two == b"\r\n").count() * 2 > lines;
-        Ok(Self { layout, bytes, windows, all, pieces, changed: BTreeSet::new() })
+        Ok(Self { layout, bytes, windows, all, pieces, changed: BTreeSet::new(), arranged: vec![] })
     }
 
     /// All values, by the names in the layout.
@@ -443,6 +456,18 @@ impl Table {
 
     pub fn rows(&self, list: &str) -> &[Row] {
         self.all.rows(list)
+    }
+
+    /// What the table can have.
+    pub fn shape(&self) -> Shape {
+        Shape(self.layout)
+    }
+
+    /// A value of the whole table, which will be written anew.
+    pub fn field_mut(&mut self, name: &str) -> Option<&mut Value> {
+        let is_it = |piece: &Piece| matches!(piece.what, What::Field(own) if own == name);
+        self.changed.extend(self.pieces.iter().position(is_it));
+        self.all.get_mut(name)
     }
 
     /// The rows of a list, to change what is read from them and not what is written.
@@ -481,6 +506,30 @@ impl Table {
         Ok(rows.len() - 1)
     }
 
+    /// Puts the rows of a list in this order, and drops those that are not in it. Only for lists whose rows
+    /// nobody knows by their number, such as triggers and the lines of talks, and once for each of them, when
+    /// all else has been changed.
+    pub fn arrange(&mut self, list: &str, order: &[usize]) {
+        let Some(Value::Rows(rows)) = self.all.get_mut(list) else { return };
+        let mut old: Vec<_> = std::mem::take(rows).into_iter().map(Some).collect();
+        let kept: Vec<_> =
+            order.iter().filter(|at| old.get(**at).is_some_and(Option::is_some)).copied().collect();
+        rows.extend(kept.iter().filter_map(|at| old[*at].take()));
+        let as_it_was = |at: &usize| {
+            let own = |piece: &Piece| matches!(piece.what, What::Row(name, row) if name == list && row == *at);
+            let place = self.pieces.iter().position(own);
+            place.filter(|place| !self.changed.contains(place)).map(|_| *at)
+        };
+        let from = kept.iter().map(as_it_was).collect();
+        let count = |piece: &Piece| matches!(piece.what, What::HowMany(name) if name == list);
+        self.changed.extend(self.pieces.iter().position(count));
+        let name = self.layout.iter().find_map(|part| match part {
+            Part::List { name, .. } if *name == list => Some(*name),
+            _ => None,
+        });
+        self.arranged.extend(name.map(|name| (name, from)));
+    }
+
     /// The same bytes that were read, but for what has changed since.
     pub fn write(&self) -> Result<Vec<u8>> {
         let mut out = Vec::with_capacity(self.bytes.len() + 1024);
@@ -496,6 +545,16 @@ impl Table {
             }
         }
         for (i, piece) in self.pieces.iter().enumerate() {
+            if let What::Row(list, number) = piece.what
+                && let Some((_, from)) = self.arranged.iter().find(|(name, _)| *name == list)
+            {
+                if number == 0 {
+                    out.extend_from_slice(&self.bytes[at..piece.place.start]);
+                    self.write_arranged(list, from, &mut out)?;
+                }
+                at = piece.place.end;
+                continue;
+            }
             out.extend_from_slice(&self.bytes[at..piece.place.start]);
             at = piece.place.end;
             match self.changed.contains(&i) {
@@ -513,17 +572,36 @@ impl Table {
             }
             for number in there..self.rows(list).len() {
                 let row = self.anew(What::Row(list, number))?;
-                let text = trimmed(&row);
-                // As it would be between two such rows.
-                let before = row.len() - row.trim_ascii_start().len();
-                let after = row.trim_ascii_end().len();
-                out.extend_from_slice(&row[after..]);
-                out.extend_from_slice(&row[..before]);
-                out.extend_from_slice(text);
+                put_behind(&row, trimmed(&row), &mut out);
             }
         }
         out.extend_from_slice(&self.bytes[at..]);
         Ok(out)
+    }
+
+    /// Writes the rows of a list that are in another order than in the file.
+    fn write_arranged(
+        &self,
+        list: &'static str,
+        from: &[Option<usize>],
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        let places: Vec<_> = (self.pieces.iter())
+            .filter(|piece| matches!(piece.what, What::Row(name, _) if name == list))
+            .map(|piece| piece.place.clone())
+            .collect();
+        for (number, from) in from.iter().enumerate() {
+            let row = self.anew(What::Row(list, number))?;
+            let text = match from {
+                Some(from) => &self.bytes[places[*from].clone()],
+                None => trimmed(&row),
+            };
+            match number {
+                0 => out.extend_from_slice(text),
+                _ => put_behind(&row, text, out),
+            }
+        }
+        Ok(())
     }
 
     fn anew(&self, what: What) -> Result<Vec<u8>> {

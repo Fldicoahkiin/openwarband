@@ -17,16 +17,20 @@
 //! assert_eq!(changed, text.replace("2 0 1 7", "2 0 5 7"));
 //! ```
 
+mod folder;
 mod layout;
 mod settings;
+mod shape;
 mod table;
 mod tables;
 mod translation;
 mod value;
 
+pub use folder::{File, Folder, Layer, Layers, Texts};
 pub use openwarband_table::Problem;
 pub use settings::Settings;
+pub use shape::{Kind, Shape, Size, What};
 pub use table::{Differences, Result, Table};
 pub use tables::{layout, names, read};
-pub use translation::Translation;
+pub use translation::{Translation, text_name};
 pub use value::{Block, Operation, Real, Row, Text, Value};

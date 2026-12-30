@@ -22,11 +22,14 @@
 
 /// What a value is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Whole,
+    /// With digits behind the point.
     Real,
     Word,
+    /// The rest of a line.
     Rest,
+    /// Operations.
     Block,
 }
 

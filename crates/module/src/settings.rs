@@ -126,6 +126,11 @@ impl Settings {
             *line = understand(text);
             return;
         }
+        self.add(name, value);
+    }
+
+    /// Adds a line at the end.
+    fn add(&mut self, name: &str, value: &str) {
         let windows = self.lines.first().is_some_and(|(text, _)| text.ends_with(b"\r\n"));
         let end = if windows { "\r\n" } else { "\n" };
         if let Some((text, _)) = self.lines.last_mut()
@@ -136,6 +141,15 @@ impl Settings {
         let text = format!("{name} = {value}{end}").into_bytes();
         let line = understand(&text);
         self.lines.push((text, line));
+    }
+
+    /// Adds a line for a setting in front of the first one that has one of these names, or at the end.
+    pub fn insert(&mut self, before: &[&str], name: &str, value: &str) {
+        let is_it = |(text, line): &(Vec<u8>, Line)| matches!(line, Line::Setting { name: own, .. } if before.iter().any(|name| text[own.clone()] == *name.as_bytes()));
+        let Some(at) = self.lines.iter().position(is_it) else { return self.add(name, value) };
+        self.add(name, value);
+        let line = self.lines.pop().expect("it was just added");
+        self.lines.insert(at, line);
     }
 
     /// Lines, counted from 1, that are neither a setting nor a remark nor the name of a section.
@@ -166,6 +180,18 @@ mod tests {
         let changed = text.replace("-40 #foam", "25 #foam") + "num_hints = 12\r\n";
         assert_eq!(String::from_utf8(settings.write()).unwrap(), changed);
     }
+
+    #[test]
+    fn a_line_comes_in_front_of_those_that_are_like_it() {
+        let text = "a = 1\nload_resource = b\nload_resource = c\nlast = 1";
+        let mut settings = Settings::read(text.as_bytes());
+        settings.insert(&["load_resource", "other"], "load_mod_resource", "mine");
+        settings.insert(&["nothing"], "more", "2");
+        let written = String::from_utf8(settings.write()).unwrap();
+        let wanted = "a = 1\nload_mod_resource = mine\nload_resource = b\nload_resource = c\nlast = 1\nmore = 2\n";
+        assert_eq!(written, wanted);
+    }
+
     #[test]
     fn a_module_gives_the_parameters_that_come_from_its_file() {
         use openwarband_table::Parameter;
