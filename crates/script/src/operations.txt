@@ -293,7 +293,7 @@
 915 create_progress_overlay - =destination min_value max_value
 916 create_combo_button_overlay - =destination
 917 create_text_box_overlay - =destination
-918 create_check_box_overlay - =destination
+918 create_check_box_overlay - =destination mesh_id mesh_id
 919 create_simple_text_box_overlay - =destination
 920 overlay_set_text - overlay_id string_id
 921 overlay_set_color - overlay_id color

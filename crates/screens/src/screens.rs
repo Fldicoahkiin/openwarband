@@ -96,7 +96,8 @@ impl Screen {
         let bytes = self.bytes - old.len() + text.len();
         fits(text, bytes)?;
         self.bytes = bytes;
-        text.clone_into(old);
+        // A new string, since an old one that was longer would keep its room.
+        *old = text.to_owned();
         Ok(())
     }
 
@@ -389,5 +390,20 @@ mod tests {
         screen.set_text(parts[0], "").unwrap();
         assert!(screen.set_text(parts[4], &long).is_ok());
         assert_eq!(screen.part(parts[0]).unwrap().text, "");
+    }
+
+    #[test]
+    fn a_text_that_gets_shorter_gives_its_room_back() {
+        let mut screens = one();
+        let screen = screens.active().unwrap();
+        let long = "a".repeat(MOST_TEXT);
+        for _ in 0..20 {
+            let part = screen.create(Kind::Text(Flags::LEFT), &long).unwrap();
+            screen.set_tooltip(part, &long).unwrap();
+            screen.set_text(part, "short").unwrap();
+            screen.set_tooltip(part, "").unwrap();
+        }
+        let room = |part: &Part| part.text.capacity() + part.tooltip.capacity();
+        assert!(screen.parts().iter().map(room).sum::<usize>() < MOST_TEXTS);
     }
 }
