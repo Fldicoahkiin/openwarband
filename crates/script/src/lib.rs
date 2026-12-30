@@ -128,12 +128,8 @@ pub fn is_of_menus(name: &str) -> bool {
 
 /// Whether an operation belongs to a battle or a visit, so that it does something only while one goes on.
 pub fn is_of_missions(name: &str) -> bool {
-    let all = [
-        agents::OPERATIONS,
-        agents::FACTORS.as_flattened(),
-        sight::OPERATIONS,
-        teams::OPERATIONS,
-    ];
+    let all =
+        [agents::OPERATIONS, agents::FACTORS.as_flattened(), sight::OPERATIONS, teams::OPERATIONS];
     name == "try_for_agents" || all.into_iter().flatten().any(|(own, _)| *own == name)
 }
 
