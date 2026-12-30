@@ -27,6 +27,27 @@ impl Rows {
     }
 }
 
+/// Which column of the image of a sky stands towards +Y, as a share of its width.
+///
+/// Columns run clockwise seen from above. Most images begin towards +Y. That of the night is turned a little.
+fn turned(corners: impl Iterator<Item = (Vec3, f32)>) -> Option<f32> {
+    let mut first = None;
+    for (d, u) in corners {
+        // Straight up every column is right.
+        if d.z < 0.01 || d.z > 0.99 {
+            continue;
+        }
+        let column = u + d.x.atan2(d.y) / TAU;
+        // The files have four digits.
+        let first = *first.get_or_insert((column * 1e4).round() / 1e4);
+        let off = (column - first).rem_euclid(1.0);
+        if off.min(1.0 - off) >= 0.01 {
+            return None;
+        }
+    }
+    first.map(|first| first.rem_euclid(1.0))
+}
+
 /// How far the horizon reaches down, so that ground which ends early does not leave a gap.
 const BELOW: f32 = 8.0 * PI / 180.0;
 
@@ -45,19 +66,17 @@ pub fn panorama(library: &Library, mesh: &str, high_range: bool) -> Result<Vec<u
         .clone()
         .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |b, (p, _)| (b.0.min(p), b.1.max(p)));
     let center = (low + high) * 0.5;
+    let around = points.clone().map(|(point, [u, _])| ((point - center).normalize(), u));
+    let first = turned(around);
+    let first =
+        first.with_context(|| format!("the columns of {mesh} do not run around the horizon"))?;
     let mut rows = vec![(0.0, 1.0)];
-    for (point, [u, v]) in points {
+    for (point, [_, v]) in points {
         let d = (point - center).normalize();
         if d.z < 0.01 {
             continue;
         }
         rows.push((d.z.asin(), v));
-        // Columns run clockwise seen from above, from +Y.
-        let column = (u + d.x.atan2(d.y) / TAU).rem_euclid(1.0);
-        ensure!(
-            column.min(1.0 - column) < 0.01 || d.z > 0.99,
-            "the columns of {mesh} do not run around the horizon"
-        );
     }
     rows.sort_by(|a, b| a.0.total_cmp(&b.0));
     let rows = Rows(rows);
@@ -108,7 +127,7 @@ pub fn panorama(library: &Library, mesh: &str, high_range: bool) -> Result<Vec<u
         let faded = (2.0 + 2.0 * elevation / BELOW).clamp(0.0, 1.0);
         for x in 0..SIZE[0] {
             let heading = TAU * ((x as f32 + 0.5) / SIZE[0] as f32 - 0.5);
-            let u = (-heading / TAU).rem_euclid(1.0) * width as f32 - 0.5;
+            let u = (first - heading / TAU).rem_euclid(1.0) * width as f32 - 0.5;
             let v = (rows.at(elevation.max(0.0)) * height as f32 - 0.5)
                 .clamp(0.0, height as f32 - 1.001);
             let (left, top) = (u.floor(), v.floor());
@@ -171,6 +190,35 @@ fn a_block_holds_two_colours_and_two_between() {
     let block = [0x00, 0xf8, 0x1f, 0x00, 0b11_10_01_00, 0, 0, 0];
     let pixels = decode_bc1(&block, 4, 4);
     assert_eq!(pixels[..5], [[255, 0, 0], [0, 0, 255], [170, 0, 85], [85, 0, 170], [255, 0, 0]]);
+}
+
+#[test]
+fn an_image_may_begin_anywhere_around_the_horizon() {
+    let corner =
+        |heading: f32, u: f32| (Vec3::new(heading.sin(), heading.cos(), 0.5).normalize(), u);
+    // Clockwise from +Y, as the skies of the day and of the night have them.
+    let sky = |begins: f32| {
+        (0..32)
+            .map(move |n| n as f32 / 32.0)
+            .map(move |at| corner(-at * TAU, (begins + at).rem_euclid(1.0)))
+    };
+    assert_eq!(turned(sky(0.0)), Some(0.0));
+    assert_eq!(turned(sky(0.9837)), Some(0.9837));
+    // The other way round, and with one corner out of place.
+    assert_eq!(turned((0..32).map(|n| corner(n as f32 / 32.0 * TAU, n as f32 / 32.0))), None);
+    assert_eq!(turned(sky(0.0).chain([corner(1.0, 0.5)])), None);
+}
+
+#[test]
+#[ignore = "needs the game"]
+fn every_sky_of_the_game_becomes_a_panorama() {
+    let game = std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME");
+    let library = Library::open(std::path::Path::new(&game), "Native").unwrap();
+    let skies: std::collections::BTreeSet<_> = library.skies.iter().map(|sky| &sky.mesh).collect();
+    assert!(skies.len() > 4, "{skies:?}");
+    for sky in skies {
+        panorama(&library, sky, true).unwrap();
+    }
 }
 
 #[test]
