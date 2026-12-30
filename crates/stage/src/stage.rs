@@ -396,8 +396,7 @@ impl<'a> Content<'a> {
         Ok(())
     }
 
-    /// Dresses somebody who stands as his action says.
-    pub fn person(&mut self, person: &Person) -> Result<()> {
+    fn person(&mut self, person: &Person) -> Result<()> {
         let figure = Figure::new(self.catalog.library, &mut self.clips, person)?;
         let bones = |dressed: &Dressed| dressed.figure.skeleton.bones.len() as u32;
         let first = self.people.iter().map(bones).sum();
@@ -484,21 +483,6 @@ impl<'a> Content<'a> {
     /// Makes all particles of the module ready, for scripts that may ask for any of them.
     pub fn bring_particles(&mut self) -> Result<()> {
         self.flames.learn_all(&mut self.catalog)
-    }
-
-    /// A material like that of this name with another picture on it, red, green, blue and alpha from the upper left
-    /// corner.
-    pub fn painted(&mut self, name: &str, size: [u32; 2], pixels: Vec<u8>) -> Result<MaterialId> {
-        self.catalog.painted(name, size, pixels)
-    }
-
-    /// Gives an item of whoever came last this material. `item` is its place in the list of those that he has.
-    pub fn wear(&mut self, item: usize, material: MaterialId) {
-        let pieces = self.people.last_mut().into_iter().flat_map(|person| &mut person.pieces);
-        for piece in pieces.filter(|piece| piece.item == Some(item)) {
-            let parts = piece.levels.iter_mut().flat_map(|(_, parts)| parts);
-            parts.for_each(|(_, draw)| draw.material = material);
-        }
     }
 
     /// Makes ready how an item looks when it flies. The answer is its number for [`Stage::fly`].
