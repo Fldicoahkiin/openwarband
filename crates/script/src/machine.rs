@@ -35,7 +35,7 @@ use openwarband_screens::Screens;
 use openwarband_table::meant;
 use openwarband_words::{Words, say};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
     path::{Path, PathBuf},
     sync::Arc,
@@ -229,6 +229,8 @@ pub struct Machine {
     pub pointer_on_map: [f32; 2],
     /// Seconds since 1970: universal time, and that of the place where the player is.
     pub now: [i64; 2],
+    /// Parties that fight on the map, while all of them move.
+    pub(crate) fighting: HashSet<i64>,
     /// A script wants to know what takes so long.
     pub profiles: bool,
     /// What the present line of a talk is about, if there is one for every troop, party and so on.
@@ -318,6 +320,7 @@ impl Machine {
             context_lines: vec![],
             pointer_on_map: [0.0; 2],
             now: [0; 2],
+            fighting: HashSet::new(),
             profiles: false,
             repeated: 0,
             triggers: Triggers::default(),

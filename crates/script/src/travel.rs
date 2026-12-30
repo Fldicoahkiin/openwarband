@@ -198,6 +198,7 @@ impl Machine {
 
     /// Ends the battle of a party.
     pub(crate) fn end_battle(&mut self, party: i64) {
+        self.look(self.state.campaign.battles.len());
         if let Some(at) = self.battle_of(party) {
             self.state.campaign.battles.remove(at);
         }
@@ -246,6 +247,8 @@ impl Machine {
         if quarter(now) != quarter(now - hours) {
             self.look_around();
         }
+        let sides = |battle: &Battle| [battle.attacker, battle.defender];
+        self.fighting = self.state.campaign.battles.iter().flat_map(sides).collect();
         let mut ways = WAYS;
         for number in 0..self.state.campaign.parties.len() as i64 {
             self.move_party(number, hours, &mut ways);
@@ -320,7 +323,7 @@ impl Machine {
     fn move_party(&mut self, number: i64, hours: f64, ways: &mut usize) {
         let campaign = &self.state.campaign;
         let Some(party) = campaign.party(number).filter(|party| party.moves()) else { return };
-        if number == 0 && campaign.rest.is_some() || self.battle_of(number).is_some() {
+        if number == 0 && campaign.rest.is_some() || self.fighting.contains(&number) {
             return;
         }
         let (place, ship, inside) = (flat(party.place), party.is_ship(), party.inside);
@@ -479,6 +482,7 @@ impl Machine {
         }
         let next = self.state.campaign.hours + f64::from(self.rules.map.round);
         self.state.campaign.battles.push(Battle { attacker, defender, next });
+        self.fighting.extend([attacker, defender]);
     }
 
     /// Fights a round of each battle that is due.
@@ -560,7 +564,7 @@ impl Machine {
         let strengths: Vec<_> = campaign.parties.iter().map(|party| self.strength(party)).collect();
         let mut turned = vec![];
         for (party, number) in campaign.parties.iter().zip(0i64..).skip(1) {
-            if !out(party) || party.initiative <= 0 || self.battle_of(number).is_some() {
+            if !out(party) || party.initiative <= 0 || self.fighting.contains(&number) {
                 continue;
             }
             let [x, y] = square(party.place);
@@ -640,6 +644,10 @@ impl Machine {
 
     /// Takes a party off the map, with everything that has to do with it.
     pub(crate) fn remove_party(&mut self, number: i64) {
+        if self.state.campaign.party(number).is_none() {
+            return;
+        }
+        self.look(self.state.campaign.parties.len());
         self.end_battle(number);
         let campaign = &mut self.state.campaign;
         for party in &mut campaign.parties {

@@ -356,3 +356,72 @@ fn a_campaign_that_is_saved_on_the_way_goes_on_the_same() {
     }
     assert_eq!(other.state, machine.state);
 }
+
+/// The script that says what an upgrade costs may do anything, and here it takes the soldiers away.
+#[test]
+fn a_script_may_empty_the_party_whose_soldiers_are_counted() {
+    let takes = |what: &str| {
+        plain(Module::default())
+            .script("game_get_upgrade_xp", &format!("{what}\nset_trigger_result 10"))
+            .script("test", "party_clear p_1\nparty_add_members p_1 trp_1 1\nparty_add_members p_1 trp_2 9\nparty_add_xp_to_stack p_1 1 1000\nparty_stack_set_num_upgradeable p_1 1 5\nparty_upgrade_with_xp p_1 100 1\nparty_get_num_companions $left p_1")
+            .file("troops.txt", |_| {
+                let troop = |name: &str, flags: i64, upgrade: i64| {
+                    format!("trp_{name} {name} {name}s 0 {flags} 0 0 1 {upgrade} 0\n  {}\n  7 6 5 4 3\n 0 0 0 0 0 0 0\n0 0 0 0 0 0 \n  0 0 0 0 0 0 0 0 \n\n", "-1 0 ".repeat(64))
+                };
+                let troops = [troop("player", 16, 0), troop("lady", 16, 0), troop("recruit", 0, 3), troop("veteran", 0, 0)];
+                format!("troopsfile version 2\n4 \n{}", troops.concat())
+            })
+    };
+    let (mut machine, global) = ready("empties", takes("party_clear p_1"));
+    call(&mut machine, "test");
+    assert_eq!(global(&machine, "$left"), 0);
+    // Others stand in their place now, and there are fewer of them.
+    let (mut machine, _) =
+        ready("changes", takes("party_remove_members p_1 trp_2 9\nparty_add_members p_1 trp_3 2"));
+    call(&mut machine, "test");
+    assert!(parties(&machine)[1].members.iter().all(|stack| stack.count > 0));
+    let (mut machine, _) = ready("fewer", takes("party_remove_members p_1 trp_2 3"));
+    call(&mut machine, "test");
+    assert!(parties(&machine)[1].members.iter().all(|stack| (1..=9).contains(&stack.count)));
+}
+
+#[test]
+fn looking_at_all_parties_costs_steps() {
+    let module = plain(Module::default())
+        .script("many", "try_for_range :i 0 2000\nspawn_around_party p_1 pt_0\nparty_attach_to_party reg0 p_1\ntry_end")
+        .script("attached", "party_get_num_attached_parties $count p_1")
+        .script("gathers", "party_collect_attachments_to_party p_1 p_4")
+        .script("nobody", "remove_party 9999")
+        .script("somebody", "remove_party p_3");
+    let (mut machine, global) = ready("costs", module);
+    call(&mut machine, "many");
+    let mut costs = |script: &str| {
+        let before = machine.count();
+        call(&mut machine, script);
+        machine.count() - before
+    };
+    assert!(costs("attached") >= 2000);
+    assert!(costs("gathers") >= 2000);
+    assert!(costs("somebody") >= 2000);
+    // Whoever is not there is not looked for.
+    assert!(costs("nobody") < 10);
+    assert_eq!(global(&machine, "$count"), 2000);
+}
+
+#[test]
+fn a_changed_file_cannot_make_time_race() {
+    let module = || plain(Module::default()).script("rests", "rest_for_hours 1000000 4 0");
+    let (mut machine, _) = ready("races", module());
+    call(&mut machine, "rests");
+    let file = String::from_utf8(machine.save()).unwrap();
+    let changed = file.replace("\"speed\":4", "\"speed\":4000000000000000000");
+    assert_ne!(changed, file);
+    machine.load(changed.as_bytes()).unwrap();
+    let speed = |machine: &Machine| machine.state.campaign.rest.unwrap().speed;
+    assert_eq!(speed(&machine), 100);
+    machine.step(16.0);
+    assert!(machine.state.campaign.hours < 1.0);
+    // However long a step is, a day is the most that passes.
+    machine.step(1e12);
+    assert!(machine.state.campaign.hours < 25.0, "{}", machine.state.campaign.hours);
+}

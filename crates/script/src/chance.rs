@@ -228,8 +228,10 @@ impl Machine {
         }
     }
 
-    /// Shares a party out among another one and all that are attached to it, one after the other.
+    /// Shares a party out among another one and all that are attached to it, one after the other. This is a
+    /// guess: how the original does it is not known.
     pub(crate) fn share_out(&mut self, party: i64, root: i64) {
+        self.look(self.state.campaign.parties.len());
         let campaign = &mut self.state.campaign;
         let group: Vec<_> = (0..campaign.parties.len() as i64)
             .filter(|at| {

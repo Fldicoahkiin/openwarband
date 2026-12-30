@@ -223,7 +223,8 @@ fn force(m: &mut Machine, v: Given, prisoners: bool) -> bool {
     true
 }
 
-/// What the faces of a stack are drawn from. It is the same whenever somebody asks.
+/// What the faces of a stack are drawn from. It is the same whenever somebody asks. The numbers of the original
+/// are not known, so these are others.
 fn dna(m: &mut Machine, v: Given, prisoners: bool) -> bool {
     let (party, at) = (m.get(v, 1), m.get(v, 2));
     let dna = stack(m, v, prisoners).map(|stack| {

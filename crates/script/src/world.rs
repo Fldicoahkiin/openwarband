@@ -5,9 +5,11 @@ use crate::{
     machine::{Does, Given, Machine},
     shown::or,
     state::Position,
+    steps::FASTEST_REST,
     travel::Rest,
 };
 use openwarband_words::say;
+use std::collections::HashMap;
 
 /// Effects that a party may have at once, and lines of the menu that opens at a party on the map.
 const MOST_EFFECTS: usize = 64;
@@ -56,19 +58,19 @@ impl Machine {
     }
 
     /// Everybody of a party and of those attached to it, members and prisoners, with their wounded.
-    fn gathered(&self, party: i64) -> [Vec<Stack>; 2] {
-        let mut all = [vec![], vec![]];
-        let group = self.state.campaign.parties.iter().zip(0i64..);
-        for (from, _) in
-            group.filter(|(p, at)| p.active && (*at == party || p.attached_to == Some(party)))
-        {
+    fn gathered(&mut self, party: i64) -> [Vec<Stack>; 2] {
+        let mut all = [Gathered::default(), Gathered::default()];
+        let mut group = attached(self, party);
+        group.insert(0, party);
+        let mut stacks = 0;
+        for from in group.iter().filter_map(|number| self.state.campaign.party(*number)) {
+            stacks += from.members.len() + from.prisoners.len();
             for (all, stacks) in all.iter_mut().zip([&from.members, &from.prisoners]) {
-                for stack in stacks {
-                    gather(all, *stack);
-                }
+                stacks.iter().for_each(|stack| all.add(*stack));
             }
         }
-        all
+        self.look(stacks);
+        all.map(|all| all.stacks)
     }
 
     /// Lets blows fall on a party and those attached to it. Whoever is killed goes to another party, and
@@ -153,10 +155,24 @@ impl Machine {
     }
 }
 
-/// Adds a stack to others, together with its wounded.
-fn gather(stacks: &mut Vec<Stack>, more: Stack) {
-    Party::add(stacks, more.troop, more.count);
-    if let Some(stack) = stacks.iter_mut().find(|stack| stack.troop == more.troop) {
+/// Stacks in the order in which their troops came, one for each troop.
+#[derive(Default)]
+struct Gathered {
+    stacks: Vec<Stack>,
+    places: HashMap<i64, usize>,
+}
+
+impl Gathered {
+    fn add(&mut self, more: Stack) {
+        if more.count <= 0 {
+            return;
+        }
+        let place = *self.places.entry(more.troop).or_insert(self.stacks.len());
+        if place == self.stacks.len() {
+            self.stacks.push(Stack { troop: more.troop, ..Stack::default() });
+        }
+        let stack = &mut self.stacks[place];
+        stack.count = stack.count.saturating_add(more.count);
         stack.wounded = stack.wounded.saturating_add(more.wounded).min(stack.count);
     }
 }
@@ -181,16 +197,18 @@ fn store(m: &mut Machine, v: Given, value: i64) -> bool {
 fn rest(m: &mut Machine, v: Given, can_end: bool) -> bool {
     let hours = m.get(v, 0);
     let until = m.state.campaign.hours + hours as f64;
-    let (speed, attackable) = (or(m, v, 1, 1).clamp(1, 100), m.get(v, 2) != 0);
+    let (speed, attackable) = (or(m, v, 1, 1).clamp(1, FASTEST_REST), m.get(v, 2) != 0);
     // No hours at all end what was before.
     m.state.campaign.rest = (hours > 0).then_some(Rest { until, speed, attackable, can_end });
     true
 }
 
-/// The parties that are attached to another one.
-fn attached(m: &Machine, to: i64) -> impl Iterator<Item = i64> + '_ {
+/// The parties that are attached to another one. All parties are looked at for that.
+fn attached(m: &mut Machine, to: i64) -> Vec<i64> {
+    m.look(m.state.campaign.parties.len());
     let parties = m.state.campaign.parties.iter().zip(0i64..);
-    parties.filter(move |(p, _)| p.active && p.attached_to == Some(to)).map(|(_, number)| number)
+    let own = parties.filter(|(p, _)| p.active && p.attached_to == Some(to));
+    own.map(|(_, number)| number).collect()
 }
 
 /// Whether a party has room for another one. With `turned`, members come as prisoners, and the other way.
@@ -206,7 +224,7 @@ fn any_party(m: &mut Machine, fits: impl Fn(&Party, i64) -> bool) -> Option<i64>
     let parties = m.state.campaign.parties.iter().zip(0i64..);
     let fitting: Vec<_> =
         parties.filter(|(p, at)| p.active && fits(p, *at)).map(|(_, number)| number).collect();
-    m.spend(size_of_val(&*m.state.campaign.parties));
+    m.look(m.state.campaign.parties.len());
     let drawn = m.state.random_between(0, fitting.len() as i64);
     fitting.get(usize::try_from(drawn).ok()?).copied()
 }
@@ -260,12 +278,16 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("party_set_next_battle_simulation_time", |m, v| {
         let (party, hours) = (m.get(v, 0), m.get(v, 1));
         let next = m.state.campaign.hours + hours.max(0) as f64;
+        m.look(m.state.campaign.battles.len());
         if let Some(at) = m.battle_of(party) {
             m.state.campaign.battles[at].next = next;
         }
         true
     }),
-    ("party_get_battle_opponent", |m, v| store(m, v, m.opponent(m.get(v, 1)))),
+    ("party_get_battle_opponent", |m, v| {
+        m.look(m.state.campaign.battles.len());
+        store(m, v, m.opponent(m.get(v, 1)))
+    }),
     ("context_menu_add_item", |m, v| {
         let (text, value) = (m.short_text(v, 0), m.get(v, 1));
         if m.context_lines.len() < MOST_LINES {
@@ -340,12 +362,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("party_clear_particle_systems", |m, v| change(m, v, |party| party.particles.clear())),
     ("party_get_num_attached_parties", |m, v| {
-        let count = attached(m, m.get(v, 1)).count();
+        let count = attached(m, m.get(v, 1)).len();
         store(m, v, count as i64)
     }),
     ("party_get_attached_party_with_rank", |m, v| {
         let rank = usize::try_from(m.get(v, 2)).unwrap_or(usize::MAX);
-        let party = attached(m, m.get(v, 1)).nth(rank);
+        let party = attached(m, m.get(v, 1)).get(rank).copied();
         store(m, v, party.unwrap_or(-1))
     }),
     ("inflict_casualties_to_party_group", |m, v| {
@@ -397,7 +419,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let troop = party(m, v, 0).and_then(|party| Some(party.members.get(at)?.troop));
         let Some(troop) = troop else { return true };
         let needed = m.consult("game_get_upgrade_xp", &[troop]).unwrap_or(0).max(0);
-        change(m, v, |party| party.members[at].experience = needed.saturating_mul(count))
+        change(m, v, |party| {
+            // The script may have changed the party.
+            if let Some(stack) = party.members.get_mut(at).filter(|stack| stack.troop == troop) {
+                stack.experience = needed.saturating_mul(count);
+            }
+        })
     }),
     ("party_get_banner_icon", |m, v| store(m, v, party(m, v, 1).map_or(0, |party| party.banner))),
     ("party_get_extra_icon", |m, v| {

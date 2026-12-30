@@ -13,6 +13,7 @@ use crate::{
     clock::Twister,
     machine::Machine,
     state::{Kind, State},
+    steps::FASTEST_REST,
     text::{MOST_TEXT, REGISTERS, within},
 };
 use openwarband_module::Problem;
@@ -120,6 +121,9 @@ impl State {
         }
         fill(&mut campaign.quests, &known.quests);
         fill(&mut campaign.offered, &known.offered);
+        if let Some(rest) = &mut campaign.rest {
+            rest.speed = rest.speed.clamp(1, FASTEST_REST);
+        }
         campaign.parties.truncate(MOST_PARTIES);
         campaign.own_parties = known.own_parties;
         if campaign.parties.len() < known.own_parties {

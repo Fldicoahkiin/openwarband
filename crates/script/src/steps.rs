@@ -9,6 +9,12 @@ const RUN: i64 = -61;
 /// Hours that may pass on the map between two looks at its triggers.
 const LOOK: f64 = 1.0 / 16.0;
 
+/// So many times faster time may go while the player rests.
+pub(crate) const FASTEST_REST: i64 = 100;
+
+/// Hours that pass on the map in one step of the game, at most.
+const MOST_HOURS: f64 = 24.0;
+
 impl Machine {
     /// Lets hours pass on the map, with everything that the triggers of the module do in them. As soon as the
     /// player has to decide something, or is where he wanted to go, time stands still. The answer is how many
@@ -51,14 +57,14 @@ impl Machine {
         // Time only goes on while the player is on his way somewhere, or waits.
         let campaign = &self.state.campaign;
         let speed = match (campaign.rest, campaign.aim) {
-            (Some(rest), _) => rest.speed.max(1),
+            (Some(rest), _) => rest.speed.clamp(1, FASTEST_REST),
             (None, Some(_)) => 1,
             (None, None) => 0,
         };
         if speed > 0 && self.mission.is_none() {
             let hours = milliseconds / 1000.0 * f64::from(self.rules.map.hours_by_second);
             let left = campaign.rest.map_or(f64::MAX, |rest| rest.until - campaign.hours);
-            self.travel((hours * speed as f64).min(left));
+            self.travel((hours * speed as f64).min(left).clamp(0.0, MOST_HOURS));
         }
         let open: Vec<_> = (self.screens.screens().iter())
             .map(|screen| (screen.presentation, screen.time as i64))

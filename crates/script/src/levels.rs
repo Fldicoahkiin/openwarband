@@ -33,7 +33,8 @@ impl Machine {
         }
     }
 
-    /// Shares experience out over a party: each stack gets as much as it has people.
+    /// Shares experience out over a party: each stack gets as much as it has people. This is a guess: how the
+    /// original does it is not known.
     pub(crate) fn teach_party(&mut self, party: i64, more: i64) {
         let Some(party_now) = self.state.campaign.party(party) else { return };
         let (size, stacks) = (Party::size(&party_now.members).max(1), party_now.members.len());
@@ -88,11 +89,13 @@ impl Machine {
             let better = if ways[way] > 0 { ways[way] } else { ways[0] };
             let needed = self.consult("game_get_upgrade_xp", &[stack.troop]).unwrap_or(0).max(0);
             let Some(party) = self.state.campaign.party_mut(party) else { return };
-            if let Some(stack) = party.members.get_mut(at) {
-                stack.count -= count;
-                stack.wounded = stack.wounded.min(stack.count);
-                stack.experience = stack.experience.saturating_sub(needed.saturating_mul(count));
-            }
+            // The script may have changed the party.
+            let now = party.members.get_mut(at).filter(|now| now.troop == stack.troop);
+            let Some(stack) = now else { continue };
+            let count = count.min(stack.count);
+            stack.count -= count;
+            stack.wounded = stack.wounded.min(stack.count);
+            stack.experience = stack.experience.saturating_sub(needed.saturating_mul(count));
             Party::add(&mut party.members, better, count);
         }
         if let Some(party) = self.state.campaign.party_mut(party) {
