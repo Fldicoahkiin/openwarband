@@ -112,6 +112,7 @@ What decides the course of the game belongs into `on_step`. Trails, sparks and a
 { key = "w", down = false, lost = true, at = 0.0120 }      -- the window lost the keyboard
 ```
 
+- While a menu, a dialog or a presentation is open, `pointer` says where the pointer is: `x` from 0 to 1000 to the right, and `y` from 0 to 750 upwards. `letter` has a letter that was typed as `x`, by its number in Unicode. `window` has the width and height of the window.
 - A tap that is shorter than a step still has both events.
 - `lost` marks keys that the player did not let go: the window lost the keyboard, or a menu opened. A charged blow should then be dropped and not thrown.
 - A held key is one event and does not repeat.
@@ -547,6 +548,7 @@ openwarband-window plugins                    # all plugins in a folder
 openwarband-window plugins/pillar             # one of them
 openwarband-window plugins --game C:\Warband --campaign --module Native
 openwarband-window plugins --game C:\Warband --scene scn_village_1
+openwarband-window --game C:\Warband --module Native            # the main menu of a module
 ```
 
 A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. If no plugin brings ground, there is a yard with stairs, a ramp and walls. `--scene` puts up a scene from the files of the game instead, as the game shows it, and the camera starts at the first entry point.

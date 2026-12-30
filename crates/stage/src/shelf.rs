@@ -4,33 +4,41 @@ use anyhow::{Context, Result, ensure};
 use glam::{EulerRot, Mat3, Vec3};
 use openwarband_assets::Library;
 use openwarband_render::{Piece, Renderer, Run, SheetKind, TextureId, TextureSource, TextureUse};
-use openwarband_screens::{Blending, Drawn, Font, Paint, Shape, ShapeCorner, Shelf};
+use openwarband_screens::{Blending, Drawn, Font, MESHES, Paint, Shape, ShapeCorner, Shelf};
 use std::{
+    cell::RefCell,
     collections::HashMap,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 /// Black, as rims are.
 const RIM: [u8; 4] = [0, 0, 0, 255];
 
-/// A picture that shapes use.
-struct Picture {
-    /// None for a plain colour.
-    file: Option<PathBuf>,
-    /// Once it has been seen. What cannot be read is white.
-    ready: Option<Option<TextureId>>,
+/// The files behind the numbers of pictures.
+#[derive(Debug, Default)]
+struct Files {
+    /// The first one is that of the font. None for a plain colour.
+    list: Vec<Option<PathBuf>>,
+    /// Places in the list by the names of textures.
+    known: HashMap<String, u32>,
 }
 
+/// What the screens of a module are made of. It needs no graphics card.
+#[derive(Debug)]
 pub struct GameShelf {
     font: Font,
     /// By the numbers of `meshes.txt`.
-    meshes: Vec<Vec<Shape>>,
-    named: HashMap<String, Vec<Shape>>,
-    /// The first one is that of the font.
-    pictures: Vec<Picture>,
-    /// Places in `pictures` by the names of textures.
-    known: HashMap<String, u32>,
+    meshes: Vec<Rc<[Shape]>>,
+    named: RefCell<HashMap<String, Rc<[Shape]>>>,
+    /// Names that somebody has asked for, and that nobody has looked up yet.
+    wanted: RefCell<Vec<String>>,
+    files: RefCell<Files>,
 }
+
+/// Its pictures on the graphics card. They are brought there the first time that they are seen.
+#[derive(Default)]
+pub struct Pictures(Vec<Option<Option<TextureId>>>);
 
 /// How a mesh of the table lies: metres, degrees around X, Y and Z, and times its size.
 struct Lies {
@@ -44,12 +52,18 @@ impl Shelf for GameShelf {
         &self.font
     }
 
-    fn mesh(&self, number: i64) -> &[Shape] {
-        usize::try_from(number).ok().and_then(|n| self.meshes.get(n)).map_or(&[], Vec::as_slice)
+    fn mesh(&self, number: i64) -> Rc<[Shape]> {
+        let shapes = usize::try_from(number).ok().and_then(|n| self.meshes.get(n));
+        shapes.cloned().unwrap_or_else(|| [].into())
     }
 
-    fn named(&self, name: &str) -> &[Shape] {
-        self.named.get(&name.to_ascii_lowercase()).map_or(&[], Vec::as_slice)
+    fn named(&self, name: &str) -> Rc<[Shape]> {
+        let key = name.to_ascii_lowercase();
+        let shapes = self.named.borrow().get(&key).cloned();
+        shapes.unwrap_or_else(|| {
+            self.wanted.borrow_mut().push(key);
+            [].into()
+        })
     }
 }
 
@@ -77,47 +91,54 @@ fn table(text: &str) -> Result<Vec<(&str, Lies)>> {
 }
 
 impl GameShelf {
-    /// Reads the table of meshes and the font of a module, or that of the game if it has none.
-    pub fn open(library: &Library, game: &Path, module: &str) -> Result<Self> {
+    /// Reads the table of meshes and the font of a module, or that of the game if it has none. A language
+    /// has the name of its folder, such as `cns`; one without a font of its own has the common one.
+    pub fn open(library: &Library, game: &Path, module: &str, language: &str) -> Result<Self> {
         let root = game.join("Modules").join(module);
         let read = |path: &Path| {
             let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
             Ok::<_, anyhow::Error>(String::from_utf8_lossy(&bytes).into_owned())
         };
-        let own = root.join("Data").join("font_data.xml");
-        let shared = game.join("Data").join("font_data.xml");
-        let path = if own.is_file() { own } else { shared };
+        let folders = [root.as_path(), game];
+        let find = |kind: &str, file: &str| {
+            let kinds = folders.map(|folder| folder.join(kind));
+            let own = kinds.iter().map(|folder| folder.join("languages").join(language));
+            own.chain(kinds.iter().cloned()).map(|folder| folder.join(file)).find(|p| p.is_file())
+        };
+        let path = find("Data", "font_data.xml").context("the game has no font_data.xml")?;
         let font = Font::read(&read(&path)?);
         let font = font.map_err(|problem| anyhow::anyhow!("{}: {problem}", path.display()))?;
-        let letters = library.texture("font").ok().map(Path::to_owned);
+        let letters = find("Textures", "font.dds");
+        let files = Files { list: vec![letters], known: HashMap::new() };
         let mut shelf = Self {
             font,
             meshes: vec![],
-            named: HashMap::new(),
-            pictures: vec![Picture { file: letters, ready: None }],
-            known: HashMap::new(),
+            named: RefCell::default(),
+            wanted: RefCell::new(MESHES.iter().map(|&name| name.to_owned()).collect()),
+            files: RefCell::new(files),
         };
         let path = root.join("meshes.txt");
         let text = read(&path)?;
         for (name, lies) in table(&text).with_context(|| path.display().to_string())? {
             let shapes = shelf.shapes(library, name, &lies);
-            shelf.meshes.push(shapes);
+            shelf.meshes.push(shapes.into());
         }
+        shelf.supply(library);
         Ok(shelf)
     }
 
-    /// Makes sure that a mesh is there by its name in the files.
-    pub fn keep(&mut self, library: &Library, name: &str) {
-        let key = name.to_ascii_lowercase();
-        if !self.named.contains_key(&key) {
+    /// Looks up the meshes that somebody has asked for by names that were not known. They are there from then
+    /// on.
+    pub fn supply(&self, library: &Library) {
+        for name in self.wanted.take() {
             let lies = Lies { offset: Vec3::ZERO, turn: Mat3::IDENTITY, scale: Vec3::ONE };
-            let shapes = self.shapes(library, name, &lies);
-            self.named.insert(key, shapes);
+            let shapes = self.shapes(library, &name, &lies).into();
+            self.named.borrow_mut().insert(name, shapes);
         }
     }
 
     /// The parts of a mesh. What the files do not have, or cannot be read, is left out.
-    fn shapes(&mut self, library: &Library, name: &str, lies: &Lies) -> Vec<Shape> {
+    fn shapes(&self, library: &Library, name: &str, lies: &Lies) -> Vec<Shape> {
         let mut shapes = vec![];
         for part in library.meshes(name).unwrap_or_default() {
             let Ok(geometry) = part.archive.geometry(part.mesh, None) else { continue };
@@ -146,24 +167,35 @@ impl GameShelf {
         shapes
     }
 
-    fn picture(&mut self, library: &Library, name: Option<&str>) -> u32 {
+    fn picture(&self, library: &Library, name: Option<&str>) -> u32 {
         let name = name.unwrap_or_default().to_ascii_lowercase();
-        if let Some(&known) = self.known.get(&name) {
-            return known;
-        }
-        let file = library.texture(&name).ok().map(Path::to_owned);
-        self.pictures.push(Picture { file, ready: None });
-        let number = self.pictures.len() as u32 - 1;
-        self.known.insert(name, number);
-        number
+        let Files { list, known } = &mut *self.files.borrow_mut();
+        *known.entry(name).or_insert_with_key(|name| {
+            list.push(library.texture(name).ok().map(Path::to_owned));
+            list.len() as u32 - 1
+        })
     }
 
-    /// Brings a picture to the graphics card the first time that it is seen.
-    fn ready(&mut self, renderer: &mut Renderer, number: u32) -> Option<TextureId> {
-        let picture = self.pictures.get_mut(number as usize)?;
-        *picture.ready.get_or_insert_with(|| {
-            let file = picture.file.as_ref()?;
-            let bytes = std::fs::read(file).map_err(anyhow::Error::from);
+    fn file(&self, picture: u32) -> Option<PathBuf> {
+        self.files.borrow().list.get(picture as usize).cloned().flatten()
+    }
+}
+
+impl Pictures {
+    /// None for one that is not there or cannot be read, which is white then.
+    fn ready(
+        &mut self,
+        renderer: &mut Renderer,
+        shelf: &GameShelf,
+        picture: u32,
+    ) -> Option<TextureId> {
+        let place = picture as usize;
+        if self.0.len() <= place {
+            self.0.resize(place + 1, None);
+        }
+        *self.0[place].get_or_insert_with(|| {
+            let file = shelf.file(picture)?;
+            let bytes = std::fs::read(&file).map_err(anyhow::Error::from);
             let made = bytes.and_then(|bytes| {
                 Ok(renderer.create_texture(TextureSource::Dds(&bytes), TextureUse::Data)?)
             });
@@ -172,14 +204,20 @@ impl GameShelf {
     }
 
     /// What a sheet of the renderer needs to show screens.
-    pub fn sheet(&mut self, renderer: &mut Renderer, drawn: &Drawn) -> (Vec<Piece>, Vec<Run>) {
+    pub fn sheet(
+        &mut self,
+        renderer: &mut Renderer,
+        shelf: &GameShelf,
+        drawn: &Drawn,
+    ) -> (Vec<Piece>, Vec<Run>) {
         let mut pieces = Vec::with_capacity(drawn.quads.len());
         let mut runs = Vec::with_capacity(drawn.runs.len());
         let mut quads = drawn.quads.iter();
         for &(paint, count) in &drawn.runs {
             let (kind, picture, rim) = match paint {
-                Paint::Letters => (SheetKind::Letters, 0, [0; 4]),
-                Paint::RimmedLetters => (SheetKind::Letters, 0, RIM),
+                Paint::Letters => (SheetKind::Letters, Some(0), [0; 4]),
+                Paint::RimmedLetters => (SheetKind::Letters, Some(0), RIM),
+                Paint::Plain => (SheetKind::Picture, None, [0; 4]),
                 Paint::Picture(picture, blending) => {
                     let kind = match blending {
                         Blending::Over => SheetKind::Picture,
@@ -187,10 +225,11 @@ impl GameShelf {
                         Blending::Light => SheetKind::Light,
                         Blending::Shade => SheetKind::Shade,
                     };
-                    (kind, picture, [0; 4])
+                    (kind, Some(picture), [0; 4])
                 }
             };
-            runs.push(Run { kind, picture: self.ready(renderer, picture), count });
+            let picture = picture.and_then(|picture| self.ready(renderer, shelf, picture));
+            runs.push(Run { kind, picture, count });
             pieces.extend(quads.by_ref().take(count as usize).map(|quad| Piece {
                 places: quad.places,
                 uvs: quad.uvs,
@@ -201,9 +240,9 @@ impl GameShelf {
         (pieces, runs)
     }
 
-    /// Frees its pictures.
+    /// Frees all of them.
     pub fn destroy(self, renderer: &mut Renderer) -> Result<()> {
-        let ready = self.pictures.into_iter().filter_map(|picture| picture.ready.flatten());
+        let ready = self.0.into_iter().flatten().flatten();
         ready.into_iter().try_for_each(|id| Ok(renderer.destroy_texture(id)?))
     }
 }

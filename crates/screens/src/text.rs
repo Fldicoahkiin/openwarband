@@ -60,9 +60,10 @@ struct Line {
     width: f32,
 }
 
-/// Sets a text in lines. `room` is how wide a line may be, in the same points as the letters.
+/// Sets a text in lines, which also end where it has `^`. `room` is how wide a line may be, in the same points as the letters.
 pub fn set(font: &Font, text: &str, across: Across, breaks: Breaks, room: Option<f32>) -> Setting {
     let room = room.unwrap_or(f32::INFINITY);
+    let text = &*text.replace('^', "\n");
     // A letter that the font does not have is not left out in silence.
     let known = |c: char| font.letter(c).or_else(|| font.letter('?')).copied();
     let letters: Vec<(usize, char, Option<Letter>)> = text
@@ -208,7 +209,7 @@ impl Label<'_> {
         } else {
             (MARGIN, MARGIN)
         };
-        let size = self.size.filter(|_| flags.scrolls());
+        let size = self.size.filter(|_| flags.scrolls() || flags.has(Flags::HANGS));
         let room = (size.map_or(ROOM, |size| size[0]) - FREE) / point[0];
         let room = (!flags.has(Flags::SINGLE_LINE)).then_some(room);
         let setting = set(font, text, Across::Left, self.breaks, room);
@@ -270,7 +271,7 @@ mod tests {
     /// The words of each line, found by how many letters it has.
     fn broken(text: &str, breaks: Breaks, room: f32) -> Vec<String> {
         let setting = set(&font(), text, Across::Left, breaks, Some(room));
-        let mut seen = text.chars().filter(|c| !c.is_whitespace());
+        let mut seen = text.chars().filter(|c| !c.is_whitespace() && *c != '^');
         (0..setting.lines.len() as u32)
             .map(|line| {
                 let count = setting.letters.iter().filter(|l| l.line == line).count();
@@ -301,6 +302,7 @@ mod tests {
         assert_eq!(lines("abcdefgh jk", 35.0), ["abc", "def", "gh", "jk"]);
         assert_eq!(lines("abcdefgh jk", 1.0).len(), 10);
         assert_eq!(lines("a\nb\n\nc\n", 1000.0), ["a", "b", "", "c", ""]);
+        assert_eq!(lines("a^^b", 1000.0), ["a", "", "b"]);
         assert_eq!(lines("", 10.0), [""]);
     }
 

@@ -17,9 +17,11 @@ use openwarband_assets::Library;
 use openwarband_mission::{Paths, Rulebook};
 use openwarband_play::{Host, Module, Options, Play, Recording, Settings, ShapeId, Status, Ticks};
 use openwarband_render::DeviceOptions;
+use openwarband_screens::Shelf;
 use openwarband_stage::{
     Looks, day,
     scene::{Person, Place, Scene, View},
+    shelf::GameShelf,
     solid::Solid,
     stage::Content,
 };
@@ -40,6 +42,8 @@ pub struct Campaign {
     pub module: PathBuf,
     /// Where its scripts keep files.
     pub files: PathBuf,
+    /// Begins with the main menu, and not with a new campaign.
+    pub first_menu: bool,
 }
 
 pub struct Setup {
@@ -51,7 +55,8 @@ pub struct Setup {
     pub settings: Option<PathBuf>,
     /// The module whose scripts run.
     pub campaign: Option<Campaign>,
-    /// A place of the game to put up.
+    /// The files of the game, and a place in it to put up. Without the name of a scene there is none until a
+    /// module goes into one.
     pub visit: Option<Visit>,
     /// Lets that place be changed, and says where the changes are kept.
     pub keep: Option<Keep>,
@@ -90,6 +95,9 @@ struct Start {
     language: openwarband_play::Language,
     settings: Option<PathBuf>,
     campaign: Option<Campaign>,
+    /// What its screens are made of, and the words of the engine for them.
+    shelf: Option<Rc<GameShelf>>,
+    words: BTreeMap<String, String>,
     solid: Option<Solid>,
     /// What stops people in the place. It is the first shape of every game, and so has the same number.
     ground: Cell<Option<ShapeId>>,
@@ -128,13 +136,16 @@ impl Start {
         let open = |campaign: &Campaign| -> Result<Module> {
             let mut module = Module::open(&campaign.module)?;
             module.machine.storage = Some(campaign.files.clone());
+            module.machine.words = self.words.clone();
+            module.first_menu = campaign.first_menu;
+            module.shows_scenes = self.shelf.is_some();
+            module.shelf = self.shelf.clone().map(|shelf| shelf as Rc<dyn Shelf>);
             Ok(module)
         };
         let module = self.campaign.as_ref().map(open).transpose()?;
         // Plugins ask for the scene from the start.
         let host = Host::with_world(options, |world| {
-            if let Some(mut module) = module {
-                module.shows_scenes = self.solid.is_some();
+            if let Some(module) = module {
                 world.enter(module);
             }
             if let (Some(solid), Some(placed)) = (&self.solid, drawer.placed()) {
@@ -142,7 +153,8 @@ impl Start {
             }
             looks::show(world, &self.looks, &drawer.library);
         })?;
-        let bare = {
+        // A module comes to a place of its own.
+        let bare = self.shelf.is_none() && {
             let world = host.world();
             world.scene.triangles() == 0 && world.models().next().is_none()
         };
@@ -174,13 +186,24 @@ pub struct Session<'a> {
     reach: Reach,
 }
 
+/// The words of the engine in a language, by their names. Without the file there are none.
+fn own_words(path: &Path) -> BTreeMap<String, String> {
+    let bytes = std::fs::read(path).unwrap_or_default();
+    let text = String::from_utf8_lossy(&bytes);
+    let lines = text.trim_start_matches('\u{feff}').lines();
+    let lines = lines.filter_map(|line| line.split_once('|'));
+    lines.map(|(name, text)| (name.to_owned(), text.trim_end().to_owned())).collect()
+}
+
 impl<'a> Session<'a> {
     /// `game` and `work` are what [`Setup::game`] gives.
     pub fn new(setup: Setup, game: Option<&'a Library>, work: Option<Work>) -> Result<Self> {
         let mut drawer = Drawer::new(&setup.device, setup.size, setup.still)?;
         println!("{}", drawer.adapter());
         // The place comes first: which of two surfaces in the same spot is seen depends on that.
-        if let (Some(visit), Some(game)) = (&setup.visit, game) {
+        if let (Some(visit), Some(game)) = (&setup.visit, game)
+            && !visit.place.scene.is_empty()
+        {
             let scene = day::visit(game, visit.place.clone(), setup.size)?;
             drawer.enter(game, &scene)?;
         }
@@ -199,7 +222,21 @@ impl<'a> Session<'a> {
             }
             _ => None,
         };
+        let (mut shelf, mut words) = (None, BTreeMap::new());
+        if let (Some(_), Some(visit), Some(game)) = (&setup.campaign, &setup.visit, game) {
+            let language = match setup.language {
+                openwarband_play::Language::English => "en",
+                openwarband_play::Language::Chinese => "cns",
+            };
+            let opened = GameShelf::open(game, &visit.game, &visit.module, language)?;
+            let opened = Rc::new(opened);
+            drawer.show_screens(opened.clone());
+            shelf = Some(opened);
+            words = own_words(&visit.game.join("languages").join(language).join("ui.csv"));
+        }
         let start = Start {
+            shelf,
+            words,
             plugins: setup.plugins,
             only: setup.only,
             language: setup.language,
@@ -328,6 +365,11 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    /// Whether the player has chosen to leave the game.
+    pub fn quits(&self) -> bool {
+        self.play.plugins.world().module.as_ref().is_some_and(|module| module.quits)
+    }
+
     /// Lets the sounds be heard that belong to the picture which is drawn next. `seconds` go by until
     /// the one after it.
     pub fn hear(&mut self, seconds: f64) -> Result<()> {
@@ -335,6 +377,9 @@ impl<'a> Session<'a> {
     }
 
     pub fn draw(&mut self, part: f64) -> Result<()> {
+        if let (Some(shelf), Some(game)) = (&self.start.shelf, self.game) {
+            shelf.supply(game);
+        }
         let step = self.play.clock().steps();
         self.drawer.draw(&self.play.plugins.world(), step, part)
     }

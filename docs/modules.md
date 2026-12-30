@@ -16,10 +16,10 @@ A module for Mount & Blade: Warband is a folder. Some forty text files in it hol
 ## Run a module
 
 ```sh
-openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule --campaign
+openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 ```
 
-The engine reads the folder in `Modules`, runs `game_start` in the first step, and then the triggers and presentations of the module. [How far your module gets](compatibility.md) depends on the operations it uses: one that the engine does not have yet is skipped, and the script goes on with the next.
+The engine reads the folder in `Modules` and opens the main menu. A new game runs `game_start`, and then the triggers and presentations of the module. With `--campaign` it begins at once, without the main menu. `--language zh` takes the Chinese font and the Chinese words of the engine. [How far your module gets](compatibility.md) depends on the operations it uses: one that the engine does not have yet is skipped, and the script goes on with the next.
 
 - What `display_message` says goes into the log.
 - A mistake in a script goes there too, with the script and the number of the operation in it: `game_start, operation 12 (str_store_string): there is no register s300 for texts`.
@@ -27,10 +27,13 @@ The engine reads the folder in `Modules`, runs `game_start` in the first step, a
 - An AI does the same with [`module`](ai-tools.md#module). It can also let hours pass on the map and see what the module does.
 - `player_wounded_treshold` and `hero_wounded_treshold` of `module.ini` count, like all [parameters](parameters.md) that come from that file.
 - `dict_save` and `array_save_file` write into `openwarband/files/MyModule`, beside the [file for agents](ai.md). `dict_load_file`, `array_load_file` and the operations that delete files look there too. Files with the ending `.wsedict` and `.wsearray` are the same as in WSE.
-- Menus and dialogs run: conditions, texts, choices and what follows from them. An AI takes choices with `module`.
+- Menus, dialogs and [presentations](screens.md) look as in the original. The pointer is free while one of them is open, and Escape goes to the scripts. An AI takes choices with `module`.
+- Custom Battle in the main menu runs `game_quick_start` and opens the third presentation of the module, as in the original. What it changes is gone when a campaign begins.
 - When a script sends the player into a mission, the scene opens and he walks and fights in it.
 - The map runs: parties travel, chase, flee and fight, and the player meets them. An AI rides from town to town with `module`.
-- [ ] The game draws the map, menus and dialogs.
+- [ ] The game draws the map.
+- [ ] Tutorial, Load Game, Multiplayer and Options in the main menu are grey and do nothing.
+- [ ] The player makes a character. Until then the campaign goes on with the one of the module.
 
 <a id="scripts"></a>
 ## How scripts run

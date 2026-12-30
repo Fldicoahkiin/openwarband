@@ -217,6 +217,8 @@ pub struct Machine {
     pub keys: Keys,
     /// What scripts show over the picture.
     pub screens: Screens,
+    /// The words of the engine in the language of the player, by their names in `ui.csv`.
+    pub words: BTreeMap<String, String>,
     /// The battle or the visit that goes on, if there is one.
     pub mission: Option<Box<Mission>>,
     /// What the engine can do, in the order of the list of all operations, and whether plugins are asked before.
@@ -314,6 +316,7 @@ impl Machine {
             storage: None,
             keys: Keys::default(),
             screens: Screens::default(),
+            words: BTreeMap::new(),
             mission: None,
             hooks: Hooks::default(),
             tables: Arc::default(),

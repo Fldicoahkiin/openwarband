@@ -104,6 +104,11 @@ struct App {
     /// The player changes the scene, and whether this side has heard of it.
     bench: Arc<AtomicBool>,
     benched: bool,
+    /// A screen of the module is open that the player points at, and whether this side has heard of it.
+    points: Arc<AtomicBool>,
+    pointed: bool,
+    /// The keyboard belongs to the window.
+    focused: bool,
     /// Where the pointer was while it was free.
     pointer: PhysicalPosition<f64>,
     player: Option<JoinHandle<Result<()>>>,
@@ -164,8 +169,10 @@ impl App {
         let receiver = self.receiver.take().ok_or_else(|| anyhow!("started twice"))?;
         crate::pad::watch(self.signals.clone());
         let (shown, held, bench) = (window.clone(), self.held.clone(), self.bench.clone());
+        let points = self.points.clone();
         let play = move || {
-            let result = play(setup, handles, &receiver, rate, seconds, &shown, [&held, &bench]);
+            let tells = [&*held, &*bench, &*points];
+            let result = play(setup, handles, &receiver, rate, seconds, &shown, tells);
             // Wakes the other thread, which then sees that this one is over.
             shown.request_redraw();
             result
@@ -207,10 +214,20 @@ impl ApplicationHandler for App {
                     self.send(What::Pointer(self.pointer.into()));
                 }
                 self.benched = bench;
+                let points = self.points.load(Ordering::Relaxed);
+                if points != self.pointed && !bench {
+                    // The game takes the mouse again when it is not pointed with any more.
+                    self.catch(!points && self.focused);
+                    if points {
+                        self.send(What::Pointer(self.pointer.into()));
+                    }
+                }
+                self.pointed = points;
             }
             WindowEvent::Resized(size) => self.send(What::Size([size.width, size.height])),
-            WindowEvent::Focused(true) => {}
+            WindowEvent::Focused(true) => self.focused = true,
             WindowEvent::Focused(false) => {
+                self.focused = false;
                 self.catch(false);
                 self.send(What::Lost);
             }
@@ -220,8 +237,9 @@ impl ApplicationHandler for App {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let bench = self.bench.load(Ordering::Relaxed);
+                let points = self.points.load(Ordering::Relaxed);
                 let down = event.state == ElementState::Pressed;
-                if bench && down {
+                if (bench || points) && down {
                     let text = event.text.iter().flat_map(|text| text.chars());
                     text.for_each(|letter| self.send(What::Letter(letter)));
                 }
@@ -234,7 +252,7 @@ impl ApplicationHandler for App {
                     ElementState::Pressed if key.name() == "escape" => {
                         if self.held.swap(false, Ordering::Relaxed) {
                             self.send(What::TakeBack);
-                        } else if bench {
+                        } else if bench || points {
                             self.send(What::Down(key));
                         } else if self.caught {
                             self.catch(false)
@@ -257,9 +275,10 @@ impl ApplicationHandler for App {
                     self.send(if down { What::Down(key) } else { What::Up(key) });
                     return;
                 }
+                let points = self.points.load(Ordering::Relaxed);
                 match state {
                     // The click that catches the pointer is not one for the game.
-                    ElementState::Pressed if !self.caught => self.catch(true),
+                    ElementState::Pressed if !self.caught && !points => self.catch(true),
                     ElementState::Pressed => self.send(What::Down(key)),
                     ElementState::Released => self.send(What::Up(key)),
                 }
@@ -372,7 +391,7 @@ fn play(
     rate: Option<f64>,
     seconds: Option<f64>,
     window: &Window,
-    [held, bench_on]: [&AtomicBool; 2],
+    [held, bench_on, points_on]: [&AtomicBool; 3],
 ) -> Result<()> {
     let mut size = setup.size;
     let (opening, by_hand) = (setup.agent.clone(), setup.by_hand);
@@ -390,6 +409,9 @@ fn play(
     // Time that has gone by and belongs to the steps of an agent.
     let mut owed = Ticks::default();
     let mut bench = Bench::default();
+    let named = |name| Key::named(name).expect("it is in the list");
+    let [wide, pointer, letter] = ["window", "pointer", "letter"].map(named);
+    session.play.input.moved(wide, size.map(f64::from), Ticks::default());
     // Simulated time is this much behind the clock. It is ahead after an agent has played a
     // recording.
     let mut lost = 0i64;
@@ -452,7 +474,10 @@ fn play(
             let input = &mut session.play.input;
             match what {
                 What::TakeBack => back = true,
-                What::Size(new) if new[0] > 0 && new[1] > 0 => size = new,
+                What::Size(new) if new[0] > 0 && new[1] > 0 => {
+                    size = new;
+                    input.moved(wide, size.map(f64::from), time);
+                }
                 What::Size(_) => {}
                 What::Quit => quit = true,
                 // The game does not listen to the player meanwhile.
@@ -463,6 +488,14 @@ fn play(
                 What::Up(key) => input.release(key, time),
                 What::Move(key, by) => input.moved(key, by, time),
                 What::Lost => input.let_go(time),
+                What::Pointer([x, y]) if points_on.load(Ordering::Relaxed) => {
+                    let [width, height] = size.map(f64::from);
+                    let place = [x / width * 1000.0, (1.0 - y / height) * 750.0];
+                    input.moved(pointer, place, time);
+                }
+                What::Letter(written) if points_on.load(Ordering::Relaxed) => {
+                    input.moved(letter, [f64::from(u32::from(written)), 0.0], time);
+                }
                 What::Pointer(_) | What::Letter(_) => {}
             }
         }
@@ -470,7 +503,8 @@ fn play(
             agent.close(&mut session);
             println!("the player has taken the game back, and no agent gets in any more");
         }
-        if quit || seconds.is_some_and(|seconds| ticks(now).seconds() > seconds) {
+        if quit || session.quits() || seconds.is_some_and(|seconds| ticks(now).seconds() > seconds)
+        {
             times.print();
             session.drawer.report();
             return session.finish();
@@ -480,6 +514,10 @@ fn play(
             session.follow_mission();
             session.part = due.part;
             session.hear(due.played(length).seconds())?;
+        }
+        let points = !bench.on && session.play.plugins.world().wants_pointer();
+        if points_on.swap(points, Ordering::Relaxed) != points {
+            window.request_redraw();
         }
         session.report(agent.as_mut());
         session.drawer.resize(size)?;
@@ -584,6 +622,9 @@ pub fn run(
         held: Arc::default(),
         bench: Arc::default(),
         benched: false,
+        points: Arc::default(),
+        pointed: false,
+        focused: true,
         pointer: PhysicalPosition::default(),
         player: None,
         result: Ok(()),

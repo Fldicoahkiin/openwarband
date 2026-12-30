@@ -112,6 +112,7 @@ plugin.on_frame(function(frame) end)   -- 每次出图前
 { key = "w", down = false, lost = true, at = 0.0120 }      -- 窗口失去了焦点
 ```
 
+- 菜单、对话或 presentation 打开时，`pointer` 是鼠标的位置：`x` 向右 0 到 1000，`y` 向上 0 到 750。`letter` 是打进来的一个字，`x` 是它的 Unicode 编号。`window` 是窗口的宽和高。
 - 比一步还短的轻点，按下和松开也都在。
 - `lost` 表示不是玩家松手，而是窗口失去焦点，或者打开了菜单。蓄着力的一击这时应该收回，不要打出去。
 - 按着不放只有一个事件，不会重复。
@@ -548,6 +549,7 @@ openwarband-window plugins                    # 一个文件夹里的全部插�
 openwarband-window plugins/pillar             # 只运行其中一个
 openwarband-window plugins --game C:\Warband --campaign --module Native
 openwarband-window plugins --game C:\Warband --scene scn_village_1
+openwarband-window --game C:\Warband --module Native            # 打开模组的主菜单
 ```
 
 点一下窗口，鼠标归游戏；按 Esc 还回来；再按一次关窗。没有插件带来地面时，会有一个带台阶、斜坡和墙的院子。`--scene` 改为搭出游戏文件里的一个场景，样子和游戏里一样，镜头从第一个入口点开始。

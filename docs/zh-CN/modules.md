@@ -16,10 +16,10 @@
 ## 运行模组
 
 ```sh
-openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule --campaign
+openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 ```
 
-引擎读取 `Modules` 里的这个文件夹，第一步执行 `game_start`，以后照常运行触发器和 presentation。[能跑到哪一步](compatibility.md)看模组用了哪些操作：引擎还没有的会跳过，脚本接着执行下一条。
+引擎读取 `Modules` 里的这个文件夹，打开主菜单。开始新游戏时执行 `game_start`，以后照常运行触发器和 presentation。加上 `--campaign` 就跳过主菜单，直接开始。`--language zh` 用中文字体和引擎自己的中文词。[能跑到哪一步](compatibility.md)看模组用了哪些操作：引擎还没有的会跳过，脚本接着执行下一条。
 
 - `display_message` 说的话进日志。
 - 脚本里的错误也进日志，写明哪个脚本、第几个操作：`game_start 第 12 个操作（str_store_string）：没有 s300 这个文字寄存器`。
@@ -27,10 +27,13 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule --camp
 - AI 用 [`module`](ai-tools.md#module) 做同样的事，还能让地图上过几个小时，看模组做了什么。
 - `module.ini` 里的 `player_wounded_treshold` 和 `hero_wounded_treshold` 有效，来自这个文件的[参数](parameters.md)都是这样。
 - `dict_save` 和 `array_save_file` 把文件写进 `openwarband/files/MyModule`，和 [AI 用的文件](ai.md)放在同一处。`dict_load_file`、`array_load_file` 和删除文件的操作也在这里找。扩展名是 `.wsedict` 和 `.wsearray` 的文件和 WSE 通用。
-- 菜单和对话会执行：条件、文字、选项和选择以后的事。AI 用 `module` 做选择。
+- 菜单、对话和 [presentation](screens.md) 的样子和原版一样。打开其中一个时鼠标是自由的，Esc 交给脚本。AI 用 `module` 做选择。
+- 主菜单的“自定义战斗”和原版一样，执行 `game_quick_start`，再打开模组的第三个 presentation。它改动的东西在开始战役时还原。
 - 脚本让玩家进场景时，场景会打开，玩家在里面走动和战斗。
 - 大地图会运转：队伍赶路、追击、逃跑、交战，玩家会遇到它们。AI 用 `module` 从一座城走到另一座城。
-- [ ] 画出大地图、菜单和对话。
+- [ ] 画出大地图。
+- [ ] 主菜单里的教程、载入、多人和选项是灰的，点了没有反应。
+- [ ] 玩家建立角色。在这之前，战役直接用模组里的那个角色。
 
 <a id="scripts"></a>
 ## 脚本怎样执行

@@ -4,7 +4,8 @@
 
 Presentations, menus and dialogs of a module work as they are, and look as in the original. Screens that the original has built in, such as the inventory, the character and the bar of health, can be changed in one spot or replaced as a whole.
 
-- [ ] Screens are not in the game window yet, so nothing is seen of them. The operations of module scripts that make and change parts already run. Those for menus and small scenes do not, see the [tables at the end](#operations). Writing screens in Lua is still to be made, and is described here as it will be.
+- [ ] Portraits, figures, banners and items on a screen are not drawn yet, see the [tables at the end](#operations).
+- [ ] Writing screens in Lua, changing those of others and editing while you play are still to be made, and are described here as they will be.
 
 Contents:
 
@@ -162,23 +163,29 @@ Public descriptions do not say these. They were read from pictures of the runnin
 |---|---|
 | The screen | 1000 × 750 fill the window, each way on its own, and meshes and letters are stretched with it |
 | 1 in a script | After `set_fixed_point_multiplier`, 1 in a position is the width of the screen. So is 1 in a mesh |
-| Size of letters | 20 high when `overlay_set_size` is 1, with lines of 18, or 21.6 with `tf_double_space` |
+| Size of letters | 20 high when `overlay_set_size` is 1, with lines of 18, or 21.6 with `tf_double_space`. Texts and buttons without a size have 1.2 |
 | Where a letter stands | Where the one before it does, plus the `postshift` of that one and its own `preshift`. A space is 4 points wider than its number |
 | Where a text begins | 5 to the right of its place, at any size. In the middle or at the right, its width counts those 5 as well. With a rim it begins 5 and 5 times the size to the right, and its width counts 5 and 20 times the size |
 | How high it stands | The last line stands 1 and 5.4 times the size above the place, and more lines grow upwards |
 | `tf_vertical_align_center` | Moves it down by 10.8 for each line and 0.5 more, at any size. So only letters of size 1 are in the middle |
-| Ends of lines | At spaces alone. A line gets 890, or 10 less than the room that the text has. A word that is too long goes on beyond it |
+| Ends of lines | At `^`, and at spaces alone. A line gets 890, or 10 less than the room that the text has. A word that is too long goes on beyond it |
 | Chinese | The translations of the game have a space behind every letter, on which distances and line ends rely. Chinese without spaces is never broken |
 | Rims | The band around a letter in the picture of the font, in black |
 | Colours | Those of meshes count as light: what is seen is 0.97 of it to the power of 1/2.2. Those of texts are seen as they are. Halves are mixed as numbers of the screen |
 | What covers what | The highest byte in the flags of a material is its order, and lower ones are drawn first. Within the same order, what was made later lies above. Texts lie above everything |
 | Numbers of parts | From 0. Each `create_…` takes one, and nothing else does |
 | In a container | Places count from its lower left corner, and everything ends at its edges. What is higher than it is seen from the top |
+| `overlay_set_boundaries` | Takes fixed-point numbers. The values between them, and the limits in `create_slider_overlay`, are whole ones |
+| Sliders | The handle goes 116 to either side of the place |
+| Lists | The first thing that was added is the lowest line, and each line is 29.15 high |
+| Main menu | Keeps 16 to 9, with black above and below, or on both sides |
+| Menus | The text hangs from the top with lines of 637 at most, and its middle is at 330. Choices are 40 apart. The first is at 235, or higher, so that the last is at 35 |
+| Dialogs | Lines of 590 at most, with their middle at 643. The first answer is at 240, and each one 41 lower |
 | Changes over time | `overlay_animate_…` goes at an even speed from the moment when it runs, and counts in milliseconds |
 | `ti_on_presentation_run` | Once for each picture |
 | Opening another screen | The script that says `start_presentation` runs to its end first, and then the first trigger of the new one |
 
-- [ ] How several screens lie over each other, what controls look like under the pointer and while they are pressed, and how fast they scroll has not been measured in the original yet.
+- [ ] Not compared with the original yet: how several screens lie over each other, which way a list opens, what follows on the last thing in a label with arrows, the colour of a plain button under the pointer, and how far the wheel scrolls.
 
 <a id="operations"></a>
 ## Where each operation goes

@@ -34,8 +34,21 @@ pub const KEYS: &[&str] = &[
 ];
 
 /// What has two numbers. `mouse` and `wheel` say how far they moved, the others where they are.
-pub const MOVING: &[&str] =
-    &["mouse", "wheel", "stick_left", "stick_right", "trigger_left", "trigger_right"];
+///
+/// `window` is its width and height in points. `pointer` is where the pointer is in it, 1000 from left to right and
+/// 750 from below, and `letter` one that was written, by its number in Unicode, or 8 to take the last one back.
+/// These two only come while a screen is open that wants them.
+pub const MOVING: &[&str] = &[
+    "mouse",
+    "wheel",
+    "stick_left",
+    "stick_right",
+    "trigger_left",
+    "trigger_right",
+    "window",
+    "pointer",
+    "letter",
+];
 
 impl Key {
     pub fn named(name: &str) -> Option<Self> {
@@ -48,6 +61,11 @@ impl Key {
 
     fn adds_up(self) -> bool {
         matches!(self.0, "mouse" | "wheel")
+    }
+
+    /// It comes back to rest when the player lets go of everything.
+    fn rests(self) -> bool {
+        !matches!(self.0, "window" | "pointer")
     }
 }
 
@@ -107,7 +125,8 @@ impl Input {
         if !by.iter().all(|v| v.is_finite()) {
             return;
         }
-        if !key.adds_up() {
+        // The same letter can come twice.
+        if !key.adds_up() && key.0 != "letter" {
             let before = self.away.insert(key, by).unwrap_or_default();
             if by == [0.0; 2] {
                 self.away.remove(&key);
@@ -124,7 +143,9 @@ impl Input {
         for key in std::mem::take(&mut self.held) {
             self.push(Event { time, key, change: Change::Lost });
         }
-        for key in std::mem::take(&mut self.away).into_keys() {
+        for key in
+            self.away.extract_if(.., |key, _| key.rests()).map(|(key, _)| key).collect::<Vec<_>>()
+        {
             self.push(Event { time, key, change: Change::Move([0.0; 2]) });
         }
     }
@@ -172,6 +193,7 @@ pub fn merged(events: &[Event]) -> Vec<Event> {
     for event in events {
         if let (Some(last), Change::Move(by)) = (list.last_mut(), event.change)
             && last.key == event.key
+            && event.key.0 != "letter"
             && let Change::Move(before) = last.change
         {
             let sum = [before[0] + by[0], before[1] + by[1]];
@@ -378,7 +400,7 @@ impl Recording {
             match change {
                 Change::Down => _ = input.held.insert(*key),
                 Change::Up | Change::Lost => _ = input.held.remove(key),
-                Change::Move(_) if key.adds_up() => {}
+                Change::Move(_) if key.adds_up() || key.0 == "letter" => {}
                 Change::Move([0.0, 0.0]) => _ = input.away.remove(key),
                 Change::Move(to) => _ = input.away.insert(*key, *to),
             }

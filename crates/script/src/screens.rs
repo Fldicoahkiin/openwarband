@@ -6,8 +6,16 @@
 use crate::{
     Position,
     machine::{Does, Given, Machine},
+    triggers::Place as Trigger,
 };
-use openwarband_screens::{Aim, Flags, Kind, Part, Place, Screen};
+use openwarband_screens::{
+    Act, Aim, Decided, Flags, Happened, Kind, MenuPage, Part, Place, Screen, Spot, TalkPage, What,
+};
+
+/// Kinds of events of presentations, by the numbers of `header_triggers.py`.
+const STATE_CHANGE: i64 = -62;
+const ENTER_LEAVE: i64 = -63;
+const PRESS: i64 = -64;
 
 const UNITS: f32 = 1000.0;
 
@@ -85,6 +93,83 @@ impl Machine {
     fn create_tableau(&mut self, given: Given, kind: fn([i64; 3]) -> Kind) -> bool {
         let kind = kind([1, 2, 3].map(|at| self.get(given, at)));
         self.create(given, kind, "")
+    }
+
+    /// Shows the present menu and talk as screens under those of the module. A mission hides the menu.
+    pub fn show(&mut self) {
+        let Self { screens, state, mission, .. } = self;
+        let shown = &state.campaign.shown;
+        let menu = shown.menu.as_ref().filter(|_| mission.is_none());
+        let choices: Vec<&str> =
+            menu.iter().flat_map(|menu| &menu.choices).map(|choice| &*choice.text).collect();
+        screens.show_menu(menu.map(|menu| MenuPage {
+            text: &menu.text,
+            color: menu.color,
+            background: menu.background,
+            picture: menu.picture.as_deref(),
+            choices: &choices,
+        }));
+        let talk = shown.talk.as_ref();
+        let answers: Vec<&str> =
+            talk.iter().flat_map(|talk| &talk.answers).map(|answer| &*answer.text).collect();
+        let speaker = talk.and_then(|talk| {
+            let troop = state.campaign.troops.get(usize::try_from(talk.speaker.troop).ok()?)?;
+            Some(format!("{}:", troop.name))
+        });
+        let hint = self.words.get("ui_press_left_mouse_button_to_continue");
+        screens.show_talk(talk.map(|talk| TalkPage {
+            name: speaker.as_deref().unwrap_or_default(),
+            text: &talk.text,
+            answers: &answers,
+            hint: hint.map_or("Press left mouse button to continue...", String::as_str),
+        }));
+    }
+
+    /// Does what the player does on the open screens. What concerns a presentation is told to its triggers, and
+    /// what is decided in a menu or a talk is done. `spots` says where everything is, see
+    /// [`openwarband_screens::draw`]. The answer is a line of the main menu, if one was chosen.
+    pub fn touch(&mut self, act: &Act, spots: &[Spot]) -> Option<usize> {
+        let mut first = None;
+        for happened in self.screens.act(act, spots) {
+            if happened.presentation >= 0 {
+                self.trigger(happened);
+                continue;
+            }
+            match self.screens.decided(&happened) {
+                Some(Decided::First(line)) => first = Some(line),
+                Some(Decided::Choice(choice)) => _ = self.choose(choice),
+                Some(Decided::Answer(answer)) => _ = self.answer(answer),
+                Some(Decided::GoOn) => _ = self.proceed(),
+                None => continue,
+            }
+            // What comes after belongs to a window that is gone.
+            break;
+        }
+        self.show();
+        first
+    }
+
+    /// Runs the triggers of a presentation for something that has happened to one of its parts.
+    fn trigger(&mut self, Happened { presentation, part, what }: Happened) {
+        // A trigger may have closed the screen meanwhile.
+        if !self.screens.activate(presentation) {
+            return;
+        }
+        let (kind, value) = match what {
+            What::Change(value) => (STATE_CHANGE, value as i64),
+            What::Enter => (ENTER_LEAVE, 0),
+            What::Leave => (ENTER_LEAVE, 1),
+            What::Press(button) => (PRESS, i64::from(button)),
+        };
+        if kind == STATE_CHANGE {
+            // What was typed is in the first string.
+            let typed = self.screens.active().and_then(|screen| screen.part(part));
+            let typed = typed.filter(|part| part.kind.is_typed()).map(|part| part.text.clone());
+            if let (Some(typed), Some(place)) = (typed, self.state.strings.first_mut()) {
+                *place = typed;
+            }
+        }
+        self.event(Trigger::Presentation(presentation as u32), kind, &[part, value]);
     }
 
     fn change(&mut self, given: Given, to: Aim) -> bool {
@@ -202,7 +287,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("overlay_set_boundaries", |m, v| {
-        let ends = [1, 2].map(|at| m.get(v, at) as f64);
+        // Unlike the values themselves, they are fixed-point numbers.
+        let ends = [1, 2].map(|at| m.real(v, at));
         m.part(v, |part| [part.least, part.most] = ends)
     }),
     ("overlay_set_area_size", |m, v| {

@@ -1,6 +1,6 @@
 //! The screens that are open, one over the other.
 
-use crate::{Aim, Kind, Part, Place};
+use crate::{Aim, Kind, Part, Place, spots::Touched};
 use openwarband_table::{Words, say};
 
 /// Parts of a screen, things to choose from in a part, and bytes of a text.
@@ -25,6 +25,11 @@ pub struct Screen {
     pub stays: bool,
     /// The mesh behind everything. 0 and less for none.
     pub background: i64,
+    /// Nothing of the game is seen behind it.
+    pub dark: bool,
+    /// It keeps this width for a height of 1, in the middle of the window. Without it, it is stretched to the
+    /// window, as presentations are.
+    pub shape: Option<f32>,
     parts: Vec<Part>,
     /// New parts go into this one.
     container: Option<u32>,
@@ -37,6 +42,28 @@ pub struct Screen {
 }
 
 impl Screen {
+    pub(crate) fn new(what: Opened) -> Self {
+        Self {
+            presentation: what.presentation,
+            read_only: what.flags & 1 != 0,
+            stays: what.flags & 2 != 0,
+            background: what.background,
+            dark: false,
+            shape: None,
+            parts: vec![],
+            container: None,
+            time: 0.0,
+            ends: None,
+            bytes: 0,
+        }
+    }
+
+    /// Whether both were made in the same way, however long they have been open.
+    pub(crate) fn is_like(&self, other: &Self) -> bool {
+        (self.presentation, self.background, &self.parts)
+            == (other.presentation, other.background, &other.parts)
+    }
+
     pub fn parts(&self) -> &[Part] {
         &self.parts
     }
@@ -174,11 +201,11 @@ pub struct Opened {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Screens {
     /// The last one lies over the others.
-    open: Vec<Screen>,
+    pub(crate) open: Vec<Screen>,
     /// What scripts have asked for, in order.
     asked: Vec<i64>,
     /// Which one scripts talk about.
-    active: Option<usize>,
+    pub(crate) active: Option<usize>,
     /// Where the pointer is.
     pub pointer: Place,
     /// Said next to the pointer.
@@ -187,6 +214,8 @@ pub struct Screens {
     pub focus: Option<[i64; 2]>,
     /// The names of things in a scene are shown.
     pub names_things: bool,
+    /// What the player is touching.
+    pub(crate) touched: Touched,
 }
 
 impl Screens {
@@ -217,17 +246,7 @@ impl Screens {
                 "已经开着 {MOST_SCREENS} 屏，放不下更多"
             ));
         }
-        self.open.push(Screen {
-            presentation: what.presentation,
-            read_only: what.flags & 1 != 0,
-            stays: what.flags & 2 != 0,
-            background: what.background,
-            parts: vec![],
-            container: None,
-            time: 0.0,
-            ends: None,
-            bytes: 0,
-        });
+        self.open.push(Screen::new(what));
         self.active = Some(self.open.len() - 1);
         Ok(())
     }
@@ -249,6 +268,16 @@ impl Screens {
     pub fn activate(&mut self, presentation: i64) -> bool {
         self.active = self.open.iter().position(|screen| screen.presentation == presentation);
         self.active.is_some()
+    }
+
+    /// Whether a presentation of the module is open, or a script wants one.
+    pub fn has_presentations(&self) -> bool {
+        !self.asked.is_empty() || self.open.iter().any(|screen| screen.presentation >= 0)
+    }
+
+    /// Whether something is open that the player can touch, so that the pointer has to be free.
+    pub fn wants_pointer(&self) -> bool {
+        self.open.iter().any(|screen| !screen.read_only)
     }
 
     /// The screen that scripts talk about.

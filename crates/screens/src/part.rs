@@ -4,6 +4,9 @@
 /// whatever shape the window has.
 pub type Place = [f32; 2];
 
+/// The size of a text to which a script gives none.
+pub const LETTERS: f32 = 1.2;
+
 /// Red, green, blue and alpha, from 0 to 1, as they are written: 0x80 is a half.
 pub type Color = [f32; 4];
 
@@ -24,6 +27,8 @@ impl Flags {
     /// WSE2 has added these two.
     pub const SCROLLS_ACROSS: Self = Self(0x4_0000);
     pub const SCROLLS_ACROSS_2: Self = Self(0x8_0000);
+    /// For the windows of the engine: it hangs from the upper edge of its room, and nothing of it is cut off.
+    pub(crate) const HANGS: Self = Self(0x4000_0000);
 
     pub fn has(self, flag: Self) -> bool {
         self.0 & flag.0 != 0
@@ -40,6 +45,8 @@ impl Flags {
 pub enum Kind {
     Text(Flags),
     Mesh(i64),
+    /// A mesh by its name in the files, which is the text of the part.
+    Named,
     /// A picture that a script draws: a mesh, or none for a square, with a tableau and its value.
     Tableau {
         mesh: i64,
@@ -49,6 +56,8 @@ pub enum Kind {
     Item(i64),
     /// A text that can be pressed.
     Button(Flags),
+    /// What the player can say in a talk.
+    Answer,
     /// In the style of the menus, and in that of battles.
     GameButton,
     InGameButton,
@@ -142,7 +151,10 @@ impl Part {
             kind,
             inside: None,
             at: [0.0; 2],
-            scale: [1.0; 2],
+            scale: match kind {
+                Kind::Text(_) | Kind::Button(_) => [LETTERS; 2],
+                _ => [1.0; 2],
+            },
             size: None,
             turn: None,
             color: None,

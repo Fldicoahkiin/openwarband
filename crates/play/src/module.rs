@@ -1,9 +1,10 @@
 //! The module that a game is played with: its scripts, and what belongs to a campaign.
 
 use crate::{Error, Event, Result, World, input::Change};
-use openwarband_script::{Event as Told, Machine, Making, Rules};
+use openwarband_screens::{Act, Shelf, draw};
+use openwarband_script::{Event as Told, Machine, Making, Rules, State};
 use openwarband_table::{By, Origin};
-use std::path::Path;
+use std::{path::Path, rc::Rc};
 
 /// The numbers that scripts have for keys, by our names for them. They are those of `header_triggers.py`.
 #[rustfmt::skip]
@@ -47,7 +48,47 @@ pub struct Module {
     pub(crate) wants_mission: bool,
     /// How far the mouse has moved in this step, to the right and down.
     pub(crate) mouse: [f64; 2],
+    /// What the screens are made of. Without it nothing on them can be touched.
+    pub shelf: Option<Rc<dyn Shelf>>,
+    /// What the player has done to them in this step.
+    acts: Vec<Act>,
+    /// Width and height of the window. Some screens keep their proportions in it.
+    window: [f32; 2],
+    /// It begins with the main menu, which comes back whenever nothing else goes on. Otherwise a new campaign
+    /// begins at once.
+    pub first_menu: bool,
+    /// The campaign as it was before a custom battle.
+    before: Option<Box<State>>,
+    /// The player wants to leave the game.
+    pub quits: bool,
 }
+
+/// The lines of the main menu: their names in `ui.csv`, what they say without it, and what they do. Those that do
+/// nothing yet are grey.
+const FIRST_MENU: [(&str, &str, First); 8] = [
+    ("ui_start_tutorial", "Play Tutorial", First::Nothing),
+    ("ui_start_a_new_game", "Start a New Game", First::Campaign),
+    ("ui_restore_a_saved_game", "Load Game", First::Nothing),
+    ("ui_multiplayer", "Multiplayer", First::Nothing),
+    ("ui_custom_battle", "Custom Battle", First::Battle),
+    ("ui_options", "Options", First::Nothing),
+    ("ui_credits", "Credits", First::Credits),
+    ("ui_exit_to_windows", "Exit", First::Quit),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum First {
+    Campaign,
+    Battle,
+    Credits,
+    Quit,
+    Nothing,
+}
+
+/// The numbers of two presentations that the original opens by itself: `game_credits` and
+/// `game_custom_battle_designer`.
+const CREDITS: i64 = 0;
+const CUSTOM_BATTLE: i64 = 2;
 
 impl World {
     /// Plays with a module from here on. What its `module.ini` says about the engine counts more than what
@@ -70,6 +111,11 @@ impl World {
         }
         self.module = Some(module);
         self.rule();
+    }
+
+    /// Whether a screen is open that the player can touch, so that the pointer has to be free.
+    pub fn wants_pointer(&self) -> bool {
+        self.module.as_ref().is_some_and(|module| module.machine.screens.wants_pointer())
     }
 
     /// Hands the present rules to the scripts.
@@ -95,6 +141,12 @@ impl Module {
             shows_scenes: false,
             wants_mission: false,
             mouse: [0.0; 2],
+            shelf: None,
+            acts: vec![],
+            window: [1000.0, 750.0],
+            first_menu: false,
+            before: None,
+            quits: false,
         })
     }
 
@@ -102,7 +154,16 @@ impl Module {
     pub(crate) fn hear(&mut self, events: &[Event]) {
         let keys = &mut self.machine.keys;
         self.mouse = [0.0; 2];
+        let touches = self.machine.screens.wants_pointer();
         for event in events {
+            if let ("window", Change::Move(size)) = (event.key.name(), event.change)
+                && size.iter().all(|edge| *edge >= 1.0)
+            {
+                self.window = size.map(|edge| edge as f32);
+            }
+            if touches {
+                self.acts.extend(act(event));
+            }
             if let ("mouse", Change::Move([right, down])) = (event.key.name(), event.change) {
                 self.mouse = [self.mouse[0] + right, self.mouse[1] + down];
             }
@@ -125,12 +186,68 @@ impl Module {
 
     /// Lets a step pass. The answer is what the module has to say to the player, line by line.
     pub(crate) fn step(&mut self, milliseconds: f64) -> Vec<String> {
-        if !std::mem::replace(&mut self.begun, true) {
-            self.machine.begin();
+        if !self.first_menu && !self.begun {
+            self.begin();
         }
+        self.touch();
         self.machine.step(milliseconds);
         self.settle();
+        if self.first_menu {
+            self.show_first();
+        }
         self.told()
+    }
+
+    fn begin(&mut self) {
+        self.begun = true;
+        if let Some(before) = self.before.take() {
+            self.machine.state = *before;
+        }
+        self.machine.begin();
+    }
+
+    /// Does what the player has done on the screens. Each time they lie where the act before has left them.
+    fn touch(&mut self) {
+        let acts = std::mem::take(&mut self.acts);
+        let Some(shelf) = self.shelf.clone() else { return };
+        for act in acts {
+            let spots = draw(&self.machine.screens, &*shelf, self.window).spots;
+            let line = self.machine.touch(&act, &spots);
+            match line.and_then(|line| FIRST_MENU.get(line)).map(|line| line.2) {
+                Some(First::Campaign) => self.begin(),
+                Some(First::Battle) => {
+                    // What it does to the campaign does not last.
+                    self.before.get_or_insert_with(|| Box::new(self.machine.state.clone()));
+                    if let Some(script) = self.machine.program().named("game_quick_start") {
+                        self.machine.run(script, &[]);
+                    }
+                    self.open_presentation(CUSTOM_BATTLE);
+                }
+                Some(First::Credits) => self.open_presentation(CREDITS),
+                Some(First::Quit) => self.quits = true,
+                Some(First::Nothing) | None => {}
+            }
+        }
+    }
+
+    fn open_presentation(&mut self, number: i64) {
+        // It is the only one that is asked for, so there is room.
+        let asked = self.machine.screens.ask(number);
+        debug_assert!(asked.is_ok(), "{asked:?}");
+    }
+
+    /// Shows the main menu if there is nothing else.
+    fn show_first(&mut self) {
+        let machine = &mut self.machine;
+        let busy = self.begun
+            || self.wants_mission
+            || machine.mission.is_some()
+            || machine.screens.has_presentations();
+        let lines = FIRST_MENU.map(|(name, text, does)| {
+            let text = machine.words.get(name).map_or(text, String::as_str);
+            (text, does != First::Nothing)
+        });
+        machine.screens.show_first((!busy).then_some(&lines[..]));
     }
 
     /// Does what scripts have asked for. Nothing lets the player choose a face yet, so the campaign goes on
@@ -158,5 +275,23 @@ impl Module {
         let mut lines: Vec<_> = said.collect();
         lines.extend(self.machine.new_mistakes().iter().map(|mistake| mistake.said().to_string()));
         lines
+    }
+}
+
+/// What an event means on a screen.
+fn act(event: &Event) -> Option<Act> {
+    let button = ["mouse_left", "mouse_right", "mouse_middle"];
+    let button = button.iter().position(|name| *name == event.key.name()).map(|n| n as u8);
+    match (event.key.name(), event.change, button) {
+        (_, Change::Down, Some(button)) => Some(Act::Down(button)),
+        (_, Change::Up | Change::Lost, Some(button)) => Some(Act::Up(button)),
+        ("pointer", Change::Move(place), _) => Some(Act::Move(place.map(|v| v as f32))),
+        ("wheel", Change::Move([_, up]), _) => Some(Act::Wheel(up as f32)),
+        ("letter", Change::Move([number, _]), _) => match char::from_u32(number as u32)? {
+            '\u{8}' => Some(Act::Erase),
+            letter if letter.is_control() => None,
+            letter => Some(Act::Write(letter.to_string())),
+        },
+        _ => None,
     }
 }

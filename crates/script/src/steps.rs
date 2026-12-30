@@ -66,7 +66,9 @@ impl Machine {
             let left = campaign.rest.map_or(f64::MAX, |rest| rest.until - campaign.hours);
             self.travel((hours * speed as f64).min(left).clamp(0.0, MOST_HOURS));
         }
+        // The windows of the engine have numbers below zero, and no triggers.
         let open: Vec<_> = (self.screens.screens().iter())
+            .filter(|screen| screen.presentation >= 0)
             .map(|screen| (screen.presentation, screen.time as i64))
             .collect();
         for (presentation, time) in open {
@@ -76,6 +78,7 @@ impl Machine {
             }
         }
         self.settle();
+        self.show();
         self.keys.clicked.clear();
         self.keys.released.clear();
     }

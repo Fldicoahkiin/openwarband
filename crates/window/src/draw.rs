@@ -15,14 +15,15 @@ use openwarband_play::{Batch, Blend, BodyId, Figure, Point, Wearer, World};
 use openwarband_render::{
     Affine, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
     LightKind, Material, MaterialId, MeshData, MeshId, Over, Previous, Renderer, ScreenId, Shadows,
-    StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId, TextureSource,
-    TextureUse, TransparentOrder, Vertex,
+    SheetId, StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId,
+    TextureSource, TextureUse, TransparentOrder, Vertex,
 };
 use openwarband_stage::{
     Looks, Sprites,
     place::Placed,
     resources::Pace,
     scene::{LightSource, Prop, Scene, View},
+    shelf::{self, GameShelf},
     stage::{Content, Moment, Stage, Stand},
 };
 use std::{
@@ -55,6 +56,13 @@ struct Seen {
     count: usize,
 }
 
+/// Draws menus, talks and presentations.
+struct Screens {
+    shelf: Rc<GameShelf>,
+    pictures: shelf::Pictures,
+    sheet: SheetId,
+}
+
 pub struct Drawer<'a> {
     renderer: Renderer,
     target: TargetId,
@@ -80,6 +88,8 @@ pub struct Drawer<'a> {
     /// Figures that a script described. The key is the address of what is kept beside it.
     figures: HashMap<usize, (Arc<Figure>, Pieces)>,
     yard: Option<Pieces>,
+    /// What the screens of a module are made of.
+    screens: Option<Screens>,
     /// Where the last picture was taken from, and which way.
     eye: [Vec3; 2],
     /// What goes over the next picture, such as the marks of somebody who changes the scene.
@@ -183,6 +193,7 @@ impl<'a> Drawer<'a> {
             files: HashMap::new(),
             figures: HashMap::new(),
             yard: None,
+            screens: None,
             over: vec![],
             eye: [Vec3::ZERO, Vec3::Y],
             seen: HashMap::new(),
@@ -190,6 +201,24 @@ impl<'a> Drawer<'a> {
             joints: vec![],
             index: 0,
         })
+    }
+
+    /// Draws the screens of a module from here on.
+    pub fn show_screens(&mut self, shelf: Rc<GameShelf>) {
+        let sheet = self.renderer.create_sheet();
+        self.screens = Some(Screens { shelf, pictures: shelf::Pictures::default(), sheet });
+    }
+
+    /// Puts what the module shows at this moment onto its sheet.
+    fn lay_screens(&mut self, world: &World) -> Result<()> {
+        let (Some(screens), Some(module)) = (&mut self.screens, &world.module) else {
+            return Ok(());
+        };
+        let Screens { shelf, pictures, sheet } = screens;
+        let size = self.size.map(|edge| edge as f32);
+        let drawn = openwarband_screens::draw(&module.machine.screens, &**shelf, size);
+        let (pieces, runs) = pictures.sheet(&mut self.renderer, shelf, &drawn);
+        Ok(self.renderer.update_sheet(*sheet, &pieces, &runs)?)
     }
 
     /// Puts up a place of the game, in its own light.
@@ -549,6 +578,7 @@ impl<'a> Drawer<'a> {
             }
             seen.insert(id, Seen { cuts, first, count });
         }
+        self.lay_screens(world)?;
         let sprites = self.sprites(world, &camera, time)?;
         let strokes: Vec<_> = sprites.iter().map(Sprites::stroke).collect();
 
@@ -567,11 +597,9 @@ impl<'a> Drawer<'a> {
             None => plain_frame(camera, &moment, self.index, time, before),
         };
         let frame = Frame { values: &values, ..frame };
-        self.renderer.render_over(
-            self.target,
-            &frame,
-            Over { strokes: &strokes, ..Over::default() },
-        )?;
+        let sheets: Vec<_> = self.screens.iter().map(|screens| screens.sheet).collect();
+        let over = Over { strokes: &strokes, sheets: &sheets };
+        self.renderer.render_over(self.target, &frame, over)?;
         drop(values);
         self.surfaces.end(&mut self.renderer)?;
         self.beat = beat;

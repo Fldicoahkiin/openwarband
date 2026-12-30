@@ -48,7 +48,7 @@ enum Allowed {
     Editor,
 }
 
-/// Runs the plugins in a folder.
+/// Plays a module of the game, from the main menu on, or runs the plugins in a folder.
 ///
 /// Click into the window to give it the mouse. Escape gives the mouse back, and closes the window
 /// when pressed again.
@@ -56,7 +56,7 @@ enum Allowed {
 #[command(name = "openwarband-window", version = VERSION)]
 struct Arguments {
     /// A folder that holds plugins, each in a folder of its own, or the folder of one plugin.
-    #[arg(required_unless_present_any = ["scene", "campaign"])]
+    #[arg(required_unless_present_any = ["scene", "campaign", "game"])]
     plugins: Vec<PathBuf>,
     /// What draws.
     #[arg(long, default_value = "vulkan")]
@@ -76,7 +76,8 @@ struct Arguments {
     /// Puts up a scene of the game, such as `scn_village_1`.
     #[arg(long, requires = "game")]
     scene: Option<String>,
-    /// The folder of the game, with `CommonRes`, `Textures` and `Modules`.
+    /// The folder of the game, with `CommonRes`, `Textures` and `Modules`. Without a scene, a campaign or
+    /// plugins, the main menu opens.
     #[arg(long, env = "OPENWARBAND_GAME")]
     game: Option<PathBuf>,
     /// The module that the scene and the campaign are from.
@@ -154,8 +155,7 @@ struct Arguments {
     out: PathBuf,
 }
 
-const ABOUT: &str =
-    "运行一个文件夹里的插件。点一下窗口，鼠标就归游戏。按 Esc 收回鼠标，再按一次关闭窗口。";
+const ABOUT: &str = "从主菜单开始玩一个模组，或者运行一个文件夹里的插件。点一下窗口，鼠标就归游戏。按 Esc 收回鼠标，再按一次关闭窗口。";
 
 /// What the arguments do, in Chinese.
 const CHINESE: &[(&str, &str)] = &[
@@ -168,7 +168,7 @@ const CHINESE: &[(&str, &str)] = &[
     ("scene", "搭起游戏里的一个场景，例如 `scn_village_1`"),
     (
         "game",
-        "游戏的文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。也可以写在环境变量 OPENWARBAND_GAME 里",
+        "游戏的文件夹，里面有 `CommonRes`、`Textures` 和 `Modules`。没有写场景、战役和插件时，打开主菜单。也可以写在环境变量 OPENWARBAND_GAME 里",
     ),
     ("module", "场景和战役属于哪个模组"),
     ("campaign", "运行模组的脚本，开始一场新战役"),
@@ -290,13 +290,15 @@ fn main() -> Result<()> {
         }
         _ => None,
     };
-    let game = arguments.game.as_ref().filter(|_| arguments.campaign);
+    let first_menu = plugins.is_empty() && arguments.scene.is_none() && !arguments.campaign;
+    let game = arguments.game.as_ref().filter(|_| arguments.campaign || first_menu);
     let campaign = game.map(|game| -> Result<Campaign> {
         let files = openwarband_mcp::key::usual_place()?.with_file_name("files");
         let module = game.join("Modules").join(&arguments.module);
-        Ok(Campaign { module, files: files.join(&arguments.module) })
+        Ok(Campaign { module, files: files.join(&arguments.module), first_menu })
     });
     let campaign = campaign.transpose()?;
+    let plays = campaign.is_some();
     let by_hand = arguments.edit.is_some();
     let setup = Setup {
         plugins,
@@ -304,11 +306,12 @@ fn main() -> Result<()> {
         language: arguments.language.map_or(language, Language::from),
         settings: arguments.settings,
         campaign,
-        visit: arguments.scene.zip(arguments.game).map(|(scene, game)| Visit {
+        // Plugins alone need no files of the game.
+        visit: arguments.game.filter(|_| arguments.scene.is_some() || plays).map(|game| Visit {
             game,
             module: arguments.edit.flatten().unwrap_or(arguments.module),
             place: Place {
-                scene,
+                scene: arguments.scene.clone().unwrap_or_default(),
                 hour: arguments.hour,
                 grass: arguments.grass,
                 ..Place::default()

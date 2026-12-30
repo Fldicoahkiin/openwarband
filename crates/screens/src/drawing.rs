@@ -3,7 +3,11 @@
 //! As in the original, what lies over what is first a matter of materials: each has an order, and texts come
 //! last of all. Only among the same order do parts lie as they were made.
 
-use crate::{Breaks, Flags, Font, Kind, Label, Letter, Part, Place, Screen, Screens};
+use crate::{
+    Breaks, Color, Flags, Font, Kind, Label, Letter, Part, Place, Screen, Screens, Spot, Zone,
+    controls::{self, Mesh},
+};
+use std::rc::Rc;
 
 /// A corner of a flat mesh. Its place is in parts of the screen's width.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -40,12 +44,12 @@ pub struct Shape {
 }
 
 /// What screens need from the files of the game.
-pub trait Shelf {
+pub trait Shelf: std::fmt::Debug {
     fn font(&self) -> &Font;
     /// The parts of a mesh by its number in the module. None if there is no such mesh.
-    fn mesh(&self, number: i64) -> &[Shape];
+    fn mesh(&self, number: i64) -> Rc<[Shape]>;
     /// The same by the name that it has in the files.
-    fn named(&self, name: &str) -> &[Shape];
+    fn named(&self, name: &str) -> Rc<[Shape]>;
 }
 
 /// Four corners, one after the other around the piece. Two of them fall together in a triangle.
@@ -65,6 +69,8 @@ pub enum Paint {
     RimmedLetters,
     /// The picture of a shape.
     Picture(u32, Blending),
+    /// Nothing but the colour.
+    Plain,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -72,6 +78,8 @@ pub struct Drawn {
     pub quads: Vec<Quad>,
     /// What the quads are painted with, and how many of them follow each other.
     pub runs: Vec<(Paint, u32)>,
+    /// Where each part lies, and what can be touched. Later ones lie over earlier ones.
+    pub spots: Vec<Spot>,
 }
 
 /// Texts lie over every material.
@@ -80,6 +88,10 @@ const TEXTS: i32 = 100;
 /// 252 of 255.
 const WHITE: f32 = 0.97;
 const GAMMA: f32 = 2.2;
+/// How wide the bar of what scrolls is.
+const BAR: f32 = 10.5;
+/// The axes of a mesh that lies on its left side.
+const LYING: [[f32; 3]; 3] = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
 /// The rim reaches so many points of the picture beyond a letter.
 const RIM: f32 = 7.0;
 
@@ -102,11 +114,16 @@ struct Piece {
 
 struct Drawing<'s> {
     shelf: &'s dyn Shelf,
-    /// Points of the window for a unit, and its height.
+    /// Points of the window for a unit, and where the lower left corner of the screen is, counted from the upper
+    /// left one of the window.
     points: Place,
-    height: f32,
+    corner: Place,
     quads: Vec<Quad>,
     pieces: Vec<Piece>,
+    /// With their orders.
+    spots: Vec<(i32, Spot)>,
+    /// The pointer is over the part that is drawn.
+    over: bool,
 }
 
 /// A corner on its way: place in units, place in the picture, colour from 0 to 1.
@@ -165,8 +182,8 @@ impl Drawing<'_> {
             return;
         }
         // Direct3D 9, which the original runs on, has the middle of a point where others have its corner.
-        let place =
-            |[x, y]: [f32; 2]| [x * self.points[0] + 0.5, self.height - y * self.points[1] + 0.5];
+        let ([across, up], [left, lower]) = (self.points, self.corner);
+        let place = |[x, y]: [f32; 2]| [left + x * across + 0.5, lower - y * up + 0.5];
         self.quads.push(Quad {
             places: corners.map(|corner| place(corner.0)),
             uvs: corners.map(|corner| corner.1),
@@ -182,7 +199,17 @@ impl Drawing<'_> {
         }
     }
 
-    fn text(&mut self, label: &Label, [r, g, b]: [f32; 3], alpha: f32, edges: Edges) {
+    /// Remembers where something can be touched, if any of it is seen.
+    fn spot(&mut self, order: i32, mut spot: Spot, edges: Edges) {
+        spot.edges = within(spot.edges, edges);
+        let [left, lower, right, upper] = spot.edges;
+        if left < right && lower < upper {
+            self.spots.push((order, spot));
+        }
+    }
+
+    /// Sets a text, and gives the room that it takes. `up` is how far it was scrolled.
+    fn text(&mut self, label: &Label, up: f32, color: Color, edges: Edges) -> Edges {
         let shelf = self.shelf;
         let (font, laid) = (shelf.font(), label.lay(shelf.font()));
         let rim = label.flags.has(Flags::RIM);
@@ -198,11 +225,10 @@ impl Drawing<'_> {
         let more = font.reach(if rim { RIM } else { 0.0 });
         for (Letter { area: [l, t, r_, b_], .. }, [x, y]) in &laid.letters {
             let (l, t, r_, b_) = (l - more[0], t - more[1], r_ + more[2], b_ + more[3]);
-            let [across, up] = laid.point;
-            let (x, y) = (x - more[0] * across, y + more[1] * up);
-            let (x2, y2) = (x + (r_ - l) * across, y - (b_ - t) * up);
+            let [across, high] = laid.point;
+            let (x, y) = (x - more[0] * across, y + more[1] * high + up);
+            let (x2, y2) = (x + (r_ - l) * across, y - (b_ - t) * high);
             let uv = |u: f32, v: f32| [u / font.picture[0], v / font.picture[1]];
-            let color = [r, g, b, alpha];
             let corners = [
                 ([x, y], uv(l, t), color),
                 ([x2, y], uv(r_, t), color),
@@ -212,24 +238,35 @@ impl Drawing<'_> {
             self.quad(corners, edges);
         }
         self.piece(TEXTS, if rim { Paint::RimmedLetters } else { Paint::Letters }, first);
+        within(laid.area, edges)
     }
 
-    fn shape(&mut self, shape: &Shape, part: &Part, at: Place, alpha: f32, edges: Edges) {
-        let [r, g, b, _] = part.color.unwrap_or([1.0; 4]);
+    /// Draws a mesh at a place, stretched as said and turned as its part is.
+    fn shape(
+        &mut self,
+        shape: &Shape,
+        part: &Part,
+        [at, scale]: [Place; 2],
+        turn: Option<[[f32; 3]; 3]>,
+        edges: Edges,
+    ) {
+        let color = part.hover.filter(|_| self.over).or(part.color);
+        let ([r, g, b, _], alpha) = (color.unwrap_or([1.0; 4]), part.alpha);
         let place = |[x, y, z]: [f32; 3]| {
-            let [x, y] = part.turn.map_or([x, y], |axes| {
+            let [x, y] = turn.map_or([x, y], |axes| {
                 [0, 1].map(|n| axes[0][n] * x + axes[1][n] * y + axes[2][n] * z)
             });
-            [at[0] + x * 1000.0 * part.scale[0], at[1] + y * 1000.0 * part.scale[1]]
+            [at[0] + x * 1000.0 * scale[0], at[1] + y * 1000.0 * scale[1]]
         };
-        let shown =
-            |own: u8, light: f32| (f32::from(own) / 255.0 * light * WHITE).powf(1.0 / GAMMA);
+        // The colours of its corners are numbers already.
+        let light = [r, g, b].map(|light| (light * WHITE).powf(1.0 / GAMMA));
+        let shown = |own: u8, n: usize| f32::from(own) / 255.0 * light[n];
         let first = self.quads.len();
         for corners in shape.corners.as_chunks::<3>().0 {
             let [a, b_, c] = corners.map(|corner| {
                 let [cr, cg, cb, ca] = corner.color;
                 let color =
-                    [shown(cr, r), shown(cg, g), shown(cb, b), f32::from(ca) / 255.0 * alpha];
+                    [shown(cr, 0), shown(cg, 1), shown(cb, 2), f32::from(ca) / 255.0 * alpha];
                 (place(corner.place), corner.uv, color)
             });
             self.quad([a, b_, c, c], edges);
@@ -237,18 +274,53 @@ impl Drawing<'_> {
         self.piece(i32::from(shape.order), Paint::Picture(shape.picture, shape.blending), first);
     }
 
-    fn screen(&mut self, screen: &Screen) {
+    /// Draws a mesh, and gives the room that it takes.
+    fn mesh(&mut self, mesh: Mesh, part: &Part, place: [Place; 2], edges: Edges) -> Edges {
+        self.turned(mesh, part, place, part.turn, edges)
+    }
+
+    fn turned(
+        &mut self,
+        mesh: Mesh,
+        part: &Part,
+        place: [Place; 2],
+        turn: Option<[[f32; 3]; 3]>,
+        edges: Edges,
+    ) -> Edges {
+        let shelf = self.shelf;
+        let shapes = match mesh {
+            Mesh::Number(number) => shelf.mesh(number),
+            Mesh::Named(name) => shelf.named(name),
+        };
+        let first = self.quads.len();
+        for shape in shapes.iter() {
+            self.shape(shape, part, place, turn, edges);
+        }
+        self.covered(first)
+    }
+
+    /// The room of everything that was added since `first`.
+    fn covered(&self, first: usize) -> Edges {
+        let none = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+        let places = self.quads[first..].iter().flat_map(|quad| quad.places);
+        places.fold(none, |[l, b, r, t], [x, y]| {
+            let x = (x - 0.5 - self.corner[0]) / self.points[0];
+            let y = (self.corner[1] + 0.5 - y) / self.points[1];
+            [l.min(x), b.min(y), r.max(x), t.max(y)]
+        })
+    }
+
+    fn screen(&mut self, screens: &Screens, screen: &Screen) {
         let shelf = self.shelf;
         if screen.background > 0 {
             let part = Part::new(Kind::Mesh(screen.background));
-            for shape in shelf.mesh(screen.background) {
-                self.shape(shape, &part, [0.0; 2], 1.0, EVERYWHERE);
-            }
+            let mesh = Mesh::Number(screen.background);
+            self.mesh(mesh, &part, [[0.0; 2], [1.0; 2]], EVERYWHERE);
         }
         // Where each part lies, and what it is seen within. A part comes after the one that it lies in.
         let mut rooms: Vec<Option<(Place, Edges)>> = Vec::with_capacity(screen.parts().len());
-        let scrolled = scrolled(screen, shelf);
-        for (number, part) in screen.parts().iter().enumerate() {
+        let tops = tops(screen, shelf);
+        for (number, part) in (0..).zip(screen.parts()) {
             let around = match part.inside {
                 Some(n) => rooms.get(n as usize).copied().flatten(),
                 None => Some(([0.0; 2], EVERYWHERE)),
@@ -258,9 +330,32 @@ impl Drawing<'_> {
                 continue;
             };
             let at = [from[0] + part.at[0], from[1] + part.at[1]];
-            let room = part.size.map_or(EVERYWHERE, |[w, h]| [at[0], at[1], at[0] + w, at[1] + h]);
-            rooms.push(Some(([at[0], at[1] + scrolled[number]], within(edges, room))));
-            let alpha = part.alpha;
+            let presentation = screen.presentation;
+            let spot = |zone, edges| Spot {
+                presentation,
+                part: number,
+                zone,
+                edges,
+                at,
+                unit: [1.0; 2],
+                reach: 0.0,
+            };
+            let touch = screens.touch([presentation, i64::from(number)]);
+            let mut inside = edges;
+            let (mut raised, mut up) = (0.0, 0.0);
+            self.over = touch.over.is_some() && part.enabled;
+            if let Some([w, h]) = part.size {
+                inside = within(edges, [at[0], at[1], at[0] + w, at[1] + h]);
+                // What is higher than its room begins at the top.
+                let reach = (tops[number as usize] - h).max(0.0);
+                let scrolled = part.scrolled[1].min(reach);
+                (raised, up) = (scrolled - reach, scrolled);
+                if reach > 0.0 {
+                    self.spot(i32::MIN, Spot { reach, ..spot(Zone::Room, inside) }, edges);
+                    self.bar(&spot, [at, [w, h]], [scrolled, reach], edges);
+                }
+            }
+            rooms.push(Some(([at[0], at[1] + raised], inside)));
             match part.kind {
                 Kind::Text(flags) | Kind::Button(flags) => {
                     let label = Label {
@@ -271,26 +366,105 @@ impl Drawing<'_> {
                         size: part.size,
                         breaks: Breaks::Spaces,
                     };
-                    let color = part.color.map_or([0.0; 3], |[r, g, b, _]| [r, g, b]);
-                    self.text(&label, color, alpha, edges);
+                    let [r, g, b, _] = controls::letters(part, touch);
+                    let area = self.text(&label, up, [r, g, b, part.alpha], edges);
+                    self.spot(TEXTS, spot(Zone::Whole, area), edges);
                 }
-                Kind::Mesh(mesh) => {
-                    for shape in shelf.mesh(mesh) {
-                        self.shape(shape, part, at, alpha, edges);
-                    }
+                Kind::Mesh(_) | Kind::Named => {
+                    let mesh = match part.kind {
+                        Kind::Mesh(number) => Mesh::Number(number),
+                        _ => Mesh::Named(&part.text),
+                    };
+                    let first = self.pieces.len();
+                    let area = self.mesh(mesh, part, [at, part.scale], edges);
+                    let order = self.pieces.get(first).map_or(0, |piece| piece.order);
+                    self.spot(order, spot(Zone::Whole, area), edges);
                 }
-                _ => {}
+                _ => self.control(part, at, touch, &spot, edges),
             }
         }
     }
+
+    fn control(
+        &mut self,
+        part: &Part,
+        at: Place,
+        touch: controls::Touch,
+        spot: &dyn Fn(Zone, Edges) -> Spot,
+        edges: Edges,
+    ) {
+        let look = controls::look(part, touch);
+        let place = |[x, y]: Place| [at[0] + x * part.scale[0], at[1] + y * part.scale[1]];
+        for bit in look.bits {
+            let scale = [bit.scale[0] * part.scale[0], bit.scale[1] * part.scale[1]];
+            let (quads, pieces) = (self.quads.len(), self.pieces.len());
+            let turn = if bit.lies { Some(LYING) } else { part.turn };
+            let area = self.turned(bit.mesh, part, [place(bit.at), scale], turn, edges);
+            let order = self.pieces.get(pieces).map_or(0, |piece| piece.order);
+            if !bit.seen {
+                self.quads.truncate(quads);
+                self.pieces.truncate(pieces);
+            }
+            if let Some(zone) = bit.zone {
+                self.spot(order, spot(zone, area), edges);
+            }
+        }
+        for line in look.lines {
+            let label = Label {
+                text: &line.text,
+                flags: line.flags,
+                at: place(line.at),
+                scale: part.scale.map(|scale| scale * line.scale),
+                size: None,
+                breaks: Breaks::Spaces,
+            };
+            let [r, g, b, _] = line.color;
+            self.text(&label, 0.0, [r, g, b, part.alpha], edges);
+        }
+    }
+
+    /// The bar on the right of something that scrolls, with a handle as long as the share that is seen.
+    fn bar(
+        &mut self,
+        spot: &dyn Fn(Zone, Edges) -> Spot,
+        [[x, y], [w, h]]: [Place; 2],
+        [scrolled, reach]: [f32; 2],
+        edges: Edges,
+    ) {
+        let plain = Part::new(Kind::Mesh(0));
+        let first = self.quads.len();
+        let order = self.pieces.len();
+        let long = h * h / (h + reach);
+        let lower = y + (h - long) * (1.0 - scrolled / reach);
+        let trough = controls::bar(true, [x + w, y], [BAR, h], false);
+        let aside = BAR * 0.15;
+        let handle = [BAR - 2.0 * aside, long];
+        let handle = controls::bar(false, [x + w + aside, lower], handle, false);
+        for bit in trough.into_iter().chain(handle) {
+            self.mesh(bit.mesh, &plain, [bit.at, bit.scale], edges);
+        }
+        let area = self.covered(first);
+        let order = self.pieces.get(order).map_or(0, |piece| piece.order);
+        self.spot(order, Spot { reach, ..spot(Zone::Handle, area) }, edges);
+    }
 }
 
-/// How far what lies in each part is moved up: what is higher than its room begins at the top.
-fn scrolled(screen: &Screen, shelf: &dyn Shelf) -> Vec<f32> {
+/// How high what lies in each part reaches, from the lower edge of that part.
+fn tops(screen: &Screen, shelf: &dyn Shelf) -> Vec<f32> {
     let mut tops = vec![0.0f32; screen.parts().len()];
-    for part in screen.parts().iter().filter(|part| part.shown) {
+    for (number, part) in screen.parts().iter().enumerate().filter(|(_, part)| part.shown) {
+        // A text that scrolls stands in its own room.
+        if let (Kind::Text(flags), Some(_)) = (part.kind, part.size)
+            && flags.scrolls()
+        {
+            let (text, scale, size) = (&*part.text, part.scale, part.size);
+            let breaks = Breaks::Spaces;
+            let label = Label { text, flags, at: [0.0; 2], scale, size, breaks };
+            let area = label.lay(shelf.font()).area;
+            tops[number] = area[3] - area[1];
+        }
         let high = match part.kind {
-            Kind::Mesh(mesh) => top(shelf.mesh(mesh)),
+            Kind::Mesh(mesh) => top(&shelf.mesh(mesh)),
             Kind::Text(_) | Kind::Button(_) => 20.0,
             _ => 40.0,
         };
@@ -298,11 +472,7 @@ fn scrolled(screen: &Screen, shelf: &dyn Shelf) -> Vec<f32> {
             *top = top.max(part.at[1] + high * part.scale[1]);
         }
     }
-    let moved = |(part, top): (&Part, f32)| {
-        let high = part.size.map_or(f32::INFINITY, |size| size[1]);
-        if top > high { high - top + part.scrolled[1] } else { 0.0 }
-    };
-    screen.parts().iter().zip(tops).map(moved).collect()
+    tops
 }
 
 /// How high a mesh is above its place, in units.
@@ -315,11 +485,34 @@ fn top(shapes: &[Shape]) -> f32 {
 pub fn draw(screens: &Screens, shelf: &dyn Shelf, [width, height]: [f32; 2]) -> Drawn {
     let mut out = Drawn::default();
     for screen in screens.screens() {
-        let points = [width / 1000.0, height / 750.0];
-        let mut drawing = Drawing { shelf, points, height, quads: vec![], pieces: vec![] };
-        drawing.screen(screen);
+        // The room that the screen takes in the window, in points.
+        let (wide, high) = match screen.shape {
+            Some(shape) if width > height * shape => (height * shape, height),
+            Some(shape) => (width, width / shape),
+            None => (width, height),
+        };
+        let points = [wide / 1000.0, high / 750.0];
+        let corner = [(width - wide) / 2.0, (height + high) / 2.0];
+        let (quads, pieces, spots) = (vec![], vec![], vec![]);
+        let mut drawing = Drawing { shelf, points, corner, quads, pieces, spots, over: false };
+        if screen.dark {
+            let places = [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]];
+            out.quads.push(Quad { places, uvs: [[0.0; 2]; 4], colors: [[0, 0, 0, 255]; 4] });
+            out.runs.push((Paint::Plain, 1));
+        }
+        drawing.screen(screens, screen);
         // Sorting keeps the order of those that are equal.
         drawing.pieces.sort_by_key(|piece| piece.order);
+        drawing.spots.sort_by_key(|(order, _)| *order);
+        // From units of the screen to those of the window.
+        let unit = [wide / width, high / height];
+        let from = [corner[0] / width * 1000.0, (height - corner[1]) / height * 750.0];
+        let place = |[x, y]: Place| [from[0] + x * unit[0], from[1] + y * unit[1]];
+        out.spots.extend(drawing.spots.iter().map(|&(_, spot)| {
+            let [left, lower, right, upper] = spot.edges;
+            let ([left, lower], [right, upper]) = (place([left, lower]), place([right, upper]));
+            Spot { edges: [left, lower, right, upper], at: place(spot.at), unit, ..spot }
+        }));
         for piece in &drawing.pieces {
             out.quads.extend(&drawing.quads[piece.first..piece.first + piece.count]);
             match out.runs.last_mut() {
@@ -336,6 +529,7 @@ mod tests {
     use super::*;
     use crate::{Aim, Opened};
 
+    #[derive(Debug)]
     struct Few {
         font: Font,
         shapes: Vec<Shape>,
@@ -346,13 +540,13 @@ mod tests {
             &self.font
         }
 
-        fn mesh(&self, number: i64) -> &[Shape] {
+        fn mesh(&self, number: i64) -> Rc<[Shape]> {
             let number = usize::try_from(number).ok();
-            number.and_then(|n| self.shapes.get(n)).map_or(&[], std::slice::from_ref)
+            number.and_then(|n| self.shapes.get(n)).cloned().into_iter().collect()
         }
 
-        fn named(&self, _: &str) -> &[Shape] {
-            &[]
+        fn named(&self, _: &str) -> Rc<[Shape]> {
+            [].into()
         }
     }
 
@@ -433,7 +627,8 @@ mod tests {
     #[test]
     fn a_letter_shows_its_area_of_the_picture() {
         let made = drawn(|screen| {
-            screen.create(Kind::Text(Flags(0)), "AA").unwrap();
+            let text = screen.create(Kind::Text(Flags(0)), "AA").unwrap();
+            screen.part_mut(text).unwrap().set(Aim::Scale([1.0; 2]));
         });
         // It begins at 5 units and stands 6.4 above the place. A point of the font is a unit here.
         let [l, t, r, b] = covers(&made.quads[..1]);

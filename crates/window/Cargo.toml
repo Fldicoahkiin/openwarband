@@ -25,6 +25,7 @@ openwarband-mission = { path = "../mission" }
 openwarband-model = { path = "../model" }
 openwarband-play.workspace = true
 openwarband-render.workspace = true
+openwarband-screens = { path = "../screens" }
 openwarband-sound = { path = "../sound" }
 openwarband-stage.workspace = true
 openwarband-version.workspace = true
