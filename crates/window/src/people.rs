@@ -1,0 +1,130 @@
+//! Everybody whom a mission shows: whoever comes is dressed, whether at the beginning or later, and whoever goes
+//! leaves the picture.
+
+use crate::draw::{Drawer, model};
+use anyhow::Result;
+use openwarband_assets::Library;
+use openwarband_play::{Host, Soldier};
+use openwarband_render::MaterialId;
+use openwarband_stage::scene::Person;
+use std::{
+    collections::{HashMap, HashSet, hash_map::Entry},
+    slice,
+    time::{Duration, Instant},
+};
+
+/// Who has been dressed so far in the scene that is there.
+#[derive(Default)]
+pub struct People {
+    /// By the number of the agent, how he looked then.
+    looks: HashMap<usize, u64>,
+    /// What has been painted for shields and coats.
+    painted: HashMap<(i64, i64), Option<MaterialId>>,
+    has_begun: bool,
+}
+
+/// The time of a picture that goes into those who come, and as much again into what they are made of. If many come
+/// at once, they are seen one after the other.
+const SHARE: Duration = Duration::from_millis(3);
+
+impl People {
+    /// Dresses those who have come or look different, and lets those go who have gone. If it is `patient`, all of
+    /// them can be seen behind that. Otherwise it only does as much as one picture has time for.
+    pub fn follow<'a>(
+        &mut self,
+        host: &mut Host,
+        drawer: &mut Drawer<'a>,
+        game: &'a Library,
+        patient: bool,
+    ) -> Result<()> {
+        if drawer.stage_mut().is_none() {
+            return Ok(());
+        }
+        let now: Vec<(usize, u64)> = host.world().outfits().collect();
+        let there: HashSet<usize> = now.iter().map(|(agent, _)| *agent).collect();
+        let gone: Vec<usize> =
+            self.looks.keys().filter(|agent| !there.contains(agent)).copied().collect();
+        for agent in gone {
+            self.looks.remove(&agent);
+            drawer.stage_mut().into_iter().for_each(|stage| stage.dismiss(agent));
+        }
+        let is_new = |(agent, looks): &(usize, u64)| self.looks.get(agent) != Some(looks);
+        let mut new: Vec<_> = now.into_iter().filter(is_new).collect();
+        if !new.is_empty() {
+            // Whoever is near is seen first.
+            let [eye, _] = drawer.eye();
+            let far = |agent: usize| {
+                let stand = host.world().stand(agent, 1.0);
+                stand.map_or(f32::MAX, |own| eye.distance_squared(own.place.translation.into()))
+            };
+            new.sort_by_cached_key(|(agent, _)| far(*agent).to_bits());
+            let until = (!patient).then(|| Instant::now() + SHARE);
+            for (agent, looks) in new {
+                // Whoever nobody can dress fights all the same, and is not tried again.
+                self.looks.insert(agent, looks);
+                let soldier = host.world().soldier(agent);
+                if let Some(soldier) = soldier
+                    && let Err(error) = self.dress(host, drawer, game, soldier)
+                {
+                    println!("agent {agent}: {error:#}");
+                }
+                if until.is_some_and(|until| Instant::now() >= until) {
+                    break;
+                }
+            }
+            for item in host.world().missile_items() {
+                drawer.bring_missile(item)?;
+            }
+        }
+        // At the beginning, all that scripts may put up, so that nobody has to wait for it later.
+        let world = host.world();
+        let things: Vec<_> = match std::mem::replace(&mut self.has_begun, true) {
+            false => world.things_looks().into_iter().map(model).collect(),
+            true => world.things(1.0).filter_map(|own| own.look).map(model).collect(),
+        };
+        drop(world);
+        things.iter().for_each(|thing| drawer.bring_thing(thing));
+        drawer.supply((!patient).then(|| Instant::now() + SHARE))
+    }
+
+    fn dress<'a>(
+        &mut self,
+        host: &mut Host,
+        drawer: &mut Drawer<'a>,
+        game: &'a Library,
+        soldier: Soldier,
+    ) -> Result<()> {
+        let (coats, paintings) = host.coats(slice::from_ref(&soldier));
+        let bones = host.world().bones_of(&soldier);
+        let mut materials = vec![];
+        for (item, key) in coats.into_iter().flatten().enumerate() {
+            let Some(key) = key.filter(|key| paintings.contains_key(key)) else { continue };
+            let material = match self.painted.entry(key) {
+                Entry::Occupied(known) => *known.get(),
+                Entry::Vacant(new) => {
+                    let pixels = drawer.tableau(&paintings, key)?;
+                    let name = &paintings[&key].material;
+                    let made = pixels
+                        .zip(drawer.stage_mut())
+                        .map(|((size, pixels), stage)| stage.painted(name, size, pixels));
+                    *new.insert(made.transpose()?)
+                }
+            };
+            materials.extend(material.map(|material| (item, material)));
+        }
+        let Soldier { agent, skin, face, is_horse, items } = soldier;
+        let skin = game.skins.get(skin).or(game.skins.first());
+        let (places, items) = items.into_iter().unzip();
+        let person = Person {
+            skin: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
+            items,
+            horse: is_horse,
+            face: Some(face),
+            ..Person::default()
+        };
+        let Some(stage) = drawer.stage_mut() else { return Ok(()) };
+        stage.bring(agent, &person, places, bones)?;
+        materials.into_iter().for_each(|(item, material)| stage.wear(item, material));
+        Ok(())
+    }
+}

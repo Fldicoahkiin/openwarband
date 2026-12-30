@@ -3,10 +3,11 @@
 use crate::{
     bench::Bench,
     costs::Costs,
-    draw::{Drawer, model},
+    draw::Drawer,
     editing::{Editing, Keep, Label, Portrait, Sight, Work},
     font, looks, memory,
     over::{Left, Over},
+    people::People,
     reach::Reach,
     sight,
     sound::{Clips, Ears, Listening},
@@ -25,7 +26,7 @@ use openwarband_screens::Shelf;
 use openwarband_site::{self as place, Bodies, Visit};
 use openwarband_stage::{
     Looks, day,
-    scene::{Person, Place, Scene, View},
+    scene::{Place, Scene, View},
     shelf::GameShelf,
     solid::Solid,
     stage::Content,
@@ -35,7 +36,7 @@ use openwarband_words::{Words, say};
 use serde_json::{Map, Value};
 use std::{
     cell::Cell,
-    collections::{BTreeMap, HashMap, hash_map::Entry},
+    collections::BTreeMap,
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -229,6 +230,7 @@ pub struct Session<'a> {
     reach: Reach,
     /// The module has no map that can be shown.
     no_map: bool,
+    people: People,
 }
 
 impl<'a> Session<'a> {
@@ -326,6 +328,7 @@ impl<'a> Session<'a> {
             costs: Costs::default(),
             reach: Reach::default(),
             no_map: false,
+            people: People::default(),
         };
         session.report(None);
         for plugin in session.play.plugins.plugins() {
@@ -446,6 +449,7 @@ impl<'a> Session<'a> {
                 self.trouble = Some(told.to_string());
             }
         }
+        self.follow_people(self.drawer.surfaces.patient)?;
         self.drawn = true;
         self.follow_map();
         let step = self.play.clock().steps();
@@ -627,62 +631,15 @@ impl<'a> Session<'a> {
             content = Content::new(game, &scene)?;
         }
         content.bring_particles()?;
-        let mut dressed = vec![];
-        let soldiers = self.play.plugins.world().soldiers();
-        let (coats, paintings) = self.play.plugins.coats(&soldiers);
-        let mut painted = HashMap::new();
-        for (soldier, coats) in soldiers.into_iter().zip(coats) {
-            let skin = game.skins.get(soldier.skin).or(game.skins.first());
-            let person = Person {
-                skin: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
-                items: soldier.items.iter().map(|(_, item)| item.clone()).collect(),
-                horse: soldier.is_horse,
-                face: Some(soldier.face),
-                ..Person::default()
-            };
-            let bones = self.play.plugins.world().bones_of(&soldier);
-            // Somebody whom nobody can dress fights all the same.
-            match content.bring(&person, bones) {
-                Ok(()) => {
-                    for (item, key) in coats.iter().enumerate() {
-                        let Some(key) = key.filter(|key| paintings.contains_key(key)) else {
-                            continue;
-                        };
-                        let drawer = &mut self.drawer;
-                        let material = match painted.entry(key) {
-                            Entry::Occupied(known) => *known.get(),
-                            Entry::Vacant(new) => {
-                                *new.insert(match drawer.tableau(&paintings, key)? {
-                                    Some((size, pixels)) => {
-                                        let name = &paintings[&key].material;
-                                        Some(content.painted(name, size, pixels)?)
-                                    }
-                                    None => None,
-                                })
-                            }
-                        };
-                        material.into_iter().for_each(|material| content.wear(item, material));
-                    }
-                    let places = soldier.items.iter().map(|(place, _)| *place).collect();
-                    dressed.push((soldier.agent, places));
-                }
-                Err(error) => println!("{name}: {error:#}"),
-            }
-        }
-        self.drawer.soldiers = dressed;
-        self.drawer.missiles.clear();
-        for item in self.play.plugins.world().missile_items() {
-            match content.bring_missile(&item) {
-                Ok(number) => _ = self.drawer.missiles.insert(item, number),
-                Err(error) => println!("{name}: {error:#}"),
-            }
-        }
-        for look in self.play.plugins.world().things_looks() {
-            if let Err(error) = content.bring_thing(&model(look)) {
-                println!("{name}: {error:#}");
-            }
-        }
-        self.show(content, &scene)
+        self.show(content, &scene)?;
+        self.people = People::default();
+        self.follow_people(true)
+    }
+
+    /// Dresses those who have come into the mission, and lets those go who have gone.
+    fn follow_people(&mut self, patient: bool) -> Result<()> {
+        let Some(game) = self.game else { return Ok(()) };
+        self.people.follow(&mut self.play.plugins, &mut self.drawer, game, patient)
     }
 
     /// Brings what is seen and what stops people up to the draft, if that has changed.

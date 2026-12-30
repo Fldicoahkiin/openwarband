@@ -300,6 +300,11 @@ fn constants(rule: &Rule) -> String {
     rule.constants.iter().map(line).collect()
 }
 
+/// All rules, by their numbers.
+pub fn all() -> BTreeSet<usize> {
+    (0..RULES.len()).collect()
+}
+
 /// Makes these rules ready on a renderer that does not have them yet, on as many threads as there are, and
 /// gives their numbers there. What a program has made under one of the names of a rule takes its place.
 pub fn ready(

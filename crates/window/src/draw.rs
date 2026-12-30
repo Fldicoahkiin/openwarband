@@ -36,11 +36,11 @@ use openwarband_stage::{
     visuals::{self, Visuals},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
@@ -94,11 +94,8 @@ pub struct Drawer<'a> {
     map: Option<Atlas<'a>>,
     names: Option<SheetId>,
     on_map: bool,
-    /// The agents of the mission who are dressed there, in their order, each with the places of what he has
-    /// among his things.
-    pub soldiers: Vec<(usize, Vec<usize>)>,
     /// What can fly there, by the names of the items.
-    pub missiles: HashMap<String, usize>,
+    missiles: HashMap<String, usize>,
     still: Option<View>,
     /// The moment that the last picture showed.
     shown: Option<f32>,
@@ -214,7 +211,6 @@ impl<'a> Drawer<'a> {
             map: None,
             names: None,
             on_map: false,
-            soldiers: vec![],
             missiles: HashMap::new(),
             still,
             shown: None,
@@ -339,6 +335,42 @@ impl<'a> Drawer<'a> {
         Ok(())
     }
 
+    /// Pictures do not wait from now on for what is still being made. Somebody looks at them one after the other.
+    pub fn hurry(&mut self) {
+        self.surfaces.patient = false;
+    }
+
+    /// The place of the game that is there.
+    pub fn stage_mut(&mut self) -> Option<&mut Stage<'a>> {
+        self.stage.as_mut()
+    }
+
+    /// Makes ready how an item looks when it flies, by its name in `item_kinds1.txt`.
+    pub(crate) fn bring_missile(&mut self, item: String) -> Result<()> {
+        if let (Some(stage), Entry::Vacant(new)) = (&mut self.stage, self.missiles.entry(item)) {
+            let number = stage.bring_missile(new.key())?;
+            new.insert(number);
+        }
+        Ok(())
+    }
+
+    /// Makes ready how a thing looks that scripts have put up.
+    pub(crate) fn bring_thing(&mut self, thing: &Model) {
+        if let Some(stage) = &mut self.stage
+            && let Err(error) = stage.bring_thing(thing)
+        {
+            println!("{error:#}");
+        }
+    }
+
+    /// Gets what those who have come are made of, see [`Stage::supply`].
+    pub(crate) fn supply(&mut self, until: Option<Instant>) -> Result<()> {
+        if let Some(stage) = &mut self.stage {
+            stage.supply(&mut self.renderer, until)?;
+        }
+        Ok(())
+    }
+
     /// Forgets the pictures before, so that the next one does not depend on them.
     pub fn begin_again(&mut self) {
         self.index = 0;
@@ -356,6 +388,7 @@ impl<'a> Drawer<'a> {
 
     pub fn leave(&mut self) -> Result<()> {
         self.index = 0;
+        self.missiles.clear();
         let Some(mut stage) = self.stage.take() else { return Ok(()) };
         self.worn = std::mem::take(&mut stage.visuals);
         stage.destroy(&mut self.renderer)
@@ -658,15 +691,14 @@ impl<'a> Drawer<'a> {
         };
         self.eye = [camera.position, camera.forward].map(Vec3::from);
         if let Some(stage) = &mut self.stage {
-            let stand = |(agent, places): &(usize, Vec<usize>)| {
-                let stand = world.stand(*agent, part)?;
+            stage.stand(|agent, places| {
+                let stand = world.stand(agent, part)?;
                 let things = places.iter().enumerate();
-                let hidden = things.filter(|(_, place)| !world.shows(*agent, **place));
+                let hidden = things.filter(|(_, place)| !world.shows(agent, **place));
                 let hidden = hidden.map(|(item, _)| item).collect();
-                let headless = self.still.is_none() && world.sees_through(*agent);
+                let headless = self.still.is_none() && world.sees_through(agent);
                 Some(Stand { place: stand.place, bones: stand.bones, hidden, headless })
-            };
-            stage.stand(self.soldiers.iter().map(stand));
+            });
             let missiles = world.missiles(part);
             stage.fly(missiles.filter_map(|own| Some((*self.missiles.get(own.item)?, own.place))));
             let moved = world.things(part).map(|own| Moved {
@@ -680,7 +712,7 @@ impl<'a> Drawer<'a> {
             {
                 self.followed = None;
             }
-            self.sight.follow(stage, world, &self.soldiers, (&camera, time));
+            self.sight.follow(stage, world, (&camera, time));
         }
         if let Some(map) = self.map.as_mut().filter(|_| self.on_map) {
             map.follow(&mut self.renderer, world, (step, part), time)?;

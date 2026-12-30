@@ -15,6 +15,7 @@ use openwarband_words::{Words, say};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap},
+    hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
     sync::Arc,
 };
@@ -386,30 +387,46 @@ impl World {
         figure.map_or(0, |figure| figure.skeleton.bones())
     }
 
-    /// What everybody in the mission looks like.
-    pub fn soldiers(&self) -> Vec<Soldier> {
-        let Some(module) = &self.module else { return vec![] };
-        let Some(mission) = &module.machine.mission else { return vec![] };
+    /// Everybody in the mission, with a number that is another one as soon as he looks different.
+    pub fn outfits(&self) -> impl Iterator<Item = (AgentId, u64)> {
+        let mission = self.mission();
+        mission.into_iter().flat_map(|mission| {
+            let agents = &mission.agents;
+            agents.iter().map(|agent| {
+                let mut hasher = DefaultHasher::new();
+                let origin = &agents.origins[agent];
+                (origin.troop, origin.dna, agents.kinds[agent] == Kind::Horse).hash(&mut hasher);
+                for (place, item) in agents.gear[agent].items.iter().enumerate() {
+                    item.map(|item| (place, item.kind)).hash(&mut hasher);
+                }
+                (agent, hasher.finish())
+            })
+        })
+    }
+
+    /// What somebody in the mission looks like.
+    pub fn soldier(&self, agent: AgentId) -> Option<Soldier> {
+        let module = self.module.as_ref()?;
+        let mission = module.machine.mission.as_ref()?;
         let (agents, kinds) = (&mission.agents, &mission.rules.items);
-        let troops = &module.machine.state.campaign.troops;
-        let soldier = |agent: AgentId| {
-            let gear = &agents.gear[agent];
-            let is_horse = agents.kinds[agent] == Kind::Horse;
-            let places = if is_horse { 8..9 } else { 0..WEAPON_SLOTS + 4 };
-            let things = gear.items.iter().enumerate().filter(|(place, _)| places.contains(place));
-            let items = things.filter_map(|(place, item)| Some((place, item.as_ref()?.of(kinds)?)));
-            // Arrows are in no hand, and their quivers are not shown yet.
-            let seen = items.filter(|(_, kind)| !kind.what.is_ammo() || kind.what.is_ranged());
-            let troop = usize::try_from(agents.origins[agent].troop).ok();
+        let gear = agents.gear.get(agent)?;
+        let is_horse = agents.kinds[agent] == Kind::Horse;
+        let places = if is_horse { 8..9 } else { 0..WEAPON_SLOTS + 4 };
+        let things = gear.items.iter().enumerate().filter(|(place, _)| places.contains(place));
+        let items = things.filter_map(|(place, item)| Some((place, item.as_ref()?.of(kinds)?)));
+        // Arrows are in no hand, and their quivers are not shown yet.
+        let seen = items.filter(|(_, kind)| !kind.what.is_ammo() || kind.what.is_ranged());
+        let origin = &agents.origins[agent];
+        let troop = usize::try_from(origin.troop).ok();
+        let troop = troop.and_then(|troop| module.machine.state.campaign.troops.get(troop));
+        Some(Soldier {
+            agent,
             // The first bits of its flags are the number of its skin.
-            let skin =
-                troop.and_then(|troop| troops.get(troop)).map_or(0, |troop| troop.flags & 15);
-            let items = seen.map(|(place, kind)| (place, kind.id.clone())).collect();
-            let origin = &agents.origins[agent];
-            let face = module.machine.face_of(origin.troop, origin.dna).0;
-            Soldier { agent, skin: skin as usize, face, is_horse, items }
-        };
-        agents.iter().map(soldier).collect()
+            skin: troop.map_or(0, |troop| troop.flags & 15) as usize,
+            face: module.machine.face_of(origin.troop, origin.dna).0,
+            is_horse,
+            items: seen.map(|(place, kind)| (place, kind.id.clone())).collect(),
+        })
     }
 
     /// Where somebody of the mission is, `part` of the way from the step before to this one.

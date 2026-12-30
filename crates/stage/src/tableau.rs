@@ -146,6 +146,67 @@ struct Work<'w> {
     pictures: &'w mut Pictures,
     /// Scenes that have been drawn. A tableau and its mask often show the same people.
     scenes: HashMap<String, Layer>,
+    /// What flat things are drawn into, by its size.
+    targets: HashMap<[u32; 2], TargetId>,
+}
+
+impl<'w> Work<'w> {
+    fn new(renderer: &'w mut Renderer, pictures: &'w mut Pictures) -> Self {
+        Self { renderer, pictures, scenes: HashMap::new(), targets: HashMap::new() }
+    }
+
+    fn end(self) -> Result<()> {
+        let Self { renderer, targets, .. } = self;
+        Ok(targets.into_values().try_for_each(|target| renderer.destroy_target(target))?)
+    }
+
+    /// Puts something flat over the others that are to be laid over a layer. What only lets light through goes by
+    /// itself.
+    fn add(&mut self, layer: &mut Layer, flats: &mut Vec<Flat>, flat: Flat) -> Result<()> {
+        let is_shade = |flat: &Flat| flat.blending == Blending::Shade;
+        if is_shade(&flat) || flats.last().is_some_and(is_shade) {
+            self.lay(layer, flats)?;
+        }
+        flats.push(flat);
+        Ok(())
+    }
+
+    /// Lays flat things over a layer, those behind first. The card draws them all at once, because looking at what
+    /// it has drawn takes much longer than drawing.
+    fn lay(&mut self, layer: &mut Layer, flats: &mut Vec<Flat>) -> Result<()> {
+        let Some(blending) = flats.first().map(|flat| flat.blending) else { return Ok(()) };
+        let target = match self.targets.get(&layer.size) {
+            Some(target) => *target,
+            None => {
+                let target = target(self.renderer, layer.size)?;
+                self.targets.insert(layer.size, target);
+                target
+            }
+        };
+        let run = |flat: &Flat| Run {
+            kind: match flat.blending {
+                Blending::Solid => SheetKind::Solid,
+                _ => SheetKind::Picture,
+            },
+            picture: flat.picture,
+            count: flat.pieces.len() as u32,
+        };
+        let runs: Vec<_> = flats.iter().map(run).collect();
+        let pieces: Vec<_> = flats.drain(..).flat_map(|flat| flat.pieces).collect();
+        let own = self.renderer.create_sheet();
+        self.renderer.update_sheet(own, &pieces, &runs)?;
+        let frame = Frame { background: [0.0; 4], ..Frame::new(Scene::default().camera()) };
+        let over = Over { sheets: &[own], ..Over::default() };
+        let drawn = self.renderer.render_over(target, &frame, over);
+        let bytes = drawn.and_then(|_| self.renderer.read(target));
+        self.renderer.destroy_sheet(own)?;
+        let drawn = Layer::read(layer.size, &bytes.context("a tableau")?);
+        match blending {
+            Blending::Shade => layer.shade(&drawn),
+            _ => layer.cover(&drawn),
+        }
+        Ok(())
+    }
 }
 
 impl Studio<'_, '_> {
@@ -156,9 +217,10 @@ impl Studio<'_, '_> {
         pictures: &mut Pictures,
         key: (i64, i64),
     ) -> Result<Option<TextureId>> {
-        let mut work = Work { renderer, pictures, scenes: HashMap::new() };
-        let layer = self.layer(&mut work, key, 0)?;
-        layer.map(|layer| upload(work.renderer, &layer)).transpose()
+        let mut work = Work::new(renderer, pictures);
+        let layer = self.layer(&mut work, key, 0);
+        work.end()?;
+        layer?.map(|layer| upload(renderer, &layer)).transpose()
     }
 
     /// The same as points: red, green, blue and alpha from the upper left corner, with the width and the height.
@@ -168,9 +230,10 @@ impl Studio<'_, '_> {
         pictures: &mut Pictures,
         key: (i64, i64),
     ) -> Result<Option<([u32; 2], Vec<u8>)>> {
-        let mut work = Work { renderer, pictures, scenes: HashMap::new() };
-        let layer = self.layer(&mut work, key, 0)?;
-        Ok(layer.map(|layer| (layer.size, layer.bytes())))
+        let mut work = Work::new(renderer, pictures);
+        let layer = self.layer(&mut work, key, 0);
+        work.end()?;
+        Ok(layer?.map(|layer| (layer.size, layer.bytes())))
     }
 
     fn blending(&self, material: &str) -> Blending {
@@ -192,6 +255,7 @@ impl Studio<'_, '_> {
 
         let mut layer = Layer::filled(size, painting.background);
         let mut people = false;
+        let mut flats = vec![];
         for thing in things {
             match thing {
                 Painted::Mesh { mesh, stand, scale, alpha, color } => {
@@ -209,7 +273,7 @@ impl Studio<'_, '_> {
                         let corners: Vec<Corner> = shape.corners.iter().map(corner).collect();
                         let picture = work.pictures.ready(work.renderer, self.shelf, shape.picture);
                         let (pieces, blending) = (pieces(lens, size, &corners), shape.blending);
-                        lay(work.renderer, &mut layer, Flat { pieces, picture, blending })?;
+                        work.add(&mut layer, &mut flats, Flat { pieces, picture, blending })?;
                     }
                 }
                 Painted::Tableau { tableau, value, stand } => {
@@ -230,7 +294,8 @@ impl Studio<'_, '_> {
                         picture: Some(texture),
                         blending: self.blending(&own.material),
                     };
-                    let laid = lay(work.renderer, &mut layer, flat);
+                    let laid = work.add(&mut layer, &mut flats, flat);
+                    let laid = laid.and_then(|()| work.lay(&mut layer, &mut flats));
                     work.renderer.destroy_texture(texture)?;
                     laid?;
                 }
@@ -243,10 +308,12 @@ impl Studio<'_, '_> {
                         let scene = self.scene(work, painting, size, depth)?;
                         work.scenes.insert(name.clone(), scene);
                     }
+                    work.lay(&mut layer, &mut flats)?;
                     layer.cover(&work.scenes[&name]);
                 }
             }
         }
+        work.lay(&mut layer, &mut flats)?;
         if painting.mask {
             layer.points.iter_mut().for_each(|[r, g, b, _]| [*r, *g, *b] = [1.0; 3]);
         }
@@ -390,30 +457,6 @@ fn pieces(lens: &Lens, size: [u32; 2], corners: &[Corner]) -> Vec<Piece> {
 fn target(renderer: &mut Renderer, size: [u32; 2]) -> Result<TargetId> {
     let desc = TargetDesc { size, format: TargetFormat::Rgba8, shared: false };
     Ok(renderer.create_target(&desc)?)
-}
-
-/// Draws something flat over what is there, or shades that with it.
-fn lay(renderer: &mut Renderer, layer: &mut Layer, flat: Flat) -> Result<()> {
-    let Flat { pieces, picture, blending } = flat;
-    let kind = match blending {
-        Blending::Solid => SheetKind::Solid,
-        _ => SheetKind::Picture,
-    };
-    let own = renderer.create_sheet();
-    renderer.update_sheet(own, &pieces, &[Run { kind, picture, count: pieces.len() as u32 }])?;
-    let target = target(renderer, layer.size)?;
-    let frame = Frame { background: [0.0; 4], ..Frame::new(Scene::default().camera()) };
-    let drawn = renderer.render_over(target, &frame, Over { sheets: &[own], ..Over::default() });
-    let bytes = drawn.and_then(|_| renderer.read(target));
-    renderer.destroy_target(target)?;
-    renderer.destroy_sheet(own)?;
-    let drawn = Layer::read(layer.size, &bytes.context("a tableau")?);
-    if blending == Blending::Shade {
-        layer.shade(&drawn)
-    } else {
-        layer.cover(&drawn)
-    }
-    Ok(())
 }
 
 /// Brings a picture to the graphics card, with smaller ones of it for afar.

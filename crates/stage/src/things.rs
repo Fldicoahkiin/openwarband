@@ -34,13 +34,20 @@ pub(crate) struct Things {
     pub shown: Vec<(usize, Affine3A)>,
 }
 
+impl Things {
+    pub fn knows(&self, model: &Model) -> bool {
+        self.models.contains_key(model)
+    }
+
+    pub fn learn(&mut self, model: Model, levels: Levels) {
+        self.models.insert(model, self.levels.len());
+        self.levels.push(levels);
+    }
+}
+
 impl Content<'_> {
-    /// Makes ready how a thing looks, so that [`Stage::arrange`] can show it. Something without a look is not
-    /// seen.
-    pub fn bring_thing(&mut self, model: &Model) -> Result<()> {
-        if self.things.models.contains_key(model) {
-            return Ok(());
-        }
+    /// What a thing is made of. Something without a look is not seen.
+    pub(crate) fn look_of(&mut self, model: &Model) -> Result<Levels> {
         let library = self.catalog.library;
         let mesh = match model {
             Model::Prop(name) => {
@@ -50,9 +57,7 @@ impl Content<'_> {
             Model::Item(name) => Some(&library.item(name)?.mesh),
         };
         let found = mesh.map(|mesh| levels(&mut self.catalog, mesh, false)).transpose()?;
-        self.things.models.insert(model.clone(), self.things.levels.len());
-        self.things.levels.push(found.flatten().unwrap_or_default());
-        Ok(())
+        Ok(found.flatten().unwrap_or_default())
     }
 }
 

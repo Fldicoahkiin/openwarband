@@ -4,11 +4,11 @@ use crate::{
     army, day,
     flames::{Added, Fire, Flames, Sprites},
     looks::Looks,
-    place::{self, Placed, Static},
+    place::{self, Levels, Placed, Static},
     resources::{self, Catalog, LoadReport, Loaded, Pace, Sphere},
     scene::{Person, Place, Prop, Scene},
     sky, techniques,
-    things::Things,
+    things::{Model, Things},
     visuals::{self, Visuals},
 };
 use anyhow::{Context, Result, ensure};
@@ -19,7 +19,12 @@ use openwarband_render::{
     PixelFormat, Previous, Renderer, Report, SkyMap, TargetId, TextureSource, TextureUse,
 };
 use openwarband_table::Parameters;
-use std::{collections::HashMap, num::NonZero, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque, hash_map::Entry},
+    num::NonZero,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// Clips by name, for everyone who plays the same.
 pub type Clips = HashMap<String, Arc<Clip>>;
@@ -184,9 +189,32 @@ struct Dressed<'a> {
     pieces: Vec<Piece>,
     /// Who is moved by somebody else, and not by the action of the scene.
     given: Option<Given>,
+    /// The number that somebody else has given him, and those of his items.
+    number: usize,
+    places: Vec<usize>,
 }
 
 impl Dressed<'_> {
+    /// How many joints he has in a picture. One who is not to be seen has none.
+    fn joints(&self) -> u32 {
+        let is_away = self.given.as_ref().is_some_and(|given| given.now.is_none());
+        if is_away { 0 } else { self.figure.skeleton.bones.len() as u32 }
+    }
+
+    /// Gives one of his items this material. `item` is its place in [`Person::items`].
+    fn wear(&mut self, item: usize, material: MaterialId) {
+        for piece in self.pieces.iter_mut().filter(|piece| piece.item == Some(item)) {
+            let parts = piece.levels.iter_mut().flat_map(|(_, parts)| parts);
+            parts.for_each(|(_, draw)| draw.material = material);
+        }
+    }
+
+    /// The meshes and the materials of all that he has.
+    fn parts(&self) -> impl Iterator<Item = (MeshId, MaterialId)> {
+        let levels = self.pieces.iter().flat_map(|piece| &piece.levels);
+        levels.flat_map(|(_, parts)| parts).map(|(_, draw)| (draw.mesh, draw.material))
+    }
+
     fn at(anchor: Anchor, (place, pose): &Posed) -> Affine3A {
         match anchor {
             Anchor::Skeleton => *place,
@@ -230,6 +258,7 @@ const WAVES_A_SECOND: f32 = 15.0;
 /// Everything in a scene, before it is on a renderer. Handles are positions in the catalog.
 pub struct Content<'a> {
     pub catalog: Catalog<'a>,
+    /// Those of the scene, and those whom somebody else has brought. Whoever goes leaves his place to the last one.
     people: Vec<Dressed<'a>>,
     /// What can fly, and each of those that do.
     missiles: Vec<Vec<(MeshId, MaterialId)>>,
@@ -389,30 +418,18 @@ impl<'a> Content<'a> {
         Ok(())
     }
 
-    /// Dresses somebody whom others move, see [`Stage::stand`]. They have to know as many bones as he has.
-    pub fn bring(&mut self, person: &Person, bones: usize) -> Result<()> {
-        self.person(person)?;
-        let Some(dressed) = self.people.last_mut() else { return Ok(()) };
-        let Skeleton { name, bones: own, .. } = dressed.figure.skeleton;
-        if own.len() != bones {
-            let (skin, own) = (&dressed.figure.outfit.skin.name, own.len());
-            let error = anyhow::anyhow!(
-                "the skeleton {name} of the skin {skin} has {own} bones, and movements are for {bones}"
-            );
-            self.people.pop();
-            return Err(error);
-        }
-        dressed.given = Some(Given::default());
+    /// Dresses somebody who stands as his action says.
+    pub fn person(&mut self, person: &Person) -> Result<()> {
+        let dressed = self.dress(person)?;
+        self.people.push(dressed);
         Ok(())
     }
 
-    /// Dresses somebody who stands as his action says.
-    pub fn person(&mut self, person: &Person) -> Result<()> {
+    fn dress(&mut self, person: &Person) -> Result<Dressed<'a>> {
         let figure = Figure::new(self.catalog.library, &mut self.clips, person)?;
-        let bones = |dressed: &Dressed| dressed.figure.skeleton.bones.len() as u32;
-        let first = self.people.iter().map(bones).sum();
         let mut pieces = vec![];
-        let joints = JointRange { first, count: figure.skeleton.bones.len() as u32 };
+        // The first one is known when all are drawn.
+        let joints = JointRange { first: 0, count: figure.skeleton.bones.len() as u32 };
         for piece in &figure.outfit.pieces {
             let mut levels = vec![];
             for (level, parts) in &piece.levels {
@@ -439,8 +456,7 @@ impl<'a> Content<'a> {
             }
             pieces.push(Piece { levels, item: piece.item, head: piece.head });
         }
-        self.people.push(Dressed { figure, pieces, given: None });
-        Ok(())
+        Ok(Dressed { figure, pieces, given: None, number: 0, places: vec![] })
     }
 
     /// What there is to draw. `spheres` belong to the meshes of the catalog. Without them, nothing is
@@ -480,11 +496,18 @@ impl<'a> Content<'a> {
         let threads = std::thread::available_parallelism().map_or(1, NonZero::get);
         let share = self.people.len().div_ceil(threads).max(SQUAD);
         std::thread::scope(|scope| {
-            let mut squads = self.people.chunks(share);
+            let mut first = 0;
+            let mut squads = self.people.chunks(share).map(|squad| {
+                let own = first;
+                first += squad.iter().map(Dressed::joints).sum::<u32>();
+                (squad, own)
+            });
             let own = squads.next();
-            let squads: Vec<_> =
-                squads.map(|squad| scope.spawn(move || crowd(squad, time, before, view))).collect();
-            moment.append(own.map(|squad| crowd(squad, time, before, view)).unwrap_or_default());
+            let squads: Vec<_> = squads
+                .map(|(squad, first)| scope.spawn(move || crowd(squad, first, time, before, view)))
+                .collect();
+            let own = own.map(|(squad, first)| crowd(squad, first, time, before, view));
+            moment.append(own.unwrap_or_default());
             for squad in squads {
                 match squad.join() {
                     Ok(squad) => moment.append(squad),
@@ -513,17 +536,13 @@ impl<'a> Content<'a> {
         self.catalog.painted(name, size, pixels)
     }
 
-    /// Gives an item of whoever came last this material. `item` is its place in the list of those that he has.
-    pub fn wear(&mut self, item: usize, material: MaterialId) {
-        let pieces = self.people.last_mut().into_iter().flat_map(|person| &mut person.pieces);
-        for piece in pieces.filter(|piece| piece.item == Some(item)) {
-            let parts = piece.levels.iter_mut().flat_map(|(_, parts)| parts);
-            parts.for_each(|(_, draw)| draw.material = material);
-        }
+    /// Gives an item of whoever came last this material. `item` is its place in [`Person::items`].
+    pub(crate) fn wear(&mut self, item: usize, material: MaterialId) {
+        self.people.iter_mut().last().into_iter().for_each(|person| person.wear(item, material));
     }
 
-    /// Makes ready how an item looks when it flies. The answer is its number for [`Stage::fly`].
-    pub fn bring_missile(&mut self, item: &str) -> Result<usize> {
+    /// How an item looks when it flies.
+    fn missile(&mut self, item: &str) -> Result<Vec<(MeshId, MaterialId)>> {
         let mut parts = vec![];
         for mesh in self.catalog.library.meshes(&self.catalog.library.item(item)?.flying)? {
             let part = Part {
@@ -538,38 +557,36 @@ impl<'a> Content<'a> {
             let material = self.catalog.material(mesh, &mesh.mesh.material, false)?;
             parts.push((self.catalog.mesh(&part), material));
         }
-        self.missiles.push(parts);
-        Ok(self.missiles.len() - 1)
+        Ok(parts)
     }
 }
 
-/// What there is to draw of some people. Their joints follow those of the people before them.
+/// What there is to draw of some people. `first` is where their joints begin among those of all.
 fn crowd(
     people: &[Dressed],
+    mut first: u32,
     time: f32,
     before: Option<f32>,
     view: Option<(Eye, &[Sphere])>,
 ) -> Moment {
     let mut moment = Moment::default();
     for person in people {
-        let Some((now, earlier)) = person.stands(time, before) else {
-            // The joints of those behind him keep their places.
-            let count = person.figure.skeleton.bones.len();
-            moment.joints.extend(std::iter::repeat_n(Affine::IDENTITY, count));
-            let count = if before.is_some() { count } else { 0 };
-            moment.joints_before.extend(std::iter::repeat_n(Affine::IDENTITY, count));
-            continue;
-        };
+        let Some((now, earlier)) = person.stands(time, before) else { continue };
         for piece in person.pieces.iter().filter(|piece| !person.hides(piece)) {
             let sphere = |&(anchor, draw): &(Anchor, Draw)| (Dressed::at(anchor, &now), draw.mesh);
             let Some(parts) = level(&piece.levels, view, sphere) else { continue };
             for &(anchor, draw) in parts {
                 let transform = Dressed::at(anchor, &now).into();
-                moment.draws.push(Draw { transform, ..draw });
+                let joints = match draw.joints.count {
+                    0 => draw.joints,
+                    count => JointRange { first, count },
+                };
+                moment.draws.push(Draw { transform, joints, ..draw });
                 let earlier = earlier.as_ref().map(|was| Affine::from(Dressed::at(anchor, was)));
                 moment.transforms_before.extend(earlier);
             }
         }
+        first += now.1.joints.len() as u32;
         moment.joints.extend(now.1.joints.into_iter().map(Affine::from));
         let earlier = earlier.into_iter().flat_map(|(_, pose)| pose.joints);
         moment.joints_before.extend(earlier.map(Affine::from));
@@ -616,6 +633,34 @@ pub struct Stage<'a> {
     fires: Vec<Fire>,
     /// What its pictures have beyond its own light. Nothing, unless somebody puts something here.
     pub visuals: Visuals,
+    /// Those who have come since then, and things, until all of their parts are on the renderer.
+    waiting: Vec<Waiting<'a>>,
+    /// How many of the people have each of the meshes that were bent for somebody. Nobody has those in `idle`; the
+    /// one that has been there for longest comes first.
+    users: HashMap<MeshId, u32>,
+    idle: VecDeque<MeshId>,
+}
+
+/// Something that is seen as soon as everything that it is made of is there.
+enum Waiting<'a> {
+    Person(Box<Dressed<'a>>),
+    /// What flies, by its number.
+    Missile(usize, Vec<(MeshId, MaterialId)>),
+    Thing(Model, Levels),
+}
+
+/// Meshes that were bent for somebody and are kept although he has gone, in case somebody like him comes.
+const MOST_IDLE: usize = 256;
+
+impl Waiting<'_> {
+    fn is_there(&self, loaded: &Loaded) -> bool {
+        let has = |(mesh, material): (MeshId, MaterialId)| loaded.has(mesh, material);
+        match self {
+            Self::Person(person) => person.parts().all(has),
+            Self::Missile(_, parts) => parts.iter().copied().all(has),
+            Self::Thing(_, levels) => levels.iter().flat_map(|(_, parts)| parts).copied().all(has),
+        }
+    }
 }
 
 impl<'a> Stage<'a> {
@@ -673,7 +718,20 @@ impl<'a> Stage<'a> {
         let fires = content.flames.fires();
         let visuals = Visuals::default();
         let scene = scene.clone();
-        Ok(Self { scene, content, loaded, sky_map, lights, of_sky, own, fires, visuals })
+        Ok(Self {
+            scene,
+            content,
+            loaded,
+            sky_map,
+            lights,
+            of_sky,
+            own,
+            fires,
+            visuals,
+            waiting: vec![],
+            users: HashMap::new(),
+            idle: VecDeque::new(),
+        })
     }
 
     pub(crate) fn content_mut(&mut self) -> &mut Content<'a> {
@@ -684,18 +742,156 @@ impl<'a> Stage<'a> {
         &self.content
     }
 
-    /// Moves the people whom somebody else has brought, in the order in which they came. Whoever has no stand
-    /// is not seen.
-    pub fn stand(&mut self, stands: impl IntoIterator<Item = Option<Stand>>) {
-        let brought = self.content.people.iter_mut().filter_map(|person| {
-            Some((person.given.as_mut()?, person.figure.skeleton.bones.len()))
-        });
-        for ((given, bones), stand) in brought.zip(stands) {
-            given.take(stand, bones);
+    /// Dresses somebody whom others move, see [`Self::stand`], and who has this number from them. `places` are the
+    /// numbers that they have for his items. They have to know as many bones as he has. He is seen once [`Self::supply`] has got everything that he has on; until then, one
+    /// with the same number who was there before is seen in his place.
+    pub fn bring(
+        &mut self,
+        number: usize,
+        person: &Person,
+        places: Vec<usize>,
+        bones: usize,
+    ) -> Result<()> {
+        let mut dressed = self.content.dress(person)?;
+        let Skeleton { name, bones: own, .. } = dressed.figure.skeleton;
+        ensure!(
+            own.len() == bones,
+            "the skeleton {name} of the skin {} has {} bones, and movements are for {bones}",
+            dressed.figure.outfit.skin.name,
+            own.len()
+        );
+        dressed.given = Some(Given::default());
+        (dressed.number, dressed.places) = (number, places);
+        self.take(&dressed);
+        self.stop_waiting(number);
+        self.waiting.push(Waiting::Person(Box::new(dressed)));
+        Ok(())
+    }
+
+    /// Gives an item of whoever came last this material. `item` is its place in the list of those that he has.
+    pub fn wear(&mut self, item: usize, material: MaterialId) {
+        if let Some(Waiting::Person(person)) = self.waiting.last_mut() {
+            person.wear(item, material);
         }
     }
 
-    /// Shows these missiles, by the numbers of [`Content::bring_missile`]. They point along their Y.
+    /// Lets whoever has this number go. His place is free for somebody else.
+    pub fn dismiss(&mut self, number: usize) {
+        self.stop_waiting(number);
+        let is_he = |person: &Dressed| person.given.is_some() && person.number == number;
+        if let Some(at) = self.content.people.iter().position(is_he) {
+            let person = self.content.people.swap_remove(at);
+            self.give_back(&person);
+        }
+    }
+
+    fn stop_waiting(&mut self, number: usize) {
+        let is_he = |own: &Waiting| matches!(own, Waiting::Person(own) if own.number == number);
+        if let Some(at) = self.waiting.iter().position(is_he)
+            && let Waiting::Person(person) = self.waiting.remove(at)
+        {
+            self.give_back(&person);
+        }
+    }
+
+    /// Counts the meshes that were only made for somebody.
+    fn take(&mut self, person: &Dressed) {
+        for (mesh, _) in person.parts().filter(|(mesh, _)| self.content.catalog.is_bent(*mesh)) {
+            *self.users.entry(mesh).or_default() += 1;
+        }
+    }
+
+    fn give_back(&mut self, person: &Dressed) {
+        for (mesh, _) in person.parts() {
+            if let Entry::Occupied(mut count) = self.users.entry(mesh) {
+                *count.get_mut() -= 1;
+                if *count.get() == 0 {
+                    count.remove();
+                    self.idle.push_back(mesh);
+                }
+            }
+        }
+    }
+
+    /// Makes ready how an item looks when it flies. The answer is its number for [`Self::fly`].
+    pub fn bring_missile(&mut self, item: &str) -> Result<usize> {
+        let parts = self.content.missile(item)?;
+        self.content.missiles.push(vec![]);
+        let number = self.content.missiles.len() - 1;
+        self.waiting.push(Waiting::Missile(number, parts));
+        Ok(number)
+    }
+
+    /// Makes ready how a thing looks that scripts may put up. Nothing happens if it is ready.
+    pub fn bring_thing(&mut self, model: &Model) -> Result<()> {
+        let is_it = |own: &Waiting| matches!(own, Waiting::Thing(own, _) if own == model);
+        if !self.content.things.knows(model) && !self.waiting.iter().any(is_it) {
+            let levels = self.content.look_of(model)?;
+            self.waiting.push(Waiting::Thing(model.clone(), levels));
+        }
+        Ok(())
+    }
+
+    /// A material like that of this name with another picture on it, red, green, blue and alpha from the upper left
+    /// corner.
+    pub fn painted(&mut self, name: &str, size: [u32; 2], pixels: Vec<u8>) -> Result<MaterialId> {
+        self.content.catalog.painted(name, size, pixels)
+    }
+
+    /// Gets what those who wait are made of, and lets those be seen who have everything. `until` is when the
+    /// calling thread has to be back. Without it, all of them are waited for. True once nobody waits.
+    pub fn supply(&mut self, renderer: &mut Renderer, until: Option<Instant>) -> Result<bool> {
+        let catalog = &mut self.content.catalog;
+        self.loaded.catch_up(renderer, catalog, until)?;
+        while self.idle.len() > MOST_IDLE {
+            let Some(mesh) = self.idle.pop_front() else { break };
+            // Somebody may have it again, or it is on the list once more.
+            if !self.users.contains_key(&mesh) && !self.idle.contains(&mesh) {
+                self.loaded.forget(renderer, &mut self.content.catalog, mesh)?;
+            }
+        }
+        for own in std::mem::take(&mut self.waiting) {
+            if !own.is_there(&self.loaded) {
+                self.waiting.push(own);
+                continue;
+            }
+            match own {
+                Waiting::Person(person) => {
+                    let is_he =
+                        |own: &&mut Dressed| own.given.is_some() && own.number == person.number;
+                    if let Some(place) = self.content.people.iter_mut().find(is_he) {
+                        let mut before = std::mem::replace(place, *person);
+                        // He goes on from where he was.
+                        place.given = before.given.take();
+                        self.give_back(&before);
+                    } else {
+                        self.content.people.push(*person);
+                    }
+                }
+                Waiting::Missile(number, parts) => self.content.missiles[number] = parts,
+                Waiting::Thing(model, levels) => self.content.things.learn(model, levels),
+            }
+        }
+        Ok(self.waiting.is_empty())
+    }
+
+    /// Whether somebody with this number can be seen, with all that he has.
+    pub fn is_dressed(&self, number: usize) -> bool {
+        self.content.people.iter().any(|own| own.given.is_some() && own.number == number)
+    }
+
+    /// Moves the people whom somebody else has brought, by their numbers and those of their items. Whoever has no
+    /// stand is not seen.
+    pub fn stand(&mut self, mut stand: impl FnMut(usize, &[usize]) -> Option<Stand>) {
+        for person in &mut self.content.people {
+            if let Some(given) = &mut person.given {
+                given
+                    .take(stand(person.number, &person.places), person.figure.skeleton.bones.len());
+            }
+        }
+    }
+
+    /// Shows these missiles, by the numbers of [`Self::bring_missile`]. They point along their Y.
     pub fn fly(&mut self, missiles: impl IntoIterator<Item = (usize, Affine3A)>) {
         self.content.flying.clear();
         self.content.flying.extend(missiles);
@@ -733,11 +929,12 @@ impl<'a> Stage<'a> {
         self.content.flames.burst(system, place, strength);
     }
 
-    /// Where an item is that somebody has: his place among those whom somebody else has brought, and its place
-    /// among his items. Nothing for one that is not to be seen.
-    pub fn item(&self, person: usize, item: usize) -> Option<Affine3A> {
-        let person =
-            self.content.people.iter().filter(|person| person.given.is_some()).nth(person)?;
+    /// Where an item is that somebody has, by the numbers from [`Self::bring`]. Nothing for one that is not to be
+    /// seen.
+    pub fn item(&self, number: usize, place: usize) -> Option<Affine3A> {
+        let is_he = |own: &&Dressed| own.given.is_some() && own.number == number;
+        let person = self.content.people.iter().find(is_he)?;
+        let item = person.places.iter().position(|own| *own == place)?;
         let piece = person.pieces.iter().find(|piece| piece.item == Some(item))?;
         let (anchor, _) = piece.levels.first()?.1.first()?;
         let (now, _) = person.stands(0.0, None).filter(|_| !person.hides(piece))?;

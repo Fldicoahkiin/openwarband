@@ -16,7 +16,7 @@ use openwarband_render::{
     PixelFormat, Renderer, Technique, TechniqueId, TextureId, TextureSource, TextureUse, Vertex,
 };
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
@@ -152,6 +152,13 @@ pub struct Catalog<'a> {
     pub one_lamp: HashSet<MaterialId>,
     /// Names that something asked for and nothing has, with how often.
     pub missing: BTreeMap<String, u32>,
+    /// How many places there are for meshes, once a renderer has got what was there at first. Meshes that are added
+    /// after that wait in `late`, and take the places of those that nobody needs any more.
+    places: Option<u32>,
+    late: VecDeque<(MeshId, MeshEntry<'a>)>,
+    free: Vec<MeshId>,
+    /// Meshes that were bent for somebody, such as his face. There can be any number of them.
+    bent: HashMap<MeshId, MeshKey>,
     mesh_ids: HashMap<MeshKey, MeshId>,
     material_ids: HashMap<(*const openwarband_assets::Material, bool), MaterialId>,
     texture_ids: HashMap<(PathBuf, bool), TextureId>,
@@ -167,10 +174,18 @@ impl<'a> Catalog<'a> {
             rules: vec![],
             one_lamp: HashSet::new(),
             missing: BTreeMap::new(),
+            places: None,
+            late: VecDeque::new(),
+            free: vec![],
+            bent: HashMap::new(),
             mesh_ids: HashMap::new(),
             material_ids: HashMap::new(),
             texture_ids: HashMap::new(),
         }
+    }
+
+    fn damaged(&mut self, error: &anyhow::Error) {
+        *self.missing.entry(format!("damaged {error:#}")).or_default() += 1;
     }
 
     /// `None` for what the game's files do not have, which goes on the list. Other errors stay.
@@ -186,8 +201,7 @@ impl<'a> Catalog<'a> {
     }
 
     pub fn made(&mut self, name: &str, content: MeshContent) -> MeshId {
-        self.meshes.push(MeshEntry { name: name.into(), source: MeshSource::Made(content) });
-        MeshId(self.meshes.len() as u32 - 1)
+        self.add_mesh(MeshEntry { name: name.into(), source: MeshSource::Made(content) })
     }
 
     pub fn mesh(&mut self, part: &Part<'a>) -> MeshId {
@@ -202,12 +216,45 @@ impl<'a> Catalog<'a> {
         // Shapes are compared by the bits of their numbers.
         let bits = part.shape.iter().flat_map(|shape| shape.iter());
         let bits = bits.flat_map(|(time, share)| [*time as u32, share.to_bits()]).collect();
-        *self.mesh_ids.entry((mesh.mesh, frame, mirror, turned, bits)).or_insert_with(|| {
-            let shape = part.shape.clone();
-            let source = MeshSource::Game { mesh, frame, shape, mirror, even, turned };
-            self.meshes.push(MeshEntry { name: mesh.mesh.name.clone(), source });
-            MeshId(self.meshes.len() as u32 - 1)
-        })
+        let key: MeshKey = (mesh.mesh, frame, mirror, turned, bits);
+        if let Some(id) = self.mesh_ids.get(&key) {
+            return *id;
+        }
+        let shape = part.shape.clone();
+        let is_bent = shape.is_some();
+        let source = MeshSource::Game { mesh, frame, shape, mirror, even, turned };
+        let id = self.add_mesh(MeshEntry { name: mesh.mesh.name.clone(), source });
+        if is_bent {
+            self.bent.insert(id, key.clone());
+        }
+        self.mesh_ids.insert(key, id);
+        id
+    }
+
+    fn add_mesh(&mut self, entry: MeshEntry<'a>) -> MeshId {
+        let Some(places) = &mut self.places else {
+            self.meshes.push(entry);
+            return MeshId(self.meshes.len() as u32 - 1);
+        };
+        let id = self.free.pop().unwrap_or_else(|| {
+            *places += 1;
+            MeshId(*places - 1)
+        });
+        self.late.push_back((id, entry));
+        id
+    }
+
+    /// Whether this mesh was bent for somebody.
+    pub(crate) fn is_bent(&self, mesh: MeshId) -> bool {
+        self.bent.contains_key(&mesh)
+    }
+
+    /// Gives the place of a bent mesh to another one.
+    fn forget(&mut self, mesh: MeshId) {
+        if let Some(key) = self.bent.remove(&mesh) {
+            self.mesh_ids.remove(&key);
+            self.free.push(mesh);
+        }
     }
 
     pub fn texture(&mut self, name: &str, usage: TextureUse) -> Result<Option<TextureId>> {
@@ -372,9 +419,45 @@ pub struct Loaded {
     /// Meshes that somebody wants to have, and what there is to say about their textures.
     pub contents: Vec<Option<Arc<MeshContent>>>,
     pub kept: Vec<Option<Kept>>,
-    /// In place of textures that could not be read.
+    /// In place of textures that could not be read, or are not there yet.
     white: Option<TextureId>,
+    /// The rules for light that the renderer knows, by their numbers in `techniques`.
+    ready: BTreeMap<usize, TechniqueId>,
+    /// Meshes that are there. Until then their places hold the one that shows nothing.
+    there: Vec<bool>,
+    nothing: Option<MeshId>,
+    /// Textures that are being read, and those who read them.
+    reading: HashSet<usize>,
+    readers: Option<Readers>,
     pub report: LoadReport,
+}
+
+/// Threads that read textures while pictures go on.
+struct Readers {
+    asked: mpsc::Sender<(usize, TextureEntry, TextureUse)>,
+    done: mpsc::Receiver<(usize, Result<Done>)>,
+}
+
+impl Readers {
+    fn new() -> Self {
+        let (asked, jobs) = mpsc::channel::<(usize, TextureEntry, TextureUse)>();
+        let (sender, done) = mpsc::channel();
+        let jobs = Arc::new(Mutex::new(jobs));
+        let threads = std::thread::available_parallelism().map_or(1, usize::from).clamp(2, 5) - 1;
+        for _ in 0..threads {
+            let (jobs, sender) = (jobs.clone(), sender.clone());
+            // They end when nobody can ask them any more.
+            std::thread::spawn(move || {
+                let next = || jobs.lock().ok()?.recv().ok();
+                while let Some((at, texture, usage)) = next() {
+                    if sender.send((at, read(texture, usage))).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        Self { asked, done }
+    }
 }
 
 impl Loaded {
@@ -382,7 +465,199 @@ impl Loaded {
         self.materials.into_iter().try_for_each(|id| renderer.destroy_material(id))?;
         let textures = self.textures.into_iter().filter(|&id| Some(id) != self.white);
         textures.chain(self.white).try_for_each(|id| renderer.destroy_texture(id))?;
-        self.meshes.into_iter().try_for_each(|id| renderer.destroy_mesh(id))
+        let meshes = self.meshes.into_iter().filter(|&id| Some(id) != self.nothing);
+        meshes.chain(self.nothing).try_for_each(|id| renderer.destroy_mesh(id))
+    }
+
+    /// Whether something with this mesh and this material can be drawn as it should be.
+    pub(crate) fn has(&self, mesh: MeshId, material: MaterialId) -> bool {
+        let mesh = self.there.get(mesh.0 as usize) == Some(&true);
+        mesh && (material.0 as usize) < self.materials.len()
+    }
+
+    /// Gets what the catalog has got since the last time. `until` is when the calling thread has to be back; it
+    /// makes one more thing then at most. Without it, everything is waited for. True once nothing is missing.
+    pub(crate) fn catch_up(
+        &mut self,
+        renderer: &mut Renderer,
+        catalog: &mut Catalog,
+        until: Option<Instant>,
+    ) -> Result<bool> {
+        let white = self.white.context("nothing has been loaded")?;
+        if until.is_none() {
+            // Whoever comes later may need any of the rules, and a picture has no time to make them.
+            self.ready.extend(techniques::ready(renderer, &techniques::all())?);
+        }
+        for (at, (texture, usage)) in catalog.textures.iter().enumerate().skip(self.textures.len())
+        {
+            self.textures.push(white);
+            self.kept.push(None);
+            self.reading.insert(at);
+            let readers = self.readers.get_or_insert_with(Readers::new);
+            _ = readers.asked.send((at, texture.clone(), *usage));
+        }
+        let is_time = || until.is_none_or(|until| Instant::now() < until);
+        while !self.reading.is_empty() && is_time() {
+            let Some(readers) = &self.readers else { break };
+            let done = match until {
+                None => readers.done.recv().ok(),
+                Some(_) => readers.done.try_recv().ok(),
+            };
+            let Some((at, done)) = done else { break };
+            self.reading.remove(&at);
+            match done.and_then(|done| self.texture(renderer, done)) {
+                Ok((texture, kept)) => (self.textures[at], self.kept[at]) = (texture, Some(kept)),
+                Err(error) => catalog.damaged(&error),
+            }
+        }
+        while is_time()
+            && let Some((id, MeshEntry { name, source })) = catalog.late.pop_front()
+        {
+            let made = source.content().with_context(|| format!("mesh {name}"));
+            let made = made.and_then(|content| Ok((create(renderer, &content)?, content.sphere())));
+            let at = id.0 as usize;
+            if self.meshes.len() <= at {
+                let nothing = self.nothing(renderer)?;
+                self.meshes.resize(at + 1, nothing);
+                self.spheres.resize(at + 1, Sphere::default());
+                self.contents.resize(at + 1, None);
+                self.there.resize(at + 1, false);
+            }
+            match made {
+                Ok(made) => (self.meshes[at], self.spheres[at]) = made,
+                Err(error) => catalog.damaged(&error),
+            }
+            // One that is damaged shows nothing, and nobody waits for it.
+            self.there[at] = true;
+        }
+        while self.materials.len() < catalog.materials.len() && is_time() {
+            let material = &catalog.materials[self.materials.len()].1;
+            if textures_of(material).any(|texture| self.reading.contains(&(texture.0 as usize))) {
+                break;
+            }
+            if let Some(technique) = material.technique {
+                let rule = catalog.rules[technique.id.0 as usize];
+                if !self.ready.contains_key(&rule) {
+                    self.ready.extend(techniques::ready(renderer, &[rule].into())?);
+                }
+            }
+            let material = finished(material, &self.textures, &self.ready, &catalog.rules);
+            self.materials.push(renderer.create_material(&material)?);
+        }
+        Ok(self.reading.is_empty()
+            && catalog.late.is_empty()
+            && self.materials.len() == catalog.materials.len())
+    }
+
+    /// The mesh that shows nothing.
+    fn nothing(&mut self, renderer: &mut Renderer) -> Result<MeshId> {
+        if let Some(nothing) = self.nothing {
+            return Ok(nothing);
+        }
+        let nothing = MeshData {
+            vertices: &[vertex(Vec3::ZERO, Vec3::Z, [0.0; 2]); 3],
+            indices: Indices::U16(&[0, 1, 2]),
+            dynamic: false,
+        };
+        let nothing = renderer.create_mesh(&nothing)?;
+        self.nothing = Some(nothing);
+        Ok(nothing)
+    }
+
+    fn texture(&mut self, renderer: &mut Renderer, done: Done) -> Result<(TextureId, Kept)> {
+        match done {
+            Done::Texture(bytes, small, usage) => {
+                let texture = renderer.create_texture(TextureSource::Dds(&bytes), usage)?;
+                self.report.megabytes += bytes.len() as f64 / 1e6;
+                Ok((texture, Kept::Small(small)))
+            }
+            Done::Pixels(size, pixels, usage) => {
+                let format = PixelFormat::Rgba8;
+                let texture = TextureSource::Pixels { size, format, levels: &[&pixels] };
+                let texture = renderer.create_texture(texture, usage)?;
+                self.report.megabytes += pixels.len() as f64 / 1e6;
+                Ok((texture, Kept::Pixels { size, pixels }))
+            }
+            Done::Mesh(..) => anyhow::bail!("a mesh is no texture"),
+        }
+    }
+
+    /// Frees a bent mesh that nobody needs any more, so that another one can have its place.
+    pub(crate) fn forget(
+        &mut self,
+        renderer: &mut Renderer,
+        catalog: &mut Catalog,
+        mesh: MeshId,
+    ) -> Result<()> {
+        let at = mesh.0 as usize;
+        if !catalog.is_bent(mesh) || self.there.get(at) != Some(&true) {
+            return Ok(());
+        }
+        let nothing = self.nothing(renderer)?;
+        let own = std::mem::replace(&mut self.meshes[at], nothing);
+        self.there[at] = false;
+        catalog.forget(mesh);
+        if own != nothing {
+            renderer.destroy_mesh(own)?;
+        }
+        Ok(())
+    }
+}
+
+fn create(renderer: &mut Renderer, content: &MeshContent) -> Result<MeshId> {
+    let data = MeshData {
+        vertices: &content.vertices,
+        indices: Indices::U32(&content.indices),
+        dynamic: false,
+    };
+    Ok(renderer.create_mesh(&data)?)
+}
+
+/// The textures that a material names.
+fn textures_of(material: &Material) -> impl Iterator<Item = TextureId> {
+    let own = [material.base_color, material.normal, material.specular];
+    let technique = material.technique.map(|own| [own.second, own.around]);
+    let cover = material.cover.map(|cover| {
+        let surfaces = cover.surfaces.into_iter().flatten();
+        surfaces.flat_map(|own| [Some(own.base_color), own.normal]).chain([Some(cover.mask)])
+    });
+    own.into_iter()
+        .chain(technique.into_iter().flatten())
+        .chain(cover.into_iter().flatten())
+        .flatten()
+}
+
+/// A material of a catalog with what the renderer has made of its textures and its rule.
+fn finished(
+    material: &Material,
+    textures: &[TextureId],
+    ready: &BTreeMap<usize, TechniqueId>,
+    rules: &[usize],
+) -> Material {
+    let made = |id: Option<TextureId>| id.map(|id| textures[id.0 as usize]);
+    let cover = material.cover.map(|cover| Cover {
+        mask: textures[cover.mask.0 as usize],
+        surfaces: cover.surfaces.map(|surface| {
+            surface.map(|surface| CoverSurface {
+                base_color: textures[surface.base_color.0 as usize],
+                normal: made(surface.normal),
+                ..surface
+            })
+        }),
+        ..cover
+    });
+    Material {
+        base_color: made(material.base_color),
+        normal: made(material.normal),
+        specular: made(material.specular),
+        cover,
+        technique: material.technique.map(|technique| Technique {
+            id: ready[&rules[technique.id.0 as usize]],
+            second: made(technique.second),
+            around: made(technique.around),
+            ..technique
+        }),
+        ..*material
     }
 }
 
@@ -405,17 +680,21 @@ impl Job<'_> {
                 let sphere = content.sphere();
                 Ok(Done::Mesh(content, sphere))
             }
-            Self::Texture(TextureEntry::Pixels { size, pixels }, usage) => {
-                Ok(Done::Pixels(size, pixels, usage))
-            }
-            Self::Texture(TextureEntry::File(path), usage) => {
-                let bytes = std::fs::read(&path);
-                let bytes = bytes.with_context(|| format!("texture {}", path.display()))?;
-                // Damaged files are found here, where nobody waits.
-                let image = Image::dds(&bytes);
-                let image = image.with_context(|| format!("texture {}", path.display()))?;
-                Ok(Done::Texture(bytes, Small::new(&image, usage), usage))
-            }
+            Self::Texture(texture, usage) => read(texture, usage),
+        }
+    }
+}
+
+fn read(texture: TextureEntry, usage: TextureUse) -> Result<Done> {
+    match texture {
+        TextureEntry::Pixels { size, pixels } => Ok(Done::Pixels(size, pixels, usage)),
+        TextureEntry::File(path) => {
+            let bytes = std::fs::read(&path);
+            let bytes = bytes.with_context(|| format!("texture {}", path.display()))?;
+            // Damaged files are found here, where nobody waits.
+            let image = Image::dds(&bytes);
+            let image = image.with_context(|| format!("texture {}", path.display()))?;
+            Ok(Done::Texture(bytes, Small::new(&image, usage), usage))
         }
     }
 }
@@ -540,45 +819,17 @@ pub fn load(
         close(&mut spent, renderer)
     })?;
     // A mesh that could not be read is drawn as nothing.
-    let nothing = MeshData {
-        vertices: &[vertex(Vec3::ZERO, Vec3::Z, [0.0; 2]); 3],
-        indices: Indices::U16(&[0, 1, 2]),
-        dynamic: false,
-    };
     for mesh in meshes {
-        out.meshes.push(match mesh {
-            Some(mesh) => mesh,
-            None => renderer.create_mesh(&nothing)?,
-        });
+        let mesh = mesh.map_or_else(|| out.nothing(renderer), Ok)?;
+        out.meshes.push(mesh);
     }
-    let made = |id: Option<TextureId>| id.map(|id| out.textures[id.0 as usize]);
-    let ready = techniques::ready(renderer, &catalog.rules.iter().copied().collect())?;
-    let ready: BTreeMap<usize, TechniqueId> = ready.into_iter().collect();
+    out.there = vec![true; out.meshes.len()];
+    catalog.places = Some(out.meshes.len() as u32);
+    out.ready = techniques::ready(renderer, &catalog.rules.iter().copied().collect())?
+        .into_iter()
+        .collect();
     for (_, material) in &catalog.materials {
-        let cover = material.cover.map(|cover| Cover {
-            mask: out.textures[cover.mask.0 as usize],
-            surfaces: cover.surfaces.map(|surface| {
-                surface.map(|surface| CoverSurface {
-                    base_color: out.textures[surface.base_color.0 as usize],
-                    normal: made(surface.normal),
-                    ..surface
-                })
-            }),
-            ..cover
-        });
-        let material = Material {
-            base_color: made(material.base_color),
-            normal: made(material.normal),
-            specular: made(material.specular),
-            cover,
-            technique: material.technique.map(|technique| Technique {
-                id: ready[&catalog.rules[technique.id.0 as usize]],
-                second: made(technique.second),
-                around: made(technique.around),
-                ..technique
-            }),
-            ..*material
-        };
+        let material = finished(material, &out.textures, &out.ready, &catalog.rules);
         out.materials.push(renderer.create_material(&material)?);
     }
     out.white = Some(white);

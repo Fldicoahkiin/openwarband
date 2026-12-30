@@ -60,15 +60,8 @@ fn flickers(number: u64, share: f32, seconds: f32, time: f32) -> f32 {
 }
 
 impl Shown {
-    /// Shows the particles and lamps of this moment. `soldiers` are the agents who are dressed, each with the places of
-    /// what he has among his things.
-    pub fn follow(
-        &mut self,
-        stage: &mut Stage,
-        world: &World,
-        soldiers: &[(usize, Vec<usize>)],
-        (camera, time): (&Camera, f32),
-    ) {
+    /// Shows the particles and lamps of this moment.
+    pub fn follow(&mut self, stage: &mut Stage, world: &World, (camera, time): (&Camera, f32)) {
         let Some(sight) = world.sight() else {
             stage.decorate(&[], &[]);
             return;
@@ -78,7 +71,7 @@ impl Shown {
         for hanging in sight.hanging() {
             let holder = match hanging.holder {
                 Holder::Place(position) => Some(frame(&position)),
-                Holder::Item { agent, kind } => held(stage, world, soldiers, agent, kind),
+                Holder::Item { agent, kind } => held(stage, world, agent, kind),
                 // The stage has read these from the table by itself.
                 Holder::Prop(_) if hanging.of_scene => None,
                 Holder::Prop(prop) => world.prop_place(prop),
@@ -158,18 +151,9 @@ impl Shown {
 }
 
 /// Where an item is that somebody holds or wears, if it is to be seen.
-fn held(
-    stage: &Stage,
-    world: &World,
-    soldiers: &[(usize, Vec<usize>)],
-    agent: i64,
-    kind: u32,
-) -> Option<Affine3A> {
+fn held(stage: &Stage, world: &World, agent: i64, kind: u32) -> Option<Affine3A> {
     let agent = usize::try_from(agent).ok()?;
-    let own = world.shown_item(agent, kind)?;
-    let person = soldiers.iter().position(|(own, _)| *own == agent)?;
-    let item = soldiers[person].1.iter().position(|place| *place == own)?;
-    stage.item(person, item)
+    stage.item(agent, world.shown_item(agent, kind)?)
 }
 
 /// The light of the sky over a scene, for scripts that ask for it.

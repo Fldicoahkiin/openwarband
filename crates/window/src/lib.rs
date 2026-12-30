@@ -12,6 +12,7 @@ mod memory;
 pub mod models;
 pub mod over;
 mod pad;
+pub mod people;
 pub mod pictures;
 mod reach;
 pub mod session;
