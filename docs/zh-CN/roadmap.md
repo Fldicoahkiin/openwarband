@@ -153,7 +153,7 @@ Vulkan 和 Direct3D 11 一直都维护，Vulkan 决定画面能做到多好。
 | [ ] 换动作，按条件选动作 | Nemesis、Pandora、Open Animation Replacer | [文字文件](motion.md)写明什么时候用哪个动作，存盘就生效，不用生成 |
 | [ ] 换掉整套画面 | ENB、Community Shaders | 画面的每一步都能换成作者的着色器，或者在中间加一步 |
 | [ ] 头发、布料和身体的物理 | HDT-SMP | 引擎自带，写在模型的说明里 |
-| [ ] 捏脸、口型和表情 | RaceMenu | 引擎提供脸的变形和随时间变化的轨道，具体的口型由插件给出 |
+| [ ] 捏脸、口型和表情 | RaceMenu | 引擎提供脸的变形和随时间变化的轨道，具体的口型由插件给出，用 SuWanyi1861（夜幕）的 [ACWR-LipSync](https://github.com/SuWanyi1861/English-mouth-shapes-) 里的 40 个口型 |
 | [ ] 远处的景物 | DynDOLOD | 引擎自己生成 |
 | [ ] 出错时知道是谁的问题 | Crash Logger | 报告里写明是哪个模组、哪个脚本、第几条 |
 

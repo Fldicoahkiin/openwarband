@@ -153,7 +153,7 @@ Over more than ten years, authors and players of Skyrim have filled the gaps bel
 | [ ] Replacing movements, and choosing them by conditions | Nemesis, Pandora, Open Animation Replacer | A [text file](motion.md) says when which movement is used. It works as soon as it is saved, and nothing has to be generated |
 | [ ] Replacing the whole picture | ENB, Community Shaders | Every step of the picture can be exchanged for a shader of the author, and steps can be added in between |
 | [ ] Physics of hair, cloth and bodies | HDT-SMP | Part of the engine, described next to the model |
-| [ ] Faces, lips and expressions | RaceMenu | The engine deforms faces and plays tracks over time. The shapes of the lips come from a plugin |
+| [ ] Faces, lips and expressions | RaceMenu | The engine deforms faces and plays tracks over time. The shapes of the lips come from a plugin with the 40 shapes of [ACWR-LipSync](https://github.com/SuWanyi1861/English-mouth-shapes-) by SuWanyi1861（夜幕） |
 | [ ] Things far away | DynDOLOD | The engine makes them itself |
 | [ ] Knowing whose fault an error is | Crash Logger | The report names the module, the script and the line |
 
