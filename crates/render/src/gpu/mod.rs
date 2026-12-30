@@ -123,6 +123,9 @@ pub(crate) enum Format {
     Bc2Srgb,
     Bc3,
     Bc3Srgb,
+    Bc5,
+    Bc7,
+    Bc7Srgb,
 }
 
 impl Format {
@@ -142,6 +145,7 @@ impl Format {
             Self::Rgba16Float => (1, 8),
             Self::Bc1 | Self::Bc1Srgb => (4, 8),
             Self::Bc2 | Self::Bc2Srgb | Self::Bc3 | Self::Bc3Srgb => (4, 16),
+            Self::Bc5 | Self::Bc7 | Self::Bc7Srgb => (4, 16),
         }
     }
 

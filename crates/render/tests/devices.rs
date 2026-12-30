@@ -150,6 +150,7 @@ on_each_backend! {
     black_adds_nothing_even_where_surfaces_shine
     a_mask_says_how_much_covers_a_surface
     textures_can_be_brighter_than_white
+    textures_can_be_blocks_of_newer_kinds
     normal_maps_can_have_two_channels
     a_normal_map_is_as_steep_as_the_material_says
     a_texture_says_where_metal_is_and_how_rough
@@ -481,6 +482,30 @@ fn textures_can_be_brighter_than_white(api: Api) {
     let draws = [bench.draw(mesh, &Material { base_color: Some(texture), ..Default::default() })];
     let seen = bench.radiance(&frame(&draws));
     assert!(close(seen, [2.0, 0.5, 8.0]), "{seen:?}");
+}
+
+fn textures_can_be_blocks_of_newer_kinds(api: Api) {
+    let mut bench = Bench::new(api, TargetFormat::Rgba16Float);
+    let mesh = bench.mesh(&square(0.0, 0.0), false);
+    // The first is 201, 121 and 41, and the second 255 and 128.
+    let ends = [100u128, 60, 20, 127];
+    let both = ends.iter().enumerate().map(|(c, end)| (end | end << 7) << (7 + 14 * c));
+    let color = (1 << 6 | both.sum::<u128>() | 0b11 << 63).to_le_bytes();
+    let slopes = [[255, 255, 0, 0, 0, 0, 0, 0], [128, 128, 0, 0, 0, 0, 0, 0]].concat();
+    let numbers = [201.0, 121.0, 41.0].map(|c| c / 255.0);
+    let kinds = [
+        (PixelFormat::Bc7, &color[..], TextureUse::Data, numbers),
+        (PixelFormat::Bc7, &color[..], TextureUse::Color, [0.584, 0.191, 0.022]),
+        (PixelFormat::Bc5, &slopes[..], TextureUse::Data, [1.0, 128.0 / 255.0, 0.0]),
+    ];
+    for (format, block, usage, wanted) in kinds {
+        let source = TextureSource::Pixels { size: [4, 4], format, levels: &[block] };
+        let texture = bench.renderer.create_texture(source, usage).unwrap();
+        let material = Material { base_color: Some(texture), ..Default::default() };
+        let draws = [bench.draw(mesh, &material)];
+        let seen = bench.radiance(&frame(&draws));
+        assert!(close(seen, wanted), "{format:?} {usage:?}: {seen:?}");
+    }
 }
 
 fn a_mask_says_how_much_covers_a_surface(api: Api) {

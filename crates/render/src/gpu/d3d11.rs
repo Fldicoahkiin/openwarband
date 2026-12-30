@@ -225,6 +225,9 @@ fn format(format: Format) -> DXGI_FORMAT {
         Format::Bc2Srgb => DXGI_FORMAT_BC2_UNORM_SRGB,
         Format::Bc3 => DXGI_FORMAT_BC3_UNORM,
         Format::Bc3Srgb => DXGI_FORMAT_BC3_UNORM_SRGB,
+        Format::Bc5 => DXGI_FORMAT_BC5_UNORM,
+        Format::Bc7 => DXGI_FORMAT_BC7_UNORM,
+        Format::Bc7Srgb => DXGI_FORMAT_BC7_UNORM_SRGB,
     }
 }
 

@@ -953,6 +953,10 @@ impl Renderer {
             (PixelFormat::Bc2, TextureUse::Data) => Format::Bc2,
             (PixelFormat::Bc3, TextureUse::Color) => Format::Bc3Srgb,
             (PixelFormat::Bc3, TextureUse::Data) => Format::Bc3,
+            // Two numbers without a colour.
+            (PixelFormat::Bc5, _) => Format::Bc5,
+            (PixelFormat::Bc7, TextureUse::Color) => Format::Bc7Srgb,
+            (PixelFormat::Bc7, TextureUse::Data) => Format::Bc7,
         };
         let desc = TextureDesc { levels, ..TextureDesc::target(size, format) };
         let texture = self.device.create_texture(&desc)?;

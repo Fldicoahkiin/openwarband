@@ -20,6 +20,10 @@ pub enum PixelFormat {
     Bc2,
     /// DXT5
     Bc3,
+    /// Red and green alone, for slopes. A [`Technique`](crate::Technique) has to read it, since the usual rules take
+    /// normal maps with three numbers, or with the slope in alpha and green.
+    Bc5,
+    Bc7,
     /// Four half floats, linear.
     Rgba16Float,
 }
@@ -41,7 +45,7 @@ impl PixelFormat {
             Self::Rgba8 => width * height * 4,
             Self::Rgba16Float => width * height * 8,
             Self::Bc1 => blocks * 8,
-            Self::Bc2 | Self::Bc3 => blocks * 16,
+            Self::Bc2 | Self::Bc3 | Self::Bc5 | Self::Bc7 => blocks * 16,
         }
     }
 }
@@ -199,6 +203,48 @@ impl Image {
     }
 }
 
+impl Image {
+    /// The pixels of a level, with four bytes each. Colours brighter than white become white.
+    pub fn plain(&self, index: usize) -> Vec<u8> {
+        let Some(bytes) = self.levels.get(index) else { return vec![] };
+        let [width, height] = self.level_size(index).map(|edge| edge as usize);
+        if self.format == PixelFormat::Rgba8 {
+            return bytes.clone();
+        }
+        let mut out = vec![0; width * height * 4];
+        if matches!(self.format, PixelFormat::Bc5 | PixelFormat::Bc7) {
+            for (n, block) in bytes.as_chunks::<16>().0.iter().enumerate() {
+                let mut pixels = [0; 64];
+                block_pixels(self.format, block, &mut pixels);
+                let (left, top) = (n % width.div_ceil(4) * 4, n / width.div_ceil(4) * 4);
+                let across = (width - left).min(4) * 4;
+                for (y, row) in pixels.as_chunks::<16>().0.iter().enumerate().take(height - top) {
+                    let at = ((top + y) * width + left) * 4;
+                    out[at..at + across].copy_from_slice(&row[..across]);
+                }
+            }
+            return out;
+        }
+        for (n, pixel) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let color = self.pixel(index, (n % width) as u32, (n / width) as u32);
+            *pixel = color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
+        }
+        out
+    }
+}
+
+/// The sixteen pixels of a block of BC5 or BC7, as RGBA.
+fn block_pixels(format: PixelFormat, block: &[u8], pixels: &mut [u8; 64]) {
+    if format == PixelFormat::Bc7 {
+        return bcdec_rs::bc7(block, pixels, 16);
+    }
+    let mut slopes = [0; 32];
+    bcdec_rs::bc5(block, &mut slopes, 8, false);
+    for (pixel, slope) in pixels.as_chunks_mut::<4>().0.iter_mut().zip(slopes.as_chunks::<2>().0) {
+        *pixel = [slope[0], slope[1], 0, 255];
+    }
+}
+
 fn half(bits: u16) -> f32 {
     let size = match bits >> 10 & 31 {
         0 => f32::from(bits & 1023) * 2f32.powi(-24),
@@ -210,6 +256,11 @@ fn half(bits: u16) -> f32 {
 
 /// One of the sixteen pixels of a compressed block, counted row by row.
 fn block_pixel(format: PixelFormat, block: &[u8], i: usize) -> [f32; 4] {
+    if matches!(format, PixelFormat::Bc5 | PixelFormat::Bc7) {
+        let mut pixels = [0; 64];
+        block_pixels(format, block, &mut pixels);
+        return std::array::from_fn(|c| f32::from(pixels[i * 4 + c]) / 255.0);
+    }
     let (alpha, color) = block.split_at(block.len() - 8);
     let ends = [0, 2].map(|at| u16::from_le_bytes([color[at], color[at + 1]]));
     let [a, b] = ends.map(|end| {
@@ -304,6 +355,25 @@ mod tests {
         let pixels = four(PixelFormat::Bc3, &block);
         assert_eq!([pixels[0][3], pixels[1][3]], [1.0, 0.0]);
         assert!((pixels[2][3] - 6.0 / 7.0).abs() < 1e-6, "{}", pixels[2][3]);
+    }
+
+    #[test]
+    fn newer_blocks_have_pixels_too() {
+        // Mode 6, whose ends are both the same: seven bits for each end of each channel, and one more for all.
+        let ends = [100u128, 60, 20, 127];
+        let both = ends.iter().enumerate().map(|(c, end)| (end | end << 7) << (7 + 14 * c));
+        let block = (1 << 6 | both.sum::<u128>() | 0b11 << 63).to_le_bytes();
+        let color = [201.0, 121.0, 41.0, 255.0].map(|c: f32| c / 255.0);
+        assert_eq!(four(PixelFormat::Bc7, &block), [color; 4]);
+        // Red is 255 but for the second pixel, where it is 0, and green 128 everywhere.
+        let block = [[255, 0, 0b1000, 0, 0, 0, 0, 0], [128, 128, 0, 0, 0, 0, 0, 0]].concat();
+        let green = 128.0 / 255.0;
+        let pixels = four(PixelFormat::Bc5, &block);
+        assert_eq!(pixels[..2], [[1.0, green, 0.0, 1.0], [0.0, green, 0.0, 1.0]]);
+        // An edge of 6 pixels takes two blocks, and the second one has two columns.
+        let image = Image { size: [6, 1], format: PixelFormat::Bc5, levels: vec![block.repeat(2)] };
+        let red: Vec<u8> = image.plain(0).iter().step_by(4).copied().collect();
+        assert_eq!(red, [255, 0, 255, 255, 255, 0]);
     }
 
     #[test]

@@ -566,6 +566,9 @@ fn format(format: Format) -> vk::Format {
         Format::Bc2Srgb => vk::Format::BC2_SRGB_BLOCK,
         Format::Bc3 => vk::Format::BC3_UNORM_BLOCK,
         Format::Bc3Srgb => vk::Format::BC3_SRGB_BLOCK,
+        Format::Bc5 => vk::Format::BC5_UNORM_BLOCK,
+        Format::Bc7 => vk::Format::BC7_UNORM_BLOCK,
+        Format::Bc7Srgb => vk::Format::BC7_SRGB_BLOCK,
     }
 }
 

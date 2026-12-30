@@ -134,7 +134,7 @@ The size of the picture belongs to the target, not to the frame. An `Rgba16Float
 - Right-handed world, Z up, metres. Characters face +Y with their right hand towards +X. These are the axes in Warband's files, so assets need no conversion.
 - Matrices are three rows of four numbers, applied to column vectors. The fourth number of a row is the translation.
 - Counter-clockwise triangles face the viewer.
-- UV origin is the top left of the image. Normal map green points down the image. A normal map holds red, green and blue, or alpha and green with nothing in blue, as DXT5 is often used.
+- UV origin is the top left of the image. Normal map green points down the image. A normal map holds red, green and blue, or alpha and green with nothing in blue, as DXT5 is often used. BC5 holds red and green alone, and only [techniques](#techniques) read it.
 - `Vertex::tangent.w` is the sign that makes `cross(normal, tangent) * w` point down the image. A tangent of zeros leaves the normal map out.
 - Colours in a `Frame` are linear. Vertex colours and colour textures are sRGB.
 - Depth is reversed: 1 at the near plane, 0 at the far plane.
