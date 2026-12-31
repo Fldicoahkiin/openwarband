@@ -3,7 +3,7 @@
 use crate::{Access, Done, Failure, list, number, object, words};
 use openwarband_layers::{Desk, Who};
 use openwarband_mission::{About, RULES};
-use openwarband_play::Play;
+use openwarband_play::{Handle, Play, Reading};
 use openwarband_script::{Aim, DEEDS, Decider, Handed, Machine, Seen, operations};
 use openwarband_table::meant;
 use openwarband_words::{Language, Words, say};
@@ -19,6 +19,39 @@ const MOST_NEAR: usize = 40;
 
 fn bad(why: Words, help: Words) -> Failure {
     Failure::new("bad_argument", why, help)
+}
+
+/// A screen as somebody reads it who does not see it.
+fn told_of(reading: &Reading) -> Value {
+    let handle = |handle: &Handle| {
+        let mut told = Map::new();
+        let texts = [("press", &handle.name), ("text", &handle.text), ("beside", &handle.beside)];
+        for (name, text) in texts {
+            if !text.is_empty() {
+                // What is written into has a name of its own.
+                let name = if handle.kind == "field" && name == "press" { "write" } else { name };
+                told.insert(name.into(), text.clone().into());
+            }
+        }
+        if handle.kind != "button" {
+            told.insert("kind".into(), handle.kind.into());
+        }
+        if ["check", "choice", "number"].contains(&handle.kind) {
+            told.insert("value".into(), json!(handle.value));
+        }
+        if !handle.items.is_empty() {
+            told.insert("items".into(), json!(handle.items));
+        }
+        if handle.line > 1 {
+            told.insert("line".into(), json!(handle.line));
+        }
+        if !handle.is_on {
+            told.insert("off".into(), json!(true));
+        }
+        Value::Object(told)
+    };
+    let buttons: Vec<Value> = reading.handles.iter().map(handle).collect();
+    json!({ "name": reading.name, "texts": reading.texts, "buttons": buttons })
 }
 
 fn no_module() -> Failure {
@@ -317,6 +350,20 @@ pub fn ask(play: &mut Play, arguments: &Map<String, Value>, language: Language) 
             None => call(&mut module.machine, name, given)?,
         });
     }
+    let reads =
+        || say!("`screen` in the answer says what is there", "回答里的 `screen` 写着上面有什么");
+    if let Some(fields) = arguments.get("write").and_then(Value::as_object) {
+        for (field, text) in fields {
+            let text = text.as_str().map_or_else(|| text.to_string(), str::to_owned);
+            module.write_on_screen(field, &text).map_err(|why| bad(why, reads()))?;
+        }
+    }
+    let presses = words(arguments, "press");
+    if let Some(what) = presses {
+        let line = number(arguments, "line").map_or(1, |line| line as usize);
+        let pressed = module.press_on_screen(what, line, number(arguments, "value"));
+        pressed.map_err(|why| bad(why, reads()))?;
+    }
     if let Some(choice) = number(arguments, "choose") {
         choose(&mut module.machine, choice)?;
         module.settle();
@@ -335,6 +382,14 @@ pub fn ask(play: &mut Play, arguments: &Map<String, Value>, language: Language) 
         told.insert("map".into(), map(&module.machine, near));
     }
     told.extend(shown_now(&module.machine));
+    // The bar below the map is always there, and menus and talks have been told already.
+    let asks = presses.is_some() || arguments.contains_key("write");
+    let reading = module
+        .reading()
+        .filter(|reading| asks || !["map", "menu", "talk"].contains(&reading.name.as_str()));
+    if let Some(reading) = reading {
+        told.insert("screen".into(), told_of(&reading));
+    }
     let mistakes = module.machine.new_mistakes();
     let said = module.told();
     if !said.is_empty() {

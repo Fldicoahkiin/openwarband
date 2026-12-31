@@ -183,8 +183,14 @@ impl Machine {
     /// [`openwarband_screens::draw`]. The answer is another press on a screen of the engine, for whoever has put
     /// its name into [`Self::takes`].
     pub fn touch(&mut self, act: &Act, spots: &[Spot]) -> Option<Press> {
+        let happened = self.screens.act(act, spots);
+        self.hear_of(happened)
+    }
+
+    /// Does what comes of something that has happened on the screens. The answer is a press that is for others.
+    pub fn hear_of(&mut self, all: Vec<Happened>) -> Option<Press> {
         let mut other = None;
-        for happened in self.screens.act(act, spots) {
+        for happened in all {
             if happened.presentation >= 0 {
                 self.trigger(happened);
                 continue;

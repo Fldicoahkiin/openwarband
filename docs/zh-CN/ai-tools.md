@@ -20,7 +20,7 @@
 | [`call([function][, arguments])`](#call) | 调用插件能用的函数 |  | 测试 |
 | [`rules()`](#rules) | 列出任务里由引擎决定的事，和现在是谁在决定 |  | 测试 |
 | [`layers([line])`](#layers) | 说明哪些插件叠在模组上面、谁改了什么、哪里冲突，也能换掉下次启动要用的插件 | 是 | 测试 |
-| [`module([find][, call][, values][, choose][, go][, near][, hours][, show][, save])`](#module) | 运行正在玩的模组里的操作和脚本，在菜单和对话里做选择，查看寄存器和变量 | 是 | 测试 |
+| [`module([find][, call][, values][, choose][, write][, press][, line][, value][, go][, near][, hours][, show][, save])`](#module) | 运行正在玩的模组里的操作和脚本，在菜单和对话里做选择，查看寄存器和变量 | 是 | 测试 |
 | [`find([of][, name][, kind][, least][, most][, near][, within][, page][, picture])`](#find) | 找场景里的物件，或者能放进场景的东西 |  | 编辑 |
 | [`edit([do][, script][, page])`](#edit) | 改场景，说明带来了哪些问题，也能撤销 | 是 | 编辑 |
 | [`view(at[, from][, above][, numbers][, before][, width])`](#view) | 从任何位置或者从正上方看场景的一处，也能对比最后一步的前后 |  | 编辑 |
@@ -257,7 +257,7 @@
 | `found` | 表，不一定有 | 找到的东西：`name` 和玩家看到的 `text`。 |
 
 <a id="module"></a>
-## `module([find][, call][, values][, choose][, go][, near][, hours][, show][, save])`
+## `module([find][, call][, values][, choose][, write][, press][, line][, value][, go][, near][, hours][, show][, save])`
 
 运行正在玩的模组里的操作和脚本，在菜单和对话里做选择，查看寄存器和变量。游戏要用 `--campaign` 启动。
 
@@ -267,6 +267,10 @@
 | `call` | 文字，可以不写 | 一个操作，例如 `troop_get_slot`；一个脚本，例如 `script_game_start`；或者玩家拿的一个主意，例如 `manage.buy`，见 [`game.manage`](script-api.md#manage)。 |
 | `values` | 一串数字和文字，可以不写 | 它的参数，次序和 module system 里一样。操作存结果的位置写 0。数要是整数。 |
 | `choose` | 大于 0 的数字，可以不写 | 选打开的菜单里第几个选项，或者对话里第几句回答，从 1 数起。对话里没有回答可选时，写任何数都是继续。 |
+| `write` | 表，可以不写 | 往最上面那一屏的输入框里写字，名称照 `screen` 里的写，例如建角色时写 `{ "name": "Ada" }`。 |
+| `press` | 文字，可以不写 | 写完再按那一屏上的一个按钮：写 `screen` 里它的 `press`，例如 `raise_skill`，或者写按钮上的文字。 |
+| `line` | 大于 0 的数字，可以不写 | 有好几个一样的按钮时按第几个，最上面的是 1。 |
+| `value` | 数字，可以不写 | `press` 的是数字或选项时，改成这个值。选项从 0 数起。 |
 | `go` | 文字，可以不写 | 让玩家的队伍在大地图上走：去某支队伍，写 `p_town_6` 这样的名称或编号；或者去一个位置，例如 `12.5 -40`。走到、有菜单打开，或者 `hours` 过完时停下。 |
 | `near` | 数字，可以不写 | 列出玩家看得到的队伍，只列离自己这么远以内的，近的在前，最多 40 支。 |
 | `hours` | 大于 0 的数字，可以不写 | 在那以后让地图上过几个小时，触发器照常运行。最多 72；写了 `go` 又不写这个，也是 72。菜单或对话打开时，时间不走。 |
@@ -288,6 +292,7 @@
 | `map` | 表，不一定有 | 写了 `go` 或 `near` 时有：玩家队伍的位置 `place`、一天里的几点 `hour`、是不是夜里 `night`、每小时走多远 `speed`；写了 `near` 时还有 `parties`，每支队伍有 `party`、`name`、距离 `far`、人数 `people` 和与玩家的关系 `relation`。 |
 | `menu` | 表，不一定有 | 打开的菜单：`id`、`text` 和 `choices`。 |
 | `talk` | 表，不一定有 | 正在进行的对话：`with` 是和谁说话，`speaker` 是谁说的这一句，`text` 是内容，`answers` 是可选的回答。 |
+| `screen` | 表，不一定有 | 最上面的一屏，例如建角色的窗口：名称 `name`；从上到下一行一行的文字 `texts`；按钮 `buttons`，每个有 `press` 或 `write`、上面的文字 `text`、同一行的其他文字 `beside`，需要时还有 `kind`、`value`、`items`、`line` 和 `off`。大地图下面那一条只在用过 `press` 以后才写出来。 |
 | `said` | 一串文字，不一定有 | 这段时间模组对玩家说的话。 |
 | `mistakes` | 一串文字，不一定有 | 脚本里新出现的错误，写明哪个脚本、第几个操作，从 0 数起。 |
 

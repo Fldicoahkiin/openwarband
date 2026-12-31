@@ -598,6 +598,30 @@ pub const TOOLS: &[Function] = &[
                 "选打开的菜单里第几个选项，或者对话里第几句回答，从 1 数起。对话里没有回答可选时，写任何数都是继续。",
             ),
             maybe(
+                "write",
+                Kind::Table,
+                "Writes into fields of the uppermost screen, by their names in `screen`, such as `{ \"name\": \"Ada\" }` for a new character.",
+                "往最上面那一屏的输入框里写字，名称照 `screen` 里的写，例如建角色时写 `{ \"name\": \"Ada\" }`。",
+            ),
+            maybe(
+                "press",
+                Kind::Text,
+                "Presses a button of that screen after that. Take its `press` from `screen`, such as `raise_skill`, or the text on it.",
+                "写完再按那一屏上的一个按钮：写 `screen` 里它的 `press`，例如 `raise_skill`，或者写按钮上的文字。",
+            ),
+            maybe(
+                "line",
+                Kind::Size,
+                "Which one, if there are several of them, from 1 at the top.",
+                "有好几个一样的按钮时按第几个，最上面的是 1。",
+            ),
+            maybe(
+                "value",
+                Kind::Number,
+                "The value that `press` gives to a number or a choice. Choices are counted from 0.",
+                "`press` 的是数字或选项时，改成这个值。选项从 0 数起。",
+            ),
+            maybe(
                 "go",
                 Kind::Text,
                 "Sends the player's party over the map: to a party, by its name such as `p_town_6` or its number, or to a place such as `12.5 -40`. It goes on until it is there, a menu opens, or `hours` are over.",
@@ -680,6 +704,12 @@ pub const TOOLS: &[Function] = &[
                     Kind::Table,
                     "The talk that goes on: `with` whom, the `speaker` of the last line, its `text`, and the `answers`.",
                     "正在进行的对话：`with` 是和谁说话，`speaker` 是谁说的这一句，`text` 是内容，`answers` 是可选的回答。",
+                ),
+                maybe(
+                    "screen",
+                    Kind::Table,
+                    "The uppermost screen, such as that for a new character: its `name`, its `texts` row by row from the top, and its `buttons`. Each of them has `press` or `write`, the `text` on it, the texts `beside` it, and where they are not as usual its `kind`, `value`, `items`, `line` and `off`. The bar below the map is only told after `press`.",
+                    "最上面的一屏，例如建角色的窗口：名称 `name`；从上到下一行一行的文字 `texts`；按钮 `buttons`，每个有 `press` 或 `write`、上面的文字 `text`、同一行的其他文字 `beside`，需要时还有 `kind`、`value`、`items`、`line` 和 `off`。大地图下面那一条只在用过 `press` 以后才写出来。",
                 ),
                 maybe(
                     "said",

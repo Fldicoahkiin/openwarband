@@ -6,7 +6,7 @@ mod small;
 #[allow(dead_code)]
 mod support;
 
-use openwarband_play::{Host, Module, Options, Play, Recording, World};
+use openwarband_play::{Host, Language, Module, Options, Play, Recording, World};
 use openwarband_screens::{Blending, Font, Shape, ShapeCorner, Shelf};
 use small::Module as Small;
 use std::{path::PathBuf, rc::Rc};
@@ -379,6 +379,50 @@ fn the_window_of_the_character_spends_points_while_time_stands_still() {
     // Behind a closed window nothing is touched any more.
     click(&mut play, [80.0, 520.0]);
     assert_eq!(now(&play), (vec![5, 7, 7, 8], 1, false));
+}
+
+/// As an AI does it, which has the texts of a screen and not its picture.
+#[test]
+fn somebody_who_only_reads_a_screen_can_press_and_write() {
+    let folder = Folder::new("screens-read");
+    let page = presses(
+        "{ \"input\", write = \"name\", most = 5, at = { 600, 600 } },
+         { \"text\", text = \"{attribute_points} left\", at = { 100, 720 } },
+         { \"box\", name = \"attributes\", at = { 100, 300 }, size = { 0, 400 }, step = 100, each = { \"box\",
+           { \"text\", text = \"{text} {value}\" },
+           { \"button\", style = \"tab\", at = { 300, 0 }, text = \"+\", press = \"raise_attribute\" } } },",
+        &["reset", "done"],
+    );
+    folder.write("modules/Small/screens/character.lua", &page);
+    let mut play = game(&folder);
+    play.plugins.refresh();
+    click(&mut play, line(1));
+    {
+        let mut world = play.plugins.world_mut();
+        let player = &mut world.module.as_mut().unwrap().machine.state.campaign.troops[0];
+        (player.points, player.attributes) = ([2, 0, 0], vec![5, 6, 7, 8]);
+    }
+    tap(&mut play, "c");
+    let mut world = play.plugins.world_mut();
+    let module = world.module.as_mut().unwrap();
+    module.press_on_screen("raise_attribute", 2, None).unwrap();
+    let read = module.reading().unwrap();
+    assert_eq!(read.name, "character");
+    assert_eq!(read.texts[0], "1 left");
+    let raises: Vec<_> = read.handles.iter().filter(|h| h.name == "raise_attribute").collect();
+    assert_eq!(raises.iter().map(|handle| handle.line).collect::<Vec<_>>(), [1, 2, 3, 4]);
+    assert!(raises[1].beside.ends_with('7'), "{:?}", raises[1]);
+    // Whatever is there is said to somebody who asks for something else.
+    let why = module.press_on_screen("sell", 1, None).unwrap_err();
+    assert!(why.pick(Language::English).contains("raise_attribute"), "{why:?}");
+    module.write_on_screen("name", "Adalbert").unwrap();
+    module.write_on_screen("name", "Berta").unwrap();
+    let read = module.reading().unwrap();
+    let field = read.handles.iter().find(|handle| handle.kind == "field").unwrap();
+    assert_eq!((field.name.as_str(), field.text.as_str()), ("name", "Berta"));
+    // Its text does as well as its name.
+    module.press_on_screen("done", 1, None).unwrap();
+    assert!(!module.machine.waits_for_player());
 }
 
 #[test]

@@ -9,7 +9,7 @@ use crate::{
     windows::{self, Windows},
 };
 use openwarband_net::{Key, Visitor};
-use openwarband_screens::{Act, Data, Datum, Shelf, draw};
+use openwarband_screens::{Act, Data, Datum, Handle, Happened, Press, Reading, Shelf, draw};
 use openwarband_script::{
     CAMP, Event as Told, Handed, Machine, Making, Newcomer, Rules, State, Translation,
 };
@@ -591,46 +591,118 @@ impl Module {
             let press = self.machine.touch(&act, &spots);
             // Something about the state of its page may have changed as well.
             self.touch_windows();
-            let Some(press) = press else { continue };
-            if self.press_window(&press) || self.open_by_name(&press.name) {
-                continue;
-            }
-            match press.name.as_str() {
-                "new_game" => self.begin(),
-                "load_game" => {
-                    self.refuse_load(String::new());
-                    self.saved = self.saved_games();
-                    self.front = Front::Saves;
-                }
-                "options" => self.front = Front::Options,
-                "multiplayer" if self.online.is_some() => self.show_servers(),
-                "find_servers" => self.online.iter_mut().for_each(|online| online.look(true)),
-                "join" => self.join(),
-                "back" | "done" => {
-                    self.front = Front::Menu;
-                    self.online.iter_mut().for_each(|online| online.look(false));
-                }
-                "restore" => self.with_save(Self::load_game),
-                "restore_all_the_same" => self.with_save(Self::load_all_the_same),
-                "delete_save" => self.with_save(Self::delete_game),
-                "choose_save" => self.refuse_load(String::new()),
-                "custom_battle" => {
-                    // What it does to the campaign does not last.
-                    self.before.get_or_insert_with(|| Box::new(self.machine.state.clone()));
-                    self.machine.quick_start();
-                    self.open_presentation(CUSTOM_BATTLE);
-                }
-                "credits" => self.open_presentation(CREDITS),
-                "quit" => self.quits = true,
-                "camp" if self.is_free() => self.machine.camp(),
-                "reports" if self.is_free() => self.show_reports(),
-                "camp" | "reports" => {}
-                // Everything else on the options is one of them.
-                _ => self.chosen.push((press.name, press.value)),
-            }
-            self.show_first();
-            self.show_options_page();
+            press.into_iter().for_each(|press| self.press(press));
         }
+    }
+
+    /// Does what the player has pressed on a screen of the engine.
+    fn press(&mut self, press: Press) {
+        if self.press_window(&press) || self.open_by_name(&press.name) {
+            return;
+        }
+        match press.name.as_str() {
+            "new_game" => self.begin(),
+            "load_game" => {
+                self.refuse_load(String::new());
+                self.saved = self.saved_games();
+                self.front = Front::Saves;
+            }
+            "options" => self.front = Front::Options,
+            "multiplayer" if self.online.is_some() => self.show_servers(),
+            "find_servers" => self.online.iter_mut().for_each(|online| online.look(true)),
+            "join" => self.join(),
+            "back" | "done" => {
+                self.front = Front::Menu;
+                self.online.iter_mut().for_each(|online| online.look(false));
+            }
+            "restore" => self.with_save(Self::load_game),
+            "restore_all_the_same" => self.with_save(Self::load_all_the_same),
+            "delete_save" => self.with_save(Self::delete_game),
+            "choose_save" => self.refuse_load(String::new()),
+            "custom_battle" => {
+                // What it does to the campaign does not last.
+                self.before.get_or_insert_with(|| Box::new(self.machine.state.clone()));
+                self.machine.quick_start();
+                self.open_presentation(CUSTOM_BATTLE);
+            }
+            "credits" => self.open_presentation(CREDITS),
+            "quit" => self.quits = true,
+            "camp" if self.is_free() => self.machine.camp(),
+            "reports" if self.is_free() => self.show_reports(),
+            "camp" | "reports" => {}
+            // Everything else on the options is one of them.
+            _ => self.chosen.push((press.name, press.value)),
+        }
+        self.show_first();
+        self.show_options_page();
+    }
+
+    /// What the uppermost screen says, and what the player can do there.
+    pub fn reading(&self) -> Option<Reading> {
+        self.machine.screens.read(&self.machine.pages)
+    }
+
+    /// Something of the uppermost screen, by its name or by what stands on it, and in which line there are several.
+    fn handle(&self, what: &str, line: usize, is_field: bool) -> Result<Handle, Words> {
+        let handles = self.reading().map(|reading| reading.handles).unwrap_or_default();
+        let handles = handles.into_iter().filter(|handle| (handle.kind == "field") == is_field);
+        let handles: Vec<_> = handles.collect();
+        let is = |name: &str| !name.is_empty() && name.eq_ignore_ascii_case(what.trim());
+        let find = |of: fn(&Handle) -> &str| {
+            handles.iter().filter(|handle| is(of(handle))).nth(line.max(1) - 1)
+        };
+        let found = find(|handle| &handle.name).or_else(|| find(|handle| &handle.text));
+        let Some(handle) = found else {
+            let named = |handle: &Handle| match handle.name.is_empty() {
+                true => handle.text.clone(),
+                false => handle.name.clone(),
+            };
+            let mut names: Vec<_> = handles.iter().map(named).collect();
+            names.dedup();
+            let there = names.join(", ");
+            return Err(say!(
+                "there is no `{what}` in line {line}. There are: {there}",
+                "第 {line} 行没有 `{what}`。现在有：{there}"
+            ));
+        };
+        if !handle.is_on {
+            return Err(say!("`{what}` is off now", "`{what}` 现在按不了"));
+        }
+        Ok(handle.clone())
+    }
+
+    /// Presses a button of the uppermost screen, or gives a number or a choice there this value.
+    pub fn press_on_screen(
+        &mut self,
+        what: &str,
+        line: usize,
+        value: Option<f64>,
+    ) -> Result<(), Words> {
+        let handle = self.handle(what, line, false)?;
+        let screens = &mut self.machine.screens;
+        let happened = match value {
+            Some(value) => screens.set_handle(&handle, value),
+            None => screens.press_handle(&handle),
+        };
+        self.happen(happened);
+        Ok(())
+    }
+
+    /// Writes something into a field of the uppermost screen.
+    pub fn write_on_screen(&mut self, field: &str, text: &str) -> Result<(), Words> {
+        let handle = self.handle(field, 1, true)?;
+        let happened = self.machine.screens.write_handle(&handle, text);
+        self.happen(happened);
+        Ok(())
+    }
+
+    fn happen(&mut self, happened: Vec<Happened>) {
+        let press = self.machine.hear_of(happened);
+        self.touch_windows();
+        press.into_iter().for_each(|press| self.press(press));
+        self.settle();
+        self.show_windows();
+        self.show_bar();
     }
 
     /// Does something with the saved game that the player has chosen. What goes wrong is told there.

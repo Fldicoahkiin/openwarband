@@ -20,7 +20,7 @@ Every answer also has `access`, which is `player`, `test` or `editor`, `step`, t
 | [`call([function][, arguments])`](#call) | Calls a function that plugins have |  | tests |
 | [`rules()`](#rules) | Lists what the engine decides in a mission and who decides it now |  | tests |
 | [`layers([line])`](#layers) | Tells which plugins lie over the module, who has changed what, and where they contradict each other, and switches them for the next start | yes | tests |
-| [`module([find][, call][, values][, choose][, go][, near][, hours][, show][, save])`](#module) | Runs operations and scripts of the module that is played, takes choices in its menus and talks, and shows its registers and variables | yes | tests |
+| [`module([find][, call][, values][, choose][, write][, press][, line][, value][, go][, near][, hours][, show][, save])`](#module) | Runs operations and scripts of the module that is played, takes choices in its menus and talks, and shows its registers and variables | yes | tests |
 | [`find([of][, name][, kind][, least][, most][, near][, within][, page][, picture])`](#find) | Finds objects of the scene, or things that can be put into it |  | editing |
 | [`edit([do][, script][, page])`](#edit) | Changes the scene, tells what went wrong with that, and takes it back | yes | editing |
 | [`view(at[, from][, above][, numbers][, before][, width])`](#view) | Shows a part of the scene from any place or as a plan, also before and after the last step |  | editing |
@@ -257,7 +257,7 @@ Gives a table. It depends on the command.
 | `found` | table, not always there | Things by their `name`, with the `text` that the player sees. |
 
 <a id="module"></a>
-## `module([find][, call][, values][, choose][, go][, near][, hours][, show][, save])`
+## `module([find][, call][, values][, choose][, write][, press][, line][, value][, go][, near][, hours][, show][, save])`
 
 Runs operations and scripts of the module that is played, takes choices in its menus and talks, and shows its registers and variables. The game has to be started with `--campaign`.
 
@@ -267,6 +267,10 @@ Runs operations and scripts of the module that is played, takes choices in its m
 | `call` | text, may be left out | An operation such as `troop_get_slot`, a script such as `script_game_start`, or something that the player decides, such as `manage.buy`, see [`game.manage`](script-api.md#manage). |
 | `values` | list of numbers and texts, may be left out | What it takes, in the order of the module system. Put 0 where the operation stores a result. Numbers have to be whole. |
 | `choose` | number above 0, may be left out | Takes this choice of the open menu, or this answer in the talk, counted from 1. In a talk without answers, any number goes on. |
+| `write` | table, may be left out | Writes into fields of the uppermost screen, by their names in `screen`, such as `{ "name": "Ada" }` for a new character. |
+| `press` | text, may be left out | Presses a button of that screen after that. Take its `press` from `screen`, such as `raise_skill`, or the text on it. |
+| `line` | number above 0, may be left out | Which one, if there are several of them, from 1 at the top. |
+| `value` | number, may be left out | The value that `press` gives to a number or a choice. Choices are counted from 0. |
 | `go` | text, may be left out | Sends the player's party over the map: to a party, by its name such as `p_town_6` or its number, or to a place such as `12.5 -40`. It goes on until it is there, a menu opens, or `hours` are over. |
 | `near` | number, may be left out | Lists the parties that the player sees within so many units of the map, 40 at most, and the nearest first. |
 | `hours` | number above 0, may be left out | Lets so many hours pass on the map behind that, with the triggers of the module. 72 at most, and as many with `go` if nothing is given. Time stands still while a menu or a talk is open. |
@@ -288,6 +292,7 @@ Gives a table.
 | `map` | table, not always there | With `go` or `near`: the `place` of the player's party, the `hour` of the day, whether it is `night`, the `speed` in units an hour, and with `near` the `parties`, each with `party`, `name`, how `far` it is, its `people` and its `relation` to the player. |
 | `menu` | table, not always there | The open menu: its `id`, `text` and `choices`. |
 | `talk` | table, not always there | The talk that goes on: `with` whom, the `speaker` of the last line, its `text`, and the `answers`. |
+| `screen` | table, not always there | The uppermost screen, such as that for a new character: its `name`, its `texts` row by row from the top, and its `buttons`. Each of them has `press` or `write`, the `text` on it, the texts `beside` it, and where they are not as usual its `kind`, `value`, `items`, `line` and `off`. The bar below the map is only told after `press`. |
 | `said` | list of texts, not always there | What the module has said to the player meanwhile. |
 | `mistakes` | list of texts, not always there | New mistakes in its scripts, with the script and the number of the operation in it, counted from 0. |
 

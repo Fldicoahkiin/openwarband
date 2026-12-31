@@ -47,7 +47,7 @@ impl Pages {
     }
 
     /// The number that a screen of the engine has among all screens. Presentations count from 0, and these below.
-    fn number(&self, name: &str) -> Option<i64> {
+    pub(crate) fn number(&self, name: &str) -> Option<i64> {
         ORIGINAL.iter().position(|(known, _)| *known == name).map(|place| -1 - place as i64)
     }
 }
