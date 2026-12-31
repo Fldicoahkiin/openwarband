@@ -326,3 +326,25 @@ fn a_trigger_says_how_much_room_everybody_takes() {
     // In hundredths: 0.355 m, and the upper end is as far below the top of the body.
     assert_eq!((global(&machine, "$usual"), global(&machine, "$high")), (35, 128));
 }
+
+#[test]
+fn whatever_unit_a_script_has_set_the_room_of_somebody_makes_sense() {
+    for unit in [0, -100, 1, i64::MAX, i64::MIN] {
+        let module = Module::default()
+            .script("fills", "set_trigger_result 60")
+            .script("turns", "set_trigger_result 60");
+        let triggers = [(-110, "fills"), (-102, "turns")];
+        let (mut machine, _) = open("units", battle(module, &triggers));
+        let mut mission = field(rules());
+        mission.template = 0;
+        machine.mission = Some(Box::new(mission));
+        machine.state.multiplier = unit;
+        (0..3).for_each(|_| assert!(machine.go_on(&Level)));
+        let agents = &machine.mission.as_ref().unwrap().agents;
+        for id in agents.iter() {
+            let radius = agents.extras(id).and_then(|own| own.radius).unwrap_or(0.355);
+            assert!((0.01..=10.0).contains(&radius), "{unit}: {radius}");
+            assert!(agents.frame(id).at.is_finite());
+        }
+    }
+}

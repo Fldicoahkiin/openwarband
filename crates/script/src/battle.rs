@@ -391,14 +391,14 @@ impl Machine {
             if self.count() - begun > self.most {
                 break;
             }
-            let unit = f64::from(self.state.multiplier as i32);
+            let unit = self.state.multiplier.max(1) as f64;
             // As the original does it, only for those whom people play.
             let is_played = self.online.players().any(|own| own.agent == Some(id as i64));
             let mut ask = |kind: i64, usual: f32, positions: Vec<(usize, Position)>| {
                 let values = vec![id as i64, (f64::from(usual) * unit).round() as i64];
                 let told = Happened { kind, values, positions, ..Happened::default() };
                 let answer = self.happen(place, &told).filter(|answer| *answer >= 0);
-                answer.map(|answer| (answer as f64 / unit) as f32)
+                answer.map(|answer| (answer as f64 / unit) as f32).filter(|own| own.is_finite())
             };
             let turn = match turns && is_played {
                 true => Some(ask(ON_AGENT_TURN, usual.turns, vec![])),
@@ -416,7 +416,7 @@ impl Machine {
             let Some(mission) = &mut self.mission else { return };
             let own = mission.agents.extras_mut(id);
             if let Some(turn) = turn {
-                own.turns = turn.map(|turn| turn.min(1000.0));
+                own.turns = turn.map(|turn| turn.clamp(0.0, 1000.0));
             }
             if let Some(radius) = radius {
                 own.radius = radius.map(|radius| radius.clamp(0.01, 10.0));
