@@ -76,7 +76,7 @@ cargo run --release -- remaster check my-remaster --game "C:/Games/MountBlade Wa
 <a id="worn"></a>
 ## 人穿的和拿的
 
-名字用物品的网格名。在 `item_kinds1.txt` 里，它紧跟在网格数量后面：` itm_tutorial_spear Spear Spear 1  spear 0` 里就是 `spear`。靴子和手套的名字以 `L` 结尾时，还有一个以 `R` 结尾的网格，两边各要一个文件。投出去的东西，飞行时可能用另一个网格。
+名字用物品的网格名。在 `item_kinds1.txt` 里，它紧跟在网格数量后面：` itm_tutorial_spear Spear Spear 1  spear 0` 里就是 `spear`。靴子和手套的名字以 `L` 结尾时，还有一个以 `R` 结尾的网格，两边各要一个文件。投出去的东西，飞行时可能用另一个网格；剑鞘和箭袋也各是一个网格。
 
 不用绑骨骼。把新盔甲放在原版所在的位置，手臂姿势也一样，引擎会让它的每个点跟着原版上最近那个点的骨头走。女式体型和握拳的手也这样搬过来。所以袖子、下摆和带子要贴近原版的位置。
 

@@ -570,6 +570,7 @@ impl<'a> Content<'a> {
             let left = item.mesh.strip_suffix(['l', 'L']).map(|base| format!("{base}R"));
             out.extend(left);
             out.extend([item.mesh.clone(), item.flying.clone()]);
+            out.extend(item.sheath.clone());
         }
         out
     }

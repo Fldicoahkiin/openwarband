@@ -76,7 +76,7 @@ Skeletons, animations and vertex colours are not used. What stops people stays t
 <a id="worn"></a>
 ## What people wear and carry
 
-The name is that of the item's mesh. In `item_kinds1.txt` it comes right after the number of meshes: in ` itm_tutorial_spear Spear Spear 1  spear 0` it is `spear`. Boots and gloves whose name ends in `L` have a second mesh that ends in `R`, and each needs its own file. Something that is thrown may have another mesh while it flies.
+The name is that of the item's mesh. In `item_kinds1.txt` it comes right after the number of meshes: in ` itm_tutorial_spear Spear Spear 1  spear 0` it is `spear`. Boots and gloves whose name ends in `L` have a second mesh that ends in `R`, and each needs its own file. Something that is thrown may have another mesh while it flies, and a sword or a bundle of arrows has one more for its sheath or quiver.
 
 You do not tie anything to bones. Put the new armour where the original is, with the arms in the same pose, and the engine lets each of its points follow the bones that the nearest point of the original follows. In the same way it takes over the shape for women and the closed hand. So sleeves, skirts and straps have to lie close to where the original has them.
 
