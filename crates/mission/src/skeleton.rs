@@ -231,6 +231,21 @@ impl Skeleton {
         }
     }
 
+    /// Turns a bone where it is, by a turn in the space of the body, and all that hangs from it.
+    pub fn turn(&self, places: &mut [Affine3A], bone: usize, turn: Quat) {
+        let Some(at) = places.get(bone).map(|place| place.translation) else { return };
+        let turns = Affine3A::from_translation(at.into())
+            * Affine3A::from_quat(turn)
+            * Affine3A::from_translation((-at).into());
+        let mut hangs = vec![false; self.bones()];
+        for &own in &self.order {
+            hangs[own] = own == bone || self.parents[own].is_some_and(|parent| hangs[parent]);
+            if hangs[own] {
+                places[own] = turns * places[own];
+            }
+        }
+    }
+
     /// Where every bone is in the space of the body.
     pub fn places(&self, pose: &Pose) -> Vec<Affine3A> {
         let mut out = vec![Affine3A::IDENTITY; self.bones()];

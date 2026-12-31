@@ -5,7 +5,7 @@
 
 use crate::{
     Actions, AgentId, Attack, Blow, Ground, Hurts, Item, ItemKind, ItemType, Mission, Start,
-    Struck, Way,
+    Struck, ThingId, Way,
     fight::{self, soaked},
     itp, shape,
     step::{STEP, Squares},
@@ -218,6 +218,15 @@ pub struct Missile {
     pub hurts: Hurts,
     pub born: f64,
     pub lies: bool,
+    /// Where it was let go, and how fast.
+    pub begins: [Vec3; 2],
+    /// Through how many people it still goes on, and the last ones that it has gone through.
+    pub pierces: u32,
+    pub(crate) met: [Option<AgentId>; 4],
+    /// When it is taken away, once it lies there.
+    pub ends: Option<f64>,
+    /// The prop that it has hit.
+    pub on: Option<ThingId>,
 }
 
 /// What a shot does at its full speed: the usual rule for [`crate::Laws`]. The damage of a bow and that of its
@@ -341,6 +350,11 @@ impl Mission {
             hurts,
             born: self.time,
             lies: false,
+            begins: [at, flies],
+            pierces: self.agents.extras(by).map_or(0, |own| own.pierces),
+            met: [None; 4],
+            ends: None,
+            on: None,
         };
         self.shot_count = self.shot_count.wrapping_add(1);
         self.missiles.push(missile);
@@ -358,6 +372,24 @@ impl Mission {
         std::mem::take(&mut self.dives)
     }
 
+    /// What has come to lie on something since the last call.
+    pub fn take_lands(&mut self) -> Vec<Missile> {
+        std::mem::take(&mut self.lands)
+    }
+
+    /// Where something that flies is so many steps after it was let go, if nothing is in its way.
+    pub fn path_point(&self, missile: &Missile, point: usize) -> Vec3 {
+        let bullet =
+            missile.item.of(&self.rules.items).is_some_and(|k| k.what == ItemType::Bullets);
+        let friction = if bullet { self.shooting.friction_bullet } else { self.shooting.friction };
+        let [mut at, mut flies] = missile.begins;
+        for _ in 0..point.min(500) {
+            flies += (Vec3::NEG_Z * GRAVITY - flies * flies.length() * friction) * STEP;
+            at += flies * STEP;
+        }
+        at
+    }
+
     /// Something that flies, by its number.
     pub fn missile(&self, number: i64) -> Option<&Missile> {
         self.missiles.iter().find(|own| i64::from(own.number) == number && !own.lies)
@@ -365,7 +397,7 @@ impl Mission {
 
     /// Lets all missiles fly on, and finds what they hit.
     pub(crate) fn fly(&mut self, ground: &dyn Ground, seconds: f32) {
-        if self.missiles.iter().all(|missile| missile.lies) {
+        if self.missiles.iter().all(|missile| missile.lies && missile.ends.is_none()) {
             return;
         }
         let rules = self.rules.clone();
@@ -377,10 +409,11 @@ impl Mission {
         let late = if self.has_late() { fight::LATE } else { 0.0 };
         let squares = Squares::new(places, (fastest * seconds + 2.0 + late).min(200.0));
         let (mut blows, mut struck, mut dives) = (vec![], vec![], vec![]);
+        let mut lands = vec![];
         let (now, water) = (self.time, self.water);
         missiles.retain_mut(|missile| {
             if missile.lies {
-                return true;
+                return missile.ends.is_none_or(|ends| now < ends);
             }
             let bullet = missile.item.of(&rules.items).is_some_and(|k| k.what == ItemType::Bullets);
             let friction =
@@ -405,7 +438,14 @@ impl Mission {
             };
             if let Some(blow) = self.touches(missile, end, &squares) {
                 blows.push(blow);
-                return false;
+                if missile.pierces == 0 || blow.blocked {
+                    return false;
+                }
+                missile.pierces -= 1;
+                missile.met.rotate_right(1);
+                missile.met[0] = Some(blow.to);
+                missile.at = end;
+                return true;
             }
             if dives_in {
                 dives.push(Missile { at: end, ..*missile });
@@ -419,6 +459,12 @@ impl Mission {
                 struck.push((wall.thing, own));
             }
             (missile.at, missile.lies) = (end, wall.is_some());
+            if let Some(wall) = wall {
+                let own = self.agents.extras(missile.by).and_then(|own| own.missiles);
+                missile.ends = own.map(|seconds| now + f64::from(seconds));
+                missile.on = wall.thing;
+                lands.push(*missile);
+            }
             true
         });
         let lying = missiles.iter().filter(|missile| missile.lies).count();
@@ -431,6 +477,7 @@ impl Mission {
         self.missiles = missiles;
         self.blows.append(&mut blows);
         self.dives.append(&mut dives);
+        self.lands.append(&mut lands);
         for (thing, own) in struck {
             self.meet_prop(thing, own);
         }
@@ -448,6 +495,7 @@ impl Mission {
         };
         let good = |id: &AgentId| {
             *id != by
+                && !missile.met.contains(&Some(*id))
                 && self.relation(by, *id) < 0
                 && (where_is(*id).at + Vec3::Z).distance(middle) < half + 2.0
         };

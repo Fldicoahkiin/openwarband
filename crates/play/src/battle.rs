@@ -7,13 +7,13 @@ use crate::{
 };
 use glam::{Affine3A, DVec3, Mat3, Vec2, Vec3};
 use openwarband_mission::{
-    AgentId, Attack, Carry, Control, Frame, Kind, Look, Mission, Paths, Pose, Rulebook, STEP,
-    Standing, ThingId, Touch, WEAPON_SLOTS, Way,
+    AgentId, Attack, Carry, Control, Frame, Kind, Look, Mission, Paints, Paths, Pose, Rulebook,
+    STEP, Standing, Thing, ThingId, Touch, WEAPON_SLOTS, Way,
 };
 use openwarband_script::{Keys, Machine, Stage};
 use openwarband_words::{Words, say};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap},
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
@@ -77,7 +77,7 @@ pub struct Moved<'a> {
     pub look: Option<Look<'a>>,
     /// The frame of its mesh, and other materials for its parts.
     pub frame: Option<i32>,
-    pub paints: &'a [(i64, String)],
+    pub paints: &'a Paints,
     pub place: Affine3A,
 }
 
@@ -115,6 +115,8 @@ struct Furniture {
     things: Vec<Standing>,
     /// The corners of the triangles of each prop, by its number in the module.
     bodies: Arc<Vec<Vec<Vec3>>>,
+    /// Metres from the middle of each of them to its farthest corner.
+    reaches: Vec<f32>,
     /// Those of them that somebody has needed, ready to stand anywhere.
     ready: HashMap<usize, Body>,
     /// Those that are not as in the file any more, with how often they had changed and their own shapes.
@@ -184,37 +186,76 @@ impl Furniture {
         Some(self.bodies.get(kind)?.iter().map(move |corner| at + axes * *corner))
     }
 
-    /// Whether an edge of one prop goes through a surface of the other, or the other way round.
+    /// Whether an edge of one prop goes through a surface of the other, or the other way round. All looks at
+    /// props, corners and triangles come out of `most`, and the second answer is how many there were.
     fn meets(
         &self,
         scene: &Scene,
         mission: &Mission,
         one: ThingId,
         other: Option<ThingId>,
-    ) -> bool {
-        /// Triangles of each prop that are looked at, and props around one.
-        const MOST: usize = 20_000;
-        const NEAR: f32 = 60.0;
-        const MOST_NEAR: usize = 64;
-        let cuts = |edges: ThingId, surface: ThingId| {
-            let corners = self.corners(mission, edges).into_iter().flatten().take(MOST * 3);
-            let corners: Vec<Vec3> = corners.collect();
+        most: u64,
+    ) -> (bool, u64) {
+        let (begun, counted) = (scene.looked(), Cell::new(0u64));
+        let looked = || counted.get() + (scene.looked() - begun);
+        let count = |more: usize| counted.set(counted.get() + more as u64);
+        let has_left = || looked() < most;
+        // The triangles of a prop, and the box around them.
+        let gather = |id: ThingId| {
+            let room = usize::try_from(most.saturating_sub(looked())).unwrap_or(usize::MAX);
+            let corners: Vec<Vec3> = self.corners(mission, id)?.take(room).collect();
+            count(corners.len());
+            let around = corners.iter().fold([Vec3::MAX, Vec3::MIN], |[low, high], corner| {
+                [low.min(*corner), high.max(*corner)]
+            });
+            Some((corners, around))
+        };
+        let apart = |a: &[Vec3; 2], b: &[Vec3; 2]| {
+            a[0].cmpgt(b[1] + 0.01).any() || b[0].cmpgt(a[1] + 0.01).any()
+        };
+        let cuts = |corners: &[Vec3], surface: ThingId, around: &[Vec3; 2]| {
             corners.as_chunks::<3>().0.iter().any(|&[a, b, c]| {
-                [(a, b), (b, c), (c, a)].iter().any(|(from, to)| {
-                    scene.ray_at(part(surface), from.as_dvec3(), (to - from).as_dvec3()).is_some()
-                })
+                let own = [a.min(b).min(c), a.max(b).max(c)];
+                count(1);
+                !apart(&own, around)
+                    && [(a, b), (b, c), (c, a)].iter().any(|(from, to)| {
+                        let way = (to - from).as_dvec3();
+                        has_left() && scene.ray_at(part(surface), from.as_dvec3(), way).is_some()
+                    })
             })
         };
-        let meets = |other: ThingId| other != one && (cuts(one, other) || cuts(other, one));
+        let Some((own, around)) = gather(one) else { return (false, looked()) };
+        let meets = |other: ThingId| {
+            let Some((theirs, box_of_them)) = gather(other).filter(|_| other != one) else {
+                return false;
+            };
+            !apart(&around, &box_of_them)
+                && (cuts(&own, other, &box_of_them) || cuts(&theirs, one, &around))
+        };
         if let Some(other) = other {
-            return meets(other);
+            return (meets(other), looked());
         }
-        let Some(at) = mission.things.get(one).map(|thing| thing.at.at) else { return false };
-        let near = mission.things.iter().filter(|(_, thing)| thing.there && thing.sort.is_prop());
-        let near = near.map(|(id, thing)| (thing.at.at.distance(at), id));
-        let mut near: Vec<_> = near.filter(|(far, _)| *far < NEAR).collect();
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        near.into_iter().take(MOST_NEAR).any(|(_, other)| meets(other))
+        // Nobody else than those whose reach comes near enough.
+        let middle = (around[0] + around[1]) / 2.0;
+        let reach = around[0].distance(around[1]) / 2.0;
+        count(mission.things.len());
+        let is_near = |thing: &Thing| {
+            let kind = usize::try_from(thing.kind).ok();
+            let theirs = kind.and_then(|kind| self.reaches.get(kind)).copied().unwrap_or(0.0);
+            let theirs = theirs * thing.scale.abs().max_element();
+            thing.there && thing.sort.is_prop() && thing.at.at.distance(middle) < reach + theirs
+        };
+        let near = mission.things.iter().filter(|(_, thing)| is_near(thing));
+        let found = near.map(|(id, _)| id).take_while(|_| has_left()).any(meets);
+        (found, looked())
+    }
+
+    /// Takes the triangles of each kind of prop, and how far each of them reaches from its middle.
+    fn know(&mut self, bodies: Arc<Vec<Vec<Vec3>>>) {
+        let reach =
+            |corners: &Vec<Vec3>| corners.iter().map(|own| own.length()).fold(0.0, f32::max);
+        self.reaches = bodies.iter().map(reach).collect();
+        self.bodies = bodies;
     }
 
     /// Gives a prop its own shape, if anybody is stopped by it.
@@ -358,10 +399,9 @@ impl Battle {
             let horse = agents.gear[id].items[8].filter(|_| agents.kinds[id] == Kind::Horse);
             let size = horse.and_then(|item| item.of(&mission.rules.items)).map(|kind| kind.length);
             let size = size.filter(|size| *size > 0).map_or(1.0, |size| size as f32 / 100.0);
-            let now = Stand {
-                place: Affine3A::from_mat3_translation(axes * size, at),
-                bones: figure.skeleton.places(pose),
-            };
+            let mut bones = figure.skeleton.places(pose);
+            mission.turn_bones(&figure.skeleton, id, &mut bones);
+            let now = Stand { place: Affine3A::from_mat3_translation(axes * size, at), bones };
             let before = match self.stands[id].take() {
                 // Whoever is put elsewhere does not fly there.
                 Some([_, was]) if was.place.translation.distance(now.place.translation) < 1.0 => {
@@ -417,7 +457,8 @@ impl World {
     pub fn furnish(&mut self, shape: ShapeId, things: Vec<Standing>, bodies: Arc<Vec<Vec<Vec3>>>) {
         let furniture = &mut self.battle.furniture;
         furniture.clear(&mut self.scene);
-        (furniture.shape, furniture.things, furniture.bodies) = (Some(shape), things, bodies);
+        (furniture.shape, furniture.things) = (Some(shape), things);
+        furniture.know(bodies);
     }
 
     pub fn mission(&self) -> Option<&Mission> {
@@ -504,6 +545,8 @@ impl World {
     /// Where somebody of the mission is, `part` of the way from the step before to this one.
     pub fn stand(&self, agent: AgentId, part: f64) -> Option<Stand> {
         let [before, now] = self.battle.stands.get(agent)?.as_ref()?;
+        let is_seen = |mission: &Mission| mission.agents.is_seen(agent, mission.time);
+        self.mission().filter(|mission| is_seen(mission))?;
         let part = part as f32;
         let bones = before.bones.iter().zip(&now.bones);
         Some(Stand {
@@ -655,9 +698,15 @@ impl openwarband_mission::Ground for Around {
         self.0.try_borrow().map_or(0, |own| own.world.scene.looked())
     }
 
-    fn meets(&self, mission: &Mission, one: ThingId, other: Option<ThingId>) -> bool {
-        self.0.try_borrow().is_ok_and(|own| {
-            own.world.battle.furniture.meets(&own.world.scene, mission, one, other)
+    fn meets(
+        &self,
+        mission: &Mission,
+        one: ThingId,
+        other: Option<ThingId>,
+        most: u64,
+    ) -> (bool, u64) {
+        self.0.try_borrow().map_or((false, 0), |own| {
+            own.world.battle.furniture.meets(&own.world.scene, mission, one, other, most)
         })
     }
 
@@ -692,7 +741,9 @@ mod tests {
         let mut mission = Mission::new(Arc::new(rules), 0, 0);
         mission.put_thing(Sort::Prop, 0, Frame::upright(Vec3::Y * 5.0, 0.0)).unwrap();
         let bodies = Arc::new(vec![wall]);
-        (scene, mission, Furniture { shape: Some(shape), bodies, ..Furniture::default() })
+        let mut furniture = Furniture { shape: Some(shape), ..Furniture::default() };
+        furniture.know(bodies);
+        (scene, mission, furniture)
     }
 
     #[test]
@@ -703,9 +754,18 @@ mod tests {
         let other = mission.spawn(Sort::SpawnedProp, 0, across).unwrap();
         let far = mission.spawn(Sort::SpawnedProp, 0, Frame::upright(Vec3::Y * 15.0, 0.0)).unwrap();
         furniture.settle(&mut scene, &mission);
-        let meets = |one, two| furniture.meets(&scene, &mission, one, two);
+        let meets = |one, two| furniture.meets(&scene, &mission, one, two, u64::MAX).0;
         assert!(meets(0, Some(other)) && meets(other, Some(0)) && meets(0, None));
         assert!(!meets(0, Some(far)) && !meets(far, None) && !meets(0, Some(0)));
+        // It stops when there is nothing left of what it may look at, however much stands there.
+        for n in 0..1000 {
+            let at = Frame::upright(Vec3::Y * (15.0 + n as f32 * 0.01), 0.0);
+            mission.spawn(Sort::SpawnedProp, 0, at).unwrap();
+        }
+        furniture.settle(&mut scene, &mission);
+        let (_, all) = furniture.meets(&scene, &mission, far, None, u64::MAX);
+        let (_, looked) = furniture.meets(&scene, &mission, far, None, 3000);
+        assert!(all > 5_000 && (1000..4000).contains(&looked), "{looked} of {all}");
     }
 
     #[test]

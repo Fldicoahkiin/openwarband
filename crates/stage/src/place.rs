@@ -160,7 +160,7 @@ pub(crate) fn levels_as(
     catalog: &mut Catalog,
     name: &str,
     turned: bool,
-    (frame, paints): (Option<i32>, &[(i64, String)]),
+    (frame, paints): (Option<i32>, &[(i64, Arc<str>)]),
 ) -> Result<Option<Levels>> {
     if frame.is_none()
         && paints.is_empty()
@@ -185,7 +185,7 @@ pub(crate) fn levels_as(
             };
             let id = catalog.placed_mesh(&part, turned);
             let paint = paints.iter().find(|(own, _)| *own == number || *own == -1);
-            let name = paint.map_or(&mesh.mesh.material, |(_, name)| name);
+            let name = paint.map_or(&*mesh.mesh.material, |(_, name)| &**name);
             let material = catalog.material(mesh, name, false)?;
             drawn.push((id, material));
         }

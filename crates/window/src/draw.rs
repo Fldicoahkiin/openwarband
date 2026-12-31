@@ -892,7 +892,7 @@ impl<'a> Drawer<'a> {
 pub(crate) fn model_of(own: &openwarband_play::Moved) -> Option<Model> {
     Some(match own.look? {
         Look::Prop(name) if own.frame.is_some() || !own.paints.is_empty() => {
-            Model::Changed { prop: name.into(), frame: own.frame, paints: own.paints.to_vec() }
+            Model::Changed { prop: name.into(), frame: own.frame, paints: own.paints.clone() }
         }
         look => model(look),
     })

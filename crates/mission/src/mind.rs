@@ -514,6 +514,29 @@ impl Mission {
         out
     }
 
+    /// Where somebody goes: to a place, or to whom he goes for.
+    pub fn goal(&self, id: AgentId) -> Option<Frame> {
+        let target = self.agents.minds[id].move_target.filter(|other| self.agents.there[*other]);
+        target.map(|other| self.agents.frame(other)).or(self.agents.thoughts[id].place)
+    }
+
+    /// The place of somebody in his division, if it holds one or follows its leader.
+    pub fn place_in_division(&self, id: AgentId) -> Option<Frame> {
+        self.places().get(&id).copied()
+    }
+
+    /// Metres between two who stand side by side in a division.
+    pub fn gap(&self, team: i64, division: i64) -> f32 {
+        let is_in = |id: &AgentId| {
+            let side = &self.agents.sides[*id];
+            (i64::from(side.team), i64::from(side.division)) == (team, division) && self.thinks(*id)
+        };
+        let count = self.agents.iter().filter(is_in).count();
+        let orders =
+            self.team(team).and_then(|own| own.divisions.get(usize::try_from(division).ok()?));
+        orders.map_or(0.0, |orders| self.rows(team as i32, division as i32, orders, count).1)
+    }
+
     /// What he does at all, and whom he goes for. `taken` says how many others go for whom.
     fn decide(
         &mut self,
@@ -537,6 +560,7 @@ impl Mission {
         let told = self.agents.told[id].target.filter(|_| asks);
         let enemy = told.map_or(usual, |told| told.filter(|other| self.agents.is_alive(*other)));
         self.asks.ask(Rule::Flee, || vec![id as f64, u8::from(mind.flees).into()]);
+        let enemy = enemy.filter(|_| self.agents.extras(id).is_none_or(|own| own.fights));
         let far = enemy.map_or(f32::MAX, |enemy| self.agents.frame(enemy).at.distance(at));
         let near = enemy.filter(|_| far <= self.thinking.guards);
         let riding = self.agents.riding[id].horse.is_some();
@@ -566,6 +590,19 @@ impl Mission {
             (behavior::NO_ENEMIES, None, None)
         } else {
             (behavior::HOLD, None, None)
+        };
+        // A script may say what he does for a while.
+        let own = self.agents.extras(id).and_then(|own| own.behaves);
+        let kept =
+            own.filter(|(_, until)| self.time < *until && !(mind.rethinks && until.is_infinite()));
+        if own.is_some() && kept.is_none() {
+            self.agents.extras_mut(id).behaves = None;
+        }
+        let (behavior, target, place) = match kept.map(|(behavior, _)| behavior) {
+            None => (behavior, target, place),
+            Some(own @ (behavior::HOLD | behavior::NO_ENEMIES)) => (own, None, None),
+            Some(own @ behavior::GO_TO_POS) => (own, None, mind.goes.or(place)),
+            Some(own) => (own, enemy, None),
         };
         let mind = &mut self.agents.minds[id];
         (mind.behavior, mind.rethinks) = (behavior, false);
@@ -600,6 +637,10 @@ impl Mission {
     /// either.
     fn choose_weapon(&mut self, id: AgentId, far: f32) {
         // He finishes what he does, but stops drawing his bow if somebody is right before him.
+        let switches = self.agents.extras(id).is_none_or(|own| own.switches);
+        if !switches && far != f32::MAX {
+            return;
+        }
         let close = far <= self.thinking.close;
         match self.agents.doing[id].attack {
             Attack::None => (),
@@ -757,7 +798,8 @@ impl Mission {
             |id: AgentId| f32::from(u8::from(self.agents.riding[id].horse.is_some())) * SADDLE;
         let higher = way.z + high(other) - high(id);
         let mut up = higher.atan2(way.xy().length().max(0.5));
-        if self.can_shoot(id) {
+        let aims = self.agents.extras(id).is_none_or(|own| own.aims);
+        if self.can_shoot(id) && aims {
             // At the chest, and at where it will be by then.
             const CHEST: f32 = 1.2;
             let moves = self.over_ground(other);

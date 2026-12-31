@@ -1,11 +1,11 @@
 //! Strikes, parries, and what comes of a blow.
 
-use glam::{Mat3, Vec2, Vec3};
+use glam::{Mat3, Quat, Vec2, Vec3};
 use openwarband_assets as assets;
 use openwarband_mission::{
     Able, Act, Actions, AgentId, Arrival, Attack, Blow, Capsule, Carry, Clips, Control, Defence,
     Effect, Figure, Frame, Gear, Ground, Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission,
-    Origin, Rulebook, STEP, Side, Skeleton, Sort, Status, Touch, Way, behavior,
+    Origin, Rulebook, STEP, Side, Skeleton, Sort, Status, Touch, Turn, Way, behavior,
 };
 use std::sync::Arc;
 
@@ -765,4 +765,97 @@ fn something_that_was_made_into_something_else_keeps_its_number_for_itself() {
         .collect();
     assert_eq!(new[0], first);
     assert!(new[1] != new[2] && new[1..].iter().all(|id| *id > second), "{new:?}");
+}
+
+#[test]
+fn a_strike_meets_several_if_a_script_says_so_and_goes_through_parries() {
+    let three = |strikes: u32| {
+        let mut mission = duel(1.0, &[SWORD], &[SWORD]);
+        // Two more beside the first one.
+        for x in [-0.2, 0.2] {
+            let who = Arrival {
+                kind: Kind::Human,
+                origin: Origin { troop: 1, party: -1, entry: 0, dna: 0 },
+                able: Able::default(),
+                at: Frame::upright(Vec3::new(x, 1.0, 0.0), 0.0),
+                health: 50.0,
+                side: Side { team: 1, group: 1, ..Side::default() },
+                gear: Gear::default(),
+                scale: 1.0,
+            };
+            let id = mission.arrive(who).unwrap();
+            mission.agents.minds[id].steered = true;
+            mission.agents.bodies[id].fixed = true;
+        }
+        mission.agents.bodies[1].fixed = true;
+        mission.agents.extras_mut(0).strikes = strikes;
+        let mut met: Vec<AgentId> =
+            strike(&mut mission, 0).iter().map(|(blow, _)| blow.to).collect();
+        met.sort_unstable();
+        met
+    };
+    assert_eq!((three(1).len(), three(2).len(), three(9)), (1, 2, vec![1, 2, 3]));
+    let blocked = |crushes: u8| {
+        let mut mission = duel(1.0, &[SWORD], &[SWORD]);
+        mission.agents.extras_mut(0).crushes = crushes;
+        mission.agents.controls[1].parry = Some(Way::Right);
+        strike(&mut mission, 0)[0].0.blocked
+    };
+    // One that only counts from above does not help against a parry from the side.
+    assert_eq!([0, 1, 2].map(blocked), [true, true, false]);
+}
+
+#[test]
+fn time_and_movements_go_faster_for_one_and_a_stunned_man_strikes_nobody() {
+    let mut mission = duel(9.0, &[SWORD], &[SWORD]);
+    mission.agents.extras_mut(0).time = 2.0;
+    for id in [0, 1] {
+        mission.agents.controls[id].attack = Some(Way::Right);
+        mission.agents.controls[id].go = Vec2::Y;
+    }
+    go(&mut mission, 0.1);
+    let ready = [0, 1].map(|id| mission.agents.doing[id].channels[1].progress);
+    assert!((ready[0] / ready[1] - 2.0).abs() < 0.01, "{ready:?}");
+    let far = [0, 1].map(|id| (mission.agents.bodies[id].at.y - 9.0 * id as f32).abs());
+    assert!(far[0] > far[1] * 1.9, "{far:?}");
+    let until = mission.time + 1.0;
+    mission.agents.extras_mut(1).stunned = until;
+    go(&mut mission, 0.1);
+    assert_eq!(mission.agents.doing[1].attack, Attack::None);
+    mission.agents.controls[1].attack = Some(Way::Right);
+    go(&mut mission, 0.5);
+    assert_eq!(mission.agents.doing[1].attack, Attack::None);
+}
+
+#[test]
+fn somebody_shows_a_movement_of_his_own_and_nothing_else_changes() {
+    let mut mission = duel(1.0, &[SWORD], &[SWORD]);
+    let find = |mission: &Mission, name: &str| mission.rules.actions.find(name).unwrap();
+    let usual = find(&mission, "ready_slashright_onehanded");
+    let other = find(&mission, "ready_overswing_onehanded");
+    mission.agents.extras_mut(0).personal.insert(usual, other);
+    mission.agents.controls[0].attack = Some(Way::Right);
+    go(&mut mission, 1.0);
+    assert_eq!(does(&mission, 0), "ready_overswing_onehanded");
+    assert_eq!(mission.agents.doing[0].channels[1].action(), Some(usual));
+    mission.agents.controls[0].attack = None;
+    assert_eq!(go(&mut mission, 0.5).len(), 1);
+}
+
+#[test]
+fn a_bone_that_a_script_turns_takes_along_what_hangs_from_it() {
+    let mut mission = duel(9.0, &[SWORD], &[]);
+    let rules = mission.rules.clone();
+    let figure = rules.figure.as_ref().unwrap();
+    let foot = |mission: &Mission| mission.bones(figure, 0)[FOOT].translation;
+    let before = foot(&mission);
+    let turn = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+    let turn = Turn { from: Quat::IDENTITY, to: turn, begins: 0.0, lasts: 1.0 };
+    // All bones hang from the first one, which is one metre above the ground.
+    mission.agents.extras_mut(0).turns.insert(0, turn);
+    go(&mut mission, 2.0);
+    let after = foot(&mission);
+    assert!((before.y - 0.7).abs() < 1e-3 && (after.x + 0.7).abs() < 1e-3, "{before} {after}");
+    let hit = mission.first_on(Vec3::new(-3.0, 0.0, 1.0), Vec3::new(3.0, 0.0, 1.0));
+    assert!(hit.is_some_and(|(id, at)| id == 0 && at.x < -0.2), "{hit:?}");
 }

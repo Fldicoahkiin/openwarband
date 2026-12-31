@@ -9,7 +9,10 @@ use crate::{
 use glam::{Mat3, Quat, Vec3};
 use openwarband_module::{Row, Table};
 use openwarband_table::{Words, say};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    sync::Arc,
+};
 
 /// The place of something in the list.
 pub type ThingId = usize;
@@ -183,6 +186,13 @@ impl Deform {
     }
 }
 
+/// Other materials for the parts of a mesh, by their numbers. All who draw it share one list.
+pub type Paints = Arc<[(i64, Arc<str>)]>;
+
+/// Parts of one thing that may have another material, and those of all things together.
+const MOST_PAINTS: usize = 32;
+const MOST_PAINTS_OF_ALL: usize = 4096;
+
 /// A thing that is thrown about like a stone: `prop_instance_dynamics_`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tumbles {
@@ -232,7 +242,7 @@ pub struct Thing {
     pub fade: Option<Fade>,
     pub deform: Option<Deform>,
     /// Other materials for the parts of its mesh, by their numbers, where -1 is all of them.
-    pub paints: Vec<(i64, String)>,
+    pub paints: Paints,
     pub tumbles: Option<Tumbles>,
     /// When it is taken away.
     pub prunes_at: Option<f64>,
@@ -330,6 +340,8 @@ pub struct Things {
     pub(crate) items: BTreeSet<ThingId>,
     /// Those that people have dropped, the oldest one first, and by whom.
     pub(crate) dropped: VecDeque<(AgentId, ThingId)>,
+    /// Parts of things that have another material.
+    painted: usize,
     /// Numbers of items that lay there and are gone. The next ones get them.
     free: Vec<ThingId>,
     occurs: Vec<(ThingId, Occurs)>,
@@ -417,6 +429,8 @@ impl Things {
         thing.there = false;
         thing.changed();
         let is_item = thing.sort == Sort::SpawnedItem;
+        self.painted = self.painted.saturating_sub(thing.paints.len());
+        thing.paints = Paints::default();
         self.detach(id);
         if is_item {
             self.free.push(id);
@@ -528,7 +542,7 @@ impl Mission {
             moves: None,
             fade: None,
             deform: None,
-            paints: vec![],
+            paints: Paints::default(),
             tumbles: None,
             prunes_at: None,
             changes: 0,
@@ -676,6 +690,22 @@ impl Mission {
         if !is_item {
             things.dropped.retain(|(_, own)| *own != id);
         }
+    }
+
+    /// Gives a part of a thing another material, or with -1 all of them. False if too many have one already.
+    pub fn paint(&mut self, id: ThingId, part: i64, material: &str) -> bool {
+        let part = part.max(-1);
+        let Some(thing) = self.things.get(id).filter(|thing| thing.there) else { return true };
+        // One for all takes the place of those before.
+        let kept = thing.paints.iter().filter(|(own, _)| part >= 0 && *own != part).cloned();
+        let paints: Paints = kept.chain([(part, material.into())]).collect();
+        let all = self.things.painted.saturating_sub(thing.paints.len()) + paints.len();
+        if paints.len() > MOST_PAINTS || all > MOST_PAINTS_OF_ALL {
+            return false;
+        }
+        self.things.painted = all;
+        self.things.change(id, |thing| thing.paints = paints);
+        true
     }
 
     /// Lets something go to a place in so many seconds, and roll meanwhile.

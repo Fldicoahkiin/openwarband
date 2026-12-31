@@ -172,7 +172,7 @@ impl Object {
             moves: thing.moves.map(|own| Moving { begins: since(own.begins), ..own }),
             fade: thing.fade.map(|own| Fade { begins: since(own.begins), ..own }),
             deform: thing.deform.map(|own| Deform { begins: since(own.begins), ..own }),
-            paints: thing.paints.clone(),
+            paints: thing.paints.iter().map(|(part, name)| (*part, name.to_string())).collect(),
             tumbles: thing.tumbles,
         }
     }
@@ -217,7 +217,7 @@ impl Object {
             moves: self.moves.map(|own| Moving { begins: now + own.begins, ..own }),
             fade: self.fade.map(|own| Fade { begins: now + own.begins, ..own }),
             deform: self.deform.map(|own| Deform { begins: now + own.begins, ..own }),
-            paints: self.paints,
+            paints: self.paints.into_iter().map(|(part, name)| (part, name.into())).collect(),
             tumbles: self.tumbles,
             // The server takes it away.
             prunes_at: None,

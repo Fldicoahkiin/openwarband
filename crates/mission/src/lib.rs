@@ -11,6 +11,7 @@ mod agents;
 mod book;
 mod channel;
 mod dress;
+mod extras;
 mod fight;
 mod hands;
 mod items;
@@ -36,6 +37,7 @@ pub use agents::{
 };
 pub use channel::{Channel, Happens, Held, PARAMETERS, Paces, Start};
 pub use dress::Random;
+pub use extras::{Extras, Turn};
 pub use fight::{Blow, Blows, Effect, FIGHTING, Fighting, Figure, Swing, Way, soaked};
 pub use hands::{Carry, Draws, Handled, PutsAway};
 pub use items::{Damage, Hurts, Item, ItemKind, ItemType, itp};
@@ -57,8 +59,8 @@ pub use step::{
     Walking,
 };
 pub use things::{
-    Deform, Fade, Look, MOST_THINGS, Moving, Occurs, PropKind, Sort, Standing, Struck, Thing,
-    ThingId, Things, Tumbles, Using, on_what,
+    Deform, Fade, Look, MOST_THINGS, Moving, Occurs, Paints, PropKind, Sort, Standing, Struck,
+    Thing, ThingId, Things, Tumbles, Using, on_what,
 };
 
 /// What modules, plugins and players can change about missions.

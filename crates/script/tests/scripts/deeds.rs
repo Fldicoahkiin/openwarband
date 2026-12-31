@@ -188,3 +188,59 @@ fn the_triggers_hear_what_people_do_with_their_things() {
     // He picks up the very thing that he has dropped.
     assert_eq!(wants(Carry::PickUp), [3, 1]);
 }
+
+#[test]
+fn what_scripts_change_about_one_person_is_told_again() {
+    let mut ready = ready(
+        "agent_set_can_multihit 1 1 3
+         agent_has_multihit 1
+         neg|agent_has_multihit 0
+         agent_set_can_piercing 1 1
+         agent_has_piercing 1
+         agent_set_crush_through 1 7
+         agent_get_crush_through reg1 1
+         agent_set_action_speed_modifier 1 150
+         agent_get_action_speed_modifier reg2 1
+         agent_get_action_speed_modifier reg3 0
+         set_fixed_point_multiplier 100
+         agent_set_time_speed_multiplier 1 50
+         agent_get_time_speed_multiplier reg4 1
+         agent_set_personal_animation 1 3 5
+         agent_get_personal_animation reg5 1 3
+         agent_get_personal_animation reg6 1 4
+         agent_set_default_animations 1
+         agent_get_personal_animation reg7 1 3
+         agent_set_current_vertical_speed 1 250
+         agent_get_current_vertical_speed reg8 1
+         agent_get_ground_scene_prop reg9 1
+         init_position pos1
+         position_set_x pos1 100
+         position_set_y pos1 2000
+         position_set_z pos1 100
+         agent_is_in_line_of_sight 1 pos1
+         agent_ai_get_move_target_position pos2 2",
+    );
+    assert!(ready.run("go"));
+    assert_eq!(registers(&ready.machine), [2, 150, 100, 50, 5, 4, 3, 250, -1]);
+    let mission = ready.machine.mission.as_ref().unwrap();
+    let own = mission.agents.extras(1).unwrap();
+    assert_eq!((own.strikes, own.pierces), (3, u32::MAX));
+}
+
+#[test]
+fn a_trigger_takes_away_what_has_hit_the_scene() {
+    let lies = |script: &str| {
+        let module = Module::default()
+            .script("go", "set_fixed_point_multiplier 100\ninit_position pos5\nposition_set_z pos5 100\nadd_missile 1 pos5 3000 itm_3 0 itm_4 0")
+            .script("begins", "val_add $begins 1")
+            .script("dives", "val_add $dives 1")
+            .script("hits", &format!("val_add $hits 1\n{script}"));
+        let (mut machine, global) = open("landing", crate::shots::arrows(module, "-52.0", "hits"));
+        machine.mission = Some(Box::new(field(rules())));
+        let go = machine.program().named("go").unwrap();
+        machine.run(go, &[]);
+        (0..60).for_each(|_| assert!(machine.go_on(&Level)));
+        (global(&machine, "$hits"), machine.mission.as_ref().unwrap().missiles.len())
+    };
+    assert_eq!((lies("val_add $x 1"), lies("missile_remove_on_hit")), ((1, 1), (1, 0)));
+}

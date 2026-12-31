@@ -1,7 +1,7 @@
 //! What scripts hear of missiles, and what they can do with them.
 
 use crate::{
-    battle::ON_WEAPON_ATTACK,
+    battle::{ON_MISSILE_HIT, ON_WEAPON_ATTACK},
     machine::{Does, Machine},
     state::Position,
     triggers::{Happened, Place},
@@ -47,6 +47,23 @@ impl Machine {
         let [weapon, _] = about(missile.weapon);
         let given = [missile.by as i64, weapon, weapon, missile.item.kind.into()];
         self.consult("game_missile_launch", &given);
+    }
+
+    /// Something that was shot has met the scene, and lies there unless its trigger takes it away.
+    pub(crate) fn tell_landing(&mut self, missile: &Missile) {
+        let told = Happened {
+            kind: ON_MISSILE_HIT,
+            values: vec![missile.by as i64],
+            positions: vec![(1, place(missile))],
+            ..Happened::default()
+        };
+        self.removes_missile = false;
+        self.happen(Place::Item(missile.item.kind), &told);
+        if std::mem::take(&mut self.removes_missile)
+            && let Some(mission) = &mut self.mission
+        {
+            mission.missiles.retain(|own| own.number != missile.number);
+        }
     }
 
     pub(crate) fn tell_dive(&mut self, missile: &Missile) {

@@ -368,3 +368,19 @@ fn a_crossbow_that_was_put_away_is_as_empty_as_it_was() {
     go(&mut mission, 1.0);
     assert_eq!(empty(&mission), [false, false]);
 }
+
+#[test]
+fn an_arrow_goes_through_as_many_as_a_script_says_and_lies_there_as_long() {
+    let hits = |pierces: u32| {
+        let mut mission = field(10.0, &[BOW, ARROWS], &[]);
+        mission.agents.extras_mut(0).pierces = pierces;
+        mission.agents.extras_mut(0).missiles = Some(2.0);
+        shoot(&mut mission, 0, 0.0, 1.6);
+        let blows = go(&mut mission, 1.5);
+        let lies = mission.missiles.iter().filter(|missile| missile.lies).count();
+        go(&mut mission, 2.0);
+        (blows.len(), lies, mission.missiles.len())
+    };
+    // Nobody is hit twice by the same one.
+    assert_eq!((hits(0), hits(3)), ((1, 0, 0), (1, 1, 0)));
+}

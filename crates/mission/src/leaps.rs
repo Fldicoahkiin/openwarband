@@ -63,6 +63,8 @@ impl Mission {
             && self.agents.riding[id].horse.is_none()
             && self.agents.bodies[id].lifts.is_none()
             && !self.rules.leaps.has(doing.channels[0].action());
+        // It is done once. Whoever still wants it says so again.
+        self.agents.controls[id].kicks = false;
         if !is_free || !(control.jumps || control.kicks) {
             return;
         }

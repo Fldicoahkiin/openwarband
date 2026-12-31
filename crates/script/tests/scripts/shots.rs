@@ -7,14 +7,17 @@ use crate::{
 };
 use openwarband_mission::Level;
 
-/// Items like those of [`rules`], where the arrows have triggers for their beginning and their end in water.
-fn arrows(module: Module) -> Module {
-    module.file("item_kinds1.txt", |module| {
+/// Items like those of [`rules`], where the arrows have triggers for their beginning, for their end in water, and
+/// another one.
+pub fn arrows(module: Module, more: &str, script: &str) -> Module {
+    let (more, script) = (more.to_owned(), script.to_owned());
+    module.file("item_kinds1.txt", move |module| {
         let item = |n: usize| {
             let triggers = match n {
                 4 => {
                     let [begins, dives] = ["begins", "dives"].map(|name| module.operations(name));
-                    format!("2\n-101.0 {begins}\n-104.0 {dives}\n")
+                    let more = format!("{more} {}", module.operations(&script));
+                    format!("3\n-101.0 {begins}\n-104.0 {dives}\n{more}\n")
                 }
                 _ => "0\n".into(),
             };
@@ -56,7 +59,7 @@ fn a_module_hears_of_each_shot_and_of_each_missile_that_falls_into_the_water() {
         )
         .script("begins", &told("begins"))
         .script("dives", &told("dives"));
-    let (mut machine, global) = open("shots", arrows(module));
+    let (mut machine, global) = open("shots", arrows(module, "-52.0", ""));
     let mut mission = field(rules());
     mission.water = 1.0;
     machine.mission = Some(Box::new(mission));

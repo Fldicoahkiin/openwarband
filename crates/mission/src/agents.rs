@@ -5,7 +5,7 @@
 //! needs places does not touch anything else.
 
 use crate::{
-    Carry, Channel, Control, Happens, Item, ItemKind, Paces, PutsAway, Thought, Using, Way,
+    Carry, Channel, Control, Extras, Happens, Item, ItemKind, Paces, PutsAway, Thought, Using, Way,
     rules::Told,
 };
 use glam::{Mat3, Vec2, Vec3};
@@ -345,6 +345,7 @@ pub struct Agents {
     pub ways: Vec<Vec<Vec3>>,
     pub factors: Vec<Factors>,
     pub carried: Vec<Option<Carried>>,
+    pub(crate) extras: BTreeMap<AgentId, Extras>,
     /// When it was found out who the enemies near somebody are, for those whom a script has asked about.
     pub(crate) enemies: BTreeMap<AgentId, (f64, Vec<AgentId>)>,
 }

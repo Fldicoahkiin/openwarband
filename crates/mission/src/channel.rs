@@ -94,6 +94,8 @@ pub struct Channel {
     pub time: f32,
     /// Seconds for which it is mixed with what was there before.
     blend: f32,
+    /// The movement that is seen in its place, and which part of it.
+    shows: Option<(u16, u8)>,
 }
 
 impl Channel {
@@ -107,8 +109,23 @@ impl Channel {
 
     /// The part of the action that runs.
     pub fn running<'a>(&self, actions: &'a Actions) -> Option<(&'a Action, &'a Part)> {
-        let action = actions.get(self.action?)?;
-        Some((action, action.parts.get(self.part())?))
+        let (action, part) = self.shows.unwrap_or((self.action?, self.part));
+        let action = actions.get(action)?;
+        Some((action, action.parts.get(usize::from(part))?))
+    }
+
+    /// Shows another movement instead, at the speed that this one has. What comes of it stays the same.
+    pub(crate) fn show(&mut self, actions: &Actions, number: u16, choice: u32) {
+        if self.shows.is_some() || self.action.is_none() {
+            return;
+        }
+        let Some((_, before)) = self.running(actions) else { return };
+        let Some(action) = actions.get(number).filter(|action| !action.parts.is_empty()) else {
+            return;
+        };
+        let part = choose(&action.parts, Held::default(), choice);
+        self.duration *= action.parts[part].seconds.max(1e-3) / before.seconds.max(1e-3);
+        self.shows = Some((number, part as u8));
     }
 
     /// How much of the pose is its own by now, and not that from before: from 0 to 1.
@@ -123,7 +140,7 @@ impl Channel {
 
     /// Whether somebody who wants to do this may begin with it now.
     fn gives_way(&self, actions: &Actions, number: u16, to: &Action, forced: bool) -> bool {
-        let Some((from, _)) = self.running(actions) else { return true };
+        let Some(from) = self.action.and_then(|own| actions.get(own)) else { return true };
         if self.action == Some(number) {
             return to.master.has(Master::RESTART) || forced && self.stays;
         }
@@ -150,6 +167,7 @@ impl Channel {
             duration: runs.seconds / start.speed.max(1e-3),
             time: 0.0,
             blend: if instantly { 0.0 } else { runs.flags.blend() as f32 * start.blend },
+            shows: None,
         };
         true
     }
@@ -162,7 +180,8 @@ impl Channel {
     /// Goes on by some seconds.
     pub fn advance(&mut self, actions: &Actions, paces: &Paces, seconds: f32) -> Happens {
         let mut happens = Happens { action: self.action, ..Happens::default() };
-        let Some((action, part)) = self.running(actions) else {
+        let own = self.action.and_then(|own| actions.get(own));
+        let Some((action, (_, part))) = own.zip(self.running(actions)) else {
             self.stop();
             return happens;
         };

@@ -6,7 +6,7 @@
 
 use crate::{
     AgentId, Carry, Flags, Hurts, Item, Kind, Mission, Paces, Rule, Rulebook, Start, Status, Swing,
-    ThingId, Way, fight,
+    ThingId, Way, extras, fight,
     law::Law,
     moves::{self, Going},
     ride, shoot,
@@ -54,9 +54,15 @@ pub trait Ground {
     fn terrain(&self, at: Vec2) -> Option<f32>;
 
     /// Whether the surfaces of two things of a mission cut each other. Without the second one, whether anything
-    /// near cuts the first one.
-    fn meets(&self, _: &Mission, _one: ThingId, _other: Option<ThingId>) -> bool {
-        false
+    /// near cuts the first one. It looks at `most` triangles and boxes at most, and says at how many it has.
+    fn meets(
+        &self,
+        _: &Mission,
+        _one: ThingId,
+        _other: Option<ThingId>,
+        _most: u64,
+    ) -> (bool, u64) {
+        (false, 0)
     }
 
     /// How much all questions together have looked at so far, so that scripts can be told what one costs.
@@ -321,6 +327,7 @@ impl Squares {
 impl Mission {
     /// Goes on by a sixtieth of a second.
     pub fn step(&mut self, ground: &dyn Ground) {
+        self.change_speed();
         let seconds = STEP * self.time_speed;
         self.time += f64::from(seconds);
         // Whoever wanted to answer has done so.
@@ -375,7 +382,9 @@ impl Mission {
 
     fn go(&mut self, who: &[AgentId], ground: &dyn Ground, seconds: f32) {
         let speed = self.rules.laws.speed.run.clone();
+        let whole = seconds;
         for &id in who {
+            let seconds = whole * self.agents.pace(id);
             // A dead man falls to the ground as well.
             if self.agents.bodies[id].lifts.is_some() && self.agents.there[id] {
                 self.float(id, ground, seconds);
@@ -541,7 +550,12 @@ impl Mission {
                 }
             }
             let paces: Paces = doing.paces;
+            let own = self.agents.extras.get(&id);
+            let seconds = seconds * own.map_or(1.0, |own| own.time * own.acts);
             for (channel, last) in doing.channels.iter_mut().zip(&mut doing.happens) {
+                if let Some(own) = own.filter(|own| !own.personal.is_empty()) {
+                    extras::personal(own, channel, actions, choice);
+                }
                 let happens = match channel.action() {
                     Some(_) => channel.advance(actions, &paces, seconds),
                     None => Default::default(),

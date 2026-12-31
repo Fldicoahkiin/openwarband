@@ -31,7 +31,7 @@ const ON_AGENT_KNOCKED_DOWN: i64 = -27;
 const ON_AGENT_HIT: i64 = -28;
 const ON_SHIELD_HIT: i64 = -80;
 pub(crate) const ON_WEAPON_ATTACK: i64 = -51;
-const ON_MISSILE_HIT: i64 = -52;
+pub(crate) const ON_MISSILE_HIT: i64 = -52;
 const ON_ITEM_PICKED_UP: i64 = -53;
 const ON_ITEM_DROPPED: i64 = -54;
 const ON_ITEM_WIELDED: i64 = -57;
@@ -360,10 +360,12 @@ impl Machine {
             blows.clear();
         }
         let (shots, dives) = (mission.take_shots(), mission.take_dives());
+        let lands = mission.take_lands();
         let place = Place::Mission(mission.template);
         self.tell_handled(place);
         shots.iter().for_each(|missile| self.tell_shot(missile));
         dives.iter().for_each(|missile| self.tell_dive(missile));
+        lands.iter().for_each(|missile| self.tell_landing(missile));
         for mut blow in blows {
             self.weigh(&mut blow);
             self.tell_blow(place, &blow);

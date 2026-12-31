@@ -529,9 +529,13 @@ impl Mission {
     pub(crate) fn fight(&mut self, who: &[AgentId], seconds: f32) {
         let rules = self.rules.clone();
         for &id in who {
+            let seconds = seconds * self.agents.pace(id);
             let alive = self.agents.there[id] && self.agents.is_alive(id);
             if !alive || self.agents.kinds[id] == Kind::Horse {
                 continue;
+            }
+            if self.is_stunned(id) {
+                self.stun(id);
             }
             let control = self.agents.controls[id];
             let shield = self.shield(id).is_some();
@@ -701,6 +705,7 @@ impl Mission {
                 *to != by
                     && self.relation(by, *to) < 0
                     && self.seen(by, *to).at.distance(at) < reach
+                    && !self.met(by).contains(to)
             };
             // Of several, the one who is nearest.
             let mut near: Vec<AgentId> = squares.near(at).filter(good).collect();
@@ -721,7 +726,7 @@ impl Mission {
                 self.strike_prop(ground, by, way, &blades);
                 continue;
             };
-            self.agents.doing[by].has_hit = true;
+            self.meets_one(by, to);
             let from = (at - self.seen(by, to).at).with_z(0.0).normalize_or(Vec3::Y);
             let own = rules.body(self.agents.kinds[to]).unwrap_or(figure);
             let bone = own.capsules[capsule].bone;
@@ -743,7 +748,9 @@ impl Mission {
             });
             let (raw, hurts) = (rules.laws.damage.run)(self, &Swing { by, to, way, pace });
             let damage = soaked(&self.fighting, raw, hurts, self.armor(to, bone));
-            let blocked = self.holds_off(to, way, from, weapon);
+            let parries = self.agents.doing[to].defence == Defence::Parrying;
+            let crushed = parries && self.crushes(by, way);
+            let blocked = !crushed && self.holds_off(to, way, from, weapon);
             let damage = if blocked { 0.0 } else { damage };
             let blow = Blow {
                 by,
@@ -799,7 +806,16 @@ impl Mission {
     pub fn bones(&self, figure: &Figure, id: AgentId) -> Vec<Affine3A> {
         let doing = &self.agents.doing[id];
         let up = self.agents.bodies[id].look.y;
-        self.bones_of(figure, &doing.channels, doing.twist, up, &self.agents.frame(id))
+        let frame = self.agents.frame(id);
+        let mut bones = self.bones_of(figure, &doing.channels, doing.twist, up, &frame);
+        if self.agents.extras(id).is_some_and(|own| !own.turns.is_empty()) {
+            let place = Affine3A::from_mat3_translation(frame.axes, frame.at);
+            let back = place.inverse();
+            bones.iter_mut().for_each(|bone| *bone = back * *bone);
+            self.turn_bones(&figure.skeleton, id, &mut bones);
+            bones.iter_mut().for_each(|bone| *bone = place * *bone);
+        }
+        bones
     }
 
     /// The same for somebody who does this there.

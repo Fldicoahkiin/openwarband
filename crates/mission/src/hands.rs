@@ -305,7 +305,9 @@ impl Mission {
         let yaw = self.agents.bodies[id].yaw;
         let ahead = Quat::from_rotation_z(yaw) * Vec3::Y * FALLS;
         let frame = Frame::upright(at + ahead, yaw);
-        let Ok(thing) = self.drop_item(item, frame, self.walking.dropped) else { return false };
+        let own = self.agents.extras(id).and_then(|own| own.dropped);
+        let seconds = own.unwrap_or(self.walking.dropped);
+        let Ok(thing) = self.drop_item(item, frame, seconds) else { return false };
         // Of what he has dropped himself, and of what all have dropped, only so much stays there.
         self.things.dropped.retain(|(_, own)| *own != thing);
         self.things.dropped.push_back((id, thing));

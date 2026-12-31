@@ -266,6 +266,8 @@ pub struct Machine {
     pub ground: Option<Rc<dyn Ground>>,
     /// The triggers of a prop run that has been struck.
     pub(crate) striking: bool,
+    /// The missile that has just met something does not stay there.
+    pub(crate) removes_missile: bool,
     /// A script hurts somebody right now.
     pub(crate) delivers: bool,
     /// Until when offers between two agents count: whom they are made to, and by whom.
@@ -399,6 +401,7 @@ impl Machine {
             sight: Sight::default(),
             ground: None,
             striking: false,
+            removes_missile: false,
             delivers: false,
             offers: BTreeMap::new(),
             hooks: Hooks::default(),
@@ -757,6 +760,11 @@ impl Machine {
     /// Counts things that were looked at as if each of them had been an operation.
     pub(crate) fn look(&mut self, things: usize) {
         self.run = self.run.saturating_add(things as u64);
+    }
+
+    /// How many more operations may be counted before the present run is stopped.
+    pub(crate) fn steps_left(&self) -> u64 {
+        self.end.saturating_sub(self.run)
     }
 
     /// Whether so many more bytes of text may wait.

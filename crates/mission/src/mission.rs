@@ -168,6 +168,8 @@ pub struct Mission {
     /// When each of the three clocks for scripts was set to 0.
     pub clocks: [f64; 3],
     pub time_speed: f32,
+    /// The speed that it goes to, and how much it changes in a second.
+    pub(crate) slows: Option<(f32, f32)>,
     pub(crate) entries: BTreeMap<i64, Entry>,
     /// What single people are to each other, whatever their teams are.
     relations: BTreeMap<(AgentId, AgentId), i32>,
@@ -200,6 +202,7 @@ pub struct Mission {
     /// Those that were shot, and those that fell into the water, since somebody asked.
     pub(crate) shots: Vec<Missile>,
     pub(crate) dives: Vec<Missile>,
+    pub(crate) lands: Vec<Missile>,
     /// What people have done with their things since somebody asked.
     pub(crate) handled: Vec<(AgentId, Handled)>,
     /// Somebody goes through what he has done already: nothing comes of it for the others.
@@ -235,6 +238,7 @@ impl Mission {
             time: 0.0,
             clocks: [0.0; 3],
             time_speed: 1.0,
+            slows: None,
             entries: BTreeMap::new(),
             relations: BTreeMap::new(),
             spawns_at: Frame::default(),
@@ -254,6 +258,7 @@ impl Mission {
             shot_count: 0,
             shots: vec![],
             dives: vec![],
+            lands: vec![],
             handled: vec![],
             replays: false,
             follows: false,

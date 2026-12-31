@@ -9,9 +9,6 @@ use glam::Vec3;
 use openwarband_mission::{Deform, Mission, Thing, ThingId, Tumbles};
 use openwarband_words::say;
 
-/// Parts of one prop that may have another material.
-const MOST_PAINTS: usize = 32;
-
 fn change(m: &mut Machine, v: Given, does: impl FnOnce(f64, &mut Thing)) -> bool {
     let thing = m.prop(v, 0);
     if let Some((mission, thing)) = m.mission.as_mut().zip(thing) {
@@ -80,15 +77,16 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         about(m, v, |mission, thing| deformed(mission, thing).0.round() as i64)
     }),
     ("prop_instance_set_material", |m, v| {
-        let (part, name) = (m.get(v, 1).max(-1), m.text(v, 2));
-        m.spend(name.len());
-        change(m, v, |_, thing| {
-            // One for all takes the place of those before.
-            thing.paints.retain(|(own, _)| part >= 0 && *own != part);
-            if thing.paints.len() < MOST_PAINTS {
-                thing.paints.push((part, name));
-            }
-        })
+        let (part, name) = (m.get(v, 1), m.short_text(v, 2));
+        let thing = m.prop(v, 0);
+        let painted = thing.zip(m.mission.as_mut()).map(|(id, own)| own.paint(id, part, &name));
+        if painted == Some(false) {
+            m.wrong(say!(
+                "too many parts of props have another material already",
+                "换了材质的物件部件太多，放不下更多"
+            ));
+        }
+        true
     }),
     ("prop_instance_intersects_with_prop_instance", |m, v| {
         let one = m.prop(v, 0);
@@ -98,9 +96,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let Some((ground, mission)) = m.ground.clone().zip(m.mission.as_ref()) else {
             return false;
         };
-        let before = ground.looked();
-        let meets = ground.meets(mission, one, other.flatten());
-        m.look(ground.looked().saturating_sub(before) as usize);
+        let (meets, looked) = ground.meets(mission, one, other.flatten(), m.steps_left());
+        m.look(looked as usize);
         meets
     }),
     ("prop_instance_dynamics_set_properties", |m, v| {

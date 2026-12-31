@@ -6,7 +6,10 @@ use crate::{
 };
 use anyhow::Result;
 use glam::Affine3A;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 /// What a thing looks like.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -18,7 +21,7 @@ pub enum Model {
     Changed {
         prop: String,
         frame: Option<i32>,
-        paints: Vec<(i64, String)>,
+        paints: Arc<[(i64, Arc<str>)]>,
     },
 }
 
@@ -47,7 +50,12 @@ pub struct Moved {
 #[derive(Default)]
 pub(crate) struct Things {
     models: HashMap<Model, usize>,
+    /// Those that are not ready yet.
+    asked: HashSet<Model>,
+    /// How many of both look otherwise than in their table.
     changed: usize,
+    /// The frames of the mesh of each prop that somebody has deformed.
+    frames: HashMap<String, Vec<i32>>,
     pub levels: Vec<Levels>,
     /// Things that are not drawn where the file has them.
     pub hidden: HashSet<usize>,
@@ -55,10 +63,17 @@ pub(crate) struct Things {
 }
 
 impl Things {
-    /// Whether nothing has to be done for it. Beyond a number, whatever looks otherwise stays as in its table.
-    pub fn knows(&self, model: &Model) -> bool {
-        self.models.contains_key(model)
-            || matches!(model, Model::Changed { .. }) && self.changed >= MOST_CHANGED
+    /// Whether somebody has to get ready what it looks like. Beyond a number, whatever looks otherwise than in
+    /// its table stays as it is there.
+    pub fn takes(&mut self, model: &Model) -> bool {
+        let is_changed = matches!(model, Model::Changed { .. });
+        let is_new = !self.models.contains_key(model) && !self.asked.contains(model);
+        if !is_new || is_changed && self.changed >= MOST_CHANGED {
+            return false;
+        }
+        self.changed += usize::from(is_changed);
+        self.asked.insert(model.clone());
+        true
     }
 
     /// What comes nearest to something that is not ready: the prop at another frame, or as its table has it.
@@ -78,13 +93,34 @@ impl Things {
     }
 
     pub fn learn(&mut self, model: Model, levels: Levels) {
-        self.changed += usize::from(matches!(model, Model::Changed { .. }));
+        self.asked.remove(&model);
         self.models.insert(model, self.levels.len());
         self.levels.push(levels);
     }
 }
 
 impl Content<'_> {
+    /// The same with a frame that the mesh of the prop has: the nearest one. Without any, it looks as usual.
+    pub(crate) fn settled(&mut self, model: Model) -> Model {
+        let Model::Changed { prop, frame: Some(wanted), paints } = model else { return model };
+        if !self.things.frames.contains_key(&prop) {
+            let library = self.catalog.library;
+            let mesh = library.prop(&prop).ok().and_then(|prop| prop.mesh.as_deref());
+            let levels = mesh.and_then(|mesh| library.levels(mesh).ok()).unwrap_or_default();
+            let parts = levels.iter().flat_map(|(_, parts)| parts);
+            let mut frames: Vec<i32> = parts.flat_map(|part| part.mesh.frames.clone()).collect();
+            frames.sort_unstable();
+            frames.dedup();
+            self.things.frames.insert(prop.clone(), frames);
+        }
+        let frames = &self.things.frames[&prop];
+        let frame = frames.iter().copied().min_by_key(|frame| frame.abs_diff(wanted));
+        match frame {
+            None if paints.is_empty() => Model::Prop(prop),
+            frame => Model::Changed { prop, frame, paints },
+        }
+    }
+
     /// What a thing is made of. Something without a look is not seen.
     pub(crate) fn look_of(&mut self, model: &Model) -> Result<Levels> {
         let library = self.catalog.library;
@@ -107,7 +143,14 @@ impl Content<'_> {
 impl Stage<'_> {
     /// Shows things where they are now. Those that are not named are where the file of the scene has them.
     pub fn arrange(&mut self, moved: impl IntoIterator<Item = Moved>) {
-        let things = &mut self.content_mut().things;
+        let content = self.content_mut();
+        let moved: Vec<Moved> = (moved.into_iter())
+            .map(|Moved { thing, seen }| {
+                let seen = seen.map(|(model, place)| (content.settled(model), place));
+                Moved { thing, seen }
+            })
+            .collect();
+        let things = &mut content.things;
         things.hidden.clear();
         things.shown.clear();
         for Moved { thing, seen } in moved {

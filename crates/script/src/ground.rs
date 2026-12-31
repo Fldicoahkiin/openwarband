@@ -17,7 +17,10 @@ const FAR: f32 = 10_000.0;
 
 impl Machine {
     /// Asks the ground something. Everything that it has to look at for this counts as an operation.
-    fn ask_ground<T>(&mut self, ask: impl FnOnce(&dyn Ground) -> Option<T>) -> Option<T> {
+    pub(crate) fn ask_ground<T>(
+        &mut self,
+        ask: impl FnOnce(&dyn Ground) -> Option<T>,
+    ) -> Option<T> {
         let ground = self.ground.clone()?;
         let before = ground.looked();
         let answer = ask(&*ground);

@@ -429,6 +429,12 @@ pub(crate) fn hang_from(m: &mut Machine, holder: Holder, system: i64, offset: [f
     true
 }
 
+/// Takes away the lamps that hang from something.
+pub(crate) fn put_out(m: &mut Machine, from: Holder) {
+    m.look(m.sight.hanging.len());
+    m.sight.hanging.retain(|own| own.holder != from || !matches!(own.what, Hung::Lamp { .. }));
+}
+
 /// Takes away the particles that hang from something: those of one system, or all.
 pub(crate) fn take_from(m: &mut Machine, from: Holder, which: Option<i64>) {
     m.look(m.sight.hanging.len());

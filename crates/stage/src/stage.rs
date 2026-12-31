@@ -836,10 +836,10 @@ impl<'a> Stage<'a> {
 
     /// Makes ready how a thing looks that scripts may put up. Nothing happens if it is ready.
     pub fn bring_thing(&mut self, model: &Model) -> Result<()> {
-        let is_it = |own: &Waiting| matches!(own, Waiting::Thing(own, _) if own == model);
-        if !self.content.things.knows(model) && !self.waiting.iter().any(is_it) {
-            let levels = self.content.look_of(model)?;
-            self.waiting.push(Waiting::Thing(model.clone(), levels));
+        let model = self.content.settled(model.clone());
+        if self.content.things.takes(&model) {
+            let levels = self.content.look_of(&model)?;
+            self.waiting.push(Waiting::Thing(model, levels));
         }
         Ok(())
     }
