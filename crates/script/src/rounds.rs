@@ -101,8 +101,11 @@ impl Machine {
             fallen.prisoners.clear();
         }
         self.look(self.state.campaign.parties.len());
+        let group = self.with_guests(party);
+        let stacks = group.iter().filter_map(|number| self.state.campaign.party(*number));
+        self.look(stacks.map(|party| party.members.len()).sum());
         let mut able = vec![];
-        for number in self.with_guests(party) {
+        for number in group {
             let campaign = &self.state.campaign;
             let stacks = campaign.party(number).into_iter().flat_map(|party| &party.members);
             able.extend(stacks.filter(|stack| stack.troop != campaign.player_troop).map(|stack| {

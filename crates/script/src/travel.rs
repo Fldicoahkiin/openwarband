@@ -8,7 +8,7 @@ use crate::{
     state::Position,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// `ai_bhvr_` in `header_parties.py`. Whoever has another one stays where it is.
 pub(crate) mod behaviour {
@@ -332,22 +332,28 @@ impl Machine {
 
     /// A party and all that are attached to it, or to those.
     pub(crate) fn with_guests(&self, number: i64) -> Vec<i64> {
-        let mut all = vec![number];
+        // A script can attach parties to each other, or one to itself. Each of them counts once.
+        let (mut all, mut known) = (vec![number], HashSet::from([number]));
         let (mut from, mut depth) = (0, 0);
         while from < all.len() && depth < MOST_IN_A_ROW {
-            let hosts = from..all.len();
-            from = all.len();
-            for host in hosts {
-                let host = all[host];
-                match &self.guests {
-                    Some(guests) => all.extend(guests.get(&host).into_iter().flatten()),
-                    None => {
-                        let parties = self.state.campaign.parties.iter().zip(0i64..);
-                        let own = parties.filter(|(p, _)| p.active && p.attached_to == Some(host));
-                        all.extend(own.map(|(_, number)| number));
-                    }
+            let own: Vec<i64> = match &self.guests {
+                Some(guests) => all[from..]
+                    .iter()
+                    .filter_map(|host| guests.get(host))
+                    .flatten()
+                    .copied()
+                    .collect(),
+                None => {
+                    let hosts: HashSet<i64> = all[from..].iter().copied().collect();
+                    let is_own = |party: &Party| {
+                        party.active && party.attached_to.is_some_and(|host| hosts.contains(&host))
+                    };
+                    let parties = self.state.campaign.parties.iter().zip(0i64..);
+                    parties.filter(|(party, _)| is_own(party)).map(|(_, number)| number).collect()
                 }
-            }
+            };
+            from = all.len();
+            all.extend(own.into_iter().filter(|number| known.insert(*number)));
             depth += 1;
         }
         all

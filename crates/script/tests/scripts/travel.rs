@@ -5,7 +5,7 @@ use crate::{
     shown::{call, menus},
     support::Module,
 };
-use openwarband_script::{Aim, Machine, Party};
+use openwarband_script::{Aim, Machine, Party, Thing};
 
 /// A wide plain. The two peoples are at war.
 fn plain(module: Module) -> Module {
@@ -593,4 +593,35 @@ fn others_may_be_afraid_of_the_player_whatever_the_file_says() {
     assert_eq!(main(&machine), (0, 15));
     call(&mut machine, "tame");
     assert_eq!(main(&machine), (0, 0));
+}
+
+#[test]
+fn parties_that_are_attached_to_each_other_count_once() {
+    let module = plain(Module::default())
+        .script("ring", "party_clear p_1\nparty_add_members p_1 trp_2 20\nparty_clear p_2\nparty_attach_to_party p_1 p_2\nparty_attach_to_party p_2 p_1");
+    let (mut machine, _) = ready("ring", module);
+    call(&mut machine, "ring");
+    for number in [1, 2] {
+        let speed = machine.speed_of(number);
+        assert!((speed - on_foot(20)).abs() < 1e-3, "{speed}");
+    }
+}
+
+#[test]
+fn an_hour_ends_however_many_eat_from_however_much() {
+    let module = plain(Module::default())
+        .file("module.ini", |_| "disable_food_slot = 0\n".into())
+        .script("feeds", "troop_add_item trp_0 itm_1 0");
+    let (mut machine, _) = ready("feast", module);
+    call(&mut machine, "feeds");
+    let player = &mut machine.state.campaign.troops[0];
+    let food = Thing { item: 1, modifier: 0, amount: i64::MAX };
+    player.things.resize(10, None);
+    player.things[9] = Some(food);
+    machine.state.campaign.parties[0].members[0].count = i64::MAX / 4;
+    machine.travel(1.0);
+    let left = machine.state.campaign.troops[0].things[9].unwrap().amount;
+    // A fiftieth of a quarter.
+    let eaten = (i64::MAX - left) as f64 / i64::MAX as f64;
+    assert!((eaten - 0.02 / 4.0).abs() < 1e-6, "{eaten}");
 }

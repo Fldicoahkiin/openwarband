@@ -100,10 +100,11 @@ impl Machine {
             let faster = if hunger > HUNGRY { HUNGRY_EATS } else { 1.0 };
             let quality = self.item_part(food.item, ItemPart::HeadArmor);
             let mut left = if food.amount > 0 { food.amount } else { self.whole(food) };
-            let mut chance = EATS * people as f64 * faster;
-            while left > 0 && self.state.dice() < chance {
-                (left, chance) = (left - 1, chance - 1.0);
-            }
+            // Whole portions for sure, and by chance one more. A module can say any number of people and of portions.
+            let chance = EATS * people as f64 * faster;
+            let eaten = left.min(chance as i64);
+            left -= eaten;
+            left -= i64::from(left > 0 && self.state.dice() < chance - eaten as f64);
             let rest = (left > 0).then_some(Thing { amount: left, ..food });
             let own = self.state.campaign.troop_mut(player);
             if let Some(place) = own.and_then(|own| own.things.get_mut(FOOD)) {
