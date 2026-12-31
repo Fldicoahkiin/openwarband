@@ -3,7 +3,7 @@
 use crate::{agents::rules, campaign::open, support::Module};
 use glam::{Vec2, Vec3};
 use openwarband_mission::{Frame, Level};
-use openwarband_script::{Machine, Stack, Stage, Troop};
+use openwarband_script::{Machine, Stack, Stage, Thing, Troop};
 
 /// A template with these records, and with the scripts `tab` and `answered` as triggers if there are any.
 fn template(module: Module, records: &[&str]) -> Module {
@@ -310,4 +310,24 @@ fn both_sides_face_each_other_in_a_scene_that_makes_its_entry_points_itself() {
         let ahead = entries.map(|entry| (entry.frame.axes * Vec3::Y).y.round());
         assert_eq!(ahead, if flags == 0 { [1.0, 1.0] } else { [1.0, -1.0] });
     }
+}
+
+#[test]
+fn only_whoever_is_alarmed_comes_with_a_weapon_in_his_hand() {
+    // With aif_start_alarmed, as in a battle, and without it, as on a visit.
+    let holds = |record: &str| {
+        let (mut machine, _) = war("draws", Module::default(), &[record]);
+        machine.state.campaign.shown.met.party = -1;
+        let sword = Thing { item: 0, modifier: 0, amount: 0 };
+        machine.state.campaign.troops[0].things = vec![Some(sword)];
+        machine.begin_mission(rules(), &stage()).unwrap();
+        for _ in 0..120 {
+            machine.go_on(&Level);
+        }
+        let mission = machine.mission.as_ref().unwrap();
+        let gear = &mission.agents.gear[mission.player.unwrap()];
+        (gear.items[0].is_some(), gear.held[0])
+    };
+    assert_eq!(holds("0 33558528 0 16 1"), (true, Some(0)));
+    assert_eq!(holds("0 33558528 0 0 1"), (true, None));
 }

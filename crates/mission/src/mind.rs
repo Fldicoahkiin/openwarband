@@ -599,7 +599,9 @@ impl Mission {
         let far = enemy.map_or(f32::MAX, |enemy| self.agents.frame(enemy).at.distance(at));
         let near = enemy.filter(|_| far <= self.thinking.guards);
         let riding = self.agents.riding[id].horse.is_some();
-        self.choose_weapon(id, far);
+        if enemy.is_some() || mind.alarmed {
+            self.choose_weapon(id, far);
+        }
         let horse = self.ride_as_told(id);
         let fights = match (self.can_shoot(id), riding) {
             (true, false) => behavior::RANGED,

@@ -523,9 +523,13 @@ impl Machine {
         };
         let alarmed = who.record.is_some_and(|record| record.mind & START_ALARMED != 0);
         let is_player = who.player.is_none() && number == self.state.campaign.player_troop;
+        let is_online = who.player.is_some();
         self.let_come(arrival, horse, who.player, |mission, id| {
             mission.agents.minds[id].alarmed = alarmed;
-            mission.draw_weapon(id);
+            // Nobody else has anything in his hands until he takes it.
+            if alarmed || is_online {
+                mission.draw_weapon(id);
+            }
             if is_player && mission.player.is_none() {
                 mission.player = Some(id);
                 if let Some(team) = mission.team_mut(team.into()) {
