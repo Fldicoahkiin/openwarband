@@ -10,10 +10,19 @@ mod edition;
 mod key;
 mod link;
 mod message;
+#[cfg(test)]
+mod noise;
 mod row;
 mod server;
 mod socket;
 mod wire;
+#[cfg(test)]
+#[allow(dead_code, reason = "these tests use a part of it")]
+#[path = "../tests/yard/mod.rs"]
+mod yard;
+
+#[cfg(test)]
+extern crate self as openwarband_net;
 
 pub use book::key_in;
 pub use client::{Client, Going, Line, Visitor};

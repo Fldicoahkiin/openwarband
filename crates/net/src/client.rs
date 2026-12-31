@@ -9,13 +9,17 @@ use crate::{
     edition::Edition,
     key::{Identity, Key},
     link::{Channel, Happening, Limits, Link, PeerId, Silence},
-    message::{About, Asks, Head, House, MOST_STEPS, Standing, Steers, Tells},
+    message::{
+        About, Asks, Head, House, MOST_STEPS, Object, Standing, Steers, Tells, Whole, bounded_able,
+        bounded_factors, counted, counted_tally, known, known_gear, points,
+    },
     row::{Keys, Row, between},
-    wire::{Reader, Wire, read, written},
+    server::clean,
+    wire::{Reader, Wire, written},
 };
 use glam::{Vec2, Vec3};
-use openwarband_mission::{AgentId, Body, Ground, Mission, STEP, Start, Status, TEAMS};
-use openwarband_script::{Machine, Tally};
+use openwarband_mission::{AgentId, Body, Ground, Item, Mission, STEP, Start, Status, TEAMS};
+use openwarband_script::{Machine, Newcomer, Struck, Tally};
 use openwarband_words::{Words, say};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -67,7 +71,7 @@ pub struct Client {
     /// The missions that this machine had begun when it was told of the present one.
     begun: Option<u64>,
     /// Messages for a mission that is not loaded yet.
-    waiting: VecDeque<Tells>,
+    waiting: Queue,
     show: Show,
     /// What the server has said about players and teams. Scripts here count, too, but the server is right.
     standings: BTreeMap<i64, Standing>,
@@ -75,6 +79,8 @@ pub struct Client {
     is_busy: bool,
     said: Vec<Line>,
     silence: Silence,
+    /// The server has sent something that cannot be. He leaves at the end of the step, and this is why.
+    refuses: Option<Words>,
 }
 
 /// What is known of the present mission.
@@ -84,7 +90,7 @@ struct Show {
     /// By the numbers of the agents.
     tracks: Vec<Option<Track>>,
     /// What happens when the picture is so far.
-    coming: VecDeque<(u32, Tells)>,
+    coming: Queue,
     /// The clock of the server for what comes now.
     tick: u32,
     clock: Clock,
@@ -96,6 +102,24 @@ struct Show {
     was: VecDeque<(u32, AgentId, Body)>,
     number: u32,
     done: u32,
+}
+
+/// Messages that wait, each with the clock of the server, and what they take in memory.
+#[derive(Debug, Default)]
+struct Queue {
+    all: VecDeque<(u32, Tells)>,
+    bytes: usize,
+}
+
+impl Queue {
+    fn push(&mut self, tick: u32, tells: Tells) -> Result<(), Words> {
+        self.bytes += tells.bytes();
+        if self.bytes > MOST_QUEUED {
+            return Err(say!("the server has sent too much", "服务器发来的东西太多"));
+        }
+        self.all.push_back((tick, tells));
+        Ok(())
+    }
 }
 
 /// The moments at which somebody was told, the oldest first.
@@ -123,6 +147,17 @@ pub(crate) const LATER: f64 = 6.0;
 /// How long a connection is tried again, and how often.
 const GOES_BACK: Duration = Duration::from_secs(60);
 const TRIES: Duration = Duration::from_secs(4);
+
+/// Bytes that messages take while they wait. All things of a mission take half of that.
+const MOST_QUEUED: usize = 1 << 26;
+
+/// Lines that somebody has said and nobody has taken yet, and the letters of one and of a name.
+const MOST_LINES: usize = 100;
+const LONGEST_LINE: usize = 1000;
+const LONGEST_NAME: usize = 256;
+
+/// Metres a second of something that is shot, along each axis.
+const FASTEST: Vec3 = Vec3::splat(1000.0);
 
 /// Moments that are kept: more than are ever shown.
 const MOST_MOMENTS: usize = 32;
@@ -223,13 +258,14 @@ impl Client {
             until: None,
             again: None,
             begun: None,
-            waiting: VecDeque::new(),
+            waiting: Queue::default(),
             show: Show::default(),
             standings: BTreeMap::new(),
             tallies: Default::default(),
             is_busy: false,
             said: vec![],
             silence: Silence::default(),
+            refuses: None,
         })
     }
 
@@ -260,18 +296,22 @@ impl Client {
 
     /// Leaves the server.
     pub fn leave(&mut self, now: Instant, machine: &mut Machine) {
+        self.leave_for(now, machine, say!("you have left", "你离开了"));
+    }
+
+    fn leave_for(&mut self, now: Instant, machine: &mut Machine, why: Words) {
         if let Some(peer) = self.peer {
             self.link.close(now, peer, say!("he has left", "离开了"));
             self.link.step(now);
         }
-        self.end(machine, say!("you have left", "你离开了"));
+        self.end(machine, why);
     }
 
     fn end(&mut self, machine: &mut Machine, why: Words) {
         self.going = Going::Over(why);
         (self.peer, self.until, self.again) = (None, None, None);
         self.show = Show::default();
-        self.waiting.clear();
+        self.waiting = Queue::default();
         machine.mission = None;
         machine.close();
     }
@@ -327,12 +367,9 @@ impl Client {
                     self.ask(now, &Asks::Hello { edition, about, password });
                 }
                 Happening::Message { peer, bytes, .. } if self.peer == Some(peer) => {
-                    let Some(tells) = read::<Tells>(&bytes) else {
-                        let why = say!("the server says something odd", "服务器发来了看不懂的内容");
-                        self.link.close(now, peer, why.clone());
-                        return self.end(machine, why);
-                    };
-                    self.hear(machine, tells);
+                    if let Err(why) = self.receive(machine, &bytes) {
+                        return self.leave_for(now, machine, why);
+                    }
                 }
                 Happening::Packet { peer, bytes } if self.peer == Some(peer) => self.look(&bytes),
                 Happening::Gone { peer, why, is_lost } if self.peer == Some(peer) => {
@@ -349,8 +386,10 @@ impl Client {
             self.ask(now, &Asks::Ready { count: self.show.count });
         }
         if self.going == Going::Plays {
-            for tells in std::mem::take(&mut self.waiting) {
-                self.hear(machine, tells);
+            for (_, tells) in std::mem::take(&mut self.waiting).all {
+                if let Err(why) = self.hear(machine, tells) {
+                    return self.leave_for(now, machine, why);
+                }
             }
         }
     }
@@ -365,7 +404,13 @@ impl Client {
         self.going = Going::Connects;
     }
 
-    fn hear(&mut self, machine: &mut Machine, tells: Tells) {
+    /// Takes in one message of the server. If it cannot be, this is why he does not stay.
+    pub(crate) fn receive(&mut self, machine: &mut Machine, bytes: &[u8]) -> Result<(), Words> {
+        let odd = || say!("the server says something odd", "服务器发来了看不懂的内容");
+        self.hear(machine, Tells::from_server(bytes).ok_or_else(odd)?)
+    }
+
+    fn hear(&mut self, machine: &mut Machine, tells: Tells) -> Result<(), Words> {
         // What belongs to a mission waits until it is loaded.
         let is_for_all = matches!(
             tells,
@@ -380,8 +425,7 @@ impl Client {
                 | Tells::Said { .. }
         );
         if !is_for_all && self.going != Going::Plays {
-            self.waiting.push_back(tells);
-            return;
+            return self.waiting.push(0, tells);
         }
         match tells {
             Tells::Welcome { me, house, tallies, players } => {
@@ -392,26 +436,35 @@ impl Client {
                 (self.was_in, self.until, self.going) = (true, None, Going::Waits);
                 self.standings.clear();
                 take_house(machine, house);
-                self.tallies = tallies;
-                machine.online.tallies = tallies;
+                self.tallies = tallies.map(counted_tally);
+                machine.online.tallies = self.tallies;
                 for (number, about) in players {
-                    machine.set_player(number, Some(about.newcomer()));
+                    machine.set_player(number, Some(newcomer(about)));
                 }
             }
             Tells::House { house } => take_house(machine, house),
             Tells::Tallies { tallies } => {
-                self.tallies = tallies;
-                machine.online.tallies = tallies;
+                self.tallies = tallies.map(counted_tally);
+                machine.online.tallies = self.tallies;
             }
             Tells::Player { number, about } => match machine.online.player_mut(number) {
-                Some(player) => player.about = about.newcomer(),
-                None => machine.set_player(number, Some(about.newcomer())),
+                Some(player) => player.about = newcomer(about),
+                None => machine.set_player(number, Some(newcomer(about))),
             },
             Tells::Left { number } => {
                 self.standings.remove(&number);
                 machine.set_player(number, None);
             }
-            Tells::Standing { number, standing } => {
+            Tells::Standing { number, standing: told } => {
+                let standing = Standing {
+                    team: counted(told.team),
+                    troop: counted(told.troop),
+                    score: counted(told.score),
+                    kills: counted(told.kills),
+                    deaths: counted(told.deaths),
+                    ping: counted(told.ping),
+                    ..told
+                };
                 self.standings.insert(number, standing);
                 if let Some(player) = machine.online.player_mut(number) {
                     // His own choice counts until the server has answered it.
@@ -422,16 +475,33 @@ impl Client {
             }
             Tells::Gold { gold } => {
                 let me = machine.online.me.unwrap_or(-1);
-                machine.online.player_mut(me).into_iter().for_each(|player| player.gold = gold);
+                machine
+                    .online
+                    .player_mut(me)
+                    .into_iter()
+                    .for_each(|player| player.gold = counted(gold));
             }
             Tells::Mission { count, template, scene } => {
+                let data = machine.data();
+                let has = |number: i64, count: usize| {
+                    usize::try_from(number).is_ok_and(|number| number < count)
+                };
+                if !has(template, data.missions.len()) || !has(scene, data.names.scenes.len()) {
+                    return Err(say!(
+                        "the server plays a mission or a scene that your module does not have",
+                        "服务器上的任务或场景，你的模组里没有"
+                    ));
+                }
                 self.show = Show { count, ..Show::default() };
-                self.waiting.clear();
+                self.waiting = Queue::default();
                 (self.begun, self.going) = (Some(machine.missions_begun()), Going::Waits);
                 machine.go_to_mission(template, scene);
             }
             Tells::Said { from, text, is_for_team } => {
-                self.said.push(Line { from, text, is_for_team });
+                if self.said.len() < MOST_LINES {
+                    let text = clean(&text, LONGEST_LINE);
+                    self.said.push(Line { from, text, is_for_team });
+                }
             }
             Tells::Letter { letter } => _ = machine.online.arrive_from_server(letter.mail()),
             Tells::Now { tick } => self.show.tick = tick,
@@ -445,13 +515,14 @@ impl Client {
                 }
                 let lies = all.iter().filter(|one| one.row.status() != Status::Alive);
                 let lies: Vec<_> = lies.map(|one| (one.id, one.row.legs())).collect();
-                let factors: Vec<_> = all.iter().map(|one| (one.id, one.factors)).collect();
-                let all = all.into_iter().map(|one| one.received()).collect();
-                if machine.receive_agents(all).is_err() {
-                    // There is no room here for as many as the server has.
-                    return;
-                }
-                let Some(mission) = &mut machine.mission else { return };
+                let factors = all.iter().map(|one| (one.id, bounded_factors(one.factors)));
+                let factors: Vec<_> = factors.collect();
+                let rules = machine.mission.as_ref().map(|mission| mission.rules.clone());
+                let Some(rules) = rules else { return Ok(()) };
+                let known = |one: Whole| Whole { gear: known_gear(one.gear, &rules), ..one };
+                let all = all.into_iter().map(|one| known(one).received()).collect();
+                machine.receive_agents(all)?;
+                let Some(mission) = &mut machine.mission else { return Ok(()) };
                 for (id, factors) in factors {
                     mission.agents.factors[id] = factors;
                 }
@@ -459,12 +530,13 @@ impl Client {
                     does(mission, id, 0, legs, 1.0);
                 }
             }
-            tells => self.show.coming.push_back((self.show.tick, tells)),
+            tells => return self.show.coming.push(self.show.tick, tells),
         }
+        Ok(())
     }
 
     /// Takes in a packet with those who move.
-    fn look(&mut self, bytes: &[u8]) {
+    pub(crate) fn look(&mut self, bytes: &[u8]) {
         if self.going != Going::Plays {
             return;
         }
@@ -522,7 +594,10 @@ impl Client {
             return;
         }
         self.show.clock.step();
-        self.happen(machine);
+        if let Err(why) = self.happen(machine) {
+            self.refuses = Some(why);
+            return;
+        }
         let Some(mission) = &mut machine.mission else { return };
         let me = mission.player;
         let mine = me.map(|me| mission.agents.carrier(me));
@@ -556,10 +631,10 @@ impl Client {
     }
 
     /// Lets happen what has happened at the moment that is shown. What concerns himself does not wait.
-    fn happen(&mut self, machine: &mut Machine) {
+    fn happen(&mut self, machine: &mut Machine) -> Result<(), Words> {
         let me = machine.mission.as_ref().and_then(|mission| mission.player);
         let coming = std::mem::take(&mut self.show.coming);
-        for (tick, tells) in coming {
+        for (tick, tells) in coming.all {
             let is_mine = match &tells {
                 Tells::Struck { struck } => {
                     Some(struck.blow.to) == me || Some(struck.blow.by) == me
@@ -569,7 +644,7 @@ impl Client {
                 _ => false,
             };
             if !is_mine && f64::from(tick) > self.show.clock.shown {
-                self.show.coming.push_back((tick, tells));
+                self.show.coming.push(tick, tells)?;
                 continue;
             }
             let there = |id: AgentId| {
@@ -577,37 +652,51 @@ impl Client {
                 agents.is_some_and(|agents| agents.there.get(id) == Some(&true))
             };
             match tells {
-                Tells::Struck { struck } => machine.receive_blow(&struck),
+                Tells::Struck { struck } => {
+                    let (damage, health) = (points(struck.damage), points(struck.health));
+                    machine.receive_blow(&Struck { damage, health, ..struck });
+                }
                 Tells::End { id, status } => machine.receive_end(id, status),
                 Tells::Go { all } => all.into_iter().for_each(|id| machine.take_away(id)),
                 Tells::Gear { id, gear } if there(id) => {
-                    machine.mission.iter_mut().for_each(|mission| mission.agents.gear[id] = gear);
+                    let Some(mission) = &mut machine.mission else { continue };
+                    mission.agents.gear[id] = known_gear(gear, &mission.rules);
                 }
                 Tells::Ways { id, ways } if there(id) => {
                     let Some(mission) = &mut machine.mission else { continue };
                     let agents = &mut mission.agents;
-                    (agents.sides[id], agents.factors[id]) = (ways.side, ways.factors);
-                    (agents.able[id], agents.lives[id].most) = (ways.able, ways.most);
+                    (agents.sides[id], agents.able[id]) = (ways.side, bounded_able(ways.able));
+                    agents.factors[id] = bounded_factors(ways.factors);
+                    agents.lives[id].most = points(ways.most);
                     agents.bodies[id].fixed = ways.fixed;
                 }
                 Tells::Thing { id, thing } => {
-                    if let Some(mission) = &mut machine.mission {
-                        let thing = thing.thing(mission.time);
-                        _ = mission.receive_thing(id, thing);
-                    }
+                    let Some(mission) = &mut machine.mission else { continue };
+                    let item = thing.item.and_then(|item| known(item, &mission.rules));
+                    let thing = Object { item, ..thing }.thing(mission.time);
+                    mission.receive_thing(id, thing)?;
                 }
                 Tells::Shot { shot } if there(shot.by) => {
                     let Some(mission) = &mut machine.mission else { continue };
+                    let known = |item: Item| known(item, &mission.rules);
+                    let Some((weapon, item)) = known(shot.weapon).zip(known(shot.item)) else {
+                        continue;
+                    };
+                    let flies = shot.flies.clamp(-FASTEST, FASTEST);
                     // Whoever has no room for it does not see it.
-                    _ = mission.add_missile(shot.by, shot.at, shot.flies, shot.weapon, shot.item);
+                    _ = mission.add_missile(shot.by, shot.at, flies, weapon, item);
                 }
                 _ => {}
             }
         }
+        Ok(())
     }
 
     /// The last part of a step, when scripts have run: sends what the server has to know.
     pub fn after(&mut self, now: Instant, machine: &mut Machine) {
+        if let Some(why) = self.refuses.take() {
+            return self.leave_for(now, machine, why);
+        }
         if !matches!(self.going, Going::Over(_)) && self.was_in {
             // Scripts here count, too, when somebody falls.
             machine.online.tallies = self.tallies;
@@ -654,9 +743,14 @@ impl Client {
     }
 }
 
+fn newcomer(about: About) -> Newcomer {
+    let name = clean(&about.name, LONGEST_NAME);
+    About { name, ..about }.newcomer()
+}
+
 fn take_house(machine: &mut Machine, house: House) {
     let hosting = &mut machine.online.hosting;
-    (hosting.name, hosting.welcome) = (house.name, house.welcome);
+    (hosting.name, hosting.welcome) = (clean(&house.name, LONGEST_NAME), house.welcome);
     hosting.most_players = house.most_players.clamp(0, 250);
     hosting.take_settings(&house.settings);
 }
@@ -692,10 +786,8 @@ impl Show {
                 agents.lives[id].health = row.health().max(f32::MIN_POSITIVE);
             }
             (agents.gear[id].held, agents.gear[id].other_way) = (row.held(), row.other_way());
-            let horse = row
-                .horse()
-                .filter(|horse| agents.there.get(*horse) == Some(&true) && agents.is_alive(*horse));
-            if agents.riding[id].horse != horse && agents.is_alive(id) && horse != Some(id) {
+            let horse = row.horse().filter(|horse| agents.can_mount(id, *horse));
+            if agents.riding[id].horse != horse && agents.is_alive(id) {
                 agents.mount(id, horse);
             }
             if is_me || Some(id) == mine {

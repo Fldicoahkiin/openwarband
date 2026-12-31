@@ -86,11 +86,8 @@ impl Machine {
             mission.agents.minds[id].steered = true;
             new.push((id, one.horse, one.player));
         }
-        let is_horse = |mission: &openwarband_mission::Mission, id: AgentId| {
-            mission.agents.find(id as i64).is_some() && mission.agents.kinds[id] == Kind::Horse
-        };
         for (id, horse, _) in &new {
-            if let Some(horse) = horse.filter(|horse| is_horse(mission, *horse)) {
+            if let Some(horse) = horse.filter(|horse| mission.agents.can_mount(*id, *horse)) {
                 mission.agents.mount(*id, Some(horse));
             }
         }

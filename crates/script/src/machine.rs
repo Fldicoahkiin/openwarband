@@ -83,7 +83,7 @@ enum How {
 const MOST_HANDED: usize = 1 << 12;
 
 /// Bytes that a name may have. There can be many thousand of them.
-const MOST_NAME: usize = 1 << 10;
+pub const MOST_NAME: usize = 1 << 10;
 
 /// Bytes that a text of a quest may have.
 const MOST_PAGE: usize = 1 << 14;

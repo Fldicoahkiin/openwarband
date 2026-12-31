@@ -87,7 +87,7 @@ pub struct Server {
     leaders: BTreeSet<Identity>,
     /// How many people may still come who have never been here.
     strangers: Purse,
-    guests: Vec<Guest>,
+    pub(crate) guests: Vec<Guest>,
     /// Steps that have passed.
     tick: u32,
     known: Known,
@@ -96,7 +96,7 @@ pub struct Server {
 
 /// How far a guest is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stage {
+pub(crate) enum Stage {
     /// He has not said who he is.
     Greets,
     /// He is told of the players, and loads the mission.
@@ -106,13 +106,13 @@ enum Stage {
     Plays,
 }
 
-struct Guest {
+pub(crate) struct Guest {
     /// Nothing while he is away.
-    peer: Option<PeerId>,
+    pub(crate) peer: Option<PeerId>,
     /// Since when he greets, or is away.
     since: Instant,
-    identity: Identity,
-    address: SocketAddr,
+    pub(crate) identity: Identity,
+    pub(crate) address: SocketAddr,
     seat: Option<Seat>,
     stage: Stage,
     /// The module has heard of him.
@@ -125,9 +125,35 @@ struct Guest {
     gold: Option<i64>,
 }
 
+impl Guest {
+    pub(crate) fn new(
+        now: Instant,
+        peer: PeerId,
+        identity: Identity,
+        address: SocketAddr,
+        rules: &Rules,
+    ) -> Self {
+        Self {
+            peer: Some(peer),
+            since: now,
+            identity,
+            address,
+            seat: None,
+            stage: Stage::Greets,
+            is_known: false,
+            silence: Silence::default(),
+            messages: Purse::new(now, rules.messages),
+            bytes: Purse::new(now, rules.bytes),
+            steps: Steps::default(),
+            view: View::default(),
+            gold: None,
+        }
+    }
+}
+
 /// What somebody may still spend. It fills up with time.
 #[derive(Clone, Copy, Debug)]
-struct Purse {
+pub(crate) struct Purse {
     left: f64,
     /// What it gets in a second, and what it holds.
     second: f64,
@@ -150,7 +176,7 @@ impl Purse {
 
 /// The steps of a guest that wait to be done. One is done in each step of the server, whatever comes.
 #[derive(Clone, Debug, Default)]
-struct Steps {
+pub(crate) struct Steps {
     waiting: VecDeque<(u32, Keys)>,
     done: u32,
     last: Keys,
@@ -205,7 +231,7 @@ impl Steps {
 
 /// What a guest knows about those who move.
 #[derive(Clone, Debug, Default)]
-struct View {
+pub(crate) struct View {
     seen: Vec<Seen>,
     /// Packets that he has not confirmed, by their numbers.
     flying: VecDeque<(u32, Vec<Told>)>,
@@ -352,7 +378,7 @@ fn objects(machine: &Machine) -> Vec<Object> {
 }
 
 /// One line without anything that is not seen.
-fn clean(text: &str, most: usize) -> String {
+pub(crate) fn clean(text: &str, most: usize) -> String {
     let seen = text.trim().chars().filter(|letter| !letter.is_control());
     seen.take(most).collect::<String>().trim().to_owned()
 }
@@ -408,21 +434,9 @@ impl Server {
         let happened: Vec<_> = self.link.take().collect();
         for happening in happened {
             match happening {
-                Happening::Arrived { peer, identity, address } => self.guests.push(Guest {
-                    peer: Some(peer),
-                    since: now,
-                    identity,
-                    address,
-                    seat: None,
-                    stage: Stage::Greets,
-                    is_known: false,
-                    silence: Silence::default(),
-                    messages: Purse::new(now, self.rules.messages),
-                    bytes: Purse::new(now, self.rules.bytes),
-                    steps: Steps::default(),
-                    view: View::default(),
-                    gold: None,
-                }),
+                Happening::Arrived { peer, identity, address } => {
+                    self.guests.push(Guest::new(now, peer, identity, address, &self.rules));
+                }
                 Happening::Message { peer, bytes, .. } => self.hear(now, machine, peer, &bytes),
                 Happening::Packet { peer, bytes } => self.hear_steps(now, peer, &bytes),
                 Happening::Gone { peer, why, is_lost } => {
@@ -537,7 +551,7 @@ impl Server {
         }
     }
 
-    fn hear(&mut self, now: Instant, machine: &mut Machine, peer: PeerId, bytes: &[u8]) {
+    pub(crate) fn hear(&mut self, now: Instant, machine: &mut Machine, peer: PeerId, bytes: &[u8]) {
         let Some(at) = self.find(peer) else { return };
         let guest = &mut self.guests[at];
         let fits = guest.messages.spend(now, 1.0) & guest.bytes.spend(now, bytes.len() as f64);
@@ -746,7 +760,7 @@ impl Server {
         self.send_all(now, &tells, hears);
     }
 
-    fn hear_steps(&mut self, now: Instant, peer: PeerId, bytes: &[u8]) {
+    pub(crate) fn hear_steps(&mut self, now: Instant, peer: PeerId, bytes: &[u8]) {
         let Some(at) = self.find(peer) else { return };
         let count = self.known.count;
         let guest = &mut self.guests[at];

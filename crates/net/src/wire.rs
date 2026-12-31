@@ -169,6 +169,9 @@ impl<T: Wire> Wire for Option<T> {
     }
 }
 
+/// Values in one list at most. No message has more things or people.
+const MOST_LISTED: usize = 1 << 16;
+
 /// Each value takes a byte at least, so no list is longer than its message.
 impl<T: Wire> Wire for Vec<T> {
     fn put(&self, to: &mut Vec<u8>) {
@@ -178,7 +181,7 @@ impl<T: Wire> Wire for Vec<T> {
 
     fn take(from: &mut Reader) -> Option<Self> {
         let count = usize::take(from)?;
-        if count > from.0.len() {
+        if count > from.0.len().min(MOST_LISTED) {
             return None;
         }
         (0..count).map(|_| T::take(from)).collect()

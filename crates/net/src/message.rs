@@ -3,14 +3,16 @@
 use crate::{
     edition::Edition,
     row::{Keys, Row},
-    wire::{Reader, Wire, cases, parts},
+    wire::{Reader, Wire, cases, parts, read},
 };
 use glam::Vec3;
 use openwarband_mission::{
     Able, AgentId, Arrival, Deform, Factors, Fade, Frame, Gear, Item, Kind, Life, MOST_AGENTS,
-    Moving, Origin, Side, Sort, Status, TEAMS, Thing, ThingId, Tumbles,
+    MOST_THINGS, Moving, Origin, Rulebook, Side, Sort, Status, TEAMS, Thing, ThingId, Tumbles,
 };
-use openwarband_script::{Face, Mail, MailPart, Newcomer, Received, Struck, Tally, To};
+use openwarband_script::{
+    Face, MOST_NAME, MOST_PLAYERS, Mail, MailPart, Newcomer, Received, Struck, Tally, To,
+};
 
 /// What others may know of a player.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -78,23 +80,25 @@ pub struct Whole {
 }
 
 impl Whole {
+    /// Whoever comes, as big and as strong as people can be.
     pub fn received(self) -> Received {
-        let body = self.row.body(self.scale, self.fixed);
+        let scale = self.scale.clamp(1e-2, 1e2);
+        let body = self.row.body(scale, self.fixed);
         let who = Arrival {
             kind: self.kind,
             origin: self.origin,
-            able: self.able,
+            able: bounded_able(self.able),
             at: Frame::upright(body.at, body.yaw),
             health: self.row.health(),
             side: self.side,
             gear: self.gear,
-            scale: self.scale,
+            scale,
         };
         let life = Life {
             status: self.row.status(),
             health: self.row.health(),
-            most: self.most,
-            begun: self.begun,
+            most: points(self.most),
+            begun: points(self.begun),
             until: None,
             cannot_die: false,
             kills: 0,
@@ -104,6 +108,67 @@ impl Whole {
         };
         Received { id: self.id, who, life, horse: self.row.horse(), player: self.player }
     }
+}
+
+/// Hit points and damage, which are never below 0.
+pub fn points(value: f32) -> f32 {
+    value.clamp(0.0, 1e6)
+}
+
+/// A number that scripts go on counting with, far enough from the largest one.
+pub fn counted(value: i64) -> i64 {
+    const MOST: i64 = 1 << 60;
+    value.clamp(-MOST, MOST)
+}
+
+pub fn counted_tally(own: Tally) -> Tally {
+    Tally {
+        score: counted(own.score),
+        faction: counted(own.faction),
+        bot_kills: counted(own.bot_kills),
+        bot_deaths: counted(own.bot_deaths),
+    }
+}
+
+pub fn bounded_factors(own: Factors) -> Factors {
+    let factor = |value: f32| value.clamp(0.0, 100.0);
+    Factors {
+        damage: factor(own.damage),
+        ranged_damage: factor(own.ranged_damage),
+        accuracy: factor(own.accuracy),
+        speed: factor(own.speed),
+        reload: factor(own.reload),
+        use_speed: factor(own.use_speed),
+        horse_speed: factor(own.horse_speed),
+    }
+}
+
+pub fn bounded_able(own: Able) -> Able {
+    let level = |value: i32| value.clamp(-100_000, 100_000);
+    Able {
+        strength: level(own.strength),
+        agility: level(own.agility),
+        power_strike: level(own.power_strike),
+        power_throw: level(own.power_throw),
+        power_draw: level(own.power_draw),
+        athletics: level(own.athletics),
+        shield: level(own.shield),
+        riding: level(own.riding),
+        horse_archery: level(own.horse_archery),
+        proficiencies: own.proficiencies.map(level),
+    }
+}
+
+/// An item, if the module has its kind.
+pub fn known(item: Item, rules: &Rulebook) -> Option<Item> {
+    const MOST: i32 = 1 << 24;
+    let near = |value: i32| value.clamp(-MOST, MOST);
+    let is_known = (item.kind as usize) < rules.items.len();
+    is_known.then(|| Item { ammo: near(item.ammo), hit_points: near(item.hit_points), ..item })
+}
+
+pub fn known_gear(gear: Gear, rules: &Rulebook) -> Gear {
+    Gear { items: gear.items.map(|item| known(item?, rules)), ..gear }
 }
 
 /// What seldom changes about somebody.
@@ -208,7 +273,7 @@ impl Object {
             variations: self.variations,
             there,
             visible,
-            opacity: self.opacity.clamp(0.0, 1.0),
+            opacity: self.opacity,
             solid,
             team: self.team,
             hit_points: self.hit_points[0],
@@ -337,6 +402,47 @@ pub enum Tells {
         id: ThingId,
         thing: Object,
     },
+}
+
+impl Tells {
+    /// Reads what a server has sent. Nothing if there cannot be such a player, person or thing, or not so many.
+    pub fn from_server(bytes: &[u8]) -> Option<Self> {
+        read::<Self>(bytes).filter(Self::can_be)
+    }
+
+    fn can_be(&self) -> bool {
+        let is_player = |number: &i64| (0..MOST_PLAYERS).contains(number);
+        match self {
+            Self::Welcome { me, players, .. } => {
+                is_player(me)
+                    && players.len() <= MOST_PLAYERS as usize
+                    && players.iter().all(|(number, _)| is_player(number))
+            }
+            Self::Player { number, .. } | Self::Left { number } | Self::Standing { number, .. } => {
+                is_player(number)
+            }
+            Self::Go { all } => all.iter().all(|id| *id < MOST_AGENTS),
+            Self::Thing { id, thing } => {
+                *id < MOST_THINGS && thing.paints.iter().all(|(_, name)| name.len() <= MOST_NAME)
+            }
+            _ => true,
+        }
+    }
+
+    /// What it takes in memory while it waits.
+    pub fn bytes(&self) -> usize {
+        size_of::<Self>()
+            + match self {
+                Self::Come { all } => all.len() * size_of::<Whole>(),
+                Self::Go { all } => all.len() * size_of::<AgentId>(),
+                Self::Thing { thing, .. } => {
+                    let paints = thing.paints.iter();
+                    paints.map(|paint| size_of_val(paint) + paint.1.len()).sum()
+                }
+                Self::Letter { letter } => letter.clone().mail().bytes(),
+                _ => 0,
+            }
+    }
 }
 
 /// A message between scripts, without whom it is for.
@@ -493,7 +599,7 @@ parts! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wire::{read, written};
+    use crate::wire::written;
 
     #[test]
     fn messages_come_back_and_broken_ones_do_not() {

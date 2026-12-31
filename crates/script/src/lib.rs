@@ -98,11 +98,14 @@ pub use items::ItemPart;
 pub use laws::{CampaignLaws, DnaLaw, ShareLaw, TeachLaw};
 pub use letters::MailPart;
 pub use lua::{Functions, Lua, LuaValue};
-pub use machine::{Called, Event, Handed, Machine, Missing, Mistake, Source, Stopped, Texts};
+pub use machine::{
+    Called, Event, Handed, MOST_NAME, Machine, Missing, Mistake, Source, Stopped, Texts,
+};
 pub use map::{Ground, Map};
 pub use menus::{Choice, Menu, Tableau};
 pub use online::{
-    Ban, Chat, Hosting, Mail, Newcomer, Online, Player, Role, Seat, Setting, Tally, To,
+    Ban, Chat, Hosting, MOST_PLAYERS, Mail, Newcomer, Online, Player, Role, Seat, Setting, Tally,
+    To,
 };
 pub use openwarband_module::{Folder, Layers, Translation};
 pub use operation::{Operation, Parameter, named, operation, operations};

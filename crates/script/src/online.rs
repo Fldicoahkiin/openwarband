@@ -25,7 +25,7 @@ pub(crate) const MISSION_ENDS: i64 = -16;
 const PLAYER_LEAVES: i64 = -29;
 
 /// So many players there can be, as in WSE2. `get_max_players` always gives this number.
-const MOST_PLAYERS: i64 = 250;
+pub const MOST_PLAYERS: i64 = 250;
 
 /// Messages that wait, and the bytes of their texts.
 const MOST_MAIL: usize = 1 << 14;
@@ -291,7 +291,7 @@ pub struct Mail {
 
 impl Mail {
     /// What somebody else has sent can be of any size.
-    fn cut(mut self) -> Self {
+    pub fn cut(mut self) -> Self {
         self.values.truncate(MOST_VALUES);
         if let Some(text) = &mut self.text {
             text.truncate(within(text, MOST_TEXT).len());
@@ -302,7 +302,8 @@ impl Mail {
         self
     }
 
-    fn bytes(&self) -> usize {
+    /// What it takes in memory.
+    pub fn bytes(&self) -> usize {
         let text = self.text.as_ref().map_or(0, String::len);
         let parts: usize = self.parts.iter().map(MailPart::bytes).sum();
         size_of::<Self>() + self.values.len() * size_of::<i64>() + text + parts
