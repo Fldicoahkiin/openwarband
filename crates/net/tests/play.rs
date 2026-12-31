@@ -4,7 +4,7 @@
 mod yard;
 
 use glam::{Vec2, Vec3};
-use openwarband_mission::{Blow, Control, Frame, Hurts, Sort, Status, Way};
+use openwarband_mission::{Blow, Control, Defence, Frame, Hurts, Sort, Status, Way};
 use openwarband_net::{Console, Edition, Going, Key, Note, Server, Visitor};
 use openwarband_script::{Machine, Struck};
 use yard::{Game, way};
@@ -62,6 +62,7 @@ fn a_blow_on_the_server_has_the_same_effect_for_all() {
         from: Vec3::Y,
         bone: 9,
         blocked: false,
+        through: Defence::None,
     };
     game.house.receive_blow(&Struck { blow, damage: 500.0, health: 0.0, falls: true });
     // The mission goes on, so that the one who has fallen gets another agent only when a script says so.

@@ -4,7 +4,7 @@
 //! second and radians out of them is not known.
 
 use crate::{
-    AgentId, Blow, CONFIG, Control, Hurts, ItemType, Kind, Mission, Start, Way,
+    AgentId, Blow, CONFIG, Control, Defence, Hurts, ItemType, Kind, Mission, Start, Way,
     fight::soaked,
     step::{Squares, wrap},
 };
@@ -246,7 +246,10 @@ impl Mission {
     /// Metres around the middle of somebody that belong to him.
     pub(crate) fn radius(&self, id: AgentId) -> f32 {
         match self.agents.kinds[id] {
-            Kind::Human => self.walking.radius,
+            Kind::Human => {
+                let own = self.agents.extras(id).and_then(|own| own.radius);
+                own.unwrap_or(self.walking.radius)
+            }
             Kind::Horse => self.horses.radius,
         }
     }
@@ -321,6 +324,7 @@ impl Mission {
                 from: (frame.at - theirs).with_z(0.0).normalize_or(Vec3::Y),
                 bone: 8,
                 blocked: false,
+                through: Defence::None,
             });
         }
     }

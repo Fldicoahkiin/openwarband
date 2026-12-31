@@ -1,7 +1,7 @@
 //! Jumps and kicks. The movements and how long they take come from `actions.txt`.
 
 use crate::{
-    Actions, Attack, Blow, Hurts, Mission, Start, Way,
+    Actions, Attack, Blow, Defence, Hurts, Mission, Start, Way,
     agents::{AgentId, Kind},
     shape,
     shoot::GRAVITY,
@@ -187,6 +187,7 @@ impl Mission {
                 from,
                 bone,
                 blocked: false,
+                through: Defence::None,
             };
             self.stagger(&blow);
             self.blows.push(blow);

@@ -10,7 +10,7 @@ use openwarband_mission::{
     AgentId, Attack, Carry, Control, Frame, Kind, Look, Mission, Paints, Paths, Pose, Rulebook,
     STEP, Standing, Thing, ThingId, Touch, WEAPON_SLOTS, Way,
 };
-use openwarband_script::{Keys, Machine, Stage};
+use openwarband_script::{Keys, Machine, Pressed, Stage};
 use openwarband_words::{Words, say};
 use std::{
     cell::{Cell, RefCell},
@@ -38,6 +38,8 @@ mod does {
     pub const DROP: i64 = 16;
     pub const SHEATHE: i64 = 17;
     pub const LEAVE: i64 = 18;
+    pub const ORDERS: i64 = 22;
+    pub const INVENTORY: i64 = 44;
 }
 
 /// Keys that answer a question: Enter and Escape.
@@ -661,6 +663,9 @@ pub(crate) fn act(machine: &mut Machine, ground: &dyn openwarband_mission::Groun
     if leaves {
         machine.leave_mission();
     }
+    let [inventory, orders] = [does::INVENTORY, does::ORDERS].map(|own| machine.keys.clicks(own));
+    let keys = [(inventory, Pressed::Inventory), (no, Pressed::Escape), (orders, Pressed::Battle)];
+    keys.into_iter().filter(|(is, _)| *is).for_each(|(_, key)| machine.tell_key(key));
     let Some(mission) = machine.mission.as_mut().filter(|_| uses) else { return };
     let alive = mission.player.filter(|own| mission.agents.is_alive(*own));
     let Some(player) = alive else { return };

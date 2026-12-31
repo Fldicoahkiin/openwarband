@@ -8,8 +8,8 @@ mod support;
 
 use glam::{Vec3, Vec3Swizzles};
 use openwarband_mission::{
-    Able, Actions, Arrival, Blow, Frame, Gear, Hurts, Item, ItemKind, Kind, Mission, Origin, Rule,
-    Rulebook, Side, Way,
+    Able, Actions, Arrival, Blow, Defence, Frame, Gear, Hurts, Item, ItemKind, Kind, Mission,
+    Origin, Rule, Rulebook, Side, Way,
 };
 use openwarband_play::{Host, Module, Play, Ticks, World};
 use openwarband_script::Decider;
@@ -184,6 +184,7 @@ end";
         from: Vec3::Y,
         bone: 8,
         blocked: false,
+        through: Defence::None,
     };
     play.plugins
         .world_mut()

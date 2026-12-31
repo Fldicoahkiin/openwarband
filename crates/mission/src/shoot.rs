@@ -4,8 +4,8 @@
 //! the air slows it with the square of its speed, and how far shots go astray, is not known from any source.
 
 use crate::{
-    Actions, AgentId, Attack, Blow, CONFIG, Ground, Hurts, Item, ItemKind, ItemType, Mission,
-    Start, Struck, ThingId, Way,
+    Actions, AgentId, Attack, Blow, CONFIG, Defence, Ground, Handled, Hurts, Item, ItemKind,
+    ItemType, Mission, Start, Struck, ThingId, Way,
     fight::{self, soaked},
     itp, shape,
     step::{STEP, Squares},
@@ -532,15 +532,15 @@ impl Mission {
         let raw = missile.damage * left;
         let from = (-missile.flies).with_z(0.0).normalize_or(Vec3::Y);
         let shield = self.shield(to).and_then(|item| item.of(&rules.items));
-        let blocked = self.holds_off(to, Way::Thrust, from, Some(missile.weapon))
-            && shield.is_some_and(|shield| {
-                let goes_through = missile.item.of(&rules.items).is_some_and(|kind| {
-                    let needs =
-                        shield.body_armor.max(0) as f32 * self.shooting.penetrates_by_shield;
-                    kind.has(itp::CAN_PENETRATE_SHIELD) && raw > self.shooting.penetrates + needs
-                });
-                !goes_through
-            });
+        let holds_off = self.holds_off(to, Way::Thrust, from, Some(missile.weapon));
+        let goes_through = shield.map(|shield| {
+            let needs = shield.body_armor.max(0) as f32 * self.shooting.penetrates_by_shield;
+            let kind = missile.item.of(&rules.items);
+            kind.is_some_and(|kind| kind.has(itp::CAN_PENETRATE_SHIELD))
+                && raw > self.shooting.penetrates + needs
+        });
+        let blocked = holds_off && goes_through == Some(false);
+        let pierced = holds_off && goes_through == Some(true);
         let armor = self.armor(to, bone);
         let damage = if blocked { 0.0 } else { soaked(&self.fighting, raw, missile.hurts, armor) };
         Some(Blow {
@@ -557,6 +557,7 @@ impl Mission {
             from,
             bone,
             blocked,
+            through: if pierced { Defence::Blocking } else { Defence::None },
         })
     }
 
@@ -606,6 +607,7 @@ impl Mission {
         let has = self.ammo_for(id).is_some();
         let is_empty = self.held(id).is_some_and(|item| item.is_empty);
         let mut now_empty = None;
+        let mut reloads = None;
         let factors = self.agents.factors[id];
         let wants = self.agents.controls[id].attack.is_some();
         let start = |speed: f32| Start {
@@ -636,6 +638,7 @@ impl Mission {
                 // It is loaded once the movement is over, and not if something else has ended it.
                 now_empty = Some(upper.action().is_some());
                 doing.attack = Attack::None;
+                reloads = Some(false);
             }
             Attack::Releasing | Attack::Reloading => (),
             _ if !has => doing.attack = Attack::None,
@@ -644,6 +647,7 @@ impl Mission {
                     shot.reload.is_some_and(|reload| upper.start(&rules.actions, reload, &loads));
                 if loads {
                     doing.attack = Attack::Reloading;
+                    reloads = Some(true);
                 }
             }
             _ if wants => {
@@ -656,6 +660,9 @@ impl Mission {
                 }
             }
             _ => doing.attack = Attack::None,
+        }
+        if let Some(begins) = reloads {
+            self.note(id, Handled::Reloads(begins));
         }
         // Each weapon keeps that for itself, also while another one is in his hands.
         let gear = &mut self.agents.gear[id];

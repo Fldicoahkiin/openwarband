@@ -243,23 +243,23 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let axes = Mat3::from_cols(axis(0, Vec3::X), axis(1, Vec3::Y), axis(2, Vec3::Z));
         let to = Quat::from_mat3(&axes).normalize();
         set(m, v, |own, begins| {
-            if own.turns.len() < MOST_CHANGED || own.turns.contains_key(&bone) {
-                let from = own.turns.get(&bone).map_or(Quat::IDENTITY, |turn| turn.at(begins));
-                own.turns.insert(bone, Turn { from, to, begins, lasts });
+            if own.bones.len() < MOST_CHANGED || own.bones.contains_key(&bone) {
+                let from = own.bones.get(&bone).map_or(Quat::IDENTITY, |turn| turn.at(begins));
+                own.bones.insert(bone, Turn { from, to, begins, lasts });
             }
         })
     }),
     ("agent_clear_bone_rotations", |m, v| {
         let lasts = blends(m, v, 1);
-        let turned = about(m, v, 0, |mission, id| own(mission, id, 0, |own| own.turns.len()));
+        let turned = about(m, v, 0, |mission, id| own(mission, id, 0, |own| own.bones.len()));
         m.look(turned.unwrap_or(0));
         set(m, v, |own, begins| {
             let to = Quat::IDENTITY;
             let back = |(bone, turn): (&usize, &Turn)| {
                 (*bone, Turn { from: turn.at(begins), to, begins, lasts })
             };
-            own.turns = match lasts > 0.0 {
-                true => own.turns.iter().map(back).collect(),
+            own.bones = match lasts > 0.0 {
+                true => own.bones.iter().map(back).collect(),
                 false => BTreeMap::new(),
             };
         })

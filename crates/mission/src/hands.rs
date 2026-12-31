@@ -51,6 +51,10 @@ pub enum Handled {
     /// He has got on a horse, or off it.
     Mounted(AgentId),
     Dismounted(AgentId),
+    /// He begins to load his weapon, or has ended that.
+    Reloads(bool),
+    /// He has fled from the field.
+    Routed,
 }
 
 /// Something in his hands that he is putting away.

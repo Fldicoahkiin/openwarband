@@ -1,7 +1,7 @@
 //! What scripts do with the props of a scene.
 
 use crate::{
-    agents::{battle, rules},
+    agents::{battle, rules, soldier},
     campaign::open,
     support::Module,
 };
@@ -679,4 +679,38 @@ fn a_prop_that_is_thrown_falls_slides_and_comes_to_rest() {
     assert_eq!(place(&machine), rests);
     let why = "only props with `sokf_dynamic_physics` can be thrown about";
     assert_eq!(mistakes(&machine), [why]);
+}
+
+#[test]
+fn a_prop_hears_how_its_mesh_changes_and_who_stands_on_it() {
+    let module = Module::default()
+        .script("go", "prop_instance_deform_in_range 1 10 30 1000")
+        .script("deforms", "store_trigger_param_2 $left\nval_add $times 1")
+        .script("done", "store_trigger_param_1 $done\nval_add $ends 1")
+        .script("steps", "store_trigger_param_1 $who\nstore_trigger_param_2 $on");
+    let triggers = [(-108, "deforms"), (-76, "done"), (-100, "steps")];
+    let (mut machine, global) = begin("deforming", module, &[], &triggers);
+    run(&mut machine, "go");
+    /// Whoever stands anywhere stands on the second door.
+    struct Door;
+    impl Ground for Door {
+        fn walk(&self, foot: Vec3, _: f32, way: Vec3) -> Vec3 {
+            foot + way
+        }
+        fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
+            let at = (from + to) / 2.0;
+            Some(Touch { at, normal: Vec3::Z, thing: Some(4) })
+        }
+        fn terrain(&self, _: Vec2) -> Option<f32> {
+            Some(0.0)
+        }
+    }
+    machine.ground = Some(std::rc::Rc::new(Door));
+    let who = soldier(9, 0, Vec3::ZERO, &[]);
+    let who = machine.mission.as_mut().unwrap().arrive(who).unwrap() as i64;
+    (0..90).for_each(|_| assert!(machine.go_on(&Door)));
+    let told = ["$done", "$ends", "$who", "$on"].map(|name| global(&machine, name));
+    assert_eq!(told, [1, 1, who, 4]);
+    let (left, times) = (global(&machine, "$left"), global(&machine, "$times"));
+    assert!((1..20).contains(&left) && (55..61).contains(&times), "{left} {times}");
 }

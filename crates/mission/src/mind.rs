@@ -5,8 +5,8 @@
 //! which rules he strikes and parries, is not known. All of that is a parameter.
 
 use crate::{
-    Act, AgentId, Attack, Carry, Frame, ItemType, Kind, Mission, Orders, Rule, Status, TEAMS,
-    WEAPON_SLOTS, Way, ride, rules, shoot::flat, step::Squares,
+    Act, AgentId, Attack, Carry, Frame, Handled, ItemType, Kind, Mission, Orders, Rule, Status,
+    TEAMS, WEAPON_SLOTS, Way, ride, rules, shoot::flat, step::Squares,
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
@@ -996,6 +996,7 @@ impl Mission {
             let out = at.cmplt(low + 1.0).any() || at.cmpgt(high - 1.0).any();
             if out && self.thinks(id) && self.agents.minds[id].flees {
                 self.agents.lives[id].status = Status::Routed;
+                self.note(id, Handled::Routed);
                 self.agents.there[id] = false;
                 if let Some(horse) = self.agents.riding[id].horse {
                     self.agents.there[horse] = false;

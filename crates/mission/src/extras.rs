@@ -29,6 +29,9 @@ pub struct Extras {
     /// How fast his movements are, and all that he does.
     pub acts: f32,
     pub time: f32,
+    /// How fast he turns at most, in radians a second, and how many metres around his middle belong to him.
+    pub turns: Option<f32>,
+    pub radius: Option<f32>,
     /// He does nothing with his hands before then.
     pub stunned: f64,
     /// `aisb_`, and until when he keeps to it.
@@ -39,7 +42,7 @@ pub struct Extras {
     /// Movements that he has in the place of others.
     pub personal: BTreeMap<u16, u16>,
     /// How bones are turned besides, seen from himself: from where, to where, since when and in how many seconds.
-    pub turns: BTreeMap<usize, Turn>,
+    pub bones: BTreeMap<usize, Turn>,
     /// Whom his present strike has met, and which one of his strikes that is.
     pub(crate) met: (u32, Vec<AgentId>),
 }
@@ -72,12 +75,14 @@ impl Default for Extras {
             missiles: None,
             acts: 1.0,
             time: 1.0,
+            turns: None,
+            radius: None,
             stunned: 0.0,
             behaves: None,
             visible: true,
             fades: None,
             personal: BTreeMap::new(),
-            turns: BTreeMap::new(),
+            bones: BTreeMap::new(),
             met: (0, vec![]),
         }
     }
@@ -96,7 +101,7 @@ impl Agents {
     /// How many movements and bones scripts have changed for everybody together. It costs one look for each person
     /// who has anything changed.
     pub fn changed(&self) -> (usize, usize) {
-        let all = self.extras.values().map(|own| own.personal.len() + own.turns.len()).sum();
+        let all = self.extras.values().map(|own| own.personal.len() + own.bones.len()).sum();
         (all, self.extras.len())
     }
 
@@ -161,8 +166,8 @@ impl Mission {
 
     /// Turns the bones of somebody that a script has turned, with all that hangs from them.
     pub fn turn_bones(&self, skeleton: &Skeleton, id: AgentId, places: &mut [Affine3A]) {
-        let Some(own) = self.agents.extras(id).filter(|own| !own.turns.is_empty()) else { return };
-        for (bone, turn) in &own.turns {
+        let Some(own) = self.agents.extras(id).filter(|own| !own.bones.is_empty()) else { return };
+        for (bone, turn) in &own.bones {
             skeleton.turn(places, *bone, turn.at(self.time));
         }
     }

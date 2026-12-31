@@ -6,7 +6,7 @@ use crate::{
     teams::look_at_all,
     triggers::Place,
 };
-use openwarband_mission::{Act, AgentId, Blow, Hurts, Item, MOST_BLOWS, Swing, Way};
+use openwarband_mission::{Act, AgentId, Blow, Defence, Hurts, Item, MOST_BLOWS, Swing, Way};
 use openwarband_words::say;
 
 /// Offers that may be open at once.
@@ -57,6 +57,7 @@ impl Machine {
             from: (own - other).with_z(0.0).normalize_or(glam::Vec3::Y),
             bone: CHEST,
             blocked: false,
+            through: Defence::None,
         };
         let (template, before) = (mission.template, mission.agents.lives[to].health);
         if self.delivers {

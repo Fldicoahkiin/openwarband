@@ -1,13 +1,14 @@
 //! What scripts make people in a mission do.
 
 use crate::{
-    agents::{battle, field, rules},
+    agents::{SWORD, battle, field, rules},
     armies::{stage, war},
     campaign::open,
     support::{Module, Ready},
 };
-use openwarband_mission::{Carry, Level, Way};
-use openwarband_script::Machine;
+use glam::Vec3;
+use openwarband_mission::{Blow, Carry, Defence, Hurts, Item, Level, Way};
+use openwarband_script::{Machine, Pressed};
 
 fn ready(script: &str) -> Ready {
     let mut ready = Module::default().script("go", script).machine();
@@ -244,4 +245,84 @@ fn a_trigger_takes_away_what_has_hit_the_scene() {
         (global(&machine, "$hits"), machine.mission.as_ref().unwrap().missiles.len())
     };
     assert_eq!((lies("val_add $x 1"), lies("missile_remove_on_hit")), ((1, 1), (1, 0)));
+}
+
+#[test]
+fn keys_and_what_is_held_off_are_told_and_a_trigger_decides_what_goes_through() {
+    let module = Module::default()
+        .script("item", "val_add $keys 1")
+        .script("escape", "val_add $keys 10")
+        .script("orders", "val_add $keys 100")
+        .script(
+            "blocked",
+            "store_trigger_param_1 $to\nstore_trigger_param_2 $by\nval_add $blocked 1",
+        )
+        .script(
+            "crushed",
+            "store_trigger_param_3 $damage\ntry_begin\neq $holds 1\nset_trigger_result 0\ntry_end",
+        )
+        .script("hold", "assign $holds 1")
+        .script("routed", "store_trigger_param_1 $routed\nset_trigger_result 2");
+    let triggers = [
+        (-22, "item"),
+        (-23, "escape"),
+        (-24, "orders"),
+        (-103, "blocked"),
+        (-111, "crushed"),
+        (-112, "routed"),
+    ];
+    let (mut machine, global) = open("through", battle(module, &triggers));
+    let mut mission = field(rules());
+    mission.template = 0;
+    mission.agents.minds.iter_mut().for_each(|mind| mind.steered = true);
+    machine.mission = Some(Box::new(mission));
+    for key in [Pressed::Inventory, Pressed::Escape, Pressed::Battle] {
+        machine.tell_key(key);
+    }
+    assert_eq!(global(&machine, "$keys"), 111);
+    let hit = |machine: &mut Machine| {
+        let blow = Blow {
+            by: 2,
+            to: 1,
+            weapon: Some(Item::new(&rules().items, SWORD, 0)),
+            missile: None,
+            horse: None,
+            way: Way::Over,
+            hurts: Hurts::Cut,
+            raw: 20.0,
+            damage: 15.0,
+            at: Vec3::Z,
+            from: Vec3::Y,
+            bone: 8,
+            blocked: false,
+            through: Defence::Parrying,
+        };
+        assert!(machine.mission.as_mut().unwrap().add_blow(blow));
+        assert!(machine.go_on(&Level));
+        machine.mission.as_ref().unwrap().agents.lives[1].health
+    };
+    assert_eq!(hit(&mut machine), 45.0);
+    assert_eq!(["$damage", "$blocked"].map(|name| global(&machine, name)), [15, 0]);
+    // The trigger lets the parry hold.
+    let hold = machine.program().named("hold").unwrap();
+    machine.run(hold, &[]);
+    assert_eq!(hit(&mut machine), 45.0);
+    assert_eq!(["$blocked", "$to", "$by"].map(|name| global(&machine, name)), [1, 1, 2]);
+}
+
+#[test]
+fn a_trigger_says_how_much_room_everybody_takes() {
+    let module = Module::default().script(
+        "fills",
+        "store_trigger_param_1 :who\nstore_trigger_param_2 $usual\nposition_get_z $high pos1\ntry_begin\neq :who 1\nset_trigger_result 60\ntry_end",
+    );
+    let (mut machine, global) = open("fills", battle(module, &[(-110, "fills")]));
+    let mut mission = field(rules());
+    mission.template = 0;
+    machine.mission = Some(Box::new(mission));
+    assert!(machine.go_on(&Level));
+    let radius = |id: usize| machine.mission.as_ref().unwrap().agents.extras(id).unwrap().radius;
+    assert_eq!((radius(1), radius(2)), (Some(0.6), None));
+    // In hundredths: 0.355 m, and the upper end is as far below the top of the body.
+    assert_eq!((global(&machine, "$usual"), global(&machine, "$high")), (35, 128));
 }

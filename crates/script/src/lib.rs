@@ -84,7 +84,7 @@ mod world;
 
 pub use answers::Answers;
 pub use asks::{CAMP, MissionOption};
-pub use battle::{Record, Stage, Template as MissionTemplate};
+pub use battle::{Pressed, Record, Stage, Template as MissionTemplate};
 pub use campaign::{
     AT_HAND, About, Campaign, Data, Faction, Item, Names, Next, Party, Quest, Skill, Stack,
     Template, Thing, Troop,

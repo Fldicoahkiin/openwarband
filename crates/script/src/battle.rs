@@ -15,8 +15,8 @@ use crate::{
 };
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_mission::{
-    AgentId, Arrival, Blow, Entry, Frame, Gear, Ground, Handled, Item, Kind, MOST_AGENTS, Mission,
-    Origin, Paths, Rulebook, STEP, Side, Standing, TEAMS,
+    AgentId, Arrival, Blow, Defence, Entry, Frame, Gear, Ground, Handled, Item, Kind, MOST_AGENTS,
+    Mission, Origin, Paths, Rulebook, STEP, Side, Standing, Status, TEAMS,
 };
 use openwarband_module::{Folder, Problem, Row};
 use openwarband_words::{Words, say};
@@ -25,6 +25,9 @@ use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 /// `ti_` in `header_triggers.py`.
 const BEFORE_MISSION_START: i64 = -19;
 const AFTER_MISSION_START: i64 = -20;
+const ON_INVENTORY_KEY: i64 = -22;
+const ON_ESCAPE: i64 = -23;
+const ON_BATTLE_WINDOW: i64 = -24;
 pub(crate) const ON_AGENT_SPAWN: i64 = -25;
 pub(crate) const ON_AGENT_KILLED_OR_WOUNDED: i64 = -26;
 const ON_AGENT_KNOCKED_DOWN: i64 = -27;
@@ -38,6 +41,24 @@ const ON_AGENT_MOUNT: i64 = -55;
 const ON_AGENT_DISMOUNT: i64 = -56;
 const ON_ITEM_WIELDED: i64 = -57;
 const ON_ITEM_UNWIELDED: i64 = -58;
+/// Those that WSE2 has besides, by `header_triggers_addon.py`.
+const ON_AGENT_TURN: i64 = -102;
+const ON_AGENT_BLOCKED: i64 = -103;
+const ON_START_RELOADING: i64 = -105;
+const ON_END_RELOADING: i64 = -106;
+const ON_SHIELD_PENETRATED: i64 = -107;
+const ON_FILL_MOVEMENT_CAPSULE: i64 = -110;
+const ON_BLOCK_CRUSHED: i64 = -111;
+const ON_AGENT_ROUTED: i64 = -112;
+
+/// Keys of the player that a trigger of a mission can hear.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressed {
+    Inventory,
+    Escape,
+    /// The window with the orders.
+    Battle,
+}
 
 /// `mtef_` and `aif_` in `header_mission_templates.py`.
 const DEFENDERS: i64 = 0x40;
@@ -48,6 +69,8 @@ const START_ALARMED: i64 = 0x10;
 /// original spreads them is not known.
 pub(crate) const APART: f32 = 1.0;
 pub(crate) const ROW: i64 = 10;
+/// Metres from the feet of somebody to the top of the body that walks.
+const HIGH: f32 = 1.635;
 
 /// A mission template.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -342,10 +365,74 @@ impl Machine {
             self.mission = None;
             return false;
         }
-        if !self.scene.stands_still {
-            mission.step(ground);
+        let place = Place::Mission(mission.template);
+        if self.scene.stands_still {
+            return true;
         }
+        self.shape_people(place);
+        let Some(mission) = &mut self.mission else { return false };
+        mission.step(ground);
         true
+    }
+
+    /// Lets triggers say how fast somebody turns and how much room he takes in the next step.
+    fn shape_people(&mut self, place: Place) {
+        let [turns, fills] =
+            [ON_AGENT_TURN, ON_FILL_MOVEMENT_CAPSULE].map(|kind| self.listens(place, kind));
+        if !turns && !fills {
+            return;
+        }
+        let Some(mission) = &self.mission else { return };
+        let agents = &mission.agents;
+        let walks = |id: &usize| agents.is_alive(*id) && agents.kinds[*id] == Kind::Human;
+        let all: Vec<_> = agents.iter().filter(walks).map(|id| (id, agents.frame(id).at)).collect();
+        let (usual, begun) = (mission.walking, self.count());
+        for (id, at) in all {
+            if self.count() - begun > self.most {
+                break;
+            }
+            let unit = f64::from(self.state.multiplier as i32);
+            // As the original does it, only for those whom people play.
+            let is_played = self.online.players().any(|own| own.agent == Some(id as i64));
+            let mut ask = |kind: i64, usual: f32, positions: Vec<(usize, Position)>| {
+                let values = vec![id as i64, (f64::from(usual) * unit).round() as i64];
+                let told = Happened { kind, values, positions, ..Happened::default() };
+                let answer = self.happen(place, &told).filter(|answer| *answer >= 0);
+                answer.map(|answer| (answer as f64 / unit) as f32)
+            };
+            let turn = match turns && is_played {
+                true => Some(ask(ON_AGENT_TURN, usual.turns, vec![])),
+                false => None,
+            };
+            let ends = [usual.radius, HIGH - usual.radius];
+            let ends = ends.map(|up| Position::from(Frame::upright(at + Vec3::Z * up, 0.0)));
+            let radius = match fills {
+                true => {
+                    let ends = vec![(0, ends[0]), (1, ends[1])];
+                    Some(ask(ON_FILL_MOVEMENT_CAPSULE, usual.radius, ends))
+                }
+                false => None,
+            };
+            let Some(mission) = &mut self.mission else { return };
+            let own = mission.agents.extras_mut(id);
+            if let Some(turn) = turn {
+                own.turns = turn.map(|turn| turn.min(1000.0));
+            }
+            if let Some(radius) = radius {
+                own.radius = radius.map(|radius| radius.clamp(0.01, 10.0));
+            }
+        }
+    }
+
+    /// Lets the triggers of the mission hear that the player has pressed a key.
+    pub fn tell_key(&mut self, pressed: Pressed) {
+        let Some(mission) = &self.mission else { return };
+        let kind = match pressed {
+            Pressed::Inventory => ON_INVENTORY_KEY,
+            Pressed::Escape => ON_ESCAPE,
+            Pressed::Battle => ON_BATTLE_WINDOW,
+        };
+        self.event(Place::Mission(mission.template), kind, &[]);
     }
 
     /// The second half: the triggers hear of it, and blows have their effect. A trigger may end the mission.
@@ -373,6 +460,7 @@ impl Machine {
             self.tell_blow(place, &blow);
         }
         self.tell_props();
+        self.tell_steps();
         self.pass(place, f64::from(STEP * speed));
         self.mission.is_some()
     }
@@ -390,14 +478,59 @@ impl Machine {
                 Handled::PutAway(item) => (ON_ITEM_UNWIELDED, vec![item.into()]),
                 Handled::Mounted(horse) => (ON_AGENT_MOUNT, vec![horse as i64]),
                 Handled::Dismounted(horse) => (ON_AGENT_DISMOUNT, vec![horse as i64]),
+                Handled::Reloads(true) => (ON_START_RELOADING, vec![]),
+                Handled::Reloads(false) => (ON_END_RELOADING, vec![]),
+                Handled::Routed => {
+                    self.tell_routed(place, id);
+                    continue;
+                }
             };
             let values: Vec<i64> = [id as i64].into_iter().chain(values).collect();
             self.event(place, kind, &values);
         }
     }
 
+    /// Somebody has fled from the field. A trigger may say that he is dead or wounded instead.
+    fn tell_routed(&mut self, place: Place, id: AgentId) {
+        let status = match self.event(place, ON_AGENT_ROUTED, &[id as i64]) {
+            Some(1) => Status::Dead,
+            Some(2) => Status::Wounded,
+            _ => return,
+        };
+        if let Some(mission) = &mut self.mission {
+            mission.agents.lives[id].status = status;
+        }
+    }
+
+    /// Asks the triggers whether a blow has gone through a shield or a parry that it has gone through by the rules.
+    /// If not, it is held off.
+    fn weigh_through(&mut self, place: Place, blow: &mut Blow) {
+        let (to, by, damage) = (blow.to as i64, blow.by as i64, blow.damage.round() as i64);
+        let item = |item: Option<Item>| {
+            item.map_or([-1, -1], |own| [i64::from(own.kind), i64::from(own.modifier)])
+        };
+        let ([item, modifier], [missile, own]) = (item(blow.weapon), item(blow.missile));
+        let answer = match blow.through {
+            Defence::None => return,
+            Defence::Parrying => {
+                self.event(place, ON_BLOCK_CRUSHED, &[to, by, damage, item, modifier])
+            }
+            Defence::Blocking => {
+                let shield = self.mission.as_ref().and_then(|mission| mission.shield(blow.to));
+                let Some(shield) = shield else { return };
+                let values = [to, by, damage, item, modifier, missile, own];
+                self.event(Place::Item(shield.kind), ON_SHIELD_PENETRATED, &values)
+            }
+        };
+        if answer == Some(0) {
+            (blow.blocked, blow.damage, blow.through) = (true, 0.0, Defence::None);
+        }
+    }
+
     /// Asks the triggers what a blow does, lets it do that, and tells them if somebody has fallen.
     pub(crate) fn tell_blow(&mut self, place: Place, blow: &Blow) {
+        let blow = &mut { *blow };
+        self.weigh_through(place, blow);
         let (to, by) = (blow.to as i64, blow.by as i64);
         let (item, modifier) = match blow.weapon {
             Some(item) => (i64::from(item.kind), i64::from(item.modifier)),
@@ -418,6 +551,9 @@ impl Machine {
             self.happen(Place::Item(item.kind), &told);
         }
         let raw = blow.raw.round() as i64;
+        if blow.blocked {
+            self.event(place, ON_AGENT_BLOCKED, &[to, by, item, missile]);
+        }
         let damage = if blow.blocked {
             let shield = self.mission.as_ref().and_then(|mission| mission.shield(blow.to));
             let Some(shield) = shield else { return self.strike(place, blow, 0.0) };

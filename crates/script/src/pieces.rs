@@ -34,7 +34,14 @@ fn about(m: &mut Machine, v: Given, get: impl FnOnce(&Mission, ThingId) -> i64) 
 fn deform(m: &mut Machine, v: Given, cycles: bool) -> bool {
     let [from, to, lasts] = [1, 2, 3].map(|n| m.get(v, n) as f32);
     change(m, v, |begins, thing| {
-        thing.deform = Some(Deform { from, to, begins, lasts: lasts.max(0.0) / 1000.0, cycles });
+        thing.deform = Some(Deform {
+            from,
+            to,
+            begins,
+            lasts: lasts.max(0.0) / 1000.0,
+            cycles,
+            is_over: false,
+        });
     })
 }
 
@@ -64,8 +71,14 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("prop_instance_deform_to_time", |m, v| {
         let frame = m.get(v, 1) as f32;
         change(m, v, |begins, thing| {
-            thing.deform =
-                Some(Deform { from: frame, to: frame, begins, lasts: 0.0, cycles: false });
+            thing.deform = Some(Deform {
+                from: frame,
+                to: frame,
+                begins,
+                lasts: 0.0,
+                cycles: false,
+                is_over: true,
+            });
         })
     }),
     ("prop_instance_deform_in_range", |m, v| deform(m, v, false)),

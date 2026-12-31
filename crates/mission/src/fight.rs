@@ -452,6 +452,8 @@ pub struct Blow {
     pub bone: usize,
     /// It was held off by a shield or a weapon.
     pub blocked: bool,
+    /// He held up his shield or his weapon, and it went through.
+    pub through: Defence,
 }
 
 /// What a blow has come to.
@@ -817,7 +819,8 @@ impl Mission {
             let damage = soaked(&self.fighting, raw, hurts, self.armor(to, bone));
             let parries = self.agents.doing[to].defence == Defence::Parrying;
             let crushed = parries && self.crushes(by, way);
-            let blocked = !crushed && self.holds_off(to, way, from, weapon);
+            let holds_off = self.holds_off(to, way, from, weapon);
+            let blocked = holds_off && !crushed;
             let damage = if blocked { 0.0 } else { damage };
             let blow = Blow {
                 by,
@@ -833,6 +836,7 @@ impl Mission {
                 from,
                 bone,
                 blocked,
+                through: if holds_off && crushed { Defence::Parrying } else { Defence::None },
             };
             self.blows.push(blow);
         }
@@ -875,7 +879,7 @@ impl Mission {
         let up = self.agents.bodies[id].look.y;
         let frame = self.agents.frame(id);
         let mut bones = self.bones_of(figure, &doing.channels, doing.twist, up, &frame);
-        if self.agents.extras(id).is_some_and(|own| !own.turns.is_empty()) {
+        if self.agents.extras(id).is_some_and(|own| !own.bones.is_empty()) {
             let place = Affine3A::from_mat3_translation(frame.axes, frame.at);
             let back = place.inverse();
             bones.iter_mut().for_each(|bone| *bone = back * *bone);

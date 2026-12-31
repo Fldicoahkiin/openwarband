@@ -252,6 +252,7 @@ impl Mission {
                 from,
                 bone,
                 blocked,
+                through: Defence::None,
             });
         }
     }

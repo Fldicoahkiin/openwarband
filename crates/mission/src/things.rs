@@ -172,6 +172,8 @@ pub struct Deform {
     pub lasts: f32,
     /// It begins again at its end.
     pub cycles: bool,
+    /// The triggers have heard that it has got there.
+    pub is_over: bool,
 }
 
 impl Deform {
@@ -345,7 +347,11 @@ impl Thing {
     fn is_busy(&self) -> bool {
         let tumbles = self.tumbles.is_some_and(|tumbles| !tumbles.is_still());
         self.there
-            && (self.moves.is_some() || self.fade.is_some() || self.prunes_at.is_some() || tumbles)
+            && (self.moves.is_some()
+                || self.fade.is_some()
+                || self.prunes_at.is_some()
+                || self.deform.is_some_and(|deform| !deform.is_over)
+                || tumbles)
     }
 }
 
@@ -355,6 +361,9 @@ pub enum Occurs {
     /// It is on its way for so many seconds more.
     Goes(f32),
     Arrived,
+    /// Its mesh goes from one frame to another for so many seconds more.
+    Deforms(f32),
+    Deformed,
     /// Somebody begins to use it, has used it, or has given that up.
     Begins(AgentId),
     Used(AgentId),
@@ -549,10 +558,20 @@ impl Things {
                     occurs = Some(Occurs::Goes(left));
                 }
             }
+            let mut deforms = None;
+            if let Some(deform) = thing.deform.as_mut().filter(|deform| !deform.is_over) {
+                let left = (deform.begins + f64::from(deform.lasts) - time) as f32;
+                deform.is_over = !deform.cycles && left <= 0.0;
+                deforms = match deform.is_over {
+                    true => Some(Occurs::Deformed),
+                    false if deform.cycles => None,
+                    false => Some(Occurs::Deforms(left)),
+                };
+            }
             if !thing.is_busy() {
                 self.busy.remove(&id);
             }
-            occurs.into_iter().for_each(|what| self.note(id, what));
+            occurs.into_iter().chain(deforms).for_each(|what| self.note(id, what));
         }
         moved
     }

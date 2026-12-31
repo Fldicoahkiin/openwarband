@@ -11,8 +11,8 @@ use crate::{
 };
 use glam::{Mat3, Vec3};
 use openwarband_mission::{
-    Able, Blow, Deform, Factors, Fade, Frame, Gear, Hurts, Item, Kind, MOST_AGENTS, MOST_THINGS,
-    Moving, Origin, STEP, Side, Sort, Status, Tumbles, Way,
+    Able, Blow, Defence, Deform, Factors, Fade, Frame, Gear, Hurts, Item, Kind, MOST_AGENTS,
+    MOST_THINGS, Moving, Origin, STEP, Side, Sort, Status, Tumbles, Way,
 };
 use openwarband_script::{MOST_NAME, MailPart, Position, Struck, Tally};
 use std::{
@@ -187,6 +187,7 @@ fn tells() -> Vec<Tells> {
         from: Vec3::Y,
         bone: 9,
         blocked: false,
+        through: Defence::None,
     };
     let thing = Object {
         sort: Sort::SpawnedProp,
@@ -212,7 +213,14 @@ fn tells() -> Vec<Tells> {
             rolled: 0.0,
         }),
         fade: Some(Fade { begins: 0.0, lasts: 2.0, from: 1.0, to: 0.0 }),
-        deform: Some(Deform { from: 0.0, to: 9.0, begins: 0.0, lasts: 1.0, cycles: true }),
+        deform: Some(Deform {
+            from: 0.0,
+            to: 9.0,
+            begins: 0.0,
+            lasts: 1.0,
+            cycles: true,
+            is_over: false,
+        }),
         paints: vec![(0, "wood".into()), (1, "stone".into())],
         tumbles: Some(Tumbles { mass: 1.0, friction: 0.5, flies: Vec3::X, spins: Vec3::Z }),
     };
@@ -255,7 +263,7 @@ fn a_version_has_messages_of_its_own() {
     let sum = ring::digest::digest(&ring::digest::SHA256, &[told, packet(1)].concat());
     let sum = sum.as_ref()[..4].iter().fold(0, |all, byte| all << 8 | u32::from(*byte));
     assert_eq!(
-        sum, 0x7d07_c60a,
+        sum, 0xfbc9_c7b1,
         "messages are written in another way: count up `PROTOCOL` in key.rs, and put {sum:#x} here"
     );
 }

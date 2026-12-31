@@ -472,8 +472,9 @@ impl Mission {
                 None => Vec2::ZERO,
             };
             let walking = self.walking;
+            let own = self.agents.extras(id).and_then(|own| own.turns);
             let body = &mut self.agents.bodies[id];
-            let most = walking.turns * seconds;
+            let most = own.unwrap_or(walking.turns) * seconds;
             let turned = match reins {
                 Some((_, turned, _)) => turned,
                 None => wrap(control.look.x - body.yaw).clamp(-most, most),

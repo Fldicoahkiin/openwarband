@@ -10,7 +10,9 @@ use crate::{
     triggers::{Happened, Place},
 };
 use glam::{Mat3, Vec3};
-use openwarband_mission::{Frame, Item, Mission, Occurs, Sort, Standing, Struck, Thing, ThingId};
+use openwarband_mission::{
+    Frame, Item, Mission, Occurs, Sort, Standing, Struck, Thing, ThingId, on_what,
+};
 use openwarband_words::{Words, say};
 
 /// `ti_` in `header_triggers.py`.
@@ -22,6 +24,9 @@ const ON_DESTROY: i64 = -43;
 const ON_USE: i64 = -44;
 const ON_START_USE: i64 = -47;
 const ON_CANCEL_USE: i64 = -48;
+const DEFORMED: i64 = -76;
+const ON_STEPPED_ON: i64 = -100;
+const IS_DEFORMING: i64 = -108;
 
 /// The most points that a prop can have.
 const MOST_POINTS: i64 = 1 << 30;
@@ -106,6 +111,32 @@ impl Machine {
         too_long
     }
 
+    /// Tells props who stands on them.
+    pub(crate) fn tell_steps(&mut self) {
+        let Some(mission) = &self.mission else { return };
+        let kinds = mission.things.iter().filter(|(_, own)| own.there && own.sort.is_prop());
+        let listens = |own: &Thing| {
+            u32::try_from(own.kind).is_ok_and(|kind| self.listens(Place::Prop(kind), ON_STEPPED_ON))
+        };
+        if !kinds.into_iter().any(|(_, own)| listens(own)) {
+            return;
+        }
+        let agents = &mission.agents;
+        let on_foot = |id: &usize| agents.is_alive(*id) && agents.riding[*id].horse.is_none();
+        let all: Vec<_> =
+            agents.iter().filter(on_foot).map(|id| (id, agents.frame(id).at)).collect();
+        let begun = self.count();
+        for (id, at) in all {
+            if self.takes_too_long(begun) {
+                break;
+            }
+            if let Some(thing) = self.ask_ground(|ground| on_what(ground, at)) {
+                let values = vec![id as i64, thing as i64, 1];
+                self.happen_to(thing, Happened::new(ON_STEPPED_ON, values));
+            }
+        }
+    }
+
     fn init_prop(&mut self, thing: ThingId) {
         self.happen_to(thing, Happened::new(ON_INIT, vec![thing as i64]));
     }
@@ -120,7 +151,14 @@ impl Machine {
                 break;
             }
             // Who strikes and uses things is told on the server, and what comes of it is told here.
-            let is_told = matches!(what, Occurs::Goes(_) | Occurs::Arrived);
+            let is_told = !matches!(
+                what,
+                Occurs::Begins(_)
+                    | Occurs::Used(_)
+                    | Occurs::Stops(_)
+                    | Occurs::Struck(_)
+                    | Occurs::Broken(_)
+            );
             if !is_told && self.online.role == Role::Guest {
                 continue;
             }
@@ -132,6 +170,11 @@ impl Machine {
                     Happened::new(IS_ANIMATING, vec![number, left])
                 }
                 Occurs::Arrived => Happened::new(ANIMATION_FINISHED, vec![number]),
+                Occurs::Deforms(left) => {
+                    let left = (left * 1000.0).round() as i64;
+                    Happened::new(IS_DEFORMING, vec![number, left])
+                }
+                Occurs::Deformed => Happened::new(DEFORMED, vec![number]),
                 Occurs::Begins(by) => used(ON_START_USE, by),
                 Occurs::Used(by) => used(ON_USE, by),
                 Occurs::Stops(by) => used(ON_CANCEL_USE, by),

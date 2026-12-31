@@ -852,7 +852,7 @@ fn a_bone_that_a_script_turns_takes_along_what_hangs_from_it() {
     let turn = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
     let turn = Turn { from: Quat::IDENTITY, to: turn, begins: 0.0, lasts: 1.0 };
     // All bones hang from the first one, which is one metre above the ground.
-    mission.agents.extras_mut(0).turns.insert(0, turn);
+    mission.agents.extras_mut(0).bones.insert(0, turn);
     go(&mut mission, 2.0);
     let after = foot(&mission);
     assert!((before.y - 0.7).abs() < 1e-3 && (after.x + 0.7).abs() < 1e-3, "{before} {after}");

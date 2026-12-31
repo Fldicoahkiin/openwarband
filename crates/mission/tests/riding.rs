@@ -3,9 +3,9 @@
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_assets as assets;
 use openwarband_mission::{
-    Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Carry, Clips, Effect, Figure, Frame,
-    Gear, Ground, Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook,
-    STEP, Side, Skeleton, Status, Touch, Way, behavior,
+    Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Carry, Clips, Defence, Effect, Figure,
+    Frame, Gear, Ground, Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin,
+    Rulebook, STEP, Side, Skeleton, Status, Touch, Way, behavior,
 };
 use std::{f32::consts::FRAC_PI_2, sync::Arc};
 
@@ -264,6 +264,7 @@ fn when_a_horse_dies_its_rider_falls_and_gets_up_on_foot() {
         from: Vec3::Y,
         bone: 0,
         blocked: false,
+        through: Defence::None,
     };
     let effect = field.0.strike(&blow, 25.0);
     assert!(effect.falls && effect.dies);
@@ -434,6 +435,7 @@ fn a_horse_rears_before_the_thrust_of_a_long_weapon_if_it_is_fast_enough() {
             from: Vec3::Y,
             bone: 0,
             blocked: false,
+            through: Defence::None,
         };
         field.0.strike(&blow, 10.0);
         field.step(0.5);

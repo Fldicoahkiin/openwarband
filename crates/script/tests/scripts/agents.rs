@@ -41,7 +41,7 @@ const ITEMS: &str = "itemsfile version 3
  0
 0
 ";
-const SWORD: u32 = 0;
+pub const SWORD: u32 = 0;
 const SHIELD: u32 = 2;
 const BOW: u32 = 3;
 const ARROWS: u32 = 4;
@@ -62,7 +62,7 @@ pub fn rules() -> Arc<Rulebook> {
     Arc::new(Rulebook::new(actions, ItemKind::all(&table("item_kinds1.txt", ITEMS))))
 }
 
-fn soldier(troop: i64, team: i32, at: Vec3, things: &[u32]) -> Arrival {
+pub fn soldier(troop: i64, team: i32, at: Vec3, things: &[u32]) -> Arrival {
     let mut gear = Gear::default();
     let rules = rules();
     for (place, kind) in gear.items.iter_mut().zip(things) {
