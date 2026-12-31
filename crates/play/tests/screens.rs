@@ -477,7 +477,7 @@ fn escape_leads_to_saving_and_back_to_the_main_menu() {
 
 #[test]
 fn what_is_for_the_player_alone_is_pressed_by_nobody_else() {
-    let folder = Folder::new("screens-own");
+    let folder = Folder::new("screens-agent-presses");
     let play = game(&folder);
     let mut world = play.plugins.world_mut();
     let module = world.module.as_mut().unwrap();
@@ -489,4 +489,21 @@ fn what_is_for_the_player_alone_is_pressed_by_nobody_else() {
     let option = read.handles.iter().find(|h| !["back", "done", ""].contains(&h.name.as_str()));
     let option = option.unwrap().name.clone();
     assert!(module.press_on_screen(&option, 1, Some(1.0)).is_err(), "{option}");
+}
+
+#[test]
+fn an_agent_does_not_leave_the_game_for_the_player() {
+    let folder = Folder::new("screens-agent-leaves");
+    let mut play = game(&folder);
+    click(&mut play, line(1));
+    tap(&mut play, "escape");
+    let mut world = play.plugins.world_mut();
+    let module = world.module.as_mut().unwrap();
+    assert_eq!(module.reading().unwrap().name, "escape");
+    for own in ["leave", "save_as"] {
+        let why = module.press_on_screen(own, 1, None).unwrap_err();
+        assert!(why.pick(Language::English).contains("only the player"), "{own}: {why:?}");
+    }
+    module.press_on_screen("done", 1, None).unwrap();
+    assert!(module.reading().is_none_or(|read| read.name != "escape"));
 }

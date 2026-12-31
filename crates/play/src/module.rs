@@ -203,16 +203,30 @@ const REPORTS: &str = "menu_reports";
 const CREDITS: i64 = 0;
 const CUSTOM_BATTLE: i64 = 2;
 
-/// Buttons that nobody presses for the player: they change or end what he plays, or connect to others.
-const FOR_THE_PLAYER: [&str; 8] = [
-    "quit",
-    "keep_save",
-    "delete_save",
-    "restore",
-    "restore_all_the_same",
-    "multiplayer",
-    "find_servers",
-    "join",
+/// Buttons of the engine that an agent may press. All others stay with the player, such as those for saved games, servers and
+/// the end of the game.
+const FOR_AGENTS: [&str; 21] = [
+    "choose",
+    "answer",
+    "go_on",
+    "new_game",
+    "custom_battle",
+    "options",
+    "back",
+    "done",
+    "camp",
+    "reports",
+    "character",
+    "notes",
+    "note_before",
+    "note_after",
+    "turn_page",
+    "raise_attribute",
+    "raise_skill",
+    "raise_proficiency",
+    "reset",
+    "next_hero",
+    "previous_hero",
 ];
 
 impl World {
@@ -704,8 +718,10 @@ impl Module {
     ) -> Result<(), Words> {
         let handle = self.handle(what, line, false)?;
         let on_options = self.reading().is_some_and(|reading| reading.name == "options");
-        if FOR_THE_PLAYER.contains(&handle.name.as_str())
-            || on_options && !["back", "done"].contains(&handle.name.as_str())
+        let name = handle.name.as_str();
+        // What the engine does not take is for a plugin or a script.
+        if self.machine.takes.contains(name) && !FOR_AGENTS.contains(&name)
+            || on_options && !["back", "done"].contains(&name)
         {
             return Err(say!("only the player can press `{what}`", "`{what}` 只有玩家自己能按"));
         }
