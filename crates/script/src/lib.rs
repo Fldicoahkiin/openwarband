@@ -67,6 +67,7 @@ mod screens;
 mod shots;
 mod shown;
 mod sight;
+mod sites;
 mod slots;
 mod state;
 mod steps;
@@ -126,7 +127,7 @@ pub use triggers::{Happened, Place};
 pub use visit::Question;
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 39] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 40] = [
     agents::FACTORS.as_flattened(),
     agents::OPERATIONS,
     armies::OPERATIONS,
@@ -155,6 +156,7 @@ const OPERATIONS: [&[(&str, machine::Does)]; 39] = [
     screens::OPERATIONS,
     shown::OPERATIONS,
     sight::OPERATIONS,
+    sites::OPERATIONS,
     slots::OPERATIONS,
     strings::OPERATIONS,
     tableaus::OPERATIONS,

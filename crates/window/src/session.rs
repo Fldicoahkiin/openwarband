@@ -711,11 +711,12 @@ impl<'a> Session<'a> {
             self.play.plugins.world_mut().battle.rules = Some(Arc::new(rules));
         }
         self.drawer.wait(0.3)?;
-        let place = Place { scene: name.to_owned(), ..visit.place.clone() };
+        let mut place = Place { scene: name.to_owned(), ..visit.place.clone() };
         let weather = {
             let mut world = self.play.plugins.world_mut();
             let machine = world.module.as_mut().map(|module| &mut module.machine);
             let machine = machine.context("no module is there")?;
+            place.change = machine.scene_change(machine.state.campaign.next.scene);
             machine.sight.skies = Some(sight::skies(game, &place)?);
             machine.weather()
         };

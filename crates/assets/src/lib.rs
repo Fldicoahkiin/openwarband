@@ -23,7 +23,7 @@ pub use brf::{Archive, Geometry, Material, Mesh, ShaderName, Vertex, Weights};
 pub use document::{GroundLayer, GroundPaint, LayerId, MOST_RAISED, Record, SceneDocument, Values};
 pub use face::{FaceCode, Shape};
 pub use library::{Library, Located};
-pub use openwarband_terrain::Grid;
+pub use openwarband_terrain::{Code, Grid};
 pub use particles::{Billboard, Keys, ParticleSystem};
 pub use rig::{Bone, Clip, Skeleton};
 pub use sco::{Layer, Object, ObjectKind, Paint, SceneFile};
@@ -31,7 +31,9 @@ pub use script::{PropLight, Started};
 pub use tables::{Action, Attachment, Item, ItemKind, Sequence, Skin, Troop};
 pub use walk::WalkMesh;
 pub use wardrobe::{Outfit, Part, Piece, When};
-pub use world::{Climate, DayTime, GroundKind, PictureEffect, PlantKind, PropKind, Scene, Sky};
+pub use world::{
+    Climate, DayTime, GroundKind, PictureEffect, PlantKind, PropKind, Scene, SceneChange, Sky,
+};
 
 use std::path::{Path, PathBuf};
 

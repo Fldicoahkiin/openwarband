@@ -158,7 +158,7 @@ fn held(stage: &Stage, world: &World, agent: i64, kind: u32) -> Option<Affine3A>
 
 /// The light of the sky over a scene, for scripts that ask for it.
 pub(crate) fn skies(library: &Library, wanted: &Place) -> Result<openwarband_play::Skies> {
-    let light = openwarband_stage::day::Daylight::new(library, library.scene(&wanted.scene)?);
+    let light = openwarband_stage::day::Daylight::new(library, &wanted.site(library)?);
     let wanted = wanted.clone();
     Ok(Box::new(move |weather| light.light(&place(&wanted, weather))))
 }

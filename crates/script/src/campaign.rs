@@ -585,6 +585,8 @@ pub struct Data {
     pub scene_flags: Vec<i64>,
     /// How high the water stands in each scene.
     pub water: Vec<f64>,
+    /// The codes that their grounds are made from.
+    pub terrain: Vec<String>,
     /// Price and frequency of each modifier of items, compared with a plain one. The game has them beside its
     /// modules.
     pub modifiers: Vec<[f64; 2]>,
@@ -869,6 +871,11 @@ impl Campaign {
                 .collect(),
             water: (rows("scenes.txt", "scenes")?.iter())
                 .map(|row| row.real("water").unwrap_or(0.0))
+                .collect(),
+            terrain: (rows("scenes.txt", "scenes")?.iter())
+                .map(|row| {
+                    row.text("terrain").map(|code| code.show().into_owned()).unwrap_or_default()
+                })
                 .collect(),
             modifiers: modifiers(folder),
             pages: match folder.has("info_pages.txt") {

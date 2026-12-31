@@ -205,8 +205,8 @@ impl Machine {
         mission.advantage = std::mem::take(&mut self.state.campaign.advantage);
         mission.seed = self.state.random_between(0, i64::MAX) as u64;
         mission.bounds = stage.bounds;
-        let water = usize::try_from(next.scene).ok().and_then(|scene| data.water.get(scene));
-        mission.water = water.map_or(f32::NEG_INFINITY, |level| *level as f32);
+        mission.water =
+            self.scene_water(next.scene).map_or(f32::NEG_INFINITY, |level| level as f32);
         mission.paths = stage.paths.clone();
         for (number, frame) in &stage.entries {
             mission.set_entry(*number, Entry { frame: *frame, generated: false });

@@ -65,6 +65,8 @@ pub struct PlaceReport {
 }
 
 pub struct Placed {
+    /// The scene as it was when all of this was put up.
+    pub site: openwarband_assets::Scene,
     pub statics: Vec<Static>,
     pub lights: Vec<Light>,
     /// Flames, smoke and the like.
@@ -340,8 +342,9 @@ impl Site<'_, '_> {
 
 pub fn put_up(catalog: &mut Catalog, place: &Place) -> Result<Placed> {
     let library = catalog.library;
-    let scene = library.scene(&place.scene)?;
+    let scene = &place.site(library)?;
     let out = Placed {
+        site: scene.clone(),
         statics: vec![],
         lights: vec![],
         sources: vec![],

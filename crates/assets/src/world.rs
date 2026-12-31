@@ -10,6 +10,7 @@ use crate::{
     tables::Words,
 };
 use openwarband_terrain::{Code, Grid};
+use serde::{Deserialize, Serialize};
 
 /// A scene as the module declares it. What stands in it is in its own file.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,9 +26,21 @@ pub struct Scene {
     pub limits: [[f32; 2]; 2],
     /// What the ground is generated from, without the 0x.
     pub terrain: String,
-    /// The hills around a scene under the open sky.
     /// Height of the water in the table. -100 stands for the usual one, see [`Scene::water_level`].
     pub water: f32,
+    /// The hills around a scene under the open sky.
+    pub surroundings: Option<String>,
+}
+
+/// What somebody has changed about a scene behind the back of its line.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SceneChange {
+    pub flags: Option<u32>,
+    pub limits: Option<[[f32; 2]; 2]>,
+    pub water: Option<f32>,
+    pub terrain: Option<String>,
+    /// The empty text stands for none.
     pub surroundings: Option<String>,
 }
 
@@ -41,6 +54,21 @@ pub enum Climate {
 }
 
 impl Scene {
+    pub fn changed(&self, change: &SceneChange) -> Self {
+        let SceneChange { flags, limits, water, terrain, surroundings } = change.clone();
+        let around = |name: String| Some(name).filter(|name| !name.is_empty());
+        Self {
+            name: self.name.clone(),
+            mesh: self.mesh.clone(),
+            body: self.body.clone(),
+            flags: flags.unwrap_or(self.flags),
+            limits: limits.unwrap_or(self.limits),
+            water: water.unwrap_or(self.water),
+            terrain: terrain.unwrap_or_else(|| self.terrain.clone()),
+            surroundings: surroundings.map_or_else(|| self.surroundings.clone(), around),
+        }
+    }
+
     pub fn indoors(&self) -> bool {
         self.flags & 1 != 0
     }

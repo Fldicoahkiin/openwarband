@@ -1,7 +1,7 @@
 //! The JSON description of a picture.
 
 use glam::Vec3;
-use openwarband_assets::PictureEffect;
+use openwarband_assets::{Library, PictureEffect, Scene as Site, SceneChange};
 use openwarband_render::{self as render, Camera, Fog, LightKind, Output, TransparentOrder};
 use serde::{Deserialize, Serialize};
 
@@ -96,6 +96,15 @@ pub struct Place {
     pub grass: f32,
     /// How bright the lights of props are, compared with the game. 0 puts them out.
     pub lamps: f32,
+    /// What scripts have changed about the scene, as `scene_set_water_level` and its like do.
+    pub change: SceneChange,
+}
+
+impl Place {
+    /// The scene as it is now.
+    pub fn site(&self, library: &Library) -> openwarband_assets::Result<Site> {
+        Ok(library.scene(&self.scene)?.changed(&self.change))
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -299,6 +308,7 @@ impl Default for Place {
             ground_light: None,
             grass: 1.0,
             lamps: 1.0,
+            change: SceneChange::default(),
         }
     }
 }

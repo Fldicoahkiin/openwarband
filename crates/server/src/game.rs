@@ -243,7 +243,12 @@ impl Game {
             let rules = rules.map_err(|problem| anyhow!("{problem}"))?;
             self.play.plugins.world_mut().battle.rules = Some(Arc::new(rules));
         }
-        let place = Place { scene: scene.to_owned(), ..Place::default() };
+        let change = {
+            let world = self.play.plugins.world();
+            let machine = world.module.as_ref().map(|module| &module.machine);
+            machine.map(|own| own.scene_change(own.state.campaign.next.scene)).unwrap_or_default()
+        };
+        let place = Place { scene: scene.to_owned(), change, ..Place::default() };
         let seen = day::visit(&self.library, place, [16, 16])?;
         let content = Content::new(&self.library, &seen)?;
         let placed = content.place.as_ref().context("the scene is not there")?;

@@ -2773,6 +2773,7 @@ dependencies = [
  "glam 0.34.4",
  "openwarband-module",
  "openwarband-terrain",
+ "serde",
  "thiserror 2.0.27",
 ]
 

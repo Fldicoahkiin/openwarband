@@ -18,6 +18,7 @@ mod screens;
 mod shots;
 mod shown;
 mod sight;
+mod sites;
 mod support;
 mod tableaus;
 mod travel;

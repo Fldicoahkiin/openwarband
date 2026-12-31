@@ -252,7 +252,7 @@ impl Machine {
     /// it makes itself is not known: here both sides look at each other across the middle.
     pub(crate) fn made_entry(&self, stage: &Stage, record: &Record, scene: i64) -> Frame {
         let [low, high] = stage.bounds;
-        let flags = usize::try_from(scene).ok().and_then(|scene| self.data.scene_flags.get(scene));
+        let flags = self.scene_flags(scene);
         let far = self.rules.apart.min((high.y - low.y) * 0.8) / 2.0;
         let (off, yaw) = match record.flags {
             _ if flags.is_none_or(|flags| flags & AUTO_ENTRY_POINTS == 0) => (0.0, 0.0),
@@ -597,8 +597,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
     ("scene_allows_mounted_units", |m, _| {
-        let scene = m.mission.as_ref().and_then(|own| usize::try_from(own.scene).ok());
-        let flags = scene.and_then(|scene| m.data.scene_flags.get(scene));
+        let scene = m.mission.as_ref().map(|own| own.scene);
+        let flags = scene.and_then(|scene| m.scene_flags(scene));
         flags.is_some_and(|flags| flags & NO_HORSES == 0)
     }),
     ("mission_tpl_are_all_agents_spawned", |m, _| m.mission.is_some()),

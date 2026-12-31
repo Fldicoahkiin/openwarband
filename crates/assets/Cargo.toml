@@ -12,4 +12,5 @@ encoding_rs = "0.8"
 glam.workspace = true
 openwarband-module.workspace = true
 openwarband-terrain = { path = "../terrain" }
+serde = { version = "1", features = ["derive"] }
 thiserror.workspace = true

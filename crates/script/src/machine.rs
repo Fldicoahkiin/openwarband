@@ -43,6 +43,7 @@ use crate::{
     triggers::{Happening, Triggers},
     visit::Question,
 };
+use openwarband_assets::SceneChange;
 use openwarband_mission::{Ground, Mission};
 use openwarband_module::{Folder, Problem, Row, Table, Translation};
 use openwarband_screens::{Pages, Screens};
@@ -290,6 +291,8 @@ pub struct Machine {
     pub(crate) letters: Letters,
     pub(crate) requests: Requests,
     pub(crate) scene: SceneState,
+    /// What scripts have changed about scenes, by their numbers.
+    pub(crate) sites: BTreeMap<i64, SceneChange>,
     /// Missions that have begun so far.
     pub(crate) missions: u64,
     /// Blows that others have to hear of, see [`Self::take_struck`].
@@ -417,6 +420,7 @@ impl Machine {
             letters: Letters::default(),
             requests: Requests::default(),
             scene: SceneState::default(),
+            sites: BTreeMap::new(),
             struck: vec![],
             missions: 0,
             lua: Lua::default(),

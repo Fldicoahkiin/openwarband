@@ -131,8 +131,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("get_water_level", |m, v| {
-        let scene = m.mission.as_ref().and_then(|mission| usize::try_from(mission.scene).ok());
-        let level = scene.and_then(|scene| m.data().water.get(scene)).copied().unwrap_or(0.0);
+        let scene = m.mission.as_ref().map(|mission| mission.scene);
+        let level = scene.and_then(|scene| m.scene_water(scene)).unwrap_or(0.0);
         m.put_real(v, 0, level)
     }),
     ("get_camera_position", |m, v| {

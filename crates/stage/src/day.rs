@@ -43,7 +43,7 @@ pub fn visit(library: &Library, place: Place, size: [u32; 2]) -> Result<Scene> {
 /// Light counts as in the shaders of the original: a white surface that faces a light of 1 shows 1.
 pub fn light(scene: &mut Scene, library: &Library) -> Result<()> {
     let place = scene.place.as_ref().context("the scene is at no place")?;
-    let site = library.scene(&place.scene)?;
+    let site = &place.site(library)?;
     scene.tone_curve = ToneCurve::None;
     scene.encoded = true;
     if site.indoors() {

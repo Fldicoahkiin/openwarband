@@ -165,7 +165,7 @@ impl Solid {
             );
             Ok(())
         };
-        let scene = library.scene(&placed.report.scene)?;
+        let scene = &placed.site;
         solid.ground(placed);
         if let Some(name) = &scene.body {
             body(&mut solid, name, &scene.name, Affine3A::IDENTITY)?;
