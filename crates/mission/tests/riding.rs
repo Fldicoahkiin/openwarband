@@ -12,7 +12,7 @@ use std::{f32::consts::FRAC_PI_2, sync::Arc};
 const KEEPS: u32 = 0x0420_000a;
 const ONCE: u32 = 0x0220_000a;
 /// The name, `acf_`, `amf_` and the seconds of each movement.
-const LIST: [(&str, u32, u32, f32); 28] = [
+const LIST: [(&str, u32, u32, f32); 29] = [
     ("stand_unarmed", 0, 0, 1.0),
     ("stand_single", 0, 0, 1.0),
     ("run_forward", 0, 0, 1.0),
@@ -37,6 +37,7 @@ const LIST: [(&str, u32, u32, f32); 28] = [
     ("jump_end", 0, 0x0a00_0040, 0.3),
     ("fall_rider_right", 0, 0x0400_005f, 2.2),
     ("fall_chest_front", 0, 0x0400_005f, 1.0),
+    ("horse_rear", 0x8100, 0x0200_004a, 1.2),
     ("mount_horse", 0x400, 0x0300_0040, 1.3),
     ("dismount_horse", 0x4100, 0x0380_0040, 1.1),
     ("lancer_ride_4", 0x101, 0, 0.5),
@@ -409,6 +410,39 @@ fn soldiers_get_on_and_off_as_they_are_told() {
     tell(&mut field, 2);
     field.step(6.0);
     assert_eq!(field.0.agents.riding[man].horse, None);
+}
+
+#[test]
+fn a_horse_rears_before_the_thrust_of_a_long_weapon_if_it_is_fast_enough() {
+    let rears = |fast: f32, item: u32, way: Way| {
+        let mut field = Field::new();
+        let (man, horse) = field.rider(0, Vec3::ZERO);
+        let enemy = field.man(1, Vec3::Y * 3.0);
+        field.0.agents.bodies[horse].speed.y = fast;
+        field.0.agents.controls[man].go = Vec2::Y;
+        let blow = Blow {
+            by: enemy,
+            to: horse,
+            weapon: Some(Item::new(&field.0.rules.items, item, 0)),
+            missile: None,
+            horse: None,
+            way,
+            hurts: Hurts::Pierce,
+            raw: 10.0,
+            damage: 10.0,
+            at: Vec3::Z,
+            from: Vec3::Y,
+            bone: 0,
+            blocked: false,
+        };
+        field.0.strike(&blow, 10.0);
+        field.step(0.5);
+        (field.does(horse, 0) == "horse_rear", field.0.agents.bodies[horse].speed.y == 0.0)
+    };
+    assert_eq!(rears(3.0, LANCE, Way::Thrust), (true, true));
+    assert_eq!(rears(2.9, LANCE, Way::Thrust), (false, false));
+    assert_eq!(rears(8.0, LANCE, Way::Over), (false, false));
+    assert_eq!(rears(8.0, SWORD, Way::Thrust), (false, false));
 }
 
 /// Level ground with walls that run from the south to the north, by how far they are in the east.

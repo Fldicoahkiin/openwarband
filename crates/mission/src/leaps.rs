@@ -3,13 +3,13 @@
 use crate::{
     Actions, Attack, Blow, Hurts, Mission, Start, Way,
     agents::{AgentId, Kind},
-    shape, soaked,
+    shape,
+    shoot::GRAVITY,
+    soaked,
     step::{Ground, Squares},
 };
 use glam::{Quat, Vec3, Vec3Swizzles};
 
-/// Metres a second squared.
-const GRAVITY: f32 = 9.81;
 /// Metres a second from which on somebody lands hard.
 const HARD: f32 = 7.0;
 /// The part of a kick in which the foot meets somebody, from its beginning to its end.
@@ -65,7 +65,7 @@ impl Mission {
             && !self.rules.leaps.has(doing.channels[0].action());
         // It is done once. Whoever still wants it says so again.
         self.agents.controls[id].kicks = false;
-        if !is_free || !(control.jumps || control.kicks) {
+        if !is_free || !(control.jumps || control.kicks) || self.time < doing.leaps_again {
             return;
         }
         let leaps = self.rules.leaps;
@@ -76,11 +76,13 @@ impl Mission {
         if control.jumps {
             if leaps.jump.is_some_and(|jump| legs.start(actions, jump, &start)) {
                 self.agents.bodies[id].lifts = Some(self.walking.jumps);
+                doing.leaps_again = self.time + f64::from(self.walking.jumps_again);
             }
         } else if doing.attack == Attack::None {
             let begins = leaps.prepares.or(leaps.kick);
             if begins.is_some_and(|kick| legs.start(actions, kick, &start)) {
                 doing.has_kicked = false;
+                doing.leaps_again = self.time + f64::from(self.fighting.kick_again);
             }
         }
     }
@@ -98,8 +100,8 @@ impl Mission {
         body.look = if alive { look } else { body.look };
         let over = Quat::from_rotation_z(body.yaw) * body.speed.with_z(0.0) * seconds;
         let beside = ground.walk(body.at, radius, over).xy();
-        let to = beside.extend(body.at.z + lifts * seconds);
         let falls = lifts - GRAVITY * seconds;
+        let to = beside.extend(body.at.z + (lifts + falls) / 2.0 * seconds);
         // From his knees, so that he lands on what he has jumped upon.
         let floor = (lifts <= 0.0)
             .then(|| ground.touches(to + Vec3::Z * 0.4, to - Vec3::Z * 0.02))
@@ -162,7 +164,7 @@ impl Mission {
             let touched = squares.near(frame.at).filter(good).find_map(|to| {
                 let own = rules.body(self.agents.kinds[to])?;
                 let bones = self.bones_seen(own, by, to);
-                let thick = self.fighting.thick * 3.0;
+                let thick = self.fighting.kick_range;
                 let (capsule, at) = shape::touches([hip, end], thick, &own.capsules, &bones)?;
                 Some((to, own.capsules[capsule].bone, at))
             });

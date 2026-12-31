@@ -5,8 +5,8 @@
 //! plays no part who comes first.
 
 use crate::{
-    AgentId, Carry, Flags, Hurts, Item, Kind, Mission, Paces, Rule, Rulebook, Start, Status, Swing,
-    ThingId, Way, extras, fight,
+    AgentId, CONFIG, Carry, Flags, Hurts, Item, Kind, Mission, Paces, Rule, Rulebook, Start,
+    Status, Swing, ThingId, Way, extras, fight,
     law::Law,
     moves::{self, Going},
     ride, shoot,
@@ -99,7 +99,7 @@ impl Ground for Level {
     }
 }
 
-pub static WALKING: [Parameter; 20] = [
+pub static WALKING: [Parameter; 23] = [
     Parameter::number("agent.speed", 2.62, [0.0, 100.0], Origin::Measured, || {
         say!(
             "Metres a second that everybody runs, whatever he can and carries.",
@@ -139,9 +139,45 @@ pub static WALKING: [Parameter; 20] = [
             )
         },
     ),
-    Parameter::number("agent.jumps", 4.0, [0.0, 100.0], Origin::Unknown, || {
+    Parameter::number("agent.jumps", 4.44, [0.0, 100.0], Origin::Measured, || {
         say!("Metres a second upwards with which a jump begins.", "起跳时每秒向上多少米。")
     }),
+    Parameter::number(
+        "agent.jumps_again",
+        2.0,
+        [0.0, 60.0],
+        Origin::File(CONFIG, "fJumpCooldown"),
+        || {
+            say!(
+                "Seconds from the beginning of a jump until the next jump or kick.",
+                "从起跳开始，隔多少秒才能再跳或再踢。"
+            )
+        },
+    ),
+    Parameter::number(
+        "agent.switches_again",
+        1.0,
+        [0.0, 60.0],
+        Origin::File(CONFIG, "fToggleItemModeCooldown"),
+        || {
+            say!(
+                "Seconds until somebody can use his weapon in yet another way.",
+                "换过武器的用法以后，隔多少秒才能再换。"
+            )
+        },
+    ),
+    Parameter::number(
+        "agent.dropped_by_all",
+        500.0,
+        [0.0, 4096.0],
+        Origin::File(CONFIG, "iMaxNumPrunableMissionObjects"),
+        || {
+            say!(
+                "Things that people have dropped which lie in a scene at most. The oldest goes first.",
+                "人丢下的东西，一个场景里最多留多少件。先丢的先没。"
+            )
+        },
+    ),
     Parameter::number("agent.walks", 0.67, [0.0, 1.0], Origin::Measured, || {
         say!("The share of it for whoever walks.", "走路是跑步的多少。")
     }),
@@ -191,6 +227,9 @@ pub static WALKING: [Parameter; 20] = [
 pub struct Walking {
     pub uses: f32,
     pub jumps: f32,
+    pub jumps_again: f32,
+    pub switches_again: f32,
+    pub dropped_by_all: f32,
     pub dropped: f32,
     pub speed: f32,
     pub speed_light: f32,
@@ -218,6 +257,9 @@ impl Walking {
         Self {
             uses: number("agent.uses"),
             jumps: number("agent.jumps"),
+            jumps_again: number("agent.jumps_again"),
+            switches_again: number("agent.switches_again"),
+            dropped_by_all: number("agent.dropped_by_all"),
             dropped: number("agent.dropped"),
             speed: number("agent.speed"),
             speed_light: number("agent.speed_light"),
@@ -401,7 +443,7 @@ impl Mission {
             // A horse does what its rider wants, and stands still while he gets on or off.
             let rider = self.agents.riding[id].rider;
             let mut control = self.agents.controls[rider.unwrap_or(id)];
-            if rider.is_some_and(|rider| self.is_mounting(rider)) {
+            if self.is_rearing(id) || rider.is_some_and(|rider| self.is_mounting(rider)) {
                 (control.go, control.heading) = (Vec2::ZERO, Some(self.agents.bodies[id].yaw));
             }
             let is_horse = self.agents.kinds[id] == Kind::Horse;

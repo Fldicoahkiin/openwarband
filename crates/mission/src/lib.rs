@@ -65,6 +65,9 @@ pub use things::{
     Thing, ThingId, Things, Tumbles, Using, on_what,
 };
 
+/// The settings of the engine that WSE2 writes down, with their values in the original.
+pub(crate) const CONFIG: &str = "rgl_config.ini";
+
 /// What modules, plugins and players can change about missions.
 pub fn parameters() -> [&'static [openwarband_table::Parameter]; 6] {
     [&PARAMETERS, &WALKING, &FIGHTING, &SHOOTING, &RIDING, &THINKING]

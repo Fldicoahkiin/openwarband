@@ -620,9 +620,9 @@ fn somebody_jumps_as_high_as_he_can_and_lands() {
             assert_eq!(body.speed.y, fast);
         }
     }
-    // As a stone does that is thrown up with 4 m/s.
-    assert!((highest - 0.815).abs() < 0.04, "{highest}");
-    assert!((lands.unwrap() - 0.815).abs() < 0.04, "{lands:?}");
+    // As in the original, see `docs/measurements.md`.
+    assert!((highest - 1.008).abs() < 0.005, "{highest}");
+    assert!((lands.unwrap() - 0.9).abs() < 0.02, "{lands:?}");
     assert_eq!(mission.agents.bodies[0].at.z, 0.0);
 }
 
@@ -858,4 +858,20 @@ fn a_bone_that_a_script_turns_takes_along_what_hangs_from_it() {
     assert!((before.y - 0.7).abs() < 1e-3 && (after.x + 0.7).abs() < 1e-3, "{before} {after}");
     let hit = mission.first_on(Vec3::new(-3.0, 0.0, 1.0), Vec3::new(3.0, 0.0, 1.0), 100).0;
     assert!(hit.is_some_and(|(id, at)| id == 0 && at.x < -0.2), "{hit:?}");
+}
+
+#[test]
+fn nobody_jumps_or_kicks_again_before_some_time_has_passed() {
+    let mut mission = duel(9.0, &[SWORD], &[SWORD]);
+    // When he leaves the ground, if he wants to all the time.
+    let mut begins = vec![];
+    for step in 0..(6.5 / STEP) as usize {
+        let was = mission.agents.bodies[0].lifts.is_some();
+        mission.agents.controls[0].jumps = true;
+        mission.step(&Level);
+        if !was && mission.agents.bodies[0].lifts.is_some() {
+            begins.push((step as f32 * STEP).round());
+        }
+    }
+    assert_eq!(begins, [0.0, 2.0, 4.0, 6.0]);
 }

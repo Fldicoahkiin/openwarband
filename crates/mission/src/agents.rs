@@ -192,6 +192,9 @@ pub struct Doing {
     pub twist: f32,
     /// When this horse last ran into somebody.
     pub charged_at: f64,
+    /// From when on he can jump or kick again, and use his weapon in another way.
+    pub leaps_again: f64,
+    pub switches_again: f64,
     /// Where the weapon was in the step before, or both hands, seen from himself.
     pub blades: [Option<[Vec3; 2]>; 2],
     /// Seconds that he has been parrying.

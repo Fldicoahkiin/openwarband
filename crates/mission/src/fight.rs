@@ -4,7 +4,7 @@
 //! touches on its way. Whoever is hit does what `actions.txt` has for the place and the side.
 
 use crate::{
-    Actions, AgentId, Attack, Capsule, Channel, Clips, Defence, Frame, Ground, Hurts, Item,
+    Actions, AgentId, Attack, CONFIG, Capsule, Channel, Clips, Defence, Frame, Ground, Hurts, Item,
     ItemKind, ItemType, Kind, Mission, Pose, Skeleton, Start, Status, Struck, Touch, itp, ride,
     shape,
     shoot::{self, Shot},
@@ -49,7 +49,7 @@ macro_rules! from_ini {
     };
 }
 
-pub static FIGHTING: [Parameter; 18] = [
+pub static FIGHTING: [Parameter; 23] = [
     from_ini!(
         "fight.soak_cut",
         0.8,
@@ -149,6 +149,61 @@ pub static FIGHTING: [Parameter; 18] = [
     Parameter::number("fight.kick", 5.0, [0.0, 1000.0], Origin::Unknown, || {
         say!("What a kick does without armor.", "踢一脚打多少，不算护甲。")
     }),
+    Parameter::number(
+        "fight.kick_range",
+        0.16,
+        [0.0, 10.0],
+        Origin::File(CONFIG, "fKickRange"),
+        || {
+            say!(
+                "Metres around the foot of whoever kicks that meet somebody.",
+                "踢出去的脚往外多少米也算碰到。"
+            )
+        },
+    ),
+    Parameter::number(
+        "fight.kick_again",
+        1.8,
+        [0.0, 60.0],
+        Origin::File(CONFIG, "fKickCooldown"),
+        || {
+            say!(
+                "Seconds from the beginning of a kick until the next kick or jump.",
+                "从踢出一脚开始，隔多少秒才能再踢或再跳。"
+            )
+        },
+    ),
+    Parameter::number(
+        "fight.prop_from",
+        0.4,
+        [0.0, 1.0],
+        Origin::File(CONFIG, "fMinActionProgressForPropCollisionSwingLeft"),
+        || {
+            say!(
+                "The share of a strike after which it can hit a prop.",
+                "一次挥击过了多少以后才能打中物件。"
+            )
+        },
+    ),
+    Parameter::number(
+        "fight.prop_until",
+        0.8,
+        [0.0, 1.0],
+        Origin::File(CONFIG, "fMaxActionProgressForPropCollisionSwingLeft"),
+        || {
+            say!(
+                "The share after which it cannot hit a prop any more.",
+                "过了多少以后不再打中物件。"
+            )
+        },
+    ),
+    Parameter::number(
+        "fight.prop_until_over",
+        0.75,
+        [0.0, 1.0],
+        Origin::File(CONFIG, "fMaxActionProgressForPropCollisionOverswing"),
+        || say!("The same for a strike from above.", "从上往下劈时，过了多少以后不再打中物件。"),
+    ),
     Parameter::number("fight.fist", 5.0, [0.0, 1000.0], Origin::Unknown, || {
         say!("Points of damage of a fist.", "拳头的伤害是多少点。")
     }),
@@ -172,6 +227,10 @@ pub struct Fighting {
     pub by_proficiency: f32,
     pub fist: f32,
     pub kick: f32,
+    pub kick_range: f32,
+    pub kick_again: f32,
+    pub prop: [f32; 2],
+    pub prop_until_over: f32,
 }
 
 impl Fighting {
@@ -193,6 +252,10 @@ impl Fighting {
             by_proficiency: number("fight.proficiency"),
             fist: number("fight.fist"),
             kick: number("fight.kick"),
+            kick_range: number("fight.kick_range"),
+            kick_again: number("fight.kick_again"),
+            prop: [number("fight.prop_from"), number("fight.prop_until")],
+            prop_until_over: number("fight.prop_until_over"),
         }
     }
 }
@@ -646,7 +709,10 @@ impl Mission {
     /// A weapon on its way that meets nobody may meet a prop that notices it.
     fn strike_prop(&mut self, ground: &dyn Ground, by: AgentId, way: Way, blades: &[[Vec3; 2]]) {
         let at = self.agents.frame(by).at;
-        if !self.may_strike(at) {
+        let progress = self.agents.doing[by].channels[1].progress;
+        let [from, until] = self.fighting.prop;
+        let until = if way == Way::Over { self.fighting.prop_until_over } else { until };
+        if !(from..=until).contains(&progress) || !self.may_strike(at) {
             return;
         }
         let chest = at + Vec3::Z * 1.2;
@@ -905,6 +971,7 @@ impl Mission {
             return Effect { down: falls, ..Effect::default() };
         }
         if is_horse {
+            self.stop_by_pike(blow, fast);
             return Effect::default();
         }
         if damage >= self.fighting.interrupts {

@@ -4,14 +4,14 @@
 //! second and radians out of them is not known.
 
 use crate::{
-    AgentId, Blow, Control, Hurts, Kind, Mission, Way,
+    AgentId, Blow, CONFIG, Control, Hurts, ItemType, Kind, Mission, Start, Way,
     fight::soaked,
     step::{Squares, wrap},
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
-pub static RIDING: [Parameter; 11] = [
+pub static RIDING: [Parameter; 13] = [
     Parameter::number("horse.speed", 0.25, [0.0, 10.0], Origin::Unknown, || {
         say!(
             "Metres a second for each point of speed that a horse has.",
@@ -48,12 +48,18 @@ pub static RIDING: [Parameter; 11] = [
             "马身中间往外多少米是它占的地方。"
         )
     }),
-    Parameter::number("horse.runs_down", 3.0, [0.0, 1000.0], Origin::Unknown, || {
-        say!(
-            "Metres a second from which on a horse runs into people instead of pushing them aside.",
-            "马跑到每秒多少米起会撞人，不再把人挤开。"
-        )
-    }),
+    Parameter::number(
+        "horse.runs_down",
+        3.5,
+        [0.0, 1000.0],
+        Origin::File(CONFIG, "fHorseBumpMinSpeed"),
+        || {
+            say!(
+                "Metres a second from which on a horse runs into people instead of pushing them aside.",
+                "马跑到每秒多少米起会撞人，不再把人挤开。"
+            )
+        },
+    ),
     Parameter::number(
         "horse.charge",
         1.0,
@@ -78,6 +84,25 @@ pub static RIDING: [Parameter; 11] = [
             )
         },
     ),
+    Parameter::number(
+        "horse.stopped_from",
+        3.0,
+        [0.0, 1000.0],
+        Origin::File("module.ini", "lance_pike_effect_speed"),
+        || {
+            say!(
+                "Metres a second from which on a horse rears that runs into the thrust of a long weapon.",
+                "马跑到每秒多少米起，撞上长杆武器的刺会立起来停下。"
+            )
+        },
+    ),
+    Parameter::number(
+        "horse.stopped_by",
+        1.3,
+        [0.0, 100.0],
+        Origin::File(CONFIG, "fLancePikeEffectMinLength"),
+        || say!("Metres that such a weapon is long at least.", "这样的武器至少多少米长。"),
+    ),
     Parameter::number("horse.knocks_down", 5.0, [0.0, 1000.0], Origin::Unknown, || {
         say!(
             "Points of damage from which on somebody falls whom a horse runs into. Others stumble.",
@@ -97,6 +122,8 @@ pub struct Horses {
     pub turns_by_speed: f32,
     pub radius: f32,
     pub runs_down: f32,
+    pub stopped_from: f32,
+    pub stopped_by: f32,
     pub charge: f32,
     pub couched: f32,
     pub knocks_down: f32,
@@ -114,6 +141,8 @@ impl Horses {
             turns_by_speed: number("horse.turns_by_speed"),
             radius: number("horse.radius"),
             runs_down: number("horse.runs_down"),
+            stopped_from: number("horse.stopped_from"),
+            stopped_by: number("horse.stopped_by"),
             charge: number("horse.charge"),
             couched: number("horse.couched"),
             knocks_down: number("horse.knocks_down"),
@@ -219,6 +248,27 @@ impl Mission {
         match self.agents.kinds[id] {
             Kind::Human => self.walking.radius,
             Kind::Horse => self.horses.radius,
+        }
+    }
+
+    /// Whether a horse stands on its hind legs, and goes nowhere.
+    pub(crate) fn is_rearing(&self, horse: AgentId) -> bool {
+        let legs = self.agents.doing[horse].channels[0].action();
+        legs.is_some() && legs == self.rules.moves.rears()
+    }
+
+    /// Lets a horse rear that has run into the thrust of a long weapon at this speed.
+    pub(crate) fn stop_by_pike(&mut self, blow: &Blow, fast: f32) {
+        let kind = blow.weapon.and_then(|item| item.of(&self.rules.items));
+        let is_long = kind.is_some_and(|kind| {
+            kind.what == ItemType::Polearm && kind.length as f32 >= self.horses.stopped_by * 100.0
+        });
+        let is_thrust = blow.way == Way::Thrust && blow.missile.is_none();
+        let Some(rears) = self.rules.moves.rears() else { return };
+        if is_long && is_thrust && fast >= self.horses.stopped_from {
+            self.agents.bodies[blow.to].speed = Vec3::ZERO;
+            let start = Start { blend: self.walking.blend, forced: true, ..Start::default() };
+            self.agents.doing[blow.to].channels[0].start(&self.rules.actions, rears, &start);
         }
     }
 

@@ -29,9 +29,11 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `agent.aslant` | 0.85 | 0, 1 | set after measurements of the original | The share for running ahead and aside. |
 | `agent.backwards` | 0.75 | 0, 1 | set after measurements of the original | The share for going backwards. |
 | `agent.dropped` | 180 | 1, 86400 | `mission_object_prune_time` in `module.ini` of the original | Seconds for which a weapon stays on the ground that somebody has dropped. |
+| `agent.dropped_by_all` | 500 | 0, 4096 | `iMaxNumPrunableMissionObjects` in `rgl_config.ini` of the original | Things that people have dropped which lie in a scene at most. The oldest goes first. |
 | `agent.first` | 0.83 | 0, 1 | set after measurements of the original | The share for the first two seconds on the way. |
 | `agent.gains` | 7.3 | 0.1, 1000 | set after measurements of the original | Metres a second that he gets faster in a second. |
-| `agent.jumps` | 4 | 0, 100 | chosen for this engine | Metres a second upwards with which a jump begins. |
+| `agent.jumps` | 4.44 | 0, 100 | set after measurements of the original | Metres a second upwards with which a jump begins. |
+| `agent.jumps_again` | 2 | 0, 60 | `fJumpCooldown` in `rgl_config.ini` of the original | Seconds from the beginning of a jump until the next jump or kick. |
 | `agent.loses` | 7 | 0.1, 1000 | set after measurements of the original | The same for getting slower. |
 | `agent.radius` | 0.355 | 0, 10 | set after measurements of the original | Metres around his middle that belong to him. Walls and other people stay outside. |
 | `agent.run_rounds` | 0.5 | 0, 10 | set after measurements of the original | Rounds a second of the legs of somebody who runs, however slowly. |
@@ -41,6 +43,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `agent.speed_by_athletics` | 0.0873 | 0, 10 | set after measurements of the original | What each level of athletics adds to it. |
 | `agent.speed_light` | 0.815 | 0, 100 | set after measurements of the original | What comes to that for somebody who carries nothing. |
 | `agent.stride` | 1.48 | 0.1, 10 | set after measurements of the original | Metres for each round of the legs of somebody who walks. |
+| `agent.switches_again` | 1 | 0, 60 | `fToggleItemModeCooldown` in `rgl_config.ini` of the original | Seconds until somebody can use his weapon in yet another way. |
 | `agent.turns` | 4.5 | 0, 1000 | set after measurements of the original | Radians a second that he turns at most. |
 | `agent.uses` | 2.5 | 0, 100 | chosen for this engine | Metres from which somebody can use a door, a ladder or a winch. |
 | `agent.walks` | 0.67 | 0, 1 | set after measurements of the original | The share of it for whoever walks. |
@@ -91,9 +94,14 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `fight.from` | 0.2 | 0, 1 | chosen for this engine | The share of a strike after which it can hit. |
 | `fight.interrupts` | 3 | 0, 1000 | `damage_interrupt_attack_threshold` in `module.ini` of the original | Damage from which on somebody stops his own strike when he is hit. |
 | `fight.kick` | 5 | 0, 1000 | chosen for this engine | What a kick does without armor. |
+| `fight.kick_again` | 1.8 | 0, 60 | `fKickCooldown` in `rgl_config.ini` of the original | Seconds from the beginning of a kick until the next kick or jump. |
+| `fight.kick_range` | 0.16 | 0, 10 | `fKickRange` in `rgl_config.ini` of the original | Metres around the foot of whoever kicks that meet somebody. |
 | `fight.parries` | 0.75 | 0, 60 | `defend` in `actions.txt` of the original | Seconds that a parry without a shield holds. |
 | `fight.power_strike` | 0.08 | 0, 10 | `skl_power_strike` in `skills.txt` of the original | The share by which each level of power strike adds to the damage of a strike. |
 | `fight.proficiency` | 0.0015 | 0, 100 | chosen for this engine | What each point of proficiency adds to that share. |
+| `fight.prop_from` | 0.4 | 0, 1 | `fMinActionProgressForPropCollisionSwingLeft` in `rgl_config.ini` of the original | The share of a strike after which it can hit a prop. |
+| `fight.prop_until` | 0.8 | 0, 1 | `fMaxActionProgressForPropCollisionSwingLeft` in `rgl_config.ini` of the original | The share after which it cannot hit a prop any more. |
+| `fight.prop_until_over` | 0.75 | 0, 1 | `fMaxActionProgressForPropCollisionOverswing` in `rgl_config.ini` of the original | The same for a strike from above. |
 | `fight.reduces_blunt` | 0.75 | 0, 1000 | `armor_reduction_factor_against_blunt` in `module.ini` of the original | The same for something blunt. |
 | `fight.reduces_cut` | 1 | 0, 1000 | `armor_reduction_factor_against_cut` in `module.ini` of the original | For each point of armor, the hundredths by which what is left of a cut gets less. |
 | `fight.reduces_pierce` | 0.5 | 0, 1000 | `armor_reduction_factor_against_pierce` in `module.ini` of the original | The same for a thrust with a point. |
@@ -117,9 +125,11 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `horse.knocks_down` | 5 | 0, 1000 | chosen for this engine | Points of damage from which on somebody falls whom a horse runs into. Others stumble. |
 | `horse.loses` | 7 | 0.1, 1000 | chosen for this engine | The same for getting slower. |
 | `horse.radius` | 0.6 | 0, 10 | chosen for this engine | Metres around the middle of a horse that belong to it. |
-| `horse.runs_down` | 3 | 0, 1000 | chosen for this engine | Metres a second from which on a horse runs into people instead of pushing them aside. |
+| `horse.runs_down` | 3.5 | 0, 1000 | `fHorseBumpMinSpeed` in `rgl_config.ini` of the original | Metres a second from which on a horse runs into people instead of pushing them aside. |
 | `horse.speed` | 0.25 | 0, 10 | chosen for this engine | Metres a second for each point of speed that a horse has. |
 | `horse.speed_by_riding` | 0.03 | 0, 10 | chosen for this engine | The share by which each level of riding makes a horse faster and quicker to turn. |
+| `horse.stopped_by` | 1.3 | 0, 100 | `fLancePikeEffectMinLength` in `rgl_config.ini` of the original | Metres that such a weapon is long at least. |
+| `horse.stopped_from` | 3 | 0, 1000 | `lance_pike_effect_speed` in `module.ini` of the original | Metres a second from which on a horse rears that runs into the thrust of a long weapon. |
 | `horse.turns` | 0.055 | 0, 10 | chosen for this engine | Radians a second that a standing horse turns for each point of maneuver. |
 | `horse.turns_by_speed` | 0.12 | 0, 10 | chosen for this engine | How much each metre a second divides that by: 0.12 halves it at about 8. |
 
@@ -282,6 +292,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 |---|---|---|---|---|
 | `shot.friction` | 0.002 | 0, 1 | `air_friction_arrow` in `module.ini` of the original | How much the air slows an arrow, by the square of its speed. |
 | `shot.friction_bullet` | 0.002 | 0, 1 | `air_friction_bullet` in `module.ini` of the original | The same for a bullet. |
+| `shot.lies` | 180 | 0, 86400 | `fMissileItemPruneTime` in `rgl_config.ini` of the original | Seconds for which something that was shot stays where it has hit. |
 | `shot.penetrates` | 30 | 0, 10000 | `shield_penetration_offset` in `module.ini` of the original | Points of damage that a missile needs to go through a shield that resists nothing. |
 | `shot.penetrates_by_shield` | 3 | 0, 10000 | `shield_penetration_factor` in `module.ini` of the original | What each point of the shield adds to that. |
 | `shot.power_draw` | 0.14 | 0, 10 | `skl_power_draw` in `skills.txt` of the original | The share by which each level of power draw adds to the damage of a bow. |

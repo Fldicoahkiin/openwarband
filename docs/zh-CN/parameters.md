@@ -29,9 +29,11 @@
 | `agent.aslant` | 0.85 | 0, 1 | 照原版量出来的结果定的 | 斜着向前跑是多少。 |
 | `agent.backwards` | 0.75 | 0, 1 | 照原版量出来的结果定的 | 倒着走是多少。 |
 | `agent.dropped` | 180 | 1, 86400 | 原版 `module.ini` 里的 `mission_object_prune_time` | 丢下的武器在地上留多少秒。 |
+| `agent.dropped_by_all` | 500 | 0, 4096 | 原版 `rgl_config.ini` 里的 `iMaxNumPrunableMissionObjects` | 人丢下的东西，一个场景里最多留多少件。先丢的先没。 |
 | `agent.first` | 0.83 | 0, 1 | 照原版量出来的结果定的 | 上路头两秒是多少。 |
 | `agent.gains` | 7.3 | 0.1, 1000 | 照原版量出来的结果定的 | 加速：每秒快多少米每秒。 |
-| `agent.jumps` | 4 | 0, 100 | 引擎自己定的 | 起跳时每秒向上多少米。 |
+| `agent.jumps` | 4.44 | 0, 100 | 照原版量出来的结果定的 | 起跳时每秒向上多少米。 |
+| `agent.jumps_again` | 2 | 0, 60 | 原版 `rgl_config.ini` 里的 `fJumpCooldown` | 从起跳开始，隔多少秒才能再跳或再踢。 |
 | `agent.loses` | 7 | 0.1, 1000 | 照原版量出来的结果定的 | 减速：每秒慢多少米每秒。 |
 | `agent.radius` | 0.355 | 0, 10 | 照原版量出来的结果定的 | 身体中间往外多少米是他占的地方，墙和别人都进不来。 |
 | `agent.run_rounds` | 0.5 | 0, 10 | 照原版量出来的结果定的 | 跑步时不管多慢，腿每秒至少转几轮。 |
@@ -41,6 +43,7 @@
 | `agent.speed_by_athletics` | 0.0873 | 0, 10 | 照原版量出来的结果定的 | 跑动每一级再加多少。 |
 | `agent.speed_light` | 0.815 | 0, 100 | 照原版量出来的结果定的 | 什么都不带时再加多少。 |
 | `agent.stride` | 1.48 | 0.1, 10 | 照原版量出来的结果定的 | 走路时腿每一轮走多少米。 |
+| `agent.switches_again` | 1 | 0, 60 | 原版 `rgl_config.ini` 里的 `fToggleItemModeCooldown` | 换过武器的用法以后，隔多少秒才能再换。 |
 | `agent.turns` | 4.5 | 0, 1000 | 照原版量出来的结果定的 | 转身最快每秒多少弧度。 |
 | `agent.uses` | 2.5 | 0, 100 | 引擎自己定的 | 门、梯子、绞盘这些东西，离多少米以内能用。 |
 | `agent.walks` | 0.67 | 0, 1 | 照原版量出来的结果定的 | 走路是跑步的多少。 |
@@ -91,9 +94,14 @@
 | `fight.from` | 0.2 | 0, 1 | 引擎自己定的 | 一次挥击过了多少以后才能打中。 |
 | `fight.interrupts` | 3 | 0, 1000 | 原版 `module.ini` 里的 `damage_interrupt_attack_threshold` | 受到多少伤害起，正在出的手会停。 |
 | `fight.kick` | 5 | 0, 1000 | 引擎自己定的 | 踢一脚打多少，不算护甲。 |
+| `fight.kick_again` | 1.8 | 0, 60 | 原版 `rgl_config.ini` 里的 `fKickCooldown` | 从踢出一脚开始，隔多少秒才能再踢或再跳。 |
+| `fight.kick_range` | 0.16 | 0, 10 | 原版 `rgl_config.ini` 里的 `fKickRange` | 踢出去的脚往外多少米也算碰到。 |
 | `fight.parries` | 0.75 | 0, 60 | 原版 `actions.txt` 里的 `defend` | 不用盾时，一次格挡能保持多少秒。 |
 | `fight.power_strike` | 0.08 | 0, 10 | 原版 `skills.txt` 里的 `skl_power_strike` | 强击每一级让近战伤害多几成。 |
 | `fight.proficiency` | 0.0015 | 0, 100 | 引擎自己定的 | 熟练度每一点再加几成。 |
+| `fight.prop_from` | 0.4 | 0, 1 | 原版 `rgl_config.ini` 里的 `fMinActionProgressForPropCollisionSwingLeft` | 一次挥击过了多少以后才能打中物件。 |
+| `fight.prop_until` | 0.8 | 0, 1 | 原版 `rgl_config.ini` 里的 `fMaxActionProgressForPropCollisionSwingLeft` | 过了多少以后不再打中物件。 |
+| `fight.prop_until_over` | 0.75 | 0, 1 | 原版 `rgl_config.ini` 里的 `fMaxActionProgressForPropCollisionOverswing` | 从上往下劈时，过了多少以后不再打中物件。 |
 | `fight.reduces_blunt` | 0.75 | 0, 1000 | 原版 `module.ini` 里的 `armor_reduction_factor_against_blunt` | 钝伤减去百分之几。 |
 | `fight.reduces_cut` | 1 | 0, 1000 | 原版 `module.ini` 里的 `armor_reduction_factor_against_cut` | 每点护甲再把剩下的砍伤减去百分之几。 |
 | `fight.reduces_pierce` | 0.5 | 0, 1000 | 原版 `module.ini` 里的 `armor_reduction_factor_against_pierce` | 刺伤减去百分之几。 |
@@ -117,9 +125,11 @@
 | `horse.knocks_down` | 5 | 0, 1000 | 引擎自己定的 | 被马撞到，伤害多少点起会倒下。不到的只是绊一下。 |
 | `horse.loses` | 7 | 0.1, 1000 | 引擎自己定的 | 马每秒慢多少米每秒。 |
 | `horse.radius` | 0.6 | 0, 10 | 引擎自己定的 | 马身中间往外多少米是它占的地方。 |
-| `horse.runs_down` | 3 | 0, 1000 | 引擎自己定的 | 马跑到每秒多少米起会撞人，不再把人挤开。 |
+| `horse.runs_down` | 3.5 | 0, 1000 | 原版 `rgl_config.ini` 里的 `fHorseBumpMinSpeed` | 马跑到每秒多少米起会撞人，不再把人挤开。 |
 | `horse.speed` | 0.25 | 0, 10 | 引擎自己定的 | 马的速度每一点是每秒多少米。 |
 | `horse.speed_by_riding` | 0.03 | 0, 10 | 引擎自己定的 | 骑术每一级让马快几成、转得快几成。 |
+| `horse.stopped_by` | 1.3 | 0, 100 | 原版 `rgl_config.ini` 里的 `fLancePikeEffectMinLength` | 这样的武器至少多少米长。 |
+| `horse.stopped_from` | 3 | 0, 1000 | 原版 `module.ini` 里的 `lance_pike_effect_speed` | 马跑到每秒多少米起，撞上长杆武器的刺会立起来停下。 |
 | `horse.turns` | 0.055 | 0, 10 | 引擎自己定的 | 站着的马转身，灵活度每一点是每秒多少弧度。 |
 | `horse.turns_by_speed` | 0.12 | 0, 10 | 引擎自己定的 | 速度每一米每秒把它除小多少：0.12 是到 8 左右减半。 |
 
@@ -282,6 +292,7 @@
 |---|---|---|---|---|
 | `shot.friction` | 0.002 | 0, 1 | 原版 `module.ini` 里的 `air_friction_arrow` | 空气让箭慢下来多少，按速度的平方算。 |
 | `shot.friction_bullet` | 0.002 | 0, 1 | 原版 `module.ini` 里的 `air_friction_bullet` | 对子弹是多少。 |
+| `shot.lies` | 180 | 0, 86400 | 原版 `rgl_config.ini` 里的 `fMissileItemPruneTime` | 射出去的东西在打中的地方留多少秒。 |
 | `shot.penetrates` | 30 | 0, 10000 | 原版 `module.ini` 里的 `shield_penetration_offset` | 盾没有抗性时，多少点伤害能射穿它。 |
 | `shot.penetrates_by_shield` | 3 | 0, 10000 | 原版 `module.ini` 里的 `shield_penetration_factor` | 盾的抗性每一点再加多少。 |
 | `shot.power_draw` | 0.14 | 0, 10 | 原版 `skills.txt` 里的 `skl_power_draw` | 强弓每一级让弓的伤害多几成。 |

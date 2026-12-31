@@ -16,7 +16,6 @@ const WANTS: f64 = 0.5;
 const FALLS: f32 = 0.6;
 /// Items that lie there because one person has dropped them, and those of all.
 const MOST_DROPPED: usize = 8;
-const MOST_DROPPED_BY_ALL: usize = 1024;
 /// Items near somebody of which he sees whether something is in the way.
 pub(crate) const MOST_SEEN: usize = 16;
 /// What waits for scripts to hear of it, at most.
@@ -279,7 +278,10 @@ impl Mission {
                     let kind = gear.items[*place].and_then(|item| item.of(&rules.items));
                     kind.is_some_and(|kind| kind.has(itp::NEXT_ITEM_AS_MELEE))
                 };
-                if let Some(place) = held[0].filter(turns) {
+                let is_soon = self.time < self.agents.doing[id].switches_again;
+                if let Some(place) = held[0].filter(turns).filter(|_| !is_soon) {
+                    self.agents.doing[id].switches_again =
+                        self.time + f64::from(self.walking.switches_again);
                     let other = &mut self.agents.gear[id].other_way[place];
                     *other = !*other;
                     self.hold(id, Some(place));
@@ -320,7 +322,7 @@ impl Mission {
         let own = self.things.dropped.iter().filter(|(by, _)| *by == id);
         let oldest = match own.clone().count() > MOST_DROPPED {
             true => own.map(|(_, thing)| *thing).next(),
-            false if self.things.dropped.len() > MOST_DROPPED_BY_ALL => {
+            false if self.things.dropped.len() > self.walking.dropped_by_all as usize => {
                 self.things.dropped.front().map(|(_, thing)| *thing)
             }
             false => None,

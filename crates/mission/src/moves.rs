@@ -69,6 +69,7 @@ struct Horses {
     stands: Option<u16>,
     paces: [Option<u16>; 4],
     backwards: Option<u16>,
+    rears: Option<u16>,
     /// What the rider does with each of these.
     rider: [Option<u16>; 5],
 }
@@ -127,6 +128,7 @@ impl Moves {
                 stands: find("horse_stand"),
                 paces: ["horse_pace_1", "horse_pace_2", "horse_pace_3", "horse_pace_4"].map(find),
                 backwards: find("horse_walk_backward"),
+                rears: find("horse_rear"),
                 rider: ["ride_0", "ride_1", "ride_2", "ride_3", "ride_4"].map(find),
             },
         }
@@ -155,6 +157,10 @@ impl Moves {
             0 => self.horses.stands,
             _ => self.horses.paces[(pace as usize - 1).min(3)],
         }
+    }
+
+    pub(crate) fn rears(&self) -> Option<u16> {
+        self.horses.rears
     }
 
     pub fn rider(&self, pace: i32) -> Option<u16> {

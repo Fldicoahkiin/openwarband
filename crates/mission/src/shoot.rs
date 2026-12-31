@@ -4,8 +4,8 @@
 //! the air slows it with the square of its speed, and how far shots go astray, is not known from any source.
 
 use crate::{
-    Actions, AgentId, Attack, Blow, Ground, Hurts, Item, ItemKind, ItemType, Mission, Start,
-    Struck, ThingId, Way,
+    Actions, AgentId, Attack, Blow, CONFIG, Ground, Hurts, Item, ItemKind, ItemType, Mission,
+    Start, Struck, ThingId, Way,
     fight::{self, soaked},
     itp, shape,
     step::{STEP, Squares},
@@ -16,7 +16,7 @@ use openwarband_table::{Origin, Parameter, Parameters, Words, say};
 /// Missiles that fly or lie around at once. Beyond that the oldest ones are gone.
 const MOST_LYING: usize = 512;
 const MOST_FLYING: usize = 1 << 14;
-const GRAVITY: f32 = 9.8;
+pub(crate) const GRAVITY: f32 = 9.8;
 /// Metres above his feet from which somebody shoots, and in front of his middle.
 const HIGH: f32 = 1.5;
 const AHEAD: f32 = 0.5;
@@ -26,7 +26,7 @@ const LONGEST: f64 = 20.0;
 const INI: &str = "module.ini";
 const SKILLS: &str = "skills.txt";
 
-pub static SHOOTING: [Parameter; 9] = [
+pub static SHOOTING: [Parameter; 10] = [
     Parameter::number(
         "shot.friction",
         0.002,
@@ -101,6 +101,18 @@ pub static SHOOTING: [Parameter; 9] = [
             )
         },
     ),
+    Parameter::number(
+        "shot.lies",
+        180.0,
+        [0.0, 86400.0],
+        Origin::File(CONFIG, "fMissileItemPruneTime"),
+        || {
+            say!(
+                "Seconds for which something that was shot stays where it has hit.",
+                "射出去的东西在打中的地方留多少秒。"
+            )
+        },
+    ),
     Parameter::number("shot.spread", 0.03, [0.0, 1.0], Origin::Unknown, || {
         say!(
             "Radians by which the shots of somebody without any proficiency go astray, at most.",
@@ -120,6 +132,7 @@ pub static SHOOTING: [Parameter; 9] = [
 pub struct Shooting {
     pub friction: f32,
     pub friction_bullet: f32,
+    pub lies: f32,
     pub speed_power: f32,
     pub penetrates: f32,
     pub penetrates_by_shield: f32,
@@ -135,6 +148,7 @@ impl Shooting {
         Self {
             friction: number("shot.friction"),
             friction_bullet: number("shot.friction_bullet"),
+            lies: number("shot.lies"),
             speed_power: number("shot.speed_power"),
             penetrates: number("shot.penetrates"),
             penetrates_by_shield: number("shot.penetrates_by_shield"),
@@ -461,7 +475,7 @@ impl Mission {
             (missile.at, missile.lies) = (end, wall.is_some());
             if let Some(wall) = wall {
                 let own = self.agents.extras(missile.by).and_then(|own| own.missiles);
-                missile.ends = own.map(|seconds| now + f64::from(seconds));
+                missile.ends = Some(now + f64::from(own.unwrap_or(self.shooting.lies)));
                 missile.on = wall.thing;
                 lands.push(*missile);
             }
