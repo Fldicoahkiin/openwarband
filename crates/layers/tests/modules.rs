@@ -152,7 +152,7 @@ fn the_example_lies_over_every_module_and_none_of_its_bytes_change() {
             files.map(|file| fs::read(module.join(file)).ok()).collect()
         };
         let before = bytes(&module);
-        let found = Found::within(std::slice::from_ref(&examples), &[]);
+        let found = Found::within(std::slice::from_ref(&examples));
         let (order, refused) = found.sorted(&Order::default(), &name);
         assert!(refused.is_empty(), "{refused:?}");
         let start = std::time::Instant::now();
@@ -189,7 +189,7 @@ fn a_campaign_goes_on_when_the_plugin_comes_or_goes() {
     for module in modules() {
         let name = module.file_name().unwrap().to_string_lossy().into_owned();
         let folder = Folder::new(&module);
-        let found = Found::within(std::slice::from_ref(&examples), &[]);
+        let found = Found::within(std::slice::from_ref(&examples));
         let open = |folder: &Folder| {
             Machine::open_translated(folder, Translation::open(folder, "cns")).unwrap()
         };
@@ -241,7 +241,7 @@ fn what_the_pages_show_works() {
             fs::write(folder.join("changes.lua"), block.split("```").next().unwrap()).unwrap();
         }
     }
-    let found = Found::within(std::slice::from_ref(&made), &[]);
+    let found = Found::within(std::slice::from_ref(&made));
     for id in found.plugins.keys() {
         let laid = lay(&Folder::new(&native), &found, std::slice::from_ref(id), None).unwrap();
         assert!(laid.refused.is_empty(), "{id}: {}", laid.refused[id]);

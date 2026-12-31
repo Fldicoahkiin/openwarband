@@ -187,7 +187,7 @@ impl Small {
     }
 
     pub fn lay_for(&self, saved: Option<&Layers>) -> Laid {
-        let found = Found::within(&[self.game.join("plugins")], &[]);
+        let found = Found::within(&[self.game.join("plugins")]);
         let (order, mut refused) = found.sorted(&Order::default(), "Small");
         let mut laid = lay(&Folder::new(self.module()), &found, &order, saved).unwrap();
         laid.refused.append(&mut refused);

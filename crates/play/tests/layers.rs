@@ -97,7 +97,7 @@ fn the_code_of_a_plugin_cannot_switch_others_without_the_player() {
     let mut world = play.plugins.world_mut();
     let desk = world.desk.as_mut().unwrap();
     let asked = desk.ask("asked", &Who::Player).unwrap();
-    assert_eq!(asked["asked"][0]["plugin"], "sly");
+    assert_eq!(asked["asked"][0]["by"], "plugin sly");
     let answer = desk.ask("agree 1", &Who::Player).unwrap();
     assert_eq!(answer["plugins"][0]["on"], false);
 }
@@ -141,4 +141,21 @@ fn a_manifest_that_is_put_right_while_the_game_runs_counts() {
     folder.write("plugins/late/plugin.lua", "return { version = '1.0' }");
     play.plugins.refresh();
     assert_eq!(*status(&play.plugins, "late"), Status::Running);
+}
+
+#[test]
+fn a_manifest_that_is_broken_for_the_changes_is_broken_for_the_code() {
+    let folder = Folder::new("layers-broken");
+    let good = "return { version = '1.0' }";
+    folder.write("plugins/long/plugin.lua", &format!("{good}{}", " ".repeat(2 << 20)));
+    folder.write("plugins/long/main.lua", "print('runs')");
+    folder.write("plugins/engine/main.lua", "print('runs')");
+    folder.write("plugins/options/main.lua", "print('runs')");
+    folder.write("plugins/odd/main.lua", "print('runs')");
+    let odd = folder.0.join("plugins/odd/plugin.lua");
+    std::fs::write(odd, [good.as_bytes(), b" -- \xff"].concat()).unwrap();
+    let play = game(&folder);
+    for id in ["long", "engine", "options", "odd"] {
+        assert!(matches!(status(&play.plugins, id), Status::Refused(_)), "{id}");
+    }
 }

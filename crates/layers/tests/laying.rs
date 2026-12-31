@@ -488,7 +488,7 @@ fn the_script_of_a_plugin_lies_in_its_folder() {
             &format!("return {{\n main = \"{main}\" }}"),
         );
     }
-    let found = openwarband_layers::Found::within(&[small.game.join("plugins")], &[]);
+    let found = openwarband_layers::Found::within(&[small.game.join("plugins")]);
     assert_eq!(found.plugins.keys().collect::<Vec<_>>(), ["fine"]);
     let told: Vec<_> = found.broken.values().map(ToString::to_string).collect();
     assert!(told.iter().all(|told| told.contains("/plugin.lua:2: ")), "{told:?}");

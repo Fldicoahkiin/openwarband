@@ -17,6 +17,9 @@ const MOST_CHOICES: usize = 100;
 const LONGEST_NAME: usize = 200;
 const LONGEST_TEXT: usize = 10_000;
 
+/// The file with settings has those of the engine under these names, and those of each plugin under its own.
+const TAKEN: [&str; 2] = ["engine", "options"];
+
 /// Numbers with dots. What is left out is 0.
 #[derive(Clone, Debug)]
 pub struct Version(Vec<u32>);
@@ -307,13 +310,19 @@ impl Manifest {
     /// Whether a folder of this name can hold a plugin.
     pub fn check_id(id: &str) -> Result<(), Words> {
         let good = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-';
-        if !id.is_empty() && id.chars().all(good) {
-            return Ok(());
+        if id.is_empty() || !id.chars().all(good) {
+            return Err(say!(
+                "the name of its folder may only have the letters a to z, digits, _ and -",
+                "文件夹的名称只能用小写字母 a 到 z、数字、_ 和 -"
+            ));
         }
-        Err(say!(
-            "the name of its folder may only have the letters a to z, digits, _ and -",
-            "文件夹的名称只能用小写字母 a 到 z、数字、_ 和 -"
-        ))
+        if TAKEN.contains(&id) {
+            return Err(say!(
+                "the settings of the engine have this name. Give its folder another one",
+                "引擎自己的设置用了这个名称。给它的文件夹换一个名称"
+            ));
+        }
+        Ok(())
     }
 
     /// What `plugin.lua` says. The problem names no file.

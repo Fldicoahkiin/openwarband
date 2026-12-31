@@ -289,14 +289,14 @@ On the command line it is `openwarband layers COMMAND`, in Lua `plugin.layers("C
 | `on PLUGIN`, `off PLUGIN` | Switches it |
 | `before PLUGIN OTHER`, `after PLUGIN OTHER` | Puts it in front of or behind another one |
 | `changed` | Who has switched plugins or changed their order |
-| `asked`, `agree 1`, `refuse 1` | What plugins would like to change, and yes or no to one of them |
+| `asked`, `agree 1`, `refuse 1` | What plugins and AI would like to change, and yes or no to one of them |
 | `setups`, `new NAME`, `use NAME` | Lists the setups, makes another one like the present one, and takes one from the next start |
 | `saves` | Which plugins each saved game had, and what is different now |
 | `export MODULE` | [A module of its own](#export) |
 
 Switches and orders count from the next start.
 
-The Lua code of a plugin can only look. `plugin.layers("off other")` changes nothing and leaves a request, which is carried out after the player has said `agree` on the command line. AI has the tool only with `test` access, `export` needs `editor`, and `agree` is only for the player.
+The Lua code of a plugin can only look. `plugin.layers("off other")` changes nothing and leaves a request, which is carried out after the player has said `agree` on the command line. AI has the tool only with `test` access, and `export` needs `editor`. AI also only leaves a request when its command would switch on a plugin with code, or make one loadable that could not be loaded before: by switching on what it needs or off what stands in its way, by another order, or by another setup. In `asked`, `runs` says which ones they are, and `print` is a fingerprint of all their files. `agree` is only for the player. When a file has changed, the request gets another number, and the old one is void.
 
 <a id="export"></a>
 ## A module of its own

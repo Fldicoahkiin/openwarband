@@ -14,3 +14,4 @@ openwarband-module.workspace = true
 openwarband-script = { path = "../script" }
 openwarband-table = { path = "../table" }
 openwarband-words.workspace = true
+sha2 = { version = "0.11.3", default-features = false }

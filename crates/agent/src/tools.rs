@@ -565,8 +565,8 @@ pub const TOOLS: &[Function] = &[
             text("It depends on the command.", "每个命令回答的不一样。"),
         ),
         text: text(
-            "Tells which plugins lie over the module, who has changed what, and where they contradict each other, and switches them for the next start. [Plugins that change a module](plugins.md) has all commands and how to write a plugin.",
-            "说明哪些插件叠在模组上面、谁改了什么、哪里冲突，也能换掉下次启动要用的插件。全部命令和插件的写法见[改动模组的插件](plugins.md)。",
+            "Tells which plugins lie over the module, who has changed what, and where they contradict each other, and switches them for the next start. A command that would make a plugin with code run waits until the player has agreed, and `runs` says which ones. [Plugins that change a module](plugins.md) has all commands and how to write a plugin.",
+            "说明哪些插件叠在模组上面、谁改了什么、哪里冲突，也能换掉下次启动要用的插件。命令会让带代码的插件开始运行时，要等玩家同意，`runs` 写明是哪几个。全部命令和插件的写法见[改动模组的插件](plugins.md)。",
         ),
         changes: true,
     },

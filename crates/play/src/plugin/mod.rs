@@ -424,20 +424,9 @@ impl Host {
     }
 
     fn plugin_folders(&self) -> BTreeMap<String, PathBuf> {
-        let mut found = BTreeMap::new();
-        for folder in &self.options.folders {
-            let Ok(entries) = std::fs::read_dir(folder) else { continue };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let id = entry.file_name().to_string_lossy().into_owned();
-                if !self.options.only.is_empty() && !self.options.only.contains(&id) {
-                    continue;
-                }
-                if openwarband_layers::is_plugin(&path) {
-                    found.insert(id, path);
-                }
-            }
-        }
+        let mut found = openwarband_layers::plugins_in(&self.options.folders);
+        let only = &self.options.only;
+        found.retain(|id, _| only.is_empty() || only.contains(id));
         found
     }
 
@@ -799,34 +788,21 @@ impl Host {
     }
 
     fn manifest(&mut self, id: &str, folder: &Path) -> Result<Manifest, Box<Problem>> {
-        let good = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-';
-        if id.is_empty() || !id.chars().all(good) {
-            let why = say!(
-                "is not loaded: the name of its folder may only have the letters a to z, digits, _ and -",
-                "没有加载：文件夹的名称只能用小写字母 a 到 z、数字、_ 和 -"
-            );
-            return Err(Problem::of(id, why).into());
-        }
-        if id == ENGINE {
-            let why = say!(
-                "is not loaded: the settings of the engine have this name. Give its folder another one",
-                "没有加载：引擎自己的设置用了这个名称。给它的文件夹换一个名称"
-            );
-            return Err(Problem::of(id, why).into());
-        }
-        if !folder.join("plugin.lua").is_file() {
-            return Ok(Manifest::bare(id));
-        }
         let wrong = |problem: openwarband_table::Problem| {
-            let file = Some(format!("{id}/plugin.lua"));
-            let line = (problem.line > 0).then_some(problem.line);
-            Problem { file, line, ..Problem::of(id, problem.what) }.into()
+            let openwarband_table::Problem { line, what, hint, .. } = problem;
+            let what = if hint.is_empty() { what } else { format!("{what}. {hint}") };
+            let file =
+                (line > 0 || Manifest::check_id(id).is_ok()).then(|| format!("{id}/plugin.lua"));
+            let what = match file {
+                Some(_) => what,
+                None => say!("is not loaded: {what}", "没有加载：{what}").to_string(),
+            };
+            let line = (line > 0).then_some(line);
+            Problem { file, line, ..Problem::of(id, what) }.into()
         };
         // Most of them are plain data. Lua has to look only at the others.
-        if let Ok((_, bytes)) = files::read(folder, "plugin.lua")
-            && let Ok(table) = openwarband_table::parse(&String::from_utf8_lossy(&bytes))
-        {
-            return Manifest::read(id, &table).map_err(wrong);
+        if let Some(manifest) = openwarband_layers::manifest(id, folder).map_err(wrong)? {
+            return Ok(manifest);
         }
         let owner = self.source(id, folder);
         let limit = self.options.load_limit;

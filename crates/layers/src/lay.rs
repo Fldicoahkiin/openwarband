@@ -10,8 +10,10 @@ use crate::{
 use openwarband_module::{File, Folder, Layer, Layers, Texts};
 use openwarband_table::{MOST_BYTES, Problem, parse};
 use openwarband_words::{Words, say};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io::Read,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -49,6 +51,8 @@ pub struct Found {
     pub broken: BTreeMap<String, Problem>,
     /// Those that change nothing and whose `plugin.lua` is code. Only the game that runs them knows what they need.
     pub coded: BTreeSet<String>,
+    /// Where all of them are.
+    pub folders: BTreeMap<String, PathBuf>,
 }
 
 /// What came of laying plugins over a module.
@@ -115,7 +119,21 @@ fn text_of(path: &Path) -> Result<String, Words> {
     String::from_utf8(bytes).map_err(|_| say!("it is not written in UTF-8", "它不是 UTF-8 编码"))
 }
 
-/// What a plugin says about itself. Nothing if that is code and no plain data.
+/// The plugins in these folders, by their names. If two have the same name, the one in the later folder counts.
+pub fn plugins_in(folders: &[PathBuf]) -> BTreeMap<String, PathBuf> {
+    let mut found = BTreeMap::new();
+    for folder in folders {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten().take(MOST_FILES) {
+            if is_plugin(&entry.path()) {
+                found.insert(entry.file_name().to_string_lossy().into_owned(), entry.path());
+            }
+        }
+    }
+    found.into_iter().take(MOST_PLUGINS).collect()
+}
+
+/// What a plugin says about itself. Nothing if that is code and no plain data. Whoever loads plugins asks here, so
+/// that all of them agree on which ones cannot be used.
 pub fn manifest(id: &str, folder: &Path) -> Result<Option<Manifest>, Problem> {
     Manifest::check_id(id).map_err(|why| Problem::new(0, why).in_file(id))?;
     let path = folder.join("plugin.lua");
@@ -133,20 +151,10 @@ pub fn manifest(id: &str, folder: &Path) -> Result<Option<Manifest>, Problem> {
 }
 
 impl Found {
-    /// Looks into these folders. If two have a plugin of the same name, the later one counts. With names in
-    /// `only`, no others are looked at.
-    pub fn within(folders: &[PathBuf], only: &[String]) -> Self {
-        let mut places = BTreeMap::new();
-        for folder in folders {
-            for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-                let id = entry.file_name().to_string_lossy().into_owned();
-                let wanted = only.is_empty() || only.contains(&id);
-                if wanted && places.len() < MOST_PLUGINS && is_plugin(&entry.path()) {
-                    places.insert(id, entry.path());
-                }
-            }
-        }
-        let mut found = Self::default();
+    /// Looks into these folders.
+    pub fn within(folders: &[PathBuf]) -> Self {
+        let places = plugins_in(folders);
+        let mut found = Self { folders: places.clone(), ..Self::default() };
         for (id, folder) in places {
             match manifest(&id, &folder) {
                 Ok(Some(manifest)) => _ = found.plugins.insert(id, Plugin { folder, manifest }),
@@ -160,6 +168,61 @@ impl Found {
     /// The names of all that are there.
     pub fn ids(&self) -> impl Iterator<Item = &String> + Clone {
         self.plugins.keys().chain(&self.coded).chain(self.broken.keys())
+    }
+
+    /// Whether a plugin runs code. It counts as if it did when that cannot be told.
+    pub fn has_code(&self, id: &str) -> bool {
+        self.plugins.get(id).is_none_or(|plugin| runs(&plugin.folder, &plugin.manifest))
+    }
+
+    /// A number for everything in the folders of these plugins, which is another one as soon as any file is. Nothing
+    /// if that cannot be told, because a file cannot be read or there are too many.
+    pub fn print_of(&self, ids: &BTreeSet<String>) -> Option<String> {
+        let mut hash = Sha256::new();
+        for id in ids {
+            hash.update(format!("{}:{id}", id.len()));
+            let top = self.folders.get(id)?;
+            let (mut count, mut folders) = (0, vec![top.clone()]);
+            while let Some(folder) = folders.pop() {
+                let mut paths = vec![];
+                for entry in std::fs::read_dir(&folder).ok()? {
+                    paths.push(entry.ok()?.path());
+                    count += 1;
+                    if count > MOST_FILES {
+                        return None;
+                    }
+                }
+                paths.sort();
+                for path in paths {
+                    let name = path.strip_prefix(top).ok()?.to_string_lossy().into_owned();
+                    let about = std::fs::symlink_metadata(&path).ok()?;
+                    // A link is never followed, so only that it is one counts.
+                    let kind = match (about.is_file(), about.is_dir()) {
+                        (true, _) => 'f',
+                        (_, true) => 'd',
+                        _ => 'o',
+                    };
+                    hash.update(format!("{kind}{}:{name}", name.len()));
+                    if about.is_dir() {
+                        folders.push(path);
+                    } else if about.is_file() {
+                        let mut file = std::fs::File::open(&path).ok()?;
+                        let mut room = vec![0; 1 << 16];
+                        let mut size = 0u64;
+                        loop {
+                            let read = file.read(&mut room).ok()?;
+                            if read == 0 {
+                                break;
+                            }
+                            size += read as u64;
+                            hash.update(&room[..read]);
+                        }
+                        hash.update(size.to_le_bytes());
+                    }
+                }
+            }
+        }
+        Some(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
     }
 
     /// Those that can be used together, in order, and why the others cannot. What is wrong with one that changes

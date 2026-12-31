@@ -8,7 +8,7 @@ use crate::{
     lay::lay,
     log::within,
     look::{self, Root},
-    setup::check_name,
+    setup::{Wish, check_name},
     tables::Tables,
     things,
 };
@@ -16,7 +16,7 @@ use openwarband_module::{Folder, Layer, Layers, Translation};
 use openwarband_table::{Problem, meant};
 use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
-use std::{fmt, path::PathBuf, sync::Arc};
+use std::{collections::BTreeSet, fmt, path::PathBuf, sync::Arc};
 
 /// Letters of a value that an answer shows, unless it was asked for that value alone.
 const MOST_SHOWN: usize = 300;
@@ -45,11 +45,26 @@ pub enum Needs {
     Agree,
 }
 
+/// What a command would leave behind.
+struct Plan {
+    setup: Setup,
+    order: Order,
+}
+
+/// What a game loads.
+#[derive(PartialEq)]
+struct Loads {
+    loads: Vec<String>,
+    /// Whether these are loaded only shows when their code runs.
+    open: Vec<String>,
+}
+
 /// Who gives a command. What it changes is written down with this.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Who {
     Player,
-    /// An agent, which the player has let in for more than playing.
+    /// An agent, which the player has let in for more than playing. Code of others that did not run before needs
+    /// his consent all the same.
     Agent {
         exports: bool,
     },
@@ -172,15 +187,15 @@ pub const COMMANDS: &[Command] = &[
         "asked",
         "",
         Needs::Look,
-        "What plugins would like to change. Nothing of it happens before the player agrees.",
-        "插件想改什么。玩家同意以前都不会改。",
+        "What plugins and AI would like to change. Nothing of it happens before the player agrees.",
+        "插件和 AI 想改什么。玩家同意以前都不会改。",
     ),
     command(
         "agree",
         "NUMBER",
         Needs::Agree,
-        "Does what a plugin has asked for, by its number in `asked`. Only the player can.",
-        "同意插件的一个请求，写它在 `asked` 里的编号。只有玩家能用。",
+        "Does what has been asked for, by its number in `asked`. Only the player can.",
+        "同意一个请求，写它在 `asked` 里的编号。只有玩家能用。",
     ),
     command(
         "refuse",
@@ -228,6 +243,7 @@ pub struct Desk {
     setup: Option<Setup>,
     /// What the saved game says that goes on.
     saved: Option<Layers>,
+    /// All plugins that are there, whether this game may use them or not.
     found: Found,
     laid: Option<Arc<Laid>>,
     /// The order and what came of it when the module was laid first, which is what a game runs with.
@@ -295,7 +311,7 @@ impl Desk {
             );
             return Err(Problem::new(0, what));
         }
-        let found = Found::within(&places.plugins, &places.only);
+        let found = Found::within(&places.plugins);
         Ok(Self { places, setup, saved: None, found, laid: None, running: None, tables: None })
     }
 
@@ -329,7 +345,11 @@ impl Desk {
 
     /// What the player has listed: in the setup, or else beside the plugins.
     pub fn order(&self) -> Order {
-        if let Some(order) = self.setup.as_ref().and_then(Setup::order) {
+        self.order_of(self.setup.as_ref())
+    }
+
+    fn order_of(&self, setup: Option<&Setup>) -> Order {
+        if let Some(order) = setup.and_then(Setup::order) {
             return order;
         }
         let texts = self.places.plugins.iter();
@@ -338,17 +358,32 @@ impl Desk {
         Order { listed: texts.flat_map(|text| Order::parse(&text).listed).collect() }
     }
 
+    /// Whether this game was started with this plugin among others.
+    fn may_use(&self, id: &str) -> bool {
+        self.places.only.is_empty() || self.places.only.iter().any(|own| own == id)
+    }
+
+    /// An order for this game: plugins that it was not started with are off.
+    fn used(&self, order: &Order) -> Order {
+        let mut listed = order.listed.clone();
+        listed.iter_mut().for_each(|(id, on)| *on &= self.may_use(id));
+        let others = self.found.ids().filter(|id| !self.may_use(id));
+        listed.extend(others.map(|id| (id.clone(), false)));
+        Order { listed }
+    }
+
     /// The module with all plugins that are on.
     pub fn laid(&mut self) -> Result<Arc<Laid>, Problem> {
         if let Some(laid) = &self.laid {
             return Ok(laid.clone());
         }
         let order = self.order();
-        let (sorted, refused) = self.found.sorted(&order, &self.places.module);
+        let used = self.used(&order);
+        let (sorted, refused) = self.found.sorted(&used, &self.places.module);
         let mut laid = lay(&self.base(), &self.found, &sorted, self.saved.as_ref())?;
         laid.refused.extend(refused);
         // A saved game says that these were on as well.
-        let coded = self.found.coded.iter().filter(|id| order.wants(id));
+        let coded = self.found.coded.iter().filter(|id| used.wants(id));
         let coded = coded.map(|id| Layer { id: id.clone(), ..Layer::default() });
         Arc::make_mut(&mut laid.folder.layers).list.extend(coded);
         let laid = Arc::new(laid);
@@ -374,7 +409,7 @@ impl Desk {
             openwarband_script::layers_of(&bytes).map_err(|problem| problem.in_file(name))?;
         self.saved = Some(saved.clone());
         // Somebody may have put one there that was missing.
-        self.found = Found::within(&self.places.plugins, &self.places.only);
+        self.look_again();
         self.running = None;
         (self.laid, self.tables) = (None, None);
         let now = self.laid()?;
@@ -390,8 +425,14 @@ impl Desk {
         Ok((bytes, told))
     }
 
+    /// Reads the folders of the plugins once more.
+    fn look_again(&mut self) {
+        self.found = Found::within(&self.places.plugins);
+        (self.laid, self.tables) = (None, None);
+    }
+
     /// Does what a line says, if whoever gives it may do that. What a plugin wants to change waits until the
-    /// player agrees.
+    /// player agrees, and so does code of others that an agent wants to run.
     pub fn ask(&mut self, line: &str, who: &Who) -> Result<Map<String, Value>, Problem> {
         let line = line.trim();
         // It is written down as one line.
@@ -423,56 +464,155 @@ impl Desk {
             return Err(Problem::new(0, what)
                 .hint(say!("Write `{name} {takes}`.", "写成 `{name} {takes}`。")));
         }
-        if let (true, Who::Plugin(plugin)) = (asks, who) {
-            let number = self.need_setup()?.add_wish(plugin, line)?;
+        // What is decided and what is done come from the same look at the plugins.
+        let plan = self.plan(name, rest)?;
+        let woken = match (&plan, who) {
+            (Some(plan), Who::Agent { .. } | Who::Plugin(_)) => self.wakes(plan)?,
+            _ => BTreeSet::new(),
+        };
+        if asks || !woken.is_empty() {
+            let print = self.found.print_of(&woken);
+            let wish =
+                Wish { by: who.to_string(), line: line.to_owned(), runs: woken.clone(), print };
+            let number = self.need_setup()?.add_wish(wish)?;
             let next = say!(
                 "the player has to agree: `openwarband layers agree {number}`",
                 "要玩家同意：`openwarband layers agree {number}`"
             );
-            return Ok(map(json!({ "asked": line, "next": sentence(next) })));
+            let mut answer = map(json!({ "asked": line, "next": sentence(next) }));
+            if !woken.is_empty() {
+                answer.insert("runs".into(), json!(woken));
+            }
+            return Ok(answer);
         }
-        let answer = self.carry_out(name, rest)?;
+        let answer = self.carry_out(name, rest, plan)?;
         if matches!(command.needs, Needs::Choose | Needs::Export) {
             self.need_setup()?.write_down(&who.to_string(), line)?;
         }
         Ok(answer)
     }
 
-    /// Does what a plugin has asked for, or nothing if the player does not agree.
+    /// What a command would make of the order, or of the setup. Nothing if it leaves both alone.
+    fn plan(&mut self, name: &str, rest: &str) -> Result<Option<Plan>, Problem> {
+        if !matches!(name, "on" | "off" | "before" | "after" | "use") {
+            return Ok(None);
+        }
+        self.look_again();
+        let (id, other) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let own = self.need_setup()?.clone();
+        Ok(Some(match name {
+            "on" | "off" => Plan { order: self.switched(rest, name == "on")?, setup: own },
+            "use" => {
+                let setup = own.other(rest)?;
+                Plan { order: self.order_of(Some(&setup)), setup }
+            }
+            _ => Plan { order: self.moved(id, other.trim(), name == "before")?, setup: own },
+        }))
+    }
+
+    /// The plugins with code that a command switches on, whether they could be loaded or not, and those that could not
+    /// be loaded before.
+    fn wakes(&self, plan: &Plan) -> Result<BTreeSet<String>, Problem> {
+        let (before, after) = (self.order(), &plan.order);
+        // Some may be put there later. They count as if they had code, as does everything that cannot be told.
+        let listed = before.listed.iter().chain(&after.listed).map(|(id, _)| id);
+        let names = listed.chain(self.found.ids());
+        let on = names.filter(|id| after.wants(id) && !before.wants(id));
+        let mut woken: BTreeSet<String> = on.cloned().collect();
+        // Once for all plugins, and once for those that this game was started with.
+        let games = [(before.clone(), after.clone()), (self.used(&before), self.used(after))];
+        let count = if self.places.only.is_empty() { 1 } else { 2 };
+        for (before, after) in &games[..count] {
+            let (now, later) = (self.runs_with(before)?, self.runs_with(after)?);
+            woken.extend(later.loads.iter().filter(|id| !now.loads.contains(id)).cloned());
+            // Any change may be what one of these has waited for.
+            if now != later {
+                woken.extend(later.open);
+            }
+        }
+        woken.retain(|id| self.found.has_code(id));
+        Ok(woken)
+    }
+
+    /// What a game would load with an order.
+    fn runs_with(&self, order: &Order) -> Result<Loads, Problem> {
+        let (mut loads, refused) = self.found.sorted(order, &self.places.module);
+        let laid = lay(&self.base(), &self.found, &loads, None)?;
+        let open = self
+            .found
+            .ids()
+            .filter(|id| order.wants(id) && !refused.contains_key(*id) && !loads.contains(id));
+        let open = open.cloned().collect();
+        loads.retain(|id| !laid.refused.contains_key(id));
+        Ok(Loads { loads, open })
+    }
+
+    /// Does what somebody has asked for, or nothing if the player does not agree.
     fn decide(&mut self, number: &str, agrees: bool) -> Result<Map<String, Value>, Problem> {
         let setup = self.need_setup()?.clone();
-        let wish = number.parse().ok().and_then(|number: usize| {
-            setup.wishes().into_iter().nth(number.checked_sub(1)?).map(|wish| (number, wish))
+        let wish = number.parse().ok().and_then(|number: u64| {
+            setup.wishes().waiting.remove(&number).map(|wish| (number, wish))
         });
         let Some((number, wish)) = wish else {
             let what = say!("there is no request {number}", "没有第 {number} 个请求");
             let hint = say!("`asked` lists them.", "用 `asked` 列出来。");
             return Err(Problem::new(0, what).hint(hint));
         };
-        let line = wish.line;
-        let mut answer = map(json!({ "refused": line }));
-        if agrees {
-            let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
-            answer = self.carry_out(name, rest.trim())?;
-            // Another setup may be the present one now, but this one was meant.
-            setup
-                .write_down(&format!("plugin {}, with the player's consent", wish.plugin), &line)?;
+        let line = wish.line.clone();
+        if !agrees {
+            setup.drop_wish(number)?;
+            return Ok(map(json!({ "refused": line })));
         }
+        let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
+        let rest = rest.trim();
+        let plan = self.plan(name, rest)?;
+        let runs = plan.as_ref().map(|plan| self.wakes(plan)).transpose()?.unwrap_or_default();
+        let which = runs.iter().cloned().collect::<Vec<_>>().join(", ");
+        let Some(print) = self.found.print_of(&runs) else {
+            let what = say!(
+                "not all files of {which} are there and can be read, so nobody can tell whether they stay the same",
+                "{which} 的文件不全、读不了或者太多，没法知道内容变没变"
+            );
+            let hint = say!(
+                "Do it yourself if you trust them: `openwarband layers {line}`.",
+                "信得过的话自己来做：`openwarband layers {line}`。"
+            );
+            return Err(Problem::new(0, what).hint(hint));
+        };
+        if (&wish.runs, wish.print.as_ref()) != (&runs, Some(&print)) {
+            let number = setup.add_wish(Wish { runs, print: Some(print), ..wish })?;
+            let what = say!(
+                "what would run is not what it was when this was asked for: {which}",
+                "要运行的插件和提出请求时不一样了：{which}"
+            );
+            let hint = say!(
+                "Look at it. If you still want it, the request has the number {number} now: `agree {number}`.",
+                "看过以后还同意，这个请求现在是 {number} 号：`agree {number}`。"
+            );
+            return Err(Problem::new(0, what).hint(hint));
+        }
+        let answer = self.carry_out(name, rest, plan)?;
+        // Another setup may be the present one now, but this one was meant.
+        setup.write_down(&format!("{}, with the player's consent", wish.by), &line)?;
         setup.drop_wish(number)?;
         Ok(answer)
     }
 
-    fn carry_out(&mut self, name: &str, rest: &str) -> Result<Map<String, Value>, Problem> {
-        let two =
-            || rest.split_once(char::is_whitespace).map_or((rest, ""), |(a, b)| (a, b.trim()));
+    fn carry_out(
+        &mut self,
+        name: &str,
+        rest: &str,
+        plan: Option<Plan>,
+    ) -> Result<Map<String, Value>, Problem> {
+        if let Some(plan) = plan {
+            return self.follow(name, rest, &plan);
+        }
         match name {
             "list" => self.list(),
             "conflicts" => self.conflicts(),
             "who" => self.who(rest),
             "show" => self.show(rest),
             "find" => self.find(rest),
-            "on" | "off" => self.switch(rest, name == "on"),
-            "before" | "after" => self.put(two().0, two().1, name == "before"),
             "setups" => {
                 let setup = self.need_setup()?;
                 Ok(map(json!({ "setup": setup.name, "setups": setup.names() })))
@@ -483,21 +623,23 @@ impl Desk {
                 let next = say!("`use {name}` goes on with it", "用 `use {name}` 换过去");
                 Ok(map(json!({ "made": name, "next": sentence(next) })))
             }
-            "use" => {
-                let setup = self.need_setup()?.switch(rest)?;
-                let when = say!("it counts from the next start", "下次启动生效");
-                Ok(map(json!({ "setup": setup.name, "when": sentence(when) })))
-            }
             "changed" => {
                 let setup = self.need_setup()?;
                 Ok(map(json!({ "setup": setup.name, "changed": setup.written_down() })))
             }
             "asked" => {
-                let wishes = self.need_setup()?.wishes();
-                let wishes = wishes.iter().zip(1..).map(|(wish, number)| {
-                    json!({ "number": number, "plugin": wish.plugin, "wants": wish.line })
-                });
-                Ok(map(json!({ "asked": wishes.collect::<Vec<_>>() })))
+                let about = |(number, wish): (u64, Wish)| {
+                    let mut about = json!({ "number": number, "by": wish.by, "wants": wish.line });
+                    if !wish.runs.is_empty() {
+                        about["runs"] = json!(wish.runs);
+                        // Enough of it to see whether it is still the same.
+                        let print = wish.print.as_deref().and_then(|print| print.get(..12));
+                        about["print"] = print.unwrap_or("?").into();
+                    }
+                    about
+                };
+                let wishes = self.need_setup()?.wishes().waiting.into_iter();
+                Ok(map(json!({ "asked": wishes.map(about).collect::<Vec<_>>() })))
             }
             "agree" | "refuse" => self.decide(rest, name == "agree"),
             "saves" => self.saves(),
@@ -521,11 +663,10 @@ impl Desk {
     fn whole_order(&self) -> Result<Order, Problem> {
         let order = self.order();
         let (sorted, _) = self.found.sorted(&order, &self.places.module);
-        let known = |id: &String| self.found.ids().any(|own| own == id);
         let mut listed: Vec<(String, bool)> = sorted.into_iter().map(|id| (id, true)).collect();
-        // Those that are off, or cannot be used, stay near where the player has put them.
+        // Those that are off, cannot be used or are not there stay near where the player has put them.
         for (at, (id, on)) in order.listed.iter().enumerate() {
-            if listed.iter().any(|(own, _)| own == id) || !known(id) {
+            if listed.iter().any(|(own, _)| own == id) {
                 continue;
             }
             let before = order.listed[..at].iter().rev();
@@ -547,6 +688,9 @@ impl Desk {
         let order = self.whole_order()?;
         let mut plugins = vec![];
         for (id, on) in &order.listed {
+            if !self.found.folders.contains_key(id) || !self.may_use(id) {
+                continue;
+            }
             let mut about = Map::new();
             about.insert("id".into(), id.clone().into());
             if let Some(plugin) = self.found.plugins.get(id) {
@@ -725,17 +869,42 @@ impl Desk {
         Err(Problem::new(0, what).hint(meant(id, known.map(String::as_str))))
     }
 
-    fn reorder(&mut self, order: &Order) -> Result<Map<String, Value>, Problem> {
-        self.need_setup()?.write_order(order)?;
+    /// Does what a command has been planned to do.
+    fn follow(
+        &mut self,
+        name: &str,
+        rest: &str,
+        plan: &Plan,
+    ) -> Result<Map<String, Value>, Problem> {
+        if name == "use" {
+            plan.setup.switch(rest)?;
+            let when = say!("it counts from the next start", "下次启动生效");
+            return Ok(map(json!({ "setup": plan.setup.name, "when": sentence(when) })));
+        }
+        plan.setup.write_order(&plan.order)?;
         (self.laid, self.tables) = (None, None);
         let mut answer = self.list()?;
         let when =
             say!("a game that runs has it from the next start", "正在运行的游戏下次启动生效");
         answer.insert("when".into(), sentence(when));
+        let place = |order: &Order, id: &str| order.listed.iter().position(|(own, _)| own == id);
+        if let Some((id, other)) = rest.split_once(char::is_whitespace) {
+            // What one of them needs counts more than the wish.
+            let now = self.whole_order()?;
+            let before = |order: &Order| place(order, id) < place(order, other.trim());
+            if before(&now) != before(&plan.order) {
+                let why = say!(
+                    "what these plugins say about each other keeps them in this order",
+                    "这两个插件的清单写明了先后，只能是现在这个次序"
+                );
+                answer.insert("but".into(), sentence(why));
+            }
+        }
         Ok(answer)
     }
 
-    fn switch(&mut self, id: &str, on: bool) -> Result<Map<String, Value>, Problem> {
+    /// The order with a plugin on or off.
+    fn switched(&self, id: &str, on: bool) -> Result<Order, Problem> {
         self.known(id)?;
         let mut order = self.whole_order()?;
         for (own, is_on) in &mut order.listed {
@@ -743,10 +912,11 @@ impl Desk {
                 *is_on = on;
             }
         }
-        self.reorder(&order)
+        Ok(order)
     }
 
-    fn put(&mut self, id: &str, other: &str, before: bool) -> Result<Map<String, Value>, Problem> {
+    /// The order with a plugin right before or behind another one.
+    fn moved(&self, id: &str, other: &str, before: bool) -> Result<Order, Problem> {
         self.known(id)?;
         self.known(other)?;
         if id == other {
@@ -760,17 +930,7 @@ impl Desk {
         let own = order.listed.remove(place(&order, id));
         let at = place(&order, other) + usize::from(!before);
         order.listed.insert(at, own);
-        let mut answer = self.reorder(&order)?;
-        // What one of them needs counts more than the wish.
-        let now = self.whole_order()?;
-        if (place(&now, id) < place(&now, other)) != before {
-            let why = say!(
-                "what these plugins say about each other keeps them in this order",
-                "这两个插件的清单写明了先后，只能是现在这个次序"
-            );
-            answer.insert("but".into(), sentence(why));
-        }
-        Ok(answer)
+        Ok(order)
     }
 
     fn saves(&mut self) -> Result<Map<String, Value>, Problem> {

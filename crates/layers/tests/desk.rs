@@ -134,8 +134,8 @@ fn a_plugin_only_looks_until_the_player_agrees_and_it_is_written_down_who_it_was
     assert_eq!(
         asked["asked"],
         json!([
-            { "number": 1, "plugin": "sly", "wants": "off dear" },
-            { "number": 2, "plugin": "sly", "wants": "after dear dearer" },
+            { "number": 1, "by": "plugin sly", "wants": "off dear" },
+            { "number": 2, "by": "plugin sly", "wants": "after dear dearer" },
         ])
     );
     ask(&mut desk, "refuse 2");
@@ -148,6 +148,189 @@ fn a_plugin_only_looks_until_the_player_agrees_and_it_is_written_down_who_it_was
     let wanted =
         ["player: off dearer", "agent: on dear", "plugin sly, with the player's consent: off dear"];
     assert_eq!(changed["changed"], json!(wanted));
+}
+
+fn is_on(desk: &mut Desk, wanted: &str) -> bool {
+    let list = ask(desk, "list");
+    ids(&list).into_iter().find(|own| own.0 == wanted).unwrap().1
+}
+
+/// Whether the player has to agree with what an agent wants, and what would run then.
+fn waits(desk: &mut Desk, line: &str) -> Option<Value> {
+    let answer =
+        desk.ask(line, &Who::Agent { exports: true }).unwrap_or_else(|p| panic!("{line}: {p}"));
+    answer.contains_key("asked").then(|| answer.get("runs").cloned().unwrap_or_default())
+}
+
+#[test]
+fn an_agent_needs_the_player_to_switch_on_code() {
+    let small = swords("agent");
+    small.write("plugins/runs/main.lua", "");
+    small.write("plugins/both/main.lua", "");
+    small.write("plugins/both/changes.lua", "return {}");
+    let mut desk = desk(&small);
+    ask(&mut desk, "new quiet");
+    for id in ["runs", "both", "dear"] {
+        // Off is always possible, and nothing new runs when it is on already.
+        assert_eq!(waits(&mut desk, &format!("on {id}")), None, "{id}");
+        assert_eq!(waits(&mut desk, &format!("off {id}")), None, "{id}");
+        assert!(!is_on(&mut desk, id), "{id}");
+        let wanted = (id != "dear").then(|| json!([id]));
+        assert_eq!(waits(&mut desk, &format!("on {id}")), wanted, "{id}");
+        assert_eq!(is_on(&mut desk, id), id == "dear", "{id}");
+    }
+    // The other setup still has them all.
+    assert_eq!(waits(&mut desk, "use quiet"), Some(json!(["both", "runs"])));
+    assert_eq!(ask(&mut desk, "setups")["setup"], "default");
+    assert!(desk.ask("use nowhere", &Who::Agent { exports: true }).is_err());
+    let asked = ask(&mut desk, "asked");
+    let first = &asked["asked"][0];
+    assert_eq!((&first["number"], &first["by"]), (&json!(1), &json!("agent")));
+    assert_eq!((&first["wants"], &first["runs"]), (&json!("on runs"), &json!(["runs"])));
+    assert_eq!(first["print"].as_str().unwrap().len(), 12);
+    ask(&mut desk, "agree 1");
+    assert!(is_on(&mut desk, "runs"));
+    let changed = ask(&mut desk, "changed");
+    assert_eq!(changed["changed"][0], "agent, with the player's consent: on runs");
+}
+
+#[test]
+fn code_that_other_plugins_kept_from_running_needs_the_player_as_well() {
+    let small = Small::new("kept");
+    // What it needs is off, somebody else stands in its way, and its changes only fit behind those of another one.
+    small.plugin("base", "return {}");
+    small.write("plugins/needs/plugin.lua", "return { requires = { 'base' } }");
+    small.write("plugins/needs/main.lua", "");
+    small.plugin("wall", "return {}");
+    small.write("plugins/clash/plugin.lua", "return { conflicts = { 'wall' } }");
+    small.write("plugins/clash/main.lua", "");
+    small.plugin("moon", "return { itm_moon = { like = \"itm_sword\" } }");
+    small.plugin("bright", "return { itm_moon = { value = 7 } }");
+    small.write("plugins/bright/main.lua", "");
+    small.write("plugins/plugins.txt", "+ wall\n+ clash\n+ bright\n+ moon\n- base\n+ needs\n");
+    let mut desk = desk(&small);
+    let runs = |id: &str| Some(json!([id]));
+    assert_eq!(waits(&mut desk, "on base"), runs("needs"));
+    assert_eq!(waits(&mut desk, "off wall"), runs("clash"));
+    assert_eq!(waits(&mut desk, "before clash wall"), runs("clash"));
+    assert_eq!(waits(&mut desk, "before moon bright"), runs("bright"));
+    assert_eq!(waits(&mut desk, "after bright moon"), runs("bright"));
+    // What keeps or stops the same ones is no question.
+    assert_eq!(waits(&mut desk, "after needs moon"), None);
+    assert_eq!(waits(&mut desk, "off moon"), None);
+}
+
+#[test]
+fn code_that_nobody_can_tell_about_counts_as_code() {
+    let small = Small::new("unsure");
+    small.plugin("base", "return {}");
+    small.write("plugins/works/plugin.lua", "local v = 1 return { version = v .. '.0' }");
+    small.write("plugins/hidden/main.lua", "");
+    small.write("plugins/plugins.txt", "- hidden\n- base\n- ghost\n+ works\n+ spirit\n");
+    let mut desk = desk(&small);
+    // What `works` needs is only known to its code, so any change could be what it has waited for.
+    assert_eq!(waits(&mut desk, "on base"), Some(json!(["works"])));
+    assert_eq!(waits(&mut desk, "off works"), None);
+    assert_eq!(waits(&mut desk, "on base"), None);
+    // Names of plugins that are not there stay as they were written.
+    let order =
+        std::fs::read_to_string(small.game.join("setups/Small/default/plugins.txt")).unwrap();
+    assert_eq!(order, "- hidden\n+ base\n- ghost\n- works\n+ spirit\n");
+    // A setup could wait with one for the day when it is there.
+    small.write("setups/Small/later/plugins.txt", "- hidden\n+ base\n+ ghost\n- works\n");
+    assert_eq!(waits(&mut desk, "use later"), Some(json!(["ghost"])));
+    // A game with a few of the plugins knows about the others all the same.
+    let places = Places {
+        game: small.game.clone(),
+        module: "Small".into(),
+        plugins: vec![small.game.join("plugins")],
+        only: vec!["base".into()],
+        setups: Some(small.game.join("setups")),
+        setup: None,
+    };
+    let mut desk = Desk::open(places).unwrap();
+    assert_eq!(ids(&ask(&mut desk, "list")), [("base", true)]);
+    assert_eq!(waits(&mut desk, "on hidden"), Some(json!(["hidden"])));
+}
+
+#[test]
+fn whatever_is_switched_on_is_a_question_even_if_it_cannot_be_loaded_yet() {
+    let small = Small::new("later");
+    small.write("plugins/needs/plugin.lua", "return { requires = { 'nobody' } }");
+    small.write("plugins/needs/main.lua", "");
+    small.write("plugins/broken/plugin.lua", "return { version = {} }");
+    small.write("plugins/broken/main.lua", "");
+    small.plugin("wall", "return {}");
+    small.write("plugins/clash/plugin.lua", "return { conflicts = { 'wall' } }");
+    small.write("plugins/clash/main.lua", "");
+    small.write("plugins/plugins.txt", "+ wall\n- clash\n- needs\n- broken\n");
+    let mut desk = desk(&small);
+    for id in ["needs", "broken", "clash"] {
+        assert_eq!(waits(&mut desk, &format!("on {id}")), Some(json!([id])));
+    }
+    // So nothing is on by the time it could be loaded.
+    assert_eq!(waits(&mut desk, "off wall"), None);
+}
+
+#[test]
+fn consent_is_for_the_files_that_were_there() {
+    let small = Small::new("code");
+    small.write("plugins/runs/main.lua", "require 'core.more'");
+    small.write("plugins/runs/core/more.lua", "print(1)");
+    small.write("plugins/runs/look.txt", "a");
+    let mut desk = desk(&small);
+    let player = Who::Player;
+    ask(&mut desk, "off runs");
+    let mut number = 1;
+    for (file, text) in [
+        ("plugins/runs/core/more.lua", "print(2)"),
+        ("plugins/runs/look.txt", "b"),
+        ("plugins/runs/new.bin", ""),
+    ] {
+        // The same request keeps its number.
+        assert!(waits(&mut desk, "on runs").is_some());
+        assert!(waits(&mut desk, "on runs").is_some());
+        let asked = ask(&mut desk, "asked")["asked"].as_array().unwrap().clone();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0]["number"], number);
+        // Somebody changes a file, and the agent asks again. That is another request.
+        small.write(file, text);
+        assert!(waits(&mut desk, "on runs").is_some());
+        let again = ask(&mut desk, "asked")["asked"].as_array().unwrap().clone();
+        assert_eq!((again.len(), &again[0]["number"]), (1, &json!(number + 1)));
+        assert_ne!(again[0]["print"], asked[0]["print"]);
+        assert!(desk.ask(&format!("agree {number}"), &player).is_err());
+        assert!(!is_on(&mut desk, "runs"));
+        number += 1;
+    }
+    // Without another request, the change is noticed when the player agrees.
+    small.write("plugins/runs/look.txt", "c");
+    let refused = desk.ask(&format!("agree {number}"), &player).unwrap_err().to_string();
+    assert!(refused.contains("runs") && refused.contains("agree 5"), "{refused}");
+    assert!(!is_on(&mut desk, "runs"));
+    ask(&mut desk, "agree 5");
+    assert!(is_on(&mut desk, "runs"));
+    // That was for once, whatever becomes of the files.
+    assert_eq!(waits(&mut desk, "off runs"), None);
+    assert_eq!(waits(&mut desk, "on runs"), Some(json!(["runs"])));
+}
+
+#[test]
+fn nobody_agrees_with_files_that_cannot_be_read() {
+    let small = Small::new("many");
+    small.write("plugins/runs/main.lua", "");
+    small.write("plugins/plugins.txt", "- runs\n- ghost\n");
+    for number in 0..20_001 {
+        small.write(&format!("plugins/runs/data/{number}"), "");
+    }
+    let mut desk = desk(&small);
+    assert!(waits(&mut desk, "on runs").is_some());
+    assert_eq!(ask(&mut desk, "asked")["asked"][0]["print"], "?");
+    let refused = desk.ask("agree 1", &Who::Player).unwrap_err().to_string();
+    assert!(refused.contains("openwarband layers on runs"), "{refused}");
+    assert!(!is_on(&mut desk, "runs"));
+    ask(&mut desk, "on runs");
+    assert!(is_on(&mut desk, "runs"));
 }
 
 #[test]

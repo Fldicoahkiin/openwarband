@@ -289,14 +289,14 @@ openwarband-window --game C:\Warband --load autumn
 | `on 插件`、`off 插件` | 开和关 |
 | `before 插件 另一个`、`after 插件 另一个` | 排到另一个的前面、后面 |
 | `changed` | 是谁开关过插件、改过次序 |
-| `asked`、`agree 1`、`refuse 1` | 插件想改什么，同意或不同意第几个 |
+| `asked`、`agree 1`、`refuse 1` | 插件和 AI 想改什么，同意或不同意第几个 |
 | `setups`、`new 名称`、`use 名称` | 列出配置，照现在这套再做一套，下次启动用哪套 |
 | `saves` | 存档各自带着哪些插件，和现在有什么不同 |
 | `export 模组名` | [导出](#export) |
 
 开关和次序在下次启动时生效。
 
-插件的 Lua 代码只能看。它写 `plugin.layers("off other")` 时什么也不会变，只留下一个请求，玩家在命令行里 `agree` 以后才照办。AI 要有 `test` 权限才有这个工具，`export` 要 `editor` 权限，`agree` 只有玩家能用。
+插件的 Lua 代码只能看。它写 `plugin.layers("off other")` 时什么也不会变，只留下一个请求，玩家在命令行里 `agree` 以后才照办。AI 要有 `test` 权限才有这个工具，`export` 要 `editor` 权限。它的命令会打开带代码的插件，或者让本来装不上的带代码的插件变得能装时，也只留下请求：打开它要的插件、关掉和它冲突的、调次序、换配置，都可能这样。`asked` 里的 `runs` 写明是哪几个，`print` 是它们全部文件的指纹。`agree` 只有玩家能用；文件变了，请求就换一个编号，旧的作废。
 
 <a id="export"></a>
 ## 导出成普通模组

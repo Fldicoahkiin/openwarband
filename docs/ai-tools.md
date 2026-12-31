@@ -239,7 +239,7 @@ Gives a table.
 <a id="layers"></a>
 ## `layers([line])`
 
-Tells which plugins lie over the module, who has changed what, and where they contradict each other, and switches them for the next start. [Plugins that change a module](plugins.md) has all commands and how to write a plugin.
+Tells which plugins lie over the module, who has changed what, and where they contradict each other, and switches them for the next start. A command that would make a plugin with code run waits until the player has agreed, and `runs` says which ones. [Plugins that change a module](plugins.md) has all commands and how to write a plugin.
 
 | | | |
 |---|---|---|

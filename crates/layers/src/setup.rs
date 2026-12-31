@@ -6,6 +6,7 @@ use openwarband_table::{Problem, meant};
 use openwarband_words::say;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     io::Write,
     path::{Path, PathBuf},
 };
@@ -18,18 +19,30 @@ const SAVED: &str = "save";
 /// The most that is read of the file of a saved game.
 const MOST_BYTES: u64 = 512 << 20;
 
-/// Requests of plugins that wait for the player, and changes that are kept.
+/// Requests that wait for the player, and changes that are kept.
 const MOST_WISHES: usize = 20;
 const MOST_LINES: usize = 200;
 /// Bytes of a request.
 const LONGEST: usize = 300;
 
-/// What a plugin would like to change.
+/// What a plugin or an agent would like to change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wish {
-    pub plugin: String,
+    /// Who asks, as [`crate::Who`] is written.
+    pub by: String,
     /// The command.
     pub line: String,
+    /// The plugins with code that would run then, and what [`crate::Found::print_of`] says about them.
+    pub runs: BTreeSet<String>,
+    pub print: Option<String>,
+}
+
+/// Requests that wait, by their numbers. A number is used once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wishes {
+    last: u64,
+    pub waiting: BTreeMap<u64, Wish>,
 }
 
 /// The folder of one setup.
@@ -151,13 +164,19 @@ impl Setup {
         write(&self.order_file(), order.text().as_bytes())
     }
 
-    /// Goes on with another one from the next start.
-    pub fn switch(&self, name: &str) -> Result<Self, Problem> {
+    /// Another setup of the same module.
+    pub fn other(&self, name: &str) -> Result<Self, Problem> {
         check_name(name)?;
         let other = Self { name: name.to_owned(), ..self.clone() };
         if name != USUAL && !other.folder().is_dir() {
             return Err(other.missing());
         }
+        Ok(other)
+    }
+
+    /// Goes on with another one from the next start.
+    pub fn switch(&self, name: &str) -> Result<Self, Problem> {
+        let other = self.other(name)?;
         write(&self.all.join("current.txt"), format!("{name}\n").as_bytes())?;
         Ok(other)
     }
@@ -181,37 +200,38 @@ impl Setup {
         self.folder().join("asked.json")
     }
 
-    /// What plugins have asked for and the player has not decided yet.
-    pub fn wishes(&self) -> Vec<Wish> {
+    /// What has been asked for and the player has not decided yet.
+    pub fn wishes(&self) -> Wishes {
         let text = std::fs::read(self.wishes_file()).unwrap_or_default();
         serde_json::from_slice(&text).unwrap_or_default()
     }
 
-    fn write_wishes(&self, wishes: &[Wish]) -> Result<(), Problem> {
+    fn write_wishes(&self, wishes: &Wishes) -> Result<(), Problem> {
         write(&self.wishes_file(), &serde_json::to_vec_pretty(wishes).expect("only texts"))
     }
 
-    /// Keeps a request until the player decides, and says which number it has, counted from 1.
-    pub fn add_wish(&self, plugin: &str, line: &str) -> Result<usize, Problem> {
-        let wish = Wish { plugin: plugin.to_owned(), line: line.to_owned() };
+    /// Keeps a request until the player decides, and says which number it has. The same one keeps its number as long
+    /// as it means the same. With other code it is another one, and the one before is void.
+    pub fn add_wish(&self, wish: Wish) -> Result<u64, Problem> {
         let mut wishes = self.wishes();
-        if let Some(at) = wishes.iter().position(|own| *own == wish) {
-            return Ok(at + 1);
+        let same = wishes.waiting.iter().find(|(_, own)| **own == wish && own.print.is_some());
+        if let Some((number, _)) = same {
+            return Ok(*number);
         }
-        if wishes.len() >= MOST_WISHES || line.len() > LONGEST {
+        wishes.waiting.retain(|_, own| (&own.by, &own.line) != (&wish.by, &wish.line));
+        if wishes.waiting.len() >= MOST_WISHES || wish.line.len() > LONGEST {
             let what = say!("no more requests are kept", "请求太多或太长，不再记了");
             return Err(Problem::new(0, what));
         }
-        wishes.push(wish);
+        wishes.last += 1;
+        wishes.waiting.insert(wishes.last, wish);
         self.write_wishes(&wishes)?;
-        Ok(wishes.len())
+        Ok(wishes.last)
     }
 
-    pub fn drop_wish(&self, number: usize) -> Result<(), Problem> {
+    pub fn drop_wish(&self, number: u64) -> Result<(), Problem> {
         let mut wishes = self.wishes();
-        if (1..=wishes.len()).contains(&number) {
-            wishes.remove(number - 1);
-        }
+        wishes.waiting.remove(&number);
         self.write_wishes(&wishes)
     }
 
