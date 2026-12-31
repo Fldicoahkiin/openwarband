@@ -15,7 +15,7 @@ use solid::{Found, Shape, Solid, Tree};
 use std::{
     borrow::Cow,
     cell::Cell,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicU64, Ordering},
@@ -53,6 +53,8 @@ pub struct Hit {
     pub part: u32,
     /// The way out, for a capsule that is inside something from the start.
     pub out: Option<DVec3>,
+    /// It has been touched from behind, where nobody is meant to be.
+    pub back: bool,
 }
 
 /// The part of what belongs to nothing in particular.
@@ -92,6 +94,8 @@ pub struct Scene {
     looked: AtomicU64,
     next: u32,
     materials: Vec<String>,
+    /// Those that nobody sees.
+    clear: BTreeSet<MaterialId>,
     changes: u64,
 }
 
@@ -216,7 +220,10 @@ impl Scene {
     }
 
     fn hit(found: Found) -> Hit {
+        let [a, b, c] = found.corners.map(|corner| corner.as_dvec3());
+        let front = (b - a).cross(c - a);
         Hit {
+            back: front.dot(found.contact.normal) < 0.0,
             share: found.share,
             point: found.contact.point,
             normal: found.contact.normal,
@@ -236,6 +243,35 @@ impl Scene {
     /// The first surface on the way from `start` to `start + way`.
     pub fn ray(&self, start: DVec3, way: DVec3) -> Option<Hit> {
         self.ray_among(None, start, way)
+    }
+
+    /// The first surface that hides what is behind it, looked at from its front. The bare ground does not count, and
+    /// neither does what nobody sees.
+    pub fn ray_that_hides(&self, start: DVec3, way: DVec3) -> Option<Hit> {
+        /// Surfaces that it goes through at most, and metres behind one where it goes on.
+        const MOST: usize = 32;
+        const BEHIND: f64 = 1e-3;
+        let long = way.length();
+        let mut gone = 0.0;
+        for _ in 0..MOST {
+            let left = 1.0 - gone;
+            if left <= 0.0 {
+                return None;
+            }
+            let hit = self.ray(start + way * gone, way * left)?;
+            let share = gone + hit.share * left;
+            let hides = hit.part != GROUND_PART && !self.clear.contains(&hit.material);
+            if hides && !hit.back {
+                return Some(Hit { share, ..hit });
+            }
+            gone = share + BEHIND / long;
+        }
+        None
+    }
+
+    /// Lets the camera look through everything that is made of this.
+    pub fn make_clear(&mut self, material: MaterialId) {
+        self.clear.insert(material);
     }
 
     /// The first surface of one part.

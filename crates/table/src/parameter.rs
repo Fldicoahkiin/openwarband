@@ -93,6 +93,8 @@ pub enum Origin {
     Measured,
     /// A file of the original and the name in it. A module that has the file brings a value of its own.
     File(&'static str, &'static str),
+    /// The program of the original works with this number.
+    Program,
     /// It was decided here.
     Engine,
     /// A pack that changes the picture has brought it along.
@@ -109,6 +111,9 @@ impl Origin {
             }
             Self::File(file, name) => {
                 say!("`{name}` in `{file}` of the original", "原版 `{file}` 里的 `{name}`")
+            }
+            Self::Program => {
+                say!("fixed in the program of the original", "原版程序里写死的")
             }
             Self::Engine => say!("chosen for this engine", "引擎自己定的"),
             Self::Pack => say!("chosen by a visual pack", "画面包定的"),

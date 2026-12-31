@@ -93,7 +93,10 @@ impl Mission {
     /// The bones of somebody for the one who is about to meet him.
     pub(crate) fn bones_seen(&self, figure: &Figure, by: AgentId, id: AgentId) -> Vec<Affine3A> {
         match self.was(by, id) {
-            Some(was) => self.bones_of(figure, &was.channels, was.twist, was.up, &was.frame),
+            Some(was) => {
+                let frame = Frame { axes: was.frame.axes * self.size(id), at: was.frame.at };
+                self.bones_of(figure, &was.channels, was.twist, was.up, &frame)
+            }
             None => self.bones(figure, id),
         }
     }

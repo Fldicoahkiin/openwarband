@@ -1,14 +1,22 @@
 //! What the scripts of a module do to the picture of a mission, and what they get to know of it.
 
-use crate::{Change, Event, Module, View, World};
-use glam::{Affine3A, DVec3, Vec3};
-use openwarband_mission::AgentId;
+use crate::{
+    Change, Event, Module, View, World,
+    watch::{Followed, Wants},
+};
+use glam::{Affine3A, DVec2, Vec3};
+use openwarband_mission::{AgentId, Attack, Frame};
 use openwarband_script::{Eye, Position, Sight};
 
 /// The bone of the head, by `hb_head` in `header_common.py`.
 const HEAD: usize = 9;
-/// Metres from that bone to between the eyes, upwards and to the front.
-const EYES: [f64; 2] = [0.1, 0.12];
+/// Seconds at the beginning of a strike in which the mouse says from where it comes.
+const AIMS: f32 = 0.15;
+/// What the keys do, by `gk_` in `header_triggers.py`, and two keys of the number pad.
+const ZOOM: i64 = 19;
+const VIEW_HIMSELF: i64 = 20;
+const PLUS: i64 = 0x4e;
+const MINUS: i64 = 0x4a;
 
 impl View {
     /// The same as scripts have it.
@@ -69,16 +77,60 @@ impl World {
         Some(Affine3A::from_mat3_translation(frame.axes, frame.at))
     }
 
-    /// The eyes of the player, if the picture is to be taken from there.
-    pub(crate) fn eyes(&self) -> Option<DVec3> {
-        self.sight().filter(|sight| sight.first_person)?;
-        let mission = self.mission()?;
-        let player = mission.player.filter(|player| mission.agents.is_alive(*player))?;
-        let stand = self.stand(player, 1.0)?;
-        let head = stand.place.transform_point3a(stand.bones.get(HEAD)?.translation);
-        let [yaw, _] = self.camera_looks();
-        let ahead = DVec3::new(-yaw.sin(), yaw.cos(), 0.0);
-        Some(Vec3::from(head).as_dvec3() + DVec3::Z * EYES[0] + ahead * EYES[1])
+    /// Whom the engine's own camera follows in the mission, as he was at the end of the last step.
+    pub(crate) fn followed(&self) -> Option<Followed> {
+        let (sight, mission) = (self.sight()?, self.mission()?);
+        let who = mission.player?;
+        let agents = &mission.agents;
+        let (body, doing) = (&agents.bodies[who], &agents.doing[who]);
+        let stand = self.stand(who, 1.0);
+        let bone = |bone: usize| {
+            let stand = stand.as_ref()?;
+            Some((stand.place, stand.bones.get(bone)?.translation))
+        };
+        let horse = agents.riding[who].horse;
+        let held = mission.held(who).and_then(|item| item.of(&mission.rules.items));
+        let shoots = held.is_some_and(|kind| kind.what.is_ranged());
+        let lies = bone(0).filter(|_| !agents.is_alive(who));
+        let Frame { at, axes } = agents.frame(who);
+        let size = mission.size(who);
+        Some(Followed {
+            who,
+            place: Affine3A::from_mat3_translation(axes * size, at).as_daffine3(),
+            size: size.into(),
+            horse: horse
+                .map(|horse| [mission.size(horse), agents.bodies[horse].yaw].map(f64::from)),
+            crouches: doing.crouches,
+            mounts: mission.mounts(who),
+            lies: lies.map(|(place, bone)| Vec3::from(place.transform_point3a(bone)).as_dvec3()),
+            head: bone(HEAD)
+                .filter(|_| sight.first_person)
+                .map(|(_, bone)| Vec3::from(bone).as_dvec3()),
+            aims: !shoots
+                && doing.attack == Attack::Readying
+                && doing.channels[1].time < AIMS
+                && body.scale > 0.0,
+            shoots,
+        })
+    }
+
+    /// What the player wants of the engine's own camera in this step.
+    pub(crate) fn wants_of_camera(&self, events: &[Event]) -> Wants {
+        let mouse = events.iter().filter(|event| event.key.name() == "mouse");
+        let mouse = mouse.filter_map(|event| match event.change {
+            Change::Move([right, down]) => Some(DVec2::new(right, down)),
+            _ => None,
+        });
+        let mouse = mouse.sum();
+        let Some(module) = &self.module else { return Wants { mouse, ..Wants::default() } };
+        let keys = &module.machine.keys;
+        let holds = |key: i64| if keys.down.contains(&key) { 1.0 } else { 0.0 };
+        Wants {
+            mouse,
+            closer: keys.acts(ZOOM),
+            nearer: holds(PLUS) - holds(MINUS),
+            himself: keys.acts(VIEW_HIMSELF),
+        }
     }
 
     /// Tells the scripts what the player sees in this step.
@@ -107,6 +159,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::DVec3;
 
     #[test]
     fn a_view_comes_back_from_scripts_as_it_was() {

@@ -331,6 +331,7 @@ impl Host {
         shared.world.parameters.add(&openwarband_script::MAP);
         shared.world.parameters.add(&openwarband_visuals::PARAMETERS);
         shared.world.parameters.add(&crate::map::PARAMETERS);
+        shared.world.parameters.add(&crate::watch::PARAMETERS);
         for list in openwarband_mission::parameters() {
             shared.world.parameters.add(list);
         }
@@ -1226,7 +1227,10 @@ impl Host {
         {
             mission.agents.minds[player].steered = true;
         }
+        let mission = module.machine.mission.as_ref();
+        let looks = mission.and_then(|own| Some(own.agents.bodies[own.player?].look.x));
         let mut shared = self.shared.borrow_mut();
+        shared.world.begin_watching(looks.unwrap_or(0.0).into());
         let World { scene, battle, .. } = &mut shared.world;
         battle.end(scene);
         if let Some(mission) = &module.machine.mission {

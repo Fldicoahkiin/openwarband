@@ -397,10 +397,7 @@ impl Battle {
             let actions = &mission.rules.actions;
             figure.skeleton.pose(actions, &figure.clips, &doing.channels, look, pose);
             let Frame { at, axes } = agents.frame(id);
-            // Horses have sizes, in hundredths.
-            let horse = agents.gear[id].items[8].filter(|_| agents.kinds[id] == Kind::Horse);
-            let size = horse.and_then(|item| item.of(&mission.rules.items)).map(|kind| kind.length);
-            let size = size.filter(|size| *size > 0).map_or(1.0, |size| size as f32 / 100.0);
+            let size = mission.size(id);
             let mut bones = figure.skeleton.places(pose);
             mission.turn_bones(&figure.skeleton, id, &mut bones);
             let now = Stand { place: Affine3A::from_mat3_translation(axes * size, at), bones };
@@ -635,14 +632,6 @@ impl World {
         let there = mission.things.iter().filter_map(|(_, thing)| mission.look(thing));
         let named = props.map(|kind| Look::Prop(&kind.id));
         there.chain(named).chain(items.map(|kind| Look::Item(&kind.id))).collect()
-    }
-
-    /// The head of the player of the mission.
-    pub(crate) fn player(&self) -> Option<DVec3> {
-        let mission = self.mission()?;
-        let body = &mission.agents.bodies[mission.player?];
-        let rides = mission.agents.riding[mission.player?].horse.is_some();
-        Some(body.at.as_dvec3() + DVec3::Z * if rides { 2.0 } else { 1.2 })
     }
 }
 

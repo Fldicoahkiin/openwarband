@@ -10,10 +10,12 @@ use crate::{
     people::{Bump, People},
     sound::Sounds,
     surfaces::{Surfaces, Wearer, Worn},
+    watch::{self, Watch},
 };
 use glam::{Affine3A, DVec3, Vec3};
 use openwarband_effects::{EffectId, Eye, Start};
 use openwarband_layers::Desk;
+use openwarband_mission::STEP;
 use openwarband_script::Machine;
 use openwarband_table::{By, Parameters};
 use openwarband_words::{Words, say};
@@ -90,6 +92,8 @@ pub struct World {
     /// [`Parameters::changes`] when the people have looked at them.
     followed: u64,
     camera: Camera,
+    /// The camera of missions.
+    watch: Watch,
     /// Whoever gave the camera its last view.
     director: Option<Owner>,
     next: u32,
@@ -203,7 +207,12 @@ impl World {
 
     /// Where the engine's own camera looks: to the left of +Y, and upwards.
     pub(crate) fn camera_looks(&self) -> [f64; 2] {
-        self.camera.looks()
+        if self.sight().is_some() { self.watch.looks() } else { self.camera.looks() }
+    }
+
+    /// Lets the camera of a mission begin behind somebody who looks there.
+    pub(crate) fn begin_watching(&mut self, yaw: f64) {
+        self.watch.begin(yaw, &watch::Rules::of(&self.parameters));
     }
 
     /// Before plugins are called for a step.
@@ -220,14 +229,25 @@ impl World {
             bodies.find_map(|(_, (_, body))| body.bones().first())
         };
         let body = || first(false).or_else(|| first(true)).map(|bone| bone.place.as_dvec3());
-        let place = self.player().or_else(body);
-        // A mission is seen as the original shows it.
-        let height = self.sight().map(|_| f64::from(openwarband_script::Eye::default().height()));
-        self.camera.open(height);
-        self.camera.step(step, events, place, &self.scene);
-        if let Some(eyes) = self.eyes() {
-            self.camera.see_from(step, eyes);
+        let place = body();
+        if self.sight().is_none() {
+            self.camera.step(step, events, place, &self.scene);
+            return;
         }
+        // A mission is seen as the original shows it.
+        let (rules, seconds) = (watch::Rules::of(&self.parameters), f64::from(STEP));
+        let (followed, wants) = (self.followed(), self.wants_of_camera(events));
+        let view = match followed {
+            Some(followed) => self.watch.step(&rules, &followed, &wants, &self.scene, seconds),
+            None => {
+                let [low, high] = self.battle.bounds;
+                let middle = ((low + high) / 2.0).as_dvec2().extend(0.0);
+                let ground = self.scene.ground(middle + DVec3::Z * 1000.0, 2000.0);
+                let middle = middle.with_z(ground.map_or(0.0, |ground| ground.height));
+                self.watch.alone(&rules, middle, &wants, seconds)
+            }
+        };
+        self.camera.see_from(step, view);
     }
 
     /// After plugins were called for a step: everybody who follows a graph goes on.

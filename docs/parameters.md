@@ -85,6 +85,32 @@ If several change the same one, the one farther down in this table counts. Of tw
 |---|---|---|---|---|
 | `blow.bends` | off |  | chosen for this engine | The trunk of somebody who is pushed gives way at once, before the movement that answers it gets going. |
 
+<a id="camera"></a>
+## `camera`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `camera.can_move` | 1 | 0, 1 | `can_adjust_camera_distance` in `module.ini` of the original | Whether the player can move it so: 1 or 0. |
+| `camera.crouching` | 1.1 | 0, 100 | fixed in the program of the original | The same for somebody who crouches. |
+| `camera.distance` | 1.3 | 0, 100 | fixed in the program of the original | Metres from there back to the camera, at first. |
+| `camera.distance_least` | 0.7 | 0, 100 | fixed in the program of the original | As near as the player can bring it. |
+| `camera.distance_most` | 1.6 | 0, 100 | fixed in the program of the original | As far as the player can bring it. |
+| `camera.distance_riding` | 0.1 | 0, 100 | fixed in the program of the original | How much farther it is behind a rider. |
+| `camera.follows` | 11 | 0, 1000 | fixed in the program of the original | How quickly it goes there: the share of the way in a second. |
+| `camera.fov` | 75 | 1, 179 | fixed in the program of the original | Degrees that are seen from the lower to the upper edge of the picture. |
+| `camera.fov_near` | 37 | 1, 179 | fixed in the program of the original | The same while the player looks closer. |
+| `camera.gap` | 0.6 | 0, 100 | fixed in the program of the original | Metres that it stays before a wall, counted from a little before the player. |
+| `camera.height` | 1.6 | 0, 100 | fixed in the program of the original | Metres from the feet of the player up to what the camera of a mission turns around. It grows with his size. |
+| `camera.moves` | 2.1 | 0, 1000 | fixed in the program of the original | Metres a second that it moves as long as the player holds + or - of the number pad. |
+| `camera.nearest` | 0.25 | 0, 100 | fixed in the program of the original | Metres that a wall behind the player leaves it at least. |
+| `camera.no_zoom` | 0 | 0, 1 | `disable_zoom` in `module.ini` of the original | With 1 the player cannot look closer. |
+| `camera.pitch` | -0.2 | -1.5, 1.5 | fixed in the program of the original | Radians upwards that the player looks when a mission begins. |
+| `camera.raises` | 0.37 | 0, 10 | fixed in the program of the original | How far above what it turns around the middle of the picture is, for each metre of the distance. |
+| `camera.riding` | 1 | 0, 100 | fixed in the program of the original | The same for a rider, without his horse. |
+| `camera.riding_by_size` | 1.35 | 0, 100 | fixed in the program of the original | What a horse of the usual size adds to it. |
+| `camera.sensitivity` | 0.5 | 0, 1 | `fMouseSensitivity` in `rgl_config.ini` of the original | How much the mouse turns the view of a mission, from 0 to 1. |
+| `camera.zooms` | 5.83 | 0, 1000 | fixed in the program of the original | How often a second it could go from one to the other. |
+
 <a id="fight"></a>
 ## `fight`
 

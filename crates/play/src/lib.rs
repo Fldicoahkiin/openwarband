@@ -27,6 +27,7 @@ mod status;
 mod surfaces;
 mod tuned;
 mod visuals;
+mod watch;
 mod windows;
 mod world;
 

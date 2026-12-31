@@ -45,6 +45,9 @@ pub fn furniture(library: &Library, scene: &str) -> Vec<Standing> {
 pub fn fill(world: &mut World, placed: &Placed, solid: &Solid) -> ShapeId {
     let ids: Vec<MaterialId> =
         solid.things.iter().map(|name| world.scene.material_id(name)).collect();
+    for unseen in &solid.unseen {
+        world.scene.make_clear(ids[*unseen as usize]);
+    }
     let owners: Vec<MaterialId> = solid.owners.iter().map(|&owner| ids[owner as usize]).collect();
     let shape = world.scene.add_parted_shape(&solid.corners, &owners, &solid.parts);
     if let Some(heights) = &placed.heights {

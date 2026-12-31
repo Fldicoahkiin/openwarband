@@ -148,6 +148,7 @@ impl Walker {
                         material,
                         part: super::NO_PART,
                         out: None,
+                        back: false,
                     };
                     hit = Some(above.filter(|_| !steep).unwrap_or(slope));
                     next = if steep { foot } else { self.under(scene, foot, next) };

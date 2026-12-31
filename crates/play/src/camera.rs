@@ -128,16 +128,9 @@ impl Camera {
         self.own.next(view, step);
     }
 
-    /// Looks from here in this step, instead of from behind somebody.
-    pub fn see_from(&mut self, step: u64, eyes: DVec3) {
-        let Follower { yaw, pitch, fov, .. } = self.follower;
-        self.own.next(View { place: eyes, yaw, pitch, fov }, step);
-    }
-
-    /// How much the engine's own camera sees from the lower to the upper edge of the picture. Without a number it is
-    /// as usual.
-    pub fn open(&mut self, fov: Option<f64>) {
-        self.follower.fov = fov.unwrap_or(FOV);
+    /// Looks from here in this step, instead of from behind a body.
+    pub fn see_from(&mut self, step: u64, view: View) {
+        self.own.next(view, step);
     }
 
     /// What the module wants to have in this step. Nothing gives the camera back to the engine.

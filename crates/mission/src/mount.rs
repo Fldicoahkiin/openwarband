@@ -74,6 +74,12 @@ impl Mission {
             && kind.is_none_or(|kind| kind.difficulty <= agents.able[id].riding)
     }
 
+    /// Whether somebody is getting on a horse.
+    pub fn mounts(&self, id: AgentId) -> bool {
+        let gets_on = self.rules.mounts.gets_on;
+        gets_on.is_some() && self.agents.doing[id].channels[0].action() == gets_on
+    }
+
     /// Whether somebody is getting on or off, so that neither he nor his horse does anything else.
     pub(crate) fn is_mounting(&self, id: AgentId) -> bool {
         let Mounts { gets_on, gets_off, .. } = self.rules.mounts;

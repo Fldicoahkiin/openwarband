@@ -12,13 +12,15 @@ use anyhow::{Context, Result};
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use openwarband_assets::{BodyShape, Error, Library, ObjectKind};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     f32::consts::{FRAC_PI_4, PI, TAU},
 };
 
 /// Kind of a prop, the last byte of its flags, that only stops soldiers who are led by the game. In
 /// the table of Native it has the four props that are called `spr_ai_limiter`.
 const FOR_SOLDIERS: u64 = 8;
+/// Those that only stop people: `barrier`, `barrier_leave`, `barrier3d`, `player_limiter` and `ai_limiter3d`.
+const UNSEEN: [u64; 5] = [9, 10, 12, 13, 14];
 
 /// One thing that stands in a place, with the corners of the box around what stops people.
 #[derive(Clone, Debug)]
@@ -36,6 +38,8 @@ pub struct Solid {
     pub owners: Vec<u32>,
     /// Kinds of ground, and names of props, plants and rooms. `edge` is where the player's way ends.
     pub things: Vec<String>,
+    /// Those of them that only stop people and are nothing to see, by their places in the list.
+    pub unseen: BTreeSet<u32>,
     /// What of the scene each triangle belongs to: nothing in particular, the bare ground, or a thing of its
     /// file, counted from 2 on.
     pub parts: Vec<u32>,
@@ -106,6 +110,7 @@ impl Solid {
     /// Walls without a thickness between which the player stays.
     fn limits(&mut self, low: Vec2, high: Vec2, bottom: f32) {
         let owner = self.thing("edge");
+        self.unseen.insert(owner);
         let (bottom, top) = (bottom - 100.0, bottom + 1000.0);
         let around = [low, Vec2::new(high.x, low.y), high, Vec2::new(low.x, high.y)];
         for i in 0..4 {
@@ -185,6 +190,10 @@ impl Solid {
                     if prop.flags & 0xff == FOR_SOLDIERS {
                         *solid.counts.entry("limits for soldiers, left out").or_default() += 1;
                         continue;
+                    }
+                    if UNSEEN.contains(&(prop.flags & 0xff)) {
+                        let owner = solid.thing(&object.name);
+                        solid.unseen.insert(owner);
                     }
                     (&prop.body, "props")
                 }

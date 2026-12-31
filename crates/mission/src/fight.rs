@@ -877,7 +877,8 @@ impl Mission {
     pub fn bones(&self, figure: &Figure, id: AgentId) -> Vec<Affine3A> {
         let doing = &self.agents.doing[id];
         let up = self.agents.bodies[id].look.y;
-        let frame = self.agents.frame(id);
+        let mut frame = self.agents.frame(id);
+        frame.axes *= self.size(id);
         let mut bones = self.bones_of(figure, &doing.channels, doing.twist, up, &frame);
         if self.agents.extras(id).is_some_and(|own| !own.bones.is_empty()) {
             let place = Affine3A::from_mat3_translation(frame.axes, frame.at);

@@ -108,7 +108,7 @@ pub struct Found {
     pub contact: Contact,
     pub material: u32,
     pub part: u32,
-    corners: [Vec3; 3],
+    pub corners: [Vec3; 3],
 }
 
 impl Found {
