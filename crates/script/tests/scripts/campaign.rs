@@ -3,7 +3,11 @@
 
 use crate::support::Module;
 use openwarband_script::{AT_HAND, About, Answers, Event, Machine};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 /// The folder of a module. It goes away with this.
 struct Folder(PathBuf);
@@ -17,9 +21,11 @@ impl Drop for Folder {
 
 /// Opens a module with the scripts of a test, see [`Module::write`].
 pub fn open(name: &str, module: Module) -> (Machine, impl Fn(&Machine, &str) -> i64 + use<>) {
-    let folder = Folder(
-        std::env::temp_dir().join(format!("openwarband-script-{}-{name}", std::process::id())),
-    );
+    // Tests run beside each other, and two of them may give the same name.
+    static OPENED: AtomicUsize = AtomicUsize::new(0);
+    let number = OPENED.fetch_add(1, Ordering::Relaxed);
+    let folder = format!("openwarband-script-{}-{number}-{name}", std::process::id());
+    let folder = Folder(std::env::temp_dir().join(folder));
     module.write(&folder.0);
     let globals = module.globals().to_vec();
     let machine = Machine::open(&folder.0).unwrap_or_else(|problem| panic!("{problem}"));
