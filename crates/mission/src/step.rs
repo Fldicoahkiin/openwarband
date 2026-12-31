@@ -338,6 +338,7 @@ impl Mission {
         self.move_people(&all, ground, seconds);
         self.find_blows(ground);
         self.find_kicks();
+        self.find_lances();
         self.use_things(ground);
         self.ride_down();
         self.fly(ground, seconds);
@@ -367,7 +368,10 @@ impl Mission {
         self.make_room(who, ground);
         self.handle(who, ground);
         self.fight(who, seconds);
+        let legs: Vec<_> =
+            who.iter().map(|id| self.agents.doing[*id].channels[0].action()).collect();
         self.act(who, seconds);
+        self.dismount(who, &legs);
         self.twist(who, seconds);
     }
 
@@ -394,9 +398,12 @@ impl Mission {
                 self.agents.bodies[id].speed = Vec3::ZERO;
                 continue;
             }
-            // A horse does what its rider wants.
+            // A horse does what its rider wants, and stands still while he gets on or off.
             let rider = self.agents.riding[id].rider;
             let mut control = self.agents.controls[rider.unwrap_or(id)];
+            if rider.is_some_and(|rider| self.is_mounting(rider)) {
+                (control.go, control.heading) = (Vec2::ZERO, Some(self.agents.bodies[id].yaw));
+            }
             let is_horse = self.agents.kinds[id] == Kind::Horse;
             self.leap(id);
             if self.agents.bodies[id].lifts.is_some() {
@@ -514,6 +521,7 @@ impl Mission {
             let control = self.agents.controls[id];
             let riding = self.agents.riding[id];
             let (kind, alive) = (self.agents.kinds[id], self.agents.is_alive(id));
+            let couches = self.couches(id);
             let stance = moves::stance(items, &self.agents.gear[id], &self.agents.doing[id]);
             let choice = self.agents.origins[id].dna;
             let doing = &mut self.agents.doing[id];
@@ -541,7 +549,9 @@ impl Mission {
                         let given = doing.walks.filter(|_| ahead);
                         given.or_else(|| moves.legs(stance, &going))
                     }
-                    (Kind::Human, Some(_)) => moves.rider(ride::pace(&body.speed)),
+                    (Kind::Human, Some(_)) => {
+                        couches.or_else(|| moves.rider(ride::pace(&body.speed)))
+                    }
                     (Kind::Horse, _) => moves.horse(ride::pace(&body.speed)),
                 };
                 let start = Start { choice, blend: walking.blend, ..Start::default() };

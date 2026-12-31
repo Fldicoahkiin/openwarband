@@ -3,16 +3,16 @@
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_assets as assets;
 use openwarband_mission::{
-    Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Clips, Effect, Figure, Frame, Gear,
-    Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side, Skeleton, Status, Way,
-    behavior,
+    Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Carry, Clips, Effect, Figure, Frame,
+    Gear, Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side,
+    Skeleton, Status, Way, behavior,
 };
 use std::{f32::consts::FRAC_PI_2, sync::Arc};
 
 const KEEPS: u32 = 0x0420_000a;
 const ONCE: u32 = 0x0220_000a;
 /// The name, `acf_`, `amf_` and the seconds of each movement.
-const LIST: [(&str, u32, u32, f32); 24] = [
+const LIST: [(&str, u32, u32, f32); 28] = [
     ("stand_unarmed", 0, 0, 1.0),
     ("stand_single", 0, 0, 1.0),
     ("run_forward", 0, 0, 1.0),
@@ -37,20 +37,29 @@ const LIST: [(&str, u32, u32, f32); 24] = [
     ("jump_end", 0, 0x0a00_0040, 0.3),
     ("fall_rider_right", 0, 0x0400_005f, 2.2),
     ("fall_chest_front", 0, 0x0400_005f, 1.0),
+    ("mount_horse", 0x400, 0x0300_0040, 1.3),
+    ("dismount_horse", 0x4100, 0x0380_0040, 1.1),
+    ("lancer_ride_4", 0x101, 0, 0.5),
+    ("lancer_ride_4_no_shield", 0x101, 0, 0.5),
 ];
 
-/// A sword that also strikes from a horse, and a courser: speed 50, maneuver 44, charge 12.
+/// A sword that also strikes from a horse, a courser: speed 50, maneuver 44, charge 12, which only somebody with
+/// two levels of riding can ride, and a lance.
 const ITEMS: &str = "itemsfile version 3
-2
+3
  itm_sword Sword Swords 1 sword 0 2 25165836 100 0 1.5 100 0 0 0 0 0 100 0 100 0 0 28 
  0
 0
  itm_horse Horse Horses 1 horse 0 1 0 100 0 0.0 100 0 12 0 2 110 44 50 106 0 12 0 
  0
 0
+ itm_lance Lance Lances 1 lance 0 2147483652 64 100 0 2.5 100 0 0 0 0 0 100 0 240 0 282 0 
+ 0
+0
 ";
 const SWORD: u32 = 0;
 const HORSE: u32 = 1;
+const LANCE: u32 = 2;
 
 fn figure(bones: usize, capsule: Capsule) -> Figure {
     let bone = |n: usize| assets::Bone {
@@ -314,4 +323,90 @@ fn a_rider_charges_past_his_enemy_and_comes_again() {
     assert_eq!(field.0.agents.minds[man].behavior, behavior::CHARGE_HORSEBACK);
     // Nothing moves the sword in this test, so that not every strike gets to him.
     assert!(passes >= 8 && hits >= 1, "{passes} passes and {hits} hits");
+}
+
+#[test]
+fn somebody_gets_on_a_horse_and_off_again_as_long_as_it_takes() {
+    let mut field = Field::new();
+    let man = field.man(0, Vec3::ZERO);
+    let horse = field.add(Kind::Horse, -1, Vec3::Y * 1.5, Some((8, HORSE)));
+    let wants = |field: &mut Field| field.0.agents.controls[man].carries = Some(Carry::Mount);
+    // He does not ride well enough yet.
+    wants(&mut field);
+    field.step(0.5);
+    assert_eq!(field.0.agents.riding[man].horse, None);
+    field.0.agents.able[man].riding = 2;
+    field.0.agents.controls[man].go = Vec2::Y;
+    wants(&mut field);
+    field.step(0.1);
+    assert_eq!(
+        (field.0.agents.riding[man].horse, field.does(man, 0)),
+        (Some(horse), "mount_horse")
+    );
+    // The horse waits until he sits on it.
+    field.step(1.0);
+    assert_eq!(field.0.agents.bodies[horse].speed.y, 0.0);
+    field.step(3.0);
+    assert!(field.0.agents.bodies[horse].speed.y > 5.0);
+    // He cannot get off at a gallop.
+    wants(&mut field);
+    field.step(0.2);
+    assert_ne!(field.does(man, 0), "dismount_horse");
+    field.0.agents.controls[man].go = Vec2::ZERO;
+    field.step(3.0);
+    wants(&mut field);
+    field.step(0.5);
+    assert_eq!(
+        (field.does(man, 0), field.0.agents.riding[man].horse),
+        ("dismount_horse", Some(horse))
+    );
+    field.step(1.0);
+    assert_eq!(field.0.agents.riding[man].horse, None);
+    let apart = field.0.agents.bodies[man].at.distance(field.0.agents.bodies[horse].at);
+    assert!((0.5..1.2).contains(&apart), "{apart}");
+    let handled: Vec<_> = field.0.take_handled().into_iter().map(|(_, what)| what).collect();
+    assert_eq!(handled, [Handled::Mounted(horse), Handled::Dismounted(horse)]);
+}
+
+#[test]
+fn a_lance_under_the_arm_hits_by_how_fast_both_come_together() {
+    let blows = |fast: f32, item: u32| {
+        let mut field = Field::new();
+        let (man, horse) = field.rider(0, Vec3::ZERO);
+        field.0.agents.gear[man].items[0] = Some(Item::new(&field.0.rules.items, item, 0));
+        field.0.agents.bodies[horse].speed.y = fast;
+        field.0.agents.controls[man].go = Vec2::Y * (fast / 12.5);
+        field.man(1, Vec3::Y * 9.0);
+        let blows = field.step(0.7);
+        (field.does(man, 0).to_owned(), blows.into_iter().map(|(blow, _)| blow).collect::<Vec<_>>())
+    };
+    let (does, met) = blows(12.5, LANCE);
+    let [blow] = met[..] else { panic!("{met:?}") };
+    assert_eq!(
+        (does.as_str(), blow.hurts, blow.horse),
+        ("lancer_ride_4_no_shield", Hurts::Pierce, None)
+    );
+    // 26 points at 12.5 metres a second, times 0.65.
+    assert!((blow.raw - 211.25).abs() < 1.0, "{}", blow.raw);
+    // Neither at a trot nor with a sword.
+    assert!(blows(6.0, LANCE).1.iter().all(|blow| blow.horse.is_some()));
+    assert!(blows(12.5, SWORD).1.iter().all(|blow| blow.weapon.is_none()));
+}
+
+#[test]
+fn soldiers_get_on_and_off_as_they_are_told() {
+    let mut field = Field::new();
+    let man = field.man(0, Vec3::ZERO);
+    let horse = field.add(Kind::Horse, -1, Vec3::Y * 12.0, Some((8, HORSE)));
+    field.0.agents.able[man].riding = 5;
+    field.0.agents.minds[man].steered = false;
+    let tell = |field: &mut Field, riding: i32| {
+        field.0.team_mut(0).unwrap().divisions[0].riding = riding;
+    };
+    tell(&mut field, 1);
+    field.step(8.0);
+    assert_eq!(field.0.agents.riding[man].horse, Some(horse));
+    tell(&mut field, 2);
+    field.step(6.0);
+    assert_eq!(field.0.agents.riding[man].horse, None);
 }

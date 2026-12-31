@@ -511,13 +511,13 @@ end)
 game_get_troop_wage 第 12 个操作（str_store_string）：没有 s300 这个文字寄存器
 ```
 
-脚本用 `set_jump_mission`、`jump_to_scene` 和 `change_screen_mission` 开战时，游戏载入那个场景，照 mission template 让双方进场，触发器照常运行，`finish_mission` 以后回到菜单。W A S D 走，鼠标转视角；左键出手，按下时鼠标往哪边移，就从哪边打；右键格挡，方向自动对上来的那一击。弓弩按住左键拉开，松开射出。骑马时 A 和 D 让马转弯。按住 F 用眼前的门、梯子和绞盘，按一下和眼前的人说话，或者捡起地上的武器。空格跳，E 踢。滚轮向上换下一件武器，向下拿出或收起盾，X 换武器的另一种用法，G 丢掉手里的。按 Tab 离开，脚本用 `question_box` 问话时，回车是“是”，Esc 是“否”。[`examples/plugins/battle`](../../examples/plugins/battle/main.lua) 用 Native 的脚本开一场自定义战斗：
+脚本用 `set_jump_mission`、`jump_to_scene` 和 `change_screen_mission` 开战时，游戏载入那个场景，照 mission template 让双方进场，触发器照常运行，`finish_mission` 以后回到菜单。W A S D 走，鼠标转视角；左键出手，按下时鼠标往哪边移，就从哪边打；右键格挡，方向自动对上来的那一击。弓弩按住左键拉开，松开射出。骑马时 A 和 D 让马转弯。按住 F 用眼前的门、梯子和绞盘，按一下和眼前的人说话、骑上眼前的马，或者捡起地上的武器；骑着马时是下马。拿着骑枪跑到最快，枪自己夹起来冲刺。空格跳，E 踢。滚轮向上换下一件武器，向下拿出或收起盾，X 换武器的另一种用法，G 丢掉手里的。按 Tab 离开，脚本用 `question_box` 问话时，回车是“是”，Esc 是“否”。[`examples/plugins/battle`](../../examples/plugins/battle/main.lua) 用 Native 的脚本开一场自定义战斗：
 
 ```sh
 openwarband-window examples/plugins/battle --game <游戏文件夹> --campaign --scene scn_quick_battle_scene_1
 ```
 
-- [ ] 上马、下马、马跳和受惊
+- [ ] 马跳和受惊
 - [ ] 蹲下
 - [ ] 箭袋、刀鞘和背着的武器
 - [ ] 会战的地形每次都不一样

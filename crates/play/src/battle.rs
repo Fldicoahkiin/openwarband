@@ -663,13 +663,21 @@ pub(crate) fn act(machine: &mut Machine, ground: &dyn openwarband_mission::Groun
     }
     let Some(mission) = machine.mission.as_mut().filter(|_| uses) else { return };
     let alive = mission.player.filter(|own| mission.agents.is_alive(*own));
-    // A door that he looks at comes first, then somebody to talk to, and then what lies there.
-    let Some(player) = alive.filter(|own| mission.usable_for(ground, *own).is_none()) else {
+    let Some(player) = alive else { return };
+    // Whoever rides gets off. On foot, a door that he looks at comes first, then somebody to talk to, then a
+    // horse, and then what lies there.
+    if mission.agents.riding[player].horse.is_some() {
+        mission.agents.controls[player].carries = Some(Carry::Mount);
         return;
-    };
+    }
+    if mission.usable_for(ground, player).is_some() {
+        return;
+    }
     let talks = mission.person_ahead(player).is_some_and(|agent| machine.talk_to(agent));
     if !talks && let Some(mission) = &mut machine.mission {
-        mission.agents.controls[player].carries = Some(Carry::PickUp);
+        let horse = mission.horse_ahead(player);
+        let carry = horse.map_or(Carry::PickUp, |_| Carry::Mount);
+        mission.agents.controls[player].carries = Some(carry);
     }
 }
 

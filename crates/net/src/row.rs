@@ -70,7 +70,7 @@ impl Keys {
 }
 
 /// What somebody can want to do with his things. The number of one is its place here, from 1.
-const CARRIES: [Carry; 10] = [
+const CARRIES: [Carry; 11] = [
     Carry::Take(0),
     Carry::Take(1),
     Carry::Take(2),
@@ -81,6 +81,7 @@ const CARRIES: [Carry; 10] = [
     Carry::Turn,
     Carry::Drop,
     Carry::PickUp,
+    Carry::Mount,
 ];
 
 fn carry(what: Option<Carry>) -> u16 {

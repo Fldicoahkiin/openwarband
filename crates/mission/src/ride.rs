@@ -11,7 +11,7 @@ use crate::{
 use glam::{Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
-pub static RIDING: [Parameter; 10] = [
+pub static RIDING: [Parameter; 11] = [
     Parameter::number("horse.speed", 0.25, [0.0, 10.0], Origin::Unknown, || {
         say!(
             "Metres a second for each point of speed that a horse has.",
@@ -66,6 +66,18 @@ pub static RIDING: [Parameter; 10] = [
             )
         },
     ),
+    Parameter::number(
+        "horse.couched",
+        0.65,
+        [0.0, 1000.0],
+        Origin::File("module.ini", "couched_lance_damage_multiplier"),
+        || {
+            say!(
+                "What a lance under the arm of a rider does: its thrust times metres a second times this.",
+                "夹枪冲刺的伤害：枪刺的伤害，乘每秒多少米，再乘这个数。"
+            )
+        },
+    ),
     Parameter::number("horse.knocks_down", 5.0, [0.0, 1000.0], Origin::Unknown, || {
         say!(
             "Points of damage from which on somebody falls whom a horse runs into. Others stumble.",
@@ -86,6 +98,7 @@ pub struct Horses {
     pub radius: f32,
     pub runs_down: f32,
     pub charge: f32,
+    pub couched: f32,
     pub knocks_down: f32,
 }
 
@@ -102,6 +115,7 @@ impl Horses {
             radius: number("horse.radius"),
             runs_down: number("horse.runs_down"),
             charge: number("horse.charge"),
+            couched: number("horse.couched"),
             knocks_down: number("horse.knocks_down"),
         }
     }
@@ -290,7 +304,7 @@ pub(crate) fn past(
     at: Vec3,
     target: Vec3,
     before: Option<Vec3>,
-    reach: f32,
+    side: f32,
 ) -> (Vec3, Option<Vec3>) {
     /// Metres that he rides on, and from an enemy at which he only thinks of that.
     const ON: f32 = 22.0;
@@ -304,9 +318,9 @@ pub(crate) fn past(
         let beyond = at + ahead * ON;
         return (beyond, Some(beyond));
     }
-    // He keeps the enemy on his right.
+    // He keeps the enemy on his right, as far as his weapon is there.
     let left = Vec3::new(-ahead.y, ahead.x, 0.0);
-    (target + left * (reach * 0.6).min(1.2), None)
+    (target + left * side, None)
 }
 
 /// The two numbers that a pose needs to turn with the look.

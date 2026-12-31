@@ -534,7 +534,8 @@ impl Mission {
             if !alive || self.agents.kinds[id] == Kind::Horse {
                 continue;
             }
-            if self.is_stunned(id) {
+            // Nobody strikes while he gets on or off.
+            if self.is_stunned(id) || self.is_mounting(id) {
                 self.stun(id);
             }
             let control = self.agents.controls[id];

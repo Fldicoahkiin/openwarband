@@ -2,8 +2,8 @@
 
 use crate::{
     Actions, Attack, Blow, Blows, Draws, Fighting, Figure, Handled, Horses, ItemKind, ItemType,
-    Laws, Leaps, Missile, Moves, Paths, PropKind, Shooting, Sort, ThingId, Things, Thinking,
-    Walking,
+    Laws, Leaps, Missile, Mounts, Moves, Paths, PropKind, Shooting, Sort, ThingId, Things,
+    Thinking, Walking,
     agents::{AgentId, Agents, Arrival, Frame, Kind, Side, Status, WEAPON_SLOTS},
     past::Past,
     rules::Asks,
@@ -112,6 +112,7 @@ pub struct Rulebook {
     pub blows: Blows,
     pub draws: Draws,
     pub leaps: Leaps,
+    pub mounts: Mounts,
     pub laws: Laws,
     /// The body of people. Without it, no weapon touches anybody.
     pub figure: Option<Figure>,
@@ -135,6 +136,7 @@ impl Rulebook {
             blows: Blows::new(&actions),
             draws: Draws::new(&actions),
             leaps: Leaps::new(&actions),
+            mounts: Mounts::new(&actions),
             actions,
             items,
             props: vec![],

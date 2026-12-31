@@ -56,6 +56,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `ai.close` | 4 | 0, 1000 | chosen for this engine | Metres within which he takes a weapon for fighting nearby instead. |
 | `ai.guards` | 6 | 0, 1000 | chosen for this engine | Metres within which he goes for an enemy though he is told to hold a place. |
 | `ai.holds` | 0.18 | 0, 60 | set after measurements of the original | Seconds at most that he holds a strike that is ready before he releases it. |
+| `ai.mounts` | 20 | 0, 1000 | chosen for this engine | Metres from which somebody goes to a horse without a rider when he is told to ride. |
 | `ai.moves` | 0.2 | 0, 60 | chosen for this engine | Seconds until he decides again where to go. |
 | `ai.parries` | 0.5 | 0, 1 | chosen for this engine | How likely he is to parry a strike that he sees coming. |
 | `ai.rests` | 1.36 | 0, 60 | set after measurements of the original | Seconds at most from the end of a strike until he readies the next one. |
@@ -111,6 +112,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
 | `horse.charge` | 1 | 0, 1000 | `horse_charge_damage_multiplier` in `module.ini` of the original | The damage of a horse that runs into somebody, as a factor. |
+| `horse.couched` | 0.65 | 0, 1000 | `couched_lance_damage_multiplier` in `module.ini` of the original | What a lance under the arm of a rider does: its thrust times metres a second times this. |
 | `horse.gains` | 4 | 0.1, 1000 | chosen for this engine | Metres a second that a horse gets faster in a second. |
 | `horse.knocks_down` | 5 | 0, 1000 | chosen for this engine | Points of damage from which on somebody falls whom a horse runs into. Others stumble. |
 | `horse.loses` | 7 | 0.1, 1000 | chosen for this engine | The same for getting slower. |

@@ -38,6 +38,8 @@ pub enum Carry {
     Drop,
     /// Take the item that lies in front of him.
     PickUp,
+    /// Get on the horse in front of him, or off his own.
+    Mount,
 }
 
 /// What has become of an item, for the triggers. It is named by its kind.
@@ -47,6 +49,9 @@ pub enum Handled {
     PutAway(u32),
     Dropped(u32, ThingId),
     PickedUp(u32, ThingId),
+    /// He has got on a horse, or off it.
+    Mounted(AgentId),
+    Dismounted(AgentId),
 }
 
 /// Something in his hands that he is putting away.
@@ -286,6 +291,7 @@ impl Mission {
                 }
             }
             Carry::PickUp => self.pick_up(id, ground),
+            Carry::Mount => self.get_on_or_off(id),
         }
     }
 

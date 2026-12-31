@@ -1,0 +1,249 @@
+//! Getting on and off horses, and what a lance does under the arm of a rider. The movements and how long they
+//! take come from `actions.txt`.
+
+use crate::{
+    Actions, Attack, Blow, Defence, Handled, Hurts, Mission, Start, Way,
+    agents::{AgentId, Kind},
+    fight::soaked,
+    itp, ride, shape,
+    step::Squares,
+};
+use glam::{Quat, Vec3, Vec3Swizzles};
+
+/// Metres a second below which somebody can get off his horse.
+const SLOW: f32 = 2.5;
+/// Seconds until a lance hits somebody again.
+const AGAIN: f64 = 0.5;
+/// Metres to the side at which somebody stands who has got off, if his movement does not say it.
+const BESIDE: f32 = 0.5;
+
+/// The movements for that.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Mounts {
+    gets_on: Option<u16>,
+    gets_off: Option<u16>,
+    /// The rider with his lance under his arm, with a shield and without one, and when it was held off.
+    lances: [Option<u16>; 2],
+    held_off: Option<u16>,
+}
+
+impl Mounts {
+    pub fn new(actions: &Actions) -> Self {
+        Self {
+            gets_on: actions.find("mount_horse"),
+            gets_off: actions.find("dismount_horse"),
+            lances: ["lancer_ride_4", "lancer_ride_4_no_shield"].map(|name| actions.find(name)),
+            held_off: actions.find("lancer_charge_parried"),
+        }
+    }
+}
+
+impl Mission {
+    /// The horse that somebody would get on: the nearest one before him that nobody rides and that he can ride.
+    pub fn horse_ahead(&self, id: AgentId) -> Option<AgentId> {
+        let agents = &self.agents;
+        let (at, yaw) = (agents.frame(id).at, agents.bodies[id].look.x);
+        let ahead = Quat::from_rotation_z(yaw) * Vec3::Y;
+        let way = |horse: AgentId| agents.bodies[horse].at - at;
+        let good = |horse: &AgentId| {
+            let way = way(*horse);
+            self.can_ride(id, *horse)
+                && way.length() < self.walking.uses
+                && way.normalize_or(ahead).dot(ahead) > 0.0
+        };
+        let far = |horse: AgentId| way(horse).length();
+        agents.iter().filter(good).min_by(|a, b| far(*a).total_cmp(&far(*b)).then(a.cmp(b)))
+    }
+
+    /// Whether a horse has no rider, and somebody rides well enough for it.
+    fn can_ride(&self, id: AgentId, horse: AgentId) -> bool {
+        let agents = &self.agents;
+        let kind = agents.gear[horse].items[8].and_then(|item| item.of(&self.rules.items));
+        agents.kinds[horse] == Kind::Horse
+            && agents.is_alive(horse)
+            && agents.riding[horse].rider.is_none()
+            && kind.is_none_or(|kind| kind.difficulty <= agents.able[id].riding)
+    }
+
+    /// Whether somebody is getting on or off, so that neither he nor his horse does anything else.
+    pub(crate) fn is_mounting(&self, id: AgentId) -> bool {
+        let Mounts { gets_on, gets_off, .. } = self.rules.mounts;
+        let legs = self.agents.doing[id].channels[0].action();
+        legs.is_some() && [gets_on, gets_off].contains(&legs)
+    }
+
+    /// Gets on the horse that is before him, or off his own.
+    pub(crate) fn get_on_or_off(&mut self, id: AgentId) {
+        if self.is_mounting(id) || self.agents.bodies[id].lifts.is_some() {
+            return;
+        }
+        let Mounts { gets_on, gets_off, .. } = self.rules.mounts;
+        let start = Start {
+            choice: self.agents.origins[id].dna,
+            blend: self.walking.blend,
+            forced: true,
+            ..Start::default()
+        };
+        if let Some(horse) = self.agents.riding[id].horse {
+            if self.agents.bodies[horse].speed.xy().length() > SLOW {
+                return;
+            }
+            match gets_off {
+                Some(off) => {
+                    self.agents.doing[id].channels[0].start(&self.rules.actions, off, &start);
+                }
+                None => self.get_down(id),
+            }
+            return;
+        }
+        let Some(horse) = self.horse_ahead(id) else { return };
+        self.agents.mount(id, Some(horse));
+        self.note(id, Handled::Mounted(horse));
+        // Whatever cannot be used from there is put away.
+        let held = self.held(id).and_then(|item| item.of(&self.rules.items));
+        if held.is_some_and(|kind| kind.has(itp::CANT_USE_ON_HORSEBACK)) {
+            self.wield(id, None);
+        }
+        if let Some(on) = gets_on {
+            self.agents.doing[id].channels[0].start(&self.rules.actions, on, &start);
+        }
+    }
+
+    /// He stands beside his horse from now on.
+    fn get_down(&mut self, id: AgentId) {
+        let Some(horse) = self.agents.riding[id].horse else { return };
+        let off = self.rules.mounts.gets_off.and_then(|action| self.rules.actions.get(action));
+        let aside = off.and_then(|action| Some(action.parts.first()?.displace.x));
+        let aside = aside.filter(|aside| *aside != 0.0).unwrap_or(-BESIDE);
+        let frame = self.agents.frame(horse);
+        self.agents.mount(id, None);
+        self.agents.bodies[id].at = frame.at + frame.axes.x_axis * aside;
+        self.agents.bodies[id].speed = Vec3::ZERO;
+        self.note(id, Handled::Dismounted(horse));
+    }
+
+    /// Lets those stand on the ground who have got off by now.
+    pub(crate) fn dismount(&mut self, who: &[AgentId], before: &[Option<u16>]) {
+        let off = self.rules.mounts.gets_off;
+        for (&id, before) in who.iter().zip(before) {
+            let is_done = off.is_some()
+                && *before == off
+                && self.agents.doing[id].channels[0].action() != off
+                && self.agents.is_alive(id);
+            if is_done {
+                self.get_down(id);
+            }
+        }
+    }
+
+    /// Whether a rider holds his lance under his arm: at full gallop, as long as he does nothing else with it.
+    pub fn is_couching(&self, id: AgentId) -> bool {
+        let Some(horse) = self.agents.riding[id].horse else { return false };
+        let doing = &self.agents.doing[id];
+        let kind = self.held(id).and_then(|item| item.of(&self.rules.items));
+        ride::pace(&self.agents.bodies[horse].speed) == 4
+            && doing.attack == Attack::None
+            && doing.defence == Defence::None
+            && doing.channels[1].action().is_none()
+            && kind.is_some_and(|kind| kind.has(itp::COUCHABLE))
+    }
+
+    /// What the rider does with his body then.
+    pub(crate) fn couches(&self, id: AgentId) -> Option<u16> {
+        let which = usize::from(self.shield(id).is_none());
+        self.rules.mounts.lances[which].filter(|_| self.is_couching(id))
+    }
+
+    /// Where the lance of a rider is, from his hand to its end.
+    fn lance(&self, id: AgentId) -> Option<[Vec3; 2]> {
+        let figure = self.rules.figure.as_ref()?;
+        let kind = self.held(id)?;
+        let length = kind.of(&self.rules.items)?.length.clamp(0, 1000) as f32 / 100.0;
+        let bones = self.bones(figure, id);
+        let hand = bones.get(figure.item)?;
+        Some([Vec3::ZERO, Vec3::Y * length].map(|end| hand.transform_point3(end)))
+    }
+
+    /// How far to his right the end of the lance of a rider is who holds it under his arm.
+    pub(crate) fn lance_side(&self, id: AgentId) -> Option<f32> {
+        let [_, end] = self.lance(id).filter(|_| self.is_couching(id))?;
+        let frame = self.agents.frame(id);
+        Some((frame.axes.transpose() * (end - frame.at)).x)
+    }
+
+    /// Finds whom lances meet under the arms of riders. What they do goes with how fast both come together.
+    pub(crate) fn find_lances(&mut self) {
+        let rules = self.rules.clone();
+        let is_ready = |id: &AgentId| {
+            self.is_couching(*id) && self.time - self.agents.doing[*id].charged_at >= AGAIN
+        };
+        let lances: Vec<AgentId> = self.agents.iter().filter(is_ready).collect();
+        if lances.is_empty() {
+            return;
+        }
+        /// Metres from a rider to the end of the longest lance, and to those whom he may have passed.
+        const FAR: f32 = 8.0;
+        let alive = self.agents.iter().filter(|id| self.agents.is_alive(*id));
+        let squares = Squares::new(alive.map(|id| (id, self.agents.frame(id).at)), FAR);
+        for by in lances {
+            let Some(weapon) = self.held(by) else { continue };
+            let Some(kind) = weapon.of(&rules.items) else { continue };
+            let frame = self.agents.frame(by);
+            let Some(blade) = self.lance(by) else { continue };
+            let own_horse = self.agents.riding[by].horse;
+            let good = |to: &AgentId| {
+                *to != by
+                    && Some(*to) != own_horse
+                    && self.relation(by, *to) < 0
+                    && self.seen(by, *to).at.distance(frame.at) < FAR
+            };
+            let touched = squares.near(frame.at).filter(good).find_map(|to| {
+                let own = rules.body(self.agents.kinds[to])?;
+                let bones = self.bones_seen(own, by, to);
+                let thick = self.fighting.thick;
+                let (capsule, at) = shape::touches(blade, thick, &own.capsules, &bones)?;
+                Some((to, own.capsules[capsule].bone, at))
+            });
+            let Some((to, bone, at)) = touched else { continue };
+            self.agents.doing[by].charged_at = self.time;
+            let points = (blade[1] - blade[0]).normalize_or(frame.axes.y_axis);
+            let meets = (self.over_ground(by) - self.over_ground(to)).dot(points).max(0.0);
+            let (raw, hurts) =
+                (kind.thrust.points as f32 * meets * self.horses.couched, kind.thrust.hurts);
+            let from = (frame.at - self.seen(by, to).at).with_z(0.0).normalize_or(Vec3::Y);
+            // Only a shield helps against it.
+            let blocks = self.agents.doing[to].defence == Defence::Blocking;
+            let blocked = blocks && self.holds_off(to, Way::Thrust, from, Some(weapon));
+            let armor = self.armor(to, bone);
+            let damage = if blocked { 0.0 } else { soaked(&self.fighting, raw, hurts, armor) };
+            if blocked && let Some(parried) = rules.mounts.held_off {
+                let start = Start { blend: self.walking.blend, ..Start::default() };
+                self.agents.doing[by].channels[0].start(&rules.actions, parried, &start);
+            }
+            self.blows.push(Blow {
+                by,
+                to,
+                weapon: Some(weapon),
+                missile: None,
+                horse: None,
+                way: Way::Thrust,
+                hurts: if hurts == Hurts::Cut { Hurts::Pierce } else { hurts },
+                raw,
+                damage,
+                at,
+                from,
+                bone,
+                blocked,
+            });
+        }
+    }
+
+    /// The nearest horse that somebody could get, to go there.
+    pub(crate) fn horse_near(&self, id: AgentId, far: f32) -> Option<AgentId> {
+        let at = self.agents.frame(id).at;
+        let way = |horse: AgentId| self.agents.bodies[horse].at.distance(at);
+        let near = |horse: &AgentId| self.can_ride(id, *horse) && way(*horse) < far;
+        let all = self.agents.iter().filter(near);
+        all.min_by(|a, b| way(*a).total_cmp(&way(*b)).then(a.cmp(b)))
+    }
+}

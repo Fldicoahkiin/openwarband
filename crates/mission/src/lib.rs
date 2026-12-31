@@ -19,6 +19,7 @@ mod law;
 mod leaps;
 mod mind;
 mod mission;
+mod mount;
 mod moves;
 mod past;
 mod paths;
@@ -47,6 +48,7 @@ pub use mind::{THINKING, Thinking, Thought, behavior};
 pub use mission::{
     DIVISIONS, Draw, Entry, MOST_AGENTS, MOST_BLOWS, Mission, Orders, Rulebook, TEAMS, Team,
 };
+pub use mount::Mounts;
 pub use moves::{Going, Moves};
 pub use paths::Paths;
 pub use ride::{Horses, RIDING};

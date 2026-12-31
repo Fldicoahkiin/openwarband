@@ -34,6 +34,8 @@ pub(crate) const ON_WEAPON_ATTACK: i64 = -51;
 pub(crate) const ON_MISSILE_HIT: i64 = -52;
 const ON_ITEM_PICKED_UP: i64 = -53;
 const ON_ITEM_DROPPED: i64 = -54;
+const ON_AGENT_MOUNT: i64 = -55;
+const ON_AGENT_DISMOUNT: i64 = -56;
 const ON_ITEM_WIELDED: i64 = -57;
 const ON_ITEM_UNWIELDED: i64 = -58;
 
@@ -386,6 +388,8 @@ impl Machine {
                 Handled::Dropped(item, thing) => (ON_ITEM_DROPPED, vec![item.into(), thing as i64]),
                 Handled::Wielded(item) => (ON_ITEM_WIELDED, vec![item.into()]),
                 Handled::PutAway(item) => (ON_ITEM_UNWIELDED, vec![item.into()]),
+                Handled::Mounted(horse) => (ON_AGENT_MOUNT, vec![horse as i64]),
+                Handled::Dismounted(horse) => (ON_AGENT_DISMOUNT, vec![horse as i64]),
             };
             let values: Vec<i64> = [id as i64].into_iter().chain(values).collect();
             self.event(place, kind, &values);

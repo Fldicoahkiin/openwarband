@@ -5,7 +5,7 @@
 //! which rules he strikes and parries, is not known. All of that is a parameter.
 
 use crate::{
-    Act, AgentId, Attack, Frame, ItemType, Kind, Mission, Orders, Rule, Status, TEAMS,
+    Act, AgentId, Attack, Carry, Frame, ItemType, Kind, Mission, Orders, Rule, Status, TEAMS,
     WEAPON_SLOTS, Way, ride, rules, shoot::flat, step::Squares,
 };
 use glam::{Vec2, Vec3, Vec3Swizzles};
@@ -31,7 +31,13 @@ pub(crate) mod mordr {
     pub const RETREAT: i32 = 14;
 }
 
-pub static THINKING: [Parameter; 13] = [
+pub static THINKING: [Parameter; 14] = [
+    Parameter::number("ai.mounts", 20.0, [0.0, 1000.0], Origin::Unknown, || {
+        say!(
+            "Metres from which somebody goes to a horse without a rider when he is told to ride.",
+            "听到上马的命令时，多少米以内没人骑的马他会过去骑。"
+        )
+    }),
     Parameter::number("ai.thinks", 0.5, [0.02, 60.0], Origin::Unknown, || {
         say!(
             "Seconds until somebody looks again for whom to fight and what to do.",
@@ -110,6 +116,7 @@ pub static THINKING: [Parameter; 13] = [
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Thinking {
     pub thinks: f32,
+    pub mounts: f32,
     pub moves: f32,
     pub guards: f32,
     pub holds: f32,
@@ -129,6 +136,7 @@ impl Thinking {
         let number = |name| parameters.value(name) as f32;
         Self {
             thinks: number("ai.thinks"),
+            mounts: number("ai.mounts"),
             moves: number("ai.moves"),
             guards: number("ai.guards"),
             holds: number("ai.holds"),
@@ -537,6 +545,33 @@ impl Mission {
         orders.map_or(0.0, |orders| self.rows(team as i32, division as i32, orders, count).1)
     }
 
+    /// Gets on or off a horse as he was told: `rordr_` in `header_mission_templates.py`. The answer is the horse
+    /// that he goes to for that.
+    fn ride_as_told(&mut self, id: AgentId) -> Option<AgentId> {
+        const MOUNT: i32 = 1;
+        const DISMOUNT: i32 = 2;
+        let riding = self.agents.riding[id].horse.is_some();
+        match self.orders(id).map_or(0, |orders| orders.riding) {
+            MOUNT if !riding => {
+                if self.horse_ahead(id).is_some() {
+                    self.agents.controls[id].carries = Some(Carry::Mount);
+                }
+                self.horse_near(id, self.thinking.mounts)
+            }
+            DISMOUNT if riding => {
+                self.agents.controls[id].carries = Some(Carry::Mount);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether he stops his horse to get off it.
+    fn stops_to_get_off(&self, id: AgentId) -> bool {
+        self.agents.riding[id].horse.is_some()
+            && self.orders(id).is_some_and(|orders| orders.riding == 2)
+    }
+
     /// What he does at all, and whom he goes for. `taken` says how many others go for whom.
     fn decide(
         &mut self,
@@ -565,6 +600,7 @@ impl Mission {
         let near = enemy.filter(|_| far <= self.thinking.guards);
         let riding = self.agents.riding[id].horse.is_some();
         self.choose_weapon(id, far);
+        let horse = self.ride_as_told(id);
         let fights = match (self.can_shoot(id), riding) {
             (true, false) => behavior::RANGED,
             (true, true) => behavior::RANGED_HORSEBACK,
@@ -590,6 +626,11 @@ impl Mission {
             (behavior::NO_ENEMIES, None, None)
         } else {
             (behavior::HOLD, None, None)
+        };
+        // He gets his horse first.
+        let (behavior, target, place) = match horse.filter(|_| !mind.flees) {
+            Some(horse) => (behavior::GO_TO_POS, None, Some(self.agents.frame(horse))),
+            None => (behavior, target, place),
         };
         // A script may say what he does for a while.
         let own = self.agents.extras(id).and_then(|own| own.behaves);
@@ -770,7 +811,8 @@ impl Mission {
                     Some(theirs + far + around)
                 } else {
                     let before = self.agents.thoughts[id].beyond;
-                    let (goal, beyond) = ride::past(at, theirs, before, self.reach(id));
+                    let side = self.lance_side(id).unwrap_or((self.reach(id) * 0.6).min(1.2));
+                    let (goal, beyond) = ride::past(at, theirs, before, side);
                     self.agents.thoughts[id].beyond = beyond;
                     Some(goal)
                 }
@@ -778,6 +820,7 @@ impl Mission {
             (_, None, Some(place)) => Some(place.at).filter(|place| flat(*place, at) > 2.0),
             _ => None,
         };
+        let goal = goal.filter(|_| !self.stops_to_get_off(id));
         let control = &mut self.agents.controls[id];
         control.go = if goal.is_some() { Vec2::Y } else { Vec2::ZERO };
         if let Some(goal) = goal {
@@ -890,6 +933,11 @@ impl Mission {
             }
         }
         self.agents.controls[id].parry = None;
+        // The lance does it by itself as long as he gallops.
+        if self.is_couching(id) {
+            self.agents.controls[id].attack = None;
+            return;
+        }
         let doing = &self.agents.doing[id];
         let (attack, is_ready) = (doing.attack, doing.channels[1].progress >= 1.0);
         // A strike is where it hits after about a third of a second.
