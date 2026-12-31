@@ -449,3 +449,10 @@ fn a_game_can_have_its_own_way_of_sharing() {
     let found = ["$a", "$b", "$xp", "$dna"].map(|name| global(&machine, name));
     assert_eq!(found, [11, 0, 1100, 2]);
 }
+
+#[test]
+fn a_number_that_is_moved_beyond_its_bits_is_gone_and_only_the_last_byte_counts() {
+    let script = "assign $left 1\nval_lshift $left 64\nassign $right -8\nval_rshift $right 64\nassign $round 5\nval_lshift $round 257\nassign $back 5\nval_rshift $back -1";
+    let wanted = [("$left", 0), ("$right", -1), ("$round", 10), ("$back", 0)];
+    gives("moved", Module::default(), script, wanted);
+}

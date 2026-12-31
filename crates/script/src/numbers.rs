@@ -87,8 +87,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("eq", |m, v| m.get(v, 0) == m.get(v, 1)),
     ("gt", |m, v| m.get(v, 0) > m.get(v, 1)),
     ("is_between", |m, v| (m.get(v, 1)..m.get(v, 2)).contains(&m.get(v, 0))),
-    ("val_lshift", |m, v| change(m, v, |a, b| a.checked_shl(b as u32).unwrap_or(0))),
-    ("val_rshift", |m, v| change(m, v, |a, b| a.checked_shr(b as u32).unwrap_or(0))),
+    // Only the last byte of the number of bits counts.
+    ("val_lshift", |m, v| change(m, v, |a, b| shl(a, b & 0xff))),
+    ("val_rshift", |m, v| change(m, v, |a, b| shr(a, b & 0xff))),
     ("val_add", |m, v| change(m, v, i64::wrapping_add)),
     ("val_sub", |m, v| change(m, v, i64::wrapping_sub)),
     ("val_mul", |m, v| change(m, v, i64::wrapping_mul)),
