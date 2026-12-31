@@ -52,10 +52,23 @@ impl From<io::Error> for Unread {
     }
 }
 
+/// Opens what is there, without following a link and without waiting for anybody.
+#[cfg(unix)]
+fn open(place: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    File::options().read(true).custom_flags(flags).open(place)
+}
+
+#[cfg(not(unix))]
+fn open(place: &Path) -> io::Result<File> {
+    File::open(place)
+}
+
 /// Reads a file of at most so many bytes. A link in its place is not followed, but the folders on the way to it may
 /// be links: many authors have the folder of their plugin somewhere else.
 pub fn read_file(place: &Path, most: u64) -> Result<Vec<u8>, Unread> {
-    // Opening some things already waits for somebody, so this has to come first.
+    // Opening some things already does something, so this has to come first.
     let about = fs::symlink_metadata(place)?;
     if about.is_symlink() {
         return Err(Unread::Link);
@@ -66,7 +79,7 @@ pub fn read_file(place: &Path, most: u64) -> Result<Vec<u8>, Unread> {
     if !about.is_file() {
         return Err(Unread::NoFile);
     }
-    let file = File::open(place)?;
+    let file = open(place)?;
     // Another one may have come in its place since then.
     let about = file.metadata()?;
     if !about.is_file() {
@@ -125,6 +138,17 @@ mod tests {
         assert!(matches!(read_file(&folder.0.join("link"), 3), Err(Unread::Link)));
         symlink(&folder.0, folder.0.join("elsewhere")).unwrap();
         assert_eq!(read_file(&folder.0.join("elsewhere/three"), 3).unwrap(), b"abc");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_comes_in_place_of_a_file_is_neither_followed_nor_waited_for() {
+        let folder = Folder::new("swapped");
+        std::os::unix::fs::symlink("three", folder.0.join("link")).unwrap();
+        assert_eq!(open(&folder.0.join("link")).unwrap_err().raw_os_error(), Some(libc::ELOOP));
+        let pipe = folder.0.join("pipe");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        assert!(!open(&pipe).unwrap().metadata().unwrap().is_file());
     }
 
     #[cfg(unix)]
