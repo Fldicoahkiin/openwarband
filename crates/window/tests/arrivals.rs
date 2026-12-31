@@ -2,6 +2,7 @@
 //!
 //! `OPENWARBAND_GAME` names the folder of the game.
 
+use openwarband_assets::{Library, Vertex};
 use openwarband_play::Language;
 use openwarband_render::DeviceOptions;
 use openwarband_script::Handed;
@@ -69,11 +70,117 @@ fn agents(session: &mut Session) -> [BTreeSet<usize>; 2] {
     [there, seen]
 }
 
+/// A folder of a test, which goes with it.
+struct Pack(PathBuf);
+
+impl Drop for Pack {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A file with one object of this name, in the axes of glTF: Y up, and the front at +Z.
+fn glb(name: &str, vertices: &[Vertex], indices: &[u32]) -> Vec<u8> {
+    let turned = |[x, y, z]: [f32; 3]| [-x, z, y];
+    let mut binary: Vec<u8> = vec![];
+    let mut add = |numbers: &mut dyn Iterator<Item = f32>| {
+        binary.extend(numbers.flat_map(f32::to_le_bytes));
+    };
+    add(&mut vertices.iter().flat_map(|vertex| turned(vertex.position)));
+    add(&mut vertices.iter().flat_map(|vertex| turned(vertex.normal)));
+    add(&mut vertices.iter().flat_map(|vertex| vertex.uv));
+    binary.extend(indices.iter().flat_map(|index| index.to_le_bytes()));
+    let (count, corners) = (vertices.len(), indices.len());
+    let views = [
+        (0, 12 * count),
+        (12 * count, 12 * count),
+        (24 * count, 8 * count),
+        (32 * count, 4 * corners),
+    ];
+    let views =
+        views.map(|(at, size)| format!(r#"{{"buffer":0,"byteOffset":{at},"byteLength":{size}}}"#));
+    let accessor = |view: usize, kind: &str, number: u32, count: usize| {
+        format!(
+            r#"{{"bufferView":{view},"componentType":{number},"count":{count},"type":"{kind}","min":[-99,-99,-99],"max":[99,99,99]}}"#
+        )
+    };
+    let bare = |text: String| text.replace(r#","min":[-99,-99,-99],"max":[99,99,99]"#, "");
+    let accessors = [
+        accessor(0, "VEC3", 5126, count),
+        bare(accessor(1, "VEC3", 5126, count)),
+        bare(accessor(2, "VEC2", 5126, count)),
+        bare(accessor(3, "SCALAR", 5125, corners)),
+    ];
+    let mut json = format!(
+        r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"name":"{name}","mesh":0}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2}},"indices":3,"material":0}}]}}],"materials":[{{"name":"materials/cloth"}}],"accessors":[{}],"bufferViews":[{}],"buffers":[{{"byteLength":{}}}]}}"#,
+        accessors.join(","),
+        views.join(","),
+        binary.len(),
+    );
+    json.push_str(&" ".repeat(json.len().next_multiple_of(4) - json.len()));
+    let word = |n: usize| (n as u32).to_le_bytes();
+    let head = [word(2), word(28 + json.len() + binary.len()), word(json.len())].concat();
+    let end = word(binary.len());
+    [b"glTF", &head[..], b"JSON", json.as_bytes(), &end, b"BIN\0", &binary].concat()
+}
+
+/// A pack with a model for everything that somebody can wear or hold. They are those of the game in another cloth.
+fn wardrobe(library: &Library) -> Pack {
+    let pack =
+        Pack(std::env::temp_dir().join(format!("openwarband-wardrobe-{}", std::process::id())));
+    let folder = pack.0.join("remaster");
+    std::fs::create_dir_all(folder.join("meshes")).unwrap();
+    std::fs::create_dir_all(folder.join("materials/cloth")).unwrap();
+    let mut picture = vec![];
+    let mut encoder = png::Encoder::new(&mut picture, 256, 256);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.write_header().unwrap().write_image_data(&[180; 256 * 256 * 4]).unwrap();
+    std::fs::write(folder.join("materials/cloth/color.png"), picture).unwrap();
+    let names: BTreeSet<String> = library
+        .items
+        .iter()
+        .flat_map(|item| {
+            let right = item.mesh.strip_suffix(['l', 'L']).map(|base| format!("{base}R"));
+            [Some(item.mesh.clone()), right].into_iter().flatten()
+        })
+        .collect();
+    for name in names {
+        let (mut vertices, mut indices) = (vec![], vec![]);
+        for part in library.meshes(&name).unwrap_or_default() {
+            let geometry = part.archive.geometry(part.mesh, None).unwrap();
+            let first = vertices.len() as u32;
+            vertices.extend(geometry.vertices);
+            indices.extend(geometry.indices.iter().map(|index| index + first));
+        }
+        if !indices.is_empty() {
+            let bytes = glb(&name, &vertices, &indices);
+            std::fs::write(folder.join(format!("meshes/{name}.glb")), bytes).unwrap();
+        }
+    }
+    pack
+}
+
 #[test]
 #[ignore = "needs OPENWARBAND_GAME and a graphics card"]
 fn whoever_comes_into_a_battle_is_drawn() {
+    come(None);
+}
+
+#[test]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
+fn whoever_comes_wears_what_a_pack_has() {
+    let game: PathBuf =
+        std::env::var_os("OPENWARBAND_GAME").expect("the folder of the game").into();
+    // A larger one can be named, to see how long it takes.
+    let named = std::env::var_os("OPENWARBAND_REMASTER").map(PathBuf::from);
+    let pack = wardrobe(&Library::open(&game, "Native").unwrap());
+    come(Some(named.as_ref().unwrap_or(&pack.0)));
+}
+
+fn come(remaster: Option<&PathBuf>) {
     let game = std::env::var_os("OPENWARBAND_GAME").expect("the folder of the game");
     let mut setup = setup(game.into());
+    setup.remaster.extend(remaster.cloned());
     let (library, work) = setup.game().unwrap();
     let mut session = Session::new(setup, library.as_ref(), work).unwrap();
     session.drawer.hurry();
@@ -137,5 +244,9 @@ fn whoever_comes_into_a_battle_is_drawn() {
         let [_, seen] = agents(&mut session);
         assert!(!seen.contains(&gone) && seen.contains(&fallen));
         assert!(!session.drawer.stage_mut().unwrap().is_dressed(gone));
+    }
+    if remaster.is_some() {
+        let made = session.drawer.remade().unwrap();
+        assert!(made.meshes.len() > 20 && made.problems.is_empty(), "{made:?}");
     }
 }

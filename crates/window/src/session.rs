@@ -481,7 +481,7 @@ impl<'a> Session<'a> {
             }
         }
         if self.remaster.changed(&self.play.plugins)
-            && let Err(error) = self.show_again()
+            && let Err(error) = self.drawer.forget_map().and_then(|()| self.show_again())
         {
             println!("{error:#}");
         }
@@ -509,9 +509,19 @@ impl<'a> Session<'a> {
         }
         let own = || Folder::new(&campaign.module);
         let folder = self.start.over.as_ref().map_or_else(own, |over| over.folder.clone());
-        if let Err(error) = self.drawer.load_map(game, &folder, &world.parameters) {
-            eprintln!("no map: {error:#}");
-            self.no_map = true;
+        let packs = || self.remaster.packs(&self.play.plugins);
+        match self.drawer.load_map(game, &folder, packs, &world.parameters) {
+            Ok(false) => {}
+            Ok(true) => {
+                let made = self.drawer.map_remade();
+                let trouble =
+                    made.and_then(|made| self.remaster.follow_map(made, &self.play.plugins));
+                self.trouble = trouble.or(self.trouble.take());
+            }
+            Err(error) => {
+                eprintln!("no map: {error:#}");
+                self.no_map = true;
+            }
         }
     }
 

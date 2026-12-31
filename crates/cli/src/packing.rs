@@ -11,7 +11,7 @@ use openwarband_render::PixelFormat;
 use openwarband_table::{Words, say, short};
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -101,11 +101,12 @@ pub fn check(folder: &Path, library: Option<&Library>) -> Result<Value> {
         materials.dedup();
         for material in &materials {
             let known = material.strip_prefix("materials/").unwrap_or(material);
-            if !pack.materials.contains_key(&known.to_ascii_lowercase()) {
+            let is_original = library.is_some_and(|own| own.any_material(material).is_some());
+            if !is_original && !pack.materials.contains_key(&known.to_ascii_lowercase()) {
                 let material = short(material);
                 problems.push(say!(
-                    "{name}.glb needs the material `{material}`, which the pack does not have",
-                    "{name}.glb 要用材质 `{material}`，包里没有"
+                    "{name}.glb needs the material `{material}`, which is not in the pack, and none of the game",
+                    "{name}.glb 要用材质 `{material}`，包里没有，也不是游戏的材质"
                 ));
             }
         }
@@ -120,6 +121,9 @@ pub fn check(folder: &Path, library: Option<&Library>) -> Result<Value> {
                 Some(old) => {
                     let (off, wrong) = apart(old, new);
                     about["metres_off"] = json!(off);
+                    let own = library.meshes(name).unwrap_or_default();
+                    let own: BTreeSet<_> = own.iter().map(|part| &part.mesh.material).collect();
+                    about["original_materials"] = json!(own);
                     if wrong {
                         let cm = off * 100.0;
                         problems.push(say!(

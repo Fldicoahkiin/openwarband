@@ -15,6 +15,7 @@ use openwarband_effects::BatchKind;
 use openwarband_mission::Look;
 use openwarband_model::Room;
 use openwarband_play::{Batch, Blend, BodyId, Figure, Parameters, Point, Wearer, World};
+use openwarband_remaster::Packs;
 use openwarband_render::{
     Affine, Camera, DeviceOptions, Draw, Effects, Fog, Frame, Indices, JointRange, Light,
     LightKind, Material, MaterialId, MeshData, MeshId, Over, Previous, Renderer, ScreenId, Shadows,
@@ -274,26 +275,40 @@ impl<'a> Drawer<'a> {
         }
     }
 
+    /// Lets go of the map, so that it is loaded again when somebody wants to see it.
+    pub fn forget_map(&mut self) -> Result<()> {
+        match self.map.take() {
+            Some(map) => Ok(map.chart.destroy(&mut self.renderer)?),
+            None => Ok(()),
+        }
+    }
+
+    /// What packs have in place of things on the map.
+    pub fn map_remade(&self) -> Option<&FromPacks> {
+        self.map.as_ref().map(|map| map.chart.remade())
+    }
+
     /// Loads the map of the module in this folder, unless it is there and made in the way that the parameters
-    /// say.
+    /// say. True if it was loaded.
     pub fn load_map(
         &mut self,
         game: &'a openwarband_assets::Library,
         module: &Folder,
+        packs: impl FnOnce() -> Packs,
         parameters: &Parameters,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let making = making(parameters);
         if self.map.as_ref().is_some_and(|map| map.chart.making == making) {
-            return Ok(());
+            return Ok(false);
         }
         if let Some(map) = self.map.take() {
             map.chart.destroy(&mut self.renderer)?;
         }
-        let chart = Chart::load(&mut self.renderer, game, module, making)?;
+        let chart = Chart::load(&mut self.renderer, game, module, packs(), making)?;
         println!("the map: {:?}", chart.load_report());
         self.map = Some(Atlas::new(chart));
         self.index = 0;
-        Ok(())
+        Ok(true)
     }
 
     /// Writes what belongs to the map onto its sheet.

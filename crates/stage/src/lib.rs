@@ -1,9 +1,11 @@
 //! Scenes of the game on their way to the renderer: the ground, props, plants, lights, sky and
 //! people. The command line and the window both draw with it.
 
+mod account;
 mod army;
 pub mod day;
 mod flames;
+mod garment;
 mod grass;
 pub mod ground;
 mod looks;

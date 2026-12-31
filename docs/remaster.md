@@ -7,6 +7,8 @@ A remaster is a folder with new models and textures for things that the game alr
 - [Using one](#use)
 - [A barrel, step by step](#first)
 - [Models](#meshes)
+- [What people wear and carry](#worn)
+- [Icons on the campaign map](#icons)
 - [Materials](#materials)
 - [Old materials and textures](#replace)
 - [Several at once](#order)
@@ -57,7 +59,7 @@ This reads every file, compares the size with the original and lists what is wro
 <a id="meshes"></a>
 ## Models
 
-`meshes/<name>.glb` stands in for the mesh of that name with all its parts and all its levels of detail, wherever the game puts it up: as a prop, as an item that lies in a scene, as a plant, or as the room itself. Capital letters make no difference.
+`meshes/<name>.glb` stands in for the mesh of that name with all its parts and all its levels of detail, wherever the game puts it up: as a prop, as an item that somebody has or that lies in a scene, as a horse, as a plant, as an icon on the campaign map, or as the room itself. Capital letters make no difference.
 
 | | |
 |---|---|
@@ -70,6 +72,22 @@ This reads every file, compares the size with the original and lists what is wro
 | Materials | Only their names count, and whether both sides are seen |
 
 Skeletons, animations and vertex colours are not used. What stops people stays that of the original, so keep the outline where they walk or lean.
+
+<a id="worn"></a>
+## What people wear and carry
+
+The name is that of the item's mesh. In `item_kinds1.txt` it comes right after the number of meshes: in ` itm_tutorial_spear Spear Spear 1  spear 0` it is `spear`. Boots and gloves whose name ends in `L` have a second mesh that ends in `R`, and each needs its own file. Something that is thrown may have another mesh while it flies.
+
+You do not tie anything to bones. Put the new armour where the original is, with the arms in the same pose, and the engine lets each of its points follow the bones that the nearest point of the original follows. In the same way it takes over the shape for women and the closed hand. So sleeves, skirts and straps have to lie close to where the original has them.
+
+Some items have a coat of arms painted on them. Where that belongs on yours, give the surface the name of the original's material, without `materials/` before it. `remaster check` prints these names as `original_materials`. All other surfaces keep your materials.
+
+- [ ] Faces, hair and beards cannot be remade
+
+<a id="icons"></a>
+## Icons on the campaign map
+
+They go by the names of the meshes in `map_icons.txt`, such as `player` or `castle_a`. If the original walks or turns, yours goes along with it, in the same way as clothes do.
 
 <a id="materials"></a>
 ## Materials
@@ -149,5 +167,4 @@ A file that cannot be read, a model without its object, or a material without `c
 | A folder | 20,000 files |
 | Links | The folder of the plugin may be a link to somewhere else. Links inside of it are not followed |
 
-- [ ] Icons on the campaign map, and what people wear and carry, cannot be given new models
 - [ ] Trees and grass from a remaster are lit like props, and not from all sides like those of the original

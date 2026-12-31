@@ -2697,6 +2697,7 @@ dependencies = [
  "openwarband-assets",
  "openwarband-layers",
  "openwarband-mcp",
+ "openwarband-module",
  "openwarband-remaster",
  "openwarband-render",
  "openwarband-stage",

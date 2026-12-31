@@ -22,7 +22,7 @@ use openwarband_render::{
 };
 use openwarband_table::Parameters;
 use std::{
-    collections::{HashMap, VecDeque, hash_map::Entry},
+    collections::{BTreeSet, HashMap, VecDeque, hash_map::Entry},
     num::NonZero,
     sync::Arc,
     time::{Duration, Instant},
@@ -154,6 +154,8 @@ struct Piece {
     item: Option<usize>,
     /// It sits on his head, or is his head.
     head: bool,
+    /// Materials of a pack, on which nothing is painted.
+    unpainted: Vec<MaterialId>,
 }
 
 /// Where somebody is whom others move, and his bones as seen from there.
@@ -206,8 +208,10 @@ impl Dressed<'_> {
     /// Gives one of his items this material. `item` is its place in [`Person::items`].
     fn wear(&mut self, item: usize, material: MaterialId) {
         for piece in self.pieces.iter_mut().filter(|piece| piece.item == Some(item)) {
-            let parts = piece.levels.iter_mut().flat_map(|(_, parts)| parts);
-            parts.for_each(|(_, draw)| draw.material = material);
+            let Piece { levels, unpainted, .. } = piece;
+            let parts = levels.iter_mut().flat_map(|(_, parts)| parts);
+            let painted = parts.filter(|(_, draw)| !unpainted.contains(&draw.material));
+            painted.for_each(|(_, draw)| draw.material = material);
         }
     }
 
@@ -443,6 +447,10 @@ impl<'a> Content<'a> {
         // The first one is known when all are drawn.
         let joints = JointRange { first: 0, count: figure.skeleton.bones.len() as u32 };
         for piece in &figure.outfit.pieces {
+            if let Some(remade) = self.remade_piece(piece, figure.skeleton, joints)? {
+                pieces.push(remade);
+                continue;
+            }
             let mut levels = vec![];
             for (level, parts) in &piece.levels {
                 let mut drawn = vec![];
@@ -466,9 +474,94 @@ impl<'a> Content<'a> {
                 }
                 levels.push((*level, drawn));
             }
-            pieces.push(Piece { levels, item: piece.item, head: piece.head });
+            let unpainted = vec![];
+            pieces.push(Piece { levels, item: piece.item, head: piece.head, unpainted });
         }
         Ok(Dressed { figure, pieces, given: None, number: 0, places: vec![] })
+    }
+
+    /// What a pack has in place of something that somebody wears or holds.
+    fn remade_piece(
+        &mut self,
+        piece: &openwarband_assets::Piece,
+        skeleton: &Skeleton,
+        joints: JointRange,
+    ) -> Result<Option<Piece>> {
+        let Some(part) = worn(piece) else { return Ok(None) };
+        let Some(levels) = self.catalog.remade_worn(&piece.name, part.frame) else {
+            return Ok(None);
+        };
+        let anchor = match part.bone {
+            None => Anchor::Skeleton,
+            Some(name) => {
+                Anchor::Bone(skeleton.bone(name).with_context(|| format!("no bone named {name}"))?)
+            }
+        };
+        let joints = if part.bone.is_none() { joints } else { JointRange::default() };
+        let draw = |(mesh, material)| {
+            (anchor, Draw { joints, color: linear(part.color), ..plain(mesh, material) })
+        };
+        let all = levels.iter().flat_map(|(_, parts)| parts).map(|(_, material)| *material);
+        let unpainted = all.filter(|material| self.catalog.is_of_pack(*material)).collect();
+        let levels = levels.into_iter();
+        let levels = levels.map(|(n, parts)| (n, parts.into_iter().map(draw).collect())).collect();
+        Ok(Some(Piece { levels, item: piece.item, head: piece.head, unpainted }))
+    }
+
+    /// Whether what a pack has in place of an item that flies is still being read. It is asked for again until it is
+    /// there.
+    fn is_fetching_missile(&mut self, item: &str) -> bool {
+        let library = self.catalog.library;
+        let flying = library.item(item).ok().map(|item| (item.flying.as_str(), None));
+        self.catalog.is_fetching(flying)
+    }
+
+    /// Gets what packs have for somebody, which threads beside the picture read, and fits it to him, one thing after
+    /// the other, for as long as there is time. True once he has everything, so that dressing him takes no longer than
+    /// without packs. Until then it is asked for again.
+    fn fit(&mut self, person: &Person, until: Instant) -> Result<bool> {
+        if self.catalog.remade.packs.is_empty() {
+            return Ok(true);
+        }
+        let library = self.catalog.library;
+        let figure = Figure::new(library, &mut self.clips, person)?;
+        let pieces = figure.outfit.pieces.iter();
+        let worn_by_him = pieces.map(|piece| {
+            let part = worn(piece);
+            (piece.name.as_str(), part.map(|part| part.frame))
+        });
+        let items = person.items.iter().filter_map(|item| library.item(item).ok());
+        let flying = items.map(|item| (item.flying.as_str(), None));
+        if self.catalog.is_fetching(worn_by_him.chain(flying)) {
+            return Ok(false);
+        }
+        for piece in &figure.outfit.pieces {
+            if Instant::now() >= until {
+                return Ok(false);
+            }
+            if let Some(part) = worn(piece) {
+                self.catalog.remade_worn(&piece.name, part.frame);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The meshes of items, as they are worn, held and thrown.
+    fn meshes_of<'i>(&self, items: impl IntoIterator<Item = &'i str>) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        for item in items.into_iter().filter_map(|item| self.catalog.library.item(item).ok()) {
+            // Boots and gloves have one for each side.
+            let left = item.mesh.strip_suffix(['l', 'L']).map(|base| format!("{base}R"));
+            out.extend(left);
+            out.extend([item.mesh.clone(), item.flying.clone()]);
+        }
+        out
+    }
+
+    /// Reads what packs have in place of these items, before anybody is dressed in them.
+    pub fn read_ahead<'i>(&mut self, items: impl IntoIterator<Item = &'i str>) {
+        let meshes = self.meshes_of(items);
+        self.catalog.look_ahead(&meshes.iter().map(String::as_str).collect());
     }
 
     /// What there is to draw. `spheres` belong to the meshes of the catalog. Without them, nothing is
@@ -556,7 +649,14 @@ impl<'a> Content<'a> {
     /// How an item looks when it flies.
     fn missile(&mut self, item: &str) -> Result<Vec<(MeshId, MaterialId)>> {
         let mut parts = vec![];
-        for mesh in self.catalog.library.meshes(&self.catalog.library.item(item)?.flying)? {
+        let library = self.catalog.library;
+        let name = &library.item(item)?.flying;
+        if let Some((_, finest)) =
+            self.catalog.remade_levels(name, false).and_then(|levels| levels.into_iter().next())
+        {
+            return Ok(finest);
+        }
+        for mesh in library.meshes(name)? {
             let part = Part {
                 mesh,
                 bone: None,
@@ -571,6 +671,12 @@ impl<'a> Content<'a> {
         }
         Ok(parts)
     }
+}
+
+/// The first part of something that a pack may have another model for. Faces and hair stay as they are.
+fn worn<'p, 'a>(piece: &'p openwarband_assets::Piece<'a>) -> Option<&'p Part<'a>> {
+    let part = piece.levels.first()?.1.first()?;
+    (part.shape.is_none() && part.material.is_none()).then_some(part)
 }
 
 /// What there is to draw of some people. `first` is where their joints begin among those of all.
@@ -837,6 +943,10 @@ impl<'a> Stage<'a> {
     /// Makes ready how a thing looks that scripts may put up. Nothing happens if it is ready.
     pub fn bring_thing(&mut self, model: &Model) -> Result<()> {
         let model = self.content.settled(model.clone());
+        // The usual look stays, and this is asked again with the next picture.
+        if self.content.is_fetching_thing(&model) {
+            return Ok(());
+        }
         if self.content.things.takes(&model) {
             let levels = self.content.look_of(&model)?;
             self.waiting.push(Waiting::Thing(model, levels));
@@ -848,6 +958,27 @@ impl<'a> Stage<'a> {
     /// corner.
     pub fn painted(&mut self, name: &str, size: [u32; 2], pixels: Vec<u8>) -> Result<MaterialId> {
         self.content.catalog.painted(name, size, pixels)
+    }
+
+    /// See [`Content::read_ahead`].
+    pub fn read_ahead<'i>(&mut self, items: impl IntoIterator<Item = &'i str>) {
+        self.content.read_ahead(items);
+    }
+
+    /// See [`Content::read_ahead_things`].
+    pub fn read_ahead_things<'m>(&mut self, models: impl IntoIterator<Item = &'m Model>) {
+        self.content.read_ahead_things(models);
+    }
+
+    /// Fits what packs have to somebody who is about to be brought, for as long as there is time. True once he has
+    /// everything.
+    pub fn fit(&mut self, person: &Person, until: Instant) -> Result<bool> {
+        self.content.fit(person, until)
+    }
+
+    /// See [`Content::is_fetching_missile`].
+    pub fn is_fetching_missile(&mut self, item: &str) -> bool {
+        self.content.is_fetching_missile(item)
     }
 
     /// Gets what those who wait are made of, and lets those be seen who have everything. `until` is when the

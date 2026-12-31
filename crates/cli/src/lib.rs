@@ -5,5 +5,5 @@ pub mod picture;
 pub mod tour;
 
 pub use openwarband_stage::{
-    Fire, day, ground, place, resources, scene, solid, stage, things, visuals,
+    Fire, day, ground, map, place, resources, scene, solid, stage, things, visuals,
 };

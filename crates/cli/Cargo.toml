@@ -26,3 +26,6 @@ openwarband-stage.workspace = true
 openwarband-table = { path = "../table" }
 openwarband-version.workspace = true
 openwarband-words.workspace = true
+
+[dev-dependencies]
+openwarband-module.workspace = true

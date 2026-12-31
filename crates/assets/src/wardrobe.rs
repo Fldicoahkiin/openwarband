@@ -38,6 +38,8 @@ pub struct Part<'a> {
 
 /// Something worn or held, or a part of the body.
 pub struct Piece<'a> {
+    /// The name of its mesh.
+    pub name: String,
     /// Levels of detail by number, from 0 for the finest to 4. Some are missing. One of them is drawn.
     pub levels: Vec<(usize, Vec<Part<'a>>)>,
     /// The place of the item that it belongs to in the list of those that somebody wears.
@@ -90,7 +92,8 @@ impl<'a> Tailor<'a> {
         for (level, meshes) in self.library.levels(name)? {
             levels.push((level, meshes.into_iter().map(part).collect()));
         }
-        self.pieces.push(Piece { levels, item: self.item, head: style.bone == Some("head") });
+        let head = style.bone == Some("head");
+        self.pieces.push(Piece { name: name.to_owned(), levels, item: self.item, head });
         Ok(())
     }
 

@@ -6,6 +6,7 @@ use crate::{
 };
 use anyhow::Result;
 use glam::Affine3A;
+use openwarband_assets::Library;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -99,6 +100,16 @@ impl Things {
     }
 }
 
+/// The mesh that a thing usually has.
+fn mesh_of<'l>(library: &'l Library, model: &Model) -> Option<&'l str> {
+    match model {
+        Model::Prop(name) | Model::Changed { prop: name, .. } => {
+            library.prop(name).ok()?.mesh.as_deref()
+        }
+        Model::Item(name) => Some(&library.item(name).ok()?.mesh),
+    }
+}
+
 impl Content<'_> {
     /// The same with a frame that the mesh of the prop has: the nearest one. Without any, it looks as usual.
     pub(crate) fn settled(&mut self, model: Model) -> Model {
@@ -119,6 +130,19 @@ impl Content<'_> {
             None if paints.is_empty() => Model::Prop(prop),
             frame => Model::Changed { prop, frame, paints },
         }
+    }
+
+    /// Whether what a pack has in place of a thing is still being read. It is asked for again until it is there.
+    pub(crate) fn is_fetching_thing(&mut self, model: &Model) -> bool {
+        let mesh = mesh_of(self.catalog.library, model);
+        self.catalog.is_fetching(mesh.map(|mesh| (mesh, None)))
+    }
+
+    /// Reads what packs have in place of these things, before any of them is made ready.
+    pub fn read_ahead_things<'m>(&mut self, models: impl IntoIterator<Item = &'m Model>) {
+        let library = self.catalog.library;
+        let meshes = models.into_iter().filter_map(|model| mesh_of(library, model)).collect();
+        self.catalog.look_ahead(&meshes);
     }
 
     /// What a thing is made of. Something without a look is not seen.

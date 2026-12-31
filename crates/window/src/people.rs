@@ -59,21 +59,36 @@ impl People {
             };
             new.sort_by_cached_key(|(agent, _)| far(*agent).to_bits());
             let until = (!patient).then(|| Instant::now() + SHARE);
+            if patient && let Some(stage) = drawer.stage_mut() {
+                let world = host.world();
+                let all = new.iter().filter_map(|(agent, _)| world.soldier(*agent));
+                let items: HashSet<String> =
+                    all.flat_map(|own| own.items).map(|(_, item)| item).collect();
+                stage.read_ahead(items.iter().map(String::as_str));
+            }
             for (agent, looks) in new {
+                let soldier = host.world().soldier(agent);
                 // Whoever nobody can dress fights all the same, and is not tried again.
                 self.looks.insert(agent, looks);
-                let soldier = host.world().soldier(agent);
-                if let Some(soldier) = soldier
-                    && let Err(error) = self.dress(host, drawer, game, soldier)
-                {
-                    println!("agent {agent}: {error:#}");
+                let dressed =
+                    soldier.map_or(Ok(true), |own| self.dress(host, drawer, game, own, until));
+                match dressed {
+                    Ok(true) => {}
+                    // Not everything that he has on is ready, and he is tried again with the next picture.
+                    Ok(false) => _ = self.looks.remove(&agent),
+                    Err(error) => println!("agent {agent}: {error:#}"),
                 }
                 if until.is_some_and(|until| Instant::now() >= until) {
                     break;
                 }
             }
             for item in host.world().missile_items() {
-                drawer.bring_missile(item)?;
+                // Whoever has it is still new as long as this is so.
+                let waits = !patient
+                    && drawer.stage_mut().is_some_and(|stage| stage.is_fetching_missile(&item));
+                if !waits {
+                    drawer.bring_missile(item)?;
+                }
             }
         }
         // At the beginning, all that scripts may put up, so that nobody has to wait for it later.
@@ -87,6 +102,9 @@ impl People {
             }
         };
         drop(world);
+        if patient && let Some(stage) = drawer.stage_mut() {
+            stage.read_ahead_things(&things);
+        }
         things.iter().for_each(|thing| drawer.bring_thing(thing));
         drawer.supply((!patient).then(|| Instant::now() + SHARE))
     }
@@ -97,7 +115,23 @@ impl People {
         drawer: &mut Drawer<'a>,
         game: &'a Library,
         soldier: Soldier,
-    ) -> Result<()> {
+        until: Option<Instant>,
+    ) -> Result<bool> {
+        let Soldier { agent, skin, face, is_horse, .. } = soldier;
+        let skin = game.skins.get(skin).or(game.skins.first());
+        let (places, items) = soldier.items.iter().cloned().unzip();
+        let person = Person {
+            skin: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
+            items,
+            horse: is_horse,
+            face: Some(face),
+            ..Person::default()
+        };
+        if let (Some(until), Some(stage)) = (until, drawer.stage_mut())
+            && !stage.fit(&person, until)?
+        {
+            return Ok(false);
+        }
         let (coats, paintings) = host.coats(slice::from_ref(&soldier));
         let bones = host.world().bones_of(&soldier);
         let mut materials = vec![];
@@ -116,19 +150,9 @@ impl People {
             };
             materials.extend(material.map(|material| (item, material)));
         }
-        let Soldier { agent, skin, face, is_horse, items } = soldier;
-        let skin = game.skins.get(skin).or(game.skins.first());
-        let (places, items) = items.into_iter().unzip();
-        let person = Person {
-            skin: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
-            items,
-            horse: is_horse,
-            face: Some(face),
-            ..Person::default()
-        };
-        let Some(stage) = drawer.stage_mut() else { return Ok(()) };
+        let Some(stage) = drawer.stage_mut() else { return Ok(true) };
         stage.bring(agent, &person, places, bones)?;
         materials.into_iter().for_each(|(item, material)| stage.wear(item, material));
-        Ok(())
+        Ok(true)
     }
 }

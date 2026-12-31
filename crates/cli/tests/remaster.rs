@@ -2,16 +2,17 @@
 
 mod support;
 
-use glam::Affine3A;
+use glam::{Affine3A, Vec2};
 use openwarband::{
     day,
+    map::{Chart, Making},
     resources::Pace,
-    scene::{Place, Scene},
+    scene::{Person, Place, Scene},
     solid::Solid,
     stage::{Content, Stage},
     things::{Model, Moved},
 };
-use openwarband_assets::Library;
+use openwarband_assets::{Item, ItemKind, Library};
 use openwarband_remaster::{Pack, Packs};
 use openwarband_render::{DeviceOptions, Renderer};
 use std::{collections::BTreeMap, fs, path::PathBuf, sync::Arc, time::Duration};
@@ -40,10 +41,15 @@ impl Folder {
 
     /// A picture of one colour.
     fn paint(&self, file: &str) -> &Self {
+        self.paint_large(file, 4)
+    }
+
+    fn paint_large(&self, file: &str, side: u32) -> &Self {
         let mut bytes = vec![];
-        let mut encoder = png::Encoder::new(&mut bytes, 4, 4);
+        let mut encoder = png::Encoder::new(&mut bytes, side, side);
         encoder.set_color(png::ColorType::Rgba);
-        encoder.write_header().unwrap().write_image_data(&[200; 64]).unwrap();
+        let pixels = vec![200; (side * side * 4) as usize];
+        encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
         self.write(file, &bytes)
     }
 
@@ -54,15 +60,25 @@ impl Folder {
 
 /// A barrel of one triangle, with this material.
 fn barrel(material: &str) -> Vec<u8> {
-    let corners = [[0.4f32, -0.5, 0.0], [-0.4, -0.5, 0.0], [0.0, 0.4, 0.0]];
+    model("barrel", material)
+}
+
+fn model(name: &str, material: &str) -> Vec<u8> {
+    dense(name, material, 1)
+}
+
+/// The same triangle so many times.
+fn dense(name: &str, material: &str, triangles: usize) -> Vec<u8> {
+    let corners = [[0.4f32, -0.5, 0.0], [-0.4, -0.5, 0.0], [0.0, 0.4, 0.0]].repeat(triangles);
+    let (count, size) = (corners.len(), corners.len() * 12);
     let binary: Vec<u8> = corners.as_flattened().iter().flat_map(|c| c.to_le_bytes()).collect();
     let mut json = format!(
-        r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"name":"barrel","mesh":0}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"material":0}}]}}],"materials":[{{"name":"{material}"}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-0.4,-0.5,0],"max":[0.4,0.4,0]}}],"bufferViews":[{{"buffer":0,"byteLength":36}}],"buffers":[{{"byteLength":36}}]}}"#
+        r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"name":"{name}","mesh":0}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0}},"material":0}}]}}],"materials":[{{"name":"{material}"}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":{count},"type":"VEC3","min":[-0.4,-0.5,0],"max":[0.4,0.4,0]}}],"bufferViews":[{{"buffer":0,"byteLength":{size}}}],"buffers":[{{"byteLength":{size}}}]}}"#
     );
     json.push_str(&" ".repeat(json.len().next_multiple_of(4) - json.len()));
     let word = |n: usize| (n as u32).to_le_bytes();
-    let head = [word(2), word(28 + json.len() + 36), word(json.len())].concat();
-    [b"glTF", &head[..], b"JSON", json.as_bytes(), &word(36), b"BIN\0", &binary].concat()
+    let head = [word(2), word(28 + json.len() + size), word(json.len())].concat();
+    [b"glTF", &head[..], b"JSON", json.as_bytes(), &word(size), b"BIN\0", &binary].concat()
 }
 
 fn village(library: &Library) -> Scene {
@@ -155,7 +171,14 @@ fn what_comes_into_a_scene_later_has_its_new_model_too() {
     assert!(stage.content().remade().meshes.is_empty());
 
     let model = Model::Prop("spr_barrel".into());
-    stage.bring_thing(&model).unwrap();
+    // It is read by a thread beside the picture, and asked for with each picture until then.
+    for _ in 0..1000 {
+        stage.bring_thing(&model).unwrap();
+        if stage.content().remade().meshes.contains_key("barrel") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(stage.supply(&mut renderer, None).unwrap());
     let moment = |stage: &Stage| stage.content().moment(0.0, None, None).draws.len();
     let before = moment(&stage);
@@ -166,4 +189,116 @@ fn what_comes_into_a_scene_later_has_its_new_model_too() {
     assert!(report.meshes.contains_key("barrel") && report.problems.is_empty(), "{report:?}");
     assert!(report.megabytes > 0.0);
     stage.destroy(&mut renderer).unwrap();
+}
+
+#[test]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
+fn textures_that_are_read_at_the_same_time_share_one_room() {
+    let library = support::library();
+    let place = Place { scene: "scn_town_1_tavern".into(), ..Default::default() };
+    let scene = day::visit(&library, place, [64, 64]).unwrap();
+    let there = Content::with(&library, Packs::default(), &scene).unwrap();
+    let there: Vec<_> = there.catalog.meshes.iter().map(|own| own.name.to_lowercase()).collect();
+    let new = library.props.iter().filter_map(|prop| Some((prop, prop.mesh.as_ref()?)));
+    let new = new.filter(|(prop, mesh)| {
+        !prop.invisible() && library.meshes(mesh).is_ok() && !there.contains(&mesh.to_lowercase())
+    });
+    let new: BTreeMap<_, _> = new.map(|(prop, mesh)| (mesh.to_lowercase(), prop)).collect();
+    let new: Vec<_> = new.into_iter().take(8).collect();
+    let folder = Folder::new("room");
+    for (n, (mesh, _)) in new.iter().enumerate() {
+        folder.write(&format!("meshes/{mesh}.glb"), &model(mesh, &format!("materials/wood{n}")));
+        folder.paint_large(&format!("materials/wood{n}/color.png"), 512);
+    }
+    let mut packs = folder.packs();
+    packs.room = 4 << 20;
+    let mut renderer = Renderer::new(&DeviceOptions::default()).unwrap();
+    let content = Content::with(&library, packs, &scene).unwrap();
+    let pace = Pace { per_frame: Duration::MAX };
+    let mut stage = Stage::load(&mut renderer, content, &scene, pace, |_| Ok(())).unwrap();
+    for _ in 0..1000 {
+        for (_, prop) in &new {
+            stage.bring_thing(&Model::Prop(prop.name.clone())).unwrap();
+        }
+        if stage.content().remade().meshes.len() == new.len() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(stage.supply(&mut renderer, None).unwrap());
+    let report = stage.content().remade();
+    assert!(report.meshes.len() == 8 && report.problems.is_empty(), "{report:?}");
+    // Each takes 1.4 MB as it is.
+    assert!(report.smaller > 0 && report.megabytes < 4.2, "{report:?}");
+    stage.destroy(&mut renderer).unwrap();
+}
+
+#[test]
+#[ignore = "needs OPENWARBAND_GAME"]
+fn people_wear_what_a_pack_has() {
+    let library = support::library();
+    let folder = Folder::new("worn");
+    // A coat, a sword and boots, and a shield that somebody paints.
+    let kinds = [ItemKind::Body, ItemKind::Melee, ItemKind::Foot];
+    let items = kinds.map(|kind| {
+        let one = |item: &&Item| {
+            item.kind == kind
+                && !item.mesh.ends_with(['l', 'L'])
+                && library.meshes(&item.mesh).is_ok()
+        };
+        library.items.iter().find(one).unwrap()
+    });
+    for item in items {
+        folder.write(&format!("meshes/{}.glb", item.mesh), &model(&item.mesh, "materials/wood"));
+    }
+    folder.paint("materials/wood/color.png");
+    let shield = library
+        .items
+        .iter()
+        .find(|item| {
+            library.meshes(&item.mesh).is_ok_and(|own| own[0].mesh.material.starts_with("tableau_"))
+        })
+        .unwrap();
+    let painted = &library.meshes(&shield.mesh).unwrap()[0].mesh.material;
+    folder.write(&format!("meshes/{}.glb", shield.mesh), &model(&shield.mesh, painted));
+    let dressed = items.iter().chain([&shield]).map(|item| item.id.clone()).collect();
+    let person = Person { items: dressed, ..Default::default() };
+    let scene = Scene { people: vec![person], ..Default::default() };
+    let content = Content::with(&library, folder.packs(), &scene).unwrap();
+    let report = content.remade();
+    assert!(report.problems.is_empty(), "{report:?}");
+    let mut wanted: Vec<_> =
+        items.iter().chain([&shield]).map(|item| item.mesh.to_ascii_lowercase()).collect();
+    wanted.sort();
+    assert_eq!(report.meshes.keys().cloned().collect::<Vec<_>>(), wanted);
+    // The material of the shield is that of the game, so that a coat of arms can be painted on it.
+    assert!(content.catalog.materials.iter().any(|(name, _)| name == painted));
+}
+
+#[test]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
+fn icons_of_the_map_have_new_models() {
+    let library = support::library();
+    let folder = Folder::new("map");
+    folder.write("meshes/player.glb", &model("player", "materials/wood"));
+    // It has more corners in all of its frames than icons may have together.
+    let large = dense("player_horseman", "materials/wood", 200_000);
+    folder.write("meshes/player_horseman.glb", &large);
+    folder.paint("materials/wood/color.png");
+    let module = openwarband_module::Folder::new(support::game().join("Modules/Native"));
+    let making = Making {
+        reach: 8.0,
+        sea: (0.0, Vec2::ZERO),
+        river: (0.0, Vec2::ZERO),
+        trees: 0.0,
+        tree_size: 1.0,
+        tree_kinds: [1; 4],
+    };
+    let mut renderer = Renderer::new(&DeviceOptions::default()).unwrap();
+    let chart = Chart::load(&mut renderer, &library, &module, folder.packs(), making).unwrap();
+    let report = chart.remade();
+    let [[problem, _]] = &report.problems[..] else { panic!("{report:?}") };
+    assert!(problem.starts_with("the icon player_horseman stands still"), "{problem}");
+    assert_eq!(report.meshes.keys().collect::<Vec<_>>(), ["player", "player_horseman"]);
+    chart.destroy(&mut renderer).unwrap();
 }

@@ -158,7 +158,7 @@ impl Kept {
 
 /// Triangles of a mesh, sorted into boxes.
 #[derive(Debug, Default)]
-struct Tree {
+pub(crate) struct Tree {
     boxes: Vec<Branch>,
     order: Vec<u32>,
 }
@@ -174,7 +174,7 @@ struct Branch {
 }
 
 impl Tree {
-    fn new(mesh: &MeshContent) -> Self {
+    pub fn new(mesh: &MeshContent) -> Self {
         let corners = |t: u32| {
             let at = t as usize * 3;
             [0, 1, 2].map(|n| Vec3::from(mesh.vertices[mesh.indices[at + n] as usize].position))
@@ -214,7 +214,7 @@ impl Tree {
     }
 
     /// Calls `each` with the triangles whose boxes touch this one.
-    fn near(&self, low: Vec3, high: Vec3, mut each: impl FnMut(u32)) {
+    pub fn near(&self, low: Vec3, high: Vec3, mut each: impl FnMut(u32)) {
         let mut open = vec![0];
         while let Some(at) = open.pop() {
             let Some(branch) = self.boxes.get(at) else { continue };
@@ -234,7 +234,7 @@ impl Tree {
 /// Shares of the corners at the point of a triangle that is nearest to another point.
 ///
 /// Ericson, "Real-Time Collision Detection", 2005, section 5.1.5.
-fn nearest([a, b, c]: [Vec3; 3], p: Vec3) -> [f32; 3] {
+pub(crate) fn nearest([a, b, c]: [Vec3; 3], p: Vec3) -> [f32; 3] {
     let (ab, ac) = (b - a, c - a);
     let (d1, d2) = (ab.dot(p - a), ac.dot(p - a));
     if d1 <= 0.0 && d2 <= 0.0 {

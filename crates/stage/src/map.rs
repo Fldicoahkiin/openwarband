@@ -5,10 +5,12 @@
 
 use crate::{
     flames::{Added, FIRST_COLOR, Flames, Flow as PourAs, Sprites},
+    garment::Garment,
     map_ground::{self, Coat, Flow, Lay, Relief},
     map_light::{self, Weather},
     map_trees::{self, Growth, WOODS},
-    resources::{self, Catalog, LoadReport, Loaded, MeshContent, MeshSource, Pace},
+    remade::FromPacks,
+    resources::{self, Catalog, LoadReport, Loaded, MeshContent, Pace, Remake},
     scene::{Effects, Scene, Shadows},
     stage::Moment,
 };
@@ -16,10 +18,12 @@ use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use openwarband_assets::{Library, Located, Part};
 use openwarband_module::{Folder, Row};
+use openwarband_remaster::Packs;
 use openwarband_render::{
     Affine, Alpha, Camera, Draw, Frame, Indices, JointRange, Light, Material, MaterialId, MeshData,
     MeshId, Previous, Renderer, StrokeKind, TransparentOrder, Vertex,
 };
+use openwarband_table::{Words, say};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     f32::consts::TAU,
@@ -32,6 +36,8 @@ const NO_SHADOW: i64 = 1;
 const MOST_ICONS: usize = 10_000;
 /// The mesh above a battle.
 const BATTLE: &str = "battle_icon";
+/// Corners of all frames of all icons that move, some 150 MB of them. Those of Native have 140,000.
+const MOST_CORNERS: usize = 2_000_000;
 /// Scripts count how an extra icon moves in hundredths, as they do unless they say otherwise.
 const HUNDREDTHS: f32 = 0.01;
 /// Pictures of moving water that are shown each second, as in scenes.
@@ -81,8 +87,8 @@ struct Spread {
 }
 
 /// A line of `map_icons.txt`.
-struct Icon<'a> {
-    parts: Vec<IconPart<'a>>,
+struct Icon {
+    parts: Vec<IconPart>,
     scale: f32,
     /// Where a banner stands beside it.
     offset: Vec3,
@@ -90,12 +96,27 @@ struct Icon<'a> {
     top: f32,
 }
 
-struct IconPart<'a> {
+struct IconPart {
     mesh: MeshId,
     material: MaterialId,
-    source: Located<'a>,
-    /// How it moves, once it has moved. Many meshes do not.
-    gait: Option<Option<Gait>>,
+    /// Its place in [`Gaits`].
+    gait: usize,
+}
+
+/// Where the pictures of a mesh that moves come from.
+enum Moves<'a> {
+    Original(Located<'a>),
+    /// A new model goes where all parts of the original go.
+    Remade(Vec<Located<'a>>, Remake),
+}
+
+/// How the icons of a map move. Each mesh is there once, however many icons have it.
+struct Gaits<'a> {
+    known: HashMap<(String, usize), usize>,
+    /// Where its frames come from, and what it is like once it has moved. Many meshes do not.
+    all: Vec<(Moves<'a>, Option<Option<Gait>>)>,
+    /// Corners that there is still room for.
+    room: usize,
 }
 
 /// The pictures of a mesh that moves, one after the other. Everybody with the same icon walks in step.
@@ -114,7 +135,8 @@ pub struct Chart<'a> {
     loaded: Loaded,
     lights: Vec<Light>,
     ground: Vec<Spread>,
-    icons: Vec<Icon<'a>>,
+    icons: Vec<Icon>,
+    gaits: Gaits<'a>,
     battle: Vec<(MeshId, MaterialId)>,
     flames: Flames,
     /// What stands on the map now, by names that stay from picture to picture.
@@ -183,8 +205,8 @@ fn spread(catalog: &mut Catalog, piece: MeshContent, materials: Vec<MaterialId>)
     Spread { mesh: catalog.made("the ground of the map", piece), materials, flow: Vec2::ZERO }
 }
 
-impl<'a> Icon<'a> {
-    fn new(catalog: &mut Catalog<'a>, row: &Row) -> Result<Self> {
+impl Icon {
+    fn new<'a>(catalog: &mut Catalog<'a>, gaits: &mut Gaits<'a>, row: &Row) -> Result<Self> {
         let library = catalog.library;
         let real = |name| row.real(name).unwrap_or(0.0) as f32;
         let mut icon = Self {
@@ -196,7 +218,18 @@ impl<'a> Icon<'a> {
         let name = row.text("mesh").map(|name| name.show().into_owned()).unwrap_or_default();
         let casts = row.whole("flags").unwrap_or(0) & NO_SHADOW == 0;
         let meshes = catalog.found(library.meshes(&name))?.unwrap_or_default();
-        for source in meshes {
+        if let Some((_, finest)) =
+            catalog.remade_levels(&name, false).and_then(|levels| levels.into_iter().next())
+        {
+            let parts = finest.into_iter().zip(catalog.finest_of(&name));
+            for (n, ((mesh, material), remake)) in parts.enumerate() {
+                let material = if casts { material } else { without_shadow(catalog, material) };
+                let gait = gaits.place(&name, n, || Moves::Remade(meshes.clone(), remake));
+                icon.parts.push(IconPart { mesh, material, gait });
+            }
+            return Ok(icon);
+        }
+        for (n, source) in meshes.into_iter().enumerate() {
             let part = Part {
                 mesh: source,
                 bone: None,
@@ -207,55 +240,91 @@ impl<'a> Icon<'a> {
                 shape: None,
             };
             let known = catalog.material(source, &source.mesh.material, false)?;
-            let (name, look) = catalog.materials[known.0 as usize].clone();
-            let material = match casts {
-                true => known,
-                false => {
-                    let look = Material { casts_shadow: false, ..look };
-                    let same =
-                        catalog.materials.iter().position(|other| *other == (name.clone(), look));
-                    same.map(|n| MaterialId(n as u32))
-                        .unwrap_or_else(|| catalog.add_material(&name, look))
-                }
-            };
-            icon.parts.push(IconPart { mesh: catalog.mesh(&part), material, source, gait: None });
+            let material = if casts { known } else { without_shadow(catalog, known) };
+            let gait = gaits.place(&name, n, || Moves::Original(source));
+            icon.parts.push(IconPart { mesh: catalog.mesh(&part), material, gait });
         }
         Ok(icon)
     }
 }
 
-impl Gait {
-    /// Reads all pictures of a mesh. The first one is that of somebody who stands, and the others go round. None
-    /// for a mesh that does not move.
-    fn new(renderer: &mut Renderer, part: Located) -> Result<Option<Self>> {
-        let [_, frames @ ..] = &part.mesh.frames[..] else { return Ok(None) };
-        if frames.len() < 2
-            || !frames.is_sorted_by(|a, b| a <= b)
-            || frames.first() == frames.last()
-        {
-            return Ok(None);
-        }
-        let mut poses = vec![];
-        let mut indices = vec![];
-        for frame in frames {
-            let source = MeshSource::Game {
-                mesh: part,
-                frame: Some(*frame),
-                mirror: false,
-                even: false,
-                turned: false,
-                fresh: None,
-                shape: None,
-            };
-            let content = source.content()?;
-            indices = content.indices;
-            poses.push(content.vertices);
-        }
-        let data = MeshData { vertices: &poses[0], indices: Indices::U32(&indices), dynamic: true };
-        let mesh = renderer.create_mesh(&data)?;
-        Ok(Some(Self { times: frames.iter().map(|time| *time as f32).collect(), poses, mesh }))
+/// The same material on something that throws no shadow.
+fn without_shadow(catalog: &mut Catalog, material: MaterialId) -> MaterialId {
+    let (name, look) = catalog.materials[material.0 as usize].clone();
+    let look = Material { casts_shadow: false, ..look };
+    let same = catalog.materials.iter().position(|other| *other == (name.clone(), look));
+    same.map(|n| MaterialId(n as u32)).unwrap_or_else(|| catalog.add_material(&name, look))
+}
+
+impl<'a> Gaits<'a> {
+    /// The place of a part of a mesh of this name. All icons that have it go through it together.
+    fn place(&mut self, name: &str, part: usize, source: impl FnOnce() -> Moves<'a>) -> usize {
+        let next = self.all.len();
+        *self.known.entry((name.to_ascii_lowercase(), part)).or_insert_with(|| {
+            self.all.push((source(), None));
+            next
+        })
     }
 
+    /// Reads all pictures of a mesh, unless they are there. One that has too many corners in all of them stands still,
+    /// and the answer says so.
+    fn learn(&mut self, renderer: &mut Renderer, at: usize) -> Result<Option<Words>> {
+        let (source, gait @ None) = &mut self.all[at] else { return Ok(None) };
+        let gait = gait.insert(None);
+        let Some((part, frames)) = source.frames() else { return Ok(None) };
+        let content = match source {
+            Moves::Original(part) => MeshContent::of_game(*part, Some(frames[0]))?,
+            Moves::Remade(_, remake) => remake.clone().content(),
+        };
+        let corners = content.vertices.len().saturating_mul(frames.len());
+        if corners > self.room {
+            let (name, room, count) = (&part.mesh.name, self.room, frames.len());
+            return Ok(Some(say!(
+                "the icon {name} stands still: {corners} corners in its {count} frames are too many, and there is room for {room}",
+                "图标 {name} 不会动：{count} 帧一共 {corners} 个顶点，太多了，只剩 {room} 个的位置"
+            )));
+        }
+        self.room -= corners;
+        let poses = match source {
+            Moves::Original(part) => {
+                let others =
+                    frames[1..].iter().map(|frame| MeshContent::of_game(*part, Some(*frame)));
+                let others = others.map(|content| Ok(content?.vertices));
+                [Ok(content.vertices)].into_iter().chain(others).collect::<Result<Vec<_>>>()?
+            }
+            Moves::Remade(parts, _) => Garment::poses(parts, &content, frames)?,
+        };
+        let indices = Indices::U32(&content.indices);
+        let mesh =
+            renderer.create_mesh(&MeshData { vertices: &poses[0], indices, dynamic: true })?;
+        let times = frames.iter().map(|time| *time as f32).collect();
+        *gait = Some(Gait { times, poses, mesh });
+        Ok(None)
+    }
+
+    /// The mesh of something that moves.
+    fn mesh(&self, at: usize) -> Option<MeshId> {
+        self.all[at].1.as_ref()?.as_ref().map(|gait| gait.mesh)
+    }
+}
+
+impl<'a> Moves<'a> {
+    /// The frames of a mesh that moves, but for the first one, which is that of somebody who stands. The others go
+    /// round.
+    fn frames(&self) -> Option<(Located<'a>, &'a [i32])> {
+        let part = match self {
+            Self::Original(part) => *part,
+            Self::Remade(parts, _) => *parts.first()?,
+        };
+        let [_, frames @ ..] = &part.mesh.frames[..] else { return None };
+        let goes_round = frames.len() > 1
+            && frames.is_sorted_by(|a, b| a <= b)
+            && frames.first() != frames.last();
+        goes_round.then_some((part, frames))
+    }
+}
+
+impl Gait {
     /// The mesh at a moment, in the unit in which its file counts time.
     fn at(&self, time: f32) -> Vec<Vertex> {
         let (first, last) = (self.times[0], self.times[self.times.len() - 1]);
@@ -275,32 +344,20 @@ impl Gait {
     }
 }
 
-impl IconPart<'_> {
-    /// Brings its mesh to a moment.
-    fn walk(&mut self, renderer: &mut Renderer, time: f32) -> Result<()> {
-        if self.gait.is_none() {
-            self.gait = Some(Gait::new(renderer, self.source)?);
-        }
-        if let Some(Some(gait)) = &self.gait {
-            renderer.update_mesh(gait.mesh, &gait.at(time))?;
-        }
-        Ok(())
-    }
-}
-
 impl<'a> Chart<'a> {
     /// Loads the map of a module.
     pub fn load(
         renderer: &mut Renderer,
         library: &'a Library,
         module: &Folder,
+        packs: Packs,
         making: Making,
     ) -> Result<Self> {
         let table = |file| module.table(file).map_err(|problem| anyhow::anyhow!("{problem}"));
         let relief = Relief::read(&table("map.txt")?).context("map.txt")?;
         let flow = |(turn, speed): (f32, Vec2)| Flow { turn: turn.to_radians(), speed };
         let lay = Lay { reach: making.reach, sea: flow(making.sea), river: flow(making.river) };
-        let mut catalog = Catalog::new(library);
+        let mut catalog = Catalog::with(library, packs);
         let mut ground = lay_ground(&mut catalog, map_ground::coats(&relief, &lay))?;
         let growth =
             Growth { dense: making.trees, size: making.tree_size, kinds: making.tree_kinds };
@@ -310,8 +367,12 @@ impl<'a> Chart<'a> {
         let icons = table("map_icons.txt")?;
         let rows = icons.rows("icons");
         ensure!(rows.len() <= MOST_ICONS, "{} icons in map_icons.txt", rows.len());
+        let names: Vec<String> =
+            rows.iter().filter_map(|row| Some(row.text("mesh")?.show().into_owned())).collect();
+        catalog.look_ahead(&names.iter().map(String::as_str).collect());
+        let mut gaits = Gaits { known: HashMap::new(), all: vec![], room: MOST_CORNERS };
         let icons: Result<Vec<Icon>> =
-            rows.iter().map(|row| Icon::new(&mut catalog, row)).collect();
+            rows.iter().map(|row| Icon::new(&mut catalog, &mut gaits, row)).collect();
         let mut icons = icons?;
         let mut battle = vec![];
         for mesh in catalog.found(library.meshes(BATTLE))?.unwrap_or_default() {
@@ -333,7 +394,7 @@ impl<'a> Chart<'a> {
         let wanted: HashSet<MeshId> =
             icons.iter().flat_map(|icon| icon.parts.iter().map(|part| part.mesh)).collect();
         let pace = Pace { per_frame: Duration::MAX };
-        let loaded = resources::load(renderer, &mut catalog, &wanted, pace, |_| Ok(()))?;
+        let mut loaded = resources::load(renderer, &mut catalog, &wanted, pace, |_| Ok(()))?;
         if !catalog.missing.is_empty() {
             println!("not in the game: {:?}", catalog.missing);
         }
@@ -350,6 +411,14 @@ impl<'a> Chart<'a> {
                 let top = heights.map(|vertex| vertex.position[2]).fold(0.0, f32::max);
                 icon.top = icon.top.max(top * icon.scale);
                 (part.mesh, part.material) = (mesh(part.mesh), material(part.material));
+            }
+        }
+        for at in 0..gaits.all.len() {
+            // Fitting a new model takes longer than a picture has time for.
+            if matches!(gaits.all[at].0, Moves::Remade(..))
+                && let Some(why) = gaits.learn(renderer, at)?
+            {
+                loaded.report.remaster.tell(why);
             }
         }
         for (id, look) in &mut battle {
@@ -370,6 +439,7 @@ impl<'a> Chart<'a> {
             lights: vec![],
             ground,
             icons,
+            gaits,
             battle,
             flames,
             standing: vec![],
@@ -381,6 +451,11 @@ impl<'a> Chart<'a> {
 
     pub fn load_report(&self) -> &LoadReport {
         &self.loaded.report
+    }
+
+    /// What packs have in place of things on it.
+    pub fn remade(&self) -> &FromPacks {
+        &self.loaded.report.remaster
     }
 
     /// Takes the light of an hour from here on.
@@ -422,17 +497,20 @@ impl<'a> Chart<'a> {
         self.flames.follow(&added);
         let walking: BTreeSet<usize> =
             shown.iter().filter(|shown| shown.moves).map(|shown| shown.icon).collect();
-        for icon in walking {
-            for part in &mut self.icons[icon].parts {
-                part.walk(renderer, time * pace)?;
+        let parts = walking.into_iter().flat_map(|icon| &self.icons[icon].parts);
+        for at in parts.map(|part| part.gait).collect::<BTreeSet<_>>() {
+            if let Some(why) = self.gaits.learn(renderer, at)? {
+                println!("{why}");
+            }
+            if let (_, Some(Some(gait))) = &self.gaits.all[at] {
+                renderer.update_mesh(gait.mesh, &gait.at(time * pace))?;
             }
         }
         for Shown { name: (kind, number), icon, place, moves, alpha } in shown {
             let Icon { parts, scale, .. } = &self.icons[icon];
             let transform = (place * Affine3A::from_scale(Vec3::splat(*scale))).into();
             for (n, part) in parts.iter().enumerate() {
-                let gait = part.gait.as_ref().and_then(Option::as_ref).filter(|_| moves);
-                let mesh = gait.map_or(part.mesh, |gait| gait.mesh);
+                let mesh = self.gaits.mesh(part.gait).filter(|_| moves).unwrap_or(part.mesh);
                 let color = [1.0, 1.0, 1.0, alpha];
                 let draw = Draw { transform, color, ..still(mesh, part.material) };
                 self.standing.push((name(kind, number, n), draw));
@@ -549,8 +627,7 @@ impl<'a> Chart<'a> {
 
     /// Frees everything that the map has on the renderer.
     pub fn destroy(self, renderer: &mut Renderer) -> Result<()> {
-        let parts = self.icons.into_iter().flat_map(|icon| icon.parts);
-        for gait in parts.filter_map(|part| part.gait.flatten()) {
+        for gait in self.gaits.all.into_iter().filter_map(|(_, gait)| gait.flatten()) {
             renderer.destroy_mesh(gait.mesh)?;
         }
         Ok(self.loaded.destroy(renderer)?)

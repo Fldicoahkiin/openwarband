@@ -5,8 +5,10 @@
 //! a few megabytes at a time.
 
 use crate::{
+    account::{Claim, Held},
+    garment::Garment,
     looks::{Kept, Small},
-    remade::{FromPacks, Remade},
+    remade::{self, FromPacks, Remade},
     techniques,
 };
 use anyhow::{Context, Result};
@@ -61,6 +63,12 @@ pub fn vertex(position: Vec3, normal: Vec3, uv: [f32; 2]) -> Vertex {
 }
 
 impl MeshContent {
+    /// A mesh of the game, in a frame of its vertex animation or in its first.
+    pub(crate) fn of_game(mesh: Located, frame: Option<i32>) -> Result<Self> {
+        let geometry = mesh.archive.geometry(mesh.mesh, frame)?;
+        Ok(Self { vertices: vertices(&geometry), indices: geometry.indices })
+    }
+
     pub(crate) fn sphere(&self) -> Sphere {
         let points = || self.vertices.iter().map(|v| Vec3::from(v.position));
         let start = (Vec3::INFINITY, Vec3::NEG_INFINITY);
@@ -130,6 +138,30 @@ pub struct Fresh {
     pub metres: Option<f32>,
 }
 
+/// A part of a level of a model that a pack has.
+#[derive(Clone)]
+pub struct Remake {
+    pub(crate) model: Arc<Model>,
+    pub(crate) at: usize,
+    pub(crate) part: usize,
+    pub(crate) turned: bool,
+    /// What somebody wears bends as the original does.
+    pub(crate) garment: Option<Arc<Garment>>,
+}
+
+impl Remake {
+    pub(crate) fn content(self) -> MeshContent {
+        let part = &self.model.levels[self.at].1[self.part];
+        let (vertices, indices) = (part.vertices.clone(), part.indices.clone());
+        let mut content = MeshContent { vertices, indices };
+        self.garment.into_iter().for_each(|garment| garment.fit(&mut content));
+        if self.turned {
+            content.turn();
+        }
+        content
+    }
+}
+
 /// Where a mesh comes from.
 #[derive(Clone)]
 pub enum MeshSource<'a> {
@@ -145,13 +177,7 @@ pub enum MeshSource<'a> {
         /// Its material is one of a pack.
         fresh: Option<Fresh>,
     },
-    /// A part of a level of a model that a pack has.
-    Remade {
-        model: Arc<Model>,
-        at: usize,
-        part: usize,
-        turned: bool,
-    },
+    Remade(Remake),
     Made(MeshContent),
 }
 
@@ -177,15 +203,7 @@ impl MeshSource<'_> {
     pub fn content(self) -> Result<MeshContent> {
         match self {
             Self::Made(content) => Ok(content),
-            Self::Remade { model, at, part, turned } => {
-                let part = &model.levels[at].1[part];
-                let (vertices, indices) = (part.vertices.clone(), part.indices.clone());
-                let mut content = MeshContent { vertices, indices };
-                if turned {
-                    content.turn();
-                }
-                Ok(content)
-            }
+            Self::Remade(remake) => Ok(remake.content()),
             Self::Game { mesh, frame, shape, mirror, even, turned, fresh } => {
                 let shape = shape.as_deref().unwrap_or_default();
                 let mut geometry = mesh.archive.shaped(mesh.mesh, frame, shape)?;
@@ -225,17 +243,16 @@ pub enum TextureEntry {
     },
     /// Of a pack, and ready.
     Remade {
-        image: Arc<Image>,
+        held: Arc<Held>,
         reads: Reads,
-        /// Its longest side at most.
-        side: u32,
     },
     /// Of a pack, in place of a file of the game.
     Instead {
         path: PathBuf,
         reads: Reads,
         original: PathBuf,
-        side: u32,
+        /// What its file says, its longest side at most, and the room for that. Nothing for a file that cannot be used.
+        room: Option<(About, u32, Arc<Claim>)>,
     },
 }
 
@@ -502,27 +519,53 @@ impl<'a> Catalog<'a> {
         Ok(all)
     }
 
-    /// Settles how large the textures of packs may be, from this one on, so that all of them find room.
+    /// Settles how large the textures of packs may be, from this one on, so that all of them find room. Those that
+    /// are in memory already make place for the others.
     fn make_room(&mut self, from: usize) {
-        let about = |entry: &TextureEntry| match entry {
-            TextureEntry::Remade { image, .. } => Some(About::of(image)),
-            TextureEntry::Instead { path, reads, .. } => picture::about(path, *reads).ok(),
-            TextureEntry::File(_) | TextureEntry::Pixels { .. } => None,
-        };
-        let new = self.textures.iter().enumerate().skip(from);
-        let new: Vec<_> = new.filter_map(|(at, (entry, _))| Some((at, about(entry)?))).collect();
-        let known: Vec<_> = new.iter().map(|(_, about)| *about).collect();
-        let packs = &self.remade.packs;
-        let room = packs.room.saturating_sub(self.remade.taken);
-        for ((at, about), most) in new.into_iter().zip(picture::fit(&known, packs.side, room)) {
-            self.remade.report.smaller += usize::from(about.longest() > most);
-            self.remade.taken += about.bytes(most);
-            if let TextureEntry::Remade { side, .. } | TextureEntry::Instead { side, .. } =
-                &mut self.textures[at].0
-            {
-                *side = most;
+        let (packs, account) = (&self.remade.packs, &self.remade.account);
+        let (mut held, mut files) = (vec![], vec![]);
+        for (at, (entry, _)) in self.textures.iter().enumerate().skip(from) {
+            match entry {
+                TextureEntry::Remade { held: own, reads } => held.push((at, own.clone(), *reads)),
+                TextureEntry::Instead { path, reads, .. } => {
+                    files.extend(picture::about(path, *reads).ok().map(|about| (at, about)));
+                }
+                TextureEntry::File(_) | TextureEntry::Pixels { .. } => {}
             }
         }
+        let own: u64 = held.iter().map(|(_, held, _)| held.claim.bytes()).sum();
+        let room = packs.room.saturating_sub(account.taken().saturating_sub(own));
+        let known = held.iter().map(|(_, held, _)| About::of(&held.image));
+        let known: Vec<_> = known.chain(files.iter().map(|(_, about)| *about)).collect();
+        let sides = picture::fit(&known, packs.side, room);
+        let large = held
+            .into_iter()
+            .zip(&sides)
+            .filter(|((_, held, _), side)| About::of(&held.image).longest() > **side);
+        let small = remade::on_threads(large.collect(), |((at, held, reads), side)| {
+            let image = picture::smaller(&held.image, reads, *side);
+            let (claim, whole) = (held.claim.clone(), held.whole);
+            (at, reads, Held { image, claim, whole })
+        });
+        for (at, reads, held) in small {
+            let (claim, bytes) = (held.claim.clone(), held.image.bytes());
+            // The large one goes before its room is given back.
+            self.textures[at].0 = TextureEntry::Remade { held: Arc::new(held), reads };
+            claim.settle(bytes);
+        }
+        let abouts: Vec<_> = files.iter().map(|(_, about)| *about).collect();
+        let claims = account.claim(&abouts, packs.side, packs.room);
+        for ((at, about), (side, claim)) in files.into_iter().zip(claims) {
+            if let TextureEntry::Instead { room, .. } = &mut self.textures[at].0 {
+                *room = Some((about, side, Arc::new(claim)));
+            }
+        }
+        let is_smaller = |(entry, _): &&(TextureEntry, TextureUse)| match entry {
+            TextureEntry::Remade { held, .. } => About::of(&held.image).longest() < held.whole,
+            TextureEntry::Instead { room: Some((about, side, _)), .. } => about.longest() > *side,
+            _ => false,
+        };
+        self.remade.report.smaller += self.textures[from..].iter().filter(is_smaller).count();
     }
 
     /// A texture for whoever reads it. One that a pack has is unpacked in memory, and nobody needs it there after that.
@@ -604,6 +647,8 @@ pub struct Loaded {
     /// Meshes that somebody wants to have, and what there is to say about their textures.
     pub contents: Vec<Option<Arc<MeshContent>>>,
     pub kept: Vec<Option<Kept>>,
+    /// The room that textures of packs take.
+    claims: Vec<Arc<Claim>>,
     /// In place of textures that could not be read, or are not there yet.
     white: Option<TextureId>,
     /// The rules for light that the renderer knows, by their numbers in `techniques`.
@@ -611,21 +656,34 @@ pub struct Loaded {
     /// Meshes that are there. Until then their places hold the one that shows nothing.
     there: Vec<bool>,
     nothing: Option<MeshId>,
-    /// Textures that are being read, and those who read them.
+    /// Textures that are being read, meshes that are being made, and those who do both.
     reading: HashSet<usize>,
+    making: HashSet<MeshId>,
     readers: Option<Readers>,
     pub report: LoadReport,
 }
 
-/// Threads that read textures while pictures go on.
+/// What [`Readers`] do: a texture for its place, or a mesh for its own.
+enum Asked {
+    Texture(usize, TextureEntry, TextureUse),
+    Mesh(MeshId, Remake),
+}
+
+/// The place of something that is done.
+enum Place {
+    Texture(usize),
+    Mesh(MeshId),
+}
+
+/// Threads that read textures and make meshes while pictures go on.
 struct Readers {
-    asked: mpsc::Sender<(usize, TextureEntry, TextureUse)>,
-    done: mpsc::Receiver<(usize, Result<Done>)>,
+    asked: mpsc::Sender<Asked>,
+    done: mpsc::Receiver<(Place, Result<Done>)>,
 }
 
 impl Readers {
     fn new() -> Self {
-        let (asked, jobs) = mpsc::channel::<(usize, TextureEntry, TextureUse)>();
+        let (asked, jobs) = mpsc::channel::<Asked>();
         let (sender, done) = mpsc::channel();
         let jobs = Arc::new(Mutex::new(jobs));
         let threads = std::thread::available_parallelism().map_or(1, usize::from).clamp(2, 5) - 1;
@@ -634,8 +692,18 @@ impl Readers {
             // They end when nobody can ask them any more.
             std::thread::spawn(move || {
                 let next = || jobs.lock().ok()?.recv().ok();
-                while let Some((at, texture, usage)) = next() {
-                    if sender.send((at, read(texture, usage))).is_err() {
+                while let Some(asked) = next() {
+                    let done = match asked {
+                        Asked::Texture(at, texture, usage) => {
+                            (Place::Texture(at), read(texture, usage))
+                        }
+                        Asked::Mesh(id, remake) => {
+                            let content = remake.content();
+                            let sphere = content.sphere();
+                            (Place::Mesh(id), Ok(Done::Mesh(content, sphere)))
+                        }
+                    };
+                    if sender.send(done).is_err() {
                         break;
                     }
                 }
@@ -671,13 +739,15 @@ impl Loaded {
         let white = self.white.context("nothing has been loaded")?;
         if until.is_none() {
             // Whoever comes later may need any of the rules, and a picture has no time to make them.
-            let rules = techniques::all(!catalog.remade.packs.is_empty());
-            self.ready.extend(techniques::ready(renderer, &rules)?);
+            let has_packs = !catalog.remade.packs.is_empty();
+            self.ready.extend(techniques::ready(renderer, &techniques::all(has_packs))?);
+            if has_packs {
+                self.warm_up(renderer)?;
+            }
         }
         let new = self.textures.len()..catalog.textures.len();
         if !new.is_empty() {
             catalog.make_room(new.start);
-            catalog.remade.forget();
         }
         for at in new {
             let (texture, usage) = catalog.hand_out(at);
@@ -685,42 +755,50 @@ impl Loaded {
             self.kept.push(None);
             self.reading.insert(at);
             let readers = self.readers.get_or_insert_with(Readers::new);
-            _ = readers.asked.send((at, texture, usage));
+            _ = readers.asked.send(Asked::Texture(at, texture, usage));
         }
         let is_time = || until.is_none_or(|until| Instant::now() < until);
-        while !self.reading.is_empty() && is_time() {
+        while is_time()
+            && let Some((id, MeshEntry { name, source })) = catalog.late.pop_front()
+        {
+            self.make_place(renderer, id)?;
+            if let (MeshSource::Remade(remake), Some(_)) = (&source, until) {
+                // It takes longer than a picture has time for.
+                self.making.insert(id);
+                let readers = self.readers.get_or_insert_with(Readers::new);
+                _ = readers.asked.send(Asked::Mesh(id, remake.clone()));
+                continue;
+            }
+            let made = source.content().with_context(|| format!("mesh {name}"));
+            self.put(renderer, catalog, id, made.map(|content| (content.sphere(), content)));
+        }
+        while !(self.reading.is_empty() && self.making.is_empty()) && is_time() {
             let Some(readers) = &self.readers else { break };
             let done = match until {
                 None => readers.done.recv().ok(),
                 Some(_) => readers.done.try_recv().ok(),
             };
-            let Some((at, done)) = done else { break };
-            self.reading.remove(&at);
-            let told = &mut catalog.remade.report;
-            match done.and_then(|done| self.texture(renderer, done, told)) {
-                Ok((texture, kept)) => (self.textures[at], self.kept[at]) = (texture, Some(kept)),
-                Err(error) => catalog.damaged(&error),
+            let Some((place, done)) = done else { break };
+            match (place, done) {
+                (Place::Mesh(id), done) => {
+                    self.making.remove(&id);
+                    let made = done.and_then(|done| match done {
+                        Done::Mesh(content, sphere) => Ok((sphere, content)),
+                        _ => anyhow::bail!("a texture is no mesh"),
+                    });
+                    self.put(renderer, catalog, id, made);
+                }
+                (Place::Texture(at), done) => {
+                    self.reading.remove(&at);
+                    let told = &mut catalog.remade.report;
+                    match done.and_then(|done| self.texture(renderer, done, told)) {
+                        Ok((texture, kept)) => {
+                            (self.textures[at], self.kept[at]) = (texture, Some(kept));
+                        }
+                        Err(error) => catalog.damaged(&error),
+                    }
+                }
             }
-        }
-        while is_time()
-            && let Some((id, MeshEntry { name, source })) = catalog.late.pop_front()
-        {
-            let made = source.content().with_context(|| format!("mesh {name}"));
-            let made = made.and_then(|content| Ok((create(renderer, &content)?, content.sphere())));
-            let at = id.0 as usize;
-            if self.meshes.len() <= at {
-                let nothing = self.nothing(renderer)?;
-                self.meshes.resize(at + 1, nothing);
-                self.spheres.resize(at + 1, Sphere::default());
-                self.contents.resize(at + 1, None);
-                self.there.resize(at + 1, false);
-            }
-            match made {
-                Ok(made) => (self.meshes[at], self.spheres[at]) = made,
-                Err(error) => catalog.damaged(&error),
-            }
-            // One that is damaged shows nothing, and nobody waits for it.
-            self.there[at] = true;
         }
         while self.materials.len() < catalog.materials.len() && is_time() {
             let material = &catalog.materials[self.materials.len()].1;
@@ -737,8 +815,65 @@ impl Loaded {
             self.materials.push(renderer.create_material(&material)?);
         }
         Ok(self.reading.is_empty()
+            && self.making.is_empty()
             && catalog.late.is_empty()
             && self.materials.len() == catalog.materials.len())
+    }
+
+    /// Lets the graphics card translate the rules for materials of packs. It does that when the first material needs
+    /// one, which takes it half a second.
+    fn warm_up(&self, renderer: &mut Renderer) -> Result<()> {
+        for (rule, id) in &self.ready {
+            if !techniques::takes_light(*rule) {
+                continue;
+            }
+            for (alpha, two_sided) in
+                [Alpha::Opaque, Alpha::Mask(0.5)].into_iter().flat_map(|a| [(a, false), (a, true)])
+            {
+                let technique = Technique {
+                    id: *id,
+                    second: None,
+                    around: None,
+                    gloss: [0.0; 3],
+                    power: 0.0,
+                    after: false,
+                };
+                let technique = Some(technique);
+                let own = Material { alpha, two_sided, technique, ..Material::default() };
+                let own = renderer.create_material(&own)?;
+                renderer.destroy_material(own)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes a place for a mesh that is still to come. Until then it shows nothing.
+    fn make_place(&mut self, renderer: &mut Renderer, id: MeshId) -> Result<()> {
+        let at = id.0 as usize;
+        if self.meshes.len() <= at {
+            let nothing = self.nothing(renderer)?;
+            self.meshes.resize(at + 1, nothing);
+            self.spheres.resize(at + 1, Sphere::default());
+            self.contents.resize(at + 1, None);
+            self.there.resize(at + 1, false);
+        }
+        Ok(())
+    }
+
+    /// Puts a mesh into its place. One that is damaged shows nothing, and nobody waits for it.
+    fn put(
+        &mut self,
+        renderer: &mut Renderer,
+        catalog: &mut Catalog,
+        id: MeshId,
+        made: Result<(Sphere, MeshContent)>,
+    ) {
+        let at = id.0 as usize;
+        match made.and_then(|(sphere, content)| Ok((create(renderer, &content)?, sphere))) {
+            Ok(made) => (self.meshes[at], self.spheres[at]) = made,
+            Err(error) => catalog.damaged(&error),
+        }
+        self.there[at] = true;
     }
 
     /// The mesh that shows nothing.
@@ -763,9 +898,14 @@ impl Loaded {
         told: &mut FromPacks,
     ) -> Result<(TextureId, Kept)> {
         match done {
-            Done::Remade(image, small, usage, why) => {
-                let texture = remade(renderer, &image, usage, why, told)?;
-                self.report.megabytes += image.bytes() as f64 / 1e6;
+            Done::Original(bytes, small, usage, why) => {
+                why.into_iter().for_each(|why| told.tell(why));
+                self.texture(renderer, Done::Texture(bytes, small, usage), told)
+            }
+            Done::Remade(held, small, usage) => {
+                let texture = upload(renderer, &held.image, usage, told)?;
+                self.report.megabytes += held.image.bytes() as f64 / 1e6;
+                self.claims.push(held.claim.clone());
                 Ok((texture, Kept::Small(small)))
             }
             Done::Texture(bytes, small, usage) => {
@@ -816,11 +956,10 @@ fn create(renderer: &mut Renderer, content: &MeshContent) -> Result<MeshId> {
 }
 
 /// Puts a texture of a pack on the graphics card, and says why if the original is there in place of it.
-fn remade(
+fn upload(
     renderer: &mut Renderer,
     image: &Image,
     usage: TextureUse,
-    why: Option<Words>,
     told: &mut FromPacks,
 ) -> Result<TextureId> {
     let levels: Vec<&[u8]> = image.levels.iter().map(Vec::as_slice).collect();
@@ -828,7 +967,6 @@ fn remade(
     let texture = TextureSource::Pixels { size, format, levels: &levels };
     let texture = renderer.create_texture(texture, usage)?;
     told.megabytes += image.bytes() as f64 / 1e6;
-    why.into_iter().for_each(|why| told.tell(why));
     Ok(texture)
 }
 
@@ -890,7 +1028,9 @@ enum Done {
     Mesh(MeshContent, Sphere),
     Texture(Vec<u8>, Small, TextureUse),
     /// From a pack, and why the original is there in place of it.
-    Remade(Image, Small, TextureUse, Option<Words>),
+    Remade(Arc<Held>, Small, TextureUse),
+    /// A file of the game, since the one that a pack has in its place cannot be used.
+    Original(Vec<u8>, Small, TextureUse, Option<Words>),
     Pixels([u32; 2], Vec<u8>, TextureUse),
 }
 
@@ -910,18 +1050,31 @@ impl Job<'_> {
 fn read(texture: TextureEntry, usage: TextureUse) -> Result<Done> {
     match texture {
         TextureEntry::Pixels { size, pixels } => Ok(Done::Pixels(size, pixels, usage)),
-        TextureEntry::Remade { image, reads, side } => {
-            let image = picture::smaller(&image, reads, side);
-            let small = Small::new(&image, usage);
-            Ok(Done::Remade(image, small, usage, None))
+        TextureEntry::Remade { held, .. } => {
+            let small = Small::new(&held.image, usage);
+            Ok(Done::Remade(held, small, usage))
         }
-        TextureEntry::Instead { path, reads, original, side } => {
-            let (image, why) = match picture::read(&path, reads, side) {
-                Ok(image) => (image, None),
-                Err(why) => (Image::dds(&std::fs::read(&original)?)?, Some(why)),
+        TextureEntry::Instead { path, reads, original, room } => {
+            let read = match room {
+                None => Err(picture::about(&path, reads).err()),
+                Some((about, side, claim)) => {
+                    let image = picture::read(&path, reads, side);
+                    image.map(|image| (image, claim, about.longest())).map_err(Some)
+                }
             };
-            let small = Small::new(&image, usage);
-            Ok(Done::Remade(image, small, usage, why))
+            match read {
+                Ok((image, claim, whole)) => {
+                    claim.settle(image.bytes());
+                    let small = Small::new(&image, usage);
+                    let held = Arc::new(Held { image, claim, whole });
+                    Ok(Done::Remade(held, small, usage))
+                }
+                Err(why) => {
+                    let bytes = std::fs::read(&original)?;
+                    let small = Small::new(&Image::dds(&bytes)?, usage);
+                    Ok(Done::Original(bytes, small, usage, why))
+                }
+            }
         }
         TextureEntry::File(path) => {
             let bytes = std::fs::read(&path);
@@ -1031,10 +1184,18 @@ pub fn load(
                         out.textures.push(renderer.create_texture(texture, usage)?);
                         report.megabytes += bytes.len() as f64 / 1e6;
                     }
-                    Ok(Done::Remade(image, small, usage, why)) => {
+                    Ok(Done::Original(bytes, small, usage, why)) => {
+                        why.into_iter().for_each(|why| told.tell(why));
                         out.kept.push(Some(Kept::Small(small)));
-                        out.textures.push(remade(renderer, &image, usage, why, told)?);
-                        report.megabytes += image.bytes() as f64 / 1e6;
+                        let texture = TextureSource::Dds(&bytes);
+                        out.textures.push(renderer.create_texture(texture, usage)?);
+                        report.megabytes += bytes.len() as f64 / 1e6;
+                    }
+                    Ok(Done::Remade(held, small, usage)) => {
+                        out.kept.push(Some(Kept::Small(small)));
+                        out.textures.push(upload(renderer, &held.image, usage, told)?);
+                        report.megabytes += held.image.bytes() as f64 / 1e6;
+                        out.claims.push(held.claim.clone());
                     }
                     Ok(Done::Pixels(size, pixels, usage)) => {
                         let format = PixelFormat::Rgba8;
