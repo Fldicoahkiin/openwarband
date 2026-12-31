@@ -772,10 +772,11 @@ impl<'a> Drawer<'a> {
             stage.stand(|agent, places| {
                 let stand = world.stand(agent, part)?;
                 let things = places.iter().enumerate();
-                let hidden = things.filter(|(_, place)| !world.shows(agent, **place));
-                let hidden = hidden.map(|(item, _)| item).collect();
+                let away = things.filter(|(_, place)| !world.shows(agent, **place));
+                let put_away = away.map(|(item, _)| item).collect();
+                let left = places.iter().map(|place| world.left(agent, *place)).collect();
                 let headless = self.still.is_none() && world.sees_through(agent);
-                Some(Stand { place: stand.place, bones: stand.bones, hidden, headless })
+                Some(Stand { place: stand.place, bones: stand.bones, put_away, left, headless })
             });
             let missiles = world.missiles(part);
             stage.fly(missiles.filter_map(|own| Some((*self.missiles.get(own.item)?, own.place))));

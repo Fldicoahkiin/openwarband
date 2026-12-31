@@ -4,8 +4,10 @@
 
 use crate::{
     FaceCode, Library, Located, Result, Shape,
+    carried::hangs,
     tables::{Attachment, Item, ItemKind, Skin},
 };
+use glam::Affine3A;
 
 // Item flags of the module system that decide which parts of the body stay visible.
 /// The boots belong to the armor.
@@ -16,6 +18,9 @@ const COVERS_HEAD: u64 = 1 << 31;
 const COVERS_BEARD: u64 = 1 << 36;
 const SHOWS_BODY: u64 = 1 << 40;
 
+/// Frames of a sheath that count.
+const MOST_LEFT: usize = 16;
+
 /// Vertex animation time at which a hand is closed around a grip.
 const GRIP: i32 = 20;
 
@@ -24,6 +29,8 @@ pub struct Part<'a> {
     pub mesh: Located<'a>,
     /// Bone that carries the mesh. Without one the mesh is skinned.
     pub bone: Option<&'static str>,
+    /// Where it is as seen from that bone.
+    pub offset: Affine3A,
     /// Frame of the mesh's vertex animation.
     pub frame: Option<i32>,
     /// How far it goes towards other frames.
@@ -36,6 +43,38 @@ pub struct Part<'a> {
     pub color: u32,
 }
 
+impl<'a> Part<'a> {
+    /// A mesh by itself, as its file has it.
+    pub fn plain(mesh: Located<'a>) -> Self {
+        Self {
+            mesh,
+            bone: None,
+            offset: Affine3A::IDENTITY,
+            frame: None,
+            shape: None,
+            mirror: false,
+            material: None,
+            color: u32::MAX,
+        }
+    }
+}
+
+/// When something is to be seen. Without a condition, always.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct When {
+    /// Only as long as somebody holds its item, or only as long as he does not.
+    pub held: Option<bool>,
+    /// Only as long as so many are left of it, at least and at most.
+    pub left: Option<[i32; 2]>,
+}
+
+impl When {
+    pub fn is_now(&self, held: bool, left: i32) -> bool {
+        self.held.is_none_or(|own| own == held)
+            && self.left.is_none_or(|[least, most]| (least..=most).contains(&left))
+    }
+}
+
 /// Something worn or held, or a part of the body.
 pub struct Piece<'a> {
     /// The name of its mesh.
@@ -46,6 +85,10 @@ pub struct Piece<'a> {
     pub item: Option<usize>,
     /// It sits on the head, or is the head.
     pub head: bool,
+    pub when: When,
+    /// It hangs on the body. Of all that somebody has put away and that belongs to the same group, only the last thing
+    /// is seen.
+    pub group: Option<u8>,
 }
 
 pub struct Outfit<'a> {
@@ -65,14 +108,25 @@ struct Tailor<'a> {
 #[derive(Clone)]
 struct Style {
     bone: Option<&'static str>,
+    offset: Affine3A,
+    when: When,
+    group: Option<u8>,
     frame: Option<i32>,
     shape: Option<Shape>,
     material: Option<String>,
     color: u32,
 }
 
-const PLAIN: Style =
-    Style { bone: None, frame: None, shape: None, material: None, color: u32::MAX };
+const PLAIN: Style = Style {
+    bone: None,
+    offset: Affine3A::IDENTITY,
+    when: When { held: None, left: None },
+    group: None,
+    frame: None,
+    shape: None,
+    material: None,
+    color: u32::MAX,
+};
 
 impl<'a> Tailor<'a> {
     fn add(&mut self, name: &str, style: Style) -> Result<()> {
@@ -82,6 +136,7 @@ impl<'a> Tailor<'a> {
         let part = |mesh: Located<'a>| Part {
             mesh,
             bone: style.bone.filter(|_| !mesh.mesh.skinned),
+            offset: style.offset,
             frame: style.frame,
             shape: style.shape.clone().filter(|_| !mesh.mesh.frames.is_empty()),
             mirror: style.material.is_some() && mesh.mesh.half,
@@ -93,7 +148,52 @@ impl<'a> Tailor<'a> {
             levels.push((level, meshes.into_iter().map(part).collect()));
         }
         let head = style.bone == Some("head");
-        self.pieces.push(Piece { name: name.to_owned(), levels, item: self.item, head });
+        self.pieces.push(Piece {
+            name: name.to_owned(),
+            levels,
+            item: self.item,
+            head,
+            when: style.when,
+            group: style.group,
+        });
+        Ok(())
+    }
+
+    /// What is on his body while he does not hold it, and the sheath that stays there while he does.
+    ///
+    /// The second frame of a sheath is the empty one, and those behind it have one, two and so on in them, as far
+    /// as there are any. The first one is for all that is more.
+    fn carry(&mut self, item: &Item) -> Result<()> {
+        let Some(hangs) = hangs(item.carries, item.length) else { return Ok(()) };
+        let (bone, offset, group) = (Some(hangs.bone), hangs.offset, Some(hangs.group));
+        let library = self.library;
+        let mut add = |mesh: &str, held: bool, left: Option<[i32; 2]>, frame: Option<i32>| {
+            let when = When { held: Some(held), left };
+            self.add(mesh, Style { bone, offset, when, group, frame, ..PLAIN })
+        };
+        let Some(sheath) = &item.sheath else { return add(&item.mesh, false, None, None) };
+        let meshes = library.meshes(sheath).unwrap_or_default();
+        let frames = meshes.first().map_or(&[][..], |own| &own.mesh.frames).to_vec();
+        let holds_many = matches!(item.kind, ItemKind::Thrown) || item.is_ammo;
+        for held in [false, true] {
+            if held && !item.keeps_sheath {
+                continue;
+            }
+            if !holds_many || frames.len() < 3 {
+                let empty = frames.get(1).copied().filter(|_| held);
+                add(sheath, held, None, empty)?;
+                continue;
+            }
+            // One of them is in his hand.
+            let out = i32::from(held);
+            let most = frames.len().min(MOST_LEFT) as i32 - 2;
+            for (left, frame) in frames[1..].iter().take(most as usize + 1).enumerate() {
+                let left = left as i32 + out;
+                let least = if left == out { i32::MIN } else { left };
+                add(sheath, held, Some([least, left]), Some(*frame))?;
+            }
+            add(sheath, held, Some([most + out + 1, i32::MAX]), None)?;
+        }
         Ok(())
     }
 
@@ -188,7 +288,14 @@ impl Library {
                 _ => hold(item),
             };
             let frame = fit.filter(|_| matches!(item.kind, ItemKind::Body | ItemKind::Foot));
-            tailor.add(&item.mesh, Style { bone, frame, ..PLAIN })?;
+            // What nobody wears is in his hand, or it is not to be seen.
+            let is_worn = matches!(
+                item.kind,
+                ItemKind::Head | ItemKind::Body | ItemKind::Foot | ItemKind::Hand
+            );
+            let when = When { held: (!is_worn).then_some(true), left: None };
+            tailor.add(&item.mesh, Style { bone, frame, when, ..PLAIN })?;
+            tailor.carry(item)?;
         }
         Ok(Outfit { skin, pieces: tailor.pieces })
     }

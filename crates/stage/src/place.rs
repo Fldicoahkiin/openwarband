@@ -174,15 +174,7 @@ pub(crate) fn levels_as(
     for (level, parts) in found {
         let mut drawn = vec![];
         for (number, mesh) in (0i64..).zip(parts) {
-            let part = Part {
-                mesh,
-                bone: None,
-                frame,
-                shape: None,
-                mirror: false,
-                material: None,
-                color: !0,
-            };
+            let part = Part { frame, ..Part::plain(mesh) };
             let id = catalog.placed_mesh(&part, turned);
             let paint = paints.iter().find(|(own, _)| *own == number || *own == -1);
             let name = paint.map_or(&*mesh.mesh.material, |(_, name)| &**name);

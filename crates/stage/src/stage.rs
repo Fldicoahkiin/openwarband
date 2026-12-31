@@ -14,7 +14,7 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Quat, Vec3};
-use openwarband_assets::{Clip, FaceCode, Library, Outfit, Part, Skeleton};
+use openwarband_assets::{Clip, FaceCode, Library, Outfit, Part, Skeleton, When};
 use openwarband_remaster::Packs;
 use openwarband_render::{
     Affine, Camera, Draw, EVERY_LIGHT, Frame, JointRange, Light, MaterialId, MeshId, Over,
@@ -142,8 +142,8 @@ fn motion(
 #[derive(Clone, Copy)]
 enum Anchor {
     Skeleton,
-    /// One of its bones.
-    Bone(usize),
+    /// A place as seen from one of its bones.
+    Bone(usize, Affine3A),
 }
 
 /// Something that a person wears or holds.
@@ -156,6 +156,9 @@ struct Piece {
     head: bool,
     /// Materials of a pack, on which nothing is painted.
     unpainted: Vec<MaterialId>,
+    when: When,
+    /// It hangs on his body, in this group.
+    group: Option<u8>,
 }
 
 /// Where somebody is whom others move, and his bones as seen from there.
@@ -163,8 +166,10 @@ struct Piece {
 pub struct Stand {
     pub place: Affine3A,
     pub bones: Vec<Affine3A>,
-    /// Items that are not to be seen now, by their places in [`Person::items`].
-    pub hidden: Vec<usize>,
+    /// Items that he does not hold now, by their places in [`Person::items`].
+    pub put_away: Vec<usize>,
+    /// How many are left of each of them, for what is shot or thrown.
+    pub left: Vec<i32>,
     /// His head is not to be seen, with what he wears on it. The picture shows what he sees.
     pub headless: bool,
 }
@@ -224,14 +229,28 @@ impl Dressed<'_> {
     fn at(anchor: Anchor, (place, pose): &Posed) -> Affine3A {
         match anchor {
             Anchor::Skeleton => *place,
-            Anchor::Bone(bone) => *place * pose.world[bone],
+            Anchor::Bone(bone, offset) => *place * pose.world[bone] * offset,
         }
     }
 
-    /// Whether something that he has is not to be seen now, such as a sword that he does not hold.
+    /// Whether something that he has is not to be seen now, such as a sword that he does not hold, or the one at
+    /// his belt while he holds it. Whoever only stands there holds everything.
     fn hides(&self, piece: &Piece) -> bool {
-        let Some(Given { now: Some(now), .. }) = &self.given else { return false };
-        now.headless && piece.head || piece.item.is_some_and(|item| now.hidden.contains(&item))
+        let now = self.given.as_ref().and_then(|given| given.now.as_ref());
+        let held = |item: usize| now.is_none_or(|now| !now.put_away.contains(&item));
+        let left =
+            |item: usize| now.and_then(|now| now.left.get(item)).copied().unwrap_or(i32::MAX);
+        // Whoever sees through his own eyes does not see what hangs on him.
+        if now.is_some_and(|now| now.headless && (piece.head || piece.group.is_some())) {
+            return true;
+        }
+        let Some(item) = piece.item else { return false };
+        let is_behind = |other: &Piece| {
+            let another = other.item.filter(|other| *other > item && !held(*other));
+            another.is_some() && other.group == piece.group
+        };
+        !piece.when.is_now(held(item), left(item))
+            || piece.group.is_some() && !held(item) && self.pieces.iter().any(is_behind)
     }
 
     /// Where he is, and how, in the picture and in the one before. Nothing if he is not to be seen.
@@ -418,15 +437,7 @@ impl<'a> Content<'a> {
         let place = Affine3A::from_rotation_translation(turn, prop.position.into());
         let mut parts = vec![];
         for mesh in self.catalog.library.meshes(&prop.mesh)? {
-            let part = Part {
-                mesh,
-                bone: None,
-                frame: None,
-                shape: None,
-                mirror: false,
-                material: None,
-                color: !0,
-            };
+            let part = Part::plain(mesh);
             let material = self.catalog.material(mesh, &mesh.mesh.material, false)?;
             parts.push((self.catalog.mesh(&part), material));
         }
@@ -463,7 +474,7 @@ impl<'a> Content<'a> {
                         Some(name) => {
                             let bone = figure.skeleton.bone(name);
                             let bone = bone.with_context(|| format!("no bone named {name}"))?;
-                            Anchor::Bone(bone)
+                            Anchor::Bone(bone, part.offset)
                         }
                         None => {
                             draw.joints = joints;
@@ -474,8 +485,10 @@ impl<'a> Content<'a> {
                 }
                 levels.push((*level, drawn));
             }
+            let (item, head) = (piece.item, piece.head);
+            let (when, group) = (piece.when, piece.group);
             let unpainted = vec![];
-            pieces.push(Piece { levels, item: piece.item, head: piece.head, unpainted });
+            pieces.push(Piece { levels, item, head, unpainted, when, group });
         }
         Ok(Dressed { figure, pieces, given: None, number: 0, places: vec![] })
     }
@@ -494,7 +507,8 @@ impl<'a> Content<'a> {
         let anchor = match part.bone {
             None => Anchor::Skeleton,
             Some(name) => {
-                Anchor::Bone(skeleton.bone(name).with_context(|| format!("no bone named {name}"))?)
+                let bone = skeleton.bone(name).with_context(|| format!("no bone named {name}"))?;
+                Anchor::Bone(bone, part.offset)
             }
         };
         let joints = if part.bone.is_none() { joints } else { JointRange::default() };
@@ -505,7 +519,9 @@ impl<'a> Content<'a> {
         let unpainted = all.filter(|material| self.catalog.is_of_pack(*material)).collect();
         let levels = levels.into_iter();
         let levels = levels.map(|(n, parts)| (n, parts.into_iter().map(draw).collect())).collect();
-        Ok(Some(Piece { levels, item: piece.item, head: piece.head, unpainted }))
+        let (item, head) = (piece.item, piece.head);
+        let (when, group) = (piece.when, piece.group);
+        Ok(Some(Piece { levels, item, head, unpainted, when, group }))
     }
 
     /// Whether what a pack has in place of an item that flies is still being read. It is asked for again until it is
@@ -657,15 +673,7 @@ impl<'a> Content<'a> {
             return Ok(finest);
         }
         for mesh in library.meshes(name)? {
-            let part = Part {
-                mesh,
-                bone: None,
-                frame: None,
-                shape: None,
-                mirror: false,
-                material: None,
-                color: !0,
-            };
+            let part = Part::plain(mesh);
             let material = self.catalog.material(mesh, &mesh.mesh.material, false)?;
             parts.push((self.catalog.mesh(&part), material));
         }
@@ -1233,7 +1241,8 @@ mod tests {
         Some(Stand {
             place: Affine3A::IDENTITY,
             bones: vec![Affine3A::IDENTITY; bones],
-            hidden: vec![],
+            put_away: vec![],
+            left: vec![],
             headless: false,
         })
     }

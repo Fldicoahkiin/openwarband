@@ -557,6 +557,13 @@ impl World {
         })
     }
 
+    /// How many are left of what somebody of the mission has at this place, if it is shot or thrown.
+    pub fn left(&self, agent: AgentId, place: usize) -> i32 {
+        let items = self.mission().and_then(|mission| mission.agents.gear.get(agent));
+        let item = items.and_then(|gear| gear.items.get(place)?.as_ref());
+        item.map_or(i32::MAX, |item| item.ammo)
+    }
+
     /// Whether somebody of the mission wears or holds what is at this place among his things.
     pub fn shows(&self, agent: AgentId, place: usize) -> bool {
         let mission = self.mission().filter(|mission| agent < mission.agents.len());

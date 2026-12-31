@@ -133,10 +133,23 @@ pub struct Item {
     pub mesh: String,
     /// What it looks like when it flies.
     pub flying: String,
+    /// What is on the body of whoever carries it: a scabbard, a quiver, or something else than the item itself.
+    pub sheath: Option<String>,
+    /// The place for that, by the bits of `itcf_carry_mask` moved down. 0 for what nobody can carry.
+    pub carries: u8,
+    /// The sheath stays there while the item is in his hand.
+    pub keeps_sheath: bool,
+    /// Metres that it is long, for weapons.
+    pub length: f32,
+    /// Arrows, bolts and bullets.
+    pub is_ammo: bool,
 }
 
-/// `ixmesh_flying_ammo` in `header_items.py`, which is in the top bits.
+/// `ixmesh_` in `header_items.py`, which are the top bits.
 const FLYING_AMMO: u64 = 2;
+const CARRIED: u64 = 3;
+/// `itcf_show_holster_when_drawn`.
+const KEEPS_SHEATH: u64 = 1 << 35;
 
 pub(crate) fn items(text: &str) -> Result<Vec<Item>> {
     let mut items = vec![];
@@ -154,6 +167,10 @@ pub(crate) fn items(text: &str) -> Result<Vec<Item>> {
         let mesh = plain.or(meshes.first()).map(|m| m.0.clone()).unwrap_or_default();
         let flying = meshes.iter().find(|m| m.1 >> 60 == FLYING_AMMO);
         let flying = flying.map_or_else(|| mesh.clone(), |m| m.0.clone());
+        let sheath = meshes.iter().find(|m| m.1 >> 60 == CARRIED).map(|m| m.0.clone());
+        let capabilities: u64 = row.number().unwrap_or(0);
+        // Its price and what it does come before.
+        let length = row.skip(11).and_then(|()| row.number::<f32>()).unwrap_or(0.0);
         items.push(Item {
             id,
             kind: match flags & 0xff {
@@ -179,6 +196,11 @@ pub(crate) fn items(text: &str) -> Result<Vec<Item>> {
             },
             mesh,
             flying,
+            sheath,
+            carries: (capabilities >> 28 & 0x7f) as u8,
+            keeps_sheath: capabilities & KEEPS_SHEATH != 0,
+            length: length.clamp(0.0, 1000.0) / 100.0,
+            is_ammo: matches!(flags & 0xff, 5 | 6 | 18),
         });
     }
     Ok(items)
@@ -336,4 +358,20 @@ pub(crate) fn skins(text: &str) -> Result<Vec<Skin>> {
     }
     let count: usize = words.number()?;
     (0..count).map(|_| skin(&mut words)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_item_says_where_it_is_carried_and_what_is_left_there() {
+        let text = " itm_sword Sword Sword 2  sword 0  sheath 3458764513820540928  4259842 34628173824 163 155668 1.500000 100 0 0 0 0 0 99 0 95 0 0 28 27\n itm_short Short Short 1  short 0  2\n";
+        let [sword, short] = &items(text).unwrap()[..] else { panic!() };
+        // The left hip is place 1, and the bit for an empty holster is set.
+        assert_eq!((sword.carries, sword.keeps_sheath, sword.length), (1, true, 0.95));
+        assert_eq!((&*sword.mesh, sword.sheath.as_deref()), ("sword", Some("sheath")));
+        // A line that ends early is an item that nobody can carry.
+        assert_eq!((short.carries, short.length, &short.sheath), (0, 0.0, &None));
+    }
 }

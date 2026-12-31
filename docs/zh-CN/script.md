@@ -519,7 +519,6 @@ openwarband-window examples/plugins/battle --game <游戏文件夹> --campaign -
 
 - [ ] 马跳和受惊
 - [ ] 蹲下
-- [ ] 箭袋、刀鞘和背着的武器
 - [ ] 会战的地形每次都不一样
 - [ ] `scene_prop_fade_out` 和 `scene_prop_fade_in` 慢慢变淡：现在到时间才消失或出现
 - [ ] `game.pos0`、`game.preg`、`game.const`、`game.addTrigger`、`game.hookOperation` 和 `game.addScript`

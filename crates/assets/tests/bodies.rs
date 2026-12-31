@@ -79,3 +79,24 @@ fn a_face_has_the_hair_and_the_shape_of_its_numbers() {
     let farthest = moved.fold(0.0, f32::max);
     assert!((0.01..0.1).contains(&farthest), "{farthest}");
 }
+
+#[test]
+#[ignore = "needs OPENWARBAND_GAME"]
+fn a_quiver_shows_how_many_arrows_are_in_it_and_a_scabbard_whether_the_sword_is() {
+    let game = std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME");
+    let library = Library::open(game.as_ref(), "Native").unwrap();
+    let items = ["itm_arrows", "itm_sword_medieval_a"];
+    let outfit = library.dress("man", &items, None).unwrap();
+    // The frame of what hangs on the body, for an item that is held or not and of which so many are left.
+    let seen = |item: usize, held: bool, left: i32| -> Vec<(Option<&str>, Option<i32>)> {
+        let own = outfit.pieces.iter().filter(|piece| piece.item == Some(item));
+        let shown = own.filter(|piece| piece.when.is_now(held, left));
+        shown.map(|piece| &piece.levels[0].1[0]).map(|part| (part.bone, part.frame)).collect()
+    };
+    let quiver = |left: i32| seen(0, false, left);
+    assert_eq!(quiver(0), [(Some("thorax"), Some(10))]);
+    assert_eq!(quiver(2), [(Some("thorax"), Some(30))]);
+    assert_eq!(quiver(30), [(Some("thorax"), None)]);
+    assert_eq!(seen(1, false, 0), [(Some("abdomen"), None)]);
+    assert_eq!(seen(1, true, 0), [(Some("item.R"), None), (Some("abdomen"), Some(10))]);
+}

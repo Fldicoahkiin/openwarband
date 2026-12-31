@@ -230,15 +230,7 @@ impl Icon {
             return Ok(icon);
         }
         for (n, source) in meshes.into_iter().enumerate() {
-            let part = Part {
-                mesh: source,
-                bone: None,
-                frame: None,
-                mirror: false,
-                material: None,
-                color: !0,
-                shape: None,
-            };
+            let part = Part::plain(source);
             let known = catalog.material(source, &source.mesh.material, false)?;
             let material = if casts { known } else { without_shadow(catalog, known) };
             let gait = gaits.place(&name, n, || Moves::Original(source));
@@ -376,15 +368,7 @@ impl<'a> Chart<'a> {
         let mut icons = icons?;
         let mut battle = vec![];
         for mesh in catalog.found(library.meshes(BATTLE))?.unwrap_or_default() {
-            let part = Part {
-                mesh,
-                bone: None,
-                frame: None,
-                mirror: false,
-                material: None,
-                color: !0,
-                shape: None,
-            };
+            let part = Part::plain(mesh);
             let material = catalog.material(mesh, &mesh.mesh.material, false)?;
             battle.push((catalog.mesh(&part), material));
         }

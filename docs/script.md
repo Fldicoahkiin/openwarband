@@ -518,7 +518,6 @@ openwarband-window examples/plugins/battle --game <folder of the game> --campaig
 
 - [ ] Horses that jump or rear
 - [ ] Crouching
-- [ ] Quivers, scabbards and weapons on the back
 - [ ] Another terrain for each battle in the field
 - [ ] `scene_prop_fade_out` and `scene_prop_fade_in` fade: for now things are gone or there when the time is over
 - [ ] `game.pos0`, `game.preg`, `game.const`, `game.addTrigger`, `game.hookOperation` and `game.addScript`
