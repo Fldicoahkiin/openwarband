@@ -76,8 +76,8 @@ pub static PARAMETERS: [EngineParameter; 9] = [
     }),
     EngineParameter::whole("remaster.memory", 1024.0, [64.0, 16384.0], Origin::Engine, || {
         say!(
-            "Megabytes that textures from `remaster` folders may take on the graphics card in one scene. If there are more, the largest are made smaller until they fit.",
-            "一个场景里，`remaster` 文件夹的贴图最多占多少显存，单位是 MB。超出时先缩小最大的，直到放得下。"
+            "Megabytes that textures from `remaster` folders may take in one scene, in memory while they are read and then on the graphics card. If there are more, the largest are made smaller until they fit.",
+            "一个场景里，`remaster` 文件夹的贴图最多占多少 MB，读的时候算内存，读完算显存。超出时先缩小最大的，直到放得下。"
         )
     }),
 ];

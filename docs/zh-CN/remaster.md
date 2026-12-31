@@ -87,7 +87,7 @@ cargo run --release -- remaster check my-remaster --game "C:/Games/MountBlade Wa
 <a id="icons"></a>
 ## 大地图上的图标
 
-名字用 `map_icons.txt` 里的网格名，比如 `player` 或 `castle_a`。原版会走动或转动的，你的模型也跟着动，做法和衣服一样。
+名字用 `map_icons.txt` 里的网格名，比如 `player` 或 `castle_a`。原版会走动或转动的，你的模型也跟着动，做法和衣服一样。会动的图标合起来最多 200 万个点，每一帧都算。放不下的那个就站着不动，控制台里会说明。
 
 <a id="materials"></a>
 ## 材质

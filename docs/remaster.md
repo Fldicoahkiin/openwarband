@@ -87,7 +87,7 @@ Some items have a coat of arms painted on them. Where that belongs on yours, giv
 <a id="icons"></a>
 ## Icons on the campaign map
 
-They go by the names of the meshes in `map_icons.txt`, such as `player` or `castle_a`. If the original walks or turns, yours goes along with it, in the same way as clothes do.
+They go by the names of the meshes in `map_icons.txt`, such as `player` or `castle_a`. If the original walks or turns, yours goes along with it, in the same way as clothes do. All icons that move have room for 2 million points together, counted in each of their frames. One that does not fit any more stands still, and the console says so.
 
 <a id="materials"></a>
 ## Materials

@@ -216,7 +216,7 @@ fn come(remaster: Option<&PathBuf>) {
         }
         let [there, seen] = agents(&mut session);
         assert!(there.len() >= 40 && seen.len() < there.len());
-        let (mut pictures, mut longest) = (0, Duration::ZERO);
+        let (mut pictures, mut longest, first) = (0, Duration::ZERO, Instant::now());
         loop {
             let begun = Instant::now();
             next(&mut session);
@@ -228,7 +228,8 @@ fn come(remaster: Option<&PathBuf>) {
             }
             assert!(pictures < 2000, "{} of {} are drawn", seen.len(), there.len());
         }
-        println!("wave {wave}: {pictures} pictures, the longest took {longest:?}");
+        let all = first.elapsed();
+        println!("wave {wave}: {pictures} pictures in {all:?}, the longest took {longest:?}");
         // They have come one after the other, and no picture has waited for all of them.
         assert!(pictures > 1);
         // Whoever goes is not drawn any more, and whoever has fallen still is.

@@ -684,9 +684,10 @@ struct Readers {
 impl Readers {
     fn new() -> Self {
         let (asked, jobs) = mpsc::channel::<Asked>();
-        let (sender, done) = mpsc::channel();
         let jobs = Arc::new(Mutex::new(jobs));
         let threads = std::thread::available_parallelism().map_or(1, usize::from).clamp(2, 5) - 1;
+        // What is ready does not pile up while there is no time for it.
+        let (sender, done) = mpsc::sync_channel(threads);
         for _ in 0..threads {
             let (jobs, sender) = (jobs.clone(), sender.clone());
             // They end when nobody can ask them any more.
