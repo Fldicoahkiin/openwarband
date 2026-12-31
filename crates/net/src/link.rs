@@ -565,11 +565,20 @@ fn reason_of(reason: &ConnectionError) -> Words {
         }
         ConnectionError::TimedOut => say!("the other side does not answer", "对方没有回应"),
         ConnectionError::Reset => say!("the other side has begun anew", "对方重新启动了"),
+        ConnectionError::ConnectionClosed(closed) if closed.error_code == other_version() => say!(
+            "the server runs another version of OpenWarband; both need the same one",
+            "服务器用的是另一个版本的 OpenWarband，两边要一样"
+        ),
         ConnectionError::ConnectionClosed(closed) if closed.error_code == refused() => {
             say!("the server is full", "服务器满了")
         }
         reason => say!("the connection is broken: {reason}", "连接断了：{reason}"),
     }
+}
+
+/// `no_application_protocol` of TLS: there is no version that both sides speak.
+fn other_version() -> quinn_proto::TransportErrorCode {
+    quinn_proto::TransportErrorCode::crypto(120)
 }
 
 fn refused() -> quinn_proto::TransportErrorCode {

@@ -331,32 +331,17 @@ const LONGEST_NAME: usize = 28;
 /// question for servers.
 const MOST_ON_SIGN: usize = 28;
 
-fn ways(mission: &Mission, id: AgentId) -> Ways {
-    let agents = &mission.agents;
-    Ways {
-        side: agents.sides[id],
-        factors: agents.factors[id],
-        able: agents.able[id],
-        most: agents.lives[id].most,
-        fixed: agents.bodies[id].fixed,
-    }
-}
-
 fn whole(machine: &Machine, mission: &Mission, id: AgentId) -> Whole {
     let agents = &mission.agents;
     Whole {
         id,
         kind: agents.kinds[id],
         origin: agents.origins[id],
-        side: agents.sides[id],
-        able: agents.able[id],
-        factors: agents.factors[id],
+        ways: Ways::of(mission, id),
         gear: agents.gear[id],
         scale: agents.bodies[id].scale,
-        most: agents.lives[id].most,
         begun: agents.lives[id].begun,
         player: machine.online.leads(id as i64),
-        fixed: agents.bodies[id].fixed,
         row: Row::of(agents, id),
     }
 }
@@ -945,7 +930,7 @@ impl Server {
             self.known.there.push(agents.there[id]);
             self.known.status.push(agents.lives[id].status);
             self.known.gear.push(agents.gear[id]);
-            self.known.ways.push(ways(mission, id));
+            self.known.ways.push(Ways::of(mission, id));
         }
         come
     }
@@ -971,7 +956,7 @@ impl Server {
                 known.gear[id] = agents.gear[id];
                 tells.push(Tells::Gear { id, gear: agents.gear[id] });
             }
-            let ways = ways(mission, id);
+            let ways = Ways::of(mission, id);
             if known.ways[id] != ways {
                 known.ways[id] = ways.clone();
                 tells.push(Tells::Ways { id, ways });

@@ -42,6 +42,12 @@ fn main() -> Result<()> {
             println!("{:.0} s: presses {text}", begun.elapsed().as_secs_f32());
             wants.next();
         }
+        if step.is_multiple_of(600)
+            && let Some(text) = wants.peek()
+        {
+            let buttons: Vec<_> = own.buttons().into_iter().map(|(text, _)| text).collect();
+            println!("no `{text}` among {buttons:?}");
+        }
         // Forwards for four seconds out of five, with a strike each second, and a turn now and then.
         if wants.peek().is_none() {
             own.hold("w", step % 300 < 240);

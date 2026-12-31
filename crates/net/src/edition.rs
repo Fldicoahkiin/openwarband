@@ -4,7 +4,7 @@
 use crate::wire::{Wire, parts};
 use openwarband_module::{Folder, Layer};
 use openwarband_words::{Words, say};
-use ring::digest::{Context, SHA256};
+use ring::digest::{Context, SHA256, digest};
 use std::io;
 
 /// The tables whose lines are named by numbers in messages, or decide what happens. Whoever has other sounds or
@@ -33,8 +33,8 @@ pub type Sum = [u8; 32];
 pub struct Edition {
     /// The name of the module.
     pub module: String,
-    /// The sums of its tables, without plugins and with them.
-    bare: Sum,
+    /// The beginning of the sum of each of its tables without plugins, and one sum of all of them with plugins.
+    bare: [u64; COUNT.len()],
     whole: Sum,
     /// The plugins that change it, in their order, each with its version.
     plugins: Vec<(String, String)>,
@@ -44,29 +44,29 @@ parts! {
     Edition { module, bare, whole, plugins }
 }
 
-/// The same whether lines end as on Windows or as elsewhere.
-fn sum_of(folder: &Folder) -> io::Result<Sum> {
-    let mut all = Context::new(&SHA256);
-    for name in COUNT {
+/// The sums of all tables, and one of everything. They are the same whether lines end as on Windows or as elsewhere.
+fn sums_of(folder: &Folder) -> io::Result<([u64; COUNT.len()], Sum)> {
+    let (mut all, mut each) = (Context::new(&SHA256), [0; COUNT.len()]);
+    for (name, own) in COUNT.iter().zip(&mut each) {
         let bytes = match folder.read(name) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => vec![],
             Err(error) => return Err(io::Error::new(error.kind(), format!("{name}: {error}"))),
         };
         let bytes: Vec<u8> = bytes.into_iter().filter(|byte| *byte != b'\r').collect();
-        all.update(name.as_bytes());
-        all.update(&(bytes.len() as u64).to_le_bytes());
-        all.update(&bytes);
+        let sum = digest(&SHA256, &bytes);
+        *own = sum.as_ref().iter().take(8).fold(0, |all, byte| all << 8 | u64::from(*byte));
+        all.update(sum.as_ref());
     }
     let mut sum = Sum::default();
     sum.copy_from_slice(all.finish().as_ref());
-    Ok(sum)
+    Ok((each, sum))
 }
 
-/// Names of plugins in one sentence at most.
+/// Names in one sentence at most.
 const MOST_NAMED: usize = 12;
 
-/// The longest name of a plugin that is repeated to somebody.
+/// The longest name that is repeated to somebody.
 const LONGEST: usize = 60;
 
 fn listed(names: &[String]) -> [String; 2] {
@@ -86,12 +86,15 @@ fn listed(names: &[String]) -> [String; 2] {
 impl Edition {
     /// Reads what the engine reads: the module with everything that lies over it.
     pub fn of(folder: &Folder) -> io::Result<Self> {
-        let whole = sum_of(folder)?;
+        let (own, whole) = sums_of(folder)?;
         let list = &folder.layers.list;
         let plugin = |layer: &Layer| (layer.id.clone(), layer.version.clone());
         Ok(Self {
             module: folder.name(),
-            bare: if list.is_empty() { whole } else { sum_of(&Folder::new(folder.path()))? },
+            bare: match list.is_empty() {
+                true => own,
+                false => sums_of(&Folder::new(folder.path()))?.0,
+            },
             whole,
             plugins: list.iter().map(plugin).collect(),
         })
@@ -113,10 +116,14 @@ impl Edition {
             return None;
         }
         if self.bare != guest.bare {
-            let module = &self.module;
+            let module = listed(std::slice::from_ref(&self.module))[0].clone();
+            let pairs = COUNT.iter().zip(self.bare.iter().zip(&guest.bare));
+            let other = pairs.filter(|(_, (own, theirs))| own != theirs);
+            let other: Vec<_> = other.map(|(name, _)| (*name).to_owned()).collect();
+            let [en, zh] = listed(&other);
             return Some(say!(
-                "the files of your module are not those of `{module}` on the server; it may be another version",
-                "你的模组文件和服务器上的 `{module}` 不一样，可能版本不同"
+                "you do not have the same `{module}` as the server, it may be another version; other files: {en}",
+                "你的 `{module}` 和服务器上的不一样，可能版本不同；不同的文件：{zh}"
             ));
         }
         let version = |all: &[(String, String)], id: &str| {
@@ -214,7 +221,7 @@ mod tests {
         fs::write(path.join("sounds.txt"), "x").unwrap();
         assert!(with(&[]).fits(&before));
         fs::write(path.join("scripts.txt"), "a\nc\n").unwrap();
-        assert!(before.asks_of(&with(&[])).unwrap().en.contains("another version"));
+        assert!(before.asks_of(&with(&[])).unwrap().en.ends_with("other files: scripts.txt"));
         _ = fs::remove_dir_all(&path);
     }
 

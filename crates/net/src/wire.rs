@@ -188,6 +188,16 @@ impl<T: Wire> Wire for Vec<T> {
     }
 }
 
+impl<T: Wire> Wire for Box<T> {
+    fn put(&self, to: &mut Vec<u8>) {
+        (**self).put(to);
+    }
+
+    fn take(from: &mut Reader) -> Option<Self> {
+        T::take(from).map(Self::new)
+    }
+}
+
 impl<T: Wire, const N: usize> Wire for [T; N] {
     fn put(&self, to: &mut Vec<u8>) {
         self.iter().for_each(|value| value.put(to));

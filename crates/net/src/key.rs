@@ -119,8 +119,9 @@ impl Key {
     }
 }
 
-/// Both sides have to speak the same version.
-const PROTOCOL: &[u8] = b"openwarband/1";
+/// Both sides have to speak the same version. It gets the next number whenever a message is written in another way;
+/// a test notices that.
+const PROTOCOL: &[u8] = b"openwarband/2";
 
 /// What connections are encrypted with. Both sides are this program, so one choice of each kind will do, and
 /// QUIC asks for the first of the two ciphers.

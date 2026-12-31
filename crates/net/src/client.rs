@@ -10,8 +10,8 @@ use crate::{
     key::{Identity, Key},
     link::{Channel, Happening, Limits, Link, PeerId, Silence},
     message::{
-        About, Asks, Head, House, MOST_STEPS, Object, Standing, Steers, Tells, Whole, bounded_able,
-        bounded_factors, counted, counted_tally, known, known_gear, points,
+        About, Asks, Head, House, MOST_STEPS, Object, Standing, Steers, Tells, Whole, counted,
+        counted_tally, known, known_gear, points,
     },
     row::{Keys, Row, between},
     server::clean,
@@ -364,7 +364,7 @@ impl Client {
                     self.again = None;
                     // Whoever comes back wants the same one.
                     self.visitor.trusts = Some(identity);
-                    self.ask(now, &Asks::Hello { edition, about, password });
+                    self.ask(now, &Asks::Hello { edition: edition.into(), about, password });
                 }
                 Happening::Message { peer, bytes, .. } if self.peer == Some(peer) => {
                     if let Err(why) = self.receive(machine, &bytes) {
@@ -515,16 +515,20 @@ impl Client {
                 }
                 let lies = all.iter().filter(|one| one.row.status() != Status::Alive);
                 let lies: Vec<_> = lies.map(|one| (one.id, one.row.legs())).collect();
-                let factors = all.iter().map(|one| (one.id, bounded_factors(one.factors)));
-                let factors: Vec<_> = factors.collect();
                 let rules = machine.mission.as_ref().map(|mission| mission.rules.clone());
                 let Some(rules) = rules else { return Ok(()) };
-                let known = |one: Whole| Whole { gear: known_gear(one.gear, &rules), ..one };
-                let all = all.into_iter().map(|one| known(one).received()).collect();
+                let known = |one: Whole| Whole {
+                    gear: known_gear(one.gear, &rules),
+                    ways: one.ways.bounded(),
+                    ..one
+                };
+                let all: Vec<_> = all.into_iter().map(known).collect();
+                let ways: Vec<_> = all.iter().map(|one| (one.id, one.ways.clone())).collect();
+                let all = all.into_iter().map(Whole::received).collect();
                 machine.receive_agents(all)?;
                 let Some(mission) = &mut machine.mission else { return Ok(()) };
-                for (id, factors) in factors {
-                    mission.agents.factors[id] = factors;
+                for (id, ways) in ways {
+                    ways.give(mission, id);
                 }
                 for (id, legs) in lies {
                     does(mission, id, 0, legs, 1.0);
@@ -664,11 +668,7 @@ impl Client {
                 }
                 Tells::Ways { id, ways } if there(id) => {
                     let Some(mission) = &mut machine.mission else { continue };
-                    let agents = &mut mission.agents;
-                    (agents.sides[id], agents.able[id]) = (ways.side, bounded_able(ways.able));
-                    agents.factors[id] = bounded_factors(ways.factors);
-                    agents.lives[id].most = points(ways.most);
-                    agents.bodies[id].fixed = ways.fixed;
+                    ways.bounded().give(mission, id);
                 }
                 Tells::Thing { id, thing } => {
                     let Some(mission) = &mut machine.mission else { continue };

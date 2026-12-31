@@ -41,6 +41,8 @@ pub struct Game {
     /// The module with everything that lies over it.
     folder: Folder,
     library: Library,
+    /// What the screens of a guest are made of.
+    shelf: Option<Rc<GameShelf>>,
     /// What stops people in the present scene, and at each prop of the module.
     walls: Option<ShapeId>,
     bodies: Option<Bodies>,
@@ -67,6 +69,7 @@ impl Game {
         let mut module = Module::open_translated(folder.clone(), Translation::default())?;
         module.machine.storage = Some(keeps.join("files"));
         module.shows_scenes = true;
+        let mut shelf = None;
         match part {
             Part::Server(address) => {
                 let opened = module.open_house(&keeps, Some(address), None);
@@ -78,8 +81,9 @@ impl Game {
                 online.go(&address, &password);
                 module.set_online(online);
                 module.first_menu = true;
-                let shelf = GameShelf::open(&library, &game, &folder, "en")?;
-                module.shelf = Some(Rc::new(shelf));
+                let own = Rc::new(GameShelf::open(&library, &game, &folder, "en")?);
+                module.shelf = Some(own.clone());
+                shelf = Some(own);
             }
         }
         let options = Options {
@@ -94,7 +98,7 @@ impl Game {
             world.desk = Some(desk);
             world.enter(module);
         })?;
-        Ok(Self { play: Play::new(host), game, folder, library, walls: None, bodies: None })
+        Ok(Self { play: Play::new(host), game, folder, library, shelf, walls: None, bodies: None })
     }
 
     /// How far a guest is. Nothing while his server is still being looked up, and once he has left it.
@@ -123,8 +127,12 @@ impl Game {
             let middle = [(left + right) / 2.0, (lower + upper) / 2.0];
             (is_button && part.shown).then(|| (part.text.clone(), middle))
         };
-        let spots = draw(screens, &**shelf, WINDOW).spots;
-        let spots = spots.iter().filter(|spot| spot.presentation == screen.presentation);
+        let mut drawn = draw(screens, &**shelf, WINDOW);
+        // The shelf knows some shapes only once somebody has asked for them.
+        if self.shelf.as_ref().is_some_and(|own| own.supply(&self.library)) {
+            drawn = draw(screens, &**shelf, WINDOW);
+        }
+        let spots = drawn.spots.iter().filter(|spot| spot.presentation == screen.presentation);
         spots.filter_map(button).collect()
     }
 

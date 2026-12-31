@@ -147,19 +147,25 @@ fn tells() -> Vec<Tells> {
     let standing = Standing { team: 1, troop: 1, agent: Some(0), ..Standing::default() };
     let (tallies, gear) =
         ([Tally::default(); 8], Gear { items: [Some(item()); 10], ..Gear::default() });
+    let ways = Ways {
+        side: Side { team: 1, ..Side::default() },
+        factors: Factors::default(),
+        able: Able::default(),
+        most: 60.0,
+        fixed: false,
+        paces: [1.0, 2.0],
+        is_seen: true,
+        personal: vec![(1, 0)],
+    };
     let one = |id: usize, kind: Kind| Whole {
         id,
         kind,
         origin: Origin { troop: 1, party: -1, entry: 0, dna: 9 },
-        side: Side { team: 1, ..Side::default() },
-        able: Able::default(),
-        factors: Factors::default(),
+        ways: ways.clone(),
         gear,
         scale: 1.0,
-        most: 60.0,
         begun: 60.0,
         player: (id == 2).then_some(1),
-        fixed: false,
         row: Row::default(),
     };
     let blow = Blow {
@@ -206,13 +212,6 @@ fn tells() -> Vec<Tells> {
         tumbles: Some(Tumbles { mass: 1.0, friction: 0.5, flies: Vec3::X, spins: Vec3::Z }),
     };
     let still = Object { moves: None, sort: Sort::SpawnedItem, kind: 0, ..thing.clone() };
-    let ways = Ways {
-        side: Side::default(),
-        factors: Factors::default(),
-        able: Able::default(),
-        most: 60.0,
-        fixed: true,
-    };
     vec![
         Tells::Welcome {
             me: 1,
@@ -244,6 +243,18 @@ fn tells() -> Vec<Tells> {
     ]
 }
 
+#[test]
+fn a_version_has_messages_of_its_own() {
+    let told: Vec<u8> =
+        tells().iter().flat_map(written).chain(asks().iter().flat_map(written)).collect();
+    let sum = ring::digest::digest(&ring::digest::SHA256, &[told, packet(1)].concat());
+    let sum = sum.as_ref()[..4].iter().fold(0, |all, byte| all << 8 | u32::from(*byte));
+    assert_eq!(
+        sum, 0x7d07_c60a,
+        "messages are written in another way: count up `PROTOCOL` in key.rs, and put {sum:#x} here"
+    );
+}
+
 /// A packet about three people.
 fn packet(tick: u32) -> Vec<u8> {
     let mut bytes = written(&Head { count: 1, tick, number: tick, done: tick });
@@ -252,6 +263,19 @@ fn packet(tick: u32) -> Vec<u8> {
         Row::default().put_groups(WHOLE, &mut bytes);
     }
     bytes
+}
+
+/// One of each that a guest sends.
+fn asks() -> [Asks; 6] {
+    let about = About { name: "Ada".into(), ..About::default() };
+    [
+        Asks::Hello { edition: Edition::default().into(), about, password: String::new() },
+        Asks::Ready { count: 1 },
+        Asks::Letter { letter: letter() },
+        Asks::Letter { letter: Letter { values: vec![1], text: None, parts: vec![], kind: 1 } },
+        Asks::Say { text: "hello".into(), is_for_team: true },
+        Asks::Busy { is_busy: false },
+    ]
 }
 
 /// Runs something, and says how much more memory was in use meanwhile than before, in megabytes.
@@ -370,17 +394,7 @@ fn nothing_that_a_guest_sends_breaks_a_server() {
     let first = &game.server.guests[0];
     let (peer, identity, address) = (first.peer.unwrap(), first.identity, first.address);
     game.guests.clear();
-    let about = About { name: "Ada".into(), ..About::default() };
-    let hello = Asks::Hello { edition: Edition::default(), about, password: String::new() };
-    let samples = [
-        hello.clone(),
-        Asks::Ready { count: 1 },
-        Asks::Letter { letter: letter() },
-        Asks::Letter { letter: Letter { values: vec![1], text: None, parts: vec![], kind: 1 } },
-        Asks::Say { text: "hello".into(), is_for_team: true },
-        Asks::Busy { is_busy: false },
-    ];
-    let samples: Vec<Vec<u8>> = samples.iter().map(written).collect();
+    let samples: Vec<Vec<u8>> = asks().iter().map(written).collect();
     let mut came = 0;
     let most = measured(|| {
         for n in 0..MESSAGES {
@@ -390,7 +404,7 @@ fn nothing_that_a_guest_sends_breaks_a_server() {
                 game.server.guests.push(guest);
                 came += 1;
                 let hello = match noise.below(3) {
-                    0 => written(&hello),
+                    0 => samples[0].clone(),
                     _ => {
                         let mut hello = samples[0].clone();
                         noise.spoil(&mut hello, &samples);

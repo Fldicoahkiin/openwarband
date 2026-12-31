@@ -7,8 +7,9 @@ use crate::{
 };
 use glam::Vec3;
 use openwarband_mission::{
-    Able, AgentId, Arrival, Deform, Factors, Fade, Frame, Gear, Item, Kind, Life, MOST_AGENTS,
-    MOST_THINGS, Moving, Origin, Rulebook, Side, Sort, Status, TEAMS, Thing, ThingId, Tumbles,
+    Able, AgentId, Arrival, Deform, Extras, Factors, Fade, Frame, Gear, Item, Kind, Life,
+    MOST_AGENTS, MOST_THINGS, Mission, Moving, Origin, Rulebook, Side, Sort, Status, TEAMS, Thing,
+    ThingId, Tumbles,
 };
 use openwarband_script::{
     Face, MOST_NAME, MOST_PLAYERS, Mail, MailPart, Newcomer, Received, Struck, Tally, To,
@@ -65,17 +66,12 @@ pub struct Whole {
     pub id: AgentId,
     pub kind: Kind,
     pub origin: Origin,
-    pub side: Side,
-    pub able: Able,
-    pub factors: Factors,
+    pub ways: Ways,
     pub gear: Gear,
     pub scale: f32,
-    /// The hit points that he can have, and those that he came with.
-    pub most: f32,
+    /// The hit points that he came with.
     pub begun: f32,
     pub player: Option<i64>,
-    /// He keeps to his place.
-    pub fixed: bool,
     pub row: Row,
 }
 
@@ -83,21 +79,21 @@ impl Whole {
     /// Whoever comes, as big and as strong as people can be.
     pub fn received(self) -> Received {
         let scale = self.scale.clamp(1e-2, 1e2);
-        let body = self.row.body(scale, self.fixed);
+        let body = self.row.body(scale, self.ways.fixed);
         let who = Arrival {
             kind: self.kind,
             origin: self.origin,
-            able: bounded_able(self.able),
+            able: self.ways.able,
             at: Frame::upright(body.at, body.yaw),
             health: self.row.health(),
-            side: self.side,
+            side: self.ways.side,
             gear: self.gear,
             scale,
         };
         let life = Life {
             status: self.row.status(),
             health: self.row.health(),
-            most: points(self.most),
+            most: self.ways.most,
             begun: points(self.begun),
             until: None,
             cannot_die: false,
@@ -130,7 +126,7 @@ pub fn counted_tally(own: Tally) -> Tally {
     }
 }
 
-pub fn bounded_factors(own: Factors) -> Factors {
+fn bounded_factors(own: Factors) -> Factors {
     let factor = |value: f32| value.clamp(0.0, 100.0);
     Factors {
         damage: factor(own.damage),
@@ -143,7 +139,7 @@ pub fn bounded_factors(own: Factors) -> Factors {
     }
 }
 
-pub fn bounded_able(own: Able) -> Able {
+fn bounded_able(own: Able) -> Able {
     let level = |value: i32| value.clamp(-100_000, 100_000);
     Able {
         strength: level(own.strength),
@@ -177,8 +173,59 @@ pub struct Ways {
     pub side: Side,
     pub factors: Factors,
     pub able: Able,
+    /// The hit points that he can have.
     pub most: f32,
+    /// He keeps to his place.
     pub fixed: bool,
+    /// How fast his movements are, and all that he does.
+    pub paces: [f32; 2],
+    pub is_seen: bool,
+    /// Movements that he has in the place of others.
+    pub personal: Vec<(u16, u16)>,
+}
+
+impl Ways {
+    pub fn of(mission: &Mission, id: AgentId) -> Self {
+        let (agents, usual) = (&mission.agents, Extras::default());
+        let extras = agents.extras(id).unwrap_or(&usual);
+        Self {
+            side: agents.sides[id],
+            factors: agents.factors[id],
+            able: agents.able[id],
+            most: agents.lives[id].most,
+            fixed: agents.bodies[id].fixed,
+            paces: [extras.acts, extras.time],
+            is_seen: agents.is_seen(id, mission.time),
+            personal: extras.personal.iter().map(|(from, to)| (*from, *to)).collect(),
+        }
+    }
+
+    /// Everything within what people can be.
+    pub fn bounded(self) -> Self {
+        Self {
+            factors: bounded_factors(self.factors),
+            able: bounded_able(self.able),
+            most: points(self.most),
+            paces: self.paces.map(|pace| pace.clamp(0.0, 100.0)),
+            ..self
+        }
+    }
+
+    /// Lets somebody who is there be like this.
+    pub fn give(self, mission: &mut Mission, id: AgentId) {
+        let agents = &mut mission.agents;
+        (agents.sides[id], agents.able[id], agents.factors[id]) =
+            (self.side, self.able, self.factors);
+        (agents.lives[id].most, agents.bodies[id].fixed) = (self.most, self.fixed);
+        let is_usual = self.paces == [1.0; 2] && self.is_seen && self.personal.is_empty();
+        if is_usual && agents.extras(id).is_none() {
+            return;
+        }
+        let extras = agents.extras_mut(id);
+        [extras.acts, extras.time] = self.paces;
+        (extras.visible, extras.fades) = (self.is_seen, None);
+        extras.personal = self.personal.into_iter().collect();
+    }
 }
 
 /// Something that has been shot.
@@ -301,7 +348,7 @@ pub fn flies(thing: &Thing) -> bool {
 pub enum Asks {
     /// The first message of all.
     Hello {
-        edition: Edition,
+        edition: Box<Edition>,
         about: About,
         password: String,
     },
@@ -433,7 +480,10 @@ impl Tells {
     pub fn bytes(&self) -> usize {
         size_of::<Self>()
             + match self {
-                Self::Come { all } => all.len() * size_of::<Whole>(),
+                Self::Come { all } => {
+                    all.iter().map(|one| size_of_val(one) + size_of_val(&*one.ways.personal)).sum()
+                }
+                Self::Ways { ways, .. } => size_of_val(&*ways.personal),
                 Self::Go { all } => all.len() * size_of::<AgentId>(),
                 Self::Thing { thing, .. } => {
                     let paints = thing.paints.iter();
@@ -471,7 +521,7 @@ parts! {
     About { name, gender, banner, face, is_admin }
     Standing { team, troop, agent, score, kills, deaths, ping, is_muted, is_busy }
     House { name, welcome, most_players, settings }
-    Ways { side, factors, able, most, fixed }
+    Ways { side, factors, able, most, fixed, paces, is_seen, personal }
     Shot { by, weapon, item, at, flies }
     Struck { blow, damage, health, falls }
     Letter { kind, values, text, parts }
@@ -486,37 +536,19 @@ impl Wire for Whole {
         self.id.put(to);
         self.kind.put(to);
         self.origin.put(to);
-        self.side.put(to);
-        self.able.put(to);
-        self.factors.put(to);
+        self.ways.put(to);
         self.gear.put(to);
-        [self.scale, self.most, self.begun].put(to);
+        [self.scale, self.begun].put(to);
         self.player.put(to);
-        self.fixed.put(to);
         Wire::put(&self.row, to);
     }
 
     fn take(from: &mut Reader) -> Option<Self> {
         let id = Some(AgentId::take(from)?).filter(|id| *id < MOST_AGENTS)?;
-        let (kind, origin, side) = (Wire::take(from)?, Wire::take(from)?, Wire::take(from)?);
-        let (able, factors, gear) = (Wire::take(from)?, Wire::take(from)?, Wire::take(from)?);
-        let [scale, most, begun] = Wire::take(from)?;
-        let (player, fixed, row) = (Wire::take(from)?, Wire::take(from)?, Wire::take(from)?);
-        Some(Self {
-            id,
-            kind,
-            origin,
-            side,
-            able,
-            factors,
-            gear,
-            scale,
-            most,
-            begun,
-            player,
-            fixed,
-            row,
-        })
+        let (kind, origin, ways) = (Wire::take(from)?, Wire::take(from)?, Wire::take(from)?);
+        let (gear, [scale, begun]) = (Wire::take(from)?, Wire::take(from)?);
+        let (player, row) = (Wire::take(from)?, Wire::take(from)?);
+        Some(Self { id, kind, origin, ways, gear, scale, begun, player, row })
     }
 }
 
@@ -607,18 +639,23 @@ mod tests {
             id: 300,
             kind: Kind::Human,
             origin: Origin { troop: 5, party: -1, entry: 2, dna: u32::MAX },
-            side: Side { team: 1, ..Side::default() },
-            able: Able { strength: 12, ..Able::default() },
-            factors: Factors::default(),
+            ways: Ways {
+                side: Side { team: 1, ..Side::default() },
+                able: Able { strength: 12, ..Able::default() },
+                factors: Factors::default(),
+                most: 60.0,
+                fixed: false,
+                paces: [1.0, 0.5],
+                is_seen: true,
+                personal: vec![(3, 9)],
+            },
             gear: Gear {
                 items: [Some(Item { kind: 9, ..Item::default() }); 10],
                 ..Gear::default()
             },
             scale: 1.0,
-            most: 60.0,
             begun: 60.0,
             player: Some(3),
-            fixed: false,
             row: Row::default(),
         };
         let message = Tells::Come { all: vec![whole.clone(), whole] };
