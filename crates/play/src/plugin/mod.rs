@@ -325,6 +325,7 @@ impl Host {
         shared.images = options.images.take();
         shared.world.parameters.add(&openwarband_motion::PARAMETERS);
         shared.world.parameters.add(&openwarband_script::PARAMETERS);
+        shared.world.parameters.add(&openwarband_script::PRICES);
         shared.world.parameters.add(&openwarband_script::LEVELS);
         shared.world.parameters.add(&openwarband_script::MAP);
         shared.world.parameters.add(&openwarband_visuals::PARAMETERS);

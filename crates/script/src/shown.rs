@@ -142,7 +142,8 @@ impl Machine {
     /// Whether the player has to decide something before time goes on.
     pub fn waits_for_player(&self) -> bool {
         let shown = &self.state.campaign.shown;
-        shown.menu.is_some()
+        self.holds
+            || shown.menu.is_some()
             || shown.talk.is_some()
             || shown.coming.mission
             || shown.making != Making::Done
@@ -206,6 +207,7 @@ impl Machine {
                     Some(menu) => self.open_menu(menu),
                     None if shown.making == Making::Menus => {
                         shown.making = Making::Character;
+                        self.give_first_points();
                         return;
                     }
                     None => {}

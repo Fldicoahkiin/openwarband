@@ -2,6 +2,7 @@
 
 use super::registry::{FUNCTIONS, Field, Function, Gives, HANDED, Kind, Text, VALUES};
 use openwarband_mission::{RULES, Value};
+use openwarband_script::DEEDS;
 use openwarband_table::{Form, Origin, Parameters};
 use openwarband_words::Language;
 use std::fmt::Write;
@@ -184,6 +185,21 @@ fn describe(
 }
 
 /// The rules that a function in `game.rules` can decide.
+/// What the player decides, which `game.manage` does.
+fn deeds(language: Language) -> String {
+    let say = |en, zh| Text { en, zh }.pick(language);
+    let mut out = String::from("<a id=\"manage\"></a>\n## `game.manage`\n\n");
+    out += say(
+        "What the player decides about himself, his things and his people. The screens of the engine use the same. Each does it and gives a number, or gives nothing and the reason, and then nothing has changed: `local price, why = game.manage.buy(merchant, 10)`. Everything is given in whole numbers, and places and stacks are counted from 0.\n\n| Call | What it does |\n|---|---|\n",
+        "玩家给自己、物品和部队拿的主意，引擎自己的界面用的也是这些。做得成就做，返回一个数；做不成返回空和原因，什么都不变：`local price, why = game.manage.buy(merchant, 10)`。参数都是整数，格子和一组组的人从 0 数起。\n\n| 调用 | 做什么 |\n|---|---|\n",
+    );
+    for deed in &DEEDS {
+        let (takes, says) = (deed.takes.join(", "), (deed.says)());
+        out += &format!("| `{}({takes})` | {} |\n", deed.name, says.pick(language));
+    }
+    out.trim_end().to_owned()
+}
+
 fn rules(language: Language) -> String {
     let say = |en, zh| Text { en, zh }.pick(language);
     let list = |values: &[Value]| {
@@ -227,6 +243,8 @@ pub fn reference(language: Language) -> String {
     out.push_str(after.trim_end());
     out.push_str("\n\n");
     out.push_str(&rules(language));
+    out.push_str("\n\n");
+    out.push_str(&deeds(language));
     out.push('\n');
     out
 }

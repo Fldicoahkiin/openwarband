@@ -73,6 +73,22 @@ fn registers_variables_and_scripts_have_names() {
 }
 
 #[test]
+fn what_the_player_decides_is_done_or_the_reason_comes_back() {
+    let lines = printed(
+        "module-manage",
+        Small::default(),
+        "game.troop_set_attribute_points(0, 1)
+        local before = game.op.store_attribute_level(0, 1)
+        print(game.manage.raise_attribute(0, 1) - before)
+        print(game.op.store_attribute_level(0, 1) - before)
+        print(game.manage.raise_attribute(0, 1))
+        print(select(2, game.manage.raise_attribut(0, 1)))",
+    );
+    assert_eq!(lines[..3], ["1", "1", "nil\tnot enough points"]);
+    assert!(lines[3].contains("Did you mean `raise_attribute`?"), "{}", lines[3]);
+}
+
+#[test]
 fn mistakes_have_the_line_in_which_they_are() {
     let folder = Folder::new("module-mistakes");
     let lines = [

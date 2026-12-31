@@ -4,7 +4,7 @@ use crate::{Access, Done, Failure, list, number, object, words};
 use openwarband_layers::{Desk, Who};
 use openwarband_mission::{About, RULES};
 use openwarband_play::Play;
-use openwarband_script::{Aim, Decider, Handed, Machine, Seen, operations};
+use openwarband_script::{Aim, DEEDS, Decider, Handed, Machine, Seen, operations};
 use openwarband_table::meant;
 use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
@@ -219,6 +219,42 @@ fn choose(machine: &mut Machine, choice: f64) -> Result<(), Failure> {
     })
 }
 
+/// Before the names of [`DEEDS`].
+const MANAGE: &str = "manage.";
+
+fn find_helps() -> Words {
+    say!("`find` lists operations and what they take", "用 `find` 可以查操作和它的参数")
+}
+
+/// Does something that the player can decide.
+fn manage(machine: &mut Machine, name: &str, given: &[Handed]) -> Done {
+    let number = |value: &Handed| match value {
+        Handed::Number(number) => Ok(*number),
+        Handed::Text(text) => {
+            Err(bad(say!("`{text}` is no number", "`{text}` 不是数"), find_helps()))
+        }
+    };
+    let numbers = given.iter().map(number).collect::<Result<Vec<_>, _>>()?;
+    let done = machine.manage(name, &numbers).map_err(|why| bad(why, find_helps()))?;
+    Ok(object(json!({ "holds": true, "stored": [done] })))
+}
+
+/// Carries out an operation or a script.
+fn call(machine: &mut Machine, name: &str, mut given: Vec<Handed>) -> Done {
+    let name = if name.starts_with("script_") {
+        given.insert(0, Handed::Text(name.to_owned()));
+        "call_script"
+    } else {
+        name
+    };
+    let called = machine.call(name, &given).map_err(|why| bad(why, find_helps()))?;
+    let mut told = object(json!({ "holds": called.holds }));
+    if !called.values.is_empty() {
+        told.insert("stored".into(), json!(called.values));
+    }
+    Ok(told)
+}
+
 /// Operations and scripts with this in their name.
 fn find(machine: &Machine, part: &str) -> Map<String, Value> {
     let wanted = part.strip_prefix("script_").unwrap_or(part);
@@ -240,7 +276,10 @@ fn find(machine: &Machine, part: &str) -> Map<String, Value> {
         .collect();
     let scripts = machine.program().scripts().filter(|name| name.contains(wanted));
     let scripts: Vec<_> = scripts.take(MOST_FOUND).map(|name| format!("script_{name}")).collect();
-    object(json!({ "operations": found, "scripts": scripts }))
+    let deeds = DEEDS.iter().map(|deed| (format!("{MANAGE}{}", deed.name), deed.takes.join(", ")));
+    let deeds: Map<_, _> =
+        deeds.filter(|(name, _)| name.contains(part)).map(|(n, takes)| (n, takes.into())).collect();
+    object(json!({ "operations": found, "scripts": scripts, "manage": deeds }))
 }
 
 /// What lies over the module, by the same commands as on the command line.
@@ -272,26 +311,11 @@ pub fn ask(play: &mut Play, arguments: &Map<String, Value>, language: Language) 
     // What was said before belongs to the log.
     module.told();
     if let Some(name) = words(arguments, "call") {
-        let mut given = values(arguments)?;
-        let name = if name.starts_with("script_") {
-            given.insert(0, Handed::Text(name.to_owned()));
-            "call_script"
-        } else {
-            name
-        };
-        let called = module.machine.call(name, &given).map_err(|why| {
-            bad(
-                why,
-                say!(
-                    "`find` lists operations and what they take",
-                    "用 `find` 可以查操作和它的参数"
-                ),
-            )
-        })?;
-        told.insert("holds".into(), called.holds.into());
-        if !called.values.is_empty() {
-            told.insert("stored".into(), json!(called.values));
-        }
+        let given = values(arguments)?;
+        told.extend(match name.strip_prefix(MANAGE) {
+            Some(name) => manage(&mut module.machine, name, &given)?,
+            None => call(&mut module.machine, name, given)?,
+        });
     }
     if let Some(choice) = number(arguments, "choose") {
         choose(&mut module.machine, choice)?;

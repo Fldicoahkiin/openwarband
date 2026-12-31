@@ -264,7 +264,7 @@ Runs operations and scripts of the module that is played, takes choices in its m
 | | | |
 |---|---|---|
 | `find` | text, may be left out | Lists operations and scripts with this in their name, and what each operation takes. |
-| `call` | text, may be left out | An operation such as `troop_get_slot`, or a script such as `script_game_start`. |
+| `call` | text, may be left out | An operation such as `troop_get_slot`, a script such as `script_game_start`, or something that the player decides, such as `manage.buy`, see [`game.manage`](script-api.md#manage). |
 | `values` | list of numbers and texts, may be left out | What it takes, in the order of the module system. Put 0 where the operation stores a result. Numbers have to be whole. |
 | `choose` | number above 0, may be left out | Takes this choice of the open menu, or this answer in the talk, counted from 1. In a talk without answers, any number goes on. |
 | `go` | text, may be left out | Sends the player's party over the map: to a party, by its name such as `p_town_6` or its number, or to a place such as `12.5 -40`. It goes on until it is there, a menu opens, or `hours` are over. |

@@ -210,6 +210,18 @@ pub(super) fn add(
     raw.raw_set("game.operate", lua.create_function(f)?)?;
 
     let game = shared.clone();
+    let f = move |lua: &Lua, (name, values): (LuaString, MultiValue)| {
+        let name = name.to_string_lossy();
+        let done = values
+            .iter()
+            .map(whole)
+            .collect::<Answer<Vec<_>>>()
+            .and_then(|values| with(&game, true, |machine| machine.manage(&name, &values)));
+        answer(lua, done.map(|done| vec![Value::Number(done as f64)]))
+    };
+    raw.raw_set("game.manage", lua.create_function(f)?)?;
+
+    let game = shared.clone();
     let f = move |lua: &Lua, (owner, line): (u32, LuaString)| {
         layers(lua, &game, owner, &line.to_string_lossy())
     };

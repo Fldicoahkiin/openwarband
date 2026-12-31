@@ -878,3 +878,30 @@ What the engine decides in a mission unless a plugin does, see [Rules](script.md
 | `parry` | How somebody meets a strike that comes at him. | `agent`: the number of the agent; `by`: who does it; `way`: 0 for a thrust, 1 from the right, 2 from the left, 3 from above | `way`: the way that he parries, or -1 for not at all |
 | `rows` | How a division stands. | `team`: the number of the team; `division`: the number of the division; `count`: how many they are | `abreast`: how many stand side by side; `apart`: metres from one to the next |
 | `flee` | Whether somebody runs away. | `agent`: the number of the agent | `flees`: 1 if he does |
+
+<a id="manage"></a>
+## `game.manage`
+
+What the player decides about himself, his things and his people. The screens of the engine use the same. Each does it and gives a number, or gives nothing and the reason, and then nothing has changed: `local price, why = game.manage.buy(merchant, 10)`. Everything is given in whole numbers, and places and stacks are counted from 0.
+
+| Call | What it does |
+|---|---|
+| `raise_attribute(troop, attribute)` | Spends a point on strength, agility, intelligence or charisma, which are 0 to 3. The answer is its new value. |
+| `raise_skill(troop, skill)` | Spends a point on a skill. The answer is its new level. |
+| `raise_proficiency(troop, proficiency)` | Spends weapon points on one more of a proficiency, which is 0 to 6 by `wpt_`. The answer is its new value. |
+| `move_thing(troop, place, to_troop, to_place)` | Moves a thing to another place. What lies there comes back. Places 0 to 9 are at hand, and the baggage is behind them. |
+| `pass_thing(troop, place, to_troop)` | Puts a thing into the first empty place of somebody's baggage. |
+| `move_members(party, stack, down)` | Moves a stack of a party so many places down, or up with a number below 0. The answer is its new place. |
+| `move_prisoners(party, stack, down)` | The same with prisoners. |
+| `dismiss_members(party, stack, count)` | Sends soldiers away for good. |
+| `free_prisoners(party, stack, count)` | Lets prisoners go. |
+| `exchange_members(party, stack, to_party, count)` | Members go over to another party. The healthy ones go first. |
+| `exchange_prisoners(party, stack, to_party, count)` | The same with prisoners. |
+| `promote(stack, way, count)` | Soldiers of the player's party become something better, by the first or second way, 0 or 1. The answer is what that has cost. |
+| `hire(from_party, troop, count)` | The player hires people of another party. The answer is what they have cost. |
+| `sell_prisoners(troop, count)` | The player sells prisoners. The answer is what they have brought. |
+| `buy(merchant, place)` | The player buys what a merchant has in this place. The answer is the price. |
+| `sell(merchant, place)` | The player sells a merchant what he has in this place himself. The answer is the price. |
+| `take_back(merchant, place)` | The player takes back what he has just sold, for the same money. |
+| `give_back(merchant, place)` | The player returns what he has just bought, for the same money. |
+| `wear_best(troop)` | Somebody puts on the best that he has, as `troop_equip_items` does. |

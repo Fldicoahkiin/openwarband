@@ -554,6 +554,18 @@ local function game_table(instance)
 	})
 	game.getScriptNo = function(name) return given(2, raw["game.get"]("script", name)) end
 	game.execOperation = function(name, ...) return given(2, raw["game.operate"](name, false, ...)) end
+	-- What the player decides. Each gives a number, or nothing and why it cannot be.
+	game.manage = setmetatable({}, {
+		__index = function(_, name)
+			return function(...)
+				local ok, answer = raw["game.manage"](name, ...)
+				if ok then return answer end
+				return nil, answer
+			end
+		end,
+		__newindex = function() error(say("only the engine does these", "这些只由引擎来做"), 2) end,
+		__metatable = false,
+	})
 	-- Whoever puts a function here decides that rule from then on. With nothing, it is as usual again.
 	local rules = {}
 	game.rules = setmetatable({}, {

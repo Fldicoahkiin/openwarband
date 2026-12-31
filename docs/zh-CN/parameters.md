@@ -283,6 +283,24 @@
 |---|---|---|---|---|
 | `picture.shows` | 0 | 0, 7 | 引擎自己定的 | 看什么：0 画面，1 远近，2 表面朝哪边，3 怎样移动，4 能投影的灯照出的光，5 太阳照得到的地方，6 四周的光有多少照进来，7 灯照得到的地方。 |
 
+<a id="proficiency_costs"></a>
+## `proficiency_costs`
+
+| 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
+|---|---|---|---|---|
+| `proficiency_costs.100` | 3 | 0, 1000000 | 照原版量出来的结果定的 | 熟练度到这么高时，再加一要几点武器点。两个数之间按直线取。 |
+| `proficiency_costs.125` | 4 | 0, 1000000 | 照原版量出来的结果定的 | 熟练度到这么高时，再加一要几点武器点。两个数之间按直线取。 |
+| `proficiency_costs.150` | 6 | 0, 1000000 | 照原版量出来的结果定的 | 熟练度到这么高时，再加一要几点武器点。两个数之间按直线取。 |
+| `proficiency_costs.20` | 1 | 0, 1000000 | 照原版量出来的结果定的 | 熟练度到这么高时，再加一要几点武器点。两个数之间按直线取。 |
+| `proficiency_costs.200` | 11 | 0, 1000000 | 照原版量出来的结果定的 | 熟练度到这么高时，再加一要几点武器点。两个数之间按直线取。 |
+| `proficiency_costs.250` | 20 | 0, 1000000 | 照原版量出来的结果定的 | 熟练度到这么高时，再加一要几点武器点。两个数之间按直线取。 |
+| `proficiency_costs.300` | 35 | 0, 1000000 | 照原版量出来的结果定的 | 熟练度到这么高时，再加一要几点武器点。两个数之间按直线取。 |
+| `proficiency_costs.40` | 1 | 0, 1000000 | 照原版量出来的结果定的 | 熟练度到这么高时，再加一要几点武器点。两个数之间按直线取。 |
+| `proficiency_costs.400` | 105 | 0, 1000000 | 照原版量出来的结果定的 | 熟练度到这么高时，再加一要几点武器点。两个数之间按直线取。 |
+| `proficiency_costs.60` | 2 | 0, 1000000 | 照原版量出来的结果定的 | 熟练度到这么高时，再加一要几点武器点。两个数之间按直线取。 |
+| `proficiency_costs.74` | 2 | 0, 1000000 | 照原版量出来的结果定的 | 熟练度到这么高时，再加一要几点武器点。两个数之间按直线取。 |
+| `proficiency_costs.75` | 2 | 0, 1000000 | 照原版量出来的结果定的 | 熟练度到这么高时，再加一要几点武器点。两个数之间按直线取。 |
+
 <a id="remaster"></a>
 ## `remaster`
 
@@ -313,18 +331,23 @@
 
 | 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
 |---|---|---|---|---|
+| `troop.attribute_by_skill` | 3 | 1, 1000 | 原版 `ui.csv` 里的 `ui_explanation_strength` | 用技能点加技能时，每一级要有几点对应的属性。 |
 | `troop.attributes_by_level` | 1 | 0, 1000 | 原版 `module.ini` 里的 `attribute_points_per_level` | 英雄每升一级得几点属性点。 |
 | `troop.baggage` | 30 | 0, 1000 | 照原版量出来的结果定的 | 没有技能时随身能放多少格物品。 |
 | `troop.baggage_by_skill` | 6 | 0, 100 | 原版 `skills.txt` 里的 `skl_inventory_management` | 物品管理每一级加多少格。 |
 | `troop.experience` | 100 | 1, 1000000 | 引擎自己定的 | 所有等级要的经验一起按百分之多少算。 |
+| `troop.first_attributes` | 4 | 0, 1000 | 照原版量出来的结果定的 | 新人物有几点属性点。技能点和他的智力一样多。 |
+| `troop.first_proficiencies` | 10 | 0, 1000 | 照原版量出来的结果定的 | 新人物有几点武器点。 |
 | `troop.gold_teaches_least` | 75 | 0, 10000 | 引擎自己定的 | `add_gold_as_xp` 至少把百分之多少的钱换成经验。 |
 | `troop.gold_teaches_most` | 114 | 0, 10000 | 引擎自己定的 | 最多换百分之多少。 |
 | `troop.health` | 35 | 1, 10000 | 照原版量出来的结果定的 | 没有任何力量和技能时的生命值。每点力量加一。 |
 | `troop.health_by_ironflesh` | 2 | 0, 1000 | 原版 `skills.txt` 里的 `skl_ironflesh` | 铁骨每一级加多少生命值。 |
 | `troop.health_strength` | 50 | 0, 10000 | 照原版量出来的结果定的 | 力量超过这个数，生命值不再增加。 |
+| `troop.proficiencies_by_agility` | 5 | 0, 1000 | 原版 `ui.csv` 里的 `ui_explanation_agility` | 用属性点加一点敏捷，另外得几点武器点。 |
 | `troop.proficiencies_by_level` | 10 | 0, 1000 | 原版 `module.ini` 里的 `weapon_points_per_level` | 得几点熟练度。 |
 | `troop.proficiency` | 60 | 0, 1000 | 原版 `skills.txt` 里的 `skl_weapon_master` | 没有武器掌握时，熟练度最高能升到多少。 |
 | `troop.proficiency_by_skill` | 40 | 0, 1000 | 原版 `skills.txt` 里的 `skl_weapon_master` | 武器掌握每一级加多少。 |
+| `troop.skills_by_intelligence` | 1 | 0, 1000 | 原版 `ui.csv` 里的 `ui_explanation_intelligence` | 用属性点加一点智力，另外得几点技能点。 |
 | `troop.skills_by_level` | 1 | 0, 1000 | 原版 `module.ini` 里的 `skill_points_per_level` | 得几点技能点。 |
 | `troop.wounded_hero` | 15 | 0, 100 | 原版 `module.ini` 里的 `hero_wounded_treshold` | 同伴和领主的生命低于百分之多少算受伤。 |
 | `troop.wounded_player` | 5 | 0, 100 | 原版 `module.ini` 里的 `player_wounded_treshold` | 玩家低于百分之多少算受伤。 |

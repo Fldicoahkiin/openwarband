@@ -582,8 +582,8 @@ pub const TOOLS: &[Function] = &[
             maybe(
                 "call",
                 Kind::Text,
-                "An operation such as `troop_get_slot`, or a script such as `script_game_start`.",
-                "一个操作，例如 `troop_get_slot`；或者一个脚本，例如 `script_game_start`。",
+                "An operation such as `troop_get_slot`, a script such as `script_game_start`, or something that the player decides, such as `manage.buy`, see [`game.manage`](script-api.md#manage).",
+                "一个操作，例如 `troop_get_slot`；一个脚本，例如 `script_game_start`；或者玩家拿的一个主意，例如 `manage.buy`，见 [`game.manage`](script-api.md#manage)。",
             ),
             maybe(
                 "values",

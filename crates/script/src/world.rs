@@ -41,7 +41,7 @@ impl Machine {
 
     /// The best skill among the heroes of a party, as a script of the module changes it. Nothing if there are
     /// no heroes.
-    pub(crate) fn party_skill(&mut self, party: i64, skill: i64) -> Option<i64> {
+    pub fn party_skill(&mut self, party: i64, skill: i64) -> Option<i64> {
         let campaign = &self.state.campaign;
         let members = campaign.party(party).into_iter().flat_map(|party| &party.members);
         let heroes: Vec<_> = (members.map(|stack| stack.troop))

@@ -10,7 +10,7 @@ use crate::{
 use openwarband_mission::Able;
 
 /// Kinds of items that are worn or carried in one place only: head, body, feet, hands and horse.
-const WORN: [(i64, usize); 5] = [(12, 4), (13, 5), (14, 6), (15, 7), (1, HORSE)];
+pub(crate) const WORN: [(i64, usize); 5] = [(12, 4), (13, 5), (14, 6), (15, 7), (1, HORSE)];
 const HORSE: usize = 8;
 
 /// Kinds of items for the hands: what shoots or is thrown, with its ammunition, and what one fights with.
@@ -25,7 +25,7 @@ const HANDS: usize = 4;
 const TWO_HANDED: i64 = 0x20_0000;
 
 /// Skills that say who can use something, by the kind of item. For all others it is the strength.
-const SKILLED: [(i64, usize); 4] = [(1, 24), (SHIELD, 26), (8, 33), (THROWN, 34)];
+pub(crate) const SKILLED: [(i64, usize); 4] = [(1, 24), (SHIELD, 26), (8, 33), (THROWN, 34)];
 
 /// A chest or something like it. It keeps its things as they are.
 const INACTIVE: i64 = 0x20;
@@ -48,7 +48,7 @@ const MOUNTED: i64 = 0x400;
 const TYPE: i64 = 0xf;
 
 const INVENTORY_MANAGEMENT: usize = 12;
-const WEAPON_MASTER: usize = 27;
+pub(crate) const WEAPON_MASTER: usize = 27;
 const IRONFLESH: usize = 36;
 
 /// Divisions that an army can have.

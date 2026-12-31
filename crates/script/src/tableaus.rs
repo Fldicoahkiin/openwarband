@@ -105,6 +105,13 @@ fn worn(data: &Data, things: &[Option<Thing>], instance: i64) -> [Option<i64>; P
 }
 
 impl Machine {
+    /// How wide and how high a tableau is on a screen, in units.
+    pub fn size_of(&self, tableau: i64) -> Option<[f32; 2]> {
+        let kind = usize::try_from(tableau).ok().and_then(|at| self.tables.tableaus.get(at))?;
+        let [low, high] = kind.corners;
+        Some([high[0] - low[0], high[1] - low[1]])
+    }
+
     /// Runs the script of a tableau, and gives what it has put there. None if there is no such tableau.
     pub fn paint(&mut self, tableau: i64, value: i64) -> Option<Painting> {
         let tables = self.tables.clone();

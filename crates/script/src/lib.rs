@@ -43,6 +43,7 @@ mod letters;
 mod levels;
 mod lua;
 mod machine;
+mod manage;
 mod map;
 mod md5;
 mod menus;
@@ -86,7 +87,7 @@ pub use answers::Answers;
 pub use asks::{CAMP, MissionOption};
 pub use battle::{Pressed, Record, Stage, Template as MissionTemplate};
 pub use campaign::{
-    AT_HAND, About, Campaign, Data, Faction, Item, Names, Next, Party, Quest, Skill, Stack,
+    AT_HAND, About, Campaign, Data, Faction, Item, Line, Names, Next, Party, Quest, Skill, Stack,
     Template, Thing, Troop,
 };
 pub use decide::{Decider, RuleHook};
@@ -101,6 +102,7 @@ pub use lua::{Functions, Lua, LuaValue};
 pub use machine::{
     Called, Event, Handed, MOST_NAME, Machine, Missing, Mistake, Source, Stopped, Texts,
 };
+pub use manage::{Ability, DEEDS, Deed, Rank, Slot};
 pub use map::{Ground, Map};
 pub use menus::{Choice, Menu, Tableau};
 pub use online::{
@@ -110,7 +112,7 @@ pub use online::{
 pub use openwarband_module::{Folder, Layers, Translation};
 pub use operation::{Operation, Parameter, named, operation, operations};
 pub use outside::{Keys, Options};
-pub use parameters::{LEVELS, MAP, MapRules, PARAMETERS, Rules};
+pub use parameters::{LEVELS, MAP, MapRules, PARAMETERS, PRICES, Rules};
 pub use program::{Part, Program};
 pub use requests::Request;
 pub use save::layers_of;

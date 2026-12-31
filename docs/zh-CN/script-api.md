@@ -878,3 +878,30 @@
 | `parry` | 有人朝他出手时，他怎样挡。 | `agent`: agent 的编号；`by`: 谁打的；`way`: 0 是刺，1 从右，2 从左，3 从上 | `way`: 往哪边挡，-1 是不挡 |
 | `rows` | 一个分队怎样排。 | `team`: 队伍的编号；`division`: 分队的编号；`count`: 一共多少人 | `abreast`: 一排站几个；`apart`: 相邻两人隔多少米 |
 | `flee` | 一个人逃不逃。 | `agent`: agent 的编号 | `flees`: 逃是 1 |
+
+<a id="manage"></a>
+## `game.manage`
+
+玩家给自己、物品和部队拿的主意，引擎自己的界面用的也是这些。做得成就做，返回一个数；做不成返回空和原因，什么都不变：`local price, why = game.manage.buy(merchant, 10)`。参数都是整数，格子和一组组的人从 0 数起。
+
+| 调用 | 做什么 |
+|---|---|
+| `raise_attribute(troop, attribute)` | 用一点属性点加力量、敏捷、智力或魅力，依次是 0 到 3。答的是加完以后的数。 |
+| `raise_skill(troop, skill)` | 用一点技能点加一项技能。答的是加完以后的级数。 |
+| `raise_proficiency(troop, proficiency)` | 用武器点把一种熟练度加一，编号按 `wpt_` 是 0 到 6。答的是加完以后的数。 |
+| `move_thing(troop, place, to_troop, to_place)` | 把一件东西搬到另一格，那一格里的换过来。0 到 9 格是穿戴在身上的，后面是背包。 |
+| `pass_thing(troop, place, to_troop)` | 把一件东西放进某人背包的第一个空格。 |
+| `move_members(party, stack, down)` | 把队伍里的一组人往下挪几位，负数是往上。答的是新的位置。 |
+| `move_prisoners(party, stack, down)` | 挪的是俘虏。 |
+| `dismiss_members(party, stack, count)` | 遣散士兵。 |
+| `free_prisoners(party, stack, count)` | 放走俘虏。 |
+| `exchange_members(party, stack, to_party, count)` | 把人转到另一支队伍，没受伤的先走。 |
+| `exchange_prisoners(party, stack, to_party, count)` | 转的是俘虏。 |
+| `promote(stack, way, count)` | 让玩家队伍里的士兵升级，走第一条或第二条路，写 0 或 1。答的是花了多少钱。 |
+| `hire(from_party, troop, count)` | 玩家从另一支队伍雇人。答的是花了多少钱。 |
+| `sell_prisoners(troop, count)` | 玩家卖俘虏。答的是卖了多少钱。 |
+| `buy(merchant, place)` | 玩家买下商人这一格里的东西。答的是价钱。 |
+| `sell(merchant, place)` | 玩家把自己这一格里的东西卖给商人。答的是价钱。 |
+| `take_back(merchant, place)` | 玩家收回刚卖掉的东西，按卖出的价钱。 |
+| `give_back(merchant, place)` | 玩家退掉刚买的东西，按买进的价钱。 |
+| `wear_best(troop)` | 让某人穿上自己最好的东西，和 `troop_equip_items` 一样。 |

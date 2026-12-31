@@ -3,7 +3,7 @@
 use crate::levels::HIGHEST;
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
-pub static PARAMETERS: [Parameter; 18] = [
+pub static PARAMETERS: [Parameter; 23] = [
     Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Measured, || {
         say!(
             "Health of somebody without any strength or skill. Each point of strength adds one.",
@@ -48,6 +48,51 @@ pub static PARAMETERS: [Parameter; 18] = [
         [0.0, 1000.0],
         Origin::File("skills.txt", "skl_weapon_master"),
         || say!("What each level of weapon master adds to it.", "武器掌握每一级加多少。"),
+    ),
+    Parameter::whole("troop.first_attributes", 4.0, [0.0, 1000.0], Origin::Measured, || {
+        say!(
+            "Points for attributes that a new character has. For skills he has as many as his intelligence.",
+            "新人物有几点属性点。技能点和他的智力一样多。"
+        )
+    }),
+    Parameter::whole("troop.first_proficiencies", 10.0, [0.0, 1000.0], Origin::Measured, || {
+        say!("Weapon points that a new character has.", "新人物有几点武器点。")
+    }),
+    Parameter::whole(
+        "troop.attribute_by_skill",
+        3.0,
+        [1.0, 1000.0],
+        Origin::File("ui.csv", "ui_explanation_strength"),
+        || {
+            say!(
+                "How much of its attribute each level of a skill needs, where points are spent.",
+                "用技能点加技能时，每一级要有几点对应的属性。"
+            )
+        },
+    ),
+    Parameter::whole(
+        "troop.skills_by_intelligence",
+        1.0,
+        [0.0, 1000.0],
+        Origin::File("ui.csv", "ui_explanation_intelligence"),
+        || {
+            say!(
+                "Points for skills that come with a point spent on intelligence.",
+                "用属性点加一点智力，另外得几点技能点。"
+            )
+        },
+    ),
+    Parameter::whole(
+        "troop.proficiencies_by_agility",
+        5.0,
+        [0.0, 1000.0],
+        Origin::File("ui.csv", "ui_explanation_agility"),
+        || {
+            say!(
+                "Weapon points that come with a point spent on agility.",
+                "用属性点加一点敏捷，另外得几点武器点。"
+            )
+        },
     ),
     Parameter::whole("troop.experience", 100.0, [1.0, 1e6], Origin::Engine, || {
         say!(
@@ -125,6 +170,43 @@ pub static PARAMETERS: [Parameter; 18] = [
         )
     }),
 ];
+
+/// Makes a parameter for each value of a proficiency at which the price of one more was looked up, and the list of
+/// these values with their names.
+macro_rules! prices {
+    ($($value:literal $points:literal,)*) => {
+        pub static PRICES: [Parameter; 12] = [$(
+            Parameter::whole(
+                concat!("proficiency_costs.", $value),
+                $points as f64,
+                [0.0, 1e6],
+                Origin::Measured,
+                || say!(
+                    "Weapon points that one more of a proficiency costs when it is this high. Between two of these it lies on a straight line.",
+                    "熟练度到这么高时，再加一要几点武器点。两个数之间按直线取。"
+                ),
+            ),
+        )*];
+
+        const PRICE_NAMES: [(i64, &str); 12] = [$(($value, concat!("proficiency_costs.", $value)),)*];
+    };
+}
+
+// Seen in WSE2 1.1.5.9, one point of proficiency at a time.
+prices! {
+    20 1,
+    40 1,
+    60 2,
+    74 2,
+    75 2,
+    100 3,
+    125 4,
+    150 6,
+    200 11,
+    250 20,
+    300 35,
+    400 105,
+}
 
 /// Makes a parameter for each level behind the first one, and the list of their names.
 macro_rules! levels {
@@ -336,6 +418,14 @@ pub struct Rules {
     pub baggage_by_skill: i64,
     pub proficiency: i64,
     pub proficiency_by_skill: i64,
+    /// Values of a proficiency, and the weapon points that one more costs there.
+    pub proficiency_prices: [[i64; 2]; 12],
+    /// Of its attribute, each level of a skill.
+    pub attribute_by_skill: i64,
+    pub skills_by_intelligence: i64,
+    /// Points of a new character for attributes and for proficiencies.
+    pub first_points: [i64; 2],
+    pub proficiencies_by_agility: i64,
     pub wounded_hero: i64,
     pub wounded_player: i64,
     /// Hundredths of [`Self::boundaries`].
@@ -380,7 +470,17 @@ pub struct MapRules {
 }
 
 impl Rules {
-    /// Takes them from a list that has [`PARAMETERS`], [`LEVELS`] and [`MAP`].
+    /// The weapon points that one more of a proficiency costs. Beyond the last price it goes on as before that.
+    pub fn proficiency_cost(&self, now: i64) -> i64 {
+        let prices = &self.proficiency_prices;
+        let above = prices.iter().position(|[value, _]| now < *value).unwrap_or(prices.len() - 1);
+        let Some(below) = above.checked_sub(1) else { return prices[0][1] };
+        let ([from, low], [to, high]) = (prices[below], prices[above]);
+        let share = (now - from) as f64 / (to - from) as f64;
+        (low as f64 + share * (high - low) as f64).round().max(0.0) as i64
+    }
+
+    /// Takes them from a list that has [`PARAMETERS`], [`PRICES`], [`LEVELS`] and [`MAP`].
     pub fn of(parameters: &Parameters) -> Self {
         let whole = |name| parameters.value(name) as i64;
         let real = |name| parameters.value(name) as f32;
@@ -392,6 +492,11 @@ impl Rules {
             baggage_by_skill: whole("troop.baggage_by_skill"),
             proficiency: whole("troop.proficiency"),
             proficiency_by_skill: whole("troop.proficiency_by_skill"),
+            proficiency_prices: PRICE_NAMES.map(|(value, name)| [value, whole(name)]),
+            attribute_by_skill: whole("troop.attribute_by_skill"),
+            skills_by_intelligence: whole("troop.skills_by_intelligence"),
+            first_points: ["troop.first_attributes", "troop.first_proficiencies"].map(whole),
+            proficiencies_by_agility: whole("troop.proficiencies_by_agility"),
             wounded_hero: whole("troop.wounded_hero"),
             wounded_player: whole("troop.wounded_player"),
             experience: whole("troop.experience"),
@@ -434,6 +539,7 @@ impl Rules {
 impl Default for Rules {
     fn default() -> Self {
         let mut parameters = Parameters::of(&PARAMETERS);
+        parameters.add(&PRICES);
         parameters.add(&LEVELS);
         parameters.add(&MAP);
         Self::of(&parameters)

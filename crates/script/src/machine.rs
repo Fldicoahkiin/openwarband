@@ -242,6 +242,8 @@ pub struct Machine {
     /// Whoever hears the keys says so before each step.
     pub waits: bool,
     pub hurry: f64,
+    /// Something lies over the game that the player has opened himself, and time stands still.
+    pub holds: bool,
     /// What scripts show over the picture.
     pub screens: Screens,
     /// The files that menus and talks are made from.
@@ -387,6 +389,7 @@ impl Machine {
             rules: Rules::default(),
             storage: None,
             keys: Keys::default(),
+            holds: false,
             waits: false,
             hurry: 1.0,
             screens: Screens::default(),

@@ -9,6 +9,7 @@ mod campaign;
 mod data;
 mod deeds;
 mod events;
+mod manage;
 mod online;
 mod props;
 mod rules;

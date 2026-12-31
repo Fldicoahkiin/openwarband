@@ -263,7 +263,7 @@ fn stack_at(m: &Machine, v: Given, at: usize) -> usize {
 
 impl Machine {
     /// How many more members or prisoners a party can take. A script of the module knows the limit.
-    pub(crate) fn room(&mut self, number: i64, of_prisoners: bool) -> i64 {
+    pub fn room(&mut self, number: i64, of_prisoners: bool) -> i64 {
         let script = match of_prisoners {
             true => "game_get_party_prisoner_limit",
             false => "game_get_party_companion_limit",

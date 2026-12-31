@@ -283,6 +283,24 @@ If several change the same one, the one farther down in this table counts. Of tw
 |---|---|---|---|---|
 | `picture.shows` | 0 | 0, 7 | chosen for this engine | What is seen: 0 the picture, 1 how far away everything is, 2 where surfaces face, 3 how they move, 4 the light of lamps that cast shadows, 5 where the sun gets to, 6 how much light arrives from all around, 7 where lamps get to. |
 
+<a id="proficiency_costs"></a>
+## `proficiency_costs`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `proficiency_costs.100` | 3 | 0, 1000000 | set after measurements of the original | Weapon points that one more of a proficiency costs when it is this high. Between two of these it lies on a straight line. |
+| `proficiency_costs.125` | 4 | 0, 1000000 | set after measurements of the original | Weapon points that one more of a proficiency costs when it is this high. Between two of these it lies on a straight line. |
+| `proficiency_costs.150` | 6 | 0, 1000000 | set after measurements of the original | Weapon points that one more of a proficiency costs when it is this high. Between two of these it lies on a straight line. |
+| `proficiency_costs.20` | 1 | 0, 1000000 | set after measurements of the original | Weapon points that one more of a proficiency costs when it is this high. Between two of these it lies on a straight line. |
+| `proficiency_costs.200` | 11 | 0, 1000000 | set after measurements of the original | Weapon points that one more of a proficiency costs when it is this high. Between two of these it lies on a straight line. |
+| `proficiency_costs.250` | 20 | 0, 1000000 | set after measurements of the original | Weapon points that one more of a proficiency costs when it is this high. Between two of these it lies on a straight line. |
+| `proficiency_costs.300` | 35 | 0, 1000000 | set after measurements of the original | Weapon points that one more of a proficiency costs when it is this high. Between two of these it lies on a straight line. |
+| `proficiency_costs.40` | 1 | 0, 1000000 | set after measurements of the original | Weapon points that one more of a proficiency costs when it is this high. Between two of these it lies on a straight line. |
+| `proficiency_costs.400` | 105 | 0, 1000000 | set after measurements of the original | Weapon points that one more of a proficiency costs when it is this high. Between two of these it lies on a straight line. |
+| `proficiency_costs.60` | 2 | 0, 1000000 | set after measurements of the original | Weapon points that one more of a proficiency costs when it is this high. Between two of these it lies on a straight line. |
+| `proficiency_costs.74` | 2 | 0, 1000000 | set after measurements of the original | Weapon points that one more of a proficiency costs when it is this high. Between two of these it lies on a straight line. |
+| `proficiency_costs.75` | 2 | 0, 1000000 | set after measurements of the original | Weapon points that one more of a proficiency costs when it is this high. Between two of these it lies on a straight line. |
+
 <a id="remaster"></a>
 ## `remaster`
 
@@ -313,18 +331,23 @@ If several change the same one, the one farther down in this table counts. Of tw
 
 | Parameter | At first | From, to | Where that comes from | What it does |
 |---|---|---|---|---|
+| `troop.attribute_by_skill` | 3 | 1, 1000 | `ui_explanation_strength` in `ui.csv` of the original | How much of its attribute each level of a skill needs, where points are spent. |
 | `troop.attributes_by_level` | 1 | 0, 1000 | `attribute_points_per_level` in `module.ini` of the original | Points for attributes that a hero gets with each level. |
 | `troop.baggage` | 30 | 0, 1000 | set after measurements of the original | Places for baggage without any skill. |
 | `troop.baggage_by_skill` | 6 | 0, 100 | `skl_inventory_management` in `skills.txt` of the original | What each level of inventory management adds to it. |
 | `troop.experience` | 100 | 1, 1000000 | chosen for this engine | Hundredths of the experience that levels need, for all of them at once. |
+| `troop.first_attributes` | 4 | 0, 1000 | set after measurements of the original | Points for attributes that a new character has. For skills he has as many as his intelligence. |
+| `troop.first_proficiencies` | 10 | 0, 1000 | set after measurements of the original | Weapon points that a new character has. |
 | `troop.gold_teaches_least` | 75 | 0, 10000 | chosen for this engine | Hundredths of the gold that `add_gold_as_xp` makes into experience, at least. |
 | `troop.gold_teaches_most` | 114 | 0, 10000 | chosen for this engine | The same at most. |
 | `troop.health` | 35 | 1, 10000 | set after measurements of the original | Health of somebody without any strength or skill. Each point of strength adds one. |
 | `troop.health_by_ironflesh` | 2 | 0, 1000 | `skl_ironflesh` in `skills.txt` of the original | What each level of ironflesh adds to it. |
 | `troop.health_strength` | 50 | 0, 10000 | set after measurements of the original | Strength beyond this adds no more health. |
+| `troop.proficiencies_by_agility` | 5 | 0, 1000 | `ui_explanation_agility` in `ui.csv` of the original | Weapon points that come with a point spent on agility. |
 | `troop.proficiencies_by_level` | 10 | 0, 1000 | `weapon_points_per_level` in `module.ini` of the original | The same for proficiencies. |
 | `troop.proficiency` | 60 | 0, 1000 | `skl_weapon_master` in `skills.txt` of the original | How far a proficiency can rise without weapon master. |
 | `troop.proficiency_by_skill` | 40 | 0, 1000 | `skl_weapon_master` in `skills.txt` of the original | What each level of weapon master adds to it. |
+| `troop.skills_by_intelligence` | 1 | 0, 1000 | `ui_explanation_intelligence` in `ui.csv` of the original | Points for skills that come with a point spent on intelligence. |
 | `troop.skills_by_level` | 1 | 0, 1000 | `skill_points_per_level` in `module.ini` of the original | The same for skills. |
 | `troop.wounded_hero` | 15 | 0, 100 | `hero_wounded_treshold` in `module.ini` of the original | Hundredths of health below which a companion or a lord counts as wounded. |
 | `troop.wounded_player` | 5 | 0, 100 | `player_wounded_treshold` in `module.ini` of the original | The same for the player. |
