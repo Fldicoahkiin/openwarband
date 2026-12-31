@@ -288,7 +288,8 @@ fn icons_of_the_map_have_new_models() {
     let module = openwarband_module::Folder::new(support::game().join("Modules/Native"));
     let making = Making {
         reach: 8.0,
-        sea: (0.0, Vec2::ZERO),
+        sea: 0.0,
+        foam: (0.0, Vec2::ZERO),
         river: (0.0, Vec2::ZERO),
         trees: 0.0,
         tree_size: 1.0,

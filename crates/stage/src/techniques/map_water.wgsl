@@ -1,13 +1,21 @@
 // `map_water`, `map_water_high`: the sea and the rivers on the map of a campaign, and foam on them.
 //
-// The second one also shades its waves, and mirrors the map as far as the program around the shaders says. How far that
-// is in the original is not published, so here it mirrors nothing.
+// The second one also shades its waves, and mirrors the map as far as the program around the shaders says. Here that is
+// not at all.
+
+fn own_color(v: Varying, normal: vec3f, towards_sun: vec3f) -> vec3f {
+    if !SHADED {
+        return v.color.rgb;
+    }
+    let facing = saturate(dot(normal, towards_sun));
+    return min(2.0 * v.color.rgb * min(0.1 + 1.3 * facing * facing, 1.0), vec3f(1.0));
+}
 
 fn technique(v: Varying) -> Lit {
     let texel = picture(v.uv);
     let normal = normalize(v.normal);
     let sun = sun();
-    let tint = material.color.rgb * v.color.rgb;
+    let tint = material.color.rgb * own_color(v, normal, sun.at);
     let light = ambient_flat() + from_sky(normal) + max(dot(normal, sun.at), 0.0) * sun.color;
     // The shader of the original takes the way from the eye for the way to it, so its Fresnel term is 1 for
     // everybody who looks from above. It adds the light a second time.

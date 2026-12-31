@@ -9,6 +9,10 @@ use crate::{
 };
 use openwarband_mission::Able;
 
+/// `imod_large_bag` in `header_item_modifiers.py`, and how much more is in it.
+const LARGE_BAG: i64 = 42;
+const LARGER: f64 = 0.13;
+
 /// Kinds of items that are worn or carried in one place only: head, body, feet, hands and horse.
 pub(crate) const WORN: [(i64, usize); 5] = [(12, 4), (13, 5), (14, 6), (15, 7), (1, HORSE)];
 const HORSE: usize = 8;
@@ -65,7 +69,7 @@ impl Troop {
         own.max(self.things.iter().rposition(Option::is_some).map_or(0, |last| last + 1))
     }
 
-    fn skill(&self, number: usize) -> i64 {
+    pub(crate) fn skill(&self, number: usize) -> i64 {
         self.skills.get(number).copied().unwrap_or(0).clamp(0, HIGHEST_SKILL)
     }
 
@@ -92,6 +96,20 @@ impl Troop {
     pub fn most_health(&self, rules: &Rules) -> i64 {
         let strength = self.attributes.first().copied().unwrap_or(0).min(rules.health_strength);
         rules.health + strength + rules.health_by_ironflesh * self.skill(IRONFLESH)
+    }
+
+    /// Whether the kind of soldier is said to ride.
+    pub(crate) fn is_mounted(&self) -> bool {
+        self.flags & MOUNTED != 0
+    }
+
+    /// Whether it rides on the map: heroes with a horse, and others by their kind.
+    pub(crate) fn goes_on_horse(&self) -> bool {
+        if self.is_hero() {
+            self.things.get(HORSE).is_some_and(Option::is_some)
+        } else {
+            self.is_mounted()
+        }
     }
 
     /// Whether it always has a horse.
@@ -275,9 +293,12 @@ fn in_hands(mut left: Vec<Choice>) -> Vec<Choice> {
 
 impl Machine {
     /// How much of a thing there can be, such as arrows in a quiver or bites of bread.
-    fn whole(&self, thing: Thing) -> i64 {
+    pub(crate) fn whole(&self, thing: Thing) -> i64 {
         let item = usize::try_from(thing.item).ok().and_then(|item| self.data.items.get(item));
-        item.map_or(0, |item| item.ammo)
+        let most = item.map_or(0, |item| item.ammo.max(0));
+        let is_larger = thing.modifier == LARGE_BAG && most > 0;
+        let more = if is_larger { ((most as f64 * LARGER).round() as i64).max(1) } else { 0 };
+        most.saturating_add(more)
     }
 
     fn kind_of_item(&self, item: i64) -> i64 {

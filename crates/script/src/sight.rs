@@ -535,7 +535,8 @@ impl Machine {
     pub fn weather(&self) -> Weather {
         let campaign = &self.state.campaign;
         let hour = self.hour_of_day() as u32;
-        Weather { hour, clouds: campaign.clouds, haze: campaign.haze, ..Weather::default() }
+        let [clouds, haze] = [campaign.clouds, campaign.haze].map(|share| share.round() as i64);
+        Weather { hour, clouds, haze, ..Weather::default() }
     }
 
     /// Lets time pass for the camera, and hears whether the player wants to see through other eyes.

@@ -16,7 +16,7 @@ fn plain() -> Small {
     let map =
         "4\n-500 -500 0\n500 -500 0\n500 500 0\n-500 500 0\n2\n3 0 3  0 1 2 \n3 0 3  0 2 3 \n";
     let small = Small::default().file("map.txt", |_| map.into());
-    small.file("module.ini", |_| "seeing_range = 8\n".into())
+    small.file("module.ini", |_| "seeing_range = 20\ntime_multiplier = 0.25\n".into())
 }
 
 /// A campaign after its first two steps, seen in a window that is as wide as it is high.
@@ -48,6 +48,23 @@ fn hold(play: &mut Play, name: &str, count: u64) {
 /// Waits for more than a quarter of an hour, after which he sees who is near.
 fn look_around(play: &mut Play) {
     hold(play, "space", 70);
+}
+
+/// Turns the wheel so many notches up, or down if there are fewer than none, and waits until the view is there.
+fn wheel(play: &mut Play, notches: i32) {
+    for _ in 0..notches.abs() {
+        play.input.moved(key("wheel"), [0.0, notches.signum().into()], play.clock().now());
+        steps(play, 1);
+    }
+    steps(play, 120);
+}
+
+/// Presses the left button and lets it go, which is when the click counts.
+fn click(play: &mut Play) {
+    play.input.press(key("mouse_left"), play.clock().now());
+    steps(play, 1);
+    play.input.release(key("mouse_left"), play.clock().now());
+    steps(play, 1);
 }
 
 fn aim(play: &Play) -> Option<Aim> {
@@ -84,16 +101,16 @@ fn a_click_on_the_ground_sends_the_party_there() {
     assert!(play.plugins.world().wants_pointer());
     let to = seen_at(&view(&play), 4.0, 3.0);
     point(&mut play, to);
-    play.input.press(key("mouse_left"), play.clock().now());
-    steps(&mut play, 1);
+    click(&mut play);
     let Some(Aim::Place([x, y])) = aim(&play) else { panic!("{:?}", aim(&play)) };
     assert!((x - 4.0).abs() < 0.05 && (y - 3.0).abs() < 0.05, "{x} {y}");
     steps(&mut play, 60 * 20);
     let [x, y, _] = place(&play);
     assert!((x - 4.0).hypot(y - 3.0) < 0.7 && aim(&play).is_none(), "{x} {y}");
-    // The view has gone along.
-    let [x, y] = seen_at(&view(&play), f64::from(x), f64::from(y));
-    assert!((x - 500.0).abs() < 5.0 && (y - 375.0).abs() < 5.0, "{x} {y}");
+    // The view has gone along. It looks at a place above him, or near that.
+    let view = view(&play);
+    let to = glam::DVec3::new(f64::from(x), f64::from(y), 1.0) - view.place;
+    assert!(to.normalize().dot(view.forward()) > 0.998, "{to:?}");
 }
 
 #[test]
@@ -101,12 +118,12 @@ fn a_click_on_a_party_sends_him_after_it() {
     let folder = Folder::new("map-party");
     let mut play = begin(&folder, &plain());
     look_around(&mut play);
+    wheel(&mut play, -20);
     // The party with the number 3 stands 7.4 units to the south.
     let to = seen_at(&view(&play), 0.0, -7.2);
     point(&mut play, to);
     assert_eq!(play.plugins.world().overlook.points_at(), Some(Aim::Party(3)));
-    play.input.press(key("mouse_left"), play.clock().now());
-    steps(&mut play, 1);
+    click(&mut play);
     assert_eq!(aim(&play), Some(Aim::Party(3)));
 }
 
@@ -130,11 +147,7 @@ fn nothing_below_a_menu_can_be_clicked() {
     };
     choose(&mut play);
     look_around(&mut play);
-    let click = |play: &mut Play| {
-        play.input.press(key("mouse_left"), play.clock().now());
-        steps(play, 1);
-        play.input.release(key("mouse_left"), play.clock().now());
-    };
+    wheel(&mut play, -20);
     let to = seen_at(&view(&play), 0.0, -7.2);
     point(&mut play, to);
     click(&mut play);
@@ -162,38 +175,51 @@ fn time_passes_while_he_waits_and_faster_if_he_hurries() {
     play.input.press(key("left_ctrl"), play.clock().now());
     hold(&mut play, "space", 240);
     let hurried = hours(&play) - waited;
-    assert!((hurried - 4.0).abs() < 0.08, "{hurried}");
+    assert!((hurried - 10.0).abs() < 0.2, "{hurried}");
 }
 
 #[test]
 fn the_view_turns_comes_nearer_and_goes_no_farther_than_the_module_lets_it() {
     let folder = Folder::new("map-view");
-    let limits = "map_min_x = -3\nmap_max_x = 5\nmap_min_elevation = 0.4\n";
+    let limits = "map_min_x = -3\nmap_max_x = 5\nmap_max_distance = 40\n";
     let mut play = begin(&folder, &plain().file("module.ini", |_| limits.into()));
     let begun = view(&play);
     play.input.press(key("mouse_right"), play.clock().now());
     steps(&mut play, 1);
     point(&mut play, [600.0, 375.0]);
     play.input.release(key("mouse_right"), play.clock().now());
-    steps(&mut play, 2);
-    // A hundred thousandths of the width, at a quarter of a degree each.
-    let turned = (begun.yaw - view(&play).yaw).to_degrees();
-    assert!((turned - 25.0).abs() < 1e-6, "{turned}");
+    steps(&mut play, 120);
+    // A tenth of the width, which is 80 points. It goes on for a while, and loses 9.8 of its speed in a second.
+    let turned = begun.yaw - view(&play).yaw;
+    let wanted = 80.0 * (4.0 * 0.5f64).exp() * 0.03 / 60.0 * 10.0 / 9.8;
+    assert!((turned - wanted).abs() < 1e-4, "{turned} {wanted}");
     let distance = |play: &Play| play.plugins.world().overlook.distance();
-    play.input.moved(key("wheel"), [0.0, 100.0], play.clock().now());
-    steps(&mut play, 1);
-    let value = |play: &Play, name: &str| play.plugins.world().parameters.value(name);
-    assert_eq!(value(&play, "map.nearest"), 0.4);
-    let nearest = value(&play, "map.distance") * 0.4f64.powi(3);
-    assert!((distance(&play) - nearest).abs() < 1e-9);
+    wheel(&mut play, -30);
+    assert!((distance(&play) - 40.0).abs() < 1e-9);
+    wheel(&mut play, 30);
+    assert!((distance(&play) - 3.5).abs() < 1e-9);
     // Turned back to the north, it goes to the east until the map ends.
     play.input.press(key("mouse_right"), play.clock().now());
     steps(&mut play, 1);
     point(&mut play, [500.0, 375.0]);
     play.input.release(key("mouse_right"), play.clock().now());
+    steps(&mut play, 120);
     hold(&mut play, "d", 600);
     let end = seen_at(&view(&play), 5.0, 0.0);
     assert!((end[0] - 500.0).abs() < 0.5, "{end:?}");
+}
+
+#[test]
+fn the_view_looks_straight_down_from_far_away() {
+    let folder = Folder::new("map-above");
+    let mut play = begin(&folder, &plain());
+    let begun = view(&play);
+    assert!((begun.pitch + 0.23 + 0.014 * 5.0).abs() < 1e-9, "{begun:?}");
+    wheel(&mut play, -30);
+    let above = view(&play);
+    assert!((above.pitch + std::f64::consts::FRAC_PI_2).abs() < 1e-6, "{above:?}");
+    // He is still in the middle of the picture, below the eye.
+    assert!((above.place - glam::DVec3::new(0.0, 0.0, 176.0)).length() < 1e-3, "{above:?}");
 }
 
 #[test]

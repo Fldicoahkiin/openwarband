@@ -25,6 +25,26 @@ enum Takes {
 /// How often the player waits five seconds for a fight to be over.
 const PATIENCE: u32 = 15;
 
+/// Makes a character as the player would, if the window for that is open: whatever can be learnt, until no point
+/// is left, and a name.
+async fn make_character(game: &Game, told: &Value) {
+    let mut screen = told["screen"].clone();
+    while screen["name"] == "character" {
+        let buttons = || screen["buttons"].as_array().into_iter().flatten();
+        let can = |name: &str| {
+            let mut can = buttons().filter(|button| button["press"] == name);
+            can.find(|button| button["off"] != true).map(|button| button["line"].clone())
+        };
+        let learn = ["raise_attribute", "raise_skill"];
+        let learn = learn.iter().find_map(|name| Some((*name, can(name)?)));
+        let press = match learn {
+            Some((name, line)) => json!({ "press": name, "line": line.as_u64().unwrap_or(1) }),
+            None => json!({ "write": { "name": "Ada" }, "press": "done" }),
+        };
+        screen = game.call("module", press).await["screen"].clone();
+    }
+}
+
 /// Takes one choice of each menu, goes on in each talk, and stays in each scene until it is over, up to the moment at
 /// which the player is on the map with nothing over it.
 async fn to_the_map(game: &Game, takes: Takes) {
@@ -53,6 +73,8 @@ async fn to_the_map(game: &Game, takes: Takes) {
             let met = module(game, met).await["stored"][0].clone();
             module(game, json!({ "call": "party_ignore_player", "values": [met, 48] })).await;
             module(game, json!({ "call": "change_screen_return" })).await;
+        } else if told["screen"]["name"] == "character" {
+            make_character(game, &told).await;
         } else if told["menu"].is_object() {
             waited = 0;
             module(game, json!({ "choose": if takes == Takes::First { 1 } else { choices } }))
@@ -113,10 +135,9 @@ async fn it_rides_from_town_to_town() {
             to_the_map(&game, Takes::Last).await;
             picture(&game, &format!("{name}-later-{hour}")).await;
         }
-        for (view, distance, tilt) in [("far", 1.0, 50.0), ("near", 0.5, 35.0)] {
+        for (view, distance) in [("far", 175.0), ("near", 3.5)] {
             let set = json!({ "set": {
-                "engine.map.nearest": distance, "engine.map.farthest": distance,
-                "engine.map.tilt_least": tilt, "engine.map.tilt_most": tilt,
+                "engine.map.nearest": distance, "engine.map.distance": distance,
             } });
             game.call("values", set).await;
             picture(&game, &format!("{name}-{view}")).await;

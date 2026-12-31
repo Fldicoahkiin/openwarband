@@ -27,7 +27,7 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 - 脚本里的错误也进日志，写明哪个脚本、第几个操作：`game_start 第 12 个操作（str_store_string）：没有 s300 这个文字寄存器`。
 - [Lua 插件](script.md#module)用 `game.名称(…)` 调用操作和脚本，也能读写寄存器和全局变量。
 - AI 用 [`module`](ai-tools.md#module) 做同样的事，还能让地图上过几个小时，看模组做了什么。
-- `module.ini` 里的 `player_wounded_treshold` 和 `hero_wounded_treshold` 有效，来自这个文件的[参数](parameters.md)都是这样。
+- `module.ini` 里的 `player_wounded_treshold` 和 `hero_wounded_treshold` 有效，来自这个文件的[参数](parameters.md)都是这样。模组没有写的，用 1.174 程序自己的默认值；它和 Native 写的不一定相同，例如 `time_multiplier` 是 0.15，Native 写 0.25。
 - `dict_save` 和 `array_save_file` 把文件写进 `openwarband/files/MyModule`，和 [AI 用的文件](ai.md)放在同一处。`dict_load_file`、`array_load_file` 和删除文件的操作也在这里找。扩展名是 `.wsedict` 和 `.wsearray` 的文件和 WSE 通用。
 - 菜单、对话和 [presentation](screens.md) 的样子和原版一样。打开其中一个时鼠标是自由的，Esc 交给脚本。AI 用 `module` 做选择。
 - 主菜单的“自定义战斗”和原版一样，执行 `game_quick_start`，再打开模组的第三个 presentation。它改动的东西在开始战役时还原。
@@ -64,18 +64,14 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 | `ai_bhvr_travel_to_party` | 去 `party_set_ai_object` 指定的队伍那里。到了城镇就进城，`party_get_cur_town` 给出是哪座城。带 `pf_auto_remove_in_town` 的队伍进城后消失 |
 | `ai_bhvr_travel_to_point` | 去 `party_set_ai_target_position` 指定的位置 |
 | `ai_bhvr_attack_party` | 追上去打。目标是玩家时执行 `game_event_party_encounter`，`encountered_party_is_attacker` 成立 |
-| `ai_bhvr_patrol_location`、`ai_bhvr_patrol_party` | 在 `party_set_ai_patrol_radius` 的范围里四处走 |
-| `ai_bhvr_escort_party` | 紧跟在一支队伍后面 |
-| `ai_bhvr_avoid_party`、`ai_bhvr_driven_by_party` | 躲开一支队伍，前者一直躲，后者在对方靠近时才躲 |
+| `ai_bhvr_patrol_location`、`ai_bhvr_patrol_party` | 四处走，离得越远、`party_set_ai_patrol_radius` 越小，越往回走 |
+| `ai_bhvr_escort_party` | 走在一支队伍旁边 |
+| `ai_bhvr_avoid_party`、`ai_bhvr_driven_by_party` | 躲开一支队伍 |
 | 其他 | 留在原地 |
 
-initiative 大于 0 的队伍每过一刻钟看一次周围：敌人比自己弱就去追，比自己强就逃，courage 和 aggressiveness 会移动这条界线。`get_party_ai_current_behavior` 给出它此刻在做什么。用 `party_ignore_player` 可以让它不理玩家，不可被攻击的休息也一样。
+遇到打得过的敌人，或者太强的敌人，队伍会暂时去做别的。`get_party_ai_current_behavior` 给出它此刻在做什么。它怎样决定、能看多远、走多快，别人之间的战斗怎样打，见[大地图](map.md#speed)。
 
-两支敌对的队伍碰上，玩家不在场也会打起来。每过一小时，`game_event_simulate_battle` 收到防守方和进攻方，用 `inflict_casualties_to_party_group` 决定伤亡。脚本返回 1，或者一方没有能打的人了，战斗结束，然后执行 `game_event_battle_end`。
-
-队伍按 `map.txt` 里的地形绕开水和山，船只在水上走。让船去陆地时，它停在岸边，然后执行 `game_on_disembark`。速度取决于地形、人数、马匹、昼夜和向导技能，这些数都是[参数](parameters.md#map)。原版自己的数没有公开，所以同一段路花的时间可能和原版不一样。
-
-- [ ] `party_set_bandit_attraction` 引来强盗，`party_set_ignore_with_player_party` 起作用。现在两者只存下数值。
+队伍按 `map.txt` 里的地形绕开水和山，船只在水上走。让船去陆地时，它停在岸边，然后执行 `game_on_disembark`。
 
 <a id="limits"></a>
 ## 上限

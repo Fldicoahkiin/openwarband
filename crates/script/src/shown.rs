@@ -6,6 +6,7 @@ use crate::{
     menus::{MadeMenu, Menu, MenuKind},
     tableaus::TableauKind,
     talks::{Asked, LineKind, Talk},
+    triggers::Place,
 };
 use openwarband_words::{Words, say};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,9 @@ pub(crate) fn too_many() -> Words {
         "选项多得玩家看不完，后面的没有列出"
     )
 }
+
+/// `ti_on_party_encounter` in `header_triggers.py`.
+const ENCOUNTER: i64 = -6;
 
 /// Menus that the engine opens itself, by their places in the table.
 const FIRST_MENU: i64 = 0;
@@ -198,6 +202,7 @@ impl Machine {
                 let other = self.opponent(party);
                 let shown = &mut self.state.campaign.shown;
                 shown.met = Met { party, other, attacks, ..Met::default() };
+                self.event(Place::Map, ENCOUNTER, &[party, other]);
                 if let Some(script) = self.program().named("game_event_party_encounter") {
                     self.run(script, &[party, other]);
                 }

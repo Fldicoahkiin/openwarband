@@ -149,6 +149,7 @@ on_each_backend! {
     meshes_with_joints_are_no_surfaces
     thin_marks_do_not_flicker
     pictures_lie_on_strokes_as_on_meshes
+    letters_have_a_black_rim
     strokes_can_be_brighter_than_white
     bad_strokes_are_errors
     sixty_thousand_corners_take_their_time
@@ -560,6 +561,30 @@ fn pictures_lie_on_strokes_as_on_meshes(api: Api) {
     let other = four_colors(&mut bench);
     let stroke = Stroke { picture: Some(other), ..stroke };
     assert_eq!(bench.picture(&gray, &[stroke]), seen);
+}
+
+fn letters_have_a_black_rim(api: Api) {
+    let mut bench = Bench::new(api);
+    // Four columns of a font: a letter, half of one in its band, the band alone, and nothing.
+    let columns = [[255, 255, 255, 255], [0, 0, 0, 128], [0, 0, 0, 0], [255, 255, 255, 0]];
+    let pixels: Vec<u8> = (0..32 * 32).flat_map(|n: usize| columns[n % 32 / 8]).collect();
+    let levels: &[&[u8]] = &[&pixels];
+    let source = TextureSource::Pixels { size: [32; 2], format: PixelFormat::Rgba8, levels };
+    let picture = bench.renderer.create_texture(source, TextureUse::Data).unwrap();
+    let camera = look(Vec3::new(0.0, -4.0, 0.0), Vec3::ZERO);
+    let face = Face(Vec3::new(-1.0, 0.0, -1.0), Vec3::X * 2.0, Vec3::Z * 2.0);
+    let mut corners = corners(face, [1.0; 4]);
+    for corner in &mut corners {
+        corner.uv = [corner.position[0] / 2.0 + 0.5, 0.5 - corner.position[2] / 2.0];
+    }
+    let gray = Frame { background: [0.2, 0.2, 0.2, 1.0], ..frame(camera, &[]) };
+    let stroke = Stroke { picture: Some(picture), ..Stroke::new(StrokeKind::Letters, &corners) };
+    let seen = bench.picture(&gray, &[stroke]);
+    let plain = bench.picture(&gray, &[])[0];
+    let at = |column: usize| seen[SIZE as usize * 64 + 40 + 16 * column];
+    assert_eq!([at(0), at(2), at(3)], [[255; 4], [0, 0, 0, 255], plain]);
+    let [half, ..] = at(1);
+    assert!(half > 100 && half < 255, "{half}");
 }
 
 /// How a target stores light, from 0 to 255.

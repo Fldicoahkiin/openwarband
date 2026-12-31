@@ -293,7 +293,16 @@ impl Drawing<'_> {
         let light = [r, g, b].map(|light| (light * WHITE).powf(1.0 / GAMMA));
         let shown = |own: u8, n: usize| f32::from(own) / 255.0 * light[n];
         let first = self.quads.len();
-        for corners in shape.corners.as_chunks::<3>().0 {
+        let mut faces: Vec<_> = shape.corners.as_chunks::<3>().0.iter().collect();
+        if let Some(axes) = turn {
+            // What is nearer to the eye goes over the rest.
+            let near = |corners: &[ShapeCorner; 3]| {
+                let of = |[x, y, z]: [f32; 3]| axes[0][2] * x + axes[1][2] * y + axes[2][2] * z;
+                corners.iter().map(|corner| of(corner.place)).sum::<f32>()
+            };
+            faces.sort_by(|a, b| near(a).total_cmp(&near(b)));
+        }
+        for corners in faces {
             let [a, b_, c] = corners.map(|corner| {
                 let [cr, cg, cb, ca] = corner.color;
                 let color =

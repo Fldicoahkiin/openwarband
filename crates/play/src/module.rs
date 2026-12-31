@@ -123,6 +123,8 @@ pub struct Module {
     pub(crate) ahead: Ahead,
     /// Scripts have taken away what lies over a scene.
     hides_status: bool,
+    /// Radians by which the view of the map is turned to the left of north, and by which it looks down.
+    pub(crate) looks: [f64; 2],
     /// Other people who play along.
     pub others: Option<Others>,
     /// The way to servers, if the player may go to any.
@@ -202,14 +204,14 @@ const CREDITS: i64 = 0;
 const CUSTOM_BATTLE: i64 = 2;
 
 impl World {
-    /// Plays with a module from here on. What its `module.ini` says about the engine counts more than what
-    /// the engine begins with.
+    /// Plays with a module from here on. What its `module.ini` and its `module_config.ini` say about the engine counts
+    /// more than what the engine begins with.
     pub fn enter(&mut self, module: Module) {
         self.parameters.take_back(|by| matches!(by, By::Module(_)));
         let settings = &module.machine.data().settings;
         let values: Vec<_> = (self.parameters.iter())
             .filter_map(|present| match present.parameter.origin {
-                Origin::File("module.ini", key) => {
+                Origin::File("module.ini" | "module_config.ini", key) => {
                     let value = settings.get(key)?.trim().parse::<f64>().ok()?;
                     Some((present.parameter.name.clone(), value))
                 }
@@ -300,6 +302,7 @@ impl Module {
             clock: 0.0,
             ahead: Ahead::default(),
             hides_status: false,
+            looks: [0.0; 2],
             others: None,
             online: None,
         })
@@ -376,17 +379,25 @@ impl Module {
             let text = self.machine.words.text(name).unwrap_or(text);
             Datum::Text(text.to_owned())
         });
-        let data = [("date", Datum::Text(self.date.1.clone())), ("time", time), ("doing", doing)];
+        // To a tenth of a degree, so that the bar is not laid anew for less.
+        let angle = |angle: f64| Datum::Number((angle.to_degrees() * 10.0).round() / 10.0);
+        let data = [
+            ("date", Datum::Text(self.date.1.clone())),
+            ("time", time),
+            ("doing", doing),
+            ("heading", angle(self.looks[0])),
+            ("tilt", angle(self.looks[1])),
+        ];
         let data: Data = data.map(|(name, datum)| (name.to_owned(), datum)).into();
         self.machine.show_screen("map", Some(&data));
     }
 
-    /// What the player's party does: the name of the words in `ui.csv`, and what they say without it.
+    /// What the player's party does while it goes nowhere: the name of the words in `ui.csv`, and what they say without it.
     fn doing(&self) -> (&'static str, &'static str) {
         let campaign = &self.machine.state.campaign;
         match (campaign.rest, campaign.aim) {
             (Some(_), _) => ("ui_waiting", "Waiting."),
-            (None, Some(_)) => ("ui_travelling", "Travelling"),
+            (None, Some(_)) => ("", ""),
             (None, None) if self.machine.waits => ("ui_waiting", "Waiting."),
             (None, None) => ("ui_paused", "Paused"),
         }

@@ -268,12 +268,31 @@ static RULES: &[Rule] = &[
         text: WATER,
         constants: &[("LEVEL", NO), ("MUD", NO)],
     },
-    Rule { names: &["diffuse_map"], text: MAP, constants: &[("BUMPS", NO), ("SNOWS", NO)] },
-    Rule { names: &["diffuse_map_bump"], text: MAP, constants: &[("BUMPS", YES), ("SNOWS", NO)] },
-    Rule { names: &["map_mountain"], text: MAP, constants: &[("BUMPS", NO), ("SNOWS", YES)] },
-    Rule { names: &["map_mountain_bump"], text: MAP, constants: &[("BUMPS", YES), ("SNOWS", YES)] },
-    Rule { names: &["map_water"], text: MAP_WATER, constants: &[("WAVES", NO)] },
-    Rule { names: &["map_water_high"], text: MAP_WATER, constants: &[("WAVES", YES)] },
+    map(&["diffuse_map"], &[("BUMPS", NO), ("SNOWS", NO), ("SHADED", NO)]),
+    map(&["diffuse_map_bump"], &[("BUMPS", YES), ("SNOWS", NO), ("SHADED", NO)]),
+    map(&["map_mountain"], &[("BUMPS", NO), ("SNOWS", YES), ("SHADED", NO)]),
+    map(&["map_mountain_bump"], &[("BUMPS", YES), ("SNOWS", YES), ("SHADED", NO)]),
+    Rule { names: &["map_water"], text: MAP_WATER, constants: &[("WAVES", NO), ("SHADED", NO)] },
+    Rule {
+        names: &["map_water_high"],
+        text: MAP_WATER,
+        constants: &[("WAVES", YES), ("SHADED", NO)],
+    },
+    // The same for the ground of the map of a campaign, which gets darker where it is turned away from the sun.
+    map(&["diffuse_map on the map"], &[("BUMPS", NO), ("SNOWS", NO), ("SHADED", YES)]),
+    map(&["diffuse_map_bump on the map"], &[("BUMPS", YES), ("SNOWS", NO), ("SHADED", YES)]),
+    map(&["map_mountain on the map"], &[("BUMPS", NO), ("SNOWS", YES), ("SHADED", YES)]),
+    map(&["map_mountain_bump on the map"], &[("BUMPS", YES), ("SNOWS", YES), ("SHADED", YES)]),
+    Rule {
+        names: &["map_water on the map"],
+        text: MAP_WATER,
+        constants: &[("WAVES", NO), ("SHADED", YES)],
+    },
+    Rule {
+        names: &["map_water_high on the map"],
+        text: MAP_WATER,
+        constants: &[("WAVES", YES), ("SHADED", YES)],
+    },
     // Materials of a remaster, one for each way in which the original lights what they stand next to.
     made(&["remade_as_props"], &[("ROUND", YES), ("SKY", YES), ("ROUGH", NO), ("LEAST", "0.05")]),
     made(
@@ -285,6 +304,13 @@ static RULES: &[Rule] = &[
     made(&["remade_as_houses"], &[("ROUND", NO), ("SKY", YES), ("ROUGH", YES), ("LEAST", "0.15")]),
     made(&["remade_as_rooms"], &[("ROUND", NO), ("SKY", NO), ("ROUGH", NO), ("LEAST", "0.0")]),
 ];
+
+const fn map(
+    names: &'static [&'static str],
+    constants: &'static [(&'static str, &'static str)],
+) -> Rule {
+    Rule { names, text: MAP, constants }
+}
 
 const fn made(
     names: &'static [&'static str],
@@ -322,6 +348,12 @@ pub fn takes_light(rule: usize) -> bool {
 /// The rule of a technique, by its name in the shader file. `None` for one that nobody has written yet.
 pub fn known(name: &str) -> Option<usize> {
     RULES.iter().position(|rule| rule.names.contains(&name))
+}
+
+/// What the ground of the map of a campaign has in place of a rule, if there is something.
+pub fn on_map(rule: usize) -> usize {
+    let name = RULES[rule].names.first().map(|name| format!("{name} on the map"));
+    name.and_then(|name| known(&name)).unwrap_or(rule)
 }
 
 /// Share of its colour that a surface shows to who looks straight at it.

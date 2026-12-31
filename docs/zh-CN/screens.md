@@ -69,7 +69,7 @@ return {
 | `options` | 每个选项和每个[参数](parameters.md)现在的值，用它自己的名称；`keys`，每行有 `text`、`first`、`second` | `done` |
 | `menu` | `said`、每行有 `text` 的 `choices`；模组设过的话，还有 `colour` 和 `background`；脚本放了 tableau 的话，还有 `tableau`、`value`、`x`、`y`、`size` | `choose` |
 | `talk` | `speaker`、说话的兵种编号 `face`、`said`、每行有 `text` 的 `answers`；有回答时给一个空的 `hint` | `answer`、`go_on` |
-| `map` | `doing`，玩家的队伍在做什么；还有 `date` 和 `time` | `camp`、`reports` |
+| `map` | `date` 和 `time`；`doing`，玩家的队伍停着时在做什么；`heading` 和 `tilt`，镜头从正北往左转了多少度、向下看多少度 | `camp`、`reports` |
 | `character` | 人物的各项数值，写在文件开头 | `raise_attribute`、`raise_skill`、`raise_proficiency`、`reset`、`next_hero`、`previous_hero`、`done` |
 | `notes` | 每行有 `text` 和 `key` 的 `keys`；选中的那条的 `title`、`text` 和它的 tableau | `note_before`、`note_after`、`turn_page`、`done` |
 | `escape` | `off`，现在不能存档时是 `_` | `options`、`save`、`save_as`、`save_and_leave`、`leave`、`done` |
@@ -113,7 +113,7 @@ return {
 | | `rim`、`single` | 描边。只排一行，多长都不换 |
 | `text`、`box` | `frame` | 文字后面垫一块深色的底，四角有花纹，和人名后面的一样。文字多大它就多大；`follows` 时不会跑出屏幕 |
 | `button` | `press` | 按下时的名称 |
-| | `style` | 带边框的样式：`game`、`in_game`、`answer`、`tab`、`saved_game`；从放的位置往右画的 `short`、`medium`、`long`；还有 `page_tab`、`member`、`plus`、`slot` |
+| | `style` | 带边框的样式：`game`、`in_game`、`answer`、`tab`、`saved_game`；从放的位置往右画的 `short`、`medium`、`long`；还有 `page_tab`、`member`、`plus`、`slot`，和大地图那一条用的 `map` |
 | | `drag` | 按下时马上报，松开的地方再报一次 |
 | | `turn`、`on` | 按下后页面状态变成这样，是这样时按钮显得按住了。翻页不用写代码 |
 | | `over`、`off` | 被指着时和关着时的颜色 |

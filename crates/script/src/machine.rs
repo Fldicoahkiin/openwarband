@@ -221,6 +221,9 @@ struct Frame {
     part: Part,
 }
 
+/// On which kinds of ground somebody can go, on foot and in a ship.
+type Passable = [[bool; 16]; 2];
+
 pub struct Machine {
     program: Arc<Program>,
     /// The values of all instructions, and behind them those of calls from outside.
@@ -309,6 +312,10 @@ pub struct Machine {
     pub online: Online,
     /// Parties that fight on the map, while all of them move.
     pub(crate) fighting: HashSet<i64>,
+    /// Those that are attached to each party, meanwhile.
+    pub(crate) guests: Option<HashMap<i64, Vec<i64>>>,
+    /// Where on the map somebody can go on foot and in a ship, for the kinds of ground that each of them can cross.
+    pub(crate) regions: Option<(Passable, [Vec<u32>; 2])>,
     /// A script wants to know what takes so long.
     pub profiles: bool,
     /// What the present line of a talk is about, if there is one for every troop, party and so on.
@@ -430,6 +437,8 @@ impl Machine {
             laws: CampaignLaws::default(),
             online: Online::default(),
             fighting: HashSet::new(),
+            guests: None,
+            regions: None,
             profiles: false,
             repeated: 0,
             triggers: Triggers::default(),
@@ -818,11 +827,17 @@ impl Machine {
     /// Runs a script that the engine itself looks for, and gives its result. There is none if the module has
     /// no such script.
     pub(crate) fn consult(&mut self, script: &str, parameters: &[i64]) -> Option<i64> {
+        self.program.named(script)?;
+        // Old modules leave it in the first register only.
+        Some(self.told_by(script, parameters).unwrap_or(self.state.registers[0]))
+    }
+
+    /// The same, but nothing as well if the script has not said it with `set_trigger_result`.
+    pub(crate) fn told_by(&mut self, script: &str, parameters: &[i64]) -> Option<i64> {
         let part = self.program.named(script)?;
         self.result = None;
         self.run(part, parameters);
-        // Old modules leave it in the first register only.
-        Some(self.result.take().unwrap_or(self.state.registers[0]))
+        self.result.take()
     }
 
     /// Keeps a value for the next call of a function of Lua.

@@ -61,6 +61,9 @@ pub struct Troop {
 
 const HERO: i64 = 0x10;
 
+/// What the party of the player begins with.
+const PLAYER_AGGRESSIVENESS: i64 = 8;
+
 impl Troop {
     pub fn is_hero(&self) -> bool {
         self.flags & HERO != 0
@@ -97,7 +100,8 @@ pub struct Party {
     pub helpfulness: i64,
     pub courage: i64,
     pub aggressiveness: i64,
-    pub morale: i64,
+    /// From 0 to 100.
+    pub morale: f64,
     pub icon: i64,
     /// An icon above it, how far it goes up and down, and how fast it does that, turns and fades.
     pub extra_icon: Option<[i64; 5]>,
@@ -112,10 +116,24 @@ pub struct Party {
     pub facing: f32,
     /// What has made it forget for a while what it was told to do: a behaviour, and whom it is about.
     pub turned_to: Option<(i64, i64)>,
-    /// Where it goes next while it patrols.
-    pub wanders_to: Option<[f32; 2]>,
-    /// The player sees it.
+    /// Where it goes for what it does now, such as on patrol.
+    pub heads_to: Option<[f32; 2]>,
+    /// Hours at which it thinks again, looks where to go, and takes the next turn, and how long it has thought before.
+    pub thinks_at: f64,
+    pub plans_at: f64,
+    pub turns_at: f64,
+    pub pause: f32,
+    /// Where it goes beside somebody.
+    pub beside: Option<[f32; 2]>,
+    /// Units an hour on good ground by day, and what the module makes of that, in hundredths.
+    pub speed: f32,
+    pub share: i64,
+    /// The player sees it, and how much of it, from 0 to 1.
     pub seen: bool,
+    pub opacity: f32,
+    /// It is attached to another one only for a battle.
+    pub helps: bool,
+    pub is_bandit: bool,
     /// The hour until which it lets the player be.
     pub ignores_player_until: f64,
     pub ignored_with_player: i64,
@@ -144,12 +162,12 @@ impl Default for Party {
             behaviour: 0,
             object: 0,
             target: [0.0; 2],
-            patrol_radius: 0,
+            patrol_radius: 10,
             initiative: 100,
             helpfulness: 100,
             courage: 0,
             aggressiveness: 0,
-            morale: 0,
+            morale: 70.0,
             icon: 0,
             extra_icon: None,
             attached_to: None,
@@ -158,8 +176,18 @@ impl Default for Party {
             route: vec![],
             facing: 0.0,
             turned_to: None,
-            wanders_to: None,
+            heads_to: None,
+            thinks_at: 0.0,
+            plans_at: 0.0,
+            turns_at: 0.0,
+            pause: 0.0,
+            beside: None,
+            speed: 0.0,
+            share: 100,
             seen: false,
+            opacity: 0.0,
+            helps: false,
+            is_bandit: false,
             ignores_player_until: 0.0,
             ignored_with_player: 0,
             attraction: 0,
@@ -447,14 +475,13 @@ pub struct Campaign {
     pub aim: Option<Aim>,
     pub rest: Option<Rest>,
     pub battles: Vec<Battle>,
-    /// The skills of the player's party that count on the map, as they were a quarter of an hour ago at most.
-    pub spotting: i64,
-    pub pathfinding: i64,
     /// How many parties of each template there have been, how many were beaten, and how many by the player.
     pub template_counts: BTreeMap<i64, [i64; 3]>,
-    /// From 0 to 100.
-    pub clouds: i64,
-    pub haze: i64,
+    /// From 0 to 100. They change a little from hour to hour.
+    pub clouds: f64,
+    pub haze: f64,
+    /// How hungry the party of the player is, from 0 to 1, if its food is not left to the scripts.
+    pub hunger: f64,
     pub allows_ironman: bool,
     /// Numbers that are kept for achievements.
     #[serde(with = "pairs")]
@@ -579,7 +606,7 @@ pub struct Data {
     pub missions: Vec<crate::battle::Template>,
     /// Where each troop lives: a scene, and from the 17th bit on an entry point there.
     pub sites: Vec<i64>,
-    /// What `module.ini` says, by its names.
+    /// What `module.ini` and `module_config.ini` say, by their names.
     pub settings: BTreeMap<String, String>,
     /// The `sf_` flags of each scene.
     pub scene_flags: Vec<i64>,
@@ -708,6 +735,9 @@ pub(crate) const DISABLED: i64 = 0x100;
 /// Its icon is part of the flags.
 pub(crate) const ICON: i64 = 0xff;
 
+/// `banditness` in `header_parties.py`, in the personality of a party.
+pub(crate) const BANDIT: i64 = 0x100;
+
 /// Behind each member of a party in the table stands whether it is a prisoner.
 const PRISONER: i64 = 1;
 
@@ -730,6 +760,9 @@ fn party(row: &Row, map: &Map) -> Party {
         icon: whole(row, "flags") & ICON,
         courage: whole(row, "personality") & 15,
         aggressiveness: whole(row, "personality") >> 4 & 15,
+        is_bandit: whole(row, "personality") & BANDIT != 0,
+        // Cargo stands in the flags, and thirty of it are all that bandits could wish for.
+        attraction: (whole(row, "flags") >> 48 & 0xff) * 100 / 30,
         template: whole(row, "template"),
         faction: whole(row, "faction"),
         place: map.stand(place("x", "y")),
@@ -738,6 +771,7 @@ fn party(row: &Row, map: &Map) -> Party {
         behaviour: whole(row, "behavior"),
         object: whole(row, "target"),
         target: place("target_x", "target_y"),
+        facing: row.real("bearing").unwrap_or(0.0) as f32,
         ..Party::default()
     }
 }
@@ -815,8 +849,12 @@ impl Campaign {
             false => Map::default(),
         };
         let items: Vec<Item> = rows("item_kinds1.txt", "items")?.iter().map(item).collect();
-        let parties: Vec<_> =
+        let mut parties: Vec<_> =
             rows("parties.txt", "parties")?.iter().map(|row| party(row, &map)).collect();
+        // Whatever the file says about the party of the player, others may be afraid of it.
+        if let Some(main) = parties.first_mut() {
+            (main.courage, main.aggressiveness, main.is_bandit) = (0, PLAYER_AGGRESSIVENESS, false);
+        }
         let campaign = Self {
             own_parties: parties.len(),
             parties,
@@ -825,6 +863,8 @@ impl Campaign {
             quests: vec![Quest::default(); rows("quests.txt", "quests")?.len()],
             offered: vec![100; items.len()],
             spawn_size: [0, 100],
+            clouds: 50.0,
+            haze: 50.0,
             goods_quality: 100,
             ..Self::default()
         };
@@ -866,7 +906,11 @@ impl Campaign {
                 true => names("map_icons.txt", "icons", "mesh")?,
                 false => vec![],
             },
-            settings: settings("module.ini"),
+            settings: {
+                let mut both = settings("module_config.ini");
+                both.extend(settings("module.ini"));
+                both
+            },
             scene_flags: (rows("scenes.txt", "scenes")?.iter().map(|row| whole(row, "flags")))
                 .collect(),
             water: (rows("scenes.txt", "scenes")?.iter())

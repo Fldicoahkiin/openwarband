@@ -242,6 +242,11 @@ impl GameShelf {
 }
 
 impl Pictures {
+    /// The picture of the font. None if there is none.
+    pub fn font(&mut self, renderer: &mut Renderer, shelf: &GameShelf) -> Option<TextureId> {
+        self.ready(renderer, shelf, 0)
+    }
+
     /// None for one that is not there or cannot be read, which is white then.
     pub(crate) fn ready(
         &mut self,

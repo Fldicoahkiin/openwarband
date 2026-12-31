@@ -69,7 +69,7 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 | `options` | The present value of each option and of each [parameter](parameters.md), by its own name, and `keys` with `text`, `first` and `second` | `done` |
 | `menu` | `said`, `choices` with `text`, `colour` and `background` if the module has chosen them, and `tableau` with `value`, `x`, `y` and `size` where a script has put one | `choose` |
 | `talk` | `speaker`, `face`: the number of the troop that speaks, `said`, `answers` with `text`, and an empty `hint` where there are answers | `answer`, `go_on` |
-| `map` | `doing`, what the party of the player does, and `date` and `time` | `camp`, `reports` |
+| `map` | `date` and `time`, `doing`: what the party of the player does while it goes nowhere, and `heading` and `tilt`: how many degrees the view is turned to the left of north, and how far it looks down | `camp`, `reports` |
 | `character` | What the character has, see the head of the file | `raise_attribute`, `raise_skill`, `raise_proficiency`, `reset`, `next_hero`, `previous_hero`, `done` |
 | `notes` | `keys` with `text` and `key`, and `title`, `text` and a tableau for the one that is chosen | `note_before`, `note_after`, `turn_page`, `done` |
 | `escape` | `off`, a `_` when the game cannot be saved | `options`, `save`, `save_as`, `save_and_leave`, `leave`, `done` |
@@ -113,7 +113,7 @@ What a part can have:
 | | `rim`, `single` | With a rim. On one line, however long it is |
 | `text`, `box` | `frame` | Something dark behind the words, with ornaments at its corners, as behind names of people. It is as large as they need, and stays on the screen if it `follows` |
 | `button` | `press` | What it is called when it is pressed |
-| | `style` | `game`, `in_game`, `answer`, `tab` or `saved_game` for one with a frame, `short`, `medium` and `long` for those that begin at their place, `page_tab`, `member`, `plus` and `slot` |
+| | `style` | `game`, `in_game`, `answer`, `tab` or `saved_game` for one with a frame, `short`, `medium` and `long` for those that begin at their place, `page_tab`, `member`, `plus` and `slot`, and `map` for the bar of the map |
 | | `drag` | It tells its press at once, and again where it is let go |
 | | `turn`, `on` | The state that the page has after it is pressed, and the one in which it looks pressed. Turning pages needs no code |
 | | `over`, `off` | Its colour under the pointer, and while it is off |

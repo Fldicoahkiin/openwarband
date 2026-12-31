@@ -21,6 +21,9 @@ pub enum StrokeKind {
     /// Is painted onto the surfaces that lie within `reach` metres on either side of the triangle.
     /// It fades over the last third, and on walls between 18 and 28 centimetres.
     Mark { reach: f32 },
+    /// Letters of a font of Warband, which is their picture. They have a black rim, as with
+    /// [`SheetKind::Letters`](crate::SheetKind::Letters).
+    Letters,
 }
 
 #[repr(C)]
@@ -95,7 +98,7 @@ struct Settings {
 const VOLUME: u32 = 24;
 
 pub(crate) struct Strokes {
-    pipelines: [Pipeline; 3],
+    pipelines: [Pipeline; 4],
     settings: Buffer,
     /// Stands in for the image of normals, and for a picture.
     blank: Texture,
@@ -133,6 +136,7 @@ impl Strokes {
             pipeline("flat_vertex", "mix_fragment", Blend::Over, true)?,
             pipeline("flat_vertex", "add_fragment", Blend::Add, true)?,
             pipeline("mark_vertex", "mark_fragment", Blend::Over, false)?,
+            pipeline("flat_vertex", "letters_fragment", Blend::Over, true)?,
         ];
         let size = size_of::<Settings>() as u64;
         let settings = device.create_buffer(BufferKind::Uniform, size, &[], true)?;
@@ -158,6 +162,7 @@ impl Strokes {
                 StrokeKind::Mix { soft } => (0, soft),
                 StrokeKind::Add { soft } => (1, soft),
                 StrokeKind::Mark { reach } => (2, reach),
+                StrokeKind::Letters => (3, 0.0),
             };
             let (triangles, rest) = stroke.corners.as_chunks::<3>();
             let fits = which != 2 || stroke.picture.is_none();

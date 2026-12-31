@@ -20,14 +20,8 @@ struct Face {
 
 const NOBODY: u32 = u32::MAX;
 
-/// Units between two looks at the ground along a straight way.
-const LOOK: f32 = 0.25;
-
-/// Units over ground where nobody can go that a way may have, such as out of a town that stands on a mountain.
+/// Units over ground where nobody can go that a way may begin with.
 const MOST_BLOCKED: f32 = 3.0;
-
-/// How much longer a way over such ground counts.
-const BLOCKED: f32 = 1000.0;
 
 /// What the ground is at a place.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -145,43 +139,124 @@ impl Map {
         find(near).into_iter().chain(find(&self.wide)).min_by_key(|(at, _)| *at)
     }
 
-    /// A way from one place to another, as the places where it turns. `pace` says how fast somebody is on a
-    /// kind of ground, and 0 where he cannot go. Nothing if there is no way.
+    /// The number of the triangle that a place lies in.
+    pub(crate) fn triangle(&self, place: [f32; 2]) -> Option<u32> {
+        self.face(place).map(|(at, _)| at)
+    }
+
+    /// Which triangles somebody can go between, as a number for each. `goes` says on which kinds of ground he can go.
+    pub(crate) fn regions(&self, goes: &impl Fn(i64) -> bool) -> Vec<u32> {
+        let mut regions = vec![NOBODY; self.faces.len()];
+        let is_free = |face: u32| goes(self.faces[face as usize].terrain & 0xff);
+        for first in 0..self.faces.len() as u32 {
+            if regions[first as usize] != NOBODY || !is_free(first) {
+                continue;
+            }
+            let mut next = vec![first];
+            regions[first as usize] = first;
+            while let Some(face) = next.pop() {
+                let others = self.neighbours.get(face as usize).into_iter().flatten();
+                for other in others.copied().filter(|other| *other != NOBODY && is_free(*other)) {
+                    if regions[other as usize] == NOBODY {
+                        regions[other as usize] = first;
+                        next.push(other);
+                    }
+                }
+            }
+        }
+        regions
+    }
+
+    /// Which of these a place belongs to. None where nobody can go.
+    pub(crate) fn region(&self, regions: &[u32], place: [f32; 2]) -> Option<u32> {
+        let at = self.triangle(place)?;
+        regions.get(at as usize).copied().filter(|region| *region != NOBODY)
+    }
+
+    /// Whether a straight way leads over so many triangles at most, and all of them somewhere where one can go.
+    pub(crate) fn is_clear(
+        &self,
+        from: [f32; 2],
+        to: [f32; 2],
+        most: usize,
+        goes: &impl Fn(i64) -> bool,
+    ) -> bool {
+        let (Some(mut face), Some(end)) = (self.triangle(from), self.triangle(to)) else {
+            return false;
+        };
+        let side = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+            let of = |i: usize| (f64::from(b[i] - a[i]), f64::from(c[i] - a[i]));
+            let ((bx, cx), (by, cy)) = (of(0), of(1));
+            bx * cy - by * cx
+        };
+        let mut came = NOBODY;
+        for _ in 0..most {
+            if face == end {
+                return true;
+            }
+            let corners = self.faces[face as usize].corners.map(|[x, y, _]| [x, y]);
+            let whole = side(corners[0], corners[1], corners[2]).signum();
+            let Some(others) = self.neighbours.get(face as usize) else { return false };
+            let leaves = |at: &usize| {
+                let (a, b) = (corners[*at], corners[(at + 1) % 3]);
+                // The end lies beyond this edge, and the way goes between its corners.
+                others[*at] != came
+                    && side(a, b, to) * whole < 0.0
+                    && side(from, to, a) * whole <= 0.0
+                    && side(from, to, b) * whole >= 0.0
+            };
+            let Some(next) = (0..3).find(leaves).map(|at| others[at]) else { return false };
+            if next == NOBODY || !goes(self.faces[next as usize].terrain & 0xff) {
+                return false;
+            }
+            (came, face) = (face, next);
+        }
+        false
+    }
+
+    /// A way from one place to another, as the places where it turns: the middles of the edges between triangles.
+    /// `goes` says on which kinds of ground somebody can go. How fast he is there does not count. Nothing if there is
+    /// no way.
     pub(crate) fn way(
         &self,
         from: [f32; 2],
         to: [f32; 2],
-        pace: &impl Fn(i64) -> f32,
+        goes: &impl Fn(i64) -> bool,
     ) -> Option<Vec<[f32; 2]>> {
-        let cost =
-            |face: u32| 1.0 / pace(self.faces[face as usize].terrain & 0xff).max(1.0 / BLOCKED);
         let ((start, _), (end, _)) = (self.face(from)?, self.face(to)?);
         let far = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+        let is_free = |face: u32| goes(self.faces[face as usize].terrain & 0xff);
+        let middle = |face: u32| {
+            let corners = self.faces[face as usize].corners;
+            [0, 1].map(|i| (corners[0][i] + corners[1][i] + corners[2][i]) / 3.0)
+        };
+        if !is_free(end) {
+            return None;
+        }
         // Whole numbers, so that the order never hangs on the last digit.
         let whole = |cost: f32| (cost * 1024.0) as u64;
         let mut known = vec![(u64::MAX, NOBODY); self.faces.len()];
-        let mut entered = vec![from; self.faces.len()];
-        let mut next = BinaryHeap::from([Reverse((whole(far(from, to)), start))]);
+        let mut next = BinaryHeap::from([Reverse((whole(far(middle(start), to)), start))]);
         known[start as usize] = (0, NOBODY);
         while let Some(Reverse((_, face))) = next.pop() {
             if face == end {
                 break;
             }
             let (so_far, _) = known[face as usize];
-            let place = entered[face as usize];
-            for (edge, other) in self.neighbours.get(face as usize)?.iter().enumerate() {
-                if *other == NOBODY {
+            for other in self.neighbours.get(face as usize)?.iter().copied() {
+                if other == NOBODY {
                     continue;
                 }
-                let corners = self.faces[face as usize].corners;
-                let (a, b) = (corners[edge], corners[(edge + 1) % 3]);
-                let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
-                let total = so_far + whole(far(place, middle) * cost(face)) + 1;
-                if total < known[*other as usize].0 {
-                    known[*other as usize] = (total, face);
-                    entered[*other as usize] = middle;
-                    // Nobody is faster than on good ground, so this is never too much.
-                    next.push(Reverse((total + whole(far(middle, to)), *other)));
+                let step = far(middle(face), middle(other));
+                // Out of where nobody can go, such as a town that stands on a mountain, there is a short way.
+                let is_blocked = !is_free(other);
+                if is_blocked && (is_free(face) || far(from, middle(other)) > MOST_BLOCKED) {
+                    continue;
+                }
+                let total = so_far + whole(step) + 1;
+                if total < known[other as usize].0 {
+                    known[other as usize] = (total, face);
+                    next.push(Reverse((total + whole(far(middle(other), to)), other)));
                 }
             }
         }
@@ -191,65 +266,15 @@ impl Map {
         let mut places = vec![to];
         let mut face = end;
         while face != start {
-            places.push(entered[face as usize]);
-            face = known[face as usize].1;
+            let before = known[face as usize].1;
+            let edge = self.neighbours[before as usize].iter().position(|other| *other == face)?;
+            let corners = self.faces[before as usize].corners;
+            let (a, b) = (corners[edge], corners[(edge + 1) % 3]);
+            places.push([(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]);
+            face = before;
         }
-        places.push(from);
         places.reverse();
-        let places = self.straightened(&places, pace);
-        let blocked: f32 = places.windows(2).map(|two| self.blocked(two[0], two[1], pace)).sum();
-        (blocked <= MOST_BLOCKED).then(|| places[1..].to_vec())
-    }
-
-    /// Goes straight on wherever that takes no longer than the places in between.
-    fn straightened(&self, places: &[[f32; 2]], pace: &impl Fn(i64) -> f32) -> Vec<[f32; 2]> {
-        let costs: Vec<_> = places.windows(2).map(|two| self.cost(two[0], two[1], pace)).collect();
-        let mut out = vec![places[0]];
-        let mut at = 0;
-        while at + 1 < places.len() {
-            let mut turn = at + 1;
-            let mut around = costs[at];
-            for later in at + 2..places.len().min(at + 64) {
-                around += costs[later - 1];
-                if self.cost(places[at], places[later], pace) <= around * 1.001 {
-                    turn = later;
-                }
-            }
-            out.push(places[turn]);
-            at = turn;
-        }
-        out
-    }
-
-    /// Looks at the ground along a straight way: gives each kind of it to a function, with how long it is.
-    fn along(&self, from: [f32; 2], to: [f32; 2], mut each: impl FnMut(Option<Ground>, f32)) {
-        let way = [to[0] - from[0], to[1] - from[1]];
-        let far = way[0].hypot(way[1]);
-        let looks = (far / LOOK).ceil().max(1.0);
-        for look in 0..looks as u32 {
-            let share = (look as f32 + 0.5) / looks;
-            let place = [from[0] + way[0] * share, from[1] + way[1] * share];
-            each(self.ground(place), far / looks);
-        }
-    }
-
-    fn cost(&self, from: [f32; 2], to: [f32; 2], pace: &impl Fn(i64) -> f32) -> f32 {
-        let mut cost = 0.0;
-        self.along(from, to, |ground, far| {
-            let pace = ground.map_or(0.0, |ground| pace(ground.terrain));
-            cost += far / pace.max(1.0 / BLOCKED);
-        });
-        cost
-    }
-
-    fn blocked(&self, from: [f32; 2], to: [f32; 2], pace: &impl Fn(i64) -> f32) -> f32 {
-        let mut blocked = 0.0;
-        self.along(from, to, |ground, far| {
-            if ground.is_none_or(|ground| pace(ground.terrain) <= 0.0) {
-                blocked += far;
-            }
-        });
-        blocked
+        Some(places)
     }
 
     /// A place on the map with its height, which is 0 beyond it.
@@ -334,12 +359,8 @@ mod tests {
         Map { neighbours: neighbours(&numbers), ..Map::new(faces) }
     }
 
-    fn on_foot(terrain: i64) -> f32 {
-        match terrain {
-            0 | 1 => 0.0,
-            11 => 0.5,
-            _ => 1.0,
-        }
+    fn on_foot(terrain: i64) -> bool {
+        terrain > 1
     }
 
     fn length(from: [f32; 2], way: &[[f32; 2]]) -> f32 {
@@ -351,17 +372,21 @@ mod tests {
     fn a_way_leads_around_what_nobody_can_cross() {
         let (from, to) = ([5.0, 15.0], [5.0, 35.0]);
         // Straight on, if nothing is there.
-        let way = wall(3).way(from, to, &on_foot).unwrap();
-        assert_eq!(way, [to]);
-        // Through the gap that begins at 40. A way turns in the middle of edges, which are ten units long here,
-        // so it is a little longer than it has to be.
-        let way = wall(0).way(from, to, &on_foot).unwrap();
-        let (found, shortest) = (length(from, &way), 2.0 * 35f32.hypot(5.0) + 10.0);
-        assert!((shortest..shortest * 1.15).contains(&found), "{found} {shortest} {way:?}");
-        assert!(way.iter().all(|place| on_foot(wall(0).ground(*place).unwrap().terrain) > 0.0));
+        let map = wall(3);
+        let way = map.way(from, to, &on_foot).unwrap();
         assert_eq!(way.last(), Some(&to));
-        // A wood takes twice as long, which is still less than going around it.
-        assert_eq!(wall(11).way(from, to, &on_foot).unwrap(), [to]);
+        assert!(length(from, &way) < 30.0, "{way:?}");
+        assert!(map.is_clear(from, to, 10, &on_foot) && !map.is_clear(from, to, 2, &on_foot));
+        // Through the gap that begins at 40.
+        let map = wall(0);
+        let way = map.way(from, to, &on_foot).unwrap();
+        let shortest = 2.0 * 35f32.hypot(5.0) + 10.0;
+        assert!((shortest..shortest * 1.4).contains(&length(from, &way)), "{way:?}");
+        assert!(way.iter().all(|place| on_foot(map.ground(*place).unwrap().terrain)));
+        assert!(!map.is_clear(from, to, 10, &on_foot));
+        assert!(map.is_clear([5.0, 14.0], [44.0, 18.0], 20, &on_foot));
+        // A wood is no detour, however slow it is.
+        assert_eq!(wall(11).way(from, to, &on_foot), wall(3).way(from, to, &on_foot));
     }
 
     #[test]
@@ -371,5 +396,9 @@ mod tests {
         assert_eq!(water.way([5.0, 15.0], [500.0, 25.0], &on_foot), None);
         // From a place just within, there is one out of it.
         assert!(water.way([5.0, 21.0], [5.0, 15.0], &on_foot).is_some());
+        let regions = water.regions(&on_foot);
+        let of = |x, y| water.region(&regions, [x, y]);
+        assert_eq!(of(5.0, 15.0), of(5.0, 35.0));
+        assert!(of(5.0, 15.0).is_some() && of(15.0, 25.0).is_none());
     }
 }

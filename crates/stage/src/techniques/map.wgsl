@@ -1,10 +1,19 @@
 // `diffuse_map`, `diffuse_map_bump`, `map_mountain`, `map_mountain_bump`: the ground of the map of a campaign, and
 // icons on it. They are darker for who looks down on them.
 //
-// `SNOWS` ground turns white where it is high, first where alpha of its texture is large.
+// `SNOWS` ground turns white where it is high, first where alpha of its texture is large. `SHADED` ground brings half of
+// its colour along, which gets darker where it is turned away from the sun.
 
 // The normal map lies so many times as dense as the texture.
 const FINER: f32 = 1.4;
+
+fn own_color(v: Varying, normal: vec3f, towards_sun: vec3f) -> vec3f {
+    if !SHADED {
+        return v.color.rgb;
+    }
+    let facing = saturate(dot(normal, towards_sun));
+    return min(2.0 * v.color.rgb * min(0.1 + 1.3 * facing * facing, 1.0), vec3f(1.0));
+}
 
 fn technique(v: Varying) -> Lit {
     let texel = picture(v.uv);
@@ -17,14 +26,15 @@ fn technique(v: Varying) -> Lit {
     }
     let normal = normalize(v.normal);
     let sun = sun();
-    let tint = material.color.rgb * v.color.rgb;
+    let own = own_color(v, normal, sun.at);
+    let tint = material.color.rgb * own;
     var facing = saturate(dot(normal, sun.at));
     var direct = sun.color * open_to_sun(v);
     if BUMPS {
         let texel = textureSample(normal_map, surface_sampler, v.uv * FINER).rgb;
         facing = saturate(dot(surface_normal(v, texel), sun.at));
     } else if !SNOWS {
-        direct *= v.color.rgb;
+        direct *= own;
     }
     if !SNOWS {
         direct *= material.color.rgb;

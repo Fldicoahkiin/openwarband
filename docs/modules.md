@@ -27,7 +27,7 @@ The engine reads the folder in `Modules` and opens the main menu. A new game run
 - A mistake in a script goes there too, with the script and the number of the operation in it: `game_start, operation 12 (str_store_string): there is no register s300 for texts`.
 - [Plugins in Lua](script.md#module) call operations and scripts with `game.name(…)`, and read and write registers and global variables.
 - An AI does the same with [`module`](ai-tools.md#module). It can also let hours pass on the map and see what the module does.
-- `player_wounded_treshold` and `hero_wounded_treshold` of `module.ini` count, like all [parameters](parameters.md) that come from that file.
+- `player_wounded_treshold` and `hero_wounded_treshold` of `module.ini` count, like all [parameters](parameters.md) that come from that file. What a module does not write is as in the program of version 1.174, which is not always what Native writes: `time_multiplier` is 0.15 then, and 0.25 in Native.
 - `dict_save` and `array_save_file` write into `openwarband/files/MyModule`, beside the [file for agents](ai.md). `dict_load_file`, `array_load_file` and the operations that delete files look there too. Files with the ending `.wsedict` and `.wsearray` are the same as in WSE.
 - Menus, dialogs and [presentations](screens.md) look as in the original. The pointer is free while one of them is open, and Escape goes to the scripts. An AI takes choices with `module`.
 - Custom Battle in the main menu runs `game_quick_start` and opens the third presentation of the module, as in the original. What it changes is gone when a campaign begins.
@@ -64,18 +64,14 @@ Time passes on the map while the player's party is on its way, or rests after `r
 | `ai_bhvr_travel_to_party` | Goes to the party in `party_set_ai_object`. In a town it is inside, and `party_get_cur_town` gives the town. With `pf_auto_remove_in_town` it is gone |
 | `ai_bhvr_travel_to_point` | Goes to `party_set_ai_target_position` |
 | `ai_bhvr_attack_party` | Goes after a party and fights it. The player gets `game_event_party_encounter`, and `encountered_party_is_attacker` holds |
-| `ai_bhvr_patrol_location`, `ai_bhvr_patrol_party` | Goes from place to place within `party_set_ai_patrol_radius` |
-| `ai_bhvr_escort_party` | Stays close behind a party |
-| `ai_bhvr_avoid_party`, `ai_bhvr_driven_by_party` | Goes away from a party, always or when it comes close |
+| `ai_bhvr_patrol_location`, `ai_bhvr_patrol_party` | Goes from place to place, and is drawn back the more, the farther away it is and the smaller `party_set_ai_patrol_radius` is |
+| `ai_bhvr_escort_party` | Stays beside a party |
+| `ai_bhvr_avoid_party`, `ai_bhvr_driven_by_party` | Goes away from a party |
 | the others | Stays where it is |
 
-A party with an initiative above 0 looks around every quarter of an hour. It goes after an enemy that is weaker and flees from one that is stronger, and courage and aggressiveness move the limit. `get_party_ai_current_behavior` says what it does at the moment. `party_ignore_player` keeps it away from the player, and so does a rest that cannot be attacked.
+A party does something else for a while if it meets an enemy that it can beat, or one that is too strong. `get_party_ai_current_behavior` says what it does at the moment. How it decides, how far it sees, how fast it is and what happens in battles among others is on the page about the [map](map.md#speed).
 
-Two parties that meet as enemies fight without the player. Each hour, `game_event_simulate_battle` gets the defender and the attacker and decides with `inflict_casualties_to_party_group` who falls. The battle is over when the script returns 1 or a side has nobody left who can fight, and then `game_event_battle_end` runs.
-
-Parties go around water and mountains, by the kinds of ground in `map.txt`, and ships stay on the water. A ship that is sent on land stops at the shore, and `game_on_disembark` runs. The speed depends on the ground, the number of people, horses, the night and path-finding. All of these numbers are [parameters](parameters.md#map). The original does not say what its own are, so a journey can take longer or shorter than there.
-
-- [ ] `party_set_bandit_attraction` draws bandits, and `party_set_ignore_with_player_party` does something. Both only keep their number.
+Parties go around water and mountains, by the kinds of ground in `map.txt`, and ships stay on the water. A ship that is sent on land stops at the shore, and `game_on_disembark` runs.
 
 <a id="limits"></a>
 ## Limits

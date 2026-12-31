@@ -1,10 +1,11 @@
 //! Trees on the map of a campaign. They grow on the triangles of `map.txt` that are a forest.
 //!
-//! `module.ini` says how many meshes there are of each kind, whose names end with a letter from `a` on. How many
-//! trees stand on a triangle, and how large they are, is published nowhere, so both are parameters.
+//! `module.ini` says how many meshes there are of each kind, whose names end with a letter from `a` on. Each triangle
+//! has one tree, however large it is, and the tree is as large as its mesh.
 
 use crate::{
     ground::chance,
+    map::standing,
     map_ground::{PIECE, Relief, Wood},
     resources::{Catalog, EVEN_LIGHT, MeshContent, MeshSource},
 };
@@ -20,6 +21,10 @@ pub const WOODS: [(Wood, &str, &str); 4] = [
     (Wood::Steppe, "steppe_tree_", "map_steppe_tree_types"),
     (Wood::Desert, "desert_tree_", "map_desert_tree_types"),
 ];
+/// All trees have it.
+const MATERIAL: &str = "map_trees";
+/// Grows where the files do not have the mesh of a tree.
+const ANY: &str = "map_tree_a";
 /// Trees on a map, and the corners and triangles of all of them.
 const MOST_TREES: usize = 200_000;
 const MOST_CORNERS: usize = 8_000_000;
@@ -27,7 +32,7 @@ const MOST_TRIANGLES: usize = 8_000_000;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Growth {
-    /// Trees on a square unit of forest.
+    /// Trees on each triangle of forest.
     pub dense: f32,
     /// How large a tree is, compared with its mesh.
     pub size: f32,
@@ -49,23 +54,25 @@ fn trees(relief: &Relief, growth: &Growth) -> Vec<Tree> {
     let mut out = vec![];
     for (face, number) in relief.faces.iter().zip(0i32..) {
         let wood = WOODS.iter().position(|(wood, ..)| face.wood == Some(*wood));
-        let Some(wood) = wood.filter(|wood| growth.kinds[*wood] > 0) else { continue };
+        let Some(wood) = wood else { continue };
         let [a, b, c] = relief.places(face);
-        let area = (b - a).truncate().perp_dot((c - a).truncate()) / 2.0;
-        let count = area * growth.dense + chance(number, 0, 0);
+        // Without a number for its kind, there is still the first one.
+        let kinds = growth.kinds[wood].max(1);
+        let count = growth.dense + chance(number, 0, 0);
         for tree in 1..=count.min(MOST_TREES as f32) as i32 {
             if out.len() == MOST_TREES {
                 return out;
             }
             let dice = |seed| chance(number, tree, seed);
-            // A place in the other half of the square that the triangle is half of is turned back into it.
-            let (u, v) = (dice(1), dice(2));
-            let (u, v) = if u + v > 1.0 { (1.0 - u, 1.0 - v) } else { (u, v) };
-            let mesh = (dice(3) * growth.kinds[wood] as f32) as usize;
+            // It stands near the middle of the triangle rather than at its corners.
+            let shares = [1, 2, 5].map(|seed| dice(seed) + 0.2);
+            let place =
+                (a * shares[0] + b * shares[1] + c * shares[2]) / shares.iter().sum::<f32>();
+            let mesh = (dice(3) * kinds as f32) as usize;
             out.push(Tree {
                 wood,
-                mesh: mesh.min(growth.kinds[wood] - 1),
-                place: a + (b - a) * u + (c - a) * v,
+                mesh: mesh.min(kinds - 1),
+                place,
                 turn: dice(4) * std::f32::consts::TAU,
             });
         }
@@ -101,7 +108,8 @@ pub fn plant(
         if let Entry::Vacant(entry) = meshes.entry((tree.wood, tree.mesh)) {
             let letter = u8::try_from(tree.mesh).ok().and_then(|n| b'a'.checked_add(n));
             let letter = char::from(letter.filter(u8::is_ascii_lowercase).unwrap_or(b'a'));
-            entry.insert(parts(catalog, &format!("{}{letter}", WOODS[tree.wood].1))?);
+            let own = parts(catalog, &format!("{}{letter}", WOODS[tree.wood].1))?;
+            entry.insert(if own.is_empty() { parts(catalog, ANY)? } else { own });
         }
     }
     let mut pieces: BTreeMap<([i32; 2], MaterialId), MeshContent> = BTreeMap::new();
@@ -134,7 +142,9 @@ fn parts(catalog: &mut Catalog, name: &str) -> Result<Vec<(MeshContent, Material
     let meshes = catalog.found(catalog.library.meshes(name))?.unwrap_or_default();
     let mut out = vec![];
     for mesh in meshes {
-        let material = catalog.library.material(mesh, &mesh.mesh.material);
+        let common = catalog.library.any_material(MATERIAL).is_some();
+        let name = if common { MATERIAL } else { &mesh.mesh.material };
+        let material = catalog.library.material(mesh, name);
         let even = material.is_ok_and(|material| material.flags & EVEN_LIGHT != 0);
         let source = MeshSource::Game {
             mesh,
@@ -145,7 +155,8 @@ fn parts(catalog: &mut Catalog, name: &str) -> Result<Vec<(MeshContent, Material
             shape: None,
             fresh: None,
         };
-        out.push((source.content()?, catalog.material(mesh, &mesh.mesh.material, false)?));
+        let known = catalog.material(mesh, name, false)?;
+        out.push((source.content()?, standing(catalog, known, true)));
     }
     Ok(out)
 }
@@ -164,15 +175,15 @@ mod tests {
         let growth = Growth { dense: 200.0, size: 1.0, kinds: [17, 3, 5, 4] };
         let trees = trees(&relief, &growth);
         let of = |wood: usize| trees.iter().filter(move |tree| tree.wood == wood);
-        assert!((190..=210).contains(&of(0).count()) && (190..=210).contains(&of(1).count()));
-        assert_eq!(trees.len(), of(0).count() + of(1).count());
+        assert_eq!([of(0).count(), of(1).count(), trees.len()], [400, 400, 800]);
         assert!(of(0).all(|tree| (1.0..=2.0).contains(&tree.place.x)));
         assert!(of(1).all(|tree| (2.0..=3.0).contains(&tree.place.x)));
         let meshes: std::collections::BTreeSet<_> = of(0).map(|tree| tree.mesh).collect();
         assert_eq!(meshes, (0..17).collect());
         assert_eq!(super::trees(&relief, &growth), trees);
-        let none = Growth { kinds: [0, 3, 5, 4], ..growth };
-        assert!(super::trees(&relief, &none).iter().all(|tree| tree.wood == 1));
+        let none = Growth { dense: 1.0, kinds: [0, 3, 5, 4], ..growth };
+        let first = super::trees(&relief, &none).into_iter().filter(|tree| tree.wood == 0);
+        assert_eq!(first.map(|tree| tree.mesh).collect::<Vec<_>>(), [0, 0]);
     }
 
     #[test]

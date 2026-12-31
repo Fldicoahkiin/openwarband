@@ -214,6 +214,11 @@ impl State {
         self.random.wrapping_mul(0x2545_f491_4f6c_dd1d)
     }
 
+    /// A number from 0 up to below 1.
+    pub(crate) fn dice(&mut self) -> f64 {
+        (self.draw() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
     /// One number from `low` up to below `high`. If there is none, it is `low`.
     pub fn random_between(&mut self, low: i64, high: i64) -> i64 {
         let wide = high.wrapping_sub(low);

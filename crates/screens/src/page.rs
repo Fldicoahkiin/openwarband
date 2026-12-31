@@ -61,7 +61,7 @@ const WHOLE: [&str; 4] = ["shape", "dark", "press", "start"];
 
 /// The parts, and what each can have besides.
 const PARTS: [(&str, &[&str]); 11] = [
-    ("picture", &["mesh", "size"]),
+    ("picture", &["mesh", "size", "lies"]),
     ("text", &["text", "size", "align", "rim", "single", "frame"]),
     (
         "button",
@@ -670,6 +670,7 @@ impl Making<'_> {
         let (least, most) = (end("least")?, end("most")?);
         let alpha = get("alpha").map(|v| number(v, "alpha", given)).transpose()?.flatten();
         let scale = get("scale").map(|v| pair(v, "scale", given)).transpose()?.flatten();
+        let lies = get("lies").map(|v| pair(v, "lies", given)).transpose()?.flatten();
         let tooltip = get("tooltip").map(|v| text(v, "tooltip", given, self.speech)).transpose()?;
 
         let made = self.screen.create(kind, &written);
@@ -688,6 +689,7 @@ impl Making<'_> {
             part.size = size;
             if matches!(kind, Kind::Mesh(_) | Kind::Named) {
                 (part.size, part.fit) = (None, size);
+                part.turn = lies.map(|lies| lying(lies, at));
             }
             if view.is_some() {
                 // The picture of a view is 100 units wide and high.
@@ -983,9 +985,27 @@ fn mesh(
     }
 }
 
+/// Where the sides of a mesh point to that lies on the ground, for a view that is so many degrees to the left of north
+/// and looks down by so many. It sees 40 degrees from the lower to the upper edge of the screen, and the mesh is
+/// somewhere on that.
+fn lying([heading, tilt]: Place, at: Place) -> [[f32; 3]; 3] {
+    let ((turn, ahead), (down, level)) =
+        (heading.to_radians().sin_cos(), tilt.to_radians().sin_cos());
+    let half = 20f32.to_radians().tan();
+    // How far it is from the middle of the picture, one unit away from the eye
+    let [across, up] = [(at[0] - 500.0) / 375.0 * half, (at[1] - 375.0) / 375.0 * half];
+    // To the right, towards the upper edge and towards the eye
+    let sides = [
+        [ahead, -turn * down, turn * level],
+        [turn, ahead * down, -ahead * level],
+        [0.0, level, down],
+    ];
+    sides.map(|[x, y, near]| [x + across * near, y + up * near, near])
+}
+
 /// The frame of a button, if it has one.
 fn style(table: &Table) -> Answer<Option<Kind>> {
-    const STYLES: [(&str, Kind); 12] = [
+    const STYLES: [(&str, Kind); 13] = [
         ("medium", Kind::Styled("medium")),
         ("long", Kind::Styled("long")),
         ("short", Kind::Styled("short")),
@@ -998,6 +1018,7 @@ fn style(table: &Table) -> Answer<Option<Kind>> {
         ("plus", Kind::Styled("plus")),
         ("member", Kind::Styled("member")),
         ("slot", Kind::Styled("slot")),
+        ("map", Kind::Styled("map_button")),
     ];
     let Some(value) = table.get("style") else { return Ok(None) };
     let Is::Text(name) = &value.kind else {
@@ -1372,6 +1393,24 @@ mod tests {
         // At 0.1 it sees 0.2 up with 90 degrees, and twice as much across.
         assert!((view.lens.sees[0] - 0.4).abs() + (view.lens.sees[1] - 0.2).abs() < 1e-6);
         assert_eq!(view.lens.stand.axes, [[-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]]);
+    }
+
+    #[test]
+    fn a_compass_lies_on_the_ground_below_the_view() {
+        let page = Page::read(
+            "return { { \"picture\", mesh = \"compass\", at = { 500, 375 }, lies = { \"{heading}\", \"{tilt}\" } } }",
+        );
+        let page = page.unwrap();
+        let turn = |heading: f64, tilt: f64| {
+            let data = [("heading", heading), ("tilt", tilt)]
+                .map(|(name, number)| (name.to_owned(), Datum::Number(number)));
+            let turn = made(&page, data.into()).parts()[0].turn.unwrap();
+            turn.map(|side| side.map(|part| part.round() as i32))
+        };
+        // From above, north is up. A view to the west has it on its right, and from the side it is behind.
+        assert_eq!(turn(0.0, 90.0), [[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
+        assert_eq!(turn(90.0, 90.0), [[0, -1, 0], [1, 0, 0], [0, 0, 1]]);
+        assert_eq!(turn(0.0, 0.0), [[1, 0, 0], [0, 0, -1], [0, 1, 0]]);
     }
 
     #[test]

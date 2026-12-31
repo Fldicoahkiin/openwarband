@@ -23,7 +23,7 @@ use openwarband_render::{
     SheetId, StrokeCorner, StrokeKind, TargetDesc, TargetFormat, TargetId, TextureId,
     TextureSource, TextureUse, TransparentOrder, Vertex,
 };
-use openwarband_screens::Paintings;
+use openwarband_screens::{Paintings, Shelf as _};
 use openwarband_script::Folder;
 use openwarband_stage::{
     Looks, Sprites,
@@ -206,7 +206,12 @@ fn drawings(world: &World) -> Vec<Sprites> {
 impl<'a> Drawer<'a> {
     /// Everything that goes over the surfaces: marks, then flames of the place, what plugins draw
     /// themselves, and the particles of effects.
-    fn sprites(&mut self, world: &World, camera: &Camera, time: f32) -> Result<Vec<Sprites>> {
+    fn sprites(
+        &mut self,
+        world: &World,
+        camera: &Camera,
+        (time, part): (f32, f64),
+    ) -> Result<Vec<Sprites>> {
         let mut out = vec![];
         let mut effects = vec![];
         for batch in world.effects(&openwarband_stage::eye(camera)) {
@@ -225,6 +230,12 @@ impl<'a> Drawer<'a> {
         }
         if let Some(map) = self.map.as_mut().filter(|_| self.on_map) {
             out.extend(map.chart.flames(camera, time));
+            if let Some(Screens { shelf, pictures, .. }) = &mut self.screens
+                && let Some(font) = pictures.font(&mut self.renderer, shelf)
+            {
+                let corners = map.names(world, camera, part, shelf.font());
+                out.push(Sprites { kind: StrokeKind::Letters, picture: Some(font), corners });
+            }
         }
         out.extend(drawings(world));
         out.extend(effects);
@@ -342,7 +353,7 @@ impl<'a> Drawer<'a> {
     }
 
     /// Writes what belongs to the map onto its sheet.
-    fn lay_names(&mut self, world: &World, camera: &Camera, part: f64) -> Result<()> {
+    fn lay_names(&mut self, world: &World) -> Result<()> {
         let map = self.map.as_ref().filter(|_| self.on_map);
         let (Some(screens), Some(map)) = (&mut self.screens, map) else { return Ok(()) };
         let Some(module) = &world.module else { return Ok(()) };
@@ -350,12 +361,7 @@ impl<'a> Drawer<'a> {
         let paintings = &module.machine.screens.paintings;
         let studio = Studio { library: game, shelf, paintings };
         let labels = Labels { shelf: &**shelf, size: self.size.map(|edge| edge as f32) };
-        let (mut pieces, mut runs) = (vec![], vec![]);
-        for drawn in map.letters(world, camera, part, &labels) {
-            let (more, their) = pictures.sheet(&mut self.renderer, &studio, &drawn);
-            pieces.extend(more);
-            runs.extend(their);
-        }
+        let (pieces, runs) = pictures.sheet(&mut self.renderer, &studio, &map.told(world, &labels));
         let sheet = *self.names.get_or_insert_with(|| self.renderer.create_sheet());
         Ok(self.renderer.update_sheet(sheet, &pieces, &runs)?)
     }
@@ -760,7 +766,7 @@ impl<'a> Drawer<'a> {
                 let aspect = self.size[0] as f32 / self.size[1] as f32;
                 let depth = stage.as_ref().map(|stage| &stage.scene.camera);
                 let (near, far) = match depth {
-                    _ if self.on_map => (0.1, world.parameters.value("map.far") as f32),
+                    _ if self.on_map => (0.2, world.parameters.value("map.far") as f32),
                     Some(view) => (view.near, view.far),
                     None => (0.08, 900.0),
                 };
@@ -794,7 +800,7 @@ impl<'a> Drawer<'a> {
             self.sight.follow(stage, world, (&camera, time));
         }
         if let Some(map) = self.map.as_mut().filter(|_| self.on_map) {
-            map.follow(&mut self.renderer, world, (step, part), time)?;
+            map.follow(&mut self.renderer, world, (step, part), time, camera.position.into())?;
         }
         let map = self.map.as_ref().filter(|_| self.on_map);
         let mut moment = match (map, &self.stage) {
@@ -852,8 +858,8 @@ impl<'a> Drawer<'a> {
             seen.insert(id, Seen { cuts, first, count });
         }
         self.lay_screens(world)?;
-        self.lay_names(world, &camera, part)?;
-        let sprites = self.sprites(world, &camera, time)?;
+        self.lay_names(world)?;
+        let sprites = self.sprites(world, &camera, (time, part))?;
         let strokes: Vec<_> = sprites.iter().map(Sprites::stroke).collect();
 
         let earlier = list.names.iter().zip(&list.draws);

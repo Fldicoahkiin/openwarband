@@ -43,6 +43,12 @@ return {
 			at = { -42, 0 }, scale = { 0.629, 0.505 }, touch = "whole" },
 		{ "text", text = "{text}", at = { 0, 9 }, scale = 0.95, most = 78 },
 	},
+	-- Those on the bar of the map.
+	map_button = {
+		{ "picture", mesh = "short_button", held = "short_button_down", at = { -57.1, -13.5 }, scale = { 0.508, 0.422 },
+			touch = "whole" },
+		{ "text", text = "{text}", at = { 0, -10.5 }, scale = 1, most = 88, over = 0x057805, off = 0x6B5F48 },
+	},
 	saved_game = {
 		{ "picture", mesh = "restore_game_panel", over = "restore_game_panel_down", on = "restore_game_panel_down",
 			touch = "whole" },

@@ -128,6 +128,14 @@ fn in_front(at: vec4f, alpha: f32, soft: f32) -> f32 {
     return vec4f(mix(fog_held(), color.rgb, clearness(v.place)), alpha);
 }
 
+// Fonts of the game keep the letter in alpha. Their colour is white, and darker in a band around the letter.
+@fragment fn letters_fragment(v: Flat) -> @location(0) vec4f {
+    let texel = textureSample(picture, picture_sampler, v.uv);
+    let band = clamp((1.0 - texel.r) * 1.25, 0.0, 1.0);
+    let alpha = in_front(v.clip, clamp(texel.a + band, 0.0, 1.0) * v.color.a, 0.0);
+    return vec4f(mix(fog_held(), v.color.rgb * texel.a, clearness(v.place)), alpha);
+}
+
 @fragment fn add_fragment(v: Flat) -> @location(0) vec4f {
     let color = v.color * picture_held(v.uv);
     let alpha = in_front(v.clip, color.a, v.soft);

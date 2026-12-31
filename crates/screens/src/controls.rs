@@ -18,7 +18,7 @@ pub const ORIGINAL_CONTROLS: &str = include_str!("../original/controls.lua");
 const BLACK: Color = [0.0, 0.0, 0.0, 1.0];
 
 /// Names of the controls that a file can have.
-const CONTROLS: [&str; 25] = [
+const CONTROLS: [&str; 26] = [
     "button",
     "medium",
     "long",
@@ -29,6 +29,7 @@ const CONTROLS: [&str; 25] = [
     "slot",
     "tab",
     "saved_game",
+    "map_button",
     "check",
     "wide_number",
     "answer",

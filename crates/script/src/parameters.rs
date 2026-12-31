@@ -291,23 +291,23 @@ levels! {
 }
 
 /// What counts on the map.
-pub static MAP: [Parameter; 24] = [
-    Parameter::number("map.speed", 5.0, [0.1, 100.0], Origin::Unknown, || {
+pub static MAP: [Parameter; 26] = [
+    Parameter::number("map.speed", 2.6, [0.01, 100.0], Origin::Engine, || {
         say!(
-            "Units that a party on foot goes in an hour on good ground.",
-            "步行的队伍在好走的地上一小时走多远。"
+            "How fast parties are on the map. How that hangs on their people is said in [the map](map.md#speed).",
+            "队伍在大地图上走多快。和人数、骑术等的关系见[大地图](map.md#speed)。"
         )
     }),
-    Parameter::number("map.speed_riders", 0.3, [0.0, 10.0], Origin::Unknown, || {
-        say!("How much faster it is if everybody rides.", "全部骑马时快多少。")
-    }),
-    Parameter::number("map.speed_crowd", 0.003, [0.0, 1.0], Origin::Unknown, || {
+    Parameter::number("map.speed_load", 0.007, [0.0, 10.0], Origin::Engine, || {
         say!(
-            "How much slower each person makes it, prisoners as well.",
-            "每多一个人慢多少，俘虏也算。"
+            "How much slower a party gets with each kilogram of goods that one of its people has to carry.",
+            "队伍里每个人每多背一千克货物慢多少。"
         )
     }),
-    Parameter::number("map.speed_night", 0.7, [0.01, 10.0], Origin::Unknown, || {
+    Parameter::number("map.speed_ship", 15.0, [0.01, 1000.0], Origin::Engine, || {
+        say!("Units that a ship goes in an hour.", "船一小时走多远。")
+    }),
+    Parameter::number("map.speed_night", 0.6, [0.01, 10.0], Origin::Engine, || {
         say!("The share of the speed that is left at night.", "夜里的速度是白天的几成。")
     }),
     Parameter::number(
@@ -331,30 +331,44 @@ pub static MAP: [Parameter; 24] = [
         Origin::File("skills.txt", "skl_spotting"),
         || say!("What each level of spotting adds.", "侦察每一级多看多少。"),
     ),
-    Parameter::number("map.dares", 1.2, [1.0, 100.0], Origin::Unknown, || {
+    Parameter::number("map.sight_night", 0.5, [0.01, 10.0], Origin::Engine, || {
+        say!("The share of that which is left at night.", "夜里能看到白天的几成远。")
+    }),
+    Parameter::number("map.battle_first", 0.1, [0.0, 1000.0], Origin::Engine, || {
         say!(
-            "How many times stronger a party has to be to attack another one. Whoever is weaker by as much flees.",
-            "强几倍才会去攻击别的队伍。弱这么多的会逃。"
+            "Hours until the first round of a battle among others.",
+            "别人之间的战斗开始后几小时打第一轮。"
         )
     }),
-    Parameter::number("map.battle_round", 1.0, [0.01, 1000.0], Origin::Unknown, || {
-        say!("Hours between two rounds of a battle among others.", "别人之间的战斗隔几小时算一轮。")
+    Parameter::number("map.battle_round", 0.36, [0.01, 1000.0], Origin::Engine, || {
+        say!("Hours from one round to the next, at least.", "以后两轮之间最少隔几小时。")
     }),
-    Parameter::number("map.battle_falls", 0.8, [0.0, 1.0], Origin::Unknown, || {
+    Parameter::number("map.battle_round_varies", 0.36, [0.0, 1000.0], Origin::Engine, || {
+        say!("How many more it can be.", "最多再多几小时。")
+    }),
+    Parameter::number("map.battle_falls", 3.0, [0.0, 1000.0], Origin::Engine, || {
         say!(
-            "The chance that a blow in such a round fells a beginner.",
-            "这样一轮里，一次打击打倒新手的机会。"
+            "How easily a blow in such a battle fells somebody: the chance is this, divided by 15 and three quarters of his level. For heroes it is divided by 10 more.",
+            "这种战斗里一次打击打倒人的机会，等于这个数除以“15 加上四分之三的等级”，英雄再加 10。"
         )
     }),
-    Parameter::number("map.begins", 8.0, [0.0, 24.0], Origin::Unknown, || {
+    Parameter::number("map.begins", 6.0, [0.0, 24.0], Origin::Engine, || {
         say!("The hour of the day at which a campaign begins.", "战役从一天的几点开始。")
     }),
-    Parameter::number("map.dawn", 5.0, [0.0, 24.0], Origin::Unknown, || {
-        say!("The hour at which the night ends.", "夜晚几点结束。")
-    }),
-    Parameter::number("map.dusk", 21.0, [0.0, 24.0], Origin::Unknown, || {
-        say!("The hour at which it begins.", "夜晚几点开始。")
-    }),
+    Parameter::number(
+        "map.dawn",
+        4.0,
+        [0.0, 24.0],
+        Origin::File("module_config.ini", "fDayStartHour"),
+        || say!("The hour at which the night ends.", "夜晚几点结束。"),
+    ),
+    Parameter::number(
+        "map.dusk",
+        20.0,
+        [0.0, 24.0],
+        Origin::File("module_config.ini", "fDayEndHour"),
+        || say!("The hour at which it begins.", "夜晚几点开始。"),
+    ),
     Parameter::number(
         "map.hours_by_second",
         0.25,
@@ -362,34 +376,37 @@ pub static MAP: [Parameter; 24] = [
         Origin::File("module.ini", "time_multiplier"),
         || say!("Hours that pass on the map in a second.", "大地图上一秒过几个小时。"),
     ),
-    Parameter::number("map.ground.steppe", 1.0, [0.01, 10.0], Origin::Unknown, || {
+    Parameter::number("map.ground.steppe", 1.0, [0.0, 10.0], Origin::Engine, || {
         say!("The share of the speed in steppe.", "在草原上是几成速度。")
     }),
-    Parameter::number("map.ground.plain", 1.0, [0.01, 10.0], Origin::Unknown, || {
+    Parameter::number("map.ground.plain", 1.0, [0.0, 10.0], Origin::Engine, || {
         say!("The share of the speed in plains.", "在平原上是几成速度。")
     }),
-    Parameter::number("map.ground.snow", 0.8, [0.01, 10.0], Origin::Unknown, || {
+    Parameter::number("map.ground.snow", 1.0, [0.0, 10.0], Origin::Engine, || {
         say!("The share of the speed in snow.", "在雪地上是几成速度。")
     }),
-    Parameter::number("map.ground.desert", 0.8, [0.01, 10.0], Origin::Unknown, || {
+    Parameter::number("map.ground.desert", 1.0, [0.0, 10.0], Origin::Engine, || {
         say!("The share of the speed in desert.", "在沙漠上是几成速度。")
     }),
-    Parameter::number("map.ground.bridge", 1.0, [0.01, 10.0], Origin::Unknown, || {
+    Parameter::number("map.ground.bridge", 1.0, [0.0, 10.0], Origin::Engine, || {
         say!("The share of the speed in bridges.", "在桥上是几成速度。")
     }),
-    Parameter::number("map.ground.mountain_forest", 0.5, [0.01, 10.0], Origin::Unknown, || {
-        say!("The share of the speed in woods in the mountains.", "在山林上是几成速度。")
+    Parameter::number("map.ground.mountain_forest", 0.0, [0.0, 10.0], Origin::Engine, || {
+        say!(
+            "The share of the speed in woods in the mountains. Nobody can go where it is 0.",
+            "在山林上是几成速度。0 是走不进去。"
+        )
     }),
-    Parameter::number("map.ground.steppe_forest", 0.6, [0.01, 10.0], Origin::Unknown, || {
+    Parameter::number("map.ground.steppe_forest", 0.7, [0.0, 10.0], Origin::Engine, || {
         say!("The share of the speed in woods in the steppe.", "在草原上的树林上是几成速度。")
     }),
-    Parameter::number("map.ground.forest", 0.6, [0.01, 10.0], Origin::Unknown, || {
+    Parameter::number("map.ground.forest", 0.7, [0.0, 10.0], Origin::Engine, || {
         say!("The share of the speed in woods.", "在树林上是几成速度。")
     }),
-    Parameter::number("map.ground.snow_forest", 0.5, [0.01, 10.0], Origin::Unknown, || {
+    Parameter::number("map.ground.snow_forest", 0.7, [0.0, 10.0], Origin::Engine, || {
         say!("The share of the speed in woods in the snow.", "在雪地里的树林上是几成速度。")
     }),
-    Parameter::number("map.ground.desert_forest", 0.6, [0.01, 10.0], Origin::Unknown, || {
+    Parameter::number("map.ground.desert_forest", 0.7, [0.0, 10.0], Origin::Engine, || {
         say!("The share of the speed in woods in the desert.", "在沙漠里的树林上是几成速度。")
     }),
 ];
@@ -448,18 +465,19 @@ pub struct Rules {
 pub struct MapRules {
     /// Units an hour, and what makes it more or less.
     pub speed: f32,
-    pub riders: f32,
-    pub crowd: f32,
+    pub load: f32,
+    pub ship: f32,
     pub night: f32,
     pub pathfinding: f32,
     /// Share of the speed on each kind of ground, by its number.
     pub ground: [f32; 14],
     pub sight: f32,
     pub spotting: f32,
-    /// How much stronger somebody has to be to attack.
-    pub dares: f32,
-    /// Hours between rounds of a battle, and the chance that a blow there fells somebody.
+    pub sight_night: f32,
+    /// Hours until the first round of a battle, and from one to the next. A blow fells one of so many.
+    pub round_first: f32,
     pub round: f32,
+    pub round_varies: f32,
     pub falls: f32,
     /// Hours of the day.
     pub begins: f32,
@@ -511,8 +529,8 @@ impl Rules {
             apart: real("battle.apart"),
             map: MapRules {
                 speed: real("map.speed"),
-                riders: real("map.speed_riders"),
-                crowd: real("map.speed_crowd"),
+                load: real("map.speed_load"),
+                ship: real("map.speed_ship"),
                 night: real("map.speed_night"),
                 pathfinding: real("map.speed_pathfinding"),
                 ground: std::array::from_fn(|at| {
@@ -521,8 +539,10 @@ impl Rules {
                 }),
                 sight: real("map.sight"),
                 spotting: real("map.sight_spotting"),
-                dares: real("map.dares"),
+                sight_night: real("map.sight_night"),
+                round_first: real("map.battle_first"),
                 round: real("map.battle_round"),
+                round_varies: real("map.battle_round_varies"),
                 falls: real("map.battle_falls"),
                 begins: real("map.begins"),
                 dawn: real("map.dawn"),

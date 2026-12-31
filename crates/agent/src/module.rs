@@ -188,16 +188,18 @@ fn aim(machine: &Machine, text: &str) -> Result<Aim, Failure> {
 }
 
 /// The map as the player sees it, with the parties that are not further away than that.
-fn map(machine: &Machine, near: Option<f64>) -> Value {
-    let campaign = &machine.state.campaign;
+fn map(machine: &mut Machine, near: Option<f64>) -> Value {
     let round = |number: f32| (f64::from(number) * 100.0).round() / 100.0;
+    let speed = round(machine.speed_of(machine.state.campaign.main_party));
+    let machine = &*machine;
+    let campaign = &machine.state.campaign;
     let Some(player) = campaign.main() else { return Value::Null };
     let [x, y, _] = player.place;
     let mut told = object(json!({
         "place": [round(x), round(y)],
         "hour": (machine.hour_of_day() * 100.0).floor() / 100.0,
         "night": machine.is_night(),
-        "speed": round(machine.speed_of(0)),
+        "speed": speed,
     }));
     if let Some(near) = near {
         let far = |seen: &Seen| (seen.place.place[0] - x).hypot(seen.place.place[1] - y);
@@ -379,7 +381,7 @@ pub fn ask(play: &mut Play, arguments: &Map<String, Value>, language: Language) 
     module.settle();
     let near = number(arguments, "near");
     if aim.is_some() || near.is_some() {
-        told.insert("map".into(), map(&module.machine, near));
+        told.insert("map".into(), map(&mut module.machine, near));
     }
     told.extend(shown_now(&module.machine));
     // The bar below the map is always there, and menus and talks have been told already.

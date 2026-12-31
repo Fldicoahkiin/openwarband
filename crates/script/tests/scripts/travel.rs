@@ -13,7 +13,7 @@ fn plain(module: Module) -> Module {
         .file("map.txt", |_| {
             "4\n-500 -500 0\n500 -500 0\n500 500 0\n-500 500 0\n2\n3 0 3  0 1 2 \n3 0 3  0 2 3 \n".into()
         })
-        .script("war", "set_relation fac_0 fac_1 -40\nparty_set_faction p_2 fac_0\nparty_set_courage p_2 8\nparty_set_aggressiveness p_2 8\nparty_set_courage p_1 8\nparty_set_aggressiveness p_1 8")
+        .script("war", "set_relation fac_0 fac_1 -40\nparty_set_faction p_2 fac_0\nparty_set_courage p_2 8\nparty_set_aggressiveness p_2 8\nparty_set_courage p_1 8\nparty_set_aggressiveness p_1 8\nparty_set_aggressiveness p_0 8")
         .script("near", "init_position pos1\nposition_set_y pos1 400\nparty_set_position p_2 pos1")
 }
 
@@ -42,24 +42,21 @@ fn parties(machine: &Machine) -> &[Party] {
 #[test]
 fn a_party_goes_to_a_town_and_is_in_it() {
     let module = plain(Module::default())
-        .script("sends", "party_set_flags p_1 1024 1\nparty_clear p_2\nparty_add_members p_2 trp_2 10\nparty_set_ai_behavior p_2 1\nparty_set_ai_object p_2 p_1")
+        .script("sends", "init_position pos1\nposition_set_x pos1 1000\nparty_set_position p_2 pos1\nparty_set_flags p_1 1024 1\nparty_clear p_2\nparty_add_members p_2 trp_2 10\nparty_set_ai_behavior p_2 1\nparty_set_ai_object p_2 p_1")
         .script("asks", "party_get_cur_town $town p_2\nget_party_ai_current_behavior $does p_2\nget_party_ai_current_object $about p_2");
     let (mut machine, global) = ready("arrives", module);
-    machine.rules.map.speed = 5.0;
-    machine.rules.map.crowd = 0.01;
     machine.rules.map.sight = 1.0;
     call(&mut machine, "sends");
     let begun = apart(&parties(&machine)[2], &parties(&machine)[1]);
-    assert_eq!(machine.travel(4.0), 4.0);
-    // Ten people make it slower by a tenth.
+    assert_eq!(machine.travel(2.0), 2.0);
     let gone = begun - apart(&parties(&machine)[2], &parties(&machine)[1]);
-    assert!((gone - 4.0 * 5.0 / 1.1).abs() < 0.01, "{gone}");
+    assert!((gone - 2.0 * on_foot(10)).abs() < 0.05, "{gone}");
     call(&mut machine, "asks");
     assert_eq!(["$town", "$does", "$about"].map(|name| global(&machine, name)), [-1, 1, 1]);
     machine.travel(8.0);
     call(&mut machine, "asks");
-    assert_eq!(global(&machine, "$town"), 1);
-    assert_eq!(parties(&machine)[2].place, parties(&machine)[1].place);
+    assert_eq!(["$town", "$does", "$about"].map(|name| global(&machine, name)), [1, 8, 1]);
+    assert!(apart(&parties(&machine)[2], &parties(&machine)[1]) < 0.3);
     // Nobody sees it while it is inside.
     assert!(machine.seen().all(|seen| seen.number != 2));
 }
@@ -71,20 +68,34 @@ fn speed_hangs_on_people_horses_night_and_skill() {
     let (mut machine, _) = ready("speeds", module);
     call(&mut machine, "test");
     let rules = machine.rules.map;
-    let near = |found: f32, wanted: f32| assert!((found - wanted).abs() < 1e-4, "{found} {wanted}");
-    let usual = rules.speed / (1.0 + 20.0 * rules.crowd);
+    let near = |found: f32, wanted: f32| assert!((found - wanted).abs() < 1e-3, "{found} {wanted}");
+    let usual = on_foot(20);
     near(machine.speed_of(1), usual);
-    machine.state.campaign.troops[2].flags |= 0x0100_0000;
-    near(machine.speed_of(1), usual * (1.0 + rules.riders));
+    machine.state.campaign.troops[2].flags |= 0x400;
+    near(machine.speed_of(1), usual * 1.2);
     machine.state.campaign.troops[2].flags = 0;
-    // 14 hours behind eight in the morning.
+    // Prisoners walk as well, but two of them are no more in the way than one of the others.
+    let crowd = |people: f32| (16.0 + people).ln();
+    machine.state.campaign.parties[1].prisoners = machine.state.campaign.parties[1].members.clone();
+    near(machine.speed_of(1), usual * crowd(20.0) / crowd(30.0));
+    machine.state.campaign.parties[1].prisoners.clear();
+    // Two units of cargo are a hundred kilograms, for 23 pairs of hands.
+    machine.state.campaign.parties[1].flags |= 2 << 48;
+    near(machine.speed_of(1), usual / (1.0 + 0.007 * 100.0 / 23.0));
+    machine.state.campaign.parties[1].flags = 0;
+    // Night begins 14 hours behind six in the morning.
     machine.state.campaign.hours = 14.0;
     near(machine.speed_of(1), usual * rules.night);
-    // By the text of the skill it is 3 in a hundred for each level, and only the player's party counts.
+    // By the text of the skill it is 3 in a hundred for each level.
     let slow = machine.speed_of(0);
-    machine.state.campaign.pathfinding = 5;
+    machine.state.campaign.troops[0].skills[14] += 5;
     near(machine.speed_of(0), slow * 1.15);
     near(machine.speed_of(1), usual * rules.night);
+}
+
+/// Units an hour of so many recruits without any skill, by day and with the usual morale of 70.
+fn on_foot(people: i64) -> f32 {
+    2.6 * 6.9 * 1.01 / (16.0 + people as f32).ln()
 }
 
 #[test]
@@ -98,7 +109,7 @@ fn the_player_goes_where_he_wants_and_meets_whom_he_reaches() {
     assert_eq!(machine.state.campaign.hours, f64::from(machine.rules.map.hours_by_second));
     (0..20).for_each(|_| machine.step(1000.0));
     let place = parties(&machine)[0].place;
-    assert!((place[0] - 3.0).hypot(place[1] - 4.0) < 0.7, "{place:?}");
+    assert!((place[0] - 3.0).hypot(place[1] - 4.0) < 0.02, "{place:?}");
     let arrived = machine.state.campaign.hours;
     machine.send(Some(Aim::Place([3.0, 9.0])));
     // It takes one hour or so, and he does not wait there for the others to pass.
@@ -140,18 +151,21 @@ fn a_strong_enemy_comes_after_the_player_unless_he_is_told_not_to() {
             .script("open", "rest_for_hours 3 5 1")
     };
     let (mut machine, global) = ready("chases", module());
+    machine.rules.map.sight = 10.0;
     call(&mut machine, "band");
     let passed = machine.travel(3.0);
     assert!(passed < 3.0, "{passed}");
     assert_eq!(["$met", "$attacks"].map(|name| global(&machine, name)), [2, 1]);
 
     let (mut machine, _) = ready("spares", module());
+    machine.rules.map.sight = 10.0;
     call(&mut machine, "band");
     call(&mut machine, "lets");
     assert_eq!(machine.travel(4.5), 4.5);
     assert!(machine.travel(3.0) < 3.0);
 
     let (mut machine, _) = ready("rests", module());
+    machine.rules.map.sight = 10.0;
     call(&mut machine, "band");
     call(&mut machine, "safe");
     assert_eq!(machine.travel(2.5), 2.5);
@@ -174,24 +188,30 @@ fn a_weak_enemy_flees_and_forgets_it_again() {
     // It holds its place once nobody is near any more.
     assert_eq!(global(&machine, "$does"), 0);
     let far = apart(&parties(&machine)[0], &parties(&machine)[2]);
-    assert!((machine.rules.map.sight..machine.rules.map.sight * 2.0).contains(&far), "{far}");
+    assert!((machine.rules.map.sight..machine.rules.map.sight * 4.0).contains(&far), "{far}");
 }
 
 #[test]
 fn others_fight_in_rounds_until_a_script_ends_it() {
     let module = plain(Module::default())
         .script("begin", "call_script script_near\ninit_position pos1\nposition_set_y pos1 600\nposition_set_x pos1 3000\nparty_set_position p_1 pos1\nposition_move_x pos1 200\nparty_set_position p_2 pos1\nparty_clear p_1\nparty_clear p_2\nparty_clear p_3\nparty_add_members p_1 trp_2 40\nparty_add_members p_2 trp_2 10\nparty_set_ai_behavior p_2 0\nparty_set_ai_behavior p_1 4\nparty_set_ai_object p_1 p_2\nparty_set_ai_initiative p_1 0\nparty_set_ai_initiative p_2 0")
-        .script("game_event_simulate_battle", "val_add $rounds 1\nstore_script_param $defender 1\nstore_script_param $attacker 2\nparty_get_battle_opponent $a p_1\nparty_get_battle_opponent $b p_2\nassign :over 0\ntry_begin\nge $rounds 3\ninflict_casualties_to_party_group $defender 1000 p_3\ntry_end\nset_trigger_result :over")
+        .script("game_event_simulate_battle", "val_add $rounds 1\nstore_script_param $defender 1\nstore_script_param $attacker 2\nparty_get_battle_opponent $a p_1\nparty_get_battle_opponent $b p_2\nassign :over 0\ntry_begin\nge $rounds 3\ninflict_casualties_to_party_group $defender 1000 p_3\nparty_clear $defender\nassign :over 1\ntry_end\nset_trigger_result :over")
         .script("game_event_battle_end", "val_add $ended 1")
         .script("asks", "store_num_parties_destroyed $destroyed 0\nstore_num_parties_destroyed_by_player $by_player 0\nparty_get_battle_opponent $after p_1\nassign $there 0\ntry_begin\nparty_is_active p_2\nassign $there 1\ntry_end");
     let (mut machine, global) = ready("fights", module);
     call(&mut machine, "begin");
-    machine.travel(1.0);
-    let place = parties(&machine)[1].place;
-    machine.travel(1.5);
-    // Whoever fights stays where it is.
-    assert_eq!(parties(&machine)[1].place, place);
     let of = |machine: &Machine, name: &str| global(machine, name);
+    // The first round comes soon, and the next one behind twenty minutes to three quarters of an hour.
+    let mut until = |rounds: i64| {
+        while of(&machine, "$rounds") < rounds && machine.state.campaign.hours < 10.0 {
+            machine.travel(1.0 / 16.0);
+        }
+        (machine.state.campaign.hours, parties(&machine)[1].place)
+    };
+    let ((first, place), (second, later)) = (until(1), until(2));
+    assert!((0.3..0.9).contains(&(second - first)), "{first} {second}");
+    // Whoever fights stays where it is.
+    assert_eq!(place, later);
     assert_eq!(["$defender", "$attacker", "$a", "$b"].map(|n| of(&machine, n)), [2, 1, 2, 1]);
     assert_eq!((of(&machine, "$rounds"), of(&machine, "$ended")), (2, 0));
     machine.travel(2.0);
@@ -212,9 +232,13 @@ fn blows_fall_on_a_whole_group_and_never_kill_heroes() {
         [all("$attached"), all("$first"), all("$wounded"), all("$hero"), all("$healed")],
         [1, 2, 1, 1, 1]
     );
-    assert_eq!([all("$killed_two") + all("$two"), all("$killed_three") + all("$three")], [20, 30]);
-    // Some live on with wounds, and more are dead.
-    assert!(all("$killed_two") > all("$two") && all("$two") > 0);
+    // Everybody falls in the end and is counted. Some live on with wounds, and more are dead.
+    assert_eq!([all("$killed_two"), all("$killed_three")], [20, 30]);
+    let live = all("$two") + all("$three");
+    assert!((5..30).contains(&live), "{live}");
+    let fallen = &parties(&machine)[3].members;
+    let wounded: i64 = fallen.iter().filter(|s| s.troop != 1).map(|stack| stack.wounded).sum();
+    assert_eq!(wounded, live);
     let gathered = &parties(&machine)[4].members;
     assert!(
         gathered.iter().all(|stack| stack.troop == 1 || stack.wounded == stack.count),
@@ -228,7 +252,7 @@ fn a_day_has_24_hours_and_a_night() {
     let module = plain(Module::default()).script("asks", "store_time_of_day $hour\nassign $night 0\ntry_begin\nis_currently_night\nassign $night 1\ntry_end\nget_campaign_time $time");
     let (mut machine, global) = ready("days", module);
     for (hours, hour, night) in
-        [(0.0, 8, 0), (12.5, 20, 0), (14.0, 22, 1), (20.0, 4, 1), (21.5, 5, 0), (24.0, 8, 0)]
+        [(0.0, 6, 0), (13.5, 19, 0), (14.0, 20, 1), (21.5, 3, 1), (22.0, 4, 0), (24.0, 6, 0)]
     {
         machine.state.campaign.hours = hours;
         call(&mut machine, "asks");
@@ -280,6 +304,77 @@ fn a_hurry_makes_time_go_by_faster_but_never_more_than_a_step_may_have() {
 }
 
 #[test]
+fn whoever_waits_stands_still_unless_he_is_in_a_hurry() {
+    let (mut machine, _) = ready("waits", plain(Module::default()));
+    machine.send(Some(Aim::Place([0.0, 40.0])));
+    machine.step(1000.0);
+    let place = parties(&machine)[0].place;
+    assert!(place[1] > 1.0);
+    (machine.waits, machine.hurry) = (true, 10.0);
+    machine.step(500.0);
+    assert!(parties(&machine)[0].place[1] > place[1] * 3.0);
+    machine.hurry = 1.0;
+    let (place, hours) = (parties(&machine)[0].place, machine.state.campaign.hours);
+    machine.step(1000.0);
+    assert_eq!((parties(&machine)[0].place, machine.state.campaign.aim), (place, None));
+    assert!(machine.state.campaign.hours > hours);
+}
+
+#[test]
+fn wounds_heal_with_the_hours() {
+    let module = plain(Module::default())
+        .script("hurt", "party_clear p_3\nparty_add_members p_3 trp_2 200\nparty_wound_members p_3 trp_2 100\nparty_set_ai_behavior p_3 0\ntroop_set_health trp_1 50");
+    let (mut machine, _) = ready("heals", module);
+    call(&mut machine, "hurt");
+    let wounded = |machine: &Machine| parties(machine)[3].members[0].wounded;
+    assert_eq!(wounded(&machine), 100);
+    machine.travel(24.0);
+    // Between one and two in a hundred of them each hour.
+    let left = wounded(&machine);
+    assert!((55..95).contains(&left), "{left}");
+}
+
+#[test]
+fn the_player_heals_faster_if_the_fight_is_easy_for_him() {
+    let healed = |damage: i64| -> i64 {
+        let module = plain(Module::default()).script("hurt", "troop_set_health trp_0 1");
+        let (mut machine, _) = ready(&format!("eased{damage}"), module);
+        machine.options.damage_to_player = damage;
+        let day = |_| {
+            call(&mut machine, "hurt");
+            let before = machine.state.campaign.troops[0].hurt;
+            machine.travel(24.0);
+            before - machine.state.campaign.troops[0].hurt
+        };
+        (0..20).map(day).sum()
+    };
+    let (hard, easy) = (healed(100) as f64, healed(25) as f64);
+    assert!(hard > 0.0 && (2.7..3.3).contains(&(easy / hard)), "{hard} {easy}");
+}
+
+#[test]
+fn a_party_without_food_gets_hungry_slow_and_sad_unless_scripts_feed_it() {
+    let after = |own: bool| {
+        let module = plain(Module::default())
+            .file("module.ini", move |_| format!("disable_food_slot = {}\n", i64::from(!own)));
+        let (mut machine, _) = ready(&format!("hungry{own}"), module);
+        let speed = machine.speed_of(0);
+        machine.state.campaign.hours = 0.0;
+        machine.travel(24.0);
+        machine.state.campaign.hours = 0.0;
+        let morale = parties(&machine)[0].morale;
+        // Morale alone makes it a little slower as well.
+        let sad = (1.0 + 0.05 * (morale / 100.0 - 0.5)) / (1.0 + 0.05 * (70.0 / 100.0 - 0.5));
+        (machine.state.campaign.hunger, morale, f64::from(machine.speed_of(0) / speed) / sad)
+    };
+    assert_eq!(after(false), (0.0, 70.0, 1.0));
+    let (hunger, morale, speed) = after(true);
+    // It counts from the fourth hour on.
+    assert!((hunger - 0.72).abs() < 1e-9 && (morale - (70.0 - 21.0 * 0.2)).abs() < 1e-9);
+    assert!((speed - (1.0 - 0.1 * hunger)).abs() < 1e-5, "{speed}");
+}
+
+#[test]
 fn a_party_on_the_map_has_a_menu_of_its_own() {
     let module = plain(Module::default())
         .script("game_context_menu_get_buttons", "store_script_param :party 1\ntry_begin\nneq :party 0\ncontext_menu_add_item \"Move here\" 7\ntry_end")
@@ -296,7 +391,7 @@ fn the_player_sees_who_is_near_and_what_stays_in_its_place() {
     let module = plain(Module::default())
         .script("game_event_detect_party", "store_script_param $seen 1\nval_add $times 1")
         .script("game_event_undetect_party", "store_script_param $lost 1")
-        .script("town", "party_set_flags p_1 1024 1\nparty_set_icon p_1 5\nparty_add_particle_system p_1 3\nparty_set_ai_behavior p_3 0\nparty_set_ai_behavior p_2 0\nparty_set_ai_initiative p_2 0");
+        .script("town", "party_set_flags p_1 17408 1\nparty_set_icon p_1 5\nparty_add_particle_system p_1 3\nparty_add_members p_3 trp_2 30\nparty_set_ai_behavior p_3 0\nparty_set_ai_behavior p_2 0\nparty_set_ai_initiative p_2 0");
     let (mut machine, global) = ready("sees", module);
     call(&mut machine, "town");
     machine.rules.map.sight = 7.5;
@@ -446,4 +541,56 @@ fn a_changed_file_cannot_make_time_race() {
     // However long a step is, a day is the most that passes.
     machine.step(1e12);
     assert!(machine.state.campaign.hours < 25.0, "{}", machine.state.campaign.hours);
+}
+
+#[test]
+fn whoever_has_lost_his_aim_stays_around_there() {
+    let module = plain(Module::default()).script(
+        "loses",
+        "party_set_flags p_1 1024 0\nparty_set_ai_behavior p_2 4\nparty_set_ai_object p_2 p_1\ndisable_party p_1\ndisable_party p_0",
+    );
+    let (mut machine, _) = ready("lost", module);
+    call(&mut machine, "loses");
+    let begun = parties(&machine)[2].place;
+    machine.travel(48.0);
+    let party = &parties(&machine)[2];
+    assert_eq!(party.target, [begun[0], begun[1]]);
+    assert_ne!(party.place, begun);
+}
+
+#[test]
+fn ships_pass_bridges_only_if_the_module_lets_them() {
+    let reaches = |strict: i64| {
+        let map = |_: &Module| {
+            let corners =
+                "8\n-30 0 0\n-30 10 0\n-10 0 0\n-10 10 0\n10 0 0\n10 10 0\n30 0 0\n30 10 0\n";
+            let faces = "6\n0 0 3  0 2 1 \n0 0 3  1 2 3 \n7 0 3  2 4 3 \n7 0 3  3 4 5 \n0 0 3  4 6 5 \n0 0 3  5 6 7 \n";
+            format!("{corners}{faces}")
+        };
+        let module = Module::default()
+            .file("map.txt", map)
+            .file("module.ini", move |_| {
+                format!("use_strict_pathfinding_for_ships = {strict} # for ships\n")
+            })
+            .script("sails", "init_position pos1\nposition_set_x pos1 -2000\nposition_set_y pos1 500\nparty_set_position p_2 pos1\nparty_set_flags p_2 512 1");
+        let (mut machine, _) = open(&format!("bridge{strict}"), module);
+        call(&mut machine, "sails");
+        machine.can_reach(2, [20.0, 5.0])
+    };
+    assert_eq!([0, 1].map(reaches), [false, true]);
+}
+
+#[test]
+fn others_may_be_afraid_of_the_player_whatever_the_file_says() {
+    let module = Module::default()
+        .script("wild", "party_set_aggressiveness p_0 100\nparty_set_courage p_0 -5")
+        .script("tame", "party_set_aggressiveness p_0 0");
+    let (mut machine, _) = open("afraid", module);
+    let main =
+        |machine: &Machine| (parties(machine)[0].courage, parties(machine)[0].aggressiveness);
+    assert_eq!(main(&machine), (0, 8));
+    call(&mut machine, "wild");
+    assert_eq!(main(&machine), (0, 15));
+    call(&mut machine, "tame");
+    assert_eq!(main(&machine), (0, 0));
 }

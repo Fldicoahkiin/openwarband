@@ -2,7 +2,7 @@
 
 use crate::{
     answers::Decided,
-    campaign::{DISABLED, ICON, MOST_PARTIES, Party, Stack},
+    campaign::{BANDIT, DISABLED, ICON, MOST_PARTIES, Party, Stack},
     chance::Needs,
     machine::{Does, Given, Machine},
     places::rounded,
@@ -117,6 +117,7 @@ impl Machine {
             behaviour: PATROL_LOCATION,
             courage: kind.personality & 15,
             aggressiveness: (kind.personality >> 4) & 15,
+            is_bandit: kind.personality & BANDIT != 0,
             target: [place[0], place[1]],
             ..Party::default()
         };
@@ -316,8 +317,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         party_mut(m, v, 0).into_iter().for_each(|party| party.remark.clone_from(&text));
         true
     }),
-    ("party_set_aggressiveness", |m, v| change(m, v, |party, value| party.aggressiveness = value)),
-    ("party_set_courage", |m, v| change(m, v, |party, value| party.courage = value)),
+    ("party_set_aggressiveness", |m, v| {
+        change(m, v, |party, value| party.aggressiveness = value.clamp(0, 15))
+    }),
+    ("party_set_courage", |m, v| change(m, v, |party, value| party.courage = value.clamp(0, 15))),
     ("party_get_current_terrain", |m, v| {
         let place = party(m, v, 1).map(|party| [party.place[0], party.place[1]]);
         let ground = place.and_then(|place| m.data.map.ground(place));
@@ -397,17 +400,15 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("party_count_companions_of_type", |m, v| count_of(m, v, false)),
     ("party_get_ai_initiative", |m, v| store(m, v, party(m, v, 1).map(|party| party.initiative))),
     ("party_set_ai_initiative", |m, v| change(m, v, |party, value| party.initiative = value)),
-    ("party_set_ai_behavior", |m, v| {
-        change(m, v, |party, value| {
-            if party.behaviour != value {
-                (party.behaviour, party.turned_to, party.wanders_to) = (value, None, None);
-            }
-        })
+    ("party_set_ai_behavior", |m, v| change(m, v, |party, value| party.order(value, party.object))),
+    ("party_set_ai_object", |m, v| {
+        change(m, v, |party, value| party.order(party.behaviour, value))
     }),
-    ("party_set_ai_object", |m, v| change(m, v, |party, value| party.object = value)),
     ("party_set_ai_target_position", |m, v| {
         let [x, y, _] = m.position(v, 1).place;
-        party_mut(m, v, 0).into_iter().for_each(|party| party.target = [x, y]);
+        for party in party_mut(m, v, 0).into_iter().filter(|party| party.target != [x, y]) {
+            (party.target, party.heads_to, party.plans_at) = ([x, y], None, 0.0);
+        }
         true
     }),
     ("party_set_ai_patrol_radius", |m, v| change(m, v, |party, value| party.patrol_radius = value)),
@@ -436,14 +437,20 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         }
         true
     }),
-    ("party_detach", |m, v| change(m, v, |party, _| party.attached_to = None)),
+    ("party_detach", |m, v| {
+        change(m, v, |party, _| (party.attached_to, party.helps) = (None, false))
+    }),
     ("party_set_name", |m, v| {
         let name = m.short_text(v, 1);
         party_mut(m, v, 0).into_iter().for_each(|party| party.name.clone_from(&name));
         true
     }),
-    ("party_get_morale", |m, v| store(m, v, party(m, v, 1).map(|party| party.morale))),
-    ("party_set_morale", |m, v| change(m, v, |party, value| party.morale = value.clamp(0, 100))),
+    ("party_get_morale", |m, v| {
+        store(m, v, party(m, v, 1).map(|party| (party.morale - 0.5).ceil() as i64))
+    }),
+    ("party_set_morale", |m, v| {
+        change(m, v, |party, value| party.morale = value.clamp(0, 100) as f64)
+    }),
     ("party_upgrade_with_xp", |m, v| {
         let party = m.get(v, 0);
         if !m.answered(party) {

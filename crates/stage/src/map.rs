@@ -6,13 +6,15 @@
 use crate::{
     flames::{Added, FIRST_COLOR, Flames, Flow as PourAs, Sprites},
     garment::Garment,
-    map_ground::{self, Coat, Flow, Lay, Relief},
-    map_light::{self, Weather},
+    map_ground::{self, Coat, Lay, Relief},
+    map_light::{self, Glow, Weather},
     map_trees::{self, Growth, WOODS},
     remade::FromPacks,
     resources::{self, Catalog, LoadReport, Loaded, MeshContent, Pace, Remake},
     scene::{Effects, Scene, Shadows},
+    sky,
     stage::Moment,
+    techniques,
 };
 use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Quat, Vec2, Vec3};
@@ -21,11 +23,12 @@ use openwarband_module::{Folder, Row};
 use openwarband_remaster::Packs;
 use openwarband_render::{
     Affine, Alpha, Camera, Draw, Frame, Indices, JointRange, Light, Material, MaterialId, MeshData,
-    MeshId, Previous, Renderer, StrokeKind, TransparentOrder, Vertex,
+    MeshId, PixelFormat, Previous, Renderer, SkyMap, StrokeKind, TextureId, TextureSource,
+    TextureUse, TransparentOrder, Vertex,
 };
 use openwarband_table::{Words, say};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     f32::consts::TAU,
     time::Duration,
 };
@@ -42,19 +45,31 @@ const MOST_CORNERS: usize = 2_000_000;
 const HUNDREDTHS: f32 = 0.01;
 /// Pictures of moving water that are shown each second, as in scenes.
 const WAVES_A_SECOND: f32 = 15.0;
-/// Units from the eye to the end of shadows, and over how much of one their edge fades.
-const SHADOWS: f32 = 60.0;
-const SOFT: f32 = 0.01;
+/// How far waves of the sea move in a second, in parts of their texture.
+const SEA_SPEED: Vec2 = Vec2::new(0.0, -0.02);
+/// Units from the eye to the end of shadows, and over how much of one their edge fades. They fall on the ground and on
+/// nothing else, as in pictures of WSE2.
+const SHADOWS: f32 = 200.0;
+const SOFT: f32 = 0.25;
+/// Meshes of icons that move count time from here, and go round in so much of it.
+const FIRST_MOMENT: f32 = 100.0;
+const MOMENTS: f32 = 40.0;
+/// The square of how far flags are seen to move.
+const CLOTH_MOVES: f32 = 2000.0;
+/// Flags wave towards the east, whichever way their town is turned.
+const WAVES_TO: f32 = std::f32::consts::FRAC_PI_2;
 
 /// What a map is made with. Another one needs another map.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Making {
     /// Units that a texture of the ground reaches.
     pub reach: f32,
-    /// Degrees by which the texture of the water is turned, and how far it moves in a second, in parts of itself.
-    pub sea: (f32, Vec2),
+    /// Degrees by which the waves of the sea are turned.
+    pub sea: f32,
+    /// The same for foam and for rivers, and how far they move in a second, in parts of their texture.
+    pub foam: (f32, Vec2),
     pub river: (f32, Vec2),
-    /// Trees on a square unit of forest, and how large they are, compared with their meshes.
+    /// Trees on each triangle of forest, and how large they are, compared with their meshes.
     pub trees: f32,
     pub tree_size: f32,
     /// How many meshes there are of the usual trees, and of those in snow, in the steppe and in the desert.
@@ -74,6 +89,11 @@ pub struct Token<'t> {
     /// See `party_set_extra_icon`.
     pub extra: Option<[i64; 5]>,
     pub walks: bool,
+    /// It has begun a battle, and the sign of one stands in its place. Towns are seen beside it.
+    pub in_battle: bool,
+    pub is_static: bool,
+    /// From 0 to 1.
+    pub opacity: f32,
     /// Particle systems by their numbers, such as the smoke over a village.
     pub particles: &'t [i64],
 }
@@ -119,11 +139,13 @@ struct Gaits<'a> {
     room: usize,
 }
 
-/// The pictures of a mesh that moves, one after the other. Everybody with the same icon walks in step.
+/// The pictures of a mesh that moves, one after the other.
 struct Gait {
     times: Vec<f32>,
     poses: Vec<Vec<Vertex>>,
-    mesh: MeshId,
+    indices: Vec<u32>,
+    /// One for each moment of it that is seen at once.
+    meshes: Vec<MeshId>,
 }
 
 /// The map of a module, ready to be drawn.
@@ -139,6 +161,9 @@ pub struct Chart<'a> {
     gaits: Gaits<'a>,
     battle: Vec<(MeshId, MaterialId)>,
     flames: Flames,
+    /// The colours of its light, and for which time.
+    glow: (Glow, Option<f32>),
+    sky: Option<TextureId>,
     /// What stands on the map now, by names that stay from picture to picture.
     standing: Vec<(u64, Draw)>,
     /// Where all of that was in the last picture.
@@ -165,7 +190,7 @@ fn still(mesh: MeshId, material: MaterialId) -> Draw {
 fn lay_ground(catalog: &mut Catalog, coats: Vec<Coat>) -> Result<Vec<Spread>> {
     let library = catalog.library;
     let mut out = vec![];
-    for Coat { material: name, over, flow, pieces } in coats {
+    for Coat { material: name, over, is_water, shaded, speed, pieces } in coats {
         // The last one of this name counts, so that a module can bring its own.
         let source = library.materials().filter(|m| m.name.eq_ignore_ascii_case(name)).last();
         let Some(source) = source else {
@@ -179,20 +204,26 @@ fn lay_ground(catalog: &mut Catalog, coats: Vec<Coat>) -> Result<Vec<Spread>> {
             }
             continue;
         };
-        let water = flow != Flow::default();
+        let mut look = catalog.made_of(source, false)?;
+        if let Some(technique) = &mut look.technique
+            && shaded
+        {
+            let rule = techniques::on_map(catalog.rules[technique.id.0 as usize]);
+            technique.id = catalog.rule(rule);
+        }
         let material = Material {
             alpha: if over { Alpha::Blend } else { Alpha::Opaque },
             margin: 0.0,
             writes_depth: !over,
             casts_shadow: false,
-            ..catalog.made_of(source, false)?
+            ..look
         };
         let first = catalog.add_material(name, material);
-        let waves = if water { source.normal.as_ref() } else { None };
+        let waves = if is_water { source.normal.as_ref() } else { None };
         let materials = catalog.moved_by(waves, first)?;
         for piece in pieces {
             let mut spread = spread(catalog, piece, materials.clone());
-            spread.flow = flow.speed;
+            spread.flow = speed;
             out.push((order(source.flags), spread));
         }
     }
@@ -203,6 +234,14 @@ fn lay_ground(catalog: &mut Catalog, coats: Vec<Coat>) -> Result<Vec<Spread>> {
 
 fn spread(catalog: &mut Catalog, piece: MeshContent, materials: Vec<MaterialId>) -> Spread {
     Spread { mesh: catalog.made("the ground of the map", piece), materials, flow: Vec2::ZERO }
+}
+
+/// The material of something that stands on the ground: no shadow falls on it, and it casts one or not.
+pub(crate) fn standing(catalog: &mut Catalog, known: MaterialId, casts_shadow: bool) -> MaterialId {
+    let (name, look) = catalog.materials[known.0 as usize].clone();
+    let own = (name, Material { casts_shadow, receives_shadow: false, ..look });
+    let same = catalog.materials.iter().position(|other| *other == own);
+    same.map_or_else(|| catalog.add_material(&own.0, own.1), |n| MaterialId(n as u32))
 }
 
 impl Icon {
@@ -223,29 +262,22 @@ impl Icon {
         {
             let parts = finest.into_iter().zip(catalog.finest_of(&name));
             for (n, ((mesh, material), remake)) in parts.enumerate() {
-                let material = if casts { material } else { without_shadow(catalog, material) };
+                let material = standing(catalog, material, casts);
                 let gait = gaits.place(&name, n, || Moves::Remade(meshes.clone(), remake));
                 icon.parts.push(IconPart { mesh, material, gait });
             }
             return Ok(icon);
         }
         for (n, source) in meshes.into_iter().enumerate() {
-            let part = Part::plain(source);
+            // Those of people hold out their arms, and stand in their first frame.
+            let part = Part { frame: source.mesh.frames.first().copied(), ..Part::plain(source) };
             let known = catalog.material(source, &source.mesh.material, false)?;
-            let material = if casts { known } else { without_shadow(catalog, known) };
+            let material = standing(catalog, known, casts);
             let gait = gaits.place(&name, n, || Moves::Original(source));
             icon.parts.push(IconPart { mesh: catalog.mesh(&part), material, gait });
         }
         Ok(icon)
     }
-}
-
-/// The same material on something that throws no shadow.
-fn without_shadow(catalog: &mut Catalog, material: MaterialId) -> MaterialId {
-    let (name, look) = catalog.materials[material.0 as usize].clone();
-    let look = Material { casts_shadow: false, ..look };
-    let same = catalog.materials.iter().position(|other| *other == (name.clone(), look));
-    same.map(|n| MaterialId(n as u32)).unwrap_or_else(|| catalog.add_material(&name, look))
 }
 
 impl<'a> Gaits<'a> {
@@ -260,7 +292,7 @@ impl<'a> Gaits<'a> {
 
     /// Reads all pictures of a mesh, unless they are there. One that has too many corners in all of them stands still,
     /// and the answer says so.
-    fn learn(&mut self, renderer: &mut Renderer, at: usize) -> Result<Option<Words>> {
+    fn learn(&mut self, at: usize) -> Result<Option<Words>> {
         let (source, gait @ None) = &mut self.all[at] else { return Ok(None) };
         let gait = gait.insert(None);
         let Some((part, frames)) = source.frames() else { return Ok(None) };
@@ -286,17 +318,36 @@ impl<'a> Gaits<'a> {
             }
             Moves::Remade(parts, _) => Garment::poses(parts, &content, frames)?,
         };
-        let indices = Indices::U32(&content.indices);
-        let mesh =
-            renderer.create_mesh(&MeshData { vertices: &poses[0], indices, dynamic: true })?;
         let times = frames.iter().map(|time| *time as f32).collect();
-        *gait = Some(Gait { times, poses, mesh });
+        *gait = Some(Gait { times, poses, indices: content.indices, meshes: vec![] });
         Ok(None)
     }
 
-    /// The mesh of something that moves.
-    fn mesh(&self, at: usize) -> Option<MeshId> {
-        self.all[at].1.as_ref()?.as_ref().map(|gait| gait.mesh)
+    /// Makes a mesh as it is at a moment, the one with this number among those of the present picture. Nothing for
+    /// one that does not move.
+    fn pose(
+        &mut self,
+        renderer: &mut Renderer,
+        at: usize,
+        number: usize,
+        time: f32,
+    ) -> Result<Option<MeshId>> {
+        let Some(Some(gait)) = &mut self.all[at].1 else { return Ok(None) };
+        let vertices = gait.at(time);
+        if let Some(mesh) = gait.meshes.get(number) {
+            renderer.update_mesh(*mesh, &vertices)?;
+            return Ok(Some(*mesh));
+        }
+        if vertices.len() > self.room {
+            // The others that are there already have to do.
+            return Ok(gait.meshes.last().copied());
+        }
+        self.room -= vertices.len();
+        let indices = Indices::U32(&gait.indices);
+        let mesh =
+            renderer.create_mesh(&MeshData { vertices: &vertices, indices, dynamic: true })?;
+        gait.meshes.push(mesh);
+        Ok(Some(mesh))
     }
 }
 
@@ -319,8 +370,7 @@ impl<'a> Moves<'a> {
 impl Gait {
     /// The mesh at a moment, in the unit in which its file counts time.
     fn at(&self, time: f32) -> Vec<Vertex> {
-        let (first, last) = (self.times[0], self.times[self.times.len() - 1]);
-        let time = first + time.rem_euclid(last - first);
+        let time = time.clamp(self.times[0], self.times[self.times.len() - 1]);
         let next = self.times.partition_point(|own| *own <= time).clamp(1, self.times.len() - 1);
         let (from, to) = (self.times[next - 1], self.times[next]);
         let share = if to > from { (time - from) / (to - from) } else { 0.0 };
@@ -347,8 +397,16 @@ impl<'a> Chart<'a> {
     ) -> Result<Self> {
         let table = |file| module.table(file).map_err(|problem| anyhow::anyhow!("{problem}"));
         let relief = Relief::read(&table("map.txt")?).context("map.txt")?;
-        let flow = |(turn, speed): (f32, Vec2)| Flow { turn: turn.to_radians(), speed };
-        let lay = Lay { reach: making.reach, sea: flow(making.sea), river: flow(making.river) };
+        let Making { reach, sea, foam, river, .. } = making;
+        let lay = Lay {
+            reach,
+            sea: sea.to_radians(),
+            foam: foam.0.to_radians(),
+            river: river.0.to_radians(),
+            sea_speed: SEA_SPEED,
+            foam_speed: foam.1,
+            river_speed: river.1,
+        };
         let mut catalog = Catalog::with(library, packs);
         let mut ground = lay_ground(&mut catalog, map_ground::coats(&relief, &lay))?;
         let growth =
@@ -400,7 +458,7 @@ impl<'a> Chart<'a> {
         for at in 0..gaits.all.len() {
             // Fitting a new model takes longer than a picture has time for.
             if matches!(gaits.all[at].0, Moves::Remade(..))
-                && let Some(why) = gaits.learn(renderer, at)?
+                && let Some(why) = gaits.learn(at)?
             {
                 loaded.report.remaster.tell(why);
             }
@@ -426,10 +484,12 @@ impl<'a> Chart<'a> {
             gaits,
             battle,
             flames,
+            glow: Default::default(),
+            sky: None,
             standing: vec![],
             before: HashMap::new(),
         };
-        chart.shine(&Weather { hour: 12.0, ..Weather::default() })?;
+        chart.look_up(renderer)?;
         Ok(chart)
     }
 
@@ -442,9 +502,25 @@ impl<'a> Chart<'a> {
         &self.loaded.report.remaster
     }
 
-    /// Takes the light of an hour from here on.
-    pub fn shine(&mut self, weather: &Weather) -> Result<()> {
-        map_light::light(&mut self.scene, self.library, weather)?;
+    /// Gets the sky ready. It is the same in any weather.
+    fn look_up(&mut self, renderer: &mut Renderer) -> Result<()> {
+        let sky = self.library.skies.first().context("the table of skies is empty")?;
+        let pixels = sky::panorama(self.library, &sky.mesh, true)?;
+        let source = TextureSource::Pixels {
+            size: sky::SIZE,
+            format: PixelFormat::Rgba16Float,
+            levels: &[&pixels],
+        };
+        self.sky = Some(renderer.create_texture(source, TextureUse::Color)?);
+        Ok(())
+    }
+
+    /// Takes the light of an hour from here on, for a picture at some time in seconds.
+    pub fn shine(&mut self, weather: &Weather, time: f32) -> Result<()> {
+        let (glow, last) = &mut self.glow;
+        glow.settle(weather, last.map_or(0.0, |last| time - last));
+        *last = Some(time);
+        map_light::light(&mut self.scene, self.library, weather, glow)?;
         self.lights = self.scene.lights();
         Ok(())
     }
@@ -454,20 +530,20 @@ impl<'a> Chart<'a> {
         usize::try_from(icon).ok().and_then(|n| self.icons.get(n)).map_or(0.0, |icon| icon.top)
     }
 
-    /// Shows these parties, and battles at these places. `time` is that of the picture in seconds, and those who
-    /// move go through so much of their mesh in one, as its file counts time.
+    /// Shows these parties. `time` is that of the picture in seconds, and those who walk go through their mesh so many
+    /// times in one.
     pub fn show<'t>(
         &mut self,
         renderer: &mut Renderer,
         tokens: impl IntoIterator<Item = Token<'t>>,
-        battles: &[Vec3],
+        eye: Vec3,
         (time, pace): (f32, f32),
     ) -> Result<()> {
         let was = std::mem::take(&mut self.standing);
         self.before = was.into_iter().map(|(name, draw)| (name, draw.transform)).collect();
         let (mut shown, mut added) = (vec![], vec![]);
         for token in tokens {
-            shown.extend(self.of_party(&token, time));
+            shown.extend(self.of_party(&token, eye, (time, pace)));
             added.extend(token.particles.iter().zip(0..).filter_map(|(system, n)| {
                 Some(Added {
                     number: u64::from(token.number) << 32 | n,
@@ -477,51 +553,73 @@ impl<'a> Chart<'a> {
                     flow: PourAs::Usual(1.0),
                 })
             }));
+            if token.in_battle {
+                let place = Affine3A::from_rotation_translation(
+                    // Each battle is turned another way.
+                    Quat::from_rotation_z(token.number as f32),
+                    token.place.translation.into(),
+                );
+                for (n, (mesh, material)) in self.battle.iter().enumerate() {
+                    let color = [1.0, 1.0, 1.0, token.opacity];
+                    let draw = Draw { transform: place.into(), color, ..still(*mesh, *material) };
+                    self.standing.push((name(BATTLES, token.number, n), draw));
+                }
+            }
         }
         self.flames.follow(&added);
-        let walking: BTreeSet<usize> =
-            shown.iter().filter(|shown| shown.moves).map(|shown| shown.icon).collect();
-        let parts = walking.into_iter().flat_map(|icon| &self.icons[icon].parts);
-        for at in parts.map(|part| part.gait).collect::<BTreeSet<_>>() {
-            if let Some(why) = self.gaits.learn(renderer, at)? {
-                println!("{why}");
-            }
-            if let (_, Some(Some(gait))) = &self.gaits.all[at] {
-                renderer.update_mesh(gait.mesh, &gait.at(time * pace))?;
-            }
-        }
-        for Shown { name: (kind, number), icon, place, moves, alpha } in shown {
+        // Whoever is at the same moment of the same mesh shares it.
+        let mut poses = HashMap::<usize, Vec<(u32, Option<MeshId>)>>::new();
+        for Shown { name: (kind, number), icon, place, moment, alpha } in shown {
             let Icon { parts, scale, .. } = &self.icons[icon];
             let transform = (place * Affine3A::from_scale(Vec3::splat(*scale))).into();
             for (n, part) in parts.iter().enumerate() {
-                let mesh = self.gaits.mesh(part.gait).filter(|_| moves).unwrap_or(part.mesh);
+                let mut mesh = part.mesh;
+                if let Some(moment) = moment {
+                    if let Some(why) = self.gaits.learn(part.gait)? {
+                        println!("{why}");
+                    }
+                    let known = poses.entry(part.gait).or_default();
+                    let same = known.iter().find(|(own, _)| *own == moment.to_bits());
+                    let posed = match same {
+                        Some((_, posed)) => *posed,
+                        None => {
+                            let posed =
+                                self.gaits.pose(renderer, part.gait, known.len(), moment)?;
+                            known.push((moment.to_bits(), posed));
+                            posed
+                        }
+                    };
+                    mesh = posed.unwrap_or(mesh);
+                }
                 let color = [1.0, 1.0, 1.0, alpha];
                 let draw = Draw { transform, color, ..still(mesh, part.material) };
                 self.standing.push((name(kind, number, n), draw));
-            }
-        }
-        for (place, number) in battles.iter().zip(0..) {
-            let transform = Affine3A::from_translation(*place).into();
-            for (n, (mesh, material)) in self.battle.iter().enumerate() {
-                self.standing.push((
-                    name(BATTLES, number, n),
-                    Draw { transform, ..still(*mesh, *material) },
-                ));
             }
         }
         Ok(())
     }
 
     /// The icon of a party, its banner, and the extra one that it may have.
-    fn of_party(&self, token: &Token, time: f32) -> impl Iterator<Item = Shown> + use<> {
+    fn of_party(
+        &self,
+        token: &Token,
+        eye: Vec3,
+        (time, pace): (f32, f32),
+    ) -> impl Iterator<Item = Shown> + use<> {
         let icon = |number: i64| usize::try_from(number).ok().filter(|n| *n < self.icons.len());
-        let own = icon(token.icon);
-        let shown = |kind, icon: Option<usize>, place, moves, alpha| {
-            Some(Shown { name: (kind, token.number), icon: icon?, place, moves, alpha })
+        let own = icon(token.icon).filter(|_| !token.in_battle || token.is_static);
+        let shown = |kind, icon: Option<usize>, place, moment, alpha: f32| {
+            let alpha = alpha * token.opacity;
+            Some(Shown { name: (kind, token.number), icon: icon?, place, moment, alpha })
         };
+        // Not everybody is at the same moment.
+        let number = f64::from(token.number);
+        let goes_round = |turns: f64| FIRST_MOMENT + MOMENTS * turns.fract() as f32;
+        let waves = goes_round(f64::from(time) + 0.05 * number);
         let banner = Some(token.banner).filter(|banner| *banner > 0).and_then(icon);
         let beside = own.map_or(Vec3::ZERO, |own| self.icons[own].offset);
-        let beside = token.place * Affine3A::from_translation(beside);
+        let beside = token.place.transform_point3(beside);
+        let beside = Affine3A::from_rotation_translation(Quat::from_rotation_z(WAVES_TO), beside);
         let extra = token.extra.and_then(|[number, far, rises, turns, fades]| {
             let [far, rises, turns, fades] =
                 [far, rises, turns, fades].map(|value| value as f32 * HUNDREDTHS);
@@ -531,11 +629,14 @@ impl<'a> Chart<'a> {
                 Vec3::Z * if rises == 0.0 { far } else { far * wave(rises) },
             );
             let alpha = if fades == 0.0 { 1.0 } else { 0.5 + 0.5 * wave(fades) };
-            shown(EXTRAS, icon(number), token.place * lifted, true, alpha)
+            shown(EXTRAS, icon(number), token.place * lifted, Some(waves), alpha)
         });
-        let party = shown(PARTIES, own, token.place, token.walks, 1.0);
-        // Cloth moves in the wind, whether its party does or not.
-        [party, shown(BANNERS, banner, beside, true, 1.0), extra].into_iter().flatten()
+        let walks = goes_round(f64::from(pace) * (f64::from(time) + number));
+        let party = shown(PARTIES, own, token.place, token.walks.then_some(walks), 1.0);
+        // Cloth moves in the wind, whether its party does or not, unless nobody could see that.
+        let is_near = eye.distance_squared(token.place.translation.into()) < CLOTH_MOVES;
+        let banner = shown(BANNERS, banner, beside, is_near.then_some(waves), 1.0);
+        [party, banner, extra].into_iter().flatten()
     }
 
     /// Smoke and fire over parties at a time, which go over a frame.
@@ -547,7 +648,7 @@ impl<'a> Chart<'a> {
             *picture = picture.map(|id| self.loaded.textures[id.0 as usize]);
             match kind {
                 StrokeKind::Mix { soft } | StrokeKind::Add { soft } => *soft = near,
-                StrokeKind::Mark { .. } => {}
+                StrokeKind::Mark { .. } | StrokeKind::Letters => {}
             }
         }
         sprites
@@ -588,6 +689,15 @@ impl<'a> Chart<'a> {
         let scene = &self.scene;
         let previous =
             Previous { transforms: &moment.transforms_before, joints: &moment.joints_before };
+        let sky_map = scene.sky_map.as_ref().and_then(|map| {
+            Some(SkyMap {
+                texture: self.sky?,
+                strength: map.strength,
+                light: map.light.unwrap_or(map.strength),
+                turn: map.turn.to_radians(),
+                visible: map.visible,
+            })
+        });
         Frame {
             lights: &self.lights,
             sky: scene.sky,
@@ -600,6 +710,7 @@ impl<'a> Chart<'a> {
             output: scene.output(),
             encoded: scene.encoded,
             gloss: scene.gloss,
+            sky_map,
             joints: &moment.joints,
             draws: &moment.draws,
             only_light: &moment.only_light,
@@ -612,7 +723,10 @@ impl<'a> Chart<'a> {
     /// Frees everything that the map has on the renderer.
     pub fn destroy(self, renderer: &mut Renderer) -> Result<()> {
         for gait in self.gaits.all.into_iter().filter_map(|(_, gait)| gait.flatten()) {
-            renderer.destroy_mesh(gait.mesh)?;
+            gait.meshes.into_iter().try_for_each(|mesh| renderer.destroy_mesh(mesh))?;
+        }
+        if let Some(sky) = self.sky {
+            renderer.destroy_texture(sky)?;
         }
         Ok(self.loaded.destroy(renderer)?)
     }
@@ -623,7 +737,8 @@ struct Shown {
     name: (u64, u32),
     icon: usize,
     place: Affine3A,
-    moves: bool,
+    /// Where in its mesh it is, if it moves.
+    moment: Option<f32>,
     alpha: f32,
 }
 
@@ -643,16 +758,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn somebody_who_walks_goes_through_the_pictures_of_a_mesh_and_begins_anew() {
+    fn a_mesh_that_moves_is_between_its_pictures_and_ends_with_the_last_one() {
         let vertex = |x: f32| resources::vertex(Vec3::X * x, Vec3::Z, [0.0; 2]);
         let gait = Gait {
             times: vec![100.0, 110.0, 140.0],
             poses: vec![vec![vertex(0.0)], vec![vertex(1.0)], vec![vertex(0.0)]],
-            mesh: MeshId(0),
+            indices: vec![],
+            meshes: vec![],
         };
         let at = |time: f32| gait.at(time)[0].position[0];
         for (time, x) in
-            [(0.0, 0.0), (5.0, 0.5), (10.0, 1.0), (25.0, 0.5), (40.0, 0.0), (45.0, 0.5)]
+            [(1.0, 0.0), (100.0, 0.0), (105.0, 0.5), (110.0, 1.0), (125.0, 0.5), (150.0, 0.0)]
         {
             assert!((at(time) - x).abs() < 1e-5, "{time}: {} {x}", at(time));
         }

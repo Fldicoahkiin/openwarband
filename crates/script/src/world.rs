@@ -3,9 +3,8 @@
 use crate::{
     campaign::{Party, Stack},
     machine::{Does, Given, Machine},
-    shown::or,
     state::Position,
-    steps::FASTEST_REST,
+    steps::{FASTEST_REST, USUAL_REST},
     travel::Rest,
 };
 use openwarband_words::say;
@@ -14,9 +13,6 @@ use std::collections::HashMap;
 /// Effects that a party may have at once, and lines of the menu that opens at a party on the map.
 const MOST_EFFECTS: usize = 64;
 const MOST_LINES: usize = 32;
-
-/// Blows that one operation deals.
-const MOST_BLOWS: i64 = 10_000;
 
 /// So many units of `get_campaign_time` are one hour.
 const HOUR: f64 = 100_000.0;
@@ -72,87 +68,6 @@ impl Machine {
         self.look(stacks);
         all.map(|all| all.stacks)
     }
-
-    /// Lets blows fall on a party and those attached to it. Whoever is killed goes to another party, and
-    /// heroes are only wounded.
-    ///
-    /// How the original chooses them is not known: here each blow meets somebody who can still fight, all
-    /// with the same chance, and the better he is, the less often he falls.
-    fn wound_group(&mut self, party: i64, blows: i64, killed: i64) {
-        struct Able {
-            party: i64,
-            troop: i64,
-            level: i64,
-            is_hero: bool,
-            count: i64,
-        }
-        let campaign = &self.state.campaign;
-        let mut able = vec![];
-        let group = campaign.parties.iter().zip(0i64..);
-        for (from, number) in
-            group.filter(|(p, at)| p.active && (*at == party || p.attached_to == Some(party)))
-        {
-            for stack in &from.members {
-                let troop = campaign.troop(stack.troop);
-                let hero = troop.filter(|troop| troop.is_hero());
-                let count = match hero {
-                    Some(hero) => i64::from(!hero.is_wounded(stack.troop, &self.rules)),
-                    None => stack.count - stack.wounded,
-                };
-                let level = troop.map_or(1, |troop| troop.level);
-                able.push(Able {
-                    party: number,
-                    troop: stack.troop,
-                    level,
-                    is_hero: hero.is_some(),
-                    count: count.max(0),
-                });
-            }
-        }
-        self.look(campaign.parties.len() + able.len());
-        let mut left = able.iter().fold(0i64, |sum, able| sum.saturating_add(able.count));
-        for _ in 0..blows.clamp(0, MOST_BLOWS) {
-            if left == 0 {
-                return;
-            }
-            self.look(able.len());
-            let mut which = self.state.random_between(0, left);
-            let met = able.iter_mut().find(|able| {
-                which -= able.count;
-                which < 0
-            });
-            let Some(met) = met else { return };
-            let chance = f64::from(self.rules.map.falls) * 30.0 / (30.0 + met.level as f64);
-            if self.state.random_between(0, 1000) as f64 >= chance * 1000.0 {
-                continue;
-            }
-            if met.is_hero {
-                let hurt = self.state.random_between(30, 100);
-                if let Some(hero) = self.state.campaign.troop_mut(met.troop) {
-                    hero.hurt = (hero.hurt + hurt).min(100);
-                    if !hero.is_wounded(met.troop, &self.rules) {
-                        continue;
-                    }
-                }
-                (met.count, left) = (0, left - 1);
-                continue;
-            }
-            (met.count, left) = (met.count - 1, left - 1);
-            // About one in three survives with a wound.
-            let survives = self.state.random_between(0, 3) == 0;
-            let Some(party) = self.state.campaign.party_mut(met.party) else { continue };
-            if survives {
-                let mut stacks = party.members.iter_mut();
-                let stack = stacks.find(|stack| stack.troop == met.troop);
-                stack.into_iter().for_each(|stack| stack.wounded += 1);
-                continue;
-            }
-            Party::take(&mut party.members, met.troop, 1);
-            if let Some(killed) = self.state.campaign.party_mut(killed) {
-                Party::add(&mut killed.members, met.troop, 1);
-            }
-        }
-    }
 }
 
 /// Stacks in the order in which their troops came, one for each troop.
@@ -197,7 +112,8 @@ fn store(m: &mut Machine, v: Given, value: i64) -> bool {
 fn rest(m: &mut Machine, v: Given, can_end: bool) -> bool {
     let hours = m.get(v, 0);
     let until = m.state.campaign.hours + hours as f64;
-    let (speed, attackable) = (or(m, v, 1, 1).clamp(1, FASTEST_REST), m.get(v, 2) != 0);
+    let (speed, attackable) = (m.get(v, 1), m.get(v, 2) != 0);
+    let speed = if speed <= 0 { USUAL_REST } else { speed.min(FASTEST_REST) };
     // No hours at all end what was before.
     m.state.campaign.rest = (hours > 0).then_some(Rest { until, speed, attackable, can_end });
     true
@@ -240,14 +156,14 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         // The bar of the map itself is a screen as well.
         !m.waits_for_player() && m.mission.is_none() && !m.screens.has_presentations()
     }),
-    ("get_global_cloud_amount", |m, v| store(m, v, m.state.campaign.clouds)),
+    ("get_global_cloud_amount", |m, v| store(m, v, m.state.campaign.clouds.round() as i64)),
     ("set_global_cloud_amount", |m, v| {
-        m.state.campaign.clouds = m.get(v, 0).clamp(0, 100);
+        m.state.campaign.clouds = m.get(v, 0).clamp(0, 100) as f64;
         true
     }),
-    ("get_global_haze_amount", |m, v| store(m, v, m.state.campaign.haze)),
+    ("get_global_haze_amount", |m, v| store(m, v, m.state.campaign.haze.round() as i64)),
     ("set_global_haze_amount", |m, v| {
-        m.state.campaign.haze = m.get(v, 0).clamp(0, 100);
+        m.state.campaign.haze = m.get(v, 0).clamp(0, 100) as f64;
         true
     }),
     ("store_time_of_day", |m, v| store(m, v, m.hour_of_day() as i64)),
@@ -271,14 +187,25 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("party_leave_cur_battle", |m, v| {
         let number = m.get(v, 0);
-        m.end_battle(number);
+        if m.state.campaign.party(number).is_none_or(|party| !party.helps) {
+            m.end_battle(number);
+        }
         // Whoever came to help goes his own way again.
-        change(m, v, |party| party.attached_to = None)
+        change(m, v, |party| (party.attached_to, party.helps) = (None, false))
     }),
     ("party_quick_attach_to_current_battle", |m, v| {
         let met = m.state.campaign.shown.met;
-        let side = if m.get(v, 1) == 0 { m.state.campaign.main_party } else { met.party };
-        change(m, v, |party| party.attached_to = Some(side).filter(|side| *side >= 0))
+        let main = m.state.campaign.main_party;
+        let side = match m.get(v, 1) {
+            0 => main,
+            1 => met.party,
+            _ => met.other,
+        };
+        let is_side = [main, met.party, met.other].contains(&m.get(v, 0));
+        if met.party < 0 || side < 0 || is_side {
+            return true;
+        }
+        change(m, v, |party| (party.attached_to, party.helps) = (Some(side), true))
     }),
     ("party_set_next_battle_simulation_time", |m, v| {
         let (party, hours) = (m.get(v, 0), m.get(v, 1));

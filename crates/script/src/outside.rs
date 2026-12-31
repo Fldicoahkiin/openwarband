@@ -223,6 +223,13 @@ fn damage(m: &mut Machine, v: Given, which: Choice, choices: [i64; 3]) -> bool {
     true
 }
 
+impl Options {
+    /// How hard the fight is for the player: 0 is the easiest, and 2 is as in life.
+    pub(crate) fn difficulty(&self) -> i64 {
+        TO_PLAYER.iter().position(|choice| self.damage_to_player <= *choice).unwrap_or(2) as i64
+    }
+}
+
 fn choose_damage(m: &mut Machine, v: Given, which: Choice, choices: [i64; 3]) -> bool {
     let value = m.get(v, 0);
     let in_hundredths = m.get(v, 1) != 0;
