@@ -618,14 +618,19 @@ fn every_argument_is_explained_in_both_languages() {
     arguments::in_chinese(command, ABOUT, CHINESE).debug_assert();
 }
 
+/// `game` is the folder that the surroundings of the program name.
 #[cfg(test)]
 fn opened(command: &[String], game: Option<&str>) -> (Arguments, Opens) {
-    let matches = Arguments::command().try_get_matches_from(command);
+    let is_written = command.iter().any(|own| own == "--game");
+    // It counts as given, as it does when it comes from there.
+    let named = game.filter(|_| !is_written).map(|game| ["--game".to_owned(), game.to_owned()]);
+    let command = command.iter().cloned().chain(named.into_iter().flatten());
+    let command: Vec<String> = command.collect();
+    let matches = Arguments::command().try_get_matches_from(&command);
     let matches = matches.unwrap_or_else(|error| panic!("{command:?}: {error}"));
-    let is_written = matches.value_source("game") == Some(ValueSource::CommandLine);
     let mut arguments = Arguments::from_arg_matches(&matches).unwrap();
-    let own = arguments.game.take().filter(|_| is_written);
-    arguments.game = own.or(game.map(PathBuf::from));
+    // Whoever runs the tests may have named one himself.
+    arguments.game = arguments.game.take().filter(|_| is_written || game.is_some());
     let opens = arguments.opens(is_written);
     (arguments, opens)
 }
