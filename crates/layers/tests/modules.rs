@@ -98,7 +98,7 @@ fn whatever_is_shown_can_be_written_back() {
         let (mut text, mut files, mut things) = (String::new(), 0, 0);
         let mut write = |text: &mut String| {
             files += 1;
-            let path = game.join(format!("plugins/same/changes/{files:03}.lua"));
+            let path = game.join(format!("plugins/same/module/{files:03}.lua"));
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, format!("return {{\n{text}}}\n")).unwrap();
             text.clear();

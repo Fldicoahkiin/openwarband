@@ -13,6 +13,17 @@ const ITEM: i64 = 4 << 56;
 const QUICK_STRING: i64 = 22 << 56;
 
 #[test]
+fn changes_to_a_screen_are_no_changes_to_the_module() {
+    let small = Small::new("screens");
+    small.plugin("moon", "return { itm_sword = { value = 7 } }");
+    small.write("plugins/moon/module/troops.lua", "return { trp_recruit = { level = 3 } }");
+    small.write("plugins/moon/changes/talk.lua", "return { answers = { at = { 1, 2 } } }");
+    let laid = small.lay();
+    let paths: Vec<_> = laid.changes.iter().map(|change| &*change.path).collect();
+    assert_eq!(paths, ["itm_sword.value", "trp_recruit.level"]);
+}
+
+#[test]
 fn a_price_a_troop_and_a_few_operations_are_there_and_the_module_stays_as_it_is() {
     let small = Small::new("three");
     let before = small.bytes();

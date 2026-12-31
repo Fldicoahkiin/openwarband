@@ -56,7 +56,7 @@ openwarband-window --game C:\Warband --module "Prophesy of Pendor"
 
 [`examples/changes/moon_guard`](../../examples/changes/moon_guard/changes.lua) 是一个完整的例子：改一件物品的价，加一个兵种，开局时把三个这种兵交给玩家。Native、《潘德的预言》和《维京征服》都能用。
 
-想让别人看懂它是什么、需要谁，加一个 `plugin.lua`，写法和 [Lua 插件](script.md#folder)一样，但只能直接写出数据，不能用代码算出来：改动在运行代码以前就叠好。它用 `requires` 要的插件也一样。一个插件可以既有 `changes.lua`，又有自己的 Lua 代码 `main.lua`。改动多了可以分成几个文件，放进文件夹 `changes/`。
+想让别人看懂它是什么、需要谁，加一个 `plugin.lua`，写法和 [Lua 插件](script.md#folder)一样，但只能直接写出数据，不能用代码算出来：改动在运行代码以前就叠好。它用 `requires` 要的插件也一样。一个插件可以既有 `changes.lua`，又有自己的 Lua 代码 `main.lua`。改动多了可以分成几个文件，放进文件夹 `module/`。
 
 <a id="names"></a>
 ## 按名称写

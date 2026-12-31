@@ -56,7 +56,7 @@ In the repository, write `cargo run --release --` for `openwarband`, and `cargo 
 
 [`examples/changes/moon_guard`](../examples/changes/moon_guard/changes.lua) is a whole example: it changes the price of an item, adds a kind of soldier, and gives three of them to the player at the start. It works in Native, Prophesy of Pendor and Viking Conquest.
 
-A `plugin.lua` tells others what it is and what it needs, in the same way as for [Lua plugins](script.md#folder), but as plain data that no code works out, since changes are laid before any code runs. The same goes for plugins that it `requires`. One plugin can have a `changes.lua` and code of its own in `main.lua`. Many changes can be divided into several files in a folder `changes/`.
+A `plugin.lua` tells others what it is and what it needs, in the same way as for [Lua plugins](script.md#folder), but as plain data that no code works out, since changes are laid before any code runs. The same goes for plugins that it `requires`. One plugin can have a `changes.lua` and code of its own in `main.lua`. Many changes can be divided into several files in a folder `module/`.
 
 <a id="names"></a>
 ## Things have names

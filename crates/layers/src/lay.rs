@@ -72,10 +72,15 @@ pub struct Laid {
 /// The folder of a plugin with models and textures that pictures have in place of those of the game. It changes no
 /// module.
 pub const REMASTER: &str = "remaster";
+/// The folder for changes that are too many for one file.
+const PARTS: &str = "module";
+/// The folders with screens of the engine, and with changes to them.
+const SCREENS: [&str; 2] = ["screens", "changes"];
 
 /// Whether a folder has a plugin in it.
 pub fn is_plugin(folder: &Path) -> bool {
     ["plugin.lua", "main.lua", "changes.lua"].iter().any(|name| folder.join(name).is_file())
+        || folder.join(PARTS).is_dir()
         || folder.join("changes").is_dir()
         || has_pictures(folder)
 }
@@ -85,9 +90,11 @@ fn has_pictures(folder: &Path) -> bool {
     std::fs::symlink_metadata(folder.join(REMASTER)).is_ok_and(|about| about.is_dir())
 }
 
-/// Whether a plugin has something to run, and not only changes and pictures.
+/// Whether a plugin has something to run, and not only changes, pictures and screens.
 pub fn runs(folder: &Path, manifest: &Manifest) -> bool {
-    folder.join(&manifest.main).is_file() || !(changes_something(folder) || has_pictures(folder))
+    let has_screens = SCREENS.iter().any(|name| folder.join(name).is_dir());
+    folder.join(&manifest.main).is_file()
+        || !(changes_something(folder) || has_pictures(folder) || has_screens)
 }
 
 /// Whether a plugin changes the module, and not only runs code.
@@ -96,7 +103,7 @@ pub fn changes_something(folder: &Path) -> bool {
     entries.take(MOST_FILES).any(|entry| {
         let name = entry.file_name();
         let known = BRINGS.iter().map(|(name, _)| *name);
-        let known = known.chain(["changes", "changes.lua", "languages", "map.txt"]);
+        let known = known.chain([PARTS, "changes.lua", "languages", "map.txt"]);
         known.into_iter().any(|known| name.eq_ignore_ascii_case(known))
     })
 }
@@ -273,10 +280,10 @@ fn sources(id: &str, folder: &Path) -> Result<Vec<Source>, Problem> {
         paths.push(("changes.lua".to_owned(), folder.join("changes.lua")));
     }
     let mut more = vec![];
-    for entry in std::fs::read_dir(folder.join("changes")).into_iter().flatten().flatten() {
+    for entry in std::fs::read_dir(folder.join(PARTS)).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.to_ascii_lowercase().ends_with(".lua") {
-            more.push((format!("changes/{name}"), entry.path()));
+            more.push((format!("{PARTS}/{name}"), entry.path()));
         }
     }
     more.sort();
