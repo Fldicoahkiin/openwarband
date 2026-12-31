@@ -17,7 +17,8 @@ Look in this order:
    - [Warband Script Enhancer](https://github.com/Ruslan-700/WSE) 4.8.5 by cmpxchg8b, carried on by K700, for the data structures of the original engine and more than four hundred operations.
    - [TerrainGen](https://github.com/Swyter/warband-terraingen) by cmpxchg8b, recovered by Swyter. It generates the same terrain as the original from a terrain code.
    - [ModuleSystem++](https://github.com/Swyter/modulesystem-plus-plus) by cmpxchg8b, a compiler for the module system.
-4. The running game. If none of the above has it, read the value out with script operations. [Measured numbers](measurements.md) has what has been measured so far.
+4. Descriptions of the program of Warband 1.174. Rules that no file contains, such as those for damage, speed and the camera, are read from the program itself. Whoever reads it writes the rule down in their own words: when it applies, what goes in, the formula, its limits and exceptions. Whoever writes the engine works from that description and does not see the code.
+5. The running game, to check a rule or to fill what is still missing. Read values out with script operations, not from pictures. [Measured numbers](measurements.md) has what has been measured so far.
 
 For the operations that WSE2 adds, read the documentation and headers that [WSE2](https://github.com/Ruslan-700/WSE2-Releases) publishes. What they leave out is measured in the running WSE2.
 
@@ -29,5 +30,6 @@ Understand the rule first, then write your own code for it. Do not copy whole pa
 <a id="limits"></a>
 ## What cannot be used
 
-- Decompiled or leaked code of the game, WSE or WSE2, or the `.pdb` of WSE2. What WSE2 publishes, such as its documentation, headers and changelog, is fine.
+- Code of the game itself, decompiled or leaked, in the repository, in issues or in pull requests.
+- WSE and WSE2 beyond what their authors publish. They are not decompiled, and the `.pdb` of WSE2 is not used. Published source, documentation, headers and changelogs are fine.
 - Files, shaders and texts of the game do not go into the repository, and neither do pictures made with them. Tests read the game from the folder that `OPENWARBAND_GAME` names.

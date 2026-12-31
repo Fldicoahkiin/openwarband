@@ -5,7 +5,7 @@
 <a id="start"></a>
 ## 从哪里开始
 
-接下来做什么，按[路线图](docs/zh-CN/roadmap.md#order)的先后。动手前先读[来源](docs/zh-CN/provenance.md)：每条规则都要有依据，反编译和泄露的代码不收。
+接下来做什么，按[路线图](docs/zh-CN/roadmap.md#order)的先后。动手前先读[来源](docs/zh-CN/provenance.md)：每条规则都要有依据，游戏本身的代码，不管是反编译的还是泄露的，都不收。
 
 现在排在最前面的是模组脚本的操作。[模组兼容情况](docs/zh-CN/compatibility.md)列出模组用得最多、引擎还没有的操作。它们的编号、名称和参数已经写在 `crates/script/src/operations.txt` 里，还要写它们做什么。按种类写进同一个文件夹，并登记到同一个文件的 `OPERATIONS` 表里：兵种的操作写在 `crates/script/src/troops.rs`，就登记到 `troops.rs` 的表。新开一个文件时，把它的表加进 `crates/script/src/lib.rs` 的 `OPERATIONS`。测试放在 `crates/script/tests/scripts/`。
 

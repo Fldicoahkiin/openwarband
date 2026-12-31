@@ -5,7 +5,7 @@
 <a id="start"></a>
 ## Where to begin
 
-Work follows the order of the [roadmap](docs/roadmap.md#order). Before you start, read [Provenance](docs/provenance.md): every rule needs a source, and decompiled or leaked code is not accepted.
+Work follows the order of the [roadmap](docs/roadmap.md#order). Before you start, read [Provenance](docs/provenance.md): every rule needs a source, and code of the game itself, decompiled or leaked, is not accepted.
 
 Operations of module scripts come first at the moment. [Module compatibility](docs/compatibility.md) lists the ones that modules use most and the engine does not have. Their numbers, names and parameters are already in `crates/script/src/operations.txt`. What they do still has to be written. It goes into the same folder by kind and is registered in the `OPERATIONS` table of the same file: an operation on troops is written in `crates/script/src/troops.rs` and registered in the table of `troops.rs`. If you start a new file, add its table to `OPERATIONS` in `crates/script/src/lib.rs`. Tests go into `crates/script/tests/scripts/`.
 
