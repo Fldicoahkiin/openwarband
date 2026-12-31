@@ -18,6 +18,28 @@ enum Line {
     Odd,
 }
 
+/// What the original takes for settings that a module does not write into its `module.ini`. For all others that is what
+/// Native writes.
+const UNWRITTEN: [(&str, f64); 17] = [
+    ("time_multiplier", 0.15),
+    ("couched_lance_damage_multiplier", 1.0),
+    ("map_min_x", -50.0),
+    ("map_max_x", 50.0),
+    ("map_min_y", -50.0),
+    ("map_max_y", 50.0),
+    ("map_sea_direction", 0.0),
+    ("map_sea_wave_rotation", 0.0),
+    ("map_sea_speed_x", 0.0),
+    ("map_sea_speed_y", 0.0),
+    ("map_river_direction", 0.0),
+    ("map_river_speed_x", 0.0),
+    ("map_river_speed_y", 0.0),
+    ("map_tree_types", 0.0),
+    ("map_snow_tree_types", 0.0),
+    ("map_steppe_tree_types", 0.0),
+    ("map_desert_tree_types", 0.0),
+];
+
 /// A file with a setting on each line. Whatever was not changed is written as it was.
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -87,7 +109,13 @@ impl Settings {
             .collect();
         let mut problems = vec![];
         for (parameter, name) in known {
-            let Some((line, text)) = self.last(name) else { continue };
+            let Some((line, text)) = self.last(name) else {
+                if let Some((_, value)) = UNWRITTEN.iter().find(|(known, _)| *known == name) {
+                    // It is within the limits of the parameter.
+                    let _ = parameters.set(By::Module(module.into()), &parameter, *value);
+                }
+                continue;
+            };
             let number = text.show().parse::<f64>().ok().filter(|number| number.is_finite());
             let given = number.ok_or_else(|| {
                 say!("{name} is {text:?}, which is no number", "{name} 是 {text:?}，不是数字")
@@ -230,5 +258,24 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert_eq!((problems[0].file.as_str(), problems[0].line), ("module.ini", 3));
         assert!(problems[0].what.contains("power"), "{}", problems[0].what);
+    }
+
+    /// Native writes 0.25, and the program itself has 0.15.
+    #[test]
+    fn what_a_module_does_not_write_is_as_in_the_program_and_not_as_in_native() {
+        use openwarband_table::Parameter;
+        static LIST: [Parameter; 1] = [Parameter::number(
+            "a.hours",
+            0.25,
+            [0.0, 10.0],
+            Origin::File("module.ini", "time_multiplier"),
+            || say!("Hours.", "小时。"),
+        )];
+        let tuned = |text: &[u8]| {
+            let mut parameters = Parameters::of(&LIST);
+            assert!(Settings::read(text).tune("module.ini", "Mine", &mut parameters).is_empty());
+            parameters.value("a.hours")
+        };
+        assert_eq!([tuned(b"time_multiplier = 0.3\n"), tuned(b"other = 1\n")], [0.3, 0.15]);
     }
 }
