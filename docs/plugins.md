@@ -13,6 +13,7 @@ To change the price of a bow in Prophesy of Pendor or to add a kind of soldier, 
 - [Models, textures, sounds, scenes and translations](#files)
 - [Order and conflicts](#order)
 - [Setups and saved games](#setups)
+- [With Mod Organizer 2](#mod-organizer)
 - [All commands](#commands)
 - [A module of its own](#export)
 - [Mistakes](#mistakes)
@@ -275,6 +276,41 @@ The main menu lists the saved games of the setup. If plugins are missing that we
 A new game has no empty places, so after a plugin is gone it is as if it had never been there.
 
 - [ ] Saving while you play. For now, `auto_save` of scripts saves, and AI does with `save` of [`module`](ai-tools.md#module).
+
+<a id="mod-organizer"></a>
+## With Mod Organizer 2
+
+[Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer/releases) (MO2) manages mods on Windows. It installs large modules and small plugins from archives, you tick them and drag them into order, and the folder of the game never changes. Each profile has its own mods, order, settings and saved games.
+
+**Setting it up**, once:
+
+1. Install MO2 2.5.2 or a newer version.
+2. Put [`game_warband.py`](../extras/mod-organizer/game_warband.py) into `plugins\basic_games\games` in the folder of MO2, and restart MO2.
+3. Make a new instance for the game Mount & Blade: Warband. The version from Steam is found by itself. For another one, choose the folder with `mb_warband.exe`.
+4. In the settings, on the page Plugins, choose Mount & Blade: Warband Support Plugin and put the folder with `openwarband-window.exe` into `openwarband`. It can stay empty if that is the folder of the game. Restart MO2 once more.
+
+**Installing mods**: drag an archive into the window of MO2, install it with a double click, and tick it on the left. Folders around it do no harm:
+
+| In the archive | Where it goes |
+|---|---|
+| A folder with a `module.ini` | `Modules\ITS NAME`, a large module |
+| A folder with `plugin.lua`, `changes.lua` or `remaster` | `openwarband\plugins\ITS NAME`, a plugin |
+| `Modules\Native\…`, or a folder with the name of a large module that is installed | Over that module |
+
+For everything else, MO2 opens its window for installing by hand, and you decide: for a few textures that do not say which module they are for, or for an archive that begins with `module.ini` and so has no name. Make a folder `Modules\NAME` there with a right click, and drag the files into it. The folder of a plugin may only have small letters, digits, `_` and `-` in its name, and has to be renamed there otherwise.
+
+**Order**: what is lower on the left counts, for files as well as for what plugins change. Order and switches are changed in MO2 only, which writes them anew for the profile before each start.
+
+**Starting**: choose OpenWarband at the top right, press Run, and choose which large module to play. The next time that one is suggested. Set `ask` to `false` in the settings if you do not want to be asked. The same list has:
+
+- **OpenWarband: conflicts**, which tells which plugins change the same and whose word counts, as [the command `conflicts`](#commands) does.
+- The **original** and **WSE2**, if they are in the folder of the game. They see large modules and files over them, and know nothing of plugins.
+
+Saved games are on the page Saves. They lie with the profile, and a copy of a profile has a copy of them.
+
+Changes to files of a plugin count at once while you play. A new file is only seen after another start.
+
+- [ ] A real run in MO2.
 
 <a id="commands"></a>
 ## All commands

@@ -13,6 +13,7 @@
 - [模型、贴图、声音、场景和译文](#files)
 - [次序和冲突](#order)
 - [配置和存档](#setups)
+- [用 Mod Organizer 2 管理](#mod-organizer)
 - [全部命令](#commands)
 - [导出成普通模组](#export)
 - [写错的时候](#mistakes)
@@ -275,6 +276,41 @@ openwarband-window --game C:\Warband --load autumn
 开始新游戏时不留空位，所以拿掉插件以后，新的一局和没装过一样。
 
 - [ ] 玩的时候自己存档。现在由脚本的 `auto_save` 存，AI 用 [`module`](ai-tools.md#module) 的 `save` 存。
+
+<a id="mod-organizer"></a>
+## 用 Mod Organizer 2 管理
+
+[Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer/releases)（MO2）是 Windows 上的模组管理器：大模组和小插件都从压缩包装，勾选开关，拖动排序，游戏文件夹始终不变。每个 profile 有自己的一套模组、次序、设置和存档。
+
+**安装**，只做一次：
+
+1. 装好 MO2 2.5.2 或更新的版本。
+2. 把 [`game_warband.py`](../../extras/mod-organizer/game_warband.py) 放进 MO2 文件夹里的 `plugins\basic_games\games`，重启 MO2。
+3. 新建一个实例，游戏选 Mount & Blade: Warband。Steam 版会自动找到，别的版本选 `mb_warband.exe` 所在的文件夹。
+4. 打开设置的“插件”一页，选 Mount & Blade: Warband Support Plugin，在 `openwarband` 里填 `openwarband-window.exe` 所在的文件夹。它就在游戏文件夹里时不用填。再重启一次 MO2。
+
+**装模组**：把压缩包拖进 MO2 的窗口，双击安装，在左栏打勾。外面多包了几层文件夹没有关系：
+
+| 压缩包里有 | 装到 |
+|---|---|
+| 带 `module.ini` 的文件夹 | `Modules\它的名称`，是一个大模组 |
+| 带 `plugin.lua`、`changes.lua` 或 `remaster` 的文件夹 | `openwarband\plugins\它的名称`，是一个插件 |
+| `Modules\Native\…`，或者和某个装好的大模组同名的文件夹 | 盖在那个大模组上 |
+
+别的情况 MO2 会打开手动安装的窗口，由你决定放哪里，例如只有几张贴图、看不出给哪个大模组用，或者压缩包里直接就是 `module.ini`、没有文件夹名。在那个窗口里右键新建文件夹 `Modules\模组名`，把文件拖进去。插件的文件夹名只能用小写字母、数字、`_` 和 `-`，别的名称也要这样改一次。
+
+**次序**：左栏里越靠下越算数，文件和插件的改动都是这样。改次序和开关只在 MO2 里做，每次启动前它会重写这个 profile 的次序。
+
+**启动**：在右上角选 OpenWarband，点运行，再选玩哪个大模组，下次默认还是它。不想每次都问，把设置里的 `ask` 改成 `false`。同一个列表里还有：
+
+- **OpenWarband：插件冲突**，列出哪些插件改了同一处、谁算数，和[命令 `conflicts`](#commands) 一样。
+- **原版**和 **WSE2**，游戏文件夹里有才显示。它们只用大模组和盖在上面的文件，不认识插件。
+
+存档在“存档”一页里，和 profile 放在一起；复制一个 profile，存档也复制一份。
+
+玩的时候改插件里已有的文件照样马上生效，新加的文件要重新启动才看得到。
+
+- [ ] 在 MO2 里实际跑一遍。
 
 <a id="commands"></a>
 ## 全部命令

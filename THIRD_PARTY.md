@@ -77,6 +77,12 @@ those of `header_*.py` in the module system 1.171 that TaleWorlds published, and
 it. How `crates/layers` begins the names of things, and what it puts where an author leaves a field out, follows
 `process_*.py` of the same module system. Neither names a licence.
 
+## Basic games of Mod Organizer 2
+
+<https://github.com/ModOrganizer2/modorganizer-basic_games>, MIT
+
+`extras/mod-organizer/game_warband.py` is written against its `BasicGame`, after the example of its games.
+
 ## mmd-anim
 
 <https://github.com/yohawing/mmd-anim>

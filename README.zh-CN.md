@@ -50,6 +50,7 @@ cargo run --release --bin openwarband-window -- examples/plugins/brawl
 | 你想 | 读 |
 |---|---|
 | 查自己的模组有多少操作能跑 | [模组兼容情况](docs/zh-CN/compatibility.md) |
+| 用 Mod Organizer 2 装模组、排次序 | [Mod Organizer 2](docs/zh-CN/plugins.md#mod-organizer) |
 | 写插件 | [Lua 插件](docs/zh-CN/script.md)，再查[全部函数](docs/zh-CN/script-api.md)和[参数](docs/zh-CN/parameters.md) |
 | 放进模型或动作 | [模型的读取](docs/zh-CN/model.md)和[支持的格式](docs/zh-CN/content.md#formats) |
 | 让角色走路、打斗、倒下 | [教程](docs/zh-CN/motion-tutorial.md)，再看[动作](docs/zh-CN/motion.md) |

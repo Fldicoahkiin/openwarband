@@ -50,6 +50,7 @@ If something goes wrong, [open an issue](https://github.com/Fldicoahkiin/openwar
 | You want to | Read |
 |---|---|
 | Check how many operations of your module run | [Module compatibility](docs/compatibility.md) |
+| Install and order mods with Mod Organizer 2 | [Mod Organizer 2](docs/plugins.md#mod-organizer) |
 | Write a plugin | [Plugins in Lua](docs/script.md), then look things up in [all functions](docs/script-api.md) and [parameters](docs/parameters.md) |
 | Bring in a model or a motion | [Reading models](docs/model.md) and [supported formats](docs/content.md#formats) |
 | Make a character walk, fight and fall | The [tutorial](docs/motion-tutorial.md), then [Movement](docs/motion.md) |

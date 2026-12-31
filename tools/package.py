@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Puts the programs of a release build, the examples and the documentation into one zip file.
+"""Puts the programs of a release build, the examples, the extras and the documentation into one zip file.
 Run it in the root after `cargo build --workspace --release`: python3 tools/package.py windows-x64"""
 
 import pathlib
@@ -23,7 +23,7 @@ def main(name):
     files[f"c/{LIBRARY[system]}"] = built / LIBRARY[system]
     files["c/openwarband.h"] = ROOT / "crates" / "capi" / "include" / "openwarband.h"
     files |= {text: ROOT / text for text in TEXTS}
-    for part in ("docs", "examples"):
+    for part in ("docs", "examples", "extras"):
         for path in sorted((ROOT / part).rglob("*")):
             if path.is_file() and not path.name.startswith("."):
                 files[path.relative_to(ROOT).as_posix()] = path

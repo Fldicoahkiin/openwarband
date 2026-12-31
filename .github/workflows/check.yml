@@ -29,6 +29,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Both languages of every page, and all links
         run: python3 tools/docs.py
+      - name: Warband in Mod Organizer
+        run: python3 extras/mod-organizer/test_game_warband.py
       - name: Syntax of the examples
         run: |
           sudo apt-get update -qq
