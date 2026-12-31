@@ -6,7 +6,7 @@ use crate::{
     skeleton::Skeleton,
 };
 use glam::{Affine3A, Quat, Vec3};
-use std::collections::BTreeMap;
+use std::{cell::Cell, collections::BTreeMap};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Extras {
@@ -87,6 +87,13 @@ impl Agents {
 
     pub fn extras_mut(&mut self, id: AgentId) -> &mut Extras {
         self.extras.entry(id).or_default()
+    }
+
+    /// How many movements and bones scripts have changed for everybody together. It costs one look for each person
+    /// who has anything changed.
+    pub fn changed(&self) -> (usize, usize) {
+        let all = self.extras.values().map(|own| own.personal.len() + own.turns.len()).sum();
+        (all, self.extras.len())
     }
 
     /// How much time passes for him, as a share of that for all.
@@ -190,8 +197,9 @@ impl Mission {
         }
     }
 
-    /// The first person whom a line meets, and where.
-    pub fn first_on(&self, from: Vec3, to: Vec3) -> Option<(AgentId, Vec3)> {
+    /// The first person whom a line meets, and where. Those near it cost as much as they have bones, and it stops
+    /// when there is nothing left of `most`. The second answer is what it has cost.
+    pub fn first_on(&self, from: Vec3, to: Vec3, most: u64) -> (Option<(AgentId, Vec3)>, u64) {
         /// Metres from the middle of somebody to the end of his longest limb.
         const LARGE: f32 = 3.0;
         let agents = &self.agents;
@@ -201,8 +209,11 @@ impl Mission {
             let part = ((at - from).dot(way) / way.length_squared().max(1e-6)).clamp(0.0, 1.0);
             agents.is_alive(*id) && (from + way * part).distance(at) < LARGE
         };
-        let hits = agents.iter().filter(near).filter_map(|id| {
+        let cost = Cell::new(0);
+        let affordable = agents.iter().filter(near).take_while(|_| cost.get() < most);
+        let hits = affordable.filter_map(|id| {
             let figure = self.rules.body(agents.kinds[id])?;
+            cost.set(cost.get() + figure.skeleton.bones() as u64);
             let bones = self.bones(figure, id);
             let (which, at) = crate::shape::touches([from, to], 0.0, &figure.capsules, &bones)?;
             // Where it goes in, and not where it is deepest.
@@ -211,6 +222,6 @@ impl Mission {
             Some((from.distance(at), id, at))
         });
         let nearest = hits.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        nearest.map(|(_, id, at)| (id, at))
+        (nearest.map(|(_, id, at)| (id, at)), cost.get())
     }
 }

@@ -168,7 +168,7 @@ fn the_triggers_hear_what_people_do_with_their_things() {
             "store_trigger_param_3 $thing\nscene_prop_get_num_instances $count 0\nassign $same 0\ntry_begin\neq $thing $lies\nassign $same 1\ntry_end",
         );
     let triggers = [(-57, "takes"), (-58, "puts"), (-54, "drops"), (-53, "picks")];
-    let (mut machine, global) = open("things", battle(module, &triggers));
+    let (mut machine, global) = open("handles", battle(module, &triggers));
     let mut mission = field(rules());
     mission.template = 0;
     // Nobody does anything by himself.
@@ -205,11 +205,12 @@ fn what_scripts_change_about_one_person_is_told_again() {
          set_fixed_point_multiplier 100
          agent_set_time_speed_multiplier 1 50
          agent_get_time_speed_multiplier reg4 1
-         agent_set_personal_animation 1 3 5
-         agent_get_personal_animation reg5 1 3
-         agent_get_personal_animation reg6 1 4
+         agent_set_personal_animation 1 0 1
+         agent_get_personal_animation reg5 1 0
+         agent_get_personal_animation reg6 1 7
+         agent_set_personal_animation 1 0 99
          agent_set_default_animations 1
-         agent_get_personal_animation reg7 1 3
+         agent_get_personal_animation reg7 1 0
          agent_set_current_vertical_speed 1 250
          agent_get_current_vertical_speed reg8 1
          agent_get_ground_scene_prop reg9 1
@@ -221,7 +222,7 @@ fn what_scripts_change_about_one_person_is_told_again() {
          agent_ai_get_move_target_position pos2 2",
     );
     assert!(ready.run("go"));
-    assert_eq!(registers(&ready.machine), [2, 150, 100, 50, 5, 4, 3, 250, -1]);
+    assert_eq!(registers(&ready.machine), [2, 150, 100, 50, 1, 7, 0, 250, -1]);
     let mission = ready.machine.mission.as_ref().unwrap();
     let own = mission.agents.extras(1).unwrap();
     assert_eq!((own.strikes, own.pierces), (3, u32::MAX));
