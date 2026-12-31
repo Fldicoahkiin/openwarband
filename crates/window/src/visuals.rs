@@ -180,9 +180,7 @@ impl Wearing {
             self.name_values(&pack, &mut world.parameters);
         }
         told.extend(self.choose(drawer.scene(), &mut world.parameters));
-        if self.pictures.is_multiple_of(OFTEN) || !told.is_empty() {
-            world.visuals = self.tell(&folder);
-        }
+        world.visuals = self.tell(&folder);
         told
     }
 

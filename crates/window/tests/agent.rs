@@ -69,6 +69,32 @@ async fn it_goes_upstairs_in_the_tavern() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs OPENWARBAND_GAME, a graphics card and openwarband-mcp"]
+async fn it_sees_and_changes_what_makes_the_picture() {
+    let pack = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/visuals/evening");
+    let options = ["--scene", "scn_town_1_tavern", "--agent", "test", "--visuals", pack];
+    let game = Game::start_in(&support::named("OPENWARBAND_GAME"), &options, |_| ()).await;
+    game.call("wait", json!({ "seconds": 1 })).await;
+    let before = picture(&game, "tavern-evening").await;
+    let look = json!({ "what": ["visuals"] });
+    let told = game.call("look", look.clone()).await["visuals"].clone();
+    assert_eq!(told["presets"].as_array().unwrap().len(), 2, "{told}");
+    assert_eq!(
+        (&told["effects"][0]["name"], &told["effects"][0]["on"]),
+        (&json!("evening"), &json!(true))
+    );
+    let passes = told["passes"].as_array().unwrap();
+    assert!(passes.iter().any(|pass| pass[0] == "evening.warm"), "{told}");
+    let set = json!({ "set": { "engine.visuals.evening.on": false, "engine.picture.shows": 1 } });
+    game.call("values", set).await;
+    game.call("wait", json!({ "seconds": 1 })).await;
+    let told = game.call("look", look).await["visuals"].clone();
+    assert_eq!(told["effects"][0]["on"], json!(false), "{told}");
+    assert!(picture(&game, "tavern-depth").await != before);
+    game.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and openwarband-mcp"]
 async fn it_enters_a_shed_in_the_village_and_stands_before_a_house() {
     let game = Game::start("scn_village_1", "player", |_| ()).await;
     // What a player does who does not see any shed from the start: go on a little and look again.
