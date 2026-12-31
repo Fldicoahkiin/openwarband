@@ -35,19 +35,12 @@ pub struct Layers {
 impl Layers {
     pub fn run(self) -> Result<Value> {
         self.language.as_deref().map_or_else(Language::of_the_system, Language::named).speak();
-        let own = |name| openwarband_mcp::key::usual_place().map(|path| path.with_file_name(name));
-        let plugins = match self.plugins.is_empty() {
-            true => vec![own("plugins")?],
-            false => self.plugins,
-        };
-        let places = Places {
-            game: self.game,
-            module: self.module,
-            plugins,
-            only: vec![],
-            setups: Some(self.setups.map_or_else(|| own("setups"), Ok)?),
-            setup: self.setup,
-        };
+        let mut places = Places::of(&openwarband_mcp::key::own_folder()?, &self.game, &self.module);
+        if !self.plugins.is_empty() {
+            places.plugins = self.plugins;
+        }
+        places.setups = self.setups.or(places.setups);
+        places.setup = self.setup;
         let command = match self.command.is_empty() {
             true => "list".to_owned(),
             false => self.command.join(" "),

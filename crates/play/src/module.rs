@@ -73,6 +73,8 @@ pub struct Module {
     /// It begins with the main menu, which comes back whenever nothing else goes on. Otherwise a new campaign
     /// begins at once.
     pub first_menu: bool,
+    /// Which plugins there are. The main menu says so.
+    pub(crate) plugins: String,
     /// The campaign as it was before a custom battle.
     before: Option<Box<State>>,
     /// The player wants to leave the game.
@@ -242,6 +244,7 @@ impl Module {
             saves: None,
             front: Front::Menu,
             saved: vec![],
+            plugins: String::new(),
             trouble: String::new(),
             asks: false,
             reopens: false,
@@ -606,7 +609,8 @@ impl Module {
         });
         let menu = shown(Front::Menu).then(|| {
             let version = Datum::Text(concat!("v", env!("CARGO_PKG_VERSION")).to_owned());
-            Data::from([("version".to_owned(), version)])
+            let plugins = Datum::Text(self.plugins.clone());
+            Data::from([("version".to_owned(), version), ("plugins".to_owned(), plugins)])
         });
         machine.show_screen("main_menu", menu.as_ref());
         machine.show_screen("load_game", games.as_ref());

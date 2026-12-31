@@ -16,7 +16,12 @@ use openwarband_module::{Folder, Layer, Layers, Translation};
 use openwarband_table::{Problem, meant};
 use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
-use std::{collections::BTreeSet, fmt, path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeSet,
+    fmt,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// Letters of a value that an answer shows, unless it was asked for that value alone.
 const MOST_SHOWN: usize = 300;
@@ -235,6 +240,21 @@ pub struct Places {
     pub setups: Option<PathBuf>,
     /// The setup, or the one that was used last.
     pub setup: Option<String>,
+}
+
+impl Places {
+    /// Those for a module, for every program that plays one or tells about it: the ones that the player has named, and
+    /// for all others the usual ones. `own` is the folder that the engine has for this player.
+    pub fn of(own: &Path, game: &Path, module: &str) -> Self {
+        Self {
+            game: game.to_owned(),
+            module: module.to_owned(),
+            plugins: vec![own.join("plugins")],
+            only: vec![],
+            setups: Some(own.join("setups")),
+            setup: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

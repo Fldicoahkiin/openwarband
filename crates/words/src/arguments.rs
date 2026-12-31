@@ -1,11 +1,98 @@
-//! The help of programs that are started from a command line.
+//! The arguments of programs that are started from a command line, and the help about them.
 //!
 //! The English texts are those that `clap` finds beside the arguments. A program gives the Chinese ones
 //! as a list.
 
-use crate::Language;
+use crate::{Language, Words, say};
 use clap::{Arg, ArgAction, Command};
-use std::ffi::OsString;
+use std::{ffi::OsString, fs::File, io::Read, path::Path};
+
+/// Bytes of a file with arguments.
+const LONGEST: u64 = 1 << 16;
+const FILE: &str = "arguments";
+
+/// What the argument does that [`from_files`] takes, in Chinese.
+pub const FILE_IN_CHINESE: (&str, &str) =
+    (FILE, "再从这个文件读参数，一行一个，不加引号。给启动游戏的程序用");
+
+/// The commands in the pages of this repository that start a program, for its tests: each with its arguments, without
+/// remarks and without what a shell does with the answer. `within` is a folder of the repository.
+pub fn in_pages(within: &str, program: &str) -> Vec<Vec<String>> {
+    let is_root = |folder: &&Path| folder.join("docs/zh-CN").is_dir();
+    let root = Path::new(within).ancestors().find(is_root).expect("it is in the repository");
+    let pages = [root.to_owned(), root.join("docs"), root.join("docs/zh-CN")].into_iter();
+    let pages = pages.flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten());
+    let pages = pages.map(|entry| entry.path());
+    let from_source = match program {
+        "openwarband" => "cargo run --release -- ".to_owned(),
+        program => format!("cargo run --release --bin {program} -- "),
+    };
+    let mut found = vec![];
+    for page in pages.filter(|path| path.extension().is_some_and(|ending| ending == "md")) {
+        let text = std::fs::read_to_string(&page).unwrap_or_default().replace('\r', "");
+        for block in text.split("```sh\n").skip(1).filter_map(|rest| rest.split("```").next()) {
+            for line in block.lines() {
+                let own = line.strip_prefix(&*from_source);
+                let own = own.or_else(|| line.strip_prefix(program)?.strip_prefix(' '));
+                let Some(line) = own else { continue };
+                // What a reader fills in.
+                let line =
+                    line.replace("<游戏文件夹>", "GAME").replace("<folder of the game>", "GAME");
+                let mut words = vec![program.to_owned(), String::new()];
+                let mut is_quoted = false;
+                for letter in line.chars() {
+                    match letter {
+                        '"' => is_quoted = !is_quoted,
+                        ' ' if !is_quoted => words.push(String::new()),
+                        _ => words.last_mut().expect("there is one").push(letter),
+                    }
+                }
+                let end = words.iter().position(|word| word == "#" || word == ">");
+                words.truncate(end.unwrap_or(words.len()));
+                words.retain(|word| !word.is_empty());
+                if !found.contains(&words) {
+                    found.push(words);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Tells the help about the argument that [`from_files`] takes.
+pub fn with_file(command: Command) -> Command {
+    let help = "Takes more arguments from this file, one in each line and without quotes. For programs that start the game";
+    command.arg(Arg::new(FILE).long(FILE).value_name("FILE").global(true).help(help))
+}
+
+/// Puts the lines of a file in the place of `--arguments FILE`.
+pub fn from_files(arguments: impl IntoIterator<Item = OsString>) -> Result<Vec<OsString>, Words> {
+    let (mut all, mut arguments) = (vec![], arguments.into_iter());
+    while let Some(argument) = arguments.next() {
+        let file = match argument.to_str().and_then(|text| text.strip_prefix("--arguments")) {
+            Some("") => arguments.next(),
+            Some(text) => text.strip_prefix('=').map(OsString::from),
+            None => None,
+        };
+        match file {
+            Some(file) => all.extend(lines(Path::new(&file))?),
+            None => all.push(argument),
+        }
+    }
+    Ok(all)
+}
+
+fn lines(file: &Path) -> Result<Vec<OsString>, Words> {
+    let shown = file.display();
+    let mut text = String::new();
+    let read = File::open(file).and_then(|file| file.take(LONGEST + 1).read_to_string(&mut text));
+    read.map_err(|error| say!("{shown} cannot be read: {error}", "读不了 {shown}：{error}"))?;
+    if text.len() as u64 > LONGEST {
+        return Err(say!("{shown} is too long", "{shown} 太长"));
+    }
+    let lines = text.trim_start_matches('\u{feff}').lines().filter(|line| !line.is_empty());
+    Ok(lines.map(OsString::from).collect())
+}
 
 /// The language of a program: that of `--language` if it is there, or else that of the system.
 pub fn language(arguments: impl IntoIterator<Item = OsString>) -> Language {
@@ -104,6 +191,24 @@ mod tests {
     fn the_language_can_be_said_in_two_ways() {
         assert_eq!(asked(&["openwarband", "--language", "zh"]), Language::Chinese);
         assert_eq!(asked(&["openwarband", "--language=en", "--language", "zh"]), Language::English);
+    }
+
+    #[test]
+    fn a_file_stands_for_its_lines() {
+        let file =
+            std::env::temp_dir().join(format!("openwarband-arguments-{}.txt", std::process::id()));
+        std::fs::write(&file, "\u{feff}--module\r\nProphesy of Pendor\r\n\r\n--arguments\r\n")
+            .unwrap();
+        let path = file.to_str().unwrap();
+        let read = |arguments: &[&str]| from_files(arguments.iter().map(OsString::from));
+        let all = ["game", "--module", "Prophesy of Pendor", "--arguments", "list"];
+        assert_eq!(read(&["game", "--arguments", path, "list"]).unwrap(), all);
+        assert_eq!(read(&["game", &format!("--arguments={path}"), "list"]).unwrap(), all);
+        std::fs::remove_file(&file).unwrap();
+        let told = read(&["game", "--arguments", path]).unwrap_err();
+        assert!(told.to_string().contains(path), "{told}");
+        // Without a file, clap says what is wrong.
+        assert_eq!(read(&["game", "--arguments"]).unwrap(), ["game", "--arguments"]);
     }
 
     #[test]

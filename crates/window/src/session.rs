@@ -5,9 +5,10 @@ use crate::{
     costs::Costs,
     draw::Drawer,
     editing::{Editing, Keep, Label, Portrait, Sight, Work},
-    font, looks, memory,
+    font, looks, memory, models,
     over::{Left, Over},
     people::People,
+    pictures::Pictures,
     reach::Reach,
     remaster::Remaster,
     sight,
@@ -28,6 +29,7 @@ use openwarband_screens::Shelf;
 use openwarband_site::{self as place, Bodies, Visit};
 use openwarband_stage::{
     Looks, day,
+    place::Placed,
     scene::{Place, Scene, View},
     shelf::GameShelf,
     solid::Solid,
@@ -134,35 +136,57 @@ impl Setup {
     }
 }
 
+/// The files that plugins have asked for.
+#[derive(Clone, Default)]
+pub(crate) struct Files {
+    pub library: models::Library,
+    pub pictures: Pictures,
+    pub clips: Clips,
+}
+
+/// Says which plugins there are and what has become of each.
+pub(crate) fn tell_plugins(host: &Host) {
+    println!("{}", host.told());
+    for plugin in host.plugins() {
+        let state = match plugin.status {
+            Status::Running => "runs",
+            Status::Off => "is switched off",
+            Status::Refused(_) => "is not loaded",
+            Status::Stopped(_) => "is stopped",
+        };
+        println!("{} {state}", plugin.id);
+    }
+}
+
 /// What every game of a session starts with.
-struct Start {
-    plugins: Vec<PathBuf>,
-    only: Vec<String>,
-    language: openwarband_play::Language,
-    settings: Option<PathBuf>,
-    campaign: Option<Campaign>,
-    over: Option<Over>,
+pub(crate) struct Start {
+    pub(crate) plugins: Vec<PathBuf>,
+    pub(crate) only: Vec<String>,
+    pub(crate) language: openwarband_play::Language,
+    pub(crate) settings: Option<PathBuf>,
+    pub(crate) campaign: Option<Campaign>,
+    pub(crate) over: Option<Over>,
     /// What its screens are made of.
-    shelf: Option<Rc<GameShelf>>,
-    solid: Option<Solid>,
+    pub(crate) shelf: Option<Rc<GameShelf>>,
+    pub(crate) solid: Option<Solid>,
     /// What stops people in the place. It is the first shape of every game, and so has the same number.
-    ground: Cell<Option<ShapeId>>,
+    pub(crate) ground: Cell<Option<ShapeId>>,
     /// What the surfaces of the place look like.
-    looks: Rc<Looks>,
-    listening: Listening,
+    pub(crate) looks: Rc<Looks>,
+    pub(crate) listening: Listening,
 }
 
 impl Start {
     /// A game before its first step. True if there is no place and no plugin has made one either,
     /// and it has got the yard.
-    fn play(
+    pub(crate) fn play(
         &self,
-        drawer: &Drawer,
-        clips: &Clips,
+        files: &Files,
+        placed: Option<&Placed>,
         values: Option<Settings>,
     ) -> Result<(Play, bool)> {
-        let (reader, clips) = (drawer.library.clone(), clips.clone());
-        let (pictures, names) = (drawer.pictures.clone(), drawer.library.clone());
+        let Files { library, pictures, clips } = files.clone();
+        let (reader, names) = (library.clone(), library.clone());
         let options = Options {
             folders: self.plugins.clone(),
             only: self.only.clone(),
@@ -212,10 +236,10 @@ impl Start {
             if let Some(module) = module {
                 world.enter(module);
             }
-            if let (Some(solid), Some(placed)) = (&self.solid, drawer.placed()) {
+            if let (Some(solid), Some(placed)) = (&self.solid, placed) {
                 self.ground.set(Some(place::fill(world, placed, solid)));
             }
-            looks::show(world, &self.looks, &drawer.library);
+            looks::show(world, &self.looks, &library);
         })?;
         // A module comes to a place of its own.
         let bare = self.shelf.is_none() && {
@@ -226,7 +250,7 @@ impl Start {
             let (yard, mut world) = (Yard::new(), host.world_mut());
             world.scene.add_shape(&yard.corners(), "stone");
             let stones = Looks::plain("stone", &yard.vertices);
-            looks::show(&mut world, &Rc::new(stones), &drawer.library);
+            looks::show(&mut world, &Rc::new(stones), &library);
         }
         Ok((Play::new(host), bare))
     }
@@ -317,7 +341,12 @@ impl<'a> Session<'a> {
         let values = values.map(|replay| replay.settings.clone());
         let left = start.over.as_ref().and_then(|over| over.left.as_ref());
         let values = values.or(left.map(|left| left.values.clone()));
-        let (mut play, bare) = start.play(&drawer, &clips, values)?;
+        let files = Files {
+            library: drawer.library.clone(),
+            pictures: drawer.pictures.clone(),
+            clips: clips.clone(),
+        };
+        let (mut play, bare) = start.play(&files, drawer.placed(), values)?;
         if let Some(replay) = &setup.replay {
             play.replay(replay);
         }
@@ -362,17 +391,17 @@ impl<'a> Session<'a> {
             session.show_again()?;
         }
         session.report(None);
-        for plugin in session.play.plugins.plugins() {
-            let state = match plugin.status {
-                Status::Running => "runs",
-                Status::Off => "is switched off",
-                Status::Refused(_) => "is not loaded",
-                Status::Stopped(_) => "is stopped",
-            };
-            println!("{} {state}", plugin.id);
-        }
+        tell_plugins(&session.play.plugins);
         println!("{} triangles in the way", session.play.plugins.world().scene.triangles());
         Ok(session)
+    }
+
+    fn files(&self) -> Files {
+        Files {
+            library: self.drawer.library.clone(),
+            pictures: self.drawer.pictures.clone(),
+            clips: self.clips.clone(),
+        }
     }
 
     /// Prints what plugins have written and what went wrong with them, and tells it to the agent.
@@ -442,7 +471,6 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
-    /// Whether the player has chosen to leave the game.
     /// The module as the saved game needs it that the player has chosen, for another session. If that game cannot
     /// go on, the player is told why, and this session does. `agent` is whether agents still get in.
     pub fn reopening(&mut self, agent: bool) -> Option<Over> {
@@ -461,6 +489,7 @@ impl<'a> Session<'a> {
         }
     }
 
+    /// Whether the player has chosen to leave the game.
     pub fn quits(&self) -> bool {
         self.play.plugins.world().module.as_ref().is_some_and(|module| module.quits)
     }
@@ -823,7 +852,8 @@ impl Engine for Session<'_> {
     }
 
     fn fresh(&mut self, values: Settings) -> Result<Play> {
-        let (mut play, _) = self.start.play(&self.drawer, &self.clips, Some(values))?;
+        let files = self.files();
+        let (mut play, _) = self.start.play(&files, self.drawer.placed(), Some(values))?;
         play.record();
         Ok(play)
     }

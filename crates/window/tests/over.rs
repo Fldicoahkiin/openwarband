@@ -107,7 +107,7 @@ fn games_from_before_there_were_setups_come_along() {
         online: None,
         join: None,
     };
-    let settings = over.keep(&mut campaign, &old).unwrap();
+    let settings = over.keep(&mut campaign, Some(&old)).unwrap();
     assert_eq!(settings, Some(setup.settings_file()));
     assert_eq!(campaign.saves, Some(setup.saves_folder()));
     assert_eq!(setup.saves(), ["one", "two"]);

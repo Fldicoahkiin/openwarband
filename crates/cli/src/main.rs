@@ -3,7 +3,7 @@
 mod layers;
 
 use anyhow::{Context, Result};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use layers::Layers;
 use openwarband::{
     Fire, day, packing,
@@ -22,6 +22,7 @@ use openwarband_render::{
 };
 use openwarband_table::{By, Given, Parameters};
 use openwarband_version::VERSION;
+use openwarband_words::arguments;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -599,7 +600,12 @@ fn run(command: Command) -> Result<Value> {
 }
 
 fn main() -> ExitCode {
-    match run(Arguments::parse().command) {
+    let run = || {
+        let given = arguments::from_files(std::env::args_os()).map_err(anyhow::Error::msg)?;
+        let matches = arguments::with_file(Arguments::command()).get_matches_from(given);
+        run(Arguments::from_arg_matches(&matches)?.command)
+    };
+    match run() {
         Ok(value) => {
             println!("{value:#}");
             ExitCode::SUCCESS

@@ -1,7 +1,7 @@
 //! Runs plugins: in a window, or without one for tests and pictures.
 
 use anyhow::{Context, Result, bail, ensure};
-use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum};
+use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum, parser::ValueSource};
 use openwarband_agent::{Access, Agent, Next, Opening};
 use openwarband_play::{Language, Places, Recording, Ticks};
 use openwarband_render::{Api, DeviceOptions};
@@ -9,6 +9,7 @@ use openwarband_site::Visit;
 use openwarband_stage::scene::{Place, View};
 use openwarband_version::VERSION;
 use openwarband_window::{
+    blind,
     editing::Keep,
     over::Over,
     session::{Campaign, Join, Session, Setup},
@@ -16,7 +17,7 @@ use openwarband_window::{
     visuals::Wanted,
     window,
 };
-use openwarband_words::{arguments, say};
+use openwarband_words::{Words, arguments, say};
 use std::{path::PathBuf, time::Duration};
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -71,6 +72,13 @@ struct Arguments {
     /// given, and the last one that has something counts. See `docs/remaster.md`.
     #[arg(long, value_name = "FOLDER")]
     remaster: Vec<PathBuf>,
+    /// The folder in which the player keeps his plugins, in place of the usual one. Unlike the folders above, it
+    /// leaves the main menu where it is.
+    #[arg(long = "plugins", value_name = "FOLDER", requires = "game")]
+    kept: Option<PathBuf>,
+    /// The folder with the setups of all modules, in place of the usual one.
+    #[arg(long, value_name = "FOLDER", requires = "game")]
+    setups: Option<PathBuf>,
     /// One of the presets of that pack. The first if left out.
     #[arg(long, requires = "visuals")]
     preset: Option<String>,
@@ -171,6 +179,9 @@ struct Arguments {
     /// called for this long.
     #[arg(long, value_name = "SECONDS")]
     headless: Option<f64>,
+    /// Without a window: needs no graphics card, and leaves out the scenes of the game. For tests of plugins.
+    #[arg(long, requires = "headless", conflicts_with_all = ["at", "scene", "agent", "visuals", "tape", "replay", "record"])]
+    blind: bool,
     /// Lets an AI agent on this machine play, over MCP. See `docs/ai.md`.
     #[arg(long, value_name = "ACCESS", conflicts_with_all = ["replay", "picture", "at"])]
     agent: Option<Allowed>,
@@ -191,12 +202,63 @@ struct Arguments {
     out: PathBuf,
 }
 
+/// What the window begins with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opens {
+    /// The main menu of the module.
+    Menu,
+    /// The same, on the way to a server.
+    Server,
+    /// A new campaign of the module.
+    Campaign,
+    Scene,
+    /// An empty place to try plugins in.
+    Yard,
+}
+
+impl Arguments {
+    /// `is_written` says that the game stands among the arguments, and not only in the surroundings of the program.
+    fn opens(&self, is_written: bool) -> Opens {
+        let has_game = self.game.is_some() && (is_written || self.plugins.is_empty());
+        match (self.campaign, &self.scene) {
+            (true, _) => Opens::Campaign,
+            (_, Some(_)) => Opens::Scene,
+            _ if self.connect.is_some() => Opens::Server,
+            _ if has_game => Opens::Menu,
+            _ => Opens::Yard,
+        }
+    }
+
+    fn told(&self, opens: Opens) -> Words {
+        let module = &self.module;
+        match opens {
+            Opens::Menu => say!("the main menu of {module}", "打开 {module} 的主菜单"),
+            Opens::Server => {
+                let address = self.connect.as_deref().unwrap_or_default();
+                say!("the server {address}, with {module}", "用 {module} 连接服务器 {address}")
+            }
+            Opens::Campaign => say!("a new campaign of {module}", "开始 {module} 的新战役"),
+            Opens::Scene => {
+                let scene = self.scene.as_deref().unwrap_or_default();
+                say!("the scene {scene} of {module}", "打开 {module} 的场景 {scene}")
+            }
+            Opens::Yard => say!(
+                "an empty yard to try plugins in. With --game FOLDER, the main menu of the game opens",
+                "打开试插件用的空院子。加上 --game 游戏文件夹，就打开游戏的主菜单"
+            ),
+        }
+    }
+}
+
 const ABOUT: &str = "从主菜单开始玩一个模组，或者运行一个文件夹里的插件。点一下窗口，鼠标就归游戏。按 Esc 收回鼠标，再按一次关闭窗口。";
 
 /// What the arguments do, in Chinese.
 const CHINESE: &[(&str, &str)] = &[
     ("plugins", "放着插件的文件夹，每个插件各占一个文件夹；也可以直接写某个插件的文件夹"),
     ("api", "用什么画图"),
+    ("kept", "玩家放插件的文件夹，代替平常那个。和直接写文件夹不同，主菜单照样打开"),
+    ("setups", "放所有模组配置的文件夹，代替平常那个"),
+    arguments::FILE_IN_CHINESE,
     (
         "visuals",
         "改变画面的画面包，写它的文件夹。保存其中的文件后会重新读。见 `docs/zh-CN/visuals.md`",
@@ -248,6 +310,7 @@ const CHINESE: &[(&str, &str)] = &[
     ("tape", "没有窗口时，把会听到的声音写成 WAV 文件"),
     ("validate", "让显卡驱动检查每一次调用，并写出它发现的问题。需要验证层或调试层"),
     ("headless", "不开窗口，尽快跑完这么多秒。和 --agent 一起用时，跑到这么久没有 AI 调用为止"),
+    ("blind", "没有窗口时，连显卡也不用，跳过游戏的场景。给插件的测试用"),
     (
         "agent",
         "让这台机器上的 AI 通过 MCP 来玩：player 只有玩家看得到、做得到的，test 是除了改场景以外的全部，editor 还能改场景。见 `docs/zh-CN/ai.md`",
@@ -274,7 +337,9 @@ fn size(text: &str) -> Result<[u32; 2], String> {
 fn folders(paths: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<String>)> {
     let (mut folders, mut only) = (vec![], vec![]);
     for path in paths {
-        let path = path.canonicalize().with_context(|| path.display().to_string())?;
+        // Where a mod manager lays several folders over each other, only the path by which they were named leads to
+        // all of them.
+        let path = std::path::absolute(path).with_context(|| path.display().to_string())?;
         ensure!(path.is_dir(), "{} is not a folder", path.display());
         if openwarband_layers::is_plugin(&path) {
             let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
@@ -315,16 +380,23 @@ fn opening(arguments: &Arguments) -> Result<Option<Opening>> {
 }
 
 fn main() -> Result<()> {
-    let language = arguments::language(std::env::args_os());
+    let given = arguments::from_files(std::env::args_os());
+    let given = given.map_err(anyhow::Error::msg)?;
+    let language = arguments::language(given.iter().cloned());
     language.speak();
+    let command = arguments::with_file(Arguments::command());
     let command = match language {
-        Language::English => Arguments::command(),
-        Language::Chinese => arguments::in_chinese(Arguments::command(), ABOUT, CHINESE),
+        Language::English => command,
+        Language::Chinese => arguments::in_chinese(command, ABOUT, CHINESE),
     };
-    let arguments = Arguments::from_arg_matches(&command.get_matches())?;
+    let matches = command.get_matches_from(given);
+    let is_written = matches.value_source("game") == Some(ValueSource::CommandLine);
+    let arguments = Arguments::from_arg_matches(&matches)?;
+    let opens = arguments.opens(is_written);
     let agent = opening(&arguments)?;
     let (mut plugins, only) = folders(&arguments.plugins)?;
     println!("OpenWarband {VERSION}");
+    println!("{}", arguments.told(opens));
     let replay = arguments.replay.as_deref().map(Recording::read).transpose()?;
     if let Some(Recording { engine, .. }) = replay.as_ref().filter(|r| !r.engine.is_empty()) {
         println!("recorded with OpenWarband {engine}");
@@ -348,9 +420,8 @@ fn main() -> Result<()> {
         }
         _ => None,
     };
-    let has_menu = plugins.is_empty() || arguments.connect.is_some();
-    let first_menu = has_menu && arguments.scene.is_none() && !arguments.campaign;
-    let game = arguments.game.as_ref().filter(|_| arguments.campaign || first_menu);
+    let first_menu = matches!(opens, Opens::Menu | Opens::Server);
+    let game = arguments.game.as_ref().filter(|_| first_menu || opens == Opens::Campaign);
     let speech = arguments.language.map_or(language, Language::from);
     let usual = match speech {
         Language::English => "en",
@@ -375,36 +446,37 @@ fn main() -> Result<()> {
     });
     let mut campaign = campaign.transpose()?;
     let plays = campaign.is_some();
-    // Pictures and replays leave what the player has chosen and saved alone.
+    // Runs without a window have the plugins that the player has chosen, and leave his settings and saved games alone.
     let player = arguments.headless.is_none() && arguments.picture.is_none() && replay.is_none();
-    let looks = player || agent.is_some() || arguments.setup.is_some() || arguments.load.is_some();
     // A module of one's own that is being changed is shown as it is.
     let as_it_is = matches!(keep, Some(Keep::Module));
     let game =
         arguments.game.as_ref().filter(|_| (arguments.scene.is_some() || plays) && !as_it_is);
     let over = game.map(|game| -> Result<Over> {
-        let own = openwarband_mcp::key::usual_place()?;
-        // Those of the player, unless he names others.
-        if player && plugins.is_empty() && own.with_file_name("plugins").is_dir() {
-            plugins.push(own.with_file_name("plugins"));
+        let own = openwarband_mcp::key::own_folder()?;
+        let mut places = Places::of(&own, game, &arguments.module);
+        // Those that were written count, then the folder that was named, and without both the usual one.
+        if !plugins.is_empty() {
+            places.plugins.clear();
         }
-        let places = Places {
-            game: game.clone(),
-            module: arguments.module.clone(),
-            plugins: plugins.clone(),
-            only: only.clone(),
-            setups: looks.then(|| own.with_file_name("setups")),
-            setup: arguments.setup.clone(),
-        };
+        if let Some(kept) = &arguments.kept {
+            places.plugins = vec![kept.clone()];
+        }
+        places.plugins.append(&mut plugins);
+        plugins.clone_from(&places.plugins);
+        places.only.clone_from(&only);
+        places.setups = arguments.setups.clone().or(places.setups);
+        places.setup.clone_from(&arguments.setup);
         Over::open(places, arguments.load.as_deref())
     });
     let over = over.transpose()?;
-    // An agent without a window looks at the setup, and leaves the games of the player alone.
     let own = over.as_ref().filter(|_| player).zip(campaign.as_mut());
-    let old = openwarband_mcp::key::usual_place()?.with_file_name("saves");
-    let settings = own.map(|(over, campaign)| over.keep(campaign, &old.join(&arguments.module)));
+    // Saved games from before there were setups come along into the usual place.
+    let old = openwarband_mcp::key::usual_place()?.with_file_name("saves").join(&arguments.module);
+    let old = arguments.setups.is_none().then_some(&*old);
+    let settings = own.map(|(over, campaign)| over.keep(campaign, old));
     let settings = settings.transpose()?.flatten();
-    let by_hand = arguments.edit.is_some();
+    let (by_hand, blind) = (arguments.edit.is_some(), arguments.blind);
     let setup = Setup {
         plugins,
         only,
@@ -461,7 +533,10 @@ fn main() -> Result<()> {
         return run.join().unwrap_or_else(|_| bail!("ended by a panic"));
     }
     at.sort_by(f64::total_cmp);
-    let run = thread.spawn(move || headless(setup, seconds, rate, &at, &out))?;
+    let run = thread.spawn(move || match blind {
+        true => blind::run(setup, seconds, rate),
+        false => headless(setup, seconds, rate, &at, &out),
+    })?;
     run.join().unwrap_or_else(|_| bail!("ended by a panic"))
 }
 
@@ -536,9 +611,91 @@ fn headless(
 
 #[test]
 fn every_argument_is_explained_in_both_languages() {
-    let command = Arguments::command();
+    let command = arguments::with_file(Arguments::command());
     assert_eq!(arguments::untranslated(&command, CHINESE), [""; 0]);
     let silent = command.get_arguments().find(|argument| argument.get_help().is_none());
     assert_eq!(silent.map(|argument| argument.get_id().as_str()), None);
     arguments::in_chinese(command, ABOUT, CHINESE).debug_assert();
+}
+
+#[cfg(test)]
+fn opened(command: &[String], game: Option<&str>) -> (Arguments, Opens) {
+    let matches = Arguments::command().try_get_matches_from(command);
+    let matches = matches.unwrap_or_else(|error| panic!("{command:?}: {error}"));
+    let is_written = matches.value_source("game") == Some(ValueSource::CommandLine);
+    let mut arguments = Arguments::from_arg_matches(&matches).unwrap();
+    let own = arguments.game.take().filter(|_| is_written);
+    arguments.game = own.or(game.map(PathBuf::from));
+    let opens = arguments.opens(is_written);
+    (arguments, opens)
+}
+
+/// Whoever writes another command into the pages says here what it opens.
+#[test]
+fn every_command_in_the_pages_opens_what_they_say() {
+    const PLUGIN: &str = "examples/plugins/blockman --game C:\\Warband --scene scn_village_1";
+    const GAME: &str = "--game C:/Games/MountBlade Warband";
+    let wanted = [
+        ("plugins".to_owned(), Opens::Yard),
+        ("plugins/pillar".into(), Opens::Yard),
+        ("plugins/walker".into(), Opens::Yard),
+        ("examples/plugins/brawl".into(), Opens::Yard),
+        ("examples/plugins/ember".into(), Opens::Yard),
+        ("examples/plugins/landing".into(), Opens::Yard),
+        ("--game C:\\Warband --module Native".into(), Opens::Menu),
+        ("--game C:\\Warband --module Prophesy of Pendor".into(), Opens::Menu),
+        ("--game C:\\Warband --setup hard".into(), Opens::Menu),
+        ("--game C:\\Warband --load autumn".into(), Opens::Menu),
+        (format!("{GAME} --module Native"), Opens::Menu),
+        (format!("{GAME} --module MyModule"), Opens::Menu),
+        ("plugins --game C:\\Warband --module Native".into(), Opens::Menu),
+        (
+            "--game /path/to/MountBlade Warband --module Native --connect 192.168.1.20 --name Ada"
+                .into(),
+            Opens::Server,
+        ),
+        ("plugins --game C:\\Warband --campaign --module Native".into(), Opens::Campaign),
+        (
+            "examples/plugins/battle --game GAME --campaign --scene scn_quick_battle_scene_1"
+                .into(),
+            Opens::Campaign,
+        ),
+        ("plugins --game C:\\Warband --scene scn_village_1".into(), Opens::Scene),
+        (format!("{PLUGIN} --edit"), Opens::Scene),
+        (format!("{PLUGIN} --agent player"), Opens::Scene),
+        (format!("{PLUGIN} --agent editor"), Opens::Scene),
+        (format!("{PLUGIN} --agent editor --edit MyModule"), Opens::Scene),
+        (format!("examples/plugins/blockman {GAME} --scene scn_town_1_tavern"), Opens::Scene),
+        (format!("{GAME} --scene scn_village_1 --remaster my-remaster"), Opens::Scene),
+        (
+            format!(
+                "{GAME} --scene scn_town_1_tavern --visuals examples/visuals/evening --preset hazy"
+            ),
+            Opens::Scene,
+        ),
+    ];
+    let found = arguments::in_pages(env!("CARGO_MANIFEST_DIR"), "openwarband-window");
+    for command in &found {
+        let shown = command[1..].join(" ");
+        let known = wanted.iter().find(|(own, _)| *own == shown);
+        assert_eq!(Some(opened(command, None).1), known.map(|known| known.1), "{shown}");
+    }
+    let is_there = |own: &String| found.iter().any(|command| command[1..].join(" ") == *own);
+    let gone: Vec<_> = wanted.iter().filter(|(own, _)| !is_there(own)).collect();
+    assert!(gone.is_empty(), "no page has {gone:?}");
+}
+
+#[test]
+fn a_folder_with_plugins_does_not_take_the_main_menu_away() {
+    let line = |text: &str| -> Vec<String> {
+        ["game"].into_iter().chain(text.split(' ')).map(str::to_owned).collect()
+    };
+    let opens = |text: &str, game| opened(&line(text), game).1;
+    assert_eq!(opens("plugins --game G --module Native", None), Opens::Menu);
+    assert_eq!(opens("--plugins plugins --setups setups --game G", None), Opens::Menu);
+    // Whoever has told his system once where the game is still tries plugins out in the yard.
+    assert_eq!(opens("plugins", Some("G")), Opens::Yard);
+    assert_eq!(opens("--module Native", Some("G")), Opens::Menu);
+    let (arguments, opens) = opened(&line("plugins"), None);
+    assert!(arguments.told(opens).to_string().contains("--game"));
 }

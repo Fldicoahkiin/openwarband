@@ -17,6 +17,11 @@ pub struct Key {
 
 /// Where the file is if nobody says otherwise.
 pub fn usual_place() -> Result<PathBuf> {
+    Ok(own_folder()?.join("agent.json"))
+}
+
+/// The folder in which the engine keeps what belongs to this player.
+pub fn own_folder() -> Result<PathBuf> {
     let folder = if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
     } else if cfg!(target_os = "macos") {
@@ -26,10 +31,7 @@ pub fn usual_place() -> Result<PathBuf> {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".local/state")))
     };
-    Ok(folder
-        .context("this user has no folder for programs")?
-        .join("openwarband")
-        .join("agent.json"))
+    Ok(folder.context("this user has no folder for programs")?.join("openwarband"))
 }
 
 impl Key {

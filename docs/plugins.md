@@ -52,7 +52,9 @@ The game needs nothing else:
 openwarband-window --game C:\Warband --module "Prophesy of Pendor"
 ```
 
-In the repository, write `cargo run --release --` for `openwarband`, and `cargo run --release --bin openwarband-window --` for `openwarband-window`. For plugins that lie elsewhere, the command line takes `--plugins FOLDER`, and the window simply takes the folder.
+The bottom of the main menu says which plugins are loaded, and so does the terminal. If there are none, it says in which folder they were looked for.
+
+In the repository, write `cargo run --release --` for `openwarband`, and `cargo run --release --bin openwarband-window --` for `openwarband-window`. For plugins that lie elsewhere, both programs take `--plugins FOLDER`.
 
 [`examples/changes/moon_guard`](../examples/changes/moon_guard/changes.lua) is a whole example: it changes the price of an item, adds a kind of soldier, and gives three of them to the player at the start. It works in Native, Prophesy of Pendor and Viking Conquest.
 
@@ -257,7 +259,7 @@ openwarband-window --game C:\Warband --setup hard
 openwarband-window --game C:\Warband --load autumn
 ```
 
-Without any it is `default`. As long as a setup has no order of its own, `plugins.txt` in the folder of the plugins counts.
+`--setups FOLDER` keeps all setups elsewhere. Without any it is `default`. As long as a setup has no order of its own, `plugins.txt` in the folder of the plugins counts.
 
 A saved game knows which plugins were on and what they have added. When it goes on:
 
@@ -306,8 +308,6 @@ openwarband layers --game C:\Warband --module "Prophesy of Pendor" export "Pendo
 ```
 
 This writes a new module into `Modules` with all changes of the plugins in it. It does not need OpenWarband, and is meant for WSE2. A folder that is there is never written over. The Lua code of plugins is not in it, and the answer says which ones have some. The original only divides a line at a space, so a long Chinese text for WSE2 needs one between any two letters.
-
-- [ ] An exported module has been played in WSE2.
 
 <a id="mistakes"></a>
 ## Mistakes

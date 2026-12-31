@@ -573,12 +573,13 @@ hero/main.lua:42: body:pose: number 17 of values is NaN (bone 2 "head", turn w)
 ```sh
 openwarband-window plugins                    # 一个文件夹里的全部插件
 openwarband-window plugins/pillar             # 只运行其中一个
+openwarband-window plugins --game C:\Warband --module Native    # 从主菜单开始，带上这些插件
 openwarband-window plugins --game C:\Warband --campaign --module Native
 openwarband-window plugins --game C:\Warband --scene scn_village_1
 openwarband-window --game C:\Warband --module Native            # 打开模组的主菜单
 ```
 
-点一下窗口，鼠标归游戏；按 Esc 还回来；再按一次关窗。没有插件带来地面时，会有一个带台阶、斜坡和墙的院子。`--scene` 改为搭出游戏文件里的一个场景，样子和游戏里一样，镜头从第一个入口点开始。
+点一下窗口，鼠标归游戏；按 Esc 还回来；再按一次关窗。没写 `--game` 时打开试插件用的地方：没有插件带来地面，就有一个带台阶、斜坡和墙的院子。每次启动先写出打开的是什么、载入了哪些插件，一个都没有时写明从哪个文件夹找的。`--scene` 改为搭出游戏文件里的一个场景，样子和游戏里一样，镜头从第一个入口点开始。
 
 | | |
 |---|---|
@@ -586,6 +587,7 @@ openwarband-window --game C:\Warband --module Native            # 打开模组�
 | `--replay 文件` | 重放 |
 | `--rate 15` | 每秒多少帧。不写时每帧等屏幕刷新 |
 | `--headless 10 --at 1.5,4 --out 文件夹` | 不开窗口，尽快跑完十秒，并在两个时刻各出一张图。结束时写出插件里的身体最低和最远到过哪里，有没有掉出场景、第几步掉出去、有没有回来。每满一小时回收一次 Lua 的垃圾，写出 Lua、引擎和显卡驱动各占多少内存 |
+| `--headless 2 --blind` | 连显卡也不用，跳过游戏的场景，其余都照常跑。测试插件时用 |
 | `--close-after 8` | 八秒后关窗，并写出每帧用了多久 |
 | `--hour 22`、`--grass 0.5`、`--module Native` | 场景用的：几点钟，长多少草，是哪个模组的 |
 | `--solid` | 不画场景，只用纯色画出[什么挡路](places.md#what-stops-people) |

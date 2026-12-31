@@ -572,12 +572,13 @@ A pattern for `string.find` that tries very many ways, or another single call in
 ```sh
 openwarband-window plugins                    # all plugins in a folder
 openwarband-window plugins/pillar             # one of them
+openwarband-window plugins --game C:\Warband --module Native    # from the main menu on, with these plugins
 openwarband-window plugins --game C:\Warband --campaign --module Native
 openwarband-window plugins --game C:\Warband --scene scn_village_1
 openwarband-window --game C:\Warband --module Native            # the main menu of a module
 ```
 
-A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. If no plugin brings ground, there is a yard with stairs, a ramp and walls. `--scene` puts up a scene from the files of the game instead, as the game shows it, and the camera starts at the first entry point.
+A click gives the mouse to the game, Escape gives it back, and Escape once more closes the window. Without `--game`, a place to try plugins in opens: if none of them brings ground, it is a yard with stairs, a ramp and walls. At each start, the program first says what it opens and which plugins it has loaded, or in which folder it has looked for them. `--scene` puts up a scene from the files of the game instead, as the game shows it, and the camera starts at the first entry point.
 
 | | |
 |---|---|
@@ -585,6 +586,7 @@ A click gives the mouse to the game, Escape gives it back, and Escape once more 
 | `--replay file` | Plays it again |
 | `--rate 15` | Pictures a second. Without it, each one waits for the screen |
 | `--headless 10 --at 1.5,4 --out folder` | Ten seconds without a window, as fast as it can, with pictures of two moments. At the end it says how low and how far the bodies of plugins have been, and which of them fell out of the scene, when, and whether they came back. At every full hour it clears the garbage of Lua away, and says how much memory Lua, the engine and the graphics driver have |
+| `--headless 2 --blind` | Needs no graphics card either, and leaves out the scenes of the game. Everything else runs as usual. For testing plugins |
 | `--close-after 8` | Closes the window after eight seconds and prints how long the pictures took |
 | `--hour 22`, `--grass 0.5`, `--module Native` | For the scene: the hour of the day, how much grass grows, and the module that it is from |
 | `--solid` | Shows [what stops people](places.md#what-stops-people) in the scene instead of the scene, in plain colours |

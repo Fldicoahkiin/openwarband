@@ -25,7 +25,7 @@ openwarband-render.workspace = true
 openwarband-stage.workspace = true
 openwarband-table = { path = "../table" }
 openwarband-version.workspace = true
-openwarband-words.workspace = true
+openwarband-words = { workspace = true, features = ["clap"] }
 
 [dev-dependencies]
 openwarband-module.workspace = true

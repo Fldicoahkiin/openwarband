@@ -52,7 +52,9 @@ openwarband layers --game C:\Warband --module "Prophesy of Pendor" who itm_long_
 openwarband-window --game C:\Warband --module "Prophesy of Pendor"
 ```
 
-在仓库里运行时，`openwarband` 写成 `cargo run --release --`，`openwarband-window` 写成 `cargo run --release --bin openwarband-window --`。插件放在别处时，命令行加 `--plugins 文件夹`，窗口程序直接写文件夹。
+主菜单最下面写着载入了哪些插件，终端里也有。一个都没有时，写的是从哪个文件夹找的。
+
+在仓库里运行时，`openwarband` 写成 `cargo run --release --`，`openwarband-window` 写成 `cargo run --release --bin openwarband-window --`。插件放在别处时，两个程序都加 `--plugins 文件夹`。
 
 [`examples/changes/moon_guard`](../../examples/changes/moon_guard/changes.lua) 是一个完整的例子：改一件物品的价，加一个兵种，开局时把三个这种兵交给玩家。Native、《潘德的预言》和《维京征服》都能用。
 
@@ -257,7 +259,7 @@ openwarband-window --game C:\Warband --setup hard
 openwarband-window --game C:\Warband --load autumn
 ```
 
-没有做过配置时用 `default`。配置里还没有自己的次序时，用插件文件夹里的 `plugins.txt`。
+`--setups 文件夹` 把全部配置放到别处。没有做过配置时用 `default`。配置里还没有自己的次序时，用插件文件夹里的 `plugins.txt`。
 
 存档记着当时开着哪些插件，以及它们加了什么。接着玩时：
 
@@ -306,8 +308,6 @@ openwarband layers --game C:\Warband --module "Prophesy of Pendor" export "Pendo
 ```
 
 它在 `Modules` 里写出一个新的模组，插件的改动都已经合进去，不需要 OpenWarband，给 WSE2 用。已有的文件夹不会覆盖。插件的 Lua 代码不在里面，回答里会写明是哪几个。原版只在空格处换行，要在 WSE2 里显示的中文长句，字和字之间加上空格。
-
-- [ ] 在 WSE2 里实际跑一遍导出的模组。
 
 <a id="mistakes"></a>
 ## 写错的时候

@@ -700,6 +700,49 @@ impl Host {
         for group in groups {
             self.replace(&group);
         }
+        let told = self.told().to_string();
+        if let Some(module) = &mut self.world_mut().module {
+            module.plugins = told;
+        }
+    }
+
+    /// Which plugins there are, for the player: those that run, and those that do not, or where they were looked for.
+    pub fn told(&self) -> Words {
+        const MOST: usize = 12;
+        let names = |wanted: fn(&Status) -> bool| {
+            let all: Vec<String> = (self.plugins())
+                .filter(|plugin| wanted(plugin.status))
+                .map(|plugin| plugin.manifest.map_or(plugin.id.to_owned(), |m| m.name.to_string()))
+                .collect();
+            let more = if all.len() > MOST { "…" } else { "" };
+            let shown = &all[..all.len().min(MOST)];
+            Words {
+                en: format!("{}{more}", shown.join(", ")),
+                zh: format!("{}{more}", shown.join("、")),
+            }
+        };
+        let runs = names(|status| matches!(status, Status::Running));
+        let fails = names(|status| matches!(status, Status::Refused(_) | Status::Stopped(_)));
+        let off = names(|status| matches!(status, Status::Off));
+        let mut told = vec![];
+        if !runs.en.is_empty() {
+            told.push(say!("plugins: {runs}", "插件：{runs}", runs = runs));
+        }
+        if !fails.en.is_empty() {
+            told.push(say!("not loaded: {fails}", "没有载入：{fails}", fails = fails));
+        }
+        if !off.en.is_empty() {
+            told.push(say!("switched off: {off}", "关着：{off}", off = off));
+        }
+        if told.is_empty() {
+            let folders = self.options.folders.iter().map(|folder| folder.display().to_string());
+            let folders = folders.collect::<Vec<_>>().join(", ");
+            return say!("no plugins in {folders}", "{folders} 里没有插件");
+        }
+        let joined = |pick: fn(&Words) -> &str, with: &str| {
+            told.iter().map(pick).collect::<Vec<_>>().join(with)
+        };
+        Words { en: joined(|w| &w.en, " · "), zh: joined(|w| &w.zh, " · ") }
     }
 
     /// Loads these anew. If one of them fails that was running, all that were running stay.

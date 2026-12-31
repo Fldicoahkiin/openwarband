@@ -54,12 +54,12 @@ impl Over {
 
     /// Lets a campaign of the player keep its games in the setup, and gives the file for his settings. Saved games
     /// in the folder `old`, from before there were setups, come along.
-    pub fn keep(&self, campaign: &mut Campaign, old: &Path) -> Result<Option<PathBuf>> {
+    pub fn keep(&self, campaign: &mut Campaign, old: Option<&Path>) -> Result<Option<PathBuf>> {
         let Some(setup) = self.desk.setup() else { return Ok(None) };
         std::fs::create_dir_all(setup.folder())?;
         campaign.saves = Some(setup.saves_folder());
         let usual = setup.usual();
-        let count = usual.take_saves(old).map_err(anyhow::Error::msg)?;
+        let count = old.map_or(Ok(0), |old| usual.take_saves(old)).map_err(anyhow::Error::msg)?;
         if count > 0 {
             let folder = usual.saves_folder();
             let folder = folder.display();
