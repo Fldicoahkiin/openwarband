@@ -4,8 +4,8 @@ use glam::{Mat3, Vec2, Vec3};
 use openwarband_assets as assets;
 use openwarband_mission::{
     Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Carry, Clips, Effect, Figure, Frame,
-    Gear, Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side,
-    Skeleton, Status, Way, behavior,
+    Gear, Ground, Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook,
+    STEP, Side, Skeleton, Status, Touch, Way, behavior,
 };
 use std::{f32::consts::FRAC_PI_2, sync::Arc};
 
@@ -409,4 +409,55 @@ fn soldiers_get_on_and_off_as_they_are_told() {
     tell(&mut field, 2);
     field.step(6.0);
     assert_eq!(field.0.agents.riding[man].horse, None);
+}
+
+/// Level ground with walls that run from the south to the north, by how far they are in the east.
+struct Walls(Vec<f32>);
+
+impl Ground for Walls {
+    fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
+        let mut to = foot + way;
+        for wall in &self.0 {
+            match foot.x < *wall {
+                true => to.x = to.x.min(foot.x.max(wall - radius)),
+                false => to.x = to.x.max(foot.x.min(wall + radius)),
+            }
+        }
+        to
+    }
+
+    fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
+        let between = |wall: &f32| (from.x < *wall) != (to.x < *wall);
+        self.0.iter().any(between).then_some(Touch { at: to, normal: Vec3::X, thing: None })
+    }
+
+    fn terrain(&self, _: Vec2) -> Option<f32> {
+        Some(0.0)
+    }
+}
+
+#[test]
+fn walls_keep_a_horse_from_him_and_him_from_getting_off_into_them() {
+    let horse_at_2 = |walls: &[f32]| {
+        let mut field = Field::new();
+        let man = field.man(0, Vec3::ZERO);
+        let horse = field.add(Kind::Horse, -1, Vec3::X * 2.0, Some((8, HORSE)));
+        field.0.agents.able[man].riding = 9;
+        field.0.agents.bodies[man].look.x = -FRAC_PI_2;
+        field.0.horse_ahead(&Walls(walls.to_vec()), man) == Some(horse)
+    };
+    assert_eq!((horse_at_2(&[]), horse_at_2(&[1.0]), horse_at_2(&[3.0])), (true, false, true));
+    // He gets off to the left, or to the right if a wall is there, and stays there if both sides are walled.
+    let gets_off = |walls: &[f32]| {
+        let mut field = Field::new();
+        let (man, _) = field.rider(0, Vec3::ZERO);
+        field.0.agents.controls[man].carries = Some(Carry::Mount);
+        for _ in 0..(2.0 / STEP) as usize {
+            field.0.step(&Walls(walls.to_vec()));
+        }
+        assert_eq!(field.0.agents.riding[man].horse, None);
+        field.0.agents.bodies[man].at.x
+    };
+    assert!(gets_off(&[]) < -0.4 && gets_off(&[-0.6]) > 0.4);
+    assert!(gets_off(&[-0.6, 0.6]).abs() < 0.3);
 }

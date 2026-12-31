@@ -675,7 +675,7 @@ pub(crate) fn act(machine: &mut Machine, ground: &dyn openwarband_mission::Groun
     }
     let talks = mission.person_ahead(player).is_some_and(|agent| machine.talk_to(agent));
     if !talks && let Some(mission) = &mut machine.mission {
-        let horse = mission.horse_ahead(player);
+        let horse = mission.horse_ahead(ground, player);
         let carry = horse.map_or(Carry::PickUp, |_| Carry::Mount);
         mission.agents.controls[player].carries = Some(carry);
     }

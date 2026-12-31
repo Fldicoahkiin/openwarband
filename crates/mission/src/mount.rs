@@ -5,8 +5,10 @@ use crate::{
     Actions, Attack, Blow, Defence, Handled, Hurts, Mission, Start, Way,
     agents::{AgentId, Kind},
     fight::soaked,
+    hands::MOST_SEEN,
     itp, ride, shape,
-    step::Squares,
+    step::{Ground, Squares},
+    things::EYES,
 };
 use glam::{Quat, Vec3, Vec3Swizzles};
 
@@ -16,6 +18,8 @@ const SLOW: f32 = 2.5;
 const AGAIN: f64 = 0.5;
 /// Metres to the side at which somebody stands who has got off, if his movement does not say it.
 const BESIDE: f32 = 0.5;
+/// Metres from the feet of a horse to its back.
+const BACK: f32 = 1.2;
 
 /// The movements for that.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -39,8 +43,9 @@ impl Mounts {
 }
 
 impl Mission {
-    /// The horse that somebody would get on: the nearest one before him that nobody rides and that he can ride.
-    pub fn horse_ahead(&self, id: AgentId) -> Option<AgentId> {
+    /// The horse that somebody would get on: the nearest one before him that nobody rides, that he can ride, and
+    /// that nothing keeps from him.
+    pub fn horse_ahead(&self, ground: &dyn Ground, id: AgentId) -> Option<AgentId> {
         let agents = &self.agents;
         let (at, yaw) = (agents.frame(id).at, agents.bodies[id].look.x);
         let ahead = Quat::from_rotation_z(yaw) * Vec3::Y;
@@ -52,7 +57,11 @@ impl Mission {
                 && way.normalize_or(ahead).dot(ahead) > 0.0
         };
         let far = |horse: AgentId| way(horse).length();
-        agents.iter().filter(good).min_by(|a, b| far(*a).total_cmp(&far(*b)).then(a.cmp(b)))
+        let mut near: Vec<AgentId> = agents.iter().filter(good).collect();
+        near.sort_by(|a, b| far(*a).total_cmp(&far(*b)).then(a.cmp(b)));
+        let back = |horse: AgentId| agents.bodies[horse].at + Vec3::Z * BACK;
+        let is_free = |horse: &AgentId| ground.touches(at + Vec3::Z * EYES, back(*horse)).is_none();
+        near.into_iter().take(MOST_SEEN).find(is_free)
     }
 
     /// Whether a horse has no rider, and somebody rides well enough for it.
@@ -73,7 +82,7 @@ impl Mission {
     }
 
     /// Gets on the horse that is before him, or off his own.
-    pub(crate) fn get_on_or_off(&mut self, id: AgentId) {
+    pub(crate) fn get_on_or_off(&mut self, id: AgentId, ground: &dyn Ground) {
         if self.is_mounting(id) || self.agents.bodies[id].lifts.is_some() {
             return;
         }
@@ -92,11 +101,11 @@ impl Mission {
                 Some(off) => {
                     self.agents.doing[id].channels[0].start(&self.rules.actions, off, &start);
                 }
-                None => self.get_down(id),
+                None => self.get_down(id, ground),
             }
             return;
         }
-        let Some(horse) = self.horse_ahead(id) else { return };
+        let Some(horse) = self.horse_ahead(ground, id) else { return };
         self.agents.mount(id, Some(horse));
         self.note(id, Handled::Mounted(horse));
         // Whatever cannot be used from there is put away.
@@ -109,21 +118,30 @@ impl Mission {
         }
     }
 
-    /// He stands beside his horse from now on.
-    fn get_down(&mut self, id: AgentId) {
+    /// He stands beside his horse from now on: on the side that his movement takes him to, on the other one if
+    /// something stands there, or else where the horse is.
+    fn get_down(&mut self, id: AgentId, ground: &dyn Ground) {
         let Some(horse) = self.agents.riding[id].horse else { return };
         let off = self.rules.mounts.gets_off.and_then(|action| self.rules.actions.get(action));
         let aside = off.and_then(|action| Some(action.parts.first()?.displace.x));
         let aside = aside.filter(|aside| *aside != 0.0).unwrap_or(-BESIDE);
         let frame = self.agents.frame(horse);
+        let sides = [aside, -aside].map(|aside| frame.axes.x_axis * aside);
+        let places = sides.map(|way| ground.walk(frame.at, self.walking.radius, way));
+        let has_room = |at: &Vec3| at.xy().distance(frame.at.xy()) > aside.abs() * 0.9;
         self.agents.mount(id, None);
-        self.agents.bodies[id].at = frame.at + frame.axes.x_axis * aside;
+        self.agents.bodies[id].at = places.into_iter().find(has_room).unwrap_or(frame.at);
         self.agents.bodies[id].speed = Vec3::ZERO;
         self.note(id, Handled::Dismounted(horse));
     }
 
     /// Lets those stand on the ground who have got off by now.
-    pub(crate) fn dismount(&mut self, who: &[AgentId], before: &[Option<u16>]) {
+    pub(crate) fn dismount(
+        &mut self,
+        who: &[AgentId],
+        before: &[Option<u16>],
+        ground: &dyn Ground,
+    ) {
         let off = self.rules.mounts.gets_off;
         for (&id, before) in who.iter().zip(before) {
             let is_done = off.is_some()
@@ -131,7 +149,7 @@ impl Mission {
                 && self.agents.doing[id].channels[0].action() != off
                 && self.agents.is_alive(id);
             if is_done {
-                self.get_down(id);
+                self.get_down(id, ground);
             }
         }
     }

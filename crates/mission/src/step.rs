@@ -371,7 +371,7 @@ impl Mission {
         let legs: Vec<_> =
             who.iter().map(|id| self.agents.doing[*id].channels[0].action()).collect();
         self.act(who, seconds);
-        self.dismount(who, &legs);
+        self.dismount(who, &legs, ground);
         self.twist(who, seconds);
     }
 

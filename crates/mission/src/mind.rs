@@ -553,7 +553,7 @@ impl Mission {
         let riding = self.agents.riding[id].horse.is_some();
         match self.orders(id).map_or(0, |orders| orders.riding) {
             MOUNT if !riding => {
-                if self.horse_ahead(id).is_some() {
+                if self.horse_near(id, self.walking.uses).is_some() {
                     self.agents.controls[id].carries = Some(Carry::Mount);
                 }
                 self.horse_near(id, self.thinking.mounts)

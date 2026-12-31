@@ -18,7 +18,7 @@ const FALLS: f32 = 0.6;
 const MOST_DROPPED: usize = 8;
 const MOST_DROPPED_BY_ALL: usize = 1024;
 /// Items near somebody of which he sees whether something is in the way.
-const MOST_SEEN: usize = 16;
+pub(crate) const MOST_SEEN: usize = 16;
 /// What waits for scripts to hear of it, at most.
 const MOST_HANDLED: usize = 1 << 14;
 
@@ -291,7 +291,7 @@ impl Mission {
                 }
             }
             Carry::PickUp => self.pick_up(id, ground),
-            Carry::Mount => self.get_on_or_off(id),
+            Carry::Mount => self.get_on_or_off(id, ground),
         }
     }
 
