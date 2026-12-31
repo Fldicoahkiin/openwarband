@@ -1,0 +1,280 @@
+//! The windows that the player opens over the map, a menu or a scene, such as the one of his character. What they look
+//! like stands in files of their names, see `docs/screens.md`. Here is what they are given and what their buttons do.
+//! What changes the campaign is done by [`openwarband_script::DEEDS`].
+
+mod character;
+mod escape;
+mod notes;
+
+use crate::Module;
+use character::Character;
+use escape::{Escape, Save};
+use notes::Notes;
+use openwarband_screens::{Data, Datum, Press};
+use openwarband_script::Handed;
+
+/// The names of their files, which are the names of the buttons that open them as well.
+const NAMES: [&str; 4] = ["character", "notes", "escape", "save_game"];
+
+/// What their buttons do, besides opening them.
+pub(crate) const PRESSES: &[&str] = &[
+    "character",
+    "notes",
+    "note_before",
+    "note_after",
+    "turn_page",
+    "save",
+    "save_as",
+    "save_and_leave",
+    "leave",
+    "name_save",
+    "keep_save",
+    "drop_save",
+    "raise_attribute",
+    "raise_skill",
+    "raise_proficiency",
+    "reset",
+    "next_hero",
+    "previous_hero",
+];
+
+/// Operations with which scripts open them.
+const ASKS: [&str; 3] =
+    ["change_screen_view_character", "change_screen_notes", "change_screen_options"];
+
+/// Keys that open them, by `gk_` in `header_triggers.py`.
+const KEYS: [(i64, &str); 2] = [(43, "character"), (46, "notes")];
+
+/// The key that saves at once.
+const QUICK_SAVE: i64 = 48;
+
+/// The number of the key that closes them, as scripts have it.
+const ESCAPE: i64 = 0x01;
+
+pub(crate) fn is_asked_for(operation: &str) -> bool {
+    ASKS.contains(&operation)
+}
+
+/// Windows that lie over each other. Only the last one is seen.
+#[derive(Debug, Default)]
+pub(crate) struct Windows {
+    open: Vec<Open>,
+}
+
+#[derive(Debug)]
+struct Open {
+    window: Window,
+    /// A script has opened it from a menu, which comes back behind it.
+    from_script: bool,
+    /// What its page is given, until something has happened to it.
+    shown: Option<Data>,
+}
+
+#[derive(Debug)]
+enum Window {
+    Character(Box<Character>),
+    Notes(Notes),
+    Escape,
+    Save(Save),
+    /// The same as behind the main menu.
+    Options,
+}
+
+/// Whether a window stays open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Then {
+    Stays,
+    Closes,
+}
+
+impl Window {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Character(_) => "character",
+            Self::Notes(_) => "notes",
+            Self::Escape => "escape",
+            Self::Save(_) => "save_game",
+            Self::Options => "options",
+        }
+    }
+
+    fn data(&mut self, module: &mut Module) -> Data {
+        match self {
+            Self::Character(own) => own.data(module),
+            Self::Notes(own) => own.data(module),
+            Self::Escape => Escape::data(module),
+            Self::Save(own) => own.data(module),
+            Self::Options => Data::new(),
+        }
+    }
+
+    /// Does what a button says. Nothing if it is none of this window.
+    fn press(&mut self, module: &mut Module, press: &Press) -> Option<Then> {
+        match self {
+            Self::Character(own) => own.press(module, press),
+            Self::Notes(own) => own.press(module, press),
+            Self::Escape => Escape::press(module, press),
+            Self::Save(own) => own.press(module, press),
+            Self::Options => {
+                matches!(press.name.as_str(), "done" | "close").then_some(Then::Closes)
+            }
+        }
+    }
+}
+
+fn data<const COUNT: usize>(all: [(&str, Datum); COUNT]) -> Data {
+    all.map(|(name, datum)| (name.to_owned(), datum)).into()
+}
+
+fn number(number: i64) -> Datum {
+    Datum::Number(number as f64)
+}
+
+fn flag(on: bool) -> Datum {
+    number(on.into())
+}
+
+fn text(text: impl Into<String>) -> Datum {
+    Datum::Text(text.into())
+}
+
+impl Module {
+    /// The words of the game in the language of the player.
+    fn word(&self, name: &str, usual: &str) -> String {
+        self.machine.words.text(name).unwrap_or(usual).to_owned()
+    }
+
+    pub(crate) fn has_window(&self) -> bool {
+        !self.windows.open.is_empty()
+    }
+
+    fn open_window(&mut self, window: Window, from_script: bool) {
+        self.windows.open.push(Open { window, from_script, shown: None });
+        self.machine.holds = true;
+    }
+
+    /// Opens a window by the name of its button. False if there is none, or if something else has to be answered first.
+    pub(crate) fn open_by_name(&mut self, name: &str) -> bool {
+        if !NAMES.contains(&name) {
+            return false;
+        }
+        if self.is_free() {
+            let window = match name {
+                "notes" => Some(Window::Notes(Notes::default())),
+                "character" => Character::of_player(self).map(Box::new).map(Window::Character),
+                _ => None,
+            };
+            window.into_iter().for_each(|window| self.open_window(window, false));
+        }
+        true
+    }
+
+    /// Opens the window that a script has asked for, see [`is_asked_for`].
+    pub(crate) fn open_by_script(&mut self, operation: &str, values: &[Handed]) {
+        let window = match operation {
+            "change_screen_notes" => Some(Window::Notes(Notes::at(self, values))),
+            "change_screen_options" => Some(Window::Options),
+            _ => Character::of_player(self).map(Box::new).map(Window::Character),
+        };
+        window.into_iter().for_each(|window| self.open_window(window, true));
+    }
+
+    /// Lets the player make his character, if anybody shows him the window for that.
+    pub(crate) fn make_character(&mut self) -> bool {
+        if self.shelf.is_none() {
+            return false;
+        }
+        if !self.has_window()
+            && let Some(own) = Character::made(self)
+        {
+            self.open_window(Window::Character(Box::new(own)), false);
+        }
+        self.has_window()
+    }
+
+    /// Does what the player has pressed on the uppermost window. False if the press is none of its own.
+    pub(crate) fn press_window(&mut self, press: &Press) -> bool {
+        let Some(mut open) = self.windows.open.pop() else { return false };
+        let at = self.windows.open.len();
+        let then = open.window.press(self, press);
+        if then == Some(Then::Closes) {
+            self.close(open);
+        } else {
+            // One that it has opened lies over it.
+            self.windows.open.insert(at, open);
+        }
+        then.is_some()
+    }
+
+    fn close(&mut self, open: Open) {
+        self.machine.holds = self.has_window();
+        if open.from_script {
+            self.machine.back();
+        }
+    }
+
+    /// Does what the keys say that the player has pressed.
+    pub(crate) fn hear_windows(&mut self) {
+        if self.has_window() {
+            if self.machine.keys.clicked.contains(&ESCAPE) {
+                self.press_window(&Press { name: "close".to_owned(), line: None, value: 0.0 });
+            }
+        } else if self.on_map() {
+            if self.machine.keys.clicked.contains(&ESCAPE) && self.is_free() {
+                return self.open_window(Window::Escape, false);
+            }
+            if self.machine.keys.clicks(QUICK_SAVE) && self.is_free() {
+                self.keep_game("quick", &self.title_of("quick"));
+            }
+            let pressed = KEYS.iter().find(|(key, _)| self.machine.keys.clicks(*key));
+            pressed.into_iter().for_each(|(_, name)| _ = self.open_by_name(name));
+        }
+    }
+
+    /// Shows the uppermost window.
+    pub(crate) fn show_windows(&mut self) {
+        let mut last = self.windows.open.pop();
+        if let Some(open) = &mut last {
+            let shown = open.shown.take().unwrap_or_else(|| open.window.data(self));
+            open.shown = Some(shown);
+        }
+        for name in NAMES {
+            let open = last.as_ref().filter(|open| open.window.name() == name);
+            self.machine.show_screen(name, open.and_then(|open| open.shown.as_ref()));
+        }
+        self.windows.open.extend(last);
+    }
+
+    /// Whether the options lie over the game.
+    pub(crate) fn shows_options(&self) -> bool {
+        self.windows.open.last().is_some_and(|open| matches!(open.window, Window::Options))
+    }
+
+    /// The name that a saved game has, or that of the player for a new one.
+    fn title_of(&self, slot: &str) -> String {
+        let saved = self.saved_games().into_iter().find(|own| own.slot == slot);
+        let campaign = &self.machine.state.campaign;
+        let player = usize::try_from(campaign.player_troop).ok();
+        let player = player.and_then(|at| campaign.troops.get(at)).map(|own| own.name.clone());
+        saved.map(|own| own.title).or(player).unwrap_or_default().trim().to_owned()
+    }
+
+    /// Saves the game, and tells the player so or why not.
+    fn keep_game(&mut self, slot: &str, title: &str) -> bool {
+        let done = self.save_game(slot, title);
+        match &done {
+            Ok(()) => {
+                self.slot = Some(slot.to_owned());
+                let said = self.word("ui_game_saved_successfully", "Game saved successfully.");
+                self.said.push(said);
+            }
+            Err(why) => self.said.push(why.to_string()),
+        }
+        done.is_ok()
+    }
+
+    /// The player has done something, so the windows are looked at anew.
+    pub(crate) fn touch_windows(&mut self) {
+        self.windows.open.iter_mut().for_each(|open| open.shown = None);
+    }
+}

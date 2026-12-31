@@ -16,6 +16,23 @@ return {
 		-- Smaller if it is wider than `most`.
 		{ "text", text = "{text}", at = { 0, 4.1 }, scale = 1.3, most = 101, over = 0x057805, off = 0x8C7E60 },
 	},
+	-- These begin at their place, and are 38 units high at a scale of 1.
+	short = {
+		{ "picture", mesh = "short_button", held = "short_button_down", scale = 0.5, touch = "whole" },
+		{ "text", text = "{text}", at = { 58, 5 }, scale = 1.3, most = 104, over = 0x057805, off = 0x8C7E60 },
+	},
+	medium = {
+		{ "picture", mesh = "medium_button", held = "medium_button_down", scale = 0.5, touch = "whole" },
+		{ "text", text = "{text}", at = { 69, 5 }, scale = 1.3, most = 126, over = 0x057805, off = 0x8C7E60 },
+	},
+	long = {
+		{ "picture", mesh = "longer_button", held = "longer_button_down", scale = 0.5, touch = "whole" },
+		{ "text", text = "{text}", at = { 180, 6 }, scale = 1.3, most = 370, over = 0x057805, off = 0x8C7E60 },
+	},
+	page_tab = {
+		{ "picture", mesh = "short_button", held = "short_button_down", on = "short_button_down", scale = 0.5, touch = "whole" },
+		{ "text", text = "{text}", at = { 58, 5 }, scale = 1.3, most = 104, over = 0x057805, off = 0x8C7E60 },
+	},
 	in_game_button = {
 		{ "picture", mesh = "mp_inventory_button", at = { -106.15, 0 }, touch = "whole" },
 		{ "text", text = "{text}", at = { 0, 4.2 }, scale = 1.3, over = 0x057805 },
@@ -69,6 +86,18 @@ return {
 		{ "picture", mesh = "small_arrow_down", over = "small_arrow_down_hl", held = "small_arrow_down_clicked",
 			at = { 52, 0 }, scale = 0.133, touch = "less" },
 	},
+	-- As high as it is wide: 50 at a scale of 1.
+	plus = {
+		{ "picture", mesh = "button1_up", over = "button1_hl", held = "button1_down", scale = 0.681, touch = "whole" },
+		{ "text", text = "+", at = { 25, -3 }, scale = 2.6, colour = 0x000000 },
+	},
+	-- 263 units wide and 26.2 high.
+	member = {
+		{ "picture", mesh = "party_member_button", on = "party_member_button_pressed", at = { 29.5, 4.1 },
+			scale = { 0.4373, 0.3803 }, touch = "whole" },
+		{ "text", text = "{text}", at = { 131.5, 3.5 } },
+	},
+	slot = { { "picture", mesh = "inventory_slot", touch = "whole" } },
 	simple_text_box = {
 		{ "picture", mesh = "text_box_border_l", scale = { 0.25, 0.26 }, touch = "typing" },
 		{ "picture", mesh = "text_box_border_m", at = { 6.25, 0 }, scale = { 0.9375, 0.26 }, touch = "typing" },
@@ -104,6 +133,12 @@ return {
 		{ "picture", mesh = "cb_ui_comp_arrow_r_d", over = "cb_ui_comp_arrow_r_hl", held = "cb_ui_comp_arrow_r_p",
 			at = { 120, 0 }, scale = 0.4, touch = "more" },
 		{ "text", text = "{chosen}", at = { 0, 7.5 }, colour = 0x000000, off = 0x8C8A75 },
+	},
+
+	-- Behind names of people and what is told about things. The corners are the upper left and then clockwise.
+	plate = {
+		{ "plate", mesh = { "frame_corner_a", "frame_corner_b", "frame_corner_c", "frame_corner_d" }, scale = 0.6,
+			beyond = { 10, 10 }, alpha = 0.6 },
 	},
 
 	-- Beside what scrolls: the trough and the handle, each with a lower end, a middle and an upper end.

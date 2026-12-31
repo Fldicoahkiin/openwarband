@@ -1,7 +1,12 @@
 //! The module that a game is played with: its scripts, and what belongs to a campaign.
 
 use crate::{
-    Error, Event, House, Online, Others, Result, SavedGame, World, input::Change, map, others::Away,
+    Error, Event, House, Online, Others, Result, SavedGame, World,
+    input::Change,
+    map,
+    others::Away,
+    status::{self, Ahead},
+    windows::{self, Windows},
 };
 use openwarband_net::{Key, Visitor};
 use openwarband_screens::{Act, Data, Datum, Shelf, draw};
@@ -11,6 +16,7 @@ use openwarband_script::{
 use openwarband_table::{By, Origin};
 use openwarband_words::{Words, say};
 use std::{
+    collections::VecDeque,
     net::SocketAddr,
     path::{Path, PathBuf},
     rc::Rc,
@@ -93,7 +99,7 @@ pub struct Module {
     /// The saved game that is wanted, with a module that is opened anew.
     pub reopen: Option<String>,
     /// What the engine itself has to say to the player.
-    said: Vec<String>,
+    pub(crate) said: Vec<String>,
     /// What the screen of the options is given.
     pub(crate) given: Data,
     /// Options that the player has set in this step.
@@ -102,6 +108,21 @@ pub struct Module {
     followed: Option<i64>,
     /// The present day in the words of the module, and the hour for which it has been asked.
     date: (i64, String),
+    pub(crate) windows: Windows,
+    /// The options are seen behind the main menu.
+    front_options: bool,
+    /// The saved game that is played, to save over it.
+    pub(crate) slot: Option<String>,
+    /// The campaign before it has begun, for the next one.
+    fresh: Option<Box<State>>,
+    /// What has been said to the player, for the page with recent messages.
+    pub(crate) recent: VecDeque<Said>,
+    /// Seconds that have passed, on the map and elsewhere.
+    clock: f64,
+    /// What is before the player in a scene.
+    pub(crate) ahead: Ahead,
+    /// Scripts have taken away what lies over a scene.
+    hides_status: bool,
     /// Other people who play along.
     pub others: Option<Others>,
     /// The way to servers, if the player may go to any.
@@ -155,6 +176,23 @@ pub(crate) enum Front {
     Options,
     Servers,
 }
+/// Something that was said to the player.
+#[derive(Clone, Debug)]
+pub(crate) struct Said {
+    pub text: String,
+    /// Red, green and blue.
+    pub color: Option<u32>,
+    /// On the clock of the module.
+    pub at: f64,
+}
+
+/// Lines that are on the screen at once, and for how many seconds at most.
+const SEEN: usize = 24;
+const SEEN_FOR: f64 = 60.0;
+
+/// Messages that are kept for the player to read again.
+const MOST_RECENT: usize = 200;
+
 /// The menu behind the button for reports on the bar of the map.
 const REPORTS: &str = "menu_reports";
 
@@ -220,7 +258,7 @@ impl Module {
         let machine = Machine::open_translated(&folder, translation)
             .map_err(|problem| Error::Input(problem.to_string()))?;
         let mut machine = Box::new(machine);
-        machine.takes.extend(PRESSES.map(str::to_owned));
+        machine.takes.extend(PRESSES.iter().chain(windows::PRESSES).map(|name| (*name).to_owned()));
         // Buttons for what the module does not have are off.
         let names = &machine.data().names;
         let has_camp = usize::try_from(CAMP).is_ok_and(|camp| camp < names.parties.len());
@@ -254,6 +292,14 @@ impl Module {
             chosen: vec![],
             followed: None,
             date: (-1, String::new()),
+            windows: Windows::default(),
+            front_options: false,
+            slot: None,
+            fresh: None,
+            recent: VecDeque::new(),
+            clock: 0.0,
+            ahead: Ahead::default(),
+            hides_status: false,
             others: None,
             online: None,
         })
@@ -261,6 +307,7 @@ impl Module {
 
     /// Goes on with a saved game instead of a new campaign.
     pub fn go_on(&mut self, file: &[u8]) -> Result<()> {
+        self.keep_fresh();
         self.machine.load(file).map_err(|problem| Error::Input(problem.to_string()))?;
         (self.begun, self.first_menu) = (true, false);
         Ok(())
@@ -288,6 +335,31 @@ impl Module {
         let Some(shelf) = &self.shelf else { return false };
         let drawn = draw(&self.machine.screens, &**shelf, self.window);
         drawn.spots.iter().any(|spot| spot.has(place))
+    }
+
+    /// Shows how the player is while he is in a scene, and what was said to him.
+    fn show_status(&mut self) {
+        let machine = &mut *self.machine;
+        let talks = machine.state.campaign.shown.talk.is_some();
+        let mission = machine.mission.as_ref().filter(|_| !talks && !self.hides_status);
+        let status = mission.and_then(|mission| status::data(mission, &self.ahead.name));
+        machine.show_screen("battle", status.as_ref());
+        let line = |said: &Said| {
+            let age = self.clock - said.at;
+            let colour = said.color.unwrap_or(0xff_ffff);
+            let line = [
+                ("text", Datum::Text(said.text.clone())),
+                ("colour", Datum::Number(colour.into())),
+                ("age", Datum::Number(age)),
+            ];
+            Data::from(line.map(|(name, datum)| (name.to_owned(), datum)))
+        };
+        let new = self.recent.iter().rev().take(SEEN);
+        let new = new.take_while(|said| self.clock - said.at < SEEN_FOR);
+        let mut lines: Vec<_> = new.map(line).collect();
+        lines.reverse();
+        let data = Data::from([("messages".to_owned(), Datum::Lines(lines.clone()))]);
+        machine.show_screen("messages", (!lines.is_empty()).then_some(&data));
     }
 
     /// Shows the bar below the map as long as the player sees that.
@@ -374,6 +446,7 @@ impl Module {
             self.begin();
         }
         self.touch();
+        self.hear_windows();
         self.step_online();
         self.machine.step(milliseconds);
         self.settle();
@@ -381,7 +454,12 @@ impl Module {
             self.show_first();
         }
         self.show_bar();
-        self.told()
+        self.show_windows();
+        self.show_options_page();
+        self.clock += milliseconds / 1000.0;
+        let lines = self.told();
+        self.show_status();
+        lines
     }
 
     /// Lets others play along from now on. `keeps` is the folder with what the server remembers. Nobody has to play
@@ -467,11 +545,41 @@ impl Module {
     }
 
     fn begin(&mut self) {
-        self.begun = true;
+        self.begun = false;
         if let Some(before) = self.before.take() {
             self.machine.state = *before;
         }
+        self.keep_fresh();
+        self.begun = true;
+        self.slot = None;
         self.machine.begin();
+    }
+
+    /// Keeps the campaign as it is before it has begun, for the one behind the present one.
+    pub(crate) fn keep_fresh(&mut self) {
+        if !self.begun || self.fresh.is_none() {
+            let first = self.before.as_deref().unwrap_or(&self.machine.state);
+            self.fresh = Some(Box::new(first.clone()));
+        }
+    }
+
+    /// Whether there is a campaign of the player's own, which he can save.
+    pub(crate) fn is_campaign(&self) -> bool {
+        self.begun
+            && self.before.is_none()
+            && self.others.is_none()
+            && self.machine.mission.is_none()
+    }
+
+    /// Leaves the campaign for the main menu.
+    pub(crate) fn leave_campaign(&mut self) {
+        self.machine.close();
+        (self.machine.mission, self.wants_mission) = (None, false);
+        self.windows = Windows::default();
+        self.machine.holds = false;
+        // The next one begins as if there had been none.
+        self.before = self.fresh.take();
+        (self.begun, self.first_menu, self.front, self.slot) = (false, true, Front::Menu, None);
     }
 
     /// Does what the player has done on the screens. Each time they lie where the act before has left them.
@@ -480,7 +588,13 @@ impl Module {
         let Some(shelf) = self.shelf.clone() else { return };
         for act in acts {
             let spots = draw(&self.machine.screens, &*shelf, self.window).spots;
-            let Some(press) = self.machine.touch(&act, &spots) else { continue };
+            let press = self.machine.touch(&act, &spots);
+            // Something about the state of its page may have changed as well.
+            self.touch_windows();
+            let Some(press) = press else { continue };
+            if self.press_window(&press) || self.open_by_name(&press.name) {
+                continue;
+            }
             match press.name.as_str() {
                 "new_game" => self.begin(),
                 "load_game" => {
@@ -515,6 +629,7 @@ impl Module {
                 _ => self.chosen.push((press.name, press.value)),
             }
             self.show_first();
+            self.show_options_page();
         }
     }
 
@@ -588,17 +703,7 @@ impl Module {
             || machine.screens.has_presentations();
         let shown = |front| !busy && self.front == front;
         let games = shown(Front::Saves).then(|| {
-            let line = |saved: SavedGame| {
-                let hours = saved.hours.max(0.0);
-                let minutes = (hours.fract() * 60.0) as u32;
-                Data::from([
-                    ("slot".to_owned(), Datum::Text(saved.slot)),
-                    ("title".to_owned(), Datum::Text(saved.title)),
-                    ("day".to_owned(), Datum::Number((hours / 24.0).floor() + 1.0)),
-                    ("time".to_owned(), Datum::Text(format!("{}:{minutes:02}", hours as u64 % 24))),
-                ])
-            };
-            let lines = self.saved.iter().cloned().map(line).collect();
+            let lines = self.saved.iter().map(SavedGame::told).collect();
             let trouble = Datum::Text(self.trouble.clone());
             let missing = Datum::Number(f64::from(u8::from(self.asks)));
             Data::from([
@@ -614,11 +719,17 @@ impl Module {
         });
         machine.show_screen("main_menu", menu.as_ref());
         machine.show_screen("load_game", games.as_ref());
-        machine.show_screen("options", shown(Front::Options).then_some(&self.given));
+        self.front_options = shown(Front::Options);
     }
 
-    /// Does what scripts have asked for. Nothing lets the player choose a face yet, so the campaign goes on
-    /// without that, and without scenes if nobody shows them.
+    /// The options lie behind the main menu, or over the game.
+    fn show_options_page(&mut self) {
+        let is_seen = self.shows_options() || self.first_menu && self.front_options;
+        self.machine.show_screen("options", is_seen.then_some(&self.given));
+    }
+
+    /// Does what scripts have asked for. The campaign goes on without scenes if nobody shows them. Nothing lets the
+    /// player choose a face yet.
     pub fn settle(&mut self) {
         self.machine.settle();
         if self.machine.take_mission() {
@@ -627,7 +738,7 @@ impl Module {
                 false => self.machine.back(),
             }
         }
-        if self.machine.state.campaign.shown.making == Making::Character {
+        if self.machine.state.campaign.shown.making == Making::Character && !self.make_character() {
             self.machine.character_is_made();
         }
     }
@@ -645,9 +756,23 @@ impl Module {
             }
         }
         let events = events.into_iter();
+        let mut asked = vec![];
+        let (recent, at) = (&mut self.recent, self.clock);
+        let hides_status = &mut self.hides_status;
         let followed = &mut self.followed;
         let said = events.filter_map(|event| match event {
-            Told::Message { text, .. } => Some(text),
+            Told::Message { text, color, .. } => {
+                recent.push_back(Said { text: text.clone(), color, at });
+                Some(text)
+            }
+            Told::Asked { operation: "show_hud", values } => {
+                *hides_status = matches!(values.first(), Some(Handed::Number(0)));
+                None
+            }
+            Told::Asked { operation, values } if windows::is_asked_for(operation) => {
+                asked.push((operation, values));
+                None
+            }
             Told::Asked { operation: "set_camera_follow_party", values } => {
                 if let Some(Handed::Number(party)) = values.first() {
                     *followed = Some(*party);
@@ -657,7 +782,14 @@ impl Module {
             _ => None,
         });
         let mut lines: Vec<_> = said.collect();
+        for (operation, values) in asked {
+            self.open_by_script(operation, &values);
+        }
+        let own =
+            self.said.iter().map(|text| Said { text: text.clone(), color: None, at: self.clock });
+        self.recent.extend(own);
         lines.append(&mut self.said);
+        self.recent.drain(..self.recent.len().saturating_sub(MOST_RECENT));
         lines.extend(self.machine.new_mistakes().iter().map(|mistake| mistake.said().to_string()));
         lines
     }

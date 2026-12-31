@@ -94,6 +94,8 @@ const TEXTS: i32 = 100;
 /// 252 of 255.
 const WHITE: f32 = 0.97;
 const GAMMA: f32 = 2.2;
+/// What lies over everything else, texts included.
+const RAISED: i32 = 1000;
 /// How far the middle of letters is above the place of their text, for each part of the size.
 const SMALLER: f32 = 12.5;
 /// The axes of a mesh that lies on its left side.
@@ -105,6 +107,15 @@ const RIM: f32 = 7.0;
 type Edges = [f32; 4];
 
 const EVERYWHERE: Edges = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
+
+const NOWHERE: Edges = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+
+/// Units from the pointer up to the upper edge of what is told about the thing under it.
+const TOLD_ABOVE: f32 = 27.0;
+
+fn around_both(a: Edges, b: Edges) -> Edges {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+}
 
 fn within(a: Edges, b: Edges) -> Edges {
     [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
@@ -118,6 +129,16 @@ struct Piece {
     count: usize,
 }
 
+/// Parts that have something behind them.
+struct Backed {
+    pieces: usize,
+    quads: usize,
+    /// The room that they take.
+    area: Edges,
+    /// Where the middle of its upper edge is to be.
+    top: Option<Place>,
+}
+
 struct Drawing<'s> {
     shelf: &'s dyn Shelf,
     controls: &'s Controls,
@@ -125,6 +146,8 @@ struct Drawing<'s> {
     /// left one of the window.
     points: Place,
     corner: Place,
+    /// Where the pointer is on the screen.
+    pointer: Place,
     quads: Vec<Quad>,
     pieces: Vec<Piece>,
     /// With their orders.
@@ -344,7 +367,7 @@ impl Drawing<'_> {
 
     /// The room of everything that was added since `first`.
     fn covered(&self, first: usize) -> Edges {
-        let none = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+        let none = NOWHERE;
         let places = self.quads[first..].iter().flat_map(|quad| quad.places);
         places.fold(none, |[l, b, r, t], [x, y]| {
             let x = (x - 0.5 - self.corner[0]) / self.points[0];
@@ -365,7 +388,16 @@ impl Drawing<'_> {
         let tops = tops(screen, shelf);
         // Where the texts end that others make room for.
         let mut ends = BTreeMap::new();
+        // The parts that lie in the present plate, and the last one with something to tell under the pointer.
+        let mut held = vec![false; screen.parts().len()];
+        let mut backed: Option<Backed> = None;
+        let mut told = None;
         for (number, part) in (0..).zip(screen.parts()) {
+            let is_held = part.inside.is_some_and(|n| held.get(n as usize) == Some(&true));
+            held[number as usize] = is_held || part.kind == Kind::Plate;
+            if !is_held && let Some(own) = backed.take() {
+                self.back(own);
+            }
             let around = match part.inside {
                 Some(n) => rooms.get(n as usize).copied().flatten(),
                 None => Some(([0.0; 2], EVERYWHERE)),
@@ -375,12 +407,26 @@ impl Drawing<'_> {
                 continue;
             };
             let mut at = [from[0] + part.at[0], from[1] + part.at[1]];
+            if part.follows {
+                at = [self.pointer[0] + part.at[0], self.pointer[1] + part.at[1]];
+            }
             if let Some(below) = part.below
                 && let Some(end) = ends.get(&below.part)
             {
                 at[1] += (end - UNDER_TEXT - below.top).clamp(-below.most.max(0.0), 0.0);
             }
             let presentation = screen.presentation;
+            if !part.tooltip.is_empty() && screens.is_under([presentation, i64::from(number)]) {
+                told = Some(part.tooltip.as_str());
+            }
+            if part.kind == Kind::Plate {
+                rooms.push(Some(([0.0; 2], edges)));
+                if !part.follows {
+                    rooms[number as usize] = Some((at, edges));
+                }
+                backed = Some(self.begin(part.follows.then_some(at)));
+                continue;
+            }
             let spot = |zone, edges| Spot {
                 presentation,
                 part: number,
@@ -420,6 +466,7 @@ impl Drawing<'_> {
                     let area = self.text(&label, up, [r, g, b, part.alpha], edges);
                     if !part.text.is_empty() {
                         ends.insert(i64::from(number), area[1]);
+                        backed.iter_mut().for_each(|own| own.area = around_both(own.area, area));
                     }
                     self.spot(TEXTS, spot(Zone::Whole, area), edges);
                 }
@@ -453,6 +500,65 @@ impl Drawing<'_> {
                 _ => self.control(part, at, touch, &spot, edges),
             }
         }
+        if let Some(own) = backed {
+            self.back(own);
+        }
+        if let Some(text) = told {
+            let mut own = self.begin(Some([self.pointer[0], self.pointer[1] + TOLD_ABOVE]));
+            let flags = Flags::CENTER;
+            let (at, scale, size, breaks) = ([0.0; 2], [1.0; 2], None, Breaks::Spaces);
+            let label = Label { text, flags, at, scale, size, breaks };
+            own.area = self.text(&label, 0.0, [1.0; 4], EVERYWHERE);
+            self.back(own);
+        }
+    }
+
+    fn begin(&self, top: Option<Place>) -> Backed {
+        let (pieces, quads) = (self.pieces.len(), self.quads.len());
+        Backed { pieces, quads, area: NOWHERE, top }
+    }
+
+    /// Puts a plate behind what was drawn since then, over everything else, and brings it to its place.
+    fn back(&mut self, own: Backed) {
+        let Some(plate) = self.controls.plate().filter(|_| own.area[0] < own.area[2]) else {
+            return;
+        };
+        let [x, y] = plate.beyond;
+        let mut area = [own.area[0] - x, own.area[1] - y, own.area[2] + x, own.area[3] + y];
+        if let Some([middle, top]) = own.top {
+            let [wide, high] = [area[2] - area[0], area[3] - area[1]];
+            // It stays on the screen.
+            let left = (middle - wide / 2.0).min(1000.0 - wide).max(0.0);
+            let lower = (top - high).min(750.0 - high).max(0.0);
+            let (right, up) = (left - area[0], lower - area[1]);
+            area = [left, lower, left + wide, lower + high];
+            for quad in &mut self.quads[own.quads..] {
+                for place in &mut quad.places {
+                    place[0] += right * self.points[0];
+                    place[1] -= up * self.points[1];
+                }
+            }
+        }
+        self.pieces[own.pieces..].iter_mut().for_each(|piece| piece.order += RAISED);
+        let pieces = self.pieces.len();
+        let first = self.quads.len();
+        let [l, b, r, t] = area;
+        let corner = |place| (place, [0.0; 2], [0.0, 0.0, 0.0, plate.alpha]);
+        self.quad([[l, b], [r, b], [r, t], [l, t]].map(corner), EVERYWHERE);
+        self.piece(0, Paint::Plain, first);
+        // Its corners are as large as they are, or smaller on a small plate.
+        let plain = Part::new(Kind::Named);
+        for (name, [across, up]) in plate.meshes.iter().zip([[0, 1], [1, 1], [1, 0], [0, 0]]) {
+            let mesh = Mesh::Named(name.clone());
+            let Some([wide, high]) = extent(&self.shapes(&mesh)) else { continue };
+            let half = [wide * plate.scale[0] / 2.0, high * plate.scale[1] / 2.0];
+            let at = [
+                if across == 0 { l + half[0] } else { r - half[0] },
+                if up == 0 { b + half[1] } else { t - half[1] },
+            ];
+            self.mesh(mesh, &plain, [at, plate.scale], EVERYWHERE);
+        }
+        self.pieces[pieces..].iter_mut().for_each(|piece| piece.order = RAISED - 1);
     }
 
     fn control(
@@ -602,8 +708,14 @@ pub fn draw(screens: &Screens, shelf: &dyn Shelf, [width, height]: [f32; 2]) -> 
         let corner = [(width - wide) / 2.0, (height + high) / 2.0];
         let (quads, pieces, spots) = (vec![], vec![], vec![]);
         let controls = &*screens.controls.0;
+        // From units of the screen to those of the window.
+        let unit = [wide / width, high / height];
+        let from = [corner[0] / width * 1000.0, (height - corner[1]) / height * 750.0];
+        let [x, y] = screens.pointer;
+        let pointer = [(x - from[0]) / unit[0], (y - from[1]) / unit[1]];
+        let over = false;
         let mut drawing =
-            Drawing { shelf, controls, points, corner, quads, pieces, spots, over: false };
+            Drawing { shelf, controls, points, corner, pointer, quads, pieces, spots, over };
         if screen.dark {
             let places = [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]];
             out.quads.push(Quad { places, uvs: [[0.0; 2]; 4], colors: [[0, 0, 0, 255]; 4] });
@@ -613,9 +725,6 @@ pub fn draw(screens: &Screens, shelf: &dyn Shelf, [width, height]: [f32; 2]) -> 
         // Sorting keeps the order of those that are equal.
         drawing.pieces.sort_by_key(|piece| piece.order);
         drawing.spots.sort_by_key(|(order, _)| *order);
-        // From units of the screen to those of the window.
-        let unit = [wide / width, high / height];
-        let from = [corner[0] / width * 1000.0, (height - corner[1]) / height * 750.0];
         let place = |[x, y]: Place| [from[0] + x * unit[0], from[1] + y * unit[1]];
         out.spots.extend(drawing.spots.iter().map(|&(_, spot)| {
             let [left, lower, right, upper] = spot.edges;

@@ -111,8 +111,12 @@ impl Module {
             );
             return Err(Error::Input(what.to_string()));
         }
+        self.keep_fresh();
         match self.machine.load(&bytes[first..]) {
-            Ok(()) => self.goes_on(),
+            Ok(()) => {
+                self.slot = Some(slot.to_owned());
+                self.goes_on();
+            }
             // The things of plugins have other numbers now. The module has to be opened anew, so that they have
             // those of the saved game.
             Err(_) if self.reopens && saved != *now => self.reopen = Some(slot.to_owned()),

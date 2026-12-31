@@ -59,9 +59,10 @@ pub enum Kind {
     Item(i64),
     /// Somebody, see [`Part::view`].
     View,
-    /// On screens of the engine: a button that turns a page, the frame of a saved game, and something that is on or off.
-    Tab,
-    SavedGame,
+    /// Something dark behind the parts in it, as wide and as high as they need.
+    Plate,
+    /// On screens of the engine: a button with this look in `controls.lua`, and something that is on or off.
+    Styled(&'static str),
     Check,
     /// The same as [`Self::NumberBox`], wider.
     WideNumber,
@@ -169,6 +170,14 @@ pub struct Part {
     pub below: Option<Below>,
     /// A mesh is stretched to this width and height, whatever its own are.
     pub fit: Option<Place>,
+    /// It counts as pressed at once, and once more when the player lets go over another one.
+    pub drags: bool,
+    /// It lies at the pointer.
+    pub follows: bool,
+    /// Letters that can be written into it.
+    pub longest: Option<usize>,
+    /// What is written shows as stars.
+    pub secret: bool,
     /// How high the rows in it reach. Without rows its parts say so.
     pub rows: Option<f32>,
     /// How much wider than usual the bar beside it is if it scrolls.
@@ -208,6 +217,10 @@ impl Part {
             changes: vec![],
             below: None,
             fit: None,
+            drags: false,
+            follows: false,
+            longest: None,
+            secret: false,
             rows: None,
             bar: 1.0,
             view: None,

@@ -180,7 +180,11 @@ impl GameShelf {
         }
         for name in wanted {
             let lies = Lies { offset: Vec3::ZERO, turn: Mat3::IDENTITY, scale: Vec3::ONE };
-            let shapes = self.shapes(library, &name, &lies).into();
+            let mut shapes = self.shapes(library, &name, &lies);
+            if shapes.is_empty() {
+                shapes.extend(self.square(library, &name));
+            }
+            let shapes = shapes.into();
             self.named.borrow_mut().insert(name, shapes);
         }
         any
@@ -207,6 +211,20 @@ impl GameShelf {
             });
         }
         shapes
+    }
+
+    /// A material that has no mesh of its name, on a square of 100 units.
+    fn square(&self, library: &Library, name: &str) -> Option<Shape> {
+        let material = library.any_material(name)?;
+        let (blending, order) = mixed(material.flags);
+        let corner = |[x, y]: [f32; 2]| ShapeCorner {
+            place: [x * 0.1, y * 0.1, 0.0],
+            uv: [x, 1.0 - y],
+            color: [255; 4],
+        };
+        let corners = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let picture = self.picture(library, material.diffuse.as_deref());
+        Some(Shape { corners: corners.map(corner).to_vec(), picture, blending, order })
     }
 
     fn picture(&self, library: &Library, name: Option<&str>) -> u32 {

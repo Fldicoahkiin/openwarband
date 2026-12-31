@@ -48,7 +48,7 @@ impl Pages {
 
     /// The number that a screen of the engine has among all screens. Presentations count from 0, and these below.
     fn number(&self, name: &str) -> Option<i64> {
-        self.original.keys().position(|known| *known == name).map(|place| -1 - place as i64)
+        ORIGINAL.iter().position(|(known, _)| *known == name).map(|place| -1 - place as i64)
     }
 }
 
@@ -83,6 +83,13 @@ impl Screens {
         self.active = None;
     }
 
+    /// Turns a screen of the engine to another state, as its buttons do. It can be done before the screen is shown.
+    pub fn turn(&mut self, pages: &Pages, name: &str, state: Data) {
+        if let Some(number) = pages.number(name) {
+            self.turned.entry(number).or_default().extend(state);
+        }
+    }
+
     /// Something of the state that the player has turned a screen of the engine to.
     pub fn state(&self, pages: &Pages, name: &str, of: &str) -> Option<&Datum> {
         self.turned.get(&pages.number(name)?)?.get(of)
@@ -94,6 +101,11 @@ impl Screens {
         let screen = self.open.iter().find(|s| s.presentation == happened.presentation)?;
         match happened.what {
             What::Change(value) => {
+                if let Some(name) = screen.writes.get(&happened.part) {
+                    let text = screen.part(happened.part)?.text.clone();
+                    let turned = self.turned.entry(happened.presentation).or_default();
+                    turned.insert(name.clone(), Datum::Text(text));
+                }
                 if let Some(turn) = screen.turns.get(&happened.part) {
                     let turned = self.turned.entry(happened.presentation).or_default();
                     turned.extend(turn.clone());

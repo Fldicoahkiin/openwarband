@@ -25,6 +25,7 @@ use crate::{
     Change, Error, Event, Result, Settings, Ticks, World,
     battle::{self, Around, Walkable},
     people::{Blow, Bump, Who},
+    status,
     surfaces::sentence,
     tuned::{Tunable, among},
     world::{Owner, Phase},
@@ -1162,7 +1163,9 @@ impl Host {
                     fits &= battle.settle(scene, mission);
                 }
             }
-            battle::act(&mut module.machine, &Around(self.shared.clone()));
+            let around = Around(self.shared.clone());
+            battle::act(&mut module.machine, &around);
+            status::look_ahead(&mut module, &around);
             module.machine.tell_mission();
             let World { scene, battle, .. } = &mut self.shared.borrow_mut().world;
             match &module.machine.mission {

@@ -23,9 +23,11 @@ mod saves;
 mod scene;
 mod sight;
 mod sound;
+mod status;
 mod surfaces;
 mod tuned;
 mod visuals;
+mod windows;
 mod world;
 
 pub use battle::{Battle, Flying, Moved, Soldier, Stand};

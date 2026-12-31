@@ -319,3 +319,114 @@ fn a_saved_game_goes_on_and_a_damaged_one_says_why_not() {
     click(&mut play, [730.0, 320.0]);
     assert!(hours(&play) >= 30.5);
 }
+
+/// A page with a button for each of these presses, 100 units apart from 100, 100.
+fn presses(more: &str, names: &[&str]) -> String {
+    let button = |(at, name): (usize, &&str)| {
+        let left = 100 + 100 * at;
+        format!("{{ \"button\", style = \"tab\", at = {{ {left}, 100 }}, press = \"{name}\" }},")
+    };
+    let buttons: String = names.iter().enumerate().map(button).collect();
+    format!("return {{ {more} {buttons} }}")
+}
+
+/// Where such a button is, from 0. They lie a little to the left of their place.
+fn press(number: usize) -> [f64; 2] {
+    [80.0 + 100.0 * number as f64, 120.0]
+}
+
+fn tap(play: &mut Play, name: &str) {
+    play.input.press(key(name), play.clock().now());
+    steps(play, 1);
+    play.input.release(key(name), play.clock().now());
+    steps(play, 2);
+}
+
+#[test]
+fn the_window_of_the_character_spends_points_while_time_stands_still() {
+    let folder = Folder::new("screens-character");
+    let page = presses(
+        "{ \"box\", name = \"attributes\", at = { 100, 300 }, size = { 0, 400 }, step = 100,
+           each = { \"button\", style = \"tab\", press = \"raise_attribute\" } },",
+        &["reset", "done"],
+    );
+    folder.write("modules/Small/screens/character.lua", &page);
+    let mut play = game(&folder);
+    play.plugins.refresh();
+    click(&mut play, line(1));
+    {
+        let mut world = play.plugins.world_mut();
+        let player = &mut world.module.as_mut().unwrap().machine.state.campaign.troops[0];
+        (player.points, player.attributes) = ([2, 0, 0], vec![5, 6, 7, 8]);
+    }
+    let now = |play: &Play| {
+        let world = play.plugins.world();
+        let machine = &world.module.as_ref().unwrap().machine;
+        let player = &machine.state.campaign.troops[0];
+        (player.attributes.clone(), player.points[0], machine.waits_for_player())
+    };
+    // The key of the original for this window.
+    tap(&mut play, "c");
+    assert_eq!(now(&play), (vec![5, 6, 7, 8], 2, true));
+    // The second line, from 500 up, is agility.
+    click(&mut play, [80.0, 520.0]);
+    assert_eq!(now(&play), (vec![5, 7, 7, 8], 1, true));
+    click(&mut play, press(0));
+    assert_eq!(now(&play), (vec![5, 6, 7, 8], 2, true));
+    click(&mut play, [80.0, 520.0]);
+    click(&mut play, press(1));
+    assert_eq!(now(&play), (vec![5, 7, 7, 8], 1, false));
+    // Behind a closed window nothing is touched any more.
+    click(&mut play, [80.0, 520.0]);
+    assert_eq!(now(&play), (vec![5, 7, 7, 8], 1, false));
+}
+
+#[test]
+fn escape_leads_to_saving_and_back_to_the_main_menu() {
+    let folder = Folder::new("screens-escape");
+    folder.write(
+        "modules/Small/screens/escape.lua",
+        &presses("", &["save_as{off}", "leave", "done"]),
+    );
+    let places = "{ \"box\", name = \"saves\", at = { 100, 300 }, size = { 0, 400 }, step = 40,
+        each = { \"button\", style = \"tab\", turn = { chosen = \"{slot}\" } } },
+        { \"input\", write = \"name {chosen}\", at = { 500, 500 } },";
+    folder.write(
+        "modules/Small/screens/save_game.lua",
+        &presses(places, &["keep_save", "drop_save{undeletable}", "done"]),
+    );
+    let mut play = game(&folder);
+    play.plugins.refresh();
+    click(&mut play, line(1));
+    let saved = |play: &Play| -> Vec<String> {
+        let world = play.plugins.world();
+        let games = world.module.as_ref().unwrap().saved_games();
+        games.into_iter().map(|own| own.title).collect()
+    };
+    let set = |play: &Play, hours: f64| {
+        let mut world = play.plugins.world_mut();
+        world.module.as_mut().unwrap().machine.state.campaign.hours = hours;
+    };
+    let hours =
+        |play: &Play| play.plugins.world().module.as_ref().unwrap().machine.state.campaign.hours;
+    set(&play, 30.0);
+    tap(&mut play, "escape");
+    click(&mut play, press(0));
+    // The first of the places, and a name for the game.
+    click(&mut play, [80.0, 680.0]);
+    click(&mut play, [510.0, 510.0]);
+    let now = play.clock().now();
+    play.input.moved(key("letter"), [65.0, 0.0], now);
+    steps(&mut play, 1);
+    click(&mut play, press(0));
+    assert_eq!(saved(&play), ["player ManA"]);
+    // Escape closes the menu, and opens it again.
+    tap(&mut play, "escape");
+    assert!(!play.plugins.world().module.as_ref().unwrap().machine.waits_for_player());
+    tap(&mut play, "escape");
+    click(&mut play, press(1));
+    assert!(!play.plugins.world().module.as_ref().unwrap().on_map());
+    // Another campaign begins as if there had been none.
+    click(&mut play, line(1));
+    assert!(hours(&play) < 1.0 && play.plugins.world().module.as_ref().unwrap().on_map());
+}

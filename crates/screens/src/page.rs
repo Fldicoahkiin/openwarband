@@ -18,14 +18,21 @@ pub enum Datum {
 
 pub type Data = BTreeMap<String, Datum>;
 
-/// What the screens of the engine look like in the original. An author can take these files as a start.
-pub const ORIGINAL: [(&str, &str); 6] = [
+/// What the screens of the engine look like in the original. An author can take these files as a start. The later ones
+/// lie over the others.
+pub const ORIGINAL: [(&str, &str); 12] = [
+    ("battle", include_str!("../original/battle.lua")),
     ("load_game", include_str!("../original/load_game.lua")),
     ("main_menu", include_str!("../original/main_menu.lua")),
     ("map", include_str!("../original/map.lua")),
     ("menu", include_str!("../original/menu.lua")),
-    ("options", include_str!("../original/options.lua")),
     ("talk", include_str!("../original/talk.lua")),
+    ("character", include_str!("../original/character.lua")),
+    ("notes", include_str!("../original/notes.lua")),
+    ("escape", include_str!("../original/escape.lua")),
+    ("save_game", include_str!("../original/save_game.lua")),
+    ("options", include_str!("../original/options.lua")),
+    ("messages", include_str!("../original/messages.lua")),
 ];
 
 /// Something pressed or changed: what the file calls it, in which line of a box, and the value that it has now.
@@ -47,24 +54,31 @@ pub struct Speech<'a> {
 }
 
 /// Names that every part can have.
-const COMMON: [&str; 7] = ["name", "at", "scale", "colour", "alpha", "tooltip", "when"];
+const COMMON: [&str; 8] = ["name", "at", "scale", "colour", "alpha", "tooltip", "when", "follows"];
 /// Names of the file itself.
 const WHOLE: [&str; 4] = ["shape", "dark", "press", "start"];
 
 /// The parts, and what each can have besides.
-const PARTS: [(&str, &[&str]); 10] = [
+const PARTS: [(&str, &[&str]); 11] = [
     ("picture", &["mesh", "size"]),
-    ("text", &["text", "size", "align", "rim", "single"]),
+    ("text", &["text", "size", "align", "rim", "single", "frame"]),
     (
         "button",
-        &["text", "size", "align", "rim", "single", "style", "press", "turn", "on", "over", "off"],
+        &[
+            "text", "size", "align", "rim", "single", "style", "press", "turn", "on", "over",
+            "off", "drag",
+        ],
     ),
     ("slider", &["change", "least", "most"]),
     ("number", &["change", "least", "most"]),
     ("check", &["change"]),
+    ("input", &["write", "most", "secret", "style"]),
     ("choice", &["change", "items"]),
     ("list", &["change", "items"]),
-    ("box", &["size", "scroll", "bar", "flow", "columns", "step", "each", "lines", "below"]),
+    (
+        "box",
+        &["size", "scroll", "bar", "flow", "columns", "step", "each", "lines", "below", "frame"],
+    ),
     (
         "view",
         &[
@@ -320,8 +334,15 @@ fn text(value: &Value, name: &str, given: &Given, speech: &Speech) -> Answer<Str
                 Some(Is::Text(text)) => Some(text.as_str()),
                 _ => None,
             };
+            // What stands in place of `%d` and `%s`, in their order.
+            let put = table.listed.iter().map(|value| match &value.kind {
+                Is::Text(text) => Ok(filled(text, given)),
+                Is::Number(number) => Ok(number.to_string()),
+                _ => Err(wrong(value, name, "a text", "文字")),
+            });
+            let put = put.collect::<Answer<Vec<_>>>()?;
             if let Some(text) = get("name").and_then(|name| (speech.words)(name)) {
-                return Ok(text);
+                return Ok(put_in(&text, &put));
             }
             let family = if speech.language.starts_with("cn") { "zh" } else { "en" };
             let own = get(speech.language).or_else(|| get(family)).or_else(|| get("en"));
@@ -329,7 +350,7 @@ fn text(value: &Value, name: &str, given: &Given, speech: &Speech) -> Answer<Str
                 table.named.iter().find_map(|(name, _)| get(name).filter(|_| name != "name"))
             });
             let any = any.or_else(|| get("name"));
-            any.map(|text| spaced(&filled(text, given))).ok_or_else(|| {
+            any.map(|text| spaced(&put_in(&filled(text, given), &put))).ok_or_else(|| {
                 wrong(
                     value,
                     name,
@@ -340,6 +361,29 @@ fn text(value: &Value, name: &str, given: &Given, speech: &Speech) -> Answer<Str
         }
         _ => Err(wrong(value, name, "a text", "文字")),
     }
+}
+
+/// The texts of the game have `%d` and `%s` where something is put in, and `%%` for the sign itself.
+fn put_in(text: &str, values: &[String]) -> String {
+    if values.is_empty() {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    let (mut letters, mut values) = (text.chars(), values.iter());
+    while let Some(letter) = letters.next() {
+        match (letter, letters.clone().next()) {
+            ('%', Some('d' | 's')) => {
+                letters.next();
+                out.extend(values.next().map(String::as_str));
+            }
+            ('%', Some('%')) => {
+                letters.next();
+                out.push('%');
+            }
+            _ => out.push(letter),
+        }
+    }
+    out
 }
 
 /// A text with a space behind every Chinese letter, as those of the game have it. Without them, the letters of its
@@ -427,21 +471,24 @@ pub(crate) fn kind_of<'v>(
 struct Flow {
     columns: usize,
     step: Place,
+    /// The last line lies at the foot of the box, and the others above it.
+    up: bool,
 }
 
 impl Flow {
     fn read(table: &Table, given: &Given) -> Answer<Self> {
-        let grid = match table.get("flow") {
-            None => false,
+        let (grid, up) = match table.get("flow") {
+            None => (false, false),
             Some(value) => match &value.kind {
-                Is::Text(flow) if flow == "down" => false,
-                Is::Text(flow) if flow == "grid" => true,
+                Is::Text(flow) if flow == "down" => (false, false),
+                Is::Text(flow) if flow == "up" => (false, true),
+                Is::Text(flow) if flow == "grid" => (true, false),
                 _ => {
                     return Err(wrong(
                         value,
                         "flow",
-                        "\"down\" or \"grid\"",
-                        " \"down\" 或 \"grid\"",
+                        "\"down\", \"up\" or \"grid\"",
+                        " \"down\"、\"up\" 或 \"grid\"",
                     ));
                 }
             },
@@ -449,7 +496,7 @@ impl Flow {
         let step = table.get("step").map(|v| pair(v, "step", given)).transpose()?.flatten();
         let columns = table.get("columns").map(|v| number(v, "columns", given)).transpose()?;
         let columns = columns.flatten().map_or(1, |columns| columns.clamp(1.0, 1000.0) as usize);
-        Ok(Self { columns: if grid { columns } else { 1 }, step: step.unwrap_or_default() })
+        Ok(Self { columns: if grid { columns } else { 1 }, step: step.unwrap_or_default(), up })
     }
 
     /// Where one of them is, from the upper left corner.
@@ -506,7 +553,20 @@ impl Making<'_> {
             Some(value) => return Err(wrong(value, "name", "a text", "文字")),
         };
         let at = get("at").map(|v| pair(v, "at", given)).transpose()?.flatten().unwrap_or_default();
-        let at = [from[0] + at[0], from[1] + at[1]];
+        let mut at = [from[0] + at[0], from[1] + at[1]];
+        let mut inside = inside;
+        let framed = matches!(kind, "box" | "text") && truth(table, "frame")?;
+        let follows = truth(table, "follows")?;
+        if framed {
+            let made = self.screen.create(Kind::Plate, "");
+            let made = made.map_err(|why| Problem::new(value.line, why))?;
+            self.screen.put_into(made, inside);
+            if let Some(part) = self.screen.part_mut(made) {
+                part.set(Aim::At(at));
+                part.follows = follows;
+            }
+            (at, inside) = ([0.0; 2], made);
+        }
         let size = get("size").map(|v| pair(v, "size", given)).transpose()?.flatten();
         if kind == "box" {
             return self.lines(
@@ -524,6 +584,11 @@ impl Making<'_> {
             (_, Some(value)) => text(value, "text", given, self.speech)?,
             _ => String::new(),
         };
+        let write = get("write").map(|value| match &value.kind {
+            Is::Text(name) => Ok(filled(name, given)),
+            _ => Err(wrong(value, "write", "a name", "名称")),
+        });
+        let write = write.transpose()?;
         let tableau = get("tableau").map(|v| number(v, "tableau", given)).transpose()?;
         let view = match kind {
             "view" if tableau.is_none() => {
@@ -551,6 +616,25 @@ impl Making<'_> {
             "slider" => (Kind::Slider, String::new()),
             "number" => (Kind::WideNumber, String::new()),
             "check" => (Kind::Check, String::new()),
+            "input" => {
+                let write = write.as_deref().ok_or_else(|| {
+                    Problem::new(value.line, say!("`input` needs `write`", "`input` 要写 `write`"))
+                })?;
+                let now = match given.get(write) {
+                    Some(Datum::Text(text)) => text.clone(),
+                    Some(Datum::Number(number)) => number.to_string(),
+                    _ => String::new(),
+                };
+                let kind = match get("style").map(|value| &value.kind) {
+                    None => Kind::SimpleTextBox,
+                    Some(Is::Text(style)) if style == "plate" => Kind::TextBox,
+                    _ => {
+                        let value = get("style").unwrap_or(value);
+                        return Err(wrong(value, "style", "\"plate\"", " \"plate\""));
+                    }
+                };
+                (kind, now)
+            }
             "choice" => (Kind::ComboLabel, String::new()),
             "list" => (Kind::Combo, String::new()),
             _ => (style(table)?.map_or_else(|| flags(table).map(Kind::Button), Ok)?, written),
@@ -574,7 +658,7 @@ impl Making<'_> {
             None => String::new(),
         };
         let is_button = get("press").is_some() || get("turn").is_some() || get("style").is_some();
-        let is_button = is_button || matches!(kind, Kind::Button(_));
+        let is_button = (is_button || matches!(kind, Kind::Button(_))) && !kind.is_typed();
         let off = value_now == Some(None)
             || is_button && (turn.is_none() || !press.is_empty()) && !(self.speech.taken)(&press);
         let (usual, off_color) = (color("colour")?, color("off")?);
@@ -613,13 +697,21 @@ impl Making<'_> {
             part.hover = over;
             part.below = self.below;
             part.enabled = !off;
-            if let (Some(least), Some(most)) = (least, most) {
+            part.secret = truth(table, "secret")?;
+            part.drags = truth(table, "drag")?;
+            part.follows = follows && !framed;
+            if kind.is_typed() {
+                part.longest = most.map(|most| most.clamp(0.0, 1e6) as usize);
+            } else if let (Some(least), Some(most)) = (least, most) {
                 part.set_limits(least, most);
             }
             part.value = value_now.flatten().unwrap_or(if on { 1.0 } else { 0.0 });
         }
         if let Some(Value { kind: Is::Text(name), .. }) = get("name") {
             self.names.insert(name.clone(), made);
+        }
+        if let Some(write) = write {
+            self.screen.writes.insert(made, write);
         }
         if let Some(turn) = turn {
             self.screen.turns.insert(made, turn);
@@ -711,7 +803,7 @@ impl Making<'_> {
         // They hang from the upper edge. Those that have no room begin higher.
         let rows = lines.len().div_ceil(flow.columns);
         let high = flow.step[1] * rows as f32;
-        let top = from[1] + size[1].max(high);
+        let top = from[1] + if flow.up { high } else { size[1].max(high) };
         if scrolls
             && high > 0.0
             && let Some(part) = self.screen.part_mut(inside)
@@ -892,12 +984,19 @@ fn mesh(
 
 /// The frame of a button, if it has one.
 fn style(table: &Table) -> Answer<Option<Kind>> {
-    const STYLES: [(&str, Kind); 5] = [
+    const STYLES: [(&str, Kind); 12] = [
+        ("medium", Kind::Styled("medium")),
+        ("long", Kind::Styled("long")),
+        ("short", Kind::Styled("short")),
+        ("page_tab", Kind::Styled("page_tab")),
         ("game", Kind::GameButton),
         ("in_game", Kind::InGameButton),
         ("answer", Kind::Answer),
-        ("tab", Kind::Tab),
-        ("saved_game", Kind::SavedGame),
+        ("tab", Kind::Styled("tab")),
+        ("saved_game", Kind::Styled("saved_game")),
+        ("plus", Kind::Styled("plus")),
+        ("member", Kind::Styled("member")),
+        ("slot", Kind::Styled("slot")),
     ];
     let Some(value) = table.get("style") else { return Ok(None) };
     let Is::Text(name) = &value.kind else {
@@ -1193,6 +1292,36 @@ mod tests {
         }
         assert_eq!(out(&"(".repeat(100_000)), Err(()));
         assert_eq!(out(&"-".repeat(100_000)), Err(()));
+    }
+
+    #[test]
+    fn texts_of_the_game_get_numbers_where_they_have_room_for_them() {
+        let page = Page::read(
+            "return { { \"text\", text = { name = \"ui_health\", en = \"%d of %d, %d%%\", \"{now}\", 50 } } }",
+        );
+        let page = page.unwrap();
+        let data = Data::from([("now".to_owned(), Datum::Number(44.0))]);
+        let shown = |words: &dyn Fn(&str) -> Option<String>| {
+            let speech = Speech { words, language: "en", taken: &|_| true };
+            page.make(-1, &[&data], &speech).unwrap().parts()[0].text.clone()
+        };
+        assert_eq!(shown(&|_| None), "44 of 50, %");
+        assert_eq!(shown(&|_| Some("Health: %d/%d".into())), "Health: 44/50");
+    }
+
+    #[test]
+    fn a_field_shows_what_the_state_has_and_takes_so_many_letters() {
+        let page = Page::read(
+            "return { start = { name = \"Ada\" },\n\
+             { \"input\", write = \"name\", most = 5, style = \"plate\" }, { \"input\", write = \"word\", secret = true } }",
+        );
+        let screen = made(&page.unwrap(), Data::new());
+        let [name, word] = [0, 1].map(|at| &screen.parts()[at]);
+        assert_eq!((&*name.text, name.longest, name.enabled), ("Ada", Some(5), true));
+        assert_eq!((&*word.text, word.secret, word.longest), ("", true, None));
+        assert_eq!(screen.writes[&1], "word");
+        let why = Page::read("return {\n{ \"input\" } }").unwrap_err().to_string();
+        assert_eq!(why, "line 2: `input` needs `write`");
     }
 
     #[test]

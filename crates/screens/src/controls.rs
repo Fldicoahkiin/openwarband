@@ -18,8 +18,15 @@ pub const ORIGINAL_CONTROLS: &str = include_str!("../original/controls.lua");
 const BLACK: Color = [0.0, 0.0, 0.0, 1.0];
 
 /// Names of the controls that a file can have.
-const CONTROLS: [&str; 18] = [
+const CONTROLS: [&str; 25] = [
     "button",
+    "medium",
+    "long",
+    "page_tab",
+    "short",
+    "plus",
+    "member",
+    "slot",
     "tab",
     "saved_game",
     "check",
@@ -39,9 +46,11 @@ const CONTROLS: [&str; 18] = [
     "combo_label",
 ];
 const SCROLL_BAR: &str = "scroll_bar";
+const PLATE: &str = "plate";
 
 /// The parts of a control, and what each can have besides `at` and `scale`.
-const PARTS: [(&str, &[&str]); 4] = [
+const PARTS: [(&str, &[&str]); 5] = [
+    ("plate", &["mesh", "beyond", "alpha"]),
     ("picture", &["mesh", "over", "held", "on", "touch", "slides", "fills", "lies", "hidden"]),
     ("text", &["text", "align", "colour", "over", "off", "most"]),
     ("box", &["step", "open"]),
@@ -82,9 +91,22 @@ enum Shows {
         each: Vec<Element>,
     },
     Bar(Bar),
+    Plate(Plate),
 }
 
 /// An upright bar beside what scrolls: a lower end, a middle and an upper end.
+/// What lies behind words that belong to something else, such as a name or what a thing is good for.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Plate {
+    /// Its corners: upper left, upper right, lower right and lower left.
+    pub meshes: [String; 4],
+    pub scale: Place,
+    /// How far it reaches beyond the words, across and up.
+    pub beyond: Place,
+    /// Of the black between the corners.
+    pub alpha: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Bar {
     pub meshes: [String; 3],
@@ -193,21 +215,34 @@ fn element(value: &Value) -> Answer<Element> {
             each: table.listed[1..].iter().map(element).collect::<Answer<_>>()?,
         },
         _ => {
-            let three = || need("mesh = { \"…\", \"…\", \"…\" }");
+            let all = || match kind {
+                "plate" => need("mesh = { \"…\", \"…\", \"…\", \"…\" }"),
+                _ => need("mesh = { \"…\", \"…\", \"…\" }"),
+            };
             let Some(Value { kind: Is::Table(meshes), .. }) = table.get("mesh") else {
-                return Err(three());
+                return Err(all());
             };
             let names = meshes.listed.iter().map(|value| match &value.kind {
                 Is::Text(name) => Ok(name.clone()),
-                _ => Err(three()),
+                _ => Err(all()),
             });
-            Shows::Bar(Bar {
-                meshes: names.collect::<Answer<Vec<_>>>()?.try_into().map_err(|_| three())?,
-                at: pair("at")?.unwrap_or_default(),
-                wide: number("wide")?.ok_or_else(|| need("wide"))?,
-                ends: number("ends")?.unwrap_or(0.0),
-                handle: flag(table, "handle")?,
-            })
+            let names = names.collect::<Answer<Vec<_>>>()?;
+            if kind == "plate" {
+                Shows::Plate(Plate {
+                    meshes: names.try_into().map_err(|_| all())?,
+                    scale: pair("scale")?.unwrap_or([1.0; 2]),
+                    beyond: pair("beyond")?.unwrap_or_default(),
+                    alpha: number("alpha")?.unwrap_or(1.0),
+                })
+            } else {
+                Shows::Bar(Bar {
+                    meshes: names.try_into().map_err(|_| all())?,
+                    at: pair("at")?.unwrap_or_default(),
+                    wide: number("wide")?.ok_or_else(|| need("wide"))?,
+                    ends: number("ends")?.unwrap_or(0.0),
+                    handle: flag(table, "handle")?,
+                })
+            }
         }
     };
     let (at, scale) = (pair("at")?.unwrap_or_default(), pair("scale")?.unwrap_or([1.0; 2]));
@@ -230,7 +265,7 @@ impl Controls {
         let table = parse(text)?;
         let mut all = self.all.clone();
         for (name, value) in &table.named {
-            let known = || CONTROLS.iter().copied().chain([SCROLL_BAR]);
+            let known = || CONTROLS.iter().copied().chain([SCROLL_BAR, PLATE]);
             if !known().any(|known| known == name) {
                 let name = short(name);
                 let what = say!("there is no control `{name}`", "没有 `{name}` 这种控件");
@@ -247,6 +282,13 @@ impl Controls {
 
     fn get(&self, name: &str) -> &[Element] {
         self.all.get(name).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn plate(&self) -> Option<&Plate> {
+        self.get(PLATE).iter().find_map(|element| match &element.shows {
+            Shows::Plate(plate) => Some(plate),
+            _ => None,
+        })
     }
 
     pub(crate) fn bars(&self) -> impl Iterator<Item = &Bar> {
@@ -342,7 +384,8 @@ fn chosen(part: &Part) -> &str {
 
 /// The colour of the letters of a text or of a button.
 pub(crate) fn letters(part: &Part, touch: Touch, over: Option<Color>) -> Color {
-    if touch.over.is_some() && part.enabled {
+    let is_on = matches!(part.kind, Kind::Button(_)) && part.value != 0.0;
+    if (touch.over.is_some() || is_on) && part.enabled {
         part.hover.or(over).or(part.color).unwrap_or(BLACK)
     } else {
         part.color.unwrap_or(BLACK)
@@ -355,8 +398,7 @@ fn control(kind: Kind) -> Option<(&'static str, [i64; 2])> {
         Kind::Answer => ("answer", [0; 2]),
         Kind::GameButton => ("game_button", [0; 2]),
         Kind::InGameButton => ("in_game_button", [0; 2]),
-        Kind::Tab => ("tab", [0; 2]),
-        Kind::SavedGame => ("saved_game", [0; 2]),
+        Kind::Styled(name) => (name, [0; 2]),
         Kind::Check => ("check", [0; 2]),
         Kind::WideNumber => ("wide_number", [0; 2]),
         Kind::ImageButton { up, down } => ("image_button", [up, down]),
@@ -417,6 +459,7 @@ impl Looking<'_> {
             }
             Shows::Text { text, flags, color, over, off, most } => {
                 let text = match text.as_str() {
+                    "{text}" if part.secret => "*".repeat(part.text.chars().count()),
                     "{text}" => part.text.clone(),
                     "{value}" => format!("{}", part.value),
                     "{chosen}" => chosen(part).to_owned(),
@@ -437,7 +480,7 @@ impl Looking<'_> {
                     each.iter().for_each(|element| self.add(element, from, Some((number, item))));
                 }
             }
-            Shows::Bar(_) => {}
+            Shows::Bar(_) | Shows::Plate(_) => {}
         }
     }
 }

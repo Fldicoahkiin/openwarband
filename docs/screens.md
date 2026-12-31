@@ -70,12 +70,22 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 | `menu` | `said`, `choices` with `text`, `colour` and `background` if the module has chosen them, and `tableau` with `value`, `x`, `y` and `size` where a script has put one | `choose` |
 | `talk` | `speaker`, `face`: the number of the troop that speaks, `said`, `answers` with `text`, and an empty `hint` where there are answers | `answer`, `go_on` |
 | `map` | `doing`, what the party of the player does, and `date` and `time` | `camp`, `reports` |
+| `character` | What the character has, see the head of the file | `raise_attribute`, `raise_skill`, `raise_proficiency`, `reset`, `next_hero`, `previous_hero`, `done` |
+| `notes` | `keys` with `text` and `key`, and `title`, `text` and a tableau for the one that is chosen | `note_before`, `note_after`, `turn_page`, `done` |
+| `escape` | `off`, a `_` when the game cannot be saved | `options`, `save`, `save_as`, `save_and_leave`, `leave`, `done` |
+| `save_game` | `saves` as for `load_game`, with `used`, and one free row | `name_save`, `keep_save`, `drop_save`, `done` |
+| `battle` | `health`, `horse_health`, `rides`, `shoots`, `ammo`, `has_shield`, `shield` and `name`. `show_hud` of scripts takes it away | |
+| `messages` | `messages` with `text`, `colour` and `age` in seconds | |
 
 A press does the same on every screen, so a game menu can have a button for `quit`. A button with a press that nobody takes is off.
 
 `load_game` knows from `chosen` in the state of the page which game is meant. Saved games are kept in the present [setup](plugins.md#setups) of the module, each in a file, and `auto_save` of scripts goes there too.
 
-- [ ] `tutorial` and `multiplayer` are off, and on the bar of the map `notes`, `inventory`, `character` and `party`.
+- [ ] `tutorial` and `multiplayer` are off, and on the bar of the map `inventory` and `party`.
+- [ ] Nobody can choose a face yet. A new character gets the usual one.
+- [ ] Links in notes are plain words.
+- [ ] Over a scene, an arrow stands for all ammunition, and there are no signs over the heads of friends.
+- [ ] In battles Escape ends the game.
 - [ ] The grey lines of the options do nothing yet. Keys can be seen, and not changed.
 - [ ] The screen of saved games lies as `game_variables.txt` says, and has not been compared with the original.
 
@@ -94,17 +104,21 @@ What a part can have:
 |---|---|---|
 | All | `name`, `at`, `scale`, `alpha`, `tooltip` | `scale` is one number, or one across and one up |
 | | `colour` | `0xRRGGBB`, or red, green and blue from 0 to 1. A mesh takes it as light |
+| | `follows` | It lies at the pointer, and `at` counts from there |
 | | `when` | It is there only while the state of the page is like this, such as `when = { page = "sound" }` |
 | `picture` | `mesh`, `size` | A name in the files, or a number in `meshes.txt`. With `size` it is stretched to that width and height, whatever its own are |
-| `text`, `button` | `text` | Words, or `{ name = "ui_options", en = "Options", zh = "选项" }`: the text of that name in the language files, or else that of the language |
+| `text`, `button` | `text` | Words, or `{ name = "ui_options", en = "Options", zh = "选项" }`: the text of that name in the language files, or else that of the language. What stands behind takes the place of each `%d` and `%s`: `{ name = "ui_xp", en = "Experience: %d", "{experience}" }` |
 | | `size`, `align` | How wide its lines are, and `left`, `center` or `right`. With `top` it hangs from its place, and otherwise it grows upwards |
 | | `rim`, `single` | With a rim. On one line, however long it is |
+| `text`, `box` | `frame` | Something dark behind the words, with ornaments at its corners, as behind names of people. It is as large as they need, and stays on the screen if it `follows` |
 | `button` | `press` | What it is called when it is pressed |
-| | `style` | `game`, `in_game`, `answer`, `tab` or `saved_game` for one with a frame |
+| | `style` | `game`, `in_game`, `answer`, `tab` or `saved_game` for one with a frame, `short`, `medium` and `long` for those that begin at their place, `page_tab`, `member`, `plus` and `slot` |
+| | `drag` | It tells its press at once, and again where it is let go |
 | | `turn`, `on` | The state that the page has after it is pressed, and the one in which it looks pressed. Turning pages needs no code |
 | | `over`, `off` | Its colour under the pointer, and while it is off |
 | `slider`, `number` | `change`, `least`, `most` | Which option or parameter it changes, and the least and the most. With a name that is not there it is grey |
 | `check` | `change` | On or off |
+| `input` | `write`, `most`, `secret`, `style` | A field for letters. What is written into it has the name `write` in the state of the page. How many letters it takes, stars in their place, and `style = "plate"` for the wide one of the character |
 | `choice`, `list` | `change`, `items` | One of several, turned over with arrows or chosen from a list that opens. The value is its place, from 0 |
 | `view` | `size`, `person` | How large it is, and the number of a troop. Without anybody it is not there |
 | | `from`, `toward`, `fov` | Where the camera is, where it looks, and how many degrees it sees from below to above. He stands at `{ 0, 0, 0 }`, looks along +Y, and Z is up. In metres |
@@ -112,45 +126,20 @@ What a part can have:
 | | `action`, `without` | What he does, by its name in `actions.txt`, and what he leaves out: `weapons`, `head`, `body`, `feet`, `hands`, `full_helmet` |
 | | `tableau`, `value` | In place of a person: a number in `tableau_materials.txt`, and what its script is told |
 | `box` | `each`, `lines`, `step` | One line, the lines if nobody gives any, and how far it is from one to the next. They go down from the upper edge. If there are too many they begin higher, so that the last one stays in the box. Without `each`, the parts of the box itself lie like this |
-| | `flow`, `columns` | `"down"`, or `"grid"` with so many in a row. Then `step` has two numbers, across and down |
+| | `flow`, `columns` | `"down"`, `"up"` with the last line at the foot of the box, or `"grid"` with so many in a row. Then `step` has two numbers, across and down |
 | | `below` | The name of a text before it. The lines go down if it reaches them, as far as the box has room |
 | | `size`, `scroll`, `bar` | How large it is. With `scroll` it cuts off what is beyond it, and scrolls. `bar` is how many times as wide the bar is |
 
-The inventory, the character, the party, the notes, trade, and the bars and messages of a battle are written in the same way. Their data come from operations of module scripts, such as `game.troop_get_inventory_slot`, so your own screens get the same.
+The inventory, the party and trade are written in the same way. Their data come from operations of module scripts, such as `game.troop_get_inventory_slot`, so your own screens get the same.
 
-- [ ] These are still to be made.
+- [ ] These three are still to be made.
 
-The bar of health and the messages of a battle, of which it keeps eight:
-
-```lua
--- screens/battle.lua
-return {
-	{ "picture", mesh = "status_health_bar", at = { 870, 25 }, share = "{health}" },
-	{ "box", name = "messages", at = { 20, 120 }, size = { 500, 200 }, flow = "up", keeps = 8,
-		each = { "text", text = "{text}", color = "{color}", fades = { 6, 1 } } },
-}
-```
-
-The inventory needs dragging. With `drag` and `drop`, things are taken from slots and from places on a person and put there, and the code says what fits:
+A part with `drag` tells its press twice: with the value 1 at once, and with 0 where the button of the mouse comes up over another one. What `follows` the pointer shows what is being carried:
 
 ```lua
--- screens/inventory.lua
-return {
-	{ "view", name = "person", at = { 340, 90 }, size = { 320, 560 } },
-	{ "box", name = "bag", at = { 690, 90 }, size = { 280, 560 }, scroll = true, flow = "grid", columns = 4,
-		each = { "box", size = { 66, 66 }, drag = "goods", drop = "goods", tooltip = "{name}",
-			{ "view", item = "{item}", size = { 60, 60 } },
-			{ "text", text = "{count}", at = { 60, 4 }, align = "right" } } },
-	{ "box", name = "worn", at = { 60, 90 }, size = { 240, 560 },
-		each = { "box", at = "{at}", size = { 80, 80 }, drag = "goods", drop = "goods",
-			{ "view", item = "{item}", size = { 74, 74 } } } },
-}
-```
-
-```lua
-inventory:on("drop", function(from, to)
-	if fits(from.item, to.slot) then swap(from, to) end    -- what does not fit goes back by itself
-end)
+{ "box", name = "bag", at = { 690, 90 }, size = { 280, 560 }, scroll = true, flow = "grid", columns = 3, step = 88,
+	each = { "button", style = "slot", scale = 0.88, press = "bag", drag = true } },
+{ "picture", mesh = "{carried}", follows = true },
 ```
 
 - [ ] The options list the settings of every plugin and the parameters of visual packs, made from what they have registered: a slider for a number, and a box to turn over for a choice. Plugins need no screen for them.
@@ -375,6 +364,6 @@ On the left is an operation of the module system, and on the right the part that
 | `menu_create_new`, `menu_add_item`, `menu_clear_items`, `menu_clear_generated` | Menus that are made while the game runs |
 | [ ] `conversation_screen_auto_update_choice` | A dialog with a single choice goes on by itself |
 | [ ] `set_show_use_tooltip` | The words at something that can be used |
-| [ ] `show_hud` | Whether the screen of a battle is shown |
+| `show_hud` | Whether the screen of a battle is shown |
 | [ ] `make_screenshot` | Saves a picture |
 | [ ] The script `wse_window_opened` | Asks the module whether a presentation of its own replaces the inventory, the character or the party |

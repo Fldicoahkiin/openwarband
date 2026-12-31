@@ -70,12 +70,22 @@ return {
 | `menu` | `said`、每行有 `text` 的 `choices`；模组设过的话，还有 `colour` 和 `background`；脚本放了 tableau 的话，还有 `tableau`、`value`、`x`、`y`、`size` | `choose` |
 | `talk` | `speaker`、说话的兵种编号 `face`、`said`、每行有 `text` 的 `answers`；有回答时给一个空的 `hint` | `answer`、`go_on` |
 | `map` | `doing`，玩家的队伍在做什么；还有 `date` 和 `time` | `camp`、`reports` |
+| `character` | 人物的各项数值，写在文件开头 | `raise_attribute`、`raise_skill`、`raise_proficiency`、`reset`、`next_hero`、`previous_hero`、`done` |
+| `notes` | 每行有 `text` 和 `key` 的 `keys`；选中的那条的 `title`、`text` 和它的 tableau | `note_before`、`note_after`、`turn_page`、`done` |
+| `escape` | `off`，现在不能存档时是 `_` | `options`、`save`、`save_as`、`save_and_leave`、`leave`、`done` |
+| `save_game` | 和 `load_game` 一样的 `saves`，多一个 `used`，总留一排空的 | `name_save`、`keep_save`、`drop_save`、`done` |
+| `battle` | `health`、`horse_health`、`rides`、`shoots`、`ammo`、`has_shield`、`shield`、`name`。脚本的 `show_hud` 能让它不出现 | |
+| `messages` | `messages`，每行有 `text`、`colour` 和过了几秒 `age` | |
 
 按下的名称在每一屏都管用，所以菜单里也能放一个 `quit` 按钮。没有人接的名称，按钮是关着的。
 
 `load_game` 用页面状态里的 `chosen` 知道选了哪一个存档。存档放在模组现在用的[配置](plugins.md#setups)里，每个是一个文件，脚本的 `auto_save` 也存在那里。
 
-- [ ] `tutorial` 和 `multiplayer` 还关着，大地图那一条上的 `notes`、`inventory`、`character` 和 `party` 也是。
+- [ ] `tutorial` 和 `multiplayer` 还关着，大地图那一条上的 `inventory` 和 `party` 也是。
+- [ ] 还不能捏脸，新人物用默认的脸。
+- [ ] 笔记里的链接只是普通的字。
+- [ ] 场景上面，所有弹药都画成一支箭；自己人头顶上还没有标记。
+- [ ] 战场上按 Esc 会结束游戏。
 - [ ] 选项里灰着的几行还没有接到引擎。按键只能看，还不能改。
 - [ ] 载入游戏那一屏照 `game_variables.txt` 排，还没有和原版对照过。
 
@@ -94,17 +104,21 @@ return {
 |---|---|---|
 | 全部 | `name`、`at`、`scale`、`alpha`、`tooltip` | `scale` 写一个数，或者横竖各一个 |
 | | `colour` | `0xRRGGBB`，或者红、绿、蓝各 0 到 1。网格把它当作光 |
+| | `follows` | 跟着鼠标走，`at` 从鼠标的位置算起 |
 | | `when` | 页面状态是这样时才有，例如 `when = { page = "sound" }` |
 | `picture` | `mesh`、`size` | 文件里网格的名称，或 `meshes.txt` 里的编号。写了 `size` 就拉成这么宽这么高，不管网格原来多大 |
-| `text`、`button` | `text` | 文字，或者 `{ name = "ui_options", en = "Options", zh = "选项" }`：先找语言文件里这个名称的文字，没有就用这种语言的 |
+| `text`、`button` | `text` | 文字，或者 `{ name = "ui_options", en = "Options", zh = "选项" }`：先找语言文件里这个名称的文字，没有就用这种语言的。写在后面的依次填进 `%d` 和 `%s`：`{ name = "ui_xp", en = "Experience: %d", "{experience}" }` |
 | | `size`、`align` | 一行多宽，和 `left`、`center`、`right`。加上 `top` 从放的位置往下排，不加就往上长 |
 | | `rim`、`single` | 描边。只排一行，多长都不换 |
+| `text`、`box` | `frame` | 文字后面垫一块深色的底，四角有花纹，和人名后面的一样。文字多大它就多大；`follows` 时不会跑出屏幕 |
 | `button` | `press` | 按下时的名称 |
-| | `style` | 带边框的样式：`game`、`in_game`、`answer`、`tab`、`saved_game` |
+| | `style` | 带边框的样式：`game`、`in_game`、`answer`、`tab`、`saved_game`；从放的位置往右画的 `short`、`medium`、`long`；还有 `page_tab`、`member`、`plus`、`slot` |
+| | `drag` | 按下时马上报，松开的地方再报一次 |
 | | `turn`、`on` | 按下后页面状态变成这样，是这样时按钮显得按住了。翻页不用写代码 |
 | | `over`、`off` | 被指着时和关着时的颜色 |
 | `slider`、`number` | `change`、`least`、`most` | 改的是哪个选项或参数，最小和最大。没有这个名称就是灰的 |
 | `check` | `change` | 开或关 |
+| `input` | `write`、`most`、`secret`、`style` | 写字的框。写进去的字在页面状态里叫 `write` 写的名称。最多几个字；用星号代替；`style = "plate"` 是角色那屏的宽框 |
 | `choice`、`list` | `change`、`items` | 从几项里选一项，用箭头翻或者打开来选。值是第几项，从 0 数 |
 | `view` | `size`、`person` | 多大，兵种编号。没有人就不出现 |
 | | `from`、`toward`、`fov` | 镜头在哪里，朝哪边看，上下能看到多少度。人站在 `{ 0, 0, 0 }`，面朝 +Y，Z 向上，单位是米 |
@@ -112,45 +126,20 @@ return {
 | | `action`、`without` | 做什么动作（`actions.txt` 里的名称），不穿戴什么：`weapons`、`head`、`body`、`feet`、`hands`、`full_helmet` |
 | | `tableau`、`value` | 不放人，改放一个 tableau：`tableau_materials.txt` 里的编号，和告诉它脚本的数 |
 | `box` | `each`、`lines`、`step` | 一行的样子，没有人给时用的行，隔多远一行。从上边往下排，放不下就从更高处开始，最后一行不出框。不写 `each` 时，框里的部件自己这样排 |
-| | `flow`、`columns` | `"down"`，或者 `"grid"` 和一排几个，这时 `step` 写横竖两个数 |
+| | `flow`、`columns` | `"down"`；`"up"`，最后一行贴着框的底边；或者 `"grid"` 和一排几个，这时 `step` 写横竖两个数 |
 | | `below` | 写在它前面的一段文字的名称。文字长到碰着这些行，行就往下让，让到框的底边为止 |
 | | `size`、`scroll`、`bar` | 多大。写了 `scroll` 就裁掉超出的部分，可以滚动；`bar` 是滚动条宽几倍 |
 
-背包、角色、部队、笔记、交易、战场上的血条和消息，都用同样的写法。数据从模组脚本的操作来，例如 `game.troop_get_inventory_slot`，所以你自己的屏也拿得到。
+背包、部队和交易也用同样的写法。数据从模组脚本的操作来，例如 `game.troop_get_inventory_slot`，所以你自己的屏也拿得到。
 
-- [ ] 这些屏还没有做。
+- [ ] 这三屏还没有做。
 
-战场上的血条和消息，消息最多留八条：
-
-```lua
--- screens/battle.lua
-return {
-	{ "picture", mesh = "status_health_bar", at = { 870, 25 }, share = "{health}" },
-	{ "box", name = "messages", at = { 20, 120 }, size = { 500, 200 }, flow = "up", keeps = 8,
-		each = { "text", text = "{text}", color = "{color}", fades = { 6, 1 } } },
-}
-```
-
-背包要拖动。格子和人身上的位置写上 `drag` 和 `drop`，就能拿起和放下，能不能放由代码说：
+写了 `drag` 的部件把自己的 `press` 报两次：按下时马上报一次，值是 1；松开时如果到了另一个上面，由那一个再报一次，值是 0。`follows` 的部件跟着鼠标走，用来显示手里拿着什么：
 
 ```lua
--- screens/inventory.lua
-return {
-	{ "view", name = "person", at = { 340, 90 }, size = { 320, 560 } },
-	{ "box", name = "bag", at = { 690, 90 }, size = { 280, 560 }, scroll = true, flow = "grid", columns = 4,
-		each = { "box", size = { 66, 66 }, drag = "goods", drop = "goods", tooltip = "{name}",
-			{ "view", item = "{item}", size = { 60, 60 } },
-			{ "text", text = "{count}", at = { 60, 4 }, align = "right" } } },
-	{ "box", name = "worn", at = { 60, 90 }, size = { 240, 560 },
-		each = { "box", at = "{at}", size = { 80, 80 }, drag = "goods", drop = "goods",
-			{ "view", item = "{item}", size = { 74, 74 } } } },
-}
-```
-
-```lua
-inventory:on("drop", function(from, to)
-	if fits(from.item, to.slot) then swap(from, to) end    -- 不合适就自己回到原处
-end)
+{ "box", name = "bag", at = { 690, 90 }, size = { 280, 560 }, scroll = true, flow = "grid", columns = 3, step = 88,
+	each = { "button", style = "slot", scale = 0.88, press = "bag", drag = true } },
+{ "picture", mesh = "{carried}", follows = true },
 ```
 
 - [ ] 选项这一屏列出每个插件的设置和画面包的参数，从它们登记的自动生成：数字给滑块，几选一给左右翻的框。插件不用为设置写界面。
@@ -375,6 +364,6 @@ AI 用同样的命令，还能读到屏上每个部件的名称、文字、位�
 | `menu_create_new`、`menu_add_item`、`menu_clear_items`、`menu_clear_generated` | 运行时造出来的菜单 |
 | [ ] `conversation_screen_auto_update_choice` | 对话只有一个选项时自动往下走 |
 | [ ] `set_show_use_tooltip` | 指着能用的东西时的提示 |
-| [ ] `show_hud` | 战场上那一屏显示不显示 |
+| `show_hud` | 战场上那一屏显示不显示 |
 | [ ] `make_screenshot` | 存一张画面 |
 | [ ] 脚本 `wse_window_opened` | 打开背包、角色、部队时问模组要不要换成它自己的 presentation |

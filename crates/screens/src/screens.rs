@@ -42,6 +42,8 @@ pub struct Screen {
     parts: Vec<Part>,
     /// What its file calls the buttons that are pressed, by their numbers, and a press on anything else.
     pub(crate) presses: BTreeMap<i64, Press>,
+    /// The names in its state that parts write into.
+    pub(crate) writes: BTreeMap<i64, String>,
     /// What buttons change about the state of the screen itself.
     pub(crate) turns: BTreeMap<i64, Data>,
     pub(crate) press: Option<String>,
@@ -66,6 +68,7 @@ impl Screen {
             shape: None,
             parts: vec![],
             presses: BTreeMap::new(),
+            writes: BTreeMap::new(),
             turns: BTreeMap::new(),
             press: None,
             container: None,
@@ -87,8 +90,8 @@ impl Screen {
         };
         self.parts.len() == open.parts.len()
             && self.parts.iter().zip(&open.parts).all(same)
-            && (self.dark, self.shape, &self.presses, &self.turns, &self.press)
-                == (open.dark, open.shape, &open.presses, &open.turns, &open.press)
+            && (self.dark, self.shape, &self.presses, &self.writes, &self.turns, &self.press)
+                == (open.dark, open.shape, &open.presses, &open.writes, &open.turns, &open.press)
     }
 
     /// Takes over from the one before how far things are scrolled, if it has the same parts.

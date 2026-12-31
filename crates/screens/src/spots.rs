@@ -105,6 +105,7 @@ impl Kind {
                 | Self::Named
                 | Self::Tableau { .. }
                 | Self::Item(_)
+                | Self::Plate
                 | Self::View
         )
     }
@@ -127,6 +128,11 @@ impl Screens {
             open: *open == Some(part),
             typing: self.focus == Some(part),
         }
+    }
+
+    /// Whether the pointer is over a part, whatever lies over it.
+    pub(crate) fn is_under(&self, part: [i64; 2]) -> bool {
+        self.touched.under.binary_search(&part).is_ok()
     }
 
     fn find(&mut self, [presentation, part]: [i64; 2]) -> Option<&mut Part> {
@@ -156,11 +162,16 @@ impl Screens {
                     let held = self.touched.held.map(|(part, _)| part);
                     self.touched.open = self.touched.open.filter(|open| Some(*open) == held);
                     self.pull(spots, &mut out);
+                    self.drag(1.0, &mut out);
                 }
             }
             Act::Up(0) => {
                 let held = self.touched.held.take();
-                if let Some((part, zone)) = held.filter(|_| held == self.touched.over) {
+                if held.is_some_and(|(part, _)| self.drags(part)) {
+                    if held != self.touched.over {
+                        self.drag(0.0, &mut out);
+                    }
+                } else if let Some((part, zone)) = held.filter(|_| held == self.touched.over) {
                     self.press(part, zone, &mut out);
                 }
             }
@@ -237,6 +248,20 @@ impl Screens {
         }
     }
 
+    fn drags(&mut self, part: [i64; 2]) -> bool {
+        self.find(part).is_some_and(|part| part.drags)
+    }
+
+    /// Tells that something is taken from what is under the pointer, or dropped there: 1 or 0.
+    fn drag(&mut self, value: f64, out: &mut Vec<Happened>) {
+        if let Some((of, _)) = self.touched.over
+            && self.drags(of)
+        {
+            let [presentation, part] = of;
+            out.push(Happened { presentation, part, what: What::Change(value) });
+        }
+    }
+
     /// Does what a control does when it was pressed and let go.
     fn press(&mut self, of: [i64; 2], zone: Zone, out: &mut Vec<Happened>) {
         let open = self.touched.open;
@@ -289,12 +314,16 @@ impl Screens {
         let Some(screen) = self.of(presentation) else { return };
         let Some(old) = screen.part(part) else { return };
         let (kind, least, most, value) = (old.kind, old.least, old.most, old.value);
+        let longest = old.longest;
         let mut text = match kind {
             Kind::NumberBox | Kind::WideNumber => format!("{value}"),
             _ => old.text.clone(),
         };
         let before = text.clone();
         change(&mut text);
+        if let Some((end, _)) = longest.and_then(|longest| text.char_indices().nth(longest)) {
+            text.truncate(end);
+        }
         let mut value = 0.0;
         if matches!(kind, Kind::NumberBox | Kind::WideNumber) {
             // What is no number leaves it as it was.
@@ -318,8 +347,8 @@ impl Screens {
 mod tests {
     use super::*;
     use crate::{
-        Aim, Blending, Datum, Font, Opened, Pages, Press, Screen, Shape, ShapeCorner, Shelf,
-        Speech, draw,
+        Aim, Blending, Data, Datum, Font, Opened, Page, Pages, Press, Screen, Shape, ShapeCorner,
+        Shelf, Speech, draw,
     };
     use std::rc::Rc;
 
@@ -473,6 +502,31 @@ mod tests {
     }
 
     #[test]
+    fn what_is_dragged_is_taken_at_once_and_dropped_where_the_button_comes_up() {
+        let place = |x: f32| Act::Move([x, 350.0]);
+        // Two of them, 100 units wide, and nothing at 800.
+        let run = |acts: &[Act]| {
+            let mut screens =
+                with(Kind::Styled("saved_game"), |screen| screen.part_mut(0).unwrap().drags = true);
+            let other = screens.active().unwrap();
+            let made = other.create(Kind::Styled("saved_game"), "").unwrap();
+            let part = other.part_mut(made).unwrap();
+            (part.at, part.drags) = ([700.0, 300.0], true);
+            let happened = act_in(&mut screens, [1000.0, 750.0], acts);
+            let told = happened.iter().filter_map(|happened| match happened.what {
+                What::Change(value) => Some((happened.part, value)),
+                _ => None,
+            });
+            told.collect::<Vec<_>>()
+        };
+        let [down, up] = [Act::Down(0), Act::Up(0)];
+        assert_eq!(run(&[place(510.0), down.clone(), up.clone()]), [(0, 1.0)]);
+        let moved = [place(510.0), down.clone(), place(710.0), up.clone()];
+        assert_eq!(run(&moved), [(0, 1.0), (1, 0.0)]);
+        assert_eq!(run(&[place(510.0), down, place(20.0), up]), [(0, 1.0)]);
+    }
+
+    #[test]
     fn letters_go_into_the_box_that_was_pressed_last() {
         let mut screens = with(Kind::SimpleTextBox, |_| ());
         let text = |screens: &Screens| screens.screens()[0].part(0).unwrap().text.clone();
@@ -548,6 +602,25 @@ mod tests {
         let second = click(332.0, 235.0 - 40.0 + 10.0);
         let pressed = pressed("menu", lines("", 3), [1000.0, 750.0], &second);
         assert_eq!(pressed, [Press { name: "choose".into(), line: Some(1), value: 0.0 }]);
+    }
+
+    #[test]
+    fn what_is_written_into_a_field_is_the_state_of_its_page() {
+        let mut pages = Pages::default();
+        let page = "return { start = { name = \"\" }, { \"input\", write = \"name\", at = { 500, 300 }, most = 3 },
+            { \"text\", when = { name = \"\" }, text = \"*\", at = { 500, 300 } } }";
+        pages.set("talk", Some(Page::read(page).unwrap()));
+        let data = Data::new();
+        let speech = Speech { words: &|_| None, language: "en", taken: &|_| true };
+        let mut screens = Screens::default();
+        let write = ["A", "d", "a", "!"].map(|letter| Act::Write(letter.into()));
+        for act in click(510.0, 310.0).into_iter().chain(write) {
+            screens.show(&pages, "talk", Some((&data, &speech)));
+            for happened in act_in(&mut screens, [1000.0, 750.0], &[act]) {
+                screens.pressed(&happened);
+            }
+        }
+        assert_eq!(screens.state(&pages, "talk", "name"), Some(&Datum::Text("Ada".into())));
     }
 
     #[test]
