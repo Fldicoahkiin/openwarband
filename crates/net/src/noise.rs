@@ -135,6 +135,20 @@ fn letter() -> Letter {
     }
 }
 
+/// What seldom changes about somebody who has a movement of his own.
+fn ways() -> Ways {
+    Ways {
+        side: Side { team: 1, ..Side::default() },
+        factors: Factors::default(),
+        able: Able::default(),
+        most: 60.0,
+        fixed: false,
+        paces: [1.0, 2.0],
+        is_seen: true,
+        personal: vec![(1, 0)],
+    }
+}
+
 /// One of each that a server sends, about people and things that there are.
 fn tells() -> Vec<Tells> {
     let about = About { name: "Ada".into(), ..About::default() };
@@ -147,16 +161,7 @@ fn tells() -> Vec<Tells> {
     let standing = Standing { team: 1, troop: 1, agent: Some(0), ..Standing::default() };
     let (tallies, gear) =
         ([Tally::default(); 8], Gear { items: [Some(item()); 10], ..Gear::default() });
-    let ways = Ways {
-        side: Side { team: 1, ..Side::default() },
-        factors: Factors::default(),
-        able: Able::default(),
-        most: 60.0,
-        fixed: false,
-        paces: [1.0, 2.0],
-        is_seen: true,
-        personal: vec![(1, 0)],
-    };
+    let ways = ways();
     let one = |id: usize, kind: Kind| Whole {
         id,
         kind,
@@ -341,7 +346,7 @@ fn a_server_cannot_fill_up_a_guest() {
     let Tells::Come { mut all } = has(|tells| matches!(tells, Tells::Come { .. })) else { return };
     all.truncate(1);
     all[0].id = MOST_AGENTS - 1;
-    let come = Tells::Come { all };
+    let come = Tells::Come { all: all.clone() };
     let many = |id: usize| Tells::Thing { id, thing: thing.clone() };
     let most = measured(|| {
         let mut game = guest("filled");
@@ -361,8 +366,15 @@ fn a_server_cannot_fill_up_a_guest() {
     });
     println!("{most} MB on purpose");
     assert!(most < MOST_ON_PURPOSE, "{most} MB");
-    // Numbers that nobody can have do not get so far.
+    // The module has one movement, so nobody has more than that of his own.
     let mut game = guest("filled");
+    let personal = (0..60_000).map(|n| (n, 0)).collect();
+    let one = Whole { id: 0, ways: Ways { personal, ..ways() }, ..all[0].clone() };
+    let moves = Tells::Come { all: vec![one] };
+    let own = &mut game.guests[0];
+    assert!(own.client.receive(&mut own.machine, &written(&moves)).is_ok());
+    assert_eq!(own.machine.mission.as_ref().unwrap().agents.changed().0, 1);
+    // Numbers that nobody can have do not get so far.
     let guest = &mut game.guests[0];
     for tells in [
         Tells::Thing { id: MOST_THINGS, thing: thing.clone() },

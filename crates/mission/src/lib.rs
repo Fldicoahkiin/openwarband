@@ -38,7 +38,7 @@ pub use agents::{
 };
 pub use channel::{Channel, Happens, Held, PARAMETERS, Paces, Start};
 pub use dress::Random;
-pub use extras::{Extras, Turn};
+pub use extras::{Extras, MOST_CHANGED, MOST_CHANGED_OF_ALL, Turn};
 pub use fight::{Blow, Blows, Effect, FIGHTING, Fighting, Figure, Swing, Way, soaked};
 pub use hands::{Carry, Draws, Handled, PutsAway};
 pub use items::{Damage, Hurts, Item, ItemKind, ItemType, itp};

@@ -111,11 +111,15 @@ struct Queue {
     bytes: usize,
 }
 
+fn too_much() -> Words {
+    say!("the server has sent too much", "服务器发来的东西太多")
+}
+
 impl Queue {
     fn push(&mut self, tick: u32, tells: Tells) -> Result<(), Words> {
         self.bytes += tells.bytes();
         if self.bytes > MOST_QUEUED {
-            return Err(say!("the server has sent too much", "服务器发来的东西太多"));
+            return Err(too_much());
         }
         self.all.push_back((tick, tells));
         Ok(())
@@ -519,7 +523,7 @@ impl Client {
                 let Some(rules) = rules else { return Ok(()) };
                 let known = |one: Whole| Whole {
                     gear: known_gear(one.gear, &rules),
-                    ways: one.ways.bounded(),
+                    ways: one.ways.bounded(&rules),
                     ..one
                 };
                 let all: Vec<_> = all.into_iter().map(known).collect();
@@ -527,8 +531,8 @@ impl Client {
                 let all = all.into_iter().map(Whole::received).collect();
                 machine.receive_agents(all)?;
                 let Some(mission) = &mut machine.mission else { return Ok(()) };
-                for (id, ways) in ways {
-                    ways.give(mission, id);
+                if !ways.into_iter().all(|(id, ways)| ways.give(mission, id)) {
+                    return Err(too_much());
                 }
                 for (id, legs) in lies {
                     does(mission, id, 0, legs, 1.0);
@@ -668,7 +672,10 @@ impl Client {
                 }
                 Tells::Ways { id, ways } if there(id) => {
                     let Some(mission) = &mut machine.mission else { continue };
-                    ways.bounded().give(mission, id);
+                    let rules = mission.rules.clone();
+                    if !ways.bounded(&rules).give(mission, id) {
+                        return Err(too_much());
+                    }
                 }
                 Tells::Thing { id, thing } => {
                     let Some(mission) = &mut machine.mission else { continue };

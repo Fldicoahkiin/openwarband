@@ -8,8 +8,8 @@ use crate::{
 use glam::Vec3;
 use openwarband_mission::{
     Able, AgentId, Arrival, Deform, Extras, Factors, Fade, Frame, Gear, Item, Kind, Life,
-    MOST_AGENTS, MOST_THINGS, Mission, Moving, Origin, Rulebook, Side, Sort, Status, TEAMS, Thing,
-    ThingId, Tumbles,
+    MOST_AGENTS, MOST_CHANGED, MOST_CHANGED_OF_ALL, MOST_THINGS, Mission, Moving, Origin, Rulebook,
+    Side, Sort, Status, TEAMS, Thing, ThingId, Tumbles,
 };
 use openwarband_script::{
     Face, MOST_NAME, MOST_PLAYERS, Mail, MailPart, Newcomer, Received, Struck, Tally, To,
@@ -201,7 +201,12 @@ impl Ways {
     }
 
     /// Everything within what people can be.
-    pub fn bounded(self) -> Self {
+    pub fn bounded(mut self, rules: &Rulebook) -> Self {
+        let is_known = |action: u16| rules.actions.get(action).is_some();
+        self.personal.retain(|(from, to)| is_known(*from) && is_known(*to));
+        self.personal.sort_unstable();
+        self.personal.dedup_by_key(|(from, _)| *from);
+        self.personal.truncate(MOST_CHANGED);
         Self {
             factors: bounded_factors(self.factors),
             able: bounded_able(self.able),
@@ -211,20 +216,27 @@ impl Ways {
         }
     }
 
-    /// Lets somebody who is there be like this.
-    pub fn give(self, mission: &mut Mission, id: AgentId) {
+    /// Lets somebody who is there be like this. False if too many have movements of their own already.
+    pub fn give(self, mission: &mut Mission, id: AgentId) -> bool {
         let agents = &mut mission.agents;
         (agents.sides[id], agents.able[id], agents.factors[id]) =
             (self.side, self.able, self.factors);
         (agents.lives[id].most, agents.bodies[id].fixed) = (self.most, self.fixed);
         let is_usual = self.paces == [1.0; 2] && self.is_seen && self.personal.is_empty();
         if is_usual && agents.extras(id).is_none() {
-            return;
+            return true;
+        }
+        let before = agents.extras(id).map_or(0, |own| own.personal.len());
+        if self.personal.len() > before
+            && agents.changed().0 - before + self.personal.len() > MOST_CHANGED_OF_ALL
+        {
+            return false;
         }
         let extras = agents.extras_mut(id);
         [extras.acts, extras.time] = self.paces;
         (extras.visible, extras.fades) = (self.is_seen, None);
         extras.personal = self.personal.into_iter().collect();
+        true
     }
 }
 

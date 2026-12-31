@@ -8,7 +8,9 @@ use crate::{
     teams::look_at_all,
 };
 use glam::{Mat3, Quat, Vec3, Vec3Swizzles};
-use openwarband_mission::{AgentId, Extras, Frame, Mission, Turn, on_what};
+use openwarband_mission::{
+    AgentId, Extras, Frame, MOST_CHANGED, MOST_CHANGED_OF_ALL, Mission, Turn, on_what,
+};
 use openwarband_words::say;
 use std::collections::BTreeMap;
 
@@ -16,10 +18,6 @@ use std::collections::BTreeMap;
 const EYES: f32 = 1.6;
 /// Metres that a ray goes if nobody says how far.
 const FAR: f32 = 1000.0;
-/// Movements and bones of one person that a script may have changed.
-const MOST_CHANGED: usize = 256;
-/// The same for everybody together.
-const MOST_CHANGED_OF_ALL: usize = 4096;
 
 fn set(m: &mut Machine, v: Given, does: impl FnOnce(&mut Extras, f64)) -> bool {
     let id = m.whom(v, 0);

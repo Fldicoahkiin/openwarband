@@ -8,6 +8,10 @@ use crate::{
 use glam::{Affine3A, Quat, Vec3};
 use std::{cell::Cell, collections::BTreeMap};
 
+/// Movements and bones of one person that may have been changed, and those of everybody together.
+pub const MOST_CHANGED: usize = 256;
+pub const MOST_CHANGED_OF_ALL: usize = 4096;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Extras {
     /// Whether he changes his weapon, goes for enemies, and aims above them when he shoots, all by himself.
