@@ -462,6 +462,14 @@ impl Agents {
         }
     }
 
+    /// Whether this is somebody who can sit on that one: a person, and a horse, which are both there and alive.
+    pub fn can_mount(&self, id: AgentId, horse: AgentId) -> bool {
+        let is = |id: AgentId, kind: Kind| {
+            self.there.get(id) == Some(&true) && self.kinds[id] == kind && self.is_alive(id)
+        };
+        is(id, Kind::Human) && is(horse, Kind::Horse)
+    }
+
     /// Lets somebody sit on this horse, and on no other one. Whoever sat there does not any more.
     pub fn mount(&mut self, id: AgentId, horse: Option<AgentId>) {
         if let Some(old) = self.riding[id].horse.take() {

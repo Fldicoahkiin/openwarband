@@ -252,6 +252,65 @@ pub struct Thing {
 }
 
 impl Thing {
+    fn new(sort: Sort, kind: i64, at: Frame) -> Self {
+        Self {
+            sort,
+            kind,
+            modifier: 0,
+            item: None,
+            start: at,
+            at,
+            rolled: 0.0,
+            scale: Vec3::ONE,
+            variations: [0; 2],
+            there: true,
+            visible: true,
+            opacity: 1.0,
+            solid: true,
+            team: -1,
+            hit_points: 0.0,
+            most_hit_points: 0.0,
+            usable_at: 0.0,
+            moves: None,
+            fade: None,
+            deform: None,
+            paints: Paints::default(),
+            tumbles: None,
+            prunes_at: None,
+            changes: 0,
+        }
+    }
+
+    /// Brings everything about it to what a thing can be, whoever has said it: a script, a plugin or a server.
+    fn bound(&mut self) {
+        const MOST: f32 = 1e6;
+        /// Metres or radians a second.
+        const FASTEST: f32 = 1000.0;
+        let near = |v: f32| between(v, -MOST, MOST);
+        let long = |v: f32| between(v, 0.0, LONGEST);
+        let share = |v: f32| between(v, 0.0, 1.0);
+        let fast = |v: Vec3| Vec3::from(v.to_array().map(|v| between(v, -FASTEST, FASTEST)));
+        (self.start, self.at) = (in_world(self.start), in_world(self.at));
+        (self.scale, self.rolled) = (within(self.scale), near(self.rolled));
+        self.opacity = share(self.opacity);
+        if let Some(own) = &mut self.moves {
+            (own.from, own.to) = (in_world(own.from), in_world(own.to));
+            (own.lasts, own.rolls, own.rolled) =
+                (long(own.lasts), near(own.rolls), near(own.rolled));
+        }
+        if let Some(own) = &mut self.fade {
+            (own.from, own.to, own.lasts) = (share(own.from), share(own.to), long(own.lasts));
+        }
+        if let Some(own) = &mut self.deform {
+            (own.from, own.to, own.lasts) = (near(own.from), near(own.to), long(own.lasts));
+        }
+        if let Some(own) = &mut self.tumbles {
+            own.mass = between(own.mass, 1e-3, MOST);
+            own.friction = between(own.friction, 0.0, MOST);
+            (own.flies, own.spins) = (fast(own.flies), fast(own.spins));
+        }
+    }
+
     /// Where it is, with what it has rolled.
     pub fn frame(&self) -> Frame {
         match self.rolled {
@@ -413,6 +472,7 @@ impl Things {
         let looks = |thing: &Thing| (thing.at, thing.rolled, thing.scale, thing.solid);
         let before = looks(thing);
         does(thing);
+        thing.bound();
         if looks(thing) != before {
             thing.changed();
         }
@@ -443,8 +503,12 @@ impl Things {
         for set in [&mut self.busy, &mut self.noticing, &mut self.usable, &mut self.items] {
             set.remove(&id);
         }
-        if let Some(all) = self.kinds.get_mut(&(thing.sort.class(), thing.kind)) {
+        let kind = (thing.sort.class(), thing.kind);
+        if let Some(all) = self.kinds.get_mut(&kind) {
             all.retain(|other| *other != id);
+            if all.is_empty() {
+                self.kinds.remove(&kind);
+            }
         }
         self.dropped.retain(|(_, own)| *own != id);
     }
@@ -520,33 +584,7 @@ impl Mission {
                 "一场任务最多 {MOST_THINGS} 个物件、物品和植物"
             ));
         }
-        let at = in_world(at);
-        let mut thing = Thing {
-            sort,
-            kind,
-            modifier: 0,
-            item: None,
-            start: at,
-            at,
-            rolled: 0.0,
-            scale: Vec3::ONE,
-            variations: [0; 2],
-            there: true,
-            visible: true,
-            opacity: 1.0,
-            solid: true,
-            team: -1,
-            hit_points: 0.0,
-            most_hit_points: 0.0,
-            usable_at: 0.0,
-            moves: None,
-            fade: None,
-            deform: None,
-            paints: Paints::default(),
-            tumbles: None,
-            prunes_at: None,
-            changes: 0,
-        };
+        let mut thing = Thing::new(sort, kind, in_world(at));
         self.become_kind(&mut thing);
         let id = self.things.add(thing);
         self.follow_kind(id);
@@ -631,17 +669,31 @@ impl Mission {
         others.sort();
     }
 
-    /// Puts something at this number as somebody else has it, whatever was there. Numbers before it that nobody has
-    /// had yet stand for things that are gone.
-    pub fn receive_thing(&mut self, id: ThingId, thing: Thing) -> Result<(), Words> {
+    /// Puts something at this number as a server has it, whatever was there. Numbers before it that nobody has had
+    /// yet stand for things that are gone. It keeps to the same limits as what scripts do. If it cannot be at all,
+    /// this is why.
+    pub fn receive_thing(&mut self, id: ThingId, mut thing: Thing) -> Result<(), Words> {
         if id >= MOST_THINGS {
             return Err(say!("there is no thing {id}", "没有编号是 {id} 的物件"));
         }
+        let moves = thing.moves.iter().flat_map(|own| [&own.from, &own.to]);
+        let frames = [&thing.start, &thing.at].into_iter().chain(moves);
+        if frames.into_iter().any(|frame| !are_turned(&frame.axes)) {
+            return Err(say!(
+                "thing {id} has axes that nothing can have",
+                "{id} 号物件的三个轴不成立"
+            ));
+        }
+        thing.bound();
+        let paints = std::mem::take(&mut thing.paints);
         while self.things.len() <= id {
-            self.things.all.push(Thing { there: false, changes: 1, ..thing.clone() });
+            let nothing = Thing::new(Sort::SpawnedProp, -1, Frame::default());
+            self.things.all.push(Thing { there: false, changes: 1, ..nothing });
         }
         self.things.detach(id);
-        let changes = self.things.all[id].changes;
+        let before = &self.things.all[id];
+        self.things.painted = self.things.painted.saturating_sub(before.paints.len());
+        let changes = before.changes;
         let (class, kind, there) = (thing.sort.class(), thing.kind, thing.there);
         self.things.all[id] = Thing { changes, ..thing };
         self.things.all[id].changed();
@@ -650,7 +702,10 @@ impl Mission {
             of.insert(of.partition_point(|other| *other < id), id);
             self.follow_kind(id);
         }
-        Ok(())
+        if paints.iter().all(|(part, material)| self.paint(id, *part, material)) {
+            return Ok(());
+        }
+        Err(say!("too many parts of things have another material", "换了材质的物件部件太多"))
     }
 
     /// Makes something else out of a thing, which stays where it is.
@@ -930,9 +985,25 @@ pub fn on_what(ground: &dyn Ground, at: Vec3) -> Option<ThingId> {
     ground.touches(at + Vec3::Z * 0.5, at - Vec3::Z * 0.5)?.thing
 }
 
+/// Whether these are the axes of something that has been turned, and not flat or far too long.
+fn are_turned(axes: &Mat3) -> bool {
+    let all = [axes.x_axis, axes.y_axis, axes.z_axis];
+    let [x, y, z] = all.map(Vec3::normalize_or_zero);
+    all.iter().all(|v| (0.1..10.0).contains(&v.length())) && x.cross(y).dot(z).abs() > 0.1
+}
+
+/// A place that something can have. Whatever cannot be turned like that stands upright.
 fn in_world(frame: Frame) -> Frame {
     let at = if frame.at.is_finite() { frame.at } else { Vec3::ZERO };
-    Frame { at: at.clamp(Vec3::splat(-WORLD), Vec3::splat(WORLD)), ..frame }
+    Frame {
+        at: at.clamp(Vec3::splat(-WORLD), Vec3::splat(WORLD)),
+        axes: if are_turned(&frame.axes) { frame.axes } else { Mat3::IDENTITY },
+    }
+}
+
+/// Within these two. For whatever is no number it is 0, or the one that is nearer to it.
+fn between(value: f32, least: f32, most: f32) -> f32 {
+    if value.is_finite() { value.clamp(least, most) } else { 0f32.clamp(least, most) }
 }
 
 fn within(scale: Vec3) -> Vec3 {
