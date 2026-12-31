@@ -76,6 +76,7 @@ return {
 | `save_game` | 和 `load_game` 一样的 `saves`，多一个 `used`，总留一排空的 | `name_save`、`keep_save`、`drop_save`、`done` |
 | `battle` | `health`、`horse_health`、`rides`、`shoots`、`ammo`、`has_shield`、`shield`、`name`。脚本的 `show_hud` 能让它不出现 | |
 | `messages` | `messages`，每行有 `text`、`colour` 和过了几秒 `age` | |
+| `loading` | `share`、`said`、`hint`、`hint_number` | |
 
 按下的名称在每一屏都管用，所以菜单里也能放一个 `quit` 按钮。没有人接的名称，按钮是关着的。
 

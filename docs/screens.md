@@ -76,6 +76,7 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 | `save_game` | `saves` as for `load_game`, with `used`, and one free row | `name_save`, `keep_save`, `drop_save`, `done` |
 | `battle` | `health`, `horse_health`, `rides`, `shoots`, `ammo`, `has_shield`, `shield` and `name`. `show_hud` of scripts takes it away | |
 | `messages` | `messages` with `text`, `colour` and `age` in seconds | |
+| `loading` | `share`, `said`, `hint` and `hint_number` | |
 
 A press does the same on every screen, so a game menu can have a button for `quit`. A button with a press that nobody takes is off.
 

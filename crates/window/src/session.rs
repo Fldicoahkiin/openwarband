@@ -14,6 +14,7 @@ use crate::{
     sight,
     sound::{Clips, Ears, Listening},
     visuals::{Wanted, Wearing},
+    waiting::Waiting,
     yard::Yard,
 };
 use anyhow::{Context, Result};
@@ -662,9 +663,11 @@ impl<'a> Session<'a> {
     pub fn follow_mission(&mut self) {
         self.look_up_screens();
         let Some(wanted) = self.play.plugins.world().mission_wanted() else { return };
+        self.drawer.waiting = Waiting::new(&self.play.plugins.world());
         let went = wanted
             .map_err(|why| why.to_string())
             .and_then(|scene| self.go_into(&scene).map_err(|error| format!("{scene}: {error:#}")));
+        self.drawer.waiting = None;
         if let Err(why) = went {
             self.play.plugins.refuse_mission(&why);
         }
@@ -699,6 +702,7 @@ impl<'a> Session<'a> {
             self.play.plugins.begin_mission();
             return Ok(());
         };
+        self.drawer.wait(0.0)?;
         if self.play.plugins.world().battle.rules.is_none() {
             let own = || Folder::new(visit.game.join("Modules").join(&visit.module));
             let folder = self.start.over.as_ref().map_or_else(own, |over| over.folder.clone());
@@ -706,6 +710,7 @@ impl<'a> Session<'a> {
             let rules = rules.map_err(|problem| anyhow::anyhow!("{problem}"))?;
             self.play.plugins.world_mut().battle.rules = Some(Arc::new(rules));
         }
+        self.drawer.wait(0.3)?;
         let place = Place { scene: name.to_owned(), ..visit.place.clone() };
         let weather = {
             let mut world = self.play.plugins.world_mut();
@@ -717,6 +722,7 @@ impl<'a> Session<'a> {
         let place = sight::place(&place, &weather);
         let mut scene = day::visit(game, place.clone(), self.drawer.size())?;
         let mut content = self.content(game, &scene)?;
+        self.drawer.wait(0.7)?;
         self.fill(&content)?;
         self.visit.iter_mut().for_each(|visit| visit.place = place.clone());
         if !self.play.plugins.begin_mission() {

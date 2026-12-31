@@ -7,6 +7,7 @@ use crate::{
     pictures::{Hung, Levels, Pictures},
     sight,
     surfaces::Surfaces,
+    waiting::Waiting,
     yard::Yard,
 };
 use anyhow::Result;
@@ -75,6 +76,41 @@ struct Screens<'a> {
     sheet: SheetId,
 }
 
+impl Screens<'_> {
+    /// Puts what is open onto the sheet.
+    fn lay(
+        &mut self,
+        renderer: &mut Renderer,
+        open: &openwarband_screens::Screens,
+        size: [u32; 2],
+    ) -> Result<()> {
+        let Self { shelf, game, pictures, sheet } = self;
+        let size = size.map(|edge| edge as f32);
+        let draw = || openwarband_screens::draw(open, &**shelf, size);
+        let mut drawn = draw();
+        // Meshes that are seen for the first time are looked up in between.
+        if shelf.supply(game) {
+            drawn = draw();
+        }
+        let studio = Studio { library: game, shelf, paintings: &open.paintings };
+        let (pieces, runs) = pictures.sheet(renderer, &studio, &drawn);
+        Ok(renderer.update_sheet(*sheet, &pieces, &runs)?)
+    }
+}
+
+/// Draws a sheet with nothing behind it.
+fn over_nothing(renderer: &mut Renderer, target: TargetId, sheet: SheetId) -> Result<()> {
+    let camera = Camera::look_at(Vec3::ZERO, Vec3::Y, 60.0, 1.0, 0.1, 10.0);
+    let frame = Frame { background: [0.0, 0.0, 0.0, 1.0], ..Frame::new(camera) };
+    renderer.render_over(target, &frame, Over { sheets: &[sheet], ..Over::default() })?;
+    Ok(())
+}
+
+/// Time between two pictures for somebody who waits.
+const BETWEEN: Duration = Duration::from_millis(100);
+/// Reading the files of a place is this share of it. The graphics card gets them behind that.
+const READ: f32 = 0.3;
+
 pub struct Drawer<'a> {
     renderer: Renderer,
     target: TargetId,
@@ -83,6 +119,8 @@ pub struct Drawer<'a> {
     pub library: Library,
     pub pictures: Pictures,
     pub(crate) surfaces: Surfaces,
+    /// What the player sees while a place is loaded, if he is to see that.
+    pub(crate) waiting: Option<Waiting>,
     hung: Hung,
     /// The place of the game that is there.
     stage: Option<Stage<'a>>,
@@ -205,6 +243,7 @@ impl<'a> Drawer<'a> {
             library: Library::default(),
             pictures: Pictures::default(),
             surfaces: Surfaces::new(options.api),
+            waiting: None,
             hung: Hung::default(),
             stage: None,
             worn: Visuals::default(),
@@ -238,21 +277,12 @@ impl<'a> Drawer<'a> {
 
     /// Puts what the module shows at this moment onto its sheet.
     fn lay_screens(&mut self, world: &World) -> Result<()> {
-        let (Some(screens), Some(module)) = (&mut self.screens, &world.module) else {
-            return Ok(());
-        };
-        let Screens { shelf, game, pictures, sheet } = screens;
-        let size = self.size.map(|edge| edge as f32);
-        let draw = || openwarband_screens::draw(&module.machine.screens, &**shelf, size);
-        let mut drawn = draw();
-        // Meshes that are seen for the first time are looked up in between.
-        if shelf.supply(game) {
-            drawn = draw();
+        match (&mut self.screens, &world.module) {
+            (Some(screens), Some(module)) => {
+                screens.lay(&mut self.renderer, &module.machine.screens, self.size)
+            }
+            _ => Ok(()),
         }
-        let paintings = &module.machine.screens.paintings;
-        let studio = Studio { library: game, shelf, paintings };
-        let (pieces, runs) = pictures.sheet(&mut self.renderer, &studio, &drawn);
-        Ok(self.renderer.update_sheet(*sheet, &pieces, &runs)?)
     }
 
     /// Draws a tableau: width and height, and its points from the upper left corner. None without screens.
@@ -338,8 +368,18 @@ impl<'a> Drawer<'a> {
     /// The same with more in it.
     pub fn enter_with(&mut self, content: Content<'a>, scene: &Scene) -> Result<()> {
         self.leave()?;
-        let pace = Pace { per_frame: Duration::MAX };
-        let mut stage = Stage::load(&mut self.renderer, content, scene, pace, |_| Ok(()))?;
+        let Self { renderer, screens, waiting, screen, target, size, .. } = self;
+        // Somebody who waits sees how it goes.
+        let mut waits = waiting.as_mut().zip(screens.as_mut()).zip(*screen);
+        let per_frame = waits.as_ref().map_or(Duration::MAX, |_| BETWEEN);
+        let mut stage =
+            Stage::load(renderer, content, scene, Pace { per_frame }, |renderer, share| {
+                let Some(((waiting, screens), screen)) = &mut waits else { return Ok(()) };
+                let seen = waiting.at(READ + (1.0 - READ) * share);
+                screens.lay(renderer, seen, *size)?;
+                over_nothing(renderer, *target, screens.sheet)?;
+                Ok(renderer.show(*screen, *target)?)
+            })?;
         stage.visuals = std::mem::take(&mut self.worn);
         self.followed = None;
         let missing = &stage.content().catalog.missing;
@@ -348,6 +388,18 @@ impl<'a> Drawer<'a> {
         }
         println!("{:?}", stage.load_report());
         self.stage = Some(stage);
+        Ok(())
+    }
+
+    /// Shows how much of a place is read, before the graphics card gets any of it. That is a share of the whole.
+    /// Without a window nobody waits.
+    pub(crate) fn wait(&mut self, share: f32) -> Result<()> {
+        let Self { renderer, screens, waiting, screen, target, size, .. } = self;
+        if let (Some(waiting), Some(screens), Some(screen)) = (waiting, screens, *screen) {
+            screens.lay(renderer, waiting.at(READ * share), *size)?;
+            over_nothing(renderer, *target, screens.sheet)?;
+            renderer.show(screen, *target)?;
+        }
         Ok(())
     }
 

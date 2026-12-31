@@ -1095,14 +1095,14 @@ pub struct Pace {
 }
 
 /// Loads everything in a catalog, and keeps the meshes that `wanted` names. `frame` runs whenever a
-/// frame's share of the uploads is done, and may draw what is there. Files that are damaged go on the
-/// list of what is missing.
+/// frame's share of the uploads is done, hears how much is there, from 0 to 1, and may draw it. Files
+/// that are damaged go on the list of what is missing.
 pub fn load(
     renderer: &mut Renderer,
     catalog: &mut Catalog,
     wanted: &HashSet<MeshId>,
     pace: Pace,
-    mut frame: impl FnMut(&mut Renderer) -> Result<()>,
+    mut frame: impl FnMut(&mut Renderer, f32) -> Result<()>,
 ) -> Result<Loaded> {
     let start = Instant::now();
     let white = renderer.create_texture(
@@ -1126,6 +1126,7 @@ pub fn load(
         threads,
         ..Default::default()
     };
+    let count = jobs.len().max(1);
     let jobs = Mutex::new(jobs.into_iter().enumerate());
     let mut out = Loaded::default();
     let mut meshes = vec![];
@@ -1148,11 +1149,11 @@ pub fn load(
         }
         drop(sender);
         let mut spent = Duration::ZERO;
-        let mut close = |spent: &mut Duration, renderer: &mut Renderer| {
+        let mut close = |spent: &mut Duration, renderer: &mut Renderer, next: usize| {
             report.longest_frame = report.longest_frame.max(spent.as_secs_f64() * 1000.0);
             report.frames += 1;
             *spent = Duration::ZERO;
-            frame(renderer)
+            frame(renderer, next as f32 / count as f32)
         };
         // Handles come out in the order of the catalog, whichever thread is first. They decide on
         // the order of draws, and so on which of two surfaces in the same place is seen.
@@ -1218,11 +1219,11 @@ pub fn load(
                 }
                 spent += begin.elapsed();
                 if spent >= pace.per_frame {
-                    close(&mut spent, renderer)?;
+                    close(&mut spent, renderer, next)?;
                 }
             }
         }
-        close(&mut spent, renderer)
+        close(&mut spent, renderer, next)
     })?;
     // A mesh that could not be read is drawn as nothing.
     for mesh in meshes {

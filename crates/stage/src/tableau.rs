@@ -426,7 +426,7 @@ impl Studio<'_, '_> {
         }
         let renderer = &mut *work.renderer;
         let pace = Pace { per_frame: Duration::MAX };
-        let mut stage = Stage::load(renderer, content, &scene, pace, |_| Ok(()))?;
+        let mut stage = Stage::load(renderer, content, &scene, pace, |_, _| Ok(()))?;
         let target = target(renderer, size)?;
         let drawn = (0..PICTURES)
             .try_for_each(|index| stage.render(renderer, target, index, 0.0, None).map(|_| ()));

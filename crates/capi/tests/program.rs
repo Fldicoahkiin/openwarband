@@ -80,7 +80,8 @@ fn expected(api: Api) -> Vec<u8> {
     let pace = Pace { per_frame: Duration::MAX };
     let nothing = HashSet::new();
     let loaded =
-        resources::load(&mut renderer, &mut content.catalog, &nothing, pace, |_| Ok(())).unwrap();
+        resources::load(&mut renderer, &mut content.catalog, &nothing, pace, |_, _| Ok(()))
+            .unwrap();
     let mut moment = content.moment(0.0, None, None);
     for draw in &mut moment.draws {
         draw.mesh = loaded.meshes[draw.mesh.0 as usize];

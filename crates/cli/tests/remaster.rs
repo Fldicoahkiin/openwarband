@@ -167,7 +167,7 @@ fn what_comes_into_a_scene_later_has_its_new_model_too() {
     let mut renderer = Renderer::new(&DeviceOptions::default()).unwrap();
     let content = Content::with(&library, folder.packs(), &scene).unwrap();
     let pace = Pace { per_frame: Duration::MAX };
-    let mut stage = Stage::load(&mut renderer, content, &scene, pace, |_| Ok(())).unwrap();
+    let mut stage = Stage::load(&mut renderer, content, &scene, pace, |_, _| Ok(())).unwrap();
     assert!(stage.content().remade().meshes.is_empty());
 
     let model = Model::Prop("spr_barrel".into());
@@ -215,7 +215,7 @@ fn textures_that_are_read_at_the_same_time_share_one_room() {
     let mut renderer = Renderer::new(&DeviceOptions::default()).unwrap();
     let content = Content::with(&library, packs, &scene).unwrap();
     let pace = Pace { per_frame: Duration::MAX };
-    let mut stage = Stage::load(&mut renderer, content, &scene, pace, |_| Ok(())).unwrap();
+    let mut stage = Stage::load(&mut renderer, content, &scene, pace, |_, _| Ok(())).unwrap();
     for _ in 0..1000 {
         for (_, prop) in &new {
             stage.bring_thing(&Model::Prop(prop.name.clone())).unwrap();

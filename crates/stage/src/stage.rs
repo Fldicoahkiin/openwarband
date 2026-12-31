@@ -783,16 +783,16 @@ impl Waiting<'_> {
 
 impl<'a> Stage<'a> {
     pub fn new(renderer: &mut Renderer, library: &'a Library, scene: &Scene) -> Result<Self> {
-        Self::spread(renderer, library, scene, Pace { per_frame: Duration::MAX }, |_| Ok(()))
+        Self::spread(renderer, library, scene, Pace { per_frame: Duration::MAX }, |_, _| Ok(()))
     }
 
-    /// Loads with some of the uploads at a time, and runs `frame` after each of them.
+    /// Loads with some of the uploads at a time, and runs `frame` after each of them with the share that is there.
     pub fn spread(
         renderer: &mut Renderer,
         library: &'a Library,
         scene: &Scene,
         pace: Pace,
-        frame: impl FnMut(&mut Renderer) -> Result<()>,
+        frame: impl FnMut(&mut Renderer, f32) -> Result<()>,
     ) -> Result<Self> {
         Self::load(renderer, Content::new(library, scene)?, scene, pace, frame)
     }
@@ -803,7 +803,7 @@ impl<'a> Stage<'a> {
         mut content: Content<'a>,
         scene: &Scene,
         pace: Pace,
-        frame: impl FnMut(&mut Renderer) -> Result<()>,
+        frame: impl FnMut(&mut Renderer, f32) -> Result<()>,
     ) -> Result<Self> {
         let library = content.catalog.library;
         let touched = content.statics.iter().filter(|object| object.solid);

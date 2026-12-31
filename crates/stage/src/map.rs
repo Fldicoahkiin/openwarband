@@ -394,7 +394,7 @@ impl<'a> Chart<'a> {
         let wanted: HashSet<MeshId> =
             icons.iter().flat_map(|icon| icon.parts.iter().map(|part| part.mesh)).collect();
         let pace = Pace { per_frame: Duration::MAX };
-        let mut loaded = resources::load(renderer, &mut catalog, &wanted, pace, |_| Ok(()))?;
+        let mut loaded = resources::load(renderer, &mut catalog, &wanted, pace, |_, _| Ok(()))?;
         if !catalog.missing.is_empty() {
             println!("not in the game: {:?}", catalog.missing);
         }

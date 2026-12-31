@@ -387,7 +387,7 @@ fn draw(scene: &Scene, library: &Library, loading: f64, drawing: Drawing) -> Res
     let per_frame = Duration::try_from_secs_f64(drawing.upload / 1000.0).context("--upload")?;
     let pace = Pace { per_frame };
     let content = Content::with(library, packs(&drawing)?, scene)?;
-    let mut stage = Stage::load(&mut renderer, content, scene, pace, |renderer| {
+    let mut stage = Stage::load(&mut renderer, content, scene, pace, |renderer, _| {
         renderer.render(target, &blank)?;
         Ok(())
     })?;
