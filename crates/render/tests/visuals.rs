@@ -64,6 +64,29 @@ impl Bench {
         (pack, id)
     }
 
+    /// A pack of one function that writes `color` at a certain time.
+    fn step(&mut self, when: &str, body: &str) -> VisualsId {
+        let name = std::thread::current().name().unwrap_or("step").replace("::", "-");
+        let folder =
+            std::env::temp_dir().join(format!("openwarband-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let list = format!(
+            "return {{ name = \"one\", effects = {{ {{ file = \"one.wgsl\", steps = {{ {{ run = \"one\", {when}, writes = {{ \"color\" }} }} }} }} }} }}"
+        );
+        std::fs::write(folder.join("visuals.lua"), list).unwrap();
+        let shader = format!("fn one(p: Pixel) -> vec4f {{\n    return {body};\n}}\n");
+        std::fs::write(folder.join("one.wgsl"), shader).unwrap();
+        let pack = Pack::read(&folder);
+        std::fs::remove_dir_all(&folder).unwrap();
+        self.put(pack.unwrap())
+    }
+
+    fn put(&mut self, pack: Pack) -> VisualsId {
+        let api = self.renderer.adapter().api;
+        let code = VisualsCode::new(Arc::new(pack), api, one_by_one).unwrap();
+        self.renderer.create_visuals(&code).unwrap()
+    }
+
     fn pixels(&mut self, frame: &Frame) -> Vec<[u8; 4]> {
         self.renderer.render(self.target, frame).unwrap();
         let bytes = self.renderer.read(self.target).unwrap();
@@ -152,6 +175,9 @@ on_each_backend! {
     a_lamp_is_held_back_where_it_is_too_bright
     steps_that_change_nothing_leave_the_picture
     an_effect_that_is_off_does_nothing
+    a_step_can_make_the_finished_picture
+    a_step_in_place_of_smoothing_gets_pictures_that_are_moved
+    a_part_of_the_picture_is_seen_alone
 }
 
 /// A small square halfway to a lamp has a shadow twice its size, on every side of the lamp.
@@ -307,6 +333,69 @@ fn steps_that_change_nothing_leave_the_picture(api: Api) {
         let share = curve(darker[middle][0]) / curve(plain[middle][0]);
         assert!(plain[middle][0] < 250 && (share - 0.5).abs() < 0.03, "{encoded}: {share}");
     }
+}
+
+fn a_step_can_make_the_finished_picture(api: Api) {
+    let mut bench = Bench::new(api);
+    let id = bench
+        .step("instead = \"picture\"", "vec4f(vec3f(0.5, 1.0, 2.0) * view.exposure / 4.0, 1.0)");
+    let draws = [bench.draw(Vec3::ZERO, 4.0, Quat::IDENTITY)];
+    let lights = lamp(Quat::IDENTITY);
+    let on = [EffectValues { on: true, numbers: vec![] }];
+    let visuals = Some(Visuals { steps: Some(id), effects: &on, lamps: None, ..SHADES });
+    for encoded in [false, true] {
+        // Nothing of this touches it but for the exposure, which it asks for.
+        let output = Output { exposure: 4.0, contrast: 3.0, saturation: 0.0, ..Output::default() };
+        let plain = frame(Quat::IDENTITY, &lights, &draws);
+        let pixels = bench.pixels(&Frame { encoded, visuals, output, ..plain });
+        let [red, green, blue, _] = pixels[0];
+        assert!(
+            red.abs_diff(187) <= 2 && green == 255 && blue == 255,
+            "{encoded}: {:?}",
+            pixels[0]
+        );
+        assert!(pixels.iter().all(|pixel| *pixel == pixels[0]));
+    }
+}
+
+fn a_step_in_place_of_smoothing_gets_pictures_that_are_moved(api: Api) {
+    let mut bench = Bench::new(api);
+    let moved = "vec4f(vec3f(select(0.0, 1.0, any(view.shift != vec2f(0.0)))), 1.0)";
+    let id = bench.step("instead = \"smoothing\"", moved);
+    let draws = [bench.draw(Vec3::ZERO, 4.0, Quat::IDENTITY)];
+    let lights = lamp(Quat::IDENTITY);
+    let transforms = [draws[0].transform];
+    let previous = Some(Previous { transforms: &transforms, joints: &[] });
+    for on in [true, false] {
+        let effects = [EffectValues { on, numbers: vec![] }];
+        let visuals = Some(Visuals { steps: Some(id), effects: &effects, lamps: None, ..SHADES });
+        let plain = frame(Quat::IDENTITY, &lights, &draws);
+        let pixels = bench.pixels(&Frame { visuals, previous, index: 5, ..plain });
+        assert_eq!(pixels[0][0] == 255, on, "{:?}", pixels[0]);
+    }
+}
+
+fn a_part_of_the_picture_is_seen_alone(api: Api) {
+    let mut bench = Bench::new(api);
+    let id = bench.put(Pack::default().with_views().unwrap());
+    let draws = [bench.draw(Vec3::ZERO, 4.0, Quat::IDENTITY)];
+    let lights = lamp(Quat::IDENTITY);
+    let plain = frame(Quat::IDENTITY, &lights, &draws);
+    let mut seen = |what: f32| {
+        let effects = [EffectValues { on: what > 0.0, numbers: vec![what, 0.0, 0.0] }];
+        let visuals = Some(Visuals { steps: Some(id), effects: &effects, ..SHADES });
+        bench.pixels(&Frame { visuals, ..plain })[(SIZE * SIZE / 2 + SIZE / 2) as usize]
+    };
+    // The floor lies level, and is seen from above.
+    let away = Vec3::from(plain.camera.position).length();
+    let grey = (255.0 * 10.0 / (10.0 + away)).round() as u8;
+    let depth = seen(1.0);
+    assert!(depth[..3].iter().all(|byte| byte.abs_diff(grey) <= 2), "{depth:?} {grey}");
+    let normal = seen(2.0);
+    assert!(normal[0].abs_diff(128) <= 2 && normal[2] >= 253, "{normal:?}");
+    let moves = seen(3.0);
+    assert!(moves[..2].iter().all(|byte| byte.abs_diff(128) <= 2), "{moves:?}");
+    assert!(seen(4.0)[0] > 0);
 }
 
 fn an_effect_that_is_off_does_nothing(api: Api) {

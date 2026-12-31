@@ -12,7 +12,7 @@ mod file;
 mod preset;
 mod source;
 
-pub use file::{Effect, Image, ImageFormat, Pack, Place, Step, When};
+pub use file::{Effect, Image, ImageFormat, Pack, Place, Step, VIEWS, When};
 pub use openwarband_surface::Parameter;
 pub use openwarband_table::Problem;
 use openwarband_table::{Origin, Parameter as EngineParameter, say};
@@ -22,7 +22,7 @@ pub use source::{Binding, ENGINES, LOOPS, Shape, Source};
 /// Lamps that can have maps for their shadows.
 pub const MOST_LAMPS: usize = 8;
 /// What the engine itself can do beyond the original picture. All of it is off at first.
-pub static PARAMETERS: [EngineParameter; 8] = [
+pub static PARAMETERS: [EngineParameter; 9] = [
     EngineParameter::number("lamps.fires", 0.0, [0.0, 4.0], Origin::Engine, || {
         say!(
             "How bright fires are that the scene has no lamp for. With 0 they light nothing, as in the original. With 1 they are as bright as their flames are large.",
@@ -54,6 +54,12 @@ pub static PARAMETERS: [EngineParameter; 8] = [
         say!(
             "How fine the shadows of lamps are, in texels along the edge of each of the six maps of a lamp.",
             "灯的影子有多细：每盏灯有六张影子图，这是每张的边长。"
+        )
+    }),
+    EngineParameter::whole("picture.shows", 0.0, [0.0, 7.0], Origin::Engine, || {
+        say!(
+            "What is seen: 0 the picture, 1 how far away everything is, 2 where surfaces face, 3 how they move, 4 the light of lamps that cast shadows, 5 where the sun gets to, 6 how much light arrives from all around, 7 where lamps get to.",
+            "看什么：0 画面，1 远近，2 表面朝哪边，3 怎样移动，4 能投影的灯照出的光，5 太阳照得到的地方，6 四周的光有多少照进来，7 灯照得到的地方。"
         )
     }),
     EngineParameter::switch("remaster.on", true, Origin::Engine, || {
@@ -141,6 +147,22 @@ mod tests {
                 ("evening.haze@room".into(), vec![0.3]),
             ]
         );
+    }
+
+    #[test]
+    fn steps_can_end_the_picture_but_not_follow_it() {
+        let from = "before = \"picture\", writes = { \"color\"";
+        for place in ["smoothing", "picture"] {
+            let to = format!("instead = \"{place}\", writes = {{ \"color\"");
+            let pack = changed(place, "visuals.lua", from, &to).unwrap();
+            let last = pack.steps.iter().find(|step| step.name == "evening.warm").unwrap();
+            assert!(matches!(last.when, When::Instead(_)), "{:?}", last.when);
+        }
+        let after = "after = \"picture\", writes = { \"color\"";
+        let wrong = problem("after", "visuals.lua", from, after);
+        assert!(wrong.contains("`instead = \"picture\"`"), "{wrong}");
+        let views = changed("views", "visuals.lua", "name =", "name =").unwrap().with_views();
+        assert_eq!(views.unwrap().effects.last().unwrap().name, VIEWS);
     }
 
     #[test]

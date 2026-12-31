@@ -5,7 +5,7 @@
 //! the value that the pack gives for that.
 
 use crate::{
-    Api, Camera, Cascade, Error, Frame, Job, Light, LightKind, Result, Shadows, VisualsId,
+    Api, Camera, Cascade, Develop, Error, Frame, Job, Light, LightKind, Result, Shadows, VisualsId,
     frame::Visuals,
     gpu::{
         Attachment, Blend, Buffer, BufferKind, Depth, Device, Dispatch, Format, Pipeline,
@@ -101,6 +101,7 @@ pub(crate) struct ViewConstants {
     sun_ends: [f32; 4],
     sun_steps: [f32; 4],
     sun_places: [[[f32; 4]; 4]; 4],
+    shift: [f32; 4],
 }
 
 /// A pack on the graphics card.
@@ -271,6 +272,11 @@ impl<'r> Runner<'r> {
         Self { entry, given, made, next: 0 }
     }
 
+    /// Whether a step takes the place of something that the engine does.
+    pub fn replaces(&self, place: Place) -> bool {
+        self.entry.replaces(&self.given, place)
+    }
+
     /// Runs what comes before the engine does what belongs to a place. `color` is the picture so far, and changes with
     /// the steps that write it.
     pub fn until(
@@ -284,11 +290,36 @@ impl<'r> Runner<'r> {
         while let Some(step) = self.entry.pack.steps.get(self.next)
             && step.when.precedes(place)
         {
-            if self.entry.on(&self.given, self.next) {
-                self.step(self.next, device, target, color, steps)?;
-            }
-            self.next += 1;
+            self.run_next(device, target, color, steps)?;
         }
+        Ok(())
+    }
+
+    /// Runs all that are left, which make the finished picture.
+    pub fn rest(
+        &mut self,
+        device: &mut dyn Device,
+        target: &mut Target,
+        color: &mut Texture,
+        steps: &mut Steps,
+    ) -> Result<()> {
+        while self.next < self.entry.pack.steps.len() {
+            self.run_next(device, target, color, steps)?;
+        }
+        Ok(())
+    }
+
+    fn run_next(
+        &mut self,
+        device: &mut dyn Device,
+        target: &mut Target,
+        color: &mut Texture,
+        steps: &mut Steps,
+    ) -> Result<()> {
+        if self.entry.on(&self.given, self.next) {
+            self.step(self.next, device, target, color, steps)?;
+        }
+        self.next += 1;
         Ok(())
     }
 
@@ -480,6 +511,7 @@ pub(crate) fn view(
     };
     let towards = sun.map_or(Vec3::Z, |sun| Vec3::from(sun.place).normalize_or(Vec3::Z));
     let light = sun.map_or(Vec3::ZERO, |sun| Vec3::from(sun.color) / std::f32::consts::PI);
+    let exposure = frame.output.develop.map_or(frame.output.exposure, Develop::steady);
     let mut out = ViewConstants {
         size: [width, height, 1.0 / width, 1.0 / height],
         eye: four(camera.position.into(), frame.time),
@@ -499,6 +531,7 @@ pub(crate) fn view(
         sun_ends: [0.0; 4],
         sun_steps: [1.0; 4],
         sun_places: Zeroable::zeroed(),
+        shift: [shift[0], shift[1], exposure, 0.0],
     };
     if let Some((_, shadows, cascades)) = shaded {
         out.sun[3] = cascades.len() as f32;

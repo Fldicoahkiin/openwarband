@@ -32,7 +32,20 @@ cargo run --release -- place scn_town_1_tavern --game "C:/Games/MountBlade Warba
 
 Without `--preset` it is the first one in the list. `--set visuals.evening.haze=0.5` changes a single value, and can be there many times.
 
-- [ ] A panel that opens with a key and changes the picture while you play
+<a id="look"></a>
+### See what is going on
+
+These work while the game runs, by the names of [parameters](parameters.md), for players, plugins and [AI](ai-tools.md#values):
+
+| Parameter | What it does |
+|---|---|
+| `visuals.preset` | Which preset counts, by its place in the list, from 0 |
+| `visuals.evening.on` | An effect on or off |
+| `picture.shows` | One part of the picture alone, also without a pack: 1 how far away everything is, 2 where surfaces face, 3 how they move, 4 the light of lamps that cast shadows, 5 where the sun gets to, 6 how much light arrives from all around, 7 where lamps get to. 0 is the picture |
+
+`look` with `visuals` tells an AI which effects there are, and how many milliseconds each part of the picture takes. On Direct3D 11, the time of a step that returns nothing counts for the step after it.
+
+- [ ] A panel for this in the options
 
 <a id="first"></a>
 ## Making one from scratch
@@ -111,12 +124,14 @@ For each picture the engine does this, in this order:
 | `water` | Draws water | | yes |
 | `glass` | Draws leaves, grass and other things that are not solid | | yes |
 | `flames` | Draws fire, smoke and sparks | | yes |
-| `smoothing` | Puts several pictures together, to take the steps from edges | | yes |
-| `picture` | Exposure, glow and curve, which make the finished picture | | |
+| `smoothing` | Puts several pictures together, to take the steps from edges | yes | yes |
+| `picture` | Exposure, glow and curve, which make the finished picture | yes | |
 
-Steps come after `surfaces` at the earliest and before `picture` at the latest. Several at the same place run in the order of the file. Menus and texts lie over all of this, and no pack can touch them.
+Steps come after `surfaces` at the earliest, and in place of `picture` at the latest. Several at the same place run in the order of the file. Menus and texts lie over all of this, and no pack can touch them.
 
-- [ ] Replace `smoothing` and `picture`
+A step in place of `smoothing` gets pictures that are moved by a part of a pixel, another one each time, whether the player has smoothing on or not. `view.shift` says by how much. Write what you put together into an image with `keeps` and into `color`, and find the place of a pixel in the picture before with `motion`.
+
+A step in place of `picture` returns the finished picture, where 1 is as bright as the screen gets. Exposure, glow and curve are yours then. `view.exposure` is what the scene wants its light to be multiplied by.
 
 <a id="images"></a>
 ## Images

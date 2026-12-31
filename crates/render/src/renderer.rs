@@ -1557,6 +1557,10 @@ impl Renderer {
         let pack = pack.transpose()?;
         let off: &[Place] = pack.map_or(&[], |(.., entry)| &entry.pack.off);
         route.temporal &= !off.contains(&Place::Smoothing);
+        // Who smooths pictures by himself needs them moved in the same way.
+        let smooths =
+            |(given, _, entry): (_, _, &VisualsEntry)| entry.replaces(&given, Place::Smoothing);
+        route.temporal |= frame.previous.is_some() && pack.is_some_and(smooths);
         if route.facts {
             self.prepare_visuals(crate::one_by_one)?;
         }

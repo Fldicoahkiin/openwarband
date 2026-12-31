@@ -2,6 +2,7 @@
 //!
 //! Needs `OPENWARBAND_GAME` and a graphics card.
 
+use openwarband_play::By;
 use openwarband_site::Visit;
 use openwarband_stage::{
     day,
@@ -91,6 +92,46 @@ fn a_pack_follows_its_files_and_a_broken_one_changes_nothing() {
     assert!((after - before).abs() < 0.5 && session.trouble.is_none(), "{before} and then {after}");
     drop(session);
     fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+#[ignore = "needs OPENWARBAND_GAME and a graphics card"]
+fn a_panel_can_show_and_change_what_makes_the_picture() {
+    let game: PathBuf = std::env::var_os("OPENWARBAND_GAME").expect("OPENWARBAND_GAME").into();
+    let set = |session: &Session, name: &str, value: f64| {
+        session.play.plugins.world_mut().parameters.set(By::Player, name, value).unwrap();
+    };
+    // Without a pack, a part of the picture can be seen alone, and the times are there.
+    let mut setup = tavern(game.clone());
+    let (library, work) = setup.game().unwrap();
+    let mut session = Session::new(setup, library.as_ref(), work).unwrap();
+    let before = brightness(&mut session);
+    set(&session, "picture.shows", 2.0);
+    let normals = brightness(&mut session);
+    assert!((normals - before).abs() > 5.0, "{before} and then {normals}");
+    set(&session, "picture.shows", 0.0);
+    let after = brightness(&mut session);
+    assert!((after - before).abs() < 0.5 && session.trouble.is_none(), "{before} and then {after}");
+    let told = session.play.plugins.world().visuals.clone();
+    assert!(told.effects.is_empty() && told.passes.iter().any(|(name, _)| name == "scene"));
+    drop(session);
+
+    let example = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/visuals/evening");
+    let mut setup = tavern(game);
+    setup.visuals = Some(Wanted { folder: example.into(), preset: Some("hazy".into()) });
+    let (library, work) = setup.game().unwrap();
+    let mut session = Session::new(setup, library.as_ref(), work).unwrap();
+    let hazy = brightness(&mut session);
+    let told = session.play.plugins.world().visuals.clone();
+    assert_eq!(told.presets.iter().map(|name| &*name.zh).collect::<Vec<_>>(), ["清晰", "朦胧"]);
+    assert_eq!((&*told.effects[0].name, told.effects.len()), ("evening", 1));
+    assert!(told.passes.iter().any(|(name, _)| name == "evening.warm"));
+    let haze =
+        |session: &Session| session.play.plugins.world().parameters.value("visuals.evening.haze");
+    let first = haze(&session);
+    set(&session, "visuals.preset", 0.0);
+    let clear = brightness(&mut session);
+    assert!(haze(&session) < first && clear != hazy, "{hazy} and then {clear}");
 }
 
 #[test]

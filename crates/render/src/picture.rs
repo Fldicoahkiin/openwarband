@@ -1,7 +1,7 @@
 //! Targets with the images that effects need on the way to them, and the passes over whole images.
 
 use crate::{
-    Adaptation, Bloom, Camera, Develop, Error, Frame, Output, Result, TargetFormat,
+    Adaptation, Bloom, Camera, Develop, Error, Frame, Output, Result, TargetFormat, ToneCurve,
     cull::Tiles,
     gpu::{
         Attachment, Bindings, Blend, Buffer, BufferKind, Depth, Device, Dispatch, DrawCall, Format,
@@ -605,6 +605,8 @@ impl Target {
         if route.occlusion {
             color = self.occlusion(device, pipelines, frame, color, steps)?;
         }
+        let instead = |place| runner.as_ref().is_some_and(|runner| runner.replaces(place));
+        let [smoothed, finished] = [Place::Smoothing, Place::Picture].map(instead);
         let mut until = |target: &mut Self,
                          place: Place,
                          device: &mut dyn Device,
@@ -642,28 +644,35 @@ impl Target {
         if until(self, Place::Flames, device, &mut color, steps)? {
             self.strokes(device, frame, route, color, strokes, steps)?;
         }
-        if until(self, Place::Smoothing, device, &mut color, steps)? && route.temporal {
+        let smooths = until(self, Place::Smoothing, device, &mut color, steps)?;
+        if smooths && route.temporal && !smoothed {
             color = self.temporal(device, pipelines, frame, route, color, steps)?;
         } else {
             self.history = None;
         }
         until(self, Place::Picture, device, &mut color, steps)?;
+        // Steps that make the picture themselves leave nothing to do but to hand it over.
+        let plain = Output { tone_curve: ToneCurve::None, ..Output::default() };
+        let output = if finished { plain } else { frame.output };
+        let glows = route.bloom && !finished;
+        if finished && let Some(runner) = &mut runner {
+            runner.rest(device, self, &mut color, steps)?;
+        }
         // Numbers go through these steps in any case, which change nothing by themselves.
-        let develop = frame.output.develop.or(frame.encoded.then(Develop::default));
+        let develop = output.develop.or(frame.encoded.then(Develop::default));
         if let Some(develop) = develop
             && self.format != TargetFormat::Rgba16Float
         {
             return self.develop(device, pipelines, frame, color, develop, steps);
         }
-        let Output { exposure, tone_curve, white, contrast, saturation, adaptation, .. } =
-            frame.output;
+        let Output { exposure, tone_curve, white, contrast, saturation, adaptation, .. } = output;
         // A target that takes the light as it is needs the eye only to know what glows.
-        let shown = self.format != TargetFormat::Rgba16Float || route.bloom;
+        let shown = self.format != TargetFormat::Rgba16Float || glows;
         let adapted = match adaptation.filter(|_| shown) {
             Some(adaptation) => self.adapt(device, pipelines, frame, color, adaptation, steps)?,
             None => pipelines.one,
         };
-        let glow = match frame.effects.bloom.filter(|_| route.bloom) {
+        let glow = match frame.effects.bloom.filter(|_| glows) {
             Some(bloom) => {
                 self.bloom(device, pipelines, [color, adapted], (exposure, bloom), steps)?
             }

@@ -25,6 +25,7 @@ mod sight;
 mod sound;
 mod surfaces;
 mod tuned;
+mod visuals;
 mod world;
 
 pub use battle::{Battle, Flying, Moved, Soldier, Stand};
@@ -58,6 +59,7 @@ pub use scene::{Ground, Hit, MaterialId, NoRoute, Route, Scene, ShapeId, Walk, W
 pub use sound::{MOST_VOICES, Playing, SoundEvent, SoundId, VoiceId, Whence};
 pub use surfaces::{Wearer, Worn};
 pub use tuned::Tunable;
+pub use visuals::{VisualEffect, Visuals};
 pub use world::{BodyId, DrawingId, Model, ModelId, Owner, Posed, World};
 
 #[derive(Debug, thiserror::Error)]

@@ -54,6 +54,9 @@ pub enum Place {
     Picture,
 }
 
+/// The effect of the engine that shows a part of the picture alone.
+pub const VIEWS: &str = "views";
+
 impl Place {
     pub const ALL: [(Self, &'static str); 11] = [
         (Self::SunMaps, "sun_maps"),
@@ -69,7 +72,7 @@ impl Place {
         (Self::Picture, "picture"),
     ];
     /// Those that something else can take the place of.
-    const REPLACED: [Self; 2] = [Self::SunLight, Self::LampLight];
+    const REPLACED: [Self; 4] = [Self::SunLight, Self::LampLight, Self::Smoothing, Self::Picture];
 
     pub fn name(self) -> &'static str {
         Self::ALL[self as usize].1
@@ -206,7 +209,7 @@ pub struct Effect {
 }
 
 /// A folder, read and checked.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Pack {
     pub name: Words,
     pub about: Words,
@@ -458,6 +461,39 @@ pub(crate) fn read(folder: &Path, path: &str, line: u32, ending: &str) -> Answer
 }
 
 impl Pack {
+    /// The pack with one more effect, [`VIEWS`], which shows a part of the picture alone in place of the picture. Its
+    /// only value says which.
+    pub fn with_views(mut self) -> Answer<Self> {
+        let told = |problem: openwarband_surface::SurfaceProblem| {
+            Problem::new(problem.line, problem.what).hint(problem.hint).in_file("views.wgsl")
+        };
+        let author = Author::read(include_str!("views.wgsl"), &[]).map_err(told)?;
+        let color = Written {
+            name: "color".into(),
+            format: ImageFormat::Rgba16Float,
+            levels: 1,
+            size: [1; 2],
+            fixed: false,
+            engine: true,
+        };
+        let source = author.step("shown", &[&color], &[]).map_err(told)?;
+        self.steps.push(Step {
+            name: format!("{VIEWS}.shown"),
+            effect: self.effects.len(),
+            when: When::Instead(Place::Picture),
+            writes: vec![color.name],
+            source,
+        });
+        self.effects.push(Effect {
+            name: VIEWS.into(),
+            title: say!("What is seen alone", "单独看"),
+            file: String::new(),
+            on: false,
+            values: author.parameters,
+        });
+        Ok(self)
+    }
+
     /// Reads a folder with everything in it. The problem names the file and the line.
     pub fn read(folder: &Path) -> Answer<Self> {
         let source = read(folder, FILE, 0, ".lua")?;
@@ -521,7 +557,7 @@ impl Pack {
         let path = text(file)?;
         let source = read(folder, path, file.line, ".wgsl")?;
         let name = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".wgsl").to_owned();
-        if self.effects.iter().any(|effect| effect.name == name) {
+        if name == VIEWS || self.effects.iter().any(|effect| effect.name == name) {
             let what = say!("there is an effect `{name}` already", "已经有叫 `{name}` 的效果");
             return Err(Problem::new(file.line, what));
         }
@@ -677,12 +713,15 @@ fn when(fields: &Fields) -> Answer<When> {
             "写 `after = \"surfaces\"`，或者写更靠后的位置。"
         )));
     }
-    if when.order() > (Place::Picture, 0) {
+    if when.order() > (Place::Picture, 1) {
         return Err(Problem::new(
             value.line,
             say!("nothing can come after the end of the light", "`picture` 开始以后不能再加步骤"),
         )
-        .hint(say!("Write `before = \"picture\"`.", "写 `before = \"picture\"`。")));
+        .hint(say!(
+            "Write `before = \"picture\"`, or `instead = \"picture\"` to make the picture yourself.",
+            "写 `before = \"picture\"`，要自己做成最后的画面就写 `instead = \"picture\"`。"
+        )));
     }
     if name == "instead" && !Place::REPLACED.contains(&place) {
         let known: Vec<_> = Place::REPLACED.iter().map(|place| place.name()).collect();

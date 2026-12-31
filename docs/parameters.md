@@ -276,6 +276,13 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `map.wheel` | 0.04 | 0, 1 | chosen for this engine | How much lower the view is for a notch of the wheel. |
 | `map.zoom` | 0.4 | 0, 10 | chosen for this engine | How much lower it gets in a second while a key for that is down. |
 
+<a id="picture"></a>
+## `picture`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `picture.shows` | 0 | 0, 7 | chosen for this engine | What is seen: 0 the picture, 1 how far away everything is, 2 where surfaces face, 3 how they move, 4 the light of lamps that cast shadows, 5 where the sun gets to, 6 how much light arrives from all around, 7 where lamps get to. |
+
 <a id="remaster"></a>
 ## `remaster`
 

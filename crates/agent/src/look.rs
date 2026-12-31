@@ -4,7 +4,7 @@ use crate::{Character, Desk, Done, list, log, needs_test, number, object, round,
 use glam::DVec3;
 use openwarband_play::{Play, Scene, View, World};
 use openwarband_version::VERSION;
-use openwarband_words::say;
+use openwarband_words::{Words, say};
 use serde_json::{Map, Value, json};
 
 /// Something that stands in the scene, with the corners of the box around it.
@@ -132,6 +132,25 @@ impl Desk {
             let list = play.plugins.plugins();
             let list = list.map(|plugin| (plugin.id.to_owned(), log::state(plugin.status).into()));
             told.insert("plugins".into(), Value::Object(list.collect()));
+        }
+        if wants("visuals") {
+            let visuals = &world.visuals;
+            let pick = |words: &Words| words.pick(self.language).to_owned();
+            let round = |time: f32| (f64::from(time) * 100.0).round() / 100.0;
+            let effects = visuals.effects.iter().map(|effect| {
+                let on = world.parameters.is_on(&format!("visuals.{}.on", effect.name));
+                json!({ "name": effect.name, "title": pick(&effect.title), "on": on, "ms": round(effect.milliseconds) })
+            });
+            let passes = visuals.passes.iter();
+            let passes: Vec<_> = passes.map(|(name, ms)| json!([name, round(*ms)])).collect();
+            let mut own = object(json!({ "passes": passes }));
+            if !visuals.effects.is_empty() || !visuals.presets.is_empty() {
+                own.insert("name".into(), pick(&visuals.name).into());
+                own.insert("about".into(), pick(&visuals.about).into());
+                own.insert("presets".into(), visuals.presets.iter().map(pick).collect());
+                own.insert("effects".into(), effects.collect());
+            }
+            told.insert("visuals".into(), Value::Object(own));
         }
         if wants("entries") {
             if !self.access.sees_all() {

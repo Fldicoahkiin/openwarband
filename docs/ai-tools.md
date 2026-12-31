@@ -32,7 +32,7 @@ Tells what is there: the character, how far the walls around it are, things near
 
 | | | |
 |---|---|---|
-| `what` | list of words: `character`, `around`, `things`, `plugins`, `entries`, may be left out | Only these parts. `entries` are the points where people start, and only for tests. |
+| `what` | list of words: `character`, `around`, `things`, `plugins`, `entries`, `visuals`, may be left out | Only these parts. `entries` are the points where people start, and only for tests. `visuals` is what the picture is made with. |
 | `within` | number above 0, may be left out | How far away things may be, in metres. 30 if left out. |
 | `name` | text, may be left out | Only things with this in their name. |
 | `most` | number above 0, may be left out | How many things at most. 8 if left out. |
@@ -47,6 +47,7 @@ Gives a table. It always has `engine` and `scene`, and then the parts that were 
 | `around` | table, not always there | Metres that a person can go straight ahead, to the right and so on, before something stops them. `null` if nothing does within the distance. |
 | `things` | table, not always there | What stands there, the nearest first: number, name, `place` of the middle, `size`, metres to it, and `right`, the degrees to turn to the right to face it. |
 | `plugins` | table, not always there | Each plugin with how it is: `runs`, `off`, `refused` or `stopped`. |
+| `visuals` | table, not always there | The visual pack with its `name`, `presets` and `effects`, and `passes`, the milliseconds that each part of the picture takes on the graphics card. `values` changes it by the names `engine.visuals.<effect>.on`, `engine.visuals.preset` and `engine.picture.shows`. |
 
 <a id="picture"></a>
 ## `picture([width][, from][, toward])`

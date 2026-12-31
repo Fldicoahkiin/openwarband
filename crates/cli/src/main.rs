@@ -288,27 +288,32 @@ fn packs(drawing: &Drawing) -> Result<Packs> {
 /// Gives a stage the pack of visuals that somebody has asked for, with its values for the scene.
 fn dress(renderer: &mut Renderer, stage: &mut Stage, drawing: &Drawing) -> Result<()> {
     let mut parameters = Parameters::of(&visuals::PARAMETERS);
-    if let Some(folder) = &drawing.visuals {
+    let read = drawing.visuals.as_ref().map(|folder| {
         let read = visuals::read(folder, renderer.adapter().api)?;
-        parameters.renew(visuals::PREFIX, visuals::parameters(&read.0));
         let presets = &read.0.presets;
-        let preset = match &drawing.preset {
-            None => presets.first(),
-            Some(id) => {
-                Some(presets.iter().find(|preset| preset.id == *id).with_context(|| {
-                    let ids: Vec<_> = presets.iter().map(|preset| &*preset.id).collect();
-                    format!("there is no preset {id}, but {}", ids.join(", "))
-                })?)
-            }
-        };
+        let preset = drawing.preset.as_ref().map_or(Ok(0), |id| {
+            presets.iter().position(|preset| preset.id == *id).with_context(|| {
+                let ids: Vec<_> = presets.iter().map(|preset| &*preset.id).collect();
+                format!("there is no preset {id}, but {}", ids.join(", "))
+            })
+        })?;
+        parameters.renew(visuals::PREFIX, visuals::parameters(&read.0, preset));
+        anyhow::Ok((folder, read))
+    });
+    let read = read.transpose()?;
+    for (name, value) in &drawing.set {
+        parameters.set(By::Player, name, *value).map_err(anyhow::Error::new)?;
+    }
+    if let Some((folder, read)) = read {
         let name = stage.scene.place.as_ref().map_or("", |place| &place.scene);
+        let preset = read.0.presets.get(parameters.value(visuals::PRESET) as usize);
         for wrong in preset.map_or(vec![], |p| visuals::choose(p, name, &mut parameters)) {
             eprintln!("{wrong}");
         }
         stage.visuals.put(renderer, folder, read)?;
-    }
-    for (name, value) in &drawing.set {
-        parameters.set(By::Player, name, *value).map_err(anyhow::Error::new)?;
+    } else if parameters.value(visuals::SHOWS) > 0.0 {
+        let read = visuals::read_views(renderer.adapter().api)?;
+        stage.visuals.put(renderer, std::path::Path::new(""), read)?;
     }
     stage.follow(&parameters);
     if stage.visuals.any() {

@@ -241,7 +241,7 @@ pub struct Session<'a> {
     bodies: Option<Bodies>,
     visit: Option<Visit>,
     pub editing: Option<Editing<'a>>,
-    wearing: Option<Wearing>,
+    wearing: Wearing,
     remaster: Remaster,
     ears: Ears,
     clips: Clips,
@@ -344,7 +344,7 @@ impl<'a> Session<'a> {
             bodies: None,
             visit: setup.visit,
             editing,
-            wearing: setup.visuals.map(|wanted| Wearing::new(wanted, setup.device.api, pack_off)),
+            wearing: Wearing::new(setup.visuals, setup.device.api, pack_off),
             remaster: Remaster::new(setup.remaster),
             ears,
             clips,
@@ -450,7 +450,7 @@ impl<'a> Session<'a> {
         match self.start.over.as_ref()?.goes_on(&name) {
             Ok(over) => {
                 let values = self.play.plugins.settings().clone();
-                let pack_off = self.wearing.as_ref().is_some_and(Wearing::is_off);
+                let pack_off = self.wearing.is_off();
                 Some(Over { left: Some(Left { values, agent, pack_off }), ..over })
             }
             Err(error) => {
@@ -472,10 +472,10 @@ impl<'a> Session<'a> {
     }
 
     pub fn draw(&mut self, part: f64) -> Result<()> {
-        if let Some(wearing) = &mut self.wearing {
+        {
             let mut world = self.play.plugins.world_mut();
             let patient = self.drawer.surfaces.patient;
-            for told in wearing.renew(&mut self.drawer, &mut world, patient) {
+            for told in self.wearing.renew(&mut self.drawer, &mut world, patient) {
                 eprintln!("{told}");
                 self.trouble = Some(told.to_string());
             }

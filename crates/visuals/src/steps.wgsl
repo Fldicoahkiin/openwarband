@@ -57,6 +57,11 @@ struct View {
     sun_steps: vec4f,
     // From the world to each map of the sun: xy from 0 to 1, z depth, which is 1 towards the sun
     sun_places: array<mat4x4f, 4>,
+    // Part of a pixel by which this picture is moved to the right and down, for whoever smooths pictures over time
+    shift: vec2f,
+    // By how much the scene wants its light to be multiplied, for an eye that does not adapt
+    exposure: f32,
+    rest: f32,
 }
 
 const PI: f32 = 3.14159265;

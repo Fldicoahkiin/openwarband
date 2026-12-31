@@ -32,7 +32,20 @@ cargo run --release -- place scn_town_1_tavern --game "C:/Games/MountBlade Warba
 
 不写 `--preset` 就用表里的第一套预设。`--set visuals.evening.haze=0.5` 单独改一个数值，可以写很多个。
 
-- [ ] 按一个键打开面板，边玩边拖
+<a id="look"></a>
+### 看看画面里在做什么
+
+游戏运行时就能改，用的是[参数](parameters.md)的名称，玩家、插件和 [AI](ai-tools.md#values) 都一样：
+
+| 参数 | 做什么 |
+|---|---|
+| `visuals.preset` | 用第几套预设，从 0 数起 |
+| `visuals.evening.on` | 开关一个效果 |
+| `picture.shows` | 单独看画面的一样东西，没有画面包也能用：1 远近，2 表面朝哪边，3 怎样移动，4 能投影的灯照出的光，5 太阳照得到的地方，6 四周的光有多少照进来，7 灯照得到的地方。0 是画面 |
+
+AI 用 `look` 看 `visuals`，能知道有哪些效果，画面的每一部分用多少毫秒。在 Direct3D 11 上，不返回东西的步骤，用时算在它后面那一步里。
+
+- [ ] 选项里的面板
 
 <a id="first"></a>
 ## 从零做一个
@@ -111,12 +124,14 @@ fn warm(p: Pixel) -> vec4f {
 | `water` | 画水 | | 能 |
 | `glass` | 画树叶、草和别的半透明的东西 | | 能 |
 | `flames` | 画火、烟和火花 | | 能 |
-| `smoothing` | 把几张画面合起来，去掉边缘的锯齿 | | 能 |
-| `picture` | 曝光、光晕和色调，得到最后的画面 | | |
+| `smoothing` | 把几张画面合起来，去掉边缘的锯齿 | 能 | 能 |
+| `picture` | 曝光、光晕和色调，得到最后的画面 | 能 | |
 
-步骤最早在 `surfaces` 之后，最晚在 `picture` 之前。同一个位置的几步，按它们在文件里的先后做。菜单和文字画在最上面，画面包碰不到。
+步骤最早在 `surfaces` 之后，最晚代替 `picture`。同一个位置的几步，按它们在文件里的先后做。菜单和文字画在最上面，画面包碰不到。
 
-- [ ] 换掉 `smoothing` 和 `picture`
+代替 `smoothing` 的步骤，拿到的画面每张都挪了不到一个像素，每次挪的都不同，玩家有没有打开抗锯齿都一样。挪了多少在 `view.shift` 里。合好的画面写进一张带 `keeps` 的图，也写进 `color`；一个像素在上一张画面的哪里，用 `motion` 找。
+
+代替 `picture` 的步骤返回最后的画面，1 是屏幕最亮。这时曝光、光晕和色调都由你做。场景想把光乘上多少，在 `view.exposure` 里。
 
 <a id="images"></a>
 ## 图

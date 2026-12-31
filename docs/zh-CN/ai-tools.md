@@ -32,7 +32,7 @@
 
 | | | |
 |---|---|---|
-| `what` | 一串词：`character`、`around`、`things`、`plugins`、`entries`，可以不写 | 只看这些部分。`entries` 是入口点，只给测试权限。 |
+| `what` | 一串词：`character`、`around`、`things`、`plugins`、`entries`、`visuals`，可以不写 | 只看这些部分。`entries` 是入口点，只给测试权限。`visuals` 是画面怎样画出来。 |
 | `within` | 大于 0 的数字，可以不写 | 东西最远多少米，不写是 30。 |
 | `name` | 文字，可以不写 | 只要名称里有这段文字的东西。 |
 | `most` | 大于 0 的数字，可以不写 | 最多几样东西，不写是 8。 |
@@ -47,6 +47,7 @@
 | `around` | 表，不一定有 | 往前、往右等八个方向直走多少米会被挡住。范围内没有东西挡住时是 `null`。 |
 | `things` | 表，不一定有 | 那里有什么，近的在前：编号、名称、中心的 `place`、`size`、距离，和 `right`：向右转多少度就正对它。 |
 | `plugins` | 表，不一定有 | 每个插件的状态：`runs`、`off`、`refused`、`stopped`。 |
+| `visuals` | 表，不一定有 | 画面包的 `name`、`presets` 和 `effects`，还有 `passes`：画面的每一部分在显卡上用多少毫秒。用 `values` 改：`engine.visuals.<效果>.on`、`engine.visuals.preset` 和 `engine.picture.shows`。 |
 
 <a id="picture"></a>
 ## `picture([width][, from][, toward])`

@@ -14,7 +14,8 @@ use openwarband_render::{
     VisualsCode, VisualsId,
 };
 use openwarband_table::{By, Form, Parameter, Parameters, Weights, Words, say};
-pub use openwarband_visuals::PARAMETERS;
+pub use openwarband_visuals::{PARAMETERS, VIEWS};
+use openwarband_visuals::{Place as Pass, When};
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -27,6 +28,10 @@ use std::{
 const FOGGY: f32 = 180.0;
 /// What the names of all values of a pack begin with.
 pub const PREFIX: &str = "visuals.";
+/// Which part of the picture is seen alone, or 0.
+pub const SHOWS: &str = "picture.shows";
+/// Which preset counts, by its place in the list of the pack.
+pub const PRESET: &str = "visuals.preset";
 
 /// A pack on a renderer.
 struct Loaded {
@@ -61,10 +66,21 @@ fn number(effect: &str, value: &str, count: usize, n: usize) -> String {
     }
 }
 
-/// The values of a pack as parameters, for [`Parameters::renew`] with [`PREFIX`].
-pub fn parameters(pack: &Pack) -> Vec<Parameter> {
+/// The values of a pack as parameters, for [`Parameters::renew`] with [`PREFIX`]. `preset` is the place of the one that
+/// counts at first.
+pub fn parameters(pack: &Pack, preset: usize) -> Vec<Parameter> {
     let mut out = vec![];
-    for effect in &pack.effects {
+    if !pack.presets.is_empty() {
+        let names = |pick: fn(&Words) -> &str| {
+            let all = pack.presets.iter().zip(0..);
+            all.map(|(preset, n)| format!("{n} {}", pick(&preset.name))).collect::<Vec<_>>()
+        };
+        let (en, zh) = (names(|name| &name.en).join(", "), names(|name| &name.zh).join("，"));
+        let text = say!("The preset of the pack: {en}.", "画面包的预设：{zh}。");
+        let most = (pack.presets.len() - 1) as f64;
+        out.push(Parameter::own(PRESET.into(), preset as f64, [0.0, most], Form::Whole, text));
+    }
+    for effect in pack.effects.iter().filter(|effect| effect.name != VIEWS) {
         let name = format!("{PREFIX}{}.on", effect.name);
         let on = f64::from(u8::from(effect.on));
         let Words { en, zh } = &effect.title;
@@ -93,6 +109,10 @@ pub fn choose(preset: &Preset, scene: &str, parameters: &mut Parameters) -> Vec<
     let engine = preset.engine.iter().map(|(name, numbers)| ("", name, numbers));
     let mut wrong = vec![];
     for (prefix, name, numbers) in values.chain(engine) {
+        if name == PRESET {
+            wrong.push(say!("a preset cannot choose a preset", "预设里不能再选预设"));
+            continue;
+        }
         let (plain, moment) = name.split_once('@').map_or((&**name, None), |(a, b)| (a, Some(b)));
         for (n, value) in numbers.iter().enumerate() {
             let place = if numbers.len() > 1 { format!("[{}]", n + 1) } else { String::new() };
@@ -133,10 +153,19 @@ pub type Read = (Arc<Pack>, VisualsCode);
 /// Reads a folder and makes its shaders. Any thread can do this.
 pub fn read(folder: &Path, api: Api) -> Result<Read> {
     let pack = Pack::read(folder).map_err(|problem| anyhow::anyhow!("{problem}"))?;
+    prepare(pack, api).with_context(|| folder.display().to_string())
+}
+
+/// What shows a part of the picture alone, for when there is no pack.
+pub fn read_views(api: Api) -> Result<Read> {
+    prepare(Pack::default(), api)
+}
+
+fn prepare(pack: Pack, api: Api) -> Result<Read> {
+    let pack = pack.with_views().map_err(|problem| anyhow::anyhow!("{problem}"))?;
     let pack = Arc::new(pack);
-    let code = VisualsCode::new(pack.clone(), api, on_threads);
-    let shown = || folder.display().to_string();
-    Ok((pack, code.with_context(shown)?))
+    let code = VisualsCode::new(pack.clone(), api, on_threads)?;
+    Ok((pack, code))
 }
 
 impl Visuals {
@@ -174,15 +203,34 @@ impl Visuals {
     /// Looks up what the parameters are at present. They have the values of this pack.
     pub fn follow(&mut self, parameters: &Parameters, weights: &Weights) {
         let value = |name: &str| parameters.value_at(name, weights) as f32;
-        let effect = |effect: &openwarband_render::PackEffect| EffectValues {
-            on: value(&format!("{PREFIX}{}.on", effect.name)) > 0.5,
-            numbers: (effect.values.iter())
-                .flat_map(|value| {
-                    let count = value.start.len();
-                    (0..count).map(move |n| number(&effect.name, &value.name, count, n))
+        let shows = parameters.value(SHOWS) as f32;
+        // Whether steps of the pack find out where some light gets to.
+        let looks = |place| {
+            self.loaded.as_ref().is_some_and(|loaded| {
+                let mut own =
+                    loaded.pack.steps.iter().filter(|step| step.when == When::Instead(place));
+                own.any(|step| {
+                    let effect = &loaded.pack.effects[step.effect].name;
+                    value(&format!("{PREFIX}{effect}.on")) > 0.5
                 })
-                .map(|name| value(&name))
-                .collect(),
+            })
+        };
+        let effect = |effect: &openwarband_render::PackEffect| match &*effect.name {
+            VIEWS => {
+                let own = [Pass::SunLight, Pass::LampLight]
+                    .map(|place| f32::from(u8::from(looks(place))));
+                EffectValues { on: shows > 0.0, numbers: vec![shows, own[0], own[1]] }
+            }
+            name => EffectValues {
+                on: value(&format!("{PREFIX}{name}.on")) > 0.5,
+                numbers: (effect.values.iter())
+                    .flat_map(|value| {
+                        let count = value.start.len();
+                        (0..count).map(move |n| number(name, &value.name, count, n))
+                    })
+                    .map(|name| value(&name))
+                    .collect(),
+            },
         };
         let effects = self.loaded.iter().flat_map(|loaded| &loaded.pack.effects);
         self.effects = effects.map(effect).collect();
@@ -284,7 +332,7 @@ mod tests {
     fn values_of_a_pack_are_parameters() {
         let pack = evening();
         let mut all = Parameters::of(&PARAMETERS);
-        all.renew(PREFIX, parameters(&pack));
+        all.renew(PREFIX, parameters(&pack, 0));
         let names = all.iter().map(|one| one.name()).filter(|name| name.starts_with(PREFIX));
         assert_eq!(
             names.collect::<Vec<_>>(),
@@ -295,6 +343,7 @@ mod tests {
                 "visuals.evening.tint[1]",
                 "visuals.evening.tint[2]",
                 "visuals.evening.tint[3]",
+                "visuals.preset",
             ]
         );
         let haze = all.find("visuals.evening.haze").unwrap();
@@ -316,7 +365,7 @@ mod tests {
             scenes = { scn_town_1_tavern = { [\"evening.haze\"] = 0.7 } } }";
         let preset = Preset::parse("mine", text).unwrap();
         let mut all = Parameters::of(&PARAMETERS);
-        all.renew(PREFIX, parameters(&evening()));
+        all.renew(PREFIX, parameters(&evening(), 0));
         let wrong = choose(&preset, "scn_town_1_tavern", &mut all);
         assert!(wrong.len() == 1 && wrong[0].en.contains("`lamps.shadows`"), "{wrong:?}");
         assert_eq!(all.value("visuals.evening.haze"), 0.7);

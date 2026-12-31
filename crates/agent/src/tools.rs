@@ -21,7 +21,7 @@ const fn given(name: &'static str, kind: Kind, en: &'static str, zh: &'static st
 }
 
 /// What `look` can tell.
-pub const PARTS: &[&str] = &["character", "around", "things", "plugins", "entries"];
+pub const PARTS: &[&str] = &["character", "around", "things", "plugins", "entries", "visuals"];
 /// What can happen.
 pub const KINDS: &[&str] = &["log", "problem", "plugin", "setting"];
 pub const RECORDING: &[&str] = &["save", "list", "play", "compare"];
@@ -43,8 +43,8 @@ pub const TOOLS: &[Function] = &[
             maybe(
                 "what",
                 Kind::SomeOf(PARTS),
-                "Only these parts. `entries` are the points where people start, and only for tests.",
-                "只看这些部分。`entries` 是入口点，只给测试权限。",
+                "Only these parts. `entries` are the points where people start, and only for tests. `visuals` is what the picture is made with.",
+                "只看这些部分。`entries` 是入口点，只给测试权限。`visuals` 是画面怎样画出来。",
             ),
             maybe(
                 "within",
@@ -102,6 +102,12 @@ pub const TOOLS: &[Function] = &[
                     Kind::Table,
                     "Each plugin with how it is: `runs`, `off`, `refused` or `stopped`.",
                     "每个插件的状态：`runs`、`off`、`refused`、`stopped`。",
+                ),
+                maybe(
+                    "visuals",
+                    Kind::Table,
+                    "The visual pack with its `name`, `presets` and `effects`, and `passes`, the milliseconds that each part of the picture takes on the graphics card. `values` changes it by the names `engine.visuals.<effect>.on`, `engine.visuals.preset` and `engine.picture.shows`.",
+                    "画面包的 `name`、`presets` 和 `effects`，还有 `passes`：画面的每一部分在显卡上用多少毫秒。用 `values` 改：`engine.visuals.<效果>.on`、`engine.visuals.preset` 和 `engine.picture.shows`。",
                 ),
             ],
             text(

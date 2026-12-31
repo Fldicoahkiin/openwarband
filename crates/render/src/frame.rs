@@ -468,6 +468,15 @@ pub struct Develop {
     pub adapts: bool,
 }
 
+impl Develop {
+    /// By how much light is multiplied for an eye that does not adapt.
+    pub fn steady(self) -> f32 {
+        // The numbers of `develop.wgsl`.
+        let [middle, fixed, least, most] = [0.85, 0.5, 0.15, 3.0];
+        (middle / (1e-5 + fixed * self.mean) * self.exposure).clamp(least, most)
+    }
+}
+
 impl Default for Develop {
     fn default() -> Self {
         Self {
