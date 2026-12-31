@@ -203,6 +203,18 @@ const REPORTS: &str = "menu_reports";
 const CREDITS: i64 = 0;
 const CUSTOM_BATTLE: i64 = 2;
 
+/// Buttons that nobody presses for the player: they change or end what he plays, or connect to others.
+const FOR_THE_PLAYER: [&str; 8] = [
+    "quit",
+    "keep_save",
+    "delete_save",
+    "restore",
+    "restore_all_the_same",
+    "multiplayer",
+    "find_servers",
+    "join",
+];
+
 impl World {
     /// Plays with a module from here on. What its `module.ini` and its `module_config.ini` say about the engine counts
     /// more than what the engine begins with.
@@ -682,7 +694,8 @@ impl Module {
         Ok(handle.clone())
     }
 
-    /// Presses a button of the uppermost screen, or gives a number or a choice there this value.
+    /// Presses a button of the uppermost screen, or gives a number or a choice there this value. What is for the player
+    /// alone stays with him.
     pub fn press_on_screen(
         &mut self,
         what: &str,
@@ -690,6 +703,12 @@ impl Module {
         value: Option<f64>,
     ) -> Result<(), Words> {
         let handle = self.handle(what, line, false)?;
+        let on_options = self.reading().is_some_and(|reading| reading.name == "options");
+        if FOR_THE_PLAYER.contains(&handle.name.as_str())
+            || on_options && !["back", "done"].contains(&handle.name.as_str())
+        {
+            return Err(say!("only the player can press `{what}`", "`{what}` 只有玩家自己能按"));
+        }
         let screens = &mut self.machine.screens;
         let happened = match value {
             Some(value) => screens.set_handle(&handle, value),

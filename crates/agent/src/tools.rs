@@ -606,8 +606,8 @@ pub const TOOLS: &[Function] = &[
             maybe(
                 "press",
                 Kind::Text,
-                "Presses a button of that screen after that. Take its `press` from `screen`, such as `raise_skill`, or the text on it.",
-                "写完再按那一屏上的一个按钮：写 `screen` 里它的 `press`，例如 `raise_skill`，或者写按钮上的文字。",
+                "Presses a button of that screen after that. Take its `press` from `screen`, such as `raise_skill`, or the text on it. Saved games, servers, options and leaving the game are for the player alone.",
+                "写完再按那一屏上的一个按钮：写 `screen` 里它的 `press`，例如 `raise_skill`，或者写按钮上的文字。存档、服务器、选项和退出游戏只有玩家自己能按。",
             ),
             maybe(
                 "line",

@@ -474,3 +474,19 @@ fn escape_leads_to_saving_and_back_to_the_main_menu() {
     click(&mut play, line(1));
     assert!(hours(&play) < 1.0 && play.plugins.world().module.as_ref().unwrap().on_map());
 }
+
+#[test]
+fn what_is_for_the_player_alone_is_pressed_by_nobody_else() {
+    let folder = Folder::new("screens-own");
+    let play = game(&folder);
+    let mut world = play.plugins.world_mut();
+    let module = world.module.as_mut().unwrap();
+    let why = module.press_on_screen("quit", 1, None).unwrap_err();
+    assert!(why.pick(Language::English).contains("only the player"), "{why:?}");
+    module.press_on_screen("options", 1, None).unwrap();
+    let read = module.reading().unwrap();
+    assert_eq!(read.name, "options");
+    let option = read.handles.iter().find(|h| !["back", "done", ""].contains(&h.name.as_str()));
+    let option = option.unwrap().name.clone();
+    assert!(module.press_on_screen(&option, 1, Some(1.0)).is_err(), "{option}");
+}
