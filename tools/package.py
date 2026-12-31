@@ -8,7 +8,7 @@ import sys
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PROGRAMS = ["openwarband-window", "openwarband", "openwarband-mcp", "openwarband-edit"]
+PROGRAMS = ["openwarband-window", "openwarband", "openwarband-server", "openwarband-mcp", "openwarband-edit"]
 LIBRARY = {"windows": "openwarband_c.dll", "linux": "libopenwarband_c.so", "macos": "libopenwarband_c.dylib"}
 TEXTS = ["README.md", "README.zh-CN.md", "CONTRIBUTING.md", "CONTRIBUTING.zh-CN.md", "LICENSE", "THIRD_PARTY.md"]
 

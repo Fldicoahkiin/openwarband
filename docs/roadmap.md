@@ -61,9 +61,10 @@ A native library has to be built for each system and can do anything the player'
 ## Multiplayer
 
 - [ ] The multiplayer operations of the original and of WSE2 work, and modules such as Persistent Kingdoms run.
-- [ ] A dedicated server without graphics runs on Windows and Linux.
+- A [server](multiplayer.md) without graphics runs on Windows and macOS.
+- [ ] The same on Linux.
 - [ ] Authors define their own messages and say which data is synchronised and how often. The engine does the rest.
-- [ ] A player who loses the connection can rejoin.
+- A player who loses the connection finds his place again.
 
 <a id="editor"></a>
 ## Editor

@@ -38,7 +38,7 @@ The engine reads the folder in `Modules` and opens the main menu. A new game run
 - The game [draws the map](map.md).
 - [ ] Tutorial, Load Game, Multiplayer and Options in the main menu are grey and do nothing.
 - [ ] The player makes a character. Until then the campaign goes on with the one of the module.
-- [ ] Several people play over a network. Until then `multiplayer_is_server` fails and there are no players, as for somebody who plays alone.
+- Several people [play over a network](multiplayer.md). For somebody who plays alone, `multiplayer_is_server` fails and there are no players.
 
 <a id="scripts"></a>
 ## How scripts run
@@ -165,7 +165,7 @@ std::fs::write("game.sav", machine.save())?;
 | `hook_operation`, `hook_script` | Ask a function before an operation or a script. It can change the values, do something else instead, or make it fail. If several hook the same one, they are asked in the order in which they came, and the first that says no decides |
 | `add_trigger` | Adds a trigger |
 | `take_events` | What is meant for the player, such as a line of text or a sound, with its values and finished texts |
-| `host`, `join`, `drop_player`, `close` | Open a game for several people, with or without somebody at the server, let people in and out, and end it. The operations for servers and players work with it. What goes to others comes out of `online.take_mail`, and what they send goes into `online.arrive`: the connection between them is yours |
+| `host`, `join`, `drop_player`, `close` | Open a game for several people, with or without somebody at the server, let people in and out, and end it. The operations for servers and players work with it. What goes to others comes out of `online.take_mail`, and what they send goes into `online.arrive`. The package `net` brings it over a [network](multiplayer.md) |
 | `buy`, `sell`, `offers`, `hire`, `promote`, `sell_prisoners` | Trade as the windows of the original do, at the prices of the module: `game_get_item_buy_price_factor`, `game_get_join_cost`, `game_get_upgrade_cost` and so on. The module hears of it with `game_event_buy_item` and `game_event_sell_item` |
 | `money_text`, `item_texts`, `note`, `statistics`, `scene_name`, `mission_options` | Texts that the module writes for windows, by its scripts `game_get_…` |
 | `name_player`, `show_cheats`, `command`, `url_response` | Tell the module that the player has a name, wants the menu of cheats or has typed a command, and what a server has answered |

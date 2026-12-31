@@ -60,6 +60,7 @@ cargo run --release --bin openwarband-window -- examples/plugins/brawl
 | 看场景和原版差在哪里 | [场景](docs/zh-CN/places.md) |
 | 在大地图上走，改它的样子 | [大地图](docs/zh-CN/map.md) |
 | 不复制整个模组就改它的价格、兵种和脚本 | [改动模组的插件](docs/zh-CN/plugins.md) |
+| 进服务器，或者自己开一个 | [和别人一起玩](docs/zh-CN/multiplayer.md) |
 | 读写 `troops.txt` 这类数据表 | [模组](docs/zh-CN/modules.md) |
 | 让 AI 玩、测试或改场景 | [AI 接口](docs/zh-CN/ai.md)和[它的工具](docs/zh-CN/ai-tools.md) |
 | 查原版里人走多快、跳多高 | [量出来的数值](docs/zh-CN/measurements.md) |

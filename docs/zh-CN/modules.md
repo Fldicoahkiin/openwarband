@@ -38,7 +38,7 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 - [画出大地图](map.md)。
 - [ ] 主菜单里的教程、载入、多人和选项是灰的，点了没有反应。
 - [ ] 玩家建立角色。在这之前，战役直接用模组里的那个角色。
-- [ ] 几个人联机玩。在那以前 `multiplayer_is_server` 不成立，也没有玩家，和一个人玩时一样。
+- 几个人可以[联机玩](multiplayer.md)。一个人玩时 `multiplayer_is_server` 不成立，也没有玩家。
 
 <a id="scripts"></a>
 ## 脚本怎样执行
@@ -165,7 +165,7 @@ std::fs::write("game.sav", machine.save())?;
 | `hook_operation`、`hook_script` | 在操作或脚本执行前先问一个函数。它可以改数值、换成别的做法，或者让它失败。几个函数挂在同一处时，按加入的先后问，第一个说“不”的算数 |
 | `add_trigger` | 加一个触发器 |
 | `take_events` | 给玩家看和听的，例如一行文字、一个声音，带着数值和填好的文字 |
-| `host`、`join`、`drop_player`、`close` | 开一个可以几个人玩的游戏，服务器这边有没有人玩都行；让人进来、离开；结束。关于服务器和玩家的操作都对它起作用。发给别人的消息从 `online.take_mail` 取，别人发来的交给 `online.arrive`，中间的连接由你来做 |
+| `host`、`join`、`drop_player`、`close` | 开一个可以几个人玩的游戏，服务器这边有没有人玩都行；让人进来、离开；结束。关于服务器和玩家的操作都对它起作用。发给别人的消息从 `online.take_mail` 取，别人发来的交给 `online.arrive`。`net` 包负责把它们送过[网络](multiplayer.md) |
 | `buy`、`sell`、`offers`、`hire`、`promote`、`sell_prisoners` | 像原版的窗口那样交易，价格由模组定：`game_get_item_buy_price_factor`、`game_get_join_cost`、`game_get_upgrade_cost` 等。买卖以后执行 `game_event_buy_item` 和 `game_event_sell_item` |
 | `money_text`、`item_texts`、`note`、`statistics`、`scene_name`、`mission_options` | 窗口里由模组写的文字，来自 `game_get_…` 这些脚本 |
 | `name_player`、`show_cheats`、`command`、`url_response` | 告诉模组：玩家取了名字、要打开作弊菜单、输入了命令，以及服务器回了什么 |

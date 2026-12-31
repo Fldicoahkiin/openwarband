@@ -60,6 +60,7 @@ If something goes wrong, [open an issue](https://github.com/Fldicoahkiin/openwar
 | See where scenes differ from the original | [Places](docs/places.md) |
 | Ride over the map, and change how it looks | [The map](docs/map.md) |
 | Change prices, troops and scripts of a module without a copy of it | [Plugins that change a module](docs/plugins.md) |
+| Join a server, or run one | [Playing with others](docs/multiplayer.md) |
 | Read or write tables such as `troops.txt` | [Modules](docs/modules.md) |
 | Have an AI play, test or edit scenes | [AI interface](docs/ai.md) and [its tools](docs/ai-tools.md) |
 | Look up how fast people walk and how high they jump in the original | [Measured numbers](docs/measurements.md) |
