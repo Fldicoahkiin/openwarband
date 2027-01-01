@@ -214,6 +214,7 @@ impl Machine {
         if kind == GoodsKind::Own {
             self.empty_dump();
         }
+        self.take_from_scene();
         let (bought, sold) = (vec![], vec![]);
         let goods = Goods { kind, other, owed: 0, bought, sold, asked: None, agreed: [false; 2] };
         self.dealing = Some(Dealing::Goods(goods));
@@ -391,6 +392,7 @@ impl Machine {
                 }
                 self.settle_goods(&goods)?;
                 self.dealing = None;
+                self.dress_scene(&goods);
             }
             Some(Dealing::People(people)) => {
                 self.dealing = None;

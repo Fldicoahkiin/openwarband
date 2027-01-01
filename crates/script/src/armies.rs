@@ -492,6 +492,7 @@ impl Machine {
             }
         }
         self.armies = Armies::default();
+        self.undo_scene();
     }
 
     /// Notes that the player is there, and says whether he was before.

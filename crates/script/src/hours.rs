@@ -99,7 +99,7 @@ impl Machine {
             let people = campaign.main().map_or(0, |party| Party::size(&party.members));
             let faster = if hunger > HUNGRY { HUNGRY_EATS } else { 1.0 };
             let quality = self.item_part(food.item, ItemPart::HeadArmor);
-            let mut left = if food.amount > 0 { food.amount } else { self.whole(food) };
+            let mut left = self.left(food);
             // Whole portions for sure, and by chance one more. A module can say any number of people and of portions.
             let chance = EATS * people as f64 * faster;
             let eaten = left.min(chance as i64);

@@ -258,7 +258,7 @@ impl Machine {
 
     /// How much is left of a thing. What nobody has touched is whole.
     pub(crate) fn left(&self, thing: Thing) -> i64 {
-        if thing.amount > 0 { thing.amount } else { self.whole(thing) }
+        if thing.amount == 0 { self.whole(thing) } else { thing.amount.max(0) }
     }
 
     /// Two quivers of the same kind as one that is as full as it gets, and what is left of the other. Nothing if they
@@ -268,7 +268,7 @@ impl Machine {
         let is_same = (carried.item, carried.modifier) == (lies.item, lies.modifier);
         let whole = self.whole(lies);
         let (more, there) = (self.left(carried), self.left(lies));
-        if !is_same || item.kind() == GOODS || there >= whole {
+        if !is_same || item.kind() == GOODS || there >= whole || more == 0 {
             return None;
         }
         let moved = more.min(whole - there);

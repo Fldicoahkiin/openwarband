@@ -29,6 +29,7 @@ mod containers;
 mod dealing;
 mod decide;
 mod deeds;
+mod dressing;
 mod editing;
 mod expression;
 mod extras;

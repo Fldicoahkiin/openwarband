@@ -142,6 +142,8 @@ The inventory is one page for five windows: the things of the player with places
 
 An item is drawn from its model, once for each look that it has: its modifier, the arms on it, and the meshes and materials that scripts give it in `ti_on_init_item`. Whenever the player does something, those triggers are asked again, and what has come out otherwise is drawn anew. A merchant with a hundred things shows them within a few pictures.
 
+In a scene, the player has on him what lies in his ten places as soon as the window of things closes. His hands are empty then, but in a battle and in the arena he holds his first weapon and his first shield. In missions with `mtf_synch_inventory` his places show, as soon as it opens, what he has left: his arrows, what his shield can still take, what he has picked up and what he has dropped. When the scene is over, all of that is as it was before. If the equipment of somebody was opened from a talk, everybody of that troop who is in the scene changes with him.
+
 What `inventory` is given:
 
 | | |

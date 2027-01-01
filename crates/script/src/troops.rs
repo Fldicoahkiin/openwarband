@@ -537,8 +537,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
     ("troop_inventory_slot_get_item_amount", |m, v| {
-        let left = |thing: Thing| if thing.amount > 0 { thing.amount } else { m.whole(thing) };
-        let amount = place(m, v).map_or(0, left);
+        let amount = place(m, v).map_or(0, |thing| m.left(thing));
         m.put(v, 0, amount);
         true
     }),

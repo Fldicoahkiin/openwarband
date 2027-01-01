@@ -65,7 +65,7 @@ pub enum Pressed {
 }
 
 /// `mtf_battle_mode`.
-const BATTLE_MODE: i64 = 2;
+pub(crate) const BATTLE_MODE: i64 = 2;
 
 /// `mtef_` and `aif_` in `header_mission_templates.py`.
 const DEFENDERS: i64 = 0x40;
@@ -838,10 +838,7 @@ impl Machine {
             }
         };
         if let Some(record) = who.record {
-            gear.leave(record.leaves);
-            for kind in record.items.iter().filter_map(|item| u32::try_from(*item).ok()) {
-                gear.put_on(&rules.items, Item::new(&rules.items, kind, 0));
-            }
+            record.dress(&mut gear, &rules.items);
         }
         if let Some(own) = who.player.and_then(|player| self.dress_player(player, &rules.items)) {
             gear = own;

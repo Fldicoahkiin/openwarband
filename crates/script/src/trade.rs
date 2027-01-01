@@ -50,10 +50,10 @@ impl Machine {
 
     /// What a thing is worth without anybody's profit, by its modifier and by how much of it is left.
     pub fn worth(&self, thing: Thing) -> f64 {
-        let whole = self.whole(thing);
-        let is_used = thing.amount > 0 && thing.amount < whole;
+        let (left, whole) = (self.left(thing), self.whole(thing));
+        let is_used = left < whole;
         let is_used = is_used && self.item(thing.item).is_some_and(|i| i.flags & CONSUMABLE != 0);
-        let share = if is_used { thing.amount as f64 / whole as f64 } else { 1.0 };
+        let share = if is_used { left as f64 / whole as f64 } else { 1.0 };
         self.data().price(thing) * share
     }
 

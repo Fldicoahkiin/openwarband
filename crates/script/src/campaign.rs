@@ -23,9 +23,13 @@ pub const AT_HAND: usize = 10;
 pub struct Thing {
     pub item: i64,
     pub modifier: i64,
-    /// What is left in it, such as arrows. Nothing is known of most things.
+    /// How much is left of it, such as arrows, portions, or what a shield can still take. 0 stands for all of it, and
+    /// [`SPENT`] for nothing.
     pub amount: i64,
 }
+
+/// What [`Thing::amount`] says of a quiver without arrows.
+pub(crate) const SPENT: i64 = -1;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

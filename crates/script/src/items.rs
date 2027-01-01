@@ -79,6 +79,7 @@ const SPEED_BY_MODULE: [(i64, &str); 2] =
 
 /// `itp_type_horse`, and what a horse takes whose row does not say it.
 const HORSE: i64 = 1;
+const SHIELD: i64 = 7;
 const HORSE_TAKES: i64 = 100;
 
 /// The numbers of a thing with its modifier. What they are about hangs on its kind: the speed of a horse is
@@ -97,7 +98,7 @@ pub struct Numbers {
     pub missile_speed: i64,
     pub length: i64,
     pub hit_points: i64,
-    /// Arrows or portions that are left, and how many there can be.
+    /// Arrows, portions or points of a shield that are left, and how many there can be.
     pub left: i64,
     pub whole: i64,
 }
@@ -151,6 +152,10 @@ impl Machine {
         own.head_armor = more(own.head_armor, thicker);
         own.body_armor = more(own.body_armor, thicker);
         own.hit_points = more(own.hit_points, longer);
+        if item.kind() == SHIELD {
+            own.whole = own.hit_points;
+            own.left = if thing.amount == 0 { own.whole } else { own.left.min(own.whole) };
+        }
         // How well something hits stands in the place for the armour of legs.
         if !SHOOTS.contains(&item.kind()) {
             own.leg_armor = more(own.leg_armor, thicker);

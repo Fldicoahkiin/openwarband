@@ -180,6 +180,10 @@ impl Machine {
         if talk.is_some_and(|talk| std::mem::take(&mut talk.waits)) {
             self.proceed();
         }
+        // A scene that was broken off did not come to its end.
+        if self.mission.is_none() {
+            self.undo_scene();
+        }
         self.open_anew();
         self.settle();
     }
