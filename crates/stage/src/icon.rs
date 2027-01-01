@@ -7,13 +7,11 @@ use glam::{Mat3, Vec2, Vec3};
 use openwarband_assets::Library;
 use openwarband_render::{Alpha, Image};
 
-/// The share of the picture that it fills.
-const FILLS: f32 = 0.96;
+/// The share of the picture that the longer side of an item fills.
+const FILLS: f32 = 0.95;
 
-/// Light from all sides, and from above behind the shoulder of whoever looks: to the right, up and towards him.
-const AMBIENT: f32 = 0.5;
-const SUN: f32 = 0.65;
-const SHINES_FROM: Vec3 = Vec3::new(-0.35, 0.6, 0.72);
+/// Meshes of an item that are drawn. The others are left out.
+const MOST_MESHES: usize = 6;
 
 /// Each point is the mean of so many across and down.
 const FINER: u32 = 2;
@@ -30,42 +28,64 @@ pub(crate) struct Shown<'a> {
     pub materials: &'a [(Option<usize>, String)],
 }
 
-/// The way that something is looked at: what lies to the right of its picture, upwards, and towards whoever looks. `kind`
-/// is `itp_type_`. The original does not say these anywhere; they follow how the things lie in its windows.
-fn looked_at(kind: u64) -> Mat3 {
-    let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z];
-    // Turned in the picture, counter-clockwise.
-    let turned = |[right, up]: [Vec3; 2], degrees: f32| {
-        let (sin, cos) = degrees.to_radians().sin_cos();
-        [right * cos - up * sin, right * sin + up * cos]
+/// Kinds of items by `itp_type_`, as far as each of them lies in its own way.
+mod kinds {
+    pub const HORSE: u64 = 1;
+    pub const ONE_HANDED: u64 = 2;
+    pub const POLEARM: u64 = 4;
+    pub const ARROWS: u64 = 5;
+    pub const BOLTS: u64 = 6;
+    pub const SHIELD: u64 = 7;
+    pub const BOW: u64 = 8;
+    pub const CROSSBOW: u64 = 9;
+    pub const THROWN: u64 = 10;
+    pub const GOODS: u64 = 11;
+    pub const HEAD: u64 = 12;
+    pub const BODY: u64 = 13;
+    pub const FOOT: u64 = 14;
+    pub const ANIMAL: u64 = 19;
+}
+
+/// Where the side, the front and the top of the mesh of an item point to in its picture, which are its axes X, Y and Z.
+/// There, X goes to the right, Y upwards, and Z towards whoever looks.
+fn lies(kind: u64) -> Mat3 {
+    let axes = |side: [f32; 3], front: [f32; 3], top: [f32; 3]| {
+        Mat3::from_cols(side.into(), front.into(), top.into())
     };
-    // Things for the hands lie along +Y: blades, bows and what is thrown point to the upper right, and poles, arrows
-    // and bolts to the upper left. A crossbow lies on its side, with its bow at the lower left.
-    let [right, up] = match kind {
-        4..=6 => turned([x, y], 45.0),
-        // The string of a bow is on the side of the upper left corner.
-        8 => turned([-x, -y], -45.0),
-        2 | 3 | 10 => turned([x, y], -45.0),
-        9 => turned([z, y], 135.0),
-        16 | 17 => turned([z, y], -45.0),
-        7 => turned([x, y], 90.0),
-        // From its left side, with the head at the left.
-        1 | 19 => [-y, z],
-        // Helmets and gloves are made for a bone, which has Y upwards. A helmet is seen from its front, and a little
-        // from its left.
-        12 => [Mat3::from_rotation_y(0.5) * x, y],
-        15 => [-x, y],
-        // From the front, and shoes from their left.
-        13 => [-x, z],
-        14 => [Mat3::from_rotation_z(0.9) * -x, z],
-        // Goods are looked at from a corner, and from a little above.
-        _ => {
-            let (right, back) = (Mat3::from_rotation_z(0.6) * x, Mat3::from_rotation_z(0.6) * y);
-            let from_above = 25f32.to_radians();
-            [right, z * from_above.cos() + back * from_above.sin()]
+    let about_side = |degrees: f32| Mat3::from_rotation_x(degrees.to_radians());
+    let about_top = |degrees: f32| Mat3::from_rotation_z(degrees.to_radians());
+    match kind {
+        kinds::BODY => axes([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+        kinds::HEAD => axes([0.891, 0.0, 0.454], [-0.267, 0.809, 0.524], [-0.367, -0.588, 0.721]),
+        kinds::FOOT => axes([-0.891, 0.0, -0.454], [-0.432, -0.309, 0.847], [-0.14, 0.951, 0.275]),
+        kinds::HORSE => axes([0.0, 0.0, -1.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        kinds::ONE_HANDED..=kinds::POLEARM => about_top(-45.0),
+        kinds::ARROWS | kinds::BOLTS | kinds::THROWN => about_top(45.0),
+        kinds::SHIELD => about_top(90.0),
+        kinds::BOW => about_top(135.0),
+        kinds::CROSSBOW => {
+            axes([0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]) * about_side(-135.0)
         }
-    };
-    Mat3::from_cols(right, up, right.cross(up))
+        kinds::GOODS => about_side(-72.0) * about_top(45.0),
+        kinds::ANIMAL => about_side(-36.0) * about_top(-27.0),
+        // Gloves, guns, and whatever has no rule of its own.
+        _ => Mat3::IDENTITY,
+    }
+}
+
+/// The share of its picture that the longer side of an item fills. Short weapons look shorter than long ones, and
+/// `length` is theirs in metres.
+fn fills(kind: u64, length: f32) -> f32 {
+    match kind {
+        kinds::ONE_HANDED..=kinds::POLEARM => FILLS * (length / 1.6 + 0.3).clamp(0.5, 1.0),
+        _ => FILLS,
+    }
+}
+
+/// How bright a surface is. No light shines on an item: what faces whoever looks has its own colour, and what turns away
+/// gets darker. `faces` is how far its normal points to him, and 1 straight at him.
+fn brightness(faces: f32) -> f32 {
+    ((faces + 0.25) / 1.25).clamp(0.0, 1.0)
 }
 
 /// A picture to take colours from. Without one, all is white.
@@ -141,7 +161,8 @@ pub(crate) fn draw(
     edge: u32,
 ) -> Result<Layer> {
     let item = library.item(shown.item)?;
-    let (edge, axes) = (edge * FINER, looked_at(item.flags & 0xff).transpose());
+    let kind = item.flags & 0xff;
+    let (edge, axes) = (edge * FINER, lies(kind));
     let own = library.meshes(item.in_window(shown.modifier))?;
     let own = own.into_iter().enumerate().map(|(at, part)| (part, Some(at), None));
     // What a script adds and nobody has is left out.
@@ -153,7 +174,7 @@ pub(crate) fn draw(
     let mut names: Vec<String> = vec![];
     let mut patches = vec![];
     let (mut low, mut high) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-    for (part, number, other) in own.chain(more) {
+    for (part, number, other) in own.chain(more).take(MOST_MESHES) {
         let painted = shown.materials.iter().rev();
         let mut painted =
             painted.filter(|(of, _)| number.is_some() && (of.is_none() || *of == number));
@@ -175,14 +196,12 @@ pub(crate) fn draw(
             let place = axes * Vec3::from(vertex.position);
             (low, high) = (low.min(place), high.max(place));
             let color = vertex.color.map(|n| f32::from(n) / 255.0);
-            // It shines on both sides of cloth and leaves, and on the one behind only half as much.
-            let faces = (axes * Vec3::from(vertex.normal)).dot(SHINES_FROM.normalize());
-            let light = (AMBIENT + SUN * faces.max(faces * -0.5)).min(1.0);
+            let light = brightness((axes * Vec3::from(vertex.normal)).z);
             let color = [color[0] * light, color[1] * light, color[2] * light, color[3]];
             Corner { at: place, uv: Vec2::from(vertex.uv), color }
         };
         let corners: Vec<Corner> = geometry.indices.iter().copied().map(corner).collect();
-        let is_worn = WORN.contains(&(item.flags & 0xff));
+        let is_worn = WORN.contains(&kind);
         let alpha = material.map_or(Alpha::Opaque, |own| surface_of(own, is_worn).alpha);
         let (is_mixed, least) = match alpha {
             Alpha::Opaque => (false, 0.0),
@@ -192,7 +211,8 @@ pub(crate) fn draw(
         patches.push(Patch { corners: corners.as_chunks().0.to_vec(), cloth, is_mixed, least });
     }
     let middle = (low + high) / 2.0;
-    let scale = edge as f32 * FILLS / (high - low).truncate().max_element().max(1e-6);
+    let longest = (high - low).truncate().max_element().max(1e-6);
+    let scale = edge as f32 * fills(kind, item.length) / longest;
     for corner in patches.iter_mut().flat_map(|patch| patch.corners.as_flattened_mut()) {
         let place = (corner.at - middle) * scale;
         let half = edge as f32 / 2.0;
@@ -289,24 +309,51 @@ impl Canvas {
 mod tests {
     use super::*;
 
-    /// Where the end of something lies in the picture: to the right, and up.
-    fn end(kind: u64, place: Vec3) -> [bool; 2] {
-        let seen = looked_at(kind).transpose() * place;
-        [seen.x > 0.01, seen.y > 0.01]
+    /// The numbers of the table, with three digits behind the point.
+    fn points(kind: u64) -> [[i32; 3]; 3] {
+        lies(kind).to_cols_array_2d().map(|own| own.map(|n| (n * 1000.0).round() as i32))
     }
 
     #[test]
-    fn each_kind_points_to_its_corner() {
-        const SWORD: u64 = 2;
-        const SPEAR: u64 = 4;
-        const ARROWS: u64 = 5;
-        const CROSSBOW: u64 = 9;
-        assert_eq!(end(SWORD, Vec3::Y), [true, true]);
-        assert_eq!(end(SPEAR, Vec3::Y), [false, true]);
-        assert_eq!(end(ARROWS, Vec3::Y), [false, true]);
-        assert_eq!(end(CROSSBOW, Vec3::Y), [false, false]);
-        // A horse stands upright and looks to the left.
-        assert_eq!([Vec3::Z, Vec3::Y].map(|v| end(1, v)), [[false, true], [false, false]]);
+    fn each_kind_lies_in_its_own_way() {
+        let own = [
+            (2, [[707, -707, 0], [707, 707, 0], [0, 0, 1000]]),
+            (4, [[707, -707, 0], [707, 707, 0], [0, 0, 1000]]),
+            (5, [[707, 707, 0], [-707, 707, 0], [0, 0, 1000]]),
+            (10, [[707, 707, 0], [-707, 707, 0], [0, 0, 1000]]),
+            (7, [[0, 1000, 0], [-1000, 0, 0], [0, 0, 1000]]),
+            (8, [[-707, 707, 0], [-707, -707, 0], [0, 0, 1000]]),
+            (9, [[0, 0, -1000], [-707, -707, 0], [-707, 707, 0]]),
+            (16, [[1000, 0, 0], [0, 1000, 0], [0, 0, 1000]]),
+        ];
+        for (kind, wanted) in own {
+            assert_eq!(points(kind), wanted, "kind {kind}");
+        }
+        // No picture shows anything from inside or squeezed.
+        for kind in 0..=20 {
+            let axes = lies(kind);
+            assert!((axes * axes.transpose()).abs_diff_eq(Mat3::IDENTITY, 2e-3), "kind {kind}");
+            assert!((axes.determinant() - 1.0).abs() < 2e-3, "kind {kind}");
+        }
+        // Goods and animals stand on their feet and are seen from above.
+        assert!(
+            [11, 19].iter().all(|kind| lies(*kind).z_axis.y > 0.5 && lies(*kind).z_axis.z > 0.3)
+        );
+    }
+
+    #[test]
+    fn short_weapons_are_shown_shorter_than_long_ones() {
+        // A knife of 30 cm, a sword of 80 cm and a lance of 240 cm, and a helmet, whose length says nothing.
+        let shares =
+            [(2, 0.3), (3, 0.8), (4, 2.4), (12, 0.3)].map(|(kind, long)| fills(kind, long));
+        for (share, wanted) in shares.into_iter().zip([0.475, 0.76, 0.95, 0.95]) {
+            assert!((share - wanted).abs() < 1e-6, "{share} instead of {wanted}");
+        }
+    }
+
+    #[test]
+    fn what_turns_away_is_darker_and_what_faces_away_is_black() {
+        assert_eq!([1.0, 0.0, -0.25, -1.0].map(brightness), [1.0, 0.2, 0.0, 0.0]);
     }
 
     /// A triangle over the upper left half of eight points, as near as this.
