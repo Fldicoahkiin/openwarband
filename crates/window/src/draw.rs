@@ -98,9 +98,14 @@ impl Screens<'_> {
     }
 }
 
+/// A camera for a picture in which there is nothing to see but sheets.
+fn anywhere() -> Camera {
+    Camera::look_at(Vec3::ZERO, Vec3::Y, 1.0, 1.0, 0.1, 10.0)
+}
+
 /// Draws a sheet with nothing behind it.
 fn over_nothing(renderer: &mut Renderer, target: TargetId, sheet: SheetId) -> Result<()> {
-    let camera = Camera::look_at(Vec3::ZERO, Vec3::Y, 60.0, 1.0, 0.1, 10.0);
+    let camera = anywhere();
     let frame = Frame { background: [0.0, 0.0, 0.0, 1.0], ..Frame::new(camera) };
     renderer.render_over(target, &frame, Over { sheets: &[sheet], ..Over::default() })?;
     Ok(())
@@ -1031,4 +1036,11 @@ fn texture(
             .and_then(|pixels| Levels::of(pixels, usage)?.upload(renderer, usage)),
     };
     made.inspect_err(|error| eprintln!("the image `{}` is left out: {error}", image.name)).ok()
+}
+
+#[test]
+fn the_camera_behind_the_loading_screen_sees_something() {
+    // Without that no picture is drawn, and the place that is being loaded is given up.
+    let Camera { left_edge, right_edge, bottom_edge, top_edge, .. } = anywhere();
+    assert!(right_edge > left_edge && top_edge > bottom_edge);
 }

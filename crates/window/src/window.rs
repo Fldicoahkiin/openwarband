@@ -25,7 +25,7 @@ use winit::{
     application::ApplicationHandler,
     dpi::{PhysicalPosition, PhysicalSize},
     event::{DeviceEvent, DeviceId, ElementState, MouseScrollDelta, WindowEvent},
-    event_loop::{ActiveEventLoop, EventLoop},
+    event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy},
     raw_window_handle::{
         DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle,
         RawWindowHandle, WindowHandle,
@@ -113,6 +113,8 @@ struct App {
     /// Where the pointer was while it was free.
     pointer: PhysicalPosition<f64>,
     player: Option<JoinHandle<Result<()>>>,
+    /// Tells the window that the game is over.
+    over: EventLoopProxy<()>,
     result: Result<()>,
 }
 
@@ -170,12 +172,12 @@ impl App {
         let receiver = self.receiver.take().ok_or_else(|| anyhow!("started twice"))?;
         crate::pad::watch(self.signals.clone());
         let (shown, held, bench) = (window.clone(), self.held.clone(), self.bench.clone());
-        let points = self.points.clone();
+        let (points, over) = (self.points.clone(), self.over.clone());
         let play = move || {
             let tells = [&*held, &*bench, &*points];
             let result = play(setup, handles, &receiver, rate, seconds, &shown, tells);
-            // Wakes the other thread, which then sees that this one is over.
-            shown.request_redraw();
+            // Fails only if the window is gone already.
+            let _ = over.send_event(());
             result
         };
         let thread = std::thread::Builder::new().name("openwarband game".into());
@@ -202,13 +204,15 @@ impl ApplicationHandler for App {
         }
     }
 
+    /// The game is over. A window that nobody sees hears of this as well.
+    fn user_event(&mut self, events: &ActiveEventLoop, (): ()) {
+        self.end(events);
+    }
+
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => self.end(events),
             WindowEvent::RedrawRequested => {
-                if self.player.as_ref().is_some_and(JoinHandle::is_finished) {
-                    self.end(events);
-                }
                 let bench = self.bench.load(Ordering::Relaxed);
                 if bench && !self.benched {
                     self.catch(false);
@@ -671,6 +675,7 @@ pub fn run(
         focused: true,
         pointer: PhysicalPosition::default(),
         player: None,
+        over: events.create_proxy(),
         result: Ok(()),
     };
     events.run_app(&mut app)?;
