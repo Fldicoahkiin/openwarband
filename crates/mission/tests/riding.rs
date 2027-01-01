@@ -403,6 +403,8 @@ fn soldiers_get_on_and_off_as_they_are_told() {
     let horse = field.add(Kind::Horse, -1, Vec3::Y * 12.0, Some((8, HORSE)));
     field.0.agents.able[man].riding = 5;
     field.0.agents.minds[man].steered = false;
+    // Nobody listens to orders before something has alarmed him.
+    field.0.agents.minds[man].alarmed = true;
     let tell = |field: &mut Field, riding: i32| {
         field.0.team_mut(0).unwrap().divisions[0].riding = riding;
     };

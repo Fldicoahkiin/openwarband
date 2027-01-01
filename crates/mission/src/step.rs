@@ -432,7 +432,7 @@ impl Mission {
         // Whoever wanted to answer has done so.
         self.asks.forget();
         (self.replays, self.asks.quiet) = (self.follows, self.follows);
-        self.think();
+        self.think(ground);
         let all: Vec<AgentId> = (0..self.agents.len()).collect();
         self.move_people(&all, ground, seconds);
         self.find_blows(ground);

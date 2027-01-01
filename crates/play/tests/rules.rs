@@ -50,7 +50,8 @@ fn mission() -> Mission {
             gear,
             scale: 1.0,
         };
-        mission.arrive(who).unwrap();
+        let id = mission.arrive(who).unwrap();
+        mission.agents.minds[id].alarmed = true;
     }
     mission
 }

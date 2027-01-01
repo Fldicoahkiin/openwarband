@@ -222,7 +222,7 @@ fn a_knight_strikes_while_he_gallops_past() {
         let horse = add(Kind::Horse, -1, Vec3::ZERO, &[(8, "itm_courser")]);
         let enemy = add(Kind::Human, 1, Vec3::Y * 40.0, &[]);
         mission.agents.mount(knight, Some(horse));
-        mission.draw_weapon(knight);
+        mission.take_up_arms(knight);
         mission.agents.minds[enemy].steered = true;
         let (mut near, mut passes, mut strikes, mut charges) = (false, 0, vec![], 0);
         for _ in 0..(60.0 / STEP) as usize {

@@ -5,12 +5,12 @@
 //! which rules he strikes and parries, is not known. All of that is a parameter.
 
 use crate::{
-    Act, AgentId, Attack, Carry, Frame, Handled, ItemType, Kind, Mission, Orders, Rule, Status,
-    TEAMS, WEAPON_SLOTS, Way, ride, rules,
+    Act, AgentId, Attack, Carry, Frame, Ground, Handled, ItemType, Kind, Mission, Orders, Rule,
+    Status, TEAMS, WEAPON_SLOTS, Way, ride, rules,
     shoot::flat,
     step::{Squares, each},
 };
-use glam::{Vec2, Vec3, Vec3Swizzles};
+use glam::{Quat, Vec2, Vec3, Vec3Swizzles};
 use openwarband_table::{Origin, Parameter, Parameters, say};
 use std::collections::{BTreeMap, HashMap};
 
@@ -22,6 +22,10 @@ pub mod behavior {
     pub const RANGED: i32 = 5;
     pub const RANGED_HORSEBACK: i32 = 6;
     pub const CHARGE_HORSEBACK: i32 = 7;
+    /// He rides away from his enemy and turns around for another charge.
+    pub const RIDE_ON: i32 = 8;
+    /// Nothing has alarmed him yet.
+    pub const IDLE: i32 = 11;
     pub const NO_ENEMIES: i32 = 12;
 }
 
@@ -161,6 +165,26 @@ impl Default for Thinking {
     }
 }
 
+/// What somebody has his weapon for. He chooses one when that changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Need {
+    /// He stands around, or goes somewhere.
+    #[default]
+    None,
+    Near,
+    Far,
+}
+
+impl Need {
+    fn of(behavior: i32) -> Self {
+        match behavior {
+            behavior::MELEE | behavior::CHARGE_HORSEBACK | behavior::RIDE_ON => Self::Near,
+            behavior::RANGED | behavior::RANGED_HORSEBACK => Self::Far,
+            _ => Self::None,
+        }
+    }
+}
+
 /// Where somebody has got to with thinking.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Thought {
@@ -169,6 +193,11 @@ pub struct Thought {
     moves_at: f64,
     /// The place that he goes to, if he does not go for somebody.
     place: Option<Frame>,
+    /// What he has chosen his weapon for, and when he chooses again while he goes for somebody.
+    need: Need,
+    chooses_at: f64,
+    /// The order about his weapons that he has followed then.
+    told: i32,
     /// Whether he has been in the middle of a strike, and when he may begin another one.
     strikes: bool,
     strikes_at: f64,
@@ -208,6 +237,20 @@ struct Field(Vec<Square>);
 
 /// Metres on each side of one of these.
 const WIDE: f32 = 16.0;
+
+/// Somebody is alarmed by a friend who is alarmed already, so many metres away, and by an enemy whom he sees from so far
+/// away. He sees what is before him, and behind him only what is this close.
+const HEARS: f32 = 10.0;
+const SEES: f32 = 300.0;
+const BEHIND: f32 = -0.3;
+const FEELS: f32 = 2.0;
+/// So many enemies he looks out for, the nearest ones first.
+const WATCHES: usize = 16;
+/// Metres from the feet of somebody to his eyes.
+const EYES: f32 = 1.6;
+
+/// Seconds after which he chooses his weapon again while he goes for somebody, and how many more at most by chance.
+const CHOOSES: [f64; 2] = [10.0, 20.0];
 
 impl Field {
     fn new(people: impl Iterator<Item = (AgentId, i32, Vec3)>) -> Self {
@@ -256,6 +299,32 @@ impl Field {
         }
         best.map(|(_, id)| id)
     }
+
+    /// Those who will do and are no farther away than this, the nearest ones first, and not more than so many.
+    fn near(
+        &self,
+        at: Vec3,
+        far: f32,
+        most: usize,
+        teams: impl Fn(i32) -> bool,
+        good: impl Fn(AgentId) -> bool,
+    ) -> Vec<AgentId> {
+        let is_near = |square: &&Square| {
+            let low = Vec2::from(square.at.map(|v| v as f32 * WIDE));
+            at.xy().clamp(low, low + WIDE).distance(at.xy()) <= far && teams(square.team)
+        };
+        let people = self.0.iter().filter(is_near).flat_map(|square| &square.people);
+        let people = people.map(|&(id, place)| (place.distance(at), id));
+        let mut found: Vec<_> = people.filter(|(away, id)| *away <= far && good(*id)).collect();
+        let order =
+            |a: &(f32, AgentId), b: &(f32, AgentId)| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1));
+        if found.len() > most {
+            found.select_nth_unstable_by(most, order);
+            found.truncate(most);
+        }
+        found.sort_unstable_by(order);
+        found.into_iter().map(|(_, id)| id).collect()
+    }
 }
 
 /// The yaw of a direction along the ground: 0 is Y, and more is to the left.
@@ -297,8 +366,45 @@ impl Mission {
             && !self.agents.minds[id].steered
     }
 
+    /// Alarms those of these who see an enemy, or have a friend nearby who is alarmed already. Nobody gets calm again.
+    fn alarm(&mut self, due: &[AgentId], field: &Field, ground: &dyn Ground) {
+        let quiet = due.iter().filter(|id| !self.agents.minds[**id].alarmed);
+        let alarmed: Vec<AgentId> = quiet
+            .copied()
+            .filter(|&id| {
+                let (at, own) = (self.agents.frame(id).at, self.agents.sides[id].team);
+                let any = self.has_relations();
+                let friends = |team: i32| any || self.relation_of_teams(own, team) > 0;
+                let is_alarmed = |other: AgentId| {
+                    other != id && self.agents.minds[other].alarmed && self.relation(id, other) > 0
+                };
+                let enemies = |team: i32| any || self.relation_of_teams(own, team) < 0;
+                let is_enemy = |other: AgentId| other != id && self.relation(id, other) < 0;
+                !field.near(at, HEARS, 1, friends, is_alarmed).is_empty() || {
+                    let enemies = field.near(at, SEES, WATCHES, enemies, is_enemy);
+                    enemies.into_iter().any(|other| self.sees(id, other, ground))
+                }
+            })
+            .collect();
+        for id in alarmed {
+            self.agents.minds[id].alarmed = true;
+        }
+    }
+
+    /// Whether somebody looks to where another one is, and nothing is between them.
+    fn sees(&self, id: AgentId, other: AgentId, ground: &dyn Ground) -> bool {
+        let [eyes, head] = [id, other].map(|who| {
+            let saddle = if self.agents.riding[who].horse.is_some() { SADDLE } else { 0.0 };
+            self.agents.frame(who).at + Vec3::Z * (EYES * self.agents.bodies[who].scale + saddle)
+        });
+        let (way, look) = (head - eyes, self.agents.bodies[id].look);
+        let ahead = Quat::from_rotation_z(look.x) * Quat::from_rotation_x(look.y) * Vec3::Y;
+        let is_before = way.normalize_or_zero().dot(ahead) > BEHIND || way.length() < FEELS;
+        is_before && ground.touches(eyes, head).is_none()
+    }
+
     /// Decides for everybody what he does in this step.
-    pub(crate) fn think(&mut self) {
+    pub(crate) fn think(&mut self, ground: &dyn Ground) {
         let now = self.time;
         let all: Vec<AgentId> = (0..self.agents.len()).filter(|id| self.thinks(*id)).collect();
         let due = |id: &AgentId| {
@@ -312,6 +418,7 @@ impl Mission {
                 .filter(|id| self.agents.is_alive(*id) && self.agents.kinds[*id] == Kind::Human);
             let team = |id: AgentId| self.agents.sides[id].team;
             let field = Field::new(people.map(|id| (id, team(id), self.agents.frame(id).at)));
+            self.alarm(&due, &field, ground);
             self.ask_rows();
             let (places, lanes) = (self.places(), self.lanes());
             // How many go for whom.
@@ -611,13 +718,13 @@ impl Mission {
         self.asks.ask(Rule::Flee, || vec![id as f64, u8::from(mind.flees).into()]);
         let enemy = enemy.filter(|_| self.agents.extras(id).is_none_or(|own| own.fights));
         let far = enemy.map_or(f32::MAX, |enemy| self.agents.frame(enemy).at.distance(at));
+        // Whoever is not alarmed does not care about enemies or orders.
+        let is_alarmed = self.agents.minds[id].alarmed;
+        let enemy = enemy.filter(|_| is_alarmed);
         let near = enemy.filter(|_| far <= self.thinking.guards);
         let riding = self.agents.riding[id].horse.is_some();
-        if enemy.is_some() || mind.alarmed {
-            self.choose_weapon(id, far);
-        }
-        let horse = self.ride_as_told(id);
-        let fights = match (self.can_shoot(id), riding) {
+        let horse = if is_alarmed { self.ride_as_told(id) } else { None };
+        let fights = match (self.would_shoot(id, far), riding) {
             (true, false) => behavior::RANGED,
             (true, true) => behavior::RANGED_HORSEBACK,
             (false, true) => behavior::CHARGE_HORSEBACK,
@@ -634,6 +741,8 @@ impl Mission {
                 Some(enemy) => (fights, Some(enemy), None),
                 None => (behavior::GO_TO_POS, None, Some(to)),
             }
+        } else if !is_alarmed {
+            (behavior::IDLE, None, None)
         } else if let Some(enemy) = if charges { enemy } else { near } {
             (fights, Some(enemy), None)
         } else if place.is_some() {
@@ -661,6 +770,7 @@ impl Mission {
             Some(own @ behavior::GO_TO_POS) => (own, None, mind.goes.or(place)),
             Some(own) => (own, enemy, None),
         };
+        self.choose_weapon(id, Need::of(behavior), target, far);
         let mind = &mut self.agents.minds[id];
         (mind.behavior, mind.rethinks) = (behavior, false);
         (mind.behavior_target, mind.move_target) = (target, target);
@@ -684,26 +794,9 @@ impl Mission {
         self.agents.ways[id] = way.into_iter().rev().collect();
     }
 
-    /// Takes the first weapon into his hand that he would use against somebody far away.
-    pub fn draw_weapon(&mut self, id: AgentId) {
-        self.choose_weapon(id, f32::MAX);
-    }
-
-    /// Takes the weapon that is right for an enemy so far away: one that shoots, as long as he has something to
-    /// shoot and the other one is not close, and otherwise the one that hurts most nearby. Orders may forbid
-    /// either.
-    fn choose_weapon(&mut self, id: AgentId, far: f32) {
-        // He finishes what he does, but stops drawing his bow if somebody is right before him.
-        let switches = self.agents.extras(id).is_none_or(|own| own.switches);
-        if !switches && far != f32::MAX {
-            return;
-        }
-        let close = far <= self.thinking.close;
-        match self.agents.doing[id].attack {
-            Attack::None => (),
-            Attack::Readying | Attack::Reloading if close => (),
-            _ => return,
-        }
+    /// The places of the best weapon of somebody for an enemy before him, and of one that shoots and has something to
+    /// shoot.
+    fn weapons(&self, id: AgentId) -> [Option<usize>; 2] {
         let kinds = &self.rules.items;
         let items = &self.agents.gear[id].items[..WEAPON_SLOTS];
         let kind = |place: usize| items[place].and_then(|item| item.of(kinds));
@@ -724,22 +817,55 @@ impl Mission {
             let near = matches!(kind.what, OneHanded | TwoHanded | Polearm);
             near.then(|| kind.swing.points.max(kind.thrust.points))
         };
-        let shoots = (0..items.len()).find(shoots);
         let best = (0..items.len()).filter_map(|place| Some((points(place)?, place)));
         // Of two as good, the one that he carries in front.
         let best = best.max_by_key(|(points, place)| (*points, WEAPON_SLOTS - place));
-        let near = best.map(|(_, place)| place);
+        [best.map(|(_, place)| place), (0..items.len()).find(shoots)]
+    }
+
+    /// Whether somebody fights an enemy so far away by shooting: if he can, as long as the other one is not close. Orders
+    /// may forbid either.
+    fn would_shoot(&self, id: AgentId, far: f32) -> bool {
+        let [near, shoots] = self.weapons(id);
         // `wordr_` in `header_mission_templates.py`.
-        let wanted = match self.orders(id).map_or(0, |orders| orders.weapons) {
-            2 => near.or(shoots),
-            3 => shoots.or(near),
-            _ if !close => shoots.or(near),
-            _ => near.or(shoots),
+        let wants = match self.orders(id).map_or(0, |orders| orders.weapons) {
+            2 => false,
+            3 => true,
+            _ => far > self.thinking.close,
+        };
+        shoots.is_some() && (wants || near.is_none())
+    }
+
+    /// Takes the weapon that is right for what somebody does now, when that has changed, when he has got another order
+    /// about his weapons, and now and then while he goes for somebody. Nobody puts his weapon away by himself.
+    fn choose_weapon(&mut self, id: AgentId, need: Need, target: Option<AgentId>, far: f32) {
+        let thought = &self.agents.thoughts[id];
+        let again = target.is_some() && self.time >= thought.chooses_at;
+        let weapons = self.orders(id).map_or(0, |orders| orders.weapons);
+        if !again && thought.need == need && thought.told == weapons {
+            return;
+        }
+        if self.agents.extras(id).is_some_and(|own| !own.switches) {
+            return;
+        }
+        // He finishes what he does, but stops drawing his bow if somebody is right before him.
+        match self.agents.doing[id].attack {
+            Attack::None => (),
+            Attack::Readying | Attack::Reloading if far <= self.thinking.close => (),
+            _ => return,
+        }
+        let [near, shoots] = self.weapons(id);
+        let wanted = match (weapons, need) {
+            (2, _) | (0 | 1, Need::Near) => near.or(shoots),
+            _ => shoots.or(near),
         };
         let held = self.agents.gear[id].held[0].map(usize::from);
         if let Some(wanted) = wanted.filter(|wanted| held != Some(*wanted)) {
-            if far == f32::MAX { self.hold(id, Some(wanted)) } else { self.wield(id, Some(wanted)) }
+            self.wield(id, Some(wanted));
         }
+        let wait = CHOOSES[0] + CHOOSES[1] * f64::from(self.draw(id));
+        let thought = &mut self.agents.thoughts[id];
+        (thought.need, thought.told, thought.chooses_at) = (need, weapons, self.time + wait);
     }
 
     /// Metres from the middle of somebody to the end of his weapon, when he holds it out.
