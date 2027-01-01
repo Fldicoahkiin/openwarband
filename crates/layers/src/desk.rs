@@ -12,6 +12,7 @@ use crate::{
     setup::{Wish, check_name},
     tables::Tables,
     things,
+    went::Went,
 };
 use openwarband_module::{Folder, Layer, Layers, Translation};
 use openwarband_table::{Problem, meant};
@@ -190,6 +191,20 @@ pub const COMMANDS: &[Command] = &[
         "这套配置里是谁开关过插件、改过次序，最近的在前。",
     ),
     command(
+        "since",
+        "",
+        Needs::Look,
+        "What is different from when the game last got going: plugins that were switched, and files that are not the same.",
+        "和上次进得去游戏时相比，哪些插件开关过，哪些文件变了。",
+    ),
+    command(
+        "back",
+        "",
+        Needs::Choose,
+        "Switches and orders the plugins as they were when the game last got going.",
+        "把插件的开关和次序恢复成上次进得去游戏时的样子。",
+    ),
+    command(
         "asked",
         "",
         Needs::Look,
@@ -278,6 +293,8 @@ pub struct Desk {
     running: Option<(Order, Arc<Laid>)>,
     /// The tables of that which somebody has looked at. Reading a large one takes a while.
     tables: Option<Tables>,
+    /// What a game starts with that has not got going yet.
+    starts: Option<Went>,
 }
 
 /// Letters that show nothing, or turn around what stands beside them.
@@ -348,7 +365,16 @@ impl Desk {
             return Err(Problem::new(0, what));
         }
         let found = Found::within(&places.plugins);
-        Ok(Self { places, setup, saved: None, found, laid: None, running: None, tables: None })
+        Ok(Self {
+            places,
+            setup,
+            saved: None,
+            found,
+            laid: None,
+            running: None,
+            tables: None,
+            starts: None,
+        })
     }
 
     pub fn setup(&self) -> Option<&Setup> {
@@ -376,7 +402,7 @@ impl Desk {
 
     /// The module as it lies on the disk.
     fn base(&self) -> Folder {
-        Folder::new(self.places.game.join("Modules").join(&self.places.module))
+        Folder::new(self.module_folder())
     }
 
     /// What the player has listed: in the setup, or else beside the plugins.
@@ -551,7 +577,7 @@ impl Desk {
 
     /// What a command would make of the order, or of the setup. Nothing if it leaves both alone.
     fn plan(&mut self, name: &str, rest: &str) -> Result<Option<Plan>, Problem> {
-        if !matches!(name, "on" | "off" | "before" | "after" | "use") {
+        if !matches!(name, "on" | "off" | "before" | "after" | "use" | "back") {
             return Ok(None);
         }
         self.look_again();
@@ -562,6 +588,10 @@ impl Desk {
             "use" => {
                 let setup = own.other(rest)?;
                 Plan { order: self.order_of(Some(&setup)), setup }
+            }
+            "back" => {
+                let went = Went::read(&own.went_file()).ok_or_else(never)?;
+                Plan { order: went.order(&self.whole_order()?), setup: own }
             }
             _ => Plan { order: self.moved(id, other.trim(), name == "before")?, setup: own },
         }))
@@ -684,6 +714,7 @@ impl Desk {
                 let next = say!("`use {name}` goes on with it", "用 `use {name}` 换过去");
                 Ok(map(json!({ "made": name, "next": sentence(next) })))
             }
+            "since" => self.since(),
             "changed" => {
                 let setup = self.need_setup()?;
                 Ok(map(json!({ "setup": setup.name, "changed": setup.written_down() })))
@@ -746,6 +777,57 @@ impl Desk {
         }
         self.look_again();
         Ok(answer)
+    }
+
+    fn module_folder(&self) -> PathBuf {
+        self.places.game.join("Modules").join(&self.places.module)
+    }
+
+    fn went_now(&self) -> Result<Went, Problem> {
+        Ok(Went::now(&self.whole_order()?, &self.found.folders, &self.module_folder()))
+    }
+
+    /// A game of the player starts. Gives what he should know: that the last start did not get as far as the game and
+    /// what is different from when one did, or that the module has changed.
+    pub fn starts(&mut self) -> Result<Vec<Words>, Problem> {
+        let Some(setup) = &self.setup else { return Ok(vec![]) };
+        let (is_stuck, went) = (setup.is_stuck(), Went::read(&setup.went_file()));
+        setup.write_start(true)?;
+        let now = self.went_now()?;
+        let since = went.map(|went| went.since(&now)).unwrap_or_default();
+        self.starts = Some(now);
+        let mut told = vec![];
+        if is_stuck {
+            told.push(say!("the last start did not get as far as the game", "上次没能进入游戏"));
+            let can_go_back = !since.plugins.is_empty();
+            told.extend(since.plugins);
+            if can_go_back {
+                let module = &self.places.module;
+                told.push(say!(
+                    "back to what worked: openwarband layers --module \"{module}\" back",
+                    "恢复成能进的样子：openwarband layers --module \"{module}\" back"
+                ));
+            }
+        }
+        told.extend(since.module);
+        Ok(told)
+    }
+
+    /// The game that [`Self::starts`] has told about is there.
+    pub fn got_going(&mut self) -> Result<(), Problem> {
+        let (Some(setup), Some(went)) = (&self.setup, self.starts.take()) else { return Ok(()) };
+        went.write(&setup.went_file())?;
+        setup.write_start(false)
+    }
+
+    fn since(&mut self) -> Result<Map<String, Value>, Problem> {
+        self.look_again();
+        let setup = self.need_setup()?;
+        let went = Went::read(&setup.went_file()).ok_or_else(never)?;
+        let since = went.since(&self.went_now()?);
+        let lines = since.plugins.into_iter().chain(since.module).map(sentence);
+        let (lines, got_going) = (lines.collect::<Vec<_>>(), !setup.is_stuck());
+        Ok(map(json!({ "last_start_got_going": got_going, "since": lines })))
     }
 
     fn need_setup(&self) -> Result<&Setup, Problem> {
@@ -1049,6 +1131,10 @@ impl Desk {
         let saves: Vec<_> = saves.collect();
         Ok(map(json!({ "setup": setup.name, "saves": saves })))
     }
+}
+
+fn never() -> Problem {
+    Problem::new(0, say!("no game has got going with this setup yet", "这套配置还没有进过游戏"))
 }
 
 fn no_setups() -> Problem {

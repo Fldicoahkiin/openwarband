@@ -240,6 +240,15 @@ fn a_plugin_changes_one_part_and_leaves_the_others() {
 }
 
 #[test]
+fn the_main_menu_says_what_the_player_should_know_first() {
+    let folder = Folder::new("screens-notice");
+    let mut play = game(&folder);
+    play.plugins.world_mut().module.as_mut().unwrap().notice = "The last start failed".into();
+    let (texts, problems) = first_menu(&mut play);
+    assert!(problems.is_empty() && texts.iter().any(|text| text == "The last start failed"));
+}
+
+#[test]
 fn the_player_can_leave_the_game() {
     let folder = Folder::new("screens-leave");
     let mut play = game(&folder);

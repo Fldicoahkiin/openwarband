@@ -32,6 +32,7 @@ mod setup;
 mod show;
 mod tables;
 mod things;
+mod went;
 
 pub use desk::{COMMANDS, Command, Desk, Needs, Places, Who};
 pub use lay::{

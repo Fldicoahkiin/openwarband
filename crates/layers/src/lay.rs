@@ -20,7 +20,7 @@ use std::{
 
 /// Folders within one that are looked at, and files that a plugin can bring.
 const MOST_PLUGINS: usize = 2000;
-const MOST_FILES: usize = 20_000;
+pub(crate) const MOST_FILES: usize = 20_000;
 /// Things that a saved game may have from plugins.
 const MOST_KEPT: usize = 100_000;
 /// Files with changes of one plugin.

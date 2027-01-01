@@ -703,7 +703,9 @@ impl Host {
         for group in groups {
             self.replace(&group);
         }
-        let told = self.told().to_string();
+        // Without plugins the menu has nothing to say about them.
+        let told = self.plugins().next().is_some().then(|| self.told().to_string());
+        let told = told.unwrap_or_default();
         if let Some(module) = &mut self.world_mut().module {
             module.plugins = told;
         }

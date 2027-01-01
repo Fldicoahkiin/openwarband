@@ -467,7 +467,8 @@ fn main() -> Result<()> {
         places.only.clone_from(&only);
         places.setups = arguments.setups.clone().or(places.setups);
         places.setup.clone_from(&arguments.setup);
-        Over::open(places, arguments.load.as_deref())
+        let open = if player && plays { Over::play } else { Over::open };
+        open(places, arguments.load.as_deref())
     });
     let over = over.transpose()?;
     let own = over.as_ref().filter(|_| player).zip(campaign.as_mut());

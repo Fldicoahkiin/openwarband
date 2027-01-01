@@ -362,6 +362,8 @@ impl Times {
 }
 
 /// Steps of an agent that are made up for in one picture.
+/// A game that has run for this long has got going.
+const GOING: Duration = Duration::from_secs(1);
 const MOST_STEPS: u64 = 6;
 
 /// Runs the steps of an agent by the clock, so that somebody can watch. `time` is what has gone by
@@ -449,6 +451,7 @@ fn play_one(
     let mut looked = start;
     let mut trouble = None;
     let mut told = String::new();
+    let mut settled = false;
     let mut times = Times::default();
     let mut before = start;
     let (mut pictures, mut counted) = (0u32, start);
@@ -531,8 +534,14 @@ fn play_one(
             agent.close(&mut session);
             println!("the player has taken the game back, and no agent gets in any more");
         }
-        if quit || session.quits() || seconds.is_some_and(|seconds| ticks(now).seconds() > seconds)
-        {
+        let leaves = quit
+            || session.quits()
+            || seconds.is_some_and(|seconds| ticks(now).seconds() > seconds);
+        if !settled && (leaves || now - start > GOING) {
+            settled = true;
+            session.got_going()?;
+        }
+        if leaves {
             times.print();
             session.drawer.report();
             return session.finish().map(|()| None);

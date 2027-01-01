@@ -265,6 +265,20 @@ Plugins lie one over the other, and the later one covers the one before:
 
 `requires`, `after`, `before` and `conflicts` in `plugin.lua` decide on the order and on what goes together. The rest is up to the player. A plugin that lacks another one, waits in a circle, or changes something that this module does not have is left out as a whole. `list` says why, and the others work.
 
+<a id="back"></a>
+### When the game does not start with a new plugin
+
+Each time the game gets going, the engine writes down which plugins were on, in which order, and what the files were like. If the next start fails, the main menu and the terminal of the one after it say which plugins have been switched on or off or replaced since.
+
+```sh
+openwarband layers --game C:\Warband since
+openwarband layers --game C:\Warband back
+```
+
+`since` lists what is different. `back` switches and orders the plugins as they were then, and those that have come later are off. It does not bring back the older files of a plugin; `since` says when they are not the same.
+
+A start also says when the module itself has changed, for instance by an update in the Workshop, and names the files. Older saved games and plugins that change it may not fit any more.
+
 <a id="setups"></a>
 ## Setups and saved games
 
@@ -344,6 +358,7 @@ On the command line it is `openwarband layers COMMAND`, in Lua `plugin.layers("C
 | `on PLUGIN`, `off PLUGIN` | Switches it |
 | `before PLUGIN OTHER`, `after PLUGIN OTHER` | Puts it in front of or behind another one |
 | `changed` | Who has switched plugins or changed their order |
+| `since`, `back` | What is different from when the game last got going, and [the plugins as they were then](#back) |
 | `asked`, `agree 1`, `refuse 1` | What plugins and AI would like to change, and yes or no to one of them |
 | `setups`, `new NAME`, `use NAME` | Lists the setups, makes another one like the present one, and takes one from the next start |
 | `saves` | Which plugins each saved game had, and what is different now |

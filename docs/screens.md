@@ -64,7 +64,7 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 
 | Screen | Is given | Presses |
 |---|---|---|
-| `main_menu` | `version` of the engine, and `plugins`: which of them run, or where they were looked for | `new_game`, `load_game`, `custom_battle`, `options`, `credits`, `quit` |
+| `main_menu` | `version` of the engine; `plugins`: which of them run; `notice`: what the player should know before he plays, such as that the last start failed | `new_game`, `load_game`, `custom_battle`, `options`, `credits`, `quit` |
 | `load_game` | `saves` with `title`, `day`, `time` and `slot`, the name of the file, `trouble`: why one could not be loaded, and `missing`: 1 if plugins are missing that it was saved with, and otherwise 0 | `choose_save`, `restore`, `restore_all_the_same`, `delete_save`, `back` |
 | `options` | The present value of each option and of each [parameter](parameters.md), by its own name, and `keys` with `text`, `first` and `second` | `done` |
 | `menu` | `said`, `choices` with `text`, `colour` and `background` if the module has chosen them, and `tableau` with `value`, `x`, `y` and `size` where a script has put one | `choose` |

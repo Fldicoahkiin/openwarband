@@ -1,5 +1,5 @@
 -- The main menu. Its picture keeps its proportions, with black beside it. The engine gives its `version`, and in
--- `plugins` which of them run, or where they were looked for.
+-- `plugins` which of them run, and in `notice` what the player should know before he plays.
 --
 -- `game_variables.txt` of the module says where everything is: `{name}` is the number that it has there. Behind `or`
 -- stands what Native has. There the width of the screen is 1, and here it is 1000.
@@ -17,6 +17,8 @@ return {
 
 	{ "text", name = "plugins", at = { 500, 10 }, size = { 960, 0 }, align = "center", scale = 1.3, rim = true,
 		colour = 0xE8D9B0 },
+	{ "text", name = "notice", at = { 500, 40 }, size = { 960, 0 }, align = "center", scale = 1.3, rim = true,
+		colour = 0xFFDD00 },
 
 	-- `off` is the colour of lines whose event nobody takes. `y` is what Native has for the height of the line.
 	{ "box", name = "lines", each = { "button", text = "{text}", press = "{press}", align = "center",

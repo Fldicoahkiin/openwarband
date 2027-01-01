@@ -117,6 +117,24 @@ fn games_from_before_there_were_setups_come_along() {
 }
 
 #[test]
+fn a_start_that_failed_is_told_at_the_next_one() {
+    let game = Game(std::env::temp_dir().join(format!("openwarband-fail-{}", std::process::id())));
+    Small::default().write(&game.0.join("Modules/Small"));
+    std::fs::write(game.0.join("Modules/Small/module.ini"), "").unwrap();
+    let setups = Some(game.0.join("setups"));
+    let places =
+        Places { game: game.0.clone(), module: "Small".into(), setups, ..Places::default() };
+    let told = |over: &Over| over.notice.iter().map(ToString::to_string).collect::<Vec<_>>();
+    // A picture or a test is no start, and the player has left the second game himself.
+    Over::open(places.clone(), None).unwrap();
+    let mut over = Over::play(places.clone(), None).unwrap();
+    assert!(told(&over).is_empty());
+    over.got_going().unwrap();
+    assert!(told(&Over::play(places.clone(), None).unwrap()).is_empty());
+    assert_eq!(told(&Over::play(places, None).unwrap()).len(), 1);
+}
+
+#[test]
 fn the_next_session_keeps_what_the_player_has_changed_in_this_one() {
     let game = Game(std::env::temp_dir().join(format!("openwarband-next-{}", std::process::id())));
     Small::default().write(&game.0.join("Modules/Small"));

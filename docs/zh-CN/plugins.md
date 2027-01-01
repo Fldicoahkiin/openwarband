@@ -265,6 +265,20 @@ openwarband layers --game C:\Warband --module Native import "D:\Downloads\Better
 
 `plugin.lua` 里的 `requires`、`after`、`before` 和 `conflicts` 决定先后和能不能一起用，其余的由玩家排。缺前置、互相等着对方，或者改动在这个模组里对不上时，那个插件整个不用，`list` 写明原因，别的照常。
 
+<a id="back"></a>
+### 装了新插件以后进不去
+
+每次进得去游戏，引擎都会记下当时开着哪些插件、什么次序，以及文件是什么样。下一次没能进去，再启动时主菜单和终端会写明从那以后开了、关了、换过哪些插件。
+
+```sh
+openwarband layers --game C:\Warband since
+openwarband layers --game C:\Warband back
+```
+
+`since` 列出不同，`back` 把开关和次序恢复成那时的样子，后来新装的插件是关着的。插件的文件换过，`since` 会写明，`back` 换不回旧文件。
+
+剧本自己更新了，例如在创意工坊里，启动时也会说，并写出变了的文件。旧存档和改动它的插件不一定还合适。
+
 <a id="setups"></a>
 ## 配置和存档
 
@@ -344,6 +358,7 @@ openwarband-window --game C:\Warband --load autumn
 | `on 插件`、`off 插件` | 开和关 |
 | `before 插件 另一个`、`after 插件 另一个` | 排到另一个的前面、后面 |
 | `changed` | 是谁开关过插件、改过次序 |
+| `since`、`back` | 和上次进得去游戏时相比有什么不同，[把插件恢复成那时的样子](#back) |
 | `asked`、`agree 1`、`refuse 1` | 插件和 AI 想改什么，同意或不同意第几个 |
 | `setups`、`new 名称`、`use 名称` | 列出配置，照现在这套再做一套，下次启动用哪套 |
 | `saves` | 存档各自带着哪些插件，和现在有什么不同 |

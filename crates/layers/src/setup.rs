@@ -196,6 +196,32 @@ impl Setup {
         Ok(other)
     }
 
+    /// What the game last got going with, for [`crate::went::Went`].
+    pub fn went_file(&self) -> PathBuf {
+        self.folder().join("went.json")
+    }
+
+    fn starting_file(&self) -> PathBuf {
+        self.folder().join("starting.txt")
+    }
+
+    /// Whether the last start has not got as far as the game.
+    pub fn is_stuck(&self) -> bool {
+        self.starting_file().is_file()
+    }
+
+    /// Writes down that a start begins, or that it has got as far as the game.
+    pub fn write_start(&self, begins: bool) -> Result<(), Problem> {
+        let path = self.starting_file();
+        match begins {
+            true => write(&path, b""),
+            false if path.exists() => {
+                std::fs::remove_file(&path).map_err(|error| failed(&path, &error))
+            }
+            false => Ok(()),
+        }
+    }
+
     fn wishes_file(&self) -> PathBuf {
         self.folder().join("asked.json")
     }

@@ -5,7 +5,7 @@ use crate::session::Campaign;
 use anyhow::Result;
 use openwarband_layers::conflicts;
 use openwarband_play::{Desk, Folder, Module, Places, Settings, Translation};
-use openwarband_words::say;
+use openwarband_words::{Words, say};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -33,6 +33,8 @@ pub struct Over {
     pub reopens: bool,
     /// What the session before this one has left, if there was one.
     pub left: Option<Left>,
+    /// What the player should know before he plays.
+    pub notice: Vec<Words>,
 }
 
 impl Over {
@@ -40,6 +42,19 @@ impl Over {
     pub fn open(places: Places, load: Option<&str>) -> Result<Self> {
         let desk = Desk::open(places).map_err(anyhow::Error::msg)?;
         Self::with(desk, load)
+    }
+
+    /// The same for a game that the player starts himself, which is compared with the last one that got going.
+    pub fn play(places: Places, load: Option<&str>) -> Result<Self> {
+        let mut desk = Desk::open(places).map_err(anyhow::Error::msg)?;
+        let notice = desk.starts().map_err(anyhow::Error::msg)?;
+        notice.iter().for_each(|words| println!("{words}"));
+        Ok(Self { notice, ..Self::with(desk, load)? })
+    }
+
+    /// The game is there and the player can play. The next start compares itself with this one.
+    pub fn got_going(&mut self) -> Result<()> {
+        self.desk.got_going().map_err(anyhow::Error::msg)
     }
 
     /// The same module laid as a saved game of the setup needs it, if that game goes on with it.
@@ -88,6 +103,13 @@ impl Over {
             );
             println!("{line}");
         }
-        Ok(Self { folder: laid.folder.clone(), desk, saved, reopens: false, left: None })
+        Ok(Self {
+            folder: laid.folder.clone(),
+            desk,
+            saved,
+            reopens: false,
+            left: None,
+            notice: vec![],
+        })
     }
 }

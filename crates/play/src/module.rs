@@ -81,6 +81,8 @@ pub struct Module {
     pub first_menu: bool,
     /// Which plugins there are. The main menu says so.
     pub(crate) plugins: String,
+    /// What the player should know before he plays. The main menu says so as well.
+    pub notice: String,
     /// The campaign as it was before a custom battle.
     before: Option<Box<State>>,
     /// The player wants to leave the game.
@@ -311,6 +313,7 @@ impl Module {
             front: Front::Menu,
             saved: vec![],
             plugins: String::new(),
+            notice: String::new(),
             trouble: String::new(),
             asks: false,
             reopens: false,
@@ -833,7 +836,12 @@ impl Module {
         let menu = shown(Front::Menu).then(|| {
             let version = Datum::Text(concat!("v", env!("CARGO_PKG_VERSION")).to_owned());
             let plugins = Datum::Text(self.plugins.clone());
-            Data::from([("version".to_owned(), version), ("plugins".to_owned(), plugins)])
+            let notice = Datum::Text(self.notice.clone());
+            Data::from([
+                ("version".to_owned(), version),
+                ("plugins".to_owned(), plugins),
+                ("notice".to_owned(), notice),
+            ])
         });
         machine.show_screen("main_menu", menu.as_ref());
         machine.show_screen("load_game", games.as_ref());

@@ -212,6 +212,8 @@ impl Start {
             let mut module = Module::open_translated(folder, words)?;
             module.machine.storage = Some(campaign.files.clone());
             module.first_menu = campaign.first_menu;
+            let notice = self.over.iter().flat_map(|over| &over.notice);
+            module.notice = notice.map(ToString::to_string).collect::<Vec<_>>().join(" · ");
             module.saves = campaign.saves.clone();
             if let Some(folder) = &campaign.online {
                 let online = Online::open(folder).with_context(|| folder.display().to_string());
@@ -488,6 +490,11 @@ impl<'a> Session<'a> {
                 None
             }
         }
+    }
+
+    /// The player has the game before him, or has left it himself.
+    pub fn got_going(&mut self) -> Result<()> {
+        self.start.over.as_mut().map_or(Ok(()), Over::got_going)
     }
 
     /// Whether the player has chosen to leave the game.

@@ -518,3 +518,61 @@ fn things_are_found_by_what_the_player_calls_them() {
     );
     assert_eq!(found(&mut desk, "\u{65b0}\u{5175}")[0]["name"], "trp_recruit");
 }
+
+/// What is different since the game last got going, and whether the last start got as far.
+fn since(desk: &mut Desk) -> (bool, Vec<String>) {
+    let answer = ask(desk, "since");
+    let lines = answer["since"].as_array().unwrap().iter();
+    let lines = lines.map(|line| line.as_str().unwrap().to_owned()).collect();
+    (answer["last_start_got_going"].as_bool().unwrap(), lines)
+}
+
+#[test]
+fn a_start_that_fails_tells_what_is_new_and_the_player_can_go_back() {
+    let small = swords("went");
+    let mut first = desk(&small);
+    assert!(first.ask("since", &Who::Player).is_err() && first.ask("back", &Who::Player).is_err());
+    assert_eq!(first.starts().unwrap(), []);
+    first.got_going().unwrap();
+    assert_eq!(since(&mut first), (true, vec![]));
+    let worked = ask(&mut first, "list");
+
+    small.plugin("new", "return { itm_sword = { value = 1 } }");
+    ask(&mut first, "off dear");
+    ask(&mut first, "before new dearer");
+    // The window is gone before the game is there.
+    desk(&small).starts().unwrap();
+    let mut next = desk(&small);
+    let told: Vec<_> = next.starts().unwrap().iter().map(ToString::to_string).collect();
+    let wanted = [
+        "the last start did not get as far as the game",
+        "`new` is on, and was not",
+        "`dear` is off, and was on",
+        "back to what worked: openwarband layers --module \"Small\" back",
+    ];
+    assert_eq!(told, wanted);
+    assert!(!since(&mut next).0);
+
+    let back = ask(&mut next, "back");
+    let on = |answer: &Map<String, Value>| -> Vec<String> {
+        ids(answer).iter().filter(|(_, on)| *on).map(|(id, _)| (*id).to_owned()).collect()
+    };
+    assert_eq!(on(&back), on(&worked));
+    assert_eq!(since(&mut next), (false, vec![]));
+}
+
+#[test]
+fn files_that_changed_since_the_last_game_are_named() {
+    let small = swords("went-files");
+    let mut first = desk(&small);
+    first.starts().unwrap();
+    first.got_going().unwrap();
+    let ini = std::fs::read_to_string(small.module().join("module.ini")).unwrap();
+    small.write("Modules/Small/module.ini", &format!("{ini}\n# of another version"));
+    small.plugin("dear", "return { itm_sword = { value = 901 } }");
+    // The game runs, so only what came from outside is news.
+    let told: Vec<_> = desk(&small).starts().unwrap().iter().map(ToString::to_string).collect();
+    assert_eq!(told, ["the module is not the same: module.ini"]);
+    let wanted = ["the files of `dear` are not the same", "the module is not the same: module.ini"];
+    assert_eq!(since(&mut first).1, wanted);
+}
