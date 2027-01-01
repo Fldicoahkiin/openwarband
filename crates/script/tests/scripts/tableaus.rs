@@ -1,7 +1,7 @@
 //! Tableaus: what a script puts on them, and what wears them.
 
 use crate::{campaign::open, support::Module};
-use openwarband_screens::{Action, Lamp, Lens, Painted, Stand};
+use openwarband_screens::{Action, Lamp, Lens, Painted, Painting, Stand};
 use openwarband_script::Place;
 
 /// A module with one tableau that this script draws, on which 7 stands for its value.
@@ -42,21 +42,26 @@ fn a_tableau_has_its_camera_its_lights_and_its_meshes() {
 
 #[test]
 fn a_troop_leaves_out_what_the_script_says_and_puts_on_more() {
-    // The second troop has a dress, a cap and another dress. 16 leaves out what is on the head.
+    // The second troop wears a dress and a cap, and has other dresses. 16 leaves out what is on the head.
     let script = "init_position 1\ncur_tableau_set_override_flags 16\ncur_tableau_add_troop trp_1 1 5 0\n\
         cur_tableau_set_override_flags 0\ncur_tableau_add_override_item 6\n\
         cur_tableau_add_troop trp_1 1 5 0\ncur_tableau_clear_override_items\n\
         cur_tableau_add_troop trp_1 1 5 0";
-    let painting = open("tableau-troop", drawn(script)).0.paint(0, 0).unwrap();
+    let (mut machine, _) = open("tableau-troop", drawn(script));
+    let in_baggage = machine.paint(0, 0).unwrap();
+    machine.manage("wear_best", &[1]).unwrap();
+    let painting = machine.paint(0, 0).unwrap();
     let items = |thing: &Painted| match thing {
         Painted::Person { items, action: Action::Number(5), .. } => {
             items.iter().map(|worn| worn.item.as_str()).collect::<Vec<_>>().join(" ")
         }
         other => panic!("{other:?}"),
     };
-    let seen: Vec<_> = painting.things.iter().map(items).collect();
-    let all = "itm_cap itm_plain_dress";
-    assert_eq!(seen, ["itm_plain_dress", &format!("itm_club {all}"), all]);
+    let seen = |painting: &Painting| painting.things.iter().map(items).collect::<Vec<_>>();
+    let all = "itm_cap itm_dear_dress";
+    assert_eq!(seen(&painting), ["itm_dear_dress", &format!("itm_club {all}"), all]);
+    // Nothing is taken out of the baggage for the picture.
+    assert_eq!(seen(&in_baggage), ["", "itm_club", ""]);
 }
 
 #[test]

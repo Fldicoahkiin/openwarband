@@ -2,7 +2,7 @@
 
 use crate::{
     Place, Position,
-    campaign::{AT_HAND, Data, Thing, whole},
+    campaign::whole,
     machine::{Does, Given, MOST_NAME, Machine},
     program::{Part, Program},
     text::within,
@@ -12,9 +12,8 @@ use openwarband_screens::{Action, Lamp, Lens, Painted, Painting, Paintings, Stan
 use openwarband_words::say;
 use std::{collections::BTreeSet, sync::Arc};
 
-/// Kinds of items that are worn in one place only: head, body, feet, hands and horse. Those that go into the hands.
+/// Kinds of items that are worn in one place only: head, body, feet, hands and horse.
 const WORN: [(i64, usize); 5] = [(12, 4), (13, 5), (14, 6), (15, 7), (1, 8)];
-const WEAPONS: [i64; 12] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 17, 18];
 
 /// The edge of the picture of an item, in points.
 const ITEM_EDGE: u32 = 192;
@@ -173,35 +172,6 @@ fn stand(position: Position) -> Stand {
 
 fn rgb(number: i64) -> [u8; 3] {
     [16, 8, 0].map(|shift| (number >> shift & 0xff) as u8)
-}
-
-/// What somebody wears and holds: what he has put on, or else one thing of each kind that he has. `instance` tells
-/// soldiers of the same kind from each other.
-fn worn(data: &Data, things: &[Option<Thing>], instance: i64) -> [Option<i64>; PLACES.len()] {
-    let mut worn = [None; PLACES.len()];
-    let (on, has) = things.split_at(things.len().min(AT_HAND));
-    for (place, thing) in worn.iter_mut().zip(on) {
-        *place = thing.map(|thing| thing.item);
-    }
-    if worn.iter().any(Option::is_some) {
-        return worn;
-    }
-    let kind = |item: i64| {
-        let item = usize::try_from(item).ok().and_then(|item| data.items.get(item));
-        item.map_or(0, |item| item.kind())
-    };
-    let has: Vec<i64> = has.iter().flatten().map(|thing| thing.item).collect();
-    for (wanted, place) in WORN {
-        let those: Vec<i64> = has.iter().copied().filter(|item| kind(*item) == wanted).collect();
-        if !those.is_empty() {
-            worn[place] = Some(those[instance.unsigned_abs() as usize % those.len()]);
-        }
-    }
-    let weapons = has.iter().filter(|item| WEAPONS.contains(&kind(**item)));
-    for (place, item) in worn.iter_mut().zip(weapons).take(HEAD) {
-        *place = Some(*item);
-    }
-    worn
 }
 
 impl Machine {
@@ -376,8 +346,9 @@ impl Machine {
         person.is_none_or(|person| self.put_on(person))
     }
 
-    /// Somebody of a troop as he stands on a tableau. `left_out` and `more` are places without their things, and
-    /// things that are worn in addition.
+    /// Somebody of a troop as he stands on a tableau, with what he wears and has at hand. `left_out` and `more` are
+    /// places without their things, and things that are worn in addition. `instance` tells soldiers of the same kind
+    /// from each other by their faces.
     fn person(
         &mut self,
         troop: i64,
@@ -389,11 +360,9 @@ impl Machine {
         let (data, number_of) = (self.data.clone(), troop);
         let troop = self.state.campaign.troops.get(usize::try_from(troop).ok()?)?;
         let item = |number: i64| usize::try_from(number).ok().and_then(|at| data.items.get(at));
-        let mut worn = worn(&data, &troop.things, instance);
-        for (place, flag) in worn.iter_mut().zip(PLACES) {
-            if left_out & flag != 0 {
-                *place = None;
-            }
+        let mut worn = [None; PLACES.len()];
+        for ((place, thing), flag) in worn.iter_mut().zip(&troop.things).zip(PLACES) {
+            *place = thing.filter(|_| left_out & flag == 0).map(|thing| thing.item);
         }
         let hides = |number: i64| item(number).is_some_and(|item| item.flags & COVERS_HEAD != 0);
         if left_out & LEAVE_FULL_HELMET != 0 {
