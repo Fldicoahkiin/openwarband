@@ -245,10 +245,9 @@ impl Mission {
             blow.raw = points.clamp(0.0, 1e6) as f32;
         }
         blow.hurts = hurts.map_or(blow.hurts, |hurts| Hurts::of(hurts as i64));
-        if !blow.blocked {
-            let armor = self.armor(blow.to, blow.bone);
-            blow.damage = soaked(&self.fighting, blow.raw, blow.hurts, armor);
-        }
+        let armor = self.armor(blow.to, blow.bone);
+        blow.beyond = soaked(&self.fighting, blow.raw, blow.hurts, armor);
+        blow.hold(blow.blocked);
     }
 
     pub fn take_questions(&mut self) -> Vec<Question> {

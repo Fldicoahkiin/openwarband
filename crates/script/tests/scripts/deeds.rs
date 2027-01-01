@@ -4,6 +4,7 @@ use crate::{
     agents::{SWORD, battle, field, rules},
     armies::{stage, war},
     campaign::open,
+    shown::call,
     support::{Module, Ready},
 };
 use glam::Vec3;
@@ -162,7 +163,7 @@ fn a_script_dresses_those_who_come_by_a_record_until_the_mission_is_chosen_again
 fn the_triggers_hear_what_people_do_with_their_things() {
     let module = Module::default()
         .script("go", "agent_set_wielded_item 1 itm_7\nagent_set_wielded_item 1 -1")
-        .script("takes", "val_add $takes 1\nstore_trigger_param_2 $taken")
+        .script("takes", "val_add $takes 1\nstore_trigger_param_2 $taken\nstore_trigger_param_3 $place")
         .script("puts", "val_add $puts 1")
         .script("drops", "store_trigger_param_2 $dropped\nstore_trigger_param_3 $lies")
         .script(
@@ -179,7 +180,8 @@ fn the_triggers_hear_what_people_do_with_their_things() {
     let go = machine.program().named("go").unwrap();
     machine.run(go, &[]);
     assert!(machine.go_on(&Level));
-    assert_eq!(["$takes", "$puts", "$taken"].map(|name| global(&machine, name)), [1, 2, 7]);
+    let told = ["$takes", "$puts", "$taken", "$place"].map(|name| global(&machine, name));
+    assert_eq!(told, [1, 2, 7, 3]);
     let mut wants = |what: Carry| {
         machine.mission.as_mut().unwrap().agents.controls[1].carries = Some(what);
         (0..3).for_each(|_| assert!(machine.go_on(&Level)));
@@ -306,9 +308,10 @@ fn keys_and_what_is_held_off_are_told_and_a_trigger_decides_what_goes_through() 
         )
         .script(
             "crushed",
-            "store_trigger_param_3 $damage\ntry_begin\neq $holds 1\nset_trigger_result 0\ntry_end",
+            "store_trigger_param_3 $damage\ntry_begin\neq $holds 1\nset_trigger_result 0\nelse_try\neq $holds 2\nset_trigger_result 1\ntry_end",
         )
         .script("hold", "assign $holds 1")
+        .script("break", "assign $holds 2")
         .script("routed", "store_trigger_param_1 $routed\nset_trigger_result 2");
     let triggers = [
         (-22, "item"),
@@ -327,7 +330,7 @@ fn keys_and_what_is_held_off_are_told_and_a_trigger_decides_what_goes_through() 
         machine.tell_key(key);
     }
     assert_eq!(global(&machine, "$keys"), 111);
-    let hit = |machine: &mut Machine| {
+    let hit = |machine: &mut Machine, blocked: bool| {
         let blow = Blow {
             by: 2,
             to: 1,
@@ -337,24 +340,28 @@ fn keys_and_what_is_held_off_are_told_and_a_trigger_decides_what_goes_through() 
             way: Way::Over,
             hurts: Hurts::Cut,
             raw: 20.0,
-            damage: 15.0,
+            damage: if blocked { 0.0 } else { 15.0 },
             at: Vec3::Z,
             from: Vec3::Y,
             bone: 8,
-            blocked: false,
-            through: Defence::Parrying,
+            beyond: 15.0,
+            met: Defence::Parrying,
+            blocked,
+            pierces: false,
         };
         assert!(machine.mission.as_mut().unwrap().add_blow(blow));
         assert!(machine.go_on(&Level));
         machine.mission.as_ref().unwrap().agents.lives[1].health
     };
-    assert_eq!(hit(&mut machine), 45.0);
-    assert_eq!(["$damage", "$blocked"].map(|name| global(&machine, name)), [15, 0]);
-    // The trigger lets the parry hold.
-    let hold = machine.program().named("hold").unwrap();
-    machine.run(hold, &[]);
-    assert_eq!(hit(&mut machine), 45.0);
-    assert_eq!(["$blocked", "$to", "$by"].map(|name| global(&machine, name)), [1, 1, 2]);
+    // What has gone through a parry was held against something all the same.
+    assert_eq!(hit(&mut machine, false), 45.0);
+    assert_eq!(["$damage", "$blocked"].map(|name| global(&machine, name)), [20, 1]);
+    // The trigger lets the parry hold, and then break although it would have held.
+    call(&mut machine, "hold");
+    assert_eq!(hit(&mut machine, false), 45.0);
+    assert_eq!(["$blocked", "$to", "$by"].map(|name| global(&machine, name)), [2, 1, 2]);
+    call(&mut machine, "break");
+    assert_eq!(hit(&mut machine, true), 30.0);
 }
 
 #[test]

@@ -450,10 +450,21 @@ pub struct Blow {
     pub at: Vec3,
     pub from: Vec3,
     pub bone: usize,
-    /// It was held off by a shield or a weapon.
+    /// What it does if nothing holds it off.
+    pub beyond: f32,
+    /// What he holds up in its way: a shield or a weapon.
+    pub met: Defence,
+    /// That holds it off.
     pub blocked: bool,
-    /// He held up his shield or his weapon, and it went through.
-    pub through: Defence,
+    /// It is a missile that can go through a shield.
+    pub pierces: bool,
+}
+
+impl Blow {
+    /// Lets it be held off, or go through what he holds up.
+    pub fn hold(&mut self, holds: bool) {
+        (self.blocked, self.damage) = (holds, if holds { 0.0 } else { self.beyond });
+    }
 }
 
 /// What a blow has come to.
@@ -799,6 +810,9 @@ impl Mission {
             let touched = near.into_iter().find_map(|to| {
                 let figure = rules.body(self.agents.kinds[to])?;
                 let bones = self.bones_seen(figure, by, to);
+                if !blades.iter().any(|blade| self.meets_hull(to, *blade)) {
+                    return None;
+                }
                 let found = blades.iter().enumerate().find_map(|(hand, blade)| {
                     let thick = self.fighting.thick;
                     Some((hand, shape::touches(*blade, thick, &figure.capsules, &bones)?))
@@ -831,12 +845,12 @@ impl Mission {
                 (1.0 + meets.dot(own) / own.length_squared()).clamp(0.0, FASTEST)
             });
             let (raw, hurts) = (rules.laws.damage.run)(self, &Swing { by, to, way, pace });
-            let damage = soaked(&self.fighting, raw, hurts, self.armor(to, bone));
-            let parries = self.agents.doing[to].defence == Defence::Parrying;
-            let crushed = parries && self.crushes(by, way);
+            let beyond = soaked(&self.fighting, raw, hurts, self.armor(to, bone));
+            let defence = self.agents.doing[to].defence;
+            let crushed = defence == Defence::Parrying && self.crushes(by, way);
             let holds_off = self.holds_off(to, way, from, weapon);
             let blocked = holds_off && !crushed;
-            let damage = if blocked { 0.0 } else { damage };
+            let damage = if blocked { 0.0 } else { beyond };
             let blow = Blow {
                 by,
                 to,
@@ -850,8 +864,10 @@ impl Mission {
                 at: place,
                 from,
                 bone,
+                beyond,
+                met: if holds_off { defence } else { Defence::None },
                 blocked,
-                through: if holds_off && crushed { Defence::Parrying } else { Defence::None },
+                pierces: false,
             };
             self.blows.push(blow);
         }
@@ -931,6 +947,9 @@ impl Mission {
         let start = Start { choice, blend: self.walking.blend, ..Start::default() };
         if blow.blocked {
             self.held_off(blow, &start);
+            if blow.met == Defence::Blocking {
+                self.wear_shield(blow.to, damage);
+            }
             return Effect::default();
         }
         // A horse makes somebody stumble even if it does not hurt him.
@@ -1043,11 +1062,15 @@ impl Mission {
         if let Some(parries) = parry.parries[which].or(parry.parries[0]) {
             self.agents.doing[blow.to].channels[1].start(&rules.actions, parries, start);
         }
-        // A shield takes what the blow would have done, unless a script has made it hold.
-        let gear = &mut self.agents.gear[blow.to];
-        let place = gear.held[1].map(usize::from).filter(|_| shield && !gear.shield_holds);
+    }
+
+    /// Takes points from the shield that somebody holds, unless a script has made it hold. It is gone if none are left.
+    pub fn wear_shield(&mut self, id: AgentId, damage: f32) {
+        let has_shield = self.shield(id).is_some();
+        let gear = &mut self.agents.gear[id];
+        let place = gear.held[1].map(usize::from).filter(|_| has_shield && !gear.shield_holds);
         if let Some(item) = place.and_then(|place| gear.items[place].as_mut()) {
-            item.hit_points = item.hit_points.saturating_sub(blow.raw.round() as i32);
+            item.hit_points = item.hit_points.saturating_sub(damage.round() as i32);
             if item.hit_points <= 0 {
                 gear.items[place.unwrap_or_default()] = None;
                 gear.held[1] = None;

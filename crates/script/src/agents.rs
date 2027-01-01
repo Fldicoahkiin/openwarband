@@ -405,9 +405,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
     ("agent_get_dna", |m, v| number(m, v, |mission, id, _| mission.agents.origins[id].dna.into())),
-    ("agent_get_scale", |m, v| {
-        number(m, v, |mission, id, v| whole(mission.agents.bodies[id].scale * v.unit))
-    }),
+    ("agent_get_scale", |m, v| number(m, v, |mission, id, v| whole(mission.size(id) * v.unit))),
     // Where somebody is.
     ("agent_get_position", |m, v| place(m, v, |mission, id| Some(mission.agents.frame(id)))),
     ("agent_get_look_position", |m, v| {

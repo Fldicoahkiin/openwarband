@@ -729,13 +729,20 @@ impl Server {
         }
     }
 
-    fn say(&mut self, now: Instant, machine: &Machine, from: i64, text: &str, is_for_team: bool) {
+    fn say(
+        &mut self,
+        now: Instant,
+        machine: &mut Machine,
+        from: i64,
+        text: &str,
+        is_for_team: bool,
+    ) {
         let text = clean(text, MOST_SAID);
         let Some(player) = machine.online.player(from).filter(|own| !own.is_muted) else { return };
-        if text.is_empty() {
-            return;
-        }
         let team = player.team;
+        let heard =
+            if text.is_empty() { None } else { machine.hear_chat(from, &text, is_for_team) };
+        let Some(text) = heard.map(|text| clean(&text, MOST_SAID)) else { return };
         let hears = |guest: &Guest| {
             let own = guest.seat.and_then(|seat| machine.online.player(seat.number));
             own.is_some_and(|own| !is_for_team || own.team == team)

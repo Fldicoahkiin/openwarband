@@ -264,7 +264,9 @@ fn when_a_horse_dies_its_rider_falls_and_gets_up_on_foot() {
         from: Vec3::Y,
         bone: 0,
         blocked: false,
-        through: Defence::None,
+        beyond: 0.0,
+        met: Defence::None,
+        pierces: false,
     };
     let effect = field.0.strike(&blow, 25.0);
     assert!(effect.falls && effect.dies);
@@ -435,7 +437,9 @@ fn a_horse_rears_before_the_thrust_of_a_long_weapon_if_it_is_fast_enough() {
             from: Vec3::Y,
             bone: 0,
             blocked: false,
-            through: Defence::None,
+            beyond: 0.0,
+            met: Defence::None,
+            pierces: false,
         };
         field.0.strike(&blow, 10.0);
         field.step(0.5);

@@ -10,6 +10,7 @@ mod data;
 mod deeds;
 mod edges;
 mod events;
+mod hits;
 mod manage;
 mod online;
 mod props;

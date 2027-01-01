@@ -690,7 +690,8 @@ fn a_prop_hears_how_its_mesh_changes_and_who_stands_on_it() {
         .script("go", "prop_instance_deform_in_range 1 10 30 1000")
         .script("deforms", "store_trigger_param_2 $left\nval_add $times 1")
         .script("done", "store_trigger_param_1 $done\nval_add $ends 1")
-        .script("steps", "store_trigger_param_1 $who\nstore_trigger_param_2 $on");
+        .script("steps", "store_trigger_param_1 $who\nstore_trigger_param_2 $on\nstore_trigger_param_3 $stands\nval_add $steps 1")
+        .script("again", "assign $ends 0\nprop_instance_deform_in_cycle_loop 1 10 30 500");
     let triggers = [(-108, "deforms"), (-76, "done"), (-100, "steps")];
     let (mut machine, global) = begin("deforming", module, &[], &triggers);
     run(&mut machine, "go");
@@ -712,8 +713,16 @@ fn a_prop_hears_how_its_mesh_changes_and_who_stands_on_it() {
     let who = soldier(9, 0, Vec3::ZERO, &[]);
     let who = machine.mission.as_mut().unwrap().arrive(who).unwrap() as i64;
     (0..90).for_each(|_| assert!(machine.go_on(&Door)));
-    let told = ["$done", "$ends", "$who", "$on"].map(|name| global(&machine, name));
-    assert_eq!(told, [1, 1, who, 4]);
+    // Whoever stays on it has stepped on it once.
+    let told =
+        ["$done", "$ends", "$who", "$on", "$stands", "$steps"].map(|name| global(&machine, name));
+    assert_eq!(told, [1, 1, who, 4, 1, 1]);
     let (left, times) = (global(&machine, "$left"), global(&machine, "$times"));
-    assert!((1..20).contains(&left) && (55..61).contains(&times), "{left} {times}");
+    // The last time that it is told of, nothing is left.
+    assert!((-20..=0).contains(&left) && (55..62).contains(&times), "{left} {times}");
+    // One that begins anew each time ends after each round.
+    run(&mut machine, "again");
+    (0..100).for_each(|_| assert!(machine.go_on(&Door)));
+    let left = global(&machine, "$left");
+    assert!(global(&machine, "$ends") == 3 && (1..500).contains(&left), "{left}");
 }

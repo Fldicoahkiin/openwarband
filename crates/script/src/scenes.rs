@@ -6,8 +6,8 @@ use crate::{
     machine::{Does, Given, Machine},
 };
 use glam::Vec3;
-use openwarband_mission::{Entry, Frame};
-use std::collections::BTreeMap;
+use openwarband_mission::{AgentId, Entry, Frame, ThingId};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Troops that may live in all scenes together.
 const MOST_RESIDENTS: usize = 1 << 14;
@@ -35,6 +35,8 @@ pub(crate) struct SceneState {
     pub stands_still: bool,
     /// Where entry points were at first, and how often each was moved on.
     shifted: BTreeMap<i64, (Frame, i64)>,
+    /// Who touches which prop.
+    pub touching: BTreeSet<(AgentId, ThingId)>,
 }
 
 impl SceneState {

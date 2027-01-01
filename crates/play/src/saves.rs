@@ -36,6 +36,12 @@ fn begins(path: &Path) -> Option<SavedGame> {
     Some(SavedGame { slot, ..serde_json::from_str(&line).ok()? })
 }
 
+/// The number that scripts have for a place where a game is saved, from 0, or -1 for one that the game itself keeps.
+fn number_of(slot: &str) -> i64 {
+    let number = slot.strip_prefix("save ").and_then(|number| number.parse::<i64>().ok());
+    number.map_or(-1, |number| number - 1)
+}
+
 impl Module {
     fn save_file(&self, slot: &str) -> Result<PathBuf> {
         let folder = self
@@ -67,7 +73,14 @@ impl Module {
     }
 
     /// Saves the game under this name, in place of what is there. The old file stays until the new one is whole.
-    pub fn save_game(&self, slot: &str, title: &str) -> Result<()> {
+    pub fn save_game(&mut self, slot: &str, title: &str) -> Result<()> {
+        let done = self.write_game(slot, title);
+        // The module hears of it, whether it has worked or not.
+        self.machine.tell_saved(number_of(slot));
+        done
+    }
+
+    fn write_game(&self, slot: &str, title: &str) -> Result<()> {
         let path = self.save_file(slot)?;
         let hours = self.machine.state.campaign.hours;
         let first = SavedGame { slot: slot.to_owned(), title: title.to_owned(), hours };
@@ -115,6 +128,7 @@ impl Module {
         match self.machine.load(&bytes[first..]) {
             Ok(()) => {
                 self.slot = Some(slot.to_owned());
+                self.machine.tell_loaded(number_of(slot));
                 self.goes_on();
             }
             // The things of plugins have other numbers now. The module has to be opened anew, so that they have

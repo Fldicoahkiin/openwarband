@@ -205,7 +205,7 @@ impl Machine {
                 let other = self.opponent(party);
                 let shown = &mut self.state.campaign.shown;
                 shown.met = Met { party, other, attacks, ..Met::default() };
-                self.event(Place::Map, ENCOUNTER, &[party, other]);
+                self.event(Place::Map, ENCOUNTER, &[]);
                 if let Some(script) = self.program().named("game_event_party_encounter") {
                     self.run(script, &[party, other]);
                 }

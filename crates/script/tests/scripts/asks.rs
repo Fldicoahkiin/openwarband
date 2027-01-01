@@ -261,3 +261,48 @@ fn nobody_pays_for_what_a_price_script_has_taken_away() {
         |party: usize| -> i64 { parties[party].members.iter().map(|stack| stack.count).sum() };
     assert_eq!((people(0), people(1), gold(&machine)[0]), (1, 1, 500));
 }
+
+#[test]
+fn a_module_takes_part_in_chat_and_in_the_commands_of_a_server() {
+    let chat = "store_script_param $from 1\nstore_script_param $team 2\nstr_store_string s5 s0\ntry_begin\nstr_equals s0 \"rude\"\nset_trigger_result 1\nelse_try\nstr_equals s0 \"hello\"\nset_result_string \"Hello!\"\ntry_end";
+    let console = "store_script_param $typed 1\ntry_begin\nstr_equals s0 \"rain 5\"\nset_trigger_result 1\nset_result_string \"it rains\"\nelse_try\nstr_equals s0 \"snow\"\nset_trigger_result 1\ntry_end";
+    let module = Module::default()
+        .script("wse_chat_message_received", chat)
+        .script("wse_console_command_received", console);
+    let (mut machine, global) = open("chat", module);
+    let said = ["hello", "rude", "good day"].map(|text| machine.hear_chat(3, text, true));
+    assert_eq!(said.each_ref().map(Option::as_deref), [Some("Hello!"), None, Some("good day")]);
+    assert_eq!(["$from", "$team"].map(|name| global(&machine, name)), [3, 1]);
+    let answers = ["rain 5", "snow", "dance"].map(|line| machine.hear_command(line));
+    let wanted = [Some("it rains"), Some("Module command executed"), None];
+    assert_eq!(answers.each_ref().map(Option::as_deref), wanted);
+    // A module that knows nothing of it leaves everything as it is.
+    let (mut other, _) = open("no-chat", Module::default());
+    assert_eq!(other.hear_chat(3, "rude", false).as_deref(), Some("rude"));
+    assert_eq!(other.hear_command("rain 5"), None);
+}
+
+#[test]
+fn a_module_hears_of_saved_games_and_may_open_something_else() {
+    let window = "store_script_param $window 1\nstore_script_param $kind 2\nstore_script_param $who 3\ntry_begin\neq $instead 1\nset_trigger_result 0\nelse_try\neq $instead 2\nset_trigger_result 99\ntry_end";
+    let module = Module::default()
+        .script("wse_game_saved", "store_script_param $saved 1")
+        .script("wse_savegame_loaded", "store_script_param $loaded 1")
+        .script("wse_window_opened", window)
+        .script("instead", "val_add $instead 1")
+        .file("presentations.txt", |_| {
+            "presentationsfile version 1\n1\nprsnt_one 0 0 0\n\n".into()
+        });
+    let (mut machine, global) = open("windows", module);
+    machine.tell_saved(4);
+    machine.tell_loaded(5);
+    assert!(machine.may_open(11, 1, 2));
+    let told = ["$saved", "$loaded", "$window", "$kind", "$who"];
+    assert_eq!(told.map(|name| global(&machine, name)), [4, 5, 11, 1, 2]);
+    call(&mut machine, "instead");
+    assert!(!machine.may_open(11, 0, 0));
+    assert_eq!(machine.screens.take_asked(), [0]);
+    // There is no presentation 99.
+    call(&mut machine, "instead");
+    assert!(machine.may_open(11, 0, 0) && machine.screens.take_asked().is_empty());
+}

@@ -5,7 +5,7 @@ use crate::{
     campaign::About,
     machine::Machine,
     state::Position,
-    text::{REGISTERS, within},
+    text::{MOST_TEXT, REGISTERS, within},
 };
 
 /// Lines of the page with statistics, texts about one item, and options of a mission that are asked for.
@@ -48,6 +48,54 @@ impl Machine {
     fn text_of(&mut self, script: &str, values: &[i64]) -> Option<String> {
         self.state.strings[0].clear();
         self.tell_module(script, values).then(|| self.state.strings[0].clone())
+    }
+
+    /// Somebody has written something: to all, or to his team. The module may give other words for it, or keep it from
+    /// everybody, and then there is no answer. It is asked on the server, and wherever it would be shown.
+    pub fn hear_chat(&mut self, from: i64, text: &str, is_for_team: bool) -> Option<String> {
+        const SCRIPT: &str = "wse_chat_message_received";
+        if self.program().named(SCRIPT).is_none() {
+            return Some(text.to_owned());
+        }
+        self.state.strings[0] = text.to_owned();
+        let (other, result) = self.result_of(SCRIPT, &[from, is_for_team.into()]);
+        let text = other.unwrap_or_else(|| text.to_owned());
+        (result.unwrap_or(0) == 0).then(|| within(&text, MOST_TEXT).to_owned())
+    }
+
+    /// A server was given a line that is no command of its own. The answer is what the module says about it, or nothing
+    /// if the module does not know it either.
+    pub fn hear_command(&mut self, line: &str) -> Option<String> {
+        self.state.strings[0] = within(line, MOST_TEXT).to_owned();
+        // It was written where the server runs, and nobody has taken it apart.
+        let (text, result) = self.result_of("wse_console_command_received", &[0, 0]);
+        let text = text.filter(|text| !text.is_empty());
+        (result.unwrap_or(0) != 0)
+            .then(|| text.unwrap_or_else(|| "Module command executed".to_owned()))
+    }
+
+    /// The game was saved, or should have been, or goes on from where it was saved. The number is that of the place.
+    pub fn tell_saved(&mut self, number: i64) {
+        self.tell_module("wse_game_saved", &[number]);
+    }
+
+    pub fn tell_loaded(&mut self, number: i64) {
+        self.tell_module("wse_savegame_loaded", &[number]);
+        self.settle();
+    }
+
+    /// A window is about to open, by the number that scripts have for it, its kind, and the troop that it is about. If
+    /// the module wants to show a presentation instead, that is asked for, and the answer is false.
+    pub fn may_open(&mut self, window: i64, kind: i64, troop: i64) -> bool {
+        let (_, result) = self.result_of("wse_window_opened", &[window, kind, troop]);
+        let other = result.and_then(|other| usize::try_from(other).ok());
+        let other = other.filter(|other| *other < self.data().presentations.len());
+        other.is_none_or(|other| {
+            if let Err(why) = self.screens.ask(other as i64) {
+                self.complain(why);
+            }
+            false
+        })
     }
 
     /// How an amount of money is written.
@@ -131,7 +179,8 @@ impl Machine {
 
     /// The player wants to camp. The module can do that by itself, and says so with a result that is not 0.
     pub fn camp(&mut self) {
-        let (_, result) = self.result_of("wse_camp_button_clicked", &[0]);
+        let own = self.state.campaign.main_party;
+        let (_, result) = self.result_of("wse_camp_button_clicked", &[own]);
         if result.unwrap_or(0) == 0 {
             self.state.campaign.shown.encounter(CAMP, false);
         }
@@ -213,7 +262,7 @@ impl Machine {
                     numbers += 1;
                 }
             } else if texts < REGISTERS {
-                self.state.strings[texts] = within(part, crate::text::MOST_TEXT).to_owned();
+                self.state.strings[texts] = within(part, MOST_TEXT).to_owned();
                 texts += 1;
             }
         }

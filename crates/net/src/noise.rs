@@ -187,7 +187,9 @@ fn tells() -> Vec<Tells> {
         from: Vec3::Y,
         bone: 9,
         blocked: false,
-        through: Defence::None,
+        beyond: 0.0,
+        met: Defence::None,
+        pierces: false,
     };
     let thing = Object {
         sort: Sort::SpawnedProp,
@@ -263,7 +265,7 @@ fn a_version_has_messages_of_its_own() {
     let sum = ring::digest::digest(&ring::digest::SHA256, &[told, packet(1)].concat());
     let sum = sum.as_ref()[..4].iter().fold(0, |all, byte| all << 8 | u32::from(*byte));
     assert_eq!(
-        sum, 0x7ee9_6e93,
+        sum, 0x0cfd_bfeb,
         "messages are written in another way: count up `PROTOCOL` in key.rs, and put {sum:#x} here"
     );
 }

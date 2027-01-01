@@ -359,6 +359,8 @@ pub struct Online {
     /// Somebody about whom a script has kept what a ban needs: identity and name.
     remembered: Option<[String; 2]>,
     players: Vec<Option<Player>>,
+    /// The module knows that the player at the server itself is there.
+    has_joined: bool,
     /// The ticket of whoever came last.
     last_ticket: u64,
     /// Who has sent what to this machine, and what goes to others.
@@ -537,6 +539,16 @@ impl Machine {
         let seat = self.seat(who)?;
         self.tell_joined(seat);
         Some(seat)
+    }
+
+    /// Tells the module once that whoever plays at the server has joined as well.
+    pub(crate) fn join_host(&mut self, place: Place) {
+        if self.online.role == Role::Host
+            && let Some(me) = self.online.me
+            && !std::mem::replace(&mut self.online.has_joined, true)
+        {
+            self.event(place, PLAYER_JOINED, &[me]);
+        }
     }
 
     /// Tells the module that somebody with a seat is there now.
@@ -1222,7 +1234,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         if !m.leads(v) {
             return true;
         }
-        if !usize::try_from(skin).is_ok_and(|skin| skin < m.data().skins) {
+        if !usize::try_from(skin).is_ok_and(|skin| skin < m.data().skins.len()) {
             m.wrong(say!("there is no skin {skin}", "没有编号是 {skin} 的 skin"));
             return true;
         }

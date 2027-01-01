@@ -260,12 +260,13 @@ impl Mission {
 
     /// How large somebody is, compared with others. Horses have their sizes from `item_kinds1.txt`, in hundredths.
     pub fn size(&self, id: AgentId) -> f32 {
+        let own = self.agents.bodies[id].scale;
         if self.agents.kinds[id] == Kind::Human {
-            return self.agents.bodies[id].scale;
+            return own;
         }
         let kind = self.agents.gear[id].items[8].and_then(|item| item.of(&self.rules.items));
         let size = kind.map(|kind| kind.length).filter(|size| *size > 0);
-        size.map_or(1.0, |size| size as f32 / 100.0)
+        own * size.map_or(1.0, |size| size as f32 / 100.0)
     }
 
     /// Metres around the middle of somebody that belong to him.
@@ -349,7 +350,9 @@ impl Mission {
                 from: (frame.at - theirs).with_z(0.0).normalize_or(Vec3::Y),
                 bone: 8,
                 blocked: false,
-                through: Defence::None,
+                beyond: damage,
+                met: Defence::None,
+                pierces: false,
             });
         }
     }

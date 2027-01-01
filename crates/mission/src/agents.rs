@@ -204,6 +204,8 @@ pub struct Doing {
     pub wants: Option<(Carry, f64)>,
     /// Whether his kick has met somebody.
     pub has_kicked: bool,
+    /// It is known that he loads his weapon.
+    pub loads: bool,
 }
 
 /// What a script makes somebody do with his hands, whatever he wants himself.
@@ -393,6 +395,11 @@ impl Agents {
     /// The agent of a number that a script gives, if there is one.
     pub fn find(&self, number: i64) -> Option<AgentId> {
         usize::try_from(number).ok().filter(|id| self.there.get(*id) == Some(&true))
+    }
+
+    /// Whether somebody has something that scripts have given him and that is such. Nobody else is looked at.
+    pub fn has_extras(&self, is_such: impl Fn(&Extras) -> bool) -> bool {
+        self.extras.values().any(is_such)
     }
 
     /// The first one with a higher number.

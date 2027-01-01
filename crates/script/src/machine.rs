@@ -282,6 +282,8 @@ pub struct Machine {
     pub(crate) removes_missile: bool,
     /// A script hurts somebody right now.
     pub(crate) delivers: bool,
+    /// Whom the blow is for whose triggers run now.
+    pub(crate) hitting: Option<openwarband_mission::AgentId>,
     /// Until when offers between two agents count: whom they are made to, and by whom.
     pub(crate) offers: BTreeMap<(i64, i64), f64>,
     /// What the engine can do, in the order of the list of all operations, and whether plugins are asked before.
@@ -444,6 +446,7 @@ impl Machine {
             striking: false,
             removes_missile: false,
             delivers: false,
+            hitting: None,
             offers: BTreeMap::new(),
             hooks: Hooks::default(),
             rule_scripts,

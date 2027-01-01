@@ -502,7 +502,12 @@ impl Client {
                 machine.go_to_mission(template, scene);
             }
             Tells::Said { from, text, is_for_team } => {
-                if self.said.len() < MOST_LINES {
+                // What the server says by itself is from nobody.
+                let text = match from < 0 {
+                    true => Some(text),
+                    false => machine.hear_chat(from, &text, is_for_team),
+                };
+                if let Some(text) = text.filter(|_| self.said.len() < MOST_LINES) {
                     let text = clean(&text, LONGEST_LINE);
                     self.said.push(Line { from, text, is_for_team });
                 }

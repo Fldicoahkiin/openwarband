@@ -169,6 +169,7 @@ std::fs::write("game.sav", machine.save())?;
 | `buy`, `sell`, `offers`, `hire`, `promote`, `sell_prisoners` | Trade as the windows of the original do, at the prices of the module: `game_get_item_buy_price_factor`, `game_get_join_cost`, `game_get_upgrade_cost` and so on. The module hears of it with `game_event_buy_item` and `game_event_sell_item` |
 | `money_text`, `item_texts`, `note`, `statistics`, `scene_name`, `mission_options` | Texts that the module writes for windows, by its scripts `game_get_…` |
 | `name_player`, `show_cheats`, `command`, `url_response` | Tell the module that the player has a name, wants the menu of cheats or has typed a command, and what a server has answered |
+| `hear_chat`, `hear_command`, `tell_saved`, `tell_loaded`, `may_open` | Run the scripts that WSE2 has added for chat, for commands that a server does not know, for saved games and for windows: `wse_chat_message_received`, `wse_console_command_received`, `wse_game_saved`, `wse_savegame_loaded` and `wse_window_opened` |
 | `take_requests`, `answer_request` | What scripts want from web pages with `send_message_to_url_advanced`, and the answer. Whoever runs the engine decides whether to send it |
 | `lua` | Runs the functions that `lua_call` names. Their results lie on the stack for `lua_to_int` and the others |
 | `editing`, `touching`, `zoom` | What scripts know of the editor of scenes, how blows meet allies and props, and how closely the player looks |

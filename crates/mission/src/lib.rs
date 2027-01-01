@@ -63,7 +63,7 @@ pub use step::{
 };
 pub use things::{
     Deform, Fade, Look, MOST_THINGS, Moving, Occurs, Paints, PropKind, Sort, Standing, Struck,
-    Thing, ThingId, Things, Tumbles, Using, on_what,
+    Thing, ThingId, Things, Tumbles, Using, on_what, stands_on,
 };
 
 /// The settings of the engine that WSE2 writes down, with their values in the original.

@@ -416,6 +416,7 @@ impl Mission {
         self.act(who, seconds);
         self.dismount(who, &legs, ground);
         self.twist(who, seconds);
+        self.note_loading(who);
     }
 
     /// Everybody who walks by himself: people on foot, and horses with a rider or without.

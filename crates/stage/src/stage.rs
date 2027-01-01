@@ -46,8 +46,6 @@ pub struct Figure<'a> {
     motion: Option<Motion>,
     progress: Option<f32>,
     ahead: f32,
-    /// How much larger he is than his skeleton.
-    scale: f32,
     pub transform: Affine3A,
 }
 
@@ -87,7 +85,7 @@ impl<'a> Figure<'a> {
             person.position.into(),
         );
         let Person { progress, ahead, .. } = *person;
-        Ok(Self { outfit, skeleton, motion, progress, ahead, scale, transform })
+        Ok(Self { outfit, skeleton, motion, progress, ahead, transform })
     }
 
     pub fn pose(&self, time: f32) -> Pose {
@@ -161,7 +159,7 @@ struct Piece {
     group: Option<u8>,
 }
 
-/// Where somebody is whom others move, and his bones as seen from there.
+/// Where somebody is whom others move, as large as he is, and his bones as seen from there.
 #[derive(Clone, Debug)]
 pub struct Stand {
     pub place: Affine3A,
@@ -258,8 +256,7 @@ impl Dressed<'_> {
         let given = |stand: &Stand| {
             let world = stand.bones.clone();
             let joints = self.figure.skeleton.joints(&world);
-            let scale = Affine3A::from_scale(Vec3::splat(self.figure.scale));
-            (stand.place * scale, Pose { world, joints })
+            (stand.place, Pose { world, joints })
         };
         match &self.given {
             None => {

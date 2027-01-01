@@ -603,8 +603,8 @@ pub struct Data {
     pub icons: Vec<String>,
     /// The names of the sounds of `sounds.txt`.
     pub sounds: Vec<String>,
-    /// How many there are in `skins.txt`.
-    pub skins: usize,
+    /// How large people with each skin of `skins.txt` are.
+    pub skins: Vec<f32>,
     pub missions: Vec<crate::battle::Template>,
     /// Where each troop lives: a scene, and from the 17th bit on an entry point there.
     pub sites: Vec<i64>,
@@ -915,8 +915,10 @@ impl Campaign {
                 false => vec![],
             },
             skins: match folder.has("skins.txt") {
-                true => names("skins.txt", "skins", "id")?.len(),
-                false => 0,
+                true => (rows("skins.txt", "skins")?.iter())
+                    .map(|row| row.real("scale").filter(|size| *size > 0.0).unwrap_or(1.0) as f32)
+                    .collect(),
+                false => vec![],
             },
             settings: {
                 let mut both = settings("module_config.ini");

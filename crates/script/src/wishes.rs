@@ -77,7 +77,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("skin_set_blood_color", |m, v| {
         let skin = m.get(v, 0);
-        if !usize::try_from(skin).is_ok_and(|skin| skin < m.data().skins) {
+        if !usize::try_from(skin).is_ok_and(|skin| skin < m.data().skins.len()) {
             m.wrong(say!("there is no skin {skin}", "没有编号是 {skin} 的 skin"));
             return true;
         }

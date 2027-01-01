@@ -4,7 +4,7 @@
 use crate::{
     Item, Mission,
     agents::{AgentId, Frame, Kind},
-    step::Ground,
+    step::{Ground, Touch},
 };
 use glam::{Mat3, Quat, Vec3};
 use openwarband_module::{Row, Table};
@@ -416,6 +416,8 @@ pub struct Things {
     /// Numbers of items that lay there and are gone. The next ones get them.
     free: Vec<ThingId>,
     occurs: Vec<(ThingId, Occurs)>,
+    /// Until when time has passed for them.
+    passed: f64,
 }
 
 impl Things {
@@ -528,6 +530,7 @@ impl Things {
     /// Lets time pass. Gives those that have moved, each with where it was.
     fn pass(&mut self, time: f64) -> Vec<(ThingId, Frame)> {
         let mut moved = vec![];
+        let before = std::mem::replace(&mut self.passed, time);
         for id in self.busy.clone() {
             let Some(thing) = self.all.get_mut(id) else { continue };
             if thing.prunes_at.is_some_and(|prunes| time >= prunes) {
@@ -561,20 +564,27 @@ impl Things {
                     occurs = Some(Occurs::Goes(left));
                 }
             }
-            let mut deforms = None;
+            let mut deforms = [None; 2];
             if let Some(deform) = thing.deform.as_mut().filter(|deform| !deform.is_over) {
-                let left = (deform.begins + f64::from(deform.lasts) - time) as f32;
-                deform.is_over = !deform.cycles && left <= 0.0;
-                deforms = match deform.is_over {
-                    true => Some(Occurs::Deformed),
-                    false if deform.cycles => None,
-                    false => Some(Occurs::Deforms(left)),
+                // Each round counts by itself. One without length is over at once.
+                let lasts = f64::from(deform.lasts);
+                let rounds = |time: f64| ((time - deform.begins) / lasts).floor().max(0.0);
+                let ends = lasts <= 0.0 || rounds(time) > rounds(before);
+                let left = match deform.cycles && lasts > 0.0 && !ends {
+                    true => lasts * (1.0 + rounds(time)) - (time - deform.begins),
+                    false => deform.begins + lasts - time,
                 };
+                deform.is_over = ends && !(deform.cycles && lasts > 0.0);
+                let left = if ends { left.min(0.0) } else { left };
+                deforms = [ends.then_some(Occurs::Deformed), Some(Occurs::Deforms(left as f32))];
             }
             if !thing.is_busy() {
                 self.busy.remove(&id);
             }
-            occurs.into_iter().chain(deforms).for_each(|what| self.note(id, what));
+            occurs
+                .into_iter()
+                .chain(deforms.into_iter().flatten())
+                .for_each(|what| self.note(id, what));
         }
         moved
     }
@@ -1035,7 +1045,12 @@ impl Mission {
 
 /// The thing whose surface is right below somebody's feet.
 pub fn on_what(ground: &dyn Ground, at: Vec3) -> Option<ThingId> {
-    ground.touches(at + Vec3::Z * 0.5, at - Vec3::Z * 0.5)?.thing
+    stands_on(ground, at)?.thing
+}
+
+/// The surface right under somebody's feet.
+pub fn stands_on(ground: &dyn Ground, at: Vec3) -> Option<Touch> {
+    ground.touches(at + Vec3::Z * 0.5, at - Vec3::Z * 0.5)
 }
 
 /// Whether these are the axes of something that has been turned, and not flat or far too long.

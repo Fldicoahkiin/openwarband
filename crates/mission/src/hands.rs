@@ -44,8 +44,9 @@ pub enum Carry {
 /// What has become of an item, for the triggers. It is named by its kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handled {
-    Wielded(u32),
-    PutAway(u32),
+    /// What he takes into a hand or out of it, and its place among his things.
+    Wielded(u32, u8),
+    PutAway(u32, u8),
     Dropped(u32, ThingId),
     PickedUp(u32, ThingId),
     /// He has got on a horse, or off it.
@@ -142,6 +143,17 @@ impl Mission {
         }
     }
 
+    /// Notes who has begun to load his weapon, and who has ended it or was kept from it.
+    pub(crate) fn note_loading(&mut self, who: &[AgentId]) {
+        for &id in who {
+            let doing = &mut self.agents.doing[id];
+            let loads = doing.attack == Attack::Reloading;
+            if loads != std::mem::replace(&mut doing.loads, loads) {
+                self.note(id, Handled::Reloads(loads));
+            }
+        }
+    }
+
     /// What people have taken, put away, dropped and picked up since the last call.
     pub fn take_handled(&mut self) -> Vec<(AgentId, Handled)> {
         std::mem::take(&mut self.handled)
@@ -172,11 +184,11 @@ impl Mission {
         let number = |place: Option<u8>| Some(gear.items[usize::from(place?)]?.kind);
         for hand in [0, 1].into_iter().filter(|hand| gear.held[*hand] != before[*hand]) {
             for (place, what) in [
-                (before[hand], Handled::PutAway as fn(u32) -> Handled),
+                (before[hand], Handled::PutAway as fn(u32, u8) -> Handled),
                 (gear.held[hand], Handled::Wielded),
             ] {
-                if let Some(kind) = number(place) {
-                    self.note(id, what(kind));
+                if let Some((kind, place)) = number(place).zip(place) {
+                    self.note(id, what(kind, place));
                 }
             }
         }

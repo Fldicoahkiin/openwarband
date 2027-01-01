@@ -6,8 +6,8 @@ use crate::{
     armies::{SCENE_SOURCE, VISITOR_SOURCE},
     campaign::{AT_HAND, open},
     decide::rule_scripts,
-    machine::Machine,
-    online::Role,
+    machine::{Machine, Source},
+    online::{Role, Setting},
     scenes::SceneState,
     sight::ON_INIT_ITEM,
     state::Kind as Kinds,
@@ -15,8 +15,8 @@ use crate::{
 };
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_mission::{
-    AgentId, Arrival, Blow, Defence, Entry, Frame, Gear, Ground, Handled, Item, Kind, MOST_AGENTS,
-    Mission, Origin, Paths, Rulebook, STEP, Side, Standing, Status, TEAMS,
+    AgentId, Arrival, Blow, Defence, Entry, Frame, Gear, Ground, Handled, Item, ItemType, Kind,
+    MOST_AGENTS, Mission, Origin, Paths, Rulebook, STEP, Side, Standing, Status, TEAMS,
 };
 use openwarband_module::{Folder, Problem, Row};
 use openwarband_words::{Words, say};
@@ -47,9 +47,11 @@ const ON_AGENT_BLOCKED: i64 = -103;
 const ON_START_RELOADING: i64 = -105;
 const ON_END_RELOADING: i64 = -106;
 const ON_SHIELD_PENETRATED: i64 = -107;
+const ON_FILL_COLLISION_CAPSULE: i64 = -109;
 const ON_FILL_MOVEMENT_CAPSULE: i64 = -110;
 const ON_BLOCK_CRUSHED: i64 = -111;
 const ON_AGENT_ROUTED: i64 = -112;
+const ON_FOOTSTEP: i64 = -113;
 
 /// Keys of the player that a trigger of a mission can hear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +66,12 @@ pub enum Pressed {
 const DEFENDERS: i64 = 0x40;
 const ATTACKERS: i64 = 0x80;
 const START_ALARMED: i64 = 0x10;
+
+/// The part of the flags of a troop that says which skin it has.
+const SKIN: i64 = 15;
+/// How small and how large a script can make somebody.
+const SMALLEST: f32 = 0.05;
+const LARGEST: f32 = 20.0;
 
 /// Metres between those who come in beside each other, and between their rows, and how many are in a row.
 pub(crate) const APART: f32 = 1.2;
@@ -166,7 +174,8 @@ pub(crate) struct Comes<'a> {
     pub group: Option<i32>,
 }
 
-fn on_four_legs(mission: &Mission, item: Item, at: Frame) -> Arrival {
+/// A horse, as large as its item says, or this many times as large.
+fn on_four_legs(mission: &Mission, item: Item, at: Frame, scale: f32) -> Arrival {
     let mut gear = Gear::default();
     gear.items[8] = Some(item);
     Arrival {
@@ -177,11 +186,37 @@ fn on_four_legs(mission: &Mission, item: Item, at: Frame) -> Arrival {
         health: item.most_hit_points(&mission.rules.items) as f32,
         side: Side { team: -1, group: -1, ..Side::default() },
         gear,
-        scale: 1.0,
+        scale,
     }
 }
 
 impl Machine {
+    /// How large somebody is whose body is made, if a script of the module says so: a person of a troop, or a horse.
+    fn size_by_script(
+        &mut self,
+        troop: i64,
+        horse: Option<Item>,
+        player: Option<i64>,
+    ) -> Option<f32> {
+        let script = self.program().named("wse_get_agent_scale")?;
+        let [item, modifier] =
+            horse.map_or([-1, 0], |own| [i64::from(own.kind), i64::from(own.modifier)]);
+        let before = self.result.take();
+        self.run(script, &[troop, item, modifier, player.unwrap_or(-1)]);
+        let size = std::mem::replace(&mut self.result, before)?;
+        let size = (size as f64 / self.state.multiplier.max(1) as f64) as f32;
+        (size > 0.0).then(|| size.clamp(SMALLEST, LARGEST))
+    }
+
+    /// The same for a horse, as a factor to the size that its item has.
+    fn horse_by_script(&mut self, horse: Item) -> f32 {
+        let size = self.size_by_script(-1, Some(horse), None);
+        let kinds = self.mission.as_ref().map(|mission| &mission.rules.items);
+        let usual = kinds.and_then(|kinds| horse.of(kinds)).map_or(100, |kind| kind.length);
+        let usual = if usual > 0 { usual as f32 / 100.0 } else { 1.0 };
+        size.map_or(1.0, |size| size / usual)
+    }
+
     /// Begins the mission that scripts have named with `set_jump_mission` and `jump_to_scene`: runs its
     /// triggers and lets those come whom its template and `set_visitors` name. The answer is who could not
     /// come, and why.
@@ -306,6 +341,7 @@ impl Machine {
             return Err(self.take_reason());
         }
         self.event(place, AFTER_MISSION_START, &[]);
+        self.join_host(place);
         Ok(lacking)
     }
 
@@ -376,6 +412,7 @@ impl Machine {
             return true;
         }
         self.shape_people(place);
+        self.shape_hulls(place);
         let Some(mission) = &mut self.mission else { return false };
         let begun = mission.time;
         mission.step(ground);
@@ -393,27 +430,33 @@ impl Machine {
         let Some(mission) = &self.mission else { return };
         let agents = &mission.agents;
         let walks = |id: &usize| agents.is_alive(*id) && agents.kinds[*id] == Kind::Human;
-        let all: Vec<_> = agents.iter().filter(walks).map(|id| (id, agents.frame(id).at)).collect();
+        let all: Vec<_> = agents.iter().filter(walks).collect();
         let (usual, begun) = (mission.walking, self.count());
-        for (id, at) in all {
+        for id in all {
             if self.count() - begun > self.most {
                 break;
             }
             let unit = self.state.multiplier.max(1) as f64;
             // As the original does it, only for those whom people play.
-            let is_played = self.online.players().any(|own| own.agent == Some(id as i64));
+            let is_played = self.online.leads(id as i64).is_some();
+            let hears = |kind: i64| !self.is_unheard(id, kind);
+            let (turns, fills) = (
+                turns && is_played && hears(ON_AGENT_TURN),
+                fills && hears(ON_FILL_MOVEMENT_CAPSULE),
+            );
             let mut ask = |kind: i64, usual: f32, positions: Vec<(usize, Position)>| {
                 let values = vec![id as i64, (f64::from(usual) * unit).round() as i64];
                 let told = Happened { kind, values, positions, ..Happened::default() };
                 let answer = self.happen(place, &told).filter(|answer| *answer >= 0);
                 answer.map(|answer| (answer as f64 / unit) as f32).filter(|own| own.is_finite())
             };
-            let turn = match turns && is_played {
+            let turn = match turns {
                 true => Some(ask(ON_AGENT_TURN, usual.turns, vec![])),
                 false => None,
             };
             let ends = [usual.radius, HIGH - usual.radius];
-            let ends = ends.map(|up| Position::from(Frame::upright(at + Vec3::Z * up, 0.0)));
+            // They are measured from him.
+            let ends = ends.map(|up| Position::from(Frame::upright(Vec3::Z * up, 0.0)));
             let radius = match fills {
                 true => {
                     let ends = vec![(0, ends[0]), (1, ends[1])];
@@ -469,6 +512,7 @@ impl Machine {
         }
         self.tell_props();
         self.tell_steps();
+        self.tell_footsteps(place);
         self.pass(place, f64::from(STEP * speed));
         self.mission.is_some()
     }
@@ -481,9 +525,14 @@ impl Machine {
                 Handled::PickedUp(item, thing) => {
                     (ON_ITEM_PICKED_UP, vec![item.into(), thing as i64])
                 }
-                Handled::Dropped(item, thing) => (ON_ITEM_DROPPED, vec![item.into(), thing as i64]),
-                Handled::Wielded(item) => (ON_ITEM_WIELDED, vec![item.into()]),
-                Handled::PutAway(item) => (ON_ITEM_UNWIELDED, vec![item.into()]),
+                Handled::Dropped(item, thing) => {
+                    self.tell_lying(thing);
+                    (ON_ITEM_DROPPED, vec![item.into(), thing as i64])
+                }
+                Handled::Wielded(item, place) => (ON_ITEM_WIELDED, vec![item.into(), place.into()]),
+                Handled::PutAway(item, place) => {
+                    (ON_ITEM_UNWIELDED, vec![item.into(), place.into()])
+                }
                 Handled::Mounted(horse) => (ON_AGENT_MOUNT, vec![horse as i64]),
                 Handled::Dismounted(horse) => (ON_AGENT_DISMOUNT, vec![horse as i64]),
                 Handled::Reloads(true) => (ON_START_RELOADING, vec![]),
@@ -495,6 +544,36 @@ impl Machine {
             };
             let values: Vec<i64> = [id as i64].into_iter().chain(values).collect();
             self.event(place, kind, &values);
+        }
+    }
+
+    /// Lets the steps of people be heard that scripts have given sounds, and asks triggers about all.
+    fn tell_footsteps(&mut self, place: Place) {
+        let listens = self.listens(place, ON_FOOTSTEP);
+        let Some(mission) = &self.mission else { return };
+        let agents = &mission.agents;
+        let own = |id: AgentId| agents.extras(id)?.steps.into_iter().flatten().next();
+        let has_sound = listens || agents.has_extras(|own| own.steps != [None; 5]);
+        if !has_sound || self.state.campaign.shown.talk.is_some() {
+            return;
+        }
+        let steps = |id: &AgentId| agents.is_alive(*id) && agents.doing[*id].happens[0].steps;
+        let all: Vec<_> = agents.iter().filter(steps).map(|id| (id, own(id))).collect();
+        let begun = self.count();
+        for (id, own) in all {
+            let mut sound = own;
+            if listens && self.count() - begun <= self.most && !self.is_unheard(id, ON_FOOTSTEP) {
+                // The engine has no steps of its own yet, so those have no number.
+                let values = [id as i64, own.unwrap_or(-1), i64::from(own.is_some())];
+                sound = match self.event(place, ON_FOOTSTEP, &values) {
+                    Some(-1) => None,
+                    Some(other) if other >= 0 => Some(other),
+                    _ => own,
+                };
+            }
+            if sound.is_some() {
+                self.sound(sound, Source::Agent(id), 0);
+            }
         }
     }
 
@@ -510,81 +589,161 @@ impl Machine {
         }
     }
 
-    /// Asks the triggers whether a blow has gone through a shield or a parry that it has gone through by the rules.
-    /// If not, it is held off.
-    fn weigh_through(&mut self, place: Place, blow: &mut Blow) {
-        let (to, by, damage) = (blow.to as i64, blow.by as i64, blow.damage.round() as i64);
+    /// Whether a script has said that no trigger of this kind hears of somebody.
+    pub(crate) fn is_unheard(&self, id: AgentId, kind: i64) -> bool {
+        let extras = self.mission.as_ref().and_then(|mission| mission.agents.extras(id));
+        extras.is_some_and(|own| own.unheard.contains(&kind))
+    }
+
+    /// Lets triggers say in which room somebody can be hit.
+    fn shape_hulls(&mut self, place: Place) {
+        if !self.listens(place, ON_FILL_COLLISION_CAPSULE) {
+            return;
+        }
+        let Some(mission) = &self.mission else { return };
+        let agents = &mission.agents;
+        let all: Vec<_> = agents.iter().filter(|id| agents.is_alive(*id)).collect();
+        let (begun, unit) = (self.count(), self.state.multiplier.max(1) as f64);
+        for id in all {
+            if self.count() - begun > self.most {
+                break;
+            }
+            let Some(mission) = &self.mission else { return };
+            let (frame, size) = (mission.agents.frame(id), mission.agents.bodies[id].scale);
+            // From between the feet to the head, and a horse along its back.
+            let (ends, radius) = match mission.agents.kinds[id] {
+                Kind::Human => {
+                    let radius = 0.38 * size;
+                    ([Vec3::Z * radius, Vec3::Z * (1.8 * size - radius)], radius)
+                }
+                Kind::Horse => {
+                    let back = Vec3::Z * 1.1 * size;
+                    ([back - Vec3::Y * 0.5 * size, back + Vec3::Y * 0.5 * size], 0.6)
+                }
+            };
+            let ends = ends.map(|end| frame.at + frame.axes * end);
+            let places = ends.map(|at| Position::from(Frame::upright(at, 0.0)));
+            let told = Happened {
+                kind: ON_FILL_COLLISION_CAPSULE,
+                values: vec![id as i64, (f64::from(radius) * unit).round() as i64],
+                positions: vec![(0, places[0]), (1, places[1])],
+                ..Happened::default()
+            };
+            let hears = !self.is_unheard(id, ON_FILL_COLLISION_CAPSULE);
+            let answer = if hears { self.happen(place, &told) } else { None };
+            let hull = answer.filter(|answer| *answer >= 0).map(|answer| {
+                let ends = [0, 1].map(|at| Vec3::from(self.state.positions[at].place));
+                (ends, ((answer as f64 / unit) as f32).min(100.0))
+            });
+            let hull = hull.filter(|(ends, _)| ends.iter().all(|end| end.is_finite()));
+            let Some(mission) = &mut self.mission else { return };
+            if hull.is_some() || mission.agents.extras(id).is_some() {
+                mission.agents.extras_mut(id).hull = hull;
+            }
+        }
+    }
+
+    /// Asks the triggers what becomes of a blow that somebody holds something up against. The answer is what his shield
+    /// takes.
+    fn weigh_block(&mut self, place: Place, blow: &mut Blow) -> f32 {
+        let (to, by) = (blow.to as i64, blow.by as i64);
         let item = |item: Option<Item>| {
             item.map_or([-1, -1], |own| [i64::from(own.kind), i64::from(own.modifier)])
         };
         let ([item, modifier], [missile, own]) = (item(blow.weapon), item(blow.missile));
-        let answer = match blow.through {
-            Defence::None => return,
-            Defence::Parrying => {
-                self.event(place, ON_BLOCK_CRUSHED, &[to, by, damage, item, modifier])
-            }
-            Defence::Blocking => {
-                let shield = self.mission.as_ref().and_then(|mission| mission.shield(blow.to));
-                let Some(shield) = shield else { return };
-                let values = [to, by, damage, item, modifier, missile, own];
-                self.event(Place::Item(shield.kind), ON_SHIELD_PENETRATED, &values)
-            }
-        };
-        if answer == Some(0) {
-            (blow.blocked, blow.damage, blow.through) = (true, 0.0, Defence::None);
+        let raw = blow.raw.round() as i64;
+        if blow.met == Defence::None {
+            return 0.0;
         }
+        if blow.missile.is_none() {
+            // Whatever the rules say is what the trigger begins with.
+            let usual = i64::from(!blow.blocked);
+            let crushes = self.event(place, ON_BLOCK_CRUSHED, &[to, by, raw, item, modifier]);
+            blow.hold(crushes.unwrap_or(usual) <= 0);
+        }
+        let mission = self.mission.as_ref();
+        let shield = mission.and_then(|own| own.shield(blow.to)).filter(|_| {
+            // Nothing that breaks through does anything to a shield.
+            blow.met == Defence::Blocking && (blow.missile.is_some() || blow.blocked)
+        });
+        // Friends do nothing to it, unless the server has said that they do.
+        let is_friend = mission.is_some_and(|own| own.relation(blow.by, blow.to) >= 0)
+            && self.online.hosting.setting(Setting::MeleeFriendlyFire) == 0;
+        let mut takes = blow.raw;
+        if let Some(shield) = shield {
+            let values = vec![to, by, raw, item, missile, modifier, own];
+            let told = Happened { kind: ON_SHIELD_HIT, values, ..Happened::default() };
+            let other = match is_friend {
+                true => None,
+                false => self.happen(Place::Item(shield.kind), &told),
+            };
+            takes = other.filter(|other| *other >= 0).map_or(takes, |other| other as f32);
+            if blow.pierces {
+                let mission = self.mission.as_ref();
+                let usual = mission.is_some_and(|own| own.goes_through_shield(blow.to, takes));
+                let values = [to, by, takes.round() as i64, item, modifier, missile, own];
+                let goes = self.event(Place::Item(shield.kind), ON_SHIELD_PENETRATED, &values);
+                blow.hold(goes.unwrap_or(usual.into()) <= 0);
+            }
+        }
+        // It is not told of a missile that goes on.
+        if blow.blocked || blow.missile.is_none() {
+            self.event(place, ON_AGENT_BLOCKED, &[to, by, item, missile]);
+        }
+        takes
     }
 
     /// Asks the triggers what a blow does, lets it do that, and tells them if somebody has fallen.
     pub(crate) fn tell_blow(&mut self, place: Place, blow: &Blow) {
         let blow = &mut { *blow };
-        self.weigh_through(place, blow);
-        let (to, by) = (blow.to as i64, blow.by as i64);
-        let (item, modifier) = match blow.weapon {
-            Some(item) => (i64::from(item.kind), i64::from(item.modifier)),
-            None => (-1, 0),
-        };
-        let (missile, own) = match blow.missile {
-            Some(item) => (i64::from(item.kind), i64::from(item.modifier)),
-            None => (-1, -1),
-        };
         if let Some(item) = blow.missile {
             let at = Frame { at: blow.at, axes: Mat3::IDENTITY };
             let told = Happened {
                 kind: ON_MISSILE_HIT,
-                values: vec![by],
+                values: vec![blow.by as i64],
                 positions: vec![(1, Position::from(at))],
                 ..Happened::default()
             };
             self.happen(Place::Item(item.kind), &told);
         }
-        let raw = blow.raw.round() as i64;
+        let takes = self.weigh_block(place, blow);
         if blow.blocked {
-            self.event(place, ON_AGENT_BLOCKED, &[to, by, item, missile]);
+            return self.strike(place, blow, takes);
         }
-        let damage = if blow.blocked {
-            let shield = self.mission.as_ref().and_then(|mission| mission.shield(blow.to));
-            let Some(shield) = shield else { return self.strike(place, blow, 0.0) };
-            let values = vec![to, by, raw, item, missile, raw, modifier, own];
-            let told = Happened { kind: ON_SHIELD_HIT, values, ..Happened::default() };
-            self.happen(Place::Item(shield.kind), &told).filter(|result| *result >= 0)
-        } else {
-            let way = -blow.from;
-            let axes = Mat3::from_cols(way.cross(Vec3::Z), way, Vec3::Z);
-            let bone = blow.bone as i64;
-            let damage = blow.damage.round() as i64;
-            let hurts = blow.hurts as i64;
-            let told = Happened {
-                kind: ON_AGENT_HIT,
-                values: vec![to, by, damage, bone, missile, raw, modifier, own, hurts],
-                registers: vec![(0, item)],
-                positions: vec![(0, Position::from(Frame { at: blow.at, axes }))],
-                ..Happened::default()
-            };
-            self.happen(place, &told).filter(|result| *result >= 0)
+        if blow.pierces
+            && let Some(mission) = &mut self.mission
+        {
+            mission.wear_shield(blow.to, takes);
+        }
+        // What a trigger does to the one whom it is about does not run it again.
+        if self.hitting == Some(blow.to) {
+            return self.strike(place, blow, blow.damage);
+        }
+        let number = |item: Option<Item>| item.map_or(-1, |own| i64::from(own.kind));
+        let modifier = |item: Option<Item>| item.map_or(-1, |own| i64::from(own.modifier));
+        let way = -blow.from;
+        let axes = Mat3::from_cols(way.cross(Vec3::Z), way, Vec3::Z);
+        let told = Happened {
+            kind: ON_AGENT_HIT,
+            values: vec![
+                blow.to as i64,
+                blow.by as i64,
+                blow.damage.round() as i64,
+                blow.bone as i64,
+                number(blow.missile),
+                blow.raw.round() as i64,
+                modifier(blow.weapon),
+                modifier(blow.missile),
+                blow.hurts as i64,
+            ],
+            registers: vec![(0, number(blow.weapon))],
+            positions: vec![(0, Position::from(Frame { at: blow.at, axes }))],
+            ..Happened::default()
         };
-        let usual = if blow.blocked { blow.raw } else { blow.damage };
-        self.strike(place, blow, damage.map_or(usual, |damage| damage as f32));
+        let outer = self.hitting.replace(blow.to);
+        let damage = self.happen(place, &told).filter(|result| *result >= 0);
+        self.hitting = outer;
+        self.strike(place, blow, damage.map_or(blow.damage, |damage| damage as f32));
     }
 
     pub(crate) fn strike(&mut self, place: Place, blow: &Blow, damage: f32) {
@@ -648,6 +807,8 @@ impl Machine {
         let health = troop.most_health(&self.rules) as f32;
         let horse = gear.items[8].take();
         let division = troop.class as i32;
+        let skin = self.data().skins.get((troop.flags & SKIN) as usize).copied().unwrap_or(1.0);
+        let scale = self.size_by_script(number, None, who.player).unwrap_or(skin);
         let team = who.team;
         let arrival = Arrival {
             kind: Kind::Human,
@@ -663,7 +824,7 @@ impl Machine {
                 own_division: division,
             },
             gear,
-            scale: 1.0,
+            scale,
         };
         let alarmed = who.record.is_some_and(|record| record.mind & START_ALARMED != 0);
         let is_player = who.player.is_none() && number == self.state.campaign.player_troop;
@@ -686,20 +847,23 @@ impl Machine {
     /// Tells the triggers of an item that somebody has it now, by its place among his things.
     pub(crate) fn tell_item(&mut self, id: AgentId, place: usize) {
         let Some(mission) = &self.mission else { return };
-        let item = mission.agents.gear.get(id).and_then(|gear| gear.items.get(place)?.as_ref());
+        let item = mission.agents.gear.get(id).and_then(|gear| (*gear.items.get(place)?).as_ref());
         let (Some(item), troop) = (item, mission.agents.origins[id].troop) else { return };
-        let item = Place::Item(item.kind);
-        if self.listens(item, ON_INIT_ITEM) {
-            self.event(item, ON_INIT_ITEM, &[id as i64, troop]);
+        let (place, modifier) = (Place::Item(item.kind), i64::from(item.modifier));
+        let is_glove = item.of(&mission.rules.items).is_some_and(|own| own.what == ItemType::Hand);
+        // A server without a picture makes nobody's things, and the two hands have a glove each.
+        if self.online.role != Role::Dedicated && self.listens(place, ON_INIT_ITEM) {
+            for hand in 0..=i64::from(is_glove) {
+                self.event(place, ON_INIT_ITEM, &[id as i64, troop, modifier, hand]);
+            }
         }
     }
 
     /// Lets a horse without a rider come.
     pub(crate) fn bring_horse(&mut self, item: Item, at: Frame) -> bool {
-        match &self.mission {
-            Some(mission) => self.let_come(on_four_legs(mission, item, at), None, None, |_, _| ()),
-            None => true,
-        }
+        let scale = self.horse_by_script(item);
+        let who = self.mission.as_ref().map(|mission| on_four_legs(mission, item, at, scale));
+        who.is_none_or(|who| self.let_come(who, None, None, |_, _| ()))
     }
 
     /// Lets somebody come, says more about him, and then tells the triggers. The number of the agent goes into
@@ -715,13 +879,14 @@ impl Machine {
         if self.online.role == Role::Guest {
             return true;
         }
+        let scale = horse.map_or(1.0, |horse| self.horse_by_script(horse));
         let Some(mission) = &mut self.mission else { return true };
         let template = mission.template;
         let at = who.at;
         let arrived = mission.arrive(who).and_then(|id| {
             says(mission, id);
             let Some(item) = horse else { return Ok((id, None)) };
-            let ridden = mission.arrive(on_four_legs(mission, item, at))?;
+            let ridden = mission.arrive(on_four_legs(mission, item, at, scale))?;
             mission.agents.mount(id, Some(ridden));
             Ok((id, Some(ridden)))
         });

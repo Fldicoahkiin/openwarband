@@ -57,9 +57,16 @@ impl Machine {
             from: (own - other).with_z(0.0).normalize_or(glam::Vec3::Y),
             bone: CHEST,
             blocked: false,
-            through: Defence::None,
+            beyond: damage,
+            met: Defence::None,
+            pierces: false,
         };
         let (template, before) = (mission.template, mission.agents.lives[to].health);
+        // What the trigger of a blow does to the same one counts at once, and no trigger hears of it.
+        if self.hitting == Some(to) {
+            self.strike(Place::Mission(template), &blow, damage);
+            return 0;
+        }
         if self.delivers {
             // The trigger of a blow gives another one. It counts in the next step.
             self.spend(std::mem::size_of::<Blow>());

@@ -193,7 +193,14 @@ impl Console {
                 })?;
             }
             "say" => server.announce(now, rest),
-            _ => return self.other(name, &words, machine),
+            _ => {
+                let known = self.other(name, &words, machine);
+                // What nobody knows is for the module, which has commands of its own.
+                return known.or_else(|why| {
+                    let said = machine.hear_command(line.trim());
+                    said.map(|said| Words { en: said.clone(), zh: said }).ok_or(why)
+                });
+            }
         }
         Ok(done())
     }

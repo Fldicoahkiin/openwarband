@@ -58,6 +58,9 @@ pub struct Extras {
     /// The sounds of his feet and of his voice in the place of the usual ones, by their kinds. One below 0 is silence.
     pub steps: [Option<i64>; 5],
     pub voices: [Option<i64>; 8],
+    /// The room in which he can be hit, as a script has said: two places in the scene, and metres around the line
+    /// between them. Nothing that does not touch it touches him.
+    pub hull: Option<([Vec3; 2], f32)>,
     /// What happens to him that no trigger hears of.
     pub unheard: BTreeSet<i64>,
     /// The level of detail that he is always drawn at, or 0.
@@ -124,6 +127,7 @@ impl Default for Extras {
             upright: false,
             steps: [None; 5],
             voices: [None; 8],
+            hull: None,
             unheard: BTreeSet::new(),
             level: 0,
             meshes: BTreeMap::new(),
@@ -249,6 +253,14 @@ impl Mission {
         }
     }
 
+    /// Whether a line gets into the room in which somebody can be hit. Without a script, that is wherever his body is.
+    pub(crate) fn meets_hull(&self, id: AgentId, line: [Vec3; 2]) -> bool {
+        let hull = self.agents.extras(id).and_then(|own| own.hull);
+        hull.is_none_or(|(ends, radius)| {
+            crate::shape::apart(line, ends) <= radius + self.fighting.thick
+        })
+    }
+
     /// The first person whom a line meets, where, and with which bone. Those near it cost as much as they have bones, and it stops
     /// when there is nothing left of `most`. The second answer is what it has cost.
     pub fn first_on(
@@ -270,6 +282,9 @@ impl Mission {
         let affordable = agents.iter().filter(near).take_while(|_| cost.get() < most);
         let hits = affordable.filter_map(|id| {
             let figure = self.rules.body(agents.kinds[id])?;
+            if !self.meets_hull(id, [from, to]) {
+                return None;
+            }
             cost.set(cost.get() + figure.skeleton.bones() as u64);
             let bones = self.bones(figure, id);
             let (which, at) = crate::shape::touches([from, to], 0.0, &figure.capsules, &bones)?;

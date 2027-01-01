@@ -169,6 +169,7 @@ std::fs::write("game.sav", machine.save())?;
 | `buy`、`sell`、`offers`、`hire`、`promote`、`sell_prisoners` | 像原版的窗口那样交易，价格由模组定：`game_get_item_buy_price_factor`、`game_get_join_cost`、`game_get_upgrade_cost` 等。买卖以后执行 `game_event_buy_item` 和 `game_event_sell_item` |
 | `money_text`、`item_texts`、`note`、`statistics`、`scene_name`、`mission_options` | 窗口里由模组写的文字，来自 `game_get_…` 这些脚本 |
 | `name_player`、`show_cheats`、`command`、`url_response` | 告诉模组：玩家取了名字、要打开作弊菜单、输入了命令，以及服务器回了什么 |
+| `hear_chat`、`hear_command`、`tell_saved`、`tell_loaded`、`may_open` | 执行 WSE2 加的脚本：聊天、服务器不认识的命令、存档和窗口，即 `wse_chat_message_received`、`wse_console_command_received`、`wse_game_saved`、`wse_savegame_loaded` 和 `wse_window_opened` |
 | `take_requests`、`answer_request` | 脚本用 `send_message_to_url_advanced` 向网页要什么，以及网页的回答。发不发由运行引擎的程序决定 |
 | `lua` | 执行 `lua_call` 指名的函数，结果留在栈上，用 `lua_to_int` 等读取 |
 | `editing`、`touching`、`zoom` | 脚本知道的场景编辑器状态、攻击怎样碰到自己人和场景物件、玩家放大看的倍数 |

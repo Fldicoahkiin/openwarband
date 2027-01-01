@@ -7,12 +7,13 @@ use crate::{
     extras::MOST_LEVEL,
     machine::{Does, Event, Given, Machine, Next, Source},
     online::Role,
+    sight::ON_INIT_ITEM,
     state::Kind,
     triggers::{Happened, Place},
 };
 use glam::{Mat3, Vec3};
 use openwarband_mission::{
-    Frame, Item, Mission, Occurs, Sort, Standing, Struck, Thing, ThingId, on_what,
+    Frame, Item, Mission, Occurs, Sort, Standing, Struck, Thing, ThingId, stands_on,
 };
 use openwarband_words::{Words, say};
 
@@ -28,6 +29,10 @@ const ON_CANCEL_USE: i64 = -48;
 const DEFORMED: i64 = -76;
 const ON_STEPPED_ON: i64 = -100;
 const IS_DEFORMING: i64 = -108;
+
+/// How high somebody is where he walks against something, in metres, and how far beyond his body that is felt.
+const BREAST: f32 = 1.0;
+const AGAINST: f32 = 0.08;
 
 /// The most points that a prop can have.
 const MOST_POINTS: i64 = 1 << 30;
@@ -58,6 +63,19 @@ impl Machine {
                 self.wrong(say!("there is no mission going on", "现在没有任务在进行"));
                 None
             }
+        }
+    }
+
+    /// Tells the triggers of an item that it lies on the ground now. It belongs to nobody then.
+    pub(crate) fn tell_lying(&mut self, thing: ThingId) {
+        let found = self.mission.as_ref().and_then(|mission| mission.things.get(thing));
+        let own = found.filter(|found| found.there && !found.sort.is_prop());
+        let Some((kind, modifier)) = own.map(|own| (own.kind, own.modifier)) else { return };
+        let Ok(kind) = u32::try_from(kind) else { return };
+        if self.listens(Place::Item(kind), ON_INIT_ITEM) {
+            let values = vec![-1, -1, modifier.into(), 0];
+            let told = Happened { thing: Some(thing), ..Happened::new(ON_INIT_ITEM, values) };
+            self.happen(Place::Item(kind), &told);
         }
     }
 
@@ -112,28 +130,56 @@ impl Machine {
         too_long
     }
 
-    /// Tells props who stands on them.
+    /// Tells props who begins to stand on them or to walk against them.
     pub(crate) fn tell_steps(&mut self) {
         let Some(mission) = &self.mission else { return };
-        let kinds = mission.things.iter().filter(|(_, own)| own.there && own.sort.is_prop());
         let listens = |own: &Thing| {
-            u32::try_from(own.kind).is_ok_and(|kind| self.listens(Place::Prop(kind), ON_STEPPED_ON))
+            own.there
+                && own.sort.is_prop()
+                && u32::try_from(own.kind)
+                    .is_ok_and(|kind| self.listens(Place::Prop(kind), ON_STEPPED_ON))
         };
-        if !kinds.into_iter().any(|(_, own)| listens(own)) {
-            return;
+        if !mission.things.iter().any(|(_, own)| listens(own)) {
+            return self.scene.touching.clear();
         }
         let agents = &mission.agents;
         let on_foot = |id: &usize| agents.is_alive(*id) && agents.riding[*id].horse.is_none();
-        let all: Vec<_> =
-            agents.iter().filter(on_foot).map(|id| (id, agents.frame(id).at)).collect();
-        let begun = self.count();
-        for (id, at) in all {
+        let of = |id: usize| {
+            let frame = agents.frame(id);
+            let goes = frame.axes * agents.bodies[id].speed;
+            (id, frame.at, goes.with_z(0.0).normalize_or_zero())
+        };
+        let all: Vec<_> = agents.iter().filter(on_foot).map(of).collect();
+        let (begun, near) = (self.count(), mission.walking.radius + AGAINST);
+        let before = std::mem::take(&mut self.scene.touching);
+        for (id, at, goes) in all {
             if self.takes_too_long(begun) {
                 break;
             }
-            if let Some(thing) = self.ask_ground(|ground| on_what(ground, at)) {
-                let values = vec![id as i64, thing as i64, 1];
-                self.happen_to(thing, Happened::new(ON_STEPPED_ON, values));
+            let below = self.ask_ground(|ground| stands_on(ground, at));
+            let side = (goes != Vec3::ZERO).then(|| {
+                let from = at + Vec3::Z * BREAST;
+                self.ask_ground(|ground| ground.touches(from, from + goes * near))
+            });
+            for (touch, stands) in [(below, 1), (side.flatten(), 0)] {
+                let Some((touch, thing)) = touch.and_then(|touch| Some((touch, touch.thing?)))
+                else {
+                    continue;
+                };
+                // Whoever goes on touching it is not told of again.
+                if !self.scene.touching.insert((id, thing)) || before.contains(&(id, thing)) {
+                    continue;
+                }
+                let ahead = touch.normal.normalize_or(Vec3::Z);
+                let side = ahead.any_orthonormal_vector();
+                let axes = Mat3::from_cols(side, ahead, side.cross(ahead));
+                let place = Position::from(Frame { at: touch.at, axes });
+                let values = vec![id as i64, thing as i64, stands];
+                let told = Happened {
+                    positions: vec![(0, place)],
+                    ..Happened::new(ON_STEPPED_ON, values)
+                };
+                self.happen_to(thing, told);
             }
         }
     }
@@ -161,6 +207,11 @@ impl Machine {
                     | Occurs::Broken(_)
             );
             if !is_told && self.online.role == Role::Guest {
+                continue;
+            }
+            // Nobody sees on a server without a picture what shape a prop has.
+            let is_shape = matches!(what, Occurs::Deforms(_) | Occurs::Deformed);
+            if is_shape && self.online.role == Role::Dedicated {
                 continue;
             }
             let number = thing as i64;
@@ -215,7 +266,7 @@ impl Machine {
         let (number, by) = (thing as i64, struck.by as i64);
         let item = |item: Option<Item>| match item {
             Some(item) => [i64::from(item.kind), i64::from(item.modifier)],
-            None => [-1, -1],
+            None => [-1, 0],
         };
         let ([weapon, own], [missile, its]) = (item(struck.weapon), item(struck.missile));
         let damage = struck.damage.round() as i64;
@@ -265,6 +316,7 @@ impl Machine {
         };
         self.state.slots_mut(Kind::Prop).begin(thing, thing + 1);
         self.init_prop(thing);
+        self.tell_lying(thing);
         // Triggers use the register, too.
         if let Some(register) = self.state.registers.first_mut() {
             *register = thing as i64;

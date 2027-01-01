@@ -380,6 +380,19 @@ fn somebody_comes_with_his_horse_and_the_triggers_are_told() {
 }
 
 #[test]
+fn a_script_says_how_large_somebody_is() {
+    let module = Module::default()
+        .script("wse_get_agent_scale", "store_script_param :troop 1\nstore_script_param :horse 2\nset_fixed_point_multiplier 100\ntry_begin\neq :horse itm_6\nset_trigger_result 150\nelse_try\neq :troop trp_1\nset_trigger_result 80\ntry_end")
+        .script("go", "set_spawn_position pos1\nspawn_agent trp_1\nagent_get_horse $horse reg0\nagent_get_scale $own reg0\nagent_get_scale $its $horse\nspawn_agent trp_0\nagent_get_scale $usual reg0");
+    let (mut machine, global) = open("sizes", battle(module, &[]));
+    machine.state.campaign.troops = troops();
+    machine.mission = Some(Box::new(Mission::new(rules(), 0, 0)));
+    let go = machine.program().named("go").unwrap();
+    assert!(machine.run(go, &[]));
+    assert_eq!(["$own", "$its", "$usual"].map(|name| global(&machine, name)), [80, 150, 100]);
+}
+
+#[test]
 fn a_mission_begins_with_those_whom_its_template_names_and_ends_when_a_script_says_so() {
     let module = Module::default()
         .script("before", "store_mission_timer_a $time\nval_mul $order 10\nval_add $order 1\nteam_set_relation 0 3 1")

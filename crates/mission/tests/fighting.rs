@@ -145,7 +145,7 @@ fn go(mission: &mut Mission, seconds: f32) -> Vec<(Blow, Effect)> {
     for _ in 0..(seconds / STEP).round() as usize {
         mission.step(&Level);
         for blow in mission.take_blows() {
-            let effect = mission.strike(&blow, blow.damage);
+            let effect = mission.strike(&blow, if blow.blocked { blow.raw } else { blow.damage });
             out.push((blow, effect));
         }
     }
@@ -560,7 +560,7 @@ fn a_weapon_is_put_away_before_the_next_one_is_drawn_and_strikes_only_then() {
     );
     assert_eq!(
         mission.take_handled(),
-        [(0, Handled::PutAway(SWORD)), (0, Handled::Wielded(SWORD))]
+        [(0, Handled::PutAway(SWORD, 0)), (0, Handled::Wielded(SWORD, 2))]
     );
     mission.agents.controls[0].attack = Some(Way::Right);
     go(&mut mission, 0.4);
@@ -886,4 +886,16 @@ fn nobody_jumps_or_kicks_again_before_some_time_has_passed() {
         }
     }
     assert_eq!(begins, [0.0, 2.0, 4.0, 6.0]);
+}
+
+#[test]
+fn nobody_is_hit_outside_of_the_room_that_a_script_has_given_him() {
+    let far = ([Vec3::new(0.0, 1.0, 9.0), Vec3::new(0.0, 1.0, 10.0)], 0.4);
+    let near = ([Vec3::new(0.0, 1.0, 0.4), Vec3::new(0.0, 1.0, 1.6)], 0.4);
+    let hits = [None, Some(far), Some(near)].map(|hull| {
+        let mut mission = duel(1.0, &[SWORD], &[SWORD]);
+        mission.agents.extras_mut(1).hull = hull;
+        strike(&mut mission, 0).len()
+    });
+    assert_eq!(hits, [1, 0, 1]);
 }

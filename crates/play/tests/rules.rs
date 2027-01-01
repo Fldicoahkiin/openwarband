@@ -184,7 +184,9 @@ end";
         from: Vec3::Y,
         bone: 8,
         blocked: false,
-        through: Defence::None,
+        beyond: 0.0,
+        met: Defence::None,
+        pierces: false,
     };
     play.plugins
         .world_mut()

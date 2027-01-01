@@ -187,7 +187,9 @@ impl Mission {
                 from,
                 bone,
                 blocked: false,
-                through: Defence::None,
+                beyond: damage,
+                met: Defence::None,
+                pierces: false,
             };
             self.stagger(&blow);
             self.blows.push(blow);

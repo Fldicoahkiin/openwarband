@@ -239,7 +239,8 @@ impl Mission {
             let blocks = self.agents.doing[to].defence == Defence::Blocking;
             let blocked = blocks && self.holds_off(to, Way::Thrust, from, Some(weapon));
             let armor = self.armor(to, bone);
-            let damage = if blocked { 0.0 } else { soaked(&self.fighting, raw, hurts, armor) };
+            let beyond = soaked(&self.fighting, raw, hurts, armor);
+            let damage = if blocked { 0.0 } else { beyond };
             if blocked && let Some(parried) = rules.mounts.held_off {
                 let start = Start { blend: self.walking.blend, ..Start::default() };
                 self.agents.doing[by].channels[0].start(&rules.actions, parried, &start);
@@ -258,7 +259,9 @@ impl Mission {
                 from,
                 bone,
                 blocked,
-                through: Defence::None,
+                beyond,
+                met: if blocked { Defence::Blocking } else { Defence::None },
+                pierces: false,
             });
         }
     }

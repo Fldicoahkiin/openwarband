@@ -280,7 +280,8 @@ parts! {
     }
     Factors { damage, ranged_damage, accuracy, speed, reload, use_speed, horse_speed }
     Blow {
-        by, to, weapon, missile, horse, way, hurts, raw, damage, at, from, bone, blocked, through,
+        by, to, weapon, missile, horse, way, hurts, raw, damage, at, from, bone, beyond, met,
+        blocked, pierces,
     }
     Position { place, axes }
     Frame { at, axes }

@@ -48,6 +48,11 @@ const KEYS: [(i64, &str); 2] = [(43, "character"), (46, "notes")];
 /// The key that saves at once.
 const QUICK_SAVE: i64 = 48;
 
+/// The window of a character, by the number that `wse_window_opened` has for it, and who has opened it.
+const CHARACTER: i64 = 11;
+const OWN: i64 = 0;
+const VIEWED: i64 = 1;
+
 /// The number of the key that closes them, as scripts have it.
 const ESCAPE: i64 = 0x01;
 
@@ -161,7 +166,7 @@ impl Module {
         if self.is_free() {
             let window = match name {
                 "notes" => Some(Window::Notes(Notes::default())),
-                "character" => Character::of_player(self).map(Box::new).map(Window::Character),
+                "character" => self.character(OWN),
                 _ => None,
             };
             window.into_iter().for_each(|window| self.open_window(window, false));
@@ -169,12 +174,20 @@ impl Module {
         true
     }
 
+    /// The window with the player in it, unless the module shows something else for it.
+    fn character(&mut self, kind: i64) -> Option<Window> {
+        let player = self.machine.state.campaign.player_troop;
+        let may = self.machine.may_open(CHARACTER, kind, player);
+        let own = Character::of_player(self).filter(|_| may);
+        own.map(Box::new).map(Window::Character)
+    }
+
     /// Opens the window that a script has asked for, see [`is_asked_for`].
     pub(crate) fn open_by_script(&mut self, operation: &str, values: &[Handed]) {
         let window = match operation {
             "change_screen_notes" => Some(Window::Notes(Notes::at(self, values))),
             "change_screen_options" => Some(Window::Options),
-            _ => Character::of_player(self).map(Box::new).map(Window::Character),
+            _ => self.character(VIEWED),
         };
         window.into_iter().for_each(|window| self.open_window(window, true));
     }

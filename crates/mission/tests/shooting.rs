@@ -4,8 +4,8 @@ use glam::{Mat3, Vec2, Vec3};
 use openwarband_assets as assets;
 use openwarband_mission::{
     Able, Actions, AgentId, Arrival, Attack, Blow, Capsule, Clips, Figure, Frame, Gear, Ground,
-    Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side, Skeleton,
-    Touch, Way, behavior,
+    Handled, Hurts, Item, ItemKind, Kind, Law, Level, Mission, Origin, Rulebook, STEP, Side,
+    Skeleton, Touch, Way, behavior,
 };
 use std::sync::Arc;
 
@@ -383,4 +383,21 @@ fn an_arrow_goes_through_as_many_as_a_script_says_and_lies_there_as_long() {
     };
     // Nobody is hit twice by the same one.
     assert_eq!((hits(0), hits(3)), ((1, 0, 0), (1, 1, 0)));
+}
+
+#[test]
+fn it_is_told_when_somebody_loads_his_weapon_and_when_he_is_kept_from_it() {
+    let mut mission = field(500.0, &[CROSSBOW, BOLTS, SWORD], &[]);
+    shoot(&mut mission, 0, 0.3, 1.6);
+    go(&mut mission, 0.4);
+    mission.wield(0, Some(2));
+    go(&mut mission, 1.0);
+    let loads = |mission: &mut Mission| -> Vec<Handled> {
+        let all = mission.take_handled().into_iter().map(|(_, what)| what);
+        all.filter(|what| matches!(what, Handled::Reloads(_))).collect()
+    };
+    assert_eq!(loads(&mut mission), [Handled::Reloads(true), Handled::Reloads(false)]);
+    mission.wield(0, Some(0));
+    go(&mut mission, 2.0);
+    assert_eq!(loads(&mut mission), [Handled::Reloads(true), Handled::Reloads(false)]);
 }

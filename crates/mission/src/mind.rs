@@ -998,8 +998,13 @@ impl Mission {
                 self.agents.lives[id].status = Status::Routed;
                 self.note(id, Handled::Routed);
                 self.agents.there[id] = false;
-                if let Some(horse) = self.agents.riding[id].horse {
-                    self.agents.there[horse] = false;
+                // His horse goes with him, and its rider with a horse.
+                let riding = self.agents.riding[id];
+                for other in [riding.horse, riding.rider].into_iter().flatten() {
+                    if std::mem::replace(&mut self.agents.there[other], false) {
+                        self.agents.lives[other].status = Status::Routed;
+                        self.note(other, Handled::Routed);
+                    }
                 }
             }
         }

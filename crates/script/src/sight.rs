@@ -563,6 +563,10 @@ fn holder(m: &Machine) -> Option<Holder> {
     let first = prop.or(happening.values.first().copied())?;
     match happening.place? {
         Place::Prop(_) => Some(Holder::Prop(first)),
+        // One that lies on the ground is a thing of the scene.
+        Place::Item(_) if happening.kind == ON_INIT_ITEM && prop.is_some() => {
+            Some(Holder::Prop(first))
+        }
         Place::Item(kind) if happening.kind == ON_INIT_ITEM => {
             Some(Holder::Item { agent: first, kind })
         }

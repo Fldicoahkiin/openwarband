@@ -74,6 +74,12 @@ fn nearest(a: [Vec3; 2], b: [Vec3; 2]) -> (f32, f32) {
     (s, t)
 }
 
+/// How far two lines are from each other where they are nearest.
+pub(crate) fn apart(a: [Vec3; 2], b: [Vec3; 2]) -> f32 {
+    let (on_a, on_b) = nearest(a, b);
+    a[0].lerp(a[1], on_a).distance(b[0].lerp(b[1], on_b))
+}
+
 /// Where something thick, such as a blade, touches a body whose bones are here. The answer is the capsule
 /// that it is deepest in, and the place on the blade.
 pub fn touches(
