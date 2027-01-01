@@ -8,6 +8,7 @@ use crate::{
     lay::lay,
     log::within,
     look::{self, Root},
+    patch::import,
     setup::{Wish, check_name},
     tables::Tables,
     things,
@@ -222,6 +223,13 @@ pub const COMMANDS: &[Command] = &[
         Needs::Export,
         "Writes a module of its own with everything in it, which also runs in WSE2.",
         "全部合在一起，写成一个普通的模组，WSE2 也能用。",
+    ),
+    command(
+        "import",
+        "FOLDER",
+        Needs::Export,
+        "Makes a plugin of files that are meant to be copied over the module, such as another troops.txt.",
+        "把要拿去覆盖剧本的文件（例如改过的 troops.txt）变成一个插件。",
     ),
 ];
 
@@ -663,6 +671,20 @@ impl Desk {
             }
             "agree" | "refuse" => self.decide(rest, name == "agree"),
             "saves" => self.saves(),
+            "import" => {
+                let folder = PathBuf::from(rest);
+                if !folder.is_dir() {
+                    let what = say!("there is no such folder", "没有这个文件夹");
+                    return Err(Problem::new(0, what).in_file(rest));
+                }
+                let Some(plugins) = self.places.plugins.last() else {
+                    return Err(Problem::new(
+                        0,
+                        say!("there is no folder for plugins", "没有放插件的文件夹"),
+                    ));
+                };
+                import(&self.base(), &folder, plugins)
+            }
             _ => {
                 check_name(rest)?;
                 let laid = self.laid()?;

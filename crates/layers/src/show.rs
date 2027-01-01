@@ -11,6 +11,8 @@ use openwarband_module::{Block, Row, Shape, Size, Value, What};
 
 /// The longest line that is not divided.
 const WIDE: usize = 100;
+/// What nobody can change in a thing.
+pub const FIXED: [&str; 3] = ["id", "number", "same_number"];
 
 pub fn value(
     tables: &mut Tables,
@@ -58,7 +60,8 @@ fn list(tables: &mut Tables, file: &str, lists: &[&str], field: &str, rows: &[Ro
     braces(&rows)
 }
 
-fn shape(tables: &mut Tables, file: &str, lists: &[&str]) -> Option<(Shape, Size)> {
+/// What the rows of a list have in them, and how many there are.
+pub fn shape(tables: &mut Tables, file: &str, lists: &[&str]) -> Option<(Shape, Size)> {
     let mut shape =
         tables.table(openwarband_module::names().find(|own| *own == file)?).ok()?.shape();
     let mut size = Size::Free;
@@ -70,7 +73,7 @@ fn shape(tables: &mut Tables, file: &str, lists: &[&str]) -> Option<(Shape, Size
 }
 
 /// Lists that authors change by names.
-fn keyed(tables: &mut Tables, file: &str, list: &str, rows: &[Row]) -> Option<Vec<String>> {
+pub fn keyed(tables: &mut Tables, file: &str, list: &str, rows: &[Row]) -> Option<Vec<String>> {
     let number = |row: &Row| row.whole("points").unwrap_or(0);
     Some(match (file, list) {
         ("troops.txt", "skills") => {
@@ -109,7 +112,7 @@ fn keyed(tables: &mut Tables, file: &str, list: &str, rows: &[Row]) -> Option<Ve
 }
 
 /// A row of a list: its values one after the other if it has nothing else.
-fn element(tables: &mut Tables, file: &str, lists: &[&str], own: &Row) -> String {
+pub fn element(tables: &mut Tables, file: &str, lists: &[&str], own: &Row) -> String {
     let simple = |value: &Value| !matches!(value, Value::Rows(_) | Value::Block(_));
     let fields: Vec<_> = own.0.iter().filter(|(name, _)| !name.starts_with('(')).collect();
     if !fields.iter().all(|(_, value)| simple(value)) {
@@ -124,7 +127,7 @@ fn element(tables: &mut Tables, file: &str, lists: &[&str], own: &Row) -> String
 }
 
 /// A text of Lua.
-fn quoted(text: &str) -> String {
+pub fn quoted(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
@@ -166,7 +169,7 @@ pub fn operations(tables: &mut Tables, block: &Block) -> String {
 }
 
 /// Something in braces, in one line if it is short.
-fn braces(parts: &[String]) -> String {
+pub fn braces(parts: &[String]) -> String {
     let length: usize = parts.iter().map(|part| part.len() + 2).sum();
     if parts.is_empty() {
         return "{}".into();
@@ -181,14 +184,17 @@ fn braces(parts: &[String]) -> String {
 
 /// A row with the names of its fields. Those of things leave out what nobody can change.
 pub fn row(tables: &mut Tables, file: &str, lists: &[&str], row: &Row) -> String {
-    let fixed = ["id", "number", "same_number"];
-    let parts: Vec<_> = (row.0.iter())
+    braces(&fields(tables, file, lists, row))
+}
+
+/// The fields of a row that somebody can change, each with its value.
+pub fn fields(tables: &mut Tables, file: &str, lists: &[&str], row: &Row) -> Vec<String> {
+    (row.0.iter())
         .filter(|(name, _)| !name.starts_with('('))
-        .filter(|(name, _)| lists.len() != 1 || !fixed.contains(name))
+        .filter(|(name, _)| lists.len() != 1 || !FIXED.contains(name))
         .map(|(name, own)| {
             let shown = value(tables, file, lists, name, own);
             format!("{} = {shown}", shown_field(name))
         })
-        .collect();
-    braces(&parts)
+        .collect()
 }

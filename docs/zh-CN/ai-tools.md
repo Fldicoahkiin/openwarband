@@ -243,7 +243,7 @@
 
 | | | |
 |---|---|---|
-| `line` | 文字，可以不写 | `list`、`conflicts`、`who itm_sword.value`、`show trp_knight`、`find sword`、`on 插件`、`off 插件`、`before 插件 另一个`、`after 插件 另一个`、`setups`、`new 配置`、`use 配置`、`saves`，编辑权限还有 `export 模组`。不写是 `list`。 |
+| `line` | 文字，可以不写 | `list`、`conflicts`、`who itm_sword.value`、`show trp_knight`、`find sword`、`on 插件`、`off 插件`、`before 插件 另一个`、`after 插件 另一个`、`setups`、`new 配置`、`use 配置`、`saves`，编辑权限还有 `export 模组` 和 `import 文件夹`。不写是 `list`。 |
 
 返回一张表。每个命令回答的不一样。
 

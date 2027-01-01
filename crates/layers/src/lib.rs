@@ -25,6 +25,7 @@ mod lay;
 mod log;
 mod look;
 mod manifest;
+mod patch;
 mod path;
 mod rules;
 mod setup;

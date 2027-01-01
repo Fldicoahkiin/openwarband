@@ -250,3 +250,38 @@ fn what_the_pages_show_works() {
     assert_eq!(found.plugins.len(), 12);
     fs::remove_dir_all(made).unwrap();
 }
+
+/// The tables of each module as if somebody wanted them copied over each other one. The plugin that is made of them
+/// gives the same things.
+#[test]
+#[ignore = "needs OPENWARBAND_MODULES"]
+fn the_tables_of_one_module_become_a_plugin_for_another() {
+    for module in modules() {
+        for other in modules().into_iter().filter(|other| *other != module) {
+            let [name, patch] = [&module, &other]
+                .map(|path| path.file_name().unwrap().to_string_lossy().into_owned());
+            let game = made("import");
+            copy_tables(&module, &game.join("Modules").join(&name));
+            copy_tables(&other, &game.join("patch"));
+            let places = Places {
+                game: game.clone(),
+                module: name.clone(),
+                plugins: vec![game.join("plugins")],
+                setups: Some(game.join("setups")),
+                ..Places::default()
+            };
+            let start = std::time::Instant::now();
+            let mut desk = Desk::open(places).unwrap();
+            let line = format!("import {}", game.join("patch").display());
+            let answer = desk.ask(&line, &Who::Player);
+            let answer = answer.unwrap_or_else(|problem| panic!("{patch} over {name}: {problem}"));
+            let unlike = answer.get("unlike");
+            println!(
+                "{patch} over {name} in {:?}: {} changes, unlike {unlike:?}",
+                start.elapsed(),
+                answer["changes"]
+            );
+            fs::remove_dir_all(game).unwrap();
+        }
+    }
+}

@@ -2,7 +2,7 @@
 
 mod support;
 
-use openwarband_layers::Effect;
+use openwarband_layers::{Desk, Effect, Places, Who};
 use openwarband_module::Translation;
 use support::{Small, ids, operations, row, table};
 
@@ -367,6 +367,93 @@ fn a_folder_with_nothing_but_translations_or_textures_is_a_plugin() {
     assert_eq!(names, ["textures/wood.dds"]);
     let [(who, what)] = &laid.notes[..] else { panic!("{:?}", laid.notes) };
     assert!(who == "wood" && what.contains("module.ini"), "{who}: {what}");
+}
+
+/// A copy of the tables of the module with a plugin in it, as somebody would share it.
+fn shared(small: &Small, id: &str, changes: &str) {
+    small.plugin(id, changes);
+    let laid = small.lay();
+    assert!(laid.refused.is_empty(), "{:?}", laid.refused);
+    for (name, _) in laid.folder.over() {
+        let text = String::from_utf8(laid.folder.read(name).unwrap()).unwrap();
+        small.write(&format!("patch/Modules/Small/{name}"), &text);
+    }
+    std::fs::remove_dir_all(small.game.join("plugins").join(id)).unwrap();
+}
+
+fn imported(small: &Small) -> (serde_json::Map<String, serde_json::Value>, String) {
+    let places = Places {
+        game: small.game.clone(),
+        module: "Small".into(),
+        plugins: vec![small.game.join("plugins")],
+        setups: Some(small.game.join("setups")),
+        ..Places::default()
+    };
+    let line = format!("import {}", small.game.join("patch").display());
+    let answer = Desk::open(places).unwrap().ask(&line, &Who::Player).unwrap();
+    let file = small.game.join("plugins/patch/changes.lua");
+    (answer, std::fs::read_to_string(file).unwrap_or_default())
+}
+
+#[test]
+fn whole_tables_become_a_plugin_with_only_what_is_different() {
+    let small = Small::new("import");
+    shared(
+        &small,
+        "theirs",
+        r#"return {
+            itm_sword = { value = 900 },
+            trp_moon_guard = { like = "trp_knight", name = "Moon Guard", level = 31 },
+            trp_knight = { items = { add = { "itm_bread" } } },
+            script_game_start = { run = { { "assign", "$g_moons", 3 } } },
+        }"#,
+    );
+    let wanted = small.lay();
+    let (answer, text) = imported(&small);
+    assert_eq!(answer.get("unlike"), None, "{answer:?}");
+    assert_eq!(answer["changes"], 3, "{answer:?}\n{text}");
+    assert_eq!(answer["new"]["some"][0], "trp_moon_guard");
+    assert!(text.contains("itm_sword = { value = 900 }"), "{text}");
+    assert!(text.contains(r#"trp_knight = { items = { add = { "itm_bread" } } }"#), "{text}");
+    assert!(wanted.order.is_empty());
+    let laid = small.lay();
+    assert!(laid.refused.is_empty(), "{:?}", laid.refused);
+    assert_eq!(row(&laid, "item_kinds1.txt", "items", "itm_sword").whole("value"), Some(900));
+    assert_eq!(row(&laid, "troops.txt", "troops", "trp_moon_guard").whole("level"), Some(31));
+}
+
+#[test]
+fn things_are_compared_by_their_names_and_not_by_their_numbers() {
+    let small = Small::new("import-numbers");
+    let read = |file: &str| std::fs::read_to_string(small.module().join(file)).unwrap();
+    // In these files the bread comes before the sword, and so each has the number of the other.
+    let items = read("item_kinds1.txt");
+    let mut parts: Vec<_> = items.split("\n\n").collect();
+    parts.swap(1, 2);
+    small.write("patch/item_kinds1.txt", &parts.join("\n\n"));
+    let troops = read("troops.txt").replace("  1 0 2 0 -1", "  2 0 1 0 -1");
+    let troops = troops.replace("  1 0 -1 0 -1", "  2 0 -1 0 -1").replace(" Knights ", " Riders ");
+    small.write("patch/troops.txt", &troops);
+    let (answer, text) = imported(&small);
+    assert_eq!(text, "return {\n\ttrp_knight = { plural = \"Riders\" },\n}\n", "{answer:?}");
+    assert_eq!(answer.get("unlike"), None);
+}
+
+#[test]
+fn files_that_change_nothing_make_no_plugin() {
+    let small = Small::new("import-nothing");
+    let troops = std::fs::read_to_string(small.module().join("troops.txt")).unwrap();
+    small.write("patch/troops.txt", &troops);
+    let places = Places {
+        game: small.game.clone(),
+        module: "Small".into(),
+        plugins: vec![small.game.join("plugins")],
+        setups: Some(small.game.join("setups")),
+        ..Places::default()
+    };
+    let line = format!("import {}", small.game.join("patch").display());
+    assert!(Desk::open(places).unwrap().ask(&line, &Who::Player).is_err());
+    assert!(!small.game.join("plugins/patch").exists());
 }
 
 #[test]

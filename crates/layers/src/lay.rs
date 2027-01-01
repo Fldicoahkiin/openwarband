@@ -27,7 +27,7 @@ const MOST_KEPT: usize = 100_000;
 const MOST_SOURCES: usize = 200;
 
 /// The folders of a module that a plugin can add files to, with what these end with.
-const BRINGS: [(&str, &[&str]); 6] = [
+pub(crate) const BRINGS: [(&str, &[&str]); 6] = [
     ("Resource", &["brf"]),
     ("Textures", &["dds"]),
     ("Sounds", &["ogg", "wav", "mp3"]),
@@ -109,8 +109,8 @@ fn no_plugin(folder: &Path) -> Option<Problem> {
             "它带着整份 {table}，会盖掉别人在里面的全部改动"
         );
         let hint = say!(
-            "A plugin says in changes.lua only what it changes.",
-            "插件只在 changes.lua 里写改了什么。"
+            "Put it elsewhere and use `import`, which makes a plugin of it.",
+            "把它挪到别处，用 `import` 变成插件。"
         );
         Problem::new(0, what).hint(hint)
     })

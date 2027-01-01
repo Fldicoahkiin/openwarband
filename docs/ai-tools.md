@@ -243,7 +243,7 @@ Tells which plugins lie over the module, who has changed what, and where they co
 
 | | | |
 |---|---|---|
-| `line` | text, may be left out | `list`, `conflicts`, `who itm_sword.value`, `show trp_knight`, `find sword`, `on PLUGIN`, `off PLUGIN`, `before PLUGIN OTHER`, `after PLUGIN OTHER`, `setups`, `new SETUP`, `use SETUP`, `saves` or, for editing, `export MODULE`. `list` if left out. |
+| `line` | text, may be left out | `list`, `conflicts`, `who itm_sword.value`, `show trp_knight`, `find sword`, `on PLUGIN`, `off PLUGIN`, `before PLUGIN OTHER`, `after PLUGIN OTHER`, `setups`, `new SETUP`, `use SETUP`, `saves` or, for editing, `export MODULE` and `import FOLDER`. `list` if left out. |
 
 Gives a table. It depends on the command.
 

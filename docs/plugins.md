@@ -11,6 +11,7 @@ To change the price of a bow in Prophesy of Pendor or to add a kind of soldier, 
 - [Operations in scripts and triggers](#operations)
 - [Talks and menus](#talks)
 - [Models, textures, sounds, scenes and translations](#files)
+- [Files that are copied over a module](#import)
 - [Order and conflicts](#order)
 - [Setups and saved games](#setups)
 - [With Mod Organizer 2](#mod-organizer)
@@ -235,9 +236,23 @@ moon_guard/
 
 A file with the name of one in the module counts instead of it, and so does a mesh in an archive. Names of files have no spaces.
 
-A folder that has nothing but these, such as a translation or a set of textures, is a plugin without another line. Whole tables such as `troops.txt` do not work in a plugin, and neither does a `module.ini`; `list` says so.
+A folder that has nothing but these, such as a translation or a set of textures, is a plugin without another line. Whole tables such as `troops.txt` do not work in a plugin, and neither does a `module.ini`; `list` says so, and [`import`](#import) makes changes of them.
 
 - [ ] The engine does not play the `Sounds` and `Music` of modules yet. Those of plugins are heard as soon as it does.
+
+<a id="import"></a>
+## Files that are copied over a module
+
+Many small mods for Warband are a few files, such as another `troops.txt`, that replace those of the module. Two of them cannot be used together, and nobody sees what they change. `import` makes a plugin of them:
+
+```sh
+openwarband layers --game C:\Warband --module Native import "D:\Downloads\Better Troops"
+```
+
+- It compares the files with the module by names and writes only what is different into `changes.lua`. Textures, models, scenes and translations come along, and those that the module has already stay out.
+- The plugin goes into the folder of the plugins and works like any other: it can be switched off, and `conflicts` says where it contradicts others. The module and the folder stay as they are.
+- New things come behind those of the module, whatever number they had in the files.
+- The answer says how many things are changed, new or removed. When more than half of a table is different, the files were probably made for another version of the module and would bring that one back; a note says so. Look into `changes.lua` then, and take out what does not belong to the mod.
 
 <a id="order"></a>
 ## Order and conflicts
@@ -333,10 +348,11 @@ On the command line it is `openwarband layers COMMAND`, in Lua `plugin.layers("C
 | `setups`, `new NAME`, `use NAME` | Lists the setups, makes another one like the present one, and takes one from the next start |
 | `saves` | Which plugins each saved game had, and what is different now |
 | `export MODULE` | [A module of its own](#export) |
+| `import FOLDER` | [Makes a plugin of files that are copied over a module](#import) |
 
 Switches and orders count from the next start.
 
-The Lua code of a plugin can only look. `plugin.layers("off other")` changes nothing and leaves a request, which is carried out after the player has said `agree` on the command line. AI has the tool only with `test` access, and `export` needs `editor`. AI also only leaves a request when its command would switch on a plugin with code, or make one loadable that could not be loaded before: by switching on what it needs or off what stands in its way, by another order, or by another setup. In `asked`, `runs` says which ones they are, and `print` is a fingerprint of all their files. `agree` is only for the player. When a file has changed, the request gets another number, and the old one is void.
+The Lua code of a plugin can only look. `plugin.layers("off other")` changes nothing and leaves a request, which is carried out after the player has said `agree` on the command line. AI has the tool only with `test` access, and `export` and `import` need `editor`. AI also only leaves a request when its command would switch on a plugin with code, or make one loadable that could not be loaded before: by switching on what it needs or off what stands in its way, by another order, or by another setup. In `asked`, `runs` says which ones they are, and `print` is a fingerprint of all their files. `agree` is only for the player. When a file has changed, the request gets another number, and the old one is void.
 
 <a id="export"></a>
 ## A module of its own

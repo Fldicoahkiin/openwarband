@@ -154,6 +154,17 @@ impl Tables {
         Some(if nth == 0 { name } else { format!("{name}#{}", nth + 1) })
     }
 
+    /// Gives a thing another name in its table.
+    pub fn rename(&mut self, kind: &'static Kind, at: usize, id: &str) -> Result<(), Problem> {
+        if let Some(own) = self.table_mut(kind.file)?.row_mut(kind.list, at)
+            && let Some(value) = own.get_mut("id")
+        {
+            *value = Value::Text(Text::from(id));
+        }
+        self.places.remove(kind.file);
+        Ok(())
+    }
+
     pub fn row(&mut self, file: &'static str, list: &str, at: usize) -> Result<Row, Problem> {
         let row = self.table(file)?.rows(list).get(at).cloned();
         row.ok_or_else(|| {
