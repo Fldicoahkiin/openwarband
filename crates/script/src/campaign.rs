@@ -3,7 +3,6 @@
 
 use crate::{
     armies::Override,
-    dressing::Astray,
     faces::Face,
     map::Map,
     shown::Shown,
@@ -514,7 +513,9 @@ pub struct Campaign {
     pub log: Log,
     /// What the player has in front of him.
     pub shown: Shown,
-    pub(crate) astray: Astray,
+    /// The things of the player as they were when the mission began that goes on. He gets them back behind it. What is
+    /// gone for good is gone from these.
+    pub(crate) kept: Option<Vec<Option<Thing>>>,
 }
 
 /// A kind of item.

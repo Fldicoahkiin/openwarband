@@ -4,8 +4,8 @@
 //! the air slows it with the square of its speed, and how far shots go astray, is not known from any source.
 
 use crate::{
-    Actions, AgentId, Attack, Blow, CONFIG, Defence, Ground, Hurts, Item, ItemKind, ItemType,
-    Mission, Start, Struck, ThingId, Way,
+    Actions, AgentId, Attack, Blow, CONFIG, Defence, Ground, Handled, Hurts, Item, ItemKind,
+    ItemType, Mission, Start, Struck, ThingId, Way,
     fight::{self, soaked},
     itp, shape,
     step::{STEP, Squares},
@@ -310,6 +310,11 @@ impl Mission {
             let gear = &mut self.agents.gear[id];
             gear.items[place] = None;
             gear.held[0] = None;
+        }
+        let is_gone =
+            |kind: &ItemKind| kind.what == ItemType::Thrown && kind.has(itp::REMOVE_ON_USE);
+        if missile.of(&self.rules.items).is_some_and(is_gone) {
+            self.note(id, Handled::Spent(missile));
         }
         let look = self.agents.bodies[id].look;
         let which = match weapon.of(&self.rules.items).map(|kind| kind.what) {

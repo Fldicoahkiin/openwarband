@@ -1,6 +1,6 @@
 //! What somebody of a troop brings with him.
 
-use crate::{Gear, ITEM_SLOTS, Item, ItemKind, ItemType, WEAPON_SLOTS, itp};
+use crate::{Gear, Item, ItemKind, ItemType, WEAPON_SLOTS, itp};
 
 /// `grc_` in `header_mission_templates.py`.
 const INFANTRY: i32 = 0;
@@ -11,15 +11,6 @@ const CAVALRY: i32 = 2;
 const NO_FULL_HELMET: i64 = 0x200;
 
 impl Gear {
-    /// Whoever comes brings what is in the first places of his troop.
-    pub fn worn(kinds: &[ItemKind], things: &[Option<(u32, i32)>]) -> Self {
-        let mut gear = Self::default();
-        for (place, thing) in gear.items.iter_mut().zip(things).take(ITEM_SLOTS) {
-            *place = thing.map(|(kind, modifier)| Item::new(kinds, kind, modifier));
-        }
-        gear
-    }
-
     /// Gives him other things in the places that `bits` name, by `af_override_` in `header_mission_templates.py`: each of
     /// them gets the first of `items` that belongs there and that no place before it has got, or nothing.
     pub fn replace(&mut self, kinds: &[ItemKind], bits: i64, items: &[u32]) {

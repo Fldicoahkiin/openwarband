@@ -103,6 +103,8 @@ pub struct Shown {
     /// What they take of the memory.
     #[serde(skip)]
     pub(crate) made_bytes: usize,
+    /// The player has put a battle together, and there is no campaign around it.
+    pub(crate) is_custom: bool,
     /// Losses in the present mission are real ones.
     pub battle_counts: bool,
     /// The party in which soldiers are for hire.
@@ -124,6 +126,7 @@ impl Machine {
         if self.answers.is_none() {
             self.prepare_troops();
         }
+        self.state.campaign.shown.is_custom = false;
         if let Some(script) = self.program().named("game_start") {
             self.run(script, &[]);
         }
@@ -140,6 +143,7 @@ impl Machine {
         if self.answers.is_none() {
             self.prepare_troops();
         }
+        self.state.campaign.shown.is_custom = true;
         if let Some(script) = self.program().named("game_quick_start") {
             self.run(script, &[]);
         }
@@ -182,7 +186,7 @@ impl Machine {
         }
         // A scene that was broken off did not come to its end.
         if self.mission.is_none() {
-            self.undo_scene();
+            self.give_back();
         }
         self.open_anew();
         self.settle();

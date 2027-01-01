@@ -4,9 +4,10 @@
 use crate::{
     Position,
     armies::{SCENE_SOURCE, VISITOR_SOURCE},
-    campaign::{AT_HAND, Troop, open},
+    campaign::{Troop, open},
     dealing::{GoodsKind, IS_MERCHANT, PeopleKind},
     decide::rule_scripts,
+    dressing::gear_of,
     machine::{Machine, Source},
     online::{Role, Setting},
     scenes::SceneState,
@@ -264,6 +265,7 @@ impl Machine {
         }
         self.mission = Some(Box::new(mission));
         self.missions += 1;
+        self.keep_things();
         self.struck.clear();
         self.armies.dismiss();
         // Those of the mission before are gone.
@@ -550,6 +552,7 @@ impl Machine {
             self.weigh(&mut blow);
             self.tell_blow(place, &blow);
         }
+        self.watch_horse();
         self.tell_props();
         self.tell_steps();
         self.tell_footsteps(place);
@@ -579,6 +582,14 @@ impl Machine {
                 Handled::Reloads(false) => (ON_END_RELOADING, vec![]),
                 Handled::Routed => {
                     self.tell_routed(place, id);
+                    continue;
+                }
+                Handled::Broken(shield) => {
+                    self.lose_shield(id, shield);
+                    continue;
+                }
+                Handled::Spent(item) => {
+                    self.use_up(id, item);
                     continue;
                 }
             };
@@ -827,11 +838,7 @@ impl Machine {
         let Some(rules) = self.mission.as_ref().map(|mission| mission.rules.clone()) else {
             return true;
         };
-        let thing = |thing: &Option<crate::Thing>| {
-            thing.and_then(|t| Some((u32::try_from(t.item).ok()?, t.modifier as i32)))
-        };
-        let things: Vec<_> = troop.things.iter().take(AT_HAND).map(thing).collect();
-        let mut gear = Gear::worn(&rules.items, &things);
+        let mut gear = gear_of(&troop.things, &rules.items);
         if let Some(record) = who.record {
             record.dress(&mut gear, &rules.items);
         }
@@ -863,7 +870,7 @@ impl Machine {
         };
         let alarmed = who.record.is_some_and(|record| record.mind & START_ALARMED != 0);
         let is_online = who.player.is_some();
-        self.let_come(arrival, horse, who.player, |mission, id| {
+        let came = self.let_come(arrival, horse, who.player, |mission, id| {
             mission.agents.minds[id].alarmed = alarmed;
             // Nobody else has anything in his hands until he takes it.
             if alarmed || is_online {
@@ -875,7 +882,11 @@ impl Machine {
                     team.leader = Some(id);
                 }
             }
-        })
+        });
+        if is_player {
+            self.note_brought();
+        }
+        came
     }
 
     /// Tells the triggers of an item that somebody has it now, by its place among his things.

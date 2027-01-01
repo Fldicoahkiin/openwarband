@@ -3,6 +3,7 @@
 use crate::{
     armies::SCENE_SOURCE,
     battle::{APART, Comes, ROW, ROWS_APART, Record},
+    dressing::Brought,
     machine::{Does, Given, Machine},
 };
 use glam::Vec3;
@@ -37,6 +38,8 @@ pub(crate) struct SceneState {
     shifted: BTreeMap<i64, (Frame, i64)>,
     /// Who touches which prop.
     pub touching: BTreeSet<(AgentId, ThingId)>,
+    /// What the player came with.
+    pub brought: Brought,
 }
 
 impl SceneState {

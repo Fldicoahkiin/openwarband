@@ -56,6 +56,10 @@ pub enum Handled {
     Reloads(bool),
     /// He has fled from the field.
     Routed,
+    /// His shield could take no more.
+    Broken(Item),
+    /// He has thrown one of these, which nobody gets back: `itp_remove_item_on_use`.
+    Spent(Item),
 }
 
 /// Something in his hands that he is putting away.

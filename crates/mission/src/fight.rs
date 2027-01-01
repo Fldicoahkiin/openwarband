@@ -4,9 +4,9 @@
 //! touches on its way. Whoever is hit does what `actions.txt` has for the place and the side.
 
 use crate::{
-    Actions, AgentId, Attack, CONFIG, Capsule, Channel, Clips, Defence, Frame, Ground, Hurts, Item,
-    ItemKind, ItemType, Kind, Mission, Pose, Skeleton, Start, Status, Struck, Touch, itp, ride,
-    shape,
+    Actions, AgentId, Attack, CONFIG, Capsule, Channel, Clips, Defence, Frame, Ground, Handled,
+    Hurts, Item, ItemKind, ItemType, Kind, Mission, Pose, Skeleton, Start, Status, Struck, Touch,
+    itp, ride, shape,
     shoot::{self, Shot},
     step::{STEP, Squares, each},
 };
@@ -1077,9 +1077,11 @@ impl Mission {
         let place = gear.held[1].map(usize::from).filter(|_| has_shield && !gear.shield_holds);
         if let Some(item) = place.and_then(|place| gear.items[place].as_mut()) {
             item.hit_points = item.hit_points.saturating_sub(damage.round() as i32);
-            if item.hit_points <= 0 {
+            let shield = *item;
+            if shield.hit_points <= 0 {
                 gear.items[place.unwrap_or_default()] = None;
                 gear.held[1] = None;
+                self.note(id, Handled::Broken(shield));
             }
         }
     }
