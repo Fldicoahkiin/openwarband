@@ -6,7 +6,7 @@
 -- for food.
 --
 -- `carried` and `carried_modifier` are what the player holds at the pointer. `about` has the lines about the thing under
--- it, with `text` and `colour`, and `has_about` is 1 if there are any. `name`, `money`, `person` and the lines of `armor`
+-- it, with `text`, `scale` and `colour`, and `has_about` is 1 if there are any. `name`, `money`, `person` and the lines of `armor`
 -- with `text` are about the player. The same with `their_` is about the other side. `is_companion` and `trades` say
 -- what it is, and `owes` what has to be paid in the end.
 --
@@ -148,5 +148,5 @@ return {
 	-- At the pointer.
 	{ "view", item = "{carried}", modifier = "{carried_modifier}", follows = true, at = { -88, -88 }, size = { 176, 175.2 } },
 	{ "box", name = "about", when = { has_about = 1 }, frame = true, follows = true, flow = "down", step = 24, at = { 0, 27 },
-		each = { "text", text = "{text}", align = "center", colour = "{colour}" } },
+		each = { "text", text = "{text}", align = "center", scale = "{scale}", colour = "{colour}" } },
 }

@@ -2,6 +2,7 @@
 //! like stands in files of their names, see `docs/screens.md`. Here is what they are given and what their buttons do.
 //! What changes the campaign is done by [`openwarband_script::DEEDS`].
 
+mod about;
 mod address;
 mod character;
 mod escape;

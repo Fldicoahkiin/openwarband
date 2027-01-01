@@ -152,7 +152,7 @@ What `inventory` is given:
 | `bag`, `theirs` | The places of both sides, a line for each: `item`, which is -1 where nothing lies, `modifier`, `name` and `is_empty` |
 | `own_0` to `own_9`, `their_0` to `their_8` | The items at hand: four weapons, the head, the body, the feet, the hands, the horse and the food. The same with `_modifier`, `_name` and `_is_empty` behind it |
 | `carried`, `carried_modifier` | What the player holds at the pointer, or -1 |
-| `has_about`, `about` | Whether a thing lies under the pointer, and the lines about it with `text` and `colour` |
+| `has_about`, `about` | Whether a thing lies under the pointer, and the lines about it with `text`, `scale` and `colour` |
 | `name`, `money`, `person`, `armor` | About the player. `armor` has lines with `text`. The same with `their_` is about the other side |
 | `owes` | What has to be paid in the end |
 | `trades`, `is_companion`, `has_food` | 1 if it is so. `has_food` is whether there is a place for food |

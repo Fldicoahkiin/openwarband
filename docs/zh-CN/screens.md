@@ -152,7 +152,7 @@ return {
 | `bag`、`theirs` | 两边的格子，每格一行：`item`，空格是 -1；`modifier`、`name`、`is_empty` |
 | `own_0` 到 `own_9`、`their_0` 到 `their_8` | 穿戴和手持的：四件武器、头、身体、脚、手、马、食物。后面加 `_modifier`、`_name`、`_is_empty` 是它的其他几项 |
 | `carried`、`carried_modifier` | 鼠标上拿着的东西，没有是 -1 |
-| `has_about`、`about` | 鼠标下面有没有东西，和说明它的各行，每行有 `text` 和 `colour` |
+| `has_about`、`about` | 鼠标下面有没有东西，和说明它的各行，每行有 `text`、`scale` 和 `colour` |
 | `name`、`money`、`person`、`armor` | 玩家的名字、钱、人像和护甲，`armor` 每行有 `text`。前面加 `their_` 是另一边的 |
 | `owes` | 最后要付多少 |
 | `trades`、`is_companion`、`has_food` | 是的话为 1。`has_food` 是有没有食物栏位 |

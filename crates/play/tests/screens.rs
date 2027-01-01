@@ -92,7 +92,11 @@ fn game(folder: &Folder) -> Play {
 }
 
 fn game_with(folder: &Folder, settings: Option<PathBuf>) -> Play {
-    module().write(&folder.0.join("modules/Small"));
+    game_of(module(), folder, settings)
+}
+
+fn game_of(files: Small, folder: &Folder, settings: Option<PathBuf>) -> Play {
+    files.write(&folder.0.join("modules/Small"));
     let mut module = Module::open(&folder.0.join("modules/Small")).unwrap();
     module.first_menu = true;
     module.shelf = Some(Rc::new(Squares(font(), own_font())));
@@ -867,6 +871,171 @@ fn what_is_thrown_away_is_gone_when_the_player_has_agreed() {
     assert_eq!(now(&play), (0, true));
     click(&mut play, press(1));
     assert_eq!(now(&play), (0, false));
+}
+
+/// Things of every kind that has lines of its own. The numbers are like those of things in the original.
+fn wares() -> String {
+    const NEXT_IS_MELEE: i64 = 0x2000_0000;
+    const AGAINST_SHIELDS: i64 = 0x400_0000;
+    const NO_RELOAD_ON_HORSE: i64 = 0x10_0000;
+    const NOT_ON_HORSE: i64 = 0x1000_0000;
+    const UNBALANCED: i64 = 0x8_0000_0000;
+    const FOOD: i64 = 0x8_0000;
+    const PIERCES: i64 = 256;
+    // Weight, armour for the head, the body and the legs, difficulty, points, speed, speed of what it shoots, length,
+    // ammunition, thrust and swing.
+    let item = |name: &str, flags: i64, weight: f64, rest: [i64; 11]| {
+        let rest = rest.map(|own| own.to_string()).join(" ");
+        format!(
+            " itm_{name} {name} {name}s 1  {name} 0  {flags} 0 100 0 {weight} 100 {rest}\n 0\n0\n\n"
+        )
+    };
+    let all = [
+        item("Blade", 3, 2.25, [0, 0, 0, 9, 0, 98, 0, 101, 0, 26 + PIERCES, 37]),
+        item(
+            "Axes",
+            10 | NEXT_IS_MELEE | AGAINST_SHIELDS,
+            5.0,
+            [0, 0, 0, 0, 0, 99, 20, 53, 4, 35, 0],
+        ),
+        item("Axe", 2, 5.0, [0, 0, 0, 0, 0, 97, 0, 53, 0, 0, 32]),
+        item("Board", 7, 4.5, [0, 18, 0, 0, 290, 86, 80, 43, 0, 0, 0]),
+        item("Round", 7, 0.0, [0, 12, 0, 0, 200, 90, 0, 60, 0, 0, 0]),
+        item("Bread", 11 | FOOD, 30.0, [50, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0]),
+        item("Horse", 1, 0.0, [0, 10, 0, 2, 0, 44, 41, 0, 0, 18, 0]),
+        item(
+            "Crossbow",
+            9 | NO_RELOAD_ON_HORSE | NOT_ON_HORSE | UNBALANCED,
+            3.0,
+            [0, 0, 120, 0, 0, 43, 68, 90, 1, 49 + PIERCES, 0],
+        ),
+        item("Bolts", 6, 2.25, [0, 0, 0, 0, 0, 0, 0, 63, 29, 2, 0]),
+        item("Cap", 12, 1.0, [8, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
+    ];
+    format!("itemsfile version 3\n{}\n{}", all.len(), all.concat())
+}
+
+#[test]
+fn a_thing_under_the_pointer_is_told_about_line_by_line_as_in_the_original() {
+    let folder = Folder::new("screens-about");
+    let page = presses(
+        "{ \"box\", name = \"bag\", at = { 60, 300 }, size = { 200, 400 }, step = 40, flow = \"down\", scroll = true,
+            each = { \"button\", style = \"tab\", press = \"bag\", drag = true, reads = \"{name}\" } },
+         { \"box\", name = \"about\", at = { 500, 700 }, step = 24, flow = \"down\",
+            each = { \"text\", text = \"{text}\", scale = \"{scale}\", colour = \"{colour}\" } },",
+        &[],
+    );
+    folder.write("modules/Small/screens/inventory.lua", &page);
+    let extra = "store_script_param :item 1\nstore_script_param :number 2\n\
+        try_begin\neq :item itm_9\neq :number 0\nset_result_string \"Worn\"\n\
+        set_trigger_result 255\ntry_end";
+    let files = module()
+        .script("game_get_item_extra_text", extra)
+        .script("game_get_item_sell_price_factor", "set_trigger_result 50")
+        .file("item_kinds1.txt", |_| wares());
+    let mut play = game_of(files, &folder, None);
+    play.plugins.refresh();
+    click(&mut play, line(1));
+    let mut about = |item: i64, amount: i64| {
+        {
+            let mut world = play.plugins.world_mut();
+            let player = &mut world.module.as_mut().unwrap().machine.state.campaign.troops[0];
+            player.things = vec![None; AT_HAND];
+            player.things.push(Some(Thing { item, modifier: 0, amount }));
+            player.attributes[0] = 8;
+        }
+        tap(&mut play, "i");
+        for place in [[900.0, 100.0], [80.0, 680.0]] {
+            let now = play.clock().now();
+            play.input.moved(key("pointer"), place, now);
+            steps(&mut play, 2);
+        }
+        let lines: Vec<String> = {
+            let world = play.plugins.world();
+            let screens = world.module.as_ref().unwrap().machine.screens.screens();
+            let parts = screens.last().unwrap().parts().iter();
+            // Those of the box, as the page has them: what they say, how large, and in which colour.
+            let told = parts.filter(|part| part.at[0] == 500.0 && !part.text.is_empty());
+            told.map(|part| {
+                let [r, g, b, _] = part.color.unwrap();
+                let color = [r, g, b].map(|own| format!("{:02X}", (own * 255.0).round() as u8));
+                format!("{} {:.3} {}", part.text, part.scale[0] * 0.02, color.concat())
+            })
+            .collect()
+        };
+        tap(&mut play, "escape");
+        lines
+    };
+    assert_eq!(
+        about(0, 0),
+        [
+            "Blade 0.025 F0E0D0",
+            "Two-handed/One-handed 0.021 C0B0E0",
+            "Sell price: 50 0.024 CCBB33",
+            "Weight: 2.2 0.022 FFFFFF",
+            "Swing: 37c 0.024 FFB0A0",
+            "Thrust: 26p 0.024 FFB0A0",
+            "Speed rating: 98 0.024 FFFFFF",
+            "Weapon reach: 101 0.024 FFFFFF",
+            "Requires strength: 9 0.024 EE4444",
+        ]
+    );
+    // It can be held in another way, which is the next item, and one of the four is gone.
+    assert_eq!(
+        about(1, 3),
+        [
+            "Axes 0.025 F0E0D0",
+            "Thrown/One-handed 0.021 E0B0E0",
+            "(3 / 4) 0.024 FFFFFF",
+            "Sell price: 50 0.024 CCBB33",
+            "Weight: 5.0 0.022 FFFFFF",
+            "Ranged: 35c 0.024 FFB0A0",
+            "Speed rating: 99 0.024 FFFFFF",
+            "One-handed 0.021 C0B0E0",
+            "Swing: 32c 0.024 FFB0A0",
+            "Speed rating: 97 0.024 FFFFFF",
+            "Bonus against shields 0.024 BBFF22",
+        ]
+    );
+    let rest = |lines: Vec<String>| lines[1..].join(", ").replace(" 0.024 FFFFFF", "");
+    let price = "Sell price: 50 0.024 CCBB33";
+    assert_eq!(
+        rest(about(3, 120)),
+        format!(
+            "(120 / 290), {price}, Weight: 4.5 0.022 FFFFFF, Resistance: 18, Size: 43x80, Speed rating: 86"
+        )
+    );
+    assert_eq!(
+        rest(about(4, 0)),
+        format!("(200 / 200), {price}, Resistance: 12, Size: 60, Speed rating: 90")
+    );
+    assert_eq!(
+        rest(about(5, 7)),
+        "(7 / 30), Sell price: 50 0.024 CCBB33, Weight: 30.0 0.022 FFFFFF, +1.0 to party morale 0.024 A0F0B0"
+    );
+    assert_eq!(
+        rest(about(6, 0)),
+        format!(
+            "{price}, Armor: 10 0.024 DDDDFF, Speed: 41, Maneuver: 44, Charge: 18, Hit Points: 100/100, Requires Some: 2 0.024 EE4444"
+        )
+    );
+    assert_eq!(
+        rest(about(7, 0)),
+        format!(
+            "{price}, Weight: 3.0 0.022 FFFFFF, Damage: 49p 0.024 FFB0A0, Accuracy: 100 0.024 EEBBFE, Speed rating: 43, Cannot be used on horseback 0.024 FF6600, Unbalanced 0.024 EE8800"
+        )
+    );
+    assert_eq!(
+        rest(about(8, 0)),
+        format!("(29 / 29), {price}, Weight: 2.2 0.022 FFFFFF, +2 to damage 0.024 FFB0A0")
+    );
+    // A script has a line of its own for it, in blue.
+    assert_eq!(
+        rest(about(9, 0)),
+        format!(
+            "{price}, Weight: 1.0 0.022 FFFFFF, +8 to head armor, +1 to leg armor, Worn 0.024 0000FF"
+        )
+    );
 }
 
 #[test]
