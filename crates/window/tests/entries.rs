@@ -256,9 +256,11 @@ fn missions_of_native_begin_as_the_rules_say() {
         assert!(exact * 2 > all);
         hands(machine, true);
         let mission = machine.mission.as_ref().unwrap();
-        let [one, other] = [1, 4].map(|point| mission.entry(point).unwrap().frame.at);
-        println!("  {:.1} metres between both sides", one.distance(other));
-        assert!((214.0..230.0).contains(&one.xy().distance(other.xy())));
+        let [one, other] = [1, 4].map(|point| mission.entry(point).unwrap().frame);
+        // Along the way from one side to the other, whatever lies beside it: 218.6 metres, give or take 4.2.
+        let apart = (other.at - one.at).dot(one.axes * Vec3::Y);
+        println!("  {apart:.1} metres between both sides");
+        assert!((214.4..222.8).contains(&apart));
     });
     for _ in 0..120 {
         next(&mut session);
