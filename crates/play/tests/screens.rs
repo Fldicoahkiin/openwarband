@@ -10,7 +10,7 @@ use openwarband_play::{
     Errand, Host, Input, Language, Module, OfPlayer, Options, Pictured, Play, Recording, Ticks,
     World,
 };
-use openwarband_screens::{Blending, Datum, Font, Shape, ShapeCorner, Shelf};
+use openwarband_screens::{Blending, Datum, Font, Page, Shape, ShapeCorner, Shelf};
 use openwarband_script::Handed;
 use small::Module as Small;
 use std::{path::PathBuf, rc::Rc};
@@ -724,6 +724,12 @@ fn a_module_changes_its_own_questions_and_not_the_one_about_an_address() {
         machine.pages.variables.insert("site".into(), Datum::Text("https://good.com".into()));
     }
     play.plugins.refresh();
+    {
+        // Even whoever hands the page over himself changes nothing.
+        let mut world = play.plugins.world_mut();
+        let pages = &mut world.module.as_mut().unwrap().machine.pages;
+        pages.set("address", Some(Page::read(fake).unwrap()));
+    }
     let texts = |play: &Play| {
         let world = play.plugins.world();
         world.module.as_ref().unwrap().reading().unwrap().texts.join(" ")
@@ -739,10 +745,16 @@ fn a_module_changes_its_own_questions_and_not_the_one_about_an_address() {
     play.plugins.world_mut().module.as_mut().unwrap().machine.screens.ask(2).unwrap();
     steps(&mut play, 2);
     assert_eq!(page(&play), "address");
+    // Its button closes it, if anybody can press that.
     player_clicks(&mut play, [700.0, 305.0]);
     assert_eq!((errands(&play), &*page(&play)), (vec![], "address"));
+    let is_open =
+        |play: &Play| play.plugins.world().module.as_ref().unwrap().machine.screens.is_open(2);
+    assert!(is_open(&play));
     player_clicks(&mut play, YES);
     assert_eq!(errands(&play), [Errand::Address(PAGE.into())]);
+    player_clicks(&mut play, [700.0, 305.0]);
+    assert!(!is_open(&play));
 }
 
 #[test]
