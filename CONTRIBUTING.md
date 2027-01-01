@@ -59,12 +59,12 @@ cargo test -- --include-ignored
 **Without the validation layer, every Vulkan test fails.** Programs that run as administrator ignore `VK_ADD_LAYER_PATH`.
 
 <a id="macos-layer"></a>
-On macOS, install the layer with Homebrew and set these variables in the shell that starts the tests. A script that runs with `/bin/sh` loses the last one.
+On macOS, install the layer with Homebrew and set these variables in the shell that starts the tests. A script that runs with `/bin/sh` loses the last one. Put no other folder of Homebrew into it: programs with a window then crash in the picture library of macOS.
 
 ```bash
 brew install molten-vk vulkan-loader vulkan-validationlayers
 export VK_LAYER_PATH=$(brew --prefix vulkan-validationlayers)/share/vulkan/explicit_layer.d
-export DYLD_LIBRARY_PATH=$(brew --prefix)/lib:$(brew --prefix vulkan-validationlayers)/lib
+export DYLD_LIBRARY_PATH=$(brew --prefix vulkan-validationlayers)/lib
 cargo test -p openwarband-render -- --ignored
 ```
 

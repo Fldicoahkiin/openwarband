@@ -59,12 +59,12 @@ cargo test -- --include-ignored
 **校验层没有载入时，Vulkan 的测试全部失败。** 以管理员身份运行的程序会忽略 `VK_ADD_LAYER_PATH`。
 
 <a id="macos-layer"></a>
-macOS 上用 Homebrew 装校验层，并在启动测试的那个 shell 里设好下面的变量。经 `/bin/sh` 运行的脚本会丢掉最后一个。
+macOS 上用 Homebrew 装校验层，并在启动测试的那个 shell 里设好下面的变量。经 `/bin/sh` 运行的脚本会丢掉最后一个。不要把 Homebrew 的其他文件夹放进去，否则有窗口的程序会在 macOS 的图片库里崩溃。
 
 ```bash
 brew install molten-vk vulkan-loader vulkan-validationlayers
 export VK_LAYER_PATH=$(brew --prefix vulkan-validationlayers)/share/vulkan/explicit_layer.d
-export DYLD_LIBRARY_PATH=$(brew --prefix)/lib:$(brew --prefix vulkan-validationlayers)/lib
+export DYLD_LIBRARY_PATH=$(brew --prefix vulkan-validationlayers)/lib
 cargo test -p openwarband-render -- --ignored
 ```
 
