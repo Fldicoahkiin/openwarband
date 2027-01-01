@@ -569,7 +569,12 @@ fn files_that_changed_since_the_last_game_are_named() {
     first.got_going().unwrap();
     let ini = std::fs::read_to_string(small.module().join("module.ini")).unwrap();
     small.write("Modules/Small/module.ini", &format!("{ini}\n# of another version"));
+    let changes = small.game.join("plugins/dear/changes.lua");
+    let before = std::fs::metadata(&changes).unwrap().modified().unwrap();
     small.plugin("dear", "return { itm_sword = { value = 901 } }");
+    // The clock of some file systems stands still for a few milliseconds, and the size is the same.
+    let file = std::fs::File::options().write(true).open(&changes).unwrap();
+    file.set_modified(before + std::time::Duration::from_secs(1)).unwrap();
     // The game runs, so only what came from outside is news.
     let told: Vec<_> = desk(&small).starts().unwrap().iter().map(ToString::to_string).collect();
     assert_eq!(told, ["the module is not the same: module.ini"]);
