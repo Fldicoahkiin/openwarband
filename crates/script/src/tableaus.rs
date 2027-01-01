@@ -10,11 +10,14 @@ use crate::{
 use openwarband_module::Table;
 use openwarband_screens::{Action, Lamp, Lens, Painted, Painting, Paintings, Stand, View, Worn};
 use openwarband_words::say;
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// Kinds of items that are worn in one place only: head, body, feet, hands and horse. Those that go into the hands.
 const WORN: [(i64, usize); 5] = [(12, 4), (13, 5), (14, 6), (15, 7), (1, 8)];
 const WEAPONS: [i64; 12] = [2, 3, 4, 5, 6, 7, 8, 9, 10, 16, 17, 18];
+
+/// The edge of the picture of an item, in points.
+const ITEM_EDGE: u32 = 192;
 
 /// Things on one tableau, and tableaus that are painted together.
 const MOST_THINGS: usize = 256;
@@ -238,19 +241,34 @@ impl Machine {
         std::mem::replace(&mut self.easel, before).map(|easel| easel.painting)
     }
 
+    /// Something may have changed about the people and things that screens show, so they are looked at once more.
+    pub fn look_anew(&mut self) {
+        self.looks_anew = true;
+    }
+
     /// Paints what is new on the open screens, and forgets what has gone from them. A tableau is painted once for
     /// as long as it is there.
     pub(crate) fn paint_screens(&mut self) {
         let mut known = std::mem::take(&mut self.screens.paintings);
         let mut wanted: Vec<_> = self.screens.tableaus().collect();
-        let views: Vec<_> = self.screens.views().collect();
+        let (views, anew): (Vec<_>, _) =
+            (self.screens.views().collect(), std::mem::take(&mut self.looks_anew));
+        let mut seen = BTreeSet::new();
         for (key, view) in views {
-            if !known.contains_key(&key)
-                && let Some(painting) = self.viewed(&view)
-            {
-                known.insert(key, Arc::new(painting));
+            // Many places may have the same thing in them.
+            if !seen.insert(key) {
+                continue;
             }
             wanted.push(key);
+            if known.contains_key(&key) && !anew {
+                continue;
+            }
+            match self.viewed(&view) {
+                // What is the same stays the same picture.
+                Some(now) if known.get(&key).is_some_and(|own| **own == now) => {}
+                Some(now) => _ = known.insert(key, Arc::new(now)),
+                None => _ = known.remove(&key),
+            }
         }
         self.screens.paintings = self.painted(wanted, known);
     }
@@ -274,6 +292,9 @@ impl Machine {
 
     /// What a view of a screen shows.
     fn viewed(&mut self, view: &View) -> Option<Painting> {
+        if let Some([item, modifier]) = view.item {
+            return self.viewed_item(view, item, modifier);
+        }
         let action = Action::Named(view.action.clone());
         let person = self.person(view.person, Stand::default(), action, 0, (view.left_out, &[]))?;
         Some(Painting {
@@ -286,6 +307,29 @@ impl Machine {
             lens: view.lens,
             lamps: vec![view.sun],
             things: vec![person],
+        })
+    }
+
+    /// An item as the player has it, so that shields and armour have his arms.
+    fn viewed_item(&mut self, view: &View, number: i64, modifier: i64) -> Option<Painting> {
+        let at = usize::try_from(number).ok()?;
+        let item = self.data.names.items.get(at)?.clone();
+        let player = self.state.campaign.player_troop;
+        // No agent has it, so the trigger is told of the troop alone.
+        let dress = self.dress_of(Place::Item(u32::try_from(at).ok()?), &[-1, player, modifier]);
+        let more = dress.more.into_iter().map(|own| (own.mesh, own.material)).collect();
+        let materials = dress.materials.into_iter().map(|own| (own.part, own.material)).collect();
+        let (stand, tableau) = (Stand::default(), dress.tableau);
+        Some(Painting {
+            size: [ITEM_EDGE; 2],
+            material: String::new(),
+            corners: [[0.0; 2], [100.0; 2]],
+            background: [0.0; 4],
+            ambient: view.ambient,
+            mask: false,
+            lens: view.lens,
+            lamps: vec![],
+            things: vec![Painted::Item { item, modifier, stand, tableau, more, materials }],
         })
     }
 

@@ -441,7 +441,7 @@ impl Notes {
 /// Parties that there may be at a time, and kinds of members or prisoners that one may have. Large modules
 /// have some thousand and some dozen.
 pub(crate) const MOST_PARTIES: usize = 1 << 14;
-const MOST_STACKS: usize = 1 << 9;
+pub(crate) const MOST_STACKS: usize = 1 << 9;
 
 /// The state of a campaign.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -612,6 +612,8 @@ pub struct Data {
     pub settings: BTreeMap<String, String>,
     /// The `sf_` flags of each scene.
     pub scene_flags: Vec<i64>,
+    /// The troops whose things are in the chests of each scene, by the entry numbers of the chests.
+    pub chests: Vec<Vec<i64>>,
     /// How high the water stands in each scene.
     pub water: Vec<f64>,
     /// The codes that their grounds are made from.
@@ -619,6 +621,8 @@ pub struct Data {
     /// Price and frequency of each modifier of items, compared with a plain one. The game has them beside its
     /// modules.
     pub modifiers: Vec<[f64; 2]>,
+    /// The name of each modifier in the language files, and what it makes of the name of an item, such as `Rusty %s`.
+    pub modifier_names: Vec<[String; 2]>,
     /// Titles of the pages about other things.
     pub pages: Vec<String>,
     /// What `module_config.ini` says, by sections and names.
@@ -694,18 +698,22 @@ fn faces(row: &Row) -> [Face; 2] {
 
 /// Reads `Data/item_modifiers.txt` of the game that the module is in: a name, a text, the price and the
 /// frequency on each line. Without it, all modifiers are alike.
-fn modifiers(folder: &Folder) -> Vec<[f64; 2]> {
+fn modifiers(folder: &Folder) -> (Vec<[f64; 2]>, Vec<[String; 2]>) {
     const FILE: &str = "Data/item_modifiers.txt";
     let over = folder.over().any(|(name, _)| name.eq_ignore_ascii_case(FILE));
     let text = if over { folder.read(FILE) } else { std::fs::read(folder.game().join(FILE)) };
     let text = text.unwrap_or_default();
     let text = String::from_utf8_lossy(&text);
-    let numbers = text.lines().filter_map(|line| {
+    let lines = text.lines().filter_map(|line| {
         let mut words = line.split_whitespace().rev().map_while(|word| word.parse::<f64>().ok());
         let (frequency, price) = (words.next()?, words.next()?);
-        Some([price, frequency].map(|n| if n.is_finite() { n.clamp(0.0, 1e6) } else { 1.0 }))
+        let numbers =
+            [price, frequency].map(|n| if n.is_finite() { n.clamp(0.0, 1e6) } else { 1.0 });
+        let mut words = line.split_whitespace();
+        let [name, text] = [words.next(), words.next()].map(Option::unwrap_or_default);
+        Some((numbers, [name.to_owned(), text.replace('_', " ")]))
     });
-    numbers.take(64).collect()
+    lines.take(64).unzip()
 }
 
 fn troop(row: &Row) -> Troop {
@@ -879,6 +887,7 @@ impl Campaign {
                 .map(|(name, value)| (name.show().into_owned(), value.show().into_owned()))
                 .collect()
         };
+        let (modifiers, modifier_names) = modifiers(folder);
         let data = Data {
             map,
             skills: (rows("skills.txt", "skills")?.iter())
@@ -935,6 +944,9 @@ impl Campaign {
             },
             scene_flags: (rows("scenes.txt", "scenes")?.iter().map(|row| whole(row, "flags")))
                 .collect(),
+            chests: (rows("scenes.txt", "scenes")?.iter())
+                .map(|row| row.rows("chests").iter().map(|chest| whole(chest, "troop")).collect())
+                .collect(),
             water: (rows("scenes.txt", "scenes")?.iter())
                 .map(|row| row.real("water").unwrap_or(0.0))
                 .collect(),
@@ -943,7 +955,8 @@ impl Campaign {
                     row.text("terrain").map(|code| code.show().into_owned()).unwrap_or_default()
                 })
                 .collect(),
-            modifiers: modifiers(folder),
+            modifiers,
+            modifier_names,
             pages: match folder.has("info_pages.txt") {
                 true => {
                     rows("info_pages.txt", "pages")?.iter().map(|r| words(r, "title")).collect()

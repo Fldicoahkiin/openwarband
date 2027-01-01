@@ -3,6 +3,7 @@
 use crate::{
     campaign::{AT_HAND, Data, Thing, Troop},
     chance::Wanted,
+    dealing::IS_MERCHANT,
     machine::{Does, Given, Machine},
     parameters::Rules,
     shown::or,
@@ -16,7 +17,7 @@ const LARGER: f64 = 0.13;
 
 /// Kinds of items that are worn or carried in one place only: head, body, feet, hands and horse.
 pub(crate) const WORN: [(i64, usize); 5] = [(12, 4), (13, 5), (14, 6), (15, 7), (1, HORSE)];
-const HORSE: usize = 8;
+pub(crate) const HORSE: usize = 8;
 
 /// Kinds of items for the hands: what shoots or is thrown, with its ammunition, and what one fights with.
 const THROWN: i64 = 10;
@@ -59,7 +60,7 @@ pub(crate) const WEAPON_MASTER: usize = 27;
 const IRONFLESH: usize = 36;
 
 /// Divisions that an army can have.
-const CLASSES: i64 = 9;
+pub(crate) const CLASSES: i64 = 9;
 
 /// A skill has four bits in the files.
 const HIGHEST_SKILL: i64 = 15;
@@ -516,7 +517,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("troop_set_auto_equip", |m, v| {
         let does = m.get(v, 1) != 0;
-        change(m, v, |troop| troop.equips_itself = does)
+        change(m, v, |troop| {
+            troop.equips_itself = does;
+            troop.flags = if does { troop.flags & !IS_MERCHANT } else { troop.flags | IS_MERCHANT };
+        })
     }),
     ("troop_sort_inventory", |m, v| {
         let data = m.data.clone();

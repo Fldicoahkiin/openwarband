@@ -2,8 +2,9 @@
 //! They come once the present script is through.
 
 use crate::{
-    machine::{Does, Event, Given, Handed, Machine},
+    machine::{Does, Given, Machine},
     menus::{MadeMenu, Menu, MenuKind},
+    redirects::Front,
     state::Kind,
     tableaus::TableauKind,
     talks::{Asked, LineKind, Talk},
@@ -66,11 +67,11 @@ impl Default for Met {
     }
 }
 
-/// What scripts have asked for.
+/// What opens as soon as the present script is through.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Coming {
-    /// Another menu, or none at all. The last one that asks counts.
+    /// Another menu, or none at all.
     menu: Option<Option<i64>>,
     talk: Option<Asked>,
     /// The number of a party to meet, and whether it attacks.
@@ -87,6 +88,14 @@ pub struct Shown {
     pub met: Met,
     pub making: Making,
     pub(crate) coming: Coming,
+    /// The menu that a script has named with `jump_to_menu`. It opens as soon as menus are looked at again, also behind
+    /// a window or a battle that the same script has asked for later.
+    pub(crate) next_menu: Option<i64>,
+    /// A script has said that the encounter is over, so no menu comes behind the window that is open.
+    pub(crate) leaves: bool,
+    /// The presentation that runs with the present menu, and not instead of it.
+    #[serde(skip)]
+    pub(crate) beside_menu: Option<i64>,
     /// Menus that scripts have made, and what they have added to those of the module. They last until the module is
     /// closed, whatever campaign is played, and are in no saved game.
     #[serde(skip)]
@@ -150,6 +159,7 @@ impl Machine {
     pub fn waits_for_player(&self) -> bool {
         let shown = &self.state.campaign.shown;
         self.holds
+            || self.dealing.is_some()
             || shown.menu.is_some()
             || shown.talk.is_some()
             || shown.coming.mission
@@ -163,30 +173,57 @@ impl Machine {
     }
 
     /// A scene, or a screen that lay over the menu, is over. The menu that was asked for meanwhile opens, or
-    /// the present one opens anew.
+    /// the present one opens anew. A talk goes on.
     pub fn back(&mut self) {
+        let talk = self.state.campaign.shown.talk.as_mut();
+        if talk.is_some_and(|talk| std::mem::take(&mut talk.waits)) {
+            self.proceed();
+        }
         self.open_anew();
         self.settle();
     }
 
-    /// Asks for the present menu once more, unless a script has asked for another one.
+    /// Asks for the menu that a script has named last, or for the present one once more.
     pub(crate) fn open_anew(&mut self) {
         let shown = &mut self.state.campaign.shown;
-        if shown.coming.menu.is_none()
-            && let Some(menu) = &shown.menu
-        {
-            shown.coming.menu = Some(Some(menu.number));
+        if shown.coming.menu.is_none() {
+            let present = shown.menu.as_ref().map(|menu| menu.number);
+            shown.coming.menu = shown.next_menu.take().or(present).map(Some);
+        }
+    }
+
+    /// Whether a menu opens behind the window that closes now.
+    pub(crate) fn has_menu_to_come(&self) -> bool {
+        let shown = &self.state.campaign.shown;
+        match shown.coming.menu {
+            Some(menu) => menu.is_some(),
+            None => shown.next_menu.is_some() || shown.menu.is_some() && !shown.leaves,
         }
     }
 
     /// Asks for another menu, or for none.
     pub(crate) fn jump(&mut self, menu: Option<i64>) {
-        self.state.campaign.shown.coming.menu = Some(menu);
+        let shown = &mut self.state.campaign.shown;
+        (shown.coming.menu, shown.next_menu) = (Some(menu), None);
     }
 
     /// Whether a script has asked for something that takes the place of the present menu.
     pub(crate) fn leads_on(&self) -> bool {
-        self.state.campaign.shown.coming != Coming::default()
+        self.state.campaign.shown.coming != Coming::default() || self.redirects(Front::Menu)
+    }
+
+    /// Whether a presentation has taken the place of the map or of the menu, or is about to. One that runs beside the
+    /// menu has not.
+    pub(crate) fn has_full_screen(&self) -> bool {
+        self.mission.is_none()
+            && self.screens.presents_beside(self.state.campaign.shown.beside_menu)
+    }
+
+    /// Closes the presentation that runs beside the menu.
+    fn end_beside_menu(&mut self) {
+        if let Some(beside) = self.state.campaign.shown.beside_menu.take() {
+            self.screens.close(beside);
+        }
     }
 
     /// Does what scripts have asked for.
@@ -198,8 +235,14 @@ impl Machine {
             }
             if let Some(asked) = shown.coming.talk.take() {
                 self.talk(asked);
-            } else if shown.talk.is_some() {
-                // Everything else has time until the talk is over.
+                continue;
+            }
+            if self.redirect() {
+                continue;
+            }
+            let shown = &mut self.state.campaign.shown;
+            if shown.talk.is_some() || self.dealing.is_some() {
+                // Everything else has time until that is over.
                 return;
             } else if let Some((party, attacks)) = shown.coming.party.take() {
                 let other = self.opponent(party);
@@ -209,7 +252,12 @@ impl Machine {
                 if let Some(script) = self.program().named("game_event_party_encounter") {
                     self.run(script, &[party, other]);
                 }
-            } else if let Some(menu) = shown.coming.menu.take() {
+            } else if self.has_full_screen() {
+                // A menu opens behind it, and not below.
+                return;
+            } else if let Some(menu) = self.state.campaign.shown.coming.menu.take() {
+                self.end_beside_menu();
+                let shown = &mut self.state.campaign.shown;
                 shown.menu = None;
                 match menu {
                     Some(menu) => self.open_menu(menu),
@@ -225,6 +273,7 @@ impl Machine {
             }
         }
         self.state.campaign.shown.coming = Coming::default();
+        self.redirects.clear();
         self.complain(say!(
             "menus and talks lead to each other without an end",
             "菜单和对话一直互相跳转，停不下来"
@@ -232,30 +281,11 @@ impl Machine {
     }
 }
 
-fn asked(m: &mut Machine, operation: &'static str, values: Vec<Handed>) -> bool {
-    m.tell(Event::Asked { operation, values }, 0)
-}
-
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
+    // The menu is known from here on, whatever becomes of the request.
     ("jump_to_menu", |m, v| {
-        m.jump(Some(m.get(v, 0)));
-        true
-    }),
-    ("change_screen_return", |m, _| {
-        // From a mission it leads back to the menu that is behind it, and from a menu to the map.
-        match &mut m.mission {
-            Some(mission) => mission.ends = Some(mission.time),
-            None => m.jump(None),
-        }
-        asked(m, "change_screen_return", vec![])
-    }),
-    ("change_screen_map", |m, _| {
-        m.jump(None);
-        asked(m, "change_screen_map", vec![])
-    }),
-    ("change_screen_mission", |m, _| {
-        m.state.campaign.shown.ask_mission();
-        true
+        m.state.campaign.shown.next_menu = Some(m.get(v, 0));
+        m.ask_to_open("jump_to_menu", v)
     }),
     ("start_encounter", |m, v| {
         if m.has(Kind::Party, v, 0) {
@@ -264,7 +294,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("leave_encounter", |m, _| {
-        m.state.campaign.shown.met = Met::default();
+        let shown = &mut m.state.campaign.shown;
+        (shown.met, shown.leaves) = (Met::default(), true);
         true
     }),
     ("set_encountered_party", |m, v| {

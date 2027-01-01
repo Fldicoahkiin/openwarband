@@ -210,8 +210,8 @@ fn a_mission_that_cannot_be_shown_leads_back_and_the_log_says_why() {
     let folder = Folder::new("module-refused");
     let module = Small::default()
         .script("game_start", "")
-        .script("go", "set_jump_mission 0\njump_to_scene 12345 0\nchange_screen_mission");
-    let plugin = "plugin.on_step(function(step)\nif step.number ~= 2 then return end\ngame.call_script(game.script.go)\nend)";
+        .script("go", "set_jump_mission 0\njump_to_scene 12345 0");
+    let plugin = "plugin.on_step(function(step)\nif step.number ~= 2 then return end\ngame.call_script(game.script.go)\ngame.change_screen_mission()\nend)";
     let mut play = game(&folder, module, plugin);
     play.plugins.world_mut().module.as_mut().unwrap().shows_scenes = true;
     steps(&mut play, 1);

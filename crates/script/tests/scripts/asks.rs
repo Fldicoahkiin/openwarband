@@ -27,7 +27,7 @@ fn the_module_writes_money_items_statistics_and_names() {
     let (mut machine, _) = open("no-texts", Module::default());
     assert_eq!((machine.money_text(12).as_str(), machine.statistics().len()), ("12", 0));
     assert!(!machine.may_cheat());
-    assert_eq!(machine.buying_price(Thing { item: 7, modifier: 0, amount: 0 }), 90);
+    assert_eq!(machine.buying_price(1, Thing { item: 7, modifier: 0, amount: 0 }), 183);
 }
 
 #[test]
@@ -58,6 +58,9 @@ fn a_line_of_the_log_has_its_day_and_leaves_registers_alone() {
     assert_eq!((global(&machine, "$day"), global(&machine, "$hour")), (2, 50));
     assert_eq!((machine.state.registers[1], &*machine.state.strings[1]), (5, "Praven"));
 }
+
+/// `pf_limit_members`.
+const LIMITED: i64 = 0x10_0000;
 
 /// The module takes a third more, gives half, and hears of everything.
 fn market() -> Module {
@@ -104,17 +107,33 @@ fn the_player_buys_and_sells_at_the_prices_of_the_module() {
     assert_eq!((gold(&machine), global(&machine, "$sold")), ([128, 112], 7));
 }
 
+/// The numbers follow from the formula of the original. The player has the first level of the skill, and the merchant's
+/// faction likes him by a quarter.
 #[test]
-fn rates_that_scripts_set_change_the_price() {
-    let module = market()
-        .script("rates", "set_price_rate_for_item itm_7 200\nset_price_rate_for_item_type 13 10");
-    let (mut machine, _) = open("rates", module);
+fn without_a_script_prices_hang_on_rates_and_on_what_a_faction_thinks() {
+    let rates = "set_price_rate_for_item itm_7 200\nset_price_rate_for_item_type 13 10";
+    let begins = |module: Module| module.script("rates", rates);
+    let price = |machine: &mut Machine, item| {
+        let thing = Thing { item, modifier: 0, amount: 0 };
+        [machine.buying_price(1, thing), machine.selling_price(1, thing)]
+    };
+    let (mut machine, _) = open("rates", begins(Module::default()));
+    // A sword of 90, a dress of 500, and grain of 30, which a merchant wants less for.
+    let plain = [7, 3, 5].map(|item| price(&mut machine, item));
+    assert_eq!(plain, [[183, 30], [1014, 169], [36, 25]]);
     call(&mut machine, "rates");
-    let price =
-        |machine: &mut Machine, item| machine.buying_price(Thing { item, modifier: 0, amount: 0 });
-    assert_eq!([7, 3, 6].map(|item| price(&mut machine, item)), [234, 65, 3]);
-    // However cheap something is, it is not for free.
-    assert_eq!(price(&mut machine, 0), 1);
+    assert_eq!([7, 3].map(|item| price(&mut machine, item)), [[365, 61], [101, 17]]);
+    // Half of the margin goes away with the best friends, and the worst enemies put three times as much on it.
+    let mut likes = |relation: i64| {
+        machine.state.campaign.price_rates.clear();
+        machine.state.campaign.factions[1].relations[0] = relation;
+        price(&mut machine, 7)[0]
+    };
+    assert_eq!([100, 0, -100].map(&mut likes), [143, 196, 513]);
+    // With a script only that counts. However cheap something is, it is not for free.
+    let (mut machine, _) = open("rates-of-scripts", begins(market()));
+    call(&mut machine, "rates");
+    assert_eq!([7, 3, 6, 0].map(|item| price(&mut machine, item)[0]), [117, 650, 3, 1]);
 }
 
 #[test]
@@ -131,7 +150,6 @@ fn people_are_hired_promoted_and_sold() {
         });
     let (mut machine, _) = open("people", module);
     call(&mut machine, "begins");
-    assert!(machine.hire(1, 2, 11).unwrap_err().en.starts_with("it costs 220"));
     assert!(machine.hire(1, 3, 1).is_err());
     assert_eq!(machine.hire(1, 2, 5).unwrap(), 100);
     let count = |machine: &Machine, party: usize, troop: i64| {
@@ -254,12 +272,13 @@ fn nobody_pays_for_what_a_price_script_has_taken_away() {
     call(&mut machine, "begins");
     assert!(machine.buy(1, AT_HAND, false).is_err());
     assert_eq!((gold(&machine)[0], global(&machine, "$told")), (500, 0));
-    // One of nine is left once both scripts are through.
-    assert_eq!(machine.hire(1, 2, 5).unwrap_err().en, "there are 1 of them");
+    machine.state.campaign.parties[0].flags |= LIMITED;
+    // One of nine is left once both scripts are through, and nobody pays for the other four.
+    assert_eq!(machine.hire(1, 2, 5), Ok(10));
     let parties = &machine.state.campaign.parties;
     let people =
         |party: usize| -> i64 { parties[party].members.iter().map(|stack| stack.count).sum() };
-    assert_eq!((people(0), people(1), gold(&machine)[0]), (1, 1, 500));
+    assert_eq!((people(0), people(1), gold(&machine)[0]), (2, 0, 490));
 }
 
 #[test]

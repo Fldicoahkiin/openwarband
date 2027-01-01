@@ -267,8 +267,13 @@ impl Machine {
 }
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
-    ("start_presentation", |m, v| ask(m, v)),
-    ("start_background_presentation", |m, v| ask(m, v)),
+    // It runs beside the menu in whose options a script asks for it.
+    ("start_background_presentation", |m, v| {
+        if m.state.campaign.shown.menu.is_some() && m.mission.is_none() {
+            m.state.campaign.shown.beside_menu = Some(m.get(v, 0));
+        }
+        ask(m, v)
+    }),
     // WSE2 has added it. The screen lies over the window of a conversation.
     ("start_conversation_presentation", |m, v| {
         let is_known = m.knows_presentation(v);

@@ -598,6 +598,7 @@ impl Machine {
 
     /// Ends the game among several people. What the server has set stays, and so do the bans that are for ever.
     pub fn close(&mut self) {
+        self.forget_windows();
         self.idle(&idle::FOR_PLAYERS);
         self.online = self.online.lasting();
     }

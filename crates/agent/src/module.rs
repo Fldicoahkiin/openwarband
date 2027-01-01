@@ -144,7 +144,8 @@ fn shown_now(machine: &Machine) -> Map<String, Value> {
         usize::try_from(number).ok().and_then(|at| list.get(at).cloned())
     };
     let names = &machine.data().names;
-    if let Some(talk) = &shown.talk {
+    // What a window or a presentation lies over is not seen.
+    if let Some(talk) = shown.talk.as_ref().filter(|_| machine.is_talk_seen()) {
         let answers: Vec<_> = talk.answers.iter().map(|answer| &answer.text).collect();
         return object(json!({ "talk": {
             "with": name(&names.troops, talk.with.troop),
@@ -153,7 +154,8 @@ fn shown_now(machine: &Machine) -> Map<String, Value> {
             "answers": answers,
         }}));
     }
-    let Some(menu) = &shown.menu else { return Map::new() };
+    let menu = shown.menu.as_ref().filter(|_| machine.is_menu_seen());
+    let Some(menu) = menu else { return Map::new() };
     let choices: Vec<_> = menu.choices.iter().map(|choice| &choice.text).collect();
     let id = usize::try_from(menu.number).ok().and_then(|at| names.menus.get(at));
     object(json!({ "menu": { "id": id, "text": menu.text, "choices": choices } }))
@@ -228,20 +230,29 @@ fn map(machine: &mut Machine, near: Option<f64>) -> Value {
 /// Takes a choice of the menu, or answers in the talk. Without answers, any number goes on.
 fn choose(machine: &mut Machine, choice: f64) -> Result<(), Failure> {
     let choice = choice as usize;
-    let count = {
-        let shown = &machine.state.campaign.shown;
-        let answers = shown.talk.as_ref().map(|talk| talk.answers.len());
-        answers.or(shown.menu.as_ref().map(|menu| menu.choices.len()))
-    };
-    let done = match &machine.state.campaign.shown.talk {
-        Some(talk) if talk.answers.is_empty() => machine.proceed(),
+    let (sees_talk, sees_menu) = (machine.is_talk_seen(), machine.is_menu_seen());
+    let shown = &machine.state.campaign.shown;
+    let talk = shown.talk.as_ref().filter(|_| sees_talk);
+    let menu = shown.menu.as_ref().filter(|_| sees_menu);
+    let answers = talk.map(|talk| talk.answers.len());
+    let count = answers.or(menu.map(|menu| menu.choices.len()));
+    let done = match answers {
+        Some(0) => machine.proceed(),
         Some(_) => choice > 0 && machine.answer(choice - 1),
-        None => choice > 0 && machine.choose(choice - 1),
+        None => choice > 0 && sees_menu && machine.choose(choice - 1),
     };
     if done {
         return Ok(());
     }
     Err(match count {
+        Some(_) if machine.is_menu_stuck() => Failure::new(
+            "menu_stands_still",
+            say!(
+                "a script has asked this menu for something that no menu opens, so it does not answer any more",
+                "脚本要这个菜单打开一种菜单打不开的窗口，所以菜单不再响应"
+            ),
+            say!("call `jump_to_menu`, or load a saved game", "调用 `jump_to_menu`，或者读取存档"),
+        ),
         Some(count) => bad(
             say!("there is no choice {choice}", "没有第 {choice} 个选项"),
             say!("they are counted from 1 to {count}", "选项从 1 数到 {count}"),
@@ -408,6 +419,15 @@ pub fn ask(play: &mut Play, arguments: &Map<String, Value>, language: Language) 
         told.insert("shown".into(), Value::Object(shown.collect::<Result<_, Failure>>()?));
     }
     if let Some(name) = words(arguments, "save") {
+        if module.machine.dealing().is_some() {
+            return Err(bad(
+                say!(
+                    "a window is open in which something changes hands",
+                    "有一个正在交换东西的窗口还开着"
+                ),
+                say!("close it first: press `done`", "先关掉它：按 `done`"),
+            ));
+        }
         let setup = world.desk.as_ref().and_then(Desk::setup).ok_or_else(|| {
             bad(
                 say!("there is no setup to keep it in", "没有可以存放的配置"),

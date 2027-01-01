@@ -3,7 +3,7 @@
 use crate::levels::HIGHEST;
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
-pub static PARAMETERS: [Parameter; 23] = [
+pub static PARAMETERS: [Parameter; 38] = [
     Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Measured, || {
         say!(
             "Health of somebody without any strength or skill. Each point of strength adds one.",
@@ -167,6 +167,106 @@ pub static PARAMETERS: [Parameter; 23] = [
         say!(
             "Metres between both sides at the beginning, in scenes that make their entry points themselves.",
             "场景自己生成出生点时，双方开始时相距多少米。"
+        )
+    }),
+    Parameter::whole(
+        "party.companions",
+        20.0,
+        [0.0, 1e6],
+        Origin::File("module.ini", "base_companion_limit"),
+        || {
+            say!(
+                "How many people the player's party can have before charisma and leadership add to it, if no script of the module says how many.",
+                "模组没有脚本给出部队上限时，不算魅力和统御，玩家的部队能有多少人。"
+            )
+        },
+    ),
+    Parameter::whole(
+        "party.companions_by_leadership",
+        3.0,
+        [0.0, 1e6],
+        Origin::File("module.ini", "skill_leadership_bonus"),
+        || say!("What each level of leadership adds to it.", "统御每一级加多少人。"),
+    ),
+    Parameter::whole(
+        "party.prisoners_by_skill",
+        5.0,
+        [0.0, 1e6],
+        Origin::File("module.ini", "skill_prisoner_management_bonus"),
+        || {
+            say!(
+                "How many prisoners each level of prisoner management allows, if no script of the module says how many.",
+                "模组没有脚本给出俘虏上限时，俘虏管理每一级能带多少俘虏。"
+            )
+        },
+    ),
+    Parameter::whole("party.wage", 25.0, [0.0, 1e6], Origin::Program, || {
+        say!(
+            "The wage of a soldier before his level adds to it, if no script of the module says it. Heroes get none.",
+            "模组没有脚本给出工资时，士兵不算等级的工资。英雄不拿工资。"
+        )
+    }),
+    Parameter::whole("party.wage_by_level", 20.0, [1.0, 1e6], Origin::Program, || {
+        say!(
+            "His level, multiplied by itself and divided by this, is added to the wage.",
+            "工资再加上等级的平方除以这个数。"
+        )
+    }),
+    Parameter::whole("party.join_wages", 5.0, [0.0, 1e6], Origin::Program, || {
+        say!(
+            "How many wages it costs to hire somebody, if no script of the module says the price.",
+            "模组没有脚本给出价钱时，雇一个人要付几份工资。"
+        )
+    }),
+    Parameter::whole("party.join", 2.0, [0.0, 1e6], Origin::Program, || {
+        say!("What is added to these wages.", "在这几份工资之外再加多少。")
+    }),
+    Parameter::whole("party.prisoner_price", 20.0, [0.0, 1e6], Origin::Program, || {
+        say!(
+            "What a prisoner brings, if no script of the module says it.",
+            "模组没有脚本给出价钱时，一个俘虏卖多少钱。"
+        )
+    }),
+    Parameter::number("trade.margin", 1.25, [0.0, 1000.0], Origin::Program, || {
+        say!(
+            "What a merchant puts on the value of a thing, as a share of it, if no script of the module says the price.",
+            "模组没有脚本给出价钱时，商人在物品价值上加几成。"
+        )
+    }),
+    Parameter::number("trade.margin_by_skill", 0.06, [0.0, 1.0], Origin::Program, || {
+        say!(
+            "The share of that which each level of trade takes away.",
+            "交易技能每一级让这个加价少几成。"
+        )
+    }),
+    Parameter::number("trade.margin_selling", 1.9, [0.0, 1000.0], Origin::Program, || {
+        say!(
+            "How many times as large it is when the player sells.",
+            "玩家卖东西时，这个加价是几倍。"
+        )
+    }),
+    Parameter::number("trade.margin_goods", 0.25, [0.0, 1000.0], Origin::Program, || {
+        say!(
+            "What a merchant puts on the value of trade goods and food instead.",
+            "货物和食物改用这个加价。"
+        )
+    }),
+    Parameter::number("trade.margin_goods_by_skill", 0.01, [0.0, 1.0], Origin::Program, || {
+        say!(
+            "What each level of trade takes away from that.",
+            "交易技能每一级从货物的加价里减去多少。"
+        )
+    }),
+    Parameter::number("trade.margin_liked", 0.5, [0.0, 1.0], Origin::Program, || {
+        say!(
+            "The share of what he puts on that goes away with a faction that likes the player as much as it can.",
+            "阵营对玩家的好感到顶时，加价减去几成。"
+        )
+    }),
+    Parameter::number("trade.margin_disliked", 3.0, [0.0, 1000.0], Origin::Program, || {
+        say!(
+            "How many times that is added with a faction that hates him as much as it can.",
+            "阵营对玩家的恶感到顶时，再加上加价的几倍。"
         )
     }),
 ];
@@ -458,6 +558,34 @@ pub struct Rules {
     pub battle: [i64; 2],
     /// Metres between both sides where the scene has no entry points of its own.
     pub apart: f32,
+    pub people: PeopleRules,
+    pub trade: TradeRules,
+}
+
+/// What people cost and how many a party can have, where no script of the module says it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PeopleRules {
+    pub companions: i64,
+    pub companions_by_leadership: i64,
+    pub prisoners_by_skill: i64,
+    pub wage: i64,
+    /// The square of a level is divided by this.
+    pub wage_by_level: i64,
+    /// Wages for somebody who joins, and what is added to them.
+    pub join: [i64; 2],
+    pub prisoner_price: i64,
+}
+
+/// What a merchant puts on the value of a thing where no script of the module says the price, as a share of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TradeRules {
+    /// And the share of that which each level of trade takes away.
+    pub margin: [f64; 2],
+    pub selling: f64,
+    /// The same for goods, and how much of it each level takes away.
+    pub goods: [f64; 2],
+    pub liked: f64,
+    pub disliked: f64,
 }
 
 /// How parties move and see on the map.
@@ -527,6 +655,23 @@ impl Rules {
             .map(whole),
             battle: ["battle.least", "battle.most"].map(whole),
             apart: real("battle.apart"),
+            people: PeopleRules {
+                companions: whole("party.companions"),
+                companions_by_leadership: whole("party.companions_by_leadership"),
+                prisoners_by_skill: whole("party.prisoners_by_skill"),
+                wage: whole("party.wage"),
+                wage_by_level: whole("party.wage_by_level").max(1),
+                join: ["party.join_wages", "party.join"].map(whole),
+                prisoner_price: whole("party.prisoner_price"),
+            },
+            trade: TradeRules {
+                margin: ["trade.margin", "trade.margin_by_skill"].map(|n| parameters.value(n)),
+                selling: parameters.value("trade.margin_selling"),
+                goods: ["trade.margin_goods", "trade.margin_goods_by_skill"]
+                    .map(|n| parameters.value(n)),
+                liked: parameters.value("trade.margin_liked"),
+                disliked: parameters.value("trade.margin_disliked"),
+            },
             map: MapRules {
                 speed: real("map.speed"),
                 load: real("map.speed_load"),

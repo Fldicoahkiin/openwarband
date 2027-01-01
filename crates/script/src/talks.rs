@@ -5,6 +5,7 @@ use crate::{
     machine::{Does, Given, Machine},
     menus::part,
     program::{Part, Program},
+    redirects::Front,
     shown::{MOST_CHOICES, or, too_many},
 };
 use openwarband_module::Table;
@@ -12,9 +13,12 @@ use openwarband_words::say;
 use serde::{Deserialize, Serialize};
 
 /// States in which talks begin or end. They are the first ones in the list of every module.
-const START: i64 = 0;
+pub(crate) const START: i64 = 0;
 const EVENT_TRIGGERED: i64 = 5;
 const CLOSE: i64 = 6;
+/// Talks with people of the player's party, which its window begins.
+pub(crate) const MEMBER_CHAT: i64 = 13;
+pub(crate) const PRISONER_CHAT: i64 = 14;
 
 /// A line that anybody can say.
 const ANYONE: i64 = 0xfff;
@@ -60,6 +64,8 @@ pub struct Talk {
     pub answers: Vec<Answer>,
     /// The state of the talk, by `dialog_states.txt`.
     pub state: i64,
+    /// What the player has said has opened a window, and the talk goes on when that is closed.
+    pub(crate) waits: bool,
 }
 
 impl Talk {
@@ -191,6 +197,8 @@ impl Machine {
                 (talk.voice, talk.state) = (line.voice.clone(), line.next);
                 talk.answers.clear();
             }
+            // Whatever was asked for before this sentence is forgotten.
+            self.redirects.clear();
             self.holds(line.consequence);
             if line.goes_on() {
                 continue;
@@ -260,7 +268,7 @@ impl Machine {
 
     /// Ends the talk. Whatever lay below looks again at what has become of things, but only once the caller
     /// settles that: a menu that opens here could begin the next talk within this one, and so on without end.
-    fn end_talk(&mut self) {
+    pub(crate) fn end_talk(&mut self) {
         self.state.campaign.shown.talk = None;
         self.open_anew();
     }
@@ -271,6 +279,7 @@ impl Machine {
         if !talk.is_some_and(|talk| talk.answers.is_empty()) {
             return false;
         }
+        self.state.campaign.shown.talk.iter_mut().for_each(|talk| talk.waits = false);
         self.say_next();
         self.settle();
         true
@@ -300,8 +309,14 @@ impl Machine {
         (talk.text, talk.line, talk.voice) = (answer.text, answer.line as i64, line.voice.clone());
         (talk.speaker, talk.state) = (Speaker { troop: 0, agent: -1 }, line.next);
         self.repeated = answer.about;
+        self.redirects.clear();
         self.holds(line.consequence);
-        self.say_next();
+        if self.redirects(Front::Talk) {
+            // The window lies over what he has just said.
+            self.state.campaign.shown.talk.iter_mut().for_each(|talk| talk.waits = true);
+        } else {
+            self.say_next();
+        }
         self.settle();
         true
     }
@@ -349,7 +364,6 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let state = if m.get(v, 2) != 0 { m.get(v, 3) } else { EVENT_TRIGGERED };
         ask(m, v, state, true)
     }),
-    ("change_screen_map_conversation", |m, v| ask(m, v, START, true)),
     ("start_mission_conversation", |m, v| ask(m, v, START, false)),
     ("store_repeat_object", |m, v| {
         m.put(v, 0, m.repeated);

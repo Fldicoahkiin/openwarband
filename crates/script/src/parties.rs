@@ -11,6 +11,11 @@ use crate::{
 };
 use openwarband_words::say;
 
+/// The attribute and the skills that say how many people the player can lead.
+const CHARISMA: usize = 3;
+const LEADERSHIP: usize = 1;
+const PRISONER_MANAGEMENT: usize = 2;
+
 /// What new parties do.
 const PATROL_LOCATION: i64 = 2;
 
@@ -97,7 +102,7 @@ impl Machine {
     }
 
     /// Makes a party. False if there are too many.
-    fn spawn(&mut self, near: i64, template: i64) -> bool {
+    pub(crate) fn spawn(&mut self, near: i64, template: i64) -> bool {
         self.state.registers[0] = -1;
         let data = self.data.clone();
         let Some(kind) = usize::try_from(template).ok().and_then(|at| data.templates.get(at))
@@ -267,13 +272,27 @@ fn stack_at(m: &Machine, v: Given, at: usize) -> usize {
 }
 
 impl Machine {
-    /// How many more members or prisoners a party can take. A script of the module knows the limit.
-    pub fn room(&mut self, number: i64, of_prisoners: bool) -> i64 {
+    /// How many members or prisoners a party can have. Without a script of the module, that hangs on the skills of the
+    /// player.
+    pub fn limit_of(&mut self, number: i64, of_prisoners: bool) -> i64 {
         let script = match of_prisoners {
             true => "game_get_party_prisoner_limit",
             false => "game_get_party_companion_limit",
         };
-        let limit = self.consult(script, &[number]).unwrap_or(0);
+        self.consult(script, &[number]).unwrap_or_else(|| {
+            let (rules, campaign) = (self.rules.people, &self.state.campaign);
+            let Some(player) = campaign.troop(campaign.player_troop) else { return 0 };
+            if of_prisoners {
+                return rules.prisoners_by_skill * player.skill(PRISONER_MANAGEMENT);
+            }
+            let charisma = player.attributes.get(CHARISMA).copied().unwrap_or(0);
+            rules.companions + charisma + rules.companions_by_leadership * player.skill(LEADERSHIP)
+        })
+    }
+
+    /// How many more members or prisoners a party can take.
+    pub fn room(&mut self, number: i64, of_prisoners: bool) -> i64 {
+        let limit = self.limit_of(number, of_prisoners);
         let party = self.state.campaign.party(number);
         let stacks =
             party.map(|party| if of_prisoners { &party.prisoners } else { &party.members });

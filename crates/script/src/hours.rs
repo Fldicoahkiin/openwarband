@@ -79,7 +79,7 @@ impl Machine {
     }
 
     /// Whether soldiers eat what the player has in the place for food. Many modules leave that to their scripts.
-    fn feeds(&self) -> bool {
+    pub(crate) fn feeds(&self) -> bool {
         let off = self.data().settings.get("disable_food_slot");
         off.and_then(|text| text.trim().parse::<f64>().ok()).unwrap_or(0.0) == 0.0
     }

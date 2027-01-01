@@ -26,6 +26,7 @@ mod campaign;
 mod chance;
 mod clock;
 mod containers;
+mod dealing;
 mod decide;
 mod deeds;
 mod editing;
@@ -63,6 +64,7 @@ mod places;
 mod program;
 mod props;
 mod realms;
+mod redirects;
 mod requests;
 mod room;
 mod rounds;
@@ -97,12 +99,13 @@ pub use campaign::{
     AT_HAND, About, Campaign, Data, Faction, Item, Line, Names, Next, Party, Quest, Skill, Stack,
     Template, Thing, Troop,
 };
+pub use dealing::{Asks, Dealing, Going, Goods, GoodsKind, People, PeopleKind};
 pub use decide::{Decider, RuleHook};
 pub use editing::Editing;
 pub use faces::Face;
 pub use guest::{Received, Struck};
 pub use hooks::{Enter, HookId, Loading, Operate, OperationHook, ScriptHook, TriggerHook};
-pub use items::ItemPart;
+pub use items::{ItemPart, Numbers};
 pub use laws::{CampaignLaws, DnaLaw, ShareLaw, TeachLaw};
 pub use letters::MailPart;
 pub use lua::{Functions, Lua, LuaValue};
@@ -119,7 +122,7 @@ pub use online::{
 pub use openwarband_module::{Folder, Layers, Translation};
 pub use operation::{Operation, Parameter, named, operation, operations};
 pub use outside::{Keys, Options};
-pub use parameters::{LEVELS, MAP, MapRules, PARAMETERS, PRICES, Rules};
+pub use parameters::{LEVELS, MAP, MapRules, PARAMETERS, PRICES, PeopleRules, Rules, TradeRules};
 pub use program::{Part, Program};
 pub use requests::Request;
 pub use save::layers_of;
@@ -135,7 +138,7 @@ pub use visit::Question;
 pub use wishes::{is_address, is_file_name};
 
 /// What the engine can do.
-const OPERATIONS: [&[(&str, machine::Does)]; 41] = [
+const OPERATIONS: [&[(&str, machine::Does)]; 42] = [
     agents::FACTORS.as_flattened(),
     agents::OPERATIONS,
     armies::OPERATIONS,
@@ -159,6 +162,7 @@ const OPERATIONS: [&[(&str, machine::Does)]; 41] = [
     places::OPERATIONS,
     props::OPERATIONS,
     realms::OPERATIONS,
+    redirects::OPERATIONS,
     requests::OPERATIONS,
     scenes::OPERATIONS,
     screens::OPERATIONS,

@@ -84,6 +84,7 @@ fn a_screen_is_opened_when_the_script_is_through() {
         .machine();
     assert!(ready.run("start"));
     assert_eq!(ready.global("$after"), 1);
+    ready.machine.settle();
     assert_eq!(ready.machine.screens.take_asked(), [8]);
     // Without a screen there is nothing to put a part on, and no harm in trying.
     assert!(ready.run("part"));

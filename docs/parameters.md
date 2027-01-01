@@ -313,6 +313,20 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `map.west` | -180 | -100000, 100000 | `map_min_x` in `module.ini` of the original | How far to the west the view goes. |
 | `map.wheel` | 0.2 | 0, 0.9 | chosen for this engine | The share of its distance that a turn of the wheel brings the view nearer or farther. |
 
+<a id="party"></a>
+## `party`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `party.companions` | 20 | 0, 1000000 | `base_companion_limit` in `module.ini` of the original | How many people the player's party can have before charisma and leadership add to it, if no script of the module says how many. |
+| `party.companions_by_leadership` | 3 | 0, 1000000 | `skill_leadership_bonus` in `module.ini` of the original | What each level of leadership adds to it. |
+| `party.join` | 2 | 0, 1000000 | fixed in the program of the original | What is added to these wages. |
+| `party.join_wages` | 5 | 0, 1000000 | fixed in the program of the original | How many wages it costs to hire somebody, if no script of the module says the price. |
+| `party.prisoner_price` | 20 | 0, 1000000 | fixed in the program of the original | What a prisoner brings, if no script of the module says it. |
+| `party.prisoners_by_skill` | 5 | 0, 1000000 | `skill_prisoner_management_bonus` in `module.ini` of the original | How many prisoners each level of prisoner management allows, if no script of the module says how many. |
+| `party.wage` | 25 | 0, 1000000 | fixed in the program of the original | The wage of a soldier before his level adds to it, if no script of the module says it. Heroes get none. |
+| `party.wage_by_level` | 20 | 1, 1000000 | fixed in the program of the original | His level, multiplied by itself and divided by this, is added to the wage. |
+
 <a id="picture"></a>
 ## `picture`
 
@@ -362,6 +376,19 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `shot.speed_power` | 1.9 | 0, 10 | `missile_damage_speed_power` in `module.ini` of the original | The power by which the damage of a missile goes with what is left of its speed. |
 | `shot.spread` | 0.03 | 0, 1 | chosen for this engine | Radians by which the shots of somebody without any proficiency go astray, at most. |
 | `shot.spread_by_proficiency` | 0.01 | 0, 1 | chosen for this engine | How much each point of proficiency divides that by: 0.01 halves it at 100. |
+
+<a id="trade"></a>
+## `trade`
+
+| Parameter | At first | From, to | Where that comes from | What it does |
+|---|---|---|---|---|
+| `trade.margin` | 1.25 | 0, 1000 | fixed in the program of the original | What a merchant puts on the value of a thing, as a share of it, if no script of the module says the price. |
+| `trade.margin_by_skill` | 0.06 | 0, 1 | fixed in the program of the original | The share of that which each level of trade takes away. |
+| `trade.margin_disliked` | 3 | 0, 1000 | fixed in the program of the original | How many times that is added with a faction that hates him as much as it can. |
+| `trade.margin_goods` | 0.25 | 0, 1000 | fixed in the program of the original | What a merchant puts on the value of trade goods and food instead. |
+| `trade.margin_goods_by_skill` | 0.01 | 0, 1 | fixed in the program of the original | What each level of trade takes away from that. |
+| `trade.margin_liked` | 0.5 | 0, 1 | fixed in the program of the original | The share of what he puts on that goes away with a faction that likes the player as much as it can. |
+| `trade.margin_selling` | 1.9 | 0, 1000 | fixed in the program of the original | How many times as large it is when the player sells. |
 
 <a id="troop"></a>
 ## `troop`

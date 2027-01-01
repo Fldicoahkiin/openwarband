@@ -295,7 +295,7 @@ fn a_talk_goes_from_line_to_line() {
 #[test]
 fn some_answers_are_there_for_every_party_or_troop() {
     let module = Module::default()
-        .script("ask", "change_screen_map_conversation trp_1")
+        .script("ask", "start_map_conversation trp_1 0 1 0")
         .script("troops", "store_repeat_object :t\nge :t 2\nstr_store_troop_name s1 :t")
         .script("parties", "store_repeat_object :p\nparty_is_active :p\nstr_store_party_name s1 :p")
         .script("chosen", "store_repeat_object $chosen");

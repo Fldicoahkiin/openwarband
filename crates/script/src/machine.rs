@@ -15,6 +15,7 @@ use crate::{
     answers::Answers,
     armies::Armies,
     campaign::{Campaign, Data, open, translated},
+    dealing::Dealing,
     decide::{RuleScripts, rule_scripts},
     editing::Editing,
     guest::Struck,
@@ -33,6 +34,7 @@ use crate::{
         Act, EITHER, GIVE_UP, GIVEN_TEXT, GLOBAL, Instruction, LOCAL, NEGATED, Part, Program,
         QUICK_STRING, REGISTER, STRING, kind, number, tagged,
     },
+    redirects::Redirect,
     requests::Requests,
     room::Growing,
     scenes::{SceneState, Touching},
@@ -309,6 +311,16 @@ pub struct Machine {
     pub(crate) folder: Option<Folder>,
     pub(crate) letters: Letters,
     pub(crate) requests: Requests,
+    /// What has been asked for to be opened, the last one behind the others.
+    pub(crate) redirects: Vec<Redirect>,
+    /// An operation runs that no script has in it, but a plugin or a tool.
+    pub(crate) is_called: bool,
+    /// The window of things or of the party that is open.
+    pub(crate) dealing: Option<Dealing>,
+    /// See [`Self::look_anew`].
+    pub(crate) looks_anew: bool,
+    /// Something has been done that the player decides, so whoever shows it has to look again.
+    pub has_managed: bool,
     pub(crate) scene: SceneState,
     /// What scripts have changed about scenes, by their numbers.
     pub(crate) sites: BTreeMap<i64, SceneChange>,
@@ -466,6 +478,11 @@ impl Machine {
             folder: None,
             letters: Letters::default(),
             requests: Requests::default(),
+            redirects: vec![],
+            is_called: false,
+            dealing: None,
+            looks_anew: false,
+            has_managed: false,
             scene: SceneState::default(),
             sites: BTreeMap::new(),
             struck: vec![],
@@ -622,6 +639,7 @@ impl Machine {
             let is_wish = |(name, _): &(&str, Does)| *name == operations()[place].name;
             matches!(self.does[place].0, Some(How::Ask))
                 || crate::wishes::OPERATIONS.iter().any(is_wish)
+                || crate::redirects::TOLD.contains(&operations()[place].name)
         })
     }
 
@@ -746,11 +764,13 @@ impl Machine {
         let (pass_over, frames) =
             (std::mem::take(&mut self.pass_over), std::mem::take(&mut self.frames));
         self.complaint = None;
+        let was_called = std::mem::replace(&mut self.is_called, true);
         let holds = if watched {
             self.operate(place, how, given, 0)
         } else {
             self.carry_out(place, how, given, 0)
         };
+        self.is_called = was_called;
         self.runs -= 1;
         let written = operation.takes.iter().enumerate().take(values.len());
         let written = written.filter(|(_, taken)| taken.written).map(|(at, _)| self.get(given, at));

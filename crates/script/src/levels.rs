@@ -92,7 +92,7 @@ impl Machine {
     }
 
     /// How many of a stack have enough experience to become something better, and the price for one of them.
-    pub(crate) fn upgradeable(&mut self, party: i64, at: usize) -> (i64, i64) {
+    pub fn upgradeable(&mut self, party: i64, at: usize) -> (i64, i64) {
         let stack = self.state.campaign.party(party).and_then(|p| p.members.get(at)).copied();
         let Some(stack) = stack.filter(|stack| stack.count > 0) else { return (0, 0) };
         self.rising_price(stack.troop).map_or((0, 0), |price| (ready(&stack, price), price))

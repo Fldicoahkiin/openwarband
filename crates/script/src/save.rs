@@ -225,6 +225,7 @@ impl Machine {
         found.state.repair(&self.begun);
         found.state.campaign.shown.take_made(&mut self.state.campaign.shown);
         self.state = found.state;
+        self.forget_windows();
         Ok(())
     }
 }

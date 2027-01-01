@@ -4,6 +4,7 @@ use crate::{
     campaign::{whole, words},
     machine::{Does, Given, MOST_NAME, Machine},
     program::{Part, Program},
+    redirects::Front,
     shown::{MOST_CHOICES, Shown, or, too_many},
     state::Position,
     text::within,
@@ -11,6 +12,10 @@ use crate::{
 use openwarband_module::{Row, Table};
 use openwarband_words::say;
 use serde::{Deserialize, Serialize};
+
+/// `mnf_enable_hot_keys` and `mnf_disable_all_keys`.
+const HAS_KEYS: i64 = 0x100;
+const HAS_NO_KEYS: i64 = 0x200;
 
 /// Menus that scripts may make, options of one menu, bytes of a text in it, and of all of these together.
 const MOST_MADE: usize = 1 << 12;
@@ -198,7 +203,10 @@ impl Machine {
         // The first byte says how much of it there is, and it is always all.
         let color = color.map(|color| color & 0xff_ffff);
         let menu = Menu { number, flags: flags & 0xffff_ffff, color, picture, ..Menu::default() };
-        self.state.campaign.shown.menu = Some(menu);
+        let shown = &mut self.state.campaign.shown;
+        (shown.menu, shown.next_menu, shown.leaves) = (Some(menu), None, false);
+        // Nothing that was asked for before counts any more.
+        self.redirects.clear();
         match kind {
             Some(kind) => self.run_part(kind.opens),
             None => self.run_made(made.script, number, made.value),
@@ -239,10 +247,19 @@ impl Machine {
         }
     }
 
+    /// Whether the player can open his windows by their keys while this menu is open.
+    pub fn menu_lets_keys_through(&self) -> bool {
+        let menu = self.state.campaign.shown.menu.as_ref();
+        let flags = menu.map_or(0, |menu| menu.flags);
+        self.front() == Some(Front::Menu) && flags & (HAS_KEYS | HAS_NO_KEYS) == HAS_KEYS
+    }
+
     /// Takes a choice of the open menu, by its place in [`Menu::choices`]. False if there is none.
     pub fn choose(&mut self, choice: usize) -> bool {
-        let shown = &self.state.campaign.shown;
-        let menu = shown.menu.as_ref().filter(|_| shown.talk.is_none());
+        if !self.has_menu_in_front() {
+            return false;
+        }
+        let menu = self.state.campaign.shown.menu.as_ref();
         let Some((menu, choice)) =
             menu.and_then(|menu| Some((menu.number, menu.choices.get(choice)?.number)))
         else {

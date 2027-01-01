@@ -4,6 +4,8 @@ use crate::{campaign::open, shown::call, support::Module};
 use openwarband_script::{Ability, Machine, Rank, Slot, Stack};
 
 const PLAYER: i64 = 0;
+/// `pf_limit_members`.
+const LIMITED: i64 = 0x10_0000;
 const AGILITY: Ability = Ability::Attribute(1);
 const INTELLIGENCE: Ability = Ability::Attribute(2);
 /// Skills of the table: one that rests on agility and goes up to ten, and one that nobody can learn.
@@ -118,31 +120,36 @@ fn things_go_where_they_belong_and_change_places() {
 #[test]
 fn people_change_places_leave_and_go_over_to_another_party() {
     let mut machine = begin("manage-people");
-    let there = Rank { party: 1, prisoners: false, at: 0 };
-    machine.state.campaign.parties[1].members[0] =
-        Stack { troop: 2, count: 10, wounded: 4, experience: 100 };
+    let there = |at: usize| Rank { party: 1, prisoners: false, at };
     let own = |at: usize| Rank { party: 0, prisoners: false, at };
+    let row = |troop: i64, count: i64| Stack { troop, count, ..Stack::default() };
+    machine.state.campaign.parties[0].flags |= LIMITED;
+    let begins = machine.state.campaign.parties[0].members.clone();
+    machine.state.campaign.parties[1].members =
+        vec![row(3, 1), Stack { troop: 2, count: 10, wounded: 4, experience: 100 }];
     let stacks = |machine: &Machine, party: usize| -> Vec<[i64; 4]> {
         let members = &machine.state.campaign.parties[party].members;
         members.iter().map(|s| [s.troop, s.count, s.wounded, s.experience]).collect()
     };
-    let before = stacks(&machine, 0);
-    // Six are healthy, and two of those who go are not.
-    machine.exchange(there, 0, 8).unwrap();
-    assert_eq!(stacks(&machine, 1), [[2, 2, 2, 20]]);
-    let last = before.len();
-    assert_eq!(stacks(&machine, 0)[last], [2, 8, 2, 80]);
-    let size: i64 = stacks(&machine, 0).iter().map(|stack| stack[1]).sum();
-    assert_eq!(size, 9);
-    assert_eq!(why(machine.exchange(there, 0, 3)), "there are 2 of them");
-    machine.state.campaign.parties[1].members[0].count = 9;
-    assert_eq!(why(machine.exchange(there, 0, 9)), "there is no room for them");
-    // The player leads, stays at the head, and nobody passes him.
-    assert_eq!(why(machine.exchange(own(0), 1, 1)), "you lead the party");
-    assert_eq!(why(machine.dismiss(own(0), 1)), "nobody can send a hero away like that");
+    // The wounded go first, and what the stack has learned stays with it.
+    assert_eq!(machine.exchange(there(1), 0, 6), Ok(6));
+    assert_eq!(stacks(&machine, 1), [[3, 1, 0, 0], [2, 4, 0, 100]]);
+    let last = begins.len();
+    assert_eq!(stacks(&machine, 0)[last], [2, 6, 4, 0]);
+    // There is room for twelve. Whoever leads the other party stays.
+    machine.state.campaign.parties[1].members[1].count = 40;
+    assert_eq!(machine.exchange(there(1), 0, 40), Ok(5));
+    assert_eq!(why(machine.exchange(there(1), 0, 1)), "there is no room for them");
+    assert_eq!(why(machine.exchange(there(0), 0, 1)), "whoever leads the party stays");
+    // Heroes stay, and the player at the head, whom nobody passes.
+    for done in [machine.exchange(own(0), 1, 1), machine.dismiss(own(0), 1)] {
+        assert_eq!(why(done), "heroes do not leave like that");
+    }
     assert_eq!(machine.move_rank(own(last), -9), Ok(1));
-    machine.dismiss(own(1), 8).unwrap();
-    assert_eq!(stacks(&machine, 0), before);
+    // What a stack has learned is gone with the last of them.
+    machine.state.campaign.parties[0].members[1].experience = 70;
+    assert_eq!(machine.dismiss(own(1), 99), Ok(11));
+    assert_eq!(machine.state.campaign.parties[0].members, begins);
 }
 
 #[test]

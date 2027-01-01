@@ -69,7 +69,12 @@ impl Machine {
             self.rearm(place);
             self.event(place, LOAD, &[]);
         }
+        let was_covered = self.has_full_screen();
         self.screens.advance(milliseconds);
+        if was_covered && !self.has_full_screen() {
+            // The menu that lay below is made anew.
+            self.open_anew();
+        }
         self.state.milliseconds += milliseconds;
         // Time only goes on while the player is on his way somewhere, or waits. If he waits in a hurry, he still goes on.
         if self.waits && self.hurry <= 1.0 && self.mission.is_none() && !self.waits_for_player() {

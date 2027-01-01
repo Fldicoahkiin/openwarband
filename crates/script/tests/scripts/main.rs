@@ -24,6 +24,7 @@ mod sites;
 mod support;
 mod tableaus;
 mod travel;
+mod windows;
 
 /// A number for a call of an operation.
 fn handed(number: i64) -> openwarband_script::Handed {

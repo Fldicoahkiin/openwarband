@@ -4,7 +4,7 @@
 use glam::{Vec2, Vec3};
 use openwarband_assets::{Library, Object, ObjectKind};
 use openwarband_mission::{Frame, Level, Mission, Rulebook, STEP};
-use openwarband_script::{Event, Handed, Machine, Making, Party, Stage};
+use openwarband_script::{Handed, Machine, Making, Party, Stage};
 use std::{collections::BTreeMap, f32::consts::PI, path::PathBuf, sync::Arc};
 
 /// `sizes` are the values of the two sliders: up to 25, as many people.
@@ -185,15 +185,20 @@ fn play_campaign(module: &str, until: &str, days: f64, wins: bool) -> Vec<String
         } else {
             break;
         }
-        // The screens for parties and loot are closed as soon as they are open.
-        let opens = |event: &Event| match event {
-            Event::Asked { operation, .. } => ["exchange", "loot", "trade", "party", "equip"]
-                .iter()
-                .any(|own| operation.contains(own)),
-            _ => false,
-        };
-        if machine.take_events().iter().any(opens) {
+        // So are presentations, such as the one to choose a banner.
+        if !machine.screens.take_asked().is_empty() {
+            said.push("presentation".to_owned());
             machine.back();
+        }
+        // The windows for parties and loot are closed as soon as they are open.
+        if let Some(window) = machine.dealing() {
+            said.push(format!(
+                "window {}",
+                format!("{window:?}").chars().take(60).collect::<String>()
+            ));
+            while machine.dealing().is_some() {
+                machine.close_dealing(true).unwrap();
+            }
         }
     }
     let mistakes = machine.mistakes();

@@ -5,6 +5,7 @@ use crate::{
     Position,
     armies::{SCENE_SOURCE, VISITOR_SOURCE},
     campaign::{AT_HAND, open},
+    dealing::{GoodsKind, PeopleKind},
     decide::rule_scripts,
     machine::{Machine, Source},
     online::{Role, Setting},
@@ -62,6 +63,9 @@ pub enum Pressed {
     /// The window with the orders.
     Battle,
 }
+
+/// `mtf_battle_mode`.
+const BATTLE_MODE: i64 = 2;
 
 /// `mtef_` and `aif_` in `header_mission_templates.py`.
 const DEFENDERS: i64 = 0x40;
@@ -410,7 +414,7 @@ impl Machine {
             self.sleeps[1] -= f64::from(STEP) * 1000.0;
             return true;
         }
-        if self.scene.stands_still {
+        if self.stands_still() {
             return true;
         }
         self.shape_people(place);
@@ -477,21 +481,53 @@ impl Machine {
         }
     }
 
-    /// Lets the triggers of the mission hear that the player has pressed a key.
+    /// Lets the triggers of the mission hear that the player has pressed a key. One of them has to agree that he looks at
+    /// his things, and in a battle he cannot.
     pub fn tell_key(&mut self, pressed: Pressed) {
         let Some(mission) = &self.mission else { return };
+        let is_battle = self.is_battle(mission.template);
         let kind = match pressed {
             Pressed::Inventory => ON_INVENTORY_KEY,
             Pressed::Escape => ON_ESCAPE,
             Pressed::Battle => ON_BATTLE_WINDOW,
         };
-        self.event(Place::Mission(mission.template), kind, &[]);
+        let agrees = self.event(Place::Mission(mission.template), kind, &[]);
+        let looks = pressed == Pressed::Inventory && !is_battle;
+        if looks && agrees.is_some_and(|agrees| agrees != 0) && self.online.role == Role::Alone {
+            // Another window may be open already, and a small module has nobody for it.
+            _ = self.open_goods(GoodsKind::Own, 0);
+        }
+    }
+
+    fn is_battle(&self, template: u32) -> bool {
+        let template = usize::try_from(template).ok();
+        let template = template.and_then(|at| self.data().missions.get(at));
+        template.is_some_and(|own| own.flags & BATTLE_MODE != 0)
+    }
+
+    /// Opens the window of the party while the player is in a scene and nobody fights there.
+    pub fn show_party_in_scene(&mut self) -> Result<(), Words> {
+        let Some(mission) = &self.mission else {
+            return Err(say!("there is no scene", "现在没有场景"));
+        };
+        if self.is_battle(mission.template) {
+            return Err(say!(
+                "that has to wait until the battle is over",
+                "战斗结束以后才能看部队"
+            ));
+        }
+        self.open_people(PeopleKind::OwnInScene, 0)
+    }
+
+    /// Whether nothing in the scene moves: a script wants that, or the player looks at a window of his.
+    fn stands_still(&self) -> bool {
+        self.scene.stands_still || self.dealing.is_some()
     }
 
     /// The second half: the triggers hear of it, and blows have their effect. A trigger may end the mission.
     pub fn tell_mission(&mut self) -> bool {
         self.answer_questions();
-        if self.scene.stands_still && self.mission.is_some() {
+        if self.stands_still() && self.mission.is_some() {
             return true;
         }
         self.bring_called();

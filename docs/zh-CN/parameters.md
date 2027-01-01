@@ -313,6 +313,20 @@
 | `map.west` | -180 | -100000, 100000 | 原版 `module.ini` 里的 `map_min_x` | 镜头最西能到哪里。 |
 | `map.wheel` | 0.2 | 0, 0.9 | 引擎自己定的 | 滚轮滚一下，镜头拉近或拉远自己距离的几分之几。 |
 
+<a id="party"></a>
+## `party`
+
+| 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
+|---|---|---|---|---|
+| `party.companions` | 20 | 0, 1000000 | 原版 `module.ini` 里的 `base_companion_limit` | 模组没有脚本给出部队上限时，不算魅力和统御，玩家的部队能有多少人。 |
+| `party.companions_by_leadership` | 3 | 0, 1000000 | 原版 `module.ini` 里的 `skill_leadership_bonus` | 统御每一级加多少人。 |
+| `party.join` | 2 | 0, 1000000 | 原版程序里写死的 | 在这几份工资之外再加多少。 |
+| `party.join_wages` | 5 | 0, 1000000 | 原版程序里写死的 | 模组没有脚本给出价钱时，雇一个人要付几份工资。 |
+| `party.prisoner_price` | 20 | 0, 1000000 | 原版程序里写死的 | 模组没有脚本给出价钱时，一个俘虏卖多少钱。 |
+| `party.prisoners_by_skill` | 5 | 0, 1000000 | 原版 `module.ini` 里的 `skill_prisoner_management_bonus` | 模组没有脚本给出俘虏上限时，俘虏管理每一级能带多少俘虏。 |
+| `party.wage` | 25 | 0, 1000000 | 原版程序里写死的 | 模组没有脚本给出工资时，士兵不算等级的工资。英雄不拿工资。 |
+| `party.wage_by_level` | 20 | 1, 1000000 | 原版程序里写死的 | 工资再加上等级的平方除以这个数。 |
+
 <a id="picture"></a>
 ## `picture`
 
@@ -362,6 +376,19 @@
 | `shot.speed_power` | 1.9 | 0, 10 | 原版 `module.ini` 里的 `missile_damage_speed_power` | 箭矢的伤害按剩下的速度的几次方变。 |
 | `shot.spread` | 0.03 | 0, 1 | 引擎自己定的 | 熟练度是 0 的人，射出去最多偏多少弧度。 |
 | `shot.spread_by_proficiency` | 0.01 | 0, 1 | 引擎自己定的 | 熟练度每一点把它除小多少：0.01 是到 100 点时减半。 |
+
+<a id="trade"></a>
+## `trade`
+
+| 参数 | 开始时 | 范围 | 从哪里来 | 作用 |
+|---|---|---|---|---|
+| `trade.margin` | 1.25 | 0, 1000 | 原版程序里写死的 | 模组没有脚本给出价钱时，商人在物品价值上加几成。 |
+| `trade.margin_by_skill` | 0.06 | 0, 1 | 原版程序里写死的 | 交易技能每一级让这个加价少几成。 |
+| `trade.margin_disliked` | 3 | 0, 1000 | 原版程序里写死的 | 阵营对玩家的恶感到顶时，再加上加价的几倍。 |
+| `trade.margin_goods` | 0.25 | 0, 1000 | 原版程序里写死的 | 货物和食物改用这个加价。 |
+| `trade.margin_goods_by_skill` | 0.01 | 0, 1 | 原版程序里写死的 | 交易技能每一级从货物的加价里减去多少。 |
+| `trade.margin_liked` | 0.5 | 0, 1 | 原版程序里写死的 | 阵营对玩家的好感到顶时，加价减去几成。 |
+| `trade.margin_selling` | 1.9 | 0, 1000 | 原版程序里写死的 | 玩家卖东西时，这个加价是几倍。 |
 
 <a id="troop"></a>
 ## `troop`

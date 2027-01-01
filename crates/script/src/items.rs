@@ -2,11 +2,14 @@
 //! campaign is played, and is in no saved game.
 
 use crate::{
-    campaign::Item,
+    campaign::{Item, Thing},
     machine::{Does, Given, Machine},
     state::Kind,
 };
 use serde::{Deserialize, Serialize};
+
+/// Kinds of items that shoot or are thrown.
+const SHOOTS: [i64; 5] = [8, 9, 10, 16, 17];
 
 /// The damage, and above it how it hurts.
 const DAMAGE: i64 = 0xff;
@@ -42,7 +45,118 @@ impl Item {
     }
 }
 
+/// What a modifier adds to the numbers of a thing, by `imod_`: damage, speed, armour, and what a shield takes. The
+/// program has these, and no module can change them.
+const CHANGES: [(i64, [i64; 4]); 20] = [
+    (1, [-5, 0, -4, -56]),
+    (2, [-3, 0, -3, 0]),
+    (3, [-3, -3, 0, 0]),
+    (4, [-1, 0, 0, 0]),
+    (5, [0, 0, -2, -26]),
+    (7, [-2, 0, -1, 0]),
+    (10, [1, 0, 0, 0]),
+    (13, [3, 3, 0, 0]),
+    (14, [4, 0, 0, 0]),
+    (17, [5, 1, 0, 0]),
+    (18, [2, -2, 3, 10]),
+    (19, [3, -3, 0, 0]),
+    (21, [0, 0, -3, 0]),
+    (22, [0, 0, -2, 0]),
+    (24, [0, 0, 1, 0]),
+    (25, [0, 0, 2, 47]),
+    (26, [0, 0, 3, 0]),
+    (27, [0, 0, 4, 83]),
+    (29, [0, 0, 6, 155]),
+    (32, [0, 0, 0, 5]),
+];
+
+/// The same for a horse: its speed, how well it turns, and how hard it charges.
+const HORSE_CHANGES: [(i64, [i64; 3]); 5] =
+    [(30, [-10, -5, 0]), (31, [-4, -2, 0]), (35, [2, 1, 1]), (36, [4, 2, 2]), (18, [0, 0, 4])];
+/// Two modifiers of horses whose speed a module says in `module.ini`.
+const SPEED_BY_MODULE: [(i64, &str); 2] =
+    [(33, "timid_modifier_speed_bonus"), (34, "meek_modifier_speed_bonus")];
+
+/// `itp_type_horse`, and what a horse takes whose row does not say it.
+const HORSE: i64 = 1;
+const HORSE_TAKES: i64 = 100;
+
+/// The numbers of a thing with its modifier. What they are about hangs on its kind: the speed of a horse is
+/// `missile_speed` in the table, and its `speed` says how well it turns.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Numbers {
+    pub weight: f64,
+    /// Points, and how they hurt: 0 cuts, 1 pierces, and 2 is blunt.
+    pub swing: [i64; 2],
+    pub thrust: [i64; 2],
+    pub head_armor: i64,
+    pub body_armor: i64,
+    /// Of what shoots it is how well it hits.
+    pub leg_armor: i64,
+    pub speed: i64,
+    pub missile_speed: i64,
+    pub length: i64,
+    pub hit_points: i64,
+    /// Arrows or portions that are left, and how many there can be.
+    pub left: i64,
+    pub whole: i64,
+}
+
 impl Machine {
+    /// The numbers of a thing as they are now, with what its modifier does to them.
+    pub fn numbers(&self, thing: Thing) -> Numbers {
+        let Some(item) = self.item(thing.item) else { return Numbers::default() };
+        let now = |part: ItemPart| self.item_part(thing.item, part);
+        let of = |changes: &[(i64, [i64; 4])]| {
+            let own = changes.iter().find(|(modifier, _)| *modifier == thing.modifier);
+            own.map_or([0; 4], |(_, change)| *change)
+        };
+        // What is not there does not get better.
+        let more = |value: i64, by: i64| if value == 0 { 0 } else { (value + by).max(0) };
+        let [harder, faster, thicker, longer] = of(&CHANGES);
+        let hurts = |part: ItemPart| [now(part) & DAMAGE, now(part) >> 8 & 3];
+        let (swing, thrust) = (hurts(ItemPart::Swing), hurts(ItemPart::Thrust));
+        let mut own = Numbers {
+            weight: item.weight,
+            swing,
+            thrust,
+            head_armor: now(ItemPart::HeadArmor),
+            body_armor: now(ItemPart::BodyArmor),
+            leg_armor: now(ItemPart::LegArmor),
+            speed: now(ItemPart::Speed),
+            missile_speed: now(ItemPart::MissileSpeed),
+            length: item.length,
+            hit_points: item.hit_points,
+            left: self.left(thing),
+            whole: self.whole(thing),
+        };
+        if item.kind() == HORSE {
+            let change = HORSE_CHANGES.iter().find(|(modifier, _)| *modifier == thing.modifier);
+            let [speed, turns, charges] = change.map_or([0; 3], |(_, change)| *change);
+            let by_module = SPEED_BY_MODULE.iter().find(|(own, _)| *own == thing.modifier);
+            let by_module = by_module.and_then(|(_, name)| self.data().settings.get(*name));
+            let by_module = by_module.and_then(|text| text.trim().parse::<f64>().ok());
+            own.missile_speed =
+                (own.missile_speed + speed + by_module.unwrap_or(0.0) as i64).max(1);
+            own.speed = (own.speed + turns).max(1);
+            own.thrust[0] = more(own.thrust[0], charges);
+            own.hit_points = if own.hit_points == 0 { HORSE_TAKES } else { own.hit_points };
+            own.hit_points = (own.hit_points + longer).max(1);
+            return own;
+        }
+        own.swing[0] = more(own.swing[0], harder);
+        own.thrust[0] = more(own.thrust[0], harder);
+        own.speed = more(own.speed, faster);
+        own.head_armor = more(own.head_armor, thicker);
+        own.body_armor = more(own.body_armor, thicker);
+        own.hit_points = more(own.hit_points, longer);
+        // How well something hits stands in the place for the armour of legs.
+        if !SHOOTS.contains(&item.kind()) {
+            own.leg_armor = more(own.leg_armor, thicker);
+        }
+        own
+    }
+
     /// A number of an item as it is now. One that is not there has 0.
     pub fn item_part(&self, item: i64, part: ItemPart) -> i64 {
         if let Some(changed) = self.changed_items.get(&(item, part)) {
