@@ -6,7 +6,7 @@
 mod support;
 
 use glam::DVec3;
-use openwarband_play::{Change, Choice, Event, Host, Key, Options, Play, Recording, Ticks};
+use openwarband_play::{Change, Choice, Event, Hand, Host, Key, Options, Play, Recording, Ticks};
 use std::{collections::BTreeMap, path::PathBuf, time::Duration};
 use support::{Folder, copy, deep, log, texts};
 
@@ -52,7 +52,8 @@ fn script(play: &mut Play) -> (Recording, u64) {
                 let first = Ticks::of_step(words[1].parse::<u64>().unwrap() + 1);
                 let time = Ticks(first.0 + Ticks::from_seconds(words[2].parse().unwrap()).0);
                 let change = if words[4] == "true" { Change::Down } else { Change::Up };
-                recording.events.push(Event { time, key: Key::named(words[3]).unwrap(), change });
+                let (key, hand) = (Key::named(words[3]).unwrap(), Hand::Player);
+                recording.events.push(Event { time, key, change, hand });
             }
             "steps" => {
                 steps = words[1].parse().unwrap();

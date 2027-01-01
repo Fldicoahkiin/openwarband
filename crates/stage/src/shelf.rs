@@ -30,6 +30,8 @@ struct Files {
 #[derive(Debug)]
 pub struct GameShelf {
     font: Font,
+    /// That of the game, whatever the module has.
+    own_font: Option<Font>,
     /// By the numbers of `meshes.txt`.
     meshes: Vec<Rc<[Shape]>>,
     named: RefCell<HashMap<String, Rc<[Shape]>>>,
@@ -69,6 +71,10 @@ struct Lies {
 impl Shelf for GameShelf {
     fn font(&self) -> &Font {
         &self.font
+    }
+
+    fn own_font(&self) -> Option<&Font> {
+        self.own_font.as_ref()
     }
 
     fn mesh(&self, number: i64) -> Rc<[Shape]> {
@@ -139,19 +145,25 @@ impl GameShelf {
             let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
             Ok::<_, anyhow::Error>(String::from_utf8_lossy(&bytes).into_owned())
         };
-        let folders = [root, game];
-        let find = |kind: &str, file: &str| {
-            let kinds = folders.map(|folder| folder.join(kind));
+        let find = |folders: &[&Path], kind: &str, file: &str| {
+            let kinds: Vec<_> = folders.iter().map(|folder| folder.join(kind)).collect();
             let own = kinds.iter().map(|folder| folder.join("languages").join(language));
             own.chain(kinds.iter().cloned()).map(|folder| folder.join(file)).find(|p| p.is_file())
         };
-        let path = find("Data", "font_data.xml").context("the game has no font_data.xml")?;
-        let font = Font::read(&read(&path)?);
-        let font = font.map_err(|problem| anyhow::anyhow!("{}: {problem}", path.display()))?;
-        let letters = find("Textures", "font.dds");
-        let files = Files { list: vec![letters], known: HashMap::new() };
+        let font = |folders: &[&Path]| {
+            let Some(path) = find(folders, "Data", "font_data.xml") else { return Ok(None) };
+            let font = Font::read(&read(&path)?);
+            let font = font.map_err(|problem| anyhow::anyhow!("{}: {problem}", path.display()))?;
+            Ok::<_, anyhow::Error>(Some((font, find(folders, "Textures", "font.dds"))))
+        };
+        let (font, letters) =
+            (font(&[root, game])?.context("the game has no font_data.xml")?, font(&[game])?);
+        let ((font, picture), (own_font, own_picture)) = (font, letters.unzip());
+        // The pictures of the two fonts have the first places.
+        let files = Files { list: vec![picture, own_picture.flatten()], known: HashMap::new() };
         let mut shelf = Self {
             font,
+            own_font,
             meshes: vec![],
             named: RefCell::default(),
             materials: RefCell::default(),
@@ -334,6 +346,7 @@ impl Pictures {
                 Paint::Plain => (SheetKind::Picture, None, [0; 4]),
                 Paint::Letters => (SheetKind::Letters, own(0), [0; 4]),
                 Paint::RimmedLetters => (SheetKind::Letters, own(0), RIM),
+                Paint::OwnLetters => (SheetKind::Letters, own(1), [0; 4]),
                 Paint::Picture(picture, blending) => (kind(blending), own(picture), [0; 4]),
                 Paint::Tableau(key, blending) => {
                     (kind(blending), self.tableau(renderer, studio, key), [0; 4])

@@ -154,6 +154,8 @@ recording  {"action": "play", "name": "upstairs"}    → {"same": true, "steps":
 
 插件的文件中途改动过，重新加载的那一次不在录制里。
 
+玩家当时同意在浏览器里打开网页的地方，重放照样往下走，但不打开任何网页。
+
 - [ ] 录制可以从一个存档开始。
 
 <a id="recovery"></a>

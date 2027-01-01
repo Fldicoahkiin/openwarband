@@ -22,3 +22,4 @@ openwarband-words.workspace = true
 
 [dev-dependencies]
 openwarband-module = { path = "../module" }
+openwarband-screens = { path = "../screens" }

@@ -37,6 +37,10 @@ pub const ORIGINAL: [(&str, &str); 14] = [
     ("loading", include_str!("../original/loading.lua")),
 ];
 
+/// Screens on which the player agrees to something that a module wants of his computer. No module and no plugin can
+/// change them: not by files of their own, and not by variables, texts or the look of controls. They lie over everything.
+pub(crate) const SEALED: [(&str, &str); 1] = [("address", include_str!("../original/address.lua"))];
+
 /// Something pressed or changed: what the file calls it, in which line of a box, and the value that it has now.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Press {
@@ -1466,7 +1470,7 @@ mod tests {
 
     #[test]
     fn the_screens_of_the_original_can_be_read() {
-        for (name, text) in ORIGINAL {
+        for (name, text) in ORIGINAL.into_iter().chain(SEALED) {
             Page::read(text).unwrap_or_else(|why| panic!("{name}: {why}"));
         }
     }

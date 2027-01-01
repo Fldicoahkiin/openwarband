@@ -81,11 +81,23 @@ pub enum Change {
     Move([f64; 2]),
 }
 
+/// Whose hand something comes from. Some things only the player himself may do. Later ones are trusted less.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Hand {
+    /// The keyboard, the mouse or the gamepad of the player.
+    Player,
+    /// The player at an earlier time.
+    Recording,
+    /// A tool, or the game itself when it lets go of everything.
+    Tool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Event {
     pub time: Ticks,
     pub key: Key,
     pub change: Change,
+    pub hand: Hand,
 }
 
 /// Collects events and hands them to the steps in which they happened.
@@ -108,20 +120,37 @@ impl Input {
         self.waiting.insert(at, event);
     }
 
+    /// What the player does himself. Only what reads his devices may say so: everything else counts as from a tool.
+    pub fn of_player(&mut self) -> OfPlayer<'_> {
+        OfPlayer(self)
+    }
+
     /// A key that repeats while it is held is one press.
     pub fn press(&mut self, key: Key, time: Ticks) {
-        if self.held.insert(key) {
-            self.push(Event { time, key, change: Change::Down });
-        }
+        self.press_by(Hand::Tool, key, time);
     }
 
     pub fn release(&mut self, key: Key, time: Ticks) {
-        if self.held.remove(&key) {
-            self.push(Event { time, key, change: Change::Up });
-        }
+        self.release_by(Hand::Tool, key, time);
     }
 
     pub fn moved(&mut self, key: Key, by: [f64; 2], time: Ticks) {
+        self.moved_by(Hand::Tool, key, by, time);
+    }
+
+    fn press_by(&mut self, hand: Hand, key: Key, time: Ticks) {
+        if self.held.insert(key) {
+            self.push(Event { time, key, change: Change::Down, hand });
+        }
+    }
+
+    fn release_by(&mut self, hand: Hand, key: Key, time: Ticks) {
+        if self.held.remove(&key) {
+            self.push(Event { time, key, change: Change::Up, hand });
+        }
+    }
+
+    fn moved_by(&mut self, hand: Hand, key: Key, by: [f64; 2], time: Ticks) {
         if !by.iter().all(|v| v.is_finite()) {
             return;
         }
@@ -135,18 +164,18 @@ impl Input {
                 return;
             }
         }
-        self.push(Event { time, key, change: Change::Move(by) });
+        self.push(Event { time, key, change: Change::Move(by), hand });
     }
 
     /// Lets go of everything, for a window that loses the keyboard and for a menu that opens.
     pub fn let_go(&mut self, time: Ticks) {
         for key in std::mem::take(&mut self.held) {
-            self.push(Event { time, key, change: Change::Lost });
+            self.push(Event { time, key, change: Change::Lost, hand: Hand::Tool });
         }
         for key in
             self.away.extract_if(.., |key, _| key.rests()).map(|(key, _)| key).collect::<Vec<_>>()
         {
-            self.push(Event { time, key, change: Change::Move([0.0; 2]) });
+            self.push(Event { time, key, change: Change::Move([0.0; 2]), hand: Hand::Tool });
         }
     }
 
@@ -186,13 +215,31 @@ impl Input {
     }
 }
 
+/// See [`Input::of_player`].
+#[derive(Debug)]
+pub struct OfPlayer<'a>(&'a mut Input);
+
+impl OfPlayer<'_> {
+    pub fn press(&mut self, key: Key, time: Ticks) {
+        self.0.press_by(Hand::Player, key, time);
+    }
+
+    pub fn release(&mut self, key: Key, time: Ticks) {
+        self.0.release_by(Hand::Player, key, time);
+    }
+
+    pub fn moved(&mut self, key: Key, by: [f64; 2], time: Ticks) {
+        self.0.moved_by(Hand::Player, key, by, time);
+    }
+}
+
 /// Puts movements together that have nothing between them, at the time of the last. A mouse can
 /// report thousands of times a second.
 pub fn merged(events: &[Event]) -> Vec<Event> {
     let mut list: Vec<Event> = Vec::with_capacity(events.len().min(16));
     for event in events {
         if let (Some(last), Change::Move(by)) = (list.last_mut(), event.change)
-            && last.key == event.key
+            && (last.key, last.hand) == (event.key, event.hand)
             && event.key.0 != "letter"
             && let Change::Move(before) = last.change
         {
@@ -266,6 +313,9 @@ struct EventLine {
     down: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     lost: bool,
+    /// It was not the player who did it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tool: bool,
     #[serde(default, rename = "move", skip_serializing_if = "Option::is_none")]
     by: Option<[f64; 2]>,
 }
@@ -304,7 +354,8 @@ impl Recording {
             };
             let key = event.key.name().to_owned();
             let lost = event.change == Change::Lost;
-            EventLine { step: event.step(), at: event.at(), key, down, lost, by }
+            let tool = event.hand == Hand::Tool;
+            EventLine { step: event.step(), at: event.at(), key, down, lost, tool, by }
         };
         let engine = match self.engine.as_str() {
             "" => String::new(),
@@ -369,7 +420,8 @@ impl Recording {
                 )));
             }
             let time = Ticks(Ticks::of_step(line.step).0 + Ticks::from_seconds(line.at).0);
-            events.push(Event { time, key, change });
+            let hand = if line.tool { Hand::Tool } else { Hand::Player };
+            events.push(Event { time, key, change, hand });
         }
         events.sort_by_key(|e| e.time);
         if !file.changed.is_sorted_by_key(|changed| changed.step) {
@@ -393,8 +445,10 @@ impl Recording {
 
     /// Everything of it, ready for the steps.
     pub fn input(&self) -> Input {
+        // The player is not there now, whoever it was then.
+        let again = |event: &Event| Event { hand: event.hand.max(Hand::Recording), ..*event };
         let mut input =
-            Input { waiting: self.events.iter().copied().collect(), ..Input::default() };
+            Input { waiting: self.events.iter().map(again).collect(), ..Input::default() };
         // What is held when all of it is over.
         for Event { key, change, .. } in &self.events {
             match change {
@@ -528,7 +582,8 @@ mod tests {
                 _ => Change::Move([i as f64 / 3.0, -0.1]),
             };
             let key = key(if i % 4 == 3 { "mouse" } else { "space" });
-            recording.events.push(Event { time, key, change });
+            let hand = if i % 3 == 0 { Hand::Tool } else { Hand::Player };
+            recording.events.push(Event { time, key, change, hand });
             recording.frames.push(Ticks(i * 123_457));
             recording.results.push(i.wrapping_mul(0x9e37_79b9_7f4a_7c15));
             let (plugin, setting) = ("walker".to_owned(), "speed".to_owned());
@@ -541,6 +596,26 @@ mod tests {
             std::env::temp_dir().join(format!("openwarband-recording-{}.json", std::process::id()));
         recording.write(&path).unwrap();
         assert_eq!(Recording::read(&path).unwrap(), recording);
+    }
+
+    #[test]
+    fn only_what_comes_from_the_devices_of_the_player_is_his() {
+        let mut input = Input::default();
+        input.of_player().press(key("a"), at(0.001));
+        input.press(key("b"), at(0.002));
+        input.of_player().moved(key("pointer"), [1.0, 1.0], at(0.003));
+        input.moved(key("pointer"), [2.0, 2.0], at(0.004));
+        input.let_go(at(0.005));
+        let events = merged(&input.take(1));
+        let hands: Vec<_> = events.iter().map(|event| event.hand).collect();
+        assert_eq!(
+            hands,
+            [Hand::Player, Hand::Tool, Hand::Player, Hand::Tool, Hand::Tool, Hand::Tool]
+        );
+        // Whoever plays a recording is not the player, and a tool in it stays one.
+        let recording = Recording { events, ..Recording::default() };
+        let again = Recording::parse(&recording.text()).unwrap().input().take(1);
+        assert_eq!([again[0].hand, again[1].hand], [Hand::Recording, Hand::Tool]);
     }
 
     #[test]

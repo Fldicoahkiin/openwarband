@@ -2,10 +2,10 @@
 //! lie under the presentations of the module.
 
 use crate::{
-    Happened, Screen, Screens, What,
-    page::{Data, Datum, ORIGINAL, Page, Press, Speech},
+    Controls, Happened, Screen, Screens, What,
+    page::{Data, Datum, ORIGINAL, Page, Press, SEALED, Speech},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 /// The files that screens are made from. Those of the original are there from the start, and somebody can put his
 /// own in their place.
@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 pub struct Pages {
     original: BTreeMap<&'static str, Page>,
     own: BTreeMap<String, Page>,
+    sealed: BTreeMap<&'static str, Page>,
     /// Numbers and texts that every page can use, such as those of `game_variables.txt`.
     pub variables: Data,
 }
@@ -20,13 +21,19 @@ pub struct Pages {
 impl Default for Pages {
     fn default() -> Self {
         let read = |(name, text)| (name, Page::read(text).expect("the tests read them"));
-        Self { original: ORIGINAL.map(read).into(), own: BTreeMap::new(), variables: Data::new() }
+        Self {
+            original: ORIGINAL.map(read).into(),
+            own: BTreeMap::new(),
+            sealed: SEALED.map(read).into(),
+            variables: Data::new(),
+        }
     }
 }
 
 impl Pages {
     pub fn get(&self, name: &str) -> Option<&Page> {
-        self.own.get(name).or_else(|| self.original.get(name))
+        let usual = || self.own.get(name).or_else(|| self.original.get(name));
+        self.sealed.get(name).or_else(usual)
     }
 
     pub fn original(&self, name: &str) -> Option<&Page> {
@@ -41,18 +48,48 @@ impl Pages {
         }
     }
 
-    /// The names of the screens that the engine opens by itself.
+    /// The names of the screens that the engine opens by itself and that somebody can put his own in place of.
     pub fn names(&self) -> impl Iterator<Item = &'static str> {
         self.original.keys().copied()
     }
 
     /// The number that a screen of the engine has among all screens. Presentations count from 0, and these below.
     pub(crate) fn number(&self, name: &str) -> Option<i64> {
-        ORIGINAL.iter().position(|(known, _)| *known == name).map(|place| -1 - place as i64)
+        let mut all = ORIGINAL.iter().chain(&SEALED);
+        all.position(|(known, _)| *known == name).map(|place| -1 - place as i64)
+    }
+
+    /// What the screen of a number is called.
+    pub(crate) fn name(number: i64) -> Option<&'static str> {
+        let place = usize::try_from(-1 - number).ok()?;
+        ORIGINAL.iter().chain(&SEALED).nth(place).map(|(name, _)| *name)
     }
 }
 
 impl Screens {
+    /// Whether nobody can change a screen, see [`SEALED`].
+    pub(crate) fn is_sealed(&self, screen: &Screen) -> bool {
+        screen.presentation < -(ORIGINAL.len() as i64)
+    }
+
+    /// The screens from the lowest to the uppermost.
+    pub(crate) fn in_order(&self) -> impl DoubleEndedIterator<Item = &Screen> {
+        let open = || self.screens().iter();
+        let others = open().filter(|screen| !self.is_sealed(screen));
+        others.chain(open().filter(|screen| self.is_sealed(screen)))
+    }
+
+    /// The number of the screen that has to be answered before anything else can be touched.
+    pub(crate) fn sealed(&self) -> Option<i64> {
+        let mut open = self.screens().iter();
+        open.find(|screen| self.is_sealed(screen)).map(|screen| screen.presentation)
+    }
+
+    /// What the controls of a screen look like.
+    pub(crate) fn controls_of(&self, screen: &Screen) -> Arc<Controls> {
+        if self.is_sealed(screen) { Controls::original() } else { self.controls.0.clone() }
+    }
+
     /// Shows a screen of the engine with this in it, or takes it away. What does not change stays as the player
     /// has left it. The later ones of `pages` lie over the others.
     pub fn show(&mut self, pages: &Pages, name: &str, data: Option<(&Data, &Speech)>) {
@@ -61,8 +98,11 @@ impl Screens {
         let turned = self.turned.get(&number).unwrap_or(&nothing);
         let made = data.zip(pages.get(name)).map(|((data, speech), page)| {
             // It has been made once when it was read, so only what it is given can be too much.
-            let given = [turned, data, &pages.variables];
-            page.make(number, &given, speech).unwrap_or_else(|_| Screen::empty(number))
+            let made = match pages.sealed.contains_key(name) {
+                true => page.make(number, &[data], &Speech { words: &|_| None, ..*speech }),
+                false => page.make(number, &[turned, data, &pages.variables], speech),
+            };
+            made.unwrap_or_else(|_| Screen::empty(number))
         });
         if made.is_none() {
             self.turned.remove(&number);
@@ -75,6 +115,10 @@ impl Screens {
             }
             (Some(at), None) => drop(self.open.remove(at)),
             (None, Some(made)) => {
+                if self.is_sealed(&made) {
+                    // What the player holds and where he types belongs to what he saw before.
+                    self.let_go();
+                }
                 let below = self.open.iter().filter(|s| (number..0).contains(&s.presentation));
                 self.open.insert(below.count(), made);
             }

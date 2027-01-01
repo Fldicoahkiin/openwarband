@@ -135,6 +135,11 @@ impl Screens {
         self.touched.under.binary_search(&part).is_ok()
     }
 
+    /// The player holds nothing any more, and types into nothing.
+    pub(crate) fn let_go(&mut self) {
+        (self.touched.held, self.touched.open, self.focus) = (None, None, None);
+    }
+
     fn find(&mut self, [presentation, part]: [i64; 2]) -> Option<&mut Part> {
         self.of(presentation)?.part_mut(part)
     }
@@ -142,6 +147,14 @@ impl Screens {
     /// Does what the player does. `spots` are those of the last picture, since the player touches what is seen.
     /// The answer is what has happened, in order.
     pub fn act(&mut self, act: &Act, spots: &[Spot]) -> Vec<Happened> {
+        let own: Vec<Spot>;
+        let spots = match self.sealed() {
+            Some(number) => {
+                own = spots.iter().filter(|spot| spot.part()[0] == number).copied().collect();
+                &own
+            }
+            None => spots,
+        };
         let mut out = vec![];
         if let Act::Move(place) = act {
             self.pointer = *place;
@@ -359,6 +372,10 @@ mod tests {
     impl Shelf for Squares {
         fn font(&self) -> &Font {
             &self.0
+        }
+
+        fn own_font(&self) -> Option<&Font> {
+            Some(self.font())
         }
 
         fn mesh(&self, _: i64) -> Rc<[Shape]> {

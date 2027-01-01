@@ -6,20 +6,27 @@ mod small;
 #[allow(dead_code)]
 mod support;
 
-use openwarband_play::{Errand, Host, Language, Module, Options, Pictured, Play, Recording, World};
+use openwarband_play::{
+    Errand, Host, Input, Language, Module, OfPlayer, Options, Pictured, Play, Recording, Ticks,
+    World,
+};
 use openwarband_screens::{Blending, Datum, Font, Shape, ShapeCorner, Shelf};
 use openwarband_script::Handed;
 use small::Module as Small;
 use std::{path::PathBuf, rc::Rc};
 use support::{Folder, key, steps};
 
-/// Every mesh is 100 units wide and high, and only `A` is in the font.
+/// Every mesh is 100 units wide and high, and only `A` is in the font of the module. That of the game has all letters.
 #[derive(Debug)]
-struct Squares(Font);
+struct Squares(Font, Font);
 
 impl Shelf for Squares {
     fn font(&self) -> &Font {
         &self.0
+    }
+
+    fn own_font(&self) -> Option<&Font> {
+        Some(&self.1)
     }
 
     fn mesh(&self, _: i64) -> Rc<[Shape]> {
@@ -68,6 +75,17 @@ fn font() -> Font {
     .unwrap()
 }
 
+fn own_font() -> Font {
+    let letter = |code: u32| {
+        format!(
+            "<character code=\"{code}\" u=\"10\" v=\"20\" w=\"20\" h=\"30\" postshift=\"10\" />"
+        )
+    };
+    let letters: String = (33..127).map(letter).collect();
+    Font::read(&format!("<FontData width=\"100\" height=\"100\" font_size=\"20\">{letters}"))
+        .unwrap()
+}
+
 /// A game that begins with the main menu, after its first two steps.
 fn game(folder: &Folder) -> Play {
     game_with(folder, None)
@@ -77,7 +95,7 @@ fn game_with(folder: &Folder, settings: Option<PathBuf>) -> Play {
     module().write(&folder.0.join("modules/Small"));
     let mut module = Module::open(&folder.0.join("modules/Small")).unwrap();
     module.first_menu = true;
-    module.shelf = Some(Rc::new(Squares(font())));
+    module.shelf = Some(Rc::new(Squares(font(), own_font())));
     module.saves = Some(folder.0.join("saves"));
     // The main menu is touched where its letters are.
     let words = [
@@ -541,32 +559,190 @@ fn call(play: &mut Play, operation: &str, values: &[Handed]) {
     machine.call(operation, values).unwrap_or_else(|why| panic!("{operation}: {why}"));
 }
 
+/// Where the two answers are on the page that asks whether an address may be opened.
+const YES: [f64; 2] = [350.0, 260.0];
+const NO: [f64; 2] = [650.0, 260.0];
+const PAGE: &str = "https://example.com/a";
+/// Steps until he can agree, and a few more.
+const LONG: u64 = 65;
+
+fn errands(play: &Play) -> Vec<Errand> {
+    play.plugins.world_mut().module.as_mut().unwrap().take_errands()
+}
+
+/// The name of the page that lies uppermost.
+fn page(play: &Play) -> String {
+    let world = play.plugins.world();
+    world.module.as_ref().unwrap().reading().map(|reading| reading.name).unwrap_or_default()
+}
+
+/// A script wants an address to be opened, and the player has had it before his eyes for so many steps.
+fn asks(play: &mut Play, address: &str, seen: u64) {
+    call(play, "shell_open_url", &[Handed::Text(address.to_owned())]);
+    steps(play, 2 + seen);
+    assert_eq!(page(play), "address");
+}
+
+/// The player does something with his own devices, and a step passes.
+fn player(play: &mut Play, does: impl FnOnce(&mut OfPlayer, Ticks)) {
+    let now = play.clock().now();
+    does(&mut play.input.of_player(), now);
+    steps(play, 1);
+}
+
+fn player_clicks(play: &mut Play, place: [f64; 2]) {
+    player(play, |own, now| {
+        own.moved(key("pointer"), place, now);
+        own.press(key("mouse_left"), now);
+    });
+    player(play, |own, now| own.release(key("mouse_left"), now));
+    steps(play, 1);
+}
+
+fn player_taps(play: &mut Play, name: &str) {
+    player(play, |own, now| own.press(key(name), now));
+    player(play, |own, now| own.release(key(name), now));
+    steps(play, 1);
+}
+
 #[test]
-fn a_page_is_opened_only_if_the_player_says_yes() {
-    let folder = Folder::new("screens-question");
-    folder.write("modules/Small/screens/question.lua", &presses("", &["say_yes", "say_no"]));
+fn a_page_is_opened_once_the_player_agrees() {
+    let folder = Folder::new("screens-address");
     let mut play = game(&folder);
-    play.plugins.refresh();
-    let errands = |play: &Play| play.plugins.world_mut().module.as_mut().unwrap().take_errands();
-    let asks = |play: &mut Play, address: &str| {
-        call(play, "shell_open_url", &[Handed::Text(address.to_owned())]);
-        steps(play, 2);
+    asks(&mut play, PAGE, LONG);
+    assert!(errands(&play).is_empty());
+    player_clicks(&mut play, YES);
+    assert_eq!(errands(&play), [Errand::Address(PAGE.into())]);
+    assert_eq!(page(&play), "main_menu");
+    asks(&mut play, PAGE, LONG);
+    player_taps(&mut play, "enter");
+    assert_eq!(errands(&play), [Errand::Address(PAGE.into())]);
+    // Whoever refuses, or closes the page, has not agreed.
+    asks(&mut play, "https://example.org/", LONG);
+    player_clicks(&mut play, NO);
+    asks(&mut play, "https://example.net/", LONG);
+    player_taps(&mut play, "escape");
+    assert_eq!((errands(&play), &*page(&play)), (vec![], "main_menu"));
+}
+
+#[test]
+fn a_tool_never_agrees_for_the_player() {
+    let folder = Folder::new("screens-address-tool");
+    let mut play = game(&folder);
+    asks(&mut play, PAGE, LONG);
+    tap(&mut play, "enter");
+    click(&mut play, YES);
+    // Half of a click is not one of the player either, whichever half it is.
+    let tool = |play: &mut Play, does: fn(&mut Input, Ticks)| {
+        let now = play.clock().now();
+        does(&mut play.input, now);
+        steps(play, 1);
     };
-    let page = "https://example.com/page one";
-    asks(&mut play, page);
-    assert!(errands(&play).is_empty());
-    click(&mut play, press(1));
-    assert!(errands(&play).is_empty());
-    // He has said no to that one. Another one is asked about.
-    asks(&mut play, page);
-    asks(&mut play, "https://example.org");
-    click(&mut play, press(0));
-    assert_eq!(errands(&play), [Errand::Address("https://example.org".into())]);
-    // Escape is no yes.
-    asks(&mut play, "https://example.net");
-    tap(&mut play, "escape");
-    click(&mut play, press(0));
-    assert!(errands(&play).is_empty());
+    player(&mut play, |own, now| own.moved(key("pointer"), [10.0, 10.0], now));
+    tool(&mut play, |input, now| input.moved(key("pointer"), YES, now));
+    player(&mut play, |own, now| own.press(key("mouse_left"), now));
+    player(&mut play, |own, now| own.release(key("mouse_left"), now));
+    player(&mut play, |own, now| own.moved(key("pointer"), [350.0, 261.0], now));
+    tool(&mut play, |input, now| input.press(key("mouse_left"), now));
+    player(&mut play, |own, now| own.release(key("mouse_left"), now));
+    // Losing the window while the button is held lets go of it, and the player has not.
+    player(&mut play, |own, now| own.press(key("mouse_left"), now));
+    tool(&mut play, Input::let_go);
+    {
+        let mut world = play.plugins.world_mut();
+        let module = world.module.as_mut().unwrap();
+        for name in ["say_yes", "Open the page"] {
+            assert!(module.press_on_screen(name, 1, None).is_err(), "{name}");
+        }
+    }
+    steps(&mut play, 2);
+    assert_eq!((errands(&play), &*page(&play)), (vec![], "address"));
+    // It still waits for the player.
+    player_clicks(&mut play, YES);
+    assert_eq!(errands(&play).len(), 1);
+}
+
+#[test]
+fn a_recording_does_not_agree_again() {
+    let folder = Folder::new("screens-address-recording");
+    let mut play = game(&folder);
+    let ask = |play: &mut Play| asks(play, PAGE, LONG);
+    ask(&mut play);
+    player_clicks(&mut play, YES);
+    assert_eq!(errands(&play).len(), 1);
+    let kept = Recording::parse(&play.recording().unwrap().text()).unwrap();
+    let mut again = game(&folder);
+    again.replay(&Recording {
+        // Its first two steps are those of `game`.
+        events: kept.events.iter().copied().filter(|event| event.step() > 2).collect(),
+        ..kept
+    });
+    ask(&mut again);
+    steps(&mut again, 3);
+    // It goes on as it did then, and nothing is opened.
+    assert_eq!((errands(&again), &*page(&again)), (vec![], "main_menu"));
+}
+
+#[test]
+fn nobody_agrees_to_what_he_has_not_had_time_to_see() {
+    let folder = Folder::new("screens-address-soon");
+    let mut play = game(&folder);
+    asks(&mut play, PAGE, 0);
+    // He was about to press something else.
+    player_taps(&mut play, "enter");
+    player_clicks(&mut play, YES);
+    // He holds the button from before, and lets go of it once he could agree.
+    player(&mut play, |own, now| own.press(key("mouse_left"), now));
+    steps(&mut play, 80);
+    player(&mut play, |own, now| own.release(key("mouse_left"), now));
+    steps(&mut play, 1);
+    assert_eq!((errands(&play), &*page(&play)), (vec![], "address"));
+    player_clicks(&mut play, YES);
+    assert_eq!(errands(&play).len(), 1);
+}
+
+#[test]
+fn a_module_changes_its_own_questions_and_not_the_one_about_an_address() {
+    let folder = Folder::new("screens-address-sealed");
+    // Another text, and the two answers the other way round.
+    let fake = "return { { \"text\", text = \"A prize!\", at = { 100, 600 } },\n\
+        { \"button\", style = \"tab\", at = { 350, 250 }, press = \"say_no\", text = \"AAAA\" },\n\
+        { \"button\", style = \"tab\", at = { 650, 250 }, press = \"say_yes\", text = \"AAAA\" } }";
+    for name in ["question", "address"] {
+        folder.write(&format!("modules/Small/screens/{name}.lua"), fake);
+        folder.write(&format!("modules/Small/changes/{name}.lua"), "return { dark = false }");
+    }
+    folder.write("modules/Small/screens/controls.lua", "return { over = 0x000000 }");
+    let mut play = game(&folder);
+    {
+        let mut world = play.plugins.world_mut();
+        let machine = &mut world.module.as_mut().unwrap().machine;
+        let words = [("ui_yes", "No"), ("ui_no", "Yes")];
+        machine.words =
+            words.map(|(name, text)| (name.to_owned(), text.to_owned())).into_iter().collect();
+        machine.pages.variables.insert("address".into(), Datum::Text("A prize!".into()));
+        machine.pages.variables.insert("site".into(), Datum::Text("https://good.com".into()));
+    }
+    play.plugins.refresh();
+    let texts = |play: &Play| {
+        let world = play.plugins.world();
+        world.module.as_ref().unwrap().reading().unwrap().texts.join(" ")
+    };
+    call(&mut play, "question_box", &[Handed::Text("Well?".to_owned())]);
+    steps(&mut play, 2);
+    assert!(page(&play) == "question" && texts(&play).contains("A prize!"));
+    player_taps(&mut play, "escape");
+    asks(&mut play, PAGE, LONG);
+    let said = texts(&play);
+    assert!(said.contains("https://example.com") && !said.contains("prize"), "{said}");
+    // A presentation of the module lies under it and hears nothing of what is pressed.
+    play.plugins.world_mut().module.as_mut().unwrap().machine.screens.ask(2).unwrap();
+    steps(&mut play, 2);
+    assert_eq!(page(&play), "address");
+    player_clicks(&mut play, [700.0, 305.0]);
+    assert_eq!((errands(&play), &*page(&play)), (vec![], "address"));
+    player_clicks(&mut play, YES);
+    assert_eq!(errands(&play), [Errand::Address(PAGE.into())]);
 }
 
 #[test]

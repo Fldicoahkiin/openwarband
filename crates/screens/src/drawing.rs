@@ -48,6 +48,8 @@ pub struct Shape {
 /// What screens need from the files of the game.
 pub trait Shelf: std::fmt::Debug {
     fn font(&self) -> &Font;
+    /// The letters of the game itself, whatever a module has in their place. None if the game has none.
+    fn own_font(&self) -> Option<&Font>;
     /// The parts of a mesh by its number in the module. None if there is no such mesh.
     fn mesh(&self, number: i64) -> Rc<[Shape]>;
     /// The same by the name that it has in the files.
@@ -71,6 +73,8 @@ pub enum Paint {
     /// The picture of the font, plain or with a rim around the letters.
     Letters,
     RimmedLetters,
+    /// The picture of [`Shelf::own_font`].
+    OwnLetters,
     /// The picture of a shape.
     Picture(u32, Blending),
     /// A tableau with its value.
@@ -142,6 +146,9 @@ struct Backed {
 struct Drawing<'s> {
     shelf: &'s dyn Shelf,
     controls: &'s Controls,
+    font: &'s Font,
+    /// The letters are those of the game itself.
+    own: bool,
     /// Points of the window for a unit, and where the lower left corner of the screen is, counted from the upper
     /// left one of the window.
     points: Place,
@@ -240,8 +247,7 @@ impl Drawing<'_> {
 
     /// Sets a text, and gives the room that it takes. `up` is how far it was scrolled.
     fn text(&mut self, label: &Label, up: f32, color: Color, edges: Edges) -> Edges {
-        let shelf = self.shelf;
-        let (font, laid) = (shelf.font(), label.lay(shelf.font()));
+        let (font, laid) = (self.font, label.lay(self.font));
         let rim = label.flags.has(Flags::RIM);
         let edges = match label.size.filter(|_| label.flags.scrolls()) {
             Some([w, h]) => {
@@ -267,7 +273,12 @@ impl Drawing<'_> {
             ];
             self.quad(corners, edges);
         }
-        self.piece(TEXTS, if rim { Paint::RimmedLetters } else { Paint::Letters }, first);
+        let paint = match (self.own, rim) {
+            (true, _) => Paint::OwnLetters,
+            (false, true) => Paint::RimmedLetters,
+            (false, false) => Paint::Letters,
+        };
+        self.piece(TEXTS, paint, first);
         within(laid.area, edges)
     }
 
@@ -394,7 +405,7 @@ impl Drawing<'_> {
         }
         // Where each part lies, and what it is seen within. A part comes after the one that it lies in.
         let mut rooms: Vec<Option<(Place, Edges)>> = Vec::with_capacity(screen.parts().len());
-        let tops = tops(screen, shelf);
+        let tops = tops(screen, shelf, self.font);
         // Where the texts end that others make room for.
         let mut ends = BTreeMap::new();
         // The parts that lie in the present plate, and the last one with something to tell under the pointer.
@@ -606,7 +617,7 @@ impl Drawing<'_> {
             if line.flags.has(Flags::CENTER) {
                 label.at[0] -= MARGIN / 2.0;
             }
-            let [left, _, right, _] = label.lay(self.shelf.font()).area;
+            let [left, _, right, _] = label.lay(self.font).area;
             let smaller = line.most * part.scale[0] / (right - left - MARGIN);
             if smaller < 1.0 {
                 label.at[1] += SMALLER * label.scale[1] * (1.0 - smaller);
@@ -657,7 +668,7 @@ impl Drawing<'_> {
 }
 
 /// How high what lies in each part reaches, from the lower edge of that part.
-fn tops(screen: &Screen, shelf: &dyn Shelf) -> Vec<f32> {
+fn tops(screen: &Screen, shelf: &dyn Shelf, font: &Font) -> Vec<f32> {
     let mut tops = vec![0.0f32; screen.parts().len()];
     for (number, part) in screen.parts().iter().enumerate().filter(|(_, part)| part.shown) {
         // A text that scrolls stands in its own room.
@@ -667,7 +678,7 @@ fn tops(screen: &Screen, shelf: &dyn Shelf) -> Vec<f32> {
             let (text, scale, size) = (&*part.text, part.scale, part.size);
             let breaks = Breaks::Spaces;
             let label = Label { text, flags, at: [0.0; 2], scale, size, breaks };
-            let area = label.lay(shelf.font()).area;
+            let area = label.lay(font).area;
             tops[number] = area[3] - area[1];
         }
         let high = match part.kind {
@@ -706,7 +717,11 @@ fn extent(shapes: &[Shape]) -> Option<Place> {
 /// Everything that is open, for a window of this size in points.
 pub fn draw(screens: &Screens, shelf: &dyn Shelf, [width, height]: [f32; 2]) -> Drawn {
     let mut out = Drawn::default();
-    for screen in screens.screens() {
+    for screen in screens.in_order() {
+        let own = screens.is_sealed(screen);
+        let Some(font) = (if own { shelf.own_font() } else { Some(shelf.font()) }) else {
+            continue;
+        };
         // The room that the screen takes in the window, in points.
         let (wide, high) = match screen.shape {
             Some(shape) if width > height * shape => (height * shape, height),
@@ -716,15 +731,26 @@ pub fn draw(screens: &Screens, shelf: &dyn Shelf, [width, height]: [f32; 2]) -> 
         let points = [wide / 1000.0, high / 750.0];
         let corner = [(width - wide) / 2.0, (height + high) / 2.0];
         let (quads, pieces, spots) = (vec![], vec![], vec![]);
-        let controls = &*screens.controls.0;
+        let controls = &*screens.controls_of(screen);
         // From units of the screen to those of the window.
         let unit = [wide / width, high / height];
         let from = [corner[0] / width * 1000.0, (height - corner[1]) / height * 750.0];
         let [x, y] = screens.pointer;
         let pointer = [(x - from[0]) / unit[0], (y - from[1]) / unit[1]];
         let over = false;
-        let mut drawing =
-            Drawing { shelf, controls, points, corner, pointer, quads, pieces, spots, over };
+        let mut drawing = Drawing {
+            shelf,
+            controls,
+            font,
+            own,
+            points,
+            corner,
+            pointer,
+            quads,
+            pieces,
+            spots,
+            over,
+        };
         if screen.dark {
             let places = [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]];
             out.quads.push(Quad { places, uvs: [[0.0; 2]; 4], colors: [[0, 0, 0, 255]; 4] });
@@ -765,6 +791,10 @@ mod tests {
     impl Shelf for Few {
         fn font(&self) -> &Font {
             &self.font
+        }
+
+        fn own_font(&self) -> Option<&Font> {
+            Some(&self.font)
         }
 
         fn mesh(&self, number: i64) -> Rc<[Shape]> {

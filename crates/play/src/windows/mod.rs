@@ -2,21 +2,22 @@
 //! like stands in files of their names, see `docs/screens.md`. Here is what they are given and what their buttons do.
 //! What changes the campaign is done by [`openwarband_script::DEEDS`].
 
+mod address;
 mod character;
 mod escape;
 mod notes;
 mod question;
 
-use crate::Module;
+use crate::{Module, input::Hand};
+pub(crate) use address::Touch;
 use character::Character;
 use escape::{Escape, Save};
 use notes::Notes;
 use openwarband_screens::{Data, Datum, Press};
 use openwarband_script::Handed;
-use question::Question;
 
 /// The names of their files, which are the names of the buttons that open them as well.
-const NAMES: [&str; 5] = ["character", "notes", "escape", "save_game", "question"];
+const NAMES: [&str; 6] = ["character", "notes", "escape", "save_game", "question", "address"];
 
 /// What their buttons do, besides opening them.
 pub(crate) const PRESSES: &[&str] = &[
@@ -60,7 +61,7 @@ const VIEWED: i64 = 1;
 /// The number of the key that closes them, as scripts have it.
 const ESCAPE: i64 = 0x01;
 /// The one that says yes to a question.
-const ENTER: i64 = 0x1c;
+pub(crate) const ENTER: i64 = 0x1c;
 
 pub(crate) fn is_asked_for(operation: &str) -> bool {
     ASKS.contains(&operation)
@@ -89,7 +90,9 @@ enum Window {
     Save(Save),
     /// The same as behind the main menu.
     Options,
-    Question(Question),
+    /// What a script asks with `question_box`.
+    Question,
+    Address(address::Question),
 }
 
 /// Whether a window stays open.
@@ -107,7 +110,8 @@ impl Window {
             Self::Escape => "escape",
             Self::Save(_) => "save_game",
             Self::Options => "options",
-            Self::Question(_) => "question",
+            Self::Question => "question",
+            Self::Address(_) => "address",
         }
     }
 
@@ -118,18 +122,20 @@ impl Window {
             Self::Escape => Escape::data(module),
             Self::Save(own) => own.data(module),
             Self::Options => Data::new(),
-            Self::Question(own) => own.data(module),
+            Self::Question => question::data_of(module),
+            Self::Address(own) => own.data(module.clock),
         }
     }
 
     /// Does what a button says. Nothing if it is none of this window.
-    fn press(&mut self, module: &mut Module, press: &Press) -> Option<Then> {
+    fn press(&mut self, module: &mut Module, press: &Press, touch: Touch) -> Option<Then> {
         match self {
             Self::Character(own) => own.press(module, press),
             Self::Notes(own) => own.press(module, press),
             Self::Escape => Escape::press(module, press),
             Self::Save(own) => own.press(module, press),
-            Self::Question(own) => own.press(module, press),
+            Self::Question => question::press(module, press),
+            Self::Address(own) => own.press(module, press, touch),
             Self::Options => {
                 matches!(press.name.as_str(), "done" | "close").then_some(Then::Closes)
             }
@@ -216,10 +222,10 @@ impl Module {
     }
 
     /// Does what the player has pressed on the uppermost window. False if the press is none of its own.
-    pub(crate) fn press_window(&mut self, press: &Press) -> bool {
+    pub(crate) fn press_window(&mut self, press: &Press, touch: Touch) -> bool {
         let Some(mut open) = self.windows.open.pop() else { return false };
         let at = self.windows.open.len();
-        let then = open.window.press(self, press);
+        let then = open.window.press(self, press, touch);
         if then == Some(Then::Closes) {
             self.close(open);
         } else {
@@ -240,15 +246,19 @@ impl Module {
     pub(crate) fn hear_windows(&mut self) {
         if self.has_window() {
             let clicked = |key: i64| self.machine.keys.clicked.contains(&key);
-            let asks =
-                matches!(self.windows.open.last(), Some(Open { window: Window::Question(_), .. }));
+            let last = self.windows.open.last().map(|open| &open.window);
+            let asks = matches!(last, Some(Window::Question | Window::Address(_)));
             let name = match (clicked(ESCAPE), asks && clicked(ENTER)) {
                 (true, _) => Some("close"),
                 (false, true) => Some("say_yes"),
                 _ => None,
             };
             if let Some(name) = name {
-                self.press_window(&Press { name: name.to_owned(), line: None, value: 0.0 });
+                let press = Press { name: name.to_owned(), line: None, value: 0.0 };
+                self.press_window(
+                    &press,
+                    Touch { hand: self.entered.unwrap_or(Hand::Tool), since: self.clock },
+                );
             }
         } else if self.on_map() {
             if self.machine.keys.clicked.contains(&ESCAPE) && self.is_free() {
@@ -262,21 +272,37 @@ impl Module {
         }
     }
 
+    /// A picture begins, and the player has seen the one before it.
+    pub(crate) fn begin_picture(&mut self) {
+        let last = self.windows.open.len().saturating_sub(1);
+        for (at, open) in self.windows.open.iter_mut().enumerate() {
+            if let Window::Address(own) = &mut open.window {
+                own.begin_picture(self.clock, at == last);
+            }
+        }
+    }
+
     /// Asks the player what a script wants to know of him, one question after the other.
     pub(crate) fn ask_player(&mut self) {
         // Without anything that shows it, nobody could answer.
-        if self.shelf.is_none() || self.has_window() {
-            return;
-        }
-        if let Some(question) = Question::next(self) {
-            self.open_window(Window::Question(question), false);
-        }
+        let Some(shelf) = self.shelf.as_ref().filter(|_| !self.has_window()) else { return };
+        let window = match self.machine.question() {
+            Some(_) => Some(Window::Question),
+            // With the letters of a module, he could not know what he reads.
+            None if shelf.own_font().is_none() => None,
+            None => self.wishes.next().map(address::Question::new).map(Window::Address),
+        };
+        window.into_iter().for_each(|window| self.open_window(window, false));
     }
 
     /// Shows the uppermost window.
     pub(crate) fn show_windows(&mut self) {
         let mut last = self.windows.open.pop();
         if let Some(open) = &mut last {
+            // It changes by itself, once he has had time to see it.
+            if matches!(open.window, Window::Address(_)) {
+                open.shown = None;
+            }
             let shown = open.shown.take().unwrap_or_else(|| open.window.data(self));
             open.shown = Some(shown);
         }

@@ -6,9 +6,11 @@ use openwarband_mcp::{client, key::Key};
 use openwarband_play::{
     Desk, Host, Language, Module, Options, Places, Play, STACK, Settings, Ticks, View, World,
 };
+use openwarband_screens::{Blending, Font, Shape, Shelf};
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -56,6 +58,45 @@ fn things() -> Vec<Thing> {
         high: Vec3::from(high).as_dvec3(),
     };
     vec![thing("house", HOUSE), thing("crate", CRATE)]
+}
+
+/// Every letter is a square, and there are no meshes.
+#[derive(Debug)]
+struct Letters(Font);
+
+impl Letters {
+    fn new() -> Self {
+        let letter = |code: u32| {
+            format!(
+                "<character code=\"{code}\" u=\"1\" v=\"1\" w=\"20\" h=\"30\" postshift=\"10\" />"
+            )
+        };
+        let letters: String = (33..127).map(letter).collect();
+        let data = "<FontData width=\"100\" height=\"100\" font_size=\"20\">";
+        Self(Font::read(&format!("{data}{letters}")).unwrap())
+    }
+}
+
+impl Shelf for Letters {
+    fn font(&self) -> &Font {
+        &self.0
+    }
+
+    fn own_font(&self) -> Option<&Font> {
+        Some(&self.0)
+    }
+
+    fn mesh(&self, _: i64) -> Rc<[Shape]> {
+        [].into()
+    }
+
+    fn named(&self, _: &str) -> Rc<[Shape]> {
+        [].into()
+    }
+
+    fn material(&self, _: &str) -> (Blending, i8) {
+        (Blending::Over, 0)
+    }
 }
 
 /// The game without anything to draw it.
@@ -183,6 +224,9 @@ fn played(
     played_slowly(name, access, more, 1, script);
 }
 
+/// The game in which somebody can see the screens of the module.
+const SEEN: &str = "seen";
+
 /// The same, where the game asks this many times before it runs a step. A window does so when
 /// pictures come faster than steps.
 fn played_slowly(
@@ -194,6 +238,7 @@ fn played_slowly(
 ) {
     let folder =
         std::env::temp_dir().join(format!("openwarband-agent-{}-{name}", std::process::id()));
+    let sees = name == SEEN;
     let run = move || {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/plugins");
         let own = folder.join("plugins");
@@ -223,6 +268,10 @@ fn played_slowly(
             .write(&folder.join("Modules/Small"));
         std::fs::write(folder.join("Modules/Small/module.ini"), "").unwrap();
         let mut engine = Bare { play: Bare::start(&plugins, None), plugins };
+        if sees {
+            let mut world = engine.play.plugins.world_mut();
+            world.module.as_mut().unwrap().shelf = Some(Rc::new(Letters::new()));
+        }
         let opening = Opening {
             access,
             key_file: folder.join("agent.json"),
@@ -243,6 +292,9 @@ fn played_slowly(
                 engine.play.frame(Ticks::STEP);
             }
             hear(&mut agent, &mut engine.play);
+            // Whatever an agent does, nothing happens on the computer of the player that he has not agreed to.
+            let errands = engine.play.plugins.world_mut().module.as_mut().unwrap().take_errands();
+            assert_eq!(errands, []);
         }
         if let Err(panic) = script.join() {
             std::panic::resume_unwind(panic);
@@ -688,6 +740,26 @@ fn it_runs_operations_of_the_module_and_lets_time_pass_on_its_map() {
         );
         assert!(why(json!({ "show": ["$begin"] })).contains("Did you mean `begun`?"));
         assert!(why(json!({ "go": "p_neat" })).contains("Did you mean `p_near`?"));
+    });
+}
+
+#[test]
+fn it_cannot_agree_for_the_player_that_a_page_is_opened() {
+    played(SEEN, Access::Test, None, |agent| {
+        let page = "https://example.com/";
+        agent.call("module", json!({ "call": "shell_open_url", "values": [page] }));
+        agent.call("wait", json!({ "seconds": 2 }));
+        let screen = || agent.call("module", json!({}))["screen"].take();
+        assert_eq!(screen()["name"], "address");
+        for keys in ["enter", "mouse_left"] {
+            agent.call("press", json!({ "keys": [keys], "seconds": 0.1 }));
+            assert_eq!(screen()["name"], "address", "{keys}");
+        }
+        for button in ["say_yes", "Open the page"] {
+            let why = agent.fails("module", json!({ "press": button }))["why"].take();
+            assert!(why.as_str().unwrap().contains("only the player"), "{why}");
+        }
+        assert_eq!(screen()["name"], "address");
     });
 }
 

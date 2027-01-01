@@ -154,6 +154,8 @@ All input and all changed values are recorded from the start. `recording` saves 
 
 If the files of a plugin change in the middle, its new start is not in the recording.
 
+Where the player agreed that a page is opened in his browser, a recording goes on in the same way and opens nothing.
+
 - [ ] A recording can begin at a saved game.
 
 <a id="recovery"></a>

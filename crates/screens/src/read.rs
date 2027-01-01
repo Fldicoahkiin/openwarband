@@ -115,15 +115,15 @@ impl Screen {
 
 impl Screens {
     /// The uppermost screen on which the player can do something, or else the uppermost one that says something.
-    pub fn read(&self, pages: &Pages) -> Option<Reading> {
-        let screens = self.screens().iter().rev().map(|screen| (screen, screen.reading()));
+    pub fn read(&self) -> Option<Reading> {
+        let screens = self.in_order().rev().map(|screen| (screen, screen.reading()));
         let mut says =
             screens.filter(|(_, read)| !read.handles.is_empty() || !read.texts.is_empty());
         let first = says.next()?;
         let own = |(_, read): &(&Screen, Reading)| !read.handles.is_empty();
         let (screen, mut reading) =
             if own(&first) { first } else { says.find(own).unwrap_or(first) };
-        let name = pages.names().find(|name| pages.number(name) == Some(screen.presentation));
+        let name = Pages::name(screen.presentation);
         reading.name = name.map_or_else(|| screen.presentation.to_string(), str::to_owned);
         Some(reading)
     }

@@ -75,7 +75,7 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 | `escape` | `off`, a `_` when the game cannot be saved | `options`, `save`, `save_as`, `save_and_leave`, `leave`, `done` |
 | `save_game` | `saves` as for `load_game`, with `used`, and one free row | `name_save`, `keep_save`, `drop_save`, `done` |
 | `battle` | `health`, `horse_health`, `rides`, `shoots`, `ammo`, `has_shield`, `shield`, `crosshair` and `name`. `show_hud` of scripts takes it away | |
-| `question` | `question`, or 1 in `is_address` and an `address` that a script wants to open, and `yes` and `no` | `say_yes`, `say_no` |
+| `question` | `question`, `yes` and `no` of `question_box` | `say_yes`, `say_no` |
 | `messages` | `messages` with `text`, `colour` and `age` in seconds | |
 | `loading` | `share`, `said`, `hint`, `hint_number` and `background`, the picture that the module has in `meshes.txt` as `loading_background` | |
 
@@ -190,6 +190,8 @@ return {
 ```
 
 `before` puts parts under another one, and `after` over it.
+
+The page that asks whether an address may be opened in the browser belongs to the engine alone. A file for it has no effect, it takes nothing from the module, and while it is open nothing else can be touched.
 
 The module comes first, and then the plugins in their order. Where two change the same thing the later one counts. Whoever has the whole screen in `screens/` also replaces the changes of those before.
 

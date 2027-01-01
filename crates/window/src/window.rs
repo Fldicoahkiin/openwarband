@@ -519,17 +519,17 @@ fn play_one(
                 _ if !free => {}
                 // Nothing of the plugin is left that could have wanted the key.
                 What::Down(_) if again => _ = session.play.plugins.restart_stopped(),
-                What::Down(key) => input.press(key, time),
-                What::Up(key) => input.release(key, time),
-                What::Move(key, by) => input.moved(key, by, time),
+                What::Down(key) => input.of_player().press(key, time),
+                What::Up(key) => input.of_player().release(key, time),
+                What::Move(key, by) => input.of_player().moved(key, by, time),
                 What::Lost => input.let_go(time),
                 What::Pointer([x, y]) if points_on.load(Ordering::Relaxed) => {
                     let [width, height] = size.map(f64::from);
                     let place = [x / width * 1000.0, (1.0 - y / height) * 750.0];
-                    input.moved(pointer, place, time);
+                    input.of_player().moved(pointer, place, time);
                 }
                 What::Letter(written) if points_on.load(Ordering::Relaxed) => {
-                    input.moved(letter, [f64::from(u32::from(written)), 0.0], time);
+                    input.of_player().moved(letter, [f64::from(u32::from(written)), 0.0], time);
                 }
                 What::Pointer(_) | What::Letter(_) => {}
             }

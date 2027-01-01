@@ -5,8 +5,8 @@ mod support;
 
 use glam::DVec3;
 use openwarband_play::{
-    Change, Choice, Event, FUNCTIONS, Host, Language, Options, Play, Recording, Settings, Status,
-    Ticks,
+    Change, Choice, Event, FUNCTIONS, Hand, Host, Language, Options, Play, Recording, Settings,
+    Status, Ticks,
 };
 use serde_json::{Value, json};
 use support::{Folder, key, log, no_problems, status, steps, tap, texts};
@@ -652,7 +652,7 @@ fn a_run_with_changed_settings_plays_again_bit_for_bit() {
     let mut third = start(&folder, Some(kept.settings.clone()));
     let mut other = kept.clone();
     let (key, time) = (key("w"), Ticks::of_step(60));
-    other.events.push(Event { time, key, change: Change::Up });
+    other.events.push(Event { time, key, change: Change::Up, hand: Hand::Tool });
     third.replay(&other);
     run(&mut third, 120, 1);
     let results = third.recording().unwrap().results;

@@ -37,7 +37,9 @@ pub use body::{Body, Bone, Corner, Figure, NUMBERS, Part};
 pub use camera::View;
 pub use clock::{Clock, Due, MOST_STEPS, Ticks};
 pub use drawing::{Batch, Blend, Drawing, MOST_POINTS, Point};
-pub use input::{Change, Changed, Event, Input, KEYS, Key, MOVING, Recording, Settings};
+pub use input::{
+    Change, Changed, Event, Hand, Input, KEYS, Key, MOVING, OfPlayer, Recording, Settings,
+};
 pub use looks::{Look, Looks};
 pub use map::Overlook;
 pub use module::{KEPT, Module, SHOWN};

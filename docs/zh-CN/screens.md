@@ -75,7 +75,7 @@ return {
 | `escape` | `off`，现在不能存档时是 `_` | `options`、`save`、`save_as`、`save_and_leave`、`leave`、`done` |
 | `save_game` | 和 `load_game` 一样的 `saves`，多一个 `used`，总留一排空的 | `name_save`、`keep_save`、`drop_save`、`done` |
 | `battle` | `health`、`horse_health`、`rides`、`shoots`、`ammo`、`has_shield`、`shield`、`crosshair`、`name`。脚本的 `show_hud` 能让它不出现 | |
-| `question` | `question`；脚本想打开网页时 `is_address` 是 1，`address` 是网址；还有 `yes`、`no` | `say_yes`、`say_no` |
+| `question` | `question_box` 的 `question`、`yes`、`no` | `say_yes`、`say_no` |
 | `messages` | `messages`，每行有 `text`、`colour` 和过了几秒 `age` | |
 | `loading` | `share`、`said`、`hint`、`hint_number`，以及 `background`：模组在 `meshes.txt` 里用 `loading_background` 登记的图 | |
 
@@ -190,6 +190,8 @@ return {
 ```
 
 `before` 把部件加在某一个的下面，`after` 加在它上面。
+
+询问要不要在浏览器里打开网址的那一页只属于引擎。给它写文件不起作用，它也不用模组的任何东西；它开着时，别的都点不到。
 
 先算模组的，再按次序算各个插件的。两个都改了同一项，用后一个的。在 `screens/` 里放了整屏的，前面各家的改动也一起换掉。
 

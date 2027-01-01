@@ -2,11 +2,11 @@
 
 use crate::{
     Error, Event, House, Online, Others, Result, SavedGame, World,
-    input::Change,
+    input::{Change, Hand},
     map,
     others::Away,
     status::{self, Ahead},
-    windows::{self, Windows},
+    windows::{self, Touch, Windows},
     wishes::{self, Errand, Wishes},
 };
 use openwarband_net::{Key, Visitor};
@@ -75,7 +75,12 @@ pub struct Module {
     /// What the screens are made of. Without it nothing on them can be touched.
     pub shelf: Option<Rc<dyn Shelf>>,
     /// What the player has done to them in this step.
-    acts: Vec<Act>,
+    acts: Vec<(Act, Hand)>,
+    /// Who has brought the pointer to where it is, and who holds its button since when.
+    pointer: Hand,
+    held: Touch,
+    /// Who has pressed Enter in this step.
+    pub(crate) entered: Option<Hand>,
     /// Width and height of the window. Some screens keep their proportions in it.
     window: [f32; 2],
     /// It begins with the main menu, which comes back whenever nothing else goes on. Otherwise a new campaign
@@ -124,7 +129,7 @@ pub struct Module {
     /// What has been said to the player, for the page with recent messages.
     pub(crate) recent: VecDeque<Said>,
     /// Seconds that have passed, on the map and elsewhere.
-    clock: f64,
+    pub(crate) clock: f64,
     /// What is before the player in a scene.
     pub(crate) ahead: Ahead,
     /// Scripts have taken away what lies over a scene.
@@ -300,6 +305,9 @@ fn backgrounds(folder: &openwarband_script::Folder) -> [Datum; 2] {
     })
 }
 
+/// What counts for nothing where the player has to agree.
+const NOBODY: Touch = Touch { hand: Hand::Tool, since: 0.0 };
+
 /// What the game does for scripts of all that they only tell it, see [`Machine::tells`].
 pub const SHOWN: [&str; 10] = [
     "auto_save",
@@ -361,6 +369,9 @@ impl Module {
             mouse: [0.0; 2],
             shelf: None,
             acts: vec![],
+            pointer: Hand::Tool,
+            held: NOBODY,
+            entered: None,
             window: [1000.0, 750.0],
             first_menu: false,
             before: None,
@@ -513,6 +524,7 @@ impl Module {
         let keys = &mut self.machine.keys;
         self.mouse = [0.0; 2];
         let touches = self.machine.screens.wants_pointer();
+        self.entered = None;
         for event in events {
             if let ("window", Change::Move(size)) = (event.key.name(), event.change)
                 && size.iter().all(|edge| *edge >= 1.0)
@@ -520,7 +532,7 @@ impl Module {
                 self.window = size.map(|edge| edge as f32);
             }
             if touches {
-                self.acts.extend(act(event));
+                self.acts.extend(act(event).map(|act| (act, event.hand)));
             }
             if let ("mouse", Change::Move([right, down])) = (event.key.name(), event.change) {
                 self.mouse = [self.mouse[0] + right, self.mouse[1] + down];
@@ -535,6 +547,9 @@ impl Module {
             };
             match event.change {
                 Change::Down => {
+                    if *number == windows::ENTER {
+                        self.entered = self.entered.max(Some(event.hand));
+                    }
                     keys.down.insert(*number);
                     keys.clicked.insert(*number);
                 }
@@ -694,18 +709,29 @@ impl Module {
     fn touch(&mut self) {
         let acts = std::mem::take(&mut self.acts);
         let Some(shelf) = self.shelf.clone() else { return };
-        for act in acts {
+        for (act, hand) in acts {
+            match act {
+                Act::Move(_) => self.pointer = hand,
+                Act::Down(0) => self.held = Touch { hand, since: self.clock },
+                _ => {}
+            }
+            // Everything that belongs to a click counts, from the way of the pointer to letting go.
+            let hand = hand.max(self.pointer).max(self.held.hand);
+            let touch = Touch { hand, ..self.held };
+            if act == Act::Up(0) {
+                self.held = NOBODY;
+            }
             let spots = draw(&self.machine.screens, &*shelf, self.window).spots;
             let press = self.machine.touch(&act, &spots);
             // Something about the state of its page may have changed as well.
             self.touch_windows();
-            press.into_iter().for_each(|press| self.press(press));
+            press.into_iter().for_each(|press| self.press(press, touch));
         }
     }
 
     /// Does what the player has pressed on a screen of the engine.
-    fn press(&mut self, press: Press) {
-        if self.press_window(&press) || self.open_by_name(&press.name) {
+    fn press(&mut self, press: Press, touch: Touch) {
+        if self.press_window(&press, touch) || self.open_by_name(&press.name) {
             return;
         }
         match press.name.as_str() {
@@ -747,7 +773,7 @@ impl Module {
 
     /// What the uppermost screen says, and what the player can do there.
     pub fn reading(&self) -> Option<Reading> {
-        self.machine.screens.read(&self.machine.pages)
+        self.machine.screens.read()
     }
 
     /// Something of the uppermost screen, by its name or by what stands on it, and in which line there are several.
@@ -813,10 +839,12 @@ impl Module {
         Ok(())
     }
 
+    /// Something has happened that a tool has done. It moves the pointer as well.
     fn happen(&mut self, happened: Vec<Happened>) {
+        (self.pointer, self.held) = (Hand::Tool, NOBODY);
         let press = self.machine.hear_of(happened);
         self.touch_windows();
-        press.into_iter().for_each(|press| self.press(press));
+        press.into_iter().for_each(|press| self.press(press, NOBODY));
         self.settle();
         self.show_windows();
         self.show_bar();
@@ -984,8 +1012,7 @@ impl Module {
                 None
             }
             Told::Asked { operation: "shell_open_url", values } => {
-                wishes.address(&wishes::text(&values, 0)?.replace(' ', "%20"));
-                None
+                wishes.address(wishes::text(&values, 0)?).err().map(|why| why.to_string())
             }
             Told::Asked { operation: "make_screenshot", values } => {
                 let (format, name) = (wishes::number(&values, 0)?, wishes::text(&values, 1)?);

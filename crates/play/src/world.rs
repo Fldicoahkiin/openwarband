@@ -288,6 +288,7 @@ impl World {
         for (_, drawing) in self.drawings.values_mut() {
             drawing.clear();
         }
+        self.module.iter_mut().for_each(crate::Module::begin_picture);
     }
 
     /// Before plugins are called for a picture.
