@@ -242,15 +242,19 @@ impl Machine {
     /// The chest that belongs to an entry point of the present scene opens. Without one, it is the window for what the
     /// player throws away.
     pub fn open_chest(&mut self, entry: i64) -> Result<(), Words> {
-        let Some(mission) = &self.mission else {
+        if self.mission.is_none() {
             return Err(say!("there is no scene", "现在没有场景"));
-        };
-        let chests = usize::try_from(mission.scene).ok().and_then(|at| self.data().chests.get(at));
-        let chest = usize::try_from(entry).ok().and_then(|at| chests?.get(at).copied());
-        match chest {
+        }
+        match self.chest_of(entry) {
             Some(troop) => self.open_goods(GoodsKind::Chest, troop),
             None => self.open_goods(GoodsKind::Own, 0),
         }
+    }
+
+    /// The troop that keeps what lies in the chest of an entry point of the present scene.
+    pub fn chest_of(&self, entry: i64) -> Option<i64> {
+        let scene = usize::try_from(self.mission.as_ref()?.scene).ok()?;
+        self.data().chests.get(scene)?.get(usize::try_from(entry).ok()?).copied()
     }
 }
 

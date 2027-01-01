@@ -7,6 +7,16 @@ use openwarband_mission::{
 };
 use openwarband_screens::{Data, Datum};
 use openwarband_script::{Machine, Role};
+use openwarband_table::{Origin, Parameter};
+use openwarband_words::say;
+
+pub(crate) static PARAMETERS: [Parameter; 1] =
+    [Parameter::number("agent.opens", 5.0, [0.0, 100.0], Origin::Program, || {
+        say!(
+            "Metres from the eyes of the player to a chest that he can open.",
+            "箱子离玩家的眼睛多少米以内能打开。"
+        )
+    })];
 
 /// What is before the player, by `tooltip_` in the additions of WSE2 to `header_common.py`.
 const HINT_PERSON: i64 = 1;
@@ -17,8 +27,11 @@ const HINT_BREAKABLE: i64 = 10;
 const CONTAINER: u64 = 5;
 const TYPE: u64 = 0xff;
 
-/// Metres from the feet of somebody to his eyes.
-const EYES: f32 = 1.6;
+/// Metres from the feet of somebody of the usual size to his eyes, what a horse of the usual size adds to that, and how
+/// far before them he begins to look for a chest.
+const EYES: f32 = 1.5;
+const ON_HORSE: f32 = 0.9;
+const BEFORE_EYES: f32 = 0.05;
 
 /// The pictures of a shield have so many steps.
 const STEPS: f32 = 5.0;
@@ -43,7 +56,7 @@ fn share(mission: &Mission, agent: AgentId) -> f64 {
 }
 
 /// What the page of a scene is given. Nothing if there is nobody whom the player steers.
-pub(crate) fn data(mission: &Mission, name: &str, has_crosshair: bool) -> Option<Data> {
+pub(crate) fn data(mission: &Mission, ahead: &Ahead, has_crosshair: bool) -> Option<Data> {
     let player = mission.player.filter(|own| mission.agents.is_alive(*own))?;
     let kinds = &mission.rules.items;
     let gear = &mission.agents.gear[player];
@@ -77,7 +90,8 @@ pub(crate) fn data(mission: &Mission, name: &str, has_crosshair: bool) -> Option
         ("has_shield", flag(shield.is_some())),
         ("shield", Datum::Number(shield.unwrap_or(0.0).into())),
         ("crosshair", flag(has_crosshair)),
-        ("name", Datum::Text(name.to_owned())),
+        ("name", Datum::Text(ahead.name.clone())),
+        ("hint", Datum::Text(ahead.hint.clone())),
     ];
     Some(all.map(|(name, datum)| (name.to_owned(), datum)).into())
 }
@@ -89,15 +103,20 @@ pub(crate) struct Ahead {
     what: (Option<i64>, Option<AgentId>),
     /// The chest before him, by the number that its place in the scene has.
     chest: Option<i64>,
-    pub name: String,
+    name: String,
+    /// What he can do with it.
+    hint: String,
 }
 
-/// The chest that somebody looks at and can reach.
-fn chest_before(mission: &Mission, ground: &dyn Ground, own: AgentId) -> Option<i64> {
-    let look = mission.agents.bodies[own].look;
-    let ahead = Quat::from_rotation_z(look.x) * Quat::from_rotation_x(look.y) * Vec3::Y;
-    let eye = mission.agents.frame(own).at + Vec3::Z * EYES;
-    let seen = ground.touches(eye, eye + ahead * mission.walking.uses)?.thing?;
+/// The chest that somebody looks at from so many metres at most.
+fn chest_before(mission: &Mission, ground: &dyn Ground, own: AgentId, reach: f32) -> Option<i64> {
+    let body = &mission.agents.bodies[own];
+    let ahead = Quat::from_rotation_z(body.look.x) * Quat::from_rotation_x(body.look.y) * Vec3::Y;
+    let horse = mission.agents.riding[own].horse;
+    let horse = horse.map_or(0.0, |horse| ON_HORSE * mission.agents.bodies[horse].scale);
+    let eye = mission.agents.frame(own).at + Vec3::Z * (EYES * body.scale + horse);
+    let from = eye + ahead * BEFORE_EYES;
+    let seen = ground.touches(from, from + ahead * reach)?.thing?;
     let thing = mission.things.get(seen).filter(|thing| thing.there)?;
     let kind = mission.rules.props.get(usize::try_from(thing.kind).ok()?)?;
     let is_chest = thing.sort.is_prop() && kind.flags & TYPE == CONTAINER;
@@ -119,8 +138,8 @@ pub(crate) fn open_chest(module: &mut Module) {
     }
 }
 
-/// Looks at what is before the player now.
-pub(crate) fn look_ahead(module: &mut Module, ground: &dyn Ground) {
+/// Looks at what is before the player now. He can open chests from so many metres.
+pub(crate) fn look_ahead(module: &mut Module, ground: &dyn Ground, opens: f32) {
     let mission = module.machine.mission.as_ref();
     let player = mission.and_then(|mission| Some((mission, mission.player?)));
     let player = player.filter(|(mission, own)| mission.agents.is_alive(*own));
@@ -137,16 +156,23 @@ pub(crate) fn look_ahead(module: &mut Module, ground: &dyn Ground) {
         let person = person.filter(|_| !hides(HINT_PERSON));
         (prop.map(|prop| prop.kind), person)
     });
-    let chest = player.and_then(|(mission, own)| chest_before(mission, ground, own));
+    let chest = player.and_then(|(mission, own)| chest_before(mission, ground, own, opens));
     // The words come from a script, which does not have to run each time.
     if module.ahead.what != what || module.ahead.chest != chest {
-        let name = match (chest, what) {
-            (Some(_), (None, None)) if !module.hidden_hints.contains(&HINT_PROP) => {
-                module.word("ui_chest", "Chest")
+        let (name, hint) = match (chest, what) {
+            (Some(chest), (None, None)) if !module.hidden_hints.contains(&HINT_PROP) => {
+                // One that belongs to nobody holds the things of the player.
+                let (name, hint) = match module.machine.chest_of(chest) {
+                    Some(_) => (("ui_chest", "Chest"), ("ui_open", "Open")),
+                    None => {
+                        (("ui_baggage", "Baggage"), ("ui_access_inventory", "Access inventory"))
+                    }
+                };
+                (module.word(name.0, name.1), module.word(hint.0, hint.1))
             }
-            _ => name(&mut module.machine, what.0, what.1),
+            _ => (name(&mut module.machine, what.0, what.1), String::new()),
         };
-        module.ahead = Ahead { what, chest, name };
+        module.ahead = Ahead { what, chest, name, hint };
     }
 }
 
@@ -161,4 +187,85 @@ fn name(machine: &mut Machine, prop: Option<i64>, person: Option<AgentId>) -> St
     let troop = troop.and_then(|troop| usize::try_from(troop).ok());
     let troop = troop.and_then(|at| machine.state.campaign.troops.get(at));
     troop.map(|troop| troop.name.clone()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec2;
+    use openwarband_mission::{
+        Able, Actions, Arrival, Frame, Gear, Kind, Level, Origin, Rulebook, Side, Sort, Standing,
+        Touch,
+    };
+    use std::sync::Arc;
+
+    /// A wall across the way, so many metres ahead and up to a height, which belongs to the first thing.
+    struct Wall(f32, f32);
+
+    impl Ground for Wall {
+        fn walk(&self, foot: Vec3, radius: f32, way: Vec3) -> Vec3 {
+            Level.walk(foot, radius, way)
+        }
+
+        fn touches(&self, from: Vec3, to: Vec3) -> Option<Touch> {
+            let share = (self.0 - from.y) / (to.y - from.y);
+            let at = from.lerp(to, share);
+            let meets = (0.0..=1.0).contains(&share) && at.z < self.1;
+            meets.then_some(Touch { at, normal: Vec3::NEG_Y, thing: Some(0) })
+        }
+
+        fn terrain(&self, at: Vec2) -> Option<f32> {
+            Level.terrain(at)
+        }
+    }
+
+    /// Somebody of a size who looks ahead, and a prop of this type whose place in the scene has the number 3.
+    fn mission(flags: u64, scale: f32) -> Mission {
+        let actions = openwarband_module::read("actions.txt", "0\n".into()).unwrap();
+        let mut rules = Rulebook::new(Actions::new(&actions).unwrap(), vec![]);
+        rules.props = vec![PropKind { id: "spr_it".into(), flags, ..PropKind::default() }];
+        let mut mission = Mission::new(Arc::new(rules), 0, 0);
+        mission.furnish(&[Standing {
+            sort: Sort::Prop,
+            name: "spr_it".into(),
+            at: Frame::default(),
+            scale: Vec3::ONE,
+            variations: [3, 0],
+        }]);
+        let who = |kind: Kind, scale: f32| Arrival {
+            kind,
+            origin: Origin { troop: 0, party: -1, entry: 0, dna: 0 },
+            able: Able::default(),
+            at: Frame::default(),
+            health: 50.0,
+            side: Side::default(),
+            gear: Gear::default(),
+            scale,
+        };
+        mission.arrive(who(Kind::Human, scale)).unwrap();
+        mission.arrive(who(Kind::Horse, 1.2)).unwrap();
+        mission
+    }
+
+    #[test]
+    fn a_chest_is_open_to_whoever_looks_at_it_from_five_metres() {
+        let chest = mission(CONTAINER, 1.0);
+        let sees = |mission: &Mission, far: f32| chest_before(mission, &Wall(far, 9.0), 0, 5.0);
+        assert_eq!([2.7, 5.04, 5.06].map(|far| sees(&chest, far)), [Some(3), Some(3), None]);
+        // `sokf_type_barrier` is none.
+        assert_eq!(sees(&mission(9, 1.0), 2.7), None);
+    }
+
+    #[test]
+    fn whoever_is_taller_or_rides_looks_over_a_low_chest() {
+        // His eyes are 1.5 times as high as he is large, and a horse adds 0.9 times its own size.
+        let sees = |scale: f32, rides: bool, high: f32| {
+            let mut mission = mission(CONTAINER, scale);
+            mission.agents.mount(0, rides.then_some(1));
+            chest_before(&mission, &Wall(2.0, high), 0, 5.0).is_some()
+        };
+        assert_eq!([1.49, 1.51].map(|high| sees(1.0, false, high)), [false, true]);
+        assert_eq!([1.79, 1.81].map(|high| sees(1.2, false, high)), [false, true]);
+        assert_eq!([2.57, 2.59].map(|high| sees(1.0, true, high)), [false, true]);
+    }
 }

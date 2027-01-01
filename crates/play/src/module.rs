@@ -489,8 +489,7 @@ impl Module {
             Role::Alone => !self.hides_crosshair,
             _ => online.hosting.setting(Setting::Crosshair) != 0,
         };
-        let status =
-            mission.and_then(|mission| status::data(mission, &self.ahead.name, has_crosshair));
+        let status = mission.and_then(|mission| status::data(mission, &self.ahead, has_crosshair));
         machine.show_screen("battle", status.as_ref());
         let line = |said: &Said| {
             let age = self.clock - said.at;

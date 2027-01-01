@@ -77,7 +77,7 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 | `notes` | `keys` with `text` and `key`, and `title`, `text` and a tableau for the one that is chosen | `note_before`, `note_after`, `turn_page`, `done` |
 | `escape` | `off`, a `_` when the game cannot be saved | `options`, `save`, `save_as`, `save_and_leave`, `leave`, `done` |
 | `save_game` | `saves` as for `load_game`, with `used`, and one free row | `name_save`, `keep_save`, `drop_save`, `done` |
-| `battle` | `health`, `horse_health`, `rides`, `shoots`, `ammo`, `has_shield`, `shield`, `crosshair` and `name`. `show_hud` of scripts takes it away | |
+| `battle` | `health`, `horse_health`, `rides`, `shoots`, `ammo`, `has_shield`, `shield`, `crosshair`, `name` and `hint`. `show_hud` of scripts takes it away | |
 | `question` | `question`, `yes` and `no` of `question_box`, or of what the inventory asks before it closes | `say_yes`, `say_no` |
 | `messages` | `messages` with `text`, `colour` and `age` in seconds | |
 | `loading` | `share`, `said`, `hint`, `hint_number` and `background`, the picture that the module has in `meshes.txt` as `loading_background` | |

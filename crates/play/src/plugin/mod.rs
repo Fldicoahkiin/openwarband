@@ -332,6 +332,7 @@ impl Host {
         shared.world.parameters.add(&openwarband_visuals::PARAMETERS);
         shared.world.parameters.add(&crate::map::PARAMETERS);
         shared.world.parameters.add(&crate::watch::PARAMETERS);
+        shared.world.parameters.add(&crate::status::PARAMETERS);
         for list in openwarband_mission::parameters() {
             shared.world.parameters.add(list);
         }
@@ -1168,7 +1169,8 @@ impl Host {
             }
             let around = Around(self.shared.clone());
             battle::act(&mut module.machine, &around);
-            status::look_ahead(&mut module, &around);
+            let opens = self.world().parameters.value("agent.opens") as f32;
+            status::look_ahead(&mut module, &around, opens);
             status::open_chest(&mut module);
             module.machine.tell_mission();
             let World { scene, battle, .. } = &mut self.shared.borrow_mut().world;

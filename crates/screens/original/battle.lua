@@ -1,7 +1,7 @@
 -- What lies over a scene. The engine gives `health` and `horse_health` from 0 to 1, `rides`, `shoots`, which is 1 with a
 -- bow, a crossbow, a gun or something to throw in the hand, `ammo` and `is_loaded`, `has_shield` and `shield`, which is
--- one of 20, 40, 60, 80 and 100, `crosshair`, which is 1 unless a script or the server has taken it away, and `name`: who
--- or what is before the player, if he can talk to it or use it.
+-- one of 20, 40, 60, 80 and 100, `crosshair`, which is 1 unless a script or the server has taken it away, `name`: who
+-- or what is before the player, if he can talk to it or use it, and `hint`: what he can do with it.
 --
 -- The numbers `{game_ui_…}` are those of `game_variables.txt`.
 return {
@@ -38,4 +38,5 @@ return {
 		{ "picture", mesh = "crosshair_up", scale = 0.7 } },
 
 	{ "text", name = "name", at = { 500, 227 }, align = "center", scale = 1.5, colour = 0xFFFFFF, frame = true },
+	{ "text", name = "hint", at = { 500, 204 }, align = "center", scale = 1.2, colour = 0xFFFFFF, frame = true },
 }

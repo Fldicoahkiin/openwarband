@@ -35,6 +35,7 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `agent.jumps` | 4.44 | 0, 100 | set after measurements of the original | Metres a second upwards with which a jump begins. |
 | `agent.jumps_again` | 2 | 0, 60 | `fJumpCooldown` in `rgl_config.ini` of the original | Seconds from the beginning of a jump until the next jump or kick. |
 | `agent.loses` | 7 | 0.1, 1000 | set after measurements of the original | The same for getting slower. |
+| `agent.opens` | 5 | 0, 100 | fixed in the program of the original | Metres from the eyes of the player to a chest that he can open. |
 | `agent.radius` | 0.355 | 0, 10 | set after measurements of the original | Metres around his middle that belong to him. Walls and other people stay outside. |
 | `agent.run_rounds` | 0.5 | 0, 10 | set after measurements of the original | Rounds a second of the legs of somebody who runs, however slowly. |
 | `agent.run_rounds_by_speed` | 0.25 | 0, 10 | set after measurements of the original | More of them for each metre a second. |
