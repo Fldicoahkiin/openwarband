@@ -666,7 +666,9 @@ impl Machine {
             }
             Holds::Text => mail.text = Some(self.text(v, first + 1)),
             Holds::Parts => {
-                let Some(parts) = self.letter(v, first + 1).cloned() else { return true };
+                let Some(parts) = self.letter(v, first + 1).map(|own| own.parts.clone()) else {
+                    return true;
+                };
                 if !(0..=255).contains(&mail.kind) {
                     return true;
                 }

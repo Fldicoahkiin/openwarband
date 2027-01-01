@@ -329,6 +329,29 @@ fn a_message_can_be_put_together_from_parts() {
 }
 
 #[test]
+fn a_message_has_room_for_so_many_bits_until_it_is_begun_anew() {
+    // 24 bits are its head, so there is room for 4,071: 127 numbers of 32 bits and one of 7.
+    let module = Module::default()
+        .script("fill", "multiplayer_message_init 2\ntry_for_range :i 0 127\nmultiplayer_message_put_int 2 :i\ntry_end\nmultiplayer_message_put_int 2 5 7")
+        .script("more", "multiplayer_message_put_int 2 1 1")
+        .script("sends", "assign $sum 0\nassign $last 0\nmultiplayer_send_composite_message_to_server 1 2")
+        .script("wse_multiplayer_message_received", "try_for_range :i 0 127\nmultiplayer_cur_message_get_int :n\nval_add $sum :n\ntry_end\nmultiplayer_cur_message_get_int $last 7");
+    let (mut machine, global) = open("full", module);
+    machine.host(Some(named("Ada")));
+    call(&mut machine, "fill");
+    assert_eq!(machine.mistakes().count(), 0);
+    call(&mut machine, "more");
+    assert_eq!(machine.mistakes().count(), 1);
+    call(&mut machine, "sends");
+    assert_eq!(answers(&machine, &global, ["$sum", "$last"]), [126 * 127 / 2, 5]);
+    // Begun anew, all of it fits once more.
+    call(&mut machine, "fill");
+    call(&mut machine, "sends");
+    assert_eq!(answers(&machine, &global, ["$sum", "$last"]), [126 * 127 / 2, 5]);
+    assert_eq!(machine.mistakes().count(), 1);
+}
+
+#[test]
 fn the_server_has_a_list_of_scenes_and_names_that_hide_others() {
     let module = crate::sites::scenes(Module::default())
         .script("rotates", "server_map_rotation_add_map 0\nserver_map_rotation_add_map 1\nserver_map_rotation_add_map 2 0\nserver_map_rotation_set_index 2\nserver_map_rotation_get_map $first 0\nserver_map_rotation_remove_map\nserver_map_rotation_get_count $count\nserver_map_rotation_get_index $at\nserver_map_rotation_remove_map 0\nserver_map_rotation_remove_map 0\nserver_map_rotation_get_count $left\nassign $none 7\nserver_map_rotation_get_map $none 9")

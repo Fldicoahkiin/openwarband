@@ -76,17 +76,25 @@ impl MailPart {
     }
 }
 
+/// A message that a script puts together.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Letter {
+    pub parts: Vec<MailPart>,
+    /// Bits of all parts together.
+    bits: usize,
+}
+
 /// The registers for messages, and what is left of the one that has just arrived.
 #[derive(Clone, Debug)]
 pub(crate) struct Letters {
-    written: Vec<Vec<MailPart>>,
+    written: Vec<Letter>,
     /// Nothing while no message is handled.
     pub(crate) read: Option<VecDeque<MailPart>>,
 }
 
 impl Default for Letters {
     fn default() -> Self {
-        Self { written: vec![vec![]; REGISTERS], read: None }
+        Self { written: vec![Letter::default(); REGISTERS], read: None }
     }
 }
 
@@ -102,8 +110,8 @@ fn bits(m: &Machine, v: Given, at: usize) -> Option<u8> {
 }
 
 impl Machine {
-    /// The parts in the message register that a value names. If there is none, that is written down.
-    pub(crate) fn letter(&mut self, given: Given, at: usize) -> Option<&mut Vec<MailPart>> {
+    /// The message in the register that a value names. If there is none, that is written down.
+    pub(crate) fn letter(&mut self, given: Given, at: usize) -> Option<&mut Letter> {
         let register = self.get(given, at);
         let place = usize::try_from(register).ok().filter(|at| *at < self.letters.written.len());
         if place.is_none() {
@@ -118,10 +126,10 @@ impl Machine {
     fn write_part(&mut self, given: Given, part: MailPart) -> bool {
         self.spend(part.bytes());
         let Some(letter) = self.letter(given, 0) else { return true };
-        let bits: usize = letter.iter().map(MailPart::bits).sum();
-        let fits = HEAD + bits + part.bits() <= MOST_BITS;
-        if fits {
-            letter.push(part);
+        let bits = letter.bits + part.bits();
+        if HEAD + bits <= MOST_BITS {
+            letter.bits = bits;
+            letter.parts.push(part);
         } else {
             self.wrong(say!(
                 "a message has {MOST_BITS} bits at most, and {HEAD} of them are its head",
@@ -160,7 +168,7 @@ impl Machine {
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("multiplayer_message_init", |m, v| {
-        m.letter(v, 0).into_iter().for_each(Vec::clear);
+        m.letter(v, 0).into_iter().for_each(|letter| *letter = Letter::default());
         true
     }),
     ("multiplayer_message_put_string", |m, v| {
