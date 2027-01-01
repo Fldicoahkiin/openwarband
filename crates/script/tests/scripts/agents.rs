@@ -393,6 +393,18 @@ fn a_script_says_how_large_somebody_is() {
 }
 
 #[test]
+fn what_lies_over_a_scene_goes_with_it() {
+    let (mut machine, _) = open("scene-over", battle(Module::default(), &[]));
+    machine.state.campaign.troops = troops();
+    machine.mission = Some(Box::new(Mission::new(rules(), 0, 0)));
+    machine.screens.open(crate::screens::opened(0)).unwrap();
+    assert!(machine.go_on(&Level) && machine.screens.has_open_presentation());
+    machine.call("finish_mission", &[crate::handed(0)]).unwrap();
+    assert!(!machine.go_on(&Level));
+    assert!(machine.mission.is_none() && !machine.screens.has_presentations());
+}
+
+#[test]
 fn a_mission_begins_with_those_whom_its_template_names_and_ends_when_a_script_says_so() {
     let module = Module::default()
         .script("before", "store_mission_timer_a $time\nval_mul $order 10\nval_add $order 1\nteam_set_relation 0 3 1")

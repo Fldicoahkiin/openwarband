@@ -407,6 +407,8 @@ impl Machine {
         if mission.ends.is_some_and(|ends| mission.time >= ends) {
             self.come_home();
             self.mission = None;
+            // Those that lay over the scene go with it.
+            self.screens.close_presentations();
             return false;
         }
         let place = Place::Mission(mission.template);
