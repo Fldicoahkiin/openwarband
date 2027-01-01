@@ -362,7 +362,7 @@ pub struct Report {
     pub cascades: Vec<Cascade>,
     /// Time that `render` worked on the calling thread.
     pub cpu: Duration,
-    /// Time that `render` waited for the GPU to finish the frame before the last.
+    /// Time since the frame before in which the calling thread waited for the GPU to finish the one before the last.
     pub waited: Duration,
 }
 
@@ -403,6 +403,8 @@ pub struct Renderer {
     value_places: Vec<u32>,
     values: Vec<[f32; 4]>,
     placed: Vec<Placed>,
+    /// See [`Report::waited`].
+    waited: Duration,
     order: Vec<u32>,
     steps: Steps,
 }
@@ -412,6 +414,14 @@ impl Placed {
     fn by_lamps(&self) -> usize {
         (self.seen >> LAMP_BITS).count_ones() as usize
     }
+}
+
+/// Gets the device ready for the next frame, which waits for the GPU if that is two frames behind.
+fn begin(device: &mut dyn Device, waited: &mut Duration) -> Result<()> {
+    let start = Instant::now();
+    device.begin()?;
+    *waited += start.elapsed();
+    Ok(())
 }
 
 /// As many draws as one core looks at at least. Fewer are done sooner than another one is woken up.
@@ -807,9 +817,14 @@ impl Renderer {
             value_places: vec![],
             values: vec![],
             placed: vec![],
+            waited: Duration::ZERO,
             order: vec![],
             steps: Steps::default(),
         })
+    }
+
+    fn begin(&mut self) -> Result<()> {
+        begin(self.device.as_mut(), &mut self.waited)
     }
 
     pub fn adapter(&self) -> &Adapter {
@@ -884,7 +899,7 @@ impl Renderer {
         let (packed, joints) = pack_all(vertices)?;
         mesh.joints = joints;
         mesh.bounds = MeshBounds::new(vertices);
-        self.device.begin()?;
+        begin(self.device.as_mut(), &mut self.waited)?;
         self.device.write_buffer(mesh.vertices, bytemuck::cast_slice(&packed))
     }
 
@@ -903,8 +918,8 @@ impl Renderer {
     /// Replaces everything on a sheet, from the next frame on. It stays there until the next time, so a
     /// menu that does not change costs nothing here. The runs follow each other through the pieces.
     pub fn update_sheet(&mut self, id: SheetId, pieces: &[Piece], runs: &[Run]) -> Result<()> {
+        self.begin()?;
         let sheet = self.sheets.get_mut(id.0).ok_or_else(|| missing("sheet", id.0))?;
-        self.device.begin()?;
         sheet.replace(self.device.as_mut(), pieces, runs)
     }
 
@@ -1598,9 +1613,10 @@ impl Renderer {
         });
         let mirror = mirror.filter(|_| route.after);
 
-        let wait = Instant::now();
-        self.device.begin()?;
-        let waited = wait.elapsed();
+        // Something before this may have waited for the same frame already.
+        let waited_before = self.waited;
+        self.begin()?;
+        let waited = std::mem::take(&mut self.waited);
 
         self.steps.clear();
         self.draw_blanks();
@@ -1705,7 +1721,7 @@ impl Renderer {
             joints: frame.joints.len(),
             passes: work.iter().map(report).collect(),
             cascades,
-            cpu: start.elapsed() - waited,
+            cpu: start.elapsed() - (waited - waited_before),
             waited,
         })
     }
