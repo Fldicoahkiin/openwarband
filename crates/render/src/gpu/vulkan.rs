@@ -279,9 +279,28 @@ unsafe extern "system" fn collect(
     vk::FALSE
 }
 
+/// Where the loader is on macOS, which has none of its own: beside the program, or where Homebrew puts it. A program
+/// that was started from the desktop does not look there by itself.
+#[cfg(target_os = "macos")]
+fn load_elsewhere() -> Option<ash::Entry> {
+    let beside = std::env::current_exe().ok()?.parent()?.join("libvulkan.1.dylib");
+    let brew =
+        ["/opt/homebrew/lib", "/usr/local/lib"].map(|folder| format!("{folder}/libvulkan.1.dylib"));
+    let places = [beside].into_iter().chain(brew.map(Into::into)).filter(|place| place.is_file());
+    // SAFETY: as in `load`.
+    places.map(|place| unsafe { ash::Entry::load_from(place) }).find_map(Result::ok)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn load_elsewhere() -> Option<ash::Entry> {
+    None
+}
+
 fn load() -> Result<ash::Entry> {
     // SAFETY: the Vulkan loader has no unsound initialisers.
-    unsafe { ash::Entry::load() }.map_err(|e| Error::Unsupported(format!("no Vulkan loader: {e}")))
+    unsafe { ash::Entry::load() }
+        .or_else(|error| load_elsewhere().ok_or(error))
+        .map_err(|e| Error::Unsupported(format!("no Vulkan loader: {e}")))
 }
 
 fn create_instance(entry: &ash::Entry, validation: bool) -> Result<(ash::Instance, bool)> {

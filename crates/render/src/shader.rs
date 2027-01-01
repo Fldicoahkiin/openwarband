@@ -130,6 +130,10 @@ impl Shader {
             ..Default::default()
         };
         options.flags.remove(spv::WriterFlags::ADJUST_COORDINATE_SPACE);
+        // On macOS the driver writes the names into Metal, where some of them, such as `level`, mean something else.
+        if cfg!(target_os = "macos") {
+            options.flags.remove(spv::WriterFlags::DEBUG);
+        }
         let pipeline = spv::PipelineOptions { shader_stage: stage, entry_point: entry.into() };
         let words = spv::write_vec(&self.module, &self.info, &options, Some(&pipeline));
         let words = words.map_err(|e| self.error(e))?;

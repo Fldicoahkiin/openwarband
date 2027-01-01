@@ -40,7 +40,7 @@ cargo run --release --bin openwarband-window -- examples/plugins/brawl
 
 The first puts a man made of blocks into a tavern; scene names are in the module's `scenes.txt`. In the second, five men with staffs come at you in a yard, without any files of the game. [Run it](docs/script.md#run) lists the other options.
 
-Your graphics card has to support Vulkan 1.3. If none is found, update the driver first; on Windows you can also add `--api d3d11` at the end. On Linux and macOS the engine compiles, but nobody has checked its picture on a real machine yet; [Contributing](CONTRIBUTING.md#checks) says what to install first.
+Your graphics card has to support Vulkan 1.3. If none is found, update the driver first; on Windows you can also add `--api d3d11` at the end. On macOS, run `brew install molten-vk vulkan-loader` first; on an M1 it draws the main menu and the scenes. On Linux it compiles, but nobody has checked its picture on a real machine yet; [Contributing](CONTRIBUTING.md#checks) says what to install first.
 
 If something goes wrong, [open an issue](https://github.com/Fldicoahkiin/openwarband/issues) with the output in the terminal. If the picture is wrong, first install the [Vulkan validation layer](CONTRIBUTING.md#checks) and run it again with `--validate`.
 

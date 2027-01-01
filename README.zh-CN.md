@@ -40,7 +40,7 @@ cargo run --release --bin openwarband-window -- examples/plugins/brawl
 
 第一条让一个方块人走进酒馆，场景名在模组的 `scenes.txt` 里。第二条是在院子里和五个拿棍的人对打，不需要游戏的文件。其余选项见[运行](docs/zh-CN/script.md#run)。
 
-显卡要支持 Vulkan 1.3。找不到显卡时先更新驱动，Windows 上可在命令最后加 `--api d3d11`。Linux 和 macOS 能编译，画面还没在真机上试过，要先装什么见[参与开发](CONTRIBUTING.zh-CN.md#checks)。
+显卡要支持 Vulkan 1.3。找不到显卡时先更新驱动，Windows 上可在命令最后加 `--api d3d11`。macOS 先运行 `brew install molten-vk vulkan-loader`，在一台 M1 上能画出主菜单和场景。Linux 能编译，画面还没在真机上试过，要先装什么见[参与开发](CONTRIBUTING.zh-CN.md#checks)。
 
 出了问题请[提 issue](https://github.com/Fldicoahkiin/openwarband/issues)，附上终端的输出。画面不对时，先装 [Vulkan 校验层](CONTRIBUTING.zh-CN.md#checks)，加 `--validate` 再运行一次。
 
