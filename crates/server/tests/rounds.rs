@@ -3,7 +3,7 @@
 //! `OPENWARBAND_GAME` names the folder of the game.
 
 use openwarband_mission::{Control, Status};
-use openwarband_play::{Language, Module, Others, Places, Ticks, net::Going};
+use openwarband_play::{Folder, Language, Module, Others, Places, Ticks, net::Going};
 use openwarband_render::DeviceOptions;
 use openwarband_screens::{Act, Kind, Spot, draw};
 use openwarband_script::Machine;
@@ -34,7 +34,7 @@ fn player(game: &Path, module: &str, folder: &Path, name: &str, address: &str) -
         language: Language::English,
         settings: None,
         campaign: Some(Campaign {
-            module: game.join("Modules").join(module),
+            module: Folder::of(game, module),
             files: folder.join("files"),
             saves: None,
             language: "en".into(),

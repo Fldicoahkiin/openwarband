@@ -355,9 +355,9 @@ impl Desk {
         let setup = (places.setups.as_ref())
             .map(|root| Setup::of(root, &places.module, places.setup.as_deref()))
             .transpose()?;
-        let folder = places.game.join("Modules").join(&places.module);
-        if !folder.join("module.ini").is_file() {
-            let shown = folder.display();
+        let folder = Folder::of(&places.game, &places.module);
+        if !folder.has("module.ini") {
+            let shown = folder.path().display();
             let what = say!(
                 "{shown} is no module: it has no module.ini",
                 "{shown} 不是模组：里面没有 module.ini"
@@ -402,7 +402,7 @@ impl Desk {
 
     /// The module as it lies on the disk.
     fn base(&self) -> Folder {
-        Folder::new(self.module_folder())
+        Folder::of(&self.places.game, &self.places.module)
     }
 
     /// What the player has listed: in the setup, or else beside the plugins.
@@ -779,12 +779,8 @@ impl Desk {
         Ok(answer)
     }
 
-    fn module_folder(&self) -> PathBuf {
-        self.places.game.join("Modules").join(&self.places.module)
-    }
-
     fn went_now(&self) -> Result<Went, Problem> {
-        Ok(Went::now(&self.whole_order()?, &self.found.folders, &self.module_folder()))
+        Ok(Went::now(&self.whole_order()?, &self.found.folders, self.base().path()))
     }
 
     /// A game of the player starts. Gives what he should know: that the last start did not get as far as the game and

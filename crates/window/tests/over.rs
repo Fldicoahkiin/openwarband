@@ -6,7 +6,7 @@ mod small;
 
 use openwarband_agent::{Access, Opening};
 use openwarband_layers::Who;
-use openwarband_play::{Module, Places, Recording, Translation};
+use openwarband_play::{Folder, Module, Places, Recording, Translation};
 use openwarband_window::{
     over::{Left, Over},
     session::{Campaign, Setup},
@@ -99,7 +99,7 @@ fn games_from_before_there_were_setups_come_along() {
     let setup = over.desk.setup().unwrap().clone();
     setup.write_save("two", b"new").unwrap();
     let mut campaign = Campaign {
-        module: game.0.join("Modules/Small"),
+        module: Folder::of(&game.0, "Small"),
         files: game.0.join("files"),
         saves: None,
         language: "en".into(),

@@ -82,6 +82,8 @@ impl Layers {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Folder {
     path: PathBuf,
+    /// The folder of the game, unless the module lies in `Modules` there.
+    game: Option<PathBuf>,
     /// By their names in lower case, with `/` between folders.
     over: Arc<BTreeMap<String, File>>,
     /// Those that count more come first.
@@ -93,9 +95,27 @@ fn key(name: &str) -> String {
     name.replace('\\', "/").to_lowercase()
 }
 
+/// From the folder of the game to what Steam has loaded from the Workshop, each under its number.
+const WORKSHOP: &str = "../../workshop/content/48700";
+
 impl Folder {
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self { path: path.into(), ..Self::default() }
+    }
+
+    /// The module of a game with this name: that in `Modules`, or else one of the Workshop, which has a number for a
+    /// name.
+    pub fn of(game: &Path, name: &str) -> Self {
+        let usual = Self::new(game.join("Modules").join(name));
+        let is_number = !name.is_empty() && name.bytes().all(|letter| letter.is_ascii_digit());
+        if !is_number || usual.path.is_dir() {
+            return usual;
+        }
+        let path = game.join(WORKSHOP).join(name);
+        match path.join("module.ini").is_file() {
+            true => Self { path, game: Some(game.to_owned()), ..Self::default() },
+            false => usual,
+        }
     }
 
     /// Where the module itself lies.
@@ -103,9 +123,9 @@ impl Folder {
         &self.path
     }
 
-    /// The folder of the game that the module is in.
+    /// The folder of the game that the module belongs to.
     pub fn game(&self) -> PathBuf {
-        self.path.join("../..")
+        self.game.clone().unwrap_or_else(|| self.path.join("../.."))
     }
 
     pub fn name(&self) -> String {
@@ -177,6 +197,32 @@ impl From<&Self> for Folder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_module_of_the_workshop_is_found_by_its_number() {
+        let name = format!("openwarband-workshop-{}", std::process::id());
+        let steam = std::env::temp_dir().join(name);
+        let game = steam.join("common/MountBlade Warband");
+        for folder in
+            ["common/MountBlade Warband/Modules/Native", "workshop/content/48700/875202420"]
+        {
+            std::fs::create_dir_all(steam.join(folder)).unwrap();
+            std::fs::write(steam.join(folder).join("module.ini"), "").unwrap();
+        }
+        let of = |name: &str| Folder::of(&game, name);
+        assert!(of("875202420").has("module.ini") && of("Native").has("module.ini"));
+        assert_eq!(
+            (of("875202420").name(), of("875202420").game()),
+            ("875202420".into(), game.clone())
+        );
+        // What is not there is looked for where the player would put it, and no name leads out of the folder.
+        assert_eq!(of("12").path(), game.join("Modules/12"));
+        assert_eq!(of("../48700/875202420").path(), game.join("Modules/../48700/875202420"));
+        // A copy that the player has made under the same number is his own.
+        std::fs::create_dir_all(game.join("Modules/875202420")).unwrap();
+        assert!(!of("875202420").has("module.ini"));
+        std::fs::remove_dir_all(steam).unwrap();
+    }
 
     #[test]
     fn a_file_over_the_folder_counts_and_the_others_are_those_of_the_folder() {

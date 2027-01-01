@@ -3,7 +3,7 @@
 //! `OPENWARBAND_GAME` names the folder of the game.
 
 use openwarband_assets::{Library, Vertex};
-use openwarband_play::Language;
+use openwarband_play::{Folder, Language};
 use openwarband_render::DeviceOptions;
 use openwarband_script::Handed;
 use openwarband_site::Visit;
@@ -28,7 +28,7 @@ fn setup(game: PathBuf) -> Setup {
         settings: None,
         over: None,
         campaign: Some(Campaign {
-            module,
+            module: Folder::new(module),
             files,
             saves: None,
             language: "en".into(),

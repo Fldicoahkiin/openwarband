@@ -50,8 +50,7 @@ use std::{
 /// A module that is played.
 #[derive(Clone)]
 pub struct Campaign {
-    /// Its folder.
-    pub module: PathBuf,
+    pub module: Folder,
     /// Where its scripts keep files.
     pub files: PathBuf,
     /// Where its saved games are. Without it nothing is saved.
@@ -206,7 +205,7 @@ impl Start {
             ..Options::default()
         };
         let open = |campaign: &Campaign| -> Result<Module> {
-            let own = || Folder::new(&campaign.module);
+            let own = || campaign.module.clone();
             let folder = self.over.as_ref().map_or_else(own, |over| over.folder.clone());
             let words = Translation::open(&folder, &campaign.language);
             let mut module = Module::open_translated(folder, words)?;
@@ -315,7 +314,7 @@ impl<'a> Session<'a> {
         };
         let shelf = match (&setup.campaign, &setup.visit, game) {
             (Some(campaign), Some(visit), Some(game)) => {
-                let own = || Folder::new(&campaign.module);
+                let own = || campaign.module.clone();
                 let folder = setup.over.as_ref().map_or_else(own, |over| over.folder.clone());
                 let shelf = GameShelf::open(game, &visit.game, &folder, &campaign.language)?;
                 let shelf = Rc::new(shelf);
@@ -544,7 +543,7 @@ impl<'a> Session<'a> {
         if !shown || self.start.shelf.is_none() || self.no_map {
             return;
         }
-        let own = || Folder::new(&campaign.module);
+        let own = || campaign.module.clone();
         let folder = self.start.over.as_ref().map_or_else(own, |over| over.folder.clone());
         let packs = || self.remaster.packs(&self.play.plugins);
         match self.drawer.load_map(game, &folder, packs, &world.parameters) {
@@ -711,7 +710,7 @@ impl<'a> Session<'a> {
         };
         self.drawer.wait(0.0)?;
         if self.play.plugins.world().battle.rules.is_none() {
-            let own = || Folder::new(visit.game.join("Modules").join(&visit.module));
+            let own = || Folder::of(&visit.game, &visit.module);
             let folder = self.start.over.as_ref().map_or_else(own, |over| over.folder.clone());
             let rules = Rulebook::open_module(&visit.game, &folder, game);
             let rules = rules.map_err(|problem| anyhow::anyhow!("{problem}"))?;

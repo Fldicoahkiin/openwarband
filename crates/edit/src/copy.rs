@@ -1,6 +1,7 @@
 //! Makes a module of one's own out of another one.
 
 use crate::{Problem, Result};
+use openwarband_play::Folder;
 use openwarband_words::say;
 use std::{
     fs, io,
@@ -19,16 +20,18 @@ pub fn check_own(game: &Path, module: &str) -> Result<()> {
     if !is_plain(module) {
         return Err(bad_name(module));
     }
-    let folder = game.join("Modules").join(module);
+    let folder = Folder::of(game, module).path().to_owned();
+    // Steam writes over what comes from the Workshop.
+    let is_own = folder.starts_with(game.join("Modules"));
     let real = fs::canonicalize(&folder).unwrap_or(folder);
     let leads_to = real.file_name().unwrap_or_default().to_string_lossy();
     let original = |name: &str| ORIGINALS.iter().any(|known| known.eq_ignore_ascii_case(name));
-    if original(module) || original(&leads_to) {
+    if original(module) || original(&leads_to) || !is_own {
         return Err(Problem::new(
             "original",
             say!(
-                "{module} comes with the game, and nothing is written into it",
-                "{module} 是游戏自带的模组，不会往里面写"
+                "{module} comes with the game or from the Workshop, and nothing is written into it",
+                "{module} 是游戏自带或创意工坊的模组，不会往里面写"
             ),
             say!(
                 "make a module of your own with `openwarband-edit copy {module} MyModule` and take that one",
@@ -79,7 +82,7 @@ fn is_plain(name: &str) -> bool {
 impl Copy {
     /// Looks at a module. A light copy has only what the engine reads, and does not run in the game.
     pub fn of(game: &Path, module: &str, light: bool) -> Result<Self> {
-        let from = game.join("Modules").join(module);
+        let from = Folder::of(game, module).path().to_owned();
         if !is_plain(module) || !from.join("module.ini").is_file() {
             let folder = from.display();
             return Err(Problem::new(

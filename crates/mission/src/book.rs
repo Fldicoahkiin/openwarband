@@ -9,7 +9,7 @@ use std::{path::Path, sync::Arc};
 impl Rulebook {
     /// Opens the actions, the items and the body of people. The library is that of the same module.
     pub fn open(game: &Path, module: &str, library: &Library) -> Result<Self, Problem> {
-        Self::open_module(game, &Folder::new(game.join("Modules").join(module)), library)
+        Self::open_module(game, &Folder::of(game, module), library)
     }
 
     /// The same for a module that has something over it.

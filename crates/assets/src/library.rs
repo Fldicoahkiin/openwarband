@@ -118,7 +118,7 @@ fn own_files(module: &Folder, folder: &str, extension: &str) -> Result<Files> {
 impl Library {
     /// `game` holds CommonRes, Textures and Modules.
     pub fn open(game: &Path, module: &str) -> Result<Self> {
-        Self::open_module(game, &Folder::new(game.join("Modules").join(module)))
+        Self::open_module(game, &Folder::of(game, module))
     }
 
     /// The same for a module that has something over it.

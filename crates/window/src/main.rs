@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use clap::{CommandFactory, FromArgMatches, Parser, ValueEnum, parser::ValueSource};
 use openwarband_agent::{Access, Agent, Next, Opening};
-use openwarband_play::{Language, Places, Recording, Ticks};
+use openwarband_play::{Folder, Language, Places, Recording, Ticks};
 use openwarband_render::{Api, DeviceOptions};
 use openwarband_site::Visit;
 use openwarband_stage::scene::{Place, View};
@@ -430,7 +430,7 @@ fn main() -> Result<()> {
     let texts = arguments.texts.unwrap_or_else(|| usual.to_owned());
     let campaign = game.map(|game| -> Result<Campaign> {
         let files = openwarband_mcp::key::usual_place()?.with_file_name("files");
-        let module = game.join("Modules").join(&arguments.module);
+        let module = Folder::of(game, &arguments.module);
         let files = files.join(&arguments.module);
         let online = match &arguments.player {
             Some(folder) => folder.clone(),
