@@ -13,7 +13,8 @@ pub fn soldier(action: &str) -> Person {
         "itm_mail_chausses",
         "itm_leather_gloves",
         "itm_nordic_huscarl_helmet",
-        "itm_sword_viking_3",
+        // Without a sheath, which would hang from his belt and is not known to the reference.
+        "itm_falchion",
         "itm_plate_covered_round_shield",
     ];
     Person {
@@ -34,7 +35,7 @@ pub fn parts() -> Value {
         part("leather_gloves_R", Some("hand.R")),
         part("Helmet_C_vs2", Some("head")),
         { "mesh": "male_head", "bone": "head", "mirror": true },
-        part("sword_viking_a", Some("item.R")),
+        part("falchion_new", Some("item.R")),
         part("shield_round_e", Some("forearm.L")),
     ])
 }

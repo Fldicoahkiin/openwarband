@@ -29,6 +29,15 @@ fn modules() -> Vec<PathBuf> {
     modules
 }
 
+/// Those that have the bow of Native, which the example changes.
+fn modules_with_the_bow() -> impl Iterator<Item = PathBuf> {
+    let has_it = |module: &PathBuf| {
+        let items = fs::read(module.join("item_kinds1.txt")).unwrap();
+        String::from_utf8_lossy(&items).contains(" itm_long_bow ")
+    };
+    modules().into_iter().filter(has_it)
+}
+
 fn made(name: &str) -> PathBuf {
     let name = format!("openwarband-real-{name}-{}", std::process::id());
     let folder = std::env::temp_dir().join(name);
@@ -145,7 +154,7 @@ fn whatever_is_shown_can_be_written_back() {
 #[ignore = "needs OPENWARBAND_MODULES"]
 fn the_example_lies_over_every_module_and_none_of_its_bytes_change() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/changes");
-    for module in modules() {
+    for module in modules_with_the_bow() {
         let name = module.file_name().unwrap().to_string_lossy().into_owned();
         let bytes = |module: &Path| -> Vec<_> {
             let files = names().chain(["module.ini"]);
@@ -186,7 +195,7 @@ fn company(machine: &Machine) -> Vec<(i64, i64)> {
 #[ignore = "needs OPENWARBAND_MODULES"]
 fn a_campaign_goes_on_when_the_plugin_comes_or_goes() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/changes");
-    for module in modules() {
+    for module in modules_with_the_bow() {
         let name = module.file_name().unwrap().to_string_lossy().into_owned();
         let folder = Folder::new(&module);
         let found = Found::within(std::slice::from_ref(&examples));
