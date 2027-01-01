@@ -268,7 +268,7 @@ Runs operations and scripts of the module that is played, takes choices in its m
 | `values` | list of numbers and texts, may be left out | What it takes, in the order of the module system. Put 0 where the operation stores a result. Numbers have to be whole. |
 | `choose` | number above 0, may be left out | Takes this choice of the open menu, or this answer in the talk, counted from 1. In a talk without answers, any number goes on. |
 | `write` | table, may be left out | Writes into fields of the uppermost screen, by their names in `screen`, such as `{ "name": "Ada" }` for a new character. |
-| `press` | text, may be left out | Presses a button of that screen after that. Take its `press` from `screen`, such as `raise_skill`, or the text on it. Saved games, servers, options and leaving the game are for the player alone. |
+| `press` | text, may be left out | Presses a button of that screen after that. Take its `press` from `screen`, such as `raise_skill`, or the text on it, or what stands `beside` it if it has neither. Saved games, servers, options and leaving the game are for the player alone. |
 | `line` | number above 0, may be left out | Which one, if there are several of them, from 1 at the top. |
 | `value` | number, may be left out | The value that `press` gives to a number or a choice. Choices are counted from 0. |
 | `go` | text, may be left out | Sends the player's party over the map: to a party, by its name such as `p_town_6` or its number, or to a place such as `12.5 -40`. It goes on until it is there, a menu opens, or `hours` are over. |

@@ -430,3 +430,59 @@ async fn viking_conquest_trades_and_shows_its_troops_in_these_windows() {
     game.end().await;
     std::fs::remove_dir_all(setups).unwrap();
 }
+
+/// The player walks through a town: both windows open there, nobody moves meanwhile, and a chest shows what is in it.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs OPENWARBAND_GAME, a graphics card and openwarband-mcp"]
+async fn in_a_town_the_keys_and_a_chest_open_them() {
+    let options = ["--campaign", "--module", "Native", "--agent", "test", "--texts", "en"];
+    let game = Game::run(&named("OPENWARBAND_GAME"), None, &options, |_| ()).await;
+    to_the_map(&game, Takes::First).await;
+    // A scene that has a chest, and whose chest that is.
+    let scene = number("Native", "scenes.txt", "scn_town_13_center");
+    let owner = number("Native", "troops.txt", "trp_bonus_chest_1");
+    let mission = number("Native", "mission_templates.txt", "mst_town_center");
+    call(&game, "set_jump_mission", &[mission]).await;
+    call(&game, "jump_to_scene", &[scene, 0]).await;
+    call(&game, "change_screen_mission", &[]).await;
+    let mut player = -1;
+    for _ in 0..30 {
+        game.call("wait", json!({ "seconds": 1 })).await;
+        player = stored(&game, "get_player_agent_no", &[0]).await;
+        if player >= 0 {
+            break;
+        }
+    }
+    assert!(player >= 0, "he is not in the town");
+    for (name, wanted) in [("i", "inventory"), ("p", "party")] {
+        let told = key(&game, name).await;
+        assert_eq!(window(&told), wanted, "{told}");
+        picture(&game, &format!("scene-{wanted}")).await;
+        let time = stored(&game, "store_mission_timer_a_msec", &[0]).await;
+        game.call("wait", json!({ "seconds": 1 })).await;
+        assert_eq!(stored(&game, "store_mission_timer_a_msec", &[0]).await, time);
+        press(&game, "done", 1).await;
+        game.call("wait", json!({ "seconds": 1 })).await;
+        assert!(stored(&game, "store_mission_timer_a_msec", &[0]).await > time);
+    }
+    // A chest like those of the scene, two metres before him.
+    let item = number("Native", "item_kinds1.txt", "itm_leather_cap");
+    call(&game, "troop_add_item", &[owner, item, 0]).await;
+    call(&game, "agent_get_position", &[1, player]).await;
+    call(&game, "position_move_y", &[1, 200, 0]).await;
+    call(&game, "set_spawn_position", &[1]).await;
+    let kind = number("Native", "scene_props.txt", "spr_container_chest_b");
+    call(&game, "spawn_scene_prop", &[kind]).await;
+    // It lies at his feet.
+    game.call("turn", json!({ "up": -25 })).await;
+    picture(&game, "scene-before-chest").await;
+    let told = key(&game, "f").await;
+    assert_eq!(window(&told), "inventory", "{told}");
+    picture(&game, "scene-chest").await;
+    assert!(
+        buttons(&told, "theirs").iter().any(|button| button["text"] == "Leather Cap"),
+        "{told}"
+    );
+    press(&game, "done", 1).await;
+    game.end().await;
+}

@@ -72,7 +72,8 @@ return {
 | `map` | `date` 和 `time`；`doing`，玩家的队伍停着时在做什么；`heading` 和 `tilt`，镜头从正北往左转了多少度、向下看多少度 | `camp`、`reports`、`notes`、`inventory`、`character`、`party` |
 | `character` | 人物的各项数值，写在文件开头 | `raise_attribute`、`raise_skill`、`raise_proficiency`、`reset`、`next_hero`、`previous_hero`、`done` |
 | `inventory` | 两边各有什么、要付多少钱、鼠标指着的东西的说明，写在文件开头 | `bag`、`theirs`、`own_0` 到 `own_9`、`their_0` 到 `their_8`、`done` |
-| `party` | 两边的成员和俘虏，选中的那一行的全部情况，写在文件开头 | `go_over`、`move_up`、`move_down`、`promote`、`talk_to`、`classify`、`rename_class`、`show_upgrades`、`reset`、`done` |
+| `party` | 两边的成员和俘虏，选中的那一行的全部情况，写在文件开头 | `go_over`、`move_up`、`move_down`、`promote`、`talk_to`、`divisions`、`show_upgrades`、`reset`、`done` |
+| `divisions` | 每行有 `text` 的 `divisions`；`division`，选中的兵种现在在哪个兵团。新名字在页面状态里叫 `name` | `classify`、`rename_class`、`close` |
 | `notes` | 每行有 `text` 和 `key` 的 `keys`；选中的那条的 `title`、`text` 和它的 tableau | `note_before`、`note_after`、`turn_page`、`done` |
 | `escape` | `off`，现在不能存档时是 `_` | `options`、`save`、`save_as`、`save_and_leave`、`leave`、`done` |
 | `save_game` | 和 `load_game` 一样的 `saves`，多一个 `used`，总留一排空的 | `name_save`、`keep_save`、`drop_save`、`done` |

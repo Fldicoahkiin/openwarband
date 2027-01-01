@@ -72,7 +72,8 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 | `map` | `date` and `time`, `doing`: what the party of the player does while it goes nowhere, and `heading` and `tilt`: how many degrees the view is turned to the left of north, and how far it looks down | `camp`, `reports`, `notes`, `inventory`, `character`, `party` |
 | `character` | What the character has, see the head of the file | `raise_attribute`, `raise_skill`, `raise_proficiency`, `reset`, `next_hero`, `previous_hero`, `done` |
 | `inventory` | What lies on both sides, what it costs, and what is told about the thing under the pointer, see the head of the file | `bag`, `theirs`, `own_0` to `own_9`, `their_0` to `their_8`, `done` |
-| `party` | Members and prisoners on both sides, and everything about the one that is chosen, see the head of the file | `go_over`, `move_up`, `move_down`, `promote`, `talk_to`, `classify`, `rename_class`, `show_upgrades`, `reset`, `done` |
+| `party` | Members and prisoners on both sides, and everything about the one that is chosen, see the head of the file | `go_over`, `move_up`, `move_down`, `promote`, `talk_to`, `divisions`, `show_upgrades`, `reset`, `done` |
+| `divisions` | `divisions` with `text`, and `division`: the one that the chosen troop is in. `name` in the state is its new name | `classify`, `rename_class`, `close` |
 | `notes` | `keys` with `text` and `key`, and `title`, `text` and a tableau for the one that is chosen | `note_before`, `note_after`, `turn_page`, `done` |
 | `escape` | `off`, a `_` when the game cannot be saved | `options`, `save`, `save_as`, `save_and_leave`, `leave`, `done` |
 | `save_game` | `saves` as for `load_game`, with `used`, and one free row | `name_save`, `keep_save`, `drop_save`, `done` |
