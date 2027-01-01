@@ -197,7 +197,6 @@ If a file cannot be read, the log names it, the map is not drawn, and everything
 <a id="today"></a>
 ## Still to do
 
-- [ ] The buttons for inventory and party. Their screens are not there yet.
 - [ ] The menu on a right click on a party.
 - [ ] Tracks that parties leave behind.
 - [ ] Sounds of icons.

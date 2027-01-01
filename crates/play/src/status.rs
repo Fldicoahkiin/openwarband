@@ -1,19 +1,30 @@
 //! What lies over the picture of a scene: how the player is, what is in his hands, and who is before him.
 
 use crate::Module;
+use glam::{Quat, Vec3};
 use openwarband_mission::{
     AgentId, Ground, Item, ItemKind, ItemType, Mission, PropKind, WEAPON_SLOTS,
 };
 use openwarband_screens::{Data, Datum};
-use openwarband_script::Machine;
+use openwarband_script::{Machine, Role};
 
 /// What is before the player, by `tooltip_` in the additions of WSE2 to `header_common.py`.
 const HINT_PERSON: i64 = 1;
 const HINT_PROP: i64 = 9;
 const HINT_BREAKABLE: i64 = 10;
 
+/// `sokf_type_container` in `header_scene_props.py`, and the part of the flags that says what a prop is.
+const CONTAINER: u64 = 5;
+const TYPE: u64 = 0xff;
+
+/// Metres from the feet of somebody to his eyes.
+const EYES: f32 = 1.6;
+
 /// The pictures of a shield have so many steps.
 const STEPS: f32 = 5.0;
+
+/// The key to use things with, by `gk_` in `header_triggers.py`.
+const USE: i64 = 4;
 
 /// The ammunition that a weapon takes. What is thrown is its own.
 fn ammunition(what: ItemType) -> Option<ItemType> {
@@ -76,7 +87,36 @@ pub(crate) fn data(mission: &Mission, name: &str, has_crosshair: bool) -> Option
 pub(crate) struct Ahead {
     /// The number of a prop that he can use, and somebody he can talk to.
     what: (Option<i64>, Option<AgentId>),
+    /// The chest before him, by the number that its place in the scene has.
+    chest: Option<i64>,
     pub name: String,
+}
+
+/// The chest that somebody looks at and can reach.
+fn chest_before(mission: &Mission, ground: &dyn Ground, own: AgentId) -> Option<i64> {
+    let look = mission.agents.bodies[own].look;
+    let ahead = Quat::from_rotation_z(look.x) * Quat::from_rotation_x(look.y) * Vec3::Y;
+    let eye = mission.agents.frame(own).at + Vec3::Z * EYES;
+    let seen = ground.touches(eye, eye + ahead * mission.walking.uses)?.thing?;
+    let thing = mission.things.get(seen).filter(|thing| thing.there)?;
+    let kind = mission.rules.props.get(usize::try_from(thing.kind).ok()?)?;
+    let is_chest = thing.sort.is_prop() && kind.flags & TYPE == CONTAINER;
+    is_chest.then(|| thing.variations[0].into())
+}
+
+/// Opens the chest before the player if he uses it now.
+pub(crate) fn open_chest(module: &mut Module) {
+    let machine = &mut module.machine;
+    let is_free = machine.dealing().is_none() && machine.state.campaign.shown.talk.is_none();
+    let is_alone = machine.online.role == Role::Alone;
+    if let Some(chest) = module.ahead.chest
+        && is_free
+        && is_alone
+        && machine.keys.clicks(USE)
+        && let Err(why) = machine.open_chest(chest)
+    {
+        module.said.push(why.to_string());
+    }
 }
 
 /// Looks at what is before the player now.
@@ -97,10 +137,16 @@ pub(crate) fn look_ahead(module: &mut Module, ground: &dyn Ground) {
         let person = person.filter(|_| !hides(HINT_PERSON));
         (prop.map(|prop| prop.kind), person)
     });
+    let chest = player.and_then(|(mission, own)| chest_before(mission, ground, own));
     // The words come from a script, which does not have to run each time.
-    if module.ahead.what != what {
-        let name = name(&mut module.machine, what.0, what.1);
-        module.ahead = Ahead { what, name };
+    if module.ahead.what != what || module.ahead.chest != chest {
+        let name = match (chest, what) {
+            (Some(_), (None, None)) if !module.hidden_hints.contains(&HINT_PROP) => {
+                module.word("ui_chest", "Chest")
+            }
+            _ => name(&mut module.machine, what.0, what.1),
+        };
+        module.ahead = Ahead { what, chest, name };
     }
 }
 

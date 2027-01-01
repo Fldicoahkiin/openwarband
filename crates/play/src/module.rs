@@ -222,7 +222,7 @@ const CUSTOM_BATTLE: i64 = 2;
 
 /// Buttons of the engine that an agent may press. All others stay with the player, such as those for saved games, servers and
 /// the end of the game.
-const FOR_AGENTS: [&str; 21] = [
+const FOR_AGENTS: [&str; 54] = [
     "choose",
     "answer",
     "go_on",
@@ -244,6 +244,39 @@ const FOR_AGENTS: [&str; 21] = [
     "reset",
     "next_hero",
     "previous_hero",
+    "inventory",
+    "party",
+    "move_up",
+    "move_down",
+    "promote",
+    "talk_to",
+    "go_over",
+    "divisions",
+    "close",
+    "classify",
+    "rename_class",
+    "show_upgrades",
+    "bag",
+    "theirs",
+    "own_0",
+    "own_1",
+    "own_2",
+    "own_3",
+    "own_4",
+    "own_5",
+    "own_6",
+    "own_7",
+    "own_8",
+    "own_9",
+    "their_0",
+    "their_1",
+    "their_2",
+    "their_3",
+    "their_4",
+    "their_5",
+    "their_6",
+    "their_7",
+    "their_8",
 ];
 
 impl World {
@@ -309,8 +342,9 @@ fn backgrounds(folder: &openwarband_script::Folder) -> [Datum; 2] {
 const NOBODY: Touch = Touch { hand: Hand::Tool, since: 0.0 };
 
 /// What the game does for scripts of all that they only tell it, see [`Machine::tells`].
-pub const SHOWN: [&str; 10] = [
+pub const SHOWN: [&str; 11] = [
     "auto_save",
+    "change_screen_controls",
     "change_screen_notes",
     "change_screen_options",
     "change_screen_view_character",
@@ -429,9 +463,13 @@ impl Module {
 
     /// Whether nothing lies over the map that the player has to answer first.
     pub(crate) fn is_free(&self) -> bool {
-        let screens = &self.machine.screens;
-        let touched = screens.screens().iter().any(|s| s.presentation >= 0 && !s.read_only);
-        !self.machine.waits_for_player() && !touched
+        !self.machine.waits_for_player() && !self.presents()
+    }
+
+    /// Whether a presentation is open that the player can touch.
+    pub(crate) fn presents(&self) -> bool {
+        let screens = self.machine.screens.screens();
+        screens.iter().any(|screen| screen.presentation >= 0 && !screen.read_only)
     }
 
     /// Whether something of a screen lies over a place, such as the bar below the map.
@@ -817,8 +855,10 @@ impl Module {
         let handle = self.handle(what, line, false)?;
         let on_options = self.reading().is_some_and(|reading| reading.name == "options");
         let name = handle.name.as_str();
+        // Whether things may be lost is a question of the game. All others are for the player himself.
+        let answers = ["say_yes", "say_no"].contains(&name) && self.asks_about_goods();
         // What the engine does not take is for a plugin or a script.
-        if self.machine.takes.contains(name) && !FOR_AGENTS.contains(&name)
+        if self.machine.takes.contains(name) && !FOR_AGENTS.contains(&name) && !answers
             || on_options && !["back", "done"].contains(&name)
         {
             return Err(say!("only the player can press `{what}`", "`{what}` 只有玩家自己能按"));

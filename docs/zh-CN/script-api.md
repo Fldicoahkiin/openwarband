@@ -889,19 +889,26 @@
 | `raise_attribute(troop, attribute)` | 用一点属性点加力量、敏捷、智力或魅力，依次是 0 到 3。答的是加完以后的数。 |
 | `raise_skill(troop, skill)` | 用一点技能点加一项技能。答的是加完以后的级数。 |
 | `raise_proficiency(troop, proficiency)` | 用武器点把一种熟练度加一，编号按 `wpt_` 是 0 到 6。答的是加完以后的数。 |
-| `move_thing(troop, place, to_troop, to_place)` | 把一件东西搬到另一格，那一格里的换过来。0 到 9 格是穿戴在身上的，后面是背包。 |
-| `pass_thing(troop, place, to_troop)` | 把一件东西放进某人背包的第一个空格。 |
+| `move_thing(troop, place, to_troop, to_place)` | 把一件东西搬到另一格，那一格里的换过来，同种的弹药会合成一份。0 到 9 格是穿戴在身上的，后面是背包。正在买卖时，在两边之间搬就是买或者卖。 |
+| `pass_thing(troop, place, to_troop)` | 把一件东西放进某人背包的第一个空格。打开着同伴的装备窗口时，放到他身上该放的那一格。 |
 | `move_members(party, stack, down)` | 把队伍里的一组人往下挪几位，负数是往上。答的是新的位置。 |
 | `move_prisoners(party, stack, down)` | 挪的是俘虏。 |
-| `dismiss_members(party, stack, count)` | 遣散士兵。 |
-| `free_prisoners(party, stack, count)` | 放走俘虏。 |
-| `exchange_members(party, stack, to_party, count)` | 把人转到另一支队伍，没受伤的先走。 |
+| `talk_with_member(party, stack)` | 和玩家队伍里一组人中的一个交谈。 |
+| `talk_with_prisoner(party, stack)` | 和俘虏交谈。 |
+| `classify(troop, division)` | 把一个兵种的人都编进另一个兵团，编号是 0 到 8，前三个是步兵、射手和骑兵。 |
+| `dismiss_members(party, stack, count)` | 遣散玩家队伍里的士兵，英雄不能遣散。答的是走了几个。 |
+| `free_prisoners(party, stack, count)` | 放走的是俘虏。 |
+| `exchange_members(party, stack, to_party, count)` | 在玩家的队伍和另一支之间转人，受伤的先走。答的是转了几个。 |
 | `exchange_prisoners(party, stack, to_party, count)` | 转的是俘虏。 |
 | `promote(stack, way, count)` | 让玩家队伍里的士兵升级，走第一条或第二条路，写 0 或 1。答的是花了多少钱。 |
-| `hire(from_party, troop, count)` | 玩家从另一支队伍雇人。答的是花了多少钱。 |
+| `hire(from_party, troop, count)` | 玩家从另一支队伍雇人，付得起、放得下几个就雇几个。答的是花了多少钱。 |
 | `sell_prisoners(troop, count)` | 玩家卖俘虏。答的是卖了多少钱。 |
-| `buy(merchant, place)` | 玩家买下商人这一格里的东西。答的是价钱。 |
+| `buy(merchant, place)` | 玩家买下商人这一格里的东西。答的是价钱。正打开着和他买卖的窗口时，关窗才付钱。 |
 | `sell(merchant, place)` | 玩家把自己这一格里的东西卖给商人。答的是价钱。 |
 | `take_back(merchant, place)` | 玩家收回刚卖掉的东西，按卖出的价钱。 |
 | `give_back(merchant, place)` | 玩家退掉刚买的东西，按买进的价钱。 |
 | `wear_best(troop)` | 让某人穿上自己最好的东西，和 `troop_equip_items` 一样。 |
+| `open_goods(kind, troop)` | 打开物品窗口：0 自己的，1 战利品，2 买卖，3 箱子，4 同伴的装备。兵种是另一边东西的主人，开 0 时写什么都行。 |
+| `open_people(kind, party)` | 打开部队窗口：0 自己的，1 和另一支队伍交换成员，2 卖俘虏，3 雇人，4 获救的人和抓到的俘虏，5 场景里的 0，6 同 1 但英雄和队长也能走，7 只交出。开 0、2、5 时队伍写什么都行。 |
+| `restore_people()` | 把双方的队伍和钱恢复成部队窗口打开时的样子。 |
+| `close_window(agrees)` | 关掉物品或部队窗口，买卖在这时付钱。写 0 时，要先回答什么（例如丢掉的东西要不要）就不关，并给出原因；写 1 就全都同意。 |

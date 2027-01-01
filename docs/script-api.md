@@ -889,19 +889,26 @@ What the player decides about himself, his things and his people. The screens of
 | `raise_attribute(troop, attribute)` | Spends a point on strength, agility, intelligence or charisma, which are 0 to 3. The answer is its new value. |
 | `raise_skill(troop, skill)` | Spends a point on a skill. The answer is its new level. |
 | `raise_proficiency(troop, proficiency)` | Spends weapon points on one more of a proficiency, which is 0 to 6 by `wpt_`. The answer is its new value. |
-| `move_thing(troop, place, to_troop, to_place)` | Moves a thing to another place. What lies there comes back. Places 0 to 9 are at hand, and the baggage is behind them. |
-| `pass_thing(troop, place, to_troop)` | Puts a thing into the first empty place of somebody's baggage. |
+| `move_thing(troop, place, to_troop, to_place)` | Moves a thing to another place. What lies there comes back, and two quivers of the same kind are put together. Places 0 to 9 are at hand, and the baggage is behind them. Between both sides of an open trade it is bought or sold. |
+| `pass_thing(troop, place, to_troop)` | Puts a thing into the first empty place of somebody's baggage. While the window of a companion is open, it goes where he wears it. |
 | `move_members(party, stack, down)` | Moves a stack of a party so many places down, or up with a number below 0. The answer is its new place. |
 | `move_prisoners(party, stack, down)` | The same with prisoners. |
-| `dismiss_members(party, stack, count)` | Sends soldiers away for good. |
-| `free_prisoners(party, stack, count)` | Lets prisoners go. |
-| `exchange_members(party, stack, to_party, count)` | Members go over to another party. The healthy ones go first. |
+| `talk_with_member(party, stack)` | Begins a talk with somebody of a stack in the player's party. |
+| `talk_with_prisoner(party, stack)` | The same with a prisoner. |
+| `classify(troop, division)` | Puts all soldiers of a troop into another division, from 0 to 8. The first three are infantry, archers and cavalry. |
+| `dismiss_members(party, stack, count)` | Sends soldiers of the player's party away for good. Heroes stay. The answer is how many have gone. |
+| `free_prisoners(party, stack, count)` | The same with prisoners. |
+| `exchange_members(party, stack, to_party, count)` | Members go over from the player's party to another one, or the other way. The wounded go first. The answer is how many have gone. |
 | `exchange_prisoners(party, stack, to_party, count)` | The same with prisoners. |
 | `promote(stack, way, count)` | Soldiers of the player's party become something better, by the first or second way, 0 or 1. The answer is what that has cost. |
-| `hire(from_party, troop, count)` | The player hires people of another party. The answer is what they have cost. |
+| `hire(from_party, troop, count)` | The player hires people of another party, as many of them as he can pay and has room for. The answer is what they have cost. |
 | `sell_prisoners(troop, count)` | The player sells prisoners. The answer is what they have brought. |
-| `buy(merchant, place)` | The player buys what a merchant has in this place. The answer is the price. |
+| `buy(merchant, place)` | The player buys what a merchant has in this place. The answer is the price. While the window for trading with him is open, it is paid when that closes. |
 | `sell(merchant, place)` | The player sells a merchant what he has in this place himself. The answer is the price. |
 | `take_back(merchant, place)` | The player takes back what he has just sold, for the same money. |
 | `give_back(merchant, place)` | The player returns what he has just bought, for the same money. |
 | `wear_best(troop)` | Somebody puts on the best that he has, as `troop_equip_items` does. |
+| `open_goods(kind, troop)` | Opens the window of things: 0 with the player's own, 1 with what was found, 2 to trade, 3 with a chest, 4 with what a companion wears. The troop is whose things are on the other side. For 0 it does not matter. |
+| `open_people(kind, party)` | Opens the window of the party: 0 with the player's own, 1 to exchange people with another party, 2 to sell prisoners, 3 to hire, 4 with those who were freed or caught, 5 as 0 in a scene, 6 as 1 with heroes and leaders, 7 only to give. For 0, 2 and 5 the party does not matter. |
+| `restore_people()` | Brings back both parties and the money of both sides as they were when the window of the party opened. |
+| `close_window(agrees)` | Closes the window of things or of the party, and pays for what was traded. With 0 it stays open if something has to be answered first, such as whether things may be lost, and the reason is given. With 1 all of that is agreed to. |

@@ -11,7 +11,7 @@ use openwarband_play::{
     World,
 };
 use openwarband_screens::{Blending, Datum, Font, Page, Shape, ShapeCorner, Shelf};
-use openwarband_script::Handed;
+use openwarband_script::{AT_HAND, Handed, Stack, Thing};
 use small::Module as Small;
 use std::{path::PathBuf, rc::Rc};
 use support::{Folder, key, steps};
@@ -805,4 +805,116 @@ fn everything_that_is_said_to_be_shown_is_something_that_scripts_tell() {
     for name in openwarband_play::KEPT {
         assert!(machine.can(code(name)) && !machine.tells(code(name)), "{name}");
     }
+}
+
+/// The window of things with two lists, and a question beside it.
+fn goods_page(folder: &Folder) {
+    let list = |name: &str, left: i64| {
+        format!(
+            "{{ \"box\", name = \"{name}\", at = {{ {left}, 300 }}, size = {{ 200, 400 }}, step = 40, flow = \"down\", scroll = true,
+               each = {{ \"button\", style = \"tab\", press = \"{name}\", drag = true, reads = \"{{name}}\" }} }},"
+        )
+    };
+    let lists = [list("bag", 60), list("theirs", 460)].concat();
+    folder.write("modules/Small/screens/inventory.lua", &presses(&lists, &["done"]));
+    let question = presses("{ \"text\", name = \"question\" },", &["", "say_yes", "say_no"]);
+    folder.write("modules/Small/screens/question.lua", &question);
+}
+
+#[test]
+fn what_is_thrown_away_is_gone_when_the_player_has_agreed() {
+    let folder = Folder::new("screens-goods");
+    goods_page(&folder);
+    let mut play = game(&folder);
+    play.plugins.refresh();
+    click(&mut play, line(1));
+    {
+        let mut world = play.plugins.world_mut();
+        let player = &mut world.module.as_mut().unwrap().machine.state.campaign.troops[0];
+        player.things = vec![None; AT_HAND];
+        player.things.push(Some(Thing { item: 0, modifier: 0, amount: 0 }));
+    }
+    let now = |play: &Play| {
+        let world = play.plugins.world();
+        let machine = &world.module.as_ref().unwrap().machine;
+        let things = &machine.state.campaign.troops[0].things;
+        (things.iter().flatten().count(), machine.dealing().is_some())
+    };
+    tap(&mut play, "i");
+    // The first line of each list. One click takes the thing, and the next one lays it down.
+    let (own, thrown) = ([80.0, 680.0], [480.0, 680.0]);
+    click(&mut play, own);
+    assert_eq!(now(&play), (1, true));
+    click(&mut play, thrown);
+    assert_eq!(now(&play), (0, true));
+    // Escape is no answer, and neither is no.
+    tap(&mut play, "escape");
+    tap(&mut play, "escape");
+    click(&mut play, press(0));
+    click(&mut play, press(2));
+    assert_eq!(now(&play), (0, true));
+    // It comes back, and there is nothing to ask about.
+    click(&mut play, thrown);
+    click(&mut play, own);
+    click(&mut play, press(0));
+    assert_eq!(now(&play), (1, false));
+    // With Control it goes over at once.
+    tap(&mut play, "i");
+    play.input.press(key("left_ctrl"), play.clock().now());
+    click(&mut play, own);
+    play.input.release(key("left_ctrl"), play.clock().now());
+    click(&mut play, press(0));
+    assert_eq!(now(&play), (0, true));
+    click(&mut play, press(1));
+    assert_eq!(now(&play), (0, false));
+}
+
+#[test]
+fn soldiers_are_sent_away_and_come_back_with_reset() {
+    let folder = Folder::new("screens-party");
+    let list = "{ \"box\", name = \"members\", at = { 100, 300 }, size = { 0, 400 }, step = 40,
+        each = { \"button\", style = \"tab\", turn = { chosen = \"{key}\" } } },";
+    let page = presses(list, &["go_over{no_go}", "move_up{no_up}", "reset", "done"]);
+    folder.write("modules/Small/screens/party.lua", &page);
+    let mut play = game(&folder);
+    play.plugins.refresh();
+    click(&mut play, line(1));
+    let stack = |troop, count| Stack { troop, count, wounded: 0, experience: 0 };
+    {
+        let mut world = play.plugins.world_mut();
+        let campaign = &mut world.module.as_mut().unwrap().machine.state.campaign;
+        let main = campaign.main_party as usize;
+        campaign.parties[main].members = vec![stack(0, 1), stack(2, 3), stack(3, 15)];
+    }
+    let now = |play: &Play| -> Vec<(i64, i64)> {
+        let world = play.plugins.world();
+        let campaign = &world.module.as_ref().unwrap().machine.state.campaign;
+        let party = &campaign.parties[campaign.main_party as usize];
+        party.members.iter().map(|stack| (stack.troop, stack.count)).collect()
+    };
+    tap(&mut play, "p");
+    // The third stack goes up, and is still the one that is chosen.
+    click(&mut play, [80.0, 600.0]);
+    click(&mut play, press(1));
+    assert_eq!(now(&play), [(0, 1), (3, 15), (2, 3)]);
+    click(&mut play, press(0));
+    assert_eq!(now(&play), [(0, 1), (3, 14), (2, 3)]);
+    // It cannot stand before the player.
+    click(&mut play, press(1));
+    assert_eq!(now(&play), [(0, 1), (3, 14), (2, 3)]);
+    let hold = |play: &mut Play, name: &str| {
+        play.input.press(key(name), play.clock().now());
+        click(play, press(0));
+        play.input.release(key(name), play.clock().now());
+    };
+    hold(&mut play, "left_shift");
+    assert_eq!(now(&play), [(0, 1), (3, 4), (2, 3)]);
+    hold(&mut play, "left_ctrl");
+    assert_eq!(now(&play), [(0, 1), (2, 3)]);
+    // Those behind them have come to their place, and are not sent away by another press.
+    click(&mut play, press(0));
+    assert_eq!(now(&play), [(0, 1), (2, 3)]);
+    click(&mut play, press(2));
+    click(&mut play, press(3));
+    assert_eq!(now(&play), [(0, 1), (2, 3), (3, 15)]);
 }

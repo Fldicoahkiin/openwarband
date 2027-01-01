@@ -5,23 +5,40 @@
 mod address;
 mod character;
 mod escape;
+mod goods;
 mod notes;
+mod party;
 mod question;
 
 use crate::{Module, input::Hand};
 pub(crate) use address::Touch;
 use character::Character;
 use escape::{Escape, Save};
+use goods::Goods;
 use notes::Notes;
 use openwarband_screens::{Data, Datum, Press};
-use openwarband_script::Handed;
+use openwarband_script::{Dealing, GoodsKind, Handed, PeopleKind, Pressed};
+use openwarband_words::Words;
+use party::Party;
 
 /// The names of their files, which are the names of the buttons that open them as well.
-const NAMES: [&str; 6] = ["character", "notes", "escape", "save_game", "question", "address"];
+const NAMES: [&str; 9] = [
+    "character",
+    "inventory",
+    "party",
+    "divisions",
+    "notes",
+    "escape",
+    "save_game",
+    "question",
+    "address",
+];
 
 /// What their buttons do, besides opening them.
 pub(crate) const PRESSES: &[&str] = &[
     "character",
+    "inventory",
+    "party",
     "notes",
     "note_before",
     "note_after",
@@ -41,14 +58,52 @@ pub(crate) const PRESSES: &[&str] = &[
     "previous_hero",
     "say_yes",
     "say_no",
+    "move_up",
+    "move_down",
+    "promote",
+    "talk_to",
+    "go_over",
+    "divisions",
+    "close",
+    "classify",
+    "rename_class",
+    "show_upgrades",
+    "bag",
+    "theirs",
+    "own_0",
+    "own_1",
+    "own_2",
+    "own_3",
+    "own_4",
+    "own_5",
+    "own_6",
+    "own_7",
+    "own_8",
+    "own_9",
+    "their_0",
+    "their_1",
+    "their_2",
+    "their_3",
+    "their_4",
+    "their_5",
+    "their_6",
+    "their_7",
+    "their_8",
 ];
 
 /// Operations with which scripts open them.
-const ASKS: [&str; 3] =
-    ["change_screen_view_character", "change_screen_notes", "change_screen_options"];
+const ASKS: [&str; 4] = [
+    "change_screen_view_character",
+    "change_screen_notes",
+    "change_screen_options",
+    "change_screen_controls",
+];
 
 /// Keys that open them, by `gk_` in `header_triggers.py`.
-const KEYS: [(i64, &str); 2] = [(43, "character"), (46, "notes")];
+const KEYS: [(i64, &str); 4] =
+    [(43, "character"), (INVENTORY, "inventory"), (PARTY, "party"), (46, "notes")];
+const INVENTORY: i64 = 44;
+const PARTY: i64 = 45;
 
 /// The key that saves at once.
 const QUICK_SAVE: i64 = 48;
@@ -62,6 +117,10 @@ const VIEWED: i64 = 1;
 const ESCAPE: i64 = 0x01;
 /// The one that says yes to a question.
 pub(crate) const ENTER: i64 = 0x1c;
+/// Keys that are held for more at once, the left and the right one.
+const CONTROL: [i64; 2] = [0x1d, 0x9d];
+const SHIFT: [i64; 2] = [0x2a, 0x36];
+const ALT: [i64; 2] = [0x38, 0xb8];
 
 pub(crate) fn is_asked_for(operation: &str) -> bool {
     ASKS.contains(&operation)
@@ -76,8 +135,8 @@ pub(crate) struct Windows {
 #[derive(Debug)]
 struct Open {
     window: Window,
-    /// A script has opened it from a menu, which comes back behind it.
-    from_script: bool,
+    /// It lies over a menu or a talk, which goes on behind it.
+    goes_back: bool,
     /// What its page is given, until something has happened to it.
     shown: Option<Data>,
 }
@@ -85,6 +144,9 @@ struct Open {
 #[derive(Debug)]
 enum Window {
     Character(Box<Character>),
+    /// These two are open for as long as [`openwarband_script::Machine::dealing`] says so.
+    Goods(Goods),
+    Party(Party),
     Notes(Notes),
     Escape,
     Save(Save),
@@ -106,6 +168,8 @@ impl Window {
     fn name(&self) -> &'static str {
         match self {
             Self::Character(_) => "character",
+            Self::Goods(_) => "inventory",
+            Self::Party(_) => "party",
             Self::Notes(_) => "notes",
             Self::Escape => "escape",
             Self::Save(_) => "save_game",
@@ -118,6 +182,8 @@ impl Window {
     fn data(&mut self, module: &mut Module) -> Data {
         match self {
             Self::Character(own) => own.data(module),
+            Self::Goods(own) => own.data(module),
+            Self::Party(own) => own.data(module),
             Self::Notes(own) => own.data(module),
             Self::Escape => Escape::data(module),
             Self::Save(own) => own.data(module),
@@ -127,10 +193,25 @@ impl Window {
         }
     }
 
+    /// Whether it is the one of what is dealt with now.
+    fn is_about(&self, dealing: &Dealing) -> bool {
+        match (self, dealing) {
+            (Self::Goods(own), Dealing::Goods(goods)) => own.is_about(goods),
+            (Self::Party(own), Dealing::People(people)) => own.is_about(people),
+            _ => false,
+        }
+    }
+
+    fn is_dealing(&self) -> bool {
+        matches!(self, Self::Goods(_) | Self::Party(_))
+    }
+
     /// Does what a button says. Nothing if it is none of this window.
     fn press(&mut self, module: &mut Module, press: &Press, touch: Touch) -> Option<Then> {
         match self {
             Self::Character(own) => own.press(module, press),
+            Self::Goods(own) => own.press(module, press),
+            Self::Party(own) => own.press(module, press),
             Self::Notes(own) => own.press(module, press),
             Self::Escape => Escape::press(module, press),
             Self::Save(own) => own.press(module, press),
@@ -161,7 +242,7 @@ fn text(text: impl Into<String>) -> Datum {
 
 impl Module {
     /// The words of the game in the language of the player.
-    fn word(&self, name: &str, usual: &str) -> String {
+    pub(crate) fn word(&self, name: &str, usual: &str) -> String {
         self.machine.words.text(name).unwrap_or(usual).to_owned()
     }
 
@@ -169,9 +250,38 @@ impl Module {
         !self.windows.open.is_empty()
     }
 
-    fn open_window(&mut self, window: Window, from_script: bool) {
-        self.windows.open.push(Open { window, from_script, shown: None });
-        self.machine.holds = true;
+    fn open_window(&mut self, window: Window, goes_back: bool) {
+        self.windows.open.push(Open { window, goes_back, shown: None });
+        self.hold();
+    }
+
+    /// Lets everything else wait for the windows that the machine does not know of.
+    fn hold(&mut self) {
+        self.machine.holds = self.windows.open.iter().any(|open| !open.window.is_dealing());
+    }
+
+    /// Shows the window of what the player deals with, and closes it when that is over.
+    fn follow_dealing(&mut self) {
+        let dealing = self.machine.dealing();
+        let is_old = |open: &Open| {
+            open.window.is_dealing() && !dealing.is_some_and(|now| open.window.is_about(now))
+        };
+        self.windows.open.retain(|open| !is_old(open));
+        if self.windows.open.iter().any(|open| open.window.is_dealing()) {
+            return;
+        }
+        let window = match dealing {
+            Some(Dealing::Goods(goods)) => Window::Goods(Goods::new(goods)),
+            Some(Dealing::People(people)) => Window::Party(Party::new(people)),
+            None => return,
+        };
+        self.windows.open.push(Open { window, goes_back: false, shown: None });
+    }
+
+    /// Whether the uppermost window is the one of things, and waits for an answer.
+    pub(crate) fn asks_about_goods(&self) -> bool {
+        let last = self.windows.open.last().map(|open| &open.window);
+        matches!(last, Some(Window::Goods(_))) && goods::asked(self).is_some()
     }
 
     /// Opens a window by the name of its button. False if there is none, or if something else has to be answered first.
@@ -180,14 +290,33 @@ impl Module {
             return false;
         }
         if self.is_free() {
-            let window = match name {
-                "notes" => Some(Window::Notes(Notes::default())),
-                "character" => self.character(OWN),
-                _ => None,
-            };
-            window.into_iter().for_each(|window| self.open_window(window, false));
+            self.open_own(name, false);
         }
         true
+    }
+
+    /// Opens one of the windows that the player has keys for.
+    fn open_own(&mut self, name: &str, goes_back: bool) {
+        let opened = match name {
+            "inventory" => self.machine.open_goods(GoodsKind::Own, 0),
+            "party" => self.machine.open_people(PeopleKind::Own, 0),
+            _ => {
+                let window = match name {
+                    "notes" => Some(Window::Notes(Notes::default())),
+                    "character" => self.character(OWN),
+                    _ => None,
+                };
+                window.into_iter().for_each(|window| self.open_window(window, goes_back));
+                Ok(())
+            }
+        };
+        self.say_why(opened);
+        self.follow_dealing();
+    }
+
+    /// Tells the player why something cannot be done.
+    fn say_why<T>(&mut self, done: Result<T, Words>) {
+        self.said.extend(done.err().map(|why| why.to_string()));
     }
 
     /// The window with the player in it, unless the module shows something else for it.
@@ -202,7 +331,8 @@ impl Module {
     pub(crate) fn open_by_script(&mut self, operation: &str, values: &[Handed]) {
         let window = match operation {
             "change_screen_notes" => Some(Window::Notes(Notes::at(self, values))),
-            "change_screen_options" => Some(Window::Options),
+            // The keys stand on the page of the options.
+            "change_screen_options" | "change_screen_controls" => Some(Window::Options),
             _ => self.character(VIEWED),
         };
         window.into_iter().for_each(|window| self.open_window(window, true));
@@ -223,31 +353,37 @@ impl Module {
 
     /// Does what the player has pressed on the uppermost window. False if the press is none of its own.
     pub(crate) fn press_window(&mut self, press: &Press, touch: Touch) -> bool {
+        self.follow_dealing();
         let Some(mut open) = self.windows.open.pop() else { return false };
         let at = self.windows.open.len();
         let then = open.window.press(self, press, touch);
+        // Somebody may wear something else now.
+        self.machine.look_anew();
         if then == Some(Then::Closes) {
             self.close(open);
         } else {
             // One that it has opened lies over it.
             self.windows.open.insert(at, open);
         }
+        self.follow_dealing();
         then.is_some()
     }
 
     fn close(&mut self, open: Open) {
-        self.machine.holds = self.has_window();
-        if open.from_script {
+        self.hold();
+        if open.goes_back {
             self.machine.back();
         }
     }
 
     /// Does what the keys say that the player has pressed.
     pub(crate) fn hear_windows(&mut self) {
+        self.follow_dealing();
         if self.has_window() {
             let clicked = |key: i64| self.machine.keys.clicked.contains(&key);
             let last = self.windows.open.last().map(|open| &open.window);
-            let asks = matches!(last, Some(Window::Question | Window::Address(_)));
+            let asks = matches!(last, Some(Window::Question | Window::Address(_)))
+                || self.asks_about_goods();
             let name = match (clicked(ESCAPE), asks && clicked(ENTER)) {
                 (true, _) => Some("close"),
                 (false, true) => Some("say_yes"),
@@ -260,6 +396,17 @@ impl Module {
                     Touch { hand: self.entered.unwrap_or(Hand::Tool), since: self.clock },
                 );
             }
+        } else if self.machine.mission.is_some() {
+            if self.machine.state.campaign.shown.talk.is_some() || self.presents() {
+                return;
+            }
+            if self.machine.keys.clicks(INVENTORY) {
+                self.machine.tell_key(Pressed::Inventory);
+            } else if self.machine.keys.clicks(PARTY) && self.others.is_none() {
+                let opened = self.machine.show_party_in_scene();
+                self.say_why(opened);
+            }
+            self.follow_dealing();
         } else if self.on_map() {
             if self.machine.keys.clicked.contains(&ESCAPE) && self.is_free() {
                 return self.open_window(Window::Escape, false);
@@ -268,7 +415,13 @@ impl Module {
                 self.keep_game("quick", &self.title_of("quick"));
             }
             let pressed = KEYS.iter().find(|(key, _)| self.machine.keys.clicks(*key));
-            pressed.into_iter().for_each(|(_, name)| _ = self.open_by_name(name));
+            let Some((_, name)) = pressed else { return };
+            // Some menus have windows over them, and go on behind them.
+            if self.machine.menu_lets_keys_through() {
+                self.open_own(name, true);
+            } else {
+                self.open_by_name(name);
+            }
         }
     }
 
@@ -297,6 +450,11 @@ impl Module {
 
     /// Shows the uppermost window.
     pub(crate) fn show_windows(&mut self) {
+        self.follow_dealing();
+        if std::mem::take(&mut self.machine.has_managed) {
+            self.machine.look_anew();
+            self.touch_windows();
+        }
         let mut last = self.windows.open.pop();
         if let Some(open) = &mut last {
             // It changes by itself, once he has had time to see it.
@@ -306,9 +464,24 @@ impl Module {
             let shown = open.shown.take().unwrap_or_else(|| open.window.data(self));
             open.shown = Some(shown);
         }
+        let is_last = last.as_ref().is_some_and(|open| matches!(open.window, Window::Goods(_)));
+        let asked = goods::asked(self).filter(|_| is_last);
+        let question = asked.map(|asks| goods::question(self, asks));
+        let divisions = match last.as_ref().map(|open| &open.window) {
+            Some(Window::Party(own)) => own.divisions(self),
+            _ => None,
+        };
+        // A presentation that a script shows over the window of the party takes its place.
+        let is_hidden = self.machine.dealing().is_some() && self.presents();
         for name in NAMES {
-            let open = last.as_ref().filter(|open| open.window.name() == name);
-            self.machine.show_screen(name, open.and_then(|open| open.shown.as_ref()));
+            let open = last.as_ref().filter(|open| open.window.name() == name && !is_hidden);
+            let shown = open.and_then(|open| open.shown.as_ref());
+            let over = match name {
+                "question" => question.as_ref(),
+                "divisions" => divisions.as_ref().filter(|_| !is_hidden),
+                _ => None,
+            };
+            self.machine.show_screen(name, shown.or(over));
         }
         self.windows.open.extend(last);
     }

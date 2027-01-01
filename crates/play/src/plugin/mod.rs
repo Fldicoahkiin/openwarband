@@ -1169,6 +1169,7 @@ impl Host {
             let around = Around(self.shared.clone());
             battle::act(&mut module.machine, &around);
             status::look_ahead(&mut module, &around);
+            status::open_chest(&mut module);
             module.machine.tell_mission();
             let World { scene, battle, .. } = &mut self.shared.borrow_mut().world;
             match &module.machine.mission {
