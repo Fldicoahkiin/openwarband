@@ -349,7 +349,7 @@ async fn a_campaign_goes_on_through_the_windows_of_things_and_of_the_party() {
     let game = Game::run(&named("OPENWARBAND_GAME"), None, &options, |_| ()).await;
     to_the_map(&game, Takes::First).await;
     // He has saved something.
-    call(&game, "troop_add_gold", &[PLAYER, 5000]).await;
+    call(&game, "troop_add_gold", &[PLAYER, 100_000]).await;
     go_until(&game, TOWN, "menu_town").await;
     let gloves = buy_gloves(&game).await;
     hire_volunteers(&game).await;
