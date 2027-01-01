@@ -522,6 +522,27 @@ openwarband-window examples/plugins/battle --game <folder of the game> --campaig
 - [ ] `scene_prop_fade_out` and `scene_prop_fade_in` fade: for now things are gone or there when the time is over
 - [ ] `game.pos0`, `game.preg`, `game.const`, `game.addTrigger`, `game.hookOperation` and `game.addScript`
 
+<a id="arrivals"></a>
+### Who comes into a scene
+
+The records of a mission template take turns: each brings one, then the next record does, until nobody waits any more. What `add_reinforcements_to_entry` or `add_visitors_to_current_scene` adds comes in the next step.
+
+| The record has | It brings |
+|---|---|
+| `mtef_visitor_source` | The visitors of its own number, whoever was named last first. They come once, so name them again with `set_visitor` or `set_visitors` before each visit |
+| `mtef_scene_source` | The player if `set_jump_entry` names its entry point, or a troop that lives there by `troops.txt` or `add_troop_to_site` |
+| `mtef_defenders`, `mtef_attackers` | People of that side and of the parties attached to it |
+| `mtef_enemy_party`, `mtef_ally_party`, neither | People of the other side, of the player's side, or of his own party |
+
+Visitors and residents come as many as the record says or scripts have named. For all others, the number of the record only counts as it is with `mtef_use_exact_number`. Without that it is multiplied by 1.25 + 4 · battle size, where the battle size is the slider from 0 to 1, and by (15 + advantage) / 15 for the side of the player or (15 − advantage) / 15 for the other one, at least 0.2 and at most 2.5. A 12 brings 31 on each side as long as nobody has touched the slider and both are equal. The advantage comes from the numbers and the tactics of both sides when they meet. `set_battle_advantage` changes it for the next mission, from -32 to 5.
+
+- From a party, the player comes first, whatever the flags of the record say. A hero comes as soon as it is his turn. Soldiers of the first stacks come before most others.
+- The first 32 soldiers in each of the first 32 stacks of the player keep their `dna`, and with it their faces and what they wear, from one battle to the next. Visitors for whom no script has named one look the same each time in the same scene.
+- Every scene has the entry points 0 to 127. Those that its file lacks are close to its middle, or for `sf_auto_entry_points` at both ends of the field. 11 people stand in a row, 1.2 metres from each other, and the next row 1.8 metres behind them. Where the ground is too steep or something is in the way, they stand closer.
+- Every 16 steps people come in at the first place of a point again. `mtef_no_auto_reset` stops that for the point with the number of the record, which may be another one than the point of the record.
+- `entry_point_set_position` moves where players come in who play with others, and not the people of records.
+- Only the player has a weapon in his hand when he comes, with `mtf_battle_mode` or `mtf_arena_fight`. All others take one when they begin to fight. They do so once they are alarmed: from the beginning with `aif_start_alarmed`, or when they see an enemy within 300 metres, or when a friend within 10 metres is alarmed. Before that they stand around, or go where a script sends them.
+
 <a id="gear"></a>
 ### What people take along
 

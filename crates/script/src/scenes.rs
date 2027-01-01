@@ -1,17 +1,13 @@
 //! What scripts can do with the present scene, apart from the people and things in it.
 
 use crate::{
-    armies::SCENE_SOURCE,
-    battle::{APART, Comes, ROW, ROWS_APART, Record},
     dressing::Brought,
     machine::{Does, Given, Machine},
+    points::Point,
+    state::Kind,
 };
-use glam::Vec3;
-use openwarband_mission::{AgentId, Entry, Frame, ThingId};
-use std::collections::{BTreeMap, BTreeSet};
-
-/// Troops that may live in all scenes together.
-const MOST_RESIDENTS: usize = 1 << 14;
+use openwarband_mission::{AgentId, ThingId};
+use std::collections::BTreeSet;
 
 /// How blows meet allies and props, in hundredths of the animation: before and behind that they pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,60 +30,13 @@ impl Default for Touching {
 pub(crate) struct SceneState {
     /// Nothing moves.
     pub stands_still: bool,
-    /// Where entry points were at first, and how often each was moved on.
-    shifted: BTreeMap<i64, (Frame, i64)>,
+    /// Where the next one comes in at each entry point, and how many steps the mission has had.
+    pub points: Vec<Point>,
+    pub steps: u64,
     /// Who touches which prop.
     pub touching: BTreeSet<(AgentId, ThingId)>,
     /// What the player came with.
     pub brought: Brought,
-}
-
-impl SceneState {
-    /// Where an entry point stood before it was moved on, if it was.
-    pub(crate) fn begun(&self, entry: i64) -> Option<Frame> {
-        self.shifted.get(&entry).map(|(first, _)| *first)
-    }
-}
-
-/// Where the one with this number of a group stands: to the right of the first one, and behind him once the row is full.
-/// Every other row begins half a place to the left.
-pub(crate) fn in_group(first: Frame, number: i64) -> Frame {
-    let (column, row) = (number % ROW, number / ROW);
-    let right = column as f32 - if row % 2 == 1 { 0.5 } else { 0.0 };
-    let offset = Vec3::new(right * APART, -(row as f32) * ROWS_APART, 0.0);
-    Frame { at: first.at + first.axes * offset, ..first }
-}
-
-impl Machine {
-    /// Lets the troops come that scripts have put into this scene. False if there is no more room.
-    pub(crate) fn bring_residents(&mut self, scene: i64, records: &[Record]) -> bool {
-        for (line, record) in records.iter().enumerate() {
-            let line = line as i64;
-            let residents = self.state.campaign.residents.get(&(scene, line));
-            let Some(residents) = residents.filter(|_| record.flags & SCENE_SOURCE != 0) else {
-                continue;
-            };
-            for (number, troop) in (0..).zip(residents.clone()) {
-                let Some(at) = self.entry_place(record.entry, number) else { break };
-                let (team, record) = (record.team(), Some(record));
-                let who = Comes {
-                    troop,
-                    at,
-                    team,
-                    entry: line,
-                    dna: None,
-                    record,
-                    player: None,
-                    party: -1,
-                    group: None,
-                };
-                if !self.bring(&who) {
-                    return false;
-                }
-            }
-        }
-        true
-    }
 }
 
 fn store(m: &mut Machine, v: Given, value: i64) -> bool {
@@ -100,6 +49,16 @@ fn store(m: &mut Machine, v: Given, value: i64) -> bool {
 fn band(m: &Machine, v: Given, at: usize) -> Option<[i64; 2]> {
     let ends = [m.get(v, at), m.get(v, at + 1)];
     ends.iter().all(|end| (0..=100).contains(end)).then_some(ends)
+}
+
+impl Machine {
+    /// Lets the troop that is named first live somewhere else, see [`crate::Campaign::homes`].
+    fn move_home(&mut self, v: Given, home: i64) -> bool {
+        if self.has(Kind::Troop, v, 0) {
+            self.state.campaign.homes.insert(self.get(v, 0), home);
+        }
+        true
+    }
 }
 
 impl Touching {
@@ -115,27 +74,11 @@ impl Touching {
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("add_troop_to_site", |m, v| {
-        let (troop, scene, entry) = (m.get(v, 0), m.get(v, 1), m.get(v, 2));
-        let residents = &mut m.state.campaign.residents;
-        let count: usize = residents.values().map(Vec::len).sum();
-        let is_new = residents.get(&(scene, entry)).is_none_or(|own| !own.contains(&troop));
-        if is_new && count < MOST_RESIDENTS {
-            residents.entry((scene, entry)).or_default().push(troop);
-        }
-        m.look(count);
-        true
+        let (scene, entry) = (m.get(v, 1), m.get(v, 2));
+        m.move_home(v, scene & 0xffff | (entry & 0xff) << 16)
     }),
-    ("remove_troop_from_site", |m, v| {
-        let (troop, scene) = (m.get(v, 0), m.get(v, 1));
-        m.look(m.state.campaign.residents.len());
-        for ((of, _), troops) in &mut m.state.campaign.residents {
-            if *of == scene {
-                troops.retain(|own| *own != troop);
-            }
-        }
-        m.state.campaign.residents.retain(|_, troops| !troops.is_empty());
-        true
-    }),
+    // Wherever it lives, as in the original.
+    ("remove_troop_from_site", |m, v| m.move_home(v, 0)),
     ("store_cur_mission_template_no", |m, v| {
         store(m, v, m.mission.as_ref().map_or(-1, |mission| mission.template.into()))
     }),
@@ -159,13 +102,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         m.put_position(v, 0, at)
     }),
     ("shift_entry_point", |m, v| {
-        let number = m.get(v, 0);
-        let Some(mission) = &mut m.mission else { return true };
-        let Some(entry) = mission.entry(number) else { return true };
-        let (first, count) = m.scene.shifted.entry(number).or_insert((entry.frame, 0));
-        *count += 1;
-        let frame = in_group(*first, *count);
-        mission.set_entry(number, Entry { frame, ..entry });
+        let number = usize::try_from(m.get(v, 0)).ok();
+        number.into_iter().for_each(|number| m.move_point(number));
         true
     }),
     ("set_ally_collision_threshold", |m, v| {

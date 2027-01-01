@@ -76,7 +76,7 @@ impl Default for Options {
             combat_ai: 1,
             campaign_ai: 1,
             combat_speed: 2,
-            battle_size: 500,
+            battle_size: 342,
             verbose_casualties: 0,
             cheat_mode: 0,
             realistic_headshots: 0,

@@ -3,7 +3,6 @@
 
 use crate::{
     Position,
-    armies::{SCENE_SOURCE, VISITOR_SOURCE},
     campaign::{Troop, open},
     dealing::{GoodsKind, IS_MERCHANT, PeopleKind},
     decide::rule_scripts,
@@ -18,8 +17,8 @@ use crate::{
 };
 use glam::{Mat3, Vec2, Vec3};
 use openwarband_mission::{
-    AgentId, Arrival, Blow, Defence, Entry, Frame, Gear, Ground, Handled, Item, ItemType, Kind,
-    MOST_AGENTS, Mission, Origin, Paths, Rulebook, STEP, Side, Standing, Status, TEAMS,
+    AgentId, Arrival, Blow, Defence, Frame, Gear, Ground, Handled, Item, ItemType, Kind, Mission,
+    Origin, Paths, Rulebook, STEP, Side, Standing, Status, TEAMS,
 };
 use openwarband_module::{Folder, Problem, Row};
 use openwarband_words::{Words, say};
@@ -68,9 +67,7 @@ pub enum Pressed {
 /// `mtf_battle_mode`.
 pub(crate) const BATTLE_MODE: i64 = 2;
 
-/// `mtef_` and `aif_` in `header_mission_templates.py`.
-const DEFENDERS: i64 = 0x40;
-const ATTACKERS: i64 = 0x80;
+/// `aif_start_alarmed` in `header_mission_templates.py`.
 const START_ALARMED: i64 = 0x10;
 
 /// The part of the flags of a troop that says which skin it has.
@@ -79,10 +76,6 @@ const SKIN: i64 = 15;
 const SMALLEST: f32 = 0.05;
 const LARGEST: f32 = 20.0;
 
-/// Metres between those who come in beside each other, and between their rows, and how many are in a row.
-pub(crate) const APART: f32 = 1.2;
-pub(crate) const ROWS_APART: f32 = 1.8;
-pub(crate) const ROW: i64 = 11;
 /// Metres from the feet of somebody to the top of the body that walks.
 const HIGH: f32 = 1.635;
 
@@ -108,17 +101,6 @@ pub struct Record {
     pub most: i64,
     /// What they get instead.
     pub items: Vec<i64>,
-}
-
-impl Record {
-    /// The team that it says, or -1.
-    pub(crate) fn team(&self) -> i32 {
-        match (self.flags >> 12 & 7) as i32 - 1 {
-            -1 if self.flags & DEFENDERS != 0 => 0,
-            -1 if self.flags & ATTACKERS != 0 => 1,
-            team => team,
-        }
-    }
 }
 
 /// Items that a record may give to those who come by it. The original has room for as many.
@@ -169,7 +151,10 @@ pub(crate) struct Comes<'a> {
     pub troop: i64,
     pub at: Frame,
     pub team: i32,
+    /// The number of his record and that of the entry point, or -1.
     pub entry: i64,
+    pub point: i64,
+    /// What his face and his things come from. Without it, chance decides that, and heroes have -1.
     pub dna: Option<i64>,
     pub record: Option<&'a Record>,
     /// Whoever leads him, in a game that several people play.
@@ -180,13 +165,16 @@ pub(crate) struct Comes<'a> {
     pub group: Option<i32>,
 }
 
+/// The `dna` of heroes and of horses.
+const NO_DNA: u32 = u32::MAX;
+
 /// A horse, as large as its item says, or this many times as large.
 fn on_four_legs(mission: &Mission, item: Item, at: Frame, scale: f32) -> Arrival {
     let mut gear = Gear::default();
     gear.items[8] = Some(item);
     Arrival {
         kind: Kind::Horse,
-        origin: Origin { troop: -1, party: -1, entry: -1, dna: 0 },
+        origin: Origin { troop: -1, party: -1, entry: -1, dna: NO_DNA },
         able: Default::default(),
         at,
         health: item.most_hit_points(&mission.rules.items) as f32,
@@ -195,6 +183,20 @@ fn on_four_legs(mission: &Mission, item: Item, at: Frame, scale: f32) -> Arrival
         scale,
     }
 }
+
+/// Something that comes by itself, such as a horse without a rider.
+const NOBODY: Comes = Comes {
+    troop: -1,
+    at: Frame { at: Vec3::ZERO, axes: Mat3::IDENTITY },
+    team: -1,
+    entry: -1,
+    point: -1,
+    dna: None,
+    record: None,
+    player: None,
+    party: -1,
+    group: None,
+};
 
 impl Machine {
     /// How large somebody is whose body is made, if a script of the module says so: a person of a troop, or a horse.
@@ -234,7 +236,6 @@ impl Machine {
         let next = self.state.campaign.next;
         let data = self.data.clone();
         let template = usize::try_from(next.mission).ok().and_then(|n| data.missions.get(n));
-        let records = self.records(next.mission);
         let Some(template) = template else {
             let number = next.mission;
             return Err(say!(
@@ -244,33 +245,21 @@ impl Machine {
         };
         self.keys.disabled.clear();
         let mut mission = Mission::new(rules, next.mission as u32, next.scene);
-        mission.advantage = std::mem::take(&mut self.state.campaign.advantage);
+        mission.advantage = self.state.campaign.advantage;
         mission.seed = self.state.random_between(0, i64::MAX) as u64;
         mission.bounds = stage.bounds;
         mission.water =
             self.scene_water(next.scene).map_or(f32::NEG_INFINITY, |level| level as f32);
         mission.paths = stage.paths.clone();
         mission.meets_props = self.touching.of_props();
-        for (number, frame) in &stage.entries {
-            mission.set_entry(*number, Entry { frame: *frame, generated: false });
-        }
-        for record in records.iter() {
-            if mission.entry(record.entry).is_none() {
-                let frame = self.made_entry(stage, record, next.scene);
-                mission.set_entry(record.entry, Entry { frame, generated: true });
-            }
-            if let Ok(team) = usize::try_from(record.team()) {
-                mission.defenders[team] |= record.flags & DEFENDERS != 0;
-            }
-        }
         self.mission = Some(Box::new(mission));
         self.missions += 1;
         self.keep_things();
         self.struck.clear();
-        self.armies.dismiss();
         // Those of the mission before are gone.
         self.online.players().for_each(|player| player.agent = None);
         self.scene = SceneState::default();
+        self.place_points(stage, next.scene);
         self.dresses.clear();
         self.offers.clear();
         // What the mission before has kept with its people and its teams is gone.
@@ -283,68 +272,19 @@ impl Machine {
         self.sight.begin(self.weather());
         let place = Place::Mission(next.mission as u32);
         self.rearm(place);
+        // On a server somewhere else, that one says who comes.
+        let records = match self.online.role {
+            Role::Guest => Rc::default(),
+            _ => self.records(next.mission),
+        };
+        self.muster(records);
         self.event(place, BEFORE_MISSION_START, &[]);
         self.sight.light_up();
         // Scripts may have put other props in the places of some.
         self.init_props();
-        // On a server somewhere else, that one says who comes.
-        let records = match self.online.role {
-            Role::Guest => Rc::default(),
-            // The first triggers may have changed them.
-            _ => self.records(next.mission),
-        };
-        self.muster(records.clone());
-        for (line, record) in records.iter().enumerate() {
-            let line = line as i64;
-            let came = match record {
-                own if own.is_of_parties() => {
-                    let count = self.first_of(record);
-                    self.march(line, record, count)
-                }
-                own if own.flags & SCENE_SOURCE != 0 => self.bring_locals(line, record),
-                _ => true,
-            };
-            if !came {
-                self.mission = None;
-                return Err(self.take_reason());
-            }
-            if record.flags & VISITOR_SOURCE == 0 {
-                continue;
-            }
-            let visitors = &self.state.campaign.visitors;
-            let Some(visitor) = visitors.get(&(next.scene, line)).copied() else {
-                continue;
-            };
-            let troop = usize::try_from(visitor.troop).ok();
-            if troop.is_none_or(|troop| troop >= self.state.campaign.troops.len()) {
-                let number = visitor.troop;
-                let own = &template.id;
-                lacking.push(say!(
-                    "record {line} of the mission template `{own}` brings visitors of troop {number}, which does not exist",
-                    "mission template `{own}` 的第 {line} 条要带进来的兵种 {number} 不存在"
-                ));
-                continue;
-            }
-            for n in 0..visitor.count.clamp(0, MOST_AGENTS as i64) {
-                let Some(at) = self.entry_place(record.entry, n) else { break };
-                let who = Comes {
-                    troop: visitor.troop,
-                    at,
-                    team: record.team(),
-                    entry: line,
-                    dna: visitor.dna,
-                    record: Some(record),
-                    player: None,
-                    party: -1,
-                    group: None,
-                };
-                if !self.bring(&who) {
-                    self.mission = None;
-                    return Err(self.take_reason());
-                }
-            }
-        }
-        if !self.bring_residents(next.scene, &records) {
+        self.call_up();
+        lacking.extend(self.send_away_nobodies(next.scene, &template.id));
+        if !self.bring_waiting(true) {
             self.mission = None;
             return Err(self.take_reason());
         }
@@ -356,45 +296,6 @@ impl Machine {
     /// How many missions have begun, to notice another one.
     pub fn missions_begun(&self) -> u64 {
         self.missions
-    }
-
-    /// Lets those come whom `troops.txt` has where a record stands. The player comes in at the entry point that a script has
-    /// named with `set_jump_entry`, if no other record brings him.
-    fn bring_locals(&mut self, line: i64, record: &Record) -> bool {
-        let next = self.state.campaign.next;
-        let player = self.state.campaign.player_troop;
-        let enters = next.entry == record.entry && !self.player_is_there();
-        let lives = |site: &i64| site & 0xffff == next.scene && site >> 16 == record.entry;
-        let sites = self.data.sites.iter().zip(0i64..);
-        // Whoever has no home has the scene 0.
-        let residents =
-            sites.filter(|(site, _)| **site != 0 && lives(site)).map(|(_, troop)| troop);
-        let all: Vec<i64> = enters.then_some(player).into_iter().chain(residents).collect();
-        self.look(self.data.sites.len());
-        let mut left = record.most.max(1);
-        for (troop, n) in all.into_iter().zip(0..) {
-            let Some(at) = self.entry_place(record.entry, n) else { return true };
-            left -= 1;
-            if left < 0 {
-                return true;
-            }
-            let (team, record) = (record.team(), Some(record));
-            let who = Comes {
-                troop,
-                at,
-                team,
-                entry: line,
-                dna: None,
-                record,
-                player: None,
-                party: -1,
-                group: None,
-            };
-            if !self.bring(&who) {
-                return false;
-            }
-        }
-        true
     }
 
     /// Lets the mission go on by [`STEP`], and its triggers hear of what happened. False once it is over.
@@ -534,7 +435,10 @@ impl Machine {
         if self.stands_still() && self.mission.is_some() {
             return true;
         }
-        self.bring_called();
+        if !self.bring_waiting(false) {
+            let why = self.take_reason();
+            self.complain(why);
+        }
         let Some(mission) = &mut self.mission else { return false };
         let (mut blows, speed) = (mission.take_blows(), mission.time_speed);
         // What comes of a blow is decided on the server, and guests hear of it.
@@ -821,7 +725,12 @@ impl Machine {
         let has_player = self.mission.as_ref().is_some_and(|mission| mission.player.is_some());
         let is_player =
             who.player.is_none() && number == self.state.campaign.player_troop && !has_player;
-        let dna = who.dna.unwrap_or_else(|| self.state.random_between(0, 1 << 31)) as u32;
+        let is_hero = self.state.campaign.troop(number).is_some_and(|troop| troop.is_hero());
+        let dna = match who.dna {
+            Some(dna) => dna as u32,
+            None if is_hero => NO_DNA,
+            None => self.state.random_between(0, 1 << 31) as u32,
+        };
         // The player has only what he has put on, and who sells things keeps the best for that.
         let sells = |troop: &Troop| troop.is_hero() && troop.flags & IS_MERCHANT != 0;
         let is_led = is_player || who.player.is_some();
@@ -846,7 +755,12 @@ impl Machine {
             gear = own;
         }
         let class = gear.class(&rules.items);
-        let health = troop.most_health(&self.rules) as f32;
+        let most = troop.most_health(&self.rules) as f32;
+        // Hungry soldiers of the player are weaker, where his party has a place for food.
+        let campaign = &self.state.campaign;
+        let is_hungry = who.party == campaign.main_party && !is_hero && self.has_food_place();
+        let hunger = if is_hungry { campaign.hunger as f32 } else { 0.0 };
+        let share = 1.0 - (hunger - 0.5).clamp(0.0, 0.5);
         let horse = gear.items[8].take();
         let division = troop.class as i32;
         let skin = self.data().skins.get((troop.flags & SKIN) as usize).copied().unwrap_or(1.0);
@@ -857,7 +771,7 @@ impl Machine {
             origin: Origin { troop: number, party: who.party, entry: who.entry, dna },
             able: troop.able(),
             at: who.at,
-            health: health * 100i64.saturating_sub(troop.hurt).clamp(1, 100) as f32 / 100.0,
+            health: most * share * 100i64.saturating_sub(troop.hurt).clamp(1, 100) as f32 / 100.0,
             side: Side {
                 team,
                 group: who.group.unwrap_or(team),
@@ -869,12 +783,15 @@ impl Machine {
             scale,
         };
         let alarmed = who.record.is_some_and(|record| record.mind & START_ALARMED != 0);
-        let is_online = who.player.is_some();
-        let came = self.let_come(arrival, horse, who.player, |mission, id| {
+        // Everybody else has nothing in his hands until he takes it.
+        let is_armed = self.online.role != Role::Alone || is_player && self.fights();
+        let came = self.let_come(arrival, horse, who, |mission, id| {
             mission.agents.minds[id].alarmed = alarmed;
-            // Nobody else has anything in his hands until he takes it.
-            if alarmed || is_online {
-                mission.draw_weapon(id);
+            // Whoever comes hurt can get healthy again.
+            let life = &mut mission.agents.lives[id];
+            (life.most, life.begun) = (most.max(1.0), most.max(1.0));
+            if is_armed {
+                mission.take_up_arms(id);
             }
             if is_player {
                 mission.player = Some(id);
@@ -926,7 +843,7 @@ impl Machine {
     pub(crate) fn bring_horse(&mut self, item: Item, at: Frame) -> bool {
         let scale = self.horse_by_script(item);
         let who = self.mission.as_ref().map(|mission| on_four_legs(mission, item, at, scale));
-        who.is_none_or(|who| self.let_come(who, None, None, |_, _| ()))
+        who.is_none_or(|who| self.let_come(who, None, &NOBODY, |_, _| ()))
     }
 
     /// Lets somebody come, says more about him, and then tells the triggers. The number of the agent goes into
@@ -935,7 +852,7 @@ impl Machine {
         &mut self,
         who: Arrival,
         horse: Option<Item>,
-        player: Option<i64>,
+        &Comes { point, player, .. }: &Comes,
         says: impl FnOnce(&mut Mission, AgentId),
     ) -> bool {
         // Only the server lets somebody come. Guests hear of it.
@@ -966,7 +883,7 @@ impl Machine {
         let count = horse.unwrap_or(id).max(id) + 1;
         for id in [Some(id), horse].into_iter().flatten() {
             self.state.slots_mut(Kinds::Agent).begin(id, count);
-            self.event(Place::Mission(template), ON_AGENT_SPAWN, &[id as i64]);
+            self.event(Place::Mission(template), ON_AGENT_SPAWN, &[id as i64, point]);
         }
         // Triggers use the register, too.
         if let Some(register) = self.state.registers.first_mut() {

@@ -62,6 +62,7 @@ mod parameters;
 mod parties;
 mod pieces;
 mod places;
+mod points;
 mod program;
 mod props;
 mod realms;

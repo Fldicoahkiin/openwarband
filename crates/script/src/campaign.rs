@@ -257,12 +257,23 @@ pub struct Next {
     pub passages: Option<i64>,
 }
 
+/// So many people of a troop who wait to come into a scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Visitor {
+pub struct Visiting {
     pub troop: i64,
     pub count: i64,
-    /// What faces and things of ordinary soldiers are drawn from.
+    /// Another team and another group than those of their record, where several people play.
+    pub team: Option<i32>,
+    pub group: Option<i32>,
+}
+
+/// Those whom scripts have named for a record of a mission. Whoever was named last comes first, and nobody comes twice.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Visitors {
+    pub groups: Vec<Visiting>,
+    /// What the faces and the things of ordinary soldiers among them are drawn from, if a script has said it.
     pub dna: Option<i64>,
 }
 
@@ -467,9 +478,9 @@ pub struct Campaign {
     pub price_rates: BTreeMap<(i64, i64), i64>,
     /// The party that the player leads.
     pub main_party: i64,
-    /// Troops that scripts have put into scenes, by the scene and the record of its mission template.
-    #[serde(with = "pairs")]
-    pub residents: BTreeMap<(i64, i64), Vec<i64>>,
+    /// Where troops live whom scripts have put somewhere else than `troops.txt` does: the scene in the lowest 16 bits, and
+    /// its entry point in the next 8. 0 is the first point of the first scene, as in the original.
+    pub homes: BTreeMap<i64, i64>,
     /// The place on land next to where the player's ship is going.
     pub landing: Option<[f32; 2]>,
     /// Where the player is on his way to, and whether he waits.
@@ -503,6 +514,11 @@ pub struct Campaign {
     pub overrides: BTreeMap<(i64, i64), Override>,
     /// The advantage that the player has in the next battle.
     pub advantage: i64,
+    /// What stays the same in this campaign from one visit to the next is drawn from it: from 0 up to below 32768.
+    pub seed: i64,
+    /// What the faces and the things of the first soldiers of the player are drawn from, by their troop and in the order in
+    /// which they come into a battle.
+    pub(crate) looks: BTreeMap<i64, Vec<u32>>,
     /// The troop that the player plays, and what the last mission has come to.
     pub player_troop: i64,
     pub mission_result: i64,
@@ -510,7 +526,7 @@ pub struct Campaign {
     pub visited: i64,
     /// Who will be in scenes: by the scene, and the record of the mission template that brings them in.
     #[serde(with = "pairs")]
-    pub visitors: BTreeMap<(i64, i64), Visitor>,
+    pub visitors: BTreeMap<(i64, i64), Visitors>,
     /// What the player can read again later.
     pub log: Log,
     /// What the player has in front of him.

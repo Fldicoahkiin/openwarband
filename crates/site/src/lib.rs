@@ -50,9 +50,9 @@ pub fn fill(world: &mut World, placed: &Placed, solid: &Solid) -> ShapeId {
     }
     let owners: Vec<MaterialId> = solid.owners.iter().map(|&owner| ids[owner as usize]).collect();
     let shape = world.scene.add_parted_shape(&solid.corners, &owners, &solid.parts);
-    if let Some(heights) = &placed.heights {
-        world.battle.bounds = [Vec2::ZERO, heights.size()];
-    }
+    // Ground that is generated has limits of its own.
+    let limits = placed.site.limits.map(Vec2::from);
+    world.battle.bounds = placed.heights.as_ref().map_or(limits, |heights| heights.limits);
     for entry in &placed.entries {
         let Vec3 { x, y, .. } = entry.front;
         let place = (entry.position.as_dvec3(), f64::from((-x).atan2(y)));

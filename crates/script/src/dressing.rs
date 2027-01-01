@@ -9,7 +9,7 @@ use crate::{
     online::Role,
     troops::HORSE,
 };
-use openwarband_mission::{AgentId, Gear, Item, ItemKind, ItemType, Kind, WEAPON_SLOTS, itp};
+use openwarband_mission::{AgentId, Gear, Item, ItemKind, ItemType, Kind, itp};
 
 /// `mtf_arena_fight` and `mtf_synch_inventory` in `header_mission_templates.py`.
 const ARENA_FIGHT: i64 = 1;
@@ -208,11 +208,11 @@ impl Machine {
     }
 
     /// Says something to the player in the words of the game.
-    fn say_in_words(&mut self, (name, usual): (&str, &str), color: u32) {
+    pub(crate) fn say_in_words(&mut self, (name, usual): (&str, &str), color: Option<u32>) {
         let text = self.words.text(name).unwrap_or(usual).to_owned();
         let bytes = text.len();
         if self.state.show_messages {
-            self.tell(Event::Message { text, color: Some(color), logged: false }, bytes);
+            self.tell(Event::Message { text, color, logged: false }, bytes);
         }
     }
 
@@ -246,8 +246,10 @@ impl Machine {
             }
         }
         match is_weak {
-            true => self.say_in_words(("ui_horse_fell_dead", "Horse fell dead..."), 0xdd_6655),
-            false => self.say_in_words(("ui_horse_crippled", "Horse crippled..."), 0xee_bbbb),
+            true => {
+                self.say_in_words(("ui_horse_fell_dead", "Horse fell dead..."), Some(0xdd_6655))
+            }
+            false => self.say_in_words(("ui_horse_crippled", "Horse crippled..."), Some(0xee_bbbb)),
         }
     }
 
@@ -264,7 +266,7 @@ impl Machine {
             BATTERED => ("ui_shield_cracked", "Shield cracked."),
             _ => ("ui_shield_deformed", "Shield deformed."),
         };
-        self.say_in_words(words, 0xdd_bbbb);
+        self.say_in_words(words, Some(0xdd_bbbb));
     }
 
     /// The record by which somebody has come in.
@@ -291,20 +293,15 @@ impl Machine {
         for id in all {
             self.dress_anew(id);
         }
-        let fights = self.mission_flags() & (ARENA_FIGHT | BATTLE_MODE) != 0;
-        let Some((mission, id)) = self.mission.as_mut().zip(player.filter(|_| fights)) else {
-            return;
-        };
-        let (gear, rules) = (mission.agents.gear[id], mission.rules.clone());
-        let first = |is_it: fn(ItemType) -> bool| {
-            let is_it = |place: &usize| {
-                gear.kind_at(&rules.items, *place).is_some_and(|kind| is_it(kind.what))
-            };
-            (0..WEAPON_SLOTS).find(is_it)
-        };
-        // A shield comes along with a weapon that leaves a hand for it.
-        let held = first(ItemType::is_weapon).or_else(|| first(|what| what == ItemType::Shield));
-        mission.hold(id, held);
+        let fights = self.fights();
+        if let Some((mission, id)) = self.mission.as_mut().zip(player.filter(|_| fights)) {
+            mission.take_up_arms(id);
+        }
+    }
+
+    /// Whether the mission is a battle or a fight in an arena, so that the player has his weapon in his hand.
+    pub(crate) fn fights(&self) -> bool {
+        self.mission_flags() & (ARENA_FIGHT | BATTLE_MODE) != 0
     }
 
     /// Gives somebody what is in the places of his troop, and nothing into his hands. The horse that he came with stays.

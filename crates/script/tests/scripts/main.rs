@@ -14,6 +14,7 @@ mod events;
 mod hits;
 mod manage;
 mod online;
+mod points;
 mod props;
 mod rules;
 mod running;

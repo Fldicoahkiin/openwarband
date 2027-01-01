@@ -47,6 +47,9 @@ pub enum Making {
     Character,
 }
 
+/// So many campaigns have another [`crate::Campaign::seed`].
+const SEEDS: i64 = 1 << 15;
+
 /// Parties that the player has met on the map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -127,6 +130,7 @@ impl Machine {
             self.prepare_troops();
         }
         self.state.campaign.shown.is_custom = false;
+        self.state.campaign.seed = self.state.random_between(0, SEEDS);
         if let Some(script) = self.program().named("game_start") {
             self.run(script, &[]);
         }
@@ -144,6 +148,7 @@ impl Machine {
             self.prepare_troops();
         }
         self.state.campaign.shown.is_custom = true;
+        self.state.campaign.seed = self.state.random_between(0, SEEDS);
         if let Some(script) = self.program().named("game_quick_start") {
             self.run(script, &[]);
         }
@@ -257,6 +262,7 @@ impl Machine {
                 let other = self.opponent(party);
                 let shown = &mut self.state.campaign.shown;
                 shown.met = Met { party, other, attacks, ..Met::default() };
+                self.weigh_sides();
                 self.event(Place::Map, ENCOUNTER, &[]);
                 if let Some(script) = self.program().named("game_event_party_encounter") {
                     self.run(script, &[party, other]);
@@ -303,6 +309,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("leave_encounter", |m, _| {
+        m.weigh_sides();
         let shown = &mut m.state.campaign.shown;
         (shown.met, shown.leaves) = (Met::default(), true);
         true
@@ -323,6 +330,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("entering_town", |m, v| m.enters(m.get(v, 0))),
     ("select_enemy", |m, v| {
         m.state.campaign.shown.met.enemy = m.get(v, 0);
+        m.weigh_sides();
         true
     }),
     ("set_passage_menu", |m, v| {

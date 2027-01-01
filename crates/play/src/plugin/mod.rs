@@ -1239,17 +1239,52 @@ impl Host {
         shared.world.begin_watching(looks.unwrap_or(0.0).into());
         let World { scene, battle, .. } = &mut shared.world;
         battle.end(scene);
-        if let Some(mission) = &module.machine.mission {
-            let fits = battle.settle(scene, mission);
-            battle.show(mission);
-            lines.extend((!fits).then(battle::too_many));
+        let mission = module.machine.mission.as_ref();
+        let mut fits = mission.is_none_or(|mission| battle.settle(scene, mission));
+        drop(shared);
+        fits &= self.first_steps(&mut module.machine);
+        let mut shared = self.shared.borrow_mut();
+        let World { scene, battle, .. } = &mut shared.world;
+        match &module.machine.mission {
+            Some(mission) => battle.show(mission),
+            None => battle.end(scene),
         }
+        lines.extend((!fits).then(battle::too_many));
         for line in lines {
             shared.log_line(&module.name, &line.to_string());
         }
         shared.world.module = Some(module);
         shared.world.rule();
         begins
+    }
+
+    /// Lets a little time pass before the first picture of a mission, as the original does for somebody who plays alone. So
+    /// everybody stands on the ground, and has begun what he does. False if some things did not fit in.
+    fn first_steps(&self, machine: &mut openwarband_script::Machine) -> bool {
+        const STEPS: usize = 12;
+        let mut fits = true;
+        if machine.mission.is_none() || machine.online.role != openwarband_script::Role::Alone {
+            return fits;
+        }
+        for _ in 0..STEPS {
+            for is_told in [false, true] {
+                if is_told {
+                    machine.tell_mission();
+                } else {
+                    machine.step_mission(&Walkable(&self.world().scene));
+                }
+                if let Some(mission) = &machine.mission {
+                    let World { scene, battle, .. } = &mut self.shared.borrow_mut().world;
+                    fits &= battle.settle(scene, mission);
+                }
+            }
+            if machine.mission.is_none() {
+                // The menu that scripts have named for this opens.
+                machine.back();
+                break;
+            }
+        }
+        fits
     }
 
     /// Does not begin the mission that scripts want, or ends the one that has begun, and opens the menu again.

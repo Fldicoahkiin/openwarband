@@ -3,7 +3,7 @@
 use crate::levels::HIGHEST;
 use openwarband_table::{Origin, Parameter, Parameters, say};
 
-pub static PARAMETERS: [Parameter; 39] = [
+pub static PARAMETERS: [Parameter; 36] = [
     Parameter::whole("troop.health", 35.0, [1.0, 10000.0], Origin::Measured, || {
         say!(
             "Health of somebody without any strength or skill. Each point of strength adds one.",
@@ -157,21 +157,6 @@ pub static PARAMETERS: [Parameter; 39] = [
         Origin::File("module.ini", "player_wounded_treshold"),
         || say!("The same for the player.", "玩家低于百分之多少算受伤。"),
     ),
-    Parameter::whole("battle.least", 30.0, [2.0, 60000.0], Origin::Unknown, || {
-        say!(
-            "People and riders on both sides of a battlefield at once, with the smallest battle size.",
-            "战场大小调到最小时，双方同时在场多少人。"
-        )
-    }),
-    Parameter::whole("battle.most", 150.0, [2.0, 60000.0], Origin::Unknown, || {
-        say!("The same with the largest one.", "调到最大时多少人。")
-    }),
-    Parameter::number("battle.apart", 100.0, [1.0, 2000.0], Origin::Unknown, || {
-        say!(
-            "Metres between both sides at the beginning, in scenes that make their entry points themselves.",
-            "场景自己生成出生点时，双方开始时相距多少米。"
-        )
-    }),
     Parameter::whole(
         "party.companions",
         20.0,
@@ -558,10 +543,6 @@ pub struct Rules {
     /// The experience that each level needs, from the first one on.
     pub boundaries: [i64; HIGHEST as usize],
     pub map: MapRules,
-    /// People on a battlefield at once with the smallest and the largest battle size.
-    pub battle: [i64; 2],
-    /// Metres between both sides where the scene has no entry points of its own.
-    pub apart: f32,
     pub people: PeopleRules,
     pub trade: TradeRules,
 }
@@ -658,8 +639,6 @@ impl Rules {
                 "troop.proficiencies_by_level",
             ]
             .map(whole),
-            battle: ["battle.least", "battle.most"].map(whole),
-            apart: real("battle.apart"),
             people: PeopleRules {
                 companions: whole("party.companions"),
                 companions_by_leadership: whole("party.companions_by_leadership"),

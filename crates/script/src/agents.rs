@@ -404,7 +404,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             Kind::Human => None,
         })
     }),
-    ("agent_get_dna", |m, v| number(m, v, |mission, id, _| mission.agents.origins[id].dna.into())),
+    ("agent_get_dna", |m, v| {
+        number(m, v, |mission, id, _| (mission.agents.origins[id].dna as i32).into())
+    }),
     ("agent_get_scale", |m, v| number(m, v, |mission, id, v| whole(mission.size(id) * v.unit))),
     // Where somebody is.
     ("agent_get_position", |m, v| place(m, v, |mission, id| Some(mission.agents.frame(id)))),
@@ -663,7 +665,10 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     // What he wants.
     ("agent_set_is_alarmed", |m, v| {
-        change(m, v, |mission, id, v| mission.agents.minds[id].alarmed = v.is_on(1))
+        change(m, v, |mission, id, v| {
+            let mind = &mut mission.agents.minds[id];
+            (mind.alarmed, mind.rethinks) = (v.is_on(1), true);
+        })
     }),
     ("agent_set_scripted_destination", |m, v| {
         m.lower(v, 1, 2) && change_at(m, v, |mission, id, at, v| send(mission, id, at, v, true))

@@ -6,8 +6,7 @@ use crate::{
     shown::call,
     support::Module,
 };
-use glam::Vec3;
-use openwarband_mission::{Entry, Frame, Mission};
+use openwarband_mission::Frame;
 use openwarband_script::{Event, LuaValue, Machine, Role, Stage};
 use std::{cell::RefCell, rc::Rc};
 
@@ -159,7 +158,7 @@ fn tables_are_read_again_while_the_game_goes_on() {
 #[test]
 fn troops_that_live_in_a_scene_are_there_when_the_player_comes() {
     let module = Module::default()
-        .script("moves", "add_troop_to_site trp_1 4 1\nadd_troop_to_site trp_1 4 1\nadd_troop_to_site trp_2 4 1\nremove_troop_from_site trp_2 4\nadd_troop_to_site trp_1 9 1\nset_jump_mission 0\njump_to_scene 4")
+        .script("moves", "add_troop_to_site trp_1 9 1\nadd_troop_to_site trp_1 4 5\nadd_troop_to_site trp_0 4 5\nadd_troop_to_site trp_2 4 5\nremove_troop_from_site trp_2 9\nset_jump_mission 0\njump_to_scene 4")
         .file("mission_templates.txt", |_| {
             "missionsfile version 1\n 1\nmst_one one 2  -1\nOne \n\n2 0 4112 0 16 1 0  \n5 4 256 0 9 1 0  \n0\n\n\n".into()
         });
@@ -168,16 +167,16 @@ fn troops_that_live_in_a_scene_are_there_when_the_player_comes() {
     call(&mut machine, "moves");
     machine.begin_mission(rules(), &Stage::default()).unwrap();
     let agents = &machine.mission.as_ref().unwrap().agents;
-    assert_eq!(agents.origins.iter().map(|own| own.troop).collect::<Vec<_>>(), [1]);
+    assert_eq!(agents.origins.iter().map(|own| own.troop).collect::<Vec<_>>(), [1, 0]);
 }
 
 #[test]
 fn a_scene_can_stand_still_and_its_entry_points_move_on() {
     let module = Module::default().script("test", "shift_entry_point 5\nentry_point_get_position pos1 5 1\nposition_get_x $one pos1\nshift_entry_point 5\nentry_point_get_position pos1 5 1\nposition_get_x $two pos1\nstore_cur_mission_template_no $mission\nget_spectated_agent_no $seen\nset_ally_collision_threshold 70 30\nset_prop_collision_threshold 3 10 20\nset_prop_collision_threshold 9 10 20\nstop_time 1");
     let (mut machine, global) = open("still", battle(module, &[]));
-    let mut mission = Mission::new(rules(), 0, 0);
-    mission.set_entry(5, Entry { frame: Frame::upright(Vec3::ZERO, 0.0), generated: false });
-    machine.mission = Some(Box::new(mission));
+    machine.state.campaign.next.mission = 0;
+    let stage = Stage { entries: [(5, Frame::default())].into(), ..Stage::default() };
+    machine.begin_mission(rules(), &stage).unwrap();
     call(&mut machine, "test");
     assert_eq!(
         globals(&machine, &global, ["$one", "$two", "$mission", "$seen"]),

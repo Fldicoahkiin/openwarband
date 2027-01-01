@@ -387,14 +387,14 @@ fn what_is_thrown_for_good_is_missing_when_the_mission_is_over() {
         let mut machine = in_scene(name, flags, "0 0 1 0", &[(0, AXES), (1, ARROWS)]);
         let party = &mut machine.state.campaign.parties[0];
         party.members = [PLAYER, COMPANION].map(|troop| row(troop, 1)).to_vec();
-        for agent in [1, 2] {
+        for agent in [1, 3] {
             give(&mut machine, agent, 0, AXES);
         }
         put(&mut machine, COMPANION, 0, Some(AXES));
         throw(&mut machine, 0, 1);
         throw(&mut machine, 1, 1);
         // Nobody of that troop goes along, and he has them all again.
-        let stranger = machine.mission.as_ref().unwrap().agents.origins[2].troop;
+        let stranger = machine.mission.as_ref().unwrap().agents.origins[3].troop;
         assert_eq!(stranger, COMPANION);
         assert_eq!(axes(&machine, COMPANION), Some(3), "{name}");
         on_him_mut(&mut machine, 1).as_mut().unwrap().ammo = 5;
@@ -431,13 +431,16 @@ fn everybody_has_his_ammunition_again_but_for_the_bullets_of_the_player() {
     assert_eq!([PLAYER, COMPANION, SOLDIER].map(left), [[2, 30, 90], [12, 30, 90], [12, 30, 90]]);
 }
 
+/// What somebody is told, and in which color.
+type Heard = Option<(String, u32)>;
+
 /// What happens to the thing in a place of the player, and what he hears, in so many missions in which something is
 /// done.
 fn suffers(
     machine: &mut Machine,
     (at, thing): (usize, Thing),
     does: impl Fn(&mut Machine),
-) -> Vec<(Option<i64>, Option<(String, u32)>)> {
+) -> Vec<(Option<i64>, Heard)> {
     let mut all = vec![];
     for seed in 1..=400u64 {
         put(machine, PLAYER, at, Some(thing.item));
@@ -566,8 +569,9 @@ fn what_the_mission_has_chosen_for_him_stays() {
 fn everybody_of_a_troop_changes_whose_equipment_is_looked_at_in_a_talk() {
     let changes = |talks: bool| {
         let mut machine = in_scene("dress-talk", 0, "0 16 1 0", &[(HEAD, CAP)]);
+        // Another visitor comes between the two of this troop.
         assert_eq!(
-            [0, 1, 2].map(|agent| on_him(&machine, agent)),
+            [0, 1, 3].map(|agent| on_him(&machine, agent)),
             [vec![(4, CAP)], vec![], vec![]]
         );
         put(&mut machine, PLAYER, BAGGAGE[0], Some(HELMET));
@@ -575,7 +579,7 @@ fn everybody_of_a_troop_changes_whose_equipment_is_looked_at_in_a_talk() {
         machine.open_goods(GoodsKind::Companion, COMPANION).unwrap();
         machine.pass_thing(Slot { troop: PLAYER, at: BAGGAGE[0] }, COMPANION).unwrap();
         machine.close_dealing(false).unwrap();
-        [1, 2].map(|agent| on_him(&machine, agent))
+        [1, 3].map(|agent| on_him(&machine, agent))
     };
     assert_eq!(changes(true), [vec![(HEAD, HELMET)], vec![(HEAD, HELMET)]]);
     assert_eq!(changes(false), [vec![], vec![]]);

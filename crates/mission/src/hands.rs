@@ -171,6 +171,18 @@ impl Mission {
         self.change_hands(id, before);
     }
 
+    /// Gives somebody his first weapon into his hand, and his first shield if that leaves a hand for it.
+    pub fn take_up_arms(&mut self, id: AgentId) {
+        let (gear, kinds) = (&self.agents.gear[id], &self.rules.items);
+        let first = |is_it: fn(ItemType) -> bool| {
+            let is_it =
+                |place: &usize| gear.kind_at(kinds, *place).is_some_and(|own| is_it(own.what));
+            (0..WEAPON_SLOTS).find(is_it)
+        };
+        let held = first(ItemType::is_weapon).or_else(|| first(|what| what == ItemType::Shield));
+        self.hold(id, held);
+    }
+
     /// Lets somebody take a shield into his left hand, or none.
     fn wield_left(&mut self, id: AgentId, place: Option<usize>) {
         let before = self.agents.gear[id].held;

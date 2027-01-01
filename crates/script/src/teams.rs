@@ -31,6 +31,10 @@ impl Machine {
     }
 }
 
+/// Between which limits a script can set the advantage of the player.
+const LEAST_ADVANTAGE: i64 = -32;
+const MOST_ADVANTAGE: i64 = 5;
+
 /// Writes a number of the orders that a division of a team has.
 fn order(m: &mut Machine, v: Given, get: fn(&Orders) -> i32) -> bool {
     let (team, division) = (m.get(v, 1), m.get(v, 2));
@@ -208,14 +212,13 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             mission.ends = Some(mission.ends.map_or(ends, |known| known.min(ends)));
         })
     }),
-    ("get_battle_advantage", |m, v| m.of_mission(v, |mission| mission.advantage)),
+    // It counts for the next mission: one that goes on has taken it at its beginning.
+    ("get_battle_advantage", |m, v| {
+        m.put(v, 0, m.state.campaign.advantage);
+        true
+    }),
     ("set_battle_advantage", |m, v| {
-        // Menus say it before the battle begins.
-        let advantage = m.get(v, 0);
-        match &mut m.mission {
-            Some(mission) => mission.advantage = advantage,
-            None => m.state.campaign.advantage = advantage,
-        }
+        m.state.campaign.advantage = m.get(v, 0).clamp(LEAST_ADVANTAGE, MOST_ADVANTAGE);
         true
     }),
     ("get_scene_boundaries", |m, v| {
@@ -255,10 +258,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let (number, is_shifted) = (m.get(v, 1), m.get(v, 2) != 0);
         let entry = m.mission.as_ref().and_then(|mission| mission.entry(number));
         let Some(mut frame) = entry.map(|entry| entry.frame) else { return true };
-        // Where it stood before it was moved on for those who came.
-        if !is_shifted {
-            frame = m.scene.begun(number).unwrap_or(frame);
-            frame.at.z = if frame.at.z < -100.0 { 0.0 } else { frame.at.z };
+        // Where it has got to for those who have come in there.
+        let point = usize::try_from(number).ok().and_then(|number| m.scene.points.get(number));
+        if let Some(point) = point.filter(|_| is_shifted) {
+            frame = point.next;
+        } else if frame.at.z < -100.0 {
+            frame.at.z = 0.0;
         }
         m.put_position(v, 0, frame.into())
     }),
@@ -313,6 +318,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
             at,
             team,
             entry: -1,
+            point: -1,
             dna: None,
             record: None,
             player: None,

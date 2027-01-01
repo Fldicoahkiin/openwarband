@@ -332,7 +332,7 @@ impl Mission {
         self.relation_of_teams(own_team, team)
     }
 
-    pub(crate) fn relation_of_teams(&self, one: i32, other: i32) -> i32 {
+    pub fn relation_of_teams(&self, one: i32, other: i32) -> i32 {
         let relations = self.team(one.into()).map(|own| own.relations);
         let to = usize::try_from(other).ok();
         relations.zip(to).and_then(|(own, to)| own.get(to).copied()).unwrap_or(0)

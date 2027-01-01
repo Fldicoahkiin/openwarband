@@ -391,10 +391,17 @@ fn visitors_wait_in_their_scene_and_do_not_say_where_the_player_goes() {
     );
     let campaign = &machine.state.campaign;
     let visitors: Vec<_> = (campaign.visitors.iter())
-        .map(|((scene, record), who)| (*scene, *record, who.troop, who.count, who.dna))
+        .map(|((scene, record), who)| {
+            let groups = who.groups.iter().map(|own| (own.troop, own.count));
+            (*scene, *record, groups.collect::<Vec<_>>(), who.dna)
+        })
         .collect();
-    let wanted =
-        [(4, 1, 1, 1, None), (4, 2, 1, 1, None), (4, 3, 2, 5, None), (6, 2, 3, 1, Some(77))];
+    let wanted = [
+        (4, 1, vec![(1, 1)], None),
+        (4, 2, vec![(1, 1)], None),
+        (4, 3, vec![(2, 5)], None),
+        (6, 2, vec![(3, 1)], Some(77)),
+    ];
     assert_eq!(visitors, wanted);
     let next = campaign.next;
     assert_eq!((next.scene, next.entry), (9, 12));

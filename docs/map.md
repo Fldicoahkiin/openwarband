@@ -203,4 +203,4 @@ If a file cannot be read, the log names it, the map is not drawn, and everything
 - [ ] The shaders of Viking Conquest, with its seasons. Until then its water is white.
 - [ ] Triggers of `map_icons.txt`, and the banners that they draw with `cur_map_icon_set_tableau_material`.
 - [ ] A list to choose from if several parties are below the pointer.
-- [ ] The message that the player has no food, and the health that hungry soldiers lack in battle.
+- [ ] The message that the player has no food.

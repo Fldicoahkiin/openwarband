@@ -70,15 +70,6 @@ If several change the same one, the one farther down in this table counts. Of tw
 | `ai.shoots` | 60 | 0, 1000 | chosen for this engine | Metres from which on somebody shoots at an enemy instead of coming closer. |
 | `ai.thinks` | 0.5 | 0.02, 60 | chosen for this engine | Seconds until somebody looks again for whom to fight and what to do. |
 
-<a id="battle"></a>
-## `battle`
-
-| Parameter | At first | From, to | Where that comes from | What it does |
-|---|---|---|---|---|
-| `battle.apart` | 100 | 1, 2000 | chosen for this engine | Metres between both sides at the beginning, in scenes that make their entry points themselves. |
-| `battle.least` | 30 | 2, 60000 | chosen for this engine | People and riders on both sides of a battlefield at once, with the smallest battle size. |
-| `battle.most` | 150 | 2, 60000 | chosen for this engine | The same with the largest one. |
-
 <a id="blow"></a>
 ## `blow`
 

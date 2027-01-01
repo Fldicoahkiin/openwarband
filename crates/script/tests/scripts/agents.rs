@@ -10,7 +10,7 @@ use openwarband_mission::{
     Side, Status,
 };
 use openwarband_script::{Machine, Stage, Thing, Troop};
-use std::{rc::Rc, sync::Arc};
+use std::sync::Arc;
 
 /// A sword that can also be held the other way, a shield, a bow with arrows, a helmet, a horse, and a
 /// two-handed axe.
@@ -439,7 +439,8 @@ fn a_mission_begins_with_those_whom_its_template_names_and_ends_when_a_script_sa
     // The record takes their horses away, and gives them a helmet that they have anyway.
     assert!(agents.riding.iter().all(|riding| riding.horse.is_none()));
     assert_eq!(agents.gear[1].items[4].unwrap().kind, HELMET);
-    assert_eq!(agents.bodies[1].at, Vec3::Y * 50.0);
+    // Everybody comes in a little above the ground.
+    assert_eq!(agents.bodies[1].at, Vec3::new(0.0, 50.0, 0.3));
     assert!((agents.bodies[1].at.distance(agents.bodies[2].at) - 1.2).abs() < 1e-5);
     assert_eq!((mission.relation(0, 1) < 0, mission.team(0).unwrap().relations[3]), (true, 1));
 
@@ -455,39 +456,12 @@ fn a_mission_begins_with_those_whom_its_template_names_and_ends_when_a_script_sa
 }
 
 #[test]
-fn whoever_comes_beside_the_first_one_stands_on_the_slope_there() {
-    let heights = |high: f32| {
-        let module = Module::default().script(
-            "go",
-            "modify_visitors_at_site 4\nset_visitor 0 trp_0\nset_visitors 1 trp_1 3\nset_jump_mission 0\njump_to_scene 4",
-        );
-        let (mut machine, _) = open("slope", battle(module, &[]));
-        machine.state.campaign.troops = troops();
-        machine.ground = Some(Rc::new(crate::props::Slope));
-        let go = machine.program().named("go").unwrap();
-        assert!(machine.run(go, &[]));
-        let entries = [(0, Vec3::ZERO), (5, Vec3::new(0.0, 50.0, high))];
-        let entries = entries.map(|(n, at)| (n, Frame::upright(at, 0.0)));
-        let bounds = [Vec2::splat(-100.0), Vec2::splat(100.0)];
-        let stage = Stage { entries: entries.into(), bounds, ..Stage::default() };
-        machine.begin_mission(rules(), &stage).unwrap();
-        let bodies = &machine.mission.as_ref().unwrap().agents.bodies;
-        [1, 2, 3].map(|agent| (bodies[agent].at.z * 10.0).round() as i32)
-    };
-    // Each of them is 1.2 metres farther to the right, where the ground is 0.6 metres higher.
-    assert_eq!(heights(0.0), [0, 6, 12]);
-    // From a wall they stand on the same height, and in a cellar as well.
-    assert_eq!((heights(5.0), heights(-5.0)), ([50; 3], [-50; 3]));
-}
-
-#[test]
 fn visitors_of_no_troop_are_passed_over_and_no_more_come_than_there_is_room_for() {
     let module = Module::default()
         .script(
             "nobody",
             "modify_visitors_at_site 0\nset_visitors 0 trp_99 50000\nset_visitors 1 trp_1 2",
         )
-        .script("many", "modify_visitors_at_site 0\nset_visitors 0 trp_1 50000")
         .script("endless", "set_visitors 0 trp_1 1000000000000");
     let (mut machine, _) = open("visitors", battle(module, &[]));
     machine.state.campaign.troops = troops();
@@ -499,10 +473,18 @@ fn visitors_of_no_troop_are_passed_over_and_no_more_come_than_there_is_room_for(
     let lacking = machine.begin_mission(rules(), &Stage::default()).unwrap();
     assert!(lacking.len() == 1 && lacking[0].en.contains("troop 99"), "{lacking:?}");
     assert_eq!(machine.mission.take().unwrap().agents.len(), 2);
-    // Each of them has a horse, so that they are twice as many agents.
-    assert!(run(&mut machine, "many"));
-    let why = machine.begin_mission(rules(), &Stage::default()).unwrap_err();
-    assert!(why.en.contains("room for 60000") && machine.mission.is_none(), "{why:?}");
+    // Among so many horses without a rider there is room for five more, and each of them has a horse as well.
+    machine.begin_mission(rules(), &Stage::default()).unwrap();
+    let mission = machine.mission.as_mut().unwrap();
+    for n in 0..59_995 {
+        let at = Vec3::new((n % 250) as f32, (n / 250) as f32, 0.0) * 5.0;
+        mission.arrive(Arrival { kind: Kind::Horse, ..soldier(-1, -1, at, &[]) }).unwrap();
+    }
+    machine.call("add_visitors_to_current_scene", &[1, 1, 50, 0, 0].map(crate::handed)).unwrap();
+    assert!(machine.go_on(&Level));
+    assert_eq!(machine.mission.as_ref().unwrap().agents.len(), 60_000);
+    let why = machine.mistakes().last().unwrap().why.en.clone();
+    assert!(why.contains("room for 60000"), "{why}");
     assert!(!run(&mut machine, "endless"));
 }
 

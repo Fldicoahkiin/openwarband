@@ -1,7 +1,7 @@
 //! Operations with factions, quests and notes, and with where the player goes next.
 
 use crate::{
-    campaign::{About, Data, Faction, Item, Note, Quest, Visitor},
+    campaign::{About, Data, Faction, Item, Note, Quest, Visiting},
     chance::MERCHANDISE,
     machine::{Does, Event, Given, Machine},
     state::Kind,
@@ -15,15 +15,17 @@ const RECORDS: std::ops::Range<i64> = 0..256;
 /// Bytes that one person of a mission takes, more or less.
 const AGENT: usize = 1 << 12;
 
-/// Troops that may wait in all scenes together.
+/// Groups of visitors that may wait in all scenes together.
 const MOST_VISITORS: usize = 1 << 14;
 
-fn visit(m: &mut Machine, record: i64, visitor: Visitor) -> bool {
-    let campaign = &mut m.state.campaign;
-    let place = (campaign.visited, record);
-    let is_room = campaign.visitors.len() < MOST_VISITORS || campaign.visitors.contains_key(&place);
-    if RECORDS.contains(&record) && is_room {
-        campaign.visitors.insert(place, visitor);
+/// Lets more people wait for a record in the scene whose visitors are being changed.
+fn visit(m: &mut Machine, record: i64, (troop, count): (i64, i64), dna: Option<i64>) -> bool {
+    let place = (m.state.campaign.visited, record);
+    if RECORDS.contains(&record) {
+        m.invite(place, Visiting { troop, count, ..Visiting::default() });
+        if let Some(own) = m.state.campaign.visitors.get_mut(&place) {
+            own.dna = dna.filter(|dna| *dna != 0);
+        }
     }
     true
 }
@@ -49,6 +51,22 @@ fn note(m: &mut Machine, v: Given, about: About) -> bool {
 }
 
 impl Machine {
+    /// Lets more people wait for a record of a mission in a scene.
+    pub(crate) fn invite(&mut self, place: (i64, i64), who: Visiting) {
+        let visitors = &mut self.state.campaign.visitors;
+        let waits: usize = visitors.values().map(|own| own.groups.len()).sum();
+        self.look(waits);
+        let visitors = &mut self.state.campaign.visitors;
+        if waits < MOST_VISITORS {
+            visitors.entry(place).or_default().groups.push(who);
+        } else {
+            self.wrong(say!(
+                "{MOST_VISITORS} groups of visitors wait already",
+                "已经有 {MOST_VISITORS} 批访客等着进场"
+            ));
+        }
+    }
+
     /// Whether there are notes about this one. If not, that is written down.
     pub(crate) fn has_page(&mut self, about: About, which: i64) -> bool {
         let has = match about {
@@ -247,14 +265,14 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("set_visitor", |m, v| {
         let dna = (v.count > 2).then(|| m.get(v, 2));
-        visit(m, m.get(v, 0), Visitor { troop: m.get(v, 1), count: 1, dna })
+        visit(m, m.get(v, 0), (m.get(v, 1), 1), dna)
     }),
     ("set_visitors", |m, v| {
         let (troop, count) = (m.get(v, 1), m.get(v, 2).max(0));
         if m.claim(&[usize::try_from(count).unwrap_or(usize::MAX)], AGENT).is_none() {
             return false;
         }
-        visit(m, m.get(v, 0), Visitor { troop, count, dna: None })
+        visit(m, m.get(v, 0), (troop, count), None)
     }),
     ("set_relation", |m, v| {
         let (one, other, value) = (m.get(v, 0), m.get(v, 1), m.get(v, 2));

@@ -738,6 +738,7 @@ impl Machine {
             at,
             team,
             entry,
+            point: entry,
             dna: None,
             record: None,
             player: Some(number),

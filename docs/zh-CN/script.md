@@ -523,6 +523,27 @@ openwarband-window examples/plugins/battle --game <游戏文件夹> --campaign -
 - [ ] `scene_prop_fade_out` 和 `scene_prop_fade_in` 慢慢变淡：现在到时间才消失或出现
 - [ ] `game.pos0`、`game.preg`、`game.const`、`game.addTrigger`、`game.hookOperation` 和 `game.addScript`
 
+<a id="arrivals"></a>
+### 谁会进场
+
+Mission template 的各条记录轮流来人：每条来一个，再轮到下一条，直到没有人等着。`add_reinforcements_to_entry` 和 `add_visitors_to_current_scene` 加的人，下一步就到。
+
+| 记录带有 | 来的是 |
+|---|---|
+| `mtef_visitor_source` | 这条记录自己编号下的访客，后加的先来。访客只来一次，所以每次进场景前都要用 `set_visitor` 或 `set_visitors` 重新写 |
+| `mtef_scene_source` | `set_jump_entry` 指到它的进场点时是玩家，否则是住在那里的兵种，由 `troops.txt` 或 `add_troop_to_site` 决定 |
+| `mtef_defenders`、`mtef_attackers` | 那一方的人，包括附着在那一方的部队 |
+| `mtef_enemy_party`、`mtef_ally_party`，或者都没有 | 对方的人、己方的人，或者只有玩家自己部队的人 |
+
+访客和住在场景里的人，写了多少就来多少。其他记录只有带 `mtef_use_exact_number` 时照写的人数来，否则要乘 1.25 + 4 × 战斗规模（选项里的滑块，0 到 1），玩家一方再乘（15 + 优势）/ 15，对方乘（15 − 优势）/ 15，这个数最小 0.2，最大 2.5。没动过滑块、双方势均力敌时，写 12 就是每边 31 人。优势在双方相遇时按人数和战术算出来，`set_battle_advantage` 改的是下一场任务的，从 -32 到 5。
+
+- 从部队里来人时，玩家总是第一个，不管记录带什么标志。轮到英雄，英雄一定来。士兵里排在前面几行的大多先来。
+- 玩家部队前 32 行、每行前 32 个士兵的 `dna` 一直不变，所以每场战斗长相和穿戴都一样。脚本没有写 `dna` 的访客，每次来同一个场景也都一样。
+- 每个场景都有 0 到 127 号进场点。场景文件里没有的，在场景中间附近；带 `sf_auto_entry_points` 的场景放在战场两头。每排 11 人，间隔 1.2 米，下一排在后面 1.8 米。地太陡或者有东西挡着，就站得近一些。
+- 每过 16 步，进场点又从第一个位置排起。`mtef_no_auto_reset` 让它接着往后排，但管的是和这条记录编号相同的进场点，不一定是这条记录用的那个。
+- `entry_point_set_position` 改的是联机玩家出现的位置，不影响各条记录的人。
+- 进场时只有玩家手里拿着武器，而且任务要带 `mtf_battle_mode` 或 `mtf_arena_fight`。其他人要打起来才拔武器，打之前先要警觉：带 `aif_start_alarmed` 的一开始就警觉，别的人在 300 米内看见敌人，或者 10 米内有警觉的友方，才会警觉。在那以前他们只是站着，或者去脚本指定的地方。
+
 <a id="gear"></a>
 ### 一个人带什么进场
 

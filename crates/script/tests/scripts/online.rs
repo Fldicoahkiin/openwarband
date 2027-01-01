@@ -210,28 +210,29 @@ fn players_come_in_near_the_props_of_their_team_and_far_from_others() {
         .script("walls", "set_spawn_effector_scene_prop_id 19 -1\nset_spawn_effector_scene_prop_id 0 3")
         .script("none", "set_spawn_effector_scene_prop_kind 0 -1");
     let (mut machine, global) = crate::props::begin("effectors", module, &[], &[]);
-    // The first ones are there already, as the template names them. They go next to the first door.
-    let mission = machine.mission.as_ref().unwrap();
-    let first: Vec<_> = (0..64).filter(|number| mission.entry(*number).is_some()).collect();
-    let near = first.iter().map(|number| (*number, 11.0));
-    for (number, x) in near.chain([(39, 300.0), (40, 41.0)]) {
-        let frame = Frame::upright(Vec3::X * x, 0.0);
-        machine.mission.as_mut().unwrap().set_entry(number, Entry { frame, generated: false });
+    // A third of them are next to the first door, the next ones far away, and the others next to the second door.
+    let groups = [0..22, 22..43, 43..64];
+    for (group, x) in groups.clone().into_iter().zip([11.0, 300.0, 41.0]) {
+        for number in group {
+            let frame = Frame::upright(Vec3::X * x, 0.0);
+            machine.mission.as_mut().unwrap().set_entry(number, Entry { frame, generated: false });
+        }
     }
     let mut found = |script: &str| {
         call(&mut machine, script);
         let all = points(&mut machine, "asks", |own| global(own, "$own"));
-        assert!(all.iter().sum::<usize>() > 390);
-        [first.iter().map(|number| all[*number as usize]).sum(), all[39], all[40]]
+        assert_eq!(all.iter().sum::<usize>(), 400);
+        groups
+            .clone()
+            .map(|group| all[group.start as usize..group.end as usize].iter().sum::<usize>())
     };
-    // The one that is far from the door is only taken if nobody looks at the others.
+    // So many are looked at that one of the good ones is always among them.
     let [near, far, at_door] = found("doors");
-    assert!(near > 180 && far < 50 && at_door > 90, "{near} {far} {at_door}");
+    assert!(near > 150 && far == 0 && at_door > 150, "{near} {far} {at_door}");
     // A wall is of no team, and keeps them away.
-    let [near, far, at_door] = found("walls");
-    assert!(near < 150 && far > 180 && at_door < 90, "{near} {far} {at_door}");
-    let [near, far, at_door] = found("none");
-    assert!(near > 150 && far > 80 && at_door > 80, "{near} {far} {at_door}");
+    assert_eq!(found("walls"), [0, 400, 0]);
+    let all = found("none");
+    assert!(all.iter().all(|count| *count > 90), "{all:?}");
 }
 
 #[test]
