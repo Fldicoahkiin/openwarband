@@ -29,6 +29,9 @@ fn files_over_a_module_count_instead_of_its_own() {
 
     let library = Library::open_module(&game, &over).unwrap();
     assert_eq!(library.warnings, own.warnings);
+    // The archive has the meshes of another one again, and each of them takes the place of its namesake.
+    let parts = |library: &Library| library.meshes("steel_pick").unwrap().len();
+    assert_eq!(parts(&library), parts(&own));
     assert_eq!(library.texture("moon").unwrap(), texture);
     assert!(own.texture("moon").is_err());
     assert_eq!(library.scene_path("scn_moon").unwrap(), scene);

@@ -151,7 +151,7 @@ library.recipe.add(Some("river"), "crater", Arc::new(|ground, dice| {
 <a id="levels-of-detail"></a>
 ## 细节级别
 
-名字是 `name.lod1` 到 `name.lod4` 的网格，是 `name` 的粗略版本。画哪一级，看网格的半径在画面上有多大，单位是画面高度的一半：
+一个模型由网格 `name` 和名字后面接一个点、再接任意内容的所有网格组成，例如 `name.1` 和 `name.legs`，不论在哪个文件里。点后面是 `lod1` 到 `lod4` 的，例如 `name.lod1` 和 `name.lod1.legs`，是它的粗略版本。画哪一级，看网格的半径在画面上有多大，单位是画面高度的一半：
 
 | 级别 | 0 | 1 | 2 | 3 | 4 | 不画 |
 |---|---:|---:|---:|---:|---:|---:|

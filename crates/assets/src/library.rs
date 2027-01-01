@@ -3,6 +3,7 @@
 use crate::{
     Archive, BodyShape, Clip, Error, GroundKind, Material, Mesh, ParticleSystem, PictureEffect,
     PlantKind, PropKind, Result, Scene, SceneDocument, SceneFile, Skeleton, Sky, WalkMesh, decoded,
+    models::{LEVELS, Models},
     particles, read,
     tables::{self, Action, Item, Skin, Troop},
     world,
@@ -31,8 +32,7 @@ pub struct Located<'a> {
 pub struct Library {
     archives: Vec<Archive>,
     textures: [Files; 3],
-    /// Archive and mesh index by lower case name, and by the name that numbered parts share.
-    meshes: HashMap<String, Vec<(usize, usize)>>,
+    models: Models,
     clips: HashMap<String, (usize, usize)>,
     /// Collision bodies by lower case name.
     bodies: HashMap<String, (usize, usize)>,
@@ -99,14 +99,6 @@ fn named<'a, T>(
         .ok_or_else(|| Error::Missing { kind, name: name.into() })
 }
 
-/// `armor.1` is a part of `armor`. `armor.lod1` is not.
-fn part_of(name: &str) -> &str {
-    match name.rsplit_once('.') {
-        Some((base, number)) if number.bytes().all(|b| b.is_ascii_digit()) => base,
-        _ => name,
-    }
-}
-
 /// Files in a folder of a module by lower case name without extension, with those that lie over it.
 fn own_files(module: &Folder, folder: &str, extension: &str) -> Result<Files> {
     let mut found = files(&module.path().join(folder), extension)?;
@@ -139,7 +131,7 @@ impl Library {
                 files(&game.join("TexturesHD"), "dds")?,
                 files(&game.join("Textures"), "dds")?,
             ],
-            meshes: HashMap::new(),
+            models: Models::default(),
             clips: HashMap::new(),
             bodies: HashMap::new(),
             actions: vec![],
@@ -212,12 +204,7 @@ impl Library {
         };
         let source = self.archives.len();
         for (i, mesh) in archive.meshes.iter().enumerate() {
-            let name = mesh.name.to_ascii_lowercase();
-            let whole = part_of(&name);
-            if whole != name {
-                self.meshes.entry(whole.to_owned()).or_default().push((source, i));
-            }
-            self.meshes.entry(name).or_default().push((source, i));
+            self.models.add(&mesh.name, (source, i));
         }
         for (i, name) in archive.animations().enumerate() {
             self.clips.entry(name.to_ascii_lowercase()).or_insert((source, i));
@@ -228,24 +215,28 @@ impl Library {
         self.archives.push(archive);
     }
 
-    /// A mesh and its numbered parts, from the first archive that has it. Parts without triangles are
-    /// left out: some coarse levels of detail are nothing else.
-    pub fn meshes(&self, name: &str) -> Result<Vec<Located<'_>>> {
-        let found = self.meshes.get(&name.to_ascii_lowercase());
-        let found = found.ok_or_else(|| Error::Missing { kind: "mesh", name: name.into() })?;
-        let source = found[0].0;
-        let parts = found.iter().take_while(|part| part.0 == source);
-        let archive = &self.archives[source];
-        let parts = parts.filter(|&&(_, i)| archive.meshes[i].triangles > 0);
-        Ok(parts.map(|&(_, i)| Located { archive, mesh: &archive.meshes[i], source }).collect())
+    /// The meshes of a level of a model, in the order of loading. Those without triangles are left out: some
+    /// coarse levels are nothing else. None if it has no such level.
+    fn level(&self, name: &str, level: usize) -> Option<Vec<Located<'_>>> {
+        let located = |(source, i): (usize, usize)| {
+            let archive = &self.archives[source];
+            Located { archive, mesh: &archive.meshes[i], source }
+        };
+        let parts = self.models.level(name, level)?.map(located);
+        Some(parts.filter(|part| part.mesh.triangles > 0).collect())
     }
 
-    /// A mesh in all its levels of detail, by number from 0 for the finest to 4. Few things have all
-    /// of them.
+    /// All meshes of a model as it looks from near: the one of this name, and those with a dot and anything else
+    /// behind it.
+    pub fn meshes(&self, name: &str) -> Result<Vec<Located<'_>>> {
+        self.level(name, 0).ok_or_else(|| Error::Missing { kind: "mesh", name: name.into() })
+    }
+
+    /// A model in all its levels of detail, by number from 0 for the finest to 4. Few things have all of them:
+    /// the one before stands for one that is not there.
     pub fn levels(&self, name: &str) -> Result<Vec<(usize, Vec<Located<'_>>)>> {
         let mut levels = vec![(0, self.meshes(name)?)];
-        let coarse = (1..=4).map(|level| (level, self.meshes(&format!("{name}.lod{level}"))));
-        levels.extend(coarse.filter_map(|(level, meshes)| Some((level, meshes.ok()?))));
+        levels.extend((1..LEVELS).filter_map(|level| Some((level, self.level(name, level)?))));
         Ok(levels)
     }
 
@@ -373,13 +364,6 @@ impl Library {
     pub fn skin(&self, name: &str) -> Result<&Skin> {
         named("skin", name, self.skins.iter(), |s| &s.name)
     }
-}
-
-#[test]
-fn numbered_parts_belong_to_the_mesh_and_levels_of_detail_do_not() {
-    assert_eq!(part_of("armor.12"), "armor");
-    assert_eq!(part_of("armor.lod1"), "armor.lod1");
-    assert_eq!(part_of("armor"), "armor");
 }
 
 #[test]

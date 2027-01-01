@@ -151,7 +151,7 @@ Trees and bushes are in the scene file. Kinds that `flora_kinds.txt` calls grass
 <a id="levels-of-detail"></a>
 ## Levels of detail
 
-Meshes named `name.lod1` to `name.lod4` are coarser versions of `name`. Which one is drawn depends on the radius of the mesh on the picture, in halves of its height:
+A model is the mesh `name` together with all meshes that have a dot and anything else behind this name, such as `name.1` and `name.legs`, whichever files they are in. Those with `.lod1` to `.lod4` there, such as `name.lod1` and `name.lod1.legs`, are its coarser versions. Which one is drawn depends on the radius of the mesh on the picture, in halves of its height:
 
 | Level | 0 | 1 | 2 | 3 | 4 | Not drawn |
 |---|---:|---:|---:|---:|---:|---:|

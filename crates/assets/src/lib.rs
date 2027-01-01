@@ -9,6 +9,7 @@ mod carried;
 mod document;
 mod face;
 mod library;
+mod models;
 mod particles;
 mod rig;
 mod sco;
