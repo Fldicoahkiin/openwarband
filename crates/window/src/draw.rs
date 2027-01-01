@@ -811,9 +811,13 @@ impl<'a> Drawer<'a> {
             map.follow(&mut self.renderer, world, (step, part), time, camera.position.into())?;
         }
         let map = self.map.as_ref().filter(|_| self.on_map);
+        // Otherwise it costs as much as the picture itself, for nothing.
+        let asks_before = map.is_some() || self.stage.as_ref().is_none_or(Stage::asks_before);
         let mut moment = match (map, &self.stage) {
             (Some(map), _) => map.chart.moment(time, before),
-            (None, Some(stage)) if !self.on_map => stage.moment(&camera, time, before),
+            (None, Some(stage)) if !self.on_map => {
+                stage.moment(&camera, time, before.filter(|_| asks_before))
+            }
             _ => Moment::default(),
         };
         // The people of the place have the first joints.
@@ -873,11 +877,13 @@ impl<'a> Drawer<'a> {
         let earlier = list.names.iter().zip(&list.draws);
         let earlier = earlier
             .map(|(name, draw)| self.transforms.get(name).copied().unwrap_or(draw.transform));
-        moment.transforms_before.extend(earlier);
+        if asks_before {
+            moment.transforms_before.extend(earlier);
+            moment.joints_before.extend(&list.before);
+        }
         let beat = ((step as f64 - 1.0 + part) / 60.0).max(0.0) as f32;
         let beats = [beat, if before.is_some() { self.beat } else { beat }];
         let values = self.surfaces.values(moment.draws.len() as u32, beats);
-        moment.joints_before.extend(&list.before);
         moment.draws.extend(&list.draws);
         moment.joints.extend(&list.joints);
         let map = self.map.as_ref().filter(|_| self.on_map);

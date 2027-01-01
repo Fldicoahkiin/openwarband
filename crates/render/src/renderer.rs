@@ -32,6 +32,7 @@ use glam::{Mat4, Vec3};
 use naga::ShaderStage;
 use openwarband_visuals::Place;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+use rayon::prelude::*;
 use std::{
     ops::Range,
     time::{Duration, Instant},
@@ -412,6 +413,9 @@ impl Placed {
         (self.seen >> LAMP_BITS).count_ones() as usize
     }
 }
+
+/// As many draws as one core looks at at least. Fewer are done sooner than another one is woken up.
+const DRAWS_FOR_A_CORE: usize = 512;
 
 /// Opaque draws group by state, material and mesh. Transparent ones come last, and the far ones first.
 type SortKey = (u64, u64);
@@ -1578,6 +1582,7 @@ impl Renderer {
         });
         // Without anything that uses it, the frame before costs nothing.
         let previous = frame.previous.filter(|_| route.temporal || route.facts);
+        previous.map_or(Ok(()), |previous| previous.check(frame))?;
         let mirror = frame.mirror.map(|height| {
             let camera = frame.camera.mirrored(height);
             Ok::<_, Error>((camera, camera.above(height)?))
@@ -1715,23 +1720,14 @@ impl Renderer {
                 return Err(Error::Invalid(format!("{shadows:?}")));
             }
         }
-        if let Some(previous) = frame.previous
-            && (previous.transforms.len() != frame.draws.len()
-                || previous.joints.len() != frame.joints.len())
-        {
-            return Err(Error::Invalid(format!(
-                "{} transforms and {} joints of the frame before, for {} draws and {} joints",
-                previous.transforms.len(),
-                previous.joints.len(),
-                frame.draws.len(),
-                frame.joints.len()
-            )));
-        }
         if let Some(Visuals { lamps: Some(lamps), .. }) = frame.visuals
             && !(64..=2048).contains(&lamps.resolution)
         {
             return Err(Error::Invalid(format!("{lamps:?}")));
         }
+        // Both lists are empty if nobody is meant to ask.
+        let given = frame.previous.filter(|p| !(p.transforms.is_empty() && p.joints.is_empty()));
+        given.map_or(Ok(()), |previous| previous.check(frame))?;
         picture::check(frame)
     }
 
@@ -1751,13 +1747,29 @@ impl Renderer {
             sorted.clear();
             sorted.extend((0..frame.draws.len() as u32).map(|index| (SortKey::default(), index)));
         }
-        for (key, index) in &mut sorted {
-            let draw = &frame.draws[*index as usize];
-            *key = self.sort_key(frame, draw, *index, eye).map_err(|e| match e {
+        // The joints of a crowd are many, so its draws are divided among the cores.
+        let (meshes, materials) = (&self.meshes, &self.materials);
+        let find = |(index, draw): (usize, &Draw)| {
+            let key = sort_key((meshes, materials), frame, draw, index as u32, eye)?;
+            let first = draw.joints.first as usize;
+            let joints = &frame.joints[first..first + draw.joints.count as usize];
+            let bounds =
+                meshes.get(draw.mesh.0).map(|mesh| mesh.bounds.at(&draw.transform, joints));
+            Ok((key, bounds))
+        };
+        let draws = frame.draws.par_iter().enumerate().with_min_len(DRAWS_FOR_A_CORE);
+        let found: Vec<Result<(SortKey, Option<Bounds>)>> = draws.map(find).collect();
+        let mut keys = vec![];
+        let mut all_bounds = vec![];
+        for (index, found) in found.into_iter().enumerate() {
+            let (key, bounds) = found.map_err(|e| match e {
                 Error::Invalid(text) => Error::Invalid(format!("draw {index}: {text}")),
                 other => other,
             })?;
+            keys.push(key);
+            all_bounds.push(bounds);
         }
+        sorted.iter_mut().for_each(|(key, index)| *key = keys[*index as usize]);
         sorted.sort();
         self.sorted = sorted;
 
@@ -1778,19 +1790,18 @@ impl Renderer {
         for &(_, index) in &self.sorted {
             let draw = &frame.draws[index as usize];
             // `sort_key` found both.
-            let (Some(mesh), Some(material)) =
-                (self.meshes.get(draw.mesh.0), self.materials.get(draw.material.0))
-            else {
+            let (Some(mesh), Some(material), Some(mut bounds)) = (
+                self.meshes.get(draw.mesh.0),
+                self.materials.get(draw.material.0),
+                all_bounds[index as usize],
+            ) else {
                 continue;
             };
-            let first = draw.joints.first as usize;
-            let joints = &frame.joints[first..first + draw.joints.count as usize];
-            let mut bounds: Bounds = mesh.bounds.at(&draw.transform, joints);
+            let is_rigid = draw.joints.count == 0;
             bounds.extent += material.reach;
             let mut seen = u64::from(camera.see(&bounds));
             // What an author moves is never still.
-            let still =
-                (index as usize) < still_draws && joints.is_empty() && material.reach == 0.0;
+            let still = (index as usize) < still_draws && is_rigid && material.reach == 0.0;
             if material.casts_shadow {
                 for (cascade, light) in lights.iter().enumerate() {
                     seen |= u64::from(light.see(&bounds)) << (cascade + 1);
@@ -1816,7 +1827,7 @@ impl Renderer {
                 place: draw.transform,
                 color: draw.color,
                 uv_offset: draw.uv_offset,
-                first_joint: if joints.is_empty() { RIGID } else { draw.joints.first },
+                first_joint: if is_rigid { RIGID } else { draw.joints.first },
                 light: frame.only_light.get(index as usize).copied().unwrap_or(EVERY_LIGHT),
             });
             if let Some(previous) = previous {
@@ -1854,44 +1865,6 @@ impl Renderer {
         self.order.clear();
         self.lamps.settle(frame.previous.is_none());
         Ok(())
-    }
-
-    fn sort_key(&self, frame: &Frame, draw: &Draw, index: u32, eye: Vec3) -> Result<SortKey> {
-        let mesh = self.meshes.get(draw.mesh.0).ok_or_else(|| missing("mesh", draw.mesh.0))?;
-        let material = self.materials.get(draw.material.0);
-        let material = material.ok_or_else(|| missing("material", draw.material.0))?;
-        let joints = draw.joints;
-        if joints.count > MOST_JOINTS {
-            // The indices in the mesh lost their upper bits before they got here.
-            return Err(Error::Invalid(format!(
-                "a skeleton of {} joints, and vertices can only name {MOST_JOINTS}",
-                joints.count
-            )));
-        }
-        if joints.count != 0 {
-            let end = u64::from(joints.first) + u64::from(joints.count);
-            if joints.count < mesh.joints || end > frame.joints.len() as u64 {
-                return Err(Error::Invalid(format!(
-                    "{joints:?} of {} joints for a mesh that uses {}",
-                    frame.joints.len(),
-                    mesh.joints
-                )));
-            }
-        } else if joints.first as usize > frame.joints.len() {
-            return Err(Error::Invalid(format!("{joints:?} of {} joints", frame.joints.len())));
-        }
-        let state =
-            u32::from(matches!(material.alpha, Alpha::Mask(_))) * 2 + u32::from(material.two_sided);
-        let (state, place) = match (material.alpha.transparent(), frame.order) {
-            (false, _) => (state, 0),
-            (true, TransparentOrder::AsGiven) => (u32::MAX, index),
-            (true, TransparentOrder::FarToNear) => {
-                let distance = eye.distance_squared(draw.transform.translation());
-                (u32::MAX, !distance.to_bits())
-            }
-        };
-        let pair = |high: u32, low: u32| u64::from(high) << 32 | u64::from(low);
-        Ok((pair(state, place), pair(draw.material.0, draw.mesh.0)))
     }
 
     /// Clears the images that stand in for missing ones, once.
@@ -2443,6 +2416,51 @@ impl Renderer {
     pub fn target_size(&self, id: TargetId) -> Result<[u32; 2]> {
         Ok(self.targets.get(id.0).ok_or_else(|| missing("target", id.0))?.size)
     }
+}
+
+/// Checks a draw, and says where it belongs among the others.
+fn sort_key(
+    (meshes, materials): (&Slots<Mesh>, &Slots<MaterialEntry>),
+    frame: &Frame,
+    draw: &Draw,
+    index: u32,
+    eye: Vec3,
+) -> Result<SortKey> {
+    let mesh = meshes.get(draw.mesh.0).ok_or_else(|| missing("mesh", draw.mesh.0))?;
+    let material = materials.get(draw.material.0);
+    let material = material.ok_or_else(|| missing("material", draw.material.0))?;
+    let joints = draw.joints;
+    if joints.count > MOST_JOINTS {
+        // The indices in the mesh lost their upper bits before they got here.
+        return Err(Error::Invalid(format!(
+            "a skeleton of {} joints, and vertices can only name {MOST_JOINTS}",
+            joints.count
+        )));
+    }
+    if joints.count != 0 {
+        let end = u64::from(joints.first) + u64::from(joints.count);
+        if joints.count < mesh.joints || end > frame.joints.len() as u64 {
+            return Err(Error::Invalid(format!(
+                "{joints:?} of {} joints for a mesh that uses {}",
+                frame.joints.len(),
+                mesh.joints
+            )));
+        }
+    } else if joints.first as usize > frame.joints.len() {
+        return Err(Error::Invalid(format!("{joints:?} of {} joints", frame.joints.len())));
+    }
+    let state =
+        u32::from(matches!(material.alpha, Alpha::Mask(_))) * 2 + u32::from(material.two_sided);
+    let (state, place) = match (material.alpha.transparent(), frame.order) {
+        (false, _) => (state, 0),
+        (true, TransparentOrder::AsGiven) => (u32::MAX, index),
+        (true, TransparentOrder::FarToNear) => {
+            let distance = eye.distance_squared(draw.transform.translation());
+            (u32::MAX, !distance.to_bits())
+        }
+    };
+    let pair = |high: u32, low: u32| u64::from(high) << 32 | u64::from(low);
+    Ok((pair(state, place), pair(draw.material.0, draw.mesh.0)))
 }
 
 /// The groups of a call: those of the pass, with the material's between them.

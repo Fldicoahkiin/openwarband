@@ -1204,6 +1204,7 @@ fn the_graphics_card_reports_its_time(api: Api) {
 
 fn settings_that_cannot_work_are_errors(api: Api) {
     let mut bench = Bench::new(api, TargetFormat::Rgba8);
+    let draw = turned(&mut bench);
     let mut fails = |frame: Frame| {
         matches!(bench.renderer.render(bench.target, &frame), Err(Error::Invalid(_)))
     };
@@ -1218,6 +1219,11 @@ fn settings_that_cannot_work_are_errors(api: Api) {
     assert!(fails(Frame { effects: flat, ..frame(&[]) }));
     assert!(fails(Frame { previous: Some(long), ..frame(&[]) }));
     assert!(!fails(frame(&[])));
+    // Where things were may be left out as long as nothing asks for it.
+    let unknown = Some(Previous { transforms: &[], joints: &[] });
+    let smooth = Effects { temporal_antialiasing: true, ..Effects::NONE };
+    assert!(!fails(Frame { previous: unknown, ..frame(&[draw]) }));
+    assert!(fails(Frame { previous: unknown, effects: smooth, ..frame(&[draw]) }));
 }
 
 fn destroyed_resources_are_unknown_and_harmless(api: Api) {

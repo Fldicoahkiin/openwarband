@@ -1396,6 +1396,11 @@ impl<'a> Stage<'a> {
         sprites
     }
 
+    /// Whether anything that is done to a picture needs to know where everything was in the one before.
+    pub fn asks_before(&self) -> bool {
+        self.scene.effects().temporal_antialiasing || self.visuals.any()
+    }
+
     /// The frame that shows a moment in the light of the scene. The moment may have got more to draw
     /// since the scene gave it.
     pub fn frame<'f>(

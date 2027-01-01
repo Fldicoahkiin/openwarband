@@ -713,13 +713,28 @@ pub enum TransparentOrder {
     AsGiven,
 }
 
-/// Where things were in the frame before. Leave it out for the first frame and after a cut.
+/// Where things were in the frame before. Leave it out for the first frame and after a cut. Both lists may be empty
+/// if nothing smooths pictures and there are no visuals: then nobody asks.
 #[derive(Clone, Copy, Debug)]
 pub struct Previous<'a> {
     /// One for each of `Frame::draws`. The current one for something that has just appeared.
     pub transforms: &'a [Affine],
     /// One for each of `Frame::joints`.
     pub joints: &'a [Affine],
+}
+
+impl Previous<'_> {
+    pub(crate) fn check(&self, frame: &Frame) -> Result<()> {
+        let [own, all] =
+            [[self.transforms.len(), self.joints.len()], [frame.draws.len(), frame.joints.len()]];
+        if own == all {
+            return Ok(());
+        }
+        Err(Error::Invalid(format!(
+            "{} transforms and {} joints of the frame before, for {} draws and {} joints",
+            own[0], own[1], all[0], all[1]
+        )))
+    }
 }
 
 /// Part of `Frame::joints`. A count of zero draws the mesh as it is.

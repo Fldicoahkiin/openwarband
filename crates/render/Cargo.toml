@@ -17,6 +17,7 @@ gpu-allocator = { version = "0.28", default-features = false, features = ["std",
 # The Direct3D 11 path adjusts naga's HLSL (see shader.rs), so the version is exact.
 naga = { version = "=31.0.1", default-features = false, features = ["wgsl-in", "spv-out", "hlsl-out"] }
 raw-window-handle = "0.6"
+rayon = "1"
 thiserror.workspace = true
 openwarband-surface = { path = "../surface" }
 openwarband-visuals = { path = "../visuals" }
