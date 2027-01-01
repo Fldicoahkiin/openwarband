@@ -20,12 +20,10 @@ texture-compressor = { version = "0.2.6", features = ["parallel"] }
 openwarband-assets.workspace = true
 openwarband-layers.workspace = true
 openwarband-mcp.workspace = true
+openwarband-module.workspace = true
 openwarband-remaster = { path = "../remaster" }
 openwarband-render.workspace = true
 openwarband-stage.workspace = true
 openwarband-table = { path = "../table" }
 openwarband-version.workspace = true
 openwarband-words = { workspace = true, features = ["clap"] }
-
-[dev-dependencies]
-openwarband-module.workspace = true

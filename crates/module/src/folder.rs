@@ -96,7 +96,7 @@ fn key(name: &str) -> String {
 }
 
 /// From the folder of the game to what Steam has loaded from the Workshop, each under its number.
-const WORKSHOP: &str = "../../workshop/content/48700";
+pub(crate) const WORKSHOP: &str = "../../workshop/content/48700";
 
 impl Folder {
     pub fn new(path: impl Into<PathBuf>) -> Self {

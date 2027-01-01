@@ -14,7 +14,7 @@ use crate::{
     things,
     went::Went,
 };
-use openwarband_module::{Folder, Layer, Layers, Translation};
+use openwarband_module::{Folder, Layer, Layers, Translation, modules};
 use openwarband_table::{Problem, meant};
 use openwarband_words::{Language, Words, say};
 use serde_json::{Map, Value, json};
@@ -362,7 +362,20 @@ impl Desk {
                 "{shown} is no module: it has no module.ini",
                 "{shown} 不是模组：里面没有 module.ini"
             );
-            return Err(Problem::new(0, what));
+            let there = modules(&places.game);
+            let named = there.iter().find(|own| own.name == places.module);
+            let hint = match named {
+                Some(own) => {
+                    let number = &own.module;
+                    say!(
+                        "It is from the Workshop. Take its number: `{number}`.",
+                        "它来自创意工坊，要写编号 `{number}`。"
+                    )
+                    .to_string()
+                }
+                None => meant(&places.module, there.iter().map(|own| &*own.module)),
+            };
+            return Err(Problem::new(0, what).hint(hint));
         }
         let found = Found::within(&places.plugins);
         Ok(Self {

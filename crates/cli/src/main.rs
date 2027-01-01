@@ -15,6 +15,7 @@ use openwarband::{
     visuals,
 };
 use openwarband_assets::Library;
+use openwarband_module::modules;
 use openwarband_remaster::{Pack, Packs};
 use openwarband_render::{
     AdapterChoice, Api, DeviceOptions, Light, LightKind, Renderer, TargetDesc, TargetFormat,
@@ -141,6 +142,12 @@ enum Command {
     Pose {
         /// JSON file, or - for standard input
         scene: PathBuf,
+        #[arg(long, env = "OPENWARBAND_GAME")]
+        game: PathBuf,
+    },
+    /// List the modules in the folder of the game and those that Steam has loaded from the Workshop
+    Modules {
+        /// Folder of the game, with Modules in it
         #[arg(long, env = "OPENWARBAND_GAME")]
         game: PathBuf,
     },
@@ -578,6 +585,7 @@ fn run(command: Command) -> Result<Value> {
             }
             Ok(json!({ "people": people }))
         }
+        Command::Modules { game } => Ok(json!({ "modules": modules(&game) })),
         Command::Layers(layers) => layers.run(),
         Command::Remaster { what: Remaster::Check { folder, game, module } } => {
             let library = game.map(|game| Library::open(&game, &module)).transpose()?;

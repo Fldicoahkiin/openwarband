@@ -21,7 +21,7 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 
 引擎读取 `Modules` 里的这个文件夹，打开主菜单。开始新游戏时执行 `game_start`，以后照常运行触发器和 presentation。加上 `--campaign` 就跳过主菜单，直接开始。[能跑到哪一步](compatibility.md)看模组用了哪些操作：引擎还没有的会跳过，脚本接着执行下一条。
 
-- 从创意工坊订阅的模组不用复制，写它的编号：`--module 875202420`。引擎在同一个 Steam 库的 `steamapps/workshop/content/48700` 里找。编号就是创意工坊网址里 `id=` 后面的数字。它的存档、设置和配置都记在这个编号下；要改它的场景，先复制成自己的模组。
+- 从创意工坊订阅的模组不用复制，写它的编号：`--module 875202420`。引擎在同一个 Steam 库的 `steamapps/workshop/content/48700` 里找。`openwarband modules --game …` 列出全部模组和它们的编号、名称、封面。它的存档、设置和配置都记在这个编号下；要改它的场景，先复制成自己的模组。
 - 文字取自各张表，或者模组 `languages` 里的译文，例如 `languages/cns/troops.csv`，一行一条：`trp_player|…`。没有译文的保留表里的原文。`--texts de` 指定用哪个文件夹；不写时，`--language zh` 用 `cns`，否则用 `en`。字体和引擎自己的词也跟着它。
 - `display_message` 说的话进日志。
 - `display_log_message` 还会把这一行写进战役的消息记录，日期取自 `game_get_date_text`。

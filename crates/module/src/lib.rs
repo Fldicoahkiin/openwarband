@@ -18,6 +18,7 @@
 //! ```
 
 mod folder;
+mod games;
 mod layout;
 mod settings;
 mod shape;
@@ -27,6 +28,7 @@ mod translation;
 mod value;
 
 pub use folder::{File, Folder, Layer, Layers, Texts};
+pub use games::{Listed, modules};
 pub use openwarband_table::Problem;
 pub use settings::Settings;
 pub use shape::{Kind, Shape, Size, What};

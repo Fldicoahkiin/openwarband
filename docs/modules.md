@@ -21,7 +21,7 @@ openwarband-window --game "C:/Games/MountBlade Warband" --module MyModule
 
 The engine reads the folder in `Modules` and opens the main menu. A new game runs `game_start`, and then the triggers and presentations of the module. With `--campaign` it begins at once, without the main menu. [How far your module gets](compatibility.md) depends on the operations it uses: one that the engine does not have yet is skipped, and the script goes on with the next.
 
-- A module that you have subscribed to in the Workshop needs no copy. Take its number: `--module 875202420`. The engine looks for it in `steamapps/workshop/content/48700` of the same Steam library, and the number is the one behind `id=` in the address of its page. Saved games, settings and setups are kept under this number. To change its scenes, copy it into a module of your own first.
+- A module that you have subscribed to in the Workshop needs no copy. Take its number: `--module 875202420`. The engine looks for it in `steamapps/workshop/content/48700` of the same Steam library, and `openwarband modules --game …` lists all modules with their numbers, names and pictures. Saved games, settings and setups are kept under this number. To change its scenes, copy it into a module of your own first.
 - Texts come from the tables, or from the files in `languages` of the module, such as `languages/cns/troops.csv` with lines of `trp_player|…`. What has no translation stays as it is in the tables. `--texts de` names the folder. Without it, it is `cns` with `--language zh`, and otherwise `en`. The font and the words of the engine follow it.
 - What `display_message` says goes into the log.
 - `display_log_message` also writes the line into the log of the campaign, with the day as `game_get_date_text` gives it.
