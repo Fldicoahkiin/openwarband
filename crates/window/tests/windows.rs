@@ -440,9 +440,9 @@ async fn viking_conquest_trades_and_shows_its_troops_in_these_windows() {
         }
     }
     game.call("wait", json!({ "seconds": 1 })).await;
-    // The menu of the town is a presentation, and its fifth button leads to the merchants.
+    // The menu of the town is a presentation. What else can be done there is not the same each time.
     let told = module(&game, json!({})).await;
-    module(&game, json!({ "press": told["screen"]["buttons"][4]["text"] })).await;
+    module(&game, json!({ "press": row(&told, "Trade with locals") })).await;
     game.call("wait", json!({ "steps": 5 })).await;
     let told = choose_text(&game, &says(MODULE, "mno_trade_with_arms_merchant")).await;
     assert_eq!(window(&told), "inventory", "{told}");
@@ -668,6 +668,13 @@ async fn give_to_lord(game: &Game) {
     call(game, "party_set_faction", &[party, side]).await;
     call(game, "party_detach", &[party]).await;
     call(game, "party_relocate_near_party", &[party, PARTY, 2]).await;
+    // No enemy stops the player before he is there.
+    let near = module(game, json!({ "near": 50 })).await;
+    let others = near["map"]["parties"].as_array().unwrap().iter();
+    let enemies = others.filter(|other| other["relation"].as_i64().is_some_and(|own| own < 0));
+    for enemy in enemies.filter_map(|enemy| enemy["party"].as_i64()) {
+        call(game, "disable_party", &[enemy]).await;
+    }
     let spearman = number("Native", "troops.txt", "trp_rhodok_spearman");
     let before = [count(game, spearman).await, count_in(game, party, spearman).await];
     let mut told = module(game, json!({ "go": party.to_string() })).await;
