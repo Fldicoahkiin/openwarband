@@ -7,8 +7,8 @@ use crate::{
     key::{Identity, Key},
     link::{Channel, Happening, Limits, Link, PeerId, Silence},
     message::{
-        About, Asks, Head, House, MOST_STEPS, Object, Shot, Standing, Steers, Tells, Ways, Whole,
-        flies,
+        About, Asks, Head, House, MOST_STEPS, OF_SERVER, Object, Shot, Standing, Steers, Tells,
+        Ways, Whole, flies,
     },
     row::{Keys, Row},
     socket::Sign,
@@ -678,7 +678,11 @@ impl Server {
     /// Says something to all in the name of the server.
     pub fn announce(&mut self, now: Instant, text: &str) {
         let text = clean(text, MOST_SAID);
-        self.send_all(now, &written(&Tells::Said { from: -1, text, is_for_team: false }), |_| true);
+        self.send_all(
+            now,
+            &written(&Tells::Said { from: OF_SERVER, text, is_for_team: false }),
+            |_| true,
+        );
     }
 
     /// What it tells those who look for servers.
@@ -804,6 +808,9 @@ impl Server {
             self.send_all(now, &tells, |guest| guest.seat.is_some_and(|s| s.number == number));
         }
         while let Some(Chat { to, from, text, is_for_team }) = machine.online.chat.pop_front() {
+            // A server at which nobody plays has no player 0, so that what scripts say for him is from itself.
+            let is_there = machine.online.player(from).is_some();
+            let from = if is_there { from } else { OF_SERVER };
             let tells = written(&Tells::Said { from, text, is_for_team });
             self.send_all(now, &tells, |guest| guest.seat.is_some_and(|s| s.number == to));
         }

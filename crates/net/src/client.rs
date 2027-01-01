@@ -10,8 +10,8 @@ use crate::{
     key::{Identity, Key},
     link::{Channel, Happening, Limits, Link, PeerId, Silence},
     message::{
-        About, Asks, Head, House, MOST_STEPS, Object, Standing, Steers, Tells, Whole, counted,
-        counted_tally, known, known_gear, points,
+        About, Asks, Head, House, MOST_STEPS, OF_SERVER, Object, Standing, Steers, Tells, Whole,
+        counted, counted_tally, known, known_gear, points,
     },
     row::{Keys, Row, between},
     server::clean,
@@ -78,6 +78,8 @@ pub struct Client {
     tallies: [Tally; TEAMS],
     is_busy: bool,
     said: Vec<Line>,
+    /// How many lines of players the module has been asked about in this step.
+    asked: usize,
     silence: Silence,
     /// The server has sent something that cannot be. He leaves at the end of the step, and this is why.
     refuses: Option<Words>,
@@ -268,6 +270,7 @@ impl Client {
             tallies: Default::default(),
             is_busy: false,
             said: vec![],
+            asked: 0,
             silence: Silence::default(),
             refuses: None,
         })
@@ -328,6 +331,7 @@ impl Client {
 
     /// The first part of a step: takes in what the server has sent.
     pub fn before(&mut self, now: Instant, machine: &mut Machine) {
+        self.asked = 0;
         if matches!(self.going, Going::Over(_)) {
             self.link.step(now);
             return;
@@ -502,12 +506,22 @@ impl Client {
                 machine.go_to_mission(template, scene);
             }
             Tells::Said { from, text, is_for_team } => {
-                // What the server says by itself is from nobody.
-                let text = match from < 0 {
-                    true => Some(text),
-                    false => machine.hear_chat(from, &text, is_for_team),
-                };
-                if let Some(text) = text.filter(|_| self.said.len() < MOST_LINES) {
+                let text = clean(&text, LONGEST_LINE);
+                if text.is_empty() || self.said.len() >= MOST_LINES {
+                    return Ok(());
+                }
+                // What the server says by itself is from nobody, and the module has no say in it.
+                if from == OF_SERVER {
+                    self.said.push(Line { from, text, is_for_team });
+                    return Ok(());
+                }
+                // A line counts as soon as the module is asked about it, or a server could let a script that keeps
+                // every line to itself run on and on.
+                if self.asked >= MOST_LINES || machine.online.player(from).is_none() {
+                    return Ok(());
+                }
+                self.asked += 1;
+                if let Some(text) = machine.hear_chat(from, &text, is_for_team) {
                     let text = clean(&text, LONGEST_LINE);
                     self.said.push(Line { from, text, is_for_team });
                 }

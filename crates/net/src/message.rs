@@ -611,6 +611,8 @@ pub struct Steers {
 
 /// Steps in one packet at most: a quarter of a second.
 pub const MOST_STEPS: usize = 15;
+/// Who says what the server itself has to say, in place of the number of a player.
+pub(crate) const OF_SERVER: i64 = -1;
 
 impl Wire for Steers {
     fn put(&self, to: &mut Vec<u8>) {

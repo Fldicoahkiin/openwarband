@@ -471,3 +471,33 @@ fn nothing_that_a_guest_sends_breaks_a_server() {
     game.run(1.0);
     assert_eq!(game.guests[0].client.going, Going::Plays);
 }
+
+#[test]
+fn lines_that_a_script_keeps_to_itself_still_count_and_a_server_cannot_keep_it_busy() {
+    let mut game = guest("chat");
+    let me = game.guests[0].machine.online.me.unwrap();
+    let says = |game: &mut Game, from: i64, text: &str| {
+        let own = &mut game.guests[0];
+        let tells = Tells::Said { from, text: text.into(), is_for_team: false };
+        own.client.receive(&mut own.machine, &written(&tells)).unwrap();
+    };
+    let asked = |game: &Game| game.global(&game.guests[0].machine, "$chats");
+    (0..5000).for_each(|_| says(&mut game, me, "hush"));
+    assert_eq!((asked(&game), game.guests[0].client.take_said().len()), (100, 0));
+    // The next step is a new one, for so many lines again.
+    game.step_guest(0);
+    (0..5000).for_each(|_| says(&mut game, me, "hush"));
+    assert_eq!(asked(&game), 200);
+
+    // A script gets a line as it is shown: without what nobody sees, and no longer than one may be.
+    game.step_guest(0);
+    says(&mut game, me, &format!("\u{7}{}", "x".repeat(9000)));
+    assert_eq!(game.guests[0].machine.state.strings[9].len(), 1000);
+    assert_eq!(game.guests[0].client.take_said().len(), 1);
+    // It hears of nobody who is not there, and not of what the server itself says.
+    [77, -2, i64::MIN].into_iter().for_each(|from| says(&mut game, from, "hello"));
+    assert!(game.guests[0].client.take_said().is_empty());
+    says(&mut game, -1, "welcome");
+    assert_eq!(game.guests[0].client.take_said()[0].text, "welcome");
+    assert_eq!(asked(&game), 201);
+}
