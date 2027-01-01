@@ -119,6 +119,8 @@ impl Screens {
                     // What the player holds and where he types belongs to what he saw before.
                     self.let_go();
                 }
+                // The pointer has not been over anything of it yet.
+                self.touched.over = None;
                 let below = self.open.iter().filter(|s| (number..0).contains(&s.presentation));
                 self.open.insert(below.count(), made);
             }
@@ -137,6 +139,13 @@ impl Screens {
     /// Something of the state that the player has turned a screen of the engine to.
     pub fn state(&self, pages: &Pages, name: &str, of: &str) -> Option<&Datum> {
         self.turned.get(&pages.number(name)?)?.get(of)
+    }
+
+    /// The press of the control under the pointer.
+    pub fn under(&self) -> Option<&Press> {
+        let ([presentation, part], _) = self.touched.over?;
+        let screen = self.open.iter().find(|screen| screen.presentation == presentation)?;
+        screen.presses.get(&part)
     }
 
     /// What a screen of the engine calls something that has happened to it, if it has a name for that. If it changes

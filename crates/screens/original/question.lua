@@ -2,8 +2,6 @@
 --
 -- The numbers `{yes_no_…}` are those of `game_variables.txt`.
 return {
-	dark = true,
-
 	{ "box", at = { 250, 200 },
 		{ "picture", mesh = "debrief_window", size = { 498, 440 } },
 		{ "text", text = "{question}", align = "center", scale = "({yes_no_text_question_text_size_x} or 0.02) * 50", colour = 0x000000,

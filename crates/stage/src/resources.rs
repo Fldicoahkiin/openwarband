@@ -595,7 +595,7 @@ impl<'a> Catalog<'a> {
 }
 
 /// What can be seen through a material, and nothing else about it.
-fn surface_of(source: &openwarband_assets::Material, worn: bool) -> Material {
+pub fn surface_of(source: &openwarband_assets::Material, worn: bool) -> Material {
     // Alpha test references of the three margins that a material can ask for.
     let cutoff = [None, Some(8.0), Some(136.0), Some(251.0)][(source.flags >> 12 & 3) as usize];
     Material {

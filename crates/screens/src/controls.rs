@@ -18,7 +18,7 @@ pub const ORIGINAL_CONTROLS: &str = include_str!("../original/controls.lua");
 const BLACK: Color = [0.0, 0.0, 0.0, 1.0];
 
 /// Names of the controls that a file can have.
-const CONTROLS: [&str; 26] = [
+const CONTROLS: [&str; 27] = [
     "button",
     "medium",
     "long",
@@ -27,6 +27,7 @@ const CONTROLS: [&str; 26] = [
     "plus",
     "member",
     "slot",
+    "worn",
     "tab",
     "saved_game",
     "map_button",
@@ -52,7 +53,10 @@ const PLATE: &str = "plate";
 /// The parts of a control, and what each can have besides `at` and `scale`.
 const PARTS: [(&str, &[&str]); 5] = [
     ("plate", &["mesh", "beyond", "alpha"]),
-    ("picture", &["mesh", "over", "held", "on", "touch", "slides", "fills", "lies", "hidden"]),
+    (
+        "picture",
+        &["mesh", "over", "held", "on", "touch", "slides", "fills", "lies", "hidden", "alpha"],
+    ),
     ("text", &["text", "align", "colour", "over", "off", "most"]),
     ("box", &["step", "open"]),
     ("bar", &["mesh", "wide", "ends", "handle"]),
@@ -76,6 +80,7 @@ enum Shows {
         fills: bool,
         lies: bool,
         hidden: bool,
+        alpha: f32,
     },
     Text {
         text: String,
@@ -196,6 +201,7 @@ fn element(value: &Value) -> Answer<Element> {
             fills: flag(table, "fills")?,
             lies: flag(table, "lies")?,
             hidden: flag(table, "hidden")?,
+            alpha: number("alpha")?.unwrap_or(1.0),
         },
         "text" => Shows::Text {
             text: text(table, "text")?.ok_or_else(|| need("text"))?,
@@ -338,6 +344,8 @@ pub(crate) struct Bit {
     pub seen: bool,
     /// It was made upright, and lies on its left side.
     pub lies: bool,
+    /// How much of it is seen, from 0 to 1.
+    pub alpha: f32,
 }
 
 /// A text of a control.
@@ -438,7 +446,7 @@ impl Looking<'_> {
         let mut at = [from[0] + element.at[0], from[1] + element.at[1]];
         let mut scale = element.scale;
         match &element.shows {
-            Shows::Picture { meshes, touch: zone, slides, fills, lies, hidden } => {
+            Shows::Picture { meshes, touch: zone, slides, fills, lies, hidden, alpha } => {
                 let zone = zone.map(|zone| match (zone, item) {
                     (Zone::Item(_), Some((number, _))) => Zone::Item(number as u32),
                     _ => zone,
@@ -456,7 +464,8 @@ impl Looking<'_> {
                     scale[0] *= share(part);
                 }
                 let seen = !hidden || over;
-                self.look.bits.push(Bit { mesh, at, scale, zone, seen, lies: *lies });
+                let (lies, alpha) = (*lies, *alpha);
+                self.look.bits.push(Bit { mesh, at, scale, zone, seen, lies, alpha });
             }
             Shows::Text { text, flags, color, over, off, most } => {
                 let text = match text.as_str() {

@@ -228,6 +228,8 @@ struct Dressed<'a> {
     pieces: Vec<Piece>,
     /// Who is moved by somebody else, and not by the action of the scene.
     given: Option<Given>,
+    /// See [`Person::puts_away`].
+    puts_away: bool,
     /// The number that somebody else has given him, and those of his items.
     number: usize,
     places: Vec<usize>,
@@ -267,7 +269,10 @@ impl Dressed<'_> {
     /// his belt while he holds it. Whoever only stands there holds everything.
     fn hides(&self, piece: &Piece) -> bool {
         let now = self.given.as_ref().and_then(|given| given.now.as_ref());
-        let held = |item: usize| now.is_none_or(|now| !now.put_away.contains(&item));
+        let held = |item: usize| match now {
+            Some(now) => !now.put_away.contains(&item),
+            None => !self.puts_away,
+        };
         let left =
             |item: usize| now.and_then(|now| now.left.get(item)).copied().unwrap_or(i32::MAX);
         // Whoever sees through his own eyes does not see what hangs on him.
@@ -587,7 +592,8 @@ impl<'a> Content<'a> {
             let (unpainted, level) = (vec![], change.map_or(0, |change| change.level));
             pieces.push(Piece { levels, item, head, unpainted, when, group, number, level });
         }
-        Ok(Dressed { figure, pieces, given: None, number: 0, places: vec![] })
+        let puts_away = person.puts_away;
+        Ok(Dressed { figure, pieces, given: None, puts_away, number: 0, places: vec![] })
     }
 
     /// What a pack has in place of something that somebody wears or holds.

@@ -87,7 +87,9 @@ impl Screen {
                     "field" => self.writes.get(&number.into()).cloned(),
                     _ => press.map(|press| press.name.clone()),
                 };
-                let (name, text) = (name.unwrap_or_default(), clean(&part.text));
+                let reads = self.reads.get(&number.into()).filter(|_| part.text.is_empty());
+                let text = clean(reads.unwrap_or(&part.text));
+                let name = name.unwrap_or_default();
                 let is_same = |other: &&Handle| match name.is_empty() {
                     true => other.name.is_empty() && other.text == text,
                     false => other.name == name,

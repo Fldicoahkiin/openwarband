@@ -143,9 +143,27 @@ pub struct Item {
     pub length: f32,
     /// Arrows, bolts and bullets.
     pub is_ammo: bool,
+    /// All of its meshes, each with a number: the top four bits say what it is for, and without them the others say
+    /// for which modifiers, a bit for each.
+    pub meshes: Vec<(String, u64)>,
+}
+
+impl Item {
+    /// What it looks like by itself in a window, with a modifier by `imod_`. One without a mesh of its own looks like
+    /// the first one.
+    pub fn in_window(&self, modifier: i64) -> &str {
+        let bit = u32::try_from(modifier).ok().and_then(|at| 1u64.checked_shl(at)).unwrap_or(0);
+        let of = |wanted: fn(u64, u64) -> bool| {
+            self.meshes.iter().find(|(_, own)| wanted(*own, bit)).map(|(name, _)| name.as_str())
+        };
+        of(|own, _| own >> 60 == INVENTORY)
+            .or_else(|| of(|own, bit| own >> 60 == 0 && own & bit != 0))
+            .unwrap_or(&self.mesh)
+    }
 }
 
 /// `ixmesh_` in `header_items.py`, which are the top bits.
+const INVENTORY: u64 = 1;
 const FLYING_AMMO: u64 = 2;
 const CARRIED: u64 = 3;
 /// `itcf_show_holster_when_drawn`.
@@ -201,6 +219,7 @@ pub(crate) fn items(text: &str) -> Result<Vec<Item>> {
             keeps_sheath: capabilities & KEEPS_SHEATH != 0,
             length: length.clamp(0.0, 1000.0) / 100.0,
             is_ammo: matches!(flags & 0xff, 5 | 6 | 18),
+            meshes,
         });
     }
     Ok(items)

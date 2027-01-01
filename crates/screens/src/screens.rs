@@ -44,6 +44,8 @@ pub struct Screen {
     pub(crate) presses: BTreeMap<i64, Press>,
     /// The names in its state that parts write into.
     pub(crate) writes: BTreeMap<i64, String>,
+    /// What a button is called where nothing stands on it, for somebody who does not see it.
+    pub(crate) reads: BTreeMap<i64, String>,
     /// What buttons change about the state of the screen itself.
     pub(crate) turns: BTreeMap<i64, Data>,
     pub(crate) press: Option<String>,
@@ -69,6 +71,7 @@ impl Screen {
             parts: vec![],
             presses: BTreeMap::new(),
             writes: BTreeMap::new(),
+            reads: BTreeMap::new(),
             turns: BTreeMap::new(),
             press: None,
             container: None,
@@ -90,6 +93,7 @@ impl Screen {
         };
         self.parts.len() == open.parts.len()
             && self.parts.iter().zip(&open.parts).all(same)
+            && self.reads == open.reads
             && (self.dark, self.shape, &self.presses, &self.writes, &self.turns, &self.press)
                 == (open.dark, open.shape, &open.presses, &open.writes, &open.turns, &open.press)
     }
@@ -361,6 +365,30 @@ impl Screens {
     /// Whether a presentation of the module is open, or a script wants one.
     pub fn has_presentations(&self) -> bool {
         !self.asked.is_empty() || self.open.iter().any(|screen| screen.presentation >= 0)
+    }
+
+    /// The same, without looking at this one.
+    pub fn presents_beside(&self, other: Option<i64>) -> bool {
+        let open = self.open.iter().map(|screen| screen.presentation);
+        open.filter(|one| *one >= 0).chain(self.asked.iter().copied()).any(|one| Some(one) != other)
+    }
+
+    /// Whether one of the module is there already, and not only wanted.
+    pub fn has_open_presentation(&self) -> bool {
+        self.open.iter().any(|screen| screen.presentation >= 0)
+    }
+
+    /// Closes the presentations of the module. Those that are wanted still open.
+    pub fn close_presentations(&mut self) {
+        self.open.retain(|screen| screen.presentation < 0);
+        self.active = None;
+    }
+
+    /// Closes one of them, and does not open it any more.
+    pub fn close(&mut self, presentation: i64) {
+        self.open.retain(|screen| screen.presentation != presentation);
+        self.asked.retain(|asked| *asked != presentation);
+        self.active = None;
     }
 
     /// Whether something is open that the player can touch, so that the pointer has to be free.

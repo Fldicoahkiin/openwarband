@@ -230,6 +230,8 @@ pub struct Person {
     pub items: Vec<String>,
     /// This is a horse, and the only item says which one.
     pub horse: bool,
+    /// Weapons hang from his belt and his back, and nothing is in his hands.
+    pub puts_away: bool,
     /// Name in actions.txt. Empty for the rest pose.
     pub action: String,
     /// Which of the action's sequences to play.

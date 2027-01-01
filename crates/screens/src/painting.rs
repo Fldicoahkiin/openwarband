@@ -89,6 +89,19 @@ pub enum Painted {
         mesh: String,
         stand: Stand,
     },
+    /// An item by itself, as a window shows it. It fills the picture.
+    Item {
+        /// Its name in `item_kinds1.txt`, and its modifier by `imod_`.
+        item: String,
+        modifier: i64,
+        stand: Stand,
+        /// The tableau that is on it, and its value.
+        tableau: Option<(i64, i64)>,
+        /// Meshes that scripts have added to its own, each with another material if it has one.
+        more: Vec<(String, Option<String>)>,
+        /// Other materials for one of its meshes, or for all of them.
+        materials: Vec<(Option<usize>, String)>,
+    },
 }
 
 impl Painted {
@@ -98,7 +111,8 @@ impl Painted {
             | Self::Tableau { stand, .. }
             | Self::Person { stand, .. }
             | Self::Horse { stand, .. }
-            | Self::Icon { stand, .. } => stand,
+            | Self::Icon { stand, .. }
+            | Self::Item { stand, .. } => stand,
         }
     }
 }
@@ -106,11 +120,14 @@ impl Painted {
 /// Tableaus by their numbers and values.
 pub type Paintings = BTreeMap<(i64, i64), Arc<Painting>>;
 
-/// Somebody whom a part of a screen shows, seen by a camera of its own. He stands at the origin and looks along +Y.
+/// Somebody whom a part of a screen shows, seen by a camera of its own. He stands at the origin and looks along +Y. It
+/// can also be an item, which fills the picture.
 #[derive(Clone, Debug, PartialEq)]
 pub struct View {
     /// The number of the troop.
     pub person: i64,
+    /// The number of an item, and its modifier.
+    pub item: Option<[i64; 2]>,
     pub lens: Lens,
     pub ambient: [f32; 3],
     pub sun: Lamp,
@@ -139,12 +156,18 @@ pub struct Painting {
 }
 
 impl Painting {
+    /// Whether it shows an item by itself.
+    pub fn is_item(&self) -> bool {
+        matches!(&self.things[..], [Painted::Item { .. }])
+    }
+
     /// Tableaus that are on this one, or on what people there wear.
     pub fn others(&self) -> impl Iterator<Item = (i64, i64)> {
         self.things.iter().flat_map(|thing| {
             let (own, items) = match thing {
                 Painted::Tableau { tableau, value, .. } => (Some((*tableau, *value)), &[][..]),
                 Painted::Person { items, .. } => (None, &items[..]),
+                Painted::Item { tableau, .. } => (*tableau, &[][..]),
                 _ => (None, &[][..]),
             };
             own.into_iter().chain(items.iter().filter_map(|worn| worn.tableau))

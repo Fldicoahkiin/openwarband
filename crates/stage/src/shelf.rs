@@ -1,6 +1,6 @@
 //! Meshes, pictures and the font of a module, for screens.
 
-use crate::tableau::Studio;
+use crate::tableau::{self, Studio};
 use anyhow::{Context, Result, ensure};
 use glam::{EulerRot, Mat3, Vec3};
 use openwarband_assets::Library;
@@ -9,9 +9,10 @@ use openwarband_render::{Piece, Renderer, Run, SheetKind, TextureId, TextureSour
 use openwarband_screens::{Blending, Drawn, Font, Paint, Paintings, Shape, ShapeCorner, Shelf};
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     rc::Rc,
+    time::{Duration, Instant},
 };
 
 /// Black, as rims are.
@@ -56,10 +57,18 @@ struct Hung {
     texture: Option<TextureId>,
     /// It was on the last sheet.
     used: bool,
+    /// It shows an item by itself.
+    is_item: bool,
 }
 
-/// Tableaus that stay on the graphics card although nobody sees them.
+/// Tableaus that stay on the graphics card although nobody sees them, and pictures of items.
 const MOST_UNUSED: usize = 32;
+const MOST_UNUSED_ITEMS: usize = 256;
+
+/// How long one picture waits for items that nobody has seen before. The others come with the next ones.
+const PATIENCE: Duration = Duration::from_millis(6);
+/// Items that are drawn side by side.
+const AT_ONCE: usize = 8;
 
 /// How a mesh of the table lies: metres, degrees around X, Y and Z, and times its size.
 struct Lies {
@@ -305,20 +314,81 @@ impl Pictures {
             eprintln!("tableau {} is left out: {error:#}", key.0);
             None
         });
-        let before = self.tableaus.insert(key, Hung { from, texture, used: true });
+        self.hang(renderer, key, from, texture);
+        texture
+    }
+
+    /// Keeps a tableau in place of the one that was there before.
+    fn hang(
+        &mut self,
+        renderer: &mut Renderer,
+        key: (i64, i64),
+        from: Paintings,
+        texture: Option<TextureId>,
+    ) {
+        let is_item = from.get(&key).is_some_and(|painting| painting.is_item());
+        let before = self.tableaus.insert(key, Hung { from, texture, used: true, is_item });
         if let Some(old) = before.and_then(|hung| hung.texture) {
             // It is there, so this cannot fail.
             let _ = renderer.destroy_texture(old);
         }
-        texture
+    }
+
+    /// Draws the items of a sheet that are not there yet, for as long as there is time. Those that are left stay out
+    /// of this picture.
+    fn draw_items(
+        &mut self,
+        renderer: &mut Renderer,
+        studio: &Studio,
+        drawn: &Drawn,
+    ) -> HashSet<(i64, i64)> {
+        let begun = Instant::now();
+        let mut new = vec![];
+        let mut waits = HashSet::new();
+        for (paint, _) in &drawn.runs {
+            let Paint::Tableau(key, _) = paint else { continue };
+            let Some(painting) = studio.paintings.get(key).filter(|own| own.is_item()) else {
+                continue;
+            };
+            let known = self.tableaus.get(key).and_then(|hung| hung.from.get(key));
+            if known != Some(painting) && waits.insert(*key) {
+                new.push((*key, painting));
+            }
+        }
+        // What wears a tableau needs the graphics card for that.
+        let (wears, plain): (Vec<_>, Vec<_>) =
+            new.into_iter().partition(|(_, painting)| painting.others().next().is_some());
+        for some in plain.chunks(AT_ONCE) {
+            let paintings: Vec<_> = some.iter().map(|(_, painting)| &***painting).collect();
+            let layers = tableau::items(studio.library, &paintings);
+            for ((key, painting), layer) in some.iter().zip(layers) {
+                let texture = layer.and_then(|layer| tableau::upload(renderer, &layer).ok());
+                self.hang(renderer, *key, [(*key, (*painting).clone())].into(), texture);
+                waits.remove(key);
+            }
+            if begun.elapsed() > PATIENCE {
+                return waits;
+            }
+        }
+        for (key, _) in wears {
+            self.tableau(renderer, studio, key);
+            waits.remove(&key);
+            if begun.elapsed() > PATIENCE {
+                break;
+            }
+        }
+        waits
     }
 
     /// Lets go of tableaus that nobody has seen for a while.
     fn tidy(&mut self, renderer: &mut Renderer) {
-        if self.tableaus.values().filter(|hung| !hung.used).count() > MOST_UNUSED {
-            let gone = self.tableaus.extract_if(|_, hung| !hung.used);
-            for texture in gone.filter_map(|(_, hung)| hung.texture) {
-                let _ = renderer.destroy_texture(texture);
+        for (items, most) in [(false, MOST_UNUSED), (true, MOST_UNUSED_ITEMS)] {
+            let is_idle = |hung: &Hung| !hung.used && hung.is_item == items;
+            if self.tableaus.values().filter(|hung| is_idle(hung)).count() > most {
+                let gone = self.tableaus.extract_if(|_, hung| is_idle(hung));
+                for texture in gone.filter_map(|(_, hung)| hung.texture) {
+                    let _ = renderer.destroy_texture(texture);
+                }
             }
         }
         self.tableaus.values_mut().for_each(|hung| hung.used = false);
@@ -337,10 +407,17 @@ impl Pictures {
             Blending::Light => SheetKind::Light,
             Blending::Shade => SheetKind::Shade,
         };
+        let waits = self.draw_items(renderer, studio, drawn);
         let mut pieces = Vec::with_capacity(drawn.quads.len());
         let mut runs = Vec::with_capacity(drawn.runs.len());
         let mut quads = drawn.quads.iter();
         for &(paint, count) in &drawn.runs {
+            if let Paint::Tableau(key, _) = paint
+                && waits.contains(&key)
+            {
+                quads.by_ref().take(count as usize).for_each(drop);
+                continue;
+            }
             let mut own = |picture| self.ready(renderer, studio.shelf, picture);
             let (kind, picture, rim) = match paint {
                 Paint::Plain => (SheetKind::Picture, None, [0; 4]),

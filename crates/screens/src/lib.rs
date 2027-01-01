@@ -15,7 +15,7 @@ mod windows;
 pub use controls::{Controls, ORIGINAL_CONTROLS};
 pub use drawing::{Blending, Drawn, Paint, Quad, Shape, ShapeCorner, Shelf, draw};
 pub use font::{Font, Letter};
-pub use page::{Data, Datum, ORIGINAL, Page, Press, Speech};
+pub use page::{Data, Datum, ORIGINAL, Page, Press, Speech, put_in};
 pub use painting::{Action, Lamp, Lens, Painted, Painting, Paintings, Stand, View, Worn};
 pub use part::{Aim, Below, Change, Color, Flags, Kind, Part, Place};
 pub use read::{Handle, Reading};

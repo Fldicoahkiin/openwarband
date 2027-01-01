@@ -9,6 +9,7 @@ mod flames;
 mod garment;
 mod grass;
 pub mod ground;
+mod icon;
 mod looks;
 pub mod map;
 mod map_ground;

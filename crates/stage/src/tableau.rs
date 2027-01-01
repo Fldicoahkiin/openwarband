@@ -4,6 +4,7 @@
 //! since others look through a tableau where it has nothing.
 
 use crate::{
+    icon::{self, Shown},
     resources::Pace,
     scene::{Effects, LightSource, Person, Prop, Scene, ToneCurve, View},
     shelf::{GameShelf, Pictures},
@@ -11,7 +12,7 @@ use crate::{
 };
 use anyhow::{Context, Result};
 use glam::{Mat3, Vec3};
-use openwarband_assets::{ItemKind, Library};
+use openwarband_assets::Library;
 use openwarband_render::{
     Frame, Over, Piece, PixelFormat, Renderer, Run, SheetKind, TargetDesc, TargetFormat, TargetId,
     TextureId, TextureSource, TextureUse,
@@ -30,13 +31,13 @@ const PICTURES: u32 = 8;
 
 /// A picture that can be looked through, from the upper left corner: red, green, blue and alpha from 0 to 1.
 #[derive(Clone, Debug)]
-struct Layer {
-    size: [u32; 2],
-    points: Vec<[f32; 4]>,
+pub(crate) struct Layer {
+    pub size: [u32; 2],
+    pub points: Vec<[f32; 4]>,
 }
 
 impl Layer {
-    fn filled(size: [u32; 2], point: [f32; 4]) -> Self {
+    pub fn filled(size: [u32; 2], point: [f32; 4]) -> Self {
         Self { size, points: vec![point; (size[0] * size[1]) as usize] }
     }
 
@@ -68,12 +69,12 @@ impl Layer {
         }
     }
 
-    fn bytes(&self) -> Vec<u8> {
+    pub fn bytes(&self) -> Vec<u8> {
         self.points.iter().flat_map(|p| p.map(|n| (n * 255.0).round() as u8)).collect()
     }
 
     /// The same half as large. Colours count by how much is there of them.
-    fn half(&self) -> Self {
+    pub fn half(&self) -> Self {
         let size = self.size.map(|edge| (edge / 2).max(1));
         let point = |n: u32| {
             let (x, y) = (n % size[0] * 2, n / size[0] * 2);
@@ -299,6 +300,15 @@ impl Studio<'_, '_> {
                     work.renderer.destroy_texture(texture)?;
                     laid?;
                 }
+                Painted::Item { tableau, .. } => {
+                    let worn = match tableau {
+                        Some(key) => self.layer(work, *key, depth + 1)?,
+                        None => None,
+                    };
+                    if let Some(item) = shown(painting) {
+                        layer.cover(&icon::draw(self.library, item, worn.as_ref(), size[0])?);
+                    }
+                }
                 // All of them are drawn together, where the first one is.
                 _ if std::mem::replace(&mut people, true) => {}
                 _ => {
@@ -346,18 +356,14 @@ impl Studio<'_, '_> {
                 Painted::Person { skin, face, items, action: does, .. } => {
                     let skins = &self.library.skins;
                     let skin = skins.get(*skin).or(skins.first());
-                    // Weapons hang from the belt and the back here, and are not drawn yet.
-                    let clothes = |worn: &&Worn| {
-                        use ItemKind::{Body, Foot, Hand, Head};
-                        let item = self.library.item(&worn.item);
-                        item.is_ok_and(|item| matches!(item.kind, Head | Body | Foot | Hand))
-                    };
-                    let items: Vec<_> = items.iter().filter(clothes).collect();
+                    let is_there = |worn: &&Worn| self.library.item(&worn.item).is_ok();
+                    let items: Vec<_> = items.iter().filter(is_there).collect();
                     let person = Person {
                         skin: skin.map(|skin| skin.name.clone()).unwrap_or_default(),
                         items: items.iter().map(|worn| worn.item.clone()).collect(),
                         action: action(does),
                         face: Some(*face),
+                        puts_away: true,
                         ..person
                     };
                     people.push((person, items));
@@ -369,7 +375,7 @@ impl Studio<'_, '_> {
                 Painted::Icon { mesh, .. } => {
                     props.push(Prop { mesh: mesh.clone(), position, heading });
                 }
-                Painted::Mesh { .. } | Painted::Tableau { .. } => {}
+                Painted::Mesh { .. } | Painted::Tableau { .. } | Painted::Item { .. } => {}
             }
         }
         let lens = &painting.lens;
@@ -437,6 +443,28 @@ impl Studio<'_, '_> {
     }
 }
 
+/// The item that a picture shows by itself, if it shows one.
+fn shown(painting: &Painting) -> Option<Shown<'_>> {
+    match &painting.things[..] {
+        [Painted::Item { item, modifier, more, materials, .. }] => {
+            Some(Shown { item, modifier: *modifier, more, materials })
+        }
+        _ => None,
+    }
+}
+
+/// Draws items side by side, each on a thread of its own. None of them wears a tableau.
+pub(crate) fn items(library: &Library, paintings: &[&Painting]) -> Vec<Option<Layer>> {
+    let draw = |painting: &Painting| {
+        let drawn = icon::draw(library, shown(painting)?, None, painting.size[0]);
+        drawn.inspect_err(|error| eprintln!("an item is left out: {error:#}")).ok()
+    };
+    std::thread::scope(|scope| {
+        let all: Vec<_> = paintings.iter().map(|own| scope.spawn(move || draw(own))).collect();
+        all.into_iter().map(|own| own.join().ok().flatten()).collect()
+    })
+}
+
 /// Turns triangles into pieces of a sheet.
 fn pieces(lens: &Lens, size: [u32; 2], corners: &[Corner]) -> Vec<Piece> {
     let [width, height] = size.map(|edge| edge as f32);
@@ -460,7 +488,7 @@ fn target(renderer: &mut Renderer, size: [u32; 2]) -> Result<TargetId> {
 }
 
 /// Brings a picture to the graphics card, with smaller ones of it for afar.
-fn upload(renderer: &mut Renderer, layer: &Layer) -> Result<TextureId> {
+pub(crate) fn upload(renderer: &mut Renderer, layer: &Layer) -> Result<TextureId> {
     let smaller = |last: &Layer| last.size.iter().any(|edge| *edge > 1).then(|| last.half());
     let levels = std::iter::successors(Some(layer.clone()), smaller);
     let levels: Vec<_> = levels.map(|level| level.bytes()).collect();

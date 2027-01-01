@@ -19,15 +19,15 @@ return {
 	-- These begin at their place, and are 38 units high at a scale of 1.
 	short = {
 		{ "picture", mesh = "short_button", held = "short_button_down", scale = 0.5, touch = "whole" },
-		{ "text", text = "{text}", at = { 58, 5 }, scale = 1.3, most = 104, over = 0x057805, off = 0x8C7E60 },
+		{ "text", text = "{text}", at = { 58, 5 }, scale = 1.3, most = 94, over = 0x057805, off = 0x8C7E60 },
 	},
 	medium = {
 		{ "picture", mesh = "medium_button", held = "medium_button_down", scale = 0.5, touch = "whole" },
-		{ "text", text = "{text}", at = { 69, 5 }, scale = 1.3, most = 126, over = 0x057805, off = 0x8C7E60 },
+		{ "text", text = "{text}", at = { 69, 5 }, scale = 1.3, most = 112, over = 0x057805, off = 0x8C7E60 },
 	},
 	long = {
 		{ "picture", mesh = "longer_button", held = "longer_button_down", scale = 0.5, touch = "whole" },
-		{ "text", text = "{text}", at = { 180, 6 }, scale = 1.3, most = 370, over = 0x057805, off = 0x8C7E60 },
+		{ "text", text = "{text}", at = { 180, 6 }, scale = 1.3, most = 330, over = 0x057805, off = 0x8C7E60 },
 	},
 	page_tab = {
 		{ "picture", mesh = "short_button", held = "short_button_down", on = "short_button_down", scale = 0.5, touch = "whole" },
@@ -101,9 +101,11 @@ return {
 	member = {
 		{ "picture", mesh = "party_member_button", on = "party_member_button_pressed", at = { 29.5, 4.1 },
 			scale = { 0.4373, 0.3803 }, touch = "whole" },
-		{ "text", text = "{text}", at = { 131.5, 3.5 } },
+		{ "text", text = "{text}", at = { 131.5, 3.5 }, most = 206 },
 	},
 	slot = { { "picture", mesh = "inventory_slot", touch = "whole" } },
+	-- The window of things has pictures of its own behind what is worn.
+	worn = { { "picture", mesh = "inventory_slot", touch = "whole", alpha = 0 } },
 	simple_text_box = {
 		{ "picture", mesh = "text_box_border_l", scale = { 0.25, 0.26 }, touch = "typing" },
 		{ "picture", mesh = "text_box_border_m", at = { 6.25, 0 }, scale = { 0.9375, 0.26 }, touch = "typing" },

@@ -94,6 +94,8 @@ pub struct Drawn {
 
 /// Texts lie over every material.
 const TEXTS: i32 = 100;
+/// An item lies in its place, whatever that is made of.
+const ITEMS: i8 = 50;
 /// Colours of meshes are taken for light, and texts for numbers as the screen gets them. White comes out as
 /// 252 of 255.
 const WHITE: f32 = 0.97;
@@ -161,6 +163,8 @@ struct Drawing<'s> {
     spots: Vec<(i32, Spot)>,
     /// The pointer is over the part that is drawn.
     over: bool,
+    /// How much is seen of the piece of a control that is drawn.
+    seen: f32,
 }
 
 /// A corner on its way: place in units, place in the picture, colour from 0 to 1.
@@ -293,7 +297,7 @@ impl Drawing<'_> {
         paint: Paint,
     ) {
         let color = part.hover.filter(|_| self.over).or(part.color);
-        let ([r, g, b, _], alpha) = (color.unwrap_or([1.0; 4]), part.alpha);
+        let ([r, g, b, _], alpha) = (color.unwrap_or([1.0; 4]), part.alpha * self.seen);
         let place = |[x, y, z]: [f32; 3]| {
             let [x, y] = turn.map_or([x, y], |axes| {
                 [0, 1].map(|n| axes[0][n] * x + axes[1][n] * y + axes[2][n] * z)
@@ -365,6 +369,7 @@ impl Drawing<'_> {
     ) -> Edges {
         let Some(painting) = screens.paintings.get(&key) else { return [0.0; 4] };
         let (blending, order) = self.shelf.material(&painting.material);
+        let order = if painting.is_item() { ITEMS } else { order };
         let first = self.quads.len();
         let mut shapes = self.shelf.mesh(mesh);
         if mesh < 0 {
@@ -508,7 +513,10 @@ impl Drawing<'_> {
                     let Some(view) = &part.view else { continue };
                     let key = Screens::key(view);
                     let area = self.tableau(screens, (-1, key), part, at, edges);
-                    self.spot(0, spot(Zone::Whole, area), edges);
+                    // An item is pressed by what it lies in.
+                    if view.item.is_none() {
+                        self.spot(0, spot(Zone::Whole, area), edges);
+                    }
                 }
                 Kind::Tableau { mesh, tableau, value }
                 | Kind::TableauButton { mesh, tableau, value } => {
@@ -590,12 +598,19 @@ impl Drawing<'_> {
         edges: Edges,
     ) {
         let look = controls::look(self.controls, part, touch);
+        // On screens of the engine, the colour of a button is that of its letters alone.
+        let mut plain = part.clone();
+        if matches!(part.kind, Kind::Styled(_)) {
+            (plain.color, plain.hover) = (None, None);
+        }
         let place = |[x, y]: Place| [at[0] + x * part.scale[0], at[1] + y * part.scale[1]];
         for bit in look.bits {
             let scale = [bit.scale[0] * part.scale[0], bit.scale[1] * part.scale[1]];
             let (quads, pieces) = (self.quads.len(), self.pieces.len());
             let turn = if bit.lies { Some(LYING) } else { part.turn };
-            let area = self.turned(bit.mesh, part, [place(bit.at), scale], turn, edges);
+            self.seen = bit.alpha;
+            let area = self.turned(bit.mesh, &plain, [place(bit.at), scale], turn, edges);
+            self.seen = 1.0;
             let order = self.pieces.get(pieces).map_or(0, |piece| piece.order);
             if !bit.seen {
                 self.quads.truncate(quads);
@@ -750,6 +765,7 @@ pub fn draw(screens: &Screens, shelf: &dyn Shelf, [width, height]: [f32; 2]) -> 
             pieces,
             spots,
             over,
+            seen: 1.0,
         };
         if screen.dark {
             let places = [[0.0, 0.0], [width, 0.0], [width, height], [0.0, height]];

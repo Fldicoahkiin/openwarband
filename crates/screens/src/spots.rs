@@ -86,7 +86,7 @@ pub struct Touched {
     /// Everything under the pointer: the presentation and the part of each.
     under: Vec<[i64; 2]>,
     /// The control under the pointer, and the one that was pressed and is still held.
-    over: Option<([i64; 2], Zone)>,
+    pub(crate) over: Option<([i64; 2], Zone)>,
     held: Option<([i64; 2], Zone)>,
     /// The part whose list is open.
     open: Option<[i64; 2]>,

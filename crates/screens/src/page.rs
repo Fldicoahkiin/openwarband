@@ -20,7 +20,7 @@ pub type Data = BTreeMap<String, Datum>;
 
 /// What the screens of the engine look like in the original. An author can take these files as a start. The later ones
 /// lie over the others.
-pub const ORIGINAL: [(&str, &str); 14] = [
+pub const ORIGINAL: [(&str, &str); 17] = [
     ("battle", include_str!("../original/battle.lua")),
     ("load_game", include_str!("../original/load_game.lua")),
     ("main_menu", include_str!("../original/main_menu.lua")),
@@ -28,6 +28,9 @@ pub const ORIGINAL: [(&str, &str); 14] = [
     ("menu", include_str!("../original/menu.lua")),
     ("talk", include_str!("../original/talk.lua")),
     ("character", include_str!("../original/character.lua")),
+    ("inventory", include_str!("../original/inventory.lua")),
+    ("party", include_str!("../original/party.lua")),
+    ("divisions", include_str!("../original/divisions.lua")),
     ("notes", include_str!("../original/notes.lua")),
     ("escape", include_str!("../original/escape.lua")),
     ("save_game", include_str!("../original/save_game.lua")),
@@ -72,7 +75,7 @@ const PARTS: [(&str, &[&str]); 11] = [
         "button",
         &[
             "text", "size", "align", "rim", "single", "style", "press", "turn", "on", "over",
-            "off", "drag",
+            "off", "drag", "reads",
         ],
     ),
     ("slider", &["change", "least", "most"]),
@@ -89,7 +92,7 @@ const PARTS: [(&str, &[&str]); 11] = [
         "view",
         &[
             "size", "person", "from", "toward", "fov", "sun", "shines", "ambient", "action",
-            "without", "tableau", "value",
+            "without", "tableau", "value", "item", "modifier",
         ],
     ),
 ];
@@ -369,22 +372,25 @@ fn text(value: &Value, name: &str, given: &Given, speech: &Speech) -> Answer<Str
     }
 }
 
-/// The texts of the game have `%d` and `%s` where something is put in, and `%%` for the sign itself.
-fn put_in(text: &str, values: &[String]) -> String {
+/// The texts of the game have `%d`, `%s` and the like where something is put in, and `%%` for the sign itself.
+pub fn put_in(text: &str, values: &[String]) -> String {
     if values.is_empty() {
         return text.to_owned();
     }
     let mut out = String::with_capacity(text.len());
     let (mut letters, mut values) = (text.chars(), values.iter());
     while let Some(letter) = letters.next() {
-        match (letter, letters.clone().next()) {
-            ('%', Some('d' | 's')) => {
-                letters.next();
-                out.extend(values.next().map(String::as_str));
-            }
-            ('%', Some('%')) => {
+        // Some say how many digits they want, such as `%2.1f`.
+        let mut after = letters.clone();
+        let kind = after.find(|own| !own.is_ascii_digit() && *own != '.');
+        match (letter, letters.clone().next(), kind) {
+            ('%', Some('%'), _) => {
                 letters.next();
                 out.push('%');
+            }
+            ('%', _, Some('d' | 's' | 'f' | 'c')) => {
+                letters = after;
+                out.extend(values.next().map(String::as_str));
             }
             _ => out.push(letter),
         }
@@ -677,6 +683,7 @@ impl Making<'_> {
         let scale = get("scale").map(|v| pair(v, "scale", given)).transpose()?.flatten();
         let lies = get("lies").map(|v| pair(v, "lies", given)).transpose()?.flatten();
         let tooltip = get("tooltip").map(|v| text(v, "tooltip", given, self.speech)).transpose()?;
+        let reads = get("reads").map(|v| text(v, "reads", given, self.speech)).transpose()?;
 
         let made = self.screen.create(kind, &written);
         let made = made.map_err(|why| Problem::new(value.line, why))?;
@@ -720,6 +727,9 @@ impl Making<'_> {
         }
         if let Some(write) = write {
             self.screen.writes.insert(made, write);
+        }
+        if let Some(reads) = reads {
+            self.screen.reads.insert(made, reads);
         }
         if let Some(turn) = turn {
             self.screen.turns.insert(made, turn);
@@ -941,8 +951,18 @@ fn view(
         Some(Value { kind: Is::Text(name), .. }) => filled(name, given),
         Some(value) => return Err(wrong(value, "action", "a text", "文字")),
     };
-    let view = |person| View { person: person as i64, lens, ambient, sun, action, left_out };
-    Ok(person.map(view))
+    let whole = |name: &str| -> Answer<Option<i64>> {
+        let number = table.get(name).map(|value| number(value, name, given)).transpose()?;
+        Ok(number.flatten().map(|number| number as i64))
+    };
+    let view = |person, item| View { person, item, lens, ambient, sun, action, left_out };
+    if table.get("item").is_some() {
+        // A place without anything has a number below 0, or none.
+        let item = whole("item")?.filter(|item| *item >= 0);
+        let modifier = whole("modifier")?.unwrap_or(0);
+        return Ok(item.map(|item| view(-1, Some([item, modifier]))));
+    }
+    Ok(person.map(|person| view(person as i64, None)))
 }
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -1010,7 +1030,7 @@ fn lying([heading, tilt]: Place, at: Place) -> [[f32; 3]; 3] {
 
 /// The frame of a button, if it has one.
 fn style(table: &Table) -> Answer<Option<Kind>> {
-    const STYLES: [(&str, Kind); 13] = [
+    const STYLES: [(&str, Kind); 14] = [
         ("medium", Kind::Styled("medium")),
         ("long", Kind::Styled("long")),
         ("short", Kind::Styled("short")),
@@ -1023,6 +1043,7 @@ fn style(table: &Table) -> Answer<Option<Kind>> {
         ("plus", Kind::Styled("plus")),
         ("member", Kind::Styled("member")),
         ("slot", Kind::Styled("slot")),
+        ("worn", Kind::Styled("worn")),
         ("map", Kind::Styled("map_button")),
     ];
     let Some(value) = table.get("style") else { return Ok(None) };
