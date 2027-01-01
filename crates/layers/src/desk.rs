@@ -475,7 +475,12 @@ impl Desk {
             let what = say!("there is no command `{name}`", "没有 `{name}` 这个命令");
             Problem::new(0, what).hint(meant(name, known))
         })?;
-        let asks = matches!(who, Who::Plugin(_)) && command.needs == Needs::Choose;
+        let asks = match who {
+            Who::Player => false,
+            // It reads a folder anywhere, and the player has to see which one before anything looks at it.
+            Who::Agent { .. } => name == "import" && who.may(command.needs),
+            Who::Plugin(_) => command.needs == Needs::Choose,
+        };
         if !who.may(command.needs) && !asks {
             let what = say!("`{name}` is not allowed from here", "这里不能用 `{name}`");
             return Err(Problem::new(0, what).hint(say!(
@@ -619,7 +624,16 @@ impl Desk {
             );
             return Err(Problem::new(0, what).hint(hint));
         }
-        let answer = self.carry_out(name, rest, plan)?;
+        let mut answer = self.carry_out(name, rest, plan)?;
+        if name == "import"
+            && let Some(id) = answer.get("plugin").and_then(Value::as_str).map(str::to_owned)
+        {
+            // Code of others may have waited for it. Whoever asked can ask for that as well.
+            let plan = Plan { order: self.switched(&id, false)?, setup: setup.clone() };
+            self.follow("off", &id, &plan)?;
+            let next = say!("it is off; `on {id}` switches it on", "它现在关着，用 `on {id}` 打开");
+            answer.insert("next".into(), sentence(next));
+        }
         // Another setup may be the present one now, but this one was meant.
         setup.write_down(&format!("{}, with the player's consent", wish.by), &line)?;
         setup.drop_wish(number)?;
@@ -683,7 +697,9 @@ impl Desk {
                         say!("there is no folder for plugins", "没有放插件的文件夹"),
                     ));
                 };
-                import(&self.base(), &folder, plugins)
+                let answer = import(&self.base(), &folder, plugins)?;
+                self.look_again();
+                Ok(answer)
             }
             _ => {
                 check_name(rest)?;

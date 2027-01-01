@@ -352,7 +352,7 @@ On the command line it is `openwarband layers COMMAND`, in Lua `plugin.layers("C
 
 Switches and orders count from the next start.
 
-The Lua code of a plugin can only look. `plugin.layers("off other")` changes nothing and leaves a request, which is carried out after the player has said `agree` on the command line. AI has the tool only with `test` access, and `export` and `import` need `editor`. AI also only leaves a request when its command would switch on a plugin with code, or make one loadable that could not be loaded before: by switching on what it needs or off what stands in its way, by another order, or by another setup. In `asked`, `runs` says which ones they are, and `print` is a fingerprint of all their files. `agree` is only for the player. When a file has changed, the request gets another number, and the old one is void.
+The Lua code of a plugin can only look. `plugin.layers("off other")` changes nothing and leaves a request, which is carried out after the player has said `agree` on the command line. AI has the tool only with `test` access, and `export` and `import` need `editor`. An `import` of AI is always a request, because it names a folder anywhere on the disk; the plugin that comes of it is off. AI also only leaves a request when its command would switch on a plugin with code, or make one loadable that could not be loaded before: by switching on what it needs or off what stands in its way, by another order, or by another setup. In `asked`, `runs` says which ones they are, and `print` is a fingerprint of all their files. `agree` is only for the player. When a file has changed, the request gets another number, and the old one is void.
 
 <a id="export"></a>
 ## A module of its own

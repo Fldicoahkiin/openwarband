@@ -195,6 +195,29 @@ fn an_agent_needs_the_player_to_switch_on_code() {
 }
 
 #[test]
+fn an_agent_needs_the_player_to_import_a_folder_and_what_comes_of_it_is_off() {
+    let small = Small::new("agent-import");
+    small.write("plugins/waiting/plugin.lua", "return { requires = { \"patch\" } }");
+    small.write("plugins/waiting/main.lua", "");
+    small.write("patch/languages/cns/item_kinds.csv", "itm_sword|长剑\n");
+    let mut desk = desk(&small);
+    let agent = Who::Agent { exports: true };
+    // Nobody looks at the folder before the player has agreed, so one that is not there is no mistake yet.
+    let answer = desk.ask(r"import \\server\share", &agent).unwrap();
+    assert!(answer.contains_key("asked"), "{answer:?}");
+    let line = format!("import {}", small.game.join("patch").display());
+    assert!(desk.ask(&line, &agent).unwrap().contains_key("asked"));
+    assert!(!small.game.join("plugins/patch").exists());
+    assert!(desk.ask(&line, &Who::Agent { exports: false }).is_err());
+    assert!(desk.ask(&line, &Who::Plugin("waiting".into())).is_err());
+    ask(&mut desk, "agree 2");
+    assert!(small.game.join("plugins/patch/plugin.lua").is_file());
+    assert!(!is_on(&mut desk, "patch"));
+    // Code has waited for it, and runs only when the player agrees with that too.
+    assert_eq!(waits(&mut desk, "on patch"), Some(json!(["waiting"])));
+}
+
+#[test]
 fn code_that_other_plugins_kept_from_running_needs_the_player_as_well() {
     let small = Small::new("kept");
     // What it needs is off, somebody else stands in its way, and its changes only fit behind those of another one.
