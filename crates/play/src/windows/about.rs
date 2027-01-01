@@ -150,25 +150,17 @@ fn way_to_hold(item: &Item) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// All lines about a thing. `whose` is who would use it, and `trades` says whether the player would buy or sell it, if a
-/// merchant is there.
-pub(super) fn lines(
-    module: &mut Module,
-    thing: Thing,
-    whose: i64,
-    trades: Option<bool>,
-) -> Vec<Data> {
+/// All lines about a thing. `trades` says whether the player would buy it or sell it, if a merchant is there.
+pub(super) fn lines(module: &mut Module, thing: Thing, trades: Option<bool>) -> Vec<Data> {
+    let player = module.machine.state.campaign.player_troop;
     // Scripts say the price and have texts of their own.
     let price = match trades {
         Some(buys) => module.machine.price_over(thing, buys).map_err(|why| why.to_string()),
-        None => {
-            let player = module.machine.state.campaign.player_troop;
-            Ok((module.machine.selling_price(player, thing), false))
-        }
+        None => Ok((module.machine.selling_price(player, thing), false)),
     };
     let texts = module.machine.item_texts(thing.item, thing.modifier);
     let own = module.machine.numbers(thing);
-    let (needed, able, skill) = module.machine.demand(whose, thing);
+    let (needed, able, skill) = module.machine.demand(player, thing);
 
     let module = &*module;
     let mut lines = Lines { module, all: vec![] };
@@ -270,9 +262,7 @@ pub(super) fn lines(
         (itp::UNBALANCED, "ui_unbalanced", "Unbalanced", 0xee_8800),
         (itp::CRUSH_THROUGH, "ui_can_crush_through_blocks", "Can crush through blocks", 0xff_cc00),
     ];
-    // The same bits say something else about other things.
-    for (_, key, usual, colour) in remarks.iter().filter(|own| is_weapon(item) && has(item, own.0))
-    {
+    for (_, key, usual, colour) in remarks.iter().filter(|own| has(item, own.0)) {
         lines.say((key, usual), &[], *colour);
     }
     for (said, colour) in texts {

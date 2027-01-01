@@ -254,10 +254,8 @@ impl Goods {
         let seen = seen.filter(|_| carried.is_none());
         let told = seen.and_then(|place| Some((place, thing(module, place)?)));
         let about = told.map(|(place, own)| {
-            // What counts is who would use it: the player, or the companion who has it on.
-            let whose = if is_companion && !place.is_own { other } else { player(module) };
             let buys = kind == GoodsKind::Trade && !place.is_own;
-            about::lines(module, own, whose, (kind == GoodsKind::Trade).then_some(buys))
+            about::lines(module, own, (kind == GoodsKind::Trade).then_some(buys))
         });
         let about = about.unwrap_or_default();
         all.insert("has_about".to_owned(), flag(!about.is_empty()));

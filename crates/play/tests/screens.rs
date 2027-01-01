@@ -899,7 +899,7 @@ fn wares() -> String {
             [0, 0, 0, 0, 0, 99, 20, 53, 4, 35, 0],
         ),
         item("Axe", 2, 5.0, [0, 0, 0, 0, 0, 97, 0, 53, 0, 0, 32]),
-        item("Board", 7, 4.5, [0, 18, 0, 0, 290, 86, 80, 43, 0, 0, 0]),
+        item("Board", 7 | NOT_ON_HORSE, 4.5, [0, 18, 0, 0, 290, 86, 80, 43, 0, 0, 0]),
         item("Round", 7, 0.0, [0, 12, 0, 0, 200, 90, 0, 60, 0, 0, 0]),
         item("Bread", 11 | FOOD, 30.0, [50, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0]),
         item("Horse", 1, 0.0, [0, 10, 0, 2, 0, 44, 41, 0, 0, 18, 0]),
@@ -1002,7 +1002,7 @@ fn a_thing_under_the_pointer_is_told_about_line_by_line_as_in_the_original() {
     assert_eq!(
         rest(about(3, 120)),
         format!(
-            "(120 / 290), {price}, Weight: 4.5 0.022 FFFFFF, Resistance: 18, Size: 43x80, Speed rating: 86"
+            "(120 / 290), {price}, Weight: 4.5 0.022 FFFFFF, Resistance: 18, Size: 43x80, Speed rating: 86, Cannot be used on horseback 0.024 FF6600"
         )
     );
     assert_eq!(
