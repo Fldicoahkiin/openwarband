@@ -743,7 +743,7 @@ impl Machine {
             }
         }
         if let Some(looks) = people.looks {
-            self.state.campaign.looks = looks;
+            self.state.campaign.own_dna = looks;
         }
         for (troop, gold) in people.gold {
             self.state.campaign.troop_mut(troop).into_iter().for_each(|own| own.gold = gold);

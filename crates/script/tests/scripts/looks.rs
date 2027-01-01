@@ -15,7 +15,7 @@ type Table = Vec<Vec<u32>>;
 
 fn table(machine: &Machine) -> Table {
     let file: serde_json::Value = serde_json::from_slice(&machine.save()).unwrap();
-    serde_json::from_value(file["state"]["campaign"]["looks"].clone()).unwrap()
+    serde_json::from_value(file["state"]["campaign"]["own_dna"].clone()).unwrap()
 }
 
 /// The player leads a companion, five soldiers of troop 2 and four of troop 3, and three prisoners of troop 2. Place 7 of row
@@ -28,7 +28,7 @@ fn begin(name: &str, module: Module) -> (Machine, impl Fn(&Machine, &str) -> i64
     campaign.parties[0].prisoners = members(&[(2, 3)]);
     let mut file: serde_json::Value = serde_json::from_slice(&machine.save()).unwrap();
     let rows: Table = (0..32).map(|row| (0..32).map(|at| row * 1000 + at).collect()).collect();
-    file["state"]["campaign"]["looks"] = serde_json::json!(rows);
+    file["state"]["campaign"]["own_dna"] = serde_json::json!(rows);
     machine.load(&serde_json::to_vec(&file).unwrap()).unwrap();
     (machine, global)
 }

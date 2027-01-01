@@ -58,15 +58,15 @@ fn place(count: i64) -> usize {
 impl State {
     /// The numbers of the player's party. They are drawn when a game begins, and for a saved one that has none.
     pub(crate) fn looks(&mut self) -> &mut Looks {
-        if self.campaign.looks.0.len() != ROWS {
+        if self.campaign.own_dna.0.len() != ROWS {
             self.draw_looks();
         }
-        &mut self.campaign.looks
+        &mut self.campaign.own_dna
     }
 
     pub(crate) fn draw_looks(&mut self) {
         let rows = (0..ROWS).map(|_| [0; IN_ROW].map(|_: u32| self.draw_look())).collect();
-        self.campaign.looks = Looks(rows);
+        self.campaign.own_dna = Looks(rows);
     }
 
     /// The number of a soldier of whom nothing is known.
