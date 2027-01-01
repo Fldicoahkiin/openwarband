@@ -8,9 +8,9 @@ How many operations of the module system each module uses in its scripts, trigge
 
 | Module | Operations it uses | Run | Only recorded, not shown yet | Missing |
 |---|---|---|---|---|
-| Native | 750 | 721 | 29 | 0 |
-| Prophesy of Pendor | 769 | 738 | 31 | 0 |
-| Viking Conquest | 867 | 830 | 37 | 0 |
+| Native | 750 | 720 | 30 | 0 |
+| Prophesy of Pendor | 769 | 737 | 32 | 0 |
+| Viking Conquest | 867 | 829 | 38 | 0 |
 
 No operation that these modules use is missing.
 

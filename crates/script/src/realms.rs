@@ -49,6 +49,18 @@ fn note(m: &mut Machine, v: Given, about: About) -> bool {
 }
 
 impl Machine {
+    /// Whether there are notes about this one. If not, that is written down.
+    pub(crate) fn has_page(&mut self, about: About, which: i64) -> bool {
+        let has = match about {
+            About::Info => usize::try_from(which).is_ok_and(|at| at < self.data.pages.len()),
+            _ => self.state.campaign.has(about, which),
+        };
+        if !has {
+            self.wrong(say!("there are no notes about number {which}", "编号 {which} 没有笔记"));
+        }
+        has
+    }
+
     pub(crate) fn keep_note(&mut self, about: About, which: i64, number: i64, note: Note) -> bool {
         let campaign = &mut self.state.campaign;
         if !campaign.has(about, which) || campaign.notes.set(about, which, number, note) {

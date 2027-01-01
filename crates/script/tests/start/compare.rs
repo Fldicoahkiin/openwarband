@@ -4,7 +4,7 @@
 //! makes, and what this module has written in WSE2, one record on a line. What the records mean is said in
 //! that example.
 
-use openwarband_script::{AT_HAND, Answers, Event, LuaValue, Machine, Thing};
+use openwarband_script::{AT_HAND, Answers, Event, Handed, LuaValue, Machine, Thing};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -64,6 +64,13 @@ fn begin_like(machine: &mut Machine, state: &State) {
         let place = line[1] as usize;
         things.resize(things.len().max(place + 1), None);
         things[place] = Some(Thing { item: line[2], modifier: line[3], amount: 0 });
+    }
+    // A level that was written down counts what somebody's books add, and his own does not.
+    for line in of(22) {
+        let who = [0, line[1], line[0]].map(Handed::Number);
+        let level = machine.call("store_skill_level", &who).unwrap().values[0];
+        let own = &mut machine.state.campaign.troops[line[0] as usize].skills[line[1] as usize];
+        *own -= level - line[2];
     }
 }
 

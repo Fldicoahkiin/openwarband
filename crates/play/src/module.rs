@@ -116,7 +116,7 @@ pub struct Module {
     /// Options that the player has set in this step.
     pub(crate) chosen: Vec<(String, f64)>,
     /// The party that scripts let the view of the map follow from now on.
-    followed: Option<i64>,
+    followed: Option<(i64, bool)>,
     /// The present day in the words of the module, and the hour for which it has been asked.
     date: (i64, String),
     pub(crate) windows: Windows,
@@ -323,11 +323,12 @@ pub const SHOWN: [&str; 10] = [
 ];
 
 /// Operations that keep something which nobody sees or hears yet.
-pub const KEPT: [&str; 11] = [
+pub const KEPT: [&str; 12] = [
     "agent_play_sound",
     "agent_set_footstep_sound",
     "agent_set_voice_sound",
     "agent_stop_sound",
+    "cur_agent_set_banner_tableau_material",
     "item_set_horse_blood_color",
     "item_set_horse_blood_particles",
     "play_sound_at_position",
@@ -515,7 +516,7 @@ impl Module {
         self.window
     }
 
-    pub(crate) fn take_followed(&mut self) -> Option<i64> {
+    pub(crate) fn take_followed(&mut self) -> Option<(i64, bool)> {
         self.followed.take()
     }
 
@@ -1028,9 +1029,8 @@ impl Module {
                 None
             }
             Told::Asked { operation: "set_camera_follow_party", values } => {
-                if let Some(Handed::Number(party)) = values.first() {
-                    *followed = Some(*party);
-                }
+                let at_once = wishes::number(&values, 1).unwrap_or(0) != 0;
+                *followed = Some((wishes::number(&values, 0)?, at_once));
                 None
             }
             _ => None,

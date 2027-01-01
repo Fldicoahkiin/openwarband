@@ -662,8 +662,11 @@ impl Overlook {
             self.follows = Some(module.machine.state.campaign.main_party);
             self.arrive(&module.machine);
         }
-        if let Some(party) = module.take_followed() {
+        if let Some((party, at_once)) = module.take_followed() {
             self.follows = Some(party);
+            if at_once {
+                self.arrive(&module.machine);
+            }
         }
         let free = module.is_free();
         if free {

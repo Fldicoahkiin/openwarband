@@ -521,6 +521,153 @@ const PLAIN: &[Row] = &[
         "str_store_string s0 \"old\";str_store_savegame_md5 s0 77;str_store_savegame_md5 128 0",
         "s0= says",
     ),
+    (
+        "face_keys_get_hair",
+        "assign $c 7;face_keys_get_hair $a \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_get_hair $c s128",
+        "$a=5 $c=7 says",
+    ),
+    (
+        "face_keys_set_hair",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_hair s1 70",
+        "s1=00000075090420c6300000000000000560000000000000010000000000000000",
+    ),
+    (
+        "face_keys_set_hair",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_hair s1 -1;face_keys_set_hair s128 1",
+        "s1=00000075090420ff300000000000000560000000000000010000000000000000 says",
+    ),
+    (
+        "face_keys_get_beard",
+        "assign $c 7;face_keys_get_beard $a \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_get_beard $c s128",
+        "$a=3 $c=7 says",
+    ),
+    (
+        "face_keys_set_beard",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_beard s1 68",
+        "s1=0000007509042105300000000000000560000000000000010000000000000000",
+    ),
+    (
+        "face_keys_set_beard",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_beard s1 -1;face_keys_set_beard s128 1",
+        "s1=0000007509042fc5300000000000000560000000000000010000000000000000 says",
+    ),
+    (
+        "face_keys_get_face_texture",
+        "assign $c 7;face_keys_get_face_texture $a \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_get_face_texture $c s128",
+        "$a=2 $c=7 says",
+    ),
+    (
+        "face_keys_set_face_texture",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_face_texture s1 67",
+        "s1=00000075090430c5300000000000000560000000000000010000000000000000",
+    ),
+    (
+        "face_keys_set_face_texture",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_face_texture s1 -1;face_keys_set_face_texture s128 1",
+        "s1=000000750907f0c5300000000000000560000000000000010000000000000000 says",
+    ),
+    (
+        "face_keys_get_hair_texture",
+        "assign $c 7;face_keys_get_hair_texture $a \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_get_hair_texture $c s128",
+        "$a=1 $c=7 says",
+    ),
+    (
+        "face_keys_set_hair_texture",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_hair_texture s1 66",
+        "s1=00000075090820c5300000000000000560000000000000010000000000000000",
+    ),
+    (
+        "face_keys_set_hair_texture",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_hair_texture s1 -1;face_keys_set_hair_texture s128 1",
+        "s1=0000007509fc20c5300000000000000560000000000000010000000000000000 says",
+    ),
+    (
+        "face_keys_get_hair_color",
+        "assign $c 7;face_keys_get_hair_color $a \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_get_hair_color $c s128",
+        "$a=9 $c=7 says",
+    ),
+    (
+        "face_keys_set_hair_color",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_hair_color s1 74",
+        "s1=000000750a0420c5300000000000000560000000000000010000000000000000",
+    ),
+    (
+        "face_keys_set_hair_color",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_hair_color s1 -1;face_keys_set_hair_color s128 1",
+        "s1=000000753f0420c5300000000000000560000000000000010000000000000000 says",
+    ),
+    (
+        "face_keys_get_age",
+        "assign $c 7;face_keys_get_age $a \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_get_age $c s128",
+        "$a=20 $c=7 says",
+    ),
+    (
+        "face_keys_set_age",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_age s1 85",
+        "s1=00000075490420c5300000000000000560000000000000010000000000000000",
+    ),
+    (
+        "face_keys_set_age",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_age s1 -1;face_keys_set_age s128 1",
+        "s1=0000007fc90420c5300000000000000560000000000000010000000000000000 says",
+    ),
+    (
+        "face_keys_get_skin_color",
+        "assign $c 7;face_keys_get_skin_color $a \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_get_skin_color $c s128",
+        "$a=7 $c=7 says",
+    ),
+    (
+        "face_keys_set_skin_color",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_skin_color s1 72",
+        "s1=00000085090420c5300000000000000560000000000000010000000000000000",
+    ),
+    (
+        "face_keys_set_skin_color",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_skin_color s1 -1;face_keys_set_skin_color s128 1",
+        "s1=000003f5090420c5300000000000000560000000000000010000000000000000 says",
+    ),
+    (
+        "face_keys_get_morph_key",
+        "assign $d 9;assign $e 9;str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_get_morph_key $a s1 0;face_keys_get_morph_key $b s1 20;face_keys_get_morph_key $c s1 41;face_keys_get_morph_key $d s1 42;face_keys_get_morph_key $e s1 -1",
+        "$a=5 $b=3 $c=6 $d=9 $e=9",
+    ),
+    (
+        "face_keys_set_morph_key",
+        "str_store_string s1 \"00000075090420c5300000000000000560000000000000010000000000000000\";face_keys_set_morph_key s1 0 8;face_keys_set_morph_key s1 21 -1;face_keys_set_morph_key s1 42 3;face_keys_set_morph_key s1 -1 3",
+        "s1=00000075090420c5300000000000000060000000000000070000000000000000",
+    ),
+    ("face_keys_set_morph_key", "face_keys_set_morph_key s128 0 1", "says"),
+    (
+        "position_rotate_y",
+        "position_rotate_y 1 90;set_fixed_point_multiplier 100;position_move_x 1 200;position_get_z $a 1;position_get_x $b 1",
+        "$a=-200 $b=0",
+    ),
+    (
+        "position_rotate_y",
+        "position_rotate_z 1 90;position_rotate_y 1 90 1;set_fixed_point_multiplier 100;position_move_y 1 200;position_get_z $a 1;position_get_y $b 1",
+        "$a=200 $b=0",
+    ),
+    ("position_rotate_y", "position_rotate_y 128 90;position_rotate_y -1 90", "says"),
+    (
+        "position_rotate_x_floating",
+        "set_fixed_point_multiplier 100;position_rotate_x_floating 1 9000;position_move_y 1 200;position_get_z $a 1;position_get_y $b 1",
+        "$a=200 $b=0",
+    ),
+    (
+        "position_rotate_x_floating",
+        "set_fixed_point_multiplier 100;position_rotate_z 1 90;position_rotate_x_floating 1 9000 1;position_move_x 1 200;position_get_z $a 1;position_rotate_x_floating 128 1",
+        "$a=200 says",
+    ),
+    (
+        "position_rotate_y_floating",
+        "set_fixed_point_multiplier 100;position_rotate_y_floating 1 9000;position_move_x 1 200;position_get_z $a 1;position_rotate_y_floating 128 1",
+        "$a=-200 says",
+    ),
+    (
+        "str_encode_url",
+        "str_store_string s1 \"a b/1\";str_encode_url s1;str_encode_url s128",
+        "s1=a%20b%2F1 says",
+    ),
 ];
 
 #[test]
@@ -1508,6 +1655,34 @@ const MAP: &[Row] = &[
     ("set_quest_progression", "set_quest_progression 9 5", "says"),
     ("start_encounter", "start_encounter 77", "says"),
     ("encounter_attack", "encounter_attack;add_gold_to_party 100 1;party_get_slot $a 1 0", "$a=0"),
+    ("troop_ensure_inventory_space", "troop_ensure_inventory_space 77 5", "says"),
+    ("troop_sort_inventory", "troop_sort_inventory 77", "says"),
+    (
+        "troop_sort_inventory",
+        "troop_clear_inventory 0;troop_add_item 0 2 0;troop_add_item 0 3 0;troop_add_item 0 1 0;troop_sort_inventory 0;troop_get_inventory_slot $a 0 10;troop_get_inventory_slot $b 0 11;troop_get_inventory_slot $c 0 12;troop_get_inventory_slot $d 0 13",
+        "$a=3 $b=1 $c=2 $d=-1",
+    ),
+    ("party_upgrade_with_xp", "party_upgrade_with_xp 77 100", "says"),
+    ("party_add_xp", "party_add_xp 77 100", "says"),
+    (
+        "add_quest_note_from_dialog",
+        "add_quest_note_from_dialog 0 16 0;add_quest_note_from_dialog 0 -1 0",
+        "",
+    ),
+    ("add_quest_note_from_dialog", "add_quest_note_from_dialog 99 0 0", "says"),
+    ("add_info_page_note_from_dialog", "add_info_page_note_from_dialog 999 0 0", "says"),
+    ("set_camera_follow_party", "set_camera_follow_party 77", "says"),
+    (
+        "troop_set_face_keys",
+        "troop_set_face_keys 1 \"00000075090420c5300000000000000560000000000000010000000000000000\";str_store_troop_face_keys s1 1;troop_set_face_keys 1 \"0000000000000000100000000000000650000000000000035c02409057000000\" 1;str_store_troop_face_keys s2 1;str_store_troop_face_keys s3 1 1",
+        "s1=00000075090420c5300000000000000560000000000000010000000000000000 s2=00000075090420c5300000000000000560000000000000010000000000000000 s3=0000000000000000100000000000000650000000000000035c02409057000000",
+    ),
+    (
+        "troop_set_face_keys",
+        "troop_set_face_keys 77 \"00000075090420c5300000000000000560000000000000010000000000000000\"",
+        "says",
+    ),
+    ("troop_set_face_keys", "troop_set_face_keys 1 s128", "says"),
 ];
 
 #[test]
@@ -1693,6 +1868,22 @@ const SCENE: &[Row] = &[
     ("finish_mission", "finish_mission 99999999999", ""),
     ("question_box", "question_box s128", "says"),
     ("context_menu_add_item", "context_menu_add_item s128 1", "says"),
+    (
+        "set_spawn_effector_scene_prop_id",
+        "set_spawn_effector_scene_prop_id 19 1;set_spawn_effector_scene_prop_id 19 -1;set_spawn_effector_scene_prop_id 20 1;set_spawn_effector_scene_prop_id -1 1",
+        "",
+    ),
+    ("set_spawn_effector_scene_prop_id", "set_spawn_effector_scene_prop_id 0 99", "says"),
+    (
+        "cur_agent_set_banner_tableau_material",
+        "cur_agent_set_banner_tableau_material 999 0",
+        "says",
+    ),
+    (
+        "add_point_light_to_entity",
+        "set_current_color 100 100 100;add_point_light_to_entity -1 5;add_point_light_to_entity 5 -1;add_point_light_to_entity 5 5 -3",
+        "says",
+    ),
 ];
 
 #[test]
@@ -1976,6 +2167,60 @@ const HOSTED: &[Row] = &[
         "str_store_string s1 \"old\";str_store_multiplayer_profile_face_keys s1 9;str_store_multiplayer_profile_face_keys 128 0",
         "s1=old says",
     ),
+    ("multiplayer_send_message_to_player", "multiplayer_send_message_to_player 9 1", "says"),
+    ("multiplayer_send_2_int_to_player", "multiplayer_send_2_int_to_player 9 1 2 3", "says"),
+    ("multiplayer_send_3_int_to_player", "multiplayer_send_3_int_to_player 9 1 2 3 4", "says"),
+    ("multiplayer_send_4_int_to_player", "multiplayer_send_4_int_to_player 9 1 2 3 4 5", "says"),
+    ("multiplayer_send_string_to_player", "multiplayer_send_string_to_player 9 1 \"x\"", "says"),
+    (
+        "multiplayer_send_string_to_player",
+        "multiplayer_send_string_to_player 2 1 \"x\";multiplayer_send_4_int_to_player 1 1 2 3 4 5",
+        "",
+    ),
+    (
+        "player_add_spawn_item",
+        "player_add_spawn_item 2 9 1;player_get_item_id $a 2 9;player_add_spawn_item 2 10 1;player_add_spawn_item 2 -1 1",
+        "$a=1",
+    ),
+    (
+        "player_add_spawn_item",
+        "player_add_spawn_item 2 0 1;player_add_spawn_item 2 0 999;player_get_item_id $a 2 0",
+        "$a=1 says",
+    ),
+    ("player_add_spawn_item", "player_add_spawn_item 9 0 1", "says"),
+    (
+        "player_get_item_id",
+        "assign $a 7;player_get_item_id $a 2 10;player_get_item_id $a 2 -1;player_get_item_id $b 2 0",
+        "$a=7 $b=-1",
+    ),
+    ("player_get_item_id", "assign $a 7;player_get_item_id $a 9 0", "$a=7 says"),
+    (
+        "multiplayer_set_my_troop",
+        "multiplayer_set_my_troop 2;multiplayer_get_my_troop $a;multiplayer_set_my_troop -2;multiplayer_get_my_troop $b;multiplayer_set_my_troop -1;multiplayer_get_my_troop $c",
+        "$a=2 $b=2 $c=-1",
+    ),
+    (
+        "server_set_control_block_dir",
+        "server_set_control_block_dir 1;server_set_control_block_dir 2;server_get_control_block_dir $a;server_set_control_block_dir 0;server_set_control_block_dir -1;server_get_control_block_dir $b",
+        "$a=1 $b=0",
+    ),
+    (
+        "server_set_max_num_players",
+        "server_set_max_num_players 50 60;server_set_max_num_players 1;server_set_max_num_players 9999;server_set_max_num_players 40 30;server_get_max_num_players $a",
+        "$a=50",
+    ),
+    ("server_get_anti_cheat", "server_set_anti_cheat 1;server_get_anti_cheat $a", "$a=0"),
+    ("server_set_anti_cheat", "server_set_anti_cheat 1", ""),
+    (
+        "player_set_face_keys",
+        "player_set_face_keys 2 \"00000075090420c5300000000000000560000000000000010000000000000000\";str_store_player_face_keys s1 2;player_set_face_keys 2 \"00000075090420c53000000000000005600000000000000100000000000000000\";player_set_face_keys 2 \"12\";str_store_player_face_keys s2 2",
+        "s1=00000075090420c5300000000000000560000000000000010000000000000000 s2=00000075090420c5300000000000000560000000000000010000000000000000 says",
+    ),
+    (
+        "player_set_face_keys",
+        "player_set_face_keys 9 \"00000075090420c5300000000000000560000000000000010000000000000000\";player_set_face_keys 2 s128",
+        "says",
+    ),
 ];
 
 #[test]
@@ -2170,6 +2415,12 @@ const SHOWN: &[Row] = &[
     ("reload_item_kinds", "reload_item_kinds 1 s128;reload_item_kinds 1 \"../x\"", "says"),
     ("reload_troops", "reload_troops 1 s128;reload_troops 1 \"..\"", "says"),
     ("reload_parties", "reload_parties 1 \"c:x\"", "says"),
+    (
+        "overlay_set_container_overlay",
+        "create_text_overlay $n \"in\";overlay_set_container_overlay $n 4;overlay_set_container_overlay $n -1",
+        "",
+    ),
+    ("overlay_set_container_overlay", "overlay_set_container_overlay 1 0", "says"),
 ];
 
 #[test]

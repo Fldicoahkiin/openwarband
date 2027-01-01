@@ -115,13 +115,11 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     // Answers come as soon as somebody brings them.
     ("process_advanced_url_messages", |_, _| true),
     ("str_encode_url", |m, v| {
-        let register = usize::try_from(m.get(v, 0)).ok();
-        let Some(text) = register.and_then(|at| m.state.strings.get(at)) else { return true };
-        if m.claim(&[text.len()], 3).is_none() {
+        let Some(register) = m.known_register(v, 0) else { return true };
+        if m.claim(&[m.state.strings[register].len()], 3).is_none() {
             return false;
         }
-        let encoded = register.and_then(|at| m.state.strings.get(at)).map(|text| encoded(text));
-        m.put_text(v, 0, encoded.unwrap_or_default());
+        m.state.strings[register] = encoded(&m.state.strings[register]);
         true
     }),
 ];

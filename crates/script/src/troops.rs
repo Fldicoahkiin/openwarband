@@ -1,7 +1,7 @@
 //! Operations with troops and what they have.
 
 use crate::{
-    campaign::{AT_HAND, Thing, Troop},
+    campaign::{AT_HAND, Data, Thing, Troop},
     chance::Wanted,
     machine::{Does, Given, Machine},
     parameters::Rules,
@@ -26,6 +26,8 @@ const POLEARM: [i64; 1] = [4];
 const BLADES: [i64; 2] = [2, 3];
 const HANDS: usize = 4;
 
+/// `itp_unique` in `header_items.py`: it is not taken away to make room.
+const UNIQUE: i64 = 0x1000;
 /// `itp_two_handed` in `header_items.py`: no shield goes with it.
 const TWO_HANDED: i64 = 0x20_0000;
 
@@ -62,6 +64,9 @@ const CLASSES: i64 = 9;
 /// A skill has four bits in the files.
 const HIGHEST_SKILL: i64 = 15;
 const MOST_PROFICIENCY: i64 = 999;
+
+/// Places that are drawn at most when room is made in the baggage.
+const MOST_DRAWS: usize = 200;
 
 impl Troop {
     /// How many places it has, those at hand included.
@@ -136,15 +141,35 @@ impl Troop {
         self.is_hero() && 100 - self.hurt < least
     }
 
-    /// Takes things out of the baggage, the last ones first, until so many places are empty. Those for what it
-    /// wears count as well, so a merchant with ten levels of inventory management has a hundred.
-    pub(crate) fn make_room(&mut self, wanted: usize, rules: &Rules) {
-        let full = self.things.iter().flatten().count();
-        let keep = self.places(rules).saturating_sub(wanted);
-        let baggage = self.things.iter_mut().skip(AT_HAND).rev();
-        baggage.filter(|place| place.is_some()).take(full.saturating_sub(keep)).for_each(|place| {
-            *place = None;
-        });
+    /// Takes things out of the baggage until so many places are empty, but for those that `stays` keeps. Those for what it
+    /// wears count as well, so a merchant with ten levels of inventory management has a hundred. `draw` gives one of so
+    /// many places, and after too many draws the rest stays. Says whether anything had to go.
+    pub(crate) fn make_room(
+        &mut self,
+        wanted: usize,
+        places: usize,
+        stays: impl Fn(&Thing) -> bool,
+        mut draw: impl FnMut(i64) -> i64,
+    ) -> bool {
+        self.things.resize(self.things.len().max(places), None);
+        for draws in 0..MOST_DRAWS {
+            let empty = self.things[..places].iter().filter(|own| own.is_none()).count();
+            if empty >= wanted || places <= AT_HAND {
+                return draws > 0;
+            }
+            let place = AT_HAND + draw((places - AT_HAND) as i64) as usize;
+            self.things[place] = self.things[place].filter(&stays);
+        }
+        true
+    }
+
+    /// The dearest things come first, and of those that cost the same the one with the lower number.
+    fn sort_baggage(&mut self, data: &Data) {
+        let order = |thing: &Option<Thing>| {
+            let price = thing.map_or(0, |thing| data.price(thing) as i64);
+            (thing.is_none(), std::cmp::Reverse(price), thing.map(|thing| thing.item))
+        };
+        self.things.get_mut(AT_HAND..).unwrap_or_default().sort_by_key(order);
     }
 
     /// Puts something into the first empty place of the baggage. False if there is none.
@@ -493,14 +518,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let does = m.get(v, 1) != 0;
         change(m, v, |troop| troop.equips_itself = does)
     }),
-    // The dearest things come first, and of those that cost the same the one with the lower number.
     ("troop_sort_inventory", |m, v| {
         let data = m.data.clone();
-        let order = |thing: &Option<Thing>| {
-            let price = thing.map_or(0, |thing| data.price(thing) as i64);
-            (thing.is_none(), std::cmp::Reverse(price), thing.map(|thing| thing.item))
-        };
-        change(m, v, |troop| troop.things.get_mut(AT_HAND..).unwrap_or_default().sort_by_key(order))
+        if m.has(Kind::Troop, v, 0) {
+            troop_mut(m, v, 0).into_iter().for_each(|troop| troop.sort_baggage(&data));
+        }
+        true
     }),
     ("troop_remove_item", |m, v| {
         let item = m.get(v, 1);
@@ -584,9 +607,21 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("troop_get_xp", |m, v| store(m, v, troop(m, v, 1).map(|troop| troop.experience))),
     ("troop_ensure_inventory_space", |m, v| {
+        if !m.has(Kind::Troop, v, 0) {
+            return true;
+        }
         let wanted = usize::try_from(m.get(v, 1)).unwrap_or(0);
-        let rules = m.rules;
-        troop_mut(m, v, 0).into_iter().for_each(|troop| troop.make_room(wanted, &rules));
+        let (rules, data) = (m.rules, m.data.clone());
+        let Some(mut troop) = troop_mut(m, v, 0).map(std::mem::take) else { return true };
+        let stays = |thing: &Thing| {
+            let item = usize::try_from(thing.item).ok().and_then(|at| data.items.get(at));
+            item.is_some_and(|item| item.flags & UNIQUE != 0)
+        };
+        let draw = |places| m.state.random_between(0, places);
+        if troop.make_room(wanted, troop.places(&rules), stays, draw) {
+            troop.sort_baggage(&data);
+        }
+        troop_mut(m, v, 0).into_iter().for_each(|own| *own = std::mem::take(&mut troop));
         true
     }),
     ("troop_raise_attribute", |m, v| {

@@ -457,14 +457,15 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("party_upgrade_with_xp", |m, v| {
         let party = m.get(v, 0);
-        if !m.answered(party) {
-            m.teach_party(party, m.get(v, 1));
-            m.upgrade_party(party, m.get(v, 2));
+        if m.has(Kind::Party, v, 0) && !m.answered(party) {
+            m.raise_party(party, m.get(v, 1), m.get(v, 2));
         }
         true
     }),
     ("party_add_xp", |m, v| {
-        m.teach_party(m.get(v, 0), m.get(v, 1));
+        if m.has(Kind::Party, v, 0) {
+            m.teach_party(m.get(v, 0), m.get(v, 1));
+        }
         true
     }),
     ("party_add_xp_to_stack", |m, v| {

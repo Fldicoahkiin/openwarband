@@ -316,6 +316,9 @@ fn ask(m: &mut Machine, v: Given, state: i64, on_map: bool) -> bool {
 /// Keeps what was said last as a note.
 fn note(m: &mut Machine, v: Given, about: About) -> bool {
     let (which, number) = (m.get(v, 0), m.get(v, 1));
+    if !m.has_page(about, which) {
+        return true;
+    }
     let hours = (m.get(v, 2) != 0).then_some(m.state.campaign.hours);
     let text = m.state.campaign.shown.talk.as_ref().map_or("", |talk| &talk.text).to_owned();
     m.keep_note(about, which, number, Note { text, hours })

@@ -196,9 +196,65 @@ fn soldiers_share_experience_and_become_something_better() {
         module,
         "party_clear p_2\nparty_add_members p_2 trp_1 1\nparty_add_members p_2 trp_2 9\nparty_add_xp p_2 1000\nparty_stack_get_experience $a p_2 1\nparty_stack_get_num_upgradeable $b p_2 1\ntroop_get_xp $c trp_1\nparty_add_xp_to_stack p_2 1 50\nparty_stack_get_experience $d p_2 1\nparty_upgrade_with_xp p_2 0 1\nparty_count_members_of_type $e p_2 trp_3\nparty_get_num_companion_stacks $f p_2\nparty_add_members p_2 trp_2 10\nparty_upgrade_with_xp p_2 400 0\nparty_count_members_of_type $g p_2 trp_2",
     );
-    let found = ["$a", "$b", "$c", "$d", "$e", "$f", "$g"].map(|name| global(&machine, name));
-    // Nine of ten get 900 of 1000, which is enough for all nine. Of the next 400, ten of twenty get 200.
-    assert_eq!(found, [900, 9, 100, 950, 9, 2, 8]);
+    let found = ["$a", "$b", "$c", "$d", "$e", "$f"].map(|name| global(&machine, name));
+    // The lady in the first row has ten shares and each of the nine one: 9000 / 19 and 10000 / 19.
+    assert_eq!(found, [473, 4, 526, 523, 5, 3]);
+    // Of the next 400, fourteen of 22 shares are for the recruits, a quarter more or less: 190 to 318, and 23 are left.
+    assert!([11, 12].contains(&global(&machine, "$g")));
+}
+
+/// Troops that are no heroes, by their levels, each of which can become the first of them.
+fn soldiers(levels: &'static [i64]) -> Module {
+    Module::default().file("troops.txt", |_| {
+        let troop = |flags: i64, level: i64, better: i64| {
+            format!(
+                "trp_{level} man men 0 {flags} 0 0 1 {better} 0\n  {}\n  7 6 5 4 {level}\n 10 20 30 40 50 60 70\n0 0 0 0 0 0 \n  0 0 0 0 0 0 0 0 \n\n",
+                "-1 0 ".repeat(64)
+            )
+        };
+        let all: String = levels.iter().map(|level| troop(0, *level, 1)).collect();
+        format!("troopsfile version 2\n{} \n{}{all}", levels.len() + 1, troop(16, 5, 0))
+    })
+}
+
+#[test]
+fn a_module_without_a_script_for_it_has_the_prices_of_the_original() {
+    let script = "assign $at 0\nparty_clear p_2\ntry_for_range :troop 1 5\nparty_add_members p_2 :troop 100\ntry_end\nparty_add_xp_to_stack p_2 0 100000000\nparty_add_xp_to_stack p_2 1 100000000\nparty_add_xp_to_stack p_2 2 100000000\nparty_add_xp_to_stack p_2 3 100000000\nparty_stack_get_experience $a p_2 0\nparty_stack_get_experience $b p_2 1\nparty_stack_get_experience $c p_2 2\nparty_stack_get_experience $d p_2 3";
+    // What a row has beyond the price for all of its hundred men is lost.
+    let wanted = [("$a", 4_300), ("$b", 17_400), ("$c", 77_600), ("$d", 344_300)];
+    gives("prices", soldiers(&[1, 10, 20, 30]), script, wanted);
+}
+
+#[test]
+fn a_script_is_asked_once_for_the_price_of_each_row() {
+    let module =
+        soldiers(&[1, 10]).script("game_get_upgrade_xp", "val_add $asked 1\nassign reg0 10");
+    let script = "party_clear p_2\nparty_add_members p_2 1 20\nparty_add_members p_2 2 20\nparty_upgrade_with_xp p_2 4000 1\nassign $upgrading $asked\nparty_count_members_of_type $players p_2 1\nparty_add_members p_2 1 20\nassign $asked 0\nparty_add_xp p_2 100";
+    let wanted = [("$upgrading", 2), ("$players", 40), ("$asked", 1)];
+    gives("asked", module, script, wanted);
+}
+
+#[test]
+fn room_is_made_at_random_places_and_what_is_left_is_sorted() {
+    let script = "troop_clear_inventory trp_1\ntry_for_range :unused 0 100\ntroop_add_item trp_1 itm_3 0\ntroop_add_item trp_1 itm_5 0\ntroop_add_item trp_1 itm_1 0\ntry_end\nstore_free_inventory_capacity $full trp_1\ntroop_ensure_inventory_space trp_1 25\nstore_free_inventory_capacity $free trp_1";
+    let (machine, global) = after("room", Module::default(), script);
+    // The ten places for what she wears are empty and count as well.
+    assert_eq!(["$full", "$free"].map(|name| global(&machine, name)), [0, 15]);
+    let baggage = &machine.state.campaign.troops[1].things[10..];
+    let items: Vec<_> = baggage.iter().map(|own| own.as_ref().map(|own| own.item)).collect();
+    let left = items.iter().flatten().count();
+    // A dress for 500, grain for 30, a dress for 10, and then nothing.
+    let order = |item: &Option<i64>| {
+        item.map_or(3, |item| [3, 5, 1].iter().position(|own| *own == item).unwrap())
+    };
+    assert!(items.iter().map(order).is_sorted(), "{items:?}");
+    // Not only the last or the cheapest ones are gone.
+    let count = |item: i64| items.iter().filter(|own| **own == Some(item)).count();
+    let before = (left + 15) / 3;
+    assert!(count(3) < before && count(1) > 0, "{items:?}");
+    // Where there is enough room, everything stays where it is.
+    let script = "troop_clear_inventory trp_1\ntroop_add_item trp_1 itm_1 0\ntroop_add_item trp_1 itm_3 0\ntroop_ensure_inventory_space trp_1 15\ntroop_get_inventory_slot $a trp_1 10\ntroop_get_inventory_slot $b trp_1 11";
+    gives("enough", Module::default(), script, [("$a", 1), ("$b", 3)]);
 }
 
 #[test]
@@ -444,7 +500,7 @@ fn a_troop_puts_on_the_best_that_it_can_use() {
 
 #[test]
 fn a_game_can_have_its_own_way_of_sharing() {
-    let module = Module::default().script("test", "party_attach_to_party p_1 p_2\nparty_clear p_1\nparty_clear p_2\nparty_clear p_3\nparty_add_members p_3 trp_2 11\ndistribute_party_among_party_group p_3 p_2\nstore_party_size $a p_1\nstore_party_size $b p_2\nparty_add_xp p_1 100\nparty_stack_get_experience $xp p_1 0\nparty_stack_get_troop_dna $dna p_1 0");
+    let module = Module::default().script("test", "party_attach_to_party p_1 p_2\nparty_clear p_1\nparty_clear p_2\nparty_clear p_3\nparty_add_members p_3 trp_2 11\ndistribute_party_among_party_group p_3 p_2\nstore_party_size $a p_1\nstore_party_size $b p_2\nparty_add_xp p_1 10\nparty_stack_get_experience $xp p_1 0\nparty_stack_get_troop_dna $dna p_1 0");
     let (mut machine, global) = open("laws", module);
     // The first one gets everybody, and more than there are is not given.
     machine.laws.share = Law::new("greedy", Arc::new(|_, parties, _| vec![100; parties]));
@@ -453,7 +509,7 @@ fn a_game_can_have_its_own_way_of_sharing() {
     let part = machine.program().named("test").unwrap();
     assert!(machine.run(part, &[]));
     let found = ["$a", "$b", "$xp", "$dna"].map(|name| global(&machine, name));
-    assert_eq!(found, [11, 0, 1100, 2]);
+    assert_eq!(found, [11, 0, 110, 2]);
 }
 
 #[test]

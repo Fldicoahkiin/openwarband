@@ -40,7 +40,7 @@ fn share(people: i64, parties: usize, before: i64) -> Vec<i64> {
     (0..parties as i64).map(|at| people / all + i64::from(next(at) < people % all)).collect()
 }
 
-/// Everybody gets as much.
+/// As much for each share.
 fn teach(more: i64, stack: i64, party: i64) -> i64 {
     (i128::from(more) * i128::from(stack) / i128::from(party.max(1))) as i64
 }

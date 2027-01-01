@@ -455,7 +455,15 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("cur_item_set_tableau_material", |m, v| m.wear(v)),
     ("cur_scene_prop_set_tableau_material", |m, v| m.wear(v)),
     ("cur_map_icon_set_tableau_material", |m, v| m.wear(v)),
-    ("cur_agent_set_banner_tableau_material", |m, v| m.wear(v)),
+    // Nobody draws the banners above people yet.
+    ("cur_agent_set_banner_tableau_material", |m, v| {
+        let number = m.get(v, 0);
+        if usize::try_from(number).is_ok_and(|at| at < m.tables.tableaus.len()) {
+            return true;
+        }
+        m.wrong(say!("there is no tableau {number}", "没有编号是 {number} 的 tableau"));
+        true
+    }),
 ];
 
 fn add_lamp(m: &mut Machine, v: Given, sun: bool) -> bool {

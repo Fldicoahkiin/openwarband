@@ -3,6 +3,7 @@
 use crate::{
     machine::{Does, Given, Machine},
     shown::or,
+    state::Kind,
 };
 use openwarband_words::say;
 use serde::{Deserialize, Serialize};
@@ -23,17 +24,20 @@ pub(crate) enum Part {
 }
 
 const SIX_BITS: u64 = 0x3f;
+/// Hexadecimal digits of a face.
+const DIGITS: usize = 64;
 /// How many parts the first number has.
 const PARTS: u32 = 7;
 
-/// Every number behind the first one has room for so many keys of the shape, three bits each.
+/// The second and the third number have room for so many keys of the shape each, three bits for every one. Nothing uses the
+/// fourth.
 const KEYS: usize = 21;
 
 impl Face {
     /// Reads the text, with or without `0x` before it. One that is no face is none.
     pub fn read(text: &str) -> Option<Self> {
         let digits = text.trim().trim_start_matches("0x");
-        if digits.len() != 64 || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
+        if digits.len() != DIGITS || !digits.bytes().all(|digit| digit.is_ascii_hexdigit()) {
             return None;
         }
         let number = |at: usize| u64::from_str_radix(&digits[at * 16..at * 16 + 16], 16).ok();
@@ -76,7 +80,7 @@ impl Face {
 
     /// Where a key of the shape stands: which number, and how far up.
     fn key(at: i64) -> Option<(usize, u32)> {
-        let at = usize::try_from(at).ok().filter(|at| *at < KEYS * 3)?;
+        let at = usize::try_from(at).ok().filter(|at| *at < KEYS * 2)?;
         Some((at / KEYS + 1, (at % KEYS * 3) as u32))
     }
 }
@@ -106,8 +110,8 @@ impl Machine {
 const ANY_FACE: i64 = 0x8000;
 
 /// The face in the text register that a value names.
-fn face(m: &mut Machine, v: Given, at: usize) -> Option<Face> {
-    let text = m.text(v, at);
+pub(crate) fn face(m: &mut Machine, v: Given, at: usize) -> Option<Face> {
+    let text = m.known_text(v, at)?;
     let face = Face::read(&text);
     if face.is_none() {
         let start: String = text.chars().take(20).collect();
@@ -149,7 +153,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("troop_set_face_keys", |m, v| {
         let (troop, other) = (m.get(v, 0), usize::from(or(m, v, 2, 0) != 0));
-        if let Some(face) = face(m, v, 1)
+        if m.has(Kind::Troop, v, 0)
+            && let Some(face) = face(m, v, 1)
             && let Some(troop) = m.state.campaign.troop_mut(troop)
         {
             troop.faces[other] = face;

@@ -442,8 +442,15 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("overlay_set_container_overlay", |m, v| {
         let (number, container) = (m.get(v, 0), m.get(v, 1));
-        if let Some(screen) = m.screens.active() {
+        let Some(screen) = m.screens.active() else { return true };
+        let scrolls = |part: &Part| matches!(part.kind, Kind::Text(flags) if flags.scrolls());
+        if container == -1 || screen.part(container).is_some_and(scrolls) {
             screen.put_into(number, container);
+        } else {
+            m.wrong(say!(
+                "overlay {container} is no text that scrolls, so nothing can lie in it",
+                "overlay {container} 不是可滚动的文字，不能放进别的部件"
+            ));
         }
         true
     }),

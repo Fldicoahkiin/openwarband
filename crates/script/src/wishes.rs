@@ -59,6 +59,9 @@ fn only_if(
 }
 
 pub(crate) const OPERATIONS: &[(&str, Does)] = &[
+    ("set_camera_follow_party", |m, v| {
+        !m.has(Kind::Party, v, 0) || m.wish("set_camera_follow_party", v)
+    }),
     ("shell_open_url", |m, v| only_if(m, v, "shell_open_url", (0, is_address))),
     ("play_bink_file", |m, v| only_if(m, v, "play_bink_file", (0, is_inside))),
     ("make_screenshot", |m, v| {

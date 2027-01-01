@@ -1,18 +1,27 @@
 //! Experience: which level it makes, and what somebody learns on the way.
 
 use crate::{
-    campaign::{Party, Stack},
+    campaign::{Stack, Troop},
     machine::Machine,
     parameters::Rules,
 };
 
 pub(crate) const HIGHEST: i64 = 63;
 
+/// Shares of the experience that a party gets: of a hero in its first row, of any other hero, and of a soldier.
+const SHARES: [i64; 3] = [10, 3, 1];
+
 impl Rules {
     /// The experience that a level needs.
     pub fn boundary(&self, level: i64) -> i64 {
         let at = usize::try_from(level - 1).unwrap_or(0).min(self.boundaries.len() - 1);
         self.boundaries[at].saturating_mul(self.experience) / 100
+    }
+
+    /// The experience with which a soldier of a level becomes something better, if no script says so.
+    fn price_of_rising(&self, level: i64) -> i64 {
+        let at = usize::try_from(level + 2).unwrap_or(0).min(self.boundaries.len() - 1);
+        (self.boundaries[at] as f64 * 0.006 + 30.0) as i64
     }
 }
 
@@ -33,67 +42,99 @@ impl Machine {
         }
     }
 
+    /// The shares of each row of a party, and all that they are divided by.
+    fn shares(&self, party: i64) -> (Vec<i64>, i64) {
+        let campaign = &self.state.campaign;
+        let members = campaign.party(party).map_or(&[][..], |party| &party.members);
+        let is_hero = |stack: &Stack| campaign.troop(stack.troop).is_some_and(Troop::is_hero);
+        let [first, hero, soldier] = SHARES;
+        let share = |(at, stack): (usize, &Stack)| match (is_hero(stack), at) {
+            (true, 0) => first,
+            (true, _) => hero * stack.count,
+            _ => soldier * stack.count,
+        };
+        let shares: Vec<_> = members.iter().enumerate().map(share).collect();
+        let all = shares.iter().sum::<i64>().max(1);
+        (shares, all)
+    }
+
     /// Shares experience out over a party, by [`crate::CampaignLaws::teach`].
     pub(crate) fn teach_party(&mut self, party: i64, more: i64) {
-        let Some(party_now) = self.state.campaign.party(party) else { return };
-        let (size, stacks) = (Party::size(&party_now.members).max(1), party_now.members.len());
-        for at in 0..stacks {
-            let count = self.state.campaign.party(party).map_or(0, |party| party.members[at].count);
-            let share = (self.laws.teach.run)(more, count, size);
+        let (shares, all) = self.shares(party);
+        for (at, share) in shares.into_iter().enumerate() {
+            let share = (self.laws.teach.run)(more, share, all);
             self.teach_stack(party, at, share);
         }
     }
 
-    pub(crate) fn teach_stack(&mut self, party: i64, at: usize, more: i64) {
-        let stack = self.state.campaign.party(party).and_then(|party| party.members.get(at));
-        let Some(troop) = stack.map(|stack| stack.troop) else { return };
-        if self.state.campaign.troop(troop).is_some_and(|troop| troop.is_hero()) {
-            return self.teach(troop, more);
-        }
-        if let Some(party) = self.state.campaign.party_mut(party) {
-            let experience = &mut party.members[at].experience;
-            *experience = experience.saturating_add(more).max(0);
-        }
+    /// The experience with which a soldier of a troop becomes something better, or nothing if he cannot.
+    fn rising_price(&mut self, number: i64) -> Option<i64> {
+        let troop = self.state.campaign.troop(number).filter(|own| !own.is_hero())?;
+        let level = (troop.upgrades[0] > 0).then_some(troop.level)?;
+        let said = self.consult("game_get_upgrade_xp", &[number]);
+        Some(said.unwrap_or_else(|| self.rules.price_of_rising(level)).max(0))
     }
 
-    /// How many of a stack have enough experience to become something better.
+    /// Gives experience to a hero, or to a row of soldiers who can become something better. What they have beyond that is
+    /// lost. The answer is the price for one of them.
+    pub(crate) fn teach_stack(&mut self, party: i64, at: usize, more: i64) -> Option<i64> {
+        let stack = self.state.campaign.party(party).and_then(|party| party.members.get(at));
+        let troop = stack.map(|stack| stack.troop)?;
+        if self.state.campaign.troop(troop).is_some_and(|troop| troop.is_hero()) {
+            self.teach(troop, more);
+            return None;
+        }
+        let price = self.rising_price(troop)?;
+        let stack = self.state.campaign.party_mut(party)?.members.get_mut(at)?;
+        let most = price.saturating_mul(stack.count);
+        stack.experience = stack.experience.saturating_add(more).clamp(0, most.max(0));
+        Some(price)
+    }
+
+    /// How many of a stack have enough experience to become something better, and the price for one of them.
     pub(crate) fn upgradeable(&mut self, party: i64, at: usize) -> (i64, i64) {
         let stack = self.state.campaign.party(party).and_then(|p| p.members.get(at)).copied();
-        let Some(Stack { troop, count, experience, .. }) = stack else { return (0, 0) };
-        let rises = |troop: i64| {
-            self.state.campaign.troop(troop).is_some_and(|t| !t.is_hero() && t.upgrades[0] > 0)
-        };
-        if !rises(troop) || count == 0 {
-            return (0, 0);
-        }
-        let needed = self.consult("game_get_upgrade_xp", &[troop]).unwrap_or(0).max(0);
-        (if needed == 0 { count } else { (experience / needed).min(count) }, needed)
+        let Some(stack) = stack.filter(|stack| stack.count > 0) else { return (0, 0) };
+        self.rising_price(stack.troop).map_or((0, 0), |price| (ready(&stack, price), price))
     }
 
-    /// Makes something better of everybody who has enough experience. The way is the first one, the second
-    /// one, or 0 for one by chance.
-    pub(crate) fn upgrade_party(&mut self, party: i64, way: i64) {
-        let stacks = self.state.campaign.party(party).map_or(0, |party| party.members.len());
-        for at in 0..stacks {
-            let (count, needed) = self.upgradeable(party, at);
+    /// Shares experience out over a party, more or less by chance, and makes something better of everybody who has enough
+    /// of it then. The way is the first one, the second one, or 0 for one by chance.
+    pub(crate) fn raise_party(&mut self, party: i64, more: i64, way: i64) {
+        let way = match way {
+            1 => 0,
+            2 => 1,
+            _ => self.state.random_between(0, 2) as usize,
+        };
+        let (shares, all) = self.shares(party);
+        // The large share is that of the player in the sum, whoever is first.
+        let first = self.state.campaign.party(party).and_then(|own| own.members.first()).copied();
+        let player = self.state.campaign.player_troop;
+        let is_other = first.is_some_and(|first| first.troop != player) && shares[0] == SHARES[0];
+        let all = if is_other { all - SHARES[0] + SHARES[1] } else { all };
+        let prices: Vec<_> = (shares.iter().enumerate())
+            .map(|(at, share)| {
+                let chance = self.state.random_between(7_500, 12_501) as f64 / 10_000.0;
+                let share = (self.laws.teach.run)(more, *share, all) as f64 * chance;
+                self.teach_stack(party, at, share as i64)
+            })
+            .collect();
+        for (at, price) in prices.into_iter().enumerate() {
             let stack = self.state.campaign.party(party).and_then(|p| p.members.get(at)).copied();
-            let Some(stack) = stack.filter(|_| count > 0) else { continue };
-            let ways =
-                self.state.campaign.troop(stack.troop).map_or([0; 2], |troop| troop.upgrades);
-            let way = match way {
-                1 => 0,
-                2 => 1,
-                _ => self.state.random_between(0, 2) as usize,
-            };
+            let Some((stack, price)) = stack.zip(price) else { continue };
+            let ways = self.state.campaign.troop(stack.troop).map_or([0; 2], |own| own.upgrades);
             let better = if ways[way] > 0 { ways[way] } else { ways[0] };
-            let Some(party) = self.state.campaign.party_mut(party) else { return };
-            // The script may have changed the party.
-            if party.members.get(at).is_some_and(|now| now.troop == stack.troop) {
-                party.rise(at, better, count, needed);
+            if let Some(party) = self.state.campaign.party_mut(party) {
+                party.rise(at, better, ready(&stack, price), price);
             }
         }
         if let Some(party) = self.state.campaign.party_mut(party) {
             party.members.retain(|stack| stack.count > 0);
         }
     }
+}
+
+/// How many of a stack have the price.
+fn ready(stack: &Stack, price: i64) -> i64 {
+    if price == 0 { stack.count } else { (stack.experience / price).min(stack.count) }
 }

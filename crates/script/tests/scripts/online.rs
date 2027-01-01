@@ -182,15 +182,44 @@ fn somebody_comes_in_as_far_from_enemies_as_he_can() {
 }
 
 #[test]
+fn players_come_in_where_the_props_of_their_team_are() {
+    let module = Module::default()
+        .script("asks", "multiplayer_find_spawn_point $own 0 0 0")
+        // Doors are the props of kind 0. The second one is named at the last of twenty places, behind empty ones. The first door is not.
+        .script("doors", "set_spawn_effector_scene_prop_kind 0 0\nset_spawn_effector_scene_prop_kind 1 -1\nset_spawn_effector_scene_prop_id 19 4")
+        .script("walls", "set_spawn_effector_scene_prop_id 19 -1\nset_spawn_effector_scene_prop_id 0 3")
+        .script("none", "set_spawn_effector_scene_prop_kind 0 -1");
+    let (mut machine, global) = crate::props::begin("effectors", module, &[], &[]);
+    for (number, x) in [(3, 11.0), (9, 300.0), (20, 41.0)] {
+        let frame = Frame::upright(Vec3::X * x, 0.0);
+        machine.mission.as_mut().unwrap().set_entry(number, Entry { frame, generated: false });
+    }
+    let mut found = |script: &str| {
+        call(&mut machine, script);
+        let all = (0..40).map(|_| {
+            call(&mut machine, "asks");
+            global(&machine, "$own")
+        });
+        all.collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>()
+    };
+    assert_eq!(found("doors"), [20]);
+    // The wall is of no team, and keeps them 130 metres away.
+    assert_eq!(found("walls"), [9]);
+    assert_eq!(found("none"), [3, 9, 20]);
+}
+
+#[test]
 fn a_server_keeps_what_it_is_told_within_limits() {
     let module = Module::default().script("sets", "server_set_name \"Calradia\"\nserver_set_password \"secret\"\nserver_set_welcome_message \"Hello\"\nstr_store_server_name s1\nstr_store_server_password s2\nstr_store_welcome_message s3\nserver_set_combat_speed 9\nserver_get_combat_speed $speed\nserver_set_ghost_mode 2\nserver_get_ghost_mode $ghosts\nserver_set_friendly_fire_damage_self_ratio -5\nserver_get_friendly_fire_damage_self_ratio $ratio\nserver_set_max_num_players 1000\nserver_get_max_num_players $capped\nserver_set_max_num_players 64\nserver_get_max_num_players $most\nget_max_players $all\nserver_set_max_num_players 1\nserver_get_max_num_players $least\nteam_set_score 1 12\nteam_get_score $score 1\nteam_set_faction 0 3\nteam_get_faction $faction 0\nteam_set_bot_kill_count 9 1\nteam_get_bot_kill_count $nobody 9\nprofile_set_banner_id 5\nprofile_get_banner_id $banner");
     let (mut machine, global) = open("settings", module);
+    machine.host(None);
     call(&mut machine, "sets");
     let names = [
         "$speed", "$ghosts", "$ratio", "$capped", "$most", "$all", "$least", "$score", "$faction",
         "$nobody", "$banner",
     ];
-    assert_eq!(answers(&machine, &global, names), [4, 2, 0, 250, 64, 250, 2, 12, 3, 0, 5]);
+    // What stands for no speed, and too many or too few players, changes nothing.
+    assert_eq!(answers(&machine, &global, names), [2, 2, 0, 250, 64, 250, 64, 12, 3, 0, 5]);
     assert_eq!(machine.state.strings[1..4], ["Calradia", "secret", "Hello"]);
 }
 

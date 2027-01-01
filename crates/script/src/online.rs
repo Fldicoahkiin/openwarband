@@ -6,7 +6,7 @@
 
 use crate::{
     battle::Comes,
-    faces::Face,
+    faces::{self, Face},
     idle,
     letters::{MOST_PARTS, MailPart},
     machine::{Does, Given, MOST_NAME, Machine},
@@ -16,7 +16,7 @@ use crate::{
     text::{MOST_TEXT, within},
     triggers::Place,
 };
-use openwarband_mission::{Draw, Gear, Item, ItemKind, Kind as Being, Mission, TEAMS};
+use openwarband_mission::{Draw, Gear, Item, ItemKind, Kind as Being, TEAMS, Thing};
 use openwarband_words::say;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -69,6 +69,9 @@ fn limits_of(option: i64) -> [i64; 2] {
 
 /// Places for things: four at hand, four for clothes, the horse, and food.
 const PLACES: usize = 10;
+/// Props that count for where players come in, and the metres around them in which they keep others away.
+const EFFECTORS: usize = 20;
+const KEEPS_AWAY: f32 = 130.0;
 
 /// What this copy of the game is in a game that several people play.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -265,7 +268,12 @@ impl Hosting {
 
     pub fn set(&mut self, setting: Setting, value: i64) {
         let [least, most] = SETTINGS[setting as usize].1;
-        self.settings[setting as usize] = value.clamp(least, most);
+        // One of several ways stays what it is if a number stands for none of them.
+        let is_way =
+            matches!(setting, Setting::CombatSpeed | Setting::Ghosts | Setting::BlockDirection);
+        if !is_way || (least..=most).contains(&value) {
+            self.settings[setting as usize] = value.clamp(least, most);
+        }
     }
 }
 
@@ -362,6 +370,8 @@ pub struct Online {
     /// Somebody about whom a script has kept what a ban needs: identity and name.
     remembered: Option<[String; 2]>,
     players: Vec<Option<Player>>,
+    /// Props that count for where players come in. They stay from one mission to the next.
+    effectors: [Option<i64>; EFFECTORS],
     /// The module knows that the player at the server itself is there.
     has_joined: bool,
     /// The ticket of whoever came last.
@@ -665,7 +675,9 @@ impl Machine {
         let is_mine = match (to, self.online.role) {
             (_, Role::Alone) => return true,
             (To::Server, role) => role != Role::Guest,
-            (To::Player(player), _) if self.online.player(player).is_none() => return true,
+            // Nobody plays at a dedicated server, which is player 0 all the same.
+            (To::Player(player), _) if self.online.is_server_itself(player) => return true,
+            (To::Player(_), _) if self.known_player(v, 0).is_none() => return true,
             (To::Player(player), _) => self.online.me == Some(player),
         };
         let mut mail =
@@ -730,12 +742,28 @@ impl Machine {
             let entry = mission.entry(number).filter(|entry| !entry.generated)?;
             Some((number, entry.frame.at))
         };
-        let entries: Vec<_> = range.filter_map(real).collect();
+        let mut entries: Vec<_> = range.filter_map(real).collect();
         if entries.is_empty() {
             return first;
         }
-        // The props of a team draw its players to them.
-        let draws = mission.draws_of(team);
+        // Those of the chosen props that are of the kind of a team draw its players to them, and the others keep them
+        // away. Without a kind for either of the first two teams, none of them counts.
+        let kind = |team: i64| match mission.draws.get(usize::try_from(team).ok()?)? {
+            Some(Draw::Kind(kind)) => Some(*kind),
+            _ => None,
+        };
+        let counts = kind(0).is_some() || kind(1).is_some();
+        let chosen = self.online.effectors.iter().flatten().filter(|_| counts);
+        let chosen = chosen.filter_map(|prop| mission.things.get(mission.things.find(*prop)?));
+        let (draws, others): (Vec<_>, Vec<_>) =
+            chosen.partition(|thing| Some(thing.kind) == kind(team));
+        let places =
+            |things: Vec<&Thing>| things.iter().map(|own| own.frame().at).collect::<Vec<_>>();
+        let (draws, others) = (places(draws), places(others));
+        let is_far = |at: glam::Vec3| others.iter().all(|other| other.distance(at) > KEEPS_AWAY);
+        if entries.iter().any(|(_, at)| is_far(*at)) {
+            entries.retain(|(_, at)| is_far(*at));
+        }
         if !draws.is_empty() {
             let far = |at: glam::Vec3| {
                 draws.iter().map(|draw| draw.distance(at)).min_by(f32::total_cmp).unwrap_or(0.0)
@@ -848,16 +876,6 @@ fn set(m: &mut Machine, v: Given, how: impl FnOnce(&mut Player, i64)) -> bool {
 }
 
 /// Lets a prop draw the players of a team, or none.
-fn draw(m: &mut Machine, v: Given, which: impl FnOnce(&Mission, i64) -> Option<Draw>) -> bool {
-    let (team, number) = (usize::try_from(m.get(v, 0)), m.get(v, 1));
-    if let (Ok(team), Some(mission)) = (team, &mut m.mission)
-        && team < TEAMS
-    {
-        mission.draws[team] = which(mission, number);
-    }
-    true
-}
-
 fn tell(m: &mut Machine, v: Given, setting: Setting) -> bool {
     m.put(v, 0, m.online.hosting.setting(setting));
     true
@@ -964,10 +982,24 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("set_spawn_effector_scene_prop_kind", |m, v| {
-        draw(m, v, |_, kind| (kind >= 0).then_some(Draw::Kind(kind)))
+        let (team, kind) = (usize::try_from(m.get(v, 0)), m.get(v, 1));
+        if let (Ok(team), Some(mission)) = (team, &mut m.mission)
+            && let Some(draw) = mission.draws.get_mut(team)
+        {
+            *draw = (kind >= 0).then_some(Draw::Kind(kind));
+        }
+        true
     }),
     ("set_spawn_effector_scene_prop_id", |m, v| {
-        draw(m, v, |mission, id| mission.things.find(id).map(Draw::One))
+        let (place, prop) = (usize::try_from(m.get(v, 0)), m.get(v, 1));
+        let prop = match prop {
+            -1 => None,
+            _ if m.prop(v, 1).is_none() => return true,
+            prop => Some(prop),
+        };
+        let place = place.ok().and_then(|place| m.online.effectors.get_mut(place));
+        place.into_iter().for_each(|place| *place = prop);
+        true
     }),
     ("multiplayer_clear_scene", |m, _| {
         let count = m.mission.as_ref().map_or(0, |mission| mission.agents.len());
@@ -1038,11 +1070,13 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("player_get_gender", |m, v| get(m, v, 0, |player| player.about.gender)),
     ("player_get_banner_id", |m, v| get(m, v, 0, |player| player.about.banner)),
     ("player_get_item_id", |m, v| {
-        let (number, place) = (m.get(v, 1), place(m.get(v, 2)));
+        let (Some(number), Some(place)) = (m.known_player(v, 1), place(m.get(v, 2))) else {
+            return true;
+        };
         // Whoever is not in the scene has what he will come with.
         let item = match (m.gear_of(number), m.online.player(number)) {
-            (Some(items), _) => place.and_then(|place| items[place]).map(|item| item.kind.into()),
-            (None, Some(player)) => place.and_then(|place| player.spawn_items[place]),
+            (Some(items), _) => items[place].map(|item| item.kind.into()),
+            (None, Some(player)) => player.spawn_items[place],
             (None, None) => None,
         };
         m.put(v, 0, item.unwrap_or(-1));
@@ -1050,9 +1084,11 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("player_add_spawn_item", |m, v| {
         let (place, item) = (place(m.get(v, 1)), m.get(v, 2));
-        let player = m.online.player_mut(m.get(v, 0));
-        if let Some((player, place)) = player.zip(place) {
-            player.spawn_items[place] = Some(item).filter(|item| *item >= 0);
+        if let Some(number) = m.known_player(v, 0)
+            && m.has(Kind::Item, v, 2)
+            && let (Some(player), Some(place)) = (m.online.player_mut(number), place)
+        {
+            player.spawn_items[place] = Some(item);
         }
         true
     }),
@@ -1167,9 +1203,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("server_set_max_num_players", |m, v| {
-        let most = m.get(v, 0).clamp(2, MOST_PLAYERS);
-        let private = or(m, v, 1, most).clamp(most, MOST_PLAYERS);
-        (m.online.hosting.most_players, m.online.hosting.most_private) = (most, private);
+        let most = m.get(v, 0);
+        let private = or(m, v, 1, most);
+        let fits = most >= 2 && (most..=MOST_PLAYERS).contains(&private);
+        if fits && m.online.role != Role::Alone {
+            (m.online.hosting.most_players, m.online.hosting.most_private) = (most, private);
+        }
         true
     }),
     ("server_set_name", |m, v| {
@@ -1209,7 +1248,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("multiplayer_set_my_troop", |m, v| {
         let (me, troop) = (m.online.me, m.get(v, 0));
-        me.and_then(|me| m.online.player_mut(me)).into_iter().for_each(|me| me.troop = troop);
+        let me = me.and_then(|me| m.online.player_mut(me)).filter(|_| troop >= -1);
+        me.into_iter().for_each(|me| me.troop = troop);
         true
     }),
     ("multiplayer_get_my_gold", |m, v| {
@@ -1265,8 +1305,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         })
     }),
     ("player_set_face_keys", |m, v| {
-        let face = Face::read(&m.text(v, 1));
-        set(m, v, |player, _| player.about.face = face.unwrap_or(player.about.face))
+        if let Some(number) = m.known_player(v, 0)
+            && let Some(face) = faces::face(m, v, 1)
+        {
+            m.online.player_mut(number).into_iter().for_each(|player| player.about.face = face);
+        }
+        true
     }),
     ("player_stop_controlling_agent", |m, v| {
         let number = m.get(v, 0);

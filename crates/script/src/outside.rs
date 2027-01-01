@@ -380,7 +380,6 @@ pub(crate) const ASKED: &[&str] = &[
     "play_track",
     "rebuild_shadow_map",
     "send_message_to_url",
-    "set_camera_follow_party",
     "set_physics_delta_time",
     "set_postfx",
     "set_river_shader_to_mud",
