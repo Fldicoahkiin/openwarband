@@ -839,8 +839,14 @@ fn put(things: &[(String, String)], to: &Path) -> Result<(), Problem> {
     Ok(())
 }
 
-/// Turns the files in a folder into a plugin. The module and the folder stay as they are.
-pub fn import(module: &Folder, patch: &Path, plugins: &Path) -> Result<Map<String, Json>, Problem> {
+/// Turns the files in a folder into a plugin. The module and the folder stay as they are. `before` is told the name
+/// of the plugin right before it is there.
+pub fn import(
+    module: &Folder,
+    patch: &Path,
+    plugins: &Path,
+    before: impl FnOnce(&str) -> Result<(), Problem>,
+) -> Result<Map<String, Json>, Problem> {
     let heart = heart(patch)?;
     let id = plugin_id(patch, plugins);
     let (part, to) = (plugins.join(format!("{id}.part")), plugins.join(&id));
@@ -848,6 +854,7 @@ pub fn import(module: &Folder, patch: &Path, plugins: &Path) -> Result<Map<Strin
     // Only a folder that was made here is taken away again.
     fs::create_dir(&part).map_err(|error| failed(&part, &error))?;
     let done = fill(module, &heart, &part, &id, patch)
+        .and_then(|answer| before(&id).map(|()| answer))
         .and_then(|answer| fs::rename(&part, &to).map(|()| answer).map_err(|e| failed(&to, &e)));
     match done {
         Ok(mut answer) => {

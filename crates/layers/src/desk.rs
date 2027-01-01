@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeSet,
     fmt,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::Arc,
 };
 
@@ -280,6 +280,14 @@ pub struct Desk {
     tables: Option<Tables>,
 }
 
+/// Letters that show nothing, or turn around what stands beside them.
+fn is_hidden(letter: char) -> bool {
+    matches!(letter,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
+        | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}'
+        | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+}
+
 fn sentence(words: Words) -> Value {
     words.to_string().into()
 }
@@ -504,6 +512,22 @@ impl Desk {
             _ => BTreeSet::new(),
         };
         if asks || !woken.is_empty() {
+            // The player decides by what he reads.
+            if line.contains(is_hidden) {
+                let what =
+                    say!("there are letters in it that nobody can see", "里面有看不见的字符");
+                return Err(Problem::new(0, what));
+            }
+            if name == "import" {
+                // The same words have to mean the same folder wherever the player says yes.
+                let folder = Path::new(rest);
+                let up = folder.components().any(|part| part == Component::ParentDir);
+                if !folder.is_absolute() || up {
+                    let what =
+                        say!("this is not the whole path of a folder", "这不是文件夹的完整路径");
+                    return Err(Problem::new(0, what).in_file(rest));
+                }
+            }
             let print = self.found.print_of(&woken);
             let wish =
                 Wish { by: who.to_string(), line: line.to_owned(), runs: woken.clone(), print };
@@ -624,16 +648,11 @@ impl Desk {
             );
             return Err(Problem::new(0, what).hint(hint));
         }
-        let mut answer = self.carry_out(name, rest, plan)?;
-        if name == "import"
-            && let Some(id) = answer.get("plugin").and_then(Value::as_str).map(str::to_owned)
-        {
-            // Code of others may have waited for it. Whoever asked can ask for that as well.
-            let plan = Plan { order: self.switched(&id, false)?, setup: setup.clone() };
-            self.follow("off", &id, &plan)?;
-            let next = say!("it is off; `on {id}` switches it on", "它现在关着，用 `on {id}` 打开");
-            answer.insert("next".into(), sentence(next));
-        }
+        let answer = match name {
+            // Code of others may wait for it. Whoever has asked can ask for that as well.
+            "import" => self.import(rest, true)?,
+            _ => self.carry_out(name, rest, plan)?,
+        };
         // Another setup may be the present one now, but this one was meant.
         setup.write_down(&format!("{}, with the player's consent", wish.by), &line)?;
         setup.drop_wish(number)?;
@@ -685,22 +704,7 @@ impl Desk {
             }
             "agree" | "refuse" => self.decide(rest, name == "agree"),
             "saves" => self.saves(),
-            "import" => {
-                let folder = PathBuf::from(rest);
-                if !folder.is_dir() {
-                    let what = say!("there is no such folder", "没有这个文件夹");
-                    return Err(Problem::new(0, what).in_file(rest));
-                }
-                let Some(plugins) = self.places.plugins.last() else {
-                    return Err(Problem::new(
-                        0,
-                        say!("there is no folder for plugins", "没有放插件的文件夹"),
-                    ));
-                };
-                let answer = import(&self.base(), &folder, plugins)?;
-                self.look_again();
-                Ok(answer)
-            }
+            "import" => self.import(rest, false),
             _ => {
                 check_name(rest)?;
                 let laid = self.laid()?;
@@ -711,6 +715,37 @@ impl Desk {
                 export(&self.places.game, &laid, &self.found, rest)
             }
         }
+    }
+
+    /// Makes a plugin of files in a folder. It is on like any other, or else off in every setup before it is there.
+    fn import(&mut self, folder: &str, off: bool) -> Result<Map<String, Value>, Problem> {
+        if !Path::new(folder).is_dir() {
+            let what = say!("there is no such folder", "没有这个文件夹");
+            return Err(Problem::new(0, what).in_file(folder));
+        }
+        let Some(plugins) = self.places.plugins.last() else {
+            let what = say!("there is no folder for plugins", "没有放插件的文件夹");
+            return Err(Problem::new(0, what));
+        };
+        let setup = self.need_setup()?;
+        let before = |id: &str| {
+            for name in setup.names().iter().filter(|_| off) {
+                let own = setup.other(name)?;
+                let mut order = self.order_of(Some(&own));
+                order.listed.retain(|(own, _)| own != id);
+                order.listed.push((id.to_owned(), false));
+                own.write_order(&order)?;
+            }
+            Ok(())
+        };
+        let mut answer = import(&self.base(), Path::new(folder), plugins, before)?;
+        if off {
+            let id = answer["plugin"].as_str().unwrap_or_default();
+            let next = say!("it is off; `on {id}` switches it on", "它现在关着，用 `on {id}` 打开");
+            answer.insert("next".into(), sentence(next));
+        }
+        self.look_again();
+        Ok(answer)
     }
 
     fn need_setup(&self) -> Result<&Setup, Problem> {

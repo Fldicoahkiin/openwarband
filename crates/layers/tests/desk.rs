@@ -201,18 +201,30 @@ fn an_agent_needs_the_player_to_import_a_folder_and_what_comes_of_it_is_off() {
     small.write("plugins/waiting/main.lua", "");
     small.write("patch/languages/cns/item_kinds.csv", "itm_sword|长剑\n");
     let mut desk = desk(&small);
+    ask(&mut desk, "new quiet");
     let agent = Who::Agent { exports: true };
     // Nobody looks at the folder before the player has agreed, so one that is not there is no mistake yet.
-    let answer = desk.ask(r"import \\server\share", &agent).unwrap();
+    let nowhere = small.game.join("nowhere");
+    let answer = desk.ask(&format!("import {}", nowhere.display()), &agent).unwrap();
     assert!(answer.contains_key("asked"), "{answer:?}");
     let line = format!("import {}", small.game.join("patch").display());
     assert!(desk.ask(&line, &agent).unwrap().contains_key("asked"));
     assert!(!small.game.join("plugins/patch").exists());
     assert!(desk.ask(&line, &Who::Agent { exports: false }).is_err());
     assert!(desk.ask(&line, &Who::Plugin("waiting".into())).is_err());
+    // What the player reads has to be what happens: the whole path, and no letters that he cannot see.
+    let up = format!("{line}/../patch");
+    let turned = format!("import {}/\u{202e}hctap", small.game.display());
+    for line in ["import patch", &up, &turned] {
+        assert!(desk.ask(line, &agent).is_err(), "{line}");
+    }
     ask(&mut desk, "agree 2");
     assert!(small.game.join("plugins/patch/plugin.lua").is_file());
     assert!(!is_on(&mut desk, "patch"));
+    // So it is in every other setup.
+    let quiet = small.game.join("setups/Small/quiet/plugins.txt");
+    let quiet = Order::parse(&std::fs::read_to_string(quiet).unwrap());
+    assert!(!quiet.wants("patch") && quiet.wants("waiting"), "{quiet:?}");
     // Code has waited for it, and runs only when the player agrees with that too.
     assert_eq!(waits(&mut desk, "on patch"), Some(json!(["waiting"])));
 }
