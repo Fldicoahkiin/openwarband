@@ -84,6 +84,9 @@ pub async fn to_the_map(game: &Game, takes: Takes) {
             let met = module(game, met).await["stored"][0].clone();
             module(game, json!({ "call": "party_ignore_player", "values": [met, 48] })).await;
             module(game, json!({ "call": "change_screen_return" })).await;
+        } else if ["inventory", "party"].contains(&told["screen"]["name"].as_str().unwrap_or("")) {
+            // He takes nothing along.
+            module(game, json!({ "press": "done" })).await;
         } else if told["screen"]["name"] == "character" {
             make_character(game, &told).await;
         } else if told["screen"]["name"].as_str().is_some_and(|name| name.parse::<i64>().is_ok()) {

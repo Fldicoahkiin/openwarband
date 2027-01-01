@@ -171,6 +171,7 @@ std::fs::write("game.sav", machine.save())?;
 | `take_events` | 给玩家看和听的，例如一行文字、一个声音，带着数值和填好的文字 |
 | `host`、`join`、`drop_player`、`close` | 开一个可以几个人玩的游戏，服务器这边有没有人玩都行；让人进来、离开；结束。关于服务器和玩家的操作都对它起作用。发给别人的消息从 `online.take_mail` 取，别人发来的交给 `online.arrive`。`net` 包负责把它们送过[网络](multiplayer.md) |
 | `buy`、`sell`、`offers`、`hire`、`promote`、`sell_prisoners` | 像原版的窗口那样交易，价格由模组定：`game_get_item_buy_price_factor`、`game_get_join_cost`、`game_get_upgrade_cost` 等。买卖以后执行 `game_event_buy_item` 和 `game_event_sell_item` |
+| `open_goods`、`open_people`、`dealing`、`move_thing`、`pass_thing`、`price_over`、`going`、`go_over`、`close_dealing` | 物品窗口和部队窗口：开着的是哪一种，什么能过去、要多少钱，关闭前要回答什么。脚本请求的窗口由 `settle` 打开 |
 | `money_text`、`item_texts`、`note`、`statistics`、`scene_name`、`mission_options` | 窗口里由模组写的文字，来自 `game_get_…` 这些脚本 |
 | `name_player`、`show_cheats`、`command`、`url_response` | 告诉模组：玩家取了名字、要打开作弊菜单、输入了命令，以及服务器回了什么 |
 | `hear_chat`、`hear_command`、`tell_saved`、`tell_loaded`、`may_open` | 执行 WSE2 加的脚本：聊天、服务器不认识的命令、存档和窗口，即 `wse_chat_message_received`、`wse_console_command_received`、`wse_game_saved`、`wse_savegame_loaded` 和 `wse_window_opened` |

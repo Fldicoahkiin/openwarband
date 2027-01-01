@@ -389,7 +389,7 @@ pub fn ask(play: &mut Play, arguments: &Map<String, Value>, language: Language) 
         let hours = module.machine.travel(hours.min(MOST_HOURS));
         told.insert("hours".into(), json!(hours));
     }
-    module.settle();
+    module.look_again();
     let near = number(arguments, "near");
     if aim.is_some() || near.is_some() {
         told.insert("map".into(), map(&mut module.machine, near));

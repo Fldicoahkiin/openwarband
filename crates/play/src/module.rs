@@ -886,7 +886,13 @@ impl Module {
         let press = self.machine.hear_of(happened);
         self.touch_windows();
         press.into_iter().for_each(|press| self.press(press, NOBODY));
+        self.look_again();
+    }
+
+    /// Does what scripts have asked for, and shows what is open now to somebody who looks between two steps.
+    pub fn look_again(&mut self) {
         self.settle();
+        self.touch_windows();
         self.show_windows();
         self.show_bar();
     }
