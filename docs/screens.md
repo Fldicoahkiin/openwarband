@@ -71,8 +71,8 @@ The engine gives a screen what it shows, by name. A part of that name shows it i
 | `talk` | `speaker`, `face`: the number of the troop that speaks, `said`, `answers` with `text`, and an empty `hint` where there are answers | `answer`, `go_on` |
 | `map` | `date` and `time`, `doing`: what the party of the player does while it goes nowhere, and `heading` and `tilt`: how many degrees the view is turned to the left of north, and how far it looks down | `camp`, `reports`, `notes`, `inventory`, `character`, `party` |
 | `character` | What the character has, see the head of the file | `raise_attribute`, `raise_skill`, `raise_proficiency`, `reset`, `next_hero`, `previous_hero`, `done` |
-| `inventory` | What lies on both sides, what it costs, and what is told about the thing under the pointer, see the head of the file | `bag`, `theirs`, `own_0` to `own_9`, `their_0` to `their_8`, `done` |
-| `party` | Members and prisoners on both sides, and everything about the one that is chosen, see the head of the file | `go_over`, `move_up`, `move_down`, `promote`, `talk_to`, `divisions`, `show_upgrades`, `reset`, `done` |
+| `inventory` | What lies on both sides, what it costs, and what is told about the thing under the pointer, see [below](#goods) | `bag`, `theirs`, `own_0` to `own_9`, `their_0` to `their_8`, `done` |
+| `party` | Members and prisoners on both sides, and everything about the one that is chosen, see [below](#goods) | `go_over`, `move_up`, `move_down`, `promote`, `talk_to`, `divisions`, `show_upgrades`, `reset`, `done` |
 | `divisions` | `divisions` with `text`, and `division`: the one that the chosen troop is in. `name` in the state is its new name | `classify`, `rename_class`, `close` |
 | `notes` | `keys` with `text` and `key`, and `title`, `text` and a tableau for the one that is chosen | `note_before`, `note_after`, `turn_page`, `done` |
 | `escape` | `off`, a `_` when the game cannot be saved | `options`, `save`, `save_as`, `save_and_leave`, `leave`, `done` |
@@ -141,6 +141,34 @@ What a part can have:
 The inventory is one page for five windows: the things of the player with places to throw them away, what was found, trade, a chest in a scene, and the equipment of a companion. The party is one page for eight: to send people away on the map or in a scene, to change or to give them, to take along who was found behind a battle, to hire, and to sell prisoners. `kind` says which one is open, by the numbers that `wse_window_opened` has for them. What may go where and what it costs is decided by the engine, so a page of yours can look like anything and breaks no rule.
 
 An item is drawn from its model, once for each look that it has: its modifier, the arms on it, and the meshes and materials that scripts give it in `ti_on_init_item`. Whenever the player does something, those triggers are asked again, and what has come out otherwise is drawn anew. A merchant with a hundred things shows them within a few pictures.
+
+What `inventory` is given:
+
+| | |
+|---|---|
+| `kind` | 0 for the player's own things, 1 for what was found, 2 for trade, 3 for a chest, 4 for a companion |
+| `bag`, `theirs` | The places of both sides, a line for each: `item`, which is -1 where nothing lies, `modifier`, `name` and `is_empty` |
+| `own_0` to `own_9`, `their_0` to `their_8` | The items at hand: four weapons, the head, the body, the feet, the hands, the horse and the food. The same with `_modifier`, `_name` and `_is_empty` behind it |
+| `carried`, `carried_modifier` | What the player holds at the pointer, or -1 |
+| `has_about`, `about` | Whether a thing lies under the pointer, and the lines about it with `text` and `colour` |
+| `name`, `money`, `person`, `armor` | About the player. `armor` has lines with `text`. The same with `their_` is about the other side |
+| `owes` | What has to be paid in the end |
+| `trades`, `is_companion`, `has_food` | 1 if it is so. `has_food` is whether there is a place for food |
+
+What `party` is given:
+
+| | |
+|---|---|
+| `kind` | 0 to send people away, 1 and 6 to change them, 2 to sell prisoners, 3 to hire, 4 behind a battle, 5 the same as 0 in a scene, 7 to give them |
+| `members`, `prisoners`, `theirs`, `their_prisoners` | The rows with `key`, `text` and `colour` |
+| `size`, `room`, `prisoner_size`, `prisoner_room`, `party_morale`, `money`, `weekly_cost` | About the party |
+| `has_other`, `their_name`, `their_prisoners_name` | Whether there is another party, and what stands above its rows |
+| `skills` | What the heroes are best at where there is no other party: lines with `text`, `value` and `is_hero` |
+| `person`, `person_name`, `wage`, `morale`, `note`, `class` | About the row whose `key` is `chosen` in the state of the page |
+| `can_rise`, `ready`, `upgrades` | Whether anybody of it can be promoted, how many, and lines with `text` and `cost` for what they can become |
+| `go_text` | What stands on the button for `go_over` |
+| `no_up`, `no_down`, `no_talk`, `no_go` | `_` for a press that cannot be used now, to be put behind its name |
+| `has_go`, `has_wage`, `has_morale`, `has_class`, `has_upgrades` | 1 if there is something of this kind to show |
 
 A part with `drag` tells its press twice: with the value 1 at once, and with 0 where the button of the mouse comes up over another one. What `follows` the pointer shows what is being carried:
 
@@ -235,7 +263,8 @@ An AI uses the same commands. It can also read the name, words and place of each
 | Things to choose from in a list | 20,000 |
 | A text | 1 MB |
 | All texts of a screen | 4 MB |
-| Screens that are open, and that one script opens at once | 64 |
+| Screens that are open | 64 |
+| Windows and presentations that scripts have asked for and that nobody has opened yet. Then the oldest go, and no script is stopped | 64 |
 
 A script that wants more is stopped, with the reason.
 

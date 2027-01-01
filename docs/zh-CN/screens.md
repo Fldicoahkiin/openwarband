@@ -71,8 +71,8 @@ return {
 | `talk` | `speaker`、说话的兵种编号 `face`、`said`、每行有 `text` 的 `answers`；有回答时给一个空的 `hint` | `answer`、`go_on` |
 | `map` | `date` 和 `time`；`doing`，玩家的队伍停着时在做什么；`heading` 和 `tilt`，镜头从正北往左转了多少度、向下看多少度 | `camp`、`reports`、`notes`、`inventory`、`character`、`party` |
 | `character` | 人物的各项数值，写在文件开头 | `raise_attribute`、`raise_skill`、`raise_proficiency`、`reset`、`next_hero`、`previous_hero`、`done` |
-| `inventory` | 两边各有什么、要付多少钱、鼠标指着的东西的说明，写在文件开头 | `bag`、`theirs`、`own_0` 到 `own_9`、`their_0` 到 `their_8`、`done` |
-| `party` | 两边的成员和俘虏，选中的那一行的全部情况，写在文件开头 | `go_over`、`move_up`、`move_down`、`promote`、`talk_to`、`divisions`、`show_upgrades`、`reset`、`done` |
+| `inventory` | 两边各有什么、要付多少钱、鼠标指着的东西的说明，见[下文](#goods) | `bag`、`theirs`、`own_0` 到 `own_9`、`their_0` 到 `their_8`、`done` |
+| `party` | 两边的成员和俘虏，选中的那一行的全部情况，见[下文](#goods) | `go_over`、`move_up`、`move_down`、`promote`、`talk_to`、`divisions`、`show_upgrades`、`reset`、`done` |
 | `divisions` | 每行有 `text` 的 `divisions`；`division`，选中的兵种现在在哪个兵团。新名字在页面状态里叫 `name` | `classify`、`rename_class`、`close` |
 | `notes` | 每行有 `text` 和 `key` 的 `keys`；选中的那条的 `title`、`text` 和它的 tableau | `note_before`、`note_after`、`turn_page`、`done` |
 | `escape` | `off`，现在不能存档时是 `_` | `options`、`save`、`save_as`、`save_and_leave`、`leave`、`done` |
@@ -141,6 +141,34 @@ return {
 物品这一屏管五种窗口：自己的物品和丢弃处、战利品、买卖、场景里的箱子、同伴的装备。部队这一屏管八种：在大地图上或场景里遣散人、交换或交出成员、战斗后收留和扣押、雇佣兵、卖俘虏。现在是哪一种看 `kind`，编号和 `wse_window_opened` 里的一样。什么能放到哪里、要多少钱由引擎决定，所以你的页面画成什么样都不会破坏规则。
 
 物品照自己的模型画，每种样子画一次：修饰、盾和衣服上的纹章、脚本在 `ti_on_init_item` 里换的网格和材质都算。玩家每做一件事，引擎就重新问一遍这些触发器，样子变了的重画。商人有一百件东西时，几帧之内全部画出来。
+
+`inventory` 得到的数据：
+
+| | |
+|---|---|
+| `kind` | 0 自己的物品，1 战利品，2 买卖，3 箱子，4 同伴 |
+| `bag`、`theirs` | 两边的格子，每格一行：`item`，空格是 -1；`modifier`、`name`、`is_empty` |
+| `own_0` 到 `own_9`、`their_0` 到 `their_8` | 穿戴和手持的：四件武器、头、身体、脚、手、马、食物。后面加 `_modifier`、`_name`、`_is_empty` 是它的其他几项 |
+| `carried`、`carried_modifier` | 鼠标上拿着的东西，没有是 -1 |
+| `has_about`、`about` | 鼠标下面有没有东西，和说明它的各行，每行有 `text` 和 `colour` |
+| `name`、`money`、`person`、`armor` | 玩家的名字、钱、人像和护甲，`armor` 每行有 `text`。前面加 `their_` 是另一边的 |
+| `owes` | 最后要付多少 |
+| `trades`、`is_companion`、`has_food` | 是的话为 1。`has_food` 是有没有食物栏位 |
+
+`party` 得到的数据：
+
+| | |
+|---|---|
+| `kind` | 0 遣散，1 和 6 交换，2 卖俘虏，3 雇人，4 战斗以后，5 在场景里遣散，7 只交出 |
+| `members`、`prisoners`、`theirs`、`their_prisoners` | 各行，有 `key`、`text`、`colour` |
+| `size`、`room`、`prisoner_size`、`prisoner_room`、`party_morale`、`money`、`weekly_cost` | 部队的人数、上限、士气、钱和每周花费 |
+| `has_other`、`their_name`、`their_prisoners_name` | 有没有另一支队伍，和它两张表的标题 |
+| `skills` | 没有另一支队伍时，英雄最擅长的技能，每行有 `text`、`value`、`is_hero` |
+| `person`、`person_name`、`wage`、`morale`、`note`、`class` | `key` 等于页面状态里 `chosen` 的那一行的情况 |
+| `can_rise`、`ready`、`upgrades` | 能不能升级、有几个人能升，以及能升成什么，每行有 `text` 和 `cost` |
+| `go_text` | `go_over` 按钮上的字 |
+| `no_up`、`no_down`、`no_talk`、`no_go` | 现在不能按时是 `_`，接在名称后面 |
+| `has_go`、`has_wage`、`has_morale`、`has_class`、`has_upgrades` | 有这一项要显示时为 1 |
 
 写了 `drag` 的部件把自己的 `press` 报两次：按下时马上报一次，值是 1；松开时如果到了另一个上面，由那一个再报一次，值是 0。`follows` 的部件跟着鼠标走，用来显示手里拿着什么：
 
@@ -235,7 +263,8 @@ AI 用同样的命令，还能读到屏上每个部件的名称、文字、位�
 | 一个列表的选项 | 20,000 |
 | 一段文字 | 1 MB |
 | 一屏的文字加起来 | 4 MB |
-| 同时开着的屏，和一个脚本一次打开的屏 | 64 |
+| 同时开着的屏 | 64 |
+| 脚本要求打开、还没有打开的窗口和 presentation。超过时丢掉最早的，脚本不会停 | 64 |
 
 超过时脚本停下来，并说明原因。
 
