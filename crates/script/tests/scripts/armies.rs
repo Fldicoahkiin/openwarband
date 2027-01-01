@@ -199,6 +199,29 @@ fn a_record_without_a_side_brings_so_many_of_the_players_own_party() {
 }
 
 #[test]
+fn a_number_may_be_left_to_chance_whatever_kind_it_is() {
+    // Ten records with 20 as it is, one with a single visitor, and the last one without the bit.
+    let mut records = vec!["1 33558528 0 16 536870932"; 10];
+    records.extend(["1 8208 0 16 536870913", "1 33558528 0 16 20"]);
+    let machine = come("chances", &records, |machine| {
+        machine.state.campaign.parties[0].members = members(&[(0, 1), (2, 400)]);
+        for (name, values) in
+            [("modify_visitors_at_site", vec![0]), ("set_visitors", vec![10, 3, 20])]
+        {
+            let values: Vec<_> = values.into_iter().map(crate::handed).collect();
+            machine.call(name, &values).unwrap();
+        }
+    });
+    let origins = &machine.mission.as_ref().unwrap().agents.origins;
+    let came = |line: i64| origins.iter().filter(|own| own.entry == line).count();
+    let counts: Vec<usize> = (0..10).map(came).collect();
+    assert!(counts.iter().all(|count| (12..=28).contains(count)), "{counts:?}");
+    assert!(counts.iter().max() > counts.iter().min(), "{counts:?}");
+    // Visitors come as long as their queue has somebody.
+    assert_eq!([came(10), came(11)], [20, 20]);
+}
+
+#[test]
 fn flags_leave_people_out_and_put_others_first() {
     const RANGED: i64 = 0x400_0000;
     const HORSE: i64 = 0x100_0000;

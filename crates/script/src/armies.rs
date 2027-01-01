@@ -368,11 +368,13 @@ impl Machine {
             }
             _ if count == 0 => 0,
             _ => {
-                let varies = number & VARIES != 0;
-                let chance = if varies { 0.6 + 0.8 * self.state.dice() } else { 1.0 };
-                let count = count as f64 * self.crowd(source == Source::Enemies) * chance;
+                let count = count as f64 * self.crowd(source == Source::Enemies);
                 (count.round() as i64).max(1)
             }
+        };
+        let count = match number & VARIES != 0 {
+            true => (count as f64 * (0.6 + 0.8 * self.state.dice())).round() as i64,
+            false => count,
         };
         count.clamp(0, MOST_AGENTS as i64)
     }
