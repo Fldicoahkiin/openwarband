@@ -4,6 +4,7 @@
 use crate::{
     armies::Override,
     faces::Face,
+    looks::Looks,
     map::Map,
     shown::Shown,
     travel::{Aim, Battle, Rest},
@@ -514,9 +515,8 @@ pub struct Campaign {
     pub advantage: i64,
     /// What stays the same in this campaign from one visit to the next is drawn from it: from 0 up to below 32768.
     pub seed: i64,
-    /// What the faces and the things of the first soldiers of the player are drawn from, by their troop and in the order in
-    /// which they come into a battle.
-    pub(crate) looks: BTreeMap<i64, Vec<u32>>,
+    /// What the faces and the things of the first soldiers of the player are drawn from.
+    pub(crate) looks: Looks,
     /// The troop that the player plays, and what the last mission has come to.
     pub player_troop: i64,
     pub mission_result: i64,
@@ -1095,6 +1095,10 @@ impl Party {
     /// On the map, and not only there for scripts.
     pub fn is_enabled(&self) -> bool {
         self.active && self.flags & DISABLED == 0
+    }
+
+    pub(crate) fn stacks_mut(&mut self, of_prisoners: bool) -> &mut Vec<Stack> {
+        if of_prisoners { &mut self.prisoners } else { &mut self.members }
     }
 
     /// Adds members to the stack of their kind, or to a new one behind the others.

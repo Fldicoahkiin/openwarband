@@ -730,7 +730,7 @@ impl Machine {
         let dna = match who.dna {
             Some(dna) => dna as u32,
             None if is_hero => NO_DNA,
-            None => self.state.random_between(0, 1 << 31) as u32,
+            None => self.state.draw_look(),
         };
         // The player has only what he has put on, and who sells things keeps the best for that.
         let sells = |troop: &Troop| troop.is_hero() && troop.flags & IS_MERCHANT != 0;

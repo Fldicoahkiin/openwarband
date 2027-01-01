@@ -45,6 +45,7 @@ mod items;
 mod laws;
 mod letters;
 mod levels;
+mod looks;
 mod lua;
 mod machine;
 mod manage;

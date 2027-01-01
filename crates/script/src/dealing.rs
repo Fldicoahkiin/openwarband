@@ -4,6 +4,7 @@
 
 use crate::{
     campaign::{AT_HAND, Party, Stack, Thing},
+    looks::{self, Looks},
     machine::Machine,
     manage::{Rank, Slot, nobody},
     online::Role,
@@ -151,6 +152,8 @@ pub struct People {
     /// Members and prisoners of parties, and the money of troops, as they were.
     parties: Vec<(i64, [Vec<Stack>; 2])>,
     gold: Vec<(i64, i64)>,
+    /// The numbers from which the faces of the player's people come, as they were.
+    looks: Option<Looks>,
 }
 
 impl People {
@@ -511,7 +514,8 @@ impl Machine {
         let parties = [main, other].into_iter().filter_map(rows).collect();
         let gold = |troop: i64| Some((troop, campaign.troop(troop)?.gold));
         let gold = [campaign.player_troop, partner].into_iter().filter_map(gold).collect();
-        self.dealing = Some(Dealing::People(People { kind, other, partner, parties, gold }));
+        let looks = Some(self.state.looks().clone());
+        self.dealing = Some(Dealing::People(People { kind, other, partner, parties, gold, looks }));
         Ok(())
     }
 
@@ -556,7 +560,7 @@ impl Machine {
         }
         let talk = self.state.campaign.shown.talk.as_ref();
         let partner = talk.map_or(People::NOBODY, |talk| talk.with.troop);
-        People { kind, other, partner, parties: vec![], gold: vec![] }
+        People { kind, other, partner, parties: vec![], gold: vec![], looks: None }
     }
 
     /// Whether the party of the player stands on a kind of ground where the module lets nobody leave it.
@@ -673,19 +677,24 @@ impl Machine {
         let campaign = &self.state.campaign;
         let (main, player) = (campaign.main_party, campaign.player_troop);
         let to = if rank.party == main { people.other } else { main };
-        let Some(rows) = self.stacks_mut(rank.party, rank.prisoners) else { return Ok(0) };
-        let own = &mut rows[rank.at];
-        let is_wounded = own.wounded > 0;
-        own.count -= 1;
-        own.wounded -= i64::from(is_wounded);
-        if own.count == 0 {
-            rows.remove(rank.at);
-        }
-        if let Some(rows) = self.stacks_mut(to, rank.prisoners) {
+        let is_wounded = self.state.change_party(rank.party, looks::NONE, |party| {
+            let rows = party.stacks_mut(rank.prisoners);
+            let own = &mut rows[rank.at];
+            let is_wounded = own.wounded > 0;
+            own.count -= 1;
+            own.wounded -= i64::from(is_wounded);
+            if own.count == 0 {
+                rows.remove(rank.at);
+            }
+            is_wounded
+        });
+        let Some(is_wounded) = is_wounded else { return Ok(0) };
+        self.state.change_party(to, looks::BY_HAND, |party| {
+            let rows = party.stacks_mut(rank.prisoners);
             Party::add(rows, stack.troop, 1);
             let own = rows.iter_mut().find(|own| own.troop == stack.troop);
             own.into_iter().for_each(|own| own.wounded += i64::from(is_wounded));
-        }
+        });
         match people.kind {
             PeopleKind::Hire => self.pay(player, people.partner, price),
             PeopleKind::SellPrisoners => self.pay(people.partner, player, price),
@@ -732,6 +741,9 @@ impl Machine {
             if let Some(party) = self.state.campaign.party_mut(number) {
                 (party.members, party.prisoners) = (members, prisoners);
             }
+        }
+        if let Some(looks) = people.looks {
+            self.state.campaign.looks = looks;
         }
         for (troop, gold) in people.gold {
             self.state.campaign.troop_mut(troop).into_iter().for_each(|own| own.gold = gold);

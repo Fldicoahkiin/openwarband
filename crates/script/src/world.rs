@@ -2,6 +2,7 @@
 
 use crate::{
     campaign::{Party, Stack},
+    looks,
     machine::{Does, Given, MOST_NAME, Machine},
     state::{Kind, Position},
     steps::{FASTEST_REST, USUAL_REST},
@@ -275,7 +276,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("party_remove_members_wounded_first", |m, v| {
         let (troop, mut left) = (m.get(v, 1), m.get(v, 2).max(0));
         let wanted = left;
-        change(m, v, |party| {
+        m.state.change_party(m.get(v, 0), looks::NONE, |party| {
             for stack in party.members.iter_mut().filter(|stack| stack.troop == troop) {
                 let gone = left.min(stack.count);
                 stack.count -= gone;
@@ -306,9 +307,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("party_collect_attachments_to_party", |m, v| {
         let [members, prisoners] = m.gathered(m.get(v, 0));
         let to = m.get(v, 1);
-        if let Some(party) = m.state.campaign.party_mut(to) {
+        m.state.change_party(to, looks::BY_SCRIPTS, |party| {
             (party.members, party.prisoners) = (members, prisoners);
-        }
+        });
         true
     }),
     ("party_get_cur_town", |m, v| {
@@ -377,24 +378,8 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         if better <= 0 || count < 1 {
             return true;
         }
-        change(m, v, |party| {
-            let is_known = party.members.iter().any(|stack| stack.troop == better);
-            if count == stack.count && !is_known {
-                (party.members[at].troop, party.members[at].experience) = (better, 0);
-                return;
-            }
-            // Those who are well go first.
-            let own = &mut party.members[at];
-            own.count -= count;
-            own.experience = (own.experience - needed.saturating_mul(count)).max(0);
-            let hurt = (own.wounded - own.count).max(0);
-            own.wounded -= hurt;
-            Party::add(&mut party.members, better, count);
-            if let Some(new) = party.members.iter_mut().find(|stack| stack.troop == better) {
-                new.wounded += hurt;
-            }
-            party.members.retain(|stack| stack.count > 0);
-        })
+        m.state.rise(m.get(v, 0), at, better, count, needed);
+        true
     }),
     ("party_stack_set_num_upgradeable", |m, v| {
         let (at, count) = (usize::try_from(m.get(v, 1)).unwrap_or(usize::MAX), m.get(v, 2).max(0));

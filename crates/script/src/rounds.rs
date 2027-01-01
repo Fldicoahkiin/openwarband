@@ -3,6 +3,7 @@
 
 use crate::{
     campaign::{Party, Troop},
+    looks,
     machine::Machine,
     travel::{Battle, behaviour},
     triggers::Place,
@@ -161,16 +162,18 @@ impl Machine {
         };
         if able.is_hero {
             campaign.troop_mut(able.troop).into_iter().for_each(hurt);
-        } else if let Some(party) = campaign.party_mut(able.party) {
-            if dies {
-                Party::take(&mut party.members, able.troop, 1);
-            } else {
-                let mut stacks = party.members.iter_mut();
-                let stack = stacks.find(|s| s.troop == able.troop && s.wounded < s.count);
-                stack.into_iter().for_each(|stack| stack.wounded += 1);
-            }
+        } else {
+            self.state.change_party(able.party, looks::NONE, |party| {
+                if dies {
+                    Party::take(&mut party.members, able.troop, 1);
+                } else {
+                    let mut stacks = party.members.iter_mut();
+                    let stack = stacks.find(|s| s.troop == able.troop && s.wounded < s.count);
+                    stack.into_iter().for_each(|stack| stack.wounded += 1);
+                }
+            });
         }
-        if let Some(party) = campaign.party_mut(fallen) {
+        if let Some(party) = self.state.campaign.party_mut(fallen) {
             Party::add(&mut party.members, able.troop, 1);
             let stack = party.members.iter_mut().find(|stack| stack.troop == able.troop);
             stack.into_iter().for_each(|stack| stack.wounded += i64::from(!dies));

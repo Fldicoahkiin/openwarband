@@ -79,7 +79,7 @@ const DEFENDERS: &str = "1 4160 0 16 12";
 const ATTACKERS: &str = "4 8320 0 16 12";
 
 /// Lets the mission go on until nobody waits any more who could come. In one step, chance may leave somebody out.
-fn until_all_are_there(machine: &mut Machine) {
+pub fn until_all_are_there(machine: &mut Machine) {
     for _ in 0..600 {
         if machine.call("mission_tpl_are_all_agents_spawned", &[]).unwrap().holds {
             return;
@@ -99,7 +99,7 @@ fn come(name: &str, records: &[&str], change: impl FnOnce(&mut Machine)) -> Mach
     machine
 }
 
-fn members(troops: &[(i64, i64)]) -> Vec<Stack> {
+pub fn members(troops: &[(i64, i64)]) -> Vec<Stack> {
     let stack =
         |(troop, count): &(i64, i64)| Stack { troop: *troop, count: *count, ..Stack::default() };
     troops.iter().map(stack).collect()
@@ -394,6 +394,7 @@ fn soldiers_of_the_player_look_the_same_in_each_battle_and_after_loading() {
     let [_, others, again] = looks(&mut machine);
     assert_eq!((&others[..32], &again), (&many[..32], &few));
     assert!(others[32..].iter().zip(&many[32..]).all(|(a, b)| a != b));
+    assert!(many.iter().chain(&few).all(|number| *number < 1 << 15));
     let saved = machine.save();
     let mut loaded = start();
     loaded.load(&saved).unwrap();

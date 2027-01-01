@@ -1,0 +1,212 @@
+//! The numbers from which the faces and the things of the player's soldiers come: 32 for each of the first 32 stacks.
+
+use crate::{
+    agents::rules,
+    armies::{members, stage, until_all_are_there, war},
+    support::Module,
+};
+use openwarband_mission::Level;
+use openwarband_script::{Machine, PeopleKind, Rank, Stack};
+
+/// Everybody of the player's party comes, one after the other.
+const ALL: &str = "0 33558528 0 16 60";
+
+type Table = Vec<Vec<u32>>;
+
+fn table(machine: &Machine) -> Table {
+    let file: serde_json::Value = serde_json::from_slice(&machine.save()).unwrap();
+    serde_json::from_value(file["state"]["campaign"]["looks"].clone()).unwrap()
+}
+
+/// The player leads a companion, five soldiers of troop 2 and four of troop 3, and three prisoners of troop 2. Place 7 of row
+/// 2 has the number 2007, and so on.
+fn begin(name: &str, module: Module) -> (Machine, impl Fn(&Machine, &str) -> i64) {
+    let (mut machine, global) = war(name, module, &[ALL]);
+    let campaign = &mut machine.state.campaign;
+    campaign.shown.met.party = -1;
+    campaign.parties[0].members = members(&[(0, 1), (1, 1), (2, 5), (3, 4)]);
+    campaign.parties[0].prisoners = members(&[(2, 3)]);
+    let mut file: serde_json::Value = serde_json::from_slice(&machine.save()).unwrap();
+    let rows: Table = (0..32).map(|row| (0..32).map(|at| row * 1000 + at).collect()).collect();
+    file["state"]["campaign"]["looks"] = serde_json::json!(rows);
+    machine.load(&serde_json::to_vec(&file).unwrap()).unwrap();
+    (machine, global)
+}
+
+fn run(machine: &mut Machine, name: &str) {
+    let part = machine.program().named(name).unwrap();
+    assert!(machine.run(part, &[]));
+}
+
+/// The places of a row whose numbers have changed.
+fn changed(before: &[u32], after: &[u32]) -> Vec<usize> {
+    (0..32).filter(|at| before[*at] != after[*at]).collect()
+}
+
+fn own(at: usize) -> Rank {
+    Rank { party: 0, prisoners: false, at }
+}
+
+#[test]
+fn rows_follow_what_operations_do_to_the_party() {
+    let module = Module::default()
+        .script("few", "party_add_members 0 trp_2 3")
+        .script("many", "party_add_members 0 trp_2 32")
+        .script("less", "party_remove_members 0 trp_2 2")
+        .script("none", "party_remove_members 0 trp_2 99")
+        .script("switch", "party_switch_stacks 0 2 3")
+        .script("prisoners", "party_add_prisoners 0 trp_3 2");
+    let (mut machine, _) = begin("looks-operations", module);
+    let begun = table(&machine);
+    let mut step = |name: &str| {
+        let before = table(&machine);
+        run(&mut machine, name);
+        (before, table(&machine))
+    };
+    // Whoever comes stands behind the others, and is somebody new.
+    let (before, after) = step("few");
+    assert_eq!(changed(&before[2], &after[2]), [5, 6, 7]);
+    assert!(after[2].iter().all(|number| *number < 1 << 15));
+    assert!((0..32).filter(|row| *row != 2).all(|row| before[row] == after[row]));
+    // The last place of a row keeps its number.
+    let (before, after) = step("many");
+    assert_eq!(changed(&before[2], &after[2]), (8..31).collect::<Vec<_>>());
+    let (before, after) = step("less");
+    assert_eq!(before, after);
+    let (before, after) = step("switch");
+    assert_eq!((&after[2], &after[3]), (&before[3], &before[2]));
+    // Without anybody in it, a row makes room for those behind it.
+    let (_, after) = step("none");
+    assert_eq!([&after[2], &after[3]], [&begun[3], &begun[4]]);
+    // Prisoners stand in a new row.
+    let (before, after) = step("prisoners");
+    assert_eq!(changed(&before[4], &after[4]), [0, 1]);
+}
+
+#[test]
+fn rows_follow_what_the_player_does_in_the_window() {
+    let (mut machine, _) = begin("looks-window", Module::default());
+    machine.state.campaign.parties[1].members = members(&[(1, 1), (2, 40)]);
+    machine.state.campaign.troops[2].upgrades = [3, 0];
+    machine.state.campaign.parties[0].members[2].experience = 1_000_000;
+    let begun = table(&machine);
+    machine.open_people(PeopleKind::Exchange, 1).unwrap();
+
+    // Two soldiers become better. The last ones of their row take their numbers along.
+    machine.promote(2, 0, 2).unwrap();
+    let after = table(&machine);
+    assert_eq!(after[3][..7], [3000, 3001, 3002, 3003, 2004, 2003, 3006]);
+    assert_eq!(after[2], begun[2]);
+    // Another one comes, and is somebody new.
+    machine.go_over(Rank { party: 1, prisoners: false, at: 1 }, 1).unwrap();
+    assert_eq!(changed(&after[2], &table(&machine)[2]), [3]);
+    // The row goes down, and the other one up.
+    let before = table(&machine);
+    machine.move_rank(own(2), 1).unwrap();
+    let after = table(&machine);
+    assert_eq!((&after[2], &after[3]), (&before[3], &before[2]));
+    // All of them go away.
+    machine.go_over(own(2), 99).unwrap();
+    let last = table(&machine);
+    assert_eq!([&last[2], &last[3]], [&before[2], &begun[4]]);
+
+    machine.restore_people().unwrap();
+    assert_eq!(table(&machine), begun);
+}
+
+#[test]
+fn a_whole_row_that_rises_keeps_its_numbers() {
+    let (mut machine, _) = begin("looks-rise", Module::default());
+    let campaign = &mut machine.state.campaign;
+    campaign.parties[0].members = members(&[(0, 1), (2, 3)]);
+    campaign.parties[0].members[1].experience = 1_000_000;
+    campaign.troops[2].upgrades = [3, 0];
+    let begun = table(&machine);
+    machine.promote(1, 0, 3).unwrap();
+    assert_eq!(machine.state.campaign.parties[0].members[1].troop, 3);
+    assert_eq!(table(&machine), begun);
+}
+
+#[test]
+fn those_of_a_party_that_joins_stand_before_the_others() {
+    let (mut machine, _) =
+        begin("looks-join", Module::default().script("join", "party_join\nassign reg9 1"));
+    let campaign = &mut machine.state.campaign;
+    campaign.shown.met.party = 1;
+    campaign.parties[1].members = members(&[(2, 3)]);
+    campaign.parties[1].prisoners = members(&[(3, 40)]);
+    run(&mut machine, "join");
+    let first = |troop: u32| 17_883 + 31_671 + 447 * troop;
+    let after = table(&machine);
+    let soldiers = [first(2), first(2) + 1, first(2) + 2, 2000, 2001];
+    assert_eq!((&after[2][..5], after[2][31]), (&soldiers[..], 2028));
+    // Row 4 has the prisoners of troop 2, and row 5 those who have come.
+    assert_eq!(after[4][..2], [4000, 4001]);
+    assert_eq!(after[5], (0..32).map(|n| first(3) + n).collect::<Vec<_>>());
+}
+
+#[test]
+fn the_wounded_stand_behind_the_others_and_the_dead_are_gone() {
+    let (mut machine, _) = begin("looks-fallen", Module::default());
+    let begun = table(&machine);
+    machine.begin_mission(rules(), &stage()).unwrap();
+    until_all_are_there(&mut machine);
+    let who = |machine: &Machine, number: u32| {
+        let origins = &machine.mission.as_ref().unwrap().agents.origins;
+        origins.iter().position(|own| own.dna == number).expect("he has come")
+    };
+    // The second one is wounded, and the third and the fourth one are dead. All four of the other troop die.
+    for (number, knocks_out) in
+        [(2001, true), (2002, false), (2003, false), (3000, false), (3001, false)]
+    {
+        let agent = who(&machine, number);
+        machine.mission.as_mut().unwrap().hurt(agent, 1000.0, knocks_out);
+        machine.count_fallen(agent);
+    }
+    let mission = machine.mission.as_mut().unwrap();
+    mission.ends = Some(mission.time);
+    assert!(!machine.go_on(&Level));
+    let after = table(&machine);
+    assert_eq!(after[2][..3], [2000, 2004, 2001]);
+    assert_eq!(after[2][3..30], begun[2][5..]);
+    assert_eq!(after[3][..30], begun[3][2..]);
+    let left: Vec<i64> =
+        machine.state.campaign.parties[0].members.iter().map(|own| own.count).collect();
+    assert_eq!(left, [1, 1, 3, 2]);
+}
+
+#[test]
+fn operations_know_the_first_number_of_a_stack() {
+    let module = Module::default()
+        .script("go", "party_stack_get_troop_dna $own 0 2\nparty_prisoner_stack_get_troop_dna $caught 0 0\nparty_stack_get_troop_dna $theirs 1 0\nassign $far 5\nparty_stack_get_troop_dna $far 0 32\nparty_prisoner_stack_get_troop_dna $behind 0 1\nparty_stack_get_troop_dna $near 0 31");
+    let (mut machine, global) = begin("looks-first", module);
+    let first = |party: i64, troop: i64| 17_883 + 31_671 * party + 447 * troop;
+    run(&mut machine, "go");
+    let found = |machine: &Machine, names: &[&str]| -> Vec<i64> {
+        names.iter().map(|name| global(machine, name)).collect()
+    };
+    assert_eq!(found(&machine, &["$own", "$caught", "$theirs"]), [2000, 4000, first(1, 2)]);
+
+    // 33 stacks of members, and two of prisoners behind them.
+    let soldier = machine.state.campaign.troops[2].clone();
+    machine.state.campaign.troops.resize(40, soldier);
+    let own = &mut machine.state.campaign.parties[0];
+    own.members = (0..33).map(|troop| Stack { troop, count: 1, ..Stack::default() }).collect();
+    own.prisoners = members(&[(2, 1), (3, 1)]);
+    run(&mut machine, "go");
+    assert_eq!(found(&machine, &["$near", "$far", "$behind"]), [31_000, 5, first(0, 3)]);
+}
+
+#[test]
+fn a_new_game_draws_all_numbers() {
+    let (mut machine, _) = war("looks-new", Module::default(), &[ALL]);
+    machine.begin();
+    let one = table(&machine);
+    assert!(one.len() == 32 && one.iter().flatten().all(|number| *number < 1 << 15));
+    let mut numbers: Vec<u32> = one.iter().flatten().copied().collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    assert!(numbers.len() > 950, "{}", numbers.len());
+    machine.begin();
+    assert_ne!(table(&machine), one);
+}

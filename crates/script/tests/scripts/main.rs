@@ -12,6 +12,7 @@ mod dressing;
 mod edges;
 mod events;
 mod hits;
+mod looks;
 mod manage;
 mod online;
 mod points;

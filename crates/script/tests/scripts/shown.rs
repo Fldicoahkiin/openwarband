@@ -293,6 +293,29 @@ fn a_talk_goes_from_line_to_line() {
 }
 
 #[test]
+fn whoever_talks_in_the_window_of_the_party_looks_like_the_first_one_of_his_stack() {
+    let module = Module::default().script(
+        "looks",
+        "party_stack_get_troop_dna $member 0 1\nparty_prisoner_stack_get_troop_dna $prisoner 0 0",
+    );
+    // The states for a talk with a member and with a prisoner.
+    let says = [(ANYONE, 13, "", "Yes?", CLOSE, ""), (ANYONE, 14, "", "No.", CLOSE, "")];
+    let (mut machine, global) = open("talks-party", lines(module, &says));
+    let row = |troop: i64| openwarband_script::Stack { troop, count: 2, ..Default::default() };
+    machine.state.campaign.parties[0].members = vec![row(0), row(2)];
+    machine.state.campaign.parties[0].prisoners = vec![row(3)];
+    call(&mut machine, "looks");
+    for (name, row, global_name) in
+        [("talk_with_member", 1, "$member"), ("talk_with_prisoner", 0, "$prisoner")]
+    {
+        machine.manage(name, &[0, row]).unwrap();
+        let (found, wanted) = (talk(&machine).dna, global(&machine, global_name));
+        assert!(wanted != 0 && found == wanted, "{name}: {found} and {wanted}");
+        assert!(machine.proceed());
+    }
+}
+
+#[test]
 fn some_answers_are_there_for_every_party_or_troop() {
     let module = Module::default()
         .script("ask", "start_map_conversation trp_1 0 1 0")

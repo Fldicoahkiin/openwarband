@@ -2,6 +2,7 @@
 
 use crate::{
     campaign::{Stack, Troop},
+    looks,
     machine::Machine,
     parameters::Rules,
 };
@@ -124,13 +125,13 @@ impl Machine {
             let Some((stack, price)) = stack.zip(price) else { continue };
             let ways = self.state.campaign.troop(stack.troop).map_or([0; 2], |own| own.upgrades);
             let better = if ways[way] > 0 { ways[way] } else { ways[0] };
-            if let Some(party) = self.state.campaign.party_mut(party) {
+            self.state.change_party(party, looks::BY_SCRIPTS, |party| {
                 party.rise(at, better, ready(&stack, price), price);
-            }
+            });
         }
-        if let Some(party) = self.state.campaign.party_mut(party) {
+        self.state.change_party(party, looks::NONE, |party| {
             party.members.retain(|stack| stack.count > 0);
-        }
+        });
     }
 }
 

@@ -4,6 +4,7 @@ use crate::{
     answers::Decided,
     campaign::{BANDIT, DISABLED, ICON, MOST_PARTIES, Party, Stack},
     chance::Needs,
+    looks,
     machine::{Does, Given, Machine},
     places::rounded,
     shown::or,
@@ -64,11 +65,10 @@ fn count_of(m: &mut Machine, v: Given, prisoners: bool) -> bool {
 
 fn take(m: &mut Machine, v: Given, prisoners: bool) -> bool {
     let (troop, count) = (m.get(v, 1), m.get(v, 2));
-    let taken = party_mut(m, v, 0).map_or(0, |party| {
-        let stacks = if prisoners { &mut party.prisoners } else { &mut party.members };
-        Party::take(stacks, troop, count)
+    let taken = m.state.change_party(m.get(v, 0), looks::NONE, |party| {
+        Party::take(party.stacks_mut(prisoners), troop, count)
     });
-    m.state.registers[0] = taken;
+    m.state.registers[0] = taken.unwrap_or(0);
     true
 }
 
@@ -90,7 +90,9 @@ impl Machine {
         if !same {
             party.place = data.map.stand(decided.place.map(|v| v as f32 / unit));
         }
-        (party.members, party.prisoners) = (decided.members, decided.prisoners);
+        self.state.change_party(decided.party, looks::NONE, |party| {
+            (party.members, party.prisoners) = (decided.members, decided.prisoners);
+        });
     }
 
     /// Asks what another engine has decided about this party.
@@ -199,52 +201,32 @@ fn around(m: &mut Machine, v: Given, needs: Needs) -> bool {
     m.put_position(v, 0, position)
 }
 
-/// Moves everybody of a party into another one, as members or as prisoners, and takes the empty party away.
-fn join(m: &mut Machine, party: i64, to: i64, as_prisoners: bool) -> bool {
-    if party == to || m.state.campaign.party(to).is_none() {
-        return true;
-    }
-    let Some(gone) = m.state.campaign.party_mut(party) else { return true };
-    let (members, prisoners) =
-        (std::mem::take(&mut gone.members), std::mem::take(&mut gone.prisoners));
-    *gone = Party { active: false, ..Party::default() };
-    let Some(to) = m.state.campaign.party_mut(to) else { return true };
-    for Stack { troop, count, .. } in prisoners {
-        Party::add(&mut to.prisoners, troop, count);
-    }
-    let stacks = if as_prisoners { &mut to.prisoners } else { &mut to.members };
-    for Stack { troop, count, .. } in members {
-        Party::add(stacks, troop, count);
-    }
-    true
-}
-
 /// Adds or takes people of the player's party.
 fn own(m: &mut Machine, prisoners: bool, how: impl FnOnce(&mut Vec<Stack>)) -> bool {
-    if let Some(party) = m.state.campaign.main_mut() {
-        how(if prisoners { &mut party.prisoners } else { &mut party.members });
-    }
+    m.state.change_party(m.state.campaign.main_party, looks::BY_SCRIPTS, |party| {
+        how(party.stacks_mut(prisoners));
+    });
     true
 }
 
 /// Adds somebody to a party that does not have him yet.
 fn force(m: &mut Machine, v: Given, prisoners: bool) -> bool {
     let (troop, count) = (m.get(v, 1), m.get(v, 2).max(0));
-    if let Some(party) = party_mut(m, v, 0) {
-        let stacks = if prisoners { &mut party.prisoners } else { &mut party.members };
+    m.state.change_party(m.get(v, 0), looks::BY_SCRIPTS, |party| {
+        let stacks = party.stacks_mut(prisoners);
         if stacks.iter().all(|stack| stack.troop != troop) {
             Party::add(stacks, troop, count);
         }
-    }
+    });
     true
 }
 
-/// What the faces of a stack are drawn from, by [`crate::CampaignLaws::dna`].
+/// What the face of the first one of a stack is drawn from.
 fn dna(m: &mut Machine, v: Given, is_prisoner: bool) -> bool {
-    let (party, at) = (m.get(v, 1), m.get(v, 2));
-    let troop = stack(m, v, is_prisoner).map(|stack| stack.troop);
-    let dna = troop.map(|troop| (m.laws.dna.run)(party, at, troop, is_prisoner));
-    store(m, v, dna)
+    let (party, at) = (m.get(v, 1), stack_at(m, v, 2));
+    let dna = m.first_look(party, is_prisoner, at);
+    // A stack that is there and has none leaves the value as it was.
+    if dna.is_none() && stack(m, v, is_prisoner).is_some() { true } else { store(m, v, dna) }
 }
 
 /// The size of the party that a value names, or of the player's.
@@ -353,20 +335,24 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("party_get_template_id", |m, v| store(m, v, party(m, v, 1).map(|party| party.template))),
     ("party_add_members", |m, v| {
         let (troop, count) = (m.get(v, 1), m.get(v, 2).max(0));
-        let there = party_mut(m, v, 0).map(|party| Party::add(&mut party.members, troop, count));
+        let there = m.state.change_party(m.get(v, 0), looks::BY_SCRIPTS, |party| {
+            Party::add(&mut party.members, troop, count);
+        });
         m.state.registers[0] = there.map_or(0, |()| count);
         true
     }),
     ("party_add_leader", |m, v| {
         let (troop, count) = (m.get(v, 1), if v.count > 2 { m.get(v, 2) } else { 1 });
-        if let Some(party) = party_mut(m, v, 0) {
+        m.state.change_party(m.get(v, 0), looks::BY_SCRIPTS, |party| {
             Party::insert(&mut party.members, 0, Stack { troop, count, ..Stack::default() });
-        }
+        });
         true
     }),
     ("party_add_prisoners", |m, v| {
         let (troop, count) = (m.get(v, 1), m.get(v, 2).max(0));
-        let there = party_mut(m, v, 0).map(|party| Party::add(&mut party.prisoners, troop, count));
+        let there = m.state.change_party(m.get(v, 0), looks::BY_SCRIPTS, |party| {
+            Party::add(&mut party.prisoners, troop, count);
+        });
         m.state.registers[0] = there.map_or(0, |()| count);
         true
     }),
@@ -529,15 +515,17 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     ("party_switch_stacks", |m, v| {
         let (one, other) = (stack_at(m, v, 1), stack_at(m, v, 2));
         m.has(Kind::Party, v, 0);
-        let Some(party) = party_mut(m, v, 0) else { return true };
-        let members = party.members.len();
-        if one.max(other) < members {
-            party.members.swap(one, other);
-        } else if let Some((one, other)) = one.checked_sub(members).zip(other.checked_sub(members))
-            && one.max(other) < party.prisoners.len()
-        {
-            party.prisoners.swap(one, other);
-        }
+        m.state.change_party(m.get(v, 0), looks::NONE, |party| {
+            let members = party.members.len();
+            if one.max(other) < members {
+                party.members.swap(one, other);
+            } else if let Some((one, other)) =
+                one.checked_sub(members).zip(other.checked_sub(members))
+                && one.max(other) < party.prisoners.len()
+            {
+                party.prisoners.swap(one, other);
+            }
+        });
         true
     }),
     ("party_add_template", |m, v| {
@@ -548,10 +536,12 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         true
     }),
     ("party_join", |m, _| {
-        join(m, m.state.campaign.shown.met.party, m.state.campaign.main_party, false)
+        m.join_party(m.state.campaign.shown.met.party, m.state.campaign.main_party, false);
+        true
     }),
     ("party_join_as_prisoner", |m, _| {
-        join(m, m.state.campaign.shown.met.party, m.state.campaign.main_party, true)
+        m.join_party(m.state.campaign.shown.met.party, m.state.campaign.main_party, true);
+        true
     }),
     ("troop_join", |m, v| {
         let troop = m.get(v, 0);
@@ -563,9 +553,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("remove_member_from_party", |m, v| {
         let (troop, party) = (m.get(v, 0), or(m, v, 1, m.state.campaign.main_party));
-        if let Some(party) = m.state.campaign.party_mut(party) {
+        m.state.change_party(party, looks::NONE, |party| {
             Party::take(&mut party.members, troop, 1);
-        }
+        });
         true
     }),
     ("remove_regular_prisoners", |m, v| {
@@ -573,9 +563,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         let heroes: Vec<_> = troops.map(|troop| troop.is_hero()).collect();
         let is_hero =
             |troop: i64| usize::try_from(troop).is_ok_and(|at| heroes.get(at) == Some(&true));
-        if let Some(party) = party_mut(m, v, 0) {
+        m.state.change_party(m.get(v, 0), looks::NONE, |party| {
             party.prisoners.retain(|stack| is_hero(stack.troop));
-        }
+        });
         true
     }),
     ("remove_troops_from_companions", |m, v| {

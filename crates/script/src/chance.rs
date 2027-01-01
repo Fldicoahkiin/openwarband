@@ -4,6 +4,7 @@
 
 use crate::{
     campaign::{Party, Stack, Thing},
+    looks,
     machine::Machine,
 };
 
@@ -93,10 +94,13 @@ impl Machine {
         for &[troop, least, most, flags] in &template.members {
             let share = self.state.random_between(low, high.max(low) + 1);
             let count = least + (most - least).max(0) * share / 100;
-            let Some(party) = self.state.campaign.party_mut(party) else { return };
             let of_prisoners = (flags & PRISONER != 0) != turned;
-            let stacks = if of_prisoners { &mut party.prisoners } else { &mut party.members };
-            Party::add(stacks, troop, count);
+            let filled = self.state.change_party(party, looks::BY_SCRIPTS, |party| {
+                Party::add(party.stacks_mut(of_prisoners), troop, count);
+            });
+            if filled.is_none() {
+                return;
+            }
         }
     }
 
@@ -248,9 +252,9 @@ impl Machine {
                 for (number, share) in group.iter().zip(law(count, group.len(), before)) {
                     let share = share.clamp(0, left);
                     left -= share;
-                    let Some(party) = campaign.party_mut(*number) else { continue };
-                    let to = if of_prisoners { &mut party.prisoners } else { &mut party.members };
-                    Party::add(to, troop, share);
+                    self.state.change_party(*number, looks::BY_SCRIPTS, |party| {
+                        Party::add(party.stacks_mut(of_prisoners), troop, share);
+                    });
                 }
                 before = before.saturating_add(count);
             }

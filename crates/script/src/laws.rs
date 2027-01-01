@@ -12,8 +12,8 @@ pub type ShareLaw = dyn Fn(i64, usize, i64) -> Vec<i64> + Send + Sync;
 /// party.
 pub type TeachLaw = dyn Fn(i64, i64, i64) -> i64 + Send + Sync;
 
-/// What the faces of a stack are drawn from: the party, the place of the stack, its troop, and whether they are
-/// prisoners.
+/// What the face of the first one of a stack is drawn from: the party, the place of the stack, its troop, and whether they
+/// are prisoners. The party of the player has its own numbers, and this is for those who join it.
 pub type DnaLaw = dyn Fn(i64, i64, i64, bool) -> i64 + Send + Sync;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,7 +28,7 @@ impl Default for CampaignLaws {
         Self {
             share: Law::new("in turn", Arc::new(share)),
             teach: Law::new("by number", Arc::new(teach)),
-            dna: Law::new("by place", Arc::new(dna)),
+            dna: Law::new("by party and troop", Arc::new(dna)),
         }
     }
 }
@@ -45,11 +45,7 @@ fn teach(more: i64, stack: i64, party: i64) -> i64 {
     (i128::from(more) * i128::from(stack) / i128::from(party.max(1))) as i64
 }
 
-/// Any number, and the same one whenever somebody asks.
-fn dna(party: i64, at: i64, troop: i64, is_prisoner: bool) -> i64 {
-    let seed = [party, at, troop, i64::from(is_prisoner)].into_iter();
-    let mixed = seed.fold(0x9e37_79b9_7f4a_7c15u64, |all, part| {
-        (all ^ part as u64).wrapping_mul(0x2545_f491_4f6c_dd1d).rotate_left(29)
-    });
-    (mixed >> 33) as i64
+/// The same number whenever somebody asks.
+fn dna(party: i64, _: i64, troop: i64, _: bool) -> i64 {
+    party.wrapping_mul(31_671).wrapping_add(troop.wrapping_mul(447)).wrapping_add(17_883)
 }

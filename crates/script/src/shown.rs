@@ -131,6 +131,7 @@ impl Machine {
         }
         self.state.campaign.shown.is_custom = false;
         self.state.campaign.seed = self.state.random_between(0, SEEDS);
+        self.state.draw_looks();
         if let Some(script) = self.program().named("game_start") {
             self.run(script, &[]);
         }

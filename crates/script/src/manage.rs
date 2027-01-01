@@ -5,6 +5,7 @@
 use crate::{
     campaign::{AT_HAND, Item, Stack, Thing},
     dealing::{Dealing, GoodsKind, People, PeopleKind},
+    looks,
     machine::Machine,
     online::Role,
     talks::{Asked, MEMBER_CHAT, PRISONER_CHAT},
@@ -354,11 +355,6 @@ impl Machine {
         Some(if prisoners { &party.prisoners } else { &party.members })
     }
 
-    pub(crate) fn stacks_mut(&mut self, party: i64, prisoners: bool) -> Option<&mut Vec<Stack>> {
-        let party = self.state.campaign.party_mut(party)?;
-        Some(if prisoners { &mut party.prisoners } else { &mut party.members })
-    }
-
     /// The stack, which has to have so many in it.
     pub(crate) fn rank(&self, rank: Rank, count: i64) -> Result<Stack, Words> {
         let stack = self.stacks(rank.party, rank.prisoners).and_then(|own| own.get(rank.at));
@@ -382,18 +378,19 @@ impl Machine {
         if self.is_player(rank, stack.troop) {
             return Err(say!("you lead the party", "你是队长"));
         }
-        let Some(stacks) = self.stacks_mut(rank.party, rank.prisoners) else {
-            return Err(no_such_place());
-        };
-        let last = stacks.len() - 1;
-        let to = (rank.at as i64).saturating_add(down).clamp(led as i64, last.max(led) as i64);
-        let (from, to) = (rank.at, to as usize);
-        if from < to {
-            stacks[from..=to].rotate_left(1);
-        } else {
-            stacks[to..=from].rotate_right(1);
-        }
-        Ok(to)
+        let to = self.state.change_party(rank.party, looks::NONE, |party| {
+            let stacks = party.stacks_mut(rank.prisoners);
+            let last = stacks.len() - 1;
+            let to = (rank.at as i64).saturating_add(down).clamp(led as i64, last.max(led) as i64);
+            let (from, to) = (rank.at, to as usize);
+            if from < to {
+                stacks[from..=to].rotate_left(1);
+            } else {
+                stacks[to..=from].rotate_right(1);
+            }
+            to
+        });
+        to.ok_or_else(no_such_place)
     }
 
     /// Begins a talk with somebody of a stack in the player's party, in the state of the dialogs for that.
@@ -406,7 +403,8 @@ impl Machine {
             return Err(say!("that has to wait until the scene is over", "离开场景以后才能交谈"));
         }
         let state = if rank.prisoners { PRISONER_CHAT } else { MEMBER_CHAT };
-        let asked = Asked { troop: stack.troop, dna: 0, state, on_map: true };
+        let dna = self.first_look(rank.party, rank.prisoners, rank.at).unwrap_or(0);
+        let asked = Asked { troop: stack.troop, dna, state, on_map: true };
         self.state.campaign.shown.ask_talk(asked);
         Ok(())
     }

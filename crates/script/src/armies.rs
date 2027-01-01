@@ -4,6 +4,7 @@
 use crate::{
     battle::{Comes, MOST_ITEMS_OF_RECORD, Record},
     campaign::{Stack, Visiting},
+    looks::{self, Looks},
     machine::{Does, Given, Machine},
     online::Role,
     points::POINTS,
@@ -11,7 +12,10 @@ use crate::{
 use openwarband_mission::{AgentId, Kind, MOST_AGENTS, Status, TEAMS};
 use openwarband_words::{Words, say};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, rc::Rc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
 
 /// `mtef_`.
 const ENEMY_PARTY: i64 = 0x1;
@@ -65,10 +69,6 @@ const BY_SIZE: f64 = 4.0;
 /// The advantage that numbers and tactics give, at most, and `skl_tactics` in `header_skills.py`.
 const MOST_ADVANTAGE: i64 = 6;
 const TACTICS: i64 = 15;
-
-/// The faces and things of so many soldiers in so many stacks of the player's party are always the same.
-const KNOWN_ROWS: usize = 32;
-const KNOWN_IN_ROW: usize = 32;
 
 /// Where the people of a record come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +197,10 @@ pub(crate) struct Armies {
     lines: Vec<Line>,
     /// For both sides, whether the player is told when the next one comes.
     announces: [bool; 2],
+    /// The numbers from which the faces of the player's soldiers come, as they were at the beginning.
+    looks: Looks,
+    /// Those of them who have fallen, and whether they are dead.
+    fallen: BTreeMap<AgentId, bool>,
 }
 
 /// Somebody who comes next, and his party.
@@ -417,6 +421,7 @@ impl Machine {
     /// Takes the parties as they are now. Scripts may have changed them until the first one comes.
     pub(crate) fn call_up(&mut self) {
         self.armies.sides = self.both_sides();
+        self.armies.looks = self.state.looks().clone();
     }
 
     /// Visitors of troops that do not exist never come. The answer says which ones these are.
@@ -635,24 +640,12 @@ impl Machine {
         let taken = *own;
         let dna = match taken.is_hero || number != OWN {
             true => None,
-            false => self.known_look(&taken),
+            false => {
+                let place = usize::try_from(taken.all - taken.left - 1).ok();
+                place.and_then(|place| self.armies.looks.get(taken.row, place)).map(i64::from)
+            }
         };
         Some(Taken { troop: taken.troop, party: number, dna, team: None, group: None })
-    }
-
-    /// The number from which the face and the things of a soldier of the player come, if he is one of the first. It stays
-    /// the same from one battle to the next.
-    fn known_look(&mut self, own: &Fit) -> Option<i64> {
-        let n = usize::try_from(own.all - own.left - 1).ok()?;
-        if own.row >= KNOWN_ROWS || n >= KNOWN_IN_ROW {
-            return None;
-        }
-        let state = &mut self.state;
-        while state.campaign.looks.get(&own.troop).map_or(0, Vec::len) <= n {
-            let drawn = state.random_between(0, 1 << 31) as u32;
-            state.campaign.looks.entry(own.troop).or_default().push(drawn);
-        }
-        Some(state.campaign.looks[&own.troop][n].into())
     }
 
     /// Lets so many more come by a record, as if it had begun with this number. They come in at its first place again.
@@ -692,22 +685,44 @@ impl Machine {
         let Some(mission) = &self.mission else { return };
         let (origin, status) = (mission.agents.origins[agent], mission.agents.lives[agent].status);
         let campaign = &mut self.state.campaign;
-        let is_hero = campaign.troop(origin.troop).is_some_and(|troop| troop.is_hero());
-        if is_hero {
-            campaign.troop_mut(origin.troop).into_iter().for_each(|troop| troop.hurt = 100);
-        }
-        let Some(party) = campaign.party_mut(origin.party) else { return };
-        let mut stacks = party.members.iter_mut();
-        let Some(stack) = stacks.find(|own| own.troop == origin.troop && own.count > 0) else {
+        if let Some(hero) = campaign.troop_mut(origin.troop).filter(|troop| troop.is_hero()) {
+            hero.hurt = 100;
             return;
-        };
-        if status == Status::Dead && !is_hero {
-            stack.count -= 1;
-            stack.wounded = stack.wounded.min(stack.count);
-            party.members.retain(|own| own.count > 0);
-        } else if !is_hero {
-            stack.wounded = (stack.wounded + 1).min(stack.count);
         }
+        let is_dead = status == Status::Dead;
+        let counts = self.state.change_party(origin.party, looks::NONE, |party| {
+            let mut stacks = party.members.iter_mut();
+            let Some(stack) = stacks.find(|own| own.troop == origin.troop && own.count > 0) else {
+                return false;
+            };
+            if is_dead {
+                stack.count -= 1;
+                stack.wounded = stack.wounded.min(stack.count);
+                party.members.retain(|own| own.count > 0);
+            } else {
+                stack.wounded = (stack.wounded + 1).min(stack.count);
+            }
+            true
+        });
+        if counts == Some(true) && origin.party == self.state.campaign.main_party {
+            self.armies.fallen.insert(agent, is_dead);
+        }
+    }
+
+    /// The soldiers of the player who have fallen leave their places in the stacks to the others.
+    fn close_ranks(&mut self) {
+        let fallen = std::mem::take(&mut self.armies.fallen);
+        let Some(mission) = self.mission.as_ref().filter(|_| !fallen.is_empty()) else { return };
+        let (main, mut came) = (self.state.campaign.main_party, BTreeMap::new());
+        let mut places = vec![];
+        for (agent, origin) in mission.agents.origins.iter().enumerate() {
+            if origin.party == main {
+                let place: &mut usize = came.entry(origin.troop).or_default();
+                places.extend(fallen.get(&agent).map(|is_dead| (origin.troop, *place, *is_dead)));
+                *place += 1;
+            }
+        }
+        self.state.sort_fallen(&places);
     }
 
     /// Heroes who still stand keep the health that they have when a mission is over, and so do those who have
@@ -726,6 +741,7 @@ impl Machine {
                 troop.hurt = (hurt.round() as i64).clamp(0, 100);
             }
         }
+        self.close_ranks();
         self.armies = Armies::default();
         self.give_back();
         self.refill();

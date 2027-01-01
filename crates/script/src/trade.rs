@@ -288,18 +288,12 @@ impl Machine {
         if gold < price {
             return Err(too_dear(price, gold));
         }
-        if let Some(party) = self.state.campaign.main_mut() {
+        if let Some(party) = self.state.campaign.main() {
             let has_row = party.members.iter().any(|stack| stack.troop == better);
-            if count == there && !has_row {
-                // All of them at once: the stack becomes the new troop where it stands.
-                let own = &mut party.members[stack];
-                (own.troop, own.experience) = (better, 0);
-            } else if has_row || party.has_room_for_a_row() {
-                party.rise(stack, better, count, needed);
-                party.members.retain(|stack| stack.count > 0);
-            } else {
+            if count < there && !has_row && !party.has_room_for_a_row() {
                 return Err(say!("the party has no room for another row", "部队放不下新的一行"));
             }
+            self.state.rise(self.state.campaign.main_party, stack, better, count, needed);
         }
         self.pay(player, People::NOBODY, price);
         Ok(price)
