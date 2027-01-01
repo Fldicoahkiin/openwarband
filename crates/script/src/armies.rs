@@ -357,7 +357,12 @@ impl Machine {
             flags if flags & VISITOR_SOURCE != 0 => {
                 let scene = self.mission.as_ref().map_or(-1, |mission| mission.scene);
                 let queue = self.state.campaign.visitors.get(&(scene, line as i64));
-                queue.map_or(0, |queue| queue.groups.iter().map(|own| own.count).sum())
+                let groups = queue.map_or(0, |queue| queue.groups.len());
+                let waits = queue.map_or(0, |queue| {
+                    queue.groups.iter().fold(0, |all: i64, own| all.saturating_add(own.count))
+                });
+                self.look(groups);
+                waits
             }
             _ if count == 0 => 0,
             _ => {
@@ -421,6 +426,7 @@ impl Machine {
                 is_there || *of != scene
             });
         }
+        self.state.campaign.visitors.retain(|_, queue| !queue.groups.is_empty());
         why
     }
 
@@ -428,10 +434,8 @@ impl Machine {
     fn is_awaited(&self, scene: i64, line: usize) -> bool {
         let (own, record) = (&self.armies.lines[line], &self.armies.records[line]);
         match record.flags & VISITOR_SOURCE != 0 {
-            true => {
-                let queue = self.state.campaign.visitors.get(&(scene, line as i64));
-                queue.is_some_and(|queue| queue.groups.iter().any(|own| own.count > 0))
-            }
+            // A queue without anybody is not kept.
+            true => self.state.campaign.visitors.contains_key(&(scene, line as i64)),
             false => own.waits > 0 && !own.is_exhausted,
         }
     }
@@ -472,7 +476,8 @@ impl Machine {
                 let own = &mut self.armies.lines[line];
                 (own.waits, own.came, has_come) = (own.waits - 1, own.came + 1, true);
                 self.look(COSTS);
-                self.move_point(point);
+                let left = self.most.saturating_sub(self.count() - begun);
+                self.move_point(point, left);
                 let is_enemy = usize::from(source == Source::Enemies);
                 if !self.bring(&who) {
                     return false;
@@ -493,6 +498,13 @@ impl Machine {
             }
         }
         true
+    }
+
+    /// Nobody else comes, since there is no room for more.
+    pub(crate) fn turn_away(&mut self) {
+        let Some(scene) = self.mission.as_ref().map(|mission| mission.scene) else { return };
+        self.state.campaign.visitors.retain(|(of, _), _| *of != scene);
+        self.armies.lines.iter_mut().for_each(|own| own.waits = 0);
     }
 
     /// Who comes next by a record.
@@ -533,15 +545,22 @@ impl Machine {
     fn next_visitor(&mut self, line: usize) -> Option<(Visiting, Option<i64>)> {
         let scene = self.mission.as_ref()?.scene;
         let (campaign, came) = (&mut self.state.campaign, self.armies.lines[line].came);
-        let queue = campaign.visitors.get_mut(&(scene, line as i64))?;
-        while queue.groups.last().is_some_and(|own| own.count <= 0) {
+        let place = (scene, line as i64);
+        let queue = campaign.visitors.get_mut(&place)?;
+        let dna = queue.dna;
+        let next = queue.groups.last_mut().map(|own| {
+            own.count -= 1;
+            *own
+        });
+        // Nobody of a group is left, or of all of them.
+        if next.is_some_and(|own| own.count <= 0) {
             queue.groups.pop();
         }
-        let next = queue.groups.last_mut()?;
-        next.count -= 1;
-        let (next, usual) =
-            (*next, 147 * campaign.seed + 79 * scene + 37 * line as i64 + 19 * came);
-        let dna = queue.dna;
+        if queue.groups.is_empty() {
+            campaign.visitors.remove(&place);
+        }
+        let next = next?;
+        let usual = 147 * campaign.seed + 79 * scene + 37 * line as i64 + 19 * came;
         let is_hero = campaign.troop(next.troop).is_some_and(|troop| troop.is_hero());
         Some((next, dna.or((!is_hero).then_some(usual))))
     }
@@ -573,6 +592,7 @@ impl Machine {
             can_come(own) && is_wanted && (own.is_hero || dice <= share)
         };
         let stacks = chosen.map_or(0, |own| own.stacks.len());
+        let seen: usize = side.iter().map(|own| own.stacks.len()).sum();
         let is_player = |own: &Fit| own.troop == player && own.left > 0;
         let player = chosen
             .filter(|own| is_own(own) && !has_player)
@@ -585,7 +605,7 @@ impl Machine {
                     .then_some(place)
             })
         });
-        self.look(stacks);
+        self.look(seen + stacks);
         let Some(place) = place else {
             self.armies.lines[line].is_exhausted = is_exhausted;
             return None;
@@ -773,7 +793,9 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
         flags.is_some_and(|flags| flags & NO_HORSES == 0)
     }),
     ("mission_tpl_are_all_agents_spawned", |m, _| {
-        let scene = m.mission.as_ref().map(|mission| mission.scene);
-        scene.is_some_and(|scene| (0..m.armies.lines.len()).all(|line| !m.is_awaited(scene, line)))
+        let (scene, lines) =
+            (m.mission.as_ref().map(|mission| mission.scene), m.armies.lines.len());
+        m.look(lines);
+        scene.is_some_and(|scene| (0..lines).all(|line| !m.is_awaited(scene, line)))
     }),
 ];

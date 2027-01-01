@@ -51,10 +51,12 @@ fn note(m: &mut Machine, v: Given, about: About) -> bool {
 }
 
 impl Machine {
-    /// Lets more people wait for a record of a mission in a scene.
+    /// Lets more people wait for a record of a mission in a scene. Nobody does not wait.
     pub(crate) fn invite(&mut self, place: (i64, i64), who: Visiting) {
-        let visitors = &mut self.state.campaign.visitors;
-        let waits: usize = visitors.values().map(|own| own.groups.len()).sum();
+        if who.count <= 0 {
+            return;
+        }
+        let waits: usize = self.state.campaign.visitors.values().map(|own| own.groups.len()).sum();
         self.look(waits);
         let visitors = &mut self.state.campaign.visitors;
         if waits < MOST_VISITORS {
@@ -260,6 +262,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("reset_visitors", |m, _| {
         let scene = m.state.campaign.visited;
+        m.look(m.state.campaign.visitors.len());
         m.state.campaign.visitors.retain(|(of, _), _| *of != scene);
         true
     }),

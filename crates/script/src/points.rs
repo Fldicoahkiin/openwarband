@@ -72,15 +72,6 @@ impl Point {
     }
 }
 
-/// Where somebody can stand beside or behind another one.
-fn stands(ground: Option<&dyn Ground>, before: Vec3, at: Vec2) -> Option<Vec3> {
-    let Some(ground) = ground else { return Some(at.extend(before.z)) };
-    let [top, bottom] = [STEP, -STEP].map(|up| at.extend(before.z + up));
-    let found = ground.touches(top, bottom).filter(|found| found.normal.z > STEEP)?;
-    let [from, to] = [before, found.at].map(|foot| foot + Vec3::Z * FREE);
-    ground.touches(from, to).is_none().then_some(at.extend(found.at.z))
-}
-
 /// Where the ground is at a point.
 fn lowered(ground: &dyn Ground, at: Vec3) -> Option<Vec3> {
     let found = ground.touches(at + Vec3::Z * ABOVE, at - Vec3::Z * FAR);
@@ -95,7 +86,8 @@ impl Machine {
         Frame { at: next.at + Vec3::Z * HOVERS, ..next }
     }
 
-    /// Gives the mission all entry points of its scene: those of its file, and others for all that it lacks.
+    /// Gives the mission all entry points of its scene: those of its file, and others for all that it lacks. That belongs to
+    /// the beginning of the mission, so that no script pays for what the ground is asked here.
     pub(crate) fn place_points(&mut self, stage: &Stage, scene: i64) {
         let flags = self.scene_flags(scene).unwrap_or(0);
         let [low, high] = stage.bounds;
@@ -193,20 +185,37 @@ impl Machine {
         }
     }
 
-    /// Moves an entry point on for the next one: to the right, and behind the row once that is full.
-    pub(crate) fn move_point(&mut self, number: usize) {
+    /// Where somebody can stand beside or behind another one.
+    fn stands(&mut self, before: Vec3, at: Vec2) -> Option<Vec3> {
+        if self.ground.is_none() {
+            return Some(at.extend(before.z));
+        }
+        let [top, bottom] = [STEP, -STEP].map(|up| at.extend(before.z + up));
+        let found = self.touches(top, bottom).filter(|found| found.normal.z > STEEP)?;
+        let [from, to] = [before, found.at].map(|foot| foot + Vec3::Z * FREE);
+        self.touches(from, to).is_none().then_some(at.extend(found.at.z))
+    }
+
+    /// Moves an entry point on for the next one: to the right, and behind the row once that is full. What the ground is
+    /// asked for this counts as operations. Once these are more than `most`, he gets no other try, and begins the row
+    /// again.
+    pub(crate) fn move_point(&mut self, number: usize, most: u64) {
         let Some(&point) = self.scene.points.get(number) else { return };
-        let ground = self.ground.clone();
-        let ground = ground.as_deref();
+        let end = self.count().saturating_add(most);
         let before = point.next.at;
         let is_full = point.column + 1 >= ROW;
         let wanted = match is_full {
             true => point.behind(1),
             false => before + point.first.axes * Vec3::X * APART,
         };
-        let close = stands(ground, before, wanted.xy()).or_else(|| {
-            (0..TRIES).find_map(|_| stands(ground, before, before.xy() + self.scatter(NEAR)))
-        });
+        let mut close = self.stands(before, wanted.xy());
+        for _ in 0..TRIES {
+            if close.is_some() || self.count() >= end {
+                break;
+            }
+            let near = before.xy() + self.scatter(NEAR);
+            close = self.stands(before, near);
+        }
         let begins = |at: Vec3, rows: i64| Point {
             next: Frame { at, ..point.next },
             row: at,
@@ -214,21 +223,22 @@ impl Machine {
             rows: point.rows + rows,
             ..point
         };
-        let moved = match close {
-            Some(at) if is_full => begins(at, 1),
+        let mut moved = match close {
+            Some(at) if is_full => Some(begins(at, 1)),
             Some(at) => {
                 let next = Frame { at, ..point.next };
-                Point { next, column: point.column + 1, ..point }
+                Some(Point { next, column: point.column + 1, ..point })
             }
-            None => {
-                let row = |rows| Some((stands(ground, before, point.behind(rows).xy())?, rows));
-                match (1..=ROWS).find_map(row) {
-                    Some((at, rows)) => begins(at, rows),
-                    None => begins(point.row, 0),
-                }
-            }
+            None => None,
         };
-        self.scene.points[number] = moved;
+        for rows in 1..=ROWS {
+            if moved.is_some() || self.count() >= end {
+                break;
+            }
+            let at = self.stands(before, point.behind(rows).xy());
+            moved = at.map(|at| begins(at, rows));
+        }
+        self.scene.points[number] = moved.unwrap_or_else(|| begins(point.row, 0));
     }
 
     /// Every few steps, people come in at the first places again. The number of a record counts as that of a point here,

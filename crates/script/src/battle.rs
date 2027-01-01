@@ -436,6 +436,7 @@ impl Machine {
             return true;
         }
         if !self.bring_waiting(false) {
+            self.turn_away();
             let why = self.take_reason();
             self.complain(why);
         }

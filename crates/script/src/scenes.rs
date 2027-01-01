@@ -103,7 +103,7 @@ pub(crate) const OPERATIONS: &[(&str, Does)] = &[
     }),
     ("shift_entry_point", |m, v| {
         let number = usize::try_from(m.get(v, 0)).ok();
-        number.into_iter().for_each(|number| m.move_point(number));
+        number.into_iter().for_each(|number| m.move_point(number, m.steps_left()));
         true
     }),
     ("set_ally_collision_threshold", |m, v| {

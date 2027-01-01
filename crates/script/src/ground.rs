@@ -30,7 +30,7 @@ impl Machine {
     }
 
     /// The first surface on the way from one place to another one.
-    fn touches(&mut self, from: Vec3, to: Vec3) -> Option<Touch> {
+    pub(crate) fn touches(&mut self, from: Vec3, to: Vec3) -> Option<Touch> {
         self.ask_ground(|ground| ground.touches(from, to))
     }
 

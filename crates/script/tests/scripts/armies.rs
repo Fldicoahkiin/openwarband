@@ -624,3 +624,31 @@ fn heroes_come_as_hurt_as_they_are_and_hungry_soldiers_are_weaker() {
     // Without a place for food nobody is hungry.
     assert_eq!(health("no-food", 0.9, "1"), [[30.0, 50.0], full, full]);
 }
+
+#[test]
+fn a_script_that_asks_about_long_queues_again_and_again_is_stopped() {
+    let module = Module::default()
+        .script("fill", "modify_visitors_at_site 0\ntry_for_range :n 0 1000\nset_visitors 0 trp_2 2\ntry_end")
+        .script("none", "modify_visitors_at_site 0\nset_visitors 1 trp_2 0\nset_visitors 1 trp_2 -5")
+        .script("more", "try_for_range :n 0 1000000\nadd_reinforcements_to_entry 0 1\nval_add $asked 1\ntry_end")
+        .script("all", "try_for_range :n 0 1000000\nneg|mission_tpl_are_all_agents_spawned\nval_add $seen 1\ntry_end");
+    // A record of visitors, and many that bring nobody.
+    let records: Vec<&str> = ["1 8208 0 16 1"].into_iter().chain(["1 8192 0 16 0"; 200]).collect();
+    let (mut machine, global) = war("queues", module, &records);
+    machine.state.campaign.shown.met.party = -1;
+    let run = |machine: &mut Machine, name: &str| {
+        let part = machine.program().named(name).unwrap();
+        machine.run(part, &[]);
+    };
+    machine.begin_mission(rules(), &stage()).unwrap();
+    run(&mut machine, "none");
+    assert!(machine.state.campaign.visitors.is_empty());
+    run(&mut machine, "fill");
+    assert_eq!(machine.state.campaign.visitors[&(0, 0)].groups.len(), 1000);
+    machine.most = 100_000;
+    for (name, asked, wanted) in [("more", "$asked", 90..=100), ("all", "$seen", 400..=500)] {
+        run(&mut machine, name);
+        assert!(machine.stopped().is_some(), "{name}");
+        assert!(wanted.contains(&global(&machine, asked)), "{name}: {}", global(&machine, asked));
+    }
+}

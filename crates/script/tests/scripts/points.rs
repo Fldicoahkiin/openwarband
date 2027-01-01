@@ -213,3 +213,52 @@ fn a_point_without_ground_gets_to_some_around_the_middle() {
         );
     }
 }
+
+/// Ground that takes a thousand looks for every question, and has nothing to stand on.
+struct Costly(std::cell::Cell<u64>);
+
+impl Ground for Costly {
+    fn walk(&self, foot: Vec3, _: f32, _: Vec3) -> Vec3 {
+        foot
+    }
+
+    fn touches(&self, _: Vec3, _: Vec3) -> Option<Touch> {
+        self.0.set(self.0.get() + 1000);
+        None
+    }
+
+    fn terrain(&self, _: Vec2) -> Option<f32> {
+        None
+    }
+
+    fn looked(&self) -> u64 {
+        self.0.get()
+    }
+}
+
+#[test]
+fn a_script_that_moves_points_on_and_on_is_stopped() {
+    let module = Module::default()
+        .script("once", "shift_entry_point 0")
+        .script("go", "try_for_range :n 0 1000000\nshift_entry_point 0\nval_add $moved 1\ntry_end")
+        .file("mission_templates.txt", |_| {
+            format!("missionsfile version 1\n 1\nmst_one one 0  -1\nOne \n\n1 {ONE}\n0\n\n\n")
+        });
+    let (mut machine, global) = open("points-costly", module);
+    machine.state.campaign.troops = troops();
+    machine.state.campaign.next.mission = 0;
+    machine.begin_mission(rules(), &Stage::default()).unwrap();
+    machine.ground = Some(Rc::new(Costly(Default::default())));
+    let run = |machine: &mut Machine, name: &str| {
+        let (part, before) = (machine.program().named(name).unwrap(), machine.count());
+        machine.run(part, &[]);
+        machine.count() - before
+    };
+    // The place beside him, a hundred others, and nine rows.
+    assert!((110_000..112_000).contains(&run(&mut machine, "once")));
+    machine.most = 300_000;
+    let spent = run(&mut machine, "go");
+    assert!(machine.stopped().is_some() && (300_000..303_000).contains(&spent), "{spent}");
+    // The third one has stopped looking, and the script with it.
+    assert_eq!(global(&machine, "$moved"), 3);
+}
