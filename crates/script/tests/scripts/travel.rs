@@ -395,8 +395,11 @@ fn the_player_sees_who_is_near_and_what_stays_in_its_place() {
     let (mut machine, global) = ready("sees", module);
     call(&mut machine, "town");
     machine.rules.map.sight = 7.5;
+    // The towns are always there, and nobody else before time passes.
+    let numbers: Vec<_> = machine.seen().map(|seen| (seen.number, seen.opacity)).collect();
+    assert_eq!(numbers, [(0, 1.0), (1, 1.0)]);
     machine.travel(1.0);
-    // The towns are always there, and one of the two parties is within seven and a half units.
+    // One of the two parties is within seven and a half units.
     let seen: Vec<_> =
         machine.seen().map(|seen| (seen.number, seen.icon, seen.particles.len())).collect();
     assert_eq!(seen, [(0, 0, 0), (1, 5, 1), (3, 0, 0)]);

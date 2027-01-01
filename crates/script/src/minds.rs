@@ -10,7 +10,7 @@ use crate::{
 const SPOTTING: i64 = 13;
 
 /// `pf_` in `header_parties.py`.
-const ALWAYS_VISIBLE: i64 = 0x4000;
+pub(crate) const ALWAYS_VISIBLE: i64 = 0x4000;
 const DEFAULT_BEHAVIOUR: i64 = 0x1_0000;
 const NO_LABEL: i64 = 0x8_0000;
 const HIDDEN: i64 = 0x100_0000;

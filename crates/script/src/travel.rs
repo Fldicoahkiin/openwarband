@@ -5,6 +5,7 @@
 use crate::{
     campaign::{DISABLED, Party},
     machine::Machine,
+    minds::ALWAYS_VISIBLE,
     state::Position,
 };
 use serde::{Deserialize, Serialize};
@@ -236,14 +237,18 @@ impl Machine {
     /// Everybody whom the player sees on the map, in the order of their numbers.
     pub fn seen(&self) -> impl Iterator<Item = Seen<'_>> {
         let campaign = &self.state.campaign;
-        let shown = campaign.parties.iter().zip(0i64..).filter(|(party, number)| {
+        // Towns are there before any time has passed.
+        let is_always_seen = move |party: &Party, number: i64| {
+            number == campaign.main_party || party.flags & ALWAYS_VISIBLE != 0
+        };
+        let shown = campaign.parties.iter().zip(0i64..).filter(move |(party, number)| {
             let there = party.is_enabled() && party.attached_to.is_none() && party.inside.is_none();
             // A battle has one icon in place of both that fight, which is that of whoever has begun it. Towns stay.
             let fights = campaign.battles.iter().any(|battle| battle.defender == *number);
             let there = there && (party.is_static() || !fights);
-            there && (*number == campaign.main_party || party.opacity > VISIBLE)
+            there && (is_always_seen(party, *number) || party.opacity > VISIBLE)
         });
-        shown.map(|(party, number)| {
+        shown.map(move |(party, number)| {
             let battle = campaign.battles.iter().find(|battle| battle.attacker == number);
             let other = battle.and_then(|battle| campaign.party(battle.defender));
             let middle =
@@ -268,7 +273,7 @@ impl Machine {
                 in_battle: middle.is_some(),
                 is_static: party.is_static(),
                 people: Party::size(&party.members),
-                opacity: if number == campaign.main_party { 1.0 } else { party.opacity },
+                opacity: if is_always_seen(party, number) { 1.0 } else { party.opacity },
             }
         })
     }
