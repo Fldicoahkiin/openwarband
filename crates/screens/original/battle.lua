@@ -38,5 +38,5 @@ return {
 		{ "picture", mesh = "crosshair_up", scale = 0.7 } },
 
 	{ "text", name = "name", at = { 500, 227 }, align = "center", scale = 1.5, colour = 0xFFFFFF, frame = true },
-	{ "text", name = "hint", at = { 500, 204 }, align = "center", scale = 1.2, colour = 0xFFFFFF, frame = true },
+	{ "text", name = "hint", at = { 500, 186 }, align = "center", scale = 1.2, colour = 0xFFFFFF },
 }
