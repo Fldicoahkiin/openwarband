@@ -294,7 +294,11 @@ fn the_campaign_of_the_original_goes_on_behind_its_first_fight() {
         said.iter().for_each(|line| println!("{line}"));
         let has = |wanted: &str| said.iter().any(|line| line.contains(wanted));
         assert!(has("mst_alley_fight") && has("start_phase_4"), "it stops there");
-        assert!(has("mst_meeting_merchant") && !has("0 lines"), "nobody talks to him");
+        let merchant = said.iter().find(|line| line.starts_with("mst_meeting_merchant"));
+        let talks = |line: &String| !line.contains(" 0 lines");
+        assert!(merchant.is_some_and(talks), "nobody talks to him");
+        // Whoever falls in the alley only hears there what comes before the end.
+        assert!(!wins || said.iter().all(talks), "nobody talks to him in the alley");
     }
 }
 
